@@ -191,7 +191,7 @@ public class BraveInput
     public int flushes;
     public static BraveInput GetInstanceForPlayer(int index) { return instance; }
     public bool IsKeyboardAndMouse(bool includeNone) { return keyboard; }
-    public void Flush() { flushes++; ActiveActions = new GungeonActions(); }
+    public void Flush() { flushes++; }
     [MethodImpl(MethodImplOptions.NoInlining)] public bool WasAdvanceDialoguePressed(out bool suppress) { suppress = false; return true; }
 }
 public class Gun { public int CurrentAmmo = 10; }

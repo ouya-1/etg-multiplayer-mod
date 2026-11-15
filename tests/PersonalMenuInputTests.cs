@@ -46,7 +46,7 @@ namespace EtgMultiplayer
         {
             GameUIRoot.Instance.PauseMenuPanel.GetComponent<PauseMenuController>().DoReturnToGame();
             Check(Instance.personalPauseActive && !GameUIRoot.Instance.menuVisible,
-                "real patched return button defers personal input release");
+                "return-call shell transpiled by real Harmony defers personal input release");
             int updates = GameManager.Instance.updates;
             GameManager.Instance.InvariantUpdate();
             Check(GameManager.Instance.updates == updates && Instance.personalPauseActive,
@@ -72,12 +72,17 @@ namespace EtgMultiplayer
                         && foyer.selected == 0 && !foyer.flags[0].overhead,
                         "personal menu blocks native foyer navigation and confirmation " + role);
                 }
-                actions.SelectRight.pressed = false;
+                actions.SelectRight.pressed = actions.MenuSelectAction.pressed = false;
                 ClosePersonalMenu();
+                actions.MenuSelectAction.pressed = true;
                 Check(routine.MoveNext() && foyer.selected == 0 && foyer.flags[0].selectionsChecked == 1,
                     "native pauseMenuWasJustOpen suppresses first confirmation after closing " + role);
+                actions.MenuSelectAction.pressed = false;
+                Check(routine.MoveNext() && foyer.selected == 0, "released confirmation keeps native foyer pending " + role);
+                actions.MenuSelectAction.pressed = true;
                 Check(routine.MoveNext() && foyer.selected == 1,
                     "native foyer confirmation resumes after closing frame " + role);
+                actions.MenuSelectAction.pressed = false;
                 Check(!routine.MoveNext(), "native foyer exits after selected callback " + role);
             }
         }
@@ -92,11 +97,17 @@ namespace EtgMultiplayer
             routine.MoveNext();
             Check(actions.MenuSelectAction.reads == 0 && foyer.selected == 0,
                 "world pause blocks native foyer input without a personal menu");
+            actions.MenuSelectAction.pressed = false;
             GameUIRoot.Instance.PauseMenuPanel.GetComponent<PauseMenuController>().DoReturnToGame();
             Check(!GameManager.Instance.IsPaused && GameManager.Instance.unpauses == 1,
                 "offline return button retains native unpause");
+            actions.MenuSelectAction.pressed = true;
             routine.MoveNext(); Check(foyer.selected == 0, "offline native closing-frame confirmation remains suppressed");
+            actions.MenuSelectAction.pressed = false;
+            routine.MoveNext();
+            actions.MenuSelectAction.pressed = true;
             routine.MoveNext(); Check(foyer.selected == 1, "offline selection resumes after native pause");
+            actions.MenuSelectAction.pressed = false;
         }
         private static IEnumerator StartWheel(PlayerController player)
         {
@@ -133,7 +144,13 @@ namespace EtgMultiplayer
                     "wheel cleanup preserves personal recovery and results locks " + role);
                 Check(Instance.personalGunSelectSources.Count == 0 && BraveTime.registrations == 1 && BraveTime.clears == 0
                     && BraveTime.multipliers.ContainsKey(unrelated), "network wheel pairs local time ownership without touching other multipliers " + role);
-                CompleteWheel(routine); ClosePersonalMenu();
+                Check(GameUIRoot.Instance.menuVisible && Instance.personalPauseActive && Instance.personalPauseClosedFrame == -1,
+                    "wheel folding yield keeps personal menu open " + role);
+                CompleteWheel(routine);
+                Check(GameUIRoot.Instance.menuVisible && Instance.personalPauseActive && Instance.personalPauseClosedFrame == -1,
+                    "completed wheel leaves personal menu open until explicit close " + role);
+                actions.GunDownAction.pressed = actions.GunQuickEquipAction.pressed = false;
+                ClosePersonalMenu();
                 Check(player.locks.Count == 2 && player.locks.Contains("etgm-reconnect") && player.locks.Contains("etgm-results")
                     && BraveInput.instance.flushes == 1, "menu release preserves independent gameplay locks " + role);
                 IEnumerator reopened = StartWheel(player);
@@ -163,7 +180,13 @@ namespace EtgMultiplayer
                         "menu input during unfolding leaves final selection unchanged and preserves native quick equip " + role + "/" + shortTap);
                     Check(BraveTime.registrations == 0 && BraveTime.clears == 0 && Instance.personalGunSelectSources.Count == 0,
                         "unfolding exit pairs local wheel multiplier ownership " + role + "/" + shortTap);
+                    Check(GameUIRoot.Instance.menuVisible && Instance.personalPauseActive && Instance.personalPauseClosedFrame == -1,
+                        "unfolding exit keeps personal menu open during final folding " + role + "/" + shortTap);
                     CompleteWheel(routine);
+                    Check(GameUIRoot.Instance.menuVisible && Instance.personalPauseActive && Instance.personalPauseClosedFrame == -1,
+                        "completed unfolding exit leaves personal menu open until explicit close " + role + "/" + shortTap);
+                    actions.GunDownAction.pressed = actions.GunQuickEquipAction.pressed = false;
+                    ClosePersonalMenu();
                 }
         }
         private static void WheelNavigation()
@@ -187,6 +210,7 @@ namespace EtgMultiplayer
                     input.ActiveActions.GunUpAction.pressed = input.ActiveActions.GunDownAction.pressed = false;
                     if (input.ActiveActions.Device != null) input.ActiveActions.Device.DPadRight.pressed = false;
                     routine.MoveNext();
+                    if (input.ActiveActions.Device != null) input.ActiveActions.Device.LeftStickDown.raw = 0f;
                     input.ActiveActions.GunQuickEquipAction.pressed = false;
                     Check(routine.MoveNext() && player.changes == 1 && player.cachedGuns == 1
                         && player.shift == (navigation == "up" || navigation == "stick" ? -1 : 1)
@@ -228,6 +252,7 @@ namespace EtgMultiplayer
                     "native wheel exit condition reaches paired cleanup " + reason);
                 Check(player.quickEquips == (reason == "short-tap" ? 1 : 0), "native short-tap threshold remains unchanged " + reason);
                 CompleteWheel(routine);
+                actions.GunQuickEquipAction.pressed = false;
             }
             Fresh("host"); PlayerController primary = GameManager.Instance.PrimaryPlayer;
             IEnumerator active = StartWheel(primary); Instance.sessionStarted = false;
@@ -240,7 +265,7 @@ namespace EtgMultiplayer
             try
             {
                 Fresh("host"); Harmony harmony = new Harmony("etgm.1083.personal-menu");
-                Instance.InstallPersonalPauseHooks(harmony); Instance.InstallPersonalGunSelectHooks(harmony);
+                Instance.InstallPersonalGunSelectHooks(harmony); Instance.InstallPersonalPauseHooks(harmony);
                 FoyerMenus(); OfflinePause(); WheelMenus(); WheelOpeningMenu(); WheelNavigation(); WheelExitPaths();
                 Console.WriteLine("PERSONAL_MENU_INPUT checks=" + checks + " failures=0 boundary=NATIVE_COROUTINES_ENGINE_ENDPOINTS");
                 return 0;

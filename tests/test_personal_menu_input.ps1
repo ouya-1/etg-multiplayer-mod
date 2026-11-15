@@ -4,7 +4,7 @@ param(
     [string]$GameDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
     [string]$DecompiledDirectory,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('none', 'missing-foyer', 'missing-wheel', 'world-pause', 'missing-time-hook', 'early-menu-unlock')]
+    [ValidateSet('none', 'missing-foyer', 'missing-wheel', 'world-pause', 'missing-time-hook', 'early-menu-unlock', 'wheel-hides-menu')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -14,6 +14,7 @@ $expectedFailures = @{
     'world-pause' = 'FAIL world pause blocks native foyer input without a personal menu'
     'missing-time-hook' = 'FAIL network wheel pairs local time ownership without touching other multipliers host'
     'early-menu-unlock' = 'FAIL same-frame invariant update cannot clear menu input lock'
+    'wheel-hides-menu' = 'FAIL completed wheel leaves personal menu open until explicit close host'
 }
 $SourceDirectory = [IO.Path]::GetFullPath($SourceDirectory)
 if (Test-Path -LiteralPath (Join-Path $SourceDirectory 'src/EtgMultiplayerPersonalPause.cs')) {
@@ -107,6 +108,10 @@ foreach ($native in @(@('Foyer', 'HandleCharacterSelect'), @('GameUIRoot', 'Hand
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.NameColonSyntax]
     } | Sort-Object { $_.Span.Start } -Descending)
     foreach ($label in $labels) { $text = $text.Remove($label.Span.Start - $method.Span.Start, $label.Span.Length) }
+    if ($NegativeControl -eq 'wheel-hides-menu' -and $native[1] -eq 'HandleMetalGearGunSelect') {
+        $text = Replace-Once $text 'ammoController.GunAmmoCountLabel.IsVisible = true;' `
+            'ammoController.GunAmmoCountLabel.IsVisible = true; HidePauseMenu();'
+    }
     $generated += 'public partial class ' + $native[0] + ' {' + $text + "}`n"
 }
 Assert-NoReparseAncestors $output
@@ -123,6 +128,7 @@ $result = [ordered]@{
     compileExit = $null; testExit = $null; cleanup = 'NOT_RUN'; outputOwner = $owner
     cleanupFiles = @($scratch | ForEach-Object { [IO.Path]::GetFileName($_) })
     nativeUnityExecution = $false; gameAssemblyLoaded = $false; realHarmony = $true; window = 'NOT_USED'
+    inputEndpointBoundary = 'BraveInput.Flush only records the call and preserves ActiveActions; cases explicitly release their keys. DoReturnToGame is a return-call shell transpiled by real Harmony, not the full native button handler. Installers run gun-select then personal-pause, matching the product menu installer.'
     boundary = 'Both complete product personal pause and gun select partial classes execute, including actual installers against real Harmony. Complete native Foyer.HandleCharacterSelect and GameUIRoot.HandleMetalGearGunSelect execute with their compiler-generated MoveNext methods patched by the product installers. Only named argument labels are removed for C#5 syntax compatibility; statement order and business branches are unchanged. No manually copied input predicates or synthetic MoveNext. GameManager Pause/Unpause/InvariantUpdate, UI rendering/animation/materials, input devices, player overrides/ChangeGun/quick-equip, selected-character creation and time multiplier writes are observable endpoints. Foyer OnSelectedCharacter is an endpoint, not character instantiation or scene loading. Coroutine scheduler consumes endpoint folding immediately; native outer iterators are stepped manually, no Unity timing/pixels or engine input acceptance. Tests preserve independent results/recovery override keys but do not execute settlement or recovery services. Existing <=1-gun native early exit is outside cases; wheel cases use three guns as admitted by native trigger. No Steam or full native game execution.'
 }
 try {
