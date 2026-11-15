@@ -40,8 +40,11 @@
 | Bello 表现包写个人解锁（撤回） | 初审按“未参与开枪”判缺陷过宽。独立回读#442正文/4评论及原生ShopItemController:155、BaseShopController:766：共享Gone对本地未解锁Payday货物本来就写旗，无开枪者或实际购买要求。保留现役行为，不私加参与掩码；货位索引错配另需正常反例，本轮未证。 |
 | #1001 Daisuke客机付费模式被主机覆盖 | **PR1017合入，3/3关闭。** 具名TakeConsumable付款拦客机并RESTART→Idle/End后提示房主发起，保主机/单机和其它服务。实际付款/收尾方法配真实Harmony回归112项修前51失败→候选0；FSM调度/存档/UI仍为替身，完整编译及独核完成。 |
 | #1013 客机卖出缺PitDweller原生回应 | **PR1020合入，3/3关闭。** 在操作者客机当前楼层成功终包/缩小完成时发一次原生playerSoldSomething，不重跑出售/金币；旁观客机无新增，主机原生回应保留。具名PitDweller Passive/Unlocked资产已绑，116项修前4失败→0、两个负控分别4/8失败，完整489源编译0错/102警告及独核完成；实际FSM/UI未验。 |
-| #1021 Tinker合法空选项事件被拒 | 移除两行误拒，保数组/索引/选中事件身份及会话租约检查；四层16个实际顺序状态[空,"no"]与PlayMaker null语义已绑。65项修前12失败→0、14真负控、最新compat285组合489源编译0错/102警告及175项IL/0失败、独核完成，待PR。实际FSM/付款/四层解锁未验。[证据](evidence-npc-audit-20261115/tinker-inputs.md)。 |
+| #1021 Tinker合法空选项事件被拒 | **PR1025合入，3/3关闭。** 移除两行误拒，保数组/索引/选中事件身份及会话租约检查；四层16个实际顺序状态[空,"no"]与PlayMaker null语义已绑。65项修前12失败→0、14真负控、compat285组合489源编译0错/102警告及175项IL/0失败、独核完成。实际FSM/付款/四层解锁未验。[证据](evidence-npc-audit-20261115/tinker-inputs.md)。 |
 | Ox同层新进程恢复遗漏持有物 | 415/416存入additionalItems，现client journal只收普通装备，新玩家同层恢复不重装这两件。已核持有状态丢失，尚未核重新领取是否可达，不称永久任务丢失；同玩家短断线不清该列表、原生跨层清空与CurrentRobotArmFloor生成规则保留。 |
+| Bowler入口彩虹箱两端存在性不一致 | 免费开关只写本机rainbowRunToggled，普通楼层描述符不携带它；原生Dungeon按各端IsRainbowRun生成入口箱。主机有/客机无时开箱重放找不到源，反向则客机请求主机不存在的箱。现RainbowLoot个人选择通道已存在，不误报彩虹奖励全缺。修法需与并行#1018描述符变更衔接。 |
+| Tonic恢复后Turbo修饰丢失 | 原生LateUpdate把ignoredForSaveData修饰加入ownerless列表并缓存三个引用；ApplyRecoveryInventory重建列表却留下缓存，后续原生不重加。真实同一玩家恢复即可发生，与虚构换玩家case不同。隔离候选正在同步该缓存生命周期，尚未验收。普通开关免费，付费是个人镀金，不按无效模式费用处理。 |
+| Sorceress祝福不同（反证） | 实际6 Meta购买本人CharacterUsesRandomGuns，#575/#634允许主客祝福不同，现恢复已有个人flags捕获/还原；不能把个人祝福未复制主机当缺陷。监牢→前厅与所有模式组合仍未全核。 |
 
 旧 `solutionSpace/NPC-10-mode-services-trace.md` 已从当前树退役，原件可在不可变提交`6fdf819d`同路径查阅，不改写其历史结论。现役`ChallengeRoomTransport`发送/采纳ChallengeMode，`BossRushFloors`与Floors承接主机路线，不能再用“无模式支持”描述现状；本轮Daisuke只修客机无效付款。Turbo/Rainbow/Sorceress剩余组合仍需逐项核实，不由已有模式通道推定全通过。NPC专测其它旧runner仍有取消的哈希和过时格式依赖，使用前逐个迁移，不盲跑整套。
 
