@@ -137,6 +137,7 @@ namespace EtgMultiplayer
                 | (player.CharacterUsesRandomGuns ? 2 : 0) | (player.HasTakenDamageThisRun ? 4 : 0)
                 | (player.HasFiredNonStartingGun ? 8 : 0) | (player.GetComponent<Bloodthirst>() != null ? 16 : 0)
                 | (player.IsTemporaryEeveeForUnlock ? 32 : 0));
+            result.flags |= CaptureNpcOxItems(player);
             result.mastery = player.MasteryTokensCollectedThisRun;
             result.challenge = CaptureRecoveryChallengeMode();
             result.health = player.healthHaver.GetCurrentHealth();
@@ -167,7 +168,7 @@ namespace EtgMultiplayer
         {
             RequireRecovery(inventory != null, "Missing recovery inventory.");
             RequireRecovery(Enum.IsDefined(typeof(PlayableCharacters), (int)inventory.character)
-                && Enum.IsDefined(typeof(ChallengeModeType), inventory.challenge) && (inventory.flags & ~63) == 0,
+                && Enum.IsDefined(typeof(ChallengeModeType), inventory.challenge),
                 "Invalid recovery character.");
             RequireRecovery(IsFinite(inventory.health) && inventory.health >= 0f && inventory.health <= 1000f
                 && IsFinite(inventory.armor) && inventory.armor >= 0f && inventory.armor <= 1000f,
