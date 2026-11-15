@@ -382,6 +382,7 @@ namespace EtgMultiplayer
         private int inventoryRestores;
         private static bool NativePlayerInputReady(PlayerController player) { return player.CurrentInputState == PlayerInputState.AllInput; }
         private static void ValidateClientRecoveryAssets(ClientRecoveryJournal journal) { }
+        private void PrepareNpcOxRecovery(ClientRecoveryJournal journal) { }
         private static byte[] EncodeClientJournal(ClientRecoveryJournal journal) { return BitConverter.GetBytes(journal.floor); }
         private void ApplyRecoveryInventory(PlayerController player, RecoveryInventory inventory)
         {
