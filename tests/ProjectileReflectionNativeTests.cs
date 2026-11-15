@@ -8,7 +8,7 @@ using UnityEngine;
 
 namespace UnityEngine
 {
-    public struct Vector2
+    public partial struct Vector2
     {
         public float x, y;
         public Vector2(float x, float y) { this.x = x; this.y = y; }
@@ -42,7 +42,7 @@ namespace UnityEngine
         public Quaternion rotation { set { eulerAngles.z = value.z; } }
     }
     public static class Time { public static float unscaledTime = 10f; }
-    public static class Mathf
+    public static partial class Mathf
     {
         public static int Clamp(int x, int a, int b) { return Math.Max(a, Math.Min(b, x)); }
         public static float Clamp(float x, float a, float b) { return Math.Max(a, Math.Min(b, x)); }
@@ -69,7 +69,7 @@ public sealed class GameManager
     public PlayerController PrimaryPlayer;
 }
 public sealed class AIShooter { public Action<Projectile> PostProcessProjectile; }
-public sealed class SpeculativeRigidbody
+public sealed partial class SpeculativeRigidbody
 {
     public bool enabled = true;
     public Vector2 Velocity = new Vector2(10f, 0f);
@@ -131,6 +131,7 @@ public sealed partial class Projectile
     public CoreDamageTypes damageTypes;
     public bool enabled = true, collidesWithPlayer = true, collidesWithEnemies, collidesWithProjectiles;
     public bool IsBlackBullet;
+    public bool IsReflectedBySword { get; set; }
     // The shipped Projectile exposes the id of the sword slash that last reflected
     // it as an Int32 property with a real get_/set_ accessor pair and no backing
     // field of the same name. A plain field would let the stand-in compile while

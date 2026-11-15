@@ -285,13 +285,13 @@ namespace EtgMultiplayer
         //   读写两侧都掩码）。旧包那一字节本来就是 0 ⇒ 读作"无状态"；潜行**不占**这一位
         //   （它早已在 `PLAYER_STATE[6] & 0x04 = FlagStealthed` 上）。纯表现层，不参与任何判定。
         //
-        // P5-6 全 20 项属性（19 项终值）：`MsgPlayerStats`（0x94，client→host，floor，**103** 字节）
-        //   与 `MsgPlayerStatsSnapshot`（0x95，host→all，floor，`12 + 99×count`，count ≤ 4）。
-        //   0x94 = `[0..3] magic | [4] 0x94 | [5] slot | [6] count(=19) | [7] ProtocolRevision |
-        //   [8+5i..12+5i] {statIndex u8, value f32}`；19 个索引固定为
-        //   {0,1,2,3,4,5,6,8,9,10,11,12,15,16,17,18,21,22,28}（`StatType` 实测 **31** 项，Curse=14 不发
-        //   ——它的权威仍在 vitals `offset+2`）。0x95 每条记录 99 字节 = {slot u8, count u8, reserved u16,
-        //   19×{idx u8, f32}}。真源 `PlayerStatsWire`。
+        // P5-6 属性终值：`MsgPlayerStats`（0x94，client→host，floor，**108** 字节）
+        //   与 `MsgPlayerStatsSnapshot`（0x95，host→all，floor，`12 + 104×count`，count ≤ 4）。
+        //   0x94 = `[0..3] magic | [4] 0x94 | [5] slot | [6] count(=20) | [7] ProtocolRevision |
+        //   [8+5i..12+5i] {statIndex u8, value f32}`；20 个索引固定为
+        //   {0,1,2,3,4,5,6,8,9,10,11,12,15,16,17,18,21,22,28,25}（末项为蓄力倍率，Curse=14 不发
+        //   ——它的权威仍在 vitals `offset+2`）。0x95 每条记录 104 字节 = {slot u8, count u8, reserved u16,
+        //   20×{idx u8, f32}}。真源 `PlayerStatsWire`。
         //
         // P5-7 神龛框架（**路线 B**，从而零升版）：`MsgShrineUse`（0x96，client→host，floor，**28** 字节）
         //   `[0..3] magic | [4] 0x96 | [5] slot | [6] flags | [7] ProtocolRevision | [8..11] shrineId u32 |
@@ -692,7 +692,7 @@ namespace EtgMultiplayer
         // 十一Past/Super进度kind2..10；Day仍kind1，消息号不变。
         // #940: compatibility 281 carries actual Trigger forceZ, height and signed launcher boost;
         // shard records 24→28B and death-drop records 28→32B; gameplay wire byte255 stays unchanged.
-        public const int CompatibilityRevision = 294;
+        public const int CompatibilityRevision = 295;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

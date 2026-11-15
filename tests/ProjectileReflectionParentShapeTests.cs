@@ -58,7 +58,6 @@ public sealed partial class PlayerController
 
 public sealed partial class AIActor { public bool IsNormalEnemy = true; }
 public sealed partial class Sprite { public Vector2 WorldCenter; }
-public sealed partial class Projectile { public bool IsReflectedBySword = true; }
 
 public partial class PassiveReflectItem
 {
@@ -262,7 +261,8 @@ namespace EtgMultiplayer
 
         private static Projectile ParentShapeShot(GameActor owner, float x = 0.5f, float y = 0f)
         {
-            Projectile p = new Projectile { Owner = owner, Shooter = owner == null ? null : owner.specRigidbody };
+            Projectile p = new Projectile { Owner = owner, Shooter = owner == null ? null : owner.specRigidbody,
+                IsReflectedBySword = true };
             p.specRigidbody.projectile = p;
             p.sprite.WorldCenter = new Vector2(x, y);
             return p;
