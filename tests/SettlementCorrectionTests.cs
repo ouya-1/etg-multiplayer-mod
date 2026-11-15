@@ -9,6 +9,12 @@ namespace EtgMultiplayer
     public struct PeerHandle { public int id; }
     public static class Screen { public static int width = 1280; }
     public static class Time { public static float unscaledTime = 30f; }
+    public sealed class GameManager
+    {
+        public static GameManager Instance = new GameManager();
+        public int pauses;
+        public void PauseRaw(bool preventUnpausing) { pauses++; }
+    }
     public static class Mathf
     {
         public static float Max(float first, float second) { return Math.Max(first, second); }
@@ -22,7 +28,13 @@ namespace EtgMultiplayer
         private const float PeerTimeout = 10f;
         private const int PerfReceiveBucketMs = 1;
         private bool IsClient, hosting, settlementFinalized, settlementPending, settlementVisible;
+        private bool testSlotOneConnected = true;
         private bool sessionStarted = true, panelOpen, nativeDeathPageOwnsSettlement, gameOverRequested;
+        private bool victorySettlementRequested, settlementPanelRetired, hostFloorLoading;
+        private int teamCloneSlot;
+        private uint rosterRevision = 5;
+        private string deathSummaryOpenReport;
+        private readonly Dictionary<int, object> rescueChannels = new Dictionary<int, object>();
         private uint sessionTick = 20, statsRevision = 10, settlementRevision, closingStatsRevision;
         private uint settlementFreezeTick, settlementMembershipRevision;
         private long appliedHitOrdinal = 4, settlementCommitCut, settlementIncompleteBacklog, bossesKilled;
@@ -88,12 +100,16 @@ namespace EtgMultiplayer
         private int controlFreezes;
         private PlayerRunStats GetRunStats(int slot) { return runStats[slot]; }
         private Guid ParticipantForSlot(int slot) { return runStats[slot].participantId; }
-        private bool CoopSlotConnected(int slot) { return slot <= 1; }
+        private bool CoopSlotConnected(int slot) { return slot == 0 || slot == 1 && testSlotOneConnected; }
         private bool ParticipantSlotReserved(int slot) { return slot <= 1; }
         private bool LocalVitalsReady() { return true; }
         private bool RosterAllDead() { return false; }
-        private bool FinalReportsReady() { return true; }
-        private void BeginSettlement(byte reason) { throw new InvalidOperationException("Unexpected pending fixture path"); }
+        private bool TryBeginHeroSacrifice() { return false; }
+        private bool TryBeginTeamClone() { return false; }
+        private bool TryBeginGunSoulReset() { return false; }
+        private void CaptureSettlementPortraits() { }
+        private void CaptureRuntimeWeaponIcons() { }
+        private void RecordLocalSettlementDeath() { }
         private void RefreshCardData() { }
         private void LogRunStatsShares() { }
         private void EndHostCheckpoint() { }
@@ -152,8 +168,139 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(SettlementChecksum(packet)), 0, packet, SettlementChecksumOffset, 4);
             return packet;
         }
+
+        private static void CheckEntryAndClosing()
+        {
+            foreach (byte reason in new byte[] { 2, 3 })
+            {
+                Time.unscaledTime = 20f;
+                GameManager.Instance = new GameManager();
+                EtgMultiplayerPlugin host = Fixture(false, 0);
+                host.rescueChannels[1] = new object();
+                host.RequestVictorySettlement(reason);
+                Guid ending = host.settlementId;
+                Check(host.settlementPending && host.settlementVisible && ending != Guid.Empty
+                    && host.settlementReason == reason && host.settlementBranch == host.runBranchId
+                    && host.settlementMembershipRevision == 5 && host.settlementDrainStarted == 20f
+                    && host.finalReadyVitals.Count == 0 && host.rescueChannels.Count == 0,
+                    "real host entry creates closing ledger reason=" + reason);
+                Time.unscaledTime = 21f;
+                host.RequestVictorySettlement(reason);
+                Check(host.settlementId == ending && host.settlementDrainStarted == 20f
+                    && GameManager.Instance.pauses == 1, "repeated entry preserves ledger reason=" + reason);
+
+                EtgMultiplayerPlugin client = Fixture(true, 0);
+                client.RequestVictorySettlement(reason);
+                Check(client.settlementPending && client.settlementVisible && client.settlementId == Guid.Empty
+                    && client.settlementDrainStarted == -1f,
+                    "client entry waits without authority ledger reason=" + reason);
+                client.localVitals.sequence = 1;
+                client.TickSettlement(0.2f);
+                byte[] ready = client.sentPackets[client.sentPackets.Count - 1];
+                Check(ready[4] == MsgFinalStatsReady && BitConverter.ToUInt32(ready, 8) == 1,
+                    "client tick sends actual ready packet reason=" + reason);
+                host.HandleFinalStatsReady(ready, new PeerHandle { id = 2 });
+                host.TickSettlement(0.1f);
+                Time.unscaledTime = 21.1f;
+                host.TickSettlement(0.1f);
+                Time.unscaledTime = 21.7f;
+                host.TickSettlement(0.6f);
+                Check(host.settlementFinalized && host.settlementIntegrity == SettlementIntegrityDrained
+                    && host.settlementId == ending && host.settlementReason == reason,
+                    "stable confirmed run closes before deadline reason=" + reason);
+                client.HandleSettlement(host.finalSettlementPacket);
+                Check(client.settlementFinalized && client.settlementReason == reason
+                    && client.settlementId == ending && !client.settlementPending,
+                    "waiting client receives host final table reason=" + reason);
+            }
+
+            foreach (float start in new float[] { 0f, 40f })
+            foreach (byte reason in new byte[] { 1, 2, 3 })
+            foreach (string disturbance in new[] { "revision", "ready", "backlog", "unconfirmed", "missing", "missing-backlog", "unconfirmed-backlog" })
+            {
+                Time.unscaledTime = start;
+                EtgMultiplayerPlugin host = Fixture(false, 0);
+                host.BeginSettlement(reason);
+                Guid ending = host.settlementId;
+                PeerHandle source = new PeerHandle { id = 2 };
+                bool missing = disturbance.StartsWith("missing", StringComparison.Ordinal);
+                bool backlog = disturbance.Contains("backlog");
+                bool unconfirmed = disturbance.StartsWith("unconfirmed", StringComparison.Ordinal);
+                if (missing)
+                {
+                    host.testSlotOneConnected = false;
+                    host.peers.Remove(source);
+                }
+                else if (!unconfirmed)
+                {
+                    byte[] ready = BuildPacket(MsgFinalStatsReady, 1, Vector3.zero);
+                    Array.Copy(BitConverter.GetBytes(1u), 0, ready, 8, 4);
+                    host.HandleFinalStatsReady(ready, source);
+                }
+                if (backlog) host.deferredHostHitCount = 2;
+                string tag = " start=" + start + " reason=" + reason + " disturbance=" + disturbance;
+                bool earlyFinal = false;
+                for (int step = 1; step <= 24; step++)
+                {
+                    Time.unscaledTime = start + step * 0.25f;
+                    if (disturbance == "revision") host.statsRevision++;
+                    if (disturbance == "ready")
+                    {
+                        uint sequence = (uint)step + 1;
+                        host.playerVitals[1].sequence = sequence;
+                        byte[] ready = BuildPacket(MsgFinalStatsReady, 1, Vector3.zero);
+                        Array.Copy(BitConverter.GetBytes(sequence), 0, ready, 8, 4);
+                        host.HandleFinalStatsReady(ready, source);
+                    }
+                    host.TickSettlement(0.25f);
+                    if (step < 24 && host.settlementFinalized) earlyFinal = true;
+                }
+                bool waitsForAbsoluteDeadline = disturbance == "revision" || disturbance == "ready" || unconfirmed;
+                Check(!waitsForAbsoluteDeadline || !earlyFinal,
+                    "unsettled run waits until original deadline" + tag);
+                Check(host.settlementFinalized && !host.settlementPending && host.settlementId == ending
+                    && host.settlementReason == reason && host.finalSettlementPacket != null,
+                    "absolute closing deadline is not postponed" + tag);
+                if (host.finalSettlementPacket == null) continue;
+                Check(((host.settlementIntegrity & SettlementIntegrityUnconfirmedEnds) != 0) == unconfirmed
+                    && ((host.settlementIntegrity & SettlementIntegrityMissingEnd) != 0) == missing
+                    && host.settlementMissingSlots == (missing ? 2 : 0)
+                    && host.settlementUnconfirmedSlots == (unconfirmed ? 2 : 0)
+                    && host.settlementIncompleteBacklog == (backlog ? 2 : 0),
+                    "deadline preserves actual missing and backlog status" + tag
+                    + " actual=integrity:" + host.settlementIntegrity + ",missing:" + host.settlementMissingSlots
+                    + ",backlog:" + host.settlementIncompleteBacklog);
+                EtgMultiplayerPlugin client = Fixture(true, 0);
+                client.HandleSettlement(host.finalSettlementPacket);
+                Check(client.settlementFinalized && client.settlementReason == reason
+                    && client.settlementIntegrity == host.settlementIntegrity
+                    && client.settlementMissingSlots == host.settlementMissingSlots
+                    && client.settlementUnconfirmedSlots == host.settlementUnconfirmedSlots
+                    && client.settlementIncompleteBacklog == host.settlementIncompleteBacklog,
+                    "deadline final table decodes at client" + tag);
+                if (backlog)
+                {
+                    host.deferredHostHitCount = 0;
+                    host.appliedHitOrdinal++;
+                    host.TickSettlement(0.35f);
+                    client.HandleSettlement(host.finalSettlementPacket);
+                    Check(host.settlementCorrectionsSent == 1 && host.settlementIncompleteBacklog == 0
+                        && ((host.settlementIntegrity & SettlementIntegrityUnconfirmedEnds) != 0) == unconfirmed
+                        && ((host.settlementIntegrity & SettlementIntegrityMissingEnd) != 0) == missing
+                        && host.settlementMissingSlots == (missing ? 2 : 0)
+                        && host.settlementUnconfirmedSlots == (unconfirmed ? 2 : 0)
+                        && client.settlementCorrectionsApplied == 1 && client.settlementIncompleteBacklog == 0
+                        && client.settlementIntegrity == host.settlementIntegrity
+                        && client.settlementMissingSlots == host.settlementMissingSlots
+                        && client.settlementUnconfirmedSlots == host.settlementUnconfirmedSlots,
+                        "backlog correction retains separate missing and unconfirmed facts" + tag);
+                }
+            }
+        }
+
         public static int Main()
         {
+            CheckEntryAndClosing();
             Check(SettlementHeaderSize == 88 && StatsRecordSize == 268, "boss-and-duration header and existing records");
             foreach (byte reason in new byte[] { 1, 2 })
             {
