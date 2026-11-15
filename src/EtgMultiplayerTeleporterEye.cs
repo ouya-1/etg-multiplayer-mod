@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using Dungeonator;
 using HarmonyLib;
 using Pathfinding;
@@ -8,6 +9,8 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private ClientJournalRestore pendingTeleporterJournalPosition;
+
         private void InstallTeleporterEyeHooks(Harmony harmony)
         {
             harmony.Patch(AccessTools.Method(typeof(Dungeon), "AddRuntimeRoom",
@@ -34,6 +37,28 @@ namespace EtgMultiplayer
                 TargetX = __result.area.basePosition.x, TargetY = __result.area.basePosition.y,
                 Width = __result.area.dimensions.x, Height = __result.area.dimensions.y
             });
+        }
+
+        private void TickTeleporterJournalPosition()
+        {
+            ClientJournalRestore restore = pendingTeleporterJournalPosition;
+            if (restore == null) return;
+            GameManager manager = GameManager.Instance;
+            if (!sessionStarted || sessionEpoch != restore.epoch || myFloor != restore.floor
+                || manager == null || manager.Dungeon == null || manager.Dungeon.data != restore.data
+                || manager.PrimaryPlayer != restore.player || restore.player == null
+                || restore.player.transform.position != restore.positionBeforeRoomReplay)
+                pendingTeleporterJournalPosition = null;
+        }
+
+        private IEnumerator RestoreTeleporterJournalPosition(ClientJournalRestore restore)
+        {
+            yield return new WaitForSeconds(0.25f);
+            TickTeleporterJournalPosition();
+            if (pendingTeleporterJournalPosition != restore) yield break;
+            pendingTeleporterJournalPosition = null;
+            restore.player.WarpToPoint(restore.snapshot.position, false, true);
+            PersistClientRecovery();
         }
     }
 }

@@ -318,6 +318,7 @@ namespace EtgMultiplayer
 
         private void TickDrillRooms()
         {
+            TickTeleporterJournalPosition();
             if (!sessionStarted || CheckpointLocalBlocked) return;
             GameManager manager = GameManager.Instance;
             if (manager == null || manager.Dungeon == null || manager.IsLoadingLevel) return;
@@ -357,7 +358,19 @@ namespace EtgMultiplayer
             if (value.Operation == DrillRoomOperation.CreepyEye)
             {
                 drillReplayCreation = value;
-                try { CreateTeleporterEyeRoom(); }
+                try
+                {
+                    RoomHandler eye = CreateTeleporterEyeRoom();
+                    ClientJournalRestore restore = pendingTeleporterJournalPosition;
+                    if (restore != null)
+                    {
+                        IntVector2 position = restore.snapshot.position.ToIntVector2(VectorConversions.Floor);
+                        DungeonData data = manager.Dungeon.data;
+                        if (data.CheckInBoundsAndValid(position) && data[position].type == CellType.FLOOR
+                            && data[position].parentRoom == eye)
+                            StartCoroutine(RestoreTeleporterJournalPosition(restore));
+                    }
+                }
                 finally { drillReplayCreation = null; }
                 pendingDrillRoomEvents.Remove(value.Sequence);
                 drillRoomAppliedSequence = value.Sequence;
@@ -506,6 +519,7 @@ namespace EtgMultiplayer
 
         private void ClearDrillRooms()
         {
+            pendingTeleporterJournalPosition = null;
             IEnumerable<DrillTransitionContext> contexts = IsClient
                 ? (IEnumerable<DrillTransitionContext>)drillClientRooms.Values : drillHostRooms.Values;
             foreach (DrillTransitionContext context in contexts)

@@ -199,6 +199,7 @@ namespace EtgMultiplayer
 
         private ClientRecoveryJournal CaptureClientJournal()
         {
+            TickTeleporterJournalPosition();
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             RequireRecovery(player != null && player.carriedConsumables != null,
                 "Native wallet is not ready to save.");
@@ -214,6 +215,8 @@ namespace EtgMultiplayer
             journal.nativeSaveSlot = SaveManager.CurrentSaveSlot;
             journal.epoch = sessionEpoch; journal.floor = myFloor; journal.address = ConnectionText(manualPeer);
             journal.position = player.transform.position;
+            if (pendingTeleporterJournalPosition != null)
+                journal.position = pendingTeleporterJournalPosition.snapshot.position;
             journal.inventory = CaptureRecoveryInventory(player);
             journal.npcContributions.AddRange(CaptureNpcContributions(journal.inventory));
             journal.npcTransactions = CaptureLocalNpcTrades();
