@@ -1,8 +1,33 @@
 # Ox 个人来源专测输入与边界
 
-2026-11-15，refs #1091（父票 #10，产品 WIP PR1093）。测试作者树 `etgm-npc-ox-source-tests-20261115`，分支 `test/npc-ox-source-20261115`；产品基线 `ea90fe4d42902cda4110b5c14a82a9c3ceaffc86`，即自然消失终态 r4。只增加本说明、`NpcOxSourceTests.cs`、`test_npc_ox_sources.ps1`。本提交不合并、推送或修改产品。
+2026-11-15，refs #1091（父票 #10，产品 WIP PR1093）。测试作者树 `etgm-npc-ox-source-tests-20261115`，分支 `test/npc-ox-source-20261115`；产品基线 `ea90fe4d42902cda4110b5c14a82a9c3ceaffc86`，即自然消失终态 r4。夹具提交仅增加本说明、`NpcOxSourceTests.cs`、`test_npc_ox_sources.ps1`；本次证据提交只更新本说明，不改夹具、runner 或产品，不合并或推送。
 
-状态：**NOT_RUN**。作者只做 PowerShell AST、C# syntax 和具名成员提取静核，没有编译、执行夹具或运行 Unity/游戏。独立执行尚未提供 compile/test/runner exit、case/check/failure 或 warning 数；本文用例不是实测。票面由主代理维护，维持 0/4，不复用旧 41/69/477 等结果。未用 WINDOW。
+冻结提交 `69b2a2d73eca51c1912cf70c06cac993e66e5dbc` 交付时为 **NOT_RUN**；作者只做 PowerShell AST、C# syntax 和具名成员提取静核，没有自行编译或执行。其后主代理完成首独立正控、七个具名负控与 r4 产品完整编译，实际结果见下表。票面由主代理统一维护，本记录不自行勾验收，不复用旧 41/69/477 等结果。未运行 Unity/游戏，未用 WINDOW。
+
+## 已收到的独立结果
+
+2026-11-15，作者只读核对九份现成 `result.json`，以及正控和七个负控的 `test.log`，没有重跑。正控和七个负控的实际 SourceDirectory 均为本测试树、sourceHead 均为 `69b2a2d7`，该提交仅增加三个 tests 文件，产品仍为 `ea90fe4d`。
+
+| 轮次与输入 | 实际结果 | 退出 | 清理与保留 |
+|---|---|---|---|
+| 夹具 `69b2a2d7`，Case=All / Mutation=None，产品 r4 | 18 cases / 150 checks / 0 failures / 0 infrastructure；Emit 0 errors / 116 warnings | Emit=0、test=0；result runnerExit=0，主代理另明确确认真实 outer=0 | REMOVED_SCRATCH；只读确认 scratch 不存在；日志和 result 保留 |
+| 产品 `ea90fe4d` 完整编译 | 502 sources / 18 references / 63 PNG resources；0 errors / 102 warnings | compiler=0，terminal=EXITED；该 result 未单列 outer，本次不据此推断 | cleanup=DELETED、confirmed=true、residual=[]；候选 DLL 保留 |
+
+正控输出：`C:/Users/admin/AppData/Local/Temp/etgm-npc-ox-sources-4c5e0585368345f79cc3002c737da4f1`，含 `result.json`、`compile.log`、`test.log`、`test.err.log`。完整编译输出：`C:/Users/admin/AppData/Local/Temp/issue4-candidate-build-160589afa69640c1bd5d5ba23656550e`，含 `result.json` 和保留的 `EtgMultiplayerMod.dll`；安装主仓 builder toolHead=`4edd143c4231503787187df3423c985553c0233b`。
+
+七个负控均有效命中各自具名行为失败：每轮 Emit=0、0 errors、116 warnings、test=1、result runnerExit=1、infrastructure=0，主代理另逐轮明确确认实际 outer=1；日志均出现下文负控表要求的目标 FAIL，`negativeControl.confirmed=true`。各原始 result 的 status 均保留 **FAILED**，表示预期的产品变异行为红，不改写为正控 PASSED。所有轮次 cleanup=REMOVED_SCRATCH，作者只读确认七个 scratch 均不存在；原日志与失败结果保留。
+
+| Mutation | 实际 Case | cases / checks / failures | 独占输出绝对路径 |
+|---|---|---|---|
+| PersonalFlag | Authority | 1 / 8 / 3 | `C:/Users/admin/AppData/Local/Temp/etgm-npc-ox-sources-104577efcef9421aa985c88a8b4188f1` |
+| DeathHook | Native | 8 / 22 / 8 | `C:/Users/admin/AppData/Local/Temp/etgm-npc-ox-sources-527d5aac60494fa3b297a40ebaf36d5a` |
+| SourceLoss | Loss | 3 / 28 / 8 | `C:/Users/admin/AppData/Local/Temp/etgm-npc-ox-sources-d01aaf301adc4f20a88b09e57d6bc6b1` |
+| CaptureLoss | Loss | 3 / 28 / 1 | `C:/Users/admin/AppData/Local/Temp/etgm-npc-ox-sources-f4d7526a2cdb4d39bd48e3825da5233a` |
+| ReportLoss | Loss | 3 / 28 / 3 | `C:/Users/admin/AppData/Local/Temp/etgm-npc-ox-sources-065ffbfd1b0349628561b3eff1e1f590` |
+| Prepare | Restore | 5 / 44 / 1 | `C:/Users/admin/AppData/Local/Temp/etgm-npc-ox-sources-318c8d3e97f9415d8dcfe4d3c2498f83` |
+| Clear | Restore | 5 / 44 / 3 | `C:/Users/admin/AppData/Local/Temp/etgm-npc-ox-sources-44cb45281892451b91de31e34193ed2d` |
+
+每个负控目录均保留 `result.json`、`compile.log`、`test.log`、`test.err.log`。以上只覆盖冻结 r4 输入；不声称覆盖主线已告知的 `1e7cb814` / compat302 或待 Gunsling14 合入后分配的最终 Ox schema。后续 schema 组合由主线另协调，不因本次证据更新重跑任何已结束测试或构建。
 
 ## 独立执行
 
@@ -76,7 +101,7 @@ transport 收的是实际内包，使用受控 peer/participant/process/binding 
 
 Forge Blacksmith/ArmPoint 和 placeable prefab 由具名替身建模；真正 giver.Start/Interact、LootEngine grant、Pickup 是原生方法。SetFlag 的持久化/成就副作用、通知显示、普通币/自定义掉落是受控边界；普通币/自定义资产输入关闭，误入抛错。未为无关全通道增加替身。
 
-最终 schema、旧版本迁移、主机同层崩溃恢复、正式 full build、游戏/Steam/实机仍缺证。测试冻结不是产品验收。
+最终 schema、旧版本迁移、主机同层崩溃恢复、最终整合后的 full build、游戏/Steam/实机仍缺证。上表 r4 完整编译不代替最终整合构建；局部正控也不扩大本节替身边界。
 
 ## 输出和清理
 
