@@ -64,11 +64,13 @@
 
 补读其余21个bundle后，NPC前缀索引新增31个FSM对象/57动作类；另按真实TalkDoerLite组件扫描安装bundle，定位112个绑定，包含8个非NPC前缀对象。唯一未解析脚本引用为brave_resources_001的unity default resources外部资源，不冒完整覆盖。资产名称/数量仅导航；教程链、矿洞Manfred决斗与鼠偷取仍逐处核真实触发和现役消费者。Past控制器已有专用接管，不能因通用NPC表无名字报缺陷。详见[外围记录](evidence-npc-audit-20261115/peripheral-services.md)。主线已正常接入并行PR1080（`2fe41037`，compat301），未重复任何旧测试。
 
-商店#1101/PR1103为0/4，502源编译过。首All为23case123项/行为失败0但infra1，保INFRA_FAILED；修Codec场景碰撞中心后定向8/0及五有效负控完成。独核发现货单断言恒真、Transform模型不保世界位置及初始化/Bello重选/未Started FSM缺覆盖，正窄补新组；产品独核继续，不加未证Start死锁防护。Blockner#1106/PR1107仍0/3：五项真实缺陷返修后产品8ecd/测试e1f独立10case148/0、16有效负控及503源0错102警告完成，Popper已整票限定接受。现正常merge main52b4cb98，组合候选309/CJ15/HCP14待独立整编和合并窄核，旧结果不冒充组合；[证据](evidence-npc-audit-20261115/blockner-tests-freeze.md)。当前NPC二十六票合关，不是全量分母。
+商店#1101/PR1103为0/4，502源编译过。首All23case123项/行为0失败但infra1保留；Codec定向8/0及五有效负控完成。修货单断言、Transform模型及初始化/Bello重选/未Started FSM覆盖后，新Review五组43/0、十有效负控、夹具独核完成。产品另有两个确定阻断：满active购买自动Drop内过早Persist留混合快照，Bello真实Idlin/IsBetrayed六字符串和gun_idle未正确恢复；正由作者窄修，不加未证Start死锁防护。Blockner#1106/PR1107为0/3，五返修完成；产品8ecd2925/夹具e1f1868f独立10case148/0及十六有效负控、对应503源编译和整票静核接受。25dd1ff1兼容309/CJ15/HCP14组合独立510源编译0错103警告；续合新Steam主线，待最终合解窄核/编译。[证据](evidence-npc-audit-20261115/blockner-tests-freeze.md)。当前NPC二十六票合关，不是全量分母。
 
 继续确认Winchester、Lost、Synergrace和医生本人服务同层新进程缺口，实际FSM和正常反例见[外围记录](evidence-npc-audit-20261115/peripheral-services.md)。Winchester进入具名隔离实现，末发/结算仍须明确恢复边界；其它服务待最小完整候选后配Issue/PR，不将来源或旁观显示已验误作本人服务恢复已验。教程及鼠偷取审查继续，整体未完成。
 
 已为Winchester缺链建立[#1126](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1126)，验收限定为付款阶段/四靶状态/房型反弹参数/结算与奖励终态四项；对应修复PR待隔离实现，不以库存恢复或重新开始小游戏代替。
+
+鼠戒替换未领个人奖励新票#1128/WIP PR1129：原生HandleGrabby从prefab另生物品丢本人来源，主机会全队重掷、客机未领枪会被Drop/grounded链销毁；非枪不套该即时链。f628fbd3仅23行沿原SpawnInternal传目标合法来源，保原戒指消耗/同品质选择/统计与领取后分享。实际资产/IL独核、508源完整编译0错103警告完成，0/3待独立新机制夹具；不改共有物既有防鼠。医生本人正常/进行中服务恢复另隔离实现，来源及旁观显示已验范围不改。
 
 r1夹具归因已用保留scratch与当前文件直接diff确认：旧全局协程计数混入源箱动画，销毁源箱未停止它；新版按MonoBehaviour owner计数、销毁时取消源协程，并检查载体实际m_isSpawning。产品未加guard；新执行待回，不以模型修正倒改r1失败。
 

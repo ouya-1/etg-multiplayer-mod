@@ -19,7 +19,7 @@ namespace UnityEngine
     public struct Vector3 { public float x, y, z; public static Vector3 zero { get { return new Vector3(); } } }
     public sealed class Transform { public Vector3 position; }
     public sealed class GameObject { }
-    public static class Time { public static int frameCount; public static float unscaledTime; }
+    public static class Time { public static int frameCount; public static float unscaledTime, realtimeSinceStartup; }
 }
 public sealed class HealthHaver { public bool PreventAllDamage, IsDead; }
 public sealed class PlayerController
@@ -68,6 +68,8 @@ namespace EtgMultiplayer
         private PeerHandle manualPeer;
         private byte mySlot, lastSentIdentity = 255;
         private uint sessionEpoch, localOriginBinding, blankTransactionCounter, rosterRevision;
+        private uint clientReadyAdvertisedEpoch;
+        private int clientReadyAdvertisedFloor = -1;
         private Guid participantId = Guid.NewGuid(), wireSessionId = Guid.NewGuid(), admissionAttemptId = Guid.NewGuid();
         private int hostFloorCounter, myFloor;
         private bool pendingStartSeen, hasRosterRevision;
@@ -130,9 +132,13 @@ namespace EtgMultiplayer
         private int networkMenuBackFrame = -1;
         private bool steamJoining, connectionFromBrowser, browserCreatingRoom;
         private string steamJoinLobbyTarget;
-        private enum SteamLobbyPhase { CreatingLobby, Joined }
+#if STEAM_PENDING
+        private SteamLobbySession steamLobby;
+#else
+        private enum SteamLobbyPhase { Unavailable, Idle, CreatingLobby, SessionHandshake }
         private sealed class SteamLobby { public string CurrentLobbyId = ""; public SteamLobbyPhase Phase; }
         private SteamLobby steamLobby;
+#endif
         private readonly List<string> events = new List<string>();
         private readonly List<byte[]> sent = new List<byte[]>();
         private readonly List<PeerHandle> destinations = new List<PeerHandle>();
@@ -174,6 +180,7 @@ namespace EtgMultiplayer
         private void SetNetworkMenuView(NetworkMenuView view) { events.Add("view"); networkMenuView = view; }
         private void CloseNativeNetworkMenu(bool show) { menuCloses++; networkMenuView = NetworkMenuView.Closed; }
         private void LeaveTeamRoom() { teamLeaves++; }
+#if !STEAM_PENDING
         private void LeaveSteamLobby(string reason)
         {
             if (steamLeaveEndpoint != null) steamLeaveEndpoint(reason);
@@ -182,6 +189,7 @@ namespace EtgMultiplayer
             steamLeaves++; events.Add("steam");
             if (steamLobby != null) steamLobby.CurrentLobbyId = "";
         }
+#endif
         private bool ConnectionMatches(PeerHandle peer, string address) { return peer.ToString() == address; }
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
@@ -194,6 +202,7 @@ namespace EtgMultiplayer
         private void ReleaseSteamParticipant(Guid identity) { events.Add("release-steam-seat"); }
         private void InvalidatePingSlot(int slot) { }
         private void RemoveRemotePlayer(int slot) { remotePlayers.Remove(slot); }
+        private void RemoveDoctorParticipant(int slot) { events.Add("doctor-remove:" + slot); }
         private void DiscardConnectionWork(Peer peer) { events.Add("discard"); }
         private void DumpLinkLedger(Peer peer, string reason) { }
         private void ClearPingSnapshot() { }
@@ -216,7 +225,9 @@ namespace EtgMultiplayer
         private byte FoyerRushAssemblyMask() { return 0; }
         private bool SetSteamRoomJoinable(bool value, string phase) { return true; }
         private string SteamIdOfPeer(PeerHandle handle) { return handle.ToString(); }
+#if !STEAM_PENDING
         private bool IsExpectedSteamMember(string identity) { return true; }
+#endif
         private void SendLobbyState() { }
         private void SendLobbyReadyRequest() { }
         private void SendOwnLobbyName() { }
