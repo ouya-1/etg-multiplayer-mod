@@ -116,6 +116,7 @@ namespace EtgMultiplayer
             if (room == null || NetworkRoomKey(room.area.basePosition) != BitConverter.ToInt32(packet, 8)) return;
             if (packet[5] == ChallengeRoomWire.OwnerProfile)
             {
+                AcceptNpcGunslingTarget(BitConverter.ToInt32(packet, 28));
                 challengeOwnerProfiles[connection.assignedSlot] = new ChallengeParticipant
                 {
                     ReportedGunCount = BitConverter.ToUInt16(packet, 6),

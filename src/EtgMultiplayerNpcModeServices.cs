@@ -9,6 +9,8 @@ namespace EtgMultiplayer
         {
             harmony.Patch(AccessTools.DeclaredMethod(typeof(TakeConsumable), "OnEnter"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcDaisukePaymentPrefix"));
+            harmony.Patch(AccessTools.DeclaredMethod(typeof(CheckGunslingChallengeComplete), "OnEnter"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcGunslingChallengeEntered"));
         }
 
         public static bool NpcDaisukePaymentPrefix(TakeConsumable __instance)

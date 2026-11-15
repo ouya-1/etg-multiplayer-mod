@@ -907,6 +907,7 @@ namespace EtgMultiplayer
 
         private void ClearNetworkRooms()
         {
+            localNpcGunslingTarget = null;
             ClearNetworkChallengeRooms();
             ClearRoomChallengePlaceables();
             ClearForgeHammers();
