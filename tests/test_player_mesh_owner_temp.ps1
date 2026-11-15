@@ -79,7 +79,7 @@ function Select-Members([string]$Text, [string[]]$Names, [string]$File, [Collect
     $seen = [Collections.Generic.HashSet[int]]::new()
     foreach ($requested in $Names) {
         $name = $requested.TrimStart('?')
-        $matches = @($nodes | Where-Object { (Node-Name $_) -contains $name })
+        $matches = @($nodes | Where-Object { (Node-Name $_) -ccontains $name })
         if ($matches.Count -eq 0 -and -not $requested.StartsWith('?')) { throw "Missing member $File $name" }
         foreach ($node in $matches) {
             if (-not $seen.Add($node.Span.Start)) { continue }
