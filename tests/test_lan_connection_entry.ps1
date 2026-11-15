@@ -72,7 +72,7 @@ function Invoke-EntrySuite([string]$Name, [string]$Root, [hashtable]$Methods) {
     try {
         $body = @($Methods.selector, $Methods.join, $Methods.host, $Methods.parser, $Methods.reconnect) -join "`n"
         [IO.File]::WriteAllText($generated, "using System; using System.Net; using System.Net.Sockets;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n$body`n} }")
-        $compileOutput = @(& $compiler -noconfig -nologo -utf8output -codepage:65001 -langversion:5 -r:System.dll "-out:$exe" $generated $fixture (Join-Path $Root 'src/EtgMultiplayerSteamLobby.cs') 2>&1 | ForEach-Object { "$_" })
+        $compileOutput = @(& $compiler -noconfig -nologo -utf8output -codepage:65001 -langversion:5 -r:System.dll -r:System.Core.dll "-out:$exe" $generated $fixture (Join-Path $Root 'src/EtgMultiplayerSteamLobby.cs') 2>&1 | ForEach-Object { "$_" })
         $receipt.compileExit = $LASTEXITCODE
         $compileOutput | Set-Content -LiteralPath (Join-Path $Out "$Name-compile.log") -Encoding utf8
         if ($receipt.compileExit -ne 0) { throw "Compilation failed, not a caught negative control: $Name" }

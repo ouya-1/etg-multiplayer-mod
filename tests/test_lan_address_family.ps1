@@ -95,6 +95,7 @@ try {
         [IO.File]::WriteAllText($sourcePath, $prepared, [Text.UTF8Encoding]::new($false))
         $compileArgs = @('/nologo', '/noconfig', '/target:exe',
             ('/reference:' + (Join-Path ([IO.Path]::GetDirectoryName($compiler)) 'System.dll')),
+            ('/reference:' + (Join-Path ([IO.Path]::GetDirectoryName($compiler)) 'System.Core.dll')),
             ('/out:' + $exePath), $sourcePath, $steamPath)
         $receipt = [ordered]@{
             variant = $variant.name; sourceRoot = $variant.root; productFiles = @($modPath, $menuPath, $steamPath)
