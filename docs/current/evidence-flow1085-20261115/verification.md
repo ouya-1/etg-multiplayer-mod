@@ -18,6 +18,7 @@
 | 15目标负控 | 每组25项，编译0/测试1/runner0，所有目标FAIL命中，无INFRA |
 | 最终completion-r2 | 277业务项/0失败；五合成观察仍oldAssertion=FAIL，意外观察失败0；整体带已报告限制 |
 | 最终完整编译 | 501源码/0错误/102警告，工具/编译退出0，无Retain，自清DELETED |
+| 合武器303后的完整编译 | `bee73d1e`，501源码/0错误/102警告，工具/编译退出0，full-r2；恢复本体不变未重跑局部用例 |
 
 负控失败数：capture-waiting 6、capture-invents 11、publish-waiting 3、same-floor 1、before-death 1、after-death 1、host-death 1、revived-death 1、host-lag 1、journal-bit 3、next-downed 1、snapshot-alias 2、vitals-waiting 4、clone-consumer 5、early-publish 5。后两种先出现其它FAIL时也核指定目标实际存在，不以任意失败代检出。
 
@@ -31,4 +32,4 @@
 
 没有真实历史format12外层文件；当前payload缺位输入不能冒充历史磁盘兼容验收。合成before=d−1再ACK=d仅用于独立隔离before条件，不宣称正常路径死亡计数倒退。失败中未提前发布、重复ACK/新nonce不重放真实方法已覆盖；真实进程重启、Unity时序、Steam、原Clone库存/消费/路线加载未验。Parfit已复核最终12行和保护顺序组合无阻断。
 
-17组最终测试都清理生成CS/EXE，保JSON/轻量日志/无哈希成员位置；编译仅留result，旧失败保最小证据。路径、重解析点、所有权及活跃消费者检查由维护后的runner执行；未触local、正式插件、游戏资源、存档配置或.codegraph。源码302，安装271和发行284保持。
+17组最终测试都清理生成CS/EXE，保JSON/轻量日志/无哈希成员位置；编译仅留result，旧失败保最小证据。路径、重解析点、所有权及活跃消费者检查由维护后的runner执行；未触local、正式插件、游戏资源、存档配置或.codegraph。最新融合源码303，安装271和发行284保持。
