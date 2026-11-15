@@ -496,7 +496,7 @@ public static class TeleporterPrototypeTests
             }
         }
         catch (Exception error) { errors++; Console.WriteLine("ERROR install " + error); }
-        finally { harmony.UnpatchAll("etgm.tests.teleporter1063"); }
+        finally { harmony.UnpatchSelf(); }
         Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures + " errors=" + errors + " nativeUnityExecution=false");
         return errors != 0 ? 2 : failures != 0 ? 1 : 0;
     }
