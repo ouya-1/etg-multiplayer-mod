@@ -1,6 +1,6 @@
 # Ox 同层持有恢复：实现来源与执行边界
 
-2026-11-15，基线 `9b7ee216`，分支 `fix/npc-ox-recovery-20261115`。本文件是源码与夹具说明，不是测试结果。本轮未编译、未执行测试、未部署；由独立执行者生成结果。
+2026-11-15，refs #1035 / #10，基线 `9b7ee216`，分支 `fix/npc-ox-recovery-20261115`。实现、命令执行、静态核验分开；实际执行结果见末节。仅源码与离线，不实机、部署或发行。
 
 ## 产品范围
 
@@ -39,7 +39,7 @@ pwsh -NoProfile -NonInteractive -File tests/test_npc_ox_recovery.ps1 -GameDirect
 
 修复接线的行为负控使用同一入口的 `-Mutation Capture`、`-Mutation Restore` 或 `-Mutation CaptureAndRestore`。分别只在独占 scratch 提取结果内去掉 capture OR、同层 restore 调用或两者；产品工作树、夹具和判据均不改变。`CaptureAndRestore` 表示关闭本修复的两处接线，不冒称历史 `9b7ee216` 整体执行结果。正常候选使用默认 `-Mutation None`。
 
-负控必须编译成功、测试 exit=1、infrastructure=0，且 arm/balloon 两个真实初次拾取→capture→codec→新 player 恢复用例都出现指定持有失败；Capture 类还须出现对应 capture 失败。结果保留 `status=FAILED`、`testExit=1`、`negativeControl.confirmed=true`，runner 仍退出 1，不把预期红改成产品绿。编译失败或基础设施错误不算负控成功。尚未执行，不能预先承诺新绿或负控命中。
+负控必须编译成功、测试 exit=1、infrastructure=0，且 arm/balloon 两个真实初次拾取→capture→codec→新 player 恢复用例都出现指定持有失败；Capture 类还须出现对应 capture 失败。结果保留 `status=FAILED`、`testExit=1`、`negativeControl.confirmed=true`，runner 仍退出 1，不把预期红改成产品绿。编译失败或基础设施错误不算负控成功。
 
 真实执行部分：完整新 Ox partial、当前 capture、库存/装备/pickup 编解码、原有磁盘封装、恢复事务入口与失败清理；未修改的原生两种 item 源码、Acquire、跨层 Clear、giver Start/Interact、balloon Initialize/OnDestroy。
 
@@ -51,7 +51,7 @@ pwsh -NoProfile -NonInteractive -File tests/test_npc_ox_recovery.ps1 -GameDirect
 
 ## 主线需接线的既有提取消费者
 
-此清单来自静态阅读，未运行旧入口、未修改这些文件。
+此清单来自静态阅读；主线已提交下列最小共同fixture接线，未运行这些旧入口。Ox专测仍使用真实产品partial。
 
 | runner / fixture | 实际依赖与最小接线 |
 |---|---|
@@ -67,3 +67,18 @@ pwsh -NoProfile -NonInteractive -File tests/test_npc_ox_recovery.ps1 -GameDirect
 不因新增 Capture 调用而受影响的已核入口：`test_recovery_save_slot.ps1` 使用自己的 Capture 替身；challenge-mode 只抽 challenge 方法；muncher 只抽 RecoveryEquipment 及装备 codec；completion 只抽 CopyRecoveryVitals/RecoveryVitalsSame。加载完整产品 DLL 的 runtime/IL 消费者不是缺少 partial 符号的问题。
 
 Tonic 的专属 WT 名为 `npc-turbo-recovery`，最新 main 的 runner 与 fixture 已核实。其消费者接线由主线处理，不把真实 Ox 类型与来源扫描拉入 Tonic 专测。Ox 专测始终链接真实新 partial，禁止用该替身。
+
+## 独立执行与静核
+
+以下均为同一冻结产品与夹具的独立执行，12个用例；三个负控只去掉实际接线，不冒称历史版本整套修前结果。
+
+| 输入 | 检查/失败 | compile/test/runner | 输出（%TEMP%下） |
+|---|---|---|---|
+| 默认正控 | 41/0 | 0/0/0 | etgm-npc-ox-recovery-tests-84f69d1778f949beaae1e8cbb03cc1a1 |
+| Capture | 41/11 | 0/1/1 | etgm-npc-ox-recovery-tests-3a365705d5484257986a3c882342580d |
+| Restore | 40/20 | 0/1/1 | etgm-npc-ox-recovery-tests-b1f3bf23ee7346b88e47458ac1abce75 |
+| CaptureAndRestore | 40/22 | 0/1/1 | etgm-npc-ox-recovery-tests-37a6e7f9813f4a71bd5a36f2189c0935 |
+
+四轮infrastructure均0，负控均confirmed=true；检查数差来自失败后的执行分支。scratch已清，保result与日志。整合Ark后的`ee29bc7e`完整编译490源、18引用、63PNG，0错误/102警告，编译/runner退出0；输出`%TEMP%/etgm-npc-ox-candidate-ee724fac2d98470a8bf700041b819361`，DLL保留供当前候选，编译scratch已清。随后`59854e1c`仅补五个共同fixture，不改变产品。
+
+独立静核接受同层接点、Start停用、附件归属、当前scene及持有类型过滤、giver直接退役和created失败清理。失败清理只处理本次创建物及持有引用，不声称回滚已经退役的世界来源或完整原生事务。compat将在最终接入main时推进；上述构建是当时组合结果，不冒充后续组合。未用WINDOW，N/T不适用。
