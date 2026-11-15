@@ -306,6 +306,7 @@ namespace EtgMultiplayer
         private void ResetLobbyReadiness()
         {
             if (lobbyStage != 0 && SteamHasLobby) SetSteamRoomJoinable(true, "lobby");
+            ResetFoyerRushEntry();
             lobbyReady = lobbyAcks = lobbyStage = 0;
             lobbyReadyPending = false;
             lobbyRevision++;

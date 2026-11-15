@@ -3640,7 +3640,13 @@ namespace EtgMultiplayer
             // (see AcceptSessionControl), because a per-process branch would be a
             // different namespace and every commit would be refused.
             if (!IsClient) InstallLocalIncomeBaseline(0UL, 0L);
-            if (gm != null) gm.SetNextLevelIndex(1);
+            if (gm != null)
+            {
+                gm.CurrentGameMode = GameManager.GameMode.NORMAL;
+                gm.LastShortcutFloorLoaded = 0;
+                gm.IsLoadingFirstShortcutFloor = false;
+                gm.SetNextLevelIndex(1);
+            }
             LogBoth("Session START. hostSeed=" + hostSeed + " - requesting first floor...");
 
             int seed = DerivedSeed(hostSeed, 1);
