@@ -719,9 +719,6 @@ namespace EtgMultiplayer
             tk2dBaseSprite source = ResolvePlayerMeshSprite(frame);
             if (source == null || frame.shot.spriteId >= source.Collection.spriteDefinitions.Length) return;
             Material sourceMaterial = source.Collection.spriteDefinitions[frame.shot.spriteId].material;
-            if (frame.part == 33 && source.OverrideMaterialMode != tk2dBaseSprite.SpriteMaterialOverrideMode.NONE
-                && source.renderer != null && source.renderer.sharedMaterial != null)
-                sourceMaterial = source.renderer.sharedMaterial;
             if (sourceMaterial == null) return;
             if (remote.renderer == null)
             {

@@ -14,7 +14,14 @@ refs #373。2026-11-16 从 fetch 后的 `origin/main`（`d2aa9e4a63ba414b8eab7cf
 - `tk2dBaseSprite.cs:9` 定义 `SpriteMaterialOverrideMode` 的 NONE、SIMPLE、COMPLEX；`tk2dTiledSprite.cs:297` 的 `UpdateMaterial` 仅在 NONE 时按 collection 的 `materialInst` 重设材质。两种 override 模式保留 renderer 材质，不能一律使用 collection 材质。
 - 本分支 `EtgMultiplayerPlayerMeshes.cs` 的原 Capture／Read／Build／Handle／Apply／Tick／End 路径，以及 `EtgMultiplayerPlayerShots.cs` 的 `DescribePlayerShot`、`ResolvePlayerShotPrefab`，是这次接入的实际产品消费者。
 
-29／330 的原生组件归属采用用户给定的资源审查事实，本轮没有重新读取 prefab 资源或程序集 IL。具体 prefab 的 override 模式、shader、默认参数和 `UsesDispersalParticles` 是否启用仍待资源 reviewer 核实；没有从枚举定义猜测资源值。本实现按已读到的引擎 override 语义取材质，不依赖某个猜测的模式值。
+29／330 的资源事实由 Ohm 独核、用户于2026-11-16转交，工具为 `TEMP/etgm-weapons-audit-deps-20261115` 内的 UnityPy 1.25.4，无下载；本工作者没有重新抽取资源或程序集 IL。两者均为单根 tk2dTiledSprite、无子节点、OverrideMaterialMode.NONE，renderer 与 collection 使用同一材质。因此移除39f21367的三行模板 override 备用选择，直接沿用实际 collection 材质，不扩展通用材质选择。
+
+| 枪／链接 | 材质／shader | 实际属性 |
+|---|---|---|
+| 29／VFX_Chain_Ghost_001 | beam_bloom_material／Brave/LitTk2dCustomFalloffTiltedCutoutEmissive | shader与材质均无 `_BlackBullet` 属性，不能称其值为0；`_EmissiveColorPower=7`，`_EmissivePower=42`，Color白 |
+| 330／VFX_ChainLighting_001 | beholster_beam_bloom_material／Brave/Enemy Projectile Emissive | `_BlackBullet=0`，`_EmissiveColorPower=7`，`_EmissivePower=38`，Color=(0.91176468,0.38213664,0.38213664,1)；动画10帧／12fps，每帧同材质 |
+
+`UsesDispersalParticles` 是否启用不在此次转交的资源结论内，仍不冒粒子实现。缺属性时 wire 的零值仅为字段占位，consumer 的 HasProperty 保证不应用，并非证明资源具有值为零的属性。
 
 ## 本轮实现边界
 
@@ -22,7 +29,7 @@ refs #373。2026-11-16 从 fetch 后的 `origin/main`（`d2aa9e4a63ba414b8eab7cf
 
 Clear prefix 在原生 Despawn 前调用 `ForgetLocalPlayerMesh`，复用原 End；它只查已有登记，不要求清理时仍具备采集资格，因此原生 OnDestroy／无目标／backlink 清理均可结束已登记对象。未添加字典、全局 Spawn hook、额外扫描、邻弹模拟或伤害逻辑，原 owner／回收／过期处理不变。
 
-接收 part33 从原 projectile template 的 `ChainLightningModifier.LinkVFXPrefab.GetComponent<tk2dTiledSprite>()` 解析；接收上界从32扩到33，其余非法输入规则保持。consumer 仅对 part33 且模板 override 模式非 NONE、renderer 材质已加载时使用该 `sharedMaterial`；否则沿用 collection 的原正常路径。仍然克隆材质后应用，不修改模板材质。没有额外 shader 猜测或替代资源路径。
+接收 part33 从原 projectile template 的 `ChainLightningModifier.LinkVFXPrefab.GetComponent<tk2dTiledSprite>()` 解析；接收上界从32扩到33，其余非法输入规则保持。consumer 按两把武器已核实的 NONE 模式直接沿用 collection 材质，克隆后应用，不修改模板材质，没有额外 shader 猜测或备用路径。
 
 0x79 header 从56扩到64字节，旧字段偏移不变，55仍为 reserved 零字节；`_BlackBullet` 为 float@56，`_EmissiveColorPower` 为 float@60，顶点从64开始。采样与 consumer 均只对 part33 使用两个属性，按原 `HasProperty` 风格处理属性缺失；part0–32采样为零且不应用。原 `_EmissivePower` 继续独立同步。
 
@@ -38,6 +45,6 @@ Clear prefix 在原生 Despawn 前调用 `ForgetLocalPlayerMesh`，复用原 End
 - `tests/test_player_mesh_owner_temp.ps1` 会自动抽取除明确排除项外的所有 mesh 成员；新两个 hook 会被纳入。对应 `PlayerMeshOwnerBoundary.cs`／`PlayerMeshLeaseTests.cs` 的假对象尚未提供完整 ChainLightning／Instance／字段注入边界，需维护抽取范围或补真实边界模型，不能把未编译当行为失败。
 - `tests/test_player_mesh_lease_temp.ps1` 仍排除 native hooks／resolver／visual，其几何及租期夹具不能证明链电接线或材质 consumer。`PlayerMeshLeaseTests.cs` 的 Material 当前只提供 `_EmissivePower`，需扩展属性模型才能覆盖新参数。
 - `tests/test_player_shot_variant_catalog.ps1` 抽取实际 resolver；`PlayerShotVariantCatalogTests.cs` 需提供 ChainLightningModifier／LinkVFXPrefab 的资源边界，保留 part0–32 原覆盖，新增根与链接同 collection 时仍明确 part33的反例。
-- 针对本次产品链，后续应以实际 postfix→Capture→Read→packet→Handle→Apply 以及 Clear→End 为被测路径：两项材质独立变化、默认值到 synergy值、属性缺失、override／NONE／材质未加载、非本端 owner／未 ready、重用链接、非法part34、两 float 的NaN／Infinity／超范围、同序列分片材质冲突和已有租期行为。原生 Harmony 生效、资源材质和像素结果应与离线模型分别记录。
+- 针对本次产品链，后续应以实际 postfix→Capture→Read→packet→Handle→Apply 以及 Clear→End 为被测路径：两项材质独立变化、默认值到 synergy值、29缺属性与330有属性、已核实的collection材质、非本端 owner／未 ready、重用链接、非法part34、两 float 的NaN／Infinity／超范围、同序列分片材质冲突和已有租期行为。专用夹具不为两把武器未使用的override模式扩造case；原生 Harmony 生效、资源材质和像素结果应与离线模型分别记录。
 
 本轮未用 WINDOW，无窗口采样或N/T结论。没有生成测试输出或运行副本，保留此新工作树作为待整合产品候选。
