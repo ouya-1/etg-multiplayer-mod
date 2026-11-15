@@ -825,6 +825,7 @@ try {
             @{ source = (Join-Path $project 'src\EtgMultiplayerMod.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerMod.cs') },
             @{ source = (Join-Path $project 'src\EtgMultiplayerCombat.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerCombat.cs') },
             @{ source = (Join-Path $project 'src\EtgMultiplayerIdentity.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerIdentity.cs') },
+            @{ source = (Join-Path $project 'src\EtgMultiplayerProtocol.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerProtocol.cs') },
             @{ source = $fixture; target = (Join-Path $frozenDir 'ActiveItemSubmitProfileTests.cs') }
         )
         foreach ($pair in $freezeSet) {
@@ -873,7 +874,20 @@ try {
         $extraction.reportedMembers = @($extractIdentity.members).Count
         $selected = Select-MembersByArity -sourcePath $product -wanted @{ 'SubmitActiveProfile/3' = $true; 'SubmitActiveProfile/4' = $true; 'SubmitActiveProfile/5' = $true }
         $extraction.aritySpans = $selected.identity
-        $appended = [IO.File]::ReadAllText($members) + "`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + $selected.text + "`n} }`n"
+        $protocolPath = Join-Path $frozenSrc 'EtgMultiplayerProtocol.cs'
+        $protocolTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($protocolPath))
+        $revisionNodes = @($protocolTree.GetRoot().DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+            $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+            $_.Parent.Identifier.ValueText -ceq 'WireProtocol' -and
+            $_.Declaration.Variables.Identifier.ValueText -ccontains 'Revision'
+        })
+        if ($revisionNodes.Count -ne 1) { throw 'PROTOCOL: expected one WireProtocol.Revision declaration.' }
+        $extraction.protocolRevision = [ordered]@{ source = $protocolPath; member = 'WireProtocol.Revision'
+            start = $revisionNodes[0].Span.Start; length = $revisionNodes[0].Span.Length
+            firstLine = $protocolTree.GetLineSpan($revisionNodes[0].Span).StartLinePosition.Line + 1 }
+        $appended = [IO.File]::ReadAllText($members) + "`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + $selected.text +
+            "`n} public static class WireProtocol {`n" + $revisionNodes[0].ToString() + "`n} }`n"
         [IO.File]::WriteAllText($members, $appended, [Text.UTF8Encoding]::new($false))
         $extraction.appended = Get-Identity $members
 
