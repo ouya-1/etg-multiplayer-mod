@@ -1,6 +1,6 @@
 # NPC 监牢钥匙392候选来源与执行边界
 
-2026-11-15，关联[#1065](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1065)，隔离树 `etgm-npc-jail-key-20261115`，分支 `fix/npc-jail-key-20261115`，基线 `e1e97d57`。r2产品/专测已提交`5f9af761`，14个共享fixture独立提交`19d7597c`，schema13增量提交`27909b91`。`ef113d3d`正常merge main `5bf9ea83`（含personal PR1066），`0ecd5674`再正常merge main `a25bc9bf`（含武器PR1062）；没有rebase或选择整文件覆盖任一侧。最终候选使用compat296/0.296.0、ClientJournal13（兼容旧12）、HostCheckpoint14，wire byte255保留。Dewey已独立执行r2正控与四项负控，主代理和实现者均只读核对result.json/run.log；这些旧结果与输入保留，不重跑。schema与组合候选尚未执行，不能套用r2绿。实现者未编译、执行专测或游戏、部署、推送或更新票面，未使用 WINDOW。独立静核及组合候选验证仍由主代理随后安排，不将本轮局部离线结果称为整体交付。
+2026-11-15，关联[#1065](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1065)，隔离树 `etgm-npc-jail-key-20261115`，分支 `fix/npc-jail-key-20261115`，基线 `e1e97d57`。r2产品/专测`5f9af761`、14个共享fixture`19d7597c`、schema13增量`27909b91`分开提交。`ef113d3d`正常merge main `5bf9ea83`（含personal PR1066），`0ecd5674`再合 `a25bc9bf`（含武器PR1062）；没有rebase或整文件覆盖。最终产品`05efa8f1`使用compat296/0.296.0、ClientJournal13（兼容旧12）、HostCheckpoint14，wire255保留。Dewey已独立完成r2正控/四负控、最终完整编译/schema/个人来源组合正控，分别记下文，旧结果不重跑。实现者未编译、执行专测或游戏、部署、推送；未使用WINDOW，不将局部离线执行称为实机验收。
 
 ## 修改范围和正常链
 
@@ -77,7 +77,7 @@ schema增量已把ClientJournalFormat改为13；UnpackRecoveryFile沿用r2中仅
 
 合并仅两处文本冲突：NpcHostJournalTests同时保main的host14与本侧client13；test_npc_gun_payment同时保host14→13、client13→12及main新增shortcut负控。产品文件自动合并后逐处静核：Ark reset仍先于个人来源，个人来源仍先于392普通个人世界物品分发；ground sweep保personal排除；MinusOne位16及~31/还原行为、Ox捕获/恢复、接力源与HCP14均保留。原14fixture与personal依赖增量没有文本冲突，均保留。新交叉编译依赖只做三处窄补：NpcJailKeyTests明确无personal来源边界；NpcPersonalRewardTests增加空392类型；新合入NpcGunslingRecoveryTests增加空392类型及常量。后两套没有执行392专测的替身路径，不据此声称已编译或测试通过。
 
-后续武器main `a25bc9bf`合并无文本冲突。StatsWire的20项/108B/104B布局与蓄力倍率、反射资格0x40的采集/恢复/反射后保留、对应武器测试与runner均原样保留；对该main的差异只来自392候选及明确296版本分配。295已由武器PR1062使用，因此392组合候选按最新协调使用296。最终完整构建、schema三项与必要组合正控待独立执行；不重跑r2四负控，不把历史武器/main结果算成本候选结果。
+后续武器main `a25bc9bf`合并无文本冲突。StatsWire的20项/108B/104B布局与蓄力倍率、反射资格0x40的采集/恢复/反射后保留、对应武器测试与runner均原样保留；对该main的差异只来自392候选及明确296版本分配。295已由武器PR1062使用，因此392组合候选使用296。最终499源完整编译、schema三项19/0及个人来源477/0正控已独立完成；不重跑r2四负控，不把历史武器/main结果算成本候选结果。
 
 现有周期PersistClientRecovery仍是对话后真旗/变量的持久化入口；Interact postfix补即时消耗/锁快照。原生SetFlag不等于写磁盘，本实现也未另加Save。最后一次成功journal之后尚未落盘的对话不是已恢复证据。
 
@@ -89,7 +89,17 @@ Unity对象/场景/物理/资源实例化、PlayMaker执行引擎、网络收发
 
 r2有20个命名case；新增真实client掉坑→claim实包（非零x/y）→host来源承接→近距判定→原生领取，以及inactive捕获/首次激活/后续当前态与三个变量真实更新保留/销毁不回捕。原reach中单改remote坐标却声称pitfall成功的断言已改成同房远处拒绝，离房允许和近距允许独立保留；旧r1覆盖绿不能证明这两处修订。r2独立正控20case/69check/0fail；新反例仅在上述夹具边界内成立，不代真实Unity/PlayMaker执行。
 
-schema增量当前总22个case；`-SchemaOnly`仅选择old-journal、journal13-roundtrip、journal-format-boundary三项，不安装Harmony hooks或运行r2来源/FSM案例，不接受同时指定r2 Mutation。覆盖真12文件读取与null未知、13持有/锁/旗/NPC字段roundtrip、已声明尾块截断、11/未来格式拒绝、其他kind不吃12兼容及旧新文件完整性。待独立执行最小命令为上述入口追加`-SchemaOnly`；仍编译当前专测所需提取源，结果明确记录schemaOnly及legacySourceRevision，输出/清理沿用现有独占TEMP规则。实现者仅完成AST语法和diff静核，新case/check/fail未取得，不重跑已结束r2四负控。
+schema增量当前总22个case；`-SchemaOnly`仅选择old-journal、journal13-roundtrip、journal-format-boundary三项，不安装Harmony hooks或运行r2来源/FSM案例，不接受同时指定r2 Mutation。实际三项19检查零失败/infra0，覆盖真12文件读取与null未知、13持有/锁/旗/NPC字段roundtrip、已声明尾块截断、11/未来格式拒绝、其他kind不吃12兼容及旧新文件完整性。入口追加`-SchemaOnly`，结果明确记录schemaOnly及legacySourceRevision，沿用独占TEMP规则。不重跑已结束r2四负控。
+
+最终05efa8f1独立执行及主线回读结果：
+
+| 范围 | 实际结果 | 独占TEMP输出 |
+| --- | --- | --- |
+| 全部产品编译 | 499源/18引用/63PNG，0错/102警告，compiler/runner0 | `issue4-candidate-build-4f81badccb79496394caae607bbdfaf4` |
+| SchemaOnly | 3case/19项/0失败/infra0，compile/test/runner0，47警告；旧writer来自e1e97d57 | `etgm-npc-jail-key-tests-5099639ca452498680bcb0f40aabd74c` |
+| 个人来源组合正控 | 477项/0失败/errors0，compile/test/runner0，44警告，mutation=none；392为此套范围外依赖 | `etgm-npc-personal-check-f3f2ddbf47b549318fccb87f1a12ba01` |
+
+三处scratch已清，保候选DLL与轻量result/日志；未启动游戏、部署或写原生存档。个人正控只核最新Filter/WorldLoot共存，不冒称重跑392全套。
 
 本轮已完成的执行入口（留作来源记录，不要求重跑）：
 
