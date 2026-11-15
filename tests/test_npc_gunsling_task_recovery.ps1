@@ -3,6 +3,9 @@ param(
     [Parameter(Mandatory)][string]$DecompiledRoot,
     [Parameter(Mandatory)][string]$SourceDirectory,
     [string]$SourceRevision = '',
+    [ValidateSet('all', 'schema', 'paid', 'active', 'rewards', 'inactive')][string]$Case = 'all',
+    [ValidateSet('none', 'paid-double-debit', 'fallback-lost', 'gun-cleanup-lost', 'gift-replay',
+        'inactive-gate', 'legacy13-rejected')][string]$Mutation = 'none',
     [string]$OutputDirectory = (Join-Path $env:TEMP ('etgm-npc-gunsling-task-run-' + [guid]::NewGuid().ToString('N')))
 )
 
@@ -74,6 +77,8 @@ $report = [ordered]@{
     status = 'NOT_RUN'
     sourceDirectory = $project
     sourceRevision = $(if ($revision) { $revision } else { 'WORKTREE' })
+    case = $Case
+    mutation = $Mutation
     gameDirectory = $game
     decompiledRoot = $decompiled
     outputDirectory = $output
@@ -94,9 +99,9 @@ $report = [ordered]@{
         'Actual native TakeConsumable, SetMode, ModeSwitchboard, SpawnGunslingGun, complete checker, CheckRoom, SpawnPickup, GiveConsumable, ChangeSaveStat and LootEngine grant methods execute.'
         'Real Harmony installs product hooks and existing personal reward site transpiler. FSM schedules the selected named asset actions; UI, scene lifecycle and PlayMaker implementation are models.'
         'Inventory snapshot/apply and pickup codecs model the previously accepted MinusOne restoration; this suite tests binding to a new instance, not equipment serialization again.'
-        'Actual nested trade codec, jail codec and legacy12/13 payload writers execute. Recovery ownership, wallet, vitals, empty contributions and room authority arrival are modeled. Nonempty unrelated gameplay restore throws.'
+        'Actual nested trade codec, jail codec, legacy12/13 payload writers and file packing, and current14 file packing/unpacking execute. Recovery ownership, wallet, vitals, empty contributions and room authority arrival are modeled. Nonempty unrelated gameplay restore throws.'
         'DaveStyle selection chooses one fixture item; native full-inventory overflow runs, SpewLoot/Instantiate are models with personal-source marking. No random-pool, actual physics or rendering claim.'
-        'No socket, Unity, installed game execution or disk journal file framing is tested. Format constants and client13/14 coordination remain with main.'
+        'File framing runs in memory with the real product checksum; disk writes, sockets, Unity and installed game execution are outside this suite.'
     )
 }
 function Write-Scratch([string]$Name, [string]$Text) {
@@ -104,6 +109,11 @@ function Write-Scratch([string]$Name, [string]$Text) {
     $scratch.Add($path)
     [IO.File]::WriteAllText($path, $Text, [Text.UTF8Encoding]::new($false))
     return $path
+}
+function Mutate-Once([string]$Text, [string]$Before, [string]$After) {
+    $matches = [regex]::Matches($Text, [regex]::Escape($Before))
+    if ($matches.Count -ne 1) { throw "Mutation point is not unique: $Mutation" }
+    return $Text.Replace($Before, $After)
 }
 Write-Output "NPC_GUNSLING_TASK_OUTPUT=$output"
 $null = New-Item -ItemType Directory -Path $output
@@ -121,25 +131,57 @@ try {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $fixture) -Destination $path
     }
     $product = [Collections.Generic.List[string]]::new()
-    $product.Add('using System; using System.Collections; using System.Collections.Generic; using System.IO; using System.Text; using System.Reflection; using System.Reflection.Emit; using UnityEngine; using HarmonyLib; using HutongGames.PlayMaker; using HutongGames.PlayMaker.Actions; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
+    $product.Add('using System; using System.Collections; using System.Collections.Generic; using System.IO; using System.Text; using System.Security.Cryptography; using System.Reflection; using System.Reflection.Emit; using UnityEngine; using HarmonyLib; using HutongGames.PlayMaker; using HutongGames.PlayMaker.Actions; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
     $selections = [ordered]@{
         'src/EtgMultiplayerRecoveryJournal.cs' = @('RecoveryDrop', 'ClientRecoveryJournal', 'CaptureClientJournal', 'EncodeClientJournal', 'DecodeClientJournal')
         'src/EtgMultiplayerRecoveryCommit.cs' = @('RestoreClientJournalTransaction', 'CleanupClientRecoveryStage')
         'src/EtgMultiplayerNpcPersonalRewards.cs' = @('NpcPersonalRewardSiteTranspiler', 'NpcPersonalGivePrefab')
         'src/EtgMultiplayerNpcJailRecovery.cs' = @('NpcJailFlags', 'NpcJailRecovery', 'NpcJailFsmRecovery', 'WriteNpcJailRecovery', 'ReadNpcJailRecovery')
+        'src/EtgMultiplayerRecoveryState.cs' = @('MaxRecoveryBytes', 'RecoveryMagic', 'RecoveryFormat', 'HostCheckpointFormat', 'ClientJournalFormat', 'PackRecoveryFile', 'UnpackRecoveryFile')
+        'src/EtgMultiplayerNpcHostJournal.cs' = @('RecoveryKindNpcHost', 'NpcHostJournalFormat')
     }
     foreach ($file in $selections.Keys) {
-        foreach ($member in (Members (Read-Product $file) 'EtgMultiplayerPlugin' $selections[$file])) { $product.Add($member) }
+        $text = Read-Product $file
+        if ($Mutation -eq 'legacy13-rejected' -and $file -eq 'src/EtgMultiplayerRecoveryState.cs') {
+            $text = Mutate-Once $text 'BitConverter.ToUInt16(encoded, 4) == 13' 'BitConverter.ToUInt16(encoded, 4) == 12'
+        }
+        foreach ($member in (Members $text 'EtgMultiplayerPlugin' $selections[$file])) { $product.Add($member) }
     }
     foreach ($legacy in @(@('6560220d', 'EncodeLegacy12'), @('8eb412c9', 'EncodeLegacy13'))) {
         $legacyLines = @(& git -C $project show ($legacy[0] + ':src/EtgMultiplayerRecoveryJournal.cs'))
         if ($LASTEXITCODE -ne 0) { throw "Missing actual legacy writer: $($legacy[0])" }
         $legacyWriter = (Members ($legacyLines -join "`n") 'EtgMultiplayerPlugin' @('EncodeClientJournal'))
         $product.Add($legacyWriter.Replace('EncodeClientJournal(', ($legacy[1] + '(')))
+        $legacyState = @(& git -C $project show ($legacy[0] + ':src/EtgMultiplayerRecoveryState.cs'))
+        if ($LASTEXITCODE -ne 0) { throw "Missing actual legacy framing: $($legacy[0])" }
+        $legacySuffix = $legacy[1].Substring('EncodeLegacy'.Length)
+        foreach ($member in (Members ($legacyState -join "`n") 'EtgMultiplayerPlugin' @('ClientJournalFormat', 'PackRecoveryFile'))) {
+            $product.Add($member.Replace('ClientJournalFormat', ('LegacyClientJournalFormat' + $legacySuffix)).Replace(
+                'PackRecoveryFile(', ('PackLegacy' + $legacySuffix + '(')))
+        }
     }
     $product.Add('}}')
     $null = Write-Scratch 'ProductMembers.cs' ($product -join "`n")
-    $null = Write-Scratch 'GunslingTaskProduct.cs' (Read-Product 'src/EtgMultiplayerNpcGunslingTaskRecovery.cs')
+    $taskProduct = Read-Product 'src/EtgMultiplayerNpcGunslingTaskRecovery.cs'
+    switch ($Mutation) {
+        'paid-double-debit' {
+            $payment = (Members $taskProduct 'EtgMultiplayerPlugin' @('NpcGunslingPaymentPrefix'))
+            $taskProduct = Mutate-Once $taskProduct $payment ($payment.Replace('return false;', 'return true;'))
+        }
+        'fallback-lost' {
+            $taskProduct = Mutate-Once $taskProduct 'task.king.GetComponent<TalkDoerLite>().GetAbsoluteParentRoom().injectionTarget = target;' ''
+        }
+        'gun-cleanup-lost' {
+            $taskProduct = Mutate-Once $taskProduct 'checker.GunToUsePrefab = task.suppliedGun == null ? null : prefab;' 'checker.GunToUsePrefab = null;'
+        }
+        'gift-replay' {
+            $taskProduct = Mutate-Once $taskProduct 'if ((task.rewardSteps & step) != 0)' 'if (task.rewardSteps == byte.MaxValue)'
+        }
+        'inactive-gate' {
+            $taskProduct = Mutate-Once $taskProduct 'king == null || servant == null || !networkRooms.ContainsKey(task.target)' 'king == null || servant == null || !king.enabled || !servant.enabled || !king.gameObject.activeInHierarchy || !servant.gameObject.activeInHierarchy || !networkRooms.ContainsKey(task.target)'
+        }
+    }
+    $null = Write-Scratch 'GunslingTaskProduct.cs' $taskProduct
     $null = Write-Scratch 'NpcTradeLedger.cs' (Read-Product 'src/NpcTradeLedger.cs')
     $native = [Collections.Generic.List[string]]::new()
     $native.Add('using System; using System.Collections.Generic; using UnityEngine; using HutongGames.PlayMaker; using Dungeonator;')
@@ -181,7 +223,7 @@ try {
     $report.compilerErrors = [regex]::Matches($compileLog, '\berror CS\d+').Count
     $report.compilerWarnings = [regex]::Matches($compileLog, '\bwarning CS\d+').Count
     if ($compile.ExitCode -ne 0) { $report.status = 'COMPILE_FAILED'; Write-Output $compileLog; throw "Compile failed: $output" }
-    $test = Start-Process -FilePath $exe -WorkingDirectory $output -WindowStyle Hidden -PassThru `
+    $test = Start-Process -FilePath $exe -ArgumentList $Case -WorkingDirectory $output -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput (Join-Path $output 'run.log') -RedirectStandardError (Join-Path $output 'run.err.log')
     $processes.Add($test)
     $test.WaitForExit()

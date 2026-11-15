@@ -24,6 +24,7 @@ namespace EtgMultiplayer
 
         private static void Run(string name, Action action)
         {
+            if (errors != 0) return;
             cases++; currentCase = name;
             try { action(); }
             catch (Exception error) { errors++; Console.WriteLine("ERROR " + name + ": " + error); }
@@ -437,22 +438,87 @@ namespace EtgMultiplayer
             }
         }
 
-        public static int Main()
+        private static void JournalSchema()
         {
+            EtgMultiplayerPlugin original = Fresh(); original.Pay(GunslingChallengeType.SPECIFIC_GUN, true);
+            ClientRecoveryJournal journal = original.CaptureClientJournal();
+            journal.jail = new NpcJailRecovery { held = 1 };
+            journal.jail.unlocked.Add(42);
+            journal.jail.flags.Add(GungeonFlags.GUNSLING_KING_RESCUED_FROM_CELL);
+            journal.jail.npcs.Add(new NpcJailFsmRecovery { position = new Vector2(10, 0), fsm = "Jail FSM",
+                mode = "modeComplete", talked = true, hasTalked = true });
+            byte[] old12File = PackLegacy12(2, EncodeLegacy12(journal));
+            byte[] old13File = PackLegacy13(2, EncodeLegacy13(journal));
+            byte[] new14File = PackRecoveryFile(2, EncodeClientJournal(journal));
+            Check(BitConverter.ToUInt16(old12File, 4) == 12 && BitConverter.ToUInt16(old13File, 4) == 13
+                && BitConverter.ToUInt16(new14File, 4) == 14, "actual old12/old13/new14 file writers retain their versions");
+            ClientRecoveryJournal old12 = DecodeClientJournal(UnpackRecoveryFile(2, old12File));
+            ClientRecoveryJournal old13 = DecodeClientJournal(UnpackRecoveryFile(2, old13File));
+            ClientRecoveryJournal current = DecodeClientJournal(UnpackRecoveryFile(2, new14File));
+            Check(old12 != null && old12.jail == null && old12.gunslingTasks.Count == 0,
+                "actual old12 without either tail stays unknown");
+            Check(old13 != null && old13.jail != null && old13.jail.held == 1
+                && old13.jail.unlocked.Single() == 42 && old13.jail.npcs.Single().talked && old13.gunslingTasks.Count == 0,
+                "actual old13 preserves jail while absent task stays unknown");
+            Check(current != null && current.jail != null && current.jail.npcs.Single().hasTalked
+                && current.jail.flags.Single() == GungeonFlags.GUNSLING_KING_RESCUED_FROM_CELL
+                && current.gunslingTasks.Count == 1 && current.gunslingTasks[0].phase == NpcGunslingPhase.Active
+                && current.gunslingTasks[0].gunIndex == 0 && current.gunslingTasks[0].target == 30,
+                "new14 file roundtrip preserves jail then actual task and supplied instance binding");
+            foreach (ClientRecoveryJournal decoded in new[] { old12, old13, current })
+            {
+                Check(decoded != null && decoded.npcTransactions.Length >= 4,
+                    "decoded journal contains legal nonzero nested trade payload");
+                if (decoded == null) continue;
+                Check(NpcTradeCodec.Decode(decoded.npcTransactions).Count == 0, "real nested trade decoder accepts empty ledger");
+                NpcTradeCodec.ValidateOwner(decoded.npcTransactions, decoded.identity, decoded.epoch, decoded.floor);
+            }
+            journal.gunslingTasks.Clear();
+            ClientRecoveryJournal empty14 = DecodeClientJournal(UnpackRecoveryFile(2, PackRecoveryFile(2, EncodeClientJournal(journal))));
+            Check(empty14 != null && empty14.jail.held == 1 && empty14.gunslingTasks.Count == 0,
+                "new14 without task remains unknown despite MinusOne and jail flags");
+            byte[] host = PackRecoveryFile(1, new byte[] { 1 });
+            Check(HostCheckpointFormat == 14 && BitConverter.ToUInt16(host, 4) == 14
+                && UnpackRecoveryFile(1, host) != null, "HCP14 framing remains unchanged");
+            foreach (ushort version in new ushort[] { 12, 13 })
+            {
+                byte[] alteredHost = (byte[])host.Clone();
+                BitConverter.GetBytes(version).CopyTo(alteredHost, 4);
+                Check(UnpackRecoveryFile(1, alteredHost) == null, "legacy client exception does not admit host format " + version);
+            }
+            foreach (ushort version in new ushort[] { 11, 15 })
+            {
+                byte[] unsupported = (byte[])new14File.Clone();
+                BitConverter.GetBytes(version).CopyTo(unsupported, 4);
+                Check(UnpackRecoveryFile(2, unsupported) == null, "unsupported client version " + version + " stays rejected");
+            }
+        }
+
+        public static int Main(string[] arguments)
+        {
+            string selected = arguments.Length == 0 ? "all" : arguments[0];
             GameStatsManager.Instance = new GameStatsManager();
             Harmony harmony = new Harmony("etgm.fixture.gunsling.task");
             new EtgMultiplayerPlugin().InstallNpcGunslingTaskHooks(harmony);
             harmony.Patch(AccessTools.Method(typeof(SpawnPickup), "OnEnter"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcPersonalRewardSiteTranspiler"));
-            Run("paid-dialogue", PaidDialogue);
-            Run("four-active-tasks", ActiveTasks);
-            Run("native-failure-and-terminal", Failures);
-            Run("beam-and-full-gun-inventory", GunBeamAndFullInventory);
-            Run("reward-and-later-talker", Rewards);
-            Run("partial-and-ground-reward", PartialAndGroundRewards);
-            Run("readiness-replay-floor-legacy", ReadinessAndLegacy);
-            Run("paid-exit-and-cleared-target", PaidExitAndCompletedTarget);
-            Run("inactive-room-first-activation", InactiveRoomRecovery);
+            if (selected == "all" || selected == "schema") Run("journal-schema-12-13-14", JournalSchema);
+            if (selected == "all" || selected == "paid") Run("paid-dialogue", PaidDialogue);
+            if (selected == "all" || selected == "active")
+            {
+                Run("four-active-tasks", ActiveTasks);
+                Run("native-failure-and-terminal", Failures);
+                Run("beam-and-full-gun-inventory", GunBeamAndFullInventory);
+            }
+            if (selected == "all" || selected == "rewards")
+            {
+                Run("reward-and-later-talker", Rewards);
+                Run("partial-and-ground-reward", PartialAndGroundRewards);
+            }
+            if (selected == "all") Run("readiness-replay-floor-legacy", ReadinessAndLegacy);
+            if (selected == "all" || selected == "paid") Run("paid-exit-and-cleared-target", PaidExitAndCompletedTarget);
+            if (selected == "all" || selected == "inactive") Run("inactive-room-first-activation", InactiveRoomRecovery);
+            if (cases == 0) { errors++; Console.WriteLine("ERROR unknown case: " + selected); }
             Console.WriteLine("NPC-GUNSLING-TASK cases=" + cases + " checks=" + checks + " failures=" + failures
                 + " errors=" + errors + " nativeUnity=false");
             return errors != 0 ? 2 : failures == 0 ? 0 : 1;

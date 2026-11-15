@@ -455,7 +455,7 @@ namespace EtgMultiplayer
         { if (npcPersonalSpawnPlayer != null) clone.AddComponent<NpcPersonalRewardSource>().player = npcPersonalSpawnPlayer; }
         private static bool IsNpcPersonalReward(PickupObject pickup)
         { return pickup.GetComponent<NpcPersonalRewardSource>() != null && !pickup.acquired; }
-        private const int MaxPickupStateBytes = 900, MaxRecoveryBytes = 1000000, VitalsRecordSize = 8;
+        private const int MaxPickupStateBytes = 900, VitalsRecordSize = 8;
         private const int WorldEnvelopeSize = 36, PickupSpawnLength = 40;
         private sealed class PickupState { public int pickupId; public byte flags; }
         private sealed class RecoveryEquipment { public PickupState state; }
