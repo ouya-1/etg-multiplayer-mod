@@ -914,6 +914,7 @@ namespace EtgMultiplayer
             ClearForgeHammers();
             ClearGripMasterBanish();
             ClearBelloReactions();
+            ClearDoctorPresentation();
             ClearGhostExploration();
             ghostExploredRooms.Clear();
             ClearDrillRooms();

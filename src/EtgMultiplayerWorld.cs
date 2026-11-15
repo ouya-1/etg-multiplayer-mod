@@ -431,6 +431,7 @@ namespace EtgMultiplayer
                 || type == ForgeHammerWire.Message
                 || type == GripMasterBanishWire.Message
                 || type == BelloReactionWire.Message
+                || type == NpcDoctorWire.Message
                 || type == GhostShotWire.MsgGhostShotIntent
                 || type == GhostShotWire.MsgGhostShotState
                 || type == GhostShotWire.MsgGhostShotEnd
@@ -799,6 +800,7 @@ namespace EtgMultiplayer
                     HandleGripMasterBanish(message, connection.assignedSlot);
             }
             else if (packet[4] == BelloReactionWire.Message) HandleBelloFiring(packet, connection);
+            else if (packet[4] == NpcDoctorWire.Message) HandleDoctorUplink(packet, connection);
             else if (packet[4] == ChallengeRoomWire.Message) HandleClientRoomChallengePacket(packet, connection);
             else if (packet[4] == AdrenalineWire.Message) HandleClientAdrenalinePacket(packet, source);
             else if (packet[4] == ChallengeFriendlyFireWire.Message) HandleClientChallengeFriendlyFirePacket(packet, connection);

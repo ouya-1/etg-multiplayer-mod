@@ -901,6 +901,7 @@ namespace EtgMultiplayer
             remotePlayers.TryGetValue(slot, out removed);
             remotePlayers.Remove(slot);
             RemoveBelloParticipant(slot);
+            RemoveDoctorParticipant(slot);
             challengeOwnerProfiles.Remove(slot);
             foreach (ChallengeRoomGroup group in challengeRoomGroups.Values) group.OwnerEvents.Remove(slot);
             RetireRemoteIdentity(slot, removed);
@@ -965,6 +966,7 @@ namespace EtgMultiplayer
                 ClearPlayerShotState();
                 ClearCoopPastDuel();
                 ClearSuperhotClock();
+                foreach (int slot in new List<int>(remotePlayers.Keys)) RemoveDoctorParticipant(slot);
                 remotePlayers.Clear();
                 ClearGhosts();
                 mySlot = 0;

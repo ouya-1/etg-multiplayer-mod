@@ -8,6 +8,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private void RemoveDoctorParticipant(int slot) { }
         private sealed partial class Peer
         {
             public Guid processIdentity, admissionAttempt, incarnationId;

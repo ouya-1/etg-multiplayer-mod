@@ -54,6 +54,8 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        private void ReplayDoctorPresentation(Peer peer) { }
+        private void RepublishLocalDoctorPresentation() { }
         private const float PeerTimeout = 10f;
         private static EtgMultiplayerPlugin Instance;
         private bool IsClient = true, hosting, sessionStarted = true, recoveryRuntimeEnabled = true;

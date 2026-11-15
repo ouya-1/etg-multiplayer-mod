@@ -156,6 +156,7 @@ namespace EtgMultiplayer
     }
     public partial class EtgMultiplayerPlugin
     {
+        private void RemoveDoctorParticipant(int slot) { }
         // #246：生成路径引用的产品成员在 Mod.cs/Projectiles.cs（不在本编译集），按边界给最小声明。
         private float SampleArrivalTime() { return Time.unscaledTime; }
         private long projectileSnapshotShapeRejected;

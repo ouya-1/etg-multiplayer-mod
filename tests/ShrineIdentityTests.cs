@@ -6,6 +6,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private void RemoveDoctorParticipant(int slot) { }
         private enum LinkState { Connecting, Connected }
         private LinkState link;
         private string linkError;
