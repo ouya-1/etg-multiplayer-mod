@@ -352,9 +352,12 @@ public class ActiveItemSubmitProfileTest
         Check("owner-falls-back-to-the-primary-player",
             !EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemStrikePrefix(orphan, new Vector2(12f, 10f))
             && plugin.TestPendingCount == 1);
-        PlayerController other = NewOwner(1f, 1f);
+        PlayerController other = new PlayerController();
         orphan.LastOwner = other;
         plugin.TestConfigure(true, true, true, 2);
+        Check("owner-fixture-keeps-last-owner-distinct-from-primary",
+            ReferenceEquals(GameManager.Instance.PrimaryPlayer, owner)
+            && !ReferenceEquals(orphan.LastOwner, GameManager.Instance.PrimaryPlayer));
         Check("owner-refuses-when-last-owner-is-not-the-primary-player",
             EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemStrikePrefix(orphan, new Vector2(12f, 10f))
             && plugin.TestPendingCount == 0);
