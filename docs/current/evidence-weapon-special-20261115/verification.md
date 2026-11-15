@@ -186,3 +186,5 @@ PR1053完成后的API输入清理另记BLOCKED：18个明确TEMP直属JSON（本
 实际外部Gun.HandleHeroSwordSlash完整方法仅TEMP提取，执行原资格/距离/角度/owner/blank筛选与真实Tail hook；ReflectBullet prefix为明示转接边界，直接调用真实Forward/队列/codec/delivery，caller scope与lease由模型装配。完整创建/隐藏对象装配为模型，后续解码、Apply、prepared commit实际执行；本套并未执行生产完整prefix或原生反射体。普通首样本→后续样本行为不冒Fire内真实出生组冻结，后者只静核。417/813取资源已知false配置验证原blank分支；复用false清除为对象状态模型，不是Unity池验收。产品/fixture独立静核接受，未发现非预期失败。
 
 `TEMP/etgm-sword1061-current-20261115-r1`已清生成源码/exe/库副本，保日志/spans/result。保并行NPC挑战后最终full r2绑定`ad5fdb7c`：496源/63资源/18引用，C#5 compiler/runner0、0错误/102警告、ok=true、diagnostics=[]；`TEMP/etgm-charge-sword-full-20261115-r2` cleanup=DELETED、confirmed=true、residual=[]、retained=null，仅保result。r1的495源结果保留为旧组合，不冒最终组合；#1060聚焦未重跑。两票限定验收各3/3，PR1062待合入；未实机/部署/发行，未用WINDOW、无N/T。
+
+合并前main又加入PR1066个人奖励、compat294，正常保留其产品并顺延本批compat295/plugin0.295.0。最终full r3绑定`a9d1145a`：497源/63资源/18引用，compiler/runner0、0错误/102警告、ok=true、diagnostics=[]，cleanup=DELETED、confirmed=true、residual=[]、retained=null；仅保`TEMP/etgm-charge-sword-full-20261115-r3/result.json`。r1/r2保原组合结果；四套focused输入未变、不重复。随后仅合并main状态文档，无产品变化。
