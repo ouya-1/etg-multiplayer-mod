@@ -93,7 +93,7 @@ try {
     $names = @('PhaseIdle','PhaseThrowPrep','WeaponFooterOffset','WeaponPhaseOffset','localOperationId',
         'FlagFireCaptured','FlagFinalPool','FlagCriticalPool','FlagEmptyReload','FlagShotCountMask',
         'GunVfxFireNormal','GunVfxFireFinal','GunVfxFireCritical','GunVfxReloadNormal','GunVfxReloadEmpty',
-        'GunVfxLifeOrbRelease','FlagLifeOrbRelease','GunVfxReloadSceneSpawnOnReload','GunVfxReloadSceneShovelDig',
+        'GunVfxLifeOrbRelease','FlagLifeOrbRelease','GunVfxFireOverride','gunVfxOverrideAddress','GunVfxReloadSceneSpawnOnReload','GunVfxReloadSceneShovelDig',
         'GunVfxEventQueueCapacity','GunVfxEventsPerSample','GunVfxEvent','gunVfxEvents',
         'gunVfxCaptured','gunVfxDropped','gunVfxOverCap','reloadScenePendingGun','reloadScenePendingBits','reloadSceneDeferred',
         'QueueGunVfxEvent','DrainGunVfxEvents','UpdateOperation','ReplayRemoteReloadScene',

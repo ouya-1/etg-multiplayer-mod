@@ -169,6 +169,39 @@ TEMP保留：`etgm-reflection-pause1048-current-20261115-r{1,2}`、`etgm-dual105
 
 PR1053完成后的API输入清理另记BLOCKED：18个明确TEMP直属JSON（本批三张Issue创建/关联/验收/结论，PR草稿/最终/合并及关闭输入）均核普通文件、同owner、祖先无reparse、无活跃消费者，但自动审批审查在执行前拒绝逐文件Remove-Item，仅返回“blocked by policy”。全部保留，无删除，不换方式重试；测试原日志/资源审计输入/工作树及local未触碰。这不是前述runner生成物清理失败。
 
+## #1077/#1078：恢复期额度与蓄力枪口池
+
+基线`3333de2a`，产品`6dc005e8`与`921b35ca/1c76cccf`，主树分别be10caac、26c6c2bd/8b2dd8c1，修复PR1080。独立产品/夹具静核接受；初版枪口地址误进入PosePayloadHash，后续恢复从RoomFootprintWire.Offset起，排除完整footer；旧发现保留，不新增同seq脚注接纳。规范地址4B使footer42B、pose91B、footprint74、副手56及descriptor58B保持。保并行NPC/传送后最终compat301/plugin0.301.0、wire255，两票各3/3（+3），仅限定源码/离线。
+
+完整build r1绑定`0538c9e9`：499源/63资源/18引用，compiler/runner均0、0错误/102警告，ok=true、diagnostics=[]、failure=null。`TEMP/etgm-recovery-muzzle-full-20261115-r1/result.json`保留，cleanup=DELETED、confirmed=true、residual=[]、retained=null。随后主线加入回前厅恢复退休#1072，正常合并后另做r2；本r1只证明原组合。
+
+#1077 Recovery夹具2aace103整合`84cdda45`独立执行：候选21/0/0，真3333de2a基线21中16精确指定FAIL、5通过、0ERROR；完整case名、InvalidOperationException及消息由runner与executor核原日志。两侧compile0、各31警告（CS0169×1、CS0414×4、CS0649×26），test0/1，runner0，无超时、stderr空。真实Hello/Drop/Bind/主机握手、完整生产与收发执行；transport门及同tuple置恢复为显式模型边界，物理网络/Unity非实测。1536枚正常Capture/End/扫描验证容量，原已birth End、普通WouldBlock、断线重绑等对照保持。
+
+独核发现r1有两段原票证据未闭合：容量耗量后只核再次Capture，未核健康recipient实际birth；同tuple恢复case零速度走Full，未覆盖票面模型None。旧21/0结果保留，随后仅补这两段，不单据r1勾整票。原Relay/Admission/Model历史套件未重跑。`TEMP/etgm-shotrecovery1077-current-20261115-r1`生成源码/fixture/库/exe已清，保compile/test stdout/stderr、提取行号及result。未实机/未用WINDOW/未部署发行；此前API输入清理BLOCKED不绕过。
+
+补强b75c9d42整合68095daf，经独核接受并在`888d6835`执行RecoveryDelta：仅两项候选2/0、真基线2条原指定失败；其余19项执行前过滤，未重跑或重复计数。容量后真实Hello健康peer并核新birth实际包；正常预热、WouldBlock、恢复退休/真实握手后新采样明确None，同tuple新目标实际birth且健康receipt/共享模型保持。`TEMP/etgm-shotrecovery1077-delta-20261115-r2`保日志/行号/result，生成物已清。
+
+完整build r2绑定`0fe58292`，含回前厅恢复退休：499源/63资源/18引用，compiler/runner0、0错误/102警告、ok=true、diagnostics=[]、failure=null；cleanup=DELETED、confirmed=true、residual=[]、retained=null。仅保`TEMP/etgm-recovery-muzzle-full-20261115-r2/result.json`。后续主线又合传送与甲虫，最终r3绑定`203b9fb6`、compat301/plugin0.301.0：501源/63资源/18引用，compiler/runner0、0错误/102警告、ok=true、diagnostics=[]、failure=null；同样cleanup=DELETED、confirmed=true、residual=[]、retained=null，保`TEMP/etgm-recovery-muzzle-full-20261115-r3/result.json`。后续仅测试/文档变化，不重复完整编译。
+
+#1078夹具b4675eb2整合888d6835的首轮`TEMP/etgm-charge-muzzle1078-current-20261115-r1`编译失败：TEMP NativeMethods.cs缺System using，FlagsAttribute/Flags两条CS0246，test/baseline未执行。生成物已清，原compile/result保留；f8470676整合cc9fe265只补using System后另跑r2。此失败不作产品负控。独核另指出原47项未执行override与scene/LifeOrb混排，随后独立delta补原票组合证据，不改产品或扩验收范围。
+
+#1078 r2实际47/0，真3333基线47中38指定失败/9通过、零ERROR；38是4项新布局合同、15项配置拒绝和19项其余行为断言，不等于38个独立缺陷。原生Gun volley End/specific End/HandleShootEffects及模块selector/getter完整临时抽取，实际Harmony捕获→规范映射→queue→footer事件语句→pose gate→replay。274用双模块/1.5/properties48输入闭合(274,1,0)；资源形状为已核资源的CLR模型，未加载实际prefab。完整footer回归另由Dual/Presentation承担。旧70–73本属footprint，两项新地址hash负控只是布局差异，不把旧hash判错；手动固定op的地址token及anchor端点模型也不冒原生输入/胶带挂点实测。
+
+e1af66fa整合`58e0c1ee`的ArbitrationDelta实际3/0：四次真实HandleShootEffects捕获后首包四发override占bit6/7、scene保pending，次nonfire清地址并经实际scene分派各调度一次；release前/后只验真实Drain/footer延期，不以LifeOrb空桩冒burst消费。scene/release为同枪合成组合输入，不证明274具全部这些资源或一次burst；原47及其baseline均不重跑。产品/fixture/delta独核接受。
+
+| 新输入验证 | 当前 | 对照 | 编译warnings当前/对照 |
+|---|---:|---:|---:|
+| ChargeMuzzle r2 | 47/0 | 真3333：9过/38指定失败 | 28/29 |
+| ArbitrationDelta r1 | 3/0 | 未跑 | 31/— |
+| Batch r1 | 73/0 | 未跑 | 23/— |
+| Dedupe r1 | 28/0 | 未跑 | 23/— |
+| DualWield r1 | 25/0 | 真cc901：16过/9指定失败 | 8/9 |
+| Presentation r1 | 104/0 | 未跑 | 27/— |
+| LifeOrb r1 | 10/0 | 未跑 | 10/— |
+| RecoveryDelta r2 | 2/0 | 真3333：2指定失败 | 31/31 |
+
+表中全部0编译error/0测试ERROR/0 hidden，runner均0，当前test0/负控test1。前两套Roslyn.Emit C#7.2成功（compilerExit0为映射，非独立csc退出），其余实际csc0。生成源/exe/复制依赖均清，保日志/result和适用spans。TEMP路径为`etgm-charge-muzzle1078-current-20261115-r2`、`etgm-charge-muzzle1078-arbitration-20261115-r1`及`etgm-muzzle1078-{batch,dedupe,dual,presentation,lifeorb}-20261115-r1`。Mimic42/Room91及硬偏移仅静核适配，未重新执行旧local/hash入口。无实机/像素/GC/FPS结论，多组池随机选组、未知DB外资源、Planet残余与可靠送达仍保边界。
+
 ## #1060/#1061：蓄力倍率与剑资格候选
 
 基线`f46321dd`，产品分别`d99b52aa`与`8dcd4291/c462d1f1`，主树整合35cf1316/fc1829c9/1afa999e，共同PR1062已合入。两位非实现者独立产品源审接受；c462仅删已用满8bit后恒false的保留位校验。兼容版本随并行接力/挑战/个人奖励正常顺延，最终compat295/plugin0.295.0、wire255。stats原19索引保序并尾加25，上行108B/快照每行104B；0x30以flags0x40携资格，仍52B。两票聚焦正反控、独核及最终497源完整编译完成，各3/3关闭、实机未验。
