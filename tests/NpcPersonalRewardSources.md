@@ -116,3 +116,32 @@ Unity对象/序列化克隆、资源、地形、动画、Winchester协程、Brea
 本轮读取的`origin/main`为`f46321dd`。与基线相比，Environment已有Truth请求/状态/重放及按status清理；合并时必须同时保留Truth筛选与个人变体排除，不能互选整段。ChestRevival已有`RunCoopChestTransform(chest, ...) → RestoreTruthChestUnseal`，个人来源的coop分流必须与之并存。Pickups已有`ArkController.IsResettingPlayers`入口；PickupState的MinusOne恢复、RecoveryCommit/RecoveryState的Ox接线，以及Mod的新hook、主线版本和检查点内容不能被旧文件覆盖。这里只记录已见重叠，最终冲突以主线实际三方合并结果为准。
 
 提交以`refs #1059`关联；本工作者不merge/push，主线接收提交后正常整合latest。Erdos限定静核已由主线回传接受，整合后检查和最终票面仍由主线收口。
+
+## 合并后夹具依赖冻结
+
+主代理已在本分支以`fe07fa41`正常合入`f46321dd`。实际冲突合解保留：Ark重置return先于个人掉落登记；过期队列ledger清理同时包含个人变体和Truth；按对象清理保留status筛选并排除个人请求。本次仅补测试依赖，不修改这些产品逻辑。随后主线授权本分支正常合入`93d2ec17`；版本由主线协调，夹具适配本身不升版本。
+
+个人夹具补充Ark状态、Gun原生MinusOne及可丢/可售字段、Truth箱/状态字段、PlayerController三个私有Turbo修饰字段。这些用于当前抽取方法编译和反射绑定，不代表新增Ark/MinusOne/Truth/Ox/Turbo场景验收。Ox恢复主体未被个人runner抽取，本轮没有伪造Ox效果。
+
+其他限定夹具把NPC个人来源判定建模为无来源，新增的个人执行/ACK方法为明确不支持的外部边界；原普通对象仍走原产品方法。普通缓存夹具的个人换层启动是无个人缓存的空操作。个人完整来源验证仍由`test_npc_personal_rewards.ps1`承担，不拿这些普通夹具补个人场景证据。
+
+| 受影响的已有runner | 本轮依赖适配 |
+| --- | --- |
+| `test_npc_personal_rewards.ps1` | `NpcPersonalRewardTests.cs`补合并后字段；报告注明替身范围。 |
+| `test_chest_revival.ps1` | `ChestRevivalTests.cs`补个人箱分类、开箱调用依赖；仍编译真实ChestRevival文件。 |
+| `test_chest_source_retirement.py` | `ChestSourceRetirementTests.cs`补个人缓存子型/换层入口及个人箱分类边界。 |
+| `test_truth_chest.ps1` | `TruthChestFixture.cs`补个人变体类型、连接owner、队列/ACK依赖。 |
+| `test_environment_alive_pending_temp.ps1`、`test_environment_reordered_request_temp.ps1` | 共用`EnvironmentAlivePendingTests.cs`，补个人来源、队列/ACK及连接owner。 |
+| `test_environment_legacy_temp.ps1 -Suite Major`、`test_major_damage_context.ps1` | `MajorDamageContextTests.cs`补个人来源及请求入口；Terminal子套未新增依赖。 |
+| `test_environment_related_temp.ps1`的Fireplace/Kickable/Torch/Water，以及各原`test_fireplace.ps1 / test_kickable.ps1 / test_torch_state.ps1 / test_demon_face_water.ps1` | 四个对应fixture补个人变体请求/执行依赖；Torch/Water另补身份分类与ACK。 |
+| `test_kickable_fuse.ps1` | 复用已适配的`KickableTests.cs`。 |
+| `test_curse_pot_presentation.ps1` | `CursePotPresentationTests.cs`补个人分类、packet分流/校验及ACK边界。 |
+| `test_clover_generation.ps1` | `CloverGenerationTests.cs`补EnvironmentId个人来源判定。 |
+| `test_environment_identity.ps1`、`test_environment_identity_review.py` | `EnvironmentIdentityTests.cs`补相同判定；未改这些历史入口的hash/输出行为，不授权执行仍含已取消hash合同的入口。 |
+| `test_ark_route.ps1` | `ArkRouteTests.cs`补个人掉落登记边界，Ark reset仍由该套原用例执行。 |
+| `test_coin_pickup_entry.ps1` | `CoinPickupEntryTests.cs`补Ark reset及个人拾取边界。 |
+| `test_gun_soul_pile.ps1` | `GunSoulPileTests.cs`补Ark reset及个人掉落登记边界。 |
+| `test_rainbow_loot.ps1` | `RainbowLootTests.cs`补个人来源分类与领取入口。 |
+| `test_sell_creep_drop.ps1` | 只在runner生成的partial中补个人拾取外部依赖；未编辑任何Sell*.cs。 |
+
+此清单是受影响入口映射，不是建议全量重跑。现阶段未执行这些适配后的套件，也未重跑旧7负控；Dewey负责最终组合的局部最小整合回归及全编译。r1/r2/r3与旧组合490源结果保留，不能移作新组合的执行结果。

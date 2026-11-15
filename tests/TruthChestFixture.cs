@@ -277,6 +277,15 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class NpcPersonalVariant { public int source; }
+        private static bool IsNpcPersonalReward(Component component) { return false; }
+        private static bool IsNpcPersonalVariantPacket(byte[] packet) { return false; }
+        private void HandleNpcPersonalVariantRequest(byte[] packet, Peer connection)
+        { throw new NotSupportedException("Personal NPC request is outside the Truth fixture."); }
+        private byte ApplyNpcPersonalVariant(NpcPersonalVariant variant, Guid owner)
+        { throw new NotSupportedException("Personal NPC execution is outside the Truth fixture."); }
+        private void CompleteNpcPersonalVariant(uint request, byte outcome)
+        { throw new NotSupportedException("Personal NPC acknowledgement is outside the Truth fixture."); }
         public static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, hosting = true, IsClient, TransportReady = true, HasManualPeer = true;
         private bool replayingEnvironment, replayingTrap, replayingCoopChestBreak, coopChestMode;
@@ -291,6 +300,7 @@ namespace EtgMultiplayer
         private PeerHandle manualPeer;
         private sealed class Peer
         {
+            public Guid participantId;
             public int assignedSlot = 1, environmentInFlight;
             public uint connectionGeneration = 1;
             public PeerHandle handle;

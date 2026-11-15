@@ -283,6 +283,7 @@ public partial class PlayerController : GameActor
     public int maxActiveItemsHeld = 1;
     public Consumables carriedConsumables = new Consumables();
     public List<StatModifier> ownerlessStatModifiers = new List<StatModifier>();
+    private StatModifier m_turboSpeedModifier, m_turboRollSpeedModifier, m_turboEnemyBulletModifier;
     public List<int> startingActiveItemIds, startingPassiveItemIds;
     public Vector3 unadjustedAimPoint;
     public Vector3 LockedApproximateSpriteCenter;
@@ -330,6 +331,7 @@ public class PickupObject : BraveBehaviour
     }
 }
 public interface IGunInheritable { void InheritData(Gun gun); }
+public static class ArkController { public static bool IsResettingPlayers; }
 public class Projectile { }
 public class ProjectileModule
 {
@@ -343,6 +345,8 @@ public partial class Gun : PickupObject
 {
     [NonSerialized] public bool HasEverBeenAcquiredByPlayer;
     public bool HasBeenPickedUp, InfiniteAmmo;
+    public bool IsMinusOneGun { get; set; }
+    public bool CanBeDropped = true, CanBeSold = true;
     private bool m_isThrown;
     public int ammo, ArmorToGainOnPickup, AdjustedMaxAmmo, ClipShotsRemaining, ClipCapacity;
     public int CurrentAmmo { get { return ammo; } }
@@ -618,7 +622,7 @@ public partial class Chest : BraveBehaviour
     public bool IsGlitched { get { return m_isGlitchChest; } set { m_isGlitchChest = value; } }
     public IntVector2 mimicOffset;
     public string MimicGuid, overrideOpenAnimName, openAnimName;
-    public bool AlwaysBroadcastsOpenEvent, IsMirrorChest;
+    public bool AlwaysBroadcastsOpenEvent, IsMirrorChest, IsTruthChest;
     private RoomHandler m_registeredIconRoom;
     private object minimapIconInstance;
     public bool m_isMimic { get { return IsMimic; } set { IsMimic = value; } }
@@ -936,7 +940,7 @@ namespace EtgMultiplayer
         private class EnvironmentState
         {
             public int id; public byte kind; public Vector2 position; public uint revision;
-            public bool chestRevival, coopChest, destroyed; public float hitPoints;
+            public bool chestRevival, coopChest, truthChest, destroyed; public float hitPoints;
         }
         private readonly Dictionary<int, LocalDrop> pendingLocalDrops = new Dictionary<int, LocalDrop>();
         private readonly Dictionary<int, PendingDrop> pendingDrops = new Dictionary<int, PendingDrop>();

@@ -176,6 +176,10 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class NpcPersonalRewardSource { public Guid owner; public PlayerController player; }
+        private static NpcPersonalRewardSource NpcPersonalSource(PickupObject pickup) { return null; }
+        private static bool IsNpcPersonalReward(Component component) { return false; }
+        private bool CanUseLocalNpc(PlayerController player) { throw new NotSupportedException("Personal NPC pickup is outside the rainbow fixture."); }
         public static EtgMultiplayerPlugin Instance;
         private const int MaxPeers = 3, PacketSize = 24;
         private const uint Magic = 0x4D475445;
