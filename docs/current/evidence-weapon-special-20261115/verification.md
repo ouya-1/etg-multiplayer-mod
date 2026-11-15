@@ -8,13 +8,27 @@
 
 fixture6d6ed599整合4753828f，完整外部Exploder iterator/factory、ExplosiveModifier及Bore HandleBoring/OnDestroy只抽取到TEMP；实际Harmony接源→iterator→NetworkDamagePrefix→BeforeEnemyDamage→Queue→host inline/deferred/ACK及快照pending/live。HealthHaver伤害副作用、Unity、几何/协程、连接与传输仍CLR模型，不称完整Bore、Goop/击退/状态效果/视听或已发run-scope跨层验收。
 
-r1当前22/0、真2fe41037基线7通过/15精确失败已执行，但独核发现桩Fire/Ice/Poison及Unstoppable数值不符，参数结论受限。06246260仅改使用子集为原生4/8/16及5（不称完整枚举镜像），独立核值与22/15集合未变。修后r2绑定38fd12aa，当前22/0/0、真基线7通过/15指定失败/0ERROR；两侧Roslyn.Emit成功，test0/1、runner0，完整负控名字/消息见tests/player-explosion-damage-1104.md与result，编译失败或任意异常不算负控。
+r1当前22/0、真2fe41037基线7通过/15精确失败已执行，但独核发现桩Fire/Ice/Poison及Unstoppable数值不符，参数结论受限。06246260仅改使用子集为原生4/8/16及5（不称完整枚举镜像），独立核值与22/15集合未变。修后r2绑定38fd12aa，当前22/0/0、真基线7通过/15指定失败/0ERROR；两侧Roslyn.Emit成功，warnings148/74、各hidden1、errors0，test0/1、runner0。完整负控名字/消息见tests/player-explosion-damage-1104.md与result，编译失败或任意异常不算负控。
 
-相邻presence使用新TEMP入口及-SkipMutations，仅当前1331/0，名称baseline不代表历史源码；height当前30/0。两套编译/test/runner均0，生成物已清，保日志/result。维护c754cc61经非实现者独核接受，原C#用例/提取/变异不变。BossRush八位mask、Clock marker与visual合同仅源码适配；旧BossRush/Clock入口仍含SHA/local约束，本次未执行，不记通过。
+相邻presence使用新TEMP入口及-SkipMutations，仅当前1331/0，名称baseline不代表历史源码；height当前30/0。两套编译/test/runner均0，warnings28/11、errors0，生成物已清，保日志/result。维护c754cc61经非实现者独核接受，原C#用例/提取/变异不变。BossRush八位mask、Clock marker与visual合同仅源码适配；旧BossRush/Clock入口仍含SHA/local约束，本次未执行，不记通过。
 
 完整编译r1绑定4753828f为502源，r2绑定bbf419ae为503源；最终r3绑定ec63c43d，保换主机/F9离会主线后仍503源。三套均63资源/18引用、0错误/103警告、compiler/runner0、cleanup=DELETED/confirmed、residual=[]，仅保result。focused受测方法未改，不重跑。TEMP为etgm-player-explosion-full-20261115-r{1,2,3}、etgm-player-explosion1104-{current,baseline}-20261115-r{1,2}、etgm-enemy-{presence,height}1104-current-20261115-r1。所有已完成runner登记生成源/exe/DLL已清，保必要日志/spans/result。未实机/未用WINDOW/未部署发行，旧API清理拒绝保留、未重试或绕过。
 
-## 早期分立执行与反例
+PR1105已合入accfda63，#1104正文3/3（+3）、关闭及短评论回读，注明源码已合入、实机未验；父总表保持开放。正式271/发行0.284.0不变。
+
+## #1112/#1113：链反应与持续口焰
+
+PR1114产品56845bc9整合272b1e4c，持续口焰861a2ee4/52169c29/2f3f6c37整合c5f5ab0a/538839b1/407f9961，产品独立源审接受。Chain仅替DoChain.GetActiveEnemies，以实际hit.UnitCenter定位房间；保原最近算法、排除、概率、平方距离直接与原radius比较、穿透及SendInDirection。390普通槽Thunderstrike不直接证明正常发射；真正来源是1.5秒强蓄力Charged→InstantEffect径向模块SpecifiedProjectile，4或5发。持续口焰只在有效当前Fire/op/lease补缺VFX，lastStartOperation约束音频edge，captured锁存跨同op局部重建，flags3不重复退休；普通/无效池不每draw再Resolve/建池/记日志。595双Beam/continuous/Single池8帧10fps Loop为资源只读证据，#220独立音频不冒缺失。
+
+冻结夹具b91f15a6：Chain真实完整Start订阅→OnHitEnemy→HandleHitEnemy→DoChain，实际Harmony与三个closest重载、原GetAbsoluteRoom；当前18/0，真8a3a41f7为13通过/5精确失败、0ERROR。仅限定原null ParentRoom发生阶段的NullReference转指定失败，其余异常不通过；SendInDirection是调用记录器，非Unity移动/碰撞。双方compiler0/3warnings、test0/1、runner0，未跑真实Gun径向生成。
+
+Continuous执行真实footer/descriptor/visual/Tick/Start/Retire/池包装与freshness/prune/dispose，28项当前全过，真8a3a41f7为14指定失败，初版861a2ee4为10指定失败；各0ERROR、compiler0/27warnings、test0/1/1、runner0。Presentation原104项当前104/0、compiler/test/runner0、27warnings。四套编译均CS0169×10/CS0649×17，stderr空、无超时。captured位是接收边界输入，body删除由harness在实际freshness后驱动，不冒整个TickGhosts、原生动画、音频引擎或像素执行。两套夹具独立静核接受，执行日志另核。
+
+TEMP为etgm-chain1112-{current,baseline}-20261115-r1、etgm-continuous-muzzle-1113-20261115-r1、etgm-continuous1113-presentation-20261115-r1；生成源/exe/依赖已清，保日志/spans/result。前执行器断线前已完整执行并清理，接任执行者只读复核，未重跑这些套件。最终00e8b51a含爆炸/离会主线完整503源/63资源/18引用编译0错误/103警告、compiler/runner0；TEMP/etgm-chain-continuous-full-20261115-r1仅保result，cleanup=DELETED/confirmed、residual=[]。
+
+相邻维护f2eb7cfd整合fc1b4fda：仅补Chain空安装依赖、UnitCenter/GetAbsoluteRoom模型，三套旧断言不变；专Chain定义编译符号排除空壳，仍抽完整原生类，独立差量核接受。主执行者在fc1b4fda运行Homing10/0、Bore16/0、Spawn16/0，warnings3/4/3、errors0、compiler/test/runner均0；TEMP/etgm-chain1112-{homing,bore,spawn}-20261115-r1已清生成物。审查者另在原f2eb7cfd错误地重复执行相同三套，结果相同，TEMP/etgm-chain1112-adjacent-{homing,bore,spawn}-f2eb7cfd-20261115-r1亦已清；不把重复次数当新增覆盖，已要求停止执行。产品未变，不重复full或Chain18。未实机、未用WINDOW、未部署发行。
+
+## 早期分立验证表
 
 | 范围 | 当前候选 | 相同夹具的修前/变异 | 实际边界 |
 |---|---|---|---|

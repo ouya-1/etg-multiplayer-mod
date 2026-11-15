@@ -134,6 +134,7 @@ if ($Suite -eq 'Spawn') {
 } else {
     $result.boundary += ' SpawnProjModifier.Update is an empty installation dependency here; GetRandomActiveEnemy throws if unexpectedly invoked outside Suite Spawn.'
 }
+$result.boundary += ' ChainBulletsModifier.DoChain is an empty installation dependency in all three suites, not Chain behavior evidence. SpeculativeRigidbody.UnitCenter and Vector2.GetAbsoluteRoom are CLR dependency models; Suite Spawn supplies its existing rigidbody model.'
 function Generated-Source([string]$Name, [string]$Text) {
     $path = Join-Path $Out $Name
     $ownedPaths.Add($path)
@@ -313,6 +314,7 @@ try {
         "/reference:$(Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/System.dll')",
         "/reference:$(Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/System.Core.dll')",
         $product, $fixture, (Join-Path $Out 'HomingModifier.cs')) + $extraSources
+    if ($Suite -eq 'Spawn') { $arguments += '/define:PLAYER_PROJECTILE_TARGETS_SPAWN' }
     & $compiler @arguments 2>&1 | Set-Content -LiteralPath (Join-Path $Out 'compile.log') -Encoding utf8NoBOM
     $result.compileExit = $LASTEXITCODE
     if ($result.compileExit -ne 0) { throw 'Fixture compilation failed; this is not a product negative control.' }

@@ -807,6 +807,7 @@ namespace EtgMultiplayer
                         || clientHostResumeRequired && clientHostResumeApplied)
                     || !ClientRecoveryHandshakeMatches(packet, source)) return;
                 CompleteClientRecoveryHandshake(packet, source);
+                if (!clientRecoveryRequired && !clientHostResumeRequired) RepublishLocalDoctorPresentation();
                 return;
             }
             Peer peer;
@@ -843,6 +844,7 @@ namespace EtgMultiplayer
             bool wasResuming = peer.hostResumeRequired;
             peer.loadedFloor = hostFloorCounter;
             BeginDrillRoomReplay(peer);
+            ReplayDoctorPresentation(peer);
             peer.hostResumeRequired = false;
             peer.hostResumeSender = null;
             peer.lastRx = 0f;
