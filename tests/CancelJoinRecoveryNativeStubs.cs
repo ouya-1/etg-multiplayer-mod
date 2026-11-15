@@ -38,6 +38,9 @@ public sealed class GameManager
     public static bool HasInstance { get { return Instance != null; } }
     public PlayerController PrimaryPlayer = new PlayerController();
     public bool IsFoyer, IsLoadingLevel, IsPaused;
+    public int menuLoads, unpauses;
+    public void LoadMainMenu() { menuLoads++; }
+    public void ForceUnpause() { unpauses++; IsPaused = false; }
 }
 public static class Foyer { public static bool DoMainMenu; }
 public sealed class SpeculativeRigidbody { public Vector2 UnitCenter; }
@@ -70,7 +73,7 @@ namespace EtgMultiplayer
         private bool pendingStartSeen, hasRosterRevision;
         private float followLoadTimer, startLoadTimer, sinceLastRx, helloTimer;
         private enum LinkState { Idle, Listening, Connecting, Connected }
-        private enum TransportKind { Lan, Steam }
+        private enum TransportKind { Udp, Steam }
         private LinkState link;
         private TransportKind activeTransportKind;
         private string linkError;
@@ -134,6 +137,7 @@ namespace EtgMultiplayer
         private readonly List<byte[]> sent = new List<byte[]>();
         private readonly List<PeerHandle> destinations = new List<PeerHandle>();
         private Action<byte[], PeerHandle> sendEndpoint;
+        private Action<string> steamLeaveEndpoint;
         private int starts, combatResets, steamLeaves, menuCloses, teamLeaves, diskWrites, endWrites, protections;
         private long peerLeaveRequests, peerSeatsReleased;
         private object crestConversation, clientFloorWait;
@@ -172,6 +176,7 @@ namespace EtgMultiplayer
         private void LeaveTeamRoom() { teamLeaves++; }
         private void LeaveSteamLobby(string reason)
         {
+            if (steamLeaveEndpoint != null) steamLeaveEndpoint(reason);
             if (reason == "menu-cancel")
                 Check(!HasManualPeer && !hosting && !sessionStarted, "Steam leave enters with local session already cleared");
             steamLeaves++; events.Add("steam");
