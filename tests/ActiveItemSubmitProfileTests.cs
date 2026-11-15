@@ -47,7 +47,7 @@ namespace UnityEngine
     public struct Vector3
     {
         public float x, y, z;
-        public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; absoluteRoom = null; }
         public Vector2 XY() { return new Vector2(x, y); }
         // The corpse registry answers "which room is this position in"; the stand-in returns the room
         // the fixture attached to the position, so AnyCorpseInUserRoom's own comparison is what decides.
@@ -73,7 +73,7 @@ namespace UnityEngine
     }
     public static class Time { public static float unscaledTime; }
 }
-public class PickupObject { public int PickupObjectId; public string name = "item"; }
+public class PickupObject { public int PickupObjectId; public string name = "item"; public GameObject gameObject = new GameObject(); }
 public class PlayerItem : PickupObject
 {
     public PlayerController LastOwner;
@@ -95,7 +95,7 @@ public class PlayerController
     public Vector2 CenterPosition;
     public Vector3 unadjustedAimPoint;
     public RoomHandler CurrentRoom;
-    public bool IsInMinecart;
+    public bool IsInMinecart, IsInCombat;
     public MineCartController currentMineCart;
     // The item's own synergy predicate: the fixture answers per requested synergy type, including the
     // "the call itself throws" case the corpse-blast prefix guards with try/catch.
@@ -110,7 +110,8 @@ public class PlayerController
         return false;
     }
 }
-public enum CustomSynergyType { CORPSE_EXPLOSHOOT, CRISIS_ROCK }
+public enum CustomSynergyType { CORPSE_EXPLOSHOOT, CRISIS_ROCK, DOUBLE_TELEPORTERS }
+public static class AkSoundEngine { public static void PostEvent(string name, GameObject target) { } }
 public class MineCartController
 {
     public int evacuations;
@@ -158,6 +159,7 @@ public class RadialSlowItem : AffectEnemiesInRadiusItem
 }
 public class ActiveShieldItem : PlayerItem { public float MaxShieldTime = 5f; }
 public class TeleporterPrototypeItem : PlayerItem { }
+public class PaydayDrillItem : PlayerItem { }
 public class HealPlayerItem : PlayerItem
 {
     public bool HealsBothPlayers = true;
@@ -248,6 +250,7 @@ namespace EtgMultiplayer
         // The revision the requests carry is the product's own constant (sourced from
         // WireProtocol.Revision); the runner pins both ends instead of hardcoding the number here.
         public byte TestProtocolRevision { get { return ProtocolRevision; } }
+        public bool TestManagedProfile(PlayerItem item, byte profile) { return IsManagedActiveProfile(item, profile); }
         // The real five-argument overload, reached the way every prefix reaches it.
         public uint TestSubmit(PlayerItem item, byte profile, Vector2 point)
         {
@@ -349,9 +352,12 @@ public class ActiveItemSubmitProfileTest
         Check("owner-falls-back-to-the-primary-player",
             !EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemStrikePrefix(orphan, new Vector2(12f, 10f))
             && plugin.TestPendingCount == 1);
-        PlayerController other = NewOwner(1f, 1f);
+        PlayerController other = new PlayerController();
         orphan.LastOwner = other;
         plugin.TestConfigure(true, true, true, 2);
+        Check("owner-fixture-keeps-last-owner-distinct-from-primary",
+            ReferenceEquals(GameManager.Instance.PrimaryPlayer, owner)
+            && !ReferenceEquals(orphan.LastOwner, GameManager.Instance.PrimaryPlayer));
         Check("owner-refuses-when-last-owner-is-not-the-primary-player",
             EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemStrikePrefix(orphan, new Vector2(12f, 10f))
             && plugin.TestPendingCount == 0);
@@ -474,8 +480,7 @@ public class ActiveItemSubmitProfileTest
             EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemHealPrefix(Owned(synergyHeal, owner), owner)
             && plugin.TestPendingCount == 0);
         Check("escape-shape-needs-the-teleporter-family",
-            EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemEscapePrefix(
-                Owned(new PlayerItem(), owner), owner) && plugin.TestPendingCount == 0);
+            !plugin.TestManagedProfile(Owned(new PlayerItem(), owner), 7) && plugin.TestPendingCount == 0);
         SpawnObjectPlayerItem cigarettes = new SpawnObjectPlayerItem();
         cigarettes.IsCigarettes = true;
         Check("summon-shape-excludes-cigarettes",
@@ -492,8 +497,7 @@ public class ActiveItemSubmitProfileTest
             EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemCorpseBlastPrefix(Owned(dryBlast, owner), owner)
             && plugin.TestPendingCount == 0);
         Check("rope-shape-needs-the-rope-item",
-            EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemEscapeRopePrefix(
-                Owned(new PlayerItem(), owner), owner) && plugin.TestPendingCount == 0);
+            !plugin.TestManagedProfile(Owned(new PlayerItem(), owner), 10) && plugin.TestPendingCount == 0);
     }
 
     // ---- 5. the corpse blast's local rule ------------------------------------------------------

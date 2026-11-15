@@ -177,6 +177,7 @@ namespace EtgMultiplayer
             { typeof(BlinkPassiveItem), new[] { "BlinkpoofVfx" } },          // #640
             { typeof(ConsumableStealthItem), new[] { "poofVfx" } },          // #647
             { typeof(MachoBraceItem), new[] { "DustUpVFX", "BurstVFX" } },
+            { typeof(TeleporterPrototypeItem), new[] { "TelefragVFXPrefab" } },
         };
 
         private static bool PlayerItemPoofMatch(PickupObject item, GameObject effect, out string field)

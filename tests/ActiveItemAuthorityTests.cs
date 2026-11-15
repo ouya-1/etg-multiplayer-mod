@@ -118,11 +118,40 @@ namespace UnityEngine
     public static class Time { public static float unscaledTime; public static int frameCount; }
     // Deterministic stand-in for the shuffle inside the authority's own destination rule: returning
     // the low bound makes the pass a fixed permutation, so a single eligible room is always the pick.
-    public static class Random { public static int Range(int min, int max) { return min; } }
+    public static class Random { public static float value { get { return .9f; } } public static int Range(int min, int max) { return min; } }
+    public struct Color { public static Color white; }
 }
+public static class AuthorityShuffle
+{
+    public static List<T> Shuffle<T>(this List<T> values) { return values; }
+}
+public static class GlobalDungeonData
+{
+    public enum ValidTilesets { CASTLEGEON, GUNGEON, FORGEGEON, HELLGEON, CATHEDRALGEON }
+}
+public enum GungeonFlags { ITEMSPECIFIC_YELLOW_CHAMBER }
+public static class AkSoundEngine { public static void PostEvent(string name, GameObject target) { } }
+public class GameStatsManager
+{
+    public static GameStatsManager Instance = new GameStatsManager();
+    public void SetFlag(GungeonFlags flag, bool value) { }
+}
+public class Pixelator
+{
+    public static Pixelator Instance = new Pixelator();
+    public void FadeToBlack(float duration) { }
+    public void FadeToColor(float duration, Color color, bool reverse) { }
+}
+public class SecretDoor { public void BreakOpen() { } }
+public class SecretRoomManager
+{
+    public List<SecretDoor> doorObjects = new List<SecretDoor>();
+    public void HandleDoorBrokenOpen(SecretDoor door) { }
+}
+public static class ChestTeleporterItem { public static RoomHandler FindBossFoyer() { return null; } }
 
 public class PickupObject { public int PickupObjectId; public string name = "item"; }
-public class PlayerItem : PickupObject { }
+public class PlayerItem : PickupObject { public void DidDamage(PlayerController player, float damage) { } }
 public class HealPlayerItem : PlayerItem
 {
     public float healingAmount = 1000f;
@@ -164,6 +193,8 @@ public class PlayerStatsComponent
 }
 public class PlayerController
 {
+    public enum EscapeSealedRoomStyle { TELEPORTER }
+    public GameObject gameObject = new GameObject();
     public HealthHaver healthHaver = new HealthHaver();
     public List<StatModifier> ownerlessStatModifiers = new List<StatModifier>();
     public PlayerStatsComponent stats = new PlayerStatsComponent();
@@ -176,6 +207,10 @@ public class PlayerController
     {
         teleports++;
         lastTeleport = target;
+    }
+    public void EscapeRoom(EscapeSealedRoomStyle style, bool reset, RoomHandler room)
+    {
+        TeleportToPoint(room.GetRandomAvailableCell(new IntVector2(2, 2), CellTypes.FLOOR).Value.ToCenterVector2(), true);
     }
 }
 public class GameManager
@@ -194,6 +229,9 @@ public class GameManager
     }
     public PlayerController PrimaryPlayer;
     public Dungeon Dungeon = new Dungeon();
+    public void DelayedLoadNextLevel(float delay) { throw new NotSupportedException("Floor load outside legacy authority fixture"); }
+    public void DelayedLoadCustomLevel(float delay, string scene) { throw new NotSupportedException("Floor load outside legacy authority fixture"); }
+    public static void DoMidgameSave(GlobalDungeonData.ValidTilesets tileset) { throw new NotSupportedException("Save outside legacy authority fixture"); }
 }
 // --- C10 host-side boundaries: the dungeon/room surface the authority's own preflight reads -------
 public struct IntVector2
@@ -213,7 +251,7 @@ public static class CellTypes { public const int FLOOR = 1; }
 public static class PrototypeDungeonRoom
 {
     public enum RoomCategory { NORMAL, REWARD }
-    public enum RoomNormalSubCategory { NORMAL, TRAP }
+    public enum RoomNormalSubCategory { NORMAL, TRAP, COMBAT }
 }
 public class RoomArea
 {
@@ -221,6 +259,7 @@ public class RoomArea
     public string PrototypeRoomName = "room";
     public PrototypeDungeonRoom.RoomCategory PrototypeRoomCategory = PrototypeDungeonRoom.RoomCategory.NORMAL;
     public bool PrototypeLostWoodsRoom;
+    public bool IsProceduralRoom;
     public PrototypeDungeonRoom.RoomNormalSubCategory PrototypeRoomNormalSubcategory =
         PrototypeDungeonRoom.RoomNormalSubCategory.NORMAL;
 }
@@ -231,6 +270,8 @@ public class RoomHandler
     public bool IsStandardRoom = true;
     public bool EverHadEnemies = true;
     public bool IsShop;
+    public bool IsSecretRoom;
+    public SecretRoomManager secretRoomManager;
     public bool CompletelyPreventLeaving;
     public IEnumerable<IPlayerInteractable> GetRoomInteractables() { return new IPlayerInteractable[0]; }
     public int enemies;
@@ -254,6 +295,7 @@ public class RoomHandler
         return new IntVector2(area.basePosition.x, area.basePosition.y);
     }
     public void ResetPredefinedRoomLikeDarkSouls() { resets++; }
+    public void EnsureUpstreamLocksUnlocked() { }
 }
 public class DungeonData
 {
@@ -270,8 +312,13 @@ public class DungeonData
         return rooms.Count > 0 ? rooms[0] : null;
     }
 }
-public class Dungeon { public DungeonData data = new DungeonData(); }
-public class TeleporterPrototypeItem : PlayerItem { }
+public class TileIndices { public GlobalDungeonData.ValidTilesets tilesetId; }
+public class Dungeon { public DungeonData data = new DungeonData(); public TileIndices tileIndices = new TileIndices(); }
+public class TeleporterPrototypeItem : PlayerItem
+{
+    public float ChanceToGoToNextFloor = .01f, ChanceToGoToEyeballRoom = .01f, ChanceToGoToSpecialRoom = .1f,
+        ChanceToGoToBossFoyer = .05f, ChanceToGoToSecretFloor = .01f;
+}
 // Native Drill surfaces required by the real authority branches, not exercised by this suite.
 public class PaydayDrillItem : PlayerItem { }
 public interface IPlayerInteractable { }
@@ -483,6 +530,16 @@ namespace EtgMultiplayer
         private IEnumerator HostEscapeWorldHalf(RoomHandler from, RoomHandler to, int slot, uint ordinal)
         {
             yield break;
+        }
+        private RoomHandler CreateTeleporterEyeRoom() { throw new NotSupportedException("Eye room outside legacy authority fixture"); }
+        private IEnumerator TeleporterRemoteTelefrag(TeleporterPrototypeItem item, RoomHandler room, int slot, uint ordinal, bool allEnemies)
+        {
+            throw new NotSupportedException("Telefrag outside legacy authority fixture");
+        }
+        private void PlayRemoteTeleporterEffect(PlayerController player) { throw new NotSupportedException("Beam outside legacy authority fixture"); }
+        private IEnumerator EnterRemoteTeleporterEye(PlayerController player, RoomHandler room)
+        {
+            throw new NotSupportedException("Eye entry outside legacy authority fixture");
         }
         private bool failNextExecution;
         private void StartCoroutine(IEnumerator routine)
