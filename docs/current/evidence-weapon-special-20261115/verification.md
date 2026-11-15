@@ -183,6 +183,8 @@ PR1053完成后的API输入清理另记BLOCKED：18个明确TEMP直属JSON（本
 
 保并行Manuel及Reconnect变更后最终full r3绑定`7fe8f5f6`、compat303/plugin0.303.0：501源/63资源/18引用，compiler/runner0、0错误/102警告、ok=true、diagnostics=[]；cleanup=DELETED、confirmed=true、residual=[]、retained=null。保`TEMP/etgm-mesh-spawn-full-20261115-r3/result.json`；后续仅夹具/文档变化。
 
+合前main新增取消加入/恢复保护顺序，正常保留后最终full r4绑定`f0a9b3e2`：501源/63资源/18引用、compiler/runner0、0错误/102警告、ok=true、diagnostics=[]、failure=null；cleanup=DELETED、confirmed=true、residual=[]、retained=null，保`TEMP/etgm-mesh-spawn-full-20261115-r4/result.json`。修改位于未被本票提取的恢复原生应用方法及菜单/重启入口，focused实际输入保持，不重复运行。
+
 基线`3333de2a`，产品`6dc005e8`与`921b35ca/1c76cccf`，主树分别be10caac、26c6c2bd/8b2dd8c1，修复PR1080。独立产品/夹具静核接受；初版枪口地址误进入PosePayloadHash，后续恢复从RoomFootprintWire.Offset起，排除完整footer；旧发现保留，不新增同seq脚注接纳。规范地址4B使footer42B、pose91B、footprint74、副手56及descriptor58B保持。保并行NPC/传送后最终compat301/plugin0.301.0、wire255，两票各3/3（+3），仅限定源码/离线。
 
 完整build r1绑定`0538c9e9`：499源/63资源/18引用，compiler/runner均0、0错误/102警告，ok=true、diagnostics=[]、failure=null。`TEMP/etgm-recovery-muzzle-full-20261115-r1/result.json`保留，cleanup=DELETED、confirmed=true、residual=[]、retained=null。随后主线加入回前厅恢复退休#1072，正常合并后另做r2；本r1只证明原组合。
