@@ -8908,11 +8908,8 @@ namespace EtgMultiplayer
                     if (GUILayout.Button("停止主机 (踢出所有玩家)",
                             UiTheme.PanelDangerButton ?? GUI.skin.button, GUILayout.Height(30)))
                     {
-                        hosting = false;
-                        sessionStarted = false;
-                        ClearPeerState();
-                        ClearEnemies();
-                        LogBoth("Host session STOPPED, peer table cleared.");
+                        LeaveNetworkSession("panel-stop", true);
+                        LogBoth("Host session STOPPED; peers notified and local session retired.");
                     }
 
                     GUILayout.Space(4);
