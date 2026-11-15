@@ -159,6 +159,9 @@ public class Gun : PickupObject
 {
     public ProjectileVolleyData Volley;
     public ProjectileModule DefaultModule = new ProjectileModule();
+    public ProjectileVolleyData RawSourceVolley { get { return Volley; } }
+    public ProjectileVolleyData alternateVolley;
+    public ProjectileModule singleModule { get { return DefaultModule; } }
     public GameObject shellCasing;
     // #218 远程抛壳：数量/帧延迟/射击动画 fps/枪管挂点。
     public int shellsToLaunchOnFire;
@@ -174,6 +177,8 @@ public class ProjectileModule
     public ShootStyle shootStyle;
     public List<Projectile> projectiles = new List<Projectile>();
     public List<ChargeProjectile> chargeProjectiles = new List<ChargeProjectile>();
+    public Projectile finalProjectile;
+    public ProjectileVolleyData finalVolley;
 }
 public class PickupObjectDatabase
 {
@@ -241,7 +246,7 @@ namespace EtgMultiplayer
             public float damage, angle, lastPacket, receivedAt, createdAt;
             public CoreDamageTypes damageTypes;
         }
-        private sealed class Peer
+        private sealed partial class Peer
         {
             public PeerHandle handle;
             public int assignedSlot;
@@ -329,6 +334,7 @@ namespace EtgMultiplayer
         { foreach (Peer peer in new List<Peer>(peers.Values)) if (peer.assignedSlot > 0) SendWorldPacket(data, peer.handle); return true; }
         private void LogBoth(string text) { logs++; }
         private static int checks, failures;
+        static partial void RunPlayerShotAdmissionTests();
         private static Collection collection;
         private static Gun gun;
         private static void Require(bool condition, string message)
@@ -847,6 +853,7 @@ namespace EtgMultiplayer
             RunOwnerTransitionTests();
             RunWorldChannelTests();
             RunPlayerShotMotionTests();
+            RunPlayerShotAdmissionTests();
             Console.WriteLine("PLAYER-SHOT-PRODUCTION checks=" + checks + " failures=" + failures
                 + " native=fixture harmony=1 unity=0 protocol=" + ProtocolRevision);
             return failures == 0 ? 0 : 1;

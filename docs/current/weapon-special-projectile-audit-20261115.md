@@ -4,7 +4,19 @@
 
 本批[PR #998](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/998)已合入main并按用户口径关四票：#667为2/4（+2，R1/R2未验），#987/#988/#990各3/3（+3，仅限定源码/离线）。最终组合含并行NPC变更，已另做完整编译通过；父#23/#373仍开放，全量Goal继续。
 
-第二批基线`a638272f`：#1000目录ID顺序/首次终态发布/版本切换游标已修，当前9场景0失败、修前同夹具7失败，独立源审和完整488源编译通过。#1005原生先死亡的池状态恢复、#1007爆炸权威几何仍在隔离候选实现/验证；后者须扩单条终态并升级compat，不能按第一次HitEffects碰撞猜爆炸。
+第二批基线`a638272f`：#1000已PR1008合关3/3，9场景0失败、修前7失败，源审和完整编译通过；正文残留旧PR/进度/未勾选已纠正，本次+0。#1005原生先死亡池状态恢复与#1007独立爆炸几何均经PR1019合入main并各3/3关票，仅限定源码/离线；最终组合489源完整编译0错误、102警告，源码compat285/plugin0.285.0、wire255，未发行。#1015切换/末发模板已关联隔离候选，尚未验收。
+
+#1022空火箭表列表快照已四个Count条件窄修，实际Tick/终态/落地19/0、独核与完整编译通过，已PR1024合关2/2；无实机GC/FPS收益数据。#1015已PR1031合关3/3，统一0x30两处枪弹描述、0x77/0x79及共享缓存：DB main→alternate→每模块final，普通变体尾加finalProjectile；保bank0/override3、普通原下标、空槽/重复引用。正控93/0、修前44行为失败+1版本差异、四组回归及完整编译通过。
+
+#1028/#1029/#1030已共同PR1033合入`ae412261`并各3/3关闭：租约12/0、修前8指定失败；分类73/0、修前23断言失败；追踪10/0、NoHook三个指定失败，独核完成。整合并行Ark/Turbo后490源完整编译0错误/102警告，现源码287（Ark升级），发行/安装不动。源码已合入、实机未验；Planet597子粒子不在本次验收，条件性判重不能直接宣称正常玩法已坏。
+
+#1036铲子退休协程已一行改为观察entry.holder；实际IEnumerator当前7/0、真实基线仅切枪/容量两项失败，独核与490源完整编译0错误/102警告完成，已PR1039合入`7727cfbf`、2/2关票，实机未验。无GC/FPS收益实测。
+
+#1038/#1041/#1042已共同PR1044合入`a472fd9d`并按限定3/3、2/2、2/2关闭。保并行NPC及捷径后候选`de7cada4`为compat290/plugin0.290.0。LifeOrb实际ClearSoul捕获/现有队列/footer片段/消费者10场景通过，OldRelease变异精确8指定失败；装填去重28/0、真基线5失败，受改batch73/0、真基线23失败；反射预算71/0、真基线3失败，另7项AST接线单列。独核及492源完整编译0错误/102警告完成，源码已合入、实机未验。首次LifeOrb缺System引用编译失败、反射旧坏包用例将版本改成合法255的失败保留；修正后另跑，详细边界见证据。
+
+#1041保持kind独立、已接纳同seq修订首次另一bit、fire gate与placed reload-op。夹具以人为payload marker接纳修订；真实PosePayloadHash不含weapon footer，仅改bit/op的同seq包不会成为接受修订，不冒完整收包证据。#1042仅finally Clear复用容器，保快照列表、每peer预算分配及嵌套预算；现役runner移除旧文件hash断言，TEMP生成物已清，无GC/FPS收益测量。
+
+#1048/#1050/#1051已PR1053合入`027dd549`，各3/3关票，仅限定源码/离线验收。反射真实Request→Suspend→0x30→Applied当前8/0，真基线4指定失败；双持完整footer/装填调度25/0，真基线9指定失败；本地活弹接纳production159/0＋model16/0，真基线production六指定失败。独立静核接受，最终组合`b75d9f33`保NPC后compat291/plugin0.291.0、wire255，494源完整编译0错误/102警告。Presentation依赖和旧灰tint断言修正后另记104/0，旧失败保留；#1051收紧判据只读复核原日志，未重跑。源码已合入、实机未验，未部署/发行，全量审计继续。
 
 ## 本轮修复范围
 
@@ -15,17 +27,23 @@
 | [#988](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/988) | 终态按无用源采样时间分包挤占12包预算；广播到每个收件人都会扣共享预热 | 终态在原owner/目标域合批；模型记账每个已发送源版本一次 | 独核通过；production136/0、model16/0，修前7目标失败 |
 | [#990](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/990) | 前面候选的同帧/同图集弱匹配遮住后面的真实模板名称 | 名称→同帧→图集分级搜索，每级先源枪后全库；单模块扫描不再创建临时List | 独核通过；11/0，修前7目标失败 |
 | [#1000](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1000) | 主机发现顺序ID与客机排序ID不一致；首次终态资源新增不发布，定向流保旧游标 | 按Compare插入并统一发布，已有项直接返回，新增目录清定向游标 | 实际定义/目录/终态/模板解析9/0、修前7失败；完整编译0错误、102警告与独核通过 |
+| [#1005](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1005) | live remote原生先死亡移除身份后，回池漏Stop/Restore；重借清掉未恢复列表 | 原生事件删身份前注销表现并恢复组件；原生Arc跳过额外OnDespawned，保正常网络退休 | 实际创建/订阅/死亡/池前缀/重借/退休10/0，修前10中5失败；独核及完整编译通过，旧r1编译失败保留 |
+| [#1007](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1007) | 首次HitEffects几何不能代表真实Explode位置/法线；arm B固定12B容不下扩展 | 捕获Explode实参，44B独立几何驱动VFX/旋转/debris；仅12B复用scratch | 17场景155/0，修前143中52失败；独核及最终完整编译通过，实机未验 |
 
 `tools/inspect_weapon_projectile_resources.py`只读取安装资源中的默认/rawVolley普通与蓄力绑定，不包含final/alternate或运行时协同。328大弹的AfterImage为0.05秒间隔、0.2秒寿命、0.05最小位移、浅绿RGBA、targetHeight=-2；390高低档弹名称不同但均为sprite241/collection2926577187181167723。高档另带InstantProjectileEffectModifier。相同帧不证明本体像素不同，#990证明模板身份选择错误。反编译文件与资源不入Git。
 
 全DB只读扫描得到379把Gun、755条模块/变体绑定（重复资源可多次出现，非验收分母）。BlackHoleDoer对应169；CerebralBoreProjectile对应362/393/624/717；Helix对应230/274/612/708；InputGuided对应372/477/744；SpawnProjModifier同时启用complex与瞄敌字段对应198。InstantlyDamageAll对应481/618；本次范围未找到InstantDamageOneEnemy，不能将类存在直接说成可用原版枪触发。未扫描分支仍按范围声明保留。
+
+另由独立只读审查核379把Gun的final/alternate/reload字段（不是以上工具已支持这些分支）：395/464实际IsTrickGun换弹会交换raw/alternate。旧DescribeGunShot从运行时Volley取下标，Resolve按DB默认Volley读且只检查非空，会把395 Hybrid_Magic_Wand_Projectile、464 Shellegun_Red_Beam错解为普通弹，使PlayerMeshes图集匹配失败；#1015已修复并用实际描述/网格消费者复现。候选仍不代表原生像素验收。
+
+184 Lawgiver的finalVolley火弹能回退275 Flare Gun，相同本体/Trail/Exhaust图集和帧保留其基本表现；但弹壳使用回退枪ID，184每发1枚、275为空/0，存在串枪配置路径。6 Zorgun末发RPG/Grenade/CerebralBore都有普通绑定可按名称找到同资源，且自身shellCasing为空；撤回“末发必丢模板/弹壳”推断。91 H4MMER末发Hammer未枚举但同图集普通模板仍可恢复实帧585，不能称本体消失。28 Mailbox末发枪口焰已有Weapons独立通路。379把rawOptionalReloadVolley均空，alternate模块无Charged；运行时协同/数据库外资源仍未排除。以上是源码/资源结论，无实机或像素验收，待针对性修复PR。
 
 ## 阅读覆盖及边界
 
 | 链路 | 已读/核对 | 本轮边界 |
 |---|---|---|
 | 0x77捕获与身体 | PlayerShots的捕获、描述、编码/解码、绘制、结束及模型资格；原Projectile/ProjectileModule/Gun相关发射段 | 继续检查final/alternate、动态协同、派生弹和模板缓存；用户既定“超距”射程设计保留 |
-| 生产/租约/路由 | PlayerShotProduction、PlayerShotLease全文；World/Mod/TransportPolicy对应封装、准入、分发和调度 | 旧弹的目标列表在新连接/重连后是否补建仍需独立验证；不以单Peer recoveryRequired恢复测试代替 |
+| 生产/租约/路由 | PlayerShotProduction、PlayerShotLease全文；World/Mod/TransportPolicy对应封装、准入、分发和调度 | #1051已验证主机本地活弹经成功Hello/新鲜采样补目标；relay旧entry接纳缺口仍未修 |
 | 0x79网格及持续枪表现 | PlayerMeshes、GunPresentation、GunChildPresentation全文；原TrailController、BasicBeamController、tk2dTiledSprite对应段 | #987限定发送语义；真实材质、光束效果、动态顶点数及并发压力不冒实机通过 |
 | 武器脚注与VFX | Weapons的phase、描述符、charge、LifeOrb、开火/装填及调用关系 | 长文件其余段与跨事件关系尚未全部核完，不能标整文件已审 |
 | 原生组件玩法 | Combat、ActiveEffects、Companions相关流程；CerebralBore/BlackHole/Helix/InputGuided/InstantDamageOneEnemy/SpawnProjModifier原生逻辑 | 以下候选需资源绑定、跨钩子反驳与实际方法离线复现 |
@@ -38,14 +56,22 @@ CodeGraph先查询安装目录现有索引，再以本工作树源码确认；�
 这些是尚未交付的审计线索，不新增只有发现而没有修复PR的功能票，不把旧票缺证改成失败：
 
 - 特殊选敌：CerebralBore、InstantDamageOneEnemy和SpawnProjModifier自动瞄敌分支读取原生房间敌人集合；复制体注册/AI禁用与Predator既有专项适配需逐条对照，保原目标标记及随机规则。
+- #1030普通Homing已仅替换ModifyVelocity查询，传真实m_projectile、按弹丸room/当前floor取replica，保原算法/host路径。实际593/45/6配置半径10/6/5、角速540/500/600只作输入证据；原Homing源码只临时参与CLR算法/Harmony验证，不是游戏程序集或实机轨迹验收。
+- #1028实例→租约反向索引在SpawnManager/PrefabPool自然回池时解除，主动退休/驱逐先摘除再回池；#1029同类分批，装填op不变，以已接纳pose序号区分其后续fire批。均无实机收益或像素结论。
+- 装填分支：550实际HoleVFX为无子对象的VFX_Shovel_Hole（pathId6680389880248643878），5帧/10fps/Once无帧事件、无killer，普通自动播放结束不回池，撤回自然结束→跨借用误收推断。切枪/容量退休后的池对象协程空转已由#1036收口，无性能收益实测。ReloadSceneEventFresh相同op超0.5秒再消费旧bit已闭合到逐帧render和至少3秒pose保鲜，归#1041；普通196实际reloadTime=0、RequiresActualReload=false、reload动画7帧/10fps，合法再次DoSpawn时非reload会递增op，不作为“同reload多按同op”的实机证据。#228失败/UNCOVERED保留。
+- Planet597实际child启用fire10/reload20，冷却0.7秒，无reload volley，原Gun拒绝装填中继续开火。无有效收件人时真实队列可积8发，在reload中排4+4；但首次挂载有意抑制旧事件，尚未闭合“已有child持续有效、两批均应消费”的正常实例。保留同op同flags的条件性源码结论，不据此修改或新建功能票。
+- LifeOrb595释放不能仅按新reload阶段推断：已reload期间再获魂后按键、满弹有魂时按键，原OnReloadPressed仍会释放。#1038候选捕获本地主手595的真实ClearSoul(false)，每次单独排入现有队列；每非fire样本取一个bit7 pulse，accepted pose水位在peer存活至namespace reset，旧reload推断/awaitClear已移除。最新level决定释放后的overhead，保包长/装填operation。丢包、渲染前覆盖及切枪丢弃仍按既有事件边界，不宣称可靠逐次送达；房间ApplyAction缺replica玩法另属未修范围。
+- 玩家爆炸另属未修链：#1007仅hostProjectiles终态，不覆盖普通0x77。19/39 ExplosiveModifier、362/717及624强蓄力CerebralBore的客户端范围伤害用本地化#EXPLOSION来源，被BeforeEnemyDamage丢弃；NativeExplosionScope仅敌人死亡/机甲，不自动承接玩家爆炸视觉。主机本地伤害及血量同步、钻头OwnerName直接伤害、环境破坏请求与已有主动道具爆炸各自有效，不称所有爆炸后果都缺失。393正常Charged实际Anvil，不能用普通槽残留Drill判故障；169本体无ExplosiveModifier，吞597 Jupiter等爆炸弹才构成间接链。资源/源码结论，未实机。
+- 活弹重连：#1051已修主机本地活弹，成功Hello落实assignment/binding后记录接纳tuple，只有后续有效新鲜活采样补独立target；同槽替换、原fence、模型None首发及旧目标keepalive保持。实际Hello/Drop/Bind/生产/收发离线正反控成立；Steam名册、物理发送与Unity为模型，非真实入网。relay旧entry仍未修：末态0x77无ended位，仅新sequence不足以判活；sourceMillis不前进的已知重放可辨，漏最后活样本后的首个末态仍无法完全区分。原targets短命弹首次末态不能被一并拦掉；不新增仅发现的票。
 - 黑洞：原`BlackHoleDoer`跳过disabled AIActor；持续伤害的空来源和主机吸力执行是否有等效消费者需闭合，不能只放宽复制体AI检查。
 - 钻头爆炸与控制：直接伤害、`Exploder`的`#EXPLOSION`来源、附着眩晕/打断分属不同出口；正常命中请求只传伤害，击退方向/力度缺口也需独立复现。原生资源及合法触发还未全部查清。
 - 玩家派生/同伴子弹的普通Owner继承已找到原生路径，不报“全部子弹丢Owner”。黑洞吞弹/Outer Limits、死亡召唤、完整反射链和所有特殊材质仍未覆盖。
 - 旧#672为敌人Astral销毁音，仍未实现；不混入玩家328残影或用另一pop声音代替。
 - #1000已用实际BuildEnemyDefinition/HandleEnemyRequest/目录收发/终态接收/ResolveEnemyTemplate贯通反例验证；手动补目录与再次owner请求不代完整dispatcher/removal/pending重试时序，详细边界见证据。
-- #1005原生弹丸先死亡分支已确证：OnNetworkProjectileDestroyed删除身份后原生Despawn绕过表现注销及组件恢复；重借清旧列表会丢恢复依据。原生Candle/OldKing引用的dark fireball动画器不会自动重新enabled。候选检查原生回调→回池→重借；Arc.HandleDestruction已先清准星，不能重复其OnDespawned副作用。
-- #1007爆炸接触语义已确证：现VFX中心/零旋转与原生规则不同；首次弹跳记录、斜墙HitEffects改法线及SuppressHitEffects使现bits/几何不可反推实际爆炸。单独记录Explode实参，保持#664/#654原Launch/声/scorch，旧有限结论不改写。
-- 冗余候选：RocketSync空集合每帧构造List；SpawnManager非池Despawn已Destroy而调用方再次Destroy。kind3资源键当前空GUID也是接线疑点，但尚无不同owner同tuple对应不同prefab的实证。分别确认消费者与异常分支后再改，不做无依据的架构替换。
+- #1005/#1007本轮离线修复范围见表；原生Candle/OldKing的dark fireball动画器资源只读证据保留，不能称实机下一帧像素已验。#664/#654原Launch/声/scorch有限结论保持。
+- 冗余候选：RocketSync空集合快照已#1022窄修；SpawnManager非池Despawn已Destroy而调用方再次Destroy仍待核。kind3资源键当前空GUID也是接线疑点，但尚无不同owner同tuple对应不同prefab的实证。分别确认消费者与异常分支后再改，不做无依据的架构替换。
+- 反射暂停误退休已#1048修复并完成真实调用链正反控；冻结沿最后有效世界采样，连续丢包超过0.75秒仍可能TTL退休，非精确授权瞬间像素。退休后晚Applied的null键异常同步窄修。另两项源码缺口继续：主机采纳只写数值及adopted身份，没有原ReflectBullet的脚本解除、碰撞mask/例外、原生Owner/Shooter及ResetDistance；Agunim反射弹IsReflectedBySword在发射脚本运行时设true，客户端裸prefab未带该位，HeroSword反射分支可在请求前跳过。原有0x30/0x77排他、授权隔离与禁止整段剑伤害重跑保留，不以旧模型默认true证明剑入口。
+- 蓄力新增待核：远端只累加DeltaTime，原Gun乘ChargeAmountMultiplier；ResolveChargedModule每帧构造List。双持共用operation已#1050以35/22真实资源配置闭合主手reload反例并修复；charged分支仍缺真实配对反例，不扩大本次验收。
 
 ## 证据口径
 

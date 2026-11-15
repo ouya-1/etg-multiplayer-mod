@@ -1,0 +1,190 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+
+namespace UnityEngine
+{
+    public static class Object
+    {
+        public static T FindObjectOfType<T>() { throw new InvalidOperationException("Unexpected world access"); }
+        public static T[] FindObjectsOfType<T>() { throw new InvalidOperationException("Unexpected world access"); }
+    }
+}
+
+namespace EtgMultiplayer
+{
+    public struct Vector2 { public Vector2(float horizontal, float vertical) { } }
+    public struct Vector3 { public Vector3(float horizontal, float vertical, float depth) { } }
+    public struct IntVector2 { public IntVector2(int horizontal, int vertical) { } }
+    public class Transform { public Vector3 position; public Transform root; }
+    public class Component { public Transform transform = new Transform(); }
+    public class Renderer : Component { public T GetComponent<T>() { throw new InvalidOperationException(); } }
+    public class ParticleSystem { }
+    public class Texture { }
+    public class EndTimesNebulaController { public void BecomeActive() { } public void BecomeInactive(bool value) { } }
+    public enum CellType { PIT }
+    public class CellData { public CellType type; public bool IsPlayerInaccessible, fallingPrevented; }
+    public class DungeonData { public CellData this[IntVector2 position] { get { throw new InvalidOperationException(); } } }
+    public class Dungeon { public DungeonData data = new DungeonData(); }
+    public class DungeonDoorController : Component
+    {
+        public bool IsOpen;
+        public void SetSealedSilently(bool value) { }
+        public void Open() { IsOpen = true; }
+        public void Close() { IsOpen = false; }
+    }
+    public class SpeculativeRigidbody : Component
+    {
+        public delegate void OnTriggerDelegate();
+        public OnTriggerDelegate OnTriggerCollision;
+        public bool enabled, CollideWithOthers, CollideWithTileMap;
+        public void Reinitialize() { }
+    }
+    public class DimensionFogController : Component { public bool enabled; public float radius, targetRadius; }
+    public class BulletPastRoomController : Component
+    {
+        public SpeculativeRigidbody AgunimFlightCollider;
+        public void TriggerAgumimFloorBreak() { }
+    }
+    public class PlayerController
+    {
+        public void WarpToPoint(Vector2 point, bool first, bool second) { throw new InvalidOperationException(); }
+        public void DoSpinfallSpawn(float value) { throw new InvalidOperationException(); }
+    }
+    public class GameManager
+    {
+        public static GameManager Instance = new GameManager();
+        public bool IsLoadingLevel;
+        public PlayerController PrimaryPlayer;
+        public Dungeon Dungeon = new Dungeon();
+    }
+    public static class AccessTools
+    {
+        public static FieldInfo Field(Type type, string name) { return type.GetField(name); }
+        public static MethodInfo Method(Type type, string name) { return type.GetMethod(name); }
+    }
+    public enum RetiringVisualReason { ClipDone }
+    public class PastSceneVisual
+    {
+        public PastSceneVisual(PastSceneWire.Frame frame, ParticleSystem particles, Func<string, Texture> resolve) { }
+        public bool IsAlive() { return true; }
+        public void Dispose() { }
+        public void Apply(PastSceneWire.Frame frame) { throw new InvalidOperationException(); }
+    }
+
+    public partial class EtgMultiplayerPlugin
+    {
+        private static EtgMultiplayerPlugin Instance;
+        private bool sessionStarted = true, pastSceneActive = true, IsClient, pastSceneApplyingControl;
+        private PastSceneWire.Frame pastSceneViewFrame, pastScenePlayerFrame, pastSceneWorldFrame;
+        private float pastSceneDiscoverAt;
+#if PAST_SCENE_VIEW_FLAGS
+        private PastSceneWire.ViewFlags pastSceneViewFlags;
+#endif
+        private readonly HashSet<uint> pastSceneEndedViews = new HashSet<uint>();
+        private readonly HashSet<int> pastSceneEndedBodies = new HashSet<int>();
+        private readonly Dictionary<uint, PastSceneVisual> pastSceneViews = new Dictionary<uint, PastSceneVisual>();
+        private readonly Dictionary<string, Renderer> localPastSceneSources = new Dictionary<string, Renderer>();
+        private readonly Dictionary<string, Component> localPastSceneTargets = new Dictionary<string, Component>();
+        private readonly Dictionary<uint, PastSceneWire.Frame> pastSceneDeferredTargets = new Dictionary<uint, PastSceneWire.Frame>();
+        private readonly Dictionary<int, object> pastSceneBodies = new Dictionary<int, object>();
+        private long pastBodyBlocked, pastBodyEndsClient, pastBodyEndsSynthetic, pastBodyEndsRenderer;
+        private string pastBodyEndFirst;
+        private int victoryRequests, releases;
+        private readonly List<byte[]> published = new List<byte[]>();
+        private Texture ResolvePastSceneTexture(string name) { throw new InvalidOperationException(); }
+        private static string BossChildPath(Transform child, Transform root) { throw new InvalidOperationException(); }
+        private void ApplyPastSceneDialogue(PastSceneWire.Frame frame) { throw new InvalidOperationException(); }
+        private void ApplyPastClockhair(PastSceneWire.Frame frame) { throw new InvalidOperationException(); }
+        private void ApplyPastSceneLabel(PastSceneWire.Frame frame) { throw new InvalidOperationException(); }
+        private void ApplyPastSceneCredits(PastSceneWire.Frame frame) { throw new InvalidOperationException(); }
+        private void ApplyPastSceneCamera(PastSceneWire.Frame frame) { throw new InvalidOperationException(); }
+        private void ApplyPastSceneTunnel(PastSceneWire.Frame frame) { throw new InvalidOperationException(); }
+        private void RequestVictorySettlement() { victoryRequests++; }
+        private void ReleasePastSceneBody(int id, RetiringVisualReason reason)
+        {
+            releases++;
+            pastSceneBodies.Remove(id);
+        }
+        private void LogBoth(string value) { }
+        private void PublishPastScene(PastSceneWire.Frame frame, bool control)
+        {
+            if (!control) throw new InvalidOperationException("Outcome must use control delivery");
+            frame.Floor = 6;
+            frame.Sequence = 1;
+            published.AddRange(PastSceneWire.Encode(frame, WireProtocol.Revision));
+        }
+        private static EtgMultiplayerPlugin Fresh(bool client)
+        {
+            Instance = new EtgMultiplayerPlugin { IsClient = client };
+            Instance.pastSceneBodies[17] = new object();
+            return Instance;
+        }
+        private void Receive(byte[][] packets)
+        {
+            PastSceneWire.Assembler assembler = new PastSceneWire.Assembler();
+            foreach (byte[] packet in packets)
+            {
+                if (!PastSceneWire.ValidPacket(packet, WireProtocol.Revision)) throw new InvalidOperationException("Invalid frame");
+                PastSceneWire.Frame frame = assembler.Accept(packet);
+                if (frame != null) ApplyPastSceneFrame(frame);
+            }
+        }
+        private static int checks, failures;
+        private static void Check(bool condition, string name)
+        {
+            checks++;
+            Console.WriteLine((condition ? "PASS " : "FAIL ") + name);
+            if (!condition) failures++;
+        }
+        public static int Main()
+        {
+            foreach (bool client in new[] { false, true })
+            foreach (bool active in new[] { false, true })
+            foreach (bool session in new[] { false, true })
+            {
+                EtgMultiplayerPlugin plugin = Fresh(client);
+                plugin.pastSceneActive = active;
+                plugin.sessionStarted = session;
+                bool allowed = PastSceneOutcomePrefix(false, false);
+                Check(allowed && plugin.published.Count == 0 && plugin.victoryRequests == 0
+                    && plugin.pastSceneBodies.Count == 1 && !plugin.pastSceneApplyingControl,
+                    "ordinary bestiary stays local client=" + client + " active=" + active + " session=" + session);
+            }
+            foreach (bool isDeath in new[] { false, true })
+            foreach (bool isVictory in new[] { false, true })
+            {
+                EtgMultiplayerPlugin host = Fresh(false);
+                Check(PastSceneOutcomePrefix(isDeath, isVictory), "host native call continues " + isDeath + "/" + isVictory);
+                bool actualVictory = isDeath && isVictory;
+                Check((host.published.Count > 0) == actualVictory,
+                    "only real ending publishes result " + isDeath + "/" + isVictory);
+                EtgMultiplayerPlugin client = Fresh(true);
+                client.Receive(host.published.ToArray());
+                Check(client.victoryRequests == (actualVictory ? 1 : 0) && client.releases == (actualVictory ? 1 : 0)
+                    && !client.pastSceneApplyingControl,
+                    "host event reaches matching consumer " + isDeath + "/" + isVictory);
+
+                client = Fresh(true);
+                PastSceneWire.Frame legacy = new PastSceneWire.Frame { Kind = PastSceneWire.Outcome, Id = 4,
+                    Sequence = 2, Floor = 6, Values = new[] { 0f, isDeath ? 1f : 0f, isVictory ? 1f : 0f, 0f, 0f, 0f } };
+                client.Receive(PastSceneWire.Encode(legacy, WireProtocol.Revision));
+                Check(client.victoryRequests == (actualVictory ? 1 : 0)
+                    && client.pastSceneBodies.Count == (actualVictory ? 0 : 1) && !client.pastSceneApplyingControl,
+                    "encoded legacy nonvictory cannot retire or settle " + isDeath + "/" + isVictory);
+            }
+            EtgMultiplayerPlugin remote = Fresh(true);
+            Check(!PastSceneOutcomePrefix(true, true) && remote.published.Count == 0,
+                "client native victory waits for authority");
+            remote.pastSceneApplyingControl = true;
+            Check(PastSceneOutcomePrefix(true, true), "authorized control keeps native allowance");
+            remote = Fresh(true);
+            remote.Receive(PastSceneWire.Encode(new PastSceneWire.Frame { Kind = PastSceneWire.Outcome,
+                Id = 4, Sequence = 3, Floor = 6, Values = new[] { 1f, 0f, 0f, 0f, 0f, 0f } }, WireProtocol.Revision));
+            Check(remote.victoryRequests == 0 && remote.releases == 1 && !remote.pastSceneApplyingControl,
+                "restart retains separate existing outcome semantics");
+            Console.WriteLine("PAST_OUTCOME checks=" + checks + " failures=" + failures + " native=false");
+            return failures == 0 ? 0 : 1;
+        }
+    }
+}

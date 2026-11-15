@@ -25,7 +25,8 @@ while ($ancestor) {
 $null = New-Item -ItemType Directory -Path $output
 $sources = @{}
 foreach ($file in @('EtgMultiplayerScoreboard.cs', 'EtgMultiplayerCombat.cs', 'EtgMultiplayerIdentity.cs',
-    'EtgMultiplayerProtocol.cs', 'EtgMultiplayerMod.cs', 'EtgMultiplayerTeamSettlement.cs')) {
+    'EtgMultiplayerProtocol.cs', 'EtgMultiplayerMod.cs', 'EtgMultiplayerTeamSettlement.cs',
+    'EtgMultiplayerLifecycle.cs')) {
     $sources[$file] = if ($BaselineRevision) {
         $text = & git -C $project show ($BaselineRevision + ':src/' + $file)
         if ($LASTEXITCODE -ne 0) { throw "Cannot read baseline source: $file" }
@@ -43,7 +44,9 @@ $methodGroups = @{
         'SettlementIntegrityText', 'SettlementSlotMaskText', 'SettlementViewInputs', 'SettlementNamesVersion',
         'SettlementWidthBucket', 'SettlementEnsureView', 'SettlementShortName', 'SettlementParticipationText',
         'SettlementBuildView', 'BuildRoomView', 'TryRemoteRoomLedger', 'RebuildRemoteRoomLedger',
-        'CountBossRooms', 'RunDurationSeconds', 'SettlementNumber')
+        'CountBossRooms', 'RunDurationSeconds', 'SettlementNumber', 'BeginSettlement',
+        'FinalReportsReady', 'HandleFinalStatsReady')
+    'EtgMultiplayerLifecycle.cs' = @('RequestVictorySettlement')
     'EtgMultiplayerCombat.cs' = @('FreezeRoomLedger', 'WriteRunStatsRecord', 'ReadRunStatsRecord',
         'WriteRunStatsShares', 'WriteRunStatsCard', 'WriteCardText', 'ReadCardText', 'StatsShareCompare',
         'RoomShareHash', 'CloneRunStats', 'IsFinite')
@@ -112,10 +115,10 @@ try {
     }
     $summary = [regex]::Match(($testOutput -join "`n"), 'SETTLEMENT_CORRECTION_STATIC_CLR checks=(\d+) failures=(\d+) native=false')
     [ordered]@{
-        issue = 438
+        issues = @(438, 1006)
         sourceHead = $(if ($BaselineRevision) { $BaselineRevision } else { (& git -C $project rev-parse HEAD) })
         sourceMode = $(if ($BaselineRevision) { 'COMMITTED_BASELINE' } else { 'CURRENT_WORKTREE_FILES' })
-        scope = 'EXTRACTED_PRODUCT_TICK_CORRECTION_CODEC_ACK_AND_VIEW_WITH_STUBBED_GAME_NETWORK_UI'
+        scope = 'EXTRACTED_PRODUCT_ENTRY_BEGIN_DEADLINE_READY_CORRECTION_CODEC_ACK_AND_VIEW_WITH_STUBBED_GAME_NETWORK_UI'
         native = $false
         window = 'NOT_USED'
         compileExit = $compileExit

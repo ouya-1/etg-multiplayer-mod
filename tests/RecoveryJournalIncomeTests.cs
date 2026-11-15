@@ -15,6 +15,7 @@ namespace UnityEngine
         public bool activeSelf = true;
         public void SetActive(bool active) { activeSelf = active; }
         public T AddComponent<T>() where T : new() { return new T(); }
+        public T GetComponent<T>() where T : class { return null; }
     }
     public struct Vector2
     {
@@ -96,6 +97,8 @@ public sealed class Inventory
 }
 public sealed partial class PlayerController
 {
+    public readonly List<PickupObject> additionalItems = new List<PickupObject>();
+    private StatModifier m_turboSpeedModifier, m_turboRollSpeedModifier, m_turboEnemyBulletModifier;
     public Inventory inventory = new Inventory();
     public HealthHaver healthHaver = new HealthHaver();
     public PlayerStats stats = new PlayerStats();
@@ -138,6 +141,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private static byte CaptureNpcOxItems(PlayerController player) { return 0; }
         public static EtgMultiplayerPlugin Instance;
         private const int MaxPeers = 3, VitalsRecordSize = 32, WorldEnvelopeSize = 16,
             PickupSpawnLength = 16, PickupStateMinimum = 1, MaxPickupStateBytes = 4096;

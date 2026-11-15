@@ -215,6 +215,7 @@ namespace EtgMultiplayer
             PlayerController player = completion.player;
             Action validate = delegate { RequireClientRecoveryCompletion(completion); };
             if (authoritative != null
+                && !clientRecoveryArkFactoryReset
                 && unchecked((int)(authoritative.sequence - completion.before.sequence)) > 0)
             {
                 SetClientRecoveryHealth(completion, authoritative.health);

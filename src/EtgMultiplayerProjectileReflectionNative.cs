@@ -1478,8 +1478,9 @@ namespace EtgMultiplayer
             ProjectileReflectionRequest request = message.Request;
             if (!request.Requester.Equals(peer.delivery.Route.Remote)
                 || !peer.delivery.Route.Contains(request.ExpectedLease)) return false;
+            Projectile projectile = ReflectionProjectileOf(request.ExpectedLease);
             HostProjectileReflection entry;
-            if (!hostProjectileReflections.TryGetValue(ReflectionProjectileOf(request.ExpectedLease), out entry)
+            if (projectile == null || !hostProjectileReflections.TryGetValue(projectile, out entry)
                 || entry == null || !HostReflectionCurrent(entry)
                 || entry.id != request.ExpectedLease.ProjectileId) return false;
             ProjectileReflectionGrant grant = message.Grant();

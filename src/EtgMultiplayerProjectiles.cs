@@ -246,6 +246,12 @@ namespace EtgMultiplayer
             public ProjectileMotionHistory motion;
             public byte terminalEffects;
             public RemoteProjectileCollision terminalCollision;
+            public RemoteProjectileExplosion terminalExplosion;
+        }
+
+        private sealed class RemoteProjectileExplosion
+        {
+            public Vector2 position, sourceNormal;
         }
 
         private sealed class RemoteProjectileCollision
@@ -909,17 +915,13 @@ namespace EtgMultiplayer
             Gun gun = actor.aiShooter != null ? actor.aiShooter.CurrentGun : null;
             if (gun != null)
             {
-                List<ProjectileModule> modules = gun.Volley != null ? gun.Volley.projectiles : new List<ProjectileModule> { gun.DefaultModule };
-                for (int m = 0; m < modules.Count && m < 256; m++)
+                for (int matchMode = 0; matchMode < 2; matchMode++)
                 {
-                    ProjectileModule module = modules[m];
-                    for (int i = 0; i < module.projectiles.Count && i < 256; i++)
-                        if (ProjectileMatches(module.projectiles[i], projectile, false))
-                        { RegisterHostProjectile(projectile, owner, 1, (ushort)gun.PickupObjectId, (byte)m, (byte)i); return; }
-                    if (module.chargeProjectiles != null)
-                        for (int i = 0; i < module.chargeProjectiles.Count && i < 256; i++)
-                            if (ProjectileMatches(module.chargeProjectiles[i].Projectile, projectile, false))
-                            { RegisterHostProjectile(projectile, owner, 2, (ushort)gun.PickupObjectId, (byte)m, (byte)i); return; }
+                    NetworkProjectile description = DescribeGunShot(gun, projectile, matchMode, false);
+                    if (description == null) continue;
+                    RegisterHostProjectile(projectile, owner, description.kind, description.template,
+                        description.module, description.variant);
+                    return;
                 }
             }
             string key = actor.EnemyGuid + ":" + projectile.name;
@@ -1015,6 +1017,8 @@ namespace EtgMultiplayer
                 // reflection identity is retired while `projectile` and `id` are
                 // still paired, so a bare teardown can never re-localise it.
                 RememberClientReflectionProjection(projectile, id);
+                StopRemoteProjectilePresentation(projectile, false, 0, true);
+                RestoreReusedComponentState(projectile);
                 remoteProjectileIds.Remove(projectile);
                 remoteProjectiles.Remove(id);
             }
@@ -1041,14 +1045,22 @@ namespace EtgMultiplayer
                 plugin.hostProjectiles[id].terminalEffects |= 4;
         }
 
-        private static void ObserveRemoteProjectileExplosion(ExplosiveModifier __instance)
+        private static void ObserveRemoteProjectileExplosion(ExplosiveModifier __instance,
+            Vector2 sourceNormal, CollisionData cd)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.IsClient || !plugin.hosting) return;
-            Projectile projectile = __instance != null ? __instance.projectile : null;
+            if (plugin == null || plugin.IsClient || !plugin.hosting || __instance == null || !__instance.doExplosion) return;
+            Projectile projectile = __instance.projectile;
             uint id;
             if (projectile != null && plugin.hostProjectileIds.TryGetValue(projectile, out id))
-                plugin.hostProjectiles[id].terminalEffects |= 1;
+            {
+                NetworkProjectile state = plugin.hostProjectiles[id];
+                state.terminalEffects |= 1;
+                state.terminalExplosion = new RemoteProjectileExplosion {
+                    position = cd != null ? cd.Contact : __instance.specRigidbody.UnitCenter,
+                    sourceNormal = sourceNormal
+                };
+            }
         }
 
         private static void ObserveRemoteProjectileTileImpact(Projectile __instance, CollisionData lcr,
@@ -1107,9 +1119,10 @@ namespace EtgMultiplayer
             if (!ReferenceEquals(state.projectile, null)) hostProjectileIds.Remove(state.projectile);
             hostProjectiles.Remove(id);
             ForgetMeduziProjectileVisual(id);
-            byte[] packet;
-            if (PerfArms.Candidate("B")) packet = perfArmsProjectileRemove;
-            else packet = new byte[state.terminalCollision == null ? 12 : 28];
+            bool hasExplosion = (state.terminalEffects & 1) != 0 && state.terminalExplosion != null;
+            int length = hasExplosion ? 44 : state.terminalCollision == null ? 12 : 28;
+            byte[] packet = PerfArms.Candidate("B") && length == 12
+                ? perfArmsProjectileRemove : new byte[length];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = MsgProjectileRemove;
             packet[5] = 0;
@@ -1122,6 +1135,13 @@ namespace EtgMultiplayer
                 ProjectileWire.WriteSingle(packet, 16, state.terminalCollision.y);
                 ProjectileWire.WriteSingle(packet, 20, state.terminalCollision.normalX);
                 ProjectileWire.WriteSingle(packet, 24, state.terminalCollision.normalY);
+            }
+            if (hasExplosion)
+            {
+                ProjectileWire.WriteSingle(packet, 28, state.terminalExplosion.position.x);
+                ProjectileWire.WriteSingle(packet, 32, state.terminalExplosion.position.y);
+                ProjectileWire.WriteSingle(packet, 36, state.terminalExplosion.sourceNormal.x);
+                ProjectileWire.WriteSingle(packet, 40, state.terminalExplosion.sourceNormal.y);
             }
             BroadcastWorldPacket(packet);
         }
@@ -1264,8 +1284,35 @@ namespace EtgMultiplayer
                     // 否则收端会先以普通更新包看到新 id、组键不匹配。
                     if (entry.Value.birthBatchPending) continue;
                     Projectile projectile = entry.Value.projectile;
-                    if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.specRigidbody == null
-                        || !projectile.specRigidbody.enabled) { removed.Add(entry.Key); continue; }
+                    if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.specRigidbody == null)
+                    { removed.Add(entry.Key); continue; }
+                    if (!projectile.specRigidbody.enabled)
+                    {
+                        HostProjectileReflection reflection;
+                        bool awaiting = false;
+                        if (hostProjectileReflections.TryGetValue(projectile, out reflection)
+                            && HostReflectionCurrent(reflection)
+                            && reflection.authority.Phase == ProjectileReflectionPhase.AwaitingApplication
+                            && !reflection.endpoint.CanSimulate)
+                        {
+                            foreach (ReflectionTransportPeer peer in reflectionTransportPeers.Values)
+                            {
+                                if (!ReflectionTransportPeerCurrent(peer) || !peer.ready || peer.delivery == null
+                                    || peer.delivery.Closed
+                                    || !peer.delivery.Route.Remote.Equals(reflection.authority.Holder)
+                                    || !peer.delivery.Route.Contains(reflection.authority.CurrentLease)) continue;
+                                awaiting = true;
+                                break;
+                            }
+                        }
+                        if (awaiting)
+                        {
+                            entry.Value.velocity = Vector2.zero;
+                            live.Add(entry.Value);
+                        }
+                        else removed.Add(entry.Key);
+                        continue;
+                    }
                     ReadHostProjectile(entry.Value);
                     live.Add(entry.Value);
                 }
@@ -1810,16 +1857,7 @@ namespace EtgMultiplayer
                 }
                 return overridePrefab;
             }
-            Gun source = PickupObjectDatabase.GetById(state.template) as Gun;
-            if (source == null) return null;
-            ProjectileModule module = source.Volley != null
-                ? state.module < source.Volley.projectiles.Count ? source.Volley.projectiles[state.module] : null
-                : source.DefaultModule;
-            if (module == null) return null;
-            if (state.kind == 1) return state.variant < module.projectiles.Count ? module.projectiles[state.variant] : null;
-            if (state.kind == 2 && module.chargeProjectiles != null && state.variant < module.chargeProjectiles.Count)
-                return module.chargeProjectiles[state.variant].Projectile;
-            return null;
+            return ResolvePlayerShotPrefab(state);
         }
 
         // The enemy prefab named by the guid, loaded from the database without
@@ -2255,10 +2293,7 @@ namespace EtgMultiplayer
 
         private void HandleProjectileRemove(byte[] packet)
         {
-            // A collision-bearing terminal is one exact 28-byte record. Legacy 12-byte
-            // single removals and 8+4*N batches remain valid, but cannot invent impact
-            // geometry or effects that the authority did not send.
-            if (packet.Length == 28)
+            if (packet[6] == 1 && (packet.Length == 28 || packet.Length == 44))
             {
                 uint id = BitConverter.ToUInt32(packet, 8);
                 NetworkProjectile state;
@@ -2267,12 +2302,17 @@ namespace EtgMultiplayer
                     && !preparedProjectiles.TryGetValue(id, out state)) state = null;
                 if (state != null && (packet[7] & 56) != 0)
                 {
-                    RemoteProjectileCollision collision = new RemoteProjectileCollision {
+                    state.terminalCollision = new RemoteProjectileCollision {
                         x = BitConverter.ToSingle(packet, 12), y = BitConverter.ToSingle(packet, 16),
                         normalX = BitConverter.ToSingle(packet, 20), normalY = BitConverter.ToSingle(packet, 24)
                     };
-                    if (IsFinite(collision.x) && IsFinite(collision.y)
-                        && IsFinite(collision.normalX) && IsFinite(collision.normalY)) state.terminalCollision = collision;
+                }
+                if (state != null && packet.Length == 44)
+                {
+                    state.terminalExplosion = new RemoteProjectileExplosion {
+                        position = new Vector2(BitConverter.ToSingle(packet, 28), BitConverter.ToSingle(packet, 32)),
+                        sourceNormal = new Vector2(BitConverter.ToSingle(packet, 36), BitConverter.ToSingle(packet, 40))
+                    };
                 }
             }
             for (int i = 0; i < packet[6]; i++)

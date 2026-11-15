@@ -114,7 +114,7 @@ namespace EtgMultiplayer
         // 0.276.0 = **未部署**：玩家反馈币终态/图鉴/敌弹/开场与音乐失败缓存窄修；wire byte仍255。
         // 0.278.0 = 未部署：十一Past/Super原进度账，保Day kind1；wire255不变。
         // 0.281.0 = **未部署**：#940碎片/死亡附属记录携实际垂直力、高度及有符号launcher补偿；wire byte仍255。
-        public const string PluginVersion = "0.284.0";
+        public const string PluginVersion = "0.291.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -506,6 +506,8 @@ namespace EtgMultiplayer
             // R2 dual watermark: sequence + source clock + position validity are
             // reset together per (WireSession, origin binding).
             public readonly RemotePoseGate poseGate = new RemotePoseGate();
+            public bool hasLifeOrbReleasePose;
+            public uint lastLifeOrbReleasePose;
             // R8.2: the last weapon footer this peer sent (gun id / visual revision / aim angle /
             // gun state).  Read by the ghost drive to build the sprite-only gun visual.
             public ushort remoteGunId = NoRemoteGun;
@@ -1423,6 +1425,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Gun presentation hooks failed: " + e); }
                 try { InstallPredatorLockOnHooks(h); }
                 catch (Exception e) { LogBoth("Predator lock-on hooks failed: " + e); }
+                try { InstallPlayerProjectileTargetHooks(h); }
+                catch (Exception e) { LogBoth("Player projectile target hooks failed: " + e); }
                 try { InstallRocketHooks(h); }
                 catch (Exception e) { LogBoth("Rocket hooks failed: " + e); }
                 try { InstallVitalsHooks(h); }
@@ -2352,9 +2356,6 @@ namespace EtgMultiplayer
         // 真正的团队换层（ExitController.cs:45、ElevatorDepartureController.cs:333 的下潜分支、
         // FoyerGungeonDoor.cs:122、Chest.cs:1123 传送、PlayerController.cs:3929 克隆死亡等）走的都是
         // "正常下一层"索引，这两个标志一次都不会为真 ⇒ 判据不会误伤换层。
-        // 语义：联机中途"保存并退出"目前**没有裁定**，所以这里只保证**不软锁**、让原生流程跑完
-        // （主机照原版落盘 midgame save 并进 Breach；客户端照原版回自己的 Breach 选人界面）；
-        // 会话簿记（sessionStarted／peers／floor 描述符）不做额外处理，等裁定后再定去向。
         // 只读 GameManager 的两个静态标志：hook 挂在 GameManager 的实例方法上，走到这里时
         // GameManager 类型必然已初始化（且没有 GameManager 时两个标志本来就是 false），
         // 因此不需要 HasInstance 守卫；也正因为只读静态标志，这个判据可以离线断言。
@@ -3636,7 +3637,13 @@ namespace EtgMultiplayer
             // (see AcceptSessionControl), because a per-process branch would be a
             // different namespace and every commit would be refused.
             if (!IsClient) InstallLocalIncomeBaseline(0UL, 0L);
-            if (gm != null) gm.SetNextLevelIndex(1);
+            if (gm != null)
+            {
+                gm.CurrentGameMode = GameManager.GameMode.NORMAL;
+                gm.LastShortcutFloorLoaded = 0;
+                gm.IsLoadingFirstShortcutFloor = false;
+                gm.SetNextLevelIndex(1);
+            }
             LogBoth("Session START. hostSeed=" + hostSeed + " - requesting first floor...");
 
             int seed = DerivedSeed(hostSeed, 1);
@@ -7355,8 +7362,25 @@ namespace EtgMultiplayer
                 case MsgProjectileSnapshot:
                     return data.Length >= 12 && data[6] <= 24 && data.Length >= 12 + data[6] * ProjectileRecordSize;
                 case MsgProjectileRemove:
-                    return (data[6] == 1 && (data.Length == 12 || data.Length == 28))
-                        || (data[7] == 0 && data.Length >= 8 + data[6] * 4);
+                {
+                    if (data[6] != 1) return data[7] == 0 && data.Length == 8 + data[6] * 4;
+                    if (data.Length == 12) return (data[7] & 1) == 0;
+                    if (data.Length != 28 && data.Length != 44) return false;
+                    if (data.Length == 44 && (data[7] & 1) == 0) return false;
+                    if (data.Length == 28 && ((data[7] & 1) != 0 || (data[7] & 56) == 0)) return false;
+                    if ((data[7] & 56) != 0 || data.Length == 44)
+                        for (int offset = 12; offset < 28; offset += 4)
+                            if (!IsFinite(BitConverter.ToSingle(data, offset))) return false;
+                    if (data.Length == 44)
+                    {
+                        if ((data[7] & 56) == 0)
+                            for (int offset = 12; offset < 28; offset += 4)
+                                if (BitConverter.ToUInt32(data, offset) != 0) return false;
+                        for (int offset = 28; offset < 44; offset += 4)
+                            if (!IsFinite(BitConverter.ToSingle(data, offset))) return false;
+                    }
+                    return true;
+                }
                 case MsgPlayerShots:
                     return IsCompletePlayerShotPacket(data, false);
                 case MsgPlayerShotEnds:

@@ -115,6 +115,7 @@ public class PickupObject : Component, IPlayerInteractable
 public class Gun : PickupObject
 {
     public bool HasBeenPickedUp, HasEverBeenAcquiredByPlayer;
+    public bool IsMinusOneGun;
     public int ammo = 25, ClipShotsRemaining = 3;
     public List<int> DuctTapeMergedGunIDs;
 }

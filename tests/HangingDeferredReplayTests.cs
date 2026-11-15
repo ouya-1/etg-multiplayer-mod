@@ -84,6 +84,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private static EtgMultiplayerPlugin current;
+        private const byte EnvironmentTruthChestUnsealed = 8;
         private static int checks, failures;
         private bool IsClient = true, replayingTrap, replayingEnvironment;
         private bool sceneReady = true;
@@ -113,7 +114,9 @@ namespace EtgMultiplayer
         private void EnvironmentLogThrottled(string channel, string text) { }
         private double ProfileSeconds(long ticks) { return 0; }
         private void PerfDeferredWork(double milliseconds, string name) { }
-        private void ClearPendingEnvironmentRequestsForObject(int id) { }
+        private void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0) { }
+        private bool TryReplayTruthChestUnseal(int id)
+        { throw new NotSupportedException("Truth chest replay is outside the hanging fixture."); }
         private void HandlePressureDoorState(byte[] packet) { throw new NotSupportedException("Pressure door is outside this fixture."); }
         private void HandleFireplaceState(byte[] packet) { throw new NotSupportedException("Fireplace is outside this fixture."); }
         private void HandleKickableState(byte[] packet) { throw new NotSupportedException("Kickable is outside this fixture."); }

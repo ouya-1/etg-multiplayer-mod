@@ -14,16 +14,41 @@ namespace HutongGames.PlayMaker
     public class FsmFloat { public float Value; }
     public class FsmEvent { public string Name; }
     public class FsmString { public string Value; }
-    public class FsmState { public string Name; public List<FsmStateAction> finishedActions = new List<FsmStateAction>(); }
+    public class FsmState
+    {
+        public string Name;
+        public List<FsmStateAction> finishedActions = new List<FsmStateAction>();
+        public FsmStateAction[] actions = new FsmStateAction[0];
+        public int actionIndex;
+    }
     public class Fsm
     {
         public string Name;
         public bool Active = true;
         public FsmState ActiveState;
         public List<FsmEvent> events = new List<FsmEvent>();
+        public List<string> trace = new List<string>();
         public Action onEvent;
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public void Event(FsmEvent value) { events.Add(value); if (onEvent != null) onEvent(); }
+        public void Event(FsmEvent value)
+        {
+            trace.Add(value == null ? "Event(null)" : "Event(" + value.Name + ")");
+            if (value == null) return;
+            events.Add(value);
+            if (onEvent != null) onEvent();
+        }
+        public void UpdateSequence()
+        {
+            FsmState state = ActiveState;
+            if (state.actionIndex >= state.actions.Length) return;
+            FsmStateAction current = state.actions[state.actionIndex];
+            current.OnUpdate();
+            if (ReferenceEquals(ActiveState, state) && current.Finished)
+            {
+                state.actionIndex++;
+                if (state.actionIndex < state.actions.Length) state.actions[state.actionIndex].OnEnter();
+            }
+        }
     }
     public class FsmStateAction
     {
@@ -32,7 +57,11 @@ namespace HutongGames.PlayMaker
         public FsmState State;
         public bool Active = true, Finished;
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public void Finish() { Active = false; Finished = true; State.finishedActions.Add(this); }
+        public void Finish()
+        {
+            Fsm.trace.Add("Finish");
+            Active = false; Finished = true; State.finishedActions.Add(this);
+        }
         public virtual void OnEnter() { }
         public virtual void OnUpdate() { }
         public virtual void OnExit() { }
@@ -136,6 +165,61 @@ public static class NpcResponseTests
     { return player.keys.SetEquals(new string[] { "conversation", "other" }) && !ui.DisplayingConversationBar && ui.panelKeys.Contains("loading"); }
     private static void IgnoreThrow(Action code) { try { code(); } catch { } }
     private static void Select() { ui.Select(0); action.OnUpdate(); }
+    private sealed class SequenceContinuation : FsmStateAction
+    {
+        public int entries;
+        public override void OnEnter()
+        {
+            entries++;
+            Fsm.trace.Add("continuation");
+            Finish();
+        }
+    }
+    private static void NullEventSequenceCases()
+    {
+        foreach (bool client in new bool[] { false, true })
+        {
+            Reset(); plugin.IsClient = client;
+            action.events[0] = null;
+            FsmState delivery = action.State;
+            delivery.Name = "Give Blanks";
+            SequenceContinuation continuation = new SequenceContinuation { Fsm = action.Fsm, State = delivery };
+            delivery.actions = new FsmStateAction[] { action, continuation };
+            action.Fsm.UpdateSequence();
+            Check(action.Waiting && ui.DisplayingConversationBar && continuation.entries == 0,
+                "Tinker null/no choices displayed before continuation client=" + client);
+            ui.Select(0); action.Fsm.UpdateSequence();
+            Check(string.Join(",", action.Fsm.trace.ToArray()) == "Finish,Event(null),continuation,Finish"
+                && continuation.entries == 1 && action.Fsm.events.Count == 0 && Released(),
+                "Tinker Finish then Event(null) continues the sequence client=" + client);
+            action.Fsm.UpdateSequence(); action.Fsm.UpdateSequence(); plugin.ResponseTick(true);
+            Check(continuation.entries == 1 && delivery.finishedActions.Count == 2,
+                "completed null response does not repeat the continuation client=" + client);
+
+            Reset(); plugin.IsClient = client;
+            action.events[0] = null;
+            delivery = action.State;
+            delivery.Name = "Give Blanks";
+            continuation = new SequenceContinuation { Fsm = action.Fsm, State = delivery };
+            delivery.actions = new FsmStateAction[] { action, continuation };
+            FsmState refusal = new FsmState { Name = "Disappointed 2" };
+            action.Fsm.onEvent = delegate { action.OnExit(); action.Fsm.ActiveState = refusal; };
+            action.Fsm.UpdateSequence(); ui.Select(1); action.Fsm.UpdateSequence();
+            Check(string.Join(",", action.Fsm.trace.ToArray()) == "Finish,Event(no)"
+                && action.Fsm.ActiveState == refusal && continuation.entries == 0
+                && action.Fsm.events.Count == 1 && action.Fsm.events[0].Name == "no" && Released(),
+                "Tinker no transitions before any continuation client=" + client);
+            action.Fsm.trace.Clear(); action.Fsm.ActiveState = delivery;
+            delivery.actionIndex = 0; action.OnEnter(); action.Fsm.UpdateSequence();
+            Check(action.Waiting && ui.DisplayingConversationBar && continuation.entries == 0,
+                "Tinker declined action can reenter with null/no choices client=" + client);
+            ui.Select(0); action.Fsm.UpdateSequence();
+            Check(string.Join(",", action.Fsm.trace.ToArray()) == "Finish,Event(null),continuation,Finish"
+                && action.Fsm.ActiveState == delivery && continuation.entries == 1
+                && action.Fsm.events.Count == 1 && Released(),
+                "Tinker retry accepts without repeating the previous no event client=" + client);
+        }
+    }
     public static int Main()
     {
         try { return Run(); }
@@ -158,6 +242,7 @@ public static class NpcResponseTests
         Check(action.Fsm.events.Count == 1 && action.Finished && !player.keys.Contains("dialogueResponse"), "offline native flow");
         Reset(); action.WithoutResponses(); BraveInput.advance = true; action.OnUpdate();
         Check(action.Finished && action.Fsm.events.Count == 0, "non-response Finish unchanged");
+        NullEventSequenceCases();
         Reset(); ui.DisplayPlayerConversationOptions(player, new string[] { "foreign" }); IEnumerator foreign = ui.running;
         action.OnUpdate(); ui.Select(0); action.OnUpdate();
         Check(!action.Waiting && action.Fsm.events.Count == 0 && !action.Finished && ui.running == foreign
@@ -166,12 +251,21 @@ public static class NpcResponseTests
         Check(ui.DisplayingConversationBar, "busy bar never owned by rejected action");
         Reset(); action.events = new FsmEvent[1]; action.OnUpdate();
         Check(Released() && !action.Waiting, "mismatched event and response arrays refused");
+        Reset(); action.events = null; action.OnUpdate();
+        Check(Released() && !action.Waiting, "missing event array refused before display");
         Reset(); action.events[0] = null; action.OnUpdate();
-        Check(Released() && !action.Waiting, "null event refused before display");
+        action.events[0] = new FsmEvent { Name = "changed" }; Select();
+        Check(Released() && !action.Finished && action.Fsm.events.Count == 0 && npc.closes == 0,
+            "null selection changed to a named event is rejected");
+        Reset(); action.OnUpdate(); action.events[0] = null; Select();
+        Check(Released() && !action.Finished && action.Fsm.events.Count == 0 && npc.closes == 0,
+            "named selection changed to null is rejected");
         Reset(); action.OnUpdate(); action.events[0] = new FsmEvent { Name = "other" }; Select();
         Check(Released() && !action.Finished && action.Fsm.events.Count == 0 && npc.closes == 0, "mutated event identity rejected");
         Reset(); action.OnUpdate(); ui.Select(9); action.OnUpdate();
         Check(Released() && !action.Finished && action.Fsm.events.Count == 0, "out-of-range response rejected");
+        Reset(); action.events[0] = null; action.OnUpdate(); ui.Select(-1); action.OnUpdate();
+        Check(Released() && !action.Finished && action.Fsm.events.Count == 0, "negative null-response index rejected");
         Reset(); action.OnUpdate(); ui.Replace(); foreign = ui.running; Select();
         Check(action.Fsm.events.Count == 0 && ui.running == foreign && ui.DisplayingConversationBar
             && player.keys.Count == 2, "replacement UI generation untouched");

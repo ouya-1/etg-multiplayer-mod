@@ -557,7 +557,12 @@ namespace EtgMultiplayer
                 ClearLobbyHoldAndResend(peer.assignedSlot);
             }
             peer.admissionAttempt = attempt;
-            SendTo(BuildSlotAssignment(peer), endpoint);
+            byte[] assignment = BuildSlotAssignment(peer);
+            PlayerShotProductionTarget accepted = CapturePlayerShotTarget(peer);
+            PlayerShotProductionTarget previous = playerShotAcceptedRecipients[assignedSlot - 1];
+            if (previous == null || !SamePlayerShotTarget(previous, accepted))
+                playerShotAcceptedRecipients[assignedSlot - 1] = accepted;
+            SendTo(assignment, endpoint);
             if (attached) BroadcastRoster();
         }
 

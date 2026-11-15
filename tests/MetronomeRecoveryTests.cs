@@ -59,6 +59,7 @@ public class Gun : PickupObject
 {
     public List<int> DuctTapeMergedGunIDs = new List<int>();
     public bool HasBeenPickedUp, HasEverBeenAcquiredByPlayer;
+    public bool IsMinusOneGun, CanBeDropped = true, CanBeSold = true;
     public int ammo, ClipShotsRemaining, ClipCapacity = 6;
     public float ExtraValue;
     public void CeaseAttack(bool allowed) { }
@@ -201,6 +202,7 @@ public static class DuctTapeItem
 }
 public class PlayerController
 {
+    private StatModifier m_turboSpeedModifier, m_turboRollSpeedModifier, m_turboEnemyBulletModifier;
     private int m_selectedItemIndex;
     public Inventory inventory;
     public readonly HealthHaver healthHaver = new HealthHaver();
@@ -246,6 +248,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private static byte CaptureNpcOxItems(PlayerController player) { return 0; }
         public static EtgMultiplayerPlugin Instance;
         private bool applyingPickupGrant, spawningSharedPickup, hosting;
         private Guid wireSessionId = Guid.NewGuid(), runId = Guid.NewGuid(), participantId = Guid.NewGuid();

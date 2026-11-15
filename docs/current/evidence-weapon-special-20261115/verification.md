@@ -48,4 +48,121 @@ PR #998已合入`d1e08473`。最终合并还包含并行NPC的五个产品文件
 
 独立源码核验确认排序前提仅空表/有序插入/客户端排序/换层clear，两个真实新增调用入口完整；定向流切版本时游标归零保留公平等待年龄。限制：removal为桩，目录补发/再次owner请求由夹具调度，未跑完整dispatcher、传输封装、真实pending重试时序；不称真实网络恢复通过。
 
-独立完整编译`etgm-catalog1000-full-20261115-r1`绑定`4c1a2ad7`：488源、0错误、102警告、compiler0；仅保result，私有候选/scratch已清。之后并入并行NPC仅文档，无新增产品差异。票面曾误记3/3而完整编译尚未执行，已立即更正2/3并保原错误评论；以上full完成后才可勾第三项。未实机/部署/发行，未用WINDOW。
+独立完整编译`etgm-catalog1000-full-20261115-r1`绑定`4c1a2ad7`：488源、0错误、102警告、compiler0；仅保result，私有候选/scratch已清。之后并入并行NPC仅文档，无新增产品差异。票面曾误记3/3而完整编译尚未执行，已立即更正2/3并保原错误评论；full完成后已勾第三项并经PR1008合关。后续回读发现正文仍混有旧PR998、0/3及第三项未勾残留，现已统一为当前3/3（本次+0），不重跑旧验证、不删除错误评论。未实机/部署/发行，未用WINDOW。
+
+## 第二批：#1007爆炸几何
+
+实现基线`a638272f`；`73dde0f2`在主树整合为`44430439`，随后保留并行结算PR1010，focused输入`8185be32`。实际Explode观察收集Contact或UnitCenter与原sourceNormal，单条终态44B末16B独立传递爆炸几何；碰撞事实仍独立保存。live/prepared在退休前使用同一位置/法线播放VFX、旋转及两种debris重载。仅12B复用PerfArms B scratch，28/44B按实际长度分配；wire255、源码compat285/plugin0.285.0，发行仍284。
+
+执行前独立静态发现并修正两个夹具阻断：抽取presentation字段与fixture重复声明、误把有碰撞位的合法包当无碰撞占位反例；另将suppressed-wall用例两端真实设置SuppressHitEffects。以上均为静态发现，不能说成已运行失败。修正后独核确认可执行。
+
+独立执行`tests/test_explosion_terminal_geometry_temp.ps1`，输出`etgm-explosion1007-current-20261115-r1`：候选17场景/155检查/0失败/0异常，编译/测试退出0；同夹具修前17场景/143检查/52失败/0异常，编译0、测试1，11项指定行为负控全部命中。双侧各33条切片未赋值/未使用警告，无错误或超时。runner退出0，已清生成切片/exe/重复源，保留原始compile/test日志与result。
+
+覆盖body/object/wall/air、首次弹跳后命中、斜墙法线改写、禁HitEffects、prepared/pending/unknown/重复终态、12/28/44与同长度batch、finite边界、默认/空effect/不旋转、声/scorch、doExplosion=false及arm B。产品观察、编码、准入、解码、回放和退休为真实切片；Unity/资源/音频/传输/池是桩，未执行真实Harmony钩子或像素效果。未用WINDOW，完整组合编译见下。
+
+## 第二批：#1005原生先退休与组合编译
+
+产品仅在live remote原生OnDestruction删身份前Stop/Restore；Stop增加nativeDestruction参数，避免Arc原生已清落点标记后再提前执行OnDespawned/Cleanup。其他正常网络退休保原Arc路径，host/local没有新增入口；不扩大为所有销毁入口或visualOnly全部字段原值恢复。
+
+旧`etgm-retire1005-current-r1`因fixture错误Dictionary<Projectile,uint>.Remove(uint)编译失败，未运行测试，无有效负控；保留原失败。替换fixture后独核确认同实例注册、原禁用组件、第二次登记后的晚到旧ID、Arc原生顺序及负控归因。组合抽取曾静态发现NetworkProjectile新增terminalExplosion却漏提取同级类型；仅runner按所选源码存在性补类型，未运行该不完整版本、未改产品或增加case。
+
+独立执行r2候选输入`bdbfbc30`，10场景/0失败/0异常；同夹具`a638272f`编译成功、10场景中5个指定断言失败、0异常。失败分别为回池前未恢复、表现表泄漏、重借未追踪动画器、原生下一消费者继承disabled动画器、Arc原生路径未恢复组件；正常network退休、host/local、无订阅池前缀、Arc网络退休五个对照通过。两侧compiler0，test分别0/1，runner认可预期语义失败。执行者另对`11004883`完成一次ExtraArcCleanup：10场景仅Arc原生额外OnDespawned断言失败，9个对照过、0异常，compiler0/test1；未跑另三种变异。三组各80条夹具警告、runner退出0。输出`etgm-retire1005-{current,base,extraarc}-20261115-r2`已清生成源/exe，保留compile/test/spans/result。此处依据执行者最终报告补记已发生的Arc负控，纠正此前误写“四种均未执行”。
+
+实际提取创建/订阅/销毁/重用/移除方法以及完整Pooling/Presentation源；Unity对象、clone、Arc标记、池广播、动画器、时钟、反射与本地弹钩子为模型。NetworkProjectileReused由夹具显式调用，Harmony安装/原生副作用/网络/像素未验。独立静态与命令执行分立，未用WINDOW。
+
+独立完整组合build r1绑定`4af56f5e`，随后正常并入并行PR1012/1014/1016带来的Lifecycle/Menu/PastScene三个产品变更，故新增r2绑定`11004883`；两次均488源/63资源/18引用，compiler0、0错误、102警告，cleanup=DELETED。`etgm-retire-explosion-full-20261115-r{1,2}`仅保result。并行变更不触两票产品切片，focused未重复。无实机/部署/发行，正式271和原#987清理BLOCKED保留。
+
+PR1019创建后，main新合并NPC PR1017，正常保留其五个产品文件（含新增NpcModeServices），仅文档冲突已合并双方状态。独立full r3绑定`9f97363e`，489源/63资源/18引用，compiler0、0错误、102警告、diagnostics空，cleanup=DELETED；`etgm-retire-explosion-full-20261115-r3`仅保result，focused未重跑。PR1019已合入`2459948c`；#1005/#1007正文各3/3（+3），≤300字结论与关闭均完成，明确源码已合入、实机未验。未关父总表，#1015和全量审计继续。
+
+## #1022空火箭快照
+
+基线`3cbc4c45`，产品`b2bc9f34`仅TickRocketSync四个Count条件，空表不构造快照。独核确认rocketSendTimer仍每帧递减、主机到期即重置50ms；非空快照、循环内删除、模板重试、完成记录→落地→ACK顺序未动。主机本帧新排入的终态仍处理，两个空终态return不影响调用方后续工作。不报实机分配采样、GC暂停或FPS收益。
+
+独立执行既有`test_rocket_landing_spawn.ps1 -Variant Candidate -PrepareOnly`：静态8/0；随后.NET4编译其真实产品提取源码并执行既有RocketLandingSpawnTests，CLR19/0、compiler/test均0、8条夹具警告。两者不合计为27项产品测试。无新镜像测试，不跑旧基线/变异；此次回归因实际Tick改动而执行。Unity Instantiate/Exploder/VFX、模板、传输及场景准入为桩，不是原生执行。
+
+完整full r1绑定`b2bc9f34`；随后保留并行SellDelivery产品改动，r2绑定`38c63baa`。两次489源/63资源/18引用、0错误/102警告、compiler0、cleanup=DELETED，仅留result。focused输出`etgm-rocket1022-current-20261115-r1`在核TEMP绝对路径/祖先无重解析/所有权/无活跃消费者后，清PreparedSource.cs/exe，保原始prepare/compile/execution日志及两份result；full目录`etgm-rocket1022-full-20261115-r{1,2}`。未实机/部署/发行、未用WINDOW。
+
+PR1024合入`5a53875f`时又保留并行Tinker的NpcResponses两行产品变更，因此独立postmerge full r3另核该组合：489源、0错误/102警告、compiler0、cleanup=DELETED，仅保`etgm-rocket1022-full-20261115-r3/result.json`；focused未重跑。#1022正文2/2（+2）、结论评论及关闭已完成，明确源码已合入、实机未验；父总表和#1015继续。
+
+已清本轮#1000纠正文及#1005/#1007/PR1019完成后的临时API JSON输入。保留#1015当前输入、资源只读JSON和UnityPy依赖用于后续审计；旧#987拒绝目录及历史local未触碰。
+
+## #1015规范枪弹目录
+
+实现基线`4af56f5e`，隔离提交`14aff7a9`在现主线整合为`a32dc15a`。DB原枪的main→alternate→每个main/alternate模块的finalVolley按原顺序寻址，保空槽和重复引用；finalProjectile追加到普通变体尾。0x30两个生产入口、玩家0x77描述/解析、0x79共享解析及直线模型模块判断同义；bank0/Beholster override3保持优先，beam限制仍在通道入口。源码compat286/plugin0.286.0、wire255/各record长度不变。
+
+独立源审确认无sprite的敌枪名称匹配、原普通索引、charge优先、#990强度与跨库回退保持。明确分配边界：0x30新Describe会先构造临时NetworkProjectile，再注册新state；原Volley路径多一次描述对象，无Volley同时省原临时List及数组，不声称此次全程更省分配。这是已知非阻断代价，未测FPS。
+
+新`test_player_shot_variant_catalog.ps1`实际提取player/enemy/Beholster捕获、注册、两resolver、资源键/缓存插入命中、网格捕获解析、模型模块及弹壳选择；候选93/0，真实基线4af同夹具93中45失败（44行为断言及1个compat286版本差异），双侧编译成功、各4警告、test0/1，包含14项指定行为反例。覆盖395切换拖尾、464两个beam网格、184末发保持原枪弹壳、91末发、6别名、ordinary/charge、默认缓存预热后alternate、双向tuple/cache、空槽和重复引用。反向预热是夹具显式用玩家描述调用真实RememberBulletTemplate，不冒生产0x77接收会写缓存。
+
+既有当前回归：模板11/0、delay28/0、production136/0、model16/0，compiler/test均0；production/model按现无hash temp执行步骤只跑current完整9产品文件，未调用旧hash runner或旧负控。Harmony仅patch CLR夹具。Unity/资源/物理采样/生命周期/传输/birth groups/协程调度仍为桩，未实机/像素。完整build `a32dc15a`为489源/63资源/18引用、0错误/102警告、compiler0，cleanup=DELETED。
+
+TEMP结果`etgm-variants1015-focused/templates/delay/production-20261115-r1`（各独立目录）保原始compile/test/result；生成切片、完整源副本、fixture副本、DLL/exe已清。full目录`etgm-variants1015-full-20261115-r1`仅保result。新fixture与旧依赖修正后首次执行即上述结果；未用WINDOW，不新记原生通过。旧Beholster runner保历史父目录游戏引用/hash清单限制，本轮不运行其旧变异或身份清单。
+
+PR1031已合入`2b5f29f4`，#1015正文3/3（+3）与三项勾选一致，结论评论及关闭已回读确认。源码已合入、实机未验；父总表保持开放，#1028/#1029/#1030及其余全量审计继续，发行284/正式安装271不动。
+
+## #1028/#1029/#1030：枪口租约、分类与追踪候选
+
+三票实现/修前基线`a1bf5cd9`，隔离源提交分别`42413675/a7f32b73/c02b6803`，主树组合`d7a0d6c9`。独立源码核验分别由非实现者完成，focused输入`818f4e24`（仅并入Turbo产品变化）。
+
+- #1028：实际提取安装、捕获、租约/退休方法，以真实Harmony patch CLR SpawnManager/PrefabPool模型，不直接调用产品hook。当前12场景0失败0异常；真基线12中精确8项指定断言失败、4对照通过、0异常，双侧compiler0/test0或1。覆盖上层/显式pool/直接底层/FIFO回池、跨槽/同槽重借、无scope原生借用、非池销毁与正常退休/容量。底层prefix与上层重复观察为一次归属解除，单租约列表删除，无每帧/全租约扫描；原生广播/激活/killer仍为模型。
+- #1029：实际Drain、发布语句、Replay/选pool按count消费，当前73/0、真基线73中23断言失败，双侧compiler0/test0或1；包含五个指定反例，不把23条断言当23个独立缺陷。同类fire分批、保预算/旧枪丢弃/reload元数据/scene位；reload不改op，用已接纳pose序号区分批次。真实发布顺序防RemoteGunVisual结构写回覆盖序号。child消费者明确为桩，Planet597同reload相同批次只确认条件性判重；实际资源及原Gun装填门已核，正常在线完整触发尚缺证，不据此宣称全fire消费者一致或普通597已坏。
+- #1030：实际产品query/transpiler和完整原Homing源码（仅TEMP复制），真实Harmony安装于CLR模型，当前10/0/0；NoHook仅跳安装，10中精确3指定行为失败，另7过、0异常，双侧compiler0/test0或1。核IL栈/标签、protected m_projectile/AssignProjectile、房间/楼层、原筛选/Helix/OverrideMotionModule、列表复用及host/nonlocal原查询。Unity数学/真值/对象/room为桩，未执行游戏程序集或实机轨迹；查询仍扫描enemyStates，不宣称无扫描成本。
+
+各TEMP `etgm-vfxlease1028-current-20261115-r1`、`etgm-vfxbatch1029-current-20261115-r1`、`etgm-homing1030-{current,nohook}-20261115-r1`已清登记的生成源码/原生源码临时副本/DLL/exe，保compile/test/spans或result。无非预期执行失败；未用WINDOW。完整组合r1(d7a0d6c9)、保Turbo后的r2(818f4e24)均490源/0错误/102警告。main又合入Ark的多处产品/兼容287变化后，r3绑定`4ad8865d`，490源/63资源/18引用、compiler0、0错误/102警告、cleanup=DELETED；三套已测输入未变，focused不重复。`etgm-gun-vfx-homing-full-20261115-r{1,2,3}`仅保result。PR1033已合入`ae412261`，三功能票正文各3/3（+3）、结论评论与关闭已回读，注明源码已合入、实机未验。父总表开放，未部署/发行。
+
+PR1033已完成的API临时JSON已核TEMP绝对路径、祖先无重解析点、同所有者及无活跃消费者后删除；上述原始验证结果、当前资源审计输入和隔离工作树保留，#987旧清理拒绝未重试。
+
+## #1036：退休铲子孔洞协程
+
+实现`1c9fe60b`，主树组合`b0113da3`；基线`ae412261`。唯一产品变更是DigRoutine循环观察entry.holder。实际550资源无自然回池killer；本票只修切枪/容量退休后的多余轮询，不新增池归属系统。
+
+实现、独核、命令执行由不同工作者完成。`test_shovel_dig_retirement_temp.ps1`抽取实际完整IEnumerator、身份门、entry跟踪/容量/退休、枪视觉销毁链，MoveNext驱动编译后的真实迭代器。当前7场景0失败0异常；真基线7中精确switch-retirement与capacity-retirement两项“仍yield”失败，其余5项通过，双侧compiler0/test0或1、各22警告，runner0。正常存续、销毁、六种身份失效、延迟期失效及切枪不取消已排定生成保持。
+
+Unity销毁假null、池仅停用、时钟、锚点与无关表现为模型。fixture回池计数只证明成功回池次数；重复Despawn桩先抛且产品会吞，不独立证明“没有重复调用”。独核通过实际控制流确认holder已空时尾部不再调用Despawn。未执行游戏程序集、Unity或实机，无GC/FPS收益测量。
+
+`TEMP/etgm-shovel1036-current-20261115-r1`已清生成源/exe，保原始日志/spans/result。`TEMP/etgm-shovel1036-full-20261115-r1`绑定组合b0113da3，490源/63资源/18引用、compiler0、0错误/102警告，cleanup=DELETED、residual为空、无retained，仅保result。无超时或非预期失败；未用WINDOW。PR1039已合入`7727cfbf`，正文限定2/2（+2）、结论评论与关闭回读确认；源码已合入、实机未验。
+
+## #1038/#1041/#1042：真实释放、场景去重与预算复用
+
+三位实施者分别提交LifeOrb `c5ba9e89/8c9799af`、scene `66252f15`、budget `c333b2f5`；独立交叉源审与另一工作者执行。组合先保NPC `e1e97d57`，再正常合并捷径 `a37bb35c`，兼容顺延290。产品冻结`8d0f7fdb`；仅测试依赖修正后最终验证`de7cada4`。PR1044已合入`a472fd9d`，三票正文限定3/3（+3）、2/2（+2）、2/2（+2）及结论评论/关闭回读确认，注明源码已合入、实机未验；父总表保持开放。不把单一产品修复或本批离线数当全量完成率。
+
+- LifeOrb：真实外部完整LifeOrbGunModifier源码只临时复制TEMP，以实际安装语句做Harmony CLR hook；抽实际ClearSoul observer、队列/Drain、operation、footer写读语句、pose gate/reset和消费者。当前10场景0失败0异常；OldRelease替换7f304cc9的旧clear/state/replay成员，10中精确8指定失败、2对照过、0异常。双侧compile0/test0或1，warnings10/12，runner0。此负控是旧释放路径变异，不是完整基线，八项失败不代八个独立机制证明。按键/Gun.Reload、level-store、信封/marker、Unity/room/VFX为桩，非完整真实接收、原生资源生成或伤害验收。Peer水位保visual重建、仅namespace清；595排Shovel、未见旧level仍释放、释放后新level保留。pulse丢包/绘制前覆盖/切枪容量丢弃、既有level归属及房间伤害仍未修。
+- Scene：真实Spawn/Dig入口、helper与scene dispatcher并入batch。首轮f52ebad0当前28/0、真9bc基线28中精确5失败；默认Batch73/0、真a1bf基线23断言失败。1038确改Drain/fixture依赖后，最终8d0f7fdb的r2重新得到相同结果，双侧compile0/test0或1，warnings各21、runner0。计数仅协程调度，资源/锚点/租约查找/协程为模型；同seq修订使用人为payload marker。真实PosePayloadHash不含footer，单改scene位/op/phase不被接纳；已接纳修订的分派结论不能扩大为实际footer解码验收。普通196 reloadTime0反驳保留。
+- Budget：12完整产品文件、7实际World/发送方法，current71/0；真9bc基线71中精确3个容器复用/清空目标失败，其余68过，双侧compile0/test0或1、runner0。另各7项AST wiring单列。现役runner已移除旧文件SHA/prune依赖；编译/warn:0抑制警告，不称零warning。嵌套8预算、异常busy/grant复位与下帧新预算保持，Clear释放键/值但保容器；每peer预算及重入快照仍分配，不称Tick零分配或FPS改善。
+
+首次失败原样保留：`TEMP/etgm-lifeorb1038-current-20261115-r1`缺System.dll，Queue类型编译1、test未跑，不算负控；`TEMP/etgm-reflection1042-current-20261115-r1`编译0、71中唯一malformed-header失败，基线未跑，因为旧fixture把版本字节置255而当前合法值已255。a3d0af46补显式System/System.Core和两处受Session reset影响的Peer模型字段；21282830仅令坏版本字节异或1，保产品拒绝判据，另记sourceHead。独核接受这两修正，r2使用新目录，不改r1结果。
+
+最终TEMP目录：`etgm-lifeorb1038-{current,oldrelease}-20261115-r2`、`etgm-reflection1042-current-20261115-r2`、`etgm-reload1041-{batch,dedupe}-20261115-r{1,2}`均清登记的生成源码/exe/依赖，保原始compile/test/spans或wiring/result。上述失败目录也已清可再生成物，原日志/result保留。`etgm-weapon-events-full-20261115-r1`绑定de7cada4，492源/63资源/18引用、compiler0、0错误/102警告，ok=true、diagnostics为空、cleanup=DELETED、residual为空、retained=null，仅保result。未用WINDOW、无N/T，未实机/部署/发行。#987旧清理拒绝与历史验收不动。
+
+## #1048/#1050/#1051：反射等待、双持操作与本地活弹接纳
+
+三票修前基线均为`cc9011c7`，共同PR1053已合入`027dd549`。实现、独立源审、命令执行分立；三票正文各3/3（+3）、结论评论与关闭回读确认，注明源码已合入、实机未验。最终组合`b75d9f33`正常保留NPC Truth/任务枪/工具变更，源码compat291/plugin0.291.0、wire255；本批产品本身不扩wire长度或要求新兼容版本。父总表、全量目标及旧缺证保持。
+
+- #1048产品`880aa465`：只在当前AwaitingApplication、endpoint已让出模拟、实际holder匹配有效peer/route时保留disabled world弹，原0x30续发最后有效采样并把网络速度置零、跳ReadHostProjectile。null/inactive/缺body/普通disabled/死亡/离线/namespace退休保持。另`5ea57e03`在真实晚Applied入口拒绝已退休null projectile，避免Dictionary null键异常。冻结不是授权瞬间精确位置，原stopped/刚体快照不被改写；Applied原水位拦晚freeze，含uint回绕。
+- #1050产品`9ac3ca57`：两手各自operation counter，UpdateOperation显式ref，两个既有footer分别写；主手fire drain/scene不推进副手。资源35/22冷却0.1/0.3秒、协同后各9弹，可主手先空后装填、副手再开火。副手AdjustedReloadTime继承主手，两者用0.7秒；35六枚shell第2帧/12fps，20Hz模型中0.20秒首批完成、0.35副手开火、0.55不得再出六枚。两reload效果池为空，不声称重复非空VFX；charge条件性分支不纳本次。
+- #1051产品`2994f575`：成功业务Hello落实binding后记录完整接纳tuple，仅后续有效本地活样本补独立target；同槽替换不堆积，同tuple不重置。模型None允许新target birth，成功记流量后返回，不改共享锚点/lastSent/warmup；WouldBlock保留重试。Flush缓存、ended、非法样本和relay旧entry不补目标。旧接纳tuple保留但现peer/绑定fence校验仍成立，没有新增namespace状态或TerminalReplay位。
+
+独立执行结果：
+
+| 范围 / 输入 | 当前 | 真修前或明确变异 | 编译 / 警告 |
+|---|---|---|---|
+| #1048 r2 / `929e01e7` | 8场景/0失败/0ERROR | cc9011c7：8中4指定失败、4对照过、0ERROR | 双侧0 / 各89 |
+| #1050 / `968f0650` | 25/0/0 | cc9011c7：25中9指定失败、16对照过、0ERROR | 双侧0 / 各8 |
+| 受改Batch / `968f0650` | 73/0 | a1bf5cd9：73中23断言失败 | 双侧0 / 各21 |
+| 受改ReloadSceneDedupe / `968f0650` | 28/0 | 9bcf6f20：28中5指定失败 | 双侧0 / 各21 |
+| 受改LifeOrb / `968f0650` | 10/0/0 | OldRelease成员变异：10中8指定失败、2对照过 | 双侧0 / 10与12 |
+| Presentation r3 / `f0930331` | 104/0 | 本轮未再跑旧变异 | 0 / 26 |
+| #1051 production / `fb95cec5` | 159/0 | cc9011c7：159中6指定失败、153通过 | 双侧0 / 各19 |
+| #1051 model / `fb95cec5` | 16/0 | cc9011c7：16/0 | 双侧0 / 各16 |
+
+所有上述runner退出0；当前test0、预期失败对照test1，#1051基线model test0。#1048四条精确负控分别是request-tick-applied-resume的`awaiting reflection retired at world tick`、freeze-keeps-replica-past-ttl的`awaiting reflection retired before freeze renewal`、applied-watermark-wrap的`awaiting reflection retired before wrapped watermark`、retired-late-applied的`retired Applied used null projectile dictionary key`。最后一项只在真实handler处认可ArgumentNullException且ParamName=key，其他异常为ERROR。89警告分别CS0169×15、CS0414×1、CS0649×73。
+
+#1051原136生产和16模型项保留，新增23项；六项基线均InvalidOperationException，late-join/reconnect/steam为`Accepted recipient missed the live shot birth.`，independent为`Live entries did not receive independent target receipts.`，两个model-none为`No independent accepted-recipient target.`。`6065a715`在执行后收紧runner固定159/16与完整失败行；executor和reviewer只读核r1原stdout、汇总、退出码均满足，没有重跑产品或宣称新runner已执行。默认#988模式未改。
+
+真实路径与模型边界：#1048抽15whole＋6文件成员，执行Request/Suspend/world Tick/0x30 codec/TTL/Applied/resume/sequence；client endpoint Execute的postState由delegate构造，不证明原生ReflectBullet/caller tail/Owner/mask或HeroSword入口。#1050完整footer writer/reader、原operation和装填协程，观察实际shell出口；原生输入/Gun.Attack/Reload、Unity/资源/动画/pose外层是模型。#1051实际Hello/Drop/Bind/Release/Assignment及完整生产、编码、接收、Flush；内容指纹、Steam名册/物理transport、Unity及无关清理为桩，不是外层dispatcher或真实Steam入网。负控、静态、完整编译不冒实机或像素验收。
+
+历史失败不改写：反射`TEMP/etgm-reflection-pause1048-current-20261115-r1`编译1，旧ReflectionNativeTestEntry引用未抽取入口，test/baseline未跑；PowerShell `$name`误覆写`$Name`导致编译日志名ETGM_REPLICA_VISUAL_ONLY.stdout.log。`d60ea41e`仅排除旧入口和改环境循环变量后另跑r2。Presentation r1缺pastSceneViewFlags/PastSceneWire/RestoreRemoteGhostFormMaterial，11条CS0103，test未跑；328a补完整三协议文件、flags=None与材质恢复边界桩。r2编译0、104中1旧downed灰tint断言失败；已合#481历史4099e10b让顶点白色、shader负责幽灵色。8a8仅纠正case名/Color.white预期，保可见/隐藏/outline/计数检查，r3另记104/0；不证明ghost shader或Past材质恢复。
+
+TEMP保留：`etgm-reflection-pause1048-current-20261115-r{1,2}`、`etgm-dual1050-{current,batch,dedupe,lifeorb-current,lifeorb-oldrelease}-20261115-r1`、`etgm-dual1050-presentation-20261115-r{1,2,3}`、`etgm-admission1051-current-20261115-r1`的原日志/spans/result。各runner核绝对路径、祖先重解析、owner及活跃消费者后已清本次源码/exe/依赖副本；资源审计输入和隔离worktree仍供后续审计，历史#987拒绝不重试。
+
+完整build r1绑定`929e01e7`，493源/63资源/18引用、0错误/102警告；因main增加真实NPC产品，r2绑定`b75d9f33`重做最终组合，494源/63资源/18引用、compiler/runner0、0错误/102警告、ok=true、diagnostics=[]。`TEMP/etgm-reflection-dual-rejoin-full-20261115-r{1,2}`的cleanup=DELETED、confirmed=true、residual=[]、retained=null，仅保result。受测focused源码未变，不重复。未实机、未部署/发行；未用WINDOW、无N/T采样。

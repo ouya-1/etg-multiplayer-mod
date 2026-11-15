@@ -9,8 +9,8 @@
 | 对话准入、选项、输入/HUD 锁 | 通读 NpcInteraction、NpcTalkAdmission、NpcResponses、NpcConversationLocks、CrestConversation；对照 TalkDoerLite、BeginConversation、EndConversation、DialogueBox 及对应测试。普通路径已有保护，未随意删除。实际铁匠 FSM 已绑定脚本自动 locked 缺陷，另 #994 修复。 |
 | 交易与恢复 | 通读 NpcTradeLedger/Wire、NpcTradeAdmission/Network/Storage/Delivery、NpcHostJournal/Checkpoint；追读恢复、库存、楼层、生命周期和网络入口。独立核到主机倒地、奖励落地顺序、半配方重建和不变 Query 的问题，分项列于下表。 |
 | 扣枪、配方、奖励来源与 giver | 通读 NpcGunActions/GunPayment/MuncherCycles/Contributions/RewardOrigin/Receipt/Delivery 及对应测试；对照 GunberMuncherController、WitchCauldronController、BasicInteractItemGiver、LootEngine、GunInventory。既有精确实例扣枪、复用周期及 ForceAsExtant 正常路径保留。 |
-| 外围 NPC 服务 | 已追读商店/Bello、Sell Creep、Winchester、挑战及前厅模式、铁匠/Frifle/Ox/Ledge/OldMan/Tinker；直接读取具名资产 FSM。全部商人变体、Winchester 房型与表现、Tinker 各层失败分支、Ox additionalItems 恢复、Ledge 后续生成仍未核完。老者 #470、镜头 #500、BossRush #629 已合入修复及原实机缺证保留。 |
-| 验证工具 | 全源码 487 文件完成独立编译；这只证明编译，不表示逐文件行为审查或全部 NPC 可用。NPC 旧 runner 和替身覆盖存在过时内容，按具体消费者修正。 |
+| 外围 NPC 服务 | 已读商店九类BaseShop与ShopItem购买/偷窃支路、Bello/Sell、Winchester全部15房型目标/枪弹结束、挑战、前厅模式、铁匠/Frifle/Ox/Ledge/OldMan/Tinker及Vampire/Lost/Doctor/Albern；具名资产和实际行为见[外围记录](evidence-npc-audit-20261115/peripheral-services.md)。确认满栏赠物来源与Albern解封新缺口；Vampire本人收款/扣血、Frifle前厅领奖暂无破坏证据。仍核商人变体、Gunsling与远端演出；不以名字扫描充当覆盖，老者#470、镜头#500、BossRush#629原缺证保留。 |
+| 验证工具 | 已合主线及各冻结候选分别记录完整编译；Bowler/Ox最新组合结果不复用旧构建。编译不表示逐文件行为审查或全部NPC可用。NPC旧runner/替身覆盖按具体消费者迁移，已完成IL、回复、Tinker等现役入口，剩余不盲跑。 |
 
 本工作树无 CodeGraph 索引；安装主仓已有索引只用于定位，结论逐处对照当前工作树。游戏父目录 AGENTS 不存在，保留本仓 PowerShell7/禁 profile 等现行规则。反编译源码仅只读，不进入提交。
 
@@ -23,25 +23,40 @@
 | #991 原生奖励落地丢失 | **PR995合入，3/3关闭。** 维护先绑定后落地时，补写同一原始debris的native.grounded，保落地前拒领、外来debris拒绝及领取后导出。与#989共用285项修前41失败→修后0，真实网络/原生入包未验。 |
 | #992 主机倒地阻断活客机 | **PR996合入，3/3关闭。** 主机账本读取/写入及复核按世界条件判断，不要求主机角色存活；实际付款/领取者条件和库存错版拒绝保留。85case修前12失败→修后0，库存/贡献codec及文件外封装仍是替身。 |
 | #994 铁匠脚本自动锁定对话被拒 | **PR997合入，3/3关闭。** 实际Blacksmith FSM-3872438279788387988的54 Explain、71 Wait3（End→Begin→Wait）已绑定；Normal/Default自动关联恢复并继续现有租约。71项修前5失败→修后0及16负控通过，实际剧情未验。 |
-| 普通吞枪机第一枪后重启客机 | 已确认 Paid 账本恢复，但新机器的非序列化 m_first/m_second 与贡献绑定未恢复；第二把被当作新第一把吞掉，账本两笔 Paid 后不能再付款。需要同时恢复配方和贡献关系，尚无候选，不能只补槽位或重扣第一枪。 |
-| 不变 Query 回包重复快照 | 回包仍复制账本、增加 generation 并完整捕获恢复快照；最终字节比较会免去不变文件写入，但捕获/编码成本仍在。待补合并状态变化判定和行为回归，不声称已有耗时测量。 |
+| #1004 普通吞枪机第一枪后重启客机 | **PR1017合入，3/3关闭。** 在第二次授权扣枪前以同交易Paid+Removed证据恢复第一prefab槽及贡献上下文，不重扣第一枪。r2修前275项/55失败→候选296/0，独核接受。r1的289/61→310/5保留：唯一余项为不符合真实生命周期的换玩家保旧cycle模型；修正模型后另记r2。 |
+| #1003 不变 Query 回包重复快照 | **PR1017合入，3/3关闭。** 仅变化才替换整表/增generation，保授权动作与待持久化重试；独立19case/485项修前142失败→候选0，限定静核接受。最终字节比较本来会免写盘，不误报重复写文件或未测帧率收益。 |
 
-后两项仍需完成实现和关联修复交付；本表不是关闭总目标的证据。未核完的外围服务、实际资源与缺证保留，既有 #10 总表不因子票合入关闭。
+第二批四票已PR1017合入并按源码/离线3/3关闭，源码已合入、实机未验；本表不是关闭总目标的证据。未核完的外围服务、实际资源与缺证保留，既有 #10 总表不因子票合入关闭。
 
 ## 外围候选，继续独立反驳
 
-以下已有具名源码/资产线索，尚未提交修复，不能当作已验失败或已完成项。确定最小完整修法后关联 Issue/PR，不先开无修复的空票。
+各项分别记录已交付与仍待修边界；具名源码/资产线索不自动等于原生验收。确定最小完整修法后关联 Issue/PR，不先开无修复的空票。
 
 | 候选 | 实际入口与需核闭环 |
 |---|---|
-| 客机个人服务生成箱没有主机实体 | **源码独核确认，尚无修复。** `SynergraceGiveSelectedPickup.OnEnter` 与 `ArtfulDodgerRoomController.HandleReward` 本地Chest.Spawn；通用开箱请求寻找主机现存箱，神龛来源只认authoringShrineChest。需贯通个人箱、箱内掉落和领取，不能只放行Open。资产：shared_auto_001 Synergrace FSM6797059063603321228、Dodger FSM-6925718138578747228。 |
+| 客机个人服务生成箱没有主机实体 | **源码独核确认，WIP未验收。** Synergrace与Dodger本地Chest.Spawn；通用开箱请求找主机实体。隔离候选正在贯通具名箱/箱内掉落/领取/缓存，独核发现枪克隆后标记不退役、两阶段反序列化重复生成、主动载体Drop不传缓存，正返工；mimic/glitch归属仍核。不能只放行Open或用不正确clone替身验收。资产：shared_auto_001 Synergrace FSM6797059063603321228、Dodger FSM-6925718138578747228。 |
 | 主机个人地面奖励被全队重掷 | **源码独核确认，尚无修复。** 铁匠FSM状态25/56/78 SpawnPickup303、OffsetFromTalkDoer，303品质5；地面扫描收编为普通世界奖励并分发队友。只禁止303重掷仍错误复制个人物，需保个人来源。 |
-| Bello 未变化快照覆盖本地偷窃失败 | **源码复核成立，尚无修复。** 先成功偷窃、后续失败有正常概率；开枪警告后，客机PreTeleportAway被主机更高序号但更早的Default状态覆盖。需按实际PresentationOwned接管而非HasReceived暂停，并保本地PreTeleportAway→TeleportAway→Gone、动画和未来空店的推进；不能改为共享偷窃事务。 |
+| #1002 Bello未变化快照覆盖本地偷窃失败 | **PR1017合入，3/3关闭。** 按PresentationOwned管理接管，偷窃失败恢复本地动画及离店，消费较早/同阶段共享包但不回退本地。r1候选223项仅旧协议负控失败：当前协议255使旧赋255没有损坏数据；改为翻位真负控后r2修前223/111失败→候选223/0，静核接受。r1失败保留。 |
 | Bello 表现包写个人解锁（撤回） | 初审按“未参与开枪”判缺陷过宽。独立回读#442正文/4评论及原生ShopItemController:155、BaseShopController:766：共享Gone对本地未解锁Payday货物本来就写旗，无开枪者或实际购买要求。保留现役行为，不私加参与掩码；货位索引错配另需正常反例，本轮未证。 |
-| Daisuke 客机付费模式被主机覆盖 | **源码/资产复核成立，尚无修复。** Foyer FSM8789146499215399806的Take Metas/Take Metas2先收费后设模式；IsClient在前厅可真且sessionStarted为假，开局主机模式覆盖。应具名拦TakeConsumable付款，提示由房主发起并走已有RESTART→Idle/End收尾，不能单独Finish进入成功链，不全局禁对话或setter，不追溯退款。 |
-| 客机卖出缺PitDweller原生回应 | 原生SellCell完成发送playerSoldSomething；shared_auto_002 FSM-2918128703257155121的On Sold为Passive/Unlocked对白。现役SellPresentation/Delivery回放缩小、移除和开坑是否承接对白仍须独核，不重跑出售/金币。 |
+| #1001 Daisuke客机付费模式被主机覆盖 | **PR1017合入，3/3关闭。** 具名TakeConsumable付款拦客机并RESTART→Idle/End后提示房主发起，保主机/单机和其它服务。实际付款/收尾方法配真实Harmony回归112项修前51失败→候选0；FSM调度/存档/UI仍为替身，完整编译及独核完成。 |
+| #1013 客机卖出缺PitDweller原生回应 | **PR1020合入，3/3关闭。** 在操作者客机当前楼层成功终包/缩小完成时发一次原生playerSoldSomething，不重跑出售/金币；旁观客机无新增，主机原生回应保留。具名PitDweller Passive/Unlocked资产已绑，116项修前4失败→0、两个负控分别4/8失败，完整489源编译0错/102警告及独核完成；实际FSM/UI未验。 |
+| #1021 Tinker合法空选项事件被拒 | **PR1025合入，3/3关闭。** 移除两行误拒，保数组/索引/选中事件身份及会话租约检查；四层16个实际顺序状态[空,"no"]与PlayMaker null语义已绑。65项修前12失败→0、14真负控、compat285组合489源编译0错/102警告及175项IL/0失败、独核完成。实际FSM/付款/四层解锁未验。[证据](evidence-npc-audit-20261115/tinker-inputs.md)。 |
+| #1035 Ox同层新进程恢复遗漏持有物 | **PR1040合入，源码/离线3/3关闭，实机未验。** 独立12case/41项0失败、Capture/Restore/双接线负控11/20/22失败及静核。flags高两位保存415/416，同层静默装配本人持有与气球、退役当前场景同种重生来源，保跨层清空/另一类/他人持有。不是整个Ox任务验收。[来源和证据](../../tests/NpcOxRecoverySources.md)。 |
+| #1026 Bowler入口彩虹箱两端存在性不一致 | **PR1040合入，源码/离线3/3关闭，实机未验。** 主机描述符提供Rainbow判断，保原生排除及客机本机偏好，checkpoint复用native.rainbow；修前112项/36失败→0380候选113/0，最终9场景177/0、独核成立；兼容288/0.288.0组合492源编译0错/102警告。Rainbow不另增磁盘字段，Ark带format13，不称整体布局未变；不改#534八选一。[证据](evidence-npc-audit-20261115/rainbow-inputs.md)。 |
+| #1027 Tonic恢复后Turbo修饰丢失 | **PR1032合入，3/3关闭。** 重建ownerless列表时清三个原生缓存，随后原生LateUpdate重建瞬态修饰。真实同一玩家恢复即触发，280项修前105失败→0，完整489源编译0错/102警告、独核完成。普通开关免费、付费为个人镀金；不写瞬态修饰入保存，不改模式偏好。实际倍率/帧序/完整装备未验。[夹具与证据](../../tests/NpcTurboRecoveryTests.md)。 |
+| Ledge监牢392钥匙缺客机来源 | 实际监牢用NPCCellKeyItem392触发本人npcCellUnlocked；现EquipmentKind不收该类且client敌人不产奖励。已发现源码缺链，继续独核是否有其它钥匙/开锁路径与全部NPC监牢覆盖，不以无运行证据声称实机失败。 |
+| Sorceress祝福不同（反证） | 实际6 Meta购买本人CharacterUsesRandomGuns，#575/#634允许主客祝福不同，现恢复已有个人flags捕获/还原；不能把个人祝福未复制主机当缺陷。监牢→前厅与所有模式组合仍未全核。 |
+| Lost/医生满栏赠物来源丢失 | 具名GiveToPlayer溢出经SpewLoot落地后，主机扫描当世界奖励重掷给其他人；医生Robot满主动栏抽558为具体触发。纳入个人来源完整候选，不全局排除558。正常直接入包暂无破坏证据。 |
+| #1046 Albern回答后的解封不共享 | **PR1055合入、源码/离线3/3关闭，实机未验。** 现环境通道接共同解封入口，保原生时点/原请求账本，补终态、Opened先到、晚生重放及coop锁恢复。独立61/0、七真负控、静核接受；组合291完整494源编译通过。旧ChestRevival缺Sell接口、Fireplace owner门阻断保留，不称其它环境回归通过。[证据](../../tests/truth-chest-freeze.md)。 |
+| #1047 指定枪恢复 | **PR1055合入、源码/离线3/3关闭，实机未验。** PickupState bit16保实际MinusOne语义，恢复后禁丢卖并可由有效checker成功/失败原逻辑清理。独立165项修前40失败→0、静核及组合编译完成；完整新进程任务FSM未验。[证据](evidence-npc-audit-20261115/gunsling-recovery-inputs.md)。 |
+| Gunsling客机临时挑战 | 客机DaisukeTemporary缺主机目标组且被快照覆盖。独核支持单目标沿OwnerProfile上报、主机按实际King injection/fallback启动；离房不退役，目标已清空才退休，隔离实现/夹具中。原完成仅需目标房清空，不能加本人击杀门，Manservantes仍奖后来TalkingPlayer。 |
+| #1052 六个旧验证入口 | **PR1056合入，工具/源码离线3/3关闭，实机未验。** 五现役runner移除工具hash门、明示输入/独占输出，七结果场景沿真实共享提取；API compile退役。正控97/46/64/350/178/86均零失败、53负控检出、独核接受；初编译/异常失败保留，不改历史实测。[当前维护证据](issue10-dsh-transaction-review-20261013.md)。 |
 
-旧 `solutionSpace/NPC-10-mode-services-trace.md` 的“无模式支持”不能代当前结论；已有ChallengeRooms和BossRush入口不重复实现。NPC专测其它旧runner仍有取消的哈希和过时格式依赖，使用前须逐个迁移，不盲跑整套。
+个人奖励最终冻结r1首次独立执行compile0、469检查/2失败，均为重复楼层callback与原生spawning flag判据，作者继续核真实生命周期；7个变异未跑。此轮输出`%TEMP%/etgm-npc-personal-check-20261115-positive`随后cleanup因OUTPUT_HAS_LIVE_CONSUMER阻断，保留不重试；子编译/测试进程已退出，后续只读consumer0不抹掉当时阻断。外层命令含输出路径可匹配该门，但没有当时PID不能断言唯一原因。Glitch执行到原生Open调用DelayedLoad，完整layout承接为静核；旧FAIL不改写。
+
+r1夹具归因已用保留scratch与当前文件直接diff确认：旧全局协程计数混入源箱动画，销毁源箱未停止它；新版按MonoBehaviour owner计数、销毁时取消源协程，并检查载体实际m_isSpawning。产品未加guard；新执行待回，不以模型修正倒改r1失败。
+
+旧 `solutionSpace/NPC-10-mode-services-trace.md` 已从当前树退役，原件可在不可变提交`6fdf819d`同路径查阅，不改写其历史结论。现役`ChallengeRoomTransport`发送/采纳ChallengeMode，`BossRushFloors`与Floors承接主机路线，不能再用“无模式支持”描述现状；本轮Daisuke只修客机无效付款。Turbo/Rainbow/Sorceress剩余组合仍需逐项核实，不由已有模式通道推定全通过。NPC专测其它旧runner仍有取消的哈希和过时格式依赖，使用前逐个迁移，不盲跑整套。
 
 ## 当前验证
 
@@ -49,8 +64,13 @@
 - #986 首轮原生 IL：编译退出 0，测试进程 `-1073741819`，无最终 summary。已观察客户端格式断言失败，遍历无 IL 方法时异常；首轮不是通过。生成 EXE/Cecil 已清，仅保日志和结果。
 - #986 修后：同一个产品 DLL，夹具编译/执行均退出 0，`NPC-NATIVE-IL checks=175 failures=0 nativeUnityExecution=false`；独立静态核验接受三文件限定改动。原奖励死路径的调用存在性检查还不能证明可达性，随 #989 改为真实授权路由检查。命令及边界见[验证记录](evidence-npc-audit-20261115/validation.md)。
 - #989/#991、#992、#994均有独立修前/修后执行、完整编译和独立静核；175项IL已改核真实授权路由。四PR993/995/996/997已合入，五子票按源码/离线判据3/3关闭，实机未验、#10保持open。具体命令、失败与模拟边界见[修复记录](evidence-npc-audit-20261115/repairs.md)。
+- 第二批#1001–1004组合`5dbbe2e3`已含并行PR1008：独立完整编译489源、18引用、63PNG、0错误/102警告，175项IL/0失败。#1004修正错误断线模型后的r2已296/0；r1失败保留。并行流程PR1010/1012/1014接入后的`a1fe111b`新组合另行独立编译489源0错/102警告、175项IL/0失败，未重复局部套件。
 - IL、普通 CLR 替身和完整编译分别记录；都不证明 Unity/Harmony 实机交互、真实付款、存档、Steam 或四人全流程。
 
 本轮原工作目录后来由另一会话切至武器分支，NPC集成转入独立 `etgm-npc-integration-20261115`。已正常接入双方PR并保留并行文档，不触碰对方工作区。仅保必要轻量日志、当前候选及后续输入，不动正式插件/存档/资源。
 
 清理实际边界：各runner的源码/EXE/引用副本及私有测试数据已清；资产venv `etgm-npc-peripheral-assets-20261115-a`、baseline/reward/host/talk四个已替代DLL及随后单独清理的7ed组合DLL，均被自动审批拒绝，仅返回blocked by policy，保留且不重试绕过。四个已合入修复worktree含历史tracked local；现役prune_local.ps1:87仍强制ApprovePlanSha256，按用户规则不执行该旧闸，也不用worktree remove旁路，回收保持BLOCKED。此边界不降低已成立的源码/离线结果，不统计回收量。
+
+第二批5db组合的已替代DLL单独清理同样在CreateProcess前被自动审批拒绝，核验/删除均未执行；保留、不重试，详见修复记录。最新组合与Sell候选保作当前基线/待交付输入，所有新runner scratch已清。
+
+PR1040交付后，单独清理已替代Bowler 0380/f487两份DLL也在CreateProcess前被自动审批拒绝，仅返回blocked by policy；核验及删除均未执行，不改路径或入口重试。具体目录`etgm-npc-rainbow-candidate-03eabe6d4c5349e2bcec6396c0fb9cf2`、`etgm-npc-rainbow-candidate-aede3eb5ad824d27980128147a648e38`保留。最终e3cbab87 DLL与轻量证据为当前基线；local旧hash闸与此前拒绝不绕过，不统计回收量。

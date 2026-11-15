@@ -139,17 +139,18 @@ namespace EtgMultiplayer
             transform.coop = coop;
             if (applied == coop) return transform;
             IEnumerator native = (IEnumerator)NativeChestTransform.Invoke(chest, new object[] { !coop });
-            transform.routine = RunCoopChestTransform(transform, native);
+            transform.routine = RunCoopChestTransform(chest, transform, native);
             transform.owner = GameManager.Instance.Dungeon;
             transform.owner.StartCoroutine(transform.routine);
             return transform;
         }
 
-        private IEnumerator RunCoopChestTransform(CoopChestTransform transform, IEnumerator native)
+        private IEnumerator RunCoopChestTransform(Chest chest, CoopChestTransform transform, IEnumerator native)
         {
             try
             {
                 while (native.MoveNext()) yield return native.Current;
+                RestoreTruthChestUnseal(chest);
             }
             finally
             {

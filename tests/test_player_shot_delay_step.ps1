@@ -31,7 +31,7 @@ try {
             'PlayerShot', 'PlayerShotKey', 'ValidatePlayerShotFrames', 'ReadPlayerShotFrame', 'HandlePlayerShots',
             'HandlePlayerShotEnds', 'DestroyTeammateShot', 'TickTeammateShots', 'TickTeammateShot',
             'PlayerShotModel', 'LinearShotModel', 'UpdateTeammateShotModel', 'PlayerShotModelEligible',
-            'PlayerShotModelModuleCharged', 'PlayerShotHasOverrideMotion', 'PlayerShotHasForbiddenComponent',
+            'PlayerShotModelModuleCharged', 'TryGunShotModule', 'PlayerShotHasOverrideMotion', 'PlayerShotHasForbiddenComponent',
             'PlayerShotModelSampleMatchesPrefab', 'PlayerShotVelocityChanged',
             'playerShotOverrideMotionType', 'playerShotOverrideMotionField',
             'PlayerShotModelExtrapolationLimit', 'PlayerShotModelVelocityAbsolute', 'PlayerShotModelVelocityFraction')
