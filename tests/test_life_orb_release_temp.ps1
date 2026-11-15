@@ -36,7 +36,10 @@ $result = [ordered]@{
     issue = 1038; status = 'INCOMPLETE'; sourceHead = $null; sourceMode = 'CURRENT_WORKTREE_FILES'
     mutation = $Mutation; expectedRegression = [bool]$ExpectRegression; baseline = '7f304cc9'
     nativeSource = [IO.Path]::GetFullPath($NativeSource); nativeExecution = $false; window = 'NOT_USED'
-    boundary = 'Real Harmony patch statement extracted from InstallActiveItemHooks patches external complete LifeOrbGunModifier source copied only to TEMP. Actual clear hook, queue/drain, operation update, exact primary footer write/read statements, pose gate, namespace/spatial resets and LifeOrb/reload dispatch. Gun.Reload/PlayerController input order, Unity, room damage, level-set observation and VFX spawn/retire endpoints are stubs. No gameplay, real resource spawning, pixels or reliable event delivery verified.'
+    outputDirectory = $Out; coreDirectory = [IO.Path]::GetFullPath($CoreDirectory)
+    parserDirectory = [IO.Path]::GetFullPath($ParserDirectory)
+    boundary = 'Real Harmony patch statement extracted from InstallActiveItemHooks patches external complete LifeOrbGunModifier source copied only to TEMP. Actual clear hook, queue/drain, operation update, exact primary footer write/read statements, pose gate, namespace/spatial resets and LifeOrb/reload dispatch. Gun.Reload/PlayerController input order, Unity, room damage, level-set observation, envelope admission/payload fingerprint and VFX spawn/retire endpoints are stubs. Rendering invokes the extracted consumers directly. No gameplay, real resource spawning, pixels or reliable event delivery verified.'
+    negativeControl = 'OldRelease replaces only clear postfix, RemoteLifeOrbState and ReplayRemoteLifeOrb with 7f304cc9 members; current drain/footer/pose code remains. This is an old-release mutation, not a full baseline build.'
     compileExit = $null; testExit = $null; checks = 0; failures = @(); errors = @(); assertions = [ordered]@{}
 }
 $failed = $false
@@ -157,7 +160,7 @@ try {
     $exe = Join-Path $Out 'LifeOrbReleaseTests.exe'
     $owned.Add($exe)
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-    & $compiler /nologo /noconfig /utf8output /langversion:5 /optimize+ /main:LifeOrbReleaseTests "/out:$exe" "/r:$(Join-Path $Out '0Harmony.dll')" $generated (Join-Path $Out 'LifeOrbGunModifier.cs') (Join-Path $Out 'LifeOrbReleaseTests.cs') 2>&1 |
+    & $compiler /nologo /noconfig /utf8output /codepage:65001 /langversion:5 /optimize+ /main:LifeOrbReleaseTests "/out:$exe" "/r:$(Join-Path $Out '0Harmony.dll')" $generated (Join-Path $Out 'LifeOrbGunModifier.cs') (Join-Path $Out 'LifeOrbReleaseTests.cs') 2>&1 |
         Set-Content -LiteralPath (Join-Path $Out 'compile.log') -Encoding utf8NoBOM
     $result.compileExit = $LASTEXITCODE
     if ($result.compileExit -ne 0) { throw 'Fixture compilation failed; not a product counterexample.' }

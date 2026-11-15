@@ -198,14 +198,14 @@ namespace EtgMultiplayer
                 sender.WriteLifeOrbFooterFixture(packet, gun, phase, ref lastPhase, ref phaseStarted);
                 return packet;
             }
-            public bool Receive(byte[] packet)
+            public bool Receive(byte[] packet, uint payloadRevision = 0u)
             {
                 receiver.EnsurePoseNamespace(peer, peer.originBinding);
                 uint poseSequence = BitConverter.ToUInt32(packet, 24);
                 float renderTime;
                 PoseAcceptResult accepted = peer.poseGate.Ingest(new WireSessionKey(receiver.wireSessionId, receiver.sessionEpoch),
                     WireProtocol.OriginKey(peer.originBinding), peer.originBinding, peer.originBinding,
-                    poseSequence, 0, false, poseSequence, 1, Time.unscaledTime, out renderTime);
+                    poseSequence, 0, false, unchecked(poseSequence + payloadRevision), 1, Time.unscaledTime, out renderTime);
                 if (!accepted.Accepted) return false;
                 receiver.ReadLifeOrbFooterFixture(peer, packet);
                 return true;
@@ -295,6 +295,8 @@ namespace EtgMultiplayer
                 Require(rig.receiver.bursts == 1, "release missing before duplicate check");
                 Require(!rig.Receive(packet), "duplicate pose accepted");
                 rig.Draw(); Time.unscaledTime += 2f; rig.Draw(); rig.Rebuild(); rig.Draw();
+                Require(rig.Receive(packet, 1u), "same-pose revision rejected");
+                rig.Draw(); rig.Rebuild(); rig.Draw();
                 Require(rig.receiver.bursts == 1, "duplicate render or rebuild replayed release");
             });
             Case("new-level-after-release", delegate {

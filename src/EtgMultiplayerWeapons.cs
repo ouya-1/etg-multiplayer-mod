@@ -2976,13 +2976,11 @@ namespace EtgMultiplayer
         // never encodes an event there and keeps it pending for the next non-fire sample.
         //
         // state byte (WeaponFooterOffset+7): bits 0-5 are the #215 gun state; bit6 belongs to
-        // #229 (Life Orb) and bit7 stays unassigned -- this ticket writes neither of them.
+        // #229 (Life Orb) and bit7 stays unassigned. Release uses phaseFlags, not this state byte.
         //
-        // Protocol stays 134: no length/opcode/layout change, only a second meaning for two
-        // bits that are already redefined by the fire-sample contract.  An old receiver reads
-        // bit6/7 as shotCount only when FlagFireCaptured is set, so a non-fire event sample
-        // degrades there to "no event" (no crash, no invented object); an old sender never sets
-        // these bits outside a fire sample, so a new receiver sees no event from it.
+        // Compatibility 289 assigns non-fire bit7 to LifeOrb release on gun 595. Footer lengths,
+        // operation fields and wire byte255 stay unchanged; pre-289 peers lack this meaning
+        // and are excluded by the existing compatibility admission check.
         private const byte GunVfxReloadSceneSpawnOnReload = 6;   // published as bit6 on a non-fire sample
         private const byte GunVfxReloadSceneShovelDig = 7;       // published as bit7 on a non-fire sample
         // Pending bit values used by the two native capture hooks (not part of the wire byte).
@@ -4608,12 +4606,9 @@ namespace EtgMultiplayer
         //                                  EtgMultiplayerActiveEffects.cs, written here)
         //   bit7 0x80 reserved             never written by this build, the read side ignores it
         //
-        // Degradation, no revision bump: the footer length (24 + #225's 14-byte secondary block),
-        // the message, the opcode and every offset are untouched, so an older receiver (protocol
-        // 134) keeps reading this byte and only masks 16|32 - it sees bit6 as "no soul": it does
-        // not crash and does not take a wrong path.  An older sender leaves bit6 clear, so this
-        // build reads "no soul" for it.  The level describes the sender's own local gun at this
-        // sample; it is never derived from a sprite id or a clip name.
+        // The level describes the sender's own local gun at this sample. Compatibility 289
+        // carries the independent release pulse in phaseFlags bit7; this state byte and all
+        // footer offsets retain their layout.
         private byte lifeOrbStateBits;
         private const byte LifeOrbSoulStateBit = 0x40;
         private const ushort LifeOrbGunId = 595;
