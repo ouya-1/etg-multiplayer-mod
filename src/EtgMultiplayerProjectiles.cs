@@ -1154,7 +1154,8 @@ namespace EtgMultiplayer
             state.damage = projectile.baseData.damage;
             state.damageTypes = projectile.damageTypes;
             state.angle = projectile.transform.eulerAngles.z;
-            state.flags = (byte)((projectile.IsBlackBullet ? 1 : 0) | (projectile.collidesWithPlayer ? 2 : 0));
+            state.flags = (byte)((projectile.IsBlackBullet ? 1 : 0) | (projectile.collidesWithPlayer ? 2 : 0)
+                | (projectile.IsReflectedBySword ? 0x40 : 0));
             state.stoppingTrailLifetime = 0f;
             ProjectileTrailRendererController trailController = projectile.TrailRendererController;
             if (trailController != null && trailController.customTrailRenderer != null
@@ -1652,9 +1653,8 @@ namespace EtgMultiplayer
                 Vector2 scale = new Vector2(BitConverter.ToSingle(packet, offset + 40),
                     BitConverter.ToSingle(packet, offset + 44));
                 float stoppingTrailLifetime = BitConverter.ToSingle(packet, offset + 48);
-                // bit4/5=停止/停止阶段emit，bit7 (0x80)=SOURCE_RELOCATED；其余保留位拒绝。
                 if (id == 0 || (kind > 3 && !(IsTrapOwner(owner) && kind == RoomChallengeProjectileKind))
-                    || (flags & ~(15 | 0x10 | 0x20 | 0x80)) != 0 || damage < 0f
+                    || (flags & ~(15 | 0x10 | 0x20 | 0x40 | 0x80)) != 0 || damage < 0f
                     || !IsFinite(position.x) || !IsFinite(position.y) || !IsFinite(velocity.x)
                     || !IsFinite(velocity.y) || !IsFinite(damage) || !IsFinite(scale.x)
                     || !IsFinite(scale.y) || !IsFinite(stoppingTrailLifetime)
@@ -2262,6 +2262,7 @@ namespace EtgMultiplayer
         {
             Projectile projectile = state.projectile;
             if (projectile == null) return;
+            projectile.IsReflectedBySword = (state.flags & 0x40) != 0;
             projectile.baseData.damage = state.damage;
             projectile.damageTypes = state.damageTypes;
             bool collidesWithPlayer = (state.flags & 2) != 0;
