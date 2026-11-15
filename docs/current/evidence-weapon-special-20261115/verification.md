@@ -71,3 +71,5 @@ PR #998已合入`d1e08473`。最终合并还包含并行NPC的五个产品文件
 实际提取创建/订阅/销毁/重用/移除方法以及完整Pooling/Presentation源；Unity对象、clone、Arc标记、池广播、动画器、时钟、反射与本地弹钩子为模型。NetworkProjectileReused由夹具显式调用，Harmony安装/原生副作用/网络/像素未验。独立静态与命令执行分立，未用WINDOW。
 
 独立完整组合build r1绑定`4af56f5e`，随后正常并入并行PR1012/1014/1016带来的Lifecycle/Menu/PastScene三个产品变更，故新增r2绑定`11004883`；两次均488源/63资源/18引用，compiler0、0错误、102警告，cleanup=DELETED。`etgm-retire-explosion-full-20261115-r{1,2}`仅保result。并行变更不触两票产品切片，focused未重复。无实机/部署/发行，正式271和原#987清理BLOCKED保留。
+
+PR1019创建后，main新合并NPC PR1017，正常保留其五个产品文件（含新增NpcModeServices），仅文档冲突已合并双方状态。独立full r3绑定`9f97363e`，489源/63资源/18引用，compiler0、0错误、102警告、diagnostics空，cleanup=DELETED；`etgm-retire-explosion-full-20261115-r3`仅保result，focused未重跑。PR1019已合入`2459948c`；#1005/#1007正文各3/3（+3），≤300字结论与关闭均完成，明确源码已合入、实机未验。未关父总表，#1015和全量审计继续。
