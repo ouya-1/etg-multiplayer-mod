@@ -24,7 +24,9 @@
 
 ## 本轮修复范围
 
-#1104客机原生玩家爆炸直接伤害已进入[PR1105](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1105)，产品8b341f75整合1f9da6e9，独立树`etgm-player-explosion-integration-20261115`候选compat304。三处实际调用绑定来源，现ScopedNativeIterator延续，直接engaged/ApplyDamage调用边限定；snap0x80与EnemyHit0x04、inline/deferred保持实际爆炸参数且不加玩家Boss倍率。产品独核接受、0/3（+0），夹具准备中；尚未编译/行为验收，Goop/击退/状态效果和已发run-scope跨层边界不冒修复。
+#1104客机原生玩家爆炸直接伤害已进入[PR1105](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1105)，独立树`etgm-player-explosion-integration-20261115`候选compat305/plugin0.305.0。三处实际调用绑定来源，ScopedNativeIterator延续，直接engaged/ApplyDamage调用边限定；snap0x80与EnemyHit0x04、inline/deferred保持实际爆炸参数且不加玩家Boss倍率。原夹具枚举偏差已修，r2当前22/0、真基线15指定失败；presence1331/0、height30/0，独核及保新离会主线后的最终503源编译完成，限定3/3待合。Goop/击退/状态效果、真实HealthHaver副作用及已发run-scope跨层边界不冒修复。
+
+#1112链反应与#1113持续口焰已进入[PR1114](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1114)，各0/3（+0）验证中。前者仅替DoChain查询，实际命中回调18/0、真基线五指定失败，完整编译/夹具独核待完成；后者当前Fire状态补连续VFX、音频仍按edge一次，captured锁存跨重建，初版每draw无效重试已修。仅原生方法CLR机制，390径向来源和595连续池为独立资源证据，不代实机像素或完整特殊玩法。
 
 基线`2fe41037`的#1089网格席位复用、#1090的198飞行派生弹选敌已由[PR1092](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1092)合入`94648ae8`，各3/3（+3，仅限定源码/离线）关闭。产品350ff173/960cc664整合a04a8009/3b221266，保Manuel后compat303/plugin0.303.0。Spawn16/0、真基线6指定失败、Homing10/0/Bore16/0；mesh22/0、真基线12指定失败、旧mesh2076/0及真实负控、shot136/0/model16/0、独核和最终501源编译完成。提取/编译r1–r4失败与r3清理BLOCKED保留；原生旧入口只源码维护，退役RuntimeSmoke不恢复。mesh中继保原射手binding、包长保持；源码已合入、实机未验/未用WINDOW/未部署发行。
 

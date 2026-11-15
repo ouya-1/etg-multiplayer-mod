@@ -112,7 +112,8 @@ internal static class BossRushNativeIlTests
                 Check(Convert.ToInt32(protocol.Fields.Single(f => f.Name == "Revision").Constant) > 0,
                     "compiled wire revision is declared");
                 Check(Convert.ToInt32(plugin.Fields.Single(f => f.Name == "EnemySnapFlagInactive").Constant) == 64
-                    && Convert.ToInt32(plugin.Fields.Single(f => f.Name == "EnemySnapDefinedFlags").Constant) == 127,
+                    && Convert.ToInt32(plugin.Fields.Single(f => f.Name == "EnemySnapFlagEngaged").Constant) == 128
+                    && Convert.ToInt32(plugin.Fields.Single(f => f.Name == "EnemySnapDefinedFlags").Constant) == 255,
                     "compiled activity bit and strict flag mask");
                 Check(Calls(Method(plugin, "ApplyEnemyPresence"), "UnityEngine.GameObject", "SetActive"),
                     "compiled presence applies native object activity");
