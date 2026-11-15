@@ -134,7 +134,7 @@ namespace EtgMultiplayer
         public GameSurface gameObject = new GameSurface();
         public RigidbodyState specRigidbody = new RigidbodyState();
         public GameSurface ShadowObject;
-        public bool IsGone;
+        public bool IsGone, HasBeenEngaged;
         public T GetComponent<T>() where T : class { return null; }
         public T GetComponentInChildren<T>() where T : class { return null; }
     }

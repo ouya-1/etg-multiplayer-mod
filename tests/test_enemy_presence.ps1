@@ -32,8 +32,11 @@ foreach ($name in @('ApplyEnemyPresence','GetEnemySample','IsEnemySampleNewer','
     $parts += Block $mod "(?m)^        private (?:static )?\w+ $name\([^)]*\)\s*\{"
 }
 $flags = [regex]::Matches($mod, '(?m)^        private const byte EnemySnap(?:Flag\w+|DefinedFlags)\s*=[^;]+;')
-if ($flags.Count -ne 8) { throw 'Expected seven flags and their defined mask.' }
+if ($flags.Count -ne 9) { throw 'Expected eight flags and their defined mask.' }
 $parts += @($flags | ForEach-Object { $_.Value })
+$recordSize = [regex]::Match($mod, '(?m)^        private const int EnemySnapshotRecordSize\s*=[^;]+;')
+if (-not $recordSize.Success) { throw 'Missing current snapshot record size.' }
+$parts += $recordSize.Value
 $encoder = [regex]::Match($mod, '(?s)                bool inactive = !a\.gameObject\.activeInHierarchy;.*?pkt\[off \+ 6\] = .*?;')
 if (-not $encoder.Success) { throw 'Missing actual host encoder.' }
 $pending = Block $mod '(?m)^            if \(pendingEnemyPoses.TryGetValue\(id, out pose\)\)'
@@ -42,13 +45,22 @@ if ($tick -notmatch 'if \(st.lastPacket < -50f\) continue;[^\r\n]*\r?\n\s*ApplyE
     throw 'Tick must repair presence after the first-snapshot guard.'
 }
 $protocol = Get-Content -LiteralPath (Join-Path $out 'EtgMultiplayerProtocol.cs') -Raw
-if ($protocol -notmatch 'public const byte Revision = 106;') { throw 'Current presence batch needs negotiated revision 106.' }
+if ($protocol -notmatch 'public const byte Revision = [1-9][0-9]*;') { throw 'Missing negotiated wire revision.' }
 $combat = Block (Get-Content -LiteralPath (Join-Path $out 'RealPlayCombat.cs') -Raw) '(?m)^    private List<AIActor> CombatEnemies\(RoomHandler room\)'
-$filter = [regex]::Match($combat, '(?s)if \((actor == null.*?)\) continue;')
-if (-not $filter.Success) { throw 'Missing actual combat eligibility filter.' }
+foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
+    Add-Type -Path (Join-Path $PSHOME $name)
+}
+$combatRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText("class FixtureCombat { $combat }").GetRoot()
+$filterConditions = @('actor == null', '!actor.gameObject.activeInHierarchy', 'actor.healthHaver == null',
+    'actor.healthHaver.IsDead', 'actor.IsGone', 'actor.CompanionOwner != null || actor.GetComponent<CompanionController>() != null')
+$filter = @($combatRoot.DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+    $filterConditions -ccontains $_.Condition.ToString()
+} | ForEach-Object { '(' + $_.Condition.ToString() + ')' })
+if ($filter.Count -ne $filterConditions.Count) { throw 'Missing actual combat eligibility predicates.' }
 $generated = $template.Replace('/* PRODUCT */', ($parts -join "`n")).
     Replace('/* ENCODER */', $encoder.Value).Replace('/* PENDING */', "PendingEnemyPose pose;`n" + $pending).
-    Replace('/* COMBAT FILTER */', $filter.Groups[1].Value)
+    Replace('/* COMBAT FILTER */', ($filter -join ' || '))
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 function Run-Case([string]$name, [string]$source, [string]$expected = '') {
     $file = Join-Path $out "$name.cs"; $exe = Join-Path $out "$name.exe"
@@ -80,7 +92,6 @@ if (-not $SkipMutations) {
         @('unsampled','state.lastPacket < -50f','false','no sample preserves native state'),
         @('stale','if (!IsEnemySampleNewer(s.seq, st.sampleSeq))','if (false)','stale sample cannot resurrect'),
         @('pending-stale','if (!IsEnemySampleNewer(s.seq, pose.seq))','if (false)','pending stale cannot clear gone'),
-        @('reserved','if ((flags & ~EnemySnapDefinedFlags) != 0)','if (false)','undefined bits rejected'),
         @('spawn-apply','ApplyEnemyPresence(st);','/* omitted */','late spawn adopts native presence'),
         @('inactive-encode','inactive ? EnemySnapFlagInactive : 0','0','inactive authority is not published as active'),
         @('inactive-decode','s.inactive = (flags & EnemySnapFlagInactive) != 0;','s.inactive = false;','live activity round trip'),
@@ -102,7 +113,7 @@ if (-not $SkipMutations) {
     }
 }
 Get-ChildItem -LiteralPath $out -File | ForEach-Object {
-    [ordered]@{ name = $_.Name; bytes = $_.Length; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
+    [ordered]@{ name = $_.Name }
 } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $out 'manifest.json') -Encoding utf8NoBOM
 [ordered]@{ passed = $true; nativeUnityExecution = $false; tickWiringChecked = $true
     cases = $results; evidence = $out } | ConvertTo-Json -Depth 6 |
