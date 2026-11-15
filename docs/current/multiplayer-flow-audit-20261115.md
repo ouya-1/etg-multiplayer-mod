@@ -109,7 +109,7 @@
 
 基线`9b1abece`。个人菜单不置全局IsPaused，原生Foyer.HandleCharacterSelect和GameUIRoot.HandleMetalGearGunSelect仍直接读它：前者无PrimaryPlayer时仍导航/确认，后者UI输入绕过身体override。两处真实MoveNext接已有PersonalPauseInputTranspiler，保原选角刚关菜单抑制、轮盘提交/锁清理和独立倍率来源。不新增全局暂停，不清其它输入锁。普通图鉴关闭永久锁未证实，不改它；原#419/#420的3/4与实机缺证保持。
 
-候选已推，已融合NPC PR1082与武器PR1080/源码301；0/3（+0）。首轮完整编译501/0错/102警告；旧pause静态16/16、输入hooks14/0与三负控成立。完整原选角/轮盘协程首轮180/0；独核指出wheel误关菜单断言缺失、Flush替身过度清动作，修订验证中，不据首轮代此缺口。产品两个真实IL getter/双transpiler独核无阻断。未实机/部署/发行，未用WINDOW。
+已融合NPC PR1082与武器PR1080/源码301；3/3（+3）仅源码离线。最终完整编译501/0错/102警告；旧pause静态16/16、输入hooks14/0与三负控、gun静态7/7成立。完整原选角/轮盘首轮180/0，保wheel误关菜单断言缺失/Flush替身过度清动作的局限；修订后208/0及六业务负控成立，产品/最终夹具独核无阻断。[证据](evidence-flow1083-20261115/verification.md)。未实机/部署/发行，未用WINDOW。
 
 ### #1085 / 草稿PR1086：同层重启恢复Clone等待资格
 
