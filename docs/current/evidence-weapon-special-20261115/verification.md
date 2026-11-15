@@ -188,3 +188,5 @@ PR1053完成后的API输入清理另记BLOCKED：18个明确TEMP直属JSON（本
 `TEMP/etgm-sword1061-current-20261115-r1`已清生成源码/exe/库副本，保日志/spans/result。保并行NPC挑战后最终full r2绑定`ad5fdb7c`：496源/63资源/18引用，C#5 compiler/runner0、0错误/102警告、ok=true、diagnostics=[]；`TEMP/etgm-charge-sword-full-20261115-r2` cleanup=DELETED、confirmed=true、residual=[]、retained=null，仅保result。r1的495源结果保留为旧组合，不冒最终组合；#1060聚焦未重跑。两票限定验收各3/3，PR1062待合入；未实机/部署/发行，未用WINDOW、无N/T。
 
 合并前main又加入PR1066个人奖励、compat294，正常保留其产品并顺延本批compat295/plugin0.295.0。最终full r3绑定`a9d1145a`：497源/63资源/18引用，compiler/runner0、0错误/102警告、ok=true、diagnostics=[]，cleanup=DELETED、confirmed=true、residual=[]、retained=null；仅保`TEMP/etgm-charge-sword-full-20261115-r3/result.json`。r1/r2保原组合结果；四套focused输入未变、不重复。随后仅合并main状态文档，无产品变化。
+
+PR1062已合入`c33f8027`，#1060/#1061正文各3/3（+3）、≤300字结论及关闭已回读，注明源码已合入、实机未验；父总表仍开放。上一批API JSON清理被保护拒绝后未重试，本批API输入亦暂留TEMP，不以换名或替代删除方式绕过；测试生成物已按各runner完成清理，与此阻断分开。当前资源输入及隔离工作树继续用于全量审计。

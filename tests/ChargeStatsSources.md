@@ -1,6 +1,6 @@
 # 蓄力终值贯通夹具（#1060）
 
-真实基线 `f46321dd`，产品提交 `d99b52aaba53aa75c478c49f3c1c3cec303c50e9`，与 #1061 共用 PR1062。执行时组合compat293，后来保留NPC挑战main后武器候选顺延294，wire255。版本及最终组合编译由lead管理，不据此重复已结束的focused。
+真实基线 `f46321dd`，产品提交 `d99b52aaba53aa75c478c49f3c1c3cec303c50e9`，与#1061共用PR1062，已合入。执行时组合compat293，后来保留NPC挑战/个人奖励main后最终顺延295，wire255。版本及最终组合编译见专题，不据此重复已结束的focused。
 
 独立执行输入 `ce741eac`：ChargeStats候选23/0、真实基线恰好12指定失败/11通过、0CASE_ERROR；双侧compiler0、警告33/37、test0/1、runner0。Presentation104/0、26警告；StatsConvergence62/0、22警告，两者compiler/test/runner均0。产品与fixture独立审查接受；实现者未执行。完整组合编译按专题记录，未实机、未用WINDOW、无N/T。
 

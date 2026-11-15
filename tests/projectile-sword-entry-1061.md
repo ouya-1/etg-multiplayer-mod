@@ -1,6 +1,6 @@
 # #1061 剑反射资格位夹具
 
-基线 `f46321dd`，联合PR1062。产品提交 `8dcd4291`，去空校验差量 `c462d1f1`。独立执行绑定 `ad5fdb7c`：候选20/0/0，真实基线20中八条精确Sword断言失败、十二通过、0ERROR；双方Roslyn.Emit成功，test0/1、runner0。产品和fixture独立审查接受。compat294，记录52B、wire255；未实机、未用WINDOW。
+基线 `f46321dd`，联合PR1062已合入。产品提交 `8dcd4291`，去空校验差量 `c462d1f1`。独立执行绑定 `ad5fdb7c`：候选20/0/0，真实基线20中八条精确Sword断言失败、十二通过、0ERROR；双方Roslyn.Emit成功，test0/1、runner0。产品和fixture独立审查接受。执行时compat294，保个人奖励后的最终组合295，记录52B、wire255；未实机、未用WINDOW。
 
 ## 独立执行入口
 
