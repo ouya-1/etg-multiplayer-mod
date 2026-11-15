@@ -299,6 +299,9 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        private static class NpcBlocknerWire { public const byte EnvironmentKind = 17; }
+        private void HandleNpcBlocknerState(byte[] packet)
+        { throw new NotSupportedException("Blockner state is outside the chest source fixture."); }
         private sealed class NpcPersonalRewardSource
         { public PlayerController player; public uint variantRequest; public bool variantApplying; }
         private sealed class NpcPersonalChestData : CachedChestData

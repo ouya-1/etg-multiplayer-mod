@@ -221,6 +221,10 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private static class NpcBlocknerWire { public const byte EnvironmentKind = 17; }
+        private void HandleNpcBlocknerState(byte[] packet)
+        { throw new NotSupportedException("Blockner state is outside the column fixture."); }
+        private void ClearNpcBlockner() { }
         public static EtgMultiplayerPlugin Instance;
         private const uint Magic=0x4D475445;
         private const byte ProtocolRevision=/*REVISION*/99;

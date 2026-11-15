@@ -83,6 +83,9 @@ namespace EtgMultiplayer
     public static class CrestDoorWire { public const byte EnvironmentKind = 11; }
     public partial class EtgMultiplayerPlugin
     {
+        private static class NpcBlocknerWire { public const byte EnvironmentKind = 17; }
+        private void HandleNpcBlocknerState(byte[] packet)
+        { throw new NotSupportedException("Blockner state is outside the hanging replay fixture."); }
         private static EtgMultiplayerPlugin current;
         private const byte EnvironmentTruthChestUnsealed = 8;
         private static int checks, failures;

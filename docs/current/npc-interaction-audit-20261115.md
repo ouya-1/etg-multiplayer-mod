@@ -64,7 +64,7 @@
 
 补读其余21个bundle后，NPC前缀索引新增31个FSM对象/57动作类；另按真实TalkDoerLite组件扫描安装bundle，定位112个绑定，包含8个非NPC前缀对象。唯一未解析脚本引用为brave_resources_001的unity default resources外部资源，不冒完整覆盖。资产名称/数量仅导航；教程链、矿洞Manfred决斗与鼠偷取仍逐处核真实触发和现役消费者。Past控制器已有专用接管，不能因通用NPC表无名字报缺陷。详见[外围记录](evidence-npc-audit-20261115/peripheral-services.md)。主线已正常接入并行PR1080（`2fe41037`，compat301），未重复任何旧测试。
 
-商店#1101/PR1103为0/4，502源编译过。首All23case123项/行为0失败但infra1保留；Codec定向8/0及五有效负控完成。修货单断言、Transform模型及初始化/Bello重选/未Started FSM覆盖后，新Review五组43/0、十有效负控、夹具独核完成。产品另有两个确定阻断：满active购买自动Drop内过早Persist留混合快照，Bello真实Idlin/IsBetrayed六字符串和gun_idle未正确恢复；正由作者窄修，不加未证Start死锁防护。Blockner#1106/PR1107为0/3，五返修完成；产品8ecd2925/夹具e1f1868f独立10case148/0及十六有效负控、对应503源编译和整票静核接受，正正常合最新main、待最终组合。当前NPC二十六票合关，不是全量分母。
+商店#1101/PR1103为0/4，502源编译过。首All23case123项/行为0失败但infra1保留；Codec定向8/0及五有效负控完成。修货单断言、Transform模型及初始化/Bello重选/未Started FSM覆盖后，新Review五组43/0、十有效负控、夹具独核完成。产品另有两个确定阻断：满active购买自动Drop内过早Persist留混合快照，Bello真实Idlin/IsBetrayed六字符串和gun_idle未正确恢复；正由作者窄修，不加未证Start死锁防护。Blockner#1106/PR1107为0/3，五返修完成；产品8ecd2925/夹具e1f1868f独立10case148/0及十六有效负控、对应503源编译和整票静核接受。25dd1ff1兼容309/CJ15/HCP14组合独立510源编译0错103警告；续合新Steam主线，待最终合解窄核/编译。[证据](evidence-npc-audit-20261115/blockner-tests-freeze.md)。当前NPC二十六票合关，不是全量分母。
 
 继续确认Winchester、Lost、Synergrace和医生本人服务同层新进程缺口，实际FSM和正常反例见[外围记录](evidence-npc-audit-20261115/peripheral-services.md)。Winchester进入具名隔离实现，末发/结算仍须明确恢复边界；其它服务待最小完整候选后配Issue/PR，不将来源或旁观显示已验误作本人服务恢复已验。教程及鼠偷取审查继续，整体未完成。
 
