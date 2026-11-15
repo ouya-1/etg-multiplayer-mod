@@ -21,12 +21,20 @@
 - [最终轻量证据](evidence-flow1006-20261115/current-result.json)及同目录基线/编译结果已收录。PR1010合入`28fd7a4a`，Issue已按源码合入关闭，5/5仅源码/离线，实机未验。融合PR1008后完整编译仍488源/0错误/102警告，见`%TEMP%/etgm-flow1006-integrated-full-r1/result.json`。产品与最终测试独立只读核验无阻断；三秒排空精确时点未单独断言。
 - 清理：`%TEMP%/etgm-flow1006-{baseline-r1,baseline-r2,baseline-r5,current-r1,current-r2,current-r3,current-r4,full-r1,integrated-full-r1}`只保轻量结果/日志；生成EXE/抽取源及完整编译DLL/响应文件均已清理，旧失败不改写。
 
-### #1011：普通图鉴被Past事件误判为胜利
+### #1011 / PR1012已合入：普通图鉴被Past事件误判为胜利
 
 - 原版暂停菜单`DoShowBestiary`调用`OpenAmmonomicon(false,false)`；Lich第一阶段死亡后`pastSceneActive`继续覆盖同层后续阶段。旧前缀没有检查两个参数，发布Outcome；客机消费者只看`Values[0]==0`就调用胜利。主机没有对应结算、客机却冻结；客机本地图鉴同时被前缀拦截。
 - 候选只让原生真正`isDeath && isVictory`进入胜利发布；普通/失败Outcome在消费者修改控制状态、退役身体及结算前退出。没有把普通图鉴转成新界面，没有改原结算/死亡旗writer或restart分支。
 - `tests/test_past_scene_outcome.ps1 -OutputDirectory <全新TEMP>`；基线`-BaselineRevision 28fd7a4a -ExpectRegression`为27项11失败，候选27项0失败。抽取完整前缀和完整消费方法、真实wire编解码，验证主客/单机/场景状态、普通页/失败/胜利、旧编码非胜利帧不退役与restart保持。游戏对象/画面/网络/最终结算请求为替身，非Unity或真实接包。
-- [轻量证据](evidence-flow1011-20261115/current-result.json)含基线、候选及独立完整编译488源/0错误/102警告。独核原版死亡/胜利、Harmony优先级和重开语义无阻断；源码方法测试不执行Harmony。执行者核对原test.log及result一致；原编译静默未产生compile.log，runner已补空输出也写文件，不倒填旧日志。输出`%TEMP%/etgm-flow1011-{baseline-r1,current-r1,full-r1}`只保轻量日志/result，EXE/生成源/编译DLL已清。待PR交付，未用WINDOW，实机未验。
+- [轻量证据](evidence-flow1011-20261115/current-result.json)含基线、候选及独立完整编译488源/0错误/102警告。独核原版死亡/胜利及重开语义无阻断；源码方法测试不执行Harmony，不能用单前缀返回值推断其它前缀未执行（本机HarmonyX以AND累积结果）。执行者核对原test.log及result一致；原编译静默未产生compile.log，runner已补空输出也写文件，不倒填旧日志。PR1012已合入`fb647bb1`，Issue按源码/离线3/3关闭，实机未验。输出`%TEMP%/etgm-flow1011-{baseline-r1,current-r1,full-r1}`只保轻量日志/result，EXE/生成源/编译DLL已清，未用WINDOW。
+
+### #1009：延迟重开在写loading前协调返回
+
+- 原版`DelayedQuickRestart_CR`先置loading再调用`QuickRestart`；旧Mod到内层才转`RestartToFoyer`，又被loading门拒绝，原生入口也被取消。现把同一已有前缀挂在延迟外层，保原加载门、单机和协调入口；客机暂停菜单在`DoQuickRestart`进入原生确认/换角色/隐藏HUD前退出，并在原按钮显示“仅主机可重开”。主机确认/取消不改。
+- 独立工作树`etgm-flow-restart-20261115`，产品`86939987`；正常融合PR1010/1012得到`2c551e09`。实现者与执行者分开，独立只读原版源码/IL及HarmonyX顺序审查无阻断。
+- `tests/test_DelayedQuickRestart.ps1 -OutputDirectory <全新TEMP>`使用真实三个钩子注册、产品前缀/协调返回及四个原版方法，在替身引擎执行Harmony：正控22/0；`-NegativeControl no-delayed-hook`为22/7、`no-menu-hook`22/3、`allow-loading`22/1，均编译0、普通业务反例退出1。
+- [轻量证据](evidence-flow1009-20261115/positive-result.json)含四组正反控及三修复组合完整编译488源/0错误/102警告。未覆盖`NumMetas>0`二次确认、完整剧情Harmony链；原生QuickRestart主体/传输/画面/teardown为替身，不代实机或Eevee接力。未用WINDOW。
+- 已清本轮4组测试的复制依赖DLL、EXE及抽取原版源码，保compile/test/result；组合编译DLL/响应文件已清。尚待PR合入。
 
 ## 确定缺口与后续实现顺序
 
@@ -34,8 +42,8 @@
 
 | 路径 | 当前证据 | 待处理 |
 |---|---|---|
-| 普通图鉴与Past/Lich结果事件（#1011） | 已有修复与离线正反控，见上节 | 收完整编译/独核并交修复PR |
-| 暂停菜单延迟重开（#1009） | 原版先设置loading再调用QuickRestart；Mod前缀转`RestartToFoyer`又因loading拒绝，原版调用同时被取消 | 已在独立`etgm-flow-restart-20261115`实施：延迟入口接管、客机菜单副作用前提示，验证/PR待交 |
+| 普通图鉴与Past/Lich结果事件（#1011） | PR1012已合入，27/0及基线11失败 | 源码已合入、实机未验 |
+| 暂停菜单延迟重开（#1009） | 源码/22项正控/三负控/完整编译/独核已完成 | 提交对应修复PR |
 | END_TIMES Ark | 当前交互直接团队胜利，不执行原生瞄准/资格/选路。#12评论4959已决定恢复主机原版选路，本次用户再次授权 | 连同客机角色重置、模式标志、演出和换层衔接一起实现，不只删除前缀分支 |
 | 地狱洞/隐藏坑 | 客机输入锁/黑屏发生在DelayedLoad/LoadCustom被拦截之前；本地待办无主机请求和恢复 | 在抓取/跨层坠落之前实现协调入口；大教堂已有提前拦截不重复修 |
 | 普通捷径 | `sessionStarted=false`的普通Shortcut放行主机原生，未走大厅准备提交；客机留前厅 | 衔接现有集合/准备/首层描述符并保SHORTCUT模式 |
