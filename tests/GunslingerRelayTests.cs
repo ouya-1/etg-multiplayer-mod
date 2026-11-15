@@ -219,7 +219,8 @@ namespace EtgMultiplayer
                 Instance.pendingBossFlagProgress.Clear(); manager.IsLoadingLevel = true; Instance.TickFoyerRestart();
                 Check(manager.loads == 0 && Instance.gunslingerRelayPending, "native loading gate retains relay " + shortcut);
                 manager.IsLoadingLevel = false; Instance.TickFoyerRestart();
-                Check(manager.loads == 1 && Instance.sessionEpoch != oldEpoch && Instance.runId != oldRun
+                Check(Instance.currentFloorDescriptor != null && Instance.sessionStarted
+                    && manager.loads == 1 && Instance.sessionEpoch != oldEpoch && Instance.runId != oldRun
                     && Instance.runBranchId == Guid.Empty && Instance.wireSessionId == wire && !Instance.gunslingerRelayPending
                     && Instance.startLoadTimer == -1f && Instance.currentFloorDescriptor.restart,
                     "relay creates one new run and bypasses duplicate delayed start " + shortcut);
