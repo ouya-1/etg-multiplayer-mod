@@ -1,6 +1,21 @@
 # 本人商店恢复候选来源与整合边界
 
-refs #1101，继承 #10。独立测试树 `etgm-npc-shop-recovery-tests-20261115`，分支 `test/npc-shop-recovery-20261115`，产品输入基线 `f889fd70`。本轮仅新增三份测试文件并更新本说明；不改产品，不编译/执行夹具，不merge/push。作者只做语法树、成员选取和仓库安全检查，当前行为验收仍为 **NOT_RUN**。票面由主代理统一维护；没有使用WINDOW。
+refs #1101，继承 #10。独立测试树 `etgm-npc-shop-recovery-tests-20261115`，分支 `test/npc-shop-recovery-20261115`，产品输入基线 `f889fd70`。初版夹具提交`28d3c632`已由主代理独立执行，结果为 **INFRA_FAILED**；本轮只修Codec场景输入及本说明，不改产品/runner/其它组，不编译或执行夹具，不merge/push。修后Codec仍 **NOT_RUN**。票面由主代理统一维护；没有使用WINDOW。
+
+## 首轮阻断与窄修
+
+保留原输出 `C:\Users\admin\AppData\Local\Temp\etgm-npc-shop-recovery-b0a2874b40454651a2799f0d5dd64aff`：All，compile0、221 warnings、0 compiler errors，23 cases/123 checks/0 failures/1 infrastructure，test2、runner2，实际outer2由独立执行者报告；result为INFRA_FAILED，scratch已清。其它case已执行不等于整轮或全部功能通过，Codec在初版第549行`CaptureCheckpointPlayer(false)`抛`Invalid checkpoint life counters`，其后判据未到达。原result/日志不修改。
+
+只读归因：`CaptureCheckpointPlayer`从当前`HitboxPixelCollider.UnitCenter - player.transform.position`生成offset，再由`EncodeCheckpointPlayer`调用真实`WriteVitalsRecord/ReadVitalsRecord`。本场景`Shop()`已将玩家移至`(20,0)`，夹具`PixelCollider.UnitCenter`却是未随Transform变化的零值字段，故offset为`(-20,0)`，平方长度400，命中真实`ReadVitalsCore`的`>100`拒绝。其余生成值为sequence2、health/max3、armor/damage/deaths0、size(1,1)，slot为合法client1；该reader不根据slot拒绝本记录。其它Checkpoint helper没有另设playerVitals，而是在进店前于原点捕获，未暴露这个模型缺口。
+
+原生`PixelCollider.cs:124,838`以实际像素位置/尺寸计算世界UnitCenter，`SpeculativeRigidbody.cs:977`更新碰撞体位置。夹具没有这套物理同步。最小修复仅在Codec场景进店后显式提供已同步的碰撞体世界中心：当前位置加非零本地偏移`(.25,.5)`，保原size(1,1)，并增加实际捕获和codec往返后的slot/offset/size判据。没有改localVitals、公共writer/reader或校验，没有伪造CheckpointPlayer输出。此输入不证明原生物理或调度已验，也不据此排除其它尚未执行到的产品问题。
+
+修后仅由独立执行者运行以下窄命令；不重跑其它三个组或任何负控：
+
+```powershell
+pwsh -NoProfile -File tests/test_npc_shop_recovery.ps1 -Case Codec -GameDirectory 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon' -DecompiledRoot 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon\multiplayer_mod\decompiled' -SourceDirectory 'C:\Users\admin\AppData\Local\Temp\etgm-npc-shop-recovery-tests-20261115'
+$LASTEXITCODE
+```
 
 ## 独立测试执行入口
 

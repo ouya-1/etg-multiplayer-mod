@@ -530,6 +530,9 @@ namespace EtgMultiplayer
         private static void Codec()
         {
             EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();BaseShopController shop=Shop(plugin,BaseShopController.AdditionalShopType.GOOP,new[] {101});
+            PlayerController nativePlayer=GameManager.Instance.PrimaryPlayer;
+            Vector2 hitboxOffset=new Vector2(.25f,.5f);
+            nativePlayer.specRigidbody.HitboxPixelCollider.UnitCenter=(Vector2)nativePlayer.transform.position+hitboxOffset;
             ShopWorld.Items(shop)[0].Interact(GameManager.Instance.PrimaryPlayer);plugin.world.FlushDestroy();
             ClientRecoveryJournal journal=plugin.CaptureClientJournal();journal.jail=new NpcJailRecovery { held=1 };journal.jail.unlocked.Add(23);
             NpcTrade trade=new NpcTrade { id=Guid.NewGuid(),host=journal.host,branch=Guid.NewGuid(),participant=journal.identity,service=Guid.NewGuid(),epoch=journal.epoch,floor=journal.floor,kind=1 };
@@ -548,6 +551,9 @@ namespace EtgMultiplayer
             Check(UnpackRecoveryFile(2,framed)==null,"existing product integrity check rejects corrupt framing");
             CheckpointPlayer player=plugin.CaptureCheckpointPlayer(false);player.npcTransactions=NpcTradeCodec.Encode(new List<NpcTrade> {trade});
             CheckpointPlayer restored=DecodeCheckpointPlayer(EncodeCheckpointPlayer(player));
+            Check(restored!=null&&restored.slot==plugin.mySlot&&restored.vitals.hitboxOffset==hitboxOffset
+                &&restored.vitals.hitboxSize==nativePlayer.specRigidbody.HitboxPixelCollider.UnitDimensions,
+                "real checkpoint capture and codec preserve owner and moved collider geometry");
             Check(restored!=null&&restored.shop!=null&&NpcTradeCodec.Decode(restored.npcTransactions).Count==1,"real per-player checkpoint codec preserves shop and legal nested trade");
             journal.shop.shops[0].stealChance=float.NaN;Check(DecodeClientJournal(EncodeClientJournal(journal))==null,"shop reader rejects NaN probability");
             journal.shop.shops[0].stealChance=.1f;journal.shop.shops[0].slots.Add(journal.shop.shops[0].slots[0].Copy());
