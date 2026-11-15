@@ -76,7 +76,7 @@ namespace UnityEngine
         internal List<Component> parts = new List<Component>();
         public Transform transform;
         public GameObject(string value = "fixture") { name = value; transform = new Transform { gameObject = this }; Fixture.objects.Add(this); }
-        public void SetActive(bool active) { activeInHierarchy = active; }
+        public void SetActive(bool value) { activeInHierarchy = value; }
         public T AddComponent<T>() where T : Component, new()
         { T part = new T { gameObject = this }; parts.Add(part); return part; }
         public T GetComponent<T>() where T : class { return parts.Where(part => !part.destroyed).OfType<T>().FirstOrDefault(); }
