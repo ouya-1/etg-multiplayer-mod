@@ -149,6 +149,12 @@ PR1099已合入`2c55ce2c`，#1098按源码已合入、实机未验关闭；五�
 
 仍需通读大厅/准入/连接/断线退出、角色与运行模式、常规出口/隐藏层门禁、生成与就绪、保存恢复、Clone/英雄/枪魂及全灭、各角色Past/BossRush/SuperBossRush结局、结算后继续/回前厅，再跨查战斗/NPC/经济等对流程的调用影响、重复工作和不可达旧代码。并行武器/NPC专题仅作关联输入，不以它们已有修复替代本审计。
 
-下一步接`etgm-play-flow-20261115`换房候选，收口#1108并验证#1110，继续枪魂/英雄/全灭与准入退出交叉流程。普通ExitController只有独立资源prefab、未找到正式放置/加载链，暂不改；教程出口是已受管的电梯/前厅门，故障箱Open也已有提前接管。未实施范围不提前开无修复PR的Issue。
+### #1119 / PR1120：Steam在途操作阻止UDP旁路
+
+OpeningTransport尚无manualPeer时F9原可改UDP，旧有效Connected再绑定Steam句柄；开主机按钮也漏共用准入。`57e78caf`用实际SteamLobbySession非Idle/Unavailable状态拒绝，检查先于UDP快速返回，F9消费结果且显示错误。专项292/0与三具名业务负控、换房259/0、取消115/0、LAN250/0及60/0和三旧负控、508源编译/独核完成。初轮医生依赖及LAN缺System.Core的编译失败原样保留。[证据与端点](evidence-flow1119-20261115/verification.md)。
+
+#1110修正双peer/真实IsClient夹具后为19/2，幸存Blank请求ACK错误暴露#1122/PR1123：内部Txn Accepted2/Executed4/Aborted5不能直接充当wire ACK1/2/0。窄修映射已11/0及旧caller97/0、两负控7/3具名失败，待组合验收，旧19/2不改写。#1117/PR1121个人枪魂快照与#1118/PR1127世界历史均0/4；集成树`etgm-flow-gunsoul-integration-20261115`正接CJ16/动态房间拓扑→历史→当前NPC/个人完成，首个510源编译过，未当整链通过。
+
+下一步完成1119、1122与1110组合交付，继续枪魂两票、英雄/全灭及Steam保存退出/旧局加入；整体审计未完。普通ExitController只有独立资源prefab、未找到正式放置/加载链，暂不改；教程出口是已受管电梯/前厅门，故障箱Open已有提前接管。未实施范围不提前开无修复PR的Issue。
 
 游戏父目录及其祖先未发现AGENTS.md；已使用仓库现行规则和PowerShell7禁profile。新工作树CodeGraph未初始化，查询明确失败后转源码检索；未改`.codegraph`。工作树含既有tracked local输入，作为活跃审计工作树保留，未自行删除或启动历史清理。
