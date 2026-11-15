@@ -5,7 +5,7 @@ param(
     [string]$SourceRevision = '',
     [ValidateSet('All', 'client-start-remote-host', 'boss-first-last-knight', 'host-start-late-client',
         'inactive-reset-stale', 'timeout-duplicates', 'admission-boundaries', 'conversation-skip-both-hooks',
-        'conversation-readiness-timeout')][string]$Case = 'All',
+        'conversation-readiness-timeout', 'boss-assembly-entry', 'remote-first-speech')][string]$Case = 'All',
     [switch]$IncludeMutations,
     [string]$OutputDirectory = ''
 )
@@ -62,7 +62,9 @@ $report = [ordered]@{
     boundaries = @(
         'Whole Blockner partial and wire plus real Environment ledger/admission/queue/ACK/retry members execute.'
         'Complete conversation-lock partial installs alongside the real Blockner hook installer in actual HarmonyX. Native TalkingPlayer/HasPlayerLocked properties and OverridableBool execute; admission and UI rendering are modeled.'
-        'Environment receive and tick execute exact prefixes through the Blockner branch; clear executes selected original Blockner/queue/ledger statements, not unrelated channel cleanup.'
+        'Environment receive and tick execute exact prefixes through the Blockner branch. Tick retains the original gated host queue, snapshot timer and client retry call; unrelated world channel work is omitted. No fixture step calls retry directly.'
+        'Real BossAssembly admission members and the original PlayerEnter Harmony patch execute with native PlayerEnter/GetRoomName. OnEntered room/position assignment, room exits and door geometry are models; boarding/intro/door animation is not executed.'
+        'Remote greeting uses the exact NativeRoomEntered.Invoke statement, native OnEntered event block, native TalkDoerLite.Start subscription and full PlayerEnteredRoom. Remote occupancy resolution, entry scope/physics, other OnEntered work and text rendering are substitutes; no physics-ready claim is made.'
         'EnvironmentSceneReady, NativeFloorReady, NativePlayerInputReady, FloorAlreadyStandsHere, IsHostOrClientLoading and ReadinessPolicy execute real product code with native CurrentInputState. Destination identity details beyond the scene name are a boundary substitute.'
         'Complete native Start/StopPathMoving, Ensure, Begin/EndConversation, SpawnEnemies, BecomeHostile, EndHositlity, Room, BecomeGhost, SetMode, SetBoolValue, Wait, Delay, RestartWhenFinished, PreloadBossBar and SetNpcVisibility classes execute under real Harmony.'
         'Native Room reinforcement event/layer, DeregisterEnemy, ProcessRoomEvents, GetComponentsInRoom and full ResetPredefinedRoomLikeDarkSouls execute. FindObjectsOfType excludes inactive objects in the Unity model. Native OnDarkSoulsReset fires before that query; GunSoul room transpiler and network plan replay are not installed.'
@@ -204,7 +206,7 @@ try {
         'environmentAcksSent','environmentQueueRejects','environmentTerminalAtAdmission','environmentRequestsStale',
         'MsgEnvironmentAck','EnvironmentAckApplied','EnvironmentAckTerminal','EnvironmentAckUnknown','EnvironmentAckBusy',
         'TickHostEnvironmentRequests','HandleEnvironmentRequest','HostEnvironmentQueueFor','SendEnvironmentAck',
-        'IsTerminalEnvironmentRequest','DispatchEnvironmentRequest','RefillEnvironmentSendTokens','RegisterEnvironmentRequest',
+        'IsTerminalEnvironmentRequest','DispatchEnvironmentRequest','RefillEnvironmentSendTokens','RegisterEnvironmentRequest','BuildEnvironmentRequestPacket',
         'TickEnvironmentSends','HandleEnvironmentAck','EnvironmentRequestWait','EnvironmentRequestResend','EnvironmentRequestExpire',
         'ClassifyEnvironmentRequest','TickEnvironmentRequests','EnvironmentSceneReady')
     $product = [Collections.Generic.List[string]]::new()
@@ -212,19 +214,47 @@ try {
     $product.Add((Members 'src/EtgMultiplayerEnvironment.cs' $environmentNames))
     $product.Add((Members 'src/EtgMultiplayerMod.cs' @('Magic','MaxPeers','EnemyIdForActor')))
     $product.Add((Members 'src/EtgMultiplayerIdentity.cs' @('ProtocolRevision')))
-    $product.Add((Members 'src/EtgMultiplayerRooms.cs' @('NetworkRoomKey')))
+    $product.Add((Members 'src/EtgMultiplayerRooms.cs' @('NetworkRoomKey','NativeRoomEntered')))
+    $remoteEntry = Parse-Text ('class Scope {' + (Members 'src/EtgMultiplayerRoomEntryScope.cs' @('InvokeRemoteRoomEntered')) + '}')
+    $remoteCall = @($remoteEntry.GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and
+        $_.ToString() -ceq 'NativeRoomEntered.Invoke(room, new object[] { player });'
+    })
+    if ($remoteCall.Count -ne 1) { throw 'REMOTE_ROOM_EVENT_CALL_CHANGED' }
+    $product.Add('private void FixtureRemoteRoomEntered(RoomHandler room, PlayerController player) { room.FixtureRemoteEntry = true; try {' +
+        $remoteCall[0].ToString() + '} finally { room.FixtureRemoteEntry = false; }}')
     $product.Add((Members 'src/EtgMultiplayerBossFlagProgress.cs' @('sharedBossFlags','BossFlagProgressTranspiler','SetSharedBossFlag')))
     $product.Add((Members 'src/EtgMultiplayerFloors.cs' @('FloorAlreadyStandsHere','NativeFloorReady')))
     $product.Add((Members 'src/EtgMultiplayerReconnect.cs' @('NativePlayerInputReady','PlayerHasOnlyInputOverride')))
     $product.Add((Members 'src/EtgMultiplayerLayoutBarrier.cs' @('IsHostOrClientLoading')))
-    $product.Add((Product-Prefix 'HandleEnvironmentState' 'if (packet[25] == EnvironmentSellPit)' 'FixtureEnvironmentReceive'))
-    $environmentTick = (Product-Prefix 'TickEnvironment' 'TickSellPresentation();' 'FixtureEnvironmentTick').Replace('FixtureEnvironmentTick(float dt)', 'FixtureEnvironmentTick()')
-    $tickTree = Parse-Text ('class Scope {' + (Members 'src/EtgMultiplayerEnvironment.cs' @('TickEnvironment')) + '}')
-    $queueStatement = @($tickTree.GetRoot().DescendantNodes() | Where-Object {
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and $_.ToString() -ceq 'TickHostEnvironmentRequests();'
+    $product.Add((Members 'src/EtgMultiplayerBossAssembly.cs' @('BossAssembly','bossAssemblies','GetBossAssembly',
+        'BossAssemblyHolding','BossRoomEntryPrefix','BossAssemblyDoorPrefix','ClientBossDoorProximityHeld')))
+    $bossHooks = Parse-Text ('class Scope {' + (Members 'src/EtgMultiplayerBossAssembly.cs' @('InstallBossAssemblyHooks')) + '}')
+    $entryPatch = @($bossHooks.GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and
+        $_.ToString().Contains('typeof(RoomHandler).GetMethod("PlayerEnter")')
     })
-    if ($queueStatement.Count -ne 1) { throw 'HOST_QUEUE_CALLSITE_CHANGED' }
-    $product.Add($environmentTick.Substring(0, $environmentTick.LastIndexOf('}')) + 'environmentWorldTicks++; ' + $queueStatement[0].ToString() + '}')
+    if ($entryPatch.Count -ne 1) { throw 'BOSS_ENTRY_PATCH_CHANGED' }
+    $product.Add('private void FixtureInstallBossEntry(Harmony harmony) { Type hooks = typeof(EtgMultiplayerPlugin); ' + $entryPatch[0].ToString() + '}')
+    $product.Add((Product-Prefix 'HandleEnvironmentState' 'if (packet[25] == EnvironmentSellPit)' 'FixtureEnvironmentReceive'))
+    $environmentTick = (Product-Prefix 'TickEnvironment' 'TickSellPresentation();' 'FixtureEnvironmentTick').Replace('FixtureEnvironmentTick(float dt)', 'FixtureEnvironmentTick(float dt = 0.2f)')
+    $tickTree = Parse-Text ('class Scope {' + (Members 'src/EtgMultiplayerEnvironment.cs' @('TickEnvironment')) + '}')
+    $tickMethod = @($tickTree.GetRoot().DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] })[0]
+    $tickStatements = @($tickMethod.Body.Statements | Where-Object {
+        $_.ToString() -ceq 'TickHostEnvironmentRequests();' -or $_.ToString().StartsWith('environmentSnapshotTimer') -or
+        ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq 'environmentSnapshotTimer > 0f')
+    } | ForEach-Object ToString)
+    $clientBranch = @($tickMethod.Body.Statements | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq 'IsClient' -and
+        $_.Statement -is [Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax]
+    })
+    if ($tickStatements.Count -ne 4 -or $clientBranch.Count -ne 1) { throw 'ENVIRONMENT_TICK_SCOPE_CHANGED' }
+    $retryStatements = @($clientBranch[0].Statement.Statements | Where-Object {
+        $_.ToString() -ceq 'TickEnvironmentRequests();' -or $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax]
+    } | ForEach-Object ToString)
+    if ($retryStatements.Count -ne 2) { throw 'CLIENT_RETRY_CALLSITE_CHANGED' }
+    $product.Add($environmentTick.Substring(0, $environmentTick.LastIndexOf('}')) + 'environmentWorldTicks++; ' +
+        ($tickStatements -join "`n") + 'if (' + $clientBranch[0].Condition.ToString() + ') {' + ($retryStatements -join "`n") + '}}')
     $clearText = Members 'src/EtgMultiplayerEnvironment.cs' @('ClearEnvironmentState')
     $clearTree = Parse-Text ('class Scope {' + $clearText + '}')
     $clearMethod = @($clearTree.GetRoot().DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] })[0]
@@ -252,11 +282,19 @@ try {
         $propertyText = Native-Text (Native-Node 'TalkDoerLite.cs' $property 'PropertyDeclarationSyntax')
         $native.Add(($propertyText -replace '\b(get|set)(\s*\{)', '[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)] $1$2'))
     }
+    $native.Add((Native-Text (Native-Node 'TalkDoerLite.cs' 'PlayerEnteredRoom')))
+    $talkerStart = Native-Node 'TalkDoerLite.cs' 'Start'
+    $roomSubscription = @($talkerStart.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and
+        $_.ToString() -ceq 'm_parentRoom.Entered += PlayerEnteredRoom;'
+    })
+    if ($roomSubscription.Count -ne 1) { throw 'NATIVE_ROOM_SUBSCRIPTION_CHANGED' }
+    $native.Add('public void FixtureSubscribeRoomEntry() {' + $roomSubscription[0].ToString() + '}')
     $native.Add('}')
     $native.Add('namespace HutongGames.PlayMaker.Actions {')
     foreach ($action in @('StartPathMoving','StopPathMoving','EnsurePlayersAreInRoomArea','BeginConversation','EndConversation',
         'SpawnEnemies','BecomeHostile','EndHositlity','Room','BecomeGhost','SetNpcVisibility','SetMode','SetBoolValue',
-        'Wait','Delay','RestartWhenFinished','PreloadBossBar')) {
+        'Wait','Delay','RestartWhenFinished','PreloadBossBar','BoolTest')) {
         $native.Add((Native-Text (Native-Node ('HutongGames.PlayMaker.Actions/' + $action + '.cs') $action 'ClassDeclarationSyntax')))
     }
     $native.Add('}')
@@ -266,9 +304,16 @@ try {
     $native.Add('public partial class GameManager {')
     $native.Add((Native-Text (Native-Node 'GameManager.cs' 'BroadcastRoomTalkDoerFsmEvent'))); $native.Add('}')
     $native.Add('namespace Dungeonator { public partial class RoomHandler {')
-    foreach ($method in @('TriggerReinforcementLayersOnEvent','TriggerReinforcementLayer','DeregisterEnemy','ProcessRoomEvents','ResetPredefinedRoomLikeDarkSouls','GetComponentsInRoom')) {
+    foreach ($method in @('TriggerReinforcementLayersOnEvent','TriggerReinforcementLayer','DeregisterEnemy','ProcessRoomEvents','ResetPredefinedRoomLikeDarkSouls','GetComponentsInRoom','PlayerEnter','GetRoomName')) {
         $native.Add((Native-Text (Native-Node 'Dungeonator/RoomHandler.cs' $method)))
     }
+    $entered = Native-Node 'Dungeonator/RoomHandler.cs' 'OnEntered'
+    $enteredEvent = @($entered.Body.Statements | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq 'this.Entered != null'
+    })
+    if ($enteredEvent.Count -ne 1) { throw 'NATIVE_ENTERED_EVENT_CHANGED' }
+    $native.Add('private void OnEntered(PlayerController p) { PlayerEntries++; if (!FixtureRemoteEntry) {' +
+        'p.CurrentRoom = this; p.transform.position = area.UnitBottomLeft + new Vector2(21, 5); }' + $enteredEvent[0].ToString() + '}')
     $native.Add('}} public partial class AIActor {')
     $native.Add((Native-Text (Native-Node 'AIActor.cs' 'HandleRewards')))
     $death = Native-Node 'AIActor.cs' 'ForceDeath'
@@ -309,7 +354,22 @@ try {
                 expected='Blockner timeout progresses through native conversation input gate'},
             @{name='drop-room-reset-subscription'; case='inactive-reset-stale';
                 before='room.OnDarkSoulsReset += binding.Reset;'; after='GC.KeepAlive(binding.Reset);';
-                expected='native room reset callback records inactive NPC without activating it'}
+                expected='native room reset callback records inactive NPC without activating it'},
+            @{name='restore-blockner-assembly-gate'; case='boss-assembly-entry'; product=$true;
+                before='if (room.GetRoomName() == "ManfredsRivalRoom01") return null;'; after='GC.KeepAlive(room);';
+                expected='real assembly prefix allows native entry before any Blockner confirmation'},
+            @{name='drop-locked-blockner-retry'; case='conversation-readiness-timeout';
+                before='if (IsClient) TickEnvironmentRequests(NpcBlocknerWire.EnvironmentKind);'; after='GC.KeepAlive(IsClient);';
+                expected='actual environment tick retries dropped first Blockner request during conversation lock'},
+            @{name='retry-other-kinds-while-locked'; case='conversation-readiness-timeout'; product=$true;
+                before='if (onlyKind != 0 && request.packet[25] != onlyKind) continue;'; after='GC.KeepAlive(onlyKind);';
+                expected='locked retry leaves other-kind in-flight requests untouched'},
+            @{name='send-other-kinds-while-locked'; case='conversation-readiness-timeout'; product=$true;
+                before='if (onlyKind != 0 && packet[25] != onlyKind) { index++; continue; }'; after='GC.KeepAlive(onlyKind);';
+                expected='locked retry leaves other-kind paced sends queued'},
+            @{name='allow-remote-first-speech'; case='remote-first-speech';
+                before='success || state == "First Speech"'; after='success';
+                expected='remote first greeting leaves existing host conversation and text untouched'}
         )
         if (-not $IncludeMutations) { $mutations = @() }
         foreach ($mutation in $mutations) {

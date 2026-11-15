@@ -64,6 +64,8 @@ namespace UnityEngine
         public float x, y;
         public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
         public static Vector2 zero { get { return new Vector2(); } }
+        public float sqrMagnitude { get { return x * x + y * y; } }
+        public Vector2 normalized { get { float length = (float)Math.Sqrt(sqrMagnitude); return length == 0f ? zero : this / length; } }
         public static Vector2 operator +(Vector2 first, Vector2 second) { return new Vector2(first.x + second.x, first.y + second.y); }
         public static Vector2 operator -(Vector2 first, Vector2 second) { return new Vector2(first.x - second.x, first.y - second.y); }
         public static Vector2 operator /(Vector2 value, float divisor) { return new Vector2(value.x / divisor, value.y / divisor); }
@@ -112,6 +114,7 @@ public struct IntVector2
     public static IntVector2 Zero { get { return new IntVector2(); } }
     public static IntVector2 operator +(IntVector2 first, IntVector2 second) { return new IntVector2(first.x + second.x, first.y + second.y); }
     public static implicit operator Vector2(IntVector2 value) { return new Vector2(value.x, value.y); }
+    public Vector2 ToCenterVector2() { return new Vector2(x + 0.5f, y + 0.5f); }
 }
 public enum ColliderType { HitBox }
 public class Body : Behaviour
@@ -141,15 +144,16 @@ public partial class TalkDoerLite : BraveBehaviour, IPlayerInteractable
 {
     public enum TalkingState { Conversation, Passive }
     public RoomHandler ParentRoom;
+    private RoomHandler m_parentRoom { get { return ParentRoom; } }
     public AIActor HostileObject;
     private PlayerController m_talkingPlayer;
     private bool m_hasPlayerLocked;
     public PlayerController CompletedTalkingPlayer;
     public TalkingState State;
-    public bool ShowOutlines, IsTalking, SuppressReinteractDelay, ForceNonInteractable, SuppressClear;
+    public bool ShowOutlines, IsTalking, SuppressReinteractDelay, ForceNonInteractable, SuppressClear, SuppressRoomEnterExitEvents;
     public float conversationBreakRadius = 10f;
     public Transform speakPoint = new Transform();
-    public int GhostCalls, SuccessSpeechCalls, CloseCalls;
+    public int GhostCalls, SuccessSpeechCalls, FirstSpeechCalls, CloseCalls;
     private void UpdateOutlines() { }
     public void CloseTextBox(bool overrideZombieBoxes = false) { CloseCalls++; }
     public void ConvertToGhost() { GhostCalls++; }
@@ -160,7 +164,7 @@ public partial class PlayerController : BraveBehaviour
     private OverridableBool m_disableInput = new OverridableBool(false);
     private PlayerInputState m_inputState = PlayerInputState.AllInput;
     public TalkDoerLite TalkPartner;
-    public bool IsTalking, IsFalling;
+    public bool IsTalking, IsFalling, IsStealthed;
     public RoomHandler CurrentRoom;
     public int Warps, LockCalls;
     public PlayableCharacters characterIdentity;
@@ -192,6 +196,7 @@ public class Pixelator
     public int Lerps;
     public void LerpToLetterbox(float amount, float seconds) { Lerps++; }
     public void ProcessOcclusionChange(IntVector2 position, float amount, RoomHandler room, bool useFloodFill) { }
+    public void ProcessRoomAdditionalExits(IntVector2 position, RoomHandler room, bool useFloodFill) { }
 }
 public class PauseMenuController
 {
@@ -228,6 +233,7 @@ public class DungeonFloorMusicController
     public void SwitchToBossMusic(string cue, GameObject owner) { }
     public void NotifyRoomSuddenlyHasEnemies(RoomHandler room) { }
     public void NotifyCurrentRoomEnemiesCleared() { }
+    public void NotifyEnteredNewRoom(RoomHandler room) { }
 }
 public partial class GameManager
 {
@@ -279,7 +285,7 @@ public class HealthModel : UnityEngine.Object
     public bool IsBoss, IsAlive = true;
     public void EndBossState(bool triggerKillCam) { }
 }
-public class GenericIntroDoer : Component { public void TriggerSequence(PlayerController player) { throw new NotSupportedException("Asset has no GenericIntroDoer"); } }
+public class GenericIntroDoer : Behaviour { public void TriggerSequence(PlayerController player) { throw new NotSupportedException("Asset has no GenericIntroDoer"); } }
 public class DungeonPlaceableBehaviour : BraveBehaviour
 {
     public GameObject InstantiateObjectOnlyActors(RoomHandler room, IntVector2 location) { return null; }
@@ -314,6 +320,24 @@ public static class EnemyDatabase
 public static class GlobalEnemyGuids { public const string GripMaster = "unused"; }
 public interface IEventTriggerable { }
 public interface IPlayerInteractable { }
+public class Pathfinder
+{
+    public static bool HasInstance { get { return false; } }
+    public static Pathfinder Instance;
+    public void TryRecalculateRoomClearances(RoomHandler room) { }
+}
+public class DungeonDoorController : Behaviour
+{
+    public enum DungeonDoorMode { Ordinary, BOSS_DOOR_ONLY_UNSEALS, FINAL_BOSS_DOOR }
+    public DungeonDoorMode Mode;
+}
+public class RuntimeExitDefinition
+{
+    public DungeonDoorController linkedDoor;
+    public RoomHandler downstreamRoom;
+    public IntVector2 GetUpstreamNearDoorPosition() { return new IntVector2(210, 105); }
+    public IntVector2 GetDownstreamNearDoorPosition() { return new IntVector2(121, 105); }
+}
 public class DungeonPlaceable
 {
     public GameObject InstantiateObject(RoomHandler room, IntVector2 location, bool onlyActors) { return null; }
@@ -337,7 +361,7 @@ public class PrototypeRoomObjectLayer
 }
 public class PrototypeDungeonRoom
 {
-    public enum RoomCategory { NORMAL, BOSS }
+    public enum RoomCategory { NORMAL, BOSS, EXIT }
     public string GUID = "BlocknerFixtureRoom";
     public List<PrototypeRoomObjectLayer> additionalObjectLayers = new List<PrototypeRoomObjectLayer>();
     public List<PrototypePlacedObjectData> placedObjects = new List<PrototypePlacedObjectData>();
@@ -354,6 +378,8 @@ namespace Dungeonator
     {
         public IntVector2 basePosition;
         public Vector2 UnitBottomLeft { get { return basePosition; } }
+        public Vector2 UnitCenter { get { return UnitBottomLeft + new Vector2(25, 25); } }
+        public string PrototypeRoomName = "ManfredsRivalRoom01";
         public bool IsProceduralRoom;
         public object proceduralCells;
         public PrototypeDungeonRoom prototypeRoom;
@@ -381,6 +407,13 @@ namespace Dungeonator
         private float m_activeDifficultyModifier = 1f;
         private int numberOfTimedWavesOnDeck;
         public int PlacementCalls, Clears;
+        public int distanceFromEntrance, PlayerEntries;
+        public bool FixtureRemoteEntry;
+        public delegate void OnEnteredEventHandler(PlayerController player);
+        public event OnEnteredEventHandler Entered;
+        public List<RoomHandler> connectedRooms = new List<RoomHandler>();
+        public RuntimeExitDefinition Entrance;
+        public RuntimeExitDefinition GetExitDefinitionForConnectedRoom(RoomHandler room) { return Entrance; }
         public class TriggerArea { public List<IEventTriggerable> events = new List<IEventTriggerable>(); public void AddGameObject(GameObject target) { } }
         public class Zone { public bool HasTriggered; }
         public class Door { public void Close() { } }
@@ -489,6 +522,10 @@ namespace HutongGames.PlayMaker
             string state = ActiveState.Name;
             if (value == "RESTART") SetState("Idle");
             else if (value == "modeSuccessWithoutShield") SetState("Success Speech Shiledless");
+            else if (state == "have we already talked" && value == "yes") SetState("Wait For Player Approach");
+            else if (state == "have we already talked" && value == "didWin") SetState("Success Speech Shiledless");
+            else if (state == "have we already talked" && value == "FINISHED") SetState("Wait for Player to Enter");
+            else if (state == "Wait for Player to Enter" && value == "playerEnteredRoom") SetState("First Speech");
             else if (value == "responseReady")
             {
                 if (state == "Ready for Challenge?") SetState("Ready");
@@ -498,7 +535,7 @@ namespace HutongGames.PlayMaker
             else if (state == "Wait For Player Approach" && (value == "playerInteract" || value == "onAreaEntered")) SetState("Teleport to Center");
             else if (state == "Wait For Fight End" && value == "roomCleared") SetState("Success");
             else if (state == "Wait For Fight End" && value == "resetRoomLikeDarkSouls") SetState("Reset Room");
-            else if (state == "Idle" && value == "playerInteract") SetState(Variables.GetFsmString("currentMode").Value == "modeSuccessWithoutShield" ? "Success Speech Shiledless" : "Ready for Challenge?");
+            else if ((state == "Idle" || state == "First Speech") && value == "playerInteract") SetState(Variables.GetFsmString("currentMode").Value == "modeSuccessWithoutShield" ? "Success Speech Shiledless" : "Ready for Challenge?");
         }
         public void Step(float delta)
         {
@@ -513,6 +550,7 @@ namespace HutongGames.PlayMaker
                 {
                     actionCursor++;
                     if (actionCursor < state.Actions.Length) state.Actions[actionCursor].OnEnter();
+                    if (!ReferenceEquals(ActiveState, state)) return;
                 }
                 if (actionCursor == state.Actions.Length && state.Next != null) SetState(state.Next);
                 return;
@@ -553,6 +591,7 @@ namespace HutongGames.PlayMaker.Actions
         {
             remaining = State.Name == "Look Behind You" ? 3f : State.Name == "Final Notice" ? 2f : 0.5f;
             if (State.Name == "Success Speech Shiledless") Owner.GetComponent<TalkDoerLite>().SuccessSpeechCalls++;
+            if (State.Name == "First Speech") Owner.GetComponent<TalkDoerLite>().FirstSpeechCalls++;
         }
         public override void OnUpdate() { remaining -= Time.deltaTime; if (remaining <= 0f) Finish(); }
     }
@@ -581,7 +620,7 @@ public static class FixtureObjects
         actor.healthHaver.IsBoss = actor.SetsFlagOnDeath;
         return actor;
     }
-    public static TalkDoerLite Npc(RoomHandler room)
+    public static TalkDoerLite Npc(RoomHandler room, bool firstEntry = false)
     {
         TalkDoerLite npc = Body<TalkDoerLite>(); npc.name = "NPC_ManfredRival_001"; npc.ParentRoom = room;
         npc.transform.position = room.area.UnitBottomLeft + new Vector2(21, 4);
@@ -589,6 +628,12 @@ public static class FixtureObjects
         PlayMakerFSM machine = new PlayMakerFSM(); npc.gameObject.Add(machine);
         machine.Fsm = new Fsm { Owner = npc.gameObject };
         Fsm fsm = machine.Fsm;
+        Add(fsm, "have we already talked", "Wait for Player to Enter",
+            new BoolTest { boolVariable = fsm.Variables.FindFsmBool("hasWon"), isTrue = "didWin" },
+            new BoolTest { boolVariable = fsm.Variables.FindFsmBool("HasDoneIntroYet"), isTrue = "yes", isFalse = "FINISHED" });
+        fsm.States["have we already talked"].Sequence = true;
+        Add(fsm, "Wait for Player to Enter", null, new SetBoolValue { boolVariable = fsm.Variables.FindFsmBool("hasWon"), boolValue = false });
+        Add(fsm, "First Speech", "Idle", new BeginConversation { conversationType = BeginConversation.ConversationType.Passive }, new DialogueBox());
         Add(fsm, "Idle", null, new EndConversation());
         Add(fsm, "Ready for Challenge?", null, new BeginConversation());
         Add(fsm, "Ready", null); Add(fsm, "Ready 2", null);
@@ -617,7 +662,9 @@ public static class FixtureObjects
                 foreach (FieldInfo field in action.GetType().GetFields())
                     if (field.FieldType == typeof(FsmBool) && field.GetValue(action) == null) field.SetValue(action, (FsmBool)false);
             }
-        fsm.SetState("Idle"); room.Npcs.Add(npc); return npc;
+        fsm.SetState(firstEntry ? "have we already talked" : "Idle");
+        if (firstEntry) fsm.Step(0f);
+        npc.FixtureSubscribeRoomEntry(); room.Npcs.Add(npc); return npc;
     }
     private static EnsurePlayersAreInRoomArea Ensure()
     { return new EnsurePlayersAreInRoomArea { lowerLeftRoomTile = new Vector2(18, 14), upperRightRoomTile = new Vector2(26, 18) }; }

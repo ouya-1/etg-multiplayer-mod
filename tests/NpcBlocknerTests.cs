@@ -52,6 +52,10 @@ namespace EtgMultiplayer
         private sealed class NpcPersonalVariant { public int source; }
         private sealed class EnemyState { public AIActor actor; }
         private sealed class Delivery { public byte[] Packet; public int Target; }
+        private sealed class NetworkRoom { public byte flags; public int enemies; }
+        private readonly Dictionary<int, NetworkRoom> networkRooms = new Dictionary<int, NetworkRoom>();
+        private bool applyingBossBoarding;
+        private float environmentSnapshotTimer;
         private sealed class FloorDescriptor { public string scene = "tt_mines"; }
         public static EtgMultiplayerPlugin Instance;
         private readonly GameManager manager = new GameManager();
@@ -134,12 +138,16 @@ namespace EtgMultiplayer
             GameUIRoot.Instance = ui; Pixelator.Instance = pixelator; Minimap.Instance = minimap;
             StaticReferenceManager.AllNpcs = npcs;
         }
-        private static EtgMultiplayerPlugin World(bool client, bool localInRoom = true, bool createNpc = true)
+        private static EtgMultiplayerPlugin World(bool client, bool localInRoom = true, bool createNpc = true, bool firstEntry = false)
         {
             EtgMultiplayerPlugin world = new EtgMultiplayerPlugin { IsClient = client, mySlot = client ? (byte)1 : (byte)0 };
             world.Use();
             world.room = new RoomHandler(); world.room.area.basePosition = new IntVector2(100, 100);
             world.otherRoom = new RoomHandler(); world.otherRoom.area.basePosition = new IntVector2(200, 100);
+            world.otherRoom.area.PrototypeRoomCategory = PrototypeDungeonRoom.RoomCategory.NORMAL;
+            world.room.connectedRooms.Add(world.otherRoom);
+            GameObject doorway = new GameObject(); DungeonDoorController door = new DungeonDoorController(); doorway.Add(door);
+            world.room.Entrance = new RuntimeExitDefinition { downstreamRoom = world.room, linkedDoor = door };
             world.manager.Dungeon.Rooms.Add(world.room); world.manager.Dungeon.Rooms.Add(world.otherRoom);
             world.manager.PrimaryPlayer = FixtureObjects.Body<PlayerController>();
             world.manager.PrimaryPlayer.CurrentRoom = localInRoom ? world.room : world.otherRoom;
@@ -154,18 +162,18 @@ namespace EtgMultiplayer
             }
             world.room.area.runtimePrototypeData.additionalObjectLayers.Add(layer);
             world.room.remainingReinforcementLayers.Add(layer);
-            if (createNpc) world.CreateNpc();
+            if (createNpc) world.CreateNpc(firstEntry);
             return world;
         }
-        private void CreateNpc()
+        private void CreateNpc(bool firstEntry = false)
         {
-            Use(); npc = FixtureObjects.Npc(room); npcs.Add(npc); machine = npc.GetComponent<PlayMakerFSM>();
+            Use(); npc = FixtureObjects.Npc(room, firstEntry); npcs.Add(npc); machine = npc.GetComponent<PlayMakerFSM>();
         }
         private void Step(float delta = 0.2f)
         {
             Use(); Time.unscaledTime += delta; Time.deltaTime = delta;
             if (machine != null) machine.Fsm.Step(delta);
-            TickEnvironmentRequests(); FixtureEnvironmentTick();
+            FixtureEnvironmentTick(delta);
         }
         private void Steps(int count) { for (int index = 0; index < count; index++) Step(); }
         private void Confirm()
@@ -329,12 +337,40 @@ namespace EtgMultiplayer
                 "Blockner timeout progresses through native conversation input gate");
             EtgMultiplayerPlugin host = World(false, false);
             host.Step(); client = World(true);
-            client.Confirm(); client.Steps(20);
-            host.Receive(client.LastRequest()); host.Steps(4);
+            client.Confirm();
+            for (int frame = 0; frame < 25 && client.sent.Count == 0; frame++) client.Step();
+            Require(client.sent.Count != 0 && client.manager.PrimaryPlayer.Locked, "first request originates while actual conversation input is locked");
+            byte[] lost = client.LastRequest(); int beforeRetry = client.sent.Count;
+            for (int frame = 0; frame < 8 && client.sent.Count == beforeRetry; frame++) client.Step();
+            Require(client.sent.Count > beforeRetry && client.manager.PrimaryPlayer.Locked
+                && BitConverter.ToUInt32(client.LastRequest(), 12) == BitConverter.ToUInt32(lost, 12),
+                "actual environment tick retries dropped first Blockner request during conversation lock");
+            Check(client.environmentWorldTicks == 0, "locked Blockner retry does not open environment world work");
+            byte[] retry = client.LastRequest();
+            List<uint> otherTransactions = new List<uint>();
+            for (int request = 0; request < 5; request++)
+            {
+                uint transaction = ++client.environmentRequestCounter;
+                otherTransactions.Add(transaction);
+                byte[] packet = client.BuildEnvironmentRequestPacket(700 + request, EnvironmentMinor, 1f, Vector2.zero, transaction);
+                client.DispatchEnvironmentRequest(packet, 700 + request, transaction);
+            }
+            Require(client.pendingEnvironmentSends.Count == 1, "real dispatcher queues unrelated request after burst is exhausted");
+            client.Step(0.4f);
+            Check(otherTransactions.Take(4).All(transaction => client.pendingEnvironmentRequests[transaction].attempts == 1),
+                "locked retry leaves other-kind in-flight requests untouched");
+            Check(client.pendingEnvironmentSends.Count == 1 && !client.pendingEnvironmentRequests.ContainsKey(otherTransactions[4]),
+                "locked retry leaves other-kind paced sends queued");
+            Check(client.manager.PrimaryPlayer.Locked && client.environmentWorldTicks == 0,
+                "filtered request work retains actual conversation and world gate");
+            host.Receive(retry); host.Steps(4);
             client.Receive(host.LastState()); client.Step();
             Check(client.Phase() == NpcBlocknerWire.Approach && !client.manager.PrimaryPlayer.Locked
                 && client.machine.Fsm.ActiveState.Name == "Wait For Path Complete",
                 "host snapshot advances locked client through actual readiness entry");
+            Check(client.pendingEnvironmentSends.Count == 0 && client.pendingEnvironmentRequests.ContainsKey(otherTransactions[4])
+                && otherTransactions.Take(4).All(transaction => client.pendingEnvironmentRequests[transaction].attempts > 1),
+                "original unlocked environment tick resumes other-kind paced sends and retries");
             host.Use(); int published = host.sent.Count, worldTicks = host.environmentWorldTicks;
             host.generationAssemblyOpen = true; host.FixtureEnvironmentTick();
             Check(host.sent.Count == published && host.environmentWorldTicks == worldTicks, "generation assembly blocks NPC and environment ticks");
@@ -351,6 +387,64 @@ namespace EtgMultiplayer
             host.manager.Dungeon.data.rooms.Add(host.manager.PrimaryPlayer.CurrentRoom);
             host.currentFloorDescriptor = null; host.FixtureEnvironmentTick();
             Check(host.sent.Count == published, "missing floor descriptor blocks NPC tick");
+        }
+        private static void BossAssemblyEntryAdmission()
+        {
+            foreach (bool isClient in new[] { false, true })
+            {
+                EtgMultiplayerPlugin world = World(isClient, false, true, true);
+                world.Use();
+                Require(world.manager.PrimaryPlayer.CurrentRoom == world.otherRoom && world.room.activeEnemies.Count == 0,
+                    "Blockner entry starts outside NPC-only boss room");
+                Check(world.room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS
+                    && world.room.GetComponentsInRoom<GenericIntroDoer>().Count == 0, "bound boss room has no authored intro at entry");
+                world.room.PlayerEnter(world.manager.PrimaryPlayer);
+                Require(world.room.PlayerEntries == 1 && world.manager.PrimaryPlayer.CurrentRoom == world.room,
+                    "real assembly prefix allows native entry before any Blockner confirmation");
+                Check(!world.BossAssemblyHolding(world.room) && world.bossAssemblies.Count == 0
+                    && BossAssemblyDoorPrefix(world.room.Entrance.linkedDoor)
+                    && world.manager.PrimaryPlayer.Warps == 0 && !world.manager.PrimaryPlayer.Locked,
+                    "Blockner admission creates no gather gate boarding warp or input lock");
+                Check(world.machine.Fsm.ActiveState.Name == "First Speech" && world.npc.FirstSpeechCalls == 1
+                    && world.npc.TalkingPlayer == world.manager.PrimaryPlayer,
+                    "local native room entry retains passive first greeting without input lock");
+                world.Confirm(); world.Steps(20);
+                Check(world.machine.Fsm.Entries.Contains("Ready") && world.machine.Fsm.Entries.Contains("Ready 2")
+                    && world.machine.Fsm.Entries.Contains("Move Up"), "outside entry reaches native three-answer NPC start");
+            }
+            EtgMultiplayerPlugin ordinary = World(false, false);
+            ordinary.room.area.PrototypeRoomName = "OtherBossRoom";
+            ordinary.Use(); ordinary.room.PlayerEnter(ordinary.manager.PrimaryPlayer);
+            Check(ordinary.room.PlayerEntries == 0 && ordinary.manager.PrimaryPlayer.CurrentRoom == ordinary.otherRoom
+                && ordinary.BossAssemblyHolding(ordinary.room) && ordinary.bossAssemblies.Count == 1,
+                "ordinary boss room still requires real assembly admission");
+        }
+        private static void RemoteFirstSpeechPreservesConversation()
+        {
+            EtgMultiplayerPlugin host = World(false, false, true, true);
+            host.Use();
+            TalkDoerLite other = FixtureObjects.Npc(host.otherRoom);
+            other.name = "NPC_Unrelated"; other.GetComponent<PlayMakerFSM>().Fsm.Name = "Unrelated";
+            host.npcs.Add(other); other.SendPlaymakerEvent("playerInteract");
+            PlayerController player = host.manager.PrimaryPlayer;
+            Require(player.TalkPartner == other && player.IsTalking && player.Locked
+                && host.npcConversationLocks.Count == 1, "other NPC owns a real conversation before remote room entry");
+            int closes = other.CloseCalls, uiCalls = host.ui.Calls, locks = player.LockCalls;
+            Vector3 position = player.transform.position;
+            host.FixtureRemoteRoomEntered(host.room, player);
+            Check(host.machine.Fsm.Entries.Contains("First Speech") && !host.npcBlockners[NetworkRoomKey(host.room.area.basePosition)].RemoteDriven,
+                "native remote entry reaches first greeting before any remote fight request");
+            Check(host.npc.TalkingPlayer == null && player.TalkPartner == other && other.TalkingPlayer == player
+                && player.IsTalking && other.CloseCalls == closes && host.npc.FirstSpeechCalls == 0,
+                "remote first greeting leaves existing host conversation and text untouched");
+            Check(host.npcConversationLocks.Count == 1 && host.npcConversationLocks.ContainsKey(other)
+                && host.ui.Calls == uiCalls && player.LockCalls == locks,
+                "remote passive greeting adds no lease input or UI change");
+            host.Step();
+            Check(host.machine.Fsm.ActiveState.Name == "Idle" && player.TalkPartner == other
+                && other.CloseCalls == closes && player.CurrentRoom == host.otherRoom
+                && player.transform.position.x == position.x && player.transform.position.y == position.y,
+                "first greeting completion preserves host conversation and remote entry leaves host outside");
         }
         private static void BossFirstAndLastKnight()
         {
@@ -498,11 +592,14 @@ namespace EtgMultiplayer
                 Harmony harmony = new Harmony("etgm.npc.blockner.fixture");
                 new EtgMultiplayerPlugin().InstallNpcConversationLockHooks(harmony);
                 new EtgMultiplayerPlugin().InstallNpcBlocknerHooks(harmony);
+                new EtgMultiplayerPlugin().FixtureInstallBossEntry(harmony);
                 harmony.Patch(AccessTools.Method(typeof(AIActor), "HandleRewards"),
                     transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
                 Case("client-start-remote-host", ClientFightAndRemoteHost);
                 Case("conversation-skip-both-hooks", ConversationSkipBothHooks);
                 Case("conversation-readiness-timeout", ConversationReadinessAndTimeout);
+                Case("boss-assembly-entry", BossAssemblyEntryAdmission);
+                Case("remote-first-speech", RemoteFirstSpeechPreservesConversation);
                 Case("boss-first-last-knight", BossFirstAndLastKnight);
                 Case("host-start-late-client", HostStartAndLateClient);
                 Case("inactive-reset-stale", InactiveResetAndOldPackets);

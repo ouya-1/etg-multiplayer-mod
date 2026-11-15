@@ -1,6 +1,6 @@
 # Blockner 专测冻结说明
 
-2026-11-15，测试作者工作树 `etgm-npc-blockner-20261115`，分支 `fix/npc-blockner-20261115`，产品来源基线为 `57676130`；P2双Harmony prefix修正已单独提交`1fb39198`，最终产品组合`fb33d295`包含其后Popper确认的两项P1修正：对话输入锁不阻断具名tick、真实房间reset回调承接inactive NPC。本文件供该组合独立执行，不把此前 `5ebdd661` 的独立完整编译结果扩展到本变更。关联 #1106 / WIP PR1107，当前0/3（本轮+0）；作者没有编译、运行夹具或实机执行，独核尚未全接受。
+2026-11-15，测试作者工作树 `etgm-npc-blockner-20261115`，分支 `fix/npc-blockner-20261115`，产品来源基线为 `57676130`；本次冻结产品`8ecd2925`。它包含双Harmony prefix修正`1fb39198`、对话输入门/原生inactive reset修正`fb33d295`，再加精确Blockner房间集结豁免、真实tick锁内kind17重试、异房First Speech跳过。本文件供该组合独立执行，不把此前 `5ebdd661` 的独立完整编译结果扩展到返修。旧夹具`06ba6a5e`未执行且门外直调retry存在模型缺口，已纠正，旧记录保留。关联 #1106 / WIP PR1107，当前0/3（本轮+0）；作者没有编译、运行夹具或实机执行，独核尚未全接受。主线compat306，本树不调整兼容号/schema。
 
 ## 入口
 
@@ -10,28 +10,33 @@ PowerShell 7 无 profile，执行者从该树运行：
 pwsh -NoProfile -File .\tests\test_npc_blockner.ps1 `
   -GameDirectory 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon' `
   -DecompiledRoot 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon\multiplayer_mod\decompiled' `
-  -SourceDirectory 'C:\Users\admin\AppData\Local\Temp\etgm-npc-blockner-20261115'
+  -SourceDirectory 'C:\Users\admin\AppData\Local\Temp\etgm-npc-blockner-20261115' `
+  -SourceRevision 8ecd2925 -Case All -IncludeMutations
 ```
 
-默认 `All` 包含八个场景，全部都是本轮新写、尚未执行的场景。加 `-IncludeMutations` 执行十一个负控（九个Blockner变异、一个环境tick位置变异和一个会话prefix变异），每个负控只运行其定向场景。局部复核可指定 `-Case conversation-skip-both-hooks`、`-Case conversation-readiness-timeout`或其它具名case；负控要求 `All`。runner 编译隔离输出到新的 `TEMP\etgm-npc-blockner-run-*`，只清理由本次生成的 scratch，保留最小日志与 `result.json`；不写游戏资源或正式插件。
+默认 `All` 包含十个场景，全部尚未执行。加 `-IncludeMutations` 在同次正例之后执行十六个负控，每个只运行其定向场景；不需先跑All再重复一轮All加负控。局部复核可指定 `-Case boss-assembly-entry`、`-Case conversation-readiness-timeout`、`-Case remote-first-speech`或其它具名case；负控要求 `All`。runner 编译隔离输出到新的 `TEMP\etgm-npc-blockner-run-*`，记录compile/test退出、原始警告/错误、checks/failures/errors及负控检出；校验本次输出的绝对路径、重解析祖先、所有者、活跃消费者后仅清本次scratch，保留日志与 `result.json`。不写游戏资源或正式插件，不计算hash。作者没有产生运行目录。
 
-八个具名case为：`client-start-remote-host`、`conversation-skip-both-hooks`、`conversation-readiness-timeout`、`boss-first-last-knight`、`host-start-late-client`、`inactive-reset-stale`、`timeout-duplicates`、`admission-boundaries`。覆盖主机异房请求开战、两组prefix、真实输入锁下超时/快照推进、Boss先死和房间休眠期间最后骑士清场、HostileObject主客双方销毁后成功、主机自选/Boss最后死/晚到NPC绑定、普通停启及原生reset重开、超时和两客机重复确认、换层丢弃与不同NPC旁路。0/65535是codec范围检查，敌人定义复制与ID登记仍是模型；不声称完整Mod.OnEnemyEnable/网络实体通道实测。
+十个具名case为：`client-start-remote-host`、`conversation-skip-both-hooks`、`conversation-readiness-timeout`、`boss-assembly-entry`、`remote-first-speech`、`boss-first-last-knight`、`host-start-late-client`、`inactive-reset-stale`、`timeout-duplicates`、`admission-boundaries`。覆盖主机异房请求开战、两组prefix、真实输入锁下丢首包重试/超时/快照推进、真实集结入口、异房问候保已有会话、Boss先死和房间休眠期间最后骑士清场、HostileObject主客双方销毁后成功、主机自选/Boss最后死/晚到NPC绑定、普通停启及原生reset重开、超时和两客机重复确认、换层丢弃与不同NPC旁路。0/65535是codec范围检查，敌人定义复制与ID登记仍是模型；不声称完整Mod.OnEnemyEnable/网络实体通道实测。
 
 ## P2 判据
 
 夹具用真实 HarmonyX 安装 `InstallNpcBlocknerHooks` 与 `InstallNpcConversationLockHooks` 两组 hook，读取实际 `BeginConversation` 的两个 prefix，并提取原生 `TalkingPlayer`、`HasPlayerLocked` 属性和 `OverridableBool`。Blockner 的 `Priority.First` prefix 在客机驱动路径返回 false 后，`NpcConversationBeginPrefix` 收到 `__runOriginal=false`，应在 `__state=null` 后立即返回；测试在 `Teleport to Center` 的真实一秒 `Delay` 中多次检查：`TalkingPlayer`/`TalkPartner`/`IsTalking` 无关联、lease 字典为空、原生 input/UI/camera/minimap 均无变化。同房和异房主机都覆盖，且真实 Spawn/BecomeHostile 仍只由主机完成。主机自选路径必须保留原生关联、约束输入/UI lease，并在 `EndConversation` 后释放。
 
-P2负控只去掉早退，要求同一远端Delay观察到关联或lease失败；它不以“锁定永久存在”作为判据。两项P1负控分别恢复环境输入门对具名tick的阻挡、删除房间reset订阅；其余八项覆盖主机动作、清房、终点姿态、休眠reset、RestartOnEnable、迟到奖励、成功重复包和旧序列，不重跑其它套件。采用组合候选加十一项真变异，不建议将修前完整All当成逐缺陷定向红：旧输入门会先挡后续所有开战场景。可单用`-SourceRevision 1fb39198 -Case conversation-readiness-timeout`记录P1输入门修前行为；`57676130`没有新partial，缺文件不能算行为红。
+P2负控去掉__runOriginal早退，要求同一远端Delay观察到关联或lease失败，不以“永久锁定”为判据。原两项P1负控恢复输入门阻挡或删除reset订阅；原八项覆盖主机动作、清房、终点姿态、休眠reset、RestartOnEnable、迟到奖励、成功重复包和旧序列。本次再加五项：恢复Blockner集结门、去掉锁内重试、放开在途请求kind过滤、放开pacer kind过滤、允许异房First Speech。总十六项都以对应行为断言失败检出，不以编译/异常当红。不重跑其它套件；建议组合候选加真变异，不将完整旧All当成逐缺陷定向红。单项旧行为可用`-SourceRevision 06ba6a5e -Case boss-assembly-entry`或`-Case conversation-readiness-timeout`；`57676130`缺新partial属基础设施阻断，不能算行为红。
 
 ## P1真实入口判据
 
-`EnvironmentSceneReady`、`NativeFloorReady`、`NativePlayerInputReady`、`FloorAlreadyStandsHere`、`IsHostOrClientLoading`和`ReadinessPolicy`全部提取真实源码，连原生`CurrentInputState` getter和真实OverridableBool一起执行。只用等价场景名比较代替更广泛的BossRush/原生索引目的地匹配；对话锁自身没有假就绪返回。原环境队列调用留在原readiness门后，夹具记录环境后段是否到达；锁期间具名tick可释放超时/应用快照，其它环境工作仍不推进。生成窗口、原生生成、加载、描述符缺失/不符及玩家房间不属当前地牢均阻止具名推进。
+`EnvironmentSceneReady`、`NativeFloorReady`、`NativePlayerInputReady`、`FloorAlreadyStandsHere`、`IsHostOrClientLoading`和`ReadinessPolicy`全部提取真实源码，连原生`CurrentInputState` getter和真实OverridableBool一起执行。只用等价场景名比较代替更广泛的BossRush/原生索引目的地匹配；对话锁自身没有假就绪返回。Step不再直接调retry：锁内首包故意不交给主机，经真实TickEnvironment前段→TickNpcBlockner→kind17重试取得同transaction重发包，再交主机真实账本。门后保原队列、snapshot节拍与client retry调用；其它kind由真实dispatcher形成在途/排队，锁内不被推进，解锁后才由原门后入口继续。超时与快照也走同一入口。生成窗口、原生生成、加载、描述符缺失/不符及玩家房间不属当前地牢均阻止具名推进。
 
 `GetComponentsInRoom<T>`直接提取原生方法；Unity FindObjectsOfType替身只返回active对象。原Reset方法确实不给inactive NPC发送事件，测试检查该空查询、原生拒绝重置不置PendingReset、OnDarkSoulsReset在实际重置时置pending而不激活NPC、激活后Retry、active广播只推进一次及清层解除订阅。现GunSoulRoomTranspiler静态核对保留OnDarkSoulsReset调用；此专测未安装其完整网络计划/物件重放链，不把它列作运行通过。
 
 ## 夹具边界
 
-Environment只提取Blockner所需的真实请求准入、队列、ACK、重试与状态前缀；Tick前缀保原readiness顺序，门后附观察计数和从该方法提取的原队列调用，省略中间其它世界通道。两个hook installer按现NpcInteraction相同顺序调用（conversation后Blockner），不加载外围其它NPC服务。完整原生动作类、房间增援/注销/事件/Reset/查询方法、关联属性和奖励方法在runner中从本机反编译树提取；去掉动作编辑器属性、加NoInlining、去掉部分命名参数标签及把OverridableBool的表达式属性改成等价C#5 getter，均不更改判定。提取清单带源文件/成员/行号写入result.json。
+`boss-assembly-entry`从房外调用原生PlayerEnter，实际安装原InstallBossAssemblyHooks中的该条Harmony patch，执行真实GetBossAssembly/Holding/DoorPrefix相关成员。初态BoolTest→Wait for Player to Enter→本房First Speech→三次确认，不先把玩家摆进房绕过集结。房名改为其它BOSS时仍拒入并建门。OnEntered中的本机房间/位置更新、exit/door几何为模型，非真实物理走入；它只能在真实prefix放行后发生。没有执行集结boarding/intro后段或门动画，没有假清输入锁。
+
+`remote-first-speech`先经真实Begin给另一NPC建立会话，再执行原InvokeRemoteRoomEntered中的NativeRoomEntered.Invoke语句、原OnEntered.Entered事件块、原Start的Entered订阅、完整PlayerEnteredRoom和两个BoolTest，进入资产绑定的First Speech。要求已有TalkingPlayer/TalkPartner/IsTalking、lease、CloseTextBox和UI/input保持，本房对应问候保留。远端occupancy解析、RoomEntryScope的token/物理隔离、OnEntered其余世界职责没有运行；远端调用只保不挪本机玩家的替身边界，不手造physics-ready。CloseTextBox只计调用，不代文本像素验收。
+
+Environment提取Blockner所需的真实请求准入、队列、ACK、重试与状态前缀；Tick保原readiness和门后队列/节拍/client retry顺序，省略无关世界通道。两个hook installer按现NpcInteraction顺序调用（conversation后Blockner），不加载外围NPC服务。完整原生动作类、房间增援/注销/事件/Reset/查询/PlayerEnter方法、关联属性和奖励方法由runner从反编译树提取；去掉编辑器属性、加NoInlining、去掉部分命名参数标签及将OverridableBool表达式属性改成等价C#5 getter，均不改判定。提取清单含源文件/成员/行号写入result.json。
 
 PlayMaker状态转移、逐动作序列/Finish及停启是依据已审实际资产和PlayMaker IL写的具名小模型，未运行PlayMaker引擎；DialogueBox输入与计时、ManfredKnightsSpawned消息、动画动作及遗留缺失SetFsmString目标均为明确边界。Unity渲染、对象销毁帧末、房间可见性停启、输入/UI对象、NPC准入、网络传输和敌人定义用显式替身。Placement按照资产两骑士位置经AIActor.Spawn模型登记，AI与伤害不运行；BecomeGhost调用真实动作但ConvertToGhost只计数。BossFlag包装和2002真实生产者执行，外发ACK链只计数、不称全套BossFlag通道重验。
 
