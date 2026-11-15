@@ -104,6 +104,14 @@
 
 主代理独立执行 `-Case reconnect -Mutation Reconnect`：`etgm-npc-doctor-967217a0b1744be8af39214f4c5a82ea`，`compileExit=0/testExit=1`，`checks=8/failures=1/errors=0`，`mutationDetected=true`，命中 `same-process ready branch republishes retained doctor terminal exactly once`，result按负控保留 `FAIL`，scratch清理结果同上。一次较早因主代理误用workdir导致的CreateProcess OS267没有启动，不计入这次编译或行为结果；随后正确路径才得到上述有效负控结果。该负控不改产品验收结论。
 
-这两组未重跑既有77项正控、四个旧负控或旧首失败。医生最终整合预留compat305；CJ14/HCP14保持不变，等待主代理对合入组合做独立完整编译。
+这两组未重跑既有77项正控、四个旧负控或旧首失败。医生最终整合使用主线分配的compat305；CJ14/HCP14保持不变，等待主代理对合入组合做独立完整编译。
 
 两份result、run.log与compile.log均已只读核对；正控14warning，负控15warning，均无编译错误。执行者报告两次实际outer0；负控outer0是runner检出预期失败后的退出码，不改变test1/FAIL。两目录当前只留result与日志，没有再次清理旧输出。
+
+主代理已转达Popper接受本次重连窄修及新24项正控、Reconnect负控的限定证据，产品无需再改；该独立静核结论不代最终主线组合编译或实机验收。
+
+## 最终主线组合（完整编译待执行）
+
+证据提交 `87e92ad6` 后正常merge指定main `67600025`，不rebase或重贴文件。仅两文件发生冲突：`EtgMultiplayerMod.LateUpdate`同时保留Gunsling的TickNpcGunslingTasks(true)和医生TickDoctorPresentation；`EtgMultiplayerNpcInteraction`同时保留两者安装调用及partial声明。主线Clone恢复、选角、取消加入、玩家网格和目标选择等变更随正常合并保留。用户已明确授权继续正常整合最新main，不将“仅docs”作为整合限制；后续主线合并事实在完成后记录。
+
+版本只将主线 `0.304.0 / compat304` 升为分配给医生的 `0.305.0 / compat305`，CJ14/HCP14及wire255不变，不改Ox候选。该组合只做合并差异、待提交内容和提交后安全检查，没有作者编译/测试；旧503源构建及77/24局部结果仍绑定原候选，不能当本组合完整编译结果。

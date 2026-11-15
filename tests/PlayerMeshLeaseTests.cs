@@ -11,7 +11,11 @@ using UnityEngine;
 // explicit stubs: these assertions are not native gun, Steam delivery or pixel evidence.
 namespace UnityEngine
 {
-    public class Object { public static void Destroy(Object value) { } }
+    public partial class Object
+    {
+        static partial void ObserveDestroy(Object value);
+        public static void Destroy(Object value) { ObserveDestroy(value); }
+    }
     public class GameObject : Object { public bool activeInHierarchy = true; public int layer = 8; }
     public class Transform
     {
@@ -25,7 +29,7 @@ namespace UnityEngine
         public MeshFilter filter;
         public T GetComponent<T>() where T : class { return filter as T; }
     }
-    public struct Vector3
+    public partial struct Vector3
     {
         public float x, y, z;
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
@@ -37,7 +41,7 @@ namespace UnityEngine
         public override bool Equals(object value) { return value is Vector3 && this == (Vector3)value; }
         public override int GetHashCode() { return x.GetHashCode() ^ y.GetHashCode() ^ z.GetHashCode(); }
     }
-    public struct Vector2
+    public partial struct Vector2
     {
         public float x, y;
         public Vector2(float x, float y) { this.x = x; this.y = y; }
@@ -84,7 +88,7 @@ namespace UnityEngine
         public int[] triangles { get { return (int[])indices.Clone(); } }
     }
     public class MeshFilter : Component { public Mesh sharedMesh; }
-    public static class Time { public static float unscaledTime; }
+    public static partial class Time { public static float unscaledTime; }
     public static class Mathf
     {
         public static float Abs(float value) { return Math.Abs(value); }
@@ -105,7 +109,7 @@ public class tk2dBaseSprite : Component
 }
 public class tk2dTiledSprite : tk2dBaseSprite { }
 public class BeamController { }
-public class PlayerController { }
+public partial class PlayerController { }
 public class Projectile : Component
 {
     public PlayerController Owner;

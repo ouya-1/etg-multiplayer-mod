@@ -4,10 +4,12 @@ param(
     [Parameter(Mandatory)][string]$Out,
     [Parameter(Mandatory)][string]$NativeSource,
     [Parameter(Mandatory)][string]$CoreDirectory,
-    [ValidateSet('Homing', 'Bore')][string]$Suite = 'Homing',
+    [ValidateSet('Homing', 'Bore', 'Spawn')][string]$Suite = 'Homing',
     [ValidateSet('Current', 'Baseline')][string]$Control = 'Current',
     [string]$NativeBoreSource,
     [string]$NativeUtilitySource,
+    [string]$NativeSpawnSource,
+    [string]$NativeRoomSource,
     [string]$ParserDirectory = $PSHOME,
     [ValidateSet('None', 'NoHook')][string]$Mutation = 'None',
     [switch]$ExpectRegression
@@ -22,12 +24,15 @@ $Out = [IO.Path]::GetFullPath($Out).TrimEnd('\')
 if ([IO.Path]::GetDirectoryName($Out) -ine $tempRoot -or (Test-Path -LiteralPath $Out)) {
     throw 'Out must be a fresh direct child of TEMP, outside worktrees and local.'
 }
-if ($Suite -eq 'Homing' -and $Control -ne 'Current') { throw 'The true baseline control belongs to the Bore suite.' }
-if ($Suite -eq 'Bore' -and ($Mutation -ne 'None' -or $ExpectRegression)) {
-    throw 'Bore uses Current or the fixed true Baseline; no mutation flags.'
+if ($Suite -eq 'Homing' -and $Control -ne 'Current') { throw 'True baseline controls belong to Bore and Spawn.' }
+if ($Suite -ne 'Homing' -and ($Mutation -ne 'None' -or $ExpectRegression)) {
+    throw 'Bore and Spawn use Current or their fixed true Baseline; no mutation flags.'
 }
 if ($Suite -eq 'Bore' -and (-not $NativeBoreSource -or -not $NativeUtilitySource)) {
     throw 'Bore requires external native Bore and BraveUtility source paths.'
+}
+if ($Suite -eq 'Spawn' -and (-not $NativeSpawnSource -or -not $NativeRoomSource)) {
+    throw 'Spawn requires external native SpawnProjModifier and RoomHandler source paths.'
 }
 if ($ExpectRegression -and $Mutation -eq 'None') { throw 'Expected regression requires NoHook.' }
 $NativeSource = [IO.Path]::GetFullPath($NativeSource)
@@ -76,15 +81,34 @@ if ($Suite -eq 'Bore') {
         'bore-native-closest-transform-fallback' = 'native closest selector did not use sprite center then transform fallback'
     }
 }
+if ($Suite -eq 'Spawn') {
+    $cases = @('spawn-il-query-p-stack-preserved', 'spawn-update-initializes-p-before-query',
+        'spawn-random-filters-and-single-draw', 'spawn-room-floor-replica-membership',
+        'spawn-resource-cooldown-and-owner', 'spawn-reduced-cooldown', 'spawn-native-duplicate-break',
+        'spawn-native-distinct-loop', 'spawn-empty-and-harmless-break', 'spawn-host-native-query',
+        'spawn-foreign-owner-native-query', 'spawn-nonplayer-owner-native-query', 'spawn-inactive-native-query',
+        'spawn-disabled-flight-retains-timer', 'spawn-non-aim-flight-keeps-native-path',
+        'spawn-source-transform-keeps-native-path')
+    $expectedAssertions = [ordered]@{
+        'spawn-il-query-p-stack-preserved' = 'Spawn installer did not patch Update'
+        'spawn-update-initializes-p-before-query' = 'Update did not spawn toward the local replica using initialized p'
+        'spawn-random-filters-and-single-draw' = 'local random selection did not retain valid nonharmless candidates with one draw'
+        'spawn-room-floor-replica-membership' = 'Spawn did not query replicas in the modifier room and current floor'
+        'spawn-resource-cooldown-and-owner' = '198 cooldown elapsed without a replica-directed child'
+        'spawn-reduced-cooldown' = 'reduced cooldown did not retain replica targeting and native residual'
+    }
+}
 $negativeControl = $ExpectRegression -or $Control -eq 'Baseline'
+$baselineRevision = if ($Suite -eq 'Spawn') { '2fe41037' } else { 'a25bc9bf' }
 $result = [ordered]@{
-    issue = $(if ($Suite -eq 'Bore') { 1068 } else { 1030 })
+    issue = $(if ($Suite -eq 'Spawn') { 1090 } elseif ($Suite -eq 'Bore') { 1068 } else { 1030 })
     suite = $Suite
     control = $Control
-    baseline = $(if ($Control -eq 'Baseline') { 'a25bc9bf' } else { $null })
+    baseline = $(if ($Control -eq 'Baseline') { $baselineRevision } else { $null })
     status = 'INCOMPLETE'
     sourceHead = $null
     sourceMode = 'CURRENT_WORKTREE_FILES'
+    outputDirectory = $Out
     mutation = $Mutation
     expectedRegression = [bool]$negativeControl
     nativeSource = $NativeSource
@@ -103,6 +127,13 @@ $result = [ordered]@{
 if ($Suite -eq 'Bore') {
     $result.boundary = 'Actual product installer/transpiler/helper with real Harmony. AcquireTarget and its four fields plus all three BraveUtility.GetClosestToPosition overloads are extracted verbatim from external native source into TEMP. Unity truth, room lookup/registration, replica marker, owner/aim/resource inputs and vector data are CLR models. No direct helper substitution inside native methods. Start/Move/boring/stun/damage/explosion/OnDestroy, actual prefab loading, in-game Harmony, transport and pixels are not executed.'
 }
+if ($Suite -eq 'Spawn') {
+    $result.boundary = 'Actual product installer/transpiler/helper with real Harmony on native Update. All native SpawnProjModifier fields and enum plus complete SpawnPos, Update and SpawnProjectile are extracted verbatim into TEMP; RoomHandler.GetRandomActiveEnemy and its two fields are extracted too. Unity truth, GetComponent, position/room mapping, time, random choices, pool creation, sprite/audio/physics and prefab inputs are CLR models. Homing and Bore are installation dependencies, not executed behavior cases in this suite. No actual resource materialization, synergy processor, game assembly execution, transport or pixels.'
+    $result.nativeSpawnSource = [IO.Path]::GetFullPath($NativeSpawnSource)
+    $result.nativeRoomSource = [IO.Path]::GetFullPath($NativeRoomSource)
+} else {
+    $result.boundary += ' SpawnProjModifier.Update is an empty installation dependency here; GetRandomActiveEnemy throws if unexpectedly invoked outside Suite Spawn.'
+}
 function Generated-Source([string]$Name, [string]$Text) {
     $path = Join-Path $Out $Name
     $ownedPaths.Add($path)
@@ -120,7 +151,7 @@ try {
     $result.sourceHead = & git -C $project rev-parse --verify HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve product source HEAD.' }
     if ($Control -eq 'Baseline') {
-        $result.baseline = & git -C $project rev-parse --verify 'a25bc9bf^{commit}'
+        $result.baseline = & git -C $project rev-parse --verify ($baselineRevision + '^{commit}')
         if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the fixed delivery baseline.' }
         $result.sourceMode = 'TRUE_BASELINE_GIT_SHOW'
     }
@@ -132,10 +163,12 @@ try {
     $product = Generated-Source 'PlayerProjectileTargetsProduct.cs' (Read-Product 'EtgMultiplayerPlayerProjectileTargets.cs')
     $model = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PlayerProjectileTargetsTests.cs'))
     $extraSources = @()
-    if ($Suite -eq 'Bore') {
+    if ($Suite -ne 'Homing') {
         foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
             Add-Type -Path (Join-Path $ParserDirectory $name)
         }
+    }
+    if ($Suite -eq 'Bore') {
         $boreText = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $NativeBoreSource).Path)
         $boreRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($boreText).GetRoot()
         $boreClasses = @($boreRoot.DescendantNodes() | Where-Object {
@@ -192,6 +225,73 @@ try {
         $extraSources += Generated-Source 'NativeClosest.cs' ("using System; using System.Collections.Generic; using UnityEngine; public static class BraveUtility {`n" + ($methodTexts -join "`n") + "`n}")
         $extraSources += Generated-Source 'CerebralBoreTargetsTests.cs' ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CerebralBoreTargetsTests.cs')))
     }
+    if ($Suite -eq 'Spawn') {
+        $spawnPath = (Resolve-Path -LiteralPath $NativeSpawnSource).Path
+        $spawnText = [IO.File]::ReadAllText($spawnPath)
+        $spawnRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($spawnText).GetRoot()
+        $spawnClasses = @($spawnRoot.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+            $_.Identifier.ValueText -ceq 'SpawnProjModifier'
+        })
+        if ($spawnClasses.Count -ne 1) { throw 'Expected one native SpawnProjModifier class.' }
+        $members = @($spawnClasses[0].Members | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -or
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.EnumDeclarationSyntax] -or
+            ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'SpawnPos') -or
+            ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -cin @('Update', 'SpawnProjectile'))
+        })
+        foreach ($name in @('SpawnPos', 'Update', 'SpawnProjectile')) {
+            if (@($members | Where-Object { $_.Identifier.ValueText -ceq $name }).Count -ne 1) {
+                throw "Expected one native Spawn member: $name"
+            }
+        }
+        $memberTexts = @($members | ForEach-Object {
+            $memberName = if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+                $_.Declaration.Variables.Identifier.ValueText -join ','
+            } else { $_.Identifier.ValueText }
+            $spans.Add([ordered]@{file=$spawnPath;member=$memberName;
+                line=$_.GetLocation().GetLineSpan().StartLinePosition.Line + 1})
+            $spawnText.Substring($_.Span.Start, $_.Span.Length)
+        })
+        $modelRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($model).GetRoot()
+        $stub = @($modelRoot.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+            $_.Identifier.ValueText -ceq 'SpawnProjModifier'
+        })
+        if ($stub.Count -ne 1) { throw 'Expected one Spawn installation stub to replace.' }
+        $nativeClass = "public class SpawnProjModifier : MonoBehaviour {`n" + ($memberTexts -join "`n") + "`n}"
+        $model = $model.Remove($stub[0].Span.Start, $stub[0].Span.Length).Insert($stub[0].Span.Start, $nativeClass)
+        $roomPath = (Resolve-Path -LiteralPath $NativeRoomSource).Path
+        $roomText = [IO.File]::ReadAllText($roomPath)
+        $roomRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($roomText).GetRoot()
+        $roomClasses = @($roomRoot.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+            $_.Identifier.ValueText -ceq 'RoomHandler'
+        })
+        if ($roomClasses.Count -ne 1) { throw 'Expected one native RoomHandler class.' }
+        $selected = [Collections.Generic.List[string]]::new()
+        foreach ($name in @('activeEnemies', 's_tempActiveEnemies', 'GetRandomActiveEnemy')) {
+            $nodes = @($roomClasses[0].Members | Where-Object {
+                if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+                    return $_.Declaration.Variables.Identifier.ValueText -ccontains $name
+                }
+                return $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name
+            })
+            if ($nodes.Count -ne 1) { throw "Expected one native room member: $name" }
+            $selected.Add($roomText.Substring($nodes[0].Span.Start, $nodes[0].Span.Length))
+            $spans.Add([ordered]@{file=$roomPath;member=$name;
+                line=$nodes[0].GetLocation().GetLineSpan().StartLinePosition.Line + 1})
+        }
+        $modelRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($model).GetRoot()
+        $stub = @($modelRoot.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+            $_.Parent.Identifier.ValueText -ceq 'RoomHandler' -and $_.Identifier.ValueText -ceq 'GetRandomActiveEnemy'
+        })
+        if ($stub.Count -ne 1) { throw 'Expected one room random-query installation stub to replace.' }
+        $model = $model.Remove($stub[0].Span.Start, $stub[0].Span.Length).Insert($stub[0].Span.Start, ($selected -join "`n"))
+        $extraSources += Generated-Source 'SpawnProjectileTargetsTests.cs' ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SpawnProjectileTargetsTests.cs')))
+        $result.nativeExtraction = 'VERBATIM_MEMBERS; NO_NATIVE_BODY_REWRITES; BASELINE_PRODUCT_UNCHANGED'
+    }
     $fixture = Generated-Source 'PlayerProjectileTargetsTests.cs' $model
     $copies = [ordered]@{
         'HomingModifier.cs' = $NativeSource
@@ -207,7 +307,7 @@ try {
     $exe = Join-Path $Out 'PlayerProjectileTargetsTests.exe'
     $ownedPaths.Add($exe)
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-    $mainType = if ($Suite -eq 'Bore') { 'CerebralBoreTargetsTests' } else { 'PlayerProjectileTargetsTests' }
+    $mainType = if ($Suite -eq 'Spawn') { 'SpawnProjectileTargetsTests' } elseif ($Suite -eq 'Bore') { 'CerebralBoreTargetsTests' } else { 'PlayerProjectileTargetsTests' }
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize+',
         "/out:$exe", "/main:$mainType", "/reference:$(Join-Path $Out '0Harmony.dll')",
         "/reference:$(Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/System.dll')",
@@ -220,7 +320,7 @@ try {
     $testOutput = @(& $exe $mode 2>&1 | ForEach-Object { $_.ToString() })
     $result.testExit = $LASTEXITCODE
     $testOutput | Set-Content -LiteralPath (Join-Path $Out 'test.log') -Encoding utf8NoBOM
-    $prefix = if ($Suite -eq 'Bore') { 'CEREBRAL_BORE_TARGETS' } else { 'PLAYER_PROJECTILE_TARGETS' }
+    $prefix = if ($Suite -eq 'Spawn') { 'SPAWN_PROJECTILE_TARGETS' } elseif ($Suite -eq 'Bore') { 'CEREBRAL_BORE_TARGETS' } else { 'PLAYER_PROJECTILE_TARGETS' }
     $summaries = @($testOutput | Where-Object { $_ -match "^$prefix " })
     if ($summaries.Count -ne 1) { throw 'Expected one complete fixture summary.' }
     $summary = [regex]::Match($summaries[0], "^$prefix checks=(\d+) failures=(\d+) errors=(\d+) nativeUnity=false$")
@@ -320,7 +420,7 @@ finally {
         try {
             $resultPath = Join-Path $Out 'result.json'
             if (Test-Path -LiteralPath $resultPath) { throw 'Result path unexpectedly exists.' }
-            if ($Suite -eq 'Bore') {
+            if ($Suite -ne 'Homing') {
                 $spanPath = Join-Path $Out 'spans.json'
                 if (Test-Path -LiteralPath $spanPath) { throw 'Span path unexpectedly exists.' }
                 $spans | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $spanPath -Encoding utf8NoBOM

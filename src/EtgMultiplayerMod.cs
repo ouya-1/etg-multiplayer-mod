@@ -114,7 +114,7 @@ namespace EtgMultiplayer
         // 0.276.0 = **未部署**：玩家反馈币终态/图鉴/敌弹/开场与音乐失败缓存窄修；wire byte仍255。
         // 0.278.0 = 未部署：十一Past/Super原进度账，保Day kind1；wire255不变。
         // 0.281.0 = **未部署**：#940碎片/死亡附属记录携实际垂直力、高度及有符号launcher补偿；wire byte仍255。
-        public const string PluginVersion = "0.301.0";
+        public const string PluginVersion = "0.305.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1867,6 +1867,7 @@ namespace EtgMultiplayer
             TickNpcTransactions();
             // Instance lazily creates GameManager; only native startup may do that.
             if (!GameManager.HasInstance) return;
+            TickNpcGunslingTasks(false);
             // unscaled: keep the transport and ghosts alive even when the game
             // pauses itself (Time.timeScale = 0)
             float dt = Time.unscaledDeltaTime;
@@ -2202,6 +2203,7 @@ namespace EtgMultiplayer
         // physics, coroutines) and "gap to the next Update" (rendering, engine workers, transport).
         private void LateUpdate()
         {
+            TickNpcGunslingTasks(true);
             TickDoctorPresentation();
             PrepareRemoteBabyDragun();
             TickPastScene();
@@ -7234,8 +7236,16 @@ namespace EtgMultiplayer
             {
                 if (IsClient) HandleHeartStoragePacket(data);
             }
-            else if (type == MsgPlayerMesh) { if (IsClient) HandlePlayerMesh(data); }
-            else if (type == MsgPlayerMeshEnds) { if (IsClient) HandlePlayerMeshEnds(data); }
+            else if (type == MsgPlayerMesh)
+            {
+                PlayerShotOwnerLease lease;
+                if (IsClient) HandlePlayerMesh(data, out lease);
+            }
+            else if (type == MsgPlayerMeshEnds)
+            {
+                PlayerShotOwnerLease lease;
+                if (IsClient) HandlePlayerMeshEnds(data, out lease);
+            }
             else if (type == MsgWeaponDescriptor) { if (IsClient) AcceptWeaponDescriptorPacket(data); }
             else if (type == MsgWeaponDescriptorRequest) { if (IsClient) HandleWeaponDescriptorRequestFromHost(data); }
 
@@ -8190,6 +8200,7 @@ namespace EtgMultiplayer
         // 清理序列只有一处，不会再漂。调用者各自负责：落盘、通知对端、Steam teardown、linkError 文案、UI 去向。
         private void ResetLocalSessionState()
         {
+            RetireSessionRecovery();
             CloseCrestConversation(crestConversation);
             TickNpcResponses(true);
             TickNpcConversationLocks(true);

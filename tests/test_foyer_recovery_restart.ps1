@@ -91,6 +91,10 @@ foreach ($field in @($restartType.Members | Where-Object { $_ -is [Microsoft.Cod
 $retirement = @($restartType.Members | Where-Object { $_.Identifier.ValueText -ceq 'RetireFoyerRecovery' })
 if ($retirement.Count -gt 1) { throw 'Ambiguous RetireFoyerRecovery.' }
 if ($retirement.Count -eq 1) { $members['RetireFoyerRecovery'] = $retirement[0].ToString() }
+$sessionRetirement = @($restartType.Members | Where-Object { $_.Identifier.ValueText -ceq 'RetireSessionRecovery' })
+if ($sessionRetirement.Count -gt 1) { throw 'Ambiguous RetireSessionRecovery.' }
+if ($sessionRetirement.Count -eq 1) { $members['RetireSessionRecovery'] = $sessionRetirement[0].ToString() }
+$recoveryTail = if ($sessionRetirement.Count -eq 1) { 'RetireSessionRecovery' } else { 'RetireFoyerRecovery' }
 $installer = Read-Member $types['EtgMultiplayerLifecycle'] 'InstallLifecycleHooks'
 $patch = @($installer.Body.Statements | Where-Object { $_.ToString().Contains('GetMethod("QuickRestart", all)') })
 if ($patch.Count -ne 1) { throw 'Native QuickRestart hook missing or ambiguous.' }
@@ -98,11 +102,11 @@ $members['InstallFoyerRestartFixture'] = 'private static void InstallFoyerRestar
     'BindingFlags all = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;' + $patch[0].ToString() + '}'
 
 $mutations = @{
-    'host-checkpoint-retained' = @('RetireFoyerRecovery', 'continuingHostCheckpoint = null;', ';', 'host recovery retired host')
-    'peer-recovery-retained' = @('RetireFoyerRecovery', 'peer.recoveryRequired = false;', ';', 'peer recovery retired host')
-    'client-journal-retained' = @('RetireFoyerRecovery', 'pendingClientJournal = null;', ';', 'client journal retired client')
-    'client-continuation-retained' = @('RetireFoyerRecovery', 'ResetClientHostContinuation();', ';', 'client host continuation retired client')
-    'restore-attempts-retained' = @('RetireFoyerRecovery', 'checkpointNativeRestores.Clear();', ';', 'old restore attempts retired host')
+    'host-checkpoint-retained' = @($recoveryTail, 'continuingHostCheckpoint = null;', ';', 'host recovery retired host')
+    'peer-recovery-retained' = @($recoveryTail, 'peer.recoveryRequired = false;', ';', 'peer recovery retired host')
+    'client-journal-retained' = @($recoveryTail, 'pendingClientJournal = null;', ';', 'client journal retired client')
+    'client-continuation-retained' = @($recoveryTail, 'ResetClientHostContinuation();', ';', 'client host continuation retired client')
+    'restore-attempts-retained' = @($recoveryTail, 'checkpointNativeRestores.Clear();', ';', 'old restore attempts retired host')
     'skip-entry-retirement' = @('EnterFoyerRestart', 'RetireFoyerRecovery();', ';', 'host recovery retired host')
     'skip-packet-retirement' = @('HandleRestartFoyerPacket', 'RetireFoyerRecovery();', ';', 'no-player return retires recovery before character selection client')
     'double-foyer-coop' = @('EnterFoyerRestart', 'ResetCombatSession();', 'ResetCoopSession(); ResetCombatSession();', 'foyer ResetCoopSession executes once')

@@ -52,6 +52,8 @@
 | #1058 Gunsling客机临时挑战 | **PR1064合入、源码/离线3/3关闭，实机未验。** OwnerProfile上报原生目标，主机按King injection/fallback启动现组；离房保任务、清空退休。同层保快照序号、None记水位，避免结束拒收/UDP迟到重启。101项/八负控，追加定向133项旧14失败→0；compat293最终496源编译0错/102警告及独核成立。原完成只需目标清空，付款/后来TalkingPlayer奖励保留；真实Singleton调度/网络/效果未验。[证据](../../tests/gunsling-challenge-freeze.md)。 |
 | #1073 侍从满栏赠物来源 | **PR1075合入、源码/离线3/3关闭，实机未验。** 原Gift and End满active栏落地漏个人来源，现具名caller复用原来源链，保当前领取者/领取后Drop分享。旧82项10失败→新106/0；最终compat298组合499源编译0错/102警告及限定静核完成。另补#1065空rooms早返回保held/flags，未测耗时收益。[证据](../../tests/NpcPersonalRewardSources.md)。 |
 | #1081 甲虫清层概率 | **PR1082合入、源码/离线3/3关闭，实机未验。** 客机清层事实按本人真实资格更新五主层概率，原stat/ACK/去重及Used概率保留。53项旧5失败→0，最终compat300组合501源编译/独核完成；另空NPC待办免List分配，无实测性能收益。商店概率持久恢复另继续。[证据](../../tests/NpcBeetleProgressSources.md)。 |
+| #1096 秘密房Manuel满栏赠物 | **PR1097合入、源码/离线3/3关闭，实机未验。** 实际Tutorial Knight Intro FSM/Set Mode的Dave赠物补本人来源，保领取后Drop分享。旧82项10失败→新106/0，最终compat302组合501源编译及限定独核完成；这是秘密房赠物，不是教程Boss战。host真实sweep/client手调ObserveLocalDrop等边界见[证据](../../tests/NpcManuelRewardSources.md)。 |
+| #1076 Gunsling完整任务恢复 | **PR1079合入、源码/离线4/4关闭，实机未验。** Paid、四类型/fallback/已给枪实例、Gift三个实际完成点与未领地面、inactive原生FSM调度退出均限定核验；行为192/0、合法schema26/0、七有效负控，全票独核接受。最终含并行武器组合304完整502源编译过，CJ14接受13/12、HCP14；首次Init仅静核、首编译失败与旧suite缺口保留。[证据](evidence-npc-audit-20261115/gunsling-task-recovery-results.md)。 |
 | #1052 六个旧验证入口 | **PR1056合入，工具/源码离线3/3关闭，实机未验。** 五现役runner移除工具hash门、明示输入/独占输出，七结果场景沿真实共享提取；API compile退役。正控97/46/64/350/178/86均零失败、53负控检出、独核接受；初编译/异常失败保留，不改历史实测。[当前维护证据](issue10-dsh-transaction-review-20261013.md)。 |
 
 个人奖励r1的469/2保留：旧全局协程计数混入源箱动画，改真实owner/销毁模型后另记r3。七有效负控为r2四+r3三；r2另三项目标失败后异常曾误记检出，已修runner但保留ERROR。最终main组合已独立477/419/61正控及497源编译。r1输出`%TEMP%/etgm-npc-personal-check-20261115-positive`的cleanup活跃消费者阻断保留不重试，后续consumer0不抹旧阻断，无当时PID不判唯一原因。
@@ -59,6 +61,8 @@
 392旧r1的52/0不覆盖距离/激活缺陷；首schema19/0嵌套交易长度0不合法，修真实codec后另记21/0，不代历史磁盘/非空交易。Ox来源#1091/WIP PR1093为0/4：r3删除无绑定Dumbwaiter接线，但独核发现415/416真实掉坑销毁后反复重造；r4 `ea90fe4d`记录自然消失终态，尚待续审与独立夹具，未编译/测试，不记通过。Gunsling#1076/PR1079仍0/4，正合schema14/远房生命周期；独立只读发现旧12/13夹具公共载荷仍是假格式、inactive用例未覆盖目标房监听空档及新Teleporter提取依赖未齐，已交作者修正，未实际编译不能记编译失败。涵盖已付款未结束对话、四任务、失败及待领已领。商店货位/偷窃/免费额度、甲虫概率及HCP本人状态恢复隔离实现；医生纯显示候选须闭合本地服务优先/实际终态/迟到显示，不改本人治疗，未证断线永久留锁不扩修。
 
 补读其余21个bundle后，NPC前缀索引新增31个FSM对象/57动作类；另按真实TalkDoerLite组件扫描安装bundle，定位112个绑定，包含8个非NPC前缀对象。唯一未解析脚本引用为brave_resources_001的unity default resources外部资源，不冒完整覆盖。资产名称/数量仅导航；教程链、矿洞Manfred决斗与鼠偷取仍逐处核真实触发和现役消费者。Past控制器已有专用接管，不能因通用NPC表无名字报缺陷。详见[外围记录](evidence-npc-audit-20261115/peripheral-services.md)。主线已正常接入并行PR1080（`2fe41037`，compat301），未重复任何旧测试。
+
+最新独立执行：Ox r4 `ea90fe4d`完整502源编译0错102警告、产品独核接受，新夹具18case150/0与七有效负控完成，待夹具独核/最终schema。Gunsling首夹具CS0172失败保，修真实WorldCenter Vector2模型后`49cf8a8c`行为9case192/0、合法schema26/0，七变异目标失败2/13/2/2/8/26/1且errors0；全票独核接受、`dedd790a`含Manuel302的303组合502源编译过，正补无task旧提取消费依赖并合新主线。首次Init只静核未执行。医生#1100/PR1102的503源编译、77/0及四负控保留，首CS1739保；独核发现同进程重连漏上报离线终态，正返修，0/3。商店#1101/PR1103为0/4，502源编译过，专测在写；普通生成时序不足以支持远房Start死锁猜测，不加防护。Blockner#1106/PR1107具名开战/战后/完成旗候选503源编译过，0/3待专测/独核。都不是实机或像素/声音验收。Manuel已PR1097合关，当前NPC二十三票，不是全量分母。
 
 r1夹具归因已用保留scratch与当前文件直接diff确认：旧全局协程计数混入源箱动画，销毁源箱未停止它；新版按MonoBehaviour owner计数、销毁时取消源协程，并检查载体实际m_isSpawning。产品未加guard；新执行待回，不以模型修正倒改r1失败。
 

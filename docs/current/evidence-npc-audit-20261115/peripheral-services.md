@@ -45,7 +45,7 @@ InteractableLock:61生成后分配→DungeonData:2048敌人AdditionalSimpleItemD
 
 另正常生成setup读到的40500/40501及Forge统计可能来自主机覆盖，但CurrentRobotArmFloor仍为本人，阶段不同会错误抑制或启用来源；续局覆盖也须核。#1035只解决实际已持物，静默恢复415不能补首次动态416。正常退出已保存减后任务层数时不会重生原阶段，不能误报必坏；仅journal先存持有零而原生任务阶段未保存的中断窗口缺绝对阶段证据。完整修法在独立树处理本人资格、主机真实携带/死亡与待领来源、组合绝对阶段，保已持装配，不新建通用任务框架。Dumbwaiter未发现发行资产绑定，不用作现役绕路。
 
-现关联#1091/WIP PR1093，0/4。独核进一步确认415/416实际RespawnsIfPitfall=false；原生AI坑伤→HandleRewards/HandleLootPinata→SpawnItem→Debris FallIntoPit销毁，候选r3会误认未生成而无限重造。r4用同一来源State4记录真实已生成后消失，沿Report/Snapshot/journal保留，不写Taken/Combined、不改防坑；区别首次C#空引用与Unity已销毁引用，清理/恢复语义仍待续审。当前只候选提交和安全检查，无编译/新专测/实机结果。
+现关联#1091/WIP PR1093，0/4。独核确认415/416实际RespawnsIfPitfall=false；原生AI坑伤→HandleRewards/HandleLootPinata→SpawnItem→Debris FallIntoPit销毁，候选r3会误认未生成而无限重造。r4用同一来源State4记录真实已生成后消失，沿Report/Snapshot/journal保留，不写Taken/Combined、不改防坑；产品完整限定静核接受。独立18case150/0及七个有效负控、502源编译完成，夹具核和最终schema整合仍待；没有实机/真实坑伤死亡结论，专测只执行奖励/掉落物坑销毁两段。
 
 ## 补充组件与场景导航
 
@@ -55,8 +55,10 @@ InteractableLock:61生成后分配→DungeonData:2048敌人AdditionalSimpleItemD
 |---|---|
 | 非NPC前缀8对象 | robot past的emperor/welcome_bot_01、Cop同伴、hunchie/squintie/beakie三巫、CultistBaldBowLeft_cutout及Shopkeep。三巫投枪沿既有TossCurrentGunInPot；Past已有PastSceneController具名接管。名字缺席不等于没有同步，须核各自实际消费者。 |
 | 教程 | base_tutorial十个Knight FSM；SpawnChest/SpawnEnemies/BecomeHostile/EndHositlity/Room等启用动作。现Floors允许tt_tutorial索引0，客机本地AI仍隔离；HostileObject回切和房门链需实际FSM/房型核查，暂不以动作存在开缺陷票。 |
-| 矿洞ManfredRival | base_mines真实FSM含决斗变敌/退敌、聚拢玩家、生成敌人及BecomeGhost。发行房型可达性、战斗完成/重置和现役复制消费者仍独立只读核，不宣称已证坏。 |
+| 矿洞ManfredRival | 已确认为Blockner，五矿洞flow正常注入且无coop排除，前置2000=true/2002=false/到达矿洞>1。客机确认缺主机开战请求、战后NPC缺roomCleared/HostileObject接续、2002死亡旗漏消费者。已#1106/WIP PR1107，具名完整链候选503源编译过，专测和独核未完成，0/3。 |
 | CryoButton | CallGenericTalkDoerCallback实际连接Crest/Elevator/SecretFloor/Hell保存退出；已有流程Cryo分流，不能误当普通NPC路线请求遗漏。 |
 | 鼠偷取 | shared_base_001真实ThievingRatGrabby携TargetObject，原生按近距/房间及IgnoredByRat决定偷取。现TrackPickup明确设置IgnoredByRat及领取后清标；这会避开共享装备偷取，但是否属既定所有权政策须回查，不能直接删除。个人服务来源与未注册消耗品另须核。 |
 
 只读输出保留于本轮ignored build目录供后续定位，未提交资产或反编译内容；未跑游戏、未使用WINDOW。
+
+医生#1100/WIP PR1102原候选77/0和四负控、503源编译已完成；独核发现同进程重连不走recoveryRequired，现仅挂恢复握手的RepublishLocalDoctorPresentation漏报离线期间实际完成终态。已返作者修真正重新分席/楼层ready入口，原通过范围不扩大，0/3。Shop#1101/PR1103为0/4，502源编译过、独立专测在写；远房Start死锁猜测经普通生成时序核不足以成立：全房先激活、Start只跨帧等生成结束、房处理受loading门，不因理论风险加guard。
