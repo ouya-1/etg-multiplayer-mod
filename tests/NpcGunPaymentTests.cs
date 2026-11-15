@@ -173,6 +173,28 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
 #if NPC_CONTRIBUTIONS
+        private sealed class NpcShopPersonal { }
+        private sealed class NpcShopRecovery { }
+        private static void WriteNpcShopPersonal(System.IO.BinaryWriter writer, NpcShopPersonal saved)
+        {
+            if (saved != null) throw new NotSupportedException("No personal shop state in gun-payment fixture");
+            writer.Write(false);
+        }
+        private static NpcShopPersonal ReadNpcShopPersonal(System.IO.BinaryReader reader)
+        {
+            if (reader.ReadByte() != 0) throw new NotSupportedException("No personal shop state in gun-payment fixture");
+            return null;
+        }
+        private static void WriteNpcShopRecovery(System.IO.BinaryWriter writer, NpcShopRecovery saved)
+        {
+            if (saved != null) throw new NotSupportedException("No shop state in gun-payment fixture");
+            writer.Write(false);
+        }
+        private static NpcShopRecovery ReadNpcShopRecovery(System.IO.BinaryReader reader)
+        {
+            if (reader.ReadByte() != 0) throw new NotSupportedException("No shop state in gun-payment fixture");
+            return null;
+        }
         private sealed class NpcJailRecovery { }
         private static void WriteNpcJailRecovery(System.IO.BinaryWriter writer, NpcJailRecovery saved)
         {

@@ -52,6 +52,10 @@ namespace EtgMultiplayer
         private void ApplyDrillParticipant(DrillRoomEvent value, DrillTransitionContext context) { participantApplications++; }
         private void RestoreNpcOxItems(ClientJournalRestore restore) { }
         private void RestoreNpcJailRecovery(ClientJournalRestore restore) { }
+        private sealed class NpcShopRecovery { }
+        private NpcShopRecovery CaptureNpcShopRecovery(PlayerController player) { return null; }
+        private void RestoreNpcShopRecovery(ClientJournalRestore restore)
+        { if (restore.snapshot.shop != null) throw new NotSupportedException("No shop state in teleporter fixture"); }
         private Guid wireSessionId = Guid.NewGuid(), runId = Guid.NewGuid();
         private readonly Guid hostIdentity = Guid.NewGuid();
         private bool settlementFinalized, localDowned, clientRecoveryRequired;
@@ -100,6 +104,7 @@ namespace EtgMultiplayer
             public Vector2 position;
             public RecoveryInventory inventory;
             public NpcJailRecovery jail;
+            public NpcShopRecovery shop;
             public readonly List<int> npcContributions = new List<int>(), grants = new List<int>();
             public object npcTransactions;
             public bool ended;

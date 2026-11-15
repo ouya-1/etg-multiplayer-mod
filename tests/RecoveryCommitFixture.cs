@@ -42,6 +42,10 @@ namespace EtgMultiplayer
         }
 
 #if RECOVERY_COMMIT
+        private ClientJournalRestore pendingTeleporterJournalPosition;
+        private void RestoreNpcShopRecovery(ClientJournalRestore restore)
+        { if (restore.snapshot.shop != null) throw new NotSupportedException("No shop state in recovery commit fixture"); }
+        private void CancelNpcShopRecovery(ClientJournalRestore restore) { }
         private void RestoreNpcOxItems(ClientJournalRestore restore) { }
         private void RestoreNpcJailRecovery(ClientJournalRestore restore) { }
         // NPC codecs and identity admission are explicit boundaries of this fixture.

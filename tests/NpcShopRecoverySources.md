@@ -2,9 +2,9 @@
 
 refs #10。基线 `3333de2a`，隔离树 `etgm-npc-shop-recovery-20261115`，分支 `fix/npc-shop-recovery-20261115`。
 
-本轮为产品源码及设计冻结输入；未编译、未运行专测/负控/实机、未提交或开票。没有新增可执行fixture或runner；本文件是来源设计和待验清单，不能当测试结果。下列验收项均待独立执行，不把源码核对算通过。没有使用WINDOW。
+本轮为产品源码及设计冻结输入；未编译、未运行专测/负控/实机，未push或改票面。没有新增shop专测fixture或runner；本文件是来源设计和待验清单，不能当测试结果。下列验收项均待独立执行，不把源码核对算通过。没有使用WINDOW。
 
-503中断后的已有编辑已保留。2026-11-15只读fetch核到main `57676130`，主线通知compat301/CJ13；本树尚未merge，仍为上述基线。Beetle首次consumer已由PR1082合入，本树不重复，最终schema/compat待统一协调。
+503中断后的已有编辑已保留并明确路径提交为`27a1528b`。随后正常merge指定main `57676130`，提交`c38cb5a4`；唯一冲突在ResetLocalSessionState，保main删除重复ResetCoopSession及shop新增ResetNpcShopRecovery。teleporter的Capture/Commit接线完整保留，未手搬未入main的Gunsling候选。Beetle首次consumer和空action优化随main进入，未重复实现。fetch时origin/main已前进至`5b3091eb`，本轮按明确指定目标合并，未纳入后续提交。
 
 ## 范围
 
@@ -58,17 +58,17 @@ Beetle资源为 `shared_auto_001` 的 `NPC_Beetle_Merchant_Foyer`，BaseShop typ
 
 - 新产品：`src/EtgMultiplayerNpcShopRecovery.cs`。
 - 既有接线：`src/EtgMultiplayerNpcInteraction.cs`、`src/EtgMultiplayerRecoveryJournal.cs`、`src/EtgMultiplayerRecoveryCommit.cs`、`src/EtgMultiplayerReconnect.cs`、`src/EtgMultiplayerHostCheckpointState.cs`、`src/EtgMultiplayerHostContinuation.cs`、`src/EtgMultiplayerMod.cs`。
-- 唯一新增测试目录文件：本来源设计文档。未创建`NpcShopRecoveryTests.cs`/runner，未改共享fixture，未生成DLL/测试目录。当前只能交源码/设计独核，不能宣称专测冻结或可部署。
+- 唯一新增测试目录文件：本来源设计文档。未创建`NpcShopRecoveryTests.cs`/runner；九份既有fixture补无shop依赖，见下节。未生成DLL/测试目录。当前是供独立完整编译/源码审查的提交，不能宣称编译通过、专测冻结或可部署。
 
 ## 主线schema协调（未完成，不能部署）
 
-本树没有修改 `ClientJournalFormat=13`、`HostCheckpointFormat=14`、`compat297/0.297.0`。当前新增尾部只是整合草位：CJ在jail后追加shop；CheckpointPlayer在npcTransactions后追加personal。主线须与Gunsling14、Ox后续一起分配最终顺序/格式/compat，然后才生成可执行候选。
+本树合并后保持 `ClientJournalFormat=13`、`HostCheckpointFormat=14`、`compat301/0.301.0`，没有自行增号。当前新增尾部只是整合草位：CJ在jail后追加shop；CheckpointPlayer在npcTransactions后追加personal。主线须与Gunsling14、Ox后续一起分配最终顺序/格式/compat，然后才生成可部署候选。
 
 旧CJ12无jail/shop，旧CJ13无shop，均保null未知；旧HCP个人无shop也保null，保原有行为，不能猜成全新概率。格式放行只在主线已有UnpackRecoveryFile入口完成，不自建schema框架。原kind和完整性逻辑保持。
 
 ## 共享fixture依赖提示
 
-没有擅改共享fixture。下列现役提取入口会新增依赖，应由整合者最小接线；无shop场景用明确null/无shop替身，shop专测必须真实实现与codec。
+依用户授权，以下现役提取入口的既有fixture已最小接线；无shop场景使用null/缺块替身，非空shop输入明确不支持，不代shop真实实现或codec验收。没有运行这些入口，也没有改历史fixture或hash脚本。
 
 - `test_npc_jail_key.ps1`、`test_npc_ox_recovery.ps1`：CaptureClientJournal/RestoreClientJournalTransaction/CleanupClientRecoveryStage新增shop捕获、安装和取消方法。
 - `test_recovery_journal_income.ps1`、`test_recovery_floor_receipt.ps1`、`verify_recovery_journal_spans.ps1`及依赖它的completion/handshake入口：真实journal类型/codec和预加载增加shop成员/方法。
@@ -77,7 +77,11 @@ Beetle资源为 `shared_auto_001` 的 `NPC_Beetle_Merchant_Foyer`，BaseShop typ
 - `test_ark_route.ps1`：PrepareRecoveryForFloorLoad增加个人块消费。通用ApplyCheckpointNativeContext保持原接口，NpcRainbowMode/Shortcut直接调用它的语义不改；真实HCP事务外围增加本人覆盖。
 - 需要实际完整编译确认所有声明/提取消费者；本次没有运行或宣称通过。
 
-实际需接线的共享声明位置：`NpcJailKeyTests.cs`、`NpcOxRecoveryTests.cs`、`RecoveryJournalIncomeTests.cs`、`RecoveryCommitFixture.cs`、`RecoveryHostContinuationTests.cs`、`RecoverySaveSlotTests.cs`、`NpcGunPaymentTests.cs`、`ArkRouteTests.cs`。SaveSlot提取ResetLocalSessionState还新增ResetNpcShopRecovery依赖；gun-payment同时提取CJ与CheckpointPlayer，两个codec尾部均受影响。验收时须区分整文件声明新增依赖和真实schema断言变化；含旧hash验证的历史入口未运行。
+实际修改九份：`NpcJailKeyTests.cs`、`NpcOxRecoveryTests.cs`、`RecoveryJournalIncomeTests.cs`、`RecoveryCommitFixture.cs`、`RecoveryInventoryFailureTests.cs`、`RecoverySaveSlotTests.cs`、`NpcGunPaymentTests.cs`、`ArkRouteTests.cs`、`TeleporterEyeTests.cs`。HostContinuation所用CheckpointPlayer声明实际在RecoveryInventoryFailureTests，未改RecoveryHostContinuationTests。SaveSlot的capture提供仅供既有newRun字段赋值的空个人对象，writer显式编码缺块，不验shop个人值；ResetLocalSessionState新增reset空入口。gun-payment同时提取CJ与CheckpointPlayer，两个codec尾部都只接受缺块。TeleporterEye保真实位置链，仅新增shop capture=null/restore空边界。
+
+main的teleporter新增Capture/Commit引用也影响上述旧夹具：income/save-slot/jail补明确无teleporter位置的tick/字段，Ox补对应事务字段；这些不是teleporter行为测试。jail schema截断反例改为同时去掉空shop尾字节及jail末字节，仍检验截断jail拒绝，未改变旧12历史writer或合法nested codec。
+
+冻结检查只做Git差异、现役gitea_sync安全检查和C#5语法解析（partial及九fixture共十文件，零语法错误）；没有语义绑定/编译或行为证据。全合并diff-check命中main已存在证据JSON的CRLF，保历史文件不改；候选相对main的diff-check通过。专用partial为937行/38方法，RestoreNpcShopState为180行；其货位重建、keeper状态/FSM及Bello动画处理是独立复杂度审查重点。本轮未为缩行另建通用框架，也未扩展产品范围。
 
 ## 待独立验收
 

@@ -609,6 +609,27 @@ namespace EtgMultiplayer
         private static int CaptureRecoveryChallengeMode() { return 0; }
         private static byte CaptureNpcOxItems(PlayerController player) { return 0; }
         private static void RestoreNpcOxItems(ClientJournalRestore restore) { }
+        private sealed class NpcShopPersonal { }
+        private sealed class NpcShopRecovery { public NpcShopPersonal personal; }
+        private static NpcShopRecovery CaptureNpcShopRecovery(PlayerController player) { return null; }
+        private static void WriteNpcShopRecovery(BinaryWriter writer, NpcShopRecovery saved)
+        {
+            if (saved != null) throw new NotSupportedException("No shop state in jail fixture");
+            writer.Write(false);
+        }
+        private static NpcShopRecovery ReadNpcShopRecovery(BinaryReader reader)
+        {
+            if (reader.ReadByte() != 0) throw new NotSupportedException("No shop state in jail fixture");
+            return null;
+        }
+        private static void RestoreNpcShopPersonal(PlayerController player, NpcShopPersonal saved)
+        { if (saved != null) throw new NotSupportedException("No personal shop state in jail fixture"); }
+        private void RestoreNpcShopRecovery(ClientJournalRestore restore)
+        { if (restore.snapshot.shop != null) throw new NotSupportedException("No shop state in jail fixture"); }
+        private void CancelNpcShopRecovery(ClientJournalRestore restore) { }
+        private ClientJournalRestore pendingTeleporterJournalPosition;
+        private void TickTeleporterJournalPosition()
+        { if (pendingTeleporterJournalPosition != null) throw new NotSupportedException("No teleporter position in jail fixture"); }
         private static void ValidateNpcContributionJournal(ClientRecoveryJournal journal)
         { if (journal.npcContributions.Count != 0) throw new NotSupportedException(); }
         private static bool ParseConnectTarget(string text, int port, out System.Net.IPEndPoint endpoint)
@@ -635,6 +656,8 @@ namespace EtgMultiplayer
             public PlayerController player;
             public ClientRecoveryJournal snapshot, journal;
             public int floor; public bool started, completed, failed;
+            public bool positionPending;
+            public Vector2 positionBeforeRoomReplay;
             public readonly List<GameObject> created = new List<GameObject>();
             public readonly Dictionary<int, PendingDrop> drops = new Dictionary<int, PendingDrop>();
             public object contributions, trades;
@@ -1076,9 +1099,9 @@ namespace EtgMultiplayer
                 Check(journal != null && journal.jail != null && journal.jail.npcs.Count == 1
                     && journal.jail.npcs[0].mode == "modeFirstDungeon" && journal.jail.npcs[0].talked && journal.jail.npcs[0].hasTalked,
                     "v13 retains saved NPC mode and conversation fields");
-                Array.Resize(ref payload, payload.Length - 1);
+                Array.Resize(ref payload, payload.Length - 2);
                 Check(DecodeClientJournal(UnpackRecoveryFile(2, PackRecoveryFile(2, payload))) == null,
-                    "truncated present jail extension is rejected after valid file framing");
+                    "truncated present jail extension before absent-shop suffix is rejected after valid file framing");
             });
             Run("journal-format-boundary", delegate {
                 EtgMultiplayerPlugin plugin = Fresh(true); ClientRecoveryJournal journal = plugin.CaptureClientJournal();

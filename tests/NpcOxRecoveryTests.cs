@@ -378,6 +378,14 @@ namespace EtgMultiplayer
     {
         private const int NpcJailKeyId = 392;
         private void RestoreNpcJailRecovery(ClientJournalRestore restore) { }
+        private sealed class NpcShopPersonal { }
+        private sealed class NpcShopRecovery { public NpcShopPersonal personal; }
+        private static void RestoreNpcShopPersonal(PlayerController player, NpcShopPersonal saved)
+        { if (saved != null) throw new NotSupportedException("No personal shop state in Ox fixture"); }
+        private void RestoreNpcShopRecovery(ClientJournalRestore restore)
+        { if (restore.snapshot.shop != null) throw new NotSupportedException("No shop state in Ox fixture"); }
+        private void CancelNpcShopRecovery(ClientJournalRestore restore) { }
+        private ClientJournalRestore pendingTeleporterJournalPosition;
         public static EtgMultiplayerPlugin Instance;
         private const byte RecoveryKindNpcHost = 4;
         private const ushort NpcHostJournalFormat = 2;
@@ -394,6 +402,7 @@ namespace EtgMultiplayer
             public int floor, nextDrop;
             public Vector2 position;
             public RecoveryInventory inventory;
+            public NpcShopRecovery shop;
             public readonly List<int> grants = new List<int>();
             public readonly List<int> drops = new List<int>();
         }
@@ -406,6 +415,8 @@ namespace EtgMultiplayer
             public ClientRecoveryJournal snapshot, journal;
             public int floor;
             public bool started, completed, failed;
+            public bool positionPending;
+            public Vector2 positionBeforeRoomReplay;
             public readonly List<GameObject> created = new List<GameObject>();
             public readonly Dictionary<int, PendingDrop> drops = new Dictionary<int, PendingDrop>();
             public object contributions, trades;

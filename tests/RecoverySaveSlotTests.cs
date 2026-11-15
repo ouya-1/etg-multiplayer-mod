@@ -98,6 +98,38 @@ namespace EtgMultiplayer
     }
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class NpcShopPersonal
+        {
+            public float stealChance;
+            public int stolen;
+            public bool empty, thief;
+        }
+        private sealed class NpcShopRecovery { public NpcShopPersonal personal; }
+        private static NpcShopPersonal CaptureNpcShopPersonal(PlayerController player) { return new NpcShopPersonal(); }
+        private static NpcShopRecovery CaptureNpcShopRecovery(PlayerController player) { return null; }
+        private static void WriteNpcShopPersonal(BinaryWriter writer, NpcShopPersonal saved) { writer.Write(false); }
+        private static NpcShopPersonal ReadNpcShopPersonal(BinaryReader reader)
+        {
+            if (reader.ReadByte() != 0) throw new NotSupportedException("No shop personal codec in save-slot fixture");
+            return null;
+        }
+        private static void WriteNpcShopRecovery(BinaryWriter writer, NpcShopRecovery saved)
+        {
+            if (saved != null) throw new NotSupportedException("No shop state in save-slot fixture");
+            writer.Write(false);
+        }
+        private static NpcShopRecovery ReadNpcShopRecovery(BinaryReader reader)
+        {
+            if (reader.ReadByte() != 0) throw new NotSupportedException("No shop state in save-slot fixture");
+            return null;
+        }
+        private static void RestoreNpcShopPersonal(PlayerController player, NpcShopPersonal saved)
+        { if (saved != null) throw new NotSupportedException("No shop restore in save-slot fixture"); }
+        private void ResetNpcShopRecovery() { }
+        private sealed class FixtureTeleporterPosition { public ClientRecoveryJournal snapshot; }
+        private FixtureTeleporterPosition pendingTeleporterJournalPosition;
+        private void TickTeleporterJournalPosition()
+        { if (pendingTeleporterJournalPosition != null) throw new NotSupportedException("No teleporter position in save-slot fixture"); }
         private sealed class NpcJailRecovery { }
         private static NpcJailRecovery CaptureNpcJailRecovery(PlayerController player) { return null; }
         private static void WriteNpcJailRecovery(BinaryWriter writer, NpcJailRecovery saved)
