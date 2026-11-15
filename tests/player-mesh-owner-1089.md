@@ -36,11 +36,19 @@ pwsh -NoProfile -File tests/test_player_mesh_owner_temp.ps1 -Out "$env:TEMP/etgm
 
 ## 组合依赖边界
 
-Admission共享模型已有`HitHistory`和`hitHistories`，新runner同时排除二者，使用`PlayerMeshOwnerBoundary.cs`的定义。成员来源列表显式传入`Select-Members`，元数据构造与Add分行；异常保存类型、调用栈与InvocationInfo。r1/r2/r3均在编译前失败，不计行为证据，原TEMP结果保留；executor报告r3停在元数据构造、尚未执行Add，已反驳List为空猜测，null具体属性待定位。r3清理疑有活跃消费者，由executor报告范围，不绕过保护删除。
+Admission共享模型已有`HitHistory`和`hitHistories`，新runner同时排除二者，使用`PlayerMeshOwnerBoundary.cs`的定义。成员来源列表显式传入`Select-Members`，元数据构造与Add分行；异常保存类型、调用栈与InvocationInfo。r1/r2/r3均在编译前失败，不计行为证据，原TEMP结果保留；executor节点诊断确认PS读到的`SyntaxTree`为null，改用有效的`GetLocation().GetLineSpan()`，List为空猜测已反驳。r3仅四份git日志与result，无生成物残留，原active-consumer清理BLOCKED保留，不重试删除。r4实际通过提取和7项candidate AST，编译CS0102未跑行为：大小写不敏感选择把`PlayerVitals`类型及`playerVitals`字段一并提取。选择改为`-ccontains`，保留Boundary唯一字典与真实DTO；修后静态展开当前/真基线全部编译边界，仅有合法ObserveDestroy partial声明/实现配对，无其他重名冲突，不代编译通过。
 
 非mesh的Production、Model、AfterImage、Lease和LegacyLease五份边界只增加空`RetirePlayerMeshes(int slot)`。LegacyLease由Render、DelayStep、Allocations复用；Production也由Relay/Admission/Recovery入口复用。只满足真实lease新增调用的编译依赖，不模拟mesh退休，也不以此证明mesh效果。HybridSourceClock、AllocA1Pilot和ReflectionPause仅抽取头部/源时钟成员，不含退休方法，无需增加此桩。旧runner的hash/环境限制未在本轮治理，未运行任何入口。
 
 旧`test_player_mesh_lease_temp.ps1`保留#849/#987全部用例和真负控要求，按实际End方法签名选择新旧切片。新签名侧额外原文提取共享owner接纳、有效性、退休及销毁成员（包含所有Try重载）；`PlayerMeshLeaseOwnerBoundary.cs`仅提供固定已接纳host0、floor4、binding10、session/epoch和整数transport handle，并将旧单参调用接至真实新签名。此边界不执行Hello/envelope/rebind，相关行为仍属本票22例；旧签名负控不引入新owner依赖。新增生成切片与负控lease源码输出均登记原finally清理，未改变旧断言或旧结果。
+
+## 原生反射消费者源码适配
+
+本轮只静读和编辑，未编译或运行原生入口，不增加产品重载。`FourPlayerMeshesScenario.MeshInvoke`对mesh/End传入`{ packet, null }`承接out lease；进程内M01/M02从真实`PlayerShotPeer(slot)`读取已接纳peer的非零binding，仅在该同步调用中设置并finally恢复`currentEnvelopeBinding`。不创建peer、不改名册/binding表、不改session/floor/recovery门；缺owner时明确报错。此矩阵是接收边界注入，未经过实际envelope解析，不能记为网络接纳证据。其余反射调用不变。
+
+四端定向UDP原由host0发送内层slot1，经`WrapWorldPacket`却使用host binding，当前合同下不合法；改为host发送自身slot0，仍由slot3观测，保留原交错/重复/计数断言及实际`SendWorldPacket`→envelope→接收链。查找发送目标与参数使用名册中的真实`PeerHandle`，不再把peers键强转`IPEndPoint`。该用例仅覆盖host直接发送，不冒称B→host→C中继。
+
+`PlayerMeshRuntimeTests`经共享`RuntimeSmokeTests.Invoke`仅补第二个out参数；未伪造合法owner输入。其上游`PrepareLifeFixture`/`AddLifePeer`仍是旧UDP字段、`IPEndPoint`键及未登记binding的隔离模型，也没有当前wire-session/envelope接纳合同。`run_runtime_smoke.ps1`已明确退役并exit 2（见`runtime-smoke-status.md`）；本差量不恢复它，不把这些旧原生用例标为可运行或通过。合法身份下的当前覆盖仍由#1089独立fixture提供；本节仅记录源码接口维护与未验边界。
 
 ## 输出与清理
 
