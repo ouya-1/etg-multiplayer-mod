@@ -127,15 +127,12 @@ try {
     & $extractor -Source $source -Out $projectionPath -Members $members -Usings @('System.IO', 'System.Net', 'System.Reflection')
     $projection = [IO.File]::ReadAllText($projectionPath)
     $completion = [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerRecoveryCompletion.cs'))
-<<<<<<< HEAD
-=======
     if ($NegativeControl -eq 'old-damage-order') {
         $completion = Replace-Once $completion 'RestoreCoopPlayerNative(player, false, ownsSnapshot, completion.nativeDamage,' (
             'if (ownsSnapshot) completion.nativeDamage = completion.coopDamage;' + "`n                " +
             'RestoreCoopPlayerNative(player, false, ownsSnapshot, completion.coopDamage,')
         $result.mutation = 'Restore exactly the pre-1098 expected-value assignment and helper argument in generated completion only.'
     }
->>>>>>> origin/main
     if ($CloneRecovery) {
         $commitPath = Join-Path $source 'EtgMultiplayerRecoveryCommit.cs'
         $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($commitPath))
