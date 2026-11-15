@@ -117,7 +117,7 @@
 
 ### #1087 / 草稿PR1088：同高亮仍提交恢复角色
 
-基线`2fe41037`，隔离树`etgm-flow-recovery-character-highlight-20261115`。原Foyer.CurrentSelectedCharacterFlag每帧反映高亮，不能证明玩家已创建；SelectRecoveredCharacter的同高亮早退可使恢复一直player-missing，低余额Eevee/Gunslinger也无法普通确认。已去错误早退，保现有免费恢复提交/解锁资格，日志只在高亮不同时输出。旧cost夹具把该缺陷记为PASS，正在纠正并补真实负控；0/3（+0），不改原#494证据。未实机/部署/发行，未用WINDOW。
+基线`2fe41037`，隔离树`etgm-flow-recovery-character-highlight-20261115`。原Foyer.CurrentSelectedCharacterFlag每帧反映高亮，不能证明玩家已创建；SelectRecoveredCharacter的同高亮早退可使恢复一直player-missing，低余额Eevee/Gunslinger也无法普通确认。已去错误早退，保现有免费恢复提交/解锁资格，日志只在高亮不同时输出。旧cost夹具错误PASS预期已纠正，历史保留。完整原创建/费用方法组合45/0；重加错误早退为45/12目标失败，runner原FAIL保；最终合菜单组合501源0错/102警告，产品/夹具独核完成，3/3（+3）仅源码离线。[证据及替身边界](evidence-flow1087-20261115/verification.md)。不改原#494证据，未实机/部署/发行，未用WINDOW。
 
 取消加入另已确认pendingClientJournal残留可阻塞随后自建房出发，Connecting清manualPeer前也缺现有leave通知；正核最小退出清理与Steam边界，未实施不先开票。
 
