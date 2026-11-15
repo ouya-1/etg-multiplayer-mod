@@ -216,7 +216,6 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private bool LobbyAdmissionsClear() { return true; }
         private bool LobbyExclusiveWorkClear() { return true; }
-        private byte ConnectedLobbyMembers() { return lobbyMembers; }
         private bool SetSteamRoomJoinable(bool value, string reason) { return true; }
         private void SendLobbyState() { }
         private void NoteLobbyEvent(string text) { }
@@ -225,7 +224,6 @@ namespace EtgMultiplayer
         private void SetOwnLobbyReady(bool value) { if (!value) lobbyReady &= (byte)~(1 << mySlot); }
         private void UpdateLobbyHolds() { }
         private void NoteMemberMaskChange(byte before, byte after) { }
-        private void ResetLobbyReadiness() { lobbyReady = 0; }
         private void CollectLobbyCharacterMask() { }
         private int FirstConflictSlot(byte conflicts) { return 0; }
         private bool LobbyBindingsValid() { return true; }

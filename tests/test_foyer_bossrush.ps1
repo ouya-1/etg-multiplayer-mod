@@ -8,7 +8,7 @@ param(
     [ValidateSet('none', 'ordinary-bypass', 'ordinary-paid', 'payment', 'rotation', 'departing',
         'renderer', 'selection', 'client', 'member', 'commit', 'timer', 'frozen-entry', 'foot',
         'expiry', 'reset', 'ack', 'countdown', 'start-mode', 'start-shortcut-floor',
-        'start-shortcut-first', 'client-payment')]
+        'start-shortcut-first', 'client-payment', 'readiness-reset')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -78,7 +78,8 @@ $members = [ordered]@{}
 foreach ($name in @('ObserveFoyerSlot', 'IsMainFoyerDoor', 'FoyerAssemblyPoint', 'FoyerAssemblyMask', 'EvaluateFoyerGate', 'TickFoyerGate')) {
     $members[$name] = Read-Member $gate $name
 }
-foreach ($name in @('LocalFoyerReady', 'LobbyCharactersKnown', 'RequestLobbyStart', 'CancelLobbyStart',
+foreach ($name in @('lobbyHolds', 'lobbyAcknowledgedRequests', 'ConnectedLobbyMembers', 'ResetLobbyReadiness',
+    'LocalFoyerReady', 'LobbyCharactersKnown', 'RequestLobbyStart', 'CancelLobbyStart',
     'CountLobbyMembers', 'LobbyMissingMembers', 'TickFoyerLobby', 'AcceptLobbyAck')) {
     $members[$name] = Read-Member $lobby $name
 }
@@ -101,6 +102,7 @@ $mutations = @{
     'foot' = @('entry', 'point = player.SpriteBottomCenter.XY();', 'point = player.transform.position;')
     'expiry' = @('ObserveFoyerSlot', 'Time.unscaledTime - peer.lastPacketTime <= 1.5f', 'true')
     'reset' = @('entry', 'foyerRushFrozen = false;', ';')
+    'readiness-reset' = @('ResetLobbyReadiness', 'ResetFoyerRushEntry();', ';')
     'ack' = @('TickFoyerLobby', 'else if ((lobbyAcks & members) == members)', 'else if (true)')
     'countdown' = @('TickFoyerLobby', 'lobbyStage == 2 && Time.unscaledTime >= lobbyCountdownAt', 'lobbyStage == 2')
     'start-mode' = @('StartSession', 'gm.CurrentGameMode = GameManager.GameMode.NORMAL;', ';')
@@ -114,7 +116,7 @@ if ($NegativeControl -ne 'none') {
     if ($mutation[0] -eq 'entry') { $entry = Replace-Once $entry $mutation[1] $mutation[2] }
     else { $members[$mutation[0]] = Replace-Once $members[$mutation[0]] $mutation[1] $mutation[2] }
 }
-$generated = "using System; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n"
+$generated = "using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n"
 $generated += ($members.Values -join "`n") + "`n}}`n"
 $native = Read-Type (Join-Path $DecompiledDirectory 'ShortcutElevatorController.cs') 'ShortcutElevatorController'
 $nativeGenerated = "using System; using System.Collections; using System.Collections.Generic; using UnityEngine;`npublic partial class ShortcutElevatorController {`n"
@@ -143,7 +145,7 @@ $result = [ordered]@{
     compileExit = $null; testExit = $null; cleanup = 'NOT_RUN'; outputOwner = $owner
     cleanupFiles = @($scratch | ForEach-Object { [IO.Path]::GetFileName($_) })
     nativeUnityExecution = $false; gameAssemblyLoaded = $false; harmonyPatchExecution = $true
-    boundary = 'Actual foyer entry source, full gate/prepare/ACK/countdown/StartSession methods, lobby rules and native elevator collision/unlock/payment announcement/TriggerShortcut methods. Harmony patches CLR stand-ins; poses, renderer, coroutine scheduler, native loading, seed/reset services, transport, admission/binding services and meta writers are stand-ins. No actual fee transfer, save writes, floor synchronization, Unity or Steam acceptance.'
+    boundary = 'Actual foyer entry source, full gate/prepare/ACK/countdown/StartSession, ConnectedLobbyMembers and ResetLobbyReadiness methods, lobby rules and native elevator collision/unlock/payment announcement/TriggerShortcut methods. Member departure removes fixture peers; one case calls the real readiness reset at the DropConnection boundary, another reaches it through the real lobby tick membership change. Full DropConnection and transport cleanup are not executed. Harmony patches CLR stand-ins; poses, renderer, coroutine scheduler, native loading, seed/reset services outside lobby readiness, transport, admission/binding services and meta writers are stand-ins. No actual fee transfer, save writes, floor synchronization, Unity or Steam acceptance.'
 }
 try {
     [IO.File]::WriteAllText($entryPath, $entry, [Text.UTF8Encoding]::new($false))

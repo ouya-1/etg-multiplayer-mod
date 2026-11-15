@@ -77,15 +77,33 @@ namespace EtgMultiplayer
                 }
             }
 
+            foreach (bool countdown in new[] { false, true })
             foreach (string change in new[] { "selection", "host-leaves", "peer-leaves", "paused", "rotating", "departing", "renderer" })
             {
+                string label = (countdown ? "countdown/" : "prepare/") + change;
                 EtgMultiplayerPlugin plugin = New(3);
                 ShortcutElevatorController elevator = new ShortcutElevatorController();
                 SpeculativeRigidbody floor = new SpeculativeRigidbody();
                 elevator.Configure(2, false, false, false);
                 elevator.Collide(PlayerBody(), floor, true);
                 plugin.TickFoyerLobby(0.1f); plugin.TickFoyerGate(0.1f);
-                Check(plugin.lobbyStage == 1 && plugin.foyerRushFrozen, "ordinary cancellation begins with frozen prepare " + change);
+                Check(plugin.lobbyStage == 1 && plugin.foyerRushFrozen, "ordinary cancellation begins with frozen prepare " + label);
+                uint cancelledStart = plugin.lobbyStartId;
+                if (countdown)
+                {
+                    foreach (PeerHandle handle in plugin.peers.Keys)
+                    {
+                        byte[] packet = new byte[24];
+                        Array.Copy(BitConverter.GetBytes(plugin.lobbyEpoch), 0, packet, 8, 4);
+                        Array.Copy(BitConverter.GetBytes(cancelledStart), 0, packet, 12, 4);
+                        plugin.AcceptLobbyAck(packet, handle);
+                    }
+                    plugin.TickFoyerLobby(0.1f);
+                    Check(plugin.lobbyStage == 2 && plugin.lobbyAcks == 7 && !plugin.sessionStarted,
+                        "ordinary cancellation reaches actual countdown " + label);
+                    Time.unscaledTime += 0.5f;
+                }
+                float cancelledCountdown = plugin.lobbyCountdownAt;
                 if (change == "selection") elevator.Configure(3, false, false, false);
                 if (change == "host-leaves") GameManager.Instance.PrimaryPlayer.transform.position = new Vector2(10, 10);
                 if (change == "peer-leaves") plugin.remotePlayers[1].netPos = new Vector2(10, 10);
@@ -96,7 +114,113 @@ namespace EtgMultiplayer
                 plugin.TickFoyerLobby(0.1f);
                 elevator.Collide(PlayerBody(), floor, true);
                 Check(plugin.lobbyStage == 0 && !plugin.foyerRushFrozen && !plugin.sessionStarted && elevator.nativeDepartures == 0,
-                    "ordinary invalidated prepare cancels before departure " + change);
+                    "ordinary invalidated entry cancels before departure " + label);
+                if (countdown && (change == "selection" || change == "host-leaves" || change == "peer-leaves"))
+                {
+                    GameManager.Instance.PrimaryPlayer.transform.position = new Vector2(30, 30);
+                    plugin.remotePlayers[1].netPos = new Vector2(30, 30);
+                    elevator.Configure(4, false, false, false);
+                    elevator.Collide(PlayerBody(), floor, true);
+                    plugin.TickFoyerLobby(0.1f); plugin.TickFoyerGate(0.1f);
+                    Check(plugin.lobbyStage == 1 && plugin.foyerRushFrozen && plugin.lobbyStartId != cancelledStart
+                        && plugin.lobbyAcks == 1 && plugin.foyerRushSelection.Value.targetLevelName == "tt_catacombs",
+                        "cancelled countdown permits new shortcut selection and prepare " + label);
+                    foreach (PeerHandle handle in plugin.peers.Keys)
+                    {
+                        byte[] packet = new byte[24];
+                        Array.Copy(BitConverter.GetBytes(plugin.lobbyEpoch), 0, packet, 8, 4);
+                        Array.Copy(BitConverter.GetBytes(cancelledStart), 0, packet, 12, 4);
+                        plugin.AcceptLobbyAck(packet, handle);
+                    }
+                    plugin.TickFoyerLobby(0.1f);
+                    Check(plugin.lobbyStage == 1 && plugin.lobbyAcks == 1 && !plugin.sessionStarted,
+                        "cancelled shortcut ACKs cannot authorize reselection " + label);
+                    foreach (PeerHandle handle in plugin.peers.Keys)
+                    {
+                        byte[] packet = new byte[24];
+                        Array.Copy(BitConverter.GetBytes(plugin.lobbyEpoch), 0, packet, 8, 4);
+                        Array.Copy(BitConverter.GetBytes(plugin.lobbyStartId), 0, packet, 12, 4);
+                        plugin.AcceptLobbyAck(packet, handle);
+                    }
+                    plugin.TickFoyerLobby(0.1f);
+                    Check(plugin.lobbyStage == 2 && plugin.lobbyCountdownAt > cancelledCountdown,
+                        "reselected shortcut receives a new countdown " + label);
+                    Time.unscaledTime = cancelledCountdown;
+                    foreach (Peer peer in plugin.remotePlayers.Values) peer.lastPacketTime = Time.unscaledTime;
+                    plugin.TickFoyerLobby(0.1f); elevator.Collide(PlayerBody(), floor, true);
+                    Check(!plugin.sessionStarted && elevator.nativeDepartures == 0,
+                        "cancelled countdown deadline cannot depart reselected shortcut " + label);
+                    Time.unscaledTime = plugin.lobbyCountdownAt;
+                    foreach (Peer peer in plugin.remotePlayers.Values) peer.lastPacketTime = Time.unscaledTime;
+                    plugin.TickFoyerLobby(0.1f); elevator.Collide(PlayerBody(), floor, true); elevator.DrainDeparture();
+                    Check(plugin.sessionStarted && plugin.sessionStarts == 1 && plugin.lobbyLoadMembers == 7
+                        && plugin.startLoadTimer == -1f && elevator.nativeDepartures == 1
+                        && GameManager.Instance.loadedScene == "tt_catacombs" && GameManager.Instance.LastShortcutFloorLoaded == 3,
+                        "reselected shortcut commits and departs through original native route " + label);
+                }
+            }
+
+            foreach (bool countdown in new[] { false, true })
+            foreach (bool connectionReset in new[] { false, true })
+            {
+                string label = (countdown ? "countdown/" : "prepare/") + (connectionReset ? "connection-reset" : "membership-tick");
+                EtgMultiplayerPlugin plugin = New(3);
+                ShortcutElevatorController elevator = new ShortcutElevatorController();
+                SpeculativeRigidbody floor = new SpeculativeRigidbody();
+                elevator.Configure(2, false, false, false);
+                elevator.Collide(PlayerBody(), floor, true);
+                plugin.TickFoyerLobby(0.1f); plugin.TickFoyerGate(0.1f);
+                Check(plugin.lobbyStage == 1 && plugin.foyerRushFrozen && plugin.ConnectedLobbyMembers() == 7,
+                    "three-member shortcut prepares before connection departure " + label);
+                uint cancelledStart = plugin.lobbyStartId;
+                if (countdown)
+                {
+                    foreach (PeerHandle handle in plugin.peers.Keys)
+                    {
+                        byte[] packet = new byte[24];
+                        Array.Copy(BitConverter.GetBytes(plugin.lobbyEpoch), 0, packet, 8, 4);
+                        Array.Copy(BitConverter.GetBytes(cancelledStart), 0, packet, 12, 4);
+                        plugin.AcceptLobbyAck(packet, handle);
+                    }
+                    plugin.TickFoyerLobby(0.1f);
+                    Check(plugin.lobbyStage == 2 && !plugin.sessionStarted,
+                        "three-member shortcut reaches countdown before connection departure " + label);
+                }
+                if (connectionReset) plugin.ResetLobbyReadiness();
+                plugin.peers.Remove(new PeerHandle { slot = 2 });
+                plugin.remotePlayers.Remove(2);
+                Check(plugin.ConnectedLobbyMembers() == 3 && plugin.lobbyMembers == 7,
+                    "real connected-member calculation observes three to two change " + label);
+                plugin.TickFoyerLobby(0.1f);
+                Check(plugin.lobbyMembers == 3 && plugin.lobbyFoyerMask == 3 && plugin.lobbyStage == 0
+                    && plugin.lobbyAcks == 0 && !plugin.sessionStarted && elevator.nativeDepartures == 0,
+                    "member departure cancels old prepare or countdown " + label);
+                GameManager.Instance.PrimaryPlayer.transform.position = new Vector2(10, 10);
+                plugin.remotePlayers[1].netPos = new Vector2(10, 10);
+                plugin.TickFoyerLobby(0.1f); plugin.TickFoyerGate(0.1f);
+                Check(plugin.lobbyStage == 1 && plugin.lobbyStartId != cancelledStart && plugin.lobbyAcks == 1
+                    && !plugin.foyerRushFrozen && plugin.foyerRushElevator == null && plugin.foyerRushFloor == null
+                    && !plugin.foyerRushSelection.HasValue && plugin.FoyerAssemblyMask() == 3,
+                    "remaining two members can prepare front door after shortcut member departure " + label);
+                byte[] ack = new byte[24];
+                Array.Copy(BitConverter.GetBytes(plugin.lobbyEpoch), 0, ack, 8, 4);
+                Array.Copy(BitConverter.GetBytes(cancelledStart), 0, ack, 12, 4);
+                plugin.AcceptLobbyAck(ack, new PeerHandle { slot = 1 });
+                plugin.TickFoyerLobby(0.1f);
+                Check(plugin.lobbyStage == 1 && plugin.lobbyAcks == 1 && !plugin.sessionStarted,
+                    "old three-member ACK cannot commit new front-door prepare " + label);
+                Array.Copy(BitConverter.GetBytes(plugin.lobbyStartId), 0, ack, 12, 4);
+                plugin.AcceptLobbyAck(ack, new PeerHandle { slot = 1 });
+                plugin.TickFoyerLobby(0.1f);
+                Check(plugin.lobbyStage == 2 && plugin.lobbyAcks == 3 && !plugin.sessionStarted,
+                    "remaining member ACK starts front-door countdown " + label);
+                Time.unscaledTime = plugin.lobbyCountdownAt;
+                plugin.remotePlayers[1].lastPacketTime = Time.unscaledTime;
+                plugin.TickFoyerLobby(0.1f); elevator.Collide(PlayerBody(), floor, true);
+                Check(plugin.sessionStarted && plugin.sessionStarts == 1 && plugin.lobbyLoadMembers == 3
+                    && plugin.startLoadTimer == 2f && !plugin.foyerRushFrozen && elevator.nativeDepartures == 0
+                    && GameManager.Instance.delayedLoads == 0 && GameManager.Instance.nextLevelIndex == 1,
+                    "remaining two commit front-door route without stale elevator departure " + label);
             }
 
             EtgMultiplayerPlugin host = New(2);
