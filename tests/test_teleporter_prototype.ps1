@@ -42,8 +42,9 @@ function Read-Member($Class, [string]$Name) {
         } else { $_.Identifier.ValueText -ceq $Name }
     })
     if ($nodes.Count -ne 1) { throw "Member missing or ambiguous: $Name count=$($nodes.Count)" }
-    $spans.Add([ordered]@{ source = $nodes[0].SyntaxTree.FilePath; member = $Name; start = $nodes[0].Span.Start; length = $nodes[0].Span.Length;
-        line = $nodes[0].SyntaxTree.GetLineSpan($nodes[0].Span).StartLinePosition.Line + 1 })
+    $location = $nodes[0].GetLocation().GetLineSpan()
+    $spans.Add([ordered]@{ source = $location.Path; member = $Name; start = $nodes[0].Span.Start; length = $nodes[0].Span.Length;
+        line = $location.StartLinePosition.Line + 1 })
     return $nodes[0]
 }
 function Remove-Nodes($Member, [object[]]$Nodes, [string]$Reason) {
@@ -87,7 +88,7 @@ $escape = Read-Class (Join-Path $source 'EtgMultiplayerEscapeWorld.cs') 'EtgMult
 $members = [ordered]@{}
 foreach ($member in $prototype.Members) {
     $members[$member.ToString()] = $member.ToString()
-    $spans.Add(@{ source = $member.SyntaxTree.FilePath; start = $member.Span.Start; length = $member.Span.Length; scope = 'complete-prototype-member' })
+    $spans.Add(@{ source = $member.GetLocation().GetLineSpan().Path; start = $member.Span.Start; length = $member.Span.Length; scope = 'complete-prototype-member' })
 }
 $methodNames = @('ActiveItemEscapePrefix', 'LocalOwnerForActiveItem', 'HandleActiveItemUse', 'ExecuteAuthoritativeActiveProfile',
     'HandleActiveItemUsed', 'RememberActiveItemAnswer', 'AnswerActiveItemUse', 'BuildActiveItemUsedPacket',
@@ -124,7 +125,7 @@ $submissions = @($effects.Members | Where-Object { $_ -is [Microsoft.CodeAnalysi
 foreach ($member in $submissions) { $members['Submit' + $member.ParameterList.Parameters.Count] = $member.ToString() }
 foreach ($member in $escape.Members) {
     $members['Escape' + $member.ToString()] = $member.ToString()
-    $spans.Add(@{ source = $member.SyntaxTree.FilePath; start = $member.Span.Start; length = $member.Span.Length; scope = 'complete-escape-world-member' })
+    $spans.Add(@{ source = $member.GetLocation().GetLineSpan().Path; start = $member.Span.Start; length = $member.Span.Length; scope = 'complete-escape-world-member' })
 }
 
 $installer = Read-Member $effects 'InstallActiveItemHooks'

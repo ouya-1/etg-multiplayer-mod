@@ -1,6 +1,6 @@
 # #1063 原型传送夹具交接
 
-产品输入基于 `e687b764`（含眼房前置 `196cef5d`）。作者仅编写、静态审阅和提交安全检查，没有运行提取、编译或测试；执行交 Wegener。下文说明设计覆盖，不能当运行通过。
+产品输入基于 `e687b764`（含眼房前置 `196cef5d`）。首轮交接时作者仅编写、静态审阅和提交安全检查，未运行提取、编译或测试；执行交 Wegener。r1由执行者记录创建输出前的runner空值失败，未编译/测试。修订改用Roslyn `GetLocation().GetLineSpan()`记录来源，作者仅作PowerShell解析与创建输出前的内存抽取定位，95条来源记录无缺失，未写生成物、编译或执行测试。下文说明设计覆盖，不能当运行通过。
 
 入口：PowerShell 7 `-NoProfile -File tests/test_teleporter_prototype.ps1 -SourceDirectory <产品src> -OutputDirectory <新TEMP直属子目录>`。默认游戏路径可用 `-GameDirectory` / `-DecompiledDirectory` 覆盖。原生源码只在运行时抽取到该次TEMP，不纳入Git。
 
