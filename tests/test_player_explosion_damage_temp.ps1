@@ -136,6 +136,12 @@ try {
     foreach ($file in $selections.Keys) {
         foreach ($piece in (Members (Product $file) "src/$file" 'EtgMultiplayerPlugin' $selections[$file])) { $pieces.Add($piece) }
     }
+    if ((Product 'EtgMultiplayerCombat.cs').Contains('EnemyHitNativePlayerChainLightning')) {
+        $chainProduct = Product 'EtgMultiplayerPlayerChainLightningDamage.cs'
+        foreach ($piece in (Members $chainProduct 'src/EtgMultiplayerPlayerChainLightningDamage.cs' 'EtgMultiplayerPlugin' @('EnemyHitNativePlayerChainLightning'))) {
+            $pieces.Add($piece)
+        }
+    }
     $root = Root $mod 'src/EtgMultiplayerMod.cs'
     $pending = @($root.DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
