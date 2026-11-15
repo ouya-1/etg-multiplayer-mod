@@ -14,11 +14,28 @@ $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $project ('build/enemy-height-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')) }
-$run = [IO.Path]::GetFullPath($OutputDirectory)
+$run = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
+$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+$buildRoot = [IO.Path]::GetFullPath((Join-Path $project 'build')).TrimEnd('\')
+if ([IO.Path]::GetDirectoryName($run) -notin @($tempRoot, $buildRoot)) {
+    throw 'Output must be a direct TEMP or project build child.'
+}
 if (Test-Path -LiteralPath $run) { throw "Output directory already exists: $run" }
+$ancestorPath = Split-Path -Parent $run
+while (-not (Test-Path -LiteralPath $ancestorPath)) { $ancestorPath = Split-Path -Parent $ancestorPath }
+$ancestor = Get-Item -LiteralPath $ancestorPath
+while ($null -ne $ancestor) {
+    if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Output has a reparse ancestor.' }
+    $ancestor = $ancestor.Parent
+}
+Write-Output "ENEMY-HEIGHT output=$run; retain logs/result, remove registered generated source and executable."
 $null = New-Item -ItemType Directory -Path $run
+$owner = (Get-Acl -LiteralPath $run).Owner
+$generatedFiles = [Collections.Generic.List[string]]::new()
+$result = [ordered]@{ passed = $false; status = 'blocked'; nativeUnityExecution = $false
+    output = $run; compileExit = $null; testExit = $null; cleanup = 'not-started' }
+$runnerExit = 1
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-if (-not (Test-Path -LiteralPath $csc)) { throw "csc.exe not found: $csc" }
 
 function Get-Block([string]$Text, [string]$Header) {
     $at = $Text.IndexOf($Header, [StringComparison]::Ordinal)
@@ -50,6 +67,8 @@ function Get-Line([string]$Text, [string]$Marker) {
     return $Text.Substring($start, $end - $start)
 }
 
+try {
+if (-not (Test-Path -LiteralPath $csc)) { throw "csc.exe not found: $csc" }
 $mod = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerMod.cs'), [Text.UTF8Encoding]::new($false))
 $world = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerWorld.cs'), [Text.UTF8Encoding]::new($false))
 $protocol = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerProtocol.cs'), [Text.UTF8Encoding]::new($false))
@@ -243,11 +262,57 @@ $visibility
 }
 "@
 $generated = Join-Path $run 'EnemyHeightSnapshotTests.g.cs'
+$generatedFiles.Add($generated)
 [IO.File]::WriteAllText($generated, $source, [Text.UTF8Encoding]::new($false))
 $fixture = Join-Path $PSScriptRoot 'EnemyHeightSnapshotTests.cs'
 $exe = Join-Path $run 'EnemyHeightSnapshotTests.exe'
-& $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $generated $fixture
-if ($LASTEXITCODE -ne 0) { throw 'COMPILE_FAILED(EnemyHeightSnapshot)' }
-& $exe
-if ($LASTEXITCODE -ne 0) { throw 'TEST_FAILED(EnemyHeightSnapshot)' }
+$generatedFiles.Add($exe)
+$compile = @(& $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $generated $fixture 2>&1 | ForEach-Object { "$_" })
+$result.compileExit = $LASTEXITCODE
+$compile | Set-Content -LiteralPath (Join-Path $run 'compile.log') -Encoding utf8NoBOM
+Write-Output $compile
+if ($result.compileExit -ne 0) { throw 'COMPILE_FAILED(EnemyHeightSnapshot)' }
+$output = @(& $exe 2>&1 | ForEach-Object { "$_" })
+$result.testExit = $LASTEXITCODE
+$output | Set-Content -LiteralPath (Join-Path $run 'test.log') -Encoding utf8NoBOM
+Write-Output $output
+if ($result.testExit -ne 0) { throw 'TEST_FAILED(EnemyHeightSnapshot)' }
+$result.passed = $true
+$result.status = 'passed'
+$runnerExit = 0
+} catch {
+    $result.error = $_.Exception.Message
+    Write-Output "ENEMY-HEIGHT blocked: $($result.error)"
+} finally {
+    try {
+        $ancestor = Get-Item -LiteralPath $run
+        while ($null -ne $ancestor) {
+            if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Output has a reparse ancestor.' }
+            $ancestor = $ancestor.Parent
+        }
+        if ((Get-Acl -LiteralPath $run).Owner -ne $owner) { throw 'Output owner changed.' }
+        $prefix = $run + '\'
+        $consumers = @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and
+            (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) -or
+             ($_.CommandLine -and $_.CommandLine.IndexOf($prefix, [StringComparison]::OrdinalIgnoreCase) -ge 0)) })
+        if ($consumers.Count -gt 0) { throw 'Output has active consumers.' }
+        foreach ($path in $generatedFiles) {
+            if (-not (Test-Path -LiteralPath $path)) { continue }
+            $absolute = (Resolve-Path -LiteralPath $path).Path
+            if ([IO.Path]::GetDirectoryName($absolute) -ne $run) { throw 'Generated path outside output.' }
+            $item = Get-Item -LiteralPath $absolute
+            if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Generated path is not a regular file.' }
+            if ((Get-Acl -LiteralPath $absolute).Owner -ne $owner) { throw 'Generated owner changed.' }
+            Remove-Item -LiteralPath $absolute -Confirm:$false
+        }
+        $result.cleanup = 'Removed registered generated source and executable; retained compile.log, test.log and result.json. Repository fixture remains an input.'
+    } catch {
+        $runnerExit = 1
+        $result.passed = $false
+        $result.status = 'blocked'
+        $result.cleanup = "blocked: $($_.Exception.Message)"
+    }
+    $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8NoBOM
+}
 Write-Output ('OUTPUT_DIRECTORY=' + $run)
+exit $runnerExit

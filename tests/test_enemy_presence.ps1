@@ -1,12 +1,35 @@
-param([switch]$SkipMutations)
+param([switch]$SkipMutations, [string]$Out = '')
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 is required.' }
 $project = Split-Path $PSScriptRoot -Parent
-$out = Join-Path $project ('build\enemy-presence-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+if ($Out) {
+    $Out = [IO.Path]::GetFullPath($Out).TrimEnd('\')
+    if ([IO.Path]::GetDirectoryName($Out) -ne $tempRoot) { throw 'Output must be a direct TEMP child.' }
+} else { $Out = Join-Path $project ('build\enemy-presence-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')) }
+if (Test-Path -LiteralPath $Out) { throw "Output already exists: $Out" }
+$ancestorPath = Split-Path -Parent $Out
+while (-not (Test-Path -LiteralPath $ancestorPath)) { $ancestorPath = Split-Path -Parent $ancestorPath }
+$ancestor = Get-Item -LiteralPath $ancestorPath
+while ($null -ne $ancestor) {
+    if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Output has a reparse ancestor.' }
+    $ancestor = $ancestor.Parent
+}
+Write-Output "ENEMY-PRESENCE output=$Out; retain logs/result, remove registered source copies and executables."
 $null = New-Item -ItemType Directory -Path $out
+$owner = (Get-Acl -LiteralPath $Out).Owner
+$generatedFiles = [Collections.Generic.List[string]]::new()
+$cases = [Collections.Generic.List[object]]::new()
+$result = [ordered]@{ passed = $false; status = 'blocked'; nativeUnityExecution = $false
+    tickWiringChecked = $false; cases = $cases; evidence = $Out; skipMutations = [bool]$SkipMutations
+    cleanup = 'not-started' }
+$runnerExit = 1
+try {
 foreach ($path in @('src\EtgMultiplayerMod.cs','src\EtgMultiplayerWorld.cs','src\EtgMultiplayerProtocol.cs',
     'tests\RealPlayCombat.cs','tests\EnemyPresenceTests.cs','tests\test_enemy_presence.ps1')) {
-    Copy-Item -LiteralPath (Join-Path $project $path) -Destination $out
+    $copy = Join-Path $Out (Split-Path -Leaf $path)
+    $generatedFiles.Add($copy)
+    Copy-Item -LiteralPath (Join-Path $project $path) -Destination $copy
 }
 $mod = Get-Content -LiteralPath (Join-Path $out 'EtgMultiplayerMod.cs') -Raw
 $world = Get-Content -LiteralPath (Join-Path $out 'EtgMultiplayerWorld.cs') -Raw
@@ -44,6 +67,7 @@ $tick = Block $mod '(?m)^        private void TickEnemyGhosts\(float dt\)'
 if ($tick -notmatch 'if \(st.lastPacket < -50f\) continue;[^\r\n]*\r?\n\s*ApplyEnemyPresence\(st\);') {
     throw 'Tick must repair presence after the first-snapshot guard.'
 }
+$result.tickWiringChecked = $true
 $protocol = Get-Content -LiteralPath (Join-Path $out 'EtgMultiplayerProtocol.cs') -Raw
 if ($protocol -notmatch 'public const byte Revision = [1-9][0-9]*;') { throw 'Missing negotiated wire revision.' }
 $combat = Block (Get-Content -LiteralPath (Join-Path $out 'RealPlayCombat.cs') -Raw) '(?m)^    private List<AIActor> CombatEnemies\(RoomHandler room\)'
@@ -64,20 +88,26 @@ $generated = $template.Replace('/* PRODUCT */', ($parts -join "`n")).
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 function Run-Case([string]$name, [string]$source, [string]$expected = '') {
     $file = Join-Path $out "$name.cs"; $exe = Join-Path $out "$name.exe"
+    $generatedFiles.Add($file)
+    $generatedFiles.Add($exe)
+    $case = [ordered]@{ name = $name; compileExit = $null; exitCode = $null; expectedFailure = $expected; output = @() }
+    $cases.Add($case)
     $source | Set-Content -LiteralPath $file -Encoding utf8BOM
     $compile = & $compiler /nologo /utf8output /langversion:5 "/out:$exe" $file 2>&1
+    $case.compileExit = $LASTEXITCODE
     $compile | Set-Content -LiteralPath (Join-Path $out "$name-compile.txt") -Encoding utf8NoBOM
-    if ($LASTEXITCODE -ne 0) { throw "Compile failed $name : $compile" }
+    if ($case.compileExit -ne 0) { throw "Compile failed $name : $compile" }
     $output = @(& $exe 2>&1 | ForEach-Object { "$_" }); $exit = $LASTEXITCODE
+    $case.exitCode = $exit
+    $case.output = $output
     $output | Set-Content -LiteralPath (Join-Path $out "$name-output.txt") -Encoding utf8NoBOM
     if ($expected) {
         if ($exit -eq 0 -or -not ($output | Where-Object { $_.StartsWith("FAIL $expected") })) {
             throw "Mutation not detected: $name : $output"
         }
     } elseif ($exit -ne 0) { throw "Baseline failed: $output" }
-    [ordered]@{ name = $name; exitCode = $exit; expectedFailure = $expected; output = $output }
 }
-$results = @((Run-Case 'baseline' $generated))
+Run-Case 'baseline' $generated
 if (-not $SkipMutations) {
     $mutations = @(
         @('encode','a.IsGone ? EnemySnapFlagGone : 0','0','encoder preserves independent authority bits'),
@@ -109,12 +139,44 @@ if (-not $SkipMutations) {
     )
     foreach ($m in $mutations) {
         if (-not $generated.Contains($m[1])) { throw "Mutation anchor missing: $($m[0])" }
-        $results += Run-Case $m[0] ($generated.Replace($m[1], $m[2])) $m[3]
+        Run-Case $m[0] ($generated.Replace($m[1], $m[2])) $m[3]
     }
 }
-Get-ChildItem -LiteralPath $out -File | ForEach-Object {
-    [ordered]@{ name = $_.Name }
-} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $out 'manifest.json') -Encoding utf8NoBOM
-[ordered]@{ passed = $true; nativeUnityExecution = $false; tickWiringChecked = $true
-    cases = $results; evidence = $out } | ConvertTo-Json -Depth 6 |
-    Tee-Object -FilePath (Join-Path $out 'result.json')
+$result.passed = $true
+$result.status = 'passed'
+$runnerExit = 0
+} catch {
+    $result.error = $_.Exception.Message
+    Write-Output "ENEMY-PRESENCE blocked: $($result.error)"
+} finally {
+    try {
+        $ancestor = Get-Item -LiteralPath $Out
+        while ($null -ne $ancestor) {
+            if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Output has a reparse ancestor.' }
+            $ancestor = $ancestor.Parent
+        }
+        if ((Get-Acl -LiteralPath $Out).Owner -ne $owner) { throw 'Output owner changed.' }
+        $prefix = $Out + '\'
+        $consumers = @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and
+            (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) -or
+             ($_.CommandLine -and $_.CommandLine.IndexOf($prefix, [StringComparison]::OrdinalIgnoreCase) -ge 0)) })
+        if ($consumers.Count -gt 0) { throw 'Output has active consumers.' }
+        foreach ($path in $generatedFiles) {
+            if (-not (Test-Path -LiteralPath $path)) { continue }
+            $absolute = (Resolve-Path -LiteralPath $path).Path
+            if ([IO.Path]::GetDirectoryName($absolute) -ne $Out) { throw 'Generated path outside output.' }
+            $item = Get-Item -LiteralPath $absolute
+            if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Generated path is not a regular file.' }
+            if ((Get-Acl -LiteralPath $absolute).Owner -ne $owner) { throw 'Generated owner changed.' }
+            Remove-Item -LiteralPath $absolute -Confirm:$false
+        }
+        $result.cleanup = 'Removed registered source copies, generated case sources and executables; retained compile/output logs and result.json.'
+    } catch {
+        $runnerExit = 1
+        $result.passed = $false
+        $result.status = 'blocked'
+        $result.cleanup = "blocked: $($_.Exception.Message)"
+    }
+    $result | ConvertTo-Json -Depth 6 | Tee-Object -FilePath (Join-Path $Out 'result.json')
+}
+exit $runnerExit
