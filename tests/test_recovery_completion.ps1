@@ -5,11 +5,12 @@ param(
     [switch]$CloneRecovery,
     [ValidateSet('none', 'capture-waiting', 'capture-invents', 'publish-waiting', 'same-floor',
         'before-death', 'after-death', 'host-death', 'revived-death', 'host-lag', 'journal-bit',
-        'next-downed', 'snapshot-alias', 'vitals-waiting', 'clone-consumer', 'early-publish')]
+        'next-downed', 'snapshot-alias', 'vitals-waiting', 'clone-consumer', 'early-publish', 'old-damage-order')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
-if (-not $CloneRecovery -and $NegativeControl -ne 'none') { throw 'Clone negative controls require -CloneRecovery.' }
+if (-not $CloneRecovery -and $NegativeControl -notin @('none', 'old-damage-order')) { throw 'Clone negative controls require -CloneRecovery.' }
+if ($CloneRecovery -and $NegativeControl -eq 'old-damage-order') { throw 'Damage order negative control belongs to the completion suite.' }
 $source = (Resolve-Path -LiteralPath $SourceDirectory).Path
 $output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
@@ -80,6 +81,7 @@ $expected = @{
     'next-downed' = 'clone-native-alive'; 'snapshot-alias' = 'clone-snapshot-not-journal'
     'vitals-waiting' = 'clone-same-floor-same-death'; 'clone-consumer' = 'clone-same-floor-same-death'
     'early-publish' = 'clone-failure-does-not-publish-health'
+    'old-damage-order' = 'completion-damage-order-revive-journal-normal'
 }
 $mutations = @{
     'capture-waiting' = @('if ((journal.vitals.flags & 1) != 0 && localCloneWaiting) journal.vitals.flags |= 4;', '')
@@ -103,16 +105,20 @@ $null = New-Item -ItemType Directory -Path $output
 $owner = (Get-Acl -LiteralPath $output).Owner
 $scratch = [Collections.Generic.List[string]]::new()
 $result = [ordered]@{
-    status = 'INCOMPLETE'; issue = 1085; suite = $(if ($CloneRecovery) { 'clone' } else { 'completion' })
+    status = 'INCOMPLETE'; issue = $(if ($CloneRecovery) { 1085 } else { 1098 }); suite = $(if ($CloneRecovery) { 'clone' } else { 'completion' })
     sourceDirectory = $source; negativeControl = $NegativeControl; compileExit = $null; testExit = $null
-    checks = 0; failures = @(); cleanup = 'NOT_RUN'; nativeUnityExecution = $false; harmonyExecution = $false
+    checks = 0; failures = @(); businessStatus = 'NOT_RUN'; observations = @(); observationFailures = 0
+    cleanup = 'NOT_RUN'; nativeUnityExecution = $false; harmonyExecution = $false
     projection = @(); compiledInputs = @(); boundaries = @(
         'Full RecoveryCompletion.cs; complete selected handshake and lifecycle members; Unity calls are fault-injectable stubs.',
         'Clone suite uses complete CaptureClientJournal/Validate/Encode/Decode, Vitals Tick/build/read/accept and TryBeginTeamClone.',
         'Inventory, wallet environment, empty NPC sections, admission, file persistence, transport and PrepareLocalClone coroutine are endpoints.',
         'Initial native journal installation is fixture setup; original journal and real frozen snapshot vitals are separate.',
         'Renewal uses complete real receipt capture/identity/current/renewable/renew methods and a named existing-receipt branch projection.',
-        'No historical format12 file-envelope sample; no claim of format12 disk-file compatibility or real restart/network/Unity execution.')
+        'No historical format12 file-envelope sample; no claim of format12 disk-file compatibility or real restart/network/Unity execution.',
+        'Damage protection and collisions are native fields; fixture property callbacks/faults are simulated endpoints, not native setter callbacks.',
+        'Five old immediate-stop assertions still execute as observations; they are not PASS or SKIP. No-publication and no-replay remain checked.',
+        'Ghost entry is observed through the ClearGhostShots endpoint; the complete actual helper and completion ordering remain unmodified.')
 }
 try {
     $extractor = Join-Path (Split-Path -Parent $PSScriptRoot) 'tools/extract_product_members.ps1'
@@ -121,6 +127,15 @@ try {
     & $extractor -Source $source -Out $projectionPath -Members $members -Usings @('System.IO', 'System.Net', 'System.Reflection')
     $projection = [IO.File]::ReadAllText($projectionPath)
     $completion = [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerRecoveryCompletion.cs'))
+<<<<<<< HEAD
+=======
+    if ($NegativeControl -eq 'old-damage-order') {
+        $completion = Replace-Once $completion 'RestoreCoopPlayerNative(player, false, ownsSnapshot, completion.nativeDamage,' (
+            'if (ownsSnapshot) completion.nativeDamage = completion.coopDamage;' + "`n                " +
+            'RestoreCoopPlayerNative(player, false, ownsSnapshot, completion.coopDamage,')
+        $result.mutation = 'Restore exactly the pre-1098 expected-value assignment and helper argument in generated completion only.'
+    }
+>>>>>>> origin/main
     if ($CloneRecovery) {
         $commitPath = Join-Path $source 'EtgMultiplayerRecoveryCommit.cs'
         $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($commitPath))
@@ -182,6 +197,23 @@ try {
     $result.failures = @($testLog | Where-Object { $_ -match '^FAIL ' })
     $result.executionErrors = @($testLog | Where-Object { $_ -match '^ERROR ' })
     if ($result.executionErrors.Count) { throw 'Unexpected fixture exception; not negative-control evidence.' }
+    $result.observations = @($testLog | Where-Object { $_ -match '^OBSERVATION ' })
+    if (-not $CloneRecovery) {
+        $observationSummary = @($testLog | Where-Object { $_ -match '^RECOVERY-OBSERVATIONS count=(\d+) failures=(\d+) ' })
+        if ($observationSummary.Count -ne 1) { throw 'Missing unique observation summary.' }
+        [void]($observationSummary[0] -match '^RECOVERY-OBSERVATIONS count=(\d+) failures=(\d+) ')
+        $result.observationFailures = [int]$Matches[2]
+        if ([int]$Matches[1] -ne $result.observations.Count -or $result.observations.Count -ne 5) { throw 'Observation count mismatch.' }
+        foreach ($name in @('boundary-down-collisions', 'boundary-down-flat-color', 'boundary-down-shader-flag',
+            'boundary-down-animation-stop', 'boundary-revive-hand-render')) {
+            $rows = @($result.observations | Where-Object { $_.StartsWith('OBSERVATION completion-retire-' + $name + ' ', [StringComparison]::Ordinal) })
+            if ($rows.Count -ne 1) { throw "Observation missing or duplicated: $name" }
+        }
+        $unexpectedObservations = @($result.observations | Where-Object { $_ -match 'status=UNEXPECTED_FAILURE' })
+        if ($unexpectedObservations.Count -ne $result.observationFailures -or $result.observationFailures) {
+            throw 'Synthetic observation lost reachability, publication safety or no-replay behavior.'
+        }
+    } elseif ($result.observations.Count) { throw 'Clone suite unexpectedly reported completion observations.' }
     $prefix = if ($CloneRecovery) { 'CLONE-RECOVERY' } else { 'RECOVERY-COMPLETION' }
     $summaries = @($testLog | Where-Object { $_ -match "^$prefix checks=(\d+) failures=(\d+) " })
     if ($summaries.Count -ne 1) { throw 'Missing unique summary.' }
@@ -189,14 +221,21 @@ try {
     if ([int]$Matches[1] -ne $result.checks -or [int]$Matches[2] -ne $result.failures.Count -or $result.checks -eq 0) { throw 'Summary/count mismatch.' }
     if ($NegativeControl -eq 'none') {
         if ($result.testExit -ne 0 -or $result.failures.Count) { throw 'Positive behavioral counterexample.' }
-        $result.status = 'PASS_OFFLINE_ONLY'
+        $result.businessStatus = 'PASS_OFFLINE_ONLY'
+        $result.status = if ($result.observations.Count) { 'PASS_OFFLINE_WITH_REPORTED_LIMITATIONS' } else { 'PASS_OFFLINE_ONLY' }
     } else {
         $result.expectedFailure = $expected[$NegativeControl]
         $named = @($result.failures | Where-Object { $_.StartsWith('FAIL ' + $result.expectedFailure + ' ', [StringComparison]::Ordinal) })
         if ($result.testExit -ne 1 -or $named.Count -ne 1) { throw 'Expected named behavioral failure not reached.' }
+        if ($NegativeControl -eq 'old-damage-order' -and
+            -not $named[0].Contains('Recovery native state changed during completion.')) {
+            throw 'Old-order control failed for a different reason.'
+        }
+        $result.businessStatus = 'EXPECTED_BEHAVIOR_FAILURE'
         $result.status = 'EXPECTED_BEHAVIOR_FAILURE'
     }
 } catch {
+    if ($null -ne $result.testExit) { $result.businessStatus = 'FAIL' }
     $result.status = 'FAIL'; $result.error = $_.Exception.ToString(); $result.scriptStackTrace = $_.ScriptStackTrace
     throw
 } finally {

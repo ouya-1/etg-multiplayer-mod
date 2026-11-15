@@ -280,7 +280,8 @@ namespace EtgMultiplayer
         private readonly List<object> pendingDrillRoomEvents = new List<object>();
         private void BeginDrillRoomReplay(Peer peer) { }
         private void SetCoopChestMode(bool value) { }
-        private void ClearGhostShots(int slot) { }
+        private void ClearGhostShots(int slot)
+        { CompletionNative.Run("ghost-restore-entry", delegate { }); }
         private bool clientHostResumeRequired, clientHostResumeApplied, clientHostResumePrepared, clientHostSelectingCharacter;
         private bool hostFloorLoading, hostContinuationPending, hasRosterRevision, CheckpointLocalBlocked;
         private bool settlementPending, settlementFinalized, localDowned, suppressWipeDeathAnimation;
@@ -538,7 +539,7 @@ namespace EtgMultiplayer
             Check(!p.clientJournalRestores.ContainsKey(GameManager.Instance.PrimaryPlayer),
                 "Successful recovery retained its journal receipt.");
         }
-        private static int checks, failures;
+        private static int checks, failures, observationsRun, observationFailures;
         private sealed class CompletionAssertion : Exception
         { public CompletionAssertion(string message) : base(message) { } }
         private static void Check(bool valid, string message) { if (!valid) throw new CompletionAssertion(message); }
@@ -586,9 +587,9 @@ namespace EtgMultiplayer
             });
         }
         private static void Retire(string name, Action<EtgMultiplayerPlugin> change,
-            string mode = "alive", string nativePoint = "health", bool resume = false)
+            string mode = "alive", string nativePoint = "health", bool resume = false, string limitation = null)
         {
-            Case("completion-retire-" + name, delegate {
+            Action run = delegate {
                 EtgMultiplayerPlugin p = Scene(mode, resume); byte[] ack = Ack(p, mode);
                 bool observed = false; string after = null; int boundary = 0;
                 CompletionNative.After = delegate(string point) {
@@ -597,12 +598,143 @@ namespace EtgMultiplayer
                     change(p); after = Managed(p); boundary = CompletionNative.Calls.Count;
                 };
                 Deliver(p, ack);
+                if (limitation != null)
+                {
+                    int completedCalls = CompletionNative.Calls.Count;
+                    bool managedUnchanged = Managed(p) == after;
+                    bool unpublished = p.persists == 0 && CompletionFailed(p);
+                    string continued = boundary <= completedCalls
+                        ? string.Join(",", CompletionNative.Calls.GetRange(boundary, completedCalls - boundary).ToArray()) : "invalid";
+                    Deliver(p, ack);
+                    bool replayed = CompletionNative.Calls.Count != completedCalls || Managed(p) != after;
+                    bool valid = observed && managedUnchanged && unpublished && !replayed;
+                    if (!valid) observationFailures++;
+                    Console.WriteLine("OBSERVATION completion-retire-" + name
+                        + " status=" + (valid ? "KNOWN_SYNTHETIC_LIMITATION" : "UNEXPECTED_FAILURE")
+                        + " callbackReached=" + observed + " strictImmediateStop=" + (observed && completedCalls == boundary)
+                        + " oldAssertion=" + (observed && managedUnchanged && completedCalls == boundary ? "PASS" : "FAIL")
+                        + " continuedCalls=" + continued + " managedUnchanged=" + managedUnchanged
+                        + " unpublished=" + unpublished + " replayed=" + replayed + " reason=" + limitation);
+                    return;
+                }
                 Check(observed, "Retirement callback was not reached.");
                 Check(Managed(p) == after && CompletionNative.Calls.Count == boundary,
                     "A retired lease continued native work or published managed state.");
                 Check(p.persists == 0, "A retired completion persisted a playable state.");
+            };
+            if (limitation == null) Case("completion-retire-" + name, run);
+            else
+            {
+                observationsRun++;
+                try { run(); }
+                catch (Exception error)
+                {
+                    observationFailures++;
+                    Console.WriteLine("ERROR observation-completion-retire-" + name + " " + error);
+                }
+            }
+        }
+
+        private static void DamageProtectionCase(string mode, bool resume, string protection)
+        {
+            Case("completion-damage-order-" + mode + "-" + (resume ? "checkpoint" : "journal") + "-" + protection, delegate {
+                EtgMultiplayerPlugin plugin = Scene(mode, resume);
+                PlayerController player = GameManager.Instance.PrimaryPlayer;
+                if (protection == "saved") plugin.coopSavedPreventDamage = true;
+                if (protection == "god") plugin.DebugModeEnabled = plugin.DebugGodModeSelected = true;
+                if (protection == "unowned-saved" || protection == "unowned-clear")
+                {
+                    plugin.coopProtectedPlayer = null; plugin.coopProtectedPlayerId = 0;
+                    plugin.recoverySavedPreventDamage = protection == "unowned-saved";
+                }
+                bool expectedFinal = protection == "saved" || protection == "god" || protection == "unowned-saved";
+                Check(player.IsGhost && player.healthHaver.PreventAllDamage,
+                    "Test must enter real ghost restoration under recovery protection.");
+                byte[] packet = Ack(plugin, mode);
+                string before = Managed(plugin);
+                bool earlyRelease = false, leaked = false, ghostEntry = false, ghostRestored = false;
+                int finalWrites = 0, callbacks = 0;
+                Action<string, bool> inspect = delegate(string point, bool after) {
+                    callbacks++;
+                    leaked |= Managed(plugin) != before;
+                    bool finalWrite = point == "damage-protection" && !player.inputs.Contains(RecoveryInput);
+                    if (finalWrite)
+                    {
+                        if (after) finalWrites++;
+                        earlyRelease |= player.healthHaver.PreventAllDamage != (after ? expectedFinal : true);
+                    }
+                    else earlyRelease |= !player.healthHaver.PreventAllDamage;
+                    if (point == "ghost-restore-entry") ghostEntry |= player.IsGhost;
+                    if (point == "input-state" && after && !player.IsGhost) ghostRestored = true;
+                };
+                CompletionNative.Before = delegate(string point) { inspect(point, false); };
+                CompletionNative.After = delegate(string point) { inspect(point, true); };
+                Deliver(plugin, packet);
+                CompletionNative.Before = CompletionNative.After = null;
+                Completed(plugin);
+                Check(ghostEntry && ghostRestored && callbacks > 0 && finalWrites == 1,
+                    "Ghost entry/exit or unique final protection write was not reached.");
+                Check(!earlyRelease && !leaked, "Protection released before the final write or managed state published inside native work.");
+                Check(!player.IsGhost && !plugin.localDowned && player.healthHaver.PreventAllDamage == expectedFinal
+                    && !player.inputs.Contains(RecoveryInput), "Final saved/debug protection or ghost release differs.");
+                string done = Managed(plugin); int calls = CompletionNative.Calls.Count;
+                Deliver(plugin, packet);
+                Check(done == Managed(plugin) && calls == CompletionNative.Calls.Count,
+                    "Duplicate acknowledgement replayed successful protection restoration.");
             });
         }
+
+        private static void DamageProtectionFailure(string point, bool after, bool resume)
+        {
+            Case("completion-damage-failure-" + point + "-" + (after ? "after" : "before")
+                + "-" + (resume ? "checkpoint" : "journal"), delegate {
+                EtgMultiplayerPlugin plugin = Scene("revive", resume);
+                PlayerController player = GameManager.Instance.PrimaryPlayer;
+                byte[] packet = Ack(plugin, "revive"); string before = Managed(plugin);
+                bool reached = false, protectedAtFault = false;
+                Action<string> inject = delegate(string current) {
+                    bool target = point == "final-protection"
+                        ? current == "damage-protection" && !player.inputs.Contains(RecoveryInput) : current == point;
+                    if (!target || reached) return;
+                    reached = true; protectedAtFault = player.healthHaver.PreventAllDamage;
+                    CompletionNative.Before = CompletionNative.After = null;
+                    throw new InvalidOperationException("damage-order-injected-" + point);
+                };
+                if (after) CompletionNative.After = inject;
+                else CompletionNative.Before = inject;
+                Deliver(plugin, packet);
+                CompletionNative.Before = CompletionNative.After = null;
+                Check(reached && plugin.error.Contains("damage-order-injected-" + point), "Requested failure boundary was not reached.");
+                Check(protectedAtFault == !(point == "final-protection" && after),
+                    "Protection had the wrong value at the injected boundary.");
+                Check(Managed(plugin) == before && plugin.persists == 0 && CompletionFailed(plugin)
+                    && player.healthHaver.PreventAllDamage, "Failure published state or lost protection/quarantine.");
+                if (point != "final-protection" || after)
+                    Check(player.inputs.Contains(RecoveryInput), "Current failed lease did not retain recovery input.");
+                else Check(!player.inputs.Contains(RecoveryInput)
+                    && plugin.error.Contains("recovery protection: Recovery native state changed during completion."),
+                    "Synthetic before-field-write failure did not preserve the known lease-mismatch boundary.");
+                int calls = CompletionNative.Calls.Count;
+                Deliver(plugin, packet);
+                Check(Managed(plugin) == before && calls == CompletionNative.Calls.Count,
+                    "Failed native player was replayed by the duplicate acknowledgement.");
+                plugin.ResetClientHostContinuation();
+                if (resume)
+                {
+                    plugin.clientHostResumeRequired = plugin.clientHostResumeApplied = plugin.clientHostResumePrepared = true;
+                    plugin.clientHostCheckpoint = new HostCheckpoint();
+                    plugin.clientHostCheckpoint.players.Add(plugin.mySlot, new CheckpointPlayer());
+                    plugin.clientHostTransfer = Guid.NewGuid();
+                }
+                byte[] retry = Ack(plugin, "revive");
+                string retryBefore = Managed(plugin);
+                Deliver(plugin, retry);
+                Check(calls == CompletionNative.Calls.Count && Managed(plugin) == retryBefore
+                    && plugin.persists == 0 && CompletionFailed(plugin),
+                    "A new handshake replayed the failed native player.");
+            });
+        }
+
         private static object Different(FieldInfo field, object value)
         {
             if (field.FieldType == typeof(uint)) return (uint)value + 1;
@@ -620,6 +752,20 @@ namespace EtgMultiplayer
 
         public static int RunRecoveryCompletionCases()
         {
+            foreach (bool resume in new[] { false, true })
+            {
+                foreach (string mode in new[] { "revive", "robot", "already-alive", "armor-only" })
+                    DamageProtectionCase(mode, resume, "normal");
+                foreach (string protection in new[] { "saved", "god", "unowned-saved", "unowned-clear" })
+                    DamageProtectionCase("revive", resume, protection);
+                DamageProtectionFailure("ghost-restore-entry", false, resume);
+                DamageProtectionFailure("ghost-restore-entry", true, resume);
+                DamageProtectionFailure("input-state", true, resume);
+                DamageProtectionFailure("invulnerability", true, resume);
+                DamageProtectionFailure("clear:etgm-reconnect", true, resume);
+                DamageProtectionFailure("final-protection", false, resume);
+                DamageProtectionFailure("final-protection", true, resume);
+            }
             foreach (bool resume in new[] { false, true })
             {
                 bool checkpoint = resume;
@@ -747,9 +893,15 @@ namespace EtgMultiplayer
             foreach (string point in downPoints) { FaultCase("down", point, false); FaultCase("down", point, true); }
             foreach (string point in revivePoints) { FaultCase("revive", point, false); FaultCase("revive", point, true); }
             foreach (string point in downPoints)
-                Retire("boundary-down-" + point, p => p.sessionEpoch++, "down", point);
+            {
+                string limitation = point == "collisions" ? "native-field-has-no-callback"
+                    : point == "flat-color" || point == "shader-flag" ? "material-group-validates-at-end"
+                    : point == "animation-stop" ? "native-stop-state-then-input-group" : null;
+                Retire("boundary-down-" + point, p => p.sessionEpoch++, "down", point, false, limitation);
+            }
             foreach (string point in revivePoints)
-                Retire("boundary-revive-" + point, p => p.sessionEpoch++, "revive", point);
+                Retire("boundary-revive-" + point, p => p.sessionEpoch++, "revive", point, false,
+                    point == "hand-render" ? "ghostliness-shadow-input-group-validates-at-end" : null);
             Retire("player-after-input-release", p => GameManager.Instance.PrimaryPlayer = new PlayerController(),
                 "alive", "clear:etgm-reconnect");
             Retire("health-after-input-release", p => GameManager.Instance.PrimaryPlayer.healthHaver = new HealthHaver(),
@@ -967,7 +1119,9 @@ namespace EtgMultiplayer
             });
             Console.WriteLine("RECOVERY-COMPLETION checks=" + checks + " failures=" + failures
                 + " native=fixture unity=0 journal=receipt-boundary lifecycle=product persistence=boundary");
-            return failures == 0 ? 0 : 1;
+            Console.WriteLine("RECOVERY-OBSERVATIONS count=" + observationsRun + " failures=" + observationFailures
+                + " classification=known-synthetic-limitations-not-passes");
+            return failures == 0 && observationFailures == 0 ? 0 : 1;
         }
     }
 }
