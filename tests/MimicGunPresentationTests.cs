@@ -133,7 +133,7 @@ namespace EtgMultiplayer
 
             MimicCase("mimic-C5 no-wire layout unchanged for mimic", delegate
             {
-                return WeaponFooterSize == 38 && WeaponSecondaryBlockSize == 14
+                return WeaponFooterSize == 42 && WeaponSecondaryBlockSize == 14
                     && WeaponFooterOffset == PacketSize + 8 && WeaponFooterOffset == 32
                     && WeaponSecondaryOffset == WeaponFooterOffset + 24 && WeaponSecondaryOffset == 56
                     && WeaponDescriptorSize == 58

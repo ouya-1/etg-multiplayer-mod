@@ -20,6 +20,7 @@ namespace EtgMultiplayer
             public uint originBinding = 77;
             public ushort remoteGunId, remoteGunSprite, remoteGunAngle, remoteOperationId;
             public byte remoteGunState, remotePhase, remoteOperationFlags;
+            public uint remoteMuzzleOverrideAddress;
             public Vector2 remoteGunOffset;
             public Color remoteOverrideColor, remoteFlatColor;
             public bool hasRemoteOverrideColor, hasRemoteFlatColor;
@@ -126,7 +127,8 @@ namespace EtgMultiplayer
             ushort primaryOperation = rig.peer.remoteOperationId;
             ushort secondaryOperation = rig.SecondaryOperation;
             float reloadStarted = rig.Operation.reloadStartedAt;
-            CheckDual(first.Length == 70 && first[WeaponFooterOffset] == 255
+            CheckDual(first.Length == WeaponFooterOffset + WeaponFooterSize && WeaponSecondaryOffset == 56
+                && first[WeaponFooterOffset] == 255
                 && rig.peer.remoteGunId == 35 && rig.peer.remotePhase == PhaseReload
                 && rig.receiver.remoteSecondarySamples[1].phase == PhaseFire, "twin-footer-native-phases");
             CheckDual(rig.receiver.casingSchedules == 1 && rig.Operation.reloads == 1,

@@ -5,13 +5,19 @@ param(
     [ValidateRange(1, 60)][int]$TimeoutSeconds = 60,
     [switch]$Admission,
     [switch]$Relay,
+    [switch]$Recovery,
+    [switch]$RecoveryDelta,
     [ValidateSet('None', 'NoRecordFilter')][string]$Mutation = 'None'
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 if ($Admission) { $Relay = $true }
+if ($Recovery -and $Relay) { throw 'Recovery is an independent focused suite; do not combine it with Relay or Admission.' }
+if ($RecoveryDelta -and -not $Recovery) { throw 'RecoveryDelta requires Recovery mode.' }
 $project = Split-Path -Parent $PSScriptRoot
-$issue = if ($Relay) { 1069 } else { 988 }
+$issue = if ($Recovery) { 1077 } elseif ($Relay) { 1069 } else { 988 }
+if ($Recovery -and -not $PSBoundParameters.ContainsKey('BaselineRevision')) { $BaselineRevision = '3333de2a' }
+$extractAdmission = $Relay -or $Recovery
 if ($Relay) {
     if (-not $PSBoundParameters.ContainsKey('BaselineRevision')) { $BaselineRevision = 'a25bc9bf' }
     elseif ($BaselineRevision -like 'cc9011c7*') {
@@ -37,10 +43,13 @@ $result = [ordered]@{
     issue = $issue; status = 'blocked'; project = $project; baselineRevision = $BaselineRevision
     baselineCommit = $null; candidateHead = $null; output = $Out; commands = @(); suites = @()
     boundary = 'Complete product files; Unity, game resources, connection admission and transport are fixtures. Harmony patches CLR fixture methods only. No native game, Unity or Steam validation.'
-    cleanup = 'not-started'; mutation = $Mutation
+    cleanup = 'not-started'; mutation = $Mutation; recoveryDelta = [bool]$RecoveryDelta
 }
-if ($Relay) {
+if ($extractAdmission) {
     $result.boundary = 'Complete shot producer/receiver and protocol files, verbatim Hello/assignment/binding/DropConnection/DiscardConnectionWork and packet/slot methods; Unity/resources, Peer DTO, content/Steam checks, unrelated cleanup and physical transport are fixtures. No native or network validation.'
+}
+if ($Recovery) {
+    $result.boundary += ' Recovery1077 only: verbatim host HandleRecoveryHandshake and packet builder open the gate. Client completion/vitals restoration are unexecuted throwing boundaries; transport-pending and same-tuple recovery transitions are explicit fixture inputs. Normal Capture/End/Tick/Flush drive capacity without table removal. Historical production/relay/model suites are not executed.'
 }
 if ($Relay) {
     $result.boundary += ' Same-Pump ordering is modeled by consecutive actual relay calls before actual Tick/Flush; the outer Pump/dispatcher is not executed. Terminal pose and End come from actual local capture/End/production, not authored terminal packets. Only the dedicated decoder case explicitly ORs the new bit for the old-decoder negative control. No delivery or one-rendered-frame guarantee.'
@@ -109,7 +118,7 @@ try {
         'audit988-model-three-target-warmups', 'audit988-model-failed-send-retry', 'audit988-model-partial-target-retry'
     )
     $memberNames = @()
-    if ($Relay) {
+    if ($extractAdmission) {
         $names += @('EtgMultiplayerProjectileDescriptor.cs', 'EtgMultiplayerTeamEntryWire.cs')
         $memberNames = @('EtgMultiplayerIdentity.cs', 'EtgMultiplayerSession.cs', 'EtgMultiplayerMod.cs')
         $fixtures.production += 'PlayerShotAdmissionTests.cs'
@@ -137,7 +146,48 @@ try {
         }
         $requiredFailures = @($requiredFailureMessages.Keys)
     }
-    foreach ($name in $fixtures.production + $fixtures.model) {
+    $suites = @('production', 'model')
+    $recoveryCases = @()
+    if ($Recovery) {
+        $memberNames += @('EtgMultiplayerReconnect.cs', 'EtgMultiplayerVitals.cs')
+        $fixtures.recovery = $fixtures.production + @('PlayerShotRelayTests.cs', 'PlayerShotRecoveryTests.cs')
+        $suites = @('recovery')
+        $requiredFailureMessages = [ordered]@{}
+        foreach ($gate in @('recovery', 'transport')) {
+            $messages = [ordered]@{
+                'local-capture' = 'Local capture retained a recovery recipient before birth.'
+                'relay-capture' = 'Relay capture retained a recovery recipient before birth.'
+                'local-live-admission' = 'Fresh local sampling admitted a recovery recipient.'
+                'relay-live-admission' = 'Fresh relay ingress admitted a recovery recipient.'
+                'local-unborn-end' = 'Unborn local End remained reserved behind recovery.'
+                'relay-unborn-end' = 'Unborn relay End remained reserved behind recovery.'
+            }
+            foreach ($case in $messages.Keys) {
+                $caseName = "recovery1077-$case-$gate"
+                $recoveryCases += $caseName
+                $requiredFailureMessages[$caseName] = $messages[$case]
+            }
+        }
+        $requiredFailureMessages['recovery1077-local-same-tuple-rejoin'] = 'Local recovery did not replace the retired same-tuple target on fresh sampling.'
+        $requiredFailureMessages['recovery1077-relay-same-tuple-rejoin'] = 'Relay recovery did not replace the retired same-tuple target on fresh ingress.'
+        $requiredFailureMessages['recovery1077-capacity-multiple-scans'] = 'Recovery-only unborn entries exhausted local capacity across normal production scans.'
+        $requiredFailureMessages['recovery1077-mixed-target-ending'] = 'Unborn recovery recipient pinned a completed healthy target.'
+        $requiredFailures = @($requiredFailureMessages.Keys)
+        $recoveryCases += @('recovery1077-local-same-tuple-rejoin', 'recovery1077-relay-same-tuple-rejoin',
+            'recovery1077-born-local-end', 'recovery1077-born-relay-end', 'recovery1077-capacity-multiple-scans',
+            'recovery1077-mixed-target-ending', 'recovery1077-client-scope', 'recovery1077-wouldblock-keeps-end',
+            'recovery1077-disconnect-rebind')
+        if ($RecoveryDelta) {
+            $recoveryCases = @('recovery1077-local-same-tuple-rejoin', 'recovery1077-capacity-multiple-scans')
+            $deltaMessages = [ordered]@{}
+            foreach ($caseName in $recoveryCases) { $deltaMessages[$caseName] = $requiredFailureMessages[$caseName] }
+            $requiredFailureMessages = $deltaMessages
+            $requiredFailures = @($requiredFailureMessages.Keys)
+        }
+        $result.recoveryCases = $recoveryCases
+    }
+    $fixtureNames = @(foreach ($suite in $suites) { $fixtures[$suite] }) | Select-Object -Unique
+    foreach ($name in $fixtureNames) {
         $path = Join-Path $Out $name
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $path
         $generated.Add($path)
@@ -168,17 +218,17 @@ try {
             $text = $pattern.Replace($text, 'entry.local == null && BitConverter.ToUInt32(entry.header, 8) != BitConverter.ToUInt32(first.header, 8)', 1)
             [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false))
         }
-        if ($Relay) {
+        if ($extractAdmission) {
             $extracted = Join-Path $Out "$control-AdmissionMembers.cs"
             $generated.Add($extracted)
-            & (Join-Path $PSScriptRoot 'extract_player_shot_admission.ps1') -Source $Out -Prefix "$control-" -Out $extracted
+            & (Join-Path $PSScriptRoot 'extract_player_shot_admission.ps1') -Source $Out -Prefix "$control-" -Out $extracted -Recovery:$Recovery
         }
     }
     $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
     $compiler = Join-Path $framework 'csc.exe'
     $candidateCases = @{}
     foreach ($control in $controls) {
-        foreach ($suite in @('production', 'model')) {
+        foreach ($suite in $suites) {
             $name = "$control-$suite"
             $executable = Join-Path $Out "$name.exe"
             $generated.Add($executable)
@@ -187,7 +237,12 @@ try {
                 "/reference:$(Join-Path $framework 'System.dll')", "/reference:$(Join-Path $framework 'System.Core.dll')")
             $arguments += @(foreach ($file in $names) { Join-Path $Out "$control-$file" })
             $arguments += @(foreach ($file in $fixtures[$suite]) { Join-Path $Out $file })
-            if ($Relay -and $suite -eq 'production') { $arguments += Join-Path $Out "$control-AdmissionMembers.cs" }
+            if ($Recovery) {
+                $defines = '/define:PLAYER_SHOT_RECOVERY1077'
+                if ($RecoveryDelta) { $defines += ',PLAYER_SHOT_RECOVERY1077_DELTA' }
+                $arguments += $defines
+            }
+            if ($extractAdmission -and $suite -ne 'model') { $arguments += Join-Path $Out "$control-AdmissionMembers.cs" }
             $compile = Invoke-Recorded "$name-compile" $compiler $arguments
             if ($compile.exitCode -ne 0) { throw "$name compilation failed; not a valid negative control." }
             $test = Invoke-Recorded "$name-test" $executable @()
@@ -216,9 +271,15 @@ try {
                     throw "$name expected $expectedChecks checks, got $($checks.Count)."
                 }
             }
-            if ($Relay) {
+            if ($Recovery -and $checks.Count -ne $recoveryCases.Count) {
+                throw "$name expected $($recoveryCases.Count) checks, got $($checks.Count)."
+            }
+            if ($extractAdmission) {
                 $caseNames = @($checks | ForEach-Object { ($_ -split ' ')[1] })
                 if (@($caseNames | Select-Object -Unique).Count -ne $caseNames.Count) { throw "$name has duplicate cases." }
+                if ($Recovery -and @(Compare-Object $recoveryCases $caseNames).Count -ne 0) {
+                    throw "$name has an incomplete recovery case set."
+                }
                 if ($suite -eq 'production') {
                     $actualRelay = @($caseNames | Where-Object { $_.StartsWith('relay1069-') })
                     if (@(Compare-Object $relayCases $actualRelay).Count -ne 0) { throw "$name has an incomplete relay case set." }
@@ -233,6 +294,10 @@ try {
             $expectedMessages = [ordered]@{}
             if ($control -eq 'baseline' -and $suite -eq 'production') { $expectedFailures = $requiredFailures }
             if ($Relay -and $control -eq 'baseline' -and $suite -eq 'production') { $expectedMessages = $requiredFailureMessages }
+            if ($Recovery -and $control -eq 'baseline') {
+                $expectedFailures = $requiredFailures
+                $expectedMessages = $requiredFailureMessages
+            }
             if ($control -eq 'no-record-filter' -and $suite -eq 'production') {
                 $expectedMessages = [ordered]@{
                     'relay1069-end-only-and-live-window' = 'End-only pose batch passed a null header to BitConverter.'
