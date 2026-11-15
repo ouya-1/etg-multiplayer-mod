@@ -52,7 +52,7 @@ fixture6cb2c60c整合56660694：真实原生ApplyLinearDamage两分支、HandleD
 
 55acf02e仅让旧爆炸runner按所选Combat引用抽同版链电常量，真2fe基线不读新文件、无参数替换，22/15原判据不变，独核接受。相邻仅Current：爆炸22/0、相机18/0，warnings148/99、errors0、hidden1/0，test/runner0，旧负控未重复。TEMP/etgm-chain1124-{current,baseline,explosion,instant}-20261116-r1已清生成源/exe/DLL，保日志/spans/result。
 
-完整full r1绑定55acf02e：509源/63资源/18引用、0错误/103警告、compiler/runner0，TEMP/etgm-chain-lightning-full-20261116-r1仅保result，DELETED/confirmed、residual=[]。之后49acafd9只合main文档，产品不变不重跑。未实机、未用WINDOW、未部署发行，旧API清理拒绝不重试，正式271/发行0.284.0不动。
+完整full r1绑定55acf02e；合入Steam1119新产品后r2绑定f34f914b。两套均509源/63资源/18引用、0错误/103警告、compiler/runner0，TEMP/etgm-chain-lightning-full-20261116-r{1,2}仅保result，DELETED/confirmed、residual=[]。49acafd9只合main文档未重跑，f34保留新Steam代码和双方状态，源码冲突为自动合并、唯一文档冲突已手工保留双方。专项及相邻受测方法未变，不重复。未实机、未用WINDOW、未部署发行，旧API清理拒绝不重试，正式271/发行0.284.0不动。
 
 ## 早期结果表明细
 
