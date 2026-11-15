@@ -179,7 +179,7 @@ try {
     }
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $executable = Join-Path $output 'ArkSceneTests.exe'
-    $compile = @(& $compiler -nologo -noconfig -utf8output -codepage:65001 -langversion:5 -r:System.Core.dll "-out:$executable" `
+    $compile = @(& $compiler -nologo -noconfig -utf8output -codepage:65001 -langversion:5 -r:System.dll -r:System.Core.dll "-out:$executable" `
         @generated (Join-Path $PSScriptRoot 'PastSceneTests.cs') (Join-Path $PSScriptRoot 'ArkSceneTests.cs') 2>&1)
     $result.compileExit = $LASTEXITCODE; $generated.Add($executable)
     ($compile -join [Environment]::NewLine) | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8
