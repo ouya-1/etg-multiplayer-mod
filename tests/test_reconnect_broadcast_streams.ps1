@@ -2,7 +2,7 @@
 param(
     [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'),
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('none', 'drop-all')][string]$NegativeControl = 'none'
+    [ValidateSet('none', 'drop-all', 'host-generation', 'adapter-host')][string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
 $source = (Resolve-Path -LiteralPath $SourceDirectory).Path
@@ -51,7 +51,7 @@ function Read-Member($Type, [string]$Name) {
 $specifications = [ordered]@{
     'EtgMultiplayerReconnect.cs' = @('ReconnectCurrentClient', 'ResetCurrentClientForReconnect', 'RebindSteamClientForReconnect')
     'EtgMultiplayerMenu.cs' = @('BeginClientConnection')
-    'EtgMultiplayerMod.cs' = @('ParseConnectTarget', 'SetManualPeer', 'ClearManualPeer', 'DropDeferredPacketsFrom',
+    'EtgMultiplayerMod.cs' = @('IsClient', 'ParseConnectTarget', 'SetManualPeer', 'ClearManualPeer', 'DropDeferredPacketsFrom',
         'ClearDeathDescriptorResends', 'MsgLeaveSession', 'NativeLeaveSendCount', 'PacketSize', 'BuildPacket', 'WritePacketHeader')
     'EtgMultiplayerSession.cs' = @('DiscardConnectionWork')
     'EtgMultiplayerBlanks.cs' = @('MsgBlankUsed', 'BlankDatagramSize', 'BlankCapabilityRevisionOffset',
@@ -81,7 +81,7 @@ $result = [ordered]@{
     status = 'INCOMPLETE'; issue = 1110; sourceDirectory = $source; negativeControl = $NegativeControl
     compileExit = $null; testExit = $null; checks = 0; failures = @(); executionErrors = @(); cleanup = 'NOT_RUN'
     nativeUnityExecution = $false; networkExecution = $false; members = @(); projections = @()
-    boundary = 'Full reconnect tail, UDP BeginClientConnection and Sockets Rebind execute; address parsing, SetManualPeer and deferred transport retirement are product. When the current UDP entry calls LeaveNetworkSession, that complete method and packet/header builders also execute; its ResetLocalSessionState dependency is an explicit endpoint calling the stream cleanup projection and clearing fixture session/peer fields, not complete leave/recovery acceptance. Blank receive, causal queue tick, client execution/commit, host broadcast/resends and request retirement are product. Full protocol registry, reliable receiver and Death wire compile unchanged; actual Death Offer/Consume/gap/ACK send and host ACK handling execute. ClearEnemies is a named projection of its two direct stream-cleanup calls, not the complete enemy/session/floor lifecycle. Slot reassignment after reconnect is fixture input, not handshake success. Native effects, descriptor application, adapters, persistence, protection and unrelated cleanup are explicit endpoints. No Unity/Harmony/Steam/UDP network, restart or disk-save acceptance.'
+    boundary = 'Full reconnect tail, UDP BeginClientConnection and Sockets Rebind execute; IsClient, address parsing, SetManualPeer, ClearManualPeer and deferred transport retirement are product. Hosts clear the manual peer and use local slot zero. Sockets refusal checks both the caller host and a wrong identity returned by the adapter endpoint, retaining binding/admission, stream ledgers, pending work and ACK state. When the current UDP entry calls LeaveNetworkSession, that complete method and packet/header builders also execute; its ResetLocalSessionState dependency is an explicit endpoint calling the stream cleanup projection and clearing fixture session/peer fields, not complete leave/recovery acceptance. Blank receive, causal queue tick, client execution/commit, host broadcast/resends and request retirement are product; retirement preserves another binding/generation admitted through HandleBlankUsed. Full protocol registry, reliable receiver and Death wire compile unchanged; actual Death Offer/Consume/gap/ACK send and host ACK handling execute. ClearEnemies is a named projection of its two direct stream-cleanup calls, not the complete enemy/session/floor lifecycle. Slot reassignment after reconnect is fixture input, not handshake success. Native effects, descriptor application, adapters, persistence, protection and unrelated cleanup are explicit endpoints. No Unity/Harmony/Steam/UDP network, restart or disk-save acceptance.'
 }
 try {
     foreach ($assembly in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
@@ -103,6 +103,16 @@ try {
                 $needle = 'ProtectForRecovery();'
                 if ([regex]::Matches($text, [regex]::Escape($needle)).Count -ne 1) { throw 'Reconnect mutation point missing or ambiguous.' }
                 $text = $text.Replace($needle, 'blankStreams.DropAll();' + "`n            " + $needle)
+            }
+            if ($NegativeControl -eq 'host-generation' -and $name -eq 'DiscardHostBlankQueue') {
+                $needle = 'if (pending.connectionGeneration != connection.connectionGeneration) continue;'
+                if ([regex]::Matches($text, [regex]::Escape($needle)).Count -ne 1) { throw 'Host generation mutation point missing or ambiguous.' }
+                $text = $text.Replace($needle, '')
+            }
+            if ($NegativeControl -eq 'adapter-host' -and $name -eq 'RebindSteamClientForReconnect') {
+                $needle = '|| actualHost != host'
+                if ([regex]::Matches($text, [regex]::Escape($needle)).Count -ne 1) { throw 'Adapter host mutation point missing or ambiguous.' }
+                $text = $text.Replace($needle, '')
             }
             $declarations.Add($text)
             $result.members += "${file}::$name"
@@ -151,18 +161,27 @@ try {
     if ($summary.Count -ne 1) { throw 'Missing unique summary.' }
     [void]($summary[0] -match '^RECONNECT-STREAMS checks=(\d+) failures=(\d+) errors=(\d+) ')
     if ([int]$Matches[1] -ne $result.checks -or [int]$Matches[2] -ne $result.failures.Count -or
-        [int]$Matches[3] -ne 0 -or $result.checks -ne 18) { throw 'Summary/count mismatch.' }
+        [int]$Matches[3] -ne 0 -or $result.checks -ne 19) { throw 'Summary/count mismatch.' }
     if ($NegativeControl -eq 'none') {
         if ($result.testExit -ne 0 -or $result.failures.Count) { throw 'Positive behavioral counterexample.' }
         $result.status = 'PASS_OFFLINE_ONLY'
     } else {
-        $expected = [ordered]@{
-            'blank-executed-retry-udp' = 'Executed Blank 7 replayed after reconnect.'
-            'blank-executed-retry-sockets' = 'Executed Blank 7 replayed after reconnect.'
-            'death-gap-13-first-udp' = 'Death 13 jumped missing 11 or ACK advanced over the gap.'
-            'death-gap-13-first-sockets' = 'Death 13 jumped missing 11 or ACK advanced over the gap.'
-            'death-gap-11-first-udp' = 'Held Death 12 lost its receiver commit or terminal ACK.'
-            'death-gap-11-first-sockets' = 'Held Death 12 lost its receiver commit or terminal ACK.'
+        $expected = switch ($NegativeControl) {
+            'drop-all' { [ordered]@{
+                'blank-executed-retry-udp' = 'Executed Blank 7 replayed after reconnect.'
+                'blank-executed-retry-sockets' = 'Executed Blank 7 replayed after reconnect.'
+                'death-gap-13-first-udp' = 'Death 13 jumped missing 11 or ACK advanced over the gap.'
+                'death-gap-13-first-sockets' = 'Death 13 jumped missing 11 or ACK advanced over the gap.'
+                'death-gap-11-first-udp' = 'Held Death 12 lost its receiver commit or terminal ACK.'
+                'death-gap-11-first-sockets' = 'Held Death 12 lost its receiver commit or terminal ACK.'
+            } }
+            'host-generation' { [ordered]@{
+                'host-request-retirement-bound' = "Connection cleanup changed another binding or generation's accepted work."
+                'host-request-retirement-zero-binding' = "Connection cleanup changed another binding or generation's accepted work."
+            } }
+            'adapter-host' { [ordered]@{
+                'sockets-reject-adapter-host-without-mutation' = "Sockets accepted the adapter's wrong reported host."
+            } }
         }
         if ($result.testExit -ne 1) { throw 'Negative control requires business exit 1.' }
         foreach ($name in $expected.Keys) {

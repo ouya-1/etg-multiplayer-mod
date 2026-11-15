@@ -58,8 +58,9 @@ namespace EtgMultiplayer
         {
             public bool connected = true;
             public ulong host = 9001;
+            public int identityReads;
             public bool IsPeerConnected(PeerHandle peer) { return connected && peer.IsValid; }
-            public bool TryGetSteamId(PeerHandle peer, out ulong identity) { identity = host; return connected; }
+            public bool TryGetSteamId(PeerHandle peer, out ulong identity) { identityReads++; identity = host; return connected; }
         }
         private sealed class BaselineEndpoint { public void AbandonPeer(PeerHandle peer) { } }
         private sealed class SentPacket { public byte[] packet; public PeerHandle target; }
@@ -69,7 +70,7 @@ namespace EtgMultiplayer
         private const byte ProtocolRevision = WireProtocol.Revision;
         private const float PeerTimeout = 8f;
         private static EtgMultiplayerPlugin activeFixture;
-        private bool IsClient = true, hosting, sessionStarted = true, recoveryRuntimeEnabled = true;
+        private bool hosting, sessionStarted = true, recoveryRuntimeEnabled = true;
         private bool HasManualPeer = true, hasRosterRevision = true, listenFailed, clientTeamEntryGranted;
         private byte mySlot = 1;
         private int myFloor = 2, hostFloorCounter = 2;

@@ -2,13 +2,15 @@
 
 产品起始基线 `4d1ce858`，依赖静核另对照组合 `d661cabf`，Issue1110 / PR1111。作者树 `C:/Users/admin/AppData/Local/Temp/etgm-flow-reconnect-stream-tests-20261115`，分支 `test/flow-reconnect-broadcast-streams-20261115`。仅新测试文件；不改产品、旧测试或旧失败记录。作者未编译、执行 runner、启动游戏或部署。由 Wegener 独立执行，当前不补验收勾选。
 
+用户回报的旧 r1：正向18/0、drop-all 18/11且六目标成立；原日志/结果保留。本次依据 Bohr 独核修正角色模型、补第二连接退休对照及 adapter 错身份场景，静态枚举19项；新版本及新增负控待执行者运行，不沿用旧18项结果声称已通过。
+
 ## 实际产品范围
 
-- 完整抽取 `ReconnectCurrentClient`、`ResetCurrentClientForReconnect`、`RebindSteamClientForReconnect`，UDP 完整 `BeginClientConnection` 和 `ParseConnectTarget`，完整 `SetManualPeer`、`DropDeferredPacketsFrom`。相同 UDP 目标走实际重连早退，避免新连接清理；Sockets 校验实际入口的角色、backend、host 身份和 adapter 返回，再经相同 reset 尾部。没有抽换 reset 方法体。
+- 完整抽取 `ReconnectCurrentClient`、`ResetCurrentClientForReconnect`、`RebindSteamClientForReconnect`，UDP 完整 `BeginClientConnection` 和 `ParseConnectTarget`，真实 `IsClient` 属性及完整 `SetManualPeer`、`ClearManualPeer`、`DropDeferredPacketsFrom`。host 场景 `hosting=true/mySlot=0` 并调用真实 `ClearManualPeer`，`IsClient` 不再是独立 bool；远端成员按 `assignedSlot` 登记。相同 UDP 目标走实际重连早退，避免新连接清理；Sockets 校验实际入口的角色、backend、host 身份和 adapter 返回，再经相同 reset 尾部。没有抽换 reset 方法体。
 - Blank 完整 `HandleBlankRelay` → `TickDeferredBlanks` / `BlankIsCausalHead` → `ExecuteClientBlankReplay` → receiver commit；包含 namespace、payload identity、own echo、floor/epoch/expiry 检查。另抽完整 `BroadcastBlankRelay`、`TickBlankRelay`，观察主机自身计数及六次重发。
 - 原文件编译 `EtgMultiplayerProtocol.cs`（真实 `ReliableStreamRegistry`）、`EtgMultiplayerReliableStream.cs`（真实 receiver）和 `EtgMultiplayerDeathStreamWire.cs`。使用产品既有 payload identity 算法；不增加测试哈希工程。
 - Death 完整 `OfferDeathPacketToStream`、`ConsumeDeathHoldInOrder`、`TickDeathStreamGap`、`SendDeathAckIfDue`、`HandleDeathAckPacket`；观察消费端点顺序、hold、receiver terminal 和 ACK 实际字节。
-- 完整 `BeginBlankFloorNamespace`、`ClearBlankTransactions`、`ClearDeathDescriptorResends`、`ClearDeathStreamState`；完整 `DiscardConnectionWork` / `DiscardHostBlankQueue` / `ForgetDeathAckForSlot`，host 请求通过完整 `HandleBlankUsed` 接纳后退休。检查非零 binding 只退请求域、保 origin0 广播域，零 binding 不通配删除。
+- 完整 `BeginBlankFloorNamespace`、`ClearBlankTransactions`、`ClearDeathDescriptorResends`、`ClearDeathStreamState`；完整 `DiscardConnectionWork` / `DiscardHostBlankQueue` / `ForgetDeathAckForSlot`，host 两个请求均通过完整 `HandleBlankUsed` 接纳后退休第一连接。第一连接 `handle1/slot1/binding47/gen3`，第二连接 `handle3/slot2/binding82/gen4` 各收 txn1；检查非零 binding 只退本请求域、保 origin0 广播域，零 binding 不通配删除。两条退休场景都保第二连接 pending/receiver 原引用和 Accepted 状态、slot2 ACK/throttle、成员及绑定，真实重试仍返回 Accepted 且不重排入队。
 
 ## 命名投影与端点
 
@@ -22,21 +24,26 @@
 
 ## 用例与负控
 
-静态枚举 18 个业务用例，非运行结果：
+静态枚举 19 个业务用例，非运行结果：
 
 - UDP/Sockets 各三条 Blank：已执行7重连后重发不重复；未执行7重发仍保同一 pending、只执行一次；未重发的 pending 仍能执行。随后新序号继续。
 - UDP/Sockets 各两条 Death：消费10、缺11、hold12；重连先13再11，或直接11。前者消费/ACK 不越过缺口；两者消费12时 receiver 必须实际 commit，终端 ACK 与消费游标相符，重复包不重播，后续序号继续。缺口等待均小于产品3秒 grace；不以超时跳洞制造通过。
-- 真楼层清理服务、新目标连接的流清理投影、host 请求 binding 非零/零两条退休；主机 Blank 六次真实重发；Death 主机 ACK 不信自称 slot、不倒退；Sockets 错 host 拒绝及旧 deferred 队列定向清理。
+- 真楼层清理服务、新目标连接的流清理投影、host 请求 binding 非零/零两条退休及另一 binding/generation 保留；主机 Blank 六次真实重发；Death 主机 ACK 不信自称 slot、不倒退；Sockets 错参数 host 拒绝及旧 deferred 队列定向清理。
+- 新增 Sockets adapter 错身份：调用参数/bound host 均9001，adapter connected=true 却返回9002；确认真实 `TryGetSteamId` 调用到达、返回拒绝。拒绝前后 manual/boundPeer/admission/slot、成员/握手/会话、持久化和保护调用不变；Blank 已执行7/pending8、Death 消费10/hold12的 receiver/状态/游标、ACK时钟及旧 transport deferred 队列不变。随后真实执行8、补11并消费12，ACK仍到原连接。不声称运行了真实 Steam adapter。
 
 `-NegativeControl drop-all` 只在生成副本的完整 `ResetCurrentClientForReconnect` 最后 `ProtectForRecovery()` 前恢复 `blankStreams.DropAll()`。不改队列/hold/游标，不注入业务结果。runner 要求编译成功、无 ERROR、业务 exit1，且 UDP/Sockets 都命中三种具名业务 FAIL：已执行 Blank 重放、Death13 越过11、直接11后旧hold12缺 receiver commit。额外 FAIL 原样保留。编译异常、缺成员、任意非目标断言失败不能代替负控成立。
+
+新增 `host-generation` 仅从生成副本 `DiscardHostBlankQueue` 去掉 generation 不同则跳过的条件，要求 bound/zero-binding 两条都命中“另一 binding/generation 已接纳工作被改”业务 FAIL；`adapter-host` 仅去掉生成副本 `RebindSteamClientForReconnect` 的 `actualHost != host` 条件，保留 TryGetSteamId 调用，要求新场景命中“接受 adapter 错身份”业务 FAIL。二者同样要求编译成功、19项全部结束、无 ERROR、业务 exit1；不放宽产品 guard 或用异常充当负控。原 drop-all 的六个目标不变。
 
 ## 执行与清理
 
 交执行者在产品组合树使用同一入口，可显式传 `-SourceDirectory`：
 
 ```powershell
-pwsh -NoProfile -File tests/test_reconnect_broadcast_streams.ps1 -OutputDirectory "$env:TEMP/etgm-flow1110-streams-r1"
-pwsh -NoProfile -File tests/test_reconnect_broadcast_streams.ps1 -NegativeControl drop-all -OutputDirectory "$env:TEMP/etgm-flow1110-drop-all-r1"
+pwsh -NoProfile -File tests/test_reconnect_broadcast_streams.ps1 -OutputDirectory "$env:TEMP/etgm-flow1110-streams-r2"
+pwsh -NoProfile -File tests/test_reconnect_broadcast_streams.ps1 -NegativeControl drop-all -OutputDirectory "$env:TEMP/etgm-flow1110-drop-all-r2"
+pwsh -NoProfile -File tests/test_reconnect_broadcast_streams.ps1 -NegativeControl host-generation -OutputDirectory "$env:TEMP/etgm-flow1110-host-generation-r2"
+pwsh -NoProfile -File tests/test_reconnect_broadcast_streams.ps1 -NegativeControl adapter-host -OutputDirectory "$env:TEMP/etgm-flow1110-adapter-host-r2"
 ```
 
 要求全新 TEMP 直接子目录，PSHOME Roslyn；不使用 local、旧 hash runner 或游戏程序集。结束核绝对路径、祖先/子文件无重解析、所有权及活跃消费者，finally 删除生成 C#/EXE，保留 compile.log、tests.log、result.json；保护拒绝保持 BLOCKED，不换方式。作者仅源码审查与 Git 安全检查，运行/完整产品编译由执行者记录。未用 WINDOW，N/T 不适用。

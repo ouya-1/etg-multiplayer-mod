@@ -21,12 +21,16 @@ namespace EtgMultiplayer
         private static EtgMultiplayerPlugin Scene(bool host = false)
         {
             Time.unscaledTime = 10f;
-            EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin { IsClient = !host, hosting = host };
+            EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin { hosting = host };
+            if (host) { plugin.mySlot = 0; plugin.ClearManualPeer(); }
+            Require(plugin.IsClient == !host && plugin.HasManualPeer == !host
+                && plugin.manualPeer.IsValid == !host && plugin.mySlot == (host ? 0 : 1),
+                "Fixture role differs from the actual manual-peer role.");
             activeFixture = plugin;
             Peer peer = new Peer { handle = new PeerHandle(1), assignedSlot = host ? 1 : 0,
                 originBinding = 47, connectionGeneration = 3 };
             plugin.peers.Add(peer.handle, peer);
-            plugin.remotePlayers.Add(0, peer);
+            plugin.remotePlayers.Add(peer.assignedSlot, peer);
             plugin.pendingDrillRoomEvents.Add(new object());
             return plugin;
         }
@@ -186,21 +190,60 @@ namespace EtgMultiplayer
                 bool unbound = zeroBinding;
                 Case("host-request-retirement-" + (unbound ? "zero-binding" : "bound"), delegate {
                     EtgMultiplayerPlugin plugin = Scene(true); Peer peer = plugin.peers[new PeerHandle(1)];
+                    Peer other = new Peer { handle = new PeerHandle(3), assignedSlot = 2,
+                        originBinding = 82, connectionGeneration = 4 };
+                    plugin.peers.Add(other.handle, other); plugin.remotePlayers.Add(other.assignedSlot, other);
                     byte[] request = plugin.BuildBlankDatagram(new Vector2(3, 4), 10, 1, false, true, true, 1, false);
+                    request[5] = (byte)peer.assignedSlot;
                     plugin.HandleBlankUsed(request, peer.handle);
                     ReliableStreamRegistry.NamespaceKey requestKey = plugin.BlankNamespace(47, 2);
+                    ReliableTransactionReceiver requestReceiver;
+                    Require(plugin.blankStreams.TryGet(requestKey, out requestReceiver)
+                        && requestReceiver.StateOfSequence(1) == TxnState.Accepted
+                        && plugin.pendingBlankReplays.Count == 1 && plugin.requestAcks.Count == 1
+                        && plugin.requestAcks[0].state == BlankAckAccepted, "Real host request was not admitted.");
+                    PendingBlankReplay retiredPending = plugin.pendingBlankReplays[0];
+                    byte[] otherRequest = plugin.BuildBlankDatagram(new Vector2(5, 6), 10, 1, false, true, true, 1, false);
+                    otherRequest[5] = (byte)other.assignedSlot;
+                    plugin.HandleBlankUsed(otherRequest, other.handle);
+                    ReliableStreamRegistry.NamespaceKey otherKey = plugin.BlankNamespace(82, 2);
+                    ReliableTransactionReceiver otherReceiver;
+                    Require(plugin.blankStreams.TryGet(otherKey, out otherReceiver)
+                        && !ReferenceEquals(requestReceiver, otherReceiver) && otherReceiver.StateOfSequence(1) == TxnState.Accepted
+                        && plugin.pendingBlankReplays.Count == 2 && plugin.requestAcks.Count == 2
+                        && plugin.requestAcks[1].transaction == 1 && plugin.requestAcks[1].state == BlankAckAccepted,
+                        "Second binding did not independently admit transaction 1.");
+                    PendingBlankReplay otherPending = plugin.pendingBlankReplays[1];
+                    Require(otherPending.source.Equals(other.handle) && otherPending.originBinding == 82
+                        && otherPending.connectionGeneration == 4 && otherPending.slot == 2,
+                        "Second pending request has the wrong connection identity.");
                     ReliableTransactionReceiver broadcast = plugin.BlankRelayReceiver(0), death = plugin.DeathStreamReceiver();
                     plugin.deathAckBySlot[1] = 10; plugin.deathRedeliverNextAt[1] = 20;
-                    Require(plugin.pendingBlankReplays.Count == 1 && plugin.requestAcks[0].state == BlankAckAccepted,
-                        "Real host request was not admitted.");
+                    plugin.deathAckBySlot[2] = 9; plugin.deathRedeliverNextAt[2] = 21;
                     if (unbound) peer.originBinding = 0;
                     plugin.DiscardConnectionWork(peer);
                     ReliableTransactionReceiver remaining;
                     Require(plugin.blankStreams.TryGet(requestKey, out remaining) == unbound
+                        && (!unbound || (ReferenceEquals(remaining, requestReceiver) && remaining.StateOfSequence(1) == TxnState.Accepted))
                         && ReferenceEquals(broadcast, plugin.BlankRelayReceiver(0)) && ReferenceEquals(death, plugin.DeathStreamReceiver())
-                        && plugin.pendingBlankReplays.Count == 0 && !plugin.deathAckBySlot.ContainsKey(1)
+                        && !plugin.pendingBlankReplays.Contains(retiredPending) && !plugin.deathAckBySlot.ContainsKey(1)
                         && !plugin.deathRedeliverNextAt.ContainsKey(1) && plugin.hostExecutions == 0,
                         "Connection cleanup erased broadcasts or retained the bound request work.");
+                    Require(plugin.pendingBlankReplays.Count == 1 && ReferenceEquals(otherPending, plugin.pendingBlankReplays[0])
+                        && plugin.blankStreams.TryGet(otherKey, out remaining) && ReferenceEquals(otherReceiver, remaining)
+                        && remaining.StateOfSequence(1) == TxnState.Accepted && remaining.TrackedCount == 1
+                        && plugin.deathAckBySlot.ContainsKey(2) && plugin.deathAckBySlot[2] == 9
+                        && plugin.deathRedeliverNextAt.ContainsKey(2) && plugin.deathRedeliverNextAt[2] == 21
+                        && other.originBinding == 82 && other.connectionGeneration == 4
+                        && other.blankLedger.clears == 0 && other.environmentLedger.clears == 0
+                        && plugin.peers.ContainsKey(other.handle) && ReferenceEquals(plugin.peers[other.handle], other)
+                        && plugin.remotePlayers.ContainsKey(2) && ReferenceEquals(plugin.remotePlayers[2], other),
+                        "Connection cleanup changed another binding or generation's accepted work.");
+                    plugin.HandleBlankUsed(otherRequest, other.handle);
+                    Require(plugin.pendingBlankReplays.Count == 1 && ReferenceEquals(otherPending, plugin.pendingBlankReplays[0])
+                        && plugin.blankRequestsDuplicate == 1 && plugin.requestAcks.Count == 3
+                        && plugin.requestAcks[2].state == BlankAckAccepted && remaining.StateOfSequence(1) == TxnState.Accepted,
+                        "Surviving request retry lost its accepted ledger state.");
                 });
             }
         }
@@ -247,6 +290,71 @@ namespace EtgMultiplayer
                 Require(!plugin.RebindSteamClientForReconnect(new PeerHandle(2), 9002)
                     && plugin.protectedCalls == 0 && plugin.mySlot == 1 && plugin.pendingBlankReplays.Count == 1,
                     "Invalid Sockets host entered the reconnect tail.");
+            });
+            Case("sockets-reject-adapter-host-without-mutation", delegate {
+                EtgMultiplayerPlugin plugin = Scene(); plugin.activeTransportKind = TransportKind.Steam;
+                plugin.steamSocketsBoundPeer = plugin.manualPeer;
+                plugin.steamSocketsTransport.host = 9002; plugin.steamSocketsTransport.connected = true;
+                plugin.HandleBlankRelay(plugin.Relay(7)); plugin.TickDeferredBlanks();
+                plugin.HandleBlankRelay(plugin.Relay(8));
+                plugin.OfferDeathPacketToStream(DeathStreamWire.DeathPacketForTest(10, 1));
+                Require(plugin.SendAndReadDeathAck() == 10, "Adapter refusal setup did not ACK consumed Death 10.");
+                byte[] held = DeathStreamWire.DeathPacketForTest(12, 1);
+                plugin.OfferDeathPacketToStream(held); plugin.TickDeathStreamGap(0);
+                ReliableTransactionReceiver blank = plugin.BlankRelayReceiver(0), death = plugin.DeathStreamReceiver();
+                Require(plugin.pendingBlankReplays.Count == 1 && blank.StateOfSequence(7) == TxnState.Executed
+                    && blank.StateOfSequence(8) == TxnState.Accepted && death.StateOfSequence(10) == TxnState.Executed
+                    && death.StateOfSequence(12) == TxnState.Accepted && plugin.nextDeathConsume == 11,
+                    "Adapter refusal setup did not establish real pending and executed streams.");
+                PendingBlankReplay pending = plugin.pendingBlankReplays[0];
+                Peer originalPeer = plugin.peers[plugin.manualPeer];
+                PeerHandle manual = plugin.manualPeer, bound = plugin.steamSocketsBoundPeer;
+                Guid attempt = plugin.admissionAttemptId, wire = plugin.wireSessionId, branch = plugin.runBranchId;
+                object handshake = plugin.clientRecoveryHandshake, drill = plugin.pendingDrillRoomEvents[0];
+                float gap = plugin.deathStreamGapSince, nextAck = plugin.deathAckNextSendAt, lastAck = plugin.deathAckLastSent;
+                byte[] deferred = new byte[4];
+                plugin.deferredDatagrams.Enqueue(deferred); plugin.deferredSources.Enqueue(manual);
+                plugin.deferredReceivedTicks.Enqueue(12); plugin.deferredQueueBytes = 4;
+                bool rebound = plugin.RebindSteamClientForReconnect(new PeerHandle(2), 9001);
+                Require(plugin.steamSocketsTransport.identityReads == 1 && !rebound,
+                    "Sockets accepted the adapter's wrong reported host.");
+                Require(plugin.IsClient && plugin.HasManualPeer && !plugin.hosting && plugin.sessionStarted
+                    && plugin.manualPeer.Equals(manual) && plugin.steamSocketsBoundPeer.Equals(bound)
+                    && plugin.steamSocketsBoundHost == 9001 && plugin.admissionAttemptId == attempt && plugin.mySlot == 1
+                    && plugin.wireSessionId == wire && plugin.runBranchId == branch && plugin.sessionEpoch == 7
+                    && plugin.myFloor == 2 && plugin.hostFloorCounter == 2 && plugin.currentEnvelopeBinding == 47
+                    && plugin.hasRosterRevision && ReferenceEquals(plugin.clientRecoveryHandshake, handshake)
+                    && plugin.pendingDrillRoomEvents.Count == 1 && ReferenceEquals(plugin.pendingDrillRoomEvents[0], drill)
+                    && plugin.peers.Count == 1 && plugin.peers.ContainsKey(manual) && ReferenceEquals(plugin.peers[manual], originalPeer)
+                    && plugin.remotePlayers.Count == 1 && plugin.remotePlayers.ContainsKey(0)
+                    && ReferenceEquals(plugin.remotePlayers[0], originalPeer) && plugin.link == LinkState.Connected
+                    && plugin.protectedCalls == 0 && plugin.persisted == 0 && plugin.prepares == 0
+                    && plugin.peerClears == 0 && plugin.reconnectServices.Count == 0,
+                    "Adapter host refusal changed binding, admission or reconnect lifecycle state.");
+                ReliableTransactionReceiver remaining;
+                Require(plugin.blankStreams.Count == 2
+                    && plugin.blankStreams.TryGet(plugin.BlankNamespace(0, 2), out remaining) && ReferenceEquals(blank, remaining)
+                    && blank.TerminalPrefix == 8 && blank.StateOfSequence(7) == TxnState.Executed
+                    && blank.StateOfSequence(8) == TxnState.Accepted && plugin.pendingBlankReplays.Count == 1
+                    && ReferenceEquals(pending, plugin.pendingBlankReplays[0]) && plugin.effectCalls == 1
+                    && plugin.blankStreams.TryGet(plugin.DeathStreamNamespace(2), out remaining) && ReferenceEquals(death, remaining)
+                    && death.TerminalPrefix == 11 && death.StateOfSequence(10) == TxnState.Executed
+                    && death.StateOfSequence(12) == TxnState.Accepted && plugin.nextDeathConsume == 11
+                    && plugin.deathStreamHold.Count == 1 && plugin.deathStreamHold.ContainsKey(12)
+                    && ReferenceEquals(plugin.deathStreamHold[12], held) && plugin.deathStreamGapSince == gap
+                    && !plugin.deathAckDirty && plugin.deathAckNextSendAt == nextAck && plugin.deathAckLastSent == lastAck
+                    && plugin.sent.Count == 1 && plugin.deathStreamAcksSent == 1
+                    && plugin.deferredDatagrams.Count == 1 && ReferenceEquals(plugin.deferredDatagrams.Peek(), deferred)
+                    && plugin.deferredSources.Count == 1 && plugin.deferredSources.Peek().Equals(manual)
+                    && plugin.deferredReceivedTicks.Count == 1 && plugin.deferredReceivedTicks.Peek() == 12
+                    && plugin.deferredQueueBytes == 4,
+                    "Adapter host refusal changed stream ledgers, pending work or ACK state.");
+                ExpectDeaths(plugin, 10);
+                plugin.TickDeferredBlanks(); plugin.OfferDeathPacketToStream(DeathStreamWire.DeathPacketForTest(11, 1));
+                ExpectDeaths(plugin, 10, 11, 12);
+                Require(plugin.effectCalls == 2 && plugin.pendingBlankReplays.Count == 0 && blank.TerminalPrefix == 9
+                    && plugin.deathStreamHold.Count == 0 && death.TerminalPrefix == 13 && plugin.SendAndReadDeathAck() == 12,
+                    "Rejected adapter identity prevented the retained streams from completing.");
             });
             Case("sockets-drops-only-old-deferred-transport", delegate {
                 EtgMultiplayerPlugin plugin = Scene();
