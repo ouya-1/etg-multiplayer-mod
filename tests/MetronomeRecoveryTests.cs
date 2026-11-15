@@ -59,6 +59,7 @@ public class Gun : PickupObject
 {
     public List<int> DuctTapeMergedGunIDs = new List<int>();
     public bool HasBeenPickedUp, HasEverBeenAcquiredByPlayer;
+    public bool IsMinusOneGun, CanBeDropped = true, CanBeSold = true;
     public int ammo, ClipShotsRemaining, ClipCapacity = 6;
     public float ExtraValue;
     public void CeaseAttack(bool allowed) { }

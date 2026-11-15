@@ -160,8 +160,8 @@ Goop 基线、分片、补发和原生适配已有实现。类型/来源/点火/
 
 ### 具体执行
 1. 固定第一格 `npc-paid-reward-01`：从现有已接线 NPC 服务选一个“付款换取奖励”的普通分支，发布具体 NPC/服务模式/奖励配置和真实原生方法，不用 NPC 名称猜能力。
-2. 用已有 `tests/test_npc_transaction_result_regressions.ps1 -Label resume10 -NoBaseline` 核当前 ledger/wire/result 的相关回归，不要求恢复已退役的旧基线原始目录。
-3. 拟新增 `tests/test_npc_paid_reward_native.ps1 -ProductPath $ProductPath -Out $Out`：合法付款人发起一次真实交互，记录请求/事务 ID、主机授权、实际付款人钱数、奖励实例/归属和结果应用；再投递一次同事务结果，确认不二次扣费/发奖。
+2. 历史 `test_npc_transaction_result_regressions.ps1 -Label resume10 -NoBaseline` 指令已退役；当前入口显式 `-SourceDirectory <候选src> -NoBaseline`，独占TEMP，详见 `docs/current/issue10-dsh-transaction-review-20261013.md` 的2026-11-15维护交接（#1052）。主线独立七场景86/0、交易36负控分6+15+15检出，最后两断言修改后定向正控350/0与178/0；首编译ERROR与两轮判据ERROR保留，不恢复旧基线目录，不据本指引重跑已结束套件。
+3. 原拟新增 `tests/test_npc_paid_reward_native.ps1` 未落地，不是现役入口；本段真实付款、重复结果与原生交互仍属历史计划/未验边界。当前离线具名服务入口与范围见 `docs/current/npc-interaction-audit-20261115.md`，不据本旧计划自动启动实机。
 4. 接着用同一服务的余额不足分支验证拒绝无副作用。若实际服务不存在或原生动作未进入，判夹具/资源未准备好，不把收到 ACK 当交易成功。
 
 ### 验证与结算

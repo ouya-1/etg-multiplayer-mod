@@ -156,6 +156,8 @@ try {
         $protocolPath = Write-Owned 'WireProtocol.cs' ('using System; using System.Collections.Generic; using System.Text; namespace EtgMultiplayer {' + $wireProtocolClass[0].ToString() + '}')
         $boundaryDeclarations = @(
             [regex]::Matches($envSource, '(?m)^        private const byte EnvironmentMajor = [^;\r\n]+;'),
+            [regex]::Matches($envSource, '(?m)^        private const byte EnvironmentChest = [^;\r\n]+;'),
+            [regex]::Matches($envSource, '(?m)^        private const float EnvironmentRequestTotalTimeout = [^;\r\n]+;'),
             [regex]::Matches([IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerCursePots.cs')),
                 '(?m)^        private const byte EnvironmentCursePot = [^;\r\n]+;')
         )
