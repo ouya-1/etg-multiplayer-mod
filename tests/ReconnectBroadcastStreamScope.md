@@ -4,6 +4,8 @@
 
 用户回报的旧 r1：正向18/0、drop-all 18/11且六目标成立；原日志/结果保留。本次依据 Bohr 独核修正角色模型、补第二连接退休对照及 adapter 错身份场景，静态枚举19项；新版本及新增负控待执行者运行，不沿用旧18项结果声称已通过。
 
+组合依赖维护：作者树正常合入产品分支 `d70a4327`（含最新main及1122产品/测试），仅新增 `BlankAckExecuted` 真实常量提取，满足1122重复ACK映射引用。原1110 r2 `19/2`（bound/zero-binding的幸存请求重投ACK失败）保留，不改断言、不重写原日志，不声称组合已经通过。当前实际抽取的 `DiscardConnectionWork` / `ResetCurrentClientForReconnect` 没有 `ForgetNpcDoctorCursor` / `ResetClientNpcDoctorCatchup` 调用；`RemoveDoctorParticipant` 在未抽取的 `RemoveRemotePlayer` / `ClearPeerState` 内，仍沿既有明确摘字典端点，不新增假定依赖或冒充医生恢复覆盖。
+
 ## 实际产品范围
 
 - 完整抽取 `ReconnectCurrentClient`、`ResetCurrentClientForReconnect`、`RebindSteamClientForReconnect`，UDP 完整 `BeginClientConnection` 和 `ParseConnectTarget`，真实 `IsClient` 属性及完整 `SetManualPeer`、`ClearManualPeer`、`DropDeferredPacketsFrom`。host 场景 `hosting=true/mySlot=0` 并调用真实 `ClearManualPeer`，`IsClient` 不再是独立 bool；远端成员按 `assignedSlot` 登记。相同 UDP 目标走实际重连早退，避免新连接清理；Sockets 校验实际入口的角色、backend、host 身份和 adapter 返回，再经相同 reset 尾部。没有抽换 reset 方法体。
@@ -40,10 +42,10 @@
 交执行者在产品组合树使用同一入口，可显式传 `-SourceDirectory`：
 
 ```powershell
-pwsh -NoProfile -File tests/test_reconnect_broadcast_streams.ps1 -OutputDirectory "$env:TEMP/etgm-flow1110-streams-r2"
-pwsh -NoProfile -File tests/test_reconnect_broadcast_streams.ps1 -NegativeControl drop-all -OutputDirectory "$env:TEMP/etgm-flow1110-drop-all-r2"
-pwsh -NoProfile -File tests/test_reconnect_broadcast_streams.ps1 -NegativeControl host-generation -OutputDirectory "$env:TEMP/etgm-flow1110-host-generation-r2"
-pwsh -NoProfile -File tests/test_reconnect_broadcast_streams.ps1 -NegativeControl adapter-host -OutputDirectory "$env:TEMP/etgm-flow1110-adapter-host-r2"
+pwsh -NoProfile -File tests/test_reconnect_broadcast_streams.ps1 -OutputDirectory "$env:TEMP/etgm-flow1110-streams-r3"
+pwsh -NoProfile -File tests/test_reconnect_broadcast_streams.ps1 -NegativeControl drop-all -OutputDirectory "$env:TEMP/etgm-flow1110-drop-all-r3"
+pwsh -NoProfile -File tests/test_reconnect_broadcast_streams.ps1 -NegativeControl host-generation -OutputDirectory "$env:TEMP/etgm-flow1110-host-generation-r3"
+pwsh -NoProfile -File tests/test_reconnect_broadcast_streams.ps1 -NegativeControl adapter-host -OutputDirectory "$env:TEMP/etgm-flow1110-adapter-host-r3"
 ```
 
 要求全新 TEMP 直接子目录，PSHOME Roslyn；不使用 local、旧 hash runner 或游戏程序集。结束核绝对路径、祖先/子文件无重解析、所有权及活跃消费者，finally 删除生成 C#/EXE，保留 compile.log、tests.log、result.json；保护拒绝保持 BLOCKED，不换方式。作者仅源码审查与 Git 安全检查，运行/完整产品编译由执行者记录。未用 WINDOW，N/T 不适用。

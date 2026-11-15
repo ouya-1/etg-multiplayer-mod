@@ -56,7 +56,7 @@ $specifications = [ordered]@{
     'EtgMultiplayerSession.cs' = @('DiscardConnectionWork')
     'EtgMultiplayerBlanks.cs' = @('MsgBlankUsed', 'BlankDatagramSize', 'BlankCapabilityRevisionOffset',
         'BlankCapabilityCountOffset', 'BlankCapabilityIdsOffset', 'BlankFlagSilent', 'BlankFlagBreaksWalls',
-        'BlankFlagBreaksObjects', 'BlankFlagRelay', 'BlankAckRejected', 'BlankAckAccepted', 'BlankReasonNone',
+        'BlankFlagBreaksObjects', 'BlankFlagRelay', 'BlankAckRejected', 'BlankAckAccepted', 'BlankAckExecuted', 'BlankReasonNone',
         'BlankReasonBusy', 'BlankReasonStale', 'BlankReasonInvalid', 'PendingBlankCapacity', 'BlankRequestsPerConnection',
         'BlankReplayExpiry', 'BlankRelayRetransmits', 'BlankRelayRetransmitInterval', 'PendingBlankRequest',
         'blankPendingRequests', 'PendingBlankReplay', 'pendingBlankReplays', 'blankStreams', 'BlankNamespace',
