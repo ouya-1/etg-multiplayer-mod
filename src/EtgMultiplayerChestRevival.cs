@@ -77,6 +77,7 @@ namespace EtgMultiplayer
 
         public static void CoopChestBrokenPrefix(Chest __instance)
         {
+            if (IsNpcPersonalReward(__instance)) return;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
             plugin.UpdateCoopChestMode();
@@ -93,6 +94,7 @@ namespace EtgMultiplayer
 
         public static void CoopChestInitializePrefix(Chest __instance)
         {
+            if (IsNpcPersonalReward(__instance)) return;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return;
             plugin.FreezeEnvironmentId(EnvironmentChest, __instance);
@@ -102,6 +104,7 @@ namespace EtgMultiplayer
 
         public static void CoopChestPlacementPostfix(Chest __instance)
         {
+            if (IsNpcPersonalReward(__instance)) return;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !plugin.coopChestMode) return;
             AccessTools.Method(typeof(Chest), "BecomeCoopChest").Invoke(__instance, null);
@@ -109,6 +112,7 @@ namespace EtgMultiplayer
 
         public static bool CoopChestTransformPrefix(Chest __instance, MethodBase __originalMethod)
         {
+            if (IsNpcPersonalReward(__instance)) return false;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return true;
             plugin.FreezeEnvironmentId(EnvironmentChest, __instance);
@@ -162,7 +166,7 @@ namespace EtgMultiplayer
             MethodInfo living = AccessTools.PropertyGetter(typeof(GameManager), "NumberOfLivingPlayers");
             MethodInfo other = AccessTools.Method(typeof(GameManager), "GetOtherPlayer");
             FieldInfo ghost = AccessTools.Field(typeof(PlayerController), "IsGhost");
-            foreach (CodeInstruction original in instructions)
+            foreach (CodeInstruction original in CoopChestModeTranspiler(instructions, __originalMethod))
             {
                 CodeInstruction instruction = new CodeInstruction(original);
                 string replacement = null;
@@ -173,6 +177,13 @@ namespace EtgMultiplayer
                 else if (instruction.opcode == OpCodes.Ldfld && Equals(instruction.operand, ghost)) replacement = "CoopChestGlitchGhost";
                 if (replacement != null)
                 {
+                    if (replacement == "CoopChestGameType")
+                    {
+                        CodeInstruction load = new CodeInstruction(OpCodes.Ldarg_0);
+                        load.labels.AddRange(instruction.labels);
+                        instruction.labels.Clear();
+                        yield return load;
+                    }
                     instruction.opcode = OpCodes.Call;
                     instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), replacement);
                 }
@@ -186,8 +197,33 @@ namespace EtgMultiplayer
             return plugin != null && plugin.sessionStarted ? GameManager.GameType.COOP_2_PLAYER : game.CurrentGameType;
         }
 
-        public static GameManager.GameType CoopChestGameType(GameManager game)
+        public static IEnumerable<CodeInstruction> CoopChestModeTranspiler(IEnumerable<CodeInstruction> instructions,
+            MethodBase __originalMethod)
         {
+            FieldInfo chestOwner = null;
+            if (__originalMethod.DeclaringType != typeof(Chest))
+                foreach (FieldInfo field in __originalMethod.DeclaringType.GetFields(
+                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
+                    if (field.FieldType == typeof(Chest)) chestOwner = field;
+            foreach (CodeInstruction instruction in instructions)
+            {
+                yield return instruction;
+                if (instruction.opcode != OpCodes.Ldsfld || !Equals(instruction.operand, NativeCoopChestMode)) continue;
+                yield return new CodeInstruction(OpCodes.Ldarg_0);
+                if (chestOwner != null) yield return new CodeInstruction(OpCodes.Ldfld, chestOwner);
+                yield return new CodeInstruction(OpCodes.Call,
+                    AccessTools.Method(typeof(EtgMultiplayerPlugin), "CoopChestModeForChest"));
+            }
+        }
+
+        public static bool CoopChestModeForChest(bool enabled, Chest chest)
+        {
+            return !IsNpcPersonalReward(chest) && enabled;
+        }
+
+        public static GameManager.GameType CoopChestGameType(GameManager game, Chest chest = null)
+        {
+            if (IsNpcPersonalReward(chest)) return game.CurrentGameType;
             EtgMultiplayerPlugin plugin = Instance;
             return plugin != null && plugin.sessionStarted
                 ? (plugin.IsClient ? plugin.replayingCoopChestBreak : plugin.coopChestMode)

@@ -296,6 +296,7 @@ namespace EtgMultiplayer
 
         private void ObserveLocalDrop(PickupObject pickup, DebrisObject debris)
         {
+            if (RegisterNpcPersonalMimicDrop(pickup)) return;
             if (droppingGunSoulIntoPile) return;
             // Every rejection names its gate once: an archived "the thrown gun vanished" failure
             // could not be attributed because this path returned silently.
@@ -538,6 +539,9 @@ namespace EtgMultiplayer
                 if (coin != null) ResetCoinPickupLatch(coin);
                 return false;
             }
+            NpcPersonalRewardSource personalSource = NpcPersonalSource(pickup);
+            if (personalSource != null && personalSource.owner == Guid.Empty)
+                return personalSource.player == player && CanUseLocalNpc(player);
             bool npcBlocked = false;
             NpcRewardPickupGate(pickup, ref npcBlocked);
             if (npcBlocked) return false;

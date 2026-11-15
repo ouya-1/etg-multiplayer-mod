@@ -1,0 +1,118 @@
+# NPC个人服务奖励来源与验证边界
+
+关联[#1059](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1059)，父项#10。候选基线`5dbbe2e3`，分支`fix/npc-personal-rewards-20261115`。2026-11-15主线回传：Erdos已接受当前冻结产品及r3完整限定范围，涵盖原三链、缓存、变体和现ledger，无必修阻断；独立离线执行与旧组合完整编译已有结果。主线最新组合整合尚未完成，票面勾选由主线更新；本次读取票面为0/4。实现作者未自行执行编译或测试。静核接受不等于Glitch后续传播或真实副作用已运行验证。
+
+## 具名来源
+
+源码入口位于[EtgMultiplayerNpcPersonalRewards.cs](../src/EtgMultiplayerNpcPersonalRewards.cs)，由[NpcInteraction](../src/EtgMultiplayerNpcInteraction.cs)安装。下表列的是实际筛选条件，不是对同物品ID的全局豁免。
+
+| 来源 | 原生入口及参数 | 当前来源链 |
+| --- | --- | --- |
+| Synergrace | `SynergraceGiveSelectedPickup.OnEnter`，对话者`TalkingPlayer`，`RewardManager.Synergy_Chest` | `NpcSynergraceSpawnChest → Chest.Spawn → Instantiate`后标记箱；原生解锁及`forceContentIds`保留。失败时原`TryGivePrefabToPlayer`分支未替换。 |
+| Winchester | `ArtfulDodgerRoomController.HandleReward`迭代器，`gamePlayingPlayer`，原调用`ForceNoMimic=true` | `NpcDodgerSpawnChest`仅设置生成期间来源，原箱模板、付款、奖励与随机选择仍由原生执行。 |
+| Blacksmith | Owner为`NPC_Blacksmith`或`(Clone)`；`SpecifyPickup`、303、`OffsetFromTalkDoer` | `NpcBlacksmithSpawnItem → LootEngine.SpawnItem → SpawnInternal`，在枪掉落观察或地面扫描前标记。原生领取303的子类效果继续执行。 |
+| Doctor Robot | Owner为`NPC_Doctor_Greet`或`(Clone)`；`Dungeon FSM / Empty Bottle`；`SpecifyPickup`、558、`GiveToPlayer` | `NpcPersonalGivePrefab → TryGivePrefabToPlayer`；有空栏仍原生入包，满active栏经`SpewLoot(single)`产生本人可领的debris。 |
+| Lost Adventurer | Owner为`NPC_LostAdventurer`或`(Clone)`；`Dungeon FSM / Gift`；`DaveStyleFloorReward`、`GiveToPlayer` | 与医生共用具名调用包装，物品仍由原生楼层奖励选择；满栏落地保来源，Rainbow时原生纸条分支保留。 |
+
+前置FSM独核定位Blacksmith为`-3872438279788387988`的states25/56/78；当前产品不按FSM数字硬编码。Doctor/Lost条件来自前置`remaining-service-states.json`核查；本轮文档核查未在安装树或当前main工作树找到该生成文件，因此不把这些资源参数描述为本轮重新抽取的证据。runner执行具名参数下的原生`SpawnPickup.OnEnter`，不实际加载FSM资源。
+
+## 箱、掉落、领取与缓存
+
+来源组件`NpcPersonalRewardSource`随箱/装备对象存在；生成调用使用临时作用域，在`Chest.Spawn`和两个`SpewLoot`重载的`Instantiate`后、以及`SpawnInternal`前传递来源。标记排除`CurrencyPickup`，不接管原生金币。不存在按303/558全局禁重掷、通用NPC事务或永久领取账本。
+
+个人普通箱的Open和Break保持本端原生执行，`Chest.SpewContentsOntoGround → LootEngine.SpewLoot`把来源传给延迟落地物。Environment不登记该箱的普通世界ID，也不广播它的普通开/破箱环境事件；复活箱表现和Rainbow公共处理按来源分流。Pickups和WorldLoot在掉落观察/地面扫描时识别来源，避免将它重掷为全队世界奖励或在客机销毁。普通世界/神龛箱和未命中具名来源的NPC献枪奖励保持既有路径。
+
+本人领取仍经`EquipmentPickupPrefix / FilterEquipmentPickup`和原生`Pickup`，保留恢复、倒地等既有入口条件。枪以`HasBeenPickedUp`结束个人来源效果，不能使用`[NonSerialized] HasEverBeenAcquiredByPlayer`：原生地面枪Pickup会通过`CreateGunForAdd`克隆入包，瞬态字段不复制而来源组件可复制。Passive/Active使用既有本局领取字段。已领取物随后原生丢出进入既有分享入口。
+
+ChestTeleporter采用`NpcPersonalChestData : CachedChestData`及原序列化字符串尾缀`|npc-personal`，不新增缓存账本。普通缓存仍交原共享通道。反序列化只还原数据；真正持于本地active栏的载体在原生换层回调，或原生存档/客户端恢复发布/主机恢复完成点，才启动个人部分的原生`LaunchChestSpawns`。包装器每次推进原生枚举器时暂换个人缓存，随后恢复共享列表，使用原`m_isSpawning`。
+
+`PlayerItem.Drop`的实际克隆不会复制私有`m_chestos`；`CopyStateFrom`后置接线把个人缓存交给丢出载体并从旧载体移除。地面/远端载体反序列化不生箱；双阶段恢复中的创建反序列化和挂载后反序列化也不提前生箱。夹具覆盖真实枪入包clone、Active Drop、双阶段恢复、地面复制，以及等待期间丢出缓存。
+
+## Mimic与Glitch原生可达性及实施
+
+反编译源码根为游戏安装目录下`multiplayer_mod/decompiled`，未将反编译源码或游戏程序集加入仓库。
+
+- `Chest.MaybeBecomeMimic`（`decompiled/Chest.cs:1919`）在`lootTable.CompletesSynergy`时返回，正常Synergy箱受此原生条件限制。Winchester首次生成传`ForceNoMimic=true`；`CachedChestData`只保存品质、glitch、rainbow、锁和synergy，不保存ForceNoMimic，重生调用普通`Chest.Spawn`，因此可走原生mimic判定。实现未额外禁变体或改概率。
+- `Chest.Initialize`的Glitch分支（`decompiled/Chest.cs:646`）先于mimic判定，并未以CompletesSynergy或ForceNoMimic排除这两类箱；自然发生仍受原生层型、统计和随机条件约束。夹具显式设置变体状态，不证明自然抽中概率或资源配置。
+- 客机个人mimic在原`DoMimicTransformation`前请求主机；主机实例化匹配模板，设置来源、房间、mimic GUID及偏移，再调用实际原生`DoMimicTransformation(contents)`。没有复制一份并行转化算法，也不再调用会重新随机的`Chest.Spawn/Initialize`。临时源不登记交互/小地图，调用期间保存并恢复原占用格，最后销毁临时源；原生方法负责实际AI生成、奖励追加、对齐和身体重置。
+- 仅在原生`AIActor.Spawn`挂钩传递owner和该次`AdditionalSafeItemDrops`范围；`HandleLootPinata`两个安全掉落生成点传来源，主机经既有`RegisterOwnedHostPickup`登记给原参与者，客机经既有领取授权取得后可正常丢出。原金币、范围外掉落和Rainbow纸条不被改成个人装备。敌人继续沿现主机权威/副本通道；其网络生命周期不是本runner的实机证据。
+- 客机个人Glitch请求由主机匹配临时源执行实际`Chest.Open`，设置原生`InjectedFlowPath`并调用`DelayedLoadNextLevel`。未扩FloorDescriptor或另造换层协议。普通箱的既有Glitch策略保留。
+
+## 环境请求与未确认回执
+
+特殊变体在现`MsgEnvironmentState`中扩展kind16载荷（54字节头及每物品2字节），不是“无wire变化”。兼容号由主线整合协调，本候选未改PluginVersion、compat或检查点版本。
+
+通用接包入口一次校验形状，`ReadNpcPersonalVariant`只解析及解析物品/模板引用。复用现Environment队列、连接上的`EnvironmentTransactionLedger`（最近64条）、`IsNew / Contains / StatusOf / Admit / Update`和ACK。排队记Busy、执行后更新结果；重复请求读取既有状态。没有Dungeon逐请求结果组件、第二套结果扫描、长期存储或无限重试。
+
+Busy继续原事务的普通环境重试，使用现初始0.35秒、上限1.6秒退避及总5秒期限。收到Applied/Terminal才退休客机原箱。Unknown、过期结果和无回执期限到达都只记录未确认：原箱保留但仍锁定，不清`variantRequest`重造事务，不将Unknown解释为“主机未执行”。这可能留下本次未能领取/未能确认的源；当前源码和离线结果不提供跨期限、断线、换层后的持久恢复或成功保证。
+
+夹具覆盖排队/已执行重复、Busy同事务重试、ledger淘汰后Unknown、跨层排队请求拒绝、Unknown不重造及5秒到期。ACK传输和队列时序仍为受控模型，不是实际丢包网络或跨机最终确认。
+
+## Glitch后续团队换层：静核链
+
+下列路径/行号以本候选基线为准；它们说明现有layout如何承接主机实际flow，不能当作本轮已执行的全流程：
+
+1. `decompiled/Chest.cs:1096`原生Open在Glitch分支写`Core Game Flows/Secret_DoubleBeholster_Flow`，调用`DelayedLoadNextLevel(0.5f)`。
+2. `decompiled/GameManager.cs:1920`延迟协程调用`LoadNextLevel`；`src/EtgMultiplayerMod.cs:2368`的`LoadNextLevelHook`进入既有checkpoint门。`src/EtgMultiplayerCheckpointTransfer.cs:463`通过bypass重进原生加载；`OnBeforeLoadNextLevel → BeginHostFloor`建立种子、世代和描述符并广播。
+3. `decompiled/GameManager.cs:2168`读取InjectedFlow，`AssignFlow`后运行`GenerateDungeonLayoutDeferred`；生成结果进入`PregeneratedDungeonData`。
+4. `src/EtgMultiplayerDungeonLayout.cs:56`的`RecordDungeonLayout`记录实际`m_assignedFlow`名称与完整`DeferredGeneratedData`；`src/EtgMultiplayerGenerationAuthority.cs:148`将其以`DL:1`加入权威快照。
+5. `src/EtgMultiplayerFloors.cs:1484`等待包含layout的完整快照，随后沿描述符调用原生目的地。`UseHostDungeonLayout → ReplayDungeonLayout`替代客机本地生成；`DecodeCore:380`加载主机flow资产并还原完整数据。
+6. `decompiled/Dungeonator/Dungeon.cs:408`使用导入的`PregeneratedDungeonData`。现`RestoreReplicaGlitchBeholsterVisuals`按`DoubleBeholsterRoom01`恢复副本表现与`Dungeon.IsGlitchDungeon`，接线在`src/EtgMultiplayerMod.cs:3109`。
+
+所以FloorDescriptor没有直接携带InjectedFlowPath并不单独构成缺口。runner真实执行到原生Open调用受控`DelayedLoadNextLevel`入口即止；延迟协程、checkpoint、描述符发送、主机实际生成、layout传输及客机Replay没有在该runner中执行。
+
+## 独立执行记录
+
+以下为Fermat/Dewey独立执行，本轮只读核对其`result.json / run.log / compile.log`。`checks/failures`是断言数量，不是功能完成率。r1/r2的JSON没有独立errors字段；其“ERROR行”只能按留存日志报告，不能倒填成新版结果。r3将异常独立计数；`errors>0`不能满足负控检出。
+
+| 轮次 | 结果 | 准确边界 |
+| --- | --- | --- |
+| r1正控 | compile0，41警告；test1；469/2；日志ERROR行0 | 两项都是`repeated floor callback shares native spawning flag`。旧scratch源码及保留EXE的IL均为全局`List<IEnumerator>.Count == 1`，源箱出场协程未随Destroy取消。此FAIL保留。 |
+| r2正控 | compile0，41警告；test0；477/0；日志ERROR行0 | 夹具改为owner协程计数、Destroy取消、检查原m_isSpawning；产品未为该FAIL增加guard。 |
+| r2三项异常负控 | drop311/6、gift342/4、mimic394/6，各日志ERROR行1 | 目标失败后仍继续访问缺失箱、丢出未持有物或Single多匹配。旧runner0/test1且mutationDetected=true属于不完整检出，不接受为有效负控；当时failures含异常计数。 |
+| r3正控 | compile0，41警告；test0；477/0/errors0 | 修正负控前提失败后的case退出；异常与断言分计，产品未变。 |
+| r3三项负控 | drop453/2、gift465/4、mimic455/3；errors均0 | 均compile0/test1/runner0、命中具名断言；gift编译42警告，其余41。r2另四有效负控没有重跑。 |
+| 旧组合完整编译 | 490源、63资源、18引用；exit0、0错102警告 | `sourceHead=5dbbe2e3`加本树产品候选，非最新main整合后的编译；无Unity启动、实机、部署或发行。 |
+
+7项变异的有效证据跨r2/r3组成，不声称新版runner重跑过全部7项：
+
+| 变异 | 实际改坏内容 | 指定失败断言 | 有效结果 |
+| --- | --- | --- | --- |
+| `gun-transient-flag` | 枪来源终止改用瞬态HasEverBeenAcquiredByPlayer | acquired service reward reenters sharing 100 | r2 477/4，日志ERROR行0 |
+| `deserialize-spawn` | 反序列化后立即启动个人缓存 | even held carrier deserialization only restores data | r2 477/4，日志ERROR行0 |
+| `drop-cache-lost` | 删除CopyStateFrom的个人缓存交接 | teleporter CopyStateFrom transfers personal cache before drop observation | r3 453/2/errors0 |
+| `gift-source-lost` | 禁用具名GiveToPlayer来源 | named full-inventory gift retains personal source | r3 465/4/errors0 |
+| `mimic-owner-lost` | AI奖励owner改空 | mimic native safe drops retain only original participant ownership | r3 455/3/errors0 |
+| `glitch-native-skipped` | 跳过主机原生Open调用 | personal glitch host executes native route once | r2 477/2，日志ERROR行0 |
+| `unknown-retry` | Unknown后清variantRequest | Unknown cannot create a replacement transaction | r2 477/1，日志ERROR行0 |
+
+全部有效负控均compile0/test1；独立执行者报告runner0表示检出了指定回归，不表示变异产品通过。当前runner要求`testExit=1 && errors=0 && failures>0`并命中指定断言才设置mutationDetected。前提失败会保留目标FAIL并停止相应case，不吞任意异常为绿。
+
+本机证据定位如下，目录均位于`%TEMP%`；只是现有结果位置，不是跨机器可用性保证：
+
+| 记录 | 目录名 |
+| --- | --- |
+| r1正控 | `etgm-npc-personal-check-20261115-positive` |
+| r2正控 | `etgm-npc-personal-check-6c18e11fd26e448687a7c7524bc829d2` |
+| r2 gun / deserialize | `etgm-npc-personal-check-d05ddc33564b4180b001e2530cd0fe73` / `etgm-npc-personal-check-d636bdce113c40ebbdacd4217137388c` |
+| r2 drop / gift / mimic旧异常 | `etgm-npc-personal-check-a0ad84eee2d44c81b5cdc847640257be` / `etgm-npc-personal-check-28c89eb7d6d444c1afe8c16f67abf2cc` / `etgm-npc-personal-check-f49461e4e9e64f6d81ced3209e98d1be` |
+| r2 glitch / unknown | `etgm-npc-personal-check-71d0b177c8b641a1a2ae583f894fe4ae` / `etgm-npc-personal-check-4327f220b00e43cba2add2832712d75a` |
+| r3正控 | `etgm-npc-personal-check-3aff8f1f82054ee383b4f420d78028ff` |
+| r3 drop / gift / mimic | `etgm-npc-personal-check-75bee31bdd3f42749f461fd0fd254494` / `etgm-npc-personal-check-29c796bd990543e79737b6cfb43d0312` / `etgm-npc-personal-check-94c34cecaf324c0f9227cfbc0a7fa001` |
+| 完整编译 | `issue4-candidate-build-845859121eef44e990c5adf6e2137a05` |
+
+r1清理因`OUTPUT_HAS_LIVE_CONSUMER`受阻，旧scratch及FAIL保留、不续删。事后消费者为0，且缺当时PID，不能断言唯一阻断来源。r2/r3生成scratch已清，仅留日志/JSON；完整编译清scratch、保DLL与JSON。未新增hash校验或清理绕过。
+
+## 执行能力与未验边界
+
+[runner](test_npc_personal_rewards.ps1)用实际Harmony以及抽取的原生方法体执行Synergrace、SpawnPickup、Chest.Spawn/Open/DoMimicTransformation/OnDamaged/Spew、LootEngine生成/赠物、Gun入包clone、Active Drop、缓存序列化与换层回调；执行产品扫描、领取、恢复、变体排队/ACK和原ledger。Cecil核查安装程序集调用边属于静态证据。
+
+Unity对象/序列化克隆、资源、地形、动画、Winchester协程、Break表现、teleporter放置/升级、active容量、AI生成、网络和部分恢复发布为受控夹具。协程同步推进至首次yield并按owner管理；源箱退休在夹具中立即执行，原生为0.8秒延迟。native InitializePlayerData和主机恢复完成只核hook接线；客户端恢复主体执行产品方法，但发布准入为夹具。不能用这些结果替代真实Unity调度、支付资源FSM、敌人副本传输、自然Glitch全流程或多人实机。未用WINDOW配对。
+
+## 提交与整合边界
+
+候选仅涉及新增个人奖励模块、NpcInteraction安装，以及Pickups/Environment/WorldLoot/RainbowLoot/ChestCarry/ChestCarrySource/ChestRevival/Mod的必要公共接线，另含本说明、夹具和runner。不含Sell、Tinker、四票已集成产品改写或版本号回退。
+
+本轮读取的`origin/main`为`f46321dd`。与基线相比，Environment已有Truth请求/状态/重放及按status清理；合并时必须同时保留Truth筛选与个人变体排除，不能互选整段。ChestRevival已有`RunCoopChestTransform(chest, ...) → RestoreTruthChestUnseal`，个人来源的coop分流必须与之并存。Pickups已有`ArkController.IsResettingPlayers`入口；PickupState的MinusOne恢复、RecoveryCommit/RecoveryState的Ox接线，以及Mod的新hook、主线版本和检查点内容不能被旧文件覆盖。这里只记录已见重叠，最终冲突以主线实际三方合并结果为准。
+
+提交以`refs #1059`关联；本工作者不merge/push，主线接收提交后正常整合latest。Erdos限定静核已由主线回传接受，整合后检查和最终票面仍由主线收口。
