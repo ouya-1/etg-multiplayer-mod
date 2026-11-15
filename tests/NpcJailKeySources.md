@@ -1,6 +1,6 @@
 # NPC 监牢钥匙392候选来源与执行边界
 
-2026-11-15，关联[#1065](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1065)，隔离树 `etgm-npc-jail-key-20261115`，分支 `fix/npc-jail-key-20261115`，基线 `e1e97d57`。r2产品/专测已提交`5f9af761`，14个共享fixture独立提交`19d7597c`，schema13增量提交`27909b91`。随后正常merge origin/main `5bf9ea83`（含personal PR1066）；没有rebase或选择整文件覆盖任一侧。Dewey已独立执行r2正控与四项负控，主代理和实现者均只读核对result.json/run.log；这些旧结果与输入保留，不重跑。schema与组合候选尚未执行，不能套用r2绿。实现者未编译、执行专测或游戏、部署、推送或更新票面，未使用 WINDOW。独立静核及组合候选验证仍由主代理随后安排，不将本轮局部离线结果称为整体交付。
+2026-11-15，关联[#1065](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1065)，隔离树 `etgm-npc-jail-key-20261115`，分支 `fix/npc-jail-key-20261115`，基线 `e1e97d57`。r2产品/专测已提交`5f9af761`，14个共享fixture独立提交`19d7597c`，schema13增量提交`27909b91`。`ef113d3d`正常merge main `5bf9ea83`（含personal PR1066），`0ecd5674`再正常merge main `a25bc9bf`（含武器PR1062）；没有rebase或选择整文件覆盖任一侧。最终候选使用compat296/0.296.0、ClientJournal13（兼容旧12）、HostCheckpoint14，wire byte255保留。Dewey已独立执行r2正控与四项负控，主代理和实现者均只读核对result.json/run.log；这些旧结果与输入保留，不重跑。schema与组合候选尚未执行，不能套用r2绿。实现者未编译、执行专测或游戏、部署、推送或更新票面，未使用 WINDOW。独立静核及组合候选验证仍由主代理随后安排，不将本轮局部离线结果称为整体交付。
 
 ## 修改范围和正常链
 
@@ -76,6 +76,8 @@ schema增量已把ClientJournalFormat改为13；UnpackRecoveryFile沿用r2中仅
 现役断言同步范围：NpcInteractionNativeIlTests改client13；RecoverySaveSlotNativeIlTests改client13/host14；test_npc_gun_payment的client-version负控改13→12，并更新其实际编译消费者NpcContributionTests/NpcHostJournalTests的client13断言。NpcContributionTests截断输入改为越过新增空尾presence字节后截断原body，避免把合法旧无尾误当损坏。历史income审计、旧非现役脚本及Ox冻结版本断言未动。
 
 合并仅两处文本冲突：NpcHostJournalTests同时保main的host14与本侧client13；test_npc_gun_payment同时保host14→13、client13→12及main新增shortcut负控。产品文件自动合并后逐处静核：Ark reset仍先于个人来源，个人来源仍先于392普通个人世界物品分发；ground sweep保personal排除；MinusOne位16及~31/还原行为、Ox捕获/恢复、接力源与HCP14均保留。原14fixture与personal依赖增量没有文本冲突，均保留。新交叉编译依赖只做三处窄补：NpcJailKeyTests明确无personal来源边界；NpcPersonalRewardTests增加空392类型；新合入NpcGunslingRecoveryTests增加空392类型及常量。后两套没有执行392专测的替身路径，不据此声称已编译或测试通过。
+
+后续武器main `a25bc9bf`合并无文本冲突。StatsWire的20项/108B/104B布局与蓄力倍率、反射资格0x40的采集/恢复/反射后保留、对应武器测试与runner均原样保留；对该main的差异只来自392候选及明确296版本分配。295已由武器PR1062使用，因此392组合候选按最新协调使用296。最终完整构建、schema三项与必要组合正控待独立执行；不重跑r2四负控，不把历史武器/main结果算成本候选结果。
 
 现有周期PersistClientRecovery仍是对话后真旗/变量的持久化入口；Interact postfix补即时消耗/锁快照。原生SetFlag不等于写磁盘，本实现也未另加Save。最后一次成功journal之后尚未落盘的对话不是已恢复证据。
 
