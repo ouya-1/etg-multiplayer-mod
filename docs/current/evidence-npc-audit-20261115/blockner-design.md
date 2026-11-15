@@ -32,7 +32,7 @@
 - 2002加入现BossFlag白名单，保HandleRewards生产者与原ACK。该真实SetSharedBossFlag调用同时标记本次Blockner的Rewarded；阶段快照携此位给同层晚到/重连客户端，只在本地旗未置时写入。不从进入Won推造奖励，也不从既有存档2002反推本场已赢；Boss死亡但尚有骑士与最终全房成功分开。
 - 原Reset Room推进attempt、清当前敌人/死亡/清房状态，保同层sequence和已经真实产出的Rewarded。旧attempt请求不能再开战，迟到旧快照不能逆转重置或成功；真实清层/会话结束随ClearEnvironmentState清具名记录。请求复用现5秒重试上限，超时回可交互的原生等待状态，不冒充主机接受。
 - 实际资产`RestartOnEnable=true`；RoomHandler.SetRoomActive会停启含NPC的hierarchyParent。具名绑定在会话内关闭该FSM的RestartOnEnable，房间休眠再激活保持当前等待/战斗状态，避免重新进入仅检查HasDoneIntroYet的初态而再开战；ClearNpcBlockner恢复资产原值。真实Reset事件不受影响。
-- 安装PlayMaker.dll的只读IL确认：Fsm.Stop在RestartOnEnable=false时保留当前状态；Fsm.ProcessEvent在Active=false时直接返回。故主机记录休眠期间实际收到的resetRoomLikeDarkSouls与原Boss朝向，激活后执行原Reset Room；同理本房真实清场记录保留到FSM激活再发roomCleared。没有执行PlayMaker或Unity方法来宣称此链实测通过。
+- 安装PlayMaker.dll的只读IL确认：Fsm.Stop在RestartOnEnable=false时保留当前状态；Fsm.ProcessEvent在Active=false时直接返回。Popper后续核实GetComponentsInRoom只找active对象，因此原事件前缀收不到休眠NPC的reset。本候选改由绑定时订阅房间原生OnDarkSoulsReset，在实际重置成立后、销毁敌人前记录休眠等待战斗NPC的PendingReset与Boss朝向；激活后执行原Reset Room。active NPC仍走原广播，只推进一次。换绑/清层解绑该房间回调；同理本房真实清场记录保留到FSM激活再发roomCleared。没有执行PlayMaker或Unity方法来宣称此链实测通过。
 
 ## 环境账本与格式
 
@@ -53,7 +53,7 @@
 
 以下是拟测判据，均未执行；独立作者与执行者须记录Unity/PlayMaker替身边界。
 
-1. 真实资产状态表加真实StartPathMoving/Ensure/SpawnEnemies/BecomeHostile入口，实际InstallNpcInteractionHooks安装Harmony，经完整环境admission/queue/ACK，从客机确认到主机两骑士加Boss；主机自身发起、远房主机不被锁/拉、不同NPC旁路。
+1. 真实资产状态表加真实StartPathMoving/Ensure/SpawnEnemies/BecomeHostile入口；专测调用真实InstallNpcBlocknerHooks和InstallNpcConversationLockHooks，同时安装于实际HarmonyX。外围InstallNpcInteractionHooks其余服务不加载，经真实环境admission/queue/ACK，从客机确认到主机两骑士加Boss；主机自身发起、远房主机不被锁/拉、不同NPC旁路。
 2. 原敌人ID分配和定义晚到覆盖0/65535/-1；客户端生成入口不能被替身自行变成host生成。仅有Intro不能声称Combat，确认/开战重试以及两个客户端重复请求不能重复增援。
 3. 从真实ForceDeath/HandleRewards/既有BossFlag transpiler，到真实DeregisterEnemy/ProcessRoomEvents；覆盖Boss最后死与Boss先死骑士后死，另房清场不能发成功。用真实2002生产者，不能fixture直接设Rewarded/hasWon伪称闭环。
 4. Boss复制体缺失/已销毁后真实EndHositlity调用仍显示NPC；进入原Success/BecomeGhost/SetMode/RestartWhenFinished、本地成功对白；同阶段重复包不重放。绑定或FSM晚启动、先收到Won、即时不在房后再交互均要覆盖。
@@ -78,3 +78,16 @@
 | 完整BossFlagProgress | BossFlagProgressTests仅补真实枚举TUTORIAL_KILLED_MANFREDS_RIVAL=2002；不新增2002验收断言。 |
 
 本次仅审查源提取关系与Git差异，未编译、未跑这些旧suite，也未新建执行输出。独立503源构建对应原产品候选，不是本次旧fixture编译结果。
+
+## P2双prefix关联修正（待独立执行）
+
+Popper核实实际HarmonyX 2.9的WritePrefixes逐个AND结果：Blockner的Priority.First返回false仍会执行后续NpcConversationBeginPrefix。原会话prefix在Teleport to Center的Begin被跳过时，仍给本地主机写TalkingPlayer/TalkPartner/IsTalking并建lease，持续到Delay后End；影响约一秒期间其它交互，未新增原生input/UI锁，也不是永久锁。
+
+修正只给NpcConversationBeginPrefix增加bool __runOriginal参数，在state=null后false立返，不进行关联或lease写入。专测`conversation-skip-both-hooks`从真实客机确认/环境账本请求进入该状态，在Delay中四次观察同房、异房主机；同时读实际关联setter、真实lease字典、UI/input/camera/minimap边界。主机自选仍走真实Begin/End和正常lease；删除早退的真变异必须检出关联/lease，而不是凭UI锁断言。源码与夹具均未由作者编译或执行；旧503源成功不覆盖本P2改动，当前仍0/3（本轮+0）。专测交接见[blockner-tests-freeze.md](blockner-tests-freeze.md)。
+
+## P1实际入口补正（待独立执行）
+
+1. 原TickEnvironment先用EnvironmentSceneReady→NativeFloorReady→NativePlayerInputReady阻挡会话输入锁，连同Blockner收包应用与超时一起停止。现在同一TickEnvironment入口先调用具名TickNpcBlockner，它自行要求会话、生成窗口关闭、当前描述符、无主客加载及真实FloorAlreadyStandsHere；后续环境工作仍保原EnvironmentSceneReady门。没有清输入锁、改变NativePlayerInputReady或放开世界请求队列。原生楼层未生成、房间不属当前地牢、目标楼层不符时具名tick也不推进。
+2. 原fixture的GetComponentsInRoom返回所有Npcs掩盖了inactive过滤，已删除并提取原生完整泛型方法；Unity FindObjectsOfType替身只返回active对象。产品使用原ResetPredefinedRoomLikeDarkSouls中已存在的OnDarkSoulsReset回调（原生拒绝条件之后、敌人Destroy之前）；现GunSoulRoomTranspiler保留此回调，毋须复制其reset准入、另作轮询或强活房。原事件前缀的PendingReset代码已移除。实际拒绝重置不置pending，active广播不重复推进，清层解绑列入专测。
+
+以上两项是Popper提出的正常链阻断；修前产品及未执行的错误fixture设计保留于Git/会话记录，不宣称曾测绿。新组合专测包括真实readiness链、对话锁下超时与快照推进，以及active过滤后的休眠重置。尚未独立接受或执行。
