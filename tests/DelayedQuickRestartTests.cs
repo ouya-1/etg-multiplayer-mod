@@ -166,7 +166,7 @@ namespace EtgMultiplayer
         private bool hosting, sessionStarted;
         private uint sessionEpoch;
         private int hostFloorCounter, myFloor;
-        private bool pendingStartSeen, hasPendingRoomSeal;
+        private bool pendingStartSeen, hasPendingRoomSeal, gunslingerRelayPending;
         private float followLoadTimer, startLoadTimer;
         public int Broadcasts;
         public bool Coordinated { get { return coordinatedRestart; } }
