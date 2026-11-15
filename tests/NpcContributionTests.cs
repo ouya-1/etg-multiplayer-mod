@@ -259,8 +259,8 @@ namespace EtgMultiplayer
             Check(BitConverter.ToUInt16(packed, 4) == 12 && UnpackRecoveryFile(2, packed) != null,
                 "actual file header uses client v12");
             byte[] host = PackRecoveryFile(1, new byte[] { 1, 2, 3 });
-            Check(BitConverter.ToUInt16(host, 4) == 13 && UnpackRecoveryFile(1, host) != null,
-                "host checkpoint framing uses v13");
+            Check(BitConverter.ToUInt16(host, 4) == 14 && UnpackRecoveryFile(1, host) != null,
+                "host checkpoint framing uses v14");
             packed[4] = 11;
             Check(UnpackRecoveryFile(2, packed) == null, "legacy v11 client header explicitly rejected");
             packed[4] = 9;
