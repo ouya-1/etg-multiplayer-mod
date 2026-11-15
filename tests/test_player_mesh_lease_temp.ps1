@@ -84,20 +84,44 @@ function Get-Region([string]$text, [string]$beginMarker, [string]$endMarker) {
     Write-Result "Verbatim slice begin=$beginMarker end=$endMarker"
     return $text.Substring($begin, $end - $begin)
 }
-function Write-MeshSlice([string]$text, [string]$path) {
+function Write-MeshSlice([string]$text, [string]$path, [bool]$ownerLease) {
     # Contiguous regions include actual declarations, Capture registration, Read geometry,
     # packet/signature, discovery, receiver reassembly, full Service and full Tick/End/TTL.
     # Omitted native hooks/visual/asset resolver and unrelated relay/clear/reuse have explicit fixture stubs.
+    $endMarker = if ($ownerLease) { '        private bool HandlePlayerMeshEnds(' } else { '        private void HandlePlayerMeshEnds(' }
     $regions = @(
         (Get-Region $text '        private const byte MsgPlayerMesh = ' '        private void InstallPlayerMeshHooks('),
         (Get-Region $text '        private static void WriteMeshShort(' '        private tk2dBaseSprite ResolvePlayerMeshSprite('),
         (Get-Region $text '        private static bool ValidQuadPattern(' '        private void ApplyPlayerMeshVisual('),
         (Get-Region $text '        private void ForgetLocalPlayerMesh(' '        private void ForgetReusedPlayerMeshes('),
-        (Get-Region $text '        private void HandlePlayerMeshEnds(' '        private void ClearPlayerMeshState(')
+        (Get-Region $text $endMarker '        private void ClearPlayerMeshState(')
     )
     $generated.Add($path)
     [IO.File]::WriteAllText($path, "using System;`nusing System.Collections.Generic;`nusing UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
         ($regions -join "`n") + "`n} }`n", [Text.UTF8Encoding]::new($false))
+}
+function Write-OwnerSlice([string]$text, [string]$path) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
+    $nodes = @($tree.GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax] -and
+        $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+        $_.Parent.Identifier.ValueText -eq 'EtgMultiplayerPlugin'
+    })
+    $members = [Collections.Generic.List[string]]::new()
+    foreach ($name in @('PlayerShotOwnerLease', 'playerShotOwners', 'playerShotLifetime', 'PlayerShotPeer',
+        'PlayerShotOwnerContextCurrent', 'PlayerShotOwnerCurrent', 'TryPlayerShotOwner',
+        'RetirePlayerShotOwner', 'DestroyPlayerShotVisual')) {
+        $selected = @($nodes | Where-Object {
+            if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+                $_.Declaration.Variables.Identifier.ValueText -contains $name
+            } else { $_.Identifier.ValueText -eq $name }
+        })
+        if ($selected.Count -eq 0) { throw "OWNER_MEMBER_MISSING $name" }
+        foreach ($node in $selected) { $members.Add($node.ToFullString()) }
+    }
+    $generated.Add($path)
+    [IO.File]::WriteAllText($path, "using System;`nusing System.Collections.Generic;`nusing UnityEngine;`nusing PeerHandle = System.Int32;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
+        ($members -join "`n") + "`n} }`n", [Text.UTF8Encoding]::new($false))
 }
 try {
     Write-Result "BEAM987 candidate source=$source fixture=$($result.fixture) negative actual git source=$NegativeRevision"
@@ -111,8 +135,14 @@ try {
     $negativeText = [IO.File]::ReadAllText($original.stdout)
     $candidateSlice = Join-Path $out 'CandidateMeshSlice.cs'
     $negativeSlice = Join-Path $out 'OriginalMeshSlice.cs'
-    Write-MeshSlice $candidateText $candidateSlice
-    Write-MeshSlice $negativeText $negativeSlice
+    $candidateOwnerLease = $candidateText.Contains('private bool HandlePlayerMeshEnds(byte[] packet, out PlayerShotOwnerLease lease)')
+    $negativeOwnerLease = $negativeText.Contains('private bool HandlePlayerMeshEnds(byte[] packet, out PlayerShotOwnerLease lease)')
+    Write-MeshSlice $candidateText $candidateSlice $candidateOwnerLease
+    Write-MeshSlice $negativeText $negativeSlice $negativeOwnerLease
+    if ($candidateOwnerLease -or $negativeOwnerLease) {
+        foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp')) { Add-Type -Path (Join-Path $PSHOME "$name.dll") }
+        $result.ownerBoundary = 'Verbatim owner lease admission/current/retirement methods; fixed accepted host slot 0, floor 4, binding 10, session/epoch and integer transport handle. No Hello/envelope/rebind claim; existing mesh cases unchanged.'
+    }
     $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
     $compiler = Join-Path $framework 'csc.exe'
     $common = @('-nologo', '-noconfig', '-langversion:5', '-codepage:65001', '-utf8output', '-target:exe',
@@ -121,7 +151,21 @@ try {
         $exe = Join-Path $out "$control.exe"
         $generated.Add($exe)
         $slice = if ($control -eq 'candidate') { $candidateSlice } else { $negativeSlice }
-        $compile = Invoke-Captured "$control-compile" $compiler ($common + @("-out:$exe", $slice, $result.fixture))
+        $ownerLease = if ($control -eq 'candidate') { $candidateOwnerLease } else { $negativeOwnerLease }
+        $sources = @($slice, $result.fixture)
+        if ($ownerLease) {
+            if ($control -eq 'candidate') { $leaseText = [IO.File]::ReadAllText((Join-Path $source 'src/EtgMultiplayerPlayerShotLease.cs')) }
+            else {
+                $leaseResult = Invoke-Captured 'negative-owner-source' $git @('-C', $source, 'show', "${NegativeRevision}:src/EtgMultiplayerPlayerShotLease.cs")
+                $generated.Add($leaseResult.stdout)
+                if ($leaseResult.timedOut -or $leaseResult.exitCode -ne 0) { throw 'NEGATIVE_OWNER_SOURCE_BLOCKED' }
+                $leaseText = [IO.File]::ReadAllText($leaseResult.stdout)
+            }
+            $leaseSlice = Join-Path $out "$control-OwnerLease.cs"
+            Write-OwnerSlice $leaseText $leaseSlice
+            $sources += @($leaseSlice, (Join-Path $PSScriptRoot 'PlayerMeshLeaseOwnerBoundary.cs'))
+        }
+        $compile = Invoke-Captured "$control-compile" $compiler ($common + @("-out:$exe") + $sources)
         if ($compile.timedOut -or $compile.exitCode -ne 0) { throw "$control COMPILE_BLOCKED (not valid negative behavior evidence)" }
         $test = Invoke-Captured "$control-test" $exe @()
         $result[$control] = $test
