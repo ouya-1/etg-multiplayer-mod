@@ -102,7 +102,7 @@ namespace EtgMultiplayer
         }
 
         internal static byte[] WriteEvent(byte kind, int room, uint generation, uint sequence,
-            ushort modifier, float x, float y)
+            ushort modifier, float x, float y, int gunslingTarget = 0)
         {
             byte[] packet = new byte[32];
             Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
@@ -114,6 +114,7 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 16, 4);
             Array.Copy(BitConverter.GetBytes(x), 0, packet, 20, 4);
             Array.Copy(BitConverter.GetBytes(y), 0, packet, 24, 4);
+            Array.Copy(BitConverter.GetBytes(gunslingTarget), 0, packet, 28, 4);
             return packet;
         }
 
@@ -126,7 +127,7 @@ namespace EtgMultiplayer
                 return packet.Length == 32 && packet[5] <= StoneWave && packet[5] >= OwnerProfile
                     && IsFinite(BitConverter.ToSingle(packet, 20))
                     && IsFinite(BitConverter.ToSingle(packet, 24))
-                    && BitConverter.ToUInt32(packet, 28) == 0;
+                    && (packet[5] == OwnerProfile || BitConverter.ToUInt32(packet, 28) == 0);
             if (packet[6] > 4 || packet[7] > 3 || (packet[6] != 0 && packet[7] == 0)) return false;
             int offset = 12;
             HashSet<int> rooms = new HashSet<int>();

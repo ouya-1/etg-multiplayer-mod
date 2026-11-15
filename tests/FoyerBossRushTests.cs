@@ -237,6 +237,7 @@ namespace EtgMultiplayer
         private void BeginRecoveryBarrier(string reason, int floor) { }
         private void TickRecoveryBarrier() { }
         private void ResetParticipantRun() { sessionStarts++; }
+        private byte LobbySeatReservationMask() { return lobbyMembers; }
         private void ResetCombatSession() { }
         private void ResetFloorDescriptors() { lobbyLoadMembers = 0; }
         private void ResetIncomeState() { }

@@ -247,6 +247,9 @@ namespace EtgMultiplayer
         private void ResetClientRecoveryForEpoch(uint epoch) { }
         private void ResetRemotePoseState(string reason) { }
         private void ResetCombatSession() { }
+        private Guid runBranchId = Guid.NewGuid();
+        private int incomeResets, fixtureWallet = 75;
+        private void ResetIncomeState() { incomeResets++; fixtureWallet = 0; }
         private void ResetFloorDescriptors() { currentFloorDescriptor = clientFloorWait = null; clientArkReset = pendingArkReset = 0; }
         private object PrepareLocalClone(int floor, byte slot) { return null; }
         private void StartCoroutine(object routine) { }
