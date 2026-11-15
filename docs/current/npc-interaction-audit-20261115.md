@@ -39,8 +39,8 @@
 | #1002 Bello未变化快照覆盖本地偷窃失败 | **PR1017合入，3/3关闭。** 按PresentationOwned管理接管，偷窃失败恢复本地动画及离店，消费较早/同阶段共享包但不回退本地。r1候选223项仅旧协议负控失败：当前协议255使旧赋255没有损坏数据；改为翻位真负控后r2修前223/111失败→候选223/0，静核接受。r1失败保留。 |
 | Bello 表现包写个人解锁（撤回） | 初审按“未参与开枪”判缺陷过宽。独立回读#442正文/4评论及原生ShopItemController:155、BaseShopController:766：共享Gone对本地未解锁Payday货物本来就写旗，无开枪者或实际购买要求。保留现役行为，不私加参与掩码；货位索引错配另需正常反例，本轮未证。 |
 | #1001 Daisuke客机付费模式被主机覆盖 | **PR1017合入，3/3关闭。** 具名TakeConsumable付款拦客机并RESTART→Idle/End后提示房主发起，保主机/单机和其它服务。实际付款/收尾方法配真实Harmony回归112项修前51失败→候选0；FSM调度/存档/UI仍为替身，完整编译及独核完成。 |
-| #1013 客机卖出缺PitDweller原生回应 | 原生SellCell完成发送playerSoldSomething；shared_auto_002 FSM-2918128703257155121的On Sold为Passive/Unlocked对白。已确认现役回放未承接，候选仅在操作者当前楼层成功终包/缩小完成时发一次事件，独立执行/静核中，不重跑出售/金币。 |
-| Tinker合法空选项事件被拒 | 四层实际交付FSM首个DialogueBox配置[空,"no"]，PlayMaker反序列化空项为null，原生Finish后Event(null)不跳转、继续付款。现役NpcResponses把null一概拒绝，菜单无法出现。已具名资源/IL核实，限定修复和夹具正在隔离工作树实现。 |
+| #1013 客机卖出缺PitDweller原生回应 | **PR1020合入，3/3关闭。** 在操作者客机当前楼层成功终包/缩小完成时发一次原生playerSoldSomething，不重跑出售/金币；旁观客机无新增，主机原生回应保留。具名PitDweller Passive/Unlocked资产已绑，116项修前4失败→0、两个负控分别4/8失败，完整489源编译0错/102警告及独核完成；实际FSM/UI未验。 |
+| #1021 Tinker合法空选项事件被拒 | 四层实际交付FSM首个DialogueBox配置[空,"no"]，PlayMaker反序列化空项为null，原生Finish后Event(null)不跳转、继续付款。现役NpcResponses把null一概拒绝，菜单无法出现。已具名资源/IL核实，限定修复和夹具正在隔离工作树实现。 |
 | Ox同层新进程恢复遗漏持有物 | 415/416存入additionalItems，现client journal只收普通装备，新玩家同层恢复不重装这两件。已核持有状态丢失，尚未核重新领取是否可达，不称永久任务丢失；同玩家短断线不清该列表、原生跨层清空与CurrentRobotArmFloor生成规则保留。 |
 
 旧 `solutionSpace/NPC-10-mode-services-trace.md` 已从当前树退役，原件可在不可变提交`6fdf819d`同路径查阅，不改写其历史结论。现役`ChallengeRoomTransport`发送/采纳ChallengeMode，`BossRushFloors`与Floors承接主机路线，不能再用“无模式支持”描述现状；本轮Daisuke只修客机无效付款。Turbo/Rainbow/Sorceress剩余组合仍需逐项核实，不由已有模式通道推定全通过。NPC专测其它旧runner仍有取消的哈希和过时格式依赖，使用前逐个迁移，不盲跑整套。
@@ -57,3 +57,5 @@
 本轮原工作目录后来由另一会话切至武器分支，NPC集成转入独立 `etgm-npc-integration-20261115`。已正常接入双方PR并保留并行文档，不触碰对方工作区。仅保必要轻量日志、当前候选及后续输入，不动正式插件/存档/资源。
 
 清理实际边界：各runner的源码/EXE/引用副本及私有测试数据已清；资产venv `etgm-npc-peripheral-assets-20261115-a`、baseline/reward/host/talk四个已替代DLL及随后单独清理的7ed组合DLL，均被自动审批拒绝，仅返回blocked by policy，保留且不重试绕过。四个已合入修复worktree含历史tracked local；现役prune_local.ps1:87仍强制ApprovePlanSha256，按用户规则不执行该旧闸，也不用worktree remove旁路，回收保持BLOCKED。此边界不降低已成立的源码/离线结果，不统计回收量。
+
+第二批5db组合的已替代DLL单独清理同样在CreateProcess前被自动审批拒绝，核验/删除均未执行；保留、不重试，详见修复记录。最新组合与Sell候选保作当前基线/待交付输入，所有新runner scratch已清。
