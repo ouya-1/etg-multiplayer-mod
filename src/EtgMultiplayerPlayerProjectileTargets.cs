@@ -20,19 +20,23 @@ namespace EtgMultiplayer
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerProjectileTargetsTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(SpawnProjModifier), "Update"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerProjectileTargetsTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(ChainBulletsModifier), "DoChain"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerProjectileTargetsTranspiler"));
         }
 
         public static IEnumerable<CodeInstruction> PlayerProjectileTargetsTranspiler(IEnumerable<CodeInstruction> original,
             MethodBase __originalMethod)
         {
             bool randomTarget = __originalMethod.DeclaringType == typeof(SpawnProjModifier);
+            bool chainTarget = __originalMethod.DeclaringType == typeof(ChainBulletsModifier);
             MethodInfo query = randomTarget
                 ? AccessTools.Method(typeof(RoomHandler), "GetRandomActiveEnemy", new Type[] { typeof(bool) })
                 : AccessTools.Method(typeof(RoomHandler), "GetActiveEnemies", new Type[] { typeof(RoomHandler.ActiveEnemyType) });
             FieldInfo projectile = randomTarget ? AccessTools.Field(typeof(SpawnProjModifier), "p")
                 : AccessTools.Field(typeof(HomingModifier), "m_projectile");
             MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin),
-                randomTarget ? "PlayerProjectileRandomRoomTarget" : "PlayerProjectileRoomTargets");
+                chainTarget ? "PlayerProjectileChainRoomTargets"
+                    : randomTarget ? "PlayerProjectileRandomRoomTarget" : "PlayerProjectileRoomTargets");
             foreach (CodeInstruction instruction in original)
             {
                 if (!instruction.Calls(query))
@@ -40,14 +44,28 @@ namespace EtgMultiplayer
                     yield return instruction;
                     continue;
                 }
-                CodeInstruction owner = new CodeInstruction(OpCodes.Ldarg_0);
+                CodeInstruction owner = new CodeInstruction(chainTarget ? OpCodes.Ldarg_1 : OpCodes.Ldarg_0);
                 owner.labels.AddRange(instruction.labels);
                 owner.blocks.AddRange(instruction.blocks);
                 yield return owner;
-                if (randomTarget || __originalMethod.DeclaringType == typeof(HomingModifier))
+                if (chainTarget)
+                    yield return new CodeInstruction(OpCodes.Ldarg_2);
+                else if (randomTarget || __originalMethod.DeclaringType == typeof(HomingModifier))
                     yield return new CodeInstruction(OpCodes.Ldfld, projectile);
                 yield return new CodeInstruction(OpCodes.Call, replacement);
             }
+        }
+
+        public static List<AIActor> PlayerProjectileChainRoomTargets(RoomHandler nativeRoom,
+            RoomHandler.ActiveEnemyType type, Projectile projectile, SpeculativeRigidbody hit)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient
+                || !(projectile.Owner is PlayerController)
+                || projectile.Owner != GameManager.Instance.PrimaryPlayer)
+                return nativeRoom.GetActiveEnemies(type);
+
+            return PlayerProjectileRoomTargets(hit.UnitCenter.GetAbsoluteRoom(), type, projectile);
         }
 
         public static AIActor PlayerProjectileRandomRoomTarget(RoomHandler room, bool includeHarmlessEnemies,
