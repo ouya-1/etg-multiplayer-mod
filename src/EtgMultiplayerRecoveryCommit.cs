@@ -403,7 +403,12 @@ namespace EtgMultiplayer
             foreach (GameObject created in restore.created)
             {
                 if (created == null) continue;
-                try { UnityEngine.Object.Destroy(created); }
+                try
+                {
+                    PickupObject pickup = created.GetComponent<PickupObject>();
+                    if (restore.player != null && pickup != null) restore.player.additionalItems.Remove(pickup);
+                    UnityEngine.Object.Destroy(created);
+                }
                 catch (Exception error) { LogBoth("Uncommitted recovery escrow cleanup failed: " + error.Message); }
             }
         }
@@ -462,6 +467,7 @@ namespace EtgMultiplayer
                     int x = Mathf.FloorToInt(restore.snapshot.position.x), y = Mathf.FloorToInt(restore.snapshot.position.y);
                     if (data.CheckInBoundsAndValid(x, y) && data[x, y].type == Dungeonator.CellType.FLOOR)
                         player.WarpToPoint(restore.snapshot.position, false, true);
+                    RestoreNpcOxItems(restore);
                 }
                 RequireRecoveryManagedInputs(restore);
                 InstallNpcContributionRecords(restore.contributions);
