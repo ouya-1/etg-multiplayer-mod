@@ -39,7 +39,7 @@ namespace UnityEngine
         public string name;
         public PlayerController player;
         public GameObject(string label) { name = label; }
-        public void SetActive(bool active) { activeSelf = active; }
+        public void SetActive(bool value) { activeSelf = value; }
         public Target AddComponent<Target>() where Target : class, new()
         {
             Target component = new Target();
