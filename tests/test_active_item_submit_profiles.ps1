@@ -687,7 +687,7 @@ $memberMap = [ordered]@{
         'MsgActiveItemUse', 'ActiveItemUseDatagramSize', 'ActiveItemProfileOffset',
         'ActiveProfileStrike', 'ActiveProfileGoopCircle', 'ActiveProfileGoopLine', 'ActiveProfileRadialControl',
         'ActiveProfileShield', 'ActiveProfileHeal', 'ActiveProfileEscape', 'ActiveProfileSummon',
-        'ActiveProfileRoomObject', 'ActiveProfileEscapeRope', 'ActiveProfileCorpseBlast',
+        'ActiveProfileRoomObject', 'ActiveProfileEscapeRope', 'ActiveProfileCorpseBlast', 'ActiveProfileDrill',
         'ActiveItemRequestFlagsOffset', 'CorpseBlastRequestShoot', 'CorpseBlastRequestShield',
         'ActiveItemRetryInterval', 'ActiveItemGiveUpSeconds', 'ActiveItemHealKeyCapacity',
         'activeItemUseSent', 'activeItemUseInvalid', 'activeItemStrikeSuppressed', 'activeItemHealApplied',
