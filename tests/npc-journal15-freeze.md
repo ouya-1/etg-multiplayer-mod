@@ -14,7 +14,7 @@ pwsh -NoProfile -File 'C:/Users/admin/AppData/Local/Temp/etgm-npc-journal15-test
   -SourceRevision '77204643' -Case schema
 ```
 
-每次默认新GUID TEMP；保现runner独占目录、owner/reparse/真实子进程HasExited及活跃消费者检查，scratch清理不跨shell，拒绝后不绕过。结果沿现 `NPC-GUNSLING-TASK` 汇总及 `result.json`，通过case与本说明区分新schema证据；尚无实跑checks/failures/errors或退出码。
+每次默认新GUID TEMP；保现runner独占目录、owner/reparse/真实子进程HasExited及活跃消费者检查，scratch清理不跨shell，拒绝后不绕过。结果沿现 `NPC-GUNSLING-TASK` 汇总及 `result.json`，通过case与本说明区分新schema证据。`d0c729fb` 交付时为NOT_RUN；后续独立执行结果见下节，作者未重跑。
 
 ## 真实来源与判据
 
@@ -43,7 +43,30 @@ Clone边界：`Vitals.cs` 的flags=1为死亡，bit4为Clone等待；当前 `Rec
 | `ox-tail-lost` | 当前writer不调用WriteNpcOxProgress | `journal15-task-ox` 的Ox存在断言 |
 | `clone-bit-lost` | 实际WriteVitalsCore清bit4 | `journal15-legacy14-task` / `journal15-task-ox` 的saved life flags断言 |
 
-所有变异只改独占scratch提取源码；保留失败退出和原日志。新负控未跑，旧 `legacy13-rejected` 仍可调用但本轮不要求重复。
+所有变异只改独占scratch提取源码；保留失败退出和原日志。四项新负控的独立结果见下节；旧 `legacy13-rejected` 本轮未重复。
+
+## 独立执行结果与只读复核
+
+2026-11-15，主代理独立执行 `d0c729fb` tests与 `77204643` 产品。作者逐份只读核对五份 `result.json`、`run.log` 汇总/定向失败、`compile.log` 及目录剩余项，未执行测试或编译，也未修改产品、夹具、runner或清理目录。五份result均记录 `case=schema`、产品revision `77204643e2e84ae0dec61620a56243f346d70f12`，sourceDirectory为上述Ox独立树，游戏及反编译路径与冻结命令一致。tests revision和实际outer退出码由主代理执行回报提供；result本身记录compile/test退出码，没有outer字段。
+
+| 运行 | result状态 | cases/checks/failures/errors | compile/test/实际outer | 输出目录名 |
+|---|---|---|---|---|
+| 正控 `none` | PASS | 9/106/0/0 | 0/0/0 | `etgm-npc-gunsling-task-run-d83a6897358f4ff189e9128d8ded1b5d` |
+| `legacy14-rejected` | FAIL，定向命中 | 9/88/4/0 | 0/1/1 | `etgm-npc-gunsling-task-run-4008c9a744c44b688ebbf35a7789a66d` |
+| `empty-task-omitted` | FAIL，定向命中 | 9/89/6/0 | 0/1/1 | `etgm-npc-gunsling-task-run-0f51315746bc4db1863ccdfb7cb5a4b5` |
+| `ox-tail-lost` | FAIL，定向命中 | 9/104/6/0 | 0/1/1 | `etgm-npc-gunsling-task-run-8c199bf6254d468fa2661c149c3c9ed8` |
+| `clone-bit-lost` | FAIL，定向命中 | 9/106/6/0 | 0/1/1 | `etgm-npc-gunsling-task-run-78caf436775a4bc6af8be53cd11b258d` |
+
+以上目录均位于 `C:/Users/admin/AppData/Local/Temp/`。五次编译均0error/9warning，warning均为提取源码未赋值字段CS0649；compile/run的err日志均为空，无runnerError或cleanupError。五份result均为 `SCRATCH_REMOVED_LOGS_RETAINED`；只读目录核对均仅剩 `result.json`、`compile.log`、`compile.err.log`、`run.log`、`run.err.log`，没有scratch源码或可执行文件。此复核确认记录与剩余项，不重新执行清理或冒称重新检查已退出进程。
+
+正控 `run.log:1` 起覆盖实际旧12/13、旧14空尾/非空task、15四种task/Ox组合、非空jail和真实nested trade；`run.log:107` 汇总106checks/0failures/0errors。旧14/当前15的Clone等待位和库存、旧版本未知Ox均有具名通过断言。四负控保留实际FAIL与退出1，具体命中为：
+
+- `legacy14-rejected`：`run.log:23` 起，旧14空task和非空task各自的framing接受、decoder接受断言失败，共4项。
+- `empty-task-omitted`：`run.log:46` 起，当前15空task/null Ox及空task/非空Ox各自的task前缀、固定8bytes、decoder接受断言失败，共6项。
+- `ox-tail-lost`：`run.log:46` 起，两种空task组合的尾布局断言共4项失败，另在 `run.log:71` 和 `run.log:99` 命中空task/非空Ox及非空task/非空Ox的Ox presence，共6项。
+- `clone-bit-lost`：`run.log:26` 起，旧14两组及当前15四组的 `Clone inventory and saved life flags survive` 断言失败，共6项。
+
+本节只新增组合schema证据，不计旧Ox150、Gunsling192、旧七负控或下列旧业务适配验收。Erdos独核结果由主代理另记；未用WINDOW，无实机执行。
 
 ## 无对方业务范围的最小接口
 
@@ -51,4 +74,4 @@ Clone边界：`Vitals.cs` 的flags=1为死亡，bit4为Clone等待；当前 `Rec
 - `NpcGunslingTaskFixture.cs`：null Ox capture、tag+false的5bytes读写及仅接受null的restore，非空Ox抛范围外；补Clone bool声明。原8bytes Vitals/库存行为模型不变，不用来证明格式兼容。
 - 既有 `RecoveryJournalIncomeTests`、`RecoverySaveSlotTests`、`NpcGunPaymentTests`（原NPC_CONTRIBUTIONS域）、`NpcJailKeyTests`、`CloneRecoveryBoundaries`：仅把NoTask writer改为tag/count0、reader消费该8bytes并接受真实旧EOF；非空抛范围外。前四沿已有null Ox省写，Clone另补同边界声明。它们不是完整CJ15 schema夹具，未编译/未执行，既有旧版本断言/hash入口/其它infra缺口不修。
 
-schema分支不引用以上fake，使用真实两段codec。世界drops/contributions为空，world packet函数误入抛错；Unity仅数据类型占位，未调用FSM、实际库存安装、游戏资源、网络或磁盘写入。以上冻结均为NOT_RUN，未用WINDOW；Erdos独核与主代理独立执行结果另记，不由作者更新主线证据。
+schema分支不引用以上fake，使用真实两段codec。世界drops/contributions为空，world packet函数误入抛错；Unity仅数据类型占位，未调用FSM、实际库存安装、游戏资源、网络或磁盘写入。以上旧业务适配仍为NOT_RUN，仅静态声明，不算编译、行为或业务验收；schema正控与四负控的独立结果不改变此边界。主线证据和票面仍由主代理统一更新。
