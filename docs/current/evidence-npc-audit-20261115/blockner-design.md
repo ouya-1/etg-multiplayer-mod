@@ -8,7 +8,7 @@
 
 兼容号按主线分配设`309/0.309.0`，避开链电#1124/PR1125候选308；wire255、CJ15、HCP14保持，CJ旧12/13/14兼容及Ox/Gunsling尾部未改。Blockner行为六文件（BossAssembly、BossFlagProgress、Environment、NpcBlockner、NpcBlocknerWire、NpcConversationLocks）相对`8ecd2925`不变，原三测试/runner相对`e1f1868f`不变。直接提取消费者已只读核对：个人奖励runner随源码提取全部partial声明，既有TickEnvironmentSends可选参数声明保留；Blockner选取的readiness/账本/room entry成员未引入main新依赖，无需增加其它替身。旧依赖补齐记录仍保留，不将未执行消费者称为已编译。
 
-本轮只做合并、版本分配和文档交接，不重跑148/16、不由作者编译，不把旧503源结果充作组合构建；最终完整编译由主线执行，Popper只核合并差异。
+组合产品冻结提交`341d2717`，父提交为`da662a6c`与`52b4cb98`，源码清点510个C#文件（只是静态输入数量，非编译结果）。本轮只做合并、版本分配和文档交接，不重跑148/16、不由作者编译，不把旧503源结果充作组合构建；最终完整编译由主线执行，Popper只核合并差异。
 
 ## 实际来源
 
