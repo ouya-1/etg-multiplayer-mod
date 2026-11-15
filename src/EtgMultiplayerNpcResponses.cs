@@ -154,8 +154,6 @@ namespace EtgMultiplayer
                     || texts == null || texts.Length == 0 || action.events == null || action.events.Length != texts.Length)
                 { plugin.CloseNpcResponse(scope); return false; }
                 scope.events = (FsmEvent[])action.events.Clone();
-                for (int i = 0; i < scope.events.Length; i++)
-                    if (scope.events[i] == null) { plugin.CloseNpcResponse(scope); return false; }
                 if (npc.echo1 != null) npc.echo1.IsDoingForcedSpeech = false;
                 if (npc.echo2 != null) npc.echo2.IsDoingForcedSpeech = false;
                 scope.input = true;

@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-[武器](weapon-special-projectile-audit-20261115.md)七票合关，1015实现中，保667的2/4、987清理BLOCKED。[NPC](npc-interaction-audit-20261115.md)十票合关，Payday撤回。[流程](multiplayer-flow-audit-20261115.md)三票已合关；Ark#1018/草稿PR1023单独编译489源/0错误，组合验证进行中。未完、实机未验，安装271不动。
+[武器](weapon-special-projectile-audit-20261115.md)九票合关，1028–1030实现中，保667的2/4、987清理BLOCKED。[NPC](npc-interaction-audit-20261115.md)十一票合关，Payday撤回。[流程](multiplayer-flow-audit-20261115.md)三票已合关；Ark#1018/草稿PR1023路线145/0，演出/组合验证进行中。全量未完、实机未验，安装271不动。

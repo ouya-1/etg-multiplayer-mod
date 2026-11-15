@@ -279,16 +279,66 @@ namespace EtgMultiplayer
                 : projectile.GetComponentInChildren<tk2dBaseSprite>(true);
         }
 
-        private static NetworkProjectile DescribeGunShot(Gun gun, Projectile projectile, int matchMode)
+        private static bool TryGunShotModule(Gun gun, int moduleIndex, out ProjectileModule module)
+        {
+            module = null;
+            ProjectileVolleyData main = gun.RawSourceVolley;
+            ProjectileVolleyData alternate = gun.alternateVolley;
+            int mainCount = main != null ? main.projectiles.Count : 1;
+            int alternateCount = alternate != null ? alternate.projectiles.Count : 0;
+            if (moduleIndex < mainCount)
+            {
+                module = main != null ? main.projectiles[moduleIndex] : gun.singleModule;
+                return true;
+            }
+            moduleIndex -= mainCount;
+            if (moduleIndex < alternateCount)
+            {
+                module = alternate.projectiles[moduleIndex];
+                return true;
+            }
+            moduleIndex -= alternateCount;
+            for (int sourceIndex = 0; sourceIndex < mainCount + alternateCount; sourceIndex++)
+            {
+                ProjectileModule source = sourceIndex < mainCount
+                    ? (main != null ? main.projectiles[sourceIndex] : gun.singleModule)
+                    : alternate.projectiles[sourceIndex - mainCount];
+                ProjectileVolleyData final = source != null ? source.finalVolley : null;
+                if (final == null) continue;
+                if (moduleIndex < final.projectiles.Count)
+                {
+                    module = final.projectiles[moduleIndex];
+                    return true;
+                }
+                moduleIndex -= final.projectiles.Count;
+            }
+            return false;
+        }
+
+        private static Projectile GunShotProjectileAt(ProjectileModule module, int kind, int variant)
+        {
+            if (kind == 1)
+            {
+                if (variant < module.projectiles.Count) return module.projectiles[variant];
+                return variant == module.projectiles.Count ? module.finalProjectile : null;
+            }
+            if (kind == 2 && module.chargeProjectiles != null && variant < module.chargeProjectiles.Count)
+                return module.chargeProjectiles[variant].Projectile;
+            return null;
+        }
+
+        private static NetworkProjectile DescribeGunShot(Gun gun, Projectile projectile, int matchMode, bool requireSprite = true)
         {
             if (gun == null || gun.PickupObjectId < 0 || gun.PickupObjectId > ushort.MaxValue) return null;
-            List<ProjectileModule> modules = gun.Volley != null ? gun.Volley.projectiles : null;
-            int moduleCount = modules != null ? modules.Count : 1;
-            tk2dBaseSprite liveSprite = PlayerShotSprite(projectile);
-            if (liveSprite == null) return null;
-            for (int m = 0; m < moduleCount && m < 256; m++)
+            gun = PickupObjectDatabase.GetById(gun.PickupObjectId) as Gun;
+            if (gun == null) return null;
+            bool useSprites = requireSprite || matchMode != 0;
+            tk2dBaseSprite liveSprite = useSprites ? PlayerShotSprite(projectile) : null;
+            if (useSprites && liveSprite == null) return null;
+            for (int moduleIndex = 0; moduleIndex < 256; moduleIndex++)
             {
-                ProjectileModule module = modules != null ? modules[m] : gun.DefaultModule;
+                ProjectileModule module;
+                if (!TryGunShotModule(gun, moduleIndex, out module)) break;
                 if (module == null) continue;
                 // A charged module *fires* one of its charge projectiles: Gun.cs:4458-4470 picks
                 // `chargeProjectiles[GetChargeProjectile(chargeTime)].Projectile` and
@@ -301,18 +351,18 @@ namespace EtgMultiplayer
                 {
                     int kind = module.shootStyle == ProjectileModule.ShootStyle.Charged
                         ? (pass == 0 ? 2 : 1) : (pass == 0 ? 1 : 2);
-                    int count = kind == 1 ? module.projectiles.Count
+                    int count = kind == 1 ? module.projectiles.Count + (module.finalProjectile != null ? 1 : 0)
                         : module.chargeProjectiles != null ? module.chargeProjectiles.Count : 0;
-                    for (int v = 0; v < count && v < 256; v++)
+                    for (int variant = 0; variant < count && variant < 256; variant++)
                     {
-                        Projectile source = kind == 1 ? module.projectiles[v] : module.chargeProjectiles[v].Projectile;
-                        tk2dBaseSprite sourceSprite = PlayerShotSprite(source);
-                        if (source == null || sourceSprite == null) continue;
+                        Projectile source = GunShotProjectileAt(module, kind, variant);
+                        tk2dBaseSprite sourceSprite = useSprites ? PlayerShotSprite(source) : null;
+                        if (source == null || (useSprites && sourceSprite == null)) continue;
                         if (matchMode == 0 ? !ProjectileMatches(source, projectile, true)
                             : !PlayerShotFrameMatches(sourceSprite, liveSprite, matchMode == 2)) continue;
                         NetworkProjectile description = new NetworkProjectile();
                         description.kind = (byte)kind; description.template = (ushort)gun.PickupObjectId;
-                        description.module = (byte)m; description.variant = (byte)v;
+                        description.module = (byte)moduleIndex; description.variant = (byte)variant;
                         // Round-trip the description through the receiver's own resolver before
                         // it is allowed onto the wire: a description that resolves to nothing is
                         // the worst case in this channel, because it arrives, counts as received
@@ -346,16 +396,9 @@ namespace EtgMultiplayer
             if (description == null) return null;
             Gun source = PickupObjectDatabase.GetById(description.template) as Gun;
             if (source == null) return null;
-            ProjectileModule module = source.Volley != null
-                ? (description.module < source.Volley.projectiles.Count ? source.Volley.projectiles[description.module] : null)
-                : source.DefaultModule;
-            if (module == null) return null;
-            if (description.kind == 1)
-                return description.variant < module.projectiles.Count ? module.projectiles[description.variant] : null;
-            if (description.kind == 2 && module.chargeProjectiles != null
-                && description.variant < module.chargeProjectiles.Count)
-                return module.chargeProjectiles[description.variant].Projectile;
-            return null;
+            ProjectileModule module;
+            if (!TryGunShotModule(source, description.module, out module) || module == null) return null;
+            return GunShotProjectileAt(module, description.kind, description.variant);
         }
 
         private NetworkProjectile DescribePlayerShot(Projectile projectile)
@@ -1542,9 +1585,9 @@ namespace EtgMultiplayer
         {
             Gun gun = PickupObjectDatabase.GetById(identity.template) as Gun;
             if (gun == null) return true;   // 解析失败保守拒（走非线性全量路径）
-            ProjectileModule module = gun.Volley != null && identity.module < gun.Volley.projectiles.Count
-                ? gun.Volley.projectiles[identity.module] : gun.DefaultModule;
-            return module == null || module.shootStyle == ProjectileModule.ShootStyle.Charged;
+            ProjectileModule module;
+            return !TryGunShotModule(gun, identity.module, out module)
+                || module == null || module.shootStyle == ProjectileModule.ShootStyle.Charged;
         }
 
         // 收端：首条记录建模型候选；后续记录做安全门（>=2 个速度一致样本才启用长续算）与退模观察。

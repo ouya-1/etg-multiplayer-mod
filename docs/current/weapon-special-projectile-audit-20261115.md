@@ -6,6 +6,8 @@
 
 第二批基线`a638272f`：#1000已PR1008合关3/3，9场景0失败、修前7失败，源审和完整编译通过；正文残留旧PR/进度/未勾选已纠正，本次+0。#1005原生先死亡池状态恢复与#1007独立爆炸几何均经PR1019合入main并各3/3关票，仅限定源码/离线；最终组合489源完整编译0错误、102警告，源码compat285/plugin0.285.0、wire255，未发行。#1015切换/末发模板已关联隔离候选，尚未验收。
 
+#1022空火箭表列表快照已四个Count条件窄修，实际Tick/终态/落地19/0、独核与完整编译通过，已PR1024合关2/2；无实机GC/FPS收益数据。#1015已PR1031合关3/3，统一0x30两处枪弹描述、0x77/0x79及共享缓存：DB main→alternate→每模块final，普通变体尾加finalProjectile；保bank0/override3、普通原下标、空槽/重复引用，源码286。正控93/0、修前44行为失败+1版本差异、四组回归及完整编译通过。#1028/#1029/#1030独立候选中，均0/3，必须分别有修复PR。
+
 ## 本轮修复范围
 
 | Issue | 已确认根因 | 修复范围 | 验证状态 |
@@ -22,7 +24,7 @@
 
 全DB只读扫描得到379把Gun、755条模块/变体绑定（重复资源可多次出现，非验收分母）。BlackHoleDoer对应169；CerebralBoreProjectile对应362/393/624/717；Helix对应230/274/612/708；InputGuided对应372/477/744；SpawnProjModifier同时启用complex与瞄敌字段对应198。InstantlyDamageAll对应481/618；本次范围未找到InstantDamageOneEnemy，不能将类存在直接说成可用原版枪触发。未扫描分支仍按范围声明保留。
 
-另由独立只读审查核379把Gun的final/alternate/reload字段（不是以上工具已支持这些分支）：395/464实际IsTrickGun换弹会交换raw/alternate。DescribeGunShot从运行时Volley取得下标，Resolve却从DB默认Volley读取且只检查非空，可把395 Hybrid_Magic_Wand_Projectile解析成普通弹、464 Shellegun_Red_Beam解析成普通Shellegun弹；随后PlayerMeshes图集匹配返回，静态丢拖尾/光束采集成立，已关联#1015隔离实现。
+另由独立只读审查核379把Gun的final/alternate/reload字段（不是以上工具已支持这些分支）：395/464实际IsTrickGun换弹会交换raw/alternate。旧DescribeGunShot从运行时Volley取下标，Resolve按DB默认Volley读且只检查非空，会把395 Hybrid_Magic_Wand_Projectile、464 Shellegun_Red_Beam错解为普通弹，使PlayerMeshes图集匹配失败；#1015已修复并用实际描述/网格消费者复现。候选仍不代表原生像素验收。
 
 184 Lawgiver的finalVolley火弹能回退275 Flare Gun，相同本体/Trail/Exhaust图集和帧保留其基本表现；但弹壳使用回退枪ID，184每发1枚、275为空/0，存在串枪配置路径。6 Zorgun末发RPG/Grenade/CerebralBore都有普通绑定可按名称找到同资源，且自身shellCasing为空；撤回“末发必丢模板/弹壳”推断。91 H4MMER末发Hammer未枚举但同图集普通模板仍可恢复实帧585，不能称本体消失。28 Mailbox末发枪口焰已有Weapons独立通路。379把rawOptionalReloadVolley均空，alternate模块无Charged；运行时协同/数据库外资源仍未排除。以上是源码/资源结论，无实机或像素验收，待针对性修复PR。
 
@@ -44,13 +46,18 @@ CodeGraph先查询安装目录现有索引，再以本工作树源码确认；�
 这些是尚未交付的审计线索，不新增只有发现而没有修复PR的功能票，不把旧票缺证改成失败：
 
 - 特殊选敌：CerebralBore、InstantDamageOneEnemy和SpawnProjModifier自动瞄敌分支读取原生房间敌人集合；复制体注册/AI禁用与Predator既有专项适配需逐条对照，保原目标标记及随机规则。
+- #1030普通Homing已独立确认同类候选来源缺口，实际593/45/6启用半径分别10/6/5、角速度540/500/600；拟仅替换ModifyVelocity内的查询，传真实m_projectile，保原算法及host路径。独立隔离候选中，尚未测试。
+- #1028枪口VFX旧租约会跨自然回池存活，A效果被B重借后A退休可能误Despawn B；#1029同批normal/critical/final被总count+布尔压成单类。各自窄修候选已派隔离tree，尚未验收。
+- LifeOrb595释放不能仅按新reload阶段推断：已reload期间再获得灵魂后再次按键、或满弹有灵魂时按键，原OnReloadPressed仍会释放；现接收仅新reload op触发burst，可能只退头顶效果。尚未建票/实现，下一步须真实释放事件而非继续猜phase。
+- 玩家爆炸另属未修链：#1007仅hostProjectiles终态，不覆盖普通0x77。19/39 ExplosiveModifier、362/717及624强蓄力CerebralBore的客户端范围伤害用本地化#EXPLOSION来源，被BeforeEnemyDamage丢弃；NativeExplosionScope仅敌人死亡/机甲，不自动承接玩家爆炸视觉。主机本地伤害及血量同步、钻头OwnerName直接伤害、环境破坏请求与已有主动道具爆炸各自有效，不称所有爆炸后果都缺失。393正常Charged实际Anvil，不能用普通槽残留Drill判故障；169本体无ExplosiveModifier，吞597 Jupiter等爆炸弹才构成间接链。资源/源码结论，未实机。
+- 活弹重连目标：独立源审确认主机单个收件人重绑不会全局清生产context，持续本地采样/relay record只更新version、不补targets；未过期的旧entry可能一直没有重连者新身份。相同身份的recovery暂停可恢复、relay过期重建也可恢复，不报所有重连都失败。修复须保旧队列fence，绑定真实连接接纳再等新鲜数据，模型新目标还需创建描述；尚未执行离线反例，不建只有发现的票。
 - 黑洞：原`BlackHoleDoer`跳过disabled AIActor；持续伤害的空来源和主机吸力执行是否有等效消费者需闭合，不能只放宽复制体AI检查。
 - 钻头爆炸与控制：直接伤害、`Exploder`的`#EXPLOSION`来源、附着眩晕/打断分属不同出口；正常命中请求只传伤害，击退方向/力度缺口也需独立复现。原生资源及合法触发还未全部查清。
 - 玩家派生/同伴子弹的普通Owner继承已找到原生路径，不报“全部子弹丢Owner”。黑洞吞弹/Outer Limits、死亡召唤、完整反射链和所有特殊材质仍未覆盖。
 - 旧#672为敌人Astral销毁音，仍未实现；不混入玩家328残影或用另一pop声音代替。
 - #1000已用实际BuildEnemyDefinition/HandleEnemyRequest/目录收发/终态接收/ResolveEnemyTemplate贯通反例验证；手动补目录与再次owner请求不代完整dispatcher/removal/pending重试时序，详细边界见证据。
 - #1005/#1007本轮离线修复范围见表；原生Candle/OldKing的dark fireball动画器资源只读证据保留，不能称实机下一帧像素已验。#664/#654原Launch/声/scorch有限结论保持。
-- 冗余候选：RocketSync空集合每帧构造List；SpawnManager非池Despawn已Destroy而调用方再次Destroy。kind3资源键当前空GUID也是接线疑点，但尚无不同owner同tuple对应不同prefab的实证。分别确认消费者与异常分支后再改，不做无依据的架构替换。
+- 冗余候选：RocketSync空集合快照已#1022窄修；SpawnManager非池Despawn已Destroy而调用方再次Destroy仍待核。kind3资源键当前空GUID也是接线疑点，但尚无不同owner同tuple对应不同prefab的实证。分别确认消费者与异常分支后再改，不做无依据的架构替换。
 
 ## 证据口径
 

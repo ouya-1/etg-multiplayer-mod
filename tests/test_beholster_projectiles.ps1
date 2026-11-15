@@ -7,11 +7,29 @@ $null = New-Item -ItemType Directory -Path $run
 $source = Join-Path $project 'src\EtgMultiplayerBeholsterProjectiles.cs'
 $fixture = Join-Path $PSScriptRoot 'BeholsterProjectileTests.cs'
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
+Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
+$sharedSource = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerPlayerShots.cs'))
+$sharedSyntax = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($sharedSource).GetRoot()
+$sharedMembers = [Collections.Generic.List[string]]::new()
+foreach ($name in @('PlayerShotSprite', 'TryGunShotModule', 'GunShotProjectileAt', 'DescribeGunShot',
+    'PlayerShotFrameMatches', 'ResolvePlayerShotPrefab')) {
+    $nodes = @($sharedSyntax.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+        $_.Identifier.ValueText -ceq $name -and $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
+    })
+    if ($nodes.Count -ne 1) { throw "Expected one shared gun descriptor method: $name" }
+    $sharedMembers.Add($sharedSource.Substring($nodes[0].Span.Start, $nodes[0].Span.Length))
+}
+$sharedPath = Join-Path $run 'SharedGunDescriptor.cs'
+[IO.File]::WriteAllText($sharedPath,
+    "using System; using System.Collections.Generic; using UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
+    ($sharedMembers -join "`n") + "`n} }", [Text.UTF8Encoding]::new($false))
 function Invoke-Suite([string]$label, [string]$product) {
     $productPath = Join-Path $run ($label + '.cs')
     [IO.File]::WriteAllText($productPath, $product)
     $exe = Join-Path $run ($label + '.exe')
-    $compile = @(& $compiler -nologo -codepage:65001 -langversion:5 "-out:$exe" $productPath $fixture 2>&1 | ForEach-Object { "$_" })
+    $compile = @(& $compiler -nologo -codepage:65001 -langversion:5 "-out:$exe" $productPath $sharedPath $fixture 2>&1 | ForEach-Object { "$_" })
     [IO.File]::WriteAllLines((Join-Path $run ($label + '-compile.log')), $compile)
     if ($LASTEXITCODE -ne 0) { throw "Beholster projectile compilation failed: $label $($compile -join '; ')" }
     $lines = @(& $exe 2>&1 | ForEach-Object { "$_" })
@@ -54,7 +72,7 @@ $references = @('mscorlib.dll', 'System.dll', 'System.Core.dll', 'Assembly-CShar
     'Assembly-CSharp-firstpass.dll', 'UnityEngine.dll', 'UnityEngine.CoreModule.dll') |
     ForEach-Object { '-r:' + (Join-Path $managed $_) }
 & $compiler -noconfig -nologo -utf8output -codepage:65001 -nostdlib+ -target:library -langversion:5 `
-    "-out:$run\real-engine-api.dll" @references $source (Join-Path $PSScriptRoot 'BeholsterProjectileRealApi.cs')
+    "-out:$run\real-engine-api.dll" @references $source $sharedPath (Join-Path $PSScriptRoot 'BeholsterProjectileRealApi.cs')
 if ($LASTEXITCODE -ne 0) { throw "Real engine API compile failed: $run" }
 Write-Output 'REAL-ENGINE-API-COMPILE PASS nativeUnityExecution=False'
 @($source, $fixture, $PSCommandPath, (Join-Path $PSScriptRoot 'BeholsterProjectileRealApi.cs')) |
