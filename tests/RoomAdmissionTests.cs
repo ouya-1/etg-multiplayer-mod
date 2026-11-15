@@ -247,6 +247,7 @@ namespace EtgMultiplayer
             public int assignedSlot, floor = 2, remoteOccupiedFloor = -1;
             public uint originBinding = 1, poseSourceTick;
             public bool hasPos = true, hasPoseSourceTick, flipX, remoteBodyHidden, remoteStealthed, remoteAltCostume;
+            public bool hasLifeOrbReleasePose;
             public bool remoteMetalSkin;
             public byte clipIndex, clipFrame;
             public float sprLocalX, lastPacketTime, lastRx, poseUpdatedAt, lastPoseRenderTime = -99f;

@@ -114,7 +114,7 @@ namespace EtgMultiplayer
         // 0.276.0 = **未部署**：玩家反馈币终态/图鉴/敌弹/开场与音乐失败缓存窄修；wire byte仍255。
         // 0.278.0 = 未部署：十一Past/Super原进度账，保Day kind1；wire255不变。
         // 0.281.0 = **未部署**：#940碎片/死亡附属记录携实际垂直力、高度及有符号launcher补偿；wire byte仍255。
-        public const string PluginVersion = "0.290.0";
+        public const string PluginVersion = "0.291.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -506,6 +506,8 @@ namespace EtgMultiplayer
             // R2 dual watermark: sequence + source clock + position validity are
             // reset together per (WireSession, origin binding).
             public readonly RemotePoseGate poseGate = new RemotePoseGate();
+            public bool hasLifeOrbReleasePose;
+            public uint lastLifeOrbReleasePose;
             // R8.2: the last weapon footer this peer sent (gun id / visual revision / aim angle /
             // gun state).  Read by the ghost drive to build the sprite-only gun visual.
             public ushort remoteGunId = NoRemoteGun;

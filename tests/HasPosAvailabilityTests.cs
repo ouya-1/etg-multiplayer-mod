@@ -103,6 +103,7 @@ namespace EtgMultiplayer
             public PeerHandle handle;
             public float lastRx, lastPacketTime = -99f, lastPoseRenderTime = -99f, poseUpdatedAt = -99f;
             public bool hasPos, hasPoseSourceTick, flipX, remoteBodyHidden, remoteStealthed, remoteAltCostume;
+            public bool hasLifeOrbReleasePose;
             public bool remoteMetalSkin;
             public uint poseSourceTick;
             public byte clipIndex, clipFrame;
