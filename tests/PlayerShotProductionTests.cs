@@ -107,7 +107,7 @@ namespace UnityEngine
     }
     public class tk2dSprite : tk2dBaseSprite { }
     public class tk2dTiledSprite : tk2dBaseSprite { }
-    public static class Time { public static float unscaledTime = 10f; public static int frameCount = 1; }
+    public static class Time { public static float unscaledTime = 10f, unscaledDeltaTime = 0.051f; public static int frameCount = 1; }
     public static class Random { public static float value = 0.5f; }
     public static class Mathf
     {
@@ -468,6 +468,9 @@ namespace EtgMultiplayer
 
         public static int Main()
         {
+#if PLAYER_SHOT_RECOVERY1077
+            return RunPlayerShotRecoveryTests();
+#else
             Case("control-complete-producer-envelope", delegate {
                 EtgMultiplayerPlugin p = Client(1); byte[] frame = Packet(p);
                 Require(IsCompletePlayerShotPacket(frame, false) && frame[5] == 1 && BitConverter.ToUInt32(frame, 16) == 11
@@ -632,7 +635,9 @@ namespace EtgMultiplayer
                 p.Step(); foreach (Transmission item in p.sent) Require(item.target.id != 102, "Old work reached a replacement peer instance.");
             });
             Case("target-recovery-pauses-not-drops", delegate {
-                EtgMultiplayerPlugin p = Host(); p.peers[new PeerHandle(102)].recoveryRequired = true; p.Capture(2); p.Step();
+                EtgMultiplayerPlugin p = Host(); p.Capture(2); p.Step();
+                Require(p.sent.Exists(delegate(Transmission item) { return item.target.id == 102; }), "Recovery pause control did not send birth first.");
+                p.sent.Clear(); p.peers[new PeerHandle(102)].recoveryRequired = true; p.Step();
                 foreach (Transmission item in p.sent) Require(item.target.id != 102, "Recovery target received gameplay work.");
                 p.sent.Clear(); p.peers[new PeerHandle(102)].recoveryRequired = false; p.Step();
                 Require(p.sent.Exists(delegate(Transmission item) { return item.target.id == 102; }), "Same admitted target could not resume current work.");
@@ -857,6 +862,7 @@ namespace EtgMultiplayer
             Console.WriteLine("PLAYER-SHOT-PRODUCTION checks=" + checks + " failures=" + failures
                 + " native=fixture harmony=1 unity=0 protocol=" + ProtocolRevision);
             return failures == 0 ? 0 : 1;
+#endif
         }
     }
 }
