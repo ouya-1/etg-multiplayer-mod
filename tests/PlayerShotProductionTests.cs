@@ -246,7 +246,7 @@ namespace EtgMultiplayer
             public float damage, angle, lastPacket, receivedAt, createdAt;
             public CoreDamageTypes damageTypes;
         }
-        private sealed class Peer
+        private sealed partial class Peer
         {
             public PeerHandle handle;
             public int assignedSlot;
@@ -334,6 +334,7 @@ namespace EtgMultiplayer
         { foreach (Peer peer in new List<Peer>(peers.Values)) if (peer.assignedSlot > 0) SendWorldPacket(data, peer.handle); return true; }
         private void LogBoth(string text) { logs++; }
         private static int checks, failures;
+        static partial void RunPlayerShotAdmissionTests();
         private static Collection collection;
         private static Gun gun;
         private static void Require(bool condition, string message)
@@ -852,6 +853,7 @@ namespace EtgMultiplayer
             RunOwnerTransitionTests();
             RunWorldChannelTests();
             RunPlayerShotMotionTests();
+            RunPlayerShotAdmissionTests();
             Console.WriteLine("PLAYER-SHOT-PRODUCTION checks=" + checks + " failures=" + failures
                 + " native=fixture harmony=1 unity=0 protocol=" + ProtocolRevision);
             return failures == 0 ? 0 : 1;

@@ -459,7 +459,8 @@ namespace EtgMultiplayer
                     }
                     phase = GunPhase(gun, player);
                     phase = SlashPhase(phase, gun);    // #223: legal Hero Sword swing window (7)
-                    phaseFlags = UpdateOperation(phase, gun, ref lastLocalPhase, ref localPhaseStartedAt);
+                    phaseFlags = UpdateOperation(phase, gun, ref localOperationId,
+                        ref lastLocalPhase, ref localPhaseStartedAt);
                 }
                 // #225: the second gun is sampled from the object the shooter's own game draws, by
                 // the same rules as the primary (own sprite id/aim/hand/phase, never the primary's
@@ -492,7 +493,7 @@ namespace EtgMultiplayer
                     }
                     secondaryContentHash = GunContentHash(secondary);
                     secondaryPhase = GunPhase(secondary, player, true);
-                    secondaryPhaseFlags = UpdateOperation(secondaryPhase, secondary,
+                    secondaryPhaseFlags = UpdateOperation(secondaryPhase, secondary, ref localSecondaryOperationId,
                         ref lastSecondaryPhase, ref secondaryPhaseStartedAt);
                 }
             }
@@ -573,7 +574,7 @@ namespace EtgMultiplayer
                 WriteQuantised(pkt, WeaponSecondaryOffset + 6, secondaryHandOffset.x);
                 WriteQuantised(pkt, WeaponSecondaryOffset + 8, secondaryHandOffset.y);
                 pkt[WeaponSecondaryOffset + 10] = secondaryPhase;
-                Array.Copy(BitConverter.GetBytes(localOperationId), 0, pkt, WeaponSecondaryOffset + 11, 2);
+                Array.Copy(BitConverter.GetBytes(localSecondaryOperationId), 0, pkt, WeaponSecondaryOffset + 11, 2);
                 pkt[WeaponSecondaryOffset + 13] = secondaryPhaseFlags;
             }
             // A descriptor rides the same equipment change that starts a new gun: the receiver
@@ -614,10 +615,8 @@ namespace EtgMultiplayer
         }
 
         private ushort localOperationId;
+        private ushort localSecondaryOperationId;
         private byte lastLocalPhase = PhaseIdle;
-        // #225: the pair shares the one monotonic operation counter (so an id never names two
-        // operations), but each hand keeps its own last phase/start, or alternating fire would
-        // overwrite the other hand's operation and the receiver's shared slot would lose edges.
         private byte lastSecondaryPhase = PhaseIdle;
         private bool gunSwitchedThisSample;
 
@@ -625,15 +624,16 @@ namespace EtgMultiplayer
         // means "a new fire/reload/charge/throw started at this sample", and the stop flag means
         // "the previous operation phase ended here, with or without a completion packet".  The
         // receiver therefore never depends on a single End event surviving.
-        private byte UpdateOperation(byte phase, Gun gun, ref byte lastPhase, ref float phaseStartedAt)
+        private byte UpdateOperation(byte phase, Gun gun, ref ushort operationId,
+            ref byte lastPhase, ref float phaseStartedAt)
         {
             byte flags = 0;
             bool starting = phase != PhaseIdle
                 && (phase != lastPhase || (phase == PhaseFire && !gun.IsFiring));
             if (starting && phase != lastPhase)
             {
-                localOperationId++;
-                if (localOperationId == 0) localOperationId = 1;
+                operationId++;
+                if (operationId == 0) operationId = 1;
                 flags |= 1;
                 phaseStartedAt = Time.unscaledTime;
             }

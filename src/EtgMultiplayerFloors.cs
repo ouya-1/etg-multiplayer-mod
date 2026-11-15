@@ -299,6 +299,7 @@ namespace EtgMultiplayer
         {
             InstallBossRushFloorHooks(harmony);
             InstallHiddenFloorEntryHooks(harmony);
+            InstallGunslingerRelayHooks(harmony);
             harmony.Patch(AccessTools.PropertyGetter(typeof(GameStatsManager), "IsRainbowRun"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcRainbowModeTranspiler"));
             harmony.Patch(typeof(GameManager).GetMethod("LoadCustomLevel"),
@@ -829,6 +830,12 @@ namespace EtgMultiplayer
                 ResetFloorDescriptors();
                 sessionEpoch = floor.epoch;
                 sessionStarted = true;
+                if (floor.restart)
+                {
+                    runId = Guid.NewGuid();
+                    runBranchId = Guid.Empty;
+                    ResetIncomeState();
+                }
                 myFloor = 0;
                 // Entry checkpoints do not contain the current mutable world. Even the same
                 // destination and seed must pass through native generation and input readiness.

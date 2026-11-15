@@ -97,7 +97,7 @@ $mutations = @{
     'client' = @('entry', 'if (plugin.IsClient) return false;', 'if (plugin.IsClient) return true;')
     'member' = @('entry', 'plugin.FoyerRushAssemblyMask() == plugin.lobbyLoadMembers', 'true')
     'commit' = @('entry', 'plugin.sessionStarted && plugin.foyerRushFrozen', 'true')
-    'timer' = @('StartSession', 'startLoadTimer = foyerRushFrozen ? -1f : 2f;', 'startLoadTimer = 2f;')
+    'timer' = @('StartSession', 'startLoadTimer = nativeRestart || foyerRushFrozen ? -1f : 2f;', 'startLoadTimer = 2f;')
     'frozen-entry' = @('entry', 'return lobbyStage == 0 && FoyerRushAvailable()', 'return FoyerRushAvailable()')
     'foot' = @('entry', 'point = player.SpriteBottomCenter.XY();', 'point = player.transform.position;')
     'expiry' = @('ObserveFoyerSlot', 'Time.unscaledTime - peer.lastPacketTime <= 1.5f', 'true')

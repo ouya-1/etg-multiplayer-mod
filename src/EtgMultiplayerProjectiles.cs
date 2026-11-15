@@ -1284,8 +1284,35 @@ namespace EtgMultiplayer
                     // 否则收端会先以普通更新包看到新 id、组键不匹配。
                     if (entry.Value.birthBatchPending) continue;
                     Projectile projectile = entry.Value.projectile;
-                    if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.specRigidbody == null
-                        || !projectile.specRigidbody.enabled) { removed.Add(entry.Key); continue; }
+                    if (projectile == null || !projectile.gameObject.activeInHierarchy || projectile.specRigidbody == null)
+                    { removed.Add(entry.Key); continue; }
+                    if (!projectile.specRigidbody.enabled)
+                    {
+                        HostProjectileReflection reflection;
+                        bool awaiting = false;
+                        if (hostProjectileReflections.TryGetValue(projectile, out reflection)
+                            && HostReflectionCurrent(reflection)
+                            && reflection.authority.Phase == ProjectileReflectionPhase.AwaitingApplication
+                            && !reflection.endpoint.CanSimulate)
+                        {
+                            foreach (ReflectionTransportPeer peer in reflectionTransportPeers.Values)
+                            {
+                                if (!ReflectionTransportPeerCurrent(peer) || !peer.ready || peer.delivery == null
+                                    || peer.delivery.Closed
+                                    || !peer.delivery.Route.Remote.Equals(reflection.authority.Holder)
+                                    || !peer.delivery.Route.Contains(reflection.authority.CurrentLease)) continue;
+                                awaiting = true;
+                                break;
+                            }
+                        }
+                        if (awaiting)
+                        {
+                            entry.Value.velocity = Vector2.zero;
+                            live.Add(entry.Value);
+                        }
+                        else removed.Add(entry.Key);
+                        continue;
+                    }
                     ReadHostProjectile(entry.Value);
                     live.Add(entry.Value);
                 }

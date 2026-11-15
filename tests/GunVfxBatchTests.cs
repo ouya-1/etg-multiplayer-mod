@@ -151,7 +151,8 @@ namespace EtgMultiplayer
             public Sample Next(byte phase)
             {
                 Time.unscaledTime += 0.05f;
-                byte flags = sender.UpdateOperation(phase, gun, ref lastPhase, ref phaseStartedAt);
+                byte flags = sender.UpdateOperation(phase, gun, ref sender.localOperationId,
+                    ref lastPhase, ref phaseStartedAt);
                 flags |= sender.DrainGunVfxEvents(gun, phase);
                 return new Sample { sequence = ++sequence, payloadMarker = sequence,
                     phase = phase, flags = flags, operation = sender.localOperationId };
