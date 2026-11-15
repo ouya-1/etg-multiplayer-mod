@@ -2,7 +2,7 @@
 
 交付及真实负控基线 `a25bc9bf`，产品源提交 `9684cf83df7c6d674ef0875cfed6027a65f0683b`，已由 lead 整合为 `b2edc332`／PR1070。实际实现树的产品父提交 `0bd4573f` 是正常合并 main `5bf9ea83` 后的检查点；产品目标文件在该父提交与交付基线间没有差异。没有在未提交修改上 stash/reset/rebase/merge。lead 只需 cherry-pick 本次测试差量；不重复整合旧 #1060。
 
-实现者仅完成静态源码、提取依赖及语法解析，未编译、未执行测试或游戏，票面仍0/3；下列结果均为待执行预期。未使用 WINDOW，无采样 N/T。完整插件编译、独立静态核验及票面更新由 lead 协调。
+实现、独立静核、命令执行分立。执行输入`7315841c`：Bore候选16/0/0、真a25bc9bf基线精确七失败/九通过/0ERROR；Homing候选10/0/0。编译均0错误，Bore各3警告、Homing2警告，test0/1/0、各runner0。独立产品/fixture静核接受；完整497源组合编译0错误/102警告。未实机、未用WINDOW，无N/T。
 
 ## 产品与真实来源
 
@@ -32,7 +32,7 @@
 
 ## 固定用例与真基线预期
 
-Bore固定16项，候选预期16通过、0错误；真实基线预期精确7失败、9通过。7个失败分为1项安装结构和6项消费者观察，不等于7个独立产品机制。runner同时锁定完整用例名、总数、失败名和具体失败消息；编译失败、ERROR、缺失摘要、少跑、多跑或其他断言失败均为执行失败。
+Bore固定16项，执行符合预先冻结的判据：候选16通过、0错误，真实基线精确7失败、9通过。7个失败分为1项安装结构和6项消费者观察，不等于7个独立产品机制。runner同时锁定完整用例名、总数、失败名和具体失败消息；编译失败、ERROR、缺失摘要、少跑、多跑或其他断言失败均为执行失败。
 
 | 指定基线失败名 | 类别与输入 |
 |---|---|
@@ -48,12 +48,14 @@ Bore固定16项，候选预期16通过、0错误；真实基线预期精确7失�
 
 行为用例都调用实际被Harmony安装的AcquireTarget。检查null只导致普通断言失败，不再解引用未选择的目标；反射/编译异常记录ERROR而不是预计失败。非玩家Owner第二query确实可达，用明确绝对房间及两个不同距离的native目标核原回落与位置选择。
 
-## 待执行入口与清理
+## 执行入口与清理
 
-实现者不执行。executor从最终整合候选运行以下三项，分别使用全新TEMP直接子目录；例如统一 `-CoreDirectory '<游戏>/BepInEx/core'`，`-NativeSource '<游戏>/multiplayer_mod/decompiled/HomingModifier.cs'`：
+以下三项已由独立executor各完成一次，实际目录为 `TEMP/etgm-bore1068-{current,baseline,homing}-20261115-r1`。公共参数 `-CoreDirectory '<游戏>/BepInEx/core'`、`-NativeSource '<游戏>/multiplayer_mod/decompiled/HomingModifier.cs'`：
 
 1. `tests/test_player_projectile_targets_temp.ps1 -Suite Bore -Control Current -Out "$env:TEMP/etgm-bore1068-current-r1" -NativeBoreSource '<decompiled>/CerebralBoreProjectile.cs' -NativeUtilitySource '<decompiled>/BraveUtility.cs'`，加上述两个公共参数；预期16/0/0。
 2. 同一入口 `-Suite Bore -Control Baseline`，独占目录 `etgm-bore1068-baseline-r1`；产品固定真实 `a25bc9bf`，预期指定7失败/9通过/0错误，runner正常退出。
 3. 同一入口 `-Suite Homing -Out "$env:TEMP/etgm-bore1068-homing-r1"`，加上述公共参数；原10项候选回归。`NoHook`旧入口保留但本票不以它代替真基线，也不要求追加旧mutation全套。
 
 均由 `pwsh -NoProfile -File` 启动。显式引用Framework System.dll/System.Core.dll、外部Harmony及原有依赖。原有finally先核绝对路径、祖先非重解析点、所有者与活跃进程消费者，只逐个删除本次登记源码/exe/依赖副本；新抽取源码全部纳入同一清单。保留compile.log/test.log/result.json及Bore spans，不递归删目录，不把原生源路径加入删除目标，不触碰local、正式插件或其他worktree。
+
+三套生成物已清，原日志/result保留，Bore另保spans。三套均CS0649×2（模型visible/hittable未赋值），Bore额外CS0414×1（路径字段赋值未读）。无非预期失败；首次只读工具cwd拼写错误导致命令未启动，不算测试执行或负控。完整组合r1绑定13946362，focused输入产品相同；未重复NoHook或旧套件。

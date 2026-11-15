@@ -20,7 +20,7 @@
 
 基线`f46321dd`的#1060真实蓄力倍率/临时模块List、#1061运行时剑反射资格已PR1062合入`c33f8027`，各3/3关闭。保并行个人奖励main294，本批compat295/plugin0.295.0、wire255；stats108B/快照104B每行，0x30仍52B。#1060候选23/0，真基线七布局＋五消费者指定失败；Presentation104/0，StatsConvergence62/0。#1061当前20/0（含原1048八项）、真基线精确八Sword失败/十二过，AST9项单列。独核及最终`a9d1145a`完整497源编译0错误/102警告完成；源码已合入、实机未验，原生/模型及首样本边界见证据。274 override正常资源反例已闭合，方案尚未实施，不建仅发现的票。
 
-当前基线`a25bc9bf`：#1068钻头选敌来源、#1069中继新live接纳与未birth目标末态先发均已有产品进入PR1070，0/3（+0），候选compat296/plugin0.296.0；未编译/执行验收。Bore产品独核接受，原房间/瞄点/标记/最近算法保持，眩晕/爆炸未修。中继用TerminalReplay0x10（52B不变），分开姿态/结束头，仅原observedAt后0.75秒内等首末态，不保证下游呈现；End先到tombstone及未知首terminal保持。独核发现end-only条目在live合批先读空header的P1，277e5ff7已先排无record、待复核及场景执行，不把静态发现写成已测失败。
+当前基线`a25bc9bf`：#1068钻头选敌来源、#1069中继新live接纳与未birth目标末态先发均已有产品进入PR1070，候选compat296/plugin0.296.0。Bore候选16/0、真基线七指定失败（1安装＋6行为）/九过，原Homing10/0、独核和497源组合编译完成，限定3/3待合，眩晕/爆炸未修。中继仍0/3、fixture待验；TerminalReplay0x10保持52B，分开姿态/结束头，只在原observedAt后0.75秒内等未birth首末态，不保证下游呈现；End-first tombstone/未知首terminal保持。原静核P1已277e5ff7先排无record，差量独核接受，场景待执行，不把静态发现写成已测失败。
 
 ## 本轮修复范围
 
@@ -77,6 +77,7 @@ CodeGraph先查询安装目录现有索引，再以本工作树源码确认；�
 - 反射暂停误退休已#1048修复并完成真实调用链正反控；冻结沿最后有效世界采样，连续丢包超过0.75秒仍可能TTL退休，非精确授权瞬间像素。原生采纳缺口独核成立：脚本仍可改速度、原Shooter/碰撞例外/mask及AI伤害分类不变、旧距离继续累计。远端没有真实PlayerController；把Owner填主机玩家会串属性/回调，简单置null也会被移动、Silencer及碰撞当敌弹。修host mask还必须避免client已反射副本重复提伤害请求；旧adopted归属应在后续真实归属变化时终止。不能仅补几个调用宣称完整原生修复，不重跑ReflectBullet随机/缩放/回调或整剑伤害。
 - 剑资格归#1061：实际子弹过去Uncle Bullet Gift给574 Wonderboy，HeroSwordDoesntBlank=true；417/813为false，走消弹。AgunimReflect1实际bank reflect真弹在Fire返回后设IsReflectedBySword=true，假弹不设，Phantom同prefab不同脚本不能统一赋true。0x30未带运行时位；拟flags0x40，普通/prepared/commit及反射snapshot保位，支持false清旧池状态。出生记录在Fire内已冻结，第一包可能早于赋值，后续真实采样才修正；不改模板/冻结首包，不冒首帧可反射或旧夹具默认true为证。
 - 蓄力归#1060：354 Military Training实际stat25乘1.2，陆战队起始含354；328唯一0.6秒档UsesVfx，池VFX_Charge_Shot_Charge，原生约0.5秒跨档、远端仅累加DeltaTime约0.6秒，时间为源码推导。现役stats19项无25；恢复记录虽存被动/修饰符，charge消费者不用。ResolveChargedModule在每次有效远端主手Charge绘制、档位相同早退前构造List；拟遍历原列表，保空表不fallback及第一合格优先，无GC/FPS实测。双持charge完整表现与接收起点偏差不在此票。
+- 网格材质反驳：121 Energy Cannon＋204正常可染色，原始材质EmissivePower约60.4/ColorPower39.9；0x79消费者复制当前sprite definition材质后换同属性shader，ColorPower有自然来源，不能因未传字段就说重置7。发光shader实读无BRIGHTNESS_CLAMP_ON变体；333＋204非发光shader ON仅做RGB/HSV往返，未闭合可见亮度差。713不同子sprite ColorPower线索依赖INACTIVE协同且本体EXCLUDED，不能强生充正常证据；107为Raiden，染色方法为空。无实机/像素结论，不据此建票或扩大为全部材质已验。
 - 274 Matter/Antimatter实际rawVolley第0 SemiAutomatic、第1 Charged，1.5秒条目UsedProperties48含muzzle override而不含UsesVfx。正常蓄满释放的End分支第0返回false，第1实际选override。普通VFX_Matter_Antimatter_Muzzleflash动画1帧/18fps，override VFX_Crestfallen_Gun_Muzzleflash动画10帧/23fps；捕获却分类Normal、footer丢池身份、接收选普通池。事件正常到达也选错，0x77弹丸描述不能补枪口池；正在核最小身份传递和批次规则，未实现/未实机。
 
 ## 证据口径

@@ -196,3 +196,7 @@ PR1062已合入`c33f8027`，#1060/#1061正文各3/3（+3）、≤300字结论及
 交付基线`a25bc9bf`，PR1070。Bore产品9684cf83整合b2edc332，installer新增AcquireTarget，现transpiler按MethodBase区分Bore this/Homing.m_projectile，复用实际PlayerProjectileRoomTargets；原生room、aim、UniquePlayerTargetFlag及最近算法不改。独立源审与程序集IL只读核通过，两处query栈room/type追加this匹配helper；不是行为执行。fixture正在实施，0/3。
 
 Relay产品bcb8647b整合6b996bcc：End置TerminalReplay0x10，接收允许该位，live新记录才补合法accepted tuple；header/endHeader分别保最后姿态和结束。原未birth target仅在明确terminal原observedAt后0.75秒内先发record，WouldBlock重试间隔仍挡End、expiry放行。已有End永未Sent时可保留的旧合同不变，不能称entry绝对TTL。静核发现unknown end-only A+同owner live B共窗口时，A在frame合批读空header的P1；277e5ff7整合ac1d1290先排entry.record==null，待差量独核和真实对照。无已执行失败/通过声明。候选compat296、wire255、0x77 52B；0/3，未实机/未用WINDOW。
+
+277e5ff7差量产品独核已接受，End路径使用endHeader不受无record筛除影响；relay行为fixture仍待执行，原P1是静态发现。完整组合r1绑定`13946362`，497源/63资源/18引用、compiler/runner0、0错误/102警告、ok=true、diagnostics=[]；`TEMP/etgm-bore-relay-full-20261115-r1` cleanup=DELETED/confirmed、residual=[]、retained=null，仅保result。
+
+Bore fixture3f50ebd1整合`7315841c`，独立执行当前16/0/0、真a25bc9bf16中精确七指定失败/九通过/0ERROR；七项为安装缺失和六消费者观察，完整名称/消息见tests/CerebralBoreTargetsSources.md，不称七个缺陷。实际Harmony安装产品transpiler在外部AcquireTarget提取体；实际BraveUtility三重载选择，Unity/room注册/replica标记/owner aim仍模型，原Start/Move/附着/伤害/爆炸/OnDestroy未运行。产品与fixture源审接受。Homing原完整外部源码及十项回归10/0/0。三套compile0，Bore各3warning、Homing2warning（共同CS0649×2，Bore多CS0414×1），test0/1/0、runner均0。`TEMP/etgm-bore1068-{current,baseline,homing}-20261115-r1`已清源码/exe/依赖副本，保compile/test/result，Bore另spans；无NoHook重跑/非预期失败。限定#1068为3/3待合，#1069仍0/3，未实机/未用WINDOW。
