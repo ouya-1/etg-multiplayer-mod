@@ -280,6 +280,7 @@ namespace EtgMultiplayer
         private void RefreshBossFlagProgressRun() { }
         private void ResetPickupSession() { }
         private void ResetVitalsSession() { }
+        private void ClearNpcJailKeyFloorState() { }
         private void ResetConsumablesHudSession() { }
         private void ClearBossRevival() { }
         private void ClearChestRevival() { }
