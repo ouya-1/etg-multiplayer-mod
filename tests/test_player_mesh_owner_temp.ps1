@@ -73,7 +73,7 @@ function Node-Name($Node) {
     if ($Node -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) { return @($Node.Declaration.Variables.Identifier.ValueText) }
     return $Node.Identifier.ValueText
 }
-function Select-Members([string]$Text, [string[]]$Names, [string]$File) {
+function Select-Members([string]$Text, [string[]]$Names, [string]$File, [Collections.Generic.List[object]]$Spans) {
     $nodes = @(Read-PluginNodes $Text)
     $selected = [Collections.Generic.List[string]]::new()
     $seen = [Collections.Generic.HashSet[int]]::new()
@@ -84,9 +84,10 @@ function Select-Members([string]$Text, [string[]]$Names, [string]$File) {
         foreach ($node in $matches) {
             if (-not $seen.Add($node.Span.Start)) { continue }
             $selected.Add($node.ToFullString())
-            $script:spans.Add([ordered]@{ file = $File; member = $name
+            $span = [ordered]@{ file = $File; member = $name
                 line = $node.SyntaxTree.GetLineSpan($node.Span).StartLinePosition.Line + 1
-                parameters = if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]) { $node.ParameterList.ToString() } else { '' } })
+                parameters = if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]) { $node.ParameterList.ToString() } else { '' } }
+            $Spans.Add($span)
         }
     }
     return $selected -join "`n"
@@ -145,7 +146,7 @@ try {
     $meshFixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PlayerMeshLeaseTests.cs'))
     $geometry = $meshFixture.Substring(0, $meshFixture.IndexOf('namespace EtgMultiplayer', [StringComparison]::Ordinal))
     $spans = [Collections.Generic.List[object]]::new()
-    $geometryMembers = Select-Members $meshFixture @('MakeMesh', 'MakeBeam') 'tests/PlayerMeshLeaseTests.cs'
+    $geometryMembers = Select-Members $meshFixture @('MakeMesh', 'MakeBeam') 'tests/PlayerMeshLeaseTests.cs' $spans
     $geometry += "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n$geometryMembers`n} }`n"
     $geometryPath = Write-Generated 'GeometryBoundary.cs' $geometry
     $admissionText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PlayerShotAdmissionTests.cs'))
@@ -156,7 +157,7 @@ try {
         if ((Node-Name $node) -contains 'HitHistory' -or (Node-Name $node) -contains 'hitHistories') { continue }
         $admissionBoundary.Add($node.ToFullString())
     }
-    $admissionBoundary.Add((Select-Members $admissionText @('AdmissionHello') 'tests/PlayerShotAdmissionTests.cs'))
+    $admissionBoundary.Add((Select-Members $admissionText @('AdmissionHello') 'tests/PlayerShotAdmissionTests.cs' $spans))
     [IO.File]::WriteAllText((Join-Path $Out 'fixture-spans.json'), ($spans | ConvertTo-Json -Depth 5))
     $admissionPath = Write-Generated 'AdmissionBoundary.cs' ((Wrap-Plugin ($admissionBoundary -join "`n")) + "`npublic static class Foyer { public static bool DoMainMenu; }`n")
     $fixtures = @($geometryPath, $admissionPath)
@@ -186,17 +187,17 @@ try {
         $meshMembers = @($meshNodes | ForEach-Object { Node-Name $_ } | Where-Object {
             $_ -notin @('InstallPlayerMeshHooks', 'PlayerTrailStarted', 'ApplyPlayerMeshVisual', 'ResolvePlayerMeshSprite')
         })
-        $meshPath = Write-Generated "$control-Mesh.cs" (Wrap-Plugin (Select-Members $texts['EtgMultiplayerPlayerMeshes.cs'] $meshMembers 'src/EtgMultiplayerPlayerMeshes.cs'))
+        $meshPath = Write-Generated "$control-Mesh.cs" (Wrap-Plugin (Select-Members $texts['EtgMultiplayerPlayerMeshes.cs'] $meshMembers 'src/EtgMultiplayerPlayerMeshes.cs' $spans))
         $leaseMembers = @('PlayerShotOwnerLease', 'playerShotOwners', 'playerShotLifetime', 'PlayerShotPeer',
             'PlayerShotOwnerContextCurrent', 'PlayerShotOwnerCurrent', 'TryPlayerShotOwner', 'RetirePlayerShotOwner',
             'RetirePlayerShotPeer', 'DestroyPlayerShotVisual')
-        $leasePath = Write-Generated "$control-Lease.cs" (Wrap-Plugin (Select-Members $texts['EtgMultiplayerPlayerShotLease.cs'] $leaseMembers 'src/EtgMultiplayerPlayerShotLease.cs'))
-        $product = Select-Members $texts['EtgMultiplayerPlayerShotProduction.cs'] @('PlayerShotProductionTarget', 'playerShotAcceptedRecipients', 'CapturePlayerShotTarget', 'SamePlayerShotTarget') 'src/EtgMultiplayerPlayerShotProduction.cs'
-        $product += Select-Members $texts['EtgMultiplayerWorld.cs'] @('HandleWorldEnvelope') 'src/EtgMultiplayerWorld.cs'
-        $product += Select-Members $texts['EtgMultiplayerReconnect.cs'] @('MsgRecoveryHandshake', 'RecoveryHandshakeNonceOffset', 'RecoveryHandshakeSize', 'BuildRecoveryHandshake', 'HandleRecoveryHandshake') 'src/EtgMultiplayerReconnect.cs'
-        $product += Select-Members $texts['EtgMultiplayerRecoveryCompletion.cs'] @('ClientRecoveryCompletion', 'CopyRecoveryLife', 'RecoveryLifeSame', 'RecoveryCompletionObjectCurrent', 'CaptureClientRecoveryCompletion', 'RequireClientRecoveryCompletion', 'PublishClientRecoveryCompletion') 'src/EtgMultiplayerRecoveryCompletion.cs'
-        $product += Select-Members $texts['EtgMultiplayerRecoveryCommit.cs'] @('CopyRecoveryVitals', 'RecoveryVitalsSame') 'src/EtgMultiplayerRecoveryCommit.cs'
-        $product += Select-Members $texts['EtgMultiplayerVitals.cs'] @('PlayerVitals', 'RecoveryHandshakeVitalsOffset', 'RecoveryHandshakeTailOffset') 'src/EtgMultiplayerVitals.cs'
+        $leasePath = Write-Generated "$control-Lease.cs" (Wrap-Plugin (Select-Members $texts['EtgMultiplayerPlayerShotLease.cs'] $leaseMembers 'src/EtgMultiplayerPlayerShotLease.cs' $spans))
+        $product = Select-Members $texts['EtgMultiplayerPlayerShotProduction.cs'] @('PlayerShotProductionTarget', 'playerShotAcceptedRecipients', 'CapturePlayerShotTarget', 'SamePlayerShotTarget') 'src/EtgMultiplayerPlayerShotProduction.cs' $spans
+        $product += Select-Members $texts['EtgMultiplayerWorld.cs'] @('HandleWorldEnvelope') 'src/EtgMultiplayerWorld.cs' $spans
+        $product += Select-Members $texts['EtgMultiplayerReconnect.cs'] @('MsgRecoveryHandshake', 'RecoveryHandshakeNonceOffset', 'RecoveryHandshakeSize', 'BuildRecoveryHandshake', 'HandleRecoveryHandshake') 'src/EtgMultiplayerReconnect.cs' $spans
+        $product += Select-Members $texts['EtgMultiplayerRecoveryCompletion.cs'] @('ClientRecoveryCompletion', 'CopyRecoveryLife', 'RecoveryLifeSame', 'RecoveryCompletionObjectCurrent', 'CaptureClientRecoveryCompletion', 'RequireClientRecoveryCompletion', 'PublishClientRecoveryCompletion') 'src/EtgMultiplayerRecoveryCompletion.cs' $spans
+        $product += Select-Members $texts['EtgMultiplayerRecoveryCommit.cs'] @('CopyRecoveryVitals', 'RecoveryVitalsSame') 'src/EtgMultiplayerRecoveryCommit.cs' $spans
+        $product += Select-Members $texts['EtgMultiplayerVitals.cs'] @('PlayerVitals', 'RecoveryHandshakeVitalsOffset', 'RecoveryHandshakeTailOffset') 'src/EtgMultiplayerVitals.cs' $spans
         $productPath = Write-Generated "$control-Product.cs" (Wrap-Plugin $product)
         $admissionProduct = Join-Path $Out "$control-Admission.cs"
         $generated.Add($admissionProduct)
