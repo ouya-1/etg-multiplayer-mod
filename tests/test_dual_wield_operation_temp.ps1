@@ -31,9 +31,9 @@ $owner = (Get-Acl -LiteralPath $Out).GetOwner([Security.Principal.SecurityIdenti
 $generated = [Collections.Generic.List[string]]::new()
 $spans = [Collections.Generic.List[object]]::new()
 $result = [ordered]@{
-    issue = $(if ($Suite -eq 'ContinuousMuzzle') { 374 } elseif ($Suite -eq 'ChargeStats') { 1060 } else { 1050 })
+    issue = $(if ($Suite -eq 'ContinuousMuzzle') { 1113 } elseif ($Suite -eq 'ChargeStats') { 1060 } else { 1050 })
     suite = $Suite; status = 'INCOMPLETE'; sourceHead = $null
-    baseline = $(if ($Suite -eq 'ContinuousMuzzle') { '2fe41037fb6c1cf4316b78ee65d1ab21ee225966' } elseif ($Suite -eq 'ChargeStats') { 'f46321dd' } else { 'cc9011c7' })
+    baseline = $(if ($Suite -eq 'ContinuousMuzzle') { '8a3a41f7f6317a4f28bbbdddc7c48d9a1c3f27ce' } elseif ($Suite -eq 'ChargeStats') { 'f46321dd' } else { 'cc9011c7' })
     sourceMode = 'CURRENT_WORKTREE_FILES'; nativeExecution = $false; window = 'NOT_USED'
     boundary = 'DualWield extracts complete footer writer/reader, phase/operation, queue/drain/scene capture, operation ingest and reload casing scheduler/iterator. Unity state, database, coroutine clock, mounts and debris calls are models. Presentation reuses its existing member list and fixture assertions without invoking its historical runner; full PastSceneWire/Protocol/ReliableStream sources supply types, while Past view flags default to None and ghost material restore is an untested no-op boundary. Native input/cooldown, pose envelope, pixels, charged modules, Past behavior and full plugin build are not tested.'
     commands = @(); runs = @(); cleanup = 'NOT_ATTEMPTED'
