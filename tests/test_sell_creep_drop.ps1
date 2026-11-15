@@ -57,6 +57,12 @@ if ($Mutation -eq 'ShareGate') {
     $shareMembers = $shareMembers.Replace($before, 'entry.pickup == null')
 }
 $members += "`n" + $shareMembers
+$members += @'
+private sealed class NpcPersonalRewardSource { public Guid owner; public PlayerController player; }
+private static NpcPersonalRewardSource NpcPersonalSource(PickupObject pickup) { return null; }
+private bool CanUseLocalNpc(PlayerController player)
+{ throw new NotSupportedException("Personal NPC pickup is outside the Sell Creep fixture."); }
+'@
 $install = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Member $tree 'InstallPickupHooks')).GetRoot()
 $hook = @($install.DescendantNodes() | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and $_.ToString().Contains('typeof(SellCellController)')
@@ -92,7 +98,8 @@ $result = [ordered]@{ source = $source; mutation = $Mutation; compileExit = $nul
     fakeBoundaries = @('Unity objects, transforms, collider and destruction', 'coroutine scheduling and time',
         'wire parsing and transport', 'prefab creation and pickup database', 'inventory grant and removal broadcast',
         'currency spawn sink', 'pit opening request sink', 'sharing commit and request sinks',
-        'co-op position, down state, input readiness and room lookup'); cleanup = 'NOT_RUN'; failure = $null }
+        'co-op position, down state, input readiness and room lookup',
+        'NPC personal source classification is absent; personal pickup execution is outside this fixture'); cleanup = 'NOT_RUN'; failure = $null }
 try {
     [IO.File]::WriteAllText($generated[0], $product, [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText($generated[1], $native, [Text.UTF8Encoding]::new($false))

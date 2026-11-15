@@ -7678,7 +7678,8 @@ namespace EtgMultiplayer
                 case MsgTableFlip:
                     return data.Length == 32 && data[7] == ProtocolRevision;
                 case MsgEnvironmentState:
-                    return data.Length == 40 && data[7] == ProtocolRevision
+                    return IsNpcPersonalVariantPacket(data) ? ValidNpcPersonalVariantPacket(data)
+                        : data.Length == 40 && data[7] == ProtocolRevision
                         && (data[25] != TorchWire.EnvironmentKind || TorchWire.Valid(data, ProtocolRevision))
                         && (data[25] != DemonFaceWaterWire.EnvironmentKind || DemonFaceWaterWire.Valid(data, ProtocolRevision));
                 case MsgGenAuthority:

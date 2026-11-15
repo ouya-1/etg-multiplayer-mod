@@ -1,0 +1,670 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using Dungeonator;
+using HarmonyLib;
+using HutongGames.PlayMaker.Actions;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public sealed class NpcPersonalRewardSource : MonoBehaviour
+    {
+        public PlayerController player;
+        public Guid owner;
+        public uint variantRequest;
+        public byte variantOutcome;
+        public bool variantApplying;
+    }
+
+    public sealed class NpcPersonalMimicRewards : MonoBehaviour
+    {
+        public Guid owner;
+        public int first, count;
+    }
+
+    public partial class EtgMultiplayerPlugin
+    {
+        [ThreadStatic] private static PlayerController npcPersonalSpawnPlayer;
+        [ThreadStatic] private static Guid npcPersonalSpawnOwner;
+        private const string NpcPersonalChestTag = "|npc-personal";
+        private static readonly MethodInfo NpcPersonalChestLaunch = AccessTools.Method(typeof(ChestTeleporterItem), "LaunchChestSpawns");
+        private static readonly FieldInfo NpcPersonalCarrySpawning = AccessTools.Field(typeof(ChestTeleporterItem), "m_isSpawning");
+
+        private sealed class NpcPersonalChestData : CachedChestData
+        {
+            public NpcPersonalChestData(Chest chest) : base(chest) { }
+            public NpcPersonalChestData(string data) : base(data) { }
+        }
+
+        partial void InstallNpcPersonalRewardHooks(Harmony harmony)
+        {
+            Type hooks = typeof(EtgMultiplayerPlugin);
+            harmony.Patch(AccessTools.Method(typeof(SynergraceGiveSelectedPickup), "OnEnter"),
+                transpiler: new HarmonyMethod(hooks, "NpcPersonalRewardSiteTranspiler"));
+            foreach (Type nested in typeof(ArtfulDodgerRoomController).GetNestedTypes(BindingFlags.NonPublic | BindingFlags.Public))
+                if (nested.Name.StartsWith("<HandleReward>", StringComparison.Ordinal))
+                    harmony.Patch(AccessTools.Method(nested, "MoveNext"),
+                        transpiler: new HarmonyMethod(hooks, "NpcPersonalRewardSiteTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(SpawnPickup), "OnEnter"),
+                transpiler: new HarmonyMethod(hooks, "NpcPersonalRewardSiteTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(Chest), "SpewContentsOntoGround"),
+                transpiler: new HarmonyMethod(hooks, "NpcPersonalRewardSiteTranspiler"));
+            harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(Chest), "SpawnBehavior_CR")),
+                transpiler: new HarmonyMethod(hooks, "CoopChestModeTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(Chest), "RoomEntered"),
+                transpiler: new HarmonyMethod(hooks, "CoopChestModeTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(Chest), "OnDamaged"),
+                transpiler: new HarmonyMethod(hooks, "CoopChestModeTranspiler"));
+            harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(Chest), "MimicIdleAnimCR")),
+                transpiler: new HarmonyMethod(hooks, "CoopChestModeTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(Chest), "Spawn", new Type[] {
+                typeof(Chest), typeof(Vector3), typeof(RoomHandler), typeof(bool) }),
+                transpiler: new HarmonyMethod(hooks, "NpcPersonalCloneTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(LootEngine), "SpewLoot", new Type[] {
+                typeof(List<GameObject>), typeof(Vector3) }),
+                transpiler: new HarmonyMethod(hooks, "NpcPersonalCloneTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(LootEngine), "SpewLoot", new Type[] {
+                typeof(GameObject), typeof(Vector3) }),
+                transpiler: new HarmonyMethod(hooks, "NpcPersonalCloneTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(LootEngine), "SpawnInternal"),
+                prefix: new HarmonyMethod(hooks, "NpcPersonalSpawnInternalPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(CachedChestData), "Serialize"),
+                postfix: new HarmonyMethod(hooks, "NpcPersonalChestSerializedPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(ChestTeleporterItem), "MidGameDeserialize"),
+                transpiler: new HarmonyMethod(hooks, "NpcPersonalChestDeserializeTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(PlayerItem), "CopyStateFrom"),
+                postfix: new HarmonyMethod(hooks, "NpcPersonalChestCopyPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(MidGameSaveData), "InitializePlayerData"),
+                postfix: new HarmonyMethod(hooks, "NpcPersonalInventoryRestoredPostfix"));
+            harmony.Patch(AccessTools.Method(hooks, "PublishClientRecoveryCompletion"),
+                postfix: new HarmonyMethod(hooks, "NpcPersonalRecoveryCompletedPostfix"));
+            harmony.Patch(AccessTools.Method(hooks, "TickHostContinuation"),
+                prefix: new HarmonyMethod(hooks, "NpcPersonalHostContinuationPrefix"),
+                postfix: new HarmonyMethod(hooks, "NpcPersonalHostContinuationPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(Chest), "DoMimicTransformation"),
+                prefix: new HarmonyMethod(hooks, "NpcPersonalMimicPrefix"),
+                transpiler: new HarmonyMethod(hooks, "NpcPersonalMimicTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(AIActor), "HandleLootPinata"),
+                transpiler: new HarmonyMethod(hooks, "NpcPersonalMimicLootTranspiler"));
+        }
+
+        public static IEnumerable<CodeInstruction> NpcPersonalRewardSiteTranspiler(
+            IEnumerable<CodeInstruction> instructions, MethodBase __originalMethod)
+        {
+            foreach (CodeInstruction original in instructions)
+            {
+                CodeInstruction instruction = new CodeInstruction(original);
+                MethodInfo called = instruction.operand as MethodInfo;
+                string replacement = null;
+                FieldInfo iteratorOwner = null;
+                if (called != null && called.DeclaringType == typeof(Chest) && called.Name == "Spawn")
+                {
+                    if (__originalMethod.DeclaringType == typeof(SynergraceGiveSelectedPickup))
+                        replacement = "NpcSynergraceSpawnChest";
+                    else
+                    {
+                        replacement = "NpcDodgerSpawnChest";
+                        foreach (FieldInfo field in __originalMethod.DeclaringType.GetFields(
+                            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
+                            if (field.FieldType == typeof(ArtfulDodgerRoomController)) iteratorOwner = field;
+                    }
+                }
+                else if (called != null && called.DeclaringType == typeof(LootEngine))
+                {
+                    if (__originalMethod.DeclaringType == typeof(SpawnPickup) && called.Name == "SpawnItem")
+                        replacement = "NpcBlacksmithSpawnItem";
+                    else if (__originalMethod.DeclaringType == typeof(SpawnPickup) && called.Name == "TryGivePrefabToPlayer")
+                        replacement = "NpcPersonalGivePrefab";
+                    else if (__originalMethod.DeclaringType == typeof(Chest) && called.Name == "SpewLoot")
+                        replacement = "NpcPersonalChestSpewLoot";
+                }
+                if (replacement != null)
+                {
+                    CodeInstruction load = new CodeInstruction(OpCodes.Ldarg_0);
+                    load.labels.AddRange(instruction.labels);
+                    instruction.labels.Clear();
+                    yield return load;
+                    if (iteratorOwner != null) yield return new CodeInstruction(OpCodes.Ldfld, iteratorOwner);
+                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), replacement);
+                }
+                yield return instruction;
+            }
+        }
+
+        public static IEnumerable<CodeInstruction> NpcPersonalCloneTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            foreach (CodeInstruction instruction in instructions)
+            {
+                yield return instruction;
+                MethodInfo called = instruction.operand as MethodInfo;
+                if (called != null && called.DeclaringType == typeof(UnityEngine.Object)
+                    && called.Name == "Instantiate" && called.ReturnType == typeof(GameObject))
+                    yield return new CodeInstruction(OpCodes.Call,
+                        AccessTools.Method(typeof(EtgMultiplayerPlugin), "NpcPersonalRewardSpawned"));
+            }
+        }
+
+        public static GameObject NpcPersonalRewardSpawned(GameObject spawned)
+        {
+            if ((npcPersonalSpawnPlayer != null || npcPersonalSpawnOwner != Guid.Empty) && spawned != null
+                && spawned.GetComponent<CurrencyPickup>() == null)
+            {
+                NpcPersonalRewardSource source = spawned.GetComponent<NpcPersonalRewardSource>();
+                if (source == null) source = spawned.AddComponent<NpcPersonalRewardSource>();
+                source.player = npcPersonalSpawnPlayer;
+                source.owner = npcPersonalSpawnOwner;
+            }
+            return spawned;
+        }
+
+        public static void NpcPersonalSpawnInternalPrefix(GameObject __0)
+        {
+            NpcPersonalRewardSpawned(__0);
+        }
+
+        private static PlayerController NpcPersonalServicePlayer(PlayerController player)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin != null && plugin.sessionStarted && GameManager.HasInstance
+                && player == GameManager.Instance.PrimaryPlayer ? player : null;
+        }
+
+        public static Chest NpcSynergraceSpawnChest(Chest prefab, IntVector2 position,
+            SynergraceGiveSelectedPickup action)
+        {
+            PlayerController previous = npcPersonalSpawnPlayer;
+            npcPersonalSpawnPlayer = NpcPersonalServicePlayer(action.Owner.GetComponent<TalkDoerLite>().TalkingPlayer);
+            try { return Chest.Spawn(prefab, position); }
+            finally { npcPersonalSpawnPlayer = previous; }
+        }
+
+        public static Chest NpcDodgerSpawnChest(Chest prefab, IntVector2 position, RoomHandler room,
+            bool forceNoMimic, ArtfulDodgerRoomController controller)
+        {
+            PlayerController previous = npcPersonalSpawnPlayer;
+            npcPersonalSpawnPlayer = NpcPersonalServicePlayer(controller.gamePlayingPlayer);
+            try { return Chest.Spawn(prefab, position, room, forceNoMimic); }
+            finally { npcPersonalSpawnPlayer = previous; }
+        }
+
+        public static DebrisObject NpcBlacksmithSpawnItem(GameObject item, Vector3 position, Vector2 direction,
+            float force, bool invalidUntilGrounded, bool doDefaultItemPoof, bool disableHeightBoost, SpawnPickup action)
+        {
+            PlayerController previous = npcPersonalSpawnPlayer;
+            npcPersonalSpawnPlayer = null;
+            string owner = action.Owner.name;
+            if ((owner == "NPC_Blacksmith" || owner == "NPC_Blacksmith(Clone)")
+                && action.mode == SpawnPickup.Mode.SpecifyPickup
+                && action.pickupId.Value == 303 && action.spawnLocation == SpawnPickup.SpawnLocation.OffsetFromTalkDoer)
+            {
+                PlayerController player = action.Owner.GetComponent<TalkDoerLite>().TalkingPlayer;
+                npcPersonalSpawnPlayer = NpcPersonalServicePlayer(player != null ? player : GameManager.Instance.PrimaryPlayer);
+            }
+            try { return LootEngine.SpawnItem(item, position, direction, force,
+                invalidUntilGrounded, doDefaultItemPoof, disableHeightBoost); }
+            finally { npcPersonalSpawnPlayer = previous; }
+        }
+
+        public static List<DebrisObject> NpcPersonalChestSpewLoot(List<GameObject> items, Vector3 position, Chest chest)
+        {
+            PlayerController previous = npcPersonalSpawnPlayer;
+            NpcPersonalRewardSource source = NpcPersonalSource(chest);
+            npcPersonalSpawnPlayer = source != null ? source.player : null;
+            try { return LootEngine.SpewLoot(items, position); }
+            finally { npcPersonalSpawnPlayer = previous; }
+        }
+
+        public static bool NpcPersonalGivePrefab(GameObject item, PlayerController player, bool attemptForce, SpawnPickup action)
+        {
+            string owner = action.Owner.name;
+            bool doctor = (owner == "NPC_Doctor_Greet" || owner == "NPC_Doctor_Greet(Clone)")
+                && action.State.Name == "Empty Bottle" && action.mode == SpawnPickup.Mode.SpecifyPickup
+                && action.pickupId.Value == 558;
+            bool lost = (owner == "NPC_LostAdventurer" || owner == "NPC_LostAdventurer(Clone)")
+                && action.State.Name == "Gift" && action.mode == SpawnPickup.Mode.DaveStyleFloorReward;
+            PlayerController previous = npcPersonalSpawnPlayer;
+            npcPersonalSpawnPlayer = action.Fsm.Name == "Dungeon FSM"
+                && action.spawnLocation == SpawnPickup.SpawnLocation.GiveToPlayer && (doctor || lost)
+                ? NpcPersonalServicePlayer(player) : null;
+            try { return LootEngine.TryGivePrefabToPlayer(item, player, attemptForce); }
+            finally { npcPersonalSpawnPlayer = previous; }
+        }
+
+        private bool RegisterNpcPersonalMimicDrop(PickupObject pickup)
+        {
+            NpcPersonalRewardSource source = NpcPersonalSource(pickup);
+            if (source == null) return false;
+            if (!IsClient && source.owner != Guid.Empty)
+                RegisterOwnedHostPickup(pickup.PickupObjectId, pickup, source.owner);
+            return true;
+        }
+
+        private static NpcPersonalRewardSource NpcPersonalSource(Component component)
+        {
+            if (component == null) return null;
+            NpcPersonalRewardSource source = component.GetComponent<NpcPersonalRewardSource>();
+            if (source == null) return null;
+            PickupObject pickup = component.GetComponent<PickupObject>();
+            Gun gun = pickup as Gun;
+            PassiveItem passive = pickup as PassiveItem;
+            PlayerItem active = pickup as PlayerItem;
+            if ((gun != null && gun.HasBeenPickedUp)
+                || (passive != null && (bool)PassivePickedThisRun.GetValue(passive))
+                || (active != null && (bool)ActivePickedThisRun.GetValue(active))) return null;
+            return source;
+        }
+
+        private static bool IsNpcPersonalReward(Component component)
+        {
+            return NpcPersonalSource(component) != null;
+        }
+
+        private const byte NpcPersonalVariantKind = 16;
+        private const int NpcPersonalVariantHeader = 54;
+        private static readonly MethodInfo NpcPersonalNativeOpen = AccessTools.Method(typeof(Chest), "Open");
+        private static readonly MethodInfo NpcPersonalNativeMimic = AccessTools.Method(typeof(Chest), "DoMimicTransformation");
+        private static readonly FieldInfo NpcPersonalNativeRoom = AccessTools.Field(typeof(Chest), "m_room");
+        private static readonly FieldInfo NpcPersonalNativeGlitch = AccessTools.Field(typeof(Chest), "m_isGlitchChest");
+        private static readonly FieldInfo NpcPersonalUnopenable = AccessTools.Field(typeof(Chest), "m_temporarilyUnopenable");
+
+        private sealed class NpcPersonalVariant
+        {
+            public uint request;
+            public int source;
+            public bool glitch;
+            public byte template;
+            public Vector2 position;
+            public IntVector2 offset;
+            public string mimic;
+            public readonly List<PickupObject> contents = new List<PickupObject>();
+        }
+
+        private static bool IsNpcPersonalVariantPacket(byte[] packet)
+        {
+            return packet != null && packet.Length >= EnvironmentPacketSize && packet[25] == NpcPersonalVariantKind;
+        }
+
+        private static bool ValidNpcPersonalVariantPacket(byte[] packet)
+        {
+            if (packet == null || packet.Length < NpcPersonalVariantHeader || packet[7] != ProtocolRevision
+                || packet[24] != EnvironmentDamaged || packet[26] > 1 || packet[27] > 5
+                || BitConverter.ToInt32(packet, 8) <= 0 || BitConverter.ToUInt32(packet, 12) == 0
+                || packet.Length != NpcPersonalVariantHeader + BitConverter.ToUInt16(packet, 52) * 2
+                || packet.Length > WireProtocol.MaxInnerPayload) return false;
+            foreach (int at in new int[] { 16, 20 })
+                if (!IsFinite(BitConverter.ToSingle(packet, at))) return false;
+            return packet[26] == 0 || BitConverter.ToUInt16(packet, 52) == 0;
+        }
+
+        private static Chest NpcPersonalChestTemplate(byte template)
+        {
+            RewardManager rewards = GameManager.Instance.RewardManager;
+            switch (template)
+            {
+                case 1: return rewards.C_Chest;
+                case 2: return rewards.B_Chest;
+                case 3: return rewards.A_Chest;
+                case 4: return rewards.S_Chest;
+                case 5: return rewards.Synergy_Chest;
+                default: return rewards.D_Chest;
+            }
+        }
+
+        private bool RequestNpcPersonalVariant(Chest chest, List<PickupObject> contents, bool glitch)
+        {
+            NpcPersonalRewardSource source = NpcPersonalSource(chest);
+            if (source.variantRequest != 0 || !TransportReady || !HasManualPeer
+                || pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity) return false;
+            int count = contents == null ? 0 : contents.Count;
+            if (NpcPersonalVariantHeader + count * 2 > WireProtocol.MaxInnerPayload)
+                throw new InvalidOperationException("Personal chest contents exceed the environment request payload.");
+            byte template = 0;
+            for (byte candidate = 1; candidate <= 5; candidate++)
+                if (chest.name.StartsWith(NpcPersonalChestTemplate(candidate).name, StringComparison.Ordinal)) template = candidate;
+            byte[] packet = new byte[NpcPersonalVariantHeader + count * 2];
+            BitConverter.GetBytes(Magic).CopyTo(packet, 0);
+            packet[4] = MsgEnvironmentState; packet[5] = mySlot; packet[7] = ProtocolRevision;
+            int id = chest.GetInstanceID() & int.MaxValue;
+            uint request = ++environmentRequestCounter;
+            if (request == 0) request = ++environmentRequestCounter;
+            BitConverter.GetBytes(id).CopyTo(packet, 8);
+            BitConverter.GetBytes(request).CopyTo(packet, 12);
+            BitConverter.GetBytes(chest.transform.position.x).CopyTo(packet, 16);
+            BitConverter.GetBytes(chest.transform.position.y).CopyTo(packet, 20);
+            packet[24] = EnvironmentDamaged; packet[25] = NpcPersonalVariantKind;
+            packet[26] = (byte)(glitch ? 1 : 0); packet[27] = template;
+            BitConverter.GetBytes(chest.mimicOffset.x).CopyTo(packet, 28);
+            BitConverter.GetBytes(chest.mimicOffset.y).CopyTo(packet, 32);
+            if (!glitch) new Guid(chest.MimicGuid).ToByteArray().CopyTo(packet, 36);
+            BitConverter.GetBytes((ushort)count).CopyTo(packet, 52);
+            for (int index = 0; index < count; index++)
+                BitConverter.GetBytes(checked((ushort)contents[index].PickupObjectId)).CopyTo(packet, NpcPersonalVariantHeader + index * 2);
+            source.variantRequest = request;
+            DispatchEnvironmentRequest(packet, id, request);
+            NpcPersonalUnopenable.SetValue(chest, true);
+            chest.majorBreakable.TemporarilyInvulnerable = true;
+            chest.ForceKillFuse();
+            return true;
+        }
+
+        private void CompleteNpcPersonalVariant(uint request, byte outcome)
+        {
+            foreach (Chest chest in StaticReferenceManager.AllChests.ToArray())
+            {
+                NpcPersonalRewardSource source = NpcPersonalSource(chest);
+                if (source == null || source.variantRequest != request) continue;
+                source.variantOutcome = outcome;
+                if (outcome != EnvironmentAckApplied && outcome != EnvironmentAckTerminal)
+                {
+                    LogBoth("Personal chest handoff outcome is unconfirmed; source retained without a new attempt, request=" + request);
+                    return;
+                }
+                RetireNpcPersonalVariantChest(chest);
+                return;
+            }
+        }
+
+        private static void RetireNpcPersonalVariantChest(Chest chest)
+        {
+            IntVector2 lower = chest.specRigidbody.UnitBottomLeft.ToIntVector2(VectorConversions.Floor);
+            IntVector2 upper = chest.specRigidbody.UnitTopRight.ToIntVector2(VectorConversions.Floor);
+            for (int horizontal = lower.x; horizontal <= upper.x; horizontal++)
+                for (int vertical = lower.y; vertical <= upper.y; vertical++)
+                    GameManager.Instance.Dungeon.data[new IntVector2(horizontal, vertical)].isOccupied = false;
+            chest.pickedUp = true;
+            chest.GetAbsoluteParentRoom().DeregisterInteractable(chest);
+            chest.DeregisterChestOnMinimap();
+            UnityEngine.Object.Destroy(chest.gameObject);
+        }
+
+        private void HandleNpcPersonalVariantRequest(byte[] packet, Peer connection)
+        {
+            NpcPersonalVariant variant = ReadNpcPersonalVariant(packet);
+            if (variant == null || packet[5] != connection.assignedSlot) return;
+            EnvironmentTransactionLedger ledger = connection.environmentLedger;
+            if (!ledger.IsNew(variant.request) && (ledger.Contains(variant.request)
+                || unchecked(ledger.Highest - variant.request) >= EnvironmentTransactionLedger.RecentCapacity))
+            {
+                byte known = ledger.StatusOf(variant.request);
+                SendEnvironmentAck(connection.handle, known == EnvironmentTransactionLedger.Unknown ? EnvironmentAckUnknown : known,
+                    variant.request, variant.source, 0f);
+                return;
+            }
+            if (pendingHostEnvironmentCount >= PendingHostRequestCapacity
+                || connection.environmentInFlight >= PendingHostRequestPerConnection)
+            {
+                SendEnvironmentAck(connection.handle, EnvironmentAckBusy, variant.request, variant.source, 0f);
+                return;
+            }
+            ledger.Admit(variant.request, EnvironmentAckBusy);
+            connection.environmentInFlight++;
+            HostEnvironmentQueueFor(connection).requests.Enqueue(new PendingEnvironmentRequest {
+                personalVariant = variant, packet = packet, slot = connection.assignedSlot, txn = variant.request,
+                floor = hostFloorCounter, epoch = sessionEpoch, connectionGeneration = connection.connectionGeneration,
+                receivedAt = Time.unscaledTime, source = connection.handle });
+            pendingHostEnvironmentCount++;
+        }
+
+        private static NpcPersonalVariant ReadNpcPersonalVariant(byte[] packet)
+        {
+            NpcPersonalVariant variant = new NpcPersonalVariant {
+                source = BitConverter.ToInt32(packet, 8), request = BitConverter.ToUInt32(packet, 12),
+                glitch = packet[26] == 1, template = packet[27],
+                position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20)),
+                offset = new IntVector2(BitConverter.ToInt32(packet, 28), BitConverter.ToInt32(packet, 32)) };
+            byte[] guid = new byte[16]; Array.Copy(packet, 36, guid, 0, guid.Length);
+            variant.mimic = new Guid(guid).ToString("N");
+            if (!variant.glitch && variant.mimic != NpcPersonalChestTemplate(variant.template).MimicGuid) return null;
+            for (int at = NpcPersonalVariantHeader; at < packet.Length; at += 2)
+            {
+                PickupObject item = PickupObjectDatabase.GetById(BitConverter.ToUInt16(packet, at));
+                if (item == null) return null;
+                variant.contents.Add(item);
+            }
+            return variant;
+        }
+
+        private byte ApplyNpcPersonalVariant(NpcPersonalVariant variant, Guid owner)
+        {
+            if (owner == Guid.Empty) return EnvironmentAckUnknown;
+            RoomHandler room = variant.position.GetAbsoluteRoom();
+            if (room == null) return EnvironmentAckUnknown;
+            Chest chest = UnityEngine.Object.Instantiate(NpcPersonalChestTemplate(variant.template).gameObject,
+                variant.position, Quaternion.identity).GetComponent<Chest>();
+            NpcPersonalRewardSource source = chest.gameObject.AddComponent<NpcPersonalRewardSource>();
+            source.player = GameManager.Instance.PrimaryPlayer;
+            source.owner = owner;
+            source.variantApplying = true;
+            NpcPersonalNativeRoom.SetValue(chest, room);
+            chest.pickedUp = true;
+            Dictionary<IntVector2, bool> occupied = new Dictionary<IntVector2, bool>();
+            try
+            {
+                if (variant.glitch)
+                {
+                    NpcPersonalNativeGlitch.SetValue(chest, true);
+                    NpcPersonalNativeOpen.Invoke(chest, new object[] { source.player });
+                }
+                else
+                {
+                    chest.MimicGuid = variant.mimic;
+                    chest.mimicOffset = variant.offset;
+                    chest.specRigidbody.Initialize();
+                    IntVector2 lower = chest.specRigidbody.UnitBottomLeft.ToIntVector2(VectorConversions.Floor);
+                    IntVector2 upper = chest.specRigidbody.UnitTopRight.ToIntVector2(VectorConversions.Floor);
+                    for (int horizontal = lower.x; horizontal <= upper.x; horizontal++)
+                        for (int vertical = lower.y; vertical <= upper.y; vertical++)
+                        {
+                            IntVector2 cell = new IntVector2(horizontal, vertical);
+                            occupied.Add(cell, GameManager.Instance.Dungeon.data[cell].isOccupied);
+                        }
+                    NpcPersonalNativeMimic.Invoke(chest, new object[] { variant.contents });
+                }
+            }
+            finally
+            {
+                foreach (KeyValuePair<IntVector2, bool> cell in occupied)
+                    GameManager.Instance.Dungeon.data[cell.Key].isOccupied = cell.Value;
+                UnityEngine.Object.Destroy(chest.gameObject);
+            }
+            return EnvironmentAckApplied;
+        }
+
+        public static bool NpcPersonalMimicPrefix(Chest __instance, List<PickupObject> __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || !IsNpcPersonalReward(__instance)) return true;
+            plugin.RequestNpcPersonalVariant(__instance, __0, false);
+            return false;
+        }
+
+        public static AIActor NpcPersonalSpawnMimic(AIActor prefab, IntVector2 position, RoomHandler room,
+            bool correctForWalls, AIActor.AwakenAnimationType awaken, bool engage, Chest chest, List<PickupObject> contents)
+        {
+            AIActor actor = AIActor.Spawn(prefab, position, room, correctForWalls, awaken, engage);
+            NpcPersonalRewardSource source = NpcPersonalSource(chest);
+            if (source != null && actor != null)
+            {
+                NpcPersonalMimicRewards rewards = actor.gameObject.AddComponent<NpcPersonalMimicRewards>();
+                rewards.owner = source.owner != Guid.Empty ? source.owner : Instance.participantId;
+                rewards.first = actor.AdditionalSafeItemDrops.Count;
+                rewards.count = contents == null ? 0 : contents.Count;
+            }
+            return actor;
+        }
+
+        public static IEnumerable<CodeInstruction> NpcPersonalMimicTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            foreach (CodeInstruction original in instructions)
+            {
+                CodeInstruction instruction = new CodeInstruction(original);
+                MethodInfo called = instruction.operand as MethodInfo;
+                if (called != null && called.DeclaringType == typeof(AIActor) && called.Name == "Spawn")
+                {
+                    CodeInstruction load = new CodeInstruction(OpCodes.Ldarg_0);
+                    load.labels.AddRange(instruction.labels); instruction.labels.Clear();
+                    yield return load;
+                    yield return new CodeInstruction(OpCodes.Ldarg_1);
+                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "NpcPersonalSpawnMimic");
+                }
+                yield return instruction;
+            }
+        }
+
+        public static DebrisObject NpcPersonalMimicDrop(GameObject item, Vector3 position, Vector2 direction,
+            float force, bool invalidUntilGrounded, bool poof, bool disableHeightBoost, AIActor actor, int index)
+        {
+            NpcPersonalMimicRewards rewards = actor.GetComponent<NpcPersonalMimicRewards>();
+            Guid previous = npcPersonalSpawnOwner;
+            npcPersonalSpawnOwner = rewards != null && index >= rewards.first && index < rewards.first + rewards.count
+                ? rewards.owner : Guid.Empty;
+            try
+            {
+                DebrisObject debris = LootEngine.SpawnItem(item, position, direction, force, invalidUntilGrounded, poof, disableHeightBoost);
+                if (debris != null && Instance != null) Instance.RegisterNpcPersonalMimicDrop(debris.GetComponent<PickupObject>());
+                return debris;
+            }
+            finally { npcPersonalSpawnOwner = previous; }
+        }
+
+        public static IEnumerable<CodeInstruction> NpcPersonalMimicLootTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            CodeInstruction previous = null, index = null;
+            bool safe = false;
+            foreach (CodeInstruction original in instructions)
+            {
+                CodeInstruction instruction = new CodeInstruction(original);
+                FieldInfo field = instruction.operand as FieldInfo;
+                if (field != null && field.DeclaringType == typeof(AIActor) && field.Name == "AdditionalSafeItemDrops") safe = true;
+                MethodInfo called = instruction.operand as MethodInfo;
+                if (safe && called != null && called.Name == "get_Item") index = previous;
+                if (safe && index != null && called != null && called.DeclaringType == typeof(LootEngine) && called.Name == "SpawnItem")
+                {
+                    CodeInstruction load = new CodeInstruction(OpCodes.Ldarg_0);
+                    load.labels.AddRange(instruction.labels); instruction.labels.Clear();
+                    yield return load;
+                    yield return new CodeInstruction(index.opcode, index.operand);
+                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "NpcPersonalMimicDrop");
+                    safe = false; index = null;
+                }
+                yield return instruction;
+                previous = original;
+            }
+        }
+
+        public static void NpcPersonalChestSerializedPostfix(CachedChestData __instance, ref string __result)
+        {
+            if (__instance is NpcPersonalChestData) __result += NpcPersonalChestTag;
+        }
+
+        public static CachedChestData NpcReadPersonalChestData(string data)
+        {
+            return data.EndsWith(NpcPersonalChestTag, StringComparison.Ordinal)
+                ? new NpcPersonalChestData(data) : new CachedChestData(data);
+        }
+
+        public static IEnumerable<CodeInstruction> NpcPersonalChestDeserializeTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            ConstructorInfo constructor = AccessTools.Constructor(typeof(CachedChestData), new Type[] { typeof(string) });
+            foreach (CodeInstruction original in instructions)
+            {
+                CodeInstruction instruction = new CodeInstruction(original);
+                if (instruction.opcode == OpCodes.Newobj && Equals(instruction.operand, constructor))
+                {
+                    instruction.opcode = OpCodes.Call;
+                    instruction.operand = AccessTools.Method(typeof(EtgMultiplayerPlugin), "NpcReadPersonalChestData");
+                }
+                yield return instruction;
+            }
+        }
+
+        private void StartNpcPersonalChestCarry(ChestTeleporterItem item)
+        {
+            if (clientRecoveryRequired || clientHostResumeRequired || hostContinuationPending) return;
+            if ((bool)NpcPersonalCarrySpawning.GetValue(item)) return;
+            PlayerController player = NpcPersonalServicePlayer(item.LastOwner);
+            if (player == null || !player.activeItems.Contains(item)) return;
+            List<CachedChestData> cached = ChestCarryChestos(item);
+            if (cached == null) return;
+            List<CachedChestData> personal = cached.FindAll(chest => chest is NpcPersonalChestData);
+            if (personal.Count == 0) return;
+            item.StartCoroutine(RunNpcPersonalChestCarry(item, personal));
+        }
+
+        public static void NpcPersonalInventoryRestoredPostfix(PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !chestCarryAuthorityEnabled
+                || !GameManager.HasInstance || __0 != GameManager.Instance.PrimaryPlayer) return;
+            foreach (PlayerItem active in __0.activeItems)
+            {
+                ChestTeleporterItem item = active as ChestTeleporterItem;
+                if (item != null) plugin.StartNpcPersonalChestCarry(item);
+            }
+        }
+
+        public static void NpcPersonalRecoveryCompletedPostfix()
+        {
+            if (GameManager.HasInstance) NpcPersonalInventoryRestoredPostfix(GameManager.Instance.PrimaryPlayer);
+        }
+
+        public static void NpcPersonalHostContinuationPrefix(EtgMultiplayerPlugin __instance, out bool __state)
+        {
+            __state = __instance.hostContinuationPending;
+        }
+
+        public static void NpcPersonalHostContinuationPostfix(EtgMultiplayerPlugin __instance, bool __state)
+        {
+            if (__state && !__instance.hostContinuationPending) NpcPersonalRecoveryCompletedPostfix();
+        }
+
+        public static void NpcPersonalChestCopyPostfix(PlayerItem __instance, PlayerItem __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            ChestTeleporterItem target = __instance as ChestTeleporterItem;
+            ChestTeleporterItem source = __0 as ChestTeleporterItem;
+            if (plugin == null || !plugin.sessionStarted || target == null || source == null) return;
+            List<CachedChestData> cached = ChestCarryChestos(source);
+            ChestCarryChestos(target).AddRange(cached.FindAll(chest => chest is NpcPersonalChestData));
+            cached.RemoveAll(chest => chest is NpcPersonalChestData);
+        }
+
+        private IEnumerator RunNpcPersonalChestCarry(ChestTeleporterItem item, List<CachedChestData> personal)
+        {
+            IEnumerator native = (IEnumerator)NpcPersonalChestLaunch.Invoke(item, null);
+            try
+            {
+                while (true)
+                {
+                    List<CachedChestData> shared = ChestCarryChestos(item);
+                    personal.RemoveAll(chest => !shared.Contains(chest));
+                    if (personal.Count == 0) yield break;
+                    CachedChestData[] pending = personal.ToArray();
+                    PlayerController previous = npcPersonalSpawnPlayer;
+                    bool running;
+                    chestCarryChestosField.SetValue(item, personal);
+                    npcPersonalSpawnPlayer = NpcPersonalServicePlayer(GameManager.Instance.PrimaryPlayer);
+                    try { running = native.MoveNext(); }
+                    finally
+                    {
+                        npcPersonalSpawnPlayer = previous;
+                        chestCarryChestosField.SetValue(item, shared);
+                    }
+                    foreach (CachedChestData chest in pending)
+                        if (!personal.Contains(chest)) shared.Remove(chest);
+                    if (!running) yield break;
+                    yield return native.Current;
+                }
+            }
+            finally
+            {
+                IDisposable disposable = native as IDisposable;
+                if (disposable != null) disposable.Dispose();
+                if (item != null) NpcPersonalCarrySpawning.SetValue(item, false);
+            }
+        }
+    }
+}
