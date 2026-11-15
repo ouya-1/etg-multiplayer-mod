@@ -120,4 +120,4 @@ PR1033已完成的API临时JSON已核TEMP绝对路径、祖先无重解析点、
 
 Unity销毁假null、池仅停用、时钟、锚点与无关表现为模型。fixture回池计数只证明成功回池次数；重复Despawn桩先抛且产品会吞，不独立证明“没有重复调用”。独核通过实际控制流确认holder已空时尾部不再调用Despawn。未执行游戏程序集、Unity或实机，无GC/FPS收益测量。
 
-`TEMP/etgm-shovel1036-current-20261115-r1`已清生成源/exe，保原始日志/spans/result。`TEMP/etgm-shovel1036-full-20261115-r1`绑定组合b0113da3，490源/63资源/18引用、compiler0、0错误/102警告，cleanup=DELETED、residual为空、无retained，仅保result。无超时或非预期失败；未用WINDOW。待PR1039合入后按限定2/2关闭，实机未验。
+`TEMP/etgm-shovel1036-current-20261115-r1`已清生成源/exe，保原始日志/spans/result。`TEMP/etgm-shovel1036-full-20261115-r1`绑定组合b0113da3，490源/63资源/18引用、compiler0、0错误/102警告，cleanup=DELETED、residual为空、无retained，仅保result。无超时或非预期失败；未用WINDOW。PR1039已合入`7727cfbf`，正文限定2/2（+2）、结论评论与关闭回读确认；源码已合入、实机未验。
