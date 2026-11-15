@@ -21,6 +21,9 @@ public class Gun : PickupObject
     public int PickupObjectId;
     public ProjectileVolleyData Volley;
     public ProjectileModule DefaultModule;
+    public ProjectileVolleyData RawSourceVolley { get { return Volley; } }
+    public ProjectileVolleyData alternateVolley;
+    public ProjectileModule singleModule { get { return DefaultModule; } }
 }
 public class ProjectileVolleyData { public List<ProjectileModule> projectiles = new List<ProjectileModule>(); }
 public class ProjectileModule
@@ -30,6 +33,8 @@ public class ProjectileModule
     public class ChargeProjectile { public Projectile Projectile; }
     public List<Projectile> projectiles = new List<Projectile>();
     public List<ChargeProjectile> chargeProjectiles = new List<ChargeProjectile>();
+    public Projectile finalProjectile;
+    public ProjectileVolleyData finalVolley;
 }
 public class PlayerController { public Gun CurrentGun; }
 public class GameManager

@@ -2,7 +2,8 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-public class tk2dBaseSprite : UnityEngine.Component { }
+public class tk2dSpriteCollectionData { }
+public class tk2dBaseSprite : UnityEngine.Component { public tk2dSpriteCollectionData Collection; public int spriteId; }
 public class Projectile : UnityEngine.Component
 {
     public string PrefabName;
@@ -11,22 +12,34 @@ public class Projectile : UnityEngine.Component
 }
 
 public class BeamController : UnityEngine.Component { }
-public class ProjectileVolley { public List<ProjectileModule> projectiles = new List<ProjectileModule>(); }
+public class ProjectileVolleyData { public List<ProjectileModule> projectiles = new List<ProjectileModule>(); }
+public class ProjectileVolley : ProjectileVolleyData { }
 public class ChargeProjectile { public Projectile Projectile; }
 public class ProjectileModule
 {
+    public enum ShootStyle { SemiAutomatic, Charged }
+    public ShootStyle shootStyle;
     public List<Projectile> projectiles = new List<Projectile>();
     public List<ChargeProjectile> chargeProjectiles = new List<ChargeProjectile>();
+    public Projectile finalProjectile;
+    public ProjectileVolleyData finalVolley;
 }
 public class Gun : UnityEngine.Component
 {
     public int PickupObjectId;
     public GameActor CurrentOwner;
-    public ProjectileVolley Volley;
+    public ProjectileVolleyData Volley, alternateVolley;
     public ProjectileModule DefaultModule;
+    public ProjectileVolleyData RawSourceVolley { get { return Volley; } }
+    public ProjectileModule singleModule { get { return DefaultModule; } }
     public Action<Projectile> PostProcessProjectile;
     public int CallbackCount { get { return PostProcessProjectile == null ? 0 : PostProcessProjectile.GetInvocationList().Length; } }
     public void Fire(Projectile shot) { if (PostProcessProjectile != null) PostProcessProjectile(shot); }
+}
+public static class PickupObjectDatabase
+{
+    public static readonly Dictionary<int, Gun> Guns = new Dictionary<int, Gun>();
+    public static object GetById(int id) { Gun gun; return Guns.TryGetValue(id, out gun) ? gun : null; }
 }
 public class GameActor : UnityEngine.Component { public object CompanionOwner; }
 public class AIActor : GameActor { public string EnemyGuid; }
@@ -43,6 +56,11 @@ namespace UnityEngine
         public T[] GetComponentsInChildren<T>(bool includeInactive) where T : class
         {
             return gameObject.GetComponentsInChildren<T>(includeInactive);
+        }
+        public T GetComponentInChildren<T>(bool includeInactive) where T : class
+        {
+            T[] components = GetComponentsInChildren<T>(includeInactive);
+            return components.Length != 0 ? components[0] : null;
         }
     }
     public partial class Object
@@ -146,6 +164,7 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin
         gun.CurrentOwner = actor; gun.PickupObjectId = id;
         Projectile prefab = child.AddComponent<Projectile>(); prefab.PrefabName = projectileName;
         gun.DefaultModule = new ProjectileModule(); gun.DefaultModule.projectiles.Add(prefab);
+        PickupObjectDatabase.Guns[id] = gun;
         return gun;
     }
     private static Projectile Shot(string name, Gun owner)
