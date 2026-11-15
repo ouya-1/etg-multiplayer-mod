@@ -29,8 +29,9 @@ namespace EtgMultiplayer
         {
             for (byte start = 1; start <= 4; start++)
                 foreach (bool first in new[] { false, true })
+                foreach (bool rainbow in new[] { false, true })
                 {
-                    string label = start + "/" + first;
+                    string label = start + "/" + first + "/rainbow=" + rainbow;
                     GameManager manager = FreshShortcut(false);
                     manager.CurrentGameMode = GameManager.GameMode.SHORTCUT;
                     manager.LastShortcutFloorLoaded = start; manager.IsLoadingFirstShortcutFloor = first;
@@ -39,13 +40,16 @@ namespace EtgMultiplayer
                     Check(floor != null && floor.shortcutFloor == start && floor.firstShortcutFloor == first
                         && floor.scene == manager.dungeonFloors[start + 1].dungeonSceneName && floor.nextIndex == start + 2
                         && floor.generation == 7, "describe target shortcut facts independently of network generation " + label);
+                    GameStatsManager.Instance.rainbowRunToggled = rainbow;
                     Instance.BeginHostFloor(floor);
                     Check(Instance.currentFloorDescriptor.shortcutFloor == start
-                        && Instance.currentFloorDescriptor.firstShortcutFloor == first && Instance.hostFloorCounter == 7,
-                        "host commit retains shortcut generation facts " + label);
+                        && Instance.currentFloorDescriptor.firstShortcutFloor == first && Instance.hostFloorCounter == 7
+                        && Instance.currentFloorDescriptor.rainbow == rainbow,
+                        "host commit captures rainbow and retains shortcut generation facts " + label);
                     byte[] packet = BuildFloorDescriptor(floor);
                     Check(packet.Length == 28 + floor.scene.Length && packet[6] == floor.scene.Length
                         && packet[7] == (byte)((start << 4) | (first ? 128 : 0)) && packet[27] == 0
+                        && packet[24] == (rainbow ? 2 : 0)
                         && BitConverter.ToInt32(packet, 12) == 7 && BitConverter.ToInt32(packet, 20) == start + 2,
                         "shortcut wire preserves header28 and independent flags " + label);
 
@@ -53,16 +57,20 @@ namespace EtgMultiplayer
                     manager.CurrentGameMode = GameManager.GameMode.BOSSRUSH;
                     manager.LastShortcutFloorLoaded = 4; manager.IsLoadingFirstShortcutFloor = !first;
                     manager.consumeShortcutFirst = true;
+                    GameStatsManager.Instance.rainbowRunToggled = !rainbow;
                     GameManager.IsCoopPast = GameManager.IsGunslingerPast = true;
                     Instance.checkNativeRoute = true;
                     Instance.AcceptFloorDescriptor(packet);
                     Check(Instance.currentFloorDescriptor != null && Instance.currentFloorDescriptor.shortcutFloor == start
                         && Instance.currentFloorDescriptor.firstShortcutFloor == first && Instance.myFloor == 7
+                        && Instance.currentFloorDescriptor.rainbow == rainbow && !Instance.currentFloorDescriptor.restart
+                        && GameStatsManager.Instance.rainbowRunToggled == !rainbow
                         && manager.loads == 0 && manager.CurrentGameMode == GameManager.GameMode.BOSSRUSH,
                         "shortcut admission defers native loading " + label);
                     Instance.TickExplicitFloor(0.1f);
                     Check(manager.loads == 1 && manager.loadedScene == floor.scene && manager.loadedMode == GameManager.GameMode.SHORTCUT
                         && manager.loadedShortcutFloor == start && manager.loadedFirstShortcutFloor == first
+                        && manager.loadedRainbow == rainbow && GameStatsManager.Instance.rainbowRunToggled == !rainbow
                         && !manager.loadedCoop && !manager.loadedGunslinger && Instance.clientArkReset == 0,
                         "Tick loads shortcut mode start and first before native call " + label);
                     Instance.nativeReady = true;
@@ -282,6 +290,7 @@ namespace EtgMultiplayer
                     string label = start + "/" + first;
                     GameManager manager = FreshShortcut(false);
                     FloorDescriptor floor = ShortcutFloor(start, first, 7);
+                    floor.rainbow = true;
                     HostCheckpoint checkpoint = Checkpoint(floor);
                     checkpoint.native.mode = first ? (byte)GameManager.GameMode.NORMAL : (byte)GameManager.GameMode.SHORTCUT;
                     checkpoint.native.shortcut = first ? 0 : start % 4 + 1;
@@ -290,6 +299,7 @@ namespace EtgMultiplayer
                     Check(BitConverter.ToUInt16(packed, 4) == 14 && decoded != null && decoded.floor.generation == 7
                         && decoded.floor.shortcutFloor == start && decoded.floor.firstShortcutFloor == first
                         && decoded.floor.scene == floor.scene && decoded.floor.nextIndex == floor.nextIndex
+                        && decoded.floor.rainbow && decoded.native.rainbow
                         && decoded.native.value == 71 && decoded.native.mode == checkpoint.native.mode
                         && decoded.native.shortcut == checkpoint.native.shortcut && decoded.players.Count == 2
                         && decoded.players[1].identity == Instance.participantId,
@@ -297,21 +307,26 @@ namespace EtgMultiplayer
                     manager.IsLoadingFirstShortcutFloor = !first; manager.consumeShortcutFirst = true;
                     Instance.ApplyCheckpointNativeContext(decoded.native);
                     Check((byte)manager.CurrentGameMode == checkpoint.native.mode
-                        && manager.LastShortcutFloorLoaded == checkpoint.native.shortcut,
-                        "real native context apply installs previous mode and start " + label);
+                        && manager.LastShortcutFloorLoaded == checkpoint.native.shortcut && GameStatsManager.Instance.rainbowRunToggled,
+                        "real host native context apply installs previous mode start and rainbow " + label);
                     manager.SetNextLevelIndex(decoded.floor.nextIndex);
                     InvokeNativeFloorDestination(decoded.floor);
                     Check(manager.loadedMode == GameManager.GameMode.SHORTCUT && manager.loadedShortcutFloor == start
                         && manager.loadedFirstShortcutFloor == first && !manager.IsLoadingFirstShortcutFloor
+                        && manager.loadedRainbow
                         && NativeFloorDestinationMatches(decoded.floor, manager, manager.GetLevelDefinitionFromName(floor.scene)),
                         "checkpoint loader overrides previous native context with target first facts " + label);
 
                     manager = FreshShortcut(true);
-                    floor = ShortcutFloor(start, first, 7); floor.resume = true;
+                    floor = ShortcutFloor(start, first, 7); floor.resume = true; floor.rainbow = true;
                     Instance.AcceptFloorDescriptor(BuildFloorDescriptor(floor));
                     checkpoint = Checkpoint(floor); DeliverCheckpoint(checkpoint);
                     Check(Instance.clientHostResumeRequired && Instance.clientHostCheckpoint != null && Instance.recoveryErrors == 0,
                         "restore header accepts matching shortcut target " + label);
+                    Instance.ApplyCheckpointNativeContext(Instance.clientHostCheckpoint.native);
+                    Check(Instance.clientHostCheckpoint.floor.rainbow && !GameStatsManager.Instance.rainbowRunToggled
+                        && ReadNpcRainbowMode(GameStatsManager.Instance.rainbowRunToggled),
+                        "client restore retains personal toggle while shortcut descriptor supplies rainbow " + label);
                     checkpoint.floor.shortcutFloor = (byte)(start % 4 + 1); DeliverCheckpoint(checkpoint);
                     Check(Instance.clientHostCheckpoint == null && Instance.recoveryErrors == 1,
                         "restore header rejects different start on same scene " + label);
@@ -324,6 +339,7 @@ namespace EtgMultiplayer
                     Instance.TickExplicitFloor(0.1f);
                     Check(Instance.clientHostCheckpoint != null && manager.loads == 1
                         && manager.loadedShortcutFloor == start && manager.loadedFirstShortcutFloor == first
+                        && manager.loadedRainbow && !GameStatsManager.Instance.rainbowRunToggled
                         && Instance.currentFloorDescriptor.generation == 7 && Instance.clientArkReset == 0,
                         "resumed generation seven rebuild uses stored target first fact " + label);
                 }

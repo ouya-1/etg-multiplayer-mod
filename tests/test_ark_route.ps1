@@ -20,7 +20,8 @@ param(
         'readiness-shortcut-mode', 'readiness-shortcut-start', 'readiness-shortcut-first',
         'checkpoint-shortcut', 'checkpoint-shortcut-first', 'checkpoint-read-shortcut', 'checkpoint-read-first',
         'checkpoint-shortcut-validation', 'checkpoint-first-bool', 'restore-shortcut', 'restore-shortcut-first',
-        'clone-index', 'clone-checkpoint', 'clone-native-load', 'clone-client-index', 'clone-client-load')]
+        'clone-index', 'clone-checkpoint', 'clone-native-load', 'clone-client-index', 'clone-client-load',
+        'host-rainbow', 'wire-rainbow', 'read-rainbow', 'checkpoint-rainbow', 'restore-client-rainbow')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -114,6 +115,8 @@ if ($Suite -eq 'entry') {
     foreach ($name in @('FloorDestinationAvailable', 'NativeBossRushFloorMatches', 'InvokeNativeFloorDestination')) {
         $members[$name] = (Read-Member $boss $name).ToString()
     }
+    $rainbow = Read-Class (Join-Path $SourceDirectory 'EtgMultiplayerRainbowMode.cs') 'EtgMultiplayerPlugin'
+    $members['ReadNpcRainbowMode'] = (Read-Member $rainbow 'ReadNpcRainbowMode').ToString()
     $clone = Read-Class (Join-Path $SourceDirectory 'EtgMultiplayerClone.cs') 'EtgMultiplayerPlugin'
     foreach ($name in @('CloneSetNextLevelIndex', 'CloneDelayedNextLevel', 'CloneDelayedBossrushFloor')) {
         $members[$name] = (Read-Member $clone $name).ToString()
@@ -223,9 +226,14 @@ if ($Suite -eq 'entry') {
         'clone-native-load' = @('CloneDelayedNextLevel', 'manager.DelayedLoadNextLevel(delay);', ';')
         'clone-client-index' = @('CloneSetNextLevelIndex', 'plugin == null || !plugin.sessionStarted || !plugin.IsClient', 'true')
         'clone-client-load' = @('CloneDelayedNextLevel', 'plugin == null || !plugin.sessionStarted || !plugin.IsClient', 'true')
+        'host-rainbow' = @('BeginHostFloor', 'floor.rainbow = GameStatsManager.Instance.rainbowRunToggled;', 'floor.rainbow = false;')
+        'wire-rainbow' = @('BuildFloorDescriptor', '(floor.rainbow ? 2 : 0)', '0')
+        'read-rainbow' = @('AcceptFloorDescriptor', 'floor.rainbow = (packet[24] & 2) != 0;', 'floor.rainbow = false;')
+        'checkpoint-rainbow' = @('DecodeHostCheckpoint', 'checkpoint.floor.rainbow = checkpoint.native.rainbow;', 'checkpoint.floor.rainbow = false;')
+        'restore-client-rainbow' = @('ApplyCheckpointNativeContext', 'if (!IsClient) GameStatsManager.Instance.rainbowRunToggled = context.rainbow;', 'GameStatsManager.Instance.rainbowRunToggled = context.rainbow;')
     }
     if ($NegativeControl -eq 'compatibility') {
-        $members['CompatibilityRevision'] = 'public const int CompatibilityRevision = 0;'
+        $members['CompatibilityRevision'] = 'public const int CompatibilityRevision = 288;'
     }
     $fixture = Join-Path $PSScriptRoot 'ArkRouteTests.cs'
 }
@@ -263,7 +271,7 @@ $result = [ordered]@{
     compileExit = $null; testExit = $null; cleanup = 'NOT_RUN'; outputOwner = $owner
     cleanupFiles = @($scratch | ForEach-Object { [IO.Path]::GetFileName($_) })
     nativeUnityExecution = $false; gameAssemblyLoaded = $false
-    boundary = 'Extracted product entry, complete Describe/Begin/codec/Accept/Tick, CloneSetNextLevelIndex/CloneDelayedNextLevel/CloneDelayedBossrushFloor, route validators and destination matching, loader, checkpoint envelope, restore admission and native context apply, three pickup hooks, complete recovery preparation and ACK apply/publish; native ResetPlayers/ResetToFactorySettings source. Clone tests supply the native HandleCloneEffect target index formula; its coroutine and transpiler are not executed. Engine, checkpoint barrier capture, delayed loader, native first consumption, readiness outside route matching, inventory restoration, host continuation orchestration, post-install Applied notification, completion capture/lease validation, native context and player payload serialization, journal serialization, chunk transport and equipment endpoints are stand-ins. No native generation, aiming, Unity, Steam or pixel acceptance.'
+    boundary = 'Extracted product entry, complete Describe/Begin/codec/Accept/Tick, CloneSetNextLevelIndex/CloneDelayedNextLevel/CloneDelayedBossrushFloor, route validators and destination matching, loader, ReadNpcRainbowMode, checkpoint envelope, restore admission and native context apply, three pickup hooks, complete recovery preparation and ACK apply/publish; native ResetPlayers/ResetToFactorySettings source. Clone tests supply the native HandleCloneEffect target index formula; its coroutine and transpiler are not executed. The loader stand-in calls the rainbow reader; native rainbow call-site transpilers are not exercised. Engine, checkpoint barrier capture, delayed loader, native first consumption, readiness outside route matching, inventory restoration, host continuation orchestration, post-install Applied notification, completion capture/lease validation, native context and player payload serialization, journal serialization, chunk transport and equipment endpoints are stand-ins. No native generation, aiming, Unity, Steam or pixel acceptance.'
 }
 try {
     [IO.File]::WriteAllText($generatedPath, $generated, [Text.UTF8Encoding]::new($false))

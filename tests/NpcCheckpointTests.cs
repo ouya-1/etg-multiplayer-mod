@@ -14,15 +14,16 @@ namespace EtgMultiplayer
         private const int CheckpointHeaderSize = 104, CheckpointChunkBytes = 896, Magic = 123;
         private byte mySlot = 1;
         private sealed class GameStats { public byte value; }
-        private sealed class FloorDescriptor { public uint epoch; public int generation, seed, nextIndex; public string scene; public byte bossRushMode, pastMode, arkReset, shortcutFloor; public bool firstShortcutFloor; }
-        private sealed class CheckpointNativeContext { public byte value; }
+        private sealed class FloorDescriptor { public uint epoch; public int generation, seed, nextIndex; public string scene; public byte bossRushMode, pastMode, arkReset, shortcutFloor; public bool firstShortcutFloor, rainbow; }
+        private sealed class CheckpointNativeContext { public byte value; public bool rainbow; }
         private sealed class PlayerRunStats { }
         private sealed class CoopLife { public Guid identity; public int deaths, revivedDeaths, reviveFloor; public bool downed; }
         private static void WriteCheckpointStats(BinaryWriter writer, GameStats stats) { writer.Write(stats.value); }
         private static GameStats ReadCheckpointStats(BinaryReader reader) { return new GameStats { value = reader.ReadByte() }; }
-        private static void WriteCheckpointNativeContext(BinaryWriter writer, CheckpointNativeContext context) { writer.Write(context.value); }
+        private static void WriteCheckpointNativeContext(BinaryWriter writer, CheckpointNativeContext context)
+        { writer.Write(context.value); writer.Write(context.rainbow); }
         private static CheckpointNativeContext ReadCheckpointNativeContext(BinaryReader reader)
-        { return new CheckpointNativeContext { value = reader.ReadByte() }; }
+        { return new CheckpointNativeContext { value = reader.ReadByte(), rainbow = ReadCheckpointBool(reader) }; }
         private void WriteRunStatsRecord(byte[] bytes, int offset, int slot, PlayerRunStats stats) { bytes[offset] = (byte)slot; }
         private static PlayerRunStats ReadRunStatsRecord(byte[] bytes, int offset)
         { return bytes[offset] <= MaxPeers ? new PlayerRunStats() : null; }
@@ -109,12 +110,14 @@ namespace EtgMultiplayer
                 {
                     checkpoint.floor.shortcutFloor = shortcut;
                     checkpoint.floor.firstShortcutFloor = first;
+                    checkpoint.native.rainbow = true;
                     decoded = DecodeHostCheckpoint(EncodeHostCheckpoint(checkpoint));
                     Check(decoded != null && decoded.floor.shortcutFloor == shortcut && decoded.floor.firstShortcutFloor == first
+                        && decoded.floor.rainbow && decoded.native.rainbow
                         && decoded.players[0].npcContributions[0].id == id && decoded.native.value == 42,
                         "shortcut checkpoint preserves following NPC evidence " + shortcut + "/" + first);
                 }
-            checkpoint.floor.shortcutFloor = 0; checkpoint.floor.firstShortcutFloor = false;
+            checkpoint.floor.shortcutFloor = 0; checkpoint.floor.firstShortcutFloor = false; checkpoint.native.rainbow = false;
 
             CheckpointPlayer uploaded = DecodeCheckpointPlayer(EncodeCheckpointPlayer(checkpoint.players[0]));
             Check(NpcCheckpointMatches(uploaded, uploaded.identity, 0, checkpoint.epoch, checkpoint.floor.generation),

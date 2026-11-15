@@ -159,7 +159,7 @@ public sealed class GameManager
     public static bool IsCoopPast, IsGunslingerPast, SKIP_FOYER;
     public GameMode CurrentGameMode;
     public GameType CurrentGameType;
-    public bool IsLoadingLevel, IsFoyer, throwNextLoad, loadedCoop, loadedGunslinger;
+    public bool IsLoadingLevel, IsFoyer, throwNextLoad, loadedCoop, loadedGunslinger, loadedRainbow;
     public bool IsLoadingFirstShortcutFloor, loadedFirstShortcutFloor, consumeShortcutFirst;
     public int LastShortcutFloorLoaded, loadedShortcutFloor;
     public GameMode loadedMode;
@@ -181,6 +181,7 @@ public sealed class GameManager
         loads++; loadedScene = scene; loadedCoop = IsCoopPast; loadedGunslinger = IsGunslingerPast;
         loadedMode = CurrentGameMode; loadedShortcutFloor = LastShortcutFloorLoaded;
         loadedFirstShortcutFloor = IsLoadingFirstShortcutFloor;
+        loadedRainbow = EtgMultiplayer.EtgMultiplayerPlugin.ReadNpcRainbowMode(GameStatsManager.Instance.rainbowRunToggled);
         if (onLoad != null) onLoad();
         if (throwNextLoad) { throwNextLoad = false; throw new InvalidOperationException("fixture native load failure"); }
         if (consumeShortcutFirst) IsLoadingFirstShortcutFloor = false;
@@ -344,9 +345,9 @@ namespace EtgMultiplayer
         private static CheckpointPlayer DecodeCheckpointPlayer(byte[] bytes)
         { return new CheckpointPlayer { identity = ReadParticipantId(bytes, 0), slot = bytes[16], nativeSaveSlot = (SaveManager.SaveSlot)bytes[17] }; }
         private static void WriteCheckpointNativeContext(BinaryWriter writer, CheckpointNativeContext context)
-        { writer.Write(context.value); writer.Write(context.mode); writer.Write(context.shortcut); }
+        { writer.Write(context.value); writer.Write(context.mode); writer.Write(context.shortcut); writer.Write(context.rainbow); }
         private static CheckpointNativeContext ReadCheckpointNativeContext(BinaryReader reader)
-        { return new CheckpointNativeContext { value = reader.ReadByte(), mode = reader.ReadByte(), shortcut = reader.ReadInt32() }; }
+        { return new CheckpointNativeContext { value = reader.ReadByte(), mode = reader.ReadByte(), shortcut = reader.ReadInt32(), rainbow = ReadCheckpointBool(reader) }; }
         private void WriteRunStatsRecord(byte[] bytes, int offset, int slot, PlayerRunStats stats) { bytes[offset] = (byte)slot; }
         private static PlayerRunStats ReadRunStatsRecord(byte[] bytes, int offset) { return bytes[offset] <= MaxPeers ? new PlayerRunStats() : null; }
         private Guid participantId = Guid.NewGuid(), hostId = Guid.NewGuid(), clientHostTransfer, wireSessionId = Guid.NewGuid(), runId = Guid.NewGuid();
@@ -428,6 +429,7 @@ namespace EtgMultiplayer
                 new PlayerItem { PickupObjectId = 401 }, new PassiveItem { PickupObjectId = 501 } }) PickupObjectDatabase.Items[item.PickupObjectId] = item;
             PlayerController player = new PlayerController(); SeedEquipment(player);
             GameManager.Instance = new GameManager { PrimaryPlayer = player, AllPlayers = new[] { player } };
+            GameStatsManager.Instance = new GameStatsManager();
             GameManager.IsCoopPast = GameManager.IsGunslingerPast = ArkController.IsResettingPlayers = false;
             foreach (string scene in new[] { "tt_castle", "tt_forge", "tt_bullethell" })
                 GameManager.Instance.dungeonFloors.Add(new GameLevelDefinition { dungeonSceneName = scene, dungeonPrefabPath = "Base_" + scene });
@@ -613,7 +615,7 @@ namespace EtgMultiplayer
         private static HostCheckpoint Checkpoint(FloorDescriptor floor)
         {
             HostCheckpoint checkpoint = new HostCheckpoint { id = Guid.NewGuid(), host = Instance.hostId, created = DateTime.UtcNow.Ticks,
-                epoch = floor.epoch, floor = floor, layout = 1, incomeBranch = Guid.NewGuid(), native = new CheckpointNativeContext { value = 71 } };
+                epoch = floor.epoch, floor = floor, layout = 1, incomeBranch = Guid.NewGuid(), native = new CheckpointNativeContext { value = 71, rainbow = floor.rainbow } };
             for (byte slot = 0; slot <= 1; slot++)
             {
                 Guid identity = Instance.ParticipantForSlot(slot);
@@ -636,7 +638,7 @@ namespace EtgMultiplayer
         private static void TestCheckpoint()
         {
             Fresh(true);
-            Check(HostCheckpointFormat == 14 && CompatibilityRevision >= 288, "route layout uses host format 14 and shortcut-compatible revision");
+            Check(HostCheckpointFormat == 14 && CompatibilityRevision >= 289, "route layout uses host format 14 and shortcut-rainbow-compatible revision");
             foreach (FloorDescriptor floor in new[] { Floor("tt_bullethell", 0, 0), Floor("tt_bullethell", 2, 2),
                 Floor("fs_coop", 1, 1), Floor("tt_castle", 2, 0) })
             {
