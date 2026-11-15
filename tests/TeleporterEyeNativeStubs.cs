@@ -279,6 +279,7 @@ public sealed class GameManager : Component
 {
     public enum GameType { SINGLE_PLAYER, COOP_2_PLAYER }
     public static GameManager Instance = new GameManager();
+    public static bool HasInstance { get { return Instance != null; } }
     public Dungeon Dungeon = new Dungeon();
     public bool IsLoadingLevel;
     public GameType CurrentGameType;
