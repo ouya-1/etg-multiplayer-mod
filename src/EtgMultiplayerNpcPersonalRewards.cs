@@ -52,6 +52,8 @@ namespace EtgMultiplayer
                 transpiler: new HarmonyMethod(hooks, "NpcPersonalRewardSiteTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(Chest), "SpewContentsOntoGround"),
                 transpiler: new HarmonyMethod(hooks, "NpcPersonalRewardSiteTranspiler"));
+            harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(ThievingRatGrabby), "HandleGrabby")),
+                transpiler: new HarmonyMethod(hooks, "NpcPersonalRewardSiteTranspiler"));
             harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(Chest), "SpawnBehavior_CR")),
                 transpiler: new HarmonyMethod(hooks, "CoopChestModeTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(Chest), "RoomEntered"),
@@ -120,6 +122,14 @@ namespace EtgMultiplayer
                         replacement = "NpcPersonalGivePrefab";
                     else if (__originalMethod.DeclaringType == typeof(Chest) && called.Name == "SpewLoot")
                         replacement = "NpcPersonalChestSpewLoot";
+                    else if (__originalMethod.DeclaringType.DeclaringType == typeof(ThievingRatGrabby)
+                        && called.Name == "SpawnItem")
+                    {
+                        replacement = "NpcPersonalRatSpawnItem";
+                        foreach (FieldInfo field in __originalMethod.DeclaringType.GetFields(
+                            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
+                            if (field.FieldType == typeof(ThievingRatGrabby)) iteratorOwner = field;
+                    }
                 }
                 if (replacement != null)
                 {
@@ -215,6 +225,19 @@ namespace EtgMultiplayer
             npcPersonalSpawnPlayer = source != null ? source.player : null;
             try { return LootEngine.SpewLoot(items, position); }
             finally { npcPersonalSpawnPlayer = previous; }
+        }
+
+        public static DebrisObject NpcPersonalRatSpawnItem(GameObject item, Vector3 position, Vector2 direction,
+            float force, bool invalidUntilGrounded, bool doDefaultItemPoof, bool disableHeightBoost, ThievingRatGrabby action)
+        {
+            NpcPersonalRewardSource source = NpcPersonalSource(action.TargetObject);
+            PlayerController previousPlayer = npcPersonalSpawnPlayer;
+            Guid previousOwner = npcPersonalSpawnOwner;
+            npcPersonalSpawnPlayer = source == null ? null : source.player;
+            npcPersonalSpawnOwner = source == null ? Guid.Empty : source.owner;
+            try { return LootEngine.SpawnItem(item, position, direction, force,
+                invalidUntilGrounded, doDefaultItemPoof, disableHeightBoost); }
+            finally { npcPersonalSpawnPlayer = previousPlayer; npcPersonalSpawnOwner = previousOwner; }
         }
 
         public static bool NpcPersonalGivePrefab(GameObject item, PlayerController player, bool attemptForce, SpawnPickup action)
