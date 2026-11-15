@@ -239,7 +239,19 @@ try {
     }
     $result.status = 'passed'
     $exitCode = 0
-} catch { $result.error = "$_"; Write-Output "MESH1089 BLOCKED: $_" }
+} catch {
+    $result.error = "$_"
+    $result.errorType = $_.Exception.GetType().FullName
+    $result.errorStack = $_.ScriptStackTrace
+    $result.errorInvocation = [ordered]@{
+        script = $_.InvocationInfo.ScriptName
+        line = $_.InvocationInfo.ScriptLineNumber
+        column = $_.InvocationInfo.OffsetInLine
+        statement = $_.InvocationInfo.Line
+        position = $_.InvocationInfo.PositionMessage
+    }
+    Write-Output "MESH1089 BLOCKED: $_"
+}
 finally {
     try {
         $ancestor = Get-Item -LiteralPath $Out
