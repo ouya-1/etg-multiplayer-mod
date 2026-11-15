@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
 using UnityEngine;
@@ -19,6 +20,9 @@ public class ArkController
 {
     public Transform transform = new Transform();
     public int enteredRanges;
+    public int interactions;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void Interact(PlayerController interactor) { interactions++; }
     [MethodImpl(MethodImplOptions.NoInlining)]
     public void OnEnteredRange(PlayerController interactor) { enteredRanges++; }
 }
@@ -57,6 +61,8 @@ public class GameManager
     public bool IsLoadingLevel;
     public PlayerController PrimaryPlayer;
 }
+namespace EtgMultiplayer
+{
 public partial class EtgMultiplayerPlugin
 {
     public static EtgMultiplayerPlugin Instance;
@@ -64,8 +70,11 @@ public partial class EtgMultiplayerPlugin
     private int pastDoorRefusals, mySlot;
     private const int PastDoorRefusalLogLimit = 3;
     private int requests;
+    private int scenes;
+    private ArkController sceneArk;
     private static int checks;
     private void RequestVictorySettlement() { requests++; }
+    private void BeginArkScene(ArkController ark) { scenes++; sceneArk = ark; }
     private void LogBoth(string text) { }
 
     private static void Check(bool condition, string name)
@@ -89,33 +98,43 @@ public partial class EtgMultiplayerPlugin
         Instance = new EtgMultiplayerPlugin { hosting = true };
         Check(ArkInteractPrefix(ark, player), "inactive session native flow");
         Instance.sessionStarted = true;
-        Check(!ArkInteractPrefix(ark, player) && Instance.requests == 1, "host chest enters settlement without animation");
-        Instance.requests = 0;
+        Check(ArkInteractPrefix(ark, player) && Instance.requests == 0 && Instance.scenes == 1
+            && Instance.sceneArk == ark, "host starts shared Ark scene and continues native route without victory");
+        Instance.scenes = 0;
         Instance.IsClient = true;
-        Check(!ArkInteractPrefix(ark, player) && Instance.requests == 0, "client cannot commit victory");
+        Check(!ArkInteractPrefix(ark, player) && Instance.requests == 0 && Instance.scenes == 0, "client cannot start native route or shared scene");
         Instance.IsClient = false;
         player.CurrentRoom.nearest = new ArkController();
-        Check(!ArkInteractPrefix(ark, player) && Instance.requests == 0, "unselected chest cannot commit");
+        Check(!ArkInteractPrefix(ark, player) && Instance.scenes == 0, "unselected chest cannot start route");
         player.CurrentRoom.nearest = ark;
         GameManager.Instance.IsLoadingLevel = true;
-        Check(!ArkInteractPrefix(ark, player) && Instance.requests == 0, "loading cannot commit");
+        Check(!ArkInteractPrefix(ark, player) && Instance.scenes == 0, "loading cannot start route");
         GameManager.Instance.IsLoadingLevel = false;
-        Check(!ArkInteractPrefix(ark, null) && Instance.requests == 0, "missing player cannot commit");
+        Check(!ArkInteractPrefix(ark, null) && Instance.scenes == 0, "missing player cannot start route");
         Room room = player.CurrentRoom;
         player.CurrentRoom = null;
-        Check(!ArkInteractPrefix(ark, player) && Instance.requests == 0, "missing room cannot commit");
+        Check(!ArkInteractPrefix(ark, player) && Instance.scenes == 0, "missing room cannot start route");
         player.CurrentRoom = room;
-        Check(!ArkInteractPrefix(ark, new PlayerController()) && Instance.requests == 0, "foreign player cannot commit");
-        Check(!ArkInteractPrefix(null, player) && Instance.requests == 0, "missing chest cannot commit");
+        Check(!ArkInteractPrefix(ark, new PlayerController { CurrentRoom = room }) && Instance.scenes == 0, "foreign player cannot start route");
+        Check(!ArkInteractPrefix(null, player) && Instance.scenes == 0, "missing chest cannot start route");
         Instance.hosting = false;
-        Check(!ArkInteractPrefix(ark, player) && Instance.requests == 0, "nonhost cannot commit");
+        Check(!ArkInteractPrefix(ark, player) && Instance.scenes == 0, "nonhost cannot start route");
         GameManager.Instance.CurrentLevelOverrideState = GameManager.LevelOverrideState.NONE;
         Check(ArkInteractPrefix(ark, player), "other host Ark flow unchanged");
         Instance.IsClient = true;
         Check(!ArkInteractPrefix(ark, player), "other client Ark guard retained");
-        Harmony harmony = new Harmony("etgm.655.ark.range.standin");
-        harmony.Patch(typeof(ArkController).GetMethod("OnEnteredRange"),
-            postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ArkEnteredRangePostfix")));
+        Check(Instance.requests == 0 && Instance.scenes == 0, "rejected and ordinary interactions never settle victory");
+        Harmony harmony = new Harmony("etgm.1018.ark.entry.standin");
+        Instance.InstallArkEntryTestHooks(harmony);
+        Instance = new EtgMultiplayerPlugin { hosting = true, sessionStarted = true };
+        GameManager.Instance.CurrentLevelOverrideState = GameManager.LevelOverrideState.END_TIMES;
+        ark.Interact(player);
+        Check(ark.interactions == 1 && Instance.scenes == 1 && Instance.requests == 0,
+            "installed host prefix admits original interaction and begins shared scene");
+        Instance.IsClient = true;
+        ark.Interact(player);
+        Check(ark.interactions == 1 && Instance.scenes == 1 && Instance.requests == 0,
+            "installed client prefix prevents original interaction");
         Instance = null;
         ark.OnEnteredRange(player);
         Check(TextBoxManager.notices.Count == 0, "unmodded Ark range has no multiplayer notice");
@@ -127,8 +146,8 @@ public partial class EtgMultiplayerPlugin
         ark.transform.position = new Vector3(10f, 20f, 3f);
         ark.OnEnteredRange(player);
         Check(TextBoxManager.notices.Count == 1 && TextBoxManager.notices[0].text
-            == "联机在此由主机结算团队胜利，不进入角色过去，也不计个人过去完成。",
-            "host END_TIMES range explains team victory and no personal Past");
+            == "由主机瞄准选择全队目的地，资格按主机原版进度判定；到达真正终点后结算。",
+            "host END_TIMES range explains native aiming eligibility and actual endpoint");
         TextBoxManager.Notice notice = TextBoxManager.notices[0];
         Check(notice.parent == ark.transform && notice.position.x == 10f && notice.position.y == 22f
             && notice.position.z == 3f && notice.duration == 5f && notice.instant && !notice.showContinue,
@@ -138,7 +157,7 @@ public partial class EtgMultiplayerPlugin
         Instance.IsClient = true;
         ark.OnEnteredRange(player);
         Check(TextBoxManager.notices.Count == 1 && TextBoxManager.notices[0].text == notice.text
-            && Instance.requests == 0, "client END_TIMES range explains same existing downgrade");
+            && Instance.requests == 0 && Instance.scenes == 0, "client END_TIMES range explains host route without starting scene");
         TextBoxManager.notices.Clear();
         GameManager.Instance.CurrentLevelOverrideState = GameManager.LevelOverrideState.NONE;
         ark.OnEnteredRange(player);
@@ -151,7 +170,8 @@ public partial class EtgMultiplayerPlugin
         Check(TextBoxManager.notices.Count == 0 && Instance.requests == 0,
             "other host Ark range preserves native flow without multiplayer notice");
         Check(ark.enteredRanges == 6, "real Harmony postfix keeps original CLR range callback");
-        Console.WriteLine("ARK_SETTLEMENT checks=" + checks + " failures=0 boundary=CLR_STANDINS_NOT_NATIVE");
+        Console.WriteLine("ARK_ENTRY checks=" + checks + " failures=0 boundary=CLR_STANDINS_NOT_NATIVE");
         return 0;
     }
+}
 }

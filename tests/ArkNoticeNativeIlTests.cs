@@ -54,8 +54,8 @@ internal static class ArkNoticeNativeIlTests
                 "candidate-has-only-two-information-presentations");
             string[] text = notice.Body.Instructions.Where(instruction => instruction.OpCode == OpCodes.Ldstr)
                 .Select(instruction => (string)instruction.Operand).ToArray();
-            Check(text.Length == 2 && text.Contains("联机在此由主机结算团队胜利，不进入角色过去，也不计个人过去完成。")
-                && text.Contains("该入口只能由主机发起，客机不能自行进入。"), "candidate-text-distinguishes-END-downgrade-and-other-client-authority");
+            Check(text.Length == 2 && text.Contains("由主机瞄准选择全队目的地，资格按主机原版进度判定；到达真正终点后结算。")
+                && text.Contains("该入口只能由主机发起，客机不能自行进入。"), "candidate-text-explains-native-host-route-and-client-authority");
             Check(notice.Body.Instructions.Count(instruction => instruction.OpCode == OpCodes.Ldc_R4
                 && Convert.ToSingle(instruction.Operand) == 5f) == 2, "candidate-both-notices-use-five-second-duration");
             Check(calls.Count(method => method.Name == "get_transform") == 4
@@ -70,11 +70,12 @@ internal static class ArkNoticeNativeIlTests
             MethodDefinition interact = plugin.Methods.Single(method => method.Name == "ArkInteractPrefix");
             Check(interact.Body.Instructions.Count(instruction => {
                 MethodReference method = instruction.Operand as MethodReference;
-                return method != null && method.Name == "RequestVictorySettlement";
+                return method != null && method.Name == "BeginArkScene";
             }) == 1 && !interact.Body.Instructions.Any(instruction => {
                 MethodReference method = instruction.Operand as MethodReference;
-                return method != null && method.DeclaringType.FullName == "TextBoxManager";
-            }), "candidate-existing-interact-remains-separate-from-range-notice-local-IL");
+                return method != null && (method.Name == "RequestVictorySettlement"
+                    || method.DeclaringType.FullName == "TextBoxManager");
+            }), "candidate-interact-starts-shared-Ark-scene-without-premature-victory-local-IL");
         }
         Console.WriteLine("ARK_NOTICE_NATIVE_IL checks=" + checks + " failures=" + failures + " boundary=READ_ONLY_NOT_NATIVE");
         return failures == 0 ? 0 : 1;

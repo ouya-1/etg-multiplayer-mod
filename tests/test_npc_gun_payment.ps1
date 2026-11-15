@@ -1,12 +1,37 @@
-param([switch]$Contributions, [switch]$Actions, [switch]$Cycles)
+param(
+    [switch]$Contributions, [switch]$Actions, [switch]$Cycles,
+    [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'),
+    [string]$GameDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
+    [string]$DecompiledDirectory,
+    [Parameter(Mandatory)][string]$OutputDirectory
+)
 $ErrorActionPreference = 'Stop'
 if (@(@($Contributions,$Actions,$Cycles) | Where-Object { $_ }).Count -gt 1) { throw 'Choose Contributions, Actions or Cycles.' }
 if ($Cycles) { $Actions = $true }
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
-$core = Join-Path (Split-Path -Parent $project) 'BepInEx/core'
-$prefix = if ($Cycles) { 'npc-muncher-cycles-' } elseif ($Contributions) { 'npc-contributions-' } elseif ($Actions) { 'npc-gun-actions-' } else { 'npc-gun-payment-' }
-$out = Join-Path $project ('build/' + $prefix + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$SourceDirectory = [IO.Path]::GetFullPath($SourceDirectory)
+if (Test-Path -LiteralPath (Join-Path $SourceDirectory 'src/EtgMultiplayerNpcGunPayment.cs')) { $SourceDirectory = Join-Path $SourceDirectory 'src' }
+if (-not $DecompiledDirectory) { $DecompiledDirectory = Join-Path $GameDirectory 'multiplayer_mod/decompiled' }
+$core = Join-Path $GameDirectory 'BepInEx/core'
+$run = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
+$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+if ([IO.Path]::GetDirectoryName($run) -ne $tempRoot -or (Test-Path -LiteralPath $run)) { throw 'Output must be a fresh direct TEMP child.' }
+function Assert-NoReparseAncestors([string]$Path) {
+    $cursor = [IO.Path]::GetFullPath($Path)
+    while ($cursor) {
+        if ((Test-Path -LiteralPath $cursor) -and
+            ((Get-Item -LiteralPath $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Reparse ancestor: $cursor" }
+        $cursor = [IO.Path]::GetDirectoryName($cursor)
+    }
+}
+Assert-NoReparseAncestors $run
+$null = New-Item -ItemType Directory -Path $run
+$owner = (Get-Acl -LiteralPath $run).Owner
+$out = Join-Path $run 'scratch'
+$summary = [ordered]@{status='INCOMPLETE'; cleanup='NOT_RUN'; sourceDirectory=$SourceDirectory; nativeUnityExecution=$false}
+Write-Output "NPC_OUTPUT=$run"
+try {
 $null = New-Item -ItemType Directory -Path (Join-Path $out 'inputs')
 $paths = @('src/EtgMultiplayerNpcGunPayment.cs', 'tests/NpcGunPaymentTests.cs',
     'tests/test_npc_gun_payment.ps1', 'decompiled/GunInventory.cs',
@@ -26,17 +51,17 @@ if ($Contributions) {
         'tests/NpcCheckpointTests.cs', 'src/EtgMultiplayerCheckpointTransfer.cs',
         'src/EtgMultiplayerNpcRewardReceipt.cs', 'tests/NpcRewardReceiptTests.cs',
         'src/EtgMultiplayerNpcHostJournal.cs', 'src/NpcTradeLedger.cs', 'tests/NpcHostJournalTests.cs',
-        'src/BossRushRoutes.cs')
+        'src/BossRushRoutes.cs', 'src/EtgMultiplayerFloors.cs')
 }
-$manifest = @($paths | ForEach-Object {
-    $path = Join-Path $project $_
+foreach ($relative in $paths) {
+    $path = if ($relative.StartsWith('src/')) { Join-Path $SourceDirectory $relative.Substring(4) }
+        elseif ($relative.StartsWith('decompiled/')) { Join-Path $DecompiledDirectory $relative.Substring(11) }
+        else { Join-Path $PSScriptRoot $relative.Substring(6) }
     $copy = Join-Path $out ('inputs/' + (Split-Path -Leaf $path))
     Copy-Item -LiteralPath $path -Destination $copy
-    [pscustomobject]@{path=$path; snapshot=$copy; sha256=(Get-FileHash -LiteralPath $copy).Hash}
-})
-Get-ChildItem -LiteralPath $core -Filter '*.dll' -File | ForEach-Object {
-    Copy-Item -LiteralPath $_.FullName -Destination $out
-    $manifest += [pscustomobject]@{path=$_.FullName; snapshot=(Join-Path $out $_.Name); sha256=(Get-FileHash -LiteralPath $_.FullName).Hash}
+}
+foreach ($name in @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll')) {
+    Copy-Item -LiteralPath (Join-Path $core $name) -Destination $out
 }
 function Method([string]$file, [string]$signature, [bool]$type = $false) {
     $text = Get-Content -LiteralPath (Join-Path $out "inputs/$file") -Raw
@@ -79,11 +104,17 @@ if ($Contributions) {
     $native = "using System.Collections.Generic; using System.IO; using System.Net; using System.Text; using System.Security.Cryptography;`n" + $native
     $native += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {'
     $stateText = Get-Content -LiteralPath (Join-Path $out 'inputs/EtgMultiplayerRecoveryState.cs') -Raw
-    foreach ($constant in @('RecoveryFormat', 'ClientJournalFormat')) {
+    foreach ($constant in @('RecoveryFormat', 'ClientJournalFormat', 'HostCheckpointFormat')) {
         $match = [regex]::Matches($stateText, "private const ushort $constant = \d+;")
         if ($match.Count -ne 1) { throw "FORMAT_CONSTANT_NOT_UNIQUE: $constant" }
         $native += $match[0].Value
     }
+    $floorText = Get-Content -LiteralPath (Join-Path $out 'inputs/EtgMultiplayerFloors.cs') -Raw
+    $pastNames = [regex]::Matches($floorText, 'private static readonly string\[\] PastSceneNames\s*=\s*\{[^}]*\};')
+    if ($pastNames.Count -ne 1) { throw 'PAST_SCENE_NAMES_NOT_UNIQUE' }
+    $native += $pastNames[0].Value
+    $native += Method 'EtgMultiplayerFloors.cs' 'internal static bool IsPastScene('
+    $native += Method 'EtgMultiplayerFloors.cs' 'private static bool ValidPastRoute('
     foreach ($signature in @('private sealed class RecoveryDrop', 'private sealed class ClientRecoveryJournal')) {
         $native += Method 'EtgMultiplayerRecoveryJournal.cs' $signature $true
     }
@@ -153,11 +184,11 @@ function Run-Case([string]$name, [string]$text, [string]$nativeOverride = '') {
     }
     $compile = & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" -nologo -utf8output -langversion:5 -optimize- `
         "-r:$out/0Harmony.dll" "-out:$exe" $cs (Join-Path $out 'inputs/NpcGunPaymentTests.cs') $caseNativePath @extra 2>&1 | Out-String
-    $compile | Set-Content -LiteralPath (Join-Path $out "$name-compile.log") -Encoding utf8
+    $compile | Set-Content -LiteralPath (Join-Path $run "$name-compile.log") -Encoding utf8
     if ($LASTEXITCODE -ne 0) { throw "NPC_PAYMENT_COMPILE_FAILED: $name $out`n$compile" }
     $log = & $exe 2>&1 | Out-String
     $code = $LASTEXITCODE
-    $log | Set-Content -LiteralPath (Join-Path $out "$name.log") -Encoding utf8
+    $log | Set-Content -LiteralPath (Join-Path $run "$name.log") -Encoding utf8
     [pscustomobject]@{name=$name; exitCode=$code; log=$log}
 }
 $baseline = Run-Case 'baseline' $source
@@ -246,7 +277,9 @@ if ($Contributions) {
     foreach ($mutation in @(
         @{name='checkpoint-mode-write'; before='writer.Write(checkpoint.floor.bossRushMode);'; after='writer.Write((byte)0);'},
         @{name='checkpoint-mode-read'; before='bossRushMode = reader.ReadByte()'; after='bossRushMode = (byte)(reader.ReadByte() * 0)'},
-        @{name='checkpoint-version'; before='private const ushort RecoveryFormat = 10;'; after='private const ushort RecoveryFormat = 9;'}
+        @{name='checkpoint-version'; before='private const ushort HostCheckpointFormat = 13;'; after='private const ushort HostCheckpointFormat = 12;'},
+        @{name='checkpoint-past-mode'; before='writer.Write(checkpoint.floor.pastMode);'; after='writer.Write((byte)0);'},
+        @{name='checkpoint-ark-reset'; before='writer.Write(checkpoint.floor.arkReset);'; after='writer.Write((byte)0);'}
     )) {
         if ([regex]::Matches($codec, [regex]::Escape($mutation.before)).Count -ne 1) {
             throw "NPC_CHECKPOINT_MUTATION_NOT_UNIQUE: $($mutation.name)"
@@ -258,14 +291,50 @@ if ($Contributions) {
         $results += [pscustomobject]@{name=$mutation.name; rejected=$true}
     }
 }
-foreach ($entry in $manifest) {
-    if ((Get-FileHash -LiteralPath $entry.path).Hash -ne $entry.sha256) { throw "INPUT_CHANGED: $($entry.path)" }
-}
-[pscustomobject]@{checks=$count; mutations=$results; inputs=$manifest; realHarmony=$true;
+$summary = [ordered]@{status='PASS_OFFLINE_ONLY'; checks=$count; mutations=$results; realHarmony=$true;
+    sourceDirectory=$SourceDirectory; cleanup='NOT_RUN';
     extractedNativeMethods=$(if ($Cycles) { 10 } elseif ($Actions) { 9 } else { 5 }); nativeCallerActionsExtracted=[bool]$Actions;
     nativeRewardIteratorExtracted=[bool]$Cycles;
     clientJournalCodecExtracted=[bool]$Contributions;
     checkpointCodecsExtracted=[bool]$Contributions;
-    nativeUnityExecution=$false; durablePayment=$false; passed=$true} |
-    ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
-Write-Host "NPC-PAYMENT PASS $count checks $($results.Count) mutants $out"
+    nativeUnityExecution=$false; durablePayment=$false; passed=$true}
+Write-Host "NPC-PAYMENT PASS $count checks $($results.Count) mutants $run"
+}
+catch { $summary.status = 'FAIL'; $summary.failure = $_.Exception.Message; throw }
+finally {
+    $canWriteResult = $false
+    try {
+        Assert-NoReparseAncestors $run
+        if ((Get-Acl -LiteralPath $run).Owner -ne $owner) { throw 'Output owner changed.' }
+        $canWriteResult = $true
+        $absoluteScratch = [IO.Path]::GetFullPath($out)
+        if ([IO.Path]::GetDirectoryName($absoluteScratch) -ne $run -or [IO.Path]::GetFileName($absoluteScratch) -ne 'scratch') {
+            throw 'Scratch path is outside the owned output.'
+        }
+        $consumers = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+            $_.ProcessId -ne $PID -and
+            (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($run + '\', [StringComparison]::OrdinalIgnoreCase)) -or
+             ($_.CommandLine -and $_.CommandLine.IndexOf($run, [StringComparison]::OrdinalIgnoreCase) -ge 0))
+        })
+        if ($consumers.Count) { throw 'Output has an active consumer.' }
+        Assert-NoReparseAncestors $absoluteScratch
+        if (Test-Path -LiteralPath $absoluteScratch) {
+            $items = @((Get-Item -LiteralPath $absoluteScratch -Force)) + @(Get-ChildItem -LiteralPath $absoluteScratch -Force -Recurse)
+            foreach ($item in $items) {
+                $absolute = [IO.Path]::GetFullPath($item.FullName)
+                if ($absolute -ne $absoluteScratch -and -not $absolute.StartsWith($absoluteScratch + '\', [StringComparison]::OrdinalIgnoreCase)) {
+                    throw "Scratch item outside output: $absolute"
+                }
+                Assert-NoReparseAncestors $absolute
+                if ((Get-Acl -LiteralPath $absolute).Owner -ne $owner) { throw "Scratch owner changed: $absolute" }
+            }
+            Remove-Item -LiteralPath $absoluteScratch -Recurse -Force -Confirm:$false
+        }
+        $summary.cleanup = 'DELETED_SCRATCH_LOGS_RETAINED'
+    }
+    catch { $summary.cleanup = 'BLOCKED: ' + $_.Exception.Message; throw }
+    finally {
+        if ($canWriteResult) { $summary | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8 }
+        else { $summary | ConvertTo-Json -Depth 6 | Write-Output }
+    }
+}
