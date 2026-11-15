@@ -103,10 +103,16 @@
 
 ### #1072 / PR1074：回前厅退休旧局恢复状态
 
-主机续局回厅的continuingHostCheckpoint与客机恢复未完回厅的peer.recoveryRequired原会堵住真实Lobby排他/准入门。现退休旧局工作并保连接/席位，已有前厅无玩家时只保本人角色选择；未解锁枪手回Eevee，游戏内恢复仍不绕过。去两处重复ResetCoop调用。真实方法159/0、17业务负控、接力243/0、延迟22/0、入口390/0与499源编译/独核完成；3/3仅源码/离线，实机未验。[证据及端点替身](evidence-flow1072-20261115/verification.md)。并行传送原型#1063/PR1067仍0/4验证中，不由此票代验。
+主机续局回厅的continuingHostCheckpoint与客机恢复未完回厅的peer.recoveryRequired原会堵住真实Lobby排他/准入门。现退休旧局工作并保连接/席位，已有前厅无玩家时只保本人角色选择；未解锁枪手回Eevee，游戏内恢复仍不绕过。去两处重复ResetCoop调用。真实方法159/0、17业务负控、接力243/0、延迟22/0、入口390/0与499源编译/独核完成；3/3仅源码/离线，实机未验。[证据及端点替身](evidence-flow1072-20261115/verification.md)。传送原型#1063/PR1067另按自身证据合关4/4。
+
+### #1083 / 草稿PR1084：个人菜单阻止后台选角/选枪输入
+
+基线`9b1abece`。个人菜单不置全局IsPaused，原生Foyer.HandleCharacterSelect和GameUIRoot.HandleMetalGearGunSelect仍直接读它：前者无PrimaryPlayer时仍导航/确认，后者UI输入绕过身体override。两处真实MoveNext接已有PersonalPauseInputTranspiler，保原选角刚关菜单抑制、轮盘提交/锁清理和独立倍率来源。不新增全局暂停，不清其它输入锁。普通图鉴关闭永久锁未证实，不改它；原#419/#420的3/4与实机缺证保持。
+
+候选已推，已融合NPC PR1082/源码300；0/3（+0），独立真实Harmony/原协程投影、相关回归、完整编译和静态核验进行中。未实机/部署/发行，未用WINDOW。
 
 仍需通读大厅/准入/连接/断线退出、角色与运行模式、常规出口/隐藏层门禁、生成与就绪、保存恢复、Clone/英雄/枪魂及全灭、各角色Past/BossRush/SuperBossRush结局、结算后继续/回前厅，再跨查战斗/NPC/经济等对流程的调用影响、重复工作和不可达旧代码。并行武器/NPC专题仅作关联输入，不以它们已有修复替代本审计。
 
-下一步接`etgm-play-flow-20261115`实时main，继续传送原型、准入退出及Clone/枪魂/全灭交叉流程。普通ExitController只有独立资源prefab、未找到正式放置/加载链，暂不改；教程出口是已受管的电梯/前厅门，故障箱Open也已有提前接管。未实施范围不提前开无修复PR的Issue。
+下一步接`etgm-play-flow-20261115`菜单候选，完成#1083后继续Clone/枪魂/全灭与准入退出交叉流程。普通ExitController只有独立资源prefab、未找到正式放置/加载链，暂不改；教程出口是已受管的电梯/前厅门，故障箱Open也已有提前接管。未实施范围不提前开无修复PR的Issue。
 
 游戏父目录及其祖先未发现AGENTS.md；已使用仓库现行规则和PowerShell7禁profile。新工作树CodeGraph未初始化，查询明确失败后转源码检索；未改`.codegraph`。工作树含既有tracked local输入，作为活跃审计工作树保留，未自行删除或启动历史清理。
