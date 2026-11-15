@@ -84,6 +84,7 @@ namespace EtgMultiplayer
         private readonly Queue<PlayerShotCaptureCandidate> playerShotCaptureCandidates =
             new Queue<PlayerShotCaptureCandidate>();
         private readonly HashSet<Projectile> queuedPlayerShotCaptures = new HashSet<Projectile>();
+        private readonly PlayerShotProductionTarget[] playerShotAcceptedRecipients = new PlayerShotProductionTarget[MaxPeers];
         private PlayerShotProductionContext playerShotProductionContext, playerShotIdNamespace;
         private LinkedListNode<PlayerShotProductionEntry> playerShotProductionCursor;
         private int playerShotRescanCursor, playerShotLocalReserved;
@@ -548,6 +549,17 @@ namespace EtgMultiplayer
                     // #246：与上面的 ReadLocalPlayerShot 同一 tick 打戳；重放帧沿用该值，不重打。
                     entry.sampleMillis = SourceMillisNow();
                     entry.version++;
+                    if (!IsClient)
+                        foreach (PlayerShotProductionTarget accepted in playerShotAcceptedRecipients)
+                        {
+                            if (!PlayerShotTargetIdentityCurrent(accepted)) continue;
+                            int index = 0;
+                            while (index < entry.targets.Count && entry.targets[index].slot != accepted.slot) index++;
+                            if (index < entry.targets.Count && SamePlayerShotTarget(entry.targets[index], accepted)) continue;
+                            PlayerShotProductionTarget target = CapturePlayerShotTarget(accepted.peer);
+                            if (index < entry.targets.Count) entry.targets[index] = target;
+                            else entry.targets.Add(target);
+                        }
                     // #247：首采样判定资格（RF-3），此后每采样点算发送决策（ended/replay 不进这里，RF-4）。
                     if (entry.modelPending) SeedPlayerShotModel(entry);
                     else if (entry.modelLinear) UpdatePlayerShotModelDecision(entry, now);
@@ -591,7 +603,7 @@ namespace EtgMultiplayer
                 // 外观/角度/偏差修正必须即时（不等保活定时器），但每个采样只发一次（同一样本版本
                 // 多 recipient 各发一包后不再重复）；其余按 nextFrameAt。
                 return (entry.sendDecision == PlayerShotSendDecision.Correction && entry.version != target.sentVersion)
-                    || (now >= target.nextFrameAt && entry.sendDecision != PlayerShotSendDecision.None);
+                    || (now >= target.nextFrameAt && (!target.birthSent || entry.sendDecision != PlayerShotSendDecision.None));
             return (!entry.ended || now < entry.replayUntil) && now >= target.nextFrameAt
                 && (!target.birthSent || entry.version != target.sentVersion || entry.ended);
         }
@@ -810,6 +822,7 @@ namespace EtgMultiplayer
         private void PlayerShotModelNoteSent(PlayerShotProductionEntry entry, float now)
         {
             playerShotModelFramesSent++;
+            if (entry.sendDecision == PlayerShotSendDecision.None) return;
             if (entry.modelHasSentSnapshot && entry.modelSentVersion == entry.version) return;
             PlayerShot shot = entry.local;
             bool first = !entry.modelHasSentSnapshot;

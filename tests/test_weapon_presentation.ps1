@@ -40,7 +40,7 @@ $members = @{
         '?remoteWeaponDescriptorHeads','?WeaponDescriptorOriginCurrent','?SameWeaponIdentity','?SameWeaponSample',
         'BuildWeaponDescriptor','SendWeaponDescriptor','DescriptorResendSeconds','descriptorResendAt',
         'WriteWeaponFooter','LocalFlatColor','GunContentHash','GunPhase','GunInHand','GunStateFlags','UpdateOperation',
-        'lastLocalGunId','lastLocalGunCollection','localGunSwitches','localOperationId','lastLocalPhase',
+        'lastLocalGunId','lastLocalGunCollection','localGunSwitches','localOperationId','?localSecondaryOperationId','lastLocalPhase',
         'gunSwitchedThisSample','localPhaseStartedAt','?lastBuiltWeaponDescriptor',
         'ResolveGunVisual','ResolveGunVisualByHash','MirrorGun','BrakeAngle180',
         'UpdateRemoteGunVisual','ApplyRemoteGunSprite','CreateRemoteGunVisual',
