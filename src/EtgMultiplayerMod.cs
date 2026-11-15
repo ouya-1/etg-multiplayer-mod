@@ -650,6 +650,8 @@ namespace EtgMultiplayer
         private bool UseUdpTransport()
         {
             if (udpTransport == null) return false;
+            if (steamLobby != null && steamLobby.Phase != SteamLobbyPhase.Idle
+                && steamLobby.Phase != SteamLobbyPhase.Unavailable) return false;
             if (activeTransportKind == TransportKind.Udp && activeTransport == udpTransport) return true;
             if (sessionStarted || hosting || HasManualPeer)
             {
@@ -8918,8 +8920,15 @@ namespace EtgMultiplayer
                 {
                     if (GUILayout.Button("开启主机 (等待玩家加入)", GUILayout.Height(30)))
                     {
-                        hosting = true;
-                        LogBoth("Host session OPENED.");
+                        if (UseUdpTransport())
+                        {
+                            hosting = true;
+                            linkError = "";
+                            LogBoth("Host session OPENED.");
+                        }
+                        else linkError = udpTransport == null
+                            ? MenuText("UDP port unavailable.", "UDP 端口不可用。")
+                            : MenuText("Leave the current session before using LAN/IP.", "请先取消或退出当前Steam会话，再使用局域网/IP连接。");
                     }
                 }
                 else
