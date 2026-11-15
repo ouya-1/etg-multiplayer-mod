@@ -42,7 +42,7 @@ namespace EtgMultiplayer
         {
             public Guid attempt;
             public uint history, sequence;
-            public bool onlineCompleted;
+            public bool completed;
         }
 
         private readonly List<GunSoulResetWire.Frame> gunSoulWorldHistory = new List<GunSoulResetWire.Frame>();
@@ -198,11 +198,11 @@ namespace EtgMultiplayer
             if (packet[5] >= 2)
             {
                 bool completed = previous != null && previous.attempt == peer.admissionAttempt
-                    && previous.onlineCompleted && previous.history == BitConverter.ToUInt32(packet, 8)
-                    && previous.sequence == gunSoulSequence;
-                if (packet[5] == 3 && completed)
+                    && previous.completed && previous.history == BitConverter.ToUInt32(packet, 8)
+                    && previous.history == gunSoulWorldHistory.Count && previous.sequence == gunSoulSequence;
+                if (completed)
                 {
-                    SendWorldPacket(packet, peer.handle);
+                    if (packet[5] == 3) SendWorldPacket(packet, peer.handle);
                     return;
                 }
                 GunSoulWorldReceipt receipt = new GunSoulWorldReceipt {
@@ -211,14 +211,12 @@ namespace EtgMultiplayer
                 if (packet[5] == 3 && !peer.recoveryRequired && !peer.hostResumeRequired
                     && GunSoulPeerWorldRecoveryReady(peer))
                 {
-                    receipt.onlineCompleted = true;
-                    receipt.sequence = gunSoulSequence;
                     BeginDrillRoomReplay(peer);
                     SendWorldPacket(packet, peer.handle);
                 }
                 return;
             }
-            if (previous == null || previous.attempt != peer.admissionAttempt || !previous.onlineCompleted
+            if (previous == null || previous.attempt != peer.admissionAttempt || !previous.completed
                 || previous.history != gunSoulWorldHistory.Count || previous.sequence != gunSoulSequence)
                 BeginDrillRoomRecovery(peer);
             GunSoulResetWire.Frame end = gunSoulReset != null ? CopyGunSoulFrame(gunSoulReset.frame)
@@ -493,6 +491,13 @@ namespace EtgMultiplayer
                 && gunSoulWorldReceipts.TryGetValue(peer, out receipt) && receipt.attempt == peer.admissionAttempt
                 && receipt.history == gunSoulWorldHistory.Count
                 && peer.drillRoomAcknowledgedCursor >= drillRoomSentSequence;
+        }
+
+        private void CompleteGunSoulPeerWorldRecovery(Peer peer)
+        {
+            GunSoulWorldReceipt receipt = gunSoulWorldReceipts[peer];
+            receipt.completed = true;
+            receipt.sequence = gunSoulSequence;
         }
 
         private bool TryGetGunSoulRecoveryRevival(int deaths, out uint sequence, out Vector3 position)

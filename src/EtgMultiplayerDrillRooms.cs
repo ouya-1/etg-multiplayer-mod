@@ -295,6 +295,7 @@ namespace EtgMultiplayer
         {
             if (peer.drillRoomReplayStarted && !DrillRoomRecoveryActive(peer)) return;
             if (DrillRoomRecoveryActive(peer) && !GunSoulPeerWorldRecoveryReady(peer)) return;
+            if (DrillRoomRecoveryActive(peer)) CompleteGunSoulPeerWorldRecovery(peer);
             peer.drillRoomRecoveryAttempt = Guid.Empty;
             peer.drillRoomReplayCut = drillRoomSentSequence;
             peer.drillRoomReplayStarted = true;
