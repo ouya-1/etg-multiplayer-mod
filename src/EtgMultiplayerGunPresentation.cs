@@ -311,9 +311,12 @@ namespace EtgMultiplayer
             }
             if (pool == null && emitter == null)
             {
-                record.ineligible++;
-                LogRemoteGunPresentation(slot, "skip no-effect gun=" + peer.remoteGunId
-                    + " beam=1 continuous=" + (wantsVfx ? "1" : "0") + " audio=" + (audioEnabled ? "1" : "0"));
+                if (record.muzzlePool == null && record.audio == null)
+                {
+                    record.ineligible++;
+                    LogRemoteGunPresentation(slot, "skip no-effect gun=" + peer.remoteGunId
+                        + " beam=1 continuous=" + (wantsVfx ? "1" : "0") + " audio=" + (audioEnabled ? "1" : "0"));
+                }
                 return;
             }
             record.active = true;
