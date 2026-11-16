@@ -207,6 +207,15 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        private static class NpcBlocknerWire
+        {
+            public const byte EnvironmentKind = 17;
+            public static bool Valid(byte[] packet, byte revision)
+            { throw new NotSupportedException("Blockner validation is outside the curse-pot fixture."); }
+        }
+        private void HandleNpcBlocknerState(byte[] packet)
+        { throw new NotSupportedException("Blockner state is outside the curse-pot fixture."); }
+        private void TickNpcBlockner() { }
         private sealed class NpcPersonalVariant { public int source; }
         private static bool IsNpcPersonalReward(Component component) { return false; }
         private static bool IsNpcPersonalVariantPacket(byte[] packet) { return false; }

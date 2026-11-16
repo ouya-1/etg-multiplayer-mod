@@ -5,10 +5,15 @@ param(
     [ValidateSet('none', 'skip-client-notify', 'skip-host-notify', 'skip-reset', 'skip-retirement',
         'skip-same-target-reconnect', 'same-target-retry-leaves', 'leave-before-validation', 'skip-transport-guard',
         'reset-before-notify', 'steam-before-reset', 'skip-panel-leave', 'panel-load-menu', 'close-no-ui',
-        'notify-unassigned', 'prepare-before-leave', 'skip-remote-consumer')]
-    [string]$NegativeControl = 'none'
+        'notify-unassigned', 'prepare-before-leave', 'skip-remote-consumer',
+        'skip-pending-gate', 'pending-after-fastpath', 'ignore-f9-result')]
+    [string]$NegativeControl = 'none',
+    [switch]$SteamPendingSuite
 )
 $ErrorActionPreference = 'Stop'
+$pendingControls = @('skip-pending-gate', 'pending-after-fastpath', 'ignore-f9-result')
+if (($SteamPendingSuite -and $NegativeControl -ne 'none' -and $NegativeControl -notin $pendingControls) -or
+    (-not $SteamPendingSuite -and $NegativeControl -in $pendingControls)) { throw 'Negative control belongs to a different suite.' }
 $SourceDirectory = [IO.Path]::GetFullPath($SourceDirectory)
 if (Test-Path -LiteralPath (Join-Path $SourceDirectory 'src/EtgMultiplayerMenu.cs')) { $SourceDirectory = Join-Path $SourceDirectory 'src' }
 $output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
@@ -70,6 +75,13 @@ $specifications = [ordered]@{
         'TickFoyerLobby', 'AcceptFoyerReady', 'AcceptLobbyAck')
     EtgMultiplayerFoyerGate = @('IsMainFoyerDoor', 'FoyerAssemblyPoint', 'ObserveFoyerSlot', 'FoyerAssemblyMask')
 }
+if ($SteamPendingSuite) {
+    $specifications['EtgMultiplayerMod'] += 'UseSteamTransport'
+    $specifications['EtgMultiplayerSteamBridge'] += @('LeaveSteamLobby', 'CloseSteamTransportSessions',
+        'SteamIsHostSide', 'StartSteamClientConnect', 'FailSteamConnectAttempt', 'HandleSteamSocketsEvent',
+        'CompleteSteamClientBinding', 'SteamIdText')
+    $specifications['EtgMultiplayerSteamDirectory'] = @('IsExpectedSteamMember')
+}
 foreach ($file in $specifications.Keys) {
     $type = Read-Type (Join-Path $SourceDirectory ($file + '.cs')) 'EtgMultiplayerPlugin'
     $types[$file] = $type
@@ -110,6 +122,34 @@ $roleLocal = @($panel.Body.Statements | Where-Object {
 if ($roleLocal.Count -ne 1) { throw 'Stop button role local missing or ambiguous.' }
 $members['ProjectionDrawPanelStopButton'] = 'private void ProjectionDrawPanelStopButton() {' + $roleLocal[0].ToString() +
     'if (' + $roleBranch.Condition.ToString() + ') { if (' + $hostBranch.Condition.ToString() + ') {} else {' + $button[0].ToString() + '}}}'
+if ($SteamPendingSuite) {
+    $openButton = @($panel.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+        $_.Condition.ToString().StartsWith('GUILayout.Button("开启主机 (等待玩家加入)"')
+    })
+    if ($openButton.Count -ne 1 -or $openButton[0].Parent.Parent -ne $hostBranch -or
+        $openButton[0].Parent -ne $hostBranch.Statement) { throw 'Open button host branch changed.' }
+    $members['ProjectionDrawPanelOpenButton'] = 'private void ProjectionDrawPanelOpenButton() {' + $roleLocal[0].ToString() +
+        'if (' + $roleBranch.Condition.ToString() + ') { if (' + $hostBranch.Condition.ToString() + ') {' + $openButton[0].ToString() + '}}}'
+    if ($NegativeControl -eq 'ignore-f9-result') {
+        $members['ProjectionDrawPanelOpenButton'] = Replace-Once $members['ProjectionDrawPanelOpenButton'] 'if (UseUdpTransport())' 'if (true)'
+    }
+    $selector = Read-Member $types['EtgMultiplayerMod'] 'UseUdpTransport'
+    $pendingGate = @($selector.Body.Statements | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString().Contains('steamLobby.Phase')
+    })
+    $udpFastpath = @($selector.Body.Statements | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString().Contains('activeTransportKind == TransportKind.Udp')
+    })
+    if ($pendingGate.Count -ne 1 -or $udpFastpath.Count -ne 1) { throw 'UDP pending/fastpath extraction changed.' }
+    if ($NegativeControl -in @('skip-pending-gate', 'pending-after-fastpath')) {
+        $members['UseUdpTransport'] = Replace-Once $members['UseUdpTransport'] $pendingGate[0].ToString() ''
+        if ($NegativeControl -eq 'pending-after-fastpath') {
+            $members['UseUdpTransport'] = Replace-Once $members['UseUdpTransport'] $udpFastpath[0].ToString() `
+                ($udpFastpath[0].ToString() + "`n" + $pendingGate[0].ToString())
+        }
+    }
+}
 $mutations = @{
     'skip-client-notify' = @('LeaveNetworkSession', 'SendTo(leave, manualPeer);', ';', 'replacement releases old host seat through leave receiver')
     'skip-host-notify' = @('LeaveNetworkSession', 'SendTo(leave, peer.Key);', ';', 'host exit notifies every assigned peer only when requested')
@@ -126,6 +166,10 @@ $mutations = @{
     'skip-remote-consumer' = @('FixtureDispatchClientLeave', 'HandleRemoteLeave();', ';', 'assigned peer consumes host leave once without reply loop')
 }
 $expectedFailure = ''
+if ($SteamPendingSuite -and $NegativeControl -ne 'none') {
+    $expectedFailure = if ($NegativeControl -eq 'ignore-f9-result') { 'FAIL F9 open honors UDP refusal' }
+        else { 'FAIL pending Steam rejects actual client entry' }
+}
 if ($mutations.ContainsKey($NegativeControl)) {
     $mutation = $mutations[$NegativeControl]
     $members[$mutation[0]] = Replace-Once $members[$mutation[0]] $mutation[1] $mutation[2]
@@ -153,19 +197,24 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Sockets;
+using System.Globalization;
 using UnityEngine;
 namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
 '@
 $generated += ($members.Values -join "`n") + "`n}}`n"
+if ($SteamPendingSuite) { $generated = "using Steamworks;`n" + $generated }
 $protocol = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerProtocol.cs') 'WireProtocol'
 $generated += 'namespace EtgMultiplayer { public static class WireProtocol {' +
     (Read-Member $protocol 'Revision').ToString() + (Read-Member $protocol 'CompatibilityRevision').ToString() + '}}'
 Assert-NoReparseAncestors $output
 $null = New-Item -ItemType Directory -Path $output
 $owner = (Get-Acl -LiteralPath $output).Owner
-$generatedPath = Join-Path $output 'ReplaceStopSessionSource.cs'
-$executable = Join-Path $output 'ReplaceStopSessionTests.exe'
+$suiteName = if ($SteamPendingSuite) { 'SteamPendingEntry' } else { 'ReplaceStopSession' }
+$generatedPath = Join-Path $output ($suiteName + 'Source.cs')
+$executable = Join-Path $output ($suiteName + 'Tests.exe')
 $scratch = @($generatedPath, $executable)
+$observedLobbyPath = Join-Path $output 'SteamLobbyObserved.cs'
+if ($SteamPendingSuite) { $scratch += $observedLobbyPath }
 $result = [ordered]@{
     status = 'INCOMPLETE'; issue = 1108; negativeControl = $NegativeControl; expectedFailure = $expectedFailure
     expectedFailureMatched = $null; sourceDirectory = $SourceDirectory
@@ -173,16 +222,32 @@ $result = [ordered]@{
     nativeUnityExecution = $false; gameAssemblyLoaded = $false; window = 'NOT_USED'
     boundary = 'Full product BeginClientConnection, IPv4 parser, UseUdpTransport, ReconnectCurrentClient/ResetCurrentClientForReconnect, LeaveNetworkSession, CloseTeamRoom, ResetLocalSessionState, RetireSessionRecovery, recovery preparation/protection release and HandleRemoteLeave execute. Reuses #1094 host leave/slot assignment projections, full BuildPacket/WritePacketHeader/BuildSlotAssignment, TeamEntryWire and full host seat release methods. Named AST DrawPanel projection retains isClient initializer, original host/client conditions and complete stop-button if; omits surrounding layout and unrelated controls. Client host-left projection retains original MsgLeaveSession branch; packet admission/authentication and transport acceptance are outside scope. Seeded two admitted recipients and one unassigned connection exercise actual notification loops. SendTo synchronously dispatches bytes to recipients with separate GameManager stand-ins; LoadMainMenu and ForceUnpause count endpoints, no native scene load. SteamSessionTeardown is actual; LeaveSteamLobby records endpoint entry flags only for shared leave callers, while existing in-run host-left teardown order is preserved. UDP HandleFor maps distinct fixture ports to handles, not real sockets; same-target identity, persistence and ProtectForRecovery endpoints do not establish disk or network reconnect. Retirement and recovery save references are real product control flow over seeded in-memory records; combat/peer/floor/NPC/UI services remain #1094 endpoints. This is #1108 replacement/stop coverage, not #709 B/C epoch or binding self-healing evidence; no Unity, Steam, pixels or full recovery transaction execution.'
 }
+if ($SteamPendingSuite) {
+    $result.issue = 1119
+    $result.boundary = 'Reuses replace/stop product extraction and cleanup. Full SteamLobbySession, SteamConnectFlow and SteamParticipantBindings execute; native SDK/adapters, member list and game services are bounded endpoints. Phases use actual state-machine methods, never setters/reflection. ValidatingMetadata is synchronous and cannot normally receive a UI click: a named observation is inserted immediately after its unique real phase assignment in a generated copy, and tests only refusal without changing lobby state. Other phases use public transitions; transport/role combinations in the phase matrix isolate selector behavior, while the concrete OpeningTransport attempt uses real StartSteamClientConnect/UseSteamTransport and IsExpectedSteamMember/ExpectedPeer. CompleteSteamClientBinding and HandleSteamSocketsEvent execute for first completion and late completion after cancellation. Full BackFromNetworkMenu, ResetLocalSessionState/retirement, LeaveSteamLobby and CloseSteamTransportSessions perform cancellation over SDK endpoints. F9 AST projection retains isClient initializer, original role/host conditions and full open-button if; layout and unrelated controls are omitted. No actual SDK, Unity, socket, scene load, disk save, full Hello admission, or recovery reconnect rebind. Old replace/stop suite and its 16 controls remain separately selectable; its UDP scenarios now use Idle instead of the former artificial CreatingLobby default. No hashes or WINDOW evidence.'
+}
 try {
     [IO.File]::WriteAllText($generatedPath, $generated, [Text.UTF8Encoding]::new($false))
+    $suiteSources = @((Join-Path $PSScriptRoot 'CancelJoinRecoveryNativeStubs.cs'),
+        (Join-Path $PSScriptRoot 'ReplaceStopSessionNativeStubs.cs'))
+    if ($SteamPendingSuite) {
+        $lobbySource = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerSteamLobby.cs'))
+        $lobbySource = Replace-Once $lobbySource 'Phase = SteamLobbyPhase.ValidatingMetadata;' `
+            'Phase = SteamLobbyPhase.ValidatingMetadata; SteamPendingObservation.ObserveValidating(this);'
+        [IO.File]::WriteAllText($observedLobbyPath, $lobbySource, [Text.UTF8Encoding]::new($false))
+        $suiteSources += @($observedLobbyPath, (Join-Path $SourceDirectory 'EtgMultiplayerSteamConnectFlow.cs'),
+            (Join-Path $SourceDirectory 'EtgMultiplayerSteamParticipantBindings.cs'),
+            (Join-Path $PSScriptRoot 'SteamPendingEntryNativeStubs.cs'), (Join-Path $PSScriptRoot 'SteamPendingEntryTests.cs'))
+    } else {
+        $suiteSources += @((Join-Path $PSScriptRoot 'CancelJoinRecoveryTests.cs'), (Join-Path $PSScriptRoot 'ReplaceStopSessionTests.cs'))
+    }
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-',
-        '/main:EtgMultiplayer.ReplaceStopSessionTests',
+        "/main:EtgMultiplayer.$($suiteName)Tests",
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.dll')",
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.Core.dll')", "/out:$executable", $generatedPath,
-        (Join-Path $SourceDirectory 'EtgMultiplayerLobbyRules.cs'), (Join-Path $SourceDirectory 'EtgMultiplayerTeamEntryWire.cs'),
-        (Join-Path $PSScriptRoot 'CancelJoinRecoveryTests.cs'), (Join-Path $PSScriptRoot 'CancelJoinRecoveryNativeStubs.cs'),
-        (Join-Path $PSScriptRoot 'ReplaceStopSessionTests.cs'), (Join-Path $PSScriptRoot 'ReplaceStopSessionNativeStubs.cs'))
+        (Join-Path $SourceDirectory 'EtgMultiplayerLobbyRules.cs'), (Join-Path $SourceDirectory 'EtgMultiplayerTeamEntryWire.cs')) + $suiteSources
+    if ($SteamPendingSuite) { $arguments += '/define:STEAM_PENDING' }
     $compile = @(& $compiler @arguments 2>&1); $result.compileExit = $LASTEXITCODE
     [IO.File]::WriteAllLines((Join-Path $output 'compile.log'), [string[]]$compile, [Text.UTF8Encoding]::new($false))
     if ($result.compileExit -ne 0) { throw 'Fixture compile failed; see compile.log.' }
@@ -194,6 +259,9 @@ try {
     $result.failures = @($testOutput | Where-Object { $_ -match '^FAIL ' })
     if ($NegativeControl -eq 'none') {
         if ($result.testExit -ne 0 -or $result.checks -eq 0 -or $result.failures.Count) { throw 'Replace/stop baseline failed; see test.log.' }
+        if ($SteamPendingSuite -and @($testOutput | Where-Object { $_ -match '^STEAM_PENDING_ENTRY checks=\d+ failures=0$' }).Count -ne 1) {
+            throw 'Steam pending suite did not finish normally.'
+        }
         $result.status = 'PASS_OFFLINE_ONLY'
     } else {
         $result.expectedFailureMatched = $result.failures.Count -eq 1 -and $result.failures[0] -ceq $expectedFailure

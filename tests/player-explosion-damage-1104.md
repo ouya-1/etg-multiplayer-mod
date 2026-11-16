@@ -55,6 +55,8 @@ FAIL 的唯一可接受异常类型为 `EtgMultiplayer.EtgMultiplayerPlugin+Fixt
 
 ## 旧合同维护
 
+#1124将实际BeforeEnemyDamage来源参数统一为byte；本runner继续抽所选版本的真实prefix与爆炸caller，不替换参数或基线产品。当前Combat引用链电标志时，仅从同一版本新文件抽取该常量以满足inline/deferred编译依赖；不安装链电hook，不把22项爆炸回归当链电验收。真2fe41037基线不读取新文件，原22项与15条负控判据保持。
+
 - `EnemyPresenceTests`/runner 改八位、20B实际 record size 和 marker 初始化，256组合保 visual/activity 独立并加 engaged。无效“未定义第8位”用例/变异退役；旧历史结果不改写、数量不沿用。旧 CombatEnemies 已变成逐条 continue，提取其六条已有生命/存在条件替代失效旧正则，不执行房间判断。
 - `BossRushNativeIlTests` 要求 engaged128、mask255。`ClockMechanismTests` 初始化 marker；`sync_implementation.ps1` authority/clock 提取新增 flag。未运行其旧哈希入口。
 - `test_enemy_height_snapshot.ps1` 仅给已有 actor 模型补 HasBeenEngaged，继续抽实际 sender；已有 undefinedFlags 输出槽保0，不代表产品还判断未定义位。

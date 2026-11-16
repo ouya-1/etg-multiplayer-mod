@@ -14,7 +14,7 @@ namespace EtgMultiplayer
             Foyer.DoMainMenu = true; Time.frameCount = 10; Time.unscaledTime = 10;
             EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin {
                 networkMenuView = NetworkMenuView.Connecting, link = LinkState.Connecting,
-                steamLobby = new SteamLobby(), linkError = "old error"
+                steamLobby = new SteamLobby { Phase = SteamLobbyPhase.Idle }, linkError = "old error"
             };
             Instance = plugin;
             if (target) plugin.SetManualPeer(new PeerHandle { value = 101 });
@@ -157,7 +157,8 @@ namespace EtgMultiplayer
                         client.hosting = !target; client.sessionStarted = true;
                         client.connectionFromBrowser = browser; client.steamJoining = joining;
                         client.steamJoinLobbyTarget = "old-lobby";
-                        client.steamLobby = joining ? null : new SteamLobby { CurrentLobbyId = "old-lobby" };
+                        client.steamLobby = joining ? null : new SteamLobby {
+                            CurrentLobbyId = "old-lobby", Phase = SteamLobbyPhase.SessionHandshake };
                         client.BackFromNetworkMenu(); client.CheckRetired();
                         Check(client.steamLeaves == 1, joining
                             ? "Steam joining without lobby still cancels native join"
@@ -179,6 +180,7 @@ namespace EtgMultiplayer
                 NetworkMenuView.Steam, NetworkMenuView.SteamCreate, NetworkMenuView.SteamBrowser })
             {
                 EtgMultiplayerPlugin client = Fresh(true); client.networkMenuView = view;
+                if (view == NetworkMenuView.SteamCreate) client.steamLobby.Phase = SteamLobbyPhase.CreatingLobby;
                 Foyer.DoMainMenu = false; client.SeedRecoveryWork();
                 ClientRecoveryJournal journal = client.pendingClientJournal;
                 client.BackFromNetworkMenu();

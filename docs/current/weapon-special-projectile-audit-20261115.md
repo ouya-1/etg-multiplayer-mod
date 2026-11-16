@@ -30,7 +30,7 @@
 
 #1115相机范围选敌已由[PR1116](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1116)合入fc7ee486，3/3（+3）关闭。产品1c90b0c1整合ac9ad032，仅替481/618的Move范围查询，保原ProcessEnemy。修后r2当前18/0、真00e8基线十指定失败；原异房目标超半径的P2已用半径内房界探针补齐，旧r1限制保留。四相邻套Homing10/Bore16/Spawn16/Chain18零失败、独核与保Ox后508源编译完成，main兼容307。源码已合入、实机未验，618慢速及整体玩法/视听仍未修，无新协议。
 
-#1124链闪电直接敌人伤害已有[PR1125](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1125)，0/3（+0），独立候选534837db、compat308/plugin0.308.0/wire255。仅替真实ApplyLinearDamage敌人分支的engaged/ApplyDamage，实际modifier绑定本端归属；原生玩家分支、相交和冷却保留。32B EnemyHit的0x08区分链电来源，不补Boss倍率；普通0/爆炸4回归需验证。产品及单byte参数差量独核接受，夹具中、未编译或行为验收；独立连线/材质/粒子未修，不称全链同步。
+#1124链闪电直接敌人伤害已由[PR1125](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1125)合入5b95a13a，3/3（+3）关闭，compat308/plugin0.308.0/wire255。仅替真实ApplyLinearDamage敌人分支的engaged/ApplyDamage，实际modifier绑定本端归属；原生玩家分支、相交和冷却保留。32B EnemyHit的0x08区分链电来源，不补Boss倍率；普通0/爆炸4保持。当前24/0、真36dd基线十三指定失败，爆炸22/0、相机18/0，产品/夹具/维护独核与保Steam1119后的509源编译完成。源码已合入、实机未验；独立连线/材质/粒子未修，不称全链同步。
 
 基线`2fe41037`的#1089网格席位复用、#1090的198飞行派生弹选敌已由[PR1092](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1092)合入`94648ae8`，各3/3（+3，仅限定源码/离线）关闭。产品350ff173/960cc664整合a04a8009/3b221266，保Manuel后compat303/plugin0.303.0。Spawn16/0、真基线6指定失败、Homing10/0/Bore16/0；mesh22/0、真基线12指定失败、旧mesh2076/0及真实负控、shot136/0/model16/0、独核和最终501源编译完成。提取/编译r1–r4失败与r3清理BLOCKED保留；原生旧入口只源码维护，退役RuntimeSmoke不恢复。mesh中继保原射手binding、包长保持；源码已合入、实机未验/未用WINDOW/未部署发行。
 

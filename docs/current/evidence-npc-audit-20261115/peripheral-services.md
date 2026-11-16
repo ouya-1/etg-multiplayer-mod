@@ -55,13 +55,13 @@ InteractableLock:61生成后分配→DungeonData:2048敌人AdditionalSimpleItemD
 |---|---|
 | 非NPC前缀8对象 | robot past的emperor/welcome_bot_01、Cop同伴、hunchie/squintie/beakie三巫、CultistBaldBowLeft_cutout及Shopkeep。三巫投枪沿既有TossCurrentGunInPot；Past已有PastSceneController具名接管。名字缺席不等于没有同步，须核各自实际消费者。 |
 | 教程 | base_tutorial十个Knight FSM；SpawnChest/SpawnEnemies/BecomeHostile/EndHositlity/Room等启用动作。现Floors允许tt_tutorial索引0，客机本地AI仍隔离；HostileObject回切和房门链需实际FSM/房型核查，暂不以动作存在开缺陷票。 |
-| 矿洞ManfredRival | 已确认为Blockner，五矿洞flow正常注入且无coop排除，前置2000=true/2002=false/到达矿洞>1。客机确认缺主机开战请求、战后NPC缺roomCleared/HostileObject接续、2002死亡旗漏消费者。已#1106/WIP PR1107，具名完整链候选503源编译过，专测和独核未完成，0/3。 |
+| 矿洞ManfredRival | 已确认为Blockner，五矿洞flow正常注入且无coop排除，前置2000=true/2002=false/到达矿洞>1。#1106/PR1107已合关3/3：主机原开战、清场终态及2002旗接续，五正常入口问题返修；148/0十六负控、最终511源编译及独核完成。仅源码/离线，实机未验；不混同教程enemyKilled链。 |
 | CryoButton | CallGenericTalkDoerCallback实际连接Crest/Elevator/SecretFloor/Hell保存退出；已有流程Cryo分流，不能误当普通NPC路线请求遗漏。 |
-| 鼠偷取 | shared_base_001真实ThievingRatGrabby携TargetObject，原生按近距/房间及IgnoredByRat决定偷取。现TrackPickup明确设置IgnoredByRat及领取后清标；这会避开共享装备偷取，但是否属既定所有权政策须回查，不能直接删除。个人服务来源与未注册消耗品另须核。 |
+| 鼠偷取 | shared_base_001真实ThievingRatGrabby携TargetObject，按原生距离/房间/模式判据偷取；TrackPickup的IgnoredByRat保护从初始Git基线已存在，不删除。ID463鼠戒自身防鼠，不保护未登记个人奖励。实际个人奖不走TrackPickup，鼠戒替换从prefab另生物品漏来源，已#1128/WIP PR1129最小传递；主机全队重掷、客机未领枪被grounded销毁，非枪不套同一即时链。实际源/资产/IL独核及508源编译完成，0/3待新行为夹具。 |
 
 只读输出保留于本轮ignored build目录供后续定位，未提交资产或反编译内容；未跑游戏、未使用WINDOW。
 
-医生#1100/PR1102已合关3/3：独核发现的同进程重连漏终态已接真实分席→楼层ready，表现77/0、重连24/0及五有效负控/最终505源编译/独核完成，首两次编译失败保留。Shop#1101/PR1103仍0/4；初All INFRA保留，Codec8/0与五负控完成，夹具具体问题正窄补。远房Start死锁猜测经普通生成时序核不足以成立，不因理论风险加guard。
+医生#1100/PR1102已合关3/3：独核发现的同进程重连漏终态已接真实分席→楼层ready，表现77/0、重连24/0及五有效负控/最终505源编译/独核完成，首两次编译失败保留。Shop#1101/PR1103仍0/4；初All INFRA保留，Codec8/0五负控和新增Review43/0十负控完成，夹具限定独核接受。产品独核另发现购买自动Drop内过早Persist混合快照、Bello真实Idlin/IsBetrayed六字符串与gun_idle状态丢失，作者返修中。远房Start死锁猜测经普通生成时序核不足以成立，不因理论风险加guard。
 
 ## 普通服务同层新进程恢复
 

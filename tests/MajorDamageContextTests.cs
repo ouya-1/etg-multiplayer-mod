@@ -117,6 +117,7 @@ namespace EtgMultiplayer
     public struct PeerHandle { public int id; }
     public partial class EtgMultiplayerPlugin
     {
+        private static class NpcBlocknerWire { public const byte EnvironmentKind = 17; }
         private sealed class NpcPersonalVariant { public int source; }
         private sealed class NpcPersonalRewardSource { public uint variantRequest; }
         private static NpcPersonalRewardSource NpcPersonalSource(Component component) { return null; }
