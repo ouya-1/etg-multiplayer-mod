@@ -43,6 +43,7 @@ namespace EtgMultiplayer
             public NpcJailRecovery jail;
             public NpcOxProgress ox;
             public List<NpcGunslingTask> gunslingTasks = new List<NpcGunslingTask>();
+            public NpcShopRecovery shop;
         }
 
         private static void ValidateClientJournal(ClientRecoveryJournal journal)
@@ -134,6 +135,7 @@ namespace EtgMultiplayer
                 WriteNpcJailRecovery(writer, journal.jail);
                 WriteNpcGunslingTasks(writer, journal.gunslingTasks);
                 WriteNpcOxProgress(writer, journal.ox);
+                WriteNpcShopRecovery(writer, journal.shop);
                 RequireRecovery(stream.Length <= MaxRecoveryBytes, "Client recovery journal is too large.");
                 return stream.ToArray();
             }
@@ -197,6 +199,7 @@ namespace EtgMultiplayer
                     if (stream.Position < stream.Length) journal.jail = ReadNpcJailRecovery(reader);
                     journal.gunslingTasks = ReadNpcGunslingTasks(reader, journal.inventory);
                     journal.ox = ReadNpcOxProgress(reader);
+                    if (stream.Position < stream.Length) journal.shop = ReadNpcShopRecovery(reader);
                     RequireRecovery(stream.Position == stream.Length, "Unexpected recovery journal suffix.");
                     ValidateClientJournal(journal);
                     return journal;
@@ -230,6 +233,7 @@ namespace EtgMultiplayer
             journal.inventory = CaptureRecoveryInventory(player);
             journal.jail = CaptureNpcJailRecovery(player);
             journal.ox = CaptureNpcOxProgress();
+            journal.shop = CaptureNpcShopRecovery(player);
             journal.npcContributions.AddRange(CaptureNpcContributions(journal.inventory));
             journal.npcTransactions = CaptureLocalNpcTrades();
             journal.gunslingTasks = CaptureNpcGunslingTasks(player);

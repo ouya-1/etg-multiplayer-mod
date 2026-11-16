@@ -239,7 +239,8 @@ namespace EtgMultiplayer
                 plugin.shareKeyConsumed = true;
                 return false;
             }
-            try { return !plugin.ClientRecoveryBlocked && CapturePickupState(__0) != null && plugin.PersistClientRecovery(); }
+            try { return !plugin.ClientRecoveryBlocked && CapturePickupState(__0) != null
+                && (plugin.npcShopPurchasing != 0 || plugin.PersistClientRecovery()); }
             catch (Exception e)
             {
                 plugin.LogBoth("Equipment remains in inventory: " + e.Message);
