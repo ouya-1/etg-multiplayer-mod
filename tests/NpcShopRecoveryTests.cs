@@ -735,7 +735,9 @@ namespace EtgMultiplayer
                 &&restoredVariables.FindFsmString("PurchaseChatKey").Value=="#SHOPKEEP_PURCHASE_ANGRY"
                 &&restoredVariables.FindFsmString("TalkAnimName").Value=="gun_talk",
                 "Bello restore retains all six real strings including gun_idle");
-            Check(ShopWorld.Keeper(rebuilt).aiAnimator.IsPlaying("gun_idle"),
+            Check(ShopWorld.Keeper(rebuilt).aiAnimator.IsPlaying("gun_idle")
+                &&ShopWorld.Keeper(rebuilt).spriteAnimator.CurrentClip!=null
+                &&ShopWorld.Keeper(rebuilt).spriteAnimator.CurrentClip.name=="gun_idle",
                 "restored Bello idle uses gun_idle rather than clearing the AI action state");
         }
         private static void UnstartedFsm()
