@@ -19,6 +19,18 @@ namespace EtgMultiplayer
         private const float PeerTimeout = 8f;
         private bool sessionStarted = true, hosting = true, IsClient, recoveryRuntimeEnabled = true;
         private bool hostContinuationPending, clientHostResumeRequired;
+        private bool localCloneWaiting, localGunSoulWaiting;
+        private bool gunSoulWorldRecovering;
+        private bool GunSoulPeerWorldRecoveryReady(Peer peer) { return true; }
+        private void CompleteGunSoulPeerWorldRecovery(Peer peer) { }
+        private sealed class GunSoulRecovery { public bool waiting; public uint personalSequence; }
+        private void RestoreNpcOxSources(object saved) { }
+        private void RestoreGunSoulPersonalSequence(uint sequence) { }
+        private void QueueGunSoulRecoveryWorld(GunSoulRecovery saved, int floor, PlayerController player) { }
+        private GunSoulRecovery CaptureGunSoulRecovery(PlayerController player, uint sequence) { return new GunSoulRecovery(); }
+        private uint CaptureGunSoulPersonalSequence() { return 0; }
+        private object CaptureNpcOxProgress() { return null; }
+        private object CaptureNpcWinchesterGames(PlayerController player) { return null; }
         private object hostCheckpointBarrier, clientCheckpointBarrier;
         private int hostFloorCounter = 1, manualPeer = 1, myFloor = 1;
         private uint sessionEpoch = 42;
@@ -28,6 +40,8 @@ namespace EtgMultiplayer
         {
             public int assignedSlot = 1, loadedFloor = 1, handle = 1;
             public Guid participantId = Guid.NewGuid();
+            public Guid drillRoomRecoveryAttempt;
+            public Guid admissionAttempt;
             public bool recoveryRequired, drillRoomReplayStarted;
             public float lastRx, drillRoomRetryAt;
             public int drillRoomReplayCursor, drillRoomAcknowledgedCursor;
@@ -107,6 +121,8 @@ namespace EtgMultiplayer
             public NpcJailRecovery jail;
             public List<NpcGunslingTask> gunslingTasks = new List<NpcGunslingTask>();
             public NpcShopRecovery shop;
+            public GunSoulRecovery gunSoul;
+            public object ox, npcWinchesterGames;
             public readonly List<int> npcContributions = new List<int>(), grants = new List<int>();
             public object npcTransactions;
             public bool ended;
@@ -115,7 +131,7 @@ namespace EtgMultiplayer
             public PlayerVitals vitals;
             public readonly List<RecoveryDrop> drops = new List<RecoveryDrop>();
         }
-        private sealed class ClientRecoveryCompletion { public ClientJournalRestore journalReceipt; public PlayerController player; }
+        private sealed class ClientRecoveryCompletion { public ClientJournalRestore journalReceipt; public PlayerController player; public PlayerVitals after = new PlayerVitals(); }
         private readonly WalletApplication wallet = new WalletApplication();
         private readonly HashSet<int> completedPickupGrants = new HashSet<int>();
         private readonly Dictionary<int, PendingDrop> pendingDrops = new Dictionary<int, PendingDrop>();

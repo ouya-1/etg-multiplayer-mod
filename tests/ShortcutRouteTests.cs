@@ -296,14 +296,14 @@ namespace EtgMultiplayer
                     checkpoint.native.shortcut = first ? 0 : start % 4 + 1;
                     byte[] packed = PackRecoveryFile(1, EncodeHostCheckpoint(checkpoint));
                     HostCheckpoint decoded = DecodeHostCheckpoint(UnpackRecoveryFile(1, packed));
-                    Check(BitConverter.ToUInt16(packed, 4) == 14 && decoded != null && decoded.floor.generation == 7
+                    Check(BitConverter.ToUInt16(packed, 4) == 15 && decoded != null && decoded.floor.generation == 7
                         && decoded.floor.shortcutFloor == start && decoded.floor.firstShortcutFloor == first
                         && decoded.floor.scene == floor.scene && decoded.floor.nextIndex == floor.nextIndex
                         && decoded.floor.rainbow && decoded.native.rainbow
                         && decoded.native.value == 71 && decoded.native.mode == checkpoint.native.mode
                         && decoded.native.shortcut == checkpoint.native.shortcut && decoded.players.Count == 2
                         && decoded.players[1].identity == Instance.participantId,
-                        "host14 roundtrip separates target shortcut facts from previous native context " + label);
+                        "host15 roundtrip separates target shortcut facts from previous native context " + label);
                     manager.IsLoadingFirstShortcutFloor = !first; manager.consumeShortcutFirst = true;
                     Instance.ApplyCheckpointNativeContext(decoded.native);
                     Check((byte)manager.CurrentGameMode == checkpoint.native.mode

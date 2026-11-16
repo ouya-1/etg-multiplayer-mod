@@ -9,6 +9,8 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private void RemoveDoctorParticipant(int slot) { }
+        private object gunSoulReset;
+        private void BeginGunSoulWorldRecovery() { }
         private sealed partial class Peer
         {
             public Guid processIdentity, admissionAttempt, incarnationId;

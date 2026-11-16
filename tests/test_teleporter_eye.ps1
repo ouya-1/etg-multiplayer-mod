@@ -101,7 +101,7 @@ foreach ($name in @('DrillTransitionContext', 'DrillTransitionIterator', 'DrillE
     'DrillMoveObject', 'activeDrillTransition', 'drillTransitions', 'drillHostRooms', 'drillClientRooms',
     'pendingDrillRoomEvents', 'drillRoomHistory', 'drillRoomStates', 'drillReplayCreation', 'drillRoomSentSequence',
     'PublishDrillRoomEvent', 'DrillRuntimeRoomTranspiler', 'DrillInitializeDestination', 'DrillResizeCells',
-    'HandleDrillRoomEvent', 'HandleDrillRoomAcknowledgement', 'BeginDrillRoomReplay', 'TickDrillRooms', 'ClearDrillRooms')) {
+    'HandleDrillRoomEvent', 'HandleDrillRoomAcknowledgement', 'BeginDrillRoomReplay', 'DrillRoomRecoveryActive', 'TickDrillRooms', 'ClearDrillRooms')) {
     $members[$name] = (Read-Member $rooms $name).ToString()
 }
 $participants = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerDrillParticipants.cs') 'EtgMultiplayerPlugin'

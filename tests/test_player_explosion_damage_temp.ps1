@@ -132,6 +132,9 @@ try {
     }
     $mod = Product 'EtgMultiplayerMod.cs'
     $pieces = [Collections.Generic.List[string]]::new()
+    if ((Product 'EtgMultiplayerCombat.cs').Contains('private int applyingEffectAttributionSlot')) {
+        $selections['EtgMultiplayerCombat.cs'] += 'applyingEffectAttributionSlot'
+    }
     if ($Control -eq 'Current') { $selections['EtgMultiplayerMod.cs'] += 'EnemySnapFlagEngaged' }
     if ((Product 'EtgMultiplayerCombat.cs').Contains('private void HandleEnemyHitAck(')) {
         $selections['EtgMultiplayerCombat.cs'] += 'HandleEnemyHitAck'

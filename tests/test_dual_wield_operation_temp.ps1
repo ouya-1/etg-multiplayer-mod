@@ -286,6 +286,7 @@ try {
         }, $true))
         if ($tables.Count -ne 1) { throw 'Expected a literal presentation member table.' }
         $members = $tables[0].SafeGetValue()
+        $members['EtgMultiplayerGunPresentation.cs'] += '?remoteSuckTick'
         if ($Suite -eq 'ChargeStats') {
             $members['EtgMultiplayerStats.cs'] += @('CollectLocalStatValues','BuildPlayerStatsPacket','AcceptPlayerStats',
                 'BuildPlayerStatsSnapshot','HandlePlayerStatsSnapshot','LocalStatsSlot','SameStatistics','ResetPlayerStatsSession',
