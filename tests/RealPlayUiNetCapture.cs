@@ -27,9 +27,9 @@ public sealed partial class RealPlayProbe
 
     private bool UiNetCaptureMode { get { return Arg("-etgm-real-ui-capture") == "true"; } }
 
-    // #365：`-etgm-real-ui-settlement victory` 时，结算段改走产品的通关入口 `RequestVictorySettlement`
-    // （与原生胜利页前缀 `CoopVictoryPagePrefix` 同一入口），只在主机 A 调用；客机不调任何入口，只跟随
-    // 主机广播的结算表。缺省仍是双端倒地的「本局结束」，既有运行逐字不变。
+    // #365：`-etgm-real-ui-settlement victory` 时，结算段在主机 A 直接调用产品通关入口
+    // `RequestVictorySettlement`，走自绘结果页；原生胜利页前缀另行传入 nativeVictoryPage:true。
+    // 客机不调任何入口，只跟随主机广播的结算表。缺省仍是双端倒地的「本局结束」。
     private bool UiNetVictorySettlement { get { return Arg("-etgm-real-ui-settlement") == "victory"; } }
 
     // 每张截图的读数都带本端画面尺寸（#365 两档分辨率：一端 1920x1080、另一端 960x540）。

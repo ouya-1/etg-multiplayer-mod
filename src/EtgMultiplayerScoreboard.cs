@@ -107,8 +107,9 @@ namespace EtgMultiplayer
         private bool settlementVisible;
         private bool settlementDeathRecorded;
         // 用户 2026-09-18：**全灭之后看的是游戏自己那本结算页**，不是这张自绘面板。
-        // 交棒发生在 `RequestNativeGameOver`（全灭时我们主动走 `DoGameOver`），从那一刻起这一局
-        // 就不再显示自绘面板——只关显示，**结算协议本身照旧跑**（身份、校验和、逐端确认都还是
+        // 交棒发生在 `StartNativeGameOverSettlement`（全灭登记/玩家死亡边沿主动走
+        // `DoGameOver`），从那一刻起这一局就不再显示自绘面板——只关显示，
+        // **结算协议本身照旧跑**（身份、校验和、逐端确认都还是
         // 要被夹具断言的）。只加"原生页开着就让位"是不够的：全灭那一刻原生页还没开出来，
         // 自绘面板会先弹出来、而且不会再让开。
         private bool nativeDeathPageOwnsSettlement;

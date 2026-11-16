@@ -6,6 +6,7 @@ using System.IO;
 using System.Net;
 using System.Reflection;
 using Dungeonator;
+using EtgMultiplayer;
 using HarmonyLib;
 using UnityEngine;
 
@@ -673,12 +674,12 @@ public sealed partial class FourPlayerScenario
                         byte[] request = EtgMultiplayer.ProjectileDescriptorCatalog.BuildCatalogRequest(
                             (uint)0x4D475445, revision, (ushort)Field<int>("myFloor"),
                             Field<uint>("descriptorCatalogFingerprint"));
-                        IPEndPoint host = MeshPeerEndpoint(0);
-                        Check(host != null, "the catalog requester knows the host endpoint");
+                        PeerHandle host = MeshPeerHandle(0);
+                        Check(host.id != 0, "the catalog requester knows the host endpoint");
                         // The product's own directed world send (WrapWorldPacket + SendTo): a raw
                         // send would be dropped by the receiver's envelope check before the
                         // request handler ever sees it.
-                        if (host != null) MeshInvoke("SendWorldPacket", request, host);
+                        if (host.id != 0) MeshInvoke("SendWorldPacket", request, host);
                     }
                     catch (Exception e)
                     {
@@ -1766,8 +1767,8 @@ public sealed partial class FourPlayerScenario
                         byte[] request = EtgMultiplayer.ProjectileDescriptorCatalog.BuildCatalogRequest(
                             (uint)0x4D475445, revision, (ushort)Field<int>("myFloor"),
                             Field<uint>("descriptorCatalogFingerprint"));
-                        IPEndPoint host = MeshPeerEndpoint(0);
-                        if (host != null) { MeshInvoke("SendWorldPacket", request, host); catalogRequests++; }
+                        PeerHandle host = MeshPeerHandle(0);
+                        if (host.id != 0) { MeshInvoke("SendWorldPacket", request, host); catalogRequests++; }
                     }
                     catch (Exception e) { Check(false, "three-way catalog request failed: " + e.Message); }
                     try

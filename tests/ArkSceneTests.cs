@@ -578,6 +578,7 @@ namespace EtgMultiplayer
             PastSceneTests.Case("visual lifecycle", VisualLifecycle);
             PastSceneTests.Case("view sampling", ViewSampling);
             PastSceneTests.Case("visibility cleanup", VisibilityCleanup);
+            PastSceneTests.Case("Warp loading discard", WarpLoadingDiscard);
             PastSceneTests.Case("non Ark", NonArk);
             PastSceneTests.Case("scene activation", SceneActivation);
             PastSceneTests.Case("followers", Followers);
@@ -770,6 +771,24 @@ namespace EtgMultiplayer
                 "cleanup releases ghost visibility masks");
             client.ClearPastScene();
             PastSceneTests.Check(player.IsVisible && second.Input.Contains("other"), "second cleanup is harmless");
+        }
+
+        private static void WarpLoadingDiscard()
+        {
+            World world = NewWorld(); EtgMultiplayerPlugin client = Plugin(true);
+            PlayerController player = world.Manager.PrimaryPlayer;
+            world.Manager.IsLoadingLevel = true;
+            client.Receive(new PastSceneWire.Frame { Kind = PastSceneWire.Warp, Id = 20, Sequence = 1,
+                Floor = 6, Values = new[] { 5f, 6f, 0f } });
+            world.Manager.IsLoadingLevel = false;
+            PastSceneTests.Check(!client.pastSceneApplyingControl,
+                "Warp discarded during loading does not leave the control allowance");
+            Instance = client;
+            PastSceneTests.Check(!PastSceneOutcomePrefix(true, true) && client.emitted.Count == 0,
+                "Warp discarded during loading cannot admit a later local native result");
+            client.ClearPastScene();
+            PastSceneTests.Check(player.IsVisible && !player.Input.Contains(PastSceneInput),
+                "discarded Warp leaves the local scene untouched");
         }
 
         private static void NonArk()

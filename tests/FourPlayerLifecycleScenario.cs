@@ -4763,7 +4763,7 @@ public sealed partial class FourPlayerScenario
         }
     }
 
-    // 窄用例：**进场 → 四人全死 → 只看多人自绘结算页**。
+    // 窄用例：**进场 → 四人全死 → 只看原生结果页与后台共享表**。
     private IEnumerator RunWipeOnlyCase()
     {
         yield return LifeBarrier("wipe-only-ready");
@@ -4774,40 +4774,44 @@ public sealed partial class FourPlayerScenario
         Invoke("ForceLocalPlayerDownForSettlement");
         yield return LifeBarrier("wipe-only-down");
         if (failed) yield break;
-        yield return WaitFor("wipe-only: custom settlement handoff fires", delegate
+        yield return WaitFor("wipe-only: native result handoff fires", delegate
         {
             return Field<bool>("gameOverRequested");
         }, 30f);
         Check(Field<bool>("gameOverRequested"),
-            "the four-player wipe hands off to the custom multiplayer settlement on " + role);
-        Check(!Field<bool>("nativeDeathPageOwnsSettlement"),
-            "the native death page does not own the wipe result on " + role);
-        Check(Field<string>("deathSummaryOpenReport") == "custom",
-            "the wipe uses the custom settlement path without the native death animation on " + role
+            "the four-player wipe hands off to the native result page on " + role);
+        Check(Field<bool>("nativeDeathPageOwnsSettlement"),
+            "the native death page owns the wipe result on " + role);
+        Check(Field<string>("deathSummaryOpenReport") == "native",
+            "the wipe uses the native result path on " + role
             + " (" + Field<string>("deathSummaryOpenReport") + ")");
-        yield return WaitFor("wipe-only: custom settlement becomes visible", delegate
+        yield return WaitFor("wipe-only: host settlement is announced", delegate
         {
-            return Field<bool>("settlementVisible") && Field<long>("settlementCardsDrawn") > 0;
-        }, 30f);
-        yield return WaitFor("wipe-only: custom settlement freezes its shared result", delegate
+            return role != "A" || Field<bool>("settlementPending") || Field<bool>("settlementFinalized");
+        }, 20f);
+        yield return WaitFor("wipe-only: native settlement freezes its shared result", delegate
         {
             return Field<bool>("settlementFinalized");
         }, 40f);
-        yield return LifeDelay("wipe-only: custom cards finish rendering", 1.0f);
-        string cards = Field<string>("settlementCardReport");
-        Log("WIPE-ONLY on " + role + ": custom=true visible=" + Field<bool>("settlementVisible")
-            + " finalized=" + Field<bool>("settlementFinalized") + " cards=" + cards
-            + " nativePages=" + Field<long>("deathSummaryPagesSeen"));
-        Check(Field<bool>("settlementVisible") && !Field<bool>("nativeDeathPageOwnsSettlement"),
-            "only the custom multiplayer settlement is visible on " + role);
-        Check(Field<long>("settlementCardsDrawn") > 0 && cards.StartsWith("cards=4"),
-            "the custom result renders four real participant cards on " + role + " (" + cards + ")");
-        Check(Field<long>("deathSummaryPagesSeen") == 0,
-            "the wipe does not open the native death page or its death animation on " + role);
+        yield return WaitFor("wipe-only: native result page is discovered", delegate
+        {
+            return Field<long>("deathSummaryPagesSeen") > 0;
+        }, 30f);
+        Log("WIPE-ONLY on " + role + ": native=true visible=" + Field<bool>("settlementVisible")
+            + " finalized=" + Field<bool>("settlementFinalized")
+            + " nativePages=" + Field<long>("deathSummaryPagesSeen")
+            + " cards=" + Field<long>("settlementCardsDrawn")
+            + " report=" + Field<string>("settlementCardReport"));
+        Check(Field<bool>("nativeDeathPageOwnsSettlement") && !Field<bool>("settlementVisible"),
+            "only the native result page is visible on " + role);
+        Check(Field<long>("deathSummaryPagesSeen") > 0,
+            "the wipe opens the native death page on " + role);
+        Check(Field<long>("settlementCardsDrawn") == 0,
+            "the wipe does not draw the custom result over the native page on " + role);
         for (int shot = 0; shot < 4; shot++)
         {
-            yield return LifeDelay("wipe-only custom capture " + shot, 0.8f);
-            yield return Capture(shot == 0 ? "wipe-custom-settlement" : "wipe-custom-settlement-" + shot);
+            yield return LifeDelay("wipe-only native capture " + shot, 0.8f);
+            yield return Capture(shot == 0 ? "wipe-native-settlement" : "wipe-native-settlement-" + shot);
         }
         yield return LifeBarrier("wipe-only-done");
         WriteLifecycleProductState();
@@ -5553,43 +5557,30 @@ public sealed partial class FourPlayerScenario
         // 【已停用】自绘面板不再显示，所以"切到总览页再截图""字形方块诊断图""关闭/重开面板"
         // 这一组动作与断言一并停用。原版结算页的截图与断言在下面的 death-summary 段。
         yield return LifeDelay("duplicate final-result retries arrive", 0.7f);
-        // 这里原来是"最终结果之后自绘面板不显示""面板键不能把它带回来"两句，出自"原生页接管"
-        // 那一版设计。它们与同一段 30 行之后的判据（自绘结算必须可见、且是唯一的结果界面）
-        // 互相矛盾：中间没有任何产品动作能先隐藏再显示，而夹具自己按一次面板键就会把标志翻掉
-        // （实测 `20260919-051315-498`：`settlement visible on … frame=5503` →
-        // `settlement visible off paused=True finalized=True frame=6118`）。
-        // 所以这里改成当下设计的判据——最终结果页必须留着、面板键不能把它关掉；
-        // "已退役的旧面板不许出现、不许被带回来"那两句移到本局结束之后，那里它才是可判的
-        // （见 `the coordinated restart returns to the foyer` 之后）。
+        // 最终结果由原生结算页负责；面板键只能保持它，不能把自绘页重新叠上来。
         Invoke("ToggleNetworkUi");
-        Check(Field<bool>("settlementVisible"),
-            "the final result page stays up and the panel key cannot dismiss it on " + role);
-        // R11（用户 2026-09-18）：**在原版结算画面上的队友显示与切换**。
-        // 页面跟着游戏自己的死亡流程出现（用户 2026-09-18 定：不抢它的生命周期），
-        // 所以这里**不去人为打开它**，只读"它开着的时候插件有没有接上"。
-        // 判据分两层：曾经出现过（`seen` 峰值）与接上之后的真实读数。
-        // 全灭结算现在完全由自绘多人页面负责：不调用原版 DoGameOver，不创建原版死亡页，
-        // 所以这段断言只检查纯自绘页面与真实冻结数据。
+        Check(!Field<bool>("settlementVisible") && Field<bool>("nativeDeathPageOwnsSettlement"),
+            "the native result page stays in front and the panel key cannot bring the custom page back on " + role);
+        // 原生结算页上的队友显示与切换：页面由游戏自己的死亡流程出现，
+        // 这里只读它开着的时候插件有没有接上。
         yield return LifeBarrier("death-summary-open");
-        yield return WaitFor("the custom multiplayer settlement is visible", delegate
+        yield return WaitFor("the native multiplayer settlement is visible", delegate
         {
-            return Field<bool>("settlementVisible") && Field<bool>("settlementFinalized")
-                && Field<long>("settlementCardsDrawn") > 0;
+            return Field<bool>("settlementFinalized") && Field<long>("deathSummaryPagesSeen") > 0;
         }, 30f);
-        string customCards = Field<string>("settlementCardReport");
-        Log("DEATH-SUMMARY custom on " + role + ": visible=" + Field<bool>("settlementVisible")
-            + " finalized=" + Field<bool>("settlementFinalized") + " cards=" + customCards
+        Log("DEATH-SUMMARY native on " + role + ": visible=" + Field<bool>("settlementVisible")
+            + " finalized=" + Field<bool>("settlementFinalized")
             + " nativePages=" + Field<long>("deathSummaryPagesSeen"));
-        Check(Field<bool>("settlementVisible") && !Field<bool>("nativeDeathPageOwnsSettlement"),
-            "the custom multiplayer settlement is the only result UI on " + role);
-        Check(Field<long>("settlementCardsDrawn") > 0 && customCards.StartsWith("cards=4"),
-            "the custom result renders four real participant cards on " + role + " (" + customCards + ")");
-        Check(Field<long>("deathSummaryPagesSeen") == 0,
-            "the full lifecycle does not open the native death page or death animation on " + role);
+        Check(Field<bool>("nativeDeathPageOwnsSettlement") && !Field<bool>("settlementVisible"),
+            "the native result page is the only result UI on " + role);
+        Check(Field<long>("settlementCardsDrawn") == 0,
+            "the full lifecycle does not draw the custom result over the native page on " + role);
+        Check(Field<long>("deathSummaryPagesSeen") > 0,
+            "the full lifecycle opens the native death page on " + role);
         for (int shot = 0; shot < 2; shot++)
         {
-            yield return LifeDelay("custom death settlement capture " + shot, 0.8f);
-            yield return Capture(shot == 0 ? "custom-death-settlement" : "custom-death-settlement-" + shot);
+            yield return LifeDelay("native death settlement capture " + shot, 0.8f);
+            yield return Capture(shot == 0 ? "native-death-settlement" : "native-death-settlement-" + shot);
         }
         yield return LifeBarrier("death-summary-done");
         Screen.SetResolution(640, 360, false);

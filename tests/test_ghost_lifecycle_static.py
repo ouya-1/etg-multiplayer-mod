@@ -6,7 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = {
     name: (ROOT / "src" / f"EtgMultiplayer{name}.cs").read_text(encoding="utf-8-sig")
     for name in ("Lifecycle", "Session", "Minimap", "GhostCorpses", "GhostShots", "GhostForm",
-                 "RoomAdmission", "Targets", "Vitals", "Mod", "Floors", "Protocol", "HostContinuation")
+                 "RoomAdmission", "Targets", "Vitals", "Mod", "Floors", "Protocol", "HostContinuation", "PastScene")
 }
 
 
@@ -99,7 +99,7 @@ def wipe_contract(files):
     assert "IsClient && (mySlot == 0 || ClientRecoveryBlocked)" in state
     requested = method(files["Lifecycle"], "RequestNativeGameOver")
     assert "if (!StartNativeGameOverSettlement(player, false)) return;" in requested
-    assert requested.index("StartNativeGameOverSettlement(player, false)") < requested.index("gm.DoGameOver();")
+    assert requested.index("StartNativeGameOverSettlement(player, false)") < requested.index("OpenRegisteredNativeGameOver(gm);")
     assert "ClearGhosts();" not in requested and "SuppressTeamWipePresentation();" not in requested
     started = method(files["Lifecycle"], "StartNativeGameOverSettlement")
     assert "if (gameOverRequested) return false;" in started
@@ -107,12 +107,31 @@ def wipe_contract(files):
     assert "settlementVisible = false;" in started
     assert "FreezeLocalRunControls" not in started and "PauseRaw" not in started
     prefix = method(files["Lifecycle"], "CoopGameOverPrefix")
-    assert "if (plugin.gameOverRequested) return true;" in prefix
-    assert "return plugin.StartNativeGameOverSettlement(" in prefix
-    assert "plugin.StartNativeGameOverSettlement(gm == null ? null : gm.PrimaryPlayer, false);\n                return true;" not in prefix
+    assert "if (plugin.gameOverRequested && plugin.nativeGameOverEntryPending) return true;" in prefix
+    assert "StartNativeGameOverSettlement(" not in prefix
+    assert "return false;" in prefix
+    opener = method(files["Lifecycle"], "OpenRegisteredNativeGameOver")
+    assert opener.index("nativeGameOverEntryPending = true;") < opener.index("gm.DoGameOver();") \
+        < opener.index("nativeGameOverEntryPending = false;")
+    reset = method(files["Lifecycle"], "ResetCoopSession")
+    assert "gameOverRequested = false;" in reset and "nativeGameOverEntryPending = false;" in reset
+    outcome = method(files["PastScene"], "PastSceneOutcomePrefix")
+    assert "if (plugin.IsClient) return plugin.pastSceneApplyingControl;" in outcome
+    open_client = method(files["Lifecycle"], "OpenClientPastVictoryPage")
+    assert "pastSceneApplyingControl = true;" in open_client
+    assert "pastSceneApplyingControl = false;" in open_client
+    assert open_client.index("pastSceneApplyingControl = true;") < open_client.index("OpenAmmonomicon(true, true)") \
+        < open_client.index("pastSceneApplyingControl = false;")
+    assert "RequestVictorySettlement(nativeVictoryPage: true);" in open_client
+    consumer = method(files["PastScene"], "ApplyPastSceneFrame")
+    loading = consumer.index("if (GameManager.Instance.IsLoadingLevel)")
+    assert loading < consumer.index("pastSceneApplyingControl = false;", loading) \
+        < consumer.index("return;", loading)
     death = method(files["Lifecycle"], "CoopPlayerDeathPrefix")
     assert "if (plugin.StartNativeGameOverSettlement(__instance, true))" in death
-    assert death.index("StartNativeGameOverSettlement(__instance, true)") < death.index("deathManager.DoGameOver();")
+    assert death.index("StartNativeGameOverSettlement(__instance, true)") < death.index("OpenRegisteredNativeGameOver(deathManager);")
+    assert '.GetMethod("CoopVictoryPagePrefix")) { priority = Priority.First }' in files["Lifecycle"]
+    assert "if (frame.Values[0] == 0f) OpenClientPastVictoryPage();" in consumer
     ghost_tick = method(files["Mod"], "TickGhosts")
     assert "if (!localInGame || gameOverRequested || settlementPending || settlementFinalized)" in ghost_tick
 
@@ -146,11 +165,18 @@ MUTATIONS = (
     (exit_contract, "Lifecycle", "localGhostSpeed = 0f;", ""),
     (wipe_contract, "Lifecycle", "GameManager.Instance.PrimaryPlayer.IsGhost)", "false)"),
     (wipe_contract, "Mod", "!localInGame || gameOverRequested || settlementPending || settlementFinalized", "!localInGame"),
-    (wipe_contract, "Lifecycle", "return plugin.StartNativeGameOverSettlement(gm == null ? null : gm.PrimaryPlayer, false);",
-        "plugin.StartNativeGameOverSettlement(gm == null ? null : gm.PrimaryPlayer, false);\n                return true;"),
-    (wipe_contract, "Lifecycle", "if (plugin.gameOverRequested) return true;", ""),
+    (wipe_contract, "Lifecycle", "            return false;\n        }\n\n        public static bool CoopQuickRestartPrefix()",
+        "            return true;\n        }\n\n        public static bool CoopQuickRestartPrefix()"),
+    (wipe_contract, "Lifecycle", "if (plugin.gameOverRequested && plugin.nativeGameOverEntryPending) return true;", ""),
     (wipe_contract, "Lifecycle", "if (plugin.StartNativeGameOverSettlement(__instance, true))",
         "plugin.StartNativeGameOverSettlement(__instance, true);\n                if (true)"),
+    (wipe_contract, "Lifecycle", '.GetMethod("CoopVictoryPagePrefix")) { priority = Priority.First }',
+        '.GetMethod("CoopVictoryPagePrefix"))'),
+    (wipe_contract, "PastScene", "if (plugin.IsClient) return plugin.pastSceneApplyingControl;\n            plugin.PublishPastScene",
+        "if (false) return plugin.pastSceneApplyingControl;\n            plugin.PublishPastScene"),
+    (wipe_contract, "PastScene", "if (frame.Values[0] == 0f) OpenClientPastVictoryPage();",
+        "if (frame.Values[0] == 0f) RequestVictorySettlement(nativeVictoryPage: true);"),
+    (wipe_contract, "PastScene", "pastSceneApplyingControl = false;\n                    return;", "return;"),
     (eligibility_contract, "RoomAdmission", "!player.IsGhost", "true"),
     (eligibility_contract, "Targets", "(vitals.flags & 1) == 0", "true"),
 )
@@ -167,5 +193,9 @@ if __name__ == "__main__":
             check(changed)
         except AssertionError:
             continue
+        if name == "PastScene":
+            mutated_outcome = method(changed[name], "PastSceneOutcomePrefix")
+            if after not in mutated_outcome:
+                raise AssertionError(f"negative control landed outside the checked method: {before}")
         raise AssertionError(f"negative control not rejected: {before}")
     print(f"PASS ghost-lifecycle source contracts={len(CHECKS)}; actual-source negative controls={len(MUTATIONS)}; runtime unverified")

@@ -18,6 +18,7 @@ $methods = @(
     @('EtgMultiplayerLifecycle.cs', 'CoopTeamWiped'),
     @('EtgMultiplayerLifecycle.cs', 'RestoreCoopPlayer'),
     @('EtgMultiplayerLifecycle.cs', 'RequestNativeGameOver'),
+    @('EtgMultiplayerLifecycle.cs', 'OpenRegisteredNativeGameOver'),
     @('EtgMultiplayerLifecycle.cs', 'StartNativeGameOverSettlement'),
     @('EtgMultiplayerVitals.cs', 'ReadVitalsCore'),
     @('EtgMultiplayerFloors.cs', 'DescribeNativeDestination'),

@@ -579,6 +579,10 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !plugin.pastSceneActive || !isDeath || !isVictory) return true;
+            // The client's own Past director is replaced, so the only local
+            // OpenAmmonomicon is the one ApplyPastSceneFrame issues for an
+            // authoritative outcome.  Let that single call through; any other
+            // local native ending still waits for the host.
             if (plugin.IsClient) return plugin.pastSceneApplyingControl;
             plugin.PublishPastScene(new PastSceneWire.Frame { Kind = PastSceneWire.Outcome, Id = 4,
                 Values = new[] { 0f, isDeath ? 1f : 0f, isVictory ? 1f : 0f, 0f, 0f, 0f } }, true);
@@ -1243,7 +1247,13 @@ namespace EtgMultiplayer
                 // 丢弃而不是排队：Warp 帧记录的是**主机玩家**当时的位置，而客机此时正在加载
                 // 自己的 Past 场景、玩家由场景自己的 `Start` 放置；事后再补一个旧坐标反而把人
                 // 拽回错误的地方。`TickPastScene`（`:543`）对整条 tick 已经是同样的处理。
-                if (GameManager.Instance.IsLoadingLevel) return;
+                if (GameManager.Instance.IsLoadingLevel)
+                {
+                    // The flag gates the client's native ending/restart
+                    // prefixes; a discarded Warp frame must not leave it set.
+                    pastSceneApplyingControl = false;
+                    return;
+                }
                 PlayerController player = GameManager.Instance.PrimaryPlayer;
                 player.WarpToPoint(new Vector2(frame.Values[0], frame.Values[1]), false, false);
                 if (frame.Values[2] >= 0f) player.DoSpinfallSpawn(frame.Values[2]);
@@ -1268,7 +1278,7 @@ namespace EtgMultiplayer
             else if (frame.Kind == PastSceneWire.Outcome)
             {
                 foreach (int id in new List<int>(pastSceneBodies.Keys)) ReleasePastSceneBody(id, RetiringVisualReason.ClipDone);
-                if (frame.Values[0] == 0f) RequestVictorySettlement(nativeVictoryPage: true);
+                if (frame.Values[0] == 0f) OpenClientPastVictoryPage();
                 else LogBoth("PAST-SCENE host restart result; existing coordinated floor restart owns the load");
             }
             pastSceneApplyingControl = false;

@@ -126,7 +126,7 @@ public sealed partial class RealPlayProbe
     }
 
     // Where does the ending actually stop? The victory Ammonomicon page is deliberately replaced by
-    // the product's team settlement (EtgMultiplayerLifecycle.CoopVictoryPagePrefix returns false), so
+    // the product's team settlement (CoopVictoryPagePrefix applies native ownership and returns true), so
     // "page never opened" is only meaningful together with "credits finished / settlement requested".
     private static int GunonCreditsStarts;
     private static int GunonCreditsEnds;

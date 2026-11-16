@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-[武器](weapon-special-projectile-audit-20261115.md)PR1140/1141、390/PR1143已合；601 PR1145已合、#1144关3/4，权威44/44、真基线31失败/13过、线协议6/6、521源编译0错误，终审无新增BLOCKER/MAJOR、表现层未独跑；667/987/清理阻断保。[NPC](npc-interaction-audit-20261115.md)二十八票合关，商店0/4、鼠戒/教程3/3，续Winchester/Synergrace。[流程](multiplayer-flow-audit-20261115.md)含广播1110已合；枪魂PR1133已main，关票保0/4，历史codec/私人魂堆/正负控见[证据](evidence-gunsoul1117-1118-20261116/verification.md)。源码313，全量/实机未完；五FAIL/旧252/49/广播19/2保，安装271。
+[武器](weapon-special-projectile-audit-20261115.md)PR1140/1141、390/PR1143已合；601 PR1145已合、#1144关3/4，权威44/44、真基线31失败/13过、线协议6/6、521源编译0错误，终审无新增BLOCKER/MAJOR、表现层未独跑；667/987/清理阻断保。[NPC](npc-interaction-audit-20261115.md)二十八票合关，商店0/4、鼠戒/教程3/3，续Winchester/Synergrace。[流程](multiplayer-flow-audit-20261115.md)含广播1110已合；枪魂PR1133已main，关票保0/4，历史codec/私人魂堆/正负控见[证据](evidence-gunsoul1117-1118-20261116/verification.md)。#1134原生结果页边界已源码/CLR合入前收尾：settlement256/0、past32/0+484/0、hero1434/0、clone327/0、revival41/0+12变异、四端夹具0错；仅离线和编译，Unity/Harmony安装/Steam/实机/四端运行未验。[证据](evidence-flow1134-20261116/verification.md)。源码313，全量/实机未完；五FAIL/旧252/49/广播19/2保，安装271。

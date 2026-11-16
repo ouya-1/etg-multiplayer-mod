@@ -16,15 +16,23 @@ namespace EtgMultiplayer
         public static GameManager Instance = new GameManager();
         public int pauses, gameOvers;
         public bool IsPaused;
+        public static bool throwOnGameOver;
         public PlayerController PrimaryPlayer = new PlayerController();
         public void PauseRaw(bool preventUnpausing) { pauses++; }
         public void DoGameOver()
         {
             if (!EtgMultiplayerPlugin.CoopGameOverPrefix()) return;
+            if (throwOnGameOver) throw new InvalidOperationException("fixture native game-over failure");
             gameOvers++;
             PauseRaw(true);
         }
-        public void ForceUnpause() { }
+        public void ForceUnpause() { IsPaused = false; }
+    }
+    public sealed class AmmonomiconController
+    {
+        public static AmmonomiconController ForceInstance = new AmmonomiconController();
+        public static int opens;
+        public void OpenAmmonomicon(bool death, bool victory) { opens++; }
     }
     public static class Mathf
     {
@@ -42,7 +50,9 @@ namespace EtgMultiplayer
         private bool IsClient, hosting, settlementFinalized, settlementPending, settlementVisible;
         private bool testSlotOneConnected = true;
         private bool sessionStarted = true, panelOpen, nativeDeathPageOwnsSettlement, gameOverRequested;
+        private bool nativeGameOverEntryPending;
         private bool victorySettlementRequested, settlementPanelRetired, hostFloorLoading;
+        private bool pastSceneApplyingControl;
         private int teamCloneSlot;
         private bool openingNativeGameOver;
         private long gameOverRequests, gameOverRequestFailures;
@@ -366,21 +376,25 @@ namespace EtgMultiplayer
                 "victory prefix allows native page and starts background settlement");
             Check(GameManager.Instance.pauses == pausesBefore && host.controlFreezes == 0,
                 "victory prefix does not pause or freeze input");
+            Check(host.deathSummaryOpenReport == "native-victory",
+                "victory prefix establishes native ownership before other first-priority prefixes");
 
             host = Fixture(false, 1);
             host.gameOverRequested = false;
             int oversBefore = GameManager.Instance.gameOvers;
             int pausesAtWipe = GameManager.Instance.pauses;
             bool gameOverAllowed = EtgMultiplayerPlugin.CoopGameOverPrefix();
-            Check(gameOverAllowed && host.gameOverRequested && host.nativeDeathPageOwnsSettlement
-                && !host.settlementVisible && host.gameOverRequests == 1
+            Check(!gameOverAllowed && !host.gameOverRequested
                 && GameManager.Instance.gameOvers == oversBefore,
-                "team wipe prefix registers one handover without reopening the caller");
+                "unregistered native DoGameOver stays blocked on a wipe");
             Check(host.controlFreezes == 0 && GameManager.Instance.pauses == pausesAtWipe,
-                "team wipe prefix leaves pause and input to the native caller");
-            GameManager.Instance.DoGameOver();
-            Check(host.gameOverRequested && GameManager.Instance.gameOvers == oversBefore + 1,
-                "native caller opens the book once after the prefix");
+                "blocked native DoGameOver leaves pause and input alone");
+            GameManager.Instance.IsPaused = true;
+            GameManager.Instance.PrimaryPlayer.healthHaver.IsDead = true;
+            bool retryAllowed = EtgMultiplayerPlugin.CoopGameOverPrefix();
+            Check(!retryAllowed && !GameManager.Instance.IsPaused,
+                "blocked death retry restores input instead of leaving the pause");
+            GameManager.Instance.PrimaryPlayer.healthHaver.IsDead = false;
 
             host = Fixture(false, 1);
             host.gameOverRequested = false;
@@ -389,13 +403,45 @@ namespace EtgMultiplayer
             host.RequestNativeGameOver(GameManager.Instance.PrimaryPlayer);
             Check(host.gameOverRequested && host.gameOverRequests == 1
                 && GameManager.Instance.gameOvers == oversBefore + 1
-                && GameManager.Instance.pauses == pausesAtDeath + 1,
-                "player-death helper opens one native book");
+                && GameManager.Instance.pauses == pausesAtDeath + 1 && host.controlFreezes == 0,
+                "player-death helper opens one native book without freezing input");
             host.gameOverRequested = true;
             host.RequestNativeGameOver(GameManager.Instance.PrimaryPlayer);
             Check(GameManager.Instance.gameOvers == oversBefore + 1
                 && GameManager.Instance.pauses == pausesAtDeath + 1,
                 "player-death helper cannot open a second book");
+            int pausesAtReentry = GameManager.Instance.pauses;
+            Check(!EtgMultiplayerPlugin.CoopGameOverPrefix(),
+                "a later bare native entry is blocked by the native prefix");
+            Check(GameManager.Instance.gameOvers == oversBefore + 1
+                && GameManager.Instance.pauses == pausesAtReentry,
+                "a later bare native entry cannot open another book after registration");
+
+            host = Fixture(false, 1);
+            GameManager.throwOnGameOver = true;
+            oversBefore = GameManager.Instance.gameOvers;
+            host.RequestNativeGameOver(GameManager.Instance.PrimaryPlayer);
+            Check(host.gameOverRequests == 1 && host.gameOverRequestFailures == 1
+                && host.gameOverRequested && !host.nativeDeathPageOwnsSettlement
+                && host.deathSummaryOpenReport == "custom-fallback"
+                && GameManager.Instance.gameOvers == oversBefore,
+                "native open failure rolls native ownership back to the custom result");
+            GameManager.throwOnGameOver = false;
+
+            host = Fixture(false, 1);
+            host.gameOverRequested = true;
+            host.nativeGameOverEntryPending = true;
+            oversBefore = GameManager.Instance.gameOvers;
+            Check(EtgMultiplayerPlugin.CoopGameOverPrefix()
+                && GameManager.Instance.gameOvers == oversBefore,
+                "only the helper's own pending entry is admitted");
+
+            host = Fixture(false, 1);
+            host.gameOverRequested = false;
+            oversBefore = GameManager.Instance.gameOvers;
+            Check(!EtgMultiplayerPlugin.CoopGameOverPrefix() && !host.gameOverRequested
+                && GameManager.Instance.gameOvers == oversBefore,
+                "unregistered native DoGameOver stays blocked even on a wipe");
 
             host = Fixture(false, 1);
             host.testCloneClaims = true;
@@ -418,6 +464,22 @@ namespace EtgMultiplayer
             host.RequestNativeGameOver(GameManager.Instance.PrimaryPlayer);
             Check(!host.gameOverRequested && GameManager.Instance.gameOvers == oversBefore,
                 "player-death helper stays closed while Hero owns the wipe");
+
+            EtgMultiplayerPlugin pastClient = Fixture(true, 2);
+            AmmonomiconController.opens = 0;
+            pastClient.OpenClientPastVictoryPage();
+            Check(pastClient.nativeDeathPageOwnsSettlement && !pastClient.settlementVisible
+                && pastClient.deathSummaryOpenReport == "native-victory" && pastClient.settlementPending
+                && pastClient.controlFreezes == 0 && AmmonomiconController.opens == 1,
+                "client Past opener keeps the native book in front and does not freeze input");
+            AmmonomiconController.ForceInstance = null;
+            pastClient = Fixture(true, 2);
+            AmmonomiconController.opens = 0;
+            pastClient.OpenClientPastVictoryPage();
+            Check(!pastClient.nativeDeathPageOwnsSettlement && pastClient.settlementVisible
+                && pastClient.deathSummaryOpenReport == "custom-victory" && AmmonomiconController.opens == 0,
+                "client Past opener falls back to the custom table when the book is absent");
+            AmmonomiconController.ForceInstance = new AmmonomiconController();
         }
 
         public static int Main()

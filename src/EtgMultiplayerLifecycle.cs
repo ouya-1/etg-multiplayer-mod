@@ -173,7 +173,7 @@ namespace EtgMultiplayer
                 new Type[] { typeof(bool), typeof(bool) });
             if (victory == null) throw new MissingMethodException("AmmonomiconController.OpenAmmonomicon(bool,bool)");
             harmony.Patch(victory, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin)
-                .GetMethod("CoopVictoryPagePrefix")));
+                .GetMethod("CoopVictoryPagePrefix")) { priority = Priority.First });
             MethodInfo bossSanity = AccessTools.Method(typeof(HealthHaver), "BossHealthSanityCheck",
                 new Type[] { typeof(float) });
             if (bossSanity == null) throw new MissingMethodException("HealthHaver.BossHealthSanityCheck(float)");
@@ -310,13 +310,7 @@ namespace EtgMultiplayer
                     GameManager deathManager = GameManager.Instance;
                     if (deathManager != null)
                     {
-                        try { deathManager.DoGameOver(); }
-                        catch (Exception e)
-                        {
-                            plugin.gameOverRequestFailures++;
-                            plugin.LogBoth("Native death page open failed: "
-                                + e.GetType().Name + " " + e.Message);
-                        }
+                        plugin.OpenRegisteredNativeGameOver(deathManager);
                     }
                 }
                 return false;
@@ -339,28 +333,17 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return true;
             GameManager gm = GameManager.Instance;
-            // A caller already admitted by StartNativeGameOverSettlement may
-            // reach this prefix again (RequestNativeGameOver, or a native
-            // wrapper).  Let that second entry through without re-registering.
-            if (plugin.gameOverRequested) return true;
-            // 走到 `DoGameOver` 说明游戏自己已经判定"这一局结束了"：这一刻放行，
-            // 让原生把结算页开起来。传 -1 是因为这里没有"正在倒下的那一位"，
-            // 判据要按"所有人都倒着"来算（与玩家死亡那条入口的区别就在这里）。
-            if (plugin.CoopTeamWiped(-1))
-            {
-                plugin.coopWipeReleases++;
-                // Register first.  If Hero/Clone/Gun Soul owns this wipe, the
-                // native book must stay closed until that handoff finishes.
-                return plugin.StartNativeGameOverSettlement(gm == null ? null : gm.PrimaryPlayer, false);
-            }
+            // Only the exact DoGameOver call made by our own helper may pass;
+            // the same registration must not turn every later native call into
+            // another book/one more pause.
+            if (plugin.gameOverRequested && plugin.nativeGameOverEntryPending) return true;
+            // 只有 StartNativeGameOverSettlement 已经登记过的那一次调用才放行。
+            // 裸 DoGameOver 不能在这里补登记，否则会抢在 Hero/Clone/枪魂的
+            // 交接判定之前打开原生页。
             if (gm != null && gm.PrimaryPlayer != null && gm.PrimaryPlayer.healthHaver.IsDead)
             {
                 plugin.DownLocalPlayer(gm.PrimaryPlayer);
-                // 死亡链上的那一次已经放行过全灭时**不要解暂停**：全灭那一刻"正要倒下的
-                // 那一位"还没被标记倒地，所以上面用 -1 的判定会误判成"还有人站着"、落进这条
-                // 倒地分支；暂停要留给原生结果页。
-                // 倒地照记（共享倒地是这一下的真实结果），暂停留着。
-                if (gm.IsPaused && !plugin.gameOverRequested) gm.ForceUnpause();
+                if (gm.IsPaused) gm.ForceUnpause();
             }
             return false;
         }
@@ -500,6 +483,7 @@ namespace EtgMultiplayer
         // 会反复 `PauseRaw(preventUnpausing: true)`。`gameOverRequested` 一局只放行一次，
         // 由 `ResetCoopSession` 复位。
         private bool gameOverRequested;
+        private bool nativeGameOverEntryPending;
         private bool victorySettlementRequested;
         private bool suppressWipeDeathAnimation;
         private long gameOverRequests, gameOverRequestFailures;
@@ -549,6 +533,33 @@ namespace EtgMultiplayer
             }
         }
 
+        // The client's Past director never reaches the native ending, so the
+        // authoritative Outcome opens the book here before registering the
+        // background table.  The one reentrant prefix admission is the book
+        // open below; all other local endings still wait for the host.
+        private void OpenClientPastVictoryPage()
+        {
+            if (!IsClient || victorySettlementRequested || settlementPending || settlementFinalized) return;
+            pastSceneApplyingControl = true;
+            try
+            {
+                AmmonomiconController controller = AmmonomiconController.ForceInstance;
+                if (controller != null) controller.OpenAmmonomicon(true, true);
+                if (controller == null)
+                {
+                    // Without a real book there is nothing to own the screen; fall
+                    // back to the custom table instead of hiding every result.
+                    RequestVictorySettlement();
+                    return;
+                }
+            }
+            finally
+            {
+                pastSceneApplyingControl = false;
+            }
+            RequestVictorySettlement(nativeVictoryPage: true);
+        }
+
         // A native caller (state hold or a player-death path that cannot return
         // to the original method) needs us to open the book ourselves.
         private void RequestNativeGameOver(PlayerController player)
@@ -556,31 +567,53 @@ namespace EtgMultiplayer
             if (!StartNativeGameOverSettlement(player, false)) return;
             GameManager gm = GameManager.Instance;
             if (gm == null) return;
+            OpenRegisteredNativeGameOver(gm);
+        }
+
+        private void OpenRegisteredNativeGameOver(GameManager gm)
+        {
             try
             {
+                nativeGameOverEntryPending = true;
                 gm.DoGameOver();
             }
             catch (Exception e)
             {
                 gameOverRequestFailures++;
+                // The native book never owned the screen.  Keep the
+                // registration from hiding every result: hand the front UI
+                // back to the custom table (TickSettlement still starts it
+                // from gameOverRequested) and do not claim native ownership.
+                nativeDeathPageOwnsSettlement = false;
+                settlementVisible = settlementPending || settlementFinalized;
+                deathSummaryOpenReport = "custom-fallback";
                 LogBoth("Native death page open failed: " + e.GetType().Name + " " + e.Message);
+            }
+            finally
+            {
+                nativeGameOverEntryPending = false;
             }
         }
 
         private bool StartNativeGameOverSettlement(PlayerController player, bool openedByCaller)
         {
             if (gameOverRequested) return false;
-            if (IsClient)
-            {
-                if (!settlementPending && !settlementFinalized) return false;
-            }
-            else if (teamCloneSlot != 0 || hostFloorLoading) return false;
             GameManager gm = GameManager.Instance;
             if (gm == null) return false;
-            if (IsClient && !settlementPending) return false;
-            if (!IsClient && TryBeginHeroSacrifice()) return false;
-            if (!IsClient && TryBeginTeamClone()) return false;
-            if (!IsClient && TryBeginGunSoulReset()) return false;
+            if (IsClient)
+            {
+                // The client opens its native book only after the host's
+                // settlement has already been announced; a bare local wipe
+                // must not invent one.
+                if (!settlementPending && !settlementFinalized) return false;
+            }
+            else
+            {
+                if (teamCloneSlot != 0 || hostFloorLoading) return false;
+                if (TryBeginHeroSacrifice()) return false;
+                if (TryBeginTeamClone()) return false;
+                if (TryBeginGunSoulReset()) return false;
+            }
             gameOverRequested = true;
             gameOverRequests++;
             // The native death book owns the visible result and its
@@ -1786,6 +1819,7 @@ namespace EtgMultiplayer
             coopLives.Clear();
             // 新一局重新允许申请原生结算页，否则第二局全灭时就再也开不出页面了。
             gameOverRequested = false;
+            nativeGameOverEntryPending = false;
             victorySettlementRequested = false;
             suppressWipeDeathAnimation = false;
             wipeHoldSeconds = 0f;

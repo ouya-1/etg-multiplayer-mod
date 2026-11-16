@@ -2280,11 +2280,11 @@ try {
             if (-not (Test-Path -LiteralPath $path)) { throw "The victory run produced no final-victory.tsv for $_." }
             Import-Csv -LiteralPath $path -Delimiter "`t"
         })
-        if (@($proofs | Where-Object { $_.finalized -ne '1' -or $_.reason -ne '2' -or [int]$_.nativePages -ne 0 }).Count -gt 0) {
-            throw 'Native victory entry did not produce a custom settlement on every process.'
+        if (@($proofs | Where-Object { $_.finalized -ne '1' -or $_.reason -ne '2' -or [int]$_.nativePages -le 0 -or $_.nativePage -ne '1' -or $_.visible -ne '0' }).Count -gt 0) {
+            throw 'Native victory entry did not keep the native result page and finalize the shared table on every process.'
         }
-        Write-Output 'VERIFIED victory entry: direct native OpenAmmonomicon(true,true) reached custom settlement on four processes; not a full Lich kill'
-        Write-Output 'VERIFIED final victory: settlement reason=2, native death pages=0, and each end wrote independent evidence'
+        Write-Output 'VERIFIED victory entry: direct native OpenAmmonomicon(true,true) kept the native result page on four processes; not a full Lich kill'
+        Write-Output 'VERIFIED final victory: settlement reason=2, native page ownership=1, custom overlay hidden, and each end wrote independent evidence'
     }
     elseif ($Scenario -eq 'boss') {
         # 原生 Boss 场景的 runner 侧结论全部来自夹具亲自写下的逐端 TSV，而不是夹具自己的 Check：
@@ -2810,28 +2810,28 @@ try {
         Write-Output 'VERIFIED deaths: the death-matrix probes (explosion, split, boss show x2, boss phase, disguise form) ran in their own world on four processes'
     }
     elseif ($Scenario -eq 'wipe') {
-        # 窄用例：四人进场即全灭，只验证纯自绘多人结算页；原版死亡页、死亡动画和准星射击演出必须为 0。
+        # 窄用例：四人进场即全灭，只验证原生结果页与后台共享表。
         foreach ($role in $roles) {
             $path = Join-Path $run "$role\result.log"
             if (-not (Test-Path -LiteralPath $path)) { throw "The wipe run produced no report for $role." }
             $proof = @(Get-Content -LiteralPath $path -Encoding UTF8 |
                 Where-Object { $_ -match ('^WIPE-ONLY on ' + $role + ': ') } | Select-Object -Last 1)
-            if ($proof.Count -eq 0) { throw "$role never reported the custom settlement evidence." }
-            if ($proof[0] -notmatch 'custom=true') {
-                throw "$role did not enter the custom settlement path ($($proof[0]))."
+            if ($proof.Count -eq 0) { throw "$role never reported the native settlement evidence." }
+            if ($proof[0] -notmatch 'native=true') {
+                throw "$role did not enter the native result path ($($proof[0]))."
             }
-            if ($proof[0] -notmatch 'nativePages=0') {
-                throw "$role opened a native death page during the custom settlement run ($($proof[0]))."
+            if ($proof[0] -notmatch 'nativePages=[1-9]') {
+                throw "$role did not open the native death page during the native settlement run ($($proof[0]))."
             }
-            if ($proof[0] -notmatch 'cards=4') {
-                throw "$role did not render four participant cards ($($proof[0]))."
+            if ($proof[0] -notmatch 'cards=0') {
+                throw "$role still drew the custom result over the native page ($($proof[0]))."
             }
-            $shot = Join-Path $run "$role\wipe-custom-settlement.png"
+            $shot = Join-Path $run "$role\wipe-native-settlement.png"
             if (-not (Test-Path -LiteralPath $shot) -or (Get-Item -LiteralPath $shot).Length -le 512) {
-                throw "$role did not capture the custom settlement page."
+                throw "$role did not capture the native settlement page."
             }
         }
-        Write-Output 'VERIFIED wipe: four local players entered the custom EtG-style multiplayer settlement with no native death page or death animation'
+        Write-Output 'VERIFIED wipe: four local players entered the native result page with the shared table frozen behind it'
     }
     elseif ($Scenario -eq 'lifecycle') {
         $hostTable = @(Import-Csv -LiteralPath (Join-Path $run 'A\settlement.tsv') -Delimiter "`t" | Sort-Object slot)
