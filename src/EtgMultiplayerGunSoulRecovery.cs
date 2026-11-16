@@ -345,10 +345,10 @@ namespace EtgMultiplayer
             player.healthHaver.CursedMaximum = saved.cursedMaximum;
         }
 
-        private void RestoreGunSoulRecoveryAppearance(PlayerController player, GunSoulRecovery saved, byte flags)
+        private void RestoreGunSoulRecoveryAppearance(PlayerController player, GunSoulRecovery saved)
         {
             if (saved == null) return;
-            player.HandleDarkSoulsHollowTransition(saved.hollow || (flags & 4) != 0);
+            player.HandleDarkSoulsHollowTransition(saved.hollow);
         }
 
         private bool GunSoulRecoveryRevivalCurrent(GunSoulRecoveryRevival revival)

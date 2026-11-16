@@ -572,7 +572,7 @@ namespace EtgMultiplayer
         // of landing in one.
         private void DrainEnvironmentReplays(int budget)
         {
-            if (pendingEnvironmentReplays.Count == 0) return;
+            if (ClientRecoveryEnvironmentHeld() || pendingEnvironmentReplays.Count == 0) return;
             while (budget > 0 && pendingEnvironmentReplays.Count > 0)
             {
                 int id = 0;

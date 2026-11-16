@@ -472,7 +472,9 @@ namespace EtgMultiplayer
             // 在摧毁任何装备之前），创建阶段整体失败时把已建好的克隆体收掉、玩家现有装备一件不动。
             // 因此本调用的前置依赖是"选进来的玩家必须是 checkpoint.players[slot] 的角色" ——
             // 由 SelectCheckpointCharacter 保证（见那里的注释）。
-            ApplyRecoveryInventory(player, saved.inventory);
+            ApplyRecoveryInventory(player, saved.inventory, saved.gunSoul);
+            RestoreGunSoulRecoveryAppearance(player, saved.gunSoul);
+            RestoreGunSoulPersonalSequence(saved.gunSoul == null ? 0u : saved.gunSoul.personalSequence);
             RequireCheckpointNativeRestore(restore, true);
             RestoreNpcCheckpoint(saved);
             RequireCheckpointNativeRestore(restore, true);

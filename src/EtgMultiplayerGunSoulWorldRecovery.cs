@@ -58,6 +58,7 @@ namespace EtgMultiplayer
         private uint gunSoulWorldOnlineStartSequence;
         private PlayerController gunSoulPreparedPlayer;
         private uint gunSoulPreparedSequence;
+        private GunSoulRecovery gunSoulOnlineRevival;
         private bool gunSoulWorldRecovering, gunSoulWorldRecoveryReady, gunSoulWorldOnlineResultApplied;
         private float gunSoulWorldRequestAt;
 
@@ -100,6 +101,7 @@ namespace EtgMultiplayer
             gunSoulWorldEnd = null;
             gunSoulWorldRequestAt = 0f;
             gunSoulWorldOnlineStartSequence = gunSoulCompletedSequence;
+            gunSoulOnlineRevival = null;
             ProtectForRecovery();
             if (gunSoulRoutine != null)
             {
@@ -439,38 +441,36 @@ namespace EtgMultiplayer
             foreach (GunSoulResetWire.Frame frame in gunSoulRecoveryResults)
                 if (frame.sequence > gunSoulWorldOnlineStartSequence && (frame.members & (1 << mySlot)) != 0)
                     latest = frame;
-            uint sequence;
-            Vector3 position;
-            if (localGunSoulWaiting && TryGetGunSoulRecoveryRevival(localVitals.deaths, out sequence, out position))
+            uint sequence = 0;
+            Vector3 position = Vector3.zero;
+            bool revivalPending = localGunSoulWaiting;
+            if (revivalPending && !TryGetGunSoulRecoveryRevival(localVitals.deaths, out sequence, out position))
+                return;
+            if (revivalPending)
             {
-                if (gunSoulPreparedPlayer != player || gunSoulPreparedSequence != sequence)
+                if (latest != null && latest.sequence >= sequence) return;
+                GunSoulRecovery saved = gunSoulOnlineRevival;
+                if (saved == null)
                 {
-                    RecoverCoopPitFall(player);
-                    RestoreCoopStatusLayer(player);
-                    cookieRevivingPlayer = player;
-                    try { AccessTools.Method(typeof(PlayerController), "ContinueDarkSoulResetCoop").Invoke(player, null); }
-                    finally { cookieRevivingPlayer = null; }
-                    gunSoulPreparedPlayer = player;
-                    gunSoulPreparedSequence = sequence;
+                    saved = new GunSoulRecovery {
+                        waiting = true, pendingCursedMaximum = localGunSoulCursedMaximum,
+                        hollow = player.IsDarkSoulsHollow, cursedMaximum = player.healthHaver.CursedMaximum,
+                        personalSequence = gunSoulPersonalSequence
+                    };
+                    gunSoulOnlineRevival = saved;
                 }
-                player.transform.position = position;
-                player.Reinitialize();
-                player.ForceChangeRoom(position.GetAbsoluteRoom());
-                if (localGunSoulCursedMaximum > 0)
+                if (gunSoulRecoveryRevival != null && gunSoulRecoveryRevival.failed)
                 {
-                    player.healthHaver.CursedMaximum = localGunSoulCursedMaximum;
-                    player.IsDarkSoulsHollow = true;
+                    gunSoulOnlineRevival = null;
+                    localGunSoulWaiting = false;
+                    return;
                 }
-                if (player.characterIdentity == PlayableCharacters.Robot) player.healthHaver.Armor = 2f;
-                if (coopProtectedPlayer == player) recoverySavedPreventDamage = coopSavedPreventDamage;
-                RestoreCoopPlayer(false);
-                player.CurrentInputState = PlayerInputState.AllInput;
-                GameManager.Instance.MainCameraController.ForceToPlayerPosition(player);
-                player.DoInitialFallSpawn(0f);
-                Pixelator.Instance.FadeToBlack(0.5f, true);
+                uint applied;
+                if (!PrepareGunSoulRecoveryRevival(saved, localVitals.deaths, myFloor, out applied)) return;
+                gunSoulOnlineRevival = null;
+                localGunSoulWaiting = false;
                 localLifePhase = LifePhaseRecovering;
                 localRecoveryStart = Time.unscaledTime;
-                CommitGunSoulRecoveryRevival(sequence);
                 ProtectForRecovery();
             }
             if (latest != null)
@@ -534,6 +534,7 @@ namespace EtgMultiplayer
             gunSoulWorldOnlineResultApplied = false;
             gunSoulWorldPendingLive = null;
             gunSoulWorldEnd = null;
+            gunSoulOnlineRevival = null;
         }
 
         private void ClearGunSoulWorldRecovery()
@@ -554,6 +555,7 @@ namespace EtgMultiplayer
             gunSoulWorldObjectSequence = gunSoulWorldHistoryApplied = gunSoulPersonalSequence = 0;
             gunSoulPreparedPlayer = null;
             gunSoulPreparedSequence = 0;
+            gunSoulOnlineRevival = null;
             CompleteGunSoulWorldRecovery();
         }
     }

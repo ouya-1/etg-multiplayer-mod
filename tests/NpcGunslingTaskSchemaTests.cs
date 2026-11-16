@@ -207,8 +207,8 @@ namespace EtgMultiplayer
         private static void Framing()
         {
             byte[] host = PackRecoveryFile(1, new byte[] { 1 });
-            Check(HostCheckpointFormat == 14 && BitConverter.ToUInt16(host, 4) == 14
-                && UnpackRecoveryFile(1, host) != null, "HCP14 framing unchanged; host payload is opaque here");
+            Check(HostCheckpointFormat == 15 && BitConverter.ToUInt16(host, 4) == 15
+                && UnpackRecoveryFile(1, host) != null, "HCP15 framing unchanged; host payload is opaque here");
             ClientRecoveryJournal journal = Journal();
             foreach (byte[] file in new[] { PackLegacy12(2, EncodeLegacy12(journal)), PackLegacy13(2, EncodeLegacy13(journal)),
                 PackLegacy14(2, EncodeLegacy14(journal)), PackRecoveryFile(2, EncodeClientJournal(journal)) })

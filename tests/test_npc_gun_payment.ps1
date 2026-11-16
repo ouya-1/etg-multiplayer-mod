@@ -278,7 +278,7 @@ if ($Contributions) {
     foreach ($mutation in @(
         @{name='checkpoint-mode-write'; before='writer.Write(checkpoint.floor.bossRushMode);'; after='writer.Write((byte)0);'},
         @{name='checkpoint-mode-read'; before='bossRushMode = reader.ReadByte()'; after='bossRushMode = (byte)(reader.ReadByte() * 0)'},
-        @{name='checkpoint-version'; before='private const ushort HostCheckpointFormat = 14;'; after='private const ushort HostCheckpointFormat = 13;'},
+        @{name='checkpoint-version'; before='private const ushort HostCheckpointFormat = 15;'; after='private const ushort HostCheckpointFormat = 14;'},
         @{name='client-version'; before='private const ushort ClientJournalFormat = 14;'; after='private const ushort ClientJournalFormat = 13;'},
         @{name='checkpoint-past-mode'; before='writer.Write(checkpoint.floor.pastMode);'; after='writer.Write((byte)0);'},
         @{name='checkpoint-ark-reset'; before='writer.Write(checkpoint.floor.arkReset);'; after='writer.Write((byte)0);'},

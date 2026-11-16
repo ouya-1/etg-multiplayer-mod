@@ -461,11 +461,13 @@ namespace EtgMultiplayer
                 // A native attempt is consumed even when a later phase fails or retires its owner.
                 restore.started = true;
                 clientJournalRestores.Add(player, restore);
-                if (!clientRecoveryInventoryPrepared)
+                bool appliedInventory = !clientRecoveryInventoryPrepared;
+                if (appliedInventory)
                     ApplyRecoveryInventory(player, restore.snapshot.inventory, restore.snapshot.gunSoul);
                 RequireRecoveryManagedInputs(restore);
                 StageClientRecoveryDrops(restore);
-                RestoreGunSoulRecoveryAppearance(player, restore.snapshot.gunSoul, restore.snapshot.inventory.flags);
+                if (appliedInventory)
+                    RestoreGunSoulRecoveryAppearance(player, restore.snapshot.gunSoul);
                 RequireRecoveryManagedInputs(restore);
                 if (restore.snapshot.floor == restore.floor)
                 {
