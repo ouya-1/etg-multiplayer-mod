@@ -409,6 +409,7 @@ namespace EtgMultiplayer
             public readonly Dictionary<int, Guid> consumerIncarnations = new Dictionary<int, Guid>();
             public int ownerSlot;
             public bool ownerAcked;
+            public bool escapeWorldPending;
             public bool unknownAcked;
             public float nextResendAt;
         }
@@ -469,7 +470,7 @@ namespace EtgMultiplayer
             bool found = false;
             foreach (KeyValuePair<uint, ActiveItemAnswer> pair in table)
             {
-                if (!pair.Value.confirmed) continue;
+                if (!pair.Value.confirmed || pair.Value.escapeWorldPending) continue;
                 if (found && pair.Key >= victim) continue;
                 victim = pair.Key;
                 found = true;
@@ -631,6 +632,7 @@ namespace EtgMultiplayer
             {
                 answer.packet[ActiveItemRequestFlagsOffset] = flags;
                 answer.packet[27] = pendingTeleporterResult;
+                answer.escapeWorldPending = (pendingTeleporterResult & TeleporterDestinationMask) == TeleporterRoom;
             }
             // Every authenticated process that has to apply the shared half of this result.  A profile
             // that reaches other processes has a local half on *every* process: the heal applies to each
@@ -2753,22 +2755,31 @@ namespace EtgMultiplayer
             int generation = activeItemAnswerGeneration;
             float deadline = Time.unscaledTime + 6f;
             bool arrived = false;
-            while (Time.unscaledTime < deadline && generation == activeItemAnswerGeneration)
+            bool completed = false;
+            while ((arrived || Time.unscaledTime < deadline) && generation == activeItemAnswerGeneration
+                && TryPeerBySlot(slot, out owner) && owner.incarnationId == incarnation)
             {
                 Dictionary<uint, ActiveItemAnswer> answers;
                 ActiveItemAnswer answer;
                 Vector2 at;
-                if (activeItemAnswers.TryGetValue(incarnation, out answers)
-                    && answers.TryGetValue(ordinal, out answer) && answer.ownerAcked
-                    && TryPeerBySlot(slot, out owner) && owner.incarnationId == incarnation
-                    && TryCoopPosition(slot, out at) && at != Vector2.zero)
+                if (!arrived && TryCoopPosition(slot, out at) && at != Vector2.zero)
                 {
                     RoomHandler now = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(at.ToIntVector2());
-                    if (now == to) { arrived = true; break; }
+                    if (now == to) arrived = true;
+                }
+                if (arrived && activeItemAnswers.TryGetValue(incarnation, out answers)
+                    && answers.TryGetValue(ordinal, out answer) && answer.ownerAcked)
+                {
+                    completed = true;
+                    break;
                 }
                 yield return null;
             }
-            if (!arrived) yield break;
+            Dictionary<uint, ActiveItemAnswer> completedAnswers;
+            ActiveItemAnswer completedAnswer;
+            if (generation == activeItemAnswerGeneration && activeItemAnswers.TryGetValue(incarnation, out completedAnswers)
+                && completedAnswers.TryGetValue(ordinal, out completedAnswer)) completedAnswer.escapeWorldPending = false;
+            if (!completed) yield break;
             if (onArrived != null) onArrived();
             bool reset = from != null
                 && (from.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear) || !from.EverHadEnemies);

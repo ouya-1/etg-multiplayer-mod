@@ -99,6 +99,14 @@ namespace EtgMultiplayer
         }
         public void ReplayAnswers() { Activate(); ResendUnconfirmedActiveItemAnswers(ActiveItemAnswerTable(1, Incarnation), Time.unscaledTime); }
         public void AbandonPending() { activeItemPending.Clear(); }
+        public void FillAnswerCapacity()
+        {
+            for (uint ordinal = 2; ordinal <= 32; ordinal++)
+                RememberActiveItemAnswer(1, Incarnation, 449, ordinal, ActiveProfileEscape, 0,
+                    Vector2.zero, Vector2.zero, ActiveItemResultRejected, ActiveItemReasonProfile, false);
+        }
+        public bool ReclaimAnswer() { return EnsureActiveItemAnswerRoom(Incarnation, ActiveItemAnswerTable(1, Incarnation)); }
+        public void RetireWorldGeneration() { activeItemAnswerGeneration++; }
         public bool Apply(Vector2 position, int slot, uint ordinal, byte result)
         {
             Activate(); return ApplyEscapeOnThisProcess(position, slot, ordinal, result);
@@ -487,6 +495,74 @@ public static class TeleporterPrototypeTests
         host.ReceiveRequest(receipt, 1); FixtureScheduler.Tick(.01f);
         Check("receipt-matching-user-and-ordinal-releases", enemy.healthHaver.Hits == 1 && host.Confirmed(1));
     }
+    private static void ConfirmedBeforeWorldTick()
+    {
+        foreach (bool arrives in new[] { false, true })
+        {
+            Reset(); Plugin host = Node(false); Plugin client = Node(true);
+            RoomHandler destination = host.Manager.Dungeon.data.rooms[1];
+            host.Manager.Dungeon.data.rooms.RemoveRange(2, 3);
+            client.Manager.Dungeon.data.rooms.RemoveRange(2, 3);
+            var enemy = new AIActor(); destination.Actors.Add(enemy);
+            PickupObjectDatabase.Item = Item(host.Manager.PrimaryPlayer);
+            byte[] request = Use(client, Item(client.Manager.PrimaryPlayer), false, false);
+            Random(.9f); host.ReceiveRequest(request, 1); client.ReceiveResult(host.Latest);
+            host.FillAnswerCapacity(); Advance(1.52f);
+            host.ReceiveRequest(client.Latest, 1);
+            Check("confirmed-world-pending-not-reclaimed-" + arrives,
+                host.Confirmed(1) && !host.ReclaimAnswer() && host.AnswerCount == 32);
+            if (arrives) host.Positions[1] = client.Manager.PrimaryPlayer.CenterPosition;
+            Advance(arrives ? .02f : 4.5f);
+            Check("world-finished-releases-answer-" + arrives,
+                enemy.healthHaver.Hits == (arrives ? 1 : 0) && host.ReclaimAnswer() && host.AnswerCount == 31);
+        }
+    }
+    private static void ArrivalBeforeDeadlineLateReceipt()
+    {
+        foreach (float resultDelay in new[] { 3.8f, 4.8f, 5.5f })
+        foreach (bool synergy in new[] { false, true })
+        foreach (string retirement in new[] { "none", "generation", "incarnation" })
+        {
+            Reset(); Plugin host = Node(false); Plugin client = Node(true);
+            RoomHandler source = host.Manager.Dungeon.data.rooms[0], destination = host.Manager.Dungeon.data.rooms[1];
+            source.enemies = source.EverHadEnemies = true;
+            host.Manager.PrimaryPlayer.CurrentRoom = destination;
+            host.Manager.PrimaryPlayer.transform.position = new Vector2(28, 2);
+            host.Manager.Dungeon.data.rooms.RemoveRange(2, 3);
+            client.Manager.Dungeon.data.rooms.RemoveRange(2, 3);
+            var shot = new Projectile(); shot.transform.position = new Vector2(2, 2);
+            StaticReferenceManager.Projectiles.Add(shot);
+            var first = new AIActor(); var second = new AIActor();
+            destination.Actors.AddRange(new[] { first, second });
+            PickupObjectDatabase.Item = Item(host.Manager.PrimaryPlayer);
+            byte[] request = Use(client, Item(client.Manager.PrimaryPlayer), synergy, false);
+            Random(.9f); host.ReceiveRequest(request, 1); byte[] answer = (byte[])host.Latest.Clone();
+            Advance(resultDelay); client.ReceiveResult(answer);
+            Advance(.64f); host.Positions[1] = client.Manager.PrimaryPlayer.CenterPosition;
+            FixtureScheduler.Tick(.01f);
+            string label = resultDelay + "-" + synergy + "-" + retirement;
+            Check("late-receipt-arrival-observed-without-effect-" + label,
+                client.Manager.PrimaryPlayer.Movements == 1 && first.healthHaver.Hits + second.healthHaver.Hits == 0
+                && source.Resets == 0 && shot.Deaths == 0);
+            if (retirement == "generation") host.RetireWorldGeneration();
+            if (retirement == "incarnation") { host.Incarnation = Guid.NewGuid(); host.Connect(1); }
+            Advance(.89f);
+            byte[] receipt = (byte[])client.Latest.Clone(); host.ReceiveRequest(receipt, 1);
+            FixtureScheduler.Tick(.01f);
+            bool applies = resultDelay < 5f && retirement == "none";
+            Check("late-receipt-preserves-arrival-" + label,
+                first.healthHaver.Hits == (applies ? 1 : 0) && second.healthHaver.Hits == (applies && synergy ? 1 : 0)
+                && source.Resets == (applies ? 1 : 0) && shot.Deaths == (applies ? 1 : 0));
+            if (retirement == "none")
+            {
+                host.ReceiveRequest(request, 1); client.ReceiveResult(answer); host.ReceiveRequest(receipt, 1);
+                Advance(2f);
+                Check("late-receipt-retries-once-" + label,
+                    first.healthHaver.Hits == (applies ? 1 : 0) && source.Resets == (applies ? 1 : 0)
+                    && shot.Deaths == (applies ? 1 : 0) && client.Manager.PrimaryPlayer.Teleports == 1 && host.Executed == 1);
+            }
+        }
+    }
     private static void FloorAndReadiness()
     {
         foreach (GlobalDungeonData.ValidTilesets tileset in new[] { GlobalDungeonData.ValidTilesets.CASTLEGEON, GlobalDungeonData.ValidTilesets.FORGEGEON, GlobalDungeonData.ValidTilesets.HELLGEON })
@@ -636,6 +712,8 @@ public static class TeleporterPrototypeTests
                 Case("world-delay", WorldAndDelay); Case("arrival-delay", ArrivalAndDelay);
                 Case("same-room-async", SameRoomAndAsync);
                 Case("receipt-identity", ReceiptIdentity);
+                Case("confirmed-before-world-tick", ConfirmedBeforeWorldTick);
+                Case("arrival-before-deadline-late-receipt", ArrivalBeforeDeadlineLateReceipt);
                 Case("floor-readiness", FloorAndReadiness); Case("cooldown", NativeCooldown);
                 Case("flash-empty", FlashAndEmpty); Case("cooldown-hook", StaleNativeCooldown); Case("native-reset-hook", NativeResetHook);
                 Case("selection-identity", SelectionAndIdentity);

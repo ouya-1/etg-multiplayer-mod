@@ -8,7 +8,8 @@ param(
         'missing-flash-hook', 'flash-transaction', 'combat-eye', 'forge-next', 'special-first',
         'metadata-route', 'metadata-flags', 'empty-half', 'cooldown-full', 'repeat-request',
         'occupied-source', 'client-escape', 'missing-native-reset-hook', 'early-telefrag', 'skip-arrival', 'skip-telefrag-delay',
-        'same-room-unconfirmed', 'movement-before-position', 'missing-movement-hook', 'skip-position-observation')]
+        'same-room-unconfirmed', 'movement-before-position', 'missing-movement-hook', 'skip-position-observation',
+        'reclaim-before-world', 'receipt-shares-arrival-deadline')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -164,6 +165,8 @@ $mutations = @{
     'same-room-unconfirmed' = @('&& answers.TryGetValue(ordinal, out answer) && answer.ownerAcked', '&& answers.TryGetValue(ordinal, out answer)')
     'movement-before-position' = @('use.Player = local;', 'use.Player = local; use.Moved = true;')
     'skip-position-observation' = @('if (now == to)', 'if (true)')
+    'reclaim-before-world' = @('if (!pair.Value.confirmed || pair.Value.escapeWorldPending) continue;', 'if (!pair.Value.confirmed) continue;')
+    'receipt-shares-arrival-deadline' = @('(arrived || Time.unscaledTime < deadline)', '(Time.unscaledTime < deadline)')
 }
 $productText = $members.Values -join "`n"
 if ($NegativeControl -in @('early-telefrag', 'skip-arrival')) {
@@ -171,7 +174,7 @@ if ($NegativeControl -in @('early-telefrag', 'skip-arrival')) {
     $mutated = if ($NegativeControl -eq 'early-telefrag') {
         Replace-Once $original 'float deadline = Time.unscaledTime + 6f;' 'if (onArrived != null) { onArrived(); onArrived = null; } float deadline = Time.unscaledTime + 6f;'
     } else {
-        Replace-Once $original 'if (!arrived) yield break;' ''
+        Replace-Once $original 'if (!completed) yield break;' ''
     }
     $productText = Replace-Once $productText $original $mutated
 } elseif ($NegativeControl -eq 'skip-telefrag-delay') {
@@ -291,6 +294,8 @@ $expected = @{
     'movement-before-position' = 'same-room-async-blocked-no-telefrag-False'
     'missing-movement-hook' = 'same-room-native-deadline-effect-False'
     'skip-position-observation' = 'arrival-unobserved-no-damage-False-True'
+    'reclaim-before-world' = 'confirmed-world-pending-not-reclaimed-True'
+    'receipt-shares-arrival-deadline' = 'late-receipt-preserves-arrival-4.8-False-none'
 }
 try {
     [IO.File]::WriteAllText($generatedPath, $generated, [Text.UTF8Encoding]::new($false))
