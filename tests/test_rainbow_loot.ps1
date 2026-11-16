@@ -4,6 +4,7 @@ param(
     [switch]$WithoutExactMenu,
     [switch]$WithLegacyPersonalLootFailure,
     [switch]$LegacyOwnerTracking,
+    [switch]$LegacyRewardToken,
     [string]$ParserDirectory = '',
     [string]$OutputDirectory = ''
 )
@@ -17,7 +18,7 @@ $projection = [Text.StringBuilder]::new("using System; using System.Collections.
 $members = [ordered]@{
     'EtgMultiplayerPickupState.cs' = @('PickupState', 'MaxPickupStateBytes', 'PickupStateMinimum', 'PassivePickedThisRun', 'ActivePickedThisRun', 'EquipmentKind', 'CapturePickupState', 'CapturePickupStateCore', 'EncodePickupState', 'DecodePickupState')
     'EtgMultiplayerPickups.cs' = @('NetPickup', 'LocalDrop', 'PendingDrop', 'PickupOutcome', 'MsgPickupClaim', 'MsgPickupRemove', 'MsgPickupReject', 'PickupHeaderSize', 'netPickupsById', 'netPickupsByObject', 'pendingLocalDrops', 'pendingDrops', 'seenDropKeys', 'pendingPickupSpawns', 'pickupSpawnRetryAt', 'pickupDefinitionsLogged', 'pickupSpawnFailuresLogged', 'pickupSpawnCursor', 'pickupSnapshotTimer', 'completedPickupGrants', 'retiredPickupObjects', 'pickupOutcomes', 'deferredPickupOutcomes', 'RegisterOwnedHostPickup', 'TrackPickup', 'BuildPickupMessage', 'BuildPickupControl', 'FilterEquipmentPickup', 'HandlePickupClaim', 'CommitHostPickup', 'UnregisterPickup', 'ClearPickupState', 'ResetPickupSession')
-    'EtgMultiplayerWorldLoot.cs' = @('PersonalLootTemplate', 'PersonalLootTemplateCapacity', 'personalLootTemplates', 'personalRewardRolls', 'bossRewardRooms', 'convertedBossPedestals', 'personalBossLootCreated', 'personalWorldLootCreated', 'personalLootTemplateDrops', 'personalLootBackfilled', 'RollPersonalRewardState', 'RolledForAnySlot', 'RollRewardPickupId', 'RegisterPersonalWorldLoot', 'MaterializePersonalLoot', 'BackfillPersonalLootForLateJoins', 'ClearWorldLootState')
+    'EtgMultiplayerWorldLoot.cs' = @('PersonalLootTemplate', 'PersonalLootTemplateCapacity', 'personalLootTemplates', 'personalRewardRolls', 'personalLootSequence', 'bossRewardRooms', 'convertedBossPedestals', 'personalBossLootCreated', 'personalWorldLootCreated', 'personalLootTemplateDrops', 'personalLootBackfilled', 'RollPersonalRewardState', 'RolledForAnySlot', 'RollRewardPickupId', 'RegisterPersonalWorldLoot', 'BossPedestalContentsPostfix', 'MaterializePersonalLoot', 'BackfillPersonalLootForLateJoins', 'ClearWorldLootState')
     'EtgMultiplayerSharing.cs' = @('publishedPickupIds', 'shareKeyConsumed', 'ShowPublishedPickup', 'CommitPickupSharing')
 }
 $extracted = @()
@@ -30,10 +31,20 @@ if ($LegacyOwnerTracking) {
     if ($LASTEXITCODE -ne 0) { throw 'LEGACY_OWNER_SOURCE_UNAVAILABLE' }
     $legacyOwnerTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(($legacyOwnerSource -join "`n"))
 }
+$legacyRewardTokenBase = '2fc7b4e842a2b9f19dd7ee3c974685076b4c82db'
+$legacyRewardTokenMembers = @('PersonalLootTemplate', 'RegisterPersonalWorldLoot', 'BossPedestalContentsPostfix')
+$legacyRewardTree = $null
+if ($LegacyRewardToken) {
+    $legacyRewardSource = @(& git -C $project show "${legacyRewardTokenBase}:src/EtgMultiplayerWorldLoot.cs")
+    if ($LASTEXITCODE -ne 0) { throw 'LEGACY_REWARD_TOKEN_SOURCE_UNAVAILABLE' }
+    $legacyRewardTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(($legacyRewardSource -join "`n"))
+}
 foreach ($entry in $members.GetEnumerator()) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $source $entry.Key)))
     foreach ($name in $entry.Value) {
         $memberTree = if ($LegacyOwnerTracking -and $entry.Key -ceq 'EtgMultiplayerWorldLoot.cs' -and $name -in $legacyOwnerTrackingMembers) { $legacyOwnerTree } else { $tree }
+        if ($LegacyRewardToken -and $entry.Key -ceq 'EtgMultiplayerWorldLoot.cs' -and $name -in $legacyRewardTokenMembers -and
+            -not ($LegacyOwnerTracking -and $name -ceq 'PersonalLootTemplate')) { $memberTree = $legacyRewardTree }
         $nodes = @($memberTree.GetRoot().DescendantNodes() | Where-Object {
             ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -or $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax]) -and $_.Identifier.ValueText -ceq $name
         })
@@ -87,8 +98,11 @@ $result = [ordered]@{ status = 'INCOMPLETE'; source = $source; members = $extrac
     legacyOwnerTracking = $LegacyOwnerTracking.IsPresent;
     legacyOwnerTrackingBase = if ($LegacyOwnerTracking) { $legacyOwnerTrackingBase } else { $null };
     legacyOwnerTrackingMembers = if ($LegacyOwnerTracking) { $legacyOwnerTrackingMembers } else { @() };
-    nativeExecution = $false; fakeBoundaries = @('Unity objects/physics', 'native acquisition', 'database fixture', 'transport/publication', 'NPC hooks', 'note effect', 'pickup factory/null injection', 'pedestal placement', 'coin pickup latch');
-    compileExit = $null; testExit = $null; summary = $null; personalLootSummary = $null; ownerTrackingSummary = $null; failedChecks = @(); error = $null; cleanup = 'NOT_ATTEMPTED' }
+    legacyRewardToken = $LegacyRewardToken.IsPresent;
+    legacyRewardTokenBase = if ($LegacyRewardToken) { $legacyRewardTokenBase } else { $null };
+    legacyRewardTokenMembers = if ($LegacyRewardToken) { $legacyRewardTokenMembers } else { @() };
+    nativeExecution = $false; fakeBoundaries = @('Unity objects/physics', 'native acquisition', 'database fixture', 'transport/publication', 'NPC hooks', 'note effect', 'pickup factory/null injection', 'pedestal placement/variant', 'coin pickup latch');
+    compileExit = $null; testExit = $null; summary = $null; personalLootSummary = $null; ownerTrackingSummary = $null; rewardTokenSummary = $null; failedChecks = @(); error = $null; cleanup = 'NOT_ATTEMPTED' }
 $generated = @((Join-Path $root 'projection.cs'), (Join-Path $root 'RainbowLootTests.exe'))
 try {
     [IO.File]::WriteAllText($generated[0], $projection.ToString(), [Text.UTF8Encoding]::new($false))
@@ -107,9 +121,11 @@ try {
     $result.summary = $output | Where-Object { $_ -match '^SUMMARY ' } | Select-Object -Last 1
     $result.personalLootSummary = $output | Where-Object { $_ -match '^PERSONAL_LOOT ' } | Select-Object -Last 1
     $result.ownerTrackingSummary = $output | Where-Object { $_ -match '^OWNER_TRACKING ' } | Select-Object -Last 1
+    $result.rewardTokenSummary = $output | Where-Object { $_ -match '^REWARD_TOKEN ' } | Select-Object -Last 1
     $result.failedChecks = @($output | Where-Object { $_ -match '^FAIL ' })
     if (-not $result.summary) { throw 'FIXTURE_SUMMARY_MISSING' }
     if ($LegacyOwnerTracking -and -not $result.ownerTrackingSummary) { throw 'OWNER_TRACKING_SUMMARY_MISSING' }
+    if ($LegacyRewardToken -and -not $result.rewardTokenSummary) { throw 'REWARD_TOKEN_SUMMARY_MISSING' }
     $result.status = if ($result.testExit -eq 0) { 'PASS' } else { 'FAILED' }
 } catch { $result.error = $_.Exception.Message; Write-Output "ERROR=$($result.error)" }
 finally {

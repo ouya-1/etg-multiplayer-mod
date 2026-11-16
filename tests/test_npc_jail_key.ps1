@@ -123,7 +123,7 @@ try {
             'BuildPickupMessage','ReadPickupMessage','HandlePickupSpawn','RegisterOwnedHostPickup','IsCompletePickupStatePacket',
             'SendPickupClaim','BuildPickupControl','AlignSharedPickup')
         'EtgMultiplayerMod.cs' = @('BuildPacket','WritePacketHeader')
-        'EtgMultiplayerWorldLoot.cs' = @('PersonalLootTemplate','RegisterPersonalWorldLoot','MaterializePersonalLoot',
+        'EtgMultiplayerWorldLoot.cs' = @('PersonalLootTemplate','personalLootSequence','RegisterPersonalWorldLoot','MaterializePersonalLoot',
             'BackfillPersonalLootForLateJoins','CanCollectWorldConsumable','TryAcquireWorldConsumable')
         'EtgMultiplayerRecoveryState.cs' = @('MaxRecoveryBytes','RecoveryMagic','RecoveryFormat','HostCheckpointFormat','ClientJournalFormat',
             'RecoveryEquipment','RecoveryInventory','CaptureRecoveryEquipment','CaptureRecoveryInventory','RequireRecovery',
