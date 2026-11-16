@@ -46,13 +46,32 @@ Spice缺桩轮`etgm529-clr-3f6b981b77b1427b827d71710b4cffc3`，最终正控`etgm
 
 Locke独立执行：资格30/0，真实旧`c79c9c9d`同夹具累计15指定失败/0异常（#712旧9+#1164新6，不冒充152d实跑15失败）；Rainbow317/0含个人77/0；完整526源/63PNG/18refs、0错103警告，compiler0。执行原文`%TEMP%/etgm1164-execution-766fc0f0c49d49e68cda5a1f1f270ce6/{eligibility,rainbow,build}.log`；full结果`etgm1164-build-766fc0f0c49d49e68cda5a1f1f270ce6/result.json`。资格/full生成物已清，Rainbow目录`etgm534-clr-766fc0f0c49d49e68cda5a1f1f270ce6`报`OUTPUT_HAS_LIVE_CONSUMER`，保BLOCKED不绕过或续删。S1/S2仅静态/离线；R1原生未验，未WINDOW。
 
+#1164已通过PR1165合main `2a6a2285`，2/3（本轮+2）并按源码已合入/实机未验关闭，R1不勾。本地交付树正常快进核同origin/main。
+
+### #1166 参与者发放记账
+
+基线`2a6a2285`。`PersonalLootTemplate`用Guid集合记录已成功物化身份；入口先解析非空身份再Add，四个失败/等待出口Remove同一owner，Backfill按当前owner判断。旧身份领取/分享/离局不删除标记，旧私有物不换owner，新身份复用旧slot可获自己一份。slot/token抽取缓存保原语义，不能承诺跨slot失败重试仍为同id。Rainbow仍由selectedOwners约束本人菜单。
+
+保留template-major顺序；曾考虑slot-major减少owner读取，被独核以跨模板基座占位/共享retry截止反例否定，没有改入产品。产品8增17删，无新协议/持久字段。Feynman预审与Jason实际diff限定CONFIRMED；测试由Mencius隔离编辑，Locke独立执行，主控正常merge保测试祖先。
+
+实际owner/Rainbow406/0，含新89/0与原个人77/0；固定真旧`2a6a2285`三个成员同夹具406/29且全部29属owner，原个人77/0。恢复创建失败throw负控403/43，其中原77/42、新86/1；捕获throw后continue少3断言，明确少跑不当通过。各compile0、负test1、error为空、总结完整。Jail22case92/0/0infra；完整526源/63PNG/18refs、0错103警告。命令/输出及边界见[测试范围](../../tests/personal-loot-owner-scope.md)，本轮各生成物已入口清理，旧清理BLOCKED保留。旧Pedestal runner仍带哈希流程，未执行；只更新其三处字段断言不记通过。
+
+此修复只保证模板按身份物化次数，不含已提交outcome的重新授予。主机恢复新epoch/楼层重建保持原边界；不扩任意同层恢复。未WINDOW、实机、部署或发行。
+
+Jason最终回读三组result/test.log、编译、Jail及正常merge实际差异，限定S1/S2 CONFIRMED；旧控29项全部owner且非字段自证，null→throw少3的原因与完整总结核实。runner没有自动判精确负控集合，本轮人工逐项审过，不将任意非零当有效。测试/产品/执行/独核四方职责分立。
+
 | 范围 | 已核实依据与下一步 |
 |---|---|
 | SPECIAL原件被clamp | #1164两行保原件修复及独立离线/静核完成，见本节；不冒任务/砸箱完整原生验收 |
-| 席位换人漏份 | materializedSlots按slot；显式离局释放席位，新Guid复用后Backfill跳过，但NetPickup.owner仍旧Guid。需真实方法复现身份替换/同身份重连/失败补发，再改为身份记账 |
+| 席位换人漏份 | #1166改Guid标记、独立406/0/旧29反例已核；不包含旧outcome再次授予 |
 | 同位置token碰撞 | 前缀+半格坐标+kind+id不含原始掉落实例；不同对象可共用缓存。需定向复现并核独立抽取合同，不臆报现场频率 |
-| 客机砸箱 | 原票指出OnBroken本地抽奖；继续对照当前Environment/Chest及已有NPC来源修复，不能沿用旧行号认定仍坏 |
+| 客机砸箱 | Popper独核闭合major.Break→OnBroken：共享普通箱客机仍抽奖，半心Spew直Instantiate未被世界扫描登记，可本地领取；随机爆炸可伤本地玩家。需限定跳过奖励分支，保破坏表现/统计/个人OnChestBroken/复活箱/个人服务箱；主机爆炸结果传播仍另缺口 |
+| 显式离局后的旧结果 | ReleaseDepartedSeat移除ack，客户端退出清grants，同Guid新接纳后旧outcome可能再次授予；恢复/留局库存与新身份散弹副作用继续审查，不能只停全部重发 |
 
 已排除：#975创建失败标记现已撤销，重试保缓存；claim/commit与客户端定义重试不重掷；正常换层通过ClearPickupState/ClearWorldLootState清模板与缓存，无已证实跨层token串用。现存产品防护保留，没有为罕见边界新增guard、哈希回执或协议字段。
+
+Feynman进一步只读核token：只有重掷缓存/seed消费，无网络/journal/checkpoint外部消费者；可以本层实例序号代替半格坐标，但若每层清0必须带hostFloorCounter，否则同epoch各层相同序号重复随机种子。保boss/world/pedestal前缀缩小改动；普通对象成功Track后去重、基座converted门保原，不扩称512登记容量失败也一定仅一个模板。待测同位置同id不同对象token独立、同对象重复登记、失败补发缓存不变；独立抽样不等于每次物品必不同。模板floor字段仅声明/两赋值无读可退役，保LocalDrop.floor/epoch真门。SweepTrace满600后仍拼接及路径组合属已证源级额外成本，未测帧收益。
+
+正常305原纹章重掷怀疑已反驳：只读`base_sewer`实际`Cathedral_Special_CrestRoom`的专用`SecretFloor_Crest_Pedestal`设SpecificItem305，非Boss房，Dungeon mastery=-1；DetermineContents仅展示sprite，无PickupObject/Debris，Interact直接GivePrefab。已有Boss分发门不会接管；取得后丢弃带原持有位。不能为305新增无依据源豁免。资源stdout由Feynman本轮读取，未伪造输出文件；303铁匠仍走已合个人来源。
 
 后续只为确定且有实际修复的发现开新票并交对应PR，不用无修复Issue充数。#712原3项中S3实机未验，当前结论以票面与实际PR状态为准；此文不会把行政关票当全量审查完成。

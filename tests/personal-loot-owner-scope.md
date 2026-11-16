@@ -5,7 +5,7 @@
 - 关联 Issue #1166；测试分支 `test/712-owner-20261117-codex`，基线 `2a6a2285`。
 - 测试目录：`C:\Users\admin\AppData\Local\Temp\etgm-712-owner-tests-20261117-codex\tests`。
 - 产品源码：`C:\Users\admin\AppData\Local\Temp\etgm-712-tests-20261116-codex\src`，由主实现维护。Backfill 保持 template-major 顺序。
-- 本子任务只编辑 Rainbow 测试、其 runner、Pedestal 字段观察以及本文；不修改产品源码，不提交或远端写入。
+- 本子任务只编辑 Rainbow 测试、其 runner、Pedestal 字段观察以及本文；不修改产品源码。主控随后授权明确四路径提交`d1cde7ee`，正常merge整合，无测试者远端写入。
 - 三个测试文件已冻结供执行者使用。编辑者仅完成 PowerShell 语法、C# 5 正常/旧控预处理分支语法及差异静核，未运行编译、行为或实机；运行结果由执行者登记。原 Rainbow 的 74 处静态 Check 调用标签全部保留，不能将静态调用数当执行断言数或验收结果。
 
 ## 行为覆盖
@@ -55,3 +55,17 @@ pwsh -NoProfile -File "$ownerTests\tests\test_rainbow_loot.ps1" -SourceDirectory
 ## 边界
 
 slot/token 抽取缓存故意保留槽位语义；失败身份跨槽后不要求抽到同一结果。旧 outcome 重放不在本次范围，不宣称完整防二领。基座位置与对象、领取效果、数据库和传输仍为原夹具边界，本轮不代表 Unity、Steam、多人实机或完整流程验收。未使用 WINDOW 配对。本次未删除任何旧 BLOCKED 目录，也未执行旧 Pedestal runner 的哈希流程。
+
+## 实际执行
+
+Locke在产品`ed9301d2`同一源码、冻结测试工件上独立执行，主控读取实际result/test.log核对：
+
+| 运行 | 编译/运行退出 | 结果 |
+|---|---|---|
+| 当前owner | 0/0 | 406检查/0失败，其中新增owner89/0、原个人失败补发77/0 |
+| LegacyOwnerTracking | 0/1 | 406/29；全部29在owner组89/29，原个人77/0；空error且完整总结 |
+| WithLegacyPersonalLootFailure | 0/1 | 403/43；原个人77/42、owner86/1，地面失败捕到旧throw后continue少3断言，少跑不算通过 |
+
+TEMP目录分别`etgm1166-owner-current-4e1c29a8e8884ed5ad1ffa5a46019160`、`etgm1166-owner-legacy-6e35c4b3f0ea4030bc8fb0341722cfa6`、`etgm1166-owner-null-failure-ccd035c5d78a4232a9f39eb09f9da76c`。各源/EXE已按入口清理，保result及小日志；失败仍记录FAILED，不改为产品通过。
+
+独立完整编译526源/63PNG/18refs，0错103警告，输出`etgm1166-build-5517da67805249508e60f6ed218528a3/result.json`；Jail实际分发/恢复回归22case92/0/0infra，`etgm-npc-jail-key-tests-d41b23c3853a4ae68e9d8def1552a134/result.json`，compile/test均0。两入口生成物已清。没有重跑本票未改的资格与Spice，原结果按原提交保留。
