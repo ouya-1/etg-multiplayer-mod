@@ -44,7 +44,7 @@ namespace EtgMultiplayer
         // Client 11 binds native currency to its applied in-memory income cut.
         // Older client snapshots may contain credits above their stored watermark.
         // Client 12 adds the participant's native save slot; income 10 and NPC 2 stay unchanged.
-        // Client 17 adds the Winchester game tail after Gun Soul; CJ15/CJ16 are refused.
+        // Client 17 adds the Winchester game tail after Gun Soul; CJ16 is accepted without that tail.
         // Client 16 adds the participant's Gun Soul snapshot after the NPC sections.
         // Client 15 has no Gun Soul tail and is refused, not decoded as CJ16.
         // Host 15 adds each participant's Gun Soul snapshot after the vitals record.
