@@ -8,6 +8,11 @@ using HarmonyLib;
 
 namespace UnityEngine
 {
+    public class GameObject
+    {
+        public PickupObject pickup;
+        public T GetComponent<T>() where T : class { return pickup as T; }
+    }
     public static class Time { public static float unscaledTime; }
     public static class Mathf
     {
@@ -21,6 +26,7 @@ public class GameManager
     public static bool HasInstance { get { return true; } }
     public PlayerController PrimaryPlayer = new PlayerController(), SecondaryPlayer;
     public Dungeon Dungeon = new Dungeon();
+    public readonly RewardManager RewardManager = new RewardManager();
     public bool coop;
 }
 public class Dungeon { public int BossMasteryTokenItemId = 900; }
@@ -39,6 +45,7 @@ public class PickupObject
     public EncounterTrackable trackable = new EncounterTrackable();
     public T GetComponent<T>() where T : class { return trackable as T; }
 }
+public class SevenLeafCloverItem : PickupObject { }
 public class SpiceItem : PickupObject
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -53,6 +60,8 @@ public class PickupObjectDatabase
 }
 public class GenericLootTable
 {
+    public readonly List<WeightedGameObject> items = new List<WeightedGameObject>();
+    public List<WeightedGameObject> GetCompiledRawItems() { return items; }
     [MethodImpl(MethodImplOptions.NoInlining)]
     public int GetCompiledCollection(bool allowSpice = true)
     {
@@ -65,6 +74,13 @@ public class GenericLootTable
         return count;
     }
 }
+public class DungeonPrerequisite { public bool CheckConditionsFulfilled() { return true; } }
+public class WeightedGameObject
+{
+    public UnityEngine.GameObject gameObject;
+    public float weight = 1f;
+    public DungeonPrerequisite[] additionalPrerequisites;
+}
 public class LootData
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -72,6 +88,7 @@ public class LootData
 }
 public class RewardManager
 {
+    public readonly GenericLootTable GunsLootTable = new GenericLootTable(), ItemsLootTable = new GenericLootTable();
     [MethodImpl(MethodImplOptions.NoInlining)]
     public bool GetItemForPlayer(PlayerController player, bool ignorePlayerTraits = false)
     { return !ignorePlayerTraits && player != null && player.spiceCount > 0; }
@@ -96,6 +113,8 @@ namespace EtgMultiplayer
             public int assignedSlot;
             public byte spiceStage;
             public uint spiceSequence, originBinding = 1;
+            public bool hasClover;
+            public uint cloverSequence;
             public Guid incarnationId;
             public bool recoveryRequired;
             public float lastRx;
@@ -105,6 +124,11 @@ namespace EtgMultiplayer
         }
         // ReleasePeerOrigin also clears the accepted Superhot state; this slice does not execute it.
         private sealed class SuperhotSample { }
+        private sealed class AdrenalineRoomState
+        {
+            public readonly Dictionary<uint, uint> RemoteAttempts = new Dictionary<uint, uint>();
+        }
+        private readonly Dictionary<int, AdrenalineRoomState> adrenalineRooms = new Dictionary<int, AdrenalineRoomState>();
         private sealed class Bindings { public void Release(uint binding) { } }
         private readonly Bindings originBindings = new Bindings();
         private readonly Dictionary<int, Peer> peers = new Dictionary<int, Peer>();
@@ -118,6 +142,19 @@ namespace EtgMultiplayer
         { public uint epoch = 123; public int generation = 2, seed = 40; public string scene = "tt_castle"; }
         private FloorDescriptor currentFloorDescriptor = new FloorDescriptor();
         private bool generationAssemblyOpen, clientGenAuthComplete = true, pendingFoyerRestart;
+        private bool generationRemoteClover, hostContinuationPending;
+        private HostCheckpoint continuingHostCheckpoint;
+        private sealed class HostCheckpoint
+        {
+            public readonly Dictionary<int, CheckpointPlayer> players = new Dictionary<int, CheckpointPlayer>();
+        }
+        private sealed class CheckpointPlayer { public RecoveryInventory inventory; }
+        private sealed class RecoveryInventory
+        {
+            public readonly List<RecoveryEquipment> passives = new List<RecoveryEquipment>();
+        }
+        private sealed class RecoveryEquipment { public PickupState state; }
+        private bool RemoteTeamHasClover() { return false; }
         private object generationAssemblyDungeon;
         private Dictionary<string, string> hostAssemblyReads;
         private int hostAssemblyReadsFloor = -1, hostDungeonLayoutFloor = 2, hostDungeonLayoutSeed = 40;
@@ -282,6 +319,9 @@ namespace EtgMultiplayer
             foreach (PickupObject.ItemQuality quality in new PickupObject.ItemQuality[] {
                 PickupObject.ItemQuality.B, PickupObject.ItemQuality.A, PickupObject.ItemQuality.S })
                 PickupObjectDatabase.Instance.Objects.Add(new PickupObject { PickupObjectId = 100 + (int)quality, kind = 3, quality = quality });
+            foreach (PickupObject pickup in PickupObjectDatabase.Instance.Objects)
+                GameManager.Instance.RewardManager.ItemsLootTable.items.Add(new WeightedGameObject {
+                    gameObject = new UnityEngine.GameObject { pickup = pickup } });
             PickupState original = new PickupState { pickupId = 276, kind = 3 };
             Instance = host;
             for (int slot = 0; slot <= 3; slot++)
