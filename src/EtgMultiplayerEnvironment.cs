@@ -401,6 +401,7 @@ namespace EtgMultiplayer
                         || request.packet[25] == TorchWire.EnvironmentKind
                         || request.packet[25] == DemonFaceWaterWire.EnvironmentKind
                         || request.packet[25] == NpcBlocknerWire.EnvironmentKind
+                        || request.packet[25] == BigShotgunEnvironmentKind
                         || request.personalVariant != null
                         || request.packet[24] == EnvironmentTruthChestUnsealed) && queue.connection != null)
                         queue.connection.environmentLedger.Update(request.txn, EnvironmentAckUnknown);
@@ -425,6 +426,12 @@ namespace EtgMultiplayer
                     if (answer == EnvironmentAckBusy) answer = EnvironmentAckUnknown;
                     queue.connection.environmentLedger.Update(request.txn, answer);
                     SendEnvironmentAck(request.source, answer, request.txn, id, 0f);
+                }
+                else if (request.packet[25] == BigShotgunEnvironmentKind)
+                {
+                    byte answer = ApplyBigShotgunRequest(request.packet);
+                    queue.connection.environmentLedger.Update(request.txn, answer);
+                    SendEnvironmentAck(request.source, answer, request.txn, BitConverter.ToInt32(request.packet, 8), 0f);
                 }
                 else if (request.packet[25] == NpcBlocknerWire.EnvironmentKind)
                 {
@@ -1245,6 +1252,8 @@ namespace EtgMultiplayer
             }
             bool fireplace = packet[25] == FireplaceWire.EnvironmentKind;
             bool blockner = packet[25] == NpcBlocknerWire.EnvironmentKind;
+            bool bigShotgun = packet[25] == BigShotgunEnvironmentKind;
+            if (bigShotgun && packet[5] != connection.assignedSlot) return;
             if (blockner && (packet[24] != EnvironmentTrapRequest || packet[5] != connection.assignedSlot)) return;
             bool kickable = packet[25] == KickableWire.EnvironmentKind;
             bool torch = packet[25] == TorchWire.EnvironmentKind;
@@ -1270,9 +1279,9 @@ namespace EtgMultiplayer
             Vector2 position = torch ? new Vector2(torchValue.X, torchValue.Y)
                 : demonFace ? new Vector2(water.X, water.Y)
                 : new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
-            if (!torch && !demonFace && (id <= 0 || kind < EnvironmentMinor || (!fireplace && !kickable && !blockner && kind > EnvironmentTrap) || txn == 0
+            if (!torch && !demonFace && ((bigShotgun ? id < 0 : id <= 0) || kind < EnvironmentMinor || (!fireplace && !kickable && !blockner && !bigShotgun && kind > EnvironmentTrap) || txn == 0
                 || !IsFinite(position.x) || !IsFinite(position.y))) return;
-            if (status == EnvironmentTrapRequest && kind != EnvironmentTrap && !fireplace && !kickable && !demonFace && !blockner) return;
+            if (status == EnvironmentTrapRequest && kind != EnvironmentTrap && !fireplace && !kickable && !demonFace && !blockner && !bigShotgun) return;
             if (status == EnvironmentFlipRequest)
             {
                 // A flip names its object kind and the direction its own trigger resolved; anything else
@@ -1321,7 +1330,7 @@ namespace EtgMultiplayer
             // overflow its reliable capacity (plan 7.2) while honest requests
             // waited a frame each behind dead work.  No native call runs here:
             // every branch is a dictionary lookup or a flag test.
-            if (!fireplace && !kickable && !torch && !demonFace && !truthChest && !blockner && EnvironmentRequestAnswersWithoutWork(id, kind))
+            if (!fireplace && !kickable && !torch && !demonFace && !truthChest && !blockner && !bigShotgun && EnvironmentRequestAnswersWithoutWork(id, kind))
             {
                 environmentTerminalAtAdmission++;
                 ReplyEnvironmentTerminalState(id, txn, connection.handle);
@@ -1336,7 +1345,7 @@ namespace EtgMultiplayer
             }
             environmentRequestsDeferred++;
             connection.environmentInFlight++;
-            ledger.Admit(txn, fireplace || kickable || torch || demonFace || truthChest || blockner ? EnvironmentAckBusy : EnvironmentAckApplied);
+            ledger.Admit(txn, fireplace || kickable || torch || demonFace || truthChest || blockner || bigShotgun ? EnvironmentAckBusy : EnvironmentAckApplied);
             PendingEnvironmentRequest pending = new PendingEnvironmentRequest();
             pending.torch = torchValue;
             pending.demonFaceWater = water;
@@ -2173,6 +2182,7 @@ namespace EtgMultiplayer
             }
             if (!pendingEnvironmentRequests.TryGetValue(txn, out pending)) return;
             pendingEnvironmentRequests.Remove(txn);
+            if (pending.packet[25] == BigShotgunEnvironmentKind) CompleteBigShotgun(txn, status);
             if (IsNpcPersonalVariantPacket(pending.packet)) CompleteNpcPersonalVariant(txn, status);
             if (status == EnvironmentAckApplied || status == EnvironmentAckTerminal)
             {
@@ -2191,6 +2201,7 @@ namespace EtgMultiplayer
             List<uint> answered = null;
             foreach (KeyValuePair<uint, ClientEnvironmentRequest> request in pendingEnvironmentRequests)
                 if (request.Value.id == id && !IsNpcPersonalVariantPacket(request.Value.packet)
+                    && request.Value.packet[25] != BigShotgunEnvironmentKind
                     && (status == 0 || request.Value.packet[24] == status))
                 {
                     if (answered == null) answered = new List<uint>();
@@ -2201,6 +2212,7 @@ namespace EtgMultiplayer
             {
                 byte[] packet = pendingEnvironmentSends[i];
                 if (BitConverter.ToInt32(packet, 8) == id
+                    && packet[25] != BigShotgunEnvironmentKind
                     && (status != 0 ? packet[24] == status : IsTerminalEnvironmentRequest(packet)))
                 {
                     pendingEnvironmentSends.RemoveAt(i);
@@ -2604,6 +2616,7 @@ namespace EtgMultiplayer
             {
                 ClientEnvironmentRequest request = pendingEnvironmentRequests[expired[i]];
                 pendingEnvironmentRequests.Remove(expired[i]);
+                if (request.packet[25] == BigShotgunEnvironmentKind) CompleteBigShotgun(request.txn, 0);
                 if (IsNpcPersonalVariantPacket(request.packet)) CompleteNpcPersonalVariant(request.txn, 0);
                 // A request that ran out of time is a failure, not a success:
                 // count it and report it without pretending the host answered.
@@ -3757,6 +3770,7 @@ namespace EtgMultiplayer
 
         private void ClearEnvironmentState()
         {
+            ClearBigShotgun();
             ClearNpcBlockner();
             ClearNpcTutorial();
             ClearSellPresentation();
