@@ -163,6 +163,43 @@ namespace EtgMultiplayer
         public static IEnumerable<CodeInstruction> CoopChestTranspiler(IEnumerable<CodeInstruction> instructions,
             MethodBase __originalMethod)
         {
+            if (__originalMethod.Name == "OnBroken")
+            {
+                List<CodeInstruction> code = new List<CodeInstruction>();
+                foreach (CodeInstruction instruction in instructions) code.Add(new CodeInstruction(instruction));
+                MethodInfo give = AccessTools.Method(typeof(Chest), "GiveCoopPartnerBack", new Type[] { typeof(bool) });
+                MethodInfo start = AccessTools.Method(typeof(MonoBehaviour), "StartCoroutine", new Type[] { typeof(IEnumerator) });
+                MethodInfo typeFromHandle = AccessTools.Method(typeof(Type), "GetTypeFromHandle");
+                MethodInfo flag = AccessTools.Method(typeof(PassiveItem), "IsFlagSetAtAll", new Type[] { typeof(Type) });
+                int giveIndex = code.FindIndex(delegate(CodeInstruction instruction) { return instruction.Calls(give); });
+                if (giveIndex < 0 || giveIndex + 6 >= code.Count
+                    || giveIndex != code.FindLastIndex(delegate(CodeInstruction instruction) { return instruction.Calls(give); })
+                    || !code[giveIndex + 1].Calls(start) || code[giveIndex + 2].opcode != OpCodes.Pop
+                    || (code[giveIndex + 3].opcode != OpCodes.Br && code[giveIndex + 3].opcode != OpCodes.Br_S)
+                    || !(code[giveIndex + 3].operand is Label)
+                    || code[giveIndex + 4].opcode != OpCodes.Ldtoken
+                    || !Equals(code[giveIndex + 4].operand, typeof(ChestBrokenImprovementItem))
+                    || !code[giveIndex + 5].Calls(typeFromHandle) || !code[giveIndex + 6].Calls(flag))
+                    throw new InvalidOperationException("Chest.OnBroken reward branch not found");
+                int rewardStart = giveIndex + 4;
+                Label callback = (Label)code[giveIndex + 3].operand;
+                int callbackStart = code.FindIndex(delegate(CodeInstruction instruction) { return instruction.labels.Contains(callback); });
+                MethodInfo allPlayers = AccessTools.PropertyGetter(typeof(GameManager), "AllPlayers");
+                FieldInfo onChestBroken = AccessTools.Field(typeof(PlayerController), "OnChestBroken");
+                if (callbackStart <= rewardStart || code[callbackStart].opcode != OpCodes.Ldc_I4_0
+                    || code.FindIndex(callbackStart, delegate(CodeInstruction instruction) { return instruction.Calls(allPlayers); }) < 0
+                    || code.FindIndex(callbackStart, delegate(CodeInstruction instruction) {
+                        return instruction.opcode == OpCodes.Ldfld && Equals(instruction.operand, onChestBroken);
+                    }) < 0)
+                    throw new InvalidOperationException("Chest.OnBroken callback initialization not found");
+                CodeInstruction load = new CodeInstruction(OpCodes.Ldarg_0);
+                load.labels.AddRange(code[rewardStart].labels);
+                code[rewardStart].labels.Clear();
+                code.InsertRange(rewardStart, new CodeInstruction[] { load,
+                    new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(EtgMultiplayerPlugin), "ShouldSkipReplayedChestRewards")),
+                    new CodeInstruction(OpCodes.Brtrue, callback) });
+                instructions = code;
+            }
             MethodInfo gameType = AccessTools.PropertyGetter(typeof(GameManager), "CurrentGameType");
             MethodInfo living = AccessTools.PropertyGetter(typeof(GameManager), "NumberOfLivingPlayers");
             MethodInfo other = AccessTools.Method(typeof(GameManager), "GetOtherPlayer");
@@ -190,6 +227,13 @@ namespace EtgMultiplayer
                 }
                 yield return instruction;
             }
+        }
+
+        public static bool ShouldSkipReplayedChestRewards(Chest chest)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin != null && plugin.sessionStarted && plugin.IsClient && plugin.replayingEnvironment
+                && !plugin.replayingCoopChestBreak && !IsNpcPersonalReward(chest);
         }
 
         public static GameManager.GameType CoopChestInitializationGameType(GameManager game)
