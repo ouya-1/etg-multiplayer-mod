@@ -5,7 +5,7 @@
 - 测试基线 `2fc7b4e8`，分支 `test/712-token-20261117-codex`。
 - 隔离测试树：`C:\Users\admin\AppData\Local\Temp\etgm-712-token-tests-20261117-codex`。
 - 产品输入：`C:\Users\admin\AppData\Local\Temp\etgm-712-tests-20261116-codex\src`，由主维护。
-- 本子任务只修改 `RainbowLootTests.cs`、`test_rainbow_loot.ps1`、`test_npc_jail_key.ps1`、`PedestalTests.cs` 与本文，不改产品源码。四个测试文件已冻结，编译和行为交 Locke；本编辑任务未运行编译、行为、实机或远端操作，未提交。
+- 测试作者只修改 `RainbowLootTests.cs`、`test_rainbow_loot.ps1`、`test_npc_jail_key.ps1`、`PedestalTests.cs` 与本文，不改产品源码。测试提交 `28db6e16` 已正常合入产品候选；编译和行为由 Locke 独立执行，作者未运行。
 
 ## 实际方法与断言
 
@@ -53,3 +53,11 @@ pwsh -NoProfile -File "$tokenTests\tests\test_rainbow_loot.ps1" -SourceDirectory
 ```
 
 Jail runner 的 `SourceDirectory` 接受仓库根，与 Rainbow 接受 src 不同；按执行者已有 GameDirectory/DecompiledRoot 输入运行，本轮仅补其产品字段依赖。未使用 WINDOW；未删除旧 BLOCKED 目录。旧 outcome 重放、完整防二领、Unity、Steam、基座原生显示、真实多人及全流程均不在本次验收范围。
+
+## #1170 实际执行
+
+产品提交 `0e17854c`，测试合并 `b2c3f154`；Locke独立执行当前448/0、固定旧控448/17，均成功编译、完整总结、error=null。新token42/0与42/17，原个人77/0、owner89/0均保持。17项均属token；三类“重复登记不消耗序号”组合断言也检查缓存总数，旧失败是先前两个实例共用一个缓存的后果，不据此声称旧对象去重失效。不同独立抽取仍允许同物。
+
+Jail22case/92checks/0失败/0infra。完整产品526源码/63PNG/18引用，编译0错103警告。模型编译当前/旧控各30警告，Jail51警告；这些不是实机验收。
+
+输出根均为`%TEMP%`：当前`etgm1170-token-current-aea960bc676f44d995a07c07c9922e24`、旧控`etgm1170-token-legacy-c986f7df9b93452db8e22e94d0b9b9ef`、Jail`etgm-npc-jail-key-tests-57dbf1a57b5f4fc6956b38e0fdb351df`、full`etgm1170-build-5a37b57499d9495192f213dc978ff0de`。各保result/编译与运行日志，实际命令在当前目录execution.json；生成源/二进制由入口删除，旧清理拒绝未重试。
