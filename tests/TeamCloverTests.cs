@@ -123,7 +123,7 @@ namespace EtgMultiplayer
             Check(peer.hasClover && TeamFlag(host), "team-pickup-report-consumed-by-host-or");
             CheckTeamLifecycleChest(host, true, "pickup");
             Activate(client);
-            item.Drop(client.fixturePlayer);
+            client.fixturePlayer.CallerDrop(item);
             byte[] dropped = client.LatestReport();
             Check(client.sentReports.Count == 2 && dropped[6] == 0 && !PassiveItem.LocalFlag,
                 "team-drop-postfix-publishes-native-cleared-flag");
@@ -144,7 +144,7 @@ namespace EtgMultiplayer
             SevenLeafCloverItem first = new SevenLeafCloverItem(), second = new SevenLeafCloverItem();
             first.Pickup(client.fixturePlayer);
             second.Pickup(client.fixturePlayer);
-            first.Drop(client.fixturePlayer);
+            client.fixturePlayer.CallerDrop(first);
             Check(client.LatestReport()[6] == 1 && PassiveItem.ActiveFlagItems[client.fixturePlayer][typeof(SevenLeafCloverItem)] == 1,
                 "team-dropping-one-of-two-local-clovers-keeps-native-flag");
             host.Deliver(client.LatestReport(), peer, peer.originBinding);
@@ -156,11 +156,11 @@ namespace EtgMultiplayer
             otherItem.Pickup(otherHolder.fixturePlayer);
             host.Deliver(otherHolder.LatestReport(), remaining, remaining.originBinding);
             Activate(client);
-            second.Drop(client.fixturePlayer);
+            client.fixturePlayer.CallerDrop(second);
             host.Deliver(client.LatestReport(), peer, peer.originBinding);
             Check(!peer.hasClover && remaining.hasClover && TeamFlag(host), "team-one-remote-holder-dropping-preserves-other-holder");
             Activate(otherHolder);
-            otherItem.Drop(otherHolder.fixturePlayer);
+            otherHolder.fixturePlayer.CallerDrop(otherItem);
             host.Deliver(otherHolder.LatestReport(), remaining, remaining.originBinding);
             Check(!TeamFlag(host), "team-final-remote-holder-dropping-clears-or");
         }
@@ -189,7 +189,7 @@ namespace EtgMultiplayer
             host.Deliver(duplicate, peer, peer.originBinding);
             Check(peer.hasClover && peer.cloverSequence == 2, "team-duplicate-sequence-does-not-overwrite");
             Activate(client);
-            item.Drop(client.fixturePlayer);
+            client.fixturePlayer.CallerDrop(item);
             host.Deliver(client.LatestReport(), peer, peer.originBinding);
             host.Deliver(held, peer, peer.originBinding);
             Check(!peer.hasClover && peer.cloverSequence == 3, "team-older-true-cannot-resurrect-dropped-clover");
@@ -200,7 +200,7 @@ namespace EtgMultiplayer
                 if (fault == "magic") bad[0] ^= 1;
                 if (fault == "slot-zero") bad[5] = 0;
                 if (fault == "slot-large") bad[5] = 4;
-                if (fault == "flag") bad[6] = 2;
+                if (fault == "flag") bad[6] = 8;
                 if (fault == "revision") bad[7]--;
                 if (fault == "sequence-zero") Array.Clear(bad, 8, 4);
                 Check(!IsCompletePacket(bad), "team-packet-boundary-rejects-" + fault);
@@ -398,7 +398,7 @@ namespace EtgMultiplayer
                 host.OpenGenerationDiag();
                 Check(TeamFlag(host) == initiallyHeld, "team-generation-captures-opening-remote-or-" + initiallyHeld);
                 Activate(client);
-                if (initiallyHeld) item.Drop(client.fixturePlayer); else item.Pickup(client.fixturePlayer);
+                if (initiallyHeld) client.fixturePlayer.CallerDrop(item); else item.Pickup(client.fixturePlayer);
                 host.Deliver(client.LatestReport(), peer, peer.originBinding);
                 Check(peer.hasClover == !initiallyHeld && TeamFlag(host) == initiallyHeld,
                     "team-new-report-does-not-change-open-generation-" + initiallyHeld);

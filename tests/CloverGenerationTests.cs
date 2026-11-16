@@ -12,6 +12,16 @@ using UnityEngine;
 
 namespace UnityEngine
 {
+    public class Object
+    {
+        public bool destroyed;
+        public static implicit operator bool(Object value) { return value != null && !value.destroyed; }
+        public static void Destroy(Object value)
+        {
+            AccessTools.Method(value.GetType(), "OnDestroy").Invoke(value, null);
+            value.destroyed = true;
+        }
+    }
     public struct Vector2
     {
         public float x, y;
@@ -27,7 +37,7 @@ namespace UnityEngine
         public static Vector3 operator +(Vector3 left, Vector3 right) { return new Vector3(left.x + right.x, left.y + right.y); }
         public RoomHandler GetAbsoluteRoom() { return DungeonPlaceableUtility.Room; }
     }
-    public class Transform { public Vector3 position; }
+    public class Transform { public Vector3 position; public Transform parent; }
     public class Component
     {
         private static int nextInstance;
@@ -38,8 +48,10 @@ namespace UnityEngine
     public class GameObject
     {
         public Chest chest;
-        public Transform transform { get { return chest.transform; } }
+        private readonly Transform attachedTransform = new Transform();
+        public Transform transform { get { return chest == null ? attachedTransform : chest.transform; } }
         public T GetComponent<T>() where T : class { return chest as T; }
+        public T GetComponentInChildren<T>() where T : new() { return new T(); }
     }
     public static class Mathf
     {
@@ -84,6 +96,14 @@ public class GameManager
     public Dungeon Dungeon = new Dungeon();
 }
 public class OtherPassiveItem { }
+public partial class BankBagItem : PassiveItem
+{
+    public GameObject AttachmentObject = new GameObject();
+    private GameObject instanceAttachment;
+    private tk2dSprite instanceAttachmentSprite;
+    public int DamageCallbacks;
+    private void HandlePlayerDamaged(PlayerController player) { DamageCallbacks++; }
+}
 public partial class PassiveItem : PickupObject
 {
     public static readonly Dictionary<PlayerController, Dictionary<Type, int>> ActiveFlagItems = new Dictionary<PlayerController, Dictionary<Type, int>>();
@@ -97,20 +117,65 @@ public partial class PassiveItem : PickupObject
     public static bool IsFlagSetAtAll(Type itemType) { OriginalCalls++; return NativeIsFlagSetAtAll(itemType); }
     protected bool m_pickedUp, m_pickedUpThisRun;
     protected PlayerController m_owner;
-    public virtual void Pickup(PlayerController player) { m_pickedUp = true; m_owner = player; }
-    public virtual DebrisObject Drop(PlayerController player) { m_pickedUp = false; return new DebrisObject(); }
-    protected virtual void OnDestroy() { m_pickedUp = false; }
+    public PlayerController Owner { get { return m_owner; } }
+    public bool PickedUp { get { return m_pickedUp; } }
+    public PlayerController OwnerAtDisable;
+    public virtual void Pickup(PlayerController player)
+    {
+        m_pickedUp = true;
+        m_owner = player;
+        player.passiveItems.Add(this);
+    }
+    public virtual DebrisObject Drop(PlayerController player)
+    {
+        m_pickedUp = false;
+        DisableEffect(player);
+        m_owner = null;
+        return new DebrisObject { item = this };
+    }
+    protected void DisableEffect(PlayerController player) { OwnerAtDisable = player; }
+    private void GetRidOfMinimapIcon() { }
 }
-public class PlayerController
+public partial class PlayerController : UnityEngine.Object
 {
+    public readonly List<PassiveItem> passiveItems = new List<PassiveItem>();
+    public DebrisObject CallerDrop(PassiveItem item)
+    {
+        passiveItems.Remove(item);
+        return item.Drop(this);
+    }
     public HealthHaver healthHaver = new HealthHaver();
     public object specRigidbody = new object();
     public RoomHandler CurrentRoom = new RoomHandler();
+    public Action<PlayerController> OnReceivedDamage;
+    public tk2dSprite sprite = new tk2dSprite();
+    public PlayerStats stats = new PlayerStats();
+    public int AttachmentRegistrations, AttachmentRemovals;
+    public GameObject RegisterAttachedObject(GameObject prefab, string anchor)
+    {
+        AttachmentRegistrations++;
+        return new GameObject();
+    }
+    public void DeregisterAttachedObject(GameObject attachment) { AttachmentRemovals++; }
+}
+public class tk2dSprite { public Transform transform = new Transform(); }
+public static class Minimap { public static bool HasInstance; }
+public class PlayerStats
+{
+    public int Recalculations;
+    public void RecalculateStats(PlayerController player) { Recalculations++; }
+}
+public class GameUIRoot
+{
+    public static GameUIRoot Instance = new GameUIRoot();
+    public int RemovedPassives;
+    public void RemovePassiveItemFromDock(PassiveItem item) { RemovedPassives++; }
 }
 public class HealthHaver { public bool IsDead; }
 public class DebrisObject
 {
-    public T GetComponent<T>() where T : new() { return new T(); }
+    public PassiveItem item;
+    public T GetComponent<T>() where T : class, new() { return item as T ?? new T(); }
 }
 public enum GungeonFlags { SYNERGRACE_UNLOCKED }
 public enum TrackedStats { Value }
@@ -124,7 +189,11 @@ public class GameStatsManager
     [MethodImpl(MethodImplOptions.NoInlining)]
     public bool GetFlag(GungeonFlags flag) { return false; }
 }
-public class PickupObject { public enum ItemQuality { EXCLUDED = -100, SPECIAL = -50, COMMON = 0, D, C, B, A, S } }
+public class PickupObject : UnityEngine.Object
+{
+    public enum ItemQuality { EXCLUDED = -100, SPECIAL = -50, COMMON = 0, D, C, B, A, S }
+    protected virtual void OnDestroy() { }
+}
 public class Chest : Component
 {
     public enum GeneralChestType { WEAPON, ITEM }
@@ -490,6 +559,7 @@ namespace EtgMultiplayer
         {
             Harmony harmony = new Harmony("etgm.clover974." + variant);
             Start(false, true).InstallGenerationAuthorityHooks(harmony);
+            if (variant.StartsWith("reward-", StringComparison.Ordinal)) return RunRewardPassives(harmony, variant);
             if (variant.StartsWith("team-", StringComparison.Ordinal)) return RunTeam(harmony, variant);
             MethodInfo predicate = AccessTools.Method(typeof(PassiveItem), "IsFlagSetAtAll");
             Patches hooks = Harmony.GetPatchInfo(predicate);
