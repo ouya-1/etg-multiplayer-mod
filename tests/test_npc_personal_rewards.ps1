@@ -1,15 +1,17 @@
 param(
     [Parameter(Mandatory)][string]$GameDirectory,
     [Parameter(Mandatory)][string]$DecompiledRoot,
+    [string]$SourceDirectory = (Split-Path -Parent $PSScriptRoot),
     [Alias('MainSourceRevision')][string]$SourceRevision,
-    [ValidateSet('all', 'manservantes', 'manuel')][string]$Case = 'all',
+    [ValidateSet('all', 'manservantes', 'manuel', 'rat')][string]$Case = 'all',
     [ValidateSet('none', 'gun-transient-flag', 'deserialize-spawn', 'drop-cache-lost', 'gift-source-lost',
-        'mimic-owner-lost', 'glitch-native-skipped', 'unknown-retry')][string]$Mutation = 'none',
+        'mimic-owner-lost', 'glitch-native-skipped', 'unknown-retry', 'rat-source-lost')][string]$Mutation = 'none',
     [string]$OutputDirectory = (Join-Path ([IO.Path]::GetTempPath()) ('etgm-npc-personal-check-' + [guid]::NewGuid().ToString('N')))
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required; invoke with -NoProfile' }
-$project = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
+$project = (Resolve-Path -LiteralPath $SourceDirectory).Path
+if ($Mutation -eq 'rat-source-lost' -and $Case -ne 'rat') { throw 'RAT_MUTATION_REQUIRES_CASE_RAT' }
 $game = (Resolve-Path -LiteralPath $GameDirectory).Path
 $decompiled = (Resolve-Path -LiteralPath $DecompiledRoot).Path
 $core = Join-Path $game 'BepInEx/core'
@@ -169,7 +171,32 @@ foreach ($entry in @(
     $native += '}'
 }
 $native = $native -replace '\b(makeActive|doPoof|disablePostprocessing):\s*', ''
+if ($Case -eq 'rat') {
+    $native = 'using HutongGames.PlayMaker.Actions; ' + $native
+    $pickupNative = [IO.File]::ReadAllText((Join-Path $decompiled 'PickupObject.cs'))
+    $native += 'public partial class PickupObject {'
+    foreach ($signature in @('protected bool ShouldBeTakenByRat(', 'protected IEnumerator HandleRatTheft(', 'protected void OnSharedPickup(')) {
+        $native += $attribute + (Extract $pickupNative $signature)
+    }
+    $native += '} public partial class PassiveItem {'
+    $passiveNative = [IO.File]::ReadAllText((Join-Path $decompiled 'PassiveItem.cs'))
+    foreach ($signature in @('public static void IncrementFlag(', 'public static void DecrementFlag(', 'public static bool IsFlagSetAtAll(', 'public static bool IsFlagSetForCharacter(')) {
+        $native += $attribute + (Extract $passiveNative $signature)
+    }
+    $native += '} namespace HutongGames.PlayMaker.Actions { public partial class ThievingRatGrabby {'
+    $ratNative = [IO.File]::ReadAllText((Join-Path $decompiled 'HutongGames.PlayMaker.Actions/ThievingRatGrabby.cs'))
+    foreach ($signature in @('public override void Awake(', 'public override void OnEnter(', 'private IEnumerator HandleGrabby(', 'public override void OnLateUpdate(')) {
+        $native += $attribute + (Extract $ratNative $signature)
+    }
+    $native = $native.Replace('base.encounterTrackable', 'encounterTrackable')
+    $native += '}}'
+}
 switch ($Mutation) {
+    'rat-source-lost' {
+        $before = 'replacement = "NpcPersonalRatSpawnItem";'
+        if ([regex]::Matches($personal, [regex]::Escape($before)).Count -ne 1) { throw 'MUTATION_TARGET_NOT_UNIQUE' }
+        $personal = $personal.Replace($before, 'replacement = null;')
+    }
     'gun-transient-flag' {
         $before = 'gun != null && gun.HasBeenPickedUp'
         if (-not $personal.Contains($before)) { throw 'MUTATION_TARGET_MISSING' }
@@ -215,6 +242,7 @@ foreach ($path in (@($fixture, $compiler, $nativeAssembly) + @($dependencies | F
 }
 $scratch = @('NativeMethods.cs', 'ProductMethods.cs', 'PersonalRewards.cs', 'NpcPersonalRewardTests.cs',
     'TransactionLedger.cs', 'NpcPersonalRewardTests.exe') + $dependencies
+if ($Case -eq 'rat') { $scratch += 'NpcRatRewardTests.cs' }
 $processes = [Collections.Generic.List[System.Diagnostics.Process]]::new()
 $report = [ordered]@{
     issue = 1059; status = 'NOT_RUN'; sourceDirectory = $project; case = $Case
@@ -271,6 +299,24 @@ if ($Case -eq 'manuel') {
         'Host Scan executes actual TickGroundLootSweep; client Scan directly invokes actual ObserveLocalDrop. Neither is native scene discovery or network scheduling.'
     )
 }
+if ($Case -eq 'rat') {
+    $report.issue = 1128
+    $report.scope = 'rat-personal-reward-inheritance'
+    $report.candidateStatus = 'SCOPED_FIXTURE_ONLY_NOT_NATIVE_ACCEPTANCE'
+    $report.sourceHead = (& git -C $project rev-parse HEAD)
+    $report.fixtureDirectory = $PSScriptRoot
+    $report.knownGap = 'Only rat cases run; native scene/FSM scheduling, random loot selection, Unity physics, network delivery and storage remain modeled. SourceRevision selects product only.'
+    $report.boundaries = @(
+        'NPC Lost Adventurer gift uses actual SpawnPickup.OnEnter, TryGivePrefabToPlayer and SpewLoot; the positive source is attached by the actual personal installer and Harmony transpilers, never manually constructed.'
+        'Complete native PickupObject.ShouldBeTakenByRat/HandleRatTheft and ThievingRatGrabby.Awake/OnEnter/OnLateUpdate/HandleGrabby are extracted. Native HandleRatTheft instantiates a modeled prefab and assigns TargetObject by walking its FSM actions.'
+        'The modeled prefab clones one Grabby state/action. The driver schedules that state and destroys the rat after Finish; it does not execute PlayMaker pathfinding or the actual resource graph. Source asset/IL evidence is documented separately.'
+        'Native SpawnItem is executed. Existing fixture SpawnInternal invokes modeled grounded Gun.DropGun; actual product postfix/ObserveLocalDrop/GroundedLocalDrop run synchronously. Client unclaimed gun deletion and host shared-world registration are separate predicates.'
+        'Host first sweep executes actual TickGroundLootSweep with modeled discovery; client non-gun observation calls actual ObserveLocalDrop explicitly. World reroll/publication and transport are existing counters, not actual random rolls or packets.'
+        'Native Gun/PlayerItem Pickup and PlayerItem/PlayerController Drop run; gun drop physics, active capacity, room/distance inputs, sprite positions and fixed same-kind/quality reward pool are controlled models. Passive flags use native helpers, not a simulated rat algorithm.'
+        'A supplementary nonempty-owner probe changes the owner on a real gift source; it is not evidence that a normally tracked remote-owner pickup can be stolen. It verifies inheritance and existing owner admission only.'
+        'No legacy 477/106, other mutations, full build, Unity, WINDOW, deployment, save writes or hashes.'
+    )
+}
 $failure = $null
 Write-Output "NPC_PERSONAL_OUTPUT=$out"
 $null = New-Item -ItemType Directory -Path $out
@@ -281,16 +327,21 @@ try {
     [IO.File]::WriteAllText((Join-Path $out 'PersonalRewards.cs'), $personal, [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $out 'TransactionLedger.cs'), (Source-Text 'src/EtgMultiplayerTransactionLedger.cs'), [Text.UTF8Encoding]::new($false))
     Copy-Item -LiteralPath $fixture -Destination $out
+    if ($Case -eq 'rat') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NpcRatRewardTests.cs') -Destination $out }
     foreach ($dependency in $dependencies) { Copy-Item -LiteralPath (Join-Path $core $dependency) -Destination $out }
     $exe = Join-Path $out 'NpcPersonalRewardTests.exe'
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-',
         '/r:System.dll', '/r:System.Core.dll', ('/r:"{0}"' -f (Join-Path $out '0Harmony.dll')),
         ('/r:"{0}"' -f (Join-Path $out 'Mono.Cecil.dll')), ('/out:"{0}"' -f $exe)) +
         @($scratch | Where-Object { $_.EndsWith('.cs') } | ForEach-Object { '"{0}"' -f (Join-Path $out $_) })
+    if ($Case -eq 'rat') { $arguments += '/define:NPC_RAT_FIXTURE' }
     $compile = Start-Process -FilePath $compiler -ArgumentList $arguments -WorkingDirectory $out -WindowStyle Hidden -Wait -PassThru `
         -RedirectStandardOutput (Join-Path $out 'compile.log') -RedirectStandardError (Join-Path $out 'compile.err.log')
     $processes.Add($compile)
     $report.compileExit = $compile.ExitCode
+    $compilerLog = [IO.File]::ReadAllText((Join-Path $out 'compile.log'))
+    $report.compilerWarnings = [regex]::Matches($compilerLog, '\bwarning CS\d+:').Count
+    $report.compilerErrors = [regex]::Matches($compilerLog, '\berror CS\d+:').Count
     if ($compile.ExitCode -ne 0) { throw 'NPC_PERSONAL_COMPILE_FAILED' }
     $test = Start-Process -FilePath $exe -ArgumentList @(('"{0}"' -f $nativeAssembly), $Case) -WorkingDirectory $out -WindowStyle Hidden -Wait -PassThru `
         -RedirectStandardOutput (Join-Path $out 'run.log') -RedirectStandardError (Join-Path $out 'run.err.log')
@@ -303,11 +354,17 @@ try {
     $report.checks = [int]$summary.Groups[1].Value
     $report.failures = [int]$summary.Groups[2].Value
     $report.errors = [int]$summary.Groups[3].Value
+    if ($Case -eq 'rat') {
+        $ratSummary = [regex]::Match($log, '(?m)^NPC-RAT cases=(\d+)\r?$')
+        if (-not $ratSummary.Success) { throw 'NPC_RAT_CASE_SUMMARY_MISSING' }
+        $report.cases = [int]$ratSummary.Groups[1].Value
+    }
     if ($report.checks -eq 0) { throw 'NPC_PERSONAL_NO_CHECKS' }
     $report.status = if ($report.errors -gt 0) { 'ERROR' }
         elseif ($test.ExitCode -eq 0 -and $report.failures -eq 0) { 'PASS_SCOPED' } else { 'FAIL' }
     if ($Mutation -ne 'none') {
         $expectedFailure = switch ($Mutation) {
+            'rat-source-lost' { 'FAIL rat replacement retains real gift source before first observation' }
             'gun-transient-flag' { 'FAIL acquired service reward reenters sharing 100' }
             'deserialize-spawn' { 'FAIL even held carrier deserialization only restores data' }
             'drop-cache-lost' { 'FAIL teleporter CopyStateFrom transfers personal cache before drop observation' }
@@ -330,8 +387,15 @@ try {
         Assert-NoReparse $out
         if ((Get-Acl -LiteralPath $out).Owner -ne $owner) { throw 'OUTPUT_OWNER_CHANGED' }
         foreach ($process in $processes) { if (-not $process.HasExited) { throw 'OWNED_PROCESS_RUNNING' } }
-        $consumers = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
-            $_.ProcessId -ne $PID -and
+        $snapshot = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+        $parentOf = @{}
+        foreach ($entry in $snapshot) { $parentOf[[int]$entry.ProcessId] = [int]$entry.ParentProcessId }
+        $ancestors = [Collections.Generic.HashSet[int]]::new()
+        $null = $ancestors.Add([int]$PID)
+        $cursor = $parentOf[[int]$PID]
+        while ($cursor -gt 0 -and $ancestors.Add($cursor)) { $cursor = $parentOf[$cursor] }
+        $consumers = @($snapshot | Where-Object {
+            -not $ancestors.Contains([int]$_.ProcessId) -and
             (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($out + '\', [StringComparison]::OrdinalIgnoreCase)) -or
              ($_.CommandLine -and $_.CommandLine.IndexOf($out, [StringComparison]::OrdinalIgnoreCase) -ge 0))
         })
@@ -355,6 +419,7 @@ try {
         $report.cleanupError = $_.Exception.Message
         if ($null -eq $failure) { $failure = $_ }
     }
+    $report.runnerExit = if ($null -ne $failure) { 1 } elseif ($Mutation -ne 'none' -and $report.mutationDetected) { 0 } elseif ($report.status -ne 'PASS_SCOPED') { 1 } else { 0 }
     $report | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8NoBOM
     Write-Output "NPC_PERSONAL_RESULT=$out/result.json status=$($report.status) cleanup=$($report.cleanup)"
 }
