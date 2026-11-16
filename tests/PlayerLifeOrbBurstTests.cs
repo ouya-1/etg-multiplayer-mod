@@ -684,4 +684,3 @@ public static partial class PlayerLifeOrbBurstTests
         });
     }
 }
-
