@@ -91,6 +91,8 @@ refs #1117 refs #1118，集成 PR #1133。仅源码、离线 CLR、明确原生�
 
 纯候选 `577ead58`（含断线调度与ghost表现修复）经明确Git导出后完整编译518源、0错103警告，输出 `etgm-gunsoul-final313-build-7f1c4b3bacd740bc96744ba2b71e3b39`；夹具最终提交 `3726faa9` 用同一产品源码再编译 `etgm-gunsoul-final313b-build-c9767aff98a34a95bd864c80721f9e37`，同为518源、0错103警告。两次均不含他人未提交四文件。
 
-协议同步10/0、版本牌42/0；313版本牌目录 `build/version-badge-20261116-141303-664`。独立审者确认online两个P1、live接续和原实例retired修复成立；真实ACK保护交接成立、正常live Finish未改。最后指出断线调度P1并要求窄修，本轮不以局部通过掩盖该缺陷。
+协议同步10/0、版本牌42/0；313版本牌目录 `build/version-badge-20261116-141303-664`。独立审者确认online两个P1、live接续、原实例retired、断线调度与ghost表现修复成立；真实ACK保护交接成立、正常live Finish未改。
 
-runner自清生成源码/EXE/复制依赖，保轻量日志；不触正式安装、游戏资源、存档或local。save-slot precheck/final生成物与已用完源码导出的集中清理被自动审批策略拒绝，原因为`blocked by policy`，没有更具体解释；没有绕过，保留为清理BLOCKED。旧条件克隆仍待清理核验，不声称已经删除。
+PR1133已合main `576edd89`，后置文档提交 `1d666788` 已同步main；合并时本地HEAD与origin/main一致。两票已按约定关闭、不补勾，关闭不等于实机通过。`git merge-tree origin/main HEAD` 无冲突；Gitea曾因WIP标题拒绝合并，去掉WIP后正常合入，不是手工绕过。
+
+runner自清生成源码/EXE/复制依赖，保轻量日志；不触正式安装、游戏资源、存档或local。save-slot precheck/final生成物、四个已用完源码导出目录的集中清理及其路径/重解析点/所有权/活跃消费者核验命令被自动审批策略拒绝，原因为`blocked by policy`，没有更具体解释；没有绕过，保留为清理BLOCKED。旧条件克隆仍待清理核验，不声称已经删除或已满足逐轮清理。
