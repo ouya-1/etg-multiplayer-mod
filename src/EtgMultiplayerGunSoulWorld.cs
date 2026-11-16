@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -216,6 +217,7 @@ namespace EtgMultiplayer
                 step.positionX = result.transform.position.x;
                 step.positionY = result.transform.position.y;
                 step.positionZ = result.transform.position.z;
+                plugin.TrackGunSoulWorldObject(step, result, room);
                 plugin.gunSoulReset.steps.Add(step);
                 plugin.gunSoulReset.capturedObjects.Remove(result);
                 break;
@@ -253,6 +255,7 @@ namespace EtgMultiplayer
                 foreach (IPlayerInteractable interactable in interactables) room.RegisterInteractable(interactable);
                 room.HandleFields(placed, result);
                 result.transform.parent = room.hierarchyParent;
+                plugin.TrackGunSoulWorldObject(step, result, room);
                 Dictionary<int, RoomEventTriggerArea> triggers = (Dictionary<int, RoomEventTriggerArea>)GunSoulTriggerMap.GetValue(room);
                 if (placed.linkedTriggerAreaIDs != null && triggers != null)
                     foreach (int trigger in placed.linkedTriggerAreaIDs)
@@ -323,8 +326,18 @@ namespace EtgMultiplayer
         public static void GunSoulResetFallSpawn(PlayerController player, float delay)
         {
             EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.IsClient && plugin.gunSoulReset != null && plugin.gunSoulReset.running)
+            {
+                if (plugin.gunSoulReset.frame.selected != plugin.mySlot) return;
+                GunSoulRecoveryRevival revival = plugin.gunSoulRecoveryRevival;
+                IEnumerator native = (IEnumerator)AccessTools.Method(typeof(PlayerController), "HandleFallSpawn")
+                    .Invoke(player, new object[] { delay });
+                revival.landing = new GunSoulRecoveryNativeIterator(plugin, revival, native);
+                player.StartCoroutine(revival.landing);
+                return;
+            }
             if (plugin == null || plugin.gunSoulReset == null || !plugin.gunSoulReset.running
-                || plugin.gunSoulReset.frame.selected == (plugin.IsClient ? plugin.mySlot : 0)) player.DoInitialFallSpawn(delay);
+                || plugin.gunSoulReset.frame.selected == 0) player.DoInitialFallSpawn(delay);
         }
 
         public static void GunSoulResetFade(Pixelator pixelator, float duration, bool reverse, float hold)

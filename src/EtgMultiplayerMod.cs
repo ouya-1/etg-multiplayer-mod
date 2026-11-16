@@ -380,6 +380,7 @@ namespace EtgMultiplayer
             public float drillRoomRetryAt;
             public uint drillRoomReplayCut;
             public bool drillRoomReplayStarted;
+            public Guid drillRoomRecoveryAttempt;
             // R13.3（计划 16.3）：连接身份是 transport-neutral 的句柄，不再是 IP 地址。
             // UDP 会话里它带 endpoint；Steam 会话里它带真实 SteamID 的映射，
             // 业务代码只拿它做键与比较（计划 15.2 第 7 条：地址不是永久身份）。

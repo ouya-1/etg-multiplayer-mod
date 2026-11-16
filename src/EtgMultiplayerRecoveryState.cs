@@ -40,11 +40,15 @@ namespace EtgMultiplayer
         private const ushort RecoveryFormat = 10;
         // Host 12 adds each participant's native save slot to the current checkpoint payload.
         // Original PR482 used host 11; do not accept that older candidate as this merged layout.
-        private const ushort HostCheckpointFormat = 14;
+        private const ushort HostCheckpointFormat = 15;
         // Client 11 binds native currency to its applied in-memory income cut.
         // Older client snapshots may contain credits above their stored watermark.
         // Client 12 adds the participant's native save slot; income 10 and NPC 2 stay unchanged.
-        private const ushort ClientJournalFormat = 15;
+        // Client 16 adds the participant's Gun Soul snapshot after the NPC sections.
+        // Client 15 has no Gun Soul tail and is refused, not decoded as CJ16.
+        // Host 15 adds each participant's Gun Soul snapshot after the vitals record.
+        // Older host checkpoints decode Gun Soul bytes as statistics; refuse them.
+        private const ushort ClientJournalFormat = 16;
         private static readonly FieldInfo RecoverySelectedItem = typeof(PlayerController).GetField(
             "m_selectedItemIndex", BindingFlags.Instance | BindingFlags.NonPublic);
         private bool applyingRecovery;
@@ -429,7 +433,8 @@ namespace EtgMultiplayer
             }
         }
 
-        private void ApplyRecoveryInventory(PlayerController player, RecoveryInventory inventory)
+        private void ApplyRecoveryInventory(PlayerController player, RecoveryInventory inventory,
+            GunSoulRecovery gunSoul = null)
         {
             RequireRecovery(!applyingRecovery, "Recovery inventory restore is already active.");
             ValidateRecoveryAssets(inventory);
@@ -462,6 +467,7 @@ namespace EtgMultiplayer
             MidGameSaveData.IsInitializingPlayerData = EncounterTrackable.SuppressNextNotification = true;
             try
             {
+                RestoreGunSoulRecoveryPlayer(player, gunSoul);
                 for (int i = 0; i < inventory.passives.Count; i++)
                     createdPassives[i] = CreateRecoveryItem(inventory.passives[i], player);
                 for (int i = 0; i < inventory.actives.Count; i++)

@@ -502,7 +502,7 @@ namespace EtgMultiplayer
             Check(result != null && result.module == 1 && Resolves(plugin, result, named), "990-later-module-name-before-frame");
             Check(PlayerShotRecordSize == 52, "77-record-size-unchanged");
             Check(WireProtocol.Revision == 255, "wire255-unchanged");
-            Check(WireProtocol.CompatibilityRevision == 310 && PluginVersion == "0.310.0", "compat-plugin310");
+            Check(PluginVersion == "0." + WireProtocol.CompatibilityRevision + ".0", "compat-plugin-current");
         }
 
         private static AIActor AddEnemy(EtgMultiplayerPlugin plugin, Gun gun, int owner)

@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)][string]$DecompiledRoot,
     [string]$SourceDirectory = (Split-Path -Parent $PSScriptRoot),
     [ValidateSet('All','Transactions','Lifecycle','Checkpoint','Codec','Review','Stock','PurchaseBoundary','RandomGuns','BelloEntry','BelloState','FsmStart','GenerationSampling')][string]$Case = 'All',
-    [ValidateSet('None','Capture','Restore','CheckpointPersonal','RatTotal','StartGate','StockList','SoldoutPosition','RandomSetup','RandomRestore','BelloWarp','BelloRollback','FsmStart','FsmOnce','PersonalFlag','PersonalStat','PurchaseEarlyPersist','BelloStringLost')][string]$Mutation = 'None'
+    [ValidateSet('None','Capture','Restore','CheckpointPersonal','RatTotal','StartGate','StockList','SoldoutPosition','RandomSetup','RandomRestore','BelloWarp','BelloRollback','FsmStart','FsmOnce','PersonalFlag','PersonalStat','PurchaseEarlyPersist','BelloStringLost','BelloEvents','OrdinaryEvents','JournalWaiting')][string]$Mutation = 'None'
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 -NoProfile is required.' }
@@ -12,7 +12,7 @@ if ($Mutation -ne 'None' -and -not $PSBoundParameters.ContainsKey('Case')) {
     $Case = @{ Capture='Transactions'; Restore='Transactions'; CheckpointPersonal='Checkpoint'; RatTotal='Transactions'; StartGate='Lifecycle'
         StockList='Stock'; SoldoutPosition='Stock'; RandomSetup='RandomGuns'; RandomRestore='RandomGuns'; BelloWarp='BelloEntry'; BelloRollback='BelloEntry'
         FsmStart='FsmStart'; FsmOnce='FsmStart'; PersonalFlag='GenerationSampling'; PersonalStat='GenerationSampling'
-        PurchaseEarlyPersist='PurchaseBoundary'; BelloStringLost='BelloState' }[$Mutation]
+        PurchaseEarlyPersist='PurchaseBoundary'; BelloStringLost='BelloState'; BelloEvents='Lifecycle'; OrdinaryEvents='Lifecycle'; JournalWaiting='Lifecycle' }[$Mutation]
 }
 $game = (Resolve-Path -LiteralPath $GameDirectory).Path
 $source = (Resolve-Path -LiteralPath $SourceDirectory).Path
@@ -87,6 +87,7 @@ try {
         'EtgMultiplayerPickupState.cs' = @('MaxPickupStateBytes','PickupStateMinimum','PassivePickedThisRun','ActivePickedThisRun',
             'applyingPickupState','PickupState','EquipmentKind','CapturePickupStateCore','EncodePickupState','DecodePickupState','ReconstructMergedVolley','ApplyPickupState')
         'EtgMultiplayerRecoveryJournal.cs' = @('RecoveryDrop','ClientRecoveryJournal','ValidateClientJournal','EncodeClientJournal','DecodeClientJournal','CaptureClientJournal','RestoreClientJournal')
+        'EtgMultiplayerGunSoulRecovery.cs' = @('GunSoulRecovery','GunSoulPileRecovery','GunSoulBonfireRecovery','WriteGunSoulRecovery','ReadGunSoulRecovery')
         'EtgMultiplayerVitals.cs' = @('VitalsEquipBytes','VitalsRecordSize','VitalsCoreSize','PlayerVitals','WriteVitalsRecord','WriteVitalsCore','ReadVitalsRecord','ReadVitalsCore')
         'EtgMultiplayerNpcContributions.cs' = @('MaxNpcContributions','NpcDebitEvidence','NpcContribution','SameNpcEquipment',
             'WriteNpcContributions','ReadNpcContributions','ValidateNpcContributionJournal','ValidateNpcContributionInventory')
@@ -177,6 +178,9 @@ try {
         PersonalStat = @('EtgMultiplayerNpcShopRecovery.cs','ratKeyPaid = ratPaid, ratSeed = stats.CurrentResRatShopSeed,','ratKeyPaid = stats.GetPlayerStatValue(TrackedStats.AMOUNT_PAID_FOR_RAT_KEY), ratSeed = stats.CurrentResRatShopSeed,','generation-sampling: checkpoint and journal retain local rat total under generation override')
         PurchaseEarlyPersist = @('EtgMultiplayerNpcShopRecovery.cs','if (!plugin.CanUseLocalNpc(player)) return false;','if (!plugin.CanUseLocalNpc(player) || !plugin.PersistClientRecovery()) return false;','purchase-snapshot-boundary: purchase writes exactly one recovery file after the automatic drop')
         BelloStringLost = @('EtgMultiplayerNpcShopRecovery.cs','idleAnimation = variables.FindFsmString("IdleAnimName").Value,','idleAnimation = "",','bello-state-restore: Bello restore retains all six real strings including gun_idle')
+        BelloEvents = @('EtgMultiplayerNpcShopRecovery.cs','__3 = true;','__3 = false;','presentation: Bello idle restart suppresses a real first-frame event')
+        OrdinaryEvents = @('EtgMultiplayerNpcShopRecovery.cs','keeper.spriteAnimator.SetFrame(Mathf.Min(saved.animationFrame, clip.frames.Length - 1), false);','keeper.spriteAnimator.SetFrame(Mathf.Min(saved.animationFrame, clip.frames.Length - 1), true);','ordinary-animation: ordinary keeper suppresses restored Play and SetFrame events True')
+        JournalWaiting = @('ProductMembers.cs','if (!PrepareGunSoulRecoveryRevival(savedGunSoul,','if (savedGunSoul != null && savedGunSoul.waiting && requestedSequence == 0) return; if (!PrepareGunSoulRecoveryRevival(savedGunSoul,','gunsoul-handshake: unselected GunSoul journal reaches handshake without a revival result')
     }
     if ($Mutation -ne 'None') {
         $change = $mutations[$Mutation]; $path = Join-Path $scratch $change[0]; $text = [IO.File]::ReadAllText($path)

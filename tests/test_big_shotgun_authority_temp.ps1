@@ -176,6 +176,10 @@ try {
     $pieces = [Collections.Generic.List[string]]::new()
     $environment = Product 'EtgMultiplayerEnvironment.cs'
     foreach ($piece in (Members $environment 'src/EtgMultiplayerEnvironment.cs' 'EtgMultiplayerPlugin' $environmentNames)) { $pieces.Add($piece) }
+    foreach ($piece in (Members (Product 'EtgMultiplayerEnvironment.cs') 'src/EtgMultiplayerEnvironment.cs' 'EtgMultiplayerPlugin' @('ClientRecoveryEnvironmentHeld'))) { $pieces.Add($piece) }
+    foreach ($piece in (Members (Product 'EtgMultiplayerReconnect.cs') 'src/EtgMultiplayerReconnect.cs' 'EtgMultiplayerPlugin' @('clientRecoveryRequired'))) { $pieces.Add($piece) }
+    foreach ($piece in (Members (Product 'EtgMultiplayerHostContinuation.cs') 'src/EtgMultiplayerHostContinuation.cs' 'EtgMultiplayerPlugin' @('clientHostResumeRequired'))) { $pieces.Add($piece) }
+    foreach ($piece in (Members (Product 'EtgMultiplayerGunSoulWorldRecovery.cs') 'src/EtgMultiplayerGunSoulWorldRecovery.cs' 'EtgMultiplayerPlugin' @('gunSoulWorldRecovering','gunSoulWorldRecoveryReady'))) { $pieces.Add($piece) }
     $mod = Product 'EtgMultiplayerMod.cs'
     foreach ($piece in (Members $mod 'src/EtgMultiplayerMod.cs' 'EtgMultiplayerPlugin' @('Magic','EnemyIdForActor'))) { $pieces.Add($piece) }
     $combat = Product 'EtgMultiplayerCombat.cs'

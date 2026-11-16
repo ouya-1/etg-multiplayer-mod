@@ -77,6 +77,8 @@ namespace EtgMultiplayer
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 if (!CoopSlotConnected(slot)) continue;
+                Peer peer = slot == 0 ? null : FindPeerBySlot(slot);
+                if (peer != null && DrillRoomRecoveryActive(peer)) continue;
                 members |= (byte)(1 << slot);
                 if (!IsCoopDown(slot)) return false;
                 PlayerVitals vitals;
@@ -86,7 +88,8 @@ namespace EtgMultiplayer
             }
             if (selected < 0) return false;
             gunSoulReset = new GunSoulResetPlan { frame = new GunSoulResetWire.Frame {
-                sequence = ++gunSoulSequence, phase = 1, selected = (byte)selected, members = members } };
+                sequence = ++gunSoulSequence, phase = 1, selected = (byte)selected, members = members,
+                participant = ParticipantForSlot(selected), deaths = GetCoopLife(selected).deaths } };
             GameManager.Instance.PauseRaw(true);
             PrepareGunSoulPlayer();
             if (pendingGunSoulBonfire == null) gunSoulReset.localReady = true;
@@ -102,9 +105,24 @@ namespace EtgMultiplayer
             {
                 RecoverCoopPitFall(player);
                 RestoreCoopStatusLayer(player);
+                if (IsClient)
+                {
+                    ClearGunSoulRecoveryRevival();
+                    gunSoulRecoveryRevival = new GunSoulRecoveryRevival {
+                        player = player, data = GameManager.Instance.Dungeon.data,
+                        deaths = plan.frame.deaths, floor = myFloor, epoch = sessionEpoch,
+                        sequence = plan.frame.sequence };
+                }
+                PlayerController previousPlayer = cookieRevivingPlayer;
+                GunSoulRecoveryRevival previousRevival = startingGunSoulRecoveryRevival;
                 cookieRevivingPlayer = player;
+                startingGunSoulRecoveryRevival = IsClient ? gunSoulRecoveryRevival : null;
                 try { AccessTools.Method(typeof(PlayerController), "ContinueDarkSoulResetCoop").Invoke(player, null); }
-                finally { cookieRevivingPlayer = null; }
+                finally
+                {
+                    cookieRevivingPlayer = previousPlayer;
+                    startingGunSoulRecoveryRevival = previousRevival;
+                }
                 player.CurrentInputState = PlayerInputState.NoInput;
             }
             plan.localReady = pendingGunSoulBonfire == null;
@@ -125,6 +143,7 @@ namespace EtgMultiplayer
             finally { ((IDisposable)native).Dispose(); plan.running = false; }
             GameManager.Instance.PreventPausing = true;
             plan.localDone = true;
+            gunSoulWorldAppliedPlans.Add(plan.frame.sequence);
             if (!IsClient) plan.frame.phase = 2;
             plan.receipts[IsClient ? mySlot : 0] = 2;
             gunSoulRoutine = null;
@@ -133,6 +152,19 @@ namespace EtgMultiplayer
 
         private void TickGunSoulReset()
         {
+            if (!IsClient) CaptureGunSoulWorldRetirements();
+            if (IsClient && clientRecoveryRequired && !clientHostResumeRequired) BeginGunSoulWorldRecovery();
+            if (IsClient && !gunSoulWorldRecovering && gunSoulWorldPendingLive != null && GunSoulLivePlayerReady())
+            {
+                GunSoulWorldTransfer pending = gunSoulWorldPendingLive;
+                if (pending.frame.phase == 1)
+                {
+                    gunSoulWorldPendingLive = null;
+                    HandleGunSoulResetFrame(pending.frame);
+                }
+                else BeginGunSoulWorldRecovery();
+            }
+            TickGunSoulOnlineRecovery();
             if (pendingGunSoulBonfire != null && Time.unscaledTime >= gunSoulBonfireSendAt)
             {
                 SendWorldPacket(pendingGunSoulBonfire, manualPeer);
@@ -152,6 +184,8 @@ namespace EtgMultiplayer
                 for (int slot = 0; slot <= MaxPeers; slot++)
                 {
                     if ((plan.frame.members & (1 << slot)) == 0 || !CoopSlotConnected(slot)) continue;
+                    Peer peer = slot == 0 ? null : FindPeerBySlot(slot);
+                    if (peer != null && DrillRoomRecoveryActive(peer)) continue;
                     byte reached;
                     if (!plan.receipts.TryGetValue(slot, out reached) || reached < plan.frame.phase) complete = false;
                 }
@@ -166,6 +200,7 @@ namespace EtgMultiplayer
                     if (plan.frame.selected != 0) playerVitals[plan.frame.selected].flags =
                         (byte)(playerVitals[plan.frame.selected].flags & ~32);
                     CommitCoopRevival(plan.frame.selected, GetCoopLife(plan.frame.selected).deaths, -1, hostFloorCounter);
+                    RememberGunSoulWorldPlan(plan);
                     plan.released = FinishGunSoulReset();
                     if (plan.released) plan.receipts[0] = 3;
                     foreach (byte[] packet in plan.worldPackets) BroadcastWorldPacket(packet);
@@ -196,7 +231,8 @@ namespace EtgMultiplayer
                 GunSoulResetWire.Frame frame = new GunSoulResetWire.Frame {
                     sequence = plan.frame.sequence, phase = plan.frame.phase, selected = plan.frame.selected,
                     members = plan.frame.members, targetX = plan.frame.targetX, targetY = plan.frame.targetY,
-                    cellX = plan.frame.cellX, cellY = plan.frame.cellY, part = (ushort)part, parts = (ushort)parts };
+                    cellX = plan.frame.cellX, cellY = plan.frame.cellY, part = (ushort)part, parts = (ushort)parts,
+                    participant = plan.frame.participant, deaths = plan.frame.deaths, history = plan.frame.history };
                 if (frame.phase == 2) frame.steps.AddRange(plan.steps.GetRange(part * GunSoulResetWire.StepsPerPart,
                     Math.Min(GunSoulResetWire.StepsPerPart, plan.steps.Count - part * GunSoulResetWire.StepsPerPart)));
                 BroadcastWorldPacket(GunSoulResetWire.Encode(frame, ProtocolRevision));
@@ -206,7 +242,30 @@ namespace EtgMultiplayer
         private void HandleGunSoulReset(byte[] packet)
         {
             GunSoulResetWire.Frame frame;
-            if (!GunSoulResetWire.TryRead(packet, ProtocolRevision, out frame) || (frame.members & (1 << mySlot)) == 0) return;
+            if (!GunSoulResetWire.TryRead(packet, ProtocolRevision, out frame)) return;
+            if (frame.mode != GunSoulResetWire.Live)
+            {
+                if (gunSoulWorldRecovering) ReceiveGunSoulWorldFrame(frame);
+                return;
+            }
+            if (clientRecoveryRequired && !clientHostResumeRequired) BeginGunSoulWorldRecovery();
+            if (!clientHostResumeRequired && gunSoulReset == null && frame.phase > 1
+                && frame.sequence > gunSoulCompletedSequence)
+                BeginGunSoulWorldRecovery();
+            if (!clientHostResumeRequired && gunSoulReset != null && frame.phase == 3
+                && frame.sequence == gunSoulReset.frame.sequence && !gunSoulReset.localDone && !gunSoulReset.running)
+                BeginGunSoulWorldRecovery();
+            if (gunSoulWorldRecovering || !GunSoulLivePlayerReady())
+            {
+                ReceiveGunSoulWorldFrame(frame);
+                return;
+            }
+            HandleGunSoulResetFrame(frame);
+        }
+
+        private void HandleGunSoulResetFrame(GunSoulResetWire.Frame frame)
+        {
+            if ((frame.members & (1 << mySlot)) == 0) return;
             if (frame.sequence == gunSoulCompletedSequence) { SendGunSoulAck(frame.sequence, 3); return; }
             if (unchecked((int)(frame.sequence - gunSoulCompletedSequence)) < 0) return;
             if (gunSoulReset == null)
@@ -218,7 +277,8 @@ namespace EtgMultiplayer
             }
             GunSoulResetPlan plan = gunSoulReset;
             if (frame.sequence != plan.frame.sequence || frame.phase < plan.frame.phase) return;
-            if (frame.selected != plan.frame.selected || frame.members != plan.frame.members) return;
+            if (frame.selected != plan.frame.selected || frame.members != plan.frame.members
+                || frame.participant != plan.frame.participant || frame.deaths != plan.frame.deaths) return;
             if (frame.phase == 2 && !plan.worldStarted)
             {
                 DungeonData data = GameManager.Instance.Dungeon.data;
@@ -278,6 +338,19 @@ namespace EtgMultiplayer
 
         private void HandleGunSoulAck(byte[] packet, int slot)
         {
+            if ((packet[6] & 128) != 0)
+            {
+                if (!IsClient && packet[5] <= 3) HandleGunSoulWorldRequest(packet, slot);
+                else if (IsClient && packet[5] == 3 && gunSoulWorldOnlineResultApplied && gunSoulWorldRecoveryReady
+                    && !clientRecoveryRequired && !clientHostResumeRequired
+                    && BitConverter.ToUInt32(packet, 8) == gunSoulWorldHistoryApplied)
+                {
+                    CompleteGunSoulWorldRecovery();
+                    ReleaseRecoveryProtection();
+                    PersistClientRecovery();
+                }
+                return;
+            }
             uint sequence = BitConverter.ToUInt32(packet, 8);
             if (packet[5] == 4)
             {
@@ -298,6 +371,7 @@ namespace EtgMultiplayer
                 localGunSoulWaiting = false;
                 RestoreCoopPlayer(false);
                 if (localDowned) return false;
+                gunSoulPersonalSequence = gunSoulReset.frame.sequence;
                 localLifePhase = LifePhaseRecovering;
                 localRecoveryStart = Time.unscaledTime;
             }
@@ -348,6 +422,7 @@ namespace EtgMultiplayer
 
         private void ClearGunSoulReset()
         {
+            ClearGunSoulWorldRecovery();
             if (gunSoulRoutine != null)
             {
                 IEnumerator routine = gunSoulRoutine;
@@ -373,7 +448,8 @@ namespace EtgMultiplayer
 
         public static bool GunSoulDungeonResetPrefix()
         {
-            return Instance == null || Instance.gunSoulReset == null || Instance.cookieRevivingPlayer == null;
+            return Instance == null || Instance.cookieRevivingPlayer == null
+                || (Instance.gunSoulReset == null && !Instance.gunSoulWorldRecovering);
         }
     }
 }

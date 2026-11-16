@@ -15,6 +15,11 @@ namespace UnityEngine
         public float sqrMagnitude { get { return x * x + y * y; } }
         public static Vector2 operator -(Vector2 first, Vector2 second) { return new Vector2(first.x - second.x, first.y - second.y); }
     }
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float horizontal, float vertical, float depth) { x = horizontal; y = vertical; z = depth; }
+    }
 }
 
 public static class SaveManager
@@ -53,6 +58,7 @@ public sealed class GameStats
 }
 public sealed class FixtureHealth
 {
+    public bool IsAlive { get { return !IsDead; } }
     public float Armor;
     public bool IsDead;
     public float GetCurrentHealth() { return 3f; }
@@ -81,6 +87,15 @@ public sealed class GameManager
     public PlayerController PrimaryPlayer = new PlayerController();
 }
 public sealed class PixelCollider : FixtureCollider { }
+public struct IntVector2
+{
+    public int x, y;
+    public IntVector2(int horizontal, int vertical) { x = horizontal; y = vertical; }
+    public static bool operator ==(IntVector2 left, IntVector2 right) { return left.x == right.x && left.y == right.y; }
+    public static bool operator !=(IntVector2 left, IntVector2 right) { return !(left == right); }
+    public override bool Equals(object value) { return value is IntVector2 && this == (IntVector2)value; }
+    public override int GetHashCode() { return x.GetHashCode() ^ y.GetHashCode(); }
+}
 
 namespace BepInEx
 {
@@ -98,6 +113,14 @@ namespace EtgMultiplayer
     }
     public partial class EtgMultiplayerPlugin
     {
+        private static byte[] EncodePickupState(PickupState state)
+        {
+            byte[] bytes = new byte[PickupStateMinimum];
+            bytes[0] = state.kind; bytes[1] = state.flags;
+            return bytes;
+        }
+        private static PickupState DecodePickupState(byte[] bytes, int offset, int length)
+        { return length == PickupStateMinimum ? new PickupState { kind = bytes[offset], flags = bytes[offset + 1] } : null; }
         private sealed class NpcGunslingTask { }
         private static List<NpcGunslingTask> CaptureNpcGunslingTasks(PlayerController player)
         { return new List<NpcGunslingTask>(); }
@@ -169,6 +192,7 @@ namespace EtgMultiplayer
         private static NpcOxProgress ReadNpcOxProgress(BinaryReader reader) { return null; }
         public static EtgMultiplayerPlugin Instance;
         private const int MaxPeers = 3, VitalsRecordSize = 8, StatsRecordSize = 4;
+        private const int PickupStateMinimum = 31, MaxPickupStateBytes = 900;
         private const byte LifePhaseAlive = 0, LifePhaseDowned = 1;
         private const int WorldEnvelopeSize = 16, PickupSpawnLength = 16;
         private const byte MsgWorldEnvelope = 1, MsgPickupDrop = 2;
@@ -203,6 +227,8 @@ namespace EtgMultiplayer
         private ClientRecoveryJournal availableClientJournal, pendingClientJournal;
         private byte[] lastClientJournalBytes;
         private bool clientRecoveryRequired, clientRecoveryApplied, recoverySelectingCharacter, clientRecoveryInventoryPrepared;
+        private bool clientRecoveryArkFactoryReset, localCloneWaiting;
+        private uint clientGunSoulRecoverySequence;
         private uint clientRecoveryCompletedEpoch;
         private ClientInventoryPreparation clientInventoryPreparation;
         private object clientRecoveryHandshake;
@@ -240,6 +266,7 @@ namespace EtgMultiplayer
         private sealed class CheckpointNativeContext
         {
             public int value;
+            public bool rainbow;
             public readonly HashSet<GungeonFlags> flags = new HashSet<GungeonFlags>();
             public GameStats generationStats = new GameStats();
         }
@@ -281,13 +308,7 @@ namespace EtgMultiplayer
             public float lastRx;
             public byte charIdentity;
             public bool hasIdentity, recoveryRequired, hostResumeRequired;
-        }
-        private sealed class FloorDescriptor
-        {
-            public uint epoch;
-            public int generation, seed, nextIndex;
-            public byte bossRushMode;
-            public string scene;
+            public object hostResumeSender;
         }
         private sealed class NpcContribution { }
         private sealed class PickupState { public byte kind, flags; }
@@ -330,7 +351,8 @@ namespace EtgMultiplayer
         private void SetCoopChestMode(bool enabled) { }
         private void ClearHeroSacrifice() { }
         private void ValidateClientRecoveryAssets(ClientRecoveryJournal journal) { applications++; }
-        private void ApplyRecoveryInventory(PlayerController player, RecoveryInventory inventory) { inventoryApplications++; }
+        private void ApplyRecoveryInventory(PlayerController player, RecoveryInventory inventory,
+            GunSoulRecovery gunSoul = null) { inventoryApplications++; }
         private void RequireClientInventoryPreparation(ClientRecoveryJournal journal, PlayerController player) { }
         private bool ClientInventoryPreparationMatches(ClientInventoryPreparation prepared, ClientRecoveryJournal journal,
             PlayerController player) { return true; }
@@ -413,6 +435,13 @@ namespace EtgMultiplayer
         private void ClearManualPeer() { HasManualPeer = false; }
         private void AdoptIncomeContinuation(Guid branch, ulong commit, long cumulative) { }
         private void RestoreHostNpcTrades(HostCheckpoint checkpoint) { }
+        private static void ResetArkPlayer(PlayerController player, byte reset)
+        { throw new NotSupportedException("Ark reset is outside the save-slot fixture."); }
+        private static uint CaptureGunSoulPersonalSequence() { return 0; }
+        private static GunSoulRecovery CaptureGunSoulRecovery(PlayerController player, uint personalSequence)
+        {
+            return new GunSoulRecovery { personalSequence = personalSequence };
+        }
         private static PlayerRunStats CloneRunStats(PlayerRunStats stats)
         {
             return new PlayerRunStats { participantId = stats.participantId, slot = stats.slot };
@@ -545,6 +574,7 @@ namespace EtgMultiplayer
             plugin.clientRecoveryRequired = true;
             plugin.sessionEpoch = 100;
             plugin.myFloor = 2;
+            plugin.currentFloorDescriptor = new FloorDescriptor { epoch = 100, generation = 1, seed = 42, nextIndex = 1, scene = "tt_castle" };
             Check(plugin.PrepareRecoveryForFloorLoad() && plugin.inventoryApplications == 1
                 && plugin.clientRecoveryInventoryPrepared, "same-slot-journal-prepares-inventory-before-floor-load");
             harmony.UnpatchSelf();
@@ -588,8 +618,8 @@ namespace EtgMultiplayer
             Check(DecodeClientJournal(badJournal) == null, "client-journal-rejects-out-of-range-native-slot");
 
             byte[] payload = new byte[] { 7, 8, 9 };
-            Check(BitConverter.ToUInt16(PackRecoveryFile(1, payload), 4) == 12, "host-file-format-twelve");
-            Check(BitConverter.ToUInt16(PackRecoveryFile(2, payload), 4) == 12, "client-file-format-twelve");
+            Check(BitConverter.ToUInt16(PackRecoveryFile(1, payload), 4) == 15, "host-file-format-fifteen");
+            Check(BitConverter.ToUInt16(PackRecoveryFile(2, payload), 4) == 16, "client-file-format-sixteen");
             Check(BitConverter.ToUInt16(PackRecoveryFile(RecoveryKindIncome, payload), 4) == 10, "income-file-format-ten-unchanged");
             Check(BitConverter.ToUInt16(PackRecoveryFile(RecoveryKindNpcHost, payload), 4) == 2, "npc-file-format-two-unchanged");
             byte[] oldHost = PackRecoveryFile(1, payload); oldHost[4] = 10;
@@ -598,6 +628,15 @@ namespace EtgMultiplayer
             Check(UnpackRecoveryFile(1, oldHost) == null && UnpackRecoveryFile(1, originalPrHost) == null
                 && UnpackRecoveryFile(2, oldClient) == null,
                 "old-unscoped-formats-are-not-inferred-or-migrated");
+            byte[] clientTwelve = PackRecoveryFile(2, payload); clientTwelve[4] = 12;
+            byte[] clientThirteen = PackRecoveryFile(2, payload); clientThirteen[4] = 13;
+            byte[] clientFourteen = PackRecoveryFile(2, payload); clientFourteen[4] = 14;
+            byte[] clientFifteen = PackRecoveryFile(2, payload); clientFifteen[4] = 15;
+            byte[] hostFourteen = PackRecoveryFile(1, payload); hostFourteen[4] = 14;
+            Check(UnpackRecoveryFile(2, clientTwelve) != null && UnpackRecoveryFile(2, clientThirteen) != null
+                && UnpackRecoveryFile(2, clientFourteen) != null && UnpackRecoveryFile(2, clientFifteen) == null
+                && UnpackRecoveryFile(1, hostFourteen) == null,
+                "framing-only-cj12-through14-admitted-cj15-and-hcp14-refused");
 
             plugin = CreateFixture(root);
             SaveManager.CurrentSaveSlot = SaveManager.SaveSlot.C;
