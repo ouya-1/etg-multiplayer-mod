@@ -116,6 +116,22 @@ Mencius测试、Locke执行、Popper独核。最终真实入口组合124/0，真
 
 Feynman维护NPC和Coin缺字段及NPC组合类型依赖，原业务断言保持；Locke执行、Popper/Jason独核CONFIRMED。初NPC477/0与full526源0错103警告归94dd、不冒组合；当前1171组合新NPC477/0/errors0、Coin116/0，最终1172+1174组合full见上。额度前/599→600及满额后只作源码语义核验，不声称已跑专项边界或性能收益。实际路径见[诊断范围](../../tests/loot-trace-cap-scope.md)，生成物清完，旧拒绝不重试。
 
+#1174已PR1179合main `d056ab12`，2/3（本轮+2）关闭，源码已合入、实机未验，R1不勾；正文/PR回读，交付树正常快进同origin/main。
+
+### #1176 重复诊断与空提示入口退役
+
+基线28b6903d，产品`46d20695`仅三文件删除22行：删除每约0.75秒Master Round定义重发的V3B-PUB/RX日志及其专用判断/计数；保原发送集合、接收门、512限额PICKUP-RX、创建等待及V3B-TICK限频。删除空DrawPickupSharingHint及唯一调用，现役DropInfoShareHintText继续绘制。src/tests/tools/配置未见被删标签或空方法消费；未测帧/GC收益。
+
+Arendt实现、Locke执行、Jason静核。当前组合`9ecebe80`的DropInfo54/0（2警告）、full526源63PNG18refs0错103警告；原生/Unity未执行，未WINDOW。输出`%TEMP%/etgm1176-dropinfo-cab5f296088c473fa0fe816363c41bf5`保console.log/execution.txt，full`etgm1176-build-3d98737d630a45f5bad7481d5f1aa04a`保result/execution，编译生成物已入口清。
+
+DropInfo旧runner没有清理步骤，主控仅尝试删除本轮生成的DropInfoDetailTests.cs/.exe，但自动审批在CreateProcess前拒绝，理由仅blocked by policy；整条命令未运行，不能称路径/属主/活进程检查已完成。两文件保留作本轮原始输出，清理BLOCKED，不换法重试，不触local、正式安装或资源存档。功能结果不改写。
+
+### 后续确定子范围
+
+#1178已落两文件领取后状态回写候选，待独立真实方法组合验证：新枪原生总弹药倍率与弹匣倍率处理不应被地面ammo/clip覆盖；新物HasBeenStatProcessed被回退可在连续生命物、生命上限变化且中间无重算时额外回血。候选仅正常收据传acquired，地面/库存恢复默认精确回写，重复同ID/随机枪保持。不得用旧Apply空桩通过代替该机制。
+
+#533/524正文与各3唯一评论已读，现Clover上报可扩本人254/605真实持有位；当前尚无这两位，不把旧工作占用当永久BLOCKED。预定只接原票三个消费点，保原倍率/舍入/协同等，需兼容号升级；尚未实现或验收。主机箱爆炸实际结果传播仍缺口，敌人来源scope不能代普通箱；不冒1171完整爆炸同步。
+
 审查未完成，不以已闭三票缩小用户目标。下一合法检查点为main `ff415557`及本专题后续文档合入；原主检出旧分支、codegraph.json及历史untracked全部未改。活跃交付工作树留作下一修复输入；测试工作树及初始审查树含历史tracked local，不以worktree remove绕现役prune旧SHA闸，保留并记用途，不触local/正式安装/资源/存档/.codegraph。
 
 文档PR1168已合main `3c1173a0`，三张Issue的closed、2/3复选框与进度正文已回读，隔离树HEAD与origin/main一致。随后仅清理两自有树build内17个已完成API请求草稿的具名命令，在CreateProcess前被自动审批拒绝，仅给`blocked by policy`；整条命令未执行，未做清理、也不把其内路径/owner/进程检查冒记已完成。该清理记BLOCKED，不换shell/拆项/搬移或其他方式重试。相关草稿及本次结尾请求保留作交付记录，旧Spice/Rainbow阻断同样不续删；功能证据不因此更改。
