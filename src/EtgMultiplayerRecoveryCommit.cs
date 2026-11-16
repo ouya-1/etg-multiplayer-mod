@@ -489,6 +489,7 @@ namespace EtgMultiplayer
                     RestoreNpcOxSources(restore);
                     RestoreGunSoulPersonalSequence(restore.snapshot.gunSoul == null
                         ? 0u : restore.snapshot.gunSoul.personalSequence);
+                    gunSoulWorldOnlineStartSequence = restore.snapshot.gunSoulWorldSequence ?? 0u;
                     QueueGunSoulRecoveryWorld(restore.snapshot.gunSoul, restore.snapshot.floor, player);
                 }
                 RequireRecoveryManagedInputs(restore);
