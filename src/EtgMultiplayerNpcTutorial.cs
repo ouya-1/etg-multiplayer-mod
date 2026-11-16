@@ -53,7 +53,7 @@ namespace EtgMultiplayer
         private void CaptureNpcTutorialKill(HealthHaver health)
         {
             GameManager manager = GameManager.Instance;
-            if (manager == null || !manager.InTutorial || IsClient) return;
+            if (manager == null || !manager.InTutorial || !sessionStarted || IsClient) return;
             AIActor actor = null;
             try { actor = health != null ? health.aiActor : null; } catch (Exception) { }
             if (actor == null || actor.ParentRoom == null) return;
@@ -87,22 +87,27 @@ namespace EtgMultiplayer
                     npcTutorialPending[id] = value;
                 return;
             }
-            ApplyNpcTutorialKill(binding, value);
-            if (binding.AppliedSequence == value.Sequence)
+            NpcTutorialKill pending;
+            bool hasPending = npcTutorialPending.TryGetValue(id, out pending);
+            bool handled = false;
+            if (binding.AppliedSequence != 0
+                && unchecked((int)(value.Sequence - binding.AppliedSequence)) <= 0)
             {
-                npcTutorialPending.Remove(id);
+                handled = true;
+            }
+            else
+            {
+                ApplyNpcTutorialKill(binding, value);
+                handled = binding.AppliedSequence == value.Sequence;
+            }
+            if (handled)
+            {
+                if (hasPending
+                    && unchecked((int)(value.Sequence - pending.Sequence)) >= 0)
+                    npcTutorialPending.Remove(id);
                 return;
             }
-            NpcTutorialKill pending;
-            if (!npcTutorialPending.TryGetValue(id, out pending)
-                || unchecked((int)(value.Sequence - pending.Sequence)) > 0)
-            {
-                if (binding.AppliedSequence != 0
-                    && unchecked((int)(value.Sequence - binding.AppliedSequence)) <= 0) return;
-                if (binding.Machine.Fsm.ActiveState != null
-                    && binding.Machine.Fsm.ActiveState.Name == "Success") return;
-                if (binding.AppliedSequence != value.Sequence) npcTutorialPending[id] = value;
-            }
+            npcTutorialPending[id] = value;
         }
 
         private static void ApplyNpcTutorialKill(NpcTutorialBinding binding, NpcTutorialKill value)

@@ -134,7 +134,7 @@ namespace EtgMultiplayer
             StaticReferenceManager.AllNpcs.Add(noSessionKnight);
             host.FixtureFinalizeDeath(noSessionFight);
             Check(host.sent.Count == 0, "non-session host emits no tutorial packet");
-            Check(host.npcTutorialSequence != 0, "non-session finalization still increments the captured sequence");
+            Check(host.npcTutorialSequence == 0, "non-session finalization does not consume a sequence");
             host.sent.Clear();
 
             host = new EtgMultiplayerPlugin { hosting = true, HasManualPeer = false };
@@ -301,15 +301,19 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin client = new EtgMultiplayerPlugin { hosting = false, HasManualPeer = true };
             EtgMultiplayerPlugin.Instance = client;
             RoomHandler room = FixtureRoom(100, 200);
-            TalkDoerLite knight = FixtureObjects.TutorialKnight(room, "Wait For Fight End");
             client.Use();
-            StaticReferenceManager.AllNpcs.Add(knight);
-            client.FixtureTick();
             client.FixtureReceive(NpcTutorialWire.Write(new NpcTutorialKill { Sequence = 9, RoomX = 100, RoomY = 200 }, ProtocolRevision));
             client.FixtureReceive(NpcTutorialWire.Write(new NpcTutorialKill { Sequence = 5, RoomX = 100, RoomY = 200 }, ProtocolRevision));
+            Check(client.npcTutorialPending.ContainsKey(NetworkRoomKey(new IntVector2(100, 200)))
+                && client.npcTutorialPending[NetworkRoomKey(new IntVector2(100, 200))].Sequence == 9,
+                "pre-bind packets retain only the newest sequence");
+            TalkDoerLite knight = FixtureObjects.TutorialKnight(room, "Wait For Fight End");
+            StaticReferenceManager.AllNpcs.Add(knight);
             client.BindNpcTutorial(knight);
-            Check(knight.GetComponents<PlayMakerFSM>()[0].Fsm.EnemyKilledRequests == 1,
+            Check(knight.GetComponents<PlayMakerFSM>()[0].Fsm.EnemyKilledRequests == 1
+                && client.npcTutorialBindings[NetworkRoomKey(new IntVector2(100, 200))].AppliedSequence == 9,
                 "stale pre-bind duplicate must not override newer pending");
+            Check(client.npcTutorialPending.Count == 0, "applied pre-bind packet leaves no pending");
 
             EtgMultiplayerPlugin appliedClient = new EtgMultiplayerPlugin { hosting = false, HasManualPeer = true };
             EtgMultiplayerPlugin.Instance = appliedClient;
@@ -320,11 +324,46 @@ namespace EtgMultiplayer
             appliedClient.FixtureTick();
             appliedClient.FixtureReceive(NpcTutorialWire.Write(new NpcTutorialKill { Sequence = 31, RoomX = 300, RoomY = 400 }, ProtocolRevision));
             appliedClient.FixtureReceive(NpcTutorialWire.Write(new NpcTutorialKill { Sequence = 32, RoomX = 300, RoomY = 400 }, ProtocolRevision));
-            Check(appliedClient.npcTutorialPending.Count == 0,
-                "newer packet after successful apply must not stay pending");
             appliedClient.FixtureTick();
             Check(appliedKnight.GetComponents<PlayMakerFSM>()[0].Fsm.EnemyKilledEdges == 1,
                 "successful apply remains terminal for the attempt");
+            Check(appliedClient.npcTutorialPending.Count == 1,
+                "newer packet after successful apply is held until Wait");
+            PlayMakerFSM appliedMachine = appliedKnight.GetComponents<PlayMakerFSM>()[0];
+            appliedMachine.Fsm.SetState("Wait For Fight End");
+            appliedClient.FixtureTick();
+            Check(appliedMachine.Fsm.EnemyKilledEdges == 2 && appliedClient.npcTutorialPending.Count == 0,
+                "held newer packet applies once after FSM returns to Wait");
+
+            EtgMultiplayerPlugin staleClient = new EtgMultiplayerPlugin { hosting = false, HasManualPeer = true };
+            EtgMultiplayerPlugin.Instance = staleClient;
+            RoomHandler staleRoom = FixtureRoom(600, 700);
+            TalkDoerLite staleKnight = FixtureObjects.TutorialKnight(staleRoom, "Wait For Fight End");
+            staleClient.Use();
+            StaticReferenceManager.AllNpcs.Add(staleKnight);
+            staleClient.FixtureTick();
+            PlayMakerFSM staleMachine = staleKnight.GetComponents<PlayMakerFSM>()[0];
+            staleClient.FixtureReceive(NpcTutorialWire.Write(new NpcTutorialKill { Sequence = 41, RoomX = 600, RoomY = 700 }, ProtocolRevision));
+            Check(staleMachine.Fsm.ActiveState.Name == "Success", "stale duplicate setup applies the first kill");
+            staleMachine.Fsm.SetState("Wait For Fight End");
+            staleClient.FixtureReceive(NpcTutorialWire.Write(new NpcTutorialKill { Sequence = 42, RoomX = 600, RoomY = 700 }, ProtocolRevision));
+            Check(staleMachine.Fsm.EnemyKilledRequests == 2 && staleMachine.Fsm.ActiveState.Name == "Success",
+                "stale duplicate setup applies the newer kill while in Wait");
+            staleClient.FixtureReceive(NpcTutorialWire.Write(new NpcTutorialKill { Sequence = 43, RoomX = 600, RoomY = 700 }, ProtocolRevision));
+            Check(staleClient.npcTutorialPending.Count == 1
+                && staleClient.npcTutorialPending[NetworkRoomKey(new IntVector2(600, 700))].Sequence == 43,
+                "newer packet is held while the reused FSM is in Success");
+            staleMachine.Fsm.SetState("Wait For Fight End");
+            staleClient.FixtureReceive(NpcTutorialWire.Write(new NpcTutorialKill { Sequence = 41, RoomX = 600, RoomY = 700 }, ProtocolRevision));
+            Check(staleClient.npcTutorialPending.Count == 1
+                && staleClient.npcTutorialPending[NetworkRoomKey(new IntVector2(600, 700))].Sequence == 43,
+                "stale duplicate must not discard newer pending");
+            Check(staleMachine.Fsm.EnemyKilledRequests == 2 && staleMachine.Fsm.ActiveState.Name == "Wait For Fight End",
+                "stale duplicate cannot re-enter Success or clear newer pending");
+            staleClient.FixtureTick();
+            Check(staleMachine.Fsm.EnemyKilledRequests == 3 && staleMachine.Fsm.ActiveState.Name == "Success"
+                && staleClient.npcTutorialPending.Count == 0,
+                "newer pending applies once after stale duplicate");
 
             EtgMultiplayerPlugin pendingClient = new EtgMultiplayerPlugin { hosting = false, HasManualPeer = true };
             EtgMultiplayerPlugin.Instance = pendingClient;
@@ -340,6 +379,29 @@ namespace EtgMultiplayer
             Check(pendingKnight.GetComponents<PlayMakerFSM>()[0].Fsm.EnemyKilledRequests == 1
                 && pendingClient.npcTutorialPending.Count == 0,
                 "pending keeps only the newest legitimate sequence");
+
+            EtgMultiplayerPlugin reentryClient = new EtgMultiplayerPlugin { hosting = false, HasManualPeer = true };
+            EtgMultiplayerPlugin.Instance = reentryClient;
+            RoomHandler reentryRoom = FixtureRoom(800, 900);
+            TalkDoerLite reentryKnight = FixtureObjects.TutorialKnight(reentryRoom, "Wait For Fight End");
+            reentryClient.Use();
+            StaticReferenceManager.AllNpcs.Add(reentryKnight);
+            reentryClient.FixtureTick();
+            PlayMakerFSM reentryMachine = reentryKnight.GetComponents<PlayMakerFSM>()[0];
+            reentryClient.FixtureReceive(NpcTutorialWire.Write(new NpcTutorialKill { Sequence = 51, RoomX = 800, RoomY = 900 }, ProtocolRevision));
+            Check(reentryMachine.Fsm.EnemyKilledRequests == 1 && reentryMachine.Fsm.ActiveState.Name == "Success",
+                "reentry setup applies the first kill exactly once");
+            reentryMachine.Fsm.SetState("Wait For Fight End");
+            reentryClient.FixtureReceive(NpcTutorialWire.Write(new NpcTutorialKill { Sequence = 52, RoomX = 800, RoomY = 900 }, ProtocolRevision));
+            Check(reentryMachine.Fsm.EnemyKilledRequests == 2 && reentryMachine.Fsm.ActiveState.Name == "Success"
+                && reentryClient.npcTutorialPending.Count == 0,
+                "newer packet after applied sequence reenters Wait once");
+            reentryMachine.Fsm.SetState("Wait For Fight End");
+            reentryClient.FixtureReceive(NpcTutorialWire.Write(new NpcTutorialKill { Sequence = 51, RoomX = 800, RoomY = 900 }, ProtocolRevision));
+            reentryClient.FixtureTick();
+            Check(reentryMachine.Fsm.EnemyKilledRequests == 2 && reentryMachine.Fsm.ActiveState.Name == "Wait For Fight End"
+                && reentryClient.npcTutorialPending.Count == 0,
+                "older sequence after applied/reentry stays retired");
         }
 
         private static void ReplicaDeathAndNonTutorial()

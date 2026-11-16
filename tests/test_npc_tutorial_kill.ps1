@@ -256,13 +256,17 @@ try {
                 after='GC.KeepAlive(id);';
                 expected='held packet is consumed from pending on binding'},
             @{name='drop-early-pending'; case='pending-until-wait';
-                before='if (binding.AppliedSequence != value.Sequence) npcTutorialPending[id] = value;';
-                after='';
+                before="`n            npcTutorialPending[id] = value;";
+                after='            GC.KeepAlive(value);';
                 expected='pending packet applies once after FSM reaches Wait For Fight End'},
-            @{name='newer-after-apply'; case='pending-ordering';
-                before='&& binding.Machine.Fsm.ActiveState.Name == "Success") return;';
-                after='&& binding.Machine.Fsm.ActiveState.Name == "Success") { }';
-                expected='newer packet after successful apply must not stay pending'}
+            @{name='non-session-sequence'; case='host-only';
+                before='|| !sessionStarted || IsClient) return;';
+                after='|| IsClient) return;';
+                expected='non-session finalization does not consume a sequence'},
+            @{name='stale-clears-newer'; case='pending-ordering';
+                before='if (handled)';
+                after='if (false)';
+                expected='stale duplicate must not discard newer pending'}
         )
         foreach ($mutation in $mutations) {
             $count = [regex]::Matches($product, [regex]::Escape($mutation.before)).Count
