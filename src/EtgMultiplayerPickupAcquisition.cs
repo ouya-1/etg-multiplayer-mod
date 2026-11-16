@@ -138,7 +138,7 @@ namespace EtgMultiplayer
                 if (attempt.inserted && !attempt.random)
                 {
                     if (attempt.acquired == null) return false;
-                    ApplyPickupState(attempt.acquired, state, true);
+                    ApplyPickupState(attempt.acquired, state, true, acquired: true);
                     if (state.kind == 2)
                     {
                         if (attempt.masteryAttempted) return false;

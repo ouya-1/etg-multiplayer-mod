@@ -259,7 +259,7 @@ namespace EtgMultiplayer
         { return !npcTradeRewardObjects.ContainsKey(pickup); }
         private static byte EquipmentKind(PickupObject pickup)
         { return pickup is Gun ? (byte)1 : pickup is PlayerItem ? (byte)3 : (byte)2; }
-        private static void ApplyPickupState(PickupObject pickup, PickupState state, bool owned)
+        private static void ApplyPickupState(PickupObject pickup, PickupState state, bool owned, bool acquired = false)
         { if (pickup is Gun) ReconstructMergedVolley((Gun)pickup, state); }
         private void CountMasteryTokenPickup(PlayerController player, PickupState state) { }
         private bool TryAcquireSharedPickup(PickupState state, PickupObject pickup, PlayerController player)

@@ -132,6 +132,16 @@ DropInfo旧runner没有清理步骤，主控仅尝试删除本轮生成的DropIn
 
 #533/524正文与各3唯一评论已读，现Clover上报可扩本人254/605真实持有位；当前尚无这两位，不把旧工作占用当永久BLOCKED。预定只接原票三个消费点，保原倍率/舍入/协同等，需兼容号升级；尚未实现或验收。主机箱爆炸实际结果传播仍缺口，敌人来源scope不能代普通箱；不冒1171完整爆炸同步。
 
+#1176已PR1180合main `e82da760`，2/2（本轮+2）关闭，明确只有静态/离线两项、源码已合入实机未验；票面/PR回读，交付树核同origin/main。DropInfo清理拒绝保持BLOCKED。
+
+### #1178 领取后的状态回写
+
+产品`ba52ab48`两文件8增5删。ApplyPickupState新增acquired默认false，仅正常inserted且非random领取收据传true；保对象当前HasBeenStatProcessed，不提前置true。新枪按领取前快照bit1未置保原生ammo/clip；旧枪转交和全部地面/恢复调用保持默认精确回写。重复同ID、随机枪、主动冷却/次数、合枪及Metronome不改，未退役无关Capture参数。
+
+Feynman实现、Mencius测试、Locke执行、Popper产品独核、Jason方法/切片/工件核验。测试执行完整Acquisition与真实Apply，并抽原生枪容量/弹匣及生命处理语句，恢复走真实Mount。当前90/0、真旧90/7；两个原负控replay-native90/4、overwrite-duplicate90/2，具名失败/总结/空failure核实。首次当前90/0后脚本变量名冲突导致负控未跑，原整组FAILED保留；改变量后仅复验该组，旧控/NPC不重跑。NPC528/0；合入主线后的候选full526源0错103警告。范围/切片和输出见[领取状态测试](../../tests/pickup-post-acquisition-state-scope.md)。
+
+此处总弹药倍率与弹匣倍率分别触发不同分歧；额外回血需后次生命上限改变且中间无重算，不称所有重算都回血。恢复仍按快照；实例化、伤害输入和部分原生入包端点是模型，不代完整Unity。未实机/WINDOW/部署发行。
+
 审查未完成，不以已闭三票缩小用户目标。下一合法检查点为main `ff415557`及本专题后续文档合入；原主检出旧分支、codegraph.json及历史untracked全部未改。活跃交付工作树留作下一修复输入；测试工作树及初始审查树含历史tracked local，不以worktree remove绕现役prune旧SHA闸，保留并记用途，不触local/正式安装/资源/存档/.codegraph。
 
 文档PR1168已合main `3c1173a0`，三张Issue的closed、2/3复选框与进度正文已回读，隔离树HEAD与origin/main一致。随后仅清理两自有树build内17个已完成API请求草稿的具名命令，在CreateProcess前被自动审批拒绝，仅给`blocked by policy`；整条命令未执行，未做清理、也不把其内路径/owner/进程检查冒记已完成。该清理记BLOCKED，不换shell/拆项/搬移或其他方式重试。相关草稿及本次结尾请求保留作交付记录，旧Spice/Rainbow阻断同样不续删；功能证据不因此更改。

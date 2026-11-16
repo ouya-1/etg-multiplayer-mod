@@ -21,15 +21,31 @@ namespace UnityEngine
         {
             PickupObject item = o.item is Gun ? (PickupObject)new Gun() : o.item is PlayerItem ? new PlayerItem() : (PickupObject)new PassiveItem();
             item.PickupObjectId = o.item.PickupObjectId;
+            item.HasBeenStatProcessed = o.item.HasBeenStatProcessed;
+            item.HasProcessedStatMods = o.item.HasProcessedStatMods;
+            Gun original = o.item as Gun;
+            Gun clone = item as Gun;
+            if (clone != null)
+            {
+                clone.ammo = original.ammo;
+                clone.ClipShotsRemaining = original.ClipShotsRemaining;
+                clone.baseMaxAmmo = original.baseMaxAmmo;
+                clone.HasBeenPickedUp = original.HasBeenPickedUp;
+                clone.HasEverBeenAcquiredByPlayer = original.HasEverBeenAcquiredByPlayer;
+                clone.singleModule.numberOfShotsInClip = original.singleModule.numberOfShotsInClip;
+            }
             return item.gameObject;
         }
+        public static GameObject Instantiate(GameObject original) { return Instantiate(original, Vector3.zero, Quaternion.identity); }
     }
     public class GameObject : Object
     {
         public PickupObject item;
+        public string name;
         public readonly Transform transform = new Transform();
         public T GetComponent<T>() where T : class { return item as T; }
-        public void SetActive(bool active) { if (Fixture.activate != null) Fixture.activate(); }
+        public T[] GetInterfaces<T>() { return new T[0]; }
+        public void SetActive(bool value) { if (value && Fixture.activate != null) Fixture.activate(); }
     }
     public class Transform { public Transform parent; public Vector3 localPosition; public GameObject gameObject; }
     public class Component : Object
@@ -37,10 +53,24 @@ namespace UnityEngine
         public GameObject gameObject = new GameObject();
         public Transform transform { get { return gameObject.transform; } }
         public Component() { gameObject.transform.gameObject = gameObject; }
+        public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }
     }
-    public struct Vector3 { public Vector3(float x, float y, float z) { } public static Vector3 zero { get { return new Vector3(); } } }
+    public struct Vector3
+    {
+        public Vector3(float x, float y, float z) { }
+        public static Vector3 zero { get { return new Vector3(); } }
+        public static Vector3 operator -(Vector3 value) { return value; }
+    }
     public struct Quaternion { public static Quaternion identity { get { return new Quaternion(); } } }
-    public static class Mathf { public static int RoundToInt(float v) { return (int)Math.Round(v); } }
+    public static class Mathf
+    {
+        public static int RoundToInt(float v) { return (int)Math.Round(v); }
+        public static int CeilToInt(float value) { return (int)Math.Ceiling(value); }
+        public static int FloorToInt(float value) { return (int)Math.Floor(value); }
+        public static int Min(int first, int second) { return Math.Min(first, second); }
+        public static int Max(int first, int second) { return Math.Max(first, second); }
+        public static float Min(float first, float second) { return Math.Min(first, second); }
+    }
 }
 public static class Fixture
 {
@@ -56,19 +86,39 @@ public static class Fixture
 public class PickupObject : Component
 {
     public int PickupObjectId;
+    public bool HasBeenStatProcessed, HasProcessedStatMods;
+    public int deserializations;
+    public virtual void MidGameDeserialize(List<object> values) { deserializations++; }
     public PickupObject() { gameObject.item = this; }
     [MethodImpl(MethodImplOptions.NoInlining)] public virtual void Pickup(PlayerController p) { }
 }
 public partial class Gun : PickupObject
 {
     public string name = "fixture";
-    public bool HasBeenPickedUp, HasProcessedStatMods, HasEverBeenAcquiredByPlayer, reject, IsFiring;
+    public bool HasBeenPickedUp, HasEverBeenAcquiredByPlayer, reject, IsFiring;
     public bool m_isThrown, m_isBeingEyedByRat;
     public object m_alienPickupColor;
-    public int ammo = 10, AdjustedMaxAmmo = 100;
+    public int ammo = 10, baseMaxAmmo = 100, ArmorToGainOnPickup;
+    public int maxAmmo { get { return baseMaxAmmo; } }
+    public bool RequiresFundsToShoot;
+    public int CurrencyCostPerShot = 1;
+    private GameActor m_owner;
+    public GameActor CurrentOwner { get { return m_owner; } }
+    public class ModuleShootData { public int numberShotsFired; }
+    public Dictionary<ProjectileModule, ModuleShootData> m_moduleData = new Dictionary<ProjectileModule, ModuleShootData>();
+    public ProjectileVolleyData Volley;
+    public ProjectileModule singleModule = new ProjectileModule();
+    public bool enabled = true, InfiniteAmmo, IsMinusOneGun, CanBeDropped = true, CanBeSold = true, UsesRechargeLikeActiveItem;
+    public float m_remainingActiveCooldownAmount;
+    public string prefabName = string.Empty;
+    public Transform PrimaryHandAttachPoint;
+    public ProjectileModule DefaultModule { get { return singleModule; } }
+    public List<int> DuctTapeMergedGunIDs;
+    public int GetBaseMaxAmmo() { return baseMaxAmmo; }
     public bool ShouldBeDestroyedOnExistence(bool notPlayer = false) { return reject; }
     public void GainAmmo(Gun g) { ammo = Math.Min(AdjustedMaxAmmo, ammo + g.ammo); if (Fixture.gain != null) Fixture.gain(); }
-    public void CopyStateFrom(Gun g) { ammo = g.ammo; }
+    public void GainAmmo(int amount) { ammo = Math.Min(AdjustedMaxAmmo, ammo + amount); }
+    public void LoseAmmo(int amount) { ammo = Math.Max(0, ammo - amount); }
     public void HandleSpriteFlip(bool value) { }
     public void DropGun() { }
     public void CeaseAttack() { }
@@ -78,26 +128,87 @@ public partial class Gun : PickupObject
 }
 public class PassiveItem : PickupObject
 {
-    [MethodImpl(MethodImplOptions.NoInlining)] public override void Pickup(PlayerController p) { p.passiveItems.Add(this); if (Fixture.afterPickup != null) Fixture.afterPickup(); }
+    protected bool m_pickedUpThisRun;
+    public StatModifier[] passiveStatModifiers = new StatModifier[0];
+    [MethodImpl(MethodImplOptions.NoInlining)] public override void Pickup(PlayerController p) { p.passiveItems.Add(this); p.stats.RecalculateStats(p); if (Fixture.afterPickup != null) Fixture.afterPickup(); }
 }
 public class PlayerItem : PickupObject
 {
     public bool ForceAsExtant, canStack;
+    protected bool m_pickedUpThisRun;
+    public float CurrentTimeCooldown, CurrentDamageCooldown;
+    public int CurrentRoomCooldown;
+    public bool IsCurrentlyActive;
     public int numberOfUses = 1;
     public StatModifier[] passiveStatModifiers = new StatModifier[0];
     [MethodImpl(MethodImplOptions.NoInlining)] public override void Pickup(PlayerController p) { p.GetEquippedWith(this); if (Fixture.afterPickup != null) Fixture.afterPickup(); }
 }
 public class TeleporterPrototypeItem : PlayerItem { }
 public class ChestTeleporterItem : PlayerItem { }
-public class StatModifier { public PlayerStats.StatType statToBoost; public float amount; }
-public class PlayerStats
+public class BasicStatPickup : PassiveItem { public readonly List<StatModifier> modifiers = new List<StatModifier>(); }
+public class CoopPassiveItem : PassiveItem { public readonly List<StatModifier> modifiers = new List<StatModifier>(); }
+public class MetronomeItem : PassiveItem { public float GetCurrentMultiplier() { return 1; } }
+public class StatHolder : UnityEngine.Object { public bool RequiresPlayerItemActive; public StatModifier[] modifiers = new StatModifier[0]; }
+public class StatModifier
 {
-    public enum StatType { AdditionalItemCapacity }
-    public float GetStatValue(StatType t) { return 0; }
-    public void RecalculateStats(PlayerController p) { if (Fixture.stats != null) Fixture.stats(); }
+    public enum ModifyMethod { ADDITIVE, MULTIPLICATIVE }
+    public PlayerStats.StatType statToBoost;
+    public float amount;
+    public ModifyMethod modifyType;
+    public bool hasBeenOwnerlessProcessed;
 }
+public partial class PlayerStats
+{
+    public enum StatType { AdditionalItemCapacity, AmmoCapacityMultiplier, AdditionalClipCapacityMultiplier, Health, TarnisherClipCapacityMultiplier, Damage }
+    public readonly List<float> BaseStatValues = new List<float> { 0, 0, 0, 3, 0, 1 };
+    public readonly List<float> StatValues = new List<float>();
+    public float ammoCapacityMultiplier = 1, clipCapacityMultiplier = 1;
+    public float GetStatValue(StatType t)
+    {
+        if (t == StatType.AmmoCapacityMultiplier) return ammoCapacityMultiplier;
+        if (t == StatType.AdditionalClipCapacityMultiplier) return clipCapacityMultiplier;
+        return t == StatType.TarnisherClipCapacityMultiplier ? 1 : 0;
+    }
+    public void RecalculateStats(PlayerController p) { RecalculateHealthStats(p); if (Fixture.stats != null) Fixture.stats(); }
+}
+public partial class HealthHaver : UnityEngine.Object
+{
+    public float currentHealth = 3, maximumHealth = 3, Armor;
+    public bool IsDead, quantizeHealth;
+    public float quantizedIncrement = .5f;
+    public Action<float, float> OnHealthChanged;
+    public float AdjustedMaxHealth { get { return maximumHealth; } }
+    public float GetMaxHealth() { return maximumHealth; }
+    public float GetCurrentHealthPercentage() { return currentHealth / maximumHealth; }
+}
+public static class BraveMathCollege { public static float QuantizeFloat(float value, float step) { return (float)Math.Round(value / step) * step; } }
+public enum CustomSynergyType { THE_TRUE_HERO }
+public class CurrencyPickup : PickupObject { public int currencyValue; }
+public class KeyBulletPickup : PickupObject { public int numberKeyBullets; }
+public class HealthPickup : PickupObject { public float healAmount; public int armorAmount; }
+public class AmmoPickup : PickupObject { public enum AmmoPickupMode { OneClip, Full, Spread } public AmmoPickupMode mode; }
+public interface IGunInheritable { void InheritData(Gun gun); }
+public class Projectile { }
+public class ChargedProjectile { public Projectile Projectile; }
+public partial class ProjectileModule
+{
+    public int numberOfShotsInClip = 10;
+    public enum ShootStyle { Charged, SemiAutomatic }
+    public ShootStyle shootStyle;
+    public List<Projectile> projectiles;
+    public ChargedProjectile GetChargeProjectile(float charge) { return new ChargedProjectile(); }
+}
+public class ProjectileVolleyData { public readonly List<ProjectileModule> projectiles = new List<ProjectileModule>(); }
+public class AIActor : GameActor { }
+public static class DuctTapeItem { public static void DuctTapeGuns(Gun source, Gun target) { throw new NotSupportedException("Merged volleys outside fixture"); } }
 public class BoolValue { public bool Value; }
-public class GameActor : Component { public virtual Gun CurrentGun { get { return null; } } public bool SpriteFlipped; }
+public class GameActor : Component
+{
+    public virtual Gun CurrentGun { get { return null; } }
+    public bool SpriteFlipped;
+    public readonly HealthHaver healthHaver = new HealthHaver();
+    public Transform GunPivot = new Transform();
+}
 public partial class GunInventory
 {
     public GameActor m_owner;
@@ -109,7 +220,6 @@ public partial class GunInventory
     public int maxGuns, GunCountModified;
     public BoolValue GunLocked = new BoolValue();
     private Gun GetOwnedCopy(Gun g) { return m_guns.Find(delegate(Gun candidate) { return candidate.PickupObjectId == g.PickupObjectId; }); }
-    private Gun CreateGunForAdd(Gun g) { return new Gun { PickupObjectId = g.PickupObjectId }; }
     public void ChangeGun(int amt, bool newGun = false) { }
     public void RemoveGunFromInventory(Gun g) { m_guns.Remove(g); }
 }
@@ -125,7 +235,11 @@ public partial class PlayerController : GameActor
     public int m_selectedItemIndex, MAX_ITEMS_HELD = 10;
     public object m_currentActiveItemDestructionCoroutine;
     public float m_gunGameElapsed, m_gunGameDamageThreshold;
-    public Transform GunPivot = new Transform();
+    public class Consumables { public int Currency; }
+    public readonly Consumables carriedConsumables = new Consumables();
+    public bool AllowZeroHealthState, ForceZeroHealthState;
+    public readonly List<StatModifier> ownerlessStatModifiers = new List<StatModifier>();
+    public bool HasActiveBonusSynergy(CustomSynergyType synergy) { return false; }
     public override Gun CurrentGun { get { return inventory.m_currentGun; } }
     public PlayerItem CurrentItem { get { return activeItems.Count == 0 ? null : activeItems[0]; } }
     public PlayerController() { inventory = new GunInventory { m_owner = this }; }
@@ -140,6 +254,9 @@ public class GameManager
     public static bool HasInstance { get { return Instance != null; } }
     public object Dungeon = new object();
     public bool InTutorial;
+    public enum GameType { SINGLE_PLAYER, COOP_2_PLAYER }
+    public GameType CurrentGameType;
+    public PlayerController PrimaryPlayer;
     public static bool AUDIO_ENABLED;
     public enum LevelOverrideState { NONE, END_TIMES, CHARACTER_PAST, TUTORIAL }
     public LevelOverrideState CurrentLevelOverrideState;
@@ -168,15 +285,14 @@ namespace EtgMultiplayer
         private uint sessionEpoch = 1;
         private int myFloor = 1, hostFloorCounter = 1, applied, counted;
         private bool throwApply;
-        private sealed class PickupState { public int pickupId, kind, ammo = 7; }
         private static int EquipmentKind(PickupObject p) { return p is Gun ? 1 : p is PassiveItem ? 2 : 3; }
-        private void ApplyPickupState(PickupObject p, PickupState s, bool inventory)
+        private static void ObserveApplyPrefix(EtgMultiplayerPlugin __instance)
         {
-            applied++;
-            if (throwApply) throw new Exception("state");
-            if (p is Gun) ((Gun)p).ammo = s.ammo;
-            if (Fixture.apply != null) Fixture.apply();
+            __instance.applied++;
+            if (__instance.throwApply) throw new Exception("state");
         }
+        private static void ObserveApplyPostfix() { if (Fixture.apply != null) Fixture.apply(); }
+        private void LogBoth(string message) { }
         private void CountMasteryTokenPickup(PlayerController p, PickupState s) { counted++; if (Fixture.count != null) Fixture.count(); }
         private void ReportNpcInteractionError(Exception e) { }
         private static int checks, failures;
@@ -186,7 +302,7 @@ namespace EtgMultiplayer
             Fixture.Reset(); pickupAcquisition = null; GameManager.Instance = new GameManager();
             return Instance = new EtgMultiplayerPlugin { pickupAcquisitionReady = true };
         }
-        private static PickupState State(PickupObject p) { return new PickupState { kind = EquipmentKind(p), pickupId = p.PickupObjectId }; }
+        private static PickupState State(PickupObject p) { return new PickupState { kind = (byte)EquipmentKind(p), pickupId = p.PickupObjectId, flags = 1, ammo = 7, clip = 3, uses = p is PlayerItem ? ((PlayerItem)p).numberOfUses : 0 }; }
         private static Gun Gun(int id = 1) { return new Gun { PickupObjectId = id }; }
         public static int Main()
         {
@@ -198,7 +314,11 @@ namespace EtgMultiplayer
                 h.Patch(AccessTools.Method(typeof(PlayerItem), "Pickup"), prefix: new HarmonyMethod(typeof(Fixture), "PickupPrefix"));
                 h.Patch(AccessTools.Method(typeof(GunInventory), "AddGunToInventory"), prefix: new HarmonyMethod(typeof(Fixture), "AddPrefix"));
                 h.Patch(AccessTools.Method(typeof(PlayerController), "GetEquippedWith"), prefix: new HarmonyMethod(typeof(Fixture), "ActivePrefix"));
+                h.Patch(AccessTools.Method(typeof(EtgMultiplayerPlugin), "ApplyPickupState"),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveApplyPrefix"),
+                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveApplyPostfix"));
                 Run();
+                RunAcquiredState();
             }
             catch (Exception e) { failures++; Console.WriteLine("UNHANDLED " + e); }
             Console.WriteLine("PICKUP-ACQUISITION checks=" + checks + " failures=" + failures);
@@ -319,6 +439,140 @@ namespace EtgMultiplayer
             player.inventory.AddGunToInventory(input);
             Check(player.inventory.AllGuns.Count == 1 && pickupAcquisition == null, "unscoped native behavior preserved");
             ShapeTests();
+        }
+        private static PickupObject HealthItem(bool active, int id)
+        {
+            StatModifier modifier = new StatModifier { statToBoost = PlayerStats.StatType.Health,
+                amount = 1, modifyType = StatModifier.ModifyMethod.ADDITIVE };
+            return active ? (PickupObject)new PlayerItem { PickupObjectId = id, passiveStatModifiers = new[] { modifier } }
+                : new PassiveItem { PickupObjectId = id, passiveStatModifiers = new[] { modifier } };
+        }
+        private static void RunAcquiredState()
+        {
+            foreach (bool clipMultiplier in new[] { false, true })
+            {
+                Fresh();
+                PlayerController nativePlayer = new PlayerController();
+                nativePlayer.stats.ammoCapacityMultiplier = clipMultiplier ? 1 : 1.5f;
+                nativePlayer.stats.clipCapacityMultiplier = clipMultiplier ? 2 : 1;
+                Gun prototype = Gun(20); prototype.ammo = 40;
+                Gun native = nativePlayer.inventory.AddGunToInventory(prototype);
+                string property = clipMultiplier ? "clip" : "ammo";
+                Check(native != null && native.ammo == (clipMultiplier ? 40 : 60)
+                    && native.ClipShotsRemaining == (clipMultiplier ? 20 : 10),
+                    "native new gun " + property + " capacity branch");
+
+                EtgMultiplayerPlugin plugin = Fresh();
+                PlayerController player = new PlayerController();
+                player.stats.ammoCapacityMultiplier = nativePlayer.stats.ammoCapacityMultiplier;
+                player.stats.clipCapacityMultiplier = nativePlayer.stats.clipCapacityMultiplier;
+                Gun input = Gun(20); input.ammo = 40;
+                PickupState state = State(input); state.flags = 0; state.ammo = 40; state.clip = 10;
+                plugin.ApplyPickupState(input, state, false);
+                Check(!input.HasBeenPickedUp && input.ammo == 40, "new gun " + property + " ground remains unowned");
+                Check(plugin.TryAcquireSharedEquipment(state, input, player), "acquired new gun " + property + " receipt completes");
+                Gun acquired = player.inventory.AllGuns.Find(delegate(Gun candidate) { return candidate.PickupObjectId == 20; });
+                Check(acquired != null && acquired.ammo == native.ammo && acquired.ClipShotsRemaining == native.ClipShotsRemaining,
+                    "acquired new gun preserves native " + property + " capacity result");
+                Check(plugin.TryAcquireSharedEquipment(state, null, player) && Fixture.addCalls == 1
+                    && player.inventory.AllGuns.Count == 1, "acquired new gun " + property + " receipt replay is idempotent");
+            }
+
+            EtgMultiplayerPlugin retryPlugin = Fresh(); PlayerController retryPlayer = new PlayerController();
+            retryPlayer.stats.ammoCapacityMultiplier = 1.5f; retryPlayer.stats.clipCapacityMultiplier = 2;
+            Gun retryInput = Gun(21); retryInput.ammo = 40;
+            PickupState retryState = State(retryInput); retryState.flags = 0; retryState.ammo = 40; retryState.clip = 10;
+            retryPlugin.ApplyPickupState(retryInput, retryState, false);
+            retryPlugin.throwApply = true;
+            Check(!retryPlugin.TryAcquireSharedEquipment(retryState, retryInput, retryPlayer)
+                && retryPlayer.inventory.AllGuns.Count == 1, "acquired capacity state failure retains native grant");
+            retryPlugin.throwApply = false;
+            Check(retryPlugin.TryAcquireSharedEquipment(retryState, null, retryPlayer)
+                && Fixture.pickupCalls == 1 && Fixture.addCalls == 1, "acquired capacity retry does not repeat native pickup");
+            Gun retryGun = retryPlayer.inventory.AllGuns.Find(delegate(Gun candidate) { return candidate.PickupObjectId == 21; });
+            Check(retryGun != null && retryGun.ammo == 60 && retryGun.ClipShotsRemaining == 20,
+                "acquired capacity retry preserves native ammo and clip");
+
+            EtgMultiplayerPlugin dropPlugin = Fresh(); PlayerController dropPlayer = new PlayerController();
+            dropPlayer.stats.ammoCapacityMultiplier = 1.5f; dropPlayer.stats.clipCapacityMultiplier = 2;
+            Gun dropped = Gun(22); dropped.ammo = 40;
+            PickupState dropState = State(dropped); dropState.flags = 11; dropState.ammo = 17; dropState.clip = 4;
+            dropPlugin.ApplyPickupState(dropped, dropState, false);
+            Check(dropped.HasBeenPickedUp && dropped.HasEverBeenAcquiredByPlayer && dropped.HasBeenStatProcessed
+                && dropped.ammo == 17 && dropped.deserializations == 1, "dropped gun ground restores prior ownership and ammo");
+            Check(dropPlugin.TryAcquireSharedEquipment(dropState, dropped, dropPlayer), "dropped gun receipt completes");
+            Gun reowned = dropPlayer.inventory.AllGuns.Find(delegate(Gun candidate) { return candidate.PickupObjectId == 22; });
+            Check(reowned != null && reowned.ammo == 17 && reowned.ClipShotsRemaining == 4,
+                "dropped gun receipt preserves exact ammo and clip despite capacity modifiers");
+
+            EtgMultiplayerPlugin recoveryPlugin = Fresh(); PlayerController recoveryPlayer = new PlayerController();
+            recoveryPlayer.stats.ammoCapacityMultiplier = 1.5f; recoveryPlayer.stats.clipCapacityMultiplier = 2;
+            Gun recoverySource = Gun(23); recoverySource.ammo = 40; recoverySource.HasBeenStatProcessed = true;
+            PickupObjectDatabase.source = recoverySource;
+            PickupState recoveryState = State(recoverySource); recoveryState.flags = 0; recoveryState.ammo = 17; recoveryState.clip = 4;
+            Gun restored = recoveryPlugin.MountRecoveryGun(new RecoveryEquipment { state = recoveryState }, recoveryPlayer);
+            Check(restored != null && restored.ammo == 17 && restored.ClipShotsRemaining == 4,
+                "inventory recovery with unowned snapshot still restores exact ammo and clip");
+            Check(restored != null && restored.HasBeenPickedUp && !restored.HasBeenStatProcessed && restored.deserializations == 1,
+                "inventory recovery uses default acquired false and restores processed state");
+
+            foreach (bool active in new[] { false, true })
+            {
+                string kind = active ? "active" : "passive";
+                Fresh(); PlayerController nativePlayer = new PlayerController();
+                PickupObject nativeFirst = HealthItem(active, 30), nativeSecond = HealthItem(active, 31);
+                nativeFirst.Pickup(nativePlayer);
+                Check(nativePlayer.healthHaver.maximumHealth == 4 && nativePlayer.healthHaver.currentHealth == 4
+                    && nativeFirst.HasBeenStatProcessed, "native " + kind + " first health item processed");
+                nativePlayer.healthHaver.currentHealth = 2;
+                nativeSecond.Pickup(nativePlayer);
+                Check(nativePlayer.healthHaver.maximumHealth == 5 && nativePlayer.healthHaver.currentHealth == 3,
+                    "native " + kind + " second health item heals only its own increment");
+
+                EtgMultiplayerPlugin plugin = Fresh(); PlayerController player = new PlayerController();
+                PickupObject first = HealthItem(active, 30), second = HealthItem(active, 31);
+                PickupState firstState = State(first), secondState = State(second);
+                firstState.flags = secondState.flags = 0;
+                plugin.ApplyPickupState(first, firstState, false);
+                Check(plugin.TryAcquireSharedEquipment(firstState, first, player)
+                    && player.healthHaver.maximumHealth == 4 && player.healthHaver.currentHealth == 4,
+                    "acquired " + kind + " first health item completes");
+                Check(first.HasBeenStatProcessed, "acquired " + kind + " retains native processed flag");
+                player.healthHaver.currentHealth = 2;
+                plugin.ApplyPickupState(second, secondState, false);
+                Check(plugin.TryAcquireSharedEquipment(secondState, second, player)
+                    && player.healthHaver.maximumHealth == 5, "acquired " + kind + " second health item changes maximum");
+                Check(player.healthHaver.currentHealth == nativePlayer.healthHaver.currentHealth,
+                    "acquired " + kind + " second health item does not heal the first item twice");
+                float completedHealth = player.healthHaver.currentHealth;
+                Check(plugin.TryAcquireSharedEquipment(firstState, null, player)
+                    && plugin.TryAcquireSharedEquipment(secondState, null, player)
+                    && player.healthHaver.currentHealth == completedHealth,
+                    "acquired " + kind + " completed receipts do not regrant health");
+
+                plugin = Fresh(); player = new PlayerController();
+                PickupObject saved = active ? (PickupObject)new PlayerItem { PickupObjectId = 32 } : new PassiveItem { PickupObjectId = 32 };
+                PickupState savedState = State(saved); savedState.flags = 6;
+                savedState.timeCooldown = 12; savedState.damageCooldown = 23; savedState.roomCooldown = 2; savedState.uses = 3;
+                plugin.ApplyPickupState(saved, savedState, false);
+                Check(saved.HasBeenStatProcessed && saved.HasProcessedStatMods,
+                    kind + " ground state restores processed flags");
+                savedState.flags = 0;
+                plugin.ApplyPickupState(saved, savedState, false);
+                Check(!saved.HasBeenStatProcessed && !saved.HasProcessedStatMods,
+                    kind + " ground state clears processed flags when snapshot is unprocessed");
+                PickupObjectDatabase.source = saved;
+                RecoveryEquipment equipment = new RecoveryEquipment { state = savedState };
+                PickupObject prepared = plugin.CreateRecoveryItem(equipment, player);
+                Check(plugin.MountRecoveryItem(prepared, equipment, player) && RecoveryItemMounted(prepared, player)
+                    && !prepared.HasBeenStatProcessed && !prepared.HasProcessedStatMods,
+                    kind + " inventory recovery restores snapshot flags after native processing");
+                PlayerItem restoredActive = prepared as PlayerItem;
+                FieldInfo pickedField = active ? ActivePickedThisRun : PassivePickedThisRun;
+                Check((bool)pickedField.GetValue(prepared) && (!active || (restoredActive != null && restoredActive.CurrentTimeCooldown == 12
+                    && restoredActive.CurrentDamageCooldown == 23 && restoredActive.CurrentRoomCooldown == 2 && restoredActive.numberOfUses == 3)),
+                    kind + " recovery restores inventory flag and applicable active cooldowns and uses");
+            }
         }
         private static void ShapeTests()
         {
