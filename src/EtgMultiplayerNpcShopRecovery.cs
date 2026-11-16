@@ -813,7 +813,7 @@ namespace EtgMultiplayer
                         if (saved.state == (byte)BelloShopState.Hostile) keeper.bulletBank.OnProjectileCreated += handler;
                     }
                 }
-                if (saved.clip.Length != 0)
+                if (saved.clip.Length != 0 && saved.bello == null)
                 {
                     tk2dSpriteAnimationClip clip = keeper.spriteAnimator.GetClipByName(saved.clip);
                     if (clip != null)
