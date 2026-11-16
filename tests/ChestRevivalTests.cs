@@ -206,6 +206,7 @@ public sealed class MockSpriteAnimator : Component
 
 public sealed class PlayerController : MonoBehaviour
 {
+    public Action<PlayerController, Chest> OnChestBroken;
     public readonly HealthHaver healthHaver;
     public readonly SpeculativeRigidbody specRigidbody;
     public readonly PlayerSprite sprite = new PlayerSprite();
@@ -296,6 +297,13 @@ public static class StaticReferenceManager
     public static IEnumerable<Chest> AllChests { get { return UnityEngine.Object.FindObjectsOfType<Chest>(); } }
 }
 
+public class PassiveItem
+{
+    public static bool IsFlagSetAtAll(Type type) { return false; }
+}
+
+public sealed class ChestBrokenImprovementItem : PassiveItem { }
+
 public sealed class Chest : MonoBehaviour
 {
     public enum SpecialChestIdentifier { NORMAL, RAT }
@@ -385,6 +393,7 @@ public sealed class GameManager : Component
     public static bool HasInstance { get { return Instance != null; } }
     public PlayerController PrimaryPlayer;
     public PlayerController SecondaryPlayer;
+    public PlayerController[] AllPlayers { get { return new[] { PrimaryPlayer, SecondaryPlayer }; } }
     public Dungeon Dungeon;
     public bool IsPaused;
     public GameType CurrentGameType { get; set; }
@@ -1877,6 +1886,9 @@ namespace EtgMultiplayer
                     FieldInfo mapped = NativeField(field);
                     if (mapped != null) operand = mapped;
                 }
+                Mono.Cecil.TypeReference tokenType = instruction.Operand as Mono.Cecil.TypeReference;
+                if (tokenType != null && tokenType.FullName == "ChestBrokenImprovementItem")
+                    operand = typeof(ChestBrokenImprovementItem);
                 Mono.Cecil.Cil.Instruction target = instruction.Operand as Mono.Cecil.Cil.Instruction;
                 Label targetLabel;
                 if (target != null && labels.TryGetValue(target, out targetLabel)) operand = targetLabel;
@@ -1905,14 +1917,72 @@ namespace EtgMultiplayer
 
         private static bool NativeLabelsMatch(List<CodeInstruction> input, List<CodeInstruction> output)
         {
-            if (input.Count != output.Count) return false;
-            for (int i = 0; i < input.Count; i++)
+            int cursor = 0;
+            for (int index = 0; index < input.Count; index++)
             {
-                if (input[i].labels.Count != output[i].labels.Count) return false;
-                for (int j = 0; j < input[i].labels.Count; j++)
-                    if (!input[i].labels[j].Equals(output[i].labels[j])) return false;
+                if (cursor >= output.Count) return false;
+                CodeInstruction original = input[index];
+                CodeInstruction entry = output[cursor];
+                if (original.labels.Count != entry.labels.Count) return false;
+                for (int label = 0; label < original.labels.Count; label++)
+                    if (!original.labels[label].Equals(entry.labels[label])) return false;
+                int inserted = 0;
+                if (entry.opcode == OpCodes.Ldarg_0 && cursor + 1 < output.Count)
+                {
+                    MethodInfo next = output[cursor + 1].operand as MethodInfo;
+                    if (next != null && next.DeclaringType == typeof(EtgMultiplayerPlugin)
+                        && next.Name == "ShouldSkipReplayedChestRewards")
+                    {
+                        if (original.opcode != OpCodes.Ldtoken || cursor + 3 >= output.Count
+                            || output[cursor + 2].opcode != OpCodes.Brtrue) return false;
+                        Label target = (Label)output[cursor + 2].operand;
+                        if (!input.Exists(delegate(CodeInstruction instruction) { return instruction.labels.Contains(target); }))
+                            return false;
+                        inserted = 3;
+                    }
+                    else if (next != null && next.DeclaringType == typeof(EtgMultiplayerPlugin)
+                        && next.Name == "CoopChestGameType")
+                    {
+                        if (!original.Calls(AccessTools.PropertyGetter(typeof(GameManager), "CurrentGameType")))
+                            return false;
+                        inserted = 1;
+                    }
+                }
+                for (int offset = 1; offset <= inserted; offset++)
+                    if (output[cursor + offset].labels.Count != 0) return false;
+                CodeInstruction retained = output[cursor + inserted];
+                if (retained.opcode != original.opcode || !Equals(retained.operand, original.operand))
+                {
+                    MethodInfo adapter = retained.operand as MethodInfo;
+                    if (retained.opcode != OpCodes.Call || adapter == null
+                        || adapter.DeclaringType != typeof(EtgMultiplayerPlugin)) return false;
+                    string expected = null;
+                    MethodInfo call = original.operand as MethodInfo;
+                    if (call != null && call.DeclaringType == typeof(GameManager))
+                    {
+                        if (call.Name == "get_CurrentGameType") expected = inserted == 1
+                            ? "CoopChestGameType" : "CoopChestInitializationGameType";
+                        if (call.Name == "get_NumberOfLivingPlayers") expected = "CoopChestLivingPlayers";
+                        if (call.Name == "GetOtherPlayer") expected = "CoopChestGlitchPartner";
+                    }
+                    if (original.opcode == OpCodes.Ldfld
+                        && Equals(original.operand, AccessTools.Field(typeof(PlayerController), "IsGhost")))
+                        expected = "CoopChestGlitchGhost";
+                    if (call != null && call.DeclaringType == typeof(MonoBehaviour) && call.Name == "StartCoroutine")
+                        expected = "StartChestNativeRevival";
+                    if (adapter.Name != expected) return false;
+                }
+                cursor += inserted + 1;
+                if (original.opcode == OpCodes.Ldsfld
+                    && Equals(original.operand, AccessTools.Field(typeof(Chest), "m_IsCoopMode")))
+                {
+                    if (cursor + 1 >= output.Count || output[cursor].opcode != OpCodes.Ldarg_0
+                        || !output[cursor + 1].Calls(AccessTools.Method(typeof(EtgMultiplayerPlugin), "CoopChestModeForChest"))
+                        || output[cursor].labels.Count != 0 || output[cursor + 1].labels.Count != 0) return false;
+                    cursor += 2;
+                }
             }
-            return true;
+            return cursor == output.Count;
         }
 
         private static Dictionary<int, OpCode> BuildEmitOpcodes()
@@ -1935,6 +2005,14 @@ namespace EtgMultiplayer
                 return AccessTools.PropertyGetter(typeof(GameManager), "NumberOfLivingPlayers");
             if (owner == "GameManager" && call.Name == "GetOtherPlayer")
                 return AccessTools.Method(typeof(GameManager), "GetOtherPlayer");
+            if (owner == "GameManager" && call.Name == "get_AllPlayers")
+                return AccessTools.PropertyGetter(typeof(GameManager), "AllPlayers");
+            if (owner == "Chest" && call.Name == "GiveCoopPartnerBack")
+                return AccessTools.Method(typeof(Chest), "GiveCoopPartnerBack", new Type[] { typeof(bool) });
+            if (owner == "System.Type" && call.Name == "GetTypeFromHandle")
+                return AccessTools.Method(typeof(Type), "GetTypeFromHandle");
+            if (owner == "PassiveItem" && call.Name == "IsFlagSetAtAll")
+                return AccessTools.Method(typeof(PassiveItem), "IsFlagSetAtAll", new Type[] { typeof(Type) });
             if (owner == "UnityEngine.MonoBehaviour" && call.Name == "StartCoroutine")
                 return AccessTools.Method(typeof(MonoBehaviour), "StartCoroutine", new Type[] { typeof(IEnumerator) });
             return null;
@@ -1944,6 +2022,8 @@ namespace EtgMultiplayer
         {
             if (field.DeclaringType.FullName == "PlayerController" && field.Name == "IsGhost")
                 return AccessTools.Field(typeof(PlayerController), "IsGhost");
+            if (field.DeclaringType.FullName == "PlayerController" && field.Name == "OnChestBroken")
+                return AccessTools.Field(typeof(PlayerController), "OnChestBroken");
             if (field.DeclaringType.FullName == "Chest" && field.Name == "m_IsCoopMode")
                 return AccessTools.Field(typeof(Chest), "m_IsCoopMode");
             return null;
