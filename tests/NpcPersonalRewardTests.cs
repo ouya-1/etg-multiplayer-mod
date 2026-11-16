@@ -424,6 +424,7 @@ public partial class PassiveItem : PickupObject
     }
 }
 public partial class BulletThatCanKillThePast : PassiveItem { }
+public class ChestBrokenImprovementItem : PassiveItem { }
 public class SimpleSpriteRotator : Component { }
 public partial class PlayerItem : PickupObject
 {
@@ -963,6 +964,7 @@ namespace EtgMultiplayer
         private float groundLootSweepTimer;
         private long groundLootSweeps, groundLootSweepAdopted, groundLootSweepErrors, metaCoinsAdopted;
         private static long groundLootTracePickups;
+        private static long groundLootTraceLines;
         private readonly Dictionary<int, int> coinIdByObject = new Dictionary<int, int>();
         public static readonly List<string> sweepTrace = new List<string>();
         private static readonly FieldInfo RecoverySelectedItem = null;
@@ -1042,7 +1044,12 @@ namespace EtgMultiplayer
         private void BackfillPersonalLootForLateJoins() { }
         private bool ContainsAnnouncedCoin(int instance) { return false; }
         private void ObserveWorldCoin(CurrencyPickup coin) { coins++; coinIdByObject[coin.GetInstanceID()] = 1; }
-        private static void SweepTrace(string value) { sweepTrace.Add(value); }
+        private static void SweepTrace(string value)
+        {
+            if (groundLootTraceLines >= 600) return;
+            groundLootTraceLines++;
+            sweepTrace.Add(value);
+        }
         private static byte[] EncodePickupState(PickupState state) { return new byte[0]; }
         private static void ReconstructMergedVolley(Gun gun, PickupState state) { }
         private static void RequireRecovery(bool condition, string message)
@@ -1186,6 +1193,8 @@ public static partial class Fixture
     {
         coroutines.Clear(); spawnedObjects.Clear(); LootEngine.spawned.Clear(); LootEngine.ThrowOnInstantiate = false;
         EtgMultiplayer.EtgMultiplayerPlugin.sweepTrace.Clear();
+        typeof(EtgMultiplayer.EtgMultiplayerPlugin).GetField("groundLootTraceLines",
+            BindingFlags.Static | BindingFlags.NonPublic).SetValue(null, 0L);
         GameStatsManager.Instance.IsRainbowRun = false; revivals = rainbowNative = LootEngine.fallback = LootEngine.notes = 0;
         Shader.mapActive = 0;
         Chest.m_IsCoopMode = false; coopVisuals = fuseChecks = 0;
