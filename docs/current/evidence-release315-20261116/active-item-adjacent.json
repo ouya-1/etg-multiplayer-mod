@@ -454,6 +454,224 @@
         "failedCases": []
       }
     ],
-    "boundary": "Actual extracted submission/answer/movement association; modeled 0.6s native movement and ownerAcked world-half. No telefrag, room cleanup, Harmony installation, Unity or transport acceptance. RadialSlowProgram throws outside scope."
+    "boundary": "Actual extracted submission/answer/movement association; modeled 0.6s native movement and ownerAcked world-half. No telefrag, room cleanup, Harmony installation, Unity or transport acceptance. RadialSlowProgram throws outside scope.",
+    "redControl": [
+      {
+        "name": "red-prefix-ignores-the-session-and-host-gates",
+        "compileExit": 0,
+        "runExit": 1,
+        "completed": true,
+        "summary": "SUMMARY checks=74 failures=2 nativeUnityExecution=false sourceBoundSubmitEntry=true failed=session-gate-refuses-before-the-session-started,session-gate-refuses-on-the-host",
+        "failedCases": [
+          "session-gate-refuses-before-the-session-started",
+          "session-gate-refuses-on-the-host"
+        ],
+        "targets": [
+          "session-gate-refuses-before-the-session-started",
+          "session-gate-refuses-on-the-host"
+        ],
+        "proof": {
+          "proved": true,
+          "problems": []
+        }
+      },
+      {
+        "name": "red-request-keeps-its-pending-without-a-host",
+        "compileExit": 0,
+        "runExit": 1,
+        "completed": true,
+        "summary": "SUMMARY checks=74 failures=3 nativeUnityExecution=false sourceBoundSubmitEntry=true failed=a-submission-without-a-host-drops-its-pending,a-submission-without-a-host-sends-nothing,a-submission-without-a-host-says-so",
+        "failedCases": [
+          "a-submission-without-a-host-drops-its-pending",
+          "a-submission-without-a-host-sends-nothing",
+          "a-submission-without-a-host-says-so"
+        ],
+        "targets": [
+          "a-submission-without-a-host-drops-its-pending",
+          "a-submission-without-a-host-says-so"
+        ],
+        "proof": {
+          "proved": true,
+          "problems": []
+        }
+      }
+    ],
+    "mutation": [
+      {
+        "name": "prototype-submit-loses-use",
+        "compileExit": 0,
+        "runExit": 1,
+        "completed": true,
+        "summary": "SUMMARY checks=74 failures=4 nativeUnityExecution=false sourceBoundSubmitEntry=true failed=prototype-submit-retains-item-False-False,prototype-submit-retains-item-False-True,prototype-submit-retains-item-True-False,prototype-submit-retains-item-True-True",
+        "failedCases": [
+          "prototype-submit-retains-item-False-False",
+          "prototype-submit-retains-item-False-True",
+          "prototype-submit-retains-item-True-False",
+          "prototype-submit-retains-item-True-True"
+        ],
+        "targets": [
+          "prototype-submit-retains-item-False-False",
+          "prototype-submit-retains-item-False-True",
+          "prototype-submit-retains-item-True-False",
+          "prototype-submit-retains-item-True-True"
+        ],
+        "proof": {
+          "proved": true,
+          "problems": []
+        }
+      },
+      {
+        "name": "reverted-corpse-guard",
+        "compileExit": 0,
+        "runExit": 1,
+        "completed": true,
+        "summary": "SUMMARY checks=74 failures=4 nativeUnityExecution=false sourceBoundSubmitEntry=true failed=corpse-blast-lets-the-native-path-run-in-an-empty-room,corpse-blast-ignores-a-corpse-without-a-sprite,corpse-blast-ignores-a-corpse-in-another-room,corpse-blast-replaces-the-native-path-with-a-corpse-present",
+        "failedCases": [
+          "corpse-blast-lets-the-native-path-run-in-an-empty-room",
+          "corpse-blast-ignores-a-corpse-without-a-sprite",
+          "corpse-blast-ignores-a-corpse-in-another-room",
+          "corpse-blast-replaces-the-native-path-with-a-corpse-present"
+        ],
+        "targets": [
+          "corpse-blast-lets-the-native-path-run-in-an-empty-room"
+        ],
+        "proof": {
+          "proved": true,
+          "problems": []
+        }
+      },
+      {
+        "name": "reverted-shield-replacing-flag",
+        "compileExit": 0,
+        "runExit": 1,
+        "completed": true,
+        "summary": "SUMMARY checks=74 failures=1 nativeUnityExecution=false sourceBoundSubmitEntry=true failed=shield-prefix-still-reports-the-window",
+        "failedCases": [
+          "shield-prefix-still-reports-the-window"
+        ],
+        "targets": [
+          "shield-prefix-still-reports-the-window"
+        ],
+        "proof": {
+          "proved": true,
+          "problems": []
+        }
+      },
+      {
+        "name": "reverted-heal-dedup",
+        "compileExit": 0,
+        "runExit": 1,
+        "completed": true,
+        "summary": "SUMMARY checks=74 failures=1 nativeUnityExecution=false sourceBoundSubmitEntry=true failed=heal-prefix-marks-this-process-as-already-healed",
+        "failedCases": [
+          "heal-prefix-marks-this-process-as-already-healed"
+        ],
+        "targets": [
+          "heal-prefix-marks-this-process-as-already-healed"
+        ],
+        "proof": {
+          "proved": true,
+          "problems": []
+        }
+      },
+      {
+        "name": "reverted-finite-guard",
+        "compileExit": 0,
+        "runExit": 1,
+        "completed": true,
+        "summary": "SUMMARY checks=74 failures=4 nativeUnityExecution=false sourceBoundSubmitEntry=true failed=a-nan-point-is-refused-with-ordinal-zero,an-infinite-point-is-refused-with-ordinal-zero,a-refused-point-does-not-consume-an-ordinal,the-refusal-is-logged",
+        "failedCases": [
+          "a-nan-point-is-refused-with-ordinal-zero",
+          "an-infinite-point-is-refused-with-ordinal-zero",
+          "a-refused-point-does-not-consume-an-ordinal",
+          "the-refusal-is-logged"
+        ],
+        "targets": [
+          "a-nan-point-is-refused-with-ordinal-zero",
+          "an-infinite-point-is-refused-with-ordinal-zero"
+        ],
+        "proof": {
+          "proved": true,
+          "problems": []
+        }
+      },
+      {
+        "name": "reverted-aim-step",
+        "compileExit": 0,
+        "runExit": 1,
+        "completed": true,
+        "summary": "SUMMARY checks=74 failures=1 nativeUnityExecution=false sourceBoundSubmitEntry=true failed=room-object-placement-steps-one-unit-along-the-aim",
+        "failedCases": [
+          "room-object-placement-steps-one-unit-along-the-aim"
+        ],
+        "targets": [
+          "room-object-placement-steps-one-unit-along-the-aim"
+        ],
+        "proof": {
+          "proved": true,
+          "problems": []
+        }
+      },
+      {
+        "name": "reverted-cart-guard",
+        "compileExit": 0,
+        "runExit": 1,
+        "completed": true,
+        "summary": "SUMMARY checks=74 failures=2 nativeUnityExecution=false sourceBoundSubmitEntry=true failed=rope-prefix-lets-the-native-path-run-in-a-room-that-prevents-leaving,rope-prefix-evacuates-the-native-cart-before-submitting",
+        "failedCases": [
+          "rope-prefix-lets-the-native-path-run-in-a-room-that-prevents-leaving",
+          "rope-prefix-evacuates-the-native-cart-before-submitting"
+        ],
+        "targets": [
+          "rope-prefix-lets-the-native-path-run-in-a-room-that-prevents-leaving"
+        ],
+        "proof": {
+          "proved": true,
+          "problems": []
+        }
+      },
+      {
+        "name": "reverted-summon-shape",
+        "compileExit": 0,
+        "runExit": 1,
+        "completed": true,
+        "summary": "SUMMARY checks=74 failures=4 nativeUnityExecution=false sourceBoundSubmitEntry=true failed=summon-shape-excludes-cigarettes,room-object-shape-needs-its-prefab,corpse-blast-shape-needs-explosion-data,rope-shape-needs-the-rope-item",
+        "failedCases": [
+          "summon-shape-excludes-cigarettes",
+          "room-object-shape-needs-its-prefab",
+          "corpse-blast-shape-needs-explosion-data",
+          "rope-shape-needs-the-rope-item"
+        ],
+        "targets": [
+          "summon-shape-excludes-cigarettes"
+        ],
+        "proof": {
+          "proved": true,
+          "problems": []
+        }
+      },
+      {
+        "name": "reverted-heal-shape",
+        "compileExit": 0,
+        "runExit": 1,
+        "completed": true,
+        "summary": "SUMMARY checks=74 failures=6 nativeUnityExecution=false sourceBoundSubmitEntry=true failed=heal-shape-excludes-the-synergy-form,escape-shape-needs-the-teleporter-family,summon-shape-excludes-cigarettes,room-object-shape-needs-its-prefab,corpse-blast-shape-needs-explosion-data,rope-shape-needs-the-rope-item",
+        "failedCases": [
+          "heal-shape-excludes-the-synergy-form",
+          "escape-shape-needs-the-teleporter-family",
+          "summon-shape-excludes-cigarettes",
+          "room-object-shape-needs-its-prefab",
+          "corpse-blast-shape-needs-explosion-data",
+          "rope-shape-needs-the-rope-item"
+        ],
+        "targets": [
+          "heal-shape-excludes-the-synergy-form"
+        ],
+        "proof": {
+          "proved": true,
+          "problems": []
+        }
+      }
+    ]
   }
 ]

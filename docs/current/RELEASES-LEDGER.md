@@ -1,8 +1,11 @@
 # 发布台账（RELEASES）
 
 - 仓库：http://192.168.5.4:51873/admin/etg-multiplayer-mod
-- 最新源码/测试发行 **0.284.0 / wire255 / compat284**，所有端须同为284，不能只比较内包255。**本机正式安装仍271**，此前另授权部署及回退见[记录](evidence-release271-20261113/deployment.md)；本轮发布不替换插件或启动游戏。
-- 最新发行：[v0.284.0测试版](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.284.0)，2026-11-15，Release8 / draft=false / prerelease=true，tag绑定`ed1d9f7ffc4434a185bdc1ed99b40052044bf099`，含PR984、972及985。
+- 最新源码/测试发行 **0.315.0 / wire255 / compat315**，所有端须同为315，不能只比较内包255。**本机正式安装仍271**，此前另授权部署及回退见[记录](evidence-release271-20261113/deployment.md)；本轮发布不替换插件或启动游戏。
+- 最新发行：[v0.315.0测试版](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.315.0)，2026-11-16，Release9 / draft=false / prerelease=true，tag绑定`709ba977a2539f950f877c97a6cbfd96101df33c`，复核修复经PR1160合入。
+- [315整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.315.0/EtG-Multiplayer-v0.315.0-full-20261116.zip)（asset29）解压游戏根；[315插件包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.315.0/EtG-Multiplayer-v0.315.0.zip)（asset28）根DLL升级。依赖沿实际284整包asset27，保12core、加载器、原生桥/stamp及许可。
+- [315累计说明](RELEASE-v0.315.0.md)覆盖284以来三会话全部合入和六类独核纠正，保既有失败/缺证与CJ17回滚限制。526源码完整编译0错103警告，双包Build399/独立Verify391/实际上传下载Verify391通过；[证据](evidence-release315-20261116/verification.md)。未实机/Unity/Steam/LAN/像素，不代全量完成。
+- 上一发行：[v0.284.0测试版](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.284.0)，2026-11-15，Release8 / draft=false / prerelease=true，tag绑定`ed1d9f7ffc4434a185bdc1ed99b40052044bf099`，含PR984、972及985。
 - [EtG-Multiplayer-v0.284.0-full-20261115.zip](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.284.0/EtG-Multiplayer-v0.284.0-full-20261115.zip)（asset27）为游戏根整包，保12core、loader/Doorstop、插件/原生桥stamp与许可；[插件包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.284.0/EtG-Multiplayer-v0.284.0.zip)（asset26）保根DLL升级用途。依赖来自实际Release7/asset25，不取个人配置或重编桥。
 - [累计说明](RELEASE-v0.284.0.md)覆盖v0.271.0@4da3863c以来全部合入：进度/续局槽、挑战/钻头、反馈/小怪/详情、主动道具/RTT、卖枪/箱子与Steam优化，另含工具及流程文档；旧失败与未验边界分记。
 - 发行构建487源码/63资源/18引用，退出0、0错误102警告；本地双包395项、实际下载回检387项通过。[轻证](evidence-release284-20261115/verification.md)。不是安装、Steam、持久化或实机终验，不新增SHA/逐字节身份清单。

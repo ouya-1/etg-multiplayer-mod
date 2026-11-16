@@ -1,6 +1,6 @@
 # v0.315.0 三会话复核与发行证据
 
-关联 #1158。上一实际发行 `v0.284.0@ed1d9f7ffc4434a185bdc1ed99b40052044bf099`；复核起点 `c5f615e42105f02c91446582e1c41f585ed0d108`，当时 compat314 / wire255。独占整合树 `C:/Users/admin/AppData/Local/Temp/etgm-release-review-20261116`。本文件当前记录进行中证据，尚未声称发布完成。
+关联 #1158。上一实际发行 `v0.284.0@ed1d9f7ffc4434a185bdc1ed99b40052044bf099`；复核起点 `c5f615e42105f02c91446582e1c41f585ed0d108`，当时 compat314 / wire255。独占整合树 `C:/Users/admin/AppData/Local/Temp/etgm-release-review-20261116`。复核纠正已PR1160合入，v0.315.0已发布；本文件区分合入前执行与发布后真实回读。
 
 ## 范围与独立核验
 
@@ -46,6 +46,8 @@
 
 ## 双包与清理
 
-上一运行依赖输入已实际下载Gitea v0.284.0整包asset27。独立包审查发现BUILD-INFO全文匹配会把版本号315误当兼容代315；`164a83df`/`76fab058`改为三个具名字段各唯一且精确匹配，4正/12反例均符合，原工具12反例误放。Rawls独核接受，旧包依赖继承不受影响。首包技术391项通过、说明PARTIAL：慢速晚Identity/回压及Prototype晚回执/压力缺述，相对证据链接在包内无目标；补齐说明、改绝对tag链接后另建最终双包Build399项通过，[包构建结果](package-build.json)。Mendel实际打开最终两包说明，独立Verify391项通过并接受，见[结果](package-independent.json)。插件0.315.0、compat315、wire255、63嵌入资源，整包12个core。尚待真实上传后下载复核与发布元数据，未据本地包存在宣称已经发布。
+上一运行依赖输入已实际下载Gitea v0.284.0整包asset27。独立包审查发现BUILD-INFO全文匹配会把版本号315误当兼容代315；`164a83df`/`76fab058`改为三个具名字段各唯一且精确匹配，4正/12反例均符合，原工具12反例误放。Rawls独核接受，旧包依赖继承不受影响。首包技术391项通过、说明PARTIAL：慢速晚Identity/回压及Prototype晚回执/压力缺述，相对证据链接在包内无目标；补齐说明、改绝对tag链接后另建最终双包Build399项通过，[包构建结果](package-build.json)。Mendel实际打开最终两包说明，独立Verify391项通过并接受，见[结果](package-independent.json)。插件0.315.0、compat315、wire255、63嵌入资源，整包12个core。
+
+PR1160回读`merged=true`，合入`709ba977a2539f950f877c97a6cbfd96101df33c`；本地先快进与origin/main一致，再创建同目标tag `v0.315.0`。Release9先以draft上传插件asset28（`EtG-Multiplayer-v0.315.0.zip`）与整包asset29（`EtG-Multiplayer-v0.315.0-full-20261116.zip`），从实际Gitea下载两附件到新独占TEMP目录，现役Verify391项通过；见[真实下载检查](package-downloaded.json)。随后公开为`draft=false/prerelease=true`，回读tag、Release及两个附件元数据成立，见[发布元数据](published.json)。没有用本地构建包冒充下载件。仓库README、当前Goal/状态、发行台账与专题均更新；tag内证据是合入前快照，发布后事实在main本文件，不移动tag。
 
 现役runner已清的生成物按各result保留证据。主线程另按已记录命令的独占TEMP输出，核绝对目录、祖先/子项无重解析、owner及无活跃消费者，逐文件清除剩余生成`.cs/.exe/.dll/.pdb/.rsp`；保留日志、结果及保存槽夹具生成的两套最小fixture-config输入。记录在`build/release-review-20261116/cleanup-owned.json`，没有递归删除、没有回收量统计，也未在清理后补记测试通过。仍保必要候选、上一包和当前复核输入；旧清理BLOCKED不续删，不触local、正式插件、资源、存档或配置。
