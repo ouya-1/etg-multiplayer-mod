@@ -106,6 +106,8 @@ Mencius测试、Locke执行、Popper独核。最终真实入口组合124/0，真
 
 相关Rainbow448/0、Jail92/0、Sell116/0；执行者误重复三组一次，未变输入、不增加覆盖，结果分别保留。完整a19候选526源0错103警告，不冒最终整合编译。UDP显式离局结论不套Steam准入，旧包跨重新接纳全面防重放及主机跨epoch恢复仍不在本票。未实机/WINDOW/部署发行。
 
+最后组合`8e1a6ea3`已含1170/1171/1172/1174，Locke执行一次完整526源63PNG18refs编译0错103警告，输出`%TEMP%/etgm-final-integration-build-fc875d04dde1430182f35a7c5e8547d1/result.json`，生成物已清。1172与1174各自行为回归和独核保持原范围，没有将编译当实机或重复运行数当覆盖。后续1176另交付。
+
 审查未完成，不以已闭三票缩小用户目标。下一合法检查点为main `ff415557`及本专题后续文档合入；原主检出旧分支、codegraph.json及历史untracked全部未改。活跃交付工作树留作下一修复输入；测试工作树及初始审查树含历史tracked local，不以worktree remove绕现役prune旧SHA闸，保留并记用途，不触local/正式安装/资源/存档/.codegraph。
 
 文档PR1168已合main `3c1173a0`，三张Issue的closed、2/3复选框与进度正文已回读，隔离树HEAD与origin/main一致。随后仅清理两自有树build内17个已完成API请求草稿的具名命令，在CreateProcess前被自动审批拒绝，仅给`blocked by policy`；整条命令未执行，未做清理、也不把其内路径/owner/进程检查冒记已完成。该清理记BLOCKED，不换shell/拆项/搬移或其他方式重试。相关草稿及本次结尾请求保留作交付记录，旧Spice/Rainbow阻断同样不续删；功能证据不因此更改。
