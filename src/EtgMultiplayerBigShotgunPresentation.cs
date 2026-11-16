@@ -197,8 +197,8 @@ namespace EtgMultiplayer
             BigShotgunFrame frame = BigShotgunWire.ReadValidated(packet);
             if (frame == null) return;
             PlayerShotOwnerLease lease;
-            Peer originPeer = PlayerShotPeer(frame.Slot);
-            if (originPeer == null) return;
+            Peer originPeer;
+            if (!peers.TryGetValue(manualPeer, out originPeer)) return;
             PlayerShotProductionTarget origin = CapturePlayerShotTarget(originPeer);
             if (TryPlayerShotOwner(frame.Slot, frame.Floor, currentEnvelopeBinding, out lease)
                 && PlayerShotTargetIdentityCurrent(origin))
