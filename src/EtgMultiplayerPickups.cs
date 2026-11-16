@@ -974,10 +974,6 @@ namespace EtgMultiplayer
             if (pickupDefinitionsLogged.Count < 512 && pickupDefinitionsLogged.Add(id))
                 LogBoth("PICKUP-RX net=" + id + " item=" + state.pickupId + " owner=" + owner
                     + " eligible=" + (owner == Guid.Empty || owner == participantId) + " floor=" + myFloor);
-            if (GameManager.HasInstance && GameManager.Instance.Dungeon != null
-                && state.pickupId == GameManager.Instance.Dungeon.BossMasteryTokenItemId)
-                LogBoth("V3B-RX netId=" + id + " id=" + state.pickupId + " owner=" + owner
-                    + " me=" + participantId + " match=" + (owner == participantId) + " known=" + netPickupsById.ContainsKey(id));
             if (owner != Guid.Empty && owner != participantId) return;
             if (owner != Guid.Empty && publishedPickupIds.Contains(id)) return;
             if (owner == Guid.Empty) publishedPickupIds.Add(id);

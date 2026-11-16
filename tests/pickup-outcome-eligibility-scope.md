@@ -74,3 +74,5 @@ Locke独立执行，产品固定`a19a59f8`。初版`1fe20c46`当前78/2，失败
 合入main及测试后的相关回归：Rainbow448/0（token42/0、owner89/0、personal77/0）、Jail22case92/0、Sell116/0，均compile/test0。首次输出分别`etgm1172-rainbow-966557837db447da9636d3ff440951f5`、`etgm-npc-jail-key-tests-d5f10dc7a5494b04bfbe7b8dbe030e98`、`etgm-sell-presentation-2323c6f508924d6c9b39ba58b818c6eb`。执行者因交接误解又运行一次，输入未变，重复结果不增加覆盖；目录分别`etgm1172-merged-rainbow-8047b825eadb4b0081ff3c7e89e67d10`、`etgm-npc-jail-key-tests-d346446c37614343ba8ff86eed66b7c9`、`etgm-sell-presentation-d8884ed7879a4ebfb5286c895e6fa0d1`，保记录不继续重跑。
 
 完整候选编译`etgm1172-build-4f65ab4e39cc436e96e383df8c41cd2c`，526源63PNG18refs、0错103警告，sourceHead为a19，不冒最终整合编译。未实机、WINDOW、部署发行。
+
+最后与#1174合并的`8e1a6ea3`一次完整编译通过，526源63PNG18refs、0错103警告，输出`%TEMP%/etgm-final-integration-build-fc875d04dde1430182f35a7c5e8547d1/result.json`。该组合已含#1170/#1171/#1172/#1174源码，生成物已清；不含后续#1176退役候选，不据此代后续修改编译。
