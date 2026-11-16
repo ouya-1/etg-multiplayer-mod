@@ -47,4 +47,14 @@ Clear prefix 在原生 Despawn 前调用 `ForgetLocalPlayerMesh`，复用原 End
 - `tests/test_player_shot_variant_catalog.ps1` 抽取实际 resolver；`PlayerShotVariantCatalogTests.cs` 需提供 ChainLightningModifier／LinkVFXPrefab 的资源边界，保留 part0–32 原覆盖，新增根与链接同 collection 时仍明确 part33的反例。
 - 针对本次产品链，后续应以实际 postfix→Capture→Read→packet→Handle→Apply 以及 Clear→End 为被测路径：两项材质独立变化、默认值到 synergy值、29缺属性与330有属性、已核实的collection材质、非本端 owner／未 ready、重用链接、非法part34、两 float 的NaN／Infinity／超范围、同序列分片材质冲突和已有租期行为。专用夹具不为两把武器未使用的override模式扩造case；原生 Harmony 生效、资源材质和像素结果应与离线模型分别记录。
 
-本轮未用 WINDOW，无窗口采样或N/T结论。没有生成测试输出或运行副本，保留此新工作树作为待整合产品候选。
+## 专用夹具（2026-11-16）
+
+`tests/test_chain_link_mesh_temp.ps1` 与 `tests/PlayerChainLinkMeshBoundary.cs` 已实现上述路径，25 个 case。要点：
+
+- 原生侧从反编译 `ChainLightningModifier.cs` 用 Roslyn 逐字抽取 `UpdateLinkToProjectile`、`ClearLink`、`ApplyLinearDamage`、`HandleDamageCooldown`、`DoDispersalParticles`（不再裁剪 damage/dispersal 调用）。
+- 产品侧整类纳入真实 `EtgMultiplayerPlayerMeshes.cs` class body（不是按成员挑拣），另加真实 `EtgMultiplayerPlayerShots.cs` resolver、`EtgMultiplayerProjectiles.cs` `ProjectileMatches`、`EtgMultiplayerWorld.cs` `HandleWorldEnvelope`、真实 `EtgMultiplayerProtocol.cs`＋`EtgMultiplayerReliableStream.cs`。Harmony 由真实 `InstallPlayerMeshHooks` 安装。
+- 接收端门（session/epoch/wire-session/floor/source）走真实 36B 信封，不在 `HandlePlayerMesh` 里假装。同一 case 的材质冲突与顶点分片冲突分开：前者断言 `meshConflictRejects==0`（`SameMeshPayload` 早退），后者断言 `==1`（真实 `SameMeshFragment`）。
+- part 编号按产品语义：`GetComponentsInChildren<tk2dBaseSprite>(true)` 中 root 为 0，首个真实子节点是 part2；part0 是"与 root 同 collection 的 sprite"，不是 root body 本身（root body 由 0x77 通道承载）。part32 用 31 个子节点验证 0..31 扫描上界。
+- 负控 `-Control Baseline -BaselineRevision 50f973a8` 用 `git show` 取真旧源码，要求失败集精确等于脚本登记的 16 项；`LINK_PART33` 只决定夹具能否命名新字段，基线侧访问器返回 NaN 表示缺失，不补造数值。
+
+当前结果：Current 25/25 PASS、0 error；Baseline 16 项失败、恰为登记的 pre-fix 缺口。两次独立静态复核均无产品缺陷（第二轮无 BLOCKER），结论仅限源码级离线：Unity、资源包、tk2d 真实几何、SpawnManager 池生命周期、像素与 Steam／实机均未验。本轮未用 WINDOW，无 N/T。
