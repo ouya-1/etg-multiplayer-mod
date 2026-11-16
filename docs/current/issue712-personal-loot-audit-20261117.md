@@ -67,8 +67,8 @@ Jason最终回读三组result/test.log、编译、Jail及正常merge实际差异
 | SPECIAL原件被clamp | #1164两行保原件修复及独立离线/静核完成，见本节；不冒任务/砸箱完整原生验收 |
 | 席位换人漏份 | #1166改Guid标记、独立406/0/旧29反例已核；不包含旧outcome再次授予 |
 | 同位置token碰撞 | #1170以楼层+实例序号替代坐标；离线448/0、真旧17反例，见后文，不臆报现场频率 |
-| 客机砸箱 | Popper独核闭合major.Break→OnBroken：共享普通箱客机仍抽奖，半心Spew直Instantiate未被世界扫描登记，可本地领取；随机爆炸可伤本地玩家。需限定跳过奖励分支，保破坏表现/统计/个人OnChestBroken/复活箱/个人服务箱；主机爆炸结果传播仍另缺口 |
-| 显式离局后的旧结果 | ReleaseDepartedSeat移除ack，客户端退出清grants，同Guid新接纳后旧outcome可能再次授予；恢复/留局库存与新身份散弹副作用继续审查，不能只停全部重发 |
+| 客机砸箱 | #1171已限定跳过共享客机回放自主奖励分支，保公共尾部/复活/个人箱；主机实际爆炸结果传播仍另缺口 |
+| 显式离局后的旧结果 | #1172已按提交时Guid资格分流原包/无收益移除包，保自然恢复与ACK；124/0及真旧14反例见下节 |
 
 已排除：#975创建失败标记现已撤销，重试保缓存；claim/commit与客户端定义重试不重掷；正常换层通过ClearPickupState/ClearWorldLootState清模板与缓存，无已证实跨层token串用。现存产品防护保留，没有为罕见边界新增guard、哈希回执或协议字段。
 
@@ -130,7 +130,7 @@ DropInfo旧runner没有清理步骤，主控仅尝试删除本轮生成的DropIn
 
 #1178已完成两文件领取后状态回写并通过独立真实方法组合验证，详见下节。新枪保原生弹药/弹匣调整，新物保生命处理标记；仅正常收据传acquired，地面/库存恢复默认精确回写，重复同ID/随机枪保持。未用旧Apply空桩通过代替该机制。
 
-#533/524正文与各3唯一评论已读，当前已用Clover上报扩本人254/605真实持有位并接原票三个消费点，保原倍率/舍入/协同等，候选compat316、wire255，独立测试待完成。旧工作占用只属历史，不作永久BLOCKED。主机箱爆炸实际结果传播仍缺口，敌人来源scope不能代普通箱；不冒1171完整爆炸同步。
+#533/524正文与各3唯一评论已读，已用Clover上报扩本人254/605真实持有位并接原票三个消费点，保原倍率/舍入/协同等；compat316、wire255，独立测试与PR1182合入已完成。旧工作占用只属历史，不作永久BLOCKED。主机箱爆炸实际结果传播仍缺口，敌人来源scope不能代普通箱；不冒1171完整爆炸同步。
 
 #1176已PR1180合main `e82da760`，2/2（本轮+2）关闭，明确只有静态/离线两项、源码已合入实机未验；票面/PR回读，交付树核同origin/main。DropInfo清理拒绝保持BLOCKED。
 
@@ -158,6 +158,16 @@ Arendt实现，Feynman producer/既有Clover，Mencius consumer，Locke执行，
 
 最后整合5a83347（含已合1178）一次full仍526源0错103警告，输出`%TEMP%/etgm533-524-final-build-113a45163fe94f1a922c559b58bb4a67`、生成物已清。只因新产品整合补该次full，不重跑PlanOnly/行为；两独核分别回读producer及consumer实际结果。
 
+#533/#524已PR1182合main `5c0bc2f6`，各2/4（本轮+2）关闭，源码已合入、实机未验，R1/R2不勾；原四项与历史失败保持，正文/短评/PR回读，交付树正常快进同origin/main。
+
+### #1183 无读捕获参数退役
+
+基线5c0bc2f6，产品/签名维护`4b66cc06`七路径8增8删：CapturePickupStateCore去未读取bool，两调用去false/true；四fake及primitive精确锚点同步，方法体/胶带ID采集不变，无反射/委托双参消费者。不为新fixture混旧产品加兼容重载，不改冻结历史。
+
+Arendt实现、Popper独核S1。Locke完整4b66产品526源0错103警告，输出`%TEMP%/etgm1183-build-e1e5e7d159f14586985e810105dc7a36`。Metronome首轮因旧fixture缺GunSoulRecovery出现CS0246/CS1750、未执行，输出`etgm1183-metronome-7e45ff2ee1034c7b8b8425bfa05f5418`保失败。Mencius独立30436987只补5行外域类型与null无操作/非null抛错，原15处Check不变；重跑70/0、compile/test0，输出`etgm1183-metronome-r2-7e37d1ab3eab4d59811c5760de9de5cd`。各生成源/程序已入口清，保最小结果/命令，full未因测试补桩重跑。
+
+primitive入口仍要求取消的SHA身份校验，BLOCKED/NOTRUN，只维护签名锚点，不换新runner绕门。此项无行为变化，不新建镜像测试；S1/S2限定静态/既有恢复回归/编译，未实机/WINDOW/部署发行。
+
 ## 项目相关调用范围复核
 
 以下为真实源码入口地图，不是按文件数或断言数计算功能完成率；资源事实沿用本轮已有只读核验，未反复运行资产扫描。
@@ -171,11 +181,11 @@ Arendt实现，Feynman producer/既有Clover，Mencius consumer，Locke执行，
 | 丢弃、投枪、卖物 | 已持有位走原状态/owner，不重抽；客机原枪已回收时撤回主机副本，以slot255终态收敛。卖物保独立展示/ACK链 |
 | 共享与Rainbow | F共享只改既有物件owner，不重物化/重掷；publishedPickupIds阻止迟到私有定义覆盖。Rainbow领取/共享先记该owner已选并退休余项，补发遵守selectedOwners |
 | 层、会话与自然恢复 | 换层清地面/模板/cache/序号，保run级终态有实际用途；整局另清outcome/grants/escrow。自然恢复装回grants/待drop后补发，显式离局旧收益由1172退休；主机恢复仍限新epoch/楼层检查点，不承诺任意同层模板恢复 |
-| 诊断与退役 | 1174提前限额，1176删重复PUB/RX与空Draw。ObserveCurrencyNow仍有产品调用，RegisterHostPickup/测试roll入口及计数仍有夹具消费者，不凭旧名字误删。Capture的preserveMergedGun参数未读，但与当前行为修复无关暂保 |
+| 诊断与退役 | 1174提前限额，1176删重复PUB/RX与空Draw。ObserveCurrencyNow仍有产品调用，RegisterHostPickup/测试roll入口及计数仍有夹具消费者，不凭旧名字误删。Capture无读bool另1183窄退役，方法体不改 |
 
 主机普通箱OnBroken实际抽中爆炸后，当前环境终态无爆炸结果，现有NativeExplosionCapture依赖敌人scope/GUID资源，不能代普通箱。归#14/E10→#10（#14评论4525/4527、#1171评论20265已有残余），718张功能票检索未见另有该具名实现票，不新建无修复空票。完整修复需实际结果投递、事件去重/迟到快照、本地受击/恢复及兼容语义；没有在只跳奖励分支的1171中假称已覆盖。引信ExplodeInSadness也是另入口，当前没有实机或完整爆炸同步结论。
 
-当前仍在完成533/524的配对PR与独立验证，不以已闭票数缩小用户目标；合法检查点为main `cb14ef38`及后续实际合入。原主检出旧分支、codegraph.json及历史untracked全部未改。活跃交付工作树留作当前输入；测试工作树及初始审查树含历史tracked local，不以worktree remove绕现役prune旧SHA闸，保留并记用途，不触local/正式安装/资源/存档/.codegraph。
+当前仅1183去参收尾在途，合法检查点为main `5c0bc2f6`及后续实际合入；不以已闭票数代完整原生验收。原主检出旧分支、codegraph.json及历史untracked全部未改。活跃交付工作树留作当前输入；测试工作树及初始审查树含历史tracked local，不以worktree remove绕现役prune旧SHA闸，保留并记用途，不触local/正式安装/资源/存档/.codegraph。
 
 文档PR1168已合main `3c1173a0`，三张Issue的closed、2/3复选框与进度正文已回读，隔离树HEAD与origin/main一致。随后仅清理两自有树build内17个已完成API请求草稿的具名命令，在CreateProcess前被自动审批拒绝，仅给`blocked by policy`；整条命令未执行，未做清理、也不把其内路径/owner/进程检查冒记已完成。该清理记BLOCKED，不换shell/拆项/搬移或其他方式重试。相关草稿及本次结尾请求保留作交付记录，旧Spice/Rainbow阻断同样不续删；功能证据不因此更改。
 
