@@ -722,6 +722,10 @@ namespace EtgMultiplayer
             InstallDrillRoomHooks(harmony);
             harmony.Patch(AccessTools.Method(typeof(TeleporterPrototypeItem), "AfterCooldownApplied"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TeleporterCooldownPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), "HandleTeleportToPoint"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TeleporterMovementStarted"));
+            harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PlayerController), "HandleTeleportToPoint")),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TeleporterMovementTranspiler"));
             foreach (string method in new[] { "TelefragRandomEnemy", "TelefragRoom" })
                 harmony.Patch(AccessTools.Method(typeof(TeleporterPrototypeItem), method),
                     transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TeleporterTelefragTranspiler"));
@@ -2743,12 +2747,21 @@ namespace EtgMultiplayer
         private IEnumerator HostEscapeWorldHalf(RoomHandler from, RoomHandler to, int slot, uint ordinal,
             Action onArrived = null)
         {
+            Peer owner;
+            if (!TryPeerBySlot(slot, out owner)) yield break;
+            Guid incarnation = owner.incarnationId;
+            int generation = activeItemAnswerGeneration;
             float deadline = Time.unscaledTime + 6f;
             bool arrived = false;
-            while (Time.unscaledTime < deadline)
+            while (Time.unscaledTime < deadline && generation == activeItemAnswerGeneration)
             {
+                Dictionary<uint, ActiveItemAnswer> answers;
+                ActiveItemAnswer answer;
                 Vector2 at;
-                if (TryCoopPosition(slot, out at) && at != Vector2.zero)
+                if (activeItemAnswers.TryGetValue(incarnation, out answers)
+                    && answers.TryGetValue(ordinal, out answer) && answer.ownerAcked
+                    && TryPeerBySlot(slot, out owner) && owner.incarnationId == incarnation
+                    && TryCoopPosition(slot, out at) && at != Vector2.zero)
                 {
                     RoomHandler now = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(at.ToIntVector2());
                     if (now == to) { arrived = true; break; }
@@ -2839,7 +2852,15 @@ namespace EtgMultiplayer
             }
             else
             {
-                local.EscapeRoom(PlayerController.EscapeSealedRoomStyle.TELEPORTER, true, room);
+                if (!teleporterUses.TryGetValue(ordinal, out use))
+                {
+                    use = new TeleporterUse();
+                    teleporterUses.Add(ordinal, use);
+                }
+                use.Player = local;
+                teleporterApplyingUse = use;
+                try { local.EscapeRoom(PlayerController.EscapeSealedRoomStyle.TELEPORTER, true, room); }
+                finally { teleporterApplyingUse = null; }
                 if (room.IsSecretRoom && room.secretRoomManager != null && room.secretRoomManager.doorObjects.Count > 0)
                     room.secretRoomManager.doorObjects[0].BreakOpen();
             }
@@ -2847,11 +2868,8 @@ namespace EtgMultiplayer
             {
                 if ((result & TeleporterHalfCooldown) != 0 && use.Item != null)
                     use.Item.DidDamage(local, use.DamageCooldown * 0.5f);
-                teleporterUses.Remove(ordinal);
+                if (destination != TeleporterRoom) teleporterUses.Remove(ordinal);
             }
-            // The move really happened: only now is this activation recorded as applied here, and the
-            // count/capacity are maintained after the world action - so even a logging failure later
-            // cannot make a retry teleport the same body twice.
             activeItemEscapeAppliedKeys.Add(key);
             if (activeItemEscapeAppliedKeys.Count > ActiveItemHealKeyCapacity)
                 activeItemEscapeAppliedKeys.RemoveAt(0);
@@ -3512,6 +3530,17 @@ namespace EtgMultiplayer
             // apply is never confirmed, and the authority's own per-frame re-send brings it back.
             if (ackPending && ackFrom != null && HasManualPeer)
             {
+                if (ackOwnerSlot == mySlot && profile == ActiveProfileEscape
+                    && (packet[27] & TeleporterDestinationMask) == TeleporterRoom)
+                {
+                    TeleporterUse use;
+                    if (teleporterUses.TryGetValue(ordinal, out use) && !use.ReceiptPending)
+                    {
+                        use.ReceiptPending = true;
+                        StartCoroutine(ConfirmTeleporterMovement(ackFrom, use));
+                    }
+                    return;
+                }
                 if (ackOwnerSlot == mySlot) SendActiveItemReceipt(ackFrom, 1);
                 else SendActiveItemConsumerReceipt(ackFrom, ackOwnerSlot, 1);
             }

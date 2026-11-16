@@ -190,6 +190,11 @@ public static class TeleporterPrototypeTests
         item.FixtureUse(player);
         return client.Latest == null ? new byte[28] : (byte[])client.Latest.Clone();
     }
+    private static void Advance(float seconds)
+    {
+        int frames = (int)Math.Ceiling(seconds / .01f);
+        for (int frame = 0; frame < frames; frame++) FixtureScheduler.Tick(seconds / frames);
+    }
     private static void Thresholds()
     {
         float[] values = { 0f, .0099f, .01f, .0199f, .02f, .1199f, .12f, .129f, .1699f, .17f, .9f };
@@ -283,6 +288,7 @@ public static class TeleporterPrototypeTests
         client.AbandonPending(); client.ReceiveResult(answer);
         Check("late-result-native-escape-and-half", client.Manager.PrimaryPlayer.Teleports == 1 && owned.CurrentDamageCooldown == 40f
             && client.Manager.PrimaryPlayer.specRigidbody.Velocity == Vector2.zero && client.Manager.PrimaryPlayer.knockbackDoer.Invulnerabilities == 1);
+        Advance(1.52f);
         byte[] receipt = (byte[])client.Latest.Clone();
         Check("late-ack-flags", receipt[26] == 131 && receipt[6] == 1);
         client.ReceiveResult(answer);
@@ -327,12 +333,13 @@ public static class TeleporterPrototypeTests
             Random(.9f); host.ReceiveRequest(request, 1); byte[] answer = (byte[])host.Latest.Clone();
             Check("telefrag-waits-" + label, first.healthHaver.Hits + second.healthHaver.Hits == 0);
             client.ReceiveResult(answer);
+            Advance(.64f);
             host.Positions[1] = client.Manager.PrimaryPlayer.CenterPosition;
-            host.Activate(); FixtureScheduler.Tick(.01f); FixtureScheduler.Tick(.01f);
-            Check("source-occupancy-" + label, source.Resets == (occupied ? 0 : 1) && sourceShot.Deaths == (occupied ? 0 : 1) && otherShot.Deaths == 0);
-            FixtureScheduler.Tick(1.46f);
+            host.Activate(); Advance(.84f);
             Check("telefrag-before-deadline-" + label, first.healthHaver.Hits + second.healthHaver.Hits == 0);
-            FixtureScheduler.Tick(.04f);
+            Advance(.04f);
+            host.ReceiveRequest(client.Latest, 1); FixtureScheduler.Tick(.01f);
+            Check("source-occupancy-" + label, source.Resets == (occupied ? 0 : 1) && sourceShot.Deaths == (occupied ? 0 : 1) && otherShot.Deaths == 0);
             Check("telefrag-native-kind-" + label, first.healthHaver.Hits == 1 && second.healthHaver.Hits == (synergy ? 1 : 0));
             Check("telefrag-harmony-poof-" + label, host.Poofs.Length == (synergy ? 2 : 1)
                 && host.Poofs[0].field == "TelefragVFXPrefab" && host.Poofs[0].itemId == 449 && host.Poofs[0].x == 24);
@@ -378,17 +385,14 @@ public static class TeleporterPrototypeTests
             client.ReceiveResult(answer);
             Check("arrival-result-moves-before-damage-" + label,
                 client.Manager.PrimaryPlayer.Teleports == 1 && first.healthHaver.Hits + second.healthHaver.Hits == 0);
-            FixtureScheduler.Tick(1.6f);
+            Advance(1.52f);
+            byte[] receipt = (byte[])client.Latest.Clone();
+            host.ReceiveRequest(receipt, 1);
+            FixtureScheduler.Tick(.01f);
             Check("arrival-unobserved-no-damage-" + label,
-                first.healthHaver.Hits + second.healthHaver.Hits == 0 && host.Poofs.Length == 0);
+                first.healthHaver.Hits + second.healthHaver.Hits == 0 && host.Poofs.Length == 0 && host.Confirmed(1));
             host.Positions[1] = client.Manager.PrimaryPlayer.CenterPosition;
             FixtureScheduler.Tick(.01f);
-            Check("arrival-observed-starts-delay-" + label,
-                first.healthHaver.Hits + second.healthHaver.Hits == 0);
-            FixtureScheduler.Tick(1.49f);
-            Check("arrival-preserves-native-delay-" + label,
-                first.healthHaver.Hits + second.healthHaver.Hits == 0 && host.Poofs.Length == 0);
-            FixtureScheduler.Tick(.02f);
             Check("arrival-native-effect-after-delay-" + label,
                 first.healthHaver.Hits == 1 && second.healthHaver.Hits == (synergy ? 1 : 0)
                 && host.Poofs.Length == (synergy ? 2 : 1));
@@ -397,11 +401,91 @@ public static class TeleporterPrototypeTests
                 == (synergy ? 1 : 0));
             host.ReceiveRequest(request, 1);
             client.ReceiveResult(answer);
+            host.ReceiveRequest(receipt, 1);
             FixtureScheduler.Tick(2f);
             Check("arrival-duplicates-never-repeat-" + label,
                 first.healthHaver.Hits == 1 && second.healthHaver.Hits == (synergy ? 1 : 0)
                 && client.Manager.PrimaryPlayer.Teleports == 1 && host.Executed == 1);
         }
+    }
+    private static void SameRoomAndAsync()
+    {
+        foreach (bool synergy in new[] { false, true })
+        foreach (bool delayedMovement in new[] { false, true })
+        {
+            Reset(); Plugin host = Node(false); Plugin client = Node(true);
+            RoomHandler destination = host.Manager.Dungeon.data.rooms[1];
+            host.Manager.Dungeon.data.rooms.RemoveRange(2, 3);
+            client.Manager.Dungeon.data.rooms.RemoveRange(2, 3);
+            host.Positions[1] = new Vector2(22, 2);
+            PlayerController player = client.Manager.PrimaryPlayer;
+            player.CurrentRoom = client.Manager.Dungeon.data.rooms[1];
+            player.transform.position = new Vector2(22, 2);
+            var first = new AIActor(); var second = new AIActor();
+            destination.Actors.AddRange(new[] { first, second });
+            PickupObjectDatabase.Item = Item(host.Manager.PrimaryPlayer);
+            byte[] request = Use(client, Item(player), synergy, true);
+            host.RefuseSend = true;
+            Random(.9f); host.ReceiveRequest(request, 1);
+            Advance(1.51f);
+            Check("same-room-result-withheld-no-telefrag-" + synergy,
+                first.healthHaver.Hits + second.healthHaver.Hits == 0 && host.Poofs.Length == 0
+                && player.Teleports == 0 && !host.Confirmed(1));
+            host.RefuseSend = false; host.ReplayAnswers();
+            byte[] answer = (byte[])host.Latest.Clone();
+            player.PauseTeleport = delayedMovement;
+            client.ReceiveResult(answer); client.ReceiveResult(answer);
+            int sentBefore = client.Sent.Count;
+            Advance(.64f);
+            Check("same-room-native-position-write-" + synergy + "-" + delayedMovement,
+                player.Teleports == 1 && player.Movements == (delayedMovement ? 0 : 1));
+            Advance(.84f);
+            host.ReceiveRequest(client.Latest, 1); FixtureScheduler.Tick(.01f);
+            Check("same-room-before-native-deadline-" + synergy,
+                first.healthHaver.Hits + second.healthHaver.Hits == 0 && client.Sent.Count == sentBefore);
+            Advance(.04f);
+            if (delayedMovement)
+            {
+                host.ReceiveRequest(client.Latest, 1); FixtureScheduler.Tick(.01f);
+                Check("same-room-async-blocked-no-telefrag-" + synergy,
+                    !host.Confirmed(1) && player.Movements == 0
+                    && first.healthHaver.Hits + second.healthHaver.Hits == 0);
+                player.PauseTeleport = false;
+                Advance(.54f);
+            }
+            byte[] receipt = (byte[])client.Latest.Clone();
+            host.ReceiveRequest(receipt, 1); FixtureScheduler.Tick(.01f);
+            Check("same-room-native-deadline-effect-" + synergy,
+                host.Confirmed(1) && player.Movements == 1 && first.healthHaver.Hits == 1
+                && second.healthHaver.Hits == (synergy ? 1 : 0));
+            host.ReceiveRequest(request, 1); client.ReceiveResult(answer); host.ReceiveRequest(receipt, 1);
+            Advance(.2f);
+            Check("same-room-duplicates-do-not-repeat-" + synergy,
+                player.Teleports == 1 && player.Movements == 1 && first.healthHaver.Hits == 1
+                && second.healthHaver.Hits == (synergy ? 1 : 0) && host.Executed == 1);
+        }
+    }
+    private static void ReceiptIdentity()
+    {
+        Reset(); Plugin host = Node(false); Plugin client = Node(true);
+        RoomHandler destination = host.Manager.Dungeon.data.rooms[1];
+        host.Manager.Dungeon.data.rooms.RemoveRange(2, 3);
+        client.Manager.Dungeon.data.rooms.RemoveRange(2, 3);
+        var enemy = new AIActor(); destination.Actors.Add(enemy);
+        PickupObjectDatabase.Item = Item(host.Manager.PrimaryPlayer);
+        byte[] request = Use(client, Item(client.Manager.PrimaryPlayer), false, false);
+        Random(.9f); host.ReceiveRequest(request, 1);
+        client.ReceiveResult(host.Latest); Advance(1.52f);
+        byte[] receipt = (byte[])client.Latest.Clone();
+        host.Positions[1] = client.Manager.PrimaryPlayer.CenterPosition;
+        byte[] wrongOrdinal = (byte[])receipt.Clone();
+        Array.Copy(BitConverter.GetBytes(2u), 0, wrongOrdinal, 12, 4);
+        host.ReceiveRequest(wrongOrdinal, 1); FixtureScheduler.Tick(.01f);
+        Check("receipt-other-ordinal-does-not-release", enemy.healthHaver.Hits == 0 && !host.Confirmed(1));
+        host.Connect(2); host.ReceiveRequest(receipt, 2); FixtureScheduler.Tick(.01f);
+        Check("receipt-other-user-does-not-release", enemy.healthHaver.Hits == 0 && !host.Confirmed(1));
+        host.ReceiveRequest(receipt, 1); FixtureScheduler.Tick(.01f);
+        Check("receipt-matching-user-and-ordinal-releases", enemy.healthHaver.Hits == 1 && host.Confirmed(1));
     }
     private static void FloorAndReadiness()
     {
@@ -512,7 +596,7 @@ public static class TeleporterPrototypeTests
         source.enemies = true; source.EverHadEnemies = true;
         Projectile shot = new Projectile(); shot.transform.position = new Vector2(2, 2); StaticReferenceManager.Projectiles.Add(shot);
         client.Manager.PrimaryPlayer.EscapeRoom(PlayerController.EscapeSealedRoomStyle.TELEPORTER, true, client.Manager.Dungeon.data.rooms[1]);
-        FixtureScheduler.Tick(.01f); FixtureScheduler.Tick(.01f);
+        Advance(.66f);
         Check("client-native-reset-is-suppressed", source.Resets == 0 && shot.Deaths == 0);
     }
     private static void SelectionAndIdentity()
@@ -534,7 +618,7 @@ public static class TeleporterPrototypeTests
         Dungeon world = client.Manager.Dungeon; client.Manager.Dungeon = null;
         Check("unready-world-does-not-consume", !client.Apply(new Vector2(20, 0), 1, ordinal, 0) && client.Uses == 1);
         client.Manager.Dungeon = world;
-        Check("ready-retry-moves-once", client.Apply(new Vector2(20, 0), 1, ordinal, 0) && client.Manager.PrimaryPlayer.Teleports == 1 && client.Uses == 0);
+        Check("ready-retry-moves-once", client.Apply(new Vector2(20, 0), 1, ordinal, 0) && client.Manager.PrimaryPlayer.Teleports == 1 && client.Uses == 1);
         client.Apply(new Vector2(20, 0), 1, ordinal, 0);
         Check("direct-apply-replay-dedupes", client.Manager.PrimaryPlayer.Teleports == 1 && request[24] == 7);
     }
@@ -550,6 +634,8 @@ public static class TeleporterPrototypeTests
             {
                 Case("thresholds", Thresholds); Case("special", SpecialCases); Case("metadata-retry", MetadataAndRetry);
                 Case("world-delay", WorldAndDelay); Case("arrival-delay", ArrivalAndDelay);
+                Case("same-room-async", SameRoomAndAsync);
+                Case("receipt-identity", ReceiptIdentity);
                 Case("floor-readiness", FloorAndReadiness); Case("cooldown", NativeCooldown);
                 Case("flash-empty", FlashAndEmpty); Case("cooldown-hook", StaleNativeCooldown); Case("native-reset-hook", NativeResetHook);
                 Case("selection-identity", SelectionAndIdentity);

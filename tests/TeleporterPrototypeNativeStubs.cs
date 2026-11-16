@@ -241,6 +241,18 @@ public class HealthHaver : UnityEngine.Object
 public class SpeculativeRigidbody : UnityEngine.Object
 {
     public Vector2 Velocity = new Vector2(4, 3), UnitBottomLeft, UnitTopRight;
+    public PlayerController Player;
+    private Position position;
+    public Position Position
+    {
+        get { return position; }
+        set { position = value; Player.transform.position = value.Point; Player.CurrentRoom = value.Point.GetAbsoluteRoom(); Player.Movements++; }
+    }
+}
+public struct Position
+{
+    public Vector2 Point;
+    public Position(Vector2 point) { Point = point; }
 }
 public class EnemySprite { public Vector2 WorldBottomLeft, WorldTopRight; }
 public class AIActor
@@ -276,17 +288,20 @@ public partial class PlayerController : Actor
     public PlayerStats stats = new PlayerStats();
     public bool IsInCombat, Synergy, ChamberOfEvil, IsInMinecart;
     public float RealtimeEnteredCurrentRoom = -5f;
-    public int Teleports, Warps, Reunions;
+    public int Teleports, Warps, Reunions, Movements;
+    public bool PauseTeleport;
+    public IEnumerator TeleportRoutine;
     private object m_lastInteractionTarget;
     public Vector2 CenterPosition { get { return transform.position; } }
     public bool HasActiveBonusSynergy(CustomSynergyType synergy) { return Synergy; }
     public void TeleportToPoint(Vector2 position, bool useDefaultTeleportVFX)
     {
-        Teleports++; transform.position = position; TeleportTarget = position.GetAbsoluteRoom();
-        StartCoroutine(FinishTeleport(TeleportTarget));
+        Teleports++; TeleportTarget = position.GetAbsoluteRoom();
+        specRigidbody.Player = this;
+        TeleportRoutine = HandleTeleportToPoint(position, null, null, null);
+        StartCoroutine(TeleportRoutine);
         FixtureEvents.Items.Add("teleport");
     }
-    private IEnumerator FinishTeleport(RoomHandler room) { yield return null; CurrentRoom = room; }
     public void WarpToPoint(Vector2 position) { Warps++; transform.position = position; CurrentRoom = position.GetAbsoluteRoom(); }
     public void ReuniteWithOtherPlayer(PlayerController player) { Reunions++; }
     private RoomHandler GetPreviousRoom(RoomHandler room) { throw new InvalidOperationException("Unscoped previous-room fallback"); }
@@ -386,6 +401,8 @@ public static class FixtureScheduler
         foreach (Pending entry in pending.ToArray())
             if (entry.Due <= Time.unscaledTime)
             {
+                PlayerController player = entry.Manager.PrimaryPlayer;
+                if (player.PauseTeleport && ReferenceEquals(entry.Routine, player.TeleportRoutine)) continue;
                 var previous = EtgMultiplayer.EtgMultiplayerPlugin.Instance;
                 GameManager manager = GameManager.Instance;
                 EtgMultiplayer.EtgMultiplayerPlugin.Instance = entry.Owner;

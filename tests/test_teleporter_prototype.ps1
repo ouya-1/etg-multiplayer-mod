@@ -7,7 +7,8 @@ param(
     [ValidateSet('none', 'missing-prefix', 'missing-cooldown', 'missing-telefrag-hook', 'missing-instantiate',
         'missing-flash-hook', 'flash-transaction', 'combat-eye', 'forge-next', 'special-first',
         'metadata-route', 'metadata-flags', 'empty-half', 'cooldown-full', 'repeat-request',
-        'occupied-source', 'client-escape', 'missing-native-reset-hook', 'early-telefrag', 'skip-arrival', 'skip-telefrag-delay')]
+        'occupied-source', 'client-escape', 'missing-native-reset-hook', 'early-telefrag', 'skip-arrival', 'skip-telefrag-delay',
+        'same-room-unconfirmed', 'movement-before-position', 'missing-movement-hook', 'skip-position-observation')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -136,6 +137,8 @@ foreach ($statement in $installer.Body.Statements) {
         if ($NegativeControl -ne 'missing-native-reset-hook') { $install.Add($text.Replace('"DelayedRoomReset", "HandleResetAndRespawn_CR"', '"DelayedRoomReset"')) }
     } elseif ($text.Contains('"AfterCooldownApplied"')) {
         if ($NegativeControl -ne 'missing-cooldown') { $install.Add($text) }
+    } elseif ($text.Contains('"HandleTeleportToPoint"')) {
+        if ($NegativeControl -ne 'missing-movement-hook') { $install.Add($text) }
     } elseif ($text.Contains('"TelefragRandomEnemy", "TelefragRoom"')) {
         if ($NegativeControl -ne 'missing-telefrag-hook') { $install.Add($text) }
     } elseif ($text.StartsWith('MethodInfo escape =') -or $text.StartsWith('if (escape != null)')) {
@@ -158,6 +161,9 @@ $mutations = @{
     'missing-flash-hook' = @('method.Name == "FadeToColor"', 'method.Name == "NeverFadeToColor"')
     'flash-transaction' = @('profile == ActiveProfileEscape && packet[27] == TeleporterFlash', 'profile == ActiveProfileEscape && packet[27] == TeleporterFlash && false')
     'client-escape' = @('local.EscapeRoom(PlayerController.EscapeSealedRoomStyle.TELEPORTER, true, room);', 'local.TeleportToPoint(room.Cell.Value.ToCenterVector2(), true);')
+    'same-room-unconfirmed' = @('&& answers.TryGetValue(ordinal, out answer) && answer.ownerAcked', '&& answers.TryGetValue(ordinal, out answer)')
+    'movement-before-position' = @('use.Player = local;', 'use.Player = local; use.Moved = true;')
+    'skip-position-observation' = @('if (now == to)', 'if (true)')
 }
 $productText = $members.Values -join "`n"
 if ($NegativeControl -in @('early-telefrag', 'skip-arrival')) {
@@ -207,7 +213,7 @@ $generated = $imports + 'namespace EtgMultiplayer { public partial class EtgMult
 $nativeMembers = [ordered]@{
     TeleporterPrototypeItem = @('ChanceToGoToNextFloor', 'ChanceToGoToEyeballRoom', 'ChanceToGoToSpecialRoom', 'ChanceToGoToBossFoyer', 'ChanceToGoToSecretFloor',
         'TelefragVFXPrefab', 'LastCooldownModifier', 'CanBeUsed', 'DoEffect', 'AfterCooldownApplied', 'HandleTelefragDelay', 'TelefragRandomEnemy', 'TelefragRoom')
-    PlayerController = @('EscapeRoom', 'RespawnInPreviousRoom', 'DelayedRoomReset')
+    PlayerController = @('EscapeRoom', 'RespawnInPreviousRoom', 'DelayedRoomReset', 'HandleTeleportToPoint')
     PlayerItem = @('ForceApplyCooldown', 'ApplyCooldown', 'AfterCooldownApplied', 'DidDamage')
     BraveUtility = @('Shuffle')
 }
@@ -218,6 +224,19 @@ foreach ($className in $nativeMembers.Keys) {
     foreach ($name in $nativeMembers[$className]) {
         $member = Read-Member $native $name
         $text = $member.ToString()
+        if ($className -eq 'PlayerController' -and $name -eq 'HandleTeleportToPoint') {
+            $positionWrite = @($member.Body.Statements | Where-Object { $_.ToString() -eq 'base.specRigidbody.Position = new Position(targetPoint);' })
+            if ($positionWrite.Count -ne 1) { throw 'Native teleport position write changed.' }
+            $movementStatements = @($member.Body.Statements | Where-Object {
+                $_.Span.Start -lt $positionWrite[0].Span.Start -and $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.YieldStatementSyntax]
+            }) + $positionWrite
+            if ($movementStatements.Count -ne 4) { throw 'Native teleport movement waits changed.' }
+            $text = 'private IEnumerator HandleTeleportToPoint(Vector2 targetPoint, GameObject departureVFXPrefab, GameObject arrivalVFX1Prefab, GameObject arrivalVFX2Prefab) {' +
+                (($movementStatements | ForEach-Object { $_.ToString() }) -join "`n") + '}'
+            $generated += $text + "`n"
+            $projections.Add(@{ member = 'HandleTeleportToPoint'; reason = 'Three original pre-movement waits and actual rigidbody Position setter retained; UI/VFX/input tail excluded' })
+            continue
+        }
         $text = $text -replace '\[Header\("Synergies"\)\]\s*', ''
         if ($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]) {
             $labels = @($member.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.NameColonSyntax] } | Sort-Object { $_.Span.Start } -Descending)
@@ -248,6 +267,7 @@ $result = [ordered]@{
     boundaries = @('Original profile7 branches plus common request/result/ACK flow are source projections; unrelated profiles removed with statements recorded.',
         'Native DoEffect/CanBeUsed/AfterCooldownApplied/ApplyCooldown/DidDamage/EscapeRoom/RespawnInPreviousRoom/DelayedRoomReset/Shuffle/telefrag bodies extracted.',
         'Actual Harmony on extracted native bodies: prefix, cooldown, telefrag Instantiate/Flash and delayed room-reset iterator.',
+        'Native teleport iterator projection retains 0.1/0.4/0.1 waits and position write with real movement hook; scheduling and rigidbody Position endpoint remain controlled models.',
         'Native named argument labels removed for C#5; EscapeRoom null conditional expanded without changing branch order.',
         'Unity objects, timing scheduler, resource lookup, enemy damage, transport delivery, TryCoopPosition are controlled stubs.',
         'Eye creation/replay/return and full floor/checkpoint orchestration remain outside this suite; eye creator and beam effect are explicit stubs.',
@@ -266,7 +286,11 @@ $expected = @{
     'missing-native-reset-hook' = 'client-native-reset-is-suppressed'
     'early-telefrag' = 'arrival-slow-result-no-damage-False-True'
     'skip-arrival' = 'arrival-never-arrived-no-damage-False-False'
-    'skip-telefrag-delay' = 'arrival-preserves-native-delay-False-True'
+    'skip-telefrag-delay' = 'same-room-before-native-deadline-False'
+    'same-room-unconfirmed' = 'same-room-result-withheld-no-telefrag-False'
+    'movement-before-position' = 'same-room-async-blocked-no-telefrag-False'
+    'missing-movement-hook' = 'same-room-native-deadline-effect-False'
+    'skip-position-observation' = 'arrival-unobserved-no-damage-False-True'
 }
 try {
     [IO.File]::WriteAllText($generatedPath, $generated, [Text.UTF8Encoding]::new($false))

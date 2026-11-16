@@ -32,9 +32,61 @@ namespace EtgMultiplayer
         {
             public TeleporterPrototypeItem Item;
             public float DamageCooldown;
+            public PlayerController Player;
+            public IEnumerator Movement;
+            public bool Moved, ReceiptPending;
         }
 
         private readonly Dictionary<uint, TeleporterUse> teleporterUses = new Dictionary<uint, TeleporterUse>();
+        private TeleporterUse teleporterApplyingUse;
+
+        public static void TeleporterMovementStarted(PlayerController __instance, IEnumerator __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.teleporterApplyingUse != null
+                && plugin.teleporterApplyingUse.Player == __instance)
+                plugin.teleporterApplyingUse.Movement = __result;
+        }
+
+        public static IEnumerable<CodeInstruction> TeleporterMovementTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            foreach (CodeInstruction instruction in instructions)
+            {
+                yield return instruction;
+                MethodInfo method = instruction.operand as MethodInfo;
+                if (method != null && method.DeclaringType == typeof(SpeculativeRigidbody)
+                    && method.Name == "set_Position")
+                {
+                    yield return new CodeInstruction(OpCodes.Ldarg_0);
+                    yield return new CodeInstruction(OpCodes.Call,
+                        AccessTools.Method(typeof(EtgMultiplayerPlugin), "TeleporterMovementApplied"));
+                }
+            }
+        }
+
+        public static void TeleporterMovementApplied(object movement)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            foreach (TeleporterUse use in plugin.teleporterUses.Values)
+                if (ReferenceEquals(use.Movement, movement)) use.Moved = true;
+        }
+
+        private IEnumerator ConfirmTeleporterMovement(PendingActiveItemRequest pending, TeleporterUse use)
+        {
+            yield return new WaitForSeconds(1.5f);
+            TeleporterUse current;
+            while (teleporterUses.TryGetValue(pending.ordinal, out current) && ReferenceEquals(current, use))
+            {
+                if (use.Moved && HasManualPeer)
+                {
+                    SendActiveItemReceipt(pending, 1);
+                    teleporterUses.Remove(pending.ordinal);
+                    yield break;
+                }
+                yield return null;
+            }
+        }
 
         public static bool TeleporterCooldownPrefix(TeleporterPrototypeItem __instance, PlayerController user)
         {
@@ -118,7 +170,6 @@ namespace EtgMultiplayer
             if (!(target.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.NORMAL
                 && target.area.PrototypeRoomNormalSubcategory == PrototypeDungeonRoom.RoomNormalSubCategory.COMBAT)
                 && !target.area.IsProceduralRoom) yield break;
-            yield return new WaitForSeconds(1.5f);
             if (!target.HasActiveEnemies(RoomHandler.ActiveEnemyType.All)) yield break;
             int previousSlot = applyingEffectSlot;
             string previousCause = applyingEffectCause;
