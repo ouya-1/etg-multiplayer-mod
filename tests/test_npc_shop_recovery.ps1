@@ -175,7 +175,7 @@ try {
         FsmOnce = @('EtgMultiplayerNpcShopRecovery.cs','saved.applied || !__instance.Fsm.Started','!__instance.Fsm.Started','unstarted-fsm: later enable preserves native progress after Start binding')
         PersonalFlag = @('EtgMultiplayerNpcShopRecovery.cs','metBeetle = stats.m_flags.Contains(GungeonFlags.SHOP_HAS_MET_BEETLE),','metBeetle = stats.GetFlag(GungeonFlags.SHOP_HAS_MET_BEETLE),','generation-sampling: checkpoint and journal retain local flags under generation override')
         PersonalStat = @('EtgMultiplayerNpcShopRecovery.cs','ratKeyPaid = ratPaid, ratSeed = stats.CurrentResRatShopSeed,','ratKeyPaid = stats.GetPlayerStatValue(TrackedStats.AMOUNT_PAID_FOR_RAT_KEY), ratSeed = stats.CurrentResRatShopSeed,','generation-sampling: checkpoint and journal retain local rat total under generation override')
-        PurchaseEarlyPersist = @('ProductMembers.cs','if (applyingRecovery || npcShopPurchasing != 0 || ClientRecoveryBlocked','if (applyingRecovery || ClientRecoveryBlocked','purchase-snapshot-boundary: purchase writes exactly one recovery file after the automatic drop')
+        PurchaseEarlyPersist = @('EtgMultiplayerNpcShopRecovery.cs','if (!plugin.CanUseLocalNpc(player)) return false;','if (!plugin.CanUseLocalNpc(player) || !plugin.PersistClientRecovery()) return false;','purchase-snapshot-boundary: purchase writes exactly one recovery file after the automatic drop')
         BelloStringLost = @('EtgMultiplayerNpcShopRecovery.cs','idleAnimation = variables.FindFsmString("IdleAnimName").Value,','idleAnimation = "",','bello-state-restore: Bello restore retains all six real strings including gun_idle')
     }
     if ($Mutation -ne 'None') {

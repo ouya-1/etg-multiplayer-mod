@@ -1,6 +1,14 @@
 # 本人商店恢复候选来源与整合边界
 
-refs #1101，继承 #10。独立测试树 `etgm-npc-shop-recovery-tests-20261115`，分支 `test/npc-shop-recovery-20261115`，产品输入基线 `f889fd70`。初版夹具`28d3c632`的All结果保留 **INFRA_FAILED**；`06abb415`修后Codec正控及五个接线负控另记。2026-11-16已只读核对主代理独立执行`021d7a99`新增Review的5 cases/43 checks/0 failures/infra0，以及十个具名接线负控，结果见下表。本轮仅登记既有结果，不改产品、夹具或runner，不编译或执行，不merge/push。两项产品确定阻断仍保留，整体未验收；票面由主代理统一维护，当前进度：已勾 0/4（本轮 +0）。没有使用WINDOW。
+refs #1101，继承 #10。独立测试树 `etgm-npc-shop-recovery-tests-20261115`，分支 `test/npc-shop-recovery-20261115`，产品输入基线合并最新main `70455eb7`。初版夹具`28d3c632`的All结果保留 **INFRA_FAILED**；`06abb415`修后Codec正控及五个接线负控另记。2026-11-16已只读核对主代理独立执行`021d7a99`新增Review的5 cases/43 checks/0 failures/infra0，以及十个具名接线负控，结果见下表。本轮另在合并后复跑Review 7 cases/54 checks/0 failures、PurchaseBoundary 1/7/0、BelloState 1/4/0，并确认PurchaseEarlyPersist有效负控1/7/5与BelloStringLost 1/4/2。两项产品确定阻断的定向修复证据见下节；整体仍未实机验收；票面由主代理统一维护，当前进度以Issue最新正文为准。没有使用WINDOW。
+
+## 合并后定向复验与有效负控（2026-11-16）
+
+- Review正控：`7 cases / 54 checks / 0 failures / 0 infrastructure`，输出 `etgm-npc-shop-recovery-03741e2ec8874c02a285ded0f1829016`，源码头 `70455eb7`，compileExit 0、warnings 259（测试桩诊断）、cleanup REMOVED_SCRATCH。
+- PurchaseBoundary正控：`1 case / 7 checks / 0 failures`；BelloState正控：`1 case / 4 checks / 0 failures`。
+- `PurchaseEarlyPersist` 有效负控：把真实旧缺陷恢复到 `EtgMultiplayerNpcShopRecovery.cs` 的原生购买入口前（`CanUseLocalNpc` fail支后追加 `PersistClientRecovery()`），结果 `1 case / 7 checks / 5 failures / 0 infrastructure`，runner确认目标断言 `purchase writes exactly one recovery file after the automatic drop` 失败；输出 `etgm-npc-shop-recovery-260550d9b4d74417a67ab2addcef1f59`。此前“删除PersistClientRecovery购买门”的旧变异无效，因为调用发生在事务标记置位之后，已由真实旧缺陷变异取代，旧无效结果保留为反证。
+- `BelloStringLost` 有效负控：`1 case / 4 checks / 2 failures / 0 infrastructure`，目标断言 `Bello restore retains all six real strings including gun_idle` 失败；输出 `etgm-npc-shop-recovery-8ba144287c45451b80e9a48aab6a1e29`。
+- 完整编译：`513 sources / 18 references / 63 PNG / 0 diagnostics / 103 warnings`，源码头 `70455eb7`，输出 `etgm-npc-shop-compile-9bdc7c1bfe5f4bb3aef90ddd97d2115b`，cleanup DELETED，未部署。
 
 ## Ampere窄修范围与独立结果
 
