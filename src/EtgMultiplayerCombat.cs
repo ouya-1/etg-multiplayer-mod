@@ -545,6 +545,7 @@ namespace EtgMultiplayer
             DamageCategory category = (DamageCategory)packet[7];
             bool nativePlayerExplosion = (packet[6] & EnemyHitNativePlayerExplosion) != 0;
             bool nativePlayerChainLightning = (packet[6] & EnemyHitNativePlayerChainLightning) != 0;
+            bool nativePlayerLifeOrbBurst = (packet[6] & EnemyHitNativePlayerLifeOrbBurst) != 0;
             if (sequence == 0 || !IsFinite(damage) || damage <= 0f || damage > 1000000f
                 || !IsFinite(direction.x) || !IsFinite(direction.y)
                 || !Enum.IsDefined(typeof(DamageCategory), category)) return;
@@ -579,7 +580,8 @@ namespace EtgMultiplayer
             EnemyState enemy;
             if (enemyStates.TryGetValue(id, out enemy) && enemy.actor != null && enemy.floor == hostFloorCounter
                 && enemy.actor.healthHaver != null && !enemy.actor.healthHaver.IsDead
-                && (nativePlayerExplosion || nativePlayerChainLightning ? enemy.actor.HasBeenEngaged
+                && (nativePlayerLifeOrbBurst ? enemy.actor.IsNormalEnemy && !enemy.actor.IsGone
+                    : nativePlayerExplosion || nativePlayerChainLightning ? enemy.actor.HasBeenEngaged
                     : !enemy.actor.IsGone && enemy.actor.specRigidbody != null && enemy.actor.specRigidbody.enabled
                         && enemy.actor.specRigidbody.CollideWithOthers))
             {
@@ -730,10 +732,12 @@ namespace EtgMultiplayer
                 HitHistory history;
                 bool nativePlayerExplosion = (hit.flags & EnemyHitNativePlayerExplosion) != 0;
                 bool nativePlayerChainLightning = (hit.flags & EnemyHitNativePlayerChainLightning) != 0;
+                bool nativePlayerLifeOrbBurst = (hit.flags & EnemyHitNativePlayerLifeOrbBurst) != 0;
                 if (enemyStates.TryGetValue(hit.id, out enemy) && enemy.actor != null
                     && enemy.floor == hostFloorCounter && enemy.actor.healthHaver != null
                     && !enemy.actor.healthHaver.IsDead
-                    && (nativePlayerExplosion || nativePlayerChainLightning ? enemy.actor.HasBeenEngaged
+                    && (nativePlayerLifeOrbBurst ? enemy.actor.IsNormalEnemy && !enemy.actor.IsGone
+                        : nativePlayerExplosion || nativePlayerChainLightning ? enemy.actor.HasBeenEngaged
                         : !enemy.actor.IsGone && enemy.actor.specRigidbody != null && enemy.actor.specRigidbody.enabled
                             && enemy.actor.specRigidbody.CollideWithOthers))
                 {

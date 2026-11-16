@@ -3796,20 +3796,12 @@ namespace EtgMultiplayer
             catch (Exception) { }
         }
 
-        // A2a: the authority's confirmed hit for a hit this client requested (0x21 MsgEnemyHitAck)
-        // has exactly the named damage context the local modifier needs, and the native context never
-        // runs on a client (its damage is submitted to the host, not applied locally).  This prefix
-        // reads the confirmed result before the dispatcher removes the pending entry and delivers it
-        // to this machine's own 595 modifier once.  It is read-only: no mapping is changed, no 0x20
-        // is sent, no 0x5F is touched, ApplyDamage is not re-run and nothing is re-accounted.
-        //
-        // Boundaries written down (momus RF-2): 0x21 carries no gun identity (PendingEnemyHit keeps
-        // only packet/epoch/floor/nextSend/expires), so a gun switch inside the acknowledgement
-        // window can misattribute or drop a confirmed hit; and 0x21 has no fatal bit, so this build
-        // derives fatal as 'applied > 0 and authoritative remaining health <= 0'.  The only filter
-        // claimed here is: client side + the sequence is still pending locally + the current held
-        // gun is 595 + its LifeOrbGunModifier is present.  No multi-gun switching scenario is
-        // claimed verified (recorded as UNCOVERED in the ticket evidence).
+        // Read confirmed damage before the dispatcher removes its pending request. The pending
+        // retry packet contains the world envelope followed by the original hit payload: burst
+        // flag 0x10 suppresses Life Orb accumulation for both fatal and nonfatal acknowledgements.
+        // Other hits retain the CurrentGun consumer; pending.gunId records the submission-time gun
+        // but does not resolve switching here. Fatal still derives from positive applied damage
+        // and nonpositive remaining health; the ACK carries no separate fatal bit.
         public static bool LifeOrbHitAckPrefix(byte[] data, PeerHandle from)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -3819,7 +3811,9 @@ namespace EtgMultiplayer
                 if (!plugin.sessionStarted || !plugin.IsClient) return true;
                 if (data == null || data.Length < 22 || data[4] != MsgEnemyHitAck) return true;
                 uint sequence = BitConverter.ToUInt32(data, 8);
-                if (!plugin.pendingEnemyHits.ContainsKey(sequence)) return true;
+                PendingEnemyHit pending;
+                if (!plugin.pendingEnemyHits.TryGetValue(sequence, out pending)) return true;
+                if ((pending.packet[WorldEnvelopeSize + 6] & EnemyHitNativePlayerLifeOrbBurst) != 0) return true;
                 plugin.ConfirmLifeOrbHit(data);
             }
             catch (Exception) { }
