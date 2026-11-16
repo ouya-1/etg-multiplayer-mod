@@ -249,6 +249,11 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class GunSoulRecovery { }
+        private static void RestoreGunSoulRecoveryPlayer(PlayerController player, GunSoulRecovery saved)
+        {
+            if (saved != null) throw new NotSupportedException("Gun Soul is outside the Metronome fixture.");
+        }
         private static byte CaptureNpcOxItems(PlayerController player) { return 0; }
         private const int NpcJailKeyId = 392;
         public static EtgMultiplayerPlugin Instance;
