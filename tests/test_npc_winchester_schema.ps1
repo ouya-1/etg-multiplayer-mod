@@ -2,11 +2,11 @@ param(
     [Parameter(Mandatory)][string]$SourceDirectory,
     [Parameter(Mandatory)][string]$DecompiledRoot,
     [string]$SourceRevision = '',
-    [ValidateSet('none', 'legacy15-compat-lost', 'winchester-tail-lost', 'reward-equipment-lost',
+    [ValidateSet('none', 'legacy16-compat-lost', 'winchester-tail-lost', 'reward-equipment-lost',
         'winchester-chest-lost', 'truncated-payload-accepted', 'target-mask-unchecked',
         'shop-state-lost', 'gunsling-reward-lost', 'cold-database-lookup', 'ground-rat-ignore-lost',
         'ground-rat-clear-lost', 'waiting-remainder-lost', 'shot-section-lost',
-        'shot-last-unchecked', 'shot-range-unchecked')][string]$Mutation = 'none',
+        'shot-last-unchecked', 'shot-range-unchecked', 'gunsoul-tail-lost')][string]$Mutation = 'none',
     [switch]$IncludeMutations,
     [int]$TimeoutSeconds = 60,
     [string]$OutputDirectory = (Join-Path $env:TEMP ('etgm-winchester-schema-' + [guid]::NewGuid().ToString('N')))
@@ -102,6 +102,8 @@ $selections = [ordered]@{
 }
 $jailMembers = @('NpcJailFlags', 'NpcJailRecovery', 'NpcJailFsmRecovery', 'WriteNpcJailRecovery', 'ReadNpcJailRecovery')
 $taskMembers = @('NpcGunslingPhase', 'NpcGunslingTask', 'WriteNpcGunslingTasks', 'ReadNpcGunslingTasks')
+$gunSoulMembers = @('GunSoulRecovery', 'GunSoulPileRecovery', 'GunSoulBonfireRecovery',
+    'WriteGunSoulRecovery', 'ReadGunSoulRecovery')
 $shopMembers = @('NpcShopPersonal', 'NpcShopRecovery', 'NpcShopState', 'NpcShopSlot', 'WriteNpcShopPersonal',
     'ReadNpcShopPersonal', 'WriteNpcShopRecovery', 'ReadNpcShopRecovery', 'WriteNpcShopState', 'ReadNpcShopState')
 function Product-Unit([int]$Version, [string]$Commit) {
@@ -122,7 +124,10 @@ function Product-Unit([int]$Version, [string]$Commit) {
         foreach ($member in (Members (Read-Source 'src/EtgMultiplayerNpcShopRecovery.cs' $Commit) 'EtgMultiplayerPlugin' $shopMembers)) { $pieces.Add($member) }
         foreach ($member in (Members (Read-Source 'src/EtgMultiplayerHostCheckpointState.cs' $Commit) 'EtgMultiplayerPlugin' @('WriteCheckpointString', 'ReadCheckpointString', 'ReadCheckpointBool'))) { $pieces.Add($member) }
     }
-    if ($Version -eq 16) {
+    if ($Version -ge 16) {
+        foreach ($member in (Members (Read-Source 'src/EtgMultiplayerGunSoulRecovery.cs' $Commit) 'EtgMultiplayerPlugin' $gunSoulMembers)) { $pieces.Add($member) }
+    }
+    if ($Version -ge 17) {
         $winchester = Read-Source 'src/EtgMultiplayerNpcWinchesterRecovery.cs' $Commit
         $chest = Read-Source 'src/EtgMultiplayerNpcWinchesterChestRecovery.cs' $Commit
         $shots = Read-Source 'src/EtgMultiplayerNpcWinchesterShotsRecovery.cs' $Commit
@@ -140,16 +145,18 @@ private static bool IsCompletePacket(byte[] packet) { throw new NotSupportedExce
 private static Guid ReadParticipantId(byte[] packet, int offset) { throw new NotSupportedException("World drop execution is outside schema scope."); }
 private static PickupState ReadPickupMessage(byte[] packet, out int identifier, out Vector2 position) { throw new NotSupportedException("World drop execution is outside schema scope."); }
 '@)
-    if ($Version -lt 16) {
+    if ($Version -lt 17) {
         $builders = @('Journal', 'EquipmentBytes', 'AddTrade', 'AddContributions')
         if ($Version -ge 13) { $builders += 'AddJail' }
         if ($Version -ge 14) { $builders += 'AddTasks' }
         if ($Version -ge 15) { $builders += @('OxProgress', 'Shop') }
+        if ($Version -ge 16) { $builders += 'GunSoulProgress' }
         foreach ($member in (Members $testText 'EtgMultiplayerPlugin' $builders)) { $pieces.Add($member) }
         $body = 'public static byte[] HistoricalFile(bool populated) { ClientRecoveryJournal journal = Journal(); if (populated) { AddContributions(journal); AddTrade(journal);'
         if ($Version -ge 13) { $body += 'AddJail(journal);' }
         if ($Version -ge 14) { $body += 'AddTasks(journal);' }
         if ($Version -ge 15) { $body += 'journal.ox = OxProgress(); journal.shop = Shop();' }
+        if ($Version -ge 16) { $body += 'journal.gunSoul = GunSoulProgress();' }
         $pieces.Add($body + '} return PackRecoveryFile(2, EncodeClientJournal(journal)); }')
     }
     $pieces.Add('}}')
@@ -170,8 +177,8 @@ function Replace-Once([string]$Text, [string]$Before, [string]$After) {
     return $Text.Replace($Before, $After)
 }
 $mutations = [ordered]@{
-    'legacy15-compat-lost' = @('BitConverter.ToUInt16(encoded, 4) == 15', 'BitConverter.ToUInt16(encoded, 4) == 12',
-        'current framing accepts actual format 15')
+    'legacy16-compat-lost' = @('BitConverter.ToUInt16(encoded, 4) == 16', 'BitConverter.ToUInt16(encoded, 4) == 12',
+        'current framing accepts actual format 16')
     'winchester-tail-lost' = @('WriteNpcWinchesterGames(writer, journal.npcWinchesterGames);', '',
         'Winchester nonempty tail retained')
     'reward-equipment-lost' = @('WriteNpcContributions(writer, journal.npcContributions);',
@@ -201,20 +208,23 @@ $mutations = [ordered]@{
         'multiple last shots rejected')
     'shot-range-unchecked' = @('IsFinite(shot.range) && shot.range > 0f', 'true',
         'invalid shot range rejected')
+    'gunsoul-tail-lost' = @('WriteGunSoulRecovery(writer, journal.gunSoul);', 'WriteGunSoulRecovery(writer, null);',
+        'GunSoul waiting, cap and personal sequence retained')
 }
 $report = [ordered]@{
     status = 'NOT_RUN'; sourceDirectory = $project; sourceRevision = $(if ($revision) { $revision } else { 'WORKTREE' })
     sourceHead = (& git -C $project rev-parse HEAD); fixtureHead = (& git -C $PSScriptRoot rev-parse HEAD)
     fixtureDirectory = $PSScriptRoot; outputDirectory = $output; purpose = 'bounded-schema-independent-execution'
     historicalWriters = @(@{version=12;commit='6560220d'}, @{version=13;commit='8eb412c9'},
-        @{version=14;commit='67600025'}, @{version=15;commit='8b15f254'})
+        @{version=14;commit='67600025'}, @{version=15;commit='8b15f254'},
+        @{version=16;commit='576edd89'})
     runs = [Collections.Generic.List[object]]::new(); cleanup = 'NOT_RUN'
     nativeUnity = $false; nativePlayMaker = $false; realTransport = $false; window = 'NOT_USED'
     boundaries = @('Each historical namespace executes that commit complete journal writer, validator, nested codecs and file framing. No current payload is trimmed or relabeled as legacy.'
-        'Current16 full journal, inventory, pickups, vitals, contributions/reward evidence, trade, jail, Gunsling, Ox, shop and Winchester codecs execute from SourceDirectory.'
+        'CJ16 and CJ17 execute their complete journal writers and readers; CJ12-CJ14 history remains accepted, CJ15 is explicitly rejected, and CJ16/CJ17 are accepted. Current full journal, inventory, pickups, vitals, contributions/reward evidence, trade, jail, Gunsling, Ox, Gun Soul, shop and Winchester codecs execute from SourceDirectory in writer order.'
         'Cold pickup database lookups are counted and return null; decoding must not query it. Ground rat flags exercise all four independent boolean combinations.'
         'Unity/runtime references are data-only placeholders. No capture/restore behavior, random reward generation, physics, Harmony installation, saves, Steam or UDP executes.'
-        'Existing product framing checksum executes; no new identity hash assertions. HCP14 framing uses opaque payload only.')
+        'Existing product framing checksum executes; no new identity hash assertions. Current HCP15 framing uses an opaque payload only.')
 }
 $scratch = [Collections.Generic.List[string]]::new()
 $processes = [Collections.Generic.List[Diagnostics.Process]]::new()
@@ -327,7 +337,7 @@ try {
     foreach ($file in ($wholeSources + 'src/EtgMultiplayerNpcOxSourceWire.cs')) {
         $supportFiles.Add((Write-Scratch ([IO.Path]::GetFileName($file)) (Read-Source $file $revision)))
     }
-    $current = Product-Unit 16 $revision
+    $current = Product-Unit 17 $revision
     $variants = if ($IncludeMutations) { @('none') + @($mutations.Keys) } else { @($Mutation) }
     foreach ($variant in $variants) { Run-Variant $variant $current $supportFiles.ToArray() }
     $report.status = 'PASS'

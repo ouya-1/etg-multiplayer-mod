@@ -102,7 +102,7 @@ try {
         'returning-to-original-slot-retains-own-continue-records','same-slot-journal-admitted-for-current-host-connection',
         'same-slot-journal-prepares-inventory-before-floor-load','initialization-after-native-load-uses-ready-slot',
         'role-and-native-slot-form-distinct-paths','checkpoint-player-rejects-out-of-range-native-slot',
-        'client-journal-rejects-out-of-range-native-slot','host-file-format-fifteen','client-file-format-sixteen',
+        'client-journal-rejects-out-of-range-native-slot','host-file-format-fifteen','client-file-format-seventeen',
         'income-file-format-ten-unchanged','npc-file-format-two-unchanged','old-unscoped-formats-are-not-inferred-or-migrated',
         'framing-only-cj12-through14-admitted-cj15-and-hcp14-refused',
         'client-file-mismatched-slot-rejected-before-admission','mismatched-client-record-cannot-reach-inventory-preparation',

@@ -678,10 +678,16 @@ namespace EtgMultiplayer
             yield return ResumeNpcWinchesterShots(game);
             if (game.phase == NpcWinchesterPhase.Waiting && !game.controller.Completed)
             {
-                while (game.lastProjectile != null)
+                while (game.lastProjectile != null && game.lastProjectile.gameObject != null)
                 {
                     yield return null;
-                    if (!ClientRecoveryBlocked && game.waitingRemaining > 0f)
+                    if (!ClientRecoveryBlocked)
+                        game.waitingRemaining = Mathf.Max(0f, game.waitingRemaining - BraveTime.DeltaTime);
+                }
+                while (game.waitingRemaining > 0f)
+                {
+                    yield return null;
+                    if (!ClientRecoveryBlocked)
                         game.waitingRemaining = Mathf.Max(0f, game.waitingRemaining - BraveTime.DeltaTime);
                 }
                 if (!game.controller.Completed) game.controller.DoHandleReward();

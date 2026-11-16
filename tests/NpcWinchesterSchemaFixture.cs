@@ -29,6 +29,11 @@ public class Projectile { }
 public class PlayerController { }
 public class Chest { }
 public class ArtfulDodgerRoomController { }
+public struct IntVector2
+{
+    public int x, y;
+    public IntVector2(int horizontal, int vertical) { x = horizontal; y = vertical; }
+}
 public static class PickupObjectDatabase
 {
     public static bool Cold = true;

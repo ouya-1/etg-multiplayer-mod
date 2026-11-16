@@ -166,7 +166,11 @@ namespace UnityEngine
         public static Vector3 operator +(Vector3 left, Vector3 right) { return new Vector3(left.x + right.x, left.y + right.y, left.z + right.z); }
         public static Vector3 operator -(Vector3 left, Vector3 right) { return new Vector3(left.x - right.x, left.y - right.y, left.z - right.z); }
     }
-    public struct Quaternion { public static Quaternion identity { get { return new Quaternion(); } } }
+    public struct Quaternion
+    {
+        public static Quaternion identity { get { return new Quaternion(); } }
+        public static Quaternion Euler(float horizontal, float vertical, float depth) { return identity; }
+    }
     public struct Color { public static Color white { get { return new Color(); } } public static Color black { get { return new Color(); } } }
     public class Renderer : Component { public bool enabled = true; }
     public static class Mathf
@@ -370,6 +374,7 @@ public partial class EtgMultiplayerPlugin
             public ClientRecoveryJournal snapshot;
             public PlayerController player;
             public int floor;
+            public readonly List<GameObject> created = new List<GameObject>();
         }
         private sealed class ClientRecoveryJournal
         {
@@ -471,13 +476,23 @@ public class Projectile : UnityEngine.MonoBehaviour
     public float Speed;
     private float m_currentSpeed;
     private Vector2 m_currentDirection;
+    private float m_distanceElapsed;
+    public float distanceElapsed
+    {
+        get { return m_distanceElapsed; }
+        set { m_distanceElapsed = value; }
+    }
     public void SetFixtureMotion(float speed, Vector2 direction)
     {
         m_currentSpeed = speed;
         m_currentDirection = direction;
     }
-    public float distanceElapsed;
-    public float GetElapsedDistance() { return distanceElapsed; }
+    public void SendInDirection(Vector2 direction, bool resetDistance, bool updateRotation = true)
+    {
+        Direction = direction; Speed = baseData.speed;
+        if (resetDistance) m_distanceElapsed = 0f;
+    }
+    public float GetElapsedDistance() { return m_distanceElapsed; }
     public event Action<Projectile> OnDestruction;
     public void DieInAir()
     {
@@ -485,6 +500,13 @@ public class Projectile : UnityEngine.MonoBehaviour
         if (callback != null) callback(this);
         destroyed = true;
     }
+}
+public class ProjectileModule
+{
+    public readonly List<Projectile> projectiles = new List<Projectile>();
+    public Projectile projectile;
+    public Projectile GetCurrentProjectile()
+    { return projectile; }
 }
 public class BounceProjModifier : UnityEngine.MonoBehaviour { public int numberOfBounces; }
 public class PierceProjModifier : UnityEngine.MonoBehaviour { }
@@ -511,11 +533,25 @@ public static class LootEngine
         return true;
     }
 }
-public static class SpawnManager { public static void SpawnVFX(GameObject prefab, Vector2 position, Quaternion rotation) { } }
+public static class SpawnManager
+{
+    public static GameObject SpawnProjectile(GameObject prefab, Vector3 position, Quaternion rotation, bool ignoresPools = true)
+    {
+        GameObject root = (GameObject)UnityEngine.Object.Instantiate(prefab, position, rotation);
+        Projectile projectile = root.GetComponent<Projectile>();
+        if (projectile != null) projectile.transform.position = position;
+        return root;
+    }
+    public static void SpawnVFX(GameObject prefab, Vector2 position, Quaternion rotation) { }
+}
 public static class PickupObjectDatabase
 {
     public static readonly Dictionary<int, PickupObject> Items = new Dictionary<int, PickupObject>();
-    public static PickupObject GetById(int id) { return Items[id]; }
+    public static PickupObject GetById(int id)
+    {
+        PickupObject value;
+        return Items.TryGetValue(id, out value) ? value : null;
+    }
 }
 public class DungeonFloorMusicController
 {
@@ -578,6 +614,7 @@ public class Gun : PickupObject
     public int CurrentAmmo { get { return ammo; } set { ammo = value; } }
     public Action<Projectile> PostProcessProjectile;
     public Projectile LastProjectile;
+    public ProjectileModule DefaultModule;
 }
 public class GunInventory
 {

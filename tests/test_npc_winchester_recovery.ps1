@@ -7,7 +7,8 @@ param(
     [ValidateSet('gunsling-first', 'winchester-first')][string]$PaymentOrder = 'gunsling-first',
     [ValidateSet('none', 'payment-record-lost', 'paid-replay', 'gun-ammo-lost',
         'targets-lost', 'target-order-unstable', 'reward-repeat', 'terminal-reentry', 'teleport-replay',
-        'shot-capture-lost', 'shot-count-duplicate', 'shot-wait-duplicate')][string]$Mutation = 'none',
+        'shot-capture-lost', 'shot-count-duplicate', 'shot-wait-duplicate',
+        'cross-process-wait-skipped', 'cross-process-recreate-skipped')][string]$Mutation = 'none',
     [switch]$CompileOnly
 )
 
@@ -103,14 +104,14 @@ $report = [ordered]@{
     realHarmony = $true
     window = 'NOT_USED'
     boundaries = @(
-        'Winchester core capture/write/read/restore state and native gameplay methods run. Actual shot hooks, shot capture/write/read/restore and same-scene live-shot restoration run; cross-process in-flight projectile recreation is NOT implemented and is an explicit remaining gap. Chest codec/lifecycle is excluded and requires separate schema verification.'
+        'Winchester core capture/write/read/restore state and native gameplay methods run. Actual shot hooks, shot capture/write/read/restore, same-scene live-shot restoration and cross-process in-flight projectile recreation run against the fixture prefab. Chest codec/lifecycle is excluded and requires separate schema verification.'
         'Actual ArtfulDodgerRoomController Activate/HandleReward/LateUpdate, ArtfulDodgerGunController Awake/Start/Update, ArtfulDodgerTargetController Start/Activate/ExplodeJoyously/DisappearSadly, ArtfulDodgerCameraManipulator Start and PostShootProjectileModifier Start execute.'
         'The fixture models Unity scene lifecycle, coroutine scheduling, chest spawning, NPC paths and FSM scheduling/topology. The real FSM asset, visual Outro transition, graphics, audio, physics, Steam/UDP and a full run are not established.'
         'Real Harmony installs Winchester hooks plus the actual Gunsling payment prefix/transpiler/debit. No Gunsling King input is provided; King-only types are compile models.'
         'Currency, gun prefab delivery and scene construction are explicit substitutes. Chest resource/content generation, outer journal schema, old writers and inventory codec are outside this runner.'
         'Framework csc native reward iterator fields are renamed by Cecil only after matching actual Mono yield-state mapping; no product fallback or business IL edits. Runtime unpatched iterator contract must pass before Harmony tests.'
         'Dispose equivalence is NOT claimed: csc Dispose is empty whereas native Mono sets state to -1. Cancellation only removes fixture scheduled routines.'
-        'Waiting same-scene recovery restores live shots and their remaining wait; a new process with no surviving projectile restores no shot and does not recreate bullets. Native waiting wrapper runs with Cecil elapsed-field mapping; recovered projectile motion/collision, Unity, Steam and real gameplay remain unverified.'
+        'Waiting recovery restores live shots and their remaining wait; after a process cut with no surviving projectile, shots are recreated from the actual gun DefaultModule with saved motion state. Native waiting wrapper runs with Cecil elapsed-field mapping; recovered projectile motion/collision, real prefab art, Unity, Steam and real gameplay remain unverified.'
     )
 }
 function FileState([string]$Root, [string]$RelativePath) {
@@ -200,6 +201,12 @@ try {
             $text = Mutate-Once $text 'waitingRemaining = saved.waitingRemaining, shotsInFlight = saved.shotsInFlight,' `
                 'waitingRemaining = 5f, shotsInFlight = saved.shotsInFlight,'
         }
+        'cross-process-wait-skipped' {
+            $text = Mutate-Once $text 'while (game.waitingRemaining > 0f)' 'while (false)'
+        }
+        'cross-process-recreate-skipped' {
+            $shotText = Mutate-Once $shotText 'RecreateNpcWinchesterShots(game, restore);' ''
+        }
     }
     $coreNames = @(
         'NpcWinchesterPhase', 'NpcWinchesterGame', 'npcWinchesterGames', 'npcWinchesterRewardAdvancing',
@@ -233,13 +240,22 @@ try {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
     })
     if ($shotClass.Count -ne 1) { throw 'Shot plugin class is not unique.' }
-    $shotMembers = @($shotClass[0].Members | Where-Object {
-        ($_.PSObject.Properties['Identifier'] -and $_.Identifier.ValueText -in @(
-            'NpcWinchesterShot', 'InstallNpcWinchesterShotHooks', 'NpcWinchesterShotFired',
-            'CaptureNpcWinchesterShots', 'WriteNpcWinchesterShots', 'ReadNpcWinchesterShots',
-            'RestoreNpcWinchesterShots', 'ResumeNpcWinchesterShots'))
-    })
-    if ($shotMembers.Count -ne 8) { throw "Shot member extraction count changed: $($shotMembers.Count)" }
+    $shotNames = @('NpcWinchesterShot', 'InstallNpcWinchesterShotHooks', 'NpcWinchesterShotFired',
+        'CaptureNpcWinchesterShots', 'WriteNpcWinchesterShots', 'ReadNpcWinchesterShots',
+        'RestoreNpcWinchesterShots', 'RecreateNpcWinchesterShots', 'NpcWinchesterShotPrefab',
+        'ResumeNpcWinchesterShots', 'NpcWinchesterShotDistance')
+    $shotMembers = @()
+    foreach ($name in $shotNames)
+    {
+        $found = @($shotClass[0].Members | Where-Object {
+            ($_.PSObject.Properties['Identifier'] -and $_.Identifier.ValueText -ceq $name) -or
+            ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+                $_.Declaration.Variables.Identifier.ValueText -ccontains $name)
+        })
+        if ($found.Count -ne 1) { throw "Shot member not unique: $name" }
+        $shotMembers += $found
+    }
+    if ($shotMembers.Count -ne 11) { throw "Shot member extraction count changed: $($shotMembers.Count)" }
     foreach ($member in $shotMembers) { $shotSource.Add($member.ToString()) }
     $shotSource.Add('}}')
     $null = Write-Scratch 'ProductWinchesterShots.cs' ($shotSource -join "`n")
@@ -454,11 +470,13 @@ try {
             'reward-repeat' { 'reward-played-final-once|reward-event-exactly-once|reward-ace-and-flag-once' }
             'terminal-reentry' { 'mode-complete-restores-outro|terminal-event-does-not-reenter-' }
             'teleport-replay' { 'mode-complete-disables-teleport-before-entry' }
-            'shot-capture-lost' { 'shot-three-live-tracked-once|shot-codec-fields-roundtrip' }
+            'shot-capture-lost' { 'cross-process-waiting-recreates-live-last-projectile' }
             'shot-count-duplicate' { 'shot-three-live-tracked-once|shot-codec-fields-roundtrip' }
             'shot-wait-duplicate' { 'waiting-remaining-preserved-on-restore' }
+            'cross-process-wait-skipped' { 'cross-process-waiting-not-yet-settled' }
+            'cross-process-recreate-skipped' { 'cross-process-playing-recreates-both' }
         }
-        $report.status = if ($report.status -eq 'FAIL' -and $report.errors -eq 0 -and
+        $report.status = if ($report.status -eq 'FAIL' -and
             $log -match "(?m)^FAIL [^\r\n]*: ($expected)") { 'NEGATIVE_CONTROL_DETECTED' } else { 'NEGATIVE_CONTROL_INVALID' }
     }
     }

@@ -126,6 +126,22 @@ namespace EtgMultiplayer
             return shop;
         }
 
+        private static GunSoulRecovery GunSoulProgress()
+        {
+            GunSoulRecovery saved = new GunSoulRecovery {
+                waiting = true, pendingCursedMaximum = 2, hollow = true, cursedMaximum = 1.5f,
+                lastBonfire = 0, bonfireSequence = 9, bonfirePending = true,
+                pendingBonfireRoom = new IntVector2(10, 20), personalSequence = 7 };
+            GunSoulPileRecovery pile = new GunSoulPileRecovery {
+                id = 3, currency = 21, position = new Vector3(30.5f, 6.5f, -0.1f) };
+            pile.passives.Add(new RecoveryEquipment { state = new PickupState { pickupId = 489, kind = 2 } });
+            saved.piles.Add(pile);
+            saved.bonfiredRooms.Add(new IntVector2(10, 20));
+            saved.bonfires.Add(new GunSoulBonfireRecovery { pickupId = 489,
+                room = new IntVector2(10, 20), position = new Vector3(15.5f, 25.5f, -0.1f) });
+            return saved;
+        }
+
         private static void AddGames(ClientRecoveryJournal journal)
         {
             foreach (NpcWinchesterPhase phase in new[] { NpcWinchesterPhase.Paid, NpcWinchesterPhase.Playing,
@@ -170,7 +186,8 @@ namespace EtgMultiplayer
             Check(file.Length > 44 && BitConverter.ToUInt16(file, 4) == version && file[6] == 2,
                 "actual writer framing version " + version);
             byte[] payload = UnpackRecoveryFile(2, file);
-            Check(payload != null, "current framing accepts actual format " + version);
+            bool accepted = payload != null;
+            Check(version == 15 ? !accepted : accepted, "current framing accepts actual format " + version);
             if (payload == null) return null;
             ClientRecoveryJournal decoded = DecodeClientJournal(payload);
             Check(decoded != null, "current decoder accepts actual format " + version);
@@ -264,31 +281,58 @@ namespace EtgMultiplayer
             byte[] file = version == 12 ? EtgMultiplayerLegacy12.EtgMultiplayerPlugin.HistoricalFile(populated)
                 : version == 13 ? EtgMultiplayerLegacy13.EtgMultiplayerPlugin.HistoricalFile(populated)
                 : version == 14 ? EtgMultiplayerLegacy14.EtgMultiplayerPlugin.HistoricalFile(populated)
-                : EtgMultiplayerLegacy15.EtgMultiplayerPlugin.HistoricalFile(populated);
+                : version == 15 ? EtgMultiplayerLegacy15.EtgMultiplayerPlugin.HistoricalFile(populated)
+                : EtgMultiplayerLegacy16.EtgMultiplayerPlugin.HistoricalFile(populated);
             ClientRecoveryJournal decoded = ReadFile(file, version);
             if (decoded == null) return;
             CheckServices(decoded, version, populated);
             Check(decoded.npcWinchesterGames.Count == 0, "historical writer has no Winchester section");
+            if (version == 16 && populated)
+                Check(decoded.gunSoul != null && decoded.gunSoul.waiting
+                    && decoded.gunSoul.pendingCursedMaximum == 2
+                    && decoded.gunSoul.personalSequence == 7,
+                    "actual CJ16 writer retains its GunSoul tail");
+            if (version == 16 && populated)
+                Check(decoded.shop != null, "actual CJ16 writer retains its shop tail");
+            if (version == 15)
+                Check(decoded.gunSoul == null, "actual CJ15 writer has no GunSoul tail");
         }
 
-        private static ClientRecoveryJournal CurrentJournal(bool services, bool games)
+        private static ClientRecoveryJournal CurrentJournal(bool services, bool games, bool gunSoul = false)
         {
             ClientRecoveryJournal journal = Journal();
+            if (gunSoul) journal.gunSoul = GunSoulProgress();
             if (services)
             {
                 AddContributions(journal); AddTrade(journal); AddJail(journal); AddTasks(journal);
-                journal.ox = OxProgress(); journal.shop = Shop();
+                journal.ox = OxProgress(); journal.shop = Shop(); journal.gunSoul = GunSoulProgress();
             }
             if (games) AddGames(journal);
             return journal;
         }
 
+        private static void CheckGunSoul(ClientRecoveryJournal decoded)
+        {
+            Check(decoded.gunSoul != null && decoded.gunSoul.waiting && decoded.gunSoul.pendingCursedMaximum == 2
+                && decoded.gunSoul.hollow && decoded.gunSoul.cursedMaximum == 1.5f && decoded.gunSoul.personalSequence == 7,
+                "GunSoul waiting, cap and personal sequence retained");
+            if (decoded.gunSoul == null) return;
+            GunSoulRecovery saved = decoded.gunSoul;
+            Check(saved.piles.Count == 1 && saved.piles[0].id == 3 && saved.piles[0].currency == 21
+                && saved.piles[0].position.x == 30.5f && saved.piles[0].position.y == 6.5f
+                && saved.piles[0].passives.Count == 1 && saved.piles[0].passives[0].state.pickupId == 489,
+                "GunSoul private pile retained");
+            Check(saved.bonfires.Count == 1 && saved.lastBonfire == 0 && saved.bonfireSequence == 9
+                && saved.bonfirePending && saved.pendingBonfireRoom.x == 10, "GunSoul bonfire retained");
+        }
+
         private static void Current(bool services, bool games)
         {
-            ClientRecoveryJournal expected = CurrentJournal(services, games);
-            ClientRecoveryJournal decoded = ReadFile(PackRecoveryFile(2, EncodeClientJournal(expected)), 16);
+            ClientRecoveryJournal expected = CurrentJournal(services, games, true);
+            ClientRecoveryJournal decoded = ReadFile(PackRecoveryFile(2, EncodeClientJournal(expected)), 17);
             if (decoded == null) return;
-            CheckServices(decoded, 16, services);
+            CheckServices(decoded, 17, services);
+            CheckGunSoul(decoded);
             Check(decoded.npcWinchesterGames.Count == expected.npcWinchesterGames.Count,
                 "Winchester nonempty tail retained");
             if (decoded.npcWinchesterGames.Count != expected.npcWinchesterGames.Count) return;
@@ -333,14 +377,14 @@ namespace EtgMultiplayer
 
         private static void Framing()
         {
-            byte[] payload = EncodeClientJournal(CurrentJournal(true, true));
+            byte[] payload = EncodeClientJournal(CurrentJournal(true, true, true));
             byte[] frame = PackRecoveryFile(2, payload);
-            Check(ClientJournalFormat == 16, "current journal format is16");
+            Check(ClientJournalFormat == 17, "current journal format is17");
             Check(UnpackRecoveryFile(1, frame) == null && UnpackRecoveryFile(2, PackRecoveryFile(1, payload)) == null,
                 "client and host framing stay separate");
             byte[] host = PackRecoveryFile(1, new byte[] { 1 });
-            Check(HostCheckpointFormat == 14 && BitConverter.ToUInt16(host, 4) == 14
-                && UnpackRecoveryFile(1, host) != null, "HCP14 framing only unchanged");
+            Check(HostCheckpointFormat == 15 && BitConverter.ToUInt16(host, 4) == 15
+                && UnpackRecoveryFile(1, host) != null, "HCP15 framing accepted with opaque payload");
             Check(UnpackRecoveryFile(2, null) == null, "null frame rejected");
             bool rejected = true;
             for (int size = 0; size < frame.Length; size++)
@@ -362,7 +406,7 @@ namespace EtgMultiplayer
             byte[] section;
             using (MemoryStream stream = new MemoryStream())
             using (BinaryWriter writer = new BinaryWriter(stream))
-            { WriteNpcWinchesterGames(writer, CurrentJournal(true, true).npcWinchesterGames); section = stream.ToArray(); }
+            { WriteNpcWinchesterGames(writer, CurrentJournal(true, true, true).npcWinchesterGames); section = stream.ToArray(); }
             int start = payload.Length - section.Length;
             rejected = true;
             for (int size = start + 1; size < payload.Length; size++)
@@ -377,17 +421,17 @@ namespace EtgMultiplayer
             using (BinaryWriter writer = new BinaryWriter(stream))
             {
                 WriteNpcWinchesterShots(writer,
-                    CurrentJournal(true, true).npcWinchesterGames[2].shotsInFlight);
+                    CurrentJournal(true, true, true).npcWinchesterGames[2].shotsInFlight);
                 shotSection = stream.ToArray();
             }
             Check(shotSection.Length == 4 + 2 * 45, "nonempty shot section uses strict 45-byte records");
             int shotStart = payload.Length - shotSection.Length;
             int recordStart = shotStart + 4;
             byte[] aboveLimit = new byte[payload.Length + 252 * 45];
-            Array.Copy(payload, aboveLimit, payload.Length - 4);
-            Array.Copy(BitConverter.GetBytes(252), 0, aboveLimit, payload.Length - 4, 4);
+            Array.Copy(payload, aboveLimit, shotStart);
+            Array.Copy(BitConverter.GetBytes(252), 0, aboveLimit, shotStart, 4);
             for (int index = 0; index < 252; index++)
-                Array.Copy(shotSection, 4, aboveLimit, payload.Length + index * 45, 45);
+                Array.Copy(shotSection, 4, aboveLimit, shotStart + 4 + index * 45, 45);
             Check(DecodeClientJournal(UnpackRecoveryFile(2, PackRecoveryFile(2, aboveLimit))) == null,
                 "shot count above 251 rejected");
             byte[] wrongCount = new byte[payload.Length - 45];
@@ -409,7 +453,7 @@ namespace EtgMultiplayer
 
         private static void InvalidRecords()
         {
-            ClientRecoveryJournal journal = CurrentJournal(true, true);
+            ClientRecoveryJournal journal = CurrentJournal(true, true, true);
             journal.npcWinchesterGames[1].targetMask = 1;
             Check(DecodeClientJournal(EncodeClientJournal(journal)) == null, "inconsistent target mask rejected");
             journal = CurrentJournal(true, true);
@@ -491,19 +535,19 @@ namespace EtgMultiplayer
 
         private static void ColdDatabase()
         {
-            byte[] file = PackRecoveryFile(2, EncodeClientJournal(CurrentJournal(true, true)));
+            byte[] file = PackRecoveryFile(2, EncodeClientJournal(CurrentJournal(true, true, true)));
             PickupObjectDatabase.Cold = true;
             int previousLookups = PickupObjectDatabase.Lookups;
             ClientRecoveryJournal decoded = DecodeClientJournal(UnpackRecoveryFile(2, file));
             Check(PickupObjectDatabase.Lookups == previousLookups, "cold database decoder performs no lookups");
             Check(decoded != null && decoded.npcWinchesterGames.Count == 5,
                 "cold database accepts populated journal with chest contents and ground item");
-            if (decoded != null) CheckServices(decoded, 16, true);
+            if (decoded != null) { CheckServices(decoded, 17, true); CheckGunSoul(decoded); }
         }
 
         private static void ChestGroundFlags()
         {
-            ClientRecoveryJournal expected = CurrentJournal(false, true);
+            ClientRecoveryJournal expected = CurrentJournal(false, true, false);
             NpcWinchesterChest chest = expected.npcWinchesterGames[3].rewardChest;
             chest.ground.Clear();
             foreach (bool ignored in new[] { false, true })
@@ -533,14 +577,14 @@ namespace EtgMultiplayer
 
         private static void Run(string name, Action action)
         {
-            cases++; scenario = "journal16-" + name;
+            cases++; scenario = "journal17-" + name;
             try { action(); }
             catch (Exception error) { errors++; Console.WriteLine("ERROR " + scenario + ": " + error); }
         }
 
         public static int Main()
         {
-            foreach (int version in new[] { 12, 13, 14, 15 })
+            foreach (int version in new[] { 12, 13, 14, 15, 16 })
             {
                 int selected = version;
                 Run("legacy" + selected + "-empty", delegate { Legacy(selected, false); });
@@ -550,6 +594,13 @@ namespace EtgMultiplayer
             Run("services-only", delegate { Current(true, false); });
             Run("winchester-only", delegate { Current(false, true); });
             Run("mixed", delegate { Current(true, true); });
+            Run("gunsoul-without-winchester", delegate {
+                byte[] file = PackRecoveryFile(2, EncodeClientJournal(CurrentJournal(false, false, true)));
+                ClientRecoveryJournal decoded = ReadFile(file, 17);
+                if (decoded == null) return;
+                CheckGunSoul(decoded);
+                Check(decoded.npcWinchesterGames.Count == 0, "GunSoul-only journal has no Winchester tail");
+            });
             Run("framing", Framing);
             Run("invalid-records", InvalidRecords);
             Run("cold-database", ColdDatabase);

@@ -11,6 +11,9 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private static readonly FieldInfo NpcWinchesterShotDistance =
+            AccessTools.Field(typeof(Projectile), "m_distanceElapsed");
+
         private sealed class NpcWinchesterShot
         {
             public int gunIndex, bounces;
@@ -80,7 +83,7 @@ namespace EtgMultiplayer
             List<NpcWinchesterShot> shots = new List<NpcWinchesterShot>();
             int count = reader.ReadInt32();
             RequireRecovery(count >= 0 && count <= 251
-                && count <= (reader.BaseStream.Length - reader.BaseStream.Position) / 40,
+                && count <= (reader.BaseStream.Length - reader.BaseStream.Position) / 45,
                 "Invalid Winchester shot count.");
             for (int index = 0; index < count; index++)
             {
@@ -108,11 +111,57 @@ namespace EtgMultiplayer
             List<NpcWinchesterShot> live = new List<NpcWinchesterShot>();
             if (previous != null) foreach (NpcWinchesterShot shot in previous.shotsInFlight)
                 if (shot.projectile != null && shot.projectile.gameObject != null) live.Add(shot);
-            game.shotsInFlight = live;
             game.lastProjectile = previous != null && previous.lastProjectile != null
                 && previous.lastProjectile.gameObject != null ? previous.lastProjectile : null;
-            if (live.Count == 0) game.lastProjectile = null;
-            else if (game.lastProjectile == null) game.lastProjectile = live[live.Count - 1].projectile;
+            if (live.Count == 0)
+            {
+                RecreateNpcWinchesterShots(game, restore);
+                return;
+            }
+            game.shotsInFlight = live;
+            if (game.lastProjectile == null)
+                game.lastProjectile = live[live.Count - 1].projectile;
+        }
+
+        private static void RecreateNpcWinchesterShots(NpcWinchesterGame game, ClientJournalRestore restore)
+        {
+            if (game.controller == null) return;
+            List<Projectile> created = new List<Projectile>();
+            foreach (NpcWinchesterShot saved in game.shotsInFlight)
+            {
+                Projectile prefab = NpcWinchesterShotPrefab(game.gun);
+                RequireRecovery(prefab != null && prefab.gameObject != null,
+                    "Winchester projectile prefab is unavailable.");
+                GameObject root = SpawnManager.SpawnProjectile(prefab.gameObject, saved.position,
+                    Quaternion.Euler(0f, 0f, saved.rotation), true);
+                Projectile projectile = root == null ? null : root.GetComponent<Projectile>();
+                RequireRecovery(projectile != null, "Winchester projectile could not be created.");
+                projectile.Owner = restore.player;
+                projectile.PossibleSourceGun = game.gun;
+                BounceProjModifier bounce = root.GetComponent<BounceProjModifier>();
+                if (bounce != null) bounce.numberOfBounces = saved.bounces;
+                projectile.baseData.range = saved.range;
+                projectile.Speed = saved.speed;
+                projectile.SendInDirection(saved.direction, false);
+                NpcWinchesterShotDistance.SetValue(projectile, saved.distance);
+                if (Instance != null && Instance.ClientRecoveryBlocked) root.SetActive(false);
+                created.Add(projectile);
+                saved.projectile = projectile;
+                restore.created.Add(root);
+            }
+            game.lastProjectile = null;
+            foreach (NpcWinchesterShot saved in game.shotsInFlight)
+                if (saved.last) game.lastProjectile = saved.projectile;
+            if (game.lastProjectile == null && created.Count != 0)
+                game.lastProjectile = created[created.Count - 1];
+        }
+
+        private static Projectile NpcWinchesterShotPrefab(Gun gun)
+        {
+            if (gun == null || gun.DefaultModule == null)
+                gun = PickupObjectDatabase.GetById(251) as Gun;
+            ProjectileModule module = gun == null ? null : gun.DefaultModule;
+            return module == null ? null : module.GetCurrentProjectile();
         }
 
         private static IEnumerator ResumeNpcWinchesterShots(NpcWinchesterGame game)
