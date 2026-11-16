@@ -46,6 +46,11 @@ public sealed class PlayerInventory
     public UnityEngine.Object CurrentGun, CurrentSecondaryGun;
 }
 public class tk2dSprite : tk2dBaseSprite { }
+public class ChainLightningModifier
+{
+    public Projectile projectile;
+    public GameObject LinkVFXPrefab;
+}
 
 namespace EtgMultiplayer
 {
@@ -144,6 +149,9 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, PickupOutcome> pickupOutcomes = new Dictionary<int, PickupOutcome>();
         private void ReleaseSteamParticipant(Guid identity) { }
         private void InvalidatePingSlot(int slot) { }
+        private bool localCloneWaiting;
+        private void RepublishLocalDoctorPresentation() { }
+        private void ReplayDoctorPresentation(Peer peer) { }
 
         private const byte MsgWorldEnvelope = WireProtocol.MsgWorldEnvelope, MsgPlayerState = 0x01;
         private const byte MsgGoopChunk = 0x4E, MsgGoopBaselineBegin = 0x4D, MsgGoopBaselineEnd = 0x4F;
