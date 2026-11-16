@@ -685,7 +685,7 @@ namespace EtgMultiplayer
                     bytes = EncodeClientJournal(journal) };
                 // Let the normal transition apply refills and equipment floor callbacks to the saved inventory.
                 ApplyRecoveryInventory(player, journal.inventory, journal.gunSoul);
-                RestoreGunSoulRecoveryAppearance(player, journal.gunSoul);
+                RestoreGunSoulRecoveryAppearance(player, journal.gunSoul, journal.inventory.flags);
                 if (!clientHostResumeRequired && currentFloorDescriptor.arkReset != 0
                     && (journal.vitals.flags & 1) == 0 && player.healthHaver.IsAlive)
                 {

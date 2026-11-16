@@ -462,12 +462,11 @@ namespace EtgMultiplayer
                 restore.started = true;
                 clientJournalRestores.Add(player, restore);
                 if (!clientRecoveryInventoryPrepared)
-                {
                     ApplyRecoveryInventory(player, restore.snapshot.inventory, restore.snapshot.gunSoul);
-                    RestoreGunSoulRecoveryAppearance(player, restore.snapshot.gunSoul);
-                }
                 RequireRecoveryManagedInputs(restore);
                 StageClientRecoveryDrops(restore);
+                RestoreGunSoulRecoveryAppearance(player, restore.snapshot.gunSoul, restore.snapshot.inventory.flags);
+                RequireRecoveryManagedInputs(restore);
                 if (restore.snapshot.floor == restore.floor)
                 {
                     Dungeonator.DungeonData data = GameManager.Instance.Dungeon.data;
