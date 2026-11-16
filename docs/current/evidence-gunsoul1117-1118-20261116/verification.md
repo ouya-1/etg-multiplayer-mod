@@ -95,4 +95,4 @@ refs #1117 refs #1118，集成 PR #1133。仅源码、离线 CLR、明确原生�
 
 PR1133已合main `576edd89`，后置文档提交 `1d666788` 已同步main；合并时本地HEAD与origin/main一致。两票已按约定关闭、不补勾，关闭不等于实机通过。`git merge-tree origin/main HEAD` 无冲突；Gitea曾因WIP标题拒绝合并，去掉WIP后正常合入，不是手工绕过。
 
-runner自清生成源码/EXE/复制依赖，保轻量日志；不触正式安装、游戏资源、存档或local。save-slot precheck/final生成物、四个已用完源码导出目录的集中清理及其路径/重解析点/所有权/活跃消费者核验命令被自动审批策略拒绝，原因为`blocked by policy`，没有更具体解释；没有绕过，保留为清理BLOCKED。旧条件克隆仍待清理核验，不声称已经删除或已满足逐轮清理。
+runner自清生成源码/EXE/复制依赖，保轻量日志；不触正式安装、游戏资源、存档或local。save-slot precheck/final生成物、四个已用完源码导出目录的集中清理及其路径/重解析点/所有权/活跃消费者核验命令被自动审批策略拒绝，原因为`blocked by policy`，没有更具体解释；没有绕过，保留为清理BLOCKED。只读盘点已核实目标都在TEMP、属`BUILTIN\Administrators`、无重解析点或活跃消费者，但未执行删除。`%TEMP%\etgm-gunsoul-old-22f652ba2ae54eeda532f10086bf59e3` 条件克隆仍在，用途已结束；同样待按所有者/祖先/解析点/消费者核验后删除，本轮不声称已完成清理或满足逐轮清理。
