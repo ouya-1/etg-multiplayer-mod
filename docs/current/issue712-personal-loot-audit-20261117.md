@@ -66,7 +66,7 @@ Jason最终回读三组result/test.log、编译、Jail及正常merge实际差异
 |---|---|
 | SPECIAL原件被clamp | #1164两行保原件修复及独立离线/静核完成，见本节；不冒任务/砸箱完整原生验收 |
 | 席位换人漏份 | #1166改Guid标记、独立406/0/旧29反例已核；不包含旧outcome再次授予 |
-| 同位置token碰撞 | 前缀+半格坐标+kind+id不含原始掉落实例；不同对象可共用缓存。需定向复现并核独立抽取合同，不臆报现场频率 |
+| 同位置token碰撞 | #1170以楼层+实例序号替代坐标；离线448/0、真旧17反例，见后文，不臆报现场频率 |
 | 客机砸箱 | Popper独核闭合major.Break→OnBroken：共享普通箱客机仍抽奖，半心Spew直Instantiate未被世界扫描登记，可本地领取；随机爆炸可伤本地玩家。需限定跳过奖励分支，保破坏表现/统计/个人OnChestBroken/复活箱/个人服务箱；主机爆炸结果传播仍另缺口 |
 | 显式离局后的旧结果 | ReleaseDepartedSeat移除ack，客户端退出清grants，同Guid新接纳后旧outcome可能再次授予；恢复/留局库存与新身份散弹副作用继续审查，不能只停全部重发 |
 
@@ -76,9 +76,15 @@ Feynman进一步只读核token：只有重掷缓存/seed消费，无网络/journ
 
 正常305原纹章重掷怀疑已反驳：只读`base_sewer`实际`Cathedral_Special_CrestRoom`的专用`SecretFloor_Crest_Pedestal`设SpecificItem305，非Boss房，Dungeon mastery=-1；DetermineContents仅展示sprite，无PickupObject/Debris，Interact直接GivePrefab。已有Boss分发门不会接管；取得后丢弃带原持有位。不能为305新增无依据源豁免。资源stdout由Feynman本轮读取，未伪造输出文件；303铁匠仍走已合个人来源。
 
-砸箱最小方案已有只读IL依据：当前OnBroken中GiveCoopPartnerBack→StartCoroutine→pop→br目标是AllPlayers回调循环初始化；奖励入口为ChestBrokenImprovementItem的ldtoken。限定共享箱客机replayingEnvironment且非revival/个人来源，在空栈入口插判断跳到原公共尾部，迁移入口labels，保原指令/统计/OnChestBroken个人效果。可在现CoopChestTranspiler仅OnBroken分支预处理；不要写死IL偏移、不临时pickedUp=true吞掉回调。当前只读程序集513指令无EH，未实现/测试。主机真实爆炸结果传播仍单独缺口，不能把停止客机随机称完整同步。
+砸箱#1171候选已在现CoopChestTranspiler仅OnBroken分支实现，独立测试待完成。只读IL依据：GiveCoopPartnerBack→StartCoroutine→pop→br目标是AllPlayers回调循环初始化；奖励入口为ChestBrokenImprovementItem的ldtoken。限定共享箱客机replayingEnvironment且非revival/个人来源，在空栈入口插判断跳到原公共尾部，迁移入口labels，保原指令/统计/OnChestBroken个人效果。没有写死IL偏移或临时pickedUp=true吞回调。当前只读程序集513指令无EH，未加未来EH兼容处理。主机真实爆炸结果传播仍单独缺口，不能把停止客机随机称完整同步。
 
-Arendt独核旧结果：UDP同一主机局内显式Leave后同Guid重入、甚至主机跨层后，returning已删除，不要求旧journal，completedPickupGrants已清；ScopeRun重包不比楼层，历史winner仍可触发领取。新Guid也会收到历史散弹补给。暂停菜单退出销毁原玩家，证据只支持旧物重新授予新角色，不冒“原背包已实测叠加”；F9保库存路径仍待运行。Steam正常显式离局释放绑定后当前准入阻重入，不能套用UDP结论。自然断线保席并先恢复journal/grants后重发必须保留；ACK是投递与检查点排空，不是资格。建议提交时记录受益身份、显式离局只退休该身份旧收益，后来参与者仍收无收益移除终态（现slot255可候选），周期与重复claim统一；仅保ACK/删outcome/全局取消重发都不充分。尚未实现，下一阶段先真实入口离线复现，再配对开票/PR。
+Arendt独核旧结果：UDP同一主机局内显式Leave后同Guid重入、甚至主机跨层后，returning已删除，不要求旧journal，completedPickupGrants已清；ScopeRun重包不比楼层，历史winner仍可触发领取。新Guid也会收到历史散弹补给。暂停菜单退出销毁原玩家，证据只支持旧物重新授予新角色，不冒“原背包已实测叠加”；F9保库存路径仍待运行。Steam正常显式离局释放绑定后当前准入阻重入，不能套用UDP结论。自然断线保席并先恢复journal/grants后重发必须保留；ACK是投递与检查点排空，不是资格。#1172候选已记录提交时受益身份，显式离局只退休该身份旧收益，后来参与者仍收slot255/Guid.Empty移除终态，首次/周期/重复claim统一；独立组合测试待完成。不以仅保ACK/删outcome/全局取消重发替代。
+
+### #1170 奖励实例 token
+
+基线`2fc7b4e8`。两模板入口共用楼层内递增序号，token保world/boss/pedestal前缀并含hostFloorCounter，换层随模板/cache清零；原对象和基座去重门保持。失败补发使用已存在token及缓存，不要求不同对象每次抽中不同物。移除仅声明/赋值的模板floor，保实际LocalDrop.floor门。产品`0e17854c`、独立测试`28db6e16`正常合并`b2c3f154`。
+
+Mencius编写测试、Locke执行、Jason静核。当前448/0，固定真旧2fc7b4e8三个成员448/17；token42/0与42/17、原个人77/0及owner89/0。旧17项具名token失败、总结完整、error=null，不能把其中组合“重复登记”断言失败另称旧对象去重坏掉。Jail22case92/0/0infra，完整526源63PNG18refs编译0错103警告。命令/结果与模型边界见[测试范围](../../tests/personal-loot-token-scope.md)。生成物已入口清理，只留轻量结果；旧BLOCKED不重试。限定S1/S2，R1实机不执行，未用WINDOW、未部署发行。
 
 审查未完成，不以已闭三票缩小用户目标。下一合法检查点为main `ff415557`及本专题后续文档合入；原主检出旧分支、codegraph.json及历史untracked全部未改。活跃交付工作树留作下一修复输入；测试工作树及初始审查树含历史tracked local，不以worktree remove绕现役prune旧SHA闸，保留并记用途，不触local/正式安装/资源/存档/.codegraph。
 
