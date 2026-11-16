@@ -30,6 +30,7 @@ namespace EtgMultiplayer
             public readonly HashSet<int> synergies = new HashSet<int>();
             public readonly List<NpcContribution> npcContributions = new List<NpcContribution>();
             public byte[] npcTransactions = new byte[0];
+            public NpcShopPersonal shop;
         }
 
         private sealed class CheckpointNativeContext
@@ -210,6 +211,7 @@ namespace EtgMultiplayer
                 }
                 WriteNpcContributions(writer, player.npcContributions);
                 NpcTradeCodec.WriteJournal(writer, player.npcTransactions);
+                WriteNpcShopPersonal(writer, player.shop);
                 RequireRecovery(stream.Length <= MaxCheckpointPlayerBytes, "Checkpoint player is too large.");
                 return stream.ToArray();
             }
@@ -237,6 +239,7 @@ namespace EtgMultiplayer
                         RequireRecovery(player.synergies.Add(reader.ReadInt32()), "Duplicate saved synergy.");
                     player.npcContributions.AddRange(ReadNpcContributions(reader));
                     player.npcTransactions = NpcTradeCodec.ReadJournal(reader);
+                    if (stream.Position < stream.Length) player.shop = ReadNpcShopPersonal(reader);
                     RequireRecovery(stream.Position == stream.Length, "Unexpected checkpoint player suffix.");
                     EncodeCheckpointPlayer(player);
                     return player;
@@ -254,6 +257,12 @@ namespace EtgMultiplayer
             result.identity = participantId; result.slot = IsClient ? mySlot : (byte)0;
             result.nativeSaveSlot = SaveManager.CurrentSaveSlot;
             result.inventory = CaptureRecoveryInventory(player);
+            result.shop = CaptureNpcShopPersonal(player);
+            if (newRun)
+            {
+                result.shop.stealChance = 1f; result.shop.stolen = 0;
+                result.shop.empty = result.shop.thief = false;
+            }
             if (!newRun)
             {
                 result.npcContributions.AddRange(CaptureNpcContributions(result.inventory));

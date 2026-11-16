@@ -299,6 +299,7 @@ namespace EtgMultiplayer
         private sealed class CoopLife { public Guid identity; }
         private sealed class CheckpointPlayer
         {
+            public NpcShopPersonal shop;
             public RecoveryInventory inventory; public PlayerVitals vitals = new PlayerVitals();
             public Guid identity; public byte slot;
         }

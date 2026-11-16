@@ -389,6 +389,14 @@ namespace EtgMultiplayer
             if (restore.snapshot.gunslingTasks.Count != 0)
                 throw new NotSupportedException("Gunsling task cleanup is outside the Ox fixture.");
         }
+        private sealed class NpcShopPersonal { }
+        private sealed class NpcShopRecovery { public NpcShopPersonal personal; }
+        private static void RestoreNpcShopPersonal(PlayerController player, NpcShopPersonal saved)
+        { if (saved != null) throw new NotSupportedException("No personal shop state in Ox fixture"); }
+        private void RestoreNpcShopRecovery(ClientJournalRestore restore)
+        { if (restore.snapshot.shop != null) throw new NotSupportedException("No shop state in Ox fixture"); }
+        private void CancelNpcShopRecovery(ClientJournalRestore restore) { }
+        private ClientJournalRestore pendingTeleporterJournalPosition;
         public static EtgMultiplayerPlugin Instance;
         private const byte RecoveryKindNpcHost = 4;
         private const ushort NpcHostJournalFormat = 2;
@@ -407,6 +415,7 @@ namespace EtgMultiplayer
             public Vector2 position;
             public RecoveryInventory inventory;
             public readonly List<NpcGunslingTask> gunslingTasks = new List<NpcGunslingTask>();
+            public NpcShopRecovery shop;
             public readonly List<int> grants = new List<int>();
             public readonly List<int> drops = new List<int>();
         }
@@ -419,6 +428,8 @@ namespace EtgMultiplayer
             public ClientRecoveryJournal snapshot, journal;
             public int floor;
             public bool started, completed, failed;
+            public bool positionPending;
+            public Vector2 positionBeforeRoomReplay;
             public readonly List<GameObject> created = new List<GameObject>();
             public readonly Dictionary<int, PendingDrop> drops = new Dictionary<int, PendingDrop>();
             public object contributions, trades;

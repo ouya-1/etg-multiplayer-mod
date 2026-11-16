@@ -8223,6 +8223,7 @@ namespace EtgMultiplayer
             TickNpcConversationLocks(true);
             ResetNpcContributions();
             ResetNpcGunActions();
+            ResetNpcShopRecovery();
             ResetCombatSession();
             ResetRoomCapacityState();
             ClearEnemies();
