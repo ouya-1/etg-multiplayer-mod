@@ -771,9 +771,21 @@ namespace EtgMultiplayer
                     SetRecoveryError("Client recovery receipt no longer belongs to this owner.");
                     return;
                 }
-                if (!PrepareGunSoulRecoveryRevival(pendingClientJournal.gunSoul,
+                GunSoulRecovery savedGunSoul = pendingClientJournal.gunSoul;
+                uint requestedSequence = 0;
+                Vector3 requestedPosition = Vector3.zero;
+                foreach (GunSoulResetWire.Frame frame in gunSoulRecoveryResults)
+                    if (frame.participant == participantId && frame.deaths == pendingClientJournal.vitals.deaths
+                        && (savedGunSoul == null || frame.sequence > savedGunSoul.personalSequence)
+                        && frame.sequence > requestedSequence)
+                    {
+                        requestedSequence = frame.sequence;
+                        requestedPosition = new Vector3(frame.cellX + 0.5f, frame.cellY + 0.5f, -0.1f);
+                    }
+                if (savedGunSoul != null && savedGunSoul.waiting && requestedSequence == 0) return;
+                if (!PrepareGunSoulRecoveryRevival(savedGunSoul,
                     pendingClientJournal.vitals.deaths, pendingClientJournal.floor,
-                    out clientGunSoulRecoverySequence)) return;
+                    requestedSequence, requestedPosition, out clientGunSoulRecoverySequence)) return;
                 recoveryHandshakeTimer -= dt;
                 if (recoveryHandshakeTimer <= 0f)
                 {

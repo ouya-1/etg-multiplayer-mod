@@ -60,6 +60,7 @@ namespace EtgMultiplayer
         private uint gunSoulPreparedSequence;
         private GunSoulRecovery gunSoulOnlineRevival;
         private bool gunSoulWorldRecovering, gunSoulWorldRecoveryReady, gunSoulWorldOnlineResultApplied;
+        private bool gunSoulOnlineRevivalFailed;
         private float gunSoulWorldRequestAt;
 
         private uint CaptureGunSoulPersonalSequence() { return gunSoulPersonalSequence; }
@@ -437,18 +438,30 @@ namespace EtgMultiplayer
                 topology.HasValue && drillRoomAppliedSequence >= topology.Value);
             if (!gunSoulWorldRecoveryReady) return;
             PlayerController player = GameManager.Instance.PrimaryPlayer;
-            GunSoulResetWire.Frame latest = null;
+            GunSoulResetWire.Frame latest = null, ownResult = null;
             foreach (GunSoulResetWire.Frame frame in gunSoulRecoveryResults)
                 if (frame.sequence > gunSoulWorldOnlineStartSequence && (frame.members & (1 << mySlot)) != 0)
-                    latest = frame;
+                {
+                    if (latest == null || frame.sequence > latest.sequence) latest = frame;
+                    if (frame.participant == participantId && frame.deaths == localVitals.deaths
+                        && frame.sequence > gunSoulPersonalSequence
+                        && (ownResult == null || frame.sequence > ownResult.sequence)) ownResult = frame;
+                }
             uint sequence = 0;
             Vector3 position = Vector3.zero;
             bool revivalPending = localGunSoulWaiting;
-            if (revivalPending && !TryGetGunSoulRecoveryRevival(localVitals.deaths, out sequence, out position))
-                return;
             if (revivalPending)
             {
-                if (latest != null && latest.sequence >= sequence) return;
+                // A newer other-player result must not postpone our own pending
+                // resurrection; wait only for our own result or terminal failure.
+                if (gunSoulOnlineRevivalFailed) return;
+                if (ownResult == null) return;
+                sequence = ownResult.sequence;
+                position = new Vector3(ownResult.cellX + 0.5f, ownResult.cellY + 0.5f, -0.1f);
+            }
+            bool ownRevivalHandled = false;
+            if (revivalPending)
+            {
                 GunSoulRecovery saved = gunSoulOnlineRevival;
                 if (saved == null)
                 {
@@ -461,26 +474,30 @@ namespace EtgMultiplayer
                 }
                 if (gunSoulRecoveryRevival != null && gunSoulRecoveryRevival.failed)
                 {
-                    gunSoulOnlineRevival = null;
-                    localGunSoulWaiting = false;
+                    gunSoulOnlineRevivalFailed = true;
                     return;
                 }
                 uint applied;
-                if (!PrepareGunSoulRecoveryRevival(saved, localVitals.deaths, myFloor, out applied)) return;
+                if (!PrepareGunSoulRecoveryRevival(saved, localVitals.deaths, myFloor,
+                    sequence, position, out applied)) return;
                 gunSoulOnlineRevival = null;
                 localGunSoulWaiting = false;
+                ownRevivalHandled = true;
                 localLifePhase = LifePhaseRecovering;
                 localRecoveryStart = Time.unscaledTime;
                 ProtectForRecovery();
             }
             if (latest != null)
             {
-                player.transform.position = new Vector3(latest.cellX + 0.5f, latest.cellY + 0.5f, -0.1f);
-                player.Reinitialize();
-                player.ForceChangeRoom(player.transform.position.GetAbsoluteRoom());
-                GameManager.Instance.MainCameraController.ForceToPlayerPosition(player);
-                if (localDowned) ApplyCoopDowningNative(player, null);
-                Pixelator.Instance.FadeToBlack(0.5f, true);
+                if (!ownRevivalHandled && (ownResult == null || latest.sequence > ownResult.sequence))
+                {
+                    player.transform.position = new Vector3(latest.cellX + 0.5f, latest.cellY + 0.5f, -0.1f);
+                    player.Reinitialize();
+                    player.ForceChangeRoom(player.transform.position.GetAbsoluteRoom());
+                    GameManager.Instance.MainCameraController.ForceToPlayerPosition(player);
+                    if (localDowned) ApplyCoopDowningNative(player, null);
+                    Pixelator.Instance.FadeToBlack(0.5f, true);
+                }
                 gunSoulWorldOnlineStartSequence = latest.sequence;
             }
             gunSoulWorldOnlineResultApplied = true;
@@ -514,24 +531,12 @@ namespace EtgMultiplayer
             receipt.topologyCut = drillRoomSentSequence;
         }
 
-        private bool TryGetGunSoulRecoveryRevival(int deaths, out uint sequence, out Vector3 position)
-        {
-            sequence = 0;
-            position = Vector3.zero;
-            foreach (GunSoulResetWire.Frame frame in gunSoulRecoveryResults)
-                if (frame.participant == participantId && frame.deaths == deaths && frame.sequence > gunSoulPersonalSequence)
-                {
-                    sequence = frame.sequence;
-                    position = new Vector3(frame.cellX + 0.5f, frame.cellY + 0.5f, -0.1f);
-                }
-            return sequence != 0;
-        }
-
         private void CompleteGunSoulWorldRecovery()
         {
             gunSoulWorldRecovering = false;
             gunSoulWorldRecoveryReady = false;
             gunSoulWorldOnlineResultApplied = false;
+            gunSoulOnlineRevivalFailed = false;
             gunSoulWorldPendingLive = null;
             gunSoulWorldEnd = null;
             gunSoulOnlineRevival = null;
@@ -556,6 +561,7 @@ namespace EtgMultiplayer
             gunSoulPreparedPlayer = null;
             gunSoulPreparedSequence = 0;
             gunSoulOnlineRevival = null;
+            gunSoulOnlineRevivalFailed = false;
             CompleteGunSoulWorldRecovery();
         }
     }

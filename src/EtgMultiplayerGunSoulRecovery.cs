@@ -361,12 +361,13 @@ namespace EtgMultiplayer
         }
 
         private bool PrepareGunSoulRecoveryRevival(GunSoulRecovery saved, int journalDeaths, int journalFloor,
-            out uint appliedSequence)
+            uint requestedSequence, Vector3 requestedPosition, out uint appliedSequence)
         {
             appliedSequence = 0;
             GunSoulRecoveryRevival revival = gunSoulRecoveryRevival;
             if (revival != null && (!GunSoulRecoveryRevivalCurrent(revival)
-                || revival.saved != saved || revival.deaths != journalDeaths || revival.floor != journalFloor))
+                || revival.saved != saved || revival.deaths != journalDeaths || revival.floor != journalFloor
+                || revival.sequence != requestedSequence))
             {
                 ClearGunSoulRecoveryRevival();
                 revival = null;
@@ -382,16 +383,13 @@ namespace EtgMultiplayer
             {
                 if (revival == null)
                 {
-                    uint sequence;
-                    Vector3 position;
-                    if (!TryGetGunSoulRecoveryRevival(journalDeaths, out sequence, out position)
-                        || sequence <= saved.personalSequence) return true;
+                    if (requestedSequence <= saved.personalSequence) return true;
                     GameManager manager = GameManager.Instance;
                     PlayerController player = manager.PrimaryPlayer;
                     revival = new GunSoulRecoveryRevival {
                         player = player, data = manager.Dungeon.data, saved = saved,
                         deaths = journalDeaths, floor = journalFloor, epoch = sessionEpoch,
-                        sequence = sequence, position = position };
+                        sequence = requestedSequence, position = requestedPosition };
                     gunSoulRecoveryRevival = revival;
                     ProtectForRecovery();
                     bool ownsSnapshot = coopProtectedPlayer == player && coopProtectedPlayerId == player.GetInstanceID();
