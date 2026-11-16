@@ -46,6 +46,7 @@ namespace EtgMultiplayer
         {
             public byte[] section;
             public int currency, bounces, gunCount;
+            public float additionalBounces;
             public RecoveryInventory inventory = new RecoveryInventory();
             public GameStatsManager stats;
             public string[] events;
@@ -78,6 +79,7 @@ namespace EtgMultiplayer
             fixture.room = new RoomHandler { area = new RoomArea { basePosition = new IntVector2(100, 100) } };
             manager.Dungeon.data.rooms.Add(fixture.room);
             fixture.player = new GameObject("player").AddComponent<PlayerController>();
+            fixture.player.gameObject.AddComponent<SpeculativeRigidbody>();
             manager.PrimaryPlayer = manager.BestActivePlayer = fixture.player;
             manager.AllPlayers = new[] { fixture.player };
             fixture.player.CenterPosition = new Vector2(100, 100);
@@ -176,6 +178,7 @@ namespace EtgMultiplayer
         {
             FixtureSave saved = new FixtureSave {
                 currency = fixture.player.carriedConsumables.Currency, bounces = (int)fixture.controller.NumberBounces,
+                additionalBounces = fixture.player.stats.AdditionalBounces,
                 gunCount = fixture.player.inventory.AllGuns.Count,
                 stats = new GameStatsManager(), events = Fixture.RewardEvents.ToArray() };
             foreach (Gun gun in fixture.player.inventory.AllGuns)
@@ -208,6 +211,7 @@ namespace EtgMultiplayer
             Reset(saved.bounces, true, true);
             GameStatsManager.Instance = saved.stats; Fixture.RewardEvents.AddRange(saved.events);
             fixture.player.carriedConsumables.Currency = saved.currency;
+            fixture.player.stats.AdditionalBounces = saved.additionalBounces;
             for (int index = 0; index < saved.gunCount; index++) Fixture.GiveGun(fixture.player).CurrentAmmo = 99;
             ClientRecoveryJournal journal = ReadFixture(saved);
             Need(NpcWinchesterRecoveryReady(journal), "restore-ready-four-native-started-targets");
@@ -263,14 +267,16 @@ namespace EtgMultiplayer
             projectile.transform.position = new Vector3(120 + NPCWinchesterShotIndex, 110, -1f);
             NPCWinchesterShotIndex++;
             projectile.Direction = new Vector2(1, 0); projectile.Speed = 12f;
+            projectile.baseData.speed = 12f;
             projectile.SetFixtureMotion(12f, new Vector2(1, 0));
             projectile.distanceElapsed = 2f; projectile.baseData.range = 8f;
             BounceProjModifier bounce = root.AddComponent<BounceProjModifier>(); bounce.numberOfBounces = -7;
             root.AddComponent<ArtfulDodgerProjectileController>();
             SpeculativeRigidbody body = root.AddComponent<SpeculativeRigidbody>(); body.projectile = projectile;
-            gun.CurrentAmmo--; gun.PostProcessProjectile(projectile);
             gun.LastProjectile = projectile;
+            gun.CurrentAmmo--; gun.PostProcessProjectile(projectile);
             Check(bounce.numberOfBounces == (int)fixture.controller.NumberBounces, "projectile-native-bounces-" + fixture.controller.NumberBounces);
+            projectile.Start();
             if (target != null)
             {
                 target.specRigidbody.OnRigidbodyCollision(new CollisionData { OtherRigidbody = body });
@@ -376,6 +382,9 @@ namespace EtgMultiplayer
                 Check(projectile != null && projectile.gameObject.activeInHierarchy
                     && projectile.PossibleSourceGun == fixture.Gun,
                     "shot-live-activation-" + index);
+                Check(projectile.Speed == 9f + index && projectile.baseData.range == 6f + index
+                    && projectile.GetComponent<BounceProjModifier>().numberOfBounces == 2,
+                    "review-live-motion-preserved-" + index);
             }
             ClientRecoveryBlocked = true;
             Projectile blocked = Fire();
@@ -389,7 +398,7 @@ namespace EtgMultiplayer
             NpcWinchesterShot[] shots = journal.npcWinchesterGames[0].shotsInFlight.ToArray();
             Check(shots.Length == 3 && shots.All(shot => shot.gunIndex == 0 && shot.range > 5f)
                 && shots.Select(shot => shot.position.x).Distinct().Count() == 3
-                && shots.Count(shot => shot.last) == 0, "shot-codec-fields-roundtrip");
+                && shots.Count(shot => shot.last) == 1 && shots[2].last, "shot-codec-fields-roundtrip");
         }
 
         private void StartReward(int hits)
@@ -473,15 +482,15 @@ namespace EtgMultiplayer
             Check(recreatedLast != null, "cross-process-waiting-projectile-prestate");
             if (recreatedLast != null) recreatedLast.DieInAir();
             Fixture.Frame(0.1f, 0.1f);
-            Check(npcWinchesterGames[0].phase == NpcWinchesterPhase.Waiting,
-                "cross-process-waiting-holds-after-projectile-dies");
-            Check(GameStatsManager.Instance.Get(TrackedStats.WINCHESTER_GAMES_PLAYED) == 0,
-                "cross-process-waiting-no-early-stat");
-            Check(npcWinchesterGames[0].controller.Completed == false
+            Check(npcWinchesterGames[0].phase == NpcWinchesterPhase.Reward,
+                "cross-process-waiting-ends-after-projectile-dies");
+            Check(GameStatsManager.Instance.Get(TrackedStats.WINCHESTER_GAMES_PLAYED) == 1,
+                "cross-process-waiting-native-stat-on-death");
+            Check(npcWinchesterGames[0].controller.Completed
                 && npcWinchesterGames[0].waitingRemaining > 0f,
-                "cross-process-waiting-not-yet-settled");
+                "cross-process-waiting-does-not-require-timeout");
             Fixture.Frame(6f, 6f);
-            Check(npcWinchesterGames[0].phase == NpcWinchesterPhase.Reward
+            Check(npcWinchesterGames[0].phase == NpcWinchesterPhase.Finished
                 && GameStatsManager.Instance.Get(TrackedStats.WINCHESTER_GAMES_PLAYED) == 1,
                 "cross-process-waiting-settles-after-remainder");
         }
@@ -495,7 +504,8 @@ namespace EtgMultiplayer
             FixtureSave playing = SaveFixture();
             ClientRecoveryJournal saved = ReadFixture(playing);
             Need(saved.npcWinchesterGames[0].shotsInFlight.Count == 2
-                && saved.npcWinchesterGames[0].shotsInFlight.All(shot => !shot.last),
+                && saved.npcWinchesterGames[0].shotsInFlight.Count(shot => shot.last) == 1
+                && saved.npcWinchesterGames[0].shotsInFlight[1].last,
                 "cross-process-playing-two-in-flight");
             int shotsBefore = (int)GameStatsManager.Instance.Get(TrackedStats.WINCHESTER_SHOTS_FIRED);
             RestoreFixture(playing);
@@ -512,13 +522,104 @@ namespace EtgMultiplayer
                 "cross-process-playing-prefab-owner-position");
             Check(npcWinchesterGames[0].lastProjectile == npcWinchesterGames[0].shotsInFlight[1].projectile
                 && (int)GameStatsManager.Instance.Get(TrackedStats.WINCHESTER_SHOTS_FIRED) == shotsBefore,
-                "cross-process-playing-fallback-last-and-no-shot-stat");
+                "cross-process-playing-actual-last-and-no-shot-stat");
             Check(npcWinchesterGames[0].shotsInFlight.All(shot =>
                     Math.Abs(shot.projectile.GetElapsedDistance() - 2f) < 0.001f
                     && shot.projectile.baseData.range > 5f
                     && shot.projectile.GetComponent<BounceProjModifier>() != null
                     && shot.projectile.GetComponent<BounceProjModifier>().numberOfBounces == 2),
                 "cross-process-playing-distance-and-range-restored");
+        }
+
+        private void CaseReviewWaiting()
+        {
+            foreach (bool timeout in new[] { false, true })
+            {
+                Reset(); BeginGame();
+                for (int index = 0; index < 3; index++) Fire().DieInAir();
+                Fire();
+                fixture.Gun.GetComponent<ArtfulDodgerGunController>().FixtureUpdate();
+                FixtureSave saved = SaveFixture();
+                RestoreFixture(saved);
+                Need(npcWinchesterGames[0].lastProjectile != null, "review-wait-live-before-cut");
+                ClientRecoveryBlocked = true;
+                float remaining = npcWinchesterGames[0].waitingRemaining;
+                Fixture.Frame(1f, 1f);
+                Check(npcWinchesterGames[0].waitingRemaining == remaining
+                    && !fixture.controller.Completed, "review-wait-block-pauses");
+                ClientRecoveryBlocked = false;
+                if (timeout)
+                {
+                    Fixture.Frame(remaining + 0.1f, remaining + 0.1f);
+                    Fixture.Frame(0f);
+                    Check(fixture.controller.Completed && npcWinchesterGames[0].lastProjectile != null,
+                        "review-wait-timeout-exits-with-live-projectile");
+                }
+                else
+                {
+                    npcWinchesterGames[0].lastProjectile.DieInAir();
+                    Fixture.Frame(0.01f);
+                    Check(fixture.controller.Completed && npcWinchesterGames[0].waitingRemaining > 0f,
+                        "review-wait-destroyed-exits-with-time-remaining");
+                }
+                Check(GameStatsManager.Instance.Get(TrackedStats.WINCHESTER_GAMES_PLAYED) == 1,
+                    "review-wait-single-settlement");
+            }
+        }
+
+        private void CaseReviewPlayingLast()
+        {
+            foreach (bool lastSurvives in new[] { true, false })
+            {
+                Reset(); BeginGame();
+                Fire();
+                Projectile last = Fire();
+                if (!lastSurvives) last.DieInAir();
+                FixtureSave saved = SaveFixture();
+                Check(ReadFixture(saved).npcWinchesterGames[0].shotsInFlight.Count(shot => shot.last)
+                    == (lastSurvives ? 1 : 0), "review-playing-last-captured");
+                RestoreFixture(saved);
+                fixture.player.CurrentRoom = new RoomHandler();
+                fixture.Gun.GetComponent<ArtfulDodgerGunController>().FixtureUpdate();
+                if (lastSurvives)
+                {
+                    Check(!fixture.controller.Completed && npcWinchesterGames[0].lastProjectile != null,
+                        "review-playing-leave-keeps-live-last");
+                    Projectile restored = npcWinchesterGames[0].shotsInFlight.Last().projectile;
+                    restored.DieInAir();
+                    Fixture.Frame(0.01f);
+                    Check(fixture.controller.Completed, "review-playing-leave-settles-on-last-death");
+                }
+                else Check(fixture.controller.Completed, "review-playing-does-not-substitute-older-shot");
+                Check(GameStatsManager.Instance.Get(TrackedStats.WINCHESTER_SHOTS_FIRED) == 2,
+                    "review-playing-rebinding-does-not-count-shot");
+            }
+        }
+
+        private void CaseReviewProjectileStart()
+        {
+            Reset(); BeginGame();
+            fixture.player.stats.AdditionalBounces = 2f;
+            Projectile shot = Fire();
+            shot.Speed = 19f;
+            shot.SendInDirection(new Vector2(0, 1), false);
+            shot.GetComponent<BounceProjModifier>().numberOfBounces = 3;
+            FixtureSave saved = SaveFixture();
+            RestoreFixture(saved);
+            Projectile restored = npcWinchesterGames[0].shotsInFlight[0].projectile;
+            Fixture.Frame(0f);
+            Check(restored.gameObject.scene.IsValid() && restored.ScheduledStarts == 1,
+                "review-start-deferred-start-actually-scheduled");
+            Check(restored.StartCalls == 1, "review-start-native-initialization-once");
+            Check(restored.Speed == 19f, "review-start-speed-preserved-after-deferred-start");
+            Check(restored.GetComponent<BounceProjModifier>().numberOfBounces == 3,
+                "review-start-bounces-preserved-after-owner-postprocess");
+            Check(Math.Abs(restored.Direction.x) < 0.001f && Math.Abs(restored.Direction.y - 1f) < 0.001f
+                && restored.specRigidbody.Velocity.y == 19f && restored.GetElapsedDistance() == 2f
+                && restored.baseData.range == 8f && restored.Shooter == fixture.player.specRigidbody,
+                "review-start-direction-distance-range-and-shooter");
+            Check(GameStatsManager.Instance.Get(TrackedStats.WINCHESTER_SHOTS_FIRED) == 1,
+                "review-start-no-refire-stat");
         }
 
         private void CaseLongFrameReward()
@@ -712,6 +813,10 @@ namespace EtgMultiplayer
                             "actual-payment-double-patch-" + (winchesterFirst ? "winchester-first" : "gunsling-first"));
                     });
                     if (selected == "all" || selected == "paid") Run("paid", plugin.CasePaid);
+                    if (selected == "all" || selected == "review-wait") Run("review-wait", plugin.CaseReviewWaiting);
+                    if (selected == "all" || selected == "review-last") Run("review-last", plugin.CaseReviewPlayingLast);
+                    if (selected == "all" || selected == "review-start") Run("review-start", plugin.CaseReviewProjectileStart);
+                    if (selected == "review-live") Run("review-live", plugin.CaseShotSameScene);
                     if (selected == "all" || selected == "playing")
                     {
                         foreach (int bounces in new[] { 2, 3 }) Run("playing-" + bounces, delegate { plugin.CasePlaying(bounces); });

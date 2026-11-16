@@ -54,8 +54,9 @@ namespace UnityEngine
             if (original is GameObject)
             {
                 GameObject source = (GameObject)(Object)original;
-                GameObject clone = new GameObject(source.name + "(Clone)") { scene = source.scene };
+                GameObject clone = new GameObject(source.name + "(Clone)");
                 clone.transform.position = position;
+                clone.transform.eulerAngles = rotation.angles;
                 foreach (Component component in source.components)
                 {
                     if (component.destroyed) continue;
@@ -130,6 +131,8 @@ namespace UnityEngine
         public GameObject gameObject;
         public Vector3 position;
         public Vector3 eulerAngles;
+        public Vector2 right { get { return new Vector2((float)Math.Cos(eulerAngles.z * Math.PI / 180),
+            (float)Math.Sin(eulerAngles.z * Math.PI / 180)); } }
         public readonly List<Transform> children = new List<Transform>();
         private Transform parentValue;
         public Transform parent
@@ -149,6 +152,10 @@ namespace UnityEngine
         public Vector2(float first, float second) { x = first; y = second; }
         public static Vector2 zero { get { return new Vector2(); } }
         public float sqrMagnitude { get { return x * x + y * y; } }
+        public Vector2 normalized { get { float length = (float)Math.Sqrt(sqrMagnitude);
+            return length == 0f ? zero : new Vector2(x / length, y / length); } }
+        public float ToAngle() { return (float)(Math.Atan2(y, x) * 180 / Math.PI); }
+        public static Vector2 operator *(Vector2 value, float scale) { return new Vector2(value.x * scale, value.y * scale); }
         public static Vector2 operator +(Vector2 left, Vector2 right) { return new Vector2(left.x + right.x, left.y + right.y); }
         public static Vector2 operator -(Vector2 left, Vector2 right) { return new Vector2(left.x - right.x, left.y - right.y); }
         public static implicit operator Vector3(Vector2 value) { return new Vector3(value.x, value.y); }
@@ -168,8 +175,10 @@ namespace UnityEngine
     }
     public struct Quaternion
     {
+        public Vector3 angles;
         public static Quaternion identity { get { return new Quaternion(); } }
-        public static Quaternion Euler(float horizontal, float vertical, float depth) { return identity; }
+        public static Quaternion Euler(float horizontal, float vertical, float depth)
+        { return new Quaternion { angles = new Vector3(horizontal, vertical, depth) }; }
     }
     public struct Color { public static Color white { get { return new Color(); } } public static Color black { get { return new Color(); } } }
     public class Renderer : Component { public bool enabled = true; }
@@ -445,6 +454,7 @@ public class tk2dSpriteAnimator : UnityEngine.MonoBehaviour
 }
 public class SpeculativeRigidbody : UnityEngine.MonoBehaviour
 {
+    public Vector2 Velocity;
     public Vector2 UnitCenter;
     public Vector2 UnitBottomLeft;
     public Vector2 UnitTopRight;
@@ -466,17 +476,29 @@ public class PathMover : UnityEngine.MonoBehaviour
     public Vector3 GetPositionOfNode(int index) { return Path.nodes[index]; }
 }
 public class SerializedPath { public readonly List<Vector2> nodes = new List<Vector2>(); }
-public class ProjectileData { public float range = 10f; public float speed = 10f; }
-public class Projectile : UnityEngine.MonoBehaviour
+public class ProjectileData { public float range = 10f; public float speed = 10f; public float force; }
+public class BraveBehaviour : UnityEngine.MonoBehaviour
+{
+    public SpeculativeRigidbody specRigidbody { get { return GetComponent<SpeculativeRigidbody>(); } }
+    public tk2dBaseSprite sprite { get { return GetComponent<tk2dBaseSprite>(); } }
+}
+public partial class Projectile : BraveBehaviour
 {
     public PlayerController Owner;
+    public SpeculativeRigidbody Shooter;
     public Gun PossibleSourceGun;
     public ProjectileData baseData = new ProjectileData();
-    public Vector2 Direction;
-    public float Speed;
     private float m_currentSpeed;
     private Vector2 m_currentDirection;
     private float m_distanceElapsed;
+    private bool m_initialized;
+    private Transform m_transform;
+    private float m_timeElapsed;
+    public bool shouldRotate = true;
+    public Vector3 LastPosition;
+    public float LocalTimeScale { get { return 1f; } }
+    public FixtureMotionModule OverrideMotionModule;
+    public int StartCalls, ScheduledStarts;
     public float distanceElapsed
     {
         get { return m_distanceElapsed; }
@@ -487,12 +509,6 @@ public class Projectile : UnityEngine.MonoBehaviour
         m_currentSpeed = speed;
         m_currentDirection = direction;
     }
-    public void SendInDirection(Vector2 direction, bool resetDistance, bool updateRotation = true)
-    {
-        Direction = direction; Speed = baseData.speed;
-        if (resetDistance) m_distanceElapsed = 0f;
-    }
-    public float GetElapsedDistance() { return m_distanceElapsed; }
     public event Action<Projectile> OnDestruction;
     public void DieInAir()
     {
@@ -500,6 +516,12 @@ public class Projectile : UnityEngine.MonoBehaviour
         if (callback != null) callback(this);
         destroyed = true;
     }
+}
+public class FixtureMotionModule
+{
+    public void SentInDirection(ProjectileData data, Transform transform, tk2dBaseSprite sprite,
+        SpeculativeRigidbody body, ref float time, ref Vector2 current, bool rotate, Vector2 direction,
+        bool reset, bool updateRotation) { throw new NotSupportedException(); }
 }
 public class ProjectileModule
 {
@@ -509,7 +531,13 @@ public class ProjectileModule
     { return projectile; }
 }
 public class BounceProjModifier : UnityEngine.MonoBehaviour { public int numberOfBounces; }
-public class PierceProjModifier : UnityEngine.MonoBehaviour { }
+public class PierceProjModifier : UnityEngine.MonoBehaviour
+{
+    public int penetration;
+    public bool penetratesBreakables;
+    public enum BeastModeStatus { NOT_BEAST_MODE }
+    public BeastModeStatus BeastModeLevel;
+}
 public static class SpriteOutlineManager
 {
     public static int Added, Removed;
@@ -600,6 +628,7 @@ public partial class ArtfulDodgerProjectileController : UnityEngine.MonoBehaviou
 public class MimicGunMimicModifier : UnityEngine.MonoBehaviour { }
 public class Gun : PickupObject
 {
+    public GunClass gunClass;
     public int ammo = 25;
     public bool DoubleWideLaserSight;
     public bool IsMinusOneGun;
@@ -616,6 +645,8 @@ public class Gun : PickupObject
     public Projectile LastProjectile;
     public ProjectileModule DefaultModule;
 }
+public enum GunClass { NONE, SHOTGUN }
+public enum CustomSynergyType { SHOTGUN_SPEED }
 public class GunInventory
 {
     public List<Gun> AllGuns = new List<Gun>();
@@ -636,6 +667,8 @@ public class HealthHaver : UnityEngine.Object
 }
 public class PlayerController : GameActor
 {
+    public SpeculativeRigidbody specRigidbody { get { return GetComponent<SpeculativeRigidbody>(); } }
+    public bool HasActiveBonusSynergy(CustomSynergyType synergy) { return false; }
     public PlayerConsumables carriedConsumables = new PlayerConsumables();
     public GunInventory inventory = new GunInventory();
     public HealthHaver healthHaver = new HealthHaver();
@@ -661,6 +694,9 @@ public class PassiveItem : PickupObject { }
 public class StatModifier { public object statToBoost; public object modifyType; public float amount; }
 public class PlayerStats
 {
+    public enum StatType { AdditionalShotPiercing, AdditionalShotBounces }
+    public float AdditionalBounces;
+    public float GetStatValue(StatType type) { return type == StatType.AdditionalShotBounces ? AdditionalBounces : 0f; }
     public void RecalculateStats(PlayerController player, bool first, bool second) { }
 }
 public class RecoveryInventory
@@ -814,9 +850,12 @@ public static class Fixture
         foreach (Component component in pending)
         {
             if (component == null || !component.gameObject.scene.IsValid()) continue;
+            if (!component.gameObject.activeInHierarchy) { PendingStarts.Add(component); continue; }
             MethodInfo start = AccessTools.Method(component.GetType(), "Start");
             if (start != null)
             {
+                Projectile projectile = component as Projectile;
+                if (projectile != null) projectile.ScheduledStarts++;
                 IEnumerator routine = start.Invoke(component, null) as IEnumerator;
                 if (routine != null) StartRoutine(routine, (MonoBehaviour)component);
             }
