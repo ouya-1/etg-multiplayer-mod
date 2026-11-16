@@ -49,7 +49,7 @@ refs #1117 refs #1118，集成 PR #1133。仅源码、离线 CLR、明确原生�
 | 空GSK段省略负控 | 139检查6目标失败 | etgm-npc-gunsling-task-run-ce10d1d5cc03422cbf8acee7927712b0 |
 | Ox段丢失负控最终 | 88检查12目标失败 | etgm-npc-gunsling-task-run-059560a77e024ad59ae98e9aefed9eeb |
 | Clone位丢失负控 | 166检查7目标失败 | etgm-npc-gunsling-task-run-ea27efde0ced4e2e844f741e5e8199c0 |
-| 存档槽 | 44检查0失败 | etgm-saveslot-final-9e837a2a8ddb43ccbf78606e422f4b8e |
+| 存档槽（并行重核） | 44检查0失败 | etgm-saveslot-main-3fd5b0e73e45484faa02214079599de2 |
 | 商店All含枪魂codec/握手 | 31场景182检查0失败 | etgm-npc-shop-recovery-2882d0b046bf4ac1866470aea8ed6150 |
 | Bello首帧事件负控 | 30检查6目标失败 | etgm-npc-shop-recovery-ebdae088da7f44f285c881b00bc6f459 |
 | 普通店主SetFrame事件负控 | 30检查4目标失败 | etgm-npc-shop-recovery-0b6b8dba08a8461cb441272b915bd92e |
@@ -72,6 +72,8 @@ refs #1117 refs #1118，集成 PR #1133。仅源码、离线 CLR、明确原生�
 | 最终reset旧plan负控 | 192检查2目标失败 | etgm-gunsoul-final-reset-plan-retained-0c30ec58962d4eed87c59ada83e24e3c |
 | 最终超时旧plan负控 | 192检查2目标失败 | etgm-gunsoul-final-drop-plan-retained-026f01cdcc0e4e7ca9f7f76df4f919e5 |
 | 邻接广播流回归 | 19检查0失败 | etgm-gunsoul-neighbor-streams-db08bc252a5f48ae92da6665b4b21231 |
+| 合并后真实schema重核 | 10场景171检查0失败 | etgm-npc-gunsling-task-run-6ffaf095c33c4cf79be8b36b9d611b5d |
+| 合并后商店重核 | 31场景182检查0失败 | etgm-npc-shop-recovery-8f77300aa7f74215b9578c8ecc527fe9 |
 
 实际历史writer：CJ12=`6560220d`，监牢CJ13=`8eb412c9`，Gunsling CJ14=`67600025`（含其独立旧空task writer），CJ15=`77204643`用于明确拒绝。当前不是任意同号候选的通配兼容；旧Ox分支CJ13将Ox紧接监牢，不能据上述三版结果声称可读。HCP15 framing接受、真实HCP14 framing拒绝；商店套件另执行非空HCP15个人枪魂与shop/trade共存。存档槽改头检查只证明framing，历史payload证据来自schema夹具。
 
