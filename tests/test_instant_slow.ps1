@@ -5,7 +5,7 @@ param(
     [string]$SourceDirectory = '',
     [string]$SourceRevision = '',
     [string[]]$ExpectedFailures = @(),
-    [ValidateSet('None', 'ConnectionSlot', 'ParameterAck', 'SlotWatermark', 'HostBindingRelay')][string]$Mutation = 'None',
+    [ValidateSet('None', 'ConnectionSlot', 'ParameterAck', 'SlotWatermark', 'HostBindingRelay', 'DropBackpressure', 'DropIdentityDelay', 'ReplayRetired')][string]$Mutation = 'None',
     [string]$CoreDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/BepInEx/core',
     [string]$ParserDirectory = $PSHOME,
     [ValidateRange(1, 60)][int]$TimeoutSeconds = 60
@@ -30,6 +30,9 @@ while ($null -ne $ancestor) {
     $ancestor = $ancestor.Parent
 }
 $null = New-Item -ItemType Directory -Path $Out
+$outputOwner = (Get-Acl -LiteralPath $Out).Owner
+$scratch = Join-Path $Out 'scratch'
+$null = New-Item -ItemType Directory -Path $scratch
 
 function Product([string]$Name) {
     if ($SourceRevision) {
@@ -55,7 +58,7 @@ function Member([string]$File, [string]$Name) {
     return $nodes[0]
 }
 function Generated([string]$Name, [string]$Text) {
-    $path = Join-Path $Out $Name
+    $path = Join-Path $scratch $Name
     [IO.File]::WriteAllText($path, $Text, [Text.UTF8Encoding]::new($false))
     return $path
 }
@@ -64,10 +67,12 @@ $result = [ordered]@{
     test = 'instant-slow'; status = 'INCOMPLETE'; control = $Control; sourceDirectory = $sourceRoot
     outputDirectory = $Out; compileExit = $null; testExit = $null; checks = $null; failures = $null
     errors = $null; failedNames = @(); nativeUnity = $false; sourceRevision = $SourceRevision; mutation = $Mutation
-    boundary = 'Actual InstantSlow/Wire, WireProtocol/EnvelopeCodec, HandleWorldEnvelope, WrapWorldPacket/WrapWithScope and PlayerShotPeer. Actual slow dispatcher branches and host connection/recovery gates extracted verbatim; unrelated dispatcher branches omitted. Unity objects/coroutines, peer lifecycle setup/readiness and final transport send are CLR models. No Unity, physical network or pixel claim.'
+    cleanup = 'NOT_RUN'
+    boundary = 'Actual InstantSlow/Wire, WireProtocol/EnvelopeCodec, HandleWorldEnvelope/IsCompleteWorldEnvelope, WrapWorldPacket/WrapWithScope, PlayerShotPeer, SendTo/TrySendTo, BroadcastPacket/BroadcastWorldPacket, transport policy and complete identity announcement implementation. Actual slow dispatcher/completeness branches and host connection/recovery gates extracted verbatim; unrelated branches omitted. ITransport returns scripted acceptance/WouldBlock, with three endpoint packet delivery. Unity objects/coroutines, roster setup, peer removal side effects and SDK are models. No Unity, physical network or pixel claim.'
 }
 $failed = $false
-$exe = Join-Path $Out 'InstantSlowWireFixture.exe'
+$process = $null
+$exe = Join-Path $scratch 'InstantSlowWireFixture.exe'
 try {
     foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
         Add-Type -Path (Join-Path $ParserDirectory $name)
@@ -151,10 +156,17 @@ namespace EtgMultiplayer
             $slowText = $slowText.Replace('Peer relaySource = PlayerShotPeer(frame.Slot);',
                 'Peer relaySource = PlayerShotPeer(frame.Slot); if (frame.Slot != 0 && peers[source].assignedSlot != frame.Slot) return;')
         } elseif ($Mutation -eq 'SlotWatermark') {
-            $slowText = $slowText.Replace('((ulong)currentEnvelopeBinding << 32)', '((ulong)frame.Slot << 32)')
+            $slowText = $slowText.Replace('((ulong)binding << 32)', '((ulong)frame.Slot << 32)')
         } elseif ($Mutation -eq 'HostBindingRelay') {
             $slowText = $slowText.Replace('frame.OutTime, frame.Modifier, origin.originBinding);',
                 'frame.OutTime, frame.Modifier);')
+        } elseif ($Mutation -eq 'DropBackpressure') {
+            $slowText = $slowText.Replace('instantSlowDeliveries.Add(new InstantSlowDelivery {', 'if (result == SendResult.Sent) instantSlowDeliveries.Add(new InstantSlowDelivery {')
+        } elseif ($Mutation -eq 'DropIdentityDelay') {
+            $slowText = $slowText.Replace('deferredInstantSlow.Add(new InstantSlowDeferred {', 'if (false) deferredInstantSlow.Add(new InstantSlowDeferred {')
+        } elseif ($Mutation -eq 'ReplayRetired') {
+            $slowText = $slowText.Replace('!RemoteIdentityAdmitted(deferred.frame.Slot, deferred.binding, origin)', 'origin == null || origin.originBinding != deferred.binding')
+            $slowText = $slowText.Replace(' || InstantSlowBindingRetired(deferred.frame.Slot, deferred.binding)', '')
         } elseif ($Mutation -eq 'ParameterAck') {
             $root = Syntax $slowText
             $method = @($root.DescendantNodes() | Where-Object {
@@ -195,10 +207,44 @@ private void RetireInstantSlowRequest(InstantSlowFrame frame) {
     $identity = Generated 'InstantSlowIdentity.cs' (
         "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private const byte ProtocolRevision = WireProtocol.Revision; } }")
     $composition = Generated 'RadialSlowComposition.cs' (Product 'EtgMultiplayerRadialSlowComposition.cs')
-    $members = foreach ($name in @('HandleWorldEnvelope', 'WrapWithScope', 'WrapWorldPacket')) {
+    $announcements = Generated 'IdentityAnnouncements.cs' (Product 'EtgMultiplayerIdentityAnnouncements.cs')
+    $policy = Generated 'TransportPolicy.cs' (Product 'EtgMultiplayerTransportPolicy.cs')
+    $gunSoulWire = Generated 'GunSoulResetWire.cs' (Product 'EtgMultiplayerGunSoulResetWire.cs')
+    $transportRoot = Syntax (Product 'EtgMultiplayerTransport.cs')
+    $transportTypes = foreach ($name in @('TransportState','ChannelId','SendResult','ReceiveResult','DeliveryKind',
+            'TransportSendPolicy','DisconnectReason','ReceivedPacket','ITransport')) {
+        $nodes = @($transportRoot.DescendantNodes() | Where-Object {
+            ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.BaseTypeDeclarationSyntax]) -and $_.Identifier.ValueText -ceq $name
+        })
+        if ($nodes.Count -ne 1) { throw "Expected one transport type: $name" }
+        $nodes[0].ToString()
+    }
+    $transport = Generated 'TransportTypes.cs' ('using System; using System.Net; namespace EtgMultiplayer {' + ($transportTypes -join "`n") + '}')
+    $members = foreach ($name in @('HandleWorldEnvelope', 'IsCompleteWorldEnvelope', 'WrapWithScope', 'WrapWorldPacket', 'BroadcastWorldPacket')) {
         (Member 'EtgMultiplayerWorld.cs' $name).ToString()
     }
     $members += (Member 'EtgMultiplayerPlayerShotLease.cs' 'PlayerShotPeer').ToString()
+    foreach ($name in @('SendTo','TrySendTo','InnerTypeOf','ChannelIdOf','BroadcastPacket')) {
+        $members += (Member 'EtgMultiplayerMod.cs' $name).ToString()
+    }
+    $complete = Member 'EtgMultiplayerMod.cs' 'IsCompletePacket'
+    $completeSections = foreach ($label in @('InstantSlowWire.Message','MsgIdentity','MsgWorldEnvelope')) {
+        $sections = @($complete.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchSectionSyntax] -and
+                @($_.Labels | Where-Object { $_.ToString() -ceq "case ${label}:" }).Count -eq 1
+        })
+        if ($sections.Count -ne 1) { throw "Missing actual completeness branch: $label" }
+        $sections[0].ToString()
+    }
+    $members += 'private static bool IsCompletePacket(byte[] data) {' + $complete.Body.Statements[0].ToString() +
+        ' switch(data[4]) {' + ($completeSections -join "`n") + ' default: return false; } }'
+    $worldPayload = Member 'EtgMultiplayerWorld.cs' 'IsWorldPayload'
+    $slowPayload = @($worldPayload.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax] -and
+            $_.ToString() -ceq 'type == InstantSlowWire.Message'
+    })
+    if ($slowPayload.Count -ne 1) { throw 'Missing actual slow world payload registration.' }
+    $members += 'private static bool IsWorldPayload(byte type) { return ' + $slowPayload[0].ToString() + '; }'
     $client = Member 'EtgMultiplayerMod.cs' 'HandleWorldPacket'
     $branch = @($client.DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
@@ -219,7 +265,7 @@ private void RetireInstantSlowRequest(InstantSlowFrame frame) {
         $hostParts += 'if (' + $branch[0].Condition.ToString() + ') ' + $branch[0].Statement.ToString()
     }
     $members += 'private void HandleClientWorldPacket(byte[] packet, PeerHandle source) {' + ($hostParts -join "`n") + '}'
-    $entry = Generated 'InstantSlowEntry.cs' ('using System; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($members -join "`n") + '} }')
+    $entry = Generated 'InstantSlowEntry.cs' ('using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($members -join "`n") + '} }')
     $references = @('mscorlib.dll', 'System.dll', 'System.Core.dll') |
         ForEach-Object { Join-Path $env:WINDIR ('Microsoft.NET/Framework64/v4.0.30319/' + $_) }
     $core = $CoreDirectory
@@ -228,18 +274,18 @@ private void RetireInstantSlowRequest(InstantSlowFrame frame) {
     foreach ($name in @('0Harmony.dll', 'Mono.Cecil.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll')) {
         $source = Join-Path $core $name
         if (-not (Test-Path -LiteralPath $source)) { throw "Missing Harmony dependency: $source" }
-        Copy-Item -LiteralPath $source -Destination (Join-Path $Out $name) -Force
+        Copy-Item -LiteralPath $source -Destination (Join-Path $scratch $name) -Force
     }
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $arguments = @('-nologo', '-utf8output', '-langversion:5', "-out:$exe") +
         @($references | ForEach-Object { "-reference:$_" }) + @("-reference:$harmony", $fixturePath, $wire, $slow,
             $identity,
-            $protocol, $entry, $composition)
+            $protocol, $entry, $composition, $announcements, $policy, $transport, $gunSoulWire)
     & $compiler @arguments *> (Join-Path $Out 'compile.log')
     $result.compileExit = $LASTEXITCODE
     if ($result.compileExit -ne 0) { throw 'Compilation failed.' }
     $start = [Diagnostics.ProcessStartInfo]::new()
-    $start.FileName = $exe; $start.WorkingDirectory = $Out; $start.UseShellExecute = $false
+    $start.FileName = $exe; $start.WorkingDirectory = $scratch; $start.UseShellExecute = $false
     $start.CreateNoWindow = $true; $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
     $start.StandardOutputEncoding = [Text.Encoding]::UTF8; $start.StandardErrorEncoding = [Text.Encoding]::UTF8
     $process = [Diagnostics.Process]::new(); $process.StartInfo = $start
@@ -253,6 +299,7 @@ private void RetireInstantSlowRequest(InstantSlowFrame frame) {
     [IO.File]::WriteAllText((Join-Path $Out 'test.log'), $stdout.GetAwaiter().GetResult())
     [IO.File]::WriteAllText((Join-Path $Out 'test.stderr.log'), $stderr.GetAwaiter().GetResult())
     $process.Dispose()
+    $process = $null
     $lines = [IO.File]::ReadAllLines((Join-Path $Out 'test.log'))
     if ($Control -eq 'Baseline') {
         $lines = [IO.File]::ReadAllLines((Join-Path $Out 'test.log'))
@@ -289,6 +336,29 @@ private void RetireInstantSlowRequest(InstantSlowFrame frame) {
 } catch {
     $failed = $true; $result.status = 'FAIL_EXECUTION_OR_VALIDATION'; $result.error = $_.Exception.Message
 } finally {
+    try {
+        if ($process -and -not $process.HasExited) { throw 'Owned child still active.' }
+        $target = [IO.Path]::GetFullPath($scratch)
+        if ([IO.Path]::GetDirectoryName($target) -ine $Out -or [IO.Path]::GetFileName($target) -cne 'scratch' -or
+            [IO.Path]::GetDirectoryName($Out) -ine $tempRoot) { throw 'Cleanup outside owned output.' }
+        $ancestor = [IO.DirectoryInfo]::new($target)
+        while ($null -ne $ancestor) {
+            if ($ancestor.Exists -and ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Reparse output ancestor: $($ancestor.FullName)"
+            }
+            $ancestor = $ancestor.Parent
+        }
+        if ((Get-Acl -LiteralPath $Out).Owner -ne $outputOwner) { throw 'Output owner changed.' }
+        foreach ($entry in Get-ChildItem -LiteralPath $target -Recurse -Force) {
+            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse descendant: $($entry.FullName)" }
+        }
+        $consumers = @(Get-CimInstance Win32_Process | Where-Object {
+            $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.IndexOf($target,[StringComparison]::OrdinalIgnoreCase) -ge 0
+        })
+        if ($consumers.Count) { throw 'Live scratch consumer.' }
+        Remove-Item -LiteralPath $target -Recurse -Force
+        $result.cleanup = 'REMOVED_SCRATCH_LOGS_RETAINED'
+    } catch { $result.cleanup = 'BLOCKED'; $result.cleanupError = $_.Exception.Message; $failed = $true }
     $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Out 'result.json') -Encoding utf8NoBOM
     $result | ConvertTo-Json -Depth 6
 }

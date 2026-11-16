@@ -90,7 +90,23 @@ namespace Dungeonator
 
 namespace EtgMultiplayer
 {
-    public struct PeerHandle { public int Value; }
+    public struct PeerHandle
+    {
+        public int Value;
+        public int id { get { return Value; } }
+        public bool IsValid { get { return Value >= 0; } }
+    }
+
+    internal abstract class SteamSocketsTransport : ITransport
+    {
+        public bool IsPeerCongested(PeerHandle peer) { throw new NotSupportedException(); }
+        public abstract TransportState State { get; }
+        public abstract int MaxDatagramBytes { get; }
+        public abstract ReceiveResult Receive(out ReceivedPacket packet);
+        public abstract SendResult TrySend(PeerHandle peer, TransportSendPolicy policy, byte[] packet, int offset, int count);
+        public abstract void Close(PeerHandle peer, DisconnectReason reason);
+        public abstract void Dispose();
+    }
 
     internal sealed class NetworkEnemyReplica : UnityEngine.MonoBehaviour { }
 
@@ -112,6 +128,102 @@ namespace EtgMultiplayer
         private readonly List<byte[]> sent = new List<byte[]>();
         private readonly List<byte[]> broadcasts = new List<byte[]>();
         internal readonly List<InstantSlowFrame> applied = new List<InstantSlowFrame>();
+        private readonly List<Delivery> deliveries = new List<Delivery>();
+        private readonly Dictionary<PeerHandle, SendResult> sendResults = new Dictionary<PeerHandle, SendResult>();
+        private ITransport activeTransport;
+        private bool localSessionLeftNatively, hasRosterRevision;
+        private uint lastRosterEpoch, lastRosterRevision = 1;
+        private float sinceLastRx;
+        private const int MaxPeers = 3;
+        private const byte MaxLobbyCharacterIdentity = 10, MsgIdentity = 6;
+        private const uint Magic = WireProtocol.Magic;
+        private const float PeerTimeout = 8f;
+        private enum LinkState { Connected }
+        private LinkState link;
+        private string linkError;
+        private long nativeLeaveSendsBlocked, sendAttempts, sendInvalidPackets, sendUnknownOpcodes,
+            sendErrors, sendNotConnected, sendWouldBlock, sendDropped, packetsOut,
+            packetsOutDroppedNoTransport, sendBulkPaused;
+        private long broadcastPeerSends, broadcastPeerSkips;
+        private bool broadcastSkipLogged;
+        private const byte MsgEnemySnap = 0x10;
+        private const byte MsgProjectileSnapshot = 0x30;
+        private const int ProjectileRecordSize = 1;
+        private bool TransportReady { get { return activeTransport != null; } }
+        private bool HasManualPeer { get { return IsClient; } }
+        private bool PeerSendable(PeerHandle peer) { return !peers[peer].transportRecoveryPending; }
+        private void NoteUntoleratedDrop(Peer peer, byte opcode, string where) { }
+        private sealed class GunSoulResetFrame { internal byte phase; }
+        private sealed class GunSoulResetPlan
+        {
+            internal bool worldStarted;
+            internal GunSoulResetFrame frame;
+            internal readonly List<byte[]> worldPackets = new List<byte[]>();
+        }
+        private GunSoulResetPlan gunSoulReset;
+        private long worldPacketsDroppedNoSession;
+
+        private sealed class Delivery
+        {
+            internal byte[] packet;
+            internal PeerHandle target;
+            internal TransportSendPolicy policy;
+        }
+
+        private sealed class FixtureTransport : ITransport
+        {
+            internal EtgMultiplayerPlugin owner;
+            public TransportState State { get { return TransportState.Connected; } }
+            public int MaxDatagramBytes { get { return 1200; } }
+            public ReceiveResult Receive(out ReceivedPacket packet) { packet = null; return ReceiveResult.Empty; }
+            public SendResult TrySend(PeerHandle target, TransportSendPolicy policy, byte[] packet, int offset, int count)
+            {
+                SendResult result;
+                if (!owner.sendResults.TryGetValue(target, out result)) result = SendResult.Sent;
+                if (result == SendResult.Sent || result == SendResult.BufferConsumed)
+                {
+                    owner.sent.Add(packet);
+                    owner.deliveries.Add(new Delivery { target = target, packet = packet, policy = policy });
+                    if (!owner.IsClient && !owner.broadcasts.Contains(packet)) owner.broadcasts.Add(packet);
+                }
+                return result;
+            }
+            public void Close(PeerHandle peer, DisconnectReason reason) { }
+            public void Dispose() { }
+        }
+
+        private void LogBoth(string message) { }
+        private void ProfileSend(int bytes) { }
+        private void NotePeerTrace(Peer peer, byte type, byte channel, bool outbound) { }
+        private void ResetLobbyReadiness() { }
+        private byte[] BuildIdentityPacket(int slot, byte character, Guid participant)
+        { throw new FixtureAssertion("unexpected host identity forwarding"); }
+        private static Guid ReadParticipantId(byte[] packet, int offset)
+        {
+            byte[] value = new byte[16];
+            Array.Copy(packet, offset, value, 0, 16);
+            return new Guid(value);
+        }
+        private void RemoveRemotePlayer(int slot)
+        {
+            Peer removed;
+            if (remotePlayers.TryGetValue(slot, out removed)) RetireRemoteIdentity(slot, removed);
+            remotePlayers.Remove(slot);
+        }
+        private void Announce(int slot, uint binding, uint sequence = 1)
+        {
+            byte[] packet = new byte[56];
+            BitConverter.GetBytes(Magic).CopyTo(packet, 0);
+            packet[4] = MsgIdentity; packet[5] = (byte)slot; packet[7] = ProtocolRevision;
+            new Guid("22222222-2222-2222-2222-22222222222" + slot).ToByteArray().CopyTo(packet, 8);
+            BitConverter.GetBytes(binding).CopyTo(packet, 24);
+            wireSessionId.ToByteArray().CopyTo(packet, 28);
+            BitConverter.GetBytes(sessionEpoch).CopyTo(packet, 44);
+            BitConverter.GetBytes(sequence).CopyTo(packet, 48);
+            BitConverter.GetBytes(lastRosterRevision).CopyTo(packet, 52);
+            Require(IsCompletePacket(packet), "identity rejected by real completeness branch");
+            HandleIdentityAnnouncement(packet, manualPeer);
+        }
 
         private sealed class Peer
         {
@@ -119,7 +231,11 @@ namespace EtgMultiplayer
             internal uint originBinding;
             internal PeerHandle handle;
             internal float lastRx;
-            internal bool recoveryRequired;
+            internal bool recoveryRequired, transportRecoveryPending, contentVerified = true, hasIdentity;
+            internal byte claimedSlot, charIdentity;
+            internal Guid participantId;
+            internal uint connectionGeneration = 1, datagramsSentTo;
+            internal float lastTxAt;
         }
         private Peer FindPeerBySlot(int slot)
         {
@@ -159,9 +275,6 @@ namespace EtgMultiplayer
                 if (ReferenceEquals(pair.Value.actor, actor)) return pair.Key;
             return -1;
         }
-        private void SendTo(byte[] packet, PeerHandle peer) { sent.Add(packet); }
-        private bool BroadcastWorldPacket(byte[] packet) { BroadcastPacket(WrapWorldPacket(packet)); return true; }
-        private void BroadcastPacket(byte[] packet) { broadcasts.Add(packet); }
         private void StartCoroutine(IEnumerator routine) { UnityEngine.MonoBehaviour.Started.Add(routine); }
         private sealed class FixtureAssertion : Exception { internal FixtureAssertion(string message) : base(message) { } }
         private static int checks, failures, errors;
@@ -182,12 +295,18 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
             plugin.IsClient = client;
             plugin.hosting = host;
+            plugin.activeTransport = new FixtureTransport { owner = plugin };
             if (client)
             {
                 plugin.AddPeer(0, 0);
-                plugin.remotePlayers[0] = new Peer { assignedSlot = 0, originBinding = 10 };
-                plugin.remotePlayers[2] = new Peer { assignedSlot = 2, originBinding = 12 };
+                plugin.EnsureIdentityAnnouncementNamespace();
+                plugin.hasRosterRevision = true;
+                plugin.lastRosterEpoch = plugin.sessionEpoch;
+                plugin.identityRosterMask = 15;
+                plugin.Announce(0, 10);
+                plugin.Announce(2, 12);
             }
+            else plugin.AddPeer(3, 1030);
             Instance = plugin;
             return plugin;
         }
@@ -523,7 +642,8 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin observer = Fresh(true, false);
             observer.mySlot = 2;
             observer.localOriginBinding = 12;
-            observer.remotePlayers[1] = new Peer { assignedSlot = 1, originBinding = 11 };
+            observer.Announce(0, 10, 2);
+            observer.Announce(1, 11);
             host.AddPeer(1, 101);
             sender.SubmitInstantSlow(sender.AddEnemy(30, 4), 0f, 1f, 0.5f, 0f);
             host.AddEnemy(30, 4);
@@ -560,7 +680,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin observer = Fresh(true, false);
             observer.AddEnemy(32, 4);
             observer.Receive(Frame(2, 100u, 32, 4, 0f, 1f, 0f, 0.5f), observer.manualPeer);
-            observer.remotePlayers[2].originBinding = 22;
+            observer.Announce(2, 22);
             observer.Receive(Frame(2, 1u, 32, 4, 0f, 1f, 0f, 0.5f), observer.manualPeer, 22);
             Require(observer.instantSlowClientApplied == 2, "observer retained old binding watermark");
             observer.Receive(Frame(2, 101u, 32, 4, 0f, 1f, 0f, 0.5f), observer.manualPeer, 12);
@@ -623,6 +743,239 @@ namespace EtgMultiplayer
             Require(client.instantSlowHostApplied == 2 && client.instantSlowDuplicates == 1, "serial wrap changed");
         }
 
+        private int PendingCount(string field)
+        {
+            FieldInfo member = typeof(EtgMultiplayerPlugin).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance);
+            return member == null ? 0 : ((ICollection)member.GetValue(this)).Count;
+        }
+
+        private static void Team(out EtgMultiplayerPlugin sender, out EtgMultiplayerPlugin host,
+            out EtgMultiplayerPlugin observer, uint senderBinding = 11)
+        {
+            sender = Fresh(true, false);
+            host = Fresh(false, true);
+            observer = Fresh(true, false);
+            host.peers.Clear();
+            host.AddPeer(1, 101);
+            host.AddPeer(2, 102);
+            host.peers[new PeerHandle { Value = 101 }].originBinding = senderBinding;
+            sender.localOriginBinding = senderBinding;
+            observer.mySlot = 2;
+            observer.localOriginBinding = 12;
+            observer.Announce(0, 10, 2);
+            observer.Announce(1, 11);
+            sender.AddEnemy(40, 4);
+            host.AddEnemy(40, 4);
+            observer.AddEnemy(40, 4);
+        }
+
+        private static void Deliver(EtgMultiplayerPlugin host, EtgMultiplayerPlugin recipient, int target)
+        {
+            foreach (Delivery delivery in host.deliveries)
+                if (delivery.target.Value == target)
+                {
+                    Require(IsCompletePacket(delivery.packet), "slow rejected by real World completeness entry");
+                    recipient.HandleWorldEnvelope(delivery.packet, recipient.manualPeer);
+                }
+        }
+
+        private static void ObserverBackpressure(bool hostCast, SendResult accepted)
+        {
+            EtgMultiplayerPlugin sender, host, observer;
+            Team(out sender, out host, out observer);
+            PeerHandle blocked = new PeerHandle { Value = 102 };
+            host.sendResults[blocked] = SendResult.WouldBlock;
+            if (hostCast) host.SubmitInstantSlow(host.enemyStates[40].actor, 0f, 1f, 0f, .25f);
+            else
+            {
+                sender.SubmitInstantSlow(sender.enemyStates[40].actor, 0f, 1f, 0f, .25f);
+                host.HandleWorldEnvelope(sender.sent[0], new PeerHandle { Value = 101 });
+                Deliver(host, sender, 101);
+                Require(sender.pendingInstantSlow.Count == 0, "origin echo did not acknowledge the request");
+                host.HandleWorldEnvelope(sender.sent[0], new PeerHandle { Value = 101 });
+            }
+            Require(host.sendWouldBlock == 1 && host.PendingCount("instantSlowDeliveries") == 1,
+                "observer refusal was not retained independently of origin ACK");
+            int originPackets = host.deliveries.FindAll(delivery => delivery.target.Value == 101).Count;
+            Time.unscaledTime = .16f;
+            host.TickInstantSlow();
+            Require(host.sendWouldBlock == 2 && host.PendingCount("instantSlowDeliveries") == 1,
+                "repeated WouldBlock advanced the observer delivery");
+            host.sendResults[blocked] = accepted;
+            Time.unscaledTime = .32f;
+            host.TickInstantSlow();
+            Deliver(host, observer, 102);
+            Require(host.PendingCount("instantSlowDeliveries") == 0
+                && observer.instantSlowHostApplied + observer.instantSlowClientApplied == 1,
+                "accepted retry did not deliver the slow exactly once");
+            Delivery sentToObserver = host.deliveries.Find(delivery => delivery.target.Value == 102);
+            Require(sentToObserver != null && sentToObserver.policy.Channel == ChannelId.Event
+                && sentToObserver.policy.Delivery == DeliveryKind.ReliableNoNagle
+                && BitConverter.ToUInt32(sentToObserver.packet, 28) == (hostCast ? 10u : 11u)
+                && BitConverter.ToUInt32(Inner(sentToObserver.packet), 8) == 1,
+                "retry changed event policy, original binding or sequence");
+            Time.unscaledTime = .5f;
+            host.TickInstantSlow();
+            Require(host.deliveries.FindAll(delivery => delivery.target.Value == 102).Count == 1
+                && host.deliveries.FindAll(delivery => delivery.target.Value == 101).Count == originPackets,
+                "accepted target remained in retry work");
+        }
+
+        private static void DelayedIdentity(bool absent)
+        {
+            EtgMultiplayerPlugin sender, host, observer;
+            Team(out sender, out host, out observer, 21);
+            if (absent) observer.RemoveRemotePlayer(1);
+            sender.SubmitInstantSlow(sender.enemyStates[40].actor, 0f, 1f, 0f, .25f);
+            host.HandleWorldEnvelope(sender.sent[0], new PeerHandle { Value = 101 });
+            Deliver(host, sender, 101);
+            Deliver(host, observer, 102);
+            Deliver(host, observer, 102);
+            Require(sender.pendingInstantSlow.Count == 0 && observer.instantSlowClientApplied == 0
+                && observer.PendingCount("deferredInstantSlow") == 1,
+                "new binding event was lost before its Control identity announcement");
+            observer.Announce(1, 21);
+            Require(observer.RemoteIdentityAdmitted(1, 21, observer.remotePlayers[1]), "real identity entry did not admit binding");
+            Time.unscaledTime = .2f;
+            observer.currentEnvelopeBinding = 999;
+            observer.TickInstantSlow();
+            Require(observer.instantSlowClientApplied == 1 && observer.PendingCount("deferredInstantSlow") == 0,
+                "identity confirmation did not consume retained Event");
+            Deliver(host, observer, 102);
+            observer.TickInstantSlow();
+            Require(observer.instantSlowClientApplied == 1 && observer.instantSlowDuplicates == 1,
+                "deferred dispatch used another envelope binding or applied a duplicate");
+            observer.Receive(Frame(1, 100, 40, 4, 0f, 1f, 0f, .5f), observer.manualPeer, 11);
+            Require(observer.PendingCount("deferredInstantSlow") == 0 && observer.instantSlowClientApplied == 1,
+                "late old binding was revived after identity replacement");
+        }
+
+        private static void DeferredRetirement(string change)
+        {
+            EtgMultiplayerPlugin sender, host, observer;
+            Team(out sender, out host, out observer, 21);
+            sender.SubmitInstantSlow(sender.enemyStates[40].actor, 0f, 1f, 0f, .25f);
+            host.HandleWorldEnvelope(sender.sent[0], new PeerHandle { Value = 101 });
+            Deliver(host, observer, 102);
+            Require(observer.PendingCount("deferredInstantSlow") == 1, "precondition deferred Event missing");
+            if (change == "retired")
+            {
+                observer.Announce(1, 21);
+                observer.RetireRemoteIdentity(1, observer.remotePlayers[1]);
+            }
+            else if (change == "newer") observer.Announce(1, 31);
+            else if (change == "expiry") Time.unscaledTime = 4.1f;
+            else if (change == "floor") observer.myFloor++;
+            else if (change == "wire") observer.wireSessionId = Guid.NewGuid();
+            else if (change == "epoch") observer.sessionEpoch++;
+            else if (change == "local") observer.localOriginBinding++;
+            else if (change == "host") observer.peers[observer.manualPeer].connectionGeneration++;
+            else if (change == "clear") observer.ClearInstantSlow();
+            observer.TickInstantSlow();
+            Require(observer.PendingCount("deferredInstantSlow") == 0 && observer.instantSlowClientApplied == 0,
+                "deferred Event survived " + change);
+            if (change == "expiry" || change == "retired" || change == "newer")
+            {
+                observer.Announce(1, 21, 3);
+                observer.TickInstantSlow();
+                Require(observer.instantSlowClientApplied == 0, "late Control revived retired deferred Event");
+            }
+        }
+
+        private static void DeliveryRetirement(string change)
+        {
+            EtgMultiplayerPlugin sender, host, observer;
+            Team(out sender, out host, out observer);
+            PeerHandle blocked = new PeerHandle { Value = 102 };
+            host.sendResults[blocked] = SendResult.WouldBlock;
+            sender.SubmitInstantSlow(sender.enemyStates[40].actor, 0f, 1f, 0f, .25f);
+            host.HandleWorldEnvelope(sender.sent[0], new PeerHandle { Value = 101 });
+            Require(host.PendingCount("instantSlowDeliveries") == 1, "precondition refused send missing");
+            if (change == "target") host.peers[blocked].originBinding++;
+            else if (change == "generation") host.peers[blocked].connectionGeneration++;
+            else if (change == "replacement") host.AddPeer(2, 102);
+            else if (change == "origin") host.peers[new PeerHandle { Value = 101 }].originBinding++;
+            else if (change == "floor") host.hostFloorCounter++;
+            else if (change == "wire") host.wireSessionId = Guid.NewGuid();
+            else if (change == "epoch") host.sessionEpoch++;
+            else if (change == "clear") host.ClearInstantSlow();
+            Time.unscaledTime = change == "expiry" ? 4.1f : .2f;
+            host.sendResults[blocked] = SendResult.Sent;
+            host.TickInstantSlow();
+            Require(host.PendingCount("instantSlowDeliveries") == 0
+                && host.deliveries.FindAll(delivery => delivery.target.Value == 102).Count == 0,
+                "refused send crossed " + change);
+        }
+
+        private static void DelayedIdentityEnvelopeGates()
+        {
+            EtgMultiplayerPlugin client = Fresh(true, false);
+            client.AddEnemy(40, 4);
+            byte[] packet = Frame(2, 1, 40, 4, 0f, 1f, 0f, .25f);
+            client.Receive(packet, new PeerHandle { Value = 999 }, 22);
+            client.HandleWorldEnvelope(EnvelopeCodec.Write(packet, WireProtocol.ScopeFloor, 5, 1, client.wireSessionId, 22), client.manualPeer);
+            client.HandleWorldEnvelope(EnvelopeCodec.Write(packet, WireProtocol.ScopeFloor, 4, 2, client.wireSessionId, 22), client.manualPeer);
+            client.HandleWorldEnvelope(EnvelopeCodec.Write(packet, WireProtocol.ScopeFloor, 4, 1, Guid.NewGuid(), 22), client.manualPeer);
+            Require(client.PendingCount("deferredInstantSlow") == 0 && client.instantSlowClientApplied == 0,
+                "deferred path bypassed real World source/floor/epoch/wire gates");
+        }
+
+        private static void GunSoulWorldGate()
+        {
+            EtgMultiplayerPlugin host = Fresh(false, true);
+            host.gunSoulReset = new GunSoulResetPlan { worldStarted = true, frame = new GunSoulResetFrame { phase = 2 } };
+            host.SubmitInstantSlow(host.AddEnemy(40, 4), 0f, 1f, 0f, .25f);
+            Require(host.sent.Count == 0,
+                "slow bypassed world reset buffering");
+            Time.unscaledTime = .2f;
+            host.TickInstantSlow();
+            Require(host.sent.Count == 0, "slow retry bypassed world reset buffering");
+            host.gunSoulReset.frame.phase = 3;
+            foreach (byte[] packet in host.gunSoulReset.worldPackets) host.BroadcastWorldPacket(packet);
+            host.gunSoulReset.worldPackets.Clear();
+            Time.unscaledTime = .4f;
+            host.TickInstantSlow();
+            Require(host.sent.Count == 1 && host.PendingCount("instantSlowDeliveries") == 0,
+                "world reset release did not drain slow delivery");
+        }
+
+        private static void OrderedPendingEvents(bool identityDelay, bool interleaved = false)
+        {
+            EtgMultiplayerPlugin sender, host, observer;
+            Team(out sender, out host, out observer, identityDelay ? 21u : 11u);
+            PeerHandle target = new PeerHandle { Value = 102 };
+            if (!identityDelay) host.sendResults[target] = SendResult.WouldBlock;
+            sender.SubmitInstantSlow(sender.enemyStates[40].actor, 0f, 1f, 0f, .25f);
+            host.HandleWorldEnvelope(sender.sent[0], new PeerHandle { Value = 101 });
+            if (interleaved)
+            {
+                if (identityDelay)
+                {
+                    Deliver(host, observer, 102);
+                    host.deliveries.Clear();
+                    observer.Announce(1, 21);
+                }
+                else host.sendResults[target] = SendResult.Sent;
+            }
+            sender.SubmitInstantSlow(sender.enemyStates[40].actor, 0f, 1f, 0f, .5f);
+            host.HandleWorldEnvelope(sender.sent[1], new PeerHandle { Value = 101 });
+            if (identityDelay)
+            {
+                Deliver(host, observer, 102);
+                observer.Announce(1, 21);
+                observer.TickInstantSlow();
+            }
+            else
+            {
+                host.sendResults[target] = SendResult.Sent;
+                Time.unscaledTime = .2f;
+                host.TickInstantSlow();
+                Deliver(host, observer, 102);
+            }
+            Require(observer.instantSlowClientApplied == 2 && observer.instantSlowDuplicates == 0,
+                "pending consumption reordered consecutive slow events");
+        }
+
         public static int Main()
         {
             try
@@ -666,6 +1019,27 @@ namespace EtgMultiplayer
             Check("exact-ack-target-and-binding", ExactAckTargetAndBinding);
             Check("envelope-and-recovery-gates", EnvelopeAndRecoveryGates);
             Check("sequence-wrap", SequenceWrap);
+            Check("observer-wouldblock-after-origin-ack", () => ObserverBackpressure(false, SendResult.Sent));
+            Check("host-cast-wouldblock", () => ObserverBackpressure(true, SendResult.Sent));
+            Check("observer-buffer-consumed", () => ObserverBackpressure(false, SendResult.BufferConsumed));
+            Check("event-before-new-identity", () => DelayedIdentity(false));
+            Check("event-before-absent-identity", () => DelayedIdentity(true));
+            Check("deferred-envelope-gates", DelayedIdentityEnvelopeGates);
+            Check("world-reset-delivery-gate", GunSoulWorldGate);
+            Check("ordered-delivery-retry", () => OrderedPendingEvents(false));
+            Check("ordered-identity-deferred", () => OrderedPendingEvents(true));
+            Check("new-event-after-backpressure", () => OrderedPendingEvents(false, true));
+            Check("new-event-after-identity", () => OrderedPendingEvents(true, true));
+            foreach (string change in new[] { "retired", "newer", "expiry", "floor", "wire", "epoch", "local", "host", "clear" })
+            {
+                string selected = change;
+                Check("deferred-retire-" + selected, () => DeferredRetirement(selected));
+            }
+            foreach (string change in new[] { "target", "generation", "replacement", "origin", "floor", "wire", "epoch", "expiry", "clear" })
+            {
+                string selected = change;
+                Check("delivery-retire-" + selected, () => DeliveryRetirement(selected));
+            }
             Console.WriteLine("INSTANT_SLOW checks=" + checks + " failures=" + failures + " errors=" + errors
                 + " nativeUnity=false");
             return errors > 0 ? 2 : failures > 0 ? 1 : 0;

@@ -18,10 +18,33 @@ namespace EtgMultiplayer
             internal float expires;
         }
 
+        private sealed class InstantSlowDelivery
+        {
+            internal byte[] packet;
+            internal Peer target;
+            internal Guid wire;
+            internal uint epoch, binding, sequence, targetBinding, generation;
+            internal int floor;
+            internal byte slot;
+            internal float nextSend, expires;
+        }
+
+        private sealed class InstantSlowDeferred
+        {
+            internal InstantSlowFrame frame;
+            internal Peer host;
+            internal Guid wire;
+            internal uint epoch, binding, localBinding, hostBinding, generation;
+            internal byte localSlot;
+            internal float expires;
+        }
+
         private readonly Dictionary<ulong, uint> instantSlowHighest =
             new Dictionary<ulong, uint>();
         private readonly Dictionary<uint, InstantSlowPending> pendingInstantSlow =
             new Dictionary<uint, InstantSlowPending>();
+        private readonly List<InstantSlowDelivery> instantSlowDeliveries = new List<InstantSlowDelivery>();
+        private readonly List<InstantSlowDeferred> deferredInstantSlow = new List<InstantSlowDeferred>();
         private uint instantSlowSequence;
         private long instantSlowHostApplied, instantSlowClientApplied,
             instantSlowRelayed, instantSlowDuplicates, instantSlowInvalid,
@@ -91,6 +114,50 @@ namespace EtgMultiplayer
 
         private void TickInstantSlow()
         {
+            for (int index = 0; index < instantSlowDeliveries.Count; index++)
+            {
+                InstantSlowDelivery delivery = instantSlowDeliveries[index];
+                Peer target;
+                Peer origin = delivery.slot == 0 ? null : PlayerShotPeer(delivery.slot);
+                if (!hosting || IsClient || !sessionStarted || delivery.wire != wireSessionId
+                    || delivery.epoch != sessionEpoch || delivery.floor != hostFloorCounter
+                    || delivery.binding != (delivery.slot == 0 ? LocalOriginBinding() : origin == null ? 0u : origin.originBinding)
+                    || !peers.TryGetValue(delivery.target.handle, out target) || target != delivery.target
+                    || target.originBinding != delivery.targetBinding || target.connectionGeneration != delivery.generation
+                    || target.lastRx >= PeerTimeout || Time.unscaledTime >= delivery.expires)
+                {
+                    instantSlowDeliveries.RemoveAt(index--);
+                    continue;
+                }
+                if (Time.unscaledTime < delivery.nextSend) continue;
+                if (instantSlowDeliveries.FindIndex(queued => queued.target == delivery.target
+                    && queued.binding == delivery.binding) != index) continue;
+                SendResult result = gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3
+                    ? SendResult.WouldBlock : SendTo(delivery.packet, target.handle);
+                if (result == SendResult.Sent || result == SendResult.BufferConsumed)
+                    instantSlowDeliveries.RemoveAt(index--);
+                else delivery.nextSend = Time.unscaledTime + 0.15f;
+            }
+            for (int index = 0; index < deferredInstantSlow.Count; index++)
+            {
+                InstantSlowDeferred deferred = deferredInstantSlow[index];
+                Peer host;
+                if (!IsClient || !sessionStarted || deferred.wire != wireSessionId || deferred.epoch != sessionEpoch
+                    || deferred.frame.Floor != myFloor || deferred.localSlot != mySlot
+                    || deferred.localBinding != LocalOriginBinding() || !deferred.host.handle.Equals(manualPeer)
+                    || !peers.TryGetValue(manualPeer, out host) || host != deferred.host
+                    || host.originBinding != deferred.hostBinding
+                    || host.connectionGeneration != deferred.generation || host.transportRecoveryPending
+                    || Time.unscaledTime >= deferred.expires || InstantSlowBindingRetired(deferred.frame.Slot, deferred.binding))
+                {
+                    deferredInstantSlow.RemoveAt(index--);
+                    continue;
+                }
+                Peer origin = PlayerShotPeer(deferred.frame.Slot);
+                if (!RemoteIdentityAdmitted(deferred.frame.Slot, deferred.binding, origin)) continue;
+                deferredInstantSlow.RemoveAt(index--);
+                ApplyInstantSlow(deferred.frame, myFloor, deferred.binding);
+            }
             if (pendingInstantSlow.Count == 0) return;
             List<uint> done = new List<uint>();
             foreach (KeyValuePair<uint, InstantSlowPending> pair in pendingInstantSlow)
@@ -126,9 +193,32 @@ namespace EtgMultiplayer
             byte[] packet = InstantSlowWire.Build(slot, sequence, enemyId, floor, inTime, holdTime,
                 outTime, modifier, ProtocolRevision);
             if (packet == null) { instantSlowInvalid++; return; }
-            if (binding == 0) BroadcastWorldPacket(packet);
-            else BroadcastPacket(EnvelopeCodec.Write(packet, WireProtocol.ScopeFloor, (ushort)floor,
-                sessionEpoch, wireSessionId, binding));
+            byte[] wrapped = binding == 0 ? WrapWorldPacket(packet)
+                : EnvelopeCodec.Write(packet, WireProtocol.ScopeFloor, (ushort)floor, sessionEpoch, wireSessionId, binding);
+            if (wrapped == null) { instantSlowInvalid++; return; }
+            if (binding == 0) binding = LocalOriginBinding();
+            foreach (Peer target in peers.Values)
+            {
+                if (target.assignedSlot <= 0 || target.lastRx >= PeerTimeout) continue;
+                if (instantSlowDeliveries.Exists(delivery => delivery.target == target
+                    && delivery.binding == binding && delivery.sequence == sequence)) continue;
+                SendResult result = instantSlowDeliveries.Exists(delivery => delivery.target == target && delivery.binding == binding)
+                    || (gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3)
+                    ? SendResult.WouldBlock : SendTo(wrapped, target.handle);
+                if (result == SendResult.Sent || result == SendResult.BufferConsumed) continue;
+                instantSlowDeliveries.Add(new InstantSlowDelivery {
+                    packet = wrapped, target = target, wire = wireSessionId, epoch = sessionEpoch,
+                    binding = binding, sequence = sequence, slot = slot, floor = floor,
+                    targetBinding = target.originBinding, generation = target.connectionGeneration,
+                    nextSend = Time.unscaledTime + 0.15f, expires = Time.unscaledTime + 4f });
+            }
+        }
+
+        private bool InstantSlowBindingRetired(int slot, uint binding)
+        {
+            if (identityAnnouncementWire != wireSessionId) return false;
+            IdentityAnnouncementCursor announced = identityAnnouncements[slot];
+            return binding <= retiredIdentityBindings[slot] || (announced != null && binding < announced.binding);
         }
 
         private void HandleInstantSlow(byte[] packet, PeerHandle source)
@@ -142,9 +232,25 @@ namespace EtgMultiplayer
                 Peer relaySource = PlayerShotPeer(frame.Slot);
                 uint binding = frame.Slot == mySlot ? LocalOriginBinding()
                     : relaySource == null ? 0u : relaySource.originBinding;
+                if (frame.Slot != mySlot && (!RemoteIdentityAdmitted(frame.Slot, currentEnvelopeBinding, relaySource)
+                    || deferredInstantSlow.Exists(deferred => deferred.binding == currentEnvelopeBinding)))
+                {
+                    Peer host;
+                    if (currentEnvelopeBinding == 0 || InstantSlowBindingRetired(frame.Slot, currentEnvelopeBinding)
+                        || !source.Equals(manualPeer) || !peers.TryGetValue(source, out host)
+                        || host.transportRecoveryPending) { instantSlowInvalid++; return; }
+                    if (!deferredInstantSlow.Exists(deferred => deferred.binding == currentEnvelopeBinding
+                        && deferred.frame.Sequence == frame.Sequence && deferred.frame.Slot == frame.Slot))
+                        deferredInstantSlow.Add(new InstantSlowDeferred {
+                            frame = frame, binding = currentEnvelopeBinding, host = host, wire = wireSessionId,
+                            epoch = sessionEpoch, localBinding = LocalOriginBinding(), localSlot = mySlot,
+                            hostBinding = host.originBinding,
+                            generation = host.connectionGeneration, expires = Time.unscaledTime + 4f });
+                    return;
+                }
                 if (binding == 0 || currentEnvelopeBinding != binding) { instantSlowInvalid++; return; }
                 RetireInstantSlowRequest(frame);
-                ApplyInstantSlow(frame, myFloor);
+                ApplyInstantSlow(frame, myFloor, binding);
                 return;
             }
             Peer origin;
@@ -153,7 +259,7 @@ namespace EtgMultiplayer
                 || origin.originBinding == 0 || currentEnvelopeBinding != origin.originBinding
                 || frame.Floor != hostFloorCounter) { instantSlowInvalid++; return; }
             if (!InstantSlowTargetValid(frame, hostFloorCounter)) { instantSlowInvalid++; return; }
-            ApplyInstantSlow(frame, hostFloorCounter);
+            ApplyInstantSlow(frame, hostFloorCounter, origin.originBinding);
             instantSlowRelayed++;
             BroadcastInstantSlow(frame.Slot, frame.Sequence, frame.EnemyId, frame.Floor,
                 frame.InTime, frame.HoldTime, frame.OutTime, frame.Modifier, origin.originBinding);
@@ -167,10 +273,10 @@ namespace EtgMultiplayer
                 pendingInstantSlow.Remove(frame.Sequence);
         }
 
-        private bool ApplyInstantSlow(InstantSlowFrame frame, int expectedFloor)
+        private bool ApplyInstantSlow(InstantSlowFrame frame, int expectedFloor, uint binding)
         {
             if (!InstantSlowTargetValid(frame, expectedFloor)) { instantSlowInvalid++; return false; }
-            ulong key = ((ulong)currentEnvelopeBinding << 32) | (uint)frame.EnemyId;
+            ulong key = ((ulong)binding << 32) | (uint)frame.EnemyId;
             uint highest;
             if (instantSlowHighest.TryGetValue(key, out highest)
                 && unchecked((int)(frame.Sequence - highest)) <= 0)
@@ -237,6 +343,8 @@ namespace EtgMultiplayer
         {
             instantSlowHighest.Clear();
             pendingInstantSlow.Clear();
+            instantSlowDeliveries.Clear();
+            deferredInstantSlow.Clear();
             instantSlowSequence = 0;
             instantSlowHostApplied = instantSlowClientApplied = 0;
             instantSlowRelayed = instantSlowDuplicates = instantSlowInvalid = 0;
