@@ -19,12 +19,19 @@ namespace UnityEngine
         public static implicit operator bool(Object value) { return !ReferenceEquals(value, null) && !value.destroyed; }
         public static bool operator ==(Object left, Object right)
         {
-            bool leftNull = ReferenceEquals(left, null) || left.destroyed;
-            bool rightNull = ReferenceEquals(right, null) || right.destroyed;
-            return leftNull || rightNull ? leftNull && rightNull : ReferenceEquals(left, right);
+            bool leftNull = ReferenceEquals(left, null);
+            bool rightNull = ReferenceEquals(right, null);
+            if (leftNull && rightNull) return true;
+            if (leftNull) return right.destroyed;
+            if (rightNull) return left.destroyed;
+            return ReferenceEquals(left, right);
         }
         public static bool operator !=(Object left, Object right) { return !(left == right); }
-        public override bool Equals(object other) { return this == other as Object; }
+        public override bool Equals(object other)
+        {
+            if (!ReferenceEquals(other, null) && !(other is Object)) return false;
+            return this == other as Object;
+        }
         public override int GetHashCode() { return instanceId; }
         public static GameObject Instantiate(GameObject source, Vector3 position, Quaternion rotation)
         {
@@ -522,9 +529,13 @@ namespace EtgMultiplayer
         }
         private static void RestoreCase()
         {
-            EtgMultiplayerPlugin plugin = Fixture(); Drop(2);
+            EtgMultiplayerPlugin plugin = Fixture(); PileOfDarkSoulsPickup original = Drop(2);
+            PassiveItem originalPassive = original.passiveItems[0];
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             GunSoulRecovery saved = plugin.CaptureGunSoulRecovery(player, 8); RemoveWorld();
+            Check(original == null && originalPassive == null && !original.Equals(originalPassive)
+                && !original.Equals(new object()) && original.Equals(original),
+                "destroyed Unity references retain distinct identities while comparing null");
             int before = pileCreates;
             plugin.QueueGunSoulRecoveryWorld(saved, 3, player);
             GameManager.Instance.IsLoadingLevel = true; plugin.TickGunSoulRecoveryWorld();
@@ -547,16 +558,19 @@ namespace EtgMultiplayer
                     try { plugin.CaptureGunSoulRecovery(player, 8); }
                     catch (InvalidDataException) { plugin.blockedCaptures++; }
                 };
-            pile.Interact(player);
+            pile.Pickup(player);
             Check(player.passiveItems.Count == 2 && player.passiveItems.All(item => item.PickupObjectId == 489 && item.Owner == player), "real native pickup returns both saved 489 instances");
             Check(player.carriedConsumables.Currency == 71 && !player.IsDarkSoulsHollow
                 && player.healthHaver.CursedMaximum == float.MaxValue && player.healthHaver.GetCurrentHealth() == 0.5f, "pickup returns money and cap without healing current health");
             Check(plugin.blockedCaptures == 2 && !plugin.gunSoulRecoveryPickupActive
                 && plugin.persisted != null && plugin.persisted.piles.Count == 0, "pickup persists only after transfer and omits consumed pile before Destroy flush");
-            pile.Interact(player);
+            pile.Pickup(player);
             Check(player.passiveItems.Count == 2 && player.carriedConsumables.Currency == 71 && plugin.persistCalls == 1, "duplicate native pickup does not grant or persist twice");
+            Check(RoomHandler.unassignedInteractableObjects.Any(value => ReferenceEquals(value, pile)),
+                "direct native Pickup leaves its binding registered until OnDestroy");
             UnityEngine.Object.FlushDestroy();
-            Check(!RoomHandler.unassignedInteractableObjects.Contains(pile), "destroyed pile retires interaction binding");
+            Check(!RoomHandler.unassignedInteractableObjects.Contains(pile)
+                && !RoomHandler.unassignedInteractableObjects.Any(value => ReferenceEquals(value, pile)), "destroyed pile retires interaction binding");
         }
         private static void PendingCase()
         {
@@ -630,6 +644,11 @@ namespace EtgMultiplayer
             plugin.netPickupsById.Add(entry.netId, entry); plugin.netPickupsByObject.Add(item.GetInstanceID(), entry);
             plugin.UnregisterPickup(entry, true);
             Check(plugin.retiredPickupObjects.Contains(item.GetInstanceID()), "actual UnregisterPickup retains the acquired passive instance as retired");
+            player.startingPassiveItemIds.Add(489);
+            DebrisObject refused = DropGunSoulIntoPile(player, item);
+            Check(refused == null && player.passiveItems.Contains(item) && plugin.retiredPickupObjects.Contains(item.GetInstanceID())
+                && !plugin.droppingGunSoulIntoPile, "refused native drop preserves retirement and clears the transfer scope");
+            player.startingPassiveItemIds.Clear();
             player.carriedConsumables.Currency = 71; player.DropPileOfSouls();
             PileOfDarkSoulsPickup pile = Resources.FindObjectsOfTypeAll<PileOfDarkSoulsPickup>().Single();
             Check(pile.passiveItems.Count == 1 && ReferenceEquals(pile.passiveItems[0], item), "native drop keeps the original retired passive in its pile");

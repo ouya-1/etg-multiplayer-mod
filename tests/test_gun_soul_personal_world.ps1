@@ -125,13 +125,20 @@ function Build-Native([string]$Root) {
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $core = Join-Path $game 'BepInEx/core'
 $dependencyNames = @('0Harmony.dll','MonoMod.Utils.dll','MonoMod.RuntimeDetour.dll','Mono.Cecil.dll','HarmonyXInterop.dll')
+$expectedCases = @{ all=6; capture=1; restore=1; pending=1; bonfire=2; retired=1 }[$Case]
+$mutationTarget = @{
+    'player-index' = 'restore: restored pile uses native index, not network slot'
+    'pending-capture' = 'pending: missing room retains pending pile in the next capture'
+    'latest-overwrite' = 'bonfire-latest: older pending fire cannot overwrite newer latest'
+    'pickup-persist' = 'restore: pickup persists only after transfer and omits consumed pile before Destroy flush'
+}[$Mutation]
 foreach ($inputPath in @($compiler,(Join-Path $PSScriptRoot 'GunSoulPersonalWorldTests.cs')) + @($dependencyNames | ForEach-Object { Join-Path $core $_ })) {
     if (-not (Test-Path -LiteralPath $inputPath -PathType Leaf)) { throw "Missing input: $inputPath" }
 }
 $report = [ordered]@{
     status='NOT_RUN'; sourceDirectory=$source; sourceRevision=(& git -C $source rev-parse HEAD); case=$Case; mutation=$Mutation
     compileExit=$null; testExit=$null; cases=0; checks=0; failures=0; errors=0; compilerErrors=0; compilerWarnings=0
-    nativeUnity=$false; realHarmony=$true; cleanup='NOT_RUN'; window='NOT_USED'
+    nativeUnity=$false; realHarmony=$true; cleanup='NOT_RUN'; window='NOT_USED'; expectedCases=$expectedCases; mutationTarget=$mutationTarget
     boundaries=@(
         'Actual product Capture/Current/Queue/Tick, bonfire and pile hooks, equipment capture/create/state codecs, pickup filter and UnregisterPickup execute.'
         'Actual decompiled DropPileOfSouls/DropPassiveItem/AcquirePassiveItem, pile Interact/Pickup/ToggleItems, ExtraLifeItem Pickup/Drop/Update, PassiveItem Pickup/Drop and health cap/current-health accessors execute with real Harmony.'
@@ -176,12 +183,21 @@ try {
         -RedirectStandardOutput (Join-Path $output 'run.log') -RedirectStandardError (Join-Path $output 'run.err.log')
     $processes.Add($test); $test.WaitForExit(); $report.testExit = $test.ExitCode
     $runLog = [IO.File]::ReadAllText((Join-Path $output 'run.log')); Write-Output $runLog
-    $summary = [regex]::Match($runLog, '(?m)^GUNSOUL-PERSONAL cases=(\d+) checks=(\d+) failures=(\d+) errors=(\d+) nativeUnity=false\r?$')
-    if (-not $summary.Success) { throw 'Behavior summary missing.' }
+    $summaryLines = [regex]::Matches($runLog, '(?m)^GUNSOUL-PERSONAL\b[^\r\n]*\r?$')
+    if ($summaryLines.Count -ne 1) { throw 'Exactly one behavior summary required.' }
+    $summary = [regex]::Match($summaryLines[0].Value, '^GUNSOUL-PERSONAL cases=(\d+) checks=(\d+) failures=(\d+) errors=(\d+) nativeUnity=false\r?$')
+    if (-not $summary.Success) { throw 'Malformed behavior summary.' }
     $report.cases=[int]$summary.Groups[1].Value; $report.checks=[int]$summary.Groups[2].Value
     $report.failures=[int]$summary.Groups[3].Value; $report.errors=[int]$summary.Groups[4].Value
-    $report.status = if ($report.errors -ne 0 -or $test.ExitCode -notin @(0,1)) { 'ERROR' }
-        elseif ($report.failures -eq 0 -and $test.ExitCode -eq 0) { 'PASS' } else { 'FAIL' }
+    if ($report.cases -ne $expectedCases -or $report.checks -lt 1) { throw "Incomplete case execution: expected $expectedCases cases and at least one check." }
+    if ($report.errors -ne 0 -or $test.ExitCode -notin @(0,1)) { throw 'Execution errors are not behavior evidence.' }
+    $businessFailures = [regex]::Matches($runLog, '(?m)^FAIL [^:\r\n]+: [^\r\n]+\r?$')
+    if ($businessFailures.Count -ne $report.failures) { throw 'Failure count must match named business FAIL lines.' }
+    if ($Mutation -ne 'none' -and -not ($businessFailures | Where-Object { $_.Value.TrimEnd("`r") -ceq ('FAIL ' + $mutationTarget) })) {
+        throw "Mutation did not hit its named business assertion: $mutationTarget"
+    }
+    if (($report.failures -eq 0) -ne ($test.ExitCode -eq 0)) { throw 'Exit code disagrees with behavior failures.' }
+    $report.status = if ($report.failures -eq 0) { 'PASS' } else { 'FAIL' }
 } catch {
     $failure = $_
     if ($report.status -eq 'NOT_RUN') { $report.status='ERROR' }
