@@ -6,7 +6,7 @@
 
 runner 日常默认读取其所在仓库的当前 `src`，`SourceRevision` 默认为空。ParserDirectory 默认遵循现有 Rainbow runner 的相邻 `multiplayer_mod/tools/sync_audit/bin/Debug/net8.0` 约定，隔离 TEMP 树需显式传解析器目录。旧控仍固定 `2fc7b4e842a2b9f19dd7ee3c974685076b4c82db`。
 
-交付路径：新增 `PickupOutcomeEligibilityTests.cs`、`test_pickup_outcome_eligibility.ps1`、本文；维护 `RainbowLootTests.cs` 和 `NpcJailKeyTests.cs` 的接线。测试代码冻结供 Locke 执行。未运行编译、行为或实机；没有测试通过结论，未提交或推送。
+初版测试提交 `1fe20c46` 包含 `PickupOutcomeEligibilityTests.cs`、`test_pickup_outcome_eligibility.ps1`、本文，以及 `RainbowLootTests.cs` 和 `NpcJailKeyTests.cs` 的接线。此次修正只改 Outcome 用例与本文，runner、产品和其他夹具保持原样。修正后重新冻结交 Locke；编辑者未运行编译、行为或实机，修正版没有测试通过结论。
 
 ## 真实调用链与关键场景
 
@@ -20,7 +20,7 @@ runner 按 AST 投影72个真实产品成员，覆盖主机 `HandlePickupClaim �
 | 持久化暂失败 | 已完成收益不提前 ACK，后续持久化成功和重复包完成 ACK，主机停止该身份周期重发 |
 | sale 与 slot255 | 保留 byte23、floor、合法包形状；真实 sale 延迟链结束后无装备/spread 收益，旧层 sale 不等待旧展示 |
 | 缓存和不变字段 | 接收者过滤不改原 winner/slot/packet；重复 claim、周期重发及不同无资格身份复用普通移除包引用 |
-| 跨层普通旧终态 | 清层后旧装备和 spread 不应产生收益；此项保留为真实失败暴露，不预判运行通过 |
+| 跨层未完成领取 | A：自然断线保留 participants 身份，真实 ClearPickupState 后进入新层，仍收原包并完成原装备/spread；B：真实 ReleaseDepartedSeat 后清层，同 Guid 或新 Guid 重入，装备/spread 均收 slot255 终态、无旧收益且 ACK 停重发 |
 | 未完成 Hello 的裸 peer | Guid.Empty/slot0 不收初次终态；提交后才接纳的身份不补领旧 spread |
 
 Unity 对象、网络传输、原生装备授予、Gun.GainAmmo/reload、数据库弹药比例、恢复持久化和 sale 动画就绪是明确夹具边界。自然断线通过移除连接并保留 participants 建立输入，不执行完整 DropConnection/Hello/Steam 生命周期；显式释放资格执行真实 ReleaseDepartedSeat。没有新增准入 guard。
@@ -38,7 +38,9 @@ runner 逐条核对失败数和汇总一致性，并记录 `negativeControlDetec
 
 ## 静核发现与兼容接线
 
-对固定 `a19a59f8` 的静态检查发现：ClearPickupState 保留 pickupOutcomes，普通终态没有楼层字段校验，Finish 对普通装备与 spread 不检查提交楼层。因此跨层普通终态两场景预期暴露现候选缺口；这是源码推导，未记为运行结果。sale 旧层和 slot255 条件单独记录，不替代普通旧终态。
+Locke 已确认初版 `1fe20c46` 当前产品运行出现两项跨层失败，旧控尚未执行。原 `OldFloorOrdinaryOutcome` 把仍在 participants、已获资格但尚未完成的收益判成跨层无资格，属于错误测试假设。保留初次失败记录，不将它改记通过，也不据此要求产品退役这些收益；此前将其称为产品缺口的静态判断撤回。
+
+修正版将旧用例改为 `CrossFloorEligibility`：A 自然断线保留身份、清层后继续发送原包，未就绪 winner 等待后完成领取，spread 队友恢复原收益，重复包不重授予；B 先真实 `ReleaseDepartedSeat` 再清层和重新接纳，覆盖同 Guid/新 Guid 与装备/spread 四种组合，断言 slot255、无收益、保留原 winner 包及 ACK。跨层本身不取消 A 的身份资格；B 的资格失效来自显式离局。固定 `a19a59f8` 产品保持不变，正控及固定旧控均需用修正版重新运行，结果由 Locke 另记。
 
 受益名单的 live peers 分支只检 slot、timeout 和非空 Guid，本身不校验 Hello。追溯写入后，主机连接的非空 participantId 在 Hello 完成协议、内容和席位校验后写入，随后同步登记 participants；裸 ping 分配逻辑不写身份，remote identity 写 remotePlayers。当前未找到未接纳连接满足该组合的可达路径，与独核结论一致，不追加防护。恢复中的旧身份属于保留席位，不能等同新未接纳身份。
 

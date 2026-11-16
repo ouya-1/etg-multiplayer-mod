@@ -396,22 +396,81 @@ namespace EtgMultiplayer
             Check(host.spreadAmmoTeammateApplies == 0, "slot255 does not apply spread on the host");
         }
 
-        private static void OldFloorOrdinaryOutcome()
+        private static void CrossFloorEligibility()
         {
             foreach (bool spread in new[] { false, true })
             {
                 EtgMultiplayerPlugin host = Host();
-                host.CommitHostPickup(host.Reward(105, spread), 1);
+                Guid identity = spread ? TeammateOwner : WinnerOwner;
+                int slot = spread ? 2 : 1, handle = spread ? 22 : 11;
+                Peer disconnected = host.peers[handle];
+                host.peers.Remove(handle);
+                disconnected.lastRx = PeerTimeout + 1;
+                NetPickup entry = host.Reward(105, spread);
+                host.CommitHostPickup(entry, 1);
                 host.ClearPickupState();
                 host.hostFloorCounter = 5;
+                Peer returned = host.Join(identity, slot, 66, true);
                 host.Tick();
-                int handle = spread ? 22 : 11;
-                EtgMultiplayerPlugin client = Endpoint(spread ? TeammateOwner : WinnerOwner, spread ? (byte)2 : (byte)1);
+                Check(host.LastPacket(returned.handle, MsgPickupRemove) == host.pickupOutcomes[105].packet,
+                    "natural recovery keeps the original outcome packet across a floor change");
+                EtgMultiplayerPlugin client = Endpoint(identity, (byte)slot);
                 client.myFloor = 5;
-                client.Receive(host.LastPacket(handle, MsgPickupRemove));
-                Check(client.grants == 0 && client.spreadAmmoTeammateApplies == 0,
-                    "old-floor ordinary terminal has no " + (spread ? "spread" : "equipment") + " benefit");
-                Check(client.completedPickupGrants.Contains(105), "old-floor ordinary terminal still completes removal");
+                if (!spread) client.ready = false;
+                client.Receive(host.LastPacket(returned.handle, MsgPickupRemove));
+                if (!spread)
+                {
+                    Check(client.grants == 0 && !client.completedPickupGrants.Contains(105),
+                        "natural cross-floor winner waits for the unfinished equipment grant");
+                    client.ready = true;
+                    client.Tick();
+                    Check(client.grants == 1 && client.completedPickupGrants.Contains(105),
+                        "natural cross-floor winner resumes the unfinished equipment grant");
+                }
+                else
+                    Check(client.spreadAmmoTeammateApplies == 1 && client.manager.PrimaryPlayer.CurrentGun.ammo == 30,
+                        "natural cross-floor teammate resumes the unfinished spread benefit");
+                int grants = client.grants;
+                long spreadApplies = client.spreadAmmoTeammateApplies;
+                client.Receive(host.LastPacket(returned.handle, MsgPickupRemove));
+                Check(client.grants == grants && client.spreadAmmoTeammateApplies == spreadApplies,
+                    "natural cross-floor duplicate does not repeat the unfinished benefit");
+                Ack(host, client, returned, 105);
+            }
+
+            foreach (bool spread in new[] { false, true })
+            foreach (bool sameIdentity in new[] { true, false })
+            {
+                EtgMultiplayerPlugin host = Host();
+                Guid originalIdentity = spread ? TeammateOwner : WinnerOwner;
+                int slot = spread ? 2 : 1, handle = spread ? 22 : 11;
+                string label = "cross-floor explicit departure " + (sameIdentity ? "same" : "new")
+                    + " identity " + (spread ? "spread" : "equipment") + " ";
+                NetPickup entry = host.Reward(105, spread);
+                host.CommitHostPickup(entry, 1);
+                byte[] original = host.pickupOutcomes[105].packet;
+                Peer departed = host.peers[handle];
+                host.peers.Remove(handle);
+                host.ReleaseDepartedSeat(departed, "explicit-leave");
+                Check(!host.participants.ContainsKey(originalIdentity), label + "releases the original seat");
+                host.ClearPickupState();
+                host.hostFloorCounter = 5;
+                Guid identity = sameIdentity ? originalIdentity : NewOwner;
+                Peer rejoined = host.Join(identity, slot, sameIdentity ? 77 : 88, true);
+                host.Tick();
+                byte[] packet = host.LastPacket(rejoined.handle, MsgPickupRemove);
+                Check(packet[22] == 255 && ReadParticipantId(packet, 24) == Guid.Empty,
+                    label + "re-entry receives slot255");
+                EtgMultiplayerPlugin client = Endpoint(identity, (byte)slot);
+                client.myFloor = 5;
+                client.Receive(packet);
+                Check(client.grants == 0 && client.spreadAmmoTeammateApplies == 0
+                    && client.manager.PrimaryPlayer.CurrentGun.ammo == 0 && client.completedPickupGrants.Contains(105),
+                    label + "receives no old benefit and completes removal");
+                Check(host.pickupOutcomes[105].packet == original && original[22] == 1
+                    && ReadParticipantId(original, 24) == WinnerOwner,
+                    label + "preserves the original winner packet");
+                Ack(host, client, rejoined, 105);
             }
         }
 
@@ -441,7 +500,7 @@ namespace EtgMultiplayer
             SpreadAudience();
             NaturalDisconnectRecovery();
             SaleAndNoWinner();
-            OldFloorOrdinaryOutcome();
+            CrossFloorEligibility();
             FirstSendAndUnadmittedPeer();
             Console.WriteLine("OUTCOME_ELIGIBILITY checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
