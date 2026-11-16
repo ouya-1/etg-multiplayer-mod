@@ -60,6 +60,8 @@ Locke独立执行：资格30/0，真实旧`c79c9c9d`同夹具累计15指定失�
 
 Jason最终回读三组result/test.log、编译、Jail及正常merge实际差异，限定S1/S2 CONFIRMED；旧控29项全部owner且非字段自证，null→throw少3的原因与完整总结核实。runner没有自动判精确负控集合，本轮人工逐项审过，不将任意非零当有效。测试/产品/执行/独核四方职责分立。
 
+#1166已通过PR1167正常合main `ff415557`，正文2/3（本轮+2）/短评及关闭回读完成，实机未验/R1不勾。全部四个待推提交均做现役仓库检查；隔离交付树HEAD正常快进与origin/main一致。#712、#1164、#1166均有实际源码PR，不存在本轮只开票未交修复的遗留。
+
 | 范围 | 已核实依据与下一步 |
 |---|---|
 | SPECIAL原件被clamp | #1164两行保原件修复及独立离线/静核完成，见本节；不冒任务/砸箱完整原生验收 |
@@ -73,5 +75,11 @@ Jason最终回读三组result/test.log、编译、Jail及正常merge实际差异
 Feynman进一步只读核token：只有重掷缓存/seed消费，无网络/journal/checkpoint外部消费者；可以本层实例序号代替半格坐标，但若每层清0必须带hostFloorCounter，否则同epoch各层相同序号重复随机种子。保boss/world/pedestal前缀缩小改动；普通对象成功Track后去重、基座converted门保原，不扩称512登记容量失败也一定仅一个模板。待测同位置同id不同对象token独立、同对象重复登记、失败补发缓存不变；独立抽样不等于每次物品必不同。模板floor字段仅声明/两赋值无读可退役，保LocalDrop.floor/epoch真门。SweepTrace满600后仍拼接及路径组合属已证源级额外成本，未测帧收益。
 
 正常305原纹章重掷怀疑已反驳：只读`base_sewer`实际`Cathedral_Special_CrestRoom`的专用`SecretFloor_Crest_Pedestal`设SpecificItem305，非Boss房，Dungeon mastery=-1；DetermineContents仅展示sprite，无PickupObject/Debris，Interact直接GivePrefab。已有Boss分发门不会接管；取得后丢弃带原持有位。不能为305新增无依据源豁免。资源stdout由Feynman本轮读取，未伪造输出文件；303铁匠仍走已合个人来源。
+
+砸箱最小方案已有只读IL依据：当前OnBroken中GiveCoopPartnerBack→StartCoroutine→pop→br目标是AllPlayers回调循环初始化；奖励入口为ChestBrokenImprovementItem的ldtoken。限定共享箱客机replayingEnvironment且非revival/个人来源，在空栈入口插判断跳到原公共尾部，迁移入口labels，保原指令/统计/OnChestBroken个人效果。可在现CoopChestTranspiler仅OnBroken分支预处理；不要写死IL偏移、不临时pickedUp=true吞掉回调。当前只读程序集513指令无EH，未实现/测试。主机真实爆炸结果传播仍单独缺口，不能把停止客机随机称完整同步。
+
+Arendt独核旧结果：UDP同一主机局内显式Leave后同Guid重入、甚至主机跨层后，returning已删除，不要求旧journal，completedPickupGrants已清；ScopeRun重包不比楼层，历史winner仍可触发领取。新Guid也会收到历史散弹补给。暂停菜单退出销毁原玩家，证据只支持旧物重新授予新角色，不冒“原背包已实测叠加”；F9保库存路径仍待运行。Steam正常显式离局释放绑定后当前准入阻重入，不能套用UDP结论。自然断线保席并先恢复journal/grants后重发必须保留；ACK是投递与检查点排空，不是资格。建议提交时记录受益身份、显式离局只退休该身份旧收益，后来参与者仍收无收益移除终态（现slot255可候选），周期与重复claim统一；仅保ACK/删outcome/全局取消重发都不充分。尚未实现，下一阶段先真实入口离线复现，再配对开票/PR。
+
+审查未完成，不以已闭三票缩小用户目标。下一合法检查点为main `ff415557`及本专题后续文档合入；原主检出旧分支、codegraph.json及历史untracked全部未改。活跃交付工作树留作下一修复输入；测试工作树及初始审查树含历史tracked local，不以worktree remove绕现役prune旧SHA闸，保留并记用途，不触local/正式安装/资源/存档/.codegraph。
 
 后续只为确定且有实际修复的发现开新票并交对应PR，不用无修复Issue充数。#712原3项中S3实机未验，当前结论以票面与实际PR状态为准；此文不会把行政关票当全量审查完成。
