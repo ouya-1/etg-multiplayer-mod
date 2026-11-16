@@ -501,10 +501,16 @@ namespace EtgMultiplayer
         // per object.
         private bool EnvironmentReplayAllowed()
         {
-            if (!EnvironmentSceneReady()) return false;
+            if (!EnvironmentSceneReady() || ClientRecoveryEnvironmentHeld()) return false;
             if (environmentReplaysThisFrame >= EnvironmentReplaysPerFrame) return false;
             environmentReplaysThisFrame++;
             return true;
+        }
+
+        private bool ClientRecoveryEnvironmentHeld()
+        {
+            return IsClient && (clientRecoveryRequired || clientHostResumeRequired
+                || gunSoulWorldRecovering) && !gunSoulWorldRecoveryReady;
         }
 
         private void DeferEnvironmentReplay(int id, byte[] packet)
@@ -2746,6 +2752,28 @@ namespace EtgMultiplayer
             float hitPoints = BitConverter.ToSingle(packet, 28);
             if (!IsFinite(position.x) || !IsFinite(position.y) || float.IsNaN(hitPoints) || float.IsInfinity(hitPoints)) return;
             EnvironmentState old;
+            environmentStates.TryGetValue(id, out old);
+            if (ClientRecoveryEnvironmentHeld())
+            {
+                bool affected = kind == EnvironmentMajor || kind == EnvironmentMinor || kind == EnvironmentObject
+                    || kind == EnvironmentColumn
+                    || kind == EnvironmentChest && (status == EnvironmentOpened
+                        || status == EnvironmentChestCarried || (packet[27] & 4) != 0
+                        || status == EnvironmentBroken);
+                if (!affected) return;
+                if (old != null && (old.kind != kind || unchecked((int)(revision - old.revision)) <= 0)) return;
+                DeferEnvironmentReplay(id, packet);
+                environmentStates[id] = new EnvironmentState {
+                    id = id, kind = kind, revision = revision, position = position,
+                    hitPoints = hitPoints, destroyed = status == EnvironmentBroken, lastStatus = status,
+                    terminalTrigger = kind == EnvironmentDragunBridge && old != null && old.terminalTrigger,
+                    coopChest = (packet[27] & 1) != 0, chestRevival = (packet[27] & 2) != 0,
+                    truthChest = (packet[27] & 4) != 0,
+                    chestCarrySlot = packet[EnvironmentFlipDirectionOffset],
+                    chestCarryToken = BitConverter.ToUInt32(packet, 32)
+                };
+                return;
+            }
             if (environmentStates.TryGetValue(id, out old))
             {
                 if (old.kind != kind) return;
@@ -2790,6 +2818,12 @@ namespace EtgMultiplayer
             {
                 state.chestCarrySlot = packet[EnvironmentFlipDirectionOffset];
                 state.chestCarryToken = BitConverter.ToUInt32(packet, 32);
+            }
+            else if (kind == EnvironmentChest)
+            {
+                state.chestCarrySlot = old == null ? (byte)0 : old.chestCarrySlot;
+                state.chestCarryToken = old == null ? 0u : old.chestCarryToken;
+                state.chestCarryApplied = old != null && old.chestCarryApplied;
             }
             // A newer accepted revision owns replay, even when it applies immediately.
             // Retaining the older packet would let the deferred drain undo this state.
