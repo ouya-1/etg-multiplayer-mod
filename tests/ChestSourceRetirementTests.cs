@@ -404,6 +404,7 @@ namespace EtgMultiplayer
         private void BroadcastWorldPacket(byte[] packet) { SendWorldPacket(packet, new PeerHandle(-1)); }
         private static int EnvironmentId(byte kind, Component component) { return ComputeEnvironmentId(kind, component); }
         private bool EnvironmentSceneReady() { return true; }
+        private bool ClientRecoveryEnvironmentHeld() { return false; }
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
         private static bool IsColumnTerminalStatus(byte kind, byte status)
         { return kind == EnvironmentColumn ? status == EnvironmentColumnCracked || status == EnvironmentBroken : status == EnvironmentBroken && kind <= EnvironmentObject; }
