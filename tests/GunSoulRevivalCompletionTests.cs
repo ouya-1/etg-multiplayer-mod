@@ -17,13 +17,24 @@ namespace UnityEngine
     }
     public struct Color { }
     public sealed class Transform { public Vector3 position; }
+    public sealed class GameObject { }
+    public static class Time { public static float unscaledTime; }
 }
 
 namespace Dungeonator
 {
     public sealed class RoomHandler { }
     public sealed class DungeonData { public readonly RoomHandler room = new RoomHandler(); }
-    public sealed class Dungeon { public readonly DungeonData data = new DungeonData(); }
+    public sealed class Dungeon
+    {
+        public readonly DungeonData data = new DungeonData();
+        public NativeWorldEndpoint WorldEndpoint;
+        private IEnumerator HandleDarkSoulsReset_CR(PlayerController player, bool dropItems, int cap)
+        {
+            WorldEndpoint = new NativeWorldEndpoint(player);
+            return WorldEndpoint;
+        }
+    }
 }
 
 namespace HarmonyLib
@@ -39,6 +50,7 @@ namespace HarmonyLib
 }
 
 public enum PlayableCharacters { Marine, Robot }
+public enum PlayerInputState { NoInput, AllInput }
 
 public sealed class HealthHaver
 {
@@ -63,7 +75,7 @@ public sealed class NativeYieldEndpoint : IEnumerator, IDisposable
     {
         owner.ObserveScope();
         Moves++;
-        if (Moves == 1) return true;
+        if (Moves == 1 && !(stage == "resurrection" && owner.SynchronousResurrection)) return true;
         if (owner.ThrowStage == stage) throw new InvalidOperationException("native-" + stage + "-failure");
         CompletedBodies++;
         return false;
@@ -71,6 +83,24 @@ public sealed class NativeYieldEndpoint : IEnumerator, IDisposable
 
     public void Reset() { throw new NotSupportedException(); }
     public void Dispose() { owner.ObserveScope(); Disposals++; }
+}
+
+public sealed class NativeWorldEndpoint : IEnumerator, IDisposable
+{
+    private readonly PlayerController player;
+    public int Moves, Disposals, FallDispatches;
+    public NativeWorldEndpoint(PlayerController player) { this.player = player; }
+    public object Current { get { return null; } }
+    public bool MoveNext()
+    {
+        Moves++;
+        if (Moves == 1) return true;
+        FallDispatches++;
+        EtgMultiplayer.EtgMultiplayerPlugin.GunSoulResetFallSpawn(player, 0f);
+        return false;
+    }
+    public void Reset() { throw new NotSupportedException(); }
+    public void Dispose() { Disposals++; }
 }
 
 public sealed class PlayerController
@@ -83,9 +113,11 @@ public sealed class PlayerController
     public IEnumerator ResurrectionWrapper;
     public PlayableCharacters characterIdentity = PlayableCharacters.Robot;
     public bool IsDarkSoulsHollow;
+    public bool SynchronousResurrection;
+    public PlayerInputState CurrentInputState;
     public RoomHandler CurrentRoom;
     public string ThrowStage;
-    public int ContinueCalls, LandingCalls, Reinitializations, Stops;
+    public int ContinueCalls, LandingCalls, Reinitializations, Stops, DirectFallCalls;
 
     public int GetInstanceID() { return 17; }
     public void Reinitialize() { Reinitializations++; }
@@ -116,6 +148,12 @@ public sealed class PlayerController
         return LandingEndpoint;
     }
 
+    public void DoInitialFallSpawn(float delay)
+    {
+        DirectFallCalls++;
+        StartCoroutine(HandleFallSpawn(delay));
+    }
+
     public void StartCoroutine(IEnumerator routine)
     {
         Scheduled.Add(routine);
@@ -140,9 +178,19 @@ public sealed class MainCameraController
 public sealed class GameManager
 {
     public static GameManager Instance;
+    public static bool HasInstance { get { return Instance != null; } }
+    public bool PreventPausing;
+    public int Unpauses;
     public PlayerController PrimaryPlayer = new PlayerController();
     public readonly Dungeon Dungeon = new Dungeon();
     public readonly MainCameraController MainCameraController = new MainCameraController();
+    public void ForceUnpause() { Unpauses++; }
+}
+
+public sealed class Pixelator
+{
+    public static readonly Pixelator Instance = new Pixelator();
+    public void FadeToBlack(float duration, bool reverse) { }
 }
 
 namespace EtgMultiplayer
@@ -170,6 +218,19 @@ namespace EtgMultiplayer
         private int sequenceWrites;
         private readonly List<string> errors = new List<string>();
         private readonly PlayerController previousScope = new PlayerController();
+        private bool IsClient = true, gunSoulWorldRecovering, gunSoulWorldRecoveryReady;
+        private int mySlot = 1, localGunSoulCursedMaximum = 2;
+        private readonly Guid participantId = new Guid("10000000-0000-0000-0000-000000000001");
+        private GunSoulResetPlan gunSoulReset;
+        private IEnumerator gunSoulRoutine;
+        private byte[] pendingGunSoulBonfire;
+        private float gunSoulWorldRequestAt, gunSoulSendAt;
+        private uint gunSoulCompletedSequence = 4, gunSoulWorldOnlineStartSequence;
+        private GunSoulRecovery gunSoulOnlineRevival;
+        private GunSoulResetWire.Frame gunSoulWorldEnd;
+        private readonly HashSet<uint> gunSoulWorldAppliedPlans = new HashSet<uint>();
+        private readonly List<IEnumerator> worldScheduled = new List<IEnumerator>();
+        private int worldStops;
 
         private uint gunSoulPersonalSequence
         {
@@ -180,12 +241,27 @@ namespace EtgMultiplayer
         public static PlayerController ObservedRevivingPlayer { get { return Instance.cookieRevivingPlayer; } }
 
         private void ProtectForRecovery() { }
+        private void RecoverCoopPitFall(PlayerController player) { }
         private void RestoreCoopStatusLayer(PlayerController player) { }
         private void RestoreCoopPlayerNative(PlayerController player, bool heal, bool ownsSnapshot,
             bool damage, bool collisions, Color color, Action validate) { }
         private void SetRecoveryError(string error) { errors.Add(error); }
         private void RequireRecovery(bool condition, string message)
         { if (!condition) throw new InvalidDataException(message); }
+
+        private void StartCoroutine(IEnumerator routine)
+        {
+            worldScheduled.Add(routine);
+            if (!routine.MoveNext()) worldScheduled.Remove(routine);
+        }
+
+        private void StopCoroutine(IEnumerator routine) { worldStops++; worldScheduled.Remove(routine); }
+
+        private void AdvanceWorld()
+        {
+            foreach (IEnumerator routine in new List<IEnumerator>(worldScheduled))
+                if (!routine.MoveNext()) worldScheduled.Remove(routine);
+        }
 
         private static int cases, checks, failures, infrastructure;
         private static string activeCase;
@@ -225,13 +301,23 @@ namespace EtgMultiplayer
             }
             finally
             {
-                try { plugin.ClearGunSoulRecoveryRevival(); }
+                try
+                {
+                    plugin.ClearGunSoulRecoveryRevival();
+                    foreach (IEnumerator routine in plugin.worldScheduled) ((IDisposable)routine).Dispose();
+                    plugin.worldScheduled.Clear();
+                    PlayerController player = GameManager.Instance.PrimaryPlayer;
+                    foreach (IEnumerator routine in player.Scheduled) ((IDisposable)routine).Dispose();
+                    player.Scheduled.Clear();
+                }
                 catch (Exception error)
                 {
                     infrastructure++;
                     Console.WriteLine("ERROR " + name + " :: cleanup " + error);
                 }
             }
+            Console.WriteLine("CASE_RESULT " + name + " checks=" + (checks - checksBefore)
+                + " failures=" + (failures - failuresBefore) + " errors=" + (infrastructure - errorsBefore));
             if (failures == failuresBefore && infrastructure == errorsBefore) Console.WriteLine("PASS " + name);
         }
 
@@ -404,6 +490,180 @@ namespace EtgMultiplayer
             }
         }
 
+        private GunSoulResetPlan StartLive(bool synchronous)
+        {
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            player.SynchronousResurrection = synchronous;
+            gunSoulReset = new GunSoulResetPlan { frame = new GunSoulResetWire.Frame {
+                sequence = 5, phase = 1, selected = 1, members = 3, participant = participantId,
+                deaths = 2, cellX = 10, cellY = 20 } };
+            PrepareGunSoulPlayer();
+            return gunSoulReset;
+        }
+
+        private void StartLiveWorld()
+        {
+            gunSoulReset.frame.phase = 2;
+            gunSoulRoutine = RunGunSoulWorld();
+            StartCoroutine(gunSoulRoutine);
+        }
+
+        private void LiveResurrectionHandoff(bool synchronous)
+        {
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            GunSoulResetPlan plan = StartLive(synchronous);
+            GunSoulRecoveryRevival attempt = gunSoulRecoveryRevival;
+            Check(attempt != null && attempt.saved == null && attempt.resurrection != null
+                && ReferenceEquals(player.ResurrectionWrapper, attempt.resurrection)
+                && attempt.resurrection.completed == synchronous && plan.localReady && plan.receipts[1] == 1,
+                "live prepare captures the actual resurrection wrapper with no saved snapshot");
+            Check(player.ContinueCalls == 1 && player.healthHaver.FullHealCalls == 1 && player.LandingCalls == 0,
+                "phase one performs one native Continue and no landing");
+            BeginGunSoulWorldRecovery();
+            Check(gunSoulWorldRecovering && gunSoulReset == null && ReferenceEquals(gunSoulRecoveryRevival, attempt)
+                && gunSoulWorldOnlineStartSequence == 4 && player.ResurrectionEndpoint.Disposals == (synchronous ? 1 : 0),
+                "Begin preserves the live revival attempt while retiring its reset plan");
+            GunSoulRecovery saved = Snapshot();
+            uint applied;
+            bool ready = Prepare(saved, 5, out applied);
+            Check(player.ContinueCalls == 1 && player.healthHaver.FullHealCalls == 1
+                && ReferenceEquals(gunSoulRecoveryRevival, attempt), "live handoff must not repeat Continue or FullHeal");
+            Check(!ready && applied == 0 && sequenceWrites == 0 && ReferenceEquals(attempt.saved, saved)
+                && attempt.position.x == 10.5f && attempt.position.y == 20.5f,
+                "helper adopts the live attempt and requested recovery result");
+            if (!synchronous)
+            {
+                Check(player.LandingCalls == 0 && !attempt.resurrection.completed,
+                    "yielding resurrection handoff waits before starting landing");
+                player.Advance();
+                ready = Prepare(saved, 5, out applied);
+            }
+            Check(!ready && attempt.resurrection.completed && attempt.landing != null && !attempt.landing.completed
+                && player.LandingCalls == 1 && sequenceWrites == 0, "handoff starts its only landing after resurrection completes");
+            int reinitializations = player.Reinitializations;
+            ready = Prepare(saved, 5, out applied);
+            Check(!ready && player.ContinueCalls == 1 && player.LandingCalls == 1
+                && player.Reinitializations == reinitializations && sequenceWrites == 0,
+                "pending handoff repeats neither native action nor result preparation");
+            player.Advance();
+            Check(attempt.landing.completed && sequenceWrites == 0, "native landing completion alone does not commit the handoff");
+            ready = Prepare(saved, 5, out applied);
+            Check(ready && applied == 5 && sequenceWrites == 1 && sequenceValue == 5,
+                "handoff commits once after both native actions complete");
+            ready = Prepare(saved, 5, out applied);
+            Check(ready && applied == 5 && sequenceWrites == 1 && player.ContinueCalls == 1
+                && player.LandingCalls == 1 && player.healthHaver.FullHealCalls == 1,
+                "completed handoff never repeats native actions or its commit");
+            CheckScopes(player);
+        }
+
+        private void LiveLandingHandoff(bool completedBeforeBegin, bool failLanding)
+        {
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            GunSoulResetPlan plan = StartLive(true);
+            GunSoulRecoveryRevival attempt = gunSoulRecoveryRevival;
+            StartLiveWorld();
+            AdvanceWorld();
+            NativeYieldEndpoint landing = player.LandingEndpoint;
+            Check(plan.localDone && !plan.running && gunSoulRoutine == null && gunSoulWorldAppliedPlans.Contains(5)
+                && landing != null && landing.Moves == 1 && player.LandingCalls == 1,
+                "real world iterator dispatches a live landing before its own completion");
+            Check(player.Scheduled.Count == 1 && landing.CompletedBodies == 0,
+                "live landing is still pending when the world iterator completes");
+            if (completedBeforeBegin) player.Advance();
+            BeginGunSoulWorldRecovery();
+            Check(gunSoulReset == null && ReferenceEquals(gunSoulRecoveryRevival, attempt)
+                && landing.CompletedBodies == (completedBeforeBegin ? 1 : 0)
+                && player.Scheduled.Count == (completedBeforeBegin ? 0 : 1) && gunSoulWorldAppliedPlans.Contains(5),
+                "Begin preserves live landing ownership and completion state");
+            player.transform.position = new Vector3(-5f, -6f, 0f);
+            player.healthHaver.CursedMaximum = 6f;
+            player.healthHaver.Armor = 6f;
+            player.IsDarkSoulsHollow = false;
+            GunSoulRecovery saved = Snapshot();
+            uint applied;
+            int previousReinitializations = player.Reinitializations;
+            int previousCameraForces = GameManager.Instance.MainCameraController.Forces;
+            bool ready = Prepare(saved, 5, out applied);
+            Check(player.ContinueCalls == 1 && player.healthHaver.FullHealCalls == 1 && player.LandingCalls == 1
+                && ReferenceEquals(player.LandingEndpoint, landing) && ReferenceEquals(gunSoulRecoveryRevival, attempt),
+                "live landing handoff must not start a second native action");
+            Check(player.transform.position.x == 10.5f && player.transform.position.y == 20.5f
+                && player.transform.position.z == -0.1f && player.healthHaver.CursedMaximum == 2f
+                && player.IsDarkSoulsHollow && player.healthHaver.Armor == 2f
+                && player.CurrentRoom == GameManager.Instance.Dungeon.data.room && pendingTeleporterJournalPosition == null
+                && player.Reinitializations == previousReinitializations + 1
+                && GameManager.Instance.MainCameraController.Forces == previousCameraForces + 1,
+                "live landing handoff restores rolled back position cap hollow armor and camera");
+            Check(ready == completedBeforeBegin && applied == (completedBeforeBegin ? 5u : 0u)
+                && sequenceWrites == (completedBeforeBegin ? 1 : 0),
+                "recovery commit waits for the retained live landing to finish");
+            int preparedReinitializations = player.Reinitializations;
+            int preparedCameraForces = GameManager.Instance.MainCameraController.Forces;
+            ready = Prepare(saved, 5, out applied);
+            Check(ready == completedBeforeBegin && player.Reinitializations == preparedReinitializations
+                && GameManager.Instance.MainCameraController.Forces == preparedCameraForces
+                && player.LandingCalls == 1 && player.ContinueCalls == 1,
+                "pending handoff does not reinitialize or reinstall the recovery result");
+            if (!completedBeforeBegin)
+            {
+                if (failLanding) player.ThrowStage = "landing";
+                player.Advance();
+                Check(landing.Disposals == 1 && sequenceWrites == 0,
+                    "retained landing exhausts or fails without committing by itself");
+            }
+            ready = Prepare(saved, 5, out applied);
+            if (failLanding)
+            {
+                Check(!ready && applied == 0 && sequenceWrites == 0 && attempt.failed
+                    && errors.Count == 1 && errors[0].Contains("native-landing-failure"),
+                    "failed retained landing cannot commit or disappear as success");
+            }
+            else
+            {
+                Check(ready && applied == 5 && sequenceWrites == 1 && sequenceValue == 5 && errors.Count == 0,
+                    "completed retained landing commits exactly one recovery result");
+            }
+            ready = Prepare(saved, 5, out applied);
+            Check(ready == !failLanding && sequenceWrites == (failLanding ? 0 : 1)
+                && player.ContinueCalls == 1 && player.LandingCalls == 1 && player.healthHaver.FullHealCalls == 1
+                && player.Reinitializations == preparedReinitializations && player.Scheduled.Count == 0,
+                "settled live landing handoff never replays native work or preparation");
+            CheckScopes(player);
+        }
+
+        private void LiveWorldInterrupted()
+        {
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            GunSoulResetPlan plan = StartLive(true);
+            GunSoulRecoveryRevival attempt = gunSoulRecoveryRevival;
+            StartLiveWorld();
+            NativeWorldEndpoint world = GameManager.Instance.Dungeon.WorldEndpoint;
+            Check(plan.running && !plan.localDone && world.Moves == 1 && player.LandingCalls == 0,
+                "world interruption starts before native landing dispatch");
+            BeginGunSoulWorldRecovery();
+            Check(worldStops == 1 && world.Disposals == 1 && !plan.running && !plan.localDone
+                && gunSoulRoutine == null && worldScheduled.Count == 0 && !gunSoulWorldAppliedPlans.Contains(5)
+                && ReferenceEquals(gunSoulRecoveryRevival, attempt),
+                "Begin disposes the interrupted world while preserving the player's revival");
+            BeginGunSoulWorldRecovery();
+            AdvanceWorld();
+            Check(worldStops == 1 && world.Disposals == 1 && world.FallDispatches == 0,
+                "repeated Begin cannot resume or redispose the retired world iterator");
+            GunSoulRecovery saved = Snapshot();
+            uint applied;
+            bool ready = Prepare(saved, 5, out applied);
+            Check(!ready && player.ContinueCalls == 1 && player.healthHaver.FullHealCalls == 1
+                && player.LandingCalls == 1 && sequenceWrites == 0,
+                "recovery starts only the landing missing from the interrupted world");
+            player.Advance();
+            ready = Prepare(saved, 5, out applied);
+            Check(ready && applied == 5 && sequenceWrites == 1 && world.FallDispatches == 0
+                && player.ContinueCalls == 1 && player.LandingCalls == 1,
+                "interrupted world handoff commits once after the missing landing finishes");
+            CheckScopes(player);
+        }
+
         public static int Main()
         {
             Run("staged-completion", plugin => plugin.StagedCompletion());
@@ -417,6 +677,14 @@ namespace EtgMultiplayer
             Run("clear-landing", plugin => plugin.ClearPending(true));
             Run("saved-sequence-equal", plugin => plugin.SavedSequence(5));
             Run("saved-sequence-newer", plugin => plugin.SavedSequence(4));
+            Console.WriteLine("GUNSOUL-REVIVAL-LEGACY cases=" + cases + " checks=" + checks
+                + " failures=" + failures + " errors=" + infrastructure);
+            Run("live-phase1-yield-handoff", plugin => plugin.LiveResurrectionHandoff(false));
+            Run("live-phase1-sync-handoff", plugin => plugin.LiveResurrectionHandoff(true));
+            Run("live-landing-handoff", plugin => plugin.LiveLandingHandoff(false, false));
+            Run("live-landing-complete-handoff", plugin => plugin.LiveLandingHandoff(true, false));
+            Run("live-landing-failure-handoff", plugin => plugin.LiveLandingHandoff(false, true));
+            Run("live-world-interrupted", plugin => plugin.LiveWorldInterrupted());
             Console.WriteLine("GUNSOUL-REVIVAL cases=" + cases + " checks=" + checks
                 + " failures=" + failures + " errors=" + infrastructure);
             return infrastructure != 0 || checks == 0 ? 2 : failures == 0 ? 0 : 1;
