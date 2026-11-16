@@ -45,7 +45,7 @@ try {
     $pieces = [Collections.Generic.List[string]]::new()
     $pieces.Add('using System; using System.Collections.Generic; using System.Reflection; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
     foreach ($entry in @(@('PastSceneOutcomePrefix', 'EtgMultiplayerPastScene.cs'), @('ApplyPastSceneFrame', 'EtgMultiplayerPastScene.cs'),
-            @('OpenClientPastVictoryPage', 'EtgMultiplayerLifecycle.cs'))) {
+            @('OpenClientPastVictoryPage', 'EtgMultiplayerLifecycle.cs'), @('HandlePastScene', 'EtgMultiplayerPastScene.cs'))) {
         $name = $entry[0]
         $matches = [regex]::Matches($sources[$entry[1]], '(?ms)^        (?:public|private) [^\r\n]*\b' + $name + '\([^)]*\).*?^        \}')
         if ($matches.Count -ne 1) { throw "Expected one method: $name" }

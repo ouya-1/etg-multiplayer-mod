@@ -108,7 +108,7 @@ $methodGroups = @{
         'FinalReportsReady', 'HandleFinalStatsReady')
     'EtgMultiplayerLifecycle.cs' = @('CoopVictoryPagePrefix', 'CoopGameOverPrefix',
         'RequestVictorySettlement', 'OpenClientPastVictoryPage', 'RequestNativeGameOver',
-        'OpenRegisteredNativeGameOver', 'StartNativeGameOverSettlement')
+        'OpenRegisteredNativeGameOver', 'StartNativeGameOverSettlement', 'HandleCoopLife', 'LifeIsDown')
     'EtgMultiplayerCombat.cs' = @('FreezeRoomLedger', 'WriteRunStatsRecord', 'ReadRunStatsRecord',
         'WriteRunStatsShares', 'WriteRunStatsCard', 'WriteCardText', 'ReadCardText', 'StatsShareCompare',
         'RoomShareHash', 'CloneRunStats', 'IsFinite')
@@ -131,6 +131,9 @@ foreach ($match in [regex]::Matches($score, '(?ms)^        private const [^\r\n]
 foreach ($match in [regex]::Matches($score, '(?m)^        private (?:long settlementBossesKilled|float settlementDurationSeconds = -1f);')) {
     $pieces.Add($match.Value)
 }
+foreach ($match in [regex]::Matches($sources['EtgMultiplayerLifecycle.cs'], '(?m)^        private const (?:byte Life\w+|int CoopLifeRecordSize|float RescueDuration|string CoopResultsInput) = [^;]+;')) {
+    $pieces.Add($match.Value)
+}
 $packetSize = [regex]::Matches($sources['EtgMultiplayerMod.cs'], '(?m)^        private const int PacketSize = [^;]+;')
 if ($packetSize.Count -ne 1) { throw 'Packet size extraction mismatch' }
 $pieces.Add($packetSize[0].Value)
@@ -140,7 +143,8 @@ foreach ($entry in @(
     @('EtgMultiplayerScoreboard.cs', 'SettlementViewRoom'),
     @('EtgMultiplayerCombat.cs', 'PlayerRunStats'),
     @('EtgMultiplayerCombat.cs', 'RoomLedgerEntry'),
-    @('EtgMultiplayerCombat.cs', 'RoomLedgerShare')
+    @('EtgMultiplayerCombat.cs', 'RoomLedgerShare'),
+    @('EtgMultiplayerLifecycle.cs', 'CoopLife')
 )) {
     $matches = [regex]::Matches($sources[$entry[0]], '(?ms)^        private sealed class ' + $entry[1] + '\b.*?^        \}')
     if ($matches.Count -ne 1) { throw "Class extraction mismatch: $($entry[1])" }
