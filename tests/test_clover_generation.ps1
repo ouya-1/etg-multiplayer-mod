@@ -159,7 +159,8 @@ try {
         '} public partial class ObjectDatabase<T> where T : class {' + (Read-Method $objectDatabaseSource 'InternalGetById') + '}')
     $clover = Join-Path $run 'ActualTeamClover.cs'
     [IO.File]::WriteAllText($clover, [IO.File]::ReadAllText((Join-Path $ProductRoot 'src/EtgMultiplayerClover.cs')))
-    $contracts = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerTransport.cs', 'EtgMultiplayerTransportPolicy.cs') | ForEach-Object {
+    $contracts = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerTransport.cs', 'EtgMultiplayerTransportPolicy.cs',
+        'EtgMultiplayerNpcOxSourceWire.cs', 'EtgMultiplayerNpcTutorialWire.cs', 'EtgMultiplayerBigShotgunWire.cs') | ForEach-Object {
         $copy = Join-Path $run $_
         [IO.File]::WriteAllText($copy, [IO.File]::ReadAllText((Join-Path $ProductRoot ('src/' + $_))))
         $copy
