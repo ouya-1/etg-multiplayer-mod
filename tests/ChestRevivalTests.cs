@@ -495,6 +495,7 @@ namespace EtgMultiplayer
         { throw new NotSupportedException("Personal NPC variant is outside the revival fixture."); }
         public static EtgMultiplayerPlugin Instance;
         private const byte EnvironmentTruthChestUnsealed = 8;
+        private const byte EnvironmentSellPit = 16;
         private bool IsClient { get; set; }
         private bool hosting;
         private bool sessionStarted;
@@ -504,6 +505,7 @@ namespace EtgMultiplayer
         private bool settlementPending;
         private bool settlementFinalized;
         private bool settlementVisible;
+        private bool nativeDeathPageOwnsSettlement;
         private bool panelOpen;
         private Guid participantId;
         private uint statsRevision;
@@ -988,6 +990,8 @@ namespace EtgMultiplayer
 
         private bool EnvironmentReplayAllowed() { return true; }
 
+        private bool ClientRecoveryEnvironmentHeld() { return false; }
+
         private void SendEnvironmentRequest(Component component, byte kind, float damage) { }
 
         private void NotePlayerCurse(int slot, byte value) { }
@@ -1051,6 +1055,12 @@ namespace EtgMultiplayer
 
         private void HandleCursePotState(byte[] packet)
         { throw new NotSupportedException("Curse pot replay is outside the chest revival fixture."); }
+
+        private void SendSellPitSnapshot(EnvironmentState state, byte[] packet)
+        { throw new NotSupportedException("Sell pit delivery is outside the chest revival fixture."); }
+
+        private void HandleSellPitState(byte[] packet)
+        { throw new NotSupportedException("Sell pit replay is outside the chest revival fixture."); }
 
         private void TryReplayDragunBridge(EnvironmentState state) { }
 

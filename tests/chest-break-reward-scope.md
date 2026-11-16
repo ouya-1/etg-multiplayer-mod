@@ -15,9 +15,13 @@
 
 模型不是游戏奖励概率或 Unity 表现模拟；不证明真实开奖分布、音效/动画像素、网络投递、NPC 绑定实现、实际复活血量或客户端破坏时序。它验证实际插入控制流在列明的上下文中跳过自主奖励且保留其他路径。原生锚点与 CLR 模型分别核验，不能将模型当成真实 OnBroken 的执行。
 
+truth 场景在 CLR 模型中固定选择垃圾，仅用于观察这条奖励路径是否被 gate 跳过；不表示原生真相箱必掉垃圾。原生 `Chest.OnBroken` 仍有金垃圾、ChestBrokenImprovementItem 等判断，truth 对局部权重的调整不消除这些分支。本夹具没有执行或复现原生真相箱完整开奖算法。
+
 ## 既有 ChestRevivalTests 维护
 
 扩充上述 Cecil 操作数映射和最小 fake 类型字段。原 `NativeLabelsMatch` 要求输入输出指令数相等，但既有 `CoopChestGameType` 已插入 `ldarg.0`，`m_IsCoopMode` 读取后也插入 `ldarg.0/call CoopChestModeForChest`，新奖励 gate 再插入三条。改为逐原指令验证：只允许这些已知插入和 adapter 替换，所有旧标签仍在对应入口，插入内部不得带绕过入口的标签，原指令顺序和最终指令数量必须精确匹配。保留原调用点的断言，不删除标签检查；不改写既有历史失败或声称本轮修前/修后运行过。
+
+独立执行反馈的 revival 编译失败保留于 `%TEMP%\etgm1171-revival-ae54ab18dd3e41109fa610ef85059278`，当次 compileExit=1、testExit=null。后续仅补外域依赖：结算页归属 bool 默认为 false；卖物坑种类固定为产品值 16，发送/接收桩若被误入即抛出；恢复暂停查询返回 false，表示夹具不处在客户端恢复暂停中。这些桩不验证结算页、卖物坑或恢复机制，原测试断言未改。只交独立执行者重跑受影响 revival；已完成的专用测试不因此重跑。
 
 ## 独立执行
 
