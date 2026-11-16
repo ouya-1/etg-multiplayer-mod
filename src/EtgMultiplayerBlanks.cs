@@ -637,7 +637,11 @@ namespace EtgMultiplayer
                 // Answer from the retained state; never execute twice, never
                 // resurrect a settled id.
                 blankRequestsDuplicate++;
-                SendBlankAck((byte)connection.assignedSlot, txn, decision.State, BlankReasonNone, source);
+                byte status = decision.State == TxnState.Executed ? BlankAckExecuted
+                    : decision.State == TxnState.Accepted || decision.State == TxnState.Executing
+                        ? BlankAckAccepted : BlankAckRejected;
+                SendBlankAck((byte)connection.assignedSlot, txn, status,
+                    status == BlankAckRejected ? BlankReasonStale : BlankReasonNone, source);
                 return;
             }
             if (decision.Outcome == ReceiveOutcome.CoveredNeedsBaseline

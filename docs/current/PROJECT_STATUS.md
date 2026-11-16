@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-[武器](weapon-special-projectile-audit-20261115.md)三十二票含链电；连线/LifeOrb实施，保667/987。[NPC](npc-interaction-audit-20261115.md)二十六票；Blockner309待合，商店/Winchester/鼠戒续审。[流程](multiplayer-flow-audit-20261115.md)换房/Steam1119已合；广播1110待ACK1122，枪魂1117/1118草稿。五FAIL/旧252/49/广播19/2保。main308，全量/跨接力未完、实机未验，安装271。
+[武器](weapon-special-projectile-audit-20261115.md)含链电/连线实施，保667/987。[NPC](npc-interaction-audit-20261115.md)含Blockner；商店/Winchester/鼠戒续审。[流程](multiplayer-flow-audit-20261115.md)换房/Steam1119/ACK1122已合；广播1110待合，枪魂PR1133待测。五FAIL/旧252/49/广播19/2保。源码309，全量/跨接力未完、实机未验，安装271。
