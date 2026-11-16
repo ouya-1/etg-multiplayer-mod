@@ -167,4 +167,4 @@ OpeningTransport尚无manualPeer时F9原可改UDP，旧有效Connected再绑定S
 
 ### #1117/#1118 / PR1133：枪魂个人与世界恢复集成
 
-候选313，CJ16/HCP15，已合最新390范围伤害主线。修未选中waiting卡恢复、本人复活后仍倒地及保护/生命交接、同tick后继结果漏落点、live阶段重复治疗/落地和ghost外观残留、原489实例取回被旧退役标记阻止；独核另发现断线旧plan使主Tick跳过Hello，已交接至现有世界恢复。真实helper/live/断线组合216/0、world接收回放86/0、私人原生取回41/0、online真实ACK18/0、历史schema171/0、商店182/0、save-slot44/0及具名负控；旧FAIL/BLOCKED保留。[详细边界与证据](evidence-gunsoul1117-1118-20261116/verification.md)。两票0/4（+0），实机未验，安装271不动。
+候选313，CJ16/HCP15，已合最新390范围伤害主线。修未选中waiting卡恢复、本人复活后仍倒地及保护/生命交接、同tick后继结果漏落点、live阶段重复治疗/落地和ghost外观残留、原489实例取回被旧退役标记阻止；独核另发现断线旧plan使主Tick跳过Hello，已交接至现有世界恢复。真实helper/live/断线组合216/0、world接收回放86/0、私人原生取回41/0、online真实ACK18/0、历史schema171/0、商店182/0、save-slot44/0及具名负控；旧FAIL/BLOCKED保留。[详细边界与证据](evidence-gunsoul1117-1118-20261116/verification.md)。PR1133已合main `576edd89`，两票按约定关闭并保0/4；实机未验，安装271不动。
