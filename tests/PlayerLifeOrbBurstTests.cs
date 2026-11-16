@@ -454,9 +454,9 @@ public static partial class PlayerLifeOrbBurstTests
             Set(modifier, "m_storedSoulDamage", 10f);
             Set(modifier, "m_lastOwner", player);
             Reload(modifier, player);
-            // A gone replica is still selected by the room adapter; the native
-            // ProcessEnemy predicate rejects it before ApplyDamage, so no hit
-            // can be queued for it.
+            // The room control proves this run queues normally.  The gone actor
+            // reaching the adapter is harmless: ProcessEnemy rejects it before
+            // ApplyDamage, so it cannot add a hit to the pending queue.
             Check(plugin.FixturePendingTarget() == 43 && plugin.FixturePendingCount() == 1,
                 "native-process-enemy-gone-rejected");
         });
@@ -474,6 +474,8 @@ public static partial class PlayerLifeOrbBurstTests
             Set(modifier, "m_storedSoulDamage", 10f);
             Set(modifier, "m_lastOwner", player);
             Reload(modifier, player);
+            // The health-less replica is not selectable for damage; the control
+            // must be the only queued target.
             Check(plugin.FixturePendingTarget() == 44 && plugin.FixturePendingCount() == 1,
                 "native-process-enemy-no-health-rejected");
         });
