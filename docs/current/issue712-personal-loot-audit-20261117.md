@@ -36,9 +36,19 @@ Spice缺桩轮`etgm529-clr-3f6b981b77b1427b827d71710b4cffc3`，最终正控`etgm
 
 ## 相邻审查队列
 
+#712已通过PR1163正常合入main `152d3ac7`，票面S1/S2限定勾选、2/3（本轮+2），S3不勾，按“源码已合入、实机未验”关闭；本地交付树已快进与origin/main相同后开始#1164。主检出历史WIP未动。
+
+### #1164 特殊原件
+
+基线`152d3ac7`，两行改动：`RollRewardPickupId`读取原件quality后，SPECIAL/EXCLUDED直接返回原id；沿外层已有分支保留完整原PickupState。不会再把-50/-100 clamp到COMMON，不扫描普通表或投档位骰，原件id仍按原token缓存；没有将特殊物加入普通候选池。
+
+新增三种kind×两种quality的六case，每个128token×slot0–3×两次，固定普通COMMON/D池非空，因此旧方法必定换件，避免仅靠空池回原件假通过。Jason独立源码/夹具CONFIRMED，未运行测试；原始字段/原状态引用及零表扫描成立。普通资格与档位不改。
+
+Locke独立执行：资格30/0，真实旧`c79c9c9d`同夹具累计15指定失败/0异常（#712旧9+#1164新6，不冒充152d实跑15失败）；Rainbow317/0含个人77/0；完整526源/63PNG/18refs、0错103警告，compiler0。执行原文`%TEMP%/etgm1164-execution-766fc0f0c49d49e68cda5a1f1f270ce6/{eligibility,rainbow,build}.log`；full结果`etgm1164-build-766fc0f0c49d49e68cda5a1f1f270ce6/result.json`。资格/full生成物已清，Rainbow目录`etgm534-clr-766fc0f0c49d49e68cda5a1f1f270ce6`报`OUTPUT_HAS_LIVE_CONSUMER`，保BLOCKED不绕过或续删。S1/S2仅静态/离线；R1原生未验，未WINDOW。
+
 | 范围 | 已核实依据与下一步 |
 |---|---|
-| SPECIAL原件被clamp | WorldLoot原件-50/-100→COMMON；原生Chest生成鼠纸条/垃圾，拟态通过AdditionalSafeItemDrops落地。需独立限定修复及配对Issue/PR；本次候选资格不解决 |
+| SPECIAL原件被clamp | #1164两行保原件修复及独立离线/静核完成，见本节；不冒任务/砸箱完整原生验收 |
 | 席位换人漏份 | materializedSlots按slot；显式离局释放席位，新Guid复用后Backfill跳过，但NetPickup.owner仍旧Guid。需真实方法复现身份替换/同身份重连/失败补发，再改为身份记账 |
 | 同位置token碰撞 | 前缀+半格坐标+kind+id不含原始掉落实例；不同对象可共用缓存。需定向复现并核独立抽取合同，不臆报现场频率 |
 | 客机砸箱 | 原票指出OnBroken本地抽奖；继续对照当前Environment/Chest及已有NPC来源修复，不能沿用旧行号认定仍坏 |

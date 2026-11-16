@@ -80,6 +80,7 @@ $caseNames = @(
     'database-only-303-from-A', 'database-only-303-from-S', 'database-only-305', 'gun-table', 'passive-table', 'active-table',
     'gun-quality', 'passive-quality', 'active-quality', 'common-boundary', 's-boundary',
     'slot0', 'kind4', 'master-round', 'spice-copy', 'spice-candidate',
+    'special-gun', 'special-passive', 'special-active', 'excluded-gun', 'excluded-passive', 'excluded-active',
     'encounter-prerequisites', 'zero-weight', 'negative-weight', 'additional-prerequisites',
     'eligible-entries', 'candidate-filters', 'dedup-exhaustion', 'cached-replay'
 )
@@ -88,7 +89,10 @@ $expectedLegacyFailures = @(
     'database-only-305 | DATABASE_ONLY_SELECTED', 'gun-table | WRONG_REWARD_TABLE',
     'passive-table | WRONG_REWARD_TABLE', 'active-table | WRONG_REWARD_TABLE',
     'zero-weight | NONPOSITIVE_WEIGHT_SELECTED', 'negative-weight | NONPOSITIVE_WEIGHT_SELECTED',
-    'additional-prerequisites | ADDITIONAL_PREREQUISITE_SELECTED'
+    'additional-prerequisites | ADDITIONAL_PREREQUISITE_SELECTED',
+    'special-gun | SPECIAL_SOURCE_REPLACED', 'special-passive | SPECIAL_SOURCE_REPLACED',
+    'special-active | SPECIAL_SOURCE_REPLACED', 'excluded-gun | SPECIAL_SOURCE_REPLACED',
+    'excluded-passive | SPECIAL_SOURCE_REPLACED', 'excluded-active | SPECIAL_SOURCE_REPLACED'
 )
 
 try {
@@ -163,7 +167,7 @@ try {
         $failed = $true
         Write-Output 'FAIL runner | LEGACY_NEGATIVE_CONTROL_NOT_PROVEN'
     } else {
-        Write-Output 'LEGACY_CONTROL EXPECTED_FAILURE exactAssertions=9 errors=0'
+        Write-Output "LEGACY_CONTROL EXPECTED_FAILURE exactAssertions=$($expectedLegacyFailures.Count) errors=0"
     }
 } catch {
     $failed = $true

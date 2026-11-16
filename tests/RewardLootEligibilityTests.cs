@@ -242,6 +242,28 @@ namespace EtgMultiplayer
             Require(!Draw(plugin, source, 2048, "spice-candidate-").Contains(GlobalItemIds.Spice),
                 "SPICE_REROLLED", "ordinary active reward selected SpiceItem");
         }
+        private static void SpecialSource(byte kind, PickupObject.ItemQuality quality)
+        {
+            EtgMultiplayerPlugin plugin = Fresh();
+            Populate(kind, 1);
+            PickupState source = CapturePickupState(Register(243, kind, quality));
+            source.flags = 6;
+            source.ammo = 17;
+            source.clip = 3;
+            source.uses = 7;
+            source.extra.Add("quest-state");
+            for (int tokenIndex = 0; tokenIndex < 128; tokenIndex++)
+            {
+                string token = "special-source-" + tokenIndex;
+                for (int slot = 0; slot <= 3; slot++)
+                    for (int replay = 0; replay < 2; replay++)
+                        Require(ReferenceEquals(source, plugin.RollPersonalRewardState(source, slot, token)),
+                            "SPECIAL_SOURCE_REPLACED", "kind=" + kind + " quality=" + quality + " slot=" + slot);
+            }
+            Require(Traversals() == 0 && GameObject.componentReads == 0 && source.flags == 6
+                && source.ammo == 17 && source.clip == 3 && source.uses == 7 && (string)source.extra[0] == "quest-state",
+                "SPECIAL_SOURCE_STATE_CHANGED", "no ordinary table reads or native state changes");
+        }
         private static void EncounterPrerequisites()
         {
             EtgMultiplayerPlugin plugin = Fresh();
@@ -377,6 +399,12 @@ namespace EtgMultiplayer
                 new KeyValuePair<string, Action>("master-round", delegate { ExactCopy("master-round"); }),
                 new KeyValuePair<string, Action>("spice-copy", delegate { ExactCopy("spice"); }),
                 new KeyValuePair<string, Action>("spice-candidate", SpiceCandidate),
+                new KeyValuePair<string, Action>("special-gun", delegate { SpecialSource(1, PickupObject.ItemQuality.SPECIAL); }),
+                new KeyValuePair<string, Action>("special-passive", delegate { SpecialSource(2, PickupObject.ItemQuality.SPECIAL); }),
+                new KeyValuePair<string, Action>("special-active", delegate { SpecialSource(3, PickupObject.ItemQuality.SPECIAL); }),
+                new KeyValuePair<string, Action>("excluded-gun", delegate { SpecialSource(1, PickupObject.ItemQuality.EXCLUDED); }),
+                new KeyValuePair<string, Action>("excluded-passive", delegate { SpecialSource(2, PickupObject.ItemQuality.EXCLUDED); }),
+                new KeyValuePair<string, Action>("excluded-active", delegate { SpecialSource(3, PickupObject.ItemQuality.EXCLUDED); }),
                 new KeyValuePair<string, Action>("encounter-prerequisites", EncounterPrerequisites),
                 new KeyValuePair<string, Action>("zero-weight", delegate { EntryWeight(0); }),
                 new KeyValuePair<string, Action>("negative-weight", delegate { EntryWeight(-1); }),
