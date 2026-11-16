@@ -1430,6 +1430,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Player mesh hooks failed: " + e); }
                 try { InstallGunPresentationHooks(h); }
                 catch (Exception e) { LogBoth("Gun presentation hooks failed: " + e); }
+                try { InstallBigShotgunPresentationHooks(h); }
+                catch (Exception e) { LogBoth("Big Shotgun presentation hooks failed: " + e); }
                 try { InstallPredatorLockOnHooks(h); }
                 catch (Exception e) { LogBoth("Predator lock-on hooks failed: " + e); }
                 try { InstallPlayerProjectileTargetHooks(h); }
@@ -2031,6 +2033,7 @@ namespace EtgMultiplayer
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             TickPlayerShots(dt);
+            TickBigShotgunPresentation();
             TickPlayerImpactAudio(dt);
             TickPlayerBurnBurst();
             TickPlayerItemPoof();
@@ -5372,6 +5375,7 @@ namespace EtgMultiplayer
             ClearPickupState();
             ClearBlankTransactions();
             ClearActiveItemState();
+            ClearBigShotgunPresentation();
             HideSettlement();
             if (IsClient)
             {
@@ -7175,6 +7179,7 @@ namespace EtgMultiplayer
             else if (type == MsgPickupShareResult) { if (IsClient) HandlePickupShareResult(data); }
             else if (type == MsgPlayerShots) { if (IsClient) HandlePlayerShots(data); }
             else if (type == MsgPlayerShotEnds) { if (IsClient) HandlePlayerShotEnds(data); }
+            else if (type == BigShotgunWire.Message) { if (IsClient) HandleBigShotgunVisual(data); }
             else if (type == CoopPastDuelWire.Message) HandleCoopPastDuel(data);
             else if (type == MsgCorpseState) { if (IsClient) HandleCorpseState(data); }
             else if (type == MsgCorpseRemove) { if (IsClient) HandleCorpseRemove(data); }
@@ -7421,6 +7426,8 @@ namespace EtgMultiplayer
                     return IsCompletePlayerShotPacket(data, false);
                 case MsgPlayerShotEnds:
                     return IsCompletePlayerShotPacket(data, true);
+                case BigShotgunWire.Message:
+                    return BigShotgunWire.Valid(data, ProtocolRevision);
                 case CoopPastDuelWire.Message:
                     return CoopPastDuelWire.IsComplete(data, ProtocolRevision);
                 case MsgPlayerMeshEnds:

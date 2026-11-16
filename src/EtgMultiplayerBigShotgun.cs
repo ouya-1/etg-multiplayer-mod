@@ -119,6 +119,7 @@ namespace EtgMultiplayer
                 && BitConverter.ToUInt32(packet, 12) != 0 && IsFinite(BitConverter.ToSingle(packet, 16))
                 && IsFinite(BitConverter.ToSingle(packet, 20)) && packet[24] == EnvironmentTrapRequest
                 && packet[25] == BigShotgunEnvironmentKind && packet[26] == 0 && packet[27] == 0
+                && IsFinite(BitConverter.ToSingle(packet, 28)) && IsFinite(BitConverter.ToSingle(packet, 32))
                 && IsFinite(BitConverter.ToSingle(packet, 36));
         }
 
@@ -137,7 +138,9 @@ namespace EtgMultiplayer
                 || room.area.basePosition.y != BitConverter.ToInt32(packet, 32)) return EnvironmentAckUnknown;
             Vector2 origin = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
             float radius = BitConverter.ToSingle(packet, 36);
-            if (radius >= 0f && (actor.CenterPosition - origin).sqrMagnitude >= radius * radius) return EnvironmentAckUnknown;
+            if (!IsFinite(radius)
+                || (radius >= 0f && (actor.CenterPosition - origin).sqrMagnitude >= radius * radius))
+                return EnvironmentAckUnknown;
             bigShotgunConsumedEnemies.Add(id);
             EraseBigShotgunEnemy(actor, true, slot);
             return EnvironmentAckApplied;
@@ -154,10 +157,10 @@ namespace EtgMultiplayer
 
         private void EraseBigShotgunEnemy(AIActor actor, bool suppressDeathSounds, int slot)
         {
-            int previousSlot = applyingHitSlot;
-            applyingHitSlot = slot;
+            int previousSlot = applyingEffectAttributionSlot;
+            applyingEffectAttributionSlot = slot;
             try { actor.EraseFromExistence(suppressDeathSounds); }
-            finally { applyingHitSlot = previousSlot; }
+            finally { applyingEffectAttributionSlot = previousSlot; }
         }
 
         private void CompleteBigShotgun(uint transaction, byte status)
@@ -168,22 +171,45 @@ namespace EtgMultiplayer
             if (status != EnvironmentAckApplied || pending.Controller == null || pending.Copy == null)
             {
                 bigShotgunClientTargets.Remove(pending.Enemy);
-                if (pending.Copy != null) UnityEngine.Object.Destroy(pending.Copy.gameObject);
+                if (pending.Copy != null) DestroyBigShotgunSnapshot(pending.Copy);
                 return;
             }
             IEnumerator native = (IEnumerator)BigShotgunSuck.Invoke(pending.Controller, new object[] { null });
-            GameManager.Instance.Dungeon.StartCoroutine(new ScopedNativeIterator<Transform>(native, pending.Copy,
+            IEnumerator scoped = new ScopedNativeIterator<Transform>(native, pending.Copy,
                 delegate { return bigShotgunConfirmedCopy; },
-                delegate(Transform value) { bigShotgunConfirmedCopy = value; }, null));
+                delegate(Transform value) { bigShotgunConfirmedCopy = value; }, null);
+            GameManager.Instance.Dungeon.StartCoroutine(ReleaseBigShotgunMaterial(scoped, pending.Copy));
+        }
+
+        private static IEnumerator ReleaseBigShotgunMaterial(IEnumerator native, Transform copy)
+        {
+            Material material = null;
+            tk2dSprite image = copy.GetComponentInChildren<tk2dSprite>(true);
+            if (image != null && image.renderer != null) material = image.renderer.material;
+            try
+            {
+                while (native.MoveNext()) yield return native.Current;
+            }
+            finally
+            {
+                if (material != null) UnityEngine.Object.Destroy(material);
+            }
         }
 
         private void ClearBigShotgun()
         {
             foreach (PendingBigShotgun pending in pendingBigShotgun.Values)
-                if (pending.Copy != null) UnityEngine.Object.Destroy(pending.Copy.gameObject);
+                if (pending.Copy != null) DestroyBigShotgunSnapshot(pending.Copy);
             pendingBigShotgun.Clear();
             bigShotgunClientTargets.Clear();
             bigShotgunConsumedEnemies.Clear();
+        }
+
+        private static void DestroyBigShotgunSnapshot(Transform copy)
+        {
+            tk2dSprite image = copy.GetComponentInChildren<tk2dSprite>(true);
+            if (image != null && image.renderer != null) UnityEngine.Object.Destroy(image.renderer.material);
+            UnityEngine.Object.Destroy(copy.gameObject);
         }
     }
 }
