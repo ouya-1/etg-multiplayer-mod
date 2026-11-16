@@ -96,6 +96,16 @@ Feynman独立测试、Locke执行、Jason源码/IL/结果回读CONFIRMED。真�
 
 复活首轮因5个外域符号缺失产生6编译错、未执行，保原失败；最小补依赖且不改原断言后140/0。完整526源63PNG18refs编译0错103警告。各产物清理完毕只留轻量结果，范围/路径见[破箱测试](../../tests/chest-break-reward-scope.md)。限定S1/S2，未实机/WINDOW/部署发行，R1不勾。
 
+#1171已PR1175合main `28b6903d`，2/3（本轮+2）关闭并注明源码已合入、实机未验；票面和PR回读，交付树正常快进同origin/main。
+
+### #1172 历史终态收益资格
+
+产品`a19a59f8`三文件27增7删：提交时记录受益Guid（含自然断线保席），显式Release移除其旧资格及ACK；首次发送/重复claim/周期重发统一用sender，为不在集合者缓存slot255/Guid.Empty移除包，原winner/state/packet不动，sale在独立克隆上加表现标记。保地面注销/销毁、grants、持久化后ACK及检查点排空。裸peer虽可能获slot，但主机非空身份仅Hello校验完成才写入并登记participants，无已证实未接纳身份入选，不另加guard。
+
+Mencius测试、Locke执行、Popper独核。最终真实入口组合124/0，真旧四成员124/14、compile0/test1/error=null；14项逐条归因包括旧同Guid重新领取、新身份spread、跨层显式离局及现存副本未销毁。旧新Guid装备不获原winner物品；部分重包断言失败是首次多领累计值，非每包再授予。自然保席跨层未完成收益保持。初版78/2来自错误跨层假设，撤回测试判据但保原失败；修正版121/0和旧121/13也保。范围与路径见[终态测试](../../tests/pickup-outcome-eligibility-scope.md)。
+
+相关Rainbow448/0、Jail92/0、Sell116/0；执行者误重复三组一次，未变输入、不增加覆盖，结果分别保留。完整a19候选526源0错103警告，不冒最终整合编译。UDP显式离局结论不套Steam准入，旧包跨重新接纳全面防重放及主机跨epoch恢复仍不在本票。未实机/WINDOW/部署发行。
+
 审查未完成，不以已闭三票缩小用户目标。下一合法检查点为main `ff415557`及本专题后续文档合入；原主检出旧分支、codegraph.json及历史untracked全部未改。活跃交付工作树留作下一修复输入；测试工作树及初始审查树含历史tracked local，不以worktree remove绕现役prune旧SHA闸，保留并记用途，不触local/正式安装/资源/存档/.codegraph。
 
 文档PR1168已合main `3c1173a0`，三张Issue的closed、2/3复选框与进度正文已回读，隔离树HEAD与origin/main一致。随后仅清理两自有树build内17个已完成API请求草稿的具名命令，在CreateProcess前被自动审批拒绝，仅给`blocked by policy`；整条命令未执行，未做清理、也不把其内路径/owner/进程检查冒记已完成。该清理记BLOCKED，不换shell/拆项/搬移或其他方式重试。相关草稿及本次结尾请求保留作交付记录，旧Spice/Rainbow阻断同样不续删；功能证据不因此更改。

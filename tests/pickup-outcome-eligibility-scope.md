@@ -62,3 +62,15 @@ pwsh -NoProfile -File "$outcomeTests\tests\test_pickup_outcome_eligibility.ps1" 
 ```
 
 每次默认建立唯一 TEMP 输出，保留日志和 result.json，清理仅限当次生成的 projection/exe。测试运行中保持代码冻结；产品若换候选，显式传入新的提交，不把旧固定输入结果归给新候选。
+
+## 实际执行
+
+Locke独立执行，产品固定`a19a59f8`。初版`1fe20c46`当前78/2，失败来自错误要求保留身份跨层退休收益，保原工件，不认作产品缺陷。修正A/B的`6e353473`当前121/0、真旧121/13；新增真实地面副本清物的`ad78eaf8`最终当前124/0、真旧124/14。各compile0，当前test0/旧test1，完整总结、error=null。最终14条具名失败均已逐项回读，不把任意非零当检出。
+
+旧清物失败是winner包使Acquire桩执行、同一对象未销毁，双索引注销和outcome引用释放仍成立；“重复终态后无收益”失败是第一次重入已多领造成累计值超限，不代表每个重包都继续领取。新Guid跨层装备仅包形状失败，未领原winner装备。自然保席跨层、sale和ACK保留通过。
+
+最终输出`%TEMP%/etgm1172-outcome-current-r3-d960daf9a4f24af9a94d56678c582510`与`etgm1172-outcome-legacy-r3-9bfd7416c1c1452da92cb85d4de05627`；初错测`etgm1172-outcome-current-62fbd1d64d9b4610a41d76eaf5ddc3e1`，r2分别`etgm1172-outcome-current-r2-ec88652ea00c4333be2261910e047156`、`etgm1172-outcome-legacy-r2-c0a2ab8c19aa41c59f22e402bd8398ff`。生成物已入口清理，保result/log。
+
+合入main及测试后的相关回归：Rainbow448/0（token42/0、owner89/0、personal77/0）、Jail22case92/0、Sell116/0，均compile/test0。首次输出分别`etgm1172-rainbow-966557837db447da9636d3ff440951f5`、`etgm-npc-jail-key-tests-d5f10dc7a5494b04bfbe7b8dbe030e98`、`etgm-sell-presentation-2323c6f508924d6c9b39ba58b818c6eb`。执行者因交接误解又运行一次，输入未变，重复结果不增加覆盖；目录分别`etgm1172-merged-rainbow-8047b825eadb4b0081ff3c7e89e67d10`、`etgm-npc-jail-key-tests-d346446c37614343ba8ff86eed66b7c9`、`etgm-sell-presentation-d8884ed7879a4ebfb5286c895e6fa0d1`，保记录不继续重跑。
+
+完整候选编译`etgm1172-build-4f65ab4e39cc436e96e383df8c41cd2c`，526源63PNG18refs、0错103警告，sourceHead为a19，不冒最终整合编译。未实机、WINDOW、部署发行。
