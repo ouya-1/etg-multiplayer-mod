@@ -908,6 +908,7 @@ namespace EtgMultiplayer
         // **同一份**代码——否则"换绑后哪些状态被清、哪些被保留"会在两条路径上悄悄分叉。
         private void ResetCurrentClientForReconnect()
         {
+            if (gunSoulReset != null) BeginGunSoulWorldRecovery();
             ClearBossRevival();
             ClearChestRevival();
             SetCoopChestMode(false);
