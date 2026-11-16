@@ -91,11 +91,13 @@ namespace EtgMultiplayer
         private sealed class PickupOutcome
         {
             public byte[] packet;
+            public byte[] removalPacket;
             public PickupState state;
             public Guid winner;
             public byte slot;
             public PickupObject localPickup;
             public float nextSend;
+            public readonly HashSet<Guid> beneficiaries = new HashSet<Guid>();
             public readonly HashSet<Guid> acknowledged = new HashSet<Guid>();
         }
 
@@ -679,15 +681,18 @@ namespace EtgMultiplayer
             outcome.winner = slot <= MaxPeers ? ParticipantForSlot(slot) : Guid.Empty;
             outcome.packet = BuildPickupMessage(MsgPickupRemove, entry.netId, entry.state,
                 entry.position, outcome.winner, slot);
+            if (participantId != Guid.Empty) outcome.beneficiaries.Add(participantId);
+            foreach (Peer participant in participants.Values)
+                if (participant.assignedSlot > 0 && participant.participantId != Guid.Empty)
+                    outcome.beneficiaries.Add(participant.participantId);
+            foreach (Peer peer in peers.Values)
+                if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout && peer.participantId != Guid.Empty)
+                    outcome.beneficiaries.Add(peer.participantId);
             pickupOutcomes[entry.netId] = outcome;
             CommitNpcRewardPickup(entry.pickup);
             UnregisterPickup(entry, slot == 0);
-            if (sellPickupPresentations.ContainsKey(entry.netId))
-            {
-                foreach (Peer peer in peers.Values)
-                    if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout) SendPickupOutcomePacket(outcome.packet, peer);
-            }
-            else BroadcastRunPacket(outcome.packet);
+            foreach (Peer peer in peers.Values)
+                if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout) SendPickupOutcomePacket(outcome.packet, peer);
             if (slot <= MaxPeers) CommitRainbowChoice(entry);
             // P4-7（D21）：本条广播的获胜者是**别人**时，主机自己也要吃"队友加成"。
             // 主机作为获胜者（slot 0）时不调用——它已经在自己那条 `FilterEquipmentPickup`
