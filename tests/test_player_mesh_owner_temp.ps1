@@ -185,7 +185,8 @@ try {
         $spans = [Collections.Generic.List[object]]::new()
         $meshNodes = @(Read-PluginNodes $texts['EtgMultiplayerPlayerMeshes.cs'])
         $meshMembers = @($meshNodes | ForEach-Object { Node-Name $_ } | Where-Object {
-            $_ -notin @('InstallPlayerMeshHooks', 'PlayerTrailStarted', 'ApplyPlayerMeshVisual', 'ResolvePlayerMeshSprite')
+            $_ -notin @('InstallPlayerMeshHooks', 'PlayerTrailStarted', 'PlayerChainLightningLinkUpdated',
+                'PlayerChainLightningLinkClearing', 'ApplyPlayerMeshVisual', 'ResolvePlayerMeshSprite')
         })
         $meshPath = Write-Generated "$control-Mesh.cs" (Wrap-Plugin (Select-Members $texts['EtgMultiplayerPlayerMeshes.cs'] $meshMembers 'src/EtgMultiplayerPlayerMeshes.cs' $spans))
         $leaseMembers = @('PlayerShotOwnerLease', 'playerShotOwners', 'playerShotLifetime', 'PlayerShotPeer',
