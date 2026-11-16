@@ -429,7 +429,7 @@ namespace EtgMultiplayer
                 }
                 else if (request.packet[25] == BigShotgunEnvironmentKind)
                 {
-                    byte answer = ApplyBigShotgunRequest(request.packet);
+                    byte answer = ApplyBigShotgunRequest(request.packet, request.slot);
                     queue.connection.environmentLedger.Update(request.txn, answer);
                     SendEnvironmentAck(request.source, answer, request.txn, BitConverter.ToInt32(request.packet, 8), 0f);
                 }

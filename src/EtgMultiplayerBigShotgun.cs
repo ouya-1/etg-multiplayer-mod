@@ -119,7 +119,7 @@ namespace EtgMultiplayer
                 && IsFinite(BitConverter.ToSingle(packet, 36));
         }
 
-        private byte ApplyBigShotgunRequest(byte[] packet)
+        private byte ApplyBigShotgunRequest(byte[] packet, int slot)
         {
             int id = BitConverter.ToInt32(packet, 8);
             EnemyState enemy;
@@ -136,7 +136,10 @@ namespace EtgMultiplayer
             float radius = BitConverter.ToSingle(packet, 36);
             if (radius >= 0f && (actor.CenterPosition - origin).sqrMagnitude >= radius * radius) return EnvironmentAckUnknown;
             bigShotgunConsumedEnemies.Add(id);
-            actor.EraseFromExistence(true);
+            int previousSlot = applyingHitSlot;
+            applyingHitSlot = slot;
+            try { actor.EraseFromExistence(true); }
+            finally { applyingHitSlot = previousSlot; }
             return EnvironmentAckApplied;
         }
 
