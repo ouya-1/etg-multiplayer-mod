@@ -70,7 +70,9 @@ try {
         'RescueDuration', 'CoopLife', 'coopLives', 'coopLifeRevision', 'receivedCoopLifeRevision', 'hasCoopLifeRevision',
         'GetCoopLife', 'SetLifePhase', 'LifeIsDown', 'CoopSlotConnected', 'TryCoopPosition', 'IsCoopDown', 'CoopTeamWiped', 'CoopSlotSummary',
         'ObserveCoopVitals', 'CoopPlayerDeathPrefix', 'DownLocalPlayer', 'ApplyLocalDowning', 'ProtectCoopPlayer', 'ApplyCoopDowningNative',
-        'ValidateCoopNative', 'ApplyLocalCoopRevival', 'RestoreCoopPlayer', 'CommitCoopRevival', 'BuildCoopLifePacket', 'BroadcastCoopLife', 'HandleCoopLife')
+        'ValidateCoopNative', 'ApplyLocalCoopRevival', 'RestoreCoopPlayer', 'CommitCoopRevival', 'BuildCoopLifePacket', 'BroadcastCoopLife', 'HandleCoopLife',
+        'CoopGameOverPrefix', 'StartNativeGameOverSettlement', 'OpenRegisteredNativeGameOver', 'gameOverRequested',
+        'nativeGameOverEntryPending', 'gameOverRequestFailures', 'gameOverRequests')
     $wantedVitals = @('MsgVitalsReport', 'VitalsEquipBytes', 'VitalsRecordSize', 'VitalsCoreSize', 'PlayerVitals', 'localVitals', 'playerVitals',
         'TickPlayerVitals', 'BuildVitalsReportPacket', 'WriteVitalsRecord', 'WriteVitalsCore', 'WriteVitalsCoreRecord',
         'ReadVitalsRecord', 'ReadVitalsCore', 'ReadVitalsCoreRecord', 'AcceptVitalsReport', 'AcceptPlayerVitals')

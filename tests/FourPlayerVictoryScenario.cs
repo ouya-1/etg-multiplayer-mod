@@ -40,22 +40,19 @@ public sealed partial class FourPlayerScenario
             delegate { return AllMarked("victory-boss-ready"); }, 30f);
         if (failed) yield break;
 
-        if (role == "A")
-        {
-            LichDeathController lich = UnityEngine.Object.FindObjectOfType<LichDeathController>();
-            Check(lich != null && lich.healthHaver != null && lich.healthHaver.IsBoss,
-                "native final Lich is present before direct victory trigger");
-            AmmonomiconController controller = AmmonomiconController.ForceInstance;
-            Check(controller != null, "native Ammonomicon controller is available for victory trigger");
-            if (failed) yield break;
-            // 直接调用游戏自己的胜利结算入口。Harmony 会在这里拦截 true/true，转入
-            // RequestVictorySettlement；原版页面不会打开。这个用例验证的是通关结算入口，
-            // 不把它写成一次真实 Lich 击杀验收。
-            controller.OpenAmmonomicon(true, true);
-            Log("FINAL-VICTORY direct native OpenAmmonomicon(true,true) invoked on authority");
-        }
+        LichDeathController lich = UnityEngine.Object.FindObjectOfType<LichDeathController>();
+        Check(lich != null && lich.healthHaver != null && lich.healthHaver.IsBoss,
+            "native final Lich is present before direct victory trigger on " + role);
+        AmmonomiconController controller = AmmonomiconController.ForceInstance;
+        Check(controller != null, "native Ammonomicon controller is available for victory trigger on " + role);
+        if (failed) yield break;
+        // 直接调用游戏自己的胜利结算入口。每端都验本端原生页与后台共享表；
+        // Harmony 登记原生页 ownership，原版胜利页仍由游戏自己打开。
+        // 这个用例验证的是通关结算入口，不把它写成一次真实 Lich 击杀验收。
+        controller.OpenAmmonomicon(true, true);
+        Log("FINAL-VICTORY direct native OpenAmmonomicon(true,true) invoked on " + role);
 
-        yield return WaitFor("custom victory settlement finalized", delegate
+        yield return WaitFor("native victory settlement finalized", delegate
         {
             return Field<bool>("settlementFinalized");
         }, 120f);
@@ -63,20 +60,24 @@ public sealed partial class FourPlayerScenario
             "native victory entry reaches a finalized multiplayer settlement on " + role);
         Check(Field<byte>("settlementReason") == 2,
             "native victory entry uses settlement reason=通关 on " + role);
-        Check(Field<long>("deathSummaryPagesSeen") == 0,
-            "native victory entry does not open the native death page on " + role);
-        if (role == "A")
-            Check(Field<string>("deathSummaryOpenReport") == "custom-victory",
-                "authority records the custom victory handoff on " + role);
+        Check(Field<long>("deathSummaryPagesSeen") > 0,
+            "native victory entry opens the native death page on " + role);
+        Check(Field<bool>("nativeDeathPageOwnsSettlement") && !Field<bool>("settlementVisible"),
+            "native victory page owns the front UI on " + role);
+        Check(Field<string>("deathSummaryOpenReport") == "native-victory",
+            "each end keeps its native victory page in front on " + role);
         Log("FINAL-VICTORY role=" + role + " finalized=" + Field<bool>("settlementFinalized")
             + " reason=" + Field<byte>("settlementReason") + " nativePages="
-            + Field<long>("deathSummaryPagesSeen") + " report="
-            + Field<string>("deathSummaryOpenReport"));
+            + Field<long>("deathSummaryPagesSeen") + " nativePage="
+            + Field<bool>("nativeDeathPageOwnsSettlement") + " visible="
+            + Field<bool>("settlementVisible") + " report=" + Field<string>("deathSummaryOpenReport"));
         File.WriteAllText(Path.Combine(directory, "final-victory.tsv"),
-            "role\tfinalized\treason\tnativePages\treport\n"
+            "role\tfinalized\treason\tnativePages\tnativePage\tvisible\treport\n"
             + role + "\t" + (Field<bool>("settlementFinalized") ? "1" : "0")
             + "\t" + Field<byte>("settlementReason")
             + "\t" + Field<long>("deathSummaryPagesSeen")
+            + "\t" + (Field<bool>("nativeDeathPageOwnsSettlement") ? "1" : "0")
+            + "\t" + (Field<bool>("settlementVisible") ? "1" : "0")
             + "\t" + Field<string>("deathSummaryOpenReport") + "\n");
         yield return LifeBarrier("final-victory-done");
         yield return Capture("victory-team-settlement");

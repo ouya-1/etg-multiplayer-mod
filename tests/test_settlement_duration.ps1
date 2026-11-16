@@ -36,7 +36,8 @@ $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using System.Collections.Generic; using System.Globalization; using System.Text; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
 $methodGroups = @{
     'EtgMultiplayerScoreboard.cs' = @('FreezeSettlement', 'BuildSettlementPacket', 'SettlementChecksum',
-        'HandleSettlement', 'RepublishSettlement', 'ResetSettlement', 'SettlementViewInputs', 'SettlementNamesVersion',
+        'HandleSettlement', 'RepublishSettlement', 'RecordLocalSettlementDeath', 'ResetSettlement',
+        'SettlementViewInputs', 'SettlementNamesVersion',
         'SettlementWidthBucket', 'SettlementEnsureView', 'SettlementShortName', 'SettlementParticipationText',
         'SettlementBuildView', 'BuildRoomView', 'TryRemoteRoomLedger', 'RebuildRemoteRoomLedger', 'CountBossRooms',
         'RunDurationSeconds', 'SettlementNumber')
@@ -54,7 +55,7 @@ foreach ($file in $methodGroups.Keys) {
 }
 foreach ($match in [regex]::Matches($combat, '(?ms)^        (?:private|public) const [^\r\n]*\b(?:Stats\w+|SettlementPacketFits) = [^;]+;')) { $pieces.Add($match.Value) }
 foreach ($match in [regex]::Matches($score, '(?ms)^        private const [^\r\n]*\bSettlement\w+ = [^;]+;')) { $pieces.Add($match.Value) }
-foreach ($match in [regex]::Matches($score, '(?m)^        private (?:float settlementDurationSeconds = -1f|long settlementBossesKilled);')) { $pieces.Add($match.Value) }
+foreach ($match in [regex]::Matches($score, '(?m)^        private (?:bool settlementDeathRecorded|float settlementDurationSeconds = -1f|long settlementBossesKilled);')) { $pieces.Add($match.Value) }
 foreach ($entry in @(
     @('EtgMultiplayerScoreboard.cs', 'SettlementViewModel'), @('EtgMultiplayerScoreboard.cs', 'SettlementViewRow'),
     @('EtgMultiplayerScoreboard.cs', 'SettlementViewRoom'), @('EtgMultiplayerCombat.cs', 'PlayerRunStats'),

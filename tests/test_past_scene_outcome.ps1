@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$SourceDirectory = (Join-Path (Split-Path $PSScriptRoot -Parent) 'src'),
     [string]$BaselineRevision = '',
-    [switch]$ExpectRegression
+    [switch]$ExpectRegression,
+    [ValidateSet('none', 'warp-loading-reset')][string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
@@ -26,17 +27,27 @@ $testExit = -1
 $testOutput = @()
 try {
     $sources = @{}
-    foreach ($name in @('EtgMultiplayerPastScene.cs', 'EtgMultiplayerPastSceneWire.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs')) {
+    foreach ($name in @('EtgMultiplayerPastScene.cs', 'EtgMultiplayerLifecycle.cs', 'EtgMultiplayerPastSceneWire.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs')) {
         $sources[$name] = if ($BaselineRevision) {
             $text = & git -C $sourceProject show ($BaselineRevision + ':src/' + $name)
             if ($LASTEXITCODE -ne 0) { throw "Cannot read baseline $name" }
             $text -join "`n"
         } else { [IO.File]::ReadAllText((Join-Path $source $name)) }
     }
+    if ($NegativeControl -eq 'warp-loading-reset') {
+        $needle = "pastSceneApplyingControl = false;`n                    return;`n                }"
+        if ([regex]::Matches($sources['EtgMultiplayerPastScene.cs'], [regex]::Escape($needle)).Count -ne 1) {
+            throw 'Warp loading reset mutation target missing'
+        }
+        $sources['EtgMultiplayerPastScene.cs'] = $sources['EtgMultiplayerPastScene.cs'].Replace($needle,
+            "return;`n                    return;`n                }")
+    }
     $pieces = [Collections.Generic.List[string]]::new()
     $pieces.Add('using System; using System.Collections.Generic; using System.Reflection; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
-    foreach ($name in @('PastSceneOutcomePrefix', 'ApplyPastSceneFrame')) {
-        $matches = [regex]::Matches($sources['EtgMultiplayerPastScene.cs'], '(?ms)^        (?:public|private) [^\r\n]*\b' + $name + '\([^)]*\).*?^        \}')
+    foreach ($entry in @(@('PastSceneOutcomePrefix', 'EtgMultiplayerPastScene.cs'), @('ApplyPastSceneFrame', 'EtgMultiplayerPastScene.cs'),
+            @('OpenClientPastVictoryPage', 'EtgMultiplayerLifecycle.cs'))) {
+        $name = $entry[0]
+        $matches = [regex]::Matches($sources[$entry[1]], '(?ms)^        (?:public|private) [^\r\n]*\b' + $name + '\([^)]*\).*?^        \}')
         if ($matches.Count -ne 1) { throw "Expected one method: $name" }
         $pieces.Add($matches[0].Value)
     }
@@ -73,7 +84,8 @@ try {
         sourceHead = $(if ($BaselineRevision) { $BaselineRevision } else { & git -C $sourceProject rev-parse HEAD })
         sourceDirectory = $source
         sourceMode = $(if ($BaselineRevision) { 'COMMITTED_BASELINE' } else { 'CURRENT_WORKTREE' })
-        scope = 'Actual prefix, complete frame consumer and wire codecs; game objects, visual work, settlement request and network are stand-ins'
+        negativeControl = $NegativeControl
+        scope = 'Actual prefix, complete frame consumer, client native-page opener and wire codecs; game objects, visual work, settlement request and network are stand-ins'
         native = $false; window = 'NOT_USED'; compileExit = $compileExit; testExit = $testExit
         checks = $(if ($summary.Success) { [int]$summary.Groups[1].Value } else { 0 })
         failures = $(if ($summary.Success) { [int]$summary.Groups[2].Value } else { $null })
@@ -84,4 +96,10 @@ try {
 if (-not $summary.Success) { throw 'Missing result' }
 if ($ExpectRegression) {
     if ($testExit -eq 0 -or [int]$summary.Groups[2].Value -eq 0) { throw 'Baseline regression not observed' }
+} elseif ($NegativeControl -ne 'none') {
+    if ($testExit -ne 1 -or [int]$summary.Groups[2].Value -eq 0) { throw 'Negative control did not fail' }
+    foreach ($expected in @('FAIL discarded Warp during loading releases the control allowance',
+        'FAIL discarded Warp cannot admit a later local victory')) {
+        if (-not (($testOutput -join "`n").Contains($expected))) { throw "Negative control missed: $expected" }
+    }
 } elseif ($testExit -ne 0 -or [int]$summary.Groups[2].Value -ne 0) { throw 'Past scene outcome tests failed' }

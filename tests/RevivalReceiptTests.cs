@@ -56,6 +56,9 @@ public sealed class RevivalReceiptTests
     private sealed class Vitals { public int deaths = 2; }
     private Vitals localVitals = new Vitals();
     private bool localDowned = true, settlementFinalized, settlementPending, settlementVisible, panelOpen;
+    private bool nativeDeathPageOwnsSettlement;
+    private bool victorySettlementRequested;
+    private float settlementDrainStarted = -1f, closingStableSince = -1f;
     private bool hasCoopLifeRevision, blockedRestore, IsClient = true;
     private bool vitalsReady = true;
     private uint receivedCoopLifeRevision;
@@ -115,6 +118,7 @@ public sealed class RevivalReceiptTests
         packet[4] = MsgCoopLife;
         packet[6] = 1;
         Array.Copy(BitConverter.GetBytes(revision), 0, packet, 8, 4);
+        Array.Copy(BitConverter.GetBytes(3), 0, packet, 12, 4);
         packet[16] = 1;
         packet[17] = phase;
         packet[18] = 0;

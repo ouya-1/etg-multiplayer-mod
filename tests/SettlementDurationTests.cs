@@ -6,6 +6,18 @@ using System.Reflection;
 namespace EtgMultiplayer
 {
     public struct Vector2 { public static Vector2 zero; }
+    public sealed class GameManager
+    {
+        public enum LevelOverrideState { NONE }
+        public static GameManager Instance = new GameManager();
+        public LevelOverrideState CurrentLevelOverrideState;
+    }
+    public sealed class GameStatsManager
+    {
+        public static GameStatsManager Instance = new GameStatsManager();
+        public void RegisterStatChange(TrackedStats stat, float amount) { }
+    }
+    public enum TrackedStats { NUMBER_DEATHS }
     public static class Screen { public static int width = 1280; }
     public static class Time { public static float unscaledTime; }
     public static class Mathf
@@ -79,6 +91,7 @@ namespace EtgMultiplayer
         private void LogRunStatsShares() { }
         private void EndHostCheckpoint() { }
         private void FreezeLocalRunControls() { }
+        private Guid participantId;
         private void BroadcastRunPacket(byte[] packet) { }
         private void BroadcastCoopLife() { }
         private void SendSettlementAck() { ackCalls++; }

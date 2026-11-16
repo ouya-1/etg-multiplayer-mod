@@ -382,7 +382,8 @@ public sealed partial class RealPlayProbe
     private bool FullRunRushTerminal(RoomHandler room)
     {
         return FullRunRushVictoryOwnsInput(room) && Field<bool>("settlementFinalized")
-            && Field<byte>("settlementReason") == 2 && Field<bool>("settlementVisible");
+            && Field<byte>("settlementReason") == 2 && !Field<bool>("settlementVisible")
+            && Field<bool>("nativeDeathPageOwnsSettlement");
     }
 
     private void WriteFullRunRushBosses()

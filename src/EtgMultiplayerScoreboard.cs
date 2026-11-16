@@ -107,8 +107,9 @@ namespace EtgMultiplayer
         private bool settlementVisible;
         private bool settlementDeathRecorded;
         // 用户 2026-09-18：**全灭之后看的是游戏自己那本结算页**，不是这张自绘面板。
-        // 交棒发生在 `RequestNativeGameOver`（全灭时我们主动走 `DoGameOver`），从那一刻起这一局
-        // 就不再显示自绘面板——只关显示，**结算协议本身照旧跑**（身份、校验和、逐端确认都还是
+        // 交棒发生在 `StartNativeGameOverSettlement`（全灭登记/玩家死亡边沿主动走
+        // `DoGameOver`），从那一刻起这一局就不再显示自绘面板——只关显示，
+        // **结算协议本身照旧跑**（身份、校验和、逐端确认都还是
         // 要被夹具断言的）。只加"原生页开着就让位"是不够的：全灭那一刻原生页还没开出来，
         // 自绘面板会先弹出来、而且不会再让开。
         private bool nativeDeathPageOwnsSettlement;
@@ -906,6 +907,9 @@ namespace EtgMultiplayer
         {
             if (IsClient || settlementPending || settlementFinalized) return;
             settlementPending = true;
+            // BeginSettlement is also reached from the host-only fallback when
+            // the native result book already owns the screen.  Preserve that
+            // ownership instead of popping the custom page over it.
             settlementVisible = !nativeDeathPageOwnsSettlement;
             panelOpen = false;
             settlementReason = reason;
@@ -1048,7 +1052,6 @@ namespace EtgMultiplayer
             finalSettlementPacket = BuildSettlementPacket();
             settlementChecksum = SettlementChecksum(finalSettlementPacket);
             EndHostCheckpoint();
-            FreezeLocalRunControls();
             BroadcastRunPacket(finalSettlementPacket);
             BroadcastCoopLife();
             LogBoth("Final settlement frozen id=" + settlementId.ToString("N") + " revision="
@@ -1206,7 +1209,6 @@ namespace EtgMultiplayer
             settlementVisible = !nativeDeathPageOwnsSettlement;
             panelOpen = false;
             RecordLocalSettlementDeath();
-            FreezeLocalRunControls();
             SendSettlementAck();
             LogBoth("Final settlement received id=" + settlementId.ToString("N") + " revision="
                 + revision + " freezeTick=" + settlementFreezeTick + " commitCut="
@@ -1411,7 +1413,10 @@ namespace EtgMultiplayer
                 // 批处理中；卡片绘制阶段只读取已经完成的 RenderTexture。
                 PrepareSettlementItemIcons();
             }
-            if (settlementFinalized && LocalVitalsReady()) FreezeLocalRunControls();
+            // The native result book owns movement and input once it is open.
+            // Do not add a second input override on top of it.
+            if (settlementFinalized && LocalVitalsReady() && !nativeDeathPageOwnsSettlement)
+                FreezeLocalRunControls();
             if (IsClient)
             {
                 if (!settlementPending || settlementFinalized || !LocalVitalsReady()
