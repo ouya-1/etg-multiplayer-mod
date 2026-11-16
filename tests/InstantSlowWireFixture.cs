@@ -153,6 +153,19 @@ namespace EtgMultiplayer
             return actor;
         }
 
+        private static byte[] WrapForRetire(byte[] inner)
+        {
+            byte[] wrapped = new byte[36 + inner.Length];
+            BitConverter.GetBytes(0x4D475445u).CopyTo(wrapped, 0);
+            wrapped[4] = 0x0F;
+            wrapped[5] = 2;
+            BitConverter.GetBytes((ushort)4).CopyTo(wrapped, 6);
+            BitConverter.GetBytes(1u).CopyTo(wrapped, 8);
+            BitConverter.GetBytes((ushort)inner.Length).CopyTo(wrapped, 32);
+            Array.Copy(inner, 0, wrapped, 36, inner.Length);
+            return wrapped;
+        }
+
         private void AddPeer(int slot, int handle)
         {
             peers[new PeerHandle { Value = handle }] = new Peer { assignedSlot = slot };
@@ -316,9 +329,41 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Fresh(true, false);
             AIActor actor = plugin.AddEnemy(17, 4);
             plugin.SubmitInstantSlow(actor, 0f, 1f, 0f, 0.5f);
+            byte[] wrapped = WrapForRetire(plugin.sent[0]);
+            plugin.sent[0] = wrapped;
+            plugin.pendingInstantSlow[BitConverter.ToUInt32(wrapped, 36 + 8)].packet = wrapped;
             plugin.HandleInstantSlow(Frame(0, 101u, 17, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
             Require(plugin.pendingInstantSlow.Count == 0,
                 "host answer with the host's own sequence left the client request retrying");
+        }
+
+        private static void ClientAcceptsRelayedClientSource()
+        {
+            EtgMultiplayerPlugin plugin = Fresh(true, false);
+            AIActor actor = plugin.AddEnemy(21, 4);
+            plugin.AddPeer(0, 200);
+            plugin.AddPeer(2, 202);
+            plugin.HandleInstantSlow(Frame(2, 70u, 21, 4, 0f, 1f, 0f, 0.5f),
+                new PeerHandle { Value = 202 });
+            Require(plugin.instantSlowClientApplied == 1 && plugin.instantSlowInvalid == 0,
+                "client rejected the host relay of another player's slow");
+            plugin.HandleInstantSlow(Frame(2, 71u, 21, 4, 0f, 1f, 0f, 0.5f),
+                new PeerHandle { Value = 200 });
+            Require(plugin.instantSlowClientApplied == 1,
+                "client accepted a relay attributed to the wrong source");
+        }
+
+        private static void ClientExpiryCountsOnce()
+        {
+            EtgMultiplayerPlugin plugin = Fresh(true, false);
+            AIActor actor = plugin.AddEnemy(22, 4);
+            Time.unscaledTime = 0f;
+            plugin.SubmitInstantSlow(actor, 0f, 1f, 0f, 0.5f);
+            Time.unscaledTime = 4.1f;
+            plugin.TickInstantSlow();
+            plugin.TickInstantSlow();
+            Require(plugin.pendingInstantSlow.Count == 0 && plugin.instantSlowRejectedClient == 1,
+                "expired request was counted more than once or retained");
         }
 
         private static void ClientApplyKeepsOtherTargets()
@@ -448,6 +493,8 @@ namespace EtgMultiplayer
             Check("client-receive-and-dedupe", ClientReceive);
             Check("client-apply-clears-retry", ClientApplyClearsRetry);
             Check("client-answer-clears-retry-across-sequences", ClientApplyClearsRetryForForeignSequence);
+            Check("client-accepts-relayed-client-source", ClientAcceptsRelayedClientSource);
+            Check("client-expiry-counts-once", ClientExpiryCountsOnce);
             Check("client-answer-keeps-other-targets", ClientApplyKeepsOtherTargets);
             Check("client-answer-keeps-repeated-same-target", ClientApplyKeepsRepeatedRequestForSameTarget);
             Check("stale-sequence", StaleSequence);

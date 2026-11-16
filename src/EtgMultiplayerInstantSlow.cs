@@ -107,14 +107,6 @@ namespace EtgMultiplayer
                 }
             }
             for (int i = 0; i < done.Count; i++) pendingInstantSlow.Remove(done[i]);
-            if (PendingInstantSlowExpired()) instantSlowRejectedClient++;
-        }
-
-        private bool PendingInstantSlowExpired()
-        {
-            foreach (InstantSlowPending pending in pendingInstantSlow.Values)
-                if (Time.unscaledTime >= pending.expires) return true;
-            return false;
         }
 
         private uint NextInstantSlowSequence()
@@ -140,7 +132,13 @@ namespace EtgMultiplayer
             if (!InstantSlowWire.Read(packet, out frame)) { instantSlowInvalid++; return; }
             if (IsClient)
             {
-                if (frame.Slot != 0 || frame.Floor != myFloor) { instantSlowInvalid++; return; }
+                if (frame.Floor != myFloor) { instantSlowInvalid++; return; }
+                if (frame.Slot != 0)
+                {
+                    Peer relaySource;
+                    if (!peers.TryGetValue(source, out relaySource)
+                        || relaySource.assignedSlot != frame.Slot) { instantSlowInvalid++; return; }
+                }
                 RetireInstantSlowRequest(frame);
                 ApplyInstantSlow(frame, myFloor);
                 return;
@@ -161,17 +159,32 @@ namespace EtgMultiplayer
             List<uint> done = new List<uint>();
             foreach (KeyValuePair<uint, InstantSlowPending> pair in pendingInstantSlow)
             {
-                byte[] packet = pair.Value.packet;
-                if (packet != null && packet.Length == InstantSlowWire.Size
-                    && BitConverter.ToUInt16(packet, InstantSlowWire.EnemyIdOffset)
-                        == unchecked((ushort)frame.EnemyId)
-                    && BitConverter.ToSingle(packet, InstantSlowWire.InTimeOffset) == frame.InTime
-                    && BitConverter.ToSingle(packet, InstantSlowWire.HoldTimeOffset) == frame.HoldTime
-                    && BitConverter.ToSingle(packet, InstantSlowWire.OutTimeOffset) == frame.OutTime
-                    && BitConverter.ToSingle(packet, InstantSlowWire.ModifierOffset) == frame.Modifier)
-                    done.Add(pair.Key);
+                byte[] wrapped = pair.Value.packet;
+                if (wrapped == null) continue;
+                byte[] inner = UnwrapInstantSlowForRetire(wrapped);
+                if (inner == null || BitConverter.ToUInt16(inner, InstantSlowWire.EnemyIdOffset)
+                        != unchecked((ushort)frame.EnemyId)
+                    || BitConverter.ToSingle(inner, InstantSlowWire.InTimeOffset) != frame.InTime
+                    || BitConverter.ToSingle(inner, InstantSlowWire.HoldTimeOffset) != frame.HoldTime
+                    || BitConverter.ToSingle(inner, InstantSlowWire.OutTimeOffset) != frame.OutTime
+                    || BitConverter.ToSingle(inner, InstantSlowWire.ModifierOffset) != frame.Modifier)
+                    continue;
+                done.Add(pair.Key);
             }
             for (int i = 0; i < done.Count; i++) pendingInstantSlow.Remove(done[i]);
+        }
+
+        private static byte[] UnwrapInstantSlowForRetire(byte[] wrapped)
+        {
+            if (wrapped.Length == InstantSlowWire.Size) return wrapped;
+            WireEnvelope envelope;
+            string error;
+            if (!EnvelopeCodec.TryRead(wrapped, wrapped.Length, out envelope, out error)
+                || envelope.InnerLength != InstantSlowWire.Size)
+                return null;
+            byte[] inner = new byte[InstantSlowWire.Size];
+            Array.Copy(wrapped, envelope.InnerOffset, inner, 0, inner.Length);
+            return inner;
         }
 
         private bool ApplyInstantSlow(InstantSlowFrame frame, int expectedFloor)
