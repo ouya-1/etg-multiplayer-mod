@@ -24,6 +24,8 @@
 
 ## 本轮修复范围
 
+#1142 / PR1143从0bdd6c6c接续390强档一次范围伤害，限定源码/离线3/3（+3），待合关。真实资源1.5秒/耗弹3/半径10，私有房间表漏副本与projectile来源不上报两缺口成立。产品1edea2ed只替真实MoveNext查询及伤害callback，0x20保持实际ModifiedDamage/类型与宿主inline/deferred原判据，不重复Boss倍率；保一帧yield/VFX/径向/DieInAir，compat312、32B/wire255。组合1bfddcbd主控专测30/0、真基线19精确失败/11通过、相邻链电24/相机18/爆炸22全过，516源编译0错误/103警告，产品/夹具分开独核接受。爆炸首轮边界缺IsNormalEnemy编译失败及作者旧失败保。真实径向Thunderstrike已有Owner/Shooter/捕获/ChainBullets，不重做；Mono仅只读IL、CLR不代Unity/像素/真实网络。[执行与边界](evidence-weapon-special-20261115/instant-effect-1142.md)。
+
 #1104客机原生玩家爆炸直接伤害已由[PR1105](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1105)合入accfda63，3/3（+3）关闭，compat305/plugin0.305.0。三处实际调用绑定来源，ScopedNativeIterator延续，直接engaged/ApplyDamage调用边限定；snap0x80与EnemyHit0x04、inline/deferred保持实际爆炸参数且不加玩家Boss倍率。原夹具枚举偏差已修，r2当前22/0、真基线15指定失败；presence1331/0、height30/0、独核及最终503源编译完成。源码已合入、实机未验；Goop/击退/状态效果、真实HealthHaver副作用及已发run-scope跨层边界不冒修复。
 
 #1112链反应与#1113持续口焰已由[PR1114](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1114)合入36ddf424，各3/3（+3）关闭。Chain仅替DoChain查询，真实命中回调18/0、真基线五指定失败；口焰当前28/0、真基线14失败、初版10失败，Presentation104/0。产品/夹具独核、相邻Homing10/Bore16/Spawn16零失败，保并行医生后最终505源编译完成（compat306）。维护补空安装依赖不代Chain行为。源码已合入、实机未验；390径向来源和595连续池为独立资源证据，不代像素或完整玩法。

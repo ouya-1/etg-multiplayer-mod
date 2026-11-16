@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-[武器](weapon-special-projectile-audit-20261115.md)PR1140/1141已合；25/0、23/0、负控、515源编译通过；0/3及667/987/清理阻断保。[NPC](npc-interaction-audit-20261115.md)二十八票合关；商店0/4、鼠戒/教程3/3，实机/schema未验，续Winchester/Synergrace。[流程](multiplayer-flow-audit-20261115.md)Steam1119/ACK1122已合；广播1110待合，枪魂PR1133待测。五FAIL/旧252/49/广播19/2保。源码311，全量未完、实机未验，安装271。
+[武器](weapon-special-projectile-audit-20261115.md)PR1140/1141已合；390/PR1143限定3/3待合，30/0/真基线/邻测/516源编译/独核完成；667/987/清理阻断保。[NPC](npc-interaction-audit-20261115.md)二十八票合关；商店0/4、鼠戒/教程3/3，实机/schema未验，续Winchester/Synergrace。[流程](multiplayer-flow-audit-20261115.md)Steam1119/ACK1122已合；广播1110待合，枪魂PR1133待测。五FAIL/旧252/49/广播19/2保。候选312，全量未完、实机未验，安装271。

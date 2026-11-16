@@ -128,8 +128,20 @@ try {
     }
     $mod = Product 'EtgMultiplayerMod.cs'
     $pieces = [Collections.Generic.List[string]]::new()
+    if ((Product 'EtgMultiplayerCombat.cs').Contains('private void HandleEnemyHitAck(')) {
+        $selections['EtgMultiplayerCombat.cs'] += 'HandleEnemyHitAck'
+    }
     foreach ($file in $selections.Keys) {
         foreach ($piece in (Members (Product $file) "src/$file" 'EtgMultiplayerPlugin' $selections[$file])) { $pieces.Add($piece) }
+    }
+    foreach ($damageKind in @('LifeOrbBurst', 'InstantEffect')) {
+        $constant = 'EnemyHitNativePlayer' + $damageKind
+        if (-not (Product 'EtgMultiplayerCombat.cs').Contains($constant)) { continue }
+        $file = if ($damageKind -eq 'LifeOrbBurst') { 'EtgMultiplayerPlayerLifeOrbBurst.cs' }
+            else { 'EtgMultiplayerPlayerInstantEffectDamage.cs' }
+        foreach ($piece in (Members (Product $file) "src/$file" 'EtgMultiplayerPlugin' @($constant))) {
+            $pieces.Add($piece)
+        }
     }
     $root = Root $mod 'src/EtgMultiplayerMod.cs'
     $acks = @($root.DescendantNodes() | Where-Object {
