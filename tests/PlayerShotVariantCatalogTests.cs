@@ -47,7 +47,7 @@ public class BeamController { }
 public class ChainLightningModifier
 {
     public Projectile projectile;
-    public Projectile LinkVFXPrefab;
+    public GameObject LinkVFXPrefab;
 }
 public class Projectile
 {
@@ -338,8 +338,8 @@ namespace EtgMultiplayer
             Check(found && ReferenceEquals(plugin.ResolvePlayerMeshSprite(captured.frame).Collection, trails), "395-trail-capture-and-resolve");
 
 #if LINK_MESH_1131
-            Projectile linkPrefab = Prefab("ChainLink_LinkVFX", 601,
-                new tk2dTiledSprite { Collection = trails, spriteId = 359 });
+            GameObject linkPrefab = new GameObject { name = "ChainLink_LinkVFX",
+                component = new tk2dTiledSprite { Collection = trails, spriteId = 359 } };
             Projectile chain = Prefab("ChainLink_Projectile", 602);
             chain.chainLightning = new ChainLightningModifier { LinkVFXPrefab = linkPrefab };
             AddGun(401, chain);

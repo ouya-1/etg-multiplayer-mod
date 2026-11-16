@@ -49,7 +49,7 @@ public class tk2dSprite : tk2dBaseSprite { }
 public class ChainLightningModifier
 {
     public Projectile projectile;
-    public Projectile LinkVFXPrefab;
+    public GameObject LinkVFXPrefab;
 }
 
 namespace EtgMultiplayer

@@ -241,7 +241,7 @@ public sealed partial class RuntimeSmokeTests
                 Invoke("ClearPlayerMeshState");
                 Invoke("HandlePlayerMesh", f10);
                 byte[] conflict = (byte[])f10.Clone();
-                Put(conflict, 56, BitConverter.GetBytes((short)1234));
+                Put(conflict, 64, BitConverter.GetBytes((short)1234));
                 Check(!(bool)Invoke("HandlePlayerMesh", conflict) && PickupMap("pendingPlayerMeshes").Count == 0
                     && MeshSlotBytes("pendingPlayerMeshBytes") == 0 && MeshSlotBytes("meshConflictRejects") == 1,
                     "a same-index conflicting fragment rejects its frame instead of being counted twice");

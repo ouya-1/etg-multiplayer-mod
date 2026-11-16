@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
@@ -570,7 +570,7 @@ public sealed partial class FourPlayerScenario
         MeshInvoke("HandlePlayerMesh", f10);
         long conflicts = MeshCounter("meshConflictRejects");
         byte[] conflict = (byte[])f10.Clone();
-        Array.Copy(BitConverter.GetBytes((short)1234), 0, conflict, 56, 2);
+        Array.Copy(BitConverter.GetBytes((short)1234), 0, conflict, 64, 2);
         Check(!(bool)MeshInvoke("HandlePlayerMesh", conflict)
             && MeshSlotFrame("pendingPlayerMeshes", target, id) == null && MeshCounter("pendingPlayerMeshBytes") == 0
             && MeshCounter("meshConflictRejects") == conflicts + 1,
