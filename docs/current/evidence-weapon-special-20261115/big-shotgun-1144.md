@@ -1,6 +1,6 @@
-# 601吸入权威与真实表现候选
+# 601吸入权威与真实表现
 
-refs #1144 / 草稿PR1145，基线fe17b23f，首版玩法9fe92bfd。当前进度：已勾0/4（本轮+0），实施/验证中，不实机/部署/发行。源码候选compat313/plugin0.313.0/wire255，正式271/发行284不动。
+refs #1144 / PR1145已合入e420d3ca，基线fe17b23f，首版玩法9fe92bfd。当前进度：已勾3/4（本轮+0），源码已合入、Issue已关闭、实机未验，不部署/发行。源码compat313/plugin0.313.0/wire255，正式271/发行284不动。
 
 ## 来源和旧证据
 
@@ -32,7 +32,7 @@ refs #1144 / 草稿PR1145，基线fe17b23f，首版玩法9fe92bfd。当前进度
 
 ## 已执行与未验
 
-最终组合完整构建：519源码/73PNG/18引用，0错误/103警告，compiled/ok。输出TEMP直属`etgm-1144-build-manual-20261116-151733`，未保留或部署DLL。该结果仅构建资格，不代行为、真实Unity、原生HealthHaver/AI/奖励副作用或像素/网络验收。
+合并main后完整构建：521源码/73PNG/18引用，0错误/103警告，compiled/ok。输出TEMP直属`etgm-1144-build-merged-20261116-153151`，未保留或部署DLL。该结果仅构建资格，不代行为、真实Unity、原生HealthHaver/AI/奖励副作用或像素/网络验收。
 
 专用权威夹具（`tests/test_big_shotgun_authority_temp.ps1`）当前44/44通过、0 error，真基线`fe17b23f`精确31失败/13通过、0 error；覆盖原生LateUpdate/范围/Erase、客户端请求/宿主drain/ACK/隐藏快照、拒绝/超时/Busy、原枪切换/销毁、目标退役、epoch/floor/generation重查、环境同id排除、归属slot及嵌套命中优先级。输出`etgm-1144-fixture-current-r11-20261116-151902`与`etgm-1144-fixture-baseline-r10-20261116-152001`。
 
@@ -42,4 +42,4 @@ refs #1144 / 草稿PR1145，基线fe17b23f，首版玩法9fe92bfd。当前进度
 
 环境相邻runner（`test_environment_alive_pending_temp.ps1`、`test_environment_reordered_request_temp.ps1`）因输出目录owner为`S-1-5-32-544`、当前进程为普通用户SID，既有owner校验失败，编译/测试未执行，保持BLOCKED。`test_npc_blockner.ps1` 10/148/0通过。`test_weapon_presentation.ps1` 仍因既有`PastSceneWire`缺失引用在编译前失败，未修改无关代码。
 
-独立只读反驳确认上述玩法缺口与资源事实；最终归属优先级/材质释放/表现空帧复核待返回。所有待推提交安全检查后正常推主题/建草稿，未强推/rebase。未用WINDOW，无N/T；旧#987/API/LifeOrb输出清理BLOCKED不变。
+独立只读终审确认上述玩法缺口与资源事实，覆盖归属优先级、材质释放、无重复MoveNext、空帧/材质所有权，无新增BLOCKER/MAJOR；终审未运行测试、未改文件。所有待推提交安全检查后正常推主题、建PR并合并，未强推/rebase。未用WINDOW，无N/T；旧#987/API/LifeOrb输出清理BLOCKED不变。
