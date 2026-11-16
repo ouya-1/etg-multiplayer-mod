@@ -6,7 +6,7 @@ param(
     [ValidateSet('all', 'schema', 'paid', 'active', 'rewards', 'inactive')][string]$Case = 'all',
     [ValidateSet('none', 'paid-double-debit', 'fallback-lost', 'gun-cleanup-lost', 'gift-replay',
         'inactive-gate', 'inactive-dispatch-lost', 'legacy13-rejected', 'legacy14-rejected',
-        'empty-task-omitted', 'ox-tail-lost', 'clone-bit-lost')][string]$Mutation = 'none',
+        'empty-task-omitted', 'ox-tail-lost', 'clone-bit-lost', 'gun-soul-tail-lost', 'gun-soul-eof-lost')][string]$Mutation = 'none',
     [string]$OutputDirectory = (Join-Path $env:TEMP ('etgm-npc-gunsling-task-run-' + [guid]::NewGuid().ToString('N')))
 )
 
@@ -69,7 +69,8 @@ $core = Join-Path $game 'BepInEx/core'
 $dependencies = @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll', 'HarmonyXInterop.dll')
 $fixtures = if ($Case -eq 'schema') { @('NpcGunslingTaskSchemaTests.cs') }
     else { @('NpcGunslingTaskFixture.cs', 'NpcGunslingTaskTests.cs') }
-if ($Mutation -in @('legacy13-rejected', 'legacy14-rejected', 'empty-task-omitted', 'ox-tail-lost', 'clone-bit-lost') -and
+if ($Mutation -in @('legacy13-rejected', 'legacy14-rejected', 'empty-task-omitted', 'ox-tail-lost', 'clone-bit-lost',
+    'gun-soul-tail-lost', 'gun-soul-eof-lost') -and
     $Case -ne 'schema') { throw "$Mutation requires the real schema case." }
 foreach ($inputPath in @($compiler) + @($dependencies | ForEach-Object { Join-Path $core $_ }) +
     @($fixtures | ForEach-Object { Join-Path $PSScriptRoot $_ })) {
@@ -112,11 +113,13 @@ $report = [ordered]@{
 }
 if ($Case -eq 'schema') {
     $report.boundaries = @(
-        'Real legacy12 6560220d, legacy13 8eb412c9 and legacy14 67600025 payload/framing writers; legacy14 calls its own historical WriteNpcGunslingTasksLegacy14, preserving the omitted empty section.'
-        'Current15 ValidateClientJournal and inventory/pickup/104-byte vitals/contribution/trade/jail/task/Ox codecs execute. Empty and nonempty task/Ox, nonempty jail and valid empty/nonempty nested trades are inputs.'
+        'Real legacy12 6560220d, legacy13 8eb412c9 and legacy14 67600025 payload/framing writers; legacy14 calls its own historical WriteNpcGunslingTasksLegacy14, preserving the omitted empty section. All three must decode with gunSoul=null.'
+        'Current16 ValidateClientJournal and inventory/pickup/104-byte vitals/contribution/trade/jail/task/Ox/GunSoul codecs come from the explicit SourceDirectory. Empty and nonempty task/Ox/GunSoul, nonempty jail and valid empty/nonempty nested trades are inputs.'
+        'GunSoul types, writer, reader and checkpoint bool reader are real product members. Private pile equipment/currency, cap/hollow/waiting and bonfire tail coexist with GSK/Ox; this does not execute capture, native pickups or revival.'
+        'Shop is a null-only fixture codec: writes one false presence byte, reads it with the real bool reader, throws for nonempty shop. This case makes no nonempty shop compatibility or restoration claim.'
         'Clone inventory and dead/waiting flags are schema inputs from the established native semantics; no native death, CaptureClientJournal, Clone coroutine, handshake or gameplay restore executes.'
         'World drops and contributions are empty. Out-of-scope world packet helpers throw. Unity types are data-only placeholders; Gunsling/Ox gameplay and scene lifecycle do not execute.'
-        'Framing runs in memory with the real product checksum. HCP14 checks framing only, with an opaque payload. No personal save, disk write, network or installed game execution.'
+        'Framing runs in memory with the real product checksum. Historical 77204643 supplies actual CJ15 payload/framing and HCP14 framing for explicit rejection; HCP15 is accepted with an opaque payload. No personal save, disk write, network or installed game execution.'
     )
 }
 function Write-Scratch([string]$Name, [string]$Text) {
@@ -171,6 +174,9 @@ try {
         $selections['src/EtgMultiplayerNpcRewardReceipt.cs'] = @('NpcRewardEvidence', 'WriteNpcRewardEvidence', 'ReadNpcRewardEvidence', 'ValidateNpcRewardGroups')
         $selections['src/EtgMultiplayerNpcGunslingTaskRecovery.cs'] = @('NpcGunslingPhase', 'NpcGunslingTask', 'WriteNpcGunslingTasks', 'ReadNpcGunslingTasks')
         $selections['src/EtgMultiplayerNpcOxJournal.cs'] = @('WriteNpcOxProgress', 'ReadNpcOxProgress')
+        $selections['src/EtgMultiplayerGunSoulRecovery.cs'] = @('GunSoulRecovery', 'GunSoulPileRecovery', 'GunSoulBonfireRecovery',
+            'WriteGunSoulRecovery', 'ReadGunSoulRecovery')
+        $selections['src/EtgMultiplayerHostCheckpointState.cs'] = @('ReadCheckpointBool')
         $selections['src/EtgMultiplayerCombat.cs'] = @('IsFinite')
         $selections['src/EtgMultiplayerMod.cs'] = @('MaxPeers', 'ParseConnectTarget')
         $selections['src/EtgMultiplayerWorld.cs'] = @('MsgWorldEnvelope', 'WorldEnvelopeSize')
@@ -194,9 +200,16 @@ try {
         if ($Mutation -eq 'clone-bit-lost' -and $file -eq 'src/EtgMultiplayerVitals.cs') {
             $text = Mutate-Once $text 'packet[offset + 1] = vitals.flags;' 'packet[offset + 1] = (byte)(vitals.flags & ~4);'
         }
+        if ($Mutation -eq 'gun-soul-tail-lost' -and $file -eq 'src/EtgMultiplayerRecoveryJournal.cs') {
+            $text = Mutate-Once $text 'WriteGunSoulRecovery(writer, journal.gunSoul);' 'WriteGunSoulRecovery(writer, null);'
+        }
+        if ($Mutation -eq 'gun-soul-eof-lost' -and $file -eq 'src/EtgMultiplayerGunSoulRecovery.cs') {
+            $text = Mutate-Once $text 'if (reader.BaseStream.Position == reader.BaseStream.Length || !ReadCheckpointBool(reader)) return null;' 'if (!ReadCheckpointBool(reader)) return null;'
+        }
         foreach ($member in (Members $text 'EtgMultiplayerPlugin' $selections[$file])) { $product.Add($member) }
     }
-    if ($Case -eq 'schema') { foreach ($legacy in @(@('6560220d', 'EncodeLegacy12'), @('8eb412c9', 'EncodeLegacy13'), @('67600025', 'EncodeLegacy14'))) {
+    if ($Case -eq 'schema') { foreach ($legacy in @(@('6560220d', 'EncodeLegacy12'), @('8eb412c9', 'EncodeLegacy13'),
+        @('67600025', 'EncodeLegacy14'), @('77204643', 'EncodeLegacy15'))) {
         $legacyLines = @(& git -C $project show ($legacy[0] + ':src/EtgMultiplayerRecoveryJournal.cs'))
         if ($LASTEXITCODE -ne 0) { throw "Missing actual legacy writer: $($legacy[0])" }
         $legacyWriter = (Members ($legacyLines -join "`n") 'EtgMultiplayerPlugin' @('EncodeClientJournal'))
@@ -211,8 +224,9 @@ try {
         $legacyState = @(& git -C $project show ($legacy[0] + ':src/EtgMultiplayerRecoveryState.cs'))
         if ($LASTEXITCODE -ne 0) { throw "Missing actual legacy framing: $($legacy[0])" }
         $legacySuffix = $legacy[1].Substring('EncodeLegacy'.Length)
-        foreach ($member in (Members ($legacyState -join "`n") 'EtgMultiplayerPlugin' @('ClientJournalFormat', 'PackRecoveryFile'))) {
+        foreach ($member in (Members ($legacyState -join "`n") 'EtgMultiplayerPlugin' @('ClientJournalFormat', 'HostCheckpointFormat', 'PackRecoveryFile'))) {
             $product.Add($member.Replace('ClientJournalFormat', ('LegacyClientJournalFormat' + $legacySuffix)).Replace(
+                'HostCheckpointFormat', ('LegacyHostCheckpointFormat' + $legacySuffix)).Replace(
                 'PackRecoveryFile(', ('PackLegacy' + $legacySuffix + '(')))
         }
     } }

@@ -784,7 +784,6 @@ namespace EtgMultiplayer
                         requestedSequence = frame.sequence;
                         requestedPosition = new Vector3(frame.cellX + 0.5f, frame.cellY + 0.5f, -0.1f);
                     }
-                if (savedGunSoul != null && savedGunSoul.waiting && requestedSequence == 0) return;
                 if (!PrepareGunSoulRecoveryRevival(savedGunSoul,
                     pendingClientJournal.vitals.deaths, pendingClientJournal.floor,
                     requestedSequence, requestedPosition, out clientGunSoulRecoverySequence)) return;

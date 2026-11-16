@@ -262,6 +262,7 @@ public class ShopWorld
         {
             shop.shopkeepFSM.FsmName="Shopkeeper FSM";
             shop.shopkeepFSM.FsmStates=new[] {new HutongGames.PlayMaker.FsmState {Name="Idlin"},new HutongGames.PlayMaker.FsmState {Name="Idle"}};
+            shop.shopkeepFSM.FsmVariables.FindFsmString("IdleAnimName").Value="idle";
         }
         if(startFsm)shop.shopkeepFSM.Start();
         if(subsidiary!=null)
@@ -504,7 +505,7 @@ public class AIActor : GameActor { public bool IsBlackPhantom; }
 public class HealthHaver
 {
     private float health=3;
-    public float Armor;
+    public float Armor,CursedMaximum;
     public bool IsDead,PreventAllDamage;
     public bool IsAlive { get { return !IsDead; } }
     public float GetCurrentHealth() { return health; }
@@ -543,6 +544,7 @@ public partial class PlayerController : GameActor
     public List<StatModifier> ownerlessStatModifiers=new List<StatModifier>(); public List<int> startingActiveItemIds=new List<int>();
     public bool IsThief,IsCapableOfStealing,CharacterUsesRandomGuns,IsUsingAlternateCostume,HasTakenDamageThisRun,HasFiredNonStartingGun,IsTemporaryEeveeForUnlock;
     public bool ForceRefreshInteractable,IsFiring,IsGhost,IsStealthed;
+    public bool IsDarkSoulsHollow;
     public int Blanks,MasteryTokensCollectedThisRun,DeathsThisRun;
     public PlayableCharacters characterIdentity;
     public Gun CurrentGun;
@@ -816,7 +818,7 @@ public class AIAnimator : BraveBehaviour
     public List<NamedDirectionalAnimation> OtherAnimations=new List<NamedDirectionalAnimation> {new NamedDirectionalAnimation(),new NamedDirectionalAnimation()};
     private object m_currentActionState;
     public void PlayUntilCancelled(string name)
-    { m_currentActionState=name;tk2dSpriteAnimationClip clip=spriteAnimator.GetClipByName(name);spriteAnimator.Play(clip,0,0,false); }
+    { m_currentActionState=name;tk2dSpriteAnimationClip clip=spriteAnimator.GetClipByName(name);spriteAnimator.Stop();spriteAnimator.Play(clip,0,0,false); }
     public bool IsPlaying(string name) { return Equals(m_currentActionState,name)&&spriteAnimator.Playing; }
     public void PlayVfx(string name) { }
     public void StopVfx(string name) { }

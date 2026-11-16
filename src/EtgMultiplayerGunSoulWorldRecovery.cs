@@ -449,17 +449,13 @@ namespace EtgMultiplayer
                 }
             uint sequence = 0;
             Vector3 position = Vector3.zero;
-            bool revivalPending = localGunSoulWaiting;
+            bool revivalPending = ownResult != null;
             if (revivalPending)
             {
-                // A newer other-player result must not postpone our own pending
-                // resurrection; wait only for our own result or terminal failure.
                 if (gunSoulOnlineRevivalFailed) return;
-                if (ownResult == null) return;
                 sequence = ownResult.sequence;
                 position = new Vector3(ownResult.cellX + 0.5f, ownResult.cellY + 0.5f, -0.1f);
             }
-            bool ownRevivalHandled = false;
             if (revivalPending)
             {
                 GunSoulRecovery saved = gunSoulOnlineRevival;
@@ -482,14 +478,27 @@ namespace EtgMultiplayer
                     sequence, position, out applied)) return;
                 gunSoulOnlineRevival = null;
                 localGunSoulWaiting = false;
-                ownRevivalHandled = true;
+                if (coopProtectedPlayer == player && coopProtectedPlayerId == player.GetInstanceID())
+                    recoverySavedPreventDamage = coopSavedPreventDamage;
+                coopProtectedPlayer = null;
+                coopProtectedPlayerId = 0;
+                localDowned = false;
+                localCloneWaiting = false;
+                localHeroEligible = false;
+                ReleaseGhostCorpse(mySlot);
+                localVitals.health = player.healthHaver.GetCurrentHealth();
+                localVitals.maximum = player.healthHaver.GetMaxHealth();
+                localVitals.armor = player.healthHaver.Armor;
+                localVitals.flags = (byte)(player.IsFalling ? 2 : 0);
+                localVitals.sequence++;
+                vitalsSendTimer = 0f;
                 localLifePhase = LifePhaseRecovering;
                 localRecoveryStart = Time.unscaledTime;
                 ProtectForRecovery();
             }
             if (latest != null)
             {
-                if (!ownRevivalHandled && (ownResult == null || latest.sequence > ownResult.sequence))
+                if (latest != ownResult)
                 {
                     player.transform.position = new Vector3(latest.cellX + 0.5f, latest.cellY + 0.5f, -0.1f);
                     player.Reinitialize();

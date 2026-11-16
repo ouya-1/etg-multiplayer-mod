@@ -11,8 +11,18 @@ namespace UnityEngine
         public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
         public float sqrMagnitude { get { return x * x + y * y; } }
     }
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float horizontal, float vertical, float depth) { x = horizontal; y = vertical; z = depth; }
+    }
     public static class Mathf { public static float Abs(float value) { return Math.Abs(value); } }
     public static class Time { public static float unscaledTime; }
+}
+public struct IntVector2
+{
+    public int x, y;
+    public IntVector2(int horizontal, int vertical) { x = horizontal; y = vertical; }
 }
 public class PlayMakerFSM { }
 public class PickupObject { }
@@ -33,6 +43,17 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private sealed class NpcGunPayment { }
+        private sealed class NpcShopRecovery { }
+        private static void WriteNpcShopRecovery(BinaryWriter writer, NpcShopRecovery saved)
+        {
+            if (saved != null) throw new NotSupportedException("Schema fixture supports only the null shop presence byte.");
+            writer.Write(false);
+        }
+        private static NpcShopRecovery ReadNpcShopRecovery(BinaryReader reader)
+        {
+            if (ReadCheckpointBool(reader)) throw new NotSupportedException("Nonempty shop codec is outside this schema fixture.");
+            return null;
+        }
         private static int cases, checks, failures, errors;
         private static string scenario;
         private static void Check(bool condition, string detail)
@@ -87,6 +108,22 @@ namespace EtgMultiplayer
                 Balloons = new NpcOxSource { State = 3, Enemy = 12, X = 22.5f, Y = 23.5f } };
         }
 
+        private static GunSoulRecovery GunSoulProgress()
+        {
+            GunSoulRecovery saved = new GunSoulRecovery {
+                waiting = true, pendingCursedMaximum = 2, hollow = true, cursedMaximum = 1.5f,
+                lastBonfire = 0, bonfireSequence = 9, bonfirePending = true,
+                pendingBonfireRoom = new IntVector2(10, 20), personalSequence = 7 };
+            GunSoulPileRecovery pile = new GunSoulPileRecovery {
+                id = 3, currency = 21, position = new Vector3(30.5f, 6.5f, -0.1f) };
+            pile.passives.Add(new RecoveryEquipment { state = new PickupState { pickupId = 489, kind = 2 } });
+            saved.piles.Add(pile);
+            saved.bonfiredRooms.Add(new IntVector2(10, 20));
+            saved.bonfires.Add(new GunSoulBonfireRecovery { pickupId = 489,
+                room = new IntVector2(10, 20), position = new Vector3(15.5f, 25.5f, -0.1f) });
+            return saved;
+        }
+
         private static void AddTrade(ClientRecoveryJournal journal)
         {
             byte[] equipment;
@@ -138,7 +175,8 @@ namespace EtgMultiplayer
             Check(version == 12 ? decoded.jail == null : decoded.jail != null && decoded.jail.held == 1
                 && decoded.jail.unlocked.Contains(42) && decoded.jail.flags.Contains(GungeonFlags.GUNSLING_KING_RESCUED_FROM_CELL)
                 && decoded.jail.npcs.Count == 1 && decoded.jail.npcs[0].mode == "modeComplete"
-                && decoded.jail.npcs[0].talked && decoded.jail.npcs[0].hasTalked, "jail absent in12 and preserved after trade in13/14/15");
+                && decoded.jail.npcs[0].talked && decoded.jail.npcs[0].hasTalked, "jail absent in12 and preserved after trade in13/14/16");
+            Check(decoded.shop == null, "schema scope: only null shop presence, no nonempty shop codec claim");
             return decoded;
         }
 
@@ -162,6 +200,7 @@ namespace EtgMultiplayer
             if (version < 14) journal.vitals.flags = 1;
             if (tasks) AddTasks(journal);
             journal.ox = OxProgress();
+            journal.gunSoul = GunSoulProgress();
             if (version != 12) AddTrade(journal);
             byte[] payload = version == 12 ? EncodeLegacy12(journal)
                 : version == 13 ? EncodeLegacy13(journal) : EncodeLegacy14(journal);
@@ -173,24 +212,39 @@ namespace EtgMultiplayer
             if (decoded == null) return;
             CheckTasks(decoded, version == 14 && tasks);
             Check(decoded.ox == null, "legacy Ox remains unknown despite current input progress");
+            Check(decoded.gunSoul == null, "actual legacy writer ends before GunSoul; current reader defaults to null at EOF");
         }
 
-        private static void Current(bool tasks, bool ox)
+        private static void Current(bool tasks, bool ox, bool gunSoul)
         {
             ClientRecoveryJournal journal = Journal();
             if (tasks) AddTasks(journal);
             if (ox) journal.ox = OxProgress();
+            if (gunSoul) journal.gunSoul = GunSoulProgress();
             AddTrade(journal);
             byte[] payload = EncodeClientJournal(journal);
             int taskOffset = EncodeLegacy13(journal).Length;
+            int gunSoulOffset = EncodeLegacy15(journal).Length;
             Check(payload.Length >= taskOffset + 13 && BitConverter.ToInt32(payload, taskOffset) == 0x47534b31
                 && BitConverter.ToInt32(payload, taskOffset + 4) == journal.gunslingTasks.Count,
-                "current15 task tag/count follows trade and nonempty jail");
+                "current16 task tag/count follows trade and nonempty jail");
             if (!tasks)
-                Check(payload.Length == taskOffset + 8 + (ox ? 37 : 5)
+                Check(gunSoulOffset == taskOffset + 8 + (ox ? 37 : 5)
                     && BitConverter.ToInt32(payload, taskOffset + 8) == NpcOxSourceWire.JournalTag,
                     "empty task occupies eight bytes before Ox presence");
-            ClientRecoveryJournal decoded = ReadFile(PackRecoveryFile(2, payload), 15, 1);
+            int oxOffset = gunSoulOffset - (ox ? 37 : 5);
+            bool oxTagPresent = payload.Length >= oxOffset + 4
+                && BitConverter.ToInt32(payload, oxOffset) == NpcOxSourceWire.JournalTag;
+            Check(oxTagPresent, "Ox tag separates GSK from GunSoul tail");
+            if (oxTagPresent) using (BinaryReader reader = new BinaryReader(new MemoryStream(payload)))
+            {
+                reader.BaseStream.Position = gunSoulOffset;
+                Check((ReadGunSoulRecovery(reader) != null) == gunSoul, "real GunSoul tail follows actual legacy15 GSK/Ox prefix");
+                Check(reader.BaseStream.Position == payload.Length - 1 && !reader.ReadBoolean()
+                    && reader.BaseStream.Position == reader.BaseStream.Length,
+                    "null shop presence follows the complete GunSoul tail with no suffix");
+            }
+            ClientRecoveryJournal decoded = ReadFile(PackRecoveryFile(2, payload), 16, 1);
             if (decoded == null) return;
             CheckTasks(decoded, tasks);
             Check(ox ? decoded.ox != null : decoded.ox == null, "Ox presence retained after task section");
@@ -202,22 +256,58 @@ namespace EtgMultiplayer
                     && decoded.ox.Balloons.State == 3 && decoded.ox.Balloons.Enemy == 12
                     && decoded.ox.Balloons.X == 22.5f && decoded.ox.Balloons.Y == 23.5f,
                     "Ox stage, terminal source and live source survive together");
+            Check(gunSoul ? decoded.gunSoul != null : decoded.gunSoul == null, "GunSoul presence survives beside GSK/Ox");
+            if (gunSoul && decoded.gunSoul != null)
+            {
+                GunSoulRecovery saved = decoded.gunSoul;
+                Check(saved.waiting && saved.pendingCursedMaximum == 2 && saved.hollow && saved.cursedMaximum == 1.5f
+                    && saved.personalSequence == 7, "GunSoul waiting, pending cap, hollow, cap and personal sequence survive");
+                Check(saved.piles.Count == 1 && saved.piles[0].id == 3 && saved.piles[0].currency == 21
+                    && saved.piles[0].position.x == 30.5f && saved.piles[0].position.y == 6.5f && saved.piles[0].position.z == -0.1f
+                    && saved.piles[0].passives.Count == 1 && saved.piles[0].passives[0].state.pickupId == 489
+                    && saved.piles[0].passives[0].state.kind == 2, "private pile retains position, money and real passive equipment codec");
+                Check(saved.bonfiredRooms.Count == 1 && saved.bonfiredRooms[0].x == 10 && saved.bonfiredRooms[0].y == 20
+                    && saved.bonfires.Count == 1 && saved.bonfires[0].pickupId == 489
+                    && saved.bonfires[0].room.x == 10 && saved.bonfires[0].room.y == 20
+                    && saved.bonfires[0].position.x == 15.5f && saved.bonfires[0].position.y == 25.5f
+                    && saved.bonfires[0].position.z == -0.1f && saved.lastBonfire == 0 && saved.bonfireSequence == 9
+                    && saved.bonfirePending && saved.pendingBonfireRoom.x == 10 && saved.pendingBonfireRoom.y == 20,
+                    "bonfire room, latest index and pending notification survive beside GSK/Ox");
+            }
+            if (tasks && ox && gunSoul)
+            {
+                byte[] truncated = new byte[payload.Length - 2];
+                Array.Copy(payload, truncated, truncated.Length);
+                Check(DecodeClientJournal(truncated) == null, "truncated nonempty GunSoul tail is rejected");
+                byte[] suffix = new byte[payload.Length + 1];
+                Array.Copy(payload, suffix, payload.Length);
+                Check(DecodeClientJournal(suffix) == null, "suffix after GunSoul and null shop is rejected");
+            }
         }
 
         private static void Framing()
         {
             byte[] host = PackRecoveryFile(1, new byte[] { 1 });
             Check(HostCheckpointFormat == 15 && BitConverter.ToUInt16(host, 4) == 15
-                && UnpackRecoveryFile(1, host) != null, "HCP15 framing unchanged; host payload is opaque here");
+                && UnpackRecoveryFile(1, host) != null, "HCP15 framing accepted; host payload is opaque here");
+            byte[] oldHost = PackLegacy15(1, new byte[] { 1 });
+            Check(BitConverter.ToUInt16(oldHost, 4) == 14 && UnpackRecoveryFile(1, oldHost) == null,
+                "actual historical HCP14 framing is rejected; no old host payload compatibility claim");
             ClientRecoveryJournal journal = Journal();
+            AddTasks(journal);
+            journal.ox = OxProgress();
+            AddTrade(journal);
+            byte[] oldClient = PackLegacy15(2, EncodeLegacy15(journal));
+            Check(BitConverter.ToUInt16(oldClient, 4) == 15 && UnpackRecoveryFile(2, oldClient) == null,
+                "actual CJ15 writer and framing are explicitly rejected");
             foreach (byte[] file in new[] { PackLegacy12(2, EncodeLegacy12(journal)), PackLegacy13(2, EncodeLegacy13(journal)),
-                PackLegacy14(2, EncodeLegacy14(journal)), PackRecoveryFile(2, EncodeClientJournal(journal)) })
+                PackLegacy14(2, EncodeLegacy14(journal)), oldClient, PackRecoveryFile(2, EncodeClientJournal(journal)) })
                 Check(UnpackRecoveryFile(1, file) == null, "client frames are not host checkpoints");
         }
 
         private static void Run(string name, Action action)
         {
-            cases++; scenario = "journal15-" + name;
+            cases++; scenario = "journal16-" + name;
             try { action(); }
             catch (Exception error) { errors++; Console.WriteLine("ERROR " + scenario + ": " + error); }
         }
@@ -228,10 +318,11 @@ namespace EtgMultiplayer
             Run("legacy13", delegate { Legacy(13, true); });
             Run("legacy14-empty", delegate { Legacy(14, false); });
             Run("legacy14-task", delegate { Legacy(14, true); });
-            Run("empty-null", delegate { Current(false, false); });
-            Run("empty-ox", delegate { Current(false, true); });
-            Run("task-null", delegate { Current(true, false); });
-            Run("task-ox", delegate { Current(true, true); });
+            Run("empty-no-ox-gunsoul", delegate { Current(false, false, true); });
+            Run("empty-ox-gunsoul", delegate { Current(false, true, true); });
+            Run("task-no-ox-gunsoul", delegate { Current(true, false, true); });
+            Run("task-ox-gunsoul", delegate { Current(true, true, true); });
+            Run("task-ox-null-gunsoul", delegate { Current(true, true, false); });
             Run("framing", Framing);
             Console.WriteLine("NPC-GUNSLING-TASK cases=" + cases + " checks=" + checks + " failures=" + failures
                 + " errors=" + errors + " nativeUnity=false");
