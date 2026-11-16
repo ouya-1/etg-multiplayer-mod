@@ -3,6 +3,7 @@ param(
     [switch]$WithoutChoiceCommit,
     [switch]$WithoutExactMenu,
     [switch]$WithLegacyPersonalLootFailure,
+    [switch]$LegacyOwnerTracking,
     [string]$ParserDirectory = '',
     [string]$OutputDirectory = ''
 )
@@ -21,14 +22,23 @@ $members = [ordered]@{
 }
 $extracted = @()
 $mutations = 0
+$legacyOwnerTrackingBase = '2a6a22854dfa64a4310176d88fb75cfce2efef9d'
+$legacyOwnerTrackingMembers = @('PersonalLootTemplate', 'MaterializePersonalLoot', 'BackfillPersonalLootForLateJoins')
+$legacyOwnerTree = $null
+if ($LegacyOwnerTracking) {
+    $legacyOwnerSource = @(& git -C $project show "${legacyOwnerTrackingBase}:src/EtgMultiplayerWorldLoot.cs")
+    if ($LASTEXITCODE -ne 0) { throw 'LEGACY_OWNER_SOURCE_UNAVAILABLE' }
+    $legacyOwnerTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(($legacyOwnerSource -join "`n"))
+}
 foreach ($entry in $members.GetEnumerator()) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $source $entry.Key)))
     foreach ($name in $entry.Value) {
-        $nodes = @($tree.GetRoot().DescendantNodes() | Where-Object {
+        $memberTree = if ($LegacyOwnerTracking -and $entry.Key -ceq 'EtgMultiplayerWorldLoot.cs' -and $name -in $legacyOwnerTrackingMembers) { $legacyOwnerTree } else { $tree }
+        $nodes = @($memberTree.GetRoot().DescendantNodes() | Where-Object {
             ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -or $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax]) -and $_.Identifier.ValueText -ceq $name
         })
         if (-not $nodes.Count) {
-            $nodes = @($tree.GetRoot().DescendantNodes() | Where-Object {
+            $nodes = @($memberTree.GetRoot().DescendantNodes() | Where-Object {
                 $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and @($_.Declaration.Variables | Where-Object { $_.Identifier.ValueText -ceq $name }).Count -eq 1
             })
         }
@@ -74,14 +84,18 @@ Write-Output "OUTPUT=$root"
 $result = [ordered]@{ status = 'INCOMPLETE'; source = $source; members = $extracted;
     withoutChoiceCommit = $WithoutChoiceCommit.IsPresent; withoutExactMenu = $WithoutExactMenu.IsPresent; mutations = $mutations;
     withLegacyPersonalLootFailure = $WithLegacyPersonalLootFailure.IsPresent;
+    legacyOwnerTracking = $LegacyOwnerTracking.IsPresent;
+    legacyOwnerTrackingBase = if ($LegacyOwnerTracking) { $legacyOwnerTrackingBase } else { $null };
+    legacyOwnerTrackingMembers = if ($LegacyOwnerTracking) { $legacyOwnerTrackingMembers } else { @() };
     nativeExecution = $false; fakeBoundaries = @('Unity objects/physics', 'native acquisition', 'database fixture', 'transport/publication', 'NPC hooks', 'note effect', 'pickup factory/null injection', 'pedestal placement', 'coin pickup latch');
-    compileExit = $null; testExit = $null; summary = $null; personalLootSummary = $null; failedChecks = @(); error = $null; cleanup = 'NOT_ATTEMPTED' }
+    compileExit = $null; testExit = $null; summary = $null; personalLootSummary = $null; ownerTrackingSummary = $null; failedChecks = @(); error = $null; cleanup = 'NOT_ATTEMPTED' }
 $generated = @((Join-Path $root 'projection.cs'), (Join-Path $root 'RainbowLootTests.exe'))
 try {
     [IO.File]::WriteAllText($generated[0], $projection.ToString(), [Text.UTF8Encoding]::new($false))
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', '/target:exe', "/out:$($generated[1])", '/reference:System.dll', '/reference:System.Core.dll',
         $generated[0], (Join-Path $PSScriptRoot 'RainbowLootTests.cs'), (Join-Path $source 'EtgMultiplayerRainbowLoot.cs'))
+    if ($LegacyOwnerTracking) { $arguments += '/define:LEGACY_OWNER_TRACKING' }
     $output = @(& $compiler @arguments 2>&1 | ForEach-Object { "$_" })
     $result.compileExit = $LASTEXITCODE
     $output | Set-Content -LiteralPath (Join-Path $root 'compile.log') -Encoding utf8NoBOM
@@ -92,7 +106,10 @@ try {
     $output
     $result.summary = $output | Where-Object { $_ -match '^SUMMARY ' } | Select-Object -Last 1
     $result.personalLootSummary = $output | Where-Object { $_ -match '^PERSONAL_LOOT ' } | Select-Object -Last 1
+    $result.ownerTrackingSummary = $output | Where-Object { $_ -match '^OWNER_TRACKING ' } | Select-Object -Last 1
     $result.failedChecks = @($output | Where-Object { $_ -match '^FAIL ' })
+    if (-not $result.summary) { throw 'FIXTURE_SUMMARY_MISSING' }
+    if ($LegacyOwnerTracking -and -not $result.ownerTrackingSummary) { throw 'OWNER_TRACKING_SUMMARY_MISSING' }
     $result.status = if ($result.testExit -eq 0) { 'PASS' } else { 'FAILED' }
 } catch { $result.error = $_.Exception.Message; Write-Output "ERROR=$($result.error)" }
 finally {

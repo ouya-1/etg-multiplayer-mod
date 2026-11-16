@@ -362,10 +362,36 @@ namespace EtgMultiplayer
             return null;
         }
         private static int CountOwner(EtgMultiplayerPlugin plugin, int slot)
+        { return CountOwner(plugin, plugin.slots[slot]); }
+        private static int CountOwner(EtgMultiplayerPlugin plugin, Guid owner)
         {
             int count = 0;
-            foreach (NetPickup entry in plugin.netPickupsById.Values) if (entry.owner == plugin.slots[slot]) count++;
+            foreach (NetPickup entry in plugin.netPickupsById.Values) if (entry.owner == owner) count++;
             return count;
+        }
+        private static bool MaterializedContains(PersonalLootTemplate template, Guid owner, int legacySlot)
+        {
+#if LEGACY_OWNER_TRACKING
+            return template.materializedSlots.Contains(legacySlot);
+#else
+            return template.materializedOwners.Contains(owner);
+#endif
+        }
+        private static int MaterializedCount(PersonalLootTemplate template)
+        {
+#if LEGACY_OWNER_TRACKING
+            return template.materializedSlots.Count;
+#else
+            return template.materializedOwners.Count;
+#endif
+        }
+        private static void ForgetMaterialized(PersonalLootTemplate template, Guid owner, int legacySlot)
+        {
+#if LEGACY_OWNER_TRACKING
+            template.materializedSlots.Remove(legacySlot);
+#else
+            template.materializedOwners.Remove(owner);
+#endif
         }
         private static void RemoteClaim(EtgMultiplayerPlugin plugin, int slot, NetPickup entry)
         { plugin.HandlePickupClaim(BuildPickupControl(MsgPickupClaim, entry.netId), new PeerHandle { value = slot }); }
@@ -394,7 +420,7 @@ namespace EtgMultiplayer
                 PersonalLootTemplate template = plugin.personalLootTemplates[0];
                 Dictionary<int, int> rolls = plugin.personalRewardRolls[template.token];
                 int cachedId = rolls[1];
-                Check(!template.materializedSlots.Contains(1), label + "failed slot remains eligible for backfill");
+                Check(!MaterializedContains(template, plugin.slots[1], 1), label + "failed slot remains eligible for backfill");
                 Check(CountOwner(plugin, 1) == 0, label + "failed creation publishes no owned pickup");
                 Check(CountOwner(plugin, 2) == 1 && CountOwner(plugin, 3) == 1,
                     label + "later slots receive their copies in the same registration");
@@ -402,7 +428,7 @@ namespace EtgMultiplayer
                 Check(host != null && host.pickup == source, label + "host keeps original live pickup");
                 Check(plugin.fakeCreationOwners.Count == 3 && plugin.fakeDefinitions == 3,
                     label + "only successful host and remote copies are published");
-                Check(template.materializedSlots.Count == 3, label + "only successful slots are marked");
+                Check(MaterializedCount(template) == 3, label + "only successful slots are marked");
                 Check(plugin.personalWorldLootCreated + plugin.personalBossLootCreated == 3,
                     label + "failed creation is excluded from created totals");
                 Check(plugin.personalRewardRolls.Count == 1 && rolls.Count == 3 && cachedId != source.PickupObjectId,
@@ -429,7 +455,7 @@ namespace EtgMultiplayer
                     Console.WriteLine("OBSERVED " + label + "backfill " + error.Message);
                 }
                 Check(!aborted, label + "persistent creation failure does not abort backfill");
-                Check(plugin.fakeCreationOwners.Count == 4 && !template.materializedSlots.Contains(1),
+                Check(plugin.fakeCreationOwners.Count == 4 && !MaterializedContains(template, plugin.slots[1], 1),
                     label + "persistent failure is retried and stays eligible");
                 Check(CountOwner(plugin, 2) == 1 && CountOwner(plugin, 3) == 1 && plugin.fakeDefinitions == 3,
                     label + "failed backfill never republishes successful owners");
@@ -445,7 +471,7 @@ namespace EtgMultiplayer
                 Check(object.ReferenceEquals(rolls, plugin.personalRewardRolls[template.token])
                     && rolls.Count == 3 && rolls[1] == cachedId,
                     label + "original token and failed-slot roll remain cached");
-                Check(template.materializedSlots.Count == 4 && plugin.fakeDefinitions == 4,
+                Check(MaterializedCount(template) == 4 && plugin.fakeDefinitions == 4,
                     label + "recovery marks and publishes only the missing owner");
                 Check((kind == 3 ? plugin.personalBossLootCreated : plugin.personalWorldLootCreated) == 4,
                     label + "recovery completes the correct reward total");
@@ -459,12 +485,13 @@ namespace EtgMultiplayer
             PickupObject lateSource = PickupObjectDatabase.GetById(2104);
             late.RegisterPersonalWorldLoot(lateSource, CapturePickupState(lateSource), false);
             PersonalLootTemplate lateTemplate = late.personalLootTemplates[0];
-            Check(lateTemplate.materializedSlots.SetEquals(new int[] { 0 })
+            Check(MaterializedCount(lateTemplate) == 1 && MaterializedContains(lateTemplate, late.slots[0], 0)
                 && late.fakeCreationOwners.Count == 0 && late.personalRewardRolls.Count == 0,
                 "personal unregistered owners neither materialize nor consume rolls");
             late.slots[2] = new Guid("00000000-0000-0000-0000-000000000003");
             late.BackfillPersonalLootForLateJoins();
-            Check(CountOwner(late, 2) == 1 && lateTemplate.materializedSlots.SetEquals(new int[] { 0, 2 }),
+            Check(CountOwner(late, 2) == 1 && MaterializedCount(lateTemplate) == 2
+                && MaterializedContains(lateTemplate, late.slots[0], 0) && MaterializedContains(lateTemplate, late.slots[2], 2),
                 "personal newly registered owner receives the missing copy");
             late.BackfillPersonalLootForLateJoins();
             Check(late.fakeCreationOwners.Count == 1 && late.fakeDefinitions == 2,
@@ -475,7 +502,7 @@ namespace EtgMultiplayer
             NetPickup selected = Entry(rainbow, 1, 1800);
             RainbowLootGroup selectedGroup = selected.rainbowGroup;
             RemoteClaim(rainbow, 1, selected);
-            foreach (PersonalLootTemplate template in rainbow.personalLootTemplates) template.materializedSlots.Remove(1);
+            foreach (PersonalLootTemplate template in rainbow.personalLootTemplates) ForgetMaterialized(template, rainbow.slots[1], 1);
             int rainbowAttempts = rainbow.fakeCreationOwners.Count;
             rainbow.fakeCreationFailures.Add(rainbow.slots[1]);
             rainbow.BackfillPersonalLootForLateJoins();
@@ -495,7 +522,7 @@ namespace EtgMultiplayer
             pedestal.fakeCreationFailures.Add(pedestal.slots[1]);
             pedestal.BackfillPersonalLootForLateJoins();
             int pedestalRoll = pedestal.personalRewardRolls[pedestalTemplate.token][1];
-            Check(!pedestalTemplate.materializedSlots.Contains(1) && CountOwner(pedestal, 1) == 0,
+            Check(!MaterializedContains(pedestalTemplate, pedestal.slots[1], 1) && CountOwner(pedestal, 1) == 0,
                 "personal pedestal null creation leaves failed slot eligible");
             Check(CountOwner(pedestal, 0) == 1 && CountOwner(pedestal, 2) == 1 && CountOwner(pedestal, 3) == 1,
                 "personal pedestal failure preserves host and later slots");
@@ -519,7 +546,7 @@ namespace EtgMultiplayer
             pedestal.fakePedestalPositionAvailable = false;
             Time.unscaledTime = 10f;
             pedestal.BackfillPersonalLootForLateJoins();
-            Check(CountOwner(pedestal, 0) == 1 && !pedestalTemplate.materializedSlots.Contains(1)
+            Check(CountOwner(pedestal, 0) == 1 && !MaterializedContains(pedestalTemplate, pedestal.slots[1], 1)
                 && pedestalTemplate.pedestalPlacementRetryAt == 11f, "personal pedestal placement failure preserves retry deadline");
             pedestal.fakePedestalPositionAvailable = true;
             Time.unscaledTime = 10.5f;
@@ -531,6 +558,224 @@ namespace EtgMultiplayer
             Check(pedestal.fakePedestalPositionAttempts == 2 && pedestal.fakeCreationOwners.Count == 2
                 && CountOwner(pedestal, 1) == 1, "personal pedestal placement resumes at its deadline");
             Console.WriteLine("PERSONAL_LOOT checks=" + (checks - initialChecks) + " failures=" + (failures - initialFailures));
+        }
+
+        private static void RunPersonalLootOwnerTests()
+        {
+            int initialChecks = checks, initialFailures = failures;
+            for (int disposition = 0; disposition < 3; disposition++)
+            {
+                string label = "owner tracking " + new string[] { "live", "claimed", "shared" }[disposition] + " ";
+                EtgMultiplayerPlugin plugin = Fresh(2);
+                PickupObject source = PickupObjectDatabase.GetById(2104);
+                plugin.RegisterPersonalWorldLoot(source, CapturePickupState(source), false);
+                PersonalLootTemplate template = plugin.personalLootTemplates[0];
+                Guid oldOwner = plugin.slots[1];
+                NetPickup original = Entry(plugin, 1, plugin.personalRewardRolls[template.token][1]);
+                if (disposition == 1) RemoteClaim(plugin, 1, original);
+                if (disposition == 2) plugin.CommitPickupSharing(original);
+                Check(MaterializedContains(template, oldOwner, 1), label + "successful owner mark survives disposition");
+                int attempts = plugin.fakeCreationOwners.Count, definitions = plugin.fakeDefinitions;
+                int nextId = plugin.nextPickupNetId, total = plugin.netPickupsById.Count;
+                plugin.slots.Remove(1);
+                plugin.peers.Remove(new PeerHandle { value = 1 });
+                plugin.BackfillPersonalLootForLateJoins();
+                plugin.slots[1] = oldOwner;
+                plugin.peers[new PeerHandle { value = 1 }] = new Peer { assignedSlot = 1, participantId = oldOwner };
+                plugin.BackfillPersonalLootForLateJoins();
+                plugin.MaterializePersonalLoot(template, 1);
+                Check(plugin.fakeCreationOwners.Count == attempts && plugin.fakeDefinitions == definitions
+                    && plugin.nextPickupNetId == nextId && plugin.netPickupsById.Count == total,
+                    label + "ordinary same-owner reconnect is idempotent");
+
+                plugin.slots.Remove(1);
+                plugin.peers.Remove(new PeerHandle { value = 1 });
+                plugin.slots[2] = oldOwner;
+                plugin.peers[new PeerHandle { value = 2 }] = new Peer { assignedSlot = 2, participantId = oldOwner };
+                plugin.BackfillPersonalLootForLateJoins();
+                Check(plugin.fakeCreationOwners.Count == attempts && plugin.fakeDefinitions == definitions
+                    && plugin.nextPickupNetId == nextId && plugin.netPickupsById.Count == total,
+                    label + "old identity moving slots is not materialized again");
+                Check(CountOwner(plugin, oldOwner) == (disposition == 0 ? 1 : 0)
+                    && MaterializedCount(template) == 2 && MaterializedContains(template, oldOwner, 1),
+                    label + "moving slots retains the original identity mark");
+                NetPickup retained;
+                Check(disposition == 1 ? !plugin.netPickupsById.ContainsKey(original.netId)
+                    && plugin.pickupOutcomes[original.netId].winner == oldOwner
+                    : plugin.netPickupsById.TryGetValue(original.netId, out retained) && ReferenceEquals(retained, original)
+                        && !original.pickup.destroyed && original.owner == (disposition == 2 ? Guid.Empty : oldOwner),
+                    label + "moving slots preserves the original object or committed outcome");
+
+                Guid newOwner = new Guid("00000000-0000-0000-0000-000000000009");
+                plugin.slots[1] = newOwner;
+                plugin.peers[new PeerHandle { value = 1 }] = new Peer { assignedSlot = 1, participantId = newOwner };
+                attempts = plugin.fakeCreationOwners.Count;
+                definitions = plugin.fakeDefinitions;
+                plugin.BackfillPersonalLootForLateJoins();
+                Check(CountOwner(plugin, newOwner) == 1 && plugin.fakeCreationOwners.Count == attempts + 1
+                    && plugin.fakeDefinitions == definitions + 1,
+                    label + "new identity reusing the old slot receives its own copy");
+                Check(MaterializedCount(template) == 3 && MaterializedContains(template, oldOwner, 2)
+                    && MaterializedContains(template, newOwner, 1), label + "both identities retain independent marks");
+                attempts = plugin.fakeCreationOwners.Count;
+                definitions = plugin.fakeDefinitions;
+                plugin.BackfillPersonalLootForLateJoins();
+                Check(plugin.fakeCreationOwners.Count == attempts && plugin.fakeDefinitions == definitions,
+                    label + "replacement backfill remains idempotent");
+            }
+
+            EtgMultiplayerPlugin direct = Fresh(2);
+            PickupObject directSource = PickupObjectDatabase.GetById(2104);
+            direct.RegisterPersonalWorldLoot(directSource, CapturePickupState(directSource), false);
+            PersonalLootTemplate directTemplate = direct.personalLootTemplates[0];
+            Guid directOwner = direct.slots[1];
+            NetPickup directOriginal = Entry(direct, 1, direct.personalRewardRolls[directTemplate.token][1]);
+            direct.slots.Remove(1);
+            direct.slots[2] = directOwner;
+            direct.MaterializePersonalLoot(directTemplate, 2);
+            Check(CountOwner(direct, directOwner) == 1 && direct.fakeCreationOwners.Count == 1
+                && direct.netPickupsById[directOriginal.netId] == directOriginal,
+                "owner tracking direct materialize rejects an already served identity at another slot");
+            Guid directNewOwner = new Guid("00000000-0000-0000-0000-000000000008");
+            direct.slots[1] = directNewOwner;
+            int directAttempts = direct.fakeCreationOwners.Count;
+            direct.MaterializePersonalLoot(directTemplate, 1);
+            Check(CountOwner(direct, directNewOwner) == 1 && direct.fakeCreationOwners.Count == directAttempts + 1,
+                "owner tracking direct materialize serves a new identity at an already used slot");
+
+            EtgMultiplayerPlugin empty = Fresh(1);
+            PickupObject emptySource = PickupObjectDatabase.GetById(2104);
+            empty.RegisterPersonalWorldLoot(emptySource, CapturePickupState(emptySource), false);
+            PersonalLootTemplate emptyTemplate = empty.personalLootTemplates[0];
+            int emptyNextId = empty.nextPickupNetId;
+            empty.slots[1] = Guid.Empty;
+            empty.MaterializePersonalLoot(emptyTemplate, 1);
+            empty.BackfillPersonalLootForLateJoins();
+            Check(MaterializedCount(emptyTemplate) == 1 && !MaterializedContains(emptyTemplate, Guid.Empty, 1)
+                && empty.fakeCreationOwners.Count == 0 && empty.fakeDefinitions == 1
+                && empty.nextPickupNetId == emptyNextId && empty.personalRewardRolls.Count == 0,
+                "owner tracking empty identity consumes no mark roll factory call or publication");
+            empty.slots[1] = directNewOwner;
+            empty.BackfillPersonalLootForLateJoins();
+            Check(CountOwner(empty, directNewOwner) == 1 && MaterializedCount(emptyTemplate) == 2,
+                "owner tracking empty slot later serves its registered identity");
+
+            for (int pedestal = 0; pedestal < 2; pedestal++)
+            {
+                string label = "owner tracking " + (pedestal == 0 ? "ground" : "pedestal") + " failure ";
+                EtgMultiplayerPlugin plugin = Fresh(2);
+                Guid failedOwner = plugin.slots[1];
+                plugin.fakeCreationFailures.Add(failedOwner);
+                PersonalLootTemplate template;
+                try
+                {
+                    if (pedestal == 0)
+                    {
+                        PickupObject source = PickupObjectDatabase.GetById(2104);
+                        plugin.RegisterPersonalWorldLoot(source, CapturePickupState(source), false);
+                        template = plugin.personalLootTemplates[0];
+                    }
+                    else
+                    {
+                        template = new PersonalLootTemplate { state = CapturePickupState(PickupObjectDatabase.GetById(2104)),
+                            token = "owner-pedestal-failure", pedestalVariant = 1, bossReward = true };
+                        plugin.personalLootTemplates.Add(template);
+                        plugin.BackfillPersonalLootForLateJoins();
+                    }
+                }
+                catch (InvalidOperationException error)
+                {
+                    Check(false, label + "null creation must not abort registration: " + error.Message);
+                    continue;
+                }
+                Check(!MaterializedContains(template, failedOwner, 1) && CountOwner(plugin, failedOwner) == 0,
+                    label + "failed identity remains unmarked");
+                Guid replacement = directNewOwner;
+                plugin.slots[1] = replacement;
+                plugin.BackfillPersonalLootForLateJoins();
+                Check(CountOwner(plugin, replacement) == 1 && CountOwner(plugin, failedOwner) == 0
+                    && MaterializedCount(template) == 2 && plugin.fakeDefinitions == 2,
+                    label + "replacement identity receives the failed slot copy");
+                plugin.fakeCreationFailures.Clear();
+                plugin.slots[2] = failedOwner;
+                plugin.BackfillPersonalLootForLateJoins();
+                Check(CountOwner(plugin, failedOwner) == 1 && CountOwner(plugin, replacement) == 1
+                    && MaterializedCount(template) == 3 && plugin.fakeDefinitions == 3,
+                    label + "previously failed identity can succeed at another slot");
+                int attempts = plugin.fakeCreationOwners.Count;
+                plugin.BackfillPersonalLootForLateJoins();
+                Check(plugin.fakeCreationOwners.Count == attempts && plugin.fakeDefinitions == 3,
+                    label + "both recovered identities materialize only once");
+            }
+
+            EtgMultiplayerPlugin waiting = Fresh(2);
+            PersonalLootTemplate waitingTemplate = new PersonalLootTemplate {
+                state = CapturePickupState(PickupObjectDatabase.GetById(2104)), token = "owner-placement-wait",
+                pedestalVariant = 1, bossReward = true };
+            waiting.personalLootTemplates.Add(waitingTemplate);
+            Guid waitingOwner = waiting.slots[1];
+            waiting.fakePedestalPositionAvailable = false;
+            Time.unscaledTime = 10f;
+            waiting.BackfillPersonalLootForLateJoins();
+            Check(!MaterializedContains(waitingTemplate, waitingOwner, 1) && MaterializedCount(waitingTemplate) == 1,
+                "owner tracking placement failure releases the waiting identity mark");
+            waiting.slots[1] = directNewOwner;
+            waiting.fakePedestalPositionAvailable = true;
+            Time.unscaledTime = 10.5f;
+            waiting.BackfillPersonalLootForLateJoins();
+            Check(!MaterializedContains(waitingTemplate, directNewOwner, 1) && MaterializedCount(waitingTemplate) == 1
+                && waiting.fakePedestalPositionAttempts == 1 && waiting.fakeCreationOwners.Count == 1
+                && waitingTemplate.pedestalPlacementRetryAt == 11f,
+                "owner tracking replacement during placement wait remains unmarked until deadline");
+            Time.unscaledTime = 11f;
+            waiting.BackfillPersonalLootForLateJoins();
+            Check(CountOwner(waiting, directNewOwner) == 1 && CountOwner(waiting, waitingOwner) == 0
+                && MaterializedContains(waitingTemplate, directNewOwner, 1) && waiting.fakeDefinitions == 2,
+                "owner tracking replacement pedestal materializes at the existing deadline");
+            waiting.slots[2] = waitingOwner;
+            waiting.BackfillPersonalLootForLateJoins();
+            Check(CountOwner(waiting, waitingOwner) == 1 && MaterializedCount(waitingTemplate) == 3,
+                "owner tracking previous placement failure does not spend that identity entitlement");
+
+            for (int share = 0; share < 2; share++)
+            {
+                string label = "owner tracking rainbow " + (share == 0 ? "claimed" : "shared") + " ";
+                EtgMultiplayerPlugin rainbow = Fresh(2);
+                AddMenu(rainbow, 900);
+                Guid selectedOwner = rainbow.slots[1];
+                NetPickup selected = Entry(rainbow, 1, 1900);
+                RainbowLootGroup group = selected.rainbowGroup;
+                if (share == 0) RemoteClaim(rainbow, 1, selected);
+                else rainbow.CommitPickupSharing(selected);
+                foreach (PersonalLootTemplate template in rainbow.personalLootTemplates)
+                    Check(MaterializedContains(template, selectedOwner, 1), label + "selection preserves each template mark");
+                rainbow.slots[1] = directNewOwner;
+                rainbow.slots[2] = selectedOwner;
+                int attempts = rainbow.fakeCreationOwners.Count, definitions = rainbow.fakeDefinitions;
+                rainbow.BackfillPersonalLootForLateJoins();
+                Check(CountOwner(rainbow, directNewOwner) == 8 && rainbow.fakeCreationOwners.Count == attempts + 8
+                    && rainbow.fakeDefinitions == definitions + 8,
+                    label + "new identity at selected slot receives all eight choices");
+                Check(CountOwner(rainbow, selectedOwner) == 0 && group.selectedOwners.Contains(selectedOwner)
+                    && !group.selectedOwners.Contains(directNewOwner) && CountOwner(rainbow, 0) == 8,
+                    label + "selected old identity moving slots does not regain its menu");
+                for (int index = 0; index < 8; index++)
+                {
+                    NetPickup choice = Entry(rainbow, 1, 1900 + index);
+                    Check(choice != null && choice.rainbowGroup == group && choice.state.pickupId == 1900 + index,
+                        label + "replacement retains exact menu item=" + index);
+                }
+                Check(rainbow.personalRewardRolls.Count == 0,
+                    label + "identity replacement never uses independent reward rolls");
+                attempts = rainbow.fakeCreationOwners.Count;
+                rainbow.BackfillPersonalLootForLateJoins();
+                Check(rainbow.fakeCreationOwners.Count == attempts,
+                    label + "replacement and selected identities remain idempotent");
+                if (share != 0)
+                    Check(rainbow.netPickupsById[selected.netId] == selected && selected.owner == Guid.Empty
+                        && !selected.pickup.destroyed, label + "original shared choice survives identity replacement");
+            }
+            Console.WriteLine("OWNER_TRACKING checks=" + (checks - initialChecks) + " failures=" + (failures - initialFailures));
         }
 
         public static int RunRainbowTests()
@@ -617,7 +862,7 @@ namespace EtgMultiplayer
             plugin.slots[2] = new Guid("00000000-0000-0000-0000-000000000003");
             plugin.BackfillPersonalLootForLateJoins();
             Check(CountOwner(plugin, 2) == 8, "new late-registered owner receives the same original menu");
-            foreach (PersonalLootTemplate template in plugin.personalLootTemplates) template.materializedSlots.Remove(1);
+            foreach (PersonalLootTemplate template in plugin.personalLootTemplates) ForgetMaterialized(template, plugin.slots[1], 1);
             plugin.BackfillPersonalLootForLateJoins();
             Check(CountOwner(plugin, 1) == 0 && CountOwner(plugin, 2) == 8, "already-selected owner is not given a second menu");
 
@@ -679,6 +924,7 @@ namespace EtgMultiplayer
             Instance = null;
             Check(RainbowLootProcessingPrefix(null, null, ref unchanged), "absent plugin remains native");
             RunPersonalLootRetryTests();
+            RunPersonalLootOwnerTests();
             Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }
