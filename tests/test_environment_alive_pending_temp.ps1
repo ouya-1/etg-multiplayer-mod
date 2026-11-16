@@ -147,6 +147,14 @@ try {
         }
         $parts.Add((Extract-Unique $sources['EtgMultiplayerCombat.cs'] '(?ms)^        private static bool IsFinite\([^)]*\).*?^        \}' 'IsFinite'))
         $parts.Add((Extract-Unique $sources['EtgMultiplayerCursePots.cs'] '(?m)^        private const byte EnvironmentCursePot = [^;]+;' 'EnvironmentCursePot'))
+        if ($source.Contains('BigShotgunEnvironmentKind')) {
+            $bigShotgun = if ($mode -eq 'original') {
+                $lines = & git -C $root show ($baseline + ':src/EtgMultiplayerBigShotgun.cs')
+                if ($LASTEXITCODE -ne 0) { throw 'Cannot read actual original Big Shotgun Git source' }
+                $lines -join "`n"
+            } else { [IO.File]::ReadAllText((Join-Path $root 'src\EtgMultiplayerBigShotgun.cs')) }
+            $parts.Add((Extract-Unique $bigShotgun '(?m)^        private const byte BigShotgunEnvironmentKind = [^;]+;' 'BigShotgunEnvironmentKind'))
+        }
         $revision = [regex]::Matches($sources['EtgMultiplayerProtocol.cs'], '(?m)^        public const byte Revision = (\d+);')
         if ($revision.Count -ne 1) { throw 'Protocol revision extraction mismatch' }
         $parts.Add('private const byte ProtocolRevision = ' + $revision[0].Groups[1].Value + ';')
@@ -242,6 +250,7 @@ try {
         behaviorTests = $(if ($CSharp5ParseOnly) { 'NOT_RUN' } else { 'SEE_CASE_EXIT_CODES' });
         scope = 'ACTUAL_ENV_CAPTURE_SEND_REGISTER_STATE_ACK_RETRY_HOST_ADMISSION_DRAIN_APPLY_PUBLICATION_AND_FULL_LEDGER';
         boundary = 'MODELED_UNITY_HARMONY_NATIVE_MAJOR_RULES_WORLD_LOOKUP_DATAGRAM_DELIVERY_AND_UNRELATED_KIND_ADAPTERS';
+        bigShotgun = 'NOT_TESTED; product kind extracted when referenced; request/completion adapters throw if invoked';
         native = $false; deployment = 'NOT_RUN'; window = 'NOT_USED'; raw1Reordering = 'NOT_TESTED_OR_CHANGED';
         extractedMethods = $methods + 'IsFinite'; extractedClasses = $classes; extractedFields = $fields;
         cases = @($cases.ToArray()); commands = @($commands.ToArray()); runnerError = $runnerError;

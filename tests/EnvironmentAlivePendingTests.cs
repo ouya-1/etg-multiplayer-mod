@@ -106,6 +106,10 @@ namespace EtgMultiplayer
     public struct PeerHandle { public int id; public bool IsValid { get { return id > 0; } } }
     public partial class EtgMultiplayerPlugin
     {
+        private byte ApplyBigShotgunRequest(byte[] packet, int slot)
+        { throw new NotSupportedException("Big Shotgun requests are outside the environment ordering fixture."); }
+        private void CompleteBigShotgun(uint transaction, byte status)
+        { throw new NotSupportedException("Big Shotgun completion is outside the environment ordering fixture."); }
         private static class NpcBlocknerWire { public const byte EnvironmentKind = 17; }
         private byte ApplyNpcBlocknerRequest(byte[] packet, int slot)
         { throw new NotSupportedException("Blockner requests are outside the environment ordering fixture."); }

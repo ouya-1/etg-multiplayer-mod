@@ -10,6 +10,18 @@ using HutongGames.PlayMaker;
 using HutongGames.PlayMaker.Actions;
 using UnityEngine;
 
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private byte ApplyBigShotgunRequest(byte[] packet, int slot)
+        { throw new NotSupportedException("Big Shotgun requests are outside the Blockner fixture."); }
+        private void CompleteBigShotgun(uint transaction, byte status)
+        { throw new NotSupportedException("Big Shotgun completion is outside the Blockner fixture."); }
+        private void TickNpcTutorial() { }
+    }
+}
+
 namespace UnityEngine
 {
     public class Object
