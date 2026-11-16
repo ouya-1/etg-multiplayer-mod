@@ -10,11 +10,13 @@ Locke 随后执行 Spice，进入编译后因当前主线 `ReleasePeerOrigin` / 
 
 `test_reward_loot_eligibility.ps1` 从 `SourceDirectory` 原样提取 `personalRewardRolls`、`RollPersonalRewardState`、`RollPersonalRewardIdForTest`、`RolledForAnySlot`、`RollRewardPickupId`，以及 `PickupState`、`EquipmentKind`。不改写方法体。另一份投影从本测试仓库的固定 Git 基线读取上述成员，使用同一夹具作为真实旧方法负控。
 
-Unity 对象、数据库、奖励表和前置条件由桩提供；`GetCompiledRawItems()` 返回显式构造的列表。`CapturePickupState` 只建 id/kind，序列化、游戏实际奖励表内容、原生解锁与表合并不在本测试内。新增产品引用仅奖励管理器两张表、`WeightedGameObject`、其权重与额外前置条件。源物品 SPECIAL/EXCLUDED 策略不作本轮验收。
+Unity 对象、数据库、奖励表和前置条件由桩提供；`GetCompiledRawItems()` 返回显式构造的列表。`CapturePickupState` 只建 id/kind，序列化、游戏实际奖励表内容、原生解锁与表合并不在本测试内。新增产品引用仅奖励管理器两张表、`WeightedGameObject`、其权重与额外前置条件。
+
+#1164在PR1163合入后追加六项：三种kind×SPECIAL/EXCLUDED，每项128token、slot0–3、各两次；COMMON/D可选池显式非空，原state引用与字段保持、零普通池遍历。当前总30case，Locke实跑30/0，固定旧c79c9c9d累计15指定失败（原9+新6），0异常，Rainbow317/0及完整编译通过；这不是152d3ac7实跑15失败。资格/full生成物已清，Rainbow本轮OUTPUT_HAS_LIVE_CONSUMER保留。下述24case/9旧反例是#712首次交付记录，新增六项不改旧失败定义。
 
 24 个 case 覆盖：303（S）仅在数据库时分别从 A/S 源排除、305（B）从 B 源排除；枪/被动/主动表路由和同类型；每种类型 12,000 次观测的约 25%/60%/15% 档位选择及 COMMON/S 边界合并（容差 3.5 个百分点）；slot0、kind4、Master Round、Spice 原状态引用；Spice 候选过滤；物品前置、零/负条目权重、额外前置中第一/第二条件失败；正权重及 null/空/全真额外前置；候选档位/id过滤；跨槽优先去重与耗尽后允许重复；token/slot 缓存、重放不重扫、空表回退也缓存。
 
-每个 case 输出 `PASS` / `FAIL ... | 断言码 | 详情` / `ERROR ...`，最后有计数 summary。编译失败、缺 summary、缺 case、异常退出或运行异常都不能通过负控。候选要求全通过；真实旧方法要求恰好 9 个指定断言失败：303 的 A/S 两项、305、三项表路由、零权重、负权重、额外前置；其余 case 必须通过。负控成功输出 `LEGACY_CONTROL EXPECTED_FAILURE exactAssertions=9 errors=0`；脚本总成功仅在候选、负控和清理全部成立时输出。
+每个 case 输出 `PASS` / `FAIL ... | 断言码 | 详情` / `ERROR ...`，最后有计数 summary。编译失败、缺 summary、缺 case、异常退出或运行异常都不能通过负控。候选要求全通过；当前旧方法要求精确15项：303的A/S、305、三项表路由、零/负权重、额外前置及六项SPECIAL_SOURCE_REPLACED；其余case通过。脚本总成功仅在候选、具名负控和清理全部成立时输出。
 
 在 PowerShell 7 中执行以下命令；示例使用已放入产品候选的本测试树 `src`：
 

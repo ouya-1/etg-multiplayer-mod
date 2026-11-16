@@ -106,6 +106,8 @@ namespace EtgMultiplayer
             PickupObject source = PickupObjectDatabase.GetById(original.pickupId);
             if (source == null || !PickupObjectDatabase.HasInstance) return original.pickupId;
             PickupObject.ItemQuality baseQuality = source.quality;
+            if (baseQuality == PickupObject.ItemQuality.SPECIAL
+                || baseQuality == PickupObject.ItemQuality.EXCLUDED) return original.pickupId;
             int qualityValue = Mathf.Clamp((int)baseQuality, (int)PickupObject.ItemQuality.COMMON,
                 (int)PickupObject.ItemQuality.S);
             unchecked
