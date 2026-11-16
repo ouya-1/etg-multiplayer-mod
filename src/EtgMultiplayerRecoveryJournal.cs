@@ -23,6 +23,7 @@ namespace EtgMultiplayer
             public SaveManager.SaveSlot nativeSaveSlot;
             public bool ended;
             public uint epoch, hitSequence;
+            public uint? gunSoulWorldSequence;
             public int floor, nextDrop;
             public string address;
             public Vector2 position;
@@ -140,6 +141,7 @@ namespace EtgMultiplayer
                 WriteGunSoulRecovery(writer, journal.gunSoul);
                 WriteNpcShopRecovery(writer, journal.shop);
                 WriteNpcWinchesterGames(writer, journal.npcWinchesterGames);
+                if (journal.gunSoulWorldSequence.HasValue) writer.Write(journal.gunSoulWorldSequence.Value);
                 RequireRecovery(stream.Length <= MaxRecoveryBytes, "Client recovery journal is too large.");
                 return stream.ToArray();
             }
@@ -206,6 +208,7 @@ namespace EtgMultiplayer
                     journal.gunSoul = ReadGunSoulRecovery(reader);
                     if (stream.Position < stream.Length) journal.shop = ReadNpcShopRecovery(reader);
                     journal.npcWinchesterGames = ReadNpcWinchesterGames(reader, journal.inventory);
+                    if (stream.Position < stream.Length) journal.gunSoulWorldSequence = reader.ReadUInt32();
                     RequireRecovery(stream.Position == stream.Length, "Unexpected recovery journal suffix.");
                     ValidateClientJournal(journal);
                     return journal;
@@ -238,6 +241,7 @@ namespace EtgMultiplayer
                 journal.position = pendingTeleporterJournalPosition.snapshot.position;
             journal.inventory = CaptureRecoveryInventory(player);
             journal.gunSoul = CaptureGunSoulRecovery(player, CaptureGunSoulPersonalSequence());
+            journal.gunSoulWorldSequence = gunSoulCompletedSequence;
             journal.jail = CaptureNpcJailRecovery(player);
             journal.ox = CaptureNpcOxProgress();
             journal.shop = CaptureNpcShopRecovery(player);

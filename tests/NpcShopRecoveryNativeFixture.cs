@@ -566,6 +566,9 @@ public partial class PlayerController : GameActor
     public void DoVibration(Vibration.Time time,Vibration.Strength strength) { }
     public void SwapToAlternateCostume() { IsUsingAlternateCostume=!IsUsingAlternateCostume; }
     public void WarpToPoint(Vector2 position,bool first,bool second) { ShopWorld.Current.warps++;ShopWorld.Current.nativeCalls.Add("warp");transform.position=position; CurrentRoom=position.GetAbsoluteRoom(); CurrentRoom.Enter(this); }
+    public int recoveryMoves;
+    public void Reinitialize() { recoveryMoves++; }
+    public void ForceChangeRoom(RoomHandler room) { CurrentRoom=room; }
     public void EscapeRoom(EscapeSealedRoomStyle style,bool resetCurrentRoom) { CurrentRoom=GameManager.Instance.Dungeon.data.room; }
     public void ReuniteWithOtherPlayer(PlayerController player) { CurrentRoom=player.CurrentRoom; }
 }
@@ -697,10 +700,16 @@ public class GameManager : UnityEngine.Object
     public Dungeon Dungeon=new GameObject("dungeon").AddComponent<Dungeon>();public RewardManager RewardManager=new RewardManager();
     public List<string> ExtantShopTrackableGuids=new List<string>();public int LastShortcutFloorLoaded;public string InjectedFlowPath;
     public RunData RunData=new RunData();
+    public readonly CameraController MainCameraController=new CameraController();
     public LevelDefinition GetLastLoadedLevelDefinition() { return new LevelDefinition(); }
     public PlayerController GetOtherPlayer(PlayerController player) { return SecondaryPlayer; }
     public void SetNextLevelIndex(int index) { }
     public static void BroadcastRoomTalkDoerFsmEvent(string name) { }
+}
+public class CameraController
+{
+    public int recoveryMoves;
+    public void ForceToPlayerPosition(PlayerController player) { recoveryMoves++; }
 }
 public class RunData { public bool SpawnAngryToadie;public int[] AgdInjectionRunCounts=new int[0]; }
 public class SuperReaperController : BraveBehaviour { public static SuperReaperController Instance; }

@@ -93,6 +93,9 @@ namespace EtgMultiplayer
         private static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, pastSceneActive = true, IsClient, pastSceneApplyingControl;
         private bool victorySettlementRequested, settlementPending, settlementFinalized;
+        private int myFloor = 6;
+        private long pastSceneReceived, pastBodyFramesClient;
+        private readonly PastSceneWire.Assembler pastSceneAssembler = new PastSceneWire.Assembler();
         private PastSceneWire.Frame pastSceneViewFrame, pastScenePlayerFrame, pastSceneWorldFrame;
         private float pastSceneDiscoverAt;
 #if PAST_SCENE_VIEW_FLAGS
@@ -122,6 +125,7 @@ namespace EtgMultiplayer
         {
             victoryRequests++;
             this.nativeVictoryPage = nativeVictoryPage;
+            victorySettlementRequested = true;
         }
         private void ReleasePastSceneBody(int id, RetiringVisualReason reason)
         {
@@ -150,12 +154,10 @@ namespace EtgMultiplayer
         }
         private void Receive(byte[][] packets)
         {
-            PastSceneWire.Assembler assembler = new PastSceneWire.Assembler();
             foreach (byte[] packet in packets)
             {
                 if (!PastSceneWire.ValidPacket(packet, WireProtocol.Revision)) throw new InvalidOperationException("Invalid frame");
-                PastSceneWire.Frame frame = assembler.Accept(packet);
-                if (frame != null) ApplyPastSceneFrame(frame);
+                HandlePastScene(packet);
             }
         }
         private static int checks, failures;
@@ -224,6 +226,23 @@ namespace EtgMultiplayer
                 && !remote.pastSceneApplyingControl,
                 "client falls back to the custom page when no native book exists");
             AmmonomiconController.ForceInstance = AmmonomiconController.Instance;
+            foreach (bool finalized in new[] { false, true })
+            {
+                remote = Fresh(true);
+                remote.settlementPending = !finalized;
+                remote.settlementFinalized = finalized;
+                byte[][] outcome = PastSceneWire.Encode(new PastSceneWire.Frame { Kind = PastSceneWire.Outcome,
+                    Id = 4, Sequence = 9, Floor = 6, Values = new[] { 0f, 1f, 1f, 0f, 0f, 0f } }, WireProtocol.Revision);
+                remote.Receive(outcome);
+                remote.Receive(outcome);
+                Check(remote.victoryRequests == 1 && remote.nativeVictoryPage && AmmonomiconController.opens == 1,
+                    "real Outcome receiver opens native page after settlement finalized=" + finalized);
+                PlayerController.warps = 0;
+                GameManager.Instance.PrimaryPlayer = new PlayerController();
+                remote.Receive(PastSceneWire.Encode(new PastSceneWire.Frame { Kind = PastSceneWire.Warp,
+                    Id = 9, Sequence = 10, Floor = 6, Values = new[] { 5f, 6f, -1f } }, WireProtocol.Revision));
+                Check(PlayerController.warps == 0, "settled receiver still rejects world controls finalized=" + finalized);
+            }
             remote = Fresh(true);
             remote.Receive(PastSceneWire.Encode(new PastSceneWire.Frame { Kind = PastSceneWire.Outcome,
                 Id = 4, Sequence = 3, Floor = 6, Values = new[] { 1f, 0f, 0f, 0f, 0f, 0f } }, WireProtocol.Revision));

@@ -324,6 +324,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !isDeath || !isVictory) return true;
+            if (plugin.IsClient && plugin.pastSceneActive && !plugin.pastSceneApplyingControl) return false;
             plugin.RequestVictorySettlement(nativeVictoryPage: true);
             return true;
         }
@@ -493,7 +494,9 @@ namespace EtgMultiplayer
         // The duel result and direct callers keep the custom page.
         private void RequestVictorySettlement(byte reason = 2, bool nativeVictoryPage = false)
         {
-            if (victorySettlementRequested || settlementPending || settlementFinalized) return;
+            if (victorySettlementRequested) return;
+            bool settlementStarted = settlementPending || settlementFinalized;
+            if (settlementStarted && !nativeVictoryPage) return;
             victorySettlementRequested = true;
             // reason=3 is the co-op past duel result, which has no native
             // result book.  Keep its custom page.  A normal victory only hands
@@ -507,6 +510,8 @@ namespace EtgMultiplayer
                 : nativeVictoryPage ? "native-victory" : "custom-victory";
             try
             {
+                if (nativeVictoryPage && GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null)
+                    GameManager.Instance.PrimaryPlayer.ClearInputOverride(CoopResultsInput);
                 if (customPage)
                 {
                     CaptureSettlementPortraits();
@@ -515,6 +520,7 @@ namespace EtgMultiplayer
                     GameManager gm = GameManager.Instance;
                     if (gm != null) gm.PauseRaw(true);
                 }
+                if (settlementStarted) return;
                 if (!IsClient) BeginSettlement(reason);
                 else
                 {
@@ -539,7 +545,7 @@ namespace EtgMultiplayer
         // open below; all other local endings still wait for the host.
         private void OpenClientPastVictoryPage()
         {
-            if (!IsClient || victorySettlementRequested || settlementPending || settlementFinalized) return;
+            if (!IsClient || victorySettlementRequested) return;
             pastSceneApplyingControl = true;
             try
             {

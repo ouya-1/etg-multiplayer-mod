@@ -44,6 +44,8 @@ namespace EtgMultiplayer
         private Guid participantId = Guid.NewGuid(), incomeBranchAuthority = Guid.NewGuid();
         private bool IsClient = true, sessionStarted = true, recoveryRuntimeEnabled = true;
         private bool applyingRecovery, ClientRecoveryBlocked, localUsable = true;
+        private int npcShopPurchasing;
+        private bool npcWinchesterRewardAdvancing;
         private object currentFloorDescriptor = new object(), clientLoadingFloor, npcTradeClaimInFlight;
         private uint sessionEpoch = 44, currentEnvelopeBinding = 7;
         private int myFloor = 3, lastFollowedFloor = 3;

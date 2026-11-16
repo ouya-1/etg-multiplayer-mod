@@ -103,6 +103,8 @@ namespace EtgMultiplayer
         private bool clientHostResumeRequired, clientHostResumePrepared, clientHostResumeApplied, clientHostSelectingCharacter;
         private bool clientRecoveryInventoryPrepared, clientRecoveryArkFactoryReset;
         private uint clientRecoveryCompletedEpoch, clientHostResumeCompletedEpoch;
+        private uint clientGunSoulRecoverySequence;
+        private object gunSoulReset;
         private Guid clientHostTransfer;
         private object clientRecoveryHandshake, clientHostReceiver, checkpointGenerationContext, clientInventoryPreparation;
         private object activeCheckpointNativeRestore, hostCheckpointNativeRestore, clientCheckpointNativeRestore, clientLoadingFloor;
@@ -172,6 +174,9 @@ namespace EtgMultiplayer
         private void TickNpcConversationLocks(bool force) { }
         private void ResetNpcContributions() { }
         private void ResetNpcGunActions() { }
+        private void ResetNpcShopRecovery() { }
+        private void ResetNpcWinchesterGames() { }
+        private void BeginGunSoulWorldRecovery() { }
         private void ResetRoomCapacityState() { }
         private void ClearEnemies() { }
         private void RefreshHuntProgressRun() { }

@@ -368,6 +368,11 @@ namespace EtgMultiplayer
 
         private sealed class RecoveryInventory { public float health = 1f, armor; }
         private sealed class NpcShopPersonal { }
+        private sealed class GunSoulRecovery { public bool waiting; }
+        private uint clientGunSoulRecoverySequence;
+        private bool localCloneWaiting, localGunSoulWaiting;
+        private int npcShopPurchasing;
+        private void CompleteGunSoulWorldRecovery() { }
         private sealed class NpcShopRecovery { public NpcShopPersonal personal; }
         private static void RestoreNpcShopPersonal(PlayerController player, NpcShopPersonal saved)
         { if (saved != null) throw new NotSupportedException("No personal shop state in Ark fixture"); }
@@ -379,6 +384,7 @@ namespace EtgMultiplayer
             public int floor;
             public RecoveryInventory inventory = new RecoveryInventory();
             public NpcShopRecovery shop;
+            public GunSoulRecovery gunSoul;
             public PlayerVitals vitals = new PlayerVitals();
         }
         private ClientRecoveryJournal pendingClientJournal;
@@ -389,13 +395,13 @@ namespace EtgMultiplayer
         private static void ValidateClientRecoveryAssets(ClientRecoveryJournal journal) { }
         private void PrepareNpcOxRecovery(ClientRecoveryJournal journal) { }
         private static byte[] EncodeClientJournal(ClientRecoveryJournal journal) { return BitConverter.GetBytes(journal.floor); }
-        private void ApplyRecoveryInventory(PlayerController player, RecoveryInventory inventory)
+        private void ApplyRecoveryInventory(PlayerController player, RecoveryInventory inventory, GunSoulRecovery gunSoul = null)
         {
             inventoryRestores++; events.Add("restore-inventory");
             player.healthHaver.health = inventory.health; player.healthHaver.Armor = inventory.armor;
             SeedEquipment(player);
         }
-        private sealed class ClientRecoveryHandshake { public bool hostResume; }
+        private sealed class ClientRecoveryHandshake { public bool hostResume; public ClientRecoveryJournal journal; public int floor; }
         private sealed class ClientJournalRestore { }
         private ClientRecoveryHandshake clientRecoveryHandshake;
         private readonly Dictionary<PlayerController, ClientJournalRestore> clientJournalRestores = new Dictionary<PlayerController, ClientJournalRestore>();

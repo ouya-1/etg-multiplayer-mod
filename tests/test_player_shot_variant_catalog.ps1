@@ -144,3 +144,4 @@ try {
     $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8
 }
 if ($result.status -ne 'passed-offline') { exit 1 }
+exit 0

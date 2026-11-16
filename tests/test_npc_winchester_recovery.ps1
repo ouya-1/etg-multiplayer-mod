@@ -3,12 +3,14 @@ param(
     [Parameter(Mandatory)][string]$DecompiledRoot,
     [Parameter(Mandatory)][string]$SourceDirectory,
     [string]$SourceRevision = '',
-    [ValidateSet('all', 'paid', 'playing', 'reward', 'finished')][string]$Case = 'all',
+    [ValidateSet('all', 'paid', 'playing', 'reward', 'finished', 'review-wait', 'review-last',
+        'review-start', 'review-live')][string]$Case = 'all',
     [ValidateSet('gunsling-first', 'winchester-first')][string]$PaymentOrder = 'gunsling-first',
     [ValidateSet('none', 'payment-record-lost', 'paid-replay', 'gun-ammo-lost',
         'targets-lost', 'target-order-unstable', 'reward-repeat', 'terminal-reentry', 'teleport-replay',
         'shot-capture-lost', 'shot-count-duplicate', 'shot-wait-duplicate',
-        'cross-process-wait-skipped', 'cross-process-recreate-skipped')][string]$Mutation = 'none',
+        'cross-process-wait-skipped', 'cross-process-recreate-skipped', 'wait-both-required',
+        'last-capture-lost', 'last-binding-lost', 'projectile-start-late', 'live-state-zeroed')][string]$Mutation = 'none',
     [switch]$CompileOnly
 )
 
@@ -112,6 +114,7 @@ $report = [ordered]@{
         'Framework csc native reward iterator fields are renamed by Cecil only after matching actual Mono yield-state mapping; no product fallback or business IL edits. Runtime unpatched iterator contract must pass before Harmony tests.'
         'Dispose equivalence is NOT claimed: csc Dispose is empty whereas native Mono sets state to -1. Cancellation only removes fixture scheduled routines.'
         'Waiting recovery restores live shots and their remaining wait; after a process cut with no surviving projectile, shots are recreated from the actual gun DefaultModule with saved motion state. Native waiting wrapper runs with Cecil elapsed-field mapping; recovered projectile motion/collision, real prefab art, Unity, Steam and real gameplay remain unverified.'
+        'Projectile Start initialization guard, owner postprocessing and motion initialization statements are extracted unchanged from native source; PostprocessPlayerBullet, Speed, Direction, SendInDirection and distance methods are native members. Rendering, collision initialization and other Start branches are excluded. Deferred active-object Start scheduling is a fixture model.'
     )
 }
 function FileState([string]$Root, [string]$RelativePath) {
@@ -202,10 +205,30 @@ try {
                 'waitingRemaining = 5f, shotsInFlight = saved.shotsInFlight,'
         }
         'cross-process-wait-skipped' {
-            $text = Mutate-Once $text 'while (game.waitingRemaining > 0f)' 'while (false)'
+            $text = Mutate-Once $text '&& game.waitingRemaining > 0f)' '&& false)'
         }
         'cross-process-recreate-skipped' {
             $shotText = Mutate-Once $shotText 'RecreateNpcWinchesterShots(game, restore);' ''
+        }
+        'wait-both-required' {
+            $text = Mutate-Once $text '&& game.waitingRemaining > 0f)' '|| game.waitingRemaining > 0f)'
+        }
+        'last-capture-lost' {
+            $shotText = Mutate-Once $shotText 'game.lastProjectile = obj;' ''
+        }
+        'last-binding-lost' {
+            $shotText = Mutate-Once $shotText 'game.lastProjectile);' 'null);'
+        }
+        'projectile-start-late' {
+            $shotText = Mutate-Once $shotText 'projectile.Start();' ''
+        }
+        'live-state-zeroed' {
+            $shotText = Mutate-Once $shotText 'shot.projectile.gameObject.SetActive(true);' @'
+shot.projectile.GetComponent<BounceProjModifier>().numberOfBounces = shot.bounces;
+shot.projectile.baseData.range = shot.range;
+shot.projectile.Speed = shot.speed;
+shot.projectile.gameObject.SetActive(true);
+'@
         }
     }
     $coreNames = @(
@@ -244,6 +267,7 @@ try {
         'CaptureNpcWinchesterShots', 'WriteNpcWinchesterShots', 'ReadNpcWinchesterShots',
         'RestoreNpcWinchesterShots', 'RecreateNpcWinchesterShots', 'NpcWinchesterShotPrefab',
         'ResumeNpcWinchesterShots', 'NpcWinchesterShotDistance')
+    if ($shotText.Contains('FieldInfo NpcWinchesterLastProjectile')) { $shotNames += 'NpcWinchesterLastProjectile' }
     $shotMembers = @()
     foreach ($name in $shotNames)
     {
@@ -255,7 +279,7 @@ try {
         if ($found.Count -ne 1) { throw "Shot member not unique: $name" }
         $shotMembers += $found
     }
-    if ($shotMembers.Count -ne 11) { throw "Shot member extraction count changed: $($shotMembers.Count)" }
+    if ($shotMembers.Count -ne $shotNames.Count) { throw "Shot member extraction count changed: $($shotMembers.Count)" }
     foreach ($member in $shotMembers) { $shotSource.Add($member.ToString()) }
     $shotSource.Add('}}')
     $null = Write-Scratch 'ProductWinchesterShots.cs' ($shotSource -join "`n")
@@ -275,6 +299,36 @@ try {
     $null = Write-Scratch 'ProductPaymentMembers.cs' ($paymentSource -join "`n")
     $native = [Collections.Generic.List[string]]::new()
     $native.Add('using System; using System.Collections; using System.Collections.Generic; using UnityEngine; using HutongGames.PlayMaker; using Dungeonator;')
+    $projectileText = [IO.File]::ReadAllText((Join-Path $decompiled 'Projectile.cs'))
+    $native.Add('public partial class Projectile {')
+    foreach ($member in (Members $projectileText 'Projectile' @('Speed', 'Direction', 'PostprocessPlayerBullet',
+        'SendInDirection', 'GetElapsedDistance', 'ResetDistance'))) { $native.Add($member) }
+    $awakeText = (Members $projectileText 'Projectile' @('Awake')) -join "`n"
+    $awakeTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText('class Native { ' + $awakeText + ' }')
+    $awakeMethod = @($awakeTree.GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]
+    })[0]
+    $awakeCache = @($awakeMethod.Body.Statements | Where-Object { $_.ToString() -ceq 'm_transform = base.transform;' })
+    if ($awakeCache.Count -ne 1) { throw 'Native Projectile.Awake transform assignment not unique.' }
+    $native.Add('public void Awake() { ' + $awakeCache[0].ToString() + ' }')
+    $startText = (Members $projectileText 'Projectile' @('Start')) -join "`n"
+    $startTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText('class Native { ' + $startText + ' }')
+    $startMethod = @($startTree.GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]
+    })[0]
+    $native.Add('public virtual void Start() {')
+    foreach ($anchor in @('if (m_initialized)', 'm_initialized = true;', 'm_transform = base.transform;',
+        'if (Owner is PlayerController)', 'm_timeElapsed = 0f;', 'LastPosition = m_transform.position;',
+        'm_currentSpeed = baseData.speed;', 'm_currentDirection = m_transform.right;')) {
+        $statements = @($startMethod.Body.Statements | Where-Object {
+            $_.ToString().StartsWith($anchor) -and ($anchor -ne 'if (Owner is PlayerController)' -or
+                $_.ToString().Contains('PostprocessPlayerBullet();'))
+        })
+        if ($statements.Count -ne 1) { throw "Native Projectile.Start statement not unique: $anchor" }
+        $native.Add($statements[0].ToString())
+        if ($anchor -eq 'm_initialized = true;') { $native.Add('StartCalls++;') }
+    }
+    $native.Add('}}')
     $native.Add('public partial class ArtfulDodgerRoomController {')
     $roomMembers = Members ([IO.File]::ReadAllText((Join-Path $decompiled 'ArtfulDodgerRoomController.cs'))) 'ArtfulDodgerRoomController' @(
         'NumberShots', 'NumberBounces', 'm_fsm', 'm_hasActivated', 'm_rewardHandled', 'm_targets',
@@ -332,6 +386,7 @@ try {
     $null = Write-Scratch 'FixtureTypes.cs' $fixtureText
     $exe = Join-Path $output 'NpcWinchesterRecoveryTests.exe'
     $scratch.Add($exe)
+    $scratch.Add([IO.Path]::ChangeExtension($exe, '.pdb'))
     $sources = @('ProductWinchesterCore.cs', 'ProductWinchesterShots.cs', 'ProductPaymentMembers.cs', 'NativeMembers.cs', 'FixtureTypes.cs', 'NpcWinchesterRecoveryTests.cs')
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-', '/debug:full',
         '/r:System.dll', '/r:System.Core.dll', ('/r:"{0}"' -f (Join-Path $output '0Harmony.dll')),
@@ -473,8 +528,13 @@ try {
             'shot-capture-lost' { 'cross-process-waiting-recreates-live-last-projectile' }
             'shot-count-duplicate' { 'shot-three-live-tracked-once|shot-codec-fields-roundtrip' }
             'shot-wait-duplicate' { 'waiting-remaining-preserved-on-restore' }
-            'cross-process-wait-skipped' { 'cross-process-waiting-not-yet-settled' }
+            'cross-process-wait-skipped' { 'cross-process-waiting-does-not-settle-early' }
             'cross-process-recreate-skipped' { 'cross-process-playing-recreates-both' }
+            'wait-both-required' { 'review-wait-destroyed-exits|review-wait-timeout-exits' }
+            'last-capture-lost' { 'review-playing-last-captured' }
+            'last-binding-lost' { 'review-playing-leave-keeps-live-last' }
+            'projectile-start-late' { 'review-start-speed-preserved|review-start-bounces-preserved' }
+            'live-state-zeroed' { 'review-live-motion-preserved' }
         }
         $report.status = if ($report.status -eq 'FAIL' -and
             $log -match "(?m)^FAIL [^\r\n]*: ($expected)") { 'NEGATIVE_CONTROL_DETECTED' } else { 'NEGATIVE_CONTROL_INVALID' }

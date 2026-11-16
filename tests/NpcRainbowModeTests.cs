@@ -147,6 +147,7 @@ namespace EtgMultiplayer
         public static EtgMultiplayerPlugin Instance;
         private bool HasManualPeer, hosting, sessionStarted;
         private uint sessionEpoch;
+        private Guid runId, runBranchId;
         private int myFloor, hostFloorCounter, lastFollowedFloor, sessionSeedCache;
         private FloorDescriptor currentFloorDescriptor, clientLoadingFloor;
         private bool nextFloorRestartsRun, hostFloorLoading, clientHostResumeRequired, clientRecoveryRequired;
@@ -184,6 +185,7 @@ namespace EtgMultiplayer
         private void ResetClientRecoveryForEpoch(uint epoch) { }
         private void ResetRemotePoseState(string reason) { }
         private void ResetCombatSession() { }
+        private void ResetIncomeState() { }
         private void ResetFloorDescriptors() { currentFloorDescriptor = null; clientLoadingFloor = null; }
         private void BeginClientFloorWait(FloorDescriptor floor) { }
         private void InvalidateRemoteFloorPosition() { }
@@ -194,6 +196,8 @@ namespace EtgMultiplayer
         { clonePreparations++; preparedCloneFloor = generation; preparedCloneSlot = slot; yield break; }
         private void StartCoroutine(IEnumerator routine) { while (routine.MoveNext()) { } }
         private void InstallBossRushFloorHooks(Harmony harmony) { }
+        private void InstallHiddenFloorEntryHooks(Harmony harmony) { }
+        private void InstallGunslingerRelayHooks(Harmony harmony) { }
         private void InstallHostCheckpointHooks(Harmony harmony) { }
         private void InstallRecoveryChallengeHooks(Harmony harmony) { }
         public static bool LoadCustomLevelHook() { return true; }

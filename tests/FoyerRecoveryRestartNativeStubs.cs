@@ -271,6 +271,11 @@ namespace EtgMultiplayer
         private void TickNpcConversationLocks(bool force) { }
         private void ResetNpcContributions() { }
         private void ResetNpcGunActions() { }
+        private void ResetNpcShopRecovery() { }
+        private void ResetNpcWinchesterGames() { }
+        private uint clientGunSoulRecoverySequence;
+        private bool nativeGameOverEntryPending;
+        private void ClearGunSoulRecoveryWorld() { }
         private void ClearPeerState() { peers.Clear(); participants.Clear(); remotePlayers.Clear(); }
         private void ClearManualPeer() { manualPeer = default(PeerHandle); }
         private void ReleaseSteamParticipant(Guid identity) { }

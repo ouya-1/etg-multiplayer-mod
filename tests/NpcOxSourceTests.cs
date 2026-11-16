@@ -766,8 +766,9 @@ namespace EtgMultiplayer
         private bool ClientInventoryPreparationMatches(ClientInventoryPreparation prepared, ClientRecoveryJournal journal, PlayerController player)
         { return prepared.player == player && prepared.journal == journal; }
         private void ResetArkPlayer(PlayerController player, byte mode) { throw new NotSupportedException("Ark excluded from Ox inputs"); }
-        private void ApplyRecoveryInventory(PlayerController player, RecoveryInventory inventory)
+        private void ApplyRecoveryInventory(PlayerController player, RecoveryInventory inventory, GunSoulRecovery gunSoul = null)
         {
+            RequireEmptyGunSoul(gunSoul);
             RequireRecovery(inventory.guns.Count == 0 && inventory.passives.Count == 0 && inventory.actives.Count == 0,
                 "Fixture supports only additional Ox items during inventory mounting.");
             inventoryApplies++;
@@ -807,6 +808,7 @@ namespace EtgMultiplayer
         private void ClearForgeHammers() { }
         private void ClearGripMasterBanish() { }
         private void ClearBelloReactions() { }
+        private void ClearDoctorPresentation() { }
         private void ClearGhostExploration() { }
         private void ClearDrillRooms() { }
         private void ClearRoomLightingObservation() { }

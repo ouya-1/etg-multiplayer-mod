@@ -102,11 +102,13 @@ public class PlayerController
     public bool throwOnSynergyCheck;
     public bool corpseExploShoot;
     public bool crisisRock;
+    public bool doubleTeleporters;
     public bool HasActiveBonusSynergy(CustomSynergyType type)
     {
         if (throwOnSynergyCheck) throw new InvalidOperationException("fixture-induced synergy failure");
         if (type == CustomSynergyType.CORPSE_EXPLOSHOOT) return corpseExploShoot;
         if (type == CustomSynergyType.CRISIS_ROCK) return crisisRock;
+        if (type == CustomSynergyType.DOUBLE_TELEPORTERS) return doubleTeleporters;
         return false;
     }
 }
@@ -251,6 +253,11 @@ namespace EtgMultiplayer
         // WireProtocol.Revision); the runner pins both ends instead of hardcoding the number here.
         public byte TestProtocolRevision { get { return ProtocolRevision; } }
         public bool TestManagedProfile(PlayerItem item, byte profile) { return IsManagedActiveProfile(item, profile); }
+        public bool TestTeleporterUseMatches(uint ordinal, PlayerItem item)
+        {
+            TeleporterUse use;
+            return teleporterUses.TryGetValue(ordinal, out use) && use.Item == item;
+        }
         // The real five-argument overload, reached the way every prefix reaches it.
         public uint TestSubmit(PlayerItem item, byte profile, Vector2 point)
         {
@@ -483,6 +490,8 @@ public class ActiveItemSubmitProfileTest
             !plugin.TestManagedProfile(Owned(new PlayerItem(), owner), 7) && plugin.TestPendingCount == 0);
         SpawnObjectPlayerItem cigarettes = new SpawnObjectPlayerItem();
         cigarettes.IsCigarettes = true;
+        cigarettes.objectToSpawn = new GameObject();
+        cigarettes.objectToSpawn.component = new AIActor();
         Check("summon-shape-excludes-cigarettes",
             EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemSummonPrefix(Owned(cigarettes, owner), owner)
             && plugin.TestPendingCount == 0);
@@ -585,6 +594,28 @@ public class ActiveItemSubmitProfileTest
     }
 
     // ---- 8. the submission's own bookkeeping ------------------------------------------------------
+    private static void PrototypeSubmissionRetainsItsActivation()
+    {
+        foreach (bool synergy in new[] { false, true })
+        foreach (bool combat in new[] { false, true })
+        {
+            EtgMultiplayer.EtgMultiplayerPlugin plugin = NewPlugin();
+            PlayerController owner = NewOwner(10f, 10f);
+            owner.doubleTeleporters = synergy;
+            owner.IsInCombat = combat;
+            TeleporterPrototypeItem item = Owned(new TeleporterPrototypeItem(), owner);
+            string suffix = "-" + synergy + "-" + combat;
+            bool native = EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemEscapePrefix(item, owner);
+            byte[] packet = plugin.TestPacket(0);
+            Check("prototype-submit-carries-owner-flags" + suffix,
+                !native && plugin.TestPendingCount == 1 && packet != null && packet[24] == 7
+                && packet[26] == ((synergy ? 1 : 0) | (combat ? 2 : 0)));
+            Check("prototype-submit-retains-item" + suffix,
+                plugin.TestOrdinal == 1 && plugin.TestTeleporterUseMatches(1, item)
+                && packet != null && PacketInt(packet, 12) == 1);
+        }
+    }
+
     private static void SubmissionNumbersRequestsAndDropsWithoutAHost()
     {
         EtgMultiplayer.EtgMultiplayerPlugin plugin = NewPlugin();
@@ -657,6 +688,7 @@ public class ActiveItemSubmitProfileTest
             CorpseBlastKeepsTheNativePathWithoutACorpse();
             RoomObjectPlacementPointFollowsTheAimRule();
             EscapeRopeKeepsTheCartHalfLocal();
+            PrototypeSubmissionRetainsItsActivation();
             SubmissionNumbersRequestsAndDropsWithoutAHost();
             NonFinitePointIsRejectedBeforeAnyOrdinal();
         }

@@ -13,6 +13,8 @@ namespace EtgMultiplayer
     {
         private static readonly FieldInfo NpcWinchesterShotDistance =
             AccessTools.Field(typeof(Projectile), "m_distanceElapsed");
+        private static readonly FieldInfo NpcWinchesterLastProjectile =
+            AccessTools.Field(typeof(ArtfulDodgerGunController), "m_lastProjectile");
 
         private sealed class NpcWinchesterShot
         {
@@ -40,6 +42,7 @@ namespace EtgMultiplayer
             if (game == null) return;
             game.shotsInFlight.Add(new NpcWinchesterShot { projectile = obj,
                 last = obj == game.gun.LastProjectile, position = obj.transform.position });
+            game.lastProjectile = obj;
             obj.PossibleSourceGun = gun;
             if (plugin.ClientRecoveryBlocked) obj.gameObject.SetActive(false);
         }
@@ -116,17 +119,16 @@ namespace EtgMultiplayer
             if (live.Count == 0)
             {
                 RecreateNpcWinchesterShots(game, restore);
-                return;
             }
-            game.shotsInFlight = live;
-            if (game.lastProjectile == null)
-                game.lastProjectile = live[live.Count - 1].projectile;
+            else game.shotsInFlight = live;
+            if (game.gun != null)
+                NpcWinchesterLastProjectile.SetValue(game.gun.GetComponent<ArtfulDodgerGunController>(),
+                    game.lastProjectile);
         }
 
         private static void RecreateNpcWinchesterShots(NpcWinchesterGame game, ClientJournalRestore restore)
         {
             if (game.controller == null) return;
-            List<Projectile> created = new List<Projectile>();
             foreach (NpcWinchesterShot saved in game.shotsInFlight)
             {
                 Projectile prefab = NpcWinchesterShotPrefab(game.gun);
@@ -137,7 +139,9 @@ namespace EtgMultiplayer
                 Projectile projectile = root == null ? null : root.GetComponent<Projectile>();
                 RequireRecovery(projectile != null, "Winchester projectile could not be created.");
                 projectile.Owner = restore.player;
+                projectile.Shooter = restore.player.specRigidbody;
                 projectile.PossibleSourceGun = game.gun;
+                projectile.Start();
                 BounceProjModifier bounce = root.GetComponent<BounceProjModifier>();
                 if (bounce != null) bounce.numberOfBounces = saved.bounces;
                 projectile.baseData.range = saved.range;
@@ -145,15 +149,12 @@ namespace EtgMultiplayer
                 projectile.SendInDirection(saved.direction, false);
                 NpcWinchesterShotDistance.SetValue(projectile, saved.distance);
                 if (Instance != null && Instance.ClientRecoveryBlocked) root.SetActive(false);
-                created.Add(projectile);
                 saved.projectile = projectile;
                 restore.created.Add(root);
             }
             game.lastProjectile = null;
             foreach (NpcWinchesterShot saved in game.shotsInFlight)
                 if (saved.last) game.lastProjectile = saved.projectile;
-            if (game.lastProjectile == null && created.Count != 0)
-                game.lastProjectile = created[created.Count - 1];
         }
 
         private static Projectile NpcWinchesterShotPrefab(Gun gun)
@@ -169,10 +170,6 @@ namespace EtgMultiplayer
             if (game != null) foreach (NpcWinchesterShot shot in game.shotsInFlight)
                 if (shot.projectile != null && shot.projectile.gameObject != null)
                 {
-                    BounceProjModifier bounce = shot.projectile.GetComponent<BounceProjModifier>();
-                    if (bounce != null) bounce.numberOfBounces = shot.bounces;
-                    shot.projectile.baseData.range = shot.range;
-                    shot.projectile.Speed = shot.speed;
                     shot.projectile.gameObject.SetActive(true);
                 }
             yield break;

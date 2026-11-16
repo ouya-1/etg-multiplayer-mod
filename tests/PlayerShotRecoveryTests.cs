@@ -31,6 +31,9 @@ namespace EtgMultiplayer
         { throw new NotSupportedException("Vitals restoration is outside this fixture."); }
         private void ReplayRecentDeathDescriptors() { }
         private void BeginDrillRoomReplay(Peer peer) { }
+        private void RepublishLocalDoctorPresentation() { }
+        private void ReplayDoctorPresentation(Peer peer) { }
+        private bool GunSoulPeerWorldRecoveryReady(Peer peer) { return true; }
 
         private static Peer RecoveryRecipient(EtgMultiplayerPlugin host, int endpoint, bool transport)
         {

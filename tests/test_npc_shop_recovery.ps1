@@ -3,16 +3,16 @@ param(
     [Parameter(Mandatory)][string]$GameDirectory,
     [Parameter(Mandatory)][string]$DecompiledRoot,
     [string]$SourceDirectory = (Split-Path -Parent $PSScriptRoot),
-    [ValidateSet('All','Transactions','Lifecycle','Checkpoint','Codec','Review','Stock','PurchaseBoundary','RandomGuns','BelloEntry','BelloState','FsmStart','GenerationSampling')][string]$Case = 'All',
-    [ValidateSet('None','Capture','Restore','CheckpointPersonal','RatTotal','StartGate','StockList','SoldoutPosition','RandomSetup','RandomRestore','BelloWarp','BelloRollback','FsmStart','FsmOnce','PersonalFlag','PersonalStat','PurchaseEarlyPersist','BelloStringLost','BelloEvents','OrdinaryEvents','JournalWaiting')][string]$Mutation = 'None'
+    [ValidateSet('All','Transactions','Lifecycle','Checkpoint','Codec','Review','Stock','PurchaseBoundary','RandomGuns','BelloEntry','BelloState','FsmStart','GenerationSampling','GunSoulPosition')][string]$Case = 'All',
+    [ValidateSet('None','Capture','Restore','CheckpointPersonal','RatTotal','StartGate','StockList','SoldoutPosition','RandomSetup','RandomRestore','BelloWarp','BelloRollback','FsmStart','FsmOnce','PersonalFlag','PersonalStat','PurchaseEarlyPersist','BelloStringLost','BelloEvents','OrdinaryEvents','JournalWaiting','WorldPosition','WorldCursorCapture','WorldCursorRestore','WorldMember','WorldFloor','WorldRetry','WorldLatest')][string]$Mutation = 'None'
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 -NoProfile is required.' }
 if ($Mutation -ne 'None' -and -not $PSBoundParameters.ContainsKey('Case')) {
-    $Case = @{ Capture='Transactions'; Restore='Transactions'; CheckpointPersonal='Checkpoint'; RatTotal='Transactions'; StartGate='Lifecycle'
+    $Case = if ($Mutation.StartsWith('World')) { 'GunSoulPosition' } else { @{ Capture='Transactions'; Restore='Transactions'; CheckpointPersonal='Checkpoint'; RatTotal='Transactions'; StartGate='Lifecycle'
         StockList='Stock'; SoldoutPosition='Stock'; RandomSetup='RandomGuns'; RandomRestore='RandomGuns'; BelloWarp='BelloEntry'; BelloRollback='BelloEntry'
         FsmStart='FsmStart'; FsmOnce='FsmStart'; PersonalFlag='GenerationSampling'; PersonalStat='GenerationSampling'
-        PurchaseEarlyPersist='PurchaseBoundary'; BelloStringLost='BelloState'; BelloEvents='Lifecycle'; OrdinaryEvents='Lifecycle'; JournalWaiting='Lifecycle' }[$Mutation]
+        PurchaseEarlyPersist='PurchaseBoundary'; BelloStringLost='BelloState'; BelloEvents='Lifecycle'; OrdinaryEvents='Lifecycle'; JournalWaiting='Lifecycle' }[$Mutation] }
 }
 $game = (Resolve-Path -LiteralPath $GameDirectory).Path
 $source = (Resolve-Path -LiteralPath $SourceDirectory).Path
@@ -158,9 +158,16 @@ try {
     foreach ($file in @('GungeonFlags.cs','TrackedStats.cs','TrackedMaximums.cs','CharacterSpecificGungeonFlags.cs','PlayableCharacters.cs','MidGameStaticShopData.cs','SpecialKeyItem.cs')) {
         Copy-Item -LiteralPath (Join-Path $native $file) -Destination $scratch
     }
-    foreach ($file in @('NpcShopRecoveryNativeFixture.cs','NpcShopRecoveryTests.cs')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $scratch }
+    foreach ($file in @('NpcShopRecoveryNativeFixture.cs','NpcShopRecoveryTests.cs','GunSoulJournalPositionTests.cs')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $scratch }
     $result.productMembers = $productMembers; $result.nativeMembers = $nativeMembers
     $mutations = @{
+        WorldPosition = @('ProductMembers.cs','if (latestWorldResult != null)','if (false)','gunsoul-position-other: latest member world result replaces the old journal position')
+        WorldCursorCapture = @('ProductMembers.cs','journal.gunSoulWorldSequence = gunSoulCompletedSequence;','journal.gunSoulWorldSequence = 0;','gunsoul-position-consumed: consumed nonmember or unknown legacy history preserves the saved position')
+        WorldCursorRestore = @('ProductMembers.cs','gunSoulWorldOnlineStartSequence = restore.snapshot.gunSoulWorldSequence ?? 0u;','gunSoulWorldOnlineStartSequence = 0;','gunsoul-position-consumed: consumed nonmember or unknown legacy history preserves the saved position')
+        WorldMember = @('ProductMembers.cs','(frame.members & (1 << mySlot)) != 0','true','gunsoul-position-nonmember: consumed nonmember or unknown legacy history preserves the saved position')
+        WorldFloor = @('ProductMembers.cs','pendingClientJournal.floor == myFloor && pendingClientJournal.gunSoulWorldSequence.HasValue','pendingClientJournal.gunSoulWorldSequence.HasValue','gunsoul-position-cross-floor: a new floor never applies the previous journal world position')
+        WorldRetry = @('ProductMembers.cs','gunSoulWorldOnlineStartSequence = latestWorldResult.sequence;','','gunsoul-position-other: handshake retry does not repeat a consumed movement')
+        WorldLatest = @('ProductMembers.cs','latestWorldResult.sequence != clientGunSoulRecoverySequence','clientGunSoulRecoverySequence == 0','gunsoul-position-own-later: latest member world result replaces the old journal position')
         Capture = @('ProductMembers.cs','journal.shop = CaptureNpcShopRecovery(player);','journal.shop = null;','purchase: journal contains actual purchased shop')
         Restore = @('ProductMembers.cs','RestoreNpcShopRecovery(restore);','','purchase: restored purchased anchor is retired')
         CheckpointPersonal = @('ProductMembers.cs','RestoreNpcShopPersonal(player, clientHostCheckpoint.players[mySlot].shop);','','checkpoint: client restores own checkpoint probability')

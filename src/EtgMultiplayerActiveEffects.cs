@@ -409,6 +409,7 @@ namespace EtgMultiplayer
             public readonly Dictionary<int, Guid> consumerIncarnations = new Dictionary<int, Guid>();
             public int ownerSlot;
             public bool ownerAcked;
+            public bool escapeWorldPending;
             public bool unknownAcked;
             public float nextResendAt;
         }
@@ -469,7 +470,7 @@ namespace EtgMultiplayer
             bool found = false;
             foreach (KeyValuePair<uint, ActiveItemAnswer> pair in table)
             {
-                if (!pair.Value.confirmed) continue;
+                if (!pair.Value.confirmed || pair.Value.escapeWorldPending) continue;
                 if (found && pair.Key >= victim) continue;
                 victim = pair.Key;
                 found = true;
@@ -631,6 +632,7 @@ namespace EtgMultiplayer
             {
                 answer.packet[ActiveItemRequestFlagsOffset] = flags;
                 answer.packet[27] = pendingTeleporterResult;
+                answer.escapeWorldPending = (pendingTeleporterResult & TeleporterDestinationMask) == TeleporterRoom;
             }
             // Every authenticated process that has to apply the shared half of this result.  A profile
             // that reaches other processes has a local half on *every* process: the heal applies to each
@@ -722,6 +724,10 @@ namespace EtgMultiplayer
             InstallDrillRoomHooks(harmony);
             harmony.Patch(AccessTools.Method(typeof(TeleporterPrototypeItem), "AfterCooldownApplied"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TeleporterCooldownPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), "HandleTeleportToPoint"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TeleporterMovementStarted"));
+            harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(PlayerController), "HandleTeleportToPoint")),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TeleporterMovementTranspiler"));
             foreach (string method in new[] { "TelefragRandomEnemy", "TelefragRoom" })
                 harmony.Patch(AccessTools.Method(typeof(TeleporterPrototypeItem), method),
                     transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "TeleporterTelefragTranspiler"));
@@ -2560,12 +2566,10 @@ namespace EtgMultiplayer
                     to.EnsureUpstreamLocksUnlocked();
                     if (to.IsSecretRoom && to.secretRoomManager != null && to.secretRoomManager.doorObjects.Count > 0)
                         to.secretRoomManager.doorObjects[0].BreakOpen();
-                    StartCoroutine(HostEscapeWorldHalf(from, to, slot, ordinal));
-                    if ((to.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.NORMAL
-                        && to.area.PrototypeRoomNormalSubcategory == PrototypeDungeonRoom.RoomNormalSubCategory.COMBAT)
-                        || to.area.IsProceduralRoom)
+                    StartCoroutine(HostEscapeWorldHalf(from, to, slot, ordinal, delegate {
                         StartCoroutine(TeleporterRemoteTelefrag((TeleporterPrototypeItem)item, to, slot, ordinal,
                             (requestFlags & TeleporterSynergy) != 0));
+                    }));
                 }
                 return new Vector2(to.area.basePosition.x, to.area.basePosition.y);
             }
@@ -2742,21 +2746,41 @@ namespace EtgMultiplayer
             return room.area.PrototypeRoomName != null ? room.area.PrototypeRoomName : "unnamed";
         }
 
-        private IEnumerator HostEscapeWorldHalf(RoomHandler from, RoomHandler to, int slot, uint ordinal)
+        private IEnumerator HostEscapeWorldHalf(RoomHandler from, RoomHandler to, int slot, uint ordinal,
+            Action onArrived = null)
         {
+            Peer owner;
+            if (!TryPeerBySlot(slot, out owner)) yield break;
+            Guid incarnation = owner.incarnationId;
+            int generation = activeItemAnswerGeneration;
             float deadline = Time.unscaledTime + 6f;
             bool arrived = false;
-            while (Time.unscaledTime < deadline)
+            bool completed = false;
+            while ((arrived || Time.unscaledTime < deadline) && generation == activeItemAnswerGeneration
+                && TryPeerBySlot(slot, out owner) && owner.incarnationId == incarnation)
             {
+                Dictionary<uint, ActiveItemAnswer> answers;
+                ActiveItemAnswer answer;
                 Vector2 at;
-                if (TryCoopPosition(slot, out at) && at != Vector2.zero)
+                if (!arrived && TryCoopPosition(slot, out at) && at != Vector2.zero)
                 {
                     RoomHandler now = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(at.ToIntVector2());
-                    if (now == to) { arrived = true; break; }
+                    if (now == to) arrived = true;
+                }
+                if (arrived && activeItemAnswers.TryGetValue(incarnation, out answers)
+                    && answers.TryGetValue(ordinal, out answer) && answer.ownerAcked)
+                {
+                    completed = true;
+                    break;
                 }
                 yield return null;
             }
-            if (!arrived) yield break;
+            Dictionary<uint, ActiveItemAnswer> completedAnswers;
+            ActiveItemAnswer completedAnswer;
+            if (generation == activeItemAnswerGeneration && activeItemAnswers.TryGetValue(incarnation, out completedAnswers)
+                && completedAnswers.TryGetValue(ordinal, out completedAnswer)) completedAnswer.escapeWorldPending = false;
+            if (!completed) yield break;
+            if (onArrived != null) onArrived();
             bool reset = from != null
                 && (from.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear) || !from.EverHadEnemies);
             if (reset)
@@ -2839,7 +2863,15 @@ namespace EtgMultiplayer
             }
             else
             {
-                local.EscapeRoom(PlayerController.EscapeSealedRoomStyle.TELEPORTER, true, room);
+                if (!teleporterUses.TryGetValue(ordinal, out use))
+                {
+                    use = new TeleporterUse();
+                    teleporterUses.Add(ordinal, use);
+                }
+                use.Player = local;
+                teleporterApplyingUse = use;
+                try { local.EscapeRoom(PlayerController.EscapeSealedRoomStyle.TELEPORTER, true, room); }
+                finally { teleporterApplyingUse = null; }
                 if (room.IsSecretRoom && room.secretRoomManager != null && room.secretRoomManager.doorObjects.Count > 0)
                     room.secretRoomManager.doorObjects[0].BreakOpen();
             }
@@ -2847,11 +2879,8 @@ namespace EtgMultiplayer
             {
                 if ((result & TeleporterHalfCooldown) != 0 && use.Item != null)
                     use.Item.DidDamage(local, use.DamageCooldown * 0.5f);
-                teleporterUses.Remove(ordinal);
+                if (destination != TeleporterRoom) teleporterUses.Remove(ordinal);
             }
-            // The move really happened: only now is this activation recorded as applied here, and the
-            // count/capacity are maintained after the world action - so even a logging failure later
-            // cannot make a retry teleport the same body twice.
             activeItemEscapeAppliedKeys.Add(key);
             if (activeItemEscapeAppliedKeys.Count > ActiveItemHealKeyCapacity)
                 activeItemEscapeAppliedKeys.RemoveAt(0);
@@ -3512,6 +3541,17 @@ namespace EtgMultiplayer
             // apply is never confirmed, and the authority's own per-frame re-send brings it back.
             if (ackPending && ackFrom != null && HasManualPeer)
             {
+                if (ackOwnerSlot == mySlot && profile == ActiveProfileEscape
+                    && (packet[27] & TeleporterDestinationMask) == TeleporterRoom)
+                {
+                    TeleporterUse use;
+                    if (teleporterUses.TryGetValue(ordinal, out use) && !use.ReceiptPending)
+                    {
+                        use.ReceiptPending = true;
+                        StartCoroutine(ConfirmTeleporterMovement(ackFrom, use));
+                    }
+                    return;
+                }
                 if (ackOwnerSlot == mySlot) SendActiveItemReceipt(ackFrom, 1);
                 else SendActiveItemConsumerReceipt(ackFrom, ackOwnerSlot, 1);
             }

@@ -27,6 +27,7 @@ namespace EtgMultiplayer
         private Guid participantId=Guid.NewGuid(),fixtureHost=Guid.NewGuid(),wireSessionId=Guid.NewGuid(),runId=Guid.NewGuid();
         private Guid incomeBaselineId,incomeBranchAuthority;
         private uint sessionEpoch=3,nextHitSequence;
+        private uint gunSoulCompletedSequence,gunSoulWorldOnlineStartSequence;
         private byte mySlot=1;
         private int myFloor=4,hostFloorCounter=4,lastFollowedFloor=4,nextDropId=1,clientRecoveryWrites,clientRecoveryRestores;
         private int clientHostResumeRestores,hostContinuationRestores,nativeLoads;
@@ -201,7 +202,9 @@ namespace EtgMultiplayer
         private void ReleaseRecoveryProtection() { }
         private void SelectRecoveredCharacter() { }
         private int recoveryHandshakes;
-        private void SendClientRecoveryHandshake() { recoveryHandshakes++; }
+        private readonly List<Vector3> recoveryHandshakePositions=new List<Vector3>();
+        private void SendClientRecoveryHandshake()
+        { recoveryHandshakes++;recoveryHandshakePositions.Add(GameManager.Instance.PrimaryPlayer.transform.position); }
         private void ValidateClientRecoveryAssets(ClientRecoveryJournal journal) { ValidateRecoveryAssets(journal.inventory); }
         private void RequireClientInventoryPreparation(ClientRecoveryJournal journal,PlayerController player)
         { RequireRecovery(clientInventoryPreparation!=null&&clientInventoryPreparation.journal==journal&&clientInventoryPreparation.player==player,"Fixture preparation ownership"); }
@@ -228,13 +231,26 @@ namespace EtgMultiplayer
                 public uint sequence;
                 public Guid participant;
                 public int deaths;
+                public byte members=2;
                 public short cellX, cellY;
             }
             internal sealed class Step { }
         }
         private bool PrepareGunSoulRecoveryRevival(GunSoulRecovery saved,int journalDeaths,int journalFloor,
             uint requestedSequence,Vector3 requestedPosition,out uint appliedSequence)
-        { appliedSequence=gunSoulRevivalReady?requestedSequence:0;return gunSoulRevivalReady; }
+        {
+            appliedSequence=0;
+            if(saved==null||journalFloor!=myFloor||requestedSequence<=saved.personalSequence)return true;
+            if(!gunSoulRevivalReady)return false;
+            appliedSequence=requestedSequence;
+            if(gunSoulFixtureRevivedSequence!=requestedSequence)
+            {
+                gunSoulFixtureRevivedSequence=requestedSequence;
+                GameManager.Instance.PrimaryPlayer.transform.position=requestedPosition;
+            }
+            return true;
+        }
+        private uint gunSoulFixtureRevivedSequence;
         private bool gunSoulRevivalReady=true;
         private uint clientGunSoulRecoverySequence;
         private void PrepareClientJournalCommit(ClientJournalRestore restore) { ValidateClientJournal(restore.snapshot); }
@@ -985,6 +1001,7 @@ namespace EtgMultiplayer
                     Run("cross-floor",CrossFloor);Run("checkpoint-new-run",NewRunPersonal);
                 }
                 if(selected=="All"||selected=="Codec")Run("codec",Codec);
+                if(selected=="All"||selected=="GunSoulPosition")RunGunSoulJournalPositionCases();
                 if(selected=="Review"||selected=="Stock")Run("purchase",Purchase);
                 if(selected=="Review"||selected=="PurchaseBoundary")Run("purchase-snapshot-boundary",PurchaseSnapshotBoundary);
                 if(selected=="All"||selected=="Review"||selected=="RandomGuns")Run("random-gun-initialization",RandomGunInitialization);

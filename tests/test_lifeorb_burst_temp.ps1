@@ -179,6 +179,7 @@ try {
         'EtgMultiplayerIdentity.cs' = @('ProtocolRevision')
     }
     if ($Control -eq 'Current') {
+        $productFiles['EtgMultiplayerCombat.cs'] += 'applyingEffectAttributionSlot'
         foreach ($file in $productFiles.Keys) {
             $text = Product $file
             $memberText = Members $text "src/$file" 'EtgMultiplayerPlugin' $productFiles[$file]

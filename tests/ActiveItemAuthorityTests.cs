@@ -116,6 +116,11 @@ namespace UnityEngine
         public void TimedAddGoopLine(Vector2 start, Vector2 end, float radius, float duration) { lines++; }
     }
     public static class Time { public static float unscaledTime; public static int frameCount; }
+    public sealed class WaitForSeconds
+    {
+        public readonly float Seconds;
+        public WaitForSeconds(float seconds) { Seconds = seconds; }
+    }
     // Deterministic stand-in for the shuffle inside the authority's own destination rule: returning
     // the low bound makes the pass a fixed permutation, so a single eligible room is always the pick.
     public static class Random { public static float value { get { return .9f; } } public static int Range(int min, int max) { return min; } }
@@ -202,6 +207,8 @@ public class PlayerController
     // Native boundary: the real teleport is the game's; the stand-in only records that the product's
     // own helper decided to move this body, and where.
     public int teleports;
+    public bool PauseMovement;
+    private IEnumerator movement;
     public Vector2 lastTeleport;
     public void TeleportToPoint(Vector2 target, bool usePortal)
     {
@@ -210,7 +217,15 @@ public class PlayerController
     }
     public void EscapeRoom(EscapeSealedRoomStyle style, bool reset, RoomHandler room)
     {
+        movement = MoveAfterNativeDelay(room);
+        EtgMultiplayer.EtgMultiplayerPlugin.Instance.TestStartMovement(this, movement);
+    }
+    private IEnumerator MoveAfterNativeDelay(RoomHandler room)
+    {
+        yield return new WaitForSeconds(.6f);
+        while (PauseMovement) yield return null;
         TeleportToPoint(room.GetRandomAvailableCell(new IntVector2(2, 2), CellTypes.FLOOR).Value.ToCenterVector2(), true);
+        EtgMultiplayer.EtgMultiplayerPlugin.TeleporterMovementApplied(movement);
     }
 }
 public class GameManager
@@ -527,9 +542,20 @@ namespace EtgMultiplayer
         // The world half of an escape is a native coroutine (projectile clear + room reset); this suite
         // does not claim to run it.  It is a boundary, and the failure seam below is how the "effect
         // threw after doing part of its work" case is produced deterministically.
-        private IEnumerator HostEscapeWorldHalf(RoomHandler from, RoomHandler to, int slot, uint ordinal)
+        private IEnumerator HostEscapeWorldHalf(RoomHandler from, RoomHandler to, int slot, uint ordinal,
+            Action onArrived = null)
         {
-            yield break;
+            yield return null;
+            Peer owner;
+            if (!TryPeerBySlot(slot, out owner)) yield break;
+            Dictionary<uint, ActiveItemAnswer> answers;
+            ActiveItemAnswer answer;
+            while (activeItemAnswers.TryGetValue(owner.incarnationId, out answers)
+                && answers.TryGetValue(ordinal, out answer))
+            {
+                if (answer.ownerAcked) { answer.escapeWorldPending = false; yield break; }
+                yield return null;
+            }
         }
         private RoomHandler CreateTeleporterEyeRoom() { throw new NotSupportedException("Eye room outside legacy authority fixture"); }
         private IEnumerator TeleporterRemoteTelefrag(TeleporterPrototypeItem item, RoomHandler room, int slot, uint ordinal, bool allEnemies)
@@ -542,6 +568,21 @@ namespace EtgMultiplayer
             throw new NotSupportedException("Eye entry outside legacy authority fixture");
         }
         private bool failNextExecution;
+        public static EtgMultiplayerPlugin Instance;
+        private sealed class ScheduledRoutine
+        {
+            public IEnumerator Routine;
+            public float Due;
+        }
+        private readonly List<ScheduledRoutine> fixtureRoutines = new List<ScheduledRoutine>();
+        private float fixtureSeconds;
+        private void ResumeFixtureCoroutine(ScheduledRoutine scheduled)
+        {
+            Instance = this;
+            if (!scheduled.Routine.MoveNext()) { fixtureRoutines.Remove(scheduled); return; }
+            WaitForSeconds delay = scheduled.Routine.Current as WaitForSeconds;
+            scheduled.Due = fixtureSeconds + (delay == null ? 0f : delay.Seconds);
+        }
         private void StartCoroutine(IEnumerator routine)
         {
             if (failNextExecution)
@@ -549,6 +590,24 @@ namespace EtgMultiplayer
                 failNextExecution = false;
                 throw new InvalidOperationException("fixture-induced failure inside the authority's effect");
             }
+            ScheduledRoutine scheduled = new ScheduledRoutine { Routine = routine };
+            fixtureRoutines.Add(scheduled);
+            ResumeFixtureCoroutine(scheduled);
+        }
+        public void TestStartMovement(PlayerController player, IEnumerator movement)
+        {
+            TeleporterMovementStarted(player, movement);
+            StartCoroutine(movement);
+        }
+        public void TestAdvanceCoroutines(float seconds)
+        {
+            float until = fixtureSeconds + seconds;
+            do
+            {
+                fixtureSeconds = Math.Min(until, fixtureSeconds + .01f);
+                foreach (ScheduledRoutine scheduled in fixtureRoutines.ToArray())
+                    if (scheduled.Due <= fixtureSeconds) ResumeFixtureCoroutine(scheduled);
+            } while (fixtureSeconds < until);
         }
         // ---- members the extracted authority method reads but that are declared in other partial
         // files of the plugin.  They are state, not behaviour: nothing here decides anything.
@@ -582,6 +641,11 @@ namespace EtgMultiplayer
             float maxTimeModifier)
         {
             yield break;
+        }
+        private IEnumerator RadialSlowProgram(AIActor actor, float inTime, float holdTime, float outTime,
+            float maxTimeModifier)
+        {
+            throw new NotSupportedException("Radial slow execution outside authority fixture");
         }
         // The profile table is a native-family boundary; the reach rule is now extracted too so the
         // rejection tests traverse the product's own finite-distance check.
@@ -728,7 +792,7 @@ namespace EtgMultiplayer
         {
             SendActiveItemUsed(slot, itemId, ordinal, profile, new Vector2(px, py),
                 ActiveItemResultExecuted, ActiveItemReasonNone);
-            HandleActiveItemUsed(broadcastAnswers[broadcastAnswers.Count - 1]);
+            TestReceive(broadcastAnswers[broadcastAnswers.Count - 1]);
         }
         public void TestDeliverRejectedAnswer(int slot, int itemId, uint ordinal, byte profile, byte reason)
         {
@@ -736,7 +800,12 @@ namespace EtgMultiplayer
                 ActiveItemResultRejected, reason);
             HandleActiveItemUsed(broadcastAnswers[broadcastAnswers.Count - 1]);
         }
-        public void TestReceive(byte[] packet) { HandleActiveItemUsed(packet); }
+        public void TestReceive(byte[] packet)
+        {
+            TestReceiveWithoutAdvancing(packet);
+            TestAdvanceCoroutines(1.51f);
+        }
+        public void TestReceiveWithoutAdvancing(byte[] packet) { Instance = this; HandleActiveItemUsed(packet); }
         public void TestTickRequests(float dt, float now)
         {
             Time.unscaledTime = now;
@@ -824,6 +893,7 @@ namespace EtgMultiplayer
             if (packet == null) return 0;
             int before = broadcastAnswers.Count;
             HandleActiveItemUse(packet, new PeerHandle(handle));
+            TestAdvanceCoroutines(0f);
             return broadcastAnswers.Count - before;
         }
         public byte[] TestAnswerAt(int index)
@@ -1179,6 +1249,45 @@ public static class ActiveItemAuthorityTest
     // TickActiveItemRequests retransmits it, the real answer handling retires it, and the real heal
     // path dedups it.  No hand-built packet, and the pending queue is the product's own list.
     // ---------------------------------------------------------------------------------------------
+    private static void PrototypeReceiptsWaitForMovementAndNativeDelay()
+    {
+        foreach (bool pauseMovement in new[] { false, true })
+        {
+            EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+            AddTeleporter(); SetupEscapeFloor(100, 200);
+            Time.unscaledTime = 0f;
+            EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+            host.TestConfigureHost(2, "11580000-1111-1111-1111-111111111111");
+            host.TestCoopPosition(2, 10f, 10f);
+            client.TestSubmit((PlayerItem)PickupObjectDatabase.GetById(450), 7, new Vector2(12f, 10f));
+            host.TestHostRequest(client.TestLastRequestBytes);
+            byte[] answer = host.TestAnswerAt(0);
+            GameManager.Instance.PrimaryPlayer.PauseMovement = pauseMovement;
+            client.TestReceiveWithoutAdvancing(answer);
+            Check("prototype-receipt-not-on-result-" + pauseMovement,
+                client.TestSentReceipts == 0 && client.TestTeleports == 0 && client.TestPendingCount == 0);
+            EtgMultiplayer.EtgMultiplayerPlugin.TeleporterMovementApplied(new object());
+            client.TestAdvanceCoroutines(.64f);
+            Check("prototype-movement-before-receipt-" + pauseMovement,
+                client.TestTeleports == (pauseMovement ? 0 : 1) && client.TestSentReceipts == 0);
+            client.TestReceiveWithoutAdvancing(answer);
+            client.TestAdvanceCoroutines(.84f);
+            Check("prototype-receipt-waits-native-delay-" + pauseMovement, client.TestSentReceipts == 0);
+            client.TestAdvanceCoroutines(.04f);
+            Check("prototype-receipt-needs-applied-movement-" + pauseMovement,
+                client.TestSentReceipts == (pauseMovement ? 0 : 1));
+            GameManager.Instance.PrimaryPlayer.PauseMovement = false;
+            client.TestAdvanceCoroutines(.02f);
+            Check("prototype-receipt-after-both-gates-" + pauseMovement,
+                client.TestTeleports == 1 && client.TestSentReceipts == 1);
+            byte[] receipt = client.TestSentReceiptPacket(0);
+            client.TestReceiveWithoutAdvancing(answer);
+            Check("prototype-repeated-result-replays-receipt-" + pauseMovement,
+                client.TestTeleports == 1 && client.TestSentReceipts == 2 && SameBytes(receipt, client.TestSentReceiptPacket(1)));
+            host.TestHostRequest(receipt);
+            Check("prototype-authority-consumes-delayed-receipt-" + pauseMovement, host.TestConfirmed == 1);
+        }
+    }
     private static void RealSendIsRetransmittedWhenTheRequestIsLost()
     {
         EtgMultiplayer.EtgMultiplayerPlugin plugin = NewClient(2);
@@ -3116,6 +3225,7 @@ public static class ActiveItemAuthorityTest
             OwnSlotHealAppliesForItsOwnActivation();
             RejectedAnswerAlsoBelongsToItsOwner();
             EscapeProfilesKeepTheirOwnAnswerSemantics();
+            PrototypeReceiptsWaitForMovementAndNativeDelay();
             RealSendIsRetransmittedWhenTheRequestIsLost();
             ForeignAnswerThenTheRealTickStillRetransmits();
             RepeatedAndGlobalHealAnswersAreNotWronglyLimited();

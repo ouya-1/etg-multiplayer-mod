@@ -456,6 +456,7 @@ namespace EtgMultiplayer
         private static void ResetArkPlayer(PlayerController player, byte reset)
         { throw new NotSupportedException("Ark reset is outside the save-slot fixture."); }
         private static uint CaptureGunSoulPersonalSequence() { return 0; }
+        private uint gunSoulCompletedSequence;
         private static GunSoulRecovery CaptureGunSoulRecovery(PlayerController player, uint personalSequence)
         {
             return new GunSoulRecovery { personalSequence = personalSequence };

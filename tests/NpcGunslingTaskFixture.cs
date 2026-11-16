@@ -432,6 +432,7 @@ public class GenericLootTable { public GameObject SelectByWeightWithoutDuplicate
 public class Chest { }
 public class ArtfulDodgerRoomController { }
 public class SynergraceGiveSelectedPickup { }
+public class ThievingRatGrabby { }
 public static class PickupObjectDatabase
 {
     public static Dictionary<int, PickupObject> items = new Dictionary<int, PickupObject>();
@@ -568,8 +569,9 @@ namespace EtgMultiplayer
                 return inventory;
             }
         }
-        private static void ApplyRecoveryInventory(PlayerController player, RecoveryInventory inventory)
+        private static void ApplyRecoveryInventory(PlayerController player, RecoveryInventory inventory, GunSoulRecovery gunSoul = null)
         {
+            RequireEmptyGunSoul(gunSoul);
             player.inventory.AllGuns.Clear(); player.items.Clear();
             foreach (RecoveryEquipment entry in inventory.guns)
             {
@@ -585,6 +587,10 @@ namespace EtgMultiplayer
             player.carriedConsumables.Currency = inventory.currency;
         }
         private static void ValidateClientJournal(ClientRecoveryJournal journal) { }
+        private static void WriteRecoveryEquipment(BinaryWriter writer, List<RecoveryEquipment> items, byte kind)
+        { throw new NotSupportedException("Gun Soul pile equipment is outside the Gunsling behavior fixture."); }
+        private static void ReadRecoveryEquipment(BinaryReader reader, List<RecoveryEquipment> items, byte kind, int maximum)
+        { throw new NotSupportedException("Gun Soul pile equipment is outside the Gunsling behavior fixture."); }
         private static void WriteVitalsRecord(byte[] bytes, int offset, byte slot, PlayerVitals vitals)
         { bytes[offset] = slot; BitConverter.GetBytes(vitals.sequence).CopyTo(bytes, offset + 4); }
         private static PlayerVitals ReadVitalsRecord(byte[] bytes, int offset)

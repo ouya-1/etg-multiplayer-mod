@@ -1083,9 +1083,10 @@ namespace EtgMultiplayer
 
         private void HandlePastScene(byte[] packet)
         {
-            if (!IsClient || settlementPending || settlementFinalized || BitConverter.ToUInt16(packet, 16) != myFloor) return;
+            if (!IsClient || BitConverter.ToUInt16(packet, 16) != myFloor) return;
             PastSceneWire.Frame frame = pastSceneAssembler.Accept(packet);
             if (frame == null) return;
+            if ((settlementPending || settlementFinalized) && frame.Kind != PastSceneWire.Outcome) return;
             if (!pastSceneActive) pastSceneDiscoverAt = 0f;
             pastSceneActive = true;
             pastSceneReceived++;

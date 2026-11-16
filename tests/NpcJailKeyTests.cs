@@ -241,6 +241,7 @@ public enum VectorConversions { Floor }
 public struct IntVector2
 {
     public int x, y;
+    public IntVector2(int horizontal, int vertical) { x = horizontal; y = vertical; }
     public static IntVector2 Zero { get { return new IntVector2(); } }
     public Vector2 ToVector2() { return new Vector2(x, y); }
     public Vector3 ToVector3() { return new Vector3(x, y, 0); }
@@ -515,7 +516,7 @@ namespace EtgMultiplayer
         private const byte MsgWorldEnvelope = 200, MsgPickupDrop = 80;
         private const ushort NpcHostJournalFormat = 2;
         private bool sessionStarted = true, IsClient, hosting = true, applyingPickupGrant, spawningSharedPickup;
-        private bool ClientRecoveryBlocked, CheckpointLocalBlocked, localDowned, settlementPending, settlementFinalized;
+        private bool ClientRecoveryBlocked, CheckpointLocalBlocked, localDowned, localCloneWaiting, settlementPending, settlementFinalized;
         private bool clientJournalRestoreActive, clientRecoveryInventoryPrepared, incomeBaselineInstalled, incomeWalletRestored;
         private object clientInventoryPreparation;
         private int myFloor = 4, hostFloorCounter = 4, nextPickupNetId = 1, nextDropId = 1;
@@ -644,24 +645,6 @@ namespace EtgMultiplayer
             if (restore.snapshot.gunslingTasks.Count != 0)
                 throw new NotSupportedException("Gunsling task cleanup is outside the jail fixture.");
         }
-        private sealed class NpcShopPersonal { }
-        private sealed class NpcShopRecovery { public NpcShopPersonal personal; }
-        private static NpcShopRecovery CaptureNpcShopRecovery(PlayerController player) { return null; }
-        private static void WriteNpcShopRecovery(BinaryWriter writer, NpcShopRecovery saved)
-        {
-            if (saved != null) throw new NotSupportedException("No shop state in jail fixture");
-            writer.Write(false);
-        }
-        private static NpcShopRecovery ReadNpcShopRecovery(BinaryReader reader)
-        {
-            if (reader.ReadByte() != 0) throw new NotSupportedException("No shop state in jail fixture");
-            return null;
-        }
-        private static void RestoreNpcShopPersonal(PlayerController player, NpcShopPersonal saved)
-        { if (saved != null) throw new NotSupportedException("No personal shop state in jail fixture"); }
-        private void RestoreNpcShopRecovery(ClientJournalRestore restore)
-        { if (restore.snapshot.shop != null) throw new NotSupportedException("No shop state in jail fixture"); }
-        private void CancelNpcShopRecovery(ClientJournalRestore restore) { }
         private ClientJournalRestore pendingTeleporterJournalPosition;
         private void TickTeleporterJournalPosition()
         { if (pendingTeleporterJournalPosition != null) throw new NotSupportedException("No teleporter position in jail fixture"); }
@@ -705,7 +688,8 @@ namespace EtgMultiplayer
         { return new ClientJournalRestore { player = player, journal = journal, snapshot = DecodeClientJournal(EncodeClientJournal(journal)), floor = myFloor }; }
         private void PrepareClientJournalCommit(ClientJournalRestore restore) { }
         private void RequireClientInventoryPreparation(ClientRecoveryJournal journal, PlayerController player) { }
-        private void ApplyRecoveryInventory(PlayerController player, RecoveryInventory inventory) { }
+        private void ApplyRecoveryInventory(PlayerController player, RecoveryInventory inventory, GunSoulRecovery gunSoul = null)
+        { RequireEmptyGunSoul(gunSoul); }
         private void RequireRecoveryManagedInputs(ClientJournalRestore restore) { }
         private void StageClientRecoveryDrops(ClientJournalRestore restore) { }
         private bool ClientJournalRestoreCurrent(ClientJournalRestore restore) { return restore.floor == myFloor; }
@@ -912,12 +896,18 @@ namespace EtgMultiplayer
             });
             Run("held-restart", delegate {
                 EtgMultiplayerPlugin plugin = Fresh(true); plugin.FinishGrant(40, plugin.KeyState());
+                plugin.gunSoulCompletedSequence = 37;
                 ClientRecoveryJournal journal = plugin.Journal();
+                Check(journal.gunSoulWorldSequence == 37 && journal.gunSoul.personalSequence == 0,
+                    "journal captures team world sequence independently of personal revival");
                 byte[] framed = PackRecoveryFile(2, EncodeClientJournal(journal));
                 journal = DecodeClientJournal(UnpackRecoveryFile(2, framed));
                 GameManager.Instance.PrimaryPlayer = FixtureWorld.Player();
+                plugin.gunSoulWorldOnlineStartSequence = 91;
                 int encounters = FixtureWorld.encounters;
                 plugin.RestoreClientJournalTransaction(journal); FixtureWorld.StartFrame();
+                Check(plugin.gunSoulWorldOnlineStartSequence == 37,
+                    "held key transaction restores the saved team world sequence");
                 Check(GameManager.Instance.PrimaryPlayer.additionalItems.Count == 1 && FixtureWorld.encounters == encounters,
                     "saved key restored without pickup");
                 plugin.RestoreClientJournalTransaction(journal);
@@ -1097,8 +1087,8 @@ namespace EtgMultiplayer
                 before.grants.Add(94);
                 byte[] legacy = EncodeLegacyClientJournal12(before);
                 byte[] framed = PackLegacyRecoveryFile12(2, legacy);
-                Check(BitConverter.ToUInt16(framed, 4) == 12 && ClientJournalFormat == 14,
-                    "historical encoder produces actual v12 file distinct from current v14");
+                Check(BitConverter.ToUInt16(framed, 4) == 12 && ClientJournalFormat == 17,
+                    "historical encoder produces actual v12 file distinct from current v17");
                 ClientRecoveryJournal journal = DecodeClientJournal(UnpackRecoveryFile(2, framed));
                 Check(journal != null && journal.jail == null && journal.identity == before.identity
                     && journal.nativeSaveSlot == before.nativeSaveSlot && journal.incomeCommit == before.incomeCommit
@@ -1107,7 +1097,10 @@ namespace EtgMultiplayer
                     && NpcTradeCodec.Decode(journal.npcTransactions).Count == 0,
                     "v12 nested empty trade journal passes real codec and owner validation");
                 NPCCellKeyItem source = FixtureWorld.Key(new Vector2(10, 0), true);
+                plugin.gunSoulWorldOnlineStartSequence = 91;
                 plugin.RestoreClientJournalTransaction(journal);
+                Check(!journal.gunSoulWorldSequence.HasValue && plugin.gunSoulWorldOnlineStartSequence == 0,
+                    "legacy journal resets team world sequence to zero without inferring personal revival");
                 Check(source && GameManager.Instance.PrimaryPlayer.additionalItems.Count == 0, "unknown old holding does not clear or invent key sources");
             });
             Run("current-journal-roundtrip", delegate {
@@ -1122,8 +1115,8 @@ namespace EtgMultiplayer
                 ClientRecoveryJournal before = plugin.CaptureClientJournal();
                 byte[] payload = EncodeClientJournal(before), framed = PackRecoveryFile(2, payload);
                 ClientRecoveryJournal journal = DecodeClientJournal(UnpackRecoveryFile(2, framed));
-                Check(BitConverter.ToUInt16(framed, 4) == 14 && journal != null && journal.jail != null,
-                    "current encoder writes v14 header and roundtrips jail extension without tasks");
+                Check(BitConverter.ToUInt16(framed, 4) == 17 && journal != null && journal.jail != null,
+                    "current encoder writes v17 header and roundtrips jail extension without tasks");
                 Check(journal != null && journal.npcTransactions.Length >= 4
                     && NpcTradeCodec.Decode(journal.npcTransactions).Count == 0,
                     "current nested empty trade journal passes real codec and owner validation");
@@ -1136,7 +1129,7 @@ namespace EtgMultiplayer
                     "current journal retains saved NPC mode and conversation fields");
                 Array.Resize(ref payload, payload.Length - 1);
                 Check(DecodeClientJournal(UnpackRecoveryFile(2, PackRecoveryFile(2, payload))) == null,
-                    "truncated present jail extension before absent-shop suffix is rejected after valid file framing");
+                    "truncated current journal suffix is rejected after valid file framing");
             });
             Run("journal-format-boundary", delegate {
                 EtgMultiplayerPlugin plugin = Fresh(true); ClientRecoveryJournal journal = plugin.CaptureClientJournal();
@@ -1145,6 +1138,8 @@ namespace EtgMultiplayer
                 byte[] rejected = (byte[])legacy.Clone(); rejected[4] = 11;
                 Check(UnpackRecoveryFile(2, rejected) == null, "client v11 remains rejected");
                 rejected = (byte[])current.Clone(); rejected[4] = 15;
+                Check(UnpackRecoveryFile(2, rejected) == null, "unsupported client v15 remains rejected");
+                rejected = (byte[])current.Clone(); rejected[4] = 18;
                 Check(UnpackRecoveryFile(2, rejected) == null, "unknown future client format remains rejected");
                 foreach (byte kind in new byte[] { 1, 3, RecoveryKindNpcHost })
                 {

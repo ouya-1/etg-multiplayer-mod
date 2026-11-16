@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory)][string]$GameDirectory,
     [string]$SourceDirectory = (Split-Path -Parent $PSScriptRoot),
     [string]$DecompiledRoot,
-    [ValidateSet('None', 'Source', 'Restore', 'Reach', 'Activation')][string]$Mutation = 'None',
+    [ValidateSet('None', 'Source', 'Restore', 'Reach', 'Activation', 'WorldCapture', 'WorldRestore')][string]$Mutation = 'None',
     [switch]$SchemaOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -83,7 +83,7 @@ $result = [ordered]@{
         'Pitfall invokes the native MaybeRespawnIfImportant against fixture LootEngine/world creation. No real physics or installed game process executes.'
         'Mutations disable product source/restore/activation wiring or restore unlimited jail reach; these are interface negative controls, not historical product revisions.'
         'No real native save or client journal filesystem write executes; actual binary codecs and recovery framing execute in memory.'
-        'Schema cases use the base revision client v12 encoder and file packer, current v14 codec and kind-specific admission with an absent task tail; SchemaOnly skips the r2 source and lifecycle cases. Nonempty Gunsling tasks are outside this fixture.'
+        'Schema cases use the base revision client v12 encoder and file packer, current v17 codec and kind-specific admission; SchemaOnly skips the r2 source and lifecycle cases. Nonempty Gunsling tasks and nonempty Shop/Winchester business remain outside this fixture.'
         'The complete product NpcTradeLedger.cs supplies Empty, WriteJournal, ReadJournal, Decode and ValidateOwner; trade capture explicitly supplies a real empty journal, without executing trade transactions.'
     )
 }
@@ -131,6 +131,9 @@ try {
             'PackRecoveryFile','UnpackRecoveryFile')
         'EtgMultiplayerRecoveryJournal.cs' = @('RecoveryDrop','ClientRecoveryJournal','ValidateClientJournal','EncodeClientJournal','DecodeClientJournal','CaptureClientJournal')
         'EtgMultiplayerRecoveryCommit.cs' = @('RestoreClientJournalTransaction','CleanupClientRecoveryStage')
+        'EtgMultiplayerGunSoulRecovery.cs' = @('GunSoulRecovery','GunSoulPileRecovery','GunSoulBonfireRecovery',
+            'WriteGunSoulRecovery','ReadGunSoulRecovery')
+        'EtgMultiplayerHostCheckpointState.cs' = @('ReadCheckpointBool')
         'EtgMultiplayerDoorLock.cs' = @('DoorIdFor')
     }
     $imports = 'using System; using System.Collections.Generic; using System.IO; using System.Net; using System.Text; using System.Reflection; using System.Security.Cryptography; using UnityEngine; using Dungeonator; using HarmonyLib; using PeerHandle = System.Int32;'
@@ -149,7 +152,9 @@ try {
     $productText = $product.ToString()
     $statement = if ($Mutation -eq 'Source') { 'RegisterPersonalWorldLoot(pickup, CapturePickupState(pickup), false);' }
         elseif ($Mutation -eq 'Restore') { 'RestoreNpcJailRecovery(restore);' }
-        elseif ($Mutation -eq 'Reach') { 'return keyRoom != null && remoteRoom != null && keyRoom != remoteRoom;' } else { '' }
+        elseif ($Mutation -eq 'Reach') { 'return keyRoom != null && remoteRoom != null && keyRoom != remoteRoom;' }
+        elseif ($Mutation -eq 'WorldCapture') { 'journal.gunSoulWorldSequence = gunSoulCompletedSequence;' }
+        elseif ($Mutation -eq 'WorldRestore') { 'gunSoulWorldOnlineStartSequence = restore.snapshot.gunSoulWorldSequence ?? 0u;' } else { '' }
     if ($statement) {
         if ([regex]::Matches($productText, [regex]::Escape($statement)).Count -ne 1) { throw 'Mutation statement is not unique.' }
         $replacement = if ($Mutation -eq 'Reach') { 'return true;' } else { '' }
@@ -166,6 +171,7 @@ try {
         [IO.File]::WriteAllText((Join-Path $scratch $file), $partialText)
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NpcJailKeyTests.cs') -Destination $scratch
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NpcEmptyRecoveryDependencies.cs') -Destination $scratch
     Copy-Item -LiteralPath (Join-Path $source 'src/NpcTradeLedger.cs') -Destination $scratch
     Copy-Item -LiteralPath (Join-Path $decompiled 'NPCCellKeyItem.cs') -Destination $scratch
     Copy-Item -LiteralPath (Join-Path $decompiled 'GungeonFlags.cs') -Destination $scratch
@@ -230,6 +236,8 @@ try {
             Restore { 'FAIL held-restart: saved key restored without pickup' }
             Reach { 'FAIL reach: same-room distant key cannot auto-claim without a source move' }
             Activation { 'FAIL inactive-jail-lifecycle: first native Start is followed by saved mode and conversation restoration' }
+            WorldCapture { 'FAIL held-restart: journal captures team world sequence independently of personal revival' }
+            WorldRestore { 'FAIL held-restart: held key transaction restores the saved team world sequence' }
         }
         $result.negativeControl = [ordered]@{ expectedFailure = $expected
             confirmed = ($result.compileExit -eq 0 -and $result.testExit -eq 1 -and

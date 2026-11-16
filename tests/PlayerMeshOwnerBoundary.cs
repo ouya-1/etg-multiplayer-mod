@@ -71,6 +71,9 @@ namespace EtgMultiplayer
         private const int MaxPeers = 3, WorldEnvelopeSize = WireProtocol.EnvelopeSize;
         private const float ProjectileSnapshotInterval = 0.05f;
         private bool IsClient, hosting, sessionStarted = true, ClientRecoveryBlocked, fixtureLocalVitals, perfP2Patched;
+        private bool localGunSoulWaiting;
+        private void CompleteGunSoulWorldRecovery() { }
+        private bool GunSoulPeerWorldRecoveryReady(Peer peer) { return true; }
         private byte mySlot;
         private PeerHandle manualPeer = new PeerHandle(100);
         private int myFloor = 4, hostFloorCounter = 4;

@@ -183,7 +183,7 @@ try {
         Add-Type -Path (Join-Path $parserRoot $assembly)
     }
     $declarations = [Collections.Generic.List[string]]::new()
-    foreach ($name in @('FloorDescriptor', 'MsgFloorDescriptor', 'PastSceneNames', 'IsPastScene',
+    foreach ($name in @('FloorDescriptor', 'MsgFloorDescriptor', 'PastSceneNames', 'IsPastScene', 'ValidShortcutRoute',
         'InstallFloorHooks', 'BuildFloorDescriptor', 'AcceptFloorDescriptor', 'SendEarlyFloorDescriptor', 'BeginHostFloor')) {
         $declarations.Add((Product-Member 'src/EtgMultiplayerFloors.cs' $name))
     }

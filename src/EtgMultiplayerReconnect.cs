@@ -779,7 +779,13 @@ namespace EtgMultiplayer
                 GunSoulRecovery savedGunSoul = pendingClientJournal.gunSoul;
                 uint requestedSequence = 0;
                 Vector3 requestedPosition = Vector3.zero;
+                GunSoulResetWire.Frame latestWorldResult = null;
                 foreach (GunSoulResetWire.Frame frame in gunSoulRecoveryResults)
+                {
+                    if (pendingClientJournal.floor == myFloor && pendingClientJournal.gunSoulWorldSequence.HasValue
+                        && frame.sequence > gunSoulWorldOnlineStartSequence && (frame.members & (1 << mySlot)) != 0
+                        && (latestWorldResult == null || frame.sequence > latestWorldResult.sequence))
+                        latestWorldResult = frame;
                     if (frame.participant == participantId && frame.deaths == pendingClientJournal.vitals.deaths
                         && (savedGunSoul == null || frame.sequence > savedGunSoul.personalSequence)
                         && frame.sequence > requestedSequence)
@@ -787,9 +793,23 @@ namespace EtgMultiplayer
                         requestedSequence = frame.sequence;
                         requestedPosition = new Vector3(frame.cellX + 0.5f, frame.cellY + 0.5f, -0.1f);
                     }
+                }
                 if (!PrepareGunSoulRecoveryRevival(savedGunSoul,
                     pendingClientJournal.vitals.deaths, pendingClientJournal.floor,
                     requestedSequence, requestedPosition, out clientGunSoulRecoverySequence)) return;
+                if (latestWorldResult != null)
+                {
+                    if (latestWorldResult.sequence != clientGunSoulRecoverySequence)
+                    {
+                        PlayerController player = GameManager.Instance.PrimaryPlayer;
+                        pendingTeleporterJournalPosition = null;
+                        player.transform.position = new Vector3(latestWorldResult.cellX + 0.5f, latestWorldResult.cellY + 0.5f, -0.1f);
+                        player.Reinitialize();
+                        player.ForceChangeRoom(player.transform.position.GetAbsoluteRoom());
+                        GameManager.Instance.MainCameraController.ForceToPlayerPosition(player);
+                    }
+                    gunSoulWorldOnlineStartSequence = latestWorldResult.sequence;
+                }
                 recoveryHandshakeTimer -= dt;
                 if (recoveryHandshakeTimer <= 0f)
                 {

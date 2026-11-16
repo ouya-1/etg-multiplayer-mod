@@ -187,6 +187,9 @@ try {
             callbackIl=@($callbacks[0].Body.Instructions | ForEach-Object ToString)}
     } finally { $assembly.Dispose() }
     $pieces = [Collections.Generic.List[string]]::new()
+    if ((Product 'EtgMultiplayerCombat.cs').Contains('private int applyingEffectAttributionSlot')) {
+        $selections['EtgMultiplayerCombat.cs'] += 'applyingEffectAttributionSlot'
+    }
     foreach ($file in $selections.Keys) {
         foreach ($piece in (Members (Product $file) "src/$file" 'EtgMultiplayerPlugin' $selections[$file])) { $pieces.Add($piece) }
     }

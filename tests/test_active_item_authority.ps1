@@ -723,7 +723,8 @@ try {
             'EtgMultiplayerTeleporterPrototype.cs' = @('TeleporterSynergy', 'TeleporterInCombat', 'TeleporterRoom',
                 'TeleporterNone', 'TeleporterEye', 'TeleporterNextFloor', 'TeleporterSewer', 'TeleporterCathedral',
                 'TeleporterFlash', 'TeleporterDestinationMask', 'TeleporterHalfCooldown', 'pendingTeleporterResult',
-                'TeleporterUse', 'teleporterUses', 'teleporterFlashApplied', 'PickTeleporterDestination')
+                'TeleporterUse', 'teleporterUses', 'teleporterApplyingUse', 'teleporterFlashApplied', 'PickTeleporterDestination',
+                'TeleporterMovementStarted', 'TeleporterMovementApplied', 'ConfirmTeleporterMovement')
             'EtgMultiplayerMod.cs' = @('Magic')
             'EtgMultiplayerCombat.cs' = @('IsFinite')
             'EtgMultiplayerRadialSlowComposition.cs' = @('ComposeRadialSlow')
@@ -800,7 +801,7 @@ try {
             admissionReservesBeforeExecuting = $admissionBeforeExecution
             # C12: the oldest *confirmed* record is the only thing that may be reclaimed - an unconfirmed
             # or terminal-unknown result is never dropped to make room.
-            onlyConfirmedRecordsAreReclaimed = [bool]($memberText -match 'if \(!pair\.Value\.confirmed\) continue;' -and
+            onlyConfirmedRecordsAreReclaimed = [bool]($memberText -match 'if \(!pair\.Value\.confirmed(?: \|\| pair\.Value\.escapeWorldPending)?\) continue;' -and
                 $memberText -match 'activeItemAnswerEvicted\+\+')
             receiptOnlyConfirms = [bool]($memberText -match 'ActiveItemRequestFlagsReceipt\) != 0[\s\S]{0,700}return;')
             deferredIsNotAnOutcome = [bool]($memberText -match 'ActiveItemReasonDeferred' -and
@@ -998,6 +999,24 @@ try {
         # must compile and reach SUMMARY with the named hole failures, never just fail extraction.
         $mutationDefs = @(
             [ordered]@{
+                name = 'prototype-receipt-before-delay'
+                from = [regex]::Escape('yield return new WaitForSeconds(1.5f);')
+                to = 'yield return new WaitForSeconds(0f);'
+                targets = @('prototype-movement-before-receipt-False', 'prototype-receipt-waits-native-delay-False')
+            }
+            [ordered]@{
+                name = 'prototype-receipt-before-movement'
+                from = [regex]::Escape('if (use.Moved && HasManualPeer)')
+                to = 'if (HasManualPeer)'
+                targets = @('prototype-receipt-needs-applied-movement-True')
+            }
+            [ordered]@{
+                name = 'prototype-unrelated-movement'
+                from = [regex]::Escape('if (ReferenceEquals(use.Movement, movement)) use.Moved = true;')
+                to = 'use.Moved = true;'
+                targets = @('prototype-receipt-needs-applied-movement-True')
+            }
+            [ordered]@{
                 name = 'reverted-ownership-check'
                 from = [regex]::Escape('packet[25] != (byte)mySlot')
                 to = 'false'
@@ -1029,7 +1048,7 @@ try {
             }
             [ordered]@{
                 name = 'reverted-unconfirmed-reclaim'
-                from = [regex]::Escape('if (!pair.Value.confirmed) continue;')
+                from = 'if \(!pair\.Value\.confirmed(?: \|\| pair\.Value\.escapeWorldPending)?\) continue;'
                 to = 'if (false) continue;'
                 targets = @('c10-no-unconfirmed-result-was-ever-dropped',
                     'r11-nothing-was-reclaimed-to-make-room',
@@ -1069,7 +1088,7 @@ try {
             [ordered]@{
                 name = 'reverted-application-gate'
                 from = [regex]::Escape('if (!ApplyEscapeOnThisProcess(new Vector2(x, y), initiatorSlot, ordinal, packet[27]))')
-                to = 'if (false)'
+                to = 'if (!ApplyEscapeOnThisProcess(new Vector2(x, y), initiatorSlot, ordinal, packet[27]) && false)'
                 targets = @('c13-an-outcome-that-could-not-be-applied-is-not-confirmed',
                     'c13-the-re-sent-outcome-is-applied-exactly-once-on-retry')
             }
@@ -1296,8 +1315,9 @@ finally {
                 '以下只说明夹具范围，不声明本轮编译或执行成功；实际执行以 compile/run 日志、cases、mutation 和 failure 为准。编译失败不表示任何用例已执行。'
                 'SubmitActiveProfile 全部同名重载列入真实源码抽取清单；#911/#914 经 TestSubmit 调真实三参数入口。#914 三种空洞覆盖真实提交、重试、host、结果、pending与回执；旧用例仍保留手工 pending/ordinal seam。'
                 '应答、重传、ExecuteAuthoritativeActiveProfile、PickTeleporterDestination 和 heal/escape/rope 本地应用 helper 列入真实源码抽取清单。旧套件RNG固定普通分支；Shuffle/原生EscapeRoom/新特殊动作是边界桩。真实原生投影与Harmony另见test_teleporter_prototype，不以本套代验。'
+                'ConfirmTeleporterMovement 与 iterator身份关联成员真实抽取；EscapeRoom以0.6秒异步移动端点建模，不执行Harmony位置挂钩。TestReceive在接收后推进独立夹具协程钟1.51秒，重试钟仍由TestTickRequests控制；专用时序用例显式分开接收/推进/移动暂停。HostEscapeWorldHalf只建模回执后的事务释放，不执行到房/伤害/房间清理；真实telefrag仍由Prototype套覆盖。'
                 'ClearActiveItemState 与其所需字段从产品抽取；TestClearAnswerRecord 直接调用真实 reset，身份绑定仍经真实 ActiveItemAnswerTable。完整换层与会话入口未运行。'
-                'ComposeRadialSlow 列入真实源码抽取清单以满足权威入口依赖，组件存储与 Mathf.Min 为边界桩；本套件不覆盖 radial composition，也不声称逐 profile 覆盖全部 applied 语义。'
+                'ComposeRadialSlow 列入真实源码抽取清单以满足权威入口依赖，组件存储与 Mathf.Min 为边界桩；RadialSlowProgram为显式抛错的范围外端点，本套件不覆盖 radial composition，也不声称逐 profile 覆盖全部 applied 语义。'
                 '丢包由测试侧不投递消息模拟，不注入真实 UDP 丢包；恰一次、失败前不确认、重播与拒绝回执的结果以实际运行用例日志为准。'
                 '#914 443 使用显式 damage200/goopRadius8/doesStrike/doesGoop 桩；爆炸与Goop只记录调用，不称资源实测或游戏伤害/地面验收。IsManagedActiveProfile 仍是家族边界桩，未运行原生 DoActiveEffect 或 Harmony prefix。'
                 '#914 首发拒收由既有 SendWorldPacket 夹具端口记录 WouldBlock 并不交付；不是产品传输/Steam SDK 拥塞实测。64是ordinal退休范围，不是双端WINDOW配对；未用WINDOW。'

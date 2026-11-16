@@ -3,7 +3,7 @@ param(
     [string]$SourceDirectory = (Join-Path (Split-Path $PSScriptRoot -Parent) 'src'),
     [string]$BaselineRevision = '',
     [switch]$ExpectRegression,
-    [ValidateSet('none', 'warp-loading-reset')][string]$NegativeControl = 'none'
+    [ValidateSet('none', 'warp-loading-reset', 'settled-world-controls')][string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
@@ -42,10 +42,17 @@ try {
         $sources['EtgMultiplayerPastScene.cs'] = $sources['EtgMultiplayerPastScene.cs'].Replace($needle,
             "return;`n                    return;`n                }")
     }
+    if ($NegativeControl -eq 'settled-world-controls') {
+        $needle = 'if ((settlementPending || settlementFinalized) && frame.Kind != PastSceneWire.Outcome) return;'
+        if ([regex]::Matches($sources['EtgMultiplayerPastScene.cs'], [regex]::Escape($needle)).Count -ne 1) {
+            throw 'Settled control mutation target missing'
+        }
+        $sources['EtgMultiplayerPastScene.cs'] = $sources['EtgMultiplayerPastScene.cs'].Replace($needle, ';')
+    }
     $pieces = [Collections.Generic.List[string]]::new()
     $pieces.Add('using System; using System.Collections.Generic; using System.Reflection; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
     foreach ($entry in @(@('PastSceneOutcomePrefix', 'EtgMultiplayerPastScene.cs'), @('ApplyPastSceneFrame', 'EtgMultiplayerPastScene.cs'),
-            @('OpenClientPastVictoryPage', 'EtgMultiplayerLifecycle.cs'))) {
+            @('OpenClientPastVictoryPage', 'EtgMultiplayerLifecycle.cs'), @('HandlePastScene', 'EtgMultiplayerPastScene.cs'))) {
         $name = $entry[0]
         $matches = [regex]::Matches($sources[$entry[1]], '(?ms)^        (?:public|private) [^\r\n]*\b' + $name + '\([^)]*\).*?^        \}')
         if ($matches.Count -ne 1) { throw "Expected one method: $name" }
@@ -98,8 +105,14 @@ if ($ExpectRegression) {
     if ($testExit -eq 0 -or [int]$summary.Groups[2].Value -eq 0) { throw 'Baseline regression not observed' }
 } elseif ($NegativeControl -ne 'none') {
     if ($testExit -ne 1 -or [int]$summary.Groups[2].Value -eq 0) { throw 'Negative control did not fail' }
-    foreach ($expected in @('FAIL discarded Warp during loading releases the control allowance',
-        'FAIL discarded Warp cannot admit a later local victory')) {
+    $expectedFailures = if ($NegativeControl -eq 'settled-world-controls') {
+        @('FAIL settled receiver still rejects world controls finalized=False',
+            'FAIL settled receiver still rejects world controls finalized=True')
+    } else {
+        @('FAIL discarded Warp during loading releases the control allowance',
+            'FAIL discarded Warp cannot admit a later local victory')
+    }
+    foreach ($expected in $expectedFailures) {
         if (-not (($testOutput -join "`n").Contains($expected))) { throw "Negative control missed: $expected" }
     }
 } elseif ($testExit -ne 0 -or [int]$summary.Groups[2].Value -ne 0) { throw 'Past scene outcome tests failed' }

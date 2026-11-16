@@ -4,16 +4,28 @@ using System.Globalization;
 
 namespace EtgMultiplayer
 {
-    public struct Vector2 { public static Vector2 zero; }
+    public struct Vector2
+    {
+        public static Vector2 zero;
+        public float x, y;
+        public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
+        public float sqrMagnitude { get { return x * x + y * y; } }
+    }
     public struct Vector3 { public float x, y, z; public static Vector3 zero; }
     public sealed class HealthHaver { public bool IsDead; }
-    public sealed class PlayerController { public HealthHaver healthHaver = new HealthHaver(); }
+    public sealed class PlayerController
+    {
+        public HealthHaver healthHaver = new HealthHaver();
+        public readonly HashSet<string> inputs = new HashSet<string>();
+        public void ClearInputOverride(string name) { inputs.Remove(name); }
+    }
     public struct PeerHandle { public int id; }
     public static class Screen { public static int width = 1280; }
     public static class Time { public static float unscaledTime = 30f; }
     public sealed class GameManager
     {
         public static GameManager Instance = new GameManager();
+        public static bool HasInstance { get { return Instance != null; } }
         public int pauses, gameOvers;
         public bool IsPaused;
         public static bool throwOnGameOver;
@@ -32,7 +44,8 @@ namespace EtgMultiplayer
     {
         public static AmmonomiconController ForceInstance = new AmmonomiconController();
         public static int opens;
-        public void OpenAmmonomicon(bool death, bool victory) { opens++; }
+        public void OpenAmmonomicon(bool death, bool victory)
+        { if (EtgMultiplayerPlugin.CoopVictoryPagePrefix(death, victory)) opens++; }
     }
     public static class Mathf
     {
@@ -52,6 +65,7 @@ namespace EtgMultiplayer
         private bool sessionStarted = true, panelOpen, nativeDeathPageOwnsSettlement, gameOverRequested;
         private bool nativeGameOverEntryPending;
         private bool victorySettlementRequested, settlementPanelRetired, hostFloorLoading;
+        private bool pastSceneActive;
         private bool pastSceneApplyingControl;
         private int teamCloneSlot;
         private bool openingNativeGameOver;
@@ -151,7 +165,16 @@ namespace EtgMultiplayer
         private void RefreshCardData() { }
         private void LogRunStatsShares() { }
         private void EndHostCheckpoint() { }
-        private void FreezeLocalRunControls() { controlFreezes++; }
+        private void FreezeLocalRunControls() { controlFreezes++; GameManager.Instance.PrimaryPlayer.inputs.Add(CoopResultsInput); }
+        private readonly Dictionary<int, CoopLife> coopLives = new Dictionary<int, CoopLife>();
+        private uint receivedCoopLifeRevision;
+        private bool hasCoopLifeRevision;
+        private int myFloor = 6;
+        private long coopLifeStaleSlots;
+        private enum CoopRevivalKind { Ordinary, FriendshipCookie, HeroSacrifice, Chest, ChestImmediate, Boss }
+        private void SetCoopChestMode(bool enabled) { }
+        private void ApplyHeroSacrificePause() { }
+        private void ApplyLocalCoopRevival() { }
         private void PrepareSettlementItemIcons() { }
         private void BroadcastCoopLife() { }
         private void SendRunPacket(byte[] packet, PeerHandle target) { sentPackets.Add(packet); sentTargets.Add(target); }
@@ -466,12 +489,50 @@ namespace EtgMultiplayer
                 "player-death helper stays closed while Hero owns the wipe");
 
             EtgMultiplayerPlugin pastClient = Fixture(true, 2);
+            pastClient.pastSceneActive = true;
             AmmonomiconController.opens = 0;
+            Check(!CoopVictoryPagePrefix(true, true) && !pastClient.victorySettlementRequested
+                && !pastClient.nativeDeathPageOwnsSettlement,
+                "first-priority client native prefix cannot register an unauthorized Past ending");
             pastClient.OpenClientPastVictoryPage();
             Check(pastClient.nativeDeathPageOwnsSettlement && !pastClient.settlementVisible
                 && pastClient.deathSummaryOpenReport == "native-victory" && pastClient.settlementPending
                 && pastClient.controlFreezes == 0 && AmmonomiconController.opens == 1,
                 "client Past opener keeps the native book in front and does not freeze input");
+            AmmonomiconController.ForceInstance = null;
+            foreach (bool finalized in new[] { false, true })
+            {
+                AmmonomiconController.ForceInstance = new AmmonomiconController();
+                pastClient = Fixture(true, 2);
+                AmmonomiconController.opens = 0;
+                byte[] lifePacket = new byte[16];
+                lifePacket[7] = 1;
+                Array.Copy(BitConverter.GetBytes(1u), 0, lifePacket, 8, 4);
+                Array.Copy(BitConverter.GetBytes(6), 0, lifePacket, 12, 4);
+                pastClient.HandleCoopLife(lifePacket);
+                Check(pastClient.settlementPending, "real CoopLife receipt precedes victory outcome finalized=" + finalized);
+                Guid table = pastClient.settlementId;
+                if (finalized)
+                {
+                    EtgMultiplayerPlugin authority = Fixture(false, 2);
+                    authority.FreezeSettlement();
+                    Instance = pastClient;
+                    pastClient.HandleSettlement(authority.finalSettlementPacket);
+                    table = pastClient.settlementId;
+                    pastClient.TickSettlement(0.1f);
+                    GameManager.Instance.PrimaryPlayer.inputs.Add("native-book");
+                }
+                pastClient.OpenClientPastVictoryPage();
+                pastClient.OpenClientPastVictoryPage();
+                Check(AmmonomiconController.opens == 1 && pastClient.nativeDeathPageOwnsSettlement
+                    && !pastClient.settlementVisible && pastClient.victorySettlementRequested,
+                    "late victory outcome takes native page once finalized=" + finalized);
+                Check(pastClient.settlementFinalized == finalized && pastClient.settlementId == table,
+                    "native handoff preserves received settlement finalized=" + finalized);
+                Check(!GameManager.Instance.PrimaryPlayer.inputs.Contains(CoopResultsInput)
+                    && (!finalized || GameManager.Instance.PrimaryPlayer.inputs.Contains("native-book")),
+                    "native handoff clears only custom result input finalized=" + finalized);
+            }
             AmmonomiconController.ForceInstance = null;
             pastClient = Fixture(true, 2);
             AmmonomiconController.opens = 0;

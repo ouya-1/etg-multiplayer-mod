@@ -32,6 +32,7 @@ namespace EtgMultiplayer
             clientRecoveryRequired = clientRecoveryApplied = recoverySelectingCharacter = true;
             clientRecoveryInventoryPrepared = clientRecoveryArkFactoryReset = true;
             clientRecoveryCompletedEpoch = clientHostResumeCompletedEpoch = 37;
+            clientGunSoulRecoverySequence = 37;
             clientHostTransfer = Guid.NewGuid(); clientHostReceiver = new object(); checkpointGenerationContext = new object();
             clientRecoveryHandshake = new object(); clientInventoryPreparation = new object();
             activeCheckpointNativeRestore = hostCheckpointNativeRestore = clientCheckpointNativeRestore = new object();
@@ -44,7 +45,7 @@ namespace EtgMultiplayer
         private void CheckRetired()
         {
             Check(pendingClientJournal == null && !clientRecoveryRequired && !clientRecoveryApplied
-                && !recoverySelectingCharacter && clientRecoveryCompletedEpoch == 0,
+                && !recoverySelectingCharacter && clientRecoveryCompletedEpoch == 0 && clientGunSoulRecoverySequence == 0,
                 "cancel retires pending client recovery");
             Check(continuingHostCheckpoint == null && clientHostCheckpoint == null && !hostContinuationPending
                 && !hostContinuationPrepared && !hostSelectingCharacter && !clientHostResumeRequired
