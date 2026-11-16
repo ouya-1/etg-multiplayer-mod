@@ -13,12 +13,15 @@ namespace UnityEngine
         public float x, y, z;
         public Vector3(float horizontal, float vertical, float depth)
         { x = horizontal; y = vertical; z = depth; }
+        public static Vector3 zero { get { return new Vector3(); } }
         public RoomHandler GetAbsoluteRoom() { return GameManager.Instance.Dungeon.data.room; }
     }
     public struct Color { }
     public sealed class Transform { public Vector3 position; }
     public sealed class GameObject { }
     public static class Time { public static float unscaledTime; }
+    public static class Mathf
+    { public static float Min(float left, float right) { return Math.Min(left, right); } }
 }
 
 namespace Dungeonator
@@ -65,6 +68,8 @@ public sealed class NativeYieldEndpoint : IEnumerator, IDisposable
     private readonly string stage;
     public readonly object YieldToken = new object();
     public int Moves, CompletedBodies, Disposals;
+    public bool GhostAtNativeFlagWrite;
+    public float NativeFlagValue;
 
     public NativeYieldEndpoint(PlayerController owner, string stage)
     { this.owner = owner; this.stage = stage; }
@@ -77,6 +82,13 @@ public sealed class NativeYieldEndpoint : IEnumerator, IDisposable
         Moves++;
         if (Moves == 1 && !(stage == "resurrection" && owner.SynchronousResurrection)) return true;
         if (owner.ThrowStage == stage) throw new InvalidOperationException("native-" + stage + "-failure");
+        if (stage == "resurrection")
+        {
+            GhostAtNativeFlagWrite = owner.IsGhost;
+            owner.ChangeSpecialShaderFlag(0, 0f);
+            NativeFlagValue = owner.SpecialShaderFlag;
+            owner.IsGhost = false;
+        }
         CompletedBodies++;
         return false;
     }
@@ -113,6 +125,9 @@ public sealed class PlayerController
     public IEnumerator ResurrectionWrapper;
     public PlayableCharacters characterIdentity = PlayableCharacters.Robot;
     public bool IsDarkSoulsHollow;
+    public bool IsGhost;
+    public float SpecialShaderFlag;
+    public int ShaderFlagWrites;
     public bool SynchronousResurrection;
     public PlayerInputState CurrentInputState;
     public RoomHandler CurrentRoom;
@@ -123,6 +138,11 @@ public sealed class PlayerController
     public void Reinitialize() { Reinitializations++; }
     public void ForceChangeRoom(RoomHandler room) { CurrentRoom = room; }
     public void HandleDarkSoulsHollowTransition(bool hollow) { IsDarkSoulsHollow = hollow; }
+    public void ChangeSpecialShaderFlag(int flagIndex, float value)
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin.GhostSpecialFlagPrefix(this, flagIndex, ref value);
+        if (flagIndex == 0) { SpecialShaderFlag = value; ShaderFlagWrites++; }
+    }
 
     public void ObserveScope()
     {
@@ -219,7 +239,8 @@ namespace EtgMultiplayer
         private readonly List<string> errors = new List<string>();
         private readonly PlayerController previousScope = new PlayerController();
         private bool IsClient = true, gunSoulWorldRecovering, gunSoulWorldRecoveryReady;
-        private int mySlot = 1, localGunSoulCursedMaximum = 2;
+        private byte mySlot = 1;
+        private int localGunSoulCursedMaximum = 2;
         private readonly Guid participantId = new Guid("10000000-0000-0000-0000-000000000001");
         private GunSoulResetPlan gunSoulReset;
         private IEnumerator gunSoulRoutine;
@@ -231,6 +252,34 @@ namespace EtgMultiplayer
         private readonly HashSet<uint> gunSoulWorldAppliedPlans = new HashSet<uint>();
         private readonly List<IEnumerator> worldScheduled = new List<IEnumerator>();
         private int worldStops;
+        private sealed class Peer
+        {
+            public int assignedSlot;
+            public Guid participantId;
+        }
+        private readonly PeerHandle manualPeer = new PeerHandle { id = 41 };
+        private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        private readonly Dictionary<Guid, Peer> participants = new Dictionary<Guid, Peer>();
+        private readonly Dictionary<Peer, object> hitHistories = new Dictionary<Peer, object>();
+        private readonly Dictionary<int, string> lobbyNames = new Dictionary<int, string>();
+        private readonly List<object> pendingDrillRoomEvents = new List<object>(), pendingEnemyHits = new List<object>();
+        private object clientRecoveryHandshake;
+        private Guid admissionAttemptId = new Guid("20000000-0000-0000-0000-000000000002");
+        private readonly Guid connectionProcessId = new Guid("30000000-0000-0000-0000-000000000003");
+        private bool hosting, hasRosterRevision = true, clientRecoveryRequired;
+        private bool TransportReady = true, peerSendable = true, contentHelloHeld;
+        private byte lobbyFoyerMask;
+        private uint rosterRevision;
+        private float sinceLastRx, helloTimer, connectionRetryTimer;
+        private int connectionRetryCount;
+        private long contentManifestHeldBack;
+        private LinkState link = LinkState.Connected;
+        private string linkError = "";
+        private const uint FixtureContent = 11171118u;
+        private readonly List<byte[]> helloPackets = new List<byte[]>();
+        private readonly List<PeerHandle> helloTargets = new List<PeerHandle>();
+        private readonly List<byte> protectedSlots = new List<byte>();
 
         private uint gunSoulPersonalSequence
         {
@@ -240,7 +289,7 @@ namespace EtgMultiplayer
 
         public static PlayerController ObservedRevivingPlayer { get { return Instance.cookieRevivingPlayer; } }
 
-        private void ProtectForRecovery() { }
+        private void ProtectForRecovery() { protectedSlots.Add(mySlot); }
         private void RecoverCoopPitFall(PlayerController player) { }
         private void RestoreCoopStatusLayer(PlayerController player) { }
         private void RestoreCoopPlayerNative(PlayerController player, bool heal, bool ownsSnapshot,
@@ -248,6 +297,29 @@ namespace EtgMultiplayer
         private void SetRecoveryError(string error) { errors.Add(error); }
         private void RequireRecovery(bool condition, string message)
         { if (!condition) throw new InvalidDataException(message); }
+        private void ClearBossRevival() { }
+        private void ClearChestRevival() { }
+        private void SetCoopChestMode(bool enabled) { }
+        private void ClearHeroSacrifice() { }
+        private void ResetLobbyReadiness() { }
+        private void DiscardConnectionWork(Peer peer) { }
+        private void ClearPingSnapshot() { }
+        private void ClearPlayerShotState() { }
+        private void ClearCoopPastDuel() { }
+        private void ClearSuperhotClock() { }
+        private void RemoveDoctorParticipant(int slot) { }
+        private void RemoveRemotePlayer(int slot) { remotePlayers.Remove(slot); }
+        private void ClearGhosts() { }
+        private void DumpLinkLedger(Peer peer, string reason) { }
+        private void LogBoth(string message) { }
+        private void NoteContentDeferral(string side) { }
+        private bool PeerSendable(PeerHandle peer) { return peerSendable; }
+        private uint LocalContentFingerprint() { return FixtureContent; }
+        private void SendTo(byte[] packet, PeerHandle target)
+        {
+            helloPackets.Add((byte[])packet.Clone());
+            helloTargets.Add(target);
+        }
 
         private void StartCoroutine(IEnumerator routine)
         {
@@ -493,6 +565,7 @@ namespace EtgMultiplayer
         private GunSoulResetPlan StartLive(bool synchronous)
         {
             PlayerController player = GameManager.Instance.PrimaryPlayer;
+            player.IsGhost = true;
             player.SynchronousResurrection = synchronous;
             gunSoulReset = new GunSoulResetPlan { frame = new GunSoulResetWire.Frame {
                 sequence = 5, phase = 1, selected = 1, members = 3, participant = participantId,
@@ -664,6 +737,124 @@ namespace EtgMultiplayer
             CheckScopes(player);
         }
 
+        private static Guid PacketGuid(byte[] packet, int offset)
+        {
+            byte[] value = new byte[16];
+            Array.Copy(packet, offset, value, 0, value.Length);
+            return new Guid(value);
+        }
+
+        private void LiveGhostFlagHandoff(bool phaseTwo)
+        {
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            StartLive(true);
+            GunSoulRecoveryRevival attempt = gunSoulRecoveryRevival;
+            NativeYieldEndpoint resurrection = player.ResurrectionEndpoint;
+            Check(attempt.resurrection.completed && resurrection.GhostAtNativeFlagWrite
+                && resurrection.NativeFlagValue == 1f && !player.IsGhost && player.SpecialShaderFlag == 1f,
+                "native flag-before-IsGhost endpoint order leaves the real ghost prefix value behind");
+            if (phaseTwo)
+            {
+                StartLiveWorld();
+                AdvanceWorld();
+            }
+            BeginGunSoulWorldRecovery();
+            Check(ReferenceEquals(gunSoulRecoveryRevival, attempt) && player.SpecialShaderFlag == 1f
+                && !player.IsGhost && player.LandingCalls == (phaseTwo ? 1 : 0),
+                "Begin retains the live revival and its residual shader flag");
+            GunSoulRecovery saved = Snapshot();
+            int flagWrites = player.ShaderFlagWrites;
+            uint applied;
+            bool ready = Prepare(saved, 5, out applied);
+            Check(!player.IsGhost && player.SpecialShaderFlag == 0f && player.ShaderFlagWrites == flagWrites + 1,
+                "live reuse must clear the residual ghost shader flag after resurrection");
+            Check(!ready && applied == 0 && sequenceWrites == 0 && player.ContinueCalls == 1
+                && player.healthHaver.FullHealCalls == 1 && player.LandingCalls == 1
+                && ReferenceEquals(gunSoulRecoveryRevival, attempt),
+                "shader cleanup neither restarts native work nor commits pending landing");
+            ready = Prepare(saved, 5, out applied);
+            Check(!ready && player.SpecialShaderFlag == 0f && player.ShaderFlagWrites == flagWrites + 1
+                && player.Reinitializations == 1 && sequenceWrites == 0,
+                "pending helper does not repeat shader cleanup or result preparation");
+            player.Advance();
+            ready = Prepare(saved, 5, out applied);
+            Check(ready && applied == 5 && sequenceWrites == 1 && player.SpecialShaderFlag == 0f
+                && player.ShaderFlagWrites == flagWrites + 1 && player.ContinueCalls == 1 && player.LandingCalls == 1,
+                "live recovery commits with the ghost shader flag cleared and native actions performed once");
+            CheckScopes(player);
+        }
+
+        private void DisconnectHello(bool dropConnection, bool phaseTwo)
+        {
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            GunSoulResetPlan plan = StartLive(true);
+            GunSoulRecoveryRevival attempt = gunSoulRecoveryRevival;
+            if (phaseTwo)
+            {
+                StartLiveWorld();
+                AdvanceWorld();
+            }
+            NativeYieldEndpoint landing = player.LandingEndpoint;
+            Peer host = new Peer { assignedSlot = 0,
+                participantId = new Guid("40000000-0000-0000-0000-000000000004") };
+            peers.Add(manualPeer, host);
+            remotePlayers.Add(2, new Peer { assignedSlot = 2, participantId = host.participantId });
+            pendingDrillRoomEvents.Add(new object());
+            clientRecoveryHandshake = new object();
+            sinceLastRx = PeerTimeout;
+            Guid previousAdmission = admissionAttemptId;
+            Check(plan.frame.phase == (phaseTwo ? 2 : 1) && mySlot == 1 && !clientRecoveryRequired
+                && attempt.resurrection.completed && player.ContinueCalls == 1
+                && player.LandingCalls == (phaseTwo ? 1 : 0),
+                "disconnect starts from the real live phase without client recovery being required");
+            Check(GunSoulMainTickBlocksHello(), "the extracted main Tick condition blocks Hello during the live phase");
+            TickHelloThroughGunSoulGate(0.1f);
+            Check(helloPackets.Count == 0, "live phase early return prevents the real Hello tick from sending");
+            if (dropConnection) DropConnection(manualPeer, host, "expired");
+            else ResetCurrentClientForReconnect();
+            TickHelloThroughGunSoulGate(0.1f);
+            Check(helloPackets.Count == 1, "disconnect must release the Gun Soul gate and send a slot-zero Hello");
+            Check(gunSoulReset == null && !GunSoulMainTickBlocksHello() && mySlot == 0
+                && !clientRecoveryRequired && link == LinkState.Connecting && gunSoulWorldRecovering,
+                "disconnect clears the live plan and leaves unassigned client Hello scheduling available");
+            Check(ReferenceEquals(gunSoulRecoveryRevival, attempt) && !attempt.failed && attempt.saved == null
+                && player.ContinueCalls == 1 && player.healthHaver.FullHealCalls == 1
+                && player.LandingCalls == (phaseTwo ? 1 : 0) && sequenceWrites == 0
+                && (!phaseTwo || (ReferenceEquals(player.LandingEndpoint, landing)
+                    && !attempt.landing.completed && landing.Disposals == 0)),
+                "disconnect preserves the revival and any pending landing without replay or commit");
+            Check(protectedSlots.Count > 0 && protectedSlots[0] == 1,
+                "disconnect begins world recovery before clearing the client slot");
+            byte[] hello = helloPackets[0];
+            Check(helloTargets[0].Equals(manualPeer) && hello.Length == ContentManifest.HelloSize
+                && BitConverter.ToUInt32(hello, 0) == Magic && hello[4] == MsgHello && hello[5] == 0
+                && hello[6] == ProtocolRevision, "real Hello serializes the unassigned slot for the same host");
+            Check(PacketGuid(hello, 8) == participantId && PacketGuid(hello, 24) == connectionProcessId
+                && PacketGuid(hello, ContentManifest.HelloAttemptOffset) == admissionAttemptId
+                && BitConverter.ToUInt32(hello, ContentManifest.HelloFingerprintOffset) == FixtureContent
+                && BitConverter.ToInt32(hello, ContentManifest.HelloCompatibilityOffset) == WireProtocol.CompatibilityRevision,
+                "real Hello carries preserved identity current admission and fixed endpoint content");
+            Check(dropConnection ? admissionAttemptId == previousAdmission : admissionAttemptId != previousAdmission,
+                "Hello uses the admission identity assigned by its actual disconnect entry");
+            TickHelloThroughGunSoulGate(0.1f);
+            Check(helloPackets.Count == 1, "real Hello timer throttles consecutive reconnect ticks");
+            TickHelloThroughGunSoulGate(1f);
+            Check(helloPackets.Count == 2 && helloPackets[1][5] == 0 && sequenceWrites == 0,
+                "slot-zero Hello remains schedulable while native recovery is pending");
+            mySlot = 1;
+            GunSoulRecovery saved = Snapshot();
+            uint applied;
+            bool ready = Prepare(saved, 5, out applied);
+            Check(!ready && applied == 0 && sequenceWrites == 0 && ReferenceEquals(gunSoulRecoveryRevival, attempt)
+                && player.ContinueCalls == 1 && player.healthHaver.FullHealCalls == 1 && player.LandingCalls == 1,
+                "after reassignment the helper reuses the disconnected live attempt and waits for landing");
+            player.Advance();
+            ready = Prepare(saved, 5, out applied);
+            Check(ready && applied == 5 && sequenceWrites == 1 && player.ContinueCalls == 1 && player.LandingCalls == 1,
+                "reconnected attempt commits once after its retained or missing landing finishes");
+            CheckScopes(player);
+        }
+
         public static int Main()
         {
             Run("staged-completion", plugin => plugin.StagedCompletion());
@@ -685,6 +876,14 @@ namespace EtgMultiplayer
             Run("live-landing-complete-handoff", plugin => plugin.LiveLandingHandoff(true, false));
             Run("live-landing-failure-handoff", plugin => plugin.LiveLandingHandoff(false, true));
             Run("live-world-interrupted", plugin => plugin.LiveWorldInterrupted());
+            Console.WriteLine("GUNSOUL-REVIVAL-HANDOFF cases=" + cases + " checks=" + checks
+                + " failures=" + failures + " errors=" + infrastructure);
+            Run("reset-phase1-hello", plugin => plugin.DisconnectHello(false, false));
+            Run("reset-phase2-hello", plugin => plugin.DisconnectHello(false, true));
+            Run("drop-phase1-hello", plugin => plugin.DisconnectHello(true, false));
+            Run("drop-phase2-hello", plugin => plugin.DisconnectHello(true, true));
+            Run("live-ghost-phase1", plugin => plugin.LiveGhostFlagHandoff(false));
+            Run("live-ghost-phase2", plugin => plugin.LiveGhostFlagHandoff(true));
             Console.WriteLine("GUNSOUL-REVIVAL cases=" + cases + " checks=" + checks
                 + " failures=" + failures + " errors=" + infrastructure);
             return infrastructure != 0 || checks == 0 ? 2 : failures == 0 ? 0 : 1;
