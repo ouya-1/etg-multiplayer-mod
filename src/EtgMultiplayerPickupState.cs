@@ -246,7 +246,7 @@ namespace EtgMultiplayer
             }
         }
 
-        private void ApplyPickupState(PickupObject pickup, PickupState state, bool inventory)
+        private void ApplyPickupState(PickupObject pickup, PickupState state, bool inventory, bool acquired = false)
         {
             if (state.kind == 4)
             {
@@ -260,7 +260,7 @@ namespace EtgMultiplayer
                 if (ammo != null && state.uses <= 2) ammo.mode = (AmmoPickup.AmmoPickupMode)state.uses;
                 return;
             }
-            pickup.HasBeenStatProcessed = (state.flags & 2) != 0;
+            if (!acquired) pickup.HasBeenStatProcessed = (state.flags & 2) != 0;
             pickup.HasProcessedStatMods = (state.flags & 4) != 0;
             Gun gun = pickup as Gun;
             if (gun != null)
@@ -274,8 +274,11 @@ namespace EtgMultiplayer
                     gun.CanBeDropped = false;
                     gun.CanBeSold = false;
                 }
-                gun.ammo = state.ammo;
-                if (inventory) gun.ClipShotsRemaining = Math.Min(state.clip, gun.ClipCapacity);
+                if (!acquired || (state.flags & 1) != 0)
+                {
+                    gun.ammo = state.ammo;
+                    if (inventory) gun.ClipShotsRemaining = Math.Min(state.clip, gun.ClipCapacity);
+                }
             }
             else
             {
