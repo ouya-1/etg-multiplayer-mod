@@ -12,7 +12,8 @@ namespace EtgMultiplayer
         {
             internal byte[] packet;
             internal uint epoch;
-            internal int floor;
+            internal uint binding;
+            internal int floor, enemyId;
             internal float nextSend;
             internal float expires;
         }
@@ -79,7 +80,9 @@ namespace EtgMultiplayer
             InstantSlowPending pending = new InstantSlowPending();
             pending.packet = wrapped;
             pending.epoch = sessionEpoch;
+            pending.binding = LocalOriginBinding();
             pending.floor = floor;
+            pending.enemyId = id;
             pending.nextSend = Time.unscaledTime + 0.15f;
             pending.expires = Time.unscaledTime + 4f;
             pendingInstantSlow[sequence] = pending;
@@ -94,6 +97,7 @@ namespace EtgMultiplayer
             {
                 InstantSlowPending pending = pair.Value;
                 if (!sessionStarted || pending.epoch != sessionEpoch || pending.floor != myFloor
+                    || pending.binding != LocalOriginBinding()
                     || Time.unscaledTime >= pending.expires)
                 {
                     done.Add(pair.Key);
@@ -117,12 +121,14 @@ namespace EtgMultiplayer
         }
 
         private void BroadcastInstantSlow(byte slot, uint sequence, int enemyId, int floor,
-            float inTime, float holdTime, float outTime, float modifier)
+            float inTime, float holdTime, float outTime, float modifier, uint binding = 0)
         {
             byte[] packet = InstantSlowWire.Build(slot, sequence, enemyId, floor, inTime, holdTime,
                 outTime, modifier, ProtocolRevision);
             if (packet == null) { instantSlowInvalid++; return; }
-            BroadcastWorldPacket(packet);
+            if (binding == 0) BroadcastWorldPacket(packet);
+            else BroadcastPacket(EnvelopeCodec.Write(packet, WireProtocol.ScopeFloor, (ushort)floor,
+                sessionEpoch, wireSessionId, binding));
         }
 
         private void HandleInstantSlow(byte[] packet, PeerHandle source)
@@ -133,12 +139,10 @@ namespace EtgMultiplayer
             if (IsClient)
             {
                 if (frame.Floor != myFloor) { instantSlowInvalid++; return; }
-                if (frame.Slot != 0)
-                {
-                    Peer relaySource;
-                    if (!peers.TryGetValue(source, out relaySource)
-                        || relaySource.assignedSlot != frame.Slot) { instantSlowInvalid++; return; }
-                }
+                Peer relaySource = PlayerShotPeer(frame.Slot);
+                uint binding = frame.Slot == mySlot ? LocalOriginBinding()
+                    : relaySource == null ? 0u : relaySource.originBinding;
+                if (binding == 0 || currentEnvelopeBinding != binding) { instantSlowInvalid++; return; }
                 RetireInstantSlowRequest(frame);
                 ApplyInstantSlow(frame, myFloor);
                 return;
@@ -146,51 +150,27 @@ namespace EtgMultiplayer
             Peer origin;
             if (!peers.TryGetValue(source, out origin)
                 || origin.assignedSlot != frame.Slot || frame.Slot == 0
+                || origin.originBinding == 0 || currentEnvelopeBinding != origin.originBinding
                 || frame.Floor != hostFloorCounter) { instantSlowInvalid++; return; }
             if (!InstantSlowTargetValid(frame, hostFloorCounter)) { instantSlowInvalid++; return; }
             ApplyInstantSlow(frame, hostFloorCounter);
             instantSlowRelayed++;
             BroadcastInstantSlow(frame.Slot, frame.Sequence, frame.EnemyId, frame.Floor,
-                frame.InTime, frame.HoldTime, frame.OutTime, frame.Modifier);
+                frame.InTime, frame.HoldTime, frame.OutTime, frame.Modifier, origin.originBinding);
         }
 
         private void RetireInstantSlowRequest(InstantSlowFrame frame)
         {
-            List<uint> done = new List<uint>();
-            foreach (KeyValuePair<uint, InstantSlowPending> pair in pendingInstantSlow)
-            {
-                byte[] wrapped = pair.Value.packet;
-                if (wrapped == null) continue;
-                byte[] inner = UnwrapInstantSlowForRetire(wrapped);
-                if (inner == null || BitConverter.ToUInt16(inner, InstantSlowWire.EnemyIdOffset)
-                        != unchecked((ushort)frame.EnemyId)
-                    || BitConverter.ToSingle(inner, InstantSlowWire.InTimeOffset) != frame.InTime
-                    || BitConverter.ToSingle(inner, InstantSlowWire.HoldTimeOffset) != frame.HoldTime
-                    || BitConverter.ToSingle(inner, InstantSlowWire.OutTimeOffset) != frame.OutTime
-                    || BitConverter.ToSingle(inner, InstantSlowWire.ModifierOffset) != frame.Modifier)
-                    continue;
-                done.Add(pair.Key);
-            }
-            for (int i = 0; i < done.Count; i++) pendingInstantSlow.Remove(done[i]);
-        }
-
-        private static byte[] UnwrapInstantSlowForRetire(byte[] wrapped)
-        {
-            if (wrapped.Length == InstantSlowWire.Size) return wrapped;
-            WireEnvelope envelope;
-            string error;
-            if (!EnvelopeCodec.TryRead(wrapped, wrapped.Length, out envelope, out error)
-                || envelope.InnerLength != InstantSlowWire.Size)
-                return null;
-            byte[] inner = new byte[InstantSlowWire.Size];
-            Array.Copy(wrapped, envelope.InnerOffset, inner, 0, inner.Length);
-            return inner;
+            InstantSlowPending pending;
+            if (frame.Slot == mySlot && pendingInstantSlow.TryGetValue(frame.Sequence, out pending)
+                && pending.binding == currentEnvelopeBinding && pending.enemyId == frame.EnemyId)
+                pendingInstantSlow.Remove(frame.Sequence);
         }
 
         private bool ApplyInstantSlow(InstantSlowFrame frame, int expectedFloor)
         {
             if (!InstantSlowTargetValid(frame, expectedFloor)) { instantSlowInvalid++; return false; }
-            ulong key = ((ulong)frame.Slot << 32) | (uint)frame.EnemyId;
+            ulong key = ((ulong)currentEnvelopeBinding << 32) | (uint)frame.EnemyId;
             uint highest;
             if (instantSlowHighest.TryGetValue(key, out highest)
                 && unchecked((int)(frame.Sequence - highest)) <= 0)

@@ -4,6 +4,10 @@ param(
     [ValidateSet('Current', 'Baseline')][string]$Control = 'Current',
     [string]$SourceDirectory = '',
     [string]$SourceRevision = '',
+    [string[]]$ExpectedFailures = @(),
+    [ValidateSet('None', 'ConnectionSlot', 'ParameterAck', 'SlotWatermark', 'HostBindingRelay')][string]$Mutation = 'None',
+    [string]$CoreDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/BepInEx/core',
+    [string]$ParserDirectory = $PSHOME,
     [ValidateRange(1, 60)][int]$TimeoutSeconds = 60
 )
 
@@ -28,9 +32,27 @@ while ($null -ne $ancestor) {
 $null = New-Item -ItemType Directory -Path $Out
 
 function Product([string]$Name) {
+    if ($SourceRevision) {
+        $text = & git -C $sourceRoot show "${SourceRevision}:src/$Name"
+        if ($LASTEXITCODE -ne 0) { throw "Missing baseline product: $Name" }
+        return $text -join "`n"
+    }
     $path = Join-Path $sourceRoot ('src/' + $Name)
     if (-not (Test-Path -LiteralPath $path)) { throw "Missing product source: $path" }
     return [IO.File]::ReadAllText($path)
+}
+function Syntax([string]$Text) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($Text)
+    if (@($tree.GetDiagnostics() | Where-Object Severity -eq Error).Count) { throw 'Source syntax errors.' }
+    return $tree.GetRoot()
+}
+function Member([string]$File, [string]$Name) {
+    $root = Syntax (Product $File)
+    $nodes = @($root.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $Name
+    })
+    if ($nodes.Count -ne 1) { throw "Expected one product method: $File/$Name" }
+    return $nodes[0]
 }
 function Generated([string]$Name, [string]$Text) {
     $path = Join-Path $Out $Name
@@ -41,11 +63,15 @@ function Generated([string]$Name, [string]$Text) {
 $result = [ordered]@{
     test = 'instant-slow'; status = 'INCOMPLETE'; control = $Control; sourceDirectory = $sourceRoot
     outputDirectory = $Out; compileExit = $null; testExit = $null; checks = $null; failures = $null
-    errors = $null; failedNames = @(); nativeUnity = $false; boundary = 'Real product InstantSlowWire/InstantSlow members, native ApplySlowToEnemy postfix installation and Harmony patch. Unity object/coroutine scheduling, fake enemy table and peer map, and transport send are CLR models; no Unity object lifetime, resource, real network or pixel execution.'
+    errors = $null; failedNames = @(); nativeUnity = $false; sourceRevision = $SourceRevision; mutation = $Mutation
+    boundary = 'Actual InstantSlow/Wire, WireProtocol/EnvelopeCodec, HandleWorldEnvelope, WrapWorldPacket/WrapWithScope and PlayerShotPeer. Actual slow dispatcher branches and host connection/recovery gates extracted verbatim; unrelated dispatcher branches omitted. Unity objects/coroutines, peer lifecycle setup/readiness and final transport send are CLR models. No Unity, physical network or pixel claim.'
 }
 $failed = $false
 $exe = Join-Path $Out 'InstantSlowWireFixture.exe'
 try {
+    foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
+        Add-Type -Path (Join-Path $ParserDirectory $name)
+    }
     $fixturePath = Generated 'InstantSlowWireFixture.cs' ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'InstantSlowWireFixture.cs')))
     if ($SourceRevision) {
         $wireText = (& git -C $sourceRoot show ("${SourceRevision}:src/EtgMultiplayerInstantSlowWire.cs")) -join "`n"
@@ -119,18 +145,49 @@ namespace EtgMultiplayer
             $slowText = Product 'EtgMultiplayerInstantSlow.cs'
         }
     }
+    if ($Mutation -ne 'None') {
+        $before = $slowText
+        if ($Mutation -eq 'ConnectionSlot') {
+            $slowText = $slowText.Replace('Peer relaySource = PlayerShotPeer(frame.Slot);',
+                'Peer relaySource = PlayerShotPeer(frame.Slot); if (frame.Slot != 0 && peers[source].assignedSlot != frame.Slot) return;')
+        } elseif ($Mutation -eq 'SlotWatermark') {
+            $slowText = $slowText.Replace('((ulong)currentEnvelopeBinding << 32)', '((ulong)frame.Slot << 32)')
+        } elseif ($Mutation -eq 'HostBindingRelay') {
+            $slowText = $slowText.Replace('frame.OutTime, frame.Modifier, origin.originBinding);',
+                'frame.OutTime, frame.Modifier);')
+        } elseif ($Mutation -eq 'ParameterAck') {
+            $root = Syntax $slowText
+            $method = @($root.DescendantNodes() | Where-Object {
+                $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+                    $_.Identifier.ValueText -ceq 'RetireInstantSlowRequest'
+            })[0]
+            $replacement = @'
+private void RetireInstantSlowRequest(InstantSlowFrame frame) {
+    foreach (uint sequence in new List<uint>(pendingInstantSlow.Keys)) {
+        byte[] inner = new byte[InstantSlowWire.Size];
+        Array.Copy(pendingInstantSlow[sequence].packet, WorldEnvelopeSize, inner, 0, inner.Length);
+        if (BitConverter.ToUInt16(inner, 12) == frame.EnemyId
+            && BitConverter.ToSingle(inner, 16) == frame.InTime && BitConverter.ToSingle(inner, 20) == frame.HoldTime
+            && BitConverter.ToSingle(inner, 24) == frame.OutTime && BitConverter.ToSingle(inner, 28) == frame.Modifier)
+            pendingInstantSlow.Remove(sequence);
+    }
+}
+'@
+            $slowText = $slowText.Remove($method.Span.Start, $method.Span.Length).Insert($method.Span.Start, $replacement)
+        }
+        if ($slowText -ceq $before) { throw "Mutation did not match: $Mutation" }
+    }
     $wire = Generated 'EtgMultiplayerInstantSlowWire.cs' $wireText
     $slow = Generated 'EtgMultiplayerInstantSlow.cs' $slowText
-    $protocol = Generated 'InstantSlowProtocol.cs' (
-        "namespace EtgMultiplayer { internal static class WireProtocol { public const uint Magic = 0x4D475445; public const byte Revision = 1;" +
-        " public const int EnvelopeSize = 36; public const byte MsgWorldEnvelope = 0x0F;" +
-        " public const int OffsetMagic = 0; public const int OffsetEnvelopeType = 4; public const int OffsetScope = 5;" +
-        " public const int OffsetFloor = 6; public const int OffsetSessionEpoch = 8; public const int OffsetWireSessionId = 12;" +
-        " public const int OffsetOriginBinding = 28; public const int OffsetInnerLength = 32; public const int OffsetReserved = 34;" +
-        " public const ushort ReservedMustBeZero = 0; public const int DatagramBudget = 1200; public const int MaxInnerPayload = 1164;" +
-        " public const byte ScopeFloor = 2; public const byte ScopeRun = 1; public const byte ScopeControl = 0;" +
-        " public static bool IsKnownScope(byte scope) { return scope <= 2; }" +
-        " public static bool IsPayloadLegalInScope(byte type, byte scope) { return true; } } }")
+    $root = Syntax (Product 'EtgMultiplayerProtocol.cs')
+    $types = foreach ($name in @('WireProtocol', 'WireSessionKey', 'WireEnvelope', 'EnvelopeCodec')) {
+        $nodes = @($root.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name
+        })
+        if ($nodes.Count -ne 1) { throw "Expected one protocol type: $name" }
+        $nodes[0].ToString()
+    }
+    $protocol = Generated 'InstantSlowProtocol.cs' ('using System; using System.Text; namespace EtgMultiplayer {' + ($types -join "`n") + '}')
     $identitySource = Product 'EtgMultiplayerIdentity.cs'
     $revisionMatch = [regex]::Match($identitySource,
         '(?m)^        private const byte ProtocolRevision = WireProtocol\.Revision;')
@@ -138,19 +195,34 @@ namespace EtgMultiplayer
     $identity = Generated 'InstantSlowIdentity.cs' (
         "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private const byte ProtocolRevision = WireProtocol.Revision; } }")
     $composition = Generated 'RadialSlowComposition.cs' (Product 'EtgMultiplayerRadialSlowComposition.cs')
-    $protocolText = Product 'EtgMultiplayerProtocol.cs'
-    $envelopeStart = $protocolText.IndexOf('    public struct WireEnvelope')
-    $codecStart = $protocolText.IndexOf('    public static class EnvelopeCodec')
-    if ($envelopeStart -lt 0 -or $codecStart -lt 0 -or $codecStart -lt $envelopeStart) {
-        throw 'Product EnvelopeCodec/WireEnvelope layout changed.'
+    $members = foreach ($name in @('HandleWorldEnvelope', 'WrapWithScope', 'WrapWorldPacket')) {
+        (Member 'EtgMultiplayerWorld.cs' $name).ToString()
     }
-    $envelopeEnd = $protocolText.IndexOf('    // The gate the product actually uses for an incoming remote pose', $codecStart)
-    if ($envelopeEnd -lt 0) { throw 'Product EnvelopeCodec terminator changed.' }
-    $codec = Generated 'InstantSlowEnvelope.cs' ("using System;`nnamespace EtgMultiplayer`n{`n" +
-        $protocolText.Substring($envelopeStart, $envelopeEnd - $envelopeStart) + "}`n")
+    $members += (Member 'EtgMultiplayerPlayerShotLease.cs' 'PlayerShotPeer').ToString()
+    $client = Member 'EtgMultiplayerMod.cs' 'HandleWorldPacket'
+    $branch = @($client.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+            $_.Condition.ToString() -ceq 'type == InstantSlowWire.Message'
+    })
+    if ($branch.Count -ne 1) { throw 'Missing real client dispatch branch.' }
+    $members += 'private void HandleWorldPacket(byte[] data, PeerHandle from) { byte type = data[4]; if (' +
+        $branch[0].Condition.ToString() + ') ' + $branch[0].Statement.ToString() + ' }'
+    $hostEntry = Member 'EtgMultiplayerWorld.cs' 'HandleClientWorldPacket'
+    $hostParts = @($hostEntry.Body.Statements | Select-Object -First 3 | ForEach-Object ToString)
+    foreach ($condition in @('connection.recoveryRequired && packet[4] != MsgEnemyRequest',
+            'packet[4] != MsgEnemyRequest && !recoveryReadiness.AllowGameplayRequest()',
+            'packet[4] == InstantSlowWire.Message')) {
+        $branch = @($hostEntry.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq $condition
+        })
+        if ($branch.Count -ne 1) { throw "Missing real host gate/dispatch: $condition" }
+        $hostParts += 'if (' + $branch[0].Condition.ToString() + ') ' + $branch[0].Statement.ToString()
+    }
+    $members += 'private void HandleClientWorldPacket(byte[] packet, PeerHandle source) {' + ($hostParts -join "`n") + '}'
+    $entry = Generated 'InstantSlowEntry.cs' ('using System; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($members -join "`n") + '} }')
     $references = @('mscorlib.dll', 'System.dll', 'System.Core.dll') |
         ForEach-Object { Join-Path $env:WINDIR ('Microsoft.NET/Framework64/v4.0.30319/' + $_) }
-    $core = Join-Path (Split-Path -Parent $project) 'BepInEx/core'
+    $core = $CoreDirectory
     $harmony = Join-Path $core '0Harmony.dll'
     if (-not (Test-Path -LiteralPath $harmony)) { throw "Missing Harmony assembly: $harmony" }
     foreach ($name in @('0Harmony.dll', 'Mono.Cecil.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll')) {
@@ -162,7 +234,7 @@ namespace EtgMultiplayer
     $arguments = @('-nologo', '-utf8output', '-langversion:5', "-out:$exe") +
         @($references | ForEach-Object { "-reference:$_" }) + @("-reference:$harmony", $fixturePath, $wire, $slow,
             $identity,
-            $protocol, $codec, $composition)
+            $protocol, $entry, $composition)
     & $compiler @arguments *> (Join-Path $Out 'compile.log')
     $result.compileExit = $LASTEXITCODE
     if ($result.compileExit -ne 0) { throw 'Compilation failed.' }
@@ -201,10 +273,18 @@ namespace EtgMultiplayer
             $result.errors -ne @($lines | Where-Object { $_ -match '^ERROR ' }).Count) {
             throw 'Fixture summary does not match its case lines.'
         }
-        if ($result.testExit -ne 0 -or $result.failures -ne 0 -or $result.errors -ne 0) {
-            throw 'Current fixture failed.'
+        if ($ExpectedFailures.Count) {
+            if ($result.testExit -ne 1 -or $result.errors -ne 0 -or
+                (@($result.failedNames | Sort-Object) -join '|') -cne (@($ExpectedFailures | Sort-Object) -join '|')) {
+                throw 'Negative control did not produce the exact expected behavioral failures.'
+            }
+            $result.status = 'EXPECTED_PRODUCT_REGRESSION'
+        } else {
+            if ($result.testExit -ne 0 -or $result.failures -ne 0 -or $result.errors -ne 0) {
+                throw 'Current fixture failed.'
+            }
+            $result.status = 'PASS_OFFLINE_NOT_NATIVE'
         }
-        $result.status = 'PASS_OFFLINE_NOT_NATIVE'
     }
 } catch {
     $failed = $true; $result.status = 'FAIL_EXECUTION_OR_VALIDATION'; $result.error = $_.Exception.Message

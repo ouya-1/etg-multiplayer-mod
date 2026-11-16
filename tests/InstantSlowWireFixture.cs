@@ -104,13 +104,52 @@ namespace EtgMultiplayer
         private int myFloor = 4, hostFloorCounter = 4;
         private uint sessionEpoch = 1;
         private PeerHandle manualPeer;
+        private Guid wireSessionId = new Guid("11111111-1111-1111-1111-111111111111");
+        private uint localOriginBinding = 11, currentEnvelopeBinding;
+        private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private readonly List<byte[]> sent = new List<byte[]>();
         private readonly List<byte[]> broadcasts = new List<byte[]>();
         internal readonly List<InstantSlowFrame> applied = new List<InstantSlowFrame>();
 
-        private sealed class Peer { internal int assignedSlot; }
+        private sealed class Peer
+        {
+            internal int assignedSlot;
+            internal uint originBinding;
+            internal PeerHandle handle;
+            internal float lastRx;
+            internal bool recoveryRequired;
+        }
+        private Peer FindPeerBySlot(int slot)
+        {
+            foreach (Peer peer in peers.Values) if (peer.assignedSlot == slot) return peer;
+            return null;
+        }
+        private uint LocalOriginBinding() { return IsClient ? localOriginBinding : 10u; }
+        private void EnsureWireSession() { }
+        private const int WorldEnvelopeSize = 36;
+        private const byte MsgWorldEnvelope = 0x0F, MsgPlayerState = 3, MsgEnemyRequest = 0x13,
+            MsgGoopChunk = 0x80, MsgGoopBaselineBegin = 0x81, MsgGoopBaselineEnd = 0x82,
+            MsgEnemyDeath = 0x19, MsgEnemyRemove = 0x1A, MsgGoopOps = 0x83, MsgPlayerViewport = 0x84;
+        private long envelopeRejects, envelopeSessionRejects, envChunkEpochRejectsEver, envBeginEpochRejectsEver,
+            envEndEpochRejectsEver, envDeathEpochRejectsEver, envRemoveEpochRejectsEver, envSessionGoopOpRejects,
+            wireSessionRejects, envChunkWireRejectsEver, envBeginWireRejectsEver, envEndWireRejectsEver,
+            envelopeFloorRejects, envFloorRejectsChunk, envChunkFloorRejectsEver, envBeginFloorRejectsEver,
+            envEndFloorRejectsEver, envFloorGoopOpRejects, envSrcMismatch, envSrcMismatchChunk, envChunkToDispatch;
+        private enum FloorPacketTraceGate { Dispatch, PoseRoute, Epoch, Wire, Floor, Source }
+        private void ProfileInvalidPacket(byte type) { }
+        private void TraceFloorTransitionPacket(byte type, FloorPacketTraceGate gate) { }
+        private void ViewportGateRejected(string gate, string detail) { }
+        private void ApplyEnvelopedRemotePose(byte[] packet, PeerHandle source, WireEnvelope envelope)
+        { throw new FixtureAssertion("unexpected pose dispatch"); }
+        private sealed class Readiness
+        {
+            internal bool Ready = true;
+            internal string StageName { get { return "fixture"; } }
+            internal bool AllowGameplayRequest() { return Ready; }
+        }
+        private readonly Readiness recoveryReadiness = new Readiness();
 
         internal static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
         internal static bool IsNetworkEnemyReplica(UnityEngine.Component value) { return true; }
@@ -120,9 +159,9 @@ namespace EtgMultiplayer
                 if (ReferenceEquals(pair.Value.actor, actor)) return pair.Key;
             return -1;
         }
-        private byte[] WrapWorldPacket(byte[] packet) { return packet; }
         private void SendTo(byte[] packet, PeerHandle peer) { sent.Add(packet); }
-        private bool BroadcastWorldPacket(byte[] packet) { broadcasts.Add(packet); return true; }
+        private bool BroadcastWorldPacket(byte[] packet) { BroadcastPacket(WrapWorldPacket(packet)); return true; }
+        private void BroadcastPacket(byte[] packet) { broadcasts.Add(packet); }
         private void StartCoroutine(IEnumerator routine) { UnityEngine.MonoBehaviour.Started.Add(routine); }
         private sealed class FixtureAssertion : Exception { internal FixtureAssertion(string message) : base(message) { } }
         private static int checks, failures, errors;
@@ -139,9 +178,16 @@ namespace EtgMultiplayer
         private static EtgMultiplayerPlugin Fresh(bool client, bool host)
         {
             UnityEngine.MonoBehaviour.Started.Clear();
+            Time.unscaledTime = 0f;
             EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
             plugin.IsClient = client;
             plugin.hosting = host;
+            if (client)
+            {
+                plugin.AddPeer(0, 0);
+                plugin.remotePlayers[0] = new Peer { assignedSlot = 0, originBinding = 10 };
+                plugin.remotePlayers[2] = new Peer { assignedSlot = 2, originBinding = 12 };
+            }
             Instance = plugin;
             return plugin;
         }
@@ -153,29 +199,34 @@ namespace EtgMultiplayer
             return actor;
         }
 
-        private static byte[] WrapForRetire(byte[] inner)
+        private static byte[] Inner(byte[] wrapped)
         {
-            byte[] wrapped = new byte[36 + inner.Length];
-            BitConverter.GetBytes(0x4D475445u).CopyTo(wrapped, 0);
-            wrapped[4] = 0x0F;
-            wrapped[5] = 2;
-            BitConverter.GetBytes((ushort)4).CopyTo(wrapped, 6);
-            BitConverter.GetBytes(1u).CopyTo(wrapped, 8);
-            BitConverter.GetBytes((ushort)inner.Length).CopyTo(wrapped, 32);
-            Array.Copy(inner, 0, wrapped, 36, inner.Length);
-            return wrapped;
+            WireEnvelope envelope;
+            string error;
+            Require(EnvelopeCodec.TryRead(wrapped, wrapped.Length, out envelope, out error), "invalid real envelope");
+            byte[] inner = new byte[envelope.InnerLength];
+            Array.Copy(wrapped, envelope.InnerOffset, inner, 0, inner.Length);
+            return inner;
+        }
+
+        private void Receive(byte[] inner, PeerHandle source, uint binding = 0)
+        {
+            if (binding == 0) binding = (uint)(10 + inner[5]);
+            HandleWorldEnvelope(EnvelopeCodec.Write(inner, WireProtocol.ScopeFloor, (ushort)myFloor,
+                sessionEpoch, wireSessionId, binding), source);
         }
 
         private void AddPeer(int slot, int handle)
         {
-            peers[new PeerHandle { Value = handle }] = new Peer { assignedSlot = slot };
+            PeerHandle address = new PeerHandle { Value = handle };
+            peers[address] = new Peer { assignedSlot = slot, originBinding = (uint)(10 + slot), handle = address };
         }
 
         private static byte[] Frame(byte slot, uint sequence, int enemy, int floor, float inTime,
             float holdTime, float outTime, float modifier)
         {
             byte[] packet = InstantSlowWire.Build(slot, sequence, enemy, floor, inTime, holdTime,
-                outTime, modifier, 1);
+                outTime, modifier, ProtocolRevision);
             Require(packet != null, "valid fixture frame did not build");
             return packet;
         }
@@ -191,7 +242,7 @@ namespace EtgMultiplayer
 
         private static bool Valid(byte[] packet)
         {
-            return InstantSlowWire.Valid(packet, 1);
+            return InstantSlowWire.Valid(packet, ProtocolRevision);
         }
 
         private static void RunTimeline()
@@ -213,7 +264,7 @@ namespace EtgMultiplayer
         private static void RunWireShape()
         {
             byte[] packet = Frame(1, 7u, 9, 4, 0.5f, 1f, 0.5f, 0.25f);
-            Require(packet.Length == 32 && packet[4] == 0x23 && packet[5] == 1 && packet[6] == 0 && packet[7] == 1
+            Require(packet.Length == 32 && packet[4] == 0x23 && packet[5] == 1 && packet[6] == 0 && packet[7] == ProtocolRevision
                 && BitConverter.ToUInt32(packet, 8) == 7u && BitConverter.ToUInt16(packet, 12) == 9
                 && BitConverter.ToUInt16(packet, 14) == 4
                 && Near(BitConverter.ToSingle(packet, 16), 0.5f)
@@ -245,7 +296,7 @@ namespace EtgMultiplayer
             AIActor actor = plugin.AddEnemy(3, 4);
             plugin.SubmitInstantSlow(actor, 0.5f, 1f, 0.5f, 0.25f);
             Require(plugin.broadcasts.Count == 1, "host did not broadcast exactly once");
-            byte[] packet = plugin.broadcasts[0];
+            byte[] packet = Inner(plugin.broadcasts[0]);
             Require(packet[5] == 0 && BitConverter.ToUInt16(packet, 12) == 3
                 && BitConverter.ToUInt16(packet, 14) == 4, "host broadcast identity changed");
             Require(Near(BitConverter.ToSingle(packet, 16), 0.5f)
@@ -260,7 +311,7 @@ namespace EtgMultiplayer
             AIActor actor = plugin.AddEnemy(5, 4);
             plugin.SubmitInstantSlow(actor, 0.5f, 1f, 0.5f, 0.25f);
             Require(plugin.sent.Count == 1, "client did not send one request");
-            byte[] packet = plugin.sent[0];
+            byte[] packet = Inner(plugin.sent[0]);
             Require(packet[5] == 1 && BitConverter.ToUInt16(packet, 12) == 5
                 && BitConverter.ToUInt16(packet, 14) == 4, "client request identity changed");
             Require(plugin.pendingInstantSlow.Count == 1, "client request did not retain retry state");
@@ -292,12 +343,13 @@ namespace EtgMultiplayer
             AIActor actor = plugin.AddEnemy(7, 4);
             plugin.AddPeer(1, 100);
             byte[] packet = Frame(1, 10u, 7, 4, 0f, 1f, 0f, 0.5f);
-            plugin.HandleInstantSlow(packet, new PeerHandle { Value = 100 });
+            plugin.Receive(packet, new PeerHandle { Value = 100 });
             Require(plugin.instantSlowRelayed == 1 && plugin.broadcasts.Count == 1,
                 "host did not apply and relay the client request");
             Require(plugin.instantSlowClientApplied == 1 && plugin.instantSlowHostApplied == 0,
                 "host counter classified the client request as a host cast");
-            Require(plugin.broadcasts[0][5] == 1, "relay lost the source slot");
+            Require(Inner(plugin.broadcasts[0])[5] == 1, "relay lost the source slot");
+            Require(BitConverter.ToUInt32(plugin.broadcasts[0], 28) == 11, "relay lost original binding");
         }
 
         private static void ClientReceive()
@@ -305,10 +357,10 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Fresh(true, false);
             AIActor actor = plugin.AddEnemy(8, 4);
             byte[] packet = Frame(0, 11u, 8, 4, 0f, 1f, 0f, 0.5f);
-            plugin.HandleInstantSlow(packet, new PeerHandle { Value = 0 });
+            plugin.Receive(packet, new PeerHandle { Value = 0 });
             Require(plugin.instantSlowHostApplied == 1 && plugin.broadcasts.Count == 0,
                 "client did not apply the host broadcast once");
-            plugin.HandleInstantSlow(packet, new PeerHandle { Value = 0 });
+            plugin.Receive(packet, new PeerHandle { Value = 0 });
             Require(plugin.instantSlowHostApplied == 1 && plugin.instantSlowDuplicates == 1,
                 "duplicate host broadcast was applied twice");
         }
@@ -318,37 +370,34 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Fresh(true, false);
             AIActor actor = plugin.AddEnemy(16, 4);
             plugin.SubmitInstantSlow(actor, 0f, 1f, 0f, 0.5f);
-            uint sequence = BitConverter.ToUInt32(plugin.sent[0], 8);
-            plugin.HandleInstantSlow(Frame(0, sequence, 16, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
+            uint sequence = BitConverter.ToUInt32(Inner(plugin.sent[0]), 8);
+            plugin.Receive(Frame(1, sequence, 16, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
             Require(plugin.pendingInstantSlow.Count == 0,
                 "applied host answer left the client request retrying");
         }
 
-        private static void ClientApplyClearsRetryForForeignSequence()
+        private static void ClientKeepsRetryForForeignSequence()
         {
             EtgMultiplayerPlugin plugin = Fresh(true, false);
             AIActor actor = plugin.AddEnemy(17, 4);
             plugin.SubmitInstantSlow(actor, 0f, 1f, 0f, 0.5f);
-            byte[] wrapped = WrapForRetire(plugin.sent[0]);
-            plugin.sent[0] = wrapped;
-            plugin.pendingInstantSlow[BitConverter.ToUInt32(wrapped, 36 + 8)].packet = wrapped;
-            plugin.HandleInstantSlow(Frame(0, 101u, 17, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
-            Require(plugin.pendingInstantSlow.Count == 0,
-                "host answer with the host's own sequence left the client request retrying");
+            plugin.Receive(Frame(0, 101u, 17, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
+            Require(plugin.pendingInstantSlow.Count == 1, "host cast retired an unrelated client request");
+            plugin.Receive(Frame(2, 1u, 17, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
+            Require(plugin.pendingInstantSlow.Count == 1, "another slot retired the client request");
+            plugin.Receive(Frame(1, 99u, 17, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
+            Require(plugin.pendingInstantSlow.Count == 1, "foreign sequence retired the client request");
         }
 
         private static void ClientAcceptsRelayedClientSource()
         {
             EtgMultiplayerPlugin plugin = Fresh(true, false);
             AIActor actor = plugin.AddEnemy(21, 4);
-            plugin.AddPeer(0, 200);
-            plugin.AddPeer(2, 202);
-            plugin.HandleInstantSlow(Frame(2, 70u, 21, 4, 0f, 1f, 0f, 0.5f),
-                new PeerHandle { Value = 202 });
+            plugin.Receive(Frame(2, 70u, 21, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
             Require(plugin.instantSlowClientApplied == 1 && plugin.instantSlowInvalid == 0,
                 "client rejected the host relay of another player's slow");
-            plugin.HandleInstantSlow(Frame(2, 71u, 21, 4, 0f, 1f, 0f, 0.5f),
-                new PeerHandle { Value = 200 });
+            plugin.Receive(Frame(2, 71u, 21, 4, 0f, 1f, 0f, 0.5f),
+                new PeerHandle { Value = 202 });
             Require(plugin.instantSlowClientApplied == 1,
                 "client accepted a relay attributed to the wrong source");
         }
@@ -373,11 +422,11 @@ namespace EtgMultiplayer
             AIActor second = plugin.AddEnemy(19, 4);
             plugin.SubmitInstantSlow(first, 0f, 1f, 0f, 0.5f);
             plugin.SubmitInstantSlow(second, 0f, 1f, 0f, 0.5f);
-            plugin.HandleInstantSlow(Frame(0, 102u, 18, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
+            plugin.Receive(Frame(1, 1u, 18, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
             Require(plugin.pendingInstantSlow.Count == 1,
                 "host answer for one target retired another target's request");
-            Require(BitConverter.ToUInt16(plugin.pendingInstantSlow[2]
-                .packet, InstantSlowWire.EnemyIdOffset) == 19,
+            Require(BitConverter.ToUInt16(Inner(plugin.pendingInstantSlow[2]
+                .packet), InstantSlowWire.EnemyIdOffset) == 19,
                 "retained request no longer names the other target");
         }
 
@@ -386,9 +435,9 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Fresh(true, false);
             AIActor actor = plugin.AddEnemy(20, 4);
             plugin.SubmitInstantSlow(actor, 0f, 1f, 0f, 0.5f);
-            plugin.SubmitInstantSlow(actor, 0f, 2f, 0f, 0.25f);
-            plugin.HandleInstantSlow(Frame(0, 103u, 20, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
-            Require(plugin.pendingInstantSlow.Count == 1,
+            plugin.SubmitInstantSlow(actor, 0f, 1f, 0f, 0.5f);
+            plugin.Receive(Frame(1, 1u, 20, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
+            Require(plugin.pendingInstantSlow.Count == 1 && plugin.pendingInstantSlow.ContainsKey(2),
                 "one host answer retired an unrelated later slow for the same target");
         }
 
@@ -396,8 +445,8 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Fresh(true, false);
             plugin.AddEnemy(9, 4);
-            plugin.HandleInstantSlow(Frame(0, 20u, 9, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
-            plugin.HandleInstantSlow(Frame(0, 19u, 9, 4, 0f, 1f, 0f, 0.25f), new PeerHandle());
+            plugin.Receive(Frame(0, 20u, 9, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
+            plugin.Receive(Frame(0, 19u, 9, 4, 0f, 1f, 0f, 0.25f), new PeerHandle());
             Require(plugin.instantSlowHostApplied == 1 && plugin.instantSlowDuplicates == 1,
                 "older sequence replaced a newer slow");
         }
@@ -408,8 +457,8 @@ namespace EtgMultiplayer
             plugin.AddEnemy(10, 4);
             plugin.AddPeer(1, 101);
             plugin.AddPeer(2, 102);
-            plugin.HandleInstantSlow(Frame(1, 30u, 10, 4, 0f, 1f, 0f, 0.5f), new PeerHandle { Value = 101 });
-            plugin.HandleInstantSlow(Frame(2, 30u, 10, 4, 0f, 1f, 0f, 0.5f), new PeerHandle { Value = 102 });
+            plugin.Receive(Frame(1, 30u, 10, 4, 0f, 1f, 0f, 0.5f), new PeerHandle { Value = 101 });
+            plugin.Receive(Frame(2, 30u, 10, 4, 0f, 1f, 0f, 0.5f), new PeerHandle { Value = 102 });
             Require(plugin.instantSlowClientApplied == 2 && plugin.instantSlowDuplicates == 0,
                 "two sources sharing a sequence were treated as one");
         }
@@ -419,11 +468,11 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Fresh(false, true);
             plugin.AddEnemy(12, 4);
             plugin.AddPeer(1, 103);
-            plugin.HandleInstantSlow(Frame(2, 40u, 12, 4, 0f, 1f, 0f, 0.5f), new PeerHandle { Value = 103 });
+            plugin.Receive(Frame(2, 40u, 12, 4, 0f, 1f, 0f, 0.5f), new PeerHandle { Value = 103 });
             Require(plugin.instantSlowRelayed == 0, "claimed slot differing from the connection was accepted");
-            plugin.HandleInstantSlow(Frame(1, 41u, 12, 5, 0f, 1f, 0f, 0.5f), new PeerHandle { Value = 103 });
+            plugin.Receive(Frame(1, 41u, 12, 5, 0f, 1f, 0f, 0.5f), new PeerHandle { Value = 103 });
             Require(plugin.instantSlowRelayed == 0, "wrong-floor request was accepted");
-            plugin.HandleInstantSlow(Frame(1, 42u, 12, 4, 0f, 1f, 0f, 0.5f), new PeerHandle { Value = 999 });
+            plugin.Receive(Frame(1, 42u, 12, 4, 0f, 1f, 0f, 0.5f), new PeerHandle { Value = 999 });
             Require(plugin.instantSlowRelayed == 0, "unknown connection was accepted");
         }
 
@@ -432,12 +481,12 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Fresh(true, false);
             AIActor actor = plugin.AddEnemy(13, 4);
             actor.healthHaver.IsDead = true;
-            plugin.HandleInstantSlow(Frame(0, 50u, 13, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
+            plugin.Receive(Frame(0, 50u, 13, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
             Require(plugin.instantSlowHostApplied == 0, "dead target received a slow");
             actor.healthHaver.IsDead = false; actor.IsNormalEnemy = false;
-            plugin.HandleInstantSlow(Frame(0, 51u, 13, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
+            plugin.Receive(Frame(0, 51u, 13, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
             Require(plugin.instantSlowHostApplied == 0, "non-normal target received a slow");
-            plugin.HandleInstantSlow(Frame(0, 52u, 99, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
+            plugin.Receive(Frame(0, 52u, 99, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
             Require(plugin.instantSlowHostApplied == 0, "unknown target received a slow");
         }
 
@@ -445,9 +494,9 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Fresh(true, false);
             plugin.AddEnemy(14, 4);
-            plugin.HandleInstantSlow(Frame(0, 60u, 14, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
+            plugin.Receive(Frame(0, 60u, 14, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
             plugin.ClearInstantSlow();
-            plugin.HandleInstantSlow(Frame(0, 1u, 14, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
+            plugin.Receive(Frame(0, 1u, 14, 4, 0f, 1f, 0f, 0.5f), new PeerHandle());
             Require(plugin.instantSlowHostApplied == 1 && plugin.instantSlowDuplicates == 0,
                 "floor/session clear retained an old sequence");
         }
@@ -465,6 +514,113 @@ namespace EtgMultiplayer
             shot.DoesRadialSlow = true; shot.RadialSlowHoldTime = float.NaN;
             EtgMultiplayerPlugin.ApplySlowToEnemyPostfix(shot, actor);
             Require(plugin.broadcasts.Count == 1, "non-finite native fields were reported");
+        }
+
+        private static void ThreeEndpointRoundtrip()
+        {
+            EtgMultiplayerPlugin sender = Fresh(true, false);
+            EtgMultiplayerPlugin host = Fresh(false, true);
+            EtgMultiplayerPlugin observer = Fresh(true, false);
+            observer.mySlot = 2;
+            observer.localOriginBinding = 12;
+            observer.remotePlayers[1] = new Peer { assignedSlot = 1, originBinding = 11 };
+            host.AddPeer(1, 101);
+            sender.SubmitInstantSlow(sender.AddEnemy(30, 4), 0f, 1f, 0.5f, 0f);
+            host.AddEnemy(30, 4);
+            observer.AddEnemy(30, 4);
+            host.HandleWorldEnvelope(sender.sent[0], new PeerHandle { Value = 101 });
+            Require(host.broadcasts.Count == 1 && host.instantSlowClientApplied == 1, "uplink did not apply");
+            sender.HandleWorldEnvelope(host.broadcasts[0], sender.manualPeer);
+            observer.HandleWorldEnvelope(host.broadcasts[0], observer.manualPeer);
+            Require(sender.pendingInstantSlow.Count == 0, "real relay failed exact ACK");
+            Require(observer.instantSlowClientApplied == 1, "real relay did not reach observer");
+            host.HandleWorldEnvelope(sender.sent[0], new PeerHandle { Value = 101 });
+            observer.HandleWorldEnvelope(host.broadcasts[1], observer.manualPeer);
+            Require(host.instantSlowClientApplied == 1 && observer.instantSlowClientApplied == 1,
+                "duplicate uplink/relay restarted slow");
+        }
+
+        private static void HostRecoveryBinding()
+        {
+            EtgMultiplayerPlugin host = Fresh(false, true);
+            host.AddEnemy(31, 4);
+            host.AddPeer(1, 101);
+            PeerHandle address = new PeerHandle { Value = 101 };
+            host.Receive(Frame(1, 100u, 31, 4, 0f, 1f, 0f, 0.5f), address);
+            host.peers[address].originBinding = 21;
+            host.Receive(Frame(1, 1u, 31, 4, 0f, 1f, 0f, 0.5f), address, 21);
+            Require(host.instantSlowClientApplied == 2, "old binding watermark blocked restarted client");
+            host.Receive(Frame(1, 101u, 31, 4, 0f, 1f, 0f, 0.5f), address, 11);
+            Require(host.instantSlowClientApplied == 2 && host.broadcasts.Count == 2,
+                "old binding was accepted after reconnect");
+        }
+
+        private static void ObserverRecoveryBinding()
+        {
+            EtgMultiplayerPlugin observer = Fresh(true, false);
+            observer.AddEnemy(32, 4);
+            observer.Receive(Frame(2, 100u, 32, 4, 0f, 1f, 0f, 0.5f), observer.manualPeer);
+            observer.remotePlayers[2].originBinding = 22;
+            observer.Receive(Frame(2, 1u, 32, 4, 0f, 1f, 0f, 0.5f), observer.manualPeer, 22);
+            Require(observer.instantSlowClientApplied == 2, "observer retained old binding watermark");
+            observer.Receive(Frame(2, 101u, 32, 4, 0f, 1f, 0f, 0.5f), observer.manualPeer, 12);
+            Require(observer.instantSlowClientApplied == 2, "observer accepted retired binding");
+        }
+
+        private static void RetireOldPendingBinding()
+        {
+            EtgMultiplayerPlugin client = Fresh(true, false);
+            client.SubmitInstantSlow(client.AddEnemy(33, 4), 0f, 1f, 0f, 0.5f);
+            client.localOriginBinding = 21;
+            Time.unscaledTime = 0.2f;
+            client.TickInstantSlow();
+            Require(client.pendingInstantSlow.Count == 0 && client.sent.Count == 1,
+                "retry crossed the local binding transition");
+        }
+
+        private static void ExactAckTargetAndBinding()
+        {
+            EtgMultiplayerPlugin client = Fresh(true, false);
+            client.SubmitInstantSlow(client.AddEnemy(34, 4), 0f, 1f, 0f, 0.5f);
+            client.AddEnemy(35, 4);
+            client.Receive(Frame(1, 1u, 35, 4, 0f, 1f, 0f, 0.5f), client.manualPeer);
+            Require(client.pendingInstantSlow.Count == 1, "wrong target cleared request");
+            client.Receive(Frame(1, 1u, 34, 4, 0f, 1f, 0f, 0.5f), client.manualPeer, 9);
+            Require(client.pendingInstantSlow.Count == 1, "wrong binding cleared request");
+            client.enemyStates.Remove(34);
+            client.Receive(Frame(1, 1u, 34, 4, 0f, 1f, 0f, 0.5f), client.manualPeer);
+            Require(client.pendingInstantSlow.Count == 0, "retired enemy prevented exact receipt cleanup");
+        }
+
+        private static void EnvelopeAndRecoveryGates()
+        {
+            EtgMultiplayerPlugin host = Fresh(false, true);
+            host.AddEnemy(36, 4);
+            host.AddPeer(1, 101);
+            PeerHandle source = new PeerHandle { Value = 101 };
+            byte[] packet = Frame(1, 1u, 36, 4, 0f, 1f, 0f, 0.5f);
+            host.peers[source].recoveryRequired = true;
+            host.Receive(packet, source);
+            host.peers[source].recoveryRequired = false;
+            host.recoveryReadiness.Ready = false;
+            host.Receive(packet, source);
+            host.recoveryReadiness.Ready = true;
+            host.HandleWorldEnvelope(EnvelopeCodec.Write(packet, WireProtocol.ScopeFloor, 5, 1, host.wireSessionId, 11), source);
+            host.HandleWorldEnvelope(EnvelopeCodec.Write(packet, WireProtocol.ScopeFloor, 4, 2, host.wireSessionId, 11), source);
+            host.HandleWorldEnvelope(EnvelopeCodec.Write(packet, WireProtocol.ScopeFloor, 4, 1, Guid.NewGuid(), 11), source);
+            Require(host.instantSlowClientApplied == 0 && host.broadcasts.Count == 0, "world/recovery gate was bypassed");
+            host.Receive(packet, source);
+            Require(host.instantSlowClientApplied == 1, "ready request failed after gate opened");
+        }
+
+        private static void SequenceWrap()
+        {
+            EtgMultiplayerPlugin client = Fresh(true, false);
+            client.AddEnemy(37, 4);
+            client.Receive(Frame(0, uint.MaxValue, 37, 4, 0f, 1f, 0f, 0.5f), client.manualPeer);
+            client.Receive(Frame(0, 1, 37, 4, 0f, 1f, 0f, 0.5f), client.manualPeer);
+            client.Receive(Frame(0, uint.MaxValue, 37, 4, 0f, 1f, 0f, 0.5f), client.manualPeer);
+            Require(client.instantSlowHostApplied == 2 && client.instantSlowDuplicates == 1, "serial wrap changed");
         }
 
         public static int Main()
@@ -492,7 +648,7 @@ namespace EtgMultiplayer
             Check("host-receive-and-relay", HostReceiveAndRelay);
             Check("client-receive-and-dedupe", ClientReceive);
             Check("client-apply-clears-retry", ClientApplyClearsRetry);
-            Check("client-answer-clears-retry-across-sequences", ClientApplyClearsRetryForForeignSequence);
+            Check("client-keeps-retry-for-foreign-sequence", ClientKeepsRetryForForeignSequence);
             Check("client-accepts-relayed-client-source", ClientAcceptsRelayedClientSource);
             Check("client-expiry-counts-once", ClientExpiryCountsOnce);
             Check("client-answer-keeps-other-targets", ClientApplyKeepsOtherTargets);
@@ -503,6 +659,13 @@ namespace EtgMultiplayer
             Check("dead-or-foreign-target", DeadOrForeignTarget);
             Check("clear-floor-scope", ClearState);
             Check("native-postfix-gate", NativePostfixGate);
+            Check("three-endpoint-roundtrip", ThreeEndpointRoundtrip);
+            Check("host-recovery-binding", HostRecoveryBinding);
+            Check("observer-recovery-binding", ObserverRecoveryBinding);
+            Check("retire-old-pending-binding", RetireOldPendingBinding);
+            Check("exact-ack-target-and-binding", ExactAckTargetAndBinding);
+            Check("envelope-and-recovery-gates", EnvelopeAndRecoveryGates);
+            Check("sequence-wrap", SequenceWrap);
             Console.WriteLine("INSTANT_SLOW checks=" + checks + " failures=" + failures + " errors=" + errors
                 + " nativeUnity=false");
             return errors > 0 ? 2 : failures > 0 ? 1 : 0;
