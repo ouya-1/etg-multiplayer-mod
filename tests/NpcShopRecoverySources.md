@@ -1,8 +1,149 @@
 # 本人商店恢复候选来源与整合边界
 
-refs #10。基线 `3333de2a`，隔离树 `etgm-npc-shop-recovery-20261115`，分支 `fix/npc-shop-recovery-20261115`。
+refs #1101，继承 #10。独立测试树 `etgm-npc-shop-recovery-tests-20261115`，分支 `test/npc-shop-recovery-20261115`，产品输入基线 `f889fd70`。初版夹具`28d3c632`的All结果保留 **INFRA_FAILED**；`06abb415`修后Codec正控及五个接线负控另记。2026-11-16已只读核对主代理独立执行`021d7a99`新增Review的5 cases/43 checks/0 failures/infra0，以及十个具名接线负控，结果见下表。本轮仅登记既有结果，不改产品、夹具或runner，不编译或执行，不merge/push。两项产品确定阻断仍保留，整体未验收；票面由主代理统一维护，当前进度：已勾 0/4（本轮 +0）。没有使用WINDOW。
 
-本轮为产品源码及设计冻结输入；未编译、未运行专测/负控/实机，未push或改票面。没有新增shop专测fixture或runner；本文件是来源设计和待验清单，不能当测试结果。下列验收项均待独立执行，不把源码核对算通过。没有使用WINDOW。
+## Ampere窄修范围与独立结果
+
+此次独立执行没有重复旧All/Transactions/Lifecycle/Checkpoint/Codec正控或已结束五负控。新增`-Case Review`只运行五个case：修订的`purchase`和新增`random-gun-initialization`、`bello-first-entry`、`unstarted-fsm`、`generation-sampling`。也可分别用`-Case Stock|RandomGuns|BelloEntry|FsmStart|GenerationSampling`选择一个case。新模型/判据的结果来自本次独立执行，旧结果仍只证明对应旧输入。
+
+| 审查项 | 本轮修正与具体判据 |
+| --- | --- |
+| 货单恒真右支 | 删除旧Contains或saved中存在的宽松判据。真实保存店货单为101×2、102×1、103×1；重生成另有108和仅该重生出现的109；另一真实生成店贡献108、101各1。恢复后完整排序货单必须精确等于101×3、102×1、103×1、108×1，109为0；另店货位仍完整、未Acquired。既能发现未撤旧贡献，也能发现全局Clear误删其它店贡献。 |
+| Transform.parent世界位置 | 把字段替身改为重挂时保存world位置的property，未挂父级时localPosition即world；fixture建房/keeper/zone显式localPosition=0保原场景布置。真实Purchase/Restore各自生成并重挂soldout牌后，都比较实际牌world位置与原货架anchor及parent。修的是原夹具模型，不是产品坐标缺陷；无旋转/缩放模型或像素验收。 |
+| RandomGuns初始化 | 真实RandomGuns=true、RESRAT原生Start→DoSetup→InitializeInternal枪107→ForceOutOfStock→Purchase；先证新生成消耗一次quota且三个differentiator，未发枪/扣钱。pending旧journal的重生成及真正货架重建分别检查differentiator与Purchase次数均无重复副作用，最后保原quota1、原枪已退役、重复恢复不重做。计数观察真实方法调用，不手设Acquired/额度。 |
+| Bello首次入房 | 初货101/102无106，但实际loot table合法候选含106，真实Room.Enter→HandleEnter→ReinitializeFirstItemToKey→Initialize。观察顺序应为reselect/initialize106；journal恢复必须initialize106、initialize102后warp，不能再reselect。HCP按原始入层货架回到101/102且entered=false，下一真实Enter再恰好重选一次，重复Enter不重选。fixture RNG固定首个索引，不声称随机分布或Unity房间激活已验。 |
+| 未Started FSM | 新`startFsm=false`从未调用Start，并非启动后伪改Started=false。真实Shop恢复产生未应用binding，OnEnable不能提前消费，随后通过PlayMakerFSM.Start入口的真实产品Harmony hook应用一次；后续enable不得覆盖后来mode。PlayMaker引擎本体仍是既有接口替身（其Start置Started、SetState计数），未提取原引擎/未跑资源action图，不把该边界写成原生FSM资源通过。 |
+| 生成期本人采样 | 提取实际CheckpointGenerationFlagPrefix/StatPrefix，经Harmony装在真实GetFlag/GetPlayerStatValue，目标签名与InstallHostCheckpointHooks一致；仅新GenerationSampling case安装，末尾清context验证公共getter回本地值。实际ApplyCheckpointNativeContext给host覆读900/不同flags；先证覆读确已生效，再用真实CaptureClientJournal、CaptureCheckpointPlayer、公共codec和本人restore证采到本地Rat总额300及本地Beetle。未执行完整InstallHostCheckpointHooks中的Load/save-slot接线，也不声明整个生成生命周期可达性或HCP归档。 |
+
+`ObserveKeySelection/ObserveInitialization/ObservePurchase`是无返回值的观察prefix，只记录真实原生调用顺序；warp仍使用原有窄适配器并触发真实HandleEnter。未替换受测方法或给结果做镜像。新反例均只改scratch中的真实产品接线；以下十个具名目标已逐项在独立日志中确认，均compile0/test1/infra0且`negativeControl.confirmed=true`，不以任意其它失败代替目标检出：
+
+| 新Mutation | 自动选择Case | 修改点及必须命中的具名FAIL（case: detail） |
+| --- | --- | --- |
+| StockList | Stock | 跳过撤旧货单贡献；`purchase: exact stock multiset removes regenerated contribution and preserves other shop` |
+| SoldoutPosition | Stock | 恢复牌重挂后错误归零local；`purchase: restored soldout sign keeps shelf world position` |
+| RandomSetup | RandomGuns | 不设pending setup抑制作用域；`random-gun-initialization: pending native setup suppresses differentiator and rat quota side effects` |
+| RandomRestore | RandomGuns | 原生副作用门忽略rebuilding；`random-gun-initialization: journal rebuild suppresses differentiator and rat quota side effects` |
+| BelloWarp | BelloEntry | 恢复entered错误置false；`bello-first-entry: journal installs selected key before warp without another selection` |
+| BelloRollback | BelloEntry | 恢复entered错误置true；`bello-first-entry: first entry after checkpoint reselects exactly once in native order` |
+| FsmStart | FsmStart | 不安装Start后缀；`unstarted-fsm: Start hook consumes the saved binding exactly once` |
+| FsmOnce | FsmStart | 不检查binding.applied；`unstarted-fsm: later enable preserves native progress after Start binding` |
+| PersonalFlag | GenerationSampling | 本人capture误读被覆写GetFlag；`generation-sampling: checkpoint and journal retain local flags under generation override` |
+| PersonalStat | GenerationSampling | 本人capture误读被覆写GetPlayerStatValue；`generation-sampling: checkpoint and journal retain local rat total under generation override` |
+
+本次窄正控的入口与输入（按result核对；仅供溯源，不要求重跑，作者未执行）：
+
+```powershell
+pwsh -NoProfile -File tests/test_npc_shop_recovery.ps1 -Case Review -GameDirectory 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon' -DecompiledRoot 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon\multiplayer_mod\decompiled' -SourceDirectory 'C:\Users\admin\AppData\Local\Temp\etgm-npc-shop-recovery-20261115'
+$LASTEXITCODE
+```
+
+负控入口把`-Case Review`替为一个`-Mutation <表中名字>`，由runner自动选唯一相关case；各轮默认GUID，未由本轮重新执行或清理。编译、解析、未捕获异常或缺summary均保ERROR，不当负控行为红。旧产物不清，最终schema协调不在本轮。
+
+逐项只读核对11个目录的`result.json`、`test.log` summary、具名FAIL、`compile.log`和`test.err.log`。result中的产品`sourceHead`均为`f889fd70aaa518194dfb177a4a7aa22e3c7bba38`，产品树为`etgm-npc-shop-recovery-20261115`；fixture为主代理冻结执行的`021d7a99`测试树。每轮compileExit=0、248 warnings、0 compiler errors，日志警告数与result一致；每轮infra0、stderr为空。compileExit是Roslyn Emit映射，testExit为子进程退出，runnerExit取result；**实际outer0/1来自主代理执行回报，result未单独记录outer，不由runnerExit推断**。
+
+以下每行独占目录为`C:\Users\admin\AppData\Local\Temp\etgm-npc-shop-recovery-`加完整后缀，结果均为该目录的`result.json`，日志同目录保留。11轮均`cleanup=REMOVED_SCRATCH`，本轮只读核实各自scratch不存在，没有再删除任何产物。
+
+| `021d7a99`运行 | cases/checks/failures/infra | compile/test/runner/实际outer | result状态与判定 | 独占目录后缀 |
+| --- | --- | --- | --- | --- |
+| `-Case Review` | 5/43/0/0 | 0/0/0/0 | PASSED，仅上述五case | `9811e302e63149e9b4fff6365cb9994c` |
+| StockList | 1/13/1/0 | 0/1/1/1 | FAILED，具名货单断言检出 | `01eb7284fd9649d2a37ea3d05597de99` |
+| SoldoutPosition | 1/13/1/0 | 0/1/1/1 | FAILED，具名售罄牌位置断言检出 | `16e01804e8a34e5787ba3804a1bb799a` |
+| RandomSetup | 1/7/1/0 | 0/1/1/1 | FAILED，具名pending初始化副作用断言检出 | `c8d852e9db86430781c55584cf45473f` |
+| RandomRestore | 1/7/2/0 | 0/1/1/1 | FAILED，具名重建副作用断言检出 | `672aca4551e54091a3e077580d9fc3a8` |
+| BelloWarp | 1/9/1/0 | 0/1/1/1 | FAILED，具名warp前钥匙恢复断言检出 | `f0e0d5fcf1f04a29b20ec8a6b1f24c28` |
+| BelloRollback | 1/9/2/0 | 0/1/1/1 | FAILED，具名checkpoint后重选顺序断言检出 | `a994790086244d3883058f260ad5d847` |
+| FsmStart | 1/6/2/0 | 0/1/1/1 | FAILED，具名Start绑定断言检出 | `5b5bcc3b243449f1a8f58f5b01d497dd` |
+| FsmOnce | 1/6/1/0 | 0/1/1/1 | FAILED，具名后续enable保留进度断言检出 | `37a532405f1c438dadbde475da6d942a` |
+| PersonalFlag | 1/8/1/0 | 0/1/1/1 | FAILED，具名本人flags采样断言检出 | `869f496dee7d492d9a8efcc528f5b09b` |
+| PersonalStat | 1/8/2/0 | 0/1/1/1 | FAILED，具名本人Rat总额采样断言检出 | `84d91a296a584473a3631b454cce364d` |
+
+编译警告没有隐藏：Review的248条由CS1701×205、CS0649×33、CS0414×6、CS0169×3、CS0219×1组成；另外`test.log`保留原生`NATIVE_WARNING s_empty?: False`，Review有9条，Stock两负控各3条，RandomGuns/BelloEntry/FsmStart六负控各2条，GenerationSampling两负控为0条。它们与编译warnings分别记录，不写零警告。
+
+## 仍保留的产品阻断
+
+Erdos对产品`f889fd70`的独核发现以下两项确定缺陷，已返产品作者Popper，本次Review结果不消除它们，整体仍未验收：
+
+1. 满active购买经真实授物触发自动Drop时，Pickups内Persist早于旧物移除、扣款及PurchaseItem完成，可能留下货位已售而库存/钱包未完成的混合快照。现有active购买末态断言不能证明中间持久化切面一致，待真实fix后补该链定向组。
+2. 实际Bello Shopkeeper FSM使用`Idlin`、`IsBetrayed`及六个对白/动画字符串；当前通用`Idle`/mode模型未覆盖这些资源字段。产品清`AIAnimator.m_currentActionState`还会抹掉`gun_idle`接续。本次Bello首次入房与FSM绑定检查不等于该资源/演出恢复已通过，待真实fix后按实际状态顺序补定向组。
+
+首All **INFRA_FAILED**、修后Codec和五旧负控继续独立保留，不拼成All通过；最终schema/旧writer、完整产品独核与组合构建仍另行协调。仅本次新窄组及其十个变体有上述新增证据，不增加整票验收勾选。
+
+## 旧独立执行结果（分轮保留）
+
+以下逐项核对各轮`result.json`、`test.log` summary和`compile.log`；负控还核对实际日志包含runner指定的具名FAIL及`negativeControl.confirmed=true`。每轮编译均为0退出/221 warnings/0 errors，`test.err.log`为空；`cleanup=REMOVED_SCRATCH`且只读核scratch均不存在。实际outer来自主代理独立执行回报，不由`runnerExit`推断；本轮没有启动这些入口或清理旧产物。
+
+每行目录的绝对路径为`C:\Users\admin\AppData\Local\Temp\etgm-npc-shop-recovery-`加表中完整后缀；结果文件均在该目录的`result.json`，日志同目录保留。
+
+| 输入/运行 | cases/checks/failures/infra | compile/test/runner/实际outer | result状态与判定 | 独占目录后缀 |
+| --- | --- | --- | --- | --- |
+| `28d3c632` All正控 | 23/123/0/1 | 0/2/2/2 | INFRA_FAILED，原Codec捕获异常，绝不改PASS | `b0a2874b40454651a2799f0d5dd64aff` |
+| `06abb415` `-Case Codec` | 1/8/0/0 | 0/0/0/0 | PASSED，仅修后Codec | `9c52b77770834ff5a9e448bec0fc3b68` |
+| `06abb415` Capture | 9/52/20/0 | 0/1/1/1 | FAILED，具名捕获断言检出，有效负控 | `acff9f7a51b040a5b03705a98f50c080` |
+| `06abb415` Restore | 9/60/19/0 | 0/1/1/1 | FAILED，具名已购货位恢复断言检出，有效负控 | `eeafd6a658fb4313bfa16e2283780f01` |
+| `06abb415` CheckpointPersonal | 8/35/5/0 | 0/1/1/1 | FAILED，具名本人概率断言检出，有效负控 | `c18d045fe3194d2bbb38ead596f2455e` |
+| `06abb415` RatTotal | 9/60/2/0 | 0/1/1/1 | FAILED，具名永久统计去重断言检出，有效负控 | `43156f0c2fc94b838c7aaa448210d43c` |
+| `06abb415` StartGate | 5/18/2/0 | 0/1/1/1 | FAILED，具名Start事务门断言检出，有效负控 | `082f83e385ad4c08818001f400c7d0fb` |
+
+首轮日志中非Codec的22个case完整执行，共119 checks/0 failures，无该范围INFRA；按原分组为Transactions 9/60/0、Lifecycle 5/24/0、Checkpoint 8/35/0。这些是首轮日志的范围汇总，沿用整轮test/outer2，没有独立的组进程退出码。首轮Codec仅执行4个check后INFRA；修后Codec另记1/8/0/infra0，不拼成一轮All通过，不覆盖首轮异常。修后没有重复其它三个组正控，五负控为各自独立运行；具名目标见执行入口表。完整HCP外层、最终schema/旧writer、PlayMaker资源动作、真实Unity和产品独核边界不变。
+
+## 首轮阻断与窄修
+
+保留原输出 `C:\Users\admin\AppData\Local\Temp\etgm-npc-shop-recovery-b0a2874b40454651a2799f0d5dd64aff`：All，compile0、221 warnings、0 compiler errors，23 cases/123 checks/0 failures/1 infrastructure，test2、runner2，实际outer2由独立执行者报告；result为INFRA_FAILED，scratch已清。其它case已执行不等于整轮或全部功能通过，Codec在初版第549行`CaptureCheckpointPlayer(false)`抛`Invalid checkpoint life counters`，其后判据未到达。原result/日志不修改。
+
+只读归因：`CaptureCheckpointPlayer`从当前`HitboxPixelCollider.UnitCenter - player.transform.position`生成offset，再由`EncodeCheckpointPlayer`调用真实`WriteVitalsRecord/ReadVitalsRecord`。本场景`Shop()`已将玩家移至`(20,0)`，夹具`PixelCollider.UnitCenter`却是未随Transform变化的零值字段，故offset为`(-20,0)`，平方长度400，命中真实`ReadVitalsCore`的`>100`拒绝。其余生成值为sequence2、health/max3、armor/damage/deaths0、size(1,1)，slot为合法client1；该reader不根据slot拒绝本记录。其它Checkpoint helper没有另设playerVitals，而是在进店前于原点捕获，未暴露这个模型缺口。
+
+原生`PixelCollider.cs:124,838`以实际像素位置/尺寸计算世界UnitCenter，`SpeculativeRigidbody.cs:977`更新碰撞体位置。夹具没有这套物理同步。最小修复仅在Codec场景进店后显式提供已同步的碰撞体世界中心：当前位置加非零本地偏移`(.25,.5)`，保原size(1,1)，并增加实际捕获和codec往返后的slot/offset/size判据。没有改localVitals、公共writer/reader或校验，没有伪造CheckpointPlayer输出。此输入不证明原生物理或调度已验，也不据此排除其它尚未执行到的产品问题。
+
+修后Codec已由独立执行者使用以下窄命令完成，命令仅供溯源，不表示再次执行要求；其它三个组正控未重跑。随后五个接线负控的独立结果见上表：
+
+```powershell
+pwsh -NoProfile -File tests/test_npc_shop_recovery.ps1 -Case Codec -GameDirectory 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon' -DecompiledRoot 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon\multiplayer_mod\decompiled' -SourceDirectory 'C:\Users\admin\AppData\Local\Temp\etgm-npc-shop-recovery-tests-20261115'
+$LASTEXITCODE
+```
+
+## 独立测试执行入口
+
+冻结路径为 `tests/test_npc_shop_recovery.ps1`、`tests/NpcShopRecoveryNativeFixture.cs`、`tests/NpcShopRecoveryTests.cs` 和本说明。以下为通用All入口说明，不要求重跑；前述Review窄组及十负控已经独立结束：
+
+```powershell
+pwsh -NoProfile -File tests/test_npc_shop_recovery.ps1 -GameDirectory 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon' -DecompiledRoot 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon\multiplayer_mod\decompiled' -SourceDirectory 'C:\Users\admin\AppData\Local\Temp\etgm-npc-shop-recovery-tests-20261115'
+$LASTEXITCODE
+```
+
+`SourceDirectory`是包含`src`的产品树根；默认同测试树，可显式指定后续冻结产品树。没有SourceRevision历史红模式，当前负控称接线负控。默认只跑正控；可用`-Case Transactions|Lifecycle|Checkpoint|Codec`选组。每轮自动创建并先打印`%TEMP%\etgm-npc-shop-recovery-<GUID>`，不在外层命令传输出路径。保留`compile.log`、`test.log`、`test.err.log`和`result.json`，只清本轮scratch；创建前及清理前核绝对路径/祖先重解析点、归属和活跃消费者，清理阻断保持BLOCKED，不改旧产物。
+
+编译由Roslyn Emit完成，`compileExit=0/1`是Emit成功/失败值，不是另一个编译器进程退出码；`warnings/errors`为编译诊断。`testExit`取真实子进程退出，`runnerExit`是脚本选定退出；执行者仍须收集真实外层`$LASTEXITCODE`。行为失败test/runner为1，未捕获异常/编译失败/无summary/清理阻断为2。`infrastructure`单独统计，不把基础设施ERROR算负控检出。不得因本轮语法树检查零错误而填写compile0或测试通过。
+
+| 变体参数 | 默认组 | 必须命中的具名行为断言 |
+| --- | --- | --- |
+| `-Mutation Capture` | Transactions | `purchase: journal contains actual purchased shop` |
+| `-Mutation Restore` | Transactions | `purchase: restored purchased anchor is retired` |
+| `-Mutation CheckpointPersonal` | Checkpoint | `checkpoint: client restores own checkpoint probability` |
+| `-Mutation RatTotal` | Transactions | `rat-key: native total does not double count permanent contribution` |
+| `-Mutation StartGate` | Lifecycle | `start-gate: unfinished saved Start prevents transaction and warp` |
+
+每个变体只改该轮scratch里的真实产品接线，精确目标必须出现一次；需test1、infrastructure0及上述FAIL同时成立才记有效负控。不得把异常、任意其它失败或未编译成功当行为红。
+
+## 夹具真实链与替身边界
+
+runner通过Roslyn成员选择读取完整真实方法，不复制算法镜像，不按hash放行。完整引入Shop恢复partial、NpcTradeLedger和实际meter/Bello wire；原生提取列表保存在runner/result的`nativeMembers`，产品提取列表为`productMembers`。枚举包括原生完整Direction/ValidTilesets/StatType，避免替身枚举值改变真实codec判据。
+
+| 组 | 真实执行链与预期 | 不冒充的能力 |
+| --- | --- | --- |
+| Transactions | 原生ShopItem.Interact/ForceSteal→GivePrefabToPlayer→Passive/PlayerItem.Pickup、PlayerController.Acquire/GetEquippedWith/Drop→BaseShop.Purchase及捕获；真正扣款/诅咒/偷窃尾部、persistent重复购买、相同pickup不同anchor、空第二组/副组、Rat额度真实递归售罄、Rat key部分付款与永久统计去重。完整journal往返后真实ApplyRecoveryInventory装配及同层事务恢复。 | 不手设Acquired代购买；受控素材101–109和选货队列代替资源/RNG。主动栏使用实际原生`MAX_ITEMS_HELD=2`先装满，再由真实GetEquippedWith触发Drop；不声称游戏所有角色和容量变化。枪安装/合并枪、物品专属效果和地面溢出物跨进程保存未验。 |
+| Lifecycle | 实际Harmony包裹BaseShop.Start迭代器/DoSetup、TickClientRecovery等待门；真实State setter、Talk计时、tk2d Play/SetFrame事件抑制及后续事件；真实恢复清理注销、延迟FSM绑定/重复OnEnable；精确注入post-shop失败验证真实事务清理。 | Unity对象/延迟Destroy/active层级/场景注册/协程时钟为明确模型；PlayMaker.Start/OnEnable/变量/SetState是接口模型，未执行资源action图。碰撞体只验证引用和数量，无真实物理/像素/Wwise。 |
+| Checkpoint | 真实CaptureCheckpointPlayer及每人codec，实际host TickHostContinuation、client PrepareHostContinuationForFloorLoad→RestoreCheckpointPlayer→context→本人shop覆盖；主客概率相反、较新journal不覆盖checkpoint、新进程加载/留层两路、Gone/初始Gone连续回滚、先journal后checkpoint原始库存、跨层只装本人值、新局捕获保Rat/Beetle。 | 外层HostCheckpoint对象、receipt/网络/加载目标为窄替身；没有完整HCP归档Encode/Decode、屏障、layout或传输验收。新进程指重新创建全部插件/world并只传实际codec字节，未启动另一Unity实例。 |
+| Codec | 真实完整CJ framing/Encode/Decode及原有完整性损坏负控，非空jail+shop+真实NpcTradeCodec非空嵌套；equipment用实际WriteRecoveryEquipment，测试截断/多余尾/NaN/重复anchor拒绝；真实CheckpointPlayer个人shop+交易往返。 | 当前schema整合草位输入，不宣称最终新版本或旧12/13/14兼容；没有伪写旧writer。Shop之外的实际交易支付执行/escrow、Ox/jail装配明确排除，非空codec不等于这些行为通过。 |
+
+库存清除、stat重算、资源创建、渲染/声音、UI、wallet/receipt外围及其它NPC安装是替身；受测购买/概率/捕获/Shop恢复/公共codec本身均用实际源码。完整产品guard未删；本轮取消hash身份门不删除产品存档完整性逻辑。没有存档/正式插件写入或游戏启动。
+
+正常加载模型按原生Start的首yield及IsGenerating等待推进，root初始active。`BaseShopController.cs:219`、`Dungeonator/Dungeon.cs:497`、`GameManager.cs:2068`和`RoomHandler.cs:580,633`只提供生成及加载门的源码依据；普通加载会发生inactive首yield中断尚未证实。两个条件场景显式制造未Started/首yield后停用：未启动可在显式重新启用后正常开始，已经启动的迭代器被停用后永久取消，不自动续Start。后者只能证明条件模型下门保持关闭，不是正常可达性或必须新增guard的证据。默认正常链不强激活远房造绿。
+
+主线将另行安排Shop最终schema和旧writer兼容；Ox schema15真实task codec/非空task+Ox/旧12–14 writer另做窄适配，本轮不动Ox、不重跑150或七负控。
+
+## 产品作者历史设计记录
+
+原产品设计基线 `3333de2a`，隔离树 `etgm-npc-shop-recovery-20261115`，分支 `fix/npc-shop-recovery-20261115`。当时未编译、未运行专测/负控/实机，未push或改票面，尚无Shop专测fixture/runner。以下保留其来源与待验清单，不把本次静态检查追记为历史通过。
 
 503中断后的已有编辑已保留并明确路径提交为`27a1528b`。随后正常merge指定main `57676130`，提交`c38cb5a4`；唯一冲突在ResetLocalSessionState，保main删除重复ResetCoopSession及shop新增ResetNpcShopRecovery。teleporter的Capture/Commit接线完整保留，未手搬未入main的Gunsling候选。Beetle首次consumer和空action优化随main进入，未重复实现。fetch时origin/main已前进至`5b3091eb`，本轮按明确指定目标合并，未纳入后续提交。
 
@@ -54,11 +195,11 @@ Beetle资源为 `shared_auto_001` 的 `NPC_Beetle_Merchant_Foyer`，BaseShop typ
 
 跨层预加载只还原个人块，不把旧层货架/免费次数装到新层；新层原生Start照常发生一次。HCP由每人CaptureCheckpointPlayer采个人块，主/客事务均先应用context，再用对应participant快照覆盖个人静态；不读较新的client journal。留在目的层的客机恢复本层初始货架和keeper，补与一次原生Start相同的Bello +.25，清对应Bello旧反应缓存，避免回滚后再次套入旧Hostile/Gone。FOYER/新局捕获清Bello当局次数/概率/IsThief，不清永久Rat/Beetle数据。
 
-## 实际冻结路径
+## 原产品冻结路径（历史）
 
 - 新产品：`src/EtgMultiplayerNpcShopRecovery.cs`。
 - 既有接线：`src/EtgMultiplayerNpcInteraction.cs`、`src/EtgMultiplayerRecoveryJournal.cs`、`src/EtgMultiplayerRecoveryCommit.cs`、`src/EtgMultiplayerReconnect.cs`、`src/EtgMultiplayerHostCheckpointState.cs`、`src/EtgMultiplayerHostContinuation.cs`、`src/EtgMultiplayerMod.cs`。
-- 唯一新增测试目录文件：本来源设计文档。未创建`NpcShopRecoveryTests.cs`/runner；九份既有fixture补无shop依赖，见下节。未生成DLL/测试目录。当前是供独立完整编译/源码审查的提交，不能宣称编译通过、专测冻结或可部署。
+- 原产品提交唯一新增测试目录文件为本来源设计文档；当时未创建`NpcShopRecoveryTests.cs`/runner。九份既有fixture补无shop依赖，见下节。该次未生成DLL/测试目录，不能据此宣称专测通过或可部署；现役独立夹具见本文开头。
 
 ## 主线schema协调（未完成，不能部署）
 
