@@ -271,6 +271,7 @@ if ($Action -eq 'build') {
                 'CoinWirePose', 'FollowCoinWirePose', 'CoinWirePoseDeadZone',
                 'CoinWirePoseDeadZoneSq', 'coinFlights', 'CoinFlight')
             $members['EtgMultiplayerCombat.cs'] = @('IsFinite')
+            $members['EtgMultiplayerWorldLoot.cs'] = @('groundLootTraceLines')
         }
         if ($Action -in @('recovery-coin-identity', 'recovery-coin-terminal', 'recovery-coin-admission', 'recovery-coin-order', 'recovery-coin-snapshot', 'recovery-coin-adopt', 'recovery-coin-grant')) {
             $members['EtgMultiplayerCurrency.cs'] += @('HandleCoinBaseline', '?ValidateLiveCoinBaselineRows',
@@ -321,7 +322,7 @@ if ($Action -eq 'build') {
             $members['EtgMultiplayerCurrency.cs'] += @('CurrencyPickupPrefix', 'ObserveWorldCoin',
                 'ContainsAnnouncedCoin', 'BuildCoinAnnounce', 'nextCoinAnnounceToken',
                 'localCoinSourceEventId', 'CoinAnnounceRetrySeconds', 'MsgCoinAnnounce',
-                'coinObserveEntryLog', 'NoteCoinObserve', 'ResetCoinPickupLatch', 'CoinPickupLatch',
+                'coinObserveEntryLog', 'ResetCoinPickupLatch', 'CoinPickupLatch',
                 'BeginLocalCoinClaim', 'BuildCoinClaim', 'NextCoinClaimId', 'nextCoinClaimId',
                 'CoinClaimRetrySeconds', 'CoinClaimPacketSize', 'MsgCoinClaim', 'clientClaims',
                 'CoinClaimAttemptBudget', 'CoinClaimSlowRetrySeconds', 'coinClaimStarved')

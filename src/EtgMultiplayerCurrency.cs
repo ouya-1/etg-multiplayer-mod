@@ -361,12 +361,6 @@ namespace EtgMultiplayer
         private float coinSpawnResendAt;
         private long coinSpawnsObserved;
 
-        // 与对账诊断共用同一条落盘通道（`SweepTrace` 在 WorldLoot 那一半）。
-        private static void NoteCoinObserve(string line)
-        {
-            SweepTrace(line);
-        }
-
         private long coinObserveEntryLog;
         private long coinSourceMisses;
         private long coinCollectRejects;
@@ -526,10 +520,10 @@ namespace EtgMultiplayer
         private void ObserveWorldCoin(CurrencyPickup coin)
         {
             // 进入即记一行（守卫之前）：判定"没被调用"还是"被守卫挡回"。写文件、不打日志。
-            if (coin != null)
+            if (coin != null && groundLootTraceLines < 600)
             {
                 GameManager gm0 = GameManager.Instance;
-                NoteCoinObserve(string.Format(
+                SweepTrace(string.Format(
                     "observe id={0} session={1} client={2} spawning={3} loading={4} gm={5}",
                     coin.PickupObjectId, sessionStarted ? 1 : 0, IsClient ? 1 : 0,
                     spawningSharedPickup ? 1 : 0, IsLoadingLevelForCoins() ? 1 : 0,
@@ -608,9 +602,10 @@ namespace EtgMultiplayer
             world.isMeta = coin.IsMetaCurrency;
             if (world.isMeta) metaCoinsRegistered++;
             // 归因：主机原生登记的每一枚（诊断只写文件，热路径不打日志）。
-            SweepTrace("host-register coin=" + world.coinId + " pick=" + world.pickupObjectId
-                + " inst=" + coin.GetInstanceID() + " pos=" + position
-                + " meta=" + (world.isMeta ? 1 : 0));
+            if (groundLootTraceLines < 600)
+                SweepTrace("host-register coin=" + world.coinId + " pick=" + world.pickupObjectId
+                    + " inst=" + coin.GetInstanceID() + " pos=" + position
+                    + " meta=" + (world.isMeta ? 1 : 0));
             // The host observed this coin natively: its origin is a host event,
             // so the value and the identity are both authoritative.
             world.ordinal = 0u;
@@ -2107,8 +2102,9 @@ namespace EtgMultiplayer
             uint revision = BitConverter.ToUInt32(packet, 11);
             byte terminalState = packet[10];
             if (terminalState != CoinTerminalState.Collected && terminalState != CoinTerminalState.Expired) return;
-            SweepTrace("remove-received coin=" + coinId + " terminal="
-                + (coinTerminals.IsTerminal(coinId) ? 1 : 0));
+            if (groundLootTraceLines < 600)
+                SweepTrace("remove-received coin=" + coinId + " terminal="
+                    + (coinTerminals.IsTerminal(coinId) ? 1 : 0));
             if (coinId == 0u || revision == 0u || revision <= coinTerminals.CutRevision)
             {
                 coinTerminalStaleRejects++;
@@ -2176,9 +2172,10 @@ namespace EtgMultiplayer
             // （实测：宣告采纳的币被提交两次、钱包 +2，多出来的 origin 就是那次原生登记）。
             coin.pickup = replica;
             coinIdByObject[replica.GetInstanceID()] = coin.coinId;
-            SweepTrace("replica coin=" + coin.coinId + " pick=" + coin.pickupObjectId
-                + " inst=" + replica.GetInstanceID() + " pos=" + coin.position
-                + " announced=" + (coin.announced ? 1 : 0));
+            if (groundLootTraceLines < 600)
+                SweepTrace("replica coin=" + coin.coinId + " pick=" + coin.pickupObjectId
+                    + " inst=" + replica.GetInstanceID() + " pos=" + coin.position
+                    + " announced=" + (coin.announced ? 1 : 0));
             // 照原生 LootEngine.SpawnCurrency 的构造补齐：`SpawnManager.SpawnDebris` 只给一个裸
             // prefab，币的"落在地上"由 DebrisObject 完成（原生对同一批 prefab 也是
             // GetOrAddComponent + Trigger）。少了这一步，副本没有 DebrisObject：既不算可拾取的
@@ -2195,8 +2192,9 @@ namespace EtgMultiplayer
         private void DestroyCoinReplica(uint coinId)
         {
             WorldCoin coin;
-            SweepTrace("destroy-replica coin=" + coinId + " known="
-                + (worldCoins.ContainsKey(coinId) ? 1 : 0));
+            if (groundLootTraceLines < 600)
+                SweepTrace("destroy-replica coin=" + coinId + " known="
+                    + (worldCoins.ContainsKey(coinId) ? 1 : 0));
             if (!worldCoins.TryGetValue(coinId, out coin)) return;
             worldCoins.Remove(coinId);
             if (!ReferenceEquals(coin.pickup, null))
