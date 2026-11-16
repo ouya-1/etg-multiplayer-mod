@@ -122,6 +122,24 @@ namespace EtgMultiplayer
         private static PickupState DecodePickupState(byte[] bytes, int offset, int length)
         { return length == PickupStateMinimum ? new PickupState { kind = bytes[offset], flags = bytes[offset + 1] } : null; }
         private sealed class NpcGunslingTask { }
+        private sealed class NpcWinchesterGame { }
+        private sealed class NpcWinchesterShot { }
+        private sealed class NpcWinchesterChest { }
+        private static void ResetNpcWinchesterGames() { }
+        private static List<NpcWinchesterGame> CaptureNpcWinchesterGames(PlayerController player)
+        { return new List<NpcWinchesterGame>(); }
+        private static void WriteNpcWinchesterGames(BinaryWriter writer, List<NpcWinchesterGame> games)
+        {
+            if (games.Count != 0) throw new NotSupportedException("Winchester games are outside the save-slot fixture.");
+            writer.Write(0x574e4332); writer.Write(0);
+        }
+        private static List<NpcWinchesterGame> ReadNpcWinchesterGames(BinaryReader reader, RecoveryInventory inventory)
+        {
+            if (reader.BaseStream.Position == reader.BaseStream.Length) return new List<NpcWinchesterGame>();
+            if (reader.ReadInt32() != 0x574e4332 || reader.ReadInt32() != 0)
+                throw new NotSupportedException("Winchester games are outside the save-slot fixture.");
+            return new List<NpcWinchesterGame>();
+        }
         private static List<NpcGunslingTask> CaptureNpcGunslingTasks(PlayerController player)
         { return new List<NpcGunslingTask>(); }
         private static void WriteNpcGunslingTasks(BinaryWriter writer, List<NpcGunslingTask> tasks)
@@ -619,7 +637,7 @@ namespace EtgMultiplayer
 
             byte[] payload = new byte[] { 7, 8, 9 };
             Check(BitConverter.ToUInt16(PackRecoveryFile(1, payload), 4) == 15, "host-file-format-fifteen");
-            Check(BitConverter.ToUInt16(PackRecoveryFile(2, payload), 4) == 16, "client-file-format-sixteen");
+            Check(BitConverter.ToUInt16(PackRecoveryFile(2, payload), 4) == 17, "client-file-format-seventeen");
             Check(BitConverter.ToUInt16(PackRecoveryFile(RecoveryKindIncome, payload), 4) == 10, "income-file-format-ten-unchanged");
             Check(BitConverter.ToUInt16(PackRecoveryFile(RecoveryKindNpcHost, payload), 4) == 2, "npc-file-format-two-unchanged");
             byte[] oldHost = PackRecoveryFile(1, payload); oldHost[4] = 10;

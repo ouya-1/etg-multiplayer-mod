@@ -196,7 +196,12 @@ namespace EtgMultiplayer
         {
             PlayerController previous = npcPersonalSpawnPlayer;
             npcPersonalSpawnPlayer = NpcPersonalServicePlayer(controller.gamePlayingPlayer);
-            try { return Chest.Spawn(prefab, position, room, forceNoMimic); }
+            try
+            {
+                Chest chest = Chest.Spawn(prefab, position, room, forceNoMimic);
+                TrackNpcWinchesterChest(chest, prefab, room);
+                return chest;
+            }
             finally { npcPersonalSpawnPlayer = previous; }
         }
 
@@ -223,7 +228,12 @@ namespace EtgMultiplayer
             PlayerController previous = npcPersonalSpawnPlayer;
             NpcPersonalRewardSource source = NpcPersonalSource(chest);
             npcPersonalSpawnPlayer = source != null ? source.player : null;
-            try { return LootEngine.SpewLoot(items, position); }
+            try
+            {
+                List<DebrisObject> spawned = LootEngine.SpewLoot(items, position);
+                TrackNpcWinchesterChestLoot(chest, items.Count, spawned);
+                return spawned;
+            }
             finally { npcPersonalSpawnPlayer = previous; }
         }
 
@@ -235,8 +245,20 @@ namespace EtgMultiplayer
             Guid previousOwner = npcPersonalSpawnOwner;
             npcPersonalSpawnPlayer = source == null ? null : source.player;
             npcPersonalSpawnOwner = source == null ? Guid.Empty : source.owner;
-            try { return LootEngine.SpawnItem(item, position, direction, force,
-                invalidUntilGrounded, doDefaultItemPoof, disableHeightBoost); }
+            try
+            {
+                DebrisObject spawned = LootEngine.SpawnItem(item, position, direction, force,
+                    invalidUntilGrounded, doDefaultItemPoof, disableHeightBoost);
+                if (Instance != null && Instance.sessionStarted)
+                    foreach (NpcWinchesterGame game in Instance.npcWinchesterGames)
+                    {
+                        if (game.rewardChest == null) continue;
+                        foreach (NpcWinchesterChestItem tracked in game.rewardChest.ground)
+                            if (tracked.pickup == action.TargetObject)
+                                tracked.pickup = spawned.GetComponentInChildren<PickupObject>();
+                    }
+                return spawned;
+            }
             finally { npcPersonalSpawnPlayer = previousPlayer; npcPersonalSpawnOwner = previousOwner; }
         }
 

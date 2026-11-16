@@ -111,6 +111,7 @@ namespace EtgMultiplayer
             float value, TakeConsumable action)
         {
             BravePlayMakerUtility.SetConsumableValue(player, type, value);
+            RecordNpcWinchesterDebit(action);
             if (!IsNpcGunslingAction(action, "NPC_GunslingKing") || action.State.Name != "Accepted") return;
             EtgMultiplayerPlugin plugin = Instance;
             RoomHandler source = action.Owner.GetComponent<TalkDoerLite>().GetAbsoluteParentRoom();
@@ -127,6 +128,8 @@ namespace EtgMultiplayer
             plugin.npcGunslingTasks.Add(task);
             plugin.PersistClientRecovery();
         }
+
+        static partial void RecordNpcWinchesterDebit(TakeConsumable action);
 
         public static bool NpcGunslingPaymentPrefix(TakeConsumable __instance)
         {

@@ -1886,6 +1886,7 @@ namespace EtgMultiplayer
             // Instance lazily creates GameManager; only native startup may do that.
             if (!GameManager.HasInstance) return;
             TickNpcGunslingTasks(false);
+            TickNpcWinchesterGames();
             // unscaled: keep the transport and ghosts alive even when the game
             // pauses itself (Time.timeScale = 0)
             float dt = Time.unscaledDeltaTime;
@@ -2224,6 +2225,7 @@ namespace EtgMultiplayer
         private void LateUpdate()
         {
             TickNpcGunslingTasks(true);
+            TickNpcWinchesterGames();
             TickDoctorPresentation();
             PrepareRemoteBabyDragun();
             TickPastScene();
@@ -8243,6 +8245,7 @@ namespace EtgMultiplayer
             ResetNpcContributions();
             ResetNpcGunActions();
             ResetNpcShopRecovery();
+            ResetNpcWinchesterGames();
             ResetCombatSession();
             ResetRoomCapacityState();
             ClearEnemies();
