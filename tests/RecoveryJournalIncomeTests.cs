@@ -360,7 +360,7 @@ namespace EtgMultiplayer
         }
 #if !RECOVERY_EQUIPMENT
         private static byte EquipmentKind(PickupObject obj) { throw new NotSupportedException(); }
-        private static PickupState CapturePickupStateCore(PickupObject obj, bool owned) { throw new NotSupportedException(); }
+        private static PickupState CapturePickupStateCore(PickupObject obj) { throw new NotSupportedException(); }
         private static byte[] EncodePickupState(PickupState state) { throw new NotSupportedException(); }
         private static PickupState DecodePickupState(byte[] bytes, int offset, int length) { throw new NotSupportedException(); }
         private static void ApplyPickupState(PickupObject obj, PickupState state, bool owned) { throw new NotSupportedException(); }

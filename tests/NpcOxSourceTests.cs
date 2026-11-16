@@ -713,7 +713,7 @@ namespace EtgMultiplayer
         private WalletApplication LocalWallet() { return wallet; }
         private void AssertNpcTradeInventoryCapture() { }
         private static int CaptureRecoveryChallengeMode() { return (int)ChallengeModeType.None; }
-        private static PickupState CapturePickupStateCore(PickupObject item, bool merged)
+        private static PickupState CapturePickupStateCore(PickupObject item)
         { throw new NotSupportedException("Ordinary equipment capture is outside Ox fixture"); }
         private NpcJailRecovery CaptureNpcJailRecovery(PlayerController player) { return null; }
         private sealed class NpcGunslingTask { public object king; }
