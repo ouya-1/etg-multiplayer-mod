@@ -850,7 +850,6 @@ namespace EtgMultiplayer
             if (peer.recoveryRequired)
             {
                 if (!GunSoulPeerWorldRecoveryReady(peer)) return;
-                CompleteGunSoulPeerWorldRecovery(peer);
                 peer.recoveryRequired = false;
                 foreach (PickupOutcome outcome in pickupOutcomes.Values) outcome.acknowledged.Remove(peer.participantId);
             }
