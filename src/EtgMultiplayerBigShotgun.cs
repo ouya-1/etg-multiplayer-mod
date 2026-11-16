@@ -32,7 +32,8 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(BigShotgunController), "LateUpdate"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BigShotgunTargetsTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(BigShotgunController), "ProcessEnemy"),
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BigShotgunProcessEnemyPrefix"));
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BigShotgunProcessEnemyPrefix"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BigShotgunTargetsTranspiler"));
             harmony.Patch(BigShotgunCreateCopy,
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BigShotgunCreateCopyPrefix"));
         }
@@ -42,16 +43,18 @@ namespace EtgMultiplayer
             MethodInfo query = AccessTools.Method(typeof(RoomHandler), "ApplyActionToNearbyEnemies",
                 new Type[] { typeof(Vector2), typeof(float), typeof(Action<AIActor, float>) });
             FieldInfo gun = AccessTools.Field(typeof(BigShotgunController), "m_gun");
+            MethodInfo erase = AccessTools.Method(typeof(AIActor), "EraseFromExistence", new Type[] { typeof(bool) });
             foreach (CodeInstruction instruction in original)
             {
-                if (!instruction.Calls(query)) { yield return instruction; continue; }
+                bool enemyAction = instruction.Calls(query);
+                if (!enemyAction && !instruction.Calls(erase)) { yield return instruction; continue; }
                 CodeInstruction owner = new CodeInstruction(OpCodes.Ldarg_0);
                 owner.labels.AddRange(instruction.labels);
                 owner.blocks.AddRange(instruction.blocks);
                 yield return owner;
                 yield return new CodeInstruction(OpCodes.Ldfld, gun);
                 yield return new CodeInstruction(OpCodes.Call,
-                    AccessTools.Method(typeof(EtgMultiplayerPlugin), "BigShotgunEnemyAction"));
+                    AccessTools.Method(typeof(EtgMultiplayerPlugin), enemyAction ? "BigShotgunEnemyAction" : "EraseNativeBigShotgunEnemy"));
             }
         }
 
@@ -136,11 +139,25 @@ namespace EtgMultiplayer
             float radius = BitConverter.ToSingle(packet, 36);
             if (radius >= 0f && (actor.CenterPosition - origin).sqrMagnitude >= radius * radius) return EnvironmentAckUnknown;
             bigShotgunConsumedEnemies.Add(id);
+            EraseBigShotgunEnemy(actor, true, slot);
+            return EnvironmentAckApplied;
+        }
+
+        public static void EraseNativeBigShotgunEnemy(AIActor actor, bool suppressDeathSounds, Gun gun)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.hosting && plugin.sessionStarted
+                && gun.CurrentOwner == GameManager.Instance.PrimaryPlayer)
+                plugin.EraseBigShotgunEnemy(actor, suppressDeathSounds, 0);
+            else actor.EraseFromExistence(suppressDeathSounds);
+        }
+
+        private void EraseBigShotgunEnemy(AIActor actor, bool suppressDeathSounds, int slot)
+        {
             int previousSlot = applyingHitSlot;
             applyingHitSlot = slot;
-            try { actor.EraseFromExistence(true); }
+            try { actor.EraseFromExistence(suppressDeathSounds); }
             finally { applyingHitSlot = previousSlot; }
-            return EnvironmentAckApplied;
         }
 
         private void CompleteBigShotgun(uint transaction, byte status)
