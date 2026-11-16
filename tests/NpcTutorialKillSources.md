@@ -33,7 +33,7 @@ The fixture must model only the minimum native surface needed to execute those e
 - Run each case in-process with deterministic time/frame inputs. No game process, deployment, release, save mutation, hash gate or receipt framework.
 - Record native Unity/PlayMaker, real transport/Steam/UDP, actual animation/dialogue/door chain and real tutorial run as explicit boundaries. A pass is scoped to the named state/apply path only.
 - Cleanup must remove generated source copies, compiler inputs and binaries while retaining the runner's log/result files.
-- `-IncludeMutations` runs nine behavioral negative controls: same-room host trigger, state gate, sequence dedup, room key, held-pending consumption, early-pending retention, non-session sequence consumption, stale-duplicate pending preservation and the applied/reentry path. The `pending-until-wait` and `pending-ordering` positive controls cover the early-packet/late-state and sequence-order paths; they do not claim native PlayMaker scheduling.
+- `-IncludeMutations` runs eight behavioral negative controls: same-room host trigger, state gate, sequence dedup, room key, held-pending consumption, early-pending retention, non-session sequence consumption and stale-duplicate pending preservation. The `pending-until-wait` and `pending-ordering` positive controls cover the early-packet/late-state and applied/reentry paths; they do not claim native PlayMaker scheduling.
 - Earlier ordering mutation drafts that removed a line of a multiline `if` were rejected by the fixture compilation gate rather than producing a behavioral red; they are not counted as valid negative controls. The current runner uses source-unique targets that compile and fail behaviorally.
 
 ## Evidence gaps this design does not close
