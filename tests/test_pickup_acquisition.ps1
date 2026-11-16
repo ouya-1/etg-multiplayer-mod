@@ -172,16 +172,16 @@ try {
         if (-not $report.negativeControlDetected) { throw 'LEGACY_ACQUIRED_CONTROL_NOT_BEHAVIORAL' }
         $report.status = 'FAILED'
     } elseif ($baseline.exitCode -ne 0) { throw "ACQUISITION_BASELINE_FAILED: $out" }
-    foreach ($mutation in $runMutations) {
-        $occurrences = if ($mutation.ContainsKey('occurrences')) { $mutation.occurrences } else { 1 }
-        if (($source.Split([string[]]@($mutation.before), [StringSplitOptions]::None).Length - 1) -ne $occurrences) {
-            throw "ACQUISITION_MUTATION_NOT_UNIQUE: $($mutation.name)"
+    foreach ($mutationSpec in $runMutations) {
+        $occurrences = if ($mutationSpec.ContainsKey('occurrences')) { $mutationSpec.occurrences } else { 1 }
+        if (($source.Split([string[]]@($mutationSpec.before), [StringSplitOptions]::None).Length - 1) -ne $occurrences) {
+            throw "ACQUISITION_MUTATION_NOT_UNIQUE: $($mutationSpec.name)"
         }
-        $result = Run-Case $mutation.name $source.Replace($mutation.before, $mutation.after)
+        $result = Run-Case $mutationSpec.name $source.Replace($mutationSpec.before, $mutationSpec.after)
         if ($result.exitCode -ne 1 -or $result.log -notmatch "PICKUP-ACQUISITION checks=$count failures=[1-9]\d*" -or $result.log -match 'UNHANDLED') {
-            throw "ACQUISITION_MUTATION_NOT_BEHAVIORAL: $($mutation.name) $out"
+            throw "ACQUISITION_MUTATION_NOT_BEHAVIORAL: $($mutationSpec.name) $out"
         }
-        $report.mutations += [pscustomobject]@{name=$mutation.name; rejected=$true; exitCode=$result.exitCode}
+        $report.mutations += [pscustomobject]@{name=$mutationSpec.name; rejected=$true; exitCode=$result.exitCode}
     }
     if (-not $LegacyAcquiredState) { $report.status = 'PASS' }
 } catch { $report.status = 'FAILED'; $report.failure = $_.Exception.Message; throw }
