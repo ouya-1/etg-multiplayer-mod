@@ -42,6 +42,8 @@
 
 基线`2fe41037`的#1089网格席位复用、#1090的198飞行派生弹选敌已由[PR1092](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1092)合入`94648ae8`，各3/3（+3，仅限定源码/离线）关闭。产品350ff173/960cc664整合a04a8009/3b221266，保Manuel后compat303/plugin0.303.0。Spawn16/0、真基线6指定失败、Homing10/0/Bore16/0；mesh22/0、真基线12指定失败、旧mesh2076/0及真实负控、shot136/0/model16/0、独核和最终501源编译完成。提取/编译r1–r4失败与r3清理BLOCKED保留；原生旧入口只源码维护，退役RuntimeSmoke不恢复。mesh中继保原射手binding、包长保持；源码已合入、实机未验/未用WINDOW/未部署发行。
 
+基线`3e5a075d`的#1153 618/瞬时全房弹径向慢速双向事件已完成源码/离线实现：`0x23`/32B/`Event/ReliableNoNagle`，主机原生慢速广播、客机请求回传与其余客机中继、`(sourceSlot,enemyId)` wrap-aware seq 去重、客机收到答案按真实信封内层清重试、`ClearEnemies` 清层；客机按真实连接槽接受主机与其他客机来源，伪造槽位被拒。专用夹具19/19，旧Hook缺失负控精确失败，慢速组合44/0（清理BLOCKED保留），玩家弹丸136/0，协议10/10、opcode可达性通过，完整526源编译0错误/103警告。源码 compat314/plugin0.314.0/wire255；实机/Unity/网络/像素未验，不补 #1144 第3项。[证据](evidence-weapon-special-20261115/instant-slow-1153.md)。
+
 基线`3333de2a`的#1077恢复期未birth目标积压与#1078真实蓄力枪口池身份已由[PR1080](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1080)合入`a9a33930`，各3/3（+3，仅限定源码/离线）关闭。保并行NPC/传送后compat301/plugin0.301.0；footer42B、pose91B、副手56保持，footprint74。恢复21/0与两项补强2/0及真负控，枪口47/0与真基线38指定失败、组合delta3/0、五套相邻回归、独核与最终501源编译完成。#1077只退休恢复中未birth receipt，保已birth End；#1078规范DB地址随同类批次传递并排除重放回采。初次地址误入PosePayloadHash已修正，排除完整footer；不扩同seq接纳。旧编译失败/原r1缺证另保，源码已合入、实机未验、未用WINDOW。
 
 | Issue | 已确认根因 | 修复范围 | 验证状态 |

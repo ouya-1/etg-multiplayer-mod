@@ -122,7 +122,15 @@ namespace EtgMultiplayer
     $wire = Generated 'EtgMultiplayerInstantSlowWire.cs' $wireText
     $slow = Generated 'EtgMultiplayerInstantSlow.cs' $slowText
     $protocol = Generated 'InstantSlowProtocol.cs' (
-        "namespace EtgMultiplayer { internal static class WireProtocol { public const uint Magic = 0x4D475445; public const byte Revision = 1; } }")
+        "namespace EtgMultiplayer { internal static class WireProtocol { public const uint Magic = 0x4D475445; public const byte Revision = 1;" +
+        " public const int EnvelopeSize = 36; public const byte MsgWorldEnvelope = 0x0F;" +
+        " public const int OffsetMagic = 0; public const int OffsetEnvelopeType = 4; public const int OffsetScope = 5;" +
+        " public const int OffsetFloor = 6; public const int OffsetSessionEpoch = 8; public const int OffsetWireSessionId = 12;" +
+        " public const int OffsetOriginBinding = 28; public const int OffsetInnerLength = 32; public const int OffsetReserved = 34;" +
+        " public const ushort ReservedMustBeZero = 0; public const int DatagramBudget = 1200; public const int MaxInnerPayload = 1164;" +
+        " public const byte ScopeFloor = 2; public const byte ScopeRun = 1; public const byte ScopeControl = 0;" +
+        " public static bool IsKnownScope(byte scope) { return scope <= 2; }" +
+        " public static bool IsPayloadLegalInScope(byte type, byte scope) { return true; } } }")
     $identitySource = Product 'EtgMultiplayerIdentity.cs'
     $revisionMatch = [regex]::Match($identitySource,
         '(?m)^        private const byte ProtocolRevision = WireProtocol\.Revision;')
@@ -130,6 +138,16 @@ namespace EtgMultiplayer
     $identity = Generated 'InstantSlowIdentity.cs' (
         "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private const byte ProtocolRevision = WireProtocol.Revision; } }")
     $composition = Generated 'RadialSlowComposition.cs' (Product 'EtgMultiplayerRadialSlowComposition.cs')
+    $protocolText = Product 'EtgMultiplayerProtocol.cs'
+    $envelopeStart = $protocolText.IndexOf('    public struct WireEnvelope')
+    $codecStart = $protocolText.IndexOf('    public static class EnvelopeCodec')
+    if ($envelopeStart -lt 0 -or $codecStart -lt 0 -or $codecStart -lt $envelopeStart) {
+        throw 'Product EnvelopeCodec/WireEnvelope layout changed.'
+    }
+    $envelopeEnd = $protocolText.IndexOf('    // The gate the product actually uses for an incoming remote pose', $codecStart)
+    if ($envelopeEnd -lt 0) { throw 'Product EnvelopeCodec terminator changed.' }
+    $codec = Generated 'InstantSlowEnvelope.cs' ("using System;`nnamespace EtgMultiplayer`n{`n" +
+        $protocolText.Substring($envelopeStart, $envelopeEnd - $envelopeStart) + "}`n")
     $references = @('mscorlib.dll', 'System.dll', 'System.Core.dll') |
         ForEach-Object { Join-Path $env:WINDIR ('Microsoft.NET/Framework64/v4.0.30319/' + $_) }
     $core = Join-Path (Split-Path -Parent $project) 'BepInEx/core'
@@ -144,7 +162,7 @@ namespace EtgMultiplayer
     $arguments = @('-nologo', '-utf8output', '-langversion:5', "-out:$exe") +
         @($references | ForEach-Object { "-reference:$_" }) + @("-reference:$harmony", $fixturePath, $wire, $slow,
             $identity,
-            $protocol, $composition)
+            $protocol, $codec, $composition)
     & $compiler @arguments *> (Join-Path $Out 'compile.log')
     $result.compileExit = $LASTEXITCODE
     if ($result.compileExit -ne 0) { throw 'Compilation failed.' }
