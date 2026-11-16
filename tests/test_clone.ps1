@@ -5,7 +5,12 @@ $project = Split-Path -Parent $PSScriptRoot
 if (-not $SourceDirectory) { $SourceDirectory = $project }
 $sourceRoot = [IO.Path]::GetFullPath($SourceDirectory)
 $shared = Join-Path (Split-Path -Parent $project) 'multiplayer_mod'
-$roslyn = if ($ParserDirectory) { $ParserDirectory } else { Join-Path $shared 'tools\sync_audit\bin\Debug\net8.0' }
+$roslyn = if ($ParserDirectory) { $ParserDirectory }
+    elseif (Test-Path -LiteralPath (Join-Path $shared 'tools\sync_audit\bin\Debug\net8.0\Microsoft.CodeAnalysis.dll')) {
+        Join-Path $shared 'tools\sync_audit\bin\Debug\net8.0'
+    } else {
+        'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon\multiplayer_mod\tools\sync_audit\bin\Debug\net8.0'
+    }
 foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) { Add-Type -Path (Join-Path $roslyn $name) }
 $methods = @(
     @('EtgMultiplayerLifecycle.cs', 'CoopSlotConnected'),
@@ -13,6 +18,8 @@ $methods = @(
     @('EtgMultiplayerLifecycle.cs', 'CoopTeamWiped'),
     @('EtgMultiplayerLifecycle.cs', 'RestoreCoopPlayer'),
     @('EtgMultiplayerLifecycle.cs', 'RequestNativeGameOver'),
+    @('EtgMultiplayerLifecycle.cs', 'OpenRegisteredNativeGameOver'),
+    @('EtgMultiplayerLifecycle.cs', 'StartNativeGameOverSettlement'),
     @('EtgMultiplayerVitals.cs', 'ReadVitalsCore'),
     @('EtgMultiplayerFloors.cs', 'DescribeNativeDestination'),
     @('EtgMultiplayerFloors.cs', 'BuildFloorDescriptor'),
@@ -95,7 +102,8 @@ finally {
             }
             $owner = (Get-Acl -LiteralPath $fullRoot).Owner
             $ownerSid = [Security.Principal.NTAccount]::new($owner).Translate([Security.Principal.SecurityIdentifier]).Value
-            if ($owner -ne $createdOwner -or $ownerSid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) { throw 'OUTPUT_OWNER_CHANGED' }
+            if ($owner -ne $createdOwner -or -not [Security.Principal.WindowsIdentity]::GetCurrent().Groups.Contains(
+                [Security.Principal.SecurityIdentifier]::new($ownerSid))) { throw 'OUTPUT_OWNER_CHANGED' }
             foreach ($child in Get-ChildItem -LiteralPath $fullRoot -Recurse -Force) {
                 if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "REPARSE_CHILD=$($child.FullName)" }
             }

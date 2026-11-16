@@ -74,12 +74,12 @@ public sealed class GameManager
     public enum GameMode { NORMAL, SHORTCUT, BOSSRUSH, SUPERBOSSRUSH }
     public static GameManager Instance;
     public static bool HasInstance { get { return Instance != null; } }
-    public static bool SKIP_FOYER;
+    public static bool SKIP_FOYER, IsCoopPast, IsGunslingerPast;
     private int nextLevelIndex = 5;
     public int NativeNext { get { return nextLevelIndex; } }
     public string InjectedLevelName = "";
     public int LastShortcutFloorLoaded;
-    public bool loading;
+    public bool loading, IsLoadingFirstShortcutFloor;
     public int indexCalls, nextCalls, rushCalls, pauses;
     public GameMode CurrentGameMode;
     public PlayerController PrimaryPlayer = new PlayerController();
@@ -88,6 +88,7 @@ public sealed class GameManager
     public void DelayedLoadNextLevel(float delay) { nextCalls++; loading = true; }
     public void DelayedLoadBossrushFloor(float delay) { rushCalls++; nextLevelIndex++; loading = true; }
     public void PauseRaw(bool preventUnpausing) { pauses++; }
+    public void DoGameOver() { PauseRaw(true); }
     public GameLevelDefinition GetLevelDefinitionFromName(string scene)
     {
         foreach (GameLevelDefinition definition in dungeonFloors)
@@ -128,6 +129,7 @@ namespace EtgMultiplayer
         private static readonly FieldInfo NativeNextFloor = typeof(GameManager).GetField("nextLevelIndex", BindingFlags.Instance | BindingFlags.NonPublic);
         private bool IsClient, sessionStarted = true, hosting = true, localDowned = true;
         private bool settlementPending, settlementFinalized, gameOverRequested, hostFloorLoading, nextFloorRestartsRun;
+        private bool nativeGameOverEntryPending;
         private bool nativeDeathPageOwnsSettlement, settlementPanelRetired, settlementVisible, panelOpen;
         private int gameOverRequests, gameOverRequestFailures, hostFloorCounter = 3, hostSeed = 123;
         private string deathSummaryOpenReport;
@@ -169,8 +171,8 @@ namespace EtgMultiplayer
             public uint epoch;
             public int generation, seed, nextIndex;
             public string scene;
-            public bool restart, resume;
-            public byte lobbyMembers, bossRushMode, cloneSlot;
+            public bool restart, resume, rainbow, firstShortcutFloor;
+            public byte lobbyMembers, bossRushMode, cloneSlot, pastMode, arkReset, shortcutFloor;
         }
         private sealed class CheckpointSender { public byte[] bytes, digest; }
         private static class MeterWire
@@ -205,8 +207,12 @@ namespace EtgMultiplayer
             if (checkpointEnabled) checkpointFloor = floor;
             return checkpointEnabled;
         }
+        private byte pendingArkReset;
         private static int DerivedSeed(int seed, int generation) { return seed + generation; }
-        private static bool IsPastScene(string scene) { return false; }
+        private static bool IsPastScene(string scene)
+        {
+            return scene == "tt_past" || scene == "tt_bullethell";
+        }
         private static Guid ReadParticipantId(byte[] packet, int offset)
         {
             byte[] bytes = new byte[16];
@@ -222,7 +228,6 @@ namespace EtgMultiplayer
         private void ReleaseMinimapMarkers() { }
         private void ClearGhostExploration() { }
         private void ClearGhosts() { }
-        private void SuppressTeamWipePresentation() { }
         private void FreezeLocalRunControls() { }
         private void LogBoth(string message) { }
 

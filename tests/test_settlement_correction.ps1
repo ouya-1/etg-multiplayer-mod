@@ -1,7 +1,15 @@
 param(
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
     [string]$BaselineRevision = '',
-    [switch]$ExpectRegression
+    [switch]$ExpectRegression,
+    [ValidateSet('none', 'victory-blocks-native', 'gameover-blocks-native',
+        'victory-freezes-input', 'gameover-freezes-input', 'gameover-resumes-input',
+        'direct-victory-loses-page',
+        'past-victory-skips-native-open',
+        'gameover-reentry-unlimited',
+        'gameover-failure-keeps-native',
+        'gameover-double-opens')]
+    [string]$NegativeControl = 'none'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,6 +43,58 @@ foreach ($file in @('EtgMultiplayerScoreboard.cs', 'EtgMultiplayerCombat.cs', 'E
 }
 $score = $sources['EtgMultiplayerScoreboard.cs']
 $combat = $sources['EtgMultiplayerCombat.cs']
+$lifecycle = $sources['EtgMultiplayerLifecycle.cs']
+$originalLifecycle = $lifecycle
+if ($NegativeControl -eq 'victory-blocks-native') {
+    $lifecycle = $lifecycle.Replace("            plugin.RequestVictorySettlement(nativeVictoryPage: true);`n            return true;",
+        "            plugin.RequestVictorySettlement(nativeVictoryPage: true);`n            return false;")
+}
+elseif ($NegativeControl -eq 'gameover-blocks-native') {
+    $needle = "            if (gm != null && gm.PrimaryPlayer != null && gm.PrimaryPlayer.healthHaver.IsDead)"
+    if (-not $lifecycle.Contains($needle)) { throw 'gameover block mutation target missing' }
+    $lifecycle = $lifecycle.Replace($needle,
+        "            return true;`n" + $needle)
+}
+elseif ($NegativeControl -eq 'victory-freezes-input') {
+    $lifecycle = $lifecycle.Replace("                if (customPage)`n                {",
+        "                FreezeLocalRunControls();`n                if (customPage)`n                {")
+}
+elseif ($NegativeControl -eq 'gameover-freezes-input') {
+    $needle = "            LogBoth(openedByCaller"
+    if (-not $lifecycle.Contains($needle)) { throw 'gameover freeze mutation target missing' }
+    $lifecycle = $lifecycle.Replace($needle,
+        "            FreezeLocalRunControls();`n" + $needle)
+}
+elseif ($NegativeControl -eq 'gameover-resumes-input') {
+    $lifecycle = $lifecycle.Replace("                if (gm.IsPaused) gm.ForceUnpause();",
+        "                GC.KeepAlive(gm);")
+}
+elseif ($NegativeControl -eq 'direct-victory-loses-page') {
+    $lifecycle = $lifecycle.Replace("            bool customPage = reason == 3 || !nativeVictoryPage;",
+        "            bool customPage = reason == 3;")
+}
+elseif ($NegativeControl -eq 'past-victory-skips-native-open') {
+    $lifecycle = $lifecycle.Replace("                AmmonomiconController controller = AmmonomiconController.ForceInstance;`n                if (controller != null) controller.OpenAmmonomicon(true, true);",
+        "                AmmonomiconController controller = AmmonomiconController.ForceInstance;")
+}
+elseif ($NegativeControl -eq 'gameover-reentry-unlimited') {
+    $lifecycle = $lifecycle.Replace("            if (plugin.gameOverRequested && plugin.nativeGameOverEntryPending) return true;",
+        "            if (plugin.gameOverRequested) return true;")
+}
+elseif ($NegativeControl -eq 'gameover-failure-keeps-native') {
+    $lifecycle = $lifecycle.Replace("                nativeDeathPageOwnsSettlement = false;`n                settlementVisible = settlementPending || settlementFinalized;`n                deathSummaryOpenReport = `"custom-fallback`";",
+        "                GC.KeepAlive(settlementPending);")
+}
+elseif ($NegativeControl -eq 'gameover-double-opens') {
+    $lifecycle = $lifecycle.Replace("            if (!StartNativeGameOverSettlement(player, false)) return;`n            GameManager gm = GameManager.Instance;",
+        "            StartNativeGameOverSettlement(player, false);`n            GameManager gm = GameManager.Instance;")
+}
+if ($NegativeControl -ne 'none') {
+    if ($lifecycle -eq $originalLifecycle) {
+        throw "Negative control target missing: $NegativeControl"
+    }
+    $sources['EtgMultiplayerLifecycle.cs'] = $lifecycle
+}
 $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using System.Collections.Generic; using System.Globalization; using System.Text; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
 $methodGroups = @{
@@ -46,7 +106,9 @@ $methodGroups = @{
         'SettlementBuildView', 'BuildRoomView', 'TryRemoteRoomLedger', 'RebuildRemoteRoomLedger',
         'CountBossRooms', 'RunDurationSeconds', 'SettlementNumber', 'BeginSettlement',
         'FinalReportsReady', 'HandleFinalStatsReady')
-    'EtgMultiplayerLifecycle.cs' = @('RequestVictorySettlement')
+    'EtgMultiplayerLifecycle.cs' = @('CoopVictoryPagePrefix', 'CoopGameOverPrefix',
+        'RequestVictorySettlement', 'OpenClientPastVictoryPage', 'RequestNativeGameOver',
+        'OpenRegisteredNativeGameOver', 'StartNativeGameOverSettlement')
     'EtgMultiplayerCombat.cs' = @('FreezeRoomLedger', 'WriteRunStatsRecord', 'ReadRunStatsRecord',
         'WriteRunStatsShares', 'WriteRunStatsCard', 'WriteCardText', 'ReadCardText', 'StatsShareCompare',
         'RoomShareHash', 'CloneRunStats', 'IsFinite')
@@ -55,7 +117,7 @@ $methodGroups = @{
 }
 foreach ($file in $methodGroups.Keys) {
     foreach ($name in $methodGroups[$file]) {
-        $matches = [regex]::Matches($sources[$file], '(?ms)^        private [^\r\n]*\b' + $name + '\([^)]*\).*?^        \}')
+        $matches = [regex]::Matches($sources[$file], '(?ms)^        (?:private|public|internal|protected)(?: static)? [^\r\n]*\b' + $name + '\([^)]*\).*?^        \}')
         if ($matches.Count -ne 1) { throw "Method extraction mismatch: $file $name" }
         $pieces.Add($matches[0].Value)
     }

@@ -457,7 +457,7 @@ namespace EtgMultiplayer
     {
         private static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, IsClient, hosting;
-        private bool settlementPending, settlementFinalized;
+        private bool settlementPending, settlementFinalized, nativeDeathPageOwnsSettlement;
         private int hostFloorCounter = 6, myFloor = 6;
         private const byte ProtocolRevision = WireProtocol.Revision;
         private readonly List<byte[]> emitted = new List<byte[]>();
@@ -578,6 +578,7 @@ namespace EtgMultiplayer
             PastSceneTests.Case("visual lifecycle", VisualLifecycle);
             PastSceneTests.Case("view sampling", ViewSampling);
             PastSceneTests.Case("visibility cleanup", VisibilityCleanup);
+            PastSceneTests.Case("Warp loading discard", WarpLoadingDiscard);
             PastSceneTests.Case("non Ark", NonArk);
             PastSceneTests.Case("scene activation", SceneActivation);
             PastSceneTests.Case("followers", Followers);
@@ -772,6 +773,24 @@ namespace EtgMultiplayer
             PastSceneTests.Check(player.IsVisible && second.Input.Contains("other"), "second cleanup is harmless");
         }
 
+        private static void WarpLoadingDiscard()
+        {
+            World world = NewWorld(); EtgMultiplayerPlugin client = Plugin(true);
+            PlayerController player = world.Manager.PrimaryPlayer;
+            world.Manager.IsLoadingLevel = true;
+            client.Receive(new PastSceneWire.Frame { Kind = PastSceneWire.Warp, Id = 20, Sequence = 1,
+                Floor = 6, Values = new[] { 5f, 6f, 0f } });
+            world.Manager.IsLoadingLevel = false;
+            PastSceneTests.Check(!client.pastSceneApplyingControl,
+                "Warp discarded during loading does not leave the control allowance");
+            Instance = client;
+            PastSceneTests.Check(!PastSceneOutcomePrefix(true, true) && client.emitted.Count == 0,
+                "Warp discarded during loading cannot admit a later local native result");
+            client.ClearPastScene();
+            PastSceneTests.Check(player.IsVisible && !player.Input.Contains(PastSceneInput),
+                "discarded Warp leaves the local scene untouched");
+        }
+
         private static void NonArk()
         {
             World world = NewWorld(); EtgMultiplayerPlugin client = Plugin(true);
@@ -942,6 +961,7 @@ namespace EtgMultiplayer
         {
             foreach (bool clientRole in new[] { false, true })
                 foreach (bool finalized in new[] { false, true })
+                foreach (bool nativeOwns in new[] { false, true })
                 {
                     World world = NewWorld(); EtgMultiplayerPlugin plugin = Plugin(clientRole); ArkController ark = Ark();
                     if (clientRole) { plugin.Receive(PastSceneTests.View(7)); plugin.ApplyPastSceneView(); }
@@ -960,12 +980,18 @@ namespace EtgMultiplayer
                     }
                     world.Manager.PauseRaw(true);
                     plugin.settlementPending = !finalized; plugin.settlementFinalized = finalized;
+                    plugin.nativeDeathPageOwnsSettlement = nativeOwns;
                     plugin.TickPastScene();
                     PastSceneTests.Check(!plugin.pastSceneActive && plugin.pastSceneViewFrame == null && plugin.pastSceneControls.Count == 0
-                        && plugin.resultsFreezes == 1 && world.Manager.PrimaryPlayer.Input.Contains("results")
-                        && !world.Manager.PrimaryPlayer.Input.Contains(PastSceneInput), "true terminal clears scene before results lock " + clientRole + finalized);
-                    PastSceneTests.Check(world.Manager.PreventPausing && world.Manager.IsPaused && world.Manager.PauseCalls == 2
-                        && (!clientRole || !plugin.pauseAtFreeze), "terminal reasserts pause after restoring saved state " + clientRole + finalized);
+                        && plugin.resultsFreezes == (nativeOwns ? 0 : 1)
+                        && world.Manager.PrimaryPlayer.Input.Contains("results") == !nativeOwns
+                        && !world.Manager.PrimaryPlayer.Input.Contains(PastSceneInput),
+                        "terminal clears scene and only the custom page freezes input "
+                        + clientRole + finalized + nativeOwns);
+                    PastSceneTests.Check(world.Manager.IsPaused && world.Manager.PauseCalls == (nativeOwns ? 1 : 2)
+                        && (!clientRole || !plugin.pauseAtFreeze),
+                        "native result keeps its pause; custom page reasserts pause "
+                        + clientRole + finalized + nativeOwns);
                     foreach (PastSceneWire.Frame late in new[] { PastSceneTests.View(63),
                         new PastSceneWire.Frame { Kind = PastSceneWire.Mesh, Id = 40, Sequence = 5, Floor = 6,
                             Source = "ArkController/Ark", Values = new float[9] },
@@ -974,8 +1000,10 @@ namespace EtgMultiplayer
                     PastSceneTests.Check(!plugin.pastSceneActive && plugin.pastSceneViewFrame == null && plugin.pastSceneViews.Count == 0,
                         "late frame cannot reactivate settled scene " + clientRole + finalized);
                     plugin.TickPastScene();
-                    PastSceneTests.Check(plugin.resultsFreezes == 1 && world.Manager.PauseCalls == 2,
-                        "settlement cleanup runs once per active scene " + clientRole + finalized);
+                    PastSceneTests.Check(plugin.resultsFreezes == (nativeOwns ? 0 : 1)
+                        && world.Manager.PauseCalls == (nativeOwns ? 1 : 2),
+                        "settlement cleanup runs once per active scene "
+                        + clientRole + finalized + nativeOwns);
                 }
         }
 

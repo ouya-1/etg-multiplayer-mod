@@ -4180,7 +4180,7 @@ public sealed partial class RealPlayProbe
             Check(UnityEngine.Object.FindObjectOfType<ClockhairController>() == null && !fullRunNativeVictory,
                 "FULLRUN chest bypasses native ending animation");
             return Field<bool>("settlementFinalized") && Field<byte>("settlementReason") == 2
-                && Field<bool>("settlementVisible");
+                && !Field<bool>("settlementVisible") && Field<bool>("nativeDeathPageOwnsSettlement");
         }, 150f);
         File.WriteAllLines(Path.Combine(output, "settlement-stats.tsv"),
             FullRunSettlementRows(Field<IDictionary>("settlementStats")));

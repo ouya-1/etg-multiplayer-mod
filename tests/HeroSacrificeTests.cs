@@ -251,9 +251,16 @@ public sealed class GameManager : Component
     public bool IsPaused;
     public bool PreventPausing { get; set; }
     public int pauses, releases;
+    public int gameOvers;
     public GameManager() { gameObject = new GameObject(); }
     public void PauseRaw(bool prevent) { IsPaused = true; PreventPausing = prevent; pauses++; }
     public void ForceUnpause() { IsPaused = false; releases++; BraveTime.ClearMultiplier(gameObject); }
+    public void DoGameOver()
+    {
+        if (!EtgMultiplayer.EtgMultiplayerPlugin.CoopGameOverPrefix()) return;
+        gameOvers++;
+        PauseRaw(true);
+    }
 }
 public static class BraveTime
 {
@@ -296,6 +303,10 @@ namespace EtgMultiplayer
         private float vitalsSendTimer, vitalsBroadcastTimer, coopLifeSendTimer, statsTimer;
         private bool IsClient, hosting = true, sessionStarted = true, localDowned, settlementPending, settlementFinalized;
         private bool settlementVisible, panelOpen, suppressWipeDeathAnimation;
+        private bool nativeDeathPageOwnsSettlement, settlementPanelRetired;
+        private bool hostFloorLoading;
+        private byte teamCloneSlot;
+        private string deathSummaryOpenReport;
         private Guid participantId;
         private byte localLifePhase;
         private float localRecoveryStart;
@@ -367,7 +378,8 @@ namespace EtgMultiplayer
         private void SendWorldPacket(byte[] packet, int target) { reports.Add(packet); }
         private void BroadcastRunPacket(byte[] packet) { broadcasts.Add(packet); }
         private bool CoopPastDuelClaimsDeath(PlayerController player) { return false; }
-        private void RequestNativeGameOver(PlayerController player) { if (!IsClient && !TryBeginHeroSacrifice()) gameOvers++; }
+        private bool TryBeginTeamClone() { return false; }
+        private bool TryBeginGunSoulReset() { return false; }
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
         private static Guid SlotIdentity(int slot) { return new Guid("00000000-0000-0000-0000-" + (slot + 1).ToString("D12")); }
         private Guid ParticipantForSlot(int slot) { return SlotIdentity(slot); }

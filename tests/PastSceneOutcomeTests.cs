@@ -48,7 +48,8 @@ namespace EtgMultiplayer
     }
     public class PlayerController
     {
-        public void WarpToPoint(Vector2 point, bool first, bool second) { throw new InvalidOperationException(); }
+        public static int warps;
+        public void WarpToPoint(Vector2 point, bool first, bool second) { warps++; }
         public void DoSpinfallSpawn(float value) { throw new InvalidOperationException(); }
     }
     public class GameManager
@@ -57,6 +58,21 @@ namespace EtgMultiplayer
         public bool IsLoadingLevel;
         public PlayerController PrimaryPlayer;
         public Dungeon Dungeon = new Dungeon();
+    }
+    public class AmmonomiconController
+    {
+        public static readonly AmmonomiconController Instance = new AmmonomiconController();
+        public static AmmonomiconController ForceInstance = Instance;
+        public static int opens;
+        public static bool isDeath, isVictory;
+        public bool IsOpen, IsOpening;
+        public void OpenAmmonomicon(bool death, bool victory)
+        {
+            opens++;
+            isDeath = death;
+            isVictory = victory;
+            IsOpen = IsOpening = true;
+        }
     }
     public static class AccessTools
     {
@@ -76,6 +92,7 @@ namespace EtgMultiplayer
     {
         private static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, pastSceneActive = true, IsClient, pastSceneApplyingControl;
+        private bool victorySettlementRequested, settlementPending, settlementFinalized;
         private PastSceneWire.Frame pastSceneViewFrame, pastScenePlayerFrame, pastSceneWorldFrame;
         private float pastSceneDiscoverAt;
 #if PAST_SCENE_VIEW_FLAGS
@@ -91,6 +108,7 @@ namespace EtgMultiplayer
         private long pastBodyBlocked, pastBodyEndsClient, pastBodyEndsSynthetic, pastBodyEndsRenderer;
         private string pastBodyEndFirst;
         private int victoryRequests, releases;
+        private bool nativeVictoryPage;
         private readonly List<byte[]> published = new List<byte[]>();
         private Texture ResolvePastSceneTexture(string name) { throw new InvalidOperationException(); }
         private static string BossChildPath(Transform child, Transform root) { throw new InvalidOperationException(); }
@@ -100,7 +118,11 @@ namespace EtgMultiplayer
         private void ApplyPastSceneCredits(PastSceneWire.Frame frame) { throw new InvalidOperationException(); }
         private void ApplyPastSceneCamera(PastSceneWire.Frame frame) { throw new InvalidOperationException(); }
         private void ApplyPastSceneTunnel(PastSceneWire.Frame frame) { throw new InvalidOperationException(); }
-        private void RequestVictorySettlement() { victoryRequests++; }
+        private void RequestVictorySettlement(byte reason = 2, bool nativeVictoryPage = false)
+        {
+            victoryRequests++;
+            this.nativeVictoryPage = nativeVictoryPage;
+        }
         private void ReleasePastSceneBody(int id, RetiringVisualReason reason)
         {
             releases++;
@@ -118,6 +140,12 @@ namespace EtgMultiplayer
         {
             Instance = new EtgMultiplayerPlugin { IsClient = client };
             Instance.pastSceneBodies[17] = new object();
+            AmmonomiconController.opens = 0;
+            AmmonomiconController.ForceInstance = AmmonomiconController.Instance;
+            AmmonomiconController.ForceInstance.IsOpen = false;
+            AmmonomiconController.ForceInstance.IsOpening = false;
+            AmmonomiconController.isDeath = false;
+            AmmonomiconController.isVictory = false;
             return Instance;
         }
         private void Receive(byte[][] packets)
@@ -162,6 +190,9 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin client = Fresh(true);
                 client.Receive(host.published.ToArray());
                 Check(client.victoryRequests == (actualVictory ? 1 : 0) && client.releases == (actualVictory ? 1 : 0)
+                    && client.nativeVictoryPage == actualVictory
+                    && AmmonomiconController.opens == (actualVictory ? 1 : 0)
+                    && AmmonomiconController.isDeath == actualVictory && AmmonomiconController.isVictory == actualVictory
                     && !client.pastSceneApplyingControl,
                     "host event reaches matching consumer " + isDeath + "/" + isVictory);
 
@@ -170,19 +201,47 @@ namespace EtgMultiplayer
                     Sequence = 2, Floor = 6, Values = new[] { 0f, isDeath ? 1f : 0f, isVictory ? 1f : 0f, 0f, 0f, 0f } };
                 client.Receive(PastSceneWire.Encode(legacy, WireProtocol.Revision));
                 Check(client.victoryRequests == (actualVictory ? 1 : 0)
-                    && client.pastSceneBodies.Count == (actualVictory ? 0 : 1) && !client.pastSceneApplyingControl,
+                    && client.pastSceneBodies.Count == (actualVictory ? 0 : 1)
+                    && AmmonomiconController.opens == (actualVictory ? 1 : 0) && !client.pastSceneApplyingControl,
                     "encoded legacy nonvictory cannot retire or settle " + isDeath + "/" + isVictory);
             }
             EtgMultiplayerPlugin remote = Fresh(true);
             Check(!PastSceneOutcomePrefix(true, true) && remote.published.Count == 0,
                 "client native victory waits for authority");
+            remote = Fresh(true);
+            Check(!PastSceneOutcomePrefix(true, true) && AmmonomiconController.opens == 0
+                && remote.victoryRequests == 0,
+                "client without an authoritative outcome neither opens nor settles");
+            remote = Fresh(true);
             remote.pastSceneApplyingControl = true;
-            Check(PastSceneOutcomePrefix(true, true), "authorized control keeps native allowance");
+            Check(PastSceneOutcomePrefix(true, true) && remote.published.Count == 0,
+                "client reentrant book open is the only local native allowance");
+            remote = Fresh(true);
+            AmmonomiconController.ForceInstance = null;
+            remote.Receive(PastSceneWire.Encode(new PastSceneWire.Frame { Kind = PastSceneWire.Outcome,
+                Id = 4, Sequence = 5, Floor = 6, Values = new[] { 0f, 1f, 1f, 0f, 0f, 0f } }, WireProtocol.Revision));
+            Check(remote.victoryRequests == 1 && remote.nativeVictoryPage == false
+                && !remote.pastSceneApplyingControl,
+                "client falls back to the custom page when no native book exists");
+            AmmonomiconController.ForceInstance = AmmonomiconController.Instance;
             remote = Fresh(true);
             remote.Receive(PastSceneWire.Encode(new PastSceneWire.Frame { Kind = PastSceneWire.Outcome,
                 Id = 4, Sequence = 3, Floor = 6, Values = new[] { 1f, 0f, 0f, 0f, 0f, 0f } }, WireProtocol.Revision));
             Check(remote.victoryRequests == 0 && remote.releases == 1 && !remote.pastSceneApplyingControl,
                 "restart retains separate existing outcome semantics");
+            remote = Fresh(true);
+            GameManager.Instance.PrimaryPlayer = new PlayerController();
+            PlayerController.warps = 0;
+            GameManager.Instance.IsLoadingLevel = true;
+            remote.Receive(PastSceneWire.Encode(new PastSceneWire.Frame { Kind = PastSceneWire.Warp,
+                Id = 9, Sequence = 6, Floor = 6, Values = new[] { 5f, 6f, 0f } }, WireProtocol.Revision));
+            GameManager.Instance.IsLoadingLevel = false;
+            Check(!remote.pastSceneApplyingControl,
+                "discarded Warp during loading releases the control allowance");
+            Check(PlayerController.warps == 0,
+                "discarded Warp during loading never teleports the local player");
+            Check(!PastSceneOutcomePrefix(true, true) && remote.published.Count == 0,
+                "discarded Warp cannot admit a later local victory");
             Console.WriteLine("PAST_OUTCOME checks=" + checks + " failures=" + failures + " native=false");
             return failures == 0 ? 0 : 1;
         }
