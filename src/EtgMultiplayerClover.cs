@@ -35,7 +35,13 @@ namespace EtgMultiplayer
             byte held = 0;
             if (PassiveItem.IsFlagSetForCharacter(player, typeof(SevenLeafCloverItem))) held |= CloverHoldingFlag;
             if (PassiveItem.IsFlagSetForCharacter(player, typeof(AmazingChestAheadItem))) held |= ChestFriendshipHoldingFlag;
-            if (PassiveItem.IsFlagSetForCharacter(player, typeof(BankBagItem))) held |= BankBagHoldingFlag;
+            if (PassiveItem.IsFlagSetForCharacter(player, typeof(BankBagItem)))
+                foreach (PassiveItem item in player.passiveItems)
+                    if (item != null && item is BankBagItem && item.Owner == player)
+                    {
+                        held |= BankBagHoldingFlag;
+                        break;
+                    }
             if (++cloverReportSequence == 0) cloverReportSequence++;
             byte[] packet = new byte[12];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
