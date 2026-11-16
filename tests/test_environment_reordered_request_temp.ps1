@@ -143,6 +143,14 @@ try {
         }
         $parts.Add((Actual-Method $sources['EtgMultiplayerCombat.cs'] 'IsFinite'))
         $parts.Add((Actual-Field $sources['EtgMultiplayerCursePots.cs'] 'EnvironmentCursePot'))
+        if ($source.Contains('BigShotgunEnvironmentKind')) {
+            $bigShotgun = if ($mode -eq 'original') {
+                $lines = & git -C $root show ($baseline + ':src/EtgMultiplayerBigShotgun.cs')
+                if ($LASTEXITCODE -ne 0) { throw 'Cannot read actual original Big Shotgun Git source' }
+                $lines -join "`n"
+            } else { [IO.File]::ReadAllText((Join-Path $root 'src\EtgMultiplayerBigShotgun.cs')) }
+            $parts.Add((Actual-Field $bigShotgun 'BigShotgunEnvironmentKind'))
+        }
         $revision = [regex]::Matches($sources['EtgMultiplayerProtocol.cs'], '(?m)^        public const byte Revision = (\d+);')
         if ($revision.Count -ne 1) { throw 'Protocol revision extraction mismatch' }
         $parts.Add('private const byte ProtocolRevision = ' + $revision[0].Groups[1].Value + ';')
@@ -245,6 +253,7 @@ finally {
         result = $(if ($runnerError -or $cleanupBlocked.Count -gt 0) { 'blocked' } elseif ($passed) { 'passed' } else { 'failed' });
         scope = 'ACTUAL_MINOR_PREFIX_SEND_REGISTER_HOST_QUEUE_DRAIN_APPLY_ACK; COMPLETE_LEDGER; ACTUAL_DOOR_HOST_HANDLER_AND_REQUEST_CODEC; SCOPED_LIFECYCLE_CONSUMER_STATEMENTS';
         boundary = 'MODELED_UNITY_HARMONY_DATAGRAM_DELIVERY_WORLD_LOOKUP_NATIVE_MINOR_BREAK_MAJOR_DAMAGE_AND_DOOR_UNLOCK_BUST_RANGE';
+        bigShotgun = 'NOT_TESTED; product kind extracted when referenced; request/completion adapters throw if invoked';
         native = $false; deployment = 'NOT_RUN'; windowPairing = 'NOT_USED';
         fullSessionLifecycle = 'NOT_RUN'; fullEnvironmentLifecycle = 'NOT_RUN';
         legacyWholeWrappers = 'NOT_RUN'; legacyHashStaticMechanicalMutationGates = 'NOT_RUN';
