@@ -50,4 +50,8 @@
 
 PR1160回读`merged=true`，合入`709ba977a2539f950f877c97a6cbfd96101df33c`；本地先快进与origin/main一致，再创建同目标tag `v0.315.0`。Release9先以draft上传插件asset28（`EtG-Multiplayer-v0.315.0.zip`）与整包asset29（`EtG-Multiplayer-v0.315.0-full-20261116.zip`），从实际Gitea下载两附件到新独占TEMP目录，现役Verify391项通过；见[真实下载检查](package-downloaded.json)。随后公开为`draft=false/prerelease=true`，回读tag、Release及两个附件元数据成立，见[发布元数据](published.json)。没有用本地构建包冒充下载件。仓库README、当前Goal/状态、发行台账与专题均更新；tag内证据是合入前快照，发布后事实在main本文件，不移动tag。
 
+发布后独立API审计确认Release/tag/PR1160和附件、累计边界成立，但Basic/匿名网页GET均404，先记网页可访问性BLOCKED。主线程用该私有Gitea正常登录表单建立仅内存session后，精确tag证据链接与Release页均200，正文及双附件名可见，见[网页结果](private-web.json)。未改链接、tag或发行包，旧404观察保留；这不是产品或包失败。PR1161已合入发布文档，#1158更新5/5并关闭，结论短评139字；#1159仍open、0/3。
+
 现役runner已清的生成物按各result保留证据。主线程另按已记录命令的独占TEMP输出，核绝对目录、祖先/子项无重解析、owner及无活跃消费者，逐文件清除剩余生成`.cs/.exe/.dll/.pdb/.rsp`；保留日志、结果及保存槽夹具生成的两套最小fixture-config输入。记录在`build/release-review-20261116/cleanup-owned.json`，没有递归删除、没有回收量统计，也未在清理后补记测试通过。仍保必要候选、上一包和当前复核输入；旧清理BLOCKED不续删，不触local、正式插件、资源、存档或配置。
+
+外部审计结束、无读取消费者后，按同样路径/祖先/owner/进程核验，仅删除说明纠正前的双ZIP和已完成Verify的实际下载双ZIP；保最终发行包、当前DLL、上一full输入及轻量结果，见[收尾清理](cleanup-final.json)。下载证据记录的是删除前真实执行，删除后未补记复跑。新submit输出的local最小result保留；现役`tools/prune_local.ps1`执行仍要求已取消的`ApprovePlanSha256`，记BLOCKED/NOTRUN，不改入口或另法删除。此前保护拒绝不重试。
