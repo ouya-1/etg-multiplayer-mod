@@ -322,7 +322,7 @@ public sealed partial class FourPlayerScenario
         tk2dBaseSprite source = (tk2dBaseSprite)typeof(EtgMultiplayerPlugin)
             .GetMethod("PlayerShotSprite", BindingFlags.Static | BindingFlags.NonPublic)
             .Invoke(null, new object[] { ((Gun)PickupObjectDatabase.GetById(38)).DefaultModule.projectiles[0] });
-        byte[] packet = new byte[56 + count * 14];
+        byte[] packet = new byte[64 + count * 14];
         Array.Copy(BitConverter.GetBytes(0x4D475445u), 0, packet, 0, 4);
         packet[4] = 0x79; packet[5] = slot; packet[6] = (byte)count;
         packet[7] = (byte)typeof(EtgMultiplayerPlugin)
@@ -343,7 +343,7 @@ public sealed partial class FourPlayerScenario
         Vector2[] uv = source.GetCurrentSpriteDef().uvs;
         for (int i = 0; i < count; i++)
         {
-            int index = start + i, offset = 56 + i * 14;
+            int index = start + i, offset = 64 + i * 14;
             PutShort(packet, offset, index / 4 * 16 + (index % 2 == 1 ? 16 : 0));
             PutShort(packet, offset + 2, index % 4 >= 2 ? 16 : 0);
             PutShort(packet, offset + 6, Mathf.RoundToInt(uv[index % 4].x * 65535f));

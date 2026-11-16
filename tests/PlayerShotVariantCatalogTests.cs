@@ -44,6 +44,11 @@ public class tk2dBaseSprite
 public class tk2dSprite : tk2dBaseSprite { }
 public class tk2dTiledSprite : tk2dBaseSprite { }
 public class BeamController { }
+public class ChainLightningModifier
+{
+    public Projectile projectile;
+    public Projectile LinkVFXPrefab;
+}
 public class Projectile
 {
     public string name;
@@ -51,9 +56,14 @@ public class Projectile
     public tk2dBaseSprite[] sprites = new tk2dBaseSprite[0];
     public int spriteLookups;
     public Gun PossibleSourceGun;
+    public ChainLightningModifier chainLightning;
     public object Owner;
     public BeamController beam;
-    public T GetComponent<T>() where T : class { return beam as T; }
+    public T GetComponent<T>() where T : class
+    {
+        if (beam is T) return beam as T;
+        return chainLightning as T;
+    }
     public T GetComponentInChildren<T>(bool includeInactive) where T : class
     {
         spriteLookups++;
@@ -200,6 +210,7 @@ namespace EtgMultiplayer
         {
             public NetworkProjectile shot = new NetworkProjectile();
             public byte part;
+            public float blackBullet, emissiveColorPower;
         }
         private class LocalPlayerMesh
         {
@@ -322,6 +333,18 @@ namespace EtgMultiplayer
             LocalPlayerMesh captured;
             bool found = plugin.localPlayerMeshes.TryGetValue(live.sprites[1].filter, out captured);
             Check(found && ReferenceEquals(plugin.ResolvePlayerMeshSprite(captured.frame).Collection, trails), "395-trail-capture-and-resolve");
+
+            Projectile linkPrefab = Prefab("ChainLink_LinkVFX", 601,
+                new tk2dTiledSprite { Collection = trails, spriteId = 359 });
+            Projectile chain = new Projectile { name = "ChainLink_Projectile", sprites = new tk2dBaseSprite[0],
+                chainLightning = new ChainLightningModifier { LinkVFXPrefab = linkPrefab } };
+            Gun chainGun = AddGun(401, chain);
+            Projectile chainLive = Live(chainGun, chain, chain.name + "(Clone)", 0);
+            NetworkProjectile chainDescription = plugin.DescribePlayerShot(chainLive);
+            PlayerMeshFrame part33 = new PlayerMeshFrame { shot = chainDescription, part = 33 };
+            Check(chainDescription != null && chainDescription.template == 401
+                && ReferenceEquals(plugin.ResolvePlayerMeshSprite(part33).Collection, trails),
+                "401-part33-link-prefab-resolves");
         }
 
         private static void AlternateBeams()

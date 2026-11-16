@@ -62,9 +62,20 @@ namespace UnityEngine
     public class Material : Object
     {
         public Shader shader = new Shader();
-        public float emission;
-        public bool HasProperty(string name) { return name == "_EmissivePower"; }
-        public float GetFloat(string name) { return emission; }
+        public float emission, blackBullet, emissiveColorPower;
+        public bool hasBlackBullet, hasEmissiveColorPower;
+        public bool HasProperty(string name)
+        {
+            return name == "_EmissivePower" ||
+                (name == "_BlackBullet" && hasBlackBullet) ||
+                (name == "_EmissiveColorPower" && hasEmissiveColorPower);
+        }
+        public float GetFloat(string name)
+        {
+            if (name == "_BlackBullet") return blackBullet;
+            if (name == "_EmissiveColorPower") return emissiveColorPower;
+            return emission;
+        }
         public Color GetColor(string name) { return Color.white; }
     }
     public class MeshRenderer : Component

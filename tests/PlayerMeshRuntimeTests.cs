@@ -300,7 +300,7 @@ public sealed partial class RuntimeSmokeTests
     {
         const int total = 80;
         int count = Math.Min(72, total - start);
-        byte[] packet = Packet(0x79, 56 + count * 14);
+        byte[] packet = Packet(0x79, 64 + count * 14);
         packet[5] = slot; packet[6] = (byte)count;
         packet[7] = (byte)typeof(EtgMultiplayerPlugin).GetField("ProtocolRevision", PickupStatic).GetRawConstantValue();
         Put(packet, 8, BitConverter.GetBytes(id));
@@ -321,7 +321,7 @@ public sealed partial class RuntimeSmokeTests
         Vector2[] uv = source.GetCurrentSpriteDef().uvs;
         for (int i = 0; i < count; i++)
         {
-            int index = start + i, offset = 56 + i * 14;
+            int index = start + i, offset = 64 + i * 14;
             Put(packet, offset, BitConverter.GetBytes((short)(index / 4 * 16 + (index % 2 == 1 ? 16 : 0))));
             Put(packet, offset + 2, BitConverter.GetBytes((short)(index % 4 >= 2 ? 16 : 0)));
             Put(packet, offset + 6, BitConverter.GetBytes((ushort)Mathf.RoundToInt(uv[index % 4].x * 65535f)));
@@ -374,8 +374,15 @@ public sealed partial class RuntimeSmokeTests
                     "player mesh fragments have exact bounded layouts below the UDP fragmentation threshold");
                 byte[] bad = (byte[])first.Clone();
                 Put(bad, 26, BitConverter.GetBytes((ushort)65532));
-                Check(!IsComplete(bad) && !IsComplete(Packet(0x79, 55)),
+                Check(!IsComplete(bad) && !IsComplete(Packet(0x79, 55)) && !IsComplete(Packet(0x79, 63)),
                     "oversized and truncated mesh frames are rejected before allocation");
+                bad = (byte[])first.Clone();
+                bad[55] = 1;
+                Check(!IsComplete(bad), "player mesh header keeps byte 55 reserved");
+                bad = (byte[])first.Clone();
+                bad[21] = 34;
+                Check(!(bool)Invoke("HandlePlayerMesh", bad),
+                    "player mesh parts above 33 are rejected before allocation");
                 int nativeProjectiles = StaticReferenceManager.AllProjectiles.Count;
                 float health = GameManager.Instance.PrimaryPlayer.healthHaver.GetCurrentHealth();
                 int ammo = GameManager.Instance.PrimaryPlayer.CurrentGun.CurrentAmmo;
@@ -426,6 +433,26 @@ public sealed partial class RuntimeSmokeTests
                 Put(bad, 32, BitConverter.GetBytes(float.NaN));
                 Check(!(bool)Invoke("HandlePlayerMesh", bad) && ReferenceEquals(GateValue<object>(remote, "frame"), previous),
                     "non-finite mesh origins cannot partially replace the previous frame");
+                bad = (byte[])second.Clone();
+                Put(bad, 44, BitConverter.GetBytes(float.PositiveInfinity));
+                Check(!(bool)Invoke("HandlePlayerMesh", bad),
+                    "non-finite player mesh emission is rejected");
+                bad = (byte[])second.Clone();
+                Put(bad, 56, BitConverter.GetBytes(float.NaN));
+                Check(!(bool)Invoke("HandlePlayerMesh", bad),
+                    "non-finite part33 black-bullet material values are rejected");
+                bad = (byte[])second.Clone();
+                Put(bad, 60, BitConverter.GetBytes(float.NegativeInfinity));
+                Check(!(bool)Invoke("HandlePlayerMesh", bad),
+                    "non-finite part33 emissive-color material values are rejected");
+                bad = (byte[])second.Clone();
+                Put(bad, 56, BitConverter.GetBytes(50001f));
+                Check(!(bool)Invoke("HandlePlayerMesh", bad),
+                    "part33 black-bullet material values are bounded");
+                bad = (byte[])second.Clone();
+                Put(bad, 60, BitConverter.GetBytes(-50001f));
+                Check(!(bool)Invoke("HandlePlayerMesh", bad),
+                    "part33 emissive-color material values are bounded");
                 bad = (byte[])second.Clone();
                 Put(bad, 36, BitConverter.GetBytes(moved.y + 3f));
                 Check(!(bool)Invoke("HandlePlayerMesh", bad),
