@@ -38,6 +38,7 @@ namespace EtgMultiplayer
             public bool fortune, behavior, animator, spriteAnimator, animationPlaying, forceNonInteractable;
             public string mode = "", clip = "";
             public int animationFrame;
+            public NpcShopBelloState bello;
             public readonly List<NpcShopSlot> slots = new List<NpcShopSlot>();
         }
 
@@ -106,10 +107,15 @@ namespace EtgMultiplayer
         private Dungeon npcShopDungeon;
         private NpcShopRecovery npcShopRestored;
         private bool npcShopRebuilding, npcShopRecoverySetup;
+        private int npcShopPurchasing;
         private tk2dSpriteAnimator npcShopRestoringAnimator;
 
         partial void InstallNpcShopRecoveryHooks(Harmony harmony)
         {
+            foreach (string method in new[] { "Interact", "ForceSteal" })
+                harmony.Patch(AccessTools.Method(typeof(ShopItemController), method),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcShopPurchaseBegin") { priority = Priority.Last },
+                    finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcShopPurchaseEnd"));
             harmony.Patch(AccessTools.Method(typeof(BaseShopController), "DoSetup"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcShopSetupPrefix"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcShopSetupFinished"),
@@ -139,6 +145,33 @@ namespace EtgMultiplayer
             foreach (string method in new string[] { "Start", "OnEnable" })
                 harmony.Patch(AccessTools.Method(typeof(PlayMakerFSM), method),
                     postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcShopFsmEnabled"));
+        }
+
+        public static bool NpcShopPurchaseBegin(PlayerController player, bool __runOriginal, out bool __state)
+        {
+            __state = false;
+            if (!__runOriginal) return false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || !GameManager.HasInstance
+                || GameManager.Instance.IsFoyer || player != GameManager.Instance.PrimaryPlayer) return true;
+            if (plugin.npcShopPurchasing != 0)
+            {
+                __state = true;
+                return true;
+            }
+            if (!plugin.CanUseLocalNpc(player)) return false;
+            plugin.npcShopPurchasing = player.GetInstanceID();
+            __state = true;
+            return true;
+        }
+
+        public static void NpcShopPurchaseEnd(bool __state, Exception __exception)
+        {
+            if (!__state) return;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            plugin.npcShopPurchasing = 0;
+            if (__exception == null) plugin.PersistClientRecovery();
         }
 
         private void RefreshNpcShopDungeon()
@@ -481,6 +514,19 @@ namespace EtgMultiplayer
                 interactableTimer = (float)NpcShopInteractableTimer.GetValue(keeper) };
             BelloBinding bello;
             saved.presentationOwned = belloBindings.TryGetValue(shop, out bello) && bello.PresentationOwned;
+            if (deferred) saved.bello = binding.bello;
+            else if (shop.cat != null && shop.shopkeepFSM.FsmName == "Shopkeeper FSM")
+            {
+                FsmVariables variables = shop.shopkeepFSM.FsmVariables;
+                saved.bello = new NpcShopBelloState {
+                    betrayed = variables.FindFsmBool("IsBetrayed").Value,
+                    idleAnimation = variables.FindFsmString("IdleAnimName").Value,
+                    idleChat = variables.FindFsmString("IdleChatKey").Value,
+                    idleChatStopper = variables.FindFsmString("IdleChatStopperKey").Value,
+                    purchaseAnimation = variables.FindFsmString("PurchaseAnimName").Value,
+                    purchaseChat = variables.FindFsmString("PurchaseChatKey").Value,
+                    talkAnimation = variables.FindFsmString("TalkAnimName").Value };
+            }
             foreach (NpcShopSlotRuntime slot in runtime.slots)
             {
                 ReadNpcShopItem(slot);
@@ -725,6 +771,7 @@ namespace EtgMultiplayer
             if (fsm == null) fsm = shop.shopkeepFSM.gameObject.AddComponent<NpcShopRestoredFsm>();
             fsm.target = shop.shopkeepFSM;
             fsm.mode = saved.mode; fsm.talked = saved.talked; fsm.applied = false;
+            fsm.bello = saved.bello;
             fsm.interactable = saved.interactable; fsm.suppressEvents = saved.suppressEvents;
             fsm.forceNonInteractable = saved.forceNonInteractable; fsm.interactableTimer = saved.interactableTimer;
             if (keeper.IsTalking) HutongGames.PlayMaker.Actions.EndConversation.ForceEndConversation(keeper);
@@ -754,6 +801,8 @@ namespace EtgMultiplayer
                     }
                     else if (saved.state == (byte)BelloShopState.TeleportAway)
                         keeper.aiAnimator.PlayUntilCancelled("button");
+                    else if (saved.bello != null)
+                        keeper.aiAnimator.PlayUntilCancelled(saved.bello.idleAnimation);
                     else
                         AccessTools.Field(typeof(AIAnimator), "m_currentActionState").SetValue(keeper.aiAnimator, null);
                     if (keeper.bulletBank != null)
@@ -790,9 +839,25 @@ namespace EtgMultiplayer
             if (mode != null) mode.Value = saved.mode;
             FsmBool talked = __instance.FsmVariables.FindFsmBool("talkedThisTime");
             if (talked != null) talked.Value = saved.talked;
-            if (__instance.enabled
-                && Array.Exists(__instance.FsmStates, state => state.Name == "Idle")) __instance.Fsm.SetState("Idle");
             TalkDoerLite keeper = __instance.GetComponent<TalkDoerLite>();
+            if (saved.bello != null)
+            {
+                FsmVariables variables = __instance.FsmVariables;
+                variables.FindFsmBool("IsBetrayed").Value = saved.bello.betrayed;
+                variables.FindFsmString("IdleAnimName").Value = saved.bello.idleAnimation;
+                variables.FindFsmString("IdleChatKey").Value = saved.bello.idleChat;
+                variables.FindFsmString("IdleChatStopperKey").Value = saved.bello.idleChatStopper;
+                variables.FindFsmString("PurchaseAnimName").Value = saved.bello.purchaseAnimation;
+                variables.FindFsmString("PurchaseChatKey").Value = saved.bello.purchaseChat;
+                variables.FindFsmString("TalkAnimName").Value = saved.bello.talkAnimation;
+                EtgMultiplayerPlugin plugin = Instance;
+                tk2dSpriteAnimator previous = plugin.npcShopRestoringAnimator;
+                plugin.npcShopRestoringAnimator = keeper.spriteAnimator;
+                try { if (__instance.enabled) __instance.Fsm.SetState("Idlin"); }
+                finally { plugin.npcShopRestoringAnimator = previous; }
+            }
+            else if (__instance.enabled
+                && Array.Exists(__instance.FsmStates, state => state.Name == "Idle")) __instance.Fsm.SetState("Idle");
             keeper.IsInteractable = saved.interactable;
             keeper.SuppressRoomEnterExitEvents = saved.suppressEvents;
             keeper.ForceNonInteractable = saved.forceNonInteractable;
@@ -851,6 +916,17 @@ namespace EtgMultiplayer
             writer.Write(shop.forceNonInteractable); writer.Write(shop.interactableTimer);
             WriteCheckpointString(writer, shop.mode, 128);
             WriteCheckpointString(writer, shop.clip, 128); writer.Write(shop.animationFrame);
+            writer.Write(shop.bello != null);
+            if (shop.bello != null)
+            {
+                writer.Write(shop.bello.betrayed);
+                WriteCheckpointString(writer, shop.bello.idleAnimation, 128);
+                WriteCheckpointString(writer, shop.bello.idleChat, 128);
+                WriteCheckpointString(writer, shop.bello.idleChatStopper, 128);
+                WriteCheckpointString(writer, shop.bello.purchaseAnimation, 128);
+                WriteCheckpointString(writer, shop.bello.purchaseChat, 128);
+                WriteCheckpointString(writer, shop.bello.talkAnimation, 128);
+            }
             writer.Write((ushort)shop.slots.Count);
             foreach (NpcShopSlot slot in shop.slots)
             {
@@ -894,6 +970,11 @@ namespace EtgMultiplayer
                 animationPlaying = ReadCheckpointBool(reader), clipTime = reader.ReadSingle(),
                 forceNonInteractable = ReadCheckpointBool(reader), interactableTimer = reader.ReadSingle(), mode = ReadCheckpointString(reader, 128),
                 clip = ReadCheckpointString(reader, 128), animationFrame = reader.ReadInt32() };
+            if (ReadCheckpointBool(reader))
+                shop.bello = new NpcShopBelloState { betrayed = ReadCheckpointBool(reader),
+                    idleAnimation = ReadCheckpointString(reader, 128), idleChat = ReadCheckpointString(reader, 128),
+                    idleChatStopper = ReadCheckpointString(reader, 128), purchaseAnimation = ReadCheckpointString(reader, 128),
+                    purchaseChat = ReadCheckpointString(reader, 128), talkAnimation = ReadCheckpointString(reader, 128) };
             RequireRecovery(IsFinite(shop.position.x) && IsFinite(shop.position.y) && shop.position.sqrMagnitude < 1e10f
                 && shop.kind <= 8 && shop.kind != 6 && shop.state <= 6 && shop.purchased >= 0 && shop.stolen >= 0 && shop.hits >= 0
                 && shop.firstTypeCount >= 0 && shop.firstTypeCount <= 128
@@ -927,11 +1008,18 @@ namespace EtgMultiplayer
         }
     }
 
+    internal sealed class NpcShopBelloState
+    {
+        public bool betrayed;
+        public string idleAnimation, idleChat, idleChatStopper, purchaseAnimation, purchaseChat, talkAnimation;
+    }
+
     internal sealed class NpcShopRestoredFsm : MonoBehaviour
     {
         public PlayMakerFSM target;
         public string mode;
         public bool talked, applied, interactable, suppressEvents, forceNonInteractable;
         public float interactableTimer;
+        public NpcShopBelloState bello;
     }
 }

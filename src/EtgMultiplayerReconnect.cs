@@ -516,7 +516,7 @@ namespace EtgMultiplayer
         private bool PersistClientRecovery()
         {
             if (!recoveryRuntimeEnabled || !IsClient || !sessionStarted || currentFloorDescriptor == null) return true;
-            if (applyingRecovery || ClientRecoveryBlocked || pendingLocalDrops.Count > 0
+            if (applyingRecovery || npcShopPurchasing != 0 || ClientRecoveryBlocked || pendingLocalDrops.Count > 0
                 || !GameManager.HasInstance || !CanCreateEnemyDummies() || clientLoadingFloor != null
                 || lastFollowedFloor != myFloor || GameManager.Instance.PrimaryPlayer == null
                 || localVitals.sequence == 0 || ParticipantForSlot(0) == Guid.Empty) return false;
