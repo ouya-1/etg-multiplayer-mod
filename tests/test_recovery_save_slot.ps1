@@ -29,6 +29,7 @@ try {
         'EtgMultiplayerReconnect.cs' = @('InitializeRecovery','RecoverySaveSlotLoadedPostfix','RecoverySlotPath',
             'RefreshRecoverySaveSlot','PrepareClientRecovery','ClearClientInventoryPreparation',
             'ClientInventoryPreparation','PrepareRecoveryForFloorLoad')
+        'EtgMultiplayerRestart.cs' = @('RetireSessionRecovery')
         'EtgMultiplayerHostContinuation.cs' = @('InstallHostCheckpointHooks','InitializeHostCheckpoint',
             'BeginHostContinuation','EndHostCheckpoint','HandleHostRestoreChunk','ResetClientHostContinuation',
             'CheckpointGenerationFlagPrefix','CheckpointGenerationStatPrefix')
@@ -40,7 +41,11 @@ try {
         'EtgMultiplayerRecoveryJournal.cs' = @('RecoveryDrop','ClientRecoveryJournal','ValidateClientJournal',
             'EncodeClientJournal','DecodeClientJournal','CaptureClientJournal')
         'EtgMultiplayerRecoveryState.cs' = @('MaxRecoveryBytes','RecoveryMagic','RecoveryFormat',
-            'HostCheckpointFormat','ClientJournalFormat','RequireRecovery','PackRecoveryFile','UnpackRecoveryFile')
+            'HostCheckpointFormat','ClientJournalFormat','RecoveryEquipment','WriteRecoveryEquipment',
+            'ReadRecoveryEquipment','RequireRecovery','PackRecoveryFile','UnpackRecoveryFile')
+        'EtgMultiplayerGunSoulRecovery.cs' = @('GunSoulRecovery','GunSoulPileRecovery','GunSoulBonfireRecovery',
+            'WriteGunSoulRecovery','ReadGunSoulRecovery')
+        'EtgMultiplayerFloors.cs' = @('FloorDescriptor','ValidPastRoute','ValidShortcutRoute','PastSceneNames','IsPastScene')
         'EtgMultiplayerCurrency.cs' = @('RecoveryKindIncome')
         'EtgMultiplayerNpcHostJournal.cs' = @('RecoveryKindNpcHost','NpcHostJournalFormat')
     }
@@ -97,8 +102,9 @@ try {
         'returning-to-original-slot-retains-own-continue-records','same-slot-journal-admitted-for-current-host-connection',
         'same-slot-journal-prepares-inventory-before-floor-load','initialization-after-native-load-uses-ready-slot',
         'role-and-native-slot-form-distinct-paths','checkpoint-player-rejects-out-of-range-native-slot',
-        'client-journal-rejects-out-of-range-native-slot','host-file-format-twelve','client-file-format-twelve',
+        'client-journal-rejects-out-of-range-native-slot','host-file-format-fifteen','client-file-format-sixteen',
         'income-file-format-ten-unchanged','npc-file-format-two-unchanged','old-unscoped-formats-are-not-inferred-or-migrated',
+        'framing-only-cj12-through14-admitted-cj15-and-hcp14-refused',
         'client-file-mismatched-slot-rejected-before-admission','mismatched-client-record-cannot-reach-inventory-preparation',
         'host-continue-mismatched-slot-rejected-before-assets-or-write','ending-old-host-checkpoint-writes-its-original-slot',
         'same-slot-host-continue-keeps-existing-continuation','host-a-client-b-is-legal-and-preserves-both-native-slots',

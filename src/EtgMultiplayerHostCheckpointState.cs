@@ -25,6 +25,7 @@ namespace EtgMultiplayer
             public byte slot;
             public SaveManager.SaveSlot nativeSaveSlot;
             public RecoveryInventory inventory;
+            public GunSoulRecovery gunSoul;
             public PlayerVitals vitals;
             public GameStats sessionStats, savedStats;
             public readonly HashSet<int> synergies = new HashSet<int>();
@@ -199,6 +200,7 @@ namespace EtgMultiplayer
             {
                 writer.Write(player.identity.ToByteArray()); writer.Write(player.slot); writer.Write((byte)player.nativeSaveSlot);
                 writer.Write(inventory.Length); writer.Write(inventory); writer.Write(vitals);
+                WriteGunSoulRecovery(writer, player.gunSoul);
                 WriteCheckpointStats(writer, player.sessionStats);
                 WriteCheckpointStats(writer, player.savedStats);
                 List<int> synergies = new List<int>(player.synergies);
@@ -232,6 +234,7 @@ namespace EtgMultiplayer
                     byte[] vitals = ReadCheckpointBytes(reader, VitalsRecordSize);
                     RequireRecovery(vitals[0] == player.slot, "Checkpoint life record has the wrong owner.");
                     player.vitals = ReadVitalsRecord(vitals, 0);
+                    player.gunSoul = ReadGunSoulRecovery(reader);
                     player.sessionStats = ReadCheckpointStats(reader); player.savedStats = ReadCheckpointStats(reader);
                     int count = reader.ReadUInt16();
                     RequireRecovery(count <= 4096, "Too many saved synergies.");
@@ -268,6 +271,7 @@ namespace EtgMultiplayer
                 result.npcContributions.AddRange(CaptureNpcContributions(result.inventory));
                 result.npcTransactions = CaptureLocalNpcTrades();
             }
+            result.gunSoul = CaptureGunSoulRecovery(player, CaptureGunSoulPersonalSequence());
             PixelCollider hitbox = player.specRigidbody.HitboxPixelCollider;
             result.vitals = new PlayerVitals {
                 sequence = Math.Max(1u, newRun ? 1u : localVitals.sequence + 1),

@@ -546,8 +546,9 @@ namespace EtgMultiplayer
             Case("batch-nine", delegate { Batch(9); });
             Case("gates", Gates);
             Case("arm-b", ArmB);
-            Case("compat", delegate { Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 285
-                && PluginVersion == "0.285.0", "compatibility 285 retains wire255"); });
+            Case("compat", delegate { Check(WireProtocol.Revision == 255
+                && PluginVersion == "0." + WireProtocol.CompatibilityRevision + ".0",
+                "compatibility generation matches wire255"); });
             Console.WriteLine("EXPLOSION1007 SUMMARY cases=" + cases + " checks=" + checks + " failures=" + failures + " errors=" + crashed);
             return failures == 0 ? 0 : 1;
         }

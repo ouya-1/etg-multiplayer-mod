@@ -157,10 +157,14 @@ OpeningTransport尚无manualPeer时F9原可改UDP，旧有效Connected再绑定S
 
 #1110修正双peer/真实IsClient夹具后为19/2，幸存Blank请求ACK错误暴露#1122/PR1123：内部Txn Accepted2/Executed4/Aborted5不能直接充当wire ACK1/2/0。窄修映射已11/0及旧caller97/0、两负控7/3具名失败，含Ox/相机最终508源编译及独核完成，3/3仅源码离线；1110组合19/0待最终独核，旧19/2不改写。[ACK证据](evidence-flow1122-20261115/verification.md)。#1117/PR1121个人枪魂快照与#1118/PR1127世界历史均0/4；集成树`etgm-flow-gunsoul-integration-20261115`正接CJ16/动态房间拓扑→历史→原事务/当前NPC→个人结果，首个510源编译过，未当整链通过。同层早装库存违反原事务预检已撤，未执行测试或作为接受候选。
 
-下一步完成1119、1122与1110组合交付，继续枪魂两票、英雄/全灭及Steam保存退出/旧局加入；整体审计未完。普通ExitController只有独立资源prefab、未找到正式放置/加载链，暂不改；教程出口是已受管电梯/前厅门，故障箱Open已有提前接管。未实施范围不提前开无修复PR的Issue。
+下一步继续枪魂两票、英雄/全灭及Steam保存退出/旧局加入；1119/1122/1110已合关，整体审计未完。普通ExitController只有独立资源prefab、未找到正式放置/加载链，暂不改；教程出口是已受管电梯/前厅门，故障箱Open已有提前接管。未实施范围不提前开无修复PR的Issue。
 
 ### #1110 / PR1111：同局重连保Blank/Death接收账本
 
 两条主机本层流均origin0且发送序号不随接收者重连改变。`4d1ce858`去同局重连的`blankStreams.DropAll`，保Blank接收/待办和Death hold/游标；真实换层/换局及非零请求域退休保持。初轮18/0但三个夹具弱点（假IsClient、单peer、仅参数host错误）经纠正。r2实际19/2，暴露#1122真实ACK映射；修复组合r3为19/0，drop-all 19/11、host-generation 19/2、adapter-host 19/1均命中具名目标，完整508源0错103警告。Pascal最终独核无阻断，旧r1/r2保留。[证据与端点](evidence-flow1110-20261116/verification.md)。
 
 游戏父目录及其祖先未发现AGENTS.md；已使用仓库现行规则和PowerShell7禁profile。新工作树CodeGraph未初始化，查询明确失败后转源码检索；未改`.codegraph`。工作树含既有tracked local输入，作为活跃审计工作树保留，未自行删除或启动历史清理。
+
+### #1117/#1118 / PR1133：枪魂个人与世界恢复集成
+
+候选313，CJ16/HCP15，已合最新390范围伤害主线。修未选中waiting卡恢复、本人复活后仍倒地及保护/生命交接、同tick后继结果漏落点、live阶段重复治疗/落地和ghost外观残留、原489实例取回被旧退役标记阻止；独核另发现断线旧plan使主Tick跳过Hello，已交接至现有世界恢复。真实helper/live/断线组合216/0、world接收回放86/0、私人原生取回41/0、online真实ACK18/0、历史schema171/0、商店182/0、save-slot44/0及具名负控；旧FAIL/BLOCKED保留。[详细边界与证据](evidence-gunsoul1117-1118-20261116/verification.md)。两票0/4（+0），实机未验，安装271不动。

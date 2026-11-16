@@ -216,6 +216,7 @@ namespace EtgMultiplayer
             Action validate = delegate { RequireClientRecoveryCompletion(completion); };
             if (authoritative != null
                 && !clientRecoveryArkFactoryReset
+                && clientGunSoulRecoverySequence == 0
                 && unchecked((int)(authoritative.sequence - completion.before.sequence)) > 0)
             {
                 SetClientRecoveryHealth(completion, authoritative.health);
@@ -287,6 +288,12 @@ namespace EtgMultiplayer
                     && completion.after.deaths == journal.vitals.deaths
                     && life.deaths <= journal.vitals.deaths && life.revivedDeaths < journal.vitals.deaths;
                 completion.after.flags = (byte)((completion.after.flags & ~4) | (cloneWaiting ? 4 : 0));
+                bool gunSoulWaiting = completion.nextDowned && journal.gunSoul != null && journal.gunSoul.waiting
+                    && journal.floor == completion.handshake.floor
+                    && completion.before.deaths == journal.vitals.deaths
+                    && completion.after.deaths == journal.vitals.deaths
+                    && life.deaths <= journal.vitals.deaths && life.revivedDeaths < journal.vitals.deaths;
+                completion.after.flags = (byte)((completion.after.flags & ~32) | (gunSoulWaiting ? 32 : 0));
             }
             completion.completedAt = Time.unscaledTime;
             validate();
@@ -305,6 +312,7 @@ namespace EtgMultiplayer
             completion.player.DeathsThisRun = completion.after.deaths;
             localDowned = completion.nextDowned;
             if (completion.journalReceipt != null) localCloneWaiting = (completion.after.flags & 4) != 0;
+            if (completion.journalReceipt != null) localGunSoulWaiting = (completion.after.flags & 32) != 0;
             if (completion.nextDowned)
             {
                 localDownAnchor = completion.lifeBefore.anchor;
@@ -338,6 +346,7 @@ namespace EtgMultiplayer
             clientRecoveryCompletedEpoch = sessionEpoch;
             pendingClientJournal = null;
             clientRecoveryHandshake = null;
+            CompleteGunSoulWorldRecovery();
             vitalsSendTimer = 0f;
             completion.completed = true;
             clientRecoveryCompletions.Remove(completion.player);
