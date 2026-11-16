@@ -3413,7 +3413,7 @@ namespace EtgMultiplayer
 
         // E7: queue the recent removals once for a peer that just came back.
         // W-1 之后**死亡描述符不再需要这里补播**：重连/晚加入的 peer 其水位被清
-        // （`ForgetDeathAckForSlot` / 重连 `blankStreams.DropAll()`），主机的水位补发会把环内
+        // （`ForgetDeathAckForSlot`），主机的水位补发会把环内
         // 15s 的全部死亡按缺口重新推给它 —— 比"补播一次"更强（按缺口补，不是盲目重放）。
         // 这里只剩移除包的 E7 补播（移除包仍走 P3-2 的有界重发族，本批未迁流）。
         public void ReplayRecentDeathDescriptors()
