@@ -65,15 +65,15 @@
 
 补读其余21个bundle后，NPC前缀索引新增31个FSM对象/57动作类；另按真实TalkDoerLite组件扫描安装bundle，定位112个绑定，包含8个非NPC前缀对象。唯一未解析脚本引用为brave_resources_001的unity default resources外部资源，不冒完整覆盖。资产名称/数量仅导航；教程链、矿洞Manfred决斗与鼠偷取仍逐处核真实触发和现役消费者。Past控制器已有专用接管，不能因通用NPC表无名字报缺陷。详见[外围记录](evidence-npc-audit-20261115/peripheral-services.md)。主线已正常接入并行PR1080（`2fe41037`，compat301），未重复任何旧测试。
 
-商店#1101/PR1103为0/4，502源编译过。首All23case123项/行为0失败但infra1保留；Codec定向8/0及五有效负控完成。修货单断言、Transform模型及初始化/Bello重选/未Started FSM覆盖后，新Review五组43/0、十有效负控、夹具独核完成。产品另有两个确定阻断：满active购买自动Drop内过早Persist留混合快照，Bello真实Idlin/IsBetrayed六字符串和gun_idle未正确恢复；正由作者窄修，不加未证Start死锁防护。Blockner各503/510/最终511构建分别绑定真实组合，不重复已完成148/16；PR1107在30d1d182合入，源码与最后已编译d5e01eaa无差异。当前NPC二十七票合关，不是全量分母。
+商店#1101/PR1103已合入main c29c4178（最终head a6018b16），源码/夹具/负控/编译范围接受，票面保持**0/4**、实机未验。最终Review 7case/54检查0失败、PurchaseBoundary 7/0、BelloState 4/0；PurchaseEarlyPersist 1/7/5与BelloStringLost 1/4/2均命中目标，完整编译513源/0诊断/103警告。首All 23case/123项、infra1及Codec阶段修前结果保留；Bello夹具不证明真实Shopkeeper FSM资源图，最终schema/旧writer未验。Blockner各503/510/最终511构建分别绑定真实组合，不重复已完成148/16；PR1107在30d1d182合入，源码与最后已编译d5e01eaa无差异。当前NPC二十八票合关，不是全量分母。
 
 继续确认Winchester、Lost、Synergrace和医生本人服务同层新进程缺口，实际FSM和正常反例见[外围记录](evidence-npc-audit-20261115/peripheral-services.md)。Winchester进入具名隔离实现，末发/结算仍须明确恢复边界；其它服务待最小完整候选后配Issue/PR，不将来源或旁观显示已验误作本人服务恢复已验。教程及鼠偷取审查继续，整体未完成。
 
 已为Winchester缺链建立[#1126](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1126)，验收限定为付款阶段/四靶状态/房型反弹参数/结算与奖励终态四项；对应修复PR待隔离实现，不以库存恢复或重新开始小游戏代替。
 
-教程正常可达链的下一最小候选已建立（本地未提交，`refs #10`）：主机原生`HealthHaver.FinalizeDeath`仅在`InTutorial`且非玩家时，按实际`NPC_Tutorial_Knight_007_boss`所在房间发一条具名`enemyKilled`事件（0x6D，Event/ReliableNoNagle，20B，房间origin+host seq）；客机只对本地同房、同`NPC_Tutorial_Knight_007_boss`、同`Tutorial Knight 003 pits`且当前`Wait For Fight End`的FSM应用一次，按seq去重并保留先到未绑定事件。主机不重放本地事件，客机不重放副本死亡，普通`roomCleared`不改。夹具/runner设计见[测试说明](../../tests/NpcTutorialKillSources.md)；本轮未编译、未执行、未验收，实机与真实房间origin/FSM时序仍缺证。
+教程骑士#1136/PR1137已合入main 70514766（最终head e113b05b，产品2e1114f8），源码3/3、实机未验。主机原生`HealthHaver.FinalizeDeath`仅在`InTutorial`、真实session且非玩家时，按实际`NPC_Tutorial_Knight_007_boss`所在房间发一次`enemyKilled`（0x6D，Event/ReliableNoNagle，20B，房间origin+host seq）；客机只对本地同房、同007、同`Tutorial Knight 003 pits`且当前`Wait For Fight End`的FSM应用一次。旧重复seq不清更高pending，applied后可暂存更高新包并在回Wait后消费一次，非会话捕获不耗seq；主机不重放本地事件，客机不重放副本死亡，普通`roomCleared`不改。最终12case/77检查/0失败/0错误、8条负控行为拒绝、515源/0诊断/103警告；首版24f07a35的12/65与独立REJECT保留。真实Unity/PlayMaker状态时序、动画/对白/门链、Steam/UDP及四人教程未验，详见[测试说明](../../tests/NpcTutorialKillSources.md)。
 
-鼠戒替换未领个人奖励新票#1128/WIP PR1129：原生HandleGrabby从prefab另生物品丢本人来源，主机会全队重掷、客机未领枪会被Drop/grounded链销毁；非枪不套该即时链。f628fbd3仅23行沿原SpawnInternal传目标合法来源，保原戒指消耗/同品质选择/统计与领取后分享。实际资产/IL独核、508源完整编译0错103警告完成，0/3待独立新机制夹具；不改共有物既有防鼠。医生本人正常/进行中服务恢复另隔离实现，来源及旁观显示已验范围不改。
+鼠戒替换未领个人奖励#1128/PR1129已合入main 365f4246，源码/夹具/编译范围接受，票面**3/3**、实机未验：原生HandleGrabby从prefab另生物品丢本人来源，主机会全队重掷、客机未领枪会被Drop/grounded链销毁；非枪不套该即时链。f628fbd3仅23行沿原SpawnInternal传目标合法来源，保原戒指消耗/同品质选择/统计与领取后分享。定向16/204/0/0，完整编译511源/18引用/63PNG/0诊断/103警告；独立接受仅限夹具/Harmony/IL，未执行真实Unity/FSM、随机奖励、物理和网络。不改共有物既有防鼠。医生本人正常/进行中服务恢复另隔离实现，来源及旁观显示已验范围不改。
 
 r1夹具归因已用保留scratch与当前文件直接diff确认：旧全局协程计数混入源箱动画，销毁源箱未停止它；新版按MonoBehaviour owner计数、销毁时取消源协程，并检查载体实际m_isSpawning。产品未加guard；新执行待回，不以模型修正倒改r1失败。
 

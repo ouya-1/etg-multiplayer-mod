@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-[武器](weapon-special-projectile-audit-20261115.md)链电/连线/LifeOrb源码已合，实机未验；连线专用夹具缺证。保667/987。[NPC](npc-interaction-audit-20261115.md)含Blockner；商店/Winchester/鼠戒续审。[流程](multiplayer-flow-audit-20261115.md)换房/Steam1119/ACK1122已合；广播1110待合，枪魂PR1133待测。五FAIL/旧252/49/广播19/2保。源码311，全量未完、实机未验，安装271。
+[武器](weapon-special-projectile-audit-20261115.md)链电/连线/LifeOrb源码已合，实机未验；连线专用夹具缺证。保667/987。[NPC](npc-interaction-audit-20261115.md)二十八票合关，含Blockner、商店1101、教程1136、鼠戒1128；商店0/4、鼠戒与教程3/3，实机/schema未验，续Winchester/Synergrace。[流程](multiplayer-flow-audit-20261115.md)换房/Steam1119/ACK1122已合；广播1110待合，枪魂PR1133待测。五FAIL/旧252/49/广播19/2保。源码315，全量未完、实机未验，安装271。
