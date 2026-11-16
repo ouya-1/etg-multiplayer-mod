@@ -105,11 +105,24 @@ namespace EtgMultiplayer
             {
                 RecoverCoopPitFall(player);
                 RestoreCoopStatusLayer(player);
+                if (IsClient)
+                {
+                    ClearGunSoulRecoveryRevival();
+                    gunSoulRecoveryRevival = new GunSoulRecoveryRevival {
+                        player = player, data = GameManager.Instance.Dungeon.data,
+                        deaths = plan.frame.deaths, floor = myFloor, epoch = sessionEpoch,
+                        sequence = plan.frame.sequence };
+                }
+                PlayerController previousPlayer = cookieRevivingPlayer;
+                GunSoulRecoveryRevival previousRevival = startingGunSoulRecoveryRevival;
                 cookieRevivingPlayer = player;
+                startingGunSoulRecoveryRevival = IsClient ? gunSoulRecoveryRevival : null;
                 try { AccessTools.Method(typeof(PlayerController), "ContinueDarkSoulResetCoop").Invoke(player, null); }
-                finally { cookieRevivingPlayer = null; }
-                gunSoulPreparedPlayer = player;
-                gunSoulPreparedSequence = plan.frame.sequence;
+                finally
+                {
+                    cookieRevivingPlayer = previousPlayer;
+                    startingGunSoulRecoveryRevival = previousRevival;
+                }
                 player.CurrentInputState = PlayerInputState.NoInput;
             }
             plan.localReady = pendingGunSoulBonfire == null;

@@ -56,7 +56,12 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return player.DropPassiveItem(item);
             plugin.droppingGunSoulIntoPile = true;
-            try { return player.DropPassiveItem(item); }
+            try
+            {
+                DebrisObject dropped = player.DropPassiveItem(item);
+                if (dropped != null) plugin.retiredPickupObjects.Remove(item.GetInstanceID());
+                return dropped;
+            }
             finally { plugin.droppingGunSoulIntoPile = false; }
         }
     }

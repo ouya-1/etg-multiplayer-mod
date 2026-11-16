@@ -56,8 +56,6 @@ namespace EtgMultiplayer
         private IEnumerator gunSoulWorldRecoveryRoutine;
         private uint gunSoulWorldObjectSequence, gunSoulWorldHistoryApplied, gunSoulPersonalSequence;
         private uint gunSoulWorldOnlineStartSequence;
-        private PlayerController gunSoulPreparedPlayer;
-        private uint gunSoulPreparedSequence;
         private GunSoulRecovery gunSoulOnlineRevival;
         private bool gunSoulWorldRecovering, gunSoulWorldRecoveryReady, gunSoulWorldOnlineResultApplied;
         private bool gunSoulOnlineRevivalFailed;
@@ -68,8 +66,6 @@ namespace EtgMultiplayer
         private void RestoreGunSoulPersonalSequence(uint sequence)
         {
             gunSoulPersonalSequence = sequence;
-            gunSoulPreparedPlayer = null;
-            gunSoulPreparedSequence = 0;
         }
 
         private void CommitGunSoulRecoveryRevival(uint sequence) { gunSoulPersonalSequence = sequence; }
@@ -567,8 +563,6 @@ namespace EtgMultiplayer
             gunSoulWorldReceipts.Clear();
             gunSoulRecoveryResults.Clear();
             gunSoulWorldObjectSequence = gunSoulWorldHistoryApplied = gunSoulPersonalSequence = 0;
-            gunSoulPreparedPlayer = null;
-            gunSoulPreparedSequence = 0;
             gunSoulOnlineRevival = null;
             gunSoulOnlineRevivalFailed = false;
             CompleteGunSoulWorldRecovery();

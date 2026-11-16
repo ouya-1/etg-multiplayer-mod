@@ -5,6 +5,7 @@ using UnityEngine;
 namespace Dungeonator { }
 namespace UnityEngine
 {
+    public struct Vector2 { public static Vector2 zero { get { return new Vector2(); } } }
     public struct Vector3
     {
         public float x, y, z;
@@ -18,18 +19,31 @@ namespace UnityEngine
 public sealed class HealthHaver
 {
     public float CursedMaximum, Armor=1;
+    public bool PreventAllDamage=true;
     public float GetCurrentHealth() { return 2; }
     public float GetMaxHealth() { return 3; }
+}
+public sealed class SpeculativeRigidbody { public Vector2 Velocity; }
+public sealed class Gun
+{
+    public bool IsPreppedForThrow;
+    public object CurrentOwner;
+    public void CeaseAttack(bool suppress) { throw new NotSupportedException(); }
 }
 public sealed class PlayerController
 {
     public readonly Transform transform=new Transform();
     public readonly HealthHaver healthHaver=new HealthHaver();
+    public readonly SpeculativeRigidbody specRigidbody=new SpeculativeRigidbody();
+    public Gun CurrentGun;
+    public bool inputLocked;
     public bool IsDarkSoulsHollow, IsFalling;
     public int moves;
     public int GetInstanceID() { return 7; }
     public void Reinitialize() { moves++; }
     public void ForceChangeRoom(object room) { }
+    public void SetInputOverride(string name) { inputLocked=true; }
+    public void ClearInputOverride(string name) { inputLocked=false; }
 }
 public sealed class GameManager
 {
@@ -68,6 +82,22 @@ namespace EtgMultiplayer
         private PlayerController coopProtectedPlayer;
         private int coopProtectedPlayerId;
         private bool recoverySavedPreventDamage=true,coopSavedPreventDamage;
+        private const string RecoveryInput="recovery";
+        private PlayerController recoveryProtectedPlayer;
+        private long recoveryCeaseSkipped,recoveryCeaseFailures;
+        private bool DebugModeEnabled,DebugGodModeSelected;
+        private readonly HashSet<PlayerController> godModePlayers=new HashSet<PlayerController>();
+        private uint localBonfireSequence;
+        private byte[] pendingGunSoulBonfire;
+        private object gunSoulWorldPendingLive;
+        private GunSoulResetWire.Frame gunSoulWorldEnd;
+        private GunSoulResetPlan gunSoulReset;
+        private int persists;
+        private sealed class GunSoulResetPlan
+        {
+            public GunSoulResetWire.Frame frame;
+            public readonly Dictionary<int,byte> receipts=new Dictionary<int,byte>();
+        }
         private readonly object currentFloorDescriptor=new object();
         private uint drillRoomAppliedSequence;
         private readonly List<GunSoulResetWire.Frame> gunSoulRecoveryResults=new List<GunSoulResetWire.Frame>();
@@ -99,13 +129,16 @@ namespace EtgMultiplayer
                 public Guid participant;
                 public int deaths;
                 public byte members=2;
+                public byte phase;
                 public short cellX,cellY;
             }
         }
         private uint? GunSoulWorldRecoveryTopologyCut { get { return null; } }
         private void TickGunSoulWorldRecovery(bool personalReady,bool topologyReady) { }
         private bool NativeFloorReady(object descriptor) { return true; }
-        private void ProtectForRecovery() { }
+        private void LogBoth(string message) { throw new NotSupportedException(message); }
+        private void HandleGunSoulWorldRequest(byte[] packet,int slot) { throw new NotSupportedException(); }
+        private void PersistClientRecovery() { persists++; }
         private void ReleaseGhostCorpse(int slot) { corpseReleases++; }
         private void SendWorldPacket(byte[] packet,int target) { sent.Add((byte[])packet.Clone()); }
         private void ApplyCoopDowningNative(PlayerController player,Action validate) { ghostApplications++; }
@@ -169,6 +202,18 @@ namespace EtgMultiplayer
                 &&!own.recoverySavedPreventDamage,"completed revival retires ghost ownership and protection snapshot");
             Check(own.localVitals.health==2&&own.localVitals.maximum==3&&own.localVitals.armor==1
                 &&own.localVitals.flags==0,"completed revival publishes native vitals without dead eligibility flags");
+            PlayerController revived=GameManager.Instance.PrimaryPlayer;
+            Check(revived.inputLocked&&revived.healthHaver.PreventAllDamage&&own.gunSoulWorldRecovering,
+                "local completion keeps real input and damage protection until phase3 acknowledgement");
+            byte[] staleReceipt=(byte[])own.sent[0].Clone();staleReceipt[8]--;
+            own.HandleGunSoulAck(staleReceipt,1);
+            Check(own.gunSoulWorldRecovering&&revived.inputLocked&&own.persists==0,
+                "stale phase3 receipt cannot release recovery protection");
+            own.HandleGunSoulAck(own.sent[0],1);
+            Check(!own.gunSoulWorldRecovering&&!revived.inputLocked&&!revived.healthHaver.PreventAllDamage
+                &&own.persists==1,"matching phase3 receipt releases original damage and input protection");
+            own.HandleGunSoulAck(own.sent[0],1);
+            Check(own.persists==1,"duplicate phase3 receipt does not publish again");
 
             cases++;
             EtgMultiplayerPlugin afterOwn=Fixture();
@@ -201,6 +246,14 @@ namespace EtgMultiplayer
             Check(clearedWaiting.helperCalls==1&&clearedWaiting.gunSoulPersonalSequence==5
                 &&!clearedWaiting.localDowned&&clearedWaiting.sent.Count==1,
                 "unconsumed own result revives even after local waiting was cleared");
+
+            cases++;
+            EtgMultiplayerPlugin protectedBeforeDeath=Fixture();protectedBeforeDeath.coopSavedPreventDamage=true;
+            protectedBeforeDeath.gunSoulRecoveryResults.Add(Result(5,protectedBeforeDeath.participantId,10,11));
+            protectedBeforeDeath.helperReady=true;protectedBeforeDeath.TickGunSoulOnlineRecovery();
+            protectedBeforeDeath.HandleGunSoulAck(protectedBeforeDeath.sent[0],1);
+            Check(GameManager.Instance.PrimaryPlayer.healthHaver.PreventAllDamage
+                &&!GameManager.Instance.PrimaryPlayer.inputLocked,"phase3 preserves pre-death damage protection");
 
             cases++;
             EtgMultiplayerPlugin checkpoint=Fixture();checkpoint.clientHostResumeRequired=true;

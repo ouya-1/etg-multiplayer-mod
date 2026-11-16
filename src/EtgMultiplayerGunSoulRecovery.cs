@@ -65,7 +65,7 @@ namespace EtgMultiplayer
             public uint epoch, sequence;
             public Vector3 position;
             public GunSoulRecoveryNativeIterator resurrection, landing;
-            public bool completed, failed;
+            public bool resultPrepared, completed, failed;
         }
 
         private sealed class GunSoulRecoveryNativeIterator : IEnumerator, IDisposable
@@ -366,13 +366,18 @@ namespace EtgMultiplayer
             appliedSequence = 0;
             GunSoulRecoveryRevival revival = gunSoulRecoveryRevival;
             if (revival != null && (!GunSoulRecoveryRevivalCurrent(revival)
-                || revival.saved != saved || revival.deaths != journalDeaths || revival.floor != journalFloor
+                || (revival.saved != null && revival.saved != saved) || revival.deaths != journalDeaths || revival.floor != journalFloor
                 || revival.sequence != requestedSequence))
             {
                 ClearGunSoulRecoveryRevival();
                 revival = null;
             }
             if (saved == null || journalFloor != myFloor) return true;
+            if (revival != null && revival.saved == null)
+            {
+                revival.saved = saved;
+                revival.position = requestedPosition;
+            }
             if (revival != null && revival.failed) return false;
             if (revival != null && revival.completed)
             {
@@ -408,7 +413,7 @@ namespace EtgMultiplayer
                     RequireRecovery(revival.resurrection != null, "Gun Soul native resurrection was not observed.");
                 }
                 if (revival.failed || !revival.resurrection.completed) return false;
-                if (revival.landing == null)
+                if (!revival.resultPrepared)
                 {
                     PlayerController player = revival.player;
                     pendingTeleporterJournalPosition = null;
@@ -419,6 +424,11 @@ namespace EtgMultiplayer
                     player.HandleDarkSoulsHollowTransition(saved.hollow || saved.pendingCursedMaximum > 0);
                     if (player.characterIdentity == PlayableCharacters.Robot) player.healthHaver.Armor = 2f;
                     GameManager.Instance.MainCameraController.ForceToPlayerPosition(player);
+                    revival.resultPrepared = true;
+                }
+                if (revival.landing == null)
+                {
+                    PlayerController player = revival.player;
                     IEnumerator native = (IEnumerator)AccessTools.Method(typeof(PlayerController), "HandleFallSpawn")
                         .Invoke(player, new object[] { 0f });
                     revival.landing = new GunSoulRecoveryNativeIterator(this, revival, native);

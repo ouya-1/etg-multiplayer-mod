@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -325,8 +326,18 @@ namespace EtgMultiplayer
         public static void GunSoulResetFallSpawn(PlayerController player, float delay)
         {
             EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.IsClient && plugin.gunSoulReset != null && plugin.gunSoulReset.running)
+            {
+                if (plugin.gunSoulReset.frame.selected != plugin.mySlot) return;
+                GunSoulRecoveryRevival revival = plugin.gunSoulRecoveryRevival;
+                IEnumerator native = (IEnumerator)AccessTools.Method(typeof(PlayerController), "HandleFallSpawn")
+                    .Invoke(player, new object[] { delay });
+                revival.landing = new GunSoulRecoveryNativeIterator(plugin, revival, native);
+                player.StartCoroutine(revival.landing);
+                return;
+            }
             if (plugin == null || plugin.gunSoulReset == null || !plugin.gunSoulReset.running
-                || plugin.gunSoulReset.frame.selected == (plugin.IsClient ? plugin.mySlot : 0)) player.DoInitialFallSpawn(delay);
+                || plugin.gunSoulReset.frame.selected == 0) player.DoInitialFallSpawn(delay);
         }
 
         public static void GunSoulResetFade(Pixelator pixelator, float duration, bool reverse, float hold)

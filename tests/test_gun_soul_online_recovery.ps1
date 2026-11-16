@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$SourceDirectory,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('none','old-result','unselected-wait','downed-retained','stale-vitals','waiting-gated')][string]$NegativeControl = 'none'
+    [ValidateSet('none','old-result','unselected-wait','downed-retained','stale-vitals','waiting-gated','protection-baseline-lost')][string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'POWERSHELL_7_REQUIRED' }
@@ -44,6 +44,10 @@ try {
     }
     $members = [Collections.Generic.List[string]]::new()
     $members.Add((Read-Member $worldSource 'TickGunSoulOnlineRecovery'))
+    $members.Add((Read-Member $worldSource 'CompleteGunSoulWorldRecovery'))
+    $members.Add((Read-Member (Join-Path $source 'src/EtgMultiplayerReconnect.cs') 'ProtectForRecovery'))
+    $members.Add((Read-Member (Join-Path $source 'src/EtgMultiplayerReconnect.cs') 'ReleaseRecoveryProtection'))
+    $members.Add((Read-Member (Join-Path $source 'src/EtgMultiplayerGunSoulReset.cs') 'HandleGunSoulAck'))
     [IO.File]::WriteAllText($mutationPath, $members[0], [Text.UTF8Encoding]::new($false))
     if ($NegativeControl -ne 'none') {
         $text = $members[0]
@@ -53,6 +57,7 @@ try {
             'downed-retained' = @('localDowned = false;', 'localDowned = true;', 'completed own revival is not made ghost by later result')
             'stale-vitals' = @('localVitals.flags = (byte)(player.IsFalling ? 2 : 0);', 'localVitals.flags = 61;', 'completed revival publishes native vitals without dead eligibility flags')
             'waiting-gated' = @('bool revivalPending = ownResult != null;', 'bool revivalPending = localGunSoulWaiting && ownResult != null;', 'unconsumed own result revives even after local waiting was cleared')
+            'protection-baseline-lost' = @('recoverySavedPreventDamage = coopSavedPreventDamage;', 'recoverySavedPreventDamage = true;', 'matching phase3 receipt releases original damage and input protection')
         }
         $change = $changes[$NegativeControl]
         $needle = $change[0]
@@ -82,7 +87,7 @@ try {
     $result.cases = [int]$summary.Groups[1].Value
     $result.checks = [int]$summary.Groups[2].Value
     $result.failures = [int]$summary.Groups[3].Value
-    if ($result.cases -ne 7 -or $result.checks -ne 13 -or ($run -match '^FAIL harness:')) { throw 'CLR_CASES_INCOMPLETE' }
+    if ($result.cases -ne 8 -or $result.checks -ne 18 -or ($run -match '^FAIL harness:')) { throw 'CLR_CASES_INCOMPLETE' }
     if ($NegativeControl -eq 'none') {
         if ($result.testExit -ne 0 -or $result.failures -ne 0) { throw 'CLR_BEHAVIOR_FAILED' }
     } else {
