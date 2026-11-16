@@ -8,6 +8,8 @@ runner 日常默认读取其所在仓库的当前 `src`，`SourceRevision` 默�
 
 初版测试提交 `1fe20c46` 包含 `PickupOutcomeEligibilityTests.cs`、`test_pickup_outcome_eligibility.ps1`、本文，以及 `RainbowLootTests.cs` 和 `NpcJailKeyTests.cs` 的接线。此次修正只改 Outcome 用例与本文，runner、产品和其他夹具保持原样。修正后重新冻结交 Locke；编辑者未运行编译、行为或实机，修正版没有测试通过结论。
 
+跨层假设修正版为 `6e353473`。后续 S1 清物小补单独提交，不改其既有断言：同 Guid 显式离局重入后，先经真实 TrackPickup 登记一个可见地面副本，再接无资格 slot255 包，新增三项检查分别确认接包前对象/索引存在、接包后 netPickupsById 与 netPickupsByObject 注销、同一对象 destroyed/active 状态及 outcome 引用释放。销毁与显隐观察仍属于夹具对象边界，不宣称 Unity 原生销毁实测。增补前未发现相关 runner、编译器或测试进程；版本与旧结果分开保留，仅交 Locke 重跑受影响当前用例集及必要旧控。
+
 ## 真实调用链与关键场景
 
 runner 按 AST 投影72个真实产品成员，覆盖主机 `HandlePickupClaim → CommitHostPickup → SendPickupOutcomePacket`、`ReleaseDepartedSeat`、重复 claim 与 `TickSharedPickups` 周期重发、客户端 `HandlePickupRemove → Enqueue/DrainDeferredPickupOutcomes → FinishClientPickupOutcome`、`HandlePickupAck`，以及真实 `ApplySpreadAmmoToTeammate`、codec、包构造、对象登记/移除、会话重置和 sale 延迟移除。所有场景先由真实主机提交生成 outcome，不直接构造客户端 outcome 来代替整链。

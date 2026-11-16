@@ -255,7 +255,19 @@ namespace EtgMultiplayer
             host.Activate();
             host.HandlePickupClaim(BuildPickupControl(MsgPickupClaim, 101), rejoined.handle);
             byte[] removal = host.LastPacket(33, MsgPickupRemove);
+            winner.Activate();
+            NetPickup groundCopy = winner.Reward(101, false);
+            int groundObjectId = groundCopy.pickup.GetInstanceID();
+            Check(winner.netPickupsById[101] == groundCopy && winner.netPickupsByObject[groundObjectId] == groundCopy
+                && !groundCopy.pickup.destroyed && groundCopy.pickup.gameObject.active,
+                "rejoined client tracks a live ground copy before the ineligible terminal");
             winner.Receive(removal);
+            Check(!winner.netPickupsById.ContainsKey(101) && !winner.netPickupsByObject.ContainsKey(groundObjectId)
+                && groundCopy.groundObjectId == 0,
+                "ineligible terminal unregisters the ground copy from both client indexes");
+            Check(groundCopy.pickup.destroyed && !groundCopy.pickup.gameObject.active
+                && winner.pickupOutcomes[101].localPickup == null,
+                "ineligible terminal destroys and hides the tracked client ground copy");
             Check(winner.grants == 1 && winner.completedPickupGrants.Contains(101),
                 "explicit leave same Guid rejoin does not regain the old equipment after grant reset");
             Check(removal[22] == 255 && ReadParticipantId(removal, 24) == Guid.Empty,
