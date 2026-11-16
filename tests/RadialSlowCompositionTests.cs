@@ -69,11 +69,11 @@ namespace EtgMultiplayer
 
         internal IEnumerator RunSlow(AIActor target, float inTime, float holdTime, float outTime, float modifier)
         {
-            return Wrap(target, HostRadialControl(target, inTime, holdTime, outTime, modifier));
+            return Wrap(target, RadialSlowProgram(target, inTime, holdTime, outTime, modifier));
         }
         internal IEnumerator OriginalSlow(AIActor target, float inTime, float holdTime, float outTime, float modifier)
         {
-            return HostRadialControl(target, inTime, holdTime, outTime, modifier);
+            return RadialSlowProgram(target, inTime, holdTime, outTime, modifier);
         }
         internal IEnumerator Wrap(AIActor target, IEnumerator routine)
         {

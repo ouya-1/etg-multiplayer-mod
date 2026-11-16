@@ -2505,7 +2505,7 @@ namespace EtgMultiplayer
                     if (!actor.IsNormalEnemy) continue;
                     Vector2 at = actor.CenterPosition;
                     if (((at - origin).sqrMagnitude) > radius * radius) continue;
-                    StartCoroutine(ComposeRadialSlow(actor, HostRadialControl(actor, control.InTime,
+                    StartCoroutine(ComposeRadialSlow(actor, RadialSlowProgram(actor, control.InTime,
                         control.HoldTime, control.OutTime, control.MaxTimeModifier)));
                     affected++;
                 }
@@ -3014,38 +3014,6 @@ namespace EtgMultiplayer
             LogBoth("Authoritative escape rope applied to this process's own body: " + RoomName(room)
                 + " at " + target);
             return true;
-        }
-
-        // The item's own programme, applied to the host's real enemy: this is the native
-        // RadialSlowItem.ProcessSlow shape (in -> hold -> out), driven by the item's own fields.
-        private IEnumerator HostRadialControl(AIActor target, float inTime, float holdTime, float outTime,
-            float maxModifier)
-        {
-            float elapsed = 0f;
-            if (inTime > 0f)
-                while (elapsed < inTime && target != null && target.healthHaver != null && !target.healthHaver.IsDead)
-                {
-                    elapsed += BraveTime.DeltaTime;
-                    target.LocalTimeScale = Mathf.Lerp(1f, maxModifier, elapsed / inTime);
-                    yield return null;
-                }
-            elapsed = 0f;
-            if (holdTime > 0f)
-                while (elapsed < holdTime && target != null && target.healthHaver != null && !target.healthHaver.IsDead)
-                {
-                    elapsed += BraveTime.DeltaTime;
-                    target.LocalTimeScale = maxModifier;
-                    yield return null;
-                }
-            elapsed = 0f;
-            if (outTime > 0f)
-                while (elapsed < outTime && target != null && target.healthHaver != null && !target.healthHaver.IsDead)
-                {
-                    elapsed += BraveTime.DeltaTime;
-                    target.LocalTimeScale = Mathf.Lerp(maxModifier, 1f, elapsed / outTime);
-                    yield return null;
-                }
-            if (target != null) target.LocalTimeScale = 1f;
         }
 
         private void SendActiveItemUsed(int slot, int itemId, uint ordinal, byte profile, Vector2 point,

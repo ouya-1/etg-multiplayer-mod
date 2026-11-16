@@ -387,6 +387,7 @@ namespace EtgMultiplayer
                 || type == MsgPickupShare || type == MsgPickupShareResult
                 || type == MsgPlayerShots || type == MsgPlayerShotEnds || type == MsgPlayerMesh || type == MsgPlayerMeshEnds
                 || type == BigShotgunWire.Message
+                || type == InstantSlowWire.Message
                 || type == CoopPastDuelWire.Message
                 || type == MsgPlayerViewport || type == MsgTableFlip || type == MsgEnvironmentState
                 || type == MsgGenAuthority
@@ -877,6 +878,7 @@ namespace EtgMultiplayer
                 HandleHeartWithdrawPacket(packet, connection);
             else if (packet[4] == MsgPlayerShotEnds) RelayPlayerShotPacket(packet, source, true);
             else if (packet[4] == BigShotgunWire.Message) RelayBigShotgunVisual(packet, source);
+            else if (packet[4] == InstantSlowWire.Message) HandleInstantSlow(packet, source);
             else if (packet[4] == MsgPlayerMesh) RelayPlayerMeshPacket(packet, source, false);
             else if (packet[4] == MsgPlayerMeshEnds) RelayPlayerMeshPacket(packet, source, true);
             // Clients can push flipped tables too; the host applies the
