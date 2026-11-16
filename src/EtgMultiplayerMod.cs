@@ -7055,7 +7055,7 @@ namespace EtgMultiplayer
             }
             else if (type == MsgEnemyHitAck)
             {
-                pendingEnemyHits.Remove(BitConverter.ToUInt32(data, 8));
+                HandleEnemyHitAck(data);
             }
             else if (type == MsgRunStats)
             {
