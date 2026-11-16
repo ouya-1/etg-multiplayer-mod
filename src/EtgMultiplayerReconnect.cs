@@ -464,6 +464,7 @@ namespace EtgMultiplayer
                 || (pendingClientJournal != null && pendingClientJournal.epoch != epoch))
             {
                 ResetNpcContributions();
+                ResetNpcWinchesterGames();
                 clientRecoveryRequired = clientRecoveryApplied = recoverySelectingCharacter = false;
                 ClearClientInventoryPreparation();
                 pendingClientJournal = null;
@@ -516,7 +517,8 @@ namespace EtgMultiplayer
         private bool PersistClientRecovery()
         {
             if (!recoveryRuntimeEnabled || !IsClient || !sessionStarted || currentFloorDescriptor == null) return true;
-            if (applyingRecovery || npcShopPurchasing != 0 || ClientRecoveryBlocked || pendingLocalDrops.Count > 0
+            if (applyingRecovery || npcShopPurchasing != 0 || npcWinchesterRewardAdvancing
+                || ClientRecoveryBlocked || pendingLocalDrops.Count > 0
                 || !GameManager.HasInstance || !CanCreateEnemyDummies() || clientLoadingFloor != null
                 || lastFollowedFloor != myFloor || GameManager.Instance.PrimaryPlayer == null
                 || localVitals.sequence == 0 || ParticipantForSlot(0) == Guid.Empty) return false;
@@ -740,7 +742,8 @@ namespace EtgMultiplayer
                 }
                 bool worldReady = clientLoadingFloor == null && lastFollowedFloor == myFloor
                     && NativeFloorReady(currentFloorDescriptor) && NpcGunslingRecoveryReady(pendingClientJournal)
-                    && NpcShopRecoveryReady(pendingClientJournal);
+                    && NpcShopRecoveryReady(pendingClientJournal)
+                    && NpcWinchesterRecoveryReady(pendingClientJournal);
                 if (!clientRecoveryApplied && worldReady)
                 {
                     try

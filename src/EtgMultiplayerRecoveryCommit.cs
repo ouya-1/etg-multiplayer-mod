@@ -496,6 +496,7 @@ namespace EtgMultiplayer
                 nextDropId = restore.snapshot.nextDrop; nextHitSequence = restore.snapshot.hitSequence;
                 localVitals = restore.vitals; player.DeathsThisRun = localVitals.deaths;
                 RestoreNpcGunslingTasks(restore);
+                RestoreNpcWinchesterGames(restore);
                 restore.completed = true;
                 if (restore.positionPending) pendingTeleporterJournalPosition = restore;
                 LogBoth("Client recovery inventory and operation journal restored: floor=" + restore.snapshot.floor
@@ -506,6 +507,7 @@ namespace EtgMultiplayer
                 if (restore != null && !restore.completed)
                 {
                     restore.failed = true;
+                    CleanupNpcWinchesterRestore(restore);
                     CleanupNpcGunslingRestore(restore);
                     CleanupClientRecoveryStage(restore);
                 }
