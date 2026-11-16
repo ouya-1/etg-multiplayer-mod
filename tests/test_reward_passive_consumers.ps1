@@ -79,17 +79,25 @@ Write-Output "REWARD_PASSIVE_CONSUMERS_OUTPUT=$output"
 [void](New-Item -ItemType Directory -Path $output)
 $outputOwner = (Get-Acl -LiteralPath $output).Owner
 try {
-    [IO.File]::WriteAllText((Join-Path $output 'product.cs'), $product)
-    [IO.File]::WriteAllText((Join-Path $output 'native.cs'), $native)
+    $productPath = Join-Path $output 'product.cs'
+    $nativePath = Join-Path $output 'native.cs'
+    $executablePath = Join-Path $output 'consumer.exe'
+    $harmonyPath = Join-Path $output '0Harmony.dll'
+    $cecilPath = Join-Path $output 'Mono.Cecil.dll'
+    [IO.File]::WriteAllText($productPath, $product)
+    [IO.File]::WriteAllText($nativePath, $native)
     foreach ($dependency in $dependencies) { Copy-Item -LiteralPath (Join-Path $core $dependency) -Destination $output }
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-    $arguments = @('-nologo', '-utf8output', '-langversion:5', '-optimize-', "-out:$output/consumer.exe",
-        "-r:$output/0Harmony.dll", "-r:$output/Mono.Cecil.dll", "$output/product.cs", "$output/native.cs", (Join-Path $PSScriptRoot 'RewardPassiveConsumerTests.cs'))
+    $arguments = @('-nologo', '-utf8output', '-langversion:5', '-optimize-', ('-out:' + $executablePath),
+        ('-r:' + $harmonyPath), ('-r:' + $cecilPath),
+        $productPath, $nativePath, (Join-Path $PSScriptRoot 'RewardPassiveConsumerTests.cs'))
+    $report.compiler = $compiler
+    $report.compilerArguments = $arguments
     $compile = & $compiler @arguments 2>&1 | Out-String
     $compile | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8
     if ($LASTEXITCODE -ne 0) { throw "CONSUMER_COMPILE_FAILED $compile" }
     $variant = if ($WithoutConsumers) { 'without-consumers' } else { 'current' }
-    $log = & (Join-Path $output 'consumer.exe') (Join-Path $game 'EtG_Data/Managed/Assembly-CSharp.dll') $variant 2>&1 | Out-String
+    $log = & $executablePath (Join-Path $game 'EtG_Data/Managed/Assembly-CSharp.dll') $variant 2>&1 | Out-String
     $exitCode = $LASTEXITCODE
     $log | Set-Content -LiteralPath (Join-Path $output 'behavior.log') -Encoding utf8
     Write-Host $log
