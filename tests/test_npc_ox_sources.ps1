@@ -92,7 +92,9 @@ try {
         'EtgMultiplayerNpcRewardReceipt.cs' = @('NpcRewardEvidence','WriteNpcRewardEvidence','ReadNpcRewardEvidence','ValidateNpcRewardGroups')
         'EtgMultiplayerNpcJailRecovery.cs' = @('NpcJailFlags','NpcJailRecovery','NpcJailFsmRecovery','WriteNpcJailRecovery','ReadNpcJailRecovery')
         'EtgMultiplayerNpcInteraction.cs' = @('NpcGiverPicked','NpcGiverRoom')
-        'EtgMultiplayerHostCheckpointState.cs' = @('NativeSessionStats')
+        'EtgMultiplayerHostCheckpointState.cs' = @('NativeSessionStats','ReadCheckpointBool')
+        'EtgMultiplayerGunSoulRecovery.cs' = @('GunSoulRecovery','GunSoulPileRecovery','GunSoulBonfireRecovery',
+            'WriteGunSoulRecovery','ReadGunSoulRecovery')
         'EtgMultiplayerHostContinuation.cs' = @('CheckpointGenerationFlagPrefix','CheckpointGenerationStatPrefix')
         'EtgMultiplayerGenerationAuthority.cs' = @('clientGenAuthority','clientGenAuthorityFloor','clientGenAuthorityEpoch',
             'genAuthorityOverrides','genAuthorityMisses','GenAuthorityMissLogCap','genAuthorityMissLogged','generationAssemblyOpen',
@@ -159,6 +161,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $nativeRoot $file) -Destination $scratch
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NpcOxSourceTests.cs') -Destination $scratch
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NpcEmptyRecoveryDependencies.cs') -Destination $scratch
     $result.productMembers = $members
     $result.nativeMembers = $nativeMembers
     $changes = @{

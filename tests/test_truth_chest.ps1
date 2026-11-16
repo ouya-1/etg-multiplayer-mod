@@ -237,6 +237,7 @@ try {
     $report.members.Add([pscustomobject]@{file=$environmentPath; member='TickEnvironment terminal foreach only';
         line=$environmentTree.GetLineSpan($repeat[0].Span).StartLinePosition.Line + 1})
     $imports = 'using System; using System.Collections; using System.Collections.Generic; using System.Reflection; using Dungeonator; using HarmonyLib; using UnityEngine;'
+    $environment += "`n" + (Extract-Members $environmentPath @('ClientRecoveryEnvironmentHeld'))
     $product = $imports + "`nnamespace EtgMultiplayer { public static class WireProtocol { $wire } public partial class EtgMultiplayerPlugin {`n" +
         ($environment, $revival, $carry, $column, $identity, $constants -join "`n") +
         "`nprivate void FxRepeatEnvironmentStates() { $($repeat[0].ToString()) } } }"
@@ -259,8 +260,8 @@ try {
                 after='GC.KeepAlive(chest);'; expected='native cached lock restore retains authoritative unseal'},
             @{name='clear-open-request'; unit='product'; before='status == EnvironmentTruthChestUnsealed ? status : (byte)0';
                 after='(byte)0'; expected='unseal state preserves in-flight Open'},
-            @{name='drop-late-entity'; unit='product'; before='status == EnvironmentChestCarried || (packet[27] & 4) != 0';
-                after='status == EnvironmentChestCarried'; expected='missing truth entity retains status 8 beyond hot retry budget'},
+            @{name='drop-late-entity'; unit='product'; before='(kind == EnvironmentChest && (status == EnvironmentChestCarried || (packet[27] & 4) != 0))';
+                after='(kind == EnvironmentChest && status == EnvironmentChestCarried)'; expected='missing truth entity retains status 8 beyond hot retry budget'},
             @{name='no-repeat'; unit='product'; before='|| state.lastStatus == EnvironmentTruthChestUnsealed';
                 after=''; expected='periodic snapshot retains unseal after lost state'},
             @{name='opened-with-lock'; unit='product'; before='ApplyTruthChestUnseal(chest);';

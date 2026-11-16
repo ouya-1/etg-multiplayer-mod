@@ -267,6 +267,11 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class GunSoulRecovery { }
+        private static void RestoreGunSoulRecoveryPlayer(PlayerController player, GunSoulRecovery saved)
+        {
+            if (saved != null) throw new NotSupportedException("Gun Soul is outside the Gunsling inventory fixture.");
+        }
         public static EtgMultiplayerPlugin Instance;
         private const int NpcJailKeyId = 392;
         private bool applyingPickupGrant, spawningSharedPickup, hosting;

@@ -131,6 +131,9 @@ try {
             'PackRecoveryFile','UnpackRecoveryFile')
         'EtgMultiplayerRecoveryJournal.cs' = @('RecoveryDrop','ClientRecoveryJournal','ValidateClientJournal','EncodeClientJournal','DecodeClientJournal','CaptureClientJournal')
         'EtgMultiplayerRecoveryCommit.cs' = @('RestoreClientJournalTransaction','CleanupClientRecoveryStage')
+        'EtgMultiplayerGunSoulRecovery.cs' = @('GunSoulRecovery','GunSoulPileRecovery','GunSoulBonfireRecovery',
+            'WriteGunSoulRecovery','ReadGunSoulRecovery')
+        'EtgMultiplayerHostCheckpointState.cs' = @('ReadCheckpointBool')
         'EtgMultiplayerDoorLock.cs' = @('DoorIdFor')
     }
     $imports = 'using System; using System.Collections.Generic; using System.IO; using System.Net; using System.Text; using System.Reflection; using System.Security.Cryptography; using UnityEngine; using Dungeonator; using HarmonyLib; using PeerHandle = System.Int32;'
@@ -166,6 +169,7 @@ try {
         [IO.File]::WriteAllText((Join-Path $scratch $file), $partialText)
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NpcJailKeyTests.cs') -Destination $scratch
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NpcEmptyRecoveryDependencies.cs') -Destination $scratch
     Copy-Item -LiteralPath (Join-Path $source 'src/NpcTradeLedger.cs') -Destination $scratch
     Copy-Item -LiteralPath (Join-Path $decompiled 'NPCCellKeyItem.cs') -Destination $scratch
     Copy-Item -LiteralPath (Join-Path $decompiled 'GungeonFlags.cs') -Destination $scratch

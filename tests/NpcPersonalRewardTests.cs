@@ -807,6 +807,27 @@ namespace EtgMultiplayer
     public struct PeerHandle { public int value; public bool IsValid { get { return value != 0; } } }
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class GunSoulRecovery { }
+        private bool localGunSoulWaiting;
+        private const byte BigShotgunEnvironmentKind = 18;
+        private void CompleteBigShotgun(uint request, byte outcome)
+        { throw new NotSupportedException("Big Shotgun is outside the personal reward fixture."); }
+        private void CompleteGunSoulWorldRecovery()
+        {
+            if (localGunSoulWaiting) throw new NotSupportedException("Gun Soul is outside the personal reward fixture.");
+        }
+        private void InstallNpcWinchesterChestRecoveryHooks(Harmony harmony) { }
+        private sealed class NpcWinchesterChestItem { public PickupObject pickup; }
+        private sealed class NpcWinchesterChest
+        { public readonly List<NpcWinchesterChestItem> ground = new List<NpcWinchesterChestItem>(); }
+        private sealed class NpcWinchesterGame { public NpcWinchesterChest rewardChest; }
+        private readonly List<NpcWinchesterGame> npcWinchesterGames = new List<NpcWinchesterGame>();
+        private static void TrackNpcWinchesterChest(Chest chest, Chest prefab, RoomHandler room) { }
+        private static void TrackNpcWinchesterChestLoot(Chest chest, int count, List<DebrisObject> spawned) { }
+        private static void RestoreGunSoulRecoveryPlayer(PlayerController player, GunSoulRecovery saved)
+        {
+            if (saved != null) throw new NotSupportedException("Gun Soul is outside the personal reward fixture.");
+        }
         public static EtgMultiplayerPlugin Instance;
         public bool sessionStarted = true, IsClient, spawningSharedPickup, droppingGunSoulIntoPile, hosting;
         public bool localDowned, localCloneWaiting, settlementPending, settlementFinalized, ClientRecoveryBlocked, CheckpointLocalBlocked;

@@ -68,7 +68,7 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $core = Join-Path $game 'BepInEx/core'
 $dependencies = @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll', 'HarmonyXInterop.dll')
 $fixtures = if ($Case -eq 'schema') { @('NpcGunslingTaskSchemaTests.cs') }
-    else { @('NpcGunslingTaskFixture.cs', 'NpcGunslingTaskTests.cs') }
+    else { @('NpcGunslingTaskFixture.cs', 'NpcGunslingTaskTests.cs', 'NpcEmptyRecoveryDependencies.cs') }
 if ($Mutation -in @('legacy13-rejected', 'legacy14-rejected', 'empty-task-omitted', 'ox-tail-lost', 'clone-bit-lost',
     'gun-soul-tail-lost', 'gun-soul-eof-lost') -and
     $Case -ne 'schema') { throw "$Mutation requires the real schema case." }
@@ -159,6 +159,9 @@ try {
         'src/EtgMultiplayerNpcJailRecovery.cs' = @('NpcJailFlags', 'NpcJailRecovery', 'NpcJailFsmRecovery', 'WriteNpcJailRecovery', 'ReadNpcJailRecovery')
         'src/EtgMultiplayerRecoveryState.cs' = @('MaxRecoveryBytes', 'RecoveryMagic', 'RecoveryFormat', 'HostCheckpointFormat', 'ClientJournalFormat', 'PackRecoveryFile', 'UnpackRecoveryFile')
         'src/EtgMultiplayerNpcHostJournal.cs' = @('RecoveryKindNpcHost', 'NpcHostJournalFormat')
+        'src/EtgMultiplayerGunSoulRecovery.cs' = @('GunSoulRecovery', 'GunSoulPileRecovery', 'GunSoulBonfireRecovery',
+            'WriteGunSoulRecovery', 'ReadGunSoulRecovery')
+        'src/EtgMultiplayerHostCheckpointState.cs' = @('ReadCheckpointBool')
     }
     if ($Case -eq 'schema') {
         $selections.Remove('src/EtgMultiplayerRecoveryCommit.cs')

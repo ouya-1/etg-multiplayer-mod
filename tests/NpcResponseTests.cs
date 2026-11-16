@@ -135,6 +135,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private void InstallNpcWinchesterChestRecoveryHooks(HarmonyLib.Harmony harmony) { }
         public void ResponseTick(bool closeAll) { TickNpcResponses(closeAll); }
         public int ResponseCount { get { return npcResponses.Count; } }
         public void ResponseReady() { crestConversationHooksReady = true; }

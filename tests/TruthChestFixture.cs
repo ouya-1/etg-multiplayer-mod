@@ -277,6 +277,12 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private const byte BigShotgunEnvironmentKind = 18;
+        private byte ApplyBigShotgunRequest(byte[] packet, int slot)
+        { throw new NotSupportedException("Big Shotgun requests are outside the Truth fixture."); }
+        private void CompleteBigShotgun(uint request, byte outcome)
+        { throw new NotSupportedException("Big Shotgun acknowledgements are outside the Truth fixture."); }
+        private bool clientRecoveryRequired, clientHostResumeRequired, gunSoulWorldRecovering, gunSoulWorldRecoveryReady;
         private static class NpcBlocknerWire { public const byte EnvironmentKind = 17; }
         private byte ApplyNpcBlocknerRequest(byte[] packet, int slot)
         { throw new NotSupportedException("Blockner requests are outside the Truth fixture."); }
