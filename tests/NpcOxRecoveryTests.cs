@@ -404,7 +404,7 @@ namespace EtgMultiplayer
         private void AssertNpcTradeInventoryCapture() { }
         private void RestoreNpcOxSources(ClientJournalRestore restore) { }
         private static int CaptureRecoveryChallengeMode() { return 0; }
-        private static PickupState CapturePickupStateCore(PickupObject item, bool preserveMergedGun)
+        private static PickupState CapturePickupStateCore(PickupObject item)
         { throw new NotSupportedException("Ordinary equipment capture is outside the Ox fixture"); }
         private sealed class ClientRecoveryJournal
         {

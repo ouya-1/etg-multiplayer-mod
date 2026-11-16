@@ -124,7 +124,7 @@ namespace EtgMultiplayer
             if (pickup == null || pickup.PreventSaveSerialization)
                 throw new InvalidDataException("A temporary item cannot be checkpointed yet.");
             RecoveryEquipment result = new RecoveryEquipment();
-            result.state = CapturePickupStateCore(pickup, true);
+            result.state = CapturePickupStateCore(pickup);
             Gun gun = pickup as Gun;
             if (gun != null && gun.DuctTapeMergedGunIDs != null)
                 result.mergedGuns.AddRange(gun.DuctTapeMergedGunIDs);

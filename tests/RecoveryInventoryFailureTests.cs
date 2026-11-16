@@ -271,7 +271,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private static byte EquipmentKind(PickupObject obj) { return (byte)(obj is Gun ? 1 : obj is PassiveItem ? 2 : 3); }
-        private static PickupState CapturePickupStateCore(PickupObject obj, bool owned)
+        private static PickupState CapturePickupStateCore(PickupObject obj)
         { return new PickupState { kind = EquipmentKind(obj), pickupId = obj.Id }; }
         private static byte[] EncodePickupState(PickupState state)
         { byte[] bytes = new byte[5]; bytes[0] = state.kind; Array.Copy(BitConverter.GetBytes(state.pickupId), 0, bytes, 1, 4); return bytes; }

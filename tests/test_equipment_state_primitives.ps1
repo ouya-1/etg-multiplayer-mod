@@ -269,7 +269,7 @@ try {
     foreach ($anchor in @('private sealed class PickupState',
             'private static byte EquipmentKind(PickupObject pickup)',
             'private static PickupState CapturePickupState(PickupObject pickup)',
-            'private static PickupState CapturePickupStateCore(PickupObject pickup, bool preserveMergedGun)',
+            'private static PickupState CapturePickupStateCore(PickupObject pickup)',
             'private static byte[] EncodePickupState(PickupState state)',
             'private static PickupState DecodePickupState(byte[] packet, int offset, int length)')) {
         $coreParts += (Extract $text $anchor)

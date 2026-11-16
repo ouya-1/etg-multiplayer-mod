@@ -42,10 +42,10 @@ namespace EtgMultiplayer
 
         private static PickupState CapturePickupState(PickupObject pickup)
         {
-            return CapturePickupStateCore(pickup, false);
+            return CapturePickupStateCore(pickup);
         }
 
-        private static PickupState CapturePickupStateCore(PickupObject pickup, bool preserveMergedGun)
+        private static PickupState CapturePickupStateCore(PickupObject pickup)
         {
             if (pickup == null || EquipmentKind(pickup) == 0) return null;
             PickupState state = new PickupState();
