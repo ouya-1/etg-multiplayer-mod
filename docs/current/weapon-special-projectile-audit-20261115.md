@@ -32,6 +32,10 @@
 
 #1124链闪电直接敌人伤害已由[PR1125](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1125)合入5b95a13a，3/3（+3）关闭，compat308/plugin0.308.0/wire255。仅替真实ApplyLinearDamage敌人分支的engaged/ApplyDamage，实际modifier绑定本端归属；原生玩家分支、相交和冷却保留。32B EnemyHit的0x08区分链电来源，不补Boss倍率；普通0/爆炸4保持。当前24/0、真36dd基线十三指定失败，爆炸22/0、相机18/0，产品/夹具/维护独核与保Steam1119后的509源编译完成。源码已合入、实机未验；独立连线/材质/粒子未修，不称全链同步。
 
+#1131独立连线网格已由[PR1132](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1132)合入b32db557，按源码合入口径关闭、实机未验，保持0/3（+0）。真实UpdateLinkToProjectile/ClearLink、显式part33、64B头与_BlackBullet/_EmissiveColorPower；511源编译0错误/103警告，mesh owner 22/0与真基线12指定失败、变体94/0与历史4af基线45失败。专用原生链路夹具未产出，m_extantLink注入/材质应用/像素仍缺证；#1130重复票不代验收。
+
+#1138 LifeOrb客机放魂已由[PR1139](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1139)合入0b51847e，按源码合入口径关闭、实机未验，保持0/3（+0）。真实HandleReloadPressed/ProcessEnemy、副本房间选敌、owner原点/原100严格边界、0x10单字节命中与ACK跳过累积；普通/0x04/0x08/#1038保持。512源编译0错误/103警告，独立源审限定接受；Harmony匹配、ACK/宿主落地及原生副作用未跑。LifeOrb顺延compat311/plugin0.311.0/wire255，正式271/发行0.284.0不动，未用WINDOW。
+
 基线`2fe41037`的#1089网格席位复用、#1090的198飞行派生弹选敌已由[PR1092](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1092)合入`94648ae8`，各3/3（+3，仅限定源码/离线）关闭。产品350ff173/960cc664整合a04a8009/3b221266，保Manuel后compat303/plugin0.303.0。Spawn16/0、真基线6指定失败、Homing10/0/Bore16/0；mesh22/0、真基线12指定失败、旧mesh2076/0及真实负控、shot136/0/model16/0、独核和最终501源编译完成。提取/编译r1–r4失败与r3清理BLOCKED保留；原生旧入口只源码维护，退役RuntimeSmoke不恢复。mesh中继保原射手binding、包长保持；源码已合入、实机未验/未用WINDOW/未部署发行。
 
 基线`3333de2a`的#1077恢复期未birth目标积压与#1078真实蓄力枪口池身份已由[PR1080](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1080)合入`a9a33930`，各3/3（+3，仅限定源码/离线）关闭。保并行NPC/传送后compat301/plugin0.301.0；footer42B、pose91B、副手56保持，footprint74。恢复21/0与两项补强2/0及真负控，枪口47/0与真基线38指定失败、组合delta3/0、五套相邻回归、独核与最终501源编译完成。#1077只退休恢复中未birth receipt，保已birth End；#1078规范DB地址随同类批次传递并排除重放回采。初次地址误入PosePayloadHash已修正，排除完整footer；不扩同seq接纳。旧编译失败/原r1缺证另保，源码已合入、实机未验、未用WINDOW。
