@@ -18,13 +18,14 @@ function Identity([string]$Path) {
 $names = @('EtgMultiplayerPlayerShots.cs', 'EtgMultiplayerPlayerShotLease.cs',
     'EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerAllocA1Pilot.cs',
     'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerTransportPolicy.cs',
-    'EtgMultiplayerProjectileMotion.cs')
+    'EtgMultiplayerProjectileMotion.cs', 'EtgMultiplayerNpcOxSourceWire.cs',
+    'EtgMultiplayerNpcTutorialWire.cs', 'EtgMultiplayerBigShotgunWire.cs')
 if (Test-Path -LiteralPath (Join-Path $Source 'EtgMultiplayerPlayerShotProduction.cs')) {
     $names += 'EtgMultiplayerPlayerShotProduction.cs'
 }
 $inputs = @(foreach ($name in $names) { Join-Path $Source $name })
 $fixtures = @('PlayerShotProductionTests.cs', 'PlayerShotOwnerTransitionTests.cs', 'PlayerShotWorldChannelTests.cs',
-    'PlayerShotMotionTests.cs')
+    'PlayerShotMotionTests.cs', 'PlayerShotProductionAuditTests.cs')
 $inputs += @($PSCommandPath) + @(foreach ($name in $fixtures) { Join-Path $PSScriptRoot $name })
 $core = Join-Path (Split-Path -Parent $project) 'BepInEx/core'
 $libraries = @('0Harmony.dll', 'Mono.Cecil.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll')

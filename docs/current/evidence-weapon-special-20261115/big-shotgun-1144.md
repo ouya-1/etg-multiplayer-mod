@@ -38,8 +38,16 @@ refs #1144 / PR1145已合入e420d3ca，基线fe17b23f，首版玩法9fe92bfd。�
 
 线协议夹具（`tests/test_big_shotgun_wire_temp.ps1`）实际执行`BigShotgunWire.Build/Valid/ReadValidated`，6/6通过：字段roundtrip、End标志、空GUID、NaN姿态、slot/sequence/layer边界、长度/revision。输出`etgm-1144-wire-20261116-152309`。负控尝试因临时脚本路径漂移未完成，未记通过。
 
-表现层会话清理已接`ClearEnemies`，玩法快照材质在成功/拒绝/超时/会话清理四路径均有释放语句；权威夹具已断言成功/拒绝/超时/清理后材质销毁。表现层远端对象、End帧、空帧防护与材质所有权仅静态审查，未被独立夹具运行，不能标表现/像素通过。
+表现层会话清理已接`ClearEnemies`，玩法快照材质在成功/拒绝/超时/会话清理四路径均有释放语句；权威夹具已断言成功/拒绝/超时/清理后材质销毁。表现层远端对象、End帧、空帧防护与材质所有权由#1151专用夹具独立运行，见下节；真实copy姿态、手部终点、Unity和像素仍不能标通过。
 
 环境相邻runner（`test_environment_alive_pending_temp.ps1`、`test_environment_reordered_request_temp.ps1`）因输出目录owner为`S-1-5-32-544`、当前进程为普通用户SID，既有owner校验失败，编译/测试未执行，保持BLOCKED。`test_npc_blockner.ps1` 10/148/0通过。`test_weapon_presentation.ps1` 仍因既有`PastSceneWire`缺失引用在编译前失败，未修改无关代码。
 
 独立只读终审确认上述玩法缺口与资源事实，覆盖归属优先级、材质释放、无重复MoveNext、空帧/材质所有权，无新增BLOCKER/MAJOR；终审未运行测试、未改文件。所有待推提交安全检查后正常推主题、建PR并合并，未强推/rebase。未用WINDOW，无N/T；旧#987/API/LifeOrb输出清理BLOCKED不变。
+
+## #1151 表现层子修复（源码/离线）
+
+`#1144` 第3项此前只做静态审查。独立夹具首次运行时发现：`ApplyBigShotgunVisual` 在模板/collection 未解析时先登记 `RemoteBigShotgunVisual`，失败返回后留下无Root活动占位，重复空帧会累积；非End帧还会在Root创建失败前覆盖`Sequence/Floor`。现改为先处理End、模板/collection失败时删除刚建的占位，且仅在Root成功创建后写`Sequence/Floor`；End先于Root解析仍形成tombstone。
+
+专用夹具`tests/test_big_shotgun_presentation.ps1`实际编译产品`EtgMultiplayerBigShotgunPresentation.cs`（Unity对象、模板库和发送为显式替身），7项全过：未解析首帧/重复帧无活动占位、恢复后创建Root、End先到tombstone、End销毁Root、同一owner迟到帧不复活、Clear清空副本与待发送。`HEAD d8e288ab`旧逻辑负控精确2项失败（两项占位断言）；`tests/test_player_shot_production.ps1` 136/0；完整构建524源/63PNG/18引用、0错误/103警告、compiled/ok。
+
+本票只覆盖远端对象/End/空帧/模板恢复，不代真实copy及实际姿态、任意拥有者/旁观端、目标已退役/中途入范围、手部终点、真实sprite/palette像素、Unity/Steam/LAN/四端。`#1144`仍为3/4，第3项不因本票补勾；实机未验，未用WINDOW，不部署/发行。

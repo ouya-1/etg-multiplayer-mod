@@ -241,18 +241,22 @@ namespace EtgMultiplayer
                 remote = new RemoteBigShotgunVisual { Owner = lease, Origin = origin, Enemy = frame.Enemy.ToString("N") };
                 remoteBigShotgunCopies.Add(key, remote);
             }
-            remote.Sequence = frame.Sequence;
-            remote.Floor = frame.Floor;
-            remote.End = frame.End;
             if (frame.End)
             {
+                remote.Sequence = frame.Sequence;
+                remote.Floor = frame.Floor;
+                remote.End = true;
                 DestroyBigShotgunVisual(remote);
                 return true;
             }
             if (remote.Root == null)
             {
                 AIActor template = EnemyDatabase.GetOrLoadByGuid(frame.Enemy.ToString("N"));
-                if (template == null || template.sprite == null || template.sprite.Collection == null) return false;
+                if (template == null || template.sprite == null || template.sprite.Collection == null)
+                {
+                    remoteBigShotgunCopies.Remove(key);
+                    return false;
+                }
                 remote.Root = new GameObject("EtgmBigShotgun_" + frame.Slot + "_" + frame.Id);
                 GameObject image = new GameObject("suck image");
                 image.transform.parent = remote.Root.transform;
@@ -265,7 +269,9 @@ namespace EtgMultiplayer
                     remote.Palette.SetTexture("_PaletteTex", template.optionalPalette);
                 }
             }
-            else if (remote.Sprite.spriteId != frame.SpriteId)
+            remote.Sequence = frame.Sequence;
+            remote.Floor = frame.Floor;
+            if (remote.Sprite.spriteId != frame.SpriteId)
             {
                 remote.Sprite.SetSprite(frame.SpriteId);
                 if (remote.Palette != null) remote.Sprite.renderer.sharedMaterial = remote.Palette;
