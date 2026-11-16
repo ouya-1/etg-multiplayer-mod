@@ -63,7 +63,7 @@ namespace UnityEngine
     {
         public Shader shader = new Shader();
         public float emission, blackBullet, emissiveColorPower;
-        public bool hasBlackBullet, hasEmissiveColorPower;
+        public bool hasBlackBullet = true, hasEmissiveColorPower = true;
         public bool HasProperty(string name)
         {
             return name == "_EmissivePower" ||
