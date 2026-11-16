@@ -430,7 +430,7 @@ namespace EtgMultiplayer
             var template=new PersonalLootTemplate {state=new PickupState{pickupId=471},position=new Vector2(10,10),
                 token="mastery",bossReward=true,floor=2,pedestalVariant=1,pedestal=native};
             p.personalLootTemplates.Add(template);p.MaterializePersonalLoot(template,0);p.MaterializePersonalLoot(template,1);
-            Check(template.materializedSlots.Contains(0) && !template.materializedSlots.Contains(1),"unregistered slot remains eligible for backfill");
+            Check(template.materializedOwners.Contains(p.participantId) && !template.materializedOwners.Contains(Guid.Empty),"unregistered slot remains eligible for backfill");
             Check(p.netPickupsById[100].pedestal==native && p.groundSpawns==0,"host retains actual native platform");
             p.peers[1]=new Peer {assignedSlot=1,participantId=Guid.NewGuid()};p.BackfillPersonalLootForLateJoins();
             Check(p.netPickupsById.Count==2 && p.netPickupsById[101].owner==p.peers[1].participantId
@@ -488,13 +488,13 @@ namespace EtgMultiplayer
             p.peers[1]=new Peer {participantId=Guid.NewGuid()};
             room=template.position.GetAbsoluteRoom();room.noAvailableCells=true;
             p.MaterializePersonalLoot(template,1);
-            Check(!template.materializedSlots.Contains(1) && p.netPickupsById.Count==0 && p.nextPickupNetId==100 && p.sent.Count==0,
+            Check(!template.materializedOwners.Contains(p.peers[1].participantId) && p.netPickupsById.Count==0 && p.nextPickupNetId==100 && p.sent.Count==0,
                 "unavailable native floor defers without grant publication or consuming identity");
             searches=room.searches;
             for(int i=0;i<100;i++)p.MaterializePersonalLoot(template,1);
             Check(room.searches==searches,"unavailable placement retries are throttled");
             room.noAvailableCells=false;Time.unscaledTime=1f;p.MaterializePersonalLoot(template,1);
-            Check(template.materializedSlots.Contains(1) && p.netPickupsById.Count==1,"late floor availability retries original reward");
+            Check(template.materializedOwners.Contains(p.peers[1].participantId) && p.netPickupsById.Count==1,"late floor availability retries original reward");
             Vector2 output;p.IsClient=true;
             Check(!p.TryPersonalPedestalPosition(template,out output),"client cannot allocate reward positions");
             p.IsClient=false;GameManager.Instance.IsLoadingLevel=true;
