@@ -34,7 +34,7 @@
 
 #1131独立连线网格已由[PR1132](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1132)合入b32db557，按源码合入口径关闭、实机未验，保持0/3（+0）。真实UpdateLinkToProjectile/ClearLink、显式part33、64B头与_BlackBullet/_EmissiveColorPower；511源编译0错误/103警告，mesh owner 22/0与真基线12指定失败、变体94/0与历史4af基线45失败。专用原生链路夹具未产出，m_extantLink注入/材质应用/像素仍缺证；#1130重复票不代验收。
 
-#1138 LifeOrb客机放魂已由[PR1139](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1139)合入0b51847e，按源码合入口径关闭、实机未验，保持0/3（+0）。真实HandleReloadPressed/ProcessEnemy、副本房间选敌、owner原点/原100严格边界、0x10单字节命中与ACK跳过累积；普通/0x04/0x08/#1038保持。512源编译0错误/103警告，独立源审限定接受；Harmony匹配、ACK/宿主落地及原生副作用未跑。LifeOrb顺延compat311/plugin0.311.0/wire255，正式271/发行0.284.0不动，未用WINDOW。
+#1138 LifeOrb客机放魂已由[PR1139](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1139)合入0b51847e，按源码合入口径关闭、实机未验，保持0/3（+0）。真实HandleReloadPressed/ProcessEnemy、副本房间选敌、owner原点/原100严格边界、0x10单字节命中与ACK跳过累积；普通/0x04/0x08/#1038保持。512源编译0错误/103警告，独立源审限定接受；Harmony匹配、ACK/宿主落地及原生副作用未跑。[PR1141](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1141)补离线夹具23例，Current 23/23 PASS、真基线22精确失败+1 expected PASS、0 error；产品新增HandleEnemyHitAck具名分支只承载原单行删除，完整编译515源0错误/103警告，源码级边界证据不勾实机项。LifeOrb顺延compat311/plugin0.311.0/wire255，正式271/发行0.284.0不动，未用WINDOW。
 
 基线`2fe41037`的#1089网格席位复用、#1090的198飞行派生弹选敌已由[PR1092](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1092)合入`94648ae8`，各3/3（+3，仅限定源码/离线）关闭。产品350ff173/960cc664整合a04a8009/3b221266，保Manuel后compat303/plugin0.303.0。Spawn16/0、真基线6指定失败、Homing10/0/Bore16/0；mesh22/0、真基线12指定失败、旧mesh2076/0及真实负控、shot136/0/model16/0、独核和最终501源编译完成。提取/编译r1–r4失败与r3清理BLOCKED保留；原生旧入口只源码维护，退役RuntimeSmoke不恢复。mesh中继保原射手binding、包长保持；源码已合入、实机未验/未用WINDOW/未部署发行。
 
