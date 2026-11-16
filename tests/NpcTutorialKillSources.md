@@ -1,6 +1,6 @@
 # Tutorial Knight enemyKilled relay fixture/runner design
 
-Status: **design only**. The fixture, runner and product execution are not implemented or run in this change. No result here is acceptance evidence.
+Status: **offline fixture implemented**. The fixture, runner and product execution are implemented; see the runner's `result.json` for scoped checks. No result here is native Unity/PlayMaker or real-play acceptance evidence.
 
 ## Scope
 
@@ -23,6 +23,7 @@ The fixture must model only the minimum native surface needed to execute those e
 6. **Replica-death boundary** — client local replica death/FX must not emit a packet or re-run host finalization. Only the host-native postfix may originate the event.
 7. **Normal room clear** — exercise ordinary `roomCleared`/`DeregisterEnemy` behavior without the tutorial packet. Assert the existing normal clear path is untouched; the new relay does not synthesize `enemyKilled` for ordinary room clear.
 8. **Wire shape** — exact 20 bytes, magic, opcode `0x6D`, two reserved bytes zero, current revision, nonzero sequence; reject wrong length, revision, opcode, reserved bytes and zero sequence.
+9. **Same-room unrelated death** — a non-player enemy in the tutorial room that is not the bound 007 `HostileObject` reaches `FinalizeDeath`. Assert no 0x6D packet; the actual `HostileObject` death still emits.
 
 ## Runner contract
 
@@ -31,6 +32,7 @@ The fixture must model only the minimum native surface needed to execute those e
 - Run each case in-process with deterministic time/frame inputs. No game process, deployment, release, save mutation, hash gate or receipt framework.
 - Record native Unity/PlayMaker, real transport/Steam/UDP, actual animation/dialogue/door chain and real tutorial run as explicit boundaries. A pass is scoped to the named state/apply path only.
 - Cleanup must remove generated source copies, compiler inputs and binaries while retaining the runner's log/result files.
+- `-IncludeMutations` runs negative controls for the same-room host trigger, state gate, sequence dedup, room key and held-pending consumption.
 
 ## Evidence gaps this design does not close
 

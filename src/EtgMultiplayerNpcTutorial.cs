@@ -61,10 +61,11 @@ namespace EtgMultiplayer
             try { healthId = health.GetInstanceID(); } catch (Exception) { }
             if (healthId == 0 || !npcTutorialFinalized.Add(healthId)) return;
             RoomHandler room = actor.ParentRoom;
-            bool knightRoom = false;
+            bool tutorialKnight = false;
             foreach (TalkDoerLite npc in StaticReferenceManager.AllNpcs)
-                if (IsNpcTutorialKnight(npc) && npc.ParentRoom == room) { knightRoom = true; break; }
-            if (!knightRoom) return;
+                if (IsNpcTutorialKnight(npc) && npc.ParentRoom == room
+                    && ReferenceEquals(npc.HostileObject, actor)) { tutorialKnight = true; break; }
+            if (!tutorialKnight) return;
             BroadcastWorldPacket(NpcTutorialWire.Write(new NpcTutorialKill {
                 Sequence = ++npcTutorialSequence, RoomX = room.area.basePosition.x,
                 RoomY = room.area.basePosition.y }, ProtocolRevision));
