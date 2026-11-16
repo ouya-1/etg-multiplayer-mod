@@ -424,6 +424,7 @@ public partial class PassiveItem : PickupObject
     }
 }
 public partial class BulletThatCanKillThePast : PassiveItem { }
+public class ChestBrokenImprovementItem : PassiveItem { }
 public class SimpleSpriteRotator : Component { }
 public partial class PlayerItem : PickupObject
 {

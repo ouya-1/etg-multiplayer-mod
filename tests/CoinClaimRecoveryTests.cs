@@ -168,6 +168,7 @@ namespace EtgMultiplayer
         private bool TryExpireWorldCoin(WorldCoin coin, bool announce) { throw new Exception("Unexpected native expiry"); }
         private void RetireCoinView(WorldCoin coin) { throw new Exception("Unexpected flight retirement"); }
         private Vector2 CoinCollectorPosition(byte slot, Vector2 fallback) { return fallback; }
+        private static long groundLootTraceLines;
         private static void SweepTrace(string text) { }
         private void BroadcastWorldPacket(byte[] packet)
         {

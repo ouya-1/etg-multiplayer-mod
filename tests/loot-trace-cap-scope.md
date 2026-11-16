@@ -1,9 +1,13 @@
 # #1174 地面拾取 trace cap 测试边界
 
-基线 `4734782196f3d2305f13a49f0a085233a8297bf1`。本次只维护 `tests/NpcPersonalRewardTests.cs` 的产品投影依赖，并补充本范围说明；不改产品、不改既有 NPC 业务断言、不运行行为测试。
+基线 `4734782196f3d2305f13a49f0a085233a8297bf1`。本次只维护 `tests/NpcPersonalRewardTests.cs`、`tests/CoinClaimRecoveryTests.cs` 的产品投影依赖，并补充本范围说明；不改产品、不改既有业务断言、不运行行为测试。
 
 现 `tests/test_npc_personal_rewards.ps1` 从 `EtgMultiplayerWorldLoot.cs` 抽取真实 `TickGroundLootSweep`，`SweepTrace` 仍使用夹具的内存记录方法。投影方法引用的静态字段 `groundLootTraceLines` 由本夹具补齐；夹具 `SweepTrace` 达到 600 行后立即返回，未满时递增计数并追加记录。跳过 trace 参数字符串构造依赖产品 `TickGroundLootSweep` 调用点的前置判断，不能由接收字符串参数的夹具方法单独证明。夹具在每个 `Reset` 清零计数，避免既有独立 case 之间共享静态 trace 状态。
 
 本维护范围仅为离线 CLR 模型依赖，编译及行为执行交独立执行者。本轮未运行 599/600/601 扫描边界，不实测性能或宣称帧收益，也不替代原生 Unity/场景扫描或实机验证。真实 `SweepTrace` 在调用 `SweepTraceFile` 前检查 cap 的顺序仅作源码静核，内存记录方法不覆盖路径构造或文件写入。`tools/sync_implementation.ps1` 的旧 SHA 入口维持 `BLOCKED/NOTRUN`，未换 runner 执行 coin direct；相关产品抽取清单由产品作者维护。
 
 独立执行仍使用现有 `tests/test_npc_personal_rewards.ps1`，其输出目录和清理边界不变。本提交不改变现有业务场景或断言，不新增 599/600/601 专项断言。未用 WINDOW 判定。
+
+组合源码包含 #1171 后，NPC runner 会抽取整个 `CoopChestTranspiler`，所以补充空 `ChestBrokenImprovementItem : PassiveItem` 类型以绑定 `typeof`。现 NPC suite 只用该 transpiler patch `Chest.Open`，不进入 `OnBroken` 分支；该分支按字符串查询的 `AllPlayers`、`OnChestBroken`、`ShouldSkipReplayedChestRewards` 不添加行为桩，也不以此新增宝箱行为测试。
+
+CoinClaim runner 抽取真实 `HandleCoinRemove`、`DestroyCoinReplica`，新增 cap 引用了 `groundLootTraceLines`，因此只补同名私有静态字段。其 `SweepTrace` 继续为现有空桩，原领取/恢复断言不变，不用该 suite 证明 trace 额度行为。组合执行由独立执行者使用现有 NPC 与 `tests/test_coin_claim_recovery.ps1` 入口完成，本次未执行。
