@@ -32,7 +32,7 @@ namespace EtgMultiplayer
             public byte pedestalVariant;
             public float pedestalPlacementRetryAt;
             public RainbowLootGroup rainbowGroup;
-            public readonly HashSet<int> materializedSlots = new HashSet<int>();
+            public readonly HashSet<Guid> materializedOwners = new HashSet<Guid>();
         }
 
         private readonly List<PersonalLootTemplate> personalLootTemplates = new List<PersonalLootTemplate>();
@@ -776,20 +776,11 @@ namespace EtgMultiplayer
                 MaterializePersonalLoot(template, slot);
         }
 
-        // P2-5: materialize (or reuse) the per-slot personal copy a template describes.
-        // Idempotent per (template, slot): a slot already given its copy is skipped, so the
-        // late-join backfill can run repeatedly.
         private void MaterializePersonalLoot(PersonalLootTemplate template, int slot)
         {
             if (template == null || slot < 0 || slot > MaxPeers) return;
-            if (!template.materializedSlots.Add(slot)) return;
             Guid owner = ParticipantForSlot(slot);
-            if (owner == Guid.Empty)
-            {
-                // Not registered yet: leave the slot unmarked so a later backfill can fill it.
-                template.materializedSlots.Remove(slot);
-                return;
-            }
+            if (owner == Guid.Empty || !template.materializedOwners.Add(owner)) return;
             if (template.rainbowGroup != null && template.rainbowGroup.selectedOwners.Contains(owner)) return;
             PickupState state = template.state;
             if (template.pedestalVariant != 0)
@@ -797,12 +788,12 @@ namespace EtgMultiplayer
                 Vector2 position = template.position;
                 if (slot != 0 && Time.unscaledTime < template.pedestalPlacementRetryAt)
                 {
-                    template.materializedSlots.Remove(slot);
+                    template.materializedOwners.Remove(owner);
                     return;
                 }
                 if (slot != 0 && !TryPersonalPedestalPosition(template, out position))
                 {
-                    template.materializedSlots.Remove(slot);
+                    template.materializedOwners.Remove(owner);
                     if (template.pedestalPlacementRetryAt == 0f)
                         LogBoth("PEDESTAL-PLACEMENT-WAIT slot=" + slot + " origin=" + template.position);
                     template.pedestalPlacementRetryAt = Time.unscaledTime + 1f;
@@ -813,7 +804,7 @@ namespace EtgMultiplayer
                 personal = DecodePickupState(encoded, 0, encoded.Length);
                 NetPickup copy = CreatePedestalPickup(nextPickupNetId++, personal, position, owner,
                     template.pedestalVariant, slot == 0 ? template.pedestal : null);
-                if (copy == null) { template.materializedSlots.Remove(slot); return; }
+                if (copy == null) { template.materializedOwners.Remove(owner); return; }
                 PublishPickupDefinition(copy);
             }
             else if (slot == 0)
@@ -829,7 +820,7 @@ namespace EtgMultiplayer
                     ? state : RollPersonalRewardState(state, slot, template.token);
                 int id = nextPickupNetId++;
                 NetPickup copy = CreateOwnedSharedPickup(id, personal, template.position, owner);
-                if (copy == null) { template.materializedSlots.Remove(slot); return; }
+                if (copy == null) { template.materializedOwners.Remove(owner); return; }
                 copy.rainbowGroup = template.rainbowGroup;
                 if (personal.pickupId != state.pickupId)
                     LogBoth("Personal world reward rolled slot=" + slot + " from=" + state.pickupId
@@ -851,8 +842,8 @@ namespace EtgMultiplayer
                 PersonalLootTemplate template = personalLootTemplates[t];
                 for (int slot = 0; slot <= MaxPeers; slot++)
                 {
-                    if (template.materializedSlots.Contains(slot)) continue;
-                    if (ParticipantForSlot(slot) == Guid.Empty) continue;
+                    Guid owner = ParticipantForSlot(slot);
+                    if (owner == Guid.Empty || template.materializedOwners.Contains(owner)) continue;
                     MaterializePersonalLoot(template, slot);
                     personalLootBackfilled++;
                 }
