@@ -17,6 +17,7 @@ namespace EtgMultiplayer
         private const int ClientJournalRestoreCapacity=8;
         private bool IsClient=true,sessionStarted=true,recoveryRuntimeEnabled=true;
         private bool ClientRecoveryBlocked,CheckpointLocalBlocked,applyingPickupGrant,spawningSharedPickup,localCloneWaiting;
+        private bool npcWinchesterRewardAdvancing;
         private bool localGunSoulWaiting;
         private int localGunSoulCursedMaximum;
         private bool clientRecoveryRequired,clientRecoveryApplied,clientRecoveryInventoryPrepared,clientRecoveryArkFactoryReset;
@@ -104,6 +105,27 @@ namespace EtgMultiplayer
         }
         private sealed class NpcOxProgress { }
         private sealed class NpcGunslingTask { }
+        private sealed class NpcWinchesterGame { }
+        private sealed class NpcWinchesterShot { }
+        private static List<NpcWinchesterGame> CaptureNpcWinchesterGames(PlayerController player)
+        {
+            return new List<NpcWinchesterGame>();
+        }
+        private static bool NpcWinchesterRecoveryReady(ClientRecoveryJournal journal) { return true; }
+        private static void RestoreNpcWinchesterGames(ClientJournalRestore restore) { }
+        private static void CleanupNpcWinchesterRestore(ClientJournalRestore restore) { }
+        private static void WriteNpcWinchesterGames(BinaryWriter writer, List<NpcWinchesterGame> games)
+        {
+            if (games.Count != 0) throw new NotSupportedException("Winchester games are outside the shop fixture.");
+            writer.Write(0x574e4332); writer.Write(0);
+        }
+        private static List<NpcWinchesterGame> ReadNpcWinchesterGames(BinaryReader reader, RecoveryInventory inventory)
+        {
+            if (reader.BaseStream.Position == reader.BaseStream.Length) return new List<NpcWinchesterGame>();
+            if (reader.ReadInt32() != 0x574e4332 || reader.ReadInt32() != 0)
+                throw new NotSupportedException("Winchester games are outside the shop fixture.");
+            return new List<NpcWinchesterGame>();
+        }
         private GunSoulRecovery CaptureGunSoulRecovery(PlayerController player, uint personalSequence)
         {
             return new GunSoulRecovery {
@@ -920,7 +942,7 @@ namespace EtgMultiplayer
                 &&decoded.gunSoul.bonfires.Count==1&&decoded.gunSoul.lastBonfire==0
                 &&decoded.shop.shops[0].slots[0].acquired,"real GunSoul codec and nonempty shop journal coexist");
             Check(DecodeClientJournal(payload.Take(payload.Length-1).ToArray())==null&&DecodeClientJournal(payload.Concat(new byte[] {1}).ToArray())==null,
-                "real journal rejects truncated shop and suffix");
+                "real journal rejects truncated suffix");
             byte[] framed=PackRecoveryFile(2,payload);framed[framed.Length-1]^=1;
             Check(UnpackRecoveryFile(2,framed)==null,"existing product integrity check rejects corrupt framing");
             CheckpointPlayer player=plugin.CaptureCheckpointPlayer(false);player.npcTransactions=NpcTradeCodec.Encode(new List<NpcTrade> {trade});

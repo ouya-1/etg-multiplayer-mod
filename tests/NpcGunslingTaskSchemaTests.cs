@@ -43,7 +43,20 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private sealed class NpcGunPayment { }
+        private sealed class NpcWinchesterGame { }
         private sealed class NpcShopRecovery { }
+        private static void WriteNpcWinchesterGames(BinaryWriter writer, List<NpcWinchesterGame> games)
+        {
+            if (games.Count != 0) throw new NotSupportedException("Winchester games are outside the schema fixture.");
+            writer.Write(0x574e4332); writer.Write(0);
+        }
+        private static List<NpcWinchesterGame> ReadNpcWinchesterGames(BinaryReader reader, RecoveryInventory inventory)
+        {
+            if (reader.BaseStream.Position == reader.BaseStream.Length) return new List<NpcWinchesterGame>();
+            if (reader.ReadInt32() != 0x574e4332 || reader.ReadInt32() != 0)
+                throw new NotSupportedException("Winchester games are outside the schema fixture.");
+            return new List<NpcWinchesterGame>();
+        }
         private static void WriteNpcShopRecovery(BinaryWriter writer, NpcShopRecovery saved)
         {
             if (saved != null) throw new NotSupportedException("Schema fixture supports only the null shop presence byte.");
@@ -175,7 +188,7 @@ namespace EtgMultiplayer
             Check(version == 12 ? decoded.jail == null : decoded.jail != null && decoded.jail.held == 1
                 && decoded.jail.unlocked.Contains(42) && decoded.jail.flags.Contains(GungeonFlags.GUNSLING_KING_RESCUED_FROM_CELL)
                 && decoded.jail.npcs.Count == 1 && decoded.jail.npcs[0].mode == "modeComplete"
-                && decoded.jail.npcs[0].talked && decoded.jail.npcs[0].hasTalked, "jail absent in12 and preserved after trade in13/14/16");
+                && decoded.jail.npcs[0].talked && decoded.jail.npcs[0].hasTalked, "jail absent in12 and preserved after trade in13/14/16/17");
             Check(decoded.shop == null, "schema scope: only null shop presence, no nonempty shop codec claim");
             return decoded;
         }
@@ -227,7 +240,7 @@ namespace EtgMultiplayer
             int gunSoulOffset = EncodeLegacy15(journal).Length;
             Check(payload.Length >= taskOffset + 13 && BitConverter.ToInt32(payload, taskOffset) == 0x47534b31
                 && BitConverter.ToInt32(payload, taskOffset + 4) == journal.gunslingTasks.Count,
-                "current16 task tag/count follows trade and nonempty jail");
+                "current17 task tag/count follows trade and nonempty jail");
             if (!tasks)
                 Check(gunSoulOffset == taskOffset + 8 + (ox ? 37 : 5)
                     && BitConverter.ToInt32(payload, taskOffset + 8) == NpcOxSourceWire.JournalTag,
@@ -240,11 +253,12 @@ namespace EtgMultiplayer
             {
                 reader.BaseStream.Position = gunSoulOffset;
                 Check((ReadGunSoulRecovery(reader) != null) == gunSoul, "real GunSoul tail follows actual legacy15 GSK/Ox prefix");
-                Check(reader.BaseStream.Position == payload.Length - 1 && !reader.ReadBoolean()
+                Check(reader.BaseStream.Position == payload.Length - 9 && !reader.ReadBoolean()
+                    && reader.ReadInt32() == 0x574e4332 && reader.ReadInt32() == 0
                     && reader.BaseStream.Position == reader.BaseStream.Length,
-                    "null shop presence follows the complete GunSoul tail with no suffix");
+                    "null shop and empty Winchester tail follow the complete GunSoul tail");
             }
-            ClientRecoveryJournal decoded = ReadFile(PackRecoveryFile(2, payload), 16, 1);
+            ClientRecoveryJournal decoded = ReadFile(PackRecoveryFile(2, payload), 17, 1);
             if (decoded == null) return;
             CheckTasks(decoded, tasks);
             Check(ox ? decoded.ox != null : decoded.ox == null, "Ox presence retained after task section");
@@ -278,10 +292,10 @@ namespace EtgMultiplayer
             {
                 byte[] truncated = new byte[payload.Length - 2];
                 Array.Copy(payload, truncated, truncated.Length);
-                Check(DecodeClientJournal(truncated) == null, "truncated nonempty GunSoul tail is rejected");
+                Check(DecodeClientJournal(truncated) == null, "truncated GunSoul and Winchester tails are rejected");
                 byte[] suffix = new byte[payload.Length + 1];
                 Array.Copy(payload, suffix, payload.Length);
-                Check(DecodeClientJournal(suffix) == null, "suffix after GunSoul and null shop is rejected");
+                Check(DecodeClientJournal(suffix) == null, "suffix after GunSoul and Winchester tails is rejected");
             }
         }
 
@@ -307,7 +321,7 @@ namespace EtgMultiplayer
 
         private static void Run(string name, Action action)
         {
-            cases++; scenario = "journal16-" + name;
+            cases++; scenario = "journal17-" + name;
             try { action(); }
             catch (Exception error) { errors++; Console.WriteLine("ERROR " + scenario + ": " + error); }
         }
