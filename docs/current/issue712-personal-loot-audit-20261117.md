@@ -108,6 +108,14 @@ Mencius测试、Locke执行、Popper独核。最终真实入口组合124/0，真
 
 最后组合`8e1a6ea3`已含1170/1171/1172/1174，Locke执行一次完整526源63PNG18refs编译0错103警告，输出`%TEMP%/etgm-final-integration-build-fc875d04dde1430182f35a7c5e8547d1/result.json`，生成物已清。1172与1174各自行为回归和独核保持原范围，没有将编译当实机或重复运行数当覆盖。后续1176另交付。
 
+#1172已PR1177合main `254150fe`，2/3（本轮+2）关闭，源码已合入、实机未验，R1不勾；票面/PR回读，交付树HEAD核同origin/main。
+
+### #1174 诊断额度后的额外工作
+
+产品`94dd6bce`两源码+工具清单：八处调用先检查既有600上限再构造诊断文本，SweepTrace内部先限额再解析路径；单用途NoteCoinObserve转发内联。保默认落盘、首行/计数、扫描/金币业务与其他诊断。工具只维护抽取清单，旧SHA入口继续BLOCKED/NOTRUN，不另造绕行runner。
+
+Feynman维护NPC和Coin缺字段及NPC组合类型依赖，原业务断言保持；Locke执行、Popper/Jason独核CONFIRMED。初NPC477/0与full526源0错103警告归94dd、不冒组合；当前1171组合新NPC477/0/errors0、Coin116/0，最终1172+1174组合full见上。额度前/599→600及满额后只作源码语义核验，不声称已跑专项边界或性能收益。实际路径见[诊断范围](../../tests/loot-trace-cap-scope.md)，生成物清完，旧拒绝不重试。
+
 审查未完成，不以已闭三票缩小用户目标。下一合法检查点为main `ff415557`及本专题后续文档合入；原主检出旧分支、codegraph.json及历史untracked全部未改。活跃交付工作树留作下一修复输入；测试工作树及初始审查树含历史tracked local，不以worktree remove绕现役prune旧SHA闸，保留并记用途，不触local/正式安装/资源/存档/.codegraph。
 
 文档PR1168已合main `3c1173a0`，三张Issue的closed、2/3复选框与进度正文已回读，隔离树HEAD与origin/main一致。随后仅清理两自有树build内17个已完成API请求草稿的具名命令，在CreateProcess前被自动审批拒绝，仅给`blocked by policy`；整条命令未执行，未做清理、也不把其内路径/owner/进程检查冒记已完成。该清理记BLOCKED，不换shell/拆项/搬移或其他方式重试。相关草稿及本次结尾请求保留作交付记录，旧Spice/Rainbow阻断同样不续删；功能证据不因此更改。

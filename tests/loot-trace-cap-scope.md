@@ -11,3 +11,13 @@
 组合源码包含 #1171 后，NPC runner 会抽取整个 `CoopChestTranspiler`，所以补充空 `ChestBrokenImprovementItem : PassiveItem` 类型以绑定 `typeof`。现 NPC suite 只用该 transpiler patch `Chest.Open`，不进入 `OnBroken` 分支；该分支按字符串查询的 `AllPlayers`、`OnChestBroken`、`ShouldSkipReplayedChestRewards` 不添加行为桩，也不以此新增宝箱行为测试。
 
 CoinClaim runner 抽取真实 `HandleCoinRemove`、`DestroyCoinReplica`，新增 cap 引用了 `groundLootTraceLines`，因此只补同名私有静态字段。其 `SweepTrace` 继续为现有空桩，原领取/恢复断言不变，不用该 suite 证明 trace 额度行为。组合执行由独立执行者使用现有 NPC 与 `tests/test_coin_claim_recovery.ps1` 入口完成，本次未执行。
+
+## 独立执行结果
+
+Locke执行、Popper/Jason独立静核与结果回读。S1只按源码确认八处文本构造前限额、SweepTrace路径读取前返回及业务逻辑保留；没有测format次数、分配、GC或帧收益。未新增实现镜像测试。
+
+产品`94dd6bce`、测试`279ec5c`初次NPC477/0/errors0，输出`%TEMP%/etgm-npc-personal-check-c1a79173e647407f920a0adccd788d4d`；full`etgm1174-build-895098e8f9304be094d4f3c326e6bf56`为526源0错103警告。两者均在合入1171前执行，不冒组合结果。
+
+补当前接线`50778ca0`并正常合入`7a2ec01f`后，新NPC477/0/errors0（45警告）输出`etgm-npc-personal-check-2d35151090f54fc58689523ddf79d107`，Coin116/0（25警告）输出`etgm-coin-claim-recovery-c0d20cdab93846c0b22451b3684854c0`。现有入口执行成功，Coin未加Mutations，不称新增负控通过。
+
+含1170/1171/1172/1174的最终`8e1a6ea3`一次完整编译526源63PNG18refs、0错103警告，输出`etgm-final-integration-build-fc875d04dde1430182f35a7c5e8547d1/result.json`。各生成物已入口清理、只保日志/result，旧BLOCKED不重试。未执行实机、WINDOW、部署发行。
