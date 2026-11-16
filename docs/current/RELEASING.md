@@ -1,6 +1,14 @@
 # 发布流程（RELEASING）— 正式部署与测试版分开记录
 
-## 2026-11-15 当前测试发行
+## 2026-11-16 当前测试发行
+
+- v0.315.0 / wire255 / compat315，Release9，`draft=false / prerelease=true`；PR1160已合，tag绑定`709ba977a2539f950f877c97a6cbfd96101df33c`。本轮获发布授权，不启动游戏或永久部署，正式安装仍271。
+- 插件包`EtG-Multiplayer-v0.315.0.zip`（asset28）用于已有环境的根DLL升级；整包`EtG-Multiplayer-v0.315.0-full-20261116.zip`（asset29）解压到游戏根，保12core、加载器/Doorstop、原生桥/stamp及许可。运行依赖沿实际Release8/asset27，不重编桥、不收个人配置。
+- [累计说明](RELEASE-v0.315.0.md)覆盖上一v0.284.0以来武器/NPC/流程合入及六类独核纠正。CJ17新增可选团队水位，旧插件不能读新尾，回滚使用升级前资料。旧失败、原票勾选及全量缺口保持。
+- 发行DLL构建源`76fab058`，526源码/63PNG/18引用、0错误103警告；其后仅测试/文档变化。最终双包Build399项、非实现者独立Verify391项、实际上传后下载Verify391项通过。发布前以draft上传并下载复核，再公开为测试版；回读tag目标、Release标志及两个附件成立。[证据](evidence-release315-20261116/verification.md)。这些检查不代Unity/Steam/LAN/像素/实机/全流程。
+- 现役入口仍为`tools/release_packages.ps1` Build/Verify；不固定检查数，不新增哈希或逐字节身份清单。BUILD-INFO的产品版本、兼容代、wire必须各为唯一精确具名行。以下284及更早为不可改写的历史发行记录。
+
+## 2026-11-15 上一测试发行
 
 - v0.284.0 / wire255 / compat284，Release8，`draft=false / prerelease=true`；tag绑定`ed1d9f7f`，包含PR984四票、PR972及PR985发行工具/说明。发布获用户明确授权，不自动部署正式插件。
 - 两种安装用途保持：`EtG-Multiplayer-v0.284.0.zip`（asset26）为根DLL升级包；`EtG-Multiplayer-v0.284.0-full-20261115.zip`（asset27）为游戏根整包。整包按用户要求使用`EtG-Multiplayer-v<版本>-full-<yyyyMMdd>.zip`，日期取该次发行日期。运行依赖与许可沿上一实际Release7/asset25，含12个core、加载器/Doorstop、原生桥及既有stamp，不取个人配置或重编桥。

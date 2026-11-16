@@ -12,7 +12,7 @@
 | [Gitea协作](current/GITEA_WORKFLOW.md) | 实时API、明确路径提交与同步 |
 | [实机长期授权](current/NATIVE_TEST_AUTHORIZATION.md) | 授权原话和受控测试边界；排期以当前Goal为准 |
 | [local清理入口](current/issue20-execution-20261012.md) | 现役保护边界；根AGENTS最新修订优先 |
-| [v0.284.0累计说明](current/RELEASE-v0.284.0.md) | 双包安装、271之后全部合入与未验边界 |
+| [v0.315.0累计说明](current/RELEASE-v0.315.0.md) | 双包安装、284之后三会话全部合入、独核纠正与未验边界 |
 | [发布台账](current/RELEASES-LEDGER.md) / [发布方式](current/RELEASING.md) | 历史部署、依赖和累计发行规则 |
 | [日志取回](current/DIAGNOSTIC_LOG_FETCH_PROMPT.md) | #19按上传ID取回，不读用户存档配置 |
 

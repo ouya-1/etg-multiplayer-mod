@@ -4,7 +4,7 @@
 
 ## 检查点与发行
 
-- 最新测试发行 **v0.284.0 / wire255 / compat284**，tag`ed1d9f7f`；[累计说明](RELEASE-v0.284.0.md)覆盖271以来合入。独立完整编译及包检查通过，实机未验。[发行证据](evidence-release284-20261115/verification.md)。
+- 最新测试版 **v0.315.0 / wire255 / compat315**，Release9/tag`709ba977`；[累计说明](RELEASE-v0.315.0.md)覆盖284以来合入。526源0错103警告；双包Build399、独立及真实下载各391项通过，实机未验。[证据](evidence-release315-20261116/verification.md)。
 - 正式安装仍**271**，[部署/回退](evidence-release271-20261113/deployment.md)另授权；发行不替换插件。[台账](RELEASES-LEDGER.md)。
 - 已有会话、大厅、探索、交互、救援、重连与HUD/结算；局部实测非全量终验。
 - 默认`LegacyP2P`，Sockets显式选。主机恢复仅楼层边界；Boss身体不代附属、镜头、换体和特殊路线验收。
@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-#1158[三会话发行复核](evidence-release315-20261116/verification.md)：候选315。BigShotgun/枪魂落点/Winchester/结算/慢速及Prototype缺陷均修并交叉独核。主组合526源0错103警告，732/221/265/36/55/333专项通过；慢速独立4/0、Prototype310/0+压力5/5，前两轮拒绝保。双包发布处理中。[武器](weapon-special-projectile-audit-20261115.md)1144 3/4、667 2/4保，274湮灭来源#1159。[NPC](npc-interaction-audit-20261115.md)商店0/4、普通服务恢复缺口保；[流程](multiplayer-flow-audit-20261115.md)枪魂0/4、1134 1/3及旧五FAIL保。全量/Unity/Steam/实机未验，安装271。
+#1158[三会话复核](evidence-release315-20261116/verification.md)已PR1160合入并发315。BigShotgun/枪魂落点/Winchester/结算/慢速/Prototype均修并交叉独核，732/221/265/36/55/333项通过；慢速独立4/0、Prototype310/0+压力5/5，前两轮拒绝保。相邻342/0、74/0。[武器](weapon-special-projectile-audit-20261115.md)1144 3/4、667 2/4保，274来源#1159。[NPC](npc-interaction-audit-20261115.md)商店0/4、普通服务恢复缺口保；[流程](multiplayer-flow-audit-20261115.md)枪魂0/4、1134 1/3及旧五FAIL保。全量/Unity/Steam/实机未验，安装271。
