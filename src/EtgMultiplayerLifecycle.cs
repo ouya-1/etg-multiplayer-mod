@@ -300,13 +300,25 @@ namespace EtgMultiplayer
                 // 原生结算页因此永远不出现（`dsum=unbound seen=0/0`）。
                 // `DoGameOver` 自己就是 `OpenAmmonomicon(isDeath: true)`，且 `OpenAmmonomicon`
                 // 带 `m_isOpen/m_isOpening` 幂等保护，所以这里直接调它就是走原生那条路。
-                // 2026-09-26 实测（pid76724/103324）：这里原来 `return true` 放行原生死亡，结果
-                // ① 主机本端这一位从未被记成倒地 ⇒ `RosterAllDead()` 恒假 ⇒ `BeginSettlement` 从未执行
-                //    （09-23 以来所有全灭日志 `Settlement begin` 均为 0），客户端结算永远 pending=False，卡死；
-                // ② 原生 `DoGameOver` 照样打开了原版结算页（主机 `DSPAGE found`），与"只用多人结算页"冲突。
-                // 现在：先按倒地记账，再进多人结算，并拦下原生死亡。
                 plugin.DownLocalPlayer(__instance);
-                plugin.RequestNativeGameOver(__instance);
+                // PlayerController.Die is consumed, so the native DoGameOver that
+                // would have followed never runs.  This edge opens the book once,
+                // and only when no higher-priority Hero/Clone/Gun Soul handoff
+                // claimed the wipe first.
+                if (plugin.StartNativeGameOverSettlement(__instance, true))
+                {
+                    GameManager deathManager = GameManager.Instance;
+                    if (deathManager != null)
+                    {
+                        try { deathManager.DoGameOver(); }
+                        catch (Exception e)
+                        {
+                            plugin.gameOverRequestFailures++;
+                            plugin.LogBoth("Native death page open failed: "
+                                + e.GetType().Name + " " + e.Message);
+                        }
+                    }
+                }
                 return false;
             }
             // HealthHaver has already run OnPreDeath and checked extra lives.
@@ -318,8 +330,8 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !isDeath || !isVictory) return true;
-            plugin.RequestVictorySettlement();
-            return false;
+            plugin.RequestVictorySettlement(nativeVictoryPage: true);
+            return true;
         }
 
         public static bool CoopGameOverPrefix()
@@ -327,25 +339,26 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return true;
             GameManager gm = GameManager.Instance;
+            // A caller already admitted by StartNativeGameOverSettlement may
+            // reach this prefix again (RequestNativeGameOver, or a native
+            // wrapper).  Let that second entry through without re-registering.
+            if (plugin.gameOverRequested) return true;
             // 走到 `DoGameOver` 说明游戏自己已经判定"这一局结束了"：这一刻放行，
             // 让原生把结算页开起来。传 -1 是因为这里没有"正在倒下的那一位"，
             // 判据要按"所有人都倒着"来算（与玩家死亡那条入口的区别就在这里）。
             if (plugin.CoopTeamWiped(-1))
             {
                 plugin.coopWipeReleases++;
-                plugin.RequestNativeGameOver(gm == null ? null : gm.PrimaryPlayer);
-                // 全灭画面只由多人结算页负责：不再放行原版 DoGameOver（它会打开原版结算页）。
-                return false;
+                // Register first.  If Hero/Clone/Gun Soul owns this wipe, the
+                // native book must stay closed until that handoff finishes.
+                return plugin.StartNativeGameOverSettlement(gm == null ? null : gm.PrimaryPlayer, false);
             }
             if (gm != null && gm.PrimaryPlayer != null && gm.PrimaryPlayer.healthHaver.IsDead)
             {
                 plugin.DownLocalPlayer(gm.PrimaryPlayer);
-                // 死亡链上的那一次已经放行过全灭时**不要解暂停**：`RequestNativeGameOver`
-                // 刚用 `PauseRaw(true)` 把这一局交给游戏自己的流程，而全灭那一刻"正要倒下的
+                // 死亡链上的那一次已经放行过全灭时**不要解暂停**：全灭那一刻"正要倒下的
                 // 那一位"还没被标记倒地，所以上面用 -1 的判定会误判成"还有人站着"、落进这条
-                // 倒地分支——原来这一行会把刚设好的暂停解掉（实测 `20260919-035112-254`：
-                // `Settlement begin … reason=1` 之后紧跟 `Player DOWN slot=0`，夹具读到
-                // `IsPaused=False`，`wipe-A a team wipe really hands over…` 判 FAIL）。
+                // 倒地分支；暂停要留给原生结果页。
                 // 倒地照记（共享倒地是这一下的真实结果），暂停留着。
                 if (gm.IsPaused && !plugin.gameOverRequested) gm.ForceUnpause();
             }
@@ -491,31 +504,38 @@ namespace EtgMultiplayer
         private bool suppressWipeDeathAnimation;
         private long gameOverRequests, gameOverRequestFailures;
 
-        // 真正去要原生结算页。用 `GameManager.DoGameOver` 而不是自己开 `AmmonomiconController`：
-        // 那是游戏自己的入口，`OpenAmmonomicon(isDeath: true, isVictory: false)` 那一步由它负责，
-        // 我们不复制它的内部顺序。任何异常都必须吞掉并记数——这条路径挂在玩家的死亡链上，
-        // 让异常冒出去会把游戏自己的死亡流程打断。
-        private void RequestVictorySettlement(byte reason = 2)
+        // Start the shared settlement that runs behind the result UI.  A normal
+        // victory that came from the native book leaves input and pause alone.
+        // The duel result and direct callers keep the custom page.
+        private void RequestVictorySettlement(byte reason = 2, bool nativeVictoryPage = false)
         {
             if (victorySettlementRequested || settlementPending || settlementFinalized) return;
             victorySettlementRequested = true;
-            nativeDeathPageOwnsSettlement = false;
+            // reason=3 is the co-op past duel result, which has no native
+            // result book.  Keep its custom page.  A normal victory only hands
+            // the screen to the native book when the Harmony entry opened it.
+            bool customPage = reason == 3 || !nativeVictoryPage;
+            nativeDeathPageOwnsSettlement = !customPage;
             settlementPanelRetired = false;
-            settlementVisible = true;
+            settlementVisible = customPage;
             panelOpen = false;
-            deathSummaryOpenReport = reason == 3 ? "custom-coop-past-duel" : "custom-victory";
-            CaptureSettlementPortraits();
-            CaptureRuntimeWeaponIcons();
+            deathSummaryOpenReport = reason == 3 ? "custom-coop-past-duel"
+                : nativeVictoryPage ? "native-victory" : "custom-victory";
             try
             {
-                FreezeLocalRunControls();
-                GameManager gm = GameManager.Instance;
-                if (gm != null) gm.PauseRaw(true);
+                if (customPage)
+                {
+                    CaptureSettlementPortraits();
+                    CaptureRuntimeWeaponIcons();
+                    FreezeLocalRunControls();
+                    GameManager gm = GameManager.Instance;
+                    if (gm != null) gm.PauseRaw(true);
+                }
                 if (!IsClient) BeginSettlement(reason);
                 else
                 {
-                    // 客户端先抑制原生胜利页，等待主机广播同一份通关结算表；期间仍发送
-                    // final-stats-ready，避免主机因为某个端先进入胜利页而冻结不完整。
+                    // The client keeps its native victory page open and waits
+                    // for the host's frozen table in the background.
                     settlementPending = true;
                     LogBoth("Victory page intercepted on client; waiting for host settlement.");
                 }
@@ -529,72 +549,52 @@ namespace EtgMultiplayer
             }
         }
 
+        // A native caller (state hold or a player-death path that cannot return
+        // to the original method) needs us to open the book ourselves.
         private void RequestNativeGameOver(PlayerController player)
         {
-            if (gameOverRequested) return;
-            if (IsClient)
-            {
-                if (!settlementPending && !settlementFinalized) return;
-            }
-            else if (teamCloneSlot != 0 || hostFloorLoading) return;
+            if (!StartNativeGameOverSettlement(player, false)) return;
             GameManager gm = GameManager.Instance;
             if (gm == null) return;
-            if (IsClient && !settlementPending) return;
-            if (!IsClient && TryBeginHeroSacrifice()) return;
-            if (!IsClient && TryBeginTeamClone()) return;
-            if (!IsClient && TryBeginGunSoulReset()) return;
-            gameOverRequested = true;
-            gameOverRequests++;
-            // 全灭后的正式画面只由本插件的多人结算页负责。不要调用 GameManager.DoGameOver：
-            // 原版入口会打开 AmmonomiconDeathPageController，并把死亡动画/瞄准中的射击演出
-            // 带到结算画面上。这里仅冻结战场，让结算协议继续用 unscaled tick 收尾。
-            nativeDeathPageOwnsSettlement = false;
-            settlementPanelRetired = false;
-            settlementVisible = true;
-            panelOpen = false;
-            deathSummaryOpenReport = "custom";
-            // 在隐藏角色与冻结战场之前缓存各端当前真实 sprite，供四张结算卡的立绘使用。
-            CaptureSettlementPortraits();
-            CaptureRuntimeWeaponIcons();
-            ClearGhostShots();
-            ClearGhostCorpses();
-            ReleaseMinimapMarkers();
-            ClearGhostExploration();
-            ClearGhosts();
-            SuppressTeamWipePresentation();
             try
             {
-                FreezeLocalRunControls();
-                gm.PauseRaw(true);
-                LogBoth("Team wipe entered custom multiplayer settlement; native death page and death presentation suppressed.");
+                gm.DoGameOver();
             }
             catch (Exception e)
             {
                 gameOverRequestFailures++;
-                LogBoth("Custom settlement freeze failed: " + e.GetType().Name + " " + e.Message);
+                LogBoth("Native death page open failed: " + e.GetType().Name + " " + e.Message);
             }
         }
 
-        private void SuppressTeamWipePresentation()
+        private bool StartNativeGameOverSettlement(PlayerController player, bool openedByCaller)
         {
-            try
+            if (gameOverRequested) return false;
+            if (IsClient)
             {
-                GameManager gm = GameManager.Instance;
-                PlayerController player = gm == null ? null : gm.PrimaryPlayer;
-                if (player == null) return;
-                if (player.CurrentGun != null) player.CurrentGun.CeaseAttack(false);
-                player.ToggleGunRenderers(false, CoopResultsInput);
-                player.ToggleHandRenderers(false, CoopResultsInput);
-                if (player.spriteAnimator != null) player.spriteAnimator.Stop();
-                if (player.sprite != null)
-                {
-                    player.sprite.renderer.enabled = false;
-                    SpriteOutlineManager.ToggleOutlineRenderers(player.sprite, false);
-                }
-                if (player.specRigidbody != null) player.specRigidbody.Velocity = Vector2.zero;
-                if (player.knockbackDoer != null) player.knockbackDoer.SetImmobile(true, CoopResultsInput);
+                if (!settlementPending && !settlementFinalized) return false;
             }
-            catch (Exception) { }
+            else if (teamCloneSlot != 0 || hostFloorLoading) return false;
+            GameManager gm = GameManager.Instance;
+            if (gm == null) return false;
+            if (IsClient && !settlementPending) return false;
+            if (!IsClient && TryBeginHeroSacrifice()) return false;
+            if (!IsClient && TryBeginTeamClone()) return false;
+            if (!IsClient && TryBeginGunSoulReset()) return false;
+            gameOverRequested = true;
+            gameOverRequests++;
+            // The native death book owns the visible result and its
+            // restart/menu controls.  The custom settlement still freezes its
+            // shared table in the background for four-player statistics.
+            nativeDeathPageOwnsSettlement = true;
+            settlementPanelRetired = false;
+            settlementVisible = false;
+            panelOpen = false;
+            deathSummaryOpenReport = "native";
+            LogBoth(openedByCaller
+                ? "Player death handed over to the native result page."
+                : "Native caller opened the result page; settlement registered one handover.");
+            return true;
         }
 
         // 四个槽位各自的"连上了/倒着"状态，一行读完（诊断与证据共用同一份事实）。
@@ -1623,7 +1623,7 @@ namespace EtgMultiplayer
             if (packet[7] != 0 && !settlementFinalized && !settlementPending)
             {
                 settlementPending = true;
-                settlementVisible = true;
+                settlementVisible = !nativeDeathPageOwnsSettlement;
                 panelOpen = false;
             }
             ApplyHeroSacrificePause();

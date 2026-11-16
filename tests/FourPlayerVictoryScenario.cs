@@ -63,11 +63,11 @@ public sealed partial class FourPlayerScenario
             "native victory entry reaches a finalized multiplayer settlement on " + role);
         Check(Field<byte>("settlementReason") == 2,
             "native victory entry uses settlement reason=通关 on " + role);
-        Check(Field<long>("deathSummaryPagesSeen") == 0,
-            "native victory entry does not open the native death page on " + role);
+        Check(Field<long>("deathSummaryPagesSeen") > 0,
+            "native victory entry opens the native death page on " + role);
         if (role == "A")
-            Check(Field<string>("deathSummaryOpenReport") == "custom-victory",
-                "authority records the custom victory handoff on " + role);
+            Check(Field<string>("deathSummaryOpenReport") == "native-victory",
+                "authority keeps the native victory page in front on " + role);
         Log("FINAL-VICTORY role=" + role + " finalized=" + Field<bool>("settlementFinalized")
             + " reason=" + Field<byte>("settlementReason") + " nativePages="
             + Field<long>("deathSummaryPagesSeen") + " report="

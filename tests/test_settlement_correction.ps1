@@ -1,7 +1,11 @@
 param(
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
     [string]$BaselineRevision = '',
-    [switch]$ExpectRegression
+    [switch]$ExpectRegression,
+    [ValidateSet('none', 'victory-blocks-native', 'gameover-blocks-native',
+        'victory-freezes-input', 'gameover-freezes-input', 'direct-victory-loses-page',
+        'gameover-double-opens')]
+    [string]$NegativeControl = 'none'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,6 +39,37 @@ foreach ($file in @('EtgMultiplayerScoreboard.cs', 'EtgMultiplayerCombat.cs', 'E
 }
 $score = $sources['EtgMultiplayerScoreboard.cs']
 $combat = $sources['EtgMultiplayerCombat.cs']
+$lifecycle = $sources['EtgMultiplayerLifecycle.cs']
+if ($NegativeControl -eq 'victory-blocks-native') {
+    $lifecycle = $lifecycle.Replace("            plugin.RequestVictorySettlement(nativeVictoryPage: true);`n            return true;",
+        "            plugin.RequestVictorySettlement(nativeVictoryPage: true);`n            return false;")
+}
+elseif ($NegativeControl -eq 'gameover-blocks-native') {
+    $lifecycle = $lifecycle.Replace("                return plugin.StartNativeGameOverSettlement(gm == null ? null : gm.PrimaryPlayer, false);",
+        "                plugin.StartNativeGameOverSettlement(gm == null ? null : gm.PrimaryPlayer, false);`n                return true;")
+}
+elseif ($NegativeControl -eq 'victory-freezes-input') {
+    $lifecycle = $lifecycle.Replace("                if (customPage)`n                {",
+        "                FreezeLocalRunControls();`n                if (customPage)`n                {")
+}
+elseif ($NegativeControl -eq 'gameover-freezes-input') {
+    $lifecycle = $lifecycle.Replace("            deathSummaryOpenReport = `"native`";",
+        "            deathSummaryOpenReport = `"native`";`n            FreezeLocalRunControls();")
+}
+elseif ($NegativeControl -eq 'direct-victory-loses-page') {
+    $lifecycle = $lifecycle.Replace("            bool customPage = reason == 3 || !nativeVictoryPage;",
+        "            bool customPage = reason == 3;")
+}
+elseif ($NegativeControl -eq 'gameover-double-opens') {
+    $lifecycle = $lifecycle.Replace("            if (!StartNativeGameOverSettlement(player, false)) return;`n            GameManager gm = GameManager.Instance;",
+        "            StartNativeGameOverSettlement(player, false);`n            GameManager gm = GameManager.Instance;")
+}
+if ($NegativeControl -ne 'none') {
+    if ($lifecycle -eq $sources['EtgMultiplayerLifecycle.cs']) {
+        throw "Negative control target missing: $NegativeControl"
+    }
+    $sources['EtgMultiplayerLifecycle.cs'] = $lifecycle
+}
 $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using System.Collections.Generic; using System.Globalization; using System.Text; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
 $methodGroups = @{
@@ -46,7 +81,8 @@ $methodGroups = @{
         'SettlementBuildView', 'BuildRoomView', 'TryRemoteRoomLedger', 'RebuildRemoteRoomLedger',
         'CountBossRooms', 'RunDurationSeconds', 'SettlementNumber', 'BeginSettlement',
         'FinalReportsReady', 'HandleFinalStatsReady')
-    'EtgMultiplayerLifecycle.cs' = @('RequestVictorySettlement')
+    'EtgMultiplayerLifecycle.cs' = @('CoopVictoryPagePrefix', 'CoopGameOverPrefix',
+        'RequestVictorySettlement', 'RequestNativeGameOver', 'StartNativeGameOverSettlement')
     'EtgMultiplayerCombat.cs' = @('FreezeRoomLedger', 'WriteRunStatsRecord', 'ReadRunStatsRecord',
         'WriteRunStatsShares', 'WriteRunStatsCard', 'WriteCardText', 'ReadCardText', 'StatsShareCompare',
         'RoomShareHash', 'CloneRunStats', 'IsFinite')
@@ -55,7 +91,7 @@ $methodGroups = @{
 }
 foreach ($file in $methodGroups.Keys) {
     foreach ($name in $methodGroups[$file]) {
-        $matches = [regex]::Matches($sources[$file], '(?ms)^        private [^\r\n]*\b' + $name + '\([^)]*\).*?^        \}')
+        $matches = [regex]::Matches($sources[$file], '(?ms)^        (?:private|public|internal|protected)(?: static)? [^\r\n]*\b' + $name + '\([^)]*\).*?^        \}')
         if ($matches.Count -ne 1) { throw "Method extraction mismatch: $file $name" }
         $pieces.Add($matches[0].Value)
     }

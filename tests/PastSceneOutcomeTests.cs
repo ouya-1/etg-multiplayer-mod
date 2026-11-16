@@ -100,7 +100,11 @@ namespace EtgMultiplayer
         private void ApplyPastSceneCredits(PastSceneWire.Frame frame) { throw new InvalidOperationException(); }
         private void ApplyPastSceneCamera(PastSceneWire.Frame frame) { throw new InvalidOperationException(); }
         private void ApplyPastSceneTunnel(PastSceneWire.Frame frame) { throw new InvalidOperationException(); }
-        private void RequestVictorySettlement() { victoryRequests++; }
+        private void RequestVictorySettlement(byte reason = 2, bool nativeVictoryPage = false)
+        {
+            victoryRequests++;
+            if (!nativeVictoryPage) throw new InvalidOperationException("Past outcome must use the native result page");
+        }
         private void ReleasePastSceneBody(int id, RetiringVisualReason reason)
         {
             releases++;

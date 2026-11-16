@@ -906,6 +906,9 @@ namespace EtgMultiplayer
         {
             if (IsClient || settlementPending || settlementFinalized) return;
             settlementPending = true;
+            // BeginSettlement is also reached from the host-only fallback when
+            // the native result book already owns the screen.  Preserve that
+            // ownership instead of popping the custom page over it.
             settlementVisible = !nativeDeathPageOwnsSettlement;
             panelOpen = false;
             settlementReason = reason;
@@ -1048,7 +1051,6 @@ namespace EtgMultiplayer
             finalSettlementPacket = BuildSettlementPacket();
             settlementChecksum = SettlementChecksum(finalSettlementPacket);
             EndHostCheckpoint();
-            FreezeLocalRunControls();
             BroadcastRunPacket(finalSettlementPacket);
             BroadcastCoopLife();
             LogBoth("Final settlement frozen id=" + settlementId.ToString("N") + " revision="
@@ -1206,7 +1208,6 @@ namespace EtgMultiplayer
             settlementVisible = !nativeDeathPageOwnsSettlement;
             panelOpen = false;
             RecordLocalSettlementDeath();
-            FreezeLocalRunControls();
             SendSettlementAck();
             LogBoth("Final settlement received id=" + settlementId.ToString("N") + " revision="
                 + revision + " freezeTick=" + settlementFreezeTick + " commitCut="
@@ -1411,7 +1412,10 @@ namespace EtgMultiplayer
                 // 批处理中；卡片绘制阶段只读取已经完成的 RenderTexture。
                 PrepareSettlementItemIcons();
             }
-            if (settlementFinalized && LocalVitalsReady()) FreezeLocalRunControls();
+            // The native result book owns movement and input once it is open.
+            // Do not add a second input override on top of it.
+            if (settlementFinalized && LocalVitalsReady() && !nativeDeathPageOwnsSettlement)
+                FreezeLocalRunControls();
             if (IsClient)
             {
                 if (!settlementPending || settlementFinalized || !LocalVitalsReady()

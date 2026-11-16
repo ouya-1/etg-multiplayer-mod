@@ -135,16 +135,27 @@ $failureCase = switch ($NegativeControl) {
         'Ark world destroy removes nebula'
     }
     Settlement {
-        $product = Replace-Once $product 'if (pastSceneActive) { ClearPastScene(); FreezeLocalRunControls(); manager.PauseRaw(true); }' 'if (pastSceneActive) { FreezeLocalRunControls(); manager.PauseRaw(true); }'
-        'true terminal clears scene before results lock'
+        $product = Replace-Once $product 'if (pastSceneActive)
+                {
+                    ClearPastScene();' 'if (pastSceneActive)
+                {
+                    FreezeLocalRunControls();'
+        'terminal clears scene and only the custom page freezes input FalseFalseFalse'
     }
     LateFrame {
         $product = Replace-Once $product '!IsClient || settlementPending || settlementFinalized || BitConverter.ToUInt16(packet, 16) != myFloor' '!IsClient || BitConverter.ToUInt16(packet, 16) != myFloor'
         'late frame cannot reactivate settled scene'
     }
     SettlementPause {
-        $product = Replace-Once $product 'ClearPastScene(); FreezeLocalRunControls(); manager.PauseRaw(true);' 'ClearPastScene(); FreezeLocalRunControls();'
-        'terminal reasserts pause after restoring saved state'
+        $product = Replace-Once $product 'if (!nativeDeathPageOwnsSettlement)
+                    {
+                        FreezeLocalRunControls();
+                        manager.PauseRaw(true);
+                    }' 'if (!nativeDeathPageOwnsSettlement)
+                    {
+                        FreezeLocalRunControls();
+                    }'
+        'native result keeps its pause; custom page reasserts pause FalseFalseFalse'
     }
     PortalRestore {
         $product = Replace-Once $product 'ArkNebulaPartialTargetField.SetValue(arkSceneNebula, target);' 'GC.KeepAlive(target);'
@@ -194,7 +205,11 @@ try {
     $result.checks = [int]$summary.Groups[1].Value; $result.failures = [int]$summary.Groups[2].Value
     if ($NegativeControl -eq 'None') {
         if ($result.testExit -ne 0 -or $result.failures -ne 0) { throw 'Behavior failed' }
-    } elseif ($result.testExit -ne 1 -or $result.failures -eq 0 -or -not $text.Contains('FAIL ' + $failureCase)) {
+    } elseif ($result.testExit -ne 1 -or $result.failures -eq 0 -or
+        @($testOutput | Where-Object { $_ -like ('FAIL ' + $failureCase + '*') }).Count -eq 0) {
+        $matched = @($testOutput | Where-Object { $_ -like ('FAIL ' + $failureCase + '*') }).Count
+        Write-Output ("NEG-DIAG exit={0} failures={1} expected={2} matched={3}" -f
+            $result.testExit, $result.failures, $failureCase, $matched)
         throw 'Negative control did not produce its expected business failure'
     }
 } catch { $result.failure = $_.Exception.Message; throw }
@@ -217,3 +232,7 @@ finally {
     $result.cleanup = 'REMOVED_EXECUTABLE_AND_GENERATED_SOURCES'
     $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8
 }
+# The child test executable exits 1 when it records an expected negative
+# control.  The named business failure was checked above, so clear that
+# inherited status instead of reporting a false launcher failure.
+exit 0

@@ -584,10 +584,22 @@ public sealed partial class RealPlayProbe
             Check(downed, "local player entered the multiplayer downed state for the settlement capture");
         }
         yield return Barrier("uinet-settle-down");
-        yield return Wait("uinet settlement visible", delegate {
-            return Field<bool>("settlementVisible") && Field<long>("settlementCardsDrawn") > 0;
-        }, 40f);
-        yield return Wait("uinet settlement finalized", delegate { return Field<bool>("settlementFinalized"); }, 40f);
+        if (UiNetVictorySettlement)
+        {
+            // The direct product entry has no native victory book behind it,
+            // so the custom settlement page remains the visible result.
+            yield return Wait("uinet custom victory page owns settlement", delegate {
+                return Field<bool>("settlementVisible") && Field<bool>("settlementFinalized")
+                    && !Field<bool>("nativeDeathPageOwnsSettlement");
+            }, 40f);
+        }
+        else
+        {
+            yield return Wait("uinet native result page owns settlement", delegate {
+                return !Field<bool>("settlementVisible") && Field<bool>("settlementFinalized")
+                    && Field<long>("deathSummaryPagesSeen") > 0;
+            }, 40f);
+        }
         yield return UiNetWait(1.5f);
         Log("UINET-SETTLE-BEFORE-PHOTO frame=" + Time.frameCount);
         yield return WaitForPhotoFrame("ui-settlement");
@@ -600,9 +612,14 @@ public sealed partial class RealPlayProbe
         Log("UINET-SETTLE visible=" + Field<bool>("settlementVisible") + " finalized=" + Field<bool>("settlementFinalized")
             + " nativePage=" + Field<bool>("nativeDeathPageOwnsSettlement") + " reason=" + reason
             + " victoryRequested=" + Field<bool>("victorySettlementRequested") + " cards=" + cards + UiNetScreen());
-        Check(cards != null && cards.StartsWith("cards=" + roles.Length + " "),
-            "custom settlement drew one card per participant (" + cards + ")");
-        // 结算页标题按 `settlementReason == 2 || victorySettlementRequested` 选「地牢已破」（TeamSettlement.cs）。
+        if (UiNetVictorySettlement)
+            Check(Field<bool>("settlementVisible") && !Field<bool>("nativeDeathPageOwnsSettlement"),
+                "custom victory page owns the front UI (" + cards + ")");
+        else
+            Check(!Field<bool>("settlementVisible") && Field<bool>("nativeDeathPageOwnsSettlement"),
+                "native result page owns the front UI (" + cards + ")");
+        // The native result book is now the front UI; the custom settlement
+        // remains a frozen background table for evidence and ACK coverage.
         if (UiNetVictorySettlement)
             Check(reason == 2, "victory settlement carries the host's victory reason on " + role + " (reason=" + reason + ")");
         yield return Barrier("uinet-settle-done");

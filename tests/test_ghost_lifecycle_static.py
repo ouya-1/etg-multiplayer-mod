@@ -41,8 +41,11 @@ def floor_contract(files):
     assert "localRecoveryStart = life.reason == LifeReasonFloorLoad ? 0f : Time.unscaledTime;" in revived
     received = method(files["Lifecycle"], "HandleCoopLife")
     assert "packet[7] > 2 || packet[5] > 1 || chestFloor < myFloor || chestFloor > ushort.MaxValue" in received
-    assert "public const byte Revision = 255;" in files["Protocol"]
-    assert "public const int CompatibilityRevision = 265;" in files["Protocol"]
+    revision = re.search(r"public const byte Revision = (\d+);", files["Protocol"])
+    compatibility = re.search(r"public const int CompatibilityRevision = (\d+);", files["Protocol"])
+    assert revision, "wire revision missing"
+    assert compatibility, "compatibility revision missing"
+    assert int(compatibility.group(1)) >= int(revision.group(1)), "compatibility revision behind wire revision"
 
 
 def disconnect_contract(files):
@@ -95,12 +98,21 @@ def wipe_contract(files):
     state = method(files["Lifecycle"], "TickTeamWipeRelease")
     assert "IsClient && (mySlot == 0 || ClientRecoveryBlocked)" in state
     requested = method(files["Lifecycle"], "RequestNativeGameOver")
-    assert "ClearGhosts();" in requested and "SuppressTeamWipePresentation();" in requested
-    assert requested.index("CaptureSettlementPortraits();") < requested.index("ClearGhosts();")
-    presentation = method(files["Lifecycle"], "SuppressTeamWipePresentation")
-    assert "player.sprite.renderer.enabled = false;" in presentation
-    assert "SpriteOutlineManager.ToggleOutlineRenderers(player.sprite, false);" in presentation
-    assert "ForceSetCurrentHealth" not in presentation
+    assert "if (!StartNativeGameOverSettlement(player, false)) return;" in requested
+    assert requested.index("StartNativeGameOverSettlement(player, false)") < requested.index("gm.DoGameOver();")
+    assert "ClearGhosts();" not in requested and "SuppressTeamWipePresentation();" not in requested
+    started = method(files["Lifecycle"], "StartNativeGameOverSettlement")
+    assert "if (gameOverRequested) return false;" in started
+    assert "nativeDeathPageOwnsSettlement = true;" in started
+    assert "settlementVisible = false;" in started
+    assert "FreezeLocalRunControls" not in started and "PauseRaw" not in started
+    prefix = method(files["Lifecycle"], "CoopGameOverPrefix")
+    assert "if (plugin.gameOverRequested) return true;" in prefix
+    assert "return plugin.StartNativeGameOverSettlement(" in prefix
+    assert "plugin.StartNativeGameOverSettlement(gm == null ? null : gm.PrimaryPlayer, false);\n                return true;" not in prefix
+    death = method(files["Lifecycle"], "CoopPlayerDeathPrefix")
+    assert "if (plugin.StartNativeGameOverSettlement(__instance, true))" in death
+    assert death.index("StartNativeGameOverSettlement(__instance, true)") < death.index("deathManager.DoGameOver();")
     ghost_tick = method(files["Mod"], "TickGhosts")
     assert "if (!localInGame || gameOverRequested || settlementPending || settlementFinalized)" in ghost_tick
 
@@ -134,7 +146,11 @@ MUTATIONS = (
     (exit_contract, "Lifecycle", "localGhostSpeed = 0f;", ""),
     (wipe_contract, "Lifecycle", "GameManager.Instance.PrimaryPlayer.IsGhost)", "false)"),
     (wipe_contract, "Mod", "!localInGame || gameOverRequested || settlementPending || settlementFinalized", "!localInGame"),
-    (wipe_contract, "Lifecycle", "player.sprite.renderer.enabled = false;", "player.sprite.renderer.enabled = true;"),
+    (wipe_contract, "Lifecycle", "return plugin.StartNativeGameOverSettlement(gm == null ? null : gm.PrimaryPlayer, false);",
+        "plugin.StartNativeGameOverSettlement(gm == null ? null : gm.PrimaryPlayer, false);\n                return true;"),
+    (wipe_contract, "Lifecycle", "if (plugin.gameOverRequested) return true;", ""),
+    (wipe_contract, "Lifecycle", "if (plugin.StartNativeGameOverSettlement(__instance, true))",
+        "plugin.StartNativeGameOverSettlement(__instance, true);\n                if (true)"),
     (eligibility_contract, "RoomAdmission", "!player.IsGhost", "true"),
     (eligibility_contract, "Targets", "(vitals.flags & 1) == 0", "true"),
 )

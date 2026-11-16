@@ -645,7 +645,15 @@ namespace EtgMultiplayer
             GameManager manager = GameManager.Instance;
             if (settlementPending || settlementFinalized)
             {
-                if (pastSceneActive) { ClearPastScene(); FreezeLocalRunControls(); manager.PauseRaw(true); }
+                if (pastSceneActive)
+                {
+                    ClearPastScene();
+                    if (!nativeDeathPageOwnsSettlement)
+                    {
+                        FreezeLocalRunControls();
+                        manager.PauseRaw(true);
+                    }
+                }
                 return;
             }
             if (manager.IsLoadingLevel) return;
@@ -1260,7 +1268,7 @@ namespace EtgMultiplayer
             else if (frame.Kind == PastSceneWire.Outcome)
             {
                 foreach (int id in new List<int>(pastSceneBodies.Keys)) ReleasePastSceneBody(id, RetiringVisualReason.ClipDone);
-                if (frame.Values[0] == 0f) RequestVictorySettlement();
+                if (frame.Values[0] == 0f) RequestVictorySettlement(nativeVictoryPage: true);
                 else LogBoth("PAST-SCENE host restart result; existing coordinated floor restart owns the load");
             }
             pastSceneApplyingControl = false;

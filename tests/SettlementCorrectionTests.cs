@@ -6,14 +6,25 @@ namespace EtgMultiplayer
 {
     public struct Vector2 { public static Vector2 zero; }
     public struct Vector3 { public float x, y, z; public static Vector3 zero; }
+    public sealed class HealthHaver { public bool IsDead; }
+    public sealed class PlayerController { public HealthHaver healthHaver = new HealthHaver(); }
     public struct PeerHandle { public int id; }
     public static class Screen { public static int width = 1280; }
     public static class Time { public static float unscaledTime = 30f; }
     public sealed class GameManager
     {
         public static GameManager Instance = new GameManager();
-        public int pauses;
+        public int pauses, gameOvers;
+        public bool IsPaused;
+        public PlayerController PrimaryPlayer = new PlayerController();
         public void PauseRaw(bool preventUnpausing) { pauses++; }
+        public void DoGameOver()
+        {
+            if (!EtgMultiplayerPlugin.CoopGameOverPrefix()) return;
+            gameOvers++;
+            PauseRaw(true);
+        }
+        public void ForceUnpause() { }
     }
     public static class Mathf
     {
@@ -22,6 +33,7 @@ namespace EtgMultiplayer
     }
     public partial class EtgMultiplayerPlugin
     {
+        public static EtgMultiplayerPlugin Instance;
         private const int MaxPeers = 3;
         private const uint Magic = WireProtocol.Magic;
         private const byte ProtocolRevision = WireProtocol.Revision;
@@ -32,6 +44,8 @@ namespace EtgMultiplayer
         private bool sessionStarted = true, panelOpen, nativeDeathPageOwnsSettlement, gameOverRequested;
         private bool victorySettlementRequested, settlementPanelRetired, hostFloorLoading;
         private int teamCloneSlot;
+        private bool openingNativeGameOver;
+        private long gameOverRequests, gameOverRequestFailures;
         private uint rosterRevision = 5;
         private string deathSummaryOpenReport;
         private readonly Dictionary<int, object> rescueChannels = new Dictionary<int, object>();
@@ -101,11 +115,25 @@ namespace EtgMultiplayer
         private PlayerRunStats GetRunStats(int slot) { return runStats[slot]; }
         private Guid ParticipantForSlot(int slot) { return runStats[slot].participantId; }
         private bool CoopSlotConnected(int slot) { return slot == 0 || slot == 1 && testSlotOneConnected; }
+        private bool CoopTeamWiped(int fallingSlot) { return true; }
+        private long coopWipeReleases;
         private bool ParticipantSlotReserved(int slot) { return slot <= 1; }
         private bool LocalVitalsReady() { return true; }
         private bool RosterAllDead() { return false; }
-        private bool TryBeginHeroSacrifice() { return false; }
-        private bool TryBeginTeamClone() { return false; }
+        private bool testHeroClaims;
+        private bool TryBeginHeroSacrifice()
+        {
+            bool claims = testHeroClaims;
+            testHeroClaims = false;
+            return claims;
+        }
+        private bool testCloneClaims;
+        private bool TryBeginTeamClone()
+        {
+            bool claims = testCloneClaims;
+            testCloneClaims = false;
+            return claims;
+        }
         private bool TryBeginGunSoulReset() { return false; }
         private void CaptureSettlementPortraits() { }
         private void CaptureRuntimeWeaponIcons() { }
@@ -122,6 +150,7 @@ namespace EtgMultiplayer
             foreach (Peer peer in peers.Values) SendRunPacket(packet, peer.handle);
         }
         private void LogBoth(string text) { }
+        private void DownLocalPlayer(PlayerController player) { }
         private string DisplayName(int slot) { return "P" + slot; }
         private string FormatDuration(float seconds) { return seconds.ToString(CultureInfo.InvariantCulture); }
         private double PerfQuantile(int[] values, int bucket, int samples, double fraction) { return 0d; }
@@ -132,6 +161,26 @@ namespace EtgMultiplayer
         }
 
         private static int checks, failures;
+        private static bool originalsReady;
+        private static bool originalHosting, originalSessionStarted;
+        private static EtgMultiplayerPlugin originalInstance;
+
+        private static void CaptureOriginals(EtgMultiplayerPlugin plugin)
+        {
+            if (originalsReady) return;
+            originalsReady = true;
+            originalInstance = EtgMultiplayerPlugin.Instance;
+            originalHosting = plugin.hosting;
+            originalSessionStarted = plugin.sessionStarted;
+        }
+
+        private static void RestoreOriginals(EtgMultiplayerPlugin plugin)
+        {
+            EtgMultiplayerPlugin.Instance = originalInstance;
+            plugin.hosting = originalHosting;
+            plugin.sessionStarted = originalSessionStarted;
+        }
+
         private static void Check(bool condition, string name)
         {
             checks++;
@@ -139,8 +188,10 @@ namespace EtgMultiplayer
         }
         private static EtgMultiplayerPlugin Fixture(bool client, byte reason)
         {
+            CaptureOriginals(new EtgMultiplayerPlugin());
             EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin { IsClient = client, hosting = !client,
                 settlementReason = reason };
+            EtgMultiplayerPlugin.Instance = plugin;
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 PlayerRunStats stats = new PlayerRunStats { participantId = Guid.NewGuid(), slot = slot,
@@ -177,23 +228,30 @@ namespace EtgMultiplayer
                 GameManager.Instance = new GameManager();
                 EtgMultiplayerPlugin host = Fixture(false, 0);
                 host.rescueChannels[1] = new object();
+                int pausesBefore = GameManager.Instance.pauses;
                 host.RequestVictorySettlement(reason);
                 Guid ending = host.settlementId;
-                Check(host.settlementPending && host.settlementVisible && ending != Guid.Empty
+                Check(host.settlementPending && host.settlementVisible
+                    && !host.nativeDeathPageOwnsSettlement && ending != Guid.Empty
                     && host.settlementReason == reason && host.settlementBranch == host.runBranchId
                     && host.settlementMembershipRevision == 5 && host.settlementDrainStarted == 20f
-                    && host.finalReadyVitals.Count == 0 && host.rescueChannels.Count == 0,
-                    "real host entry creates closing ledger reason=" + reason);
+                    && host.finalReadyVitals.Count == 0 && host.rescueChannels.Count == 0
+                    && GameManager.Instance.pauses == pausesBefore + 1 && host.controlFreezes == 1,
+                    "direct host entry keeps the custom page and ledger reason=" + reason);
                 Time.unscaledTime = 21f;
                 host.RequestVictorySettlement(reason);
                 Check(host.settlementId == ending && host.settlementDrainStarted == 20f
-                    && GameManager.Instance.pauses == 1, "repeated entry preserves ledger reason=" + reason);
+                    && GameManager.Instance.pauses == pausesBefore + 1 && host.controlFreezes == 1,
+                    "repeated entry preserves custom page and ledger reason=" + reason);
 
                 EtgMultiplayerPlugin client = Fixture(true, 0);
+                pausesBefore = GameManager.Instance.pauses;
                 client.RequestVictorySettlement(reason);
-                Check(client.settlementPending && client.settlementVisible && client.settlementId == Guid.Empty
-                    && client.settlementDrainStarted == -1f,
-                    "client entry waits without authority ledger reason=" + reason);
+                Check(client.settlementPending && client.settlementVisible
+                    && !client.nativeDeathPageOwnsSettlement && client.settlementId == Guid.Empty
+                    && client.settlementDrainStarted == -1f
+                    && GameManager.Instance.pauses == pausesBefore + 1 && client.controlFreezes == 1,
+                    "direct client entry keeps the custom page without authority ledger reason=" + reason);
                 client.localVitals.sequence = 1;
                 client.TickSettlement(0.2f);
                 byte[] ready = client.sentPackets[client.sentPackets.Count - 1];
@@ -298,9 +356,74 @@ namespace EtgMultiplayer
             }
         }
 
+        private static void CheckNativeResultBoundary()
+        {
+            EtgMultiplayerPlugin host = Fixture(false, 2);
+            int pausesBefore = GameManager.Instance.pauses;
+            bool victoryAllowed = EtgMultiplayerPlugin.CoopVictoryPagePrefix(true, true);
+            Check(victoryAllowed && host.nativeDeathPageOwnsSettlement && !host.settlementVisible
+                && host.victorySettlementRequested && host.settlementPending,
+                "victory prefix allows native page and starts background settlement");
+            Check(GameManager.Instance.pauses == pausesBefore && host.controlFreezes == 0,
+                "victory prefix does not pause or freeze input");
+
+            host = Fixture(false, 1);
+            host.gameOverRequested = false;
+            int oversBefore = GameManager.Instance.gameOvers;
+            int pausesAtWipe = GameManager.Instance.pauses;
+            bool gameOverAllowed = EtgMultiplayerPlugin.CoopGameOverPrefix();
+            Check(gameOverAllowed && host.gameOverRequested && host.nativeDeathPageOwnsSettlement
+                && !host.settlementVisible && host.gameOverRequests == 1
+                && GameManager.Instance.gameOvers == oversBefore,
+                "team wipe prefix registers one handover without reopening the caller");
+            Check(host.controlFreezes == 0 && GameManager.Instance.pauses == pausesAtWipe,
+                "team wipe prefix leaves pause and input to the native caller");
+            GameManager.Instance.DoGameOver();
+            Check(host.gameOverRequested && GameManager.Instance.gameOvers == oversBefore + 1,
+                "native caller opens the book once after the prefix");
+
+            host = Fixture(false, 1);
+            host.gameOverRequested = false;
+            oversBefore = GameManager.Instance.gameOvers;
+            int pausesAtDeath = GameManager.Instance.pauses;
+            host.RequestNativeGameOver(GameManager.Instance.PrimaryPlayer);
+            Check(host.gameOverRequested && host.gameOverRequests == 1
+                && GameManager.Instance.gameOvers == oversBefore + 1
+                && GameManager.Instance.pauses == pausesAtDeath + 1,
+                "player-death helper opens one native book");
+            host.gameOverRequested = true;
+            host.RequestNativeGameOver(GameManager.Instance.PrimaryPlayer);
+            Check(GameManager.Instance.gameOvers == oversBefore + 1
+                && GameManager.Instance.pauses == pausesAtDeath + 1,
+                "player-death helper cannot open a second book");
+
+            host = Fixture(false, 1);
+            host.testCloneClaims = true;
+            oversBefore = GameManager.Instance.gameOvers;
+            Check(!EtgMultiplayerPlugin.CoopGameOverPrefix() && !host.gameOverRequested
+                && GameManager.Instance.gameOvers == oversBefore,
+                "team wipe prefix blocks native book while Clone owns the handoff");
+            host.testCloneClaims = true;
+            host.RequestNativeGameOver(GameManager.Instance.PrimaryPlayer);
+            Check(!host.gameOverRequested && GameManager.Instance.gameOvers == oversBefore,
+                "player-death helper stays closed while Clone owns the wipe");
+
+            host = Fixture(false, 1);
+            host.testHeroClaims = true;
+            oversBefore = GameManager.Instance.gameOvers;
+            Check(!EtgMultiplayerPlugin.CoopGameOverPrefix() && !host.gameOverRequested
+                && GameManager.Instance.gameOvers == oversBefore,
+                "team wipe prefix blocks native book while Hero owns the handoff");
+            host.testHeroClaims = true;
+            host.RequestNativeGameOver(GameManager.Instance.PrimaryPlayer);
+            Check(!host.gameOverRequested && GameManager.Instance.gameOvers == oversBefore,
+                "player-death helper stays closed while Hero owns the wipe");
+        }
+
         public static int Main()
         {
             CheckEntryAndClosing();
+            CheckNativeResultBoundary();
             Check(SettlementHeaderSize == 88 && StatsRecordSize == 268, "boss-and-duration header and existing records");
             foreach (byte reason in new byte[] { 1, 2 })
             {
@@ -340,8 +463,8 @@ namespace EtgMultiplayer
                 client.SettlementEnsureView();
                 Check(client.settlementRevision == host.settlementRevision && client.settlementCorrectionsApplied == 1,
                     "already finalized client accepts new revision" + tag);
-                Check(client.settlementFinalized && !client.settlementPending && client.settlementVisible,
-                    "correction remains a visible final table" + tag);
+                Check(client.settlementFinalized && !client.settlementPending,
+                    "correction remains a finalized final table" + tag);
                 Check(client.settlementCommitCut == host.settlementCommitCut && client.settlementId == host.settlementId
                     && client.settlementFreezeTick == host.settlementFreezeTick, "new coordinates consumed" + tag);
                 Check(client.settlementIntegrity == SettlementIntegrityDrained && client.settlementIncompleteBacklog == 0,

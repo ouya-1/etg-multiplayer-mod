@@ -63,7 +63,8 @@ try {
             @('floor', 'life.reviveFloor != (IsClient ? myFloor : hostFloorCounter)', 'false', 'old floor receipt'),
             @('authority-down', '|| life.downed', '|| false', 'downed authority cannot restore'),
             @('native-success', "if (localDowned)`n", "if (false)`n", 'blocked native restore does not consume receipt'),
-            @('local-recovery', 'localLifePhase = LifePhaseRecovering;', 'localLifePhase = LifePhaseAlive;', 'local recovery starts on native success 0')
+            @('local-recovery', 'localLifePhase = life.reason == LifeReasonFloorLoad ? LifePhaseAlive : LifePhaseRecovering;',
+                'localLifePhase = LifePhaseAlive;', 'local recovery starts on native success 0')
         )
         foreach ($case in $cases) {
             $normalized = $harness.Replace("`r`n", "`n")
