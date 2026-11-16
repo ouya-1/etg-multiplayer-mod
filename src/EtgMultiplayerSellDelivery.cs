@@ -119,8 +119,20 @@ namespace EtgMultiplayer
 
         private void SendPickupOutcomePacket(byte[] packet, Peer peer)
         {
+            int id = BitConverter.ToInt32(packet, 8);
+            PickupOutcome outcome = pickupOutcomes[id];
+            if (!outcome.beneficiaries.Contains(peer.participantId))
+            {
+                if (outcome.removalPacket == null)
+                {
+                    outcome.removalPacket = (byte[])outcome.packet.Clone();
+                    outcome.removalPacket[22] = byte.MaxValue;
+                    Array.Clear(outcome.removalPacket, 24, 16);
+                }
+                packet = outcome.removalPacket;
+            }
             SellPickupPresentation sale;
-            if (sellPickupPresentations.TryGetValue(BitConverter.ToInt32(packet, 8), out sale)
+            if (sellPickupPresentations.TryGetValue(id, out sale)
                 && sale.recipients.Contains(peer.originBinding))
             {
                 packet = (byte[])packet.Clone();

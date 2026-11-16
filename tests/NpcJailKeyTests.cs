@@ -547,6 +547,7 @@ namespace EtgMultiplayer
             public int assignedSlot = 1; public Guid participantId;
         }
         private readonly Dictionary<int, Peer> peers = new Dictionary<int, Peer>();
+        private readonly Dictionary<Guid, Peer> participants = new Dictionary<Guid, Peer>();
         private readonly Dictionary<int, object> sellPickupPresentations = new Dictionary<int, object>();
         private readonly Dictionary<int, object> sellPickupRemovals = new Dictionary<int, object>();
         private readonly Dictionary<int, byte[]> pendingPickupSpawns = new Dictionary<int, byte[]>();
