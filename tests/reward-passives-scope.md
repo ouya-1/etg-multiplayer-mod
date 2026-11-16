@@ -37,3 +37,13 @@ pwsh -NoProfile -File tests/test_clover_generation.ps1 -ProductRoot 'C:\Users\ad
 ```
 
 默认 `-Suite All` 不传 CandidateOnly 仍保留原九变体；本轮不安排其旧负控。专项不传 CandidateOnly 才会同时执行本次新增的旧 bag producer 负控。
+
+## 实际执行
+
+Locke执行，测试de4f5491，产品整合头5a83347（目标六文件相对83833315无差异）。当前75/0、真实旧PublishCloverReport（7f278d3d）75/8，compile0、exit分别0/1、error=null；输出`%TEMP%/etgm533-524-producer-aba9789a25604f089115be200d4b54ca`保result/console/execution。旧8失败含销毁/重建后最后Drop的本端报告与主机清零、周期重报/其他owner；末两序号组合断言因陈旧bag位不为零失败，不表明旧序号算法失效。
+
+既有Clover仅正常candidate42/0、team-candidate107/0，两组compile/exit0、error=null，输出`%TEMP%/etgm533-524-clover-candidates-4616e57ddfe44a41830d2e8dcd54afe5`；没有重跑旧九变体负控。生成源码/程序/依赖副本按入口清理，轻量完整日志保留。此前主控对protected提取的提醒来自旧版，de4f5491实际已包含protected，没有相应执行失败。
+
+83833315现役PlanOnly和full分别为`%TEMP%/etgm533-524-plan-48f0761b1c494be5bdddbc85c6f6b746`、`etgm533-524-build-7f0b5bcd5a594312ad0c8b19bfef5f7f`，均ok/exit0；PlanOnly未调用编译器，full526源63PNG18refs0错103警告。之前7f full保留在`etgm533-524-build-fc06148af6e840a28ea455b266e65a8b`，不冒bag生产者修订后证据。未实机、WINDOW、部署或发行，316仅源码兼容候选。
+
+含已合1178与两套测试的最终5a83347又完成一次full，526源63PNG18refs0错103警告、ok=true，输出`%TEMP%/etgm533-524-final-build-113a45163fe94f1a922c559b58bb4a67`，生成物已清。新增整合源码使该次full必要，未重复PlanOnly或已结束行为检查。Popper实际回读producer/Clover，Jason实际回读consumer，结论仅S1/S2源码/离线。

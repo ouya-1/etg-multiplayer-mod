@@ -36,6 +36,14 @@ runner 通过 AST 抽取真实 `WorldRewardPassiveFlag`、`WorldRewardPassiveTra
 
 退出1、`status=FAILED`、`negativeControlDetected=true`、`failure=null` 才表示有效的去消费者负控。异常、编译错误、缺summary或缺目标失败均不能算负控成功；实际计数由 Locke 回读，不预填失败数。
 
+## 实际执行
+
+Locke执行、Jason独立回读。首轮测试74716f4d编译参数混合分隔符，csc报product.cs/native.cs找不到，未执行行为；保留`build/reward-passive-consumers-2d042899556c44ef9888d8a02087ddf5`失败。4bb43ad4统一Join-Path，同时修opcode值快照（旧输入/输出共享CodeInstruction，不能自比较），不改业务期望。
+
+修后当前58/0/errors0/completed1，去消费者58/9/errors0/completed1，编译均成功且0警告；当前runner0，负runner1、negativeControlDetected=true/failure=null。两目录为本测试树`%TEMP%/etgm-712-passive-consumer-tests-20261117-codex/build/`下`reward-passive-consumers-79e6e90a695d4fbeb91ff7ccc550fa84`与`reward-passive-consumers-cee064bc3e8b46dfba3bc5a7a33b8cfc`。源固定83833315，生成物已入口清理，保完整日志/result/命令。
+
+9失败包括戒指比例2项、Boss袋3项、非Boss袋4项；Hollow ghost/stat30/额外黑化币组合断言失败均由缺袋翻倍导致，不代表原生门或舍入出错。三必需业务FAIL齐，负控仍FAILED。真实IL1+2锚点、operand替换/Chamber不改及Harmony切片实际执行；不把两次受控Random读取当完整原生RNG次数。producer与整票S2另由相应工件支撑。
+
 编辑者仅解析 PowerShell/C# 语法和静核抽取依赖，未编译、未执行行为，未用 WINDOW。Locke 在测试树根目录执行，每次自动创建独占 `build/reward-passive-consumers-<guid>`，保留 compile.log、behavior.log、result.json；生成源、程序和依赖副本按 runner 的路径/归属/活跃消费者检查清理，不触碰旧结果。
 
 ```powershell
