@@ -2,6 +2,12 @@
 
 基线 `2fc7b4e842a2b9f19dd7ee3c974685076b4c82db`。本次仅编写测试；编辑者不编译、不执行夹具或游戏。下述为待独立执行的判据，不是通过记录。未使用 WINDOW。
 
+实际执行由Locke完成，Jason独立回读结果。当前专用16case/0fail/0error、3317断言，真旧16case/3fail/0error、1128断言；两者compile0，test分别0/1。精确旧失败为native-il缺gate，以及client-shared-ordinary/truth自主奖励。每个case遇首个失败即终止，所以旧两行为case只执行到GoldJunk，不冒称六种奖励都各自跑成失败。runner的PASS表示当前通过且真旧精确检出，不是旧产品通过。
+
+真实IL为513→517指令，奖励入口0x223、回调0x63b，入口/出口空栈；模型Harmony安装成功。复活首轮缺5个符号产生6编译错、行为未执行，原结果保留；仅补当前外域依赖后重跑140/0，compile/test0，33警告。完整产品526源63PNG18引用，0错103警告。实现/测试编写/执行/独核分开，限定S1/S2，不代表游戏实际hook或实机通过。
+
+输出均为`%TEMP%`：专用`etgm1171-chest-8252311497554ef0943d68bf492c0fbe`（含两变体日志、result、execution），复活首轮`etgm1171-revival-ae54ab18dd3e41109fa610ef85059278`，复活r2`etgm1171-revival-r2-47cd12b8fb7e42b18a2f7650bdc2310b`，完整编译`etgm1171-build-b84b8f4bdc0c4878accc899e60da31a4`。生成源/依赖/二进制由各入口清理，仅保轻量结果；旧清理拒绝不重试。
+
 编辑阶段只读 Cecil 元数据确认本机原生 OnBroken 为 513 指令、0 EH：`IL_0213 GiveCoopPartnerBack → IL_0218 StartCoroutine → IL_021d pop → IL_021e br IL_063b`，自主奖励入口 `IL_0223 ldtoken ChestBrokenImprovementItem`，回调 loop-init 为 `IL_063b ldc.i4.0`。PowerShell AST 与两个 C# 文件的 C#5 语法诊断均为零；没有执行产品 transpiler、Harmony patch 或测试 case，编译/行为结果交独立执行者。
 
 ## 被测方法与两层证据

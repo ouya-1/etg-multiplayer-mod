@@ -86,6 +86,16 @@ Arendt独核旧结果：UDP同一主机局内显式Leave后同Guid重入、甚�
 
 Mencius编写测试、Locke执行、Jason静核。当前448/0，固定真旧2fc7b4e8三个成员448/17；token42/0与42/17、原个人77/0及owner89/0。旧17项具名token失败、总结完整、error=null，不能把其中组合“重复登记”断言失败另称旧对象去重坏掉。Jail22case92/0/0infra，完整526源63PNG18refs编译0错103警告。命令/结果与模型边界见[测试范围](../../tests/personal-loot-token-scope.md)。生成物已入口清理，只留轻量结果；旧BLOCKED不重试。限定S1/S2，R1实机不执行，未用WINDOW、未部署发行。
 
+#1170已PR1173合main `47347821`，2/3（本轮+2）关闭，注明源码已合入、实机未验，R1不勾；正文/评论/合并状态均回读，交付树正常快进同origin/main。
+
+### #1171 共享箱破坏自主奖励
+
+产品`331e98d6`仅ChestRevival增加44行，实际OnBroken空栈奖励入口插三指令跳向公共回调循环初始化；非共享客机回放仍走原路径，不改公共破坏/统计/回调、复活与NPC个人箱。主机爆炸结果传播仍未补齐，个人OnChestBroken自身随机效果仍保留，不能称消除全部客机RNG。
+
+Feynman独立测试、Locke执行、Jason源码/IL/结果回读CONFIRMED。真实安装OnBroken513指令0EH，变换517指令，入口0x223/目标0x63b、标签/栈成立；实际游戏方法未执行。Harmony模型16case/0fail/0error3317断言，真旧2fc7b4e8同夹具16case/3fail/0error1128断言，compile0/test1，精确缺gate及共享普通/真理箱自主奖励；旧行为case遇GoldJunk首失即停，不冒六种奖励均跑失败。真理箱模型固定垃圾不是原生必掉垃圾证据。
+
+复活首轮因5个外域符号缺失产生6编译错、未执行，保原失败；最小补依赖且不改原断言后140/0。完整526源63PNG18refs编译0错103警告。各产物清理完毕只留轻量结果，范围/路径见[破箱测试](../../tests/chest-break-reward-scope.md)。限定S1/S2，未实机/WINDOW/部署发行，R1不勾。
+
 审查未完成，不以已闭三票缩小用户目标。下一合法检查点为main `ff415557`及本专题后续文档合入；原主检出旧分支、codegraph.json及历史untracked全部未改。活跃交付工作树留作下一修复输入；测试工作树及初始审查树含历史tracked local，不以worktree remove绕现役prune旧SHA闸，保留并记用途，不触local/正式安装/资源/存档/.codegraph。
 
 文档PR1168已合main `3c1173a0`，三张Issue的closed、2/3复选框与进度正文已回读，隔离树HEAD与origin/main一致。随后仅清理两自有树build内17个已完成API请求草稿的具名命令，在CreateProcess前被自动审批拒绝，仅给`blocked by policy`；整条命令未执行，未做清理、也不把其内路径/owner/进程检查冒记已完成。该清理记BLOCKED，不换shell/拆项/搬移或其他方式重试。相关草稿及本次结尾请求保留作交付记录，旧Spice/Rainbow阻断同样不续删；功能证据不因此更改。
