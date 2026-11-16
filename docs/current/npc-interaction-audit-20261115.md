@@ -71,6 +71,8 @@
 
 已为Winchester缺链建立[#1126](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1126)，验收限定为付款阶段/四靶状态/房型反弹参数/结算与奖励终态四项；对应修复PR待隔离实现，不以库存恢复或重新开始小游戏代替。
 
+教程正常可达链的下一最小候选已建立（本地未提交，`refs #10`）：主机原生`HealthHaver.FinalizeDeath`仅在`InTutorial`且非玩家时，按实际`NPC_Tutorial_Knight_007_boss`所在房间发一条具名`enemyKilled`事件（0x6D，Event/ReliableNoNagle，20B，房间origin+host seq）；客机只对本地同房、同`NPC_Tutorial_Knight_007_boss`、同`Tutorial Knight 003 pits`且当前`Wait For Fight End`的FSM应用一次，按seq去重并保留先到未绑定事件。主机不重放本地事件，客机不重放副本死亡，普通`roomCleared`不改。夹具/runner设计见[测试说明](../../tests/NpcTutorialKillSources.md)；本轮未编译、未执行、未验收，实机与真实房间origin/FSM时序仍缺证。
+
 鼠戒替换未领个人奖励新票#1128/WIP PR1129：原生HandleGrabby从prefab另生物品丢本人来源，主机会全队重掷、客机未领枪会被Drop/grounded链销毁；非枪不套该即时链。f628fbd3仅23行沿原SpawnInternal传目标合法来源，保原戒指消耗/同品质选择/统计与领取后分享。实际资产/IL独核、508源完整编译0错103警告完成，0/3待独立新机制夹具；不改共有物既有防鼠。医生本人正常/进行中服务恢复另隔离实现，来源及旁观显示已验范围不改。
 
 r1夹具归因已用保留scratch与当前文件直接diff确认：旧全局协程计数混入源箱动画，销毁源箱未停止它；新版按MonoBehaviour owner计数、销毁时取消源协程，并检查载体实际m_isSpawning。产品未加guard；新执行待回，不以模型修正倒改r1失败。
