@@ -1670,7 +1670,11 @@ namespace EtgMultiplayer
             cloverReportSequence = 0;
             cloverReportTimer = 0f;
             generationRemoteClover = false;
-            foreach (Peer peer in peers.Values) { peer.hasClover = false; peer.cloverSequence = 0; }
+            foreach (Peer peer in peers.Values)
+            {
+                peer.hasClover = peer.hasChestFriendship = peer.hasBankBag = false;
+                peer.cloverSequence = 0;
+            }
             pendingEnemyHits.Clear();
             hitHistories.Clear();
             // Review P1-02: the deferred host-hit queues are part of the combat

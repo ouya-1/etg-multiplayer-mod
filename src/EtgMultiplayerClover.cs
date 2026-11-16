@@ -6,15 +6,20 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const byte MsgCloverReport = 0x5C;
+        private const byte CloverHoldingFlag = 1;
+        private const byte ChestFriendshipHoldingFlag = 2;
+        private const byte BankBagHoldingFlag = 4;
+        private const byte RewardPassiveHoldingMask = CloverHoldingFlag | ChestFriendshipHoldingFlag | BankBagHoldingFlag;
         private uint cloverReportSequence;
         private float cloverReportTimer;
         private bool generationRemoteClover;
 
         private void InstallCloverHooks(Harmony harmony)
         {
-            foreach (string method in new string[] { "Pickup", "Drop", "OnDestroy" })
-                harmony.Patch(AccessTools.DeclaredMethod(typeof(SevenLeafCloverItem), method),
-                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CloverHoldingChanged"));
+            foreach (Type item in new Type[] { typeof(SevenLeafCloverItem), typeof(AmazingChestAheadItem), typeof(BankBagItem) })
+                foreach (string method in new string[] { "Pickup", "Drop", "OnDestroy" })
+                    harmony.Patch(AccessTools.DeclaredMethod(item, method),
+                        postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CloverHoldingChanged"));
         }
 
         public static void CloverHoldingChanged()
@@ -26,14 +31,17 @@ namespace EtgMultiplayer
         private void PublishCloverReport()
         {
             if (!IsClient || !LocalVitalsReady()) return;
-            bool held = PassiveItem.IsFlagSetForCharacter(GameManager.Instance.PrimaryPlayer,
-                typeof(SevenLeafCloverItem));
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            byte held = 0;
+            if (PassiveItem.IsFlagSetForCharacter(player, typeof(SevenLeafCloverItem))) held |= CloverHoldingFlag;
+            if (PassiveItem.IsFlagSetForCharacter(player, typeof(AmazingChestAheadItem))) held |= ChestFriendshipHoldingFlag;
+            if (PassiveItem.IsFlagSetForCharacter(player, typeof(BankBagItem))) held |= BankBagHoldingFlag;
             if (++cloverReportSequence == 0) cloverReportSequence++;
             byte[] packet = new byte[12];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = MsgCloverReport;
             packet[5] = mySlot;
-            packet[6] = held ? (byte)1 : (byte)0;
+            packet[6] = held;
             packet[7] = ProtocolRevision;
             Array.Copy(BitConverter.GetBytes(cloverReportSequence), 0, packet, 8, 4);
             SendWorldPacket(packet, manualPeer);
@@ -52,7 +60,9 @@ namespace EtgMultiplayer
             uint sequence = BitConverter.ToUInt32(packet, 8);
             if (peer.cloverSequence != 0 && unchecked((int)(sequence - peer.cloverSequence)) <= 0) return;
             peer.cloverSequence = sequence;
-            peer.hasClover = packet[6] != 0;
+            peer.hasClover = (packet[6] & CloverHoldingFlag) != 0;
+            peer.hasChestFriendship = (packet[6] & ChestFriendshipHoldingFlag) != 0;
+            peer.hasBankBag = (packet[6] & BankBagHoldingFlag) != 0;
         }
 
         private bool RemoteTeamHasClover()
