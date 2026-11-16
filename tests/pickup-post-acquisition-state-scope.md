@@ -2,6 +2,16 @@
 
 测试树基线：`8e1a6ea3a1d852b55377628518906ec5420e032f`。本轮产品输入固定为 acquired-state 树的 `ba52ab482eb18b447bdbe1280a706702d0822627`，不修改产品源码。编辑阶段仅做 PowerShell/C# 语法解析、AST 抽取和静态检查；编译、当前行为、旧控和原有 mutation 均交 Locke 执行，本文不记录预期为实测通过。未用 WINDOW。
 
+## 实际执行结果
+
+Locke独立执行。首轮当前完整90/0，但PowerShell参数`$Mutation`与循环`$mutation`大小写不敏感同名、强类型参数把表转为String，进入负控调度报ContainsKey错误，mutations=[]、整组FAILED；保原工件，不当整组通过。测试提交`0452c051`仅改循环变量与计数文档后，复验当前90/0、replay-native90/4、overwrite-duplicate90/2，三组编译成功、总结完整、无UNHANDLED，负控exit1，最终runner PASS/failure=null。旧控和NPC未因该脚本错误重复运行。
+
+真旧8e1a6ea3同夹具90/7，四个要求的业务失败成立，另命中容量重试及两处理标记，negativeControlDetected=true/failure=null，旧产品保持FAILED。replay-native四失败是未知结果重播、只重试状态应用、重复枪未知结果隔离及容量重试重跑Pickup；overwrite-duplicate两失败是重复枪弹药被覆盖和满弹重复枪消费，不以任意非零充数。
+
+NPC事务ledger350/0＋adapter178/0=528/0、errors0；full sourceHead7eafd1fb为合入已接受主线后的候选，526源码63PNG18引用，0错103警告。生成物均入口清理，保日志/result；未实机、部署发行。
+
+Acquisition输出在`%TEMP%/etgm-712-acquired-tests-20261117-codex/build/`：首轮`pickup-acquisition-724dbfc25fbc4a33ab71d179d142872e`、真旧`pickup-acquisition-8052b5303b534a9bafa90703fcc382f1`、修后`pickup-acquisition-fc38fae2fdc143faac51ccea8c12bb78`。NPC`%TEMP%/etgm-npc-transactions-4dffa746cc3d4a2caa0497856c2db7a0`，full`etgm1178-build-0648b0ad5c714d1e8883e872b91870c0`。每目录保执行命令及实际结果，不改旧失败。
+
 ## 真实入口与夹具边界
 
 - `test_pickup_acquisition.ps1` 编译完整的真实 `EtgMultiplayerPickupAcquisition.cs`，通过 AST 投影真实 `PickupState`、`ApplyPickupState`、`ReconstructMergedVolley` 及相关字段；Acquisition fixture 原 Apply 桩已移除，只有 Harmony 前后观察器用于原有故障注入和计数。
