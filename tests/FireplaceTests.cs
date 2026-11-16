@@ -101,6 +101,9 @@ namespace EtgMultiplayer
     }
     public partial class EtgMultiplayerPlugin
     {
+        private static class NpcBlocknerWire { public const byte EnvironmentKind = 17; }
+        private byte ApplyNpcBlocknerRequest(byte[] packet, int slot)
+        { throw new NotSupportedException("Blockner requests are outside the fireplace fixture."); }
         private sealed class NpcPersonalVariant { public int source; }
         private static bool IsNpcPersonalVariantPacket(byte[] packet) { return false; }
         private void HandleNpcPersonalVariantRequest(byte[] packet, Peer connection)

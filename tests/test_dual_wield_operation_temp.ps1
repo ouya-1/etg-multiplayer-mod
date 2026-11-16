@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Out,
-    [ValidateSet('DualWield', 'Presentation', 'ChargeStats')][string]$Suite = 'DualWield',
+    [ValidateSet('DualWield', 'Presentation', 'ChargeStats', 'ContinuousMuzzle')][string]$Suite = 'DualWield',
     [string]$NativeModuleSource,
     [string]$ParserDirectory = $PSHOME,
     [ValidateRange(1, 60)][int]$TimeoutSeconds = 60
@@ -31,9 +31,9 @@ $owner = (Get-Acl -LiteralPath $Out).GetOwner([Security.Principal.SecurityIdenti
 $generated = [Collections.Generic.List[string]]::new()
 $spans = [Collections.Generic.List[object]]::new()
 $result = [ordered]@{
-    issue = $(if ($Suite -eq 'ChargeStats') { 1060 } else { 1050 })
+    issue = $(if ($Suite -eq 'ContinuousMuzzle') { 1113 } elseif ($Suite -eq 'ChargeStats') { 1060 } else { 1050 })
     suite = $Suite; status = 'INCOMPLETE'; sourceHead = $null
-    baseline = $(if ($Suite -eq 'ChargeStats') { 'f46321dd' } else { 'cc9011c7' })
+    baseline = $(if ($Suite -eq 'ContinuousMuzzle') { '8a3a41f7f6317a4f28bbbdddc7c48d9a1c3f27ce' } elseif ($Suite -eq 'ChargeStats') { 'f46321dd' } else { 'cc9011c7' })
     sourceMode = 'CURRENT_WORKTREE_FILES'; nativeExecution = $false; window = 'NOT_USED'
     boundary = 'DualWield extracts complete footer writer/reader, phase/operation, queue/drain/scene capture, operation ingest and reload casing scheduler/iterator. Unity state, database, coroutine clock, mounts and debris calls are models. Presentation reuses its existing member list and fixture assertions without invoking its historical runner; full PastSceneWire/Protocol/ReliableStream sources supply types, while Past view flags default to None and ghost material restore is an untested no-op boundary. Native input/cooldown, pose envelope, pixels, charged modules, Past behavior and full plugin build are not tested.'
     commands = @(); runs = @(); cleanup = 'NOT_ATTEMPTED'
@@ -73,6 +73,44 @@ if ($Suite -eq 'ChargeStats') {
         'charge-rejects-old-snapshot-shape', 'charge-training-reaches-at-half-second',
         'charge-training-uses-resource-pool-clone', 'charge-zero-keeps-zero-clock',
         'charge-slot-two-uses-own-final-value', 'charge-new-mirror-value-updates-live-clock')
+}
+if ($Suite -eq 'ContinuousMuzzle') {
+    $result.boundary = 'Actual footer writer/reader, descriptor build/ingest, primary visual, continuous Tick/Start/Retire, pool-wrapper construction, RemotePoseFresh and prune/dispose. Model inputs represent 595 two Beam modules, continuous=true and Single normal pool. Unity objects, native VFX spawning/animation, Wwise and packet transport are boundaries; no eight-frame loop or pixel claim. After actual freshness expires the harness removes the body and invokes actual prune, without pretending to execute TickGhosts. Captured flags enter as accepted footer bytes; capture hooks and replay ownership are covered elsewhere. Existing operation-bookkeeping, other presentation and coroutine stubs retain their declared boundaries.'
+    $result.regression = '861a2ee49cac4828c5a94910261d41d8c7451be2'
+    $expectedChecks = @(
+        'continuous-595-two-beams-single-pool-edge', 'continuous-missed-first-edge-state-recovers',
+        'continuous-late-descriptor-state-recovers', 'continuous-flags3-repeat-draw-keeps-current-fire',
+        'continuous-stale-body-same-op-state-recovers', 'continuous-same-edge-body-rebuild-restores-only-vfx',
+        'continuous-captured-late-latches-after-bit-clears', 'continuous-captured-without-edge-survives-body-rebuild',
+        'continuous-captured-edge-survives-body-rebuild',
+        'continuous-new-op-clears-captured-state', 'continuous-new-captured-op-retires-old-before-latch',
+        'continuous-active-audio-missing-pool-recovers', 'continuous-state-repeats-do-not-create-or-count',
+        'continuous-late-edge-adds-audio-keeps-pool', 'continuous-empty-edge-keeps-existing-pool-without-noeffect',
+        'continuous-current-idle-retires-once', 'continuous-old-op-stop-cannot-retire-current',
+        'continuous-origin-revocation-retires', 'continuous-operation-wrap-restores-state',
+        'continuous-no-native-resource-state-silent', 'continuous-ordinary-state-silent',
+        'continuous-audio-only-state-preserves-emitter-and-counts',
+        'continuous-noncontinuous-beam-state-silent', 'continuous-null-pool-state-silent',
+        'continuous-none-pool-state-silent', 'continuous-null-groups-state-silent',
+        'continuous-empty-groups-state-silent', 'continuous-empty-complexes-state-silent'
+    )
+    $expectedFailures = @(
+        'continuous-missed-first-edge-state-recovers', 'continuous-late-descriptor-state-recovers',
+        'continuous-flags3-repeat-draw-keeps-current-fire', 'continuous-stale-body-same-op-state-recovers',
+        'continuous-same-edge-body-rebuild-restores-only-vfx', 'continuous-captured-late-latches-after-bit-clears',
+        'continuous-captured-without-edge-survives-body-rebuild', 'continuous-new-op-clears-captured-state',
+        'continuous-new-captured-op-retires-old-before-latch', 'continuous-active-audio-missing-pool-recovers',
+        'continuous-state-repeats-do-not-create-or-count', 'continuous-late-edge-adds-audio-keeps-pool',
+        'continuous-empty-edge-keeps-existing-pool-without-noeffect', 'continuous-operation-wrap-restores-state'
+    )
+    $regressionFailures = @(
+        'continuous-empty-edge-keeps-existing-pool-without-noeffect', 'continuous-no-native-resource-state-silent',
+        'continuous-audio-only-state-preserves-emitter-and-counts',
+        'continuous-ordinary-state-silent', 'continuous-noncontinuous-beam-state-silent',
+        'continuous-null-pool-state-silent', 'continuous-none-pool-state-silent',
+        'continuous-null-groups-state-silent', 'continuous-empty-groups-state-silent',
+        'continuous-empty-complexes-state-silent'
+    )
 }
 function Read-Source([string]$File, [string]$Revision) {
     if (-not $Revision) { return [IO.File]::ReadAllText((Join-Path $project $File)) }
@@ -271,11 +309,15 @@ try {
             $fixtures += Write-Generated 'ChargeStatsTests.cs' ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ChargeStatsTests.cs')))
             $mainType = 'EtgMultiplayer.ChargeStatsEntry'
             $controls += 'baseline'
+        } elseif ($Suite -eq 'ContinuousMuzzle') {
+            $fixtures += Write-Generated 'ContinuousMuzzleTests.cs' ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ContinuousMuzzleTests.cs')))
+            $mainType = 'EtgMultiplayer.ContinuousMuzzleEntry'
+            $controls += @('baseline', 'regression')
         }
     }
     $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
     foreach ($control in $controls) {
-        $revision = if ($control -eq 'baseline') { $result.baseline } else { '' }
+        $revision = if ($control -eq 'baseline') { $result.baseline } elseif ($control -eq 'regression') { $result.regression } else { '' }
         $product = Extract-Product $members $control $revision
         $controlFixtures = @($fixtures)
         if ($Suite -ne 'DualWield') {
@@ -285,12 +327,13 @@ try {
         $generated.Add($exe)
         $arguments = @('/nologo','/noconfig','/utf8output','/codepage:65001','/langversion:5',"/main:$mainType","/out:$exe",
             "/reference:$(Join-Path $framework 'System.dll')","/reference:$(Join-Path $framework 'System.Core.dll')",$product) + $controlFixtures
+        if ($Suite -eq 'ContinuousMuzzle') { $arguments += '/define:CONTINUOUS_MUZZLE' }
         $compile = Invoke-Recorded "$control-compile" (Join-Path $framework 'csc.exe') $arguments
         if ($compile.exitCode -ne 0) { throw "$control compilation failed; not a behavioral negative control." }
         $run = Invoke-Recorded "$control-test" $exe @()
         $lines = @(Get-Content -LiteralPath $run.stdout)
         $lines | Write-Host
-        $prefix = if ($Suite -eq 'DualWield') { 'DUAL_WIELD_OPERATION' } elseif ($Suite -eq 'ChargeStats') { 'CHARGE_STATS' } else { 'WEAPON' }
+        $prefix = if ($Suite -eq 'DualWield') { 'DUAL_WIELD_OPERATION' } elseif ($Suite -eq 'ChargeStats') { 'CHARGE_STATS' } elseif ($Suite -eq 'ContinuousMuzzle') { 'CONTINUOUS_MUZZLE' } else { 'WEAPON' }
         $summary = @($lines | Where-Object { $_ -match "^$prefix " })
         if ($summary.Count -ne 1) { throw "$control did not finish." }
         $pattern = if ($Suite -eq 'DualWield') {
@@ -306,7 +349,7 @@ try {
             [int]$match.Groups[1].Value -ne $outcomes.Count -or [int]$match.Groups[2].Value -ne $failures.Count) {
             throw "$control incomplete or erroneous execution."
         }
-        if ($Suite -in @('DualWield', 'ChargeStats')) {
+        if ($Suite -in @('DualWield', 'ChargeStats', 'ContinuousMuzzle')) {
             $names = @($outcomes | ForEach-Object { $_.Substring(5) })
             if (($Suite -eq 'DualWield' -and [int]$match.Groups[3].Value -ne 0) -or $outcomes.Count -ne $expectedChecks.Count -or
                 @(Compare-Object ($expectedChecks | Sort-Object) ($names | Sort-Object)).Count -ne 0) {
@@ -315,10 +358,11 @@ try {
         } elseif ($Suite -eq 'Presentation' -and $outcomes.Count -ne 104) {
             throw 'Presentation did not execute all 104 checks.'
         }
-        if ($control -eq 'baseline') {
-            if ($run.exitCode -ne 1 -or $failures.Count -ne $expectedFailures.Count -or
-                @(Compare-Object ($expectedFailures | Sort-Object) ($failures | Sort-Object)).Count -ne 0) {
-                throw 'Baseline did not fail at exactly the target assertions.'
+        if ($control -in @('baseline', 'regression')) {
+            $controlFailures = if ($control -eq 'regression') { $regressionFailures } else { $expectedFailures }
+            if ($run.exitCode -ne 1 -or $failures.Count -ne $controlFailures.Count -or
+                @(Compare-Object ($controlFailures | Sort-Object) ($failures | Sort-Object)).Count -ne 0) {
+                throw "$control did not fail at exactly the target assertions."
             }
         } elseif ($run.exitCode -ne 0 -or $failures.Count -ne 0) { throw 'Candidate failed.' }
     }

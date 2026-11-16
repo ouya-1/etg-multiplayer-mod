@@ -198,6 +198,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private bool RegisterNpcPersonalMimicDrop(PickupObject pickup) { return false; }
+        private void RepublishLocalDoctorPresentation() { }
         private static EtgMultiplayerPlugin Instance;
         private const int Magic = 123, MaxPeers = 3, StatsRecordSize = 1;
         private const byte MsgFloorDescriptor = 11, MsgFloorReady = 12, MsgRoomSeal = 13;
@@ -386,6 +387,7 @@ namespace EtgMultiplayer
         private int inventoryRestores;
         private static bool NativePlayerInputReady(PlayerController player) { return player.CurrentInputState == PlayerInputState.AllInput; }
         private static void ValidateClientRecoveryAssets(ClientRecoveryJournal journal) { }
+        private void PrepareNpcOxRecovery(ClientRecoveryJournal journal) { }
         private static byte[] EncodeClientJournal(ClientRecoveryJournal journal) { return BitConverter.GetBytes(journal.floor); }
         private void ApplyRecoveryInventory(PlayerController player, RecoveryInventory inventory)
         {

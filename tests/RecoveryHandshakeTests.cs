@@ -54,6 +54,8 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        private void ReplayDoctorPresentation(Peer peer) { }
+        private void RepublishLocalDoctorPresentation() { }
         private const float PeerTimeout = 10f;
         private static EtgMultiplayerPlugin Instance;
         private bool IsClient = true, hosting, sessionStarted = true, recoveryRuntimeEnabled = true;
@@ -135,6 +137,7 @@ namespace EtgMultiplayer
         private bool ClientJournalRestoreCommitted(ClientRecoveryJournal journal)
         { return receiptCurrent && ReferenceEquals(journal, pendingClientJournal); }
         private void RestoreClientJournal(ClientRecoveryJournal journal) { }
+        private bool NpcGunslingRecoveryReady(ClientRecoveryJournal journal) { return true; }
         private void TickNpcHostJournal(float dt) { }
         private void SelectRecoveredCharacter() { }
         private bool SelectCheckpointCharacter(byte character) { return true; }

@@ -194,6 +194,10 @@ namespace EtgMultiplayer
     public struct PeerHandle { }
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class NpcGunslingTask { public object king; }
+        private readonly List<NpcGunslingTask> npcGunslingTasks = new List<NpcGunslingTask>();
+        private static void NpcGunslingFsmDestroyed(object king)
+        { throw new NotSupportedException("Task FSM cleanup is outside the room admission fixture."); }
         private const int PacketSize = 24;
         private const byte FlagFlipX = 1, FlagBodyHidden = 2, FlagStealthed = 4, FlagAltCostume = 8;
         private const byte FlagMetalSkin = 0x10; // Product Mod's shader-state pose bit.
@@ -212,6 +216,8 @@ namespace EtgMultiplayer
         private void ClearForgeHammers() { }
         private void ClearGripMasterBanish() { }
         private void ClearBelloReactions() { }
+        private void ClearNpcOxSources() { }
+        private void ClearDoctorPresentation() { }
         private readonly HashSet<RoomHandler> ghostExploredRooms = new HashSet<RoomHandler>();
         // Exact GunSoulReset product collection type; no Gun Soul gameplay is exercised here.
         private readonly HashSet<RoomHandler> gunSoulVisitedRooms = new HashSet<RoomHandler>();

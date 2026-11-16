@@ -136,6 +136,7 @@ namespace EtgMultiplayer
         private int localRescueTarget = -1;
         // Current shared removal dependencies are boundary stubs, not native side-effect checks.
         private void RemoveBelloParticipant(int slot) { }
+        private void RemoveDoctorParticipant(int slot) { }
         private void ClearGhostShots(int slot) { }
         private void ReleaseGhostCorpse(int slot) { }
         private void ReleaseMinimapMarker(int slot) { }

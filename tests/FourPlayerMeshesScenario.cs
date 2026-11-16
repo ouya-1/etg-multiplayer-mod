@@ -1,9 +1,8 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Net;
 using System.Reflection;
 using EtgMultiplayer;
 using UnityEngine;
@@ -284,7 +283,19 @@ public sealed partial class FourPlayerScenario
     // so the plan's interleave and eviction matrix are deterministic instead of
     // depending on network timing.
     private object MeshInvoke(string name, params object[] args)
-    { return typeof(EtgMultiplayerPlugin).GetMethod(name, Hidden).Invoke(mod, args); }
+    {
+        MethodInfo method = typeof(EtgMultiplayerPlugin).GetMethod(name, Hidden);
+        if (name != "HandlePlayerMesh" && name != "HandlePlayerMeshEnds") return method.Invoke(mod, args);
+        byte[] packet = (byte[])args[0];
+        object owner = typeof(EtgMultiplayerPlugin).GetMethod("PlayerShotPeer", Hidden)
+            .Invoke(mod, new object[] { (int)packet[5] });
+        if (owner == null || Value<uint>(owner, "originBinding") == 0)
+            throw new InvalidOperationException("Mesh receive fixture requires an admitted owner binding.");
+        uint previousBinding = Field<uint>("currentEnvelopeBinding");
+        SetProductField(mod, "currentEnvelopeBinding", Value<uint>(owner, "originBinding"));
+        try { return method.Invoke(mod, new object[] { packet, null }); }
+        finally { SetProductField(mod, "currentEnvelopeBinding", previousBinding); }
+    }
 
     private long MeshCounter(string name)
     {
@@ -311,7 +322,7 @@ public sealed partial class FourPlayerScenario
         tk2dBaseSprite source = (tk2dBaseSprite)typeof(EtgMultiplayerPlugin)
             .GetMethod("PlayerShotSprite", BindingFlags.Static | BindingFlags.NonPublic)
             .Invoke(null, new object[] { ((Gun)PickupObjectDatabase.GetById(38)).DefaultModule.projectiles[0] });
-        byte[] packet = new byte[56 + count * 14];
+        byte[] packet = new byte[64 + count * 14];
         Array.Copy(BitConverter.GetBytes(0x4D475445u), 0, packet, 0, 4);
         packet[4] = 0x79; packet[5] = slot; packet[6] = (byte)count;
         packet[7] = (byte)typeof(EtgMultiplayerPlugin)
@@ -332,7 +343,7 @@ public sealed partial class FourPlayerScenario
         Vector2[] uv = source.GetCurrentSpriteDef().uvs;
         for (int i = 0; i < count; i++)
         {
-            int index = start + i, offset = 56 + i * 14;
+            int index = start + i, offset = 64 + i * 14;
             PutShort(packet, offset, index / 4 * 16 + (index % 2 == 1 ? 16 : 0));
             PutShort(packet, offset + 2, index % 4 >= 2 ? 16 : 0);
             PutShort(packet, offset + 6, Mathf.RoundToInt(uv[index % 4].x * 65535f));
@@ -388,24 +399,24 @@ public sealed partial class FourPlayerScenario
     // through the product's real directed send (SendWorldPacket -> world envelope
     // -> socket) and the real receive path, so reassembly sees genuine reordering,
     // duplication and loss from the fault proxy instead of in-process delivery.
-    // The host crafts datagrams for a slot it does not own; the peer that owns that
-    // slot asserts its own reassembly state at the phase barriers.
-    // The crafted mesh describes slot 1 (a teammate of every other player), and the
+    // The host crafts datagrams for its own slot and the observer checks its
+    // reassembly state at the phase barriers.
+    // The crafted mesh describes slot 0 (a teammate of every other player), and the
     // observing process is slot 3: the product refuses a mesh that names the
     // receiver's own slot (`slot == mySlot`), so the two must differ.
-    private const byte MeshUdpMeshSlot = 1;
+    private const byte MeshUdpMeshSlot = 0;
     private const byte MeshUdpObserverSlot = 3;
     private const uint MeshUdpBaseId = 0x7F100000u;
 
-    private IPEndPoint MeshPeerEndpoint(byte slot)
+    private PeerHandle MeshPeerHandle(byte slot)
     {
         foreach (DictionaryEntry entry in Map("peers"))
             if (Value<int>(entry.Value, "assignedSlot") == slot)
-                return (IPEndPoint)entry.Key;
-        return null;
+                return (PeerHandle)entry.Key;
+        return new PeerHandle();
     }
 
-    private void SendMeshOverUdp(IPEndPoint to, byte[] packet)
+    private void SendMeshOverUdp(PeerHandle to, byte[] packet)
     {
         // The product's own directed world send: WrapWorldPacket + SendTo, with the
         // wrap result recorded by the caller so the evidence shows whether the
@@ -426,10 +437,10 @@ public sealed partial class FourPlayerScenario
         }
         if (role == "A")
         {
-            IPEndPoint peer = MeshPeerEndpoint(observer);
-            Check(peer != null, "the host knows the endpoint of the UDP mesh observer");
+            PeerHandle peer = MeshPeerHandle(observer);
+            Check(peer.IsValid, "the host knows the handle of the UDP mesh observer");
             yield return BossBarrier("mesh-udp-ready");
-            if (peer != null)
+            if (peer.IsValid)
             {
                 byte[] inner = InterleaveMeshMessage(target, id, 10u, 0, older);
                 byte[] wrapped = (byte[])MeshInvoke("WrapWorldPacket", inner);
@@ -453,8 +464,8 @@ public sealed partial class FourPlayerScenario
         yield return BossBarrier("mesh-udp-phase1");
         if (role == "A")
         {
-            IPEndPoint peer = MeshPeerEndpoint(observer);
-            if (peer != null)
+            PeerHandle peer = MeshPeerHandle(observer);
+            if (peer.IsValid)
             {
                 SendMeshOverUdp(peer, InterleaveMeshMessage(target, id, 10u, 72, older));
                 SendMeshOverUdp(peer, InterleaveMeshMessage(target, id, 11u, 72, newer));
@@ -559,7 +570,7 @@ public sealed partial class FourPlayerScenario
         MeshInvoke("HandlePlayerMesh", f10);
         long conflicts = MeshCounter("meshConflictRejects");
         byte[] conflict = (byte[])f10.Clone();
-        Array.Copy(BitConverter.GetBytes((short)1234), 0, conflict, 56, 2);
+        Array.Copy(BitConverter.GetBytes((short)1234), 0, conflict, 64, 2);
         Check(!(bool)MeshInvoke("HandlePlayerMesh", conflict)
             && MeshSlotFrame("pendingPlayerMeshes", target, id) == null && MeshCounter("pendingPlayerMeshBytes") == 0
             && MeshCounter("meshConflictRejects") == conflicts + 1,

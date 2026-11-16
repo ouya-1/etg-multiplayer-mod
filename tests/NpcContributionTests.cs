@@ -256,8 +256,8 @@ namespace EtgMultiplayer
             Fresh(); p = Player(new Gun(61)); m = new GunberMuncherController(); m.TossPlayerEquippedGun(p);
             ClientRecoveryJournal j = Instance.saved;
             byte[] encoded = EncodeClientJournal(j), packed = PackRecoveryFile(2, encoded);
-            Check(BitConverter.ToUInt16(packed, 4) == 13 && UnpackRecoveryFile(2, packed) != null,
-                "actual file header uses client v13");
+            Check(BitConverter.ToUInt16(packed, 4) == 14 && UnpackRecoveryFile(2, packed) != null,
+                "actual file header uses client v14 without tasks");
             byte[] host = PackRecoveryFile(1, new byte[] { 1, 2, 3 });
             Check(BitConverter.ToUInt16(host, 4) == 14 && UnpackRecoveryFile(1, host) != null,
                 "host checkpoint framing uses v14");

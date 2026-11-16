@@ -304,6 +304,7 @@ namespace EtgMultiplayer
             public bool visible;
             public bool gone;
             public bool inactive;
+            public bool engaged;
             // 影子的精灵 id（`MsgEnemySnap` 的 `[off+9]`，revision 68 起；255 = 无影子对象）。
             public byte shadowSprite = 255;
             public float height;
@@ -425,12 +426,14 @@ namespace EtgMultiplayer
                 || type == EnemyFormWire.Message
                 || type == StatusCrystalsWire.Message
                 || type == ChallengeRoomWire.Message
+                || type == NpcOxSourceWire.Message
                 || type == AdrenalineWire.Message
                 || type == ChallengeCircleWire.Message
                 || type == ChallengeFriendlyFireWire.Message
                 || type == ForgeHammerWire.Message
                 || type == GripMasterBanishWire.Message
                 || type == BelloReactionWire.Message
+                || type == NpcDoctorWire.Message
                 || type == GhostShotWire.MsgGhostShotIntent
                 || type == GhostShotWire.MsgGhostShotState
                 || type == GhostShotWire.MsgGhostShotEnd
@@ -799,7 +802,9 @@ namespace EtgMultiplayer
                     HandleGripMasterBanish(message, connection.assignedSlot);
             }
             else if (packet[4] == BelloReactionWire.Message) HandleBelloFiring(packet, connection);
+            else if (packet[4] == NpcDoctorWire.Message) HandleDoctorUplink(packet, connection);
             else if (packet[4] == ChallengeRoomWire.Message) HandleClientRoomChallengePacket(packet, connection);
+            else if (packet[4] == NpcOxSourceWire.Message) HandleClientNpcOxSource(packet, connection);
             else if (packet[4] == AdrenalineWire.Message) HandleClientAdrenalinePacket(packet, source);
             else if (packet[4] == ChallengeFriendlyFireWire.Message) HandleClientChallengeFriendlyFirePacket(packet, connection);
             else if (packet[4] == MsgCorpseKick) HandleCorpseKick(packet);

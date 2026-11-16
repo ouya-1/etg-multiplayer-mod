@@ -27,6 +27,7 @@ namespace EtgMultiplayer
                 AccessTools.Method(typeof(InControlInputAdapter), "Update"),
                 AccessTools.Method(typeof(GameCursorController), "DrawCursor"),
                 AccessTools.Method(typeof(ConversationBarController), "LateUpdate"),
+                AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(Foyer), "HandleCharacterSelect")),
                 AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(GameUIRoot), "HandlePlayerConversationResponse")),
                 AccessTools.PropertyGetter(typeof(GameUIRoot), "GameUIScalar") })
                 harmony.Patch(target,

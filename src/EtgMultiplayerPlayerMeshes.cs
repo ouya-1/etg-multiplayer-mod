@@ -10,7 +10,7 @@ namespace EtgMultiplayer
     {
         private const byte MsgPlayerMesh = 0x79;
         private const byte MsgPlayerMeshEnds = 0x7A;
-        private const int PlayerMeshHeaderSize = 56;
+        private const int PlayerMeshHeaderSize = 64;
         private const int PlayerMeshVertexSize = 14;
         private const int PlayerMeshChunkVertices = 72;
         private const int MaxPlayerMeshVertices = 2048;
@@ -115,7 +115,7 @@ namespace EtgMultiplayer
             public byte part, flags, shader, layer;
             public ushort pattern;
             public int order;
-            public float emission;
+            public float emission, blackBullet, emissiveColorPower;
             public Color32 tint;
             public Vector3[] vertices;
             public Vector2[] uv;
@@ -179,6 +179,10 @@ namespace EtgMultiplayer
         {
             harmony.Patch(AccessTools.Method(typeof(TrailController), "Start"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PlayerTrailStarted")));
+            harmony.Patch(AccessTools.Method(typeof(ChainLightningModifier), "UpdateLinkToProjectile"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PlayerChainLightningLinkUpdated")));
+            harmony.Patch(AccessTools.Method(typeof(ChainLightningModifier), "ClearLink"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PlayerChainLightningLinkClearing")));
             // #304 P2: installs the 0.10 s scan prefixes only when ETGM_PERF_P2=1; with the
             // switch unset this returns before touching Harmony (original path is not patched).
             InstallPerfP2(harmony);
@@ -194,6 +198,24 @@ namespace EtgMultiplayer
             NetworkProjectile description = mod.DescribePlayerShot(projectile);
             if (description != null) mod.localPlayerTrails[__instance] = new PlayerTrailSource {
                 projectile = projectile, description = description };
+        }
+
+        public static void PlayerChainLightningLinkUpdated(ChainLightningModifier __instance, tk2dTiledSprite ___m_extantLink)
+        {
+            EtgMultiplayerPlugin mod = Instance;
+            if (mod == null || !mod.LocalVitalsReady() || __instance == null) return;
+            Projectile projectile = __instance.projectile;
+            if (projectile == null || projectile.Owner != GameManager.Instance.PrimaryPlayer) return;
+            NetworkProjectile description = null;
+            mod.CaptureLocalPlayerMesh(projectile, ___m_extantLink, ref description, 33);
+        }
+
+        public static void PlayerChainLightningLinkClearing(tk2dTiledSprite ___m_extantLink)
+        {
+            EtgMultiplayerPlugin mod = Instance;
+            if (mod == null || ___m_extantLink == null) return;
+            MeshFilter filter = ___m_extantLink.GetComponent<MeshFilter>();
+            if (filter != null) mod.ForgetLocalPlayerMesh(filter);
         }
 
         private static void WriteMeshShort(byte[] packet, int offset, int value)
@@ -218,6 +240,12 @@ namespace EtgMultiplayer
             Projectile prefab = ResolveProjectilePrefab(frame.shot, null);
             if (prefab == null) return null;
             if (frame.part == 0) return PlayerShotSprite(prefab);
+            if (frame.part == 33)
+            {
+                ChainLightningModifier modifier = prefab.GetComponent<ChainLightningModifier>();
+                return modifier != null && modifier.LinkVFXPrefab != null
+                    ? modifier.LinkVFXPrefab.GetComponent<tk2dTiledSprite>() : null;
+            }
             tk2dBaseSprite[] sprites = prefab.GetComponentsInChildren<tk2dBaseSprite>(true);
             return frame.part <= sprites.Length ? sprites[frame.part - 1] : null;
         }
@@ -323,7 +351,7 @@ namespace EtgMultiplayer
             }
         }
 
-        private void CaptureLocalPlayerMesh(Projectile projectile, tk2dBaseSprite sprite, ref NetworkProjectile description)
+        private void CaptureLocalPlayerMesh(Projectile projectile, tk2dBaseSprite sprite, ref NetworkProjectile description, byte part = 0)
         {
             if (sprite == null || !sprite.gameObject.activeInHierarchy || sprite.Collection == null
                 || sprite.renderer == null || !sprite.renderer.enabled) return;
@@ -343,12 +371,13 @@ namespace EtgMultiplayer
             if (description == null && projectile != null) description = DescribePlayerShot(projectile);
             if (description == null) return;
             PlayerMeshFrame frame = new PlayerMeshFrame();
+            frame.part = part;
             frame.shot.kind = description.kind; frame.shot.template = description.template;
             frame.shot.module = description.module; frame.shot.variant = description.variant;
             Projectile prefab = ResolveProjectilePrefab(frame.shot, null);
             if (prefab == null) return;
             tk2dBaseSprite root = PlayerShotSprite(prefab);
-            bool found = root != null && root.Collection == sprite.Collection;
+            bool found = part == 33 || (root != null && root.Collection == sprite.Collection);
             if (!found)
             {
                 tk2dBaseSprite[] candidates = prefab.GetComponentsInChildren<tk2dBaseSprite>(true);
@@ -410,6 +439,9 @@ namespace EtgMultiplayer
             frame.shader = material.shader.name == "tk2d/CutoutVertexColorTintableTilted" ? (byte)1
                 : material.shader.name == "Brave/LitTk2dCustomFalloffTintableTiltedCutoutEmissive" ? (byte)2 : (byte)0;
             frame.emission = material.HasProperty("_EmissivePower") ? material.GetFloat("_EmissivePower") : 0f;
+            frame.blackBullet = frame.part == 33 && material.HasProperty("_BlackBullet") ? material.GetFloat("_BlackBullet") : 0f;
+            frame.emissiveColorPower = frame.part == 33 && material.HasProperty("_EmissiveColorPower")
+                ? material.GetFloat("_EmissiveColorPower") : 0f;
             frame.tint = Color.white;
             if (material.HasProperty("_OverrideColor"))
             { frame.flags |= 4; frame.tint = material.GetColor("_OverrideColor"); }
@@ -438,6 +470,8 @@ namespace EtgMultiplayer
             packet[48] = frame.tint.r; packet[49] = frame.tint.g; packet[50] = frame.tint.b; packet[51] = frame.tint.a;
             WriteMeshShort(packet, 52, frame.order);
             packet[54] = frame.layer;
+            Array.Copy(BitConverter.GetBytes(frame.blackBullet), 0, packet, 56, 4);
+            Array.Copy(BitConverter.GetBytes(frame.emissiveColorPower), 0, packet, 60, 4);
             for (int i = 0; i < count; i++)
             {
                 int offset = PlayerMeshHeaderSize + i * PlayerMeshVertexSize, index = start + i;
@@ -467,6 +501,7 @@ namespace EtgMultiplayer
                 && stored.flags == frame.flags && stored.shader == frame.shader
                 && stored.shot.position == frame.shot.position && stored.order == frame.order
                 && stored.layer == frame.layer && stored.emission == frame.emission
+                && stored.blackBullet == frame.blackBullet && stored.emissiveColorPower == frame.emissiveColorPower
                 && stored.tint.Equals(frame.tint);
         }
 
@@ -505,8 +540,9 @@ namespace EtgMultiplayer
             pendingPlayerMeshes.Remove(key);
         }
 
-        private bool HandlePlayerMesh(byte[] packet)
+        private bool HandlePlayerMesh(byte[] packet, out PlayerShotOwnerLease lease)
         {
+            lease = null;
             if (!IsCompletePlayerMesh(packet)) return false;
             int slot = packet[5], count = packet[6], start = BitConverter.ToUInt16(packet, 28);
             if (slot > MaxPeers || slot == (IsClient ? mySlot : 0)) return false;
@@ -524,11 +560,17 @@ namespace EtgMultiplayer
             frame.tint = new Color32(packet[48], packet[49], packet[50], packet[51]);
             frame.order = BitConverter.ToInt16(packet, 52);
             frame.layer = packet[54];
-            if (frame.shot.id == 0 || frame.shot.sequence == 0 || frame.shot.kind < 1 || frame.shot.kind > 2 || frame.part > 32
+            frame.blackBullet = BitConverter.ToSingle(packet, 56);
+            frame.emissiveColorPower = BitConverter.ToSingle(packet, 60);
+            if (frame.shot.id == 0 || frame.shot.sequence == 0 || frame.shot.kind < 1 || frame.shot.kind > 2 || frame.part > 33
                 || (frame.flags & ~15) != 0 || frame.shader > 2 || !ValidQuadPattern(frame.pattern)
                 || !IsFinite(frame.shot.position.x) || !IsFinite(frame.shot.position.y) || !IsFinite(frame.shot.position.z)
                 || frame.shot.position.sqrMagnitude > 1e10f || !IsFinite(frame.emission) || Mathf.Abs(frame.emission) > 50000f
+                || !IsFinite(frame.blackBullet) || Mathf.Abs(frame.blackBullet) > 50000f
+                || !IsFinite(frame.emissiveColorPower) || Mathf.Abs(frame.emissiveColorPower) > 50000f
                 || frame.layer > 31 || packet[55] != 0) return false;
+            if (!TryPlayerShotOwner(slot, IsClient ? myFloor : hostFloorCounter,
+                currentEnvelopeBinding, out lease)) return false;
             ulong key = PlayerShotKey(slot, frame.shot.id);
             if (endedPlayerMeshes.Contains(key)) return true;
             // Plan 8.4 step 2: a fragment belongs to the in-flight slot that
@@ -698,6 +740,11 @@ namespace EtgMultiplayer
             remote.material.shader = frame.shader == 1 ? ShaderCache.Acquire("tk2d/CutoutVertexColorTintableTilted")
                 : frame.shader == 2 ? ShaderCache.Acquire("Brave/LitTk2dCustomFalloffTintableTiltedCutoutEmissive") : sourceMaterial.shader;
             if (remote.material.HasProperty("_EmissivePower")) remote.material.SetFloat("_EmissivePower", frame.emission);
+            if (frame.part == 33)
+            {
+                if (remote.material.HasProperty("_BlackBullet")) remote.material.SetFloat("_BlackBullet", frame.blackBullet);
+                if (remote.material.HasProperty("_EmissiveColorPower")) remote.material.SetFloat("_EmissiveColorPower", frame.emissiveColorPower);
+            }
             if ((frame.flags & 4) != 0 && remote.material.HasProperty("_OverrideColor")) remote.material.SetColor("_OverrideColor", frame.tint);
             if ((frame.flags & 8) != 0 && remote.material.HasProperty("_TintColor")) remote.material.SetColor("_TintColor", frame.tint);
             int[] indices = new int[frame.vertices.Length / 4 * 6];
@@ -721,14 +768,20 @@ namespace EtgMultiplayer
             if (!peers.TryGetValue(source, out peer) || peer.assignedSlot <= 0) return;
             byte[] canonical = (byte[])packet.Clone();
             canonical[5] = (byte)peer.assignedSlot;
-            if (ending) HandlePlayerMeshEnds(canonical);
-            else if (!HandlePlayerMesh(canonical)) return;
+            PlayerShotOwnerLease lease;
+            if (ending)
+            {
+                if (!HandlePlayerMeshEnds(canonical, out lease)) return;
+            }
+            else if (!HandlePlayerMesh(canonical, out lease)) return;
             if (ending)
                 for (int i = 0; i < canonical[6]; i++)
                     peer.highestPlayerMeshId = Math.Max(peer.highestPlayerMeshId, BitConverter.ToUInt32(canonical, 8 + i * 4));
             else peer.highestPlayerMeshId = Math.Max(peer.highestPlayerMeshId, BitConverter.ToUInt32(canonical, 8));
+            byte[] wrapped = EnvelopeCodec.Write(canonical, WireProtocol.ScopeFloor, (ushort)lease.floor,
+                lease.epoch, lease.session, lease.binding);
             foreach (Peer recipient in peers.Values)
-                if (recipient != peer && recipient.assignedSlot > 0) SendWorldPacket(canonical, recipient.handle);
+                if (recipient != peer && recipient.assignedSlot > 0) SendTo(wrapped, recipient.handle);
         }
 
         private void ForgetLocalPlayerMesh(MeshFilter filter)
@@ -755,10 +808,13 @@ namespace EtgMultiplayer
                 if (pair.Value.projectile == projectile) ForgetLocalPlayerMesh(pair.Key);
         }
 
-        private void HandlePlayerMeshEnds(byte[] packet)
+        private bool HandlePlayerMeshEnds(byte[] packet, out PlayerShotOwnerLease lease)
         {
+            lease = null;
             int slot = packet[5];
-            if (slot > MaxPeers || slot == (IsClient ? mySlot : 0)) return;
+            if (slot > MaxPeers || slot == (IsClient ? mySlot : 0)) return false;
+            if (!TryPlayerShotOwner(slot, IsClient ? myFloor : hostFloorCounter,
+                currentEnvelopeBinding, out lease)) return false;
             for (int i = 0; i < packet[6]; i++)
             {
                 uint id = BitConverter.ToUInt32(packet, 8 + i * 4);
@@ -781,16 +837,39 @@ namespace EtgMultiplayer
                 }
                 DestroyPlayerMesh(key);
             }
+            return true;
+        }
+
+        private void RetirePlayerMeshes(int slot)
+        {
+            foreach (ulong key in new List<ulong>(pendingPlayerMeshes.Keys))
+                if ((int)(key >> 32) == slot) ReleaseMeshSlot(key, false);
+            foreach (ulong key in new List<ulong>(supersededPlayerMeshes.Keys))
+                if ((int)(key >> 32) == slot) ReleaseMeshSlot(key, true);
+            foreach (ulong key in new List<ulong>(rejectedMeshSequences.Keys))
+                if ((int)(key >> 32) == slot) rejectedMeshSequences.Remove(key);
+            endedPlayerMeshes.RemoveWhere(delegate(ulong key) { return (int)(key >> 32) == slot; });
+            List<KeyValuePair<ulong, RemotePlayerMesh>> retiring =
+                new List<KeyValuePair<ulong, RemotePlayerMesh>>(teammateMeshes);
+            foreach (KeyValuePair<ulong, RemotePlayerMesh> pair in retiring)
+                if ((int)(pair.Key >> 32) == slot) teammateMeshes.Remove(pair.Key);
+            foreach (KeyValuePair<ulong, RemotePlayerMesh> pair in retiring)
+                if ((int)(pair.Key >> 32) == slot) DestroyPlayerMeshVisual(pair.Value);
         }
 
         private void DestroyPlayerMesh(ulong key)
         {
             RemotePlayerMesh remote;
             if (!teammateMeshes.TryGetValue(key, out remote)) return;
+            teammateMeshes.Remove(key);
+            DestroyPlayerMeshVisual(remote);
+        }
+
+        private static void DestroyPlayerMeshVisual(RemotePlayerMesh remote)
+        {
             if (remote.renderer != null) UnityEngine.Object.Destroy(remote.renderer.gameObject);
             if (remote.mesh != null) UnityEngine.Object.Destroy(remote.mesh);
             if (remote.material != null) UnityEngine.Object.Destroy(remote.material);
-            teammateMeshes.Remove(key);
         }
 
         // R6-P08: a signature over exactly the bytes BuildPlayerMeshPacket writes,
@@ -820,6 +899,8 @@ namespace EtgMultiplayer
                 hash = (hash ^ frame.shot.position.y.GetHashCode()) * 1099511628211L;
                 hash = (hash ^ frame.shot.position.z.GetHashCode()) * 1099511628211L;
                 hash = (hash ^ frame.emission.GetHashCode()) * 1099511628211L;
+                hash = (hash ^ frame.blackBullet.GetHashCode()) * 1099511628211L;
+                hash = (hash ^ frame.emissiveColorPower.GetHashCode()) * 1099511628211L;
                 hash = (hash ^ frame.tint.r) * 1099511628211L;
                 hash = (hash ^ frame.tint.g) * 1099511628211L;
                 hash = (hash ^ frame.tint.b) * 1099511628211L;
@@ -948,6 +1029,12 @@ namespace EtgMultiplayer
 
         private void TickPlayerMeshes(float dt)
         {
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                PlayerShotOwnerLease lease;
+                if (playerShotOwners.TryGetValue(slot, out lease) && !PlayerShotOwnerCurrent(lease))
+                    RetirePlayerShotOwner(slot, lease);
+            }
             if (!sessionStarted || !CanCreateEnemyDummies()) return;
             playerMeshTimer -= dt;
             if (playerMeshTimer <= 0f)

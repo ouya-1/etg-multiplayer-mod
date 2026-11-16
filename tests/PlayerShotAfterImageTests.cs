@@ -74,6 +74,7 @@ namespace EtgMultiplayer
         private void ClearPlayerShotProduction() { }
         private void ClearChallengeFriendlyFire() { }
         private void ClearPlayerMeshState() { }
+        private void RetirePlayerMeshes(int slot) { }
         private void SourceClockCountMode(byte mode) { }
         private void SourceClockTraceRecord(byte channel, int slot, uint id, uint millis, float received, float displayed, byte mode, byte flags) { }
         private static int checks, failures;
