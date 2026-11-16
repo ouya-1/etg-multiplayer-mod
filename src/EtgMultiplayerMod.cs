@@ -114,7 +114,7 @@ namespace EtgMultiplayer
         // 0.276.0 = **未部署**：玩家反馈币终态/图鉴/敌弹/开场与音乐失败缓存窄修；wire byte仍255。
         // 0.278.0 = 未部署：十一Past/Super原进度账，保Day kind1；wire255不变。
         // 0.281.0 = **未部署**：#940碎片/死亡附属记录携实际垂直力、高度及有符号launcher补偿；wire byte仍255。
-        public const string PluginVersion = "0.313.0";
+        public const string PluginVersion = "0.314.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1433,6 +1433,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Gun presentation hooks failed: " + e); }
                 try { InstallBigShotgunPresentationHooks(h); }
                 catch (Exception e) { LogBoth("Big Shotgun presentation hooks failed: " + e); }
+                try { InstallInstantSlowHooks(h); }
+                catch (Exception e) { LogBoth("Instant slow hooks failed: " + e); }
                 try { InstallPredatorLockOnHooks(h); }
                 catch (Exception e) { LogBoth("Predator lock-on hooks failed: " + e); }
                 try { InstallPlayerProjectileTargetHooks(h); }
@@ -2036,6 +2038,7 @@ namespace EtgMultiplayer
             workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             TickPlayerShots(dt);
             TickBigShotgunPresentation();
+            TickInstantSlow();
             TickPlayerImpactAudio(dt);
             TickPlayerBurnBurst();
             TickPlayerItemPoof();
@@ -5379,6 +5382,7 @@ namespace EtgMultiplayer
             ClearBlankTransactions();
             ClearActiveItemState();
             ClearBigShotgunPresentation();
+            ClearInstantSlow();
             HideSettlement();
             if (IsClient)
             {
@@ -7183,6 +7187,7 @@ namespace EtgMultiplayer
             else if (type == MsgPlayerShots) { if (IsClient) HandlePlayerShots(data); }
             else if (type == MsgPlayerShotEnds) { if (IsClient) HandlePlayerShotEnds(data); }
             else if (type == BigShotgunWire.Message) { if (IsClient) HandleBigShotgunVisual(data); }
+            else if (type == InstantSlowWire.Message) HandleInstantSlow(data, from);
             else if (type == CoopPastDuelWire.Message) HandleCoopPastDuel(data);
             else if (type == MsgCorpseState) { if (IsClient) HandleCorpseState(data); }
             else if (type == MsgCorpseRemove) { if (IsClient) HandleCorpseRemove(data); }
@@ -7431,6 +7436,8 @@ namespace EtgMultiplayer
                     return IsCompletePlayerShotPacket(data, true);
                 case BigShotgunWire.Message:
                     return BigShotgunWire.Valid(data, ProtocolRevision);
+                case InstantSlowWire.Message:
+                    return InstantSlowWire.Valid(data, ProtocolRevision);
                 case CoopPastDuelWire.Message:
                     return CoopPastDuelWire.IsComplete(data, ProtocolRevision);
                 case MsgPlayerMeshEnds:
@@ -9162,6 +9169,10 @@ namespace EtgMultiplayer
                 + ":floor" + hostHitWrongFloor + ":gone" + hostHitActorGone + ":dead" + hostHitEnemyDead
                 + ":noCol" + hostHitNoCollider + ":unk" + hostHitUnexplained
                 + ":nosess" + pendingEnemyHitsDroppedNoSession);
+            sb.Append(", is=host" + instantSlowHostApplied + ":client" + instantSlowClientApplied
+                + ":relay" + instantSlowRelayed + ":dup" + instantSlowDuplicates
+                + ":bad" + instantSlowInvalid + ":exp" + instantSlowRejectedClient
+                + ":pend" + pendingInstantSlow.Count);
             if (hostHitUnexplained > 0) sb.Append(" hhLast[").Append(hostHitUnexplainedLast).Append("]");
             // P6-2/P3-1: the death-descriptor counters had no periodic output, so the actual
             // loss rate was invisible (diag only carried dsum=unbound).  They are published

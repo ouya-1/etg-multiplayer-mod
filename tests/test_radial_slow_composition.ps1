@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 if (-not $SourceDirectory) { $SourceDirectory = $project }
 $sourceRoot = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $SourceDirectory).Path)
-$relative = 'src/EtgMultiplayerActiveEffects.cs'
+$relative = 'src/EtgMultiplayerInstantSlow.cs'
 $composition = Join-Path $sourceRoot 'src/EtgMultiplayerRadialSlowComposition.cs'
 if ($SourceRevision) {
     $sourceText = (& git -C $sourceRoot show ("${SourceRevision}:${relative}")) -join "`n"
@@ -17,10 +17,10 @@ if ($SourceRevision) {
 } else {
     $sourceText = [IO.File]::ReadAllText((Join-Path $sourceRoot $relative))
 }
-$signature = '        private IEnumerator HostRadialControl(AIActor target, float inTime, float holdTime, float outTime,'
+$signature = '        private IEnumerator RadialSlowProgram(AIActor target, float inTime, float holdTime, float outTime,'
 $start = $sourceText.IndexOf($signature, [StringComparison]::Ordinal)
 if ($start -lt 0 -or $sourceText.IndexOf($signature, $start + $signature.Length, [StringComparison]::Ordinal) -ge 0) {
-    throw 'Expected exactly one HostRadialControl method'
+    throw 'Expected exactly one RadialSlowProgram method'
 }
 $brace = $sourceText.IndexOf('{', $start)
 $depth = 0
@@ -32,8 +32,9 @@ for ($index = $brace; $index -lt $sourceText.Length; $index++) {
         if ($depth -eq 0) { $end = $index; break }
     }
 }
-if ($brace -lt 0 -or $end -lt $brace) { throw 'HostRadialControl body is not balanced' }
-$method = $sourceText.Substring($start, $end - $start + 1)
+if ($brace -lt 0 -or $end -lt $brace) { throw 'RadialSlowProgram body is not balanced' }
+$method = $sourceText.Substring($start, $end - $start + 1).Replace('SlowTargetAlive(target)',
+    'target != null && target.healthHaver != null && !target.healthHaver.IsDead')
 $methodLine = ($sourceText.Substring(0, $start) -split "`n").Count
 $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'RadialSlowCompositionTests.cs'))
 $anchor = '        internal IEnumerator RunSlow('
