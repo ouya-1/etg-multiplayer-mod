@@ -1626,33 +1626,38 @@ public sealed partial class GunSyncFixture
     private void SampleRemoteSuckProxies()
     {
         int slot = request.ownerRole == "A" ? 0 : 1;
-        IDictionary map = Read(mod, "remoteGunVisuals") as IDictionary;
-        if (map == null || !map.Contains(slot)) return;
-        object state = map[slot];
-        GameObject go = Read(state, "go") as GameObject;
-        GameObject body = Read(state, "body") as GameObject;
-        if (go == null || body == null) return;
-        Vector3 root = body.transform.position;
-        HashSet<int> seen = new HashSet<int>();
-        for (int i = 0; i < go.transform.childCount; i++)
+        IDictionary map = Read(mod, "remoteBigShotgunCopies") as IDictionary;
+        if (map == null) return;
+        IDictionary guns = Read(mod, "remoteGunVisuals") as IDictionary;
+        GameObject body = null;
+        if (guns != null && guns.Contains(slot))
         {
-            Transform child = go.transform.GetChild(i);
-            if (child == null || string.IsNullOrEmpty(child.name)) continue;
-            if (child.name.IndexOf("EtgmRemoteGunSuck_", StringComparison.Ordinal) != 0) continue;
-            tk2dBaseSprite sprite = child.GetComponent<tk2dBaseSprite>();
-            int id = child.gameObject.GetInstanceID();
+            object gunState = guns[slot];
+            if (gunState != null) body = Read(gunState, "body") as GameObject;
+        }
+        Vector3 root = body != null ? body.transform.position : Vector3.zero;
+        HashSet<int> seen = new HashSet<int>();
+        foreach (DictionaryEntry entry in map)
+        {
+            object visual = entry.Value;
+            if (visual == null || Convert.ToBoolean(Read(visual, "End"))) continue;
+            GameObject copy = Read(visual, "Root") as GameObject;
+            tk2dBaseSprite sprite = Read(visual, "Sprite") as tk2dBaseSprite;
+            if (copy == null || sprite == null) continue;
+            int id = copy.GetInstanceID();
             seen.Add(id);
             if (!suckProxyFirstSeen.ContainsKey(id)) suckProxyFirstSeen[id] = Time.realtimeSinceStartup;
-            Vector3 relative = sprite != null ? sprite.transform.position - root : child.position - root;
-            Note("remote-suck-sample", "role=" + role + "/id=" + id + "/name=" + Clean(child.name)
+            Vector3 relative = sprite.transform.position - root;
+            Note("remote-suck-sample", "role=" + role + "/id=" + id + "/name=" + Clean(copy.name)
                 + "/slot=" + slot
                 + "/x=" + F(relative.x) + "/y=" + F(relative.y) + "/z=" + F(relative.z)
-                + "/rotZ=" + F(sprite != null ? sprite.transform.eulerAngles.z : child.eulerAngles.z)
-                + "/sx=" + F(sprite != null ? sprite.transform.lossyScale.x : child.lossyScale.x)
-                + "/sy=" + F(sprite != null ? sprite.transform.lossyScale.y : child.lossyScale.y)
-                + "/collection=" + Clean(sprite != null && sprite.Collection != null
-                    ? sprite.Collection.name : "NA")
-                + "/spriteId=" + (sprite != null ? sprite.spriteId : -1)
+                + "/rotZ=" + F(copy.transform.eulerAngles.z)
+                + "/sx=" + F(copy.transform.lossyScale.x)
+                + "/sy=" + F(copy.transform.lossyScale.y)
+                + "/collection=" + Clean(sprite.Collection != null ? sprite.Collection.name : "NA")
+                + "/spriteId=" + sprite.spriteId
+                + "/offsetX=" + F(sprite.transform.localPosition.x)
+                + "/offsetY=" + F(sprite.transform.localPosition.y)
                 + "/age=" + F(Time.realtimeSinceStartup - suckProxyFirstSeen[id]));
             suckProxyRows++;
         }

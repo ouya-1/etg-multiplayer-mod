@@ -81,6 +81,9 @@ namespace EtgMultiplayer
         private bool? godModeOverride;
         private uint nextHitSequence;
         private int applyingHitSlot = -1;
+        // Attribution-only channel for native effects that must not lift the
+        // settlement damage gate (Big Shotgun erasure).
+        private int applyingEffectAttributionSlot = -1;
         // 正在替客户端落地一发命中。这个窗口里的嵌套 `ApplyDamage`（就是落地本身）
         // 不能再被观察一次，否则记账归属会被内层覆盖。见 `NetworkDamagePrefix`。
         private bool landingRemoteHit;
@@ -418,7 +421,9 @@ namespace EtgMultiplayer
                 return false;
             }
             if (settlementFinalized || (settlementPending && applyingHitSlot < 0)) return false;
-            int slot = applyingHitSlot >= 0 ? applyingHitSlot : localPlayerDamage ? 0 : -1;
+            int slot = applyingHitSlot >= 0 ? applyingHitSlot
+                : applyingEffectAttributionSlot >= 0 ? applyingEffectAttributionSlot
+                : localPlayerDamage ? 0 : -1;
             // R11（计划 14.1/14.2）：**显式因果优先**。权威端替某个参与者跑的效果（主动道具
             // profile 的同步伤害）在 `applyingEffectSlot` 里带着自己的 slot 与 cause，
             // 这类伤害归到那个参与者——而不是下面那条"最近 4 秒谁按过 Blank / 谁提过环境请求"
