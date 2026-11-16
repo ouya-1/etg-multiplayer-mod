@@ -222,6 +222,7 @@ namespace EtgMultiplayer
         private readonly Guid participantId = new Guid("00000000-0000-0000-0000-000000000001");
         private readonly Dictionary<int, Guid> slots = new Dictionary<int, Guid>();
         private readonly List<byte[]> fakeBroadcasts = new List<byte[]>();
+        private readonly Dictionary<byte[], HashSet<Guid>> fakeOutcomeRecipients = new Dictionary<byte[], HashSet<Guid>>();
         private readonly HashSet<Guid> fakeCreationFailures = new HashSet<Guid>();
         private readonly List<Guid> fakeCreationOwners = new List<Guid>();
         private readonly List<int> fakeCreationPickupIds = new List<int>();
@@ -229,12 +230,23 @@ namespace EtgMultiplayer
         private bool configuringPedestalView;
         private int fakePedestalPositionAttempts;
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        private readonly Dictionary<Guid, Peer> participants = new Dictionary<Guid, Peer>();
         private bool IsClient { get { return client; } }
         private struct PeerHandle { public int value; }
         private sealed class Peer { public int assignedSlot; public Guid participantId; public float lastRx; }
         private const float PeerTimeout = 8f;
         private readonly Dictionary<int, object> sellPickupPresentations = new Dictionary<int, object>();
-        private void SendPickupOutcomePacket(byte[] packet, Peer peer) { fakeResends++; }
+        private void SendPickupOutcomePacket(byte[] packet, Peer peer)
+        {
+            HashSet<Guid> recipients;
+            if (!fakeOutcomeRecipients.TryGetValue(packet, out recipients))
+            {
+                recipients = new HashSet<Guid>();
+                fakeOutcomeRecipients.Add(packet, recipients);
+                fakeBroadcasts.Add(packet);
+            }
+            if (!recipients.Add(peer.participantId)) fakeResends++;
+        }
 
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
         private Guid ParticipantForSlot(int slot)
@@ -248,7 +260,14 @@ namespace EtgMultiplayer
         private void CommitNpcRewardPickup(PickupObject pickup) { }
         private void ApplySpreadAmmoToTeammate(PickupState state, byte slot) { }
         private void PublishPickupDefinition(NetPickup entry) { fakeDefinitions++; }
-        private void BroadcastRunPacket(byte[] packet) { fakeBroadcasts.Add(packet); }
+        private void BroadcastRunPacket(byte[] packet)
+        {
+            fakeBroadcasts.Add(packet);
+            HashSet<Guid> recipients = new HashSet<Guid>();
+            foreach (Peer peer in peers.Values)
+                if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout) recipients.Add(peer.participantId);
+            fakeOutcomeRecipients[packet] = recipients;
+        }
         private bool CanCollectWorldConsumable(PickupObject pickup, PlayerController player) { return true; }
         private void ResetCoinPickupLatch(CurrencyPickup pickup) { }
         private bool TryAcquireSharedPickup(PickupState state, PickupObject pickup, PlayerController player)
@@ -324,7 +343,12 @@ namespace EtgMultiplayer
             {
                 Guid owner = new Guid("00000000-0000-0000-0000-" + (slot + 1).ToString("000000000000"));
                 plugin.slots[slot] = owner;
-                if (slot > 0) plugin.peers[new PeerHandle { value = slot }] = new Peer { assignedSlot = slot, participantId = owner };
+                if (slot > 0)
+                {
+                    Peer peer = new Peer { assignedSlot = slot, participantId = owner };
+                    plugin.peers[new PeerHandle { value = slot }] = peer;
+                    plugin.participants[owner] = peer;
+                }
             }
             for (byte kind = 1; kind <= 3; kind++)
                 for (int quality = 0; quality <= 5; quality++)
