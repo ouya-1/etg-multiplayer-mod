@@ -297,6 +297,7 @@ namespace EtgMultiplayer
                     prefix: new HarmonyMethod(hooks.GetMethod("DeathRewardPrefix")),
                     transpiler: new HarmonyMethod(hooks.GetMethod("CoopBossRewardPlayerTranspiler")),
                     finalizer: new HarmonyMethod(hooks.GetMethod("DeathRewardFinalizer")));
+                harmony.Patch(pinata, transpiler: new HarmonyMethod(hooks, "WorldRewardPassiveTranspiler"));
             }
             harmony.Patch(AccessTools.Method(typeof(AIActor), "HandleRewards"),
                 transpiler: new HarmonyMethod(hooks.GetMethod("CoopBossRewardPlayerTranspiler")));
@@ -322,6 +323,8 @@ namespace EtgMultiplayer
             harmony.Patch(typeof(RoomHandler).GetMethod("HandleRoomClearReward"),
                 prefix: new HarmonyMethod(hooks.GetMethod("ClientWorldRewardGuard")),
                 transpiler: new HarmonyMethod(hooks.GetMethod("RoomRewardCoolnessTranspiler")));
+            harmony.Patch(AccessTools.Method(typeof(RoomHandler), "HandleRoomClearReward"),
+                transpiler: new HarmonyMethod(hooks, "WorldRewardPassiveTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(RewardPedestal), "DetermineContents"),
                 postfix: new HarmonyMethod(hooks.GetMethod("BossPedestalContentsPostfix")));
             InstallPedestalHooks(harmony);
@@ -356,6 +359,36 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             return plugin == null || !plugin.sessionStarted || !plugin.IsClient;
+        }
+
+        public static bool WorldRewardPassiveFlag(Type flagType)
+        {
+            bool held = PassiveItem.IsFlagSetAtAll(flagType);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (held || plugin == null || !plugin.sessionStarted || !plugin.hosting || plugin.IsClient) return held;
+            foreach (Peer peer in plugin.peers.Values)
+                if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout && !peer.recoveryRequired
+                    && !peer.transportRecoveryPending
+                    && ((flagType == typeof(AmazingChestAheadItem) && peer.hasChestFriendship)
+                        || (flagType == typeof(BankBagItem) && peer.hasBankBag))) return true;
+            return false;
+        }
+
+        public static IEnumerable<CodeInstruction> WorldRewardPassiveTranspiler(
+            IEnumerable<CodeInstruction> original, MethodBase __originalMethod)
+        {
+            Type flagType = __originalMethod.DeclaringType == typeof(AIActor)
+                ? typeof(BankBagItem) : typeof(AmazingChestAheadItem);
+            MethodInfo getter = AccessTools.Method(typeof(PassiveItem), "IsFlagSetAtAll");
+            MethodInfo typeFromHandle = AccessTools.Method(typeof(Type), "GetTypeFromHandle");
+            MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "WorldRewardPassiveFlag");
+            List<CodeInstruction> instructions = new List<CodeInstruction>(original);
+            for (int index = 2; index < instructions.Count; index++)
+                if (instructions[index].Calls(getter) && instructions[index - 1].Calls(typeFromHandle)
+                    && instructions[index - 2].opcode == OpCodes.Ldtoken
+                    && Equals(instructions[index - 2].operand, flagType))
+                    instructions[index].operand = replacement;
+            return instructions;
         }
 
         public static float RoomRewardCoolness(PlayerStats stats, PlayerStats.StatType stat)

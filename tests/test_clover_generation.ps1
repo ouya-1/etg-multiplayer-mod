@@ -3,7 +3,8 @@ param(
     [string]$ProductRoot = (Split-Path -Parent $PSScriptRoot),
     [Parameter(Mandatory)][string]$GameDirectory,
     [Parameter(Mandatory)][string]$ResultPath,
-    [ValidateSet('All', 'Generation', 'Team')][string]$Suite = 'All'
+    [ValidateSet('All', 'Generation', 'Team', 'RewardPassives')][string]$Suite = 'All',
+    [switch]$CandidateOnly
 )
 $ErrorActionPreference = 'Stop'
 $ProductRoot = (Resolve-Path -LiteralPath $ProductRoot).Path
@@ -18,18 +19,20 @@ $native = Join-Path $GameDirectory 'EtG_Data\Managed\Assembly-CSharp.dll'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $results = [Collections.Generic.List[object]]::new()
 $summary = [ordered]@{
-    issues = @(974, 976)
+    issues = $(if ($Suite -eq 'RewardPassives') { @(533, 524) } else { @(974, 976) })
+    suite = $Suite
+    candidateOnly = [bool]$CandidateOnly
     productRoot = $ProductRoot
     productCommit = (& git -C $ProductRoot rev-parse HEAD)
     productSourceStatus = @(& git -C $ProductRoot status --short -- src)
     runtime = 'CLR extracted product methods + real Harmony; extracted native generation prefix; read-only native IL'
-    extraction = 'Full Clover product file; real generation/readiness methods; actual world dispatch guards and Clover branch, packet switch section, Update call, reset statements and checkpoint field declarations. Native flag methods/item lifecycle/database lookup/generation prefix extracted temporarily; all-player query renamed behind call-count wrapper. One native named-argument label removed for C#5 without changing argument order.'
-    boundary = 'No Unity/game/Wwise execution; base inventory, asset list, readiness provider, roles, native placement and socket send are adapters; checkpoint codec/restore not executed; world dispatch/reset are selected product statements, not complete envelope/session execution; no chest opening/drop acceptance; no WINDOW pairing'
+    extraction = 'Full Clover product file; real generation/readiness methods; actual world dispatch guards and Clover branch, packet switch section, Update call, reset statements and checkpoint field declarations. Native flag methods, three item lifecycles, PassiveItem.OnDestroy and PlayerController.RemovePassiveItemAt/RemoveAllPassiveItems; database lookup/generation prefix. All-player query renamed behind call-count wrapper; one generation named-argument label removed for C#5.'
+    boundary = 'No Unity/game/Wwise execution; base Pickup/Drop, CallerDrop inventory removal, attachments/damage endpoints, asset list, readiness provider, roles, native placement and SendWorldPacket are adapters; Destroy is synchronous; complete recovery/checkpoint/envelope admission not executed; world dispatch/reset are selected product statements; no Room/AI consumer execution; no WINDOW pairing'
     runs = $results
     cleanup = 'pending'
 }
 function Read-Method([string]$Text, [string]$Name) {
-    $pattern = '(?m)^([ \t]*)(?:public|private|internal) (?:static )?[^\r\n{]+\b' + [regex]::Escape($Name) + '\([^\r\n]*\)'
+    $pattern = '(?m)^([ \t]*)(?:public|private|internal|protected) (?:static )?[^\r\n{]+\b' + [regex]::Escape($Name) + '\([^\r\n]*\)'
     $matches = [regex]::Matches($Text, $pattern)
     if ($matches.Count -ne 1) { throw "Method extraction mismatch: $Name ($($matches.Count))" }
     $match = $matches[0]
@@ -86,7 +89,7 @@ try {
     $pieces.Add((Find-Field $worldTree 'MsgEnemyRequest'))
     $peerNode = @($modTree.DescendantNodes() | Where-Object { $_.GetType().Name -eq 'ClassDeclarationSyntax' -and $_.Identifier.ValueText -eq 'Peer' })[0]
     $pieces.Add('private sealed class Peer {')
-    foreach ($field in @('handle', 'assignedSlot', 'originBinding', 'hasClover', 'cloverSequence', 'lastRx', 'recoveryRequired', 'transportRecoveryPending')) {
+    foreach ($field in @('handle', 'assignedSlot', 'originBinding', 'hasClover', 'hasChestFriendship', 'hasBankBag', 'cloverSequence', 'lastRx', 'recoveryRequired', 'transportRecoveryPending')) {
         $pieces.Add((Find-Field $peerNode $field))
     }
     $pieces.Add('}')
@@ -152,13 +155,27 @@ try {
     [IO.File]::WriteAllText($nativeFlags, $nativeFlagText)
     $nativeItem = Join-Path $run 'ActualNativeCloverItem.cs'
     [IO.File]::WriteAllText($nativeItem, [IO.File]::ReadAllText((Join-Path $GameDirectory 'multiplayer_mod/decompiled/SevenLeafCloverItem.cs')))
+    $nativeLifecycle = Join-Path $run 'ActualNativeRewardPassiveLifecycle.cs'
+    $lifecycleText = 'using System; using System.Collections.Generic; using UnityEngine; public partial class PassiveItem {' +
+        (Read-Method $passiveSource 'OnDestroy') + '}'
+    foreach ($itemName in @('AmazingChestAheadItem', 'BankBagItem')) {
+        $itemSource = [IO.File]::ReadAllText((Join-Path $GameDirectory ('multiplayer_mod/decompiled/' + $itemName + '.cs')))
+        $lifecycleText += 'public partial class ' + $itemName + ' : PassiveItem {'
+        foreach ($method in @('Pickup', 'Drop', 'OnDestroy')) { $lifecycleText += (Read-Method $itemSource $method) + "`n" }
+        $lifecycleText += '}'
+    }
+    $playerSource = [IO.File]::ReadAllText((Join-Path $GameDirectory 'multiplayer_mod/decompiled/PlayerController.cs'))
+    $lifecycleText += 'public partial class PlayerController {' + (Read-Method $playerSource 'RemovePassiveItemAt') +
+        (Read-Method $playerSource 'RemoveAllPassiveItems') + '}'
+    [IO.File]::WriteAllText($nativeLifecycle, $lifecycleText)
     $nativeDatabase = Join-Path $run 'ActualNativePickupDatabase.cs'
     $databaseSource = [IO.File]::ReadAllText((Join-Path $GameDirectory 'multiplayer_mod/decompiled/PickupObjectDatabase.cs'))
     $objectDatabaseSource = [IO.File]::ReadAllText((Join-Path $GameDirectory 'multiplayer_mod/decompiled/ObjectDatabase.cs'))
     [IO.File]::WriteAllText($nativeDatabase, 'public partial class PickupObjectDatabase {' + (Read-Method $databaseSource 'GetById') +
         '} public partial class ObjectDatabase<T> where T : class {' + (Read-Method $objectDatabaseSource 'InternalGetById') + '}')
     $clover = Join-Path $run 'ActualTeamClover.cs'
-    [IO.File]::WriteAllText($clover, [IO.File]::ReadAllText((Join-Path $ProductRoot 'src/EtgMultiplayerClover.cs')))
+    $cloverText = [IO.File]::ReadAllText((Join-Path $ProductRoot 'src/EtgMultiplayerClover.cs'))
+    [IO.File]::WriteAllText($clover, $cloverText)
     $contracts = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerTransport.cs', 'EtgMultiplayerTransportPolicy.cs',
         'EtgMultiplayerNpcOxSourceWire.cs', 'EtgMultiplayerNpcTutorialWire.cs', 'EtgMultiplayerBigShotgunWire.cs') | ForEach-Object {
         $copy = Join-Path $run $_
@@ -168,10 +185,22 @@ try {
     $references = @('0Harmony.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll', 'Mono.Cecil.dll') |
         ForEach-Object { '/r:' + (Join-Path $core $_) }
     $variants = @()
-    if ($Suite -ne 'Team') { $variants += @('candidate', 'disabled-override', 'diagnostic-cap') }
-    if ($Suite -ne 'Generation') { $variants += @('team-candidate', 'team-legacy-or', 'team-no-consumer', 'team-live-generation', 'team-no-reset', 'team-legacy-checkpoint') }
+    if ($Suite -in @('All', 'Generation')) { $variants += @('candidate', 'disabled-override', 'diagnostic-cap') }
+    if ($Suite -in @('All', 'Team')) { $variants += @('team-candidate', 'team-legacy-or', 'team-no-consumer', 'team-live-generation', 'team-no-reset', 'team-legacy-checkpoint') }
+    if ($Suite -eq 'RewardPassives') { $variants = @('reward-candidate', 'reward-legacy-bag-producer') }
+    if ($CandidateOnly) { $variants = @($variants | Where-Object { $_ -in @('candidate', 'team-candidate', 'reward-candidate') }) }
     foreach ($variant in $variants) {
         $input = $product
+        $cloverInput = $clover
+        if ($variant -eq 'reward-legacy-bag-producer') {
+            $legacyCommit = '7f278d3d4d386f1352c383383960c74cf2783aaf'
+            $legacyClover = (& git -C $ProductRoot show ($legacyCommit + ':src/EtgMultiplayerClover.cs')) -join "`n"
+            if ($LASTEXITCODE -ne 0) { throw 'Legacy bag producer source unavailable.' }
+            $changed = $cloverText.Replace((Read-Method $cloverText 'PublishCloverReport'), (Read-Method $legacyClover 'PublishCloverReport'))
+            if ($changed -ceq $cloverText) { throw 'Legacy bag producer did not replace the candidate producer.' }
+            $cloverInput = Join-Path $run 'LegacyBagProducer.cs'
+            [IO.File]::WriteAllText($cloverInput, $changed)
+        }
         if ($variant -eq 'diagnostic-cap') {
             $assignment = 'genDiagSeen["P:SevenLeafClover"] = __result ? "1" : "0";'
             if (-not $productText.Contains($assignment)) { throw 'Diagnostic-cap negative control mutation target missing.' }
@@ -193,7 +222,8 @@ try {
                 $changed = $changed.Replace($target, 'plugin.RemoteTeamHasClover()')
             }
             if ($variant -eq 'team-no-reset') {
-                $changed = $changed.Replace('peer.hasClover = false;', '').Replace('peer.cloverSequence = 0;', '')
+                $changed = [regex]::Replace($changed, 'peer\.hasClover\s*=(?:\s*peer\.\w+\s*=)*\s*false;', '')
+                $changed = $changed.Replace('peer.cloverSequence = 0;', '')
             }
             if ($variant -eq 'team-legacy-checkpoint') {
                 $legacyBarrier = (& git -C $ProductRoot show 'e485ea24:src/EtgMultiplayerLayoutBarrier.cs') -join "`n"
@@ -206,8 +236,9 @@ try {
         }
         $executable = Join-Path $run ($variant + '.exe')
         $compileArgs = @('/nologo', '/utf8output', '/codepage:65001', '/langversion:5', '/target:exe', "/out:$executable") +
-            $references + $contracts + @($input, $clover, $nativeMethods, $nativeFlags, $nativeItem, $nativeDatabase,
-                (Join-Path $PSScriptRoot 'CloverGenerationTests.cs'), (Join-Path $PSScriptRoot 'TeamCloverTests.cs'))
+            $references + $contracts + @($input, $cloverInput, $nativeMethods, $nativeFlags, $nativeItem, $nativeDatabase, $nativeLifecycle,
+                (Join-Path $PSScriptRoot 'CloverGenerationTests.cs'), (Join-Path $PSScriptRoot 'TeamCloverTests.cs'),
+                (Join-Path $PSScriptRoot 'RewardPassiveTests.cs'))
         $compileOutput = @(& $compiler @compileArgs)
         $compileExit = $LASTEXITCODE
         $compileOutput | Write-Output
@@ -215,7 +246,7 @@ try {
         $output = @(& $executable $core $native $variant)
         $executionExit = $LASTEXITCODE
         $output | Write-Output
-        $totals = [regex]::Match(($output -join "`n"), 'CLOVER(?:974|976) checks=(\d+) failures=(\d+)')
+        $totals = [regex]::Match(($output -join "`n"), '(?:CLOVER(?:974|976)|REWARD_PASSIVES) checks=(\d+) failures=(\d+)')
         if (-not $totals.Success) { throw "$variant did not finish its behavioral checks." }
         $failed = @($output | Where-Object { $_ -like 'FAIL *' })
         $results.Add([ordered]@{
@@ -230,10 +261,10 @@ try {
             compilerArguments = $compileArgs
             executableArguments = @($core, $native, $variant)
         })
-        $isCandidate = $variant -in @('candidate', 'team-candidate')
+        $isCandidate = $variant -in @('candidate', 'team-candidate', 'reward-candidate')
         if ($isCandidate -and $executionExit -ne 0) { throw 'Candidate regression failed.' }
         if (-not $isCandidate -and $executionExit -ne 1) { throw "$variant did not fail behaviorally with exit 1." }
-        if ($variant -notlike 'team-*' -and [int]$totals.Groups[1].Value -ne 42) { throw 'Original 974 check count changed.' }
+        if ($variant -in @('candidate', 'disabled-override', 'diagnostic-cap') -and [int]$totals.Groups[1].Value -ne 42) { throw 'Original 974 check count changed.' }
         if ($variant -eq 'disabled-override' -and -not ($failed -contains 'FAIL host-true-client-false')) { throw 'Disabled override did not expose the host-owned clover defect.' }
         if ($variant -eq 'diagnostic-cap' -and -not ($failed -contains 'FAIL saturated-diagnostic-still-publishes-clover')) { throw 'Diagnostic cap negative control missed its intended failure.' }
         $targetFailure = switch ($variant) {
@@ -245,6 +276,11 @@ try {
             default { '' }
         }
         if ($targetFailure -and $failed -notcontains ('FAIL ' + $targetFailure)) { throw "$variant missed its targeted behavioral failure." }
+        if ($variant -eq 'reward-legacy-bag-producer') {
+            foreach ($expected in @('reward-bag-destroy-without-live-inventory-reports-clear', 'reward-bag-restored-last-drop-reports-clear')) {
+                if ($failed -notcontains ('FAIL ' + $expected)) { throw "$variant missed $expected." }
+            }
+        }
     }
 }
 catch {

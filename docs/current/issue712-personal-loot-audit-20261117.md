@@ -76,7 +76,7 @@ Feynman进一步只读核token：只有重掷缓存/seed消费，无网络/journ
 
 正常305原纹章重掷怀疑已反驳：只读`base_sewer`实际`Cathedral_Special_CrestRoom`的专用`SecretFloor_Crest_Pedestal`设SpecificItem305，非Boss房，Dungeon mastery=-1；DetermineContents仅展示sprite，无PickupObject/Debris，Interact直接GivePrefab。已有Boss分发门不会接管；取得后丢弃带原持有位。不能为305新增无依据源豁免。资源stdout由Feynman本轮读取，未伪造输出文件；303铁匠仍走已合个人来源。
 
-砸箱#1171候选已在现CoopChestTranspiler仅OnBroken分支实现，独立测试待完成。只读IL依据：GiveCoopPartnerBack→StartCoroutine→pop→br目标是AllPlayers回调循环初始化；奖励入口为ChestBrokenImprovementItem的ldtoken。限定共享箱客机replayingEnvironment且非revival/个人来源，在空栈入口插判断跳到原公共尾部，迁移入口labels，保原指令/统计/OnChestBroken个人效果。没有写死IL偏移或临时pickedUp=true吞回调。当前只读程序集513指令无EH，未加未来EH兼容处理。主机真实爆炸结果传播仍单独缺口，不能把停止客机随机称完整同步。
+砸箱#1171已在现CoopChestTranspiler仅OnBroken分支实现并合入，独立验证见对应节。只读IL依据：GiveCoopPartnerBack→StartCoroutine→pop→br目标是AllPlayers回调循环初始化；奖励入口为ChestBrokenImprovementItem的ldtoken。限定共享箱客机replayingEnvironment且非revival/个人来源，在空栈入口插判断跳到原公共尾部，迁移入口labels，保原指令/统计/OnChestBroken个人效果。没有写死IL偏移或临时pickedUp=true吞回调。当前只读程序集513指令无EH，未加未来EH兼容处理。主机真实爆炸结果传播仍单独缺口，不能把停止客机随机称完整同步。
 
 Arendt独核旧结果：UDP同一主机局内显式Leave后同Guid重入、甚至主机跨层后，returning已删除，不要求旧journal，completedPickupGrants已清；ScopeRun重包不比楼层，历史winner仍可触发领取。新Guid也会收到历史散弹补给。暂停菜单退出销毁原玩家，证据只支持旧物重新授予新角色，不冒“原背包已实测叠加”；F9保库存路径仍待运行。Steam正常显式离局释放绑定后当前准入阻重入，不能套用UDP结论。自然断线保席并先恢复journal/grants后重发必须保留；ACK是投递与检查点排空，不是资格。#1172候选已记录提交时受益身份，显式离局只退休该身份旧收益，后来参与者仍收slot255/Guid.Empty移除终态，首次/周期/重复claim统一；独立组合测试待完成。不以仅保ACK/删outcome/全局取消重发替代。
 
@@ -128,9 +128,9 @@ DropInfo旧runner没有清理步骤，主控仅尝试删除本轮生成的DropIn
 
 ### 后续确定子范围
 
-#1178已落两文件领取后状态回写候选，待独立真实方法组合验证：新枪原生总弹药倍率与弹匣倍率处理不应被地面ammo/clip覆盖；新物HasBeenStatProcessed被回退可在连续生命物、生命上限变化且中间无重算时额外回血。候选仅正常收据传acquired，地面/库存恢复默认精确回写，重复同ID/随机枪保持。不得用旧Apply空桩通过代替该机制。
+#1178已完成两文件领取后状态回写并通过独立真实方法组合验证，详见下节。新枪保原生弹药/弹匣调整，新物保生命处理标记；仅正常收据传acquired，地面/库存恢复默认精确回写，重复同ID/随机枪保持。未用旧Apply空桩通过代替该机制。
 
-#533/524正文与各3唯一评论已读，现Clover上报可扩本人254/605真实持有位；当前尚无这两位，不把旧工作占用当永久BLOCKED。预定只接原票三个消费点，保原倍率/舍入/协同等，需兼容号升级；尚未实现或验收。主机箱爆炸实际结果传播仍缺口，敌人来源scope不能代普通箱；不冒1171完整爆炸同步。
+#533/524正文与各3唯一评论已读，当前已用Clover上报扩本人254/605真实持有位并接原票三个消费点，保原倍率/舍入/协同等，候选compat316、wire255，独立测试待完成。旧工作占用只属历史，不作永久BLOCKED。主机箱爆炸实际结果传播仍缺口，敌人来源scope不能代普通箱；不冒1171完整爆炸同步。
 
 #1176已PR1180合main `e82da760`，2/2（本轮+2）关闭，明确只有静态/离线两项、源码已合入实机未验；票面/PR回读，交付树核同origin/main。DropInfo清理拒绝保持BLOCKED。
 
@@ -142,7 +142,40 @@ Feynman实现、Mencius测试、Locke执行、Popper产品独核、Jason方法/�
 
 此处总弹药倍率与弹匣倍率分别触发不同分歧；额外回血需后次生命上限改变且中间无重算，不称所有重算都回血。恢复仍按快照；实例化、伤害输入和部分原生入包端点是模型，不代完整Unity。未实机/WINDOW/部署发行。
 
-审查未完成，不以已闭三票缩小用户目标。下一合法检查点为main `ff415557`及本专题后续文档合入；原主检出旧分支、codegraph.json及历史untracked全部未改。活跃交付工作树留作下一修复输入；测试工作树及初始审查树含历史tracked local，不以worktree remove绕现役prune旧SHA闸，保留并记用途，不触local/正式安装/资源/存档/.codegraph。
+#1178已PR1181合main `cb14ef38`，2/3（本轮+2）关闭，源码已合入、实机未验；正文/PR回读，隔离交付树正常快进同origin/main。
+
+### #533 / #524 远端奖励被动持有
+
+基线e82da760，原两票各四项不扩，旧工作占用保历史。产品7f278d3d及83833315六源码67增12删：0x5C仍12字节、Run作用域，第6字节扩Clover/254/605三位，逐位解码、入口掩码校验；既有序号/0.5秒刷新/Pickup/Drop/Destroy与连接归属不变，Peer两明确bool在现Release/Reset清除。插件0.316.0/compat316、wire255，未发行部署。
+
+消费者仅改RoomHandler的AmazingChest一处、HandleLootPinata的BankBag两处调用operand，保原栈/labels/算术/随机分支；本机原OR加当前有效在线peer持有，非联网/客机原生不改。不读装备展示串，不扩完整trait框架，不改Primary积累/协同、stat30逐人舍入、元币、受伤撒币或账本。
+
+BankBag直接OnDestroy先base清owner导致原生旗残留，正常Drop/原生死亡先Drop不触此形；产品恢复RemoveAll旧袋→同player重装→最后Drop可留正计数。838修仅在远端报告时要求原生旗且库存存在活BankBag/Owner本人；不改原生表、base顺序、本机OR或挂件，不能称主机本地原生残旗也修好。
+
+Arendt实现，Feynman producer/既有Clover，Mencius consumer，Locke执行，Popper与Jason独核。consumer真实报告接收+原生前缀/Harmony当前58/0、去消费者58/9，零errors/完整总结/空failure；三必需业务反例成立。首轮编译路径CS1504未执行，修Join-Path和opcode快照后通过，原失败保。producer当前75/0、真旧7f方法75/8，已有非零peer前态、每次报告Count/seq；末两序号组合失败来自bag残位，不错归序号算法。Clover仅正常42+107=149/0，旧九变体不重跑。
+
+现役PlanOnly/full针对838均通过，full526源63PNG18refs0错103警告。范围与工件见[生产者](../../tests/reward-passives-scope.md)、[消费者](../../tests/reward-passive-consumer-scope.md)。所有本轮生成物入口清理，只保最小日志结果；旧清理拒绝保持。S1/S2源码/CLR/IL不代R1/R2实机，未WINDOW。
+
+最后整合5a83347（含已合1178）一次full仍526源0错103警告，输出`%TEMP%/etgm533-524-final-build-113a45163fe94f1a922c559b58bb4a67`、生成物已清。只因新产品整合补该次full，不重跑PlanOnly/行为；两独核分别回读producer及consumer实际结果。
+
+## 项目相关调用范围复核
+
+以下为真实源码入口地图，不是按文件数或断言数计算功能完成率；资源事实沿用本轮已有只读核验，未反复运行资产扫描。
+
+| 范围 | 核实的实现与边界 |
+|---|---|
+| 敌人、清房、普通箱/拟态、神龛生成箱及搬箱奖励 | 主机地面观察/扫描→ObserveLocalDrop→GroundedLocalDrop，未持有装备进个人模板，金币另走Currency；普通候选/特殊原件/token分别已修。上游254/605旗消费归533/524 |
+| Boss、无伤Master Round、Spice、消耗品 | 基座经BossPostfix；Master Round/Spice/kind4保原件，SPECIAL/EXCLUDED不进普通重掷；305原纹章专用非Boss基座直接授予，未被该门接管 |
+| NPC、任务与商店 | 303、医生空瓶、Synergrace、Winchester、Lost、Manservantes、教程、个人箱及老鼠替换有来源分流；吞枪/女巫独立事务。Ox机械臂/气球不属于EquipmentKind；牢笼钥匙为明确kind4。正常商店直接原生授予，不据物体生成就判个人复制 |
+| 重掷后状态与领取 | 换id捕获新候选prefab，同id保原state，未把旧冷却/extra套新物；领取后覆盖缺陷已1178修。充能枪及若干特殊组件/主动品序列化已读，未确认新的跨物品污染，不代表全组件动态验收 |
+| 丢弃、投枪、卖物 | 已持有位走原状态/owner，不重抽；客机原枪已回收时撤回主机副本，以slot255终态收敛。卖物保独立展示/ACK链 |
+| 共享与Rainbow | F共享只改既有物件owner，不重物化/重掷；publishedPickupIds阻止迟到私有定义覆盖。Rainbow领取/共享先记该owner已选并退休余项，补发遵守selectedOwners |
+| 层、会话与自然恢复 | 换层清地面/模板/cache/序号，保run级终态有实际用途；整局另清outcome/grants/escrow。自然恢复装回grants/待drop后补发，显式离局旧收益由1172退休；主机恢复仍限新epoch/楼层检查点，不承诺任意同层模板恢复 |
+| 诊断与退役 | 1174提前限额，1176删重复PUB/RX与空Draw。ObserveCurrencyNow仍有产品调用，RegisterHostPickup/测试roll入口及计数仍有夹具消费者，不凭旧名字误删。Capture的preserveMergedGun参数未读，但与当前行为修复无关暂保 |
+
+主机普通箱OnBroken实际抽中爆炸后，当前环境终态无爆炸结果，现有NativeExplosionCapture依赖敌人scope/GUID资源，不能代普通箱。归#14/E10→#10（#14评论4525/4527、#1171评论20265已有残余），718张功能票检索未见另有该具名实现票，不新建无修复空票。完整修复需实际结果投递、事件去重/迟到快照、本地受击/恢复及兼容语义；没有在只跳奖励分支的1171中假称已覆盖。引信ExplodeInSadness也是另入口，当前没有实机或完整爆炸同步结论。
+
+当前仍在完成533/524的配对PR与独立验证，不以已闭票数缩小用户目标；合法检查点为main `cb14ef38`及后续实际合入。原主检出旧分支、codegraph.json及历史untracked全部未改。活跃交付工作树留作当前输入；测试工作树及初始审查树含历史tracked local，不以worktree remove绕现役prune旧SHA闸，保留并记用途，不触local/正式安装/资源/存档/.codegraph。
 
 文档PR1168已合main `3c1173a0`，三张Issue的closed、2/3复选框与进度正文已回读，隔离树HEAD与origin/main一致。随后仅清理两自有树build内17个已完成API请求草稿的具名命令，在CreateProcess前被自动审批拒绝，仅给`blocked by policy`；整条命令未执行，未做清理、也不把其内路径/owner/进程检查冒记已完成。该清理记BLOCKED，不换shell/拆项/搬移或其他方式重试。相关草稿及本次结尾请求保留作交付记录，旧Spice/Rainbow阻断同样不续删；功能证据不因此更改。
 
