@@ -171,7 +171,7 @@ OpeningTransport尚无manualPeer时F9原可改UDP，旧有效Connected再绑定S
 
 ### #1134 / 原生结果页边界
 
-合并后基线`cf34c6e2`（含`origin/main=ec39759e`）。#1135的phase0接收补丁前提不成立：主机取消pending后没有已证实会广播phase0的生产者。当前候选改为让原生结果页只在它真正拥有画面时承接，并修全灭前缀重复登记/重复开页。
+合并后基线`fb462cb4`（含`origin/main=d8e288ab`）。#1135的phase0接收补丁前提不成立：主机取消pending后没有已证实会广播phase0的生产者。当前候选改为让原生结果页只在它真正拥有画面时承接，并修全灭前缀重复登记/重复开页。
 
 - `CoopVictoryPagePrefix`只保留`Priority.First`；不再使用同owner `before={PluginGuid}`（确认会形成自依赖/反序）。原生`OpenAmmonomicon(true,true)`登记`nativeDeathPageOwnsSettlement`并放行，后台共享表继续跑但不冻结输入/不叠自绘页。
 - 全灭：`StartNativeGameOverSettlement`只登记一次，`OpenRegisteredNativeGameOver`是唯一裸`DoGameOver`调用点，靠`nativeGameOverEntryPending`放行自身那一次；其它裸调用拦截。`DoGameOver`异常回退自绘结果、释放原生ownership；`ResetCoopSession`清pending。
@@ -179,4 +179,4 @@ OpeningTransport尚无manualPeer时F9原可改UDP，旧有效Connected再绑定S
 - 客机Past换层加载期收到Warp会丢弃传送并复位`pastSceneApplyingControl`，避免标志残留误放行本机后续原生胜利/重启；outcome新增回归及具名反例。
 - 四端夹具改为原生页ownership、原生页已发现、自绘隐藏/0卡；只做了夹具编译，未跑四端。
 
-最终重跑：settlement256/0及10类负控、past_outcome32/0及2条Warp负控、past_scene484/0及28/8负控、hero1434/0及三组负控、clone327/0、revival41/0+12变异、ghost5组24负控、四端夹具0错。完整产品编译521源/0错/103警告；[证据](evidence-flow1134-20261116/verification.md)。仅源码/CLR/离线，未用WINDOW；Unity、实际Harmony安装、Steam、实机、四端运行均未验。`deathSummaryPagesSeen`只是发现计数，不证明只开一次；客机`LoadCharacterSelect`退出语义另票处理。
+最终重跑：settlement256/0及10类负控、past_outcome32/0及2条Warp负控、past_scene484/0及28/8负控、hero1434/0及三组负控、clone327/0、revival41/0+12变异、ghost5组24负控、四端夹具0错。完整产品编译524源/0错/103警告；[证据](evidence-flow1134-20261116/verification.md)。仅源码/CLR/离线，未用WINDOW；Unity、实际Harmony安装、Steam、实机、四端运行均未验。`deathSummaryPagesSeen`只是发现计数，不证明只开一次；客机`LoadCharacterSelect`退出语义另票处理。

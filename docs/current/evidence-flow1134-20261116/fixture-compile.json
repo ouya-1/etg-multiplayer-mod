@@ -1,11 +1,11 @@
 {
   "check": "four-player-fixture-full-compile",
-  "productDll": "final-product3-20261116-825aa5f986a44f9e8e0d211fe0305377\\EtgMultiplayerMod.dll",
-  "fixtureDll": "C:\\Users\\admin\\AppData\\Local\\Temp\\four-fixture-final3-390415e13f4a44b9b8ca13e10d5b1ce0\\EtgFourPlayerScenario.dll",
+  "productDll": "postmerge-product-20261116-0e201aa4fb6c4c2094ef240334c75fe2\\EtgMultiplayerMod.dll",
+  "fixtureDll": "C:\\Users\\admin\\AppData\\Local\\Temp\\postmerge-fixture-166c2abbbd21492fa57bb2956707e467\\EtgFourPlayerScenario.dll",
   "exit": 0,
   "warnings": 12,
   "errors": 0,
   "native": false,
   "ran": false,
-  "scope": "fixture compilation against the current private candidate product DLL; no Unity run"
+  "scope": "fixture compilation against the post-merge private candidate product DLL; no Unity run"
 }
