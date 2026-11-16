@@ -434,6 +434,7 @@ namespace EtgMultiplayer
                 || type == GripMasterBanishWire.Message
                 || type == BelloReactionWire.Message
                 || type == NpcDoctorWire.Message
+                || type == NpcTutorialWire.Message
                 || type == GhostShotWire.MsgGhostShotIntent
                 || type == GhostShotWire.MsgGhostShotState
                 || type == GhostShotWire.MsgGhostShotEnd

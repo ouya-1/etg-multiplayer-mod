@@ -54,7 +54,7 @@ InteractableLock:61生成后分配→DungeonData:2048敌人AdditionalSimpleItemD
 | 补读范围 | 当前线索及证据边界 |
 |---|---|
 | 非NPC前缀8对象 | robot past的emperor/welcome_bot_01、Cop同伴、hunchie/squintie/beakie三巫、CultistBaldBowLeft_cutout及Shopkeep。三巫投枪沿既有TossCurrentGunInPot；Past已有PastSceneController具名接管。名字缺席不等于没有同步，须核各自实际消费者。 |
-| 教程 | base_tutorial十个Knight FSM；SpawnChest/SpawnEnemies/BecomeHostile/EndHositlity/Room等启用动作。现Floors允许tt_tutorial索引0，客机本地AI仍隔离；007 FSM唯一正常结束边为enemyKilled→Success，而主机原生HealthHaver.FinalizeDeath只本端广播、客机复制体无该原生终局。已建#1136/WIP PR1137，0x6D可靠具名事件候选，0/3待行为夹具；前段枪/封门链仍逐段核，不以动作存在代通过。 |
+| 教程 | base_tutorial十个Knight FSM；SpawnChest/SpawnEnemies/BecomeHostile/EndHositlity/Room等启用动作。现Floors允许tt_tutorial索引0，客机本地AI仍隔离；007 FSM唯一正常结束边为enemyKilled→Success，而主机原生HealthHaver.FinalizeDeath只本端广播、客机复制体无该原生终局。已建#1136/WIP PR1137，0x6D可靠具名事件候选且已落到可执行离线夹具；前段枪/封门链仍逐段核，不以动作存在代通过。 |
 | 矿洞ManfredRival | 已确认为Blockner，五矿洞flow正常注入且无coop排除，前置2000=true/2002=false/到达矿洞>1。#1106/PR1107已合关3/3：主机原开战、清场终态及2002旗接续，五正常入口问题返修；148/0十六负控、最终511源编译及独核完成。仅源码/离线，实机未验；不混同教程enemyKilled链。 |
 | CryoButton | CallGenericTalkDoerCallback实际连接Crest/Elevator/SecretFloor/Hell保存退出；已有流程Cryo分流，不能误当普通NPC路线请求遗漏。 |
 | 鼠偷取 | shared_base_001真实ThievingRatGrabby携TargetObject，按原生距离/房间/模式判据偷取；TrackPickup的IgnoredByRat保护从初始Git基线已存在，不删除。ID463鼠戒自身防鼠，不保护未登记个人奖励。实际个人奖不走TrackPickup，鼠戒替换从prefab另生物品漏来源，已#1128/WIP PR1129最小传递；主机全队重掷、客机未领枪被grounded销毁，非枪不套同一即时链。实际源/资产/IL独核及508源编译完成，0/3待新行为夹具。 |
