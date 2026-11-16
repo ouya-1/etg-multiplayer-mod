@@ -238,8 +238,9 @@ namespace EtgMultiplayer
                 Check(remote.victoryRequests == 1 && remote.nativeVictoryPage && AmmonomiconController.opens == 1,
                     "real Outcome receiver opens native page after settlement finalized=" + finalized);
                 PlayerController.warps = 0;
+                GameManager.Instance.PrimaryPlayer = new PlayerController();
                 remote.Receive(PastSceneWire.Encode(new PastSceneWire.Frame { Kind = PastSceneWire.Warp,
-                    Id = 9, Sequence = 10, Floor = 6, Values = new[] { 5f, 6f, 0f } }, WireProtocol.Revision));
+                    Id = 9, Sequence = 10, Floor = 6, Values = new[] { 5f, 6f, -1f } }, WireProtocol.Revision));
                 Check(PlayerController.warps == 0, "settled receiver still rejects world controls finalized=" + finalized);
             }
             remote = Fresh(true);

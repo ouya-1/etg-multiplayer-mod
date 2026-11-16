@@ -21,6 +21,7 @@ namespace EtgMultiplayer
         private bool hostContinuationPending, clientHostResumeRequired;
         private bool localCloneWaiting, localGunSoulWaiting;
         private bool gunSoulWorldRecovering;
+        private uint gunSoulCompletedSequence, gunSoulWorldOnlineStartSequence;
         private bool GunSoulPeerWorldRecoveryReady(Peer peer) { return true; }
         private void CompleteGunSoulPeerWorldRecovery(Peer peer) { }
         private sealed class GunSoulRecovery { public bool waiting; public uint personalSequence; }
@@ -114,6 +115,7 @@ namespace EtgMultiplayer
             public Guid identity, host, incomeBranch;
             public byte slot;
             public uint epoch, hitSequence;
+            public uint? gunSoulWorldSequence;
             public int floor, nativeSaveSlot, nextDrop;
             public string address;
             public Vector2 position;
