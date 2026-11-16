@@ -87,7 +87,11 @@ try {
         $entry = [ordered]@{ control = $control; compilerExit = $null; testExit = $null; checks = 0; failures = @() }
         $result.runs += $entry
         $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-        & $compiler /noconfig /nologo /utf8output /langversion:5 /r:System.dll /r:System.Core.dll "/out:$executable" @sources 2>&1 |
+        $compilerArguments = @('/noconfig', '/nologo', '/utf8output', '/langversion:5',
+            '/r:System.dll', '/r:System.Core.dll', "/out:$executable")
+        if ($control -eq 'candidate') { $compilerArguments += '/define:LINK_MESH_1131' }
+        $compilerArguments += $sources
+        & $compiler @compilerArguments 2>&1 |
             Set-Content -LiteralPath (Join-Path $run "$control-compile.log") -Encoding utf8
         $entry.compilerExit = $LASTEXITCODE
         if ($entry.compilerExit -ne 0) { throw "$control compilation failed; not a behavioral negative control." }

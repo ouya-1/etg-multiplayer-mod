@@ -44,6 +44,11 @@ public class tk2dBaseSprite
 public class tk2dSprite : tk2dBaseSprite { }
 public class tk2dTiledSprite : tk2dBaseSprite { }
 public class BeamController { }
+public class ChainLightningModifier
+{
+    public Projectile projectile;
+    public GameObject LinkVFXPrefab;
+}
 public class Projectile
 {
     public string name;
@@ -51,9 +56,16 @@ public class Projectile
     public tk2dBaseSprite[] sprites = new tk2dBaseSprite[0];
     public int spriteLookups;
     public Gun PossibleSourceGun;
+    public ChainLightningModifier chainLightning;
     public object Owner;
     public BeamController beam;
-    public T GetComponent<T>() where T : class { return beam as T; }
+    public T GetComponent<T>() where T : class
+    {
+        if (sprite is T) return sprite as T;
+        if (beam is T) return beam as T;
+        foreach (tk2dBaseSprite child in sprites) if (child is T) return child as T;
+        return chainLightning as T;
+    }
     public T GetComponentInChildren<T>(bool includeInactive) where T : class
     {
         spriteLookups++;
@@ -200,6 +212,7 @@ namespace EtgMultiplayer
         {
             public NetworkProjectile shot = new NetworkProjectile();
             public byte part;
+            public float blackBullet, emissiveColorPower;
         }
         private class LocalPlayerMesh
         {
@@ -293,7 +306,8 @@ namespace EtgMultiplayer
             }
             sprites[0].spriteId = frame;
             GameManager.Instance.PrimaryPlayer.CurrentGun = gun;
-            return new Projectile { name = name, PossibleSourceGun = gun, sprites = sprites.ToArray(), sprite = sprites[0], beam = prefab.beam };
+            return new Projectile { name = name, PossibleSourceGun = gun, sprites = sprites.ToArray(), sprite = sprites[0],
+                beam = prefab.beam, chainLightning = prefab.chainLightning };
         }
 
         private static bool Resolves(EtgMultiplayerPlugin plugin, NetworkProjectile description, Projectile expected)
@@ -322,6 +336,19 @@ namespace EtgMultiplayer
             LocalPlayerMesh captured;
             bool found = plugin.localPlayerMeshes.TryGetValue(live.sprites[1].filter, out captured);
             Check(found && ReferenceEquals(plugin.ResolvePlayerMeshSprite(captured.frame).Collection, trails), "395-trail-capture-and-resolve");
+
+#if LINK_MESH_1131
+            GameObject linkPrefab = new GameObject { name = "ChainLink_LinkVFX",
+                component = new tk2dTiledSprite { Collection = trails, spriteId = 359 } };
+            Projectile chain = Prefab("ChainLink_Projectile", 602);
+            chain.chainLightning = new ChainLightningModifier { LinkVFXPrefab = linkPrefab };
+            AddGun(401, chain);
+            NetworkProjectile chainDescription = new NetworkProjectile { template = 401, kind = 1, module = 0, variant = 0 };
+            PlayerMeshFrame part33 = new PlayerMeshFrame { shot = chainDescription, part = 33 };
+            Check(chainDescription != null && chainDescription.template == 401
+                && ReferenceEquals(plugin.ResolvePlayerMeshSprite(part33).Collection, trails),
+                "401-part33-link-prefab-resolves");
+#endif
         }
 
         private static void AlternateBeams()
@@ -475,7 +502,7 @@ namespace EtgMultiplayer
             Check(result != null && result.module == 1 && Resolves(plugin, result, named), "990-later-module-name-before-frame");
             Check(PlayerShotRecordSize == 52, "77-record-size-unchanged");
             Check(WireProtocol.Revision == 255, "wire255-unchanged");
-            Check(WireProtocol.CompatibilityRevision == 286 && PluginVersion == "0.286.0", "compat-plugin286");
+            Check(WireProtocol.CompatibilityRevision == 310 && PluginVersion == "0.310.0", "compat-plugin310");
         }
 
         private static AIActor AddEnemy(EtgMultiplayerPlugin plugin, Gun gun, int owner)
