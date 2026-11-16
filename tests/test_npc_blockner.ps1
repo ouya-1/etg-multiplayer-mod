@@ -63,6 +63,7 @@ $report = [ordered]@{
         'Whole Blockner partial and wire plus real Environment ledger/admission/queue/ACK/retry members execute.'
         'Complete conversation-lock partial installs alongside the real Blockner hook installer in actual HarmonyX. Native TalkingPlayer/HasPlayerLocked properties and OverridableBool execute; admission and UI rendering are modeled.'
         'Environment receive and tick execute exact prefixes through the Blockner branch. Tick retains the original gated host queue, snapshot timer and client retry call; unrelated world channel work is omitted. No fixture step calls retry directly.'
+        'Big Shotgun kind is extracted from product when referenced; request/completion adapters throw if invoked. Unrelated tutorial tick is a no-op. Neither feature is tested here.'
         'Real BossAssembly admission members and the original PlayerEnter Harmony patch execute with native PlayerEnter/GetRoomName. OnEntered room/position assignment, room exits and door geometry are models; boarding/intro/door animation is not executed.'
         'Remote greeting uses the exact NativeRoomEntered.Invoke statement, native OnEntered event block, native TalkDoerLite.Start subscription and full PlayerEnteredRoom. Remote occupancy resolution, entry scope/physics, other OnEntered work and text rendering are substitutes; no physics-ready claim is made.'
         'EnvironmentSceneReady, NativeFloorReady, NativePlayerInputReady, FloorAlreadyStandsHere, IsHostOrClientLoading and ReadinessPolicy execute real product code with native CurrentInputState. Destination identity details beyond the scene name are a boundary substitute.'
@@ -212,6 +213,9 @@ try {
     $product = [Collections.Generic.List[string]]::new()
     $product.Add('using System; using System.Collections.Generic; using System.Reflection; using System.Reflection.Emit; using UnityEngine; using Dungeonator; using HarmonyLib; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
     $product.Add((Members 'src/EtgMultiplayerEnvironment.cs' $environmentNames))
+    if ((Read-Product 'src/EtgMultiplayerEnvironment.cs').Contains('BigShotgunEnvironmentKind')) {
+        $product.Add((Members 'src/EtgMultiplayerBigShotgun.cs' @('BigShotgunEnvironmentKind')))
+    }
     $product.Add((Members 'src/EtgMultiplayerMod.cs' @('Magic','MaxPeers','EnemyIdForActor')))
     $product.Add((Members 'src/EtgMultiplayerIdentity.cs' @('ProtocolRevision')))
     $product.Add((Members 'src/EtgMultiplayerRooms.cs' @('NetworkRoomKey','NativeRoomEntered')))
