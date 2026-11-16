@@ -44,6 +44,9 @@ class KickableWire { public const byte EnvironmentKind = 10; }
 class CrestDoorWire { public const byte EnvironmentKind = 11; }
 partial class MajorHitPointsCompletionTests
 {
+    private static class NpcBlocknerWire { public const byte EnvironmentKind = 17; }
+    private void HandleNpcBlocknerState(byte[] packet)
+    { throw new NotSupportedException("Blockner state is outside the major hit-points fixture."); }
     const byte ProtocolRevision = 151;
     const byte EnvironmentTruthChestUnsealed = 8;
     class EnvironmentState

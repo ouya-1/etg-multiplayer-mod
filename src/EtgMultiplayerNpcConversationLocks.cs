@@ -69,9 +69,10 @@ namespace EtgMultiplayer
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcConversationLockFinalizer"));
         }
 
-        public static bool NpcConversationBeginPrefix(BeginConversation __instance, out object __state)
+        public static bool NpcConversationBeginPrefix(BeginConversation __instance, bool __runOriginal, out object __state)
         {
             __state = null;
+            if (!__runOriginal) return false;
             if (npcConversationCall != null) return false;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return true;

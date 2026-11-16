@@ -896,17 +896,6 @@ namespace EtgMultiplayer
             helloTimer = 0f;
             link = LinkState.Connecting;
             linkError = "";
-            // P2-9 (H8): the reconnect opens a new transaction generation.  Drop every
-            // reliable-stream namespace this process still tracks so the delivery sequence
-            // space cannot straddle the old and new generations - the receiver's prefix and
-            // any in-flight business ids restart together with the connection instead of
-            // leaving a mismatch that only a fresh baseline could break ("要恢复必须先恢复").
-            int droppedStreams = blankStreams.DropAll();
-            // P2-9 取证：`DropAll()` 的效果原本**在日志里看不见**（诊断串只在 `Describe()` 里、没有调用点），
-            // 所以"重连后序列空间被重置"没有跑批证据。这里把结果打一行，之后任何 reconnect/lifecycle 跑批
-            // 都能直接 grep：`dropped>=1` 且 `namespaces=0`（旧代际命名空间已清空）。纯观测，不改变行为。
-            Log.LogInfo("reliable streams dropped on reconnect: dropped=" + droppedStreams
-                + " " + blankStreams.Describe());
             ProtectForRecovery();
         }
 

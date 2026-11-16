@@ -44,6 +44,9 @@ class DemonFaceWaterWire
 }
 class EnvironmentTerminalReplayTests
 {
+    private static class NpcBlocknerWire { public const byte EnvironmentKind = 17; }
+    private void HandleNpcBlocknerState(byte[] packet)
+    { throw new NotSupportedException("Blockner state is outside the terminal replay fixture."); }
     const byte EnvironmentCursePot = 13;
     void HandleCursePotState(byte[] packet) { throw new NotSupportedException("Curse pot replay is outside this fixture"); }
     void HandleTorchState(TorchEvent value) { throw new NotSupportedException("Torch replay is outside this fixture"); }

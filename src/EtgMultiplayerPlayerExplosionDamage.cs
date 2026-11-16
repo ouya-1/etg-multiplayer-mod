@@ -131,7 +131,8 @@ namespace EtgMultiplayer
             object observation = null;
             if (plugin != null && plugin.PlayerExplosionSourceCurrent(activePlayerExplosionSource)
                 && !plugin.BeforeEnemyDamage(health, damage, direction, sourceName, damageTypes, damageCategory,
-                    ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps, true, ref observation)) return;
+                    ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps,
+                    EnemyHitNativePlayerExplosion, ref observation)) return;
             health.ApplyDamage(damage, direction, sourceName, damageTypes, damageCategory,
                 ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps);
         }
