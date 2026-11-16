@@ -25,6 +25,9 @@ namespace UnityEngine
     {
         public string name = "fixture";
         public bool destroyed;
+        private int instanceIdentity = System.Threading.Interlocked.Increment(ref nextInstanceIdentity);
+        private static int nextInstanceIdentity;
+        public int GetInstanceID() { return instanceIdentity; }
         public static implicit operator bool(Object value) { return !ReferenceEquals(value, null) && !value.destroyed; }
         public static bool operator ==(Object left, Object right)
         {
@@ -249,12 +252,18 @@ public class ShopWorld
         GameObject keeper=Visual("keeper"); keeper.transform.parent=root.transform; keeper.transform.localPosition=Vector3.zero;
         keeper.AddComponent<AIAnimator>(); keeper.AddComponent<tk2dSpriteAnimator>().Play("idle"); keeper.AddComponent<BehaviorSpeculator>(); keeper.AddComponent<AIBulletBank>();
         TalkDoerLite talk=keeper.AddComponent<TalkDoerLite>(); talk.IsInteractable=true;
-        shop.shopkeepFSM=keeper.AddComponent<PlayMakerFSM>(); if(startFsm)shop.shopkeepFSM.Start();
         if(kind==BaseShopController.AdditionalShopType.NONE)
         {
             shop.cat=Visual("cat"); shop.cat.transform.parent=root.transform; shop.cat.transform.localPosition=Vector3.zero;
             UltraFortunesFavor fortune=keeper.AddComponent<UltraFortunesFavor>(); fortune.Start();
         }
+        shop.shopkeepFSM=keeper.AddComponent<PlayMakerFSM>();
+        if(kind==BaseShopController.AdditionalShopType.NONE)
+        {
+            shop.shopkeepFSM.FsmName="Shopkeeper FSM";
+            shop.shopkeepFSM.FsmStates=new[] {new HutongGames.PlayMaker.FsmState {Name="Idlin"},new HutongGames.PlayMaker.FsmState {Name="Idle"}};
+        }
+        if(startFsm)shop.shopkeepFSM.Start();
         if(subsidiary!=null)
         {
             GameObject zoneRoot=Visual("zone"); zoneRoot.transform.parent=root.transform; zoneRoot.transform.localPosition=Vector3.zero;
@@ -459,11 +468,12 @@ public class ItemBlueprintItem : PickupObject
     public string HologramIconSpriteName;
 }
 public class KeyBulletPickup : PickupObject { public int numberKeyBullets=1; }
-public class HealthPickup : PickupObject { public float healAmount;public int armorAmount; }
-public class AmmoPickup : PickupObject { public enum AmmoPickupMode { FULL_AMMO,SPREAD_AMMO } public AmmoPickupMode mode; }
+public class HealthPickup : PickupObject,IPlayerInteractable { public float healAmount;public int armorAmount; }
+public class AmmoPickup : PickupObject,IPlayerInteractable { public enum AmmoPickupMode { FULL_AMMO,SPREAD_AMMO } public AmmoPickupMode mode; }
 public class CurrencyPickup : PickupObject { public int currencyValue; }
 public class SilencerItem : PickupObject { }
 public class NPCCellKeyItem : PickupObject { }
+public class BulletThatCanKillThePast : PickupObject { }
 public class Gun : PickupObject
 {
     public int ammo,ClipShotsRemaining,ClipCapacity=6,AdjustedMaxAmmo=100;
@@ -565,13 +575,13 @@ public class DebrisObject : BraveBehaviour
     public EphemeralObject.EphemeralPriority Priority;
     public Action<DebrisObject> OnGrounded,OnTouchedGround;
     public void Trigger(Vector3 velocity,float height) { }
+    public void FlagAsPickup() { }
     public void AssignFinalWorldDepth(float depth) { }
 }
 public class EphemeralObject { public enum EphemeralPriority { Critical } }
 public static partial class LootEngine
 {
     private static void PostprocessGunSpawn(Gun gun) { }
-    private static void PostprocessItemSpawn(DebrisObject debris) { }
     public static void SpawnCurrency(Vector2 position,int amount) { throw new NotSupportedException("Robot bonus excluded"); }
 }
 public static class GlobalItemIds { public const int UnfinishedGun=251,FinishedGun=602; }
@@ -731,14 +741,29 @@ namespace HutongGames.PlayMaker
     public class FsmVariables
     {
         public FsmString mode=new FsmString();public FsmBool talked=new FsmBool();public FsmObject item=new FsmObject();
-        public FsmString FindFsmString(string name) { return name=="currentMode"?mode:null; }
-        public FsmBool FindFsmBool(string name) { return name=="talkedThisTime"?talked:null; }
+        public readonly Dictionary<string,FsmString> strings=new Dictionary<string,FsmString>();
+        public readonly Dictionary<string,FsmBool> bools=new Dictionary<string,FsmBool>();
+        private FsmString String(string name) { FsmString value;if(!strings.TryGetValue(name,out value)) { value=new FsmString {Value=""};strings.Add(name,value); }return value; }
+        private FsmBool Bool(string name) { FsmBool value;if(!bools.TryGetValue(name,out value)) { value=new FsmBool();bools.Add(name,value); }return value; }
+        public FsmString FindFsmString(string name)
+        {
+            if(name=="currentMode") return mode;
+            if(name=="IdleAnimName"||name=="IdleChatKey"||name=="IdleChatStopperKey"
+                ||name=="PurchaseAnimName"||name=="PurchaseChatKey"||name=="TalkAnimName") return String(name);
+            return null;
+        }
+        public FsmBool FindFsmBool(string name)
+        {
+            if(name=="talkedThisTime") return talked;
+            if(name=="IsBetrayed") return Bool(name);
+            return null;
+        }
         public FsmObject FindFsmObject(string name) { return name=="referencedItem"?item:null; }
     }
     public class Fsm
     {
-        public bool Started,RestartOnEnable=true;public int resets;
-        public void SetState(string name) { resets++; }
+        public bool Started,RestartOnEnable=true;public int resets;public string state="Idle";
+        public void SetState(string name) { state=name;resets++; }
     }
 }
 namespace HutongGames.PlayMaker.Actions
@@ -751,6 +776,7 @@ public class PlayMakerFSM : MonoBehaviour
     public HutongGames.PlayMaker.Fsm Fsm=new HutongGames.PlayMaker.Fsm();
     public HutongGames.PlayMaker.FsmVariables FsmVariables=new HutongGames.PlayMaker.FsmVariables();
     public HutongGames.PlayMaker.FsmState[] FsmStates={new HutongGames.PlayMaker.FsmState()};
+    public string FsmName="";
     public void Start() { Fsm.Started=true; }
     public void OnEnable() { }
     public void SendEvent(string name) { ShopWorld.Current.events.Add(name); }
@@ -814,6 +840,7 @@ public partial class tk2dSpriteAnimator : BraveBehaviour
     private State state;private tk2dSpriteAnimationClip currentClip;
     private float clipFps;private int previousFrame;private bool m_forceNextSpriteUpdate;
     public bool ForceSetEveryFrame,IsFrameBlendedAnimation,MuteAudio;
+    public bool playAutomatically;
     public float clipTime;
     public tk2dBaseSprite Sprite { get { return sprite; } }
     public GameObject AudioBaseObject { get { return gameObject; } }

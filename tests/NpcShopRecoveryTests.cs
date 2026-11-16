@@ -16,7 +16,7 @@ namespace EtgMultiplayer
         private const ushort NpcHostJournalFormat=2;
         private const int ClientJournalRestoreCapacity=8;
         private bool IsClient=true,sessionStarted=true,recoveryRuntimeEnabled=true;
-        private bool ClientRecoveryBlocked,CheckpointLocalBlocked,applyingPickupGrant,spawningSharedPickup;
+        private bool ClientRecoveryBlocked,CheckpointLocalBlocked,applyingPickupGrant,spawningSharedPickup,localCloneWaiting;
         private bool clientRecoveryRequired,clientRecoveryApplied,clientRecoveryInventoryPrepared,clientRecoveryArkFactoryReset;
         private bool clientJournalRestoreActive,clientRecoveryCompletionActive,settlementFinalized,localDowned;
         private bool incomeBaselineInstalled,incomeWalletRestored;
@@ -87,11 +87,61 @@ namespace EtgMultiplayer
         private string ConnectionText(int peer) { return "127.0.0.1:7777"; }
         private WalletApplication LocalWallet() { return wallet; }
         private void AssertNpcTradeInventoryCapture() { }
+        private bool CanUseLocalNpc(PlayerController player) { return player!=null&&player==GameManager.Instance.PrimaryPlayer; }
         private static byte CaptureNpcOxItems(PlayerController player) { return 0; }
         private static int CaptureRecoveryChallengeMode() { return 0; }
         private NpcJailRecovery CaptureNpcJailRecovery(PlayerController player) { return null; }
         private List<NpcContribution> CaptureNpcContributions(RecoveryInventory inventory) { return new List<NpcContribution>(); }
         private byte[] CaptureLocalNpcTrades() { return NpcTradeCodec.Empty(); }
+        private int persistCalls;
+        private readonly List<NpcShopRecovery> purchaseCaptures = new List<NpcShopRecovery>();
+        private void RecordPurchaseCapture()
+        {
+            persistCalls++;
+            purchaseCaptures.Add(CaptureNpcShopRecovery(GameManager.Instance.PrimaryPlayer));
+        }
+        private sealed class NpcOxProgress { }
+        private sealed class NpcGunslingTask { }
+        private NpcOxProgress CaptureNpcOxProgress() { return null; }
+        private static void WriteNpcOxProgress(BinaryWriter writer, NpcOxProgress progress)
+        {
+            if (progress != null) throw new NotSupportedException("Ox progress is outside the shop fixture");
+            writer.Write(0x4f585031); writer.Write(false);
+        }
+        private static NpcOxProgress ReadNpcOxProgress(BinaryReader reader)
+        {
+            if (reader.BaseStream.Position == reader.BaseStream.Length) return null;
+            if (reader.ReadInt32() != 0x4f585031) throw new InvalidDataException("Unexpected Ox section.");
+            if (reader.ReadByte() != 0) throw new NotSupportedException("Ox progress is outside the shop fixture.");
+            return null;
+        }
+        private void PrepareNpcOxRecovery(ClientRecoveryJournal journal)
+        { if (journal.ox != null) throw new NotSupportedException("Ox progress is outside the shop fixture"); }
+        private static class NpcOxSourceWire { public static bool Valid(NpcOxProgress progress) { return progress == null; } }
+        private List<NpcGunslingTask> CaptureNpcGunslingTasks(PlayerController player) { return new List<NpcGunslingTask>(); }
+        private static void WriteNpcGunslingTasks(BinaryWriter writer, List<NpcGunslingTask> tasks)
+        {
+            if (tasks.Count != 0) throw new NotSupportedException("Gunsling tasks are outside the shop fixture.");
+            writer.Write(0x47534b31); writer.Write(0);
+        }
+        private static List<NpcGunslingTask> ReadNpcGunslingTasks(BinaryReader reader, RecoveryInventory inventory)
+        {
+            if (reader.BaseStream.Position == reader.BaseStream.Length) return new List<NpcGunslingTask>();
+            if (reader.ReadInt32() != 0x47534b31) throw new InvalidDataException("Unexpected Gunsling section.");
+            if (reader.ReadInt32() != 0) throw new NotSupportedException("Gunsling tasks are outside the shop fixture.");
+            return new List<NpcGunslingTask>();
+        }
+        private bool NpcGunslingRecoveryReady(ClientRecoveryJournal journal)
+        {
+            if (journal.gunslingTasks.Count != 0) throw new NotSupportedException("Gunsling tasks are outside the shop fixture.");
+            return true;
+        }
+        private void RestoreNpcOxSources(ClientJournalRestore restore)
+        { if (restore.snapshot.ox != null) throw new NotSupportedException("Ox progress is outside the shop fixture"); }
+        private void RestoreNpcGunslingTasks(ClientJournalRestore restore)
+        { if (restore.snapshot.gunslingTasks.Count != 0) throw new NotSupportedException("Gunsling tasks are outside the shop fixture"); }
+        private void CleanupNpcGunslingRestore(ClientJournalRestore restore)
+        { if (restore.snapshot.gunslingTasks.Count != 0) throw new NotSupportedException("Gunsling tasks are outside the shop fixture"); }
         private void TickTeleporterJournalPosition() { }
         private static bool IsCompletePacket(byte[] packet) { throw new NotSupportedException("No escrow packets in shop fixture"); }
         private static Guid ReadParticipantId(byte[] packet,int offset) { throw new NotSupportedException("No escrow packets in shop fixture"); }
@@ -99,7 +149,11 @@ namespace EtgMultiplayer
         private bool CanCreateEnemyDummies() { return !GameManager.Instance.IsLoadingLevel; }
         private bool NativeFloorReady(FloorDescriptor descriptor) { return descriptor!=null&&!GameManager.Instance.IsLoadingLevel&&!Dungeon.IsGenerating; }
         private bool NativePlayerInputReady(PlayerController player) { return player!=null; }
-        private static void WriteRecoveryFile(string path,byte kind,byte[] payload) { Instance.disk=PackRecoveryFile(kind,payload); }
+        private static void WriteRecoveryFile(string path,byte kind,byte[] payload)
+        {
+            Instance.disk=PackRecoveryFile(kind,payload);
+            Instance.RecordPurchaseCapture();
+        }
         private bool QuarantineInvalidEscrows() { return false; }
         private void SetRecoveryError(string error) { recoveryError=error;Console.WriteLine("PRODUCT_ERROR "+error); }
         private void SetHostCheckpointError(string error) { hostCheckpointError=error;Console.WriteLine("PRODUCT_ERROR "+error); }
@@ -269,6 +323,35 @@ namespace EtgMultiplayer
             Check(restored.clientRecoveryApplied&&GameManager.Instance.PrimaryPlayer.activeItems.Count==2
                 &&GameManager.Instance.PrimaryPlayer.activeItems.Any(item=>item.PickupObjectId==108),
                 "actual active pickup codec and inventory mount preserve purchased active");
+        }
+        private static void PurchaseSnapshotBoundary()
+        {
+            EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();
+            LootEngine.GivePrefabToPlayer(PickupObjectDatabase.GetById(102).gameObject,GameManager.Instance.PrimaryPlayer);
+            LootEngine.GivePrefabToPlayer(PickupObjectDatabase.GetById(103).gameObject,GameManager.Instance.PrimaryPlayer);
+            BaseShopController shop=Shop(plugin,BaseShopController.AdditionalShopType.GOOP,new[] {108});
+            plugin.persistCalls=0;plugin.purchaseCaptures.Clear();
+            ShopItemController bought=ShopWorld.Items(shop)[0];
+            int writes=plugin.clientRecoveryWrites;
+            bought.Interact(GameManager.Instance.PrimaryPlayer);plugin.world.FlushDestroy();
+            Check(plugin.persistCalls==1,"purchase persists exactly once after native grant, charge and stock retire");
+            Check(plugin.clientRecoveryWrites==writes+1,
+                "purchase writes exactly one recovery file after the automatic drop");
+            Check(plugin.purchaseCaptures.Count==1&&plugin.purchaseCaptures[0].shops.Count==1,
+                "purchase capture is a complete shop snapshot");
+            NpcShopState saved=plugin.purchaseCaptures[0].shops[0];
+            Check(saved.slots.Any(slot=>slot.acquired&&slot.pickup==108)
+                &&GameManager.Instance.PrimaryPlayer.carriedConsumables.Currency==170,
+                "persist observes final wallet and sold shelf, not intermediate grant/drop");
+            Check(plugin.npcShopPurchasing==0,"purchase scope clears after native Interact returns");
+            Check(plugin.persistCalls==1,"automatic active drop inside grant cannot write an earlier journal");
+            EtgMultiplayerPlugin failed=new EtgMultiplayerPlugin();
+            LootEngine.GivePrefabToPlayer(PickupObjectDatabase.GetById(102).gameObject,GameManager.Instance.PrimaryPlayer);
+            LootEngine.GivePrefabToPlayer(PickupObjectDatabase.GetById(103).gameObject,GameManager.Instance.PrimaryPlayer);
+            BaseShopController failShop=Shop(failed,BaseShopController.AdditionalShopType.GOOP,new[] {108});
+            failed.failAfterShop=true;failed.persistCalls=0;
+            try { ShopWorld.Items(failShop)[0].Interact(GameManager.Instance.PrimaryPlayer); } catch(Exception) { }
+            Check(failed.npcShopPurchasing==0,"failed purchase clears scope without retrying");
         }
         private static void Theft(bool forced,bool success)
         {
@@ -608,6 +691,53 @@ namespace EtgMultiplayer
             GameManager.Instance.PrimaryPlayer.CurrentRoom.Enter(GameManager.Instance.PrimaryPlayer);
             Check(restored.world.nativeCalls.Count==2,"repeated entry after checkpoint does not repeat selection");
         }
+        private static void BelloStateRestore()
+        {
+            EtgMultiplayerPlugin ordinary=new EtgMultiplayerPlugin();
+            BaseShopController plain=Shop(ordinary,BaseShopController.AdditionalShopType.GOOP,new[] {101});
+            byte[] plainSaved=Save(ordinary);BaseShopController plainRebuilt;
+            EtgMultiplayerPlugin plainRestored=Restart(ordinary,plainSaved,BaseShopController.AdditionalShopType.GOOP,new[] {101},out plainRebuilt);
+            Check(plainRestored.clientRecoveryApplied
+                &&!plainRebuilt.shopkeepFSM.FsmVariables.bools.ContainsKey("IsBetrayed"),
+                "ordinary shop does not take the Bello-only Idlin path");
+            EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();
+            BaseShopController shop=plugin.world.Shop(BaseShopController.AdditionalShopType.NONE,new[] {101,102});
+            shop.shopItems.defaultItemDrops.elements.Add(new WeightedGameObject {gameObject=PickupObjectDatabase.GetById(106).gameObject});
+            plugin.world.FinishLoading();
+            GameManager.Instance.PrimaryPlayer.CurrentRoom=shop.GetAbsoluteParentRoom();
+            GameManager.Instance.PrimaryPlayer.transform.position=shop.GetAbsoluteParentRoom().origin;
+            shop.GetAbsoluteParentRoom().Enter(GameManager.Instance.PrimaryPlayer);
+            HutongGames.PlayMaker.FsmVariables variables=shop.shopkeepFSM.FsmVariables;
+            variables.FindFsmBool("IsBetrayed").Value=true;
+            variables.FindFsmString("IdleAnimName").Value="gun_idle";
+            variables.FindFsmString("IdleChatKey").Value="#SHOPKEEP_ANGRY_CHAT";
+            variables.FindFsmString("IdleChatStopperKey").Value="#SHOPKEEP_ANGRY_STOP";
+            variables.FindFsmString("PurchaseAnimName").Value="gun_talk";
+            variables.FindFsmString("PurchaseChatKey").Value="#SHOPKEEP_PURCHASE_ANGRY";
+            variables.FindFsmString("TalkAnimName").Value="gun_talk";
+            shop.shopkeepFSM.Fsm.SetState("Idlin");
+            byte[] saved=Save(plugin);BaseShopController rebuilt;
+            EtgMultiplayerPlugin restored=Restart(plugin,saved,BaseShopController.AdditionalShopType.NONE,new[] {101,102},out rebuilt,
+                startFsm:false);
+            rebuilt.shopkeepFSM.Fsm.Started=false;
+            restored.world.FinishLoading();
+            rebuilt.gameObject.SetActive(false);
+            rebuilt.gameObject.SetActive(true);
+            rebuilt.shopkeepFSM.Start();rebuilt.shopkeepFSM.OnEnable();restored.world.FlushDestroy();
+            HutongGames.PlayMaker.FsmVariables restoredVariables=rebuilt.shopkeepFSM.FsmVariables;
+            Check(restored.clientRecoveryApplied&&restoredVariables.FindFsmBool("IsBetrayed").Value
+                &&rebuilt.shopkeepFSM.Fsm.state=="Idlin",
+                "Bello restore enters actual Idlin and restores IsBetrayed");
+            Check(restoredVariables.FindFsmString("IdleAnimName").Value=="gun_idle"
+                &&restoredVariables.FindFsmString("IdleChatKey").Value=="#SHOPKEEP_ANGRY_CHAT"
+                &&restoredVariables.FindFsmString("IdleChatStopperKey").Value=="#SHOPKEEP_ANGRY_STOP"
+                &&restoredVariables.FindFsmString("PurchaseAnimName").Value=="gun_talk"
+                &&restoredVariables.FindFsmString("PurchaseChatKey").Value=="#SHOPKEEP_PURCHASE_ANGRY"
+                &&restoredVariables.FindFsmString("TalkAnimName").Value=="gun_talk",
+                "Bello restore retains all six real strings including gun_idle");
+            Check(ShopWorld.Keeper(rebuilt).aiAnimator.IsPlaying("gun_idle"),
+                "restored Bello idle uses gun_idle rather than clearing the AI action state");
+        }
         private static void UnstartedFsm()
         {
             EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();BaseShopController shop=Shop(plugin,BaseShopController.AdditionalShopType.GOOP,new[] {101});
@@ -713,6 +843,7 @@ namespace EtgMultiplayer
                 if(selected=="All"||selected=="Transactions")
                 {
                     Run("purchase",Purchase);Run("persistent",PersistentAndCurrency);Run("active-overflow",ActiveOverflow);
+                    Run("purchase-snapshot-boundary",PurchaseSnapshotBoundary);
                     Run("steal-success",()=>Theft(false,true));Run("steal-failed",()=>Theft(false,false));Run("force-steal",()=>Theft(true,false));
                     Run("rat-quota-2",()=>RatQuota(2));Run("rat-quota-3",()=>RatQuota(3));Run("rat-key",RatKey);
                 }
@@ -726,8 +857,10 @@ namespace EtgMultiplayer
                 }
                 if(selected=="All"||selected=="Codec")Run("codec",Codec);
                 if(selected=="Review"||selected=="Stock")Run("purchase",Purchase);
+                if(selected=="Review"||selected=="PurchaseBoundary")Run("purchase-snapshot-boundary",PurchaseSnapshotBoundary);
                 if(selected=="All"||selected=="Review"||selected=="RandomGuns")Run("random-gun-initialization",RandomGunInitialization);
                 if(selected=="All"||selected=="Review"||selected=="BelloEntry")Run("bello-first-entry",BelloFirstEntry);
+                if(selected=="All"||selected=="Review"||selected=="BelloState")Run("bello-state-restore",BelloStateRestore);
                 if(selected=="All"||selected=="Review"||selected=="FsmStart")Run("unstarted-fsm",UnstartedFsm);
                 if(selected=="All"||selected=="Review"||selected=="GenerationSampling")Run("generation-sampling",GenerationSampling);
             }

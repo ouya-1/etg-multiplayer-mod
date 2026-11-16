@@ -3,15 +3,16 @@ param(
     [Parameter(Mandatory)][string]$GameDirectory,
     [Parameter(Mandatory)][string]$DecompiledRoot,
     [string]$SourceDirectory = (Split-Path -Parent $PSScriptRoot),
-    [ValidateSet('All','Transactions','Lifecycle','Checkpoint','Codec','Review','Stock','RandomGuns','BelloEntry','FsmStart','GenerationSampling')][string]$Case = 'All',
-    [ValidateSet('None','Capture','Restore','CheckpointPersonal','RatTotal','StartGate','StockList','SoldoutPosition','RandomSetup','RandomRestore','BelloWarp','BelloRollback','FsmStart','FsmOnce','PersonalFlag','PersonalStat')][string]$Mutation = 'None'
+    [ValidateSet('All','Transactions','Lifecycle','Checkpoint','Codec','Review','Stock','PurchaseBoundary','RandomGuns','BelloEntry','BelloState','FsmStart','GenerationSampling')][string]$Case = 'All',
+    [ValidateSet('None','Capture','Restore','CheckpointPersonal','RatTotal','StartGate','StockList','SoldoutPosition','RandomSetup','RandomRestore','BelloWarp','BelloRollback','FsmStart','FsmOnce','PersonalFlag','PersonalStat','PurchaseEarlyPersist','BelloStringLost')][string]$Mutation = 'None'
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 -NoProfile is required.' }
 if ($Mutation -ne 'None' -and -not $PSBoundParameters.ContainsKey('Case')) {
     $Case = @{ Capture='Transactions'; Restore='Transactions'; CheckpointPersonal='Checkpoint'; RatTotal='Transactions'; StartGate='Lifecycle'
         StockList='Stock'; SoldoutPosition='Stock'; RandomSetup='RandomGuns'; RandomRestore='RandomGuns'; BelloWarp='BelloEntry'; BelloRollback='BelloEntry'
-        FsmStart='FsmStart'; FsmOnce='FsmStart'; PersonalFlag='GenerationSampling'; PersonalStat='GenerationSampling' }[$Mutation]
+        FsmStart='FsmStart'; FsmOnce='FsmStart'; PersonalFlag='GenerationSampling'; PersonalStat='GenerationSampling'
+        PurchaseEarlyPersist='PurchaseBoundary'; BelloStringLost='BelloState' }[$Mutation]
 }
 $game = (Resolve-Path -LiteralPath $GameDirectory).Path
 $source = (Resolve-Path -LiteralPath $SourceDirectory).Path
@@ -134,7 +135,7 @@ try {
         'StatModifier' = @('ModifyMethod')
         'Dungeonator/DungeonData' = @('Direction')
         'GlobalDungeonData' = @('ValidTilesets')
-        'LootEngine' = @('GivePrefabToPlayer','SpawnItem','SpawnInternal','BecomeViableItem')
+        'LootEngine' = @('GivePrefabToPlayer','SpawnItem','SpawnInternal','BecomeViableItem','PostprocessItemSpawn')
         'GameStatsManager' = @('GetFlag(GungeonFlags)','GetPlayerStatValue')
         'GameStats' = @('GetStatValue','SetStat','GetMaximumValue','SetMax','AddStats')
         'UltraFortunesFavor' = @('Start','OnDestroy','BulletCircleCenter','BeamCircleCenter','GoopCircleCenter')
@@ -174,6 +175,8 @@ try {
         FsmOnce = @('EtgMultiplayerNpcShopRecovery.cs','saved.applied || !__instance.Fsm.Started','!__instance.Fsm.Started','unstarted-fsm: later enable preserves native progress after Start binding')
         PersonalFlag = @('EtgMultiplayerNpcShopRecovery.cs','metBeetle = stats.m_flags.Contains(GungeonFlags.SHOP_HAS_MET_BEETLE),','metBeetle = stats.GetFlag(GungeonFlags.SHOP_HAS_MET_BEETLE),','generation-sampling: checkpoint and journal retain local flags under generation override')
         PersonalStat = @('EtgMultiplayerNpcShopRecovery.cs','ratKeyPaid = ratPaid, ratSeed = stats.CurrentResRatShopSeed,','ratKeyPaid = stats.GetPlayerStatValue(TrackedStats.AMOUNT_PAID_FOR_RAT_KEY), ratSeed = stats.CurrentResRatShopSeed,','generation-sampling: checkpoint and journal retain local rat total under generation override')
+        PurchaseEarlyPersist = @('ProductMembers.cs','if (applyingRecovery || npcShopPurchasing != 0 || ClientRecoveryBlocked','if (applyingRecovery || ClientRecoveryBlocked','purchase-snapshot-boundary: purchase writes exactly one recovery file after the automatic drop')
+        BelloStringLost = @('EtgMultiplayerNpcShopRecovery.cs','idleAnimation = variables.FindFsmString("IdleAnimName").Value,','idleAnimation = "",','bello-state-restore: Bello restore retains all six real strings including gun_idle')
     }
     if ($Mutation -ne 'None') {
         $change = $mutations[$Mutation]; $path = Join-Path $scratch $change[0]; $text = [IO.File]::ReadAllText($path)
