@@ -141,7 +141,23 @@ public class Chest : Component { public readonly MajorBreakable majorBreakable =
 public class RewardPedestal : Component { }
 public class HealthHaver { public bool IsDead; }
 public class PlayerController { public readonly HealthHaver healthHaver = new HealthHaver(); public bool IsGhost; }
-public class RewardManager { public readonly GameObject BowlerNotePostRainbow = new GameObject(); }
+public class DungeonPrerequisite { public bool CheckConditionsFulfilled() { return true; } }
+public class WeightedGameObject
+{
+    public GameObject gameObject;
+    public float weight = 1f;
+    public DungeonPrerequisite[] additionalPrerequisites;
+}
+public class GenericLootTable
+{
+    public readonly List<WeightedGameObject> items = new List<WeightedGameObject>();
+    public List<WeightedGameObject> GetCompiledRawItems() { return items; }
+}
+public class RewardManager
+{
+    public readonly GameObject BowlerNotePostRainbow = new GameObject();
+    public readonly GenericLootTable GunsLootTable = new GenericLootTable(), ItemsLootTable = new GenericLootTable();
+}
 public class GameManager
 {
     public static GameManager Instance = new GameManager();
@@ -308,6 +324,9 @@ namespace EtgMultiplayer
                     PickupObject alternate = FakePickup(id, kind, (PickupObject.ItemQuality)quality);
                     PickupObjectDatabase.Instance.Objects.Add(alternate);
                     PickupObjectDatabase.Instance.byId[id] = alternate;
+                    GenericLootTable table = kind == 1 ? GameManager.Instance.RewardManager.GunsLootTable
+                        : GameManager.Instance.RewardManager.ItemsLootTable;
+                    table.items.Add(new WeightedGameObject { gameObject = alternate.gameObject });
                 }
             return plugin;
         }
@@ -391,11 +410,16 @@ namespace EtgMultiplayer
                 Check(plugin.fakeCreationPickupIds[0] == cachedId, label + "factory first receives the cached roll");
 
                 PickupObjectDatabase.Instance.Objects.Clear();
+                GameManager.Instance.RewardManager.GunsLootTable.items.Clear();
+                GameManager.Instance.RewardManager.ItemsLootTable.items.Clear();
                 for (int quality = 0; quality <= 5; quality++)
                 {
                     PickupObject replacement = FakePickup(7000 + kind * 10 + quality, kind, (PickupObject.ItemQuality)quality);
                     PickupObjectDatabase.Instance.Objects.Add(replacement);
                     PickupObjectDatabase.Instance.byId[replacement.PickupObjectId] = replacement;
+                    GenericLootTable table = kind == 1 ? GameManager.Instance.RewardManager.GunsLootTable
+                        : GameManager.Instance.RewardManager.ItemsLootTable;
+                    table.items.Add(new WeightedGameObject { gameObject = replacement.gameObject });
                 }
                 aborted = false;
                 try { plugin.BackfillPersonalLootForLateJoins(); }

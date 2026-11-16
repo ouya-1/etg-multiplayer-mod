@@ -119,17 +119,30 @@ namespace EtgMultiplayer
                 else if (qualityRoll >= 0.85f && qualityValue < (int)PickupObject.ItemQuality.S) qualityValue++;
                 List<int> pool = new List<int>();
                 List<int> freshPool = new List<int>();
-                foreach (PickupObject candidate in PickupObjectDatabase.Instance.Objects)
+                RewardManager rewards = GameManager.Instance.RewardManager;
+                GenericLootTable table = original.kind == 1 ? rewards.GunsLootTable : rewards.ItemsLootTable;
+                foreach (WeightedGameObject entry in table.GetCompiledRawItems())
                 {
+                    if (entry.weight <= 0f || entry.gameObject == null) continue;
+                    PickupObject candidate = entry.gameObject.GetComponent<PickupObject>();
                     if (candidate == null || candidate.PickupObjectId < 0
                         || candidate.PickupObjectId > ushort.MaxValue) continue;
                     if (EquipmentKind(candidate) != original.kind) continue;
                     if (candidate is SpiceItem) continue;
                     if (candidate.quality == PickupObject.ItemQuality.EXCLUDED
                         || candidate.quality == PickupObject.ItemQuality.SPECIAL) continue;
+                    if ((int)candidate.quality != qualityValue) continue;
                     EncounterTrackable trackable = candidate.GetComponent<EncounterTrackable>();
                     if (trackable != null && !trackable.PrerequisitesMet()) continue;
-                    if ((int)candidate.quality != qualityValue) continue;
+                    bool prerequisitesMet = true;
+                    if (entry.additionalPrerequisites != null)
+                        foreach (DungeonPrerequisite prerequisite in entry.additionalPrerequisites)
+                            if (!prerequisite.CheckConditionsFulfilled())
+                            {
+                                prerequisitesMet = false;
+                                break;
+                            }
+                    if (!prerequisitesMet) continue;
                     pool.Add(candidate.PickupObjectId);
                     if (!RolledForAnySlot(rolled, candidate.PickupObjectId)) freshPool.Add(candidate.PickupObjectId);
                 }

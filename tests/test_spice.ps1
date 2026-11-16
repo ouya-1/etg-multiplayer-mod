@@ -35,9 +35,10 @@ $result = [ordered]@{ status = 'INCOMPLETE'; root = $project; revision = $null; 
     error = $null; cleanup = 'NOT_ATTEMPTED' }
 $generated = @()
 try {
-    foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll', 'Mono.Cecil.dll')) {
+    foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
         Add-Type -Path (Join-Path $roslyn $name)
     }
+    Add-Type -Path (Join-Path $runtime 'Mono.Cecil.dll')
     $loot = [IO.File]::ReadAllText((Join-Path $project 'src\EtgMultiplayerWorldLoot.cs'))
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($loot)
     $projection = [Text.StringBuilder]::new("using System; using System.Collections.Generic; using System.Globalization; using System.Text; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n")
