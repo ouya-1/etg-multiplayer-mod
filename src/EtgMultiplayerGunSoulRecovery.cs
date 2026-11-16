@@ -416,6 +416,7 @@ namespace EtgMultiplayer
                 if (!revival.resultPrepared)
                 {
                     PlayerController player = revival.player;
+                    player.ChangeSpecialShaderFlag(0, 0f);
                     pendingTeleporterJournalPosition = null;
                     player.transform.position = revival.position;
                     player.Reinitialize();
