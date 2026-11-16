@@ -130,21 +130,10 @@ namespace EtgMultiplayer
         {
             byte[] packet = BuildPickupMessage(MsgPickupSpawn, entry.netId, entry.state, entry.position, entry.owner, 0);
             packet[23] = entry.pedestalVariant;
-            // V-3b 诊断：Master Round 的个人定义到底发出去了没有、发给了谁。
-            bool masteryPublish = GameManager.HasInstance && GameManager.Instance.Dungeon != null
-                && entry.pickupObjectId == GameManager.Instance.Dungeon.BossMasteryTokenItemId;
-            int publishPeers = 0, publishSkipped = 0;
             foreach (Peer peer in peers.Values)
                 if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout
                     && (entry.owner == Guid.Empty || peer.participantId == entry.owner))
-                {
                     SendWorldPacket(packet, peer.handle);
-                    publishPeers++;
-                }
-                else if (masteryPublish) publishSkipped++;
-            if (masteryPublish)
-                LogBoth("V3B-PUB netId=" + entry.netId + " id=" + entry.pickupObjectId + " owner=" + entry.owner
-                    + " sent=" + publishPeers + " skipped=" + publishSkipped + " peers=" + peers.Count);
         }
 
         private void ShowPublishedPickup(NetPickup entry)
@@ -206,11 +195,5 @@ namespace EtgMultiplayer
             if (packet[12] == 1) ShowPublishedPickup(entry);
         }
 
-        // 用户 2026-09-21：共享提示**不再浮在物品上方**，改成贴在掉落物信息卡**下方的第二个方框**
-        //（两个方框上下排列）——绘制在 `src/EtgMultiplayerDropInfoPanel.cs` 的 `DropInfoShareHintText()` 那一支。
-        // 这里保留空实现（调用点不动），避免"两处都画"或"谁都没画"。
-        private void DrawPickupSharingHint()
-        {
-        }
     }
 }

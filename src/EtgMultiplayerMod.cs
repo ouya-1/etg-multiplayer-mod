@@ -8846,7 +8846,6 @@ namespace EtgMultiplayer
             DrawExitGateHint();
             DrawFoyerGateHint();
             DrawBossAssemblyHint();
-            DrawPickupSharingHint();
             DrawCoopLife();
             DrawRescueHints();
             DrawNotices();
