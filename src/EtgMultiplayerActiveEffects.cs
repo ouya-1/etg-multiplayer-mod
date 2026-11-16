@@ -2560,12 +2560,10 @@ namespace EtgMultiplayer
                     to.EnsureUpstreamLocksUnlocked();
                     if (to.IsSecretRoom && to.secretRoomManager != null && to.secretRoomManager.doorObjects.Count > 0)
                         to.secretRoomManager.doorObjects[0].BreakOpen();
-                    StartCoroutine(HostEscapeWorldHalf(from, to, slot, ordinal));
-                    if ((to.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.NORMAL
-                        && to.area.PrototypeRoomNormalSubcategory == PrototypeDungeonRoom.RoomNormalSubCategory.COMBAT)
-                        || to.area.IsProceduralRoom)
+                    StartCoroutine(HostEscapeWorldHalf(from, to, slot, ordinal, delegate {
                         StartCoroutine(TeleporterRemoteTelefrag((TeleporterPrototypeItem)item, to, slot, ordinal,
                             (requestFlags & TeleporterSynergy) != 0));
+                    }));
                 }
                 return new Vector2(to.area.basePosition.x, to.area.basePosition.y);
             }
@@ -2742,7 +2740,8 @@ namespace EtgMultiplayer
             return room.area.PrototypeRoomName != null ? room.area.PrototypeRoomName : "unnamed";
         }
 
-        private IEnumerator HostEscapeWorldHalf(RoomHandler from, RoomHandler to, int slot, uint ordinal)
+        private IEnumerator HostEscapeWorldHalf(RoomHandler from, RoomHandler to, int slot, uint ordinal,
+            Action onArrived = null)
         {
             float deadline = Time.unscaledTime + 6f;
             bool arrived = false;
@@ -2757,6 +2756,7 @@ namespace EtgMultiplayer
                 yield return null;
             }
             if (!arrived) yield break;
+            if (onArrived != null) onArrived();
             bool reset = from != null
                 && (from.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear) || !from.EverHadEnemies);
             if (reset)

@@ -115,6 +115,9 @@ namespace EtgMultiplayer
         private IEnumerator TeleporterRemoteTelefrag(TeleporterPrototypeItem item, RoomHandler target, int slot,
             uint ordinal, bool allEnemies)
         {
+            if (!(target.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.NORMAL
+                && target.area.PrototypeRoomNormalSubcategory == PrototypeDungeonRoom.RoomNormalSubCategory.COMBAT)
+                && !target.area.IsProceduralRoom) yield break;
             yield return new WaitForSeconds(1.5f);
             if (!target.HasActiveEnemies(RoomHandler.ActiveEnemyType.All)) yield break;
             int previousSlot = applyingEffectSlot;

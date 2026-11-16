@@ -332,7 +332,7 @@ public static class TeleporterPrototypeTests
             Check("source-occupancy-" + label, source.Resets == (occupied ? 0 : 1) && sourceShot.Deaths == (occupied ? 0 : 1) && otherShot.Deaths == 0);
             FixtureScheduler.Tick(1.46f);
             Check("telefrag-before-deadline-" + label, first.healthHaver.Hits + second.healthHaver.Hits == 0);
-            FixtureScheduler.Tick(.03f);
+            FixtureScheduler.Tick(.04f);
             Check("telefrag-native-kind-" + label, first.healthHaver.Hits == 1 && second.healthHaver.Hits == (synergy ? 1 : 0));
             Check("telefrag-harmony-poof-" + label, host.Poofs.Length == (synergy ? 2 : 1)
                 && host.Poofs[0].field == "TelefragVFXPrefab" && host.Poofs[0].itemId == 449 && host.Poofs[0].x == 24);
@@ -342,6 +342,65 @@ public static class TeleporterPrototypeTests
                 && flashes.All(delivery => !delivery.Broadcast && delivery.Recipient == 1 && delivery.Packet[25] == 1)
                 && Pixelator.Instance.WhiteFlashes == 0);
             Check("telefrag-owner-scope-restored-" + label, observedSlot == 1 && host.EffectSlot == -1 && host.EffectCause == "outside");
+        }
+    }
+    private static void ArrivalAndDelay()
+    {
+        foreach (bool synergy in new[] { false, true })
+        foreach (bool arrives in new[] { false, true })
+        {
+            string label = synergy + "-" + arrives;
+            Reset(); Plugin host = Node(false); Plugin client = Node(true);
+            RoomHandler destination = host.Manager.Dungeon.data.rooms[1];
+            host.Manager.Dungeon.data.rooms.RemoveRange(2, 3);
+            client.Manager.Dungeon.data.rooms.RemoveRange(2, 3);
+            var first = new AIActor(); var second = new AIActor();
+            destination.Actors.AddRange(new[] { first, second });
+            PickupObjectDatabase.Item = Item(host.Manager.PrimaryPlayer);
+            byte[] request = Use(client, Item(client.Manager.PrimaryPlayer), synergy, false);
+            host.RefuseSend = true;
+            Random(.9f); host.ReceiveRequest(request, 1);
+            FixtureScheduler.Tick(2f);
+            Check("arrival-slow-result-no-damage-" + label,
+                first.healthHaver.Hits + second.healthHaver.Hits == 0 && host.Poofs.Length == 0
+                && host.Deliveries.Count == 0 && client.Manager.PrimaryPlayer.Teleports == 0);
+            if (!arrives)
+            {
+                FixtureScheduler.Tick(4.1f); FixtureScheduler.Tick(1.6f);
+                Check("arrival-never-arrived-no-damage-" + label,
+                    first.healthHaver.Hits + second.healthHaver.Hits == 0 && host.Poofs.Length == 0
+                    && host.Deliveries.Count == 0 && client.Manager.PrimaryPlayer.Teleports == 0);
+                continue;
+            }
+            host.RefuseSend = false;
+            host.ReplayAnswers();
+            byte[] answer = (byte[])host.Latest.Clone();
+            client.ReceiveResult(answer);
+            Check("arrival-result-moves-before-damage-" + label,
+                client.Manager.PrimaryPlayer.Teleports == 1 && first.healthHaver.Hits + second.healthHaver.Hits == 0);
+            FixtureScheduler.Tick(1.6f);
+            Check("arrival-unobserved-no-damage-" + label,
+                first.healthHaver.Hits + second.healthHaver.Hits == 0 && host.Poofs.Length == 0);
+            host.Positions[1] = client.Manager.PrimaryPlayer.CenterPosition;
+            FixtureScheduler.Tick(.01f);
+            Check("arrival-observed-starts-delay-" + label,
+                first.healthHaver.Hits + second.healthHaver.Hits == 0);
+            FixtureScheduler.Tick(1.49f);
+            Check("arrival-preserves-native-delay-" + label,
+                first.healthHaver.Hits + second.healthHaver.Hits == 0 && host.Poofs.Length == 0);
+            FixtureScheduler.Tick(.02f);
+            Check("arrival-native-effect-after-delay-" + label,
+                first.healthHaver.Hits == 1 && second.healthHaver.Hits == (synergy ? 1 : 0)
+                && host.Poofs.Length == (synergy ? 2 : 1));
+            Check("arrival-flash-after-delay-" + label,
+                host.Deliveries.Count(delivery => delivery.Packet[4] == 0x5e && delivery.Packet[27] == 6)
+                == (synergy ? 1 : 0));
+            host.ReceiveRequest(request, 1);
+            client.ReceiveResult(answer);
+            FixtureScheduler.Tick(2f);
+            Check("arrival-duplicates-never-repeat-" + label,
+                first.healthHaver.Hits == 1 && second.healthHaver.Hits == (synergy ? 1 : 0)
+                && client.Manager.PrimaryPlayer.Teleports == 1 && host.Executed == 1);
         }
     }
     private static void FloorAndReadiness()
@@ -490,7 +549,8 @@ public static class TeleporterPrototypeTests
             if (control != "missing-prefix")
             {
                 Case("thresholds", Thresholds); Case("special", SpecialCases); Case("metadata-retry", MetadataAndRetry);
-                Case("world-delay", WorldAndDelay); Case("floor-readiness", FloorAndReadiness); Case("cooldown", NativeCooldown);
+                Case("world-delay", WorldAndDelay); Case("arrival-delay", ArrivalAndDelay);
+                Case("floor-readiness", FloorAndReadiness); Case("cooldown", NativeCooldown);
                 Case("flash-empty", FlashAndEmpty); Case("cooldown-hook", StaleNativeCooldown); Case("native-reset-hook", NativeResetHook);
                 Case("selection-identity", SelectionAndIdentity);
             }

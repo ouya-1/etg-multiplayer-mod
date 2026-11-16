@@ -7,7 +7,7 @@ param(
     [ValidateSet('none', 'missing-prefix', 'missing-cooldown', 'missing-telefrag-hook', 'missing-instantiate',
         'missing-flash-hook', 'flash-transaction', 'combat-eye', 'forge-next', 'special-first',
         'metadata-route', 'metadata-flags', 'empty-half', 'cooldown-full', 'repeat-request',
-        'occupied-source', 'client-escape', 'missing-native-reset-hook')]
+        'occupied-source', 'client-escape', 'missing-native-reset-hook', 'early-telefrag', 'skip-arrival', 'skip-telefrag-delay')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -160,7 +160,17 @@ $mutations = @{
     'client-escape' = @('local.EscapeRoom(PlayerController.EscapeSealedRoomStyle.TELEPORTER, true, room);', 'local.TeleportToPoint(room.Cell.Value.ToCenterVector2(), true);')
 }
 $productText = $members.Values -join "`n"
-if ($NegativeControl -eq 'metadata-flags') {
+if ($NegativeControl -in @('early-telefrag', 'skip-arrival')) {
+    $original = $members['HostEscapeWorldHalf']
+    $mutated = if ($NegativeControl -eq 'early-telefrag') {
+        Replace-Once $original 'float deadline = Time.unscaledTime + 6f;' 'if (onArrived != null) { onArrived(); onArrived = null; } float deadline = Time.unscaledTime + 6f;'
+    } else {
+        Replace-Once $original 'if (!arrived) yield break;' ''
+    }
+    $productText = Replace-Once $productText $original $mutated
+} elseif ($NegativeControl -eq 'skip-telefrag-delay') {
+    $productText = Replace-Once $productText 'yield return new WaitForSeconds(1.5f);' 'yield return new WaitForSeconds(0f);'
+} elseif ($NegativeControl -eq 'metadata-flags') {
     $needle = 'answer.packet[ActiveItemRequestFlagsOffset] = flags;'
     if ([regex]::Matches($members['RememberActiveItemAnswer'], [regex]::Escape($needle)).Count -ne 2) { throw 'Metadata flags shape changed.' }
     $productText = $productText.Replace($members['RememberActiveItemAnswer'], $members['RememberActiveItemAnswer'].Replace($needle, 'answer.packet[ActiveItemRequestFlagsOffset] = 0;'))
@@ -254,6 +264,9 @@ $expected = @{
     'cooldown-full' = 'native-cooldown-scaled-1'; 'repeat-request' = 'request-retry-no-reroll-or-execute'
     'occupied-source' = 'source-occupancy-TrueFalse'; 'client-escape' = 'late-result-native-escape-and-half'
     'missing-native-reset-hook' = 'client-native-reset-is-suppressed'
+    'early-telefrag' = 'arrival-slow-result-no-damage-False-True'
+    'skip-arrival' = 'arrival-never-arrived-no-damage-False-False'
+    'skip-telefrag-delay' = 'arrival-preserves-native-delay-False-True'
 }
 try {
     [IO.File]::WriteAllText($generatedPath, $generated, [Text.UTF8Encoding]::new($false))

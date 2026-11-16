@@ -527,7 +527,8 @@ namespace EtgMultiplayer
         // The world half of an escape is a native coroutine (projectile clear + room reset); this suite
         // does not claim to run it.  It is a boundary, and the failure seam below is how the "effect
         // threw after doing part of its work" case is produced deterministically.
-        private IEnumerator HostEscapeWorldHalf(RoomHandler from, RoomHandler to, int slot, uint ordinal)
+        private IEnumerator HostEscapeWorldHalf(RoomHandler from, RoomHandler to, int slot, uint ordinal,
+            Action onArrived = null)
         {
             yield break;
         }
