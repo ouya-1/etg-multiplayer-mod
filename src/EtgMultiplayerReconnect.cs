@@ -518,7 +518,7 @@ namespace EtgMultiplayer
         private bool PersistClientRecovery()
         {
             if (!recoveryRuntimeEnabled || !IsClient || !sessionStarted || currentFloorDescriptor == null) return true;
-            if (applyingRecovery || ClientRecoveryBlocked || pendingLocalDrops.Count > 0
+            if (applyingRecovery || npcShopPurchasing != 0 || ClientRecoveryBlocked || pendingLocalDrops.Count > 0
                 || !GameManager.HasInstance || !CanCreateEnemyDummies() || clientLoadingFloor != null
                 || lastFollowedFloor != myFloor || GameManager.Instance.PrimaryPlayer == null
                 || localVitals.sequence == 0 || ParticipantForSlot(0) == Guid.Empty) return false;
@@ -685,6 +685,7 @@ namespace EtgMultiplayer
                     bytes = EncodeClientJournal(journal) };
                 // Let the normal transition apply refills and equipment floor callbacks to the saved inventory.
                 ApplyRecoveryInventory(player, journal.inventory, journal.gunSoul);
+                if (journal.shop != null) RestoreNpcShopPersonal(player, journal.shop.personal);
                 if (!clientHostResumeRequired && currentFloorDescriptor.arkReset != 0
                     && (journal.vitals.flags & 1) == 0 && player.healthHaver.IsAlive)
                 {
@@ -747,7 +748,8 @@ namespace EtgMultiplayer
                 TickGunSoulWorldRecovery(floorReady,
                     topologyCut.HasValue && drillRoomAppliedSequence >= topologyCut.Value);
                 bool worldReady = floorReady && GunSoulWorldRecoveryReady
-                    && NpcGunslingRecoveryReady(pendingClientJournal);
+                    && NpcGunslingRecoveryReady(pendingClientJournal)
+                    && NpcShopRecoveryReady(pendingClientJournal);
                 if (!clientRecoveryApplied && worldReady)
                 {
                     try

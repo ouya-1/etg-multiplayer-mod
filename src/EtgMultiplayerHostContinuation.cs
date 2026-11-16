@@ -513,6 +513,7 @@ namespace EtgMultiplayer
                     hostCheckpointNativeRestore = restore;
                     RestoreCheckpointPlayer(checkpoint.players[0]);
                     ApplyCheckpointNativeContext(checkpoint.native);
+                    RestoreNpcShopPersonal(gm.PrimaryPlayer, checkpoint.players[0].shop);
                     RequireCheckpointNativeRestore(restore, true);
                     gm.SetNextLevelIndex(checkpoint.floor.nextIndex);
                     RequireCheckpointNativeRestore(restore, true);
@@ -630,10 +631,15 @@ namespace EtgMultiplayer
                 clientCheckpointNativeRestore = restore;
                 RestoreCheckpointPlayer(clientHostCheckpoint.players[mySlot]);
                 ApplyCheckpointNativeContext(clientHostCheckpoint.native);
+                RestoreNpcShopPersonal(player, clientHostCheckpoint.players[mySlot].shop);
                 GameManager.IsCoopPast = (clientHostCheckpoint.floor.pastMode & 1) != 0;
                 GameManager.IsGunslingerPast = (clientHostCheckpoint.floor.pastMode & 2) != 0;
                 RequireCheckpointNativeRestore(restore, true);
-                if (!nativeLoadFollows) ApplyResumeFloorEntryEffects(player);
+                if (!nativeLoadFollows)
+                {
+                    ApplyResumeFloorEntryEffects(player);
+                    if (clientHostCheckpoint.players[mySlot].shop != null) RestoreNpcShopCheckpointFloor();
+                }
                 RequireCheckpointNativeRestore(restore, true);
                 PrepareCoopFloorLoad(myFloor);
                 RequireCheckpointNativeRestore(restore, true);

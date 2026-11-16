@@ -161,6 +161,34 @@ namespace EtgMultiplayer
             if (journal.gunslingTasks.Count != 0) throw new NotSupportedException("Gunsling tasks are outside the income fixture.");
             return true;
         }
+        private sealed class NpcShopPersonal { }
+        private sealed class NpcShopRecovery { public NpcShopPersonal personal; }
+        private static NpcShopRecovery CaptureNpcShopRecovery(PlayerController player) { return null; }
+        private static void WriteNpcShopRecovery(BinaryWriter writer, NpcShopRecovery saved)
+        {
+            if (saved != null) throw new NotSupportedException("No shop state in income fixture");
+            writer.Write(false);
+        }
+        private static NpcShopRecovery ReadNpcShopRecovery(BinaryReader reader)
+        {
+            if (reader.ReadByte() != 0) throw new NotSupportedException("No shop state in income fixture");
+            return null;
+        }
+        private static void RestoreNpcShopPersonal(PlayerController player, NpcShopPersonal saved)
+        { if (saved != null) throw new NotSupportedException("No personal shop state in income fixture"); }
+        private static bool NpcShopRecoveryReady(ClientRecoveryJournal journal)
+        {
+            if (journal.shop != null) throw new NotSupportedException("No shop state in income fixture");
+            return true;
+        }
+        private void RestoreNpcShopCheckpointFloor()
+        { throw new NotSupportedException("No shop checkpoint in income fixture"); }
+#if !RECOVERY_COMMIT
+        private sealed class FixtureTeleporterPosition { public ClientRecoveryJournal snapshot; }
+        private FixtureTeleporterPosition pendingTeleporterJournalPosition;
+#endif
+        private void TickTeleporterJournalPosition()
+        { if (pendingTeleporterJournalPosition != null) throw new NotSupportedException("No teleporter position in income fixture"); }
         private sealed class NpcJailRecovery { }
         private static NpcJailRecovery CaptureNpcJailRecovery(PlayerController player) { return null; }
         private static void WriteNpcJailRecovery(BinaryWriter writer, NpcJailRecovery saved)

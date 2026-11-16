@@ -367,6 +367,10 @@ namespace EtgMultiplayer
         private void SetRecoveryError(string message) { recoveryErrors++; }
 
         private sealed class RecoveryInventory { public float health = 1f, armor; }
+        private sealed class NpcShopPersonal { }
+        private sealed class NpcShopRecovery { public NpcShopPersonal personal; }
+        private static void RestoreNpcShopPersonal(PlayerController player, NpcShopPersonal saved)
+        { if (saved != null) throw new NotSupportedException("No personal shop state in Ark fixture"); }
         private sealed class ClientRecoveryJournal
         {
             public Guid identity, host;
@@ -374,6 +378,7 @@ namespace EtgMultiplayer
             public byte slot;
             public int floor;
             public RecoveryInventory inventory = new RecoveryInventory();
+            public NpcShopRecovery shop;
             public PlayerVitals vitals = new PlayerVitals();
         }
         private ClientRecoveryJournal pendingClientJournal;
