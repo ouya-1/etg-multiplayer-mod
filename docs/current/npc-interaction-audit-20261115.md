@@ -56,6 +56,7 @@
 | #1076 Gunsling完整任务恢复 | **PR1079合入、源码/离线4/4关闭，实机未验。** Paid、四类型/fallback/已给枪实例、Gift三个实际完成点与未领地面、inactive原生FSM调度退出均限定核验；行为192/0、合法schema26/0、七有效负控，全票独核接受。最终含并行武器组合304完整502源编译过，CJ14接受13/12、HCP14；首次Init仅静核、首编译失败与旧suite缺口保留。[证据](evidence-npc-audit-20261115/gunsling-task-recovery-results.md)。 |
 | #1100 医生旁观演出与同进程重连 | **PR1102合入，源码/离线3/3，实机未验。** 真实协程/瓶碎片/各患者fairy纯显示、本地服务优先及终态保留，真实分席→ready补报离线完成且静音。表现77/0、重连24/0、五有效负控与全范围独核完成；最终医生+爆炸compat306组合505源编译0错103警告。首CS1739/CS1513编译失败保留，像素/声音和真实网络未验。[证据](../../tests/NpcDoctorPresentationSources.md)。 |
 | #1091 Ox个人来源及阶段恢复 | **PR1093合入，源码/离线4/4关闭，实机未验。** 本人资格、真实敌人分配/奖励、原生领取组合及自然消失恢复，保既有已持装配。业务150/0、真实旧12/13/14与新15格式106/0、十一有效负控及全票独核完成；最终compat307/CJ15/HCP14组合508源编译0错103警告。旧r3无限重造缺陷保留；物理敌人死亡、真实网络/磁盘未验。[证据](../../tests/NpcOxSourceSources.md)。 |
+| #1106 Blockner具名开战与战后结果 | **PR1107合入，源码/离线3/3关闭，实机未验。** 主机原FSM开战、Boss及骑士清场后NPC终态/完成旗；五正常入口缺陷已修。独立148/0、十六有效负控、全范围和最终合解静核完成；含链电/Steam的309组合511源编译0错103警告。实际伤害/PlayMaker图/网络仍为明确边界。[证据](evidence-npc-audit-20261115/blockner-tests-freeze.md)。 |
 | #1052 六个旧验证入口 | **PR1056合入，工具/源码离线3/3关闭，实机未验。** 五现役runner移除工具hash门、明示输入/独占输出，七结果场景沿真实共享提取；API compile退役。正控97/46/64/350/178/86均零失败、53负控检出、独核接受；初编译/异常失败保留，不改历史实测。[当前维护证据](issue10-dsh-transaction-review-20261013.md)。 |
 
 个人奖励r1的469/2保留：旧全局协程计数混入源箱动画，改真实owner/销毁模型后另记r3。七有效负控为r2四+r3三；r2另三项目标失败后异常曾误记检出，已修runner但保留ERROR。最终main组合已独立477/419/61正控及497源编译。r1输出`%TEMP%/etgm-npc-personal-check-20261115-positive`的cleanup活跃消费者阻断保留不重试，后续consumer0不抹旧阻断，无当时PID不判唯一原因。
@@ -64,7 +65,7 @@
 
 补读其余21个bundle后，NPC前缀索引新增31个FSM对象/57动作类；另按真实TalkDoerLite组件扫描安装bundle，定位112个绑定，包含8个非NPC前缀对象。唯一未解析脚本引用为brave_resources_001的unity default resources外部资源，不冒完整覆盖。资产名称/数量仅导航；教程链、矿洞Manfred决斗与鼠偷取仍逐处核真实触发和现役消费者。Past控制器已有专用接管，不能因通用NPC表无名字报缺陷。详见[外围记录](evidence-npc-audit-20261115/peripheral-services.md)。主线已正常接入并行PR1080（`2fe41037`，compat301），未重复任何旧测试。
 
-商店#1101/PR1103为0/4，502源编译过。首All23case123项/行为0失败但infra1保留；Codec定向8/0及五有效负控完成。修货单断言、Transform模型及初始化/Bello重选/未Started FSM覆盖后，新Review五组43/0、十有效负控、夹具独核完成。产品另有两个确定阻断：满active购买自动Drop内过早Persist留混合快照，Bello真实Idlin/IsBetrayed六字符串和gun_idle未正确恢复；正由作者窄修，不加未证Start死锁防护。Blockner#1106/PR1107为0/3，五返修完成；产品8ecd2925/夹具e1f1868f独立10case148/0及十六有效负控、对应503源编译和整票静核接受，正正常合最新main、待最终组合。当前NPC二十六票合关，不是全量分母。
+商店#1101/PR1103为0/4，502源编译过。首All23case123项/行为0失败但infra1保留；Codec定向8/0及五有效负控完成。修货单断言、Transform模型及初始化/Bello重选/未Started FSM覆盖后，新Review五组43/0、十有效负控、夹具独核完成。产品另有两个确定阻断：满active购买自动Drop内过早Persist留混合快照，Bello真实Idlin/IsBetrayed六字符串和gun_idle未正确恢复；正由作者窄修，不加未证Start死锁防护。Blockner各503/510/最终511构建分别绑定真实组合，不重复已完成148/16；PR1107在30d1d182合入，源码与最后已编译d5e01eaa无差异。当前NPC二十七票合关，不是全量分母。
 
 继续确认Winchester、Lost、Synergrace和医生本人服务同层新进程缺口，实际FSM和正常反例见[外围记录](evidence-npc-audit-20261115/peripheral-services.md)。Winchester进入具名隔离实现，末发/结算仍须明确恢复边界；其它服务待最小完整候选后配Issue/PR，不将来源或旁观显示已验误作本人服务恢复已验。教程及鼠偷取审查继续，整体未完成。
 
