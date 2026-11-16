@@ -2690,6 +2690,8 @@ namespace EtgMultiplayer
             if (inst == null || !inst.hosting) return;
             try { inst.CaptureFinalizedDeath(__instance); }
             catch (Exception) { }
+            try { inst.CaptureNpcTutorialKill(__instance); }
+            catch (Exception) { }
         }
 
         private void CaptureFinalizedDeath(HealthHaver health)
@@ -7055,7 +7057,7 @@ namespace EtgMultiplayer
             }
             else if (type == MsgEnemyHitAck)
             {
-                pendingEnemyHits.Remove(BitConverter.ToUInt32(data, 8));
+                HandleEnemyHitAck(data);
             }
             else if (type == MsgRunStats)
             {
@@ -7217,6 +7219,7 @@ namespace EtgMultiplayer
             }
             else if (type == BelloReactionWire.Message) { if (IsClient) HandleBelloReaction(data); }
             else if (type == NpcDoctorWire.Message) { if (IsClient) HandleDoctorFrame(data); }
+            else if (type == NpcTutorialWire.Message) { if (IsClient) HandleNpcTutorialKill(data); }
             else if (type == GhostShotWire.MsgGhostShotState) { if (IsClient) HandleGhostShotState(data); }
             else if (type == GhostShotWire.MsgGhostShotEnd) { if (IsClient) HandleGhostShotEnd(data); }
             // P5-10：主机的权威 Magnificence 状态（item + generated + 各槽位回执）。
@@ -7631,6 +7634,11 @@ namespace EtgMultiplayer
                     return data.Length >= BelloReactionWire.FiringSize && data.Length <= BelloReactionWire.MaxPacketSize;
                 case NpcDoctorWire.Message:
                     return NpcDoctorWire.Valid(data, ProtocolRevision);
+                case NpcTutorialWire.Message:
+                    {
+                        NpcTutorialKill value;
+                        return NpcTutorialWire.TryRead(data, ProtocolRevision, out value);
+                    }
                 case GhostShotWire.MsgGhostShotIntent:
                 case GhostShotWire.MsgGhostShotState:
                 case GhostShotWire.MsgGhostShotEnd:

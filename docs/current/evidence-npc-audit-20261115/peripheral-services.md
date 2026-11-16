@@ -54,14 +54,14 @@ InteractableLock:61生成后分配→DungeonData:2048敌人AdditionalSimpleItemD
 | 补读范围 | 当前线索及证据边界 |
 |---|---|
 | 非NPC前缀8对象 | robot past的emperor/welcome_bot_01、Cop同伴、hunchie/squintie/beakie三巫、CultistBaldBowLeft_cutout及Shopkeep。三巫投枪沿既有TossCurrentGunInPot；Past已有PastSceneController具名接管。名字缺席不等于没有同步，须核各自实际消费者。 |
-| 教程 | base_tutorial十个Knight FSM；SpawnChest/SpawnEnemies/BecomeHostile/EndHositlity/Room等启用动作。现Floors允许tt_tutorial索引0，客机本地AI仍隔离；007 FSM唯一正常结束边为enemyKilled→Success，而主机原生HealthHaver.FinalizeDeath只本端广播、客机复制体无该原生终局。已建#1136/WIP PR1137，0x6D可靠具名事件候选，0/3待行为夹具；前段枪/封门链仍逐段核，不以动作存在代通过。 |
+| 教程 | base_tutorial十个Knight FSM；SpawnChest/SpawnEnemies/BecomeHostile/EndHositlity/Room等启用动作。现Floors允许tt_tutorial索引0，客机本地AI仍隔离；007 FSM唯一正常结束边为enemyKilled→Success，而主机原生HealthHaver.FinalizeDeath只本端广播、客机复制体无该原生终局。**#1136/PR1137已合关3/3（源码/离线，实机未验）**：0x6D可靠具名事件按实际007房/FSM及session发一次；客机仅同房/同007/同`Tutorial Knight 003 pits`且`Wait For Fight End`应用，旧重复seq不清更高pending、回Wait消费更高新包、非会话不耗seq。最终12/77/0/0、8负控、515源/0诊断/103警告；首版12/65及REJECT保留。真实PlayMaker Started/Active、动画/对白/门链、Steam/UDP、四人教程未验；前段枪/封门链仍逐段核。 |
 | 矿洞ManfredRival | 已确认为Blockner，五矿洞flow正常注入且无coop排除，前置2000=true/2002=false/到达矿洞>1。#1106/PR1107已合关3/3：主机原开战、清场终态及2002旗接续，五正常入口问题返修；148/0十六负控、最终511源编译及独核完成。仅源码/离线，实机未验；不混同教程enemyKilled链。 |
 | CryoButton | CallGenericTalkDoerCallback实际连接Crest/Elevator/SecretFloor/Hell保存退出；已有流程Cryo分流，不能误当普通NPC路线请求遗漏。 |
-| 鼠偷取 | shared_base_001真实ThievingRatGrabby携TargetObject，按原生距离/房间/模式判据偷取；TrackPickup的IgnoredByRat保护从初始Git基线已存在，不删除。ID463鼠戒自身防鼠，不保护未登记个人奖励。实际个人奖不走TrackPickup，鼠戒替换从prefab另生物品漏来源，已#1128/WIP PR1129最小传递；主机全队重掷、客机未领枪被grounded销毁，非枪不套同一即时链。实际源/资产/IL独核及508源编译完成，0/3待新行为夹具。 |
+| 鼠偷取 | shared_base_001真实ThievingRatGrabby携TargetObject，按原生距离/房间/模式判据偷取；TrackPickup的IgnoredByRat保护从初始Git基线已存在，不删除。ID463鼠戒自身防鼠，不保护未登记个人奖励。实际个人奖不走TrackPickup，鼠戒替换从prefab另生物品漏来源，**#1128/PR1129已合关、票面0/3（源码/离线，实机未验）**：最小传递保原戒指消耗/同品质/统计与领取后分享。定向16/204/0/0、完整511源/0诊断/103警告；独立接受仅夹具/Harmony/IL，真实Unity/FSM、随机奖励、物理/网络未验。主机全队重掷、客机未领枪被grounded销毁，非枪不套同一即时链。 |
 
 只读输出保留于本轮ignored build目录供后续定位，未提交资产或反编译内容；未跑游戏、未使用WINDOW。
 
-医生#1100/PR1102已合关3/3：独核发现的同进程重连漏终态已接真实分席→楼层ready，表现77/0、重连24/0及五有效负控/最终505源编译/独核完成，首两次编译失败保留。Shop#1101/PR1103仍0/4；初All INFRA保留，Codec8/0五负控和新增Review43/0十负控完成，夹具限定独核接受。产品独核另发现购买自动Drop内过早Persist混合快照、Bello真实Idlin/IsBetrayed六字符串与gun_idle状态丢失，作者返修中。远房Start死锁猜测经普通生成时序核不足以成立，不因理论风险加guard。
+医生#1100/PR1102已合关3/3：独核发现的同进程重连漏终态已接真实分席→楼层ready，表现77/0、重连24/0及五有效负控/最终505源编译/独核完成，首两次编译失败保留。Shop#1101/PR1103已合入c29c4178，票面保持**0/4**、实机/schema未验；最终Review 7/54/0、PurchaseBoundary 7/0、BelloState 4/0，PurchaseEarlyPersist 1/7/5与BelloStringLost 1/4/2命中目标，513源/0诊断/103警告。首All INFRA与Codec修前结果保留；Bello夹具不证真实Shopkeeper FSM资源图，最终CJ15/HCP14旧writer兼容未验。远房Start死锁猜测经普通生成时序核不足以成立，不因理论风险加guard。
 
 ## 普通服务同层新进程恢复
 

@@ -820,6 +820,14 @@ namespace EtgMultiplayer
             return packet;
         }
 
+        // The ACK dispatcher removes the pending request by its sequence.  Keep
+        // this a named member so the real branch is exercised by the fixture
+        // instead of a fixture-side dictionary removal.
+        private void HandleEnemyHitAck(byte[] data)
+        {
+            pendingEnemyHits.Remove(BitConverter.ToUInt32(data, 8));
+        }
+
         private void TickCombat(float dt)
         {
             // The backlog keeps its own share so it still makes progress while a

@@ -3650,6 +3650,7 @@ namespace EtgMultiplayer
         private void TickEnvironment(float dt)
         {
             TickNpcBlockner();
+            TickNpcTutorial();
             if (!sessionStarted || !EnvironmentSceneReady()) return;
             TickSellPresentation();
             TickCursePotStates();
@@ -3791,6 +3792,7 @@ namespace EtgMultiplayer
         private void ClearEnvironmentState()
         {
             ClearNpcBlockner();
+            ClearNpcTutorial();
             ClearSellPresentation();
             mirrorShatters.Clear();
             cursePotStates.Clear();
