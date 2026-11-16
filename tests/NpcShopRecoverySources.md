@@ -141,7 +141,7 @@ runner通过Roslyn成员选择读取完整真实方法，不复制算法镜像�
 | Transactions | 原生ShopItem.Interact/ForceSteal→GivePrefabToPlayer→Passive/PlayerItem.Pickup、PlayerController.Acquire/GetEquippedWith/Drop→BaseShop.Purchase及捕获；真正扣款/诅咒/偷窃尾部、persistent重复购买、相同pickup不同anchor、空第二组/副组、Rat额度真实递归售罄、Rat key部分付款与永久统计去重。完整journal往返后真实ApplyRecoveryInventory装配及同层事务恢复。 | 不手设Acquired代购买；受控素材101–109和选货队列代替资源/RNG。主动栏使用实际原生`MAX_ITEMS_HELD=2`先装满，再由真实GetEquippedWith触发Drop；不声称游戏所有角色和容量变化。枪安装/合并枪、物品专属效果和地面溢出物跨进程保存未验。 |
 | Lifecycle | 实际Harmony包裹BaseShop.Start迭代器/DoSetup、TickClientRecovery等待门；真实State setter、Talk计时、tk2d Play/SetFrame事件抑制及后续事件；真实恢复清理注销、延迟FSM绑定/重复OnEnable；精确注入post-shop失败验证真实事务清理。 | Unity对象/延迟Destroy/active层级/场景注册/协程时钟为明确模型；PlayMaker.Start/OnEnable/变量/SetState是接口模型，未执行资源action图。碰撞体只验证引用和数量，无真实物理/像素/Wwise。 |
 | Checkpoint | 真实CaptureCheckpointPlayer及每人codec，实际host TickHostContinuation、client PrepareHostContinuationForFloorLoad→RestoreCheckpointPlayer→context→本人shop覆盖；主客概率相反、较新journal不覆盖checkpoint、新进程加载/留层两路、Gone/初始Gone连续回滚、先journal后checkpoint原始库存、跨层只装本人值、新局捕获保Rat/Beetle。 | 外层HostCheckpoint对象、receipt/网络/加载目标为窄替身；没有完整HCP归档Encode/Decode、屏障、layout或传输验收。新进程指重新创建全部插件/world并只传实际codec字节，未启动另一Unity实例。 |
-| Codec | 真实完整CJ framing/Encode/Decode及原有完整性损坏负控，非空jail+shop+真实NpcTradeCodec非空嵌套；equipment用实际WriteRecoveryEquipment，测试截断/多余尾/NaN/重复anchor拒绝；真实CheckpointPlayer个人shop+交易往返。 | 当前schema整合草位输入，不宣称最终新版本或旧12/13/14兼容；没有伪写旧writer。Shop之外的实际交易支付执行/escrow、Ox/jail装配明确排除，非空codec不等于这些行为通过。 |
+| Codec | 真实完整CJ framing/Encode/Decode及原有完整性损坏负控，非空jail+shop+真实NpcTradeCodec非空嵌套；equipment用实际WriteRecoveryEquipment，测试截断/多余尾/NaN/重复anchor拒绝；真实CheckpointPlayer个人shop+交易往返。 | 当前schema按主线合成CJ15/HCP14的草位输入，未宣称旧12/13/14 writer兼容；没有伪写旧writer。Shop之外的实际交易支付执行/escrow、Ox/jail装配明确排除，非空codec不等于这些行为通过。 |
 
 库存清除、stat重算、资源创建、渲染/声音、UI、wallet/receipt外围及其它NPC安装是替身；受测购买/概率/捕获/Shop恢复/公共codec本身均用实际源码。完整产品guard未删；本轮取消hash身份门不删除产品存档完整性逻辑。没有存档/正式插件写入或游戏启动。
 
@@ -211,7 +211,7 @@ Beetle资源为 `shared_auto_001` 的 `NPC_Beetle_Merchant_Foyer`，BaseShop typ
 
 ## 主线schema协调（未完成，不能部署）
 
-本树合并后保持 `ClientJournalFormat=13`、`HostCheckpointFormat=14`、`compat301/0.301.0`，没有自行增号。当前新增尾部只是整合草位：CJ在jail后追加shop；CheckpointPlayer在npcTransactions后追加personal。主线须与Gunsling14、Ox后续一起分配最终顺序/格式/compat，然后才生成可部署候选。
+本树合并最新main后，实际格式为 `ClientJournalFormat=15`、`HostCheckpointFormat=14`、`compat309/0.309.0`；本分支没有自行增号。当前新增尾部只是整合草位：CJ在jail后追加shop；CheckpointPlayer在npcTransactions后追加personal。主线须把最终顺序/格式/compat与其它并行schema一并确认，并生成可部署候选。
 
 旧CJ12无jail/shop，旧CJ13无shop，均保null未知；旧HCP个人无shop也保null，保原有行为，不能猜成全新概率。格式放行只在主线已有UnpackRecoveryFile入口完成，不自建schema框架。原kind和完整性逻辑保持。
 
@@ -239,7 +239,7 @@ main的teleporter新增Capture/Commit引用也影响上述旧夹具：income/sav
 3. RESRAT第四层已领1/2、第五层额度、达到额度递归售罄恢复；不通过ForceOutOfStock造绿。Rat key部分支付扣款与真实总额一致，已有永久分量/正常退出已写入分量后仍不双算。
 4. HCP host/client概率不同；checkpoint之后journal较新；新进程真实加载和仍站本层两路径都按各自checkpoint回到入层状态。检查Bello曾Gone及入层已Gone两种碰撞体、行为/显示恢复、连续两次回滚和旧反应帧退役，不把本轮内存原生Start缓存伪造成磁盘历史证据。保存过的商店Start须完整结束后才启动恢复事务及warp，异常不能放行。
 5. 两个Beetle概率、本人已见/active false保存，新进程及HCP按本人值；主线首次消费者另验，不能仅恢复旧0值就宣称首次产生进度已解决。
-6. 真实CJ最终新格式/旧12/13合法payload，真实嵌套NpcTradeCodec；HCP真实个人codec、其它kind拒绝规则。格式协调完成前不跑旧hash入口。
+6. 真实CJ15/旧12/13合法payload，真实嵌套NpcTradeCodec；HCP14真实个人codec、其它kind拒绝规则。旧writer兼容与最终部署格式确认完成前不跑旧hash入口。
 7. 分别关闭实际capture、restore、HCP本人覆盖、Rat统计修正作接口负控。若无历史旧源码结果，明确称接口负控，不称真实修前源码红。
 
 Bello物理index错位没有已证真实生成反例，不在本轮新增缺陷结论；Gone原生解锁Payday结论不撤回。瞬态魅惑/隐身来源自身生命周期、全量永久商店成就统计及大厅完整存档事务不由本候选冒充完成。
