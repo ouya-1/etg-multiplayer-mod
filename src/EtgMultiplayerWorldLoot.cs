@@ -27,7 +27,6 @@ namespace EtgMultiplayer
             public string token;
             public Vector2 position;
             public bool bossReward;
-            public int floor;
             public RewardPedestal pedestal;
             public byte pedestalVariant;
             public float pedestalPlacementRetryAt;
@@ -36,6 +35,7 @@ namespace EtgMultiplayer
         }
 
         private readonly List<PersonalLootTemplate> personalLootTemplates = new List<PersonalLootTemplate>();
+        private int personalLootSequence;
         private const int PersonalLootTemplateCapacity = 256;
         private long personalLootBackfilled;
         private long personalLootTemplateDrops;
@@ -751,8 +751,7 @@ namespace EtgMultiplayer
             NPCCellKeyItem jailKey = original as NPCCellKeyItem;
             if (jailKey != null && jailKey.IsBeingDestroyed) return;
             Vector2 position = original.transform.position;
-            string token = (bossReward ? "boss:" : "world:") + (int)(position.x * 2f) + ":" + (int)(position.y * 2f)
-                + ":" + state.kind + ":" + state.pickupId;
+            string token = (bossReward ? "boss:" : "world:") + hostFloorCounter + ":" + (++personalLootSequence);
             if (state.kind == 4)
                 LogBoth("Personal world loot id=" + state.pickupId + " value=" + state.ammo + " at " + position
                     + " authored for slots: " + ParticipantSlots());
@@ -765,7 +764,6 @@ namespace EtgMultiplayer
             template.position = position;
             template.bossReward = bossReward;
             template.rainbowGroup = rainbowGroup;
-            template.floor = hostFloorCounter;
             personalLootTemplates.Add(template);
             while (personalLootTemplates.Count > PersonalLootTemplateCapacity)
             {
@@ -878,10 +876,9 @@ namespace EtgMultiplayer
             // The pedestal's native item selection already ran for the host.
             // Every remote identity receives its own independently rolled
             // reward with a deterministic per-(session, reward, slot) draw.
-            string token = "pedestal:" + (int)(position.x * 2f) + ":" + (int)(position.y * 2f)
-                + ":" + state.kind + ":" + state.pickupId;
+            string token = "pedestal:" + plugin.hostFloorCounter + ":" + (++plugin.personalLootSequence);
             PersonalLootTemplate template = new PersonalLootTemplate { state = state, token = token,
-                position = position, bossReward = true, floor = plugin.hostFloorCounter,
+                position = position, bossReward = true,
                 pedestal = __instance, pedestalVariant = variant };
             plugin.personalLootTemplates.Add(template);
             while (plugin.personalLootTemplates.Count > PersonalLootTemplateCapacity)
@@ -1127,6 +1124,7 @@ namespace EtgMultiplayer
             bossRewardRooms.Clear();
             convertedBossPedestals.Clear();
             personalRewardRolls.Clear();
+            personalLootSequence = 0;
             // P2-5: the templates describe loot authored on the floor that just ended; a new
             // floor authors its own.
             personalLootTemplates.Clear();
