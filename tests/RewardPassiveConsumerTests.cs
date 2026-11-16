@@ -386,9 +386,10 @@ namespace EtgMultiplayer
                     Check(targets.Count == (actor ? 2 : 1), methodName + " native target count");
                     if (!actor) Check(chambers.Count == 1, "room native Chamber anchor remains distinct");
                     object[] before = input.Select(instruction => instruction.operand).ToArray();
+                    System.Reflection.Emit.OpCode[] beforeOpcodes = input.Select(instruction => instruction.opcode).ToArray();
                     MethodInfo model = AccessTools.Method(actor ? typeof(AIActor) : typeof(RoomHandler), methodName);
                     List<CodeInstruction> output = new List<CodeInstruction>(WorldRewardPassiveTranspiler(input, model));
-                    Check(output.Count == input.Count && Enumerable.Range(0, input.Count).All(index => output[index].opcode == input[index].opcode
+                    Check(output.Count == input.Count && Enumerable.Range(0, input.Count).All(index => output[index].opcode == beforeOpcodes[index]
                         && (targets.Contains(index) ? Equals(output[index].operand, replacement) : Equals(output[index].operand, before[index]))),
                         methodName + " product transpiler changes only target operands");
                     if (!actor) Check(chambers.All(index => Equals(output[index].operand, getter)), "room transpiler preserves Chamber call");

@@ -14,6 +14,8 @@ runner 通过 AST 抽取真实 `WorldRewardPassiveFlag`、`WorldRewardPassiveTra
 
 两个片段分别放在同名 `Dungeonator.RoomHandler`、`AIActor` 模型的方法中，真正安装产品 Harmony transpiler 后调用，因此 `__originalMethod.DeclaringType` 与产品目标匹配。Unity对象、资产、位置、随机输入、属性 getter、加权黑化币选择及记录出口是 stub；随机队列记录调用次数，空队列视为异常。CLR片段不是完整原生方法、Unity或网络运行，不证明挂件、本人受伤掉钱、通用币账本或完整奖励生成。
 
+`DoAmmoClipCheck` 桩固定返回 false 且不消耗随机数；Room 的两次 draw 仅指夹具内奖励概率与类型选择，不能代表完整原生清房 RNG 次数。
+
 ## 检查内容
 
 - 实际 `Assembly-CSharp.dll` 用 Cecil 只读检查：戒指目标1处、BankBag目标2处，均要求 `ldtoken → Type.GetTypeFromHandle → PassiveItem.IsFlagSetAtAll`；Room的Chamber调用单独计数。
