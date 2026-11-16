@@ -570,7 +570,7 @@ function New-ExtractionRunner([string]$path, [string]$extractorPath, [string]$so
     }
     $lines = [Collections.Generic.List[string]]::new()
     $lines.Add('$ErrorActionPreference = ''Stop''')
-    $lines.Add("& '$extractorPath' -Source '$sourceDir' -Out '$outFile' -Members @{")
+    $lines.Add("& '$extractorPath' -Source '$sourceDir' -Out '$outFile' -Usings @('System.Collections') -Members @{")
     foreach ($file in $map.Keys) {
         foreach ($name in $map[$file]) {
             if ($name -cnotmatch '^\??[A-Za-z_][A-Za-z0-9_]*$') { throw "EXTRACTION: '$name' is not a member name" }
@@ -671,6 +671,7 @@ $result = [ordered]@{
     project = $project; host = [ordered]@{ pwsh = $pwshHost; pid = $PID; tempRoot = $tempRoot }
     runner = [ordered]@{ path = $PSCommandPath; schema = 2 }
     receiptContract = @('CreateNew', 'WriteThrough', 'Flush(true)')
+    limits = @('Prototype通过真实prefix核对请求flags及ordinal与item关联；不接收结果、不执行移动、回执或telefrag。原生、Harmony、Unity、Steam与实机未验，未用WINDOW。')
 }
 $failure = $null; $outcome = 'FAILED'; $outRefusal = $null; $refusedOverride = $null; $emergencyDir = $null
 $cases = @(); $redControl = @(); $mutation = @(); $safetyControls = @(); $controls = 0
@@ -964,6 +965,13 @@ try {
         # ---- mutations: each reverted condition must kill its named cases ------------------
         if (-not $NoMutation -and -not $ExpectRed) {
             $mutationDefs = @(
+                [ordered]@{
+                    name = 'prototype-submit-loses-use'
+                    from = [regex]::Escape('plugin.teleporterUses[ordinal] = new TeleporterUse { Item = __instance };')
+                    to = ''
+                    targets = @('prototype-submit-retains-item-False-False', 'prototype-submit-retains-item-False-True',
+                        'prototype-submit-retains-item-True-False', 'prototype-submit-retains-item-True-True')
+                }
                 [ordered]@{ name = 'reverted-corpse-guard'; from = 'if \(!plugin\.AnyCorpseInUserRoom\(user\)\) return true;'; to = 'if (false) return true;'; targets = @('corpse-blast-lets-the-native-path-run-in-an-empty-room') }
                 [ordered]@{ name = 'reverted-shield-replacing-flag'; from = 'ActiveProfileShield, owner\.CenterPosition, false\);'; to = 'ActiveProfileShield, owner.CenterPosition, true);'; targets = @('shield-prefix-still-reports-the-window') }
                 [ordered]@{ name = 'reverted-heal-dedup'; from = 'if \(ordinal != 0\) plugin\.MarkActiveItemHealApplied\(plugin\.mySlot, ordinal\);'; to = 'if (false) plugin.MarkActiveItemHealApplied(plugin.mySlot, ordinal);'; targets = @('heal-prefix-marks-this-process-as-already-healed') }
