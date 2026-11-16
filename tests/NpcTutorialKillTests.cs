@@ -212,7 +212,8 @@ namespace EtgMultiplayer
             client.FixtureReceive(NpcTutorialWire.Write(new NpcTutorialKill { Sequence = 9, RoomX = 100, RoomY = 200 }, ProtocolRevision));
             TalkDoerLite knight = FixtureObjects.TutorialKnight(room, "Wait For Fight End");
             StaticReferenceManager.AllNpcs.Add(knight);
-            client.FixtureTick();
+            client.Use();
+            client.BindNpcTutorial(knight);
             Check(knight.GetComponents<PlayMakerFSM>()[0].Fsm.EnemyKilledEdges == 1, "held packet applies once on binding");
             Check(client.npcTutorialPending.Count == 0, "held packet is consumed from pending on binding");
             client.FixtureTick();
@@ -268,6 +269,31 @@ namespace EtgMultiplayer
             Check(!stateClient.npcTutorialBindings.ContainsKey(NetworkRoomKey(new IntVector2(100, 200)))
                 || stateClient.npcTutorialBindings[NetworkRoomKey(new IntVector2(100, 200))].AppliedSequence == 0,
                 "non-wait packet leaves the applied sequence unset");
+        }
+
+        private static void PendingUntilWait()
+        {
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin { hosting = false, HasManualPeer = true };
+            EtgMultiplayerPlugin.Instance = client;
+            RoomHandler room = FixtureRoom(100, 200);
+            TalkDoerLite knight = FixtureObjects.TutorialKnight(room, "Begin Fight");
+            client.Use();
+            StaticReferenceManager.AllNpcs.Add(knight);
+            client.FixtureTick();
+            client.FixtureReceive(NpcTutorialWire.Write(new NpcTutorialKill { Sequence = 21, RoomX = 100, RoomY = 200 }, ProtocolRevision));
+            PlayMakerFSM machine = knight.GetComponents<PlayMakerFSM>()[0];
+            Check(machine.Fsm.EnemyKilledRequests == 0, "pending packet waits while FSM is not in Wait For Fight End");
+            Check(client.npcTutorialPending.Count == 1, "pending packet survives a non-wait receive");
+            machine.Fsm.SetState("Wait For Fight End");
+            client.FixtureTick();
+            Check(machine.Fsm.EnemyKilledRequests == 1 && machine.Fsm.ActiveState.Name == "Success",
+                "pending packet applies once after FSM reaches Wait For Fight End");
+            Check(client.npcTutorialPending.Count == 0, "applied pending packet is consumed");
+            client.FixtureTick();
+            Check(machine.Fsm.EnemyKilledRequests == 1, "later ticks do not repeat the consumed packet");
+            client.FixtureReceive(NpcTutorialWire.Write(new NpcTutorialKill { Sequence = 20, RoomX = 100, RoomY = 200 }, ProtocolRevision));
+            Check(machine.Fsm.EnemyKilledRequests == 1 && client.npcTutorialPending.Count == 0,
+                "older sequence does not override an applied pending kill");
         }
 
         private static void ReplicaDeathAndNonTutorial()
@@ -380,6 +406,7 @@ namespace EtgMultiplayer
                 Case("late-binding", PacketBeforeBinding);
                 Case("wrong-identity", WrongIdentityStateAndOrigin);
                 Case("non-wait-state", NonWaitState);
+                Case("pending-until-wait", PendingUntilWait);
                 Case("replica-and-nontutorial", ReplicaDeathAndNonTutorial);
                 Case("normal-room-clear", NormalRoomClear);
                 Case("same-room-unrelated", SameRoomUnrelatedDeath);

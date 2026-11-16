@@ -18,7 +18,7 @@ The fixture must model only the minimum native surface needed to execute those e
 1. **Host-only finalization** — host enters tutorial, exact `NPC_Tutorial_Knight_007_boss` (or `(Clone)`) is bound in the room, a non-player `HealthHaver` in that room reaches `FinalizeDeath`. Assert exactly one `NpcTutorialWire` packet, correct room origin, nonzero sequence, floor scope, and no local `enemyKilled` replay on the host.
 2. **Client-only apply** — client has the local tutorial NPC/FSM bound in `Wait For Fight End`; receive one host packet. Assert the actual FSM transitions `Wait For Fight End` → `Success` exactly once, with no enemy replica death or death-FX call.
 3. **Duplicate/retry** — replay the same sequence, then a newer sequence after the client has already applied the first. Assert the same sequence is ignored and the newer one cannot re-enter `Success`; a fresh attempt/FSM state can apply only when it is genuinely back in `Wait For Fight End`.
-4. **Packet before local binding** — deliver the host packet before the client has a bound NPC, then bind the actual local `TalkDoerLite`/FSM. Assert the held event applies once at binding and does not bypass a non-`Wait For Fight End` state.
+4. **Packet before local binding / late wait** — deliver the host packet before the client has a bound NPC, then bind the actual local `TalkDoerLite`/FSM. Assert the held event applies once at binding when the FSM is already in `Wait For Fight End`; if the FSM is still in `Begin Fight`, retain the packet and apply it once after the FSM actually reaches `Wait For Fight End`. The packet must not be discarded merely because it arrived early.
 5. **Wrong identity/state negatives** — a different NPC name, a different FSM name, a different room origin, and an FSM in any other state must not transition. Player `FinalizeDeath` and non-tutorial deaths must emit nothing.
 6. **Replica-death boundary** — client local replica death/FX must not emit a packet or re-run host finalization. Only the host-native postfix may originate the event.
 7. **Normal room clear** — exercise ordinary `roomCleared`/`DeregisterEnemy` behavior without the tutorial packet. Assert the existing normal clear path is untouched; the new relay does not synthesize `enemyKilled` for ordinary room clear.
@@ -32,7 +32,7 @@ The fixture must model only the minimum native surface needed to execute those e
 - Run each case in-process with deterministic time/frame inputs. No game process, deployment, release, save mutation, hash gate or receipt framework.
 - Record native Unity/PlayMaker, real transport/Steam/UDP, actual animation/dialogue/door chain and real tutorial run as explicit boundaries. A pass is scoped to the named state/apply path only.
 - Cleanup must remove generated source copies, compiler inputs and binaries while retaining the runner's log/result files.
-- `-IncludeMutations` runs negative controls for the same-room host trigger, state gate, sequence dedup, room key and held-pending consumption.
+- `-IncludeMutations` runs negative controls for the same-room host trigger, state gate, sequence dedup, room key and held-pending consumption. The `pending-until-wait` positive control covers the early-packet/late-state sequence; it does not claim native PlayMaker scheduling.
 
 ## Evidence gaps this design does not close
 

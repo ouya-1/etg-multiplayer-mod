@@ -44,8 +44,8 @@ namespace EtgMultiplayer
             NpcTutorialKill pending;
             if (IsClient && npcTutorialPending.TryGetValue(id, out pending))
             {
-                npcTutorialPending.Remove(id);
                 ApplyNpcTutorialKill(binding, pending);
+                if (binding.AppliedSequence == pending.Sequence) npcTutorialPending.Remove(id);
             }
             return binding;
         }
@@ -85,6 +85,11 @@ namespace EtgMultiplayer
                 return;
             }
             ApplyNpcTutorialKill(binding, value);
+            if (binding.AppliedSequence != 0
+                && unchecked((int)(value.Sequence - binding.AppliedSequence)) <= 0)
+                npcTutorialPending.Remove(id);
+            else if (binding.AppliedSequence != value.Sequence)
+                npcTutorialPending[id] = value;
         }
 
         private static void ApplyNpcTutorialKill(NpcTutorialBinding binding, NpcTutorialKill value)
@@ -103,6 +108,20 @@ namespace EtgMultiplayer
             if (!sessionStarted || Time.unscaledTime < npcTutorialScanAt) return;
             npcTutorialScanAt = Time.unscaledTime + 1f;
             foreach (TalkDoerLite npc in StaticReferenceManager.AllNpcs) BindNpcTutorial(npc);
+            if (!IsClient) return;
+            List<int> completed = null;
+            foreach (KeyValuePair<int, NpcTutorialKill> pending in npcTutorialPending)
+            {
+                NpcTutorialBinding binding;
+                if (!npcTutorialBindings.TryGetValue(pending.Key, out binding)
+                    || binding.Npc == null || binding.Machine == null) continue;
+                ApplyNpcTutorialKill(binding, pending.Value);
+                if (binding.AppliedSequence != pending.Value.Sequence) continue;
+                if (completed == null) completed = new List<int>();
+                completed.Add(pending.Key);
+            }
+            if (completed != null)
+                foreach (int id in completed) npcTutorialPending.Remove(id);
         }
 
         private void ClearNpcTutorial()

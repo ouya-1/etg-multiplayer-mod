@@ -5,7 +5,7 @@ param(
     [string]$SourceRevision = '',
     [ValidateSet('All', 'host-only', 'client-only', 'duplicate-old', 'late-binding',
         'wrong-identity', 'non-wait-state', 'replica-and-nontutorial', 'normal-room-clear',
-        'same-room-unrelated', 'wire')][string]$Case = 'All',
+        'pending-until-wait', 'same-room-unrelated', 'wire')][string]$Case = 'All',
     [switch]$IncludeMutations,
     [string]$OutputDirectory = ''
 )
@@ -252,8 +252,13 @@ try {
                 after='int id = NetworkRoomKey(new IntVector2(300, 200));';
                 expected='different room origin does not apply'},
             @{name='drop-held-pending'; case='late-binding';
-                before='npcTutorialPending.Remove(id);' ; after='GC.KeepAlive(id);';
-                expected='held packet is consumed from pending on binding'}
+                before='if (binding.AppliedSequence == pending.Sequence) npcTutorialPending.Remove(id);' ;
+                after='GC.KeepAlive(id);';
+                expected='held packet is consumed from pending on binding'},
+            @{name='drop-early-pending'; case='pending-until-wait';
+                before='else if (binding.AppliedSequence != value.Sequence)';
+                after='else if (false)';
+                expected='pending packet applies once after FSM reaches Wait For Fight End'}
         )
         foreach ($mutation in $mutations) {
             $count = [regex]::Matches($product, [regex]::Escape($mutation.before)).Count
