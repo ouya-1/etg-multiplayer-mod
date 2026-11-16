@@ -159,4 +159,8 @@ OpeningTransport尚无manualPeer时F9原可改UDP，旧有效Connected再绑定S
 
 下一步完成1119、1122与1110组合交付，继续枪魂两票、英雄/全灭及Steam保存退出/旧局加入；整体审计未完。普通ExitController只有独立资源prefab、未找到正式放置/加载链，暂不改；教程出口是已受管电梯/前厅门，故障箱Open已有提前接管。未实施范围不提前开无修复PR的Issue。
 
+### #1110 / PR1111：同局重连保Blank/Death接收账本
+
+两条主机本层流均origin0且发送序号不随接收者重连改变。`4d1ce858`去同局重连的`blankStreams.DropAll`，保Blank接收/待办和Death hold/游标；真实换层/换局及非零请求域退休保持。初轮18/0但三个夹具弱点（假IsClient、单peer、仅参数host错误）经纠正。r2实际19/2，暴露#1122真实ACK映射；修复组合r3为19/0，drop-all 19/11、host-generation 19/2、adapter-host 19/1均命中具名目标，完整508源0错103警告。Pascal最终独核无阻断，旧r1/r2保留。[证据与端点](evidence-flow1110-20261116/verification.md)。
+
 游戏父目录及其祖先未发现AGENTS.md；已使用仓库现行规则和PowerShell7禁profile。新工作树CodeGraph未初始化，查询明确失败后转源码检索；未改`.codegraph`。工作树含既有tracked local输入，作为活跃审计工作树保留，未自行删除或启动历史清理。
