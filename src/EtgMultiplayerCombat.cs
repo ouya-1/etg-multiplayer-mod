@@ -546,6 +546,7 @@ namespace EtgMultiplayer
             bool nativePlayerExplosion = (packet[6] & EnemyHitNativePlayerExplosion) != 0;
             bool nativePlayerChainLightning = (packet[6] & EnemyHitNativePlayerChainLightning) != 0;
             bool nativePlayerLifeOrbBurst = (packet[6] & EnemyHitNativePlayerLifeOrbBurst) != 0;
+            bool nativePlayerInstantEffect = (packet[6] & EnemyHitNativePlayerInstantEffect) != 0;
             if (sequence == 0 || !IsFinite(damage) || damage <= 0f || damage > 1000000f
                 || !IsFinite(direction.x) || !IsFinite(direction.y)
                 || !Enum.IsDefined(typeof(DamageCategory), category)) return;
@@ -580,7 +581,8 @@ namespace EtgMultiplayer
             EnemyState enemy;
             if (enemyStates.TryGetValue(id, out enemy) && enemy.actor != null && enemy.floor == hostFloorCounter
                 && enemy.actor.healthHaver != null && !enemy.actor.healthHaver.IsDead
-                && (nativePlayerLifeOrbBurst ? enemy.actor.IsNormalEnemy && !enemy.actor.IsGone
+                && (nativePlayerInstantEffect ? enemy.actor.IsNormalEnemy
+                    : nativePlayerLifeOrbBurst ? enemy.actor.IsNormalEnemy && !enemy.actor.IsGone
                     : nativePlayerExplosion || nativePlayerChainLightning ? enemy.actor.HasBeenEngaged
                     : !enemy.actor.IsGone && enemy.actor.specRigidbody != null && enemy.actor.specRigidbody.enabled
                         && enemy.actor.specRigidbody.CollideWithOthers))
@@ -648,7 +650,8 @@ namespace EtgMultiplayer
                 {
                     health.ApplyDamage(damage, direction, nativePlayerExplosion
                         ? StringTableManager.GetEnemiesString("#EXPLOSION")
-                        : nativePlayerChainLightning ? "Chain Lightning" : "etgm-player-" + connection.assignedSlot,
+                        : nativePlayerChainLightning ? "Chain Lightning"
+                            : nativePlayerInstantEffect ? "projectile" : "etgm-player-" + connection.assignedSlot,
                         (CoreDamageTypes)BitConverter.ToInt32(packet, 28), category,
                         (packet[6] & 1) != 0, collider, (packet[6] & 2) != 0);
                 }
@@ -733,10 +736,12 @@ namespace EtgMultiplayer
                 bool nativePlayerExplosion = (hit.flags & EnemyHitNativePlayerExplosion) != 0;
                 bool nativePlayerChainLightning = (hit.flags & EnemyHitNativePlayerChainLightning) != 0;
                 bool nativePlayerLifeOrbBurst = (hit.flags & EnemyHitNativePlayerLifeOrbBurst) != 0;
+                bool nativePlayerInstantEffect = (hit.flags & EnemyHitNativePlayerInstantEffect) != 0;
                 if (enemyStates.TryGetValue(hit.id, out enemy) && enemy.actor != null
                     && enemy.floor == hostFloorCounter && enemy.actor.healthHaver != null
                     && !enemy.actor.healthHaver.IsDead
-                    && (nativePlayerLifeOrbBurst ? enemy.actor.IsNormalEnemy && !enemy.actor.IsGone
+                    && (nativePlayerInstantEffect ? enemy.actor.IsNormalEnemy
+                        : nativePlayerLifeOrbBurst ? enemy.actor.IsNormalEnemy && !enemy.actor.IsGone
                         : nativePlayerExplosion || nativePlayerChainLightning ? enemy.actor.HasBeenEngaged
                         : !enemy.actor.IsGone && enemy.actor.specRigidbody != null && enemy.actor.specRigidbody.enabled
                             && enemy.actor.specRigidbody.CollideWithOthers))
@@ -758,6 +763,7 @@ namespace EtgMultiplayer
                         health.ApplyDamage(hit.damage, hit.direction,
                             nativePlayerExplosion ? StringTableManager.GetEnemiesString("#EXPLOSION")
                                 : nativePlayerChainLightning ? "Chain Lightning"
+                                    : nativePlayerInstantEffect ? "projectile"
                                     : "etgm-player-" + (hit.connection != null ? hit.connection.assignedSlot : -1),
                             (CoreDamageTypes)hit.damageTypes, hit.category,
                             (hit.flags & 1) != 0, collider, (hit.flags & 2) != 0);
@@ -818,6 +824,14 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(remaining), 0, packet, 16, 4);
             Array.Copy(BitConverter.GetBytes((ushort)id), 0, packet, 20, 2);
             return packet;
+        }
+
+        // The ACK dispatcher removes the pending request by its sequence.  Keep
+        // this a named member so the real branch is exercised by the fixture
+        // instead of a fixture-side dictionary removal.
+        private void HandleEnemyHitAck(byte[] data)
+        {
+            pendingEnemyHits.Remove(BitConverter.ToUInt32(data, 8));
         }
 
         private void TickCombat(float dt)

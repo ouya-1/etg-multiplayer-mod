@@ -966,6 +966,7 @@ namespace EtgMultiplayer
             DiscardConnectionWork(old);
             if (IsClient)
             {
+                if (gunSoulReset != null) BeginGunSoulWorldRecovery();
                 pendingDrillRoomEvents.Clear();
                 ClearPingSnapshot();
                 ClearPlayerShotState();

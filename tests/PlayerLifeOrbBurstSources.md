@@ -38,4 +38,10 @@ Combat 仅在 inline/deferred 解析新增位，并在共同实体/楼层/health
 
 命中链须覆盖 0x10 原数值（含 Boss stat 不为 1）、inline/deferred、不 engaged/无 body/禁碰撞仍按放魂原判据准入、IsGone/非正常敌人拒绝、落地重查、ACK 非致死/致死/零伤害/重复确认。ACK 夹具必须使用真实封包或同布局 36B 信封，不能用旧 WrapWorldPacket 恒等 stub 的裸包误测 pending flags；核 ACK 跳过储魂但 dispatcher 真正移除 pending，随后普通命中仍能储魂。普通/0x04/0x08 和原 release hook 单列回归，不以统计行数代玩法验收。
 
-尚无本轮执行结果。Unity 原生副作用、Steam/LAN 真实传输、同机多端、四端时序、像素/VFX、完整切枪/枪实例生命周期均未验。本轮未触碰网格、新 Steam 产品或其他工作树内容，未产生运行输出或清理对象；没有更改冻结链电产品/夹具结果。
+## 夹具结果（2026-11-16）
+
+`tests/test_lifeorb_burst_temp.ps1` 用 Roslyn 从当前 `src/` 逐字抽取产品成员，编译真实 `LifeOrbGunModifier` 反编译成员，并由真实 `InstallPlayerLifeOrbBurstHooks` 安装 Harmony transpiler。Current 产 23 case / 23 PASS / 0 error；基线 `f34f914b` 产 23 case / 22 精确失败 + 1 expected PASS / 0 error，脚本判 `EXPECTED_PRODUCT_GAP`。未用 WINDOW，无 N/T。
+
+覆盖：私有 `activeEnemies` 为空而当前房间有副本、owner `transform.position` 原点与默认 `CenterPosition` 分离、100 严格边界/实际 callback 距离/负半径、父链副本识别、错误房间/楼层/非副本排除、无魂不 spawn burst VFX、native `ProcessEnemy` 正常/Gone/无 health 判据、0x10 单字节 flags、Boss 不预乘、inline/deferred ACK 抑制储魂、普通 ACK 真实 Confirm 交付、重复/零伤害 ACK、随后普通与致命普通命中仍可储魂、真实 installer 两处 transpiler。
+
+边界照实：Current 的 `FixtureDispatchAck` 调用真实 `HandleEnemyHitAck`；基线没有该成员，现有 `#if` 分支仅用于基线一行删除，不能当 Current dispatcher 证据。`WrapWorldPacket`/`BuildPacket` 是边界模型，未执行真实会话闸门、EnvelopeCodec 全字段校验、Unity、Harmony 原生时序、Steam/LAN、四端、像素/VFX、原生 caps/无敌/死亡副作用与完整切枪生命周期。夹具不计产品像素或实机验收。

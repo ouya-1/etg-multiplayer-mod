@@ -133,12 +133,24 @@ try {
     $mod = Product 'EtgMultiplayerMod.cs'
     $pieces = [Collections.Generic.List[string]]::new()
     if ($Control -eq 'Current') { $selections['EtgMultiplayerMod.cs'] += 'EnemySnapFlagEngaged' }
+    if ((Product 'EtgMultiplayerCombat.cs').Contains('private void HandleEnemyHitAck(')) {
+        $selections['EtgMultiplayerCombat.cs'] += 'HandleEnemyHitAck'
+    }
     foreach ($file in $selections.Keys) {
         foreach ($piece in (Members (Product $file) "src/$file" 'EtgMultiplayerPlugin' $selections[$file])) { $pieces.Add($piece) }
     }
     if ((Product 'EtgMultiplayerCombat.cs').Contains('EnemyHitNativePlayerChainLightning')) {
         $chainProduct = Product 'EtgMultiplayerPlayerChainLightningDamage.cs'
         foreach ($piece in (Members $chainProduct 'src/EtgMultiplayerPlayerChainLightningDamage.cs' 'EtgMultiplayerPlugin' @('EnemyHitNativePlayerChainLightning'))) {
+            $pieces.Add($piece)
+        }
+    }
+    foreach ($damageKind in @('LifeOrbBurst', 'InstantEffect')) {
+        $constant = 'EnemyHitNativePlayer' + $damageKind
+        if (-not (Product 'EtgMultiplayerCombat.cs').Contains($constant)) { continue }
+        $file = if ($damageKind -eq 'LifeOrbBurst') { 'EtgMultiplayerPlayerLifeOrbBurst.cs' }
+            else { 'EtgMultiplayerPlayerInstantEffectDamage.cs' }
+        foreach ($piece in (Members (Product $file) "src/$file" 'EtgMultiplayerPlugin' @($constant))) {
             $pieces.Add($piece)
         }
     }
@@ -180,7 +192,12 @@ try {
         $sources += Generated 'PlayerExplosionProduct.cs' (Product 'EtgMultiplayerPlayerExplosionDamage.cs')
     }
     foreach ($file in @('PlayerExplosionDamageStubs.cs', 'PlayerExplosionDamageTests.cs')) {
-        $sources += Generated $file ([IO.File]::ReadAllText((Join-Path $PSScriptRoot $file)))
+        $fixtureText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $file))
+        if ($file -eq 'PlayerExplosionDamageStubs.cs') {
+            $fixtureText = $fixtureText.Replace('public bool nativeEngaged, IsGone, UniquePlayerTargetFlag;',
+                'public bool IsNormalEnemy = true; public bool nativeEngaged, IsGone, UniquePlayerTargetFlag;')
+        }
+        $sources += Generated $file $fixtureText
     }
     $nativePath = Join-Path $NativeRoot 'Exploder.cs'
     $native = [IO.File]::ReadAllText($nativePath)

@@ -24,6 +24,8 @@
 
 ## 本轮修复范围
 
+#1142 / PR1143从0bdd6c6c接续390强档一次范围伤害，已合入beb2badc并关票，限定源码/离线3/3（+3），实机未验。真实资源1.5秒/耗弹3/半径10，私有房间表漏副本与projectile来源不上报两缺口成立。产品1edea2ed只替真实MoveNext查询及伤害callback，0x20保持实际ModifiedDamage/类型与宿主inline/deferred原判据，不重复Boss倍率；保一帧yield/VFX/径向/DieInAir，compat312、32B/wire255。组合1bfddcbd主控专测30/0、真基线19精确失败/11通过、相邻链电24/相机18/爆炸22全过，516源编译0错误/103警告，产品/夹具分开独核接受。爆炸首轮边界缺IsNormalEnemy编译失败及作者旧失败保。真实径向Thunderstrike已有Owner/Shooter/捕获/ChainBullets，不重做；Mono仅只读IL、CLR不代Unity/像素/真实网络。[执行与边界](evidence-weapon-special-20261115/instant-effect-1142.md)。
+
 #1104客机原生玩家爆炸直接伤害已由[PR1105](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1105)合入accfda63，3/3（+3）关闭，compat305/plugin0.305.0。三处实际调用绑定来源，ScopedNativeIterator延续，直接engaged/ApplyDamage调用边限定；snap0x80与EnemyHit0x04、inline/deferred保持实际爆炸参数且不加玩家Boss倍率。原夹具枚举偏差已修，r2当前22/0、真基线15指定失败；presence1331/0、height30/0、独核及最终503源编译完成。源码已合入、实机未验；Goop/击退/状态效果、真实HealthHaver副作用及已发run-scope跨层边界不冒修复。
 
 #1112链反应与#1113持续口焰已由[PR1114](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1114)合入36ddf424，各3/3（+3）关闭。Chain仅替DoChain查询，真实命中回调18/0、真基线五指定失败；口焰当前28/0、真基线14失败、初版10失败，Presentation104/0。产品/夹具独核、相邻Homing10/Bore16/Spawn16零失败，保并行医生后最终505源编译完成（compat306）。维护补空安装依赖不代Chain行为。源码已合入、实机未验；390径向来源和595连续池为独立资源证据，不代像素或完整玩法。
@@ -32,9 +34,9 @@
 
 #1124链闪电直接敌人伤害已由[PR1125](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1125)合入5b95a13a，3/3（+3）关闭，compat308/plugin0.308.0/wire255。仅替真实ApplyLinearDamage敌人分支的engaged/ApplyDamage，实际modifier绑定本端归属；原生玩家分支、相交和冷却保留。32B EnemyHit的0x08区分链电来源，不补Boss倍率；普通0/爆炸4保持。当前24/0、真36dd基线十三指定失败，爆炸22/0、相机18/0，产品/夹具/维护独核与保Steam1119后的509源编译完成。源码已合入、实机未验；独立连线/材质/粒子未修，不称全链同步。
 
-#1131独立连线网格已由[PR1132](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1132)合入b32db557，按源码合入口径关闭、实机未验，保持0/3（+0）。真实UpdateLinkToProjectile/ClearLink、显式part33、64B头与_BlackBullet/_EmissiveColorPower；511源编译0错误/103警告，mesh owner 22/0与真基线12指定失败、变体94/0与历史4af基线45失败。专用原生链路夹具未产出，m_extantLink注入/材质应用/像素仍缺证；#1130重复票不代验收。
+#1131独立连线网格已由[PR1132](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1132)合入b32db557，按源码合入口径关闭、实机未验，保持0/3（+0）。真实UpdateLinkToProjectile/ClearLink、显式part33、64B头与_BlackBullet/_EmissiveColorPower；原511源编译、mesh owner 22/0与变体94/0结果保留。[PR1140](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1140)专用夹具已合入adf8b505：最终候选25/0、真基线50f973a8精确16失败/9通过，组合main再核25/0。真实安装器、网格整类、36B信封与原生成员在CLR模型执行；Unity几何/资源材质/池/像素仍缺证，#1130重复票不代验收。
 
-#1138 LifeOrb客机放魂已由[PR1139](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1139)合入0b51847e，按源码合入口径关闭、实机未验，保持0/3（+0）。真实HandleReloadPressed/ProcessEnemy、副本房间选敌、owner原点/原100严格边界、0x10单字节命中与ACK跳过累积；普通/0x04/0x08/#1038保持。512源编译0错误/103警告，独立源审限定接受；Harmony匹配、ACK/宿主落地及原生副作用未跑。LifeOrb顺延compat311/plugin0.311.0/wire255，正式271/发行0.284.0不动，未用WINDOW。
+#1138 LifeOrb客机放魂已由[PR1139](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1139)合入0b51847e，按源码合入口径关闭、实机未验，保持0/3（+0）。真实HandleReloadPressed/ProcessEnemy、副本房间选敌、owner原点/原100严格边界、0x10单字节命中与ACK跳过累积；普通/0x04/0x08/#1038保持。[PR1141](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1141)夹具已合入f82037e0：最终ce3239f0实跑23/23 PASS、真基线f34f914b精确22失败+1 expected PASS，均0 error。真实安装器与ACK成员在CLR模型执行，HandleEnemyHitAck只承载原单行删除；宿主实际伤害副作用、Unity、像素、真实网络与切枪生命周期仍未验。合并两夹具后的adf8b505完整编译515源/63PNG/18引用，0错误/103警告；当前组合compat311/plugin0.311.0/wire255，正式271/发行0.284.0不动，未用WINDOW。执行与清理边界见[证据](evidence-weapon-special-20261115/fixture-delivery-20261116.md)。
 
 基线`2fe41037`的#1089网格席位复用、#1090的198飞行派生弹选敌已由[PR1092](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1092)合入`94648ae8`，各3/3（+3，仅限定源码/离线）关闭。产品350ff173/960cc664整合a04a8009/3b221266，保Manuel后compat303/plugin0.303.0。Spawn16/0、真基线6指定失败、Homing10/0/Bore16/0；mesh22/0、真基线12指定失败、旧mesh2076/0及真实负控、shot136/0/model16/0、独核和最终501源编译完成。提取/编译r1–r4失败与r3清理BLOCKED保留；原生旧入口只源码维护，退役RuntimeSmoke不恢复。mesh中继保原射手binding、包长保持；源码已合入、实机未验/未用WINDOW/未部署发行。
 
@@ -84,6 +86,7 @@ CodeGraph先查询安装目录现有索引，再以本工作树源码确认；�
 - 玩家爆炸直接伤害现由#1104/PR1105限定合入，详见本轮范围；#1007仍仅hostProjectiles终态。replica HealthHaver.Awake已注册AllHealthHavers，未另造敌人列表或调用engaged setter。不在主机重跑整个Exploder；Goop/环境/视听与其他来源仍需独立闭合。393正常Charged实际Anvil，169本体无ExplosiveModifier，吞597才是间接链，不能称全部玩家爆炸已修。
 - 活弹重连：#1051本地与#1069 relay补目标/首末态顺序已合，实际Hello/Drop/Bind/生产/收发离线正反控成立，Steam/物理网络仍模型。0x77 flags0x10显式TerminalReplay，仅新接受live record补目标；未知entry首见terminal保既有targets，无法重建历史在线名单。同Pump末态→End按原0.75秒窗口重放，End-first边界保持，不代表全部短命弹必达。恢复期未birth积压由#1077候选处理。
 - 黑洞：原`BlackHoleDoer`跳过disabled AIActor；持续伤害的空来源和主机吸力执行是否有等效消费者需闭合，不能只放宽复制体AI检查。
+- 601实际BigShotgunController已核enabled、半径8、装填2.2秒和11项TargetEnemies。原LateUpdate每帧reload选敌，ProcessEnemy启动0.5秒吸入并Erase，末尾GainAmmo1；现GunPresentation纯表现仅client观看slot0、每reload-op一次，从枪根按非严格半径筛选且不写Erase/弹药。资源与代码线索成立，但客机权威擦除/确认补弹及对应表现需另做最小方案和独立反驳，不以现有吸入图像当完整玩法已验，本轮未实施或建票。
 - 钻头爆炸与控制：直接伤害、`Exploder`的`#EXPLOSION`来源、附着眩晕/打断分属不同出口；正常命中请求只传伤害，击退方向/力度缺口也需独立复现。原生资源及合法触发还未全部查清。
 - 玩家派生/同伴子弹的普通Owner继承已找到原生路径，不报“全部子弹丢Owner”。黑洞吞弹/Outer Limits、死亡召唤、完整反射链和所有特殊材质仍未覆盖。
 - 旧#672为敌人Astral销毁音，仍未实现；不混入玩家328残影或用另一pop声音代替。

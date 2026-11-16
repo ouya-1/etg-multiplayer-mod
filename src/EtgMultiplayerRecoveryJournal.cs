@@ -42,6 +42,7 @@ namespace EtgMultiplayer
             public byte[] npcTransactions = new byte[0];
             public NpcJailRecovery jail;
             public NpcOxProgress ox;
+            public GunSoulRecovery gunSoul;
             public List<NpcGunslingTask> gunslingTasks = new List<NpcGunslingTask>();
             public NpcShopRecovery shop;
             public List<NpcWinchesterGame> npcWinchesterGames = new List<NpcWinchesterGame>();
@@ -136,6 +137,7 @@ namespace EtgMultiplayer
                 WriteNpcJailRecovery(writer, journal.jail);
                 WriteNpcGunslingTasks(writer, journal.gunslingTasks);
                 WriteNpcOxProgress(writer, journal.ox);
+                WriteGunSoulRecovery(writer, journal.gunSoul);
                 WriteNpcShopRecovery(writer, journal.shop);
                 WriteNpcWinchesterGames(writer, journal.npcWinchesterGames);
                 RequireRecovery(stream.Length <= MaxRecoveryBytes, "Client recovery journal is too large.");
@@ -201,6 +203,7 @@ namespace EtgMultiplayer
                     if (stream.Position < stream.Length) journal.jail = ReadNpcJailRecovery(reader);
                     journal.gunslingTasks = ReadNpcGunslingTasks(reader, journal.inventory);
                     journal.ox = ReadNpcOxProgress(reader);
+                    journal.gunSoul = ReadGunSoulRecovery(reader);
                     if (stream.Position < stream.Length) journal.shop = ReadNpcShopRecovery(reader);
                     journal.npcWinchesterGames = ReadNpcWinchesterGames(reader, journal.inventory);
                     RequireRecovery(stream.Position == stream.Length, "Unexpected recovery journal suffix.");
@@ -234,6 +237,7 @@ namespace EtgMultiplayer
             if (pendingTeleporterJournalPosition != null)
                 journal.position = pendingTeleporterJournalPosition.snapshot.position;
             journal.inventory = CaptureRecoveryInventory(player);
+            journal.gunSoul = CaptureGunSoulRecovery(player, CaptureGunSoulPersonalSequence());
             journal.jail = CaptureNpcJailRecovery(player);
             journal.ox = CaptureNpcOxProgress();
             journal.shop = CaptureNpcShopRecovery(player);
@@ -258,6 +262,7 @@ namespace EtgMultiplayer
             journal.vitals.armor = player.healthHaver.Armor;
             journal.vitals.flags = (byte)(localDowned || player.healthHaver.IsDead ? 1 : 0);
             if ((journal.vitals.flags & 1) != 0 && localCloneWaiting) journal.vitals.flags |= 4;
+            if (journal.gunSoul.waiting) journal.vitals.flags |= 32;
             foreach (int id in completedPickupGrants) journal.grants.Add(id);
             foreach (KeyValuePair<int, PendingDrop> pair in pendingDrops)
                 journal.drops.Add(new RecoveryDrop {

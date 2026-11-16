@@ -462,11 +462,16 @@ namespace EtgMultiplayer
                 // A native attempt is consumed even when a later phase fails or retires its owner.
                 restore.started = true;
                 clientJournalRestores.Add(player, restore);
-                if (!clientRecoveryInventoryPrepared) ApplyRecoveryInventory(player, restore.snapshot.inventory);
+                bool appliedInventory = !clientRecoveryInventoryPrepared;
+                if (appliedInventory)
+                    ApplyRecoveryInventory(player, restore.snapshot.inventory, restore.snapshot.gunSoul);
                 if (!clientRecoveryInventoryPrepared && restore.snapshot.shop != null)
                     RestoreNpcShopPersonal(player, restore.snapshot.shop.personal);
                 RequireRecoveryManagedInputs(restore);
                 StageClientRecoveryDrops(restore);
+                if (appliedInventory)
+                    RestoreGunSoulRecoveryAppearance(player, restore.snapshot.gunSoul);
+                RequireRecoveryManagedInputs(restore);
                 if (restore.snapshot.floor == restore.floor)
                 {
                     RestoreNpcShopRecovery(restore);
@@ -482,6 +487,9 @@ namespace EtgMultiplayer
                     RestoreNpcOxItems(restore);
                     RestoreNpcJailRecovery(restore);
                     RestoreNpcOxSources(restore);
+                    RestoreGunSoulPersonalSequence(restore.snapshot.gunSoul == null
+                        ? 0u : restore.snapshot.gunSoul.personalSequence);
+                    QueueGunSoulRecoveryWorld(restore.snapshot.gunSoul, restore.snapshot.floor, player);
                 }
                 RequireRecoveryManagedInputs(restore);
                 InstallNpcContributionRecords(restore.contributions);

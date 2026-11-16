@@ -17,6 +17,8 @@ namespace EtgMultiplayer
         private const int ClientJournalRestoreCapacity=8;
         private bool IsClient=true,sessionStarted=true,recoveryRuntimeEnabled=true;
         private bool ClientRecoveryBlocked,CheckpointLocalBlocked,applyingPickupGrant,spawningSharedPickup,localCloneWaiting;
+        private bool localGunSoulWaiting;
+        private int localGunSoulCursedMaximum;
         private bool clientRecoveryRequired,clientRecoveryApplied,clientRecoveryInventoryPrepared,clientRecoveryArkFactoryReset;
         private bool clientJournalRestoreActive,clientRecoveryCompletionActive,settlementFinalized,localDowned;
         private bool incomeBaselineInstalled,incomeWalletRestored;
@@ -102,6 +104,20 @@ namespace EtgMultiplayer
         }
         private sealed class NpcOxProgress { }
         private sealed class NpcGunslingTask { }
+        private GunSoulRecovery CaptureGunSoulRecovery(PlayerController player, uint personalSequence)
+        {
+            return new GunSoulRecovery {
+                waiting = localDowned && localGunSoulWaiting,
+                pendingCursedMaximum = localGunSoulCursedMaximum,
+                hollow = player.IsDarkSoulsHollow,
+                cursedMaximum = player.healthHaver.CursedMaximum,
+                personalSequence = personalSequence
+            };
+        }
+        private static uint CaptureGunSoulPersonalSequence() { return 0; }
+        private static void RestoreGunSoulPersonalSequence(uint sequence) { }
+        private static void RestoreGunSoulRecoveryPlayer(PlayerController player, GunSoulRecovery saved) { }
+        private static void RestoreGunSoulRecoveryAppearance(PlayerController player, GunSoulRecovery saved) { }
         private NpcOxProgress CaptureNpcOxProgress() { return null; }
         private static void WriteNpcOxProgress(BinaryWriter writer, NpcOxProgress progress)
         {
@@ -162,7 +178,8 @@ namespace EtgMultiplayer
         private void ProtectForRecovery() { }
         private void ReleaseRecoveryProtection() { }
         private void SelectRecoveredCharacter() { }
-        private void SendClientRecoveryHandshake() { }
+        private int recoveryHandshakes;
+        private void SendClientRecoveryHandshake() { recoveryHandshakes++; }
         private void ValidateClientRecoveryAssets(ClientRecoveryJournal journal) { ValidateRecoveryAssets(journal.inventory); }
         private void RequireClientInventoryPreparation(ClientRecoveryJournal journal,PlayerController player)
         { RequireRecovery(clientInventoryPreparation!=null&&clientInventoryPreparation.journal==journal&&clientInventoryPreparation.player==player,"Fixture preparation ownership"); }
@@ -175,6 +192,29 @@ namespace EtgMultiplayer
             RequireRecovery(snapshot!=null,"Real journal snapshot rejected");
             return new ClientJournalRestore { player=player,journal=journal,snapshot=snapshot,floor=myFloor,wallet=wallet,walletAfter=wallet,vitals=snapshot.vitals };
         }
+        private bool GunSoulWorldRecoveryReady { get { return true; } }
+        private uint? GunSoulWorldRecoveryTopologyCut { get { return null; } }
+        private void TickGunSoulWorldRecovery(bool personalReady,bool topologyReady) { }
+        private void TickGunSoulRecoveryWorld() { }
+        private void QueueGunSoulRecoveryWorld(GunSoulRecovery saved,int savedFloor,PlayerController player) { }
+        private readonly List<GunSoulResetWire.Frame> gunSoulRecoveryResults=new List<GunSoulResetWire.Frame>();
+        private uint drillRoomAppliedSequence;
+        private sealed class GunSoulResetWire
+        {
+            internal sealed class Frame
+            {
+                public uint sequence;
+                public Guid participant;
+                public int deaths;
+                public short cellX, cellY;
+            }
+            internal sealed class Step { }
+        }
+        private bool PrepareGunSoulRecoveryRevival(GunSoulRecovery saved,int journalDeaths,int journalFloor,
+            uint requestedSequence,Vector3 requestedPosition,out uint appliedSequence)
+        { appliedSequence=gunSoulRevivalReady?requestedSequence:0;return gunSoulRevivalReady; }
+        private bool gunSoulRevivalReady=true;
+        private uint clientGunSoulRecoverySequence;
         private void PrepareClientJournalCommit(ClientJournalRestore restore) { ValidateClientJournal(restore.snapshot); }
         private void RequireRecoveryManagedInputs(ClientJournalRestore restore)
         { RequireRecovery(restore.player==GameManager.Instance.PrimaryPlayer,"Fixture native player changed"); }
@@ -446,10 +486,18 @@ namespace EtgMultiplayer
             TalkDoerLite keeper=ShopWorld.Keeper(shop);keeper.spriteAnimator.Play(keeper.spriteAnimator.GetClipByName("idle"),.1f,0,false);
             AccessTools.PropertySetter(typeof(BaseShopController),"State").Invoke(shop,new[] {Enum.ToObject(NpcShopStateField.FieldType,1)});
             keeper.IsTalking=true;keeper.IsTalking=false;keeper.ForceNonInteractable=true;
-            byte[] saved=Save(plugin);BaseShopController rebuilt;EtgMultiplayerPlugin restored=Restart(plugin,saved,BaseShopController.AdditionalShopType.NONE,new[] {103,105,106},out rebuilt);
+            byte[] saved=Save(plugin);BaseShopController rebuilt;EtgMultiplayerPlugin restored=Restart(plugin,saved,BaseShopController.AdditionalShopType.NONE,new[] {103,105,106},out rebuilt,finish:false);
             TalkDoerLite after=ShopWorld.Keeper(rebuilt);
+            after.spriteAnimator.GetClipByName("idle").frames[0].triggerEvent=true;
+            restored.world.FinishLoading();restored.TickClientRecovery(.1f);restored.world.FlushDestroy();
             Check(ShopWorld.Items(rebuilt)[0].CurrentPrice==40&&Convert.ToInt32(NpcShopStateField.GetValue(rebuilt))==1,"restore does not re-enter GunDrawn price doubling");
-            Check(after.spriteAnimator.CurrentFrame==1&&restored.world.animationEvents==0,"real animation Play and SetFrame suppress restored frame events");
+            NpcShopRecovery stored=DecodeClientJournal(UnpackRecoveryFile(2,saved)).shop;
+            NpcShopState storedState=stored.shops[0];
+            Check(storedState.clip=="idle"&&storedState.bello!=null&&storedState.bello.idleAnimation=="idle"
+                &&after.spriteAnimator.CurrentClip!=null&&after.spriteAnimator.CurrentClip.name=="idle"
+                &&after.aiAnimator.IsPlaying("idle")&&after.spriteAnimator.CurrentFrame==0
+                &&after.spriteAnimator.clipTime==0&&after.spriteAnimator.Playing&&restored.world.animationEvents==0,
+                "Bello idle restart suppresses a real first-frame event");
             after.spriteAnimator.SetFrame(2,true);Check(restored.world.animationEvents==1,"later native frame event remains active");
             Check(!after.IsInteractable&&after.ForceNonInteractable&&(float)NpcShopInteractableTimer.GetValue(after)>.0f,"short native talk timer and force lock captured independently");
             BraveTime.DeltaTime=1;after.FixtureUpdate();BraveTime.DeltaTime=.1f;
@@ -457,6 +505,47 @@ namespace EtgMultiplayer
             int resets=rebuilt.shopkeepFSM.Fsm.resets;rebuilt.shopkeepFSM.FsmVariables.mode.Value="later";
             rebuilt.gameObject.SetActive(false);rebuilt.gameObject.SetActive(true);rebuilt.shopkeepFSM.OnEnable();
             Check(rebuilt.shopkeepFSM.Fsm.resets==resets&&rebuilt.shopkeepFSM.FsmVariables.mode.Value=="later","applied FSM binding does not reset later state on re-enable");
+        }
+        private static void OrdinaryAnimation()
+        {
+            foreach(bool playing in new[] {true,false})
+            {
+                EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();
+                BaseShopController shop=Shop(plugin,BaseShopController.AdditionalShopType.GOOP,new[] {101});
+                tk2dSpriteAnimator animator=ShopWorld.Keeper(shop).spriteAnimator;
+                animator.Play(animator.GetClipByName("idle"),.15f,0,false);
+                if(!playing)animator.Stop();
+                byte[] saved=Save(plugin);BaseShopController rebuilt;
+                EtgMultiplayerPlugin restored=Restart(plugin,saved,BaseShopController.AdditionalShopType.GOOP,new[] {102},out rebuilt);
+                tk2dSpriteAnimator after=ShopWorld.Keeper(rebuilt).spriteAnimator;
+                Check(restored.clientRecoveryApplied&&after.CurrentClip.name=="idle"&&after.CurrentFrame==1
+                    &&Math.Abs(after.clipTime-1.5f)<.0001f&&after.Playing==playing,
+                    "ordinary keeper restores frame clock and playing state "+playing);
+                Check(restored.world.animationEvents==0,"ordinary keeper suppresses restored Play and SetFrame events "+playing);
+                after.SetFrame(2,true);
+                Check(restored.world.animationEvents==1,"ordinary keeper later event remains active "+playing);
+            }
+        }
+        private static void GunSoulHandshake()
+        {
+            EtgMultiplayerPlugin plugin=new EtgMultiplayerPlugin();
+            Shop(plugin,BaseShopController.AdditionalShopType.GOOP,new[] {101});
+            plugin.localDowned=true;plugin.localGunSoulWaiting=true;
+            byte[] saved=Save(plugin);BaseShopController rebuilt;
+            EtgMultiplayerPlugin restored=Restart(plugin,saved,BaseShopController.AdditionalShopType.GOOP,new[] {102},out rebuilt,finish:false);
+            restored.coopLives[restored.mySlot]=new CoopLife {identity=restored.participantId};
+            restored.world.FinishLoading();restored.TickClientRecovery(.1f);
+            Check(restored.pendingClientJournal.gunSoul.waiting&&restored.clientRecoveryApplied
+                &&restored.recoveryHandshakes==1&&restored.clientGunSoulRecoverySequence==0,
+                "unselected GunSoul journal reaches handshake without a revival result");
+            restored.gunSoulRecoveryResults.Add(new GunSoulResetWire.Frame {participant=restored.participantId,
+                deaths=restored.pendingClientJournal.vitals.deaths,sequence=2,cellX=20,cellY=1});
+            restored.gunSoulRevivalReady=false;restored.TickClientRecovery(1f);
+            Check(restored.recoveryHandshakes==1&&restored.clientGunSoulRecoverySequence==0,
+                "selected GunSoul journal waits for helper completion before handshake");
+            restored.gunSoulRevivalReady=true;restored.TickClientRecovery(1f);
+            Check(restored.recoveryHandshakes==2&&restored.clientGunSoulRecoverySequence==2,
+                "selected GunSoul journal advertises completed personal sequence");
         }
         private static void CleanupAfterShop()
         {
@@ -814,20 +903,36 @@ namespace EtgMultiplayer
             { WriteRecoveryEquipment(writer,new List<RecoveryEquipment> {new RecoveryEquipment {state=new PickupState {kind=1,pickupId=107}}},1);equipment=stream.ToArray(); }
             trade.payments.Add(new NpcTradePayment {id=Guid.NewGuid(),equipment=equipment,stage=NpcTradePaymentStage.Reserved,local=NpcTradeLocalPayment.Waiting});
             journal.npcTransactions=NpcTradeCodec.Encode(new List<NpcTrade> {trade});
+            journal.gunSoul.hollow=true;journal.gunSoul.cursedMaximum=2;journal.gunSoul.personalSequence=7;
+            GunSoulPileRecovery pile=new GunSoulPileRecovery {id=1,currency=9,position=new Vector3(20,1,0)};
+            pile.passives.Add(new RecoveryEquipment {state=new PickupState {kind=2,pickupId=101}});
+            journal.gunSoul.piles.Add(pile);
+            journal.gunSoul.bonfiredRooms.Add(new IntVector2(20,0));
+            journal.gunSoul.bonfires.Add(new GunSoulBonfireRecovery {pickupId=489,room=new IntVector2(20,0),position=new Vector3(21,1,0)});
+            journal.gunSoul.lastBonfire=0;journal.gunSoul.bonfireSequence=3;
             byte[] payload=EncodeClientJournal(journal);ClientRecoveryJournal decoded=DecodeClientJournal(UnpackRecoveryFile(2,PackRecoveryFile(2,payload)));
             if(!Check(decoded!=null,"real complete current journal with nested transaction decodes"))return;
             Check(decoded.inventory.passives.Count==1&&decoded.jail.held==1&&decoded.shop.shops[0].slots[0].acquired&&NpcTradeCodec.Decode(decoded.npcTransactions).Count==1,
                 "real inventory vitals jail nested trade and shop coexist");
+            Check(decoded.gunSoul!=null&&decoded.gunSoul.hollow&&decoded.gunSoul.cursedMaximum==2
+                &&decoded.gunSoul.personalSequence==7&&decoded.gunSoul.piles.Count==1
+                &&decoded.gunSoul.piles[0].currency==9&&decoded.gunSoul.piles[0].passives[0].state.pickupId==101
+                &&decoded.gunSoul.bonfires.Count==1&&decoded.gunSoul.lastBonfire==0
+                &&decoded.shop.shops[0].slots[0].acquired,"real GunSoul codec and nonempty shop journal coexist");
             Check(DecodeClientJournal(payload.Take(payload.Length-1).ToArray())==null&&DecodeClientJournal(payload.Concat(new byte[] {1}).ToArray())==null,
                 "real journal rejects truncated shop and suffix");
             byte[] framed=PackRecoveryFile(2,payload);framed[framed.Length-1]^=1;
             Check(UnpackRecoveryFile(2,framed)==null,"existing product integrity check rejects corrupt framing");
             CheckpointPlayer player=plugin.CaptureCheckpointPlayer(false);player.npcTransactions=NpcTradeCodec.Encode(new List<NpcTrade> {trade});
+            player.gunSoul=journal.gunSoul;
             CheckpointPlayer restored=DecodeCheckpointPlayer(EncodeCheckpointPlayer(player));
             Check(restored!=null&&restored.slot==plugin.mySlot&&restored.vitals.hitboxOffset==hitboxOffset
                 &&restored.vitals.hitboxSize==nativePlayer.specRigidbody.HitboxPixelCollider.UnitDimensions,
                 "real checkpoint capture and codec preserve owner and moved collider geometry");
             Check(restored!=null&&restored.shop!=null&&NpcTradeCodec.Decode(restored.npcTransactions).Count==1,"real per-player checkpoint codec preserves shop and legal nested trade");
+            Check(restored!=null&&restored.gunSoul!=null&&restored.gunSoul.personalSequence==7
+                &&restored.gunSoul.piles[0].currency==9&&restored.gunSoul.bonfireSequence==3
+                &&restored.shop!=null,"real GunSoul codec and personal shop checkpoint coexist");
             journal.shop.shops[0].stealChance=float.NaN;Check(DecodeClientJournal(EncodeClientJournal(journal))==null,"shop reader rejects NaN probability");
             journal.shop.shops[0].stealChance=.1f;journal.shop.shops[0].slots.Add(journal.shop.shops[0].slots[0].Copy());
             Check(DecodeClientJournal(EncodeClientJournal(journal))==null,"shop reader rejects duplicate shelf anchor");
@@ -850,7 +955,7 @@ namespace EtgMultiplayer
                     Run("rat-quota-2",()=>RatQuota(2));Run("rat-quota-3",()=>RatQuota(3));Run("rat-key",RatKey);
                 }
                 if(selected=="All"||selected=="Lifecycle")
-                { Run("start-gate",()=>StartGate(false));Run("conditional-start-interruption",()=>StartGate(true));Run("presentation",StateAndPresentation);Run("cleanup",CleanupAfterShop);Run("deferred-fsm",DeferredFsm); }
+                { Run("start-gate",()=>StartGate(false));Run("conditional-start-interruption",()=>StartGate(true));Run("presentation",StateAndPresentation);Run("ordinary-animation",OrdinaryAnimation);Run("gunsoul-handshake",GunSoulHandshake);Run("cleanup",CleanupAfterShop);Run("deferred-fsm",DeferredFsm); }
                 if(selected=="All"||selected=="Checkpoint")
                 {
                     Run("checkpoint",()=>CheckpointPersonal(false));Run("checkpoint-new-load",()=>CheckpointPersonal(true));Run("checkpoint-host",HostPersonal);
