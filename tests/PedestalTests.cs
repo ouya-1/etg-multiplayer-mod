@@ -428,7 +428,7 @@ namespace EtgMultiplayer
         {
             var p=New(false);var native=new RewardPedestal {name="BossReward(Clone)"};
             var template=new PersonalLootTemplate {state=new PickupState{pickupId=471},position=new Vector2(10,10),
-                token="mastery",bossReward=true,floor=2,pedestalVariant=1,pedestal=native};
+                token="mastery",bossReward=true,pedestalVariant=1,pedestal=native};
             p.personalLootTemplates.Add(template);p.MaterializePersonalLoot(template,0);p.MaterializePersonalLoot(template,1);
             Check(template.materializedOwners.Contains(p.participantId) && !template.materializedOwners.Contains(Guid.Empty),"unregistered slot remains eligible for backfill");
             Check(p.netPickupsById[100].pedestal==native && p.groundSpawns==0,"host retains actual native platform");

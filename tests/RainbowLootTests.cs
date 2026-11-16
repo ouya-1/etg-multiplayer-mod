@@ -138,7 +138,13 @@ public class EncounterTrackable : Component { public bool PrerequisitesMet() { r
 public class DebrisObject : Component { }
 public class MajorBreakable { public int breaks; public void Break(Vector2 direction) { breaks++; } }
 public class Chest : Component { public readonly MajorBreakable majorBreakable = new MajorBreakable(); }
-public class RewardPedestal : Component { }
+public class RewardPedestal : Component
+{
+    public PickupObject contents;
+    public bool pickedUp, IsBossRewardPedestal = true;
+    public string name = "fake boss pedestal";
+    public byte variant = 1;
+}
 public class HealthHaver { public bool IsDead; }
 public class PlayerController { public readonly HealthHaver healthHaver = new HealthHaver(); public bool IsGhost; }
 public class DungeonPrerequisite { public bool CheckConditionsFulfilled() { return true; } }
@@ -172,6 +178,7 @@ public static class PositionExtensions
     public static Vector2 XY(this Vector3 value) { return value; }
     public static RoomHandler GetAbsoluteRoom(this Vector3 value) { return room; }
     public static RoomHandler GetAbsoluteRoom(this Vector2 value) { return room; }
+    public static RoomHandler GetAbsoluteParentRoom(this Component value) { return room; }
 }
 public static class LootEngine
 {
@@ -219,6 +226,7 @@ namespace EtgMultiplayer
         private readonly List<Guid> fakeCreationOwners = new List<Guid>();
         private readonly List<int> fakeCreationPickupIds = new List<int>();
         private bool fakePedestalPositionAvailable = true;
+        private bool configuringPedestalView;
         private int fakePedestalPositionAttempts;
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private bool IsClient { get { return client; } }
@@ -232,7 +240,7 @@ namespace EtgMultiplayer
         private Guid ParticipantForSlot(int slot)
         { Guid owner; return slots.TryGetValue(slot, out owner) ? owner : Guid.Empty; }
         private string ParticipantSlots() { return "fake connected slots"; }
-        private static void LogBoth(string message) { }
+        private void LogBoth(string message) { }
         private void AlignSharedPickup(NetPickup entry) { }
         private static void DetachPickupInteraction(PickupObject pickup) { }
         private void RetirePedestalView(NetPickup entry) { }
@@ -261,11 +269,12 @@ namespace EtgMultiplayer
         { if (pickup != null) { pickup.destroyed = true; pickup.gameObject.SetActive(false); } }
         private bool TryPersonalPedestalPosition(PersonalLootTemplate template, out Vector2 position)
         { fakePedestalPositionAttempts++; position = template.position; return fakePedestalPositionAvailable; }
+        private byte PedestalVariant(RewardPedestal pedestal) { return pedestal.variant; }
         private NetPickup CreatePedestalPickup(int id, PickupState state, Vector2 position, Guid owner,
             byte variant, RewardPedestal pedestal)
         {
             NetPickup entry = CreateOwnedSharedPickup(id, state, position, owner);
-            if (entry != null) entry.pedestalVariant = variant;
+            if (entry != null) { entry.pedestalVariant = variant; entry.pedestal = pedestal; }
             return entry;
         }
         private NetPickup CreateOwnedSharedPickup(int id, PickupState state, Vector2 position, Guid owner)
@@ -778,6 +787,155 @@ namespace EtgMultiplayer
             Console.WriteLine("OWNER_TRACKING checks=" + (checks - initialChecks) + " failures=" + (failures - initialFailures));
         }
 
+        private static void RunPersonalLootTokenTests()
+        {
+            int initialChecks = checks, initialFailures = failures;
+            for (int rewardKind = 0; rewardKind < 3; rewardKind++)
+            {
+                string prefix = new string[] { "world:", "boss:", "pedestal:" }[rewardKind];
+                string label = "reward token " + prefix + " ";
+                EtgMultiplayerPlugin plugin = Fresh(2);
+                plugin.hostFloorCounter = 7;
+                PickupObject first = FakePickup(6104, 2, PickupObject.ItemQuality.A);
+                PickupObject second = FakePickup(6104, 2, PickupObject.ItemQuality.A);
+                first.transform.position = new Vector3(4.1f, 6.1f, 0);
+                second.transform.position = new Vector3(4.2f, 6.2f, 0);
+                PickupObjectDatabase.Instance.byId[6104] = first;
+                RewardPedestal firstPedestal = new RewardPedestal { contents = first };
+                RewardPedestal secondPedestal = new RewardPedestal { contents = second };
+                new GameObject().Attach(firstPedestal);
+                new GameObject().Attach(secondPedestal);
+                firstPedestal.transform.position = first.transform.position;
+                secondPedestal.transform.position = second.transform.position;
+                if (rewardKind == 2) BossPedestalContentsPostfix(firstPedestal);
+                else plugin.RegisterPersonalWorldLoot(first, CapturePickupState(first), rewardKind == 1);
+                PersonalLootTemplate firstTemplate = plugin.personalLootTemplates[0];
+                Dictionary<int, int> firstRolls = plugin.personalRewardRolls[firstTemplate.token];
+                string firstToken = firstTemplate.token;
+                Check(plugin.personalLootSequence == 1 && firstToken == prefix + "7:1",
+                    label + "first admitted template consumes one floor-scoped sequence");
+                if (rewardKind == 2) BossPedestalContentsPostfix(secondPedestal);
+                else plugin.RegisterPersonalWorldLoot(second, CapturePickupState(second), rewardKind == 1);
+                PersonalLootTemplate secondTemplate = plugin.personalLootTemplates[1];
+                Dictionary<int, int> secondRolls = plugin.personalRewardRolls[secondTemplate.token];
+                Check(firstTemplate.token != secondTemplate.token && plugin.personalRewardRolls.Count == 2
+                    && !ReferenceEquals(firstRolls, secondRolls),
+                    label + "distinct same-half-cell same-item objects have independent tokens and caches");
+                Check(plugin.personalLootSequence == 2 && secondTemplate.token == prefix + "7:2",
+                    label + "second distinct template advances the shared sequence");
+                Check(firstRolls.Count == 1 && secondRolls.Count == 1
+                    && firstRolls.ContainsKey(1) && secondRolls.ContainsKey(1),
+                    label + "each reward caches its own per-slot draw without requiring different item results");
+                Check(CountOwner(plugin, 0) == 2 && CountOwner(plugin, 1) == 2 && plugin.fakeDefinitions == 4,
+                    label + "both objects produce their own host and remote rewards");
+                if (rewardKind == 2)
+                    Check(plugin.convertedBossPedestals.Count == 2 && firstTemplate.pedestal == firstPedestal
+                        && secondTemplate.pedestal == secondPedestal && firstTemplate.pedestalVariant == 1
+                        && secondTemplate.pedestalVariant == 1,
+                        label + "real boss postfix records both distinct native pedestals");
+                int sequence = plugin.personalLootSequence, attempts = plugin.fakeCreationOwners.Count;
+                int nextId = plugin.nextPickupNetId;
+                if (rewardKind == 2) BossPedestalContentsPostfix(firstPedestal);
+                else plugin.RegisterPersonalWorldLoot(first, CapturePickupState(first), rewardKind == 1);
+                Check(plugin.personalLootSequence == sequence && plugin.personalLootTemplates.Count == 2
+                    && plugin.fakeCreationOwners.Count == attempts && plugin.fakeDefinitions == 4
+                    && plugin.nextPickupNetId == nextId && plugin.personalRewardRolls.Count == 2,
+                    label + "successful object registration repeated does not consume another sequence");
+
+                plugin.slots[2] = new Guid("00000000-0000-0000-0000-000000000003");
+                plugin.BackfillPersonalLootForLateJoins();
+                Check(plugin.personalLootSequence == sequence && plugin.personalLootTemplates.Count == 2
+                    && firstTemplate.token == firstToken && plugin.personalRewardRolls[firstToken] == firstRolls
+                    && plugin.personalRewardRolls[secondTemplate.token] == secondRolls
+                    && firstRolls.ContainsKey(2) && secondRolls.ContainsKey(2) && CountOwner(plugin, 2) == 2,
+                    label + "late join fills each existing token without authoring another reward");
+                plugin.ClearPickupState();
+                Check(plugin.personalLootSequence == 0 && plugin.personalLootTemplates.Count == 0
+                    && plugin.personalRewardRolls.Count == 0 && plugin.convertedBossPedestals.Count == 0,
+                    label + "floor teardown clears sequence templates and reward caches");
+                plugin.hostFloorCounter = 8;
+                first = FakePickup(6104, 2, PickupObject.ItemQuality.A);
+                first.transform.position = new Vector3(4.1f, 6.1f, 0);
+                firstPedestal = new RewardPedestal { contents = first };
+                new GameObject().Attach(firstPedestal);
+                firstPedestal.transform.position = first.transform.position;
+                if (rewardKind == 2) BossPedestalContentsPostfix(firstPedestal);
+                else plugin.RegisterPersonalWorldLoot(first, CapturePickupState(first), rewardKind == 1);
+                PersonalLootTemplate nextFloor = plugin.personalLootTemplates[0];
+                Check(plugin.personalLootSequence == 1 && nextFloor.token == prefix + "8:1"
+                    && nextFloor.token != firstToken,
+                    label + "new floor changes the draw token after sequence reset at the same position");
+                Check(plugin.personalRewardRolls.Count == 1
+                    && !ReferenceEquals(plugin.personalRewardRolls[nextFloor.token], firstRolls),
+                    label + "new floor owns a fresh cache rather than the previous reward cache");
+
+                plugin = Fresh(2);
+                PickupObject failingSource = PickupObjectDatabase.GetById(2204);
+                RewardPedestal failingPedestal = new RewardPedestal { contents = failingSource };
+                new GameObject().Attach(failingPedestal);
+                plugin.fakeCreationFailures.Add(plugin.slots[1]);
+                try
+                {
+                    if (rewardKind == 2) BossPedestalContentsPostfix(failingPedestal);
+                    else plugin.RegisterPersonalWorldLoot(failingSource, CapturePickupState(failingSource), rewardKind == 1);
+                }
+                catch (InvalidOperationException error)
+                {
+                    Check(false, label + "failed creation must retain a retryable template: " + error.Message);
+                    continue;
+                }
+                PersonalLootTemplate failedTemplate = plugin.personalLootTemplates[0];
+                string failedToken = failedTemplate.token;
+                Dictionary<int, int> failedRolls = plugin.personalRewardRolls[failedToken];
+                int failedPickupId = failedRolls[1];
+                sequence = plugin.personalLootSequence;
+                plugin.BackfillPersonalLootForLateJoins();
+                Check(plugin.personalLootSequence == sequence && plugin.personalLootTemplates.Count == 1
+                    && failedTemplate.token == failedToken && plugin.personalRewardRolls[failedToken] == failedRolls
+                    && failedRolls[1] == failedPickupId && plugin.fakeCreationPickupIds[plugin.fakeCreationPickupIds.Count - 1] == failedPickupId
+                    && CountOwner(plugin, 1) == 0 && plugin.fakeDefinitions == 1,
+                    label + "persistent factory failure reuses the original token cache and item id");
+                plugin.fakeCreationFailures.Clear();
+                plugin.BackfillPersonalLootForLateJoins();
+                Check(plugin.personalLootSequence == sequence && plugin.personalLootTemplates.Count == 1
+                    && failedTemplate.token == failedToken && plugin.personalRewardRolls[failedToken] == failedRolls
+                    && Entry(plugin, 1, failedPickupId) != null && CountOwner(plugin, 1) == 1
+                    && plugin.fakeDefinitions == 2,
+                    label + "recovery materializes the cached item without a new reward token");
+                attempts = plugin.fakeCreationOwners.Count;
+                plugin.BackfillPersonalLootForLateJoins();
+                Check(plugin.personalLootSequence == sequence && plugin.fakeCreationOwners.Count == attempts
+                    && plugin.fakeDefinitions == 2, label + "completed retry is idempotent");
+            }
+
+            EtgMultiplayerPlugin mixed = Fresh(2);
+            mixed.hostFloorCounter = 12;
+            for (int index = 0; index < 4; index++)
+            {
+                PickupObject source = FakePickup(6204, 2, PickupObject.ItemQuality.A);
+                PickupObjectDatabase.Instance.byId[6204] = source;
+                source.transform.position = new Vector3(3.1f, 5.1f, 0);
+                if (index % 2 == 0) mixed.RegisterPersonalWorldLoot(source, CapturePickupState(source), index == 2);
+                else
+                {
+                    RewardPedestal pedestal = new RewardPedestal { contents = source };
+                    new GameObject().Attach(pedestal);
+                    pedestal.transform.position = source.transform.position;
+                    BossPedestalContentsPostfix(pedestal);
+                }
+            }
+            Check(mixed.personalLootSequence == 4 && mixed.personalLootTemplates.Count == 4
+                && mixed.personalLootTemplates[0].token == "world:12:1"
+                && mixed.personalLootTemplates[1].token == "pedestal:12:2"
+                && mixed.personalLootTemplates[2].token == "boss:12:3"
+                && mixed.personalLootTemplates[3].token == "pedestal:12:4",
+                "reward token ground and two interleaved pedestals share one monotonic authoring sequence");
+            Check(mixed.personalRewardRolls.Count == 4 && mixed.convertedBossPedestals.Count == 2
+                && CountOwner(mixed, 0) == 4 && CountOwner(mixed, 1) == 4,
+                "reward token mixed authoring keeps four independent caches and owner rewards");
+            Console.WriteLine("REWARD_TOKEN checks=" + (checks - initialChecks) + " failures=" + (failures - initialFailures));
+        }
+
         public static int RunRainbowTests()
         {
             EtgMultiplayerPlugin plugin = Fresh(4);
@@ -925,6 +1083,7 @@ namespace EtgMultiplayer
             Check(RainbowLootProcessingPrefix(null, null, ref unchanged), "absent plugin remains native");
             RunPersonalLootRetryTests();
             RunPersonalLootOwnerTests();
+            RunPersonalLootTokenTests();
             Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }
