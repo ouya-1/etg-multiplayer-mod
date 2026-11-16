@@ -49,4 +49,4 @@
 
 ## 后续维护
 
-[武器](weapon-special-projectile-audit-20261115.md)PR1140/41/43/45已合；#1144 3/4、#1151夹具7/7、负控2败、524编译，copy/手部未验；667/987/清理保。[NPC](npc-interaction-audit-20261115.md)28票合关，商店0/4。[流程](multiplayer-flow-audit-20261115.md)广播1110/枪魂PR1133已合，关票0/4。#1134结果页离线/CLR收尾：settlement256/0、past516/0、hero1434/0、clone327/0、revival41/0；Unity/Steam/实机未验。[证据](evidence-flow1134-20261116/verification.md)。源码313，全量未完，安装271。
+[武器](weapon-special-projectile-audit-20261115.md)PR1140/41/43/45已合；#1144 3/4、#1151夹具7/7、负控2败、524编译，copy/手部未验；667/987/清理保。[NPC](npc-interaction-audit-20261115.md)28票合关，商店0/4。[流程](multiplayer-flow-audit-20261115.md)广播1110/枪魂PR1133已合，关票0/4。#1134结果页离线/CLR收尾：settlement256/0、past32/0+484/0、hero1434/0、clone327/0、revival41/0+12变异、四端夹具0错；Unity/Steam/实机未验。[证据](evidence-flow1134-20261116/verification.md)。源码313，全量未完，安装271。
