@@ -10,8 +10,9 @@ EtG-Multiplayer-v<Version>-full-<ReleaseDate>.zip; ReleaseDate defaults to today
 both modes write result.json. Existing outputs are never replaced or cleaned.
 NotesDirectory contains README.txt, KNOWN-ISSUES.txt, BUILD-INFO.txt, CHANGELOG.md.
 Additional root .txt/.md documents are supported. The four required documents must
-be UTF-8 Chinese text with real newlines; BUILD-INFO includes Version, wire 255 and
-Compat. Files are copied as streams, preserving their original text encoding/newlines.
+be UTF-8 Chinese text with real newlines. BUILD-INFO requires one line per field:
+产品版本：<Version>, 兼容代：<Compat>, 玩法内包wire byte：255 (values are trimmed).
+Files are copied as streams, preserving their original text encoding/newlines.
 Previous core/native runtime files and licenses are retained; previous release notes,
 personal configuration, game files, debug symbols and build receipts are not copied.
 The prior ZIP is supplied by the caller; this tool cannot certify its remote provenance.
@@ -145,8 +146,12 @@ function Check-Notes($Index) {
         Require ($text -match '[\u3400-\u9fff]' -and $text.Contains("`n") -and
             $text -notmatch '\r(?!\n)|\x00|\uFFFD') "Expected Chinese UTF-8 with real newlines: $name"
         if ($name -eq 'BUILD-INFO.txt') {
-            Require ($text.Contains($Version) -and $text -match "(?<!\d)$Compat(?!\d)" -and
-                $text -match '(?<!\d)255(?!\d)') 'BUILD-INFO version/compat/wire do not match requested release'
+            $expectedFields = [ordered]@{ '产品版本' = $Version; '兼容代' = "$Compat"; '玩法内包wire byte' = '255' }
+            foreach ($field in $expectedFields.GetEnumerator()) {
+                $fieldMatches = [regex]::Matches($text, "(?m)^$($field.Key)：([^\r\n]*)\r?$")
+                Require ($fieldMatches.Count -eq 1 -and $fieldMatches[0].Groups[1].Value.Trim() -ceq $field.Value) `
+                    "BUILD-INFO field '$($field.Key)' must occur once and match '$($field.Value)'"
+            }
         }
     }
 }
