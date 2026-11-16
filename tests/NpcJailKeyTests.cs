@@ -896,12 +896,18 @@ namespace EtgMultiplayer
             });
             Run("held-restart", delegate {
                 EtgMultiplayerPlugin plugin = Fresh(true); plugin.FinishGrant(40, plugin.KeyState());
+                plugin.gunSoulCompletedSequence = 37;
                 ClientRecoveryJournal journal = plugin.Journal();
+                Check(journal.gunSoulWorldSequence == 37 && journal.gunSoul.personalSequence == 0,
+                    "journal captures team world sequence independently of personal revival");
                 byte[] framed = PackRecoveryFile(2, EncodeClientJournal(journal));
                 journal = DecodeClientJournal(UnpackRecoveryFile(2, framed));
                 GameManager.Instance.PrimaryPlayer = FixtureWorld.Player();
+                plugin.gunSoulWorldOnlineStartSequence = 91;
                 int encounters = FixtureWorld.encounters;
                 plugin.RestoreClientJournalTransaction(journal); FixtureWorld.StartFrame();
+                Check(plugin.gunSoulWorldOnlineStartSequence == 37,
+                    "held key transaction restores the saved team world sequence");
                 Check(GameManager.Instance.PrimaryPlayer.additionalItems.Count == 1 && FixtureWorld.encounters == encounters,
                     "saved key restored without pickup");
                 plugin.RestoreClientJournalTransaction(journal);
@@ -1091,7 +1097,10 @@ namespace EtgMultiplayer
                     && NpcTradeCodec.Decode(journal.npcTransactions).Count == 0,
                     "v12 nested empty trade journal passes real codec and owner validation");
                 NPCCellKeyItem source = FixtureWorld.Key(new Vector2(10, 0), true);
+                plugin.gunSoulWorldOnlineStartSequence = 91;
                 plugin.RestoreClientJournalTransaction(journal);
+                Check(!journal.gunSoulWorldSequence.HasValue && plugin.gunSoulWorldOnlineStartSequence == 0,
+                    "legacy journal resets team world sequence to zero without inferring personal revival");
                 Check(source && GameManager.Instance.PrimaryPlayer.additionalItems.Count == 0, "unknown old holding does not clear or invent key sources");
             });
             Run("current-journal-roundtrip", delegate {

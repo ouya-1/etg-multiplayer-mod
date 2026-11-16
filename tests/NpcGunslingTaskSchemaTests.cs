@@ -319,6 +319,57 @@ namespace EtgMultiplayer
                 Check(UnpackRecoveryFile(1, file) == null, "client frames are not host checkpoints");
         }
 
+        private static void WorldCursor()
+        {
+            ClientRecoveryJournal journal = Journal();
+            AddTasks(journal);
+            AddTrade(journal);
+            journal.ox = OxProgress();
+            journal.gunSoul = GunSoulProgress();
+            journal.gunSoulWorldSequence = 9;
+            byte[] legacy = EncodeLegacy17(journal);
+            ClientRecoveryJournal old = ReadFile(PackLegacy17(2, legacy), 17, 1);
+            Check(old != null && !old.gunSoulWorldSequence.HasValue && old.gunSoul.personalSequence == 7,
+                "actual previous CJ17 writer omits team cursor while retaining personal sequence");
+            if (old != null) CheckTasks(old, true);
+            foreach (uint sequence in new[] { 0u, 9u, uint.MaxValue })
+            {
+                journal.gunSoulWorldSequence = sequence;
+                byte[] payload = EncodeClientJournal(journal);
+                Check(payload.Length == legacy.Length + 4 && BitConverter.ToUInt32(payload, legacy.Length) == sequence,
+                    "optional team cursor occupies exactly four bytes after the previous CJ17 payload");
+                ClientRecoveryJournal decoded = ReadFile(PackRecoveryFile(2, payload), 17, 1);
+                Check(decoded != null && decoded.gunSoulWorldSequence.HasValue
+                    && decoded.gunSoulWorldSequence.Value == sequence && decoded.gunSoul.personalSequence == 7
+                    && decoded.ox != null && decoded.ox.Arm.State == NpcOxSourceWire.SourceGone,
+                    "team cursor survives independently beside personal GunSoul and terminal Ox state");
+                if (decoded != null) CheckTasks(decoded, true);
+                for (int cut = 1; cut <= 3; cut++)
+                {
+                    byte[] truncated = new byte[payload.Length - cut];
+                    Array.Copy(payload, truncated, truncated.Length);
+                    Check(DecodeClientJournal(truncated) == null, "partial team cursor is rejected at cut " + cut);
+                }
+                byte[] extra = new byte[payload.Length + 1];
+                Array.Copy(payload, extra, payload.Length);
+                Check(DecodeClientJournal(extra) == null, "extra byte after team cursor is rejected");
+                if (payload.Length == legacy.Length + 4)
+                {
+                    byte[] removed = new byte[payload.Length - 4];
+                    Array.Copy(payload, removed, removed.Length);
+                    ClientRecoveryJournal absent = DecodeClientJournal(removed);
+                    Check(absent != null && !absent.gunSoulWorldSequence.HasValue
+                        && absent.gunSoul.personalSequence == 7 && absent.gunslingTasks.Count == 2,
+                        "removing the complete optional cursor preserves existing NPC and personal state");
+                }
+            }
+            journal.gunSoulWorldSequence = null;
+            byte[] withoutCursor = EncodeClientJournal(journal);
+            ClientRecoveryJournal unknown = ReadFile(PackRecoveryFile(2, withoutCursor), 17, 1);
+            Check(withoutCursor.Length == legacy.Length && unknown != null && !unknown.gunSoulWorldSequence.HasValue,
+                "current writer preserves unknown team cursor without writing an explicit zero");
+        }
+
         private static void Run(string name, Action action)
         {
             cases++; scenario = "journal17-" + name;
@@ -338,6 +389,7 @@ namespace EtgMultiplayer
             Run("task-ox-gunsoul", delegate { Current(true, true, true); });
             Run("task-ox-null-gunsoul", delegate { Current(true, true, false); });
             Run("framing", Framing);
+            Run("world-cursor", WorldCursor);
             Console.WriteLine("NPC-GUNSLING-TASK cases=" + cases + " checks=" + checks + " failures=" + failures
                 + " errors=" + errors + " nativeUnity=false");
             return errors != 0 ? 2 : failures == 0 ? 0 : 1;

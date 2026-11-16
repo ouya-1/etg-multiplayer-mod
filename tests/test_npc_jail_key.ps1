@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory)][string]$GameDirectory,
     [string]$SourceDirectory = (Split-Path -Parent $PSScriptRoot),
     [string]$DecompiledRoot,
-    [ValidateSet('None', 'Source', 'Restore', 'Reach', 'Activation')][string]$Mutation = 'None',
+    [ValidateSet('None', 'Source', 'Restore', 'Reach', 'Activation', 'WorldCapture', 'WorldRestore')][string]$Mutation = 'None',
     [switch]$SchemaOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -152,7 +152,9 @@ try {
     $productText = $product.ToString()
     $statement = if ($Mutation -eq 'Source') { 'RegisterPersonalWorldLoot(pickup, CapturePickupState(pickup), false);' }
         elseif ($Mutation -eq 'Restore') { 'RestoreNpcJailRecovery(restore);' }
-        elseif ($Mutation -eq 'Reach') { 'return keyRoom != null && remoteRoom != null && keyRoom != remoteRoom;' } else { '' }
+        elseif ($Mutation -eq 'Reach') { 'return keyRoom != null && remoteRoom != null && keyRoom != remoteRoom;' }
+        elseif ($Mutation -eq 'WorldCapture') { 'journal.gunSoulWorldSequence = gunSoulCompletedSequence;' }
+        elseif ($Mutation -eq 'WorldRestore') { 'gunSoulWorldOnlineStartSequence = restore.snapshot.gunSoulWorldSequence ?? 0u;' } else { '' }
     if ($statement) {
         if ([regex]::Matches($productText, [regex]::Escape($statement)).Count -ne 1) { throw 'Mutation statement is not unique.' }
         $replacement = if ($Mutation -eq 'Reach') { 'return true;' } else { '' }
@@ -234,6 +236,8 @@ try {
             Restore { 'FAIL held-restart: saved key restored without pickup' }
             Reach { 'FAIL reach: same-room distant key cannot auto-claim without a source move' }
             Activation { 'FAIL inactive-jail-lifecycle: first native Start is followed by saved mode and conversation restoration' }
+            WorldCapture { 'FAIL held-restart: journal captures team world sequence independently of personal revival' }
+            WorldRestore { 'FAIL held-restart: held key transaction restores the saved team world sequence' }
         }
         $result.negativeControl = [ordered]@{ expectedFailure = $expected
             confirmed = ($result.compileExit -eq 0 -and $result.testExit -eq 1 -and

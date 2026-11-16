@@ -6,7 +6,8 @@ param(
     [ValidateSet('all', 'schema', 'paid', 'active', 'rewards', 'inactive')][string]$Case = 'all',
     [ValidateSet('none', 'paid-double-debit', 'fallback-lost', 'gun-cleanup-lost', 'gift-replay',
         'inactive-gate', 'inactive-dispatch-lost', 'legacy13-rejected', 'legacy14-rejected',
-        'empty-task-omitted', 'ox-tail-lost', 'clone-bit-lost', 'gun-soul-tail-lost', 'gun-soul-eof-lost')][string]$Mutation = 'none',
+        'empty-task-omitted', 'ox-tail-lost', 'clone-bit-lost', 'gun-soul-tail-lost', 'gun-soul-eof-lost',
+        'world-cursor-lost', 'world-cursor-required')][string]$Mutation = 'none',
     [string]$OutputDirectory = (Join-Path $env:TEMP ('etgm-npc-gunsling-task-run-' + [guid]::NewGuid().ToString('N')))
 )
 
@@ -70,7 +71,7 @@ $dependencies = @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dl
 $fixtures = if ($Case -eq 'schema') { @('NpcGunslingTaskSchemaTests.cs') }
     else { @('NpcGunslingTaskFixture.cs', 'NpcGunslingTaskTests.cs', 'NpcEmptyRecoveryDependencies.cs') }
 if ($Mutation -in @('legacy13-rejected', 'legacy14-rejected', 'empty-task-omitted', 'ox-tail-lost', 'clone-bit-lost',
-    'gun-soul-tail-lost', 'gun-soul-eof-lost') -and
+    'gun-soul-tail-lost', 'gun-soul-eof-lost', 'world-cursor-lost', 'world-cursor-required') -and
     $Case -ne 'schema') { throw "$Mutation requires the real schema case." }
 foreach ($inputPath in @($compiler) + @($dependencies | ForEach-Object { Join-Path $core $_ }) +
     @($fixtures | ForEach-Object { Join-Path $PSScriptRoot $_ })) {
@@ -104,7 +105,7 @@ $report = [ordered]@{
         'Actual native TakeConsumable, SetMode, ModeSwitchboard, SpawnGunslingGun, complete checker, CheckRoom, SpawnPickup, GiveConsumable, ChangeSaveStat and LootEngine grant methods execute.'
         'Real Harmony installs product hooks and existing personal reward site transpiler. FSM schedules the selected named asset actions; UI, scene lifecycle and PlayMaker implementation are models.'
         'Inventory snapshot/apply and pickup codecs model the previously accepted MinusOne restoration; this suite tests binding to a new instance, not equipment serialization again.'
-        'Case schema uses real legacy12/13/14 payload and framing writers, including the historical14 task writer; current15 validation, inventory/pickup/vitals/contribution/trade/jail/task/Ox codecs are real. Empty world drops avoid unrelated packet processing, which throws if called.'
+        'Case schema uses real legacy12/13/14/17 payload and framing writers, including the historical14 task writer; current17 validation, inventory/pickup/vitals/contribution/trade/jail/task/Ox/GunSoul codecs and optional world cursor are real. Empty world drops avoid unrelated packet processing, which throws if called.'
         'Schema Clone input carries native dead/waiting flags and Clone inventory through the actual codecs; native death, Clone execution and recovery handshake are not invoked.'
         'Other cases use inventory/vitals/contribution models for task behavior only; they do not establish old journal compatibility. Recovery ownership, wallet, room activation and authority arrival are models.'
         'DaveStyle selection chooses one fixture item; native full-inventory overflow runs, SpewLoot/Instantiate are models with personal-source marking. No random-pool, actual physics or rendering claim.'
@@ -114,7 +115,8 @@ $report = [ordered]@{
 if ($Case -eq 'schema') {
     $report.boundaries = @(
         'Real legacy12 6560220d, legacy13 8eb412c9 and legacy14 67600025 payload/framing writers; legacy14 calls its own historical WriteNpcGunslingTasksLegacy14, preserving the omitted empty section. All three must decode with gunSoul=null.'
-        'Current16 ValidateClientJournal and inventory/pickup/104-byte vitals/contribution/trade/jail/task/Ox/GunSoul codecs come from the explicit SourceDirectory. Empty and nonempty task/Ox/GunSoul, nonempty jail and valid empty/nonempty nested trades are inputs.'
+        'Current17 ValidateClientJournal and inventory/pickup/104-byte vitals/contribution/trade/jail/task/Ox/GunSoul codecs come from the explicit SourceDirectory. Empty and nonempty task/Ox/GunSoul, nonempty jail and valid empty/nonempty nested trades are inputs.'
+        'Actual c5f615e4 CJ17 writer establishes the no-world-cursor boundary. Null, explicit zero, nonzero and maximum uint cursors, partial tails and extra suffixes use the current journal codec; no team movement executes.'
         'GunSoul types, writer, reader and checkpoint bool reader are real product members. Private pile equipment/currency, cap/hollow/waiting and bonfire tail coexist with GSK/Ox; this does not execute capture, native pickups or revival.'
         'Shop is a null-only fixture codec: writes one false presence byte, reads it with the real bool reader, throws for nonempty shop. This case makes no nonempty shop compatibility or restoration claim.'
         'Clone inventory and dead/waiting flags are schema inputs from the established native semantics; no native death, CaptureClientJournal, Clone coroutine, handshake or gameplay restore executes.'
@@ -209,10 +211,16 @@ try {
         if ($Mutation -eq 'gun-soul-eof-lost' -and $file -eq 'src/EtgMultiplayerGunSoulRecovery.cs') {
             $text = Mutate-Once $text 'if (reader.BaseStream.Position == reader.BaseStream.Length || !ReadCheckpointBool(reader)) return null;' 'if (!ReadCheckpointBool(reader)) return null;'
         }
+        if ($Mutation -eq 'world-cursor-lost' -and $file -eq 'src/EtgMultiplayerRecoveryJournal.cs') {
+            $text = Mutate-Once $text 'if (journal.gunSoulWorldSequence.HasValue) writer.Write(journal.gunSoulWorldSequence.Value);' ''
+        }
+        if ($Mutation -eq 'world-cursor-required' -and $file -eq 'src/EtgMultiplayerRecoveryJournal.cs') {
+            $text = Mutate-Once $text 'if (stream.Position < stream.Length) journal.gunSoulWorldSequence = reader.ReadUInt32();' 'journal.gunSoulWorldSequence = reader.ReadUInt32();'
+        }
         foreach ($member in (Members $text 'EtgMultiplayerPlugin' $selections[$file])) { $product.Add($member) }
     }
     if ($Case -eq 'schema') { foreach ($legacy in @(@('6560220d', 'EncodeLegacy12'), @('8eb412c9', 'EncodeLegacy13'),
-        @('67600025', 'EncodeLegacy14'), @('77204643', 'EncodeLegacy15'))) {
+        @('67600025', 'EncodeLegacy14'), @('77204643', 'EncodeLegacy15'), @('c5f615e4', 'EncodeLegacy17'))) {
         $legacyLines = @(& git -C $project show ($legacy[0] + ':src/EtgMultiplayerRecoveryJournal.cs'))
         if ($LASTEXITCODE -ne 0) { throw "Missing actual legacy writer: $($legacy[0])" }
         $legacyWriter = (Members ($legacyLines -join "`n") 'EtgMultiplayerPlugin' @('EncodeClientJournal'))

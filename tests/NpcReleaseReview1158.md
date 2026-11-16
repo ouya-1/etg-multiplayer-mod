@@ -88,3 +88,31 @@ r7 起子脚本末尾加 `exit $LASTEXITCODE` 保留 runner 退出码。隐藏�
 收尾只读 `C:/Users/admin/AppData/Local/Temp/etgm-release-review-20261116/build/release-review-20261116/issue-*.json` 中 NPC A 23 张原票正文及全部34评论，逐票数量与 metadata 一致：986/989/991/992/994/1001/1002/1003/1004/1013/1021/1035/1046/1047/1052/1059/1065/1073/1076/1081/1091/1096/1101。未重做源码全审，NPC B 的独立发行核对不包含在这里。
 
 对照主树 `docs/current/RELEASE-v0.315.0.md:28` 至 NPC 表与`:60`边界：未见 NPC A 超范围验收声明；商店0/4、Synergrace/Lost/医生本人服务缺口与原票边界一致。两处建议回主线程处理，未修改 docs：第28行“原奖励落地只绑定一次”不准确表达#991，应改“先绑定后落地时补记同一奖励的落地事实”；第30行#1059仅概括来源，遗漏传箱缓存随 Drop/恢复保个人来源及 Mimic/Glitch 接主机原生入口，可补一句，同时保 Glitch 全流程只静核、未实机的限制。#1065若需更完整，可把“来源和消费”扩为“来源、持有/消费、个人锁及NPC状态同层恢复”。
+
+## GunSoul 新尾字段接入后的限定复验
+
+收到主线程通知后，在保留99d19b6a修复的隔离树合并主树 `62c2698cd34fd67262fac690525f9770185d7aeb`，本地合并提交 `93d922d32b9f9075b1880fff0db1ff7459e63c4a`。包含主树 GunSoul `f5b8608c`（原54e6b9d0），本节执行时产品 src 与62c一致；新增补丁只改六个测试/说明路径，不改 ShopRecovery 或 Winchester 专测。主线程后续315版本及0848e3d3不在本轮产品输入中，本节不得标作最终315全套通过，前文3500项也仍属c5f组合。
+
+补共享替身两个实际uint字段 `gunSoulCompletedSequence` / `gunSoulWorldOnlineStartSequence`。新schema使用真实c5f的CJ17 writer生成无尾段旧输入；当前实际codec验证null、显式0、9、uint最大值，并与非空task/jail/trade/Ox/GunSoul共存；部分尾段1–3字节、额外后缀拒绝，完整去掉4字节可读为unknown。新增长度检查针对协议uint布局，不是文件身份或逐字节回执。监牢执行真实Capture→Encode/Decode→RestoreTransaction，确认团队37与个人0独立，覆盖旧journal把旧运行序号91复位为0。未执行实际团队位移/复活，不扩大为枪魂行为验收。
+
+四组正控重新执行，共690检查、零失败，compile/test/outer均0；schema/errors与行为组infra为0：
+
+| 记录名 | 执行命令（仍用前文UTF-8子pwsh包装、默认专属TEMP） | case/检查 |
+|---|---|---:|
+| schema-r13 | `& ./tests/test_npc_gunsling_task_recovery.ps1 -GameDirectory $game -DecompiledRoot $native -SourceDirectory $repo -Case schema` | 11/256 |
+| jail-r13 | `& ./tests/test_npc_jail_key.ps1 -GameDirectory $game -DecompiledRoot $native` | 22/92 |
+| ox-r13 | `& ./tests/test_npc_ox_sources.ps1 -GameDirectory $game -DecompiledRoot $native` | 18/150 |
+| gunsling-r13 | `& ./tests/test_npc_gunsling_task_recovery.ps1 -GameDirectory $game -DecompiledRoot $native -SourceDirectory $repo` | 9/192 |
+
+四个新定向负控均compile0/test1/outer1，errors/infra0，逐项核具名FAIL而不是只看退出码：
+
+| 记录名 | 相对上述schema或jail命令的选项 | 检查/失败 | 命中的目标 |
+|---|---|---:|---|
+| schema-world-lost-neg-r14 | schema加 `-Mutation world-cursor-lost` | 253/6 | 写入尾段长度、团队序号与个人/终态Ox独立保存 |
+| schema-world-required-neg-r14 | schema加 `-Mutation world-cursor-required` | 126/16 | 实际旧CJ12/13/14/17、移除完整尾段和unknown不可被强制读取破坏 |
+| jail-world-capture-neg-r14 | jail加 `-Mutation WorldCapture` | 92/2 | journal捕获团队序号与个人复活独立 |
+| jail-world-restore-neg-r14 | jail加 `-Mutation WorldRestore` | 92/2 | 持钥匙事务装回已保存团队序号；旧journal重置为0 |
+
+记录仍位于 `$repo/build/review-npc-1158/<记录名>.json/.log`，本次JSON明确sourceHead、productBase、完整子脚本和outer退出码；各日志打印TEMP result路径。r12旧schema171/0只覆盖缺省null，未声称覆盖新尾段；r12 jail/Ox各两个缺字段编译错误保留。r12外层存在非终止Test-Path参数写法错误，三个runner仍实际执行且各自结果保留；r13起先正确括号化存在性检查并设置Stop，不覆盖旧目录。
+
+本轮全部runner结果均记录生成物/scratch按原保护清理、保留日志，无cleanup BLOCKED；未绕保护、未删旧失败。diff检查与本次限定路径自查完成。未重新做产品独立静核或完整编译，不复用主线程Shop All221/0作本工作者执行证据。

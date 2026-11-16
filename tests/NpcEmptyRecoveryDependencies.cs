@@ -10,6 +10,7 @@ namespace EtgMultiplayer
         private sealed class NpcWinchesterGame { }
         private int npcShopPurchasing;
         private bool npcWinchesterRewardAdvancing;
+        private uint gunSoulCompletedSequence, gunSoulWorldOnlineStartSequence;
 
         private static GunSoulRecovery CaptureGunSoulRecovery(PlayerController player, uint sequence)
         {
