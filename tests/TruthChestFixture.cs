@@ -277,6 +277,11 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private static class NpcBlocknerWire { public const byte EnvironmentKind = 17; }
+        private byte ApplyNpcBlocknerRequest(byte[] packet, int slot)
+        { throw new NotSupportedException("Blockner requests are outside the Truth fixture."); }
+        private void HandleNpcBlocknerState(byte[] packet)
+        { throw new NotSupportedException("Blockner state is outside the Truth fixture."); }
         private sealed class NpcPersonalVariant { public int source; }
         private static bool IsNpcPersonalReward(Component component) { return false; }
         private static bool IsNpcPersonalVariantPacket(byte[] packet) { return false; }

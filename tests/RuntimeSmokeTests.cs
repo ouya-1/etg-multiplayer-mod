@@ -717,6 +717,8 @@ public sealed partial class RuntimeSmokeTests : BaseUnityPlugin
 
     private object Invoke(string name, params object[] args)
     {
+        if (name == "HandlePlayerMesh" || name == "HandlePlayerMeshEnds")
+            args = new object[] { args[0], null };
         return typeof(EtgMultiplayerPlugin).GetMethod(name, Hidden).Invoke(mod, args);
     }
 

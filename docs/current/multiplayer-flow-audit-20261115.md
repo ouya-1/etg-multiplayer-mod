@@ -99,14 +99,68 @@
 
 ## 未完成范围
 
-复活恢复续审发现：Client journal把vitals.flags覆写为倒地bit1，进程重启后Clone/枪魂waiting字段未恢复，随后新Vitals会覆盖主机等待资格；枪魂虚空/CursedMaximum也未保存。当前仅静态确认，待完整核魂堆/币与后续取回，不把补字段称完整枪魂恢复。英雄完整协程及协议/生命周期未读完。另窄核普通/高级龙BOSSRUSH终点、Super Infinilich终点及相邻Harmony无新增误结算；非全Boss验收。
+复活恢复续审：Client journal把vitals.flags覆写为倒地bit1，重启后Clone/枪魂waiting字段未恢复，随后新Vitals覆盖主机等待资格。Clone已进入#1085/PR1086。枪魂缺口还包含待执行限制、当前CursedMaximum/原生hollow材质、私人魂堆的489与币、篝火生成集合/发送水位及进行中phase1–3计划；不能用补两字段代完整恢复。原生取魂用PlayerIDX归属，恢复钱/物及解除hollow，不是直接满血。枪魂与英雄完整恢复链继续审，尚未开无实现的票。另窄核普通/高级龙BOSSRUSH终点、Super Infinilich终点及相邻Harmony无新增误结算；非全Boss验收。
 
 ### #1072 / PR1074：回前厅退休旧局恢复状态
 
-主机续局回厅的continuingHostCheckpoint与客机恢复未完回厅的peer.recoveryRequired原会堵住真实Lobby排他/准入门。现退休旧局工作并保连接/席位，已有前厅无玩家时只保本人角色选择；未解锁枪手回Eevee，游戏内恢复仍不绕过。去两处重复ResetCoop调用。真实方法159/0、17业务负控、接力243/0、延迟22/0、入口390/0与499源编译/独核完成；3/3仅源码/离线，实机未验。[证据及端点替身](evidence-flow1072-20261115/verification.md)。并行传送原型#1063/PR1067仍0/4验证中，不由此票代验。
+主机续局回厅的continuingHostCheckpoint与客机恢复未完回厅的peer.recoveryRequired原会堵住真实Lobby排他/准入门。现退休旧局工作并保连接/席位，已有前厅无玩家时只保本人角色选择；未解锁枪手回Eevee，游戏内恢复仍不绕过。去两处重复ResetCoop调用。真实方法159/0、17业务负控、接力243/0、延迟22/0、入口390/0与499源编译/独核完成；3/3仅源码/离线，实机未验。[证据及端点替身](evidence-flow1072-20261115/verification.md)。传送原型#1063/PR1067另按自身证据合关4/4。
+
+### #1083 / PR1084已合入：个人菜单阻止后台选角/选枪输入
+
+基线`9b1abece`。个人菜单不置全局IsPaused，原生Foyer.HandleCharacterSelect和GameUIRoot.HandleMetalGearGunSelect仍直接读它：前者无PrimaryPlayer时仍导航/确认，后者UI输入绕过身体override。两处真实MoveNext接已有PersonalPauseInputTranspiler，保原选角刚关菜单抑制、轮盘提交/锁清理和独立倍率来源。不新增全局暂停，不清其它输入锁。普通图鉴关闭永久锁未证实，不改它；原#419/#420的3/4与实机缺证保持。
+
+已融合NPC PR1082与武器PR1080/源码301；3/3（+3）仅源码离线。最终完整编译501/0错/102警告；旧pause静态16/16、输入hooks14/0与三负控、gun静态7/7成立。完整原选角/轮盘首轮180/0，保wheel误关菜单断言缺失/Flush替身过度清动作的局限；修订后208/0及六业务负控成立，产品/最终夹具独核无阻断。[证据](evidence-flow1083-20261115/verification.md)。未实机/部署/发行，未用WINDOW。
+
+PR1084已合入`58073f0e`，#1083按源码已合入、实机未验关闭；合入时本地HEAD与origin/main一致，未部署。
+
+### #1085 / 草稿PR1086：同层重启恢复Clone等待资格
+
+基线`009f4176`，隔离树`etgm-flow-clone-recovery-20261115`。Capture仅在倒地且真实waiting时保存bit4；成功completion以原journal的死亡/层、host life未复活/未推进死亡及最终仍倒地重算并发布等待。允许host死亡计数滞后，不补旧缺位资格，hostResume保原。首轮专项25/0但旧completion252/49失败，由#1098修真实保护顺序；最终`13d0ed08`专项25/0及15目标负控、组合业务277/0、完整501源0错/102警告、独核完成，3/3（+3）仅源码离线。五合成观察仍原断言FAIL，不代全绿；旧252/49保。[证据与端点](evidence-flow1085-20261115/verification.md)。原#521的2/3不变，枪魂/英雄另审。未实机/部署/发行，未用WINDOW。
+
+### #1087 / PR1088已合入：同高亮仍提交恢复角色
+
+基线`2fe41037`，隔离树`etgm-flow-recovery-character-highlight-20261115`。原Foyer.CurrentSelectedCharacterFlag每帧反映高亮，不能证明玩家已创建；SelectRecoveredCharacter的同高亮早退可使恢复一直player-missing，低余额Eevee/Gunslinger也无法普通确认。已去错误早退，保现有免费恢复提交/解锁资格，日志只在高亮不同时输出。旧cost夹具错误PASS预期已纠正，历史保留。完整原创建/费用方法组合45/0；重加错误早退为45/12目标失败，runner原FAIL保；最终合菜单组合501源0错/102警告，产品/夹具独核完成，3/3（+3）仅源码离线。[证据及替身边界](evidence-flow1087-20261115/verification.md)。不改原#494证据，未实机/部署/发行，未用WINDOW。
+
+PR1088已合入`5b3091eb`，#1087按源码已合入、实机未验关闭；独立树合入时HEAD与origin/main一致。
+
+### #1094 / PR1095已合入：取消加入退休恢复待办并通知主机
+
+基线`58073f0e`，主树`etgm-play-flow-20261115`切`fix/flow-cancel-join-recovery-20261115`。未准入即可设置的pendingClientJournal在取消后残留，能阻塞随后自建房；已准入但仍Connecting时取消也漏leave。现先以旧句柄发既有leave，再走ResetLocalSessionState，最后保原Steam取消和页面返回。回厅退休尾部提为共用RetireSessionRecovery，离会先释放保护/退休本次恢复，保available记录和磁盘，不安排旧角色重选。普通断线恢复不接终止清理，不改GUID生命周期。最终115/0及11负控、回厅159/0与7退休负控、含NPC302完整501源0错/102警告、产品/夹具独核完成，3/3（+3）仅源码离线。[证据](evidence-flow1094-20261115/verification.md)保首轮CS1502/1503和二轮112/1（夹具误套create-cancel），修订只限定正确分支，实机未验。
+
+PR1095已合入`81d2bfea`，#1094按源码已合入、实机未验关闭；合入时主树HEAD与origin/main一致。
+
+### #1098 / PR1099已合入：幽灵恢复保护写入顺序
+
+基线`5b3091eb`，隔离树`etgm-flow-recovery-damage-order-20261115`。旧completion恢复前先把nativeDamage预期改成coop保存值（常false），但新ghost表现段先校验、后写实际保护，正常true恢复保护因此触发不一致并阻止完成。`76537ab8`删提前赋值，公共helper传当前保护，尾部原计算统一还原，不改公共helper/普通复活/校验。最终`98f9d364`业务277/0（新增30/0）、旧顺序277/62目标负控、含NPC302与取消加入组合501源0错/102警告、产品/夹具独核完成。五合成观察仍原断言FAIL、未发布/未持久化/不重放均成立，整体带限制而非全部零失败。3/3（+3）仅本票源码/离线。[证据](evidence-flow1098-20261115/verification.md)。
+
+原252/49失败静态分解为8正常、24故障端点未到达、12退休端点未到达，与顺序缺陷吻合；另5条在碰撞字段/材质/动画/ghost手部替身后人工退休，要求每端点立即停，超出真实分组校验及原生回调保证。旧FAIL保留，不能补guard或改stub抹掉；新结果必须单列合成观察与真实产品判据，不预写全通过。
+
+PR1099已合入`2c55ce2c`，#1098按源码已合入、实机未验关闭；五项合成旧FAIL与父总表保持，合入时独立树HEAD与origin/main一致。
+
+### #1108 / 草稿PR1109：换目标与F9停止显式离会
+
+基线`4f5b0b01`，主树`fix/flow-replace-stop-session-20261115`。`c98588ea`提正式LeaveNetworkSession供换房/F9停止/CloseTeamRoom共用，先通知再Reset与Steam退出，保同目标重连/未开局重试与UI分离。最终replace259/0及16负控、cancel115/0、LAN entry250/0+两负、LAN address60/0+负控，含NPC/Gunsling304组合502源0错/102警告，产品与夹具独核无阻断。[证据](evidence-flow1108-20261115/verification.md)。3/3（+3）仅源码离线，旧#709仅A诊断1/4，不补B/C。
+
+### #1110 / 草稿PR1111：同局重连保留广播账本
+
+两条host本层流均origin0且计数不随接收者重连重置；原DropAll让Blank重放、Death消费10/缺11/hold12后先到13跳过旧hold。`4d1ce858`去重连全registry清空，保同层账本及待办一起存续；真正换层/换局及非零请求域退休保持。0/3（+0），产品独核无阻断，夹具编写中；隔离树`etgm-flow-reconnect-streams-20261115`。
+
+英雄续审已读完整原生死亡/坑恢复尾部与完成回执：自动超时重连保内存，显式重连会清；已授权牺牲由CoopLife驱动，不能仅由journal缺bit8判故障。牺牲中途进程退出没有完整协程断点恢复保证，未据此声称已通过或另开无实现票。
 
 仍需通读大厅/准入/连接/断线退出、角色与运行模式、常规出口/隐藏层门禁、生成与就绪、保存恢复、Clone/英雄/枪魂及全灭、各角色Past/BossRush/SuperBossRush结局、结算后继续/回前厅，再跨查战斗/NPC/经济等对流程的调用影响、重复工作和不可达旧代码。并行武器/NPC专题仅作关联输入，不以它们已有修复替代本审计。
 
-下一步接`etgm-play-flow-20261115`实时main，继续传送原型、准入退出及Clone/枪魂/全灭交叉流程。普通ExitController只有独立资源prefab、未找到正式放置/加载链，暂不改；教程出口是已受管的电梯/前厅门，故障箱Open也已有提前接管。未实施范围不提前开无修复PR的Issue。
+### #1119 / PR1120：Steam在途操作阻止UDP旁路
+
+OpeningTransport尚无manualPeer时F9原可改UDP，旧有效Connected再绑定Steam句柄；开主机按钮也漏共用准入。`57e78caf`用实际SteamLobbySession非Idle/Unavailable状态拒绝，检查先于UDP快速返回，F9消费结果且显示错误。专项292/0与三具名业务负控、换房259/0、取消115/0、LAN250/0及60/0和三旧负控、508源编译/独核完成。初轮医生依赖及LAN缺System.Core的编译失败原样保留。[证据与端点](evidence-flow1119-20261115/verification.md)。
+
+#1119已PR1120合入`8f2b8839`，3/3仅源码离线、实机未验；最终含相机组合508源0错103警告，合入时本地HEAD与origin/main一致。
+
+#1110修正双peer/真实IsClient夹具后为19/2，幸存Blank请求ACK错误暴露#1122/PR1123：内部Txn Accepted2/Executed4/Aborted5不能直接充当wire ACK1/2/0。窄修映射已11/0及旧caller97/0、两负控7/3具名失败，含Ox/相机最终508源编译及独核完成，3/3仅源码离线；1110组合19/0待最终独核，旧19/2不改写。[ACK证据](evidence-flow1122-20261115/verification.md)。#1117/PR1121个人枪魂快照与#1118/PR1127世界历史均0/4；集成树`etgm-flow-gunsoul-integration-20261115`正接CJ16/动态房间拓扑→历史→原事务/当前NPC→个人结果，首个510源编译过，未当整链通过。同层早装库存违反原事务预检已撤，未执行测试或作为接受候选。
+
+下一步完成1119、1122与1110组合交付，继续枪魂两票、英雄/全灭及Steam保存退出/旧局加入；整体审计未完。普通ExitController只有独立资源prefab、未找到正式放置/加载链，暂不改；教程出口是已受管电梯/前厅门，故障箱Open已有提前接管。未实施范围不提前开无修复PR的Issue。
+
+### #1110 / PR1111：同局重连保Blank/Death接收账本
+
+两条主机本层流均origin0且发送序号不随接收者重连改变。`4d1ce858`去同局重连的`blankStreams.DropAll`，保Blank接收/待办和Death hold/游标；真实换层/换局及非零请求域退休保持。初轮18/0但三个夹具弱点（假IsClient、单peer、仅参数host错误）经纠正。r2实际19/2，暴露#1122真实ACK映射；修复组合r3为19/0，drop-all 19/11、host-generation 19/2、adapter-host 19/1均命中具名目标，完整508源0错103警告。Pascal最终独核无阻断，旧r1/r2保留。[证据与端点](evidence-flow1110-20261116/verification.md)。
 
 游戏父目录及其祖先未发现AGENTS.md；已使用仓库现行规则和PowerShell7禁profile。新工作树CodeGraph未初始化，查询明确失败后转源码检索；未改`.codegraph`。工作树含既有tracked local输入，作为活跃审计工作树保留，未自行删除或启动历史清理。

@@ -42,6 +42,8 @@ namespace EtgMultiplayer
         private bool localSessionLeftNatively, clientTeamEntryGranted, clientHostResumeRequired;
         private bool clientRecoveryRequired, fixtureRemoved, fixtureSteamAuthorized = true;
         private uint clientHostResumeCompletedEpoch, clientRecoveryCompletedEpoch;
+        private uint clientReadyAdvertisedEpoch;
+        private int clientReadyAdvertisedFloor;
         private uint localOriginBinding;
         private object pendingClientJournal;
         private byte lastSentIdentity;

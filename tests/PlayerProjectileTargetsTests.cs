@@ -11,20 +11,22 @@ namespace UnityEngine
 {
     public class Object
     {
-        public static implicit operator bool(Object value) { return !ReferenceEquals(value, null); }
+        public bool destroyed;
+        public static implicit operator bool(Object value) { return !ReferenceEquals(value, null) && !value.destroyed; }
     }
 
-    public class Component : Object
+    public partial class Component : Object
     {
         public readonly Transform transform = new Transform();
         public bool replica;
         public Projectile attachedProjectile;
+        public Component attachedRigidbody;
         public RoomHandler absoluteRoom;
         public RoomHandler GetAbsoluteParentRoom() { return absoluteRoom; }
-        public T GetComponent<T>() where T : class { return attachedProjectile as T; }
+        public T GetComponent<T>() where T : class { return attachedProjectile as T ?? attachedRigidbody as T; }
     }
 
-    public struct Vector2
+    public partial struct Vector2
     {
         public float x, y;
         public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
@@ -45,28 +47,28 @@ namespace UnityEngine
         public override int GetHashCode() { return x.GetHashCode() ^ y.GetHashCode(); }
     }
 
-    public struct Vector3
+    public partial struct Vector3
     {
         public float x, y, z;
         public Vector3(float horizontal, float vertical, float depth) { x = horizontal; y = vertical; z = depth; }
         public Vector2 XY() { return new Vector2(x, y); }
     }
 
-    public struct Quaternion
+    public partial struct Quaternion
     {
         public float angle;
         public static Quaternion Euler(float horizontal, float vertical, float depth)
         { return new Quaternion { angle = depth }; }
     }
 
-    public sealed class Transform
+    public sealed partial class Transform : Object
     {
         public Vector3 position;
         public Vector3 right = new Vector3(1f, 0f, 0f);
         public Quaternion rotation;
     }
 
-    public static class Mathf
+    public static partial class Mathf
     {
         public static int FloorToInt(float value) { return (int)Math.Floor(value); }
         public static float Sqrt(float value) { return (float)Math.Sqrt(value); }
@@ -76,6 +78,22 @@ namespace UnityEngine
             if (difference > 180f) difference -= 360f;
             if (difference < -180f) difference += 360f;
             return current + Math.Max(-limit, Math.Min(limit, difference));
+        }
+    }
+
+    public static class Random
+    {
+        public static readonly Queue<int> choices = new Queue<int>();
+        public static readonly List<int> upperBounds = new List<int>();
+        public static int floatCalls;
+        public static float value { get { floatCalls++; return 0.25f; } }
+        public static int Range(int minimum, int maximum)
+        {
+            if (minimum != 0 || maximum <= minimum) throw new InvalidOperationException("Unexpected random bounds");
+            upperBounds.Add(maximum);
+            int selected = choices.Count == 0 ? 0 : choices.Dequeue();
+            if (selected < minimum || selected >= maximum) throw new InvalidOperationException("Random input outside bounds");
+            return selected;
         }
     }
 }
@@ -92,9 +110,13 @@ public static class FixtureVectorConversions
 {
     public static IntVector2 IntXY(this Vector2 position, VectorConversions conversion)
     { return new IntVector2(Mathf.FloorToInt(position.x), Mathf.FloorToInt(position.y)); }
+#if !PLAYER_PROJECTILE_TARGETS_CHAIN
+    public static RoomHandler GetAbsoluteRoom(this Vector2 position)
+    { return GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(position.IntXY(VectorConversions.Floor)); }
+#endif
 }
 
-public static class BraveMathCollege
+public static partial class BraveMathCollege
 {
     public static Vector2 DegreesToVector(float angle, float magnitude)
     {
@@ -103,13 +125,13 @@ public static class BraveMathCollege
     }
 }
 
-public class tk2dBaseSprite : Component { public Vector2 WorldCenter; }
+public partial class tk2dBaseSprite : Component { public Vector2 WorldCenter; }
 public class BraveBehaviour : Component
 {
     public tk2dBaseSprite sprite;
     protected virtual void OnDestroy() { }
 }
-public class PlayerController : Component
+public partial class PlayerController : Component
 {
     public RoomHandler CurrentRoom;
     public Vector3 unadjustedAimPoint;
@@ -121,8 +143,9 @@ public class AIActor : BraveBehaviour
     public bool IsGone, IgnoreForRoomClear, dead;
     public bool vulnerable = true;
     public bool UniquePlayerTargetFlag;
+    public bool IsHarmlessEnemy;
 }
-public class Projectile : Component
+public partial class Projectile : Component
 {
     public Component Owner;
     public Vector2 LastPosition;
@@ -141,13 +164,34 @@ public class CerebralBoreProjectile : Projectile
 {
     protected void AcquireTarget() { }
 }
+public class SpawnProjModifier : Component
+{
+    private Projectile p;
+    private void Update() { }
+}
+public class InstantlyDamageAllProjectile : Projectile
+{
+    private void Move() { }
+}
+#if !PLAYER_PROJECTILE_TARGETS_CHAIN
+public class ChainBulletsModifier : Component
+{
+    private void DoChain(Projectile projectile, SpeculativeRigidbody hit) { }
+}
+#if !PLAYER_PROJECTILE_TARGETS_SPAWN
+public sealed class SpeculativeRigidbody : Component
+{
+    public Vector2 UnitCenter;
+}
+#endif
+#endif
 public class ProjectileMotionModule
 {
     public float adjusted;
     public int adjustments;
     public void AdjustRightVector(float angle) { adjusted += angle; adjustments++; }
 }
-public class GameManager
+public partial class GameManager
 {
     public static GameManager Instance;
     public PlayerController PrimaryPlayer = new PlayerController();
@@ -162,6 +206,10 @@ namespace Dungeonator
         public List<AIActor> enemies = new List<AIActor>();
         public int queries;
         public ActiveEnemyType lastType;
+        public AIActor GetRandomActiveEnemy(bool allowHarmless = true)
+        { throw new NotSupportedException("Spawn suite must extract the native random query"); }
+        public void ApplyActionToNearbyEnemies(Vector2 position, float radius, Action<AIActor, float> action)
+        { throw new NotSupportedException("Instant area behavior belongs to its dedicated fixture"); }
         public List<AIActor> GetActiveEnemies(ActiveEnemyType type)
         {
             queries++;

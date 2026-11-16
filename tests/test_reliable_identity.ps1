@@ -35,7 +35,7 @@ $members = @{
     'EtgMultiplayerBlanks.cs' = @(
         'BlankDatagramSize', 'BlankCapabilityRevisionOffset', 'BlankCapabilityCountOffset', 'BlankCapabilityIdsOffset',
         'BlankFlagSilent', 'BlankFlagBreaksWalls', 'BlankFlagBreaksObjects',
-        'BlankFlagRelay', 'BlankAckRejected', 'BlankAckAccepted', 'BlankReasonNone', 'BlankReasonBusy',
+        'BlankFlagRelay', 'BlankAckRejected', 'BlankAckAccepted', 'BlankAckExecuted', 'BlankReasonNone', 'BlankReasonBusy',
         'BlankReasonStale', 'BlankReasonInvalid', 'PendingBlankCapacity', 'BlankRequestsPerConnection',
         'PendingBlankReplay', 'pendingBlankReplays', 'blankStreams', 'BlankNamespace',
         'BlankReceiverFor', 'BlankRelayReceiver', 'NormalizedBlankFloor', 'BlankPayloadHash',

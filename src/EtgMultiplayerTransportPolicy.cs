@@ -360,6 +360,7 @@ namespace EtgMultiplayer
             Row(0xE8, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemyKillProgressAck"),
             Row(0xE9, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgBossFlagProgress"),
             Row(0xEA, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgBossFlagProgressAck"),
+            Row(NpcOxSourceWire.Message, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgNpcOxSource"),
             Row(0xB0, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyLaser"),   // MsgEnemyLaser
             Row(0xB1, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgDaggerReticle"),   // DaggerReticleWire.Message
             Row(0xB2, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBeholsterCharge"),   // BeholsterChargeWire.Message
@@ -407,6 +408,7 @@ namespace EtgMultiplayer
             // 按当前值重发，丢一拍由下一拍覆盖；逐槽位 seq 拒乱序。
             Row(0xDB, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "ScarfMeshWire.Message"),
             Row(0xDC, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "PlayerDustWire.Message"),
+            Row(0x6B, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "NpcDoctorWire.Message"),
             Row(0x1E, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "ConsumablePickupVfxWire.Message"),
             Row(0xCA, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgMeduziVisual"),
             Row(0xCB, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgMeduziEvent"),

@@ -7,11 +7,15 @@ param(
     [switch]$Relay,
     [switch]$Recovery,
     [switch]$RecoveryDelta,
+    [switch]$CandidateOnly,
     [ValidateSet('None', 'NoRecordFilter')][string]$Mutation = 'None'
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 if ($Admission) { $Relay = $true }
+if ($CandidateOnly -and ($Relay -or $Recovery -or $RecoveryDelta -or $Mutation -ne 'None')) {
+    throw 'CandidateOnly supports only the default production/model suites; do not combine it with Admission, Relay, Recovery, RecoveryDelta or Mutation.'
+}
 if ($Recovery -and $Relay) { throw 'Recovery is an independent focused suite; do not combine it with Relay or Admission.' }
 if ($RecoveryDelta -and -not $Recovery) { throw 'RecoveryDelta requires Recovery mode.' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -43,8 +47,9 @@ $result = [ordered]@{
     issue = $issue; status = 'blocked'; project = $project; baselineRevision = $BaselineRevision
     baselineCommit = $null; candidateHead = $null; output = $Out; commands = @(); suites = @()
     boundary = 'Complete product files; Unity, game resources, connection admission and transport are fixtures. Harmony patches CLR fixture methods only. No native game, Unity or Steam validation.'
-    cleanup = 'not-started'; mutation = $Mutation; recoveryDelta = [bool]$RecoveryDelta
+    cleanup = 'not-started'; mutation = $Mutation; recoveryDelta = [bool]$RecoveryDelta; candidateOnly = [bool]$CandidateOnly
 }
+if ($CandidateOnly) { $result.baselineRevision = $null }
 if ($extractAdmission) {
     $result.boundary = 'Complete shot producer/receiver and protocol files, verbatim Hello/assignment/binding/DropConnection/DiscardConnectionWork and packet/slot methods; Unity/resources, Peer DTO, content/Steam checks, unrelated cleanup and physical transport are fixtures. No native or network validation.'
 }
@@ -96,9 +101,11 @@ function Invoke-Recorded([string]$Name, [string]$Program, [string[]]$Arguments, 
 }
 try {
     $git = (Get-Command git -CommandType Application).Source
-    $revision = Invoke-Recorded 'baseline-revision' $git @('rev-parse', '--verify', "${BaselineRevision}^{commit}")
-    if ($revision.exitCode -ne 0) { throw 'Baseline revision cannot be resolved.' }
-    $result.baselineCommit = [IO.File]::ReadAllText($revision.stdout).Trim()
+    if (-not $CandidateOnly) {
+        $revision = Invoke-Recorded 'baseline-revision' $git @('rev-parse', '--verify', "${BaselineRevision}^{commit}")
+        if ($revision.exitCode -ne 0) { throw 'Baseline revision cannot be resolved.' }
+        $result.baselineCommit = [IO.File]::ReadAllText($revision.stdout).Trim()
+    }
     $head = Invoke-Recorded 'candidate-head' $git @('rev-parse', 'HEAD')
     if ($head.exitCode -ne 0) { throw 'Candidate HEAD cannot be resolved.' }
     $result.candidateHead = [IO.File]::ReadAllText($head.stdout).Trim()
@@ -197,7 +204,8 @@ try {
         Copy-Item -LiteralPath (Join-Path $GameDirectory "BepInEx/core/$name") -Destination $path
         $generated.Add($path)
     }
-    $controls = @('candidate', 'baseline')
+    $controls = @('candidate')
+    if (-not $CandidateOnly) { $controls += 'baseline' }
     if ($Mutation -eq 'NoRecordFilter') { $controls += 'no-record-filter' }
     foreach ($control in $controls) {
         foreach ($name in ($names + $memberNames)) {
@@ -264,8 +272,8 @@ try {
             if ([int]$Matches[1] -ne $checks.Count -or [int]$Matches[2] -ne $failures.Count) {
                 throw "$name summary does not match its case results."
             }
-            if ($Relay) {
-                $expectedChecks = if ($suite -eq 'production') { 178 } else { 16 }
+            if ($Relay -or $CandidateOnly) {
+                $expectedChecks = if ($suite -eq 'model') { 16 } elseif ($Relay) { 178 } else { 136 }
                 if ($checks.Count -ne $expectedChecks) {
                     $result.status = 'failed'
                     throw "$name expected $expectedChecks checks, got $($checks.Count)."
@@ -323,9 +331,10 @@ try {
             }
         }
     }
-    $result.status = 'passed-offline-candidate-and-baseline-negative'
+    $result.status = if ($CandidateOnly) { 'passed-offline-candidate-only' } else { 'passed-offline-candidate-and-baseline-negative' }
     $exitCode = 0
-    Write-Output "SHOT$issue candidate fixtures passed; baseline failed exactly the $($requiredFailures.Count) targeted cases with the same fixtures."
+    if ($CandidateOnly) { Write-Output "SHOT$issue candidate production136/model16 passed; baseline not requested." }
+    else { Write-Output "SHOT$issue candidate fixtures passed; baseline failed exactly the $($requiredFailures.Count) targeted cases with the same fixtures." }
 } catch {
     $result.error = $_.Exception.Message
     Write-Output "SHOT$issue $($result.status): $($result.error)"

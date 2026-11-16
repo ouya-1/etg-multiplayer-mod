@@ -88,8 +88,9 @@ namespace EtgMultiplayer
                 && host.blankRequestsDuplicate == 0 && host.pendingBlankReplays.Count == 0);
             host.HandleBlankUsed(original, handle);
             ReliableIdentityTests.Check("caller-host-terminal-exact-retry",
-                host.acks[3].state == TxnState.Executed && host.acks[3].txn == 1
-                && host.blankRequestsDuplicate == 1 && ledger.TerminalPrefix == 2);
+                host.acks[3].state == BlankAckExecuted && host.acks[3].txn == 1
+                && host.blankRequestsDuplicate == 1 && ledger.TerminalPrefix == 2
+                && ledger.StateOfSequence(1) == TxnState.Executed);
 
             EtgMultiplayerPlugin relay = new EtgMultiplayerPlugin { IsClient = true, hosting = false };
             original = BlankPacket(7, 10f, true);

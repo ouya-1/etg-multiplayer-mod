@@ -40,7 +40,12 @@ class PersonalGunSelectStaticTests(unittest.TestCase):
             r'harmony\.Patch\(moveNext,\s*transpiler: new HarmonyMethod\('
             r'typeof\(EtgMultiplayerPlugin\), "PersonalGunSelectTranspiler"\)\)',
         )
-        self.assertEqual(self.source.count("harmony.Patch("), 1)
+        self.assertRegex(
+            self.install,
+            r'harmony\.Patch\(moveNext,\s*transpiler: new HarmonyMethod\('
+            r'typeof\(EtgMultiplayerPlugin\), "PersonalPauseInputTranspiler"\)\)',
+        )
+        self.assertEqual(self.source.count("harmony.Patch("), 2)
         self.assertNotIn("TriggerMetalGearGunSelect", self.source)
         self.assertNotIn("prefix:", self.source)
 

@@ -83,7 +83,7 @@ $result = [ordered]@{
         'Pitfall invokes the native MaybeRespawnIfImportant against fixture LootEngine/world creation. No real physics or installed game process executes.'
         'Mutations disable product source/restore/activation wiring or restore unlimited jail reach; these are interface negative controls, not historical product revisions.'
         'No real native save or client journal filesystem write executes; actual binary codecs and recovery framing execute in memory.'
-        'Schema cases use the base revision client v12 encoder and file packer, current v13 codec and kind-specific admission; SchemaOnly skips the r2 source and lifecycle cases.'
+        'Schema cases use the base revision client v12 encoder and file packer, current v14 codec and kind-specific admission with an absent task tail; SchemaOnly skips the r2 source and lifecycle cases. Nonempty Gunsling tasks are outside this fixture.'
         'The complete product NpcTradeLedger.cs supplies Empty, WriteJournal, ReadJournal, Decode and ValidateOwner; trade capture explicitly supplies a real empty journal, without executing trade transactions.'
     )
 }

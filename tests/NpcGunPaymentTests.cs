@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
@@ -173,6 +174,19 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
 #if NPC_CONTRIBUTIONS
+        private sealed class NpcGunslingTask { }
+        private static void WriteNpcGunslingTasks(System.IO.BinaryWriter writer, List<NpcGunslingTask> tasks)
+        {
+            if (tasks.Count != 0) throw new NotSupportedException("Gunsling tasks are outside the gun-payment fixture.");
+            writer.Write(0x47534b31); writer.Write(0);
+        }
+        private static List<NpcGunslingTask> ReadNpcGunslingTasks(System.IO.BinaryReader reader, RecoveryInventory inventory)
+        {
+            if (reader.BaseStream.Position == reader.BaseStream.Length) return new List<NpcGunslingTask>();
+            if (reader.ReadInt32() != 0x47534b31) throw new System.IO.InvalidDataException("Unexpected Gunsling section.");
+            if (reader.ReadInt32() != 0) throw new NotSupportedException("Gunsling tasks are outside the gun-payment fixture.");
+            return new List<NpcGunslingTask>();
+        }
         private sealed class NpcShopPersonal { }
         private sealed class NpcShopRecovery { }
         private static void WriteNpcShopPersonal(System.IO.BinaryWriter writer, NpcShopPersonal saved)
@@ -207,6 +221,14 @@ namespace EtgMultiplayer
             return null;
         }
 #endif
+        private sealed class NpcOxProgress { }
+        private static class NpcOxSourceWire
+        {
+            public static bool Valid(NpcOxProgress progress) { throw new NotSupportedException("Ox source state is outside this fixture"); }
+        }
+        private static void WriteNpcOxProgress(BinaryWriter writer, NpcOxProgress progress)
+        { if (progress != null) throw new NotSupportedException("Ox source state is outside this fixture"); }
+        private static NpcOxProgress ReadNpcOxProgress(BinaryReader reader) { return null; }
         public static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, IsClient = true, blocked;
         private uint sessionEpoch = 9;

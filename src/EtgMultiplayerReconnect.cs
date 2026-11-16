@@ -596,11 +596,10 @@ namespace EtgMultiplayer
                 return;
             }
             FoyerCharacterSelectFlag selected = Foyer.Instance.CurrentSelectedCharacterFlag;
-            if (selected == saved) return;
             recoverySelectingCharacter = true;
             // 大厅里已经选过（玩家手动点了别的角色）但与存档不符：强制纠正回断线前的角色，
             // 与主机权威保持一致；否则进关时 ApplyRecoveryInventory 会因为角色不符整包中止。
-            if (selected != null)
+            if (selected != null && selected != saved)
                 LogBoth("Recovery: 强制回到断线前角色 " + (PlayableCharacters)pendingClientJournal.inventory.character);
             StartRecoveryCharacterSelection(saved);
         }
@@ -669,6 +668,7 @@ namespace EtgMultiplayer
             if (journal == null || journal.epoch != sessionEpoch || journal.identity != participantId
                 || journal.slot != mySlot || journal.host != ParticipantForSlot(0) || journal.floor > myFloor)
                 return false;
+            PrepareNpcOxRecovery(journal);
             if (journal.floor == myFloor) return true;
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             if (player == null || !NativePlayerInputReady(player)) return false;
@@ -739,7 +739,8 @@ namespace EtgMultiplayer
                     return;
                 }
                 bool worldReady = clientLoadingFloor == null && lastFollowedFloor == myFloor
-                    && NativeFloorReady(currentFloorDescriptor) && NpcShopRecoveryReady(pendingClientJournal);
+                    && NativeFloorReady(currentFloorDescriptor) && NpcGunslingRecoveryReady(pendingClientJournal)
+                    && NpcShopRecoveryReady(pendingClientJournal);
                 if (!clientRecoveryApplied && worldReady)
                 {
                     try
@@ -809,6 +810,7 @@ namespace EtgMultiplayer
                         || clientHostResumeRequired && clientHostResumeApplied)
                     || !ClientRecoveryHandshakeMatches(packet, source)) return;
                 CompleteClientRecoveryHandshake(packet, source);
+                if (!clientRecoveryRequired && !clientHostResumeRequired) RepublishLocalDoctorPresentation();
                 return;
             }
             Peer peer;
@@ -845,6 +847,7 @@ namespace EtgMultiplayer
             bool wasResuming = peer.hostResumeRequired;
             peer.loadedFloor = hostFloorCounter;
             BeginDrillRoomReplay(peer);
+            ReplayDoctorPresentation(peer);
             peer.hostResumeRequired = false;
             peer.hostResumeSender = null;
             peer.lastRx = 0f;
@@ -895,17 +898,6 @@ namespace EtgMultiplayer
             helloTimer = 0f;
             link = LinkState.Connecting;
             linkError = "";
-            // P2-9 (H8): the reconnect opens a new transaction generation.  Drop every
-            // reliable-stream namespace this process still tracks so the delivery sequence
-            // space cannot straddle the old and new generations - the receiver's prefix and
-            // any in-flight business ids restart together with the connection instead of
-            // leaving a mismatch that only a fresh baseline could break ("要恢复必须先恢复").
-            int droppedStreams = blankStreams.DropAll();
-            // P2-9 取证：`DropAll()` 的效果原本**在日志里看不见**（诊断串只在 `Describe()` 里、没有调用点），
-            // 所以"重连后序列空间被重置"没有跑批证据。这里把结果打一行，之后任何 reconnect/lifecycle 跑批
-            // 都能直接 grep：`dropped>=1` 且 `namespaces=0`（旧代际命名空间已清空）。纯观测，不改变行为。
-            Log.LogInfo("reliable streams dropped on reconnect: dropped=" + droppedStreams
-                + " " + blankStreams.Describe());
             ProtectForRecovery();
         }
 
