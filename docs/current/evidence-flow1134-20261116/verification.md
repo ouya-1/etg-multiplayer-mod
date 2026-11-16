@@ -1,6 +1,6 @@
 # #1134 原生结算页边界修复
 
-基线为合并后`fb462cb4`（含`origin/main=d8e288ab`），分支`fix/flow-native-result-20261116`。本轮未再沿用#1135的phase0接收端补丁：主机取消pending后并没有已证实会广播phase0的生产者；改为按真实原生结果页与自绘页分流，并修复全灭时前缀重复登记/重复开页。
+分支`fix/flow-native-result-20261116`；合并后构建绑定`27d3179a`（`fb462cb4`合入`origin/main=d8e288ab`）。本轮未再沿用#1135的phase0接收端补丁：主机取消pending后并没有已证实会广播phase0的生产者；改为按真实原生结果页与自绘页分流，并修复全灭时前缀重复登记/重复开页。
 
 ## 行为
 
@@ -36,4 +36,4 @@
 - 四端victory/wipe/lifecycle只做夹具编译，未启动Unity/游戏；不声称四端运行、实机像素或原生副作用。
 - `deathSummaryPagesSeen`是扫描/发现计数，只能证明原生页被看到，不能证明“只开一次”。
 - 客机`LoadCharacterSelect`触发`TickNativeSessionExit`的跨端语义尚未改；需后续单独Issue，不在本PR混入。
-- 完整编译在未提交工作树上执行；`final-build.json`绑定的是`fb462cb4`，不声称精确绑定最终提交。文档中的`full-build.json`是较早一次编译结果，仅作历史保留。
+- 完整编译在未提交工作树上执行；`final-build.json`的`baseline.toolHead/sourceHead`绑定`27d3179a`，不声称精确绑定最终提交。文档中的`full-build.json`是较早一次编译结果，仅作历史保留。
