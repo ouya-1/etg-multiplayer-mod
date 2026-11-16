@@ -296,6 +296,52 @@ namespace EtgMultiplayer
                 "older sequence does not override an applied pending kill");
         }
 
+        private static void PendingOrdering()
+        {
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin { hosting = false, HasManualPeer = true };
+            EtgMultiplayerPlugin.Instance = client;
+            RoomHandler room = FixtureRoom(100, 200);
+            TalkDoerLite knight = FixtureObjects.TutorialKnight(room, "Wait For Fight End");
+            client.Use();
+            StaticReferenceManager.AllNpcs.Add(knight);
+            client.FixtureTick();
+            client.FixtureReceive(NpcTutorialWire.Write(new NpcTutorialKill { Sequence = 9, RoomX = 100, RoomY = 200 }, ProtocolRevision));
+            client.FixtureReceive(NpcTutorialWire.Write(new NpcTutorialKill { Sequence = 5, RoomX = 100, RoomY = 200 }, ProtocolRevision));
+            client.BindNpcTutorial(knight);
+            Check(knight.GetComponents<PlayMakerFSM>()[0].Fsm.EnemyKilledRequests == 1,
+                "stale pre-bind duplicate must not override newer pending");
+
+            EtgMultiplayerPlugin appliedClient = new EtgMultiplayerPlugin { hosting = false, HasManualPeer = true };
+            EtgMultiplayerPlugin.Instance = appliedClient;
+            RoomHandler appliedRoom = FixtureRoom(300, 400);
+            TalkDoerLite appliedKnight = FixtureObjects.TutorialKnight(appliedRoom, "Wait For Fight End");
+            appliedClient.Use();
+            StaticReferenceManager.AllNpcs.Add(appliedKnight);
+            appliedClient.FixtureTick();
+            appliedClient.FixtureReceive(NpcTutorialWire.Write(new NpcTutorialKill { Sequence = 31, RoomX = 300, RoomY = 400 }, ProtocolRevision));
+            appliedClient.FixtureReceive(NpcTutorialWire.Write(new NpcTutorialKill { Sequence = 32, RoomX = 300, RoomY = 400 }, ProtocolRevision));
+            Check(appliedClient.npcTutorialPending.Count == 0,
+                "newer packet after successful apply must not stay pending");
+            appliedClient.FixtureTick();
+            Check(appliedKnight.GetComponents<PlayMakerFSM>()[0].Fsm.EnemyKilledEdges == 1,
+                "successful apply remains terminal for the attempt");
+
+            EtgMultiplayerPlugin pendingClient = new EtgMultiplayerPlugin { hosting = false, HasManualPeer = true };
+            EtgMultiplayerPlugin.Instance = pendingClient;
+            RoomHandler pendingRoom = FixtureRoom(500, 600);
+            TalkDoerLite pendingKnight = FixtureObjects.TutorialKnight(pendingRoom, "Begin Fight");
+            pendingClient.Use();
+            StaticReferenceManager.AllNpcs.Add(pendingKnight);
+            pendingClient.FixtureTick();
+            pendingClient.FixtureReceive(NpcTutorialWire.Write(new NpcTutorialKill { Sequence = 7, RoomX = 500, RoomY = 600 }, ProtocolRevision));
+            pendingClient.FixtureReceive(NpcTutorialWire.Write(new NpcTutorialKill { Sequence = 8, RoomX = 500, RoomY = 600 }, ProtocolRevision));
+            pendingKnight.GetComponents<PlayMakerFSM>()[0].Fsm.SetState("Wait For Fight End");
+            pendingClient.FixtureTick();
+            Check(pendingKnight.GetComponents<PlayMakerFSM>()[0].Fsm.EnemyKilledRequests == 1
+                && pendingClient.npcTutorialPending.Count == 0,
+                "pending keeps only the newest legitimate sequence");
+        }
+
         private static void ReplicaDeathAndNonTutorial()
         {
             EtgMultiplayerPlugin client = new EtgMultiplayerPlugin { hosting = false, HasManualPeer = true };
@@ -407,6 +453,7 @@ namespace EtgMultiplayer
                 Case("wrong-identity", WrongIdentityStateAndOrigin);
                 Case("non-wait-state", NonWaitState);
                 Case("pending-until-wait", PendingUntilWait);
+                Case("pending-ordering", PendingOrdering);
                 Case("replica-and-nontutorial", ReplicaDeathAndNonTutorial);
                 Case("normal-room-clear", NormalRoomClear);
                 Case("same-room-unrelated", SameRoomUnrelatedDeath);

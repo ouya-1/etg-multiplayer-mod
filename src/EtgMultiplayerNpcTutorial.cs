@@ -81,15 +81,28 @@ namespace EtgMultiplayer
             if (!npcTutorialBindings.TryGetValue(id, out binding)
                 || binding.Npc == null || binding.Machine == null)
             {
-                npcTutorialPending[id] = value;
+                NpcTutorialKill held;
+                if (!npcTutorialPending.TryGetValue(id, out held)
+                    || unchecked((int)(value.Sequence - held.Sequence)) > 0)
+                    npcTutorialPending[id] = value;
                 return;
             }
             ApplyNpcTutorialKill(binding, value);
-            if (binding.AppliedSequence != 0
-                && unchecked((int)(value.Sequence - binding.AppliedSequence)) <= 0)
+            if (binding.AppliedSequence == value.Sequence)
+            {
                 npcTutorialPending.Remove(id);
-            else if (binding.AppliedSequence != value.Sequence)
-                npcTutorialPending[id] = value;
+                return;
+            }
+            NpcTutorialKill pending;
+            if (!npcTutorialPending.TryGetValue(id, out pending)
+                || unchecked((int)(value.Sequence - pending.Sequence)) > 0)
+            {
+                if (binding.AppliedSequence != 0
+                    && unchecked((int)(value.Sequence - binding.AppliedSequence)) <= 0) return;
+                if (binding.Machine.Fsm.ActiveState != null
+                    && binding.Machine.Fsm.ActiveState.Name == "Success") return;
+                if (binding.AppliedSequence != value.Sequence) npcTutorialPending[id] = value;
+            }
         }
 
         private static void ApplyNpcTutorialKill(NpcTutorialBinding binding, NpcTutorialKill value)
@@ -115,6 +128,13 @@ namespace EtgMultiplayer
                 NpcTutorialBinding binding;
                 if (!npcTutorialBindings.TryGetValue(pending.Key, out binding)
                     || binding.Npc == null || binding.Machine == null) continue;
+                if (binding.AppliedSequence != 0
+                    && unchecked((int)(pending.Value.Sequence - binding.AppliedSequence)) <= 0)
+                {
+                    if (completed == null) completed = new List<int>();
+                    completed.Add(pending.Key);
+                    continue;
+                }
                 ApplyNpcTutorialKill(binding, pending.Value);
                 if (binding.AppliedSequence != pending.Value.Sequence) continue;
                 if (completed == null) completed = new List<int>();

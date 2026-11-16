@@ -24,6 +24,7 @@ The fixture must model only the minimum native surface needed to execute those e
 7. **Normal room clear** — exercise ordinary `roomCleared`/`DeregisterEnemy` behavior without the tutorial packet. Assert the existing normal clear path is untouched; the new relay does not synthesize `enemyKilled` for ordinary room clear.
 8. **Wire shape** — exact 20 bytes, magic, opcode `0x6D`, two reserved bytes zero, current revision, nonzero sequence; reject wrong length, revision, opcode, reserved bytes and zero sequence.
 9. **Same-room unrelated death** — a non-player enemy in the tutorial room that is not the bound 007 `HostileObject` reaches `FinalizeDeath`. Assert no 0x6D packet; the actual `HostileObject` death still emits.
+10. **Pending ordering** — an older pre-bind packet must not replace a newer held one; after a successful apply, a newer packet must not remain pending and replay on a later attempt. The pending state is bounded to the newest legitimate sequence.
 
 ## Runner contract
 
@@ -32,7 +33,8 @@ The fixture must model only the minimum native surface needed to execute those e
 - Run each case in-process with deterministic time/frame inputs. No game process, deployment, release, save mutation, hash gate or receipt framework.
 - Record native Unity/PlayMaker, real transport/Steam/UDP, actual animation/dialogue/door chain and real tutorial run as explicit boundaries. A pass is scoped to the named state/apply path only.
 - Cleanup must remove generated source copies, compiler inputs and binaries while retaining the runner's log/result files.
-- `-IncludeMutations` runs negative controls for the same-room host trigger, state gate, sequence dedup, room key and held-pending consumption. The `pending-until-wait` positive control covers the early-packet/late-state sequence; it does not claim native PlayMaker scheduling.
+- `-IncludeMutations` runs negative controls for the same-room host trigger, state gate, sequence dedup, room key, held-pending consumption and the early-pending consumption. The `pending-until-wait` and `pending-ordering` positive controls cover the early-packet/late-state and sequence-order paths; they do not claim native PlayMaker scheduling.
+- Two additional ordering mutation drafts that removed a line of a multiline `if` were rejected by the fixture compilation gate rather than producing a behavioral red; they are not counted as valid negative controls. The positive `pending-ordering` test still exercises the actual product members.
 
 ## Evidence gaps this design does not close
 
