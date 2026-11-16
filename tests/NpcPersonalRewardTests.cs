@@ -17,7 +17,15 @@ namespace UnityEngine
     {
         public bool destroyed;
         public virtual string name { get; set; }
-        public static implicit operator bool(Object value) { return value != null && !value.destroyed; }
+        public static implicit operator bool(Object value)
+        {
+#if NPC_RAT_FIXTURE
+            Component component = value as Component;
+            return value != null && !value.destroyed && (component == null || component.gameObject == null || !component.gameObject.destroyed);
+#else
+            return value != null && !value.destroyed;
+#endif
+        }
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static T Instantiate<T>(T original, Vector3 position, Quaternion rotation) where T : Object
         {
@@ -54,7 +62,19 @@ namespace UnityEngine
         public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }
         public T[] GetComponents<T>() where T : class { return gameObject.GetComponents<T>(); }
         public T GetComponentInChildren<T>() where T : class { return GetComponent<T>(); }
-        public T GetComponentInParent<T>() where T : class { return GetComponent<T>(); }
+        public T GetComponentInParent<T>() where T : class
+        {
+#if NPC_RAT_FIXTURE
+            for (Transform parent = transform; parent != null; parent = parent.parent)
+            {
+                T found = parent.gameObject == null ? null : parent.gameObject.GetComponent<T>();
+                if (found != null) return found;
+            }
+            return null;
+#else
+            return GetComponent<T>();
+#endif
+        }
         public T[] GetComponentsInChildren<T>() where T : class
         {
             T component = GetComponent<T>(); return component == null ? new T[0] : new T[] { component };
@@ -67,7 +87,7 @@ namespace UnityEngine
         public Renderer renderer = new Renderer();
         public void StartCoroutine(IEnumerator routine) { if (routine.MoveNext()) Fixture.coroutines.Add(routine, this); }
     }
-    public class GameObject : Object
+    public partial class GameObject : Object
     {
         private static int next;
         public readonly int id = ++next;
@@ -110,15 +130,18 @@ namespace UnityEngine
                         }
                 copy.gameObject = result; result.components.Add(copy);
             }
+#if NPC_RAT_FIXTURE
+            Fixture.CloneRatFsm(result);
+#endif
             Fixture.spawnedObjects.Add(result);
             Chest chest = result.GetComponent<Chest>();
             if (chest != null) StaticReferenceManager.AllChests.Add(chest);
             return result;
         }
     }
-    public class Transform { public GameObject gameObject; public Transform parent; public Vector3 position, localPosition; }
+    public partial class Transform { public GameObject gameObject; public Transform parent; public Vector3 position, localPosition; }
     public class Renderer : Component { public bool enabled = true; }
-    public struct Vector2
+    public partial struct Vector2
     {
         public float x, y;
         public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
@@ -129,7 +152,7 @@ namespace UnityEngine
         public static Vector2 operator -(Vector2 first, Vector2 second) { return new Vector2(first.x - second.x, first.y - second.y); }
         public static implicit operator Vector3(Vector2 value) { return new Vector3 { x = value.x, y = value.y }; }
     }
-    public struct Vector3
+    public partial struct Vector3
     {
         public float x, y, z;
         public static Vector3 zero { get { return new Vector3(); } }
@@ -166,7 +189,7 @@ namespace UnityEngine
     }
 }
 public enum VectorConversions { Floor }
-public struct IntVector2
+public partial struct IntVector2
 {
     public int x, y;
     public IntVector2(int horizontal, int vertical) { x = horizontal; y = vertical; }
@@ -176,7 +199,7 @@ public struct IntVector2
     public Vector3 ToVector3() { return new Vector3 { x = x, y = y }; }
     public Vector2 ToVector2() { return new Vector2(x, y); }
 }
-public static class FixtureExtensions
+public static partial class FixtureExtensions
 {
     public static IntVector2 IntXY(this Vector3 value, VectorConversions mode) { return new IntVector2((int)value.x, (int)value.y); }
     public static Vector3 WithZ(this Vector3 value, float height) { value.z = height; return value; }
@@ -307,9 +330,9 @@ public partial class PlayerController : GameActor
     public void HandleItemPurchased(object value) { purchases++; }
     public void TriggerItemAcquisition() { }
 }
-public class PickupObject : BraveBehaviour
+public partial class PickupObject : BraveBehaviour
 {
-    public enum ItemQuality { COMMON, D, C, B, A, S }
+    public enum ItemQuality { EXCLUDED = -100, SPECIAL = -50, COMMON = 0, D, C, B, A, S }
     public int PickupObjectId;
     [NonSerialized] public bool IsBeingSold, HasBeenStatProcessed, HasProcessedStatMods, ClearIgnoredByRatFlagOnPickup;
     public bool IgnoredByRat, ItemSpansBaseQualityTiers;
@@ -317,7 +340,9 @@ public class PickupObject : BraveBehaviour
     public EncounterTrackable encounterTrackable;
     protected bool m_isBeingEyedByRat;
     protected Color m_alienPickupColor;
+#if !NPC_RAT_FIXTURE
     public void OnSharedPickup() { }
+#endif
     public bool ShouldBeDestroyedOnExistence(bool ignore = false) { return false; }
     public void HandleEncounterable(PlayerController player) { }
     public void HandleLootMods(PlayerController player) { }
@@ -426,7 +451,7 @@ public class MetronomeItem : PassiveItem { }
 public class Bloodthirst : Component { }
 public enum ChallengeModeType { None }
 public static class ChallengeManager { public static ChallengeModeType ChallengeModeType; }
-public class EncounterTrackable : UnityEngine.Object
+public partial class EncounterTrackable : UnityEngine.Object
 {
     public static bool SuppressNextNotification;
     public bool m_doNotificationOnEncounter;
@@ -473,17 +498,22 @@ public static class PickupObjectDatabase
     public static PickupObject GetById(int id) { PickupObject item; return items.TryGetValue(id, out item) ? item : null; }
 }
 public enum GungeonFlags { ITEMSPECIFIC_AMMONOMICON_COMPLETE }
-public enum TrackedStats { GUNS_PICKED_UP }
+public enum TrackedStats { GUNS_PICKED_UP, ITEMS_TAKEN_BY_RAT }
 public static class GlobalItemIds { public const int UnfinishedGun = 1, FinishedGun = 2, Key = 67; }
-public class GameStatsManager
+public partial class GameStatsManager
 {
     public static GameStatsManager Instance = new GameStatsManager();
     public static bool HasInstance { get { return true; } }
     public bool IsRainbowRun;
     public bool GetFlag(GungeonFlags flag) { return false; }
-    public void RegisterStatChange(TrackedStats stat, float value) { }
+    public void RegisterStatChange(TrackedStats stat, float value)
+    {
+#if NPC_RAT_FIXTURE
+        if (stat == TrackedStats.ITEMS_TAKEN_BY_RAT) ratThefts += value;
+#endif
+    }
 }
-public class RewardManager
+public partial class RewardManager
 {
     public Chest Synergy_Chest, S_Chest, A_Chest, B_Chest, C_Chest, D_Chest;
     public object BowlerNoteOtherSource, BowlerNoteChest, BowlerNoteMimic;
@@ -492,10 +522,10 @@ public class RewardManager
 }
 namespace Dungeonator
 {
-    public class RoomHandler
+    public partial class RoomHandler
     {
         public static List<object> unassignedInteractableObjects = new List<object>();
-        public class Area { public PrototypeDungeonRoom.RoomCategory PrototypeRoomCategory; }
+        public partial class Area { public PrototypeDungeonRoom.RoomCategory PrototypeRoomCategory; }
         public Area area = new Area();
         public Chest nearest;
         public readonly HashSet<Chest> interactables = new HashSet<Chest>();
@@ -508,7 +538,7 @@ namespace Dungeonator
         public IntVector2 GetBestRewardLocation(IntVector2 size, RewardLocationStyle style, bool giveChestBuffer) { return IntVector2.One; }
         public IntVector2 GetBestRewardLocation(IntVector2 size, Vector2 position) { return IntVector2.One; }
     }
-    public class Dungeon : MonoBehaviour { public DungeonData data = new DungeonData(); public int BossMasteryTokenItemId; }
+    public partial class Dungeon : MonoBehaviour { public DungeonData data = new DungeonData(); public int BossMasteryTokenItemId; }
     public class DungeonData
     {
         public RoomHandler Entrance = new RoomHandler();
@@ -524,10 +554,10 @@ namespace Dungeonator
     }
 }
 public class PrototypeDungeonRoom { public enum RoomCategory { NORMAL, SPECIAL } }
-public class GameManager
+public partial class GameManager
 {
     public enum GameType { SINGLE_PLAYER, COOP_2_PLAYER }
-    public enum LevelOverrideState { NONE, CHARACTER_PAST }
+    public enum LevelOverrideState { NONE, CHARACTER_PAST, FOYER, END_TIMES, TUTORIAL }
     public static GameManager Instance = new GameManager();
     public static bool HasInstance { get { return Instance != null; } }
     public bool IsFoyer, IsLoadingLevel;
@@ -550,7 +580,7 @@ public class Pixelator
     public static Pixelator Instance = new Pixelator();
     public void FadeToBlack(float delay) { Fixture.fades++; }
 }
-public class TalkDoerLite : Component
+public partial class TalkDoerLite : Component
 {
     public PlayerController TalkingPlayer;
     public Sprite sprite = new Sprite();
@@ -559,14 +589,16 @@ public class TalkDoerLite : Component
 namespace HutongGames.PlayMaker.Actions
 {
     public class FsmInt { public int Value; }
-    public class Fsm { public string Name; }
-    public class FsmState { public string Name; }
+    public partial class Fsm { public string Name; }
+    public partial class FsmState { public string Name; }
     public class FsmStateAction
     {
         public GameObject Owner;
         public Fsm Fsm = new Fsm();
         public FsmState State = new FsmState();
         public bool finished;
+        public virtual void Awake() { }
+        public virtual void OnLateUpdate() { }
         public virtual void OnEnter() { }
         public void Finish() { finished = true; }
     }
@@ -588,6 +620,13 @@ namespace HutongGames.PlayMaker.Actions
         public Vector2 spawnOffset;
     }
     public class TestCoopMode : FsmStateAction { }
+    public partial class ThievingRatGrabby : FsmStateAction
+    {
+        public PickupObject TargetObject;
+#if !NPC_RAT_FIXTURE
+        private IEnumerator HandleGrabby() { yield break; }
+#endif
+    }
 }
 public class ShopItemController { public void Interact(PlayerController player) { } }
 public class BasicInteractItemGiver { public void Interact(PlayerController player) { } }
@@ -770,7 +809,7 @@ namespace EtgMultiplayer
     {
         public static EtgMultiplayerPlugin Instance;
         public bool sessionStarted = true, IsClient, spawningSharedPickup, droppingGunSoulIntoPile, hosting;
-        public bool localDowned, settlementPending, settlementFinalized, ClientRecoveryBlocked, CheckpointLocalBlocked;
+        public bool localDowned, localCloneWaiting, settlementPending, settlementFinalized, ClientRecoveryBlocked, CheckpointLocalBlocked;
         public bool applyingPickupGrant, pendingStartSeen, replayingEnvironment, coopChestMode, replayingCoopChestBreak;
         public float followLoadTimer = -1;
         public object clientLoadingFloor;
@@ -1099,7 +1138,7 @@ namespace EtgMultiplayer
         public static bool CoopChestGlitchGhost(PlayerController player) { return false; }
     }
 }
-public static class Fixture
+public static partial class Fixture
 {
     public static int checks, failures, errors, revivals, rainbowNative, coopVisuals, fuseChecks;
     public static int deserializations;
@@ -1938,6 +1977,12 @@ public static class Fixture
                 NamedDaveGifts(false, "NPC_Monster_Manuel", "Tutorial Knight Intro FSM", "Set Mode");
                 NamedDaveGifts(true, "NPC_Monster_Manuel", "Tutorial Knight Intro FSM", "Set Mode");
             }
+#if NPC_RAT_FIXTURE
+            else if (selectedCase == "rat")
+            {
+                RatRewards(args[0]);
+            }
+#endif
             else if (selectedCase == "all")
             {
                 Services(false); Services(true); OtherSources(false); OtherSources(true); Carry(false); Carry(true);
