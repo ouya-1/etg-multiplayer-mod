@@ -1,6 +1,6 @@
 # 玩家丢武器、丢道具与共享审查
 
-起始基线 main `7339027c`，本轮基线`959d3714`，wire255 / compat316。任务是通读项目相关入口、原生机制、网络、恢复与展示，找出确定的错误、不一致、浪费和退役内容；八票、#1203/PR1204及#1205/PR1206已合关，后者保2/3且runner清理BLOCKED。#1208入口等待已完成限定验证待PR，#1209旧入口退役待交付。本轮不实机、不部署发行，正式安装271、发行315保持。
+起始基线 main `7339027c`，本轮基线`959d3714`，wire255 / compat316。任务是通读项目相关入口、原生机制、网络、恢复与展示，找出确定的错误、不一致、浪费和退役内容；八票、#1203/PR1204、#1205/PR1206及#1208/PR1210已合关，存心保2/3且runner清理BLOCKED。#1209旧入口退役已完成限定验证待PR合入。本轮不实机、不部署发行，正式安装271、发行315保持。
 
 父游戏目录 `AGENTS.md` 当前缺失；使用 PowerShell 7 / 禁profile，现有CodeGraph优先导航，旧索引以当前源码复核。已fetch并安全快进到最新main；原未提交codegraph.json、历史证据、OFFLINE_FAST文件保留。两份与新main同名的原untracked测试移至 `%TEMP%/etg-drop-share-20261117-preserved`，保原件供人工比较，不覆盖或暂存。
 
@@ -20,7 +20,8 @@ Gitea最初分页读完52张开放Issue、全状态功能票15页、0开放PR、
 | #1198 / PR1201 已合关 | 空待撤回及空待物化表先分配List后判断空。均在快照前直接返回 | 2/2，仅源码/离线。真实撤回V04 48/0、销售/物化相邻116/0；main撤回48/0。非空次数/间隔/预算/游标保持，不称GC/FPS收益 |
 | #1203 / PR1204 已合关 | CreateSharedPickup无任何调用；RegisterHostPickup只有两个四人夹具反射调用。删两个包装，夹具直接调用owner核心 | 产品526/0错103警告；R1夹具77/0错12警告，独立静核接受；实机未验 |
 | #1205 / PR1206已合 | 可选存心不同txn可重复消费同一地面心。主机先确认活动未领取HealthPickup再记账/提交；网络交互缺netId不伪装native delta，真实原生0-ID对账保持 | 补正后独立当前80/0、实际修前a728373c为80/3、旧协议76/10；零ID原生对账三组均成立。产品526/0错103警告，静核接受；runner清理BLOCKED，保2/3、实机未验 |
-| #1208 待PR合入 | 满active栏连续领取两件时，首次Drop尚未落地使第二次Drop前保存被拒；原生100次后仍入包，再进入容量无界循环。客机首次acquisition在Instantiate/attempted前等待pendingLocalDrops清空，已取得收据及主机保持 | 独立当前15/0，实际修前959d3714为15/6，其中三项后续因有界停止未观察；真实Drop/Persist门和原生容量链。相邻90/0+九变异、个人62/0、NPC528/0；产品526源0错103警告，实机未验 |
+| #1208 / PR1210已合关 | 满active栏连续领取两件时，首次Drop尚未落地使第二次Drop前保存被拒；原生100次后仍入包，再进入容量无界循环。客机首次acquisition在Instantiate/attempted前等待pendingLocalDrops清空，已取得收据及主机保持 | 3/3限定离线：独立当前15/0，实际修前959d3714为15/6，其中三项后续因有界停止未观察；真实Drop/Persist门和原生容量链。相邻90/0+九变异、个人62/0、NPC528/0；产品526源0错103警告，实机未验 |
+| #1209 待PR合入 | 删除无消费者的ChestCarry诊断/测试包装、对应日志字段及两项旧style文案访问器，共七方法一字段；真实DescribeRemove日志及JSON配置字段保持 | 2/2纯退役：独立静核接受，完整526源0错103警告、缓存56/0、详情54/0；合并1210后的最终组合编译同结果。详情临时CS/EXE清理被审批拒绝，保BLOCKED；实机未验 |
 
 首轮1186正控316/1：Reset测试仍误要求已完成项继续排队等待自主ACK，违背既有主机重发终态触发补ACK合同。仅更正夹具队列5→3及文字，产品未因此改变；保留该FAILED。修前负控两轮均316/63，无编译错误或测试异常，不把预期失败写成产品通过。原组合编译读未提交工作树，只证明当时源码；合入后另从干净main `e273d49f`完整编译526源、63资源、18引用，0错误103警告，独占临时编译输出已清。[轻量回执](evidence-drop-sharing-20261117/main-final-build.json)。
 
@@ -48,7 +49,9 @@ Gitea最初分页读完52张开放Issue、全状态功能票15页、0开放PR、
 
 [完整编译](evidence-drop-sharing-20261117/active-overflow-build.json)、[默认领取90项及九变异](evidence-drop-sharing-20261117/active-overflow-acquisition.json)、[个人份额62项](evidence-drop-sharing-20261117/active-overflow-personal.json)、[NPC350+178项](evidence-drop-sharing-20261117/active-overflow-npc.json)通过。编写者首两次夹具编译失败分别为参数展开CS2007、遗漏System.Text导致CS0103，修的是夹具，旧日志保留；正式独立编译均0。所有本票新输出由现役runner清掉生成源码/二进制，仅留日志报告；未重试此前被拒清理。
 
-NPC交易、奖励、售卖、恢复、重连/离局与枪魂的限定跨文件静核完成，未发现新的确定owner绕过。#1205以补正后的独立三版行为结果为准，保2/3与清理BLOCKED。撤回正常触发仍UNKNOWN：未找到正ACK时escrow回库存的第一环；正常CeaseAttack/ForceDropGun先出库存，ForceThrowGun仅测试fallback、回旋镖仅加Mover，同进程恢复复用原escrow。普通商店调用GivePrefabToPlayer，满栏掉出的是旧active，不能套TryGive的商品Spew分支；前述商品被全员分发推论已反驳。连续active领取组合由#1208处理，#1209仅退役无消费者入口，剩余待交付。
+#1209候选`f382bdac`全树消费者与提取分隔独核接受；[独立编译](evidence-drop-sharing-20261117/dead-entries-build.json)、[缓存恢复](evidence-drop-sharing-20261117/dead-entries-carry.json)、[详情](evidence-drop-sharing-20261117/dead-entries-details.json)分别0错103警告、56/0、54/0。正常合并1210形成`d200d0bf`后，[最终组合编译](evidence-drop-sharing-20261117/dead-entries-final-build.json)仍526源0错103警告。不是像素/实机验收。详情旧runner未自行清理，核绝对输出、祖先无重解析、属主、0活消费者及真实依赖后，删除本轮CS/EXE被自动审批于CreateProcess阶段以`blocked by policy`拒绝；命令未执行，没有拆项/换方法重试。保留`%TEMP%/etgm1209-dropinfo-ba846b1330a044599a5635867fdda08a`，其他本票生成物已由现役入口清除。
+
+NPC交易、奖励、售卖、恢复、重连/离局与枪魂的限定跨文件静核完成，未发现新的确定owner绕过。#1205以补正后的独立三版行为结果为准，保2/3与清理BLOCKED。撤回正常触发仍UNKNOWN：未找到正ACK时escrow回库存的第一环；正常CeaseAttack/ForceDropGun先出库存，ForceThrowGun仅测试fallback、回旋镖仅加Mover，同进程恢复复用原escrow。普通商店调用GivePrefabToPlayer，满栏掉出的是旧active，不能套TryGive的商品Spew分支；前述商品被全员分发推论已反驳。连续active领取组合已由#1208合入修复，#1209仅退役无消费者入口，待PR合入后本次源码审查交付收口。
 
 收尾独核确认普通枪/active/passive的原生owned状态及Drop hooks接入一致。普通物在落地前入坑会沿原生FallIntoPit销毁，不产生共享packet；重要物沿原生重生路径。当前没有“所有入坑物必须返还/共享”的产品承诺，保留原生语义，不凭此加拦截。真实投枪物理、入坑时序及Drop前保存到落地之间的跨进程恢复仍未验；源码审查收尾不代全产品验收。
 
