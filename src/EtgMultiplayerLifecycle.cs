@@ -1412,6 +1412,7 @@ namespace EtgMultiplayer
             RescueChannel channel;
             if (!rescueChannels.TryGetValue(rescuer, out channel) || channel.target != target || channel.death != death)
             {
+                CancelRescueChannel(rescuer, LifeReasonRescuerLost);
                 channel = new RescueChannel();
                 channel.target = target;
                 channel.death = death;
@@ -1494,6 +1495,7 @@ namespace EtgMultiplayer
         private void TickHostRescues(float dt)
         {
             foreach (CoopLife life in coopLives.Values) { life.progress = 0f; life.rescuer = -1; }
+            if (rescueChannels.Count == 0) return;
             foreach (KeyValuePair<int, RescueChannel> pair in new List<KeyValuePair<int, RescueChannel>>(rescueChannels))
             {
                 RescueChannel channel = pair.Value;
