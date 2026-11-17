@@ -10,6 +10,11 @@ namespace UnityEngine
 {
     public class Object
     {
+#if ACTIVE_DROP_PENDING
+        private static int nextId;
+        private readonly int instanceId = ++nextId;
+        public int GetInstanceID() { return instanceId; }
+#endif
         public bool destroyed;
         public static bool operator ==(Object a, Object b) { return (ReferenceEquals(a, null) || a.destroyed) ? (ReferenceEquals(b, null) || b.destroyed) : ReferenceEquals(a, b); }
         public static bool operator !=(Object a, Object b) { return !(a == b); }
@@ -19,6 +24,9 @@ namespace UnityEngine
         public static void Destroy(Object o) { if (ReferenceEquals(o, null)) return; o.destroyed = true; GameObject go = o as GameObject; if (!ReferenceEquals(go, null) && !ReferenceEquals(go.item, null)) go.item.destroyed = true; }
         public static GameObject Instantiate(GameObject o, Vector3 p, Quaternion q)
         {
+#if ACTIVE_DROP_PENDING
+            Fixture.instantiateCalls++;
+#endif
             PickupObject item = o.item is Gun ? (PickupObject)new Gun() : o.item is PlayerItem ? new PlayerItem() : (PickupObject)new PassiveItem();
             item.PickupObjectId = o.item.PickupObjectId;
             item.HasBeenStatProcessed = o.item.HasBeenStatProcessed;
@@ -47,7 +55,7 @@ namespace UnityEngine
         public T[] GetInterfaces<T>() { return new T[0]; }
         public void SetActive(bool value) { if (value && Fixture.activate != null) Fixture.activate(); }
     }
-    public class Transform { public Transform parent; public Vector3 localPosition; public GameObject gameObject; }
+    public class Transform { public Transform parent; public Vector3 localPosition, position; public GameObject gameObject; }
     public class Component : Object
     {
         public GameObject gameObject = new GameObject();
@@ -60,6 +68,10 @@ namespace UnityEngine
         public Vector3(float x, float y, float z) { }
         public static Vector3 zero { get { return new Vector3(); } }
         public static Vector3 operator -(Vector3 value) { return value; }
+#if ACTIVE_DROP_PENDING
+        public static Vector3 operator +(Vector3 first, Vector3 second) { return first; }
+        public static Vector2 operator -(Vector3 first, Vector3 second) { return new Vector2(); }
+#endif
     }
     public struct Quaternion { public static Quaternion identity { get { return new Quaternion(); } } }
     public static class Mathf
@@ -70,7 +82,21 @@ namespace UnityEngine
         public static int Min(int first, int second) { return Math.Min(first, second); }
         public static int Max(int first, int second) { return Math.Max(first, second); }
         public static float Min(float first, float second) { return Math.Min(first, second); }
+#if ACTIVE_DROP_PENDING
+        public static float Max(float first, float second) { return Math.Max(first, second); }
+#endif
     }
+#if ACTIVE_DROP_PENDING
+    public struct Vector2
+    {
+        public float x, y;
+        public static Vector2 down { get { return new Vector2(); } }
+        public Vector3 ToVector3ZUp() { return Vector3.zero; }
+        public static implicit operator Vector2(Vector3 value) { return new Vector2(); }
+    }
+    public static class Time { public static float unscaledTime; }
+    public static class Debug { public static void Log(string text) { } public static void LogError(string text) { } }
+#endif
 }
 public static class Fixture
 {
@@ -78,7 +104,14 @@ public static class Fixture
     public static bool suppressPickup, suppressAdd, suppressActive;
     public static Gun fakeReturn;
     public static int pickupCalls, addCalls;
-    public static void Reset() { stats = activate = beforePickup = afterPickup = gain = apply = count = null; suppressPickup = suppressAdd = suppressActive = false; fakeReturn = null; pickupCalls = addCalls = 0; }
+#if ACTIVE_DROP_PENDING
+    public static int instantiateCalls;
+#endif
+    public static void Reset() { stats = activate = beforePickup = afterPickup = gain = apply = count = null; suppressPickup = suppressAdd = suppressActive = false; fakeReturn = null; pickupCalls = addCalls = 0;
+#if ACTIVE_DROP_PENDING
+        instantiateCalls = 0;
+#endif
+    }
     public static bool PickupPrefix() { pickupCalls++; if (beforePickup != null) beforePickup(); return !suppressPickup; }
     public static bool AddPrefix(ref Gun __result) { addCalls++; if (!suppressAdd) return true; __result = fakeReturn; return false; }
     public static bool ActivePrefix() { return !suppressActive; }
@@ -90,11 +123,18 @@ public class PickupObject : Component
     public int deserializations;
     public virtual void MidGameDeserialize(List<object> values) { deserializations++; }
     public PickupObject() { gameObject.item = this; }
+#if ACTIVE_DROP_PENDING
+    public string name = "fixture", DisplayName = "fixture";
+    public bool IsBeingSold;
+    public virtual void MidGameSerialize(List<object> values) { }
+#endif
     [MethodImpl(MethodImplOptions.NoInlining)] public virtual void Pickup(PlayerController p) { }
 }
 public partial class Gun : PickupObject
 {
+#if !ACTIVE_DROP_PENDING
     public string name = "fixture";
+#endif
     public bool HasBeenPickedUp, HasEverBeenAcquiredByPlayer, reject, IsFiring;
     public bool m_isThrown, m_isBeingEyedByRat;
     public object m_alienPickupColor;
@@ -132,7 +172,7 @@ public class PassiveItem : PickupObject
     public StatModifier[] passiveStatModifiers = new StatModifier[0];
     [MethodImpl(MethodImplOptions.NoInlining)] public override void Pickup(PlayerController p) { p.passiveItems.Add(this); p.stats.RecalculateStats(p); if (Fixture.afterPickup != null) Fixture.afterPickup(); }
 }
-public class PlayerItem : PickupObject
+public partial class PlayerItem : PickupObject
 {
     public bool ForceAsExtant, canStack;
     protected bool m_pickedUpThisRun;
@@ -141,6 +181,17 @@ public class PlayerItem : PickupObject
     public bool IsCurrentlyActive;
     public int numberOfUses = 1;
     public StatModifier[] passiveStatModifiers = new StatModifier[0];
+#if ACTIVE_DROP_PENDING
+    public int m_baseSpriteID;
+    public bool m_pickedUp;
+    public Action OnPreDropEvent;
+    public float remainingDamageCooldown, remainingTimeCooldown;
+    public int remainingRoomCooldown;
+    protected virtual void OnPreDrop(PlayerController player) { }
+    public void ResetSprite() { }
+    public void CopyStateFrom(PlayerItem source) { }
+    public bool CanActuallyBeDropped(PlayerController player) { return true; }
+#endif
     [MethodImpl(MethodImplOptions.NoInlining)] public override void Pickup(PlayerController p) { p.GetEquippedWith(this); if (Fixture.afterPickup != null) Fixture.afterPickup(); }
 }
 public class TeleporterPrototypeItem : PlayerItem { }
@@ -245,7 +296,15 @@ public partial class PlayerController : GameActor
     public PlayerController() { inventory = new GunInventory { m_owner = this }; }
     public void RemoveActiveItemAt(int i) { activeItems.RemoveAt(i); }
     public void StopCoroutine(object o) { }
+#if ACTIVE_DROP_PENDING
+    public int maxActiveItemsHeld;
+    public List<int> startingActiveItemIds = new List<int>();
+    public Vector3 unadjustedAimPoint;
+    public readonly FixtureSprite sprite = new FixtureSprite();
+    public RoomHandler CurrentRoom;
+#else
     public void DropActiveItem(PlayerItem item) { activeItems.Remove(item); }
+#endif
     public void PlayEffectOnActor(GameObject go, Vector3 offset) { }
 }
 public class GameManager
@@ -258,11 +317,44 @@ public class GameManager
     public GameType CurrentGameType;
     public PlayerController PrimaryPlayer;
     public static bool AUDIO_ENABLED;
+#if ACTIVE_DROP_PENDING
+    public bool IsFoyer, IsLoadingLevel;
+#endif
     public enum LevelOverrideState { NONE, END_TIMES, CHARACTER_PAST, TUTORIAL }
     public LevelOverrideState CurrentLevelOverrideState;
     public static void BroadcastRoomTalkDoerFsmEvent(string s) { }
 }
-public static class RoomHandler { public static List<PickupObject> unassignedInteractableObjects = new List<PickupObject>(); }
+public class RoomHandler
+{
+    public static List<PickupObject> unassignedInteractableObjects = new List<PickupObject>();
+#if ACTIVE_DROP_PENDING
+    public readonly FixtureRoomArea area = new FixtureRoomArea();
+#endif
+}
+#if ACTIVE_DROP_PENDING
+public class FixtureSprite { public Vector2 WorldCenter; }
+public class FixtureRoomArea { public PrototypeDungeonRoom.RoomCategory PrototypeRoomCategory; }
+public class PrototypeDungeonRoom { public enum RoomCategory { NORMAL, SPECIAL } }
+public class RobotUnlockTelevisionItem : PlayerItem { }
+public class SilencerItem : PickupObject { }
+public class NPCCellKeyItem : PickupObject { }
+public static class ArkController { public static bool IsResettingPlayers; }
+public class DebrisObject : Component
+{
+    public bool Static, HasBeenTriggered;
+    public Action OnGrounded;
+    public T GetComponentInChildren<T>() where T : class { return gameObject.item as T; }
+    public void Land() { Static = HasBeenTriggered = true; if (OnGrounded != null) OnGrounded(); }
+}
+public static class LootEngine
+{
+    public static DebrisObject SpawnItem(GameObject source, Vector3 position, Vector2 direction, float force)
+    {
+        GameObject clone = UnityEngine.Object.Instantiate(source);
+        return new DebrisObject { gameObject = clone };
+    }
+}
+#endif
 public enum TrackedStats { GUNS_PICKED_UP }
 public class GameStatsManager { public static GameStatsManager Instance = new GameStatsManager(); public void RegisterStatChange(TrackedStats s, float f) { } }
 public static class PileOfDarkSoulsPickup { public static bool IsPileOfDarkSoulsPickup; }
@@ -286,7 +378,10 @@ namespace EtgMultiplayer
         private uint sessionEpoch = 1;
         private int myFloor = 1, hostFloorCounter = 1, applied, counted;
         private bool throwApply;
+#if !ACTIVE_DROP_PENDING
         private static int EquipmentKind(PickupObject p) { return p is Gun ? 1 : p is PassiveItem ? 2 : 3; }
+        private readonly Dictionary<int, object> pendingLocalDrops = new Dictionary<int, object>();
+#endif
         private static void ObserveApplyPrefix(EtgMultiplayerPlugin __instance)
         {
             __instance.applied++;
@@ -295,7 +390,16 @@ namespace EtgMultiplayer
         private static void ObserveApplyPostfix() { if (Fixture.apply != null) Fixture.apply(); }
         private void LogBoth(string message) { }
         private void CountMasteryTokenPickup(PlayerController p, PickupState s) { counted++; if (Fixture.count != null) Fixture.count(); }
-        private void ReportNpcInteractionError(Exception e) { }
+        private void ReportNpcInteractionError(Exception error)
+        {
+#if ACTIVE_DROP_PENDING
+            if (error is BoundedActiveLoopStop)
+            {
+                boundedStopCaught++;
+                Console.WriteLine("BOUNDED_ACTIVE_LOOP_STOP caughtByProduct=" + boundedStopCaught);
+            }
+#endif
+        }
         private static int checks, failures;
         private static void Check(bool ok, string name) { checks++; if (!ok) failures++; Console.WriteLine((ok ? "PASS " : "FAIL ") + name); }
         private static EtgMultiplayerPlugin Fresh()
@@ -318,8 +422,12 @@ namespace EtgMultiplayer
                 h.Patch(AccessTools.Method(typeof(EtgMultiplayerPlugin), "ApplyPickupState"),
                     prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveApplyPrefix"),
                     postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveApplyPostfix"));
+#if ACTIVE_DROP_PENDING
+                RunActiveDropPending(h);
+#else
                 Run();
                 RunAcquiredState();
+#endif
             }
             catch (Exception e) { failures++; Console.WriteLine("UNHANDLED " + e); }
             Console.WriteLine("PICKUP-ACQUISITION checks=" + checks + " failures=" + failures);
@@ -575,6 +683,196 @@ namespace EtgMultiplayer
                     kind + " recovery restores inventory flag and applicable active cooldowns and uses");
             }
         }
+#if ACTIVE_DROP_PENDING
+        private const uint Magic = 0x4D475445;
+        private const byte ProtocolRevision = 255;
+        private const int NpcJailKeyId = 392;
+        private bool droppingGunSoulIntoPile, localDowned, settlementPending, settlementFinalized, CheckpointLocalBlocked;
+        private bool ClientRecoveryBlocked, spawningSharedPickup, pendingStartSeen, shareKeyConsumed;
+        private bool recoveryRuntimeEnabled = true, applyingRecovery, npcWinchesterRewardAdvancing;
+        private int npcShopPurchasing, lastFollowedFloor = 1, nextDropId = 1;
+        private float followLoadTimer = -1f, clientRecoveryTimer;
+        private object clientLoadingFloor, currentFloorDescriptor = new object();
+        private byte mySlot = 1;
+        private Guid participantId = Guid.NewGuid();
+        private readonly object manualPeer = new object();
+        private string clientRecoveryPath = "fixture-memory", recoveryError;
+        private byte[] lastClientJournalBytes;
+        private long clientRecoveryWrites, dropRejectedByGateTotal, localDropsObserved;
+        private int dropGateLogCount, localDropLogCount, writeCalls, sends;
+        private readonly Dictionary<int, object> netPickupsByObject = new Dictionary<int, object>();
+        private readonly Dictionary<int, PendingDrop> pendingDrops = new Dictionary<int, PendingDrop>();
+        private sealed class Vitals { public uint sequence = 1; }
+        private readonly Vitals localVitals = new Vitals();
+        private sealed class ClientRecoveryJournal { public bool ended; public int[] activeIds; public int escrowCount; }
+        private ClientRecoveryJournal availableClientJournal;
+        private static bool ReadShareKey(bool down) { return false; }
+        private object PrivatePickupToShare() { return null; }
+        private bool RegisterNpcPersonalMimicDrop(PickupObject pickup) { return false; }
+        private void TraceNpcRewardOrigin(PickupObject pickup, string reason, DebrisObject debris) { }
+        private void HandleNpcRewardGrounded(PickupObject pickup, DebrisObject debris, ref bool handled) { }
+        private void FlushNpcRewardReceipt(PickupObject pickup) { }
+        private bool IsPersonalBossDrop(PickupObject pickup, PickupState state) { return false; }
+        private void RegisterPersonalWorldLoot(PickupObject pickup, PickupState state, bool boss) { }
+        private void RegisterOwnedHostPickup(int id, PickupObject pickup, Guid owner) { }
+        private void DestroyGroundPickup(PickupObject pickup, string reason) { UnityEngine.Object.Destroy(pickup); }
+        private void DetachPickupInteraction(PickupObject pickup) { }
+        private byte[] WrapRunPacket(byte[] packet) { return packet; }
+        private void SendTo(byte[] packet, object peer) { sends++; }
+        private bool CanCreateEnemyDummies() { return true; }
+        private Guid ParticipantForSlot(int slot) { return participantId; }
+        private bool QuarantineInvalidEscrows() { return false; }
+        private void SetRecoveryError(string error) { recoveryError = error; }
+        private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
+        private ClientRecoveryJournal CaptureClientJournal()
+        {
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            List<int> ids = new List<int>();
+            foreach (PlayerItem item in player.activeItems) ids.Add(item.PickupObjectId);
+            return new ClientRecoveryJournal { activeIds = ids.ToArray(), escrowCount = pendingDrops.Count };
+        }
+        private byte[] EncodeClientJournal(ClientRecoveryJournal journal)
+        {
+            using (System.IO.MemoryStream stream = new System.IO.MemoryStream())
+            using (System.IO.BinaryWriter writer = new System.IO.BinaryWriter(stream))
+            {
+                writer.Write(journal.activeIds.Length);
+                foreach (int id in journal.activeIds) writer.Write(id);
+                writer.Write(journal.escrowCount);
+                return stream.ToArray();
+            }
+        }
+        private void WriteRecoveryFile(string path, byte kind, byte[] bytes) { writeCalls++; }
+        private sealed class BoundedActiveLoopStop : Exception { }
+        private static int blockedBeforeOverflow, blockedDuringOverflow, successfulDrops, boundedStopCaught;
+        private static int blockedOverflowCount;
+        private static PlayerItem blockedOverflowItem;
+        private static bool overflowInventoryStable;
+        private static bool inCapacityOverflow, boundedLoopObserved;
+        private static void CapacityObserve(PlayerController __instance)
+        {
+            if (__instance.activeItems.Count > 2) inCapacityOverflow = true;
+        }
+        private static void DropObserve(PlayerController __instance, PlayerItem __0, DebrisObject __result)
+        {
+            if (__result != null) { successfulDrops++; return; }
+            if (!__instance.activeItems.Contains(__0)) return;
+            if (!inCapacityOverflow) { blockedBeforeOverflow++; return; }
+            if (blockedDuringOverflow == 0)
+            {
+                blockedOverflowCount = __instance.activeItems.Count;
+                blockedOverflowItem = __0;
+            }
+            else if (blockedOverflowCount != __instance.activeItems.Count || !ReferenceEquals(blockedOverflowItem, __0))
+                overflowInventoryStable = false;
+            blockedDuringOverflow++;
+            if (blockedDuringOverflow == 3)
+            {
+                boundedLoopObserved = true;
+                Console.WriteLine("BOUNDED_ACTIVE_LOOP beforeOverflow=" + blockedBeforeOverflow
+                    + " overflowRejected=" + blockedDuringOverflow + " count=" + __instance.activeItems.Count
+                    + " capacity=2 inventoryStable=" + overflowInventoryStable);
+                throw new BoundedActiveLoopStop();
+            }
+        }
+        private static EtgMultiplayerPlugin ActiveScene(bool client)
+        {
+            EtgMultiplayerPlugin plugin = Fresh();
+            plugin.IsClient = client;
+            PlayerController player = new PlayerController { MAX_ITEMS_HELD = 2 };
+            GameManager.Instance.PrimaryPlayer = player;
+            blockedBeforeOverflow = blockedDuringOverflow = successfulDrops = boundedStopCaught = 0;
+            blockedOverflowCount = 0; blockedOverflowItem = null; overflowInventoryStable = true;
+            inCapacityOverflow = boundedLoopObserved = false;
+            for (int index = 0; index < 2; index++)
+            {
+                PlayerItem original = new PlayerItem { PickupObjectId = 200 + index };
+                if (!plugin.TryAcquireSharedEquipment(State(original), original, player))
+                    throw new InvalidOperationException("Initial inventory was not acquired normally.");
+            }
+            return plugin;
+        }
+        private static void RunActiveDropPending(Harmony harmony)
+        {
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), "DropActiveItem"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EquipmentDropAllowedPrefix"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EquipmentDroppedPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), "DropActiveItem"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DropObserve"));
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), "UpdateInventoryMaxItems"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CapacityObserve"));
+            EtgMultiplayerPlugin plugin = ActiveScene(true);
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            Check(player.activeItems.Count == 2 && plugin.pendingLocalDrops.Count == 0,
+                "active pending setup owns two normally acquired items");
+            PlayerItem first = new PlayerItem { PickupObjectId = 210 }, second = new PlayerItem { PickupObjectId = 211 };
+            PickupState firstState = State(first), secondState = State(second);
+            Check(plugin.TryAcquireSharedEquipment(firstState, first, player) && player.activeItems.Count == 2,
+                "active pending first replacement completes at capacity two");
+            Check(successfulDrops == 1 && plugin.pendingLocalDrops.Count == 1 && plugin.writeCalls == 1,
+                "active pending native first drop saves then creates airborne pending");
+            int calls = Fixture.pickupCalls;
+            Check(!plugin.PersistClientRecovery() && plugin.writeCalls == 1,
+                "active pending real persistence refuses while airborne");
+            bool secondComplete = plugin.TryAcquireSharedEquipment(secondState, second, player);
+            PickupAcquisition attempt = plugin.pickupAcquisitions[secondState];
+            Check(!secondComplete && !attempt.attempted && Fixture.pickupCalls == calls && !second.destroyed,
+                "active pending second acquisition defers before native");
+            Check(player.activeItems.Count == 2 && !boundedLoopObserved && blockedBeforeOverflow == 0,
+                "active pending capacity stays bounded without blocked loop");
+            Check(!plugin.applyingPickupGrant && pickupAcquisition == null && !attempt.busy,
+                "active pending deferral releases acquisition scope");
+            PickupObjectDatabase.source = second;
+            int clones = Fixture.instantiateCalls;
+            Check(!plugin.TryAcquireSharedEquipment(secondState, null, player) && !attempt.attempted
+                && Fixture.pickupCalls == calls && Fixture.instantiateCalls == clones,
+                "active pending null pickup defers before instantiate on same receipt");
+            if (!boundedLoopObserved)
+            {
+                LocalDrop airborne = new List<LocalDrop>(plugin.pendingLocalDrops.Values)[0];
+                airborne.debris.Land();
+                Check(plugin.pendingLocalDrops.Count == 0 && plugin.pendingDrops.Count == 1
+                    && plugin.pendingDrops[1].durable && plugin.sends == 1 && plugin.writeCalls == 2,
+                    "active pending landing persists escrow before send");
+                Check(plugin.TryAcquireSharedEquipment(secondState, second, player) && player.activeItems.Count == 2
+                    && Fixture.pickupCalls == calls + 1 && plugin.pendingLocalDrops.Count == 1,
+                    "active pending same deferred receipt acquires after landing");
+                calls = Fixture.pickupCalls;
+                Check(plugin.TryAcquireSharedEquipment(secondState, null, player) && Fixture.pickupCalls == calls,
+                    "active pending completed receipt remains usable with new airborne drop");
+            }
+            else
+            {
+                Console.WriteLine("NOT_OBSERVED_AFTER_BOUNDED_STOP landing persists escrow; deferred receipt resumes; completed receipt replays.");
+                Check(false, "active pending landing persists escrow before send");
+                Check(false, "active pending same deferred receipt acquires after landing");
+                Check(false, "active pending completed receipt remains usable with new airborne drop");
+            }
+
+            plugin = ActiveScene(true); player = GameManager.Instance.PrimaryPlayer;
+            first = new PlayerItem { PickupObjectId = 220 }; firstState = State(first);
+            plugin.throwApply = true;
+            Check(!plugin.TryAcquireSharedEquipment(firstState, first, player)
+                && plugin.pickupAcquisitions[firstState].attempted && plugin.pendingLocalDrops.Count == 1,
+                "active pending inserted receipt waits only for state application");
+            calls = Fixture.pickupCalls;
+            plugin.throwApply = false;
+            Check(plugin.TryAcquireSharedEquipment(firstState, null, player) && Fixture.pickupCalls == calls
+                && player.activeItems.Contains(first) && player.activeItems.Count == 2,
+                "active pending attempted receipt retries state with airborne drop");
+
+            plugin = ActiveScene(false); player = GameManager.Instance.PrimaryPlayer;
+            first = new PlayerItem { PickupObjectId = 230 }; second = new PlayerItem { PickupObjectId = 231 };
+            Check(plugin.TryAcquireSharedEquipment(State(first), first, player) && plugin.pendingLocalDrops.Count == 1,
+                "active pending host first replacement creates pending drop");
+            Check(plugin.TryAcquireSharedEquipment(State(second), second, player) && player.activeItems.Count == 2
+                && plugin.pendingLocalDrops.Count == 2 && successfulDrops == 2 && plugin.writeCalls == 0,
+                "active pending host is not deferred by client pending rule");
+            Console.WriteLine("BOUNDARIES real acquisition/drop/persistence gates and native GetEquippedWith/Drop/UpdateInventoryMaxItems; "
+                + "native health and capacity statement slices; fixture inventory/escrow journal capture and binary codec, write counter in memory; "
+                + "Unity spawn and NPC/transport sinks; no game or durable disk receipt.");
+        }
+#endif
         private static void ShapeTests()
         {
             MethodInfo add = AccessTools.Method(typeof(List<Gun>), "Add");

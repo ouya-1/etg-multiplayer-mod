@@ -2,6 +2,7 @@ param(
     [Parameter(Mandatory)][string]$GameDirectory,
     [string]$SourceDirectory = (Join-Path (Split-Path $PSScriptRoot -Parent) 'src'),
     [string]$SourceRevision = '',
+    [ValidateSet('All', 'ActiveDropPending')][string]$Case = 'All',
     [switch]$LegacyAcquiredState,
     [switch]$SkipMutations,
     [string[]]$Mutation = @(),
@@ -9,6 +10,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
+if ($Case -eq 'ActiveDropPending' -and ($LegacyAcquiredState -or $Mutation.Count)) { throw 'ACTIVE_CASE_FILTER_CONFLICT' }
 $project = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot)).TrimEnd('\')
 $out = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
 if (-not $out.StartsWith($project + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'OUTPUT_OUTSIDE_WORKTREE' }
@@ -57,6 +59,11 @@ $native += 'public partial class GunInventory {' + (Method 'GunInventory.cs' 'pu
     (Method 'GunInventory.cs' 'public Gun CreateGunForAdd(') + '}'
 $native += 'public partial class PlayerController {' + (Method 'PlayerController.cs' 'public void GetEquippedWith(') +
     (Method 'PlayerController.cs' 'public void ChangeToRandomGun()') + '}'
+if ($Case -eq 'ActiveDropPending') {
+    $native += 'public partial class PlayerController {' + (Method 'PlayerController.cs' 'public DebrisObject DropActiveItem(') +
+        (Method 'PlayerController.cs' 'public void UpdateInventoryMaxItems()') + '}'
+    $native += 'public partial class PlayerItem {' + (Method 'PlayerItem.cs' 'public DebrisObject Drop(') + '}'
+}
 $native += 'public partial class Gun {' + (Method 'Gun.cs' 'public override void Pickup(PlayerController player)') +
     (Method 'Gun.cs' 'public void CopyStateFrom(Gun other)') + '}'
 $gunTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $decompiled 'Gun.cs')))
@@ -88,6 +95,11 @@ $statsSource = $statsTree.GetText([Threading.CancellationToken]::None).ToString(
 $healthBody = $statsSource.Substring($statClear[0].SpanStart, $healthAmount[0].Span.End - $statClear[0].SpanStart)
 $healthBody += $ownerless[0].ToFullString() + $passives[0].ToFullString() + $actives[0].ToFullString()
 $healthBody += $statsSource.Substring($statValues[0].SpanStart, $maximum[0].Span.End - $statValues[0].SpanStart)
+if ($Case -eq 'ActiveDropPending') {
+    $capacityUpdate = @($statsStatements | Where-Object { $_.ToString() -ceq 'owner.UpdateInventoryMaxItems();' })
+    if ($capacityUpdate.Count -ne 1) { throw 'NATIVE_CAPACITY_CALL_NOT_UNIQUE' }
+    $healthBody += $capacityUpdate[0].ToFullString()
+}
 $native += 'public partial class PlayerStats {' + (Member $statsTree 'ApplyStatModifier').ToFullString() +
     'public void RecalculateHealthStats(PlayerController owner) {' + $healthBody + '}}'
 $nativePath = Join-Path $out 'native.cs'
@@ -95,11 +107,24 @@ $selectedRevision = if ($LegacyAcquiredState) { $legacyRevision } else { $Source
 $source = Read-Product 'EtgMultiplayerPickupAcquisition.cs' $selectedRevision
 $stateTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Product 'EtgMultiplayerPickupState.cs' $selectedRevision))
 $stateMembers = @('PickupState', 'PassivePickedThisRun', 'ActivePickedThisRun', 'applyingPickupState', 'ReconstructMergedVolley', 'ApplyPickupState')
-$stateProjection = 'using System; using System.Collections.Generic; using System.Reflection; using System.IO; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {'
+if ($Case -eq 'ActiveDropPending') {
+    $stateMembers += @('MaxPickupStateBytes', 'EquipmentKind', 'CapturePickupState', 'CapturePickupStateCore', 'EncodePickupState')
+}
+$stateProjection = 'using System; using System.Collections.Generic; using System.Reflection; using System.IO; using System.Text; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {'
 foreach ($name in $stateMembers) { $stateProjection += (Member $stateTree $name).ToFullString() }
 $recoveryTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Product 'EtgMultiplayerRecoveryState.cs' $SourceRevision))
 $recoveryMembers = @('RecoveryEquipment', 'RequireRecovery', 'CreateRecoveryItem', 'RecoveryItemMounted', 'MountRecoveryItem', 'MountRecoveryGun')
 foreach ($name in $recoveryMembers) { $stateProjection += (Member $recoveryTree $name).ToFullString() }
+$dropMembers = @()
+if ($Case -eq 'ActiveDropPending') {
+    $dropMembers = @('LocalDrop', 'PendingDrop', 'pendingLocalDrops', 'EquipmentDropAllowedPrefix',
+        'EquipmentDroppedPostfix', 'ObserveLocalDrop', 'GroundedLocalDrop', 'SendPendingDrop', 'BuildPickupMessage',
+        'MsgPickupDrop', 'PickupHeaderSize')
+    $dropTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Product 'EtgMultiplayerPickups.cs' $SourceRevision))
+    foreach ($name in $dropMembers) { $stateProjection += (Member $dropTree $name).ToFullString() }
+    $persistTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Product 'EtgMultiplayerReconnect.cs' $SourceRevision))
+    $stateProjection += (Member $persistTree 'PersistClientRecovery').ToFullString()
+}
 $stateProjection += '}}'
 $statePath = Join-Path $out 'state.cs'
 $fixture = Join-Path $PSScriptRoot 'PickupAcquisitionTests.cs'
@@ -112,14 +137,18 @@ function Run-Case([string]$name, [string]$text) {
     $text | Set-Content -LiteralPath $cs -Encoding utf8
     $exe = Join-Path $out "$name.exe"
     $generated.Add($exe)
-    $compile = & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" -nologo -utf8output -langversion:5 -optimize- `
+    [string[]]$caseArguments = if ($Case -eq 'ActiveDropPending') { @('-define:ACTIVE_DROP_PENDING') } else { @() }
+    $compile = & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" -nologo -utf8output -langversion:5 -optimize- @caseArguments `
         "-r:$out/0Harmony.dll" "-out:$exe" $cs $fixture $nativePath $statePath 2>&1 | Out-String
+    $compileExit = $LASTEXITCODE
+    if ($name -eq 'baseline') { $report.compileExit = $compileExit }
     $compile | Set-Content -LiteralPath (Join-Path $out "$name-compile.log") -Encoding utf8
-    if ($LASTEXITCODE -ne 0) { throw "ACQUISITION_COMPILE_FAILED: $name $out`n$compile" }
+    if ($compileExit -ne 0) { throw "ACQUISITION_COMPILE_FAILED: $name $out`n$compile" }
     $log = & $exe 2>&1 | Out-String
     $code = $LASTEXITCODE
+    if ($name -eq 'baseline') { $report.runExit = $code }
     $log | Set-Content -LiteralPath (Join-Path $out "$name.log") -Encoding utf8
-    [pscustomobject]@{name=$name; exitCode=$code; log=$log}
+    [pscustomobject]@{name=$name; compileExit=$compileExit; exitCode=$code; log=$log}
 }
 $mutations = @(
     @{name='no-gun-receipt'; before='RecordPickupGun(inventory, input, result, false);'; after='GC.KeepAlive(result);'},
@@ -135,17 +164,20 @@ $mutations = @(
 $selectedMutations = @($Mutation | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Select-Object -Unique)
 if ($selectedMutations.Count -and ($SkipMutations -or $LegacyAcquiredState)) { throw 'MUTATION_FILTER_CONFLICT' }
 if (@($selectedMutations | Where-Object { $_ -notin $mutations.name }).Count) { throw 'UNKNOWN_ACQUISITION_MUTATION' }
-$runMutations = if ($LegacyAcquiredState -or $SkipMutations) { @() } elseif ($selectedMutations.Count) {
+$runMutations = if ($Case -eq 'ActiveDropPending' -or $LegacyAcquiredState -or $SkipMutations) { @() } elseif ($selectedMutations.Count) {
     @($mutations | Where-Object { $_.name -in $selectedMutations })
 } else { $mutations }
 Write-Output "PICKUP_ACQUISITION_OUTPUT=$out"
 [void](New-Item -ItemType Directory -Path $out)
 $outputOwner = (Get-Acl -LiteralPath $out).Owner
 $report = [ordered]@{status='INCOMPLETE'; checks=$null; failures=$null; mutations=@(); source=$sourceDirectory; sourceRevision=$selectedRevision; game=$game; output=$out;
+    case=$Case; productDropMembers=$dropMembers; productPersistenceMethod=$(if ($Case -eq 'ActiveDropPending') { 'PersistClientRecovery' } else { $null });
     legacyAcquiredState=$LegacyAcquiredState.IsPresent; skipMutations=$SkipMutations.IsPresent; selectedMutations=$selectedMutations; negativeControlDetected=$false;
-    realHarmony=$false; extractedNativeMethods=9; nativeHealthSlice=$true; nativeGunInitializeSlice=$true;
+    realHarmony=$false; extractedNativeMethods=$(if ($Case -eq 'ActiveDropPending') { 12 } else { 9 }); nativeHealthSlice=$true; nativeGunInitializeSlice=$true;
     productStateMembers=$stateMembers; productRecoveryMembers=$recoveryMembers;
-    nativeUnityExecution=$false; durableReceipt=$false; npcAuthorization=$false; failedChecks=@();
+    journalBoundary=$(if ($Case -eq 'ActiveDropPending') { 'Real PersistClientRecovery; fixture inventory/escrow capture and binary codec; memory write counter, no disk receipt' } else { $null });
+    nativeUnityExecution=$false; durableReceipt=$false; npcAuthorization=$false; failedChecks=@(); failedNames=@();
+    compileExit=$null; runExit=$null; actualChecks=0; checkNames=@(); boundedLoop=@();
     failure=$null; cleanup='NOT_RUN'}
 try {
     $native | Set-Content -LiteralPath $nativePath -Encoding utf8
@@ -153,17 +185,37 @@ try {
     foreach ($name in $dependencies) { Copy-Item -LiteralPath (Join-Path $core $name) -Destination $out }
     $baseline = Run-Case 'baseline' $source
     Write-Host $baseline.log
+    $checkLines = @($baseline.log -split '\r?\n' | Where-Object { $_ -match '^(PASS|FAIL) ' })
+    $report.actualChecks = $checkLines.Count
+    $report.checkNames = @($checkLines | ForEach-Object { $_ -replace '^(PASS|FAIL) ', '' })
+    $report.failedChecks = @($checkLines | Where-Object { $_ -match '^FAIL ' })
+    $report.failedNames = @($report.failedChecks | ForEach-Object { $_ -replace '^FAIL ', '' })
+    $report.boundedLoop = @($baseline.log -split '\r?\n' | Where-Object { $_ -match '^BOUNDED_ACTIVE_LOOP' })
     $summary = [regex]::Match($baseline.log, '(?m)^PICKUP-ACQUISITION checks=(\d+) failures=(\d+)\r?$')
     if (-not $summary.Success -or $baseline.log -match 'UNHANDLED') { throw 'ACQUISITION_SUMMARY_OR_EXCEPTION' }
     $count = [int]$summary.Groups[1].Value
     $report.checks = $count
     $report.failures = [int]$summary.Groups[2].Value
-    $report.failedChecks = @($baseline.log -split '\r?\n' | Where-Object { $_ -match '^FAIL ' })
-    if ($count -ne 90) { throw 'ACQUISITION_INCOMPLETE_CHECKS' }
+    if ($Case -eq 'All' -and $count -ne 90) { throw 'ACQUISITION_INCOMPLETE_CHECKS' }
+    if ($Case -eq 'ActiveDropPending' -and $count -ne 15) { throw 'ACTIVE_PENDING_INCOMPLETE_CHECKS' }
+    if ($report.actualChecks -ne $count -or @($report.checkNames | Select-Object -Unique).Count -ne $count) {
+        throw 'ACQUISITION_CHECK_NAMES_INCONSISTENT'
+    }
     if ($report.failures -ne $report.failedChecks.Count -or $baseline.exitCode -notin @(0, 1) -or
         ($baseline.exitCode -eq 0) -ne ($report.failures -eq 0)) { throw 'ACQUISITION_RESULT_INCONSISTENT' }
     $report.realHarmony = $true
-    if ($LegacyAcquiredState) {
+    if ($Case -eq 'ActiveDropPending') {
+        $report.status = if ($baseline.exitCode -eq 0) { 'PASS' } else { 'FAILED' }
+        if ($baseline.exitCode -ne 0) {
+            $required = @('FAIL active pending second acquisition defers before native',
+                'FAIL active pending capacity stays bounded without blocked loop',
+                'FAIL active pending null pickup defers before instantiate on same receipt')
+            $report.negativeControlDetected = @($required | Where-Object { $_ -notin $report.failedChecks }).Count -eq 0 -and
+                $baseline.log -match '(?m)^BOUNDED_ACTIVE_LOOP beforeOverflow=100 overflowRejected=3 count=3 capacity=2 inventoryStable=True\r?$' -and
+                $baseline.log -match '(?m)^BOUNDED_ACTIVE_LOOP_STOP caughtByProduct=1\r?$'
+            if (-not $report.negativeControlDetected) { throw 'ACTIVE_OLD_CONTROL_NOT_BEHAVIORAL' }
+        }
+    } elseif ($LegacyAcquiredState) {
         $required = @('FAIL acquired new gun preserves native ammo capacity result',
             'FAIL acquired new gun preserves native clip capacity result',
             'FAIL acquired passive second health item does not heal the first item twice',
@@ -181,9 +233,9 @@ try {
         if ($result.exitCode -ne 1 -or $result.log -notmatch "PICKUP-ACQUISITION checks=$count failures=[1-9]\d*" -or $result.log -match 'UNHANDLED') {
             throw "ACQUISITION_MUTATION_NOT_BEHAVIORAL: $($mutationSpec.name) $out"
         }
-        $report.mutations += [pscustomobject]@{name=$mutationSpec.name; rejected=$true; exitCode=$result.exitCode}
+        $report.mutations += [pscustomobject]@{name=$mutationSpec.name; rejected=$true; compileExit=$result.compileExit; runExit=$result.exitCode; exitCode=$result.exitCode}
     }
-    if (-not $LegacyAcquiredState) { $report.status = 'PASS' }
+    if ($Case -eq 'All' -and -not $LegacyAcquiredState) { $report.status = 'PASS' }
 } catch { $report.status = 'FAILED'; $report.failure = $_.Exception.Message; throw }
 finally {
     try {
