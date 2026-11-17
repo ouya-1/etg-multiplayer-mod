@@ -236,7 +236,7 @@ namespace EtgMultiplayer
             if (ArkController.IsResettingPlayers) return true;
             if (plugin.droppingGunSoulIntoPile) return true;
             if (plugin.localDowned || plugin.settlementPending || plugin.settlementFinalized || plugin.CheckpointLocalBlocked) return false;
-            if (__0 is Gun && ReadShareKey(false) && (plugin.shareKeyConsumed || plugin.NearestPrivatePickup() != null))
+            if (__0 is Gun && ReadShareKey(false) && (plugin.shareKeyConsumed || plugin.PrivatePickupToShare() != null))
             {
                 plugin.shareKeyConsumed = true;
                 return false;
