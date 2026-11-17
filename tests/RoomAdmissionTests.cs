@@ -328,8 +328,19 @@ namespace EtgMultiplayer
                 && decoded.MinX == -25 && decoded.MinY == 33 && decoded.MaxX == -6 && decoded.MaxY == 54,
                 "signed primary corners roundtrip");
             Check(!RoomFootprintWire.TryRead(null, out decoded), "null wire rejected");
-            foreach (int size in new[] { 0, 24, 32, 56, 87, 90, 92, 100 })
-                Check(!RoomFootprintWire.TryRead(new byte[size], out decoded), "exact wire length " + size);
+            foreach (int size in new[] { 0, 24, 32, 56, 87, 90 })
+                Check(!RoomFootprintWire.TryRead(new byte[size], out decoded), "truncated footprint " + size);
+            foreach (int size in new[] { 92, 96, 100 })
+            {
+                byte[] extended = new byte[size];
+                RoomFootprintWire.Write(extended, box);
+                extended[size - 1] = 19;
+                Check(RoomFootprintWire.TryRead(extended, out decoded) && decoded.MinX == box.MinX,
+                    "footprint ignores later payload " + size);
+                RoomFootprintWire.Write(extended, new RoomFootprint());
+                Check(RoomFootprintWire.TryRead(extended, out decoded) && !decoded.Present,
+                    "absent footprint ignores later payload " + size);
+            }
             packet[RoomFootprintWire.Offset] = 2;
             Check(!RoomFootprintWire.TryRead(packet, out decoded), "unknown footprint flag rejected");
             packet[RoomFootprintWire.Offset] = 0;

@@ -131,8 +131,10 @@ def lifecycle_contract(files):
                    "life.deaths != shot.frame.Episode", "shot.floor != floor", "shot.frame.Age >= GhostShotLifetime",
                    "EndGhostShot(shot, GhostShotWire.Cleared)", "EndGhostShot(shot, GhostShotWire.Expired)"):
         assert needle in tick, needle
-    for name in ("PrepareCoopFloorLoad", "ResetCoopSession", "RequestNativeGameOver"):
+    for name in ("PrepareCoopFloorLoad", "ResetCoopSession"):
         assert "ClearGhostShots();" in method(files["Lifecycle"], name), name
+    shutdown = re.search(r"if \([^{}]+gameOverRequested[^{}]+\)\s*\{([^{}]+)\}", tick)
+    assert shutdown and "ClearGhostShots();" in shutdown[1] and "return;" in shutdown[1]
     assert "ClearGhostShots(IsClient ? mySlot : 0);" in method(files["Lifecycle"], "RestoreCoopPlayerNative")
     assert "ClearGhostShots();" in method(files["Mod"], "ClearGhosts")
     ended = method(source, "EndGhostShot")
@@ -180,6 +182,7 @@ MUTATIONS = (
     (attribution_contract, "Combat", "if (IsGhostDamage(health, source)) return true;", ""),
     (attribution_contract, "Mod", "if (inst.IsGhostDamage(__instance, sourceName)) return;", ""),
     (lifecycle_contract, "GhostShots", "life.deaths != shot.frame.Episode", "false"),
+    (lifecycle_contract, "GhostShots", "gameOverRequested || settlementPending", "settlementPending"),
     (lifecycle_contract, "Lifecycle", "ClearGhostShots(IsClient ? mySlot : 0);", ""),
     (lifecycle_contract, "GhostShots", "ghostShotBodies.Remove(shot.body);", ""),
 )

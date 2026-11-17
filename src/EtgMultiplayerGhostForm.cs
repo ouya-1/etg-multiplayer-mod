@@ -24,9 +24,9 @@ namespace EtgMultiplayer
         public static void GhostDownSpeedPrefix(HealthHaver __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.LocalVitalsReady() || plugin.localDowned
-                || GameManager.Instance.PrimaryPlayer.healthHaver != __instance) return;
-            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (plugin == null || !plugin.OwnsCoopPlayerDeath(player) || plugin.localDowned
+                || player.healthHaver != __instance) return;
             float speed = player.stats.MovementSpeed;
             if (!player.IsInCombat && GameManager.Options.IncreaseSpeedOutOfCombat)
             {

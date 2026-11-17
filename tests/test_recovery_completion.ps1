@@ -5,12 +5,13 @@ param(
     [switch]$CloneRecovery,
     [ValidateSet('none', 'capture-waiting', 'capture-invents', 'publish-waiting', 'same-floor',
         'before-death', 'after-death', 'host-death', 'revived-death', 'host-lag', 'journal-bit',
-        'next-downed', 'snapshot-alias', 'vitals-waiting', 'clone-consumer', 'early-publish', 'old-damage-order')]
+        'next-downed', 'snapshot-alias', 'vitals-waiting', 'clone-consumer', 'early-publish', 'old-damage-order',
+        'old-special-heal', 'missing-revival-kind')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
-if (-not $CloneRecovery -and $NegativeControl -notin @('none', 'old-damage-order')) { throw 'Clone negative controls require -CloneRecovery.' }
-if ($CloneRecovery -and $NegativeControl -eq 'old-damage-order') { throw 'Damage order negative control belongs to the completion suite.' }
+if (-not $CloneRecovery -and $NegativeControl -notin @('none', 'old-damage-order', 'old-special-heal', 'missing-revival-kind')) { throw 'Clone negative controls require -CloneRecovery.' }
+if ($CloneRecovery -and $NegativeControl -in @('old-damage-order', 'old-special-heal', 'missing-revival-kind')) { throw 'Completion negative control requires the completion suite.' }
 $source = (Resolve-Path -LiteralPath $SourceDirectory).Path
 $output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
@@ -54,6 +55,9 @@ $members = @{
     'EtgMultiplayerVitals.cs' = @('VitalsCoreSize', 'RecoveryHandshakeVitalsOffset', 'RecoveryHandshakeTailOffset',
         'PlayerVitals', 'WriteVitalsCoreRecord', 'WriteVitalsCore', 'ReadVitalsCoreRecord', 'ReadVitalsCore')
 }
+if (-not $CloneRecovery) {
+    $members['EtgMultiplayerLifecycle.cs'] += @('LifePhaseReviveCommitted', 'ApplyLocalCoopRevival')
+}
 if ($CloneRecovery) {
     $members['EtgMultiplayerMod.cs'] += 'MaxPeers'
     $members['EtgMultiplayerLifecycle.cs'] += @('CoopSlotConnected', 'LifeReasonRecovered')
@@ -82,6 +86,8 @@ $expected = @{
     'vitals-waiting' = 'clone-same-floor-same-death'; 'clone-consumer' = 'clone-same-floor-same-death'
     'early-publish' = 'clone-failure-does-not-publish-health'
     'old-damage-order' = 'completion-damage-order-revive-journal-normal'
+    'old-special-heal' = 'special-pending-Chest-revive-4'
+    'missing-revival-kind' = 'special-pending-Chest-revive-4'
 }
 $mutations = @{
     'capture-waiting' = @('if ((journal.vitals.flags & 1) != 0 && localCloneWaiting) journal.vitals.flags |= 4;', '')
@@ -106,6 +112,7 @@ $owner = (Get-Acl -LiteralPath $output).Owner
 $scratch = [Collections.Generic.List[string]]::new()
 $result = [ordered]@{
     status = 'INCOMPLETE'; issue = $(if ($CloneRecovery) { 1085 } else { 1098 }); suite = $(if ($CloneRecovery) { 'clone' } else { 'completion' })
+    relatedIssues = $(if ($CloneRecovery) { @(1085) } else { @(1098, 1215) })
     sourceDirectory = $source; negativeControl = $NegativeControl; compileExit = $null; testExit = $null
     checks = 0; failures = @(); businessStatus = 'NOT_RUN'; observations = @(); observationFailures = 0
     cleanup = 'NOT_RUN'; nativeUnityExecution = $false; harmonyExecution = $false
@@ -118,15 +125,25 @@ $result = [ordered]@{
         'No historical format12 file-envelope sample; no claim of format12 disk-file compatibility or real restart/network/Unity execution.',
         'Damage protection and collisions are native fields; fixture property callbacks/faults are simulated endpoints, not native setter callbacks.',
         'Five old immediate-stop assertions still execute as observations; they are not PASS or SKIP. No-publication and no-replay remain checked.',
-        'Ghost entry is observed through the ClearGhostShots endpoint; the complete actual helper and completion ordering remain unmodified.')
+        'Ghost entry is observed through the ClearGhostShots endpoint; the complete actual helper and completion ordering remain unmodified.',
+        'Special revival cases execute the real completion and ApplyLocalCoopRevival; dedicated native coroutine entry points record owner, kind and destination without running Unity.',
+        'Gun Soul and NPC dependencies provide empty-world boundaries; active Gun Soul revival is unsupported by this fixture.')
 }
 try {
     $extractor = Join-Path (Split-Path -Parent $PSScriptRoot) 'tools/extract_product_members.ps1'
     $projectionPath = Join-Path $output 'CompletionMembers.cs'
     $scratch.Add($projectionPath)
-    & $extractor -Source $source -Out $projectionPath -Members $members -Usings @('System.IO', 'System.Net', 'System.Reflection')
+    & $extractor -Source $source -Out $projectionPath -Members $members -Usings @('System.IO', 'System.Net', 'System.Reflection', 'Dungeonator')
     $projection = [IO.File]::ReadAllText($projectionPath)
     $completion = [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerRecoveryCompletion.cs'))
+    if ($NegativeControl -eq 'old-special-heal') {
+        $completion = Replace-Once $completion 'heal = heal && !pendingRevival;' 'heal = heal;'
+        $result.mutation = 'Restore pre-1215 ordinary-heal consumption while keeping the corrected snapshot.'
+    }
+    if ($NegativeControl -eq 'missing-revival-kind') {
+        $completion = Replace-Once $completion 'revival = source.revival, ' ''
+        $result.mutation = 'Restore pre-1215 snapshot kind omission.'
+    }
     if ($NegativeControl -eq 'old-damage-order') {
         $completion = Replace-Once $completion 'RestoreCoopPlayerNative(player, false, ownsSnapshot, completion.nativeDamage,' (
             'if (ownsSnapshot) completion.nativeDamage = completion.coopDamage;' + "`n                " +
@@ -176,6 +193,8 @@ try {
     if ($CloneRecovery) {
         $compiled += @('CloneRecoveryBoundaries.cs', 'CloneRecoveryTests.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ })
         $define += ';CLONE_RECOVERY'; $main = 'CloneRecoveryMain'
+    } else {
+        $compiled += Join-Path $PSScriptRoot 'SpecialRevivalRecoveryTests.cs'
     }
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5',
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.dll')",

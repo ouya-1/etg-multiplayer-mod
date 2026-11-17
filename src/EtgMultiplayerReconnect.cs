@@ -300,7 +300,8 @@ namespace EtgMultiplayer
             {
                 ReleaseRecoveryProtection();
                 recoveryProtectedPlayer = player;
-                recoverySavedPreventDamage = player.healthHaver.PreventAllDamage;
+                recoverySavedPreventDamage = coopProtectedPlayer == player
+                    ? coopSavedPreventDamage : player.healthHaver.PreventAllDamage;
             }
             player.SetInputOverride(RecoveryInput);
             player.healthHaver.PreventAllDamage = true;

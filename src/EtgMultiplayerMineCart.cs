@@ -1461,7 +1461,7 @@ namespace EtgMultiplayer
             PlayerController player = gm != null ? gm.PrimaryPlayer : null;
             if (player == null || player.IsGhost)
             {
-                ReleaseLocalCartRole(null);
+                ReleaseLocalCartRole(player);
                 return;
             }
             if (settlementPending || settlementFinalized)

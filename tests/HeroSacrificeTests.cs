@@ -173,6 +173,7 @@ public sealed class PlayerController : MonoBehaviour
     public readonly MockSprite sprite = new MockSprite();
     public readonly MockAnimator spriteAnimator = new MockAnimator();
     public readonly MockGun CurrentGun = new MockGun();
+    public MockGun CurrentSecondaryGun;
     public readonly MockKnockback knockbackDoer = new MockKnockback();
     public readonly List<PassiveItem> passiveItems = new List<PassiveItem>();
     public readonly HashSet<string> inputs = new HashSet<string>();
@@ -248,7 +249,7 @@ public sealed class GameManager : Component
     public static GameManager Instance;
     public static bool HasInstance { get { return Instance != null; } }
     public PlayerController PrimaryPlayer;
-    public bool IsPaused;
+    public bool IsPaused, IsFoyer;
     public bool PreventPausing { get; set; }
     public int pauses, releases;
     public int gameOvers;
@@ -303,6 +304,8 @@ namespace EtgMultiplayer
         private float vitalsSendTimer, vitalsBroadcastTimer, coopLifeSendTimer, statsTimer;
         private bool IsClient, hosting = true, sessionStarted = true, localDowned, settlementPending, settlementFinalized;
         private bool settlementVisible, panelOpen, suppressWipeDeathAnimation;
+        private PlayerController recoveryProtectedPlayer;
+        private bool recoverySavedPreventDamage;
         private bool nativeDeathPageOwnsSettlement, settlementPanelRetired;
         private bool hostFloorLoading;
         private byte teamCloneSlot;
@@ -605,6 +608,17 @@ namespace EtgMultiplayer
                 Array.Copy(BitConverter.GetBytes(100u), 0, packet, 8, 4);
                 uint previous = receiver.receivedCoopLifeRevision; receiver.HandleCoopLife(packet);
                 Check(receiver.receivedCoopLifeRevision == previous, "unknown life kind rejected once " + kind);
+            }
+            foreach (bool protectedByRecovery in new bool[] { false, true })
+            {
+                EtgMultiplayerPlugin owner = Endpoint();
+                PlayerController player = owner.game.PrimaryPlayer;
+                owner.heroSacrificePlayer = player;
+                owner.coopSavedPreventDamage = false;
+                owner.recoveryProtectedPlayer = protectedByRecovery ? player : null;
+                HeroSacrificeFullHeal(player.healthHaver);
+                Check(player.healthHaver.PreventAllDamage == protectedByRecovery,
+                    "hero heal preserves active recovery protection " + protectedByRecovery);
             }
             foreach (bool robot in new bool[] { false, true })
             foreach (bool falling in new bool[] { false, true })

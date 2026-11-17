@@ -115,11 +115,11 @@ public class tk2dBaseSprite : UnityEngine.Component
 {
     public tk2dSpriteCollectionData Collection = new tk2dSpriteCollectionData();
     public int spriteId;
+    public UnityEngine.Vector3 scale;
 }
 public class tk2dSprite : tk2dBaseSprite
 {
     public UnityEngine.Renderer renderer = new UnityEngine.Renderer();
-    public UnityEngine.Vector3 scale;
     public UnityEngine.Color32 color;
     public bool usesOverrideMaterial, IsPerpendicular, FlipX, FlipY;
     public float HeightOffGround;

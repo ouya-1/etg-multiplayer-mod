@@ -129,8 +129,10 @@ def wire_contract(files):
     assert "packet[offset + 51] > 5" in parser
     assert "SetCoopChestMode(packet[5] == 1 && chestFloor == myFloor)" in parser
     assert "public const byte Revision = 255;" in files["Protocol"]
-    assert "public const int CompatibilityRevision = 265;" in files["Protocol"]
-    assert 'public const string PluginVersion = "0.265.0";' in files["Mod"]
+    compatibility = re.search(r"public const int CompatibilityRevision = (\d+);", files["Protocol"])
+    version = re.search(r'public const string PluginVersion = "0\.(\d+)\.\d+";', files["Mod"])
+    assert compatibility and version and int(compatibility[1]) >= 265
+    assert version[1] == compatibility[1]
 
 
 CHECKS = (entry_contract, speed_contract, native_branch_contract, exit_contract, wire_contract)

@@ -20,6 +20,7 @@ namespace EtgMultiplayer
             public tk2dBaseSprite sprite;
             public Dungeonator.RoomHandler room;
             public Vector2 anchor;
+            public bool hasDeathFrame;
         }
 
         private readonly Dictionary<int, GhostCorpseView> ghostCorpseViews =
@@ -79,10 +80,19 @@ namespace EtgMultiplayer
                 if (!ghosts.TryGetValue(kv.Key, out ghost) || ghost == null) continue;
                 tk2dBaseSprite body = BodySpriteFor(kv.Key, ghost);
                 if (body == null) continue;
-                tk2dSpriteAnimator animator = FindBodyAnimator(ghost);
+                if (peer.remoteCorpseDeaths != life.deaths || peer.remoteCorpseFloor != life.anchorFloor
+                    || (peer.remoteCorpseFlags & DeathPresentationDowned) == 0) continue;
+                GhostCostume costume;
+                ghostCostumes.TryGetValue(peer.assignedSlot, out costume);
+                tk2dSpriteAnimation library = costume == null ? null
+                    : (peer.remoteCorpseFlags & DeathPresentationShip) != 0
+                    ? costume.shipCorpseLibrary
+                    : (peer.remoteCorpseFlags & DeathPresentationAltCostume) != 0
+                        ? costume.altLibrary : costume.baseLibrary;
                 GhostCorpseView view = EnsureGhostCorpse(peer.assignedSlot, life.identity,
                     life.deaths, life.anchorFloor, body, ghost.transform.position,
-                    animator != null ? animator.Library : null, "death_coop",
+                    library, (peer.remoteCorpseFlags & DeathPresentationArmorless) != 0
+                        ? "death_coop_armorless" : "death_coop",
                     life.anchor, vitals.hitboxOffset);
                 if (view == null) continue;
                 DriveGhostCorpse(view, minimap);
@@ -103,9 +113,20 @@ namespace EtgMultiplayer
             tk2dBaseSprite body, Vector3 bodyRootPosition, tk2dSpriteAnimation library,
             string clipName, Vector2 anchor, Vector2 hitboxOffset)
         {
+            tk2dSpriteAnimationClip clip = library != null ? library.GetClipByName(clipName) : null;
+            tk2dSpriteAnimationFrame frame = clip != null && clip.frames != null && clip.frames.Length > 0
+                ? clip.frames[clip.frames.Length - 1] : null;
             GhostCorpseView view;
             if (ghostCorpseViews.TryGetValue(slot, out view) && view.corpse != null
-                && view.identity == identity && view.deaths == deaths && view.floor == floor) return view;
+                && view.identity == identity && view.deaths == deaths && view.floor == floor)
+            {
+                if (!view.hasDeathFrame && frame != null && frame.spriteCollection != null)
+                {
+                    view.sprite.SetSprite(frame.spriteCollection, frame.spriteId);
+                    view.hasDeathFrame = true;
+                }
+                return view;
+            }
             ReleaseGhostCorpse(slot);
             if (body == null) return null;
 
@@ -114,9 +135,6 @@ namespace EtgMultiplayer
             Dungeonator.RoomHandler room = anchor.GetAbsoluteRoom();
             if (prefabSprite == null || room == null) return null;
 
-            tk2dSpriteAnimationClip clip = library != null ? library.GetClipByName(clipName) : null;
-            tk2dSpriteAnimationFrame frame = clip != null && clip.frames != null && clip.frames.Length > 0
-                ? clip.frames[clip.frames.Length - 1] : null;
             tk2dSpriteCollectionData collection = frame != null && frame.spriteCollection != null
                 ? frame.spriteCollection : body.Collection;
             int spriteId = frame != null ? frame.spriteId : body.spriteId;
@@ -150,6 +168,7 @@ namespace EtgMultiplayer
             view.sprite = sprite;
             view.room = room;
             view.anchor = anchor;
+            view.hasDeathFrame = frame != null && frame.spriteCollection != null;
             ghostCorpseViews[slot] = view;
             return view;
         }

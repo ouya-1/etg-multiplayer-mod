@@ -30,10 +30,20 @@ namespace UnityEngine
         public float sqrMagnitude { get { return x * x + y * y; } }
         public Dungeonator.RoomHandler GetAbsoluteRoom() { return null; }
         public static Vector2 operator -(Vector2 left, Vector2 right) { return new Vector2(left.x - right.x, left.y - right.y); }
+        public static Vector2 operator +(Vector2 left, Vector2 right) { return new Vector2(left.x + right.x, left.y + right.y); }
         public static bool operator ==(Vector2 left, Vector2 right) { return left.x == right.x && left.y == right.y; }
         public static bool operator !=(Vector2 left, Vector2 right) { return !(left == right); }
         public override bool Equals(object value) { return value is Vector2 && this == (Vector2)value; }
         public override int GetHashCode() { return x.GetHashCode() ^ y.GetHashCode(); }
+    }
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public static Vector3 zero { get { return new Vector3(); } }
+        public static implicit operator Vector3(Vector2 value) { return new Vector3(value.x, value.y, 0f); }
+        public static implicit operator Vector2(Vector3 value) { return new Vector2(value.x, value.y); }
+        public Dungeonator.RoomHandler GetAbsoluteRoom() { return null; }
     }
     public sealed class Transform { public Vector2 position; }
     public struct Color
@@ -217,6 +227,12 @@ public sealed class PlayerController : UnityEngine.Object
     public int DeathsThisRun = 2;
     public bool ForceZeroHealthState, IsFalling, gunVisible = true, handsVisible = true;
     public bool IsGhost, IsVisible = true, FlatColorOverridden, m_handlingQueuedAnimation;
+    public bool InExitCell;
+    public object CurrentExitCell;
+    public Dungeonator.RoomHandler m_currentRoom, m_roomBeforeExit, m_previousExitLinkedRoom;
+    public bool m_inExitLastFrame;
+    public void Reinitialize() { specRigidbody.Reinitialize(); }
+    public void ForceChangeRoom(Dungeonator.RoomHandler room) { CurrentRoom = room; }
     public Color m_ghostChargedColor, m_ghostUnchargedColor, baseFlatColorOverride, outlineColor;
     public PlayableCharacters characterIdentity;
     public Vector2 knockbackComponent, immutableKnockbackComponent, ImpartedVelocity;
@@ -243,13 +259,19 @@ public sealed class PlayerController : UnityEngine.Object
     { CompletionNative.Run("hand-render", delegate { handsVisible = value; }); }
 }
 public sealed class Dungeon : UnityEngine.Object { public object data = new object(); }
+public sealed class CameraController
+{
+    public void ForceToPlayerPosition(PlayerController player)
+    { throw new NotSupportedException("Gun Soul camera recovery is outside this fixture."); }
+}
 public sealed class GameManager : UnityEngine.Object
 {
     public static GameManager Instance;
     public static bool HasInstance { get { return Instance != null; } }
     public PlayerController PrimaryPlayer = new PlayerController();
     public Dungeon Dungeon = new Dungeon();
-    public bool IsFoyer, IsLoadingLevel;
+    public CameraController MainCameraController = new CameraController();
+    public bool IsFoyer, IsLoadingLevel, IsPaused;
 }
 
 namespace EtgMultiplayer
@@ -278,6 +300,33 @@ namespace EtgMultiplayer
         private bool clientRecoveryRequired = true, clientRecoveryApplied = true, clientJournalRestoreActive;
         private bool clientRecoveryInventoryPrepared = true, receiptCurrent = true, admitted = true, floorReady = true;
         private bool clientRecoveryArkFactoryReset;
+        private uint clientGunSoulRecoverySequence, gunSoulWorldOnlineStartSequence, drillRoomAppliedSequence;
+        private object gunSoulReset;
+        private sealed class GunSoulRecovery { public bool waiting; public uint personalSequence; }
+        private static class GunSoulResetWire
+        {
+            public sealed class Frame
+            { public uint sequence; public byte members; public Guid participant; public int deaths, cellX, cellY; }
+        }
+        private readonly List<GunSoulResetWire.Frame> gunSoulRecoveryResults = new List<GunSoulResetWire.Frame>();
+        private bool GunSoulPeerWorldRecoveryReady(Peer peer) { return true; }
+        private bool GunSoulWorldRecoveryReady { get { return true; } }
+        private uint? GunSoulWorldRecoveryTopologyCut { get { return null; } }
+        private void TickGunSoulRecoveryWorld() { }
+        private void TickGunSoulWorldRecovery(bool ready, bool topologyReady) { }
+        private void BeginGunSoulWorldRecovery()
+        { throw new NotSupportedException("Active Gun Soul reset is outside this fixture."); }
+        private void CompleteGunSoulWorldRecovery() { }
+        private bool PrepareGunSoulRecoveryRevival(GunSoulRecovery saved, int deaths, int floor,
+            uint requested, Vector3 position, out uint sequence)
+        {
+            if (saved != null || requested != 0)
+                throw new NotSupportedException("Gun Soul revival is outside this fixture.");
+            sequence = 0;
+            return true;
+        }
+        private bool NpcShopRecoveryReady(ClientRecoveryJournal journal) { return true; }
+        private bool NpcWinchesterRecoveryReady(ClientRecoveryJournal journal) { return true; }
         private Guid admissionAttemptId;
         private readonly List<object> pendingDrillRoomEvents = new List<object>();
         private void BeginDrillRoomReplay(Peer peer) { }
@@ -376,7 +425,13 @@ namespace EtgMultiplayer
         }
 #if !CLONE_RECOVERY
         private sealed class ClientRecoveryJournal
-        { public uint epoch; public Guid identity, host; public int slot, floor; public PlayerVitals vitals = Vitals(5); }
+        {
+            public uint epoch; public Guid identity, host; public int slot, floor;
+            public PlayerVitals vitals = Vitals(5);
+            public GunSoulRecovery gunSoul;
+            public uint? gunSoulWorldSequence;
+        }
+        private object pendingTeleporterJournalPosition;
         private sealed class ClientJournalRestore
         { public ClientRecoveryJournal journal; public bool completed = true, failed; }
 #endif
@@ -762,6 +817,9 @@ namespace EtgMultiplayer
 
         public static int RunRecoveryCompletionCases()
         {
+#if !CLONE_RECOVERY
+            RunSpecialRevivalRecoveryCases();
+#endif
             foreach (bool resume in new[] { false, true })
             {
                 foreach (string mode in new[] { "revive", "robot", "already-alive", "armor-only" })
@@ -1070,7 +1128,6 @@ namespace EtgMultiplayer
             }
             foreach (FieldInfo field in typeof(CoopLife).GetFields(BindingFlags.Instance | BindingFlags.Public))
             {
-                if (field.Name == "revival") continue;
                 FieldInfo member = field;
                 Retire("life-" + member.Name, p => {
                     CoopLife life = p.coopLives[p.mySlot]; member.SetValue(life, Different(member, member.GetValue(life)));
@@ -1105,6 +1162,7 @@ namespace EtgMultiplayer
             }
             Case("ordinary-down-and-revive", delegate {
                 EtgMultiplayerPlugin p = Scene("alive", false); PlayerController player = GameManager.Instance.PrimaryPlayer;
+                p.ReleaseRecoveryProtection();
                 player.healthHaver.health = 0; player.healthHaver.preventDamage = false; player.inputs.Clear();
                 p.IsClient = false; p.ApplyLocalDowning(player, true);
                 Check(p.localDowned && p.localVitals.deaths == 3 && player.DeathsThisRun == 3

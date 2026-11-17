@@ -1151,9 +1151,6 @@ namespace EtgMultiplayer
         //   · 结算完整性随之不再把该座位算作"缺端"（`SettlementIntegrityNow` 的判据是"有主人却连不上"，
         //     名单里已经没有人 ⇒ 自然不标），该参与者的行仍以 `departed` 留在结果表里（Q2）。
         // 为什么清这些表是安全的（逐个核过默认读行为，Main 要求的"先给证据再删"）：
-        //   `coopLives`  缺失 ⇒ `GetCoopLife` 建默认（存活、deaths=0），且主机每 0.1s 的
-        //                `BuildCoopLifePacket` 会对 0..MaxPeers 逐个 `GetCoopLife` 重新填上；
-        //                `RosterAllDead` 先按 `CoopSlotConnected` 跳过离线段，不会因缺条目卡住全灭判定；
         //   `playerVitals` 缺失 ⇒ `AcceptPlayerVitals` 的 `previous == null` 分支直接接受新记录；
         //   `rescueSequences` 缺失 ⇒ `TryGetValue` 失败用默认 0，恢复回执里的救援序号取 0；
         //   `finalReadyVitals` 只在结算里对 `peers` 里的**活连接**读，缺条目不影响别人；
@@ -1176,7 +1173,7 @@ namespace EtgMultiplayer
                 playerVitals.Remove(slot);
                 statsTable.Remove(slot);
                 curseBySlot.Remove(slot);
-                coopLives.Remove(slot);
+                coopLives[slot] = new CoopLife { lifeRevision = GetCoopLife(slot).lifeRevision + 1u };
                 rescueSequences.Remove(slot);
                 finalReadyVitals.Remove(slot);
             }

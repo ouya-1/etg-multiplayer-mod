@@ -13,7 +13,9 @@ namespace EtgMultiplayer
         }
 
         private readonly List<Shadow> shadows = new List<Shadow>();
-        private tk2dSprite source;
+        internal tk2dBaseSprite source;
+        internal bool emitting = true;
+        private bool previouslyEmitting = true;
         private AfterImageTrailController settings;
         private Shader imageShader;
         private Vector2 lastSpawnPosition;
@@ -32,6 +34,27 @@ namespace EtgMultiplayer
                 ?? ShaderCache.Acquire("Brave/Internal/HighPriestAfterImage");
             trail.lastSpawnPosition = visual.transform.position;
             trail.spawnTimer = configuration.shadowTimeDelay;
+            return trail;
+        }
+
+        internal static PlayerShotAfterImage CreateHollow(tk2dBaseSprite visual)
+        {
+            GameObject root = new GameObject("EtgmHollowAfterImage");
+            PlayerShotAfterImage trail = root.AddComponent<PlayerShotAfterImage>();
+            trail.source = visual;
+            trail.settings = root.AddComponent<AfterImageTrailController>();
+            trail.settings.enabled = false;
+            trail.settings.spawnShadows = false;
+            trail.settings.shadowTimeDelay = 0.05f;
+            trail.settings.shadowLifetime = 0.3f;
+            trail.settings.minTranslation = 0.05f;
+            trail.settings.maxEmission = 0f;
+            trail.settings.minEmission = 0f;
+            trail.settings.targetHeight = -2f;
+            trail.settings.dashColor = new Color(0f, 0.44140625f, 0.55859375f, 1f);
+            trail.imageShader = ShaderCache.Acquire("Brave/Internal/DownwellAfterImage");
+            trail.lastSpawnPosition = visual.transform.position;
+            trail.spawnTimer = trail.settings.shadowTimeDelay;
             return trail;
         }
 
@@ -61,7 +84,9 @@ namespace EtgMultiplayer
                 }
                 if (shadow.remaining <= 0f && available == null) available = shadow;
             }
-            if (source == null)
+            if (emitting && !previouslyEmitting) spawnTimer = settings.shadowTimeDelay;
+            previouslyEmitting = emitting;
+            if (source == null || !emitting)
             {
                 if (active == 0) UnityEngine.Object.Destroy(gameObject);
                 return;
