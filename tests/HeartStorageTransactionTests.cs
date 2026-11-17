@@ -155,30 +155,28 @@ namespace EtgMultiplayer
             Check("TARGET.shared-heart.same-slot-different-transactions-only-one-deposit", host.heartHalfHearts[1] == 1
                 && host.heartStorageRevision == 1 && host.heartDepositsApplied == 1
                 && host.heartDepositsRejected == 1 && host.removals == 1, State(host));
-#if !ORIGINAL_HEART_STORAGE
+            int deposited = host.heartHalfHearts[1];
+            uint revision = host.heartStorageRevision;
+            long applied = host.heartDepositsApplied;
             host.HandleHeartDepositPacket(b.sent[1], new Peer { assignedSlot = 1 });
-            Check("shared-heart.same-transaction-retry-remains-idempotent", host.heartHalfHearts[1] == 1
-                && host.heartStorageRevision == 1 && host.heartDepositsApplied == 1
+            Check("shared-heart.same-transaction-retry-remains-idempotent", host.heartHalfHearts[1] == deposited
+                && host.heartStorageRevision == revision && host.heartDepositsApplied == applied
                 && host.heartRequestsDuplicate == 1 && host.removals == 1, State(host));
-#endif
 
             host = Host();
             b = Client(1);
             b.RequestHeartDeposit(new HealthPickup { healAmount = 0.5f }, player);
             Check("TARGET.shared-heart.unmapped-network-request-not-sent", b.sent.Count == 0
                 && b.pendingHeartRequests.Count == 0, "a network interaction needs its live ground id");
+            host = Host();
+            b = Client(1);
             HeartDispenser.CurrentHalfHeartsStored = 1;
             b.heartMirrorWritten = 0;
             b.HeartStorageReconcileNative();
-#if ORIGINAL_HEART_STORAGE
-            Check("TARGET.shared-heart.native-delta-uses-zero-id", b.sent.Count == 1,
-                "the original wire predates the pickup netId field");
-#else
             Check("shared-heart.native-delta-uses-zero-id", b.sent.Count == 1
                 && BitConverter.ToUInt32(b.sent[0], EtgMultiplayerHeartStorageWire.DepositNetIdOffset) == 0,
                 "native reconcile sends the unregistered-heart delta");
-#endif
-            host.HandleHeartDepositPacket(b.sent[b.sent.Count - 1], new Peer { assignedSlot = 1 });
+            host.HandleHeartDepositPacket(b.sent[0], new Peer { assignedSlot = 1 });
             Check("shared-heart.native-delta-zero-id-preserved", host.heartHalfHearts[1] == 1
                 && host.heartStorageRevision == 1 && host.heartDepositsApplied == 1
                 && host.removals == 0 && !host.netPickupsById.ContainsKey(0), State(host));
@@ -432,7 +430,6 @@ namespace EtgMultiplayer
             host.heartMirrorWritten = 0;
             HeartDispenser.CurrentHalfHeartsStored = 1;
             host.HeartStorageReconcileNative();
-            host.SendHeartStorageSlot(0);
             CheckReply("host-local.transaction-zero", host.broadcasts[6], 0, 0);
         }
 

@@ -4,7 +4,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$SourceRoot,
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
-    [string]$OriginalRef = '2290e8bddcfea29879f15c6f639bd124348b9bb0'
+    [string]$OriginalRef = '2290e8bddcfea29879f15c6f639bd124348b9bb0',
+    [string]$BeforeRef = ''
 )
 $ErrorActionPreference = 'Stop'
 $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -16,7 +17,7 @@ $createdOutput = $false
 $exitCode = 1
 $summary = [ordered]@{
     status = 'blocked'; sourceRoot = $SourceRoot; outputDirectory = $OutputDirectory
-    originalRef = $OriginalRef; outerBudgetMs = 180000; childBudgetMs = 30000
+    originalRef = $OriginalRef; beforeRef = $BeforeRef; outerBudgetMs = 180000; childBudgetMs = 30000
     commands = $commands; variants = $variants; errors = @()
     cleanup = [ordered]@{ status = 'not-started'; removed = @(); retained = @(); reason = $null }
     limitations = @('Whole actual HeartStorage and Wire compiled; conditional native/Harmony/clock/World/ground boundaries',
@@ -94,7 +95,9 @@ try {
     $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319'
     $csc = Join-Path $framework 'csc.exe'
     if (-not [IO.File]::Exists($csc)) { throw 'C# 5 framework compiler is unavailable.' }
-    foreach ($label in @('current', 'original')) {
+    $variantLabels = @('current', 'original')
+    if ($BeforeRef) { $variantLabels += 'before' }
+    foreach ($label in $variantLabels) {
         $inputDirectory = Join-Path $OutputDirectory ($label + '-generated')
         [void][IO.Directory]::CreateDirectory($inputDirectory)
         $ownedDirectories.Add($inputDirectory)
@@ -105,8 +108,9 @@ try {
                 [IO.File]::Copy((Join-Path $SourceRoot $relative), $destination)
             } else {
                 # Export actual Git source. Export stdout is the disposable source, not a duplicate retained log.
-                $export = Invoke-Child -Label ('original-export-' + [IO.Path]::GetFileNameWithoutExtension($relative)) `
-                    -Executable 'git' -Arguments @('-C', $SourceRoot, 'show', ($OriginalRef + ':' + $relative)) -StdoutPath $destination
+                $reference = if ($label -eq 'before') { $BeforeRef } else { $OriginalRef }
+                $export = Invoke-Child -Label ($label + '-export-' + [IO.Path]::GetFileNameWithoutExtension($relative)) `
+                    -Executable 'git' -Arguments @('-C', $SourceRoot, 'show', ($reference + ':' + $relative)) -StdoutPath $destination
                 if ($export.timedOut -or $export.exitCode -ne 0) { throw ('Actual original source export failed: ' + $relative) }
             }
             $sources.Add($destination)
@@ -146,7 +150,6 @@ try {
         'TARGET.shared-heart.different-slots-only-one-deposit',
         'TARGET.shared-heart.same-slot-different-transactions-only-one-deposit',
         'TARGET.shared-heart.unmapped-network-request-not-sent',
-        'TARGET.shared-heart.native-delta-uses-zero-id',
         'TARGET.cross-slot.retry-recovers-own-pending-and-mirror',
         'TARGET.cross-slot.lower-revision-keeps-global-latest',
         'TARGET.old-ack.cannot-cancel-new-transaction',
@@ -169,13 +172,9 @@ try {
     }
     $sameCoreChecks = $false
     if ($null -ne $current.result -and $null -ne $original.result) {
-        $currentCore = @($current.result.checks | Where-Object {
-            $_.name -notlike 'watermarks.*' -and $_.name -ne 'shared-heart.native-delta-uses-zero-id' `
-                -and $_.name -ne 'shared-heart.same-transaction-retry-remains-idempotent'
-        } | ForEach-Object { $_.name } | Sort-Object)
-        $originalCore = @($original.result.checks | Where-Object { $_.name -notlike 'watermarks.*' `
-                -and $_.name -ne 'TARGET.shared-heart.native-delta-uses-zero-id' } |
+        $currentCore = @($current.result.checks | Where-Object { $_.name -notlike 'watermarks.*' } |
             ForEach-Object { $_.name } | Sort-Object)
+        $originalCore = @($original.result.checks | ForEach-Object { $_.name } | Sort-Object)
         $sameCoreChecks = $currentCore.Count -gt 0 -and $currentCore.Count -eq $originalCore.Count `
             -and @((Compare-Object $currentCore $originalCore)).Count -eq 0
         # Also require every declared negative target to be an executed failed check, not only a string in failures.
@@ -187,7 +186,28 @@ try {
     $summary.currentPassed = $currentPassed
     $summary.originalExactTargetContract = $originalContract
     $summary.sameExecutedCoreChecks = $sameCoreChecks
-    if ($currentPassed -and $originalContract -and $sameCoreChecks) { $summary.status = 'passed'; $exitCode = 0 }
+    $beforeContract = $true
+    if ($BeforeRef) {
+        $before = $variants | Where-Object { $_.label -eq 'before' } | Select-Object -First 1
+        $expectedBefore = @($expectedTargets | Where-Object { $_ -like 'TARGET.shared-heart.*' } | Sort-Object)
+        $beforeContract = $null -ne $before -and $before.status -eq 'executed' -and $before.compile.exitCode -eq 0 `
+            -and $before.run.exitCode -eq 1 -and $before.result.schema -eq 18 -and $before.result.actualChecks -gt 0
+        if ($beforeContract) {
+            $beforeFailures = @($before.result.failures | Sort-Object)
+            $beforeChecks = @($before.result.checks | ForEach-Object { $_.name } | Sort-Object)
+            $currentChecks = @($current.result.checks | ForEach-Object { $_.name } | Sort-Object)
+            $beforeContract = $expectedBefore.Count -eq 3 -and $beforeFailures.Count -eq $expectedBefore.Count `
+                -and @((Compare-Object $expectedBefore $beforeFailures)).Count -eq 0 `
+                -and $beforeChecks.Count -eq $currentChecks.Count `
+                -and @((Compare-Object $currentChecks $beforeChecks)).Count -eq 0
+            foreach ($target in $expectedBefore) {
+                $beforeContract = $beforeContract -and @($before.result.checks |
+                    Where-Object { $_.name -eq $target -and $_.passed -eq $false }).Count -eq 1
+            }
+        }
+        $summary.beforeExactTargetContract = $beforeContract
+    }
+    if ($currentPassed -and $originalContract -and $sameCoreChecks -and $beforeContract) { $summary.status = 'passed'; $exitCode = 0 }
     else { $summary.status = 'failed' }
 } catch {
     $summary.errors = @($_.Exception.ToString())
