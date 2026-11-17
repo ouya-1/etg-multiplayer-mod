@@ -1,6 +1,6 @@
 # 玩家丢武器、丢道具与共享审查
 
-起始基线 main `7339027c`，当前产品源码`e3bfa7a1`，wire255 / compat316。任务是通读项目相关入口、原生机制、网络、恢复与展示，找出确定的错误、不一致、浪费和退役内容；八张功能/退役票不代表整项审查完成。不做实机，不部署或发行，正式安装271、发行315保持。
+起始基线 main `7339027c`，本轮基线`80d846d6`，wire255 / compat316。任务是通读项目相关入口、原生机制、网络、恢复与展示，找出确定的错误、不一致、浪费和退役内容；八票已合关，#1203继续窄退役，不代表整项审查完成。不做实机，不部署或发行，正式安装271、发行315保持。
 
 父游戏目录 `AGENTS.md` 当前缺失；使用 PowerShell 7 / 禁profile，现有CodeGraph优先导航，旧索引以当前源码复核。已fetch并安全快进到最新main；原未提交codegraph.json、历史证据、OFFLINE_FAST文件保留。两份与新main同名的原untracked测试移至 `%TEMP%/etg-drop-share-20261117-preserved`，保原件供人工比较，不覆盖或暂存。
 
@@ -18,6 +18,7 @@ Gitea已分页读完52张开放Issue、全状态功能票15页、0开放PR、3�
 | #1196 / PR1199、1202 已合关 | V选中公开物/商店/基座时，旁边未选私人地面物仍吞长按F丢枪。前缀改用与共享/提示相同选择器，保真正共享后的按住锁存 | 2/3，实机未验。真实选择/提示/前缀与原生长按if/else组合116/0、真旧116/22，两种更新顺序；main再验116/0。两套旧投影空端口随1202更新，Ark419/0；GunSoul旧类型缺失编译失败保留 |
 | #1197 / PR1200 已合关 | RestoreFallbackGun及“至少不空手”注释无产品/反射调用。删死方法、空桩与三提取名，审核分隔跟随，负控直接注入动作 | 2/2，仅纯退役。三PS语法0错、两Python AST正常，完整编译通过；旧哈希runner未执行，classifier现有unrecognized不当通过 |
 | #1198 / PR1201 已合关 | 空待撤回及空待物化表先分配List后判断空。均在快照前直接返回 | 2/2，仅源码/离线。真实撤回V04 48/0、销售/物化相邻116/0；main撤回48/0。非空次数/间隔/预算/游标保持，不称GC/FPS收益 |
+| #1203 待PR | CreateSharedPickup无任何调用；RegisterHostPickup只有两个四人夹具反射调用。删两个包装，夹具直接传owner=Guid.Empty、rainbowGroup=null调用现有核心 | 产品526源0错103警告；R1夹具77源0错12警告，独立静核接受。限定静态/编译，实机未验 |
 
 首轮1186正控316/1：Reset测试仍误要求已完成项继续排队等待自主ACK，违背既有主机重发终态触发补ACK合同。仅更正夹具队列5→3及文字，产品未因此改变；保留该FAILED。修前负控两轮均316/63，无编译错误或测试异常，不把预期失败写成产品通过。原组合编译读未提交工作树，只证明当时源码；合入后另从干净main `e273d49f`完整编译526源、63资源、18引用，0错误103警告，独占临时编译输出已清。[轻量回执](evidence-drop-sharing-20261117/main-final-build.json)。
 
@@ -33,19 +34,21 @@ Gitea已分页读完52张开放Issue、全状态功能票15页、0开放PR、3�
 
 独立静核发现Ark/GunSoul旧投影仍只提供Nearest选择空端口，1202将其更名为真实前缀新依赖Private选择，不改断言或产品。Ark route419/0；GunSoul另因先前新增PileOfDarkSoulsPickup类型未定义编译失败，未运行，不为本次补虚假恢复模型。[失败回执](evidence-drop-sharing-20261117/share-key-gunsoul-failed.json)。本轮不实机，所有窗口口径未用。旧V04 runner无自动清理，两个新输出保生成投影/EXE及最小日志供当前检查；不续删此前被拒的1191十目录。
 
+#1203迁移夹具后退役两个纯转发方法；旧#712审查当时保留RegisterHostPickup的判断不改写，新状态以本轮迁移为准。独立静核确认无残余产品/反射/提取消费者，两个夹具明确四参数匹配唯一核心签名。[产品编译](evidence-drop-sharing-20261117/wrapper-product-build.json)使用隔离工作树，526源0错103警告；[夹具编译](evidence-drop-sharing-20261117/wrapper-fixture-compile.json)77源0错12警告，仅编译不执行。主执行四次临时命令失败均为引用路径/参数组织错误，保CS0006三次、CS1703一次；最终正确逐参引用后通过，不把失败改写为成功。
+
 ## 已读调用范围与后续
 
-独立只读全产品交叉追查仍在进行，当前重点核一般Equipment acquisition/恢复之外的NPC交易、枪魂交接、货币/消耗品、买卖入口及退出重连。票面已处理不等于其全局消费者都验证完；本轮新发现集中为上述八票。
+NPC交易、奖励、售卖、恢复、重连/离局与枪魂的限定跨文件静核完成，未发现新的确定owner绕过。撤回恢复未找到正常触发的第一环：正ACK时同一escrow如何重新进入库存或玩家父级；正常CeaseAttack/ForceDropGun先出库存，ForceThrowGun仅测试fallback、回旋镖仅加Mover，同进程恢复复用原escrow。CJ不存撤回阶段属实，但正常触发仍UNKNOWN，未加guard或造无修复票。整体审查继续，存心重复事务和满主动栏溢出另核。
 
 | 范围 | 已核事实 / 尚需处理 |
 |---|---|
 | 原生丢枪、投枪、主动/被动丢弃 | 对照Gun.DropGun/ThrowGun/HandleThrownGunGrounded、PlayerController.ForceDropGun/DropActiveItem/DropPassiveItem、GunInventory.RemoveGunFromInventory及PlayerItem/PassiveItem。正常CeaseAttack先出库存；测试ForceThrowGun直调可仍持有，不拿夹具回收现象当正常复制漏洞 |
-| 地面登记、托管、ACK、撤回与售卖 | ObserveLocalDrop→GroundedLocalDrop→HandlePickupDrop/Ack/Retract，原生OnGrounded和SellCell顺序；#973销售坑/主机出售已修。撤回时seenDropKeys删除及CJ只存原drop包的恢复交互还在独立查证，尚未证明正常触发，不新建无修复票 |
+| 地面登记、托管、ACK、撤回与售卖 | ObserveLocalDrop→GroundedLocalDrop→HandlePickupDrop/Ack/Retract，原生OnGrounded和SellCell顺序；#973销售坑/主机出售已修。撤回CJ恢复缺阶段，但未找到正常escrow回库存的触发链，保UNKNOWN，不用测试fallback代产品证据 |
 | F共享、owner、重放 | 核Sharing、WorldLoot、Rainbow、Pedestal和Identity/World路由。公开定义先到、旧私有定义迟到不回退owner；终态先到不重建。选中基座/商店手动F不共享是现有专题明确边界，暂不当缺陷改变 |
 | 领取与状态 | PickupState/Acquisition及NPC交易/枪魂接线；保1178新物原生弹药与生命处理。#1187补此前物化与领取分离夹具遗漏的组合路径 |
 | 延迟终态与恢复 | #1186统一预算，保false失败/未来钥匙重试、Clear同局保留及Reset新局清空。领取完成后持久化失败沿既有主机重发终态→completed分支补ACK，不新增自主ACK队列 |
 | 展示与键位 | PickupHighlight/Sources/DropInfo相关方法及V/F前缀一致性已1196修；同帧V+F仍沿Update中的旧选择，保持既有更新顺序，未当物理输入实测 |
-| 无效分配 / 退役 | #1192惰性构包、#1198空撤回/物化快照早退已修。非空快照有遍历移除/回调用途，不为凑优化删掉；RegisterHostPickup仍有反射夹具、CaptureCore仍用于恢复，不删除 |
+| 无效分配 / 退役 | #1192惰性构包、#1198空撤回/物化快照早退已修。#1203移除两个无调用包装，四人夹具改调现有owner核心；CaptureCore仍用于恢复，不删除 |
 | 传送器库存/丢弃状态 | #1190/1191已修恢复重复和跨局残留。原生PlayerItem.Drop克隆后默认CopyStateFrom为空，ChestTeleporterItem不重写，普通私有缓存无SerializeField，原生不复制普通缓存；本轮保此行为，不把手工序列化的网络ground-transfer测试说成原生Drop验收 |
 | 恢复退役 | #1197已退役RestoreFallbackGun，残余名称仅源码分类器的历史字符串负控，无产品/反射执行；精确恢复失败仍抛错、无初始枪兜底 |
 

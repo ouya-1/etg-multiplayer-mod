@@ -14,7 +14,7 @@ namespace EtgMultiplayer
     //     `LootEngine.SpawnItem` ⇒ 通用世界生成观察点抓不到（`src/EtgMultiplayerWorldLoot.cs:203-205` 的钩子
     //     只认 `CurrencyPickup`，见同文件 `:379-400`）；而 `Chest : DungeonPlaceableBehaviour`
     //     （`decompiled/Chest.cs:7`、`decompiled/PickupObject.cs:9`）**不是** `PickupObject` ⇒
-    //     `RegisterHostPickup`（`src/EtgMultiplayerPickups.cs:374,379`）在宝箱上根本用不了 ⇒ 必须有本条通道。
+    //     `RegisterOwnedHostPickup`（`src/EtgMultiplayerPickups.cs:430`）在宝箱上根本用不了 ⇒ 必须有本条通道。
     //
     // 线格式（inner payload；[0..3] magic、[4] type、[7] revision 是**所有**消息共用的头，故字段从 [5]/[8] 起）：
     //   MsgChestCarry        0x9B  client -> host  floor
@@ -36,7 +36,7 @@ namespace EtgMultiplayer
     //   1) 设计包把记录里的 `pad` 写成 `u16`（那样字段表是 12 字节），但同一张表的**偏移表达式
     //      `[12+11i .. 22+11i]`、每记录 11、总长 `12+11*count` 三处互相印证** ⇒ `pad` 是 `u8` 的笔误。
     //      原版取 11 字节 / pad u8；源箱通道再追加 sourceId/sourceFloor 共 8 字节。
-    //   2) 设计包 §6.3 让主机把生成的箱子交给 `RegisterHostPickup` —— 那条路只吃 `PickupObject`，宝箱不是
+    //   2) 设计包 §6.3 让主机把生成的箱子交给 `RegisterHostPickup`（现为 `RegisterOwnedHostPickup`）—— 那条路只吃 `PickupObject`，宝箱不是
     //      （证据见上）⇒ 0x9D 在包定义的 `token u32 | count u8 | 逐条 chestOrdinal u16` 之上**每条再带
     //      主机裁决出来的落点与外观**（x/y/quality/flags）。客户端因此**不掷任何点**，只按主机给的格坐标
     //      在本地长出同一口箱子；开箱的奖励仍走既有"主机权威 + 视觉重放"（`src/EtgMultiplayerEnvironment.cs`
