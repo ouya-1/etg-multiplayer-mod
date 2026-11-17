@@ -10,6 +10,7 @@
 - 默认`LegacyP2P`，Sockets显式选。主机恢复仅楼层边界；Boss身体不代附属、镜头、换体和特殊路线验收。
 - [丢弃共享审查](player-drop-sharing-audit-20261117.md)12票均PR合关；1208限定离线3/3、1209退役2/2，最终组合编译通过；存心2/3及清理BLOCKED保，compat316/实机未验。
 - 救援3秒/范围2.5；死亡重连不免费复活。共享收入/个人支出，商店/钱包保本地边界。
+- [死亡与救援](player-death-audit-20261117.md)：#1212–#1219独核完成、待PR；528源0错103警告，compat317。死亡/保护/恢复/装备/表现离线通过；#413保3/6、旧失败及实机缺证保留，不部署。
 
 ## 当前优先项
 
@@ -49,4 +50,4 @@
 
 ## 后续维护
 
-#1158[三会话复核](evidence-release315-20261116/verification.md)已PR1160合入并发315。BigShotgun/枪魂落点/Winchester/结算/慢速/Prototype均修并交叉独核，732/221/265/36/55/333项通过；慢速独立4/0、Prototype310/0+压力5/5，前两轮拒绝保。相邻342/0、74/0。[武器](weapon-special-projectile-audit-20261115.md)1144 3/4、667 2/4保，274来源#1159。[NPC](npc-interaction-audit-20261115.md)商店0/4、普通服务恢复缺口保；[流程](multiplayer-flow-audit-20261115.md)枪魂0/4、1134 1/3及旧五FAIL保。全量/Unity/Steam/实机未验，安装271。
+#1158[三会话复核](evidence-release315-20261116/verification.md)已PR1160合入并发315；BigShotgun/枪魂落点/Winchester/结算/慢速/Prototype已交叉独核，前两轮拒绝与旧失败保留。武器1144 3/4、667 2/4；NPC商店0/4、服务恢复缺口；流程枪魂0/4、1134 1/3及五FAIL不改。详各专题；全量/实机未验，安装271。
