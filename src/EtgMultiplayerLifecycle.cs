@@ -144,6 +144,7 @@ namespace EtgMultiplayer
 
         private void InstallLifecycleHooks(Harmony harmony)
         {
+            InstallGhostEquipmentHooks(harmony);
             harmony.Patch(AccessTools.EnumeratorMoveNext(NativeHeroSacrifice),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HeroSacrificeTranspiler"));
             InstallGunSoulResetHooks(harmony);
@@ -878,6 +879,7 @@ namespace EtgMultiplayer
             player.ForceStopDodgeRoll();
             ValidateCoopNative(validate);
             if (player.CurrentGun != null) player.CurrentGun.CeaseAttack(false);
+            if (player.CurrentSecondaryGun != null) player.CurrentSecondaryGun.CeaseAttack(false);
             ValidateCoopNative(validate);
             player.ToggleGunRenderers(false, CoopDownInput);
             ValidateCoopNative(validate);
