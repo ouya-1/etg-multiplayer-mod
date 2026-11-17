@@ -173,6 +173,7 @@ public sealed class PlayerController : MonoBehaviour
     public readonly MockSprite sprite = new MockSprite();
     public readonly MockAnimator spriteAnimator = new MockAnimator();
     public readonly MockGun CurrentGun = new MockGun();
+    public MockGun CurrentSecondaryGun;
     public readonly MockKnockback knockbackDoer = new MockKnockback();
     public readonly List<PassiveItem> passiveItems = new List<PassiveItem>();
     public readonly HashSet<string> inputs = new HashSet<string>();

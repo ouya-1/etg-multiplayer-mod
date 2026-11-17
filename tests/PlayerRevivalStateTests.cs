@@ -156,7 +156,7 @@ public sealed class PlayerController
     public readonly Sprite sprite = new Sprite();
     public readonly SpriteAnimator spriteAnimator = new SpriteAnimator();
     public readonly KnockbackDoer knockbackDoer = new KnockbackDoer();
-    public Gun CurrentGun;
+    public Gun CurrentGun, CurrentSecondaryGun;
     public object previousMineCart, CurrentExitCell;
     public PlayerInputState CurrentInputState;
     public PlayableCharacters characterIdentity;

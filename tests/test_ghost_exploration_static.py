@@ -5,7 +5,7 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 FILES = {
     name: (ROOT / "src" / f"EtgMultiplayer{name}.cs").read_text(encoding="utf-8-sig")
-    for name in ("GhostExploration", "Rooms", "Lifecycle", "Vitals", "World", "Mod", "Protocol", "RecoveryCompletion", "Names")
+    for name in ("GhostExploration", "GhostCorpses", "Minimap", "Rooms", "Lifecycle", "Vitals", "World", "Mod", "Protocol", "RecoveryCompletion", "Names")
 }
 
 
@@ -115,15 +115,21 @@ def wire_contract(files):
     assert "SetCoopChestMode(packet[5] == 1 && chestFloor == myFloor)" in parser
     assert "packet[offset + 51] > 5" in parser and "ApplyHeroSacrificePause();" in parser
     assert "public const byte Revision = 255;" in files["Protocol"]
-    assert "public const int CompatibilityRevision = 265;" in files["Protocol"]
-    assert 'public const string PluginVersion = "0.265.0";' in files["Mod"]
+    compatibility = re.search(r"public const int CompatibilityRevision = (\d+);", files["Protocol"])
+    version = re.search(r'public const string PluginVersion = "0\.(\d+)\.\d+";', files["Mod"])
+    assert compatibility and version and int(compatibility[1]) >= 265
+    assert version[1] == compatibility[1]
 
 
 def teardown_contract(files):
     life = files["Lifecycle"]
-    for name in ("PrepareCoopFloorLoad", "ResetCoopSession", "RequestNativeGameOver"):
+    for name in ("PrepareCoopFloorLoad", "ResetCoopSession"):
         body = method(life, name)
         assert "ClearGhostCorpses();" in body and "ReleaseMinimapMarkers();" in body
+    for source, name, cleanup in (("GhostCorpses", "TickGhostCorpses", "ClearGhostCorpses();"),
+                                  ("Minimap", "TickMinimapMarkers", "ReleaseMinimapMarkers();")):
+        shutdown = re.search(r"if \([^{}]+gameOverRequested[^{}]+\)\s*\{([^{}]+)\}", method(files[source], name))
+        assert shutdown and cleanup in shutdown[1] and "return;" in shutdown[1]
     assert "ReleaseGhostCorpse(IsClient ? mySlot : 0);" in method(life, "RestoreCoopPlayer")
     assert "ClearGhostCorpses();" in method(files["Mod"], "ClearGhosts")
     assert "TickGhostCorpses();" in method(files["Mod"], "TickGhosts")
