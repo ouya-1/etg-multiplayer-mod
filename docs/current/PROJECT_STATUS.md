@@ -8,7 +8,7 @@
 - 正式安装仍**271**，[部署/回退](evidence-release271-20261113/deployment.md)另授权；发行不替换插件。[台账](RELEASES-LEDGER.md)。
 - 已有会话、大厅、探索、交互、救援、重连与HUD/结算；非全量终验。
 - 默认`LegacyP2P`，Sockets显式选。主机恢复仅楼层边界；Boss身体不代附属、镜头、换体和特殊路线验收。
-- [#712奖励](issue712-personal-loot-audit-20261117.md)已合。[丢弃共享](player-drop-sharing-audit-20261117.md)：1186/1187已合关2/3，1190–1192在修；compat316，实机/全链未验。
+- [#712奖励](issue712-personal-loot-audit-20261117.md)已合。[丢弃共享](player-drop-sharing-audit-20261117.md)：1186/1187/1190–1192已合关2/3，组合56/0、43/0；compat316，实机未验。
 - 救援3秒/范围2.5；死亡重连不免费复活。共享收入/个人支出，商店/钱包保本地边界。
 
 ## 当前优先项

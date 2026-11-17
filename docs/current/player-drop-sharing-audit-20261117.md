@@ -1,6 +1,6 @@
 # 玩家丢武器、丢道具与共享审查
 
-起始基线 main `7339027c`，wire255 / compat316。任务是通读项目相关入口、原生机制、网络、恢复与展示，找出确定的错误、不一致、浪费和退役内容；两处修复不代表整项审查完成。不做实机，不部署或发行，正式安装271、发行315保持。
+起始基线 main `7339027c`，当前功能源码`38f85908`，wire255 / compat316。任务是通读项目相关入口、原生机制、网络、恢复与展示，找出确定的错误、不一致、浪费和退役内容；五处修复不代表整项审查完成。不做实机，不部署或发行，正式安装271、发行315保持。
 
 父游戏目录 `AGENTS.md` 当前缺失；使用 PowerShell 7 / 禁profile，现有CodeGraph优先导航，旧索引以当前源码复核。已fetch并安全快进到最新main；原未提交codegraph.json、历史证据、OFFLINE_FAST文件保留。两份与新main同名的原untracked测试移至 `%TEMP%/etg-drop-share-20261117-preserved`，保原件供人工比较，不覆盖或暂存。
 
@@ -12,10 +12,19 @@ Gitea已分页读完52张开放Issue、全状态功能票15页、0开放PR、3�
 |---|---|---|
 | #1186 / PR1188 已合关 | Tick先按2件Drain，又扫全部outcomes直接Finish，批量终态绕预算，倒地等待重复入队。统一由Drain调度，等待与失败保单个位置，未来楼层钥匙保重试；finally保原有异常出口后重试，异常仍传播 | 2/3，R1实机未勾。最终316/0、修前7339027c同夹具316/63；包含7件突发、128tick等待、领取false/异常、未来钥匙、ACK、混合赢家、Clear/Reset。调用预算不证明帧耗时封顶 |
 | #1187 / PR1189 已合关 | Rainbow及普通原state回退的两份远端地面奖励共用PickupState引用；共享后主机领取第二件会命中第一件收据。地面物化沿基座既有Encode/Decode分离每份状态 | 2/3，R1实机未勾。真实物化/分享/领取及原生Passive.Pickup/AcquirePassiveItem组合62/0，修前同夹具62/28；普通回退/Rainbow、在线/迟到两份均分别领取，同份重试仅一次。相邻Rainbow448/0（含个人77/0、owner89/0、token42/0） |
+| #1190 / PR1195 已合关 | 普通缓存恢复先创建反序列化、再挂载最终反序列化，旧postfix两次登记不同引用。改由LastOwner实际库存持有后接管；网络领取acquired分支补接管，client复用未决引用判重 | 2/3，实机未验。真实Harmony/原生缓存反序列化与Create/Apply/Mount/Deserialize/Register/Process组合56/0，真旧60/23、errors0；旧多登记使循环断言增加。相邻普通箱130/0、NPC477/0 |
+| #1191 / PR1194 已合关 | 主机待生成登记及旧终态包跨局残留。离局ResetLocalSessionState和新局StartSession清六集合/计划；普通换层不清 | 2/3，实机未验。真实Start/Reset与主机登记/放置43/0，九定向负控compile0/run1命中具名失败；原生接力相邻243/0。组合再验43/0 |
+| #1192 / PR1193 已合关 | 无合格远端仍周期序列化完整定义。首次匹配peer才构包，同call复用，跨call重建 | 2/3，性能实机未验。真实Publish/Build/Encode52/0、真旧52/9；空peer/私人/超时/入座、公开/重连、字段与包复用成立。无收件人不再触发编码异常，有收件人仍首发前抛 |
 
 首轮1186正控316/1：Reset测试仍误要求已完成项继续排队等待自主ACK，违背既有主机重发终态触发补ACK合同。仅更正夹具队列5→3及文字，产品未因此改变；保留该FAILED。修前负控两轮均316/63，无编译错误或测试异常，不把预期失败写成产品通过。原组合编译读未提交工作树，只证明当时源码；合入后另从干净main `e273d49f`完整编译526源、63资源、18引用，0错误103警告，独占临时编译输出已清。[轻量回执](evidence-drop-sharing-20261117/main-final-build.json)。
 
 独立静核确认两条产品修复和投影调用链：1186只有Drain执行客户端Finish，主机未ACK终态重发循环仍保留；1187组合确实接入真实物化/分享/收据与原生被动入包方法。未覆盖部分补弹后异常、异常生成后的物化owner退回等路径，不凭罕见假设扩guard。两个PR均由Gitea正常合入；票面正文和短评论已更新并关闭，保2/3与实机未验。最初合并1188误用PUT得到405、改POST成功；1189首次POST暂拒，回读open后重试成功，不改失败为通过。
+
+1190–1192三票独立实现、命令执行与静核分开。最终组合干净树`9dbecb9c`（当前main同产品内容）再验普通缓存56/0、会话43/0，完整526源/63资源/18引用、0错误103警告，[回执](evidence-drop-sharing-20261117/carry-combination-build.json)。静核发现共享ChestSourceRetirement夹具只设LastOwner未加入activeItems，已只补持有setup，产品门不放宽。编写者首轮夹具漏System.IO造成编译失败保留；1192首选输出名不符入口要求在建目录前拒绝，改合法新名字后另记正负控，未当产品失败。
+
+相邻replace-stop首次编译失败：旧PickupOutcome桩没有此前#1172加入的beneficiaries，测试未执行；不为本轮修无关产品。原生枪手接力243/0、普通箱130/0、NPC477/0另有实际结果，不能用它们改写该FAILED。完整ApplyRecoveryInventory、真实原生Drop/切场、Unity、Steam及实机均未覆盖。
+
+清理：专用1190/1192及完整编译只留轻量结果、源码/二进制已清。1191十个测试输出（`etgm1191-positive-*`、九具名负控）删除具名生成物被自动审批以`blocked by policy`拒绝，未执行删除、未拆项或换方式重试；保留生成CS/EXE和result供交付检查。组合session输出及普通箱旧runner输出仍为当前组合证据输入，后续按所有权/活进程复核处理，不触local。五张Issue均已回读源码合入、行政关闭且保2/3，实机项未勾、父总表不关。
 
 ## 已读调用范围与后续
 
@@ -27,8 +36,8 @@ Gitea已分页读完52张开放Issue、全状态功能票15页、0开放PR、3�
 | 领取与状态 | PickupState/Acquisition及NPC交易/枪魂接线；保1178新物原生弹药与生命处理。#1187补此前物化与领取分离夹具遗漏的组合路径 |
 | 延迟终态与恢复 | #1186统一预算，保false失败/未来钥匙重试、Clear同局保留及Reset新局清空。领取完成后持久化失败沿既有主机重发终态→completed分支补ACK，不新增自主ACK队列 |
 | 展示与键位 | 已读PickupHighlight/Sources/DropInfo相关方法；V/F与原生丢枪拦截一致性仍在查，不按相似命名删函数 |
-| 无效分配 / 退役 | #1192：PublishPickupDefinition先编码再筛接收者，私人主机份额和无人在线份额周期构包却零发送，已建票修惰性构包。TickPendingDropRetracts仍每tick复制空表，后续窄核。反射夹具仍调用RegisterHostPickup，CaptureCore仍用于恢复，均不删除 |
-| 传送器库存/丢弃状态 | #1190普通缓存两阶段恢复重复反序列化后按引用登记两次；#1191离局未清host carry登记可跨新局消费，已建票隔离修复中。不能仅跳过反序列化而漏正常地面领取/持有者接管。个人缓存已有来源分流不等于普通缓存正确 |
+| 无效分配 / 退役 | #1192已修惰性构包。TickPendingDropRetracts仍每tick复制空表，后续窄核。反射夹具仍调用RegisterHostPickup，CaptureCore仍用于恢复，均不删除 |
+| 传送器库存/丢弃状态 | #1190/1191已修恢复重复和跨局残留。原生PlayerItem.Drop克隆后默认CopyStateFrom为空，ChestTeleporterItem不重写，普通私有缓存无SerializeField，原生不复制普通缓存；本轮保此行为，不把手工序列化的网络ground-transfer测试说成原生Drop验收 |
 | 恢复退役候选 | RestoreFallbackGun无产品调用，测试脚本尚有提取名/桩；需同时核测试消费与原说明再删除，不凭无调用搜索直接移除 |
 
 实现、命令执行、独立静态核验分开。所有静态/离线结果仅对应具名路径，不代表Unity、Steam、异地四人、整局或性能实测；未用WINDOW，N/T不适用。未修改local、正式插件、游戏资源、存档配置或.codegraph。
