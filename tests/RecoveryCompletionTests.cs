@@ -1162,6 +1162,7 @@ namespace EtgMultiplayer
             }
             Case("ordinary-down-and-revive", delegate {
                 EtgMultiplayerPlugin p = Scene("alive", false); PlayerController player = GameManager.Instance.PrimaryPlayer;
+                p.ReleaseRecoveryProtection();
                 player.healthHaver.health = 0; player.healthHaver.preventDamage = false; player.inputs.Clear();
                 p.IsClient = false; p.ApplyLocalDowning(player, true);
                 Check(p.localDowned && p.localVitals.deaths == 3 && player.DeathsThisRun == 3

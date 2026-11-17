@@ -131,7 +131,8 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && plugin.heroSacrificePlayer != null)
             {
-                health.PreventAllDamage = plugin.coopSavedPreventDamage;
+                health.PreventAllDamage = plugin.coopSavedPreventDamage
+                    || plugin.recoveryProtectedPlayer == plugin.heroSacrificePlayer;
                 plugin.heroSacrificePlayer.specRigidbody.CollideWithOthers = plugin.coopSavedCollisions;
             }
         }

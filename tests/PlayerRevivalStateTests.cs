@@ -365,7 +365,11 @@ namespace EtgMultiplayer
             Check(!plugin.localDowned && !player.IsGhost && player.healthHaver.Health == 1f &&
                 plugin.localLifePhase == LifePhaseRecovering && plugin.coopReviveCameraFeedback == 1,
                 label + "/packet-consumed-through-native-restore");
-            if (!releaseFirst) plugin.ReleaseRecoveryProtection();
+            if (!releaseFirst)
+            {
+                Check(player.healthHaver.PreventAllDamage, label + "/remaining-recovery-protects");
+                plugin.ReleaseRecoveryProtection();
+            }
             Check(player.healthHaver.PreventAllDamage == originallyImmune, label + "/final-immunity");
             Check(plugin.coopProtectedPlayer == null && plugin.recoveryProtectedPlayer == null &&
                 !player.InputOverrides.Contains(RecoveryInput) && !player.GunHidden && !player.HandHidden,

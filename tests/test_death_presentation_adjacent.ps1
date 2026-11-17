@@ -15,7 +15,7 @@ $owner = (Get-Acl -LiteralPath $output).Owner
 $generated = [Collections.Generic.List[string]]::new()
 $rows = [Collections.Generic.List[object]]::new()
 $result = [ordered]@{ status='INCOMPLETE'; rows=$rows; cleanup='NOT_RUN'; nativeUnityExecution=$false; window='NOT_USED'
-    boundary='Existing projectile afterimage cases run unchanged with scale moved from derived sprite to base in the generated stub, matching the actual Unity API. Existing RoomAdmission WireCases run unchanged as a narrow subset; the two legacy no-tail assertions are retained as expected failures. Dedicated new suite checks the exact 96-byte outer packet boundary.' }
+    boundary='Existing projectile afterimage cases and RoomAdmission WireCases run against the current API and footprint slice boundary. Dedicated death-presentation suite checks the exact 96-byte outer packet boundary.' }
 function Write-Generated([string]$Name, [string]$Text) {
     $path = Join-Path $output $Name
     $generated.Add($path)
@@ -63,24 +63,14 @@ try {
         Members (Join-Path $project 'src/EtgMultiplayerPlayerShotLease.cs') @('PlayerShotOwnerLease','RetirePlayerShotOwner','DestroyPlayerShotVisual')
     )
     $shotSlice = Write-Generated 'ShotMembers.cs' ('using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { ' + ($shotMembers -join "`n") + ' } }')
-    $stubSource = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PlayerShotAfterImageStubs.cs'))
-    $stubRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($stubSource).GetRoot()
-    $scale = @($stubRoot.DescendantNodes() | Where-Object {
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
-        $_.Declaration.Variables.Identifier.ValueText -ccontains 'scale'
-    })[0]
-    $baseClass = @($stubRoot.DescendantNodes() | Where-Object {
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'tk2dBaseSprite'
-    })[0]
-    $adapted = $stubSource.Remove($scale.Span.Start, $scale.Span.Length).Insert($baseClass.CloseBraceToken.Span.Start, $scale.ToFullString())
-    $stub = Write-Generated 'ShotStubs.cs' $adapted
+    $stub = Join-Path $PSScriptRoot 'PlayerShotAfterImageStubs.cs'
     Run-Case 'projectile-afterimage' @($shotSlice, $stub, (Join-Path $project 'src/EtgMultiplayerPlayerShotAfterImage.cs'),
         (Join-Path $PSScriptRoot 'PlayerShotAfterImageTests.cs')) @()
     $wireMembers = Members (Join-Path $PSScriptRoot 'RoomAdmissionTests.cs') @('checks','Check','Box','Packet','WireCases')
     $wireSlice = Write-Generated 'RoomWireCases.cs' ('using System; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { ' +
         ($wireMembers -join "`n") + ' public static int Main() { WireCases(); Console.WriteLine("ROOM-WIRE checks=" + checks + " failures=" + failures); return failures == 0 ? 0 : 1; } } }')
-    Run-Case 'room-wire-legacy' @($wireSlice, (Join-Path $project 'src/EtgMultiplayerRoomFootprintWire.cs')) @('FAIL exact wire length 92','FAIL exact wire length 100')
-    $result.status = 'PROJECTILE_PASS_ROOM_WIRE_TWO_OBSOLETE_EXPECTATIONS'
+    Run-Case 'room-wire' @($wireSlice, (Join-Path $project 'src/EtgMultiplayerRoomFootprintWire.cs')) @()
+    $result.status = 'PASS'
 } catch {
     $result.status = 'FAILED'; $result.failure = $_.Exception.Message
     throw

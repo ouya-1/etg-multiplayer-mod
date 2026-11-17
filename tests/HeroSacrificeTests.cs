@@ -609,6 +609,17 @@ namespace EtgMultiplayer
                 uint previous = receiver.receivedCoopLifeRevision; receiver.HandleCoopLife(packet);
                 Check(receiver.receivedCoopLifeRevision == previous, "unknown life kind rejected once " + kind);
             }
+            foreach (bool protectedByRecovery in new bool[] { false, true })
+            {
+                EtgMultiplayerPlugin owner = Endpoint();
+                PlayerController player = owner.game.PrimaryPlayer;
+                owner.heroSacrificePlayer = player;
+                owner.coopSavedPreventDamage = false;
+                owner.recoveryProtectedPlayer = protectedByRecovery ? player : null;
+                HeroSacrificeFullHeal(player.healthHaver);
+                Check(player.healthHaver.PreventAllDamage == protectedByRecovery,
+                    "hero heal preserves active recovery protection " + protectedByRecovery);
+            }
             foreach (bool robot in new bool[] { false, true })
             foreach (bool falling in new bool[] { false, true })
             {

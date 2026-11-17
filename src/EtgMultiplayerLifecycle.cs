@@ -879,6 +879,7 @@ namespace EtgMultiplayer
             player.ForceStopDodgeRoll();
             ValidateCoopNative(validate);
             if (player.CurrentGun != null) player.CurrentGun.CeaseAttack(false);
+            ValidateCoopNative(validate);
             if (player.CurrentSecondaryGun != null) player.CurrentSecondaryGun.CeaseAttack(false);
             ValidateCoopNative(validate);
             player.ToggleGunRenderers(false, CoopDownInput);
@@ -1066,7 +1067,7 @@ namespace EtgMultiplayer
                 health.IsVulnerable = true;
                 ValidateCoopNative(validate);
             }
-            if (ownsSnapshot) player.healthHaver.PreventAllDamage = savedPreventDamage;
+            if (ownsSnapshot) player.healthHaver.PreventAllDamage = savedPreventDamage || recoveryProtectedPlayer == player;
             ValidateCoopNative(validate);
             player.ClearInputOverride(CoopDownInput);
             ValidateCoopNative(validate);
