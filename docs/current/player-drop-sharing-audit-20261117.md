@@ -1,10 +1,10 @@
 # 玩家丢武器、丢道具与共享审查
 
-起始基线 main `7339027c`，本轮基线`a728373c`，wire255 / compat316。任务是通读项目相关入口、原生机制、网络、恢复与展示，找出确定的错误、不一致、浪费和退役内容；八票已合关，#1203/PR1204和#1205/PR1206已合入，后者保2/3且runner清理BLOCKED。本轮不实机、不部署发行，正式安装271、发行315保持。
+起始基线 main `7339027c`，本轮基线`959d3714`，wire255 / compat316。任务是通读项目相关入口、原生机制、网络、恢复与展示，找出确定的错误、不一致、浪费和退役内容；八票、#1203/PR1204及#1205/PR1206已合关，后者保2/3且runner清理BLOCKED。#1208入口等待已完成限定验证待PR，#1209旧入口退役待交付。本轮不实机、不部署发行，正式安装271、发行315保持。
 
 父游戏目录 `AGENTS.md` 当前缺失；使用 PowerShell 7 / 禁profile，现有CodeGraph优先导航，旧索引以当前源码复核。已fetch并安全快进到最新main；原未提交codegraph.json、历史证据、OFFLINE_FAST文件保留。两份与新main同名的原untracked测试移至 `%TEMP%/etg-drop-share-20261117-preserved`，保原件供人工比较，不覆盖或暂存。
 
-Gitea已分页读完52张开放Issue、全状态功能票15页、0开放PR、3里程碑、最新10提交；读取#973/#22/#758/#1178正文及全部评论，并核当前奖励审查与现有修复，不重复开票。新票必须附实际修复PR。
+Gitea最初分页读完52张开放Issue、全状态功能票15页、0开放PR、3里程碑、最新10提交；读取#973/#22/#758/#1178正文及全部评论。接续重新fetch并读完53张开放Issue、3里程碑、最新提交与#1208正文/全部评论，核当前奖励审查与现有修复，不重复开票。新票必须附实际修复PR。
 
 ## 当前确定修复
 
@@ -20,6 +20,7 @@ Gitea已分页读完52张开放Issue、全状态功能票15页、0开放PR、3�
 | #1198 / PR1201 已合关 | 空待撤回及空待物化表先分配List后判断空。均在快照前直接返回 | 2/2，仅源码/离线。真实撤回V04 48/0、销售/物化相邻116/0；main撤回48/0。非空次数/间隔/预算/游标保持，不称GC/FPS收益 |
 | #1203 / PR1204 已合关 | CreateSharedPickup无任何调用；RegisterHostPickup只有两个四人夹具反射调用。删两个包装，夹具直接调用owner核心 | 产品526/0错103警告；R1夹具77/0错12警告，独立静核接受；实机未验 |
 | #1205 / PR1206已合 | 可选存心不同txn可重复消费同一地面心。主机先确认活动未领取HealthPickup再记账/提交；网络交互缺netId不伪装native delta，真实原生0-ID对账保持 | 补正后独立当前80/0、实际修前a728373c为80/3、旧协议76/10；零ID原生对账三组均成立。产品526/0错103警告，静核接受；runner清理BLOCKED，保2/3、实机未验 |
+| #1208 待PR合入 | 满active栏连续领取两件时，首次Drop尚未落地使第二次Drop前保存被拒；原生100次后仍入包，再进入容量无界循环。客机首次acquisition在Instantiate/attempted前等待pendingLocalDrops清空，已取得收据及主机保持 | 独立当前15/0，实际修前959d3714为15/6，其中三项后续因有界停止未观察；真实Drop/Persist门和原生容量链。相邻90/0+九变异、个人62/0、NPC528/0；产品526源0错103警告，实机未验 |
 
 首轮1186正控316/1：Reset测试仍误要求已完成项继续排队等待自主ACK，违背既有主机重发终态触发补ACK合同。仅更正夹具队列5→3及文字，产品未因此改变；保留该FAILED。修前负控两轮均316/63，无编译错误或测试异常，不把预期失败写成产品通过。原组合编译读未提交工作树，只证明当时源码；合入后另从干净main `e273d49f`完整编译526源、63资源、18引用，0错误103警告，独占临时编译输出已清。[轻量回执](evidence-drop-sharing-20261117/main-final-build.json)。
 
@@ -41,7 +42,15 @@ Gitea已分页读完52张开放Issue、全状态功能票15页、0开放PR、3�
 
 ## 已读调用范围与后续
 
-NPC交易、奖励、售卖、恢复、重连/离局与枪魂的限定跨文件静核完成，未发现新的确定owner绕过。#1205以补正后的独立三版行为结果为准，保2/3与清理BLOCKED。撤回正常触发仍UNKNOWN：未找到正ACK时escrow回库存的第一环；正常CeaseAttack/ForceDropGun先出库存，ForceThrowGun仅测试fallback、回旋镖仅加Mover，同进程恢复复用原escrow。普通商店调用GivePrefabToPlayer，满栏掉出的是旧active，不能套TryGive的商品Spew分支；前述商品被全员分发推论已反驳。连续网络领取两件active与待落地持久化门的组合已定位另一个确定阻塞，另立修复范围，整体未完成。
+#1208候选`1414c25f`只加首次领取等待；`e3137b36`接入完整产品acquisition、Drop前缀/观察/落地、Persist方法，以及原生GetEquippedWith、DropActiveItem、PlayerItem.Drop和UpdateInventoryMaxItems。正常容量2的初始两件均经领取入包，第一替换生成待落地旧物；候选第二件暂缓，真实落地转escrow后同收据继续；已attempted补状态及主机两次替换均保持。原生统计仅健康与容量调用切片，Unity生成/物理、journal捕获/编码/磁盘、NPC与网络为明确夹具边界，不称真实落盘恢复。
+
+[独立结果比较](evidence-drop-sharing-20261117/active-overflow-independent-summary.json)：当前/修前compile0、run0/1，检查名15项及顺序相同，修前完整失败名恰六项。先观察100次Drop拒绝，随后超容循环中同目标/库存3（容量2）连续三次无进展，再用测试专用异常停止；这与源码共同证明该条件循环无进展，不声称实际跑无限循环。六红前三为等待/容量/未实例化行为，后三为停止后落地、继续领取、completed重访未观察，保FAILED，不算三个独立根因。runner自身negativeControlDetected只核前三及探针，精确集合由独立后处理另核。
+
+[完整编译](evidence-drop-sharing-20261117/active-overflow-build.json)、[默认领取90项及九变异](evidence-drop-sharing-20261117/active-overflow-acquisition.json)、[个人份额62项](evidence-drop-sharing-20261117/active-overflow-personal.json)、[NPC350+178项](evidence-drop-sharing-20261117/active-overflow-npc.json)通过。编写者首两次夹具编译失败分别为参数展开CS2007、遗漏System.Text导致CS0103，修的是夹具，旧日志保留；正式独立编译均0。所有本票新输出由现役runner清掉生成源码/二进制，仅留日志报告；未重试此前被拒清理。
+
+NPC交易、奖励、售卖、恢复、重连/离局与枪魂的限定跨文件静核完成，未发现新的确定owner绕过。#1205以补正后的独立三版行为结果为准，保2/3与清理BLOCKED。撤回正常触发仍UNKNOWN：未找到正ACK时escrow回库存的第一环；正常CeaseAttack/ForceDropGun先出库存，ForceThrowGun仅测试fallback、回旋镖仅加Mover，同进程恢复复用原escrow。普通商店调用GivePrefabToPlayer，满栏掉出的是旧active，不能套TryGive的商品Spew分支；前述商品被全员分发推论已反驳。连续active领取组合由#1208处理，#1209仅退役无消费者入口，剩余待交付。
+
+收尾独核确认普通枪/active/passive的原生owned状态及Drop hooks接入一致。普通物在落地前入坑会沿原生FallIntoPit销毁，不产生共享packet；重要物沿原生重生路径。当前没有“所有入坑物必须返还/共享”的产品承诺，保留原生语义，不凭此加拦截。真实投枪物理、入坑时序及Drop前保存到落地之间的跨进程恢复仍未验；源码审查收尾不代全产品验收。
 
 | 范围 | 已核事实 / 尚需处理 |
 |---|---|
