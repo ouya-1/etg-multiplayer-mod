@@ -1,9 +1,10 @@
 # 发布台账（RELEASES）
 
 - 仓库：http://192.168.5.4:51873/admin/etg-multiplayer-mod
-- 最新源码/测试版候选 **0.317.0 / wire255 / compat317**，所有端须同为317，不能只比较内包255。**本机正式安装仍271**；本轮只发布测试版，不替换插件或启动游戏。
-- v0.317.0发行目标提交待PR合入后固定；Release/tag/附件待读回。累计说明：[v0.317.0](RELEASE-v0.317.0.md)；证据：[发行核验](evidence-release317-20261117/verification.md)。
-- 插件包 `EtG-Multiplayer-v0.317.0.zip`：已有BepInEx环境根DLL升级；整包 `EtG-Multiplayer-v0.317.0-full-20261117.zip`：游戏根安装，沿实际315整包依赖。全量/实机/Steam及像素验收未完成。
+- 最新源码/测试发行 **0.317.0 / wire255 / compat317**，所有端须同为317，不能只比较内包255。**本机正式安装仍271**；本轮不替换插件或启动游戏。
+- [v0.317.0测试版](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.317.0)：Release10，draft=false/prerelease=true，tag绑定`63421607fc63ed6d8008f4fbb7c4cd96e31c7192`，已随PR1222合入main `8c255897`，两提交树相同。发行始于11-17，11-18完成回读。[累计说明](RELEASE-v0.317.0.md)、[证据](evidence-release317-20261117/verification.md)。
+- [317插件包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.317.0/EtG-Multiplayer-v0.317.0.zip) asset30：已有环境根DLL升级；[317整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.317.0/EtG-Multiplayer-v0.317.0-full-20261117.zip) asset31：游戏根安装，沿实际315整包依赖。Build412、下载和独核各403项；全量/实机/Steam及像素未验。
+- 操作审计：创建Release的POST漏设draft/prerelease，曾短暂默认公开；后置草稿、上传并复验实际附件后公开测试版。未宣称全程草稿，细节见发行证据。
 - 上一实际发行：[v0.315.0测试版](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.315.0)，2026-11-16，Release9 / draft=false / prerelease=true，tag绑定`709ba977a2539f950f877c97a6cbfd96101df33c`，复核修复经PR1160合入。
 - [315整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.315.0/EtG-Multiplayer-v0.315.0-full-20261116.zip)（asset29）解压游戏根；[315插件包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.315.0/EtG-Multiplayer-v0.315.0.zip)（asset28）根DLL升级。依赖沿实际284整包asset27，保12core、加载器、原生桥/stamp及许可。
 - [315累计说明](RELEASE-v0.315.0.md)覆盖284以来三会话全部合入和六类独核纠正，保既有失败/缺证与CJ17回滚限制。526源码完整编译0错103警告，双包Build399/独立Verify391/实际上传下载Verify391通过；[证据](evidence-release315-20261116/verification.md)。未实机/Unity/Steam/LAN/像素，不代全量完成。
