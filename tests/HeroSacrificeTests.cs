@@ -248,7 +248,7 @@ public sealed class GameManager : Component
     public static GameManager Instance;
     public static bool HasInstance { get { return Instance != null; } }
     public PlayerController PrimaryPlayer;
-    public bool IsPaused;
+    public bool IsPaused, IsFoyer;
     public bool PreventPausing { get; set; }
     public int pauses, releases;
     public int gameOvers;
@@ -303,6 +303,8 @@ namespace EtgMultiplayer
         private float vitalsSendTimer, vitalsBroadcastTimer, coopLifeSendTimer, statsTimer;
         private bool IsClient, hosting = true, sessionStarted = true, localDowned, settlementPending, settlementFinalized;
         private bool settlementVisible, panelOpen, suppressWipeDeathAnimation;
+        private PlayerController recoveryProtectedPlayer;
+        private bool recoverySavedPreventDamage;
         private bool nativeDeathPageOwnsSettlement, settlementPanelRetired;
         private bool hostFloorLoading;
         private byte teamCloneSlot;

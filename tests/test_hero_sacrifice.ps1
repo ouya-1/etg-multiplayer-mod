@@ -69,7 +69,7 @@ try {
         'LifeReasonCommitted', 'LifeReasonRecovered', 'LifeReasonFloorLoad', 'LifeProfileNone', 'LifeProfileDowned', 'LifeProfileReviving', 'LifeProfileRecovering',
         'RescueDuration', 'CoopLife', 'coopLives', 'coopLifeRevision', 'receivedCoopLifeRevision', 'hasCoopLifeRevision',
         'GetCoopLife', 'SetLifePhase', 'LifeIsDown', 'CoopSlotConnected', 'TryCoopPosition', 'IsCoopDown', 'CoopTeamWiped', 'CoopSlotSummary',
-        'ObserveCoopVitals', 'CoopPlayerDeathPrefix', 'DownLocalPlayer', 'ApplyLocalDowning', 'ProtectCoopPlayer', 'ApplyCoopDowningNative',
+        'ObserveCoopVitals', 'OwnsCoopPlayerDeath', 'CoopPlayerDeathPrefix', 'DownLocalPlayer', 'ApplyLocalDowning', 'ProtectCoopPlayer', 'ApplyCoopDowningNative',
         'ValidateCoopNative', 'ApplyLocalCoopRevival', 'RestoreCoopPlayer', 'CommitCoopRevival', 'BuildCoopLifePacket', 'BroadcastCoopLife', 'HandleCoopLife',
         'CoopGameOverPrefix', 'StartNativeGameOverSettlement', 'OpenRegisteredNativeGameOver', 'gameOverRequested',
         'nativeGameOverEntryPending', 'gameOverRequestFailures', 'gameOverRequests')

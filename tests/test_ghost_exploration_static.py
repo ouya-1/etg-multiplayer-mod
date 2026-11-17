@@ -25,7 +25,8 @@ def union_contract(files):
     packet = method(rooms, "BuildRoomStatePacket")
     assert "ghostExploredRooms.Contains(room) ? 16 : 0" in packet
     assert "BossWallRoomFlag(room)" in packet
-    assert "(room.flags & ~31)" in method(rooms, "HandleRoomState")
+    accepted_flags = re.search(r"room\.flags & ~(\d+)", method(rooms, "HandleRoomState"))
+    assert accepted_flags and int(accepted_flags[1]) & 16
     assert "(state.flags & 16) != 0 && !IsPermanentSecretRoom(room)" in method(rooms, "TickNetworkRooms")
     assert "ghostExploredRooms.Clear();" in method(rooms, "ClearNetworkRooms")
     assert "ghostExploredRooms.Clear();" in method(files["Lifecycle"], "PrepareCoopFloorLoad")

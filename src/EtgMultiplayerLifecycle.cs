@@ -140,6 +140,7 @@ namespace EtgMultiplayer
         private int coopProtectedPlayerId;
 
         private bool coopInteractionHookInstalled;
+        private static readonly MethodInfo NativeCoopFinalizeDeath = AccessTools.Method(typeof(HealthHaver), "FinalizeDeath");
 
         private void InstallLifecycleHooks(Harmony harmony)
         {
@@ -158,7 +159,8 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(PlayerSpaceshipController), "Die"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CoopPlayerDeathPrefix"));
             harmony.Patch(AccessTools.Method(typeof(HealthHaver), "Die"),
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostDownSpeedPrefix"));
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "GhostDownSpeedPrefix"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CoopHealthDeathTranspiler"));
             harmony.Patch(typeof(GameManager).GetMethod("DoGameOver", all),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("CoopGameOverPrefix")));
             harmony.Patch(typeof(GameManager).GetMethod("QuickRestart", all),
@@ -258,11 +260,47 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private bool OwnsCoopPlayerDeath(PlayerController player)
+        {
+            GameManager manager = GameManager.Instance;
+            return sessionStarted && manager != null && !manager.IsFoyer
+                && player != null && manager.PrimaryPlayer == player
+                && player.healthHaver != null && player.specRigidbody != null;
+        }
+
+        public static bool CoopHealthDeathContinue(HealthHaver health)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (plugin == null || !plugin.OwnsCoopPlayerDeath(player) || player.healthHaver != health) return true;
+            NativeCoopFinalizeDeath.Invoke(health, null);
+            return false;
+        }
+
+        public static IEnumerable<CodeInstruction> CoopHealthDeathTranspiler(
+            IEnumerable<CodeInstruction> original, ILGenerator generator)
+        {
+            MethodInfo vulnerable = AccessTools.PropertySetter(typeof(HealthHaver), "IsVulnerable");
+            foreach (CodeInstruction instruction in original)
+            {
+                yield return new CodeInstruction(instruction);
+                if (!instruction.Calls(vulnerable)) continue;
+                Label continuation = generator.DefineLabel();
+                yield return new CodeInstruction(OpCodes.Ldarg_0);
+                yield return new CodeInstruction(OpCodes.Call,
+                    AccessTools.Method(typeof(EtgMultiplayerPlugin), "CoopHealthDeathContinue"));
+                yield return new CodeInstruction(OpCodes.Brtrue, continuation);
+                yield return new CodeInstruction(OpCodes.Ret);
+                CodeInstruction resume = new CodeInstruction(OpCodes.Nop);
+                resume.labels.Add(continuation);
+                yield return resume;
+            }
+        }
+
         public static bool CoopPlayerDeathPrefix(PlayerController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.LocalVitalsReady() || GameManager.Instance.PrimaryPlayer != __instance)
-                return true;
+            if (plugin == null || !plugin.OwnsCoopPlayerDeath(__instance)) return true;
             if (plugin.CoopPastDuelClaimsDeath(__instance)) return false;
             plugin.localHeroEligible = false;
             plugin.localHeroFinished = false;
@@ -278,28 +316,12 @@ namespace EtgMultiplayer
                     || (junkan != null && junkan.CurrentForm == SackKnightController.SackKnightPhase.HOLY_KNIGHT))
                     plugin.localHeroEligible = true;
             }
-            // **全灭放行**：四个连上的槽位全都倒着的时候，合作倒地已经没法继续了（没有人能来救），
-            // 这一刻不再拦截，交还给游戏自己那条全灭流程 —— 原版结算页就是在那条流程里出现的
-            // （`DoGameOver` → `AmmonomiconDeathPageController`）。日常只要有一个人站着，
-            // 这条分支就不成立，倒地救援玩法与原来完全一样。
-            // 用户 2026-09-18 定：结算页跟着游戏自己的死亡流程出现，我们不抢它的生命周期——
-            // 那时候它出现、那段时间我们接管显示，仅此而已。
             int fallingSlot = plugin.IsClient ? plugin.mySlot : 0;
-            bool wiped = plugin.CoopTeamWiped(fallingSlot);
-            // 诊断：这一下死亡判定时队伍算不算全灭、四个槽位各自什么状态。
+            bool wiped = plugin.LocalVitalsReady() && plugin.CoopTeamWiped(fallingSlot);
             plugin.coopDeathVerdict = "wiped=" + (wiped ? 1 : 0) + " slots=" + plugin.CoopSlotSummary();
             if (wiped)
             {
                 plugin.coopWipeReleases++;
-                // 用户 2026-09-18（方案一）：**全灭时由我们主动要走游戏自己的结算流程**。
-                // 原来这里只 `return true` 等游戏自己调 `DoGameOver`，但那条路已经被本
-                // 插件自己切断了：倒地走的是 `ApplyLocalDowning`（血量归零 + `PreventAllDamage`
-                // + `death_coop`），玩家**从未真正死亡**，而 `DoGameOver` 在全库只有一个调用点
-                // `PlayerController.cs:5102`，只在玩家真正死亡的分支里跑。实测
-                // `r1-20260918-182535-198`：四端都 `wiped=1`，A 端日志里 `DoGameOver` 出现 0 次，
-                // 原生结算页因此永远不出现（`dsum=unbound seen=0/0`）。
-                // `DoGameOver` 自己就是 `OpenAmmonomicon(isDeath: true)`，且 `OpenAmmonomicon`
-                // 带 `m_isOpen/m_isOpening` 幂等保护，所以这里直接调它就是走原生那条路。
                 plugin.DownLocalPlayer(__instance);
                 // PlayerController.Die is consumed, so the native DoGameOver that
                 // would have followed never runs.  This edge opens the book once,
@@ -665,7 +687,8 @@ namespace EtgMultiplayer
             if (coopProtectedPlayer == player) return;
             coopProtectedPlayer = player;
             coopProtectedPlayerId = player.GetInstanceID();
-            coopSavedPreventDamage = player.healthHaver.PreventAllDamage;
+            coopSavedPreventDamage = recoveryProtectedPlayer == player
+                ? recoverySavedPreventDamage : player.healthHaver.PreventAllDamage;
             coopSavedCollisions = player.specRigidbody.CollideWithOthers;
             coopSavedColor = player.sprite != null ? player.sprite.color : Color.white;
         }
@@ -1063,6 +1086,10 @@ namespace EtgMultiplayer
             ValidateCoopNative(validate);
             player.ToggleHandRenderers(true, "generic");
             ValidateCoopNative(validate);
+            player.ToggleGunRenderers(true, "pitfall");
+            ValidateCoopNative(validate);
+            player.ToggleHandRenderers(true, "pitfall");
+            ValidateCoopNative(validate);
             // #268 R1：翻滚被伤害/倒地打断时原生 ForceStopDodgeRoll 只清 dodge 状态、不恢复
             // renderer，dodgeroll 键会跨过倒地保留；与 generic 一样在恢复路径幂等清除。
             ClearCoopGunHideKey(player, "dodgeroll");
@@ -1162,9 +1189,10 @@ namespace EtgMultiplayer
             player.CurrentCurseMeterValue = 0f;
             player.CurrentDrainMeterValue = 0f;
             player.CurrentStoneGunTimer = 0f;
+            player.FreezeAmount = 0f;
             player.IsFrozen = false;
             player.IsEthereal = false;
-            player.SetIsStealthed(false, CoopDownInput);
+            player.DidUnstealthyAction();
         }
 
         private void ApplyLocalCoopRevival()
