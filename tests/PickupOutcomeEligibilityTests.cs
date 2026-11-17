@@ -909,12 +909,12 @@ namespace EtgMultiplayer
                 packets.Add(resetClient.QueueRemoval(850 + index,
                     new PickupState { pickupId = 1850 + index, kind = 2 }, WinnerOwner, 1));
             resetClient.Tick();
-            Check(resetClient.completedPickupGrants.Count == 2 && resetClient.deferredPickupOutcomes.Count == 5,
-                "budget reset starts with unfinished rewards and completed persistence retries");
+            Check(resetClient.completedPickupGrants.Count == 2 && resetClient.deferredPickupOutcomes.Count == 3,
+                "budget reset starts with unfinished rewards and completed grants awaiting host retry");
             resetClient.ResetPickupSession();
             Check(resetClient.pickupOutcomes.Count == 0 && resetClient.completedPickupGrants.Count == 0
                 && resetClient.deferredPickupOutcomes.Count == 0,
-                "budget reset clears both ungranted outcomes and pending ACK retries");
+                "budget reset clears pending outcomes and completed grant records");
             int attemptsBeforeResetTicks = resetClient.acquisitionCalls, persistedBeforeResetTicks = resetClient.persistenceCalls;
             resetClient.persist = true;
             for (int frame = 0; frame < 4; frame++) resetClient.Tick();
