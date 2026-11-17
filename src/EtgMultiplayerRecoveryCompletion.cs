@@ -38,7 +38,7 @@ namespace EtgMultiplayer
         {
             return new CoopLife {
                 identity = source.identity, deaths = source.deaths, revivedDeaths = source.revivedDeaths,
-                reviveFloor = source.reviveFloor, downed = source.downed, rescuer = source.rescuer,
+                reviveFloor = source.reviveFloor, revival = source.revival, downed = source.downed, rescuer = source.rescuer,
                 progress = source.progress, phase = source.phase, reason = source.reason, profile = source.profile,
                 lifeRevision = source.lifeRevision, anchor = source.anchor, anchorFloor = source.anchorFloor, ghostSpeed = source.ghostSpeed,
                 committedPublished = source.committedPublished, episodeStart = source.episodeStart,
@@ -49,7 +49,7 @@ namespace EtgMultiplayer
         {
             return left != null && right != null && left.identity == right.identity
                 && left.deaths == right.deaths && left.revivedDeaths == right.revivedDeaths
-                && left.reviveFloor == right.reviveFloor && left.downed == right.downed
+                && left.reviveFloor == right.reviveFloor && left.revival == right.revival && left.downed == right.downed
                 && left.rescuer == right.rescuer && left.progress.Equals(right.progress)
                 && left.phase == right.phase && left.reason == right.reason && left.profile == right.profile
                 && left.lifeRevision == right.lifeRevision && left.anchor.Equals(right.anchor)
@@ -233,6 +233,11 @@ namespace EtgMultiplayer
                 && completion.coopOwnerId == completion.playerId;
             bool heal = completion.health.IsDead && !hostDown && !life.downed
                 && life.revivedDeaths >= completion.after.deaths;
+            bool pendingRevival = heal && life.deaths == completion.after.deaths
+                && life.revivedDeaths == completion.after.deaths && life.reviveFloor == completion.handshake.floor
+                && (life.revival == CoopRevivalKind.Chest || life.revival == CoopRevivalKind.ChestImmediate
+                    || life.revival == CoopRevivalKind.Boss || life.revival == CoopRevivalKind.FriendshipCookie);
+            heal = heal && !pendingRevival;
             completion.nextDowned = completion.health.IsDead && !heal;
             completion.nextCoopDamage = ownsSnapshot ? completion.coopDamage : completion.recoveryDamage;
             completion.nextCoopCollisions = ownsSnapshot ? completion.coopCollisions : player.specRigidbody.CollideWithOthers;
