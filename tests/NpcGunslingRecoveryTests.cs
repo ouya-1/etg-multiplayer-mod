@@ -60,6 +60,7 @@ public partial class Gun : PickupObject
     public float Cooldown { get { return m_remainingActiveCooldownAmount; } }
 }
 public class PassiveItem : PickupObject { private bool m_pickedUpThisRun; }
+public class ChestTeleporterItem : PlayerItem { }
 public class PlayerItem : PickupObject
 {
     private bool m_pickedUpThisRun;
@@ -273,6 +274,7 @@ namespace EtgMultiplayer
             if (saved != null) throw new NotSupportedException("Gun Soul is outside the Gunsling inventory fixture.");
         }
         public static EtgMultiplayerPlugin Instance;
+        private void TakeOverChestCarry(ChestTeleporterItem item) { }
         private const int NpcJailKeyId = 392;
         private bool applyingPickupGrant, spawningSharedPickup, hosting;
         private Guid wireSessionId = Guid.NewGuid(), runId = Guid.NewGuid(), participantId = Guid.NewGuid();

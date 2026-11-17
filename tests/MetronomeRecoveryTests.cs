@@ -78,6 +78,7 @@ public class PassiveItem : PickupObject
     }
     public bool PickedThisRun { get { return m_pickedUpThisRun; } }
 }
+public class ChestTeleporterItem : PlayerItem { }
 public class PlayerItem : PickupObject
 {
     private bool m_pickedUpThisRun;
@@ -257,6 +258,7 @@ namespace EtgMultiplayer
         private static byte CaptureNpcOxItems(PlayerController player) { return 0; }
         private const int NpcJailKeyId = 392;
         public static EtgMultiplayerPlugin Instance;
+        private void TakeOverChestCarry(ChestTeleporterItem item) { }
         private bool applyingPickupGrant, spawningSharedPickup, hosting;
         private Guid wireSessionId = Guid.NewGuid(), runId = Guid.NewGuid(), participantId = Guid.NewGuid();
         private uint sessionEpoch = 7;

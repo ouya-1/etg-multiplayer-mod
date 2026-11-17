@@ -302,6 +302,8 @@ namespace EtgMultiplayer
                 try { pickup.MidGameDeserialize(new List<object>(state.extra)); }
                 finally { applyingPickupState = previous; }
             }
+            if (inventory && acquired && pickup is ChestTeleporterItem)
+                TakeOverChestCarry((ChestTeleporterItem)pickup);
         }
 
         public static bool SharedPassiveDeserializePrefix()

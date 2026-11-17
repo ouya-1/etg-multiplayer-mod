@@ -117,6 +117,7 @@ foreach ($signature in @('private void InstallChestCarryHooks(', 'private static
     'public static bool ChestCarryEffectPrefix(', 'public static bool ChestCarryFloorPrefix(',
     'public static void ChestCarryMidGamePrefix(', 'public static void ChestCarryMidGamePostfix(',
     'private void OnChestCarryFloorLoaded(')) { $product += Extract $carry $signature }
+if ($carry.Contains('private void TakeOverChestCarry(')) { $product += Extract $carry 'private void TakeOverChestCarry(' }
 $product += Extract (Source-Text 'src/EtgMultiplayerChestCarrySource.cs') 'private void SubmitChestCarrySource('
 $product += '}}'
 $native = 'using System; using System.Collections; using System.Collections.Generic; using UnityEngine; using Dungeonator; using Object = UnityEngine.Object; '

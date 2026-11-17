@@ -300,6 +300,7 @@ public class PassiveItem : PickupObject
     public static bool IsFlagSetAtAll(Type type) { return RatRing; }
     public static void DecrementFlag(PlayerController player, Type type) { RatRing = false; }
 }
+public class ChestTeleporterItem : PlayerItem { }
 public class PlayerItem : PickupObject
 {
     private bool m_pickedUpThisRun;
@@ -582,6 +583,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         public static EtgMultiplayerPlugin Instance;
+        private void TakeOverChestCarry(ChestTeleporterItem item) { }
         private bool sessionStarted = true, IsClient = true, applyingPickupState;
         private int myFloor = 1, hostFloorCounter = 1;
         private bool spawningSharedPickup;

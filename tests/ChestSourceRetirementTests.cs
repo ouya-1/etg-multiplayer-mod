@@ -146,6 +146,7 @@ namespace Dungeonator
 public enum CustomSynergyType { DOUBLE_TELEPORTERS }
 public class PlayerController
 {
+    public readonly List<ChestTeleporterItem> activeItems = new List<ChestTeleporterItem>();
     public RoomHandler CurrentRoom;
     public Vector2 CenterPosition;
     public bool DoubleTeleporters;
@@ -371,6 +372,7 @@ namespace EtgMultiplayer
             mySlot = slot; IsClient = slot != 0; hosting = !IsClient;
             player = new PlayerController { CurrentRoom = room };
             item.LastOwner = player;
+            player.activeItems.Add(item);
             manager = new GameManager { PrimaryPlayer = player, Dungeon = new Dungeon() };
             manager.Dungeon.data.Entrance = room;
             UseScene();
