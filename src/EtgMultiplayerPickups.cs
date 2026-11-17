@@ -1391,9 +1391,9 @@ namespace EtgMultiplayer
 
         private void DrainPendingPickupSpawns()
         {
+            if (pendingPickupSpawns.Count == 0) return;
             int budget = 4;
             List<KeyValuePair<int, byte[]>> queued = new List<KeyValuePair<int, byte[]>>(pendingPickupSpawns);
-            if (queued.Count == 0) return;
             int start = pickupSpawnCursor % queued.Count;
             for (int i = 0; i < queued.Count; i++)
             {
