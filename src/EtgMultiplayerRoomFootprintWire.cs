@@ -12,7 +12,7 @@ namespace EtgMultiplayer
     public static class RoomFootprintWire
     {
         // The weapon footer ends with a four-byte charge muzzle address at 70..73; the secondary
-        // block stays at 56..69. TryRead's exact length is Offset + Size, now 91 bytes.
+        // block stays at 56..69. The footprint occupies 74..90; the outer pose validates its total length.
         public const int Offset = 74;
         public const int Size = 17;
         private const int MaxPixel = 1048576;
@@ -40,10 +40,10 @@ namespace EtgMultiplayer
         public static bool TryRead(byte[] packet, out RoomFootprint value)
         {
             value = new RoomFootprint();
-            if (packet == null || packet.Length != Offset + Size || packet[Offset] > 1) return false;
+            if (packet == null || packet.Length < Offset + Size || packet[Offset] > 1) return false;
             if (packet[Offset] == 0)
             {
-                for (int i = Offset + 1; i < packet.Length; i++) if (packet[i] != 0) return false;
+                for (int i = Offset + 1; i < Offset + Size; i++) if (packet[i] != 0) return false;
                 return true;
             }
             RoomFootprint candidate = new RoomFootprint {

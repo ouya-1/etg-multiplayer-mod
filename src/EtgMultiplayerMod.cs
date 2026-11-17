@@ -114,7 +114,7 @@ namespace EtgMultiplayer
         // 0.276.0 = **未部署**：玩家反馈币终态/图鉴/敌弹/开场与音乐失败缓存窄修；wire byte仍255。
         // 0.278.0 = 未部署：十一Past/Super原进度账，保Day kind1；wire255不变。
         // 0.281.0 = **未部署**：#940碎片/死亡附属记录携实际垂直力、高度及有符号launcher补偿；wire byte仍255。
-        public const string PluginVersion = "0.316.0";
+        public const string PluginVersion = "0.317.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -199,7 +199,7 @@ namespace EtgMultiplayer
         private const float PingReportStaleSeconds = 15f;
         // F3: MsgPlayerState adds [24..27] = monotonic pose sequence.
         // R2/protocol 18: [28..31] = sender source tick (ms, wrap-safe).
-        private const int PlayerStatePacketSize = PacketSize + 8 + WeaponFooterSize + RoomFootprintWire.Size;
+        private const int PlayerStatePacketSize = PacketSize + 8 + WeaponFooterSize + RoomFootprintWire.Size + DeathPresentationSize;
         private uint playerStateSendSeq;
         private uint playerStateSourceTick;
         private uint lastPosePayloadHash;
@@ -563,6 +563,10 @@ namespace EtgMultiplayer
             public bool remoteAltCostume;
             // #646：对端身体此刻处在金属皮 shader 下。
             public bool remoteMetalSkin;
+            public bool remoteHollow;
+            public byte remoteCorpseFlags;
+            public int remoteCorpseDeaths = -1;
+            public int remoteCorpseFloor = -1;
         }
 
         private ManualLogSource Log;
@@ -5632,6 +5636,7 @@ namespace EtgMultiplayer
         {
             public tk2dSpriteAnimation baseLibrary;
             public tk2dSpriteAnimation altLibrary;
+            public tk2dSpriteAnimation shipCorpseLibrary;
             public bool altApplied;
             public byte character;
         }
@@ -5788,6 +5793,8 @@ namespace EtgMultiplayer
                     tk2dSpriteAnimator prefabAnimator = PrefabBodyAnimator(prefab);
                     costume.baseLibrary = prefabAnimator != null ? prefabAnimator.Library : null;
                     costume.altLibrary = prefabPlayer != null ? prefabPlayer.AlternateCostumeLibrary : null;
+                    PlayerSpaceshipController prefabShip = prefabPlayer as PlayerSpaceshipController;
+                    costume.shipCorpseLibrary = prefabShip != null ? prefabShip.TimefallCorpseLibrary : null;
                     costume.altApplied = false;
                     costume.character = p.charIdentity;
                 }

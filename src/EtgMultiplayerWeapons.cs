@@ -399,6 +399,7 @@ namespace EtgMultiplayer
         private void WriteWeaponFooter(byte[] pkt)
         {
             pkt[WeaponFooterOffset] = ProtocolRevision;
+            WriteDeathPresentation(pkt, GameManager.Instance != null ? GameManager.Instance.PrimaryPlayer : null);
             ushort gunId = NoRemoteGun;
             ushort angle = 0;
             byte state = 0;
@@ -1286,6 +1287,7 @@ namespace EtgMultiplayer
                 return;
             }
             peer.remoteGunId = BitConverter.ToUInt16(data, WeaponFooterOffset + 1);
+            IngestDeathPresentation(peer, data);
             peer.remoteGunSprite = BitConverter.ToUInt16(data, WeaponFooterOffset + 3);
             peer.remoteGunAngle = BitConverter.ToUInt16(data, WeaponFooterOffset + 5);
             peer.remoteGunState = data[WeaponFooterOffset + 7];

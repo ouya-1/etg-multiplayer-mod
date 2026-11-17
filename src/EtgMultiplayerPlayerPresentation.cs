@@ -54,6 +54,9 @@ namespace EtgMultiplayer
             public long applied;
             public Material ghostMaterial;
             public float ghostShaderFlag;
+            public Material hollowMaterial;
+            public float hollowShaderFlag;
+            public PlayerShotAfterImage hollowTrail;
         }
 
         private readonly Dictionary<int, RemotePresentation> remotePresentations =
@@ -268,6 +271,7 @@ namespace EtgMultiplayer
                     if (metalSkinLast.ContainsKey(key) ? metalSkinLast[key] != peer.remoteMetalSkin
                         : peer.remoteMetalSkin)
                         ApplyRemoteMetalSkin(key, body, peer.remoteMetalSkin);
+                    ApplyRemoteHollowPresentation(state, body, peer.remoteHollow, visible);
                 }
                 SetRemoteOutlineVisible(peer.assignedSlot, visible);
                 ApplyScarfVisibility(peer.assignedSlot, visible);
@@ -390,8 +394,11 @@ namespace EtgMultiplayer
         {
             if (slot < 0) return;
             RemotePresentation presentation;
-            if (remotePresentations.TryGetValue(slot, out presentation) && presentation.ghostMaterial != null)
-                RestoreRemoteGhostFormMaterial(presentation);
+            if (remotePresentations.TryGetValue(slot, out presentation))
+            {
+                if (presentation.ghostMaterial != null) RestoreRemoteGhostFormMaterial(presentation);
+                ReleaseRemoteHollowPresentation(presentation);
+            }
             remotePresentations.Remove(slot);
             lastFlashDamage.Remove(slot);
             metalSkinOriginalShader.Remove(slot);
