@@ -15,7 +15,7 @@ using UnityEngine;
 // 链条（真实原生入口 + 真实网络化地面拾取物，不 mock 任何产品代码）：
 //   1. 分配器在场：`HeartDispenser.DispenserOnFloor` 是**静态**事实（原生 `Awake` 会置位；本层没有
 //      分配器时夹具直接置位，等价于"本层有分配器"）；
-//   2. 地面心：**主机**按散弹夹具的同一手法造一颗真实 `HealthPickup` 并 `RegisterHostPickup`
+//   2. 地面心：**主机**按散弹夹具的同一手法造一颗真实 `HealthPickup` 并 `RegisterOwnedHostPickup`
 //      （`LootEngine.SpawnItem` 的后缀只登记币，心走的是"共享地面拾取物"这条注册通道）；
 //   3. 存入：指定端（C）在自己的**复制体**上调原生交互入口 `HealthPickup.Interact(player)`
 //      —— 产品的 Harmony prefix（`WorldHeartStoragePrefix`）把它拦成 0x99 上行，主机加表后回 0x98；
@@ -136,10 +136,10 @@ public sealed partial class FourPlayerScenario
             Check(ground != null, "the heart fixture instantiates a native HealthPickup");
             if (ground == null) yield break;
             ground.transform.position = spot;
-            MethodInfo register = typeof(EtgMultiplayerPlugin).GetMethod("RegisterHostPickup", Hidden);
+            MethodInfo register = typeof(EtgMultiplayerPlugin).GetMethod("RegisterOwnedHostPickup", Hidden);
             Check(register != null, "the heart fixture can reach the host pickup registrar");
             if (register == null) yield break;
-            register.Invoke(mod, new object[] { pickupId, ground });
+            register.Invoke(mod, new object[] { pickupId, ground, Guid.Empty, null });
             File.WriteAllText(Path.Combine(root, "hearts-pickup.tsv"),
                 pickupId.ToString(CultureInfo.InvariantCulture) + "\n");
             Log("HEART-FIXTURE id=" + pickupId + " at " + spot);

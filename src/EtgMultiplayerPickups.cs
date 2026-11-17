@@ -427,11 +427,6 @@ namespace EtgMultiplayer
             SendTo(drop.packet, manualPeer);
         }
 
-        private void RegisterHostPickup(int pickupObjectId, PickupObject pickup)
-        {
-            RegisterOwnedHostPickup(pickupObjectId, pickup, Guid.Empty);
-        }
-
         private void RegisterOwnedHostPickup(int pickupObjectId, PickupObject pickup, Guid owner,
             RainbowLootGroup rainbowGroup = null)
         {
@@ -886,11 +881,6 @@ namespace EtgMultiplayer
                 }
             }
             if (!keepGroundObject) DestroyGroundPickup(entry.pickup, "unregister-private");
-        }
-
-        private NetPickup CreateSharedPickup(int id, PickupState state, Vector2 position)
-        {
-            return CreateOwnedSharedPickup(id, state, position, Guid.Empty);
         }
 
         private NetPickup CreateOwnedSharedPickup(int id, PickupState state, Vector2 position, Guid owner)

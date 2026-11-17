@@ -329,7 +329,7 @@ namespace EtgMultiplayer
         //   flags u8 @11 | pad u8 @12 | reserved u8 @13`）。
         //   **与设计包 §6.2 的两处偏差**（以其 Wire 类为准）：① 每条记录从 `chestOrdinal u16`
         //   扩成"主机裁决出来的落点 + 外观"（`Chest` 是 `DungeonPlaceableBehaviour`、不是 `PickupObject`，
-        //   设计包 §6.3 说的 `RegisterHostPickup` 用不上）；② 50% 的 Boss 前厅判定因此移进主机，
+        //   设计包 §6.3 说的 `RegisterHostPickup`（现为 `RegisterOwnedHostPickup`）用不上）；② 50% 的 Boss 前厅判定因此移进主机，
         //   四端不再各掷一次。真源 `ChestCarryWire`。
         //
         // P5-12/P5-13 同伴与 Guon（各端本地重建）：`MsgCompanionState`（0x9E）／`MsgCompanionEnds`（0x9F），

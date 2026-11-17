@@ -27,7 +27,7 @@ namespace EtgMultiplayer
     //   * 实例化点是 `CachedChestData.SpawnChest`（`decompiled/CachedChestData.cs:87-113` 的 `Chest.Spawn`），
     //     **不经** `LootEngine.SpawnItem`，而世界生成观察点只认币（`src/EtgMultiplayerWorldLoot.cs:203-205,379-400`）；
     //   * `Chest : DungeonPlaceableBehaviour`（`decompiled/Chest.cs:7`）**不是** `PickupObject`
-    //     （`decompiled/PickupObject.cs:9`）⇒ `RegisterHostPickup`（`src/EtgMultiplayerPickups.cs:374,379`）
+    //     （`decompiled/PickupObject.cs:9`）⇒ `RegisterOwnedHostPickup`（`src/EtgMultiplayerPickups.cs:430`）
     //     在宝箱上无从下手 ⇒ 设计包 §6.3 那条"主机登记"改成**主机给落点、各端各自生成同一口箱子**，
     //     开箱的奖励仍走既有"主机权威 + 视觉重放"（`src/EtgMultiplayerEnvironment.cs` 的
     //     `ChestOpenPrefix/Postfix` 与 `TryReplayChestOpen`：客户端只演开箱动画，奖励由主机按个人份额给）。
@@ -41,7 +41,7 @@ namespace EtgMultiplayer
     //
     // 与设计包 §6.2/§6.3 的偏差（已核实，见 `ChestCarryWire.cs` 的文件头）：
     //   1) 记录 19 字节（五字段缓存、源位置、源身份与楼层；`pad` 是 u8）；
-    //   2) 0x9D 每条带主机的落点与外观（因为宝箱不是 `PickupObject`，`RegisterHostPickup` 走不通）。
+    //   2) 0x9D 每条带主机的落点与外观（因为宝箱不是 `PickupObject`，`RegisterOwnedHostPickup` 走不通）。
     //
     // 顺序上的唯一硬约束（设计包 §6.6 的最坏情况）：**先**让客户端跳过本地重放，**再**开主机生成 ——
     // 反了就是"客户端那一批没登记 + 主机再生成一批"的箱子翻倍。本文件用两个前置钩子把顺序钉死：

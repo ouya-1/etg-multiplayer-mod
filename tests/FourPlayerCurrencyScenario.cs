@@ -525,7 +525,7 @@ public sealed partial class FourPlayerScenario
     //   (1) 非获胜者的**每一把枪**都按 `FloorToInt(AdjustedMaxAmmo * 0.2)` 补弹（原版只补"另一名玩家"）；
     //   (2) 获胜者**不**吃队友加成（否则与原生 +50%/+20% 叠加）；
     //   (3) 四人抢同一次广播时加成**只施加一次**（计数 = 1，不是 4）。
-    // 这一支走的是既有权威通道：host 登记（`RegisterHostPickup`）-> 广播 spawn -> 拾取者的碰撞
+    // 这一支走的是既有权威通道：host 登记（`RegisterOwnedHostPickup`）-> 广播 spawn -> 拾取者的碰撞
     // 变成 claim -> host `CommitHostPickup` 广播 `MsgPickupRemove` -> 各端本地施加。
     private IEnumerator RunSpreadAmmoProbe(int mySlot)
     {
@@ -614,10 +614,10 @@ public sealed partial class FourPlayerScenario
             if (!hasCollector) yield break;
             spot = collector;
             ground.transform.position = spot;
-            MethodInfo register = typeof(EtgMultiplayerPlugin).GetMethod("RegisterHostPickup", Hidden);
+            MethodInfo register = typeof(EtgMultiplayerPlugin).GetMethod("RegisterOwnedHostPickup", Hidden);
             Check(register != null, "the spread fixture can reach the host pickup registrar");
             if (register == null) yield break;
-            register.Invoke(mod, new object[] { pickupId, ground });
+            register.Invoke(mod, new object[] { pickupId, ground, Guid.Empty, null });
             File.WriteAllText(targetFile + ".tmp", "pickupId\tx\ty\n"
                 + pickupId.ToString(CultureInfo.InvariantCulture) + "\t"
                 + spot.x.ToString("R", CultureInfo.InvariantCulture) + "\t"
