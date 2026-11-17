@@ -137,6 +137,7 @@ public class Gun : PickupObject
     public List<int> DuctTapeMergedGunIDs;
     public DebrisObject DropGun(float force) { throw new NotSupportedException(); }
 }
+public class ChestTeleporterItem : PlayerItem { }
 public class PlayerItem : PickupObject
 {
     protected bool m_pickedUpThisRun;
@@ -265,6 +266,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         public static EtgMultiplayerPlugin Instance;
+        private void TakeOverChestCarry(ChestTeleporterItem item) { }
         private const int MaxPeers = 3, NpcJailKeyId = 392;
         private bool IsClient, spawningSharedPickup, applyingPickupGrant;
         private bool sessionStarted = true, hosting = true;

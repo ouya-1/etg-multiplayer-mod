@@ -235,27 +235,35 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !chestCarryAuthorityEnabled) return;
             ChestCarrySetSpawning(__instance, false);
-            List<CachedChestData> chestos = ChestCarryChestos(__instance);
+            plugin.TakeOverChestCarry(__instance);
+        }
+
+        private void TakeOverChestCarry(ChestTeleporterItem item)
+        {
+            if (!sessionStarted || !chestCarryAuthorityEnabled || item.LastOwner == null
+                || !item.LastOwner.activeItems.Contains(item)) return;
+            List<CachedChestData> chestos = ChestCarryChestos(item);
             if (chestos == null || chestos.Count == 0) return;
-            plugin.chestCarryScratch.Clear();
+            chestCarryScratch.Clear();
             for (int i = 0; i < chestos.Count; i++)
-                if (!(chestos[i] is NpcPersonalChestData)) plugin.chestCarryScratch.Add(chestos[i]);
-            if (plugin.chestCarryScratch.Count == 0) return;
-            bool doubleTeleporters = plugin.LocalHasDoubleTeleporters(__instance.LastOwner);
-            if (plugin.IsClient)
+                if (!(chestos[i] is NpcPersonalChestData) && (!IsClient || !HasLiveCarry(chestos[i])))
+                    chestCarryScratch.Add(chestos[i]);
+            if (chestCarryScratch.Count == 0) return;
+            bool doubleTeleporters = LocalHasDoubleTeleporters(item.LastOwner);
+            if (IsClient)
             {
                 // 缓存的箱子本身没丢（`m_chestos` 还在），只是这次重放被掐掉了 —— 于是**重新宣告一次**，
                 // 让主机在下一层给落点。这就是设计包 §6.6 里"重连/续局漏了接管"那条的正面堵法。
-                plugin.AnnounceChestCarry(__instance, plugin.chestCarryScratch, doubleTeleporters);
-                plugin.chestCarryReannounceAt = Time.unscaledTime + ChestCarryReannounceDelay;
-                plugin.chestCarryReannouncePending = true;
+                AnnounceChestCarry(item, chestCarryScratch, doubleTeleporters);
+                chestCarryReannounceAt = Time.unscaledTime + ChestCarryReannounceDelay;
+                chestCarryReannouncePending = true;
             }
             else
             {
-                plugin.RegisterHostLocalCarry(__instance, plugin.chestCarryScratch, doubleTeleporters);
+                RegisterHostLocalCarry(item, chestCarryScratch, doubleTeleporters);
                 // 续局/重连时当前层已经加载好，所以要**当层**把缓存的箱子放出来（原生在同一处立刻重放）。
-                plugin.chestCarryFloor = plugin.hostFloorCounter;
-                plugin.chestCarryPlanAt = Time.unscaledTime + ChestCarryFloorPlanDelay;
+                chestCarryFloor = hostFloorCounter;
+                chestCarryPlanAt = Time.unscaledTime + ChestCarryFloorPlanDelay;
             }
         }
 

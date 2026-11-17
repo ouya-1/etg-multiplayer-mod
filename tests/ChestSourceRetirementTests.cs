@@ -146,6 +146,7 @@ namespace Dungeonator
 public enum CustomSynergyType { DOUBLE_TELEPORTERS }
 public class PlayerController
 {
+    public readonly List<ChestTeleporterItem> activeItems = new List<ChestTeleporterItem>();
     public RoomHandler CurrentRoom;
     public Vector2 CenterPosition;
     public bool DoubleTeleporters;

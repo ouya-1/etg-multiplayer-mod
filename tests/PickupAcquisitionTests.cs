@@ -281,6 +281,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         public static EtgMultiplayerPlugin Instance;
+        private void TakeOverChestCarry(ChestTeleporterItem item) { }
         private bool sessionStarted = true, IsClient, applyingPickupGrant;
         private uint sessionEpoch = 1;
         private int myFloor = 1, hostFloorCounter = 1, applied, counted;

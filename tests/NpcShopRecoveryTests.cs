@@ -11,6 +11,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         public static EtgMultiplayerPlugin Instance;
+        private void TakeOverChestCarry(ChestTeleporterItem item) { }
         partial void InstallNpcShopRecoveryHooks(Harmony harmony);
         private const byte RecoveryKindNpcHost=4;
         private const ushort NpcHostJournalFormat=2;

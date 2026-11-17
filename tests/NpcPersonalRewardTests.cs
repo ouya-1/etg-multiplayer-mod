@@ -987,6 +987,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<uint, PendingChestCarry> pendingChestCarries = new Dictionary<uint, PendingChestCarry>();
         private readonly List<CachedChestData> chestCarryScratch = new List<CachedChestData>();
         private readonly HashSet<CachedChestData> fixtureHostCarryRegistrations = new HashSet<CachedChestData>();
+        private readonly HashSet<CachedChestData> fixtureClientCarryAnnouncements = new HashSet<CachedChestData>();
         private const byte EnvironmentMinor = 1, EnvironmentMajor = 2, EnvironmentObject = 3, EnvironmentChest = 5,
             EnvironmentTableSpawn = 6, EnvironmentOpened = 2, EnvironmentBroken = 3, EnvironmentAlive = 1, MsgPickupDrop = 0x50;
         private class LocalDrop { public PickupObject pickup; public DebrisObject debris; public uint epoch; public int floor; }
@@ -1138,8 +1139,10 @@ namespace EtgMultiplayer
         private static int ComputeEnvironmentId(byte kind, Component component) { return component.GetInstanceID(); }
         private bool IsChestCarrySourceTerminal(int id) { return false; }
         private bool LocalHasDoubleTeleporters(PlayerController player) { return false; }
+        private bool HasLiveCarry(CachedChestData data) { return fixtureClientCarryAnnouncements.Contains(data); }
         private void AnnounceChestCarry(ChestTeleporterItem item, List<CachedChestData> cached, bool doubleTeleporters, Chest source = null)
         {
+            foreach (CachedChestData chest in cached) fixtureClientCarryAnnouncements.Add(chest);
             requests += cached.Count;
         }
         private void RegisterHostLocalCarry(ChestTeleporterItem item, List<CachedChestData> cached, bool doubleTeleporters, Chest source = null)

@@ -318,6 +318,7 @@ public partial class ExtraLifeItem : PassiveItem
     private void HandlePreDeath(Vector2 direction) { throw new NotSupportedException("Death execution is outside the private-world fixture."); }
 }
 public partial class PileOfDarkSoulsPickup : PickupObject, IPlayerInteractable { }
+public class ChestTeleporterItem : PlayerItem { }
 public class PlayerItem : PickupObject
 {
     protected bool m_pickedUpThisRun;
@@ -373,6 +374,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         public static EtgMultiplayerPlugin Instance;
+        private void TakeOverChestCarry(ChestTeleporterItem item) { }
         private bool sessionStarted = true, IsClient = true, localDowned, localGunSoulWaiting, applyingRecovery, applyingPickupGrant;
         private bool ClientRecoveryBlocked, CheckpointLocalBlocked, settlementPending, settlementFinalized, hosting;
         private int myFloor = 3, hostFloorCounter = 3, mySlot = 2, localGunSoulCursedMaximum;
