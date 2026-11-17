@@ -4,7 +4,7 @@
 
 ## 检查点与发行
 
-- 最新测试版 **v0.315.0 / wire255 / compat315**，Release9/tag`709ba977`；[累计说明](RELEASE-v0.315.0.md)覆盖284以来合入。526源0错103警告；双包Build399、独立及真实下载各391项通过，实机未验。[证据](evidence-release315-20261116/verification.md)。
+- 发行候选 **v0.317.0 / wire255 / compat317**；[累计说明](RELEASE-v0.317.0.md)覆盖315以来奖励、丢弃共享和死亡救援修复。528源0错103警告；Build/独立Verify通过，发行PR及实际上传/回读未完成。[证据](evidence-release317-20261117/verification.md)。未实机验。
 - 正式安装仍**271**，[部署/回退](evidence-release271-20261113/deployment.md)另授权；发行不替换插件。[台账](RELEASES-LEDGER.md)。
 - 已有会话、大厅、探索、交互、救援、重连与HUD/结算；非全量终验。
 - 默认`LegacyP2P`，Sockets显式选。主机恢复仅楼层边界；Boss身体不代附属、镜头、换体和特殊路线验收。

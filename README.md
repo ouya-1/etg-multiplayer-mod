@@ -4,12 +4,12 @@
 
 ## 最新下载
 
-[v0.315.0测试版 / wire255、兼容代315](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.315.0)（2026-11-16）：
+[v0.317.0测试版 / wire255、兼容代317](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.317.0)（2026-11-17）：
 
-- [EtG-Multiplayer-v0.315.0-full-20261116.zip 整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.315.0/EtG-Multiplayer-v0.315.0-full-20261116.zip)：含BepInEx及原生桥，首次安装解压到游戏根目录。
-- [插件包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.315.0/EtG-Multiplayer-v0.315.0.zip)：已有BepInEx环境，只替换 `BepInEx/plugins/EtgMultiplayerMod.dll`。
+- [EtG-Multiplayer-v0.317.0-full-20261117.zip 整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.317.0/EtG-Multiplayer-v0.317.0-full-20261117.zip)：含BepInEx及原生桥，首次安装解压到游戏根目录。
+- [插件包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.317.0/EtG-Multiplayer-v0.317.0.zip)：已有BepInEx环境，只替换 `BepInEx/plugins/EtgMultiplayerMod.dll`。
 
-所有端必须同为0.315.0，不能只凭内包byte255判兼容。[累计说明](docs/current/RELEASE-v0.315.0.md)覆盖上一v0.284.0以来武器、NPC、联机流程全部合入及独立复核纠正。CJ17新增可选团队位移水位，回滚使用升级前恢复资料。完整编译和双包实际下载检查通过；Unity、实机、真实Steam/LAN及全流程未验，旧失败/partial保留。本机正式安装仍271，本次发行不自动替换。
+所有端必须同为0.317.0，不能只凭内包byte255判兼容。[累计说明](docs/current/RELEASE-v0.317.0.md)覆盖上一实际发行v0.315.0以来奖励/丢弃共享及死亡救援修复。完整编译和本地包检查通过，实际附件下载复验待发布；Unity、实机、真实Steam/LAN及全流程未验，旧失败/partial保留。本机正式安装仍271。
 
 ## 新会话入口
 

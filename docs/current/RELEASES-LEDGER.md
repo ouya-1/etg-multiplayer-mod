@@ -1,8 +1,10 @@
 # 发布台账（RELEASES）
 
 - 仓库：http://192.168.5.4:51873/admin/etg-multiplayer-mod
-- 最新源码/测试发行 **0.315.0 / wire255 / compat315**，所有端须同为315，不能只比较内包255。**本机正式安装仍271**，此前另授权部署及回退见[记录](evidence-release271-20261113/deployment.md)；本轮发布不替换插件或启动游戏。
-- 最新发行：[v0.315.0测试版](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.315.0)，2026-11-16，Release9 / draft=false / prerelease=true，tag绑定`709ba977a2539f950f877c97a6cbfd96101df33c`，复核修复经PR1160合入。
+- 最新源码/测试版候选 **0.317.0 / wire255 / compat317**，所有端须同为317，不能只比较内包255。**本机正式安装仍271**；本轮只发布测试版，不替换插件或启动游戏。
+- v0.317.0发行目标提交待PR合入后固定；Release/tag/附件待读回。累计说明：[v0.317.0](RELEASE-v0.317.0.md)；证据：[发行核验](evidence-release317-20261117/verification.md)。
+- 插件包 `EtG-Multiplayer-v0.317.0.zip`：已有BepInEx环境根DLL升级；整包 `EtG-Multiplayer-v0.317.0-full-20261117.zip`：游戏根安装，沿实际315整包依赖。全量/实机/Steam及像素验收未完成。
+- 上一实际发行：[v0.315.0测试版](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.315.0)，2026-11-16，Release9 / draft=false / prerelease=true，tag绑定`709ba977a2539f950f877c97a6cbfd96101df33c`，复核修复经PR1160合入。
 - [315整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.315.0/EtG-Multiplayer-v0.315.0-full-20261116.zip)（asset29）解压游戏根；[315插件包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.315.0/EtG-Multiplayer-v0.315.0.zip)（asset28）根DLL升级。依赖沿实际284整包asset27，保12core、加载器、原生桥/stamp及许可。
 - [315累计说明](RELEASE-v0.315.0.md)覆盖284以来三会话全部合入和六类独核纠正，保既有失败/缺证与CJ17回滚限制。526源码完整编译0错103警告，双包Build399/独立Verify391/实际上传下载Verify391通过；[证据](evidence-release315-20261116/verification.md)。未实机/Unity/Steam/LAN/像素，不代全量完成。
 - 上一发行：[v0.284.0测试版](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.284.0)，2026-11-15，Release8 / draft=false / prerelease=true，tag绑定`ed1d9f7ffc4434a185bdc1ed99b40052044bf099`，含PR984、972及985。
