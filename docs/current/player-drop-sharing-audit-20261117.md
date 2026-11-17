@@ -19,7 +19,7 @@ Gitea已分页读完52张开放Issue、全状态功能票15页、0开放PR、3�
 | #1197 / PR1200 已合关 | RestoreFallbackGun及“至少不空手”注释无产品/反射调用。删死方法、空桩与三提取名，审核分隔跟随，负控直接注入动作 | 2/2，仅纯退役。三PS语法0错、两Python AST正常，完整编译通过；旧哈希runner未执行，classifier现有unrecognized不当通过 |
 | #1198 / PR1201 已合关 | 空待撤回及空待物化表先分配List后判断空。均在快照前直接返回 | 2/2，仅源码/离线。真实撤回V04 48/0、销售/物化相邻116/0；main撤回48/0。非空次数/间隔/预算/游标保持，不称GC/FPS收益 |
 | #1203 / PR1204 已合关 | CreateSharedPickup无任何调用；RegisterHostPickup只有两个四人夹具反射调用。删两个包装，夹具直接调用owner核心 | 产品526/0错103警告；R1夹具77/0错12警告，独立静核接受；实机未验 |
-| #1205 / PR1206已合 | 可选存心不同txn可重复消费同一地面心。主机先确认活动未领取HealthPickup再记账/提交；网络交互缺netId不伪装native delta，真实原生0-ID对账保持 | r5正控80/0；修前11个目标失败、核心断言对应。产品526/0错103警告，独立静核/编译接受；runner清理BLOCKED，Issue保2/3，实机未验 |
+| #1205 / PR1206已合 | 可选存心不同txn可重复消费同一地面心。主机先确认活动未领取HealthPickup再记账/提交；网络交互缺netId不伪装native delta，真实原生0-ID对账保持 | 补正后独立当前80/0、实际修前a728373c为80/3、旧协议76/10；零ID原生对账三组均成立。产品526/0错103警告，静核接受；runner清理BLOCKED，保2/3、实机未验 |
 
 首轮1186正控316/1：Reset测试仍误要求已完成项继续排队等待自主ACK，违背既有主机重发终态触发补ACK合同。仅更正夹具队列5→3及文字，产品未因此改变；保留该FAILED。修前负控两轮均316/63，无编译错误或测试异常，不把预期失败写成产品通过。原组合编译读未提交工作树，只证明当时源码；合入后另从干净main `e273d49f`完整编译526源、63资源、18引用，0错误103警告，独占临时编译输出已清。[轻量回执](evidence-drop-sharing-20261117/main-final-build.json)。
 
@@ -37,9 +37,11 @@ Gitea已分页读完52张开放Issue、全状态功能票15页、0开放PR、3�
 
 #1203迁移夹具后退役两个纯转发方法；旧#712审查当时保留RegisterHostPickup的判断不改写，新状态以本轮迁移为准。独立静核确认无残余产品/反射/提取消费者，两个夹具明确四参数匹配唯一核心签名。[产品编译](evidence-drop-sharing-20261117/wrapper-product-build.json)使用隔离工作树，526源0错103警告；[夹具编译](evidence-drop-sharing-20261117/wrapper-fixture-compile.json)77源0错12警告，仅编译不执行。主执行四次临时命令失败均为引用路径/参数组织错误，保CS0006三次、CS1703一次；最终正确逐参引用后通过，不把失败改写为成功。
 
+#1205证据补正：旧r1当前80/6来自旧超时/换层setup未登记心，修setup后r2当前80/0；r2–r4对照集合不同，r5按当时checker为true，但其native-delta目标失败无效：旧未映射请求已在sent中，后续原生delta产生第二包，Count=1失败来自场景污染；旧协议也有17字节Deposit/netId@13，原“无netId字段”说明错误。保[旧r5结果](evidence-drop-sharing-20261117/heart-shared-ground-1205.json)，不将该条视为产品反证。补正测试先重建host/client、共同检查0-ID，sameTxn两版比较重试前后量，去掉额外人工Send。新独立执行增加实际修前a728373c（无旧wire宏）：当前80/0、修前80/3（同心跨槽、同槽异txn、未映射显式请求），旧协议2290e8bd为76/10（原7+新3），核心集合对应、全部compile0；[新原始结果](evidence-drop-sharing-20261117/heart-corrected-independent-1205.json)。未改产品、不重复完整编译；独立静核接受。新输出也因SID属主校验BLOCKED，六份存心输出保留，未尝试绕过删除；实机未验，S2未勾、原2/3保持。
+
 ## 已读调用范围与后续
 
-NPC交易、奖励、售卖、恢复、重连/离局与枪魂的限定跨文件静核完成，未发现新的确定owner绕过。#1205已修复可选存心重复消费；r5正控80/80、修前精确11项失败且核心集合对应，但runner清理因属主核验BLOCKED，S2未勾、五份输出保留，未绕过。撤回正常触发仍UNKNOWN：未找到正ACK时escrow回库存的第一环；正常CeaseAttack/ForceDropGun先出库存，ForceThrowGun仅测试fallback、回旋镖仅加Mover，同进程恢复复用原escrow。满主动栏溢出仍待核，整体未完成。
+NPC交易、奖励、售卖、恢复、重连/离局与枪魂的限定跨文件静核完成，未发现新的确定owner绕过。#1205以补正后的独立三版行为结果为准，保2/3与清理BLOCKED。撤回正常触发仍UNKNOWN：未找到正ACK时escrow回库存的第一环；正常CeaseAttack/ForceDropGun先出库存，ForceThrowGun仅测试fallback、回旋镖仅加Mover，同进程恢复复用原escrow。普通商店调用GivePrefabToPlayer，满栏掉出的是旧active，不能套TryGive的商品Spew分支；前述商品被全员分发推论已反驳。连续网络领取两件active与待落地持久化门的组合已定位另一个确定阻塞，另立修复范围，整体未完成。
 
 | 范围 | 已核事实 / 尚需处理 |
 |---|---|
