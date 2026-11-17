@@ -303,7 +303,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, object> netPickupsByObject = new Dictionary<int, object>();
         private bool ClientRecoveryBlocked { get { return IsClient && (clientRecoveryRequired || clientLoadingFloor != null); } }
         private static bool ReadShareKey(bool consume) { return false; }
-        private object NearestPrivatePickup() { return null; }
+        private object PrivatePickupToShare() { return null; }
         private static object CapturePickupState(PickupObject pickup) { return pickup; }
         private bool PersistClientRecovery() { persisted++; return allowPersistence && clientLoadingFloor == null; }
         private static byte EquipmentKind(PickupObject pickup) { return pickup is Gun ? (byte)1 : pickup is PassiveItem ? (byte)2 : (byte)3; }

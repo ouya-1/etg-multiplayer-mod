@@ -98,7 +98,7 @@ namespace EtgMultiplayer
         private int recoveryCalls;
         private int groundedCalls;
         private static bool ReadShareKey(bool unused) { return false; }
-        private object NearestPrivatePickup() { return null; }
+        private object PrivatePickupToShare() { return null; }
         private static object CapturePickupState(PickupObject pickup)
         {
             Instance.captureCalls++;
