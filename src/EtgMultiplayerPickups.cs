@@ -1225,7 +1225,7 @@ namespace EtgMultiplayer
             // weapon again - measured while this path ran, the object was the current gun, in the
             // inventory and drawn in the hand - and destroying it left the player with no gun at
             // all while the host kept a copy of it.  The shared copy is the residual in that case
-            // (retiring it needs a drop-retract message, recorded as open).
+            // (retiring it needs a drop-retract message).
             if (LocalGameReclaimed(pending.escrow.pickup))
             {
                 dropAckKeptLocal++;

@@ -139,11 +139,8 @@ namespace EtgMultiplayer
                         writer.Write((ushort)text.Length);
                         writer.Write(text);
                     }
-                    // A native serializer may push a null reference straight from
-                    // its field (BankBagItem.ID01..ID03 before StoreData, and the
-                    // chest teleporter's cached string).  Null is a value the
-                    // native deserialize contract accepts back, so it travels as
-                    // its own tag instead of failing the whole share.
+                    // Payday cache-id strings may be null before StoreData. Their
+                    // native deserializers accept null, so preserve it as a value.
                     else if (value == null) { writer.Write((byte)5); }
                     else throw new InvalidDataException("Equipment state contains an unsupported primitive.");
                 }
