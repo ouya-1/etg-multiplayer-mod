@@ -62,7 +62,7 @@ $members = @{
 }
 if ($Equipment) {
     $members['EtgMultiplayerRecoveryState.cs'] += @('CreateRecoveryItem','RecoveryItemMounted',
-        'MountRecoveryItem','MountRecoveryGun','DeserializeRecoveryItem','RestoreFallbackGun')
+        'MountRecoveryItem','MountRecoveryGun','DeserializeRecoveryItem')
     $members['EtgMultiplayerReconnect.cs'] += @('PrepareRecoveryForFloorLoad','TickClientRecovery')
     $members['EtgMultiplayerHostContinuation.cs'] = @('RestoreCheckpointPlayer','TickHostContinuation')
     if ((Get-Content -Raw -LiteralPath (Join-Path $inputs.FullName 'EtgMultiplayerHostContinuation.cs')).Contains('BeginCheckpointNativeRestore')) {
