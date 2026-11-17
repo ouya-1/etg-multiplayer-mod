@@ -1069,9 +1069,6 @@ namespace EtgMultiplayer
 
         private void EnqueueDeferredPickupOutcome(int id, PickupOutcome outcome)
         {
-            // Hold the retry sweep back until the budgeted replay has had its turn:
-            // otherwise the same-tick sweep would finish every queued outcome and the
-            // per-frame budget would not bound anything.
             outcome.nextSend = Time.unscaledTime + PickupRetryInterval;
             deferredPickupOutcomes.Add(new KeyValuePair<int, PickupOutcome>(id, outcome));
             pickupOutcomesDeferred++;
@@ -1100,7 +1097,17 @@ namespace EtgMultiplayer
                     continue;
                 }
                 budget--;
-                FinishClientPickupOutcome(pair.Key, pair.Value);
+                pair.Value.nextSend = Time.unscaledTime + PickupRetryInterval;
+                try { FinishClientPickupOutcome(pair.Key, pair.Value); }
+                finally
+                {
+                    if (!completedPickupGrants.Contains(pair.Key))
+                    {
+                        deferredPickupOutcomes.Add(pair);
+                        if (deferredPickupOutcomes.Count > pickupOutcomeWaitPeak)
+                            pickupOutcomeWaitPeak = deferredPickupOutcomes.Count;
+                    }
+                }
             }
         }
 
@@ -1116,19 +1123,9 @@ namespace EtgMultiplayer
             }
             if (mine)
             {
-                // P2-4 (H3): a precondition that is not met *yet* is not a lost reward.
-                // The outcome stays registered and is re-driven by the tick replay below
-                // (and the periodic retry sweep), instead of returning into the void - which
-                // is what permanently dropped the item ("won the pickup the frame it went
-                // down / while settlement was in flight").  The wait is bounded and counted.
                 if (!LocalVitalsReady() || mySlot == 0 || localDowned || settlementPending || settlementFinalized)
                 {
                     pickupOutcomeWaits++;
-                    outcome.nextSend = Time.unscaledTime + PickupRetryInterval;
-                    if (deferredPickupOutcomes.Count > pickupOutcomeWaitPeak)
-                        pickupOutcomeWaitPeak = deferredPickupOutcomes.Count;
-                    if (deferredPickupOutcomes.Count < 512)
-                        deferredPickupOutcomes.Add(new KeyValuePair<int, PickupOutcome>(id, outcome));
                     return;
                 }
                 if (!TryAcquireSharedPickup(outcome.state, outcome.localPickup, GameManager.Instance.PrimaryPlayer))
@@ -1136,9 +1133,6 @@ namespace EtgMultiplayer
                     // Retry admission or a proven receipt's state application. An unknown
                     // native outcome stays pending without replaying native Pickup.
                     pickupOutcomeWaits++;
-                    outcome.nextSend = Time.unscaledTime + PickupRetryInterval;
-                    if (deferredPickupOutcomes.Count < 512)
-                        deferredPickupOutcomes.Add(new KeyValuePair<int, PickupOutcome>(id, outcome));
                     return;
                 }
             }
@@ -1367,12 +1361,6 @@ namespace EtgMultiplayer
                     if (entry.pendingShare && Time.unscaledTime - entry.shareSentAt >= PickupRetryInterval)
                         SendPickupShare(entry);
                 }
-                foreach (KeyValuePair<int, PickupOutcome> pair in pickupOutcomes)
-                    if (!completedPickupGrants.Contains(pair.Key) && Time.unscaledTime >= pair.Value.nextSend)
-                    {
-                        pair.Value.nextSend = Time.unscaledTime + PickupRetryInterval;
-                        FinishClientPickupOutcome(pair.Key, pair.Value);
-                    }
                 return;
             }
             pickupSnapshotTimer -= dt;
