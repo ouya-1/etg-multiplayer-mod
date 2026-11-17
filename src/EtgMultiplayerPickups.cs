@@ -1047,6 +1047,7 @@ namespace EtgMultiplayer
         // 0x50：主机已经受理并回了 net id，重发那条只会走判重分支。
         private void TickPendingDropRetracts()
         {
+            if (pendingDrops.Count == 0) return;
             foreach (KeyValuePair<int, PendingDrop> pair in new List<KeyValuePair<int, PendingDrop>>(pendingDrops))
             {
                 PendingDrop drop = pair.Value;
@@ -1390,9 +1391,9 @@ namespace EtgMultiplayer
 
         private void DrainPendingPickupSpawns()
         {
+            if (pendingPickupSpawns.Count == 0) return;
             int budget = 4;
             List<KeyValuePair<int, byte[]>> queued = new List<KeyValuePair<int, byte[]>>(pendingPickupSpawns);
-            if (queued.Count == 0) return;
             int start = pickupSpawnCursor % queued.Count;
             for (int i = 0; i < queued.Count; i++)
             {
