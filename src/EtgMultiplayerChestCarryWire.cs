@@ -493,26 +493,6 @@ namespace EtgMultiplayer
             return true;
         }
 
-        // ---------------------------------------------------------------
-        // 夹具入口（设计包 §6.5 第 3 条）：不依赖任何会话/原生对象的往返
-        // ---------------------------------------------------------------
-        // 把 `CachedChestData.Serialize()` 的输出编成一条真实的 0x9B，供离线夹具直接喂给
-        // `ChestCarryApplyForTest`（或反过来解回来逐段比对）。
-        public static byte[] CarryPacketForTest(string[] serializedChests, byte slot, bool doubleTeleporters,
-            uint token = 1u)
-        {
-            if (serializedChests == null) return null;
-            List<Record> records = new List<Record>(serializedChests.Length);
-            for (int i = 0; i < serializedChests.Length; i++)
-            {
-                Record record;
-                if (!TryParseSerialized(serializedChests[i], out record)) return null;
-                if (doubleTeleporters) record.pad = PadDoubleTeleporters;
-                records.Add(record);
-            }
-            return BuildCarry(token == 0u ? 1u : token, slot, records);
-        }
-
         // 一条 0x9D 的"人类可读"形状：夹具用它断言主机的裁决（落点/档位/标志）。
         public static string DescribeRemove(byte[] packet)
         {
@@ -530,15 +510,5 @@ namespace EtgMultiplayer
             return text;
         }
 
-        // `CachedChestData.Serialize()` 的**往返**（夹具第 1/2 条断言）：字符串 -> 记录 -> 主机裁决后的字符串。
-        public static string RoundTripSerialized(string serialized, bool upgrade, bool doubleTeleporters)
-        {
-            Record record;
-            if (!TryParseSerialized(serialized, out record)) return null;
-            int quality = record.quality;
-            if (upgrade) quality = UpgradeCode(quality);
-            byte pad = doubleTeleporters ? PadDoubleTeleporters : (byte)0;
-            return Serialize(quality, record.flags) + "|pad=" + pad;
-        }
     }
 }

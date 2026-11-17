@@ -126,7 +126,6 @@ namespace EtgMultiplayer
         private readonly List<ChestCarryWire.Record> chestCarryRecordScratch = new List<ChestCarryWire.Record>();
         private readonly HashSet<long> chestCarryResolvedKeys = new HashSet<long>();
         private readonly List<long> chestCarryResolvedOrder = new List<long>();
-        private readonly List<string> chestCarryTestLog = new List<string>();
         private uint hostChestCarryToken;
         private int chestCarryFloor = -1;
         private float chestCarryPlanAt;
@@ -1089,68 +1088,5 @@ namespace EtgMultiplayer
             chestCarryLogSuppressed = 0;
         }
 
-        private string ChestCarryDiagnostics()
-        {
-            return "chestCarry announces=" + chestCarryAnnounces + " retries=" + chestCarryAnnounceRetries
-                + " failed=" + chestCarryAnnounceFailures + " acks=" + chestCarryAcks
-                + " registered=" + chestCarryRegistered + " duplicates=" + chestCarryDuplicates
-                + " rejected=" + chestCarryRejected + " spawned=" + chestCarrySpawned
-                + " placementFail=" + chestCarryFailed + " resolvesSent=" + chestCarryResolvesSent
-                + " resolvesRecv=" + chestCarryResolvesReceived + " ignored=" + chestCarryIgnored
-                + " resolveResends=" + chestCarryResolveResends + " resolveResent=" + chestCarryResolveResent
-                + " resolveTimeouts=" + chestCarryResolveTimeouts
-                + " pending=" + pendingChestCarries.Count + " registry=" + hostChestCarries.Count;
-        }
-
-        // ------------------------------------------------------------------
-        // 夹具入口（设计包 §6.5 第 3 条）
-        // ------------------------------------------------------------------
-        // 把 `CachedChestData.Serialize()` 的若干条编成一条真实的 0x9B（不依赖会话）。
-        private byte[] ChestCarryPacketForTest(string[] serializedChests, byte slot, bool doubleTeleporters)
-        {
-            return ChestCarryWire.CarryPacketForTest(serializedChests, slot, doubleTeleporters);
-        }
-
-        // 把一条 0x9B / 0x9D **解回**并记进诊断（离线夹具用它核对编码/解码，不需要世界对象）。
-        private bool ChestCarryApplyForTest(byte[] packet)
-        {
-            chestCarryTestLog.Clear();
-            if (packet == null || packet.Length < 8) return false;
-            if (packet[4] == ChestCarryWire.MsgChestCarry)
-            {
-                byte slot;
-                uint token;
-                List<ChestCarryWire.Record> records;
-                if (!ChestCarryWire.ReadCarry(packet, out slot, out token, out records)) return false;
-                chestCarryTestLog.Add("carry slot=" + slot + " token=" + token + " count=" + records.Count);
-                for (int i = 0; i < records.Count; i++)
-                    chestCarryTestLog.Add("record " + i + " quality=" + ChestCarrryQualityName(records[i].quality)
-                        + " flags=" + records[i].flags + " pad=" + records[i].pad
-                        + " cell=" + (int)records[i].x + "," + (int)records[i].y);
-                return true;
-            }
-            if (packet[4] == ChestCarryWire.MsgChestCarryAck)
-            {
-                uint token;
-                byte status, reason;
-                List<ChestCarryWire.Record> records;
-                if (!ChestCarryWire.ReadAck(packet, out token, out status, out reason, out records)) return false;
-                chestCarryTestLog.Add("ack token=" + token + " status=" + status + " reason=" + reason);
-                return true;
-            }
-            if (packet[4] == ChestCarryWire.MsgChestCarryRemove)
-            {
-                uint token;
-                List<ChestCarryWire.RemoveRecord> entries;
-                if (!ChestCarryWire.ReadRemove(packet, out token, out entries)) return false;
-                chestCarryTestLog.Add("remove token=" + token + " count=" + entries.Count);
-                for (int i = 0; i < entries.Count; i++)
-                    chestCarryTestLog.Add("placed " + entries[i].ordinal + " quality="
-                        + ChestCarrryQualityName(entries[i].quality) + " flags=" + entries[i].flags
-                        + " cell=" + (int)entries[i].x + "," + (int)entries[i].y);
-                return true;
-            }
-            return false;
-        }
     }
 }
