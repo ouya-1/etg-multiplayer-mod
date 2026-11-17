@@ -10,6 +10,8 @@
 
 原有投影仅补 ChestTeleporterItem 类型及 TakeOverChestCarry 空桩，个人奖励投影提取新 helper 并用已有模式记忆客户端引用。ChestSourceRetirementTests 的 PlayerController 显式补 activeItems 原生 API 桩，供 #1191 共用；runner 不动态替换 fixture。
 
+独立静核发现共享 ChestSourceRetirementTests 构造只写 LastOwner，缺 activeItems 实际持有关系，已补 player.activeItems.Add(item)。NpcPersonalRewardTests 的 HeldCarrier 已调用 Pickup，原生 PlayerItem.Pickup 通过 GetEquippedWith 插入 activeItems，无需另补。相邻正控及真实基线需使用更新后的共享 fixture；本次不执行行为，专用恢复夹具未改。
+
 编写者静态诊断：专用夹具当前版及 e273d49f 基线均可编译；产品 526 源编译 0 错误/103 警告。所有测试均未执行，进度不补勾。临时编译源码/二进制已清理，仅保留 TEMP 中编译日志和 result.json。
 
 ## 原生掉落的相邻边界

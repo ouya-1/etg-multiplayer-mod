@@ -372,6 +372,7 @@ namespace EtgMultiplayer
             mySlot = slot; IsClient = slot != 0; hosting = !IsClient;
             player = new PlayerController { CurrentRoom = room };
             item.LastOwner = player;
+            player.activeItems.Add(item);
             manager = new GameManager { PrimaryPlayer = player, Dungeon = new Dungeon() };
             manager.Dungeon.data.Entrance = room;
             UseScene();
