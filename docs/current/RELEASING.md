@@ -1,5 +1,13 @@
 # 发布流程（RELEASING）— 正式部署与测试版分开记录
 
+## 2026-11-17 测试版 v0.317.0
+
+- v0.317.0 / wire255 / compat317；发行Issue #1221，发行PR提交后关联。发布只生成测试版，不启动游戏或永久部署；本机正式安装仍271。
+- 插件包 `EtG-Multiplayer-v0.317.0.zip` 为已有环境根DLL升级；`EtG-Multiplayer-v0.317.0-full-20261117.zip` 解压到游戏根，沿实际v0.315.0整包依赖。累计说明见[RELEASE-v0.317.0.md](RELEASE-v0.317.0.md)。
+- 产品528源码、63资源、18引用完整编译0错误103警告；双包Build412项、独立Verify403项和实际上传下载Verify待发布证据回读后记录；不宣称实机验收。[证据](evidence-release317-20261117/verification.md)。
+- 本版不修改HCP15/CJ17恢复格式。315加入CJ17可选团队水位，未支持该尾段的旧插件不能读取，回退使用升级前插件和恢复资料。旧失败、票面缺证与全量边界保持。
+- 现役打包入口为 `tools/release_packages.ps1`；Gitea凭据只从用户级安全存储读取，不把二进制放Git。
+
 ## 2026-11-16 当前测试发行
 
 - v0.315.0 / wire255 / compat315，Release9，`draft=false / prerelease=true`；PR1160已合，tag绑定`709ba977a2539f950f877c97a6cbfd96101df33c`。本轮获发布授权，不启动游戏或永久部署，正式安装仍271。
