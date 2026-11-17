@@ -143,6 +143,10 @@ try {
     $current = $variants | Where-Object { $_.label -eq 'current' } | Select-Object -First 1
     $original = $variants | Where-Object { $_.label -eq 'original' } | Select-Object -First 1
     $expectedTargets = @(
+        'TARGET.shared-heart.different-slots-only-one-deposit',
+        'TARGET.shared-heart.same-slot-different-transactions-only-one-deposit',
+        'TARGET.shared-heart.unmapped-network-request-not-sent',
+        'TARGET.shared-heart.native-delta-uses-zero-id',
         'TARGET.cross-slot.retry-recovers-own-pending-and-mirror',
         'TARGET.cross-slot.lower-revision-keeps-global-latest',
         'TARGET.old-ack.cannot-cancel-new-transaction',
@@ -165,8 +169,13 @@ try {
     }
     $sameCoreChecks = $false
     if ($null -ne $current.result -and $null -ne $original.result) {
-        $currentCore = @($current.result.checks | Where-Object { $_.name -notlike 'watermarks.*' } | ForEach-Object { $_.name } | Sort-Object)
-        $originalCore = @($original.result.checks | ForEach-Object { $_.name } | Sort-Object)
+        $currentCore = @($current.result.checks | Where-Object {
+            $_.name -notlike 'watermarks.*' -and $_.name -ne 'shared-heart.native-delta-uses-zero-id' `
+                -and $_.name -ne 'shared-heart.same-transaction-retry-remains-idempotent'
+        } | ForEach-Object { $_.name } | Sort-Object)
+        $originalCore = @($original.result.checks | Where-Object { $_.name -notlike 'watermarks.*' `
+                -and $_.name -ne 'TARGET.shared-heart.native-delta-uses-zero-id' } |
+            ForEach-Object { $_.name } | Sort-Object)
         $sameCoreChecks = $currentCore.Count -gt 0 -and $currentCore.Count -eq $originalCore.Count `
             -and @((Compare-Object $currentCore $originalCore)).Count -eq 0
         # Also require every declared negative target to be an executed failed check, not only a string in failures.

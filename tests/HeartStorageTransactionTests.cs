@@ -65,7 +65,7 @@ namespace EtgMultiplayer
         private byte mySlot;
         private sealed class Peer { public int assignedSlot; }
         private Peer manualPeer;
-        private sealed class NetPickup { public int netId; public bool claimed; }
+        private sealed class NetPickup { public int netId; public bool claimed; public PickupObject pickup; public int groundObjectId; }
         private readonly Dictionary<int, NetPickup> netPickupsByObject = new Dictionary<int, NetPickup>();
         private readonly Dictionary<int, NetPickup> netPickupsById = new Dictionary<int, NetPickup>();
         private readonly List<byte[]> sent = new List<byte[]>();
@@ -77,7 +77,13 @@ namespace EtgMultiplayer
         private void LogBoth(string message) { Console.WriteLine("PRODUCT " + message); }
         // Ground removal is a counted fake boundary. Actual Pickup/Currency/World side effects are NOTRUN.
         private void CommitHostPickup(NetPickup entry, byte winner)
-        { entry.claimed = true; removals++; lastWinner = winner; }
+        {
+            entry.claimed = true;
+            netPickupsById.Remove(entry.netId);
+            netPickupsByObject.Remove(entry.groundObjectId);
+            removals++;
+            lastWinner = winner;
+        }
 
         private sealed class Observation
         {
@@ -117,10 +123,65 @@ namespace EtgMultiplayer
         private static HealthPickup Ground(EtgMultiplayerPlugin host, EtgMultiplayerPlugin client, int netId, float heal)
         {
             HealthPickup pickup = new HealthPickup { healAmount = heal };
-            NetPickup entry = new NetPickup { netId = netId };
+            NetPickup entry = new NetPickup { netId = netId, pickup = pickup, groundObjectId = pickup.GetInstanceID() };
             host.netPickupsById[netId] = entry;
+            host.netPickupsByObject[entry.groundObjectId] = entry;
             client.netPickupsByObject[pickup.GetInstanceID()] = entry;
             return pickup;
+        }
+
+        private static void SameGroundDifferentTransaction()
+        {
+            EtgMultiplayerPlugin host = Host(), b = Client(1), c = Client(2);
+            HealthPickup pickup = Ground(host, b, 181, 0.5f);
+            c.netPickupsByObject[pickup.GetInstanceID()] = host.netPickupsById[181];
+            PlayerController player = new PlayerController();
+            b.RequestHeartDeposit(pickup, player);
+            c.RequestHeartDeposit(pickup, player);
+            host.HandleHeartDepositPacket(b.sent[0], new Peer { assignedSlot = 1 });
+            host.HandleHeartDepositPacket(c.sent[0], new Peer { assignedSlot = 2 });
+            Check("TARGET.shared-heart.different-slots-only-one-deposit", host.heartHalfHearts[1] == 1
+                && host.heartHalfHearts[2] == 0 && host.heartStorageRevision == 1
+                && host.heartDepositsApplied == 1 && host.heartDepositsRejected == 1
+                && host.removals == 1 && host.heartRequestsDuplicate == 0, State(host));
+
+            host = Host();
+            b = Client(1);
+            pickup = Ground(host, b, 182, 0.5f);
+            b.RequestHeartDeposit(pickup, player);
+            b.RequestHeartDeposit(pickup, player);
+            host.HandleHeartDepositPacket(b.sent[0], new Peer { assignedSlot = 1 });
+            host.HandleHeartDepositPacket(b.sent[1], new Peer { assignedSlot = 1 });
+            Check("TARGET.shared-heart.same-slot-different-transactions-only-one-deposit", host.heartHalfHearts[1] == 1
+                && host.heartStorageRevision == 1 && host.heartDepositsApplied == 1
+                && host.heartDepositsRejected == 1 && host.removals == 1, State(host));
+#if !ORIGINAL_HEART_STORAGE
+            host.HandleHeartDepositPacket(b.sent[1], new Peer { assignedSlot = 1 });
+            Check("shared-heart.same-transaction-retry-remains-idempotent", host.heartHalfHearts[1] == 1
+                && host.heartStorageRevision == 1 && host.heartDepositsApplied == 1
+                && host.heartRequestsDuplicate == 1 && host.removals == 1, State(host));
+#endif
+
+            host = Host();
+            b = Client(1);
+            b.RequestHeartDeposit(new HealthPickup { healAmount = 0.5f }, player);
+            Check("TARGET.shared-heart.unmapped-network-request-not-sent", b.sent.Count == 0
+                && b.pendingHeartRequests.Count == 0, "a network interaction needs its live ground id");
+            HeartDispenser.CurrentHalfHeartsStored = 1;
+            b.heartMirrorWritten = 0;
+            b.HeartStorageReconcileNative();
+#if ORIGINAL_HEART_STORAGE
+            Check("TARGET.shared-heart.native-delta-uses-zero-id", b.sent.Count == 1,
+                "the original wire predates the pickup netId field");
+#else
+            Check("shared-heart.native-delta-uses-zero-id", b.sent.Count == 1
+                && BitConverter.ToUInt32(b.sent[0], EtgMultiplayerHeartStorageWire.DepositNetIdOffset) == 0,
+                "native reconcile sends the unregistered-heart delta");
+#endif
+            host.HandleHeartDepositPacket(b.sent[b.sent.Count - 1], new Peer { assignedSlot = 1 });
+            Check("shared-heart.native-delta-zero-id-preserved", host.heartHalfHearts[1] == 1
+                && host.heartStorageRevision == 1 && host.heartDepositsApplied == 1
+                && host.removals == 0 && !host.netPickupsById.ContainsKey(0), State(host));
         }
         private static uint ReplyTxn(byte[] packet)
         {
@@ -368,7 +429,10 @@ namespace EtgMultiplayer
             Check("refused-empty.once-and-ack", emptyHost.heartWithdrawsRejected == 1
                 && emptyHost.heartWithdrawsApplied == 0 && emptyHost.heartStorageRevision == 1
                 && emptyHost.heartRequestsDuplicate == 1 && emptyClient.pendingHeartRequests.Count == 0, State(emptyClient));
-            host.RequestHeartDeposit(new HealthPickup { healAmount = 0.5f }, player);
+            host.heartMirrorWritten = 0;
+            HeartDispenser.CurrentHalfHeartsStored = 1;
+            host.HeartStorageReconcileNative();
+            host.SendHeartStorageSlot(0);
             CheckReply("host-local.transaction-zero", host.broadcasts[6], 0, 0);
         }
 
@@ -377,7 +441,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin b = Client(1), host = Host();
             Check("gate.default-is-false", defaultGateWasFalse, "captured before any scenario enables the feature");
             HeartStorageAuthorityEnabled = false;
-            HealthPickup pickup = new HealthPickup { healAmount = 0.5f };
+            HealthPickup pickup = Ground(host, b, 163, 0.5f);
             Check("gate.deposit-not-applicable", !b.HeartStorageDepositApplies(pickup, new PlayerController()), "authority false");
             host.HandleHeartDepositPacket(EtgMultiplayerHeartStorageWire.BuildDeposit(255, 1, 1, 1, 0), new Peer { assignedSlot = 1 });
             b.HandleHeartStoragePacket(WireSingle(1, 1, 5, 1));
@@ -485,7 +549,7 @@ namespace EtgMultiplayer
             b.HandleHeartStoragePacket(host.broadcasts[0]);
             Check("floor.full-four-state", b.heartHalfHearts[0] == 2 && b.heartHalfHearts[1] == 3
                 && b.heartHalfHearts[2] == 4 && b.heartHalfHearts[3] == 5, State(b));
-            b.RequestHeartDeposit(new HealthPickup { healAmount = 0.5f }, new PlayerController());
+            b.RequestHeartDeposit(Ground(host, b, 183, 0.5f), new PlayerController());
             b.HeartTxnRecord(1, 1);
             b.OnHeartFloorCleared();
             Check("floor.client-clear-keeps-state-and-global", b.pendingHeartRequests.Count == 0 && !b.HeartTxnSeen(1, 1)
@@ -505,7 +569,7 @@ namespace EtgMultiplayer
             GameManager.HasInstance = true;
             GameManager.Instance = new GameManager { Dungeon = new Dungeonator.Dungeon() };
             Check("floor.tracking-first-not-transition", !b.HeartStorageTrackingFloor(), "initial identity");
-            b.RequestHeartDeposit(new HealthPickup { healAmount = 0.5f }, new PlayerController());
+            b.RequestHeartDeposit(Ground(host, b, 184, 0.5f), new PlayerController());
             b.HeartTxnRecord(1, 2);
             GameManager.Instance.Dungeon = new Dungeonator.Dungeon();
             bool transition = b.HeartStorageTrackingFloor();
@@ -539,6 +603,7 @@ namespace EtgMultiplayer
                 + "World=already-admitted payload queues; Clock=explicit fake unscaledTime; Ground removal=counted fake.");
             Console.WriteLine("NOTRUN wholeSession/envelope authorization/native hooks/Pickup-Currency-World effects/Steam/native four-player scenario.");
             Run("cross-slot", CrossSlotRetry);
+            Run("same-ground", SameGroundDifferentTransaction);
             Run("lower-revision", LowerRevisionOtherSlot);
             Run("two-clients", SameCounterDifferentClients);
             Run("old-ack", OldAckNewRequest);
