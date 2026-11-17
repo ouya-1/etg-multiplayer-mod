@@ -386,16 +386,6 @@ namespace EtgMultiplayer
             return DropInfoTextOr(DropInfoTextCurrent().qualityLabel, DropInfoTextBuiltin().qualityLabel);
         }
 
-        internal string DropInfoTextStyleLabel()
-        {
-            return DropInfoTextOr(DropInfoTextCurrent().styleLabel, DropInfoTextBuiltin().styleLabel);
-        }
-
-        internal string DropInfoTextStyleSeparator()
-        {
-            return DropInfoTextOr(DropInfoTextCurrent().styleSeparator, DropInfoTextBuiltin().styleSeparator);
-        }
-
         internal string DropInfoTextEllipsis()
         {
             return DropInfoTextOr(DropInfoTextCurrent().ellipsis, DropInfoTextBuiltin().ellipsis);
