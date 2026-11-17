@@ -98,6 +98,7 @@ namespace EtgMultiplayer
             {
                 if (!attempt.attempted)
                 {
+                    if (IsClient && pendingLocalDrops.Count > 0) return false;
                     if (pickup == null)
                     {
                         PickupObject prefab = PickupObjectDatabase.GetById(state.pickupId);

@@ -174,6 +174,7 @@ namespace EtgMultiplayer
         private sealed class LocalDrop
         { public PickupObject pickup; public DebrisObject debris; public uint epoch; public int floor; }
         private readonly Dictionary<PickupObject, LocalDrop> npcTradeDeferredExports = new Dictionary<PickupObject, LocalDrop>();
+        private readonly Dictionary<int, LocalDrop> pendingLocalDrops = new Dictionary<int, LocalDrop>();
         private readonly Dictionary<NpcGunAction, NpcTradeAction> npcTradeActions = new Dictionary<NpcGunAction, NpcTradeAction>();
         private readonly List<NpcContribution> npcContributions = new List<NpcContribution>();
         private readonly Dictionary<Guid, NpcTradeReward> npcTradeRewards = new Dictionary<Guid, NpcTradeReward>();
