@@ -128,12 +128,18 @@ namespace EtgMultiplayer
 
         private void PublishPickupDefinition(NetPickup entry)
         {
-            byte[] packet = BuildPickupMessage(MsgPickupSpawn, entry.netId, entry.state, entry.position, entry.owner, 0);
-            packet[23] = entry.pedestalVariant;
+            byte[] packet = null;
             foreach (Peer peer in peers.Values)
                 if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout
                     && (entry.owner == Guid.Empty || peer.participantId == entry.owner))
+                {
+                    if (packet == null)
+                    {
+                        packet = BuildPickupMessage(MsgPickupSpawn, entry.netId, entry.state, entry.position, entry.owner, 0);
+                        packet[23] = entry.pedestalVariant;
+                    }
                     SendWorldPacket(packet, peer.handle);
+                }
         }
 
         private void ShowPublishedPickup(NetPickup entry)
