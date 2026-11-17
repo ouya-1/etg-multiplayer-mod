@@ -129,6 +129,18 @@ namespace EtgMultiplayer
             }
         }
 
+        private void ClearHostChestCarries()
+        {
+            hostChestCarries.Clear();
+            hostChestCarryOrder.Clear();
+            hostCarryResolvedTokens.Clear();
+            hostCarryResolvedOrder.Clear();
+            hostCarryResolvePackets.Clear();
+            hostCarryResolvePacketOrder.Clear();
+            chestCarryFloor = -1;
+            chestCarryPlanAt = 0f;
+        }
+
         private void ClearChestCarrySources()
         {
             chestCarryLedgers.Clear();
