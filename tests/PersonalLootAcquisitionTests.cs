@@ -276,6 +276,7 @@ namespace EtgMultiplayer
         private int definitions;
         private readonly Dictionary<int, Guid> slots = new Dictionary<int, Guid>();
         private readonly Dictionary<int, object> pickupOutcomes = new Dictionary<int, object>();
+        private readonly Dictionary<int, object> pendingLocalDrops = new Dictionary<int, object>();
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
         private Guid ParticipantForSlot(int slot) { Guid owner; return slots.TryGetValue(slot, out owner) ? owner : Guid.Empty; }
         private string ParticipantSlots() { return "fixture slots"; }
