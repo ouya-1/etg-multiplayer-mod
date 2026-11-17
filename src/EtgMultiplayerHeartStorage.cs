@@ -145,7 +145,11 @@ namespace EtgMultiplayer
         {
             byte kind = EtgMultiplayerHeartStorageWire.HeartKindFor(pickup.healAmount);
             uint netId = HeartPickupNetId(pickup);
-            if (netId == 0) heartDepositsWithoutNetId++;
+            if (netId == 0)
+            {
+                heartDepositsWithoutNetId++;
+                return;
+            }
             if (!IsClient)
             {
                 ApplyHostHeartDeposit(0, kind, netId);
@@ -204,6 +208,13 @@ namespace EtgMultiplayer
         private void ApplyHostHeartDeposit(byte slot, byte kind, uint pickupNetId)
         {
             if (slot >= EtgMultiplayerHeartStorageWire.MaxSlots) { heartDepositsRejected++; return; }
+            NetPickup entry = null;
+            if (pickupNetId != 0 && (!netPickupsById.TryGetValue((int)pickupNetId, out entry)
+                || entry == null || entry.claimed || !(entry.pickup is HealthPickup)))
+            {
+                heartDepositsRejected++;
+                return;
+            }
             if (!HeartDispenser.DispenserOnFloor)
             {
                 // 本端本层没有分配器：不动表，回单槽裁决后请求端把镜像写回权威值。
@@ -220,26 +231,14 @@ namespace EtgMultiplayer
             heartHalfHearts[slot] = after;
             heartStorageRevision++;
             // 复用既有权威移除：winner = 255（无受让人）⇒ 四端只移除那枚心，不发放任何一种收益。
-            if (pickupNetId != 0) RemoveDepositedGroundHeart(pickupNetId, slot);
+            if (entry != null)
+            {
+                try { CommitHostPickup(entry, HeartNoGrantee); }
+                catch (Exception e) { LogBoth("Heart deposit removal failed: " + e.Message); }
+            }
             heartDepositsApplied++;
             LogBoth("Heart deposit applied slot=" + slot + " kind=" + kind + " value=" + after
                 + " netId=" + pickupNetId);
-        }
-
-        private void RemoveDepositedGroundHeart(uint netId, byte slot)
-        {
-            try
-            {
-                NetPickup entry;
-                if (!netPickupsById.TryGetValue((int)netId, out entry) || entry == null) return;
-                if (entry.claimed) return;
-                // `HeartNoGrantee = 255` 让 `CommitHostPickup` 走 `UnregisterPickup(entry, false)`：
-                // 本机那一份地面心被销毁、`MsgPickupRemove` 广播出去、`pickupOutcomes` 记成
-                // "无受让人" ⇒ 四端只移除、一个收益都不发放（`FinishClientPickupOutcome` 的
-                // `mine = slot <= MaxPeers` 为假，`src/EtgMultiplayerPickups.cs:902-917`）。
-                CommitHostPickup(entry, HeartNoGrantee);
-            }
-            catch (Exception e) { LogBoth("Heart deposit removal failed: " + e.Message); }
         }
 
         private void HandleHeartWithdrawPacket(byte[] packet, Peer connection)
