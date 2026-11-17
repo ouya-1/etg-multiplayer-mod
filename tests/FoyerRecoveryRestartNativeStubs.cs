@@ -273,6 +273,7 @@ namespace EtgMultiplayer
         private void ResetNpcGunActions() { }
         private void ResetNpcShopRecovery() { }
         private void ResetNpcWinchesterGames() { }
+        private void ClearHostChestCarries() { }
         private uint clientGunSoulRecoverySequence;
         private bool nativeGameOverEntryPending;
         private void ClearGunSoulRecoveryWorld() { }

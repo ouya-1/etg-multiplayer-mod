@@ -233,6 +233,7 @@ namespace EtgMultiplayer
         private void SendOwnLobbyName() { }
         private void SendOwnFoyerReady() { }
         private void EndHostCheckpoint() { }
+        private void ClearHostChestCarries() { }
         private void EnsureWireSession() { }
         private void BeginRecoveryBarrier(string reason, int floor) { }
         private void TickRecoveryBarrier() { }

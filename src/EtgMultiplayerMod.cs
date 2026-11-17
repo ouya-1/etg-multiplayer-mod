@@ -3636,6 +3636,7 @@ namespace EtgMultiplayer
         private void StartSession(bool nativeRestart = false)
         {
             EndHostCheckpoint();
+            ClearHostChestCarries();
             byte startingMembers = nativeRestart ? LobbySeatReservationMask() : lobbyMembers;
             GameManager gm = GameManager.Instance;
             int baseSeed = 0;
@@ -8248,6 +8249,7 @@ namespace EtgMultiplayer
         private void ResetLocalSessionState()
         {
             RetireSessionRecovery();
+            ClearHostChestCarries();
             CloseCrestConversation(crestConversation);
             TickNpcResponses(true);
             TickNpcConversationLocks(true);
