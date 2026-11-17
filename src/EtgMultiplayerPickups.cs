@@ -1047,6 +1047,7 @@ namespace EtgMultiplayer
         // 0x50：主机已经受理并回了 net id，重发那条只会走判重分支。
         private void TickPendingDropRetracts()
         {
+            if (pendingDrops.Count == 0) return;
             foreach (KeyValuePair<int, PendingDrop> pair in new List<KeyValuePair<int, PendingDrop>>(pendingDrops))
             {
                 PendingDrop drop = pair.Value;
