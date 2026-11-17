@@ -1435,7 +1435,7 @@ RECOVERY_INVENTORY_FAILURE_SHAPES = {
             "gun.MidGameDeserialize(new List<object>(item.state.extra));",
             'throw new InvalidDataException("A saved gun was not fully restored.", error);')),
     "deserialize": ("EtgMultiplayerRecoveryState.cs", "private void DeserializeRecoveryItem(",
-        "private void RestoreFallbackGun(", (
+        "private void ApplyRecoveryInventory(", (
             'RequireRecovery(pickup != null, "A saved item is missing before deserialization.");',
             'throw new InvalidDataException("A saved item could not be deserialized.", error);')),
     "apply": ("EtgMultiplayerRecoveryState.cs", "private void ApplyRecoveryInventory(",

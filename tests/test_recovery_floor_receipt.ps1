@@ -910,7 +910,7 @@ try {
             'EncodeRecoveryInventory','DecodeRecoveryInventory','ValidateRecoveryAssets','ApplyRecoveryInventory',
             'RecoveryMagic','RecoveryFormat','ClientJournalFormat','PackRecoveryFile','UnpackRecoveryFile',
             'CreateRecoveryItem','RecoveryItemMounted','MountRecoveryItem','MountRecoveryGun',
-            'DeserializeRecoveryItem','RestoreFallbackGun')
+            'DeserializeRecoveryItem')
         'EtgMultiplayerHostContinuation.cs' = @('RestoreCheckpointPlayer','TickHostContinuation')
         'EtgMultiplayerFloors.cs' = @('AcceptFloorDescriptor','BuildFloorDescriptor')
     }

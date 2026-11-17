@@ -370,7 +370,6 @@ namespace EtgMultiplayer
         private static bool MountRecoveryItem(PickupObject obj, RecoveryEquipment item, PlayerController player) { throw new NotSupportedException(); }
         private static Gun MountRecoveryGun(RecoveryEquipment item, PlayerController player) { throw new NotSupportedException(); }
         private static void DeserializeRecoveryItem(PickupObject obj, RecoveryEquipment item) { throw new NotSupportedException(); }
-        private static void RestoreFallbackGun(PlayerController player) { }
 #else
         private static void DetachPickupInteraction(PickupObject obj)
         {

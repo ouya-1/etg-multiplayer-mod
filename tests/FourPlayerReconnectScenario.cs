@@ -1474,7 +1474,7 @@ public sealed partial class FourPlayerScenario
         if (failed) yield break;
         PlayerController player = GameManager.Instance.PrimaryPlayer;
         if (!ReconnectDowned) player.SetInputOverride("etgm-four-test");
-        // P5-29：角色是不是被纠正回断线前那一个、以及"至少不空手"（库存的逐字节比对在下面那段）。
+        // P5-29：确认纠正为断线前的角色；下方继续核对已保存库存的完整恢复。
         if (ReconnectWrongCharacter) yield return CheckWrongCharacterCorrection();
         yield return WaitFor("the old pending drop receives its existing host receipt",
             delegate { return Map("pendingDrops").Count == 0; }, 15f);

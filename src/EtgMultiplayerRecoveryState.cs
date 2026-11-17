@@ -407,33 +407,6 @@ namespace EtgMultiplayer
             }
         }
 
-        // F.115/P5-29 (A) 兜底："至少不空手"。所有存档枪都没挂上时，按原生发初始枪的
-        // 同一条路径（`PlayerController.startingGunIds` + `AddGunToInventory`）补一把，
-        // 精度不如存档，但远好过让玩家空手进关。
-        private void RestoreFallbackGun(PlayerController player)
-        {
-            List<int> ids = player.UsingAlternateStartingGuns ? player.startingAlternateGunIds : player.startingGunIds;
-            if (ids == null) return;
-            for (int i = 0; i < ids.Count; i++)
-            {
-                Gun starter = PickupObjectDatabase.GetById(ids[i]) as Gun;
-                if (starter == null) continue;
-                try
-                {
-                    if (player.inventory.AddGunToInventory(starter, true) != null)
-                    {
-                        LogBoth("Recovery: no saved gun could be mounted; granted the starting gun " + ids[i]
-                            + " so the player is not empty-handed.");
-                        return;
-                    }
-                }
-                catch (Exception error)
-                {
-                    LogBoth("Recovery: the starting-gun fallback failed for id=" + ids[i] + ": " + error.Message);
-                }
-            }
-        }
-
         private void ApplyRecoveryInventory(PlayerController player, RecoveryInventory inventory,
             GunSoulRecovery gunSoul = null)
         {

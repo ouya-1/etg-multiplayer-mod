@@ -45,7 +45,7 @@ $members = @{
         'EncodeRecoveryInventory','DecodeRecoveryInventory','ValidateRecoveryAssets','ApplyRecoveryInventory',
         'RecoveryMagic','RecoveryFormat','ClientJournalFormat','PackRecoveryFile','UnpackRecoveryFile',
         'CreateRecoveryItem','RecoveryItemMounted','MountRecoveryItem','MountRecoveryGun','DeserializeRecoveryItem',
-        'RestoreFallbackGun','recoveryInventoryQuarantine')
+        'recoveryInventoryQuarantine')
 }
 $hostTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
     [IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerHostContinuation.cs')))

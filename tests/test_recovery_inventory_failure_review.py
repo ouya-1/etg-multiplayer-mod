@@ -108,7 +108,8 @@ def mutations(result, members, out):
          "throw;", "equipment-2-client-ground-state-unmounted-clones-cleaned"),
         ("invent-fallback-gun", "ApplyRecoveryInventory",
          "player.stats.RecalculateStats(player, false, false);",
-         "RestoreFallbackGun(player); player.stats.RecalculateStats(player, false, false);",
+         "player.inventory.AddGunToInventory((Gun)PickupObjectDatabase.GetById(player.startingGunIds[0]), true); "
+         "player.stats.RecalculateStats(player, false, false);",
          "equipment-2-client-success"),
         ("lose-passive-identity", "ApplyRecoveryInventory",
          "RequireRecovery(RecoveryItemMounted(restored, player),\n                        \"A restored passive",
