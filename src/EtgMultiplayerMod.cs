@@ -4824,6 +4824,18 @@ namespace EtgMultiplayer
                 // above still means "authority has no clip", so their current presentation is kept.
                 // Other enemies retain the smooth local playback introduced for #242.
                 bool bossPresentation = st.actor.healthHaver != null && st.actor.healthHaver.HasHealthBar;
+                if (st.guid == MeduziMuzzleGuid && liveAnim == st.actor.spriteAnimator && liveAnim.enabled)
+                {
+                    if (clientMeduziIntroStarted && liveAnim.CurrentClip != null && liveAnim.CurrentClip.name == "intro") return;
+                    AIAnimator body = st.actor.aiAnimator;
+                    if (body != null && body.enabled)
+                    {
+                        if (!body.IsIdle() || !string.IsNullOrEmpty(body.OverrideIdleAnimation)
+                            || !string.IsNullOrEmpty(body.OverrideMoveAnimation)) return;
+                        body.enabled = false;
+                    }
+                    liveAnim.enabled = false;
+                }
                 if (!bossPresentation && liveAnim != null && liveAnim.Library != null
                     && ReferenceEquals(liveAnim.gameObject, spr.gameObject))
                 {

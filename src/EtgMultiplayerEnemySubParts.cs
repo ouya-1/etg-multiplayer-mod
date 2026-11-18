@@ -473,7 +473,7 @@ namespace EtgMultiplayer
                         if (animator.CurrentClip != clip)
                             animator.Play(clip, frame / (clip.fps > 0f ? clip.fps : 1f), 0f);
                         else if (Mathf.Abs(animator.CurrentFrame - frame) > EnemySubPartsFrameTolerance)
-                            animator.SetFrame(frame, false);
+                            EnemyChildPlayback.Seek(animator, frame, true);
                         if (view.vfxSprite != null && view.vfxSprite.spriteId != (int)pending.spriteId)
                             enemySubPartsSpriteMismatch++;
                     }
@@ -772,7 +772,7 @@ namespace EtgMultiplayer
                         if (view.animator.CurrentClip != clip)
                             view.animator.Play(clip, frame / (clip.fps > 0f ? clip.fps : 1f), 0f);
                         else if (Mathf.Abs(view.animator.CurrentFrame - frame) > EnemySubPartsFrameTolerance)
-                            view.animator.SetFrame(frame, false);
+                            EnemyChildPlayback.Seek(view.animator, frame, true);
                     }
                     catch (Exception) { toadieSceptersClipMissing++; }
                 }

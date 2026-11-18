@@ -177,11 +177,29 @@ namespace EtgMultiplayer
                 TickEnemyFlash(dt);
                 foreach (KeyValuePair<int, EnemyStatusVfx> pair in enemyStatusVfxByEntity)
                 {
-                    GameObject stunVfx = pair.Value.stunVfx;
                     EnemyState state;
-                    if (stunVfx != null && enemyStates.TryGetValue(pair.Key, out state) && state.actor != null)
-                        stunVfx.transform.position = state.actor.sprite.WorldTopCenter
+                    if (!enemyStates.TryGetValue(pair.Key, out state) || state.actor == null) continue;
+                    AIActor actor = state.actor;
+                    GameObject stunVfx = pair.Value.stunVfx;
+                    if (stunVfx != null)
+                        stunVfx.transform.position = actor.sprite.WorldTopCenter
                             .ToVector3ZUp(stunVfx.transform.position.z);
+                    bool positionedOverheadVfx = false;
+                    for (int index = 0; index < pair.Value.objects.Count; index++)
+                    {
+                        GameObject overheadVfx = pair.Value.objects[index];
+                        if (overheadVfx == null) continue;
+                        GameActorEffect effect = StatusEffectFor(pair.Value.identifiers[index]);
+                        Vector2 position = actor.transform.position.XY();
+                        if (actor.specRigidbody != null && actor.specRigidbody.HitboxPixelCollider != null)
+                            position = (effect.PlaysVFXOnActor
+                                ? actor.specRigidbody.HitboxPixelCollider.UnitBottomCenter
+                                : actor.specRigidbody.HitboxPixelCollider.UnitTopCenter).Quantize(0.0625f);
+                        overheadVfx.transform.position = position;
+                        overheadVfx.GetComponent<tk2dBaseSprite>().renderer.enabled = !actor.IsGone;
+                        positionedOverheadVfx = true;
+                    }
+                    if (positionedOverheadVfx && actor.sprite != null) actor.sprite.UpdateZDepth();
                 }
                 return;
             }

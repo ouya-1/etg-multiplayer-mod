@@ -7,6 +7,7 @@ New-Item -ItemType Directory -Force (Split-Path -Parent $out) | Out-Null
     (Join-Path $project 'src\EtgMultiplayerReliableStream.cs') `
     (Join-Path $project 'src\EtgMultiplayerBossChildrenWire.cs') `
     (Join-Path $project 'src\EtgMultiplayerEnemySubPartsWire.cs') `
+    (Join-Path $project 'src\EtgMultiplayerProjectileWire.cs') `
     (Join-Path $project 'src\EtgMultiplayerBulletKingWire.cs') `
     (Join-Path $PSScriptRoot 'BulletKingPresentationTests.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Bullet king presentation offline test compilation failed.' }

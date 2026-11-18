@@ -202,7 +202,7 @@ namespace EtgMultiplayer
             catch (Exception) { visible = false; }
             record.flags = (byte)((visible ? EnemyChildAnimationWire.FlagVisible : 0)
                 | (clipPresent ? EnemyChildAnimationWire.FlagClipPresent : 0));
-            if (clipPresent && !EnemyChildAnimationWire.WriteName(record, clip.name))
+            if (!EnemyChildAnimationWire.WriteName(record, clipPresent ? clip.name : null))
             {
                 record.flags = (byte)(record.flags & ~EnemyChildAnimationWire.FlagClipPresent);
                 record.nameLength = 0;

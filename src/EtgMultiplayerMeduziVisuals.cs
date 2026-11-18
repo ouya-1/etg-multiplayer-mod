@@ -245,6 +245,7 @@ namespace EtgMultiplayer
 
         private void TraceMeduziVisualBody(int id, AIActor actor)
         {
+            if (!MeduziAnimationTraceEnabled) return;
             if (actor == null) return;
             float previous;
             if (meduziBodyTraceAt.TryGetValue(id, out previous) && Time.unscaledTime - previous < 0.05f) return;
