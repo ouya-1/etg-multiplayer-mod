@@ -185,8 +185,20 @@ public static class DragunIntroWireTests
         negativeAge[26] = negativeAge[27] = 0;
         Array.Copy(BitConverter.GetBytes(-1f), 0, negativeAge, DragunIntroWire.HeaderSize + 36, 4);
         Check(!DragunIntroWire.Valid(negativeAge, revision), "particle negative age rejected");
-        byte[] unknownKind = Encode(1)[0]; unknownKind[23] = 4;
+        byte[] unknownKind = Encode(1)[0]; unknownKind[23] = 5;
         Check(!DragunIntroWire.Valid(unknownKind, revision), "unknown part kind rejected");
+        var spotlight = new DragunIntroWire.Frame { Enemy=0, Sequence=1, Parts=new[] { new DragunIntroWire.Part {
+            Kind=DragunIntroWire.KindSpotlight, Id=3, Flags=1, Collection=BossChildrenWire.Key("GBuffer_Custom_DragunSpotlight"),
+            X=12, Y=20, Z=20, Angle=50, ScaleX=7.25f, ScaleY=4, SpriteScaleX=11, R=255, G=73, B=107, A=255 } } };
+        byte[] lightPacket = DragunIntroWire.Encode(spotlight, revision)[0];
+        var lightRound = new DragunIntroWire.Assembler(0).Accept(lightPacket, revision).Parts[0];
+        Check(lightPacket.Length == 84 && lightRound.X == 12 && lightRound.Z == 20 && lightRound.Angle == 50
+            && lightRound.ScaleX == 7.25f && lightRound.ScaleY == 4 && lightRound.SpriteScaleX == 11,
+            "spotlight reuses64 byte record and roundtrips actual values");
+        Array.Copy(BitConverter.GetBytes(-1f),0,lightPacket,44,4);
+        Check(!DragunIntroWire.Valid(lightPacket,revision), "negative spotlight intensity rejected");
+        Array.Copy(BitConverter.GetBytes(Single.NaN),0,lightPacket,44,4);
+        Check(!DragunIntroWire.Valid(lightPacket,revision), "nonfinite spotlight intensity rejected");
         byte[] legacyKind = Encode(1)[0]; legacyKind[23] = 0;
         Check(DragunIntroWire.Valid(legacyKind, revision), "legacy kind byte still reads as a sprite");
         byte[] wrongResource = Encode(1)[0];

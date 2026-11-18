@@ -100,7 +100,7 @@ namespace EtgMultiplayer
         void BroadcastWorldPacket(byte[] packet) { sent.Add(packet); }
         AIActor ResolveEnemyResourcePrefab(string guid) { return guid == "dragun" ? new AIActor() : null; }
         readonly Dictionary<int, AIActor> stubActors = new Dictionary<int, AIActor>();
-        class EnemyState { public AIActor actor; public int floor = 1; public Vector2 net = new Vector2 { x = 4, y = 5 }; }
+        class EnemyState { public AIActor actor; public string guid="dragun"; public int floor = 1; public Vector2 net = new Vector2 { x = 4, y = 5 }; }
         readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         readonly HashSet<int> tombstones = new HashSet<int>();
         int hostFloorCounter = 1;

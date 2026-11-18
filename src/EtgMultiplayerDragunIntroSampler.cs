@@ -59,6 +59,21 @@ namespace EtgMultiplayer
                 foreach (GameObject root in roots)
                 {
                     if (root == null) continue;
+                    AdditionalBraveLight light = root.GetComponent<AdditionalBraveLight>();
+                    if (light != null && root.activeInHierarchy)
+                    {
+                        Vector3 position = light.transform.position;
+                        Vector4 origin = light.CustomLightMaterial.GetVector("_LightOrigin");
+                        Color32 color = light.LightColor;
+                        parts.Add(new DragunIntroWire.Part {
+                            Kind = DragunIntroWire.KindSpotlight, Id = (ushort)StableId(light), Flags = 1,
+                            Collection = BossChildrenWire.Key(light.CustomLightMaterial.name),
+                            X = position.x, Y = position.y, Z = position.z, Angle = light.LightIntensity,
+                            ScaleX = light.LightRadius, ScaleY = origin.x, SpriteScaleX = origin.y,
+                            R = color.r, G = color.g, B = color.b, A = color.a
+                        });
+                        alive = true;
+                    }
                     foreach (tk2dBaseSprite sprite in root.GetComponentsInChildren<tk2dBaseSprite>(true))
                     {
                         tk2dSprite plain = sprite as tk2dSprite;

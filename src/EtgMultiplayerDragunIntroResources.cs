@@ -15,6 +15,7 @@ namespace EtgMultiplayer
             public tk2dSpriteCollectionData Collection;
             public GameObject ParticlePrefab;
             public int ParticleSortingOrder;
+            public Material LightMaterial;
             public bool IsParticle { get { return ParticlePrefab != null; } }
         }
 
@@ -23,12 +24,23 @@ namespace EtgMultiplayer
         private readonly List<GameObject> liveParticles = new List<GameObject>();
         private readonly List<VFXPool> pools = new List<VFXPool>();
         private int count;
+        private readonly DraGunController spotlightController;
+        private static readonly System.Reflection.FieldInfo SpotlightLightField = typeof(DraGunController).GetField("m_spotlight",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
 
         public DragunIntroResources(AIActor prefab)
         {
             if (prefab == null) throw new InvalidOperationException("Dragun prefab missing");
             if (prefab.GetComponent<DraGunIntroDoer>() == null && prefab.GetComponent<DraGunController>() == null)
                 throw new InvalidOperationException("Dragun native controllers missing");
+            DraGunController controller = prefab.GetComponent<DraGunController>();
+            if (controller != null && controller.isAdvanced && controller.SpotlightSprite != null && controller.SpotlightMaterial != null)
+            {
+                spotlightController = controller;
+                AddRoot(controller.SpotlightSprite);
+                resources[BossChildrenWire.Key(controller.SpotlightMaterial.name)] = new List<Resource> {
+                    new Resource { LightMaterial = controller.SpotlightMaterial } };
+            }
             foreach (AIAnimator animator in prefab.GetComponentsInChildren<AIAnimator>(true))
                 if (animator != null && animator.OtherVFX != null)
                     foreach (var named in animator.OtherVFX)
@@ -55,6 +67,11 @@ namespace EtgMultiplayer
                 });
             foreach (GameObject particle in liveParticles)
                 if (particle != null && !roots.Contains(particle)) roots.Add(particle);
+            if (spotlightController != null)
+            {
+                AdditionalBraveLight light = SpotlightLightField.GetValue(spotlightController) as AdditionalBraveLight;
+                if (light != null && light.gameObject.activeSelf) roots.Add(light.gameObject);
+            }
             return roots;
         }
 
@@ -156,6 +173,13 @@ namespace EtgMultiplayer
         public Resource Resolve(DragunIntroWire.Part part)
         {
             if (part == null) throw new InvalidOperationException("Dragun resource not declared");
+            if (part.Kind == DragunIntroWire.KindSpotlight)
+            {
+                List<Resource> lights;
+                if (!resources.TryGetValue(part.Collection, out lights) || lights.Count != 1 || lights[0].LightMaterial == null)
+                    throw new InvalidOperationException("Dragun spotlight material not declared");
+                return lights[0];
+            }
             if (part.Kind == DragunIntroWire.KindParticle) return ResolveParticle(part);
             List<Resource> entries;
             if (!resources.TryGetValue(part.Collection, out entries))

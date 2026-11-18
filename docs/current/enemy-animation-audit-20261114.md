@@ -4,6 +4,16 @@
 
 ## 2026-11-18接续审查
 
+#1248 与 #1252 组合保留帧编码复用、共享材质只读、SIMPLE/COMPLEX 语义及原生 Spotlight 采样。组合回归81项、18个变异负控及完整532源编译通过。此前单项红绿不改写；实机未验，未用 WINDOW。
+
+#1252 独核补充：原生脚本先关闭 `SpotlightEnabled`，已有灯根下一次 Update 才失活。采样改按灯根实际激活状态，不提前消掉贴图和灯光。新增启停交错两项在首版均失败，修订后64项通过。主机原版时点不修改，客机材质与 Pixelator 注册仅供表现，实机未验，未用 WINDOW。
+
+#1252 独立候选接 `53e86787`，不融合 #1248。高级龙资源 `VFX_AdvancedDraGun_SpotLightSprite` 在层 22，`Dolphin_Enemy_Projectiles` 第 108 项 `smaug_eye_spotlight_circle_001`，仅贴图组件，无游戏逻辑。灯光资源为 `GBuffer_Custom_DragunSpotlight`。普通龙两项引用均为空。主机复用 0xBB 的现有 50ms 采样，按原生控制器持有的层级外灯光实例加入 live roots；贴图复用精灵记录，灯光使用 kind4 的64B记录，X/Y/Z为位置、Angle为强度、ScaleX为半径、ScaleY/SpriteScaleX为实际 `_LightOrigin`。插件0.321.0/compat321/wire255，320/321双向 HELLO 与 ASSIGN 拒收。
+
+客机仅创建精灵与 AdditionalBraveLight，复制材质并注册 Pixelator；运动、缩放、强度和光源起点均来自主机实际值。原生 Spotlight 控制器、弹幕、追踪选择与伤害不改。关闭时该采样不再包含两条贡献，客机销毁自己的精灵、灯光和材质；流退役、离房、换层沿原有 Dispose。资源解析改用已登记的 state.guid，沿高级龙专用资源身份解析，不靠可能为空的演员 EnemyGuid。房间暗化仍由既有 RoomLighting 通道；不外推本票已补全部坑 caustics 或玩家照明限制。
+
+固定基线同组62项修前9败、修后0败；原生第30tick启用、缩放协程4/9与8/9及第479tick归零、实际灯光强度、低质量分支、改光源点、旧序拒收、跨次攻击、退役与普通龙空资源均覆盖。SmoothDamp、Unity对象和Pixelator为边界桩，原生Update/启用/缩放方法体实际抽取，不称像素或正常实机通过。wire4742项、资源20项、传输56项通过，完整私有构建531源/0错/102警告。轻量证据在 `%TEMP%/etgm-1252-final-red`、`etgm-1252-final-green`、`etgm-1252-adjacent-a` 与 `etgm-1252-final-build`。独核待交审，不动票、不推；用户处理 #1248 同文件交界。未用WINDOW。
+
 #1251 基线 `71d3e509`。飞行员与陆战队过去死亡协程的五处 `SpawnVFX` 调用均为三参；原版三参直接进 `Spawn`，不转调四参。保原四参挂钩，补三参到同一个 `PastSceneSpawnPostfix`。实际安装语句、死亡预制体登记、renderer 采帧、编码发送与客机视觉重放切片，修前两组三参失败、两组四参通过；修后 60 项通过，覆盖同 renderer 去重、重复包、源退役 End 和非登记/客机排除。原版 IL 31 项、渲染 30 项、协议 260 项、场景 484 项、结局 36 项通过。完整私有编译 530 源、102 警告、0 错误。仅离线验证，未用 WINDOW。
 
 #1251 修正提交 `35bc1ca0` 融合主线 `53e86787` 后，上述爆炸、原版 IL、渲染、协议、场景与结局回归全部复过。死亡交接 99 项、根动画 82 项通过；完整私有编译 531 源、102 警告、0 错误。未实机、未部署。
