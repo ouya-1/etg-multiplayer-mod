@@ -224,6 +224,7 @@ namespace EtgMultiplayer
             public int MaterialId { get { return materialId; } }
             public tk2dSpriteCollectionData Collection { get { return collection; } }
             public Material Owned { get { return material.Owned; } }
+            internal void PrepareViewMaterial() { material.EnsureOwned(); }
             public bool IsValid(int spriteId)
             {
                 return !disposed && DefinitionValid(spriteId) && material.BindingsValid();
@@ -374,13 +375,17 @@ namespace EtgMultiplayer
             return true;
         }
 
+        private void EnsureOwned()
+        {
+            if (owned == null) owned = new Material(authored);
+        }
+
         public bool Apply(State state)
         {
             if (disposed || !BindingsValid() || !Valid(state)) return false;
             try
             {
-                if (owned == null)
-                    owned = new Material(authored);
+                EnsureOwned();
                 if (owned.shader != shaders[state.Kind]) owned.shader = shaders[state.Kind];
                 owned.mainTexture = main;
                 owned.SetTextureScale("_MainTex", state.MainScale);

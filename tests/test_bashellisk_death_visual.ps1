@@ -27,7 +27,7 @@ $paths = @('src\EtgMultiplayerBashelliskDeathVisual.cs','src\EtgMultiplayerBashe
     'tests\BashelliskDeathResourcesTests.cs','tests\BashelliskDeathVisualTests.cs',
     'tests\BashelliskDeathResourceDiagnosticsTests.cs',
     'src\EtgMultiplayerBashelliskDeathMaterials.cs','tests\BashelliskDeathMaterialStubs.cs',
-    'tests\BashelliskDeathMaterialIntegrationTests.cs')
+    'tests\BashelliskDeathMaterialIntegrationTests.cs','src\EtgMultiplayerReplaySpriteMesh.cs')
 $inputs = foreach ($path in $paths) {
     $source = Join-Path $project $path
     $copy = Join-Path $out (Split-Path -Leaf $source)
@@ -48,7 +48,7 @@ $engineAssemblies = @('mscorlib.dll', 'System.dll', 'System.Core.dll', 'Assembly
 $engineReferences = @($engineAssemblies | ForEach-Object { '-r:' + $_ })
 $realApi = Join-Path $out 'real-engine-api.dll'
 & $compiler -noconfig -codepage:65001 -nologo -nostdlib+ -langversion:5 -target:library `
-    "-out:$realApi" @engineReferences @($inputs.snapshot | Select-Object -First 7) $inputs[10].snapshot 2>&1 |
+    "-out:$realApi" @engineReferences @($inputs.snapshot | Select-Object -First 7) $inputs[10].snapshot $inputs[-1].snapshot 2>&1 |
     Tee-Object -FilePath (Join-Path $out 'real-engine-api-compile.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Bashellisk real engine API compilation failed' }
 'REAL-ENGINE-API-COMPILE PASS nativeUnityExecution=False'

@@ -4,7 +4,7 @@ $project = Split-Path -Parent $PSScriptRoot
 $run = Join-Path $project ('build\gull-outro-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $inputs = Join-Path $run 'inputs'
 $null = New-Item -ItemType Directory -Path $inputs -Force
-$names = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerBossChildrenWire.cs',
+$names = @('EtgMultiplayerReplaySpriteMesh.cs','EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerBossChildrenWire.cs',
     'EtgMultiplayerBossPresentationLifetime.cs', 'EtgMultiplayerBeholsterChargeWire.cs',
     'EtgMultiplayerBeholsterCharge.cs', 'EtgMultiplayerGullOutroWire.cs', 'EtgMultiplayerGullOutro.cs',
     'EtgMultiplayerMod.cs', 'EtgMultiplayerWorld.cs', 'EtgMultiplayerTransportPolicy.cs',
@@ -14,7 +14,7 @@ $paths = @($names | ForEach-Object { Join-Path $project "src\$_" }) + @(
 $manifest = foreach ($path in $paths) {
     $snapshot = Join-Path $inputs (Split-Path -Leaf $path)
     Copy-Item -LiteralPath $path -Destination $snapshot
-    [pscustomobject]@{ source=$path; snapshot=$snapshot; sha256=(Get-FileHash -LiteralPath $snapshot).Hash }
+    [pscustomobject]@{ source=$path; snapshot=$snapshot }
 }
 $manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'source-manifest.json') -Encoding utf8
 $shared = [IO.File]::ReadAllText((Join-Path $inputs 'EnemyLaserRuntimeTests.cs'))
@@ -76,7 +76,7 @@ if (-not [regex]::IsMatch($death, 'TransferNativeCorpseShadow\(actor, corpse\);[
 }
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 function Invoke-Suite([string]$label, [string]$replaceName = '', [string]$replacePath = '') {
-    $sources = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerBossChildrenWire.cs',
+    $sources = @('EtgMultiplayerReplaySpriteMesh.cs','EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerBossChildrenWire.cs',
         'EtgMultiplayerBossPresentationLifetime.cs', 'EtgMultiplayerBeholsterChargeWire.cs',
         'EtgMultiplayerBeholsterCharge.cs', 'EtgMultiplayerGullOutroWire.cs', 'EtgMultiplayerGullOutro.cs',
         'EtgMultiplayerEntityIds.cs', 'Follower.generated.cs', 'ShadowTransfer.generated.cs', 'EngineStubs.generated.cs', 'GullOutroTests.cs') |
@@ -104,7 +104,7 @@ $mutations = @(
     @{Name='reject-zero-wire'; File='EtgMultiplayerGullOutroWire.cs'; Before='|| BitConverter.ToUInt32(packet, 8) == 0'; After='|| BitConverter.ToUInt32(packet, 8) == 0 || BitConverter.ToUInt16(packet, 12) == 0'; Expected='FAIL zero enemy is a valid wire identity'},
     @{Name='zero-owner-sentinel'; File='EtgMultiplayerGullOutroWire.cs'; Before='if (chunks != null && enemy != owner) return null;'; After='if (enemy != 0 && enemy != owner) return null;'; Expected='FAIL boundary owner cannot be replaced mid-assembly'},
     @{Name='reject-zero-follower'; File='Follower.generated.cs'; Before='entityId < 0'; After='entityId <= 0'; Expected='FAIL allocated boundary registers through corpse follower'},
-    @{Name='reject-zero-replica'; File='EtgMultiplayerGullOutro.cs'; Before='id < 0'; After='id <= 0'; Expected='FAIL allocated boundary registers through corpse follower'},
+    @{Name='reject-zero-replica'; File='EtgMultiplayerGullOutro.cs'; Before='corpse == null || id < 0'; After='corpse == null || id <= 0'; Expected='FAIL allocated boundary registers through corpse follower'},
     @{Name='allow-nonfinite'; File='EtgMultiplayerGullOutroWire.cs'; Before='if (!Finite(BitConverter.ToSingle(packet, at + n))) return false;'; After='if (false) return false;'; Expected='FAIL invalid part field rejected'},
     @{Name='flags-unmasked'; File='EtgMultiplayerGullOutroWire.cs'; Before='(packet[at + 1] & ~31) != 0'; After='(packet[at + 1] & ~63) != 0'; Expected='FAIL invalid part field rejected'},
     @{Name='decode-duplicate'; File='EtgMultiplayerGullOutroWire.cs'; Before='!ids.Add(packet[at])'; After='false'; Expected='FAIL duplicate record rejected'},
@@ -125,7 +125,8 @@ $mutations = @(
     @{Name='stale-regress'; File='EtgMultiplayerGullOutro.cs'; Before='if (!gullOutroReplicas.ContainsKey(id) && now - gullOutroPending[id].at > 10f)'; After='if (now - gullOutroPending[id].at > 10f)'; Expected='FAIL pending with live replica survives prune'},
     @{Name='unbounded-first-frame'; File='EtgMultiplayerGullOutro.cs'; Before='|| (replica.lifetime == null && now - replica.registeredAt >= BossPresentationLifetime.MaximumSeconds))'; After=')'; Expected='FAIL replica released at bounded age without first frame'},
     @{Name='audio-replay'; File='EtgMultiplayerGullOutro.cs'; Before='if (!replica.audioStarted && frame.Parts.Length != 0)'; After='if (frame.Parts.Length != 0)'; Expected='FAIL native outro audio does not replay'},
-    @{Name='drop-part-sprite-scale'; File='EtgMultiplayerGullOutro.cs'; Before='sprite.scale = new Vector3(p.SpriteScaleX, p.SpriteScaleY, 1f);'; After='sprite.scale = new Vector3(1f, 1f, 1f);'; Expected='FAIL client applies body half scale from the wire'}
+    @{Name='drop-part-sprite-scale'; File='EtgMultiplayerGullOutro.cs'; Before='sprite.scale = new Vector3(p.SpriteScaleX, p.SpriteScaleY, 1f);'; After='sprite.scale = new Vector3(1f, 1f, 1f);'; Expected='FAIL client applies body half scale from the wire'},
+    @{Name='tail-material-mode'; File='EtgMultiplayerGullOutro.cs'; Before='if (materialModeChanged && !sprite.usesOverrideMaterial) sprite.ForceUpdateMaterial();'; After=''; Expected='FAIL native hidden tail restores NONE atlas without rebuilding stable mesh'}
 )
 $negativeResults = foreach ($mutation in $mutations) {
     if (-not $mutation.Expected) { Write-Host "MUTATION-SKIP $($mutation.Name)"; continue }
@@ -152,13 +153,13 @@ $wiring = @(
     $corpses.Contains('RegisterGullOutroReplica(entityId, corpse);'),
     $corpses.Contains('ClearGullOutro();'),
     [regex]::IsMatch($world, '\|\| type == GullOutroWire\.Message'),
-    $policy.Contains('Row(0xB7, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited)')
+    $policy.Contains('Row(0xB7, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgGullOutro")')
 )
 if (@($wiring | Where-Object { -not $_ }).Count) { throw 'Gull feature disconnected from runtime' }
 # The Gull opcode 0xB7 must have a transport-policy row: an unlisted opcode is rejected at
 # the send boundary as InvalidPacket and fails the repo's opcode-reachability gate. This is a
 # HARD assertion (coordinator added Row(0xB7, State, UnreliableNoDelay, Audited)).
-$policyRowPresent = $policy.Contains('Row(0xB7, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited)')
+$policyRowPresent = $policy.Contains('Row(0xB7, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgGullOutro")')
 if (-not $policyRowPresent) { throw 'Gull opcode 0xB7 has no transport-policy row' }
 [pscustomobject]@{pass=$true; baseline=$result.output; wiringChecks=$wiring.Count; mutations=@($negativeResults);
     opcodePolicyRow0xB7Present=$policyRowPresent;

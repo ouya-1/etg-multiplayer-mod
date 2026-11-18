@@ -261,7 +261,7 @@ namespace EtgMultiplayer
                 if (!BashelliskCaptureCurrent(pair.Value)) { expired.Add(pair.Key); continue; }
                 if (Time.unscaledTime < pair.Value.sendAt) continue;
                 pair.Value.sendAt = Time.unscaledTime + 0.05f;
-                try { SampleBashelliskCapture(pair.Value); PublishBashelliskCapture(pair.Value); }
+                try { PublishBashelliskCapture(pair.Value, SampleBashelliskCapture(pair.Value, true)); }
                 catch (Exception error) { expired.Add(pair.Key); BashelliskCaptureFailed(error); }
             }
             foreach (int id in expired)
@@ -274,7 +274,7 @@ namespace EtgMultiplayer
             }
         }
 
-        private void SampleBashelliskCapture(BashelliskDeathCapture capture)
+        private byte[][] SampleBashelliskCapture(BashelliskDeathCapture capture, bool publish = false)
         {
             capture.published++;
             if (capture.id < 0 || capture.id > ushort.MaxValue)
@@ -285,7 +285,9 @@ namespace EtgMultiplayer
                 if (segment != null) roots.Add(segment.gameObject);
             foreach (BashelliskCapturedEffect effect in capture.effects)
                 if (effect.instance != null) roots.Add(effect.instance);
-            capture.frame = capture.sampler.Sample((ushort)capture.id, roots, capture.completed);
+            byte[][] packets;
+            capture.frame = capture.sampler.Sample((ushort)capture.id, roots, capture.completed, out packets, publish);
+            return packets;
         }
 
         private void ClearBashelliskDeathCaptures()

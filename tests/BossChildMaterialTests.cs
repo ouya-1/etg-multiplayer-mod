@@ -39,14 +39,15 @@ public sealed class Renderer
     public Material material { get { return sharedMaterial; } set { sharedMaterial = value; } }
 }
 
+public class Transform { public Quaternion rotation; public Vector3 lossyScale; }
+public struct Quaternion { public float x, y, z, w; }
+public struct Vector3 { public float x, y, z; }
 public class tk2dBaseSprite
 {
+    public Transform transform = new Transform();
+    public bool usesOverrideMaterial;
     public Renderer renderer = new Renderer();
-}
-
-public sealed class tk2dSprite : tk2dBaseSprite
-{
-    public bool usesOverrideMaterial, GenerateUV2;
+    public bool GenerateUV2;
     public int builds;
     public void ForceBuild() { builds++; }
     public bool FlipX, FlipY;
@@ -64,6 +65,7 @@ public sealed class tk2dSprite : tk2dBaseSprite
     { attachedZ = depth; attachedY = y; attachedPerpendicular = upright; }
 }
 
+public sealed class tk2dSprite : tk2dBaseSprite { }
 public struct Position { public float y, z; }
 public struct Color32 { public Color32(byte red, byte green, byte blue, byte alpha) { } }
 
@@ -76,6 +78,7 @@ public partial class EtgMultiplayerPlugin
     }
     private sealed class BossChildView
     {
+        public readonly ReplaySpriteMesh mesh = new ReplaySpriteMesh();
         public tk2dBaseSprite source;
         public tk2dSprite sprite;
         public Material material;
@@ -198,7 +201,7 @@ public partial class EtgMultiplayerPlugin
             && roarSprite.renderer.material.GetColor("_OverrideColor").a == 0.6f,
             "post sprite material refresh applies current alpha without enabling override");
         roarSprite.rebuildMaterial = roarBaseline;
-        int expectedBuilds = roarSprite.builds;
+        int expectedBuilds = roarSprite.builds + 1;
         bool previous = false;
         Position position = new Position { y = 4f, z = 2f };
         foreach (bool upright in new[] { false, true, true, false })
@@ -215,6 +218,12 @@ public partial class EtgMultiplayerPlugin
             Check(roarSprite.attachedZ == position.z + 0.25f && roarSprite.attachedY == position.y && roarSprite.attachedPerpendicular == upright,
                 "child attached depth follows every sample");
         }
+        roarSprite.transform.rotation.z = .25f;
+        ApplyMaterialDepthTail(roar, roarWithColor, 16, 16 + BossChildrenWire.RecordSize, position);
+        Check(roarSprite.builds == ++expectedBuilds, "child rotation rebuilds at same orientation");
+        roarSprite.transform.lossyScale.y = -2f;
+        ApplyMaterialDepthTail(roar, roarWithColor, 16, 16 + BossChildrenWire.RecordSize, position);
+        Check(roarSprite.builds == ++expectedBuilds, "child world scale rebuilds at same orientation");
         roarWithColor = new byte[16 + BossChildrenWire.RecordSize];
         ApplyBossChildOverrideColor(roar, roarWithColor, 16);
         Check(roar.sprite.renderer.sharedMaterial == roarBaseline && roar.overrideColorMaterial == null,

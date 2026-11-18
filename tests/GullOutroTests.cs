@@ -51,6 +51,8 @@ public class tk2dSprite : tk2dBaseSprite
     public bool IsOutlineSprite, ignoresTiltworldDepth;
     public int SortingOrder;
     public int Writes;
+    public int materialUpdates;
+    public void ForceUpdateMaterial() { materialUpdates++; }
     public float DepthZ, DepthY;
     public void SetSprite(tk2dSpriteCollectionData collection, int frame)
     {
@@ -125,6 +127,12 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         public static EtgMultiplayerPlugin Instance;
+        private static VFXPool MimicIntroPool(AIActor actor) { throw new InvalidOperationException("unexpected Mimic"); }
+        private static VFXPool CannonbalrogEyePool(AIActor actor, byte kind) { throw new InvalidOperationException("unexpected Cannonbalrog"); }
+        private void TrackMimicIntroOwners() { throw new InvalidOperationException("unexpected Mimic"); }
+        private void TrackCannonbalrogEyeOwners() { throw new InvalidOperationException("unexpected Cannonbalrog"); }
+        private void StopGullBossMusic(string reason) { }
+        private int SnapshotBossIntroIdForActor(AIActor actor) { int id; return TryFindEnemyActor(actor, out id) ? id : -1; }
         public bool IsClient, hosting, sessionStarted = true, ready = true;
         public int hostFloorCounter = 7, myFloor = 7;
         private const byte ProtocolRevision = WireProtocol.Revision;
@@ -408,6 +416,14 @@ namespace EtgMultiplayer
             plugin.HandleGullOutro(GullOutroWire.Encode(bad, ProtocolRevision)[0]);
             plugin.TickGullOutro();
             Check(crow.Writes == writes, "unknown resource rejects set without touching sprites");
+
+            replica.body.usesOverrideMaterial = true;
+            var tail = new GullOutroWire.Frame { Enemy = 1, Sequence = 3, Parts = new[] {
+                Part(0, BossChildrenWire.Key("gull_body"), 2, 0) } };
+            int materialUpdates = replica.body.materialUpdates, tailBuilds = replica.body.orientationBuilds;
+            plugin.DrawGullOutro(1, replica, tail);
+            Check(!replica.body.usesOverrideMaterial && replica.body.materialUpdates == materialUpdates + 1
+                && replica.body.orientationBuilds == tailBuilds && !replica.body.renderer.enabled, "native hidden tail restores NONE atlas without rebuilding stable mesh");
 
             // Collision-bearing crow resource is rejected before sprite creation.
             var plugin2 = ClientPlugin();

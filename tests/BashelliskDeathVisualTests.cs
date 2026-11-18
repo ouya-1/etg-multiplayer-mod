@@ -263,12 +263,15 @@ public static class BashelliskDeathVisualTests
             && clone.HeightOffGround == -1.6f && clone.transform.position.x == 12,
             "clipped host bounds and depth survive roundtrip");
         effect.components.Remove(host.gameObject);
+        int builds = clone.orientationBuilds;
+        host.transform.eulerAngles = new Vector3(0, 0, 48f);
         host.clipTopRight = new Vector2(.6f, .7f);
         foreach (byte[] packet in BashelliskDeathWire.Encode(sampler.Sample(0, new[] { effect }, false), WireProtocol.Revision))
             received = assembler.Accept(packet, WireProtocol.Revision);
         Check(view.Apply(received) && GameObject.created.Count == before + 1
             && clone.clipTopRight.x == .6f && clone.clipTopRight.y == .7f,
             "detached clipped child retains stable identity and host clipping");
+        Check(clone.transform.rotation.eulerZ == 48f && clone.orientationBuilds == builds, "clipped world rotation updates transform without rebuilding");
         Check(authored.clipTopRight.x == 1 && !host.gameObject.destroyed, "clipped source untouched");
         view.Dispose();
         Check(clone.gameObject.destroyed, "clipped view disposal");

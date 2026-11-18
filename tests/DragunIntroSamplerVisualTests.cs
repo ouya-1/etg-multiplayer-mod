@@ -38,6 +38,7 @@ namespace UnityEngine
     public class Object
     {
         public static void Destroy(GameObject go) { go.destroyed = true; }
+        public static void Destroy(Material material) { material.destroyed = true; }
         public static void DestroyImmediate(Component c) { if (c != null && c.gameObject != null) c.gameObject.components.Remove(c); }
         public static GameObject Instantiate(GameObject prefab) { var go = new GameObject(prefab.name); go.components.AddRange(prefab.components); return go; }
         public static GameObject Instantiate(GameObject prefab, Transform parent)
@@ -61,7 +62,7 @@ namespace UnityEngine
     }
     public struct Quaternion
     {
-        public float x, y, z;
+        public float x, y, z, w;
         public static Quaternion identity { get { return new Quaternion(); } }
         public static Quaternion Euler(float x, float y, float z) { return new Quaternion { x = x, y = y, z = z }; }
     }
@@ -84,7 +85,7 @@ namespace UnityEngine
         public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }
         public T[] GetComponentsInChildren<T>(bool inactive) { return gameObject.GetComponentsInChildren<T>(inactive); }
     }
-    public class Renderer : Component { public object sharedMaterial; public bool enabled = true; public int sortingOrder; public string name { get { return gameObject == null ? "" : gameObject.name; } } }
+    public class Renderer : Component { public Material sharedMaterial; public bool enabled = true; public int sortingOrder; public string name { get { return gameObject == null ? "" : gameObject.name; } } }
     public class ParticleSystemRenderer : Renderer { }
     public class ParticleSystem : Component
     {
@@ -113,8 +114,17 @@ namespace UnityEngine
     public static class RenderSettings { public static Color ambientLight; }
     // Only the fade surface the Dragun near-death lane touches: the material plus the
     // colour it stores, mirroring Pixelator.FadeMaterial/FadeColor.
+    public class Texture { }
+    public class Shader { }
     public class Material
     {
+        public bool destroyed;
+        public Material() { }
+        public Material(Material source) { shader = source.shader; CopyPropertiesFromMaterial(source); }
+        public void CopyPropertiesFromMaterial(Material source)
+        { mainTexture = source.mainTexture; colors = new Dictionary<string, Color>(source.colors); }
+        public Texture mainTexture;
+        public Shader shader;
         public Dictionary<string, Color> colors = new Dictionary<string, Color>();
         public Color GetColor(string name) { Color value; return colors.TryGetValue(name, out value) ? value : new Color(0f, 0f, 0f, 0f); }
         public void SetColor(string name, Color value) { colors[name] = value; }
@@ -125,6 +135,7 @@ namespace UnityEngine
 }
 public class tk2dSpriteDefinition
 {
+    public Material materialInst;
     public enum PhysicsEngine { Physics3D, Physics2D }
     public enum ColliderType { None, Box }
     public PhysicsEngine physicsEngine; public ColliderType colliderType;
@@ -136,20 +147,47 @@ public class tk2dSpriteCollectionData
 }
 public class tk2dBaseSprite : MonoBehaviour
 {
+    public tk2dSpriteDefinition CurrentSprite { get { return Collection.spriteDefinitions[spriteId]; } }
     public tk2dSpriteCollectionData Collection;
     public int spriteId;
     public Renderer renderer = new Renderer();
-    public bool FlipX, FlipY, IsPerpendicular, usesOverrideMaterial, ignoresTiltworldDepth;
+    public enum SpriteMaterialOverrideMode { NONE, OVERRIDE_MATERIAL_SIMPLE, OVERRIDE_MATERIAL_COMPLEX }
+    public SpriteMaterialOverrideMode OverrideMaterialMode;
+    public bool usesOverrideMaterial
+    {
+        get { return OverrideMaterialMode != SpriteMaterialOverrideMode.NONE; }
+        set { if (!value) OverrideMaterialMode = SpriteMaterialOverrideMode.NONE;
+            else if (OverrideMaterialMode == SpriteMaterialOverrideMode.NONE) OverrideMaterialMode = SpriteMaterialOverrideMode.OVERRIDE_MATERIAL_SIMPLE; }
+    }
+    public bool FlipX, FlipY, ignoresTiltworldDepth;
+    private bool perpendicular;
+    public int builds;
+    public Quaternion builtRotation;
+    public Vector3 builtScale;
+    public bool IsPerpendicular { get { return perpendicular; } set { perpendicular = value; builds++; builtRotation = transform.rotation; builtScale = transform.lossyScale; } }
     public float HeightOffGround;
     public Color32 color;
     public Vector3 scale;
     public int SortingOrder;
+    public void ForceUpdateMaterial()
+    {
+        Material atlas = CurrentSprite.materialInst;
+        renderer.sharedMaterial = atlas;
+    }
 }
 public class tk2dSprite : tk2dBaseSprite
 {
     public static tk2dSprite AddComponent(GameObject go, tk2dSpriteCollectionData collection, int spriteId)
     { var s = new tk2dSprite(); s.gameObject = go; s.Collection = collection; s.spriteId = spriteId; go.components.Add(s); s.renderer.gameObject = go; go.components.Add(s.renderer); return s; }
-    public void SetSprite(tk2dSpriteCollectionData collection, int id) { Collection = collection; spriteId = id; }
+    public void SetSprite(tk2dSpriteCollectionData collection, int id)
+    {
+        bool changed = Collection != collection || spriteId != id;
+        Collection = collection; spriteId = id;
+        if (!changed) return;
+        if (OverrideMaterialMode == SpriteMaterialOverrideMode.NONE || renderer.sharedMaterial == null) ForceUpdateMaterial();
+        else if (OverrideMaterialMode == SpriteMaterialOverrideMode.OVERRIDE_MATERIAL_SIMPLE && renderer.sharedMaterial != CurrentSprite.materialInst)
+            renderer.sharedMaterial.mainTexture = CurrentSprite.materialInst.mainTexture;
+    }
     public void UpdateZDepthAttached(float z, float y, bool perpendicular) { }
 }
 public class tk2dSpriteAnimationFrame { public tk2dSpriteCollectionData spriteCollection; }
@@ -341,14 +379,106 @@ public static class DragunIntroSamplerVisualTests
         // A foreign owner is refused.
         var foreign = new DragunIntroWire.Frame { Enemy = 9, Sequence = 4, Parts = new DragunIntroWire.Part[0] };
         Reject(delegate { visual.Apply(foreign); }, "Dragun frame enemy mismatch");
+        int builds = drawn.builds;
+        poofFrame.Sequence++;
+        visual.Apply(poofFrame);
+        Check(drawn.builds == builds, "stable poof skips native rebuild");
+        poofFrame.Sequence++;
+        poofFrame.Parts[0].Angle = 41f;
+        visual.Apply(poofFrame);
+        Check(drawn.builds == ++builds && drawn.builtRotation.z == 41f, "poof builds using this frame rotation");
+        poofFrame.Sequence++;
+        poofFrame.Parts[0].ScaleY = -3f;
+        visual.Apply(poofFrame);
+        Check(drawn.builds == ++builds && drawn.builtScale.y == -3f, "poof builds using this frame scale");
+        drawn.CurrentSprite.materialInst = new Material();
+        poofFrame.Sequence++;
+        visual.Apply(poofFrame);
+        Check(drawn.builds == builds && drawn.renderer.sharedMaterial == drawn.CurrentSprite.materialInst, "changed atlas material bound without rebuild");
+        drawn.CurrentSprite.materialInst.mainTexture = new Texture();
+        poofFrame.Sequence++;
+        visual.Apply(poofFrame);
+        Check(drawn.builds == builds && drawn.renderer.sharedMaterial.mainTexture == drawn.CurrentSprite.materialInst.mainTexture, "changed bound texture visible without rebuild");
+        poofFrame.Sequence++;
+        visual.Apply(poofFrame);
+        Check(drawn.builds == builds, "stable atlas skips native rebuild");
         // Disposal is idempotent.
         visual.Dispose();
         visual.Dispose();
+        OverrideOwnership();
         LayerSelection();
         ParticleRoundtrip();
         ScreenWindow();
 
         Console.WriteLine("DRAGUN-INTRO-SAMPLER-VISUAL PASS checks=" + checks + " nativeNetworkExecution=False");
+    }
+
+    static void OverrideOwnership()
+    {
+        var actor = Prefab();
+        var root = new GameObject("override-poof");
+        var source = Sprite(root, "OverridePoof_Collection", 10);
+        source.OverrideMaterialMode = tk2dBaseSprite.SpriteMaterialOverrideMode.OVERRIDE_MATERIAL_SIMPLE;
+        var authoredTexture = new Texture();
+        var authored = new Material { mainTexture = authoredTexture, shader = new Shader() };
+        authored.SetColor("_Color", new Color(.2f, .3f, .4f, .5f));
+        source.renderer.sharedMaterial = authored;
+        source.Collection.spriteDefinitions[10].materialInst = new Material { mainTexture = new Texture() };
+        source.Collection.spriteDefinitions[11].materialInst = new Material { mainTexture = new Texture() };
+        actor.gameObject.GetComponent<AIAnimator>().OtherVFX.Add(new NamedVFXPool { name = "override-poof", vfxPool = Rooted(root) });
+        var visual = new DragunIntroVisual(81, new DragunIntroResources(actor));
+        var frame = new DragunIntroWire.Frame { Enemy = 81, Sequence = 1, Parts = new[] {
+            new DragunIntroWire.Part { Id = 1, Kind = DragunIntroWire.KindSprite,
+                Collection = BossChildrenWire.Key(source.Collection.name), Sprite = 10, Flags = 17 },
+            new DragunIntroWire.Part { Id = 2, Kind = DragunIntroWire.KindSprite,
+                Collection = BossChildrenWire.Key(source.Collection.name), Sprite = 11, Flags = 17 } } };
+        visual.Apply(frame);
+        var first = GameObject.created.FindLast(item => item.name == "EtgmDragunIntroSprite_81_1").GetComponent<tk2dSprite>();
+        var second = GameObject.created.FindLast(item => item.name == "EtgmDragunIntroSprite_81_2").GetComponent<tk2dSprite>();
+        Material firstOwned = first.renderer.sharedMaterial, secondOwned = second.renderer.sharedMaterial;
+        Check(authored.mainTexture == authoredTexture, "override source texture remains borrowed and unchanged");
+        Check(firstOwned != authored && secondOwned != authored && firstOwned != secondOwned, "same resource instances own distinct override materials");
+        Check(firstOwned.mainTexture == source.Collection.spriteDefinitions[10].materialInst.mainTexture
+            && secondOwned.mainTexture == source.Collection.spriteDefinitions[11].materialInst.mainTexture, "same resource instances keep their own native SIMPLE atlas");
+        Check(firstOwned.shader == authored.shader && firstOwned.GetColor("_Color").a == .5f, "override shader and properties copied");
+        int builds = first.builds;
+        frame.Sequence++;
+        visual.Apply(frame);
+        Check(first.renderer.sharedMaterial == firstOwned && second.renderer.sharedMaterial == secondOwned && first.builds == builds, "stable override does not allocate material or build mesh");
+        source.OverrideMaterialMode = tk2dBaseSprite.SpriteMaterialOverrideMode.OVERRIDE_MATERIAL_COMPLEX;
+        frame.Sequence++;
+        visual.Apply(frame);
+        Check(first.OverrideMaterialMode == source.OverrideMaterialMode && firstOwned.mainTexture == authoredTexture
+            && secondOwned.mainTexture == authoredTexture, "COMPLEX keeps authored texture instead of atlas");
+        authored.mainTexture = new Texture();
+        authored.SetColor("_Color", new Color(.1f, .2f, .3f, .7f));
+        frame.Sequence++;
+        visual.Apply(frame);
+        Check(firstOwned.mainTexture == authored.mainTexture && secondOwned.mainTexture == authored.mainTexture
+            && firstOwned.GetColor("_Color").a == .7f && first.builds == builds, "COMPLEX in-place properties visible without mesh rebuild");
+        var replacement = new Material { mainTexture = new Texture(), shader = new Shader() };
+        source.renderer.sharedMaterial = replacement;
+        frame.Sequence++;
+        visual.Apply(frame);
+        Check(firstOwned.destroyed && secondOwned.destroyed && !authored.destroyed, "source replacement retires only owned materials");
+        firstOwned = first.renderer.sharedMaterial; secondOwned = second.renderer.sharedMaterial;
+        source.OverrideMaterialMode = tk2dBaseSprite.SpriteMaterialOverrideMode.NONE;
+        frame.Parts[0].Flags = frame.Parts[1].Flags = 1;
+        frame.Sequence++;
+        visual.Apply(frame);
+        Check(firstOwned.destroyed && secondOwned.destroyed && !replacement.destroyed
+            && first.renderer.sharedMaterial == first.CurrentSprite.materialInst, "NONE restores native atlas and retires owned overrides");
+        source.OverrideMaterialMode = tk2dBaseSprite.SpriteMaterialOverrideMode.OVERRIDE_MATERIAL_COMPLEX;
+        frame.Parts[0].Flags = frame.Parts[1].Flags = 17;
+        frame.Sequence++;
+        visual.Apply(frame);
+        firstOwned = first.renderer.sharedMaterial; secondOwned = second.renderer.sharedMaterial;
+        frame.Parts = new[] { frame.Parts[1] };
+        frame.Sequence++;
+        visual.Apply(frame);
+        Check(firstOwned.destroyed && !secondOwned.destroyed && !replacement.destroyed, "pruning retires only absent instance owned material");
+        visual.Dispose();
+        Check(secondOwned.destroyed && !replacement.destroyed && !authored.destroyed, "dispose preserves all borrowed source materials");
     }
 
     // #92 G1: the native near-death screen state (white flash + crackton ambient) has no

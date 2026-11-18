@@ -39,3 +39,25 @@ PR947退役及PR956垂直力已纳入兼容281组合。零号capture夹具补cod
 基线 `ae84f557`。形态与死亡附属物单包直接从队列编码，跨包时保留入口快照供外层发送继续使用。形态与旧版一样在刷新结束时清队列。死亡附属物只移除成功前缀，失败尾批及回调追加项继续等待。0x1B、0x1A 和 0x70 直接写入各自拥有的报文。Coal 的普通主机枚举经独立源码核对，绑定写视图表，采样写批，广播成功后写视图序号，发送路径只读 `enemyStates`。
 
 `tests/test_enemy_batch_allocations.ps1` 在 x64 CLR 上用基线和候选实际发送切片预热后各运行 1024 批，按线程统计 B/批。形态64条 3440→952，死亡附属物8条 3952→568，碎片16条 6144→480，死亡描述符8条 472→152，Boss空包 104→40、单条 1128→144。Boss 计量从帧列表就绪开始。单包重入、跨包改队列、部分发送失败、死亡流序号及 Boss 字段布局通过。私有构建 530 源、0 错、102 警告。
+
+## #1248 专用帧成本候选
+
+2026-11-19，隔离树 `%TEMP%/etgm-specialized-frame-cost-r3`，分支 `fix/enemy-animation-frame-cost-r3`。原始基线 `79b20e57`，按用户要求正常快进到 `53e86787` 后重放自有差异；wire255/compat320不变，不新增协议、部署或扩项。主线已合过去爆炸 #1253，本固定候选不混入，用户负责整合，不重做该产品。
+
+- 龙发送采样保留原 `Encode` 产物直接广播；蛇王纯观察采样用共享字段判据，发送时编码一次。两路客户端组帧后不再为校验丢弃编码，单独调用视图的准入保留。`ValidFrame` 与包校验复用身份、姿态、扩展、裁剪判据，没有复制整套 `Encode` 条件。
+- 七处专用网格及 #1236 两处仅缓存实例、世界 rotation/lossyScale；首次读取实际取向。稳定姿态不写垂直 setter，旋转/缩放先写 transform 后重建，native 帧/flip/局部scale setter及深度路径保留。clipped 的原生 Build 不消费世界旋转，不为纯转向建网格。BossChild 主机不创建客户端缓存。
+- 材质变更不作为网格缓存键，不增加跨路径 shader/纹理缓存。蛇王描述符最终单次应用；节段只销毁显式拥有的材料，不调用 `renderer.material` 隐式克隆。Dragun 的 `Source.sharedMaterial` 只读：每实例独立材料，同资源两实例可处于不同 atlas；SIMPLE 仅写自身 atlas，COMPLEX 保作者纹理和原地属性更新，替换/转 NONE/缺席/Dispose 只退役自有副本。Gull 原生隐藏尾段切 NONE 显式 `ForceUpdateMaterial`，不靠网格重建恢复 atlas。
+
+原生依据：`decompiled/tk2dBaseSprite.cs` 的取向 setter/普通sprite世界姿态顶点，`tk2dSprite.UpdateMaterial` 的 SIMPLE 回填和 COMPLEX 直接返回，`tk2dClippedSprite.Build` 局部裁剪及 `GatlingGullOutroDoer.HandleSequence` 尾段 NONE/ForceUpdateMaterial。Laplace 实际资源盘点的龙 effect 均 mode0；两种 override 反例为真实原生 API/已支持入口的本地机制用例，不声称现役龙资产已发生共享污染或实机失败。
+
+### 本轮红绿与输出
+
+以下路径均相对该隔离树。Dragun `build/dragun-intro-sampler-visual-20261119-002852-521`：67项/18变异及原生 API 编译；借共享写纹理、COMPLEX误回填和自有材料未退役三项变异均编译成功且目标失败。同资源两实例、稳定不建网格、原地属性变化、转 NONE/缺席退役通过。最初夹具未接作者 VFX 池的 `resource not declared` 失败保留。
+
+Gull `build/gull-outro-20261119-004021-782`：228项/30变异通过，`tail-material-mode.log` 目标1败；先前 `003840` 的1败是在错误资源已关闭该流后继续接包的夹具问题，改为直接执行原产品 Draw 尾段，旧失败保留。修前 HEAD 龙稳定重建及节段同取向转动反例见 `build/prior-9337faf408534ab7b9f005be7ec38572`，未改写。
+
+Wall `build/etgm-k2-dw-28d24ce5817f4f11964815299ee00e55`：566项/256变异及原生 API 编译通过。当前涉及测试的哈希计算/同步判定已移除，保输出目录所有权、进程边界、真实来源及失败判定，历史结果不改。B9 `tests/test_bashellisk_frame_parity.ps1` 改为跨旧/新 codec 准入、长度及解码字段语义859用例：正常float、NaN/Inf/边界、seed、clip、presentation、材质、分包/满包/255上限和非对称数值端序；不比较整包字节，不新增哈希门或身份回执。初版比较particle复用槽及NaN失败保留，不代产品失败。
+
+采样→广播原包回归：龙 `build/dragun-intro-transport-20261119-003127-672` 57项/7传输变异/5捕获变异；蛇王捕获 `003131-951` 22项、lease66项/17变异，传输 `003139-043` 50项/10变异及原生 API编译。蛇王 wire `build/bashellisk-death-wire-20261119-004021-874` 5608项/16变异、材质 `build/bashellisk-materials-20261119-004027-248` 1064项/142变异；节段 `build/replica-body-motion-20261119-004124-158` 534项/15变异及原生 API编译；BossChild `build/boss-child-material-20261119-004127-308` 50项/4变异和4接线项；坦克 `build/treadnaught-final-124dd5bdf27940c3939d63f23c4aa8e5` 现役基线/变异及原生 API编译通过。坦克默认输出重复拒绝保留，重跑使用新目录。Beholster `build/beholster-charge-20261119-003706-121` 270项/现役变异及API通过，专用charge/StatueEye切片279项通过；旧基线含退役Meduzi夹具的编译失败保留，最新主线已移除此夹具。首次接线检查仍匹配旧无名transport row失败保留，改匹配现役命名行后通过。
+
+完整插件编译 `build/product-gull-tail-final/result.json`：532源、63PNG、18引用、0错、102警告，采用现役私有编译入口，未写正式插件。当前可勾前两项；第三项固定提交独核及对应 PR 尚未交付，维持待核。未跑游戏/双端时序/像素或实机验收，未用 WINDOW；父票旧失败/缺证、拟态及其它专用路径边界不扩。

@@ -1,3 +1,4 @@
+param([string]$GameDirectory)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $project ('build\dragun-intro-sampler-visual-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
@@ -5,12 +6,12 @@ New-Item -ItemType Directory -Path $out | Out-Null
 $paths = @('src\EtgMultiplayerDragunIntroSampler.cs','src\EtgMultiplayerDragunIntroVisual.cs',
     'src\EtgMultiplayerDragunIntroResources.cs','src\EtgMultiplayerDragunIntroWire.cs',
     'src\EtgMultiplayerBossChildrenWire.cs','src\EtgMultiplayerProtocol.cs','src\EtgMultiplayerReliableStream.cs',
-    'tests\DragunIntroSamplerVisualTests.cs')
+    'src\EtgMultiplayerReplaySpriteMesh.cs','tests\DragunIntroSamplerVisualTests.cs')
 $inputs = foreach ($path in $paths) {
     $source = Join-Path $project $path
     $copy = Join-Path $out (Split-Path -Leaf $source)
     Copy-Item -LiteralPath $source -Destination $copy
-    [pscustomobject]@{ source=$source; snapshot=$copy; sha256=(Get-FileHash -LiteralPath $copy).Hash }
+    [pscustomobject]@{ source=$source; snapshot=$copy }
 }
 $inputs | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'inputs.json') -Encoding utf8
 $exe = Join-Path $out 'test.exe'
@@ -21,6 +22,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Dragun intro sampler/visual checks failed' }
 # Worktrees live under <game root>\multiplayer_mod\.claude\worktrees\<lane>, so the game
 # root is not the project's parent there; walk up until the managed folder is found.
 $managed = Join-Path (Split-Path -Parent $project) 'EtG_Data\Managed'
+if ($GameDirectory) { $managed = Join-Path $GameDirectory 'EtG_Data\Managed' }
 if (!(Test-Path (Join-Path $managed 'mscorlib.dll'))) {
     $candidate = $project
     while ($candidate -and !(Test-Path (Join-Path $candidate 'EtG_Data\Managed\mscorlib.dll'))) {
@@ -37,7 +39,7 @@ $engineReferences = @('mscorlib.dll', 'System.dll', 'System.Core.dll', 'Assembly
     ForEach-Object { '-r:' + (Join-Path $managed $_) }
 $realApi = Join-Path $out 'real-engine-api.dll'
 & 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' -noconfig -nologo -nostdlib+ -langversion:5 -target:library `
-    "-out:$realApi" @engineReferences @($inputs.snapshot | Select-Object -First 7) 2>&1 |
+    "-out:$realApi" @engineReferences @($inputs.snapshot | Select-Object -First 8) 2>&1 |
     Tee-Object -FilePath (Join-Path $out 'real-engine-api-compile.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Dragun real engine API compilation failed' }
 'REAL-ENGINE-API-COMPILE PASS nativeUnityExecution=False'
@@ -62,7 +64,13 @@ $mutations = @(
         'part.Layer = DragunIntroWire.NoLayer;',
         'the frame carries the sampled layer'),
     @('particle-visibility', 'part.Flags = (byte)((renderer.enabled && effect.activeInHierarchy) ? 1 : 0);',
-        'part.Flags = 0;', 'captured particle visible')
+        'part.Flags = 0;', 'captured particle visible'),
+    @('override-borrowed-write', 'view.OwnedMaterial = sourceMaterial == null ? null : new Material(sourceMaterial);',
+        'view.OwnedMaterial = sourceMaterial;', 'override source texture remains borrowed and unchanged'),
+    @('override-complex-atlas', 'else if (drawn.OverrideMaterialMode == tk2dBaseSprite.SpriteMaterialOverrideMode.OVERRIDE_MATERIAL_SIMPLE)',
+        'else if (drawn.usesOverrideMaterial)', 'COMPLEX keeps authored texture instead of atlas'),
+    @('override-dispose', 'if (view.OwnedMaterial != null) UnityEngine.Object.Destroy(view.OwnedMaterial);',
+        '', 'source replacement retires only owned materials')
 )
 foreach ($mutation in $mutations) {
     $target = if ($sampler.Contains($mutation[1])) { 0 }

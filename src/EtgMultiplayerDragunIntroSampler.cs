@@ -42,6 +42,13 @@ namespace EtgMultiplayer
         public DragunIntroWire.Frame Sample(ushort enemy, IEnumerable<GameObject> roots, bool completed,
             DragunIntroWire.Part[] screen)
         {
+            byte[][] packets;
+            return Sample(enemy, roots, completed, screen, out packets);
+        }
+
+        internal DragunIntroWire.Frame Sample(ushort enemy, IEnumerable<GameObject> roots, bool completed,
+            DragunIntroWire.Part[] screen, out byte[][] packets)
+        {
             List<DragunIntroWire.Part> parts = new List<DragunIntroWire.Part>();
             var represented = new HashSet<Renderer>();
             var sampled = new HashSet<tk2dBaseSprite>();
@@ -128,7 +135,8 @@ namespace EtgMultiplayer
             if (frame.Ended) frame.Parts = new DragunIntroWire.Part[0];
             // Re-encode once so an unencodable capture (missing identity/bounds) is
             // rejected at the source instead of on the wire.
-            if (DragunIntroWire.Encode(frame, WireProtocol.Revision) == null)
+            packets = DragunIntroWire.Encode(frame, WireProtocol.Revision);
+            if (packets == null)
                 throw new InvalidOperationException("Dragun frame not representable");
             return frame;
         }

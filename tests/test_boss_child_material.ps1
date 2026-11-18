@@ -19,7 +19,7 @@ if (-not $body.Contains('UnityEngine.Object.Destroy(part.material)')) {
 # #623: IsPerpendicular rebuilds through ForceBuild -> UpdateMaterial, which replaces the material
 # with the shared materialInst when the copied sprite keeps OverrideMaterialMode.NONE.
 $overrideIndex = $body.IndexOf('ApplyBossChildOverrideColor(part, packet, overrideAt);', [StringComparison]::Ordinal)
-$perpendicularIndex = $body.IndexOf('sprite.IsPerpendicular = perpendicular;', [StringComparison]::Ordinal)
+$perpendicularIndex = $body.IndexOf('part.mesh.Apply(sprite, perpendicular);', [StringComparison]::Ordinal)
 if ($overrideIndex -lt 0 -or $perpendicularIndex -lt 0 -or $overrideIndex -lt $perpendicularIndex) {
     throw 'Override color must be applied after the last tk2d material rebuild in the tick'
 }
@@ -41,7 +41,7 @@ $pieces.Add('}')
 $extracted = Join-Path $run 'BossChildMaterialMethods.cs'
 [IO.File]::WriteAllText($extracted, ($pieces -join "`r`n"))
 $fixture = Join-Path $PSScriptRoot 'BossChildMaterialTests.cs'
-$dependencies = @('src\EtgMultiplayerBossChildrenWire.cs', 'src\EtgMultiplayerProtocol.cs',
+$dependencies = @('src\EtgMultiplayerReplaySpriteMesh.cs','src\EtgMultiplayerBossChildrenWire.cs', 'src\EtgMultiplayerProtocol.cs',
     'src\EtgMultiplayerReliableStream.cs') | ForEach-Object { Join-Path $project $_ }
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $exe = Join-Path $run 'BossChildMaterialTests.exe'

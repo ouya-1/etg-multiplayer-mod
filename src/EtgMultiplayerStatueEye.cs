@@ -17,6 +17,7 @@ namespace EtgMultiplayer
         }
         private sealed class StatueEyeView
         {
+            public readonly Dictionary<uint, ReplaySpriteMesh> meshes = new Dictionary<uint, ReplaySpriteMesh>();
             public AIActor actor;
             public uint sequence;
             public ChargeTemplate template;
@@ -223,13 +224,13 @@ namespace EtgMultiplayer
                 sprite.transform.localScale = new Vector3(part.ScaleX, part.ScaleY, 1f);
                 sprite.HeightOffGround = part.Height;
                 sprite.FlipX = (part.Flags & 1) != 0; sprite.FlipY = (part.Flags & 2) != 0;
-                sprite.IsPerpendicular = (part.Flags & 4) != 0;
+                ReplaySpriteMesh.For(view.meshes, part.Id).Apply(sprite, (part.Flags & 4) != 0);
                 sprite.color = new Color32(part.R, part.G, part.B, part.A);
                 sprite.UpdateZDepthAttached(part.Z + part.Height, part.Y, sprite.IsPerpendicular);
                 sprite.renderer.enabled = true;
             }
             foreach (uint key in new List<uint>(view.sprites.Keys))
-                if (!used.Contains(key)) { DestroyChargeSprite(view.sprites[key]); view.sprites.Remove(key); }
+                if (!used.Contains(key)) { DestroyChargeSprite(view.sprites[key]); view.sprites.Remove(key); view.meshes.Remove(key); }
             view.sequence = frame.Sequence;
             if (++statueEyeDrawn <= 24) LogBoth("STATUE EYE draw enemy=" + id + " seq=" + frame.Sequence + " sprites=" + frame.Sprites.Length);
         }

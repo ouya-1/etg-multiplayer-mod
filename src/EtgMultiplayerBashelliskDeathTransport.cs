@@ -22,12 +22,10 @@ namespace EtgMultiplayer
         private readonly Dictionary<ushort, BashelliskDeathStream> bashelliskDeathStreams =
             new Dictionary<ushort, BashelliskDeathStream>();
 
-        private void PublishBashelliskCapture(BashelliskDeathCapture capture)
+        private void PublishBashelliskCapture(BashelliskDeathCapture capture, byte[][] packets)
         {
             if (IsClient || !hosting || !sessionStarted || !BashelliskCaptureCurrent(capture)
                 || capture.frame == null) return;
-            byte[][] packets = BashelliskDeathWire.Encode(capture.frame, ProtocolRevision);
-            if (packets == null) throw new InvalidOperationException("Bashellisk death frame rejected");
             foreach (byte[] packet in packets) BroadcastWorldPacket(packet);
             if (capture.frame.Sequence <= 4 || capture.frame.Ended)
                 LogBoth("Bashellisk death publish seq=" + capture.frame.Sequence
@@ -100,7 +98,7 @@ namespace EtgMultiplayer
                     }
                     try
                     {
-                        stream.view.Apply(stream.frame);
+                        stream.view.Apply(stream.frame, assembled: true);
                         if (stream.frame.Ended) DisposeBashelliskView(stream);
                     }
                     catch (Exception error)

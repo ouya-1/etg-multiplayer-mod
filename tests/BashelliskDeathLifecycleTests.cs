@@ -33,6 +33,7 @@ public class SpeculativeRigidbody
 public partial class AIActor
 {
     public string EnemyGuid = "snake";
+    public string name { get { return gameObject.name; } }
     public RoomHandler ParentRoom;
     public T[] GetComponentsInChildren<T>(bool inactive) { return gameObject.GetComponentsInChildren<T>(inactive); }
 }
@@ -91,7 +92,7 @@ namespace EtgMultiplayer
             var client = new EtgMultiplayerPlugin { IsClient = true, prefab = prefab };
             var host = new EtgMultiplayerPlugin { hosting = true };
             var frame = Frame(1, Part(0, "head"), Part(1, "tail"));
-            host.PublishBashelliskCapture(new BashelliskDeathCapture { frame = frame });
+            host.PublishBashelliskCapture(new BashelliskDeathCapture { frame = frame }, BashelliskDeathWire.Encode(frame, ProtocolRevision));
             foreach (byte[] packet in host.sent) client.HandleBashelliskDeath(packet);
             client.TickBashelliskDeathStreams();
             Check(GameObject.created.Count == 0, "wire alone cannot draw");
@@ -130,7 +131,7 @@ namespace EtgMultiplayer
             int count = GameObject.created.Count;
             client.Receive(Frame(2, Part(0, "head"), Part(3, "not-declared"))); client.TickBashelliskDeathStreams();
             Check(GameObject.created.Count == count && GameObject.created.All(g => g.destroyed)
-                && client.bashelliskDeathStreams[0].closed && client.logs.Count == 1,
+                && client.bashelliskDeathStreams[0].closed && client.logs.Count(message => message.Contains("Bashellisk death draw failed")) == 1,
                 "bad resource closes whole actual view without partial creation");
             Console.WriteLine("BASHELLISK-LIFECYCLE PASS checks=" + checks + " nativeUnityExecution=False");
         }
