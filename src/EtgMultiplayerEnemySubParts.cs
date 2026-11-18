@@ -221,7 +221,7 @@ namespace EtgMultiplayer
                 EnemyState state = kv.Value;
                 if (state == null || state.actor == null) continue;
                 // #77：侍从权杖走独立的 part 2 轨道；不进既有 vfx/shadow 绑定路径（裁定④）。
-                if (EnemySubPartsWire.IsToadieGuid(state.guid))
+                if (String.Equals(state.guid, EnemySubPartsWire.ToadieGuid, StringComparison.OrdinalIgnoreCase))
                 {
                     if (state.floor == hostFloorCounter) QueueToadieScepterRecord(kv.Key, state.actor);
                     continue;

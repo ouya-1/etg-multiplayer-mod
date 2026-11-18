@@ -64,7 +64,7 @@ $verdictsBlock = ([regex]::Match($sharedVerdicts, $blockPattern)).Groups[1].Valu
 $driverBlock = ([regex]::Match($sharedDriver, $blockPattern)).Groups[1].Value -replace "`r`n", "`n"
 Assert-Static ($verdictsBlock.Length -gt 2000) 'verdict block extracted from the canonical file'
 Assert-Static ($verdictsBlock -ceq $driverBlock) 'observer mirror block equals the canonical verdict block (no drift)'
-$sampleIdx = $subParts.IndexOf('IsToadieGuid(state.guid)')
+$sampleIdx = $subParts.IndexOf('QueueToadieScepterRecord(kv.Key, state.actor)')
 $registeredIdx = $subParts.IndexOf('IsRegisteredGuid(state.guid)')
 Assert-Static ($sampleIdx -gt 0 -and $sampleIdx -lt $registeredIdx) 'toadie branch precedes the generic binding path'
 $acceptIdx = $subParts.IndexOf('AcceptToadieScepterRecord(record);')

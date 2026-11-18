@@ -332,9 +332,12 @@ namespace EtgMultiplayer
                 try { sprite = copy.sprite; } catch { }
                 if (sprite != null)
                 {
-                    ApplySpectreClipFrame(sprite, copy.GetComponent<tk2dSpriteAnimator>(),
-                        st.clipIndex, st.frameIndex);
-                    sprite.FlipX = st.flip;
+                    if (!enemyChildPresentedSprites.Contains(sprite))
+                    {
+                        ApplySpectreClipFrame(sprite, copy.GetComponent<tk2dSpriteAnimator>(),
+                            st.clipIndex, st.frameIndex);
+                        sprite.FlipX = st.flip;
+                    }
                     sprite.UpdateZDepth();
                 }
             }
@@ -391,6 +394,7 @@ namespace EtgMultiplayer
             {
                 AIAnimator copy = view.copies[i];
                 if (copy == null || copy.gameObject == null) continue;
+                if (enemyChildPresentedSprites.Contains(copy.sprite)) continue;
                 if (copy.gameObject.activeSelf != active)
                     copy.gameObject.SetActive(active);
             }
