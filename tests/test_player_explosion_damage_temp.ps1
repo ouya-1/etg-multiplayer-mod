@@ -176,8 +176,9 @@ try {
     if ($Control -eq 'Current') {
         $sources += Join-Path $project 'src/EtgMultiplayerEnemyGunPoseWire.cs'
         $sources += Join-Path $project 'src/EtgMultiplayerProjectileWire.cs'
-        $pieces.Add('private static EnemyGunPose SampleEnemyGunPose(AIActor actor) { return new EnemyGunPose(); }')
+        $pieces.Add('private static EnemyGunPose SampleAuthorityWeaponRenderBits(AIActor actor, out bool gun, out bool hand) { gun = hand = true; return new EnemyGunPose(); }')
     }
+    else { $pieces.Add('private static void SampleAuthorityWeaponRenderBits(AIActor actor, out bool gun, out bool hand) { gun = hand = true; }') }
     $sources += Generated 'ProductMembers.cs' ('using System; using System.Collections.Generic; using System.Globalization; using UnityEngine;' +
         'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($pieces -join "`n") + '} }')
     $markerText = Product 'EtgMultiplayerEnemyReplicaLifecycle.cs'

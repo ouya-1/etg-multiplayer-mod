@@ -180,15 +180,15 @@ $constants
         }
 $pending
         private long snapUndefinedFlagCount;
-        private static EnemyGunPose SampleEnemyGunPose(AIActor actor) { return new EnemyGunPose(); }
         private readonly List<EnemySample> enemySamplePool = new List<EnemySample>();
         private readonly List<KeyValuePair<int, EnemyState>> snapshotActors =
             new List<KeyValuePair<int, EnemyState>>();
         private byte[] capturedPacket;
-        private static void SampleAuthorityWeaponRenderBits(AIActor actor, out bool gunDrawn, out bool handDrawn)
+        private static EnemyGunPose SampleAuthorityWeaponRenderBits(AIActor actor, out bool gunDrawn, out bool handDrawn)
         {
             gunDrawn = true;
             handDrawn = true;
+            return new EnemyGunPose();
         }
         private void BroadcastWorldPacket(byte[] packet) { capturedPacket = packet; }
 $encoder

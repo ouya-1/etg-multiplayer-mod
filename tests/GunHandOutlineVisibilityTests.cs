@@ -45,6 +45,7 @@ namespace UnityEngine
     // 写世界 `position` 也会改 `localPosition`（父级非零时两者不同）。
     public sealed class Transform
     {
+        public Quaternion localRotation;
         private Vector3 local;
         public Transform parent;
         public GameObject gameObject = new GameObject();
@@ -73,8 +74,12 @@ namespace UnityEngine
     }
 }
 
+public struct Quaternion { public static Quaternion Euler(float x,float y,float z) { return new Quaternion(); } }
+
 public class tk2dBaseSprite
 {
+    public float HeightOffGround;
+    public void ForceRotationRebuild() { }
     public Renderer renderer = new Renderer();
     public Transform transform = new Transform();
     public tk2dSprite[] outlines;
@@ -86,10 +91,11 @@ public class tk2dBaseSprite
 }
 
 public sealed class tk2dSprite : tk2dBaseSprite { }
-public sealed class Gun { }
+public sealed class Gun { public Transform transform; public void HandleSpriteFlip(bool flipped) { } }
 
 public sealed class GunHandController
 {
+    public GunHandController GunFlipMaster;
     public GameObject gameObject = new GameObject();
     public Transform transform = new Transform();
     public tk2dBaseSprite gunSprite;
@@ -141,8 +147,6 @@ namespace EtgMultiplayer
             public AIActor actor;
             public GunHandController[] gunHands = NoGunHands;
             public tk2dBaseSprite gunHandsGunSprite;
-            public Renderer[] gunHandsGunDrawn = NoRenderers;
-            public Renderer[] gunHandsHandDrawn = NoRenderers;
             public ReplicaGunHandStack[] gunHandStacks;
         }
 
@@ -245,7 +249,7 @@ namespace EtgMultiplayer
                         Seed(controllers[i].gunSprite, gunVisible);
                         Seed(controllers[i].handSprite, handVisible);
                     }
-                    plugin.ApplyReplicaGunHandControllers(view, gunVisible, handVisible);
+                    plugin.ApplyReplicaGunHandControllers(view, new EnemyGunPose(), true, gunVisible, handVisible);
                     for (int i = 0; i < controllers.Length; i++)
                     {
                         string item = label + " repeat=" + repeat + " controller=" + i;
@@ -257,8 +261,8 @@ namespace EtgMultiplayer
                 }
             }
 
-            Check(view.gunHandsGunDrawn.Length == 6, "both gun bodies and their nonnull outline renderers cached");
-            Check(view.gunHandsHandDrawn.Length == 6, "both hand bodies and their nonnull outline renderers cached");
+            Check(view.gunHandStacks[0].gunDrawn.Length + view.gunHandStacks[1].gunDrawn.Length == 6, "both guns and outlines cached");
+            Check(view.gunHandStacks[0].handDrawn.Length + view.gunHandStacks[1].handDrawn.Length == 6, "both hands and outlines cached");
             Check(bindingQueries == 4, "one outline lookup per created gun/hand at binding");
             for (int i = 0; i < controllers.Length; i++)
             {
@@ -276,14 +280,14 @@ namespace EtgMultiplayer
 
             controllers[0].handAnchor.position = new Vector3(1.03f, 2.97f, 0f);
             controllers[1].handAnchor.position = new Vector3(-0.02f, 0.03f, 0f);
-            plugin.ApplyReplicaGunHandControllers(view, true, true);
+            plugin.ApplyReplicaGunHandControllers(view, new EnemyGunPose(), true, true, true);
             Check(Near(controllers[0].handTransform.position, new Vector3(1f, 3f, 0f)),
                 "first hand snaps to quantised attach point");
             Check(Near(controllers[1].handTransform.position, new Vector3(0f, 0f, 0f)),
                 "second hand snaps to its own quantised attach point");
 
             controllers[0].handAnchor.position = new Vector3(2.03f, -1.03f, 0.03f);
-            plugin.ApplyReplicaGunHandControllers(view, true, true);
+            plugin.ApplyReplicaGunHandControllers(view, new EnemyGunPose(), true, true, true);
             Check(Near(controllers[0].handTransform.position, new Vector3(2f, -1f, 0f)),
                 "stable visibility still follows a moved attach point");
             Check(controllers[1].handTransform.position.x == 0f && controllers[1].handTransform.position.y == 0f,
@@ -291,7 +295,7 @@ namespace EtgMultiplayer
 
             controllers[0].handAnchor.gameObject.activeSelf = false;
             int depthBefore = controllers[0].handSprite.depthUpdates;
-            plugin.ApplyReplicaGunHandControllers(view, true, true);
+            plugin.ApplyReplicaGunHandControllers(view, new EnemyGunPose(), true, true, true);
             Check(Near(controllers[0].handTransform.localPosition, rest),
                 "inactive attach point restores the cached start position");
             for (int n = 0; n < view.gunHandStacks[0].handDrawn.Length; n++)
@@ -305,8 +309,11 @@ namespace EtgMultiplayer
                 "inactive restore still refreshes hand depth");
 
             controllers[0].handAnchor.gameObject.activeSelf = true;
+            controllers[1].handAnchor.gameObject.activeSelf = false;
             controllers[0].handAnchor.position = new Vector3(0.02f, 0.02f, 0f);
-            plugin.ApplyReplicaGunHandControllers(view, true, true);
+            plugin.ApplyReplicaGunHandControllers(view, new EnemyGunPose(), true, true, true);
+            foreach (Renderer renderer in view.gunHandStacks[0].handDrawn)
+                Check(renderer.enabled, "inactive second anchor preserves the first hand");
             Check(Near(controllers[0].handTransform.position, new Vector3(0f, 0f, 0f)),
                 "reactivated attach point resumes following");
             for (int n = 0; n < view.gunHandStacks[0].handDrawn.Length; n++)

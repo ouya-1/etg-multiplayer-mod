@@ -4243,7 +4243,7 @@ namespace EtgMultiplayer
                 // so a behavior override that outlives its animation is carried too.  See the
                 // "bit3" section of EtgMultiplayerEnemyVisuals.cs for the mechanism.
                 bool gunDrawn, handDrawn;
-                SampleAuthorityWeaponRenderBits(a, out gunDrawn, out handDrawn);
+                EnemyGunPose weaponPose = SampleAuthorityWeaponRenderBits(a, out gunDrawn, out handDrawn);
                 pkt[off + 6] = (byte)((flip ? 1 : 0) | (hittable ? 2 : 0) | (visible ? 4 : 0)
                     | (gunDrawn ? 0 : EnemySnapFlagGunHidden) | (handDrawn ? 0 : EnemySnapFlagHandHidden)
                     | (a.IsGone ? EnemySnapFlagGone : 0) | (inactive ? EnemySnapFlagInactive : 0)
@@ -4266,7 +4266,7 @@ namespace EtgMultiplayer
                 catch { }
                 pkt[off + 9] = shadowSprite;
                 ProjectileWire.WriteSingle(pkt, off + 14, a.sprite != null ? a.sprite.HeightOffGround : 0f);
-                SampleEnemyGunPose(a).Write(pkt, off);
+                weaponPose.Write(pkt, off);
                 ProjectileWire.WriteSingle(pkt, off + 24, clipFps);
                 // The sequence is the sample's identity for the receiver's per-entity ordering rule.
                 state.sampleSeq++;

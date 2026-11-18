@@ -427,6 +427,5 @@ namespace EtgMultiplayer
         private void LogBoth(string message) { }
         private void ApplyEnemyPresence(EnemyState state) { }
         private void ApplyEnemyVisibility(EnemyState state) { }
-        private static void SampleAuthorityWeaponRenderBits(AIActor actor, out bool gun, out bool hand) { gun = hand = true; }
     }
 }

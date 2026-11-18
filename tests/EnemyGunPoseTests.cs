@@ -27,15 +27,20 @@ namespace UnityEngine
     }
     public class Transform : Object
     {
+        public Transform holder;
+        public Gun attachedGun;
+        public Transform Find(string name) { return holder; }
+        public T GetComponentInChildren<T>(bool inactive) where T : class { return attachedGun as T; }
         public GameObject gameObject = new GameObject(false);
         public Transform parent;
         public Vector3 localPosition;
         public Quaternion localRotation;
         public Vector3 localEulerAngles { get { return new Vector3(0, 0, (localRotation.angle + 360) % 360); } }
+        private float worldAngle { get { return (parent == null ? 0 : parent.worldAngle) + localRotation.angle; } }
         public Vector3 position
         {
-            get { return parent == null ? localPosition : parent.position + parent.localRotation * localPosition; }
-            set { localPosition = parent == null ? value : Quaternion.Euler(0, 0, -parent.localRotation.angle) * (value - parent.position); }
+            get { return parent == null ? localPosition : parent.position + Quaternion.Euler(0,0,parent.worldAngle) * localPosition; }
+            set { localPosition = parent == null ? value : Quaternion.Euler(0, 0, -parent.worldAngle) * (value - parent.position); }
         }
     }
     public struct Vector3
@@ -132,6 +137,7 @@ public class tk2dSpriteAnimation { public tk2dSpriteAnimationClip[] clips; }
 public class tk2dSpriteAnimator { public tk2dSpriteAnimationClip CurrentClip; public tk2dSpriteAnimation Library; public int CurrentFrame; public float ClipFps; }
 public class SpeculativeRigidbody : UnityEngine.Object
 {
+    public Vector2 GetUnitCenter(ColliderType type) { return UnitCenter; }
     public bool enabled=true,CollideWithOthers=true;
     public Vector2 UnitCenter;
     public PixelCollider HitboxPixelCollider=new PixelCollider();
@@ -144,8 +150,29 @@ public class BraveBehaviour : Component
     public SpeculativeRigidbody specRigidbody=new SpeculativeRigidbody();
 }
 public class GameActor : BraveBehaviour { }
+public enum ColliderType { HitBox }
+public class AIAnimator { public float FacingDirection; }
+public class GunHandController : Component
+{
+    public Gun Gun { get { return m_gun; } }
+    public Gun m_gun;
+    public AIActor m_body;
+    public GunHandController GunFlipMaster;
+    public PlayerHandController hand;
+    public Vector2 m_targetLocation;
+    public float m_gunAngle;
+    public bool m_gunFlipped, isEightWay;
+    public class Layer { public bool behind; public bool IsBehindBody(float facing) { return behind; } }
+    public Layer gunBehindBody = new Layer(), gunBehindBodyEight = new Layer();
+    public T[] GetComponentsInChildren<T>(bool inactive) { return (T[])(object)new[] {hand}; }
+    /* NATIVE CONTROLLER */
+}
 public class AIActor : GameActor
 {
+    public GunHandController[] controllers = new GunHandController[0];
+    public T[] GetComponentsInChildren<T>(bool inactive) { return (T[])(object)controllers; }
+    public AIAnimator aiAnimator = new AIAnimator();
+    public SpeculativeRigidbody TargetRigidbody;
     public AIShooter aiShooter;
     public GameObject ShadowObject;
     public bool IsGone,HasBeenEngaged=true;
@@ -169,6 +196,8 @@ public static class BraveMathCollege
 public static class Debug { public static void Log(object value) { } }
 public class Gun : BraveBehaviour
 {
+    public GunHandController controller;
+    public T GetComponentInParent<T>() where T : class { return controller as T; }
     public GameActor CurrentOwner;
     public GunHandedness Handedness;
     public bool forceFlat,preventRotation,usesDirectionalIdleAnimations,IgnoresAngleQuantization,LockedHorizontalOnCharge,LockedHorizontalOnReload,IsReloading;
@@ -211,6 +240,7 @@ public class AIShooter : BraveBehaviour
 public class PlayerController : GameActor { public Gun CurrentGun; }
 public class PlayerHandController : BraveBehaviour
 {
+    public Renderer renderer { get { return sprite.renderer; } }
     public Transform attachPoint;
     public bool ForceRenderersOff,IsPlayerPrimary,m_hasAlteredHeight;
     public PlayerController m_ownerPlayer;
@@ -239,7 +269,7 @@ namespace EtgMultiplayer
         private readonly List<EnemySample> enemySamplePool=new List<EnemySample>();
         private byte[] packet;
         private void BroadcastWorldPacket(byte[] data) { packet=data; }
-        private static void SampleAuthorityWeaponRenderBits(AIActor actor,out bool gun,out bool hand) { gun=hand=false; }
+        private static readonly Renderer[] NoRenderers = new Renderer[0];
         private void ProfileEntityRecords(int count) { }
         private void ProfileInvalidPacket(byte type) { }
         private void ProfileMergedSample() { }
@@ -249,7 +279,11 @@ namespace EtgMultiplayer
         private void LogBoth(string text) { }
         private void ApplyEnemyPresence(EnemyState state) { }
         private void ApplyEnemyVisibility(EnemyState state) { state.actor.sprite.HeightOffGround=state.bodyHeight; }
-        private sealed class ReplicaStackView { public AIShooter shooter; public ReplicaHand[] hands; public int handCount; public Gun posedGun; public EnemyGunPose lastGunPose; }
+        private sealed class ReplicaStackView { public AIShooter shooter; public ReplicaHand[] hands; public int handCount; public Gun posedGun; public EnemyGunPose lastGunPose; public GunHandController[] gunHands; public ReplicaGunHandStack[] gunHandStacks;
+#if OLD_HANDS
+            public Renderer[] gunHandsGunDrawn = NoRenderers, gunHandsHandDrawn = NoRenderers;
+#endif
+        }
         private ReplicaHand[] BuildReplicaHands(List<PlayerHandController> attached,ReplicaStackView view) { return view.hands; }
         /* PRODUCT */
         private void Adopt(int id,EnemyState st)
@@ -270,6 +304,116 @@ namespace EtgMultiplayer
         }
         private static bool Close(float first,float second) { return Math.Abs(first-second)<0.033f; }
         private static bool Close(Vector3 first,Vector3 second) { return Close(first.x,second.x)&&Close(first.y,second.y); }
+        private static GunHandController MimicGun(AIActor actor, bool left)
+        {
+            AIShooter rig = Actor(false,false).aiShooter;
+            var controller = new GunHandController { m_body=actor, m_gun=rig.CurrentGun, hand=rig.m_attachedHands[0] };
+            controller.transform.parent = actor.transform;
+            controller.transform.localPosition = new Vector3(left ? -1 : 1,0,0);
+            rig.gunAttachPoint.parent = controller.transform;
+            controller.transform.holder = rig.gunAttachPoint;
+            rig.gunAttachPoint.attachedGun = controller.m_gun;
+            controller.m_gun.controller = controller;
+            rig.gunAttachPoint.localPosition = Vector3.zero;
+            rig.CurrentGun.CurrentOwner = rig.CurrentGun.m_owner = actor;
+            controller.hand.transform.parent = controller.transform;
+            controller.gunBehindBody.behind = left;
+            return controller;
+        }
+
+        private static void Mimic(bool wall)
+        {
+            AIActor host = new AIActor(), client = new AIActor();
+            GunHandController left = MimicGun(host,true), right = MimicGun(host,false);
+            left.GunFlipMaster = right;
+            host.controllers = wall ? new[] {right,left} : new[] {left,right};
+            GunHandController copyLeft = MimicGun(client,true), copyRight = MimicGun(client,false);
+            copyLeft.GunFlipMaster = copyRight;
+            var view = new ReplicaStackView { gunHands = new[] {copyRight,copyLeft}, gunHandStacks = new ReplicaGunHandStack[2] };
+            for (int index=0; index<2; index++)
+            {
+                GunHandController copy = view.gunHands[index];
+                var stack = new ReplicaGunHandStack { gun=copy.Gun, sprite=copy.Gun.sprite, hand=new tk2dSprite(),
+                    handTransform=copy.hand.transform, handAnchor=copy.hand.attachPoint, handDrawn=new[] {copy.hand.renderer} };
+#if PAIR_HANDS
+                stack.controller = copy;
+                stack.gunDrawn = new[] {copy.Gun.sprite.renderer};
+#endif
+                view.gunHandStacks[index] = stack;
+            }
+            var sender = new EtgMultiplayerPlugin();
+            var receiver = new EtgMultiplayerPlugin();
+            var state = new EnemyState { actor=client,replica=new NetworkEnemyReplica() };
+            float[] rightAngles = {20,120,90,70,90,150,150};
+            float[] leftAngles = {20,40,90,110,90,30,30};
+            for (int index=0; index<rightAngles.Length; index++)
+            {
+                bool leftActive = index != 5;
+                left.gameObject.SetActive(leftActive);
+                right.gameObject.SetActive(index != 6);
+                left.Gun.sprite.renderer.enabled = index != 2;
+                right.hand.renderer.enabled = index != 2;
+                foreach (var control in new[] {right,left})
+                {
+                    if (!control.gameObject.activeSelf) continue;
+                    control.m_targetLocation = (Quaternion.Euler(0,0,control == left ? leftAngles[index] : rightAngles[index]) * new Vector3(1000000,0,0)).XY();
+                    control.Update();
+                    control.hand.LateUpdate();
+                }
+                right.hand.renderer.enabled = index != 2;
+                if (index == 1) Check(left.m_gunFlipped && left.m_gunAngle < 75,"native slave follows master at a different angle");
+                if (index == 2 || index == 4) Check(right.m_gunFlipped == (index == 2),"native 90 degree hysteresis on both sides");
+                byte[] packet = sender.Encode(host,(uint)index+1);
+#if PAIR_HANDS
+                Check(packet[8+22]==0 && packet[8+23]==0,"dual pose writes zero reserved bytes");
+                foreach (int offset in new[] { 22, 23 })
+                {
+                    byte[] invalid = (byte[])packet.Clone();
+                    invalid[8+offset] = 1;
+                    long before = receiver.snapUndefinedFlagCount;
+                    receiver.HandleEnemySnap(invalid);
+                    Check(receiver.snapUndefinedFlagCount == before+1 && state.sampleSeq != (uint)index+1,
+                        "dual pose rejects reserved byte " + offset);
+                }
+                if (index == 4)
+                {
+                    client = new AIActor();
+                    copyLeft = MimicGun(client,true); copyRight = MimicGun(client,false);
+                    copyLeft.GunFlipMaster = copyRight;
+                    view.gunHands = new[] {copyRight,copyLeft};
+                    for (int stackIndex=0; stackIndex<2; stackIndex++)
+                    {
+                        var fresh = view.gunHands[stackIndex];
+                        view.gunHandStacks[stackIndex] = new ReplicaGunHandStack { controller=fresh, gun=fresh.Gun,
+                            sprite=fresh.Gun.sprite, handTransform=fresh.hand.transform, handAnchor=fresh.hand.attachPoint,
+                            gunDrawn=new[] {fresh.Gun.sprite.renderer}, handDrawn=new[] {fresh.hand.renderer} };
+                    }
+                    receiver = new EtgMultiplayerPlugin();
+                    state = new EnemyState { actor=client,replica=new NetworkEnemyReplica() };
+                }
+#endif
+                receiver.HandleEnemySnap(packet);
+                if (!receiver.enemyStates.ContainsKey(7)) { receiver.Adopt(7,state); receiver.enemyStates[7]=state; }
+#if PAIR_HANDS
+                receiver.ApplyReplicaGunHandControllers(view,state.gunPose,true,!state.gunHidden,!state.handHidden);
+#else
+                receiver.ApplyReplicaGunHandControllers(view,!state.gunHidden,!state.handHidden);
+#endif
+                foreach (var author in new[] {left,right})
+                {
+                    GunHandController copy = author == left ? copyLeft : copyRight;
+                    string label = (wall?"wall":"chest")+" sample="+index+(author == left?" left":" right");
+                    Check(copy.gameObject.activeSelf == author.gameObject.activeSelf,label+" node active");
+                    Check(copy.Gun.sprite.renderer.enabled == (author.gameObject.activeSelf && author.Gun.sprite.renderer.enabled),label+" gun renderer");
+                    Check(copy.hand.renderer.enabled == (author.gameObject.activeSelf && author.hand.renderer.enabled),label+" hand renderer");
+                    Check(Close(author.Gun.transform.parent.localEulerAngles.z,copy.Gun.transform.parent.localEulerAngles.z),label+" final rotation");
+                    Check(Close(author.Gun.sprite.HeightOffGround,copy.Gun.sprite.HeightOffGround),label+" depth");
+                    Check(author.Gun.sprite.FlipY==copy.Gun.sprite.FlipY,label+" flip");
+                    Check(Close(author.Gun.transform.localPosition,copy.Gun.transform.localPosition),label+" gun offset");
+                    if (author.gameObject.activeSelf) Check(Close(author.hand.transform.position,copy.hand.transform.position),label+" hand follows posed anchor");
+                }
+            }
+        }
         private static AIActor Actor(bool flat,bool twoHands)
         {
             AIActor actor=new AIActor();
@@ -335,6 +479,8 @@ namespace EtgMultiplayer
         }
         public static int Main()
         {
+            Mimic(false);
+            Mimic(true);
             foreach (bool flat in new[] { false,true })
             foreach (bool twoHands in new[] { false,true })
             {
@@ -352,7 +498,7 @@ namespace EtgMultiplayer
                     if (!receiver.enemyStates.ContainsKey(7)) { receiver.Adopt(7,state); receiver.enemyStates[7]=state; }
                     receiver.ApplyReplicaEnemyGunPose(view,state,true);
                     Compare(host,client,"flat="+flat+" two="+twoHands+" aim="+degrees);
-                    Check(state.gunHidden&&state.handHidden,"pending/live visibility preserved");
+                    Check(!state.gunHidden&&!state.handHidden,"pending/live visibility preserved");
                     receiver.HandleEnemySnap(sender.Encode(host,seq-2));
                     Check(state.sampleSeq==seq-1,"older seq cannot roll gun pose back");
                     if (flat&&degrees==120) Check(!host.aiShooter.CurrentGun.sprite.FlipY&&host.aiShooter.CurrentGun.transform.localPosition.y>0,"flat gun true flip input has false FlipY but mirrored local offset");

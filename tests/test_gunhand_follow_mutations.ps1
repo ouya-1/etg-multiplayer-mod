@@ -16,7 +16,7 @@ $pwshPath = (Get-Process -Id $PID).Path
 Write-Output "GUNHAND-MUTATION-OUTPUT $run"
 
 $unconditional = @'
-                ApplyReplicaGunHandControllers(view, gunVisible, handVisible);
+                ApplyReplicaGunHandControllers(view, st.gunPose, visible, gunVisible, handVisible);
                 if (view.primed && view.stackVisible == visible
                     && view.gunShown == gunVisible && view.handShown == handVisible)
                 {
@@ -28,7 +28,7 @@ $gated = @'
                 if (view.primed && view.stackVisible == visible
                     && view.gunShown == gunVisible && view.handShown == handVisible)
                 {
-                    ApplyReplicaGunHandControllers(view, gunVisible, handVisible);
+                    ApplyReplicaGunHandControllers(view, st.gunPose, visible, gunVisible, handVisible);
                     ApplyReplicaEnemyGunPose(view, st, handVisible);
                     continue;
                 }
@@ -41,7 +41,7 @@ $weaponStackHead = @'
 $weaponStackHeadWithApply = @'
         private void ApplyReplicaWeaponStack(ReplicaStackView view, bool gunVisible, bool handVisible)
         {
-            ApplyReplicaGunHandControllers(view, gunVisible, handVisible);
+            ApplyReplicaGunHandControllers(view, new EnemyGunPose(), true, gunVisible, handVisible);
             AIShooter shooter = view.shooter;
 '@
 
@@ -61,7 +61,7 @@ $mutations = @(
        To   = '' },
     @{ Name = 'inactive-anchor-hides-all-gunhand-hands'
        From = '                    if (stack.handDrawn[n] != null) stack.handDrawn[n].enabled = false;'
-       To   = '                    if (stack.handDrawn[n] != null) { for (int m = 0; m < view.gunHandsHandDrawn.Length; m++) if (view.gunHandsHandDrawn[m] != null) view.gunHandsHandDrawn[m].enabled = false; }' },
+       To   = '                    foreach (ReplicaGunHandStack other in view.gunHandStacks) foreach (Renderer renderer in other.handDrawn) if (renderer != null) renderer.enabled = false;' },
     @{ Name = 'inactive-anchor-does-not-restore-start-position'
        From = '                    stack.handTransform.localPosition = stack.handRestPosition;'
        To   = '' },
@@ -72,15 +72,12 @@ $mutations = @(
        From = '                if (stack.hand != null) stack.hand.UpdateZDepth();'
        To   = '' },
     @{ Name = 'follow-skipped-at-runtime-apply'
-       From = '                ApplyReplicaGunHandControllers(view, gunVisible, handVisible);'
+       From = '                ApplyReplicaGunHandControllers(view, st.gunPose, visible, gunVisible, handVisible);'
        To   = '' },
     # Pre-#960 Apply: renderer visibility only, no anchor follow at all.
     # Anchored on the loop body only, so comment edits above it do not stale this mutation.
     @{ Name = 'pre-960-apply-without-follow'
        From = @'
-            for (int i = 0; i < view.gunHandStacks.Length; i++)
-            {
-                ReplicaGunHandStack stack = view.gunHandStacks[i];
                 if (stack.handTransform == null) continue;
                 if (stack.handAnchor != null && stack.handAnchor.gameObject.activeSelf)
                     stack.handTransform.position = BraveUtility.QuantizeVector(stack.handAnchor.position, 16f);
@@ -92,7 +89,6 @@ $mutations = @(
                 }
                 // 原生 `LateUpdate` 末句：两条分支之后都 `sprite.UpdateZDepth()`（`PlayerHandController.cs:88`）。
                 if (stack.hand != null) stack.hand.UpdateZDepth();
-            }
 '@
        To   = '' }
 )

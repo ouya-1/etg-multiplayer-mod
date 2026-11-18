@@ -2,6 +2,7 @@ param(
     [string]$MainProject = 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon\multiplayer_mod',
     [string]$OutputDirectory = '',
     [switch]$Baseline,
+    [switch]$MimicBaseline,
     [ValidateSet('', 'logical-angle', 'flip-y-as-input', 'guess-side', 'omit-pending', 'omit-encode', 'omit-decode', 'omit-follow', 'omit-depth')]
     [string]$Mutation = ''
 )
@@ -21,7 +22,7 @@ $null = New-Item -ItemType Directory -Path $run
 $owner = (Get-Acl -LiteralPath $run).Owner
 Write-Output "ENEMY-GUN-POSE output=$run baseline=$Baseline nativeUnityExecution=False"
 $generated = @((Join-Path $run 'Slice.cs'), (Join-Path $run 'Tests.exe'))
-$result = [ordered]@{ baseline = [bool]$Baseline; mutation = $Mutation; passed = $false; nativeUnityExecution = $false; cleanup = 'pending' }
+$result = [ordered]@{ baseline = [bool]$Baseline; mimicBaseline = [bool]$MimicBaseline; mutation = $Mutation; passed = $false; nativeUnityExecution = $false; cleanup = 'pending' }
 $exitCode = 1
 function Block([string]$text, [string]$header) {
     $at = $text.IndexOf($header, [StringComparison]::Ordinal)
@@ -49,6 +50,12 @@ try {
         $visuals = (git -C $project show 'f35a0571:src/EtgMultiplayerEnemyVisuals.cs') -join "`n"
     }
     $gun = Get-Content -LiteralPath (Join-Path $MainProject 'decompiled/Gun.cs') -Raw
+    if ($MimicBaseline) {
+        $mod = (git -C $project show 'ecb075b8:src/EtgMultiplayerMod.cs') -join "`n"
+        $visuals = (git -C $project show 'ecb075b8:src/EtgMultiplayerEnemyVisuals.cs') -join "`n"
+    }
+    $controller = Get-Content -LiteralPath (Join-Path $MainProject 'decompiled/GunHandController.cs') -Raw
+    $nativeController = (Between $controller 'public void Update()' 'if (m_isFiring)') + '}'
     $shooter = Get-Content -LiteralPath (Join-Path $MainProject 'decompiled/AIShooter.cs') -Raw
     $hand = Get-Content -LiteralPath (Join-Path $MainProject 'decompiled/PlayerHandController.cs') -Raw
     $parts = @()
@@ -60,6 +67,13 @@ try {
         $parts += Block $mod $header
     }
     $parts += Block $visuals 'private sealed class ReplicaHand'
+    $parts += Block $visuals 'private sealed class ReplicaGunHandStack'
+    $parts += Block $visuals 'private void ApplyReplicaGunHandControllers('
+    if ($Baseline) {
+        $parts += 'private static void SampleAuthorityWeaponRenderBits(AIActor actor,out bool gun,out bool hand) { gun=hand=true; }'
+    } elseif ($MimicBaseline) {
+        $parts += Block $visuals 'private static void SampleAuthorityWeaponRenderBits('
+    } else { $parts += Block $visuals 'private static EnemyGunPose SampleAuthorityWeaponRenderBits(' }
     $parts += Block $visuals 'private static List<PlayerHandController> AttachedReplicaHands('
     $parts += 'private static readonly System.Reflection.FieldInfo AiShooterHandsField = AccessTools.Field(typeof(AIShooter), "m_attachedHands");'
     $parts += 'private static readonly tk2dSprite[] NoOutlineSprites = new tk2dSprite[0];'
@@ -78,6 +92,7 @@ try {
     $complete = Between $mod 'case MsgEnemySnap:' 'case MsgEnemyRemove:'
     $posePath = Join-Path $project 'src/EtgMultiplayerEnemyGunPose.cs'
     $pose = if (-not $Baseline -and (Test-Path -LiteralPath $posePath)) { Get-Content -LiteralPath $posePath -Raw } else { '' }
+    if ($MimicBaseline) { $pose = (git -C $project show 'ecb075b8:src/EtgMultiplayerEnemyGunPose.cs') -join "`n" }
     if ($pose) {
         if ($mod -notmatch 'h.Patch\(AccessTools.Method\(typeof\(Gun\), "HandleSpriteFlip"\),\s*prefix: new HarmonyMethod\(typeof\(EtgMultiplayerPlugin\).GetMethod\("EnemyGunFlipPrefix"\)\)\)') { throw 'Missing native flip hook registration.' }
         $tick = Block $visuals 'private void TickReplicaStackBody('
@@ -91,6 +106,7 @@ try {
         $parts += 'private void ApplyReplicaEnemyGunPose(ReplicaStackView view, EnemyState state, bool handVisible) { }'
     }
     $source = $template.Replace('/* PRODUCT */', ($parts -join "`n")).Replace('/* NATIVE AIM */', $nativeAim).
+        Replace('/* NATIVE CONTROLLER */', $nativeController).
         Replace('/* NATIVE FLIP */', $nativeFlip).Replace('/* NATIVE SHOOTER */', $nativeShooter).
         Replace('/* NATIVE CACHE */', $nativeCache).Replace('/* NATIVE HAND */', $nativeHand).Replace('/* NATIVE FLAT */', $nativeFlat).
         Replace('/* ADOPT */', $adopt).Replace('/* COMPLETE */', $complete)
@@ -100,7 +116,7 @@ try {
         'flip-y-as-input' = @('gun.HandleSpriteFlip((pose.flags & EnemyGunPose.FlipInput) != 0);', 'gun.HandleSpriteFlip((pose.flags & EnemyGunPose.FlipY) != 0);')
         'guess-side' = @('(shooter.gunAttachPoint.localPosition == cache.alternate && cache.alternate != cache.normal ? EnemyGunPose.Alternate : 0)', '(Mathf.Abs(shooter.GunAngle) < 75f ? EnemyGunPose.Alternate : 0)')
         'omit-pending' = @('pose.gunPose = s.gunPose;', '')
-        'omit-encode' = @('SampleEnemyGunPose(a).Write(pkt, off);', '')
+        'omit-encode' = @('weaponPose.Write(pkt, off);', '')
         'omit-decode' = @('if (!EnemyGunPose.Read(data, off, out s.gunPose, out undefined))', 'undefined = false; if (false)')
         'omit-follow' = @('controller.transform.position = BraveUtility.QuantizeVector(controller.attachPoint.position, 16f);', 'controller.transform.position = controller.transform.position;')
         'omit-depth' = @('controller.sprite.UpdateZDepth();', '')
@@ -113,7 +129,13 @@ try {
     [IO.File]::WriteAllText($generated[0], $source)
     $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $writer = Join-Path $project 'src/EtgMultiplayerEnemyGunPoseWire.cs'
-    $compile = & $csc -nologo -utf8output -codepage:65001 -langversion:5 "-out:$($generated[1])" $generated[0] $writer (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') 2>&1 | Out-String
+    if ($MimicBaseline) {
+        $writer = Join-Path $run 'BaselineWire.cs'
+        $generated += $writer
+        [IO.File]::WriteAllText($writer, ((git -C $project show 'ecb075b8:src/EtgMultiplayerEnemyGunPoseWire.cs') -join "`n"))
+    }
+    $define = if ($Baseline -or $MimicBaseline) { '/define:OLD_HANDS' } else { '/define:PAIR_HANDS' }
+    $compile = & $csc -nologo -utf8output -codepage:65001 -langversion:5 $define "-out:$($generated[1])" $generated[0] $writer (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') 2>&1 | Out-String
     $result.compileExit = $LASTEXITCODE
     $compile | Set-Content -LiteralPath (Join-Path $run 'compile.log')
     if ($result.compileExit -ne 0) { throw "Compile failed: $compile" }

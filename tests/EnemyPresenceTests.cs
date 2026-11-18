@@ -67,8 +67,8 @@ public sealed class Tests
     private void ProfileStaleSample(int value) { }
     private void LogBoth(string value) { }
     private static void ApplyEnemyVisibility(EnemyState state) { }
-    private static void SampleAuthorityWeaponRenderBits(AIActor a, out bool gunDrawn, out bool handDrawn)
-    { gunDrawn = a.gunDrawn; handDrawn = a.handDrawn; }
+    private static EnemyGunPose SampleAuthorityWeaponRenderBits(AIActor a, out bool gunDrawn, out bool handDrawn)
+    { gunDrawn = a.gunDrawn; handDrawn = a.handDrawn; return new EnemyGunPose(); }
 
     /* PRODUCT */
 
