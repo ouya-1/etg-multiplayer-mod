@@ -11,11 +11,10 @@ namespace EtgMultiplayer
         // arrives as a plain REMOVE packet: without help the frozen replica
         // just vanishes.  Replay the native death sequence before destroying
         // the replica, mirroring HealthHaver's own chain:
-        //   1. the enemy's own death VFX pool (OnCorpseVFX),
+        //   1. the enemy's deathEffect and burning embers,
         //   2. the sprite animator plays the real death clip
         //      (overrideDeathAnimation -> directional death -> die_N),
-        //   3. after the clip completes, a clone of the final sprite sinks
-        //      and fades like a corpse being cleaned up.
+        //   3. after the clip completes, OnCorpseVFX and the corpse presentation.
         private const float DeathFxLifetime = 2.2f;
         private const float DeathFxSinkPerSecond = 0.55f;
         // R10.3 (plan 13.4): the presentation's own timeline bound.  The native chain ends the body when
@@ -98,10 +97,6 @@ namespace EtgMultiplayer
                 DropEnemyStatusVfx(EnemyIdOfInstance(actor.gameObject.GetInstanceID()));
             try
             {
-                Vector3 position = actor.transform.position;
-                if (actor.OnCorpseVFX != null)
-                    actor.OnCorpseVFX.SpawnAtPosition(position, 0f, null,
-                        Vector2.zero, Vector2.zero);
                 deathFxReplays++;
                 // R10/R11（用户报告「怪物死亡的一些粒子特效，在非主机客户端似乎还不会渲染」）：
                 // 原生死亡还有两条粒子通道没带过来，这里各补一次**纯表现**的原生调用：
@@ -295,8 +290,8 @@ namespace EtgMultiplayer
             {
                 // The timeline is the clip's own length: the native body is finalized by
                 // `DeathAnimationComplete`, i.e. when this clip finishes - not by a fixed wait.  The end is
-                // read from the animation's own progress (its last frame, or it having stopped), never from
-                // a clip-name change, and the ceiling only exists so a corrupt length cannot hang here.
+                // read after a Once clip finishes displaying its last frame. Other wrap modes retain
+                // their last-frame hand-off. The ceiling bounds a clip that does not finish.
                 float clipLength = 0f;
                 try { clipLength = clip.BaseClipLength; } catch { }
                 float deadline = Mathf.Min(clipLength + DeathTimelineSlack, DeathTimelineCeiling);
@@ -307,7 +302,8 @@ namespace EtgMultiplayer
                     try
                     {
                         if (animator == null) break;
-                        if (!animator.IsPlaying(clip) || animator.CurrentFrame >= clip.frames.Length - 1)
+                        if (!animator.IsPlaying(clip) || (clip.wrapMode != tk2dSpriteAnimationClip.WrapMode.Once
+                            && animator.CurrentFrame >= clip.frames.Length - 1))
                         { finished = true; break; }
                     }
                     catch { }
@@ -327,6 +323,10 @@ namespace EtgMultiplayer
             // R10.3 (plan 13.4.6): the authority's own chain registered a real corpse in
             // `StaticReferenceManager.AllCorpses`, so this end builds the *same native object* through
             // the same native entry the game uses - a kickable, eatable corpse instead of a clone.
+            if (!dissolve && (timelineFinished || clip == null) && actor != null && !actor.StealthDeath
+                && actor.OnCorpseVFX != null && actor.specRigidbody != null)
+                actor.OnCorpseVFX.SpawnAtPosition(actor.specRigidbody.GetUnitCenter(ColliderType.HitBox),
+                    0f, null, Vector2.zero, Vector2.zero);
             bool nativeCorpse = descriptor.HasValue
                 && descriptor.Value.corpsePolicy == EnemyDeathProfiles.CorpseAuthoritative;
             bool nativeBuilt = nativeCorpse && BuildNativeCorpse(actor, body, guid, entityId, descriptor);
