@@ -34,7 +34,8 @@ $fixture = Join-Path $PSScriptRoot 'EnemyShardFxWireTests.cs'
 Copy-Item $source,$fixture,$PSCommandPath -Destination $run
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $exe = Join-Path $run 'EnemyShardFxWireTests.exe'
-& $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture
+$writer = Join-Path $project 'src/EtgMultiplayerProjectileWire.cs'
+& $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture $writer
 if ($LASTEXITCODE -ne 0) { throw "Wire compilation failed: $run" }
 $output = & $exe
 $code = $LASTEXITCODE
@@ -55,7 +56,7 @@ foreach ($mutation in $mutations) {
     $mutated = Join-Path $run ($mutation.Name + '.cs')
     [IO.File]::WriteAllText($mutated, $baseline.Replace($mutation.Old, $mutation.New))
     $mutantExe = Join-Path $run ($mutation.Name + '.exe')
-    & $csc -nologo -codepage:65001 -langversion:5 "-out:$mutantExe" $mutated $fixture *> (Join-Path $run ($mutation.Name + '-compile.log'))
+    & $csc -nologo -codepage:65001 -langversion:5 "-out:$mutantExe" $mutated $fixture $writer *> (Join-Path $run ($mutation.Name + '-compile.log'))
     if ($LASTEXITCODE -ne 0) { throw "Mutation must compile: $($mutation.Name)" }
     $mutantOutput = & $mutantExe
     $mutantCode = $LASTEXITCODE
