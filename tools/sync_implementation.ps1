@@ -475,6 +475,7 @@ if ($Action -eq 'build') {
             (Join-Path $project 'tests\ClockMechanismTests.cs'))
         $gunWire = Join-Path $Source 'EtgMultiplayerEnemyGunPoseWire.cs'
         if (Test-Path -LiteralPath $gunWire) { $sources += $gunWire }
+        if ($extracted -and (Select-String -LiteralPath $extracted -SimpleMatch 'ProjectileWire.ReadSingle' -Quiet)) { $sources += Join-Path $Source 'EtgMultiplayerProjectileWire.cs' }
         if ($Action -eq 'clock') { $sources += Join-Path $project 'tests\ClockTickBoundary.cs' }
         if ($Action -eq 'authority') {
             $sources += Join-Path $project 'tests\AuthorityEventTests.cs'

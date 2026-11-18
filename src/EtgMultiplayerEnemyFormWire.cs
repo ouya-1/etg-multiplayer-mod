@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace EtgMultiplayer
 {
@@ -59,11 +60,16 @@ namespace EtgMultiplayer
 
         public static byte[] Build(byte revision, Record[] records, int start, int count)
         {
+            return BuildBatch(revision, records, start, count);
+        }
+
+        internal static byte[] BuildBatch(byte revision, IList<Record> records, int start, int count)
+        {
             if (records == null) return null;
             if (count <= 0 || count > MaxRecords) return null;
-            if (start < 0 || start + count > records.Length) return null;
+            if (start < 0 || start > records.Count - count) return null;
             byte[] packet = new byte[HeaderSize + RecordSize * count];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            ProjectileWire.WriteUInt32(packet, 0, WireProtocol.Magic);
             packet[4] = Message;
             packet[5] = (byte)count;
             packet[6] = revision;
@@ -75,7 +81,7 @@ namespace EtgMultiplayer
                 if ((record.flags & ~FlagMask) != 0) return null;
                 if (record.seq == 0) return null;
                 int off = HeaderSize + i * RecordSize;
-                Array.Copy(BitConverter.GetBytes(record.id), 0, packet, off + 0, 2);
+                ProjectileWire.WriteUInt16(packet, off, record.id);
                 packet[off + 2] = record.adapter;
                 packet[off + 3] = record.state;
                 packet[off + 4] = record.flags;

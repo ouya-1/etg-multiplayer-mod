@@ -373,7 +373,7 @@ public class tk2dBaseSprite : Component
     public Renderer renderer = new Renderer();
     public void UpdateZDepth() { }
 }
-public class tk2dSpriteAnimator : Component { public object CurrentClip; public int CurrentFrame; public SpriteLibrary Library; }
+public class tk2dSpriteAnimator : Component { public object CurrentClip; public int CurrentFrame; public float ClipFps; public SpriteLibrary Library; }
 public class SpriteLibrary { public object[] clips; }
 
 namespace EtgMultiplayer
@@ -427,6 +427,5 @@ namespace EtgMultiplayer
         private void LogBoth(string message) { }
         private void ApplyEnemyPresence(EnemyState state) { }
         private void ApplyEnemyVisibility(EnemyState state) { }
-        private static void SampleAuthorityWeaponRenderBits(AIActor actor, out bool gun, out bool hand) { gun = hand = true; }
     }
 }

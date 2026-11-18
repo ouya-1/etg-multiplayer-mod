@@ -156,6 +156,7 @@ namespace EtgMultiplayer
             public int id;
             public byte flags;
             public byte phase;
+            public byte gullExecutedPhase;
             public IntVector2 room;
             public float health;
             public float maximum;
@@ -492,6 +493,7 @@ namespace EtgMultiplayer
                 }
                 frame.phase = intro != null ? (byte)Convert.ToInt32(BossIntroPhase.GetValue(intro))
                     : gull != null ? (byte)(int)GullIntroPhase.GetValue(gull) : (byte)0;
+                if (gull != null && running && IsGullIntroActor(actor)) gullDispatchedPhases.TryGetValue(gull, out frame.gullExecutedPhase);
                 frame.room = actor.ParentRoom.area.basePosition;
                 // #242：客机侧的 room 判据（TickBossSync）就是拿这个值与客机玩家所在房间比较。
                 // 先把**主机自己**的三个值打出来：ParentRoom（发出去的）、actor 实际所在房间、
@@ -625,7 +627,7 @@ namespace EtgMultiplayer
                 if (frames.Count == 12) break;
             }
             byte[] packet = new byte[12 + frames.Count * BossRecordSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgBossState;
             // #91：主机这一拍是否处于原生手动镜头接管。暂停也会置 `ManualControl`
             // （`decompiled/GameManager.cs:2269` 在 `!ManualControl` 时抢锁且不归还），
@@ -636,36 +638,40 @@ namespace EtgMultiplayer
                 packet[5] = BossPacketFlagHostManualCamera;
             packet[6] = (byte)frames.Count;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(++bossSequence), 0, packet, 8, 4);
+            ProjectileWire.WriteUInt32(packet, 8, ++bossSequence);
             for (int i = 0; i < frames.Count; i++)
             {
                 BossFrame frame = frames[i];
                 int offset = 12 + i * BossRecordSize;
-                Array.Copy(BitConverter.GetBytes((ushort)frame.id), 0, packet, offset, 2);
+                ProjectileWire.WriteUInt16(packet, offset, (ushort)frame.id);
                 packet[offset + 2] = frame.flags;
-                packet[offset + 3] = frame.phase;
-                Array.Copy(BitConverter.GetBytes((short)frame.room.x), 0, packet, offset + 4, 2);
-                Array.Copy(BitConverter.GetBytes((short)frame.room.y), 0, packet, offset + 6, 2);
-                float[] values = new float[] { frame.health, frame.maximum, frame.camera.x, frame.camera.y,
-                    frame.height, frame.scale, frame.spriteOffset.x, frame.spriteOffset.y };
-                for (int n = 0; n < values.Length; n++)
-                    Array.Copy(BitConverter.GetBytes(values[n]), 0, packet, offset + 8 + n * 4, 4);
-                Array.Copy(BitConverter.GetBytes(frame.introSprite), 0, packet, offset + 40, 4);
-                Array.Copy(BitConverter.GetBytes(frame.introPosition.x), 0, packet, offset + 44, 4);
-                Array.Copy(BitConverter.GetBytes(frame.introPosition.y), 0, packet, offset + 48, 4);
-                Array.Copy(BitConverter.GetBytes(frame.introPosition.z), 0, packet, offset + 52, 4);
-                Array.Copy(BitConverter.GetBytes(frame.gunSprite), 0, packet, offset + 56, 4);
-                Array.Copy(BitConverter.GetBytes(frame.introHeight), 0, packet, offset + 60, 4);
-                Array.Copy(BitConverter.GetBytes(frame.shadowPosition.x), 0, packet, offset + 64, 4);
-                Array.Copy(BitConverter.GetBytes(frame.shadowPosition.y), 0, packet, offset + 68, 4);
-                Array.Copy(BitConverter.GetBytes(frame.shadowSprite), 0, packet, offset + 72, 4);
-                Array.Copy(BitConverter.GetBytes(frame.shadowHeight), 0, packet, offset + 76, 4);
-                Array.Copy(BitConverter.GetBytes(frame.zoomTarget), 0, packet, offset + 80, 4);
-                Array.Copy(BitConverter.GetBytes(frame.zoomCurrent), 0, packet, offset + 84, 4);
-                Array.Copy(BitConverter.GetBytes(frame.color.r), 0, packet, offset + 88, 4);
-                Array.Copy(BitConverter.GetBytes(frame.color.g), 0, packet, offset + 92, 4);
-                Array.Copy(BitConverter.GetBytes(frame.color.b), 0, packet, offset + 96, 4);
-                Array.Copy(BitConverter.GetBytes(frame.color.a), 0, packet, offset + 100, 4);
+                packet[offset + 3] = (byte)(frame.phase | (frame.gullExecutedPhase << 4));
+                ProjectileWire.WriteUInt16(packet, offset + 4, unchecked((ushort)frame.room.x));
+                ProjectileWire.WriteUInt16(packet, offset + 6, unchecked((ushort)frame.room.y));
+                ProjectileWire.WriteSingle(packet, offset + 8, frame.health);
+                ProjectileWire.WriteSingle(packet, offset + 12, frame.maximum);
+                ProjectileWire.WriteSingle(packet, offset + 16, frame.camera.x);
+                ProjectileWire.WriteSingle(packet, offset + 20, frame.camera.y);
+                ProjectileWire.WriteSingle(packet, offset + 24, frame.height);
+                ProjectileWire.WriteSingle(packet, offset + 28, frame.scale);
+                ProjectileWire.WriteSingle(packet, offset + 32, frame.spriteOffset.x);
+                ProjectileWire.WriteSingle(packet, offset + 36, frame.spriteOffset.y);
+                ProjectileWire.WriteUInt32(packet, offset + 40, unchecked((uint)frame.introSprite));
+                ProjectileWire.WriteSingle(packet, offset + 44, frame.introPosition.x);
+                ProjectileWire.WriteSingle(packet, offset + 48, frame.introPosition.y);
+                ProjectileWire.WriteSingle(packet, offset + 52, frame.introPosition.z);
+                ProjectileWire.WriteUInt32(packet, offset + 56, unchecked((uint)frame.gunSprite));
+                ProjectileWire.WriteSingle(packet, offset + 60, frame.introHeight);
+                ProjectileWire.WriteSingle(packet, offset + 64, frame.shadowPosition.x);
+                ProjectileWire.WriteSingle(packet, offset + 68, frame.shadowPosition.y);
+                ProjectileWire.WriteUInt32(packet, offset + 72, unchecked((uint)frame.shadowSprite));
+                ProjectileWire.WriteSingle(packet, offset + 76, frame.shadowHeight);
+                ProjectileWire.WriteSingle(packet, offset + 80, frame.zoomTarget);
+                ProjectileWire.WriteSingle(packet, offset + 84, frame.zoomCurrent);
+                ProjectileWire.WriteSingle(packet, offset + 88, frame.color.r);
+                ProjectileWire.WriteSingle(packet, offset + 92, frame.color.g);
+                ProjectileWire.WriteSingle(packet, offset + 96, frame.color.b);
+                ProjectileWire.WriteSingle(packet, offset + 100, frame.color.a);
             }
             BroadcastWorldPacket(packet);
         }
@@ -683,6 +689,16 @@ namespace EtgMultiplayer
                 frame.id = BitConverter.ToUInt16(packet, offset);
                 frame.flags = packet[offset + 2];
                 frame.phase = packet[offset + 3];
+                if (frame.phase > 15 && (frame.flags & 9) == 9)
+                {
+                    EnemyState owner;
+                    if (!enemyStates.TryGetValue(frame.id, out owner)) continue;
+                    if (string.Equals(owner.guid, GullEnemyGuid, StringComparison.OrdinalIgnoreCase))
+                    {
+                        frame.gullExecutedPhase = (byte)(frame.phase >> 4);
+                        frame.phase &= 15;
+                    }
+                }
                 frame.hostManualCamera = hostManualCamera;
                 frame.room = new IntVector2(BitConverter.ToInt16(packet, offset + 4), BitConverter.ToInt16(packet, offset + 6));
                 float[] values = new float[8];
@@ -713,7 +729,8 @@ namespace EtgMultiplayer
                 // v4 F.232：原生 `GenericIntroDoer` 的相位会**越过** `Cleanup(5)` 一格（`decompiled/GenericIntroDoer.cs:200`
                 // 的 `m_currentPhase++` 与 `:460` 的回钳），这里按 6 放行；否则那一帧整包被拒，同包里所有 Boss 的帧
                 // 一起停在上一包（客户端 Boss 帧"冻住"的一个可能来源，由下面的拒收计数实测）。
-                if (frame.phase > ((frame.flags & 8) != 0 ? 14 : 6) || frame.health <= 0f
+                if (frame.gullExecutedPhase > 12 || frame.gullExecutedPhase > frame.phase
+                    || frame.phase > ((frame.flags & 8) != 0 ? 14 : 6) || frame.health <= 0f
                     || frame.maximum < frame.health || frame.maximum > 1e8f || Mathf.Abs(frame.scale) > 100f
                     || frame.zoomTarget < 0.01f || frame.zoomTarget > 16f
                     || frame.zoomCurrent < 0.01f || frame.zoomCurrent > 16f
@@ -914,7 +931,6 @@ namespace EtgMultiplayer
                     DrawBossIntroActors(frame, actor);
                     ApplyMeduziVisual(frame.id, actor);
                     TrackGullFeatherPhase(frame, actor);
-                    // #80：入场脚本音效/落地震动/Boss 音乐/入场动画流（见 EtgMultiplayerGullIntroPresentation.cs）。
                     TrackGullIntroPresentation(frame, actor);
                     // 采样点在主循环里 ⇒ 非 Gatling Gull 的 boss 也进观测（用户报的 2 层 boss 此前从未被采样）。
                     BossAnimSample(frame, actor, state);
@@ -974,7 +990,8 @@ namespace EtgMultiplayer
                 // 这里只在**写进去的值变化**时记一条（有界 32 条），把实际写回的读数固定下来。
                 ReportBossZoomWrite(running.id, running.zoomTarget, running.zoomCurrent);
                 int portraitPhase = runningGull ? 12 : 3;
-                if (running.phase == portraitPhase && runningPortrait != null
+                if (running.phase == portraitPhase && (!runningGull || running.gullExecutedPhase == portraitPhase)
+                    && runningPortrait != null
                     && shownBossPortraits.Add(NetworkRoomKey(running.room)))
                 {
                     bossPortraitsShown++;
@@ -1333,11 +1350,11 @@ namespace EtgMultiplayer
         // intro (e.g. after a reconnect) starts from a clean entry.
         private void TrackGullFeatherPhase(BossFrame frame, AIActor actor)
         {
-            if ((frame.flags & 9) != 9) { bossIntroPhaseSeen.Remove(frame.id); return; }
+            if ((frame.flags & 9) != 9 || !IsGullIntroActor(actor)) { bossIntroPhaseSeen.Remove(frame.id); return; }
             byte seen;
             bool had = bossIntroPhaseSeen.TryGetValue(frame.id, out seen);
-            bossIntroPhaseSeen[frame.id] = frame.phase;
-            if (!had || seen >= GullFeatherPhase || frame.phase < GullFeatherPhase) return;
+            bossIntroPhaseSeen[frame.id] = frame.gullExecutedPhase;
+            if (!had || seen >= GullFeatherPhase || frame.gullExecutedPhase < GullFeatherPhase) return;
             ReplayGullFeatherBurst(frame.id, actor);
         }
 
@@ -1501,10 +1518,10 @@ namespace EtgMultiplayer
             tk2dSprite sprite;
             if (!bossIntroSprites.TryGetValue(id, out sprite)) return snapshot;
             snapshot = FillBossIntroSnapshot(snapshot, id, sprite);
-            byte phase;
-            if (bossIntroPhaseSeen.TryGetValue(id, out phase))
+            BossFrame frame;
+            if (bossFrames.TryGetValue(id, out frame))
             {
-                snapshot.phase = phase;
+                snapshot.phase = frame.phase;
                 snapshot.phaseTracked = true;
             }
             return snapshot;
@@ -1630,8 +1647,8 @@ namespace EtgMultiplayer
             tk2dSprite gun;
             row.gunSpriteId = bossIntroGuns.TryGetValue(bossId, out gun) && gun != null ? gun.spriteId : -1;
             row.featherCount = bossIntroFeathers.ContainsKey(bossId) ? 1 : 0;
-            byte phase;
-            row.phase = bossIntroPhaseSeen.TryGetValue(bossId, out phase) ? (int)phase : -1;
+            BossFrame frame;
+            row.phase = bossFrames.TryGetValue(bossId, out frame) ? (int)frame.phase : -1;
             row.rendererReadable = sprite.renderer != null;
             row.rendererEnabled = sprite.renderer != null && sprite.renderer.enabled;
             row.height = (int)Math.Round(sprite.GetBounds().size.y * 16f);

@@ -80,12 +80,12 @@ public class tk2dSpriteAnimator
     public bool enabled = true, Playing, Paused, playAutomatically, deferNextStartClip, MuteAudio, alwaysUpdateOffscreen;
     public Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip> OnPlayAnimationCalled, AnimationCompleted;
     public Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip, int> AnimationEventTriggered;
-    public float clipTime; public int plays, eventfulPlays, shownFrame;
+    public float clipTime, ClipFps; public int plays, eventfulPlays, shownFrame;
     public int CurrentFrame { get { return CurrentClip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once ? Math.Min((int)clipTime, CurrentClip.frames.Length) : (int)clipTime % CurrentClip.frames.Length; } }
     public void Play(tk2dSpriteAnimationClip clip, float start, float fps, bool skipEvents = false)
     {
         if (start == 0f && Playing && clip == CurrentClip) return;
-        CurrentClip = clip; clipTime = start * clip.fps; shownFrame = CurrentFrame; Playing = true; plays++;
+        CurrentClip = clip; ClipFps = fps > 0f ? fps : clip.fps; clipTime = start * ClipFps; shownFrame = CurrentFrame; Playing = true; plays++;
         if (!skipEvents) eventfulPlays++;
     }
     public void SetFrame(int frame, bool events) { shownFrame = frame; }
@@ -133,10 +133,11 @@ namespace EtgMultiplayer
             return new tk2dSpriteAnimationClip { wrapMode = mode, frames = Array.ConvertAll(sprites,
                 id => new tk2dSpriteAnimationFrame { spriteId = id, spriteCollection = collection }) };
         }
-        private void Receive(uint sequence, byte clip, byte frame)
+        private void Receive(uint sequence, byte clip, byte frame, float fps = 10f)
         {
             var packet = new byte[8 + EnemySnapshotRecordSize]; packet[6] = 1; packet[8] = 1;
             Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 18, 4); packet[15] = clip; packet[16] = frame;
+            ProjectileWire.WriteSingle(packet, 32, fps);
             HandleEnemySnap(packet);
         }
         private void Met()

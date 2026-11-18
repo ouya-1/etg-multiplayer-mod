@@ -14,7 +14,7 @@ $body=$m[0].Value
 $file=Join-Path $out 'DeathDropReplay.cs'
 [IO.File]::WriteAllText($file,'using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {'+$body+'} }',[Text.UTF8Encoding]::new($false))
 $csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe';$exe=Join-Path $out 'EnemyDeathDropVerticalTests.exe'
-& $csc -nologo -noconfig -codepage:65001 -langversion:5 "-out:$exe" "-r:System.dll" "-r:System.Core.dll" $file (Join-Path $PSScriptRoot 'EnemyDeathDropVerticalTests.cs') (Join-Path $SourceDirectory 'EtgMultiplayerEnemyDeathDropWire.cs')
+& $csc -nologo -noconfig -codepage:65001 -langversion:5 "-out:$exe" "-r:System.dll" "-r:System.Core.dll" $file (Join-Path $PSScriptRoot 'EnemyDeathDropVerticalTests.cs') (Join-Path $SourceDirectory 'EtgMultiplayerEnemyDeathDropWire.cs') (Join-Path $root 'src/EtgMultiplayerProjectileWire.cs')
 if($LASTEXITCODE -ne 0){throw 'DEATHDROP_VERTICAL_COMPILE_FAILED'}
 & $exe
 if($LASTEXITCODE -ne 0){throw 'DEATHDROP_VERTICAL_TEST_FAILED'}

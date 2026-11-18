@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace UnityEngine
 {
@@ -35,7 +36,9 @@ public sealed class AIActor
 public sealed class tk2dSpriteCollectionData { public object[] spriteDefinitions = new object[16]; }
 public sealed class tk2dSpriteAnimationFrame {
     public enum OutlineModifier { None, TurnOn, TurnOff }
-    public bool triggerEvent;
+    private bool triggers;
+    public int triggerReads;
+    public bool triggerEvent { get { triggerReads++; return triggers; } set { triggers = value; } }
     public OutlineModifier eventOutline;
     public tk2dSpriteCollectionData spriteCollection; public int spriteId;
 }
@@ -58,6 +61,8 @@ public sealed class tk2dSpriteAnimator
     public int nativePosts;
     public object gameObject; public tk2dSpriteAnimation Library; public tk2dSpriteAnimationClip CurrentClip;
     public float clipTime; public bool enabled = true; public int shownFrame;
+    public float ClipFps = 10f;
+    public bool Playing = true;
     public tk2dBaseSprite sprite;
     public int CurrentFrame
     {
@@ -69,11 +74,13 @@ public sealed class tk2dSpriteAnimator
             return phase < length ? phase : 2 * length - 2 - phase;
         }
     }
-    public void Stop() { }
+    public int restarts;
+    public void Stop() { Playing = false; }
     public void Play(tk2dSpriteAnimationClip clip, float start, float fps, bool skipEvents = false)
     {
         if (OnPlayAnimationCalled != null) OnPlayAnimationCalled(this, clip);
-        CurrentClip = clip; clipTime = start * (fps > 0f ? fps : clip.fps); shownFrame = CurrentFrame;
+        if (skipEvents) restarts++;
+        Playing = true; CurrentClip = clip; ClipFps = fps > 0f ? fps : clip.fps; clipTime = start * ClipFps; shownFrame = CurrentFrame;
         if (!skipEvents) FrameEvent();
     }
     public void FrameEvent()
@@ -84,9 +91,9 @@ public sealed class tk2dSpriteAnimator
     public void SetFrame(int frame, bool events) { shownFrame = frame; }
     public void UpdateAnimation(float dt)
     {
-        if (!enabled) return;
+        if (!enabled || !Playing) return;
         int previous = CurrentFrame;
-        clipTime += dt * CurrentClip.fps;
+        clipTime += dt * ClipFps;
         if (CurrentFrame == previous) return;
         shownFrame = CurrentFrame;
         if (sprite != null) sprite.SetSprite(CurrentClip.frames[shownFrame].spriteCollection, CurrentClip.frames[shownFrame].spriteId);
@@ -104,6 +111,7 @@ namespace EtgMultiplayer
             public bool bodyFrameRewound;
             public string guid;
             public NetworkEnemyReplica replica = new NetworkEnemyReplica();
+            public float clipFps = 10f;
             public float replicaFrameNudgeAt = -1000f;
         }
         private float replicaFrameNudgeAt = -1000f;
@@ -171,6 +179,61 @@ namespace EtgMultiplayer
             Check(s.animator.clipTime == 28f && s.animator.shownFrame == 2, "root seek keeps existing PingPong direction");
             s.animator.UpdateAnimation(0.1f);
             Check(s.animator.CurrentFrame == 1 && s.animator.shownFrame == 1, "PingPong continues descending after correction");
+        }
+        private static void GunNutRate()
+        {
+            tk2dBaseSprite sprite;
+            EnemyState state = State(false, 4, out sprite);
+            EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+            state.animator.CurrentClip = null;
+            state.clipFps = 0.001f;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(state.animator.CurrentFrame == 4 && state.animator.ClipFps == 0.001f, "changed root clip starts at authority frame and frozen rate");
+            state.animator.UpdateAnimation(1f);
+            Check(state.animator.CurrentFrame == 4, "frozen clock holds frame over one second");
+            float phase = state.animator.clipTime;
+            state.clipFps = 3.125f;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(state.animator.clipTime == phase && state.animator.ClipFps == 3.125f, "same clip updates rate without restart");
+            state.clipFps = state.animator.CurrentClip.fps;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            state.animator.UpdateAnimation(0.1f);
+            Check(state.animator.CurrentFrame == 5, "thaw restores native clock");
+            foreach (float frozenRate in new[] { 0.001f, 0.00001f })
+            {
+                state.animator.ClipFps = 10f;
+                state.animator.clipTime = 5f;
+                state.clipFps = frozenRate;
+                plugin.ApplyEnemyBodyFrame(1, state, sprite);
+                Check(state.animator.CurrentFrame == 4 && state.animator.shownFrame == 4,
+                    "entering native frozen rate aligns a one-frame phase difference");
+                state.animator.UpdateAnimation(1f);
+                float advancing = state.animator.clipTime;
+                plugin.ApplyEnemyBodyFrame(1, state, sprite);
+                Check(advancing > 4f && advancing == state.animator.clipTime, "repeated freeze tick preserves fractional clock");
+            }
+            state.animator.CurrentClip.wrapMode = tk2dSpriteAnimationClip.WrapMode.Once;
+            state.bodyFrameRewound = true;
+            state.frameIndex = 1;
+            state.clipFps = 0.001f;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(state.animator.restarts == 1 && state.animator.CurrentFrame == 1 && state.animator.ClipFps == 0.001f,
+                "Met replays Once at latest frame and frozen rate exactly once");
+            state.animator.Stop();
+            state.animator.clipTime = 15f;
+            state.animator.ClipFps = 10f;
+            state.frameIndex = 5;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            state.clipFps = 10f;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            state.animator.UpdateAnimation(0.11f);
+            Check(state.animator.Playing && state.animator.CurrentFrame == 6 && state.animator.shownFrame == 6,
+                "Once which ended early resumes from the frozen authority frame on thaw");
+            state = State(true, 4, out sprite);
+            state.clipFps = 0.001f;
+            plugin.ApplyEnemyBodyFrame(2, state, sprite);
+            Check(state.animator.ClipFps == 10f && sprite.spriteId == 4, "Boss owns its clock during ordinary root freeze");
         }
         private static void MeduziOwnership()
         {
@@ -319,6 +382,31 @@ namespace EtgMultiplayer
             plugin.ApplyEnemyBodyFrame(1, state, sprite);
             Check(!state.actor.outline && state.animator.nativePosts == 0, "switching from idle to spawn frame 2 restores TurnOff");
         }
+        private static void FrozenSpawnOutline()
+        {
+            var plugin = new EtgMultiplayerPlugin(); tk2dBaseSprite sprite;
+            EnemyState state = BlizzbulonSpawn(4, out sprite);
+            var animator = state.animator;
+            animator.clipTime = animator.shownFrame = 4;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(!state.actor.outline, "spawn is off before freeze");
+            state.frameIndex = 6;
+            state.clipFps = 0.001f;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(animator.shownFrame == 6 && state.actor.outline && animator.nativePosts == 0,
+                "entering freeze seeks across frame 5 and restores TurnOn");
+            var frames = animator.CurrentClip.frames;
+            int reads = frames.Sum(frame => frame.triggerReads);
+            int writes = state.actor.outlineWrites;
+            for (int tick = 0; tick < 3; tick++)
+            {
+                animator.UpdateAnimation(0.1f);
+                plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            }
+            Check(animator.CurrentFrame == 6 && animator.clipTime > 6f && state.actor.outlineWrites == writes
+                && frames.Sum(frame => frame.triggerReads) == reads,
+                "stable frozen frame advances fractional time without scanning frame events");
+        }
         private static void Run(string name, Action action)
         { try { action(); Console.WriteLine("PASS " + name); } catch (Exception e) { failures++; Console.WriteLine(e.Message); } }
         public static int Main()
@@ -332,7 +420,9 @@ namespace EtgMultiplayer
             Run("changed-clip-outline", ChangeSpawnClip);
             Run("met-replay-outline", delegate { SeekSpawnOutline(true); });
             Run("clock-nudge-outline", delegate { SeekSpawnOutline(false); });
-            Console.WriteLine("BODY_ANIMATION_CLOCK cases=11 checks=" + checks + " failures=" + failures);
+            Run("gunnut-rate", GunNutRate);
+            Run("frozen-spawn-outline", FrozenSpawnOutline);
+            Console.WriteLine("BODY_ANIMATION_CLOCK cases=13 checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }
     }

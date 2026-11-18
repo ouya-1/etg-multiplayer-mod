@@ -33,6 +33,7 @@ public static class EnemyChildAnimatorWireTests
         record.scaleX = -1000;
         record.scaleY = 1000;
         record.seq = 0xFFFFFFFEu;
+        record.clipFps = 0.001f;
         return record;
     }
 
@@ -65,7 +66,7 @@ public static class EnemyChildAnimatorWireTests
             && a.clipHash == b.clipHash && a.clipIndex == b.clipIndex && a.frame == b.frame
             && a.generation == b.generation && a.x == b.x
             && a.y == b.y && a.z == b.z && a.rotation == b.rotation && a.scaleX == b.scaleX && a.scaleY == b.scaleY
-            && a.seq == b.seq;
+            && a.seq == b.seq && a.clipFps == b.clipFps;
     }
 
     private static byte[] allocationSink;
@@ -148,6 +149,16 @@ public static class EnemyChildAnimatorWireTests
             Check(BitConverter.ToInt16(data, H + 24) == -1000 && BitConverter.ToInt16(data, H + 26) == 1000,
                 "scale at +24/+26");
             Check(BitConverter.ToUInt32(data, H + 28) == 0xFFFFFFFEu, "seq at +28");
+            Check(data[H + 32] == 0x6f && data[H + 33] == 0x12 && data[H + 34] == 0x83 && data[H + 35] == 0x3a, "D2 little-endian 0.001f at +32");
+            byte[] previous = new byte[H + 32];
+            Array.Copy(data, previous, previous.Length);
+            Check(!EnemyChildAnimatorWire.Valid(previous, Revision), "compat318 D2 length rejected");
+            Check(EnemyChildAnimatorWire.MaxRecords == 32 && H + 32 * EnemyChildAnimatorWire.RecordSize == 1160, "D2 full packet size");
+            EnemyChildAnimatorWire.Record precise = full;
+            precise.clipFps = 7.123456f;
+            Check(EnemyChildAnimatorWire.TryRead(Frame(precise), 0, out read) && read.clipFps == precise.clipFps, "normal float precision");
+            precise.clipFps = float.NaN;
+            Check(Frame(precise) == null, "nonfinite speed rejected");
 
             byte[] bare = Frame(Bare());
             Check(bare != null && EnemyChildAnimatorWire.Valid(bare, Revision), "visible-only record validates");

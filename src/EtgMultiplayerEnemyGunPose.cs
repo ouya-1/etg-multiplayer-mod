@@ -29,7 +29,9 @@ namespace EtgMultiplayer
         public static void EnemyGunFlipPrefix(Gun __instance, bool flipped)
         {
             AIActor actor = __instance.CurrentOwner as AIActor;
-            if (actor == null || actor.aiShooter == null || actor.aiShooter.CurrentGun != __instance) return;
+            if (actor == null) return;
+            if ((actor.aiShooter == null || actor.aiShooter.CurrentGun != __instance)
+                && __instance.GetComponentInParent<GunHandController>() == null) return;
             EnemyGunCache(__instance).flipped = flipped;
         }
 

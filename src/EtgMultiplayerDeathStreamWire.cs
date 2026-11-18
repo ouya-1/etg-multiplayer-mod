@@ -33,7 +33,11 @@ namespace EtgMultiplayer
         public static void WriteStreamSeq(byte[] packet, uint seq)
         {
             if (packet == null || packet.Length < StreamSeqSize) return;
-            Array.Copy(BitConverter.GetBytes(seq), 0, packet, packet.Length - StreamSeqSize, StreamSeqSize);
+            int offset = packet.Length - StreamSeqSize;
+            packet[offset] = (byte)seq;
+            packet[offset + 1] = (byte)(seq >> 8);
+            packet[offset + 2] = (byte)(seq >> 16);
+            packet[offset + 3] = (byte)(seq >> 24);
         }
 
         public static uint ReadStreamSeq(byte[] packet)

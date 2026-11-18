@@ -24,7 +24,7 @@ $input = Join-Path $out 'CaptureMethods.cs'
 [IO.File]::WriteAllText($input, 'using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($members -join "`n") + '} }', [Text.UTF8Encoding]::new($false))
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $exe = Join-Path $out 'EnemyShardZeroCaptureTests.exe'
-& $csc -nologo -noconfig -codepage:65001 -langversion:5 "-out:$exe" ("-r:" + (Join-Path (Split-Path -Parent $csc) 'System.Core.dll')) ("-r:" + (Join-Path (Split-Path -Parent $csc) 'System.dll')) $input (Join-Path $PSScriptRoot 'EnemyShardZeroCaptureTests.cs') $wireSource
+& $csc -nologo -noconfig -codepage:65001 -langversion:5 "-out:$exe" ("-r:" + (Join-Path (Split-Path -Parent $csc) 'System.Core.dll')) ("-r:" + (Join-Path (Split-Path -Parent $csc) 'System.dll')) $input (Join-Path $PSScriptRoot 'EnemyShardZeroCaptureTests.cs') $wireSource (Join-Path $root 'src/EtgMultiplayerProjectileWire.cs')
 if ($LASTEXITCODE -ne 0) { throw 'SHARD_ZERO_COMPILE_FAILED' }
 & $exe
 if ($LASTEXITCODE -ne 0) { throw 'SHARD_ZERO_CAPTURE_FAILED' }

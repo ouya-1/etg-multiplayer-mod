@@ -20,14 +20,14 @@ function Extract([string]$Pattern) {
 
 $stack = Extract '(?ms)^        private sealed class ReplicaGunHandStack\s*\{.*?^        \}'
 $prepare = Extract '(?ms)^        private void PrepareReplicaGunHands\(ReplicaStackView view\)\s*\{.*?^        \}'
-$apply = Extract '(?ms)^        private void ApplyReplicaGunHandControllers\(ReplicaStackView view, bool gunVisible, bool handVisible\)\s*\{.*?^        \}'
+$apply = Extract '(?ms)^        private void ApplyReplicaGunHandControllers\([^)]*\)\s*\{.*?^        \}'
 $code = 'using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' +
     $stack + [Environment]::NewLine + $prepare + [Environment]::NewLine + $apply + '} }'
 $slice = Join-Path $run 'ProductSlice.cs'
 $exe = Join-Path $run 'GunHandOutlineVisibilityTests.exe'
 [IO.File]::WriteAllText($slice, $code)
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$compileOutput = & $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $slice $fixture 2>&1 | Out-String
+$compileOutput = & $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $slice $fixture (Join-Path $project 'src/EtgMultiplayerEnemyGunPoseWire.cs') 2>&1 | Out-String
 $compileExit = $LASTEXITCODE
 [IO.File]::WriteAllText((Join-Path $run 'compile.log'), $compileOutput)
 if ($compileExit -ne 0) { throw "GunHand outline compilation failed; see $run/compile.log" }
@@ -40,7 +40,7 @@ if ($bodyStart -lt 0) { throw 'TickReplicaStackBody not found' }
 $bodyEnd = $text.IndexOf("`n        private ", $bodyStart + 1)
 if ($bodyEnd -lt 0) { $bodyEnd = $text.Length }
 $body = $text.Substring($bodyStart, $bodyEnd - $bodyStart)
-$applyAt = $body.IndexOf('ApplyReplicaGunHandControllers(view, gunVisible, handVisible);')
+$applyAt = $body.IndexOf('ApplyReplicaGunHandControllers(view, st.gunPose, visible, gunVisible, handVisible);')
 $gateAt = $body.IndexOf('if (view.primed && view.stackVisible == visible')
 if ($applyAt -lt 0) { throw 'GUNHAND-OUTLINE-ORDER FAIL follow call missing from TickReplicaStackBody' }
 if ($gateAt -lt 0) { throw 'GUNHAND-OUTLINE-ORDER FAIL stable-visibility gate missing' }

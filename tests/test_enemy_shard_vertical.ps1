@@ -34,7 +34,7 @@ $methods='using System; using System.Collections.Generic; using UnityEngine; nam
 $file=Join-Path $out 'ShardVerticalMethods.cs';[IO.File]::WriteAllText($file,$methods,[Text.UTF8Encoding]::new($false))
 $csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe';$exe=Join-Path $out 'EnemyShardVerticalTests.exe'
 $boostFile=Join-Path $SourceDirectory 'EtgMultiplayerEnemyDeathDropWire.cs'
-& $csc -nologo -noconfig -codepage:65001 -langversion:5 "-out:$exe" "-r:System.dll" "-r:System.Core.dll" $file $boostFile (Join-Path $PSScriptRoot 'EnemyShardVerticalTests.cs')
+& $csc -nologo -noconfig -codepage:65001 -langversion:5 "-out:$exe" "-r:System.dll" "-r:System.Core.dll" $file $boostFile (Join-Path $PSScriptRoot 'EnemyShardVerticalTests.cs') (Join-Path $root 'src/EtgMultiplayerProjectileWire.cs')
 if($LASTEXITCODE -ne 0){throw 'SHARD_VERTICAL_COMPILE_FAILED'}
 & $exe
 if($LASTEXITCODE -ne 0){throw 'SHARD_VERTICAL_TEST_FAILED'}
