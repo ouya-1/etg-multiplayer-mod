@@ -14,10 +14,18 @@ namespace UnityEngine
     }
 }
 public sealed class HealthHaver { public bool HasHealthBar; }
+public sealed class AIAnimator
+{
+    public bool enabled, idle;
+    public string OverrideIdleAnimation, OverrideMoveAnimation;
+    public bool IsIdle() { return idle; }
+}
 public sealed class AIActor
 {
     public object gameObject = new object(); public HealthHaver healthHaver = new HealthHaver();
     public tk2dSpriteAnimator animator;
+    public AIAnimator aiAnimator;
+    public tk2dSpriteAnimator spriteAnimator { get { return animator; } }
     public T GetComponent<T>() where T : class { return animator as T; }
     public T GetComponentInChildren<T>() where T : class { return animator as T; }
     public int GetInstanceID() { return GetHashCode(); }
@@ -27,7 +35,7 @@ public sealed class tk2dSpriteAnimationFrame { public tk2dSpriteCollectionData s
 public sealed class tk2dSpriteAnimationClip
 {
     public enum WrapMode { Loop, PingPong, Once }
-    public tk2dSpriteAnimationFrame[] frames; public float fps = 10f; public WrapMode wrapMode;
+    public tk2dSpriteAnimationFrame[] frames; public float fps = 10f; public WrapMode wrapMode; public string name;
 }
 public sealed class tk2dSpriteAnimation { public tk2dSpriteAnimationClip[] clips; }
 public sealed class tk2dBaseSprite
@@ -39,6 +47,7 @@ public sealed class tk2dSpriteAnimator
 {
     public object gameObject; public tk2dSpriteAnimation Library; public tk2dSpriteAnimationClip CurrentClip;
     public float clipTime; public bool enabled = true; public int shownFrame;
+    public tk2dBaseSprite sprite;
     public int CurrentFrame
     {
         get
@@ -53,7 +62,15 @@ public sealed class tk2dSpriteAnimator
     public void Play(tk2dSpriteAnimationClip clip, float start, float fps, bool skipEvents = false)
     { CurrentClip = clip; clipTime = start * (fps > 0f ? fps : clip.fps); shownFrame = CurrentFrame; }
     public void SetFrame(int frame, bool events) { shownFrame = frame; }
-    public void UpdateAnimation(float dt) { clipTime += dt * CurrentClip.fps; shownFrame = CurrentFrame; }
+    public void UpdateAnimation(float dt)
+    {
+        if (!enabled) return;
+        int previous = CurrentFrame;
+        clipTime += dt * CurrentClip.fps;
+        if (CurrentFrame == previous) return;
+        shownFrame = CurrentFrame;
+        if (sprite != null) sprite.SetSprite(CurrentClip.frames[shownFrame].spriteCollection, CurrentClip.frames[shownFrame].spriteId);
+    }
 }
 namespace EtgMultiplayer
 {
@@ -63,12 +80,15 @@ namespace EtgMultiplayer
         {
             public AIActor actor; public tk2dSpriteAnimator animator; public byte clipIndex, frameIndex;
             public bool bodyFrameRewound;
+            public string guid;
             public float replicaFrameNudgeAt = -1000f;
         }
         private float replicaFrameNudgeAt = -1000f;
         private long replicaFrameNudges, replicaAnimatorEnabled, replicaAnimatorLookups, enemyBodyFrameInvalid;
         private float enemyBodyDiagAt;
+        private bool clientMeduziIntroStarted;
         private readonly HashSet<int> enemyBodyDiagReported = new HashSet<int>();
+        private const string MeduziMuzzleGuid = "c367f00240a64d5d9f3c26484dc35833";
         private void LogBoth(string text) { }
         private static int checks, failures;
         private static void Check(bool value, string label) { checks++; if (!value) throw new Exception("FAIL " + label); }
@@ -129,13 +149,57 @@ namespace EtgMultiplayer
             s.animator.UpdateAnimation(0.1f);
             Check(s.animator.CurrentFrame == 1 && s.animator.shownFrame == 1, "PingPong continues descending after correction");
         }
+        private static void MeduziOwnership()
+        {
+            UnityEngine.Time.unscaledTime = 1f;
+            EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin(); tk2dBaseSprite sprite;
+            EnemyState state = State(true, 2, out sprite);
+            state.guid = MeduziMuzzleGuid;
+            state.actor.aiAnimator = new AIAnimator { enabled = true };
+            state.animator.sprite = sprite;
+            sprite.spriteId = 10;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            state.animator.UpdateAnimation(0.01f);
+            Check(sprite.spriteId == 10 && state.animator.CurrentFrame == 10,
+                "dedicated Meduzi playback keeps displayed frame when LateUpdate does not cross a frame");
+            state.animator.UpdateAnimation(0.1f);
+            Check(sprite.spriteId == 11, "dedicated Meduzi playback advances native sprite");
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            state.animator.UpdateAnimation(0.01f);
+            Check(sprite.spriteId == 11, "old root snapshot cannot roll back the next dedicated frame");
+            state.actor.aiAnimator.idle = true;
+            state.actor.aiAnimator.OverrideIdleAnimation = "shoot_idle";
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(sprite.spriteId == 11, "an active base override retains playback");
+            state.actor.aiAnimator.OverrideIdleAnimation = null;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            state.animator.UpdateAnimation(0.1f);
+            Check(sprite.spriteId == 2 && !state.animator.enabled && !state.actor.aiAnimator.enabled,
+                "ended action returns body to snapshots without a late idle write");
+            plugin.clientMeduziIntroStarted = true;
+            state.animator.enabled = true;
+            state.animator.CurrentClip.name = "intro";
+            sprite.spriteId = 9;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(sprite.spriteId == 9 && state.animator.enabled, "sprite-only intro retains its own frame");
+            plugin.clientMeduziIntroStarted = false;
+            state.actor.aiAnimator.enabled = false;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(sprite.spriteId == 2, "Meduzi without dedicated animator retains root sprite presentation");
+            state.actor.aiAnimator.enabled = true;
+            state.guid = "another-boss";
+            sprite.spriteId = 10;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(sprite.spriteId == 2, "other Boss root presentation stays authoritative");
+        }
         private static void Run(string name, Action action)
         { try { action(); Console.WriteLine("PASS " + name); } catch (Exception e) { failures++; Console.WriteLine(e.Message); } }
         public static int Main()
         {
             Run("corrected-clock", CorrectHead); Run("per-entity-clocks", IndependentClocks); Run("unchanged-branches", ExistingBranches);
             Run("pingpong-direction", PingPongDirection);
-            Console.WriteLine("BODY_ANIMATION_CLOCK cases=4 checks=" + checks + " failures=" + failures);
+            Run("meduzi-dedicated-ownership", MeduziOwnership);
+            Console.WriteLine("BODY_ANIMATION_CLOCK cases=5 checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }
     }

@@ -49,7 +49,23 @@ public sealed class tk2dSprite : tk2dBaseSprite
     public bool usesOverrideMaterial, GenerateUV2;
     public int builds;
     public void ForceBuild() { builds++; }
+    public bool FlipX, FlipY;
+    public Color32 color;
+    public float HeightOffGround, attachedZ, attachedY;
+    public bool attachedPerpendicular;
+    public Material rebuildMaterial;
+    private bool perpendicular;
+    public bool IsPerpendicular
+    {
+        get { return perpendicular; }
+        set { perpendicular = value; ForceBuild(); if (!usesOverrideMaterial) renderer.sharedMaterial = rebuildMaterial; }
+    }
+    public void UpdateZDepthAttached(float depth, float y, bool upright)
+    { attachedZ = depth; attachedY = y; attachedPerpendicular = upright; }
 }
+
+public struct Position { public float y, z; }
+public struct Color32 { public Color32(byte red, byte green, byte blue, byte alpha) { } }
 
 public partial class EtgMultiplayerPlugin
 {
@@ -181,6 +197,24 @@ public partial class EtgMultiplayerPlugin
         Check(roarSprite.renderer.material == roar.overrideColorMaterial
             && roarSprite.renderer.material.GetColor("_OverrideColor").a == 0.6f,
             "post sprite material refresh applies current alpha without enabling override");
+        roarSprite.rebuildMaterial = roarBaseline;
+        int expectedBuilds = roarSprite.builds;
+        bool previous = false;
+        Position position = new Position { y = 4f, z = 2f };
+        foreach (bool upright in new[] { false, true, true, false })
+        {
+            roarWithColor[16 + 10] = (byte)(upright ? 8 : 0);
+            position.z += 1f;
+            Array.Copy(BitConverter.GetBytes(0.25f), 0, roarWithColor, 16 + 36, 4);
+            ApplyMaterialDepthTail(roar, roarWithColor, 16, 16 + BossChildrenWire.RecordSize, position);
+            if (previous != upright) expectedBuilds++;
+            previous = upright;
+            Check(roarSprite.builds == expectedBuilds, "child rebuilds once per perpendicular transition");
+            Check(roarSprite.renderer.material == roar.overrideColorMaterial && roarSprite.renderer.material.GetColor("_OverrideColor").a == 0.6f,
+                "child override survives orientation rebuild");
+            Check(roarSprite.attachedZ == position.z + 0.25f && roarSprite.attachedY == position.y && roarSprite.attachedPerpendicular == upright,
+                "child attached depth follows every sample");
+        }
         roarWithColor = new byte[16 + BossChildrenWire.RecordSize];
         ApplyBossChildOverrideColor(roar, roarWithColor, 16);
         Check(roar.sprite.renderer.sharedMaterial == roarBaseline && roar.overrideColorMaterial == null,

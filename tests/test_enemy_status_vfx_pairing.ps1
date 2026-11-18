@@ -117,8 +117,17 @@ Check 'clear-consumes-matching-index-before-destroy' ($removeIdentifier -ge 0 -a
     $removeObject -gt $readObject -and $skipEmpty -gt $removeObject -and
     (Has-Call $removeLoop[0] 'UnityEngine.Object.Destroy(existing)'))
 $burn = One-Method $root 'TickBurningSparks'
-Check 'burning-still-consumes-fire-identifier' ((Has-If $burn '!entry.identifiers.Contains("fire")' 'continue;') -and
-    (Has-Call $burn 'StatusEffectFor("fire")'))
+$fireKinds = @($burn.DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ForStatementSyntax] -and
+    (Compact $_.Declaration) -ceq 'intfireIndex=0' -and (Compact $_.Condition) -ceq 'fireIndex<2' -and
+    $_.Incrementors.Count -eq 1 -and (Compact $_.Incrementors[0]) -ceq 'fireIndex++'
+})
+Check 'burning-consumes-active-red-and-green-fire' (
+    (Has-If $burn 'entry==null||(!entry.redFire&&!entry.greenFire)' 'continue;') -and
+    $fireKinds.Count -eq 1 -and
+    (Compact $fireKinds[0].Statement.Statements[0]) -ceq 'boolgreen=fireIndex==1;' -and
+    (Has-If $fireKinds[0] '!(green?entry.greenFire:entry.redFire)' 'continue;') -and
+    (Has-Call $fireKinds[0] 'StatusEffectFor(green?"green_fire":"fire")'))
 $drop = One-Method $root 'DropEnemyStatusVfx'
 $reset = One-Method $root 'ResetEnemyStatusState'
 Check 'drop-and-reset-retain-empty-slot-cleanup' ((Has-If $drop 'existing==null' 'continue;') -and

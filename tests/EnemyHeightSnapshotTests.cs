@@ -24,7 +24,7 @@ namespace EtgMultiplayer
             {
                 EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
                 Check(WireProtocol.Revision > 0, "protocol revision is present");
-                Check(plugin.EnemySnapshotRecordSizeForTest == 20, "record is the 16-byte legacy shape plus height");
+                Check(plugin.EnemySnapshotRecordSizeForTest == 24, "record includes body height and ordinary gun pose");
                 Check(plugin.EnemySnapshotChunkSizeForTest ==
                     (WireProtocol.MaxInnerPayload - 8) / plugin.EnemySnapshotRecordSizeForTest,
                     "chunk cap derives from the record size");
@@ -33,7 +33,7 @@ namespace EtgMultiplayer
 
                 plugin.AddSnapshotActor(17, 7f);
                 byte[] host = plugin.BroadcastAndCapture();
-                Check(host.Length == 28, "one host record builds to 28 bytes");
+                Check(host.Length == 32, "one host record builds to 32 bytes");
                 Check(host[4] == 0x10 && host[6] == 1 && host[7] == WireProtocol.Revision,
                     "header carries opcode, count and revision");
                 Check(BitConverter.ToSingle(host, 22) == 7f, "height float at record +14");
@@ -49,7 +49,7 @@ namespace EtgMultiplayer
                 plugin.AddSnapshotActor(18, 0f);
                 plugin.AddSnapshotActor(19, -1.5f);
                 byte[] mixed = plugin.BroadcastAndCapture();
-                Check(mixed.Length == 68, "three-record packet length");
+                Check(mixed.Length == 80, "three-record packet length");
                 CheckComplete(plugin, mixed, true, "mixed packet validates");
                 EnemySample[] samples = plugin.DecodeSnapshot(mixed, out decoded, out invalid, out undefinedFlags);
                 Check(decoded == 3 && invalid == 0 && undefinedFlags == 0, "mixed packet decodes");

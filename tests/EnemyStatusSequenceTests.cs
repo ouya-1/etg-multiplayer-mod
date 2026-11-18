@@ -12,12 +12,31 @@ public static class Mathf {
     public static int Clamp(int x, int low, int high) { return Math.Max(low, Math.Min(high, x)); }
 }
 public sealed class HealthHaver { public bool IsDead; }
-public struct Vector3 { public float z; }
-public struct Vector2 { public Vector3 ToVector3ZUp(float z) { return new Vector3 { z = z }; } }
+public struct Vector3 {
+    public float x, y, z;
+    public Vector2 XY() { return new Vector2 { x=x, y=y }; }
+}
+public struct Vector2 {
+    public float x, y;
+    public Vector3 ToVector3ZUp(float z) { return new Vector3 { x=x, y=y, z=z }; }
+    public Vector2 Quantize(float step) { return new Vector2 { x=(float)Math.Round(x/step)*step, y=(float)Math.Round(y/step)*step }; }
+    public static implicit operator Vector3(Vector2 value) { return value.ToVector3ZUp(0); }
+}
 public sealed class Transform { public Vector3 position; }
-public sealed class GameObject { public Transform transform = new Transform(); }
-public sealed class Sprite { public Vector2 WorldTopCenter; }
+public sealed class GameObject {
+    public Transform transform = new Transform();
+    public T GetComponent<T>() where T : class { return null; }
+}
+public sealed class Renderer { public bool enabled; }
+public sealed class tk2dBaseSprite { public Renderer renderer = new Renderer(); public void UpdateZDepth() { } }
+public sealed class GameActorEffect { public bool PlaysVFXOnActor; }
+public sealed class PixelCollider { public Vector2 UnitBottomCenter, UnitTopCenter; }
+public sealed class SpecRigidbody { public PixelCollider HitboxPixelCollider; }
+public sealed class Sprite { public Vector2 WorldTopCenter; public void UpdateZDepth() { } }
 public sealed class AIActor {
+    public Transform transform = new Transform();
+    public SpecRigidbody specRigidbody;
+    public bool IsGone;
     public Sprite sprite = new Sprite();
     public HealthHaver healthHaver = new HealthHaver();
     public byte flags;
@@ -26,7 +45,11 @@ public sealed class AIActor {
 // WireProtocol constants are copied from the candidate declarations by the runner.
 public partial class EtgMultiplayerPlugin {
     private sealed class EnemyState { public AIActor actor; }
-    private sealed class EnemyStatusVfx { public GameObject stunVfx; }
+    private sealed class EnemyStatusVfx {
+        public GameObject stunVfx;
+        public readonly List<GameObject> objects = new List<GameObject>();
+        public readonly List<string> identifiers = new List<string>();
+    }
     private readonly Dictionary<int, EnemyStatusVfx> enemyStatusVfxByEntity = new Dictionary<int, EnemyStatusVfx>();
     private bool sessionStarted = true, hosting, enemyStatusActive;
     private const byte ProtocolRevision = 94;
@@ -45,6 +68,7 @@ public partial class EtgMultiplayerPlugin {
     private void BroadcastWorldPacket(byte[] data) { sent.Add(data); }
     private void ResetEnemyStatusState() { throw new Exception("unexpected session reset"); }
     private void TickBurningSparks(float dt) { }
+    private static GameActorEffect StatusEffectFor(string identifier) { return null; }
     private void TickEnemyFlash(float dt) { } // Material timeline is intentionally outside this wire test.
     private void LogBoth(string message) { }
     private static void ReadEnemyStatus(AIActor actor, out byte flags, out Color tint) { flags=actor.flags; tint=actor.tint; }

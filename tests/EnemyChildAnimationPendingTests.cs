@@ -95,8 +95,10 @@ namespace EtgMultiplayer
         private int hostFloorCounter;
         private sealed class EnemyState { public AIActor actor; public string guid; public int floor; }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
-        private bool BroadcastWorldPacket(byte[] packet) { throw new NotSupportedException("host path not tested"); }
-        private void LogBoth(string line) { throw new NotSupportedException("logging path not tested"); }
+        private readonly List<byte[]> hostPackets = new List<byte[]>();
+        private readonly List<string> logLines = new List<string>();
+        private bool BroadcastWorldPacket(byte[] packet) { hostPackets.Add(packet); return true; }
+        private void LogBoth(string line) { logLines.Add(line); }
 
         private static int checks, failed;
         private static void Check(bool condition, string message)
@@ -379,6 +381,139 @@ namespace EtgMultiplayer
             Check(p.enemyChildPoseApplied[key].frame == 7 && p.enemyChildPoseApplied[key].clipResolved,
                 "Dynamite diagnostic records received frame and actual lookup");
         }
+        private static EtgMultiplayerPlugin CoalHost()
+        {
+            UnityEngine.Time.unscaledTime = 10f;
+            UnityEngine.Time.unscaledDeltaTime = 10f;
+            return new EtgMultiplayerPlugin { hosting = true, sessionStarted = true, hostFloorCounter = 7 };
+        }
+        private static AIActor HostActor(EtgMultiplayerPlugin host, ushort id, string clipName)
+        {
+            AIActor actor = Actor(clipName);
+            tk2dSpriteAnimator eyes = actor.controller.eyes;
+            eyes.CurrentClip = clipName == null ? null : eyes.Library.clips[0];
+            eyes.clipTime = 7f;
+            eyes.gameObject.SetActive(clipName != null);
+            eyes.transform.localPosition = new UnityEngine.Vector3(id + 0.25f, -id - 0.5f, 3f);
+            eyes.transform.localEulerAngles = new UnityEngine.Vector3(4f, 5f, id + 12.5f);
+            eyes.transform.localScale = new UnityEngine.Vector3(0.75f, 1.5f, 6f);
+            host.enemyStates[id] = new EnemyState { actor = actor, guid = EnemyChildAnimationWire.CoalGuid, floor = 7 };
+            return actor;
+        }
+        private static void BroadcastCoal(EtgMultiplayerPlugin host, params ushort[] ids)
+        {
+            List<KeyValuePair<int, EnemyState>> alive = new List<KeyValuePair<int, EnemyState>>();
+            foreach (ushort id in ids) alive.Add(new KeyValuePair<int, EnemyState>(id, host.enemyStates[id]));
+            host.BroadcastEnemyChildAnimation(alive);
+        }
+        private static EnemyChildAnimationWire.Record HostRecord(byte[] packet, int index,
+            ushort id, uint seq, ushort frame, string clipName)
+        {
+            Check(EnemyChildAnimationWire.Validate(packet, ProtocolRevision), "host packet validates");
+            EnemyChildAnimationWire.Record record = new EnemyChildAnimationWire.Record();
+            Check(EnemyChildAnimationWire.ReadRecord(packet, index, record),
+                "host ReadRecord accepts id=" + id + " flags=" + record.flags + " nameLength=" + record.nameLength);
+            Check(EnemyChildAnimationWire.ValidateRecord(record), "host record validates");
+            byte flags = clipName == null ? EnemyChildAnimationWire.FlagPoseValid : EnemyChildAnimationWire.KnownFlags;
+            Check(record.id == id && record.slot == EnemyChildAnimationWire.SlotEyes && record.flags == flags,
+                "host current id/slot/flags");
+            Check(record.seq == seq && record.frame == frame, "host per-entity seq/current frame");
+            Check(record.nameLength == (clipName == null ? 0 : clipName.Length)
+                && EnemyChildAnimationWire.ReadName(record) == (clipName ?? String.Empty), "host current name/length");
+            for (int nameIndex = 0; nameIndex < record.name.Length; nameIndex++)
+                Check(record.name[nameIndex] == (clipName != null && nameIndex < clipName.Length
+                    ? (byte)clipName[nameIndex] : (byte)0), "host name content/padding " + nameIndex);
+            Check(record.x == id + 0.25f && record.y == -id - 0.5f && record.rotZ == id + 12.5f
+                && record.scaleX == 0.75f && record.scaleY == 1.5f, "host sampled pose");
+            return record;
+        }
+        private static void HostClipTransitions()
+        {
+            EtgMultiplayerPlugin host = CoalHost();
+            AIActor actor = HostActor(host, 91, "abcdefghijklmnopqrstuvwx");
+            tk2dSpriteAnimator eyes = actor.controller.eyes;
+            tk2dSpriteAnimationClip shortClip = new tk2dSpriteAnimationClip { name = "on" };
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin();
+            AIActor replica = Actor("abcdefghijklmnopqrstuvwx");
+            replica.controller.eyes.Library.clips = new[] { replica.controller.eyes.Library.clips[0], shortClip };
+            client.enemyStates[91] = new EnemyState { actor = replica };
+            EnemyChildAnimationWire.Record pooled = null;
+            string[] names = { "abcdefghijklmnopqrstuvwx", null, "on" };
+            for (int sample = 0; sample < names.Length; sample++)
+            {
+                UnityEngine.Time.unscaledTime = 10f + sample;
+                if (sample == 1) { eyes.CurrentClip = null; eyes.gameObject.SetActive(false); }
+                if (sample == 2) { eyes.CurrentClip = shortClip; eyes.clipTime = 3f; eyes.gameObject.SetActive(true); }
+                BroadcastCoal(host, 91);
+                Check(host.hostPackets.Count == sample + 1, "each host sample broadcasts once");
+                EnemyChildAnimationWire.Record decoded = HostRecord(host.hostPackets[sample], 0, 91,
+                    (uint)sample + 1, (ushort)(sample == 1 ? 0 : sample == 2 ? 3 : 7), names[sample]);
+                if (pooled == null) pooled = host.enemyChildAnimationBatch[0];
+                Check(Object.ReferenceEquals(pooled, host.enemyChildAnimationBatch[0]), "same actor reuses record slot");
+                SameRecord(decoded, pooled, "sampled pool matches wire");
+                client.HandleEnemyChildAnimation(host.hostPackets[sample]);
+                Check(client.childAnimationInvalid == 0 && client.childAnimationReceived == sample + 1
+                    && client.childAnimationApplied == sample + 1, "real receiver accepts and applies host sample");
+                AppliedChildAnimation applied = client.enemyChildAnimationApplied[Key(91)];
+                Check(applied.seq == decoded.seq && applied.flags == decoded.flags && applied.frame == decoded.frame
+                    && applied.clipName == (names[sample] ?? String.Empty), "consumer keeps current sample fields");
+                Check(replica.controller.eyes.gameObject.activeSelf == (names[sample] != null)
+                    && replica.controller.eyes.transform.localPosition.x == decoded.x, "consumer applies visibility/pose");
+                if (names[sample] != null)
+                    Check(replica.controller.eyes.CurrentClip.name == names[sample]
+                        && replica.controller.eyes.CurrentFrame == decoded.frame, "consumer plays current named clip/frame");
+            }
+            Check(host.logLines.Count > 0 && host.logLines[0].StartsWith("ENEMY-CHILD-ANIM sent="),
+                "real host logging reaches capture stub");
+            Check(host.childAnimationSent == 3 && host.enemyChildAnimationViews[91].seq == 3,
+                "host commits sampled sequence");
+        }
+        private static void HostCrossInstanceReuse()
+        {
+            EtgMultiplayerPlugin host = CoalHost();
+            HostActor(host, 101, "abcdefghijklmnopqrstuvwx");
+            HostActor(host, 102, "on");
+            AIActor unlit = HostActor(host, 103, null);
+            Check(unlit.controller.eyes.CurrentClip == null && unlit.controller.eyes.playCalls == 0,
+                "unlit Coal eyes have never played");
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin();
+            ushort[][] batches = { new ushort[] { 101, 102 }, new ushort[] { 103, 101 }, new ushort[] { 102, 103 } };
+            EnemyChildAnimationWire.Record[] slots = null;
+            for (int sample = 0; sample < batches.Length; sample++)
+            {
+                UnityEngine.Time.unscaledTime = 10f + sample;
+                BroadcastCoal(host, batches[sample]);
+                Check(host.hostPackets.Count == sample + 1
+                    && host.hostPackets[sample][EnemyChildAnimationWire.CountOffset] == 2, "two Coal instances share each batch");
+                if (slots == null) slots = host.enemyChildAnimationBatch.ToArray();
+                for (int slot = 0; slot < 2; slot++)
+                {
+                    ushort id = batches[sample][slot];
+                    string name = id == 103 ? null : id == 101 ? "abcdefghijklmnopqrstuvwx" : "on";
+                    EnemyChildAnimationWire.Record decoded = HostRecord(host.hostPackets[sample], slot, id,
+                        sample == 0 || id == 103 && sample == 1 ? 1u : 2u, (ushort)(id == 103 ? 0 : 7), name);
+                    Check(Object.ReferenceEquals(slots[slot], host.enemyChildAnimationBatch[slot]),
+                        "different actors reuse same batch slot " + slot);
+                    SameRecord(decoded, slots[slot], "cross-instance pool matches wire");
+                }
+                client.HandleEnemyChildAnimation(host.hostPackets[sample]);
+                Check(client.childAnimationInvalid == 0 && client.childAnimationReceived == (sample + 1) * 2,
+                    "real handler accepts every host record into pending");
+            }
+            Check(host.enemyChildAnimationBatch.Count == 2 && host.childAnimationSent == 6,
+                "shared pool stays at two slots across six samples");
+            Check(client.enemyChildAnimationPending.Count == 3, "all three instances retain independent pending");
+            Consume(client, client.enemyChildAnimationPending[101].record);
+            Consume(client, client.enemyChildAnimationPending[102].record);
+            AIActor replica = Actor(null);
+            client.enemyStates[103] = new EnemyState { actor = replica };
+            client.ApplyPendingEnemyChildAnimation(103, replica);
+            Check(!client.enemyChildAnimationPending.ContainsKey(103)
+                && client.enemyChildAnimationAppliedSeq[Key(103)] == 2 && client.childAnimationApplied == 3,
+                "unlit instance consumes latest pending and advances watermark");
+            Check(!replica.controller.eyes.gameObject.activeSelf && replica.controller.eyes.playCalls == 0
+                && replica.controller.eyes.transform.localPosition.x == 103.25f, "unlit consumer applies visibility/pose");
+        }
         private static void Run(string name, Action body)
         {
             try { body(); Console.WriteLine("PASS " + name); }
@@ -395,8 +530,11 @@ namespace EtgMultiplayer
             Run("coal-nudge-playback-head", CoalNudgeHead);
             Run("dynamite-nudge-playback-head", PoseNudgeHead);
             Run("actual-lookup-diagnostics", AppliedDiagnostics);
+            Console.WriteLine("ENEMY_CHILD_PENDING_EXISTING cases=9 failed=" + failed + " checks=" + checks);
+            Run("host-long-no-clip-short", HostClipTransitions);
+            Run("host-cross-instance-pool-reuse", HostCrossInstanceReuse);
             Console.WriteLine("ENEMY_CHILD_PENDING " + (failed == 0 ? "PASS" : "FAIL")
-                + " cases=9 failed=" + failed + " checks=" + checks + " (offline; native Unity not run)");
+                + " cases=11 failed=" + failed + " checks=" + checks + " (offline; native Unity not run)");
             return failed == 0 ? 0 : 1;
         }
     }

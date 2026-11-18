@@ -10,7 +10,9 @@ $members = @{
     'EtgMultiplayerMod.cs' = @('EnemyState','EnemySample','HandleEnemySnap','GetEnemySample','IsEnemySampleNewer',
         'EnemySnapshotRecordSize','EnemySnapFlagFlip','EnemySnapFlagHittable','EnemySnapFlagVisible','EnemySnapFlagGunHidden',
         'EnemySnapFlagHandHidden','EnemySnapFlagGone','EnemySnapFlagInactive','EnemySnapFlagEngaged','ApplyEnemyBodyFrame',
-        'ReplicaFrameDriftMax','ReplicaFrameNudgeSeconds')
+        'ReplicaFrameDriftMax','ReplicaFrameNudgeSeconds','snapUndefinedFlagCount')
+    'EtgMultiplayerBosses.cs' = @('clientMeduziIntroStarted')
+    'EtgMultiplayerMeduziMuzzle.cs' = @('MeduziMuzzleGuid')
     'EtgMultiplayerWorld.cs' = @('PendingEnemyPose')
     'EtgMultiplayerSpectres.cs' = @('ClientSpectreView','DriveSpectreHaunt','ApplySpectreClipFrame','SetSpectreCopiesActive')
     'EtgMultiplayerEnemyChildAnimator.cs' = @('enemyChildPresentedSprites')
@@ -20,7 +22,9 @@ $slice = Join-Path $out 'Special.cs'
 & (Join-Path $project 'tools/extract_product_members.ps1') -Source $src -Out $slice -Members $members
 $exe = Join-Path $out 'AnimationSpecial.exe'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-& $compiler /nologo /utf8output /langversion:5 /codepage:65001 /nowarn:0649 "/out:$exe" $slice (Join-Path $src 'EtgMultiplayerEnemySubPartsWire.cs') (Join-Path $src 'EtgMultiplayerBossChildrenWire.cs') (Join-Path $src 'EtgMultiplayerEnemyChildPlayback.cs') (Join-Path $PSScriptRoot 'EnemyAnimationSpecialTests.cs')
+$dependencies = @('EtgMultiplayerEnemySubPartsWire.cs', 'EtgMultiplayerBossChildrenWire.cs', 'EtgMultiplayerEnemyChildPlayback.cs',
+    'EtgMultiplayerEnemyGunPoseWire.cs', 'EtgMultiplayerProjectileWire.cs') | ForEach-Object { Join-Path $src $_ }
+& $compiler /nologo /utf8output /langversion:5 /codepage:65001 /nowarn:0649 "/out:$exe" $slice @dependencies (Join-Path $PSScriptRoot 'EnemyAnimationSpecialTests.cs')
 if ($LASTEXITCODE) { throw 'Animation slice failed to compile.' }
 & $exe | Tee-Object -FilePath (Join-Path $out 'checks.txt')
 exit $LASTEXITCODE

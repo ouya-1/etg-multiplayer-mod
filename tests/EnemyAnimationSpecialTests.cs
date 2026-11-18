@@ -32,11 +32,19 @@ public class AIActor
 {
     public GameObject gameObject = new GameObject(); public Transform transform = new Transform(); public HealthHaver healthHaver = new HealthHaver();
     public tk2dSpriteAnimator animator;
+    public tk2dSpriteAnimator spriteAnimator { get { return animator; } }
+    public AIAnimator aiAnimator;
     public T GetComponent<T>() where T : class { return animator as T; }
     public T GetComponentInChildren<T>() where T : class { return animator as T; }
     public int GetInstanceID() { return GetHashCode(); }
 }
-public class AIAnimator : AIActor { public tk2dBaseSprite sprite = new tk2dBaseSprite(); }
+public class AIAnimator : AIActor
+{
+    public tk2dBaseSprite sprite = new tk2dBaseSprite();
+    public bool enabled, idle;
+    public string OverrideIdleAnimation, OverrideMoveAnimation;
+    public bool IsIdle() { return idle; }
+}
 public class AIShooter { }
 public class SpectreTeleportBehavior { public float HauntDistance = 5f; }
 public static class BraveMathCollege
@@ -49,7 +57,7 @@ public class tk2dSpriteAnimationFrame { public tk2dSpriteCollectionData spriteCo
 public class tk2dSpriteAnimationClip
 {
     public enum WrapMode { Loop, Once, PingPong, RandomFrame, LoopSection, RandomLoop, LoopFidget }
-    public WrapMode wrapMode; public tk2dSpriteAnimationFrame[] frames; public int loopStart; public float fps = 10f;
+    public WrapMode wrapMode; public tk2dSpriteAnimationFrame[] frames; public int loopStart; public float fps = 10f; public string name;
 }
 public class tk2dSpriteAnimation { public tk2dSpriteAnimationClip[] clips; }
 public class tk2dBaseSprite

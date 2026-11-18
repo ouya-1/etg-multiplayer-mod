@@ -13,7 +13,6 @@ namespace EtgMultiplayer
             public AIActor actor;
             public AIAnimator animator;
             public string name;
-            public bool cancelled, observed;
             public float facing;
             public bool facingKnown, lockFacing;
             public float tracedAt = -100f;
@@ -147,8 +146,7 @@ namespace EtgMultiplayer
             SendMeduziAnimation(id, kind, suppressHitStates ? 1 : 0, 0f, name);
             MeduziBodyReplay replay;
             if (!meduziBodyReplays.TryGetValue(id, out replay)) meduziBodyReplays[id] = replay = new MeduziBodyReplay();
-            replay.actor = actor; replay.animator = animator; replay.name = name; replay.cancelled = cancelled;
-            replay.observed = false;
+            replay.actor = actor; replay.animator = animator; replay.name = name;
             LogBoth("meduzi body host call id=" + id + " kind=" + kind + " name=" + name
                 + " behavior=" + scope.behavior
                 + " facing=" + animator.FacingDirection.ToString("F3") + " locked=" + (animator.LockFacingDirection ? 1 : 0));
@@ -167,7 +165,7 @@ namespace EtgMultiplayer
                 SendMeduziAnimation(id, MeduziPresentationWire.BodyFacing, prior.locked ? 1 : 0, prior.angle, null);
             }
             MeduziBodyReplay replay;
-            if (meduziBodyReplays.TryGetValue(id, out replay) && replay.actor == actor
+            if (MeduziAnimationTraceEnabled && meduziBodyReplays.TryGetValue(id, out replay) && replay.actor == actor
                 && Time.unscaledTime - replay.tracedAt >= .05f)
             {
                 replay.tracedAt = Time.unscaledTime;
@@ -261,6 +259,7 @@ namespace EtgMultiplayer
                     if (key != 0 && name == null) { MeduziBodyMissing(id, kind, key); return; }
                     if (kind == MeduziPresentationWire.BodyIdleOverride) animator.OverrideIdleAnimation = name;
                     else animator.OverrideMoveAnimation = name;
+                    if (name != null) { animator.enabled = true; actor.spriteAnimator.enabled = true; }
                 }
                 else if (kind == MeduziPresentationWire.BodyEnd)
                 {
@@ -271,7 +270,6 @@ namespace EtgMultiplayer
                         if (name == null) { MeduziBodyMissing(id, kind, key); return; }
                         animator.EndAnimationIf(name);
                     }
-                    replay.observed = false;
                     LogBoth("meduzi body client end id=" + id + " key=" + key);
                 }
                 else
@@ -287,7 +285,7 @@ namespace EtgMultiplayer
                         : animator.PlayUntilCancelled(name, suppress);
                     if (!played || MeduziBodyClip(animator, name, replay.facingKnown ? replay.facing : animator.FacingDirection) == null)
                     { MeduziBodyMissing(id, kind, key); return; }
-                    replay.name = name; replay.cancelled = (flags & 2) == 0; replay.observed = false;
+                    replay.name = name;
                     LogBoth("meduzi body client call id=" + id + " kind=" + kind + " name=" + name
                         + " facing=" + animator.FacingDirection.ToString("F3") + " locked=" + (animator.LockFacingDirection ? 1 : 0));
                 }
@@ -321,14 +319,13 @@ namespace EtgMultiplayer
                 for (int i = 0; i < meduziAnimationExpired.Count; i++) meduziPendingBody.Remove(meduziAnimationExpired[i]);
                 meduziAnimationExpired.Clear();
             }
-            if (hosting) return;
+            if (hosting || !MeduziAnimationTraceEnabled) return;
             foreach (KeyValuePair<int, MeduziBodyReplay> entry in meduziBodyReplays)
             {
                 MeduziBodyReplay replay = entry.Value;
                 AIActor actor = replay.actor;
                 if (actor == null || replay.animator == null || string.IsNullOrEmpty(replay.name)) continue;
                 bool playing = replay.animator.IsPlaying(replay.name);
-                if (playing) replay.observed = true;
                 if (Time.unscaledTime - replay.tracedAt >= .05f)
                 {
                     replay.tracedAt = Time.unscaledTime;

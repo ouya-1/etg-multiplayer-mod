@@ -8,6 +8,8 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const byte MsgMeduziAnimation = MeduziPresentationWire.AnimationMessage;
+        private static readonly bool MeduziAnimationTraceEnabled =
+            Environment.GetEnvironmentVariable("ETGM_MEDUZI_ANIMATION_TRACE") == "1";
         private sealed class MeduziAnimationSample
         {
             public int kind, direction;
@@ -148,8 +150,9 @@ namespace EtgMultiplayer
             if (kind >= MeduziPresentationWire.BodyCancelled)
                 Array.Copy(BitConverter.GetBytes(string.IsNullOrEmpty(name) ? 0u : BossChildrenWire.Key(name)), 0, packet, 20, 4);
             BroadcastWorldPacket(packet);
-            LogBoth("meduzi animation host id=" + id + " kind=" + kind + " direction=" + direction
-                + " name=" + (name ?? "-") + " time=" + time.ToString("F4"));
+            if (kind != MeduziPresentationWire.UnityAnimation || MeduziAnimationTraceEnabled)
+                LogBoth("meduzi animation host id=" + id + " kind=" + kind + " direction=" + direction
+                    + " name=" + (name ?? "-") + " time=" + time.ToString("F4"));
         }
 
         private void HandleMeduziAnimation(byte[] packet)
@@ -216,8 +219,9 @@ namespace EtgMultiplayer
                     GameObject target = animation.gameObject;
                     state.clip.SampleAnimation(target, sample.time);
                     sample.applied = true;
-                    LogBoth("meduzi animation client kind=unity name=" + name
-                        + " clip=" + state.clip.name + " object=" + target.name + " time=" + sample.time.ToString("F4"));
+                    if (MeduziAnimationTraceEnabled)
+                        LogBoth("meduzi animation client kind=unity name=" + name
+                            + " clip=" + state.clip.name + " object=" + target.name + " time=" + sample.time.ToString("F4"));
                     TraceMeduziUnityPose(id, target, name, sample.time);
                 }
                 else
@@ -272,7 +276,7 @@ namespace EtgMultiplayer
                     bool playing = animator != null && animator.IsPlaying(sample.name);
                     if (sample.applied && clip == sample.name) sample.observedClip = true;
                     if (sample.applied && sample.observedClip && !playing) sample.completed = true;
-                    if (Time.unscaledTime - sample.lastTraceAt >= 0.05f)
+                    if (MeduziAnimationTraceEnabled && Time.unscaledTime - sample.lastTraceAt >= 0.05f)
                     {
                         sample.lastTraceAt = Time.unscaledTime;
                         LogMeduziBodyFrame(id, actor, sample, playing);
@@ -287,12 +291,14 @@ namespace EtgMultiplayer
 
         private void LogMeduziBodyFrame(int id, AIActor actor, MeduziAnimationSample sample)
         {
+            if (!MeduziAnimationTraceEnabled) return;
             bool playing = sample.kind != 0 && actor.spriteAnimator != null && actor.spriteAnimator.IsPlaying(sample.name);
             LogMeduziBodyFrame(id, actor, sample, playing);
         }
 
         private void LogMeduziBodyFrame(int id, AIActor actor, MeduziAnimationSample sample, bool playing)
         {
+            if (!MeduziAnimationTraceEnabled) return;
             tk2dSpriteAnimator animator = actor.spriteAnimator;
             string clip = animator != null && animator.CurrentClip != null ? animator.CurrentClip.name : "-";
             int frame = -1;
@@ -321,6 +327,7 @@ namespace EtgMultiplayer
 
         private void TraceMeduziUnityPose(int id, GameObject root, string name, float time)
         {
+            if (!MeduziAnimationTraceEnabled) return;
             // The observation is taken after the original/replayed SampleAnimation call.  It
             // identifies actual changed child transforms, not just a clip name on the wire.
             Transform[] children = root.GetComponentsInChildren<Transform>(true);

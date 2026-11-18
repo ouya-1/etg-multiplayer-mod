@@ -55,7 +55,7 @@ namespace EtgMultiplayer
         private static int deathDropTraceMode = -1;
         private int deathDropTraceLines;
 
-        private static bool DeathDropTraceAll()
+        private bool CanTraceDeathDrop()
         {
             if (deathDropTraceMode < 0)
             {
@@ -64,13 +64,11 @@ namespace EtgMultiplayer
                 catch (Exception) { value = null; }
                 deathDropTraceMode = value == "1" ? 1 : 0;
             }
-            return deathDropTraceMode == 1;
+            return deathDropTraceMode == 1 && deathDropTraceLines < 4096;
         }
 
         private void DeathDropTrace(string line)
         {
-            if (!DeathDropTraceAll()) return;
-            if (deathDropTraceLines >= 4096) return;
             deathDropTraceLines++;
             LogBoth("[death-drop] " + line);
         }
@@ -190,7 +188,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.hosting || !deathDropHooksReady || __instance == null) return;
-            if (DeathDropTraceAll())
+            if (plugin.CanTraceDeathDrop())
                 plugin.DeathDropTrace("launch-enter component=" + __instance.gameObject.name
                     + " hframe=" + Time.frameCount + " tc=" + DeathDropClock());
             plugin.BeginDebrisCapture();
@@ -451,7 +449,7 @@ namespace EtgMultiplayer
                 int liveId = id;
                 // 死亡动画事件晚于活体表移除，仍用同一具身体已登记的死亡归属。
                 if (id < 0) id = DeathDropIdForInstance(actor.gameObject.GetInstanceID());
-                if (DeathDropTraceAll())
+                if (CanTraceDeathDrop())
                     DeathDropTrace("launch-exit component=" + launcher.gameObject.name
                         + " instance=" + actor.gameObject.GetInstanceID() + " liveId=" + liveId + " id=" + id
                         + " hframe=" + Time.frameCount + " tc=" + DeathDropClock());
@@ -574,10 +572,11 @@ namespace EtgMultiplayer
         {
             deathDropCaptured++;
             deathDropBatch.Add(record);
-            DeathDropTrace("tx id=" + record.id + " guid=" + DeathDropGuidFor(record.id)
-                + " kind=" + DeathDropKindName(record.kind) + "(" + record.kind + ")"
-                + " index=" + record.index + " hframe=" + record.hostFrame
-                + " tc=" + DeathDropClock());
+            if (CanTraceDeathDrop())
+                DeathDropTrace("tx id=" + record.id + " guid=" + DeathDropGuidFor(record.id)
+                    + " kind=" + DeathDropKindName(record.kind) + "(" + record.kind + ")"
+                    + " index=" + record.index + " hframe=" + record.hostFrame
+                    + " tc=" + DeathDropClock());
             if (deathDropBatch.Count >= EnemyDeathDropWire.ChunkMax) FlushDeathDropBatch();
         }
 
@@ -627,11 +626,12 @@ namespace EtgMultiplayer
                 }
                 deathDropReceived++;
                 bool replayed = ReplayDeathDrop(record, true);
-                DeathDropTrace("rx id=" + record.id + " guid=" + DeathDropGuidFor(record.id)
-                    + " kind=" + DeathDropKindName(record.kind) + "(" + record.kind + ")"
-                    + " index=" + record.index + " hframe=" + record.hostFrame
-                    + " ok=" + (replayed ? 1 : 0) + " pending=" + (replayed ? 0 : 1)
-                    + " tc=" + DeathDropClock());
+                if (CanTraceDeathDrop())
+                    DeathDropTrace("rx id=" + record.id + " guid=" + DeathDropGuidFor(record.id)
+                        + " kind=" + DeathDropKindName(record.kind) + "(" + record.kind + ")"
+                        + " index=" + record.index + " hframe=" + record.hostFrame
+                        + " ok=" + (replayed ? 1 : 0) + " pending=" + (replayed ? 0 : 1)
+                        + " tc=" + DeathDropClock());
                 if (!replayed)
                 {
                     if (deathDropPending.Count >= EnemyDeathDropWire.PendingMax)
@@ -811,11 +811,14 @@ namespace EtgMultiplayer
                 {
                     // 迟到的重放也要留一行：票面判据是「脱落阶段什么时候真的开始」，
                     // 只记首次尝试会把「等了 N 帧才落地」写成「当场没落地」。
-                    EnemyDeathDropWire.Record late = deathDropPending[i];
-                    DeathDropTrace("rx-late id=" + late.id + " guid=" + DeathDropGuidFor(late.id)
-                        + " kind=" + DeathDropKindName(late.kind) + "(" + late.kind + ")"
-                        + " index=" + late.index + " hframe=" + late.hostFrame
-                        + " ok=1 pending=0 tc=" + DeathDropClock());
+                    if (CanTraceDeathDrop())
+                    {
+                        EnemyDeathDropWire.Record late = deathDropPending[i];
+                        DeathDropTrace("rx-late id=" + late.id + " guid=" + DeathDropGuidFor(late.id)
+                            + " kind=" + DeathDropKindName(late.kind) + "(" + late.kind + ")"
+                            + " index=" + late.index + " hframe=" + late.hostFrame
+                            + " ok=1 pending=0 tc=" + DeathDropClock());
+                    }
                     deathDropPending.RemoveAt(i);
                     deathDropPendingAt.RemoveAt(i);
                 }

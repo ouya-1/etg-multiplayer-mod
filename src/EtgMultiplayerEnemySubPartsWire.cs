@@ -189,7 +189,7 @@ namespace EtgMultiplayer
             if (count <= 0 || count > MaxRecords) return null;
             if (start < 0 || start + count > records.Count) return null;
             byte[] packet = new byte[HeaderSize + RecordSize * count];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            ProjectileWire.WriteUInt32(packet, 0, WireProtocol.Magic);
             packet[4] = Message;
             packet[ReservedOffset] = 0;
             packet[CountOffset] = (byte)count;
@@ -199,18 +199,18 @@ namespace EtgMultiplayer
                 int off = HeaderSize + i * RecordSize;
                 Record record = records[start + i];
                 if (record == null) return null;
-                Array.Copy(BitConverter.GetBytes(record.id), 0, packet, off + IdOffset, 2);
+                ProjectileWire.WriteUInt16(packet, off + IdOffset, record.id);
                 packet[off + PartOffset] = record.part;
                 packet[off + FlagsOffset] = (byte)(record.flags & KnownFlags);
-                Array.Copy(BitConverter.GetBytes(record.clipKey), 0, packet, off + ClipKeyOffset, 4);
-                Array.Copy(BitConverter.GetBytes(record.frame), 0, packet, off + FrameOffset, 2);
-                Array.Copy(BitConverter.GetBytes(record.spriteId), 0, packet, off + SpriteIdOffset, 2);
-                Array.Copy(BitConverter.GetBytes(record.x), 0, packet, off + PosXOffset, 2);
-                Array.Copy(BitConverter.GetBytes(record.y), 0, packet, off + PosYOffset, 2);
-                Array.Copy(BitConverter.GetBytes(record.angle), 0, packet, off + AngleOffset, 2);
-                Array.Copy(BitConverter.GetBytes(record.scaleX), 0, packet, off + ScaleXOffset, 2);
-                Array.Copy(BitConverter.GetBytes(record.scaleY), 0, packet, off + ScaleYOffset, 2);
-                Array.Copy(BitConverter.GetBytes(record.seq), 0, packet, off + SeqOffset, 4);
+                ProjectileWire.WriteUInt32(packet, off + ClipKeyOffset, record.clipKey);
+                ProjectileWire.WriteUInt16(packet, off + FrameOffset, record.frame);
+                ProjectileWire.WriteUInt16(packet, off + SpriteIdOffset, record.spriteId);
+                ProjectileWire.WriteUInt16(packet, off + PosXOffset, unchecked((ushort)record.x));
+                ProjectileWire.WriteUInt16(packet, off + PosYOffset, unchecked((ushort)record.y));
+                ProjectileWire.WriteUInt16(packet, off + AngleOffset, unchecked((ushort)record.angle));
+                ProjectileWire.WriteUInt16(packet, off + ScaleXOffset, record.scaleX);
+                ProjectileWire.WriteUInt16(packet, off + ScaleYOffset, record.scaleY);
+                ProjectileWire.WriteUInt32(packet, off + SeqOffset, record.seq);
             }
             return packet;
         }

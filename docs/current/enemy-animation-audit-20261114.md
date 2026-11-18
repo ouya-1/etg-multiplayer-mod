@@ -1,13 +1,34 @@
 # 小怪动画全链审查（2026-11-14）
 
-父票 [#928](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/928)。发现基线 b801cc46；独立修复分别基于该点、已接受 b6b1e24c 和 f0994aa6。主线已有 #932/#933/#936/#943 的源码，#944–#946 是已提交未合入候选，不以最新提交替代接纳。正式271未动；他人 codegraph.json/OFFLINE_FAST WIP不触。短 Goal/Status归合并会话，本专题只记本审查。
+父票 [#928](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/928)。2026-11-18接续基线8c255897，正常快进文档提交f35a0571（产品无差异）；wire255/compat317。11月14日原发现和失败保留，下列原PR均已通过PR968等合入，不能再按“未合候选”排期。正式271未动；他人codegraph.json/OFFLINE_FAST与历史untracked不触。
+
+## 2026-11-18接续审查
+
+按当前实现追查根快照/复制体建立与退役、专用0x1D/C3/C4/C6、通用D2与共享播放、普通AIShooter和拟态枪手、状态/Form/Keybullet/死亡碎片、Boss根与Meduzi专用交界、双子狂暴及详细诊断。对照decompiled的tk2d、GameActor、AIActor、AIAnimator、枪手/手、Bro与具名控制器；只读原版源码，不入Git。不声称逐字通读全仓全部文件或已发现所有潜在缺陷。
+
+| Issue | 确证与限定修复 | 当前证据 |
+|---|---|---|
+| #1223 | 普通状态挂件每帧取当前碰撞体上/下中心，按 1/16 量化，显隐跟随 IsGone | 修前 35 项中 8 败，修后加深度用例 38/0。序号 600 项、刷新 33 项通过，分别检出 9、8 个变异 |
+| #1224 | 四条专用Wire复用已有小端writer，取消每字段GetBytes数组 | 修前3706项8FAIL→修后3706/0；单条/满批8组仅分配返回数组，不称传输零分配或帧时收益 |
+| #1225 | C3 Tarnisher和Toadie同clip纠偏同步clipTime/贴图，保>2与0xCE脱落早退 | 原13/7保；独核补阈值3与权杖换clip后15/7→15/0；PingPong仅纠偏方向模型，不称原生续帧 |
+| #1226 | Coal记录池每拍写当前名字，无clip清空上个实体残留 | 修前新两用例ReadRecord拒绝→修后11cases/943项；旧344项保持 |
+| #1227 | 双子狂暴脸谱由墙钟改BraveTime.DeltaTime累计，保>1.5与光环 | 修前14/4→修后14/0；暂停/慢速/单次生成，仅CLR边界 |
+| #1228 | `ETGM_MEDUZI_ANIMATION_TRACE=1` 开启层级、身体帧和 Unity 逐样本明细。删去 `cancelled/observed` 两个只写字段 | 初版遗漏可视跟踪入口，再次独核发现每轮射击仍输出 60 条客机日志。真实发送与接收切片在 unset、0、1 三模式复核，修前分别 2、2、0 败，修后各 20/0 |
+| #1229 | 专用动作、基础动画覆盖和入场持有身体。动作交还后停用本地写帧，恢复根快照。移除实体时死亡演出接管 | 原 5 例 10 项中 1 败，首修 14/0。独核发现 BodyEnd 后仍错贴第 10 帧，退出回归 14 项中 1 败，修后 17/0 |
+| #963 | 旧 PR964 只交缺口文档。重开后首版枪姿态候选的 33B 记录未升 compat，独核退回 | 另树修订 24B 布局、准入与挂点缓存，结果单列 |
+
+七票修复对应 [PR #1230](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1230)。独立执行者核对已有离线结果并私有编译。Meduzi 两处退回修订后再次编译 528 源、63 资源、18 引用，0 错误、103 警告。BulletKing 原 byte 常量溢出已修，71 项通过。状态配对初跑 10 项中 1 败，修订后候选和两种负控均得到预期结果。
+
+后续可达分支包括 Cold .45 对 GunNut 根及 PhaseSpider 子动画变速、Met 同 `Once` 连发、Spectre 两具分身的 `0x81`/D2 写入、无权杖侍从的 C3 空查，以及 `Met/fire`、Shelleton 子帧音频和出生帧回调。死亡路径另见怒书尸尘、鼠王近格栅、Gull 跳过入场、碎片跨层和 Boss 子件的同值网格重建。以上均未计入本 PR 验收。C3 中途仍可见的无 clip/停播缺少实例。D2 Record 为 struct，已撤回分配误报。旧 #369/#370/#371、v7 FAIL/max12 和 #194 残差保留。实机未验，未用 WINDOW。
+
+清理：各实现者/独立执行者清自有可再生输入、EXE/DLL/编译scratch并保轻量红绿结果。codec旧pending因活跃消费者保护拒绝、Boss测试TEMP清理被自动策略拒绝均记BLOCKED，不换方式续删。当前隔离源码供PR复核保留；未触local/正式插件/游戏资源/档配置/.codegraph。
 
 ## 覆盖与诚实边界
 
 - 已审查相关源与实际Mod/World接线片段：根身体快照/可见性/复制体绑定退役、武器/枪手、激光tell/BeamHold、Spectre、0x1D Coal眼睛、0xC4 Snake/Wolf上半身、0xC6 Dynamite vfx/spark、0xC3 Tarnisher/Toadie、0xD2通用子动画、死亡头盔/debris/碎片/爆炸/粒子、状态/形态/Keybullet与音频来源。
 - 对照decompiled的tk2d Play/SetFrame/Update/事件、控制器及死亡生成合同；反编译源只读、不提交。
 - 专用/通用子动画和死亡/状态审查报告已收束；身体/武器报告仍PARTIAL，状态/Form/Keybullet与C3正常停播候选继续独立反驳。不声称逐字读完Mod/World或全项目全部文件，不用文件/断言数量当完成率。
-- Boss intro、敌弹0x30等由另一会话处理。首次宽review跑到移动中主区的挑战/钻头项，交其独立反驳，不列小怪成果、不重复改。
+- 11月14日Boss intro、敌弹0x30由当时另一会话处理；本次追加Boss动画交界和时钟审查，不重复旧弹幕或挑战/钻头修复。
 
 ## 已交修复
 
@@ -25,11 +46,10 @@
 
 专题：[禁用状态](enemy-animation-disabled-state-20261114.md)、[专用播放头](enemy-animation-playback-head-20261114.md)、[零号与批容量](enemy-animation-status-shards-20261114.md)、根动画/C3/GunHand专题在各PR中。
 
-## 仍开放，不用行政关票洗绿
+## 11月14日遗留与当前去向
 
-- #940：原生碎片/死亡debris垂直Trigger力及additionalHeightBoost被丢，静态具体验证成立；实际资源参数、兼容协议和像素证据仍缺，不仓促占reserved/改公共版本，不撤#370可见归属接受。
-- #941：确定无调用的旧爆炸消费者/清色helper、无读times/TTL退役已完成独核；实际8capture、600/9status、80wire、15grace及full全部exit0（103warnings/0errors）。三旧Scenario反射字段只作兼容，旧门不改PASS，待本票PR交付。
-- #942：状态/Form不可靠变化消息恢复、稳态颜色/Flash、Keybullet时间与shadow、C3Playing/无clip待独立反驳。枪瞄准/手持续挂点、音频双来源、Freeze/Once仅缺证登记，不按名字声称全无实现或扩罕见guard。
+- #940/PR956、#941/PR947及#948/#949/#950均已PR968合入；实际旧失败/缺证见[状态后续](enemy-animation-status-followups-20261114.md)。三旧Scenario反射字段只作兼容，旧门不改PASS。
+- #942中状态恢复、稳态颜色/Flash、Keybullet已有实现；C3Playing/无clip、音频、Freeze/Once保缺证。枪姿态改由重开#963推进，不按行政关闭称功能完成。
 
 ## 基线与历史证据
 

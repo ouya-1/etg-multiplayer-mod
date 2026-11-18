@@ -635,7 +635,7 @@ namespace EtgMultiplayer
         }
 
         // 日志为显式观测桩，不在此suite测试环境变量、写盘或原生Launch钩子。
-        private static bool DeathDropTraceAll() { return false; }
+        private bool CanTraceDeathDrop() { return false; }
         private static uint DeathDropClock() { return unchecked((uint)Environment.TickCount); }
         private void DeathDropTrace(string text) { }
 

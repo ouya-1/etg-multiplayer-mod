@@ -1,12 +1,14 @@
 #requires -Version 7.0
-param([Parameter(Mandatory)][string]$OutputDirectory)
+param(
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src')
+)
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
 if (-not [IO.Path]::IsPathFullyQualified($OutputDirectory)) { throw 'OUTPUT_MUST_BE_ABSOLUTE' }
 $out = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $out) { throw 'OUTPUT_NOT_FRESH' }
 $null = New-Item -ItemType Directory -Path $out
-$text = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerMod.cs'))
+$text = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerMod.cs'))
 $method = [regex]::Matches($text, '(?ms)^        private void ApplyEnemyBodyFrame\([^)]*\).*?^        \}')
 if ($method.Count -ne 1) { throw 'BODY_CONSUMER_NOT_UNIQUE' }
 $members = @($method[0].Value)
@@ -17,7 +19,7 @@ foreach ($name in @('ReplicaFrameDriftMax', 'ReplicaFrameNudgeSeconds')) {
 }
 $file = Join-Path $out 'BodyConsumer.cs'
 [IO.File]::WriteAllText($file, 'using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($members -join "`n") + '} }', [Text.UTF8Encoding]::new($false))
-$seekText = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerEnemyChildPlayback.cs'))
+$seekText = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerEnemyChildPlayback.cs'))
 $seek = [regex]::Matches($seekText, '(?ms)^        (?:private|internal) static void Seek\([^)]*\).*?^        \}')
 if ($seek.Count -ne 1) { throw 'BODY_SEEK_NOT_UNIQUE' }
 $seekFile = Join-Path $out 'BodySeek.cs'

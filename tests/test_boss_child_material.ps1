@@ -19,7 +19,7 @@ if (-not $body.Contains('UnityEngine.Object.Destroy(part.material)')) {
 # #623: IsPerpendicular rebuilds through ForceBuild -> UpdateMaterial, which replaces the material
 # with the shared materialInst when the copied sprite keeps OverrideMaterialMode.NONE.
 $overrideIndex = $body.IndexOf('ApplyBossChildOverrideColor(part, packet, overrideAt);', [StringComparison]::Ordinal)
-$perpendicularIndex = $body.IndexOf('sprite.IsPerpendicular = (packet[at + 10] & 8) != 0;', [StringComparison]::Ordinal)
+$perpendicularIndex = $body.IndexOf('sprite.IsPerpendicular = perpendicular;', [StringComparison]::Ordinal)
 if ($overrideIndex -lt 0 -or $perpendicularIndex -lt 0 -or $overrideIndex -lt $perpendicularIndex) {
     throw 'Override color must be applied after the last tk2d material rebuild in the tick'
 }
@@ -34,6 +34,9 @@ foreach ($name in @('AddBossCrackTexture', 'WriteBossChildMaterial', 'WriteBossC
     if ($matches.Count -ne 1) { throw "Method extraction mismatch: $name" }
     $pieces.Add($matches[0].Value)
 }
+$start = $body.IndexOf('sprite.HeightOffGround = BitConverter.ToSingle(packet, at + 36);', [StringComparison]::Ordinal)
+$end = $body.IndexOf('at = next;', $overrideIndex, [StringComparison]::Ordinal)
+$pieces.Add('private static void ApplyMaterialDepthTail(BossChildView part, byte[] packet, int at, int overrideAt, Position position) { var sprite = part.sprite;' + $body.Substring($start, $end - $start) + '}')
 $pieces.Add('}')
 $extracted = Join-Path $run 'BossChildMaterialMethods.cs'
 [IO.File]::WriteAllText($extracted, ($pieces -join "`r`n"))
