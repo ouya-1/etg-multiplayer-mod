@@ -135,11 +135,19 @@ public class tk2dBaseSprite : Component
     public Renderer renderer;
     public int spriteId;
     public float HeightOffGround;
-    public bool FlipX, FlipY, IsPerpendicular;
+    public bool FlipX, FlipY;
+    private bool perpendicular;
+    public int builds, depthUpdates;
+    public float renderedHeight;
+    public bool IsPerpendicular
+    {
+        get { return perpendicular; }
+        set { perpendicular = value; builds++; }
+    }
     public Color32 color;
     public bool usesOverrideMaterial;
     public void SetSprite(int value) { spriteId = value; }
-    public void UpdateZDepth() { }
+    public void UpdateZDepth() { depthUpdates++; renderedHeight = HeightOffGround; }
 }
 public class tk2dSprite : tk2dBaseSprite { }
 public static class ShaderCache { public static Shader Acquire(string name) { return new Shader { name = name }; } }
@@ -270,6 +278,23 @@ namespace EtgMultiplayer
         }
         public static void RunChecks()
         {
+            EtgMultiplayerPlugin parts = Ready();
+            int expectedBuilds = 0, samples = 0;
+            bool previousOrientation = false;
+            foreach (bool upright in new[] { false, true, true, false })
+            {
+                samples++;
+                byte[] packet = Packet((uint)samples, 0);
+                packet[BossPartsWire.HeaderSize + 1] = (byte)(upright ? 9 : 1);
+                Array.Copy(BitConverter.GetBytes((float)samples), 0, packet, BossPartsWire.HeaderSize + 24, 4);
+                parts.Receive(packet, samples); parts.Render(samples);
+                tk2dSprite sprite = parts.replicaBodyFrames[0].parts[0].sprite;
+                if (previousOrientation != upright) expectedBuilds++;
+                previousOrientation = upright;
+                Check(sprite.IsPerpendicular == upright && sprite.builds == expectedBuilds, "body rebuilds once per orientation transition");
+                Check(sprite.depthUpdates == samples && sprite.renderedHeight == samples, "body refreshes depth on every sample");
+                Check(sprite.usesOverrideMaterial && sprite.renderer.material.shader.name == "Sprites/Default", "body retains segment material");
+            }
             EtgMultiplayerPlugin p = Ready();
             AIActor actor = p.enemyStates[0].actor;
             actor.transform.position = new Vector3(10, 20, 20);

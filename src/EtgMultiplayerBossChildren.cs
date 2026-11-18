@@ -767,7 +767,8 @@ namespace EtgMultiplayer
                     sprite.HeightOffGround = BitConverter.ToSingle(packet, at + 36);
                     sprite.FlipX = (packet[at + 10] & 2) != 0;
                     sprite.FlipY = (packet[at + 10] & 4) != 0;
-                    sprite.IsPerpendicular = (packet[at + 10] & 8) != 0;
+                    bool perpendicular = (packet[at + 10] & 8) != 0;
+                    if (sprite.IsPerpendicular != perpendicular) sprite.IsPerpendicular = perpendicular;
                     sprite.color = new Color32(packet[at + 40], packet[at + 41], packet[at + 42], packet[at + 43]);
                     // #623: the copied RoarDummy has OverrideMaterialMode.NONE (native clears it before
                     // the death clip starts).  IsPerpendicular above rebuilds through ForceBuild ->

@@ -56,6 +56,7 @@ namespace EtgMultiplayer
         private void FlushShardBurstBatch() { }
         private void LogShardCaptureOnce(int count) { }
         private void ShardTrace(string text) { }
+        private bool CanTraceShard() { return false; }
         private string ShardGuidFor(ushort id) { return "fixture"; }
         private static uint ShardClock() { return 0; }
         private static int checks;

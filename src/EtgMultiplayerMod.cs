@@ -5366,6 +5366,7 @@ namespace EtgMultiplayer
             ClearEnemyChildAnimator();
             ClearEnemySubPartsState();
             ClearEnemyDeathDrop();
+            ClearEnemyShardFx();
             ClearEnemyForm();
             ClearStatusCrystals();
             ClearKeybulletFades();
