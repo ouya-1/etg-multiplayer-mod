@@ -1,5 +1,14 @@
 # 发布台账（RELEASES）
 
+## 2026-11-19 v0.321.0 发行候选
+
+- 0.321.0/compat321/wire255，#1256；产品基线`a301d7a3`，发行PR、tag和Gitea发布尚待完成。
+- [累计说明](RELEASE-v0.321.0.md)覆盖317以来全部动画、枪姿、帧声、死亡/光斑及成本修复；插件升级包和日期整包沿实际Release10/asset31依赖与许可。
+- 532源编译0错102警告；最终本地双包Build404/Verify396通过。[证据](evidence-release321-20261119/verification.md)。说明首版未放行保留，待最终独核及实际下载复验。
+- 正式安装仍271，发行不部署、不做实机。旧失败/partial、317发布偏差及清理BLOCKED保留，未用WINDOW。
+
+## 上一发行与历史
+
 - 仓库：http://192.168.5.4:51873/admin/etg-multiplayer-mod
 - 最新源码/测试发行 **0.317.0 / wire255 / compat317**，所有端须同为317，不能只比较内包255。**本机正式安装仍271**；本轮不替换插件或启动游戏。
 - [v0.317.0测试版](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.317.0)：Release10，draft=false/prerelease=true，tag绑定`63421607fc63ed6d8008f4fbb7c4cd96e31c7192`，已随PR1222合入main `8c255897`，两提交树相同。发行始于11-17，11-18完成回读。[累计说明](RELEASE-v0.317.0.md)、[证据](evidence-release317-20261117/verification.md)。
