@@ -47,6 +47,8 @@ public sealed class tk2dSpriteAnimator
 {
     public object gameObject; public tk2dSpriteAnimation Library; public tk2dSpriteAnimationClip CurrentClip;
     public float clipTime; public bool enabled = true; public int shownFrame;
+    public float ClipFps = 10f;
+    public bool Playing = true;
     public tk2dBaseSprite sprite;
     public int CurrentFrame
     {
@@ -58,15 +60,16 @@ public sealed class tk2dSpriteAnimator
             return phase < length ? phase : 2 * length - 2 - phase;
         }
     }
-    public void Stop() { }
+    public int restarts;
+    public void Stop() { Playing = false; }
     public void Play(tk2dSpriteAnimationClip clip, float start, float fps, bool skipEvents = false)
-    { CurrentClip = clip; clipTime = start * (fps > 0f ? fps : clip.fps); shownFrame = CurrentFrame; }
+    { if (skipEvents) restarts++; Playing = true; CurrentClip = clip; ClipFps = fps > 0f ? fps : clip.fps; clipTime = start * ClipFps; shownFrame = CurrentFrame; }
     public void SetFrame(int frame, bool events) { shownFrame = frame; }
     public void UpdateAnimation(float dt)
     {
-        if (!enabled) return;
+        if (!enabled || !Playing) return;
         int previous = CurrentFrame;
-        clipTime += dt * CurrentClip.fps;
+        clipTime += dt * ClipFps;
         if (CurrentFrame == previous) return;
         shownFrame = CurrentFrame;
         if (sprite != null) sprite.SetSprite(CurrentClip.frames[shownFrame].spriteCollection, CurrentClip.frames[shownFrame].spriteId);
@@ -81,6 +84,7 @@ namespace EtgMultiplayer
             public AIActor actor; public tk2dSpriteAnimator animator; public byte clipIndex, frameIndex;
             public bool bodyFrameRewound;
             public string guid;
+            public float clipFps = 10f;
             public float replicaFrameNudgeAt = -1000f;
         }
         private float replicaFrameNudgeAt = -1000f;
@@ -149,6 +153,61 @@ namespace EtgMultiplayer
             s.animator.UpdateAnimation(0.1f);
             Check(s.animator.CurrentFrame == 1 && s.animator.shownFrame == 1, "PingPong continues descending after correction");
         }
+        private static void GunNutRate()
+        {
+            tk2dBaseSprite sprite;
+            EnemyState state = State(false, 4, out sprite);
+            EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+            state.animator.CurrentClip = null;
+            state.clipFps = 0.001f;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(state.animator.CurrentFrame == 4 && state.animator.ClipFps == 0.001f, "changed root clip starts at authority frame and frozen rate");
+            state.animator.UpdateAnimation(1f);
+            Check(state.animator.CurrentFrame == 4, "frozen clock holds frame over one second");
+            float phase = state.animator.clipTime;
+            state.clipFps = 3.125f;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(state.animator.clipTime == phase && state.animator.ClipFps == 3.125f, "same clip updates rate without restart");
+            state.clipFps = state.animator.CurrentClip.fps;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            state.animator.UpdateAnimation(0.1f);
+            Check(state.animator.CurrentFrame == 5, "thaw restores native clock");
+            foreach (float frozenRate in new[] { 0.001f, 0.00001f })
+            {
+                state.animator.ClipFps = 10f;
+                state.animator.clipTime = 5f;
+                state.clipFps = frozenRate;
+                plugin.ApplyEnemyBodyFrame(1, state, sprite);
+                Check(state.animator.CurrentFrame == 4 && state.animator.shownFrame == 4,
+                    "entering native frozen rate aligns a one-frame phase difference");
+                state.animator.UpdateAnimation(1f);
+                float advancing = state.animator.clipTime;
+                plugin.ApplyEnemyBodyFrame(1, state, sprite);
+                Check(advancing > 4f && advancing == state.animator.clipTime, "repeated freeze tick preserves fractional clock");
+            }
+            state.animator.CurrentClip.wrapMode = tk2dSpriteAnimationClip.WrapMode.Once;
+            state.bodyFrameRewound = true;
+            state.frameIndex = 1;
+            state.clipFps = 0.001f;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(state.animator.restarts == 1 && state.animator.CurrentFrame == 1 && state.animator.ClipFps == 0.001f,
+                "Met replays Once at latest frame and frozen rate exactly once");
+            state.animator.Stop();
+            state.animator.clipTime = 15f;
+            state.animator.ClipFps = 10f;
+            state.frameIndex = 5;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            state.clipFps = 10f;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            state.animator.UpdateAnimation(0.11f);
+            Check(state.animator.Playing && state.animator.CurrentFrame == 6 && state.animator.shownFrame == 6,
+                "Once which ended early resumes from the frozen authority frame on thaw");
+            state = State(true, 4, out sprite);
+            state.clipFps = 0.001f;
+            plugin.ApplyEnemyBodyFrame(2, state, sprite);
+            Check(state.animator.ClipFps == 10f && sprite.spriteId == 4, "Boss owns its clock during ordinary root freeze");
+        }
         private static void MeduziOwnership()
         {
             UnityEngine.Time.unscaledTime = 1f;
@@ -199,7 +258,8 @@ namespace EtgMultiplayer
             Run("corrected-clock", CorrectHead); Run("per-entity-clocks", IndependentClocks); Run("unchanged-branches", ExistingBranches);
             Run("pingpong-direction", PingPongDirection);
             Run("meduzi-dedicated-ownership", MeduziOwnership);
-            Console.WriteLine("BODY_ANIMATION_CLOCK cases=5 checks=" + checks + " failures=" + failures);
+            Run("gunnut-rate", GunNutRate);
+            Console.WriteLine("BODY_ANIMATION_CLOCK cases=6 checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }
     }

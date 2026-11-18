@@ -252,7 +252,7 @@ public sealed partial class RuntimeSmokeTests : BaseUnityPlugin
         }
         Check(visibleGuns == 1, "single-gun enemy has exactly one visible gun (actual=" + visibleGuns + ")");
 
-        byte[] snap = Packet(0x10, 8 + 24);
+        byte[] snap = Packet(0x10, 8 + 28);
         snap[6] = 1;
         Put(snap, 8, BitConverter.GetBytes(id));
         Put(snap, 10, BitConverter.GetBytes((short)80));
@@ -261,7 +261,7 @@ public sealed partial class RuntimeSmokeTests : BaseUnityPlugin
         Receive(snap);
         object state = States()[(int)id];
         float lastPacket = (float)state.GetType().GetField("lastPacket").GetValue(state);
-        Check(lastPacket >= 0f, "one full 24-byte enemy record is accepted");
+        Check(lastPacket >= 0f, "one full 28-byte enemy record is accepted");
 
         byte[] remove = Packet(0x11, 11);
         remove[6] = 1;

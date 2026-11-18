@@ -156,6 +156,7 @@ namespace EtgMultiplayer
             public int id;
             public byte flags;
             public byte phase;
+            public byte gullExecutedPhase;
             public IntVector2 room;
             public float health;
             public float maximum;
@@ -492,6 +493,7 @@ namespace EtgMultiplayer
                 }
                 frame.phase = intro != null ? (byte)Convert.ToInt32(BossIntroPhase.GetValue(intro))
                     : gull != null ? (byte)(int)GullIntroPhase.GetValue(gull) : (byte)0;
+                if (gull != null && running && IsGullIntroActor(actor)) gullDispatchedPhases.TryGetValue(gull, out frame.gullExecutedPhase);
                 frame.room = actor.ParentRoom.area.basePosition;
                 // #242：客机侧的 room 判据（TickBossSync）就是拿这个值与客机玩家所在房间比较。
                 // 先把**主机自己**的三个值打出来：ParentRoom（发出去的）、actor 实际所在房间、
@@ -643,7 +645,7 @@ namespace EtgMultiplayer
                 int offset = 12 + i * BossRecordSize;
                 ProjectileWire.WriteUInt16(packet, offset, (ushort)frame.id);
                 packet[offset + 2] = frame.flags;
-                packet[offset + 3] = frame.phase;
+                packet[offset + 3] = (byte)(frame.phase | (frame.gullExecutedPhase << 4));
                 ProjectileWire.WriteUInt16(packet, offset + 4, unchecked((ushort)frame.room.x));
                 ProjectileWire.WriteUInt16(packet, offset + 6, unchecked((ushort)frame.room.y));
                 ProjectileWire.WriteSingle(packet, offset + 8, frame.health);
@@ -687,6 +689,16 @@ namespace EtgMultiplayer
                 frame.id = BitConverter.ToUInt16(packet, offset);
                 frame.flags = packet[offset + 2];
                 frame.phase = packet[offset + 3];
+                if (frame.phase > 15 && (frame.flags & 9) == 9)
+                {
+                    EnemyState owner;
+                    if (!enemyStates.TryGetValue(frame.id, out owner)) continue;
+                    if (string.Equals(owner.guid, GullEnemyGuid, StringComparison.OrdinalIgnoreCase))
+                    {
+                        frame.gullExecutedPhase = (byte)(frame.phase >> 4);
+                        frame.phase &= 15;
+                    }
+                }
                 frame.hostManualCamera = hostManualCamera;
                 frame.room = new IntVector2(BitConverter.ToInt16(packet, offset + 4), BitConverter.ToInt16(packet, offset + 6));
                 float[] values = new float[8];
@@ -717,7 +729,8 @@ namespace EtgMultiplayer
                 // v4 F.232：原生 `GenericIntroDoer` 的相位会**越过** `Cleanup(5)` 一格（`decompiled/GenericIntroDoer.cs:200`
                 // 的 `m_currentPhase++` 与 `:460` 的回钳），这里按 6 放行；否则那一帧整包被拒，同包里所有 Boss 的帧
                 // 一起停在上一包（客户端 Boss 帧"冻住"的一个可能来源，由下面的拒收计数实测）。
-                if (frame.phase > ((frame.flags & 8) != 0 ? 14 : 6) || frame.health <= 0f
+                if (frame.gullExecutedPhase > 12 || frame.gullExecutedPhase > frame.phase
+                    || frame.phase > ((frame.flags & 8) != 0 ? 14 : 6) || frame.health <= 0f
                     || frame.maximum < frame.health || frame.maximum > 1e8f || Mathf.Abs(frame.scale) > 100f
                     || frame.zoomTarget < 0.01f || frame.zoomTarget > 16f
                     || frame.zoomCurrent < 0.01f || frame.zoomCurrent > 16f
@@ -918,7 +931,6 @@ namespace EtgMultiplayer
                     DrawBossIntroActors(frame, actor);
                     ApplyMeduziVisual(frame.id, actor);
                     TrackGullFeatherPhase(frame, actor);
-                    // #80：入场脚本音效/落地震动/Boss 音乐/入场动画流（见 EtgMultiplayerGullIntroPresentation.cs）。
                     TrackGullIntroPresentation(frame, actor);
                     // 采样点在主循环里 ⇒ 非 Gatling Gull 的 boss 也进观测（用户报的 2 层 boss 此前从未被采样）。
                     BossAnimSample(frame, actor, state);
@@ -978,7 +990,8 @@ namespace EtgMultiplayer
                 // 这里只在**写进去的值变化**时记一条（有界 32 条），把实际写回的读数固定下来。
                 ReportBossZoomWrite(running.id, running.zoomTarget, running.zoomCurrent);
                 int portraitPhase = runningGull ? 12 : 3;
-                if (running.phase == portraitPhase && runningPortrait != null
+                if (running.phase == portraitPhase && (!runningGull || running.gullExecutedPhase == portraitPhase)
+                    && runningPortrait != null
                     && shownBossPortraits.Add(NetworkRoomKey(running.room)))
                 {
                     bossPortraitsShown++;
@@ -1337,11 +1350,11 @@ namespace EtgMultiplayer
         // intro (e.g. after a reconnect) starts from a clean entry.
         private void TrackGullFeatherPhase(BossFrame frame, AIActor actor)
         {
-            if ((frame.flags & 9) != 9) { bossIntroPhaseSeen.Remove(frame.id); return; }
+            if ((frame.flags & 9) != 9 || !IsGullIntroActor(actor)) { bossIntroPhaseSeen.Remove(frame.id); return; }
             byte seen;
             bool had = bossIntroPhaseSeen.TryGetValue(frame.id, out seen);
-            bossIntroPhaseSeen[frame.id] = frame.phase;
-            if (!had || seen >= GullFeatherPhase || frame.phase < GullFeatherPhase) return;
+            bossIntroPhaseSeen[frame.id] = frame.gullExecutedPhase;
+            if (!had || seen >= GullFeatherPhase || frame.gullExecutedPhase < GullFeatherPhase) return;
             ReplayGullFeatherBurst(frame.id, actor);
         }
 
@@ -1505,10 +1518,10 @@ namespace EtgMultiplayer
             tk2dSprite sprite;
             if (!bossIntroSprites.TryGetValue(id, out sprite)) return snapshot;
             snapshot = FillBossIntroSnapshot(snapshot, id, sprite);
-            byte phase;
-            if (bossIntroPhaseSeen.TryGetValue(id, out phase))
+            BossFrame frame;
+            if (bossFrames.TryGetValue(id, out frame))
             {
-                snapshot.phase = phase;
+                snapshot.phase = frame.phase;
                 snapshot.phaseTracked = true;
             }
             return snapshot;
@@ -1634,8 +1647,8 @@ namespace EtgMultiplayer
             tk2dSprite gun;
             row.gunSpriteId = bossIntroGuns.TryGetValue(bossId, out gun) && gun != null ? gun.spriteId : -1;
             row.featherCount = bossIntroFeathers.ContainsKey(bossId) ? 1 : 0;
-            byte phase;
-            row.phase = bossIntroPhaseSeen.TryGetValue(bossId, out phase) ? (int)phase : -1;
+            BossFrame frame;
+            row.phase = bossFrames.TryGetValue(bossId, out frame) ? (int)frame.phase : -1;
             row.rendererReadable = sprite.renderer != null;
             row.rendererEnabled = sprite.renderer != null && sprite.renderer.enabled;
             row.height = (int)Math.Round(sprite.GetBounds().size.y * 16f);

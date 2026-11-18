@@ -114,7 +114,7 @@ namespace EtgMultiplayer
         // 0.276.0 = **未部署**：玩家反馈币终态/图鉴/敌弹/开场与音乐失败缓存窄修；wire byte仍255。
         // 0.278.0 = 未部署：十一Past/Super原进度账，保Day kind1；wire255不变。
         // 0.281.0 = **未部署**：#940碎片/死亡附属记录携实际垂直力、高度及有符号launcher补偿；wire byte仍255。
-        public const string PluginVersion = "0.318.0";
+        public const string PluginVersion = "0.319.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -125,10 +125,10 @@ namespace EtgMultiplayer
         private const byte MsgFloorSync = 0x05;    // [8..11] int seed, [12..15] int floor number
         private const byte MsgIdentity = 0x06;     // [6] PlayableCharacters byte
         private const byte MsgLeaveSession = 0x7E;  // explicit cooperative leave
-        private const byte MsgEnemySnap = 0x10;    // host->client: [6]=count, then 24B/enemy
+        private const byte MsgEnemySnap = 0x10;    // host->client: [6]=count, then 28B/enemy
         //   记录：id u16 | x i16(1/16) | y i16(1/16) | flags u8 | clip u8 | frame u8 |
         //   shadowSprite u8 | seq u32 | height f32 | gunRotation i16(1/16 degree) |
-        //   gunFlags u8 (present/input/attachSide/FlipY/handsHigh) | gunHeightTier u8 | reserved u16
+        //   gunFlags u8 (present/input/attachSide/FlipY/handsHigh) | gunHeightTier u8 | reserved u16 | clipFps f32
         // Enemy-pose flags byte (one per record, at record offset 6).  Bits 0-2 were the
         // original three; bits 3-4 are the weapon-visibility pair and ride the same byte,
         // so this is not a layout change: an older sender never sets them, and an older
@@ -309,8 +309,8 @@ namespace EtgMultiplayer
         }
         // B1 (plan 6.1): the enemy record carries a 4B per-entity sample
         // sequence.  The chunk cap keeps one datagram inside the plan's ~1200B
-        // payload target: 8 + 48*24 = 1160 bytes before the world envelope.
-        private const int EnemySnapshotRecordSize = 24;
+        // payload target: 8 + 41*28 = 1156 bytes before the world envelope.
+        private const int EnemySnapshotRecordSize = 28;
         // Derived from the wire budget, never hand-typed: 74 records were chosen when the
         // envelope was smaller, and 74 * 16 + 8 = 1192 had been over MaxInnerPayload (1164)
         // ever since - EnvelopeCodec.Write threw on every full chunk, which aborted the whole
@@ -971,6 +971,7 @@ namespace EtgMultiplayer
             public bool hittable = true;
             public bool visible = true;
             public float bodyHeight;
+            public float clipFps;
             public bool gone;
             public bool inactive;
             public bool engaged;
@@ -1037,6 +1038,7 @@ namespace EtgMultiplayer
             // `ShadowObject.spriteId`）。255 = 权威端这一刻没有影子对象 ⇒ 接收端不动。
             public byte shadowSprite = 255;
             public float height;
+            public float clipFps;
         }
 
         // Grow-only pool: the decode phase runs at 10Hz per entity and must not
@@ -3127,6 +3129,7 @@ namespace EtgMultiplayer
                 st.lastPacket = pose.receivedAt;
                 st.flip = pose.flip;
                 st.clipIndex = pose.clip;
+                st.clipFps = pose.clipFps;
                 st.frameIndex = pose.frame;
                 st.shadowSprite = pose.shadowSprite;
                 st.bodyHeight = pose.height;
@@ -4186,7 +4189,7 @@ namespace EtgMultiplayer
         private void BroadcastEnemySnapshotChunk(List<KeyValuePair<int, EnemyState>> alive, int start, int n)
         {
             byte[] pkt = new byte[8 + EnemySnapshotRecordSize * n];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, pkt, 0, 4);
+            ProjectileWire.WriteUInt32(pkt, 0, Magic);
             pkt[4] = MsgEnemySnap;
             pkt[6] = (byte)n;
             pkt[7] = ProtocolRevision;
@@ -4205,6 +4208,7 @@ namespace EtgMultiplayer
                 // `shadow_in` 第 0 帧 `sid=278`（恒定的 `77!=278`，见台账 F.202）。255 在真 clip 里
                 // 取不到（ETG 的 clip 帧数 ≤32），接收端见到 255 直接**不施加**（保持复制体现状）。
                 byte clipIdx = 0, frameIdx = 255;
+                float clipFps = 0f;
                 try
                 {
                     tk2dSpriteAnimator pa = a.GetComponent<tk2dSpriteAnimator>();
@@ -4214,10 +4218,11 @@ namespace EtgMultiplayer
                         int idx = Array.IndexOf(pa.Library.clips, pa.CurrentClip);
                         if (idx >= 0 && idx <= 255) clipIdx = (byte)idx;
                         frameIdx = (byte)Mathf.Clamp(pa.CurrentFrame, 0, 255);
+                        clipFps = pa.ClipFps;
                     }
                 }
                 catch { }
-                Array.Copy(BitConverter.GetBytes((ushort)alive[start + i].Key), 0, pkt, off, 2);
+                ProjectileWire.WriteUInt16(pkt, off, (ushort)alive[start + i].Key);
                 // 位置的分辨率 = **1/16 单位（原生 1 像素）**，且**四舍五入**（不是截断）。
                 // 旧写法是 `(short)Mathf.Clamp(p.x * 8f, …)` ⇒ 1/8 单位分辨率 + 向零截断：
                 // 实机读数（`run=20260923-004555-059` 的 paritysweep，6 具静止实体 × 四端）
@@ -4226,8 +4231,8 @@ namespace EtgMultiplayer
                 // 判据（goal §7.5）要求 x/y 逐位相同，所以这里把分辨率提到 1/16 并四舍五入：
                 // 可表示范围仍是 ±2000 单位（`±32000 / 16`，远超单层地牢的坐标跨度），
                 // 代价是 `MsgEnemySnap` 的既有字节语义变了 ⇒ 见 `WireProtocol.Revision` 的 65→66。
-                Array.Copy(BitConverter.GetBytes((short)Mathf.Clamp(Mathf.Round(p.x * 16f), -32000f, 32000f)), 0, pkt, off + 2, 2);
-                Array.Copy(BitConverter.GetBytes((short)Mathf.Clamp(Mathf.Round(p.y * 16f), -32000f, 32000f)), 0, pkt, off + 4, 2);
+                ProjectileWire.WriteUInt16(pkt, off + 2, unchecked((ushort)(short)Mathf.Clamp(Mathf.Round(p.x * 16f), -32000f, 32000f)));
+                ProjectileWire.WriteUInt16(pkt, off + 4, unchecked((ushort)(short)Mathf.Clamp(Mathf.Round(p.y * 16f), -32000f, 32000f)));
                 bool inactive = !a.gameObject.activeInHierarchy;
                 bool hittable = !inactive && a.specRigidbody != null && a.specRigidbody.enabled
                     && a.specRigidbody.CollideWithOthers && !a.IsGone;
@@ -4238,7 +4243,7 @@ namespace EtgMultiplayer
                 // so a behavior override that outlives its animation is carried too.  See the
                 // "bit3" section of EtgMultiplayerEnemyVisuals.cs for the mechanism.
                 bool gunDrawn, handDrawn;
-                SampleAuthorityWeaponRenderBits(a, out gunDrawn, out handDrawn);
+                EnemyGunPose weaponPose = SampleAuthorityWeaponRenderBits(a, out gunDrawn, out handDrawn);
                 pkt[off + 6] = (byte)((flip ? 1 : 0) | (hittable ? 2 : 0) | (visible ? 4 : 0)
                     | (gunDrawn ? 0 : EnemySnapFlagGunHidden) | (handDrawn ? 0 : EnemySnapFlagHandHidden)
                     | (a.IsGone ? EnemySnapFlagGone : 0) | (inactive ? EnemySnapFlagInactive : 0)
@@ -4260,11 +4265,12 @@ namespace EtgMultiplayer
                 }
                 catch { }
                 pkt[off + 9] = shadowSprite;
-                Array.Copy(BitConverter.GetBytes(a.sprite != null ? a.sprite.HeightOffGround : 0f), 0, pkt, off + 14, 4);
-                SampleEnemyGunPose(a).Write(pkt, off);
+                ProjectileWire.WriteSingle(pkt, off + 14, a.sprite != null ? a.sprite.HeightOffGround : 0f);
+                weaponPose.Write(pkt, off);
+                ProjectileWire.WriteSingle(pkt, off + 24, clipFps);
                 // The sequence is the sample's identity for the receiver's per-entity ordering rule.
                 state.sampleSeq++;
-                Array.Copy(BitConverter.GetBytes(state.sampleSeq), 0, pkt, off + 10, 4);
+                ProjectileWire.WriteUInt32(pkt, off + 10, state.sampleSeq);
                 off += EnemySnapshotRecordSize;
             }
             BroadcastWorldPacket(pkt);
@@ -4320,6 +4326,8 @@ namespace EtgMultiplayer
                 s.gunHidden = (flags & EnemySnapFlagGunHidden) != 0;
                 s.handHidden = (flags & EnemySnapFlagHandHidden) != 0;
                 s.clip = data[off + 7];
+                s.clipFps = ProjectileWire.ReadSingle(data, off + 24);
+                if (float.IsNaN(s.clipFps) || float.IsInfinity(s.clipFps)) { invalid++; continue; }
                 s.frame = data[off + 8];
                 s.shadowSprite = data[off + 9];
                 float height = BitConverter.ToSingle(data, off + 14);
@@ -4372,6 +4380,7 @@ namespace EtgMultiplayer
                         pose.seq = s.seq;
                         pose.flip = s.flip;
                         pose.clip = s.clip;
+                        pose.clipFps = s.clipFps;
                         pose.frame = s.frame;
                         pose.shadowSprite = s.shadowSprite;
                         pose.height = s.height;
@@ -4416,6 +4425,7 @@ namespace EtgMultiplayer
                 st.bodyFrameRewound = st.clipIndex == s.clip && st.frameIndex != 255 && s.frame != 255
                     && (st.bodyFrameRewound || s.frame < st.frameIndex);
                 st.clipIndex = s.clip;
+                st.clipFps = s.clipFps;
                 st.frameIndex = s.frame;
                 st.shadowSprite = s.shadowSprite;
                 st.bodyHeight = s.height;
@@ -4876,14 +4886,23 @@ namespace EtgMultiplayer
                             ? Mathf.Min(st.frameIndex / clip.fps, (clip.frames.Length - 0.01f) / clip.fps)
                             : 0f;
                         liveAnim.Play(clip, startTime, 0f);
+                        liveAnim.ClipFps = st.clipFps;
                         return;
                     }
-                    if (rewound && clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once && clip.frames.Length > 1)
+                    bool enteringFreeze = liveAnim.ClipFps != st.clipFps && st.clipFps > 0f && st.clipFps <= 0.001f;
+                    if (clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once && clip.frames.Length > 1
+                        && (rewound || (enteringFreeze && !liveAnim.Playing && frameIndex < clip.frames.Length - 1)))
                     {
                         liveAnim.Stop();
-                        liveAnim.Play(clip, 0f, 0f, true);
+                        liveAnim.Play(clip, 0f, st.clipFps, true);
                         EnemyChildPlayback.Seek(liveAnim, frameIndex, false);
                         return;
+                    }
+                    if (liveAnim.ClipFps != st.clipFps)
+                    {
+                        liveAnim.ClipFps = st.clipFps;
+                        if (enteringFreeze && liveAnim.CurrentFrame != frameIndex)
+                            EnemyChildPlayback.Seek(liveAnim, frameIndex, true);
                     }
                     int liveDrift = Mathf.Abs(liveAnim.CurrentFrame - frameIndex);
                     if (liveDrift > ReplicaFrameDriftMax

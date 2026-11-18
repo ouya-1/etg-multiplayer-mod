@@ -318,7 +318,7 @@ public sealed partial class RuntimeSmokeTests
         {
             if (packet[4] != 0x10) continue;
             if (packet.Length > EtgMultiplayer.WireProtocol.MaxInnerPayload) bounded = false;
-            for (int i = 0; i < packet[6]; i++) ids.Add(BitConverter.ToUInt16(packet, 8 + i * 24));
+            for (int i = 0; i < packet[6]; i++) ids.Add(BitConverter.ToUInt16(packet, 8 + i * 28));
         }
         Check(ids.Count == 120, "snapshot broadcasting covers every live enemy beyond the first 100");
         Check(bounded, "snapshot chunks remain below the UDP fragmentation budget");
@@ -395,7 +395,7 @@ public sealed partial class RuntimeSmokeTests
 
     private static byte[] EnemyPose(ushort id, float x, float y, uint seq, byte flags)
     {
-        byte[] packet = Packet(0x10, 8 + 24);
+        byte[] packet = Packet(0x10, 8 + 28);
         packet[6] = 1;
         Put(packet, 8, BitConverter.GetBytes(id));
         Put(packet, 10, BitConverter.GetBytes((short)(x * 8)));
