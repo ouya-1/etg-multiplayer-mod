@@ -136,12 +136,42 @@ public sealed class HelicopterDeathController : BraveBehaviour
 }
 public static class SpawnManager
 {
+    private static readonly HashSet<GameObject> pooled = new HashSet<GameObject>();
+    private static GameObject returnedPrefab, returnedEffect;
+
+    public static bool IsPooled(GameObject effect) { return pooled.Contains(effect); }
+
     public static GameObject SpawnVFX(GameObject prefab, Vector3 position, Quaternion rotation)
     {
-        GameObject instance = new GameObject(prefab == null ? "vfx" : prefab.name);
+        return SpawnVFX(prefab, position, rotation, false);
+    }
+
+    public static GameObject SpawnVFX(GameObject prefab, Vector3 position, Quaternion rotation, bool ignoresPools)
+    {
+        GameObject instance = null;
+        if (!ignoresPools && prefab == returnedPrefab)
+        {
+            instance = returnedEffect;
+            returnedEffect = null;
+        }
+        if (instance == null)
+        {
+            instance = new GameObject(prefab.name);
+            if (!ignoresPools) pooled.Add(instance);
+        }
         instance.transform.position = position;
         instance.transform.rotation = rotation;
         return instance;
+    }
+
+    public static void FinishSmallExplosion(GameObject prefab, GameObject effect)
+    {
+        if (pooled.Contains(effect))
+        {
+            returnedPrefab = prefab;
+            returnedEffect = effect;
+        }
+        else UnityEngine.Object.Destroy(effect);
     }
 }
 
@@ -236,6 +266,7 @@ namespace EtgMultiplayer
             animator.CurrentClip = new tk2dSpriteAnimationClip { name = "death" };
             HelicopterDeathController controller = actor.gameObject.Add(new HelicopterDeathController());
             controller.bigExplosionVfx = new GameObject("big-explosion");
+            controller.explosionVfx = new GameObject("small-explosion");
             actor.ShadowObject = new GameObject("replay-shadow");
             plugin.enemyStates[9] = new EnemyState { actor = actor, wireId = 9 };
             int token = actor.gameObject.GetInstanceID();
@@ -258,6 +289,10 @@ namespace EtgMultiplayer
                     new HelicopterDeathWire.Record {
                         kind = HelicopterDeathWire.Effect, channel = HelicopterDeathWire.EffectBig,
                         source = 104, sequence = 104, x = 2, y = 3, z = 4, clip = ""
+                    },
+                    new HelicopterDeathWire.Record {
+                        kind = HelicopterDeathWire.Effect, channel = HelicopterDeathWire.EffectSmall,
+                        source = 105, sequence = 105, x = 4, y = 5, z = 6, clip = ""
                     }
                 }
             };
@@ -269,8 +304,12 @@ namespace EtgMultiplayer
                 && Math.Abs(actor.ShadowObject.transform.localPosition.y - 5f) < .001f,
                 "client replay applies the host shadow sink");
             GameObject replayEffect = plugin.helicopterDeaths[9].Effects[0].Instance;
+            GameObject small = plugin.helicopterDeaths[9].Effects[1].Instance;
+            SpawnManager.FinishSmallExplosion(controller.explosionVfx, small);
+            GameObject otherExplosion = SpawnManager.SpawnVFX(controller.explosionVfx, new Vector3(), new Quaternion());
             Check(replayEffect != null && !replayEffect.destroyed,
                 "client replay keeps the host effect instance alive");
+            Check(SpawnManager.IsPooled(replayEffect), "ring light and dust use the native pooled-parent spawn path");
             AIActor timeoutActor = new AIActor { gameObject = new GameObject("timeout-body") };
             int timeoutToken = timeoutActor.gameObject.GetInstanceID();
             plugin.retiringVisuals.Begin(timeoutToken, Time.unscaledTime);
@@ -292,6 +331,7 @@ namespace EtgMultiplayer
                 "client terminal frame releases the retiring visual");
             Check(!replayEffect.destroyed, "client terminal frame does not destroy the playing effect");
             plugin.ClearHelicopterDeaths();
+            Check(!otherExplosion.destroyed, "clearing the helicopter leaves another owner's active pooled explosion alive");
             Check(replayEffect.destroyed, "client cancel cleanup destroys the residual effect");
             plugin.IsClient = false;
         }

@@ -40,11 +40,44 @@ static class Mathf
     public static float Clamp(float value, float min, float max) { return Math.Min(max, Math.Max(min, value)); }
     public static float Min(float left, float right) { return Math.Min(left, right); }
     public static int Max(int left, int right) { return Math.Max(left, right); }
+    public static int FloorToInt(float value) { return (int)Math.Floor(value); }
 }
 
 static class Time { public static float time, unscaledTime; }
 static class BraveTime { public static float DeltaTime; }
-class Transform { public Vector3 position; }
+class Transform
+{
+    public Vector3 position;
+    public ResourcefulRatBossRoomController controller;
+    public T GetComponentInChildren<T>() where T : class { return controller as T; }
+}
+class ResourcefulRatBossRoomController { public tk2dSpriteAnimator grateAnimator = new tk2dSpriteAnimator(); }
+class CellArea { public Vector2 UnitBottomLeft; }
+class RoomHandler { public Transform hierarchyParent = new Transform(); public CellArea area = new CellArea(); }
+struct IntVector2
+{
+    public int x, y;
+    public IntVector2(int x, int y) { this.x = x; this.y = y; }
+}
+class CellData { public RoomHandler parentRoom, nearestRoom; }
+class DungeonData
+{
+    public CellData ratCell, neighborCell;
+    public CellData GetCellSafe(int x, int y) { return x == 83 && y == 50 ? ratCell : neighborCell; }
+    public bool CheckInBoundsAndValid(IntVector2 cell) { return GetCellSafe(cell.x, cell.y) != null; }
+    public RoomHandler GetAbsoluteRoomFromPosition(IntVector2 cell)
+    {
+        var data = GetCellSafe(cell.x, cell.y);
+        return data.parentRoom ?? data.nearestRoom;
+    }
+}
+class Dungeon { public DungeonData data = new DungeonData(); }
+class GameManager
+{
+    public static GameManager Instance;
+    public static bool HasInstance { get { return Instance != null; } }
+    public Dungeon Dungeon = new Dungeon();
+}
 public class GameObject
 {
     internal readonly Transform transform = new Transform();
@@ -65,22 +98,48 @@ class tk2dBaseSprite
     public void SetSprite(object collection, int frame) { }
 }
 class tk2dSprite : tk2dBaseSprite { }
+class tk2dSpriteAnimationFrame
+{
+    public int spriteId;
+    public bool triggerEvent;
+    public string eventAudio;
+}
 class tk2dSpriteAnimationClip
 {
-    public enum WrapMode { Once, Loop }
+    public enum WrapMode { Once, Loop, LoopSection }
     public WrapMode wrapMode;
-    public readonly int[] frames = new int[9];
+    public readonly tk2dSpriteAnimationFrame[] frames = new tk2dSpriteAnimationFrame[9];
     public string name = "die";
-    public float BaseClipLength = 9f / 8f;
+    public int loopStart;
+    public float fps = 8f;
+    public float BaseClipLength { get { return frames.Length / fps; } }
 }
 class tk2dSpriteAnimator
 {
     public bool enabled, Playing;
     public int CurrentFrame;
     public tk2dSpriteAnimationClip CurrentClip = new tk2dSpriteAnimationClip();
-    public void Play(tk2dSpriteAnimationClip clip) { Playing = true; CurrentClip = clip; CurrentFrame = 0; }
-    public void Play(string name) { }
-    public tk2dSpriteAnimationClip GetClipByName(string name) { return null; }
+    public tk2dSpriteAnimationClip authored;
+    public int plays;
+    public readonly List<string> frameAudio = new List<string>();
+    public void Play(tk2dSpriteAnimationClip clip)
+    {
+        plays++;
+        if (IsPlaying(clip)) return;
+        Playing = true; CurrentClip = clip; CurrentFrame = 0;
+    }
+    public void AdvanceGrateFrames(int count)
+    {
+        for (int tick = 0; tick < count && Playing; tick++)
+        {
+            CurrentFrame++;
+            if (CurrentFrame == CurrentClip.frames.Length) CurrentFrame = CurrentClip.loopStart;
+            var frame = CurrentClip.frames[CurrentFrame];
+            if (frame.triggerEvent && !String.IsNullOrEmpty(frame.eventAudio)) frameAudio.Add(frame.eventAudio);
+        }
+    }
+    public void Play(string name) { Play(GetClipByName(name)); }
+    public tk2dSpriteAnimationClip GetClipByName(string name) { return authored != null && authored.name == name ? authored : null; }
     public bool IsPlaying(tk2dSpriteAnimationClip clip) { return Playing && CurrentClip == clip; }
 }
 class AIAnimator
@@ -169,7 +228,6 @@ public partial class DeathTimingFixture
     private void SpawnVariantVfx(AIActor actor, byte variant) { }
     private tk2dSpriteAnimationClip VariantClip(AIActor actor, tk2dSpriteAnimator anim, byte variant) { return null; }
     private tk2dSpriteAnimationClip FindDeathClip(AIActor actor, tk2dSpriteAnimator anim) { return null; }
-    private Vector2 RatBurrowTarget(AIActor actor, Vector2 origin) { return new Vector2(17, 12); }
     private void RetireBossBody(AIActor actor, int token, RetiringVisualReason reason) { retired++; }
 
     private static void Check(bool condition, string name)
@@ -239,6 +297,8 @@ public partial class DeathTimingFixture
 
     private void Rat(bool near)
     {
+        GameManager.Instance = new GameManager();
+        GameManager.Instance.Dungeon.data.neighborCell = new CellData { parentRoom = new RoomHandler() };
         Time.time = Time.unscaledTime = BraveTime.DeltaTime = 0f;
         AIActor actor = new AIActor();
         Vector2 root = near ? new Vector2(12, 12) : new Vector2(9, 12);
@@ -249,8 +309,8 @@ public partial class DeathTimingFixture
         routine.MoveNext();
         Advance(routine, 50, .1f, 0f);
         Advance(routine, 19, .1f, .5f);
-        Check(clips.Count == 0, "warmup waits for scaled .99s " + near);
-        Advance(routine, 1, .1f, .5f);
+        Check(clips.Count == 0, "warmup waits through .95 scaled seconds " + near);
+        Advance(routine, 2, .1f, .5f);
         if (near)
         {
             Check(String.Join(",", clips) == "pitfall" && ((Vector2)actor.transform.position).Equals(root), "inclusive grate corner directly pitfalls");
@@ -272,6 +332,73 @@ public partial class DeathTimingFixture
         Check(retired == 0, "pitfall holds during pause and .35 scaled seconds " + near);
         Advance(routine, 2, .1f, .5f);
         Check(retired == 1, "pitfall retires after scaled clip length " + near);
+        GameManager.Instance = null;
+    }
+
+    private void RatGrate(string binding, int playingFrame = -1)
+    {
+        var authored = new tk2dSpriteAnimationClip { name = "rat_grate", fps = 14, loopStart = 8,
+            wrapMode = tk2dSpriteAnimationClip.WrapMode.LoopSection };
+        int[] ids = { 7, 10, 11, 3, 12, 13, 14, 5, 14 };
+        for (int index = 0; index < ids.Length; index++) authored.frames[index] = new tk2dSpriteAnimationFrame { spriteId = ids[index] };
+        authored.frames[1].triggerEvent = true;
+        authored.frames[1].eventAudio = "Play_OBJ_floorgrate_open_01";
+
+        var owner = new ResourcefulRatBossRoomController();
+        var neighbor = new ResourcefulRatBossRoomController();
+        var room = new RoomHandler();
+        var otherRoom = new RoomHandler();
+        room.area.UnitBottomLeft = new Vector2(67, 38);
+        otherRoom.area.UnitBottomLeft = new Vector2(100, 38);
+        room.hierarchyParent.controller = binding == "no placeable" ? null : owner;
+        otherRoom.hierarchyParent.controller = neighbor;
+        owner.grateAnimator.authored = binding == "borrowed animator" ? null : authored;
+        neighbor.grateAnimator.authored = authored;
+        var grate = owner.grateAnimator;
+        if (playingFrame >= 0)
+        {
+            grate.Play(authored);
+            grate.AdvanceGrateFrames(playingFrame);
+        }
+        int priorPlays = grate.plays;
+        GameManager.Instance = new GameManager();
+        var data = GameManager.Instance.Dungeon.data;
+        data.ratCell = binding == "missing cell" ? null : new CellData {
+            parentRoom = binding == "parentless" ? null : room, nearestRoom = otherRoom };
+        data.neighborCell = new CellData { parentRoom = otherRoom };
+        var actor = new AIActor();
+        actor.transform.position = new Vector2(83.75f, 50.25f);
+        actor.specRigidbody.UnitCenter = new Vector2(84.5f, 51.25f);
+        Time.time = Time.unscaledTime = BraveTime.DeltaTime = 0f;
+        var routine = ReplayRatBurrowDeathShowRoutine(actor, 1);
+        routine.MoveNext();
+        Advance(routine, 1, .65f, 1f);
+        Advance(routine, 10, 1f, 0f);
+        Check(grate.plays == priorPlays && neighbor.grateAnimator.plays == 0, "grate waits through pause " + binding);
+        bool bound = binding == "authored";
+        Advance(routine, 1, .10f, 1f);
+        Check(grate.plays == priorPlays + (bound ? 1 : 0) && actor.aiAnimator.clips.Count == 0, "grate cue at .75 before body " + binding);
+        if (bound)
+        {
+            Check(grate.CurrentClip == authored && authored.fps == 14 && authored.loopStart == 8
+                && authored.wrapMode == tk2dSpriteAnimationClip.WrapMode.LoopSection
+                && Array.TrueForAll(authored.frames, frame => frame != null)
+                && String.Join(",", Array.ConvertAll(authored.frames, frame => frame.spriteId)) == String.Join(",", ids)
+                && authored.frames[1].triggerEvent
+                && authored.frames[1].eventAudio == "Play_OBJ_floorgrate_open_01", "play library clip with authored event");
+            Check(grate.CurrentFrame == Math.Max(0, playingFrame), "preserve grate playhead at cue " + playingFrame);
+            grate.AdvanceGrateFrames(12);
+            Check(grate.CurrentFrame == 8 && String.Join(",", grate.frameAudio) == "Play_OBJ_floorgrate_open_01",
+                "one native frame sound across cue and terminal loop " + playingFrame);
+        }
+        Advance(routine, 1, .25f, 1f);
+        Check(actor.aiAnimator.clips.Count == 0, "body still waiting at 1.00 " + binding);
+        Advance(routine, 1, .08f, 1f);
+        bool far = binding == "parentless" || binding == "missing cell";
+        Check(String.Join(",", actor.aiAnimator.clips) == (far ? "move" : "pitfall"), "body starts at 1.08 " + binding);
+        Advance(routine, 65, .1f, 1f);
+        Check(retired == 1 && grate.plays == priorPlays + (bound ? 1 : 0) && neighbor.grateAnimator.plays == 0, "retire without replaying or borrowing adjacent grate " + binding);
+        GameManager.Instance = null;
     }
 
     public static int Run()
@@ -286,6 +413,10 @@ public partial class DeathTimingFixture
         new DeathTimingFixture().DeathWithoutDescriptor(true);
         new DeathTimingFixture().Rat(true);
         new DeathTimingFixture().Rat(false);
+        foreach (string binding in new[] { "authored", "borrowed animator", "parentless", "missing cell", "no placeable" })
+            new DeathTimingFixture().RatGrate(binding);
+        new DeathTimingFixture().RatGrate("authored", 4);
+        new DeathTimingFixture().RatGrate("authored", 8);
         Console.WriteLine("Checks {0}, failures {1}", checks, failures);
         return failures;
     }

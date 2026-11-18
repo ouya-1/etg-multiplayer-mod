@@ -168,7 +168,7 @@ namespace EtgMultiplayer
                 //   * `OpenGrate`/`EnablePitfalls` 本身是**权威写**：房间 `npcSealState`、连接门的
                 //     `KeepBossDoorSealed`、`Dungeon.data` 4×4 格 `fallingPrevented`（:73-97）。
                 //   * `base.aiActor.ParentRoom.area` —— 副本不走 `ConfigureOnPlacement`，`ParentRoom` 是 null。
-                // 所以客机不进入原生协程，只按原版时间轴重放三个剪辑与那段位移，与 Meduzi/Convict
+                // 所以客机不进入原生协程，只按原版时间轴重放格栅、三个身体剪辑与那段位移，与 Meduzi/Convict
                 // 同一条"专用重放"路径；房间/地牢/击杀镜头三项原版副作用不在此端伪造。
                 if (controller.GetType().Name == "ResourcefulRatDeathController")
                 {
@@ -371,16 +371,28 @@ namespace EtgMultiplayer
         }
 
         // #94：原版时间轴（decompiled/ResourcefulRatDeathController.cs:27-70）与客机只重放的部分。
-        // 0.66s 等待 → move 7 单位/秒朝 (17,12) 偏移点走 → 距 2.5 时切 dodge → 停下 → pitfall
+        // 等 0.66s → 播格栅 → 等 0.33s → move 7 单位/秒朝 (17,12) 偏移点走 → 距 2.5 时切 dodge → 停下 → pitfall
         // → 等当前剪辑长度 → 销毁。房间侧与击杀镜头在客机不执行（见 `ReplayBossDeathShow` 的注释）。
         private IEnumerator ReplayRatBurrowDeathShowRoutine(AIActor actor, int token)
         {
             long shows = ++ratBurrowShows;
-            // 原版在 move 之前有两段等待：`WaitForSeconds(0.66f)` → `OpenGrate()` → `(0.33f)`
-            // （:27-31）。客机不开格栅，但这 0.99 s 决定了两端相位：省掉它，客机会比主机早将近
-            // 一秒开始走，同屏时看得见错位。所以等待照留，只是中间那一步不执行。
-            float warmup = Time.time + RatBurrowWarmupSeconds;
-            while (actor != null && actor.gameObject != null && Time.time < warmup) yield return null;
+            Vector2 deathPosition = actor.transform.position;
+            Dungeon dungeon = GameManager.HasInstance ? GameManager.Instance.Dungeon : null;
+            CellData cell = dungeon != null && dungeon.data != null ? dungeon.data.GetCellSafe(
+                Mathf.FloorToInt(deathPosition.x), Mathf.FloorToInt(deathPosition.y)) : null;
+            RoomHandler room = cell != null ? cell.parentRoom : null;
+            ResourcefulRatBossRoomController controller = room != null && room.hierarchyParent != null
+                ? room.hierarchyParent.GetComponentInChildren<ResourcefulRatBossRoomController>() : null;
+            tk2dSpriteAnimator grate = controller != null ? controller.grateAnimator : null;
+            float grateAt = Time.time + .66f;
+            while (actor != null && Time.time < grateAt) yield return null;
+            if (actor != null && grate != null)
+            {
+                tk2dSpriteAnimationClip opening = grate.GetClipByName("rat_grate");
+                if (opening != null) grate.Play(opening);
+            }
+            float bodyAt = Time.time + .33f;
+            while (actor != null && Time.time < bodyAt) yield return null;
             // 原版目标点是 `ParentRoom.area.UnitBottomLeft + (17,12)`
             // （decompiled/ResourcefulRatDeathController.cs:32）。副本没有 `ParentRoom`，但脚下这一格
             // 属于哪个房间是能查的 —— 与 `BeginBossDeathView` 同一条解析
@@ -436,8 +448,6 @@ namespace EtgMultiplayer
         }
 
         private long ratBurrowShows;
-        // `decompiled/ResourcefulRatDeathController.cs:27` 的 0.66 s 与 `:30` 的 0.33 s。
-        private const float RatBurrowWarmupSeconds = 0.99f;
 
         // `decompiled/ResourcefulRatDeathController.cs:32` 的目标点：房间 `UnitBottomLeft + (17,12)`。
         // 副本的 `ParentRoom` 是 null，所以按脚下格子查房间（与 `BeginBossDeathView` 同一条解析）。
