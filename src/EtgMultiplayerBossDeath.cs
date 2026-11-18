@@ -378,8 +378,8 @@ namespace EtgMultiplayer
             // 原版在 move 之前有两段等待：`WaitForSeconds(0.66f)` → `OpenGrate()` → `(0.33f)`
             // （:27-31）。客机不开格栅，但这 0.99 s 决定了两端相位：省掉它，客机会比主机早将近
             // 一秒开始走，同屏时看得见错位。所以等待照留，只是中间那一步不执行。
-            float warmup = Time.unscaledTime + RatBurrowWarmupSeconds;
-            while (actor != null && actor.gameObject != null && Time.unscaledTime < warmup) yield return null;
+            float warmup = Time.time + RatBurrowWarmupSeconds;
+            while (actor != null && actor.gameObject != null && Time.time < warmup) yield return null;
             // 原版目标点是 `ParentRoom.area.UnitBottomLeft + (17,12)`
             // （decompiled/ResourcefulRatDeathController.cs:32）。副本没有 `ParentRoom`，但脚下这一格
             // 属于哪个房间是能查的 —— 与 `BeginBossDeathView` 同一条解析
@@ -389,67 +389,43 @@ namespace EtgMultiplayer
             Vector2 origin = actor != null && actor.transform != null
                 ? (Vector2)actor.transform.position : Vector2.zero;
             Vector2 target = RatBurrowTarget(actor, origin);
+            Vector2 center = actor != null && actor.specRigidbody != null ? actor.specRigidbody.UnitCenter : origin;
+            Vector2 toTarget = target - center;
             bool started = false;
-            try
-            {
-                if (actor != null && actor.aiAnimator != null)
-                {
-                    actor.aiAnimator.enabled = true;
-                    if (actor.spriteAnimator != null) actor.spriteAnimator.enabled = true;
-                    // 原版先锁朝向再选剪辑（:33-35），否则 move 播的是默认朝向。
-                    SpeculativeRigidbody body = actor.specRigidbody;
-                    Vector2 from = body != null ? body.UnitCenter : origin;
-                    actor.aiAnimator.LockFacingDirection = true;
-                    actor.aiAnimator.FacingDirection = (target - from).ToAngle();
-                }
-                started = PlayRetiringBossClip(actor, "move");
-            }
-            catch (Exception error)
-            {
-                LogBoth("rat client burrow show: could not start move: " + error.Message);
-            }
-            LogBoth("rat client burrow show: token=" + token + " moveStarted=" + (started ? 1 : 0)
-                + " shows=" + shows);
-            // yield 一帧再读剪辑：`tk2dSpriteAnimator.CurrentClip` 要等播放头推一次才更新。
-            yield return null;
-            float deadline = Time.unscaledTime + BossShowDeadlineSeconds;
             bool dodgeStarted = false;
-            bool pitfallStarted = false;
-            // move 段：原版按 timer 走完 `toTarget.magnitude / 7` 秒，并在距目标 <2.5 时切 dodge
-            // （:36-51）。客机这段只搬位置，不设 `specRigidbody.Velocity` —— 副本的刚体被
-            // `RetainBossChildrenForDeath`/副本创建链禁掉了碰撞，写速度不会自动积分。
-            Vector2 step = target - origin;
-            float distance = step.magnitude;
-            float speed = 7f;
             float walked = 0f;
-            if (distance > 0.001f) step /= distance;
-            while (walked < distance && actor != null && actor.gameObject != null
-                && Time.unscaledTime < deadline)
+            if (actor != null && actor.aiAnimator != null)
             {
-                walked += speed * BraveTime.DeltaTime;
-                float here = Mathf.Min(walked, distance);
-                try { actor.transform.position = origin + step * here; } catch (Exception) { }
-                if (!dodgeStarted && distance - here < 2.5f)
-                {
-                    dodgeStarted = PlayRetiringBossClip(actor, "dodge");
-                }
-                yield return null;
+                actor.aiAnimator.enabled = true;
+                if (actor.spriteAnimator != null) actor.spriteAnimator.enabled = true;
+                actor.aiAnimator.LockFacingDirection = true;
+                actor.aiAnimator.FacingDirection = toTarget.ToAngle();
             }
-            if (!dodgeStarted) { dodgeStarted = PlayRetiringBossClip(actor, "dodge"); }
-            // 原版 dodge 是 `PlayUntilCancelled` 后立刻切 pitfall（:46-52），中间没有等待；
-            // 这里让它至少渲染一帧，否则客机会跳过这唯一的 dove 帧。
-            yield return null;
-            pitfallStarted = PlayRetiringBossClip(actor, "pitfall");
+            if (!center.IsWithin(target - new Vector2(2f, 2f), target + new Vector2(2f, 2f)))
+            {
+                started = PlayRetiringBossClip(actor, "move");
+                float distance = toTarget.magnitude;
+                Vector2 direction = toTarget / distance;
+                float elapsed = 0f;
+                while (walked < distance && actor != null && elapsed < BossShowDeadlineSeconds)
+                {
+                    if (!dodgeStarted && distance - walked < 2.5f)
+                        dodgeStarted = PlayRetiringBossClip(actor, "dodge");
+                    elapsed += BraveTime.DeltaTime;
+                    walked = Mathf.Min(distance, 7f * elapsed);
+                    actor.transform.position = origin + direction * walked;
+                    yield return null;
+                }
+            }
+            bool pitfallStarted = PlayRetiringBossClip(actor, "pitfall");
             float pitfallLength = 0f;
             try
             {
                 if (actor != null && actor.aiAnimator != null) pitfallLength = actor.aiAnimator.CurrentClipLength;
             }
             catch (Exception) { }
-            // 原版 `WaitForSeconds(CurrentClipLength)`（:53）。缩放到 unscaled 只是因为副本
-            // 的 BraveTime 倍率不受本端控制，而这段演出只关乎画面。
-            float holdUntil = Time.unscaledTime + Mathf.Clamp(pitfallLength, 0f, BossShowDeadlineSeconds);
-            while (actor != null && actor.gameObject != null && Time.unscaledTime < holdUntil) yield return null;
+            float holdUntil = Time.time + Mathf.Clamp(pitfallLength, 0f, BossShowDeadlineSeconds);
+            while (actor != null && actor.gameObject != null && Time.time < holdUntil) yield return null;
             LogBoth("rat client burrow show complete: token=" + token + " move=" + (started ? 1 : 0)
                 + " dodge=" + (dodgeStarted ? 1 : 0) + " pitfall=" + (pitfallStarted ? 1 : 0)
                 + " pitfallLen=" + pitfallLength.ToString("0.00")
