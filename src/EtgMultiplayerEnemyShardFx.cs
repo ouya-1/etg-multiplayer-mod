@@ -141,7 +141,7 @@ namespace EtgMultiplayer
             if (count <= 0 || count > EnemyShardBurstMaxRecords) return null;
             if (start < 0 || start + count > records.Count) return null;
             byte[] packet = new byte[EnemyShardBurstHeaderSize + EnemyShardBurstRecordSize * count];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            ProjectileWire.WriteUInt32(packet, 0, WireProtocol.Magic);
             packet[4] = MsgEnemyShardBurst;
             packet[5] = 0;
             packet[6] = (byte)count;
@@ -151,19 +151,18 @@ namespace EtgMultiplayer
                 int off = EnemyShardBurstHeaderSize + i * EnemyShardBurstRecordSize;
                 EnemyShardBurstRecord record = records[start + i];
                 if (record == null) return null;
-                Array.Copy(BitConverter.GetBytes(record.id), 0, packet, off + 0, 2);
+                ProjectileWire.WriteUInt16(packet, off, record.id);
                 packet[off + 2] = record.cluster;
                 packet[off + 3] = record.objectIndex;
-                Array.Copy(BitConverter.GetBytes(record.forceX), 0, packet, off + 4, 2);
-                Array.Copy(BitConverter.GetBytes(record.forceY), 0, packet, off + 6, 2);
-                Array.Copy(BitConverter.GetBytes(record.spawnX), 0, packet, off + 8, 2);
-                Array.Copy(BitConverter.GetBytes(record.spawnY), 0, packet, off + 10, 2);
-                Array.Copy(BitConverter.GetBytes(record.hostFrame), 0, packet, off + 12, 4);
-                Array.Copy(BitConverter.GetBytes(record.hostUtcMs), 0, packet, off + 16, 4);
-                Array.Copy(BitConverter.GetBytes(record.forceZ), 0, packet, off + 20, 2);
-                Array.Copy(BitConverter.GetBytes(record.height), 0, packet, off + 22, 2);
-                Array.Copy(BitConverter.GetBytes(record.additionalHeightBoost), 0, packet, off + 24, 2);
-                Array.Copy(BitConverter.GetBytes(0), 0, packet, off + 26, 2);
+                ProjectileWire.WriteUInt16(packet, off + 4, unchecked((ushort)record.forceX));
+                ProjectileWire.WriteUInt16(packet, off + 6, unchecked((ushort)record.forceY));
+                ProjectileWire.WriteUInt16(packet, off + 8, unchecked((ushort)record.spawnX));
+                ProjectileWire.WriteUInt16(packet, off + 10, unchecked((ushort)record.spawnY));
+                ProjectileWire.WriteUInt32(packet, off + 12, record.hostFrame);
+                ProjectileWire.WriteUInt32(packet, off + 16, record.hostUtcMs);
+                ProjectileWire.WriteUInt16(packet, off + 20, unchecked((ushort)record.forceZ));
+                ProjectileWire.WriteUInt16(packet, off + 22, record.height);
+                ProjectileWire.WriteUInt16(packet, off + 24, unchecked((ushort)record.additionalHeightBoost));
             }
             return packet;
         }

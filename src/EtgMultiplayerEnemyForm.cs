@@ -327,12 +327,14 @@ namespace EtgMultiplayer
         private void FlushEnemyForm()
         {
             if (enemyFormBatch.Count == 0) return;
-            EnemyFormWire.Record[] snapshot = enemyFormBatch.ToArray();
+            int queued = enemyFormBatch.Count;
+            IList<EnemyFormWire.Record> snapshot = enemyFormBatch;
+            if (queued > EnemyFormWire.MaxRecords) snapshot = enemyFormBatch.ToArray();
             int start = 0;
-            while (start < snapshot.Length)
+            while (start < queued)
             {
-                int count = Math.Min(EnemyFormWire.MaxRecords, snapshot.Length - start);
-                byte[] packet = EnemyFormWire.Build(ProtocolRevision, snapshot, start, count);
+                int count = Math.Min(EnemyFormWire.MaxRecords, queued - start);
+                byte[] packet = EnemyFormWire.BuildBatch(ProtocolRevision, snapshot, start, count);
                 if (packet == null) { start++; continue; }
                 if (!BroadcastWorldPacket(packet)) break;
                 enemyFormSent += count;

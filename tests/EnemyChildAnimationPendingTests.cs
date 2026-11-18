@@ -402,8 +402,8 @@ namespace EtgMultiplayer
         }
         private static void BroadcastCoal(EtgMultiplayerPlugin host, params ushort[] ids)
         {
-            List<KeyValuePair<int, EnemyState>> alive = new List<KeyValuePair<int, EnemyState>>();
-            foreach (ushort id in ids) alive.Add(new KeyValuePair<int, EnemyState>(id, host.enemyStates[id]));
+            Dictionary<int, EnemyState> alive = new Dictionary<int, EnemyState>();
+            foreach (ushort id in ids) alive.Add(id, host.enemyStates[id]);
             host.BroadcastEnemyChildAnimation(alive);
         }
         private static EnemyChildAnimationWire.Record HostRecord(byte[] packet, int index,
@@ -519,6 +519,24 @@ namespace EtgMultiplayer
             try { body(); Console.WriteLine("PASS " + name); }
             catch (Exception error) { failed++; Console.WriteLine("FAIL " + name + ": " + error.Message); }
         }
+        private static void EmptyCoalSampling()
+        {
+            EtgMultiplayerPlugin host = CoalHost();
+            UnityEngine.Time.unscaledDeltaTime = 0f;
+            for (int id = 0; id < 128; id++) host.enemyStates[id] = new EnemyState { actor = Actor(null), guid = "other", floor = 7 };
+            host.TickEnemyChildAnimation();
+            Func<long> allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
+                typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes));
+            long initial = allocated();
+            for (int sample = 0; sample < 100; sample++)
+            {
+                UnityEngine.Time.unscaledTime += 1f;
+                host.TickEnemyChildAnimation();
+            }
+            long bytes = allocated() - initial;
+            Check(bytes == 0, "sampling a populated floor without Coal allocated " + bytes + " bytes");
+            Check(host.hostPackets.Count == 0, "other enemies do not emit Coal snapshots");
+        }
         public static int Main()
         {
             Run("frame7-and-scratch-deep-copy", FrameAndScratchCopy);
@@ -533,8 +551,9 @@ namespace EtgMultiplayer
             Console.WriteLine("ENEMY_CHILD_PENDING_EXISTING cases=9 failed=" + failed + " checks=" + checks);
             Run("host-long-no-clip-short", HostClipTransitions);
             Run("host-cross-instance-pool-reuse", HostCrossInstanceReuse);
+            Run("no-coal-sampling-allocation", EmptyCoalSampling);
             Console.WriteLine("ENEMY_CHILD_PENDING " + (failed == 0 ? "PASS" : "FAIL")
-                + " cases=11 failed=" + failed + " checks=" + checks + " (offline; native Unity not run)");
+                + " cases=12 failed=" + failed + " checks=" + checks + " (offline; native Unity not run)");
             return failed == 0 ? 0 : 1;
         }
     }

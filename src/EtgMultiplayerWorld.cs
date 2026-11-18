@@ -1043,7 +1043,7 @@ namespace EtgMultiplayer
             // Revision 65（W-1）：包尾 +4 字节 streamSeq（可靠流的投递序号，见 `DeathStreamWire`）。
             byte[] packet = new byte[8 + EnemyDeathProfiles.WireRecordSize * count
                 + DeathStreamWire.StreamSeqSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgEnemyDeath;
             // The enemy family's count convention with the 0x5x family's revision byte, so the fault
             // engine can address this message's revision at the same offset as its neighbours.
@@ -1053,7 +1053,7 @@ namespace EtgMultiplayer
             {
                 EnemyDeathDescriptor d = deaths[start + i];
                 int off = 8 + EnemyDeathProfiles.WireRecordSize * i;
-                Array.Copy(BitConverter.GetBytes((ushort)d.id), 0, packet, off, 2);
+                ProjectileWire.WriteUInt16(packet, off, (ushort)d.id);
                 packet[off + 2] = d.angle;
                 packet[off + 3] = d.cause;
                 packet[off + 4] = d.category;
