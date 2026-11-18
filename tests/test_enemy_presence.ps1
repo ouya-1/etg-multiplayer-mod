@@ -96,7 +96,7 @@ function Run-Case([string]$name, [string]$source, [string]$expected = '') {
     $case = [ordered]@{ name = $name; compileExit = $null; exitCode = $null; expectedFailure = $expected; output = @() }
     $cases.Add($case)
     $source | Set-Content -LiteralPath $file -Encoding utf8BOM
-    $compile = & $compiler /nologo /utf8output /langversion:5 "/out:$exe" $file 2>&1
+    $compile = & $compiler /nologo /utf8output /langversion:5 "/out:$exe" $file (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') 2>&1
     $case.compileExit = $LASTEXITCODE
     $compile | Set-Content -LiteralPath (Join-Path $out "$name-compile.txt") -Encoding utf8NoBOM
     if ($case.compileExit -ne 0) { throw "Compile failed $name : $compile" }

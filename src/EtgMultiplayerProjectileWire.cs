@@ -30,5 +30,12 @@ namespace EtgMultiplayer
             FloatBits scalar = new FloatBits { number = value };
             WriteUInt32(packet, offset, scalar.bits);
         }
+
+        internal static float ReadSingle(byte[] packet, int offset)
+        {
+            FloatBits scalar = new FloatBits { bits = (uint)packet[offset] | ((uint)packet[offset + 1] << 8)
+                | ((uint)packet[offset + 2] << 16) | ((uint)packet[offset + 3] << 24) };
+            return scalar.number;
+        }
     }
 }

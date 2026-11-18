@@ -129,7 +129,7 @@ public class tk2dBaseSprite : Component
 public class tk2dSprite : tk2dBaseSprite { }
 public class tk2dSpriteAnimationClip { }
 public class tk2dSpriteAnimation { public tk2dSpriteAnimationClip[] clips; }
-public class tk2dSpriteAnimator { public tk2dSpriteAnimationClip CurrentClip; public tk2dSpriteAnimation Library; public int CurrentFrame; }
+public class tk2dSpriteAnimator { public tk2dSpriteAnimationClip CurrentClip; public tk2dSpriteAnimation Library; public int CurrentFrame; public float ClipFps; }
 public class SpeculativeRigidbody : UnityEngine.Object
 {
     public bool enabled=true,CollideWithOthers=true;
@@ -394,9 +394,9 @@ namespace EtgMultiplayer
                 Check(!Complete(superseded),"superseded 33B packet rejected");
                 byte[] full=sender.Encode(host,seq,EnemySnapshotChunkSize);
                 Check(full.Length<=WireProtocol.MaxInnerPayload,"full gun chunk within datagram budget");
-                Check(EnemySnapshotRecordSize==24&&EnemySnapshotChunkSize==48&&full.Length==1160,"24B record yields 48 actors and 1160B inner packet");
+                Check(EnemySnapshotRecordSize==28&&EnemySnapshotChunkSize==41&&full.Length==1156,"28B record yields 41 actors and 1156B inner packet");
                 byte[] latest=sender.Encode(host,seq++);
-                if (latest.Length<32) continue;
+                if (latest.Length<36) continue;
                 foreach (int offset in new[] { 19,21 })
                 {
                     byte[] invalid=(byte[])latest.Clone();

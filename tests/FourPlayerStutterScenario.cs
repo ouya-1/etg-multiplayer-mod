@@ -776,21 +776,21 @@ public sealed partial class FourPlayerScenario
 
     private byte[] BuildFloodSnapshot(int slot)
     {
-        // 8 + 24*records + envelope must fit the product's datagram budget (v18+):
+        // 8 + 28*records + envelope must fit the product's datagram budget (v18+):
         // 74 records built for the old hand-rolled envelope exceeded it and the send
         // refused, so the flood now stays inside the real limit and compensates with
         // more datagrams per tick.
-        const int records = 48;
+        const int records = 41;
         int baseId = slot == 1 ? 26000 : 42000;
         int cursor = stutterFloodCursors[slot];
-        byte[] packet = new byte[8 + 24 * records];
+        byte[] packet = new byte[8 + 28 * records];
         Array.Copy(BitConverter.GetBytes(0x4D475445u), 0, packet, 0, 4);
         packet[4] = 0x10;
         packet[6] = (byte)records;
         packet[7] = EtgMultiplayer.WireProtocol.Revision;
         for (int i = 0; i < records; i++)
         {
-            int offset = 8 + i * 24;
+            int offset = 8 + i * 28;
             Array.Copy(BitConverter.GetBytes((ushort)(baseId + cursor)), 0, packet, offset, 2);
             cursor = (cursor + 1) % stutterFloodIds;
             Array.Copy(BitConverter.GetBytes((uint)(cursor + 1)), 0, packet, offset + 10, 4);
@@ -1479,7 +1479,7 @@ public sealed partial class FourPlayerScenario
             Log("STUTTER-OUTAGE stale injection skipped: no live enemy");
             return;
         }
-        byte[] packet = new byte[8 + 24];
+        byte[] packet = new byte[8 + 28];
         Array.Copy(BitConverter.GetBytes(0x4D475445u), 0, packet, 0, 4);
         packet[4] = 0x10;
         packet[6] = 1;
@@ -3268,7 +3268,7 @@ public sealed partial class FourPlayerScenario
     {
         FourPlayerScenario test = activeScenario;
         if (test == null || test.role != "A" || test.stutterLongHeldPacket != null) return true;
-        if (!test.stutterLongCaptureArmed || __0 == null || __0.Length < 8 + 24) return true;
+        if (!test.stutterLongCaptureArmed || __0 == null || __0.Length < 8 + 28) return true;
         if (__0[4] != 0x10 || __0[6] < 1) return true;
         int id = BitConverter.ToUInt16(__0, 8);
         IDictionary states = test.Map("enemyStates");

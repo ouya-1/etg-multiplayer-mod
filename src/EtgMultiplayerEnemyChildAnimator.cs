@@ -60,6 +60,7 @@ namespace EtgMultiplayer
             public int sentFrame;
             public uint clipHash;
             public ushort clipIndex;
+            public float clipFps;
             // #161：上一次真正发出去的帧号。同一 clip 内的相位重置（Once 剪辑播完由主体脚本把
             // 帧号压回 0，再走向末尾）**不是**关键变更，于是要等 15 帧心跳才送达；客机在这段时间
             // 停在旧帧上（native-369p：主机 662811796 回到 0，客机 662811890 才跟上，帧差 12）。
@@ -402,7 +403,7 @@ namespace EtgMultiplayer
                 bool rewound = slot.primed && record.clipHash == slot.clipHash
                     && record.clipIndex == slot.clipIndex && record.frame < slot.sentFrameIndex;
                 bool key = !slot.primed || record.clipHash != slot.clipHash || record.clipIndex != slot.clipIndex
-                    || record.flags != slot.flags || record.generation != slot.generation || rewound;
+                    || record.flags != slot.flags || record.generation != slot.generation || record.clipFps != slot.clipFps || rewound;
                 bool moved = record.x != slot.x || record.y != slot.y || record.z != slot.z
                     || record.rotation != slot.rotation || record.scaleX != slot.scaleX || record.scaleY != slot.scaleY;
                 int since = frame - slot.sentFrame;
@@ -436,6 +437,7 @@ namespace EtgMultiplayer
                 flags |= EnemyChildAnimatorWire.HasClip;
                 clipName = clip.name;
                 record.clipHash = EnemyChildAnimatorWire.HashText(clip.name);
+                record.clipFps = animator.ClipFps;
                 int index = animator.Library != null && animator.Library.clips != null
                     ? Array.IndexOf(animator.Library.clips, clip) : -1;
                 record.clipIndex = (ushort)Mathf.Clamp(index, 0, ushort.MaxValue);
@@ -488,6 +490,7 @@ namespace EtgMultiplayer
                 slot.primed = true;
                 slot.seq = record.seq;
                 slot.sentFrame = frame;
+                slot.clipFps = record.clipFps;
                 slot.clipHash = record.clipHash;
                 slot.clipIndex = record.clipIndex;
                 slot.frame = record.frame;
@@ -575,7 +578,7 @@ namespace EtgMultiplayer
                 return true;
             }
             bool key = !slot.primed || record.clipHash != slot.clipHash || record.flags != slot.flags
-                || record.generation != slot.generation;
+                || record.generation != slot.generation || record.clipFps != slot.clipFps;
             string result = "keep";
             string clipName = null;
             bool trace = EnemyChildTraceOn();
@@ -635,6 +638,7 @@ namespace EtgMultiplayer
             slot.clipHash = record.clipHash;
             slot.clipIndex = record.clipIndex;
             slot.frame = record.frame;
+            slot.clipFps = record.clipFps;
             slot.generation = record.generation;
             slot.flags = record.flags;
             enemyChildApplied++;
@@ -670,6 +674,7 @@ namespace EtgMultiplayer
             string result = EnemyChildPlayback.Apply(animator, clip, record.frame,
                 (record.flags & EnemyChildAnimatorWire.Playing) != 0,
                 slot.primed && record.generation != slot.generation, ref slot.nudgeAt, Time.unscaledTime);
+            animator.ClipFps = record.clipFps;
             if (result == "play" || result == "replay") enemyChildPlayed++;
             if (result == "nudge") enemyChildNudged++;
             return result;

@@ -113,7 +113,7 @@ try {
     [IO.File]::WriteAllText($generated[0], $source)
     $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $writer = Join-Path $project 'src/EtgMultiplayerEnemyGunPoseWire.cs'
-    $compile = & $csc -nologo -utf8output -codepage:65001 -langversion:5 "-out:$($generated[1])" $generated[0] $writer 2>&1 | Out-String
+    $compile = & $csc -nologo -utf8output -codepage:65001 -langversion:5 "-out:$($generated[1])" $generated[0] $writer (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') 2>&1 | Out-String
     $result.compileExit = $LASTEXITCODE
     $compile | Set-Content -LiteralPath (Join-Path $run 'compile.log')
     if ($result.compileExit -ne 0) { throw "Compile failed: $compile" }

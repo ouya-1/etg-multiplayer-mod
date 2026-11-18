@@ -9,7 +9,7 @@
     not implement the wire. Static/CLR evidence only: no Unity start, game,
     Steam, pixels or native layer-order proof.
 #>
-param([string]$OutputDirectory = '')
+param([string]$OutputDirectory = '', [ValidateSet(0,1,41)][int]$WriterRecords = 0)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -134,6 +134,7 @@ namespace EtgMultiplayer
         public AnimationClip CurrentClip;
         public SpriteLibrary Library;
         public int CurrentFrame;
+        public float ClipFps;
     }
     public class tk2dBaseSprite
     {
@@ -148,13 +149,14 @@ namespace EtgMultiplayer
     }
     public class AIActor
     {
+        public tk2dSpriteAnimator animator;
         public Transform transform = new Transform();
         public tk2dBaseSprite sprite = new tk2dBaseSprite();
         public GameSurface gameObject = new GameSurface();
         public RigidbodyState specRigidbody = new RigidbodyState();
         public GameSurface ShadowObject;
         public bool IsGone, HasBeenEngaged;
-        public T GetComponent<T>() where T : class { return null; }
+        public T GetComponent<T>() where T : class { return animator as T; }
         public T GetComponentInChildren<T>() where T : class { return null; }
     }
 $sampleType
@@ -172,6 +174,7 @@ $constants
         {
             public AIActor actor = new AIActor();
             public float bodyHeight;
+            public float clipFps;
             public bool visible = true;
             public uint sampleSeq;
         }
@@ -189,12 +192,15 @@ $pending
         }
         private void BroadcastWorldPacket(byte[] packet) { capturedPacket = packet; }
 $encoder
-        public void AddSnapshotActor(int id, float height)
+        public void AddSnapshotActor(int id, float height, float fps = 10f)
         {
             AIActor actor = new AIActor();
+            AnimationClip clip = new AnimationClip();
+            actor.animator = new tk2dSpriteAnimator { CurrentClip = clip, ClipFps = fps, Library = new SpriteLibrary { clips = new[] { clip } } };
             actor.sprite.HeightOffGround = height;
-            actor.transform.position = new Vector3((float)(id * 2), (float)(id * 3), 0f);
+            actor.transform.position = new Vector3((float)(-id * 2), (float)(id * 3), 0f);
             EnemyState state = new EnemyState();
+            state.sampleSeq = 0x12345678u;
             state.actor = actor;
             snapshotActors.Add(new KeyValuePair<int, EnemyState>(id, state));
         }
@@ -248,8 +254,10 @@ $spawnHeight
             EnemySample s = sample;
             PendingEnemyPose pose = new PendingEnemyPose();
 $poseHeight
+$(Get-Line $mod 'pose.clipFps = s.clipFps;')
             EnemyState st = new EnemyState();
 $adoptHeight
+$(Get-Line $mod 'st.clipFps = pose.clipFps;')
             return st;
         }
         public EnemyState ApplyLiveForTest(EnemySample sample)
@@ -257,6 +265,7 @@ $adoptHeight
             EnemyState st = new EnemyState();
             EnemySample s = sample;
 $liveHeight
+$(Get-Line $mod 'st.clipFps = s.clipFps;')
             ApplyEnemyVisibility(st);
             return st;
         }
@@ -272,12 +281,14 @@ $fixture = Join-Path $PSScriptRoot 'EnemyHeightSnapshotTests.cs'
 $exe = Join-Path $run 'EnemyHeightSnapshotTests.exe'
 $generatedFiles.Add($exe)
 $writer = Join-Path $project 'src/EtgMultiplayerEnemyGunPoseWire.cs'
-$compile = @(& $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $generated $fixture $writer 2>&1 | ForEach-Object { "$_" })
+$compile = @(& $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $generated $fixture $writer (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') 2>&1 | ForEach-Object { "$_" })
 $result.compileExit = $LASTEXITCODE
 $compile | Set-Content -LiteralPath (Join-Path $run 'compile.log') -Encoding utf8NoBOM
 Write-Output $compile
 if ($result.compileExit -ne 0) { throw 'COMPILE_FAILED(EnemyHeightSnapshot)' }
-$output = @(& $exe 2>&1 | ForEach-Object { "$_" })
+[string[]]$testArgs = @()
+if ($WriterRecords) { $testArgs += "$WriterRecords" }
+$output = @(& $exe @testArgs 2>&1 | ForEach-Object { "$_" })
 $result.testExit = $LASTEXITCODE
 $output | Set-Content -LiteralPath (Join-Path $run 'test.log') -Encoding utf8NoBOM
 Write-Output $output

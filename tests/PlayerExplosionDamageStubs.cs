@@ -373,7 +373,7 @@ public class tk2dBaseSprite : Component
     public Renderer renderer = new Renderer();
     public void UpdateZDepth() { }
 }
-public class tk2dSpriteAnimator : Component { public object CurrentClip; public int CurrentFrame; public SpriteLibrary Library; }
+public class tk2dSpriteAnimator : Component { public object CurrentClip; public int CurrentFrame; public float ClipFps; public SpriteLibrary Library; }
 public class SpriteLibrary { public object[] clips; }
 
 namespace EtgMultiplayer

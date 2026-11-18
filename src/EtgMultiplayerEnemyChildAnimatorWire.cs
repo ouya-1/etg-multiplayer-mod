@@ -16,10 +16,10 @@ namespace EtgMultiplayer
     //
     // 布局（真源就是本文件，tests/EnemyChildAnimatorWireTests.cs 离线复算）：
     //   头 8B：[0..3] magic | [4] 0xD2 | [5] count（1..MaxRecords）| [6] revision | [7] 保留 0
-    //   记录 32B：id u16@0 | slot u8@2 | flags u8@3 | 路径 FNV-1a u32@4（非 0）
+    //   记录 36B：id u16@0 | slot u8@2 | flags u8@3 | 路径 FNV-1a u32@4（非 0）
     //           | clip 名 FNV-1a u32@8（有 clip 时非 0，否则 0）| clip 下标 u16@12 | 帧 u8@14 | 播放代次 u8@15
     //           | 局部位置 x/y/z i16@16/18/20（×16）| rotZ i16@22（度 ×100，折到 ±180）
-    //           | scale x/y i16@24/26（×1000）| seq u32@28（逐槽位单调，非 0）
+    //           | scale x/y i16@24/26（×1000）| seq u32@28（逐槽位单调，非 0）| ClipFps f32@32
     //   flags：bit0 有 clip / bit1 可见 / bit2 FlipX / bit3 正在播放 / bit4 有局部变换 / bit5 死亡窗口内
     //          （身体已经离开活体表，取自死亡表）；bit6 节点在层级中激活 / bit7 保留为 0。没有 clip 时 clip 名、下标、帧都必须为 0；
     //          没有局部变换时六个变换字段都必须为 0。播放代次在同一 Once 剪辑重新开始时递增，
@@ -28,7 +28,7 @@ namespace EtgMultiplayer
     {
         public const byte Message = 0xD2;
         public const int HeaderSize = 8;
-        public const int RecordSize = 32;
+        public const int RecordSize = 36;
         public const int MaxRecords = (WireProtocol.MaxInnerPayload - HeaderSize) / RecordSize;
         public const int MaxSlots = 16;
         public const byte HasClip = 1, Visible = 2, FlipX = 4, Playing = 8, HasTransform = 16, Dying = 32, Active = 64;
@@ -50,6 +50,7 @@ namespace EtgMultiplayer
             public short rotation;
             public short scaleX, scaleY;
             public uint seq;
+            public float clipFps;
         }
 
         // UTF-16 码元的 FNV-1a 32 位；0 留给「无」，真文本撞到 0 时折到 1，两端一致。
@@ -147,6 +148,7 @@ namespace EtgMultiplayer
                 ProjectileWire.WriteUInt16(data, at + 24, unchecked((ushort)record.scaleX));
                 ProjectileWire.WriteUInt16(data, at + 26, unchecked((ushort)record.scaleY));
                 ProjectileWire.WriteUInt32(data, at + 28, record.seq);
+                ProjectileWire.WriteSingle(data, at + 32, record.clipFps);
             }
             return data;
         }
@@ -189,18 +191,20 @@ namespace EtgMultiplayer
             record.scaleX = BitConverter.ToInt16(data, at + 24);
             record.scaleY = BitConverter.ToInt16(data, at + 26);
             record.seq = BitConverter.ToUInt32(data, at + 28);
+            record.clipFps = ProjectileWire.ReadSingle(data, at + 32);
             return true;
         }
 
         public static bool ValidRecord(Record record)
         {
             if ((record.flags & ~FlagMask) != 0) return false;
+            if (float.IsNaN(record.clipFps) || float.IsInfinity(record.clipFps)) return false;
             if (record.slot >= MaxSlots || record.pathHash == 0u || record.seq == 0u) return false;
             if ((record.flags & HasClip) != 0)
             {
                 if (record.clipHash == 0u) return false;
             }
-            else if (record.clipHash != 0u || record.clipIndex != 0 || record.frame != 0
+            else if (record.clipHash != 0u || record.clipIndex != 0 || record.frame != 0 || record.clipFps != 0f
                 || (record.flags & Playing) != 0) return false;
             if ((record.flags & HasTransform) == 0
                 && (record.x != 0 || record.y != 0 || record.z != 0 || record.rotation != 0
