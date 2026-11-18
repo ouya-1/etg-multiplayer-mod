@@ -8,9 +8,10 @@ if (Test-Path -LiteralPath $out) { throw 'OUTPUT_NOT_FRESH' }
 $null = New-Item -ItemType Directory -Path $out
 $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 $wire = Join-Path $root 'src/EtgMultiplayerEnemyChildPoseWire.cs'
+$writer = Join-Path $root 'src/EtgMultiplayerProjectileWire.cs'
 $tests = Join-Path $PSScriptRoot 'EnemyChildPoseTransportTests.cs'
 $exe = Join-Path $out 'test.exe'
-& $csc -nologo -langversion:5 "-out:$exe" $wire $tests
+& $csc -nologo -langversion:5 "-out:$exe" $wire $writer $tests
 if ($LASTEXITCODE -ne 0) { throw 'enemy-child-pose transport compile failed' }
 & $exe | Tee-Object -FilePath (Join-Path $out 'result.log')
 if ($LASTEXITCODE -ne 0) { throw 'enemy-child-pose transport regression failed' }
@@ -29,7 +30,7 @@ foreach ($mutation in $mutations) {
     $file = Join-Path $out ($mutation.Name + '.cs')
     [IO.File]::WriteAllText($file, $original.Replace($mutation.From, $mutation.To))
     $program = Join-Path $out ($mutation.Name + '.exe')
-    & $csc -nologo -langversion:5 "-out:$program" $file $tests
+    & $csc -nologo -langversion:5 "-out:$program" $file $writer $tests
     if ($LASTEXITCODE -ne 0) { throw "enemy-child-pose mutation did not compile: $($mutation.Name)" }
     $start = [Diagnostics.ProcessStartInfo]::new($program)
     $start.UseShellExecute = $false

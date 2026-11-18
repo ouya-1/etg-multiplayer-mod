@@ -128,7 +128,7 @@ public static class BulletKingPresentationTests
         wrongOpcode[4] = EnemySubPartsWire.Message;
         Check(!BulletKingToadieWire.Valid(wrongOpcode, WireProtocol.Revision), "opcode mismatch rejected");
         byte[] wrongRevision = ToadiePacket(BulletKingToadieWire.HatLoss, 0, 0, 0, 1);
-        wrongRevision[BulletKingToadieWire.RevisionOffset] = (byte)(WireProtocol.Revision + 1);
+        wrongRevision[BulletKingToadieWire.RevisionOffset] = unchecked((byte)(WireProtocol.Revision + 1));
         Check(!BulletKingToadieWire.Valid(wrongRevision, WireProtocol.Revision), "revision mismatch rejected");
         byte[] reservedSet = ToadiePacket(BulletKingToadieWire.HatLoss, 0, 0, 0, 1);
         reservedSet[BulletKingToadieWire.ReservedOffset] = 1;

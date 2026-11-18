@@ -189,7 +189,7 @@ namespace EtgMultiplayer
             if (count <= 0 || count > MaxRecords) return null;
             if (start < 0 || start + count > records.Count) return null;
             byte[] packet = new byte[HeaderSize + RecordSize * count];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            ProjectileWire.WriteUInt32(packet, 0, WireProtocol.Magic);
             packet[4] = Message;
             packet[CountOffset] = (byte)count;
             packet[RevisionOffset] = revision;
@@ -199,20 +199,20 @@ namespace EtgMultiplayer
                 int off = HeaderSize + i * RecordSize;
                 Record record = records[start + i];
                 if (record == null) return null;
-                Array.Copy(BitConverter.GetBytes(record.id), 0, packet, off + IdOffset, 2);
-                Array.Copy(BitConverter.GetBytes(record.pathHash), 0, packet, off + PathHashOffset, 4);
-                Array.Copy(BitConverter.GetBytes(record.clipHash), 0, packet, off + ClipHashOffset, 4);
+                ProjectileWire.WriteUInt16(packet, off + IdOffset, record.id);
+                ProjectileWire.WriteUInt32(packet, off + PathHashOffset, record.pathHash);
+                ProjectileWire.WriteUInt32(packet, off + ClipHashOffset, record.clipHash);
                 packet[off + ClipIndexOffset] = record.clipIndex;
                 packet[off + FrameOffset] = record.frame;
                 packet[off + FlagsOffset] = (byte)(record.flags & KnownFlags);
                 packet[off + RecordReservedOffset] = 0;
-                Array.Copy(BitConverter.GetBytes(record.x), 0, packet, off + PosXOffset, 2);
-                Array.Copy(BitConverter.GetBytes(record.y), 0, packet, off + PosYOffset, 2);
-                Array.Copy(BitConverter.GetBytes(record.z), 0, packet, off + PosZOffset, 2);
-                Array.Copy(BitConverter.GetBytes(record.rot), 0, packet, off + RotZOffset, 2);
-                Array.Copy(BitConverter.GetBytes(record.scale), 0, packet, off + ScaleOffset, 2);
-                Array.Copy(BitConverter.GetBytes(record.seq), 0, packet, off + SeqOffset, 4);
-                Array.Copy(BitConverter.GetBytes(record.hostUtcMs), 0, packet, off + HostUtcMsOffset, 4);
+                ProjectileWire.WriteUInt16(packet, off + PosXOffset, unchecked((ushort)record.x));
+                ProjectileWire.WriteUInt16(packet, off + PosYOffset, unchecked((ushort)record.y));
+                ProjectileWire.WriteUInt16(packet, off + PosZOffset, unchecked((ushort)record.z));
+                ProjectileWire.WriteUInt16(packet, off + RotZOffset, unchecked((ushort)record.rot));
+                ProjectileWire.WriteUInt16(packet, off + ScaleOffset, unchecked((ushort)record.scale));
+                ProjectileWire.WriteUInt32(packet, off + SeqOffset, record.seq);
+                ProjectileWire.WriteUInt32(packet, off + HostUtcMsOffset, record.hostUtcMs);
             }
             return packet;
         }

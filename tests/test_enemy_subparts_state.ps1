@@ -113,7 +113,7 @@ $result = [ordered]@{
 $framework = Split-Path -Parent $Compiler
 $compileArguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-',
     '/main:EnemySubPartsStateTests', "/reference:$(Join-Path $framework 'System.dll')", "/out:$exe",
-    $productPath, $wirePath, $testPath)
+    $productPath, $wirePath, (Join-Path $SourceDirectory 'EtgMultiplayerProjectileWire.cs'), $testPath)
 $compile = @(& $Compiler @compileArguments 2>&1)
 $result.compileExit = $LASTEXITCODE
 [IO.File]::WriteAllLines((Join-Path $Out 'compile.log'), [string[]]$compile, $utf8)

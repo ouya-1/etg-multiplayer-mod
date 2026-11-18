@@ -61,7 +61,13 @@ namespace UnityEngine
         public static Vector2 operator /(Vector2 value, float divisor) { return new Vector2(value.x / divisor, value.y / divisor); }
         public static Vector2 Min(Vector2 first, Vector2 second)
         { return new Vector2(Math.Min(first.x, second.x), Math.Min(first.y, second.y)); }
-        public Vector3 ToVector3ZUp() { return new Vector3(x, y, y); }
+        public static Vector2 Max(Vector2 first, Vector2 second)
+        { return new Vector2(Math.Max(first.x, second.x), Math.Max(first.y, second.y)); }
+        public Vector2 WithX(float value) { return new Vector2(value, y); }
+        public Vector2 Quantize(float step)
+        { return new Vector2((float)Math.Round(x / step) * step, (float)Math.Round(y / step) * step); }
+        public Vector3 ToVector3ZUp(float depth = 0f) { return new Vector3(x, y, depth); }
+        public static implicit operator Vector3(Vector2 value) { return new Vector3(value.x, value.y, 0f); }
     }
     public struct Vector3
     {
@@ -69,12 +75,18 @@ namespace UnityEngine
         public Vector3(float horizontal, float vertical, float depth) { x = horizontal; y = vertical; z = depth; }
         public static Vector3 zero { get { return new Vector3(); } }
         public Vector3 WithY(float value) { return new Vector3(x, value, z); }
+        public Vector2 XY() { return new Vector2(x, y); }
     }
     public struct Color
     {
         public float r, g, b, a;
         public Color(float red, float green, float blue, float alpha) { r = red; g = green; b = blue; a = alpha; }
         public static Color white { get { return new Color(1, 1, 1, 1); } }
+        public static Color Lerp(Color first, Color second, float amount)
+        {
+            return new Color(first.r + (second.r - first.r) * amount, first.g + (second.g - first.g) * amount,
+                first.b + (second.b - first.b) * amount, first.a + (second.a - first.a) * amount);
+        }
     }
     public struct Bounds { public Vector3 min, max; }
     public sealed class Material
@@ -84,7 +96,7 @@ namespace UnityEngine
         public Color GetColor(string property) { return tint; }
         public void SetColor(string property, Color value) { tint = value; }
     }
-    public sealed class Renderer { public readonly Material material = new Material(); }
+    public sealed class Renderer { public readonly Material material = new Material(); public bool enabled = true; }
     public static class Time { public static float unscaledTime; }
     public static class Mathf
     {
@@ -102,17 +114,45 @@ public sealed class tk2dBaseSprite
     public readonly GameObject gameObject;
     public readonly Renderer renderer = new Renderer();
     public Vector2 WorldCenter = new Vector2(4, 5);
+    public Vector2 WorldTopCenter = new Vector2(4, 6);
     public float HeightOffGround;
     public bool usesOverrideMaterial;
+    public bool IsPerpendicular;
+    public int depthUpdates;
+    private tk2dBaseSprite attachParent;
+    private readonly List<tk2dBaseSprite> attachedRenderers = new List<tk2dBaseSprite>();
     public tk2dBaseSprite(GameObject owner) { gameObject = owner; }
     public Bounds GetBounds() { return new Bounds { min = new Vector3(-.5f, 0, 0), max = new Vector3(.5f, 1, 0) }; }
-    public void AttachRenderer(tk2dBaseSprite sprite) { }
+    public void AttachRenderer(tk2dBaseSprite sprite)
+    {
+        if (attachedRenderers.Contains(sprite)) return;
+        sprite.attachParent = this;
+        attachedRenderers.Add(sprite);
+    }
+    public void UpdateZDepth()
+    {
+        if (attachParent != null) { attachParent.UpdateZDepth(); return; }
+        depthUpdates++;
+        Vector3 position = gameObject.transform.position;
+        position.z = position.y - HeightOffGround;
+        gameObject.transform.position = position;
+        foreach (tk2dBaseSprite attached in attachedRenderers)
+        {
+            if (attached.gameObject.destroyed) continue;
+            Vector3 child = attached.gameObject.transform.position;
+            float offset = child.y - position.y;
+            child.z = position.z - attached.HeightOffGround + (IsPerpendicular ? -offset : offset);
+            attached.gameObject.transform.position = child;
+        }
+    }
 }
 public class GameActor : UnityEngine.Object
 {
     private readonly List<string> m_overrideColorSources = new List<string>();
     public readonly Dictionary<string, Color> colors = new Dictionary<string, Color>();
     public Color CurrentOverrideColor = new Color(1, 1, 1, 0);
+    public bool IsGone;
+    public GameActorEffect GetEffect(string identifier) { return null; }
     public bool HasSourcedOverrideColor(string identifier) { return colors.ContainsKey(identifier); }
     public void RegisterOverrideColor(Color tint, string identifier)
     {
@@ -131,17 +171,38 @@ public class GameActor : UnityEngine.Object
 public sealed class AIActor : GameActor
 {
     public readonly GameObject gameObject = new GameObject("GunNut");
-    public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
+    public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public readonly HealthHaver healthHaver = new HealthHaver();
+    public readonly BehaviorSpeculator behaviorSpeculator = new BehaviorSpeculator();
     public tk2dBaseSprite sprite { get { return gameObject.sprite; } }
     public Transform transform { get { return gameObject.transform; } }
+    public Vector2 CenterPosition { get { return sprite.WorldCenter; } }
+    public GameObject PlayEffectOnActor(GameObject prefab, Vector2 offset, bool attached, bool alreadyMiddleCenter)
+    { return UnityEngine.Object.Instantiate(prefab); }
 }
+public sealed class BehaviorSpeculator { public tk2dSpriteAnimator m_extantStunVFX; }
+public sealed class tk2dSpriteAnimator { }
+public static class BraveTime { public static float DeltaTime; }
+public static class ResourceCache { public static object Acquire(string path) { return new GameObject(path); } }
+public static class SpawnManager { public static void Despawn(GameObject instance) { UnityEngine.Object.Destroy(instance); } }
+public sealed class Gun { public ProjectileModule DefaultModule = new ProjectileModule(); }
+public sealed class ProjectileModule { public Projectile[] projectiles = { new Projectile() }; }
+public sealed class Projectile { public GameActorFireEffect fireEffect = new GameActorFireEffect { IsGreenFire = true }; }
+public static class PickupObjectDatabase { public static object GetById(int identifier) { return new Gun(); } }
 public sealed class HealthHaver { public bool IsDead; }
+public enum ColliderType { Ground }
 public sealed class PixelCollider
 {
+    public enum PixelColliderGeneration { Manual, Automatic }
+    public PixelColliderGeneration ColliderGenerationMode;
     public Vector2 UnitBottomLeft = new Vector2(3, 4), UnitTopRight = new Vector2(5, 6), UnitDimensions = new Vector2(2, 2);
+    public Vector2 UnitBottomCenter = new Vector2(4, 4), UnitTopCenter = new Vector2(4, 6);
 }
-public sealed class SpeculativeRigidbody { public readonly PixelCollider HitboxPixelCollider = new PixelCollider(); }
+public sealed class SpeculativeRigidbody
+{
+    public PixelCollider HitboxPixelCollider = new PixelCollider();
+    public PixelCollider GetPixelCollider(ColliderType kind) { return null; }
+}
 public class GameActorEffect
 {
     public string effectIdentifier;
@@ -225,6 +286,92 @@ namespace EtgMultiplayer
                 if (UnityEngine.Object.spawned[index].name == name) return UnityEngine.Object.spawned[index];
             return null;
         }
+        private static bool At(GameObject instance, float horizontal, float vertical, float depth)
+        {
+            Vector3 actual = instance.transform.position;
+            return Math.Abs(actual.x - horizontal) < .00001f && Math.Abs(actual.y - vertical) < .00001f
+                && Math.Abs(actual.z - depth) < .00001f;
+        }
+        private static void PositionCases()
+        {
+            EtgMultiplayerPlugin host = New(true), client = New(false);
+            byte fire = EnemyDeathProfiles.StatusBurning;
+            byte combined = (byte)(fire | EnemyDeathProfiles.StatusPoisoned | StatusCharmBit | StatusStunVfxBit);
+            client.goopDefinitions[0].CharmModifierEffect.PlaysVFXOnActor = true;
+            Transfer(host, client, fire);
+            host.enemyStates[10].actor.behaviorSpeculator.m_extantStunVFX = new tk2dSpriteAnimator();
+            Transfer(host, client, combined);
+            AIActor actor = client.enemyStates[10].actor;
+            EnemyStatusVfx entry = client.enemyStatusVfxByEntity[10];
+            GameObject overhead = Latest("VFX_Poison_Status"), onActor = Latest("VFX_Charm_Status");
+            Check("position-case-fire-slot-between-real-icons", entry.identifiers.Count == 3 && entry.objects.Count == 3
+                && entry.objects[0] == null && ReferenceEquals(entry.objects[1], overhead) && ReferenceEquals(entry.objects[2], onActor));
+            actor.transform.position = new Vector3(29.02f, -17.03f, 9f);
+            actor.specRigidbody.HitboxPixelCollider.UnitTopCenter = new Vector2(3.045f, 4.095f);
+            actor.specRigidbody.HitboxPixelCollider.UnitBottomCenter = new Vector2(1.020f, -2.020f);
+            entry.stunVfx.transform.position = new Vector3(0f, 0f, 7f);
+            client.TickEnemyStatus(0f);
+            Check("overhead-uses-current-hitbox-top-and-attached-depth", At(overhead, 3.0625f, 4.125f, 3.625f));
+            Check("on-actor-uses-current-hitbox-bottom-and-attached-depth", At(onActor, 1f, -2f, -2.5f));
+            Check("multiple-icons-refresh-parent-depth-once-after-positioning", actor.sprite.depthUpdates == 1);
+            Check("stun-keeps-native-sprite-top-and-existing-depth", At(entry.stunVfx, 4f, 6f, 7f));
+            int spawnedBefore = UnityEngine.Object.spawned.Count;
+            actor.specRigidbody.HitboxPixelCollider = new PixelCollider {
+                UnitTopCenter = new Vector2(-4.095f, -5.020f),
+                UnitBottomCenter = new Vector2(-6.045f, -7.095f)
+            };
+            actor.sprite.WorldCenter = new Vector2(100f, 200f);
+            client.TickEnemyStatus(0f);
+            Check("unchanged-status-repositions-after-hitbox-replacement", At(overhead, -4.125f, -5f, -5.5f)
+                && At(onActor, -6.0625f, -7.125f, -7.625f));
+            Check("per-frame-update-does-not-respawn-or-shift-empty-fire", UnityEngine.Object.spawned.Count == spawnedBefore
+                && entry.objects[0] == null && entry.identifiers[0] == "fire");
+            actor.IsGone = true;
+            client.TickEnemyStatus(0f);
+            Check("local-isgone-hides-both-icon-modes", !overhead.sprite.renderer.enabled && !onActor.sprite.renderer.enabled);
+            Check("isgone-does-not-change-stun-visibility", entry.stunVfx.sprite.renderer.enabled);
+            actor.specRigidbody.HitboxPixelCollider.UnitTopCenter = new Vector2(8.02f, 9.045f);
+            client.TickEnemyStatus(0f);
+            Check("hidden-icon-still-tracks-current-hitbox", At(overhead, 8f, 9.0625f, 8.5625f));
+            EtgMultiplayerPlugin otherClient = New(false);
+            Transfer(host, otherClient, combined);
+            otherClient.TickEnemyStatus(0f);
+            Check("each-client-uses-its-own-isgone", !overhead.sprite.renderer.enabled
+                && otherClient.enemyStatusVfxByEntity[10].objects[0].sprite.renderer.enabled);
+            actor.IsGone = false;
+            client.TickEnemyStatus(0f);
+            Check("local-isgone-clear-restores-both-icons-without-packet", overhead.sprite.renderer.enabled && onActor.sprite.renderer.enabled);
+            actor.specRigidbody.HitboxPixelCollider = null;
+            client.TickEnemyStatus(0f);
+            Check("missing-hitbox-uses-unquantized-actor-xy-with-attached-depth", At(overhead, 29.02f, -17.03f, -17.53f)
+                && At(onActor, 29.02f, -17.03f, -17.53f));
+            actor.specRigidbody = null;
+            actor.transform.position = new Vector3(-3.011f, 4.017f, -12f);
+            client.TickEnemyStatus(0f);
+            Check("missing-body-uses-current-actor-xy", At(overhead, -3.011f, 4.017f, 3.517f)
+                && At(onActor, -3.011f, 4.017f, 3.517f));
+            actor.sprite.IsPerpendicular = true;
+            actor.sprite.HeightOffGround = 2f;
+            actor.specRigidbody = new SpeculativeRigidbody();
+            actor.specRigidbody.HitboxPixelCollider.UnitTopCenter = new Vector2(2f, 6f);
+            actor.specRigidbody.HitboxPixelCollider.UnitBottomCenter = new Vector2(2f, 3f);
+            client.TickEnemyStatus(0f);
+            Check("perpendicular-parent-height-affects-both-attached-icons", At(overhead, 2f, 6f, -.466f)
+                && At(onActor, 2f, 3f, 2.534f));
+            actor.specRigidbody = new SpeculativeRigidbody();
+            GlobalSparksDoer.calls = 0;
+            actor.IsGone = true;
+            client.TickEnemyStatus(.2f);
+            Check("isgone-keeps-existing-burning-particle-semantics", GlobalSparksDoer.calls > 0);
+            Transfer(host, client, fire);
+            Check("clear-after-position-update-destroys-only-real-icons", overhead.destroyed && onActor.destroyed
+                && entry.identifiers.Count == 1 && entry.objects.Count == 1 && entry.objects[0] == null);
+            spawnedBefore = UnityEngine.Object.spawned.Count;
+            int depthUpdatesBefore = actor.sprite.depthUpdates;
+            client.TickEnemyStatus(0f);
+            Check("empty-fire-tick-does-not-spawn-overhead", UnityEngine.Object.spawned.Count == spawnedBefore);
+            Check("empty-fire-slot-does-not-refresh-overhead-depth", actor.sprite.depthUpdates == depthUpdatesBefore);
+        }
         public static int Main()
         {
             Time.unscaledTime = 10;
@@ -283,6 +430,7 @@ namespace EtgMultiplayer
             Check("pending-fire-creates-empty-slot", entry.identifiers.Count == 1 && entry.objects.Count == 1 && client.enemyStatusPending.Count == 0);
             Transfer(host, client, both); icon = Latest("VFX_Poison_Status"); Transfer(host, client, fire);
             Check("deferred-fire-followed-by-poison-clears-icon", icon.destroyed && entry.identifiers.Count == 1 && entry.objects.Count == 1);
+            PositionCases();
             Console.WriteLine("checks=" + checks + " failures=" + failures + " nativeExecuted=false");
             return failures == 0 ? 0 : 1;
         }
