@@ -193,7 +193,7 @@ namespace EtgMultiplayer
             if (stream.Room == null) stream.Room = gameManager.PrimaryPlayer.CurrentRoom;
             if (stream.View == null)
             {
-                AIActor prefab = ResolveEnemyResourcePrefab(actor.EnemyGuid) as AIActor;
+                AIActor prefab = ResolveEnemyResourcePrefab(state.guid) as AIActor;
                 if (prefab == null) { dragunIntroApplyResourceMissing++; return false; }
                 DragunIntroResources resources = null;
                 // An authored-resource refusal is not a reason to drop the near-death screen state:

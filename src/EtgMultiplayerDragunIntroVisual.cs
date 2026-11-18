@@ -33,6 +33,7 @@ namespace EtgMultiplayer
         private readonly DragunIntroResources resources;
         private readonly Dictionary<ushort, SpriteView> sprites = new Dictionary<ushort, SpriteView>();
         private readonly Dictionary<ushort, Effect> effects = new Dictionary<ushort, Effect>();
+        private readonly Dictionary<ushort, AdditionalBraveLight> spotlights = new Dictionary<ushort, AdditionalBraveLight>();
         private uint sequence;
         private bool disposed;
         // Screen state saved the first time this view writes it (#92 G1) so dispose can put
@@ -112,7 +113,26 @@ namespace EtgMultiplayer
                     continue;
                 }
                 if (resolved[i] == null) continue;
-                if (part.Kind == DragunIntroWire.KindParticle)
+                if (part.Kind == DragunIntroWire.KindSpotlight)
+                {
+                    AdditionalBraveLight light;
+                    if (!spotlights.TryGetValue(part.Id, out light))
+                    {
+                        GameObject root = new GameObject("EtgmDragunSpotlight_" + enemy + "_" + part.Id);
+                        light = root.AddComponent<AdditionalBraveLight>();
+                        light.CustomLightMaterial = new Material(resolved[i].LightMaterial);
+                        light.UsesCustomMaterial = true;
+                        light.Initialize();
+                        spotlights[part.Id] = light;
+                    }
+                    light.transform.position = new Vector3(part.X, part.Y, part.Z);
+                    light.LightIntensity = part.Angle;
+                    light.LightRadius = part.ScaleX;
+                    light.LightColor = new Color32(part.R, part.G, part.B, part.A);
+                    light.CustomLightMaterial.SetVector("_LightOrigin", new Vector4(part.ScaleY, part.SpriteScaleX, 0f, 0f));
+                    light.gameObject.SetActive(visible[i]);
+                }
+                else if (part.Kind == DragunIntroWire.KindParticle)
                 {
                     SpriteView old;
                     if (sprites.TryGetValue(part.Id, out old)) { DestroySprite(old); sprites.Remove(part.Id); }
@@ -127,6 +147,7 @@ namespace EtgMultiplayer
             }
             Prune(sprites, seen);
             Prune(effects, seen);
+            Prune(spotlights, seen);
             // The near-death window ended on the host: put the client's own light back instead
             // of leaving it on the last sampled flash/ambient value.
             if (!sawAmbient) RestoreScreenAmbient();
@@ -360,6 +381,8 @@ namespace EtgMultiplayer
                 if (spriteView != null) DestroySprite(spriteView);
                 Effect effect = value as Effect;
                 if (effect != null) DisposeEffect(effect);
+                AdditionalBraveLight light = value as AdditionalBraveLight;
+                if (light != null) DestroySpotlight(light);
                 dict.Remove(id);
             }
         }
@@ -388,8 +411,16 @@ namespace EtgMultiplayer
             RestoreRoomCustomAmbient();
             foreach (SpriteView view in sprites.Values) DestroySprite(view);
             foreach (Effect effect in effects.Values) DisposeEffect(effect);
+            foreach (AdditionalBraveLight light in spotlights.Values) DestroySpotlight(light);
             sprites.Clear();
             effects.Clear();
+            spotlights.Clear();
+        }
+        private static void DestroySpotlight(AdditionalBraveLight light)
+        {
+            if (Pixelator.HasInstance) Pixelator.Instance.AdditionalBraveLights.Remove(light);
+            UnityEngine.Object.Destroy(light.CustomLightMaterial);
+            UnityEngine.Object.Destroy(light.gameObject);
         }
     }
 }

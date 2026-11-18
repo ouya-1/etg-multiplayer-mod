@@ -103,6 +103,7 @@ namespace UnityEngine
         public void Clear(bool withChildren) { calls.Add("clear"); }
     }
     public class MonoBehaviour : Component { public bool enabled = true; }
+    public class Material { public string name; }
     public class SpeculativeRigidbody : MonoBehaviour { }
     public class ParticleKiller : MonoBehaviour { }
     public class Collider : Component { public bool enabled = true; }
@@ -144,7 +145,14 @@ public class NamedVFXPool { public string name; public VFXPool vfxPool; public T
 public class AIAnimator : Component { public List<NamedVFXPool> OtherVFX = new List<NamedVFXPool>(); }
 public partial class AIActor : Component { public string EnemyGuid; }
 public class DraGunIntroDoer : Component { public tk2dSpriteAnimator introDummy; }
-public class DraGunController : Component { }
+public class DraGunController : Component
+{
+    public bool isAdvanced, SpotlightEnabled;
+    public GameObject SpotlightSprite;
+    public Material SpotlightMaterial;
+    private AdditionalBraveLight m_spotlight;
+}
+public class AdditionalBraveLight : Component { }
 public class DraGunDeathController : Component { public List<GameObject> explosionVfx = new List<GameObject>(); }
 public class DraGunThirdEyeController : Component { public List<ParticleSystem> particleSystems = new List<ParticleSystem>(); }
 public class VFXPool

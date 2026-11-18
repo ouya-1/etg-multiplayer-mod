@@ -24,6 +24,7 @@ namespace EtgMultiplayer
         //                ScaleX = its alpha. The client writes exactly those native fields, so the
         //                replay is the same value stream Pixelator.OnRenderImage already consumes.
         public const byte KindAmbient = 2, KindFade = 3;
+        public const byte KindSpotlight = 4;
         // Fixed ids so a screen record never collides with a sprite/particle identity.
         public const ushort ScreenAmbientId = 1, ScreenFadeId = 2;
         public const string ParticleKeyPrefix = "particle/";
@@ -126,7 +127,7 @@ namespace EtgMultiplayer
             {
                 int at = HeaderSize + i * RecordSize;
                 byte kind = packet[at + 3];
-                if (kind != KindSprite && kind != KindParticle && kind != KindAmbient && kind != KindFade)
+                if (kind != KindSprite && kind != KindParticle && kind != KindAmbient && kind != KindFade && kind != KindSpotlight)
                     return false;
                 ushort sprite = BitConverter.ToUInt16(packet, at + 4);
                 if (!ids.Add(BitConverter.ToUInt16(packet, at)) || (packet[at + 2] & ~31) != 0
@@ -137,6 +138,9 @@ namespace EtgMultiplayer
                     && (sprite != 0 || !Finite(BitConverter.ToSingle(packet, at + 36))
                         || BitConverter.ToSingle(packet, at + 36) < 0f
                         || BitConverter.ToSingle(packet, at + 44) != 0f)) return false;
+                if (kind == KindSpotlight && (sprite != 0 || BitConverter.ToSingle(packet, at + 24) < 0f
+                    || BitConverter.ToSingle(packet, at + 28) < 0f || BitConverter.ToSingle(packet, at + 40) != 0f
+                    || BitConverter.ToSingle(packet, at + 44) != 0f)) return false;
                 // Screen records carry no sprite identity and no stray tail bytes:
                 // KindAmbient keeps only X/Y/Z (ambient RGB) and Angle (usesCustomAmbient 0/1);
                 // KindFade keeps X (fade), Y/Z/Angle (colour RGB) and ScaleX (colour alpha).

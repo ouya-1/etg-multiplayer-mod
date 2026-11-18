@@ -38,8 +38,18 @@ namespace UnityEngine
     public class Object
     {
         public static void Destroy(GameObject go) { go.destroyed = true; }
+        public static void Destroy(Material material) { material.destroyed = true; }
         public static void DestroyImmediate(Component c) { if (c != null && c.gameObject != null) c.gameObject.components.Remove(c); }
-        public static GameObject Instantiate(GameObject prefab) { var go = new GameObject(prefab.name); go.components.AddRange(prefab.components); return go; }
+        public static GameObject Instantiate(GameObject prefab)
+        {
+            var go = new GameObject(prefab.name); go.layer= prefab.layer;
+            foreach (var source in prefab.components.OfType<tk2dSprite>())
+            {
+                var sprite = tk2dSprite.AddComponent(go, source.Collection, source.spriteId);
+                sprite.color=source.color; sprite.scale=source.scale; sprite.HeightOffGround=source.HeightOffGround;
+            }
+            return go;
+        }
         public static GameObject Instantiate(GameObject prefab, Transform parent)
         {
             var go = new GameObject(prefab.name);
@@ -58,6 +68,8 @@ namespace UnityEngine
         public float x, y, z;
         public static Vector3 zero { get { return new Vector3(); } }
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public Vector3(float x, float y) : this(x,y,0) { }
+        public static Vector3 operator +(Vector3 first, Vector3 second) { return new Vector3(first.x + second.x, first.y + second.y, first.z + second.z); }
     }
     public struct Quaternion
     {
@@ -65,20 +77,60 @@ namespace UnityEngine
         public static Quaternion identity { get { return new Quaternion(); } }
         public static Quaternion Euler(float x, float y, float z) { return new Quaternion { x = x, y = y, z = z }; }
     }
+    public struct Vector2
+    {
+        public float x, y;
+        public Vector2(float x, float y) { this.x = x; this.y = y; }
+        public static Vector2 zero { get { return new Vector2(); } }
+        public static implicit operator Vector2(Vector3 value) { return new Vector2(value.x, value.y); }
+        public static Vector3 operator +(Vector3 first, Vector2 second) { return new Vector3(first.x + second.x, first.y + second.y, first.z); }
+        public static Vector2 operator -(Vector2 first, Vector2 second) { return new Vector2(first.x - second.x, first.y - second.y); }
+        public float ToAngle() { return (float)Math.Atan2(y, x); }
+        public Vector3 ToVector3ZisY() { return new Vector3(x, y, y); }
+        public static Vector2 SmoothDamp(Vector2 current, Vector2 target, ref Vector2 velocity, float smoothTime, float speed, float delta) { return target; }
+    }
+    public struct Vector4
+    {
+        public float x, y, z, w;
+        public Vector4(float x, float y, float z, float w) { this.x=x; this.y=y; this.z=z; this.w=w; }
+    }
+    public static class Mathf
+    {
+        public static float Clamp01(float value) { return Math.Max(0, Math.Min(1, value)); }
+        public static float Lerp(float first, float second, float fraction) { return first + (second - first) * Clamp01(fraction); }
+    }
     public struct Color32
     {
         public byte r, g, b, a;
         public Color32(byte r, byte g, byte b, byte a) { this.r = r; this.g = g; this.b = b; this.a = a; }
+        public static implicit operator Color32(Color color) { return new Color32((byte)Math.Round(color.r*255),(byte)Math.Round(color.g*255),(byte)Math.Round(color.b*255),(byte)Math.Round(color.a*255)); }
+        public static implicit operator Color(Color32 color) { return new Color(color.r/255f,color.g/255f,color.b/255f,color.a/255f); }
     }
     public class Transform : Component
     {
-        public Vector3 position, localScale, localPosition, eulerAngles;
-        public Vector3 lossyScale { get { return localScale; } }
+        public Vector3 localScale = new Vector3(1,1,1), localPosition, eulerAngles;
+        public Vector3 position
+        {
+            get { return parent == null ? localPosition : parent.position + localPosition; }
+            set { var origin = parent == null ? Vector3.zero : parent.position; localPosition = new Vector3(value.x-origin.x,value.y-origin.y,value.z-origin.z); }
+        }
+        public Vector3 lossyScale { get { return parent == null ? localScale : new Vector3(localScale.x*parent.lossyScale.x,localScale.y*parent.lossyScale.y,localScale.z*parent.lossyScale.z); } }
         public Quaternion rotation, localRotation;
-        public Transform parent;
+        private Transform currentParent;
+        public Transform parent
+        {
+            get { return currentParent; }
+            set
+            {
+                if (currentParent != null) currentParent.gameObject.components.Remove(gameObject);
+                currentParent = value;
+                if (value != null && !value.gameObject.components.Contains(gameObject)) value.gameObject.components.Add(gameObject);
+            }
+        }
     }
     public class Component
     {
+        public AIActor aiActor;
         public GameObject gameObject;
         public Transform transform { get { return gameObject.transform; } }
         public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }
@@ -115,6 +167,13 @@ namespace UnityEngine
     // colour it stores, mirroring Pixelator.FadeMaterial/FadeColor.
     public class Material
     {
+        public bool destroyed;
+        public string name;
+        public Material() { }
+        public Material(Material source) { name=source.name; }
+        public Dictionary<string, Vector4> vectors = new Dictionary<string, Vector4>();
+        public Vector4 GetVector(string name) { return vectors[name]; }
+        public void SetVector(string name, Vector4 value) { vectors[name] = value; }
         public Dictionary<string, Color> colors = new Dictionary<string, Color>();
         public Color GetColor(string name) { Color value; return colors.TryGetValue(name, out value) ? value : new Color(0f, 0f, 0f, 0f); }
         public void SetColor(string name, Color value) { colors[name] = value; }
@@ -158,9 +217,33 @@ public class tk2dSpriteAnimation { public tk2dSpriteAnimationClip[] clips; }
 public class tk2dSpriteAnimator { public tk2dSpriteAnimation Library; }
 public class NamedVFXPool { public string name; public VFXPool vfxPool; public Transform anchorTransform; }
 public class AIAnimator : Component { public List<NamedVFXPool> OtherVFX = new List<NamedVFXPool>(); }
-public partial class AIActor : Component { public string EnemyGuid; public Dungeonator.RoomHandler ParentRoom; }
+public partial class AIActor : Component { public string EnemyGuid; public Dungeonator.RoomHandler ParentRoom; public TargetBody TargetRigidbody; }
+public class TargetBody { public static implicit operator bool(TargetBody value) { return value != null; } public Vector2 GetUnitCenter(ColliderType type) { return new Vector2(20, 12); } }
+public enum ColliderType { HitBox }
+public static class BraveTime { public static float DeltaTime = 1f/60; }
+public static class GameManager { public static LightingOptions Options = new LightingOptions(); public class LightingOptions { public int LightingQuality=1; } }
+public partial class SpotlightAttackInput { public DraGunController controller; public AIActor BulletBank; public int Tick; private object Wait(int ticks) { return ticks; } }
 public class DraGunIntroDoer : Component { }
-public class DraGunController : Component { public bool IsNearDeath; public bool IsTransitioning; }
+public partial class DraGunController : Component
+{
+    public bool IsNearDeath, IsTransitioning, isAdvanced, SpotlightEnabled;
+    public Vector2 SpotlightPos, SpotlightVelocity;
+    public float SpotlightSpeed, SpotlightSmoothTime, SpotlightRadius=3f, SpotlightShrink;
+    public GameObject SpotlightSprite, headShootPoint;
+    public Material SpotlightMaterial;
+    private AdditionalBraveLight m_spotlight;
+    private GameObject m_spotlightSprite;
+    private float m_elapsedSpotlight;
+}
+public class AdditionalBraveLight : Component
+{
+    public float LightIntensity, LightRadius;
+    public Color LightColor;
+    public Material CustomLightMaterial;
+    public bool UsesCustomMaterial;
+    public static implicit operator bool(AdditionalBraveLight value) { return value != null; }
+    public void Initialize() { if (!Pixelator.Instance.AdditionalBraveLights.Contains(this)) Pixelator.Instance.AdditionalBraveLights.Add(this); }
+}
 public class DraGunThirdEyeController : Component { public List<ParticleSystem> particleSystems = new List<ParticleSystem>(); }
 public class DraGunDeathController : Component { public List<GameObject> explosionVfx = new List<GameObject>(); }
 public class VFXPool
@@ -176,6 +259,7 @@ public class VFXObject { public GameObject effect; }
 // the exact liveness gates the product code uses.
 public class Pixelator
 {
+    public List<AdditionalBraveLight> AdditionalBraveLights = new List<AdditionalBraveLight>();
     public static Pixelator m_instance = new Pixelator();
     public float fade = 1f;
     public Material fadeMaterial = new Material();
@@ -212,6 +296,12 @@ public class RuntimePrototypeRoomData
 public static class DragunIntroSamplerVisualTests
 {
     static int checks;
+    static int spotlightFailures;
+    static void SpotlightCheck(bool value, string name)
+    {
+        checks++;
+        if (!value) { spotlightFailures++; Console.WriteLine("FAIL " + name); }
+    }
     static void Check(bool value, string name) { checks++; if (!value) throw new Exception(name); }
     static void Reject(Action action, string message)
     {
@@ -250,9 +340,86 @@ public static class DragunIntroSamplerVisualTests
         actor.gameObject.components.Add(new AIAnimator());
         return actor;
     }
+    static void Spotlight()
+    {
+        var actor = Prefab();
+        actor.TargetRigidbody = new TargetBody();
+        var controller = actor.gameObject.AddComponent<DraGunController>();
+        controller.isAdvanced = true;
+        controller.aiActor = actor;
+        controller.headShootPoint = new GameObject("headShootPoint");
+        controller.headShootPoint.transform.position = new Vector3(3, 9, 9);
+        controller.SpotlightMaterial = new Material { name = "GBuffer_Custom_DragunSpotlight" };
+        controller.SpotlightSprite = new GameObject("VFX_AdvancedDraGun_SpotLightSprite");
+        controller.SpotlightSprite.layer = 22;
+        var source = Sprite(controller.SpotlightSprite, "Dolphin_Enemy_Projectiles", 108);
+        source.color = new Color32(255,255,255,255);
+        var resources = new DragunIntroResources(actor);
+        var sampler = new DragunIntroSampler(resources.DeclaredParticles);
+        var visual = new DragunIntroVisual(15, resources);
+        var assembler = new DragunIntroWire.Assembler(15);
+        var input = new SpotlightAttackInput { controller = controller, BulletBank = actor };
+        var attack = input.Activate();
+        attack.MoveNext();
+        SpotlightCheck((int)attack.Current == 30 && !controller.SpotlightEnabled, "spotlight remains absent before native tick30");
+        attack.MoveNext();
+        input.Tick = 30;
+        var shrink = input.Shrink();
+        shrink.MoveNext();
+        input.Tick = 34;
+        shrink.MoveNext();
+        controller.UpdateSpotlight();
+        var hostLight = GameObject.created.Last(go => go.name == "dragunSpotlight").GetComponent<AdditionalBraveLight>();
+        var frame = sampler.Sample(15, resources.LiveRoots(), false);
+        SpotlightCheck(frame.Parts.Length == 2, "native tick30 sprite and light enter declared capture");
+        var encoded = DragunIntroWire.Encode(frame, WireProtocol.Revision);
+        visual.Apply(assembler.Accept(encoded[0], WireProtocol.Revision));
+        var light = GameObject.created.Where(go => go.name.StartsWith("EtgmDragunSpotlight_15_") && !go.destroyed).Select(go => go.GetComponent<AdditionalBraveLight>()).FirstOrDefault();
+        var drawn = GameObject.created.Where(go => go.name.StartsWith("EtgmDragunIntroSprite_15_") && !go.destroyed).Select(go => go.GetComponent<tk2dSprite>()).FirstOrDefault();
+        SpotlightCheck(drawn != null && drawn.spriteId == 108 && drawn.gameObject.layer == 22 && drawn.transform.localScale.x == 4f/9f, "authored circle layer and native shrink replay");
+        SpotlightCheck(light != null && light.transform.position.x == 20 && light.transform.position.y == 12 && light.transform.position.z == 12
+            && light.LightIntensity == hostLight.LightIntensity && light.LightRadius == 7.25f, "actual tracked light position intensity and radius replay");
+        SpotlightCheck(light != null && !ReferenceEquals(light.CustomLightMaterial, controller.SpotlightMaterial)
+            && light.CustomLightMaterial.GetVector("_LightOrigin").x == 3 && Pixelator.Instance.AdditionalBraveLights.Contains(light), "owned material and Pixelator registration");
+        controller.headShootPoint.transform.position = new Vector3(7,10,10);
+        input.Tick = 38;
+        shrink.MoveNext();
+        GameManager.Options.LightingQuality = 0;
+        controller.UpdateSpotlight();
+        frame = sampler.Sample(15, resources.LiveRoots(), false);
+        visual.Apply(assembler.Accept(DragunIntroWire.Encode(frame, WireProtocol.Revision)[0], WireProtocol.Revision));
+        SpotlightCheck(light != null && light.LightIntensity == hostLight.LightIntensity && light.CustomLightMaterial.GetVector("_LightOrigin").x == 7
+            && drawn.transform.localScale.x == 8f/9f, "movement low-quality ramp and shrink update");
+        SpotlightCheck(assembler.Accept(encoded[0], WireProtocol.Revision) == null, "stale spotlight cannot overwrite newer sample");
+        input.Tick = 479;
+        shrink.MoveNext();
+        controller.UpdateSpotlight();
+        frame = sampler.Sample(15, resources.LiveRoots(), false);
+        visual.Apply(assembler.Accept(DragunIntroWire.Encode(frame, WireProtocol.Revision)[0], WireProtocol.Revision));
+        SpotlightCheck(drawn != null && drawn.transform.localScale.x == 0 && light != null && light.LightIntensity > 0,
+            "native last tick zeroes circle while retaining light contribution");
+        controller.SpotlightEnabled = false;
+        controller.UpdateSpotlight();
+        frame = sampler.Sample(15, resources.LiveRoots(), false);
+        visual.Apply(assembler.Accept(DragunIntroWire.Encode(frame, WireProtocol.Revision)[0], WireProtocol.Revision));
+        SpotlightCheck(light != null && light.gameObject.destroyed && light.CustomLightMaterial.destroyed && drawn.gameObject.destroyed
+            && !hostLight.gameObject.destroyed && !hostLight.gameObject.activeSelf, "off destroys only client contribution");
+        controller.SpotlightEnabled = true;
+        controller.UpdateSpotlight();
+        frame = sampler.Sample(15, resources.LiveRoots(), false);
+        visual.Apply(assembler.Accept(DragunIntroWire.Encode(frame, WireProtocol.Revision)[0], WireProtocol.Revision));
+        var next = GameObject.created.Where(go => go.name.StartsWith("EtgmDragunSpotlight_15_") && !go.destroyed).Select(go => go.GetComponent<AdditionalBraveLight>()).FirstOrDefault();
+        SpotlightCheck(next != null && next != light && next.LightIntensity == hostLight.LightIntensity, "next attack recreates spotlight with reset ramp");
+        visual.Dispose();
+        SpotlightCheck(next != null && next.gameObject.destroyed && !controller.SpotlightMaterial.destroyed && !hostLight.gameObject.destroyed, "retirement releases client contribution only");
+        var ordinary = Prefab();
+        ordinary.gameObject.AddComponent<DraGunController>();
+        SpotlightCheck(new DragunIntroResources(ordinary).LiveRoots().Count == 0, "ordinary Dragun null spotlight resources remain valid");
+        GameManager.Options.LightingQuality = 1;
+    }
     public static void Main()
     {
-        try { Run(); }
+        try { Spotlight(); Run(); Console.WriteLine("SPOTLIGHT failures=" + spotlightFailures); if (spotlightFailures > 0) Environment.Exit(1); }
         catch (Exception error) { Console.WriteLine("FAIL " + error.Message); Environment.Exit(1); }
     }
     static void Run()

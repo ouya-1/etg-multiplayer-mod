@@ -4,6 +4,12 @@
 
 ## 2026-11-18接续审查
 
+#1252 独立候选接 `53e86787`，不融合 #1248。高级龙资源 `VFX_AdvancedDraGun_SpotLightSprite` 在层 22，`Dolphin_Enemy_Projectiles` 第 108 项 `smaug_eye_spotlight_circle_001`，仅贴图组件，无游戏逻辑。灯光资源为 `GBuffer_Custom_DragunSpotlight`。普通龙两项引用均为空。主机复用 0xBB 的现有 50ms 采样，按原生控制器持有的层级外灯光实例加入 live roots；贴图复用精灵记录，灯光使用 kind4 的64B记录，X/Y/Z为位置、Angle为强度、ScaleX为半径、ScaleY/SpriteScaleX为实际 `_LightOrigin`。插件0.321.0/compat321/wire255，320/321双向 HELLO 与 ASSIGN 拒收。
+
+客机仅创建精灵与 AdditionalBraveLight，复制材质并注册 Pixelator；运动、缩放、强度和光源起点均来自主机实际值。原生 Spotlight 控制器、弹幕、追踪选择与伤害不改。关闭时该采样不再包含两条贡献，客机销毁自己的精灵、灯光和材质；流退役、离房、换层沿原有 Dispose。资源解析改用已登记的 state.guid，沿高级龙专用资源身份解析，不靠可能为空的演员 EnemyGuid。房间暗化仍由既有 RoomLighting 通道；不外推本票已补全部坑 caustics 或玩家照明限制。
+
+固定基线同组62项修前9败、修后0败；原生第30tick启用、缩放协程4/9与8/9及第479tick归零、实际灯光强度、低质量分支、改光源点、旧序拒收、跨次攻击、退役与普通龙空资源均覆盖。SmoothDamp、Unity对象和Pixelator为边界桩，原生Update/启用/缩放方法体实际抽取，不称像素或正常实机通过。wire4742项、资源20项、传输56项通过，完整私有构建531源/0错/102警告。轻量证据在 `%TEMP%/etgm-1252-final-red`、`etgm-1252-final-green`、`etgm-1252-adjacent-a` 与 `etgm-1252-final-build`。独核待交审，不动票、不推；用户处理 #1248 同文件交界。未用WINDOW。
+
 #1240 基于已合主线 `4031f122`。普通复制体根动画只消费帧上的描边开关，音频由主机投递，死亡交接恢复原生委托。`AIActor.HandleAnimationEvent` 同时处理描边、音频和 `finishedSpawning`，后者会写碰撞与易伤。tk2d 直接处理的具名 `eventVfx` / `eventStopVfx` 继续走既有通道。原版 Keybullet 的完成回调可注销实体，TankTreader 的起播回调和 AIAnimator 的完成回调各自驱动下一段演出。子动画音频按实际 D2 槽位或原有显式来源登记，投递前复核父物体与槽位，覆盖 Spectre 分身换父。Meduzi 入场音效走 site 4，战斗音乐由原生切曲并经 `0xCF` 镜像。
 
 本轮离线根动画 26/26、Met/Spectre 15/15、死亡交接与时序 55/55、音频 439/439、音乐应用 5/5，原版四个音频站点 IL 核验通过。完整私有编译 531 源、102 警告、0 错误。扩展 Mimic 夹具中三个写死协议 122 的断言仍失败。实机听感未验，未用 WINDOW。
