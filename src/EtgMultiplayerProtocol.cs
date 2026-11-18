@@ -518,7 +518,7 @@ namespace EtgMultiplayer
         // （= 今天的行为）。opcode 分配：#203=0xC3、#207=0xC4、#205=0x1B、#208=0x1C、#196=0x1D；
         // 0xC5 作废、任何票不得使用。形状真源是 `EtgMultiplayerEnemyChildAnimWire`。
         // #203（加法型，不改既有报文；本批 Revision 已由 #207 一次性升到 133，本票不再升版）：
-        //   MsgEnemySubParts（0xC3，主机 → 全体，floor，`8 + 26×count`，count ≤ 44）按实例级线上 id
+        //   MsgEnemySubParts（0xC3，主机 → 全体，floor，`8 + 30×count`，count ≤ 38）按实例级线上 id
         //   镜像 Tarnisher/vfx、Tarnisher/shadow 的路径/挂点 + clip 名 + frame + 局部变换；旧端在
         //   `IsCompletePacket` 的 `default` 与 `IsWorldPayload` 白名单两处静默丢。形状真源是
         //   `EtgMultiplayerEnemySubPartsWire`。
@@ -694,7 +694,7 @@ namespace EtgMultiplayer
         // shard records 24→28B and death-drop records 28→32B; gameplay wire byte255 stays unchanged.
         // #1153: compatibility 314 adds the narrow 0x23 radial-slow event used by
         // InstantlyDamageAllProjectile (618 and the same native component elsewhere).
-        public const int CompatibilityRevision = 319;
+        public const int CompatibilityRevision = 320;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

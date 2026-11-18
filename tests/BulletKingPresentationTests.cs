@@ -156,8 +156,8 @@ public static class BulletKingPresentationTests
     {
         Check(EnemySubPartsWire.PartVfx == 0 && EnemySubPartsWire.PartShadow == 1, "existing part indices unchanged");
         Check(EnemySubPartsWire.PartToadieScepter == 2, "part 2 appended");
-        Check(EnemySubPartsWire.RecordSize == 26, "record size unchanged");
-        Check(EnemySubPartsWire.MaxRecords == (WireProtocol.MaxInnerPayload - 8) / 26, "MaxRecords unchanged");
+        Check(EnemySubPartsWire.RecordSize == 30, "shared C3 record includes vfx clock");
+        Check(EnemySubPartsWire.MaxRecords == 38, "38 C3 records fit the datagram");
         string path;
         Check(EnemySubPartsWire.TryGetPartPath(EnemySubPartsWire.PartVfx, out path) && path == "vfx", "part 0 path");
         Check(EnemySubPartsWire.TryGetPartPath(EnemySubPartsWire.PartShadow, out path) && path == "shadow", "part 1 path");

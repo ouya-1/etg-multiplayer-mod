@@ -4,6 +4,12 @@
 
 ## 2026-11-18接续审查
 
+#1247 基于 `2bf0b84e`。`enemies_base_001` 的 Tarnisher 根 `ChildAnimator` 指向 `vfx`，咬空剪辑 `bite_miss_vfx` 有 12 帧、10 fps。积冻时 `GameActorFreezeEffect` 调整 `AIAnimator.FpsScale`，递归写入正在播放的子动画。C3 每拍采实际 `ClipFps`，由有序 pending 交给同一槽的播放器。入冻对齐权威帧，解冻保留播放相位。C3 每条 30B，+26 为小端 float，满包 38 条共 1148B。插件 0.320.0，compat320，wire255。
+
+用同一播放切片对照 24 项，旧版 5 败，修后全过。37.5% 积冻、全冻、解冻依次重放 6.25、0.001、10 fps，覆盖提前结束的 Once、迟到旧序和脱杖。四种专用 wire 3638 项、C3 pending/清场 38 项、子弹王 71 项、Met/Spectre 15 项通过。319、320 各自的 HELLO 与 ASSIGN 切片均拒收对方。完整私有编译 530 源、0 错、102 警告。限定离线证据，未用 WINDOW。
+
+同包资源另核了其他专用槽。普通侍从的权杖只有 tk2d 动画器，根没有 ChildAnimator，脱杖由 0xCE 接管。Tarnisher 的 shadow 只有精灵。CoalGuy 的 eyes 由 CoalGuyController 按资源 fps 起播。DynamiteGuy 与 DynaM80_Guy 的 vfx 自带 AIAnimator，两者根的 ChildAnimator 均为空，spark 只传开关。SnakeGuy 的 vfx、BossFinalGuide 的 top half 均绑定为原生 ChildAnimator，受速率传播，客机 0xC4 按权威帧贴图。这些槽未找到与 Tarnisher 同类的积冻自由播放反例。C3 普通中途主动停播或清 clip 仍缺具名触发。
+
 按当前实现追查根快照/复制体建立与退役、专用0x1D/C3/C4/C6、通用D2与共享播放、普通AIShooter和拟态枪手、状态/Form/Keybullet/死亡碎片、Boss根与Meduzi专用交界、双子狂暴及详细诊断。对照decompiled的tk2d、GameActor、AIActor、AIAnimator、枪手/手、Bro与具名控制器；只读原版源码，不入Git。不声称逐字通读全仓全部文件或已发现所有潜在缺陷。
 
 | Issue | 确证与限定修复 | 当前证据 |
