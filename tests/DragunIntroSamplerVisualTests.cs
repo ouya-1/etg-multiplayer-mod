@@ -399,6 +399,12 @@ public static class DragunIntroSamplerVisualTests
         SpotlightCheck(drawn != null && drawn.transform.localScale.x == 0 && light != null && light.LightIntensity > 0,
             "native last tick zeroes circle while retaining light contribution");
         controller.SpotlightEnabled = false;
+        frame = sampler.Sample(15, resources.LiveRoots(), false);
+        SpotlightCheck(hostLight.gameObject.activeSelf && frame.Parts.Length == 2,
+            "attack flag ends before native Update but active sprite and light remain sampled");
+        visual.Apply(assembler.Accept(DragunIntroWire.Encode(frame, WireProtocol.Revision)[0], WireProtocol.Revision));
+        SpotlightCheck(!light.gameObject.destroyed && !drawn.gameObject.destroyed,
+            "client retains active contributions until the native light root deactivates");
         controller.UpdateSpotlight();
         frame = sampler.Sample(15, resources.LiveRoots(), false);
         visual.Apply(assembler.Accept(DragunIntroWire.Encode(frame, WireProtocol.Revision)[0], WireProtocol.Revision));

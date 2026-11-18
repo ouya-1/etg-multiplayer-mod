@@ -4,6 +4,8 @@
 
 ## 2026-11-18接续审查
 
+#1252 独核补充：原生脚本先关闭 `SpotlightEnabled`，已有灯根下一次 Update 才失活。采样改按灯根实际激活状态，不提前消掉贴图和灯光。新增启停交错两项在首版均失败，修订后64项通过。主机原版时点不修改，客机材质与 Pixelator 注册仅供表现，实机未验，未用 WINDOW。
+
 #1252 独立候选接 `53e86787`，不融合 #1248。高级龙资源 `VFX_AdvancedDraGun_SpotLightSprite` 在层 22，`Dolphin_Enemy_Projectiles` 第 108 项 `smaug_eye_spotlight_circle_001`，仅贴图组件，无游戏逻辑。灯光资源为 `GBuffer_Custom_DragunSpotlight`。普通龙两项引用均为空。主机复用 0xBB 的现有 50ms 采样，按原生控制器持有的层级外灯光实例加入 live roots；贴图复用精灵记录，灯光使用 kind4 的64B记录，X/Y/Z为位置、Angle为强度、ScaleX为半径、ScaleY/SpriteScaleX为实际 `_LightOrigin`。插件0.321.0/compat321/wire255，320/321双向 HELLO 与 ASSIGN 拒收。
 
 客机仅创建精灵与 AdditionalBraveLight，复制材质并注册 Pixelator；运动、缩放、强度和光源起点均来自主机实际值。原生 Spotlight 控制器、弹幕、追踪选择与伤害不改。关闭时该采样不再包含两条贡献，客机销毁自己的精灵、灯光和材质；流退役、离房、换层沿原有 Dispose。资源解析改用已登记的 state.guid，沿高级龙专用资源身份解析，不靠可能为空的演员 EnemyGuid。房间暗化仍由既有 RoomLighting 通道；不外推本票已补全部坑 caustics 或玩家照明限制。

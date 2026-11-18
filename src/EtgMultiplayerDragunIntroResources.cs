@@ -67,7 +67,7 @@ namespace EtgMultiplayer
                 });
             foreach (GameObject particle in liveParticles)
                 if (particle != null && !roots.Contains(particle)) roots.Add(particle);
-            if (spotlightController != null && spotlightController.SpotlightEnabled)
+            if (spotlightController != null)
             {
                 AdditionalBraveLight light = SpotlightLightField.GetValue(spotlightController) as AdditionalBraveLight;
                 if (light != null && light.gameObject.activeSelf) roots.Add(light.gameObject);
