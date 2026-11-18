@@ -48,6 +48,7 @@ public sealed class tk2dSpriteAnimator
     public object gameObject; public tk2dSpriteAnimation Library; public tk2dSpriteAnimationClip CurrentClip;
     public float clipTime; public bool enabled = true; public int shownFrame;
     public float ClipFps = 10f;
+    public bool Playing = true;
     public tk2dBaseSprite sprite;
     public int CurrentFrame
     {
@@ -60,13 +61,13 @@ public sealed class tk2dSpriteAnimator
         }
     }
     public int restarts;
-    public void Stop() { }
+    public void Stop() { Playing = false; }
     public void Play(tk2dSpriteAnimationClip clip, float start, float fps, bool skipEvents = false)
-    { if (skipEvents) restarts++; CurrentClip = clip; ClipFps = fps > 0f ? fps : clip.fps; clipTime = start * ClipFps; shownFrame = CurrentFrame; }
+    { if (skipEvents) restarts++; Playing = true; CurrentClip = clip; ClipFps = fps > 0f ? fps : clip.fps; clipTime = start * ClipFps; shownFrame = CurrentFrame; }
     public void SetFrame(int frame, bool events) { shownFrame = frame; }
     public void UpdateAnimation(float dt)
     {
-        if (!enabled) return;
+        if (!enabled || !Playing) return;
         int previous = CurrentFrame;
         clipTime += dt * ClipFps;
         if (CurrentFrame == previous) return;
@@ -192,6 +193,16 @@ namespace EtgMultiplayer
             plugin.ApplyEnemyBodyFrame(1, state, sprite);
             Check(state.animator.restarts == 1 && state.animator.CurrentFrame == 1 && state.animator.ClipFps == 0.001f,
                 "Met replays Once at latest frame and frozen rate exactly once");
+            state.animator.Stop();
+            state.animator.clipTime = 15f;
+            state.animator.ClipFps = 10f;
+            state.frameIndex = 5;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            state.clipFps = 10f;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            state.animator.UpdateAnimation(0.11f);
+            Check(state.animator.Playing && state.animator.CurrentFrame == 6 && state.animator.shownFrame == 6,
+                "Once which ended early resumes from the frozen authority frame on thaw");
             state = State(true, 4, out sprite);
             state.clipFps = 0.001f;
             plugin.ApplyEnemyBodyFrame(2, state, sprite);

@@ -671,12 +671,13 @@ namespace EtgMultiplayer
                 enemyChildApplyErrors++;
                 return "hooksMissing";
             }
-            string result = EnemyChildPlayback.Apply(animator, clip, record.frame,
+            int targetFrame = Math.Min((int)record.frame, clip.frames.Length - 1);
+            string result = EnemyChildPlayback.Apply(animator, clip, targetFrame,
                 (record.flags & EnemyChildAnimatorWire.Playing) != 0,
                 slot.primed && record.generation != slot.generation, ref slot.nudgeAt, Time.unscaledTime);
             if (animator.ClipFps != record.clipFps && record.clipFps > 0f && record.clipFps <= 0.001f
-                && EnemyChildPlayback.ReadFrame(animator) != record.frame)
-                EnemyChildPlayback.Seek(animator, record.frame, true);
+                && EnemyChildPlayback.ReadFrame(animator) != targetFrame)
+                EnemyChildPlayback.Seek(animator, targetFrame, true);
             animator.ClipFps = record.clipFps;
             if (result == "play" || result == "replay") enemyChildPlayed++;
             if (result == "nudge") enemyChildNudged++;

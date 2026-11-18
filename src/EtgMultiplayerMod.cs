@@ -4889,7 +4889,9 @@ namespace EtgMultiplayer
                         liveAnim.ClipFps = st.clipFps;
                         return;
                     }
-                    if (rewound && clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once && clip.frames.Length > 1)
+                    bool enteringFreeze = liveAnim.ClipFps != st.clipFps && st.clipFps > 0f && st.clipFps <= 0.001f;
+                    if (clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once && clip.frames.Length > 1
+                        && (rewound || (enteringFreeze && !liveAnim.Playing && frameIndex < clip.frames.Length - 1)))
                     {
                         liveAnim.Stop();
                         liveAnim.Play(clip, 0f, st.clipFps, true);
@@ -4899,7 +4901,7 @@ namespace EtgMultiplayer
                     if (liveAnim.ClipFps != st.clipFps)
                     {
                         liveAnim.ClipFps = st.clipFps;
-                        if (st.clipFps > 0f && st.clipFps <= 0.001f && liveAnim.CurrentFrame != frameIndex)
+                        if (enteringFreeze && liveAnim.CurrentFrame != frameIndex)
                             EnemyChildPlayback.Seek(liveAnim, frameIndex, true);
                     }
                     int liveDrift = Mathf.Abs(liveAnim.CurrentFrame - frameIndex);
