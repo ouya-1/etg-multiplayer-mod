@@ -446,7 +446,7 @@ namespace EtgMultiplayer
             if (effect == null)
             {
                 effect = SpawnManager.SpawnVFX(prefab, new Vector3(record.x, record.y, record.z),
-                    Quaternion.Euler(0f, 0f, record.angle));
+                    Quaternion.Euler(0f, 0f, record.angle), ignoresPools: true);
                 if (effect == null) return;
                 live = new HelicopterDeathEffect {
                     Instance = effect, Channel = record.channel, Source = record.source
