@@ -1,22 +1,23 @@
+param([string]$GameDirectory)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
 $run = Join-Path $project ('build/replica-body-motion-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $inputs = Join-Path $run 'inputs'
 $null = New-Item -ItemType Directory -Path $inputs
-$paths = @('src/EtgMultiplayerReplicaParts.cs', 'src/EtgMultiplayerBossPartsWire.cs',
+$paths = @('src/EtgMultiplayerReplaySpriteMesh.cs','src/EtgMultiplayerReplicaParts.cs', 'src/EtgMultiplayerBossPartsWire.cs',
     'src/EtgMultiplayerProtocol.cs', 'src/EtgMultiplayerReliableStream.cs',
     'tests/ReplicaBodyMotionTests.cs', 'tests/ReplicaBodyMotionRealApi.cs', 'tests/test_replica_body_motion.ps1')
 $manifest = foreach ($relative in $paths) {
     $source = Join-Path $project $relative
     $copy = Join-Path $inputs (Split-Path -Leaf $relative)
     Copy-Item -LiteralPath $source -Destination $copy
-    [pscustomobject]@{source=$source; snapshot=$copy; sha256=(Get-FileHash -LiteralPath $copy).Hash}
+    [pscustomobject]@{source=$source; snapshot=$copy}
 }
 $manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'source-manifest.json')
 $code = Get-Content -Raw -LiteralPath (Join-Path $inputs 'EtgMultiplayerReplicaParts.cs')
 $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-$shared = @('EtgMultiplayerBossPartsWire.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs') |
+$shared = @('EtgMultiplayerReplaySpriteMesh.cs','EtgMultiplayerBossPartsWire.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs') |
     ForEach-Object { Join-Path $inputs $_ }
 function Run-Case([string]$Name, [string]$Code, [string]$Expected = '') {
     $file = Join-Path $run "$Name.cs"
@@ -38,6 +39,7 @@ function Run-Case([string]$Name, [string]$Code, [string]$Expected = '') {
 }
 Run-Case 'baseline' $code
 $managed = Join-Path (Split-Path -Parent $project) 'EtG_Data/Managed'
+if ($GameDirectory) { $managed = Join-Path $GameDirectory 'EtG_Data/Managed' }
 $references = @('mscorlib.dll', 'System.dll', 'System.Core.dll', 'Assembly-CSharp.dll',
     'Assembly-CSharp-firstpass.dll', 'UnityEngine.dll', 'UnityEngine.CoreModule.dll',
     'UnityEngine.PhysicsModule.dll', 'UnityEngine.Physics2DModule.dll') |

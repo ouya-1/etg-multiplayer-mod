@@ -8,10 +8,12 @@ namespace EtgMultiplayer
     {
         private sealed class ReplicaBodyPart
         {
+            public ReplaySpriteMesh mesh = new ReplaySpriteMesh();
             public tk2dSprite sprite;
             public SpeculativeRigidbody body;
             public byte prefab;
             public Shader phantomRestore;
+            public Material ownedMaterial;
             public bool posePrimed;
             public Vector2 offset;
             public float angle;
@@ -236,7 +238,7 @@ namespace EtgMultiplayer
                     sprite.FlipX = (packet[at + 1] & 2) != 0;
                     sprite.FlipY = (packet[at + 1] & 4) != 0;
                     bool perpendicular = (packet[at + 1] & 8) != 0;
-                    if (sprite.IsPerpendicular != perpendicular) sprite.IsPerpendicular = perpendicular;
+                    part.mesh.Apply(sprite, perpendicular);
                     sprite.color = new Color32(packet[at + 28], packet[at + 29], packet[at + 30], packet[at + 31]);
                     sprite.renderer.enabled = (packet[at + 1] & 1) != 0 && actor.gameObject.activeInHierarchy;
                     sprite.UpdateZDepth();
@@ -292,9 +294,15 @@ namespace EtgMultiplayer
             if (part == null || part.sprite == null || part.sprite.renderer == null) return;
             tk2dBaseSprite sprite = part.sprite;
             bool jammed = actor != null && actor.IsBlackPhantom;
-            Material material = sprite.renderer.material;
-            if (material == null || material.shader == null) return;
-            if (part.phantomRestore == null) part.phantomRestore = material.shader;
+            if (part.ownedMaterial == null)
+            {
+                Material source = sprite.renderer.sharedMaterial;
+                if (source == null || source.shader == null) return;
+                part.phantomRestore = source.shader;
+                part.ownedMaterial = new Material(source);
+                sprite.renderer.sharedMaterial = part.ownedMaterial;
+            }
+            Material material = part.ownedMaterial;
             Shader desired = null;
             if (jammed)
             {
@@ -328,6 +336,8 @@ namespace EtgMultiplayer
                 if (PhysicsEngine.HasInstance) PhysicsEngine.Instance.Deregister(part.body);
             }
             if (part.sprite != null) UnityEngine.Object.Destroy(part.sprite.gameObject);
+            if (part.ownedMaterial != null) UnityEngine.Object.Destroy(part.ownedMaterial);
+            part.ownedMaterial = null;
             part.body = null;
             part.sprite = null;
             // 视图销毁后原 shader 的出处也没了：换 prefab 重建时必须重新从新精灵捕获，

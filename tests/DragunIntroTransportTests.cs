@@ -63,9 +63,17 @@ namespace EtgMultiplayer
         public DragunIntroWire.Frame Sample(ushort id, IEnumerable<GameObject> roots, bool ended,
             DragunIntroWire.Part[] screen)
         {
+            byte[][] packets;
+            return Sample(id, roots, ended, screen, out packets);
+        }
+        public DragunIntroWire.Frame Sample(ushort id, IEnumerable<GameObject> roots, bool ended,
+            DragunIntroWire.Part[] screen, out byte[][] packets)
+        {
             if (DragunIntroResources.fail && !ended) throw new InvalidOperationException("sample failure");
-            return new DragunIntroWire.Frame { Enemy = id, Sequence = ++sequence, Ended = ended,
+            var frame = new DragunIntroWire.Frame { Enemy = id, Sequence = ++sequence, Ended = ended,
                 Parts = ended ? new DragunIntroWire.Part[0] : new[] { new DragunIntroWire.Part { Id = 1, Collection = 1 } } };
+            packets = DragunIntroWire.Encode(frame, WireProtocol.Revision);
+            return frame;
         }
     }
     public class DragunIntroVisual : IDisposable
@@ -80,7 +88,7 @@ namespace EtgMultiplayer
         public int RoomAmbientMirrors { get { return 0; } }
         public static bool fail;
         public DragunIntroVisual(ushort id, DragunIntroResources resources) { }
-        public void Apply(DragunIntroWire.Frame frame)
+        public void Apply(DragunIntroWire.Frame frame, bool assembled)
         { if (fail) throw new InvalidOperationException("draw failure"); applied++; lastSequence = frame.Sequence; }
         public void Dispose() { disposed = true; }
     }
@@ -117,11 +125,13 @@ namespace EtgMultiplayer
         static void Run()
         {
             var host = new EtgMultiplayerPlugin();
-            host.PublishDragunIntroFrame(0, Frame(1, 0, false, 22));
+            var packets = DragunIntroWire.Encode(Frame(1, 0, false, 22), ProtocolRevision);
+            host.PublishDragunIntroFrame(packets);
+            Check(object.ReferenceEquals(packets[0], host.sent[0]) && object.ReferenceEquals(packets[1], host.sent[1]), "sampled chunks published directly");
             Check(host.sent.Count == 2, "host publishes all complete-frame chunks");
-            host.IsClient = true; host.PublishDragunIntroFrame(0, Frame(3, 0, false, 22));
+            host.IsClient = true; host.PublishDragunIntroFrame(packets);
             Check(host.sent.Count == 2, "client cannot publish");
-            host.IsClient = false; host.sessionStarted = false; host.PublishDragunIntroFrame(0, Frame(4, 0, false, 22));
+            host.IsClient = false; host.sessionStarted = false; host.PublishDragunIntroFrame(packets);
             Check(host.sent.Count == 2, "session required");
             host.sessionStarted = true;
             host.HandleDragunIntro(Packet(1));

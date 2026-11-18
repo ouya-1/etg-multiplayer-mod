@@ -36,12 +36,9 @@ namespace EtgMultiplayer
 
         // Host: publish one assembled frame. The frame is already built by the
         // capture sampler from authored identities; this method only transports it.
-        private void PublishDragunIntroFrame(int id, DragunIntroWire.Frame frame)
+        private void PublishDragunIntroFrame(byte[][] packets)
         {
             if (IsClient || !hosting || !sessionStarted) return;
-            if (frame == null) return;
-            byte[][] packets = DragunIntroWire.Encode(frame, ProtocolRevision);
-            if (packets == null || packets.Length == 0) return;
             for (int i = 0; i < packets.Length; i++)
                 BroadcastWorldPacket(packets[i]);
         }
@@ -211,7 +208,7 @@ namespace EtgMultiplayer
             }
             try
             {
-                stream.View.Apply(stream.Frame);
+                stream.View.Apply(stream.Frame, assembled: true);
             }
             catch (Exception error)
             {

@@ -78,6 +78,10 @@ namespace UnityEngine
     public struct Quaternion
     {
         public float eulerX, eulerY, eulerZ;
+        public float x { get { return eulerX; } }
+        public float y { get { return eulerY; } }
+        public float z { get { return eulerZ; } }
+        public float w { get { return 1f; } }
         public static Quaternion identity { get { return new Quaternion(); } }
         public static Quaternion Euler(float x, float y, float z)
         { return new Quaternion { eulerX = x, eulerY = y, eulerZ = z }; }
@@ -157,13 +161,17 @@ public class tk2dSpriteCollectionData : UnityEngine.Object
 }
 public class tk2dBaseSprite : Component
 {
+    public tk2dSpriteDefinition CurrentSprite { get { return Collection.inst.spriteDefinitions[spriteId]; } }
     public enum SpriteMaterialOverrideMode { NONE, OVERRIDE_MATERIAL_SIMPLE, OVERRIDE_MATERIAL_COMPLEX }
     public SpriteMaterialOverrideMode OverrideMaterialMode;
     public Transform transform = new Transform();
     public Vector3 scale;
     public Color32 color;
     public float HeightOffGround;
-    public bool FlipX, FlipY, IsPerpendicular;
+    public bool FlipX, FlipY;
+    private bool perpendicular;
+    public int orientationBuilds;
+    public bool IsPerpendicular { get { return perpendicular; } set { perpendicular = value; orientationBuilds++; } }
     public Renderer renderer = new Renderer();
     public tk2dSpriteCollectionData Collection;
     public bool usesOverrideMaterial

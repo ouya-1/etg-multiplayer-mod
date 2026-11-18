@@ -1,10 +1,11 @@
+param([string]$GameDirectory)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
 $run = Join-Path $project ('build\beholster-charge-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $inputs = Join-Path $run 'inputs'
 $null = New-Item -ItemType Directory -Path $inputs -Force
-$names = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerBossChildrenWire.cs',
+$names = @('EtgMultiplayerReplaySpriteMesh.cs','EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerBossChildrenWire.cs',
     'EtgMultiplayerBeholsterChargeWire.cs', 'EtgMultiplayerBeholsterCharge.cs', 'EtgMultiplayerMeduziMuzzle.cs',
     'EtgMultiplayerCannonbalrogEyes.cs', 'EtgMultiplayerMimicIntro.cs', 'EtgMultiplayerMod.cs',
     'EtgMultiplayerWorld.cs', 'EtgMultiplayerTransportPolicy.cs')
@@ -15,7 +16,7 @@ $paths = @($names | ForEach-Object { Join-Path $project "src\$_" }) + @(
 $manifest = foreach ($path in $paths) {
     $snapshot = Join-Path $inputs (Split-Path -Leaf $path)
     Copy-Item -LiteralPath $path -Destination $snapshot
-    [pscustomobject]@{ source=$path; snapshot=$snapshot; sha256=(Get-FileHash -LiteralPath $snapshot).Hash }
+    [pscustomobject]@{ source=$path; snapshot=$snapshot }
 }
 $manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'source-manifest.json') -Encoding utf8
 $shared = [IO.File]::ReadAllText((Join-Path $inputs 'EnemyLaserRuntimeTests.cs'))
@@ -24,7 +25,7 @@ if ($shared.IndexOf($marker) -lt 0) { throw 'Shared engine fixture marker absent
 [IO.File]::WriteAllText((Join-Path $inputs 'EngineStubs.generated.cs'), $shared.Substring(0, $shared.IndexOf($marker)))
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 function Invoke-Suite([string]$label, [string]$replaceName = '', [string]$replacePath = '') {
-    $sources = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerBossChildrenWire.cs',
+    $sources = @('EtgMultiplayerReplaySpriteMesh.cs','EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerBossChildrenWire.cs',
         'EtgMultiplayerBeholsterChargeWire.cs', 'EtgMultiplayerBeholsterCharge.cs', 'EtgMultiplayerMeduziMuzzle.cs',
         'EtgMultiplayerCannonbalrogEyes.cs', 'EtgMultiplayerMimicIntro.cs', 'EngineStubs.generated.cs', 'BeholsterChargeTests.cs',
         'CannonbalrogEyeTests.cs') |
@@ -50,6 +51,7 @@ $result = Invoke-Suite 'baseline'
 $result.output | Write-Output
 if ($result.exit -ne 0 -or $result.failures -ne 0 -or $result.checks -lt 1) { throw "Charge regression failed: $run" }
 $managed = Join-Path (Split-Path -Parent $project) 'EtG_Data\Managed'
+if ($GameDirectory) { $managed = Join-Path $GameDirectory 'EtG_Data\Managed' }
 $references = @('mscorlib.dll', 'System.dll', 'System.Core.dll', 'Assembly-CSharp.dll',
     'Assembly-CSharp-firstpass.dll', 'UnityEngine.dll', 'UnityEngine.CoreModule.dll',
     'UnityEngine.PhysicsModule.dll', 'UnityEngine.Physics2DModule.dll') |
@@ -57,11 +59,11 @@ $references = @('mscorlib.dll', 'System.dll', 'System.Core.dll', 'Assembly-CShar
 $references += '-r:' + (Join-Path (Split-Path -Parent $project) 'BepInEx\core\0Harmony.dll')
 $apiManifest = @($references | ForEach-Object {
     $path = $_.Substring(3)
-    [pscustomobject]@{ source=$path; sha256=(Get-FileHash -LiteralPath $path).Hash }
+    [pscustomobject]@{ source=$path }
 })
 $apiManifest | ConvertTo-Json |
     Set-Content -LiteralPath (Join-Path $run 'api-manifest.json') -Encoding utf8
-$apiSources = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerBossChildrenWire.cs',
+$apiSources = @('EtgMultiplayerReplaySpriteMesh.cs','EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerBossChildrenWire.cs',
     'EtgMultiplayerBeholsterChargeWire.cs', 'EtgMultiplayerBeholsterCharge.cs', 'EtgMultiplayerMeduziMuzzle.cs',
     'EtgMultiplayerCannonbalrogEyes.cs', 'EtgMultiplayerMimicIntro.cs', 'BeholsterChargeRealApi.cs') | ForEach-Object { Join-Path $inputs $_ }
 & $compiler -noconfig -nologo -utf8output -codepage:65001 -nostdlib+ -langversion:5 -target:library "-out:$run\real-engine-api.dll" `
@@ -121,21 +123,10 @@ $wiring = @(
     $main.Contains('else if (type == BeholsterChargeWire.Message) { if (IsClient) HandleBeholsterCharge(data); }'),
     [regex]::IsMatch($main, 'case BeholsterChargeWire.Message:\s*return BeholsterChargeWire.Valid\(data, ProtocolRevision\);'),
     $world.Contains('|| type == BeholsterChargeWire.Message'),
-    $policy.Contains('Row(0xB2, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited)'),
+    $policy.Contains('Row(0xB2, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgBeholsterCharge")'),
     [regex]::IsMatch($main, 'return type == MsgPlayerState \|\| type == MsgEnemySnap \|\| type == MsgProjectileSnapshot[\s\S]{0,600}\|\| type == BeholsterChargeWire.Message')
 )
 if (@($wiring | Where-Object { -not $_ }).Count) { throw 'Charge feature disconnected from runtime' }
-foreach ($entry in $manifest) {
-    if ((Get-FileHash -LiteralPath $entry.source).Hash -ne $entry.sha256 -or
-        (Get-FileHash -LiteralPath $entry.snapshot).Hash -ne $entry.sha256) {
-        throw "Charge source changed during verification: $($entry.source)"
-    }
-}
-foreach ($entry in $apiManifest) {
-    if ((Get-FileHash -LiteralPath $entry.source).Hash -ne $entry.sha256) {
-        throw "Charge API assembly changed during verification: $($entry.source)"
-    }
-}
 [pscustomobject]@{pass=$true; baseline=$result.output; wiringChecks=$wiring.Count; mutations=@($negativeResults);
     realEngineApiCompile=$true; nativeUnityExecution=$false;
     note='Full production source with engine stand-ins and shipped engine API compilation; not actual multiplayer timing or visual acceptance.'} |

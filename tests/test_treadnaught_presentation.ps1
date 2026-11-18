@@ -18,7 +18,7 @@ if (-not (Test-Path -LiteralPath $project -PathType Container)) { throw 'Candida
 $inputs = Join-Path $run 'inputs'
 [void](New-Item -ItemType Directory -Path $inputs)
 Write-Output "TREADNAUGHT OUTPUT $run"
-$names = @('src/EtgMultiplayerProtocol.cs', 'src/EtgMultiplayerTreadnaughtPresentationWire.cs',
+$names = @('src/EtgMultiplayerReplaySpriteMesh.cs', 'src/EtgMultiplayerProtocol.cs', 'src/EtgMultiplayerTreadnaughtPresentationWire.cs',
     'src/EtgMultiplayerTreadnaughtPresentation.cs', 'src/EtgMultiplayerMod.cs', 'src/EtgMultiplayerWorld.cs',
     'src/EtgMultiplayerTransportPolicy.cs', 'tests/TreadnaughtPresentationWireTests.cs',
     'tests/TreadnaughtPresentationTests.cs', 'tests/test_opcode_reachability.ps1', 'tests/test_treadnaught_presentation.ps1')
@@ -46,7 +46,7 @@ $generatedFiles = [Collections.Generic.List[string]]::new()
 $receipts = [Collections.Generic.List[object]]::new()
 function Compile-Suite([string]$label, [string]$replaceName = '', [string]$replacePath = '') {
     $exe = Join-Path $run "$label.exe"
-    $sources = @($wire, $runtime, $generated, $test, $wireTest) | ForEach-Object {
+    $sources = @('EtgMultiplayerReplaySpriteMesh.cs', $wire, $runtime, $generated, $test, $wireTest) | ForEach-Object {
         if ($_ -eq $replaceName) { $replacePath } else { Join-Path $inputs $_ }
     }
     $generatedFiles.Add($exe)
@@ -75,7 +75,7 @@ function Execute-Suite([string]$label, [string]$exe) {
 }
 function Wiring([hashtable]$texts) {
     $main = $texts.Mod; $world = $texts.World; $policy = $texts.Policy
-    $wireVersion = [regex]::Match($texts.Protocol, 'public const byte Revision = (\d+);')
+    $wireVersion = [regex]::Match($texts.Protocol, 'public const int CompatibilityRevision = (\d+);')
     $pluginVersion = [regex]::Match($main, 'public const string PluginVersion = "0\.(\d+)\.\d+";')
     $rules = @(
         $main.Contains('InstallTreadnaughtPresentationHooks(h);'),
@@ -108,7 +108,7 @@ try {
     $references += Join-Path $GameDirectory 'BepInEx/core/0Harmony.dll'
     $apiSourcesUsed = @($references)
     $dll = Join-Path $run 'real-api.dll'; $generatedFiles.Add($dll)
-    $apiSources = @($wire, $runtime, $generated, $test) | ForEach-Object { Join-Path $inputs $_ }
+    $apiSources = @('EtgMultiplayerReplaySpriteMesh.cs', $wire, $runtime, $generated, $test) | ForEach-Object { Join-Path $inputs $_ }
     $apiArgs = @($references | ForEach-Object { '-r:' + $_ })
     $apiLog = Join-Path $run 'real-api-compile.log'
     & $csc -noconfig -nologo -utf8output -codepage:65001 -nostdlib+ -langversion:5 -target:library `
@@ -155,7 +155,7 @@ try {
         if (-not (Wiring $texts)) { throw 'Treadnaught wiring disconnected' }
         $wiringPassed = $true
         $versionDeclaration = [regex]::Match($texts.Mod, 'public const string PluginVersion = "0\.\d+\.\d+";').Value
-        $protocolDeclaration = [regex]::Match($texts.Protocol, 'public const byte Revision = \d+;').Value
+        $protocolDeclaration = [regex]::Match($texts.Protocol, 'public const int CompatibilityRevision = \d+;').Value
         # 每个接线入口的删除都是独立负控；只在内存/OutputDirectory 副本修改。
         foreach ($target in @('InstallTreadnaughtPresentationHooks(h);', 'TickTreadnaughtPresentation(dt);',
             'DropTreadnaughtPresentation(id);', 'ClearTreadnaughtPresentation();',

@@ -13,9 +13,12 @@ namespace EtgMultiplayer
     {
         private sealed class SpriteView
         {
+            public readonly ReplaySpriteMesh Mesh = new ReplaySpriteMesh();
             public tk2dSprite Sprite;
             public GameObject Staging;
             public tk2dSprite Source;
+            public Material SourceMaterial;
+            public Material OwnedMaterial;
         }
 
         private sealed class Effect
@@ -67,12 +70,17 @@ namespace EtgMultiplayer
 
         public void Apply(DragunIntroWire.Frame frame)
         {
+            Apply(frame, false);
+        }
+
+        internal void Apply(DragunIntroWire.Frame frame, bool assembled)
+        {
             if (disposed) throw new ObjectDisposedException("DragunIntroVisual");
             if (frame == null) throw new ArgumentNullException("frame");
             if (frame.Enemy != enemy) throw new InvalidOperationException("Dragun frame enemy mismatch");
             if (!BossChildrenWire.IsNewer(frame.Sequence, sequence))
                 throw new InvalidOperationException("Dragun frame is not newer");
-            if (DragunIntroWire.Encode(frame, WireProtocol.Revision) == null)
+            if (!assembled && DragunIntroWire.Encode(frame, WireProtocol.Revision) == null)
                 throw new InvalidOperationException("Dragun frame not representable");
 
             // Resolve every authored part BEFORE touching any renderer. Screen records are
@@ -272,16 +280,26 @@ namespace EtgMultiplayer
                 sprites[part.Id] = view;
             }
             tk2dSprite drawn = view.Sprite;
-            drawn.usesOverrideMaterial = false;
-            drawn.SetSprite(resource.Collection, part.Sprite);
-            if (resource.Source.usesOverrideMaterial)
+            drawn.OverrideMaterialMode = resource.Source.OverrideMaterialMode;
+            Material sourceMaterial = drawn.usesOverrideMaterial ? resource.Source.renderer.sharedMaterial : null;
+            if (!object.ReferenceEquals(view.SourceMaterial, sourceMaterial))
             {
-                drawn.usesOverrideMaterial = true;
-                drawn.renderer.sharedMaterial = resource.Source.renderer.sharedMaterial;
+                if (view.OwnedMaterial != null) UnityEngine.Object.Destroy(view.OwnedMaterial);
+                view.SourceMaterial = sourceMaterial;
+                view.OwnedMaterial = sourceMaterial == null ? null : new Material(sourceMaterial);
             }
+            if (view.OwnedMaterial != null)
+            {
+                view.OwnedMaterial.shader = sourceMaterial.shader;
+                view.OwnedMaterial.CopyPropertiesFromMaterial(sourceMaterial);
+                drawn.renderer.sharedMaterial = view.OwnedMaterial;
+            }
+            drawn.SetSprite(resource.Collection, part.Sprite);
+            if (!drawn.usesOverrideMaterial || drawn.renderer.sharedMaterial == null) drawn.ForceUpdateMaterial();
+            else if (drawn.OverrideMaterialMode == tk2dBaseSprite.SpriteMaterialOverrideMode.OVERRIDE_MATERIAL_SIMPLE)
+                drawn.renderer.sharedMaterial.mainTexture = drawn.CurrentSprite.materialInst.mainTexture;
             drawn.FlipX = (part.Flags & 2) != 0;
             drawn.FlipY = (part.Flags & 4) != 0;
-            drawn.IsPerpendicular = (part.Flags & 8) != 0;
             drawn.scale = new Vector3(part.SpriteScaleX, part.SpriteScaleY, 1f);
             drawn.HeightOffGround = part.Height;
             drawn.color = new Color32(part.R, part.G, part.B, part.A);
@@ -289,6 +307,7 @@ namespace EtgMultiplayer
             drawn.transform.position = position;
             drawn.transform.rotation = Quaternion.Euler(0f, 0f, part.Angle);
             drawn.transform.localScale = new Vector3(part.ScaleX, part.ScaleY, 1f);
+            view.Mesh.Apply(drawn, (part.Flags & 8) != 0);
             drawn.renderer.enabled = shown;
             drawn.UpdateZDepthAttached(position.z + part.Height, position.y, drawn.IsPerpendicular);
         }
@@ -390,6 +409,9 @@ namespace EtgMultiplayer
         private static void DestroySprite(SpriteView view)
         {
             if (view.Staging != null) UnityEngine.Object.Destroy(view.Staging);
+            if (view.OwnedMaterial != null) UnityEngine.Object.Destroy(view.OwnedMaterial);
+            view.OwnedMaterial = null;
+            view.SourceMaterial = null;
             view.Sprite = null;
             view.Staging = null;
         }

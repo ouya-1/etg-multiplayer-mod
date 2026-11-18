@@ -63,7 +63,7 @@ namespace EtgMultiplayer
         public static bool fail, failConstruct;
         public BashelliskDeathVisual(ushort id, BashelliskDeathResources resources)
         { if (failConstruct) throw new Exception("construct failure"); }
-        public bool Apply(BashelliskDeathWire.Frame frame)
+        public bool Apply(BashelliskDeathWire.Frame frame, bool assembled)
         { if (fail) throw new Exception("draw failure"); applied++; return true; }
         public void Dispose() { disposed = true; }
     }
@@ -98,13 +98,15 @@ namespace EtgMultiplayer
         {
             var host = new EtgMultiplayerPlugin();
             var capture = new BashelliskDeathCapture { frame = Frame(1, 0, false, 22) };
-            host.PublishBashelliskCapture(capture);
+            var packets = BashelliskDeathWire.Encode(capture.frame, ProtocolRevision);
+            host.PublishBashelliskCapture(capture, packets);
+            Check(object.ReferenceEquals(packets[0], host.sent[0]) && object.ReferenceEquals(packets[1], host.sent[1]), "sampled chunks published directly");
             Check(host.sent.Count == 2, "host publishes all complete-frame chunks");
-            host.IsClient = true; host.PublishBashelliskCapture(capture);
+            host.IsClient = true; host.PublishBashelliskCapture(capture, packets);
             Check(host.sent.Count == 2, "client cannot publish");
-            host.IsClient = false; host.sessionStarted = false; host.PublishBashelliskCapture(capture);
+            host.IsClient = false; host.sessionStarted = false; host.PublishBashelliskCapture(capture, packets);
             Check(host.sent.Count == 2, "session required");
-            host.sessionStarted = true; capture.current = false; host.PublishBashelliskCapture(capture);
+            host.sessionStarted = true; capture.current = false; host.PublishBashelliskCapture(capture, packets);
             Check(host.sent.Count == 2, "stale capture cannot publish");
             host.HandleBashelliskDeath(Packet(1));
             Check(host.bashelliskDeathStreams.Count == 0, "host cannot receive");

@@ -185,27 +185,67 @@ namespace EtgMultiplayer
 
         // Complete snapshots replace prior parts only after all chunks arrive.
         // An empty nonterminal frame is distinct from a final release.
-        public static byte[][] Encode(Frame frame, byte revision)
+        private static bool ValidIdentity(byte kind, byte flags, uint collection)
+        { return kind <= KindClippedSprite && flags <= 63 && collection != 0; }
+
+        private static bool ValidPose(byte kind, ushort sprite, float x, float y, float z, float angle,
+            float scaleX, float scaleY, float localXOrAge, float localYOrSeed, float height)
+        {
+            if (!Finite(x) || !Finite(y) || !Finite(z) || !Finite(angle) || !Finite(scaleX)
+                || !Finite(scaleY) || !Finite(localXOrAge) || !Finite(height)) return false;
+            if (kind == KindParticle) return sprite == 0 && localXOrAge >= 0 && height == 0;
+            return Finite(localYOrSeed);
+        }
+
+        private static bool ValidExtension(byte kind, float value)
+        { return Finite(value) && (kind == KindParticle || value == 0f); }
+
+        private static bool ValidClip(byte kind, float left, float bottom, float right, float top)
+        {
+            return Finite(left) && Finite(bottom) && Finite(right) && Finite(top)
+                && (kind == KindClippedSprite ? left <= right && bottom <= top
+                    : left == 0f && bottom == 0f && right == 0f && top == 0f);
+        }
+
+        internal static bool ValidFrame(Frame frame, out bool materials)
         {
             LastRejection = null;
+            materials = false;
             if (frame == null || frame.Sequence == 0 || frame.Parts == null
-                || frame.Parts.Length > MaxParts || (frame.Ended && frame.Parts.Length != 0)) return null;
-            bool materials = false;
+                || frame.Parts.Length > MaxParts || (frame.Ended && frame.Parts.Length != 0)) return false;
+            var ids = new HashSet<ushort>();
             foreach (Part part in frame.Parts)
             {
-                if (part == null) return null;
+                if (part == null || !ids.Add(part.Id) || !ValidIdentity(part.Kind, part.Flags, part.Collection))
+                    return FrameReject(part, "identity");
+                bool particle = part.Kind == KindParticle;
+                if (!ValidPose(part.Kind, part.Sprite, part.X, part.Y, part.Z, part.Angle, part.ScaleX,
+                    part.ScaleY, particle ? part.Age : part.SpriteScaleX, part.SpriteScaleY, part.Height))
+                    return FrameReject(part, "pose");
+                if (particle && (!ValidExtension(part.Kind, part.AngleX) || !ValidExtension(part.Kind, part.AngleY)
+                    || !ValidExtension(part.Kind, part.ScaleZ))) return FrameReject(part, "particle-transform");
+                if (((part.Flags & FlagRuntimePresentation) != 0) != (!particle && part.HasPresentation)
+                    || (!particle && part.HasPresentation && part.Layer > 31)) return FrameReject(part, "presentation");
+                if (part.Kind == KindClippedSprite && !ValidClip(part.Kind, part.ClipLeft, part.ClipBottom,
+                    part.ClipRight, part.ClipTop)) return FrameReject(part, "clip");
                 if (part.Material == null) continue;
-                if (part.Kind == KindParticle || !ValidMaterial(part.Material))
-                    return EncodeReject(part, "material kind=" + part.Material.Kind
+                if (particle || !ValidMaterial(part.Material))
+                    return FrameReject(part, "material kind=" + part.Material.Kind
                         + " layer=" + part.Material.Layer + " order=" + part.Material.SortingOrder
                         + " queue=" + part.Material.Queue + " keywords=" + part.Material.Keywords);
                 materials = true;
             }
+            return true;
+        }
+
+        public static byte[][] Encode(Frame frame, byte revision)
+        {
+            bool materials;
+            if (!ValidFrame(frame, out materials)) return null;
             int stride = materials ? MaterialRecordSize : RecordSize;
             int capacity = materials ? MaterialPerPacket : PerPacket;
             int chunks = Math.Max(1, (frame.Parts.Length + capacity - 1) / capacity);
             byte[][] result = new byte[chunks][];
-            var ids = new HashSet<ushort>();
             for (int c = 0; c < chunks; c++)
             {
                 int count = Math.Min(capacity, frame.Parts.Length - c * capacity);
@@ -222,7 +262,6 @@ namespace EtgMultiplayer
                 for (int i = 0; i < count; i++)
                 {
                     Part p = frame.Parts[c * capacity + i];
-                    if (p == null || !ids.Add(p.Id)) return EncodeReject(p, "identity");
                     int at = HeaderSize + i * stride;
                     Array.Copy(BitConverter.GetBytes(p.Id), 0, packet, at, 2);
                     packet[at + 2] = p.Flags;
@@ -232,8 +271,7 @@ namespace EtgMultiplayer
                     if (p.Material != null)
                     {
                         packet[at + 6] = 1;
-                        if (!WriteMaterial(p.Material, packet, at + RecordSize))
-                            return EncodeReject(p, "write-material");
+                        WriteMaterial(p.Material, packet, at + RecordSize);
                     }
                     // +36/+40 carry SpriteScaleX/SpriteScaleY for sprite parts and the
                     // particle age/seed for KindParticle parts; the kind byte (+3)
@@ -270,18 +308,17 @@ namespace EtgMultiplayer
                             Array.Copy(BitConverter.GetBytes(clip[n]), 0, packet, at + 64 + n * 4, 4);
                     }
                 }
-                if (!Valid(packet, revision)) return null;
                 result[c] = packet;
             }
             return result;
         }
-        private static byte[][] EncodeReject(Part part, string rule)
+        private static bool FrameReject(Part part, string rule)
         {
             LastRejection = "encode id=" + (part == null ? -1 : part.Id) + " kind="
                 + (part == null ? -1 : (int)part.Kind) + " collection="
                 + (part == null ? 0 : part.Collection).ToString("X8") + " sprite="
                 + (part == null ? -1 : (int)part.Sprite) + " " + rule;
-            return null;
+            return false;
         }
 
         public static string LastRejection { get; private set; }
@@ -314,11 +351,10 @@ namespace EtgMultiplayer
                 rejectionPart = i;
                 rejectionKind = packet[at + 3];
                 byte kind = packet[at + 3];
-                if (kind != KindSprite && kind != KindParticle && kind != KindClippedSprite) return Reject("kind=" + kind);
                 ushort sprite = BitConverter.ToUInt16(packet, at + 4);
-                if (!ids.Add(BitConverter.ToUInt16(packet, at)) || (packet[at + 2] & ~63) != 0
+                if (!ids.Add(BitConverter.ToUInt16(packet, at))
                     || packet[at + 7] != 0 || packet[at + 6] > (materials ? 1 : 0)
-                    || BitConverter.ToUInt32(packet, at + 8) == 0)
+                    || !ValidIdentity(kind, packet[at + 2], BitConverter.ToUInt32(packet, at + 8)))
                     return Reject("identity flags=" + packet[at + 2] + " sprite=" + sprite
                         + " collection=" + BitConverter.ToUInt32(packet, at + 8).ToString("X8"));
                 if (materials)
@@ -338,15 +374,10 @@ namespace EtgMultiplayer
                 // uint seed that is deliberately NOT float-validated: values like
                 // 0x7FC00000 or 0xFFFFFFFF are legal seeds whose float bit pattern is
                 // NaN, so they must roundtrip untouched. +44 (height) stays zero.
-                if (kind == KindParticle
-                    && (sprite != 0 || !Finite(BitConverter.ToSingle(packet, at + 36))
-                        || BitConverter.ToSingle(packet, at + 36) < 0f
-                        || BitConverter.ToSingle(packet, at + 44) != 0f)) return Reject("particle-pose age=" + BitConverter.ToSingle(packet, at + 36) + " height=" + BitConverter.ToSingle(packet, at + 44));
-                // Only the particle seed is an integer; all common pose fields
-                // retain their finite bounds for both kinds.
-                for (int n = 12; n <= 44; n += 4)
-                    if (!(kind == KindParticle && n == 40)
-                        && !Finite(BitConverter.ToSingle(packet, at + n))) return Reject("pose+" + n + "=" + BitConverter.ToSingle(packet, at + n));
+                if (!ValidPose(kind, sprite, MaterialFloat(packet, at + 12), MaterialFloat(packet, at + 16),
+                    MaterialFloat(packet, at + 20), MaterialFloat(packet, at + 24), MaterialFloat(packet, at + 28),
+                    MaterialFloat(packet, at + 32), MaterialFloat(packet, at + 36), MaterialFloat(packet, at + 40),
+                    MaterialFloat(packet, at + 44))) return Reject("pose");
                 bool presentation = (packet[at + 2] & FlagRuntimePresentation) != 0;
                 if (presentation && kind == KindParticle) return Reject("presentation-on-particle");
                 if (presentation)
@@ -367,17 +398,10 @@ namespace EtgMultiplayer
                     for (int n = 52; n <= 60; n += 4)
                     {
                         float value = BitConverter.ToSingle(packet, at + n);
-                        if (!Finite(value) || (kind != KindParticle && value != 0f)) return Reject("pose52+" + n + "=" + BitConverter.ToSingle(packet, at + n));
+                        if (!ValidExtension(kind, value)) return Reject("pose52+" + n + "=" + value);
                     }
-                for (int n = 64; n <= 76; n += 4)
-                {
-                    float value = BitConverter.ToSingle(packet, at + n);
-                    if (!Finite(value) || (kind != KindClippedSprite && value != 0f)) return Reject("clip+" + n + "=" + BitConverter.ToSingle(packet, at + n));
-                }
-                if (kind == KindClippedSprite
-                    && (BitConverter.ToSingle(packet, at + 64) > BitConverter.ToSingle(packet, at + 72)
-                        || BitConverter.ToSingle(packet, at + 68) > BitConverter.ToSingle(packet, at + 76)))
-                    return Reject("clip-order");
+                if (!ValidClip(kind, MaterialFloat(packet, at + 64), MaterialFloat(packet, at + 68),
+                    MaterialFloat(packet, at + 72), MaterialFloat(packet, at + 76))) return Reject("clip");
             }
             return true;
         }

@@ -30,6 +30,7 @@ namespace EtgMultiplayer
         }
         private sealed class TreadnaughtView
         {
+            public readonly Dictionary<uint, ReplaySpriteMesh> meshes = new Dictionary<uint, ReplaySpriteMesh>();
             public AIActor actor;
             public int floor;
             public object generation;
@@ -504,7 +505,7 @@ namespace EtgMultiplayer
                 }
                 sprite.SetSprite(collections[part.Id], part.Frame);
                 sprite.usesOverrideMaterial = (part.Flags & 8) != 0;
-                sprite.renderer.sharedMaterial = materials[part.Id];
+                sprite.renderer.sharedMaterial = sprite.usesOverrideMaterial ? materials[part.Id] : sprite.CurrentSprite.materialInst;
                 sprite.gameObject.layer = part.Layer;
                 sprite.ignoresTiltworldDepth = sources[part.Id].ignoresTiltworldDepth;
                 sprite.transform.position = new Vector3(part.X, part.Y, part.Z);
@@ -512,13 +513,13 @@ namespace EtgMultiplayer
                 sprite.transform.localScale = new Vector3(part.ScaleX, part.ScaleY, 1);
                 sprite.HeightOffGround = part.Height;
                 sprite.FlipX = (part.Flags & 1) != 0; sprite.FlipY = (part.Flags & 2) != 0;
-                sprite.IsPerpendicular = (part.Flags & 4) != 0;
+                ReplaySpriteMesh.For(view.meshes, part.Id).Apply(sprite, (part.Flags & 4) != 0);
                 sprite.color = new Color32(part.R, part.G, part.B, part.A);
                 sprite.UpdateZDepthAttached(part.Z + part.Height, part.Y, sprite.IsPerpendicular);
                 sprite.renderer.enabled = true;
             }
             foreach (uint key in new List<uint>(view.sprites.Keys))
-                if (!sources.ContainsKey(key)) { DestroyTreadnaughtSprite(view.sprites[key]); view.sprites.Remove(key); }
+                if (!sources.ContainsKey(key)) { DestroyTreadnaughtSprite(view.sprites[key]); view.sprites.Remove(key); view.meshes.Remove(key); }
             if (view.sequence != frame.Sequence)
             {
                 treadnaughtApply++; treadnaughtParticles += frame.Particles.Length;
