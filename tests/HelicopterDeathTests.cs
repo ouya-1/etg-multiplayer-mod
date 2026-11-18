@@ -139,6 +139,8 @@ public static class SpawnManager
     private static readonly HashSet<GameObject> pooled = new HashSet<GameObject>();
     private static GameObject returnedPrefab, returnedEffect;
 
+    public static bool IsPooled(GameObject effect) { return pooled.Contains(effect); }
+
     public static GameObject SpawnVFX(GameObject prefab, Vector3 position, Quaternion rotation)
     {
         return SpawnVFX(prefab, position, rotation, false);
@@ -307,6 +309,7 @@ namespace EtgMultiplayer
             GameObject otherExplosion = SpawnManager.SpawnVFX(controller.explosionVfx, new Vector3(), new Quaternion());
             Check(replayEffect != null && !replayEffect.destroyed,
                 "client replay keeps the host effect instance alive");
+            Check(SpawnManager.IsPooled(replayEffect), "ring light and dust use the native pooled-parent spawn path");
             AIActor timeoutActor = new AIActor { gameObject = new GameObject("timeout-body") };
             int timeoutToken = timeoutActor.gameObject.GetInstanceID();
             plugin.retiringVisuals.Begin(timeoutToken, Time.unscaledTime);
