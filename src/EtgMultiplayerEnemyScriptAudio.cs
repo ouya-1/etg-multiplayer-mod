@@ -154,6 +154,8 @@ namespace EtgMultiplayer
             GameObject emitter = __args[1] as GameObject;
             if (string.IsNullOrEmpty(eventName) || emitter == null
                 || eventName.Length > AuthoredAudioNameLimit) return;
+            if ((eventName == "Play_BOSS_dragun_thunder_01" && emitter.GetComponent(typeof(DraGunDeathController)) != null)
+                || (eventName == "Play_BOSS_lichB_explode_01" && emitter.GetComponent(typeof(GunonDeathController)) != null)) return;
             AIActor actor = EnemyScriptAudioActor(emitter);
             if (actor == null || actor.CompanionOwner != null) return;
             plugin.CaptureEnemyScriptAudio(eventName, actor, emitter);

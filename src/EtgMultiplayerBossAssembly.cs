@@ -63,6 +63,8 @@ namespace EtgMultiplayer
             foreach (Type type in new Type[] { typeof(GenericIntroDoer), typeof(GatlingGullIntroDoer) })
                 harmony.Patch(type.GetMethod("TriggerSequence"),
                     prefix: new HarmonyMethod(hooks.GetMethod("BossAssemblyIntroPrefix")));
+            harmony.Patch(AccessTools.Method(typeof(GatlingGullIntroDoer), "InvariantUpdate"),
+                transpiler: new HarmonyMethod(hooks, "GullDispatchedPhaseTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(BehaviorSpeculator), "Update"),
                 prefix: new HarmonyMethod(hooks.GetMethod("BossAssemblyBehaviorPrefix")));
             harmony.Patch(typeof(HealthHaver).GetMethod("ApplyDamage", new Type[] {

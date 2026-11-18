@@ -223,6 +223,7 @@ public class BraveBehaviour : UnityEngine.MonoBehaviour
 public class DraGunDeathController : BraveBehaviour
 {
 }
+public class GunonDeathController : BraveBehaviour { }
 // #372：`ZeldaChargeBehavior.BeginState` 是「发射器是玩家」那一声的唯一入口。产品那边按实例读
 // `BehaviorBase.m_aiActor`（protected 字段）解析宿主，所以这里的桩只需给出同名的 protected 字段与
 // 那条 `BeginState`；原生 PostEvent 不在桩里模拟（prefix 不替换调用）。
