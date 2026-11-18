@@ -21,7 +21,7 @@ namespace EtgMultiplayer
             public float nextSendAt;
             public GameObject body;
             public GameObject overhead;
-            public float overheadStartedAt;
+            public float overheadElapsed;
             public bool overheadPlayed;
         }
 
@@ -132,7 +132,7 @@ namespace EtgMultiplayer
                     {
                         state.overhead = actor.PlayEffectOnActor(bro.overheadVfx,
                             new Vector3(0f, 1.375f, 0f), true, true);
-                        state.overheadStartedAt = Time.unscaledTime;
+                        state.overheadElapsed = 0f;
                         state.overheadPlayed = true;
                         bossActorVisualOverheadSpawned++;
                         LogBoth("BOSS-ACTOR-VISUAL overhead id=" + id + " instance="
@@ -140,7 +140,8 @@ namespace EtgMultiplayer
                     }
                     // Native BroController.Update retires the overhead face after 1.5 seconds.
                     // The body aura remains for the rest of the enraged survivor's life.
-                    if (state.overhead != null && Time.unscaledTime - state.overheadStartedAt > 1.5f)
+                    state.overheadElapsed += BraveTime.DeltaTime;
+                    if (state.overhead != null && state.overheadElapsed > 1.5f)
                     {
                         tk2dSpriteAnimator animator = state.overhead.GetComponent<tk2dSpriteAnimator>();
                         if (animator != null) animator.PlayAndDestroyObject("rage_face_vfx_out");
