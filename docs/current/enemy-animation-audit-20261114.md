@@ -6,6 +6,20 @@
 
 #1251 基线 `71d3e509`。飞行员与陆战队过去死亡协程的五处 `SpawnVFX` 调用均为三参；原版三参直接进 `Spawn`，不转调四参。保原四参挂钩，补三参到同一个 `PastSceneSpawnPostfix`。实际安装语句、死亡预制体登记、renderer 采帧、编码发送与客机视觉重放切片，修前两组三参失败、两组四参通过；修后 60 项通过，覆盖同 renderer 去重、重复包、源退役 End 和非登记/客机排除。原版 IL 31 项、渲染 30 项、协议 260 项、场景 484 项、结局 36 项通过。完整私有编译 530 源、102 警告、0 错误。仅离线验证，未用 WINDOW。
 
+#1251 修正提交 `35bc1ca0` 融合主线 `53e86787` 后，上述爆炸、原版 IL、渲染、协议、场景与结局回归全部复过。死亡交接 99 项、根动画 82 项通过；完整私有编译 531 源、102 警告、0 错误。未实机、未部署。
+
+#1240 基于已合主线 `4031f122`。普通复制体根动画只消费帧上的描边开关，音频由主机投递，死亡交接恢复原生委托。`AIActor.HandleAnimationEvent` 同时处理描边、音频和 `finishedSpawning`，后者会写碰撞与易伤。tk2d 直接处理的具名 `eventVfx` / `eventStopVfx` 继续走既有通道。原版 Keybullet 的完成回调可注销实体，TankTreader 的起播回调和 AIAnimator 的完成回调各自驱动下一段演出。子动画音频按实际 D2 槽位或原有显式来源登记，投递前复核父物体与槽位，覆盖 Spectre 分身换父。Meduzi 入场音效走 site 4，战斗音乐由原生切曲并经 `0xCF` 镜像。
+
+本轮离线根动画 26/26、Met/Spectre 15/15、死亡交接与时序 55/55、音频 439/439、音乐应用 5/5，原版四个音频站点 IL 核验通过。完整私有编译 531 源、102 警告、0 错误。扩展 Mimic 夹具中三个写死协议 122 的断言仍失败。实机听感未验，未用 WINDOW。
+
+#1240 描边复核以 `50e25fdd` 为基线。Blizzbulon 的 `spawn` 第 0 帧关描边，第 5 帧开描边。首包在第 2 帧接管、换片、Met 重播和漂移纠偏时，从目标帧向前找最近的有效开关。稳定播放由原有逐帧描边委托接续。`test_enemy_body_animation_clock.ps1` 修前新增 5 例均红，修后 11 例 38 项通过。
+
+融合 #1239（`4316915e`）后，根动画在进入冻结时从第 4 帧跳至第 6 帧，`RestoreOutlineAt` 补第 5 帧的 `TurnOn`。切片接线前该例失败，接线后 13 例 52 项通过。连续三个冻结渲染周期内，帧事件读取与描边写入均增加 0 次，小数时钟继续推进。已停 Once 的重播与解冻续播通过。D2 冻结三档速率、wire 102 项、pending 945 项、枪姿 1412 项、Met/Spectre 15 项、死亡交接 55 项、音频 439 项和原版四站点 IL 均通过。Gull 执行阶段和候选程序集身份 11 项通过。完整私有编译 531 源、102 警告、0 错误。本轮为离线验证，未用 WINDOW。
+
+#1240 在 `9c88d0e2` 分别复现 Cubulead、Meduzi、Fusebomb 三处反例。Cubulead 的 `attack_left` 自然到第 47 帧关闭描边，冻结回到第 46 帧时恢复此次进入 clip 的描边。Meduzi 入场第 17、29、40 帧音频由主机投递，客机专用根在入场、身体动作和潜水交接期间静音，交回根或移除时恢复原值。原版 Meduzi 的 `SpinAttackBehavior.SpawnMuzzleVfx=false`，`spinVfx=spin_vfx` 在 `AIAnimator.OtherVFX`，产品 `ApplyMeduziBodyCommand` 已回归同名 `PlayVfx` 和 `StopVfx`。Fusebomb 的 `SubbossBar` 符合 D2 的 `HasHealthBar=false` 条件，子槽 `flame vfx#0` 上 `intro_flame` 第 8 帧归主机。修后身体切片 82 项、音频 441 项通过，原版音频四站点 IL 复核通过。
+
+`385ac1bc` 融合主线 `58a72fb2` 后，鼠王格栅与死亡交接组合切片 99 项通过，直升机死亡回放 36 项与接线 19 项通过。根动画 82 项、音频 441 项、Met/Spectre 15 项及 Meduzi 三种诊断配置各 23 项复验通过。完整私有编译 531 源、102 警告、0 错误。以上为离线验证。
+
 #1247 基于 `2bf0b84e`。`enemies_base_001` 的 Tarnisher 根 `ChildAnimator` 指向 `vfx`，咬空剪辑 `bite_miss_vfx` 有 12 帧、10 fps。积冻时 `GameActorFreezeEffect` 调整 `AIAnimator.FpsScale`，递归写入正在播放的子动画。C3 每拍采实际 `ClipFps`，由有序 pending 交给同一槽的播放器。入冻对齐权威帧，解冻保留播放相位。C3 每条 30B，+26 为小端 float，满包 38 条共 1148B。插件 0.320.0，compat320，wire255。
 
 用同一播放切片对照 24 项，旧版 5 败，修后全过。37.5% 积冻、全冻、解冻依次重放 6.25、0.001、10 fps，覆盖提前结束的 Once、迟到旧序和脱杖。四种专用 wire 3638 项、C3 pending/清场 38 项、子弹王 71 项、Met/Spectre 15 项通过。319、320 各自的 HELLO 与 ASSIGN 切片均拒收对方。完整私有编译 530 源、0 错、102 警告。限定离线证据，未用 WINDOW。

@@ -189,7 +189,9 @@ static class GlobalSparksDoer
     public enum SparksType { EMBERS_SWIRLING }
     public static void DoRandomParticleBurst(params object[] args) { }
 }
-class EnemyState { public AIActor actor; public string guid = "book"; public ushort wireId; }
+class RootPlaybackFixture { public int restores; public void Restore() { restores++; } }
+class ReplicaFixture { public RootPlaybackFixture rootPlayback = new RootPlaybackFixture(); }
+class EnemyState { public AIActor actor; public string guid = "book"; public ushort wireId; public ReplicaFixture replica; }
 struct EnemyDeathDescriptor { public byte variant, angle, corpsePolicy, causeFlags; }
 static class EnemyDeathProfiles
 {
@@ -244,7 +246,9 @@ public partial class DeathTimingFixture
         else if (loop) anim.CurrentClip.wrapMode = tk2dSpriteAnimationClip.WrapMode.Loop;
         SpawnManager.effects = 0;
         var desc = new EnemyDeathDescriptor { variant = (byte)(dissolve ? 4 : 0), corpsePolicy = (byte)(dissolve ? 0 : 2) };
-        ReplayEnemyDeathVisuals(new EnemyState { actor = actor }, desc);
+        var replica = new ReplicaFixture();
+        ReplayEnemyDeathVisuals(new EnemyState { actor = actor, replica = replica }, desc);
+        Check(replica.rootPlayback.restores == 1, "death handoff restores root animation callbacks");
         string tag = String.Format("stealth={0} dissolve={1} clip={2} loop={3}", stealth, dissolve, hasClip, loop);
         Check(SpawnManager.effects == 1, "deathEffect at death entry " + tag);
         if (hasClip || dissolve) Check(actor.OnCorpseVFX.positions.Count == 0, "corpse VFX absent on entry " + tag);

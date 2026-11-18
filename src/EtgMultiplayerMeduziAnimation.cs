@@ -228,6 +228,7 @@ namespace EtgMultiplayer
                 {
                     if (actor.aiAnimator == null || actor.spriteAnimator == null) return false;
                     string name = MeduziUnderwaterName(actor, sample.kind);
+                    MeduziBodyReplayFor(id, actor).MuteRoot(actor.spriteAnimator);
                     actor.aiAnimator.enabled = true;
                     actor.spriteAnimator.enabled = true;
                     bool played = sample.kind == MeduziPresentationWire.UnderwaterDisappear

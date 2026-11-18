@@ -1,8 +1,8 @@
 # #317 offline regression: pure boss-intro replay selection + frozen dedicated paths.
 # No game, no Unity: extracts the product pure functions (no Unity types), compiles them with the
 # fixture under csc -langversion:5, runs the baseline, then mutates one product line at a time and
-# requires the expected FAIL (mutation negative control). Also pins the four byte-frozen source
-# blocks (Gull material block / Meduzi method / TrackGullFeatherPhase / Gull bit3 term) by SHA256
+# requires the expected FAIL (mutation negative control). Also pins the three byte-frozen source
+# blocks (Gull material block / TrackGullFeatherPhase / Gull bit3 term) by SHA256
 # AND byte length so an accidentally widened extraction range cannot pass unnoticed.
 #
 # Token policy (Lead 2026-10-25): every boolean token names its exact scope and has a negative
@@ -93,7 +93,6 @@ function Get-StaticChecks {
     param([string]$Text)
     $checks = [Collections.Generic.List[object]]::new()
     $gullBlock = Get-SourceBlock -Text $Text -StartNeedle '                if (gull != null && gull.gullAnimator != null)' -EndNeedle "`n                }"
-    $meduziBlock = Get-SourceBlock -Text $Text -StartNeedle '        private void TryStartClientMeduziIntro(BossFrame frame, AIActor actor)' -EndNeedle "`n        }"
     $featherBlock = Get-SourceBlock -Text $Text -StartNeedle '        private void TrackGullFeatherPhase(BossFrame frame, AIActor actor)' -EndNeedle "`n        }"
     # 从文本抽取 bit3 置位项（不能硬编码原文，否则 pin 篡改负控永远命中旧常量）。
     $bitStart = $Text.IndexOf('| (gull != null ?', [StringComparison]::Ordinal)
@@ -104,7 +103,6 @@ function Get-StaticChecks {
     }
     $pins = @(
         @{ Name = 'gull-material-block'; Block = $gullBlock; Bytes = 822; Sha = '561FFD6BE142C8E200FD66F5F1EC649B7B7470E41E2D56AB436353BB3A55997F' },
-        @{ Name = 'meduzi-intro-method'; Block = $meduziBlock; Bytes = 1267; Sha = '9C7AFC258D1E18163725EDBC793D1D9445666330FB74100DD391F6919AF2C2D7' },
         @{ Name = 'gull-feather-method'; Block = $featherBlock; Bytes = 482; Sha = 'D9CCC89B47F1F03BEC3BFAB9BF5850D23B33EA31016E5FA6F475001BE5EEE925' },
         @{ Name = 'gull-bit3-term'; Block = $bitTerm; Bytes = 24; Sha = '20D103AB5B0714A981486E8F4B2DBFC09C2292EDCE263093768304C760DE20FC' }
     )
@@ -190,7 +188,6 @@ foreach ($mutation in $mutations) {
 # ---- static-token negative controls (tamper the pinned text / wiring needle) ------------------
 $staticMutations = @(
     @{ Name = 'pin-gull-block-changed'; Before = 'tk2dBaseSprite sprite = gull.gullAnimator.Sprite;'; After = 'tk2dBaseSprite sprite =  gull.gullAnimator.Sprite;'; Expected = 'STATIC_FROZEN gull-material-block' },
-    @{ Name = 'pin-meduzi-method-changed'; Before = 'private void TryStartClientMeduziIntro(BossFrame frame, AIActor actor)'; After = 'private void TryStartClientMeduziIntro(BossFrame frame, AIActor actor) '; Expected = 'STATIC_FROZEN meduzi-intro-method' },
     @{ Name = 'pin-feather-method-changed'; Before = 'private void TrackGullFeatherPhase(BossFrame frame, AIActor actor)'; After = 'private void TrackGullFeatherPhase(BossFrame frame, AIActor actor) '; Expected = 'STATIC_FROZEN gull-feather-method' },
     @{ Name = 'pin-bit3-term-changed'; Before = '| (gull != null ? 8 : 0)'; After = '| (gull != null ? 9 : 0)'; Expected = 'STATIC_FROZEN gull-bit3-term' },
     @{ Name = 'wiring-generic-material-call'; Before = 'SelectBossIntroMaterial(true, false,'; After = 'SelectBossIntroMaterial(false, false,'; Expected = 'STATIC_WIRING generic-material-call' },

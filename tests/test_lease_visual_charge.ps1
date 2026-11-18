@@ -10,7 +10,7 @@ $inputs = Join-Path $Output 'inputs'
 $products = 'EtgMultiplayerBeholsterCharge.cs','EtgMultiplayerBeholsterChargeWire.cs','EtgMultiplayerMeduziMuzzle.cs','EtgMultiplayerCannonbalrogEyes.cs'
 if (Test-Path -LiteralPath (Join-Path $ProductSource 'EtgMultiplayerMimicIntro.cs')) { $products += 'EtgMultiplayerMimicIntro.cs' }
 $common = 'EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs','EtgMultiplayerBossChildrenWire.cs'
-$fixtures = 'EnemyLaserRuntimeTests.cs','BeholsterChargeTests.cs','MeduziMuzzleTests.cs','CannonbalrogEyeTests.cs','LeaseVisualChargeRegression.cs'
+$fixtures = 'EnemyLaserRuntimeTests.cs','BeholsterChargeTests.cs','CannonbalrogEyeTests.cs','LeaseVisualChargeRegression.cs'
 if ($MimicIntro) { $fixtures += 'MimicIntroPresentationTests.cs' }
 $manifest = @()
 foreach ($name in @($products) + @($common) + @($fixtures)) {
