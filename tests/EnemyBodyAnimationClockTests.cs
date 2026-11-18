@@ -34,7 +34,7 @@ public sealed class tk2dSpriteCollectionData { public object[] spriteDefinitions
 public sealed class tk2dSpriteAnimationFrame { public tk2dSpriteCollectionData spriteCollection; public int spriteId; }
 public sealed class tk2dSpriteAnimationClip
 {
-    public enum WrapMode { Loop, PingPong }
+    public enum WrapMode { Loop, PingPong, Once }
     public tk2dSpriteAnimationFrame[] frames; public float fps = 10f; public WrapMode wrapMode; public string name;
 }
 public sealed class tk2dSpriteAnimation { public tk2dSpriteAnimationClip[] clips; }
@@ -58,7 +58,8 @@ public sealed class tk2dSpriteAnimator
             return phase < length ? phase : 2 * length - 2 - phase;
         }
     }
-    public void Play(tk2dSpriteAnimationClip clip, float start, float fps)
+    public void Stop() { }
+    public void Play(tk2dSpriteAnimationClip clip, float start, float fps, bool skipEvents = false)
     { CurrentClip = clip; clipTime = start * (fps > 0f ? fps : clip.fps); shownFrame = CurrentFrame; }
     public void SetFrame(int frame, bool events) { shownFrame = frame; }
     public void UpdateAnimation(float dt)
@@ -78,6 +79,7 @@ namespace EtgMultiplayer
         private sealed class EnemyState
         {
             public AIActor actor; public tk2dSpriteAnimator animator; public byte clipIndex, frameIndex;
+            public bool bodyFrameRewound;
             public string guid;
             public float replicaFrameNudgeAt = -1000f;
         }

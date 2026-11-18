@@ -961,6 +961,7 @@ namespace EtgMultiplayer
             public bool flip;
             public byte clipIndex;
             public byte frameIndex;
+            public bool bodyFrameRewound;
             // v3（DoD §7-3）：影子的精灵 id。主机上有些敌人的影子由**行为脚本**播动画
             // （`AttackMoveBehavior.shadowInAnim/shadowOutAnim`、`GripMasterBehavior`、
             // `GatlingGullIntroDoer`、`BloodbulonController` …，见 `decompiled/AttackMoveBehavior.cs:231/482`），
@@ -4412,6 +4413,8 @@ namespace EtgMultiplayer
                 }
                 st.lastPacket = arrivalTime;
                 st.flip = s.flip;
+                st.bodyFrameRewound = st.clipIndex == s.clip && st.frameIndex != 255 && s.frame != 255
+                    && (st.bodyFrameRewound || s.frame < st.frameIndex);
                 st.clipIndex = s.clip;
                 st.frameIndex = s.frame;
                 st.shadowSprite = s.shadowSprite;
@@ -4865,12 +4868,21 @@ namespace EtgMultiplayer
                         replicaAnimatorEnabled++;
                     }
                     bool liveClipChanged = liveAnim.CurrentClip != clip;
+                    bool rewound = st.bodyFrameRewound;
+                    st.bodyFrameRewound = false;
                     if (liveClipChanged)
                     {
                         float startTime = (clip.fps > 0f && st.frameIndex > 0)
                             ? Mathf.Min(st.frameIndex / clip.fps, (clip.frames.Length - 0.01f) / clip.fps)
                             : 0f;
                         liveAnim.Play(clip, startTime, 0f);
+                        return;
+                    }
+                    if (rewound && clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once && clip.frames.Length > 1)
+                    {
+                        liveAnim.Stop();
+                        liveAnim.Play(clip, 0f, 0f, true);
+                        EnemyChildPlayback.Seek(liveAnim, frameIndex, false);
                         return;
                     }
                     int liveDrift = Mathf.Abs(liveAnim.CurrentFrame - frameIndex);
