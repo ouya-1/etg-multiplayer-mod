@@ -54,6 +54,59 @@ public static partial class AudioCaptureTests
     }
     private static void RunListenerCases()
     {
+        Test("meduzi-intro-and-bank-admitted-on-site-four", delegate {
+            var plugin = New(); var actor = new AIActor(); plugin.FixtureEnemy(17, actor, 2);
+            Post("Play_UI_boss_intro_01", actor.gameObject, new GenericIntroDoer { aiActor = actor }, 4);
+            Post("bank", actor.gameObject, new AIBulletBank { aiActor = actor }, 4);
+            Require(Bound(plugin).Length == 2 && AkSoundEngine.calls == 2);
+        });
+        Test("spectre-explicit-copy-reparent", delegate {
+            var plugin = New();
+            var spectre = new AIActor { EnemyGuid = "spectre", healthHaver = new HealthHaver() };
+            var other = new AIActor { EnemyGuid = "spectre", healthHaver = new HealthHaver() };
+            spectre.gameObject.FixtureAttach(spectre); other.gameObject.FixtureAttach(other);
+            plugin.FixtureEnemy(17, spectre, 2); plugin.FixtureEnemy(18, other, 2);
+            var copy = new UnityEngine.GameObject("Spectre Copy");
+            copy.transform.parent = spectre.transform;
+            var animator = new tk2dSpriteAnimator { aiActor = spectre }; copy.FixtureAttach(animator);
+            Play(animator, 1);
+            Require(Bound(plugin).Length == 1);
+            copy.transform.parent = null;
+            Require(Bound(plugin).Length == 0);
+            copy.transform.parent = other.transform;
+            Play(animator, 2);
+            Require(Bound(plugin).Length == 0);
+            animator.aiActor = other;
+            Play(animator, 2);
+            Require(Bound(plugin).Length == 1 && (ulong)Value(Bound(plugin), 0, "sequence") == 3);
+        });
+        Test("explicit-boss-and-non-d2-attachments", delegate {
+            foreach (bool boss in new[] { true, false }) {
+                var plugin = New(); var actor = new AIActor { EnemyGuid = "dedicated", healthHaver = new HealthHaver { IsBoss = boss } };
+                plugin.FixtureEnemy(17, actor, 2); actor.gameObject.FixtureAttach(actor);
+                var animator = new tk2dSpriteAnimator { aiActor = actor };
+                animator.transform.parent = actor.transform;
+                Play(animator, 1);
+                Require(Bound(plugin).Length == 1);
+            }
+        });
+        foreach (string scope in new[] { "d2", "unlisted", "gun", "boss", "unregistered", "reparent" })
+        {
+            string kind = scope;
+            Test("child-frame-audio-" + kind, delegate {
+                var plugin = New();
+                var actor = new AIActor { EnemyGuid = "mech", healthHaver = new HealthHaver { IsBoss = kind == "boss" } };
+                actor.gameObject.FixtureAttach(actor);
+                if (kind != "unregistered") plugin.FixtureEnemy(17, actor, 2);
+                var child = new UnityEngine.GameObject(kind == "unlisted" ? "ad-hoc" : "vfx");
+                child.transform.parent = actor.transform;
+                if (kind == "gun") child.AddComponent<Gun>();
+                var animator = new tk2dSpriteAnimator(); child.FixtureAttach(animator);
+                Play(animator, 1); Play(animator, 2);
+                if (kind == "reparent") child.transform.parent = null;
+                Require(Bound(plugin).Length == (kind == "d2" ? 2 : 0) && AkSoundEngine.calls == 2);
+            });
+        }
         Test("listener-installed-fourth-site", delegate {
             var p = New(); var listener = new AudioAnimatorListener();
             Play(listener, 4); Array a = Copy(p);

@@ -91,6 +91,7 @@ namespace EtgMultiplayer
                 return;
             }
             AIActor actor = st.actor;
+            if (st.replica != null && st.replica.rootPlayback != null) st.replica.rootPlayback.Restore();
             // 这一具身上还挂着状态 VFX 的话，跟着身体一起收掉（镜像身体马上要销毁，
             // 但登记表不能留下已销毁的条目）。
             if (actor.gameObject != null)

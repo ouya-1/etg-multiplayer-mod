@@ -4860,6 +4860,11 @@ namespace EtgMultiplayer
                 if (!bossPresentation && liveAnim != null && liveAnim.Library != null
                     && ReferenceEquals(liveAnim.gameObject, spr.gameObject))
                 {
+                    if (st.replica != null && st.replica.rootPlayback == null
+                        && ReferenceEquals(liveAnim.gameObject, st.actor.gameObject)
+                        && st.actor.healthHaver != null && !st.actor.healthHaver.IsBoss
+                        && !CompanionAdmission.ActorIsCompanion(st.actor))
+                        st.replica.rootPlayback = new ReplicaRootPlayback(liveAnim, st.actor);
                     if (!liveAnim.enabled)
                     {
                         // 造副本时统一关掉了 MonoBehaviour，animator 也一起被关；

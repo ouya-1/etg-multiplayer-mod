@@ -20,39 +20,8 @@ namespace EtgMultiplayer
             MethodInfo setSwitch = AccessTools.Method(typeof(AkSoundEngine), "SetSwitch",
                 new Type[] { typeof(string), typeof(string), typeof(GameObject) });
             harmony.Patch(setSwitch, postfix: new HarmonyMethod(GetType(), "MeduziBankAudioSwitchPostfix"));
-            // Native GenericIntroDoer delegates music to this controller in its delayed coroutine.
-            // TriggerSequence is only scheduling, and EndSequence is not victory music.
-            harmony.Patch(AccessTools.Method(typeof(DungeonFloorMusicController), "SwitchToBossMusic"),
-                postfix: new HarmonyMethod(GetType(), "MeduziBossMusicPostfix"));
             harmony.Patch(AccessTools.Method(typeof(GenericIntroDoer), "InvariantUpdate"),
-                transpiler: new HarmonyMethod(GetType(), "MeduziIntroAudioTranspiler"));
-        }
-
-        public static void MeduziBossMusicPostfix(DungeonFloorMusicController __instance,
-            string bossMusicString, GameObject source)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            GenericIntroDoer intro = source != null ? source.GetComponent<GenericIntroDoer>() : null;
-            AIActor actor = intro != null ? intro.GetComponent<AIActor>() : null;
-            if (plugin == null || actor == null || actor.EnemyGuid != "c367f00240a64d5d9f3c26484dc35833") return;
-            if (!plugin.hosting || plugin.IsClient || intro.PreventBossMusic || string.IsNullOrEmpty(bossMusicString)) return;
-            // These are the two actual events in SwitchToBossMusic, not events guessed
-            // from the intro scheduling/cleanup phase. Keep their native order.
-            PostAuthoredAudio("Stop_MUS_All", source, __instance, 4);
-            PostAuthoredAudio(bossMusicString, source, __instance, 4);
-            plugin.LogBoth("meduzi intro audio host kind=music event=" + bossMusicString);
-        }
-
-        public static IEnumerable<CodeInstruction> MeduziIntroAudioTranspiler(IEnumerable<CodeInstruction> instructions)
-        {
-            foreach (CodeInstruction instruction in MeduziBankAudioTranspiler(instructions)) yield return instruction;
-        }
-
-        private void CaptureMeduziIntroAudio(GenericIntroDoer __instance, string eventName)
-        {
-            if (!hosting || __instance == null || eventName == null) return;
-            PostAuthoredAudio(eventName, __instance.gameObject, __instance, 4);
-            LogBoth("meduzi intro audio host kind=event event=" + eventName);
+                transpiler: new HarmonyMethod(GetType(), "MeduziBankAudioTranspiler"));
         }
 
         public static IEnumerable<CodeInstruction> MeduziBankAudioTranspiler(IEnumerable<CodeInstruction> instructions)

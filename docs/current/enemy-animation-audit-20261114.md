@@ -4,6 +4,10 @@
 
 ## 2026-11-18接续审查
 
+#1240 基于已合主线 `4031f122`。普通复制体根动画只消费帧上的描边开关，音频由主机投递，死亡交接恢复原生委托。`AIActor.HandleAnimationEvent` 同时处理描边、音频和 `finishedSpawning`，后者会写碰撞与易伤。tk2d 直接处理的具名 `eventVfx` / `eventStopVfx` 继续走既有通道。原版 Keybullet 的完成回调可注销实体，TankTreader 的起播回调和 AIAnimator 的完成回调各自驱动下一段演出。子动画音频按实际 D2 槽位或原有显式来源登记，投递前复核父物体与槽位，覆盖 Spectre 分身换父。Meduzi 入场音效走 site 4，战斗音乐由原生切曲并经 `0xCF` 镜像。
+
+本轮离线根动画 26/26、Met/Spectre 15/15、死亡交接与时序 55/55、音频 439/439、音乐应用 5/5，原版四个音频站点 IL 核验通过。完整私有编译 531 源、102 警告、0 错误。扩展 Mimic 夹具中三个写死协议 122 的断言仍失败。实机听感未验，未用 WINDOW。
+
 按当前实现追查根快照/复制体建立与退役、专用0x1D/C3/C4/C6、通用D2与共享播放、普通AIShooter和拟态枪手、状态/Form/Keybullet/死亡碎片、Boss根与Meduzi专用交界、双子狂暴及详细诊断。对照decompiled的tk2d、GameActor、AIActor、AIAnimator、枪手/手、Bro与具名控制器；只读原版源码，不入Git。不声称逐字通读全仓全部文件或已发现所有潜在缺陷。
 
 | Issue | 确证与限定修复 | 当前证据 |

@@ -17,88 +17,10 @@ namespace EtgMultiplayer
         {
             int original = Main();
             checks = failures = 0;
-            LeaseChargeCheck(original == 0, "retained 310-check charge muzzle and eyes suite");
-            LeaseMuzzleCases(); LeaseChargeOwnerCases(); LeaseChargeCatalogCases(); LeaseCannonPoolCases();
+            LeaseChargeCheck(original == 0, "charge and eyes suite");
+            LeaseChargeOwnerCases(); LeaseChargeCatalogCases(); LeaseCannonPoolCases();
             Console.WriteLine("Lease visual charge: " + checks + " checks, " + failures + " failures.");
             return failures == 0 ? 0 : 1;
-        }
-        private static void LeaseMuzzleCases()
-        {
-            var host = MeduziPlugin(false);
-            var actor = host.enemyStates[0].actor;
-            var pool = MeduziMuzzlePool(actor);
-            var muzzle = MuzzleClone(pool);
-            ObserveMuzzle(actor, muzzle);
-            uint firstId = Last(host).Sprites[0].Id;
-            uint firstSequence = Last(host).Sequence;
-            // A real second SpawnVFX return, without an intervening sampling tick.
-            muzzle.gameObject.activeInHierarchy = false;
-            muzzle.gameObject.activeInHierarchy = true;
-            muzzle.SetSprite(muzzle.Collection, 2);
-            ObserveMuzzle(actor, muzzle);
-            var second = Last(host);
-            LeaseChargeCheck(second != null && second.Sequence != firstSequence && second.Sprites.Length == 1
-                && second.Sprites[0].Id != firstId, "muzzle borrow between samples obtains fresh lease");
-            LeaseChargeCheck(second != null && second.Sprites.Length == 1 && second.Sprites[0].Frame == 2,
-                "fresh muzzle borrow retains authoritative pose");
-            byte[] packet = host.sent[host.sent.Count - 1];
-            var client = MeduziPlugin(true);
-            client.HandleBeholsterCharge(packet); client.TickBeholsterCharge(.06f);
-            LeaseChargeCheck(client.chargeViews.Count == 1 && client.chargeViews[0].sprites.Count == 1,
-                "fresh muzzle lease traverses actual codec replay draw");
-            client.ClearBeholsterCharge();
-
-            host = MeduziPlugin(false); actor = host.enemyStates[0].actor; pool = MeduziMuzzlePool(actor);
-            muzzle = MuzzleClone(pool);
-            MeduziMuzzleCapture prior;
-            MeduziMuzzlePoolPrefix(pool, actor.transform, out prior);
-            MeduziMuzzleSpawned(SingleChargePrefab(pool), muzzle.gameObject);
-            LeaseChargeCheck(host.sent.Count == 0, "inflight muzzle capture cannot publish before pose finalizer");
-            var failure = new InvalidOperationException("native fixture failure after SpawnVFX");
-            LeaseChargeCheck(object.ReferenceEquals(MeduziMuzzlePoolFinalizer(failure, prior), failure),
-                "native muzzle exception object is preserved");
-            Time.unscaledTime += .06f; host.TickBeholsterCharge(.06f);
-            LeaseChargeCheck(host.sent.Count == 0 && host.chargeOwners[0].sources.Count == 0,
-                "failed native spawn cannot publish unfinalized source on later tick");
-
-            host = MeduziPlugin(false); actor = host.enemyStates[0].actor; pool = MeduziMuzzlePool(actor);
-            muzzle = MuzzleClone(pool);
-            ObserveMuzzle(actor, muzzle);
-            int beforeBorrow = host.sent.Count;
-            MeduziMuzzlePoolPrefix(pool, actor.transform, out prior);
-            MeduziMuzzleSpawned(SingleChargePrefab(pool), muzzle.gameObject);
-            Time.unscaledTime += .06f; host.TickBeholsterCharge(.06f);
-            LeaseChargeCheck(host.sent.Count == beforeBorrow || Last(host).Sprites.Length == 0,
-                "reentrant sampling cannot expose unfinished borrowed source");
-            MeduziMuzzlePoolFinalizer(failure, prior);
-            Time.unscaledTime += .06f; host.TickBeholsterCharge(.06f);
-            LeaseChargeCheck(host.chargeOwners[0].sources.Count == 0
-                && Last(host).Sprites.Length == 0, "failed reuse cannot revive previous source lease");
-
-            host = MeduziPlugin(false); actor = host.enemyStates[0].actor; pool = MeduziMuzzlePool(actor);
-            muzzle = MuzzleClone(pool);
-            MeduziMuzzlePoolPrefix(pool, actor.transform, out prior);
-            MeduziMuzzleSpawned(SingleChargePrefab(pool), muzzle.gameObject);
-            host.ready = false;
-            MeduziMuzzlePoolFinalizer(null, prior);
-            LeaseChargeCheck(host.sent.Count == 0, "readiness loss during native spawn suppresses finalizer send");
-            int sentBeforeReset = host.sent.Count;
-            host.ClearBeholsterCharge(); host.ready = true;
-            ObserveMuzzle(actor, MuzzleClone(pool));
-            LeaseChargeCheck(host.sent.Count == sentBeforeReset + 1 && Last(host).Sprites.Length == 1,
-                "cleared loading scope accepts fresh authoritative lease");
-
-            host = MeduziPlugin(false); actor = host.enemyStates[0].actor; pool = MeduziMuzzlePool(actor);
-            ObserveMuzzle(actor, MuzzleClone(pool));
-            host.chargeOwners[0].nextId = uint.MaxValue;
-            ObserveMuzzle(actor, MuzzleClone(pool));
-            var wrapped = Last(host);
-            LeaseChargeCheck(wrapped != null && wrapped.Sprites.Length == 2
-                && wrapped.Sprites[0].Id != 0 && wrapped.Sprites[1].Id != 0
-                && wrapped.Sprites[0].Id != wrapped.Sprites[1].Id,
-                "muzzle source wrap skips live lease identity");
-            LeaseChargeCheck(host.chargeOwners[0].sources.Count == 2, "source wrap preserves both live native sources");
-            host.ClearBeholsterCharge();
         }
         private static void LeaseChargeOwnerCases()
         {

@@ -53,6 +53,8 @@ namespace EtgMultiplayer
 
         private struct AuthoredAudioEnemyOwner
         {
+            public Transform sourceParent;
+            public string childSlot;
             public int id, floor;
             public string guid;
             public AIActor actor;
@@ -956,29 +958,49 @@ namespace EtgMultiplayer
                 && object.ReferenceEquals(owner.tracker.CurrentLease, owner.lease);
         }
 
-        private static AIActor AuthoredAudioSourceActor(UnityEngine.Object source, int site)
+        private static AIActor AuthoredAudioSourceActor(UnityEngine.Object source, int site,
+            out Transform sourceParent, out string childSlot)
         {
+            sourceParent = null;
+            childSlot = null;
             if (source == null) return null;
             if (site == 3) return source as AIActor;
             if (site == 4)
             {
                 AudioAnimatorListener listener = source as AudioAnimatorListener;
-                return listener != null ? listener.aiActor : null;
-            }
-            if (site == 4 && (source.GetType().Name == "AIBulletBank" || source.GetType().Name == "GenericIntroDoer"))
-            {
-                PropertyInfo property = source.GetType().GetProperty("aiActor", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                if (property != null && typeof(AIActor).IsAssignableFrom(property.PropertyType))
-                    return property.GetValue(source, null) as AIActor;
-                return null;
+                if (listener != null) return listener.aiActor;
+                AIBulletBank bank = source as AIBulletBank;
+                if (bank != null) return bank.aiActor;
+                GenericIntroDoer intro = source as GenericIntroDoer;
+                return intro != null ? intro.aiActor : null;
             }
             tk2dSpriteAnimator animator = source as tk2dSpriteAnimator;
-            return site >= 1 && site <= 2 && animator != null ? animator.aiActor : null;
+            if (site < 1 || site > 2 || animator == null) return null;
+            AIActor assigned = animator.aiActor;
+            if (assigned != null && assigned.gameObject == animator.gameObject) return assigned;
+            sourceParent = animator.transform.parent;
+            AIActor actor = animator.GetComponentInParent<AIActor>();
+            if (assigned != null && actor != null && assigned != actor) return null;
+            if (actor == null || actor.healthHaver == null || actor.healthHaver.IsBoss
+                || animator.GetComponentInParent<Gun>() != null) return assigned;
+            EnemyChildSlotTable table = Instance.EnemyChildTableFor(actor.EnemyGuid);
+            if (table != null && table.paths.Length != 0)
+            {
+                string path = EnemyChildPath(actor.transform, animator.transform);
+                if (Array.IndexOf(table.paths, path) >= 0 && animator.GetComponent<tk2dSpriteAnimator>() == animator)
+                {
+                    childSlot = path;
+                    return actor;
+                }
+            }
+            return assigned;
         }
 
         private AuthoredAudioEnemyOwner CaptureAuthoredAudioEnemyOwner(UnityEngine.Object source, int site)
         {
-            AIActor actor = AuthoredAudioSourceActor(source, site);
+            Transform sourceParent;
+            string childSlot;
+            AIActor actor = AuthoredAudioSourceActor(source, site, out sourceParent, out childSlot);
             if (actor == null || actor.CompanionOwner != null) return default(AuthoredAudioEnemyOwner);
             AuthoredAudioEnemyOwner owner = default(AuthoredAudioEnemyOwner);
             foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
@@ -989,15 +1011,19 @@ namespace EtgMultiplayer
                 if (owner.state != null || pair.Key < 0 || pair.Key > ushort.MaxValue
                     || string.IsNullOrEmpty(state.guid)) return default(AuthoredAudioEnemyOwner);
                 owner = new AuthoredAudioEnemyOwner { id = pair.Key, floor = state.floor,
-                    guid = state.guid, actor = actor, state = state, lease = state.authoredAudioLease };
+                    guid = state.guid, actor = actor, state = state, lease = state.authoredAudioLease,
+                    sourceParent = sourceParent, childSlot = childSlot };
             }
             return owner;
         }
 
         private bool AuthoredAudioEnemyOwnerCurrent(AuthoredAudioEnemyOwner owner, UnityEngine.Object source, int site)
         {
+            Transform sourceParent;
+            string childSlot;
             if (owner.state == null || owner.actor == null || owner.actor.CompanionOwner != null
-                || !object.ReferenceEquals(AuthoredAudioSourceActor(source, site), owner.actor)) return false;
+                || !object.ReferenceEquals(AuthoredAudioSourceActor(source, site, out sourceParent, out childSlot), owner.actor)
+                || !object.ReferenceEquals(owner.sourceParent, sourceParent) || childSlot != owner.childSlot) return false;
             AuthoredAudioEnemyOwner current = CaptureAuthoredAudioEnemyOwner(source, site);
             if (current.state != null)
                 return current.id == owner.id && current.floor == owner.floor && current.guid == owner.guid
@@ -1034,7 +1060,7 @@ namespace EtgMultiplayer
                 || eventName.Length > AuthoredAudioNameLimit || site < 1 || site > 4
                 || (site < 3 ? !(source is tk2dSpriteAnimator)
                     : site == 3 ? !(source is AIActor)
-                    : !(source is AudioAnimatorListener || (source.GetType().Name == "AIBulletBank" || source.GetType().Name == "GenericIntroDoer")))
+                    : !(source is AudioAnimatorListener || source is AIBulletBank || source is GenericIntroDoer))
                 || (owner.state != null && !AuthoredAudioEnemyOwnerCurrent(owner, source, site))
                 || (emitterOwner.lease != null && !AuthoredAudioEmitterOwnerCurrent(emitterOwner, emitter))
                 || sequence == 0)

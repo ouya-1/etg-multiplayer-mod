@@ -12,6 +12,28 @@ public static class AuthoredAudioNativeIlTests
         try
         {
             foreach (string path in paths) assemblies.Add(AssemblyDefinition.ReadAssembly(path));
+            ModuleDefinition game = assemblies.Find(assembly => assembly.MainModule.GetType("AIActor") != null).MainModule;
+            foreach (var edge in new[] {
+                new[] { "AIActor", "InitializeCallbacks", "HandleAnimationEvent" },
+                new[] { "AIActor", "HandleAnimationEvent", "finishedSpawning" },
+                new[] { "AIActor", "HandleAnimationEvent", "CollideWithOthers" },
+                new[] { "tk2dSpriteAnimator", "Play", "OnPlayAnimationCalled" },
+                new[] { "tk2dSpriteAnimator", "OnAnimationCompleted", "AnimationCompleted" },
+                new[] { "AIAnimator", "Start", "AnimationCompleted" },
+                new[] { "AIAnimator", "AnimationCompleted", "PlayClip" },
+                new[] { "TankTreaderController", "Start", "OnGuyAnimation" },
+                new[] { "KeybulletFleeBehavior", "OnAnimationCompleted", "EraseFromExistence" } })
+            {
+                bool found = false;
+                foreach (MethodDefinition method in game.GetType(edge[0]).Methods)
+                    if (method.Name == edge[1] && method.HasBody)
+                        foreach (Instruction instruction in method.Body.Instructions)
+                        {
+                            MemberReference member = instruction.Operand as MemberReference;
+                            if (member != null && member.Name == edge[2]) found = true;
+                        }
+                if (!found) throw new Exception("Missing native animation edge " + string.Join("/", edge));
+            }
             string[] types = { "tk2dSpriteAnimator", "tk2dSpriteAnimator", "AIActor", "AudioAnimatorListener" };
             string[] methods = { "ProcessEvents", "WarpClipToLocalTime", "HandleAnimationEvent", "HandleAnimationEvent" };
             string[][] parameters = {

@@ -25,13 +25,15 @@ namespace UnityEngine
 public class GameObject { public bool activeSelf; public void SetActive(bool value) { activeSelf = value; } }
 public class Transform { public Vector3 position; }
 public class Renderer { public bool enabled; }
-public class HealthHaver { public bool HasHealthBar; }
-public class NetworkEnemyReplica { public bool engaged; }
+public class HealthHaver { public bool HasHealthBar, IsBoss; }
+public class NetworkEnemyReplica { public bool engaged; internal EtgMultiplayer.ReplicaRootPlayback rootPlayback; }
+internal static class CompanionAdmission { internal static bool ActorIsCompanion(AIActor actor) { return false; } }
 public class PositionSampleHistory { public PositionSampleHistory(float interval) { } public void Add(float x, float y, float time, uint seq) { } }
 public class AIActor
 {
     public GameObject gameObject = new GameObject(); public Transform transform = new Transform(); public HealthHaver healthHaver = new HealthHaver();
     public tk2dSpriteAnimator animator;
+    public void SetOutlines(bool value) { }
     public tk2dSpriteAnimator spriteAnimator { get { return animator; } }
     public AIAnimator aiAnimator;
     public T GetComponent<T>() where T : class { return animator as T; }
@@ -53,7 +55,11 @@ public static class BraveMathCollege
     { double radians = angle * Math.PI / 180d; return new Vector2 { x = (float)Math.Cos(radians)*distance, y = (float)Math.Sin(radians)*distance }; }
 }
 public class tk2dSpriteCollectionData { public object[] spriteDefinitions = new object[16]; }
-public class tk2dSpriteAnimationFrame { public tk2dSpriteCollectionData spriteCollection; public int spriteId; }
+public class tk2dSpriteAnimationFrame {
+    public enum OutlineModifier { None, TurnOn, TurnOff }
+    public OutlineModifier eventOutline;
+    public tk2dSpriteCollectionData spriteCollection; public int spriteId;
+}
 public class tk2dSpriteAnimationClip
 {
     public enum WrapMode { Loop, Once, PingPong, RandomFrame, LoopSection, RandomLoop, LoopFidget }
@@ -71,7 +77,8 @@ public class tk2dSpriteAnimator
 {
     public GameObject gameObject; public tk2dSpriteAnimation Library; public tk2dSpriteAnimationClip CurrentClip;
     public bool enabled = true, Playing, Paused, playAutomatically, deferNextStartClip, MuteAudio, alwaysUpdateOffscreen;
-    public Action OnPlayAnimationCalled, AnimationCompleted, AnimationEventTriggered;
+    public Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip> OnPlayAnimationCalled, AnimationCompleted;
+    public Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip, int> AnimationEventTriggered;
     public float clipTime; public int plays, eventfulPlays, shownFrame;
     public int CurrentFrame { get { return CurrentClip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once ? Math.Min((int)clipTime, CurrentClip.frames.Length) : (int)clipTime % CurrentClip.frames.Length; } }
     public void Play(tk2dSpriteAnimationClip clip, float start, float fps, bool skipEvents = false)

@@ -111,6 +111,7 @@ namespace EtgMultiplayer
                 if (actor.gameObject != null) UnityEngine.Object.Destroy(actor.gameObject);
                 return;
             }
+            if (st.replica != null && st.replica.rootPlayback != null) st.replica.rootPlayback.Restore();
             Component controller = null;
             try
             {
