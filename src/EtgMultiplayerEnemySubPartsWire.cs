@@ -27,11 +27,11 @@ namespace EtgMultiplayer
     //
     // 布局（长度/偏移的真源就是本类，`tests/*` 与 `IsCompletePacket` 都引用这里的常量）：
     //   [0..3] magic | [4] 0xC3 | [5] 保留(=0) | [6] count（≤ MaxRecords）| [7] ProtocolRevision
-    //   记录 26 字节（按字段表逐项相加）：
+    //   compat320 记录 30 字节：
     //     id u16 @0..1 | part u8 @2 | flags u8 @3 | clipKey u32 @4..7
     //     | frame u16 @8..9 | spriteId u16 @10..11
     //     | localX i16 @12..13 | localY i16 @14..15 | angle i16 @16..17
-    //     | scaleX u16 @18..19 | scaleY u16 @20..21 | seq u32 @22..25
+    //     | scaleX u16 @18..19 | scaleY u16 @20..21 | seq u32 @22..25 | vfx ClipFps f32 @26..29
     //
     // 键是**实例级的线上 id**（客户端那具复制体的 `EtgmEnemy_<id>` 名字里的数字），不是 guid：
     // guid 是 prefab/类型级共享值，一具敌人一条记录。part 0=vfx（子动画相位）、1=shadow
@@ -53,8 +53,7 @@ namespace EtgMultiplayer
     {
         public const byte Message = 0xC3;
         public const int HeaderSize = 8;
-        public const int RecordSize = 26;
-        // 单包上限由线上预算推出（1164 字节内层）：8 + 26×44 = 1152 ≤ 1164。
+        public const int RecordSize = 30;
         public const int MaxRecords = (WireProtocol.MaxInnerPayload - HeaderSize) / RecordSize;
         public const byte FlagClipPresent = 1;
         public const byte FlagSpritePresent = 2;
@@ -78,6 +77,7 @@ namespace EtgMultiplayer
         public const int ScaleXOffset = 18;
         public const int ScaleYOffset = 20;
         public const int SeqOffset = 22;
+        public const int ClipFpsOffset = 26;
         public const float PositionUnits = 16f;
         public const float RotationUnits = 16f;
         public const float ScaleUnits = 1000f;
@@ -86,7 +86,6 @@ namespace EtgMultiplayer
         public const string VfxPath = "vfx";
         public const string ShadowPath = "shadow";
         // #77 的**尾追加**第 3 个部件：子弹王侍从的权杖（scepter_idle 循环相位）。
-        // 只追加，不改既有部件 0/1 的语义、MaxRecords、RecordSize=26、头偏移与 10Hz 节拍。
         // 取值走序列化字段 BulletKingToadieController.scepterAnimator（不猜路径），
         // 名字只做客户端兜底核对；权杖被 DropScepter reparent 之后本通道立刻停采。
         public const byte PartToadieScepter = 2;
@@ -109,6 +108,7 @@ namespace EtgMultiplayer
             public ushort scaleX;
             public ushort scaleY;
             public uint seq;
+            public float clipFps;
         }
 
         // clip 名的 FNV-1a 32 位键：复用 BossChildrenWire.Key（两端同一个函数）。
@@ -211,6 +211,7 @@ namespace EtgMultiplayer
                 ProjectileWire.WriteUInt16(packet, off + ScaleXOffset, record.scaleX);
                 ProjectileWire.WriteUInt16(packet, off + ScaleYOffset, record.scaleY);
                 ProjectileWire.WriteUInt32(packet, off + SeqOffset, record.seq);
+                ProjectileWire.WriteSingle(packet, off + ClipFpsOffset, record.clipFps);
             }
             return packet;
         }
@@ -233,7 +234,8 @@ namespace EtgMultiplayer
             target.scaleX = BitConverter.ToUInt16(data, off + ScaleXOffset);
             target.scaleY = BitConverter.ToUInt16(data, off + ScaleYOffset);
             target.seq = BitConverter.ToUInt32(data, off + SeqOffset);
-            return (target.flags & ~KnownFlags) == 0
+            target.clipFps = ProjectileWire.ReadSingle(data, off + ClipFpsOffset);
+            return !float.IsNaN(target.clipFps) && !float.IsInfinity(target.clipFps) && (target.flags & ~KnownFlags) == 0
                 && (target.part == PartVfx || target.part == PartShadow
                     || target.part == PartToadieScepter);
         }

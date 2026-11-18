@@ -79,7 +79,7 @@ $wireMembers = @(
         'FlagClipPresent', 'FlagSpritePresent', 'FlagPlaying', 'FlagVisible', 'KnownFlags',
         'PartVfx', 'PartShadow', 'PartToadieScepter', 'ReservedOffset', 'CountOffset', 'RevisionOffset',
         'IdOffset', 'PartOffset', 'FlagsOffset', 'ClipKeyOffset', 'FrameOffset', 'SpriteIdOffset',
-        'PosXOffset', 'PosYOffset', 'AngleOffset', 'ScaleXOffset', 'ScaleYOffset', 'SeqOffset')),
+        'PosXOffset', 'PosYOffset', 'AngleOffset', 'ScaleXOffset', 'ScaleYOffset', 'SeqOffset', 'ClipFpsOffset')),
     (Get-SourceBlock $wire '        public sealed class Record'),
     (Get-SourceBlock $wire '        public static byte[] Build(byte revision, IList<Record> records, int start, int count)'),
     (Get-SourceBlock $wire '        public static bool ReadRecord(byte[] data, int index, Record target)'),

@@ -203,7 +203,8 @@ internal static class EnemySpecialAnimationWireTests
                 clipKey = 0xFEDCBA98u - (uint)index, frame = (ushort)(65536 - index), spriteId = (ushort)index,
                 x = signed[(index - 1) % signed.Length], y = signed[index % signed.Length],
                 angle = signed[(index + 1) % signed.Length], scaleX = (ushort)(65536 - index),
-                scaleY = (ushort)index, seq = UInt32.MaxValue - (uint)index + 1 };
+                scaleY = (ushort)index, seq = UInt32.MaxValue - (uint)index + 1,
+                clipFps = index % 3 == 0 ? 0.001f : 6.25f };
         CheckCodec("0x1D", 0x1D, 55, EnemyChildAnimationWire.MaxRecords, 6, 7, 5, 7,
             "id:0,slot:2,flags:3,nameLength:4,name:5,x:29,y:33,rotZ:37,scaleX:41,scaleY:45,frame:49,seq:51",
             animation, EnemyChildAnimationWire.Build, EnemyChildAnimationWire.ReadRecord, EnemyChildAnimationWire.Validate, allocated);
@@ -213,9 +214,18 @@ internal static class EnemySpecialAnimationWireTests
         CheckCodec("0xC6", 0xC6, 24, EnemyChildPoseWire.MaxRecords, 6, 7, 5, 3,
             "id:0,childHash:2,clipHash:6,frame:10,x:12,y:14,seq:16,flags:20",
             pose, EnemyChildPoseWire.Build, EnemyChildPoseWire.ReadRecord, EnemyChildPoseWire.Validate, allocated);
-        CheckCodec("0xC3", 0xC3, 26, EnemySubPartsWire.MaxRecords, 6, 7, 5, 15,
-            "id:0,part:2,flags:3,clipKey:4,frame:8,spriteId:10,x:12,y:14,angle:16,scaleX:18,scaleY:20,seq:22",
+        CheckCodec("0xC3", 0xC3, 30, EnemySubPartsWire.MaxRecords, 6, 7, 5, 15,
+            "id:0,part:2,flags:3,clipKey:4,frame:8,spriteId:10,x:12,y:14,angle:16,scaleX:18,scaleY:20,seq:22,clipFps:26",
             subParts, EnemySubPartsWire.Build, EnemySubPartsWire.ReadRecord, EnemySubPartsWire.Validate, allocated);
+        byte[] c3 = EnemySubPartsWire.Build(Revision, subParts, 1, 1);
+        Array.Resize(ref c3, 8 + 26);
+        Check(!EnemySubPartsWire.Validate(c3, Revision), "compat319 C3 record rejected");
+        foreach (float invalid in new[] { Single.NaN, Single.PositiveInfinity, Single.NegativeInfinity })
+        {
+            subParts[1].clipFps = invalid;
+            c3 = EnemySubPartsWire.Build(Revision, subParts, 1, 1);
+            Check(!EnemySubPartsWire.ReadRecord(c3, 0, new EnemySubPartsWire.Record()), "nonfinite C3 rate rejected");
+        }
         FloatChecks();
         Console.WriteLine("RESULT checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;

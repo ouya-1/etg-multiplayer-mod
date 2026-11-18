@@ -62,6 +62,7 @@ namespace EtgMultiplayer
             public ushort scaleY;
             public uint seq;
             public float until;
+            public float clipFps;
         }
 
         // #77：侍从权杖的独立视图。它与 SubPartView 分开，既有 vfx/shadow 绑定路径一个字都不改。
@@ -267,6 +268,7 @@ namespace EtgMultiplayer
                     | (clipPresent && animator.Playing ? EnemySubPartsWire.FlagPlaying : 0)
                     | (visible ? EnemySubPartsWire.FlagVisible : 0));
                 record.clipKey = clipPresent ? EnemySubPartsWire.Key(clip.name) : 0u;
+                record.clipFps = clipPresent ? animator.ClipFps : 0f;
                 record.frame = (ushort)frame;
                 record.spriteId = (ushort)Math.Max(0, Math.Min(65535, view.vfxSprite.spriteId));
                 if (child != null) FillEnemySubPartTransform(record, child);
@@ -286,6 +288,7 @@ namespace EtgMultiplayer
                 record.flags = (byte)(EnemySubPartsWire.FlagSpritePresent
                     | (visible ? EnemySubPartsWire.FlagVisible : 0));
                 record.clipKey = 0u;
+                record.clipFps = 0f;
                 record.frame = 0;
                 record.spriteId = (ushort)Math.Max(0, Math.Min(65535, view.shadowSprite.spriteId));
                 if (child != null) FillEnemySubPartTransform(record, child);
@@ -382,6 +385,7 @@ namespace EtgMultiplayer
                 PendingSubPart pending = new PendingSubPart();
                 pending.flags = record.flags;
                 pending.clipKey = record.clipKey;
+                pending.clipFps = record.clipFps;
                 pending.frame = record.frame;
                 pending.spriteId = record.spriteId;
                 pending.x = record.x;
@@ -472,8 +476,18 @@ namespace EtgMultiplayer
                         // 避免每包重播动画事件（与 #207 的容差口径一致）。
                         if (animator.CurrentClip != clip)
                             animator.Play(clip, frame / (clip.fps > 0f ? clip.fps : 1f), 0f);
-                        else if (Mathf.Abs(animator.CurrentFrame - frame) > EnemySubPartsFrameTolerance)
+                        else if (!animator.Playing && (pending.flags & EnemySubPartsWire.FlagPlaying) != 0
+                            && clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once && frame < clip.frames.Length - 1
+                            && (pending.clipFps < clip.fps || animator.ClipFps < clip.fps))
+                        {
+                            animator.Play(clip, 0f, pending.clipFps, true);
+                            EnemyChildPlayback.Seek(animator, frame, false);
+                        }
+                        else if (Mathf.Abs(animator.CurrentFrame - frame) > EnemySubPartsFrameTolerance
+                            || (pending.clipFps > 0f && pending.clipFps <= 0.001f && animator.ClipFps != pending.clipFps
+                                && animator.CurrentFrame != frame))
                             EnemyChildPlayback.Seek(animator, frame, true);
+                        animator.ClipFps = pending.clipFps;
                         if (view.vfxSprite != null && view.vfxSprite.spriteId != (int)pending.spriteId)
                             enemySubPartsSpriteMismatch++;
                     }
@@ -640,6 +654,7 @@ namespace EtgMultiplayer
             EnemySubPartsWire.Record record = GetEnemySubPartRecord(enemySubPartsQueued);
             record.id = (ushort)id;
             record.part = EnemySubPartsWire.PartToadieScepter;
+            record.clipFps = 0f;
             tk2dSpriteAnimationClip clip = animator.CurrentClip;
             bool clipPresent = clip != null && clip.frames != null && clip.frames.Length > 0 && clip.name != null;
             int frame = 0;
