@@ -583,13 +583,15 @@ namespace EtgMultiplayer
         private void FlushDeathDropBatch()
         {
             if (deathDropBatch.Count == 0) return;
-            EnemyDeathDropWire.Record[] snapshot = deathDropBatch.ToArray();
+            int queued = deathDropBatch.Count;
+            int chunk = Math.Min(EnemyDeathDropWire.ChunkMax, EnemyDeathDropWire.MaxRecords);
+            IList<EnemyDeathDropWire.Record> snapshot = deathDropBatch;
+            if (queued > chunk) snapshot = deathDropBatch.ToArray();
             int start = 0;
-            while (start < snapshot.Length)
+            while (start < queued)
             {
-                int count = Math.Min(EnemyDeathDropWire.ChunkMax, snapshot.Length - start);
-                if (count > EnemyDeathDropWire.MaxRecords) count = EnemyDeathDropWire.MaxRecords;
-                byte[] packet = EnemyDeathDropWire.Build(ProtocolRevision, snapshot, start, count);
+                int count = Math.Min(chunk, queued - start);
+                byte[] packet = EnemyDeathDropWire.BuildBatch(ProtocolRevision, snapshot, start, count);
                 if (packet == null) { deathDropDropped += count; break; }
                 if (!BroadcastWorldPacket(packet)) { deathDropDropped += count; break; }
                 deathDropSent += count;

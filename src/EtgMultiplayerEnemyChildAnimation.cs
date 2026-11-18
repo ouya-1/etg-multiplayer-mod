@@ -145,7 +145,7 @@ namespace EtgMultiplayer
         }
 
         // 主机：与 0x10 同节拍，对 alive 里每个注册实体发一条 eyes 记录。
-        private void BroadcastEnemyChildAnimation(List<KeyValuePair<int, EnemyState>> alive)
+        private void BroadcastEnemyChildAnimation(Dictionary<int, EnemyState> alive)
         {
             enemyChildAnimationLogTimer += Time.unscaledDeltaTime;
             if (enemyChildAnimationLogTimer >= EnemyChildAnimationLogSeconds)
@@ -158,15 +158,15 @@ namespace EtgMultiplayer
                 < EnemyChildAnimationSampleInterval) return;
             enemyChildAnimationLastSample = Time.unscaledTime;
             enemyChildAnimationQueued = 0;
-            for (int i = 0; i < alive.Count; i++)
+            foreach (KeyValuePair<int, EnemyState> entry in alive)
             {
-                EnemyState state = alive[i].Value;
+                EnemyState state = entry.Value;
                 if (state == null || state.actor == null) continue;
                 if (!EnemyChildAnimationWire.IsRegisteredGuid(state.guid)) continue;
                 if (state.floor != hostFloorCounter) continue;
                 ChildAnimationView view;
-                if (!BindEnemyChildAnimationView(alive[i].Key, state.actor, out view)) continue;
-                QueueEnemyChildAnimationRecord((ushort)alive[i].Key, view);
+                if (!BindEnemyChildAnimationView(entry.Key, state.actor, out view)) continue;
+                QueueEnemyChildAnimationRecord((ushort)entry.Key, view);
             }
             FlushEnemyChildAnimationBatch();
         }
@@ -532,10 +532,7 @@ namespace EtgMultiplayer
                 PruneEnemyChildAnimationViews();
                 return;
             }
-            List<KeyValuePair<int, EnemyState>> alive =
-                new List<KeyValuePair<int, EnemyState>>(enemyStates.Count);
-            foreach (KeyValuePair<int, EnemyState> kv in enemyStates) alive.Add(kv);
-            BroadcastEnemyChildAnimation(alive);
+            BroadcastEnemyChildAnimation(enemyStates);
             PruneEnemyChildAnimationViews();
         }
 

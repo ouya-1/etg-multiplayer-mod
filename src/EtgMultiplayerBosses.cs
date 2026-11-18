@@ -625,7 +625,7 @@ namespace EtgMultiplayer
                 if (frames.Count == 12) break;
             }
             byte[] packet = new byte[12 + frames.Count * BossRecordSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+            ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgBossState;
             // #91：主机这一拍是否处于原生手动镜头接管。暂停也会置 `ManualControl`
             // （`decompiled/GameManager.cs:2269` 在 `!ManualControl` 时抢锁且不归还），
@@ -636,36 +636,40 @@ namespace EtgMultiplayer
                 packet[5] = BossPacketFlagHostManualCamera;
             packet[6] = (byte)frames.Count;
             packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(++bossSequence), 0, packet, 8, 4);
+            ProjectileWire.WriteUInt32(packet, 8, ++bossSequence);
             for (int i = 0; i < frames.Count; i++)
             {
                 BossFrame frame = frames[i];
                 int offset = 12 + i * BossRecordSize;
-                Array.Copy(BitConverter.GetBytes((ushort)frame.id), 0, packet, offset, 2);
+                ProjectileWire.WriteUInt16(packet, offset, (ushort)frame.id);
                 packet[offset + 2] = frame.flags;
                 packet[offset + 3] = frame.phase;
-                Array.Copy(BitConverter.GetBytes((short)frame.room.x), 0, packet, offset + 4, 2);
-                Array.Copy(BitConverter.GetBytes((short)frame.room.y), 0, packet, offset + 6, 2);
-                float[] values = new float[] { frame.health, frame.maximum, frame.camera.x, frame.camera.y,
-                    frame.height, frame.scale, frame.spriteOffset.x, frame.spriteOffset.y };
-                for (int n = 0; n < values.Length; n++)
-                    Array.Copy(BitConverter.GetBytes(values[n]), 0, packet, offset + 8 + n * 4, 4);
-                Array.Copy(BitConverter.GetBytes(frame.introSprite), 0, packet, offset + 40, 4);
-                Array.Copy(BitConverter.GetBytes(frame.introPosition.x), 0, packet, offset + 44, 4);
-                Array.Copy(BitConverter.GetBytes(frame.introPosition.y), 0, packet, offset + 48, 4);
-                Array.Copy(BitConverter.GetBytes(frame.introPosition.z), 0, packet, offset + 52, 4);
-                Array.Copy(BitConverter.GetBytes(frame.gunSprite), 0, packet, offset + 56, 4);
-                Array.Copy(BitConverter.GetBytes(frame.introHeight), 0, packet, offset + 60, 4);
-                Array.Copy(BitConverter.GetBytes(frame.shadowPosition.x), 0, packet, offset + 64, 4);
-                Array.Copy(BitConverter.GetBytes(frame.shadowPosition.y), 0, packet, offset + 68, 4);
-                Array.Copy(BitConverter.GetBytes(frame.shadowSprite), 0, packet, offset + 72, 4);
-                Array.Copy(BitConverter.GetBytes(frame.shadowHeight), 0, packet, offset + 76, 4);
-                Array.Copy(BitConverter.GetBytes(frame.zoomTarget), 0, packet, offset + 80, 4);
-                Array.Copy(BitConverter.GetBytes(frame.zoomCurrent), 0, packet, offset + 84, 4);
-                Array.Copy(BitConverter.GetBytes(frame.color.r), 0, packet, offset + 88, 4);
-                Array.Copy(BitConverter.GetBytes(frame.color.g), 0, packet, offset + 92, 4);
-                Array.Copy(BitConverter.GetBytes(frame.color.b), 0, packet, offset + 96, 4);
-                Array.Copy(BitConverter.GetBytes(frame.color.a), 0, packet, offset + 100, 4);
+                ProjectileWire.WriteUInt16(packet, offset + 4, unchecked((ushort)frame.room.x));
+                ProjectileWire.WriteUInt16(packet, offset + 6, unchecked((ushort)frame.room.y));
+                ProjectileWire.WriteSingle(packet, offset + 8, frame.health);
+                ProjectileWire.WriteSingle(packet, offset + 12, frame.maximum);
+                ProjectileWire.WriteSingle(packet, offset + 16, frame.camera.x);
+                ProjectileWire.WriteSingle(packet, offset + 20, frame.camera.y);
+                ProjectileWire.WriteSingle(packet, offset + 24, frame.height);
+                ProjectileWire.WriteSingle(packet, offset + 28, frame.scale);
+                ProjectileWire.WriteSingle(packet, offset + 32, frame.spriteOffset.x);
+                ProjectileWire.WriteSingle(packet, offset + 36, frame.spriteOffset.y);
+                ProjectileWire.WriteUInt32(packet, offset + 40, unchecked((uint)frame.introSprite));
+                ProjectileWire.WriteSingle(packet, offset + 44, frame.introPosition.x);
+                ProjectileWire.WriteSingle(packet, offset + 48, frame.introPosition.y);
+                ProjectileWire.WriteSingle(packet, offset + 52, frame.introPosition.z);
+                ProjectileWire.WriteUInt32(packet, offset + 56, unchecked((uint)frame.gunSprite));
+                ProjectileWire.WriteSingle(packet, offset + 60, frame.introHeight);
+                ProjectileWire.WriteSingle(packet, offset + 64, frame.shadowPosition.x);
+                ProjectileWire.WriteSingle(packet, offset + 68, frame.shadowPosition.y);
+                ProjectileWire.WriteUInt32(packet, offset + 72, unchecked((uint)frame.shadowSprite));
+                ProjectileWire.WriteSingle(packet, offset + 76, frame.shadowHeight);
+                ProjectileWire.WriteSingle(packet, offset + 80, frame.zoomTarget);
+                ProjectileWire.WriteSingle(packet, offset + 84, frame.zoomCurrent);
+                ProjectileWire.WriteSingle(packet, offset + 88, frame.color.r);
+                ProjectileWire.WriteSingle(packet, offset + 92, frame.color.g);
+                ProjectileWire.WriteSingle(packet, offset + 96, frame.color.b);
+                ProjectileWire.WriteSingle(packet, offset + 100, frame.color.a);
             }
             BroadcastWorldPacket(packet);
         }

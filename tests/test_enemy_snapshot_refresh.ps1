@@ -75,7 +75,7 @@ $baseline = $pieces -join "`r`n"
 $extracted = Join-Path $run 'EnemySnapshotMethods.cs'
 [IO.File]::WriteAllText($extracted, $baseline)
 $fixture = Join-Path $PSScriptRoot 'EnemySnapshotRefreshTests.cs'
-$formWire = Join-Path $source 'EtgMultiplayerEnemyFormWire.cs'
+$formWire = @((Join-Path $source 'EtgMultiplayerEnemyFormWire.cs'), (Join-Path (Split-Path -Parent $PSScriptRoot) 'src/EtgMultiplayerProjectileWire.cs'))
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $exe = Join-Path $run 'EnemySnapshotRefreshTests.exe'
 & $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture $formWire *> (Join-Path $run 'compile.log')

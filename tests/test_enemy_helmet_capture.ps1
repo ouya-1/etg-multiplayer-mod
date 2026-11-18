@@ -139,7 +139,7 @@ $sliceText = $header + $beginDebris + [Environment]::NewLine + $endDebris + [Env
 [IO.File]::WriteAllText($sliceFile, $sliceText, $utf8)
 
 $exe = Join-Path $out 'EnemyHelmetCapture.exe'
-$compileSources = @($sliceFile, $TestSource, $WireSource, $EntitySource | ForEach-Object { [IO.Path]::GetFullPath($_) })
+$compileSources = @($sliceFile, $TestSource, $WireSource, $EntitySource, (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') | ForEach-Object { [IO.Path]::GetFullPath($_) })
 
 Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER product=" + [IO.Path]::GetFullPath($ProductSource))
 Write-Output ("ENEMY-HELMET-CAPTURE-RUNNER mod=" + [IO.Path]::GetFullPath($ModSource))
