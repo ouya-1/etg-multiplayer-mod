@@ -8,6 +8,8 @@
 
 本轮离线根动画 26/26、Met/Spectre 15/15、死亡交接与时序 55/55、音频 439/439、音乐应用 5/5，原版四个音频站点 IL 核验通过。完整私有编译 531 源、102 警告、0 错误。扩展 Mimic 夹具中三个写死协议 122 的断言仍失败。实机听感未验，未用 WINDOW。
 
+#1240 描边复核以 `50e25fdd` 为基线。Blizzbulon 的 `spawn` 第 0 帧关描边，第 5 帧开描边。首包在第 2 帧接管、换片、Met 重播和漂移纠偏时，从目标帧向前找最近的有效开关。稳定播放由原有逐帧描边委托接续。`test_enemy_body_animation_clock.ps1` 修前新增 5 例均红，修后 11 例 38 项通过。Met/Spectre 15 项、死亡交接 55 项、音频 439 项及原版四站点 IL 复验通过，完整私有编译 531 源、102 警告、0 错误。319 冻结分支融合时，实际跳帧后同调 `RestoreOutlineAt(clip, frameIndex)`。本轮仅离线切片与编译，未用 WINDOW。
+
 按当前实现追查根快照/复制体建立与退役、专用0x1D/C3/C4/C6、通用D2与共享播放、普通AIShooter和拟态枪手、状态/Form/Keybullet/死亡碎片、Boss根与Meduzi专用交界、双子狂暴及详细诊断。对照decompiled的tk2d、GameActor、AIActor、AIAnimator、枪手/手、Bro与具名控制器；只读原版源码，不入Git。不声称逐字通读全仓全部文件或已发现所有潜在缺陷。
 
 | Issue | 确证与限定修复 | 当前证据 |

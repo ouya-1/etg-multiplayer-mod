@@ -28,9 +28,24 @@ namespace EtgMultiplayer
 
         private void ApplyFrameOutline(tk2dSpriteAnimator sender, tk2dSpriteAnimationClip clip, int frame)
         {
-            var outline = clip.frames[frame].eventOutline;
-            if (outline == tk2dSpriteAnimationFrame.OutlineModifier.TurnOn) actor.SetOutlines(true);
-            else if (outline == tk2dSpriteAnimationFrame.OutlineModifier.TurnOff) actor.SetOutlines(false);
+            ApplyOutline(clip.frames[frame].eventOutline);
+        }
+
+        private bool ApplyOutline(tk2dSpriteAnimationFrame.OutlineModifier outline)
+        {
+            bool visible = outline == tk2dSpriteAnimationFrame.OutlineModifier.TurnOn;
+            if (!visible && outline != tk2dSpriteAnimationFrame.OutlineModifier.TurnOff) return false;
+            actor.SetOutlines(visible);
+            return true;
+        }
+
+        internal void RestoreOutlineAt(tk2dSpriteAnimationClip clip, int frameIndex)
+        {
+            for (int index = frameIndex; index >= 0; index--)
+            {
+                var frame = clip.frames[index];
+                if (frame != null && frame.triggerEvent && ApplyOutline(frame.eventOutline)) return;
+            }
         }
 
         internal void Restore()

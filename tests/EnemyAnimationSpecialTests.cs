@@ -57,6 +57,7 @@ public static class BraveMathCollege
 public class tk2dSpriteCollectionData { public object[] spriteDefinitions = new object[16]; }
 public class tk2dSpriteAnimationFrame {
     public enum OutlineModifier { None, TurnOn, TurnOff }
+    public bool triggerEvent;
     public OutlineModifier eventOutline;
     public tk2dSpriteCollectionData spriteCollection; public int spriteId;
 }

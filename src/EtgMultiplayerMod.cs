@@ -4860,10 +4860,11 @@ namespace EtgMultiplayer
                 if (!bossPresentation && liveAnim != null && liveAnim.Library != null
                     && ReferenceEquals(liveAnim.gameObject, spr.gameObject))
                 {
-                    if (st.replica != null && st.replica.rootPlayback == null
+                    bool takingOverRoot = st.replica != null && st.replica.rootPlayback == null
                         && ReferenceEquals(liveAnim.gameObject, st.actor.gameObject)
                         && st.actor.healthHaver != null && !st.actor.healthHaver.IsBoss
-                        && !CompanionAdmission.ActorIsCompanion(st.actor))
+                        && !CompanionAdmission.ActorIsCompanion(st.actor);
+                    if (takingOverRoot)
                         st.replica.rootPlayback = new ReplicaRootPlayback(liveAnim, st.actor);
                     if (!liveAnim.enabled)
                     {
@@ -4881,23 +4882,23 @@ namespace EtgMultiplayer
                             ? Mathf.Min(st.frameIndex / clip.fps, (clip.frames.Length - 0.01f) / clip.fps)
                             : 0f;
                         liveAnim.Play(clip, startTime, 0f);
-                        return;
                     }
-                    if (rewound && clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once && clip.frames.Length > 1)
+                    else if (rewound && clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once && clip.frames.Length > 1)
                     {
                         liveAnim.Stop();
                         liveAnim.Play(clip, 0f, 0f, true);
                         EnemyChildPlayback.Seek(liveAnim, frameIndex, false);
-                        return;
                     }
-                    int liveDrift = Mathf.Abs(liveAnim.CurrentFrame - frameIndex);
-                    if (liveDrift > ReplicaFrameDriftMax
+                    else if (Mathf.Abs(liveAnim.CurrentFrame - frameIndex) > ReplicaFrameDriftMax
                         && Time.unscaledTime - st.replicaFrameNudgeAt >= ReplicaFrameNudgeSeconds)
                     {
                         st.replicaFrameNudgeAt = Time.unscaledTime;
                         replicaFrameNudges++;
                         EnemyChildPlayback.Seek(liveAnim, frameIndex, true);
                     }
+                    else if (!takingOverRoot) return;
+                    if (st.replica != null && st.replica.rootPlayback != null)
+                        st.replica.rootPlayback.RestoreOutlineAt(clip, frameIndex);
                     return;
                 }
                 if (spr.spriteId == frame.spriteId && spr.Collection == collection) return;

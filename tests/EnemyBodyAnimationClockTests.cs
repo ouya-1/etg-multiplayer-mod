@@ -26,7 +26,8 @@ public sealed class AIActor
     public tk2dSpriteAnimator spriteAnimator { get { return animator; } }
     public bool companion;
     public bool procedurallyOutlined = true, outline;
-    public void SetOutlines(bool visible) { if (procedurallyOutlined) outline = visible; }
+    public int outlineWrites;
+    public void SetOutlines(bool visible) { outlineWrites++; if (procedurallyOutlined) outline = visible; }
     public T GetComponent<T>() where T : class { return animator as T; }
     public T GetComponentInChildren<T>() where T : class { return animator as T; }
     public int GetInstanceID() { return GetHashCode(); }
@@ -34,6 +35,7 @@ public sealed class AIActor
 public sealed class tk2dSpriteCollectionData { public object[] spriteDefinitions = new object[16]; }
 public sealed class tk2dSpriteAnimationFrame {
     public enum OutlineModifier { None, TurnOn, TurnOff }
+    public bool triggerEvent;
     public OutlineModifier eventOutline;
     public tk2dSpriteCollectionData spriteCollection; public int spriteId;
 }
@@ -76,7 +78,7 @@ public sealed class tk2dSpriteAnimator
     }
     public void FrameEvent()
     {
-        if (AnimationEventTriggered != null) AnimationEventTriggered(this, CurrentClip, shownFrame);
+        if (CurrentClip.frames[shownFrame].triggerEvent && AnimationEventTriggered != null) AnimationEventTriggered(this, CurrentClip, shownFrame);
         if (!MuteAudio) nativePosts++;
     }
     public void SetFrame(int frame, bool events) { shownFrame = frame; }
@@ -229,6 +231,8 @@ namespace EtgMultiplayer
                 animator.OnPlayAnimationCalled += delegate { played++; };
                 animator.AnimationEventTriggered += delegate { finishedSpawning++; };
                 animator.AnimationCompleted += delegate { completed++; };
+                animator.CurrentClip.frames[0].triggerEvent = true;
+                animator.CurrentClip.frames[3].triggerEvent = true;
                 animator.CurrentClip = null;
                 plugin.ApplyEnemyBodyFrame(1, state, sprite);
                 if (kind == "Meduzi") animator.Play(animator.Library.clips[0], 0f, 0f);
@@ -252,6 +256,69 @@ namespace EtgMultiplayer
                 else Check((state.replica == null || state.replica.rootPlayback == null) && animator.nativePosts == 2 && played == 1 && finishedSpawning == 2 && completed == 1, kind + " keeps native callbacks");
             }
         }
+        private static EnemyState BlizzbulonSpawn(byte target, out tk2dBaseSprite sprite)
+        {
+            EnemyState state = State(false, target, out sprite);
+            var spawn = state.animator.CurrentClip;
+            spawn.name = "spawn";
+            spawn.wrapMode = tk2dSpriteAnimationClip.WrapMode.Once;
+            spawn.frames[0].triggerEvent = true;
+            spawn.frames[0].eventOutline = tk2dSpriteAnimationFrame.OutlineModifier.TurnOff;
+            spawn.frames[5].triggerEvent = true;
+            spawn.frames[5].eventOutline = tk2dSpriteAnimationFrame.OutlineModifier.TurnOn;
+            state.actor.outline = true;
+            state.animator.AnimationEventTriggered += delegate { throw new Exception("FAIL restored native spawn callback"); };
+            return state;
+        }
+        private static void FirstSpawnOutline(bool changeClip)
+        {
+            var plugin = new EtgMultiplayerPlugin(); tk2dBaseSprite sprite;
+            EnemyState state = BlizzbulonSpawn(2, out sprite);
+            var animator = state.animator;
+            var spawn = animator.CurrentClip;
+            spawn.frames[1].eventOutline = tk2dSpriteAnimationFrame.OutlineModifier.TurnOn;
+            if (changeClip) animator.CurrentClip = null;
+            else animator.clipTime = animator.shownFrame = 2;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(!state.actor.outline && animator.shownFrame == 2, "first spawn frame 2 inherits triggered TurnOff at 0");
+            int writes = state.actor.outlineWrites;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(state.actor.outlineWrites == writes, "stable phase keeps outline without reapplying");
+            animator.UpdateAnimation(0.3f);
+            animator.FrameEvent();
+            Check(state.actor.outline && animator.nativePosts == 0, "natural frame 5 turns on with audio and spawn suppressed");
+        }
+        private static void SeekSpawnOutline(bool replay)
+        {
+            var plugin = new EtgMultiplayerPlugin(); tk2dBaseSprite sprite;
+            EnemyState state = BlizzbulonSpawn(10, out sprite);
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            state.bodyFrameRewound = replay;
+            state.frameIndex = 2;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(state.animator.shownFrame == 2 && !state.actor.outline, "backward jump to 2 restores TurnOff");
+            UnityEngine.Time.unscaledTime += 1f;
+            state.frameIndex = 12;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(state.animator.shownFrame == 12 && state.actor.outline && state.animator.nativePosts == 0,
+                "forward correction beyond 5 restores TurnOn without native posts");
+        }
+        private static void ChangeSpawnClip()
+        {
+            var plugin = new EtgMultiplayerPlugin(); tk2dBaseSprite sprite;
+            EnemyState state = BlizzbulonSpawn(10, out sprite);
+            var spawn = state.animator.CurrentClip;
+            var idle = new tk2dSpriteAnimationClip { frames = new[] { spawn.frames[6] } };
+            state.animator.Library.clips = new[] { spawn, idle };
+            state.clipIndex = 1;
+            state.frameIndex = 0;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(state.actor.outline && state.actor.outlineWrites == 0, "clip without an outline command preserves appearance");
+            state.clipIndex = 0;
+            state.frameIndex = 2;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(!state.actor.outline && state.animator.nativePosts == 0, "switching from idle to spawn frame 2 restores TurnOff");
+        }
         private static void Run(string name, Action action)
         { try { action(); Console.WriteLine("PASS " + name); } catch (Exception e) { failures++; Console.WriteLine(e.Message); } }
         public static int Main()
@@ -260,7 +327,12 @@ namespace EtgMultiplayer
             Run("pingpong-direction", PingPongDirection);
             Run("meduzi-dedicated-ownership", MeduziOwnership);
             Run("root-events", RootEvents);
-            Console.WriteLine("BODY_ANIMATION_CLOCK cases=6 checks=" + checks + " failures=" + failures);
+            Run("first-spawn-outline", delegate { FirstSpawnOutline(true); });
+            Run("same-clip-first-spawn-outline", delegate { FirstSpawnOutline(false); });
+            Run("changed-clip-outline", ChangeSpawnClip);
+            Run("met-replay-outline", delegate { SeekSpawnOutline(true); });
+            Run("clock-nudge-outline", delegate { SeekSpawnOutline(false); });
+            Console.WriteLine("BODY_ANIMATION_CLOCK cases=11 checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }
     }
