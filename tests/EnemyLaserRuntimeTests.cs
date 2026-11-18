@@ -77,7 +77,7 @@ namespace UnityEngine
     }
     public struct Quaternion
     {
-        public float z;
+        public float x, y, z, w;
         public static Quaternion Euler(float x, float y, float z) { return new Quaternion { z = z }; }
     }
     public struct Color32
@@ -108,7 +108,10 @@ public class tk2dBaseSprite : Component
 {
     public tk2dSpriteCollectionData Collection;
     public int spriteId;
-    public bool FlipX, FlipY, IsPerpendicular, usesOverrideMaterial;
+    public bool FlipX, FlipY, usesOverrideMaterial;
+    private bool perpendicular;
+    public int orientationBuilds;
+    public bool IsPerpendicular { get { return perpendicular; } set { perpendicular = value; orientationBuilds++; } }
     public float HeightOffGround;
     public Color32 color = new Color32(255, 255, 255, 255);
 }

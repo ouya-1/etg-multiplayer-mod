@@ -8,7 +8,7 @@ $inputs = foreach ($path in $paths) {
     $source = Join-Path $project $path
     $copy = Join-Path $out (Split-Path -Leaf $source)
     Copy-Item -LiteralPath $source -Destination $copy
-    [pscustomobject]@{ source=$source; snapshot=$copy; sha256=(Get-FileHash -LiteralPath $copy).Hash }
+    [pscustomobject]@{ source=$source; snapshot=$copy }
 }
 $inputs | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'inputs.json') -Encoding utf8
 $exe = Join-Path $out 'test.exe'
@@ -25,15 +25,15 @@ $mutations = @(
     @('sequence', 'if (!BossChildrenWire.IsNewer(incoming, sequence))', 'if (false)', 'old frame cannot replace'),
     @('reserved', 'packet[19] > MaterialFormat', 'false', 'header or reserved corruption'),
     @('finite', '!float.IsNaN(value) && !float.IsInfinity(value) && Math.Abs(value) <= 10000f', 'true', 'nonfinite or out of bound pose'),
-    @('particle-pose', 'kind == KindParticle && n == 40', 'kind == KindParticle', 'particle nonfinite or out of bound pose'),
-    @('uint-seed', 'kind == KindParticle && n == 40', 'false', 'uint seed encodes:'),
-    @('particle-transform-bounds', 'if (!Finite(value) || (kind != KindParticle && value != 0f))', 'if (kind != KindParticle && value != 0f)', 'particle full transform finite bounds'),
-    @('sprite-extension', '(kind != KindParticle && value != 0f)', 'false', 'sprite cannot carry particle transform extension'),
+    @('particle-pose', 'if (!Finite(x) ||', 'if (kind != KindParticle && !Finite(x) ||', 'particle nonfinite or out of bound pose'),
+    @('uint-seed', 'return sprite == 0 && localXOrAge >= 0 && height == 0;', 'return sprite == 0 && localXOrAge >= 0 && height == 0 && Finite(localYOrSeed);', 'uint seed'),
+    @('particle-transform-bounds', 'Finite(value) && (kind == KindParticle || value == 0f)', '(kind == KindParticle || value == 0f)', 'particle full transform finite bounds'),
+    @('sprite-extension', '(kind == KindParticle || value == 0f)', 'true', 'sprite cannot carry particle transform extension'),
     @('particle-orientation', 'AngleX = BitConverter.ToSingle(chunk, at + 52)', 'AngleX = 0f', 'particle full transform roundtrip'),
     @('clip-roundtrip', 'ClipLeft = BitConverter.ToSingle(chunk, at + 64)', 'ClipLeft = 0f', 'clipped bounds roundtrip'),
-    @('clip-finite', 'if (!Finite(value) || (kind != KindClippedSprite && value != 0f))', 'if (kind != KindClippedSprite && value != 0f)', 'clipped bounds finite'),
-    @('clip-extension', '(kind != KindClippedSprite && value != 0f)', 'false', 'plain sprite cannot carry clip extension'),
-    @('clip-order', 'BitConverter.ToSingle(packet, at + 64) > BitConverter.ToSingle(packet, at + 72)', 'false', 'inverted horizontal clip rejected'),
+    @('clip-finite', 'Finite(left) && Finite(bottom) && Finite(right) && Finite(top)', 'true', 'clipped bounds finite'),
+    @('clip-extension', 'left == 0f && bottom == 0f && right == 0f && top == 0f', 'true', 'plain sprite cannot carry clip extension'),
+    @('clip-order', 'left <= right && bottom <= top', 'bottom <= top', 'inverted horizontal clip rejected'),
     @('duplicate', 'if (!ids.Add(id)) return null;', 'ids.Add(id);', 'cross-chunk duplicate identity')
 )
 foreach ($mutation in $mutations) {

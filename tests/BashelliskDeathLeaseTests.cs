@@ -83,7 +83,7 @@ namespace EtgMultiplayer
         AIActor ResolveEnemyResourcePrefab(string guid) { return resourcePrefab; }
         bool CanCreateEnemyDummies() { return true; }
         void LogBoth(string text) { if (throwLog) throw new InvalidOperationException("log failed"); }
-        void PublishBashelliskCapture(BashelliskDeathCapture capture) { }
+        void PublishBashelliskCapture(BashelliskDeathCapture capture, byte[][] packets) { }
         void ClearBashelliskDeathStreams() { }
         static int checks, failures;
 

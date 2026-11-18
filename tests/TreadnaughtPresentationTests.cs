@@ -80,7 +80,7 @@ namespace UnityEngine
     public class BoxCollider : Component { }
     public struct Vector2 { public float x, y; public Vector2(float x, float y) { this.x = x; this.y = y; } }
     public struct Vector3 { public float x, y, z; public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; } }
-    public struct Quaternion { public float z; public static Quaternion Euler(float x, float y, float z) { return new Quaternion { z = z }; } }
+    public struct Quaternion { public float x, y, z, w; public static Quaternion Euler(float x, float y, float z) { return new Quaternion { x = x, y = y, z = z }; } }
     public struct Color32 { public byte r, g, b, a; public Color32(byte r, byte g, byte b, byte a) { this.r = r; this.g = g; this.b = b; this.a = a; } }
     public static class Time { public static float unscaledTime; }
     public class ParticleSystem : Component
@@ -119,12 +119,17 @@ public class tk2dSpriteDefinition
     public ColliderType colliderType;
     public string name = "frame";
     public Material material;
+    public Material materialInst { get { return material; } }
     public Vector3 position0 = new Vector3(1, 2, 3), position1, position2, position3;
     public Vector2[] uvs = new[] { new Vector2(.1f, .2f) };
 }
 public class tk2dSpriteCollectionData : UnityEngine.Object { public tk2dSpriteDefinition[] spriteDefinitions; }
-public class tk2dSprite : Component
+public class tk2dSprite : tk2dBaseSprite { }
+public class tk2dBaseSprite : Component
 {
+    public tk2dSpriteDefinition CurrentSprite { get { return Collection.spriteDefinitions[spriteId]; } }
+    public enum SpriteMaterialOverrideMode { NONE, OVERRIDE_MATERIAL_SIMPLE }
+    public SpriteMaterialOverrideMode OverrideMaterialMode { get { return usesOverrideMaterial ? SpriteMaterialOverrideMode.OVERRIDE_MATERIAL_SIMPLE : SpriteMaterialOverrideMode.NONE; } }
     public tk2dSpriteCollectionData Collection;
     public int spriteId;
     public bool IsOutlineSprite, FlipX, FlipY, IsPerpendicular, usesOverrideMaterial, ignoresTiltworldDepth;

@@ -164,6 +164,12 @@ namespace EtgMultiplayer
 
         public BashelliskDeathWire.Frame Sample(ushort enemy, IEnumerable<GameObject> roots, bool completed)
         {
+            byte[][] packets;
+            return Sample(enemy, roots, completed, out packets);
+        }
+
+        internal BashelliskDeathWire.Frame Sample(ushort enemy, IEnumerable<GameObject> roots, bool completed, out byte[][] packets, bool publish = false)
+        {
             var parts = new List<BashelliskDeathWire.Part>();
             var sampled = new HashSet<tk2dBaseSprite>();
             var sampledParticles = new HashSet<GameObject>();
@@ -296,7 +302,9 @@ namespace EtgMultiplayer
             var frame = new BashelliskDeathWire.Frame {
                 Enemy = enemy, Sequence = sequence, Ended = ended, Parts = parts.ToArray()
             };
-            if (BashelliskDeathWire.Encode(frame, WireProtocol.Revision) == null)
+            packets = publish ? BashelliskDeathWire.Encode(frame, WireProtocol.Revision) : null;
+            bool materials;
+            if (publish ? packets == null : !BashelliskDeathWire.ValidFrame(frame, out materials))
                 throw new InvalidOperationException("Bashellisk sampled pose rejected ["
                     + BashelliskDeathWire.LastRejection + " parts=" + frame.Parts.Length + "]");
             return frame;

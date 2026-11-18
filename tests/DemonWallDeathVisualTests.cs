@@ -237,6 +237,13 @@ public static partial class DemonWallDeathTests
                 }
                 Check(geometry, "visual native tilt step " + step + " part " + i);
             }
+            if (step == 1) {
+                var root = WallViews().FirstOrDefault();
+                var sprite = root == null ? null : root.GetComponent<tk2dSprite>();
+                int builds = sprite == null ? 0 : sprite.builds;
+                frame.Sequence++;
+                Check(ApplyTiltFrame(view, frame) && sprite != null && sprite.builds == builds, "stable wall part skips native rebuild");
+            }
             if (step == 4) {
                 frame.Sequence++;
                 var saved = frame.Parts[6];

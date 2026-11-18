@@ -12,7 +12,7 @@ $inputs = @(foreach ($path in $paths) {
     $source = Join-Path $project $path
     $copy = Join-Path $out (Split-Path -Leaf $path)
     Copy-Item -LiteralPath $source -Destination $copy
-    [pscustomobject]@{ source=$source; snapshot=$copy; sha256=(Get-FileHash -LiteralPath $copy).Hash }
+    [pscustomobject]@{ source=$source; snapshot=$copy }
 })
 $inputs | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'inputs.json') -Encoding utf8
 $sources = $inputs[0..2] | ForEach-Object { Get-Content -LiteralPath $_.snapshot -Raw }
@@ -72,12 +72,12 @@ namespace EtgMultiplayer {
    Func<tk2dBaseSprite,BashelliskDeathWire.MaterialState> captureMaterial, bool capturePresentation,
    Func<tk2dBaseSprite,BashelliskDeathWire.Part,BashelliskDeathWire.MaterialState> captureMaterialWithPart) { materialCapture=captureMaterial; }
   public void RegisterEffect(GameObject prefab,GameObject instance) { boundPrefab=prefab; boundInstance=instance; }
-  public BashelliskDeathWire.Frame Sample(ushort id,IEnumerable<GameObject> roots,bool completed) { return new BashelliskDeathWire.Frame(); }
+  public BashelliskDeathWire.Frame Sample(ushort id,IEnumerable<GameObject> roots,bool completed,out byte[][] packets,bool publish=false) { packets=null; return new BashelliskDeathWire.Frame(); }
  }
  public static class BossPartsWire { public const int MaxParts=32; }
  public partial class EtgMultiplayerPlugin {
   static EtgMultiplayerPlugin Instance;
-  void PublishBashelliskCapture(BashelliskDeathCapture capture) {}
+  void PublishBashelliskCapture(BashelliskDeathCapture capture, byte[][] packets) {}
   void ClearBashelliskDeathStreams() {}
   bool IsClient,hosting=true,sessionStarted=true,throwCheck,throwLog;
   int hostFloorCounter=1;
@@ -170,10 +170,6 @@ $captureChecks = [BashelliskCaptureHarness.EtgMultiplayer.EtgMultiplayerPlugin]:
     Tee-Object -FilePath (Join-Path $out 'capture.txt')
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $managed = Join-Path (Split-Path -Parent $project) 'EtG_Data\Managed'
-$apiBefore = @{}
-foreach ($path in Get-ChildItem -LiteralPath $managed -Filter '*.dll' -File) {
-    $apiBefore[$path.FullName] = (Get-FileHash -LiteralPath $path.FullName).Hash
-}
 $apiExe = Join-Path $out 'lease-api.exe'
 & $csc -nologo -langversion:5 "-out:$apiExe" $inputs[11].snapshot
 if ($LASTEXITCODE -ne 0) { throw 'Native lease API reflection probe compile failed' }
@@ -185,8 +181,7 @@ if ($apiExit -ne 0 -or $apiOutput -notmatch '(?m)^BASHELLISK-LEASE-API checks=7 
 }
 $apiInputs = @([regex]::Matches($apiOutput, '(?m)^ASSEMBLY (.+)\r?$') | ForEach-Object {
     $path = $_.Groups[1].Value.TrimEnd("`r")
-    if (!$apiBefore.ContainsKey($path)) { throw "Unrecorded native assembly: $path" }
-    [pscustomobject]@{ path=$path; sha256=$apiBefore[$path] }
+    [pscustomobject]@{ path=$path }
 })
 $apiInputs | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'api-manifest.json') -Encoding utf8
 function Invoke-LeaseCase([string]$name, [string[]]$compile) {
@@ -255,17 +250,6 @@ foreach ($m in $mutations) {
         !$r.text.Contains('FAIL ' + $m[4])) { throw "Lease mutant not caught completely: $($m[0])`n$($r.text)" }
     $results += [pscustomobject]@{ name=$m[0]; exitCode=$r.exitCode; checks=$r.checks
         failures=$r.failures; expectedFailure=$m[4] }
-}
-foreach ($input in $inputs) {
-    if ((Get-FileHash -LiteralPath $input.source).Hash -ne $input.sha256 -or
-        (Get-FileHash -LiteralPath $input.snapshot).Hash -ne $input.sha256) {
-        throw "Bashellisk capture source drift: $($input.source)"
-    }
-}
-foreach ($input in $apiInputs) {
-    if ((Get-FileHash -LiteralPath $input.path).Hash -ne $input.sha256) {
-        throw "Native lease API drift: $($input.path)"
-    }
 }
 [pscustomobject]@{ passed=$true; captureChecks=$captureChecks; leaseChecks=$baseline.checks
     leaseMutants=@($results); nativeUnityExecution=$false

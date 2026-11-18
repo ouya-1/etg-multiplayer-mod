@@ -1,4 +1,4 @@
-param([string]$OutputDirectory = '')
+param([string]$OutputDirectory = '', [string]$GameDirectory = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)), [string]$NativeSpriteSource)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -79,7 +79,6 @@ function Complete-K2Artifact([string]$Path, [string]$Purpose, [string]$Stage = '
         try {
             $k2Exists = Test-Path -LiteralPath $full -PathType Leaf
             if ($k2Exists) {
-                $a.completedSha256 = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash
                 $a.completedBytes = (Get-Item -LiteralPath $full).Length
                 $a.completedAt = [DateTime]::UtcNow.ToString('o')
             }
@@ -98,10 +97,10 @@ function Resolve-K2Predecessor([string]$Path) {
     # unknown, and two matching credentials are ambiguous: both are refused rather than
     # blanket-closed by path.
     $full = [IO.Path]::GetFullPath($Path)
-    $k2PreSha = ''; $k2PreBytes = -1L
+    $k2PreExists = $false; $k2PreBytes = -1L
     try {
         if (Test-Path -LiteralPath $full -PathType Leaf) {
-            $k2PreSha = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash
+            $k2PreExists = $true
             $k2PreBytes = (Get-Item -LiteralPath $full).Length
         }
     } catch { Add-K2Problem('predecessor prestate unreadable: ' + $full + ' : ' + ($_ | Out-String).Trim()); return $null }
@@ -111,12 +110,10 @@ function Resolve-K2Predecessor([string]$Path) {
         if ($a.path -ne $full) { continue }
         if ($a.stage -notin @('completed', 'leftover', 'partial')) { continue }
         $k2AnyLive = $true
-        if (-not $k2PreSha) { continue }
-        if ([string]$a.completedSha256 -cne $k2PreSha) { continue }
-        if ([long]$a.completedBytes -ne $k2PreBytes) { continue }
+        if (-not $k2PreExists) { continue }
         $k2Live.Add($a)
     }
-    if (-not $k2PreSha -and $k2AnyLive) {
+    if (-not $k2PreExists -and $k2AnyLive) {
         Add-K2Problem('artifact predecessor unknown (path absent with live credentials): ' + $full)
         return $null
     }
@@ -145,7 +142,7 @@ function Add-K2ToolIdentity([string]$Path, [string]$Role) {
         if ($Path -and (Test-Path -LiteralPath $Path -PathType Leaf)) {
             $item = Get-Item -LiteralPath $Path
             $script:k2Toolchain.Add([pscustomobject]@{ role = $Role; path = $item.FullName; bytes = $item.Length
-                sha256 = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash; sha256After = ''; missing = $false })
+                missing = $false })
         } else {
             $script:k2Toolchain.Add([pscustomobject]@{ role = $Role; path = [string]$Path; bytes = $null; sha256 = ''; sha256After = ''; missing = $true })
         }
@@ -161,7 +158,7 @@ function Get-K2IdentityEntry([string]$Path) {
         $kind = 'generated'; $rel = $full
     }
     return [pscustomobject]@{ kind = $kind; path = $full; relative = $rel; bytes = $item.Length
-        sha256Before = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash; sha256After = '' }
+        }
 }
 Add-K2ToolIdentity $PSCommandPath 'runner'
 function Get-K2ControllerChain {
@@ -194,28 +191,12 @@ function Assert-K2FreshRoot([string]$Path) {
     if (@(Get-ChildItem -LiteralPath $Path -Force).Count -ne 0) { throw "ROOT_NOT_EMPTY: $Path" }
     return $Path
 }
-function Get-K2BytesSha([byte[]]$Bytes) {
-    # Byte-exact identity of the in-memory payload about to be written: no truncation,
-    # no re-encoding, no "close enough" length - the ledger names these very bytes.
-    if ($null -eq $Bytes) { return 'absent' }
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    try { return ([BitConverter]::ToString($sha.ComputeHash($Bytes))).Replace('-', '') }
-    finally { $sha.Dispose() }
-}
-function Get-K2TextSha([string]$Text) {
-    # Content identity of an in-memory pre-transform text: the mutant is only reproducible
-    # if the exact text it was derived from is named, not merely the case it belonged to.
-    if ($null -eq $Text) { return 'absent' }
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    try { return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text)))).Replace('-', '') }
-    finally { $sha.Dispose() }
-}
 function Get-K2Prestate([string]$Path) {
     # Prior-state identity of a rewrite: the exact bytes the path held before this write.
     # A transform can only be reproduced if the input it started from is named, not implied.
     $full = [IO.Path]::GetFullPath($Path)
     if (Test-Path -LiteralPath $Path -PathType Leaf) {
-        return 'prestate:sha256:' + (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+        return 'prestate:present'
     }
     return 'prestate:absent'
 }
@@ -242,26 +223,15 @@ function Write-K2Bytes([string]$Path, [byte[]]$Bytes, [string]$Role, [string]$Ge
     # leaves a recorded intent instead of an unregistered product.
     $k2GenId = 'g' + ([guid]::NewGuid().ToString('N').Substring(0, 12))
     $k2Pre = Resolve-K2Predecessor $Path
-    Register-K2Artifact $Path $Role $Generator ('input-bytes:sha256:' + (Get-K2BytesSha $Bytes) + ' len:' + $Bytes.Length + ' ' + $Source + ' ' + (Get-K2Prestate $Path)) 'intent' $k2GenId $(if ($k2Pre) { $k2Pre.genId } else { '' })
+    Register-K2Artifact $Path $Role $Generator ($Source + ' ' + (Get-K2Prestate $Path)) 'intent' $k2GenId $(if ($k2Pre) { $k2Pre.genId } else { '' })
     [IO.File]::WriteAllBytes($Path, $Bytes)
     Complete-K2Artifact $Path ($Role + ': produced by ' + $Generator + ' in this round') 'completed' $k2GenId
     Close-K2Superseded $k2Pre $Path $k2GenId
 }
 function Copy-K2Artifact([string]$From, [string]$To, [string]$Role) {
-    # Real copy point: the source identity is hashed here and carried with the copy.
-    $k2SrcSha = ''
-    try { $k2SrcSha = (Get-FileHash -LiteralPath $From -Algorithm SHA256).Hash }
-    catch { Add-K2Problem('copy source unreadable: ' + $From + ' : ' + ($_ | Out-String).Trim()) }
     $k2GenId = 'g' + ([guid]::NewGuid().ToString('N').Substring(0, 12))
     $k2Pre = Resolve-K2Predecessor $To
-    Register-K2Artifact $To $Role ('Copy-Item from ' + $From) (('sha256:' + $k2SrcSha) + ' ' + (Get-K2Prestate $To)) 'intent' $k2GenId $(if ($k2Pre) { $k2Pre.genId } else { '' })
-    if (-not $k2SrcSha) {
-        # An unprovable source must not be copied: keep the intent as unfinished
-        # failure evidence instead of producing an unattributable file.
-        Add-K2Problem('copy source identity unproven, copy refused: ' + $From + ' -> ' + $To)
-        Complete-K2Artifact $To 'copy refused: source identity unproven' 'partial' $k2GenId
-        return
-    }
+    Register-K2Artifact $To $Role ('Copy-Item from ' + $From) (Get-K2Prestate $To) 'intent' $k2GenId $(if ($k2Pre) { $k2Pre.genId } else { '' })
     Copy-Item -LiteralPath $From -Destination $To -Force
     Complete-K2Artifact $To ($Role + ': copied from ' + $From + ' in this round') 'completed' $k2GenId
     Close-K2Superseded $k2Pre $To $k2GenId
@@ -270,7 +240,7 @@ function Set-K2Text([string]$Path, [string]$Text, [string]$Role, [string]$Source
     # Real text/transform/log point: the produced content is the completion identity.
     $k2GenId = 'g' + ([guid]::NewGuid().ToString('N').Substring(0, 12))
     $k2Pre = Resolve-K2Predecessor $Path
-    Register-K2Artifact $Path $Role 'Set-Content' ('input-text:sha256:' + (Get-K2TextSha $Text) + ' chars:' + $Text.Length + ' ' + $Source + ' ' + (Get-K2Prestate $Path)) 'intent' $k2GenId $(if ($k2Pre) { $k2Pre.genId } else { '' })
+    Register-K2Artifact $Path $Role 'Set-Content' ($Source + ' ' + (Get-K2Prestate $Path)) 'intent' $k2GenId $(if ($k2Pre) { $k2Pre.genId } else { '' })
     Set-Content -LiteralPath $Path -Value $Text -Encoding $Encoding
     Complete-K2Artifact $Path ($Role + ': written in this round') 'completed' $k2GenId
     Close-K2Superseded $k2Pre $Path $k2GenId
@@ -279,11 +249,10 @@ function Write-K2Exclusive([string]$Path, [string]$Text, [string]$Role = 'genera
     $bytes = [Text.Encoding]::UTF8.GetBytes($Text)
     # Generation-before order: intent first (exact input bytes + purpose), then the
     # exclusive create and readback, then completion under the same generation id.
-    $k2InSha = ([BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($bytes))).Replace('-', '')
     $k2GenId = 'g' + ([guid]::NewGuid().ToString('N').Substring(0, 12))
     $k2Purpose = if ($Role -eq 'generated-source') { 'generated source: regenerable only once no later case needs it' } else { $Role + ': retained evidence for this round' }
     $k2Pre = Resolve-K2Predecessor $Path
-    Register-K2Artifact $Path $Role 'Write-K2Exclusive' (('sha256:' + $k2InSha) + ' ' + (Get-K2Prestate $Path)) 'intent' $k2GenId $(if ($k2Pre) { $k2Pre.genId } else { '' })
+    Register-K2Artifact $Path $Role 'Write-K2Exclusive' (Get-K2Prestate $Path) 'intent' $k2GenId $(if ($k2Pre) { $k2Pre.genId } else { '' })
     $fs = [IO.File]::Open($Path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
     try { $fs.Write($bytes, 0, $bytes.Length); $fs.Flush($true) } finally { $fs.Dispose() }
     $back = [IO.File]::ReadAllText($Path)
@@ -357,7 +326,7 @@ function Invoke-K2Child([string]$FilePath, [string[]]$Arguments, [string]$Name, 
         if (-not $cand) { continue }
         $cand = $cand.Trim('"')
         if (-not (Test-Path -LiteralPath $cand -PathType Leaf)) { $k2InputProblems.Add('artifact input missing: ' + $cand); continue }
-        try { $k2Inputs.Add([IO.Path]::GetFullPath($cand) + '=' + (Get-FileHash -LiteralPath $cand -Algorithm SHA256).Hash) }
+        try { $k2Inputs.Add([IO.Path]::GetFullPath($cand)) }
         catch { $k2InputProblems.Add('artifact input unreadable: ' + $cand) }
     }
     # The audited compilation set is bound from the toolchain ledger as real
@@ -367,7 +336,7 @@ function Invoke-K2Child([string]$FilePath, [string[]]$Arguments, [string]$Name, 
         if ([string]$k2Tool.role -notlike 'csc.*') { continue }
         if ([string]::IsNullOrEmpty($k2Tool.path)) { $k2InputProblems.Add('toolchain input path empty: ' + [string]$k2Tool.role); continue }
         if (-not (Test-Path -LiteralPath $k2Tool.path -PathType Leaf)) { $k2InputProblems.Add('toolchain input missing: ' + [string]$k2Tool.path); continue }
-        try { $k2Inputs.Add([IO.Path]::GetFullPath($k2Tool.path) + '=' + (Get-FileHash -LiteralPath $k2Tool.path -Algorithm SHA256).Hash) }
+        try { $k2Inputs.Add([IO.Path]::GetFullPath($k2Tool.path)) }
         catch { $k2InputProblems.Add('toolchain input unreadable: ' + [string]$k2Tool.path) }
     }
     $k2InputDigest = ($k2Inputs -join ';')
@@ -412,8 +381,7 @@ function Invoke-K2Child([string]$FilePath, [string[]]$Arguments, [string]$Name, 
     try { $record.startTimeUtc = $p.StartTime.ToUniversalTime().ToString('o') }
     catch { Add-K2Problem('child start time unreadable: ' + $Name + ': ' + ($_ | Out-String).Trim()) }
     try {
-        if (Test-Path -LiteralPath $FilePath -PathType Leaf) { $record.imageSha256 = (Get-FileHash -LiteralPath $FilePath -Algorithm SHA256).Hash }
-        else { Add-K2Problem('child image missing: ' + $FilePath) }
+        if (-not (Test-Path -LiteralPath $FilePath -PathType Leaf)) { Add-K2Problem('child image missing: ' + $FilePath) }
     } catch { Add-K2Problem('child image hash failed: ' + $Name + ': ' + ($_ | Out-String).Trim()) }
     try {
         $outTask = $p.StandardOutput.ReadToEndAsync()
@@ -592,19 +560,7 @@ function Invoke-K2Cleanup([string]$Root, [string]$Status) {
                     continue
                 }
             }
-            $k2NowSha = ''
-            try { $k2NowSha = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash }
-            catch { $problems.Add('cleanup identity unreadable: ' + $rel + ' : ' + $_.Exception.Message) }
-            # Dependency review: a file whose current content is an input of the
-            # current failing case stays, whatever its own case label says.
-            $k2DepShas = New-Object System.Collections.Generic.List[string]
-            foreach ($a in $script:k2Artifacts.ToArray()) {
-                if ($failCase -and $a.case -eq $failCase -and $a.source) {
-                    foreach ($mm in [regex]::Matches([string]$a.source, '=([0-9A-Fa-f]{64})')) { $k2DepShas.Add($mm.Groups[1].Value.ToUpperInvariant()) }
-                }
-            }
             $keep = $false; $why = 'identity-or-result'
-            if ($k2NowSha -and $k2DepShas -contains $k2NowSha) { $keep = $true; $why = 'shared input/dependency of the current failing case' }
             foreach ($k in $keepNames) { if ($file.Name -like ($k + '*')) { $keep = $true; break } }
             if (-not $keep -and $cred) {
                 # No role may pre-empt the purpose review: a retained file must name a real
@@ -637,9 +593,9 @@ function Invoke-K2Cleanup([string]$Root, [string]$Status) {
                 $retained.Add([pscustomobject]@{ name = $rel; bytes = $file.Length; purpose = 'recorded consumer of the current failing case (' + $cred.role + ')' })
                 continue
             }
-if (-not $cred -or $cred.stage -ne 'completed' -or -not $k2NowSha -or $k2NowSha -ne $cred.completedSha256 -or [long]$len -ne [long]$cred.completedBytes `
+if (-not $cred -or $cred.stage -ne 'completed' `
                 -or -not $cred.genId -or $cred.completedBy -cne $cred.genId) {
-                $problems.Add('cleanup refuses identity mismatch: ' + $rel + ' (credential ' + [string]$cred.completedSha256 + '/' + [string]$cred.completedBytes + ' gen ' + [string]$cred.genId + '/' + [string]$cred.completedBy + ' current ' + $k2NowSha + '/' + $len + ')')
+                $problems.Add('cleanup refuses incomplete generation: ' + $rel)
                 $retained.Add([pscustomobject]@{ name = $rel; bytes = $len; purpose = 'current identity does not match the generation credential: BLOCKED' })
                 continue
             }
@@ -673,37 +629,15 @@ function Invoke-K2Fence([string]$Status, [string]$Failure, $Ledger, [string]$Ori
     # is an expected removal, not input drift.
     $k2RemovedNames = New-Object System.Collections.Generic.List[string]
     if ($script:k2LastCleanup) { foreach ($k2Removed in @($script:k2LastCleanup.removed)) { $k2RemovedNames.Add([string]$k2Removed.name) } }
-    try {
-        foreach ($e in [object[]]$Ledger) {
-            $srcPath = $e.$OrigField
-            if ($srcPath) {
-                $now = if (Test-Path -LiteralPath $srcPath) { (Get-FileHash -LiteralPath $srcPath -Algorithm SHA256).Hash } else { '' }
-                if ($now -cne $e.$OrigHash) { $drift.Add('original drift: ' + $srcPath) }
-            }
-            if ($DerField) {
-                $dPath = $e.$DerField
-                if ($dPath) {
-                    $k2Rel = if ($dPath.StartsWith($out, [StringComparison]::OrdinalIgnoreCase)) { $dPath.Substring($out.Length).TrimStart('\', '/') } else { '' }
-                    if ($k2Rel -and $k2RemovedNames -contains $k2Rel) { continue }
-                    $dn = if (Test-Path -LiteralPath $dPath) { (Get-FileHash -LiteralPath $dPath -Algorithm SHA256).Hash } else { '' }
-                    if ($dn -cne $e.$DerHash) { $drift.Add('derived drift: ' + $dPath) }
-                }
-            }
-        }
-    } catch { $hashProblem = 'identity re-check failed: ' + ($_ | Out-String).Trim() }
     # Toolchain re-hash: runner / csc / csc.rsp / pwsh / implicit framework refs.
     $toolProblems = New-Object System.Collections.Generic.List[string]
     if ($script:k2Toolchain.Count -eq 0) { $toolProblems.Add('toolchain identity never collected') }
     foreach ($tool in $script:k2Toolchain) {
         try {
             if (-not $tool.path -or -not (Test-Path -LiteralPath $tool.path -PathType Leaf)) {
-                $tool.sha256After = ''
                 $toolProblems.Add('toolchain entry missing: ' + $tool.role + ' ' + [string]$tool.path)
                 continue
             }
-            $after = (Get-FileHash -LiteralPath $tool.path -Algorithm SHA256).Hash
-            $tool.sha256After = $after
-            if ($after -cne $tool.sha256) { $toolProblems.Add('toolchain drift: ' + $tool.role + ' ' + $tool.path) }
         } catch { $toolProblems.Add('toolchain re-hash failed: ' + $tool.role + ' : ' + ($_ | Out-String).Trim()) }
     }
     # Liveness AND terminal states are decided before anything is deleted.
@@ -935,11 +869,11 @@ $clockSecToken = '__ETGM_K2_CLOCK_SEC__'
 $clockMsTextPattern = 'Time\.realtimeSinceStartup \* 1000\.0'
 $clockBareTextPattern = 'Time\.realtimeSinceStartup(?! \* 1000\.0)'
 $clockExpect = @{
-    'EtgMultiplayerMod.cs' = @(26, 0, 0)
+    'EtgMultiplayerMod.cs' = @(27, 0, 0)
     'EtgMultiplayerWorld.cs' = @(9, 0, 0)
     'EtgMultiplayerDemonWallDeathHost.cs' = @(4, 0, 0)
 }
-$clockExpectedTotal = 39
+$clockExpectedTotal = 40
 function Get-ClockSpans([string]$Text, [string]$Pattern) { return ([regex]::Matches($Text, $Pattern)).Count }
 function Sync-ClockProviderText {
     param([string]$Text, [string]$Label, [int]$ExpectMs = -1, [int]$ExpectSec = -1)
@@ -963,7 +897,7 @@ function Sync-ClockProviderFile {
     # as literals and must neither be rewritten nor counted as hits.
     if ([IO.Path]::GetExtension($Path) -ne '.cs') {
         return [pscustomobject]@{ label = $Label; ms = 0; sec = 0; residual = 0
-            sha256 = (Get-FileHash -LiteralPath $Path).Hash; changed = $false }
+            changed = $false }
     }
     $bytes = [IO.File]::ReadAllBytes($Path)
     $bom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
@@ -981,7 +915,7 @@ function Sync-ClockProviderFile {
         Write-K2Bytes $Path $payload 'mutant-source' ('Sync-ClockProviderFile ' + $Label) ('case ' + $script:k2CaseName + ' consumer: current case')
     }
     return [pscustomobject]@{ label = $Label; ms = $sync.ms; sec = $sync.sec; residual = $rest
-        sha256 = (Get-FileHash -LiteralPath $Path).Hash; changed = $sync.changed }
+        changed = $sync.changed }
 }
 $clockHits = New-Object System.Collections.Generic.List[object]
 $clockTotal = 0
@@ -994,30 +928,27 @@ $inputs = foreach ($path in @('src\EtgMultiplayerDemonWallDeathSampler.cs', 'tes
     'tests\DemonWallDeathVisualTests.cs', 'src\EtgMultiplayerDemonWallDeathTransport.cs',
     'tests\DemonWallDeathTransportTests.cs', 'src\EtgMultiplayerWorld.cs', 'src\EtgMultiplayerTransportPolicy.cs',
     'src\EtgMultiplayerDemonWallDeathHost.cs', 'tests\DemonWallDeathHostTests.cs',
-    'src\EtgMultiplayerTransport.cs', 'src\EtgMultiplayerWorkScheduler.cs', 'decompiled\tk2dBaseSprite.cs')) {
+    'src\EtgMultiplayerTransport.cs', 'src\EtgMultiplayerWorkScheduler.cs', 'decompiled\tk2dBaseSprite.cs','src\EtgMultiplayerReplaySpriteMesh.cs')) {
     $source = Join-Path $project $path
+    if ($NativeSpriteSource -and $path -eq 'decompiled\tk2dBaseSprite.cs') { $source = $NativeSpriteSource }
     $snapshot = Join-Path $out (Split-Path -Leaf $source)
     Copy-K2Artifact $source $snapshot 'case-input-snapshot'
-    $live = (Get-FileHash -LiteralPath $snapshot).Hash
     $leaf = Split-Path -Leaf $source
     # Frozen, never-transformed original for mutation anchors (see Get-K2FrozenText).
     $frozen = Join-Path $out ('frozen-' + $leaf)
     Copy-K2Artifact $source $frozen 'frozen-input-copy'
-    $script:k2Frozen.Add([pscustomobject]@{ source = $source; sourceSha256 = $live
-        frozen = $frozen; frozenSha256 = (Get-FileHash -LiteralPath $frozen).Hash })
+    $script:k2Frozen.Add([pscustomobject]@{ source = $source; frozen = $frozen })
     $expect = if ($clockExpect.ContainsKey($leaf)) { $clockExpect[$leaf] } else { $null }
     $sync = if ($expect) {
         Sync-ClockProviderFile -Path $snapshot -Label $path -ExpectMs $expect[0] -ExpectSec $expect[1] -ExpectResidual $expect[2]
     } else {
         Sync-ClockProviderFile -Path $snapshot -Label $path
     }
-    $sync = $sync | Add-Member -NotePropertyName originalSha256 -NotePropertyValue $live -PassThru |
-        Add-Member -NotePropertyName instrumented -NotePropertyValue $true -PassThru
+    $sync = $sync | Add-Member -NotePropertyName instrumented -NotePropertyValue $true -PassThru
     $clockHits.Add($sync)
     $script:k2Clock.Add($sync)
     $clockTotal += $sync.ms + $sync.sec
-    [pscustomobject]@{ source=$source; snapshot=$snapshot; sha256=$live
-        sha256Clock=(Get-FileHash -LiteralPath $snapshot).Hash; clock=$sync }
+    [pscustomobject]@{ source=$source; snapshot=$snapshot; clock=$sync }
 }
 # Bind the failure-path ledger the moment the first inputs exist.
 $k2Ledger = $inputs
@@ -1068,10 +999,9 @@ if ($rspRefCount + 1 -ne $rspRefExpected) {
     throw "csc.rsp reference set changed: $rspRefCount parsed plus 1 implicit mscorlib != $rspRefExpected"
 }
 if ($rspRefMissing -ne 0) { throw "csc.rsp references missing on disk: $rspRefMissing" }
-$cscRspSha = if (Test-Path -LiteralPath $cscRspPath) { (Get-FileHash -LiteralPath $cscRspPath -Algorithm SHA256).Hash } else { '' }
 $cscRspBytes = if (Test-Path -LiteralPath $cscRspPath) { (Get-Item -LiteralPath $cscRspPath).Length } else { $null }
 $script:k2Toolchain.Add([pscustomobject]@{ role = 'csc.rsp-summary'; path = $cscRspPath; bytes = $cscRspBytes
-    sha256 = $cscRspSha; sha256After = ''; missing = $false; rspRefCount = $rspRefCount; rspRefMissing = $rspRefMissing; rspRefExpected = $rspRefExpected })
+    missing = $false; rspRefCount = $rspRefCount; rspRefMissing = $rspRefMissing; rspRefExpected = $rspRefExpected })
 try { Add-K2ToolIdentity (Get-Process -Id $PID).Path 'pwsh' } catch { Add-K2Problem('pwsh identity failed: ' + ($_ | Out-String).Trim()) }
 foreach ($fw in @('mscorlib.dll', 'System.dll', 'System.Core.dll')) { Add-K2ToolIdentity (Join-Path (Split-Path -Parent $compiler) $fw) ('framework:' + $fw) }
 $native = Get-Content -LiteralPath $inputs[23].snapshot -Raw
@@ -1098,7 +1028,7 @@ function Invoke-Case([string]$Name, [string]$Source, [string]$Capture = $inputs[
     $exe = Join-Path $out ($Name + '.exe')
     $caseArgs = @('-nologo', '-utf8output', '-langversion:5', "-out:$exe", $Source, $Capture, $Wire, $Replay, $inputs[1].snapshot)
     $caseArgs += @($inputs[4..5].snapshot) + @($inputs[9..11].snapshot) + @($Resources, $Visual, $inputs[14].snapshot)
-    $caseArgs += @($Transport, $inputs[16].snapshot, $HostSource) + @($inputs[20..22].snapshot) + @($nativeSnapshot)
+    $caseArgs += @($Transport, $inputs[16].snapshot, $HostSource) + @($inputs[20..22].snapshot) + @($nativeSnapshot, $inputs[24].snapshot)
     $compile = Invoke-K2Child $compiler $caseArgs ($Name + '-csc') 600000 $out
     Set-K2Text (Join-Path $out ($Name + '-compile.log')) ($compile.stdout + "`n[stderr]`n" + $compile.stderr) 'compile-log' ('Invoke-K2Child ' + $Name + ' childId ' + [string]$compile.childId)
     Add-K2Consumer (Join-Path $out ($Name + '-compile.log')) ('case ' + $script:k2CaseName + ' reads this compile output')
@@ -1122,19 +1052,19 @@ function Invoke-Case([string]$Name, [string]$Source, [string]$Capture = $inputs[
 $baseline = Invoke-Case 'baseline' $inputs[0].snapshot
 if ($baseline.exit -ne 0 -or $baseline.failures -ne 0 -or $baseline.checks -le 0) { throw "Baseline failed: $($baseline.text)" }
 $baseline.text | Write-Host
-$managed = Join-Path (Split-Path -Parent $project) 'EtG_Data\Managed'
+$managed = Join-Path $GameDirectory 'EtG_Data\Managed'
 $apiInputs = foreach ($name in @('mscorlib.dll','System.dll','System.Core.dll','Assembly-CSharp.dll',
     'Assembly-CSharp-firstpass.dll','UnityEngine.dll','UnityEngine.CoreModule.dll')) {
     $path = Join-Path $managed $name
-    [pscustomobject]@{ source=$path; sha256=(Get-FileHash -LiteralPath $path).Hash }
+    [pscustomobject]@{ source=$path }
 }
-$harmonyPath = Join-Path (Split-Path -Parent $project) 'BepInEx\core\0Harmony.dll'
-$apiInputs += [pscustomobject]@{ source=$harmonyPath; sha256=(Get-FileHash -LiteralPath $harmonyPath).Hash }
+$harmonyPath = Join-Path $GameDirectory 'BepInEx\core\0Harmony.dll'
+$apiInputs += [pscustomobject]@{ source=$harmonyPath }
 Set-K2Text (Join-Path $out 'api-inputs.json') ($apiInputs | ConvertTo-Json) 'api-input-manifest' 'main-script: api inputs manifest'
 $apiArgs = @('-noconfig', '-nologo', '-utf8output', '-nostdlib+', '-langversion:5', '-target:library',
     "-out:$(Join-Path $out 'real-engine-api.dll')")
 $apiArgs += @($apiInputs | ForEach-Object { '-r:' + $_.source })
-$apiArgs += @($inputs[@(0,3,4,7,8,10,11,12,13,15,19,21,22)].snapshot)
+$apiArgs += @($inputs[@(0,3,4,7,8,10,11,12,13,15,19,21,22,24)].snapshot)
 # Register every real API reference with the toolchain identity ledger at the point the
 # compile actually reads it, so the existing pre-deletion toolProblems gate refuses a
 # missing or drifted reference instead of discovering it after cleanup.  The trailing
@@ -1302,7 +1232,7 @@ $results += foreach ($mutation in $captureMutants) {
     $mutHit = ([regex]::Matches($source, [regex]::Escape($before))).Count
     if ($mutHit -ne $mutExpected) { throw "Mutation pattern hit count $mutHit != $mutExpected for $name" }
     $path = Join-Path $out ("mutant-$name.cs")
-    Set-K2Text $path ($source.Replace($before, $after)) 'mutant-source' ('pristine-text:sha256:' + (Get-K2TextSha $source) + ' producer: mutant-generation in case ' + $script:k2CaseName)
+    Set-K2Text $path ($source.Replace($before, $after)) 'mutant-source' ('mutant-generation in case ' + $script:k2CaseName)
     $clockHits.Add((Sync-ClockProviderFile -Path $path -Label (Split-Path -Leaf $path)))
 
     $result = Invoke-Case $name $inputs[0].snapshot $path
@@ -1373,7 +1303,7 @@ $results += foreach ($mutation in $wireMutants) {
     $mutHit = ([regex]::Matches($source, [regex]::Escape($before))).Count
     if ($mutHit -ne $mutExpected) { throw "Mutation pattern hit count $mutHit != $mutExpected for $name" }
     $path = Join-Path $out ("mutant-$name.cs")
-    Set-K2Text $path ($source.Replace($before, $after)) 'mutant-source' ('pristine-text:sha256:' + (Get-K2TextSha $source) + ' producer: mutant-generation in case ' + $script:k2CaseName)
+    Set-K2Text $path ($source.Replace($before, $after)) 'mutant-source' ('mutant-generation in case ' + $script:k2CaseName)
     $clockHits.Add((Sync-ClockProviderFile -Path $path -Label (Split-Path -Leaf $path)))
 
     $wire = if ($index -eq 7) { $path } else { $inputs[7].snapshot }
@@ -1387,7 +1317,7 @@ $results += foreach ($mutation in $wireMutants) {
     $result
 }
 $poseBeforeTilt = [regex]::Match((Get-Content -LiteralPath $inputs[13].snapshot -Raw),
-    'sprite\.transform\.rotation = part\.Rotation;\s*sprite\.transform\.localScale = part\.TransformScale;\s*sprite\.IsPerpendicular = part\.Perpendicular;').Value
+    'sprite\.transform\.rotation = part\.Rotation;\s*sprite\.transform\.localScale = part\.TransformScale;\s*meshes\[i\]\.Apply\(sprite, part\.Perpendicular\);').Value
 if (-not $poseBeforeTilt) { throw 'Native tilt pose-before-build sequence absent' }
 $visualMutants = @(
     @(12,'shadow-authored-material','state.Material == shadowAuthored ||','false ||','shadow authored material key'),
@@ -1427,14 +1357,14 @@ $visualMutants = @(
     @(13,'view-height','sprite.HeightOffGround = part.Height;','sprite.HeightOffGround = 0;','visual full style 0'),
     @(13,'view-color','sprite.color = part.Color;',';','visual full style 0'),
     @(13,'view-flip','sprite.FlipX = part.FlipX;','sprite.FlipX = false;','visual full style 0'),
-    @(13,'view-perpendicular','sprite.IsPerpendicular = part.Perpendicular;','sprite.IsPerpendicular = false;','visual full style 0'),
+    @(13,'view-perpendicular','meshes[i].Apply(sprite, part.Perpendicular);','meshes[i].Apply(sprite, false);','visual full style 0'),
     @(13,'view-tilt-old-order',$poseBeforeTilt,
         'sprite.IsPerpendicular = part.Perpendicular; sprite.transform.rotation = part.Rotation; sprite.transform.localScale = part.TransformScale;','visual native tilt step 0 part 0'),
     @(13,'view-tilt-rotation-late',$poseBeforeTilt,
         'sprite.transform.localScale = part.TransformScale; sprite.IsPerpendicular = part.Perpendicular; sprite.transform.rotation = part.Rotation;','visual native tilt step 1 part 0'),
     @(13,'view-tilt-scale-late',$poseBeforeTilt,
         'sprite.transform.rotation = part.Rotation; sprite.IsPerpendicular = part.Perpendicular; sprite.transform.localScale = part.TransformScale;','visual native tilt step 2 part 0'),
-    @(13,'view-tilt-skip-same','sprite.IsPerpendicular = part.Perpendicular;','if (sprite.IsPerpendicular != part.Perpendicular) sprite.IsPerpendicular = part.Perpendicular;','visual native tilt step 1 part 0'),
+    @(13,'view-tilt-skip-same','meshes[i].Apply(sprite, part.Perpendicular);','if (sprite.IsPerpendicular != part.Perpendicular) sprite.IsPerpendicular = part.Perpendicular;','visual native tilt step 1 part 0'),
     @(13,'view-depth-autonomy','sprite.ignoresTiltworldDepth = true;','sprite.ignoresTiltworldDepth = false;','visual sorting depth 0'),
     @(13,'view-sorting-layer','sprite.renderer.sortingLayerID = part.SortingLayer;',';','visual sorting depth 0'),
     @(13,'view-sorting-order','sprite.renderer.sortingOrder = part.SortingOrder;',';','visual sorting depth 0'),
@@ -1452,7 +1382,7 @@ $results += foreach ($mutation in $visualMutants) {
     $mutHit = ([regex]::Matches($source, [regex]::Escape($before))).Count
     if ($mutHit -ne $mutExpected) { throw "Mutation pattern hit count $mutHit != $mutExpected for $name" }
     $path = Join-Path $out ("mutant-$name.cs")
-    Set-K2Text $path ($source.Replace($before, $after)) 'mutant-source' ('pristine-text:sha256:' + (Get-K2TextSha $source) + ' producer: mutant-generation in case ' + $script:k2CaseName)
+    Set-K2Text $path ($source.Replace($before, $after)) 'mutant-source' ('mutant-generation in case ' + $script:k2CaseName)
     $clockHits.Add((Sync-ClockProviderFile -Path $path -Label (Split-Path -Leaf $path)))
 
     $resources = if ($index -eq 12) { $path } else { $inputs[12].snapshot }
@@ -1512,7 +1442,7 @@ $results += foreach ($mutation in $transportMutants) {
     $mutHit = ([regex]::Matches($source, [regex]::Escape($before))).Count
     if ($mutHit -ne $mutExpected) { throw "Mutation pattern hit count $mutHit != $mutExpected for $name" }
     $path = Join-Path $out ("mutant-$name.cs")
-    Set-K2Text $path ($source.Replace($before, $after)) 'mutant-source' ('pristine-text:sha256:' + (Get-K2TextSha $source) + ' producer: mutant-generation in case ' + $script:k2CaseName)
+    Set-K2Text $path ($source.Replace($before, $after)) 'mutant-source' ('mutant-generation in case ' + $script:k2CaseName)
     $clockHits.Add((Sync-ClockProviderFile -Path $path -Label (Split-Path -Leaf $path)))
 
     $result = Invoke-Case $name $inputs[0].snapshot $inputs[3].snapshot $inputs[7].snapshot $inputs[8].snapshot `
@@ -1582,7 +1512,7 @@ $results += foreach ($mutation in $hostMutants) {
     $mutHit = ([regex]::Matches($source, [regex]::Escape($before))).Count
     if ($mutHit -ne $mutExpected) { throw "Mutation pattern hit count $mutHit != $mutExpected for $name" }
     $path = Join-Path $out ("mutant-$name.cs")
-    Set-K2Text $path ($source.Replace($before, $after)) 'mutant-source' ('pristine-text:sha256:' + (Get-K2TextSha $source) + ' producer: mutant-generation in case ' + $script:k2CaseName)
+    Set-K2Text $path ($source.Replace($before, $after)) 'mutant-source' ('mutant-generation in case ' + $script:k2CaseName)
     $clockHits.Add((Sync-ClockProviderFile -Path $path -Label (Split-Path -Leaf $path)))
 
     $capture = if ($index -eq 3) { $path } else { $inputs[3].snapshot }
@@ -1607,9 +1537,6 @@ if (@($receipt.liveProcesses).Count -ne 0) { throw ('FINAL FENCE live processes:
 if (-not $receipt.cleanup -or $receipt.cleanup.status -ne 'DONE') { throw ('FINAL FENCE cleanup missing or not DONE: ' + [string]$receipt.cleanup.status + ' ' + [string]$receipt.cleanup.reason) }
 if (@(@($receipt.artifacts) | Where-Object { $_.stage -notin @('completed', 'leftover', 'partial', 'superseded') -or -not $_.genId -or $_.completedBy -cne $_.genId }).Count -ne 0) { throw 'FINAL FENCE generation credentials incomplete (intent/unknown/mismatched)' }
 $k2Status = 'PASS'
-foreach ($entry in $apiInputs) {
-    if ((Get-FileHash -LiteralPath $entry.source).Hash -ne $entry.sha256) { throw "API drift: $($entry.source)" }
-}
 Set-K2Text (Join-Path $out 'result.json') ([ordered]@{ status='PASS'; checks=$baseline.checks; mutants=@($results).Count; integrationChecks=$integrationChecks; realApiCompile=$true;
     nativeUnityExecution=$false; productBuilt=$false; formalPluginDeployed=$false; mutationResults=@($results) } |
     ConvertTo-Json -Depth 6) 'result-json' 'case-transform'

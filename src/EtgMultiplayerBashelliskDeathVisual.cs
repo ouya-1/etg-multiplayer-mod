@@ -17,6 +17,7 @@ namespace EtgMultiplayer
 
         private sealed class SpriteMaterial : IDisposable
         {
+            public ReplaySpriteMesh Mesh;
             public uint Collection;
             public ushort MaterialId;
             public BashelliskDeathMaterials.SpriteBinding Binding;
@@ -54,9 +55,15 @@ namespace EtgMultiplayer
         }
         public bool Apply(BashelliskDeathWire.Frame frame)
         {
+            return Apply(frame, false);
+        }
+
+        internal bool Apply(BashelliskDeathWire.Frame frame, bool assembled)
+        {
             if (disposed || frame == null || frame.Enemy != enemy
                 || !BossChildrenWire.IsNewer(frame.Sequence, sequence)) return false;
-            if (BashelliskDeathWire.Encode(frame, WireProtocol.Revision) == null) return false;
+            bool materialsPresent;
+            if (!assembled && !BashelliskDeathWire.ValidFrame(frame, out materialsPresent)) return false;
             try
             {
                 if (frame.Ended) { sequence = frame.Sequence; Dispose(); return true; }
@@ -157,7 +164,9 @@ namespace EtgMultiplayer
                     sprite.scale = new Vector3(part.SpriteScaleX, part.SpriteScaleY, 1);
                     sprite.HeightOffGround = part.Height;
                     sprite.FlipX = (part.Flags & 2) != 0; sprite.FlipY = (part.Flags & 4) != 0;
-                    sprite.IsPerpendicular = (part.Flags & 8) != 0;
+                    bool perpendicular = (part.Flags & 8) != 0;
+                    if (clipped == null) materials[part.Id].Mesh.Apply(sprite, perpendicular);
+                    else if (sprite.IsPerpendicular != perpendicular) sprite.IsPerpendicular = perpendicular;
                     sprite.color = new Color32(part.R, part.G, part.B, part.A);
                     sprite.UpdateZDepthAttached(part.Z + part.Height, part.Y, sprite.IsPerpendicular);
                     if (part.Material != null)
@@ -204,19 +213,20 @@ namespace EtgMultiplayer
                 sprite.renderer.sharedMaterial = null;
                 DropMaterial(part.Id);
                 material = new SpriteMaterial { Collection = part.Collection, LegacySource = legacy };
+                if (part.Kind == BashelliskDeathWire.KindSprite) material.Mesh = new ReplaySpriteMesh();
                 materials.Add(part.Id, material);
                 if (part.Material != null)
                 {
                     material.MaterialId = part.Material.MaterialId;
                     material.Binding = resources.CreateMaterialBinding(part);
+                    material.Binding.PrepareViewMaterial();
                 }
                 else if (legacy != null) material.LegacyOwned = new Material(legacy);
             }
-            if (part.Material != null) ApplyMaterial(part, material);
             sprite.OverrideMaterialMode = material.Owned == null
                 ? tk2dBaseSprite.SpriteMaterialOverrideMode.NONE
                 : tk2dBaseSprite.SpriteMaterialOverrideMode.OVERRIDE_MATERIAL_COMPLEX;
-            sprite.renderer.sharedMaterial = material.Owned;
+            sprite.renderer.sharedMaterial = material.Owned ?? resource.Collection.inst.spriteDefinitions[part.Sprite].materialInst;
             // #347: the host's runtime presentation wins over the authored default when it is
             // carried, including for legacy parts that have no material descriptor. Without this a
             // native effect that re-sorts itself was silently drawn with the prefab's values.

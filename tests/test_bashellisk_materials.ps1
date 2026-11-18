@@ -192,7 +192,7 @@ $wireMutations = @(
     @('wire-infinity','float.IsNaN(value) || float.IsInfinity(value)','float.IsNaN(value)','material nonfinite 0'),
     @('wire-palette-padding','index >= 4 && index < 8 && kind != 0','false','material padding 1 4'),
     @('wire-atlas-padding','index >= 8 && index < 12 && kind != 1','false','material padding 0 8'),
-    @('wire-float-padding','index >= 12 && index < 22 && index - 12 >= (kind == 0 ? 10 : kind == 1 ? 4 : 2)','false','material padding 1 16'),
+    @('wire-float-padding','index >= 12 && index < 22 && index - 12 >= (kind == 0 ? 10 : kind == 1 ? 4 : kind == 4 ? 4 : 2)','false','material padding 1 16'),
     @('wire-color-padding','index >= 26 && kind != 0','false','material padding 1 26'),
     @('wire-write-valid','!MaterialRange(data, offset) || !ValidMaterial(state)','!MaterialRange(data, offset) || state == null','material atomic nonfinite 0'),
     @('wire-read-valid','if (!ValidMaterial(data, offset)) return false;','if (!MaterialRange(data, offset)) return false;','material reserved 19'),

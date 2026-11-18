@@ -62,8 +62,9 @@ namespace EtgMultiplayer
                     || state.floor != old.floor || old.actor == null || IsEnemyTombstoned(old.id))
                 {
                     old.closed = true;
-                    old.frame = old.sampler.Sample((ushort)old.id, null, true);
-                    PublishDragunIntroFrame(old.id, old.frame);
+                    byte[][] packets;
+                    old.frame = old.sampler.Sample((ushort)old.id, null, true, null, out packets);
+                    PublishDragunIntroFrame(packets);
                 }
             }
             if (!CanCreateEnemyDummies()) return;
@@ -88,26 +89,29 @@ namespace EtgMultiplayer
                 }
                 if (!DragunCaptureCurrent(capture) || capture.actor != actor || now < capture.sendAt) continue;
                 capture.sendAt = now + 0.05f;
-                try { SampleDragunIntroCapture(capture); PublishDragunIntroFrame(capture.id, capture.frame); }
+                try { PublishDragunIntroFrame(SampleDragunIntroCapture(capture)); }
                 catch (InvalidOperationException error)
                 {
                     capture.closed = true;
-                    capture.frame = capture.sampler.Sample((ushort)capture.id, null, true);
-                    PublishDragunIntroFrame(capture.id, capture.frame);
+                    byte[][] packets;
+                    capture.frame = capture.sampler.Sample((ushort)capture.id, null, true, null, out packets);
+                    PublishDragunIntroFrame(packets);
                     DragunCaptureFailed(error);
                 }
             }
         }
 
-        private void SampleDragunIntroCapture(DragunIntroCapture capture)
+        private byte[][] SampleDragunIntroCapture(DragunIntroCapture capture)
         {
             if (capture.id < 0 || capture.id > ushort.MaxValue)
                 throw new InvalidOperationException("Dragun capture owner out of range");
             // Screen records only exist inside the Dragun near-death window; outside it the
             // sampler returns null and the frame stays byte-identical to the pre-#92 lane.
             DragunIntroWire.Part[] screen = capture.sampler.SampleScreen(capture.actor);
+            byte[][] packets;
             capture.frame = capture.sampler.Sample((ushort)capture.id,
-                capture.resources.LiveRoots(), false, screen);
+                capture.resources.LiveRoots(), false, screen, out packets);
+            return packets;
         }
 
         private void ClearDragunIntroCaptures()

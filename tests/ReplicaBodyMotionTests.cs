@@ -69,7 +69,7 @@ namespace UnityEngine
     }
     public struct Quaternion
     {
-        public float z;
+        public float x, y, z, w;
         public static Quaternion Euler(float x, float y, float z) { return new Quaternion { z = z }; }
     }
     public struct Color32
@@ -89,6 +89,8 @@ namespace UnityEngine
     public class Shader : Object { public string name; }
     public class Material : Object
     {
+        public Material() { }
+        public Material(Material source) { shader = source.shader; }
         public Shader shader;
         public readonly System.Collections.Generic.Dictionary<string, float> floats =
             new System.Collections.Generic.Dictionary<string, float>();
@@ -97,7 +99,7 @@ namespace UnityEngine
         // 未设置的属性必须读成 NaN：否则「没设 _ApplyFade」也会被读成 0，断言就是空的。
         public float GetFloat(string key) { float value; return floats.TryGetValue(key, out value) ? value : float.NaN; }
     }
-    public class Renderer : Component { public bool enabled = true; public Material material; }
+    public class Renderer : Component { public bool enabled = true; public Material material; public Material sharedMaterial { get { return material; } set { material = value; } } }
 }
 
 public enum CollisionLayer { EnemyHitBox, Other }
@@ -186,9 +188,7 @@ namespace EtgMultiplayer
             sprite.renderer = go.AddComponent<Renderer>();
             // 视图继承源 prefab 的材质名：这样「换 prefab 重建」和「同一个 prefab」在测试里可区分。
             Material sourceMaterial = source != null && source.renderer != null ? source.renderer.material : null;
-            sprite.renderer.material = new Material { shader = new Shader {
-                name = sourceMaterial != null && sourceMaterial.shader != null
-                    ? sourceMaterial.shader.name : "Sprites/Default" } };
+            sprite.renderer.sharedMaterial = sourceMaterial ?? new Material { shader = new Shader { name = "Sprites/Default" } };
             sprite.Collection = source.Collection;
             return sprite;
         }
@@ -289,7 +289,8 @@ namespace EtgMultiplayer
                 Array.Copy(BitConverter.GetBytes((float)samples), 0, packet, BossPartsWire.HeaderSize + 24, 4);
                 parts.Receive(packet, samples); parts.Render(samples);
                 tk2dSprite sprite = parts.replicaBodyFrames[0].parts[0].sprite;
-                if (previousOrientation != upright) expectedBuilds++;
+                if (samples == 1) expectedBuilds = sprite.builds;
+                else if (previousOrientation != upright) expectedBuilds++;
                 previousOrientation = upright;
                 Check(sprite.IsPerpendicular == upright && sprite.builds == expectedBuilds, "body rebuilds once per orientation transition");
                 Check(sprite.depthUpdates == samples && sprite.renderedHeight == samples, "body refreshes depth on every sample");
@@ -303,7 +304,9 @@ namespace EtgMultiplayer
             Check(Near(part.sprite.transform.position.x, 8), "initial pose exact");
             Check(part.body.healthHaver == actor.healthHaver && part.body.PixelColliders.Count == 1,
                 "head health and only native enemy hitbox");
+            int buildsBeforeRotation = part.sprite.builds;
             p.Receive(Packet(2, 0, 10), 0.05f); p.Render(0.05f);
+            Check(part.sprite.builds == buildsBeforeRotation + 1, "interpolated rotation rebuilds at same orientation");
             float blend = 1f - (float)Math.Exp(-16 * .05);
             Check(Near(part.offset.x, -2 + 2 * blend) && part.offset.x < 0, "arrival does not snap body");
             Check(part.angle > 350 && part.angle < 370, "shortest angle path");
@@ -400,8 +403,9 @@ namespace EtgMultiplayer
                 seg.sprite.renderer.material = new Material { shader = new Shader { name = "Sprites/Default" } };
             p.Receive(Packet(1, 0), 0); p.Render(0);
             ReplicaBodyPart plain = p.replicaBodyFrames[0].parts[0];
-            // 真实引擎里 renderer.material 永远非空；离线桩的 CreateRocketSprite 不建材质，这里补一份。
-            plain.sprite.renderer.material = new Material { shader = new Shader { name = "Sprites/Default" } };
+            var borrowed = actor.GetComponent<BashelliskHeadController>().segmentPrefabs[0].sprite.renderer.sharedMaterial;
+            var owned = plain.sprite.renderer.sharedMaterial;
+            Check(owned != borrowed, "segment owns a separate material");
             p.Receive(Packet(2, 0), .02f); p.Render(.02f);
             Check(plain.sprite.renderer.material.shader.name == "Sprites/Default", "segment keeps its own shader when not jammed");
             actor.blackPhantom = true;
@@ -425,6 +429,7 @@ namespace EtgMultiplayer
             actor.blackPhantom = true;
             p.Receive(Packet(5, 0, 0, 1, 1), .2f); p.Render(.2f);
             ReplicaBodyPart rebuilt = p.replicaBodyFrames[0].parts[0];
+            Check(owned.destroyed && !borrowed.destroyed && borrowed.shader.name == "Sprites/Default", "replacement retires only segment material");
             Check(rebuilt.prefab == 1 && rebuilt.sprite.renderer.material.shader.name == "Brave/LitCutoutUberPhantom",
                 "rebuilt segment is jammed with the new prefab view");
             actor.blackPhantom = false;

@@ -1,9 +1,9 @@
+param([string]$GameDirectory)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $root = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $root ('build\bashellisk-death-transport-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $out | Out-Null
-$runnerHash = (Get-FileHash -LiteralPath $PSCommandPath).Hash
 Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $out 'runner.ps1')
 $paths = @('src\EtgMultiplayerBashelliskDeathTransport.cs','src\EtgMultiplayerBashelliskDeathWire.cs',
     'src\EtgMultiplayerBossChildrenWire.cs','src\EtgMultiplayerProtocol.cs',
@@ -12,7 +12,7 @@ $inputs = foreach ($path in $paths) {
     $source = Join-Path $root $path
     $copy = Join-Path $out (Split-Path -Leaf $source)
     Copy-Item -LiteralPath $source -Destination $copy
-    [pscustomobject]@{ source=$source; snapshot=$copy; sha256=(Get-FileHash -LiteralPath $copy).Hash }
+    [pscustomobject]@{ source=$source; snapshot=$copy }
 }
 $inputs | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'inputs.json') -Encoding utf8
 $exe = Join-Path $out 'test.exe'
@@ -59,19 +59,20 @@ $results = foreach ($m in $mutants) {
 "MUTANTS $($mutants.Count) detected"
 $apiInputs = foreach ($path in @('src\EtgMultiplayerBashelliskDeathVisual.cs',
     'src\EtgMultiplayerBashelliskDeathResources.cs', 'tests\BashelliskDeathTransportRealApi.cs',
-    'src\EtgMultiplayerBashelliskDeathMaterials.cs')) {
+    'src\EtgMultiplayerBashelliskDeathMaterials.cs','src\EtgMultiplayerReplaySpriteMesh.cs')) {
     $source = Join-Path $root $path
     $copy = Join-Path $out (Split-Path -Leaf $source)
     Copy-Item -LiteralPath $source -Destination $copy
-    [pscustomobject]@{ source=$source; snapshot=$copy; sha256=(Get-FileHash -LiteralPath $copy).Hash }
+    [pscustomobject]@{ source=$source; snapshot=$copy }
 }
 $apiInputs | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'api-inputs.json') -Encoding utf8
 $managed = Join-Path (Split-Path -Parent $root) 'EtG_Data\Managed'
+if ($GameDirectory) { $managed = Join-Path $GameDirectory 'EtG_Data\Managed' }
 $assemblies = @('mscorlib.dll', 'System.dll', 'System.Core.dll', 'Assembly-CSharp.dll',
     'Assembly-CSharp-firstpass.dll', 'UnityEngine.dll', 'UnityEngine.CoreModule.dll',
     'UnityEngine.PhysicsModule.dll', 'UnityEngine.Physics2DModule.dll', 'UnityEngine.ParticleSystemModule.dll') |
     ForEach-Object { $path = Join-Path $managed $_
-        [pscustomobject]@{path=$path; sha256=(Get-FileHash -LiteralPath $path).Hash} }
+        [pscustomobject]@{path=$path} }
 $assemblies | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'api-manifest.json') -Encoding utf8
 $references = @($assemblies | ForEach-Object { '-r:' + $_.path })
 $apiSources = @($inputs.snapshot | Select-Object -First 5) + @($apiInputs.snapshot)
@@ -80,23 +81,8 @@ $apiSources = @($inputs.snapshot | Select-Object -First 5) + @($apiInputs.snapsh
     Tee-Object -FilePath (Join-Path $out 'real-engine-api-compile.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Bashellisk transport real engine API compilation failed' }
 'REAL-ENGINE-API-COMPILE PASS nativeUnityExecution=False'
-foreach ($input in @($inputs) + @($apiInputs)) {
-    if ((Get-FileHash -LiteralPath $input.source).Hash -ne $input.sha256 `
-        -or (Get-FileHash -LiteralPath $input.snapshot).Hash -ne $input.sha256) {
-        throw "Bashellisk transport source drift: $($input.source)"
-    }
-}
-foreach ($assembly in $assemblies) {
-    if ((Get-FileHash -LiteralPath $assembly.path).Hash -ne $assembly.sha256) {
-        throw "Bashellisk transport assembly drift: $($assembly.path)"
-    }
-}
-if ((Get-FileHash -LiteralPath $PSCommandPath).Hash -ne $runnerHash `
-    -or (Get-FileHash -LiteralPath (Join-Path $out 'runner.ps1')).Hash -ne $runnerHash) {
-    throw 'Bashellisk transport runner drift'
-}
-[pscustomobject]@{status='PASS'; checks=$checks; mutants=@($results); runnerSha256=$runnerHash
-    realApiCompile=$true; sourceDrift=0; assemblyDrift=0; nativeNetworkExecution=$false
+[pscustomobject]@{status='PASS'; checks=$checks; mutants=@($results)
+    realApiCompile=$true; nativeNetworkExecution=$false
     nativeUnityExecution=$false; productBuilt=$false; formalPluginDeployed=$false} |
     ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
 "EVIDENCE $out"

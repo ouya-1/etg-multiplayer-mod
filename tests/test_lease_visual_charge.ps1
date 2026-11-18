@@ -9,6 +9,7 @@ $inputs = Join-Path $Output 'inputs'
 [void](New-Item -ItemType Directory -Path $inputs)
 $products = 'EtgMultiplayerBeholsterCharge.cs','EtgMultiplayerBeholsterChargeWire.cs','EtgMultiplayerMeduziMuzzle.cs','EtgMultiplayerCannonbalrogEyes.cs'
 if (Test-Path -LiteralPath (Join-Path $ProductSource 'EtgMultiplayerMimicIntro.cs')) { $products += 'EtgMultiplayerMimicIntro.cs' }
+if (Test-Path -LiteralPath (Join-Path $ProductSource 'EtgMultiplayerReplaySpriteMesh.cs')) { $products += 'EtgMultiplayerReplaySpriteMesh.cs' }
 $common = 'EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs','EtgMultiplayerBossChildrenWire.cs'
 $fixtures = 'EnemyLaserRuntimeTests.cs','BeholsterChargeTests.cs','CannonbalrogEyeTests.cs','LeaseVisualChargeRegression.cs'
 if ($MimicIntro) { $fixtures += 'MimicIntroPresentationTests.cs' }
@@ -20,7 +21,7 @@ foreach ($name in @($products) + @($common) + @($fixtures)) {
     $source = Join-Path $base $name
     $copy = Join-Path $inputs $name
     Copy-Item -LiteralPath $source -Destination $copy
-    $manifest += [ordered]@{role=$role;name=$name;source=$source;snapshot=$copy;sha256=(Get-FileHash -LiteralPath $copy).Hash}
+    $manifest += [ordered]@{role=$role;name=$name;source=$source;snapshot=$copy}
 }
 Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $Output (Split-Path -Leaf $PSCommandPath))
 $shared = Get-Content -LiteralPath (Join-Path $inputs 'EnemyLaserRuntimeTests.cs') -Raw
@@ -52,7 +53,7 @@ $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Outpu
 $result = [ordered]@{path=$Output;protocol=[int]$revision.Groups[1].Value;compiler=$compiler;compileArgs=$compileArgs;
     compileExit=$compileExit;testExit=$testExit;complete=$complete;checks=$checkCount;failures=$failureCount;expectFailure=[bool]$ExpectFailure;
     fixture='actual unchanged product capture/codec/replay/draw; deterministic Unity engine and transport boundary, no native execution';
-    nativeUnityExecution=$false;deployed=$false;inputHashes=$manifest;command=$MyInvocation.Line}
+    nativeUnityExecution=$false;deployed=$false;inputs=$manifest;command=$MyInvocation.Line}
 $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Output 'result.json') -Encoding utf8NoBOM
 $compileOutput | Write-Output; $text | Write-Output
 Write-Output ('LEASE-CHARGE-EVIDENCE ' + $Output)

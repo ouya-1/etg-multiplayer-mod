@@ -10,6 +10,7 @@ namespace EtgMultiplayer
 
         private sealed class BossChildView
         {
+            public ReplaySpriteMesh mesh;
             public string path;
             public uint key;
             public tk2dBaseSprite source;
@@ -735,6 +736,7 @@ namespace EtgMultiplayer
                     if (shown && part.sprite == null && part.source != null)
                     {
                         part.sprite = CreateRocketSprite(part.source, "EtgmBossChild_" + entry.Key + "_" + part.key);
+                        part.mesh = new ReplaySpriteMesh();
                         part.sprite.ignoresTiltworldDepth = (part.path == "$etgm-meduzi/crawl/"
                             || part.path == "$etgm-mine-flayer/countdown/"
                             || part.path == "$etgm-cannonbalrog/left-eye/"
@@ -768,7 +770,7 @@ namespace EtgMultiplayer
                     sprite.FlipX = (packet[at + 10] & 2) != 0;
                     sprite.FlipY = (packet[at + 10] & 4) != 0;
                     bool perpendicular = (packet[at + 10] & 8) != 0;
-                    if (sprite.IsPerpendicular != perpendicular) sprite.IsPerpendicular = perpendicular;
+                    part.mesh.Apply(sprite, perpendicular);
                     sprite.color = new Color32(packet[at + 40], packet[at + 41], packet[at + 42], packet[at + 43]);
                     // #623: the copied RoarDummy has OverrideMaterialMode.NONE (native clears it before
                     // the death clip starts).  IsPerpendicular above rebuilds through ForceBuild ->

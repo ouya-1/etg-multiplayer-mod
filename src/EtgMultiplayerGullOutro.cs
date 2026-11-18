@@ -17,6 +17,7 @@ namespace EtgMultiplayer
         }
         private sealed class GullOutroReplica
         {
+            public readonly Dictionary<byte, ReplaySpriteMesh> meshes = new Dictionary<byte, ReplaySpriteMesh>();
             public GameObject corpse;
             public tk2dSprite body, shadow;
             public ChargeTemplate crow, bodyTemplate, shadowTemplate;
@@ -234,7 +235,10 @@ namespace EtgMultiplayer
                         catch { UnityEngine.Object.Destroy(go); throw; }
                     }
                 }
+                bool materialModeChanged = sprite.usesOverrideMaterial != ((p.Flags & 16) != 0);
+                sprite.usesOverrideMaterial = (p.Flags & 16) != 0;
                 sprite.SetSprite(template.collections[p.Collection], p.Sprite);
+                if (materialModeChanged && !sprite.usesOverrideMaterial) sprite.ForceUpdateMaterial();
                 sprite.transform.position = new Vector3(p.X, p.Y, p.Z);
                 sprite.transform.rotation = Quaternion.Euler(0f, 0f, p.Angle);
                 Vector3 parentScale = sprite.transform.parent == null ? Vector3.one : sprite.transform.parent.lossyScale;
@@ -243,14 +247,13 @@ namespace EtgMultiplayer
                 sprite.transform.localScale = new Vector3(p.ScaleX / parentScale.x, p.ScaleY / parentScale.y, 1f);
                 sprite.scale = new Vector3(p.SpriteScaleX, p.SpriteScaleY, 1f);
                 sprite.HeightOffGround = p.Height; sprite.FlipX = (p.Flags & 2) != 0; sprite.FlipY = (p.Flags & 4) != 0;
-                sprite.IsPerpendicular = (p.Flags & 8) != 0;
-                sprite.usesOverrideMaterial = (p.Flags & 16) != 0;
+                ReplaySpriteMesh.For(replica.meshes, p.Id).Apply(sprite, (p.Flags & 8) != 0);
                 sprite.color = new Color32(p.R, p.G, p.B, p.A);
                 sprite.UpdateZDepthAttached(p.Z + p.Height, p.Y, sprite.IsPerpendicular);
                 sprite.renderer.enabled = (p.Flags & 1) != 0;
             }
             foreach (byte key in new List<byte>(replica.birds.Keys))
-                if (!used.Contains(key)) { DestroyChargeSprite(replica.birds[key]); replica.birds.Remove(key); }
+                if (!used.Contains(key)) { DestroyChargeSprite(replica.birds[key]); replica.birds.Remove(key); replica.meshes.Remove(key); }
             replica.sequence = frame.Sequence;
             if (!replica.audioStarted && frame.Parts.Length != 0)
             {

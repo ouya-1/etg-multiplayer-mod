@@ -7,12 +7,12 @@ $paths = @('src\EtgMultiplayerBashelliskDeathTransport.cs','src\EtgMultiplayerBa
     'src\EtgMultiplayerBashelliskDeathResources.cs','src\EtgMultiplayerBashelliskDeathVisual.cs',
     'src\EtgMultiplayerBashelliskDeathMaterials.cs','tests\BashelliskDeathMaterialStubs.cs',
     'src\EtgMultiplayerBossChildrenWire.cs','src\EtgMultiplayerProtocol.cs','src\EtgMultiplayerReliableStream.cs',
-    'tests\BashelliskDeathResourcesTests.cs','tests\BashelliskDeathLifecycleTests.cs')
+    'tests\BashelliskDeathResourcesTests.cs','tests\BashelliskDeathLifecycleTests.cs','src\EtgMultiplayerReplaySpriteMesh.cs')
 $inputs = foreach ($path in $paths) {
     $source = Join-Path $root $path
     $copy = Join-Path $out (Split-Path -Leaf $source)
     Copy-Item -LiteralPath $source -Destination $copy
-    [pscustomobject]@{ source=$source; snapshot=$copy; sha256=(Get-FileHash -LiteralPath $copy).Hash }
+    [pscustomobject]@{ source=$source; snapshot=$copy }
 }
 $inputs | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'inputs.json') -Encoding utf8
 $exe = Join-Path $out 'test.exe'

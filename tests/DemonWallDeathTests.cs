@@ -142,7 +142,9 @@ public partial class tk2dBaseSprite : Component
     public float AdditionalPerpForwardPercentage, AdditionalFlatForwardPercentage;
     public readonly Vector3[] meshVertices = new Vector3[4];
     private int GetNumVertices() { return 4; }
+    public int builds;
     public void ForceBuild() {
+        builds++;
         if (Collection != null) SetPositions(meshVertices, null, null);
     }
     public Vector3 scale = new Vector3(1,1,1);
@@ -154,6 +156,7 @@ public partial class tk2dBaseSprite : Component
     public static int failSprite = -1;
     public void SetSprite(tk2dSpriteCollectionData collection, int id) {
         if (id == failSprite) throw new InvalidOperationException("Injected sprite upload failure");
+        if (Collection == collection && spriteId == id) return;
         Collection = collection; spriteId = id;
         if (collection.spriteDefinitions[id].physicsEngine == tk2dSpriteDefinition.PhysicsEngine.Physics2D)
             gameObject.Add<Collider>();

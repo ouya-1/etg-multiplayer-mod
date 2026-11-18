@@ -11,6 +11,7 @@ namespace EtgMultiplayer
         private readonly GameObject[] roots = new GameObject[DemonWallDeathWire.PartCount];
         private readonly Material[] materials = new Material[DemonWallDeathWire.PartCount];
         private readonly uint[] materialKeys = new uint[DemonWallDeathWire.PartCount];
+        private readonly ReplaySpriteMesh[] meshes = new ReplaySpriteMesh[DemonWallDeathWire.PartCount];
         private readonly tk2dSpriteCollectionData[] admittedCollections = new tk2dSpriteCollectionData[DemonWallDeathWire.PartCount];
         private readonly Material[] admittedMaterials = new Material[DemonWallDeathWire.PartCount];
         private uint sequence;
@@ -44,6 +45,7 @@ namespace EtgMultiplayer
                         DestroyPart(i);
                         var go = new GameObject("EtgmDemonWallDeath_" + enemy + "_" + i);
                         roots[i] = go;
+                        meshes[i] = new ReplaySpriteMesh();
                         try { sprites[i] = go.AddComponent<tk2dSprite>(); }
                         catch { UnityEngine.Object.Destroy(go); throw; }
                     }
@@ -67,7 +69,7 @@ namespace EtgMultiplayer
                     // IsPerpendicular rebuilds vertices using world rotation and lossy scale.
                     sprite.transform.rotation = part.Rotation;
                     sprite.transform.localScale = part.TransformScale;
-                    sprite.IsPerpendicular = part.Perpendicular;
+                    meshes[i].Apply(sprite, part.Perpendicular);
                     sprite.HeightOffGround = part.Height;
                     sprite.color = part.Color;
                     sprite.transform.position = part.Position;
@@ -98,6 +100,7 @@ namespace EtgMultiplayer
             if (roots[i] != null) UnityEngine.Object.Destroy(roots[i]);
             if (materials[i] != null) UnityEngine.Object.Destroy(materials[i]);
             roots[i] = null; sprites[i] = null; materials[i] = null; materialKeys[i] = 0;
+            meshes[i] = null;
         }
 
         public void Dispose()
