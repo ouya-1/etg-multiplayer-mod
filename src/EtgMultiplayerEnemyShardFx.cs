@@ -91,7 +91,7 @@ namespace EtgMultiplayer
         private static int shardTraceMode = -1;
         private int shardTraceLines;
 
-        private static bool ShardTraceAll()
+        private bool CanTraceShard()
         {
             if (shardTraceMode < 0)
             {
@@ -100,13 +100,11 @@ namespace EtgMultiplayer
                 catch (Exception) { value = null; }
                 shardTraceMode = value == "1" ? 1 : 0;
             }
-            return shardTraceMode == 1;
+            return shardTraceMode == 1 && shardTraceLines < 4096;
         }
 
         private void ShardTrace(string line)
         {
-            if (!ShardTraceAll()) return;
-            if (shardTraceLines >= 4096) return;
             shardTraceLines++;
             LogBoth("[shard] " + line);
         }
@@ -301,9 +299,10 @@ namespace EtgMultiplayer
             if (fresh > captured)
             {
                 plugin.shardCapTruncated += fresh - captured;
-                plugin.ShardTrace("truncated id=" + wireId + " guid=" + plugin.ShardGuidFor((ushort)wireId)
-                    + " fresh=" + fresh + " captured=" + captured + " cap=" + EnemyShardBurstPerDeathMax
-                    + " tc=" + ShardClock());
+                if (plugin.CanTraceShard())
+                    plugin.ShardTrace("truncated id=" + wireId + " guid=" + plugin.ShardGuidFor((ushort)wireId)
+                        + " fresh=" + fresh + " captured=" + captured + " cap=" + EnemyShardBurstPerDeathMax
+                        + " tc=" + ShardClock());
             }
             if (captured > 0) plugin.FlushShardBurstBatch();
             plugin.LogShardCaptureOnce(captured);
@@ -311,9 +310,10 @@ namespace EtgMultiplayer
 
         private void CaptureShardRecord(EnemyShardBurstRecord record)
         {
-            ShardTrace("tx id=" + record.id + " guid=" + ShardGuidFor(record.id)
-                + " cluster=" + record.cluster + " object=" + record.objectIndex
-                + " hframe=" + record.hostFrame + " tc=" + ShardClock());
+            if (CanTraceShard())
+                ShardTrace("tx id=" + record.id + " guid=" + ShardGuidFor(record.id)
+                    + " cluster=" + record.cluster + " object=" + record.objectIndex
+                    + " hframe=" + record.hostFrame + " tc=" + ShardClock());
             shardBurstBatch.Add(record);
             if (shardBurstBatch.Count >= EnemyShardBurstChunkMax) FlushShardBurstBatch();
         }
@@ -414,10 +414,11 @@ namespace EtgMultiplayer
                 }
                 shardRecordsReceived++;
                 bool shardReplayed = ReplayShardRecord(record);
-                ShardTrace("rx id=" + record.id + " guid=" + ShardGuidFor(record.id)
-                    + " cluster=" + record.cluster + " object=" + record.objectIndex
-                    + " hframe=" + record.hostFrame + " ok=" + (shardReplayed ? 1 : 0)
-                    + " pending=" + (shardReplayed ? 0 : 1) + " tc=" + ShardClock());
+                if (CanTraceShard())
+                    ShardTrace("rx id=" + record.id + " guid=" + ShardGuidFor(record.id)
+                        + " cluster=" + record.cluster + " object=" + record.objectIndex
+                        + " hframe=" + record.hostFrame + " ok=" + (shardReplayed ? 1 : 0)
+                        + " pending=" + (shardReplayed ? 0 : 1) + " tc=" + ShardClock());
                 if (!shardReplayed)
                 {
                     if (shardBurstPending.Count >= EnemyShardBurstPendingMax)
@@ -542,12 +543,23 @@ namespace EtgMultiplayer
                 }
                 if (ReplayShardRecord(PendingToRecord(pending), false))
                 {
-                    ShardTrace("rx-late id=" + pending.id + " guid=" + ShardGuidFor(pending.id)
-                        + " cluster=" + pending.cluster + " object=" + pending.objectIndex
-                        + " hframe=" + pending.hostFrame + " ok=1 pending=0 tc=" + ShardClock());
+                    if (CanTraceShard())
+                        ShardTrace("rx-late id=" + pending.id + " guid=" + ShardGuidFor(pending.id)
+                            + " cluster=" + pending.cluster + " object=" + pending.objectIndex
+                            + " hframe=" + pending.hostFrame + " ok=1 pending=0 tc=" + ShardClock());
                     shardBurstPending.RemoveAt(i);
                 }
             }
+        }
+
+        private void ClearEnemyShardFx()
+        {
+            shardCaptureActive = false;
+            shardCaptureOwner = null;
+            shardDeathWireIds.Clear();
+            shardCaptureBeforeIds.Clear();
+            shardBurstBatch.Clear();
+            shardBurstPending.Clear();
         }
 
         private static EnemyShardBurstRecord PendingToRecord(EnemyShardBurstPending pending)

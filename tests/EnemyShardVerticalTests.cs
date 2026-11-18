@@ -30,9 +30,9 @@ public sealed class AIActor
 }
 namespace EtgMultiplayer
 {
+    public static class WireProtocol { public const uint Magic=0x4D475445;public const int MaxInnerPayload=1164; }
     public partial class EtgMultiplayerPlugin
     {
-        public static class WireProtocol { public const uint Magic=0x4D475445;public const int MaxInnerPayload=1164; }
         private static EtgMultiplayerPlugin Instance;
         private bool ReplayShardRecord(EnemyShardBurstRecord record) { return ReplayShardRecord(record,true); }
         private bool hosting=true;
@@ -53,16 +53,23 @@ namespace EtgMultiplayer
         }
         private int EnemyIdForActor(AIActor actor){return -1;}
         private UnityEngine.Vector3 ShardTriggerForce(DebrisObject d){return d.lastForce;}
-        private void CaptureShardRecord(EnemyShardBurstRecord record){captured=record;}
+        private readonly List<EnemyShardBurstRecord> shardBurstBatch = new List<EnemyShardBurstRecord>();
+        private readonly List<EnemyDeathDropWire.Record> deathDropBatch = new List<EnemyDeathDropWire.Record>();
+        private static int shardTraceMode = -1, deathDropTraceMode = -1;
+        private int shardTraceLines, deathDropTraceLines, formatted, logged;
+        private long deathDropCaptured;
+        private string lastTrace;
+        private void LogBoth(string line) { logged++; lastTrace = line; }
+        private string DeathDropGuidFor(ushort id) { formatted++; return "fixture"; }
+        private static uint DeathDropClock() { return 0; }
+        private void FlushDeathDropBatch() { }
         private void FlushShardBurstBatch(){}
         private void LogShardCaptureOnce(int n){}
-        private void ShardTrace(string s){}
-        private string ShardGuidFor(ushort id){return "fixture";}
+        private string ShardGuidFor(ushort id){formatted++;return "fixture";}
         private static uint ShardClock(){return 0;}
         private AIActor ShardPrefabFor(ushort id){return rejectShardReplay ? null : prefab;}
         private AIActor prefab;
         private bool rejectShardReplay;
-        private static EnemyShardBurstRecord captured;
         private static float StartingHeightOf(DebrisObject d){return d.lastHeight;}
         private static DebrisObject replayed;
         private static int checks,failures;
@@ -78,6 +85,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin.ShardSpawnPrefix(actor.shards);
             StaticReferenceManager.AllDebris.Add(new DebrisObject{lastForce=force,lastHeight=.25f,additionalHeightBoost=-3f,gameObject=new UnityEngine.GameObject{id=99,name="debris(Clone)"}});
             EtgMultiplayerPlugin.ShardSpawnPostfix(actor.shards);
+            EnemyShardBurstRecord captured = p.shardBurstBatch.Count == 0 ? null : p.shardBurstBatch[0];
             byte cc,oo; bool slot=p.ResolveShardSlot(actor.shards,StaticReferenceManager.AllDebris[0],1,out cc,out oo);
             Check(captured!=null,"real postfix captures new debris");
             if(captured==null)return;
@@ -99,10 +107,25 @@ namespace EtgMultiplayer
             replayed=new DebrisObject();replayed.gameObject.sprite=new tk2dSprite();
             replayed.gameObject.debris=replayed;
             UnityEngine.GameObject template=replayed.gameObject;cluster.clusterObjects[0]=replayed;
-            p.rejectShardReplay=false;p.ReplayShardRecord(retry,true);
+            p.rejectShardReplay=false;p.TickEnemyShardFx();
+            Check(p.shardBurstPending.Count==0 && p.shardReplays==1,"same floor late id replays pending once");
             Check(Math.Abs(replayed.lastForce.z-1.5f)<.001f,"actual replay passes captured vertical Trigger force");
             Near(replayed.lastHeight,.25f,"existing spawn height preserved");Near(replayed.lastAngular,1f,"existing rotation preserved");
             Near(replayed.additionalHeightBoost,-3f,"actual replay writes captured signed height boost");
+            p.rejectShardReplay=true;
+            p.HandleEnemyShardBurst(packet);
+            p.hosting=true;
+            ShardSpawnPrefix(actor.shards);
+            Check(p.shardCaptureBeforeIds.Count>0 && p.shardCaptureActive && p.shardBurstPending.Count==1,"old floor has open capture and pending zero id");
+            p.ClearEnemyShardFx();
+            ShardSpawnPostfix(actor.shards);
+            p.rejectShardReplay=false;
+            p.TickEnemyShardFx();
+            Check(!p.shardCaptureActive && p.shardCaptureOwner==null && p.shardCaptureBeforeIds.Count==0 && p.ShardWireIdFor(actor.shards)==-1,"old instance and capture released");
+            Check(p.shardBurstBatch.Count==0 && p.shardBurstPending.Count==0 && p.shardReplays==1,"new floor receives no old sends or replays");
+            p.hosting=false;
+            p.HandleEnemyShardBurst(packet);
+            Check(p.shardReplays==2 && p.shardBurstPending.Count==0,"new floor accepts fresh record for wire zero");
             Array.Copy(BitConverter.GetBytes((ushort)1),0,packet,34,2);
             Check(!ValidateEnemyShardBurst(packet,255),"unused tail two bytes remain required zero");
         }
@@ -122,7 +145,29 @@ namespace EtgMultiplayer
             p.ReplayShardRecord(decoded,true);
             Near(replayed.additionalHeightBoost,-3f,"signed packet replay retains native negative boost");
         }
-        public static int Main(){ShardCaptureAndReplay();SignedReplayDecode();Console.WriteLine("SHARD_VERTICAL checks="+checks+" failures="+failures);return failures==0?0:1;}
+        private static void TraceBudget()
+        {
+            EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+            EnemyShardBurstRecord shard = new EnemyShardBurstRecord();
+            EnemyDeathDropWire.Record drop = new EnemyDeathDropWire.Record();
+            foreach (bool enabled in new[] { false, true, true })
+            {
+                Environment.SetEnvironmentVariable("ETGM_SHARD_TRACE", enabled ? "1" : "0");
+                Environment.SetEnvironmentVariable("ETGM_DEATH_DROP_TRACE", enabled ? "1" : "0");
+                shardTraceMode = deathDropTraceMode = -1;
+                int expected = enabled && plugin.shardTraceLines < 4096 ? 1 : 0;
+                int before = plugin.formatted, loggedBefore = plugin.logged;
+                plugin.CaptureShardRecord(shard);
+                if (expected > 0) Check(plugin.lastTrace.StartsWith("[shard] tx id=0 guid=fixture"), "shard trace payload");
+                plugin.CaptureDeathDrop(drop);
+                if (expected > 0) Check(plugin.lastTrace.StartsWith("[death-drop] tx id=0 guid=fixture"), "death-drop trace payload");
+                Check(plugin.formatted-before == 2*expected && plugin.logged-loggedBefore == 2*expected, "format and write only within enabled trace budget");
+                if (!enabled) plugin.shardTraceLines = plugin.deathDropTraceLines = 4095;
+            }
+            Check(plugin.shardTraceLines==4096 && plugin.deathDropTraceLines==4096 && plugin.logged==2, "each channel consumes last line only once");
+            Check(plugin.shardBurstBatch.Count==3 && plugin.deathDropBatch.Count==3, "all trace modes preserve facts");
+        }
+        public static int Main(){ShardCaptureAndReplay();SignedReplayDecode();TraceBudget();Console.WriteLine("SHARD_VERTICAL checks="+checks+" failures="+failures);return failures==0?0:1;}
     }
 }
 public static class StaticReferenceManager { public static List<DebrisObject> AllDebris=new List<DebrisObject>(); }

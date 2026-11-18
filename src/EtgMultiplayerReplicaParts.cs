@@ -235,7 +235,8 @@ namespace EtgMultiplayer
                     ApplyReplicaBodyPose(part, actor.transform.position, packet, at, blend, resetPose);
                     sprite.FlipX = (packet[at + 1] & 2) != 0;
                     sprite.FlipY = (packet[at + 1] & 4) != 0;
-                    sprite.IsPerpendicular = (packet[at + 1] & 8) != 0;
+                    bool perpendicular = (packet[at + 1] & 8) != 0;
+                    if (sprite.IsPerpendicular != perpendicular) sprite.IsPerpendicular = perpendicular;
                     sprite.color = new Color32(packet[at + 28], packet[at + 29], packet[at + 30], packet[at + 31]);
                     sprite.renderer.enabled = (packet[at + 1] & 1) != 0 && actor.gameObject.activeInHierarchy;
                     sprite.UpdateZDepth();
