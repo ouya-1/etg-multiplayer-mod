@@ -30,6 +30,18 @@ PR1239 三项共用 compat319。入冻时根和 D2 对齐权威停帧，提前�
 
 清理：各实现者/独立执行者清自有可再生输入、EXE/DLL/编译scratch并保轻量红绿结果。codec旧pending因活跃消费者保护拒绝、Boss测试TEMP清理被自动策略拒绝均记BLOCKED，不换方式续删。当前隔离源码供PR复核保留；未触local/正式插件/游戏资源/档配置/.codegraph。
 
+### #1244 鼠王死亡格栅（接续 #94、#1232）
+
+#94 的 arena 借用鼠王身体动画器，记录了 `rat_grate` 缺失。#1232 修了近格栅直接 `pitfall` 和身体的三段时钟。两者都留有真实房间格栅的漏播。`ResourcefulRatDeathController.BossDeathCR` 等 0.66 游戏秒后调用 `OpenGrate`，该入口先封房和锁门，再播放剪辑。随后等 0.33 游戏秒才开始身体演出。原生开坑与镜头倒计时在 `pitfall` 之后。
+
+用 UnityPy 1.25.4 直读 `base_resourcefulrat`。`ResourcefulRatRoom01` 在房间偏移 `(0,0)` 放置一个必出的 `ResourcefulRatBossRoomPlaceable`，原生 `RoomHandler` 将房间放置物挂到本房 `hierarchyParent`。控制器的 `grateAnimator` 引用子物体 `grate`，局部位置 `(16,10,10.02)`。这个物体只带渲染和 tk2d 动画组件。身体原生目标另取房间左下角加 `(17,12)`。现有房间表现路径未发现其他格栅剪辑播放器。
+
+主机最后的身体根位置按 1/16 单位写入快照。客机在死亡移除交接前用最近已收到的 `st.net` 定位身体，按该位置向下取整，从该格的 `parentRoom` 绑定格栅。客机等 0.66 游戏秒，有绑定就把库内 `rat_grate` 交给该动画器的 `Play`。无论格栅是否存在，都从此次协程恢复的帧再等 0.33 游戏秒进入身体段。
+
+`shared_auto_002` 中原剪辑共 9 帧、14 fps，`LoopSection` 从索引 8 持有末帧。唯一的帧事件是索引 1 的 `Play_OBJ_floorgrate_open_01`。格栅动画器没有 `AIActor` 归属，0xBF 的敌怪音频捕获据此跳过该声，播放源是格栅自己的原生帧事件。若原剪辑已在播，tk2d 按剪辑对象判定并保留播放头。门锁、坑格与镜头仍由原生导演管理。
+
+原 73 项在发现基线有 5 项失败，清除帧事件的首版曾全过。独核发现该版失声、会倒回播放头，且缺格栅时合并等待会提前启动身体。修订的 `test_enemy_death_animation_timing.ps1` 在主线 94 项中 15 败，在首版 10 败，修正后 94 项全过。覆盖播放中索引 4、末帧循环、唯一帧声、相邻房诱饵与缺绑定。0.75 秒跨过首段时点，1.00 秒仍等待，1.08 秒启动身体。导演拒绝回归 20 项通过，私有完整构建通过。#94 的真实格栅实机画面、可听结果和双端同帧仍缺证，未用 WINDOW。
+
 ## 覆盖与诚实边界
 
 - 已审查相关源与实际Mod/World接线片段：根身体快照/可见性/复制体绑定退役、武器/枪手、激光tell/BeamHold、Spectre、0x1D Coal眼睛、0xC4 Snake/Wolf上半身、0xC6 Dynamite vfx/spark、0xC3 Tarnisher/Toadie、0xD2通用子动画、死亡头盔/debris/碎片/爆炸/粒子、状态/形态/Keybullet与音频来源。

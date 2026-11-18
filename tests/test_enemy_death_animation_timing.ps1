@@ -17,6 +17,7 @@ $members = @(
     Get-ProductMethod $death 'void PresentDeathParticles'
     Get-ProductMethod $death 'IEnumerator PlayDeathAnimationThenCorpse'
     Get-ProductMethod $boss 'IEnumerator ReplayRatBurrowDeathShowRoutine'
+    Get-ProductMethod $boss 'static Vector2 RatBurrowTarget'
     Get-ProductMethod $boss 'bool PlayRetiringBossClip'
     [regex]::Matches($boss, '(?m)^        private (?:const float (?:RatBurrowWarmupSeconds|BossShowDeadlineSeconds) = [^;]+|long ratBurrowShows);').Value
 )
