@@ -80,8 +80,10 @@ public class FreezeRateCases {
             ReadEnemyChildSlot(host,false,ref record,out name);
             bool changed=Key(host,record); Remember(host,record);
             byte[] wire=EnemyChildAnimatorWire.Build(new[]{record},0,1,255); EnemyChildAnimatorWire.TryRead(wire,0,out record);
+            if(amount==100f) client.animator.clipTime=record.frame+1f;
             string result=ApplyEnemyChildClip(client,record,out name);
             bool ok=root.ClipFps==expected && author.ClipFps==expected && client.animator.ClipFps==expected
+                && (amount!=100f || client.animator.CurrentFrame==record.frame && client.animator.shownFrame==record.frame)
                 && changed && !Key(host,record) && client.animator.calls==1 && result==(amount==37.25f?"play":"keep");
             Console.WriteLine("freeze={0} author={1:R} replica={2:R} key={3} {4}",amount,author.ClipFps,client.animator.ClipFps,changed,ok?"PASS":"FAIL");
             if(!ok) failures++;

@@ -171,6 +171,19 @@ namespace EtgMultiplayer
             plugin.ApplyEnemyBodyFrame(1, state, sprite);
             state.animator.UpdateAnimation(0.1f);
             Check(state.animator.CurrentFrame == 5, "thaw restores native clock");
+            foreach (float frozenRate in new[] { 0.001f, 0.00001f })
+            {
+                state.animator.ClipFps = 10f;
+                state.animator.clipTime = 5f;
+                state.clipFps = frozenRate;
+                plugin.ApplyEnemyBodyFrame(1, state, sprite);
+                Check(state.animator.CurrentFrame == 4 && state.animator.shownFrame == 4,
+                    "entering native frozen rate aligns a one-frame phase difference");
+                state.animator.UpdateAnimation(1f);
+                float advancing = state.animator.clipTime;
+                plugin.ApplyEnemyBodyFrame(1, state, sprite);
+                Check(advancing > 4f && advancing == state.animator.clipTime, "repeated freeze tick preserves fractional clock");
+            }
             state.animator.CurrentClip.wrapMode = tk2dSpriteAnimationClip.WrapMode.Once;
             state.bodyFrameRewound = true;
             state.frameIndex = 1;

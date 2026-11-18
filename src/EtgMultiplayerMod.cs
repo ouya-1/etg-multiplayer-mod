@@ -4896,7 +4896,12 @@ namespace EtgMultiplayer
                         EnemyChildPlayback.Seek(liveAnim, frameIndex, false);
                         return;
                     }
-                    if (liveAnim.ClipFps != st.clipFps) liveAnim.ClipFps = st.clipFps;
+                    if (liveAnim.ClipFps != st.clipFps)
+                    {
+                        liveAnim.ClipFps = st.clipFps;
+                        if (st.clipFps > 0f && st.clipFps <= 0.001f && liveAnim.CurrentFrame != frameIndex)
+                            EnemyChildPlayback.Seek(liveAnim, frameIndex, true);
+                    }
                     int liveDrift = Mathf.Abs(liveAnim.CurrentFrame - frameIndex);
                     if (liveDrift > ReplicaFrameDriftMax
                         && Time.unscaledTime - st.replicaFrameNudgeAt >= ReplicaFrameNudgeSeconds)
