@@ -220,7 +220,7 @@ public sealed partial class RuntimeSmokeTests
         foreach (byte[] packet in packets)
             if (packet[4] == 0x10)
                 for (int i = 0; i < packet[6]; i++)
-                    if (BitConverter.ToUInt16(packet, 8 + 16 * i) == id) return packet[14 + 16 * i];
+                    if (BitConverter.ToUInt16(packet, 8 + 24 * i) == id) return packet[14 + 24 * i];
         return -1;
     }
 }

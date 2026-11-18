@@ -176,6 +176,8 @@ $constants
             public uint sampleSeq;
         }
 $pending
+        private long snapUndefinedFlagCount;
+        private static EnemyGunPose SampleEnemyGunPose(AIActor actor) { return new EnemyGunPose(); }
         private readonly List<EnemySample> enemySamplePool = new List<EnemySample>();
         private readonly List<KeyValuePair<int, EnemyState>> snapshotActors =
             new List<KeyValuePair<int, EnemyState>>();
@@ -209,7 +211,9 @@ $encoder
             undefinedFlags = 0;
             enemySamplePool.Clear();
             int decoded = 0;
+            long previousUndefined = snapUndefinedFlagCount;
 $decode
+            undefinedFlags = (int)(snapUndefinedFlagCount - previousUndefined);
             decodedCount = decoded;
             EnemySample[] result = new EnemySample[decoded];
             for (int i = 0; i < decoded; i++) result[i] = enemySamplePool[i];
@@ -267,7 +271,8 @@ $generatedFiles.Add($generated)
 $fixture = Join-Path $PSScriptRoot 'EnemyHeightSnapshotTests.cs'
 $exe = Join-Path $run 'EnemyHeightSnapshotTests.exe'
 $generatedFiles.Add($exe)
-$compile = @(& $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $generated $fixture 2>&1 | ForEach-Object { "$_" })
+$writer = Join-Path $project 'src/EtgMultiplayerEnemyGunPoseWire.cs'
+$compile = @(& $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $generated $fixture $writer 2>&1 | ForEach-Object { "$_" })
 $result.compileExit = $LASTEXITCODE
 $compile | Set-Content -LiteralPath (Join-Path $run 'compile.log') -Encoding utf8NoBOM
 Write-Output $compile

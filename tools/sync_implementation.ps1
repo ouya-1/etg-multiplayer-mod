@@ -473,6 +473,8 @@ if ($Action -eq 'build') {
         & (Join-Path $PSScriptRoot 'extract_product_members.ps1') -Source $Source -Out $extracted -Members $members
         $sources = @((Join-Path $Source 'EtgMultiplayerSampleHistory.cs'), $extracted,
             (Join-Path $project 'tests\ClockMechanismTests.cs'))
+        $gunWire = Join-Path $Source 'EtgMultiplayerEnemyGunPoseWire.cs'
+        if (Test-Path -LiteralPath $gunWire) { $sources += $gunWire }
         if ($Action -eq 'clock') { $sources += Join-Path $project 'tests\ClockTickBoundary.cs' }
         if ($Action -eq 'authority') {
             $sources += Join-Path $project 'tests\AuthorityEventTests.cs'
