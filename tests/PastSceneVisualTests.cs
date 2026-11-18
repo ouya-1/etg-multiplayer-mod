@@ -10,6 +10,9 @@ namespace UnityEngine
         public bool Destroyed;
         public static void Destroy(Object value) { if (value != null) value.Destroyed = true; }
         public static void DestroyImmediate(Object value) { Destroy(value); }
+        public int GetInstanceID() { return GetHashCode(); }
+        public static T[] FindObjectsOfType<T>() { return new T[0]; }
+        public static T FindObjectOfType<T>() { return default(T); }
         // Unity 的 pseudo-null：销毁后的对象与 null 相等。产品里 `root != null` 靠的就是这条语义，
         // 桩不实现它，「销毁后能否重建」就测不出来。
         public static bool operator ==(Object left, Object right)
@@ -70,6 +73,7 @@ namespace UnityEngine
         public Vector3 position;
         public Vector3 localScale = new Vector3(1f, 1f, 1f);
         public Transform parent;
+        public Transform root { get { return parent == null ? this : parent.root; } }
         public Quaternion rotation;
         public Vector3 eulerAngles { get { return rotation.EulerAngles; } }
         public Vector3 lossyScale { get { return localScale; } }

@@ -168,6 +168,8 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneClockStartPrefix"));
             harmony.Patch(AccessTools.Method(typeof(TerminatorPanelController), "Trigger"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneTerminatorPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(SpawnManager), "SpawnVFX", new[] { typeof(GameObject), typeof(Vector3), typeof(Quaternion) }),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneSpawnPostfix"));
             harmony.Patch(AccessTools.Method(typeof(SpawnManager), "SpawnVFX", new[] { typeof(GameObject), typeof(Vector3), typeof(Quaternion), typeof(bool) }),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneSpawnPostfix"));
             harmony.Patch(AccessTools.Method(typeof(SpawnManager), "SpawnDebris", new[] { typeof(GameObject), typeof(Vector3), typeof(Quaternion) }),

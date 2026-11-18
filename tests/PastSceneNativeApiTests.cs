@@ -32,6 +32,24 @@ public static class PastSceneNativeApiTests
                     .Any(method => method.Name == "PlayEffectOnActor" && method.Parameters.Count == 5), "HellDrag effect hook");
                 Check(game.MainModule.Types.Single(type => type.Name == "SpawnManager").Methods
                     .Any(method => method.Name == "SpawnVFX" && method.Parameters.Count == 4), "death effects hook");
+                TypeDefinition spawnManager = game.MainModule.Types.Single(type => type.Name == "SpawnManager");
+                MethodDefinition three = spawnManager.Methods.Single(method => method.Name == "SpawnVFX"
+                    && method.Parameters.Count == 3 && method.Parameters[0].ParameterType.Name == "GameObject"
+                    && method.Parameters[1].ParameterType.Name == "Vector3" && method.Parameters[2].ParameterType.Name == "Quaternion");
+                Check(three.Body.Instructions.Any(instruction => instruction.Operand is MethodReference
+                    && ((MethodReference)instruction.Operand).Name == "Spawn"), "three-param overload calls Spawn directly");
+                Check(!three.Body.Instructions.Any(instruction => instruction.Operand is MethodReference
+                    && ((MethodReference)instruction.Operand).Name == "SpawnVFX"), "three-param overload does not delegate to four-param hook");
+                foreach (string name in new[] { "BossFinalRogueDeathController", "BossFinalMarineDeathController" })
+                {
+                    TypeDefinition controller = game.MainModule.Types.Single(type => type.Name == name);
+                    int calls = controller.NestedTypes.SelectMany(type => type.Methods).Where(method => method.HasBody)
+                        .SelectMany(method => method.Body.Instructions).Count(instruction => instruction.Operand is MethodReference
+                            && ((MethodReference)instruction.Operand).DeclaringType.Name == "SpawnManager"
+                            && ((MethodReference)instruction.Operand).Name == "SpawnVFX"
+                            && ((MethodReference)instruction.Operand).Parameters.Count == 3);
+                    Check(calls == (name == "BossFinalRogueDeathController" ? 3 : 2), name + " actual death iterator three-param sites");
+                }
                 Check(game.MainModule.Types.Single(type => type.Name == "SpawnManager").Methods
                     .Any(method => method.Name == "SpawnDebris" && method.Parameters.Count == 3), "native shell casings hook");
                 foreach (string name in new[] { "m_shouldDesat", "m_desatRadius", "m_distortIntensity", "m_distortRadius", "m_edgeRadius" })
