@@ -310,6 +310,7 @@ namespace EtgMultiplayer
         private void DropReplicaBodyPartsFor(AIActor actor) { }
         private void DropEnemyLaser(int id) { }
         private void DropBossActorVisual(int id) { }
+        private void DropMeduziRoot(int id) { }
         private void RestoreLichCosmic(int id) { }
         private bool TryRetainPastSceneTerminal(int id, AIActor actor) { return false; }
         private void DropMimicBeam(int id) { }

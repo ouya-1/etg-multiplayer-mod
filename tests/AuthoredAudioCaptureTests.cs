@@ -40,7 +40,16 @@ namespace UnityEngine
             set { owner = value; }
         }
         public Transform transform { get { return gameObject.transform; } }
-        public T GetComponent<T>() where T : MonoBehaviour { return gameObject.GetComponent<T>(); }
+        public T GetComponent<T>() where T : Component { return gameObject.GetComponent(typeof(T)) as T; }
+        public T GetComponentInParent<T>() where T : Component
+        {
+            for (Transform node = transform; node != null; node = node.parent)
+            {
+                T found = node.GetComponent<T>();
+                if (found != null) return found;
+            }
+            return null;
+        }
     }
     public class Transform : Component
     {
@@ -166,6 +175,7 @@ public class GameActorCharmEffect
 }
 public class AIActor : GameActor
 {
+    public string EnemyGuid;
     public object CompanionOwner;
     public string EnemySwitchState;
     public string audio = "tag_audio";
@@ -211,6 +221,7 @@ public class GameActorFreezeEffect
 // are modelled; the native call is not simulated because the prefix never replaces it.
 public class HealthHaver
 {
+    public bool IsBoss, HasHealthBar;
     public float currentHealth = 1f, maxHealth = 1f;
     public bool currentDead;
     public bool IsDead { get { return currentDead; } }
@@ -223,6 +234,8 @@ public class BraveBehaviour : UnityEngine.MonoBehaviour
 public class DraGunDeathController : BraveBehaviour
 {
 }
+public class AIBulletBank : BraveBehaviour { }
+public class GenericIntroDoer : BraveBehaviour { }
 public class GunonDeathController : BraveBehaviour { }
 // #372：`ZeldaChargeBehavior.BeginState` 是「发射器是玩家」那一声的唯一入口。产品那边按实例读
 // `BehaviorBase.m_aiActor`（protected 字段）解析宿主，所以这里的桩只需给出同名的 protected 字段与
@@ -301,6 +314,17 @@ namespace EtgMultiplayer
             public object authoredAudioLease = new object();
         }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        private sealed class EnemyChildSlotTable { public string[] paths; }
+        private EnemyChildSlotTable EnemyChildTableFor(string guid)
+        {
+            if (guid == "spectre") return new EnemyChildSlotTable { paths = new[] { "Spectre Copy#0" } };
+            if (guid == "Fusebomb") return new EnemyChildSlotTable { paths = new[] { "flame vfx#0" } };
+            return guid == "mech" ? new EnemyChildSlotTable { paths = new[] { "vfx#0" } } : null;
+        }
+        private static string EnemyChildPath(UnityEngine.Transform root, UnityEngine.Transform child)
+        {
+            return child.parent == root ? child.gameObject.name + "#0" : null;
+        }
         public void FixtureEnemy(int id, AIActor actor, int floor)
         {
             enemyStates[id] = new EnemyState { actor = actor, floor = floor, guid = "resource_" + id };

@@ -12,6 +12,12 @@ $text = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerMod.cs
 $method = [regex]::Matches($text, '(?ms)^        private void ApplyEnemyBodyFrame\([^)]*\).*?^        \}')
 if ($method.Count -ne 1) { throw 'BODY_CONSUMER_NOT_UNIQUE' }
 $members = @($method[0].Value)
+$boss = Get-Content -Raw -LiteralPath (Join-Path $SourceDirectory 'EtgMultiplayerBosses.cs')
+$members += [regex]::Match($boss, '(?ms)^        private void TryStartClientMeduziIntro\([^)]*\).*?^        \}').Value
+$meduzi = Get-Content -Raw -LiteralPath (Join-Path $SourceDirectory 'EtgMultiplayerMeduziBodyAnimation.cs')
+foreach ($signature in 'sealed class MeduziBodyReplay','MeduziBodyReplay MeduziBodyReplayFor','void ReleaseMeduziRootAudio','void EndClientMeduziIntro','void DropMeduziRoot') {
+    $members += [regex]::Match($meduzi, '(?ms)^        private ' + $signature + '\b.*?^        \}').Value
+}
 foreach ($name in @('ReplicaFrameDriftMax', 'ReplicaFrameNudgeSeconds')) {
     $constant = [regex]::Matches($text, '(?m)^        private const \w+ ' + $name + ' = [^;]+;')
     if ($constant.Count -ne 1) { throw "BODY_CONSTANT_NOT_UNIQUE: $name" }
@@ -26,7 +32,7 @@ $seekFile = Join-Path $out 'BodySeek.cs'
 [IO.File]::WriteAllText($seekFile, 'namespace EtgMultiplayer { internal static class EnemyChildPlayback {' + $seek[0].Value + '} }', [Text.UTF8Encoding]::new($false))
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $exe = Join-Path $out 'EnemyBodyAnimationClockTests.exe'
-& $csc -nologo -noconfig -codepage:65001 -langversion:5 "-out:$exe" ("-r:" + (Join-Path (Split-Path -Parent $csc) 'System.dll')) ("-r:" + (Join-Path (Split-Path -Parent $csc) 'System.Core.dll')) $file $seekFile (Join-Path $PSScriptRoot 'EnemyBodyAnimationClockTests.cs')
+& $csc -nologo -noconfig -codepage:65001 -langversion:5 "-out:$exe" ("-r:" + (Join-Path (Split-Path -Parent $csc) 'System.dll')) ("-r:" + (Join-Path (Split-Path -Parent $csc) 'System.Core.dll')) $file $seekFile (Join-Path $SourceDirectory 'EtgMultiplayerReplicaRootPlayback.cs') (Join-Path $PSScriptRoot 'EnemyBodyAnimationClockTests.cs')
 if ($LASTEXITCODE -ne 0) { throw 'BODY_CLOCK_COMPILE_FAILED' }
 & $exe
 if ($LASTEXITCODE -ne 0) { throw 'BODY_CLOCK_TEST_FAILED' }

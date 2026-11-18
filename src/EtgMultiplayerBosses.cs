@@ -1672,6 +1672,8 @@ namespace EtgMultiplayer
         }
 
         private bool clientMeduziIntroStarted;
+        private AIActor clientMeduziIntroActor;
+        private int clientMeduziIntroId;
         // #236 C4：Old King 的入场身体是王座的 `throne_idle`，在 CameraOutro 相位换 `throne_throned`。
         // 副本创建时 `EtgMultiplayerMod.cs:2790` 把所有 MonoBehaviour 关掉（含 tk2dSpriteAnimator），
         // 所以入场期客机根 animator 一帧剪辑都没有（窗口 native236c4-*：入场 828 帧 rootClips 为空）。
@@ -1719,14 +1721,18 @@ namespace EtgMultiplayer
                 // sprite animator is re-enabled and resumed at EndClientBossIntro.
                 if (actor.aiAnimator != null) actor.aiAnimator.enabled = false;
                 if (actor.spriteAnimator == null) return;
+                clientMeduziIntroActor = actor;
+                clientMeduziIntroId = frame.id;
+                clientMeduziIntroStarted = true;
+                MeduziBodyReplayFor(frame.id, actor).MuteRoot(actor.spriteAnimator);
                 actor.spriteAnimator.enabled = true;
                 actor.spriteAnimator.Play("intro");
-                clientMeduziIntroStarted = true;
                 LogBoth("meduzi client intro clip started id=" + frame.id
                     + " clip=" + (actor.spriteAnimator.CurrentClip == null ? "none" : actor.spriteAnimator.CurrentClip.name));
             }
             catch (Exception error)
             {
+                DropMeduziRoot(frame.id);
                 LogBoth("meduzi client intro clip failed: " + error.Message);
             }
         }
@@ -1799,23 +1805,7 @@ namespace EtgMultiplayer
                 }
                 catch (Exception) { }
             }
-            if (clientMeduziIntroStarted)
-            {
-                clientMeduziIntroStarted = false;
-                try
-                {
-                    foreach (EnemyState state in enemyStates.Values)
-                    {
-                        AIActor actor = state.actor;
-                        if (actor == null || actor.GetComponent<MeduziIntroDoer>() == null) continue;
-                        if (actor.aiAnimator != null) actor.aiAnimator.enabled = true;
-                        if (actor.spriteAnimator != null && actor.spriteAnimator.CurrentClip != null
-                            && actor.spriteAnimator.CurrentClip.name == "intro")
-                            actor.spriteAnimator.Stop();
-                    }
-                }
-                catch (Exception) { }
-            }
+            if (clientMeduziIntroStarted) EndClientMeduziIntro();
             LogBoth("BOSS-CLIENT-INTRO-END t=" + Time.unscaledTime.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)
                 + " timeScale=" + Time.timeScale.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
             if (bossIntroMinimap != null)

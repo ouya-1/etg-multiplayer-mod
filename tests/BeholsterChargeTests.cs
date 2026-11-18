@@ -295,7 +295,7 @@ namespace EtgMultiplayer
         }
         public static int Main()
         {
-            WireCases(); HostCases(); ClientCases(); MeduziCases(); CannonbalrogEyeCases();
+            WireCases(); HostCases(); ClientCases(); CannonbalrogEyeCases();
             Console.WriteLine("Beholster charge: " + checks + " checks, " + failures + " failures.");
             return failures == 0 ? 0 : 1;
         }

@@ -92,6 +92,7 @@ public class tk2dSpriteAnimationClip { public string name; }
 public class tk2dSpriteAnimation { public tk2dSpriteAnimationClip[] clips; }
 public class tk2dSpriteAnimator : Component
 {
+    public bool MuteAudio;
     public bool enabled = true;
     public tk2dSpriteAnimationClip CurrentClip;
     public tk2dSpriteAnimation Library;
@@ -125,8 +126,9 @@ public class AIAnimator : Component
     public bool PlayUntilCancelled(string clip, bool suppressHitStates) { return PlayUntilFinished(clip, suppressHitStates); }
     public void EndAnimation() { ends++; spriteAnimator.CurrentClip = null; }
     public void EndAnimationIf(string clip) { if (IsPlaying(clip)) EndAnimation(); }
-    public void PlayVfx(string key) { }
-    public void StopVfx(string key) { }
+    public string playingVfx, stoppedVfx;
+    public void PlayVfx(string key) { playingVfx = key; }
+    public void StopVfx(string key) { stoppedVfx = key; playingVfx = null; }
 }
 public class AIBulletBank
 {
@@ -280,6 +282,13 @@ namespace EtgMultiplayer
             Check(plugin.logs.Exists(delegate(string text) { return text.StartsWith("meduzi animation frame"); }) == trace, "body detail log follows switch");
             plugin.logs.Clear();
             plugin.ApplyMeduziBodyCommand(1, actor, MeduziPresentationWire.BodyCancelled, 1, 0, 1);
+            Check(actor.spriteAnimator.MuteAudio, "dedicated body owns a muted root during replay");
+            actor.aiAnimator.OtherVFX.Add(new AIAnimator.NamedVfx { name = "spin_vfx" });
+            uint spinKey = BossChildrenWire.Key("spin_vfx");
+            plugin.ApplyMeduziBodyCommand(1, actor, MeduziPresentationWire.VfxPlay, 0, 0f, spinKey);
+            Check(actor.aiAnimator.playingVfx == "spin_vfx", "spin command plays authored OtherVFX name");
+            plugin.ApplyMeduziBodyCommand(1, actor, MeduziPresentationWire.VfxStop, 0, 0f, spinKey);
+            Check(actor.aiAnimator.stoppedVfx == "spin_vfx" && actor.aiAnimator.playingVfx == null, "spin command stops same OtherVFX name");
             MeduziBodyReplay replay = plugin.meduziBodyReplays[1];
             Check(actor.aiAnimator.plays == 1 && replay.name == "fire", "body command plays with either switch value");
             int bodyPlayingReads = actor.aiAnimator.playingReads;

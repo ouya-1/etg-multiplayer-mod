@@ -4499,6 +4499,7 @@ namespace EtgMultiplayer
                 DropEnemyStatusVfx(id);
                 DropReplicaBodyParts(id);
                 DropEnemyLaser(id);
+                DropMeduziRoot(id);
                 DropBossActorVisual(id);
                 RestoreLichCosmic(id);
                 DropMimicBeam(id);
@@ -4866,10 +4867,17 @@ namespace EtgMultiplayer
                         body.enabled = false;
                     }
                     liveAnim.enabled = false;
+                    ReleaseMeduziRootAudio(enemyId);
                 }
                 if (!bossPresentation && liveAnim != null && liveAnim.Library != null
                     && ReferenceEquals(liveAnim.gameObject, spr.gameObject))
                 {
+                    bool takingOverRoot = st.replica != null && st.replica.rootPlayback == null
+                        && ReferenceEquals(liveAnim.gameObject, st.actor.gameObject)
+                        && st.actor.healthHaver != null && !st.actor.healthHaver.IsBoss
+                        && !CompanionAdmission.ActorIsCompanion(st.actor);
+                    if (takingOverRoot)
+                        st.replica.rootPlayback = new ReplicaRootPlayback(liveAnim, st.actor);
                     if (!liveAnim.enabled)
                     {
                         // 造副本时统一关掉了 MonoBehaviour，animator 也一起被关；
@@ -4878,6 +4886,9 @@ namespace EtgMultiplayer
                         replicaAnimatorEnabled++;
                     }
                     bool liveClipChanged = liveAnim.CurrentClip != clip;
+                    if ((takingOverRoot || liveClipChanged) && st.replica != null && st.replica.rootPlayback != null)
+                        st.replica.rootPlayback.BeginClip();
+                    bool enteringFreeze = !liveClipChanged && liveAnim.ClipFps != st.clipFps && st.clipFps > 0f && st.clipFps <= 0.001f;
                     bool rewound = st.bodyFrameRewound;
                     st.bodyFrameRewound = false;
                     if (liveClipChanged)
@@ -4887,31 +4898,30 @@ namespace EtgMultiplayer
                             : 0f;
                         liveAnim.Play(clip, startTime, 0f);
                         liveAnim.ClipFps = st.clipFps;
-                        return;
                     }
-                    bool enteringFreeze = liveAnim.ClipFps != st.clipFps && st.clipFps > 0f && st.clipFps <= 0.001f;
-                    if (clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once && clip.frames.Length > 1
+                    else if (clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once && clip.frames.Length > 1
                         && (rewound || (enteringFreeze && !liveAnim.Playing && frameIndex < clip.frames.Length - 1)))
                     {
                         liveAnim.Stop();
                         liveAnim.Play(clip, 0f, st.clipFps, true);
                         EnemyChildPlayback.Seek(liveAnim, frameIndex, false);
-                        return;
                     }
-                    if (liveAnim.ClipFps != st.clipFps)
+                    else
                     {
-                        liveAnim.ClipFps = st.clipFps;
+                        if (liveAnim.ClipFps != st.clipFps) liveAnim.ClipFps = st.clipFps;
                         if (enteringFreeze && liveAnim.CurrentFrame != frameIndex)
                             EnemyChildPlayback.Seek(liveAnim, frameIndex, true);
+                        else if (Mathf.Abs(liveAnim.CurrentFrame - frameIndex) > ReplicaFrameDriftMax
+                            && Time.unscaledTime - st.replicaFrameNudgeAt >= ReplicaFrameNudgeSeconds)
+                        {
+                            st.replicaFrameNudgeAt = Time.unscaledTime;
+                            replicaFrameNudges++;
+                            EnemyChildPlayback.Seek(liveAnim, frameIndex, true);
+                        }
+                        else if (!takingOverRoot) return;
                     }
-                    int liveDrift = Mathf.Abs(liveAnim.CurrentFrame - frameIndex);
-                    if (liveDrift > ReplicaFrameDriftMax
-                        && Time.unscaledTime - st.replicaFrameNudgeAt >= ReplicaFrameNudgeSeconds)
-                    {
-                        st.replicaFrameNudgeAt = Time.unscaledTime;
-                        replicaFrameNudges++;
-                        EnemyChildPlayback.Seek(liveAnim, frameIndex, true);
-                    }
+                    if (st.replica != null && st.replica.rootPlayback != null)
+                        st.replica.rootPlayback.RestoreOutlineAt(clip, frameIndex);
                     return;
                 }
                 if (spr.spriteId == frame.spriteId && spr.Collection == collection) return;
