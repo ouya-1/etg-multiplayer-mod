@@ -12,6 +12,12 @@ $text = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerMod.cs
 $method = [regex]::Matches($text, '(?ms)^        private void ApplyEnemyBodyFrame\([^)]*\).*?^        \}')
 if ($method.Count -ne 1) { throw 'BODY_CONSUMER_NOT_UNIQUE' }
 $members = @($method[0].Value)
+$boss = Get-Content -Raw -LiteralPath (Join-Path $SourceDirectory 'EtgMultiplayerBosses.cs')
+$members += [regex]::Match($boss, '(?ms)^        private void TryStartClientMeduziIntro\([^)]*\).*?^        \}').Value
+$meduzi = Get-Content -Raw -LiteralPath (Join-Path $SourceDirectory 'EtgMultiplayerMeduziBodyAnimation.cs')
+foreach ($signature in 'sealed class MeduziBodyReplay','MeduziBodyReplay MeduziBodyReplayFor','void ReleaseMeduziRootAudio','void EndClientMeduziIntro','void DropMeduziRoot') {
+    $members += [regex]::Match($meduzi, '(?ms)^        private ' + $signature + '\b.*?^        \}').Value
+}
 foreach ($name in @('ReplicaFrameDriftMax', 'ReplicaFrameNudgeSeconds')) {
     $constant = [regex]::Matches($text, '(?m)^        private const \w+ ' + $name + ' = [^;]+;')
     if ($constant.Count -ne 1) { throw "BODY_CONSTANT_NOT_UNIQUE: $name" }

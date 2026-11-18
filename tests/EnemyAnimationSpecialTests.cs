@@ -31,6 +31,8 @@ internal static class CompanionAdmission { internal static bool ActorIsCompanion
 public class PositionSampleHistory { public PositionSampleHistory(float interval) { } public void Add(float x, float y, float time, uint seq) { } }
 public class AIActor
 {
+    public bool procedurallyOutlined;
+    public tk2dBaseSprite sprite = new tk2dBaseSprite();
     public GameObject gameObject = new GameObject(); public Transform transform = new Transform(); public HealthHaver healthHaver = new HealthHaver();
     public tk2dSpriteAnimator animator;
     public void SetOutlines(bool value) { }
@@ -42,12 +44,12 @@ public class AIActor
 }
 public class AIAnimator : AIActor
 {
-    public tk2dBaseSprite sprite = new tk2dBaseSprite();
     public bool enabled, idle;
     public string OverrideIdleAnimation, OverrideMoveAnimation;
     public bool IsIdle() { return idle; }
 }
 public class AIShooter { }
+public static class SpriteOutlineManager { public static bool HasOutline(tk2dBaseSprite sprite) { return false; } }
 public class SpectreTeleportBehavior { public float HauntDistance = 5f; }
 public static class BraveMathCollege
 {
@@ -103,6 +105,7 @@ namespace EtgMultiplayer
     public static class WireProtocol { public const uint Magic = 0x4d475445; public const int MaxInnerPayload = 1164; }
     public partial class EtgMultiplayerPlugin
     {
+        private void ReleaseMeduziRootAudio(int id) { }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private readonly List<EnemySample> enemySamplePool = new List<EnemySample>();
         private readonly Dictionary<int, PendingEnemyPose> pendingEnemyPoses = new Dictionary<int, PendingEnemyPose>();

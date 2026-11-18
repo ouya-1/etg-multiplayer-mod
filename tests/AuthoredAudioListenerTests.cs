@@ -82,7 +82,7 @@ public static partial class AudioCaptureTests
         });
         Test("explicit-boss-and-non-d2-attachments", delegate {
             foreach (bool boss in new[] { true, false }) {
-                var plugin = New(); var actor = new AIActor { EnemyGuid = "dedicated", healthHaver = new HealthHaver { IsBoss = boss } };
+                var plugin = New(); var actor = new AIActor { EnemyGuid = "dedicated", healthHaver = new HealthHaver { IsBoss = boss, HasHealthBar = boss } };
                 plugin.FixtureEnemy(17, actor, 2); actor.gameObject.FixtureAttach(actor);
                 var animator = new tk2dSpriteAnimator { aiActor = actor };
                 animator.transform.parent = actor.transform;
@@ -95,7 +95,7 @@ public static partial class AudioCaptureTests
             string kind = scope;
             Test("child-frame-audio-" + kind, delegate {
                 var plugin = New();
-                var actor = new AIActor { EnemyGuid = "mech", healthHaver = new HealthHaver { IsBoss = kind == "boss" } };
+                var actor = new AIActor { EnemyGuid = "mech", healthHaver = new HealthHaver { IsBoss = kind == "boss", HasHealthBar = kind == "boss" } };
                 actor.gameObject.FixtureAttach(actor);
                 if (kind != "unregistered") plugin.FixtureEnemy(17, actor, 2);
                 var child = new UnityEngine.GameObject(kind == "unlisted" ? "ad-hoc" : "vfx");
@@ -107,6 +107,23 @@ public static partial class AudioCaptureTests
                 Require(Bound(plugin).Length == (kind == "d2" ? 2 : 0) && AkSoundEngine.calls == 2);
             });
         }
+        Test("Fusebomb SubbossBar D2 intro_flame frame 8", delegate {
+            var plugin = New(); var actor = new AIActor { EnemyGuid = "Fusebomb", healthHaver = new HealthHaver { IsBoss = true } };
+            actor.gameObject.FixtureAttach(actor); plugin.FixtureEnemy(17, actor, 2);
+            var flame = new UnityEngine.GameObject("flame vfx"); flame.transform.parent = actor.transform;
+            var animator = new tk2dSpriteAnimator(); flame.FixtureAttach(animator);
+            Post("Play_BOSS_FuseBomb_Intro_01", flame, animator, 1);
+            Require(Bound(plugin).Length == 1);
+        });
+        Test("Meduzi intro BF root events", delegate {
+            var plugin = New(); var actor = new AIActor(); plugin.FixtureEnemy(17, actor, 2);
+            var animator = new tk2dSpriteAnimator { aiActor = actor }; actor.gameObject.FixtureAttach(animator);
+            string[] events = { "Play_VO_gorgun_laugh_02", "Play_ENM_gorgun_dive_02", "Play_ENM_gorgun_breech_02" };
+            foreach (string name in events) Post(name, actor.gameObject, animator, 1);
+            var observations = Bound(plugin);
+            Require(observations.Length == 3 && AkSoundEngine.calls == 3);
+            for (int index = 0; index < events.Length; index++) Require((string)Value(observations, index, "eventName") == events[index]);
+        });
         Test("listener-installed-fourth-site", delegate {
             var p = New(); var listener = new AudioAnimatorListener();
             Play(listener, 4); Array a = Copy(p);

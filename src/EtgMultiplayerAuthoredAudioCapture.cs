@@ -981,7 +981,7 @@ namespace EtgMultiplayer
             sourceParent = animator.transform.parent;
             AIActor actor = animator.GetComponentInParent<AIActor>();
             if (assigned != null && actor != null && assigned != actor) return null;
-            if (actor == null || actor.healthHaver == null || actor.healthHaver.IsBoss
+            if (actor == null || (actor.healthHaver != null && actor.healthHaver.HasHealthBar)
                 || animator.GetComponentInParent<Gun>() != null) return assigned;
             EnemyChildSlotTable table = Instance.EnemyChildTableFor(actor.EnemyGuid);
             if (table != null && table.paths.Length != 0)

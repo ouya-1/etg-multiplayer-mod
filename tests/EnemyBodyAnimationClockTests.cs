@@ -13,6 +13,7 @@ namespace UnityEngine
     }
 }
 public sealed class HealthHaver { public bool HasHealthBar, IsBoss; }
+public sealed class MeduziIntroDoer { }
 public sealed class AIAnimator
 {
     public bool enabled, idle;
@@ -29,7 +30,9 @@ public sealed class AIActor
     public bool procedurallyOutlined = true, outline;
     public int outlineWrites;
     public void SetOutlines(bool visible) { outlineWrites++; if (procedurallyOutlined) outline = visible; }
-    public T GetComponent<T>() where T : class { return animator as T; }
+    public MeduziIntroDoer intro;
+    public tk2dBaseSprite sprite;
+    public T GetComponent<T>() where T : class { return (intro as T) ?? (animator as T); }
     public T GetComponentInChildren<T>() where T : class { return animator as T; }
     public int GetInstanceID() { return GetHashCode(); }
 }
@@ -50,8 +53,13 @@ public sealed class tk2dSpriteAnimationClip
 public sealed class tk2dSpriteAnimation { public tk2dSpriteAnimationClip[] clips; }
 public sealed class tk2dBaseSprite
 {
+    public AIActor owner;
     public object gameObject; public tk2dSpriteCollectionData Collection; public int spriteId;
     public void SetSprite(tk2dSpriteCollectionData collection, int id) { Collection = collection; spriteId = id; }
+}
+public static class SpriteOutlineManager
+{
+    public static bool HasOutline(tk2dBaseSprite sprite) { return sprite.owner.outline; }
 }
 public sealed class tk2dSpriteAnimator
 {
@@ -75,6 +83,7 @@ public sealed class tk2dSpriteAnimator
         }
     }
     public int restarts;
+    public void Play(string name) { Play(Array.Find(Library.clips, clip => clip.name == name), 0f, 0f); }
     public void Stop() { Playing = false; }
     public void Play(tk2dSpriteAnimationClip clip, float start, float fps, bool skipEvents = false)
     {
@@ -118,6 +127,11 @@ namespace EtgMultiplayer
         private long replicaFrameNudges, replicaAnimatorEnabled, replicaAnimatorLookups, enemyBodyFrameInvalid;
         private float enemyBodyDiagAt;
         private bool clientMeduziIntroStarted;
+        private AIActor clientMeduziIntroActor;
+        private int clientMeduziIntroId;
+        private readonly Dictionary<int, MeduziBodyReplay> meduziBodyReplays = new Dictionary<int, MeduziBodyReplay>();
+        private bool hosting, clientBossIntro;
+        private class BossFrame { public int id, flags; }
         private readonly HashSet<int> enemyBodyDiagReported = new HashSet<int>();
         private const string MeduziMuzzleGuid = "c367f00240a64d5d9f3c26484dc35833";
         private void LogBoth(string text) { }
@@ -134,6 +148,7 @@ namespace EtgMultiplayer
                 Library = new tk2dSpriteAnimation { clips = new[] { clip } }, CurrentClip = clip, clipTime = 10f, shownFrame = 10 };
             actor.animator = animator;
             sprite = new tk2dBaseSprite { gameObject = actor.gameObject, Collection = collection, spriteId = 10 };
+            sprite.owner = actor; actor.sprite = sprite;
             return new EnemyState { actor = actor, animator = animator, frameIndex = target };
         }
         private static void CorrectHead()
@@ -407,6 +422,68 @@ namespace EtgMultiplayer
                 && frames.Sum(frame => frame.triggerReads) == reads,
                 "stable frozen frame advances fractional time without scanning frame events");
         }
+        private static void CubuleadRewind()
+        {
+            var plugin = new EtgMultiplayerPlugin(); tk2dBaseSprite sprite;
+            EnemyState state = State(false, 46, out sprite);
+            var animator = state.animator;
+            var attack = new tk2dSpriteAnimationClip { name = "attack_left", frames = Enumerable.Range(0, 54)
+                .Select(index => new tk2dSpriteAnimationFrame { spriteCollection = state.animator.Library.clips[0].frames[0].spriteCollection }).ToArray() };
+            attack.frames[47].triggerEvent = attack.frames[53].triggerEvent = true;
+            attack.frames[47].eventOutline = tk2dSpriteAnimationFrame.OutlineModifier.TurnOff;
+            attack.frames[53].eventOutline = tk2dSpriteAnimationFrame.OutlineModifier.TurnOn;
+            state.actor.outline = true;
+            animator.Library.clips = new[] { attack };
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            animator.UpdateAnimation(.1f); animator.FrameEvent();
+            Check(animator.shownFrame == 47 && !state.actor.outline, "Cubulead natural 46 to 47 turns off");
+            state.clipFps = .001f; plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(animator.shownFrame == 46 && state.actor.outline, "Cubulead seek before first instruction restores entry outline");
+            state.actor.outline = false;
+            animator.CurrentClip = null;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            animator.clipTime = animator.shownFrame = 53;
+            animator.FrameEvent();
+            Check(state.actor.outline, "later entry into attack_left reaches TurnOn");
+            UnityEngine.Time.unscaledTime += 1f;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(animator.shownFrame == 46 && !state.actor.outline, "new clip entry remembers its own off baseline");
+        }
+        private static void MeduziIntroAudio()
+        {
+            foreach (bool originalMute in new[] { false, true })
+            foreach (string exit in new[] { "finished", "skip", "remove", "handoff" })
+                MeduziIntroExit(originalMute, exit);
+        }
+        private static void MeduziIntroExit(bool originalMute, string exit)
+        {
+            var plugin = new EtgMultiplayerPlugin { clientBossIntro = true }; tk2dBaseSprite sprite;
+            EnemyState state = State(true, 0, out sprite);
+            state.actor.intro = new MeduziIntroDoer();
+            var animator = state.animator;
+            animator.MuteAudio = originalMute;
+            var intro = animator.CurrentClip;
+            intro.name = "intro";
+            intro.frames = Enumerable.Range(0, 41).Select(index => new tk2dSpriteAnimationFrame()).ToArray();
+            plugin.TryStartClientMeduziIntro(new BossFrame { flags = 1, id = 4 }, state.actor);
+            animator.nativePosts = 0;
+            foreach (int frame in new[] { 17, 29, 40 }) { animator.shownFrame = frame; animator.FrameEvent(); }
+            Check(animator.nativePosts == 0, "Meduzi local intro emits no duplicate of the three host BF sounds");
+            plugin.DropMeduziRoot(3);
+            Check(animator.MuteAudio && plugin.clientMeduziIntroStarted, "unrelated removal preserves intro");
+            if (exit == "finished") animator.Stop();
+            if (exit == "handoff") animator.CurrentClip = new tk2dSpriteAnimationClip { name = "dive" };
+            if (exit == "remove") plugin.DropMeduziRoot(4);
+            else plugin.EndClientMeduziIntro();
+            if (exit == "handoff")
+            {
+                Check(animator.MuteAudio && animator.Playing, "next dedicated action keeps mute through intro release");
+                state.guid = MeduziMuzzleGuid;
+                state.frameIndex = 0;
+                plugin.ApplyEnemyBodyFrame(4, state, sprite);
+            }
+            Check(animator.MuteAudio == originalMute && !plugin.clientMeduziIntroStarted, exit + " restores prior mute");
+        }
         private static void Run(string name, Action action)
         { try { action(); Console.WriteLine("PASS " + name); } catch (Exception e) { failures++; Console.WriteLine(e.Message); } }
         public static int Main()
@@ -422,7 +499,8 @@ namespace EtgMultiplayer
             Run("clock-nudge-outline", delegate { SeekSpawnOutline(false); });
             Run("gunnut-rate", GunNutRate);
             Run("frozen-spawn-outline", FrozenSpawnOutline);
-            Console.WriteLine("BODY_ANIMATION_CLOCK cases=13 checks=" + checks + " failures=" + failures);
+            Run("Cubulead rewind", CubuleadRewind); Run("Meduzi intro audio", MeduziIntroAudio);
+            Console.WriteLine("BODY_ANIMATION_CLOCK cases=15 checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }
     }

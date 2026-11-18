@@ -9,6 +9,7 @@ namespace EtgMultiplayer
         private readonly bool muteAudio, playAutomatically;
         private readonly Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip> onPlay, onCompleted;
         private readonly Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip, int> onFrame;
+        private bool entryOutline, appliedOutline;
 
         internal ReplicaRootPlayback(tk2dSpriteAnimator animator, AIActor actor)
         {
@@ -26,6 +27,12 @@ namespace EtgMultiplayer
             animator.AnimationCompleted = null;
         }
 
+        internal void BeginClip()
+        {
+            entryOutline = actor.procedurallyOutlined && SpriteOutlineManager.HasOutline(actor.sprite);
+            appliedOutline = false;
+        }
+
         private void ApplyFrameOutline(tk2dSpriteAnimator sender, tk2dSpriteAnimationClip clip, int frame)
         {
             ApplyOutline(clip.frames[frame].eventOutline);
@@ -36,6 +43,7 @@ namespace EtgMultiplayer
             bool visible = outline == tk2dSpriteAnimationFrame.OutlineModifier.TurnOn;
             if (!visible && outline != tk2dSpriteAnimationFrame.OutlineModifier.TurnOff) return false;
             actor.SetOutlines(visible);
+            appliedOutline = true;
             return true;
         }
 
@@ -45,6 +53,11 @@ namespace EtgMultiplayer
             {
                 var frame = clip.frames[index];
                 if (frame != null && frame.triggerEvent && ApplyOutline(frame.eventOutline)) return;
+            }
+            if (appliedOutline)
+            {
+                actor.SetOutlines(entryOutline);
+                appliedOutline = false;
             }
         }
 

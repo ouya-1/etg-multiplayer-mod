@@ -221,7 +221,7 @@ public class GameActorFreezeEffect
 // are modelled; the native call is not simulated because the prefix never replaces it.
 public class HealthHaver
 {
-    public bool IsBoss;
+    public bool IsBoss, HasHealthBar;
     public float currentHealth = 1f, maxHealth = 1f;
     public bool currentDead;
     public bool IsDead { get { return currentDead; } }
@@ -318,6 +318,7 @@ namespace EtgMultiplayer
         private EnemyChildSlotTable EnemyChildTableFor(string guid)
         {
             if (guid == "spectre") return new EnemyChildSlotTable { paths = new[] { "Spectre Copy#0" } };
+            if (guid == "Fusebomb") return new EnemyChildSlotTable { paths = new[] { "flame vfx#0" } };
             return guid == "mech" ? new EnemyChildSlotTable { paths = new[] { "vfx#0" } } : null;
         }
         private static string EnemyChildPath(UnityEngine.Transform root, UnityEngine.Transform child)

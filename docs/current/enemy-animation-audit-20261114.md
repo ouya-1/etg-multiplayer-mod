@@ -12,6 +12,8 @@
 
 融合 #1239（`4316915e`）后，根动画在进入冻结时从第 4 帧跳至第 6 帧，`RestoreOutlineAt` 补第 5 帧的 `TurnOn`。切片接线前该例失败，接线后 13 例 52 项通过。连续三个冻结渲染周期内，帧事件读取与描边写入均增加 0 次，小数时钟继续推进。已停 Once 的重播与解冻续播通过。D2 冻结三档速率、wire 102 项、pending 945 项、枪姿 1412 项、Met/Spectre 15 项、死亡交接 55 项、音频 439 项和原版四站点 IL 均通过。Gull 执行阶段和候选程序集身份 11 项通过。完整私有编译 531 源、102 警告、0 错误。本轮为离线验证，未用 WINDOW。
 
+#1240 在 `9c88d0e2` 分别复现 Cubulead、Meduzi、Fusebomb 三处反例。Cubulead 的 `attack_left` 自然到第 47 帧关闭描边，冻结回到第 46 帧时恢复此次进入 clip 的描边。Meduzi 入场第 17、29、40 帧音频由主机投递，客机专用根在入场、身体动作和潜水交接期间静音，交回根或移除时恢复原值。原版 Meduzi 的 `SpinAttackBehavior.SpawnMuzzleVfx=false`，`spinVfx=spin_vfx` 在 `AIAnimator.OtherVFX`，产品 `ApplyMeduziBodyCommand` 已回归同名 `PlayVfx` 和 `StopVfx`。Fusebomb 的 `SubbossBar` 符合 D2 的 `HasHealthBar=false` 条件，子槽 `flame vfx#0` 上 `intro_flame` 第 8 帧归主机。修后身体切片 82 项、音频 441 项通过，原版音频四站点 IL 复核通过。
+
 按当前实现追查根快照/复制体建立与退役、专用0x1D/C3/C4/C6、通用D2与共享播放、普通AIShooter和拟态枪手、状态/Form/Keybullet/死亡碎片、Boss根与Meduzi专用交界、双子狂暴及详细诊断。对照decompiled的tk2d、GameActor、AIActor、AIAnimator、枪手/手、Bro与具名控制器；只读原版源码，不入Git。不声称逐字通读全仓全部文件或已发现所有潜在缺陷。
 
 | Issue | 确证与限定修复 | 当前证据 |

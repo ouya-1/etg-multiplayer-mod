@@ -4499,6 +4499,7 @@ namespace EtgMultiplayer
                 DropEnemyStatusVfx(id);
                 DropReplicaBodyParts(id);
                 DropEnemyLaser(id);
+                DropMeduziRoot(id);
                 DropBossActorVisual(id);
                 RestoreLichCosmic(id);
                 DropMimicBeam(id);
@@ -4866,6 +4867,7 @@ namespace EtgMultiplayer
                         body.enabled = false;
                     }
                     liveAnim.enabled = false;
+                    ReleaseMeduziRootAudio(enemyId);
                 }
                 if (!bossPresentation && liveAnim != null && liveAnim.Library != null
                     && ReferenceEquals(liveAnim.gameObject, spr.gameObject))
@@ -4884,6 +4886,8 @@ namespace EtgMultiplayer
                         replicaAnimatorEnabled++;
                     }
                     bool liveClipChanged = liveAnim.CurrentClip != clip;
+                    if ((takingOverRoot || liveClipChanged) && st.replica != null && st.replica.rootPlayback != null)
+                        st.replica.rootPlayback.BeginClip();
                     bool enteringFreeze = !liveClipChanged && liveAnim.ClipFps != st.clipFps && st.clipFps > 0f && st.clipFps <= 0.001f;
                     bool rewound = st.bodyFrameRewound;
                     st.bodyFrameRewound = false;
