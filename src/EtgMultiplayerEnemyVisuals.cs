@@ -279,6 +279,8 @@ namespace EtgMultiplayer
         // 副本上的一只手：它的 renderer 与描边子精灵。
         private sealed class ReplicaHand
         {
+            public PlayerHandController controller;
+            public Vector3 restPosition;
             public Renderer renderer;
             public tk2dSprite[] outlines = NoOutlineSprites;
         }
@@ -300,6 +302,8 @@ namespace EtgMultiplayer
             // `TickBossSync` 覆盖（见 `TickReplicaRenderReassert`），而 `Gun.ToggleRenderers` 与
             // `GetOutlineSprites` 每次都会分配一个数组，不能放在每帧循环里。
             public Gun gun;
+            public Gun posedGun;
+            public EnemyGunPose lastGunPose;
             // #148/#149：`GunHandController` 那一路（拟态）—— 副本上这两个组件被冻结 ⇒ 它们的枪/手
             // 从来不存在。本端自己造一次（只造表现：枪的 sprite + 手），之后与 `AIShooter` 那一路同效地
             // 按权威位开关 renderer。`null` = 还没试过，`NoHands` = 这一具没有这个组件。
@@ -469,13 +473,17 @@ namespace EtgMultiplayer
                 ApplyReplicaGunHandControllers(view, gunVisible, handVisible);
                 if (view.primed && view.stackVisible == visible
                     && view.gunShown == gunVisible && view.handShown == handVisible)
+                {
+                    ApplyReplicaEnemyGunPose(view, st, handVisible);
                     continue;
+                }
                 bool first = !view.primed;
                 view.primed = true;
                 view.stackVisible = visible;
                 view.gunShown = gunVisible;
                 view.handShown = handVisible;
                 ApplyReplicaWeaponStack(view, gunVisible, handVisible);
+                ApplyReplicaEnemyGunPose(view, st, handVisible);
                 replicaStackApplied++;
                 if (visible) replicaStackShown++; else replicaStackHidden++;
                 // 变更的**原因**比数字有用：body/clip/intro/posed 哪一路把它关掉的，一行看全。双子永远打，
@@ -1189,6 +1197,8 @@ namespace EtgMultiplayer
                 PlayerHandController hand = attached[i];
                 if (hand == null) continue;
                 ReplicaHand entry = new ReplicaHand();
+                entry.controller = hand;
+                entry.restPosition = hand.transform.localPosition;
                 entry.renderer = hand.renderer;
                 // 手的描边：原生在**这只手自己的 `Start`** 里建（`decompiled/PlayerHandController.cs:31-38`：
                 // `SpriteOutlineManager.AddOutlineToSprite(base.sprite, Color.black, OUTLINE_DEPTH)`，常量在 `:13`），

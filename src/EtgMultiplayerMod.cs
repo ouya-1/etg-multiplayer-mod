@@ -114,7 +114,7 @@ namespace EtgMultiplayer
         // 0.276.0 = **未部署**：玩家反馈币终态/图鉴/敌弹/开场与音乐失败缓存窄修；wire byte仍255。
         // 0.278.0 = 未部署：十一Past/Super原进度账，保Day kind1；wire255不变。
         // 0.281.0 = **未部署**：#940碎片/死亡附属记录携实际垂直力、高度及有符号launcher补偿；wire byte仍255。
-        public const string PluginVersion = "0.317.0";
+        public const string PluginVersion = "0.318.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -125,9 +125,10 @@ namespace EtgMultiplayer
         private const byte MsgFloorSync = 0x05;    // [8..11] int seed, [12..15] int floor number
         private const byte MsgIdentity = 0x06;     // [6] PlayableCharacters byte
         private const byte MsgLeaveSession = 0x7E;  // explicit cooperative leave
-        private const byte MsgEnemySnap = 0x10;    // host->client: [6]=count, then 20B/enemy
+        private const byte MsgEnemySnap = 0x10;    // host->client: [6]=count, then 24B/enemy
         //   记录：id u16 | x i16(1/16) | y i16(1/16) | flags u8 | clip u8 | frame u8 |
-        //   **shadowSprite u8（revision 68 起；255=无影子对象）** | seq u32 | height f32 | pad u16
+        //   shadowSprite u8 | seq u32 | height f32 | gunRotation i16(1/16 degree) |
+        //   gunFlags u8 (present/input/attachSide/FlipY/handsHigh) | gunHeightTier u8 | reserved u16
         // Enemy-pose flags byte (one per record, at record offset 6).  Bits 0-2 were the
         // original three; bits 3-4 are the weapon-visibility pair and ride the same byte,
         // so this is not a layout change: an older sender never sets them, and an older
@@ -308,8 +309,8 @@ namespace EtgMultiplayer
         }
         // B1 (plan 6.1): the enemy record carries a 4B per-entity sample
         // sequence.  The chunk cap keeps one datagram inside the plan's ~1200B
-        // payload target: 8 + 57*20 = 1148 bytes before the world envelope.
-        private const int EnemySnapshotRecordSize = 20;
+        // payload target: 8 + 48*24 = 1160 bytes before the world envelope.
+        private const int EnemySnapshotRecordSize = 24;
         // Derived from the wire budget, never hand-typed: 74 records were chosen when the
         // envelope was smaller, and 74 * 16 + 8 = 1192 had been over MaxInnerPayload (1164)
         // ever since - EnvelopeCodec.Write threw on every full chunk, which aborted the whole
@@ -978,6 +979,7 @@ namespace EtgMultiplayer
             // consumer's clip-based rule already assumed.
             public bool gunHidden;
             public bool handHidden;
+            public EnemyGunPose gunPose;
             // B1 (plan 6.1): host = the last sequence this entity was published
             // with; client = the last sequence applied to the replica.  Samples
             // are compared per entity with uint wrap-around so a reordered or
@@ -1027,6 +1029,7 @@ namespace EtgMultiplayer
             // information" - the same value it would have used before this bit existed.
             public bool gunHidden;
             public bool handHidden;
+            public EnemyGunPose gunPose;
             public byte clip;
             public byte frame;
             // 影子的精灵（`MsgEnemySnap` 记录里原来那个"保留字节"，revision 67→68 起是
@@ -1326,6 +1329,10 @@ namespace EtgMultiplayer
             try
             {
                 Harmony h = new Harmony(PluginGuid);
+                h.Patch(AccessTools.Method(typeof(Gun), "HandleSpriteFlip"),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyGunFlipPrefix")));
+                h.Patch(AccessTools.Method(typeof(Gun), "OnDestroy"),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyGunDestroyed")));
                 // patch one by one: a single broken target must not abort the rest
                 h.Patch(typeof(GameManager).GetMethod("OnApplicationFocus", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance),
                     prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("FocusSkip")));
@@ -3122,6 +3129,9 @@ namespace EtgMultiplayer
                 st.frameIndex = pose.frame;
                 st.shadowSprite = pose.shadowSprite;
                 st.bodyHeight = pose.height;
+                st.gunPose = pose.gunPose;
+                st.gunHidden = pose.gunHidden;
+                st.handHidden = pose.handHidden;
                 st.hittable = pose.hittable;
                 st.visible = pose.visible;
                 st.gone = pose.gone;
@@ -4250,6 +4260,7 @@ namespace EtgMultiplayer
                 catch { }
                 pkt[off + 9] = shadowSprite;
                 Array.Copy(BitConverter.GetBytes(a.sprite != null ? a.sprite.HeightOffGround : 0f), 0, pkt, off + 14, 4);
+                SampleEnemyGunPose(a).Write(pkt, off);
                 // The sequence is the sample's identity for the receiver's per-entity ordering rule.
                 state.sampleSeq++;
                 Array.Copy(BitConverter.GetBytes(state.sampleSeq), 0, pkt, off + 10, 4);
@@ -4313,6 +4324,13 @@ namespace EtgMultiplayer
                 float height = BitConverter.ToSingle(data, off + 14);
                 if (float.IsNaN(height) || float.IsInfinity(height)) { invalid++; continue; }
                 s.height = height;
+                bool undefined;
+                if (!EnemyGunPose.Read(data, off, out s.gunPose, out undefined))
+                {
+                    if (undefined) snapUndefinedFlagCount++;
+                    invalid++;
+                    continue;
+                }
                 decoded++;
             }
             if (invalid > 0) { ProfileInvalidPacket(MsgEnemySnap); snapInvalidCount += invalid; }
@@ -4356,6 +4374,9 @@ namespace EtgMultiplayer
                         pose.frame = s.frame;
                         pose.shadowSprite = s.shadowSprite;
                         pose.height = s.height;
+                        pose.gunPose = s.gunPose;
+                        pose.gunHidden = s.gunHidden;
+                        pose.handHidden = s.handHidden;
                         pose.hittable = s.hittable;
                         pose.visible = s.visible;
                         pose.gone = s.gone;
@@ -4395,16 +4416,13 @@ namespace EtgMultiplayer
                 st.frameIndex = s.frame;
                 st.shadowSprite = s.shadowSprite;
                 st.bodyHeight = s.height;
+                st.gunPose = s.gunPose;
                 st.hittable = s.hittable;
                 st.visible = s.visible;
                 st.gone = s.gone;
                 st.inactive = s.inactive;
                 st.engaged = s.engaged;
                 st.replica.engaged = st.engaged;
-                // The authority's weapon visibility for this pose.  The pending-pose
-                // (spawn) path deliberately leaves these false: false *is* the
-                // pre-existing behaviour, so a replica's first frames keep the clip
-                // rule until a live sample carries the bits.
                 st.gunHidden = s.gunHidden;
                 st.handHidden = s.handHidden;
             }

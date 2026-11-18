@@ -60,6 +60,8 @@ $parts += @($flags | ForEach-Object { $_.Value })
 $recordSize = [regex]::Match($mod, '(?m)^        private const int EnemySnapshotRecordSize\s*=[^;]+;')
 if (-not $recordSize.Success) { throw 'Missing current snapshot record size.' }
 $parts += $recordSize.Value
+$gunSource = Get-Content -LiteralPath (Join-Path $project 'src/EtgMultiplayerEnemyGunPoseWire.cs') -Raw
+$gunType = Block $gunSource '(?m)^    public struct EnemyGunPose\s*\{'
 $encoder = [regex]::Match($mod, '(?s)                bool inactive = !a\.gameObject\.activeInHierarchy;.*?pkt\[off \+ 6\] = .*?;')
 if (-not $encoder.Success) { throw 'Missing actual host encoder.' }
 $pending = Block $mod '(?m)^            if \(pendingEnemyPoses.TryGetValue\(id, out pose\)\)'
@@ -85,6 +87,7 @@ if ($filter.Count -ne $filterConditions.Count) { throw 'Missing actual combat el
 $generated = $template.Replace('/* PRODUCT */', ($parts -join "`n")).
     Replace('/* ENCODER */', $encoder.Value).Replace('/* PENDING */', "PendingEnemyPose pose;`n" + $pending).
     Replace('/* COMBAT FILTER */', ($filter -join ' || '))
+$generated = $generated.Replace('public sealed class Tests', $gunType + "`npublic sealed class Tests")
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 function Run-Case([string]$name, [string]$source, [string]$expected = '') {
     $file = Join-Path $out "$name.cs"; $exe = Join-Path $out "$name.exe"

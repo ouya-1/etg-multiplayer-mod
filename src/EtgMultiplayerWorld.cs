@@ -308,6 +308,9 @@ namespace EtgMultiplayer
             // 影子的精灵 id（`MsgEnemySnap` 的 `[off+9]`，revision 68 起；255 = 无影子对象）。
             public byte shadowSprite = 255;
             public float height;
+            public EnemyGunPose gunPose;
+            public bool gunHidden;
+            public bool handHidden;
             // B1: the sample sequence this pending pose came from, so a late
             // duplicate cannot replace it before the SPAWN definition arrives.
             public uint seq;

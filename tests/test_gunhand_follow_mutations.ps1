@@ -19,13 +19,17 @@ $unconditional = @'
                 ApplyReplicaGunHandControllers(view, gunVisible, handVisible);
                 if (view.primed && view.stackVisible == visible
                     && view.gunShown == gunVisible && view.handShown == handVisible)
+                {
+                    ApplyReplicaEnemyGunPose(view, st, handVisible);
                     continue;
+                }
 '@
 $gated = @'
                 if (view.primed && view.stackVisible == visible
                     && view.gunShown == gunVisible && view.handShown == handVisible)
                 {
                     ApplyReplicaGunHandControllers(view, gunVisible, handVisible);
+                    ApplyReplicaEnemyGunPose(view, st, handVisible);
                     continue;
                 }
 '@

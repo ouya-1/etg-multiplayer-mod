@@ -173,6 +173,10 @@ try {
     if ($acks.Count -ne 1) { throw 'Expected one actual ACK dispatch block.' }
     $pieces.Add('private void ReceiveFixtureAck(byte[] data) ' + (Span $mod 'src/EtgMultiplayerMod.cs' $acks[0].Statement 'ACK-dispatch-body'))
     $sources = @()
+    if ($Control -eq 'Current') {
+        $sources += Join-Path $project 'src/EtgMultiplayerEnemyGunPoseWire.cs'
+        $pieces.Add('private static EnemyGunPose SampleEnemyGunPose(AIActor actor) { return new EnemyGunPose(); }')
+    }
     $sources += Generated 'ProductMembers.cs' ('using System; using System.Collections.Generic; using System.Globalization; using UnityEngine;' +
         'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($pieces -join "`n") + '} }')
     $markerText = Product 'EtgMultiplayerEnemyReplicaLifecycle.cs'
