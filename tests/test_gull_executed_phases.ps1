@@ -4,12 +4,16 @@ $ErrorActionPreference = 'Stop'
 $source = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerGullIntroPresentation.cs'))
 $bosses = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerBosses.cs'))
 function Member([string]$text, [string]$name) {
-    $match = [regex]::Match($text, "(?ms)^        private (?:static )?\w+ $name\([^)]*\)\s*\{.*?^        \}")
+    $match = [regex]::Match($text, "(?ms)^        (?:private|public) (?:static )?\w+ $name(?:\([^)]*\))?\s*\{.*?^        \}")
     if (!$match.Success) { throw "Missing $name" }
     $match.Value
 }
 $track = Member $source 'TrackGullIntroPresentation'
 $feathers = Member $bosses 'TrackGullFeatherPhase'
+$presentation = foreach ($name in 'ApplyGullIntroPhase','PlayGullIntroClip','PumpGullIntroVoices') { Member $source $name }
+$diagnostics = foreach ($name in 'BossIntroSpriteSnapshot','EmptyBossIntroSnapshot','FillBossIntroSnapshot','SnapshotBossIntroSprite','ClientGaugeMirrorRow','TryMirrorRows') { Member $bosses $name }
+$portrait = [regex]::Match((Member $bosses 'TickBossSync'), '(?ms)(?<=ReportBossZoomWrite\(running.id, running.zoomTarget, running.zoomCurrent\);).*?(?=^            \})').Value
+if (!$portrait.Contains('TriggerBossPortraitCR')) { throw 'Missing boss portrait dispatch' }
 $dispatch = if ($source.Contains('void RecordGullDispatchedPhase(')) { Member $source 'RecordGullDispatchedPhase' } else { 'static void RecordGullDispatchedPhase(int phase,GatlingGullIntroDoer source) {}' }
 $pack = [regex]::Match($bosses, '(?m)^\s*packet\[offset \+ 3\] = [^;]+;').Value
 $unpack = [regex]::Match($bosses, '(?ms)^ +frame\.phase = [^\r\n;]*packet\[offset \+ 3\].*?(?=^ +frame\.hostManualCamera)').Value
@@ -19,19 +23,29 @@ $tests = @'
 using System;
 using System.Collections.Generic;
 public sealed class GullPhaseReplayTests {
-    class GatlingGullIntroDoer {}
+    class GatlingGullIntroDoer { public object landingShakeSettings = new object(); }
     static GullPhaseReplayTests Instance;
     bool hosting=true;
     Dictionary<GatlingGullIntroDoer,byte> gullDispatchedPhases=new Dictionary<GatlingGullIntroDoer,byte>();
     class Vector { public int position; } class GameObject { public Vector transform=new Vector(); }
-    class AIActor { public Vector transform=new Vector(); public bool gull=true; }
-    class BossFrame { public byte flags=9, phase, gullExecutedPhase; public int id=1; }
+    class AIActor { public Vector transform=new Vector(); public bool gull=true; public T GetComponent<T>() where T:new(){return new T();} }
+    class BossFrame { public byte flags=9, phase, gullExecutedPhase; public int id=1, room; }
     class EnemyState { public string guid; }
     const string GullEnemyGuid="ec6b674e0acd4553b47ee94493d66422";
     Dictionary<int,EnemyState> enemyStates=new Dictionary<int,EnemyState>();
-    class Animator {public bool enabled; public void Stop(){}}
-    class GullIntroVoice { public int id,phase=-1; public bool pumping; public float createdAt,delayedLandAt; public GameObject go=new GameObject(); public Animator animator=new Animator(); }
-    static class Time { public static float unscaledTime=1; }
+    class tk2dSpriteAnimationClip { public string name; }
+    class Animator {
+        public bool enabled; public List<string> played = new List<string>();
+        public tk2dSpriteAnimationClip GetClipByName(string name){return new tk2dSpriteAnimationClip{name=name};}
+        public void Play(tk2dSpriteAnimationClip clip){played.Add(clip.name);} public void Stop(){} public void UpdateAnimation(float delta){}
+    }
+    class GullIntroVoice { public int id,phase=-1,clipMisses; public bool pumping; public float createdAt,delayedLandAt=-1; public GameObject go=new GameObject(); public Animator animator=new Animator(); }
+    static class Time { public static float unscaledTime=1, unscaledDeltaTime=.1f; }
+    class Camera {public void DoScreenShake(object settings, object origin){}}
+    class GameManager {public static GameManager Instance=new GameManager(); public Camera MainCameraController=new Camera();}
+    const float GullIntroDelayedLandSeconds=.8f;
+    int gullIntroLandingShakes;
+    void LogBoth(string text){}
     bool IsClient=true; const int GullFeatherPhase=11; const float GullIntroVoiceMaximumSeconds=40;
     Dictionary<int,byte> bossIntroPhaseSeen=new Dictionary<int,byte>();
     Dictionary<int,GullIntroVoice> gullIntroVoices=new Dictionary<int,GullIntroVoice>();
@@ -40,9 +54,26 @@ public sealed class GullPhaseReplayTests {
     void FinishGullIntroPresentation(int id){gullIntroVoices.Remove(id);}
     void ResetGullIntroVoice(GullIntroVoice voice){voice.phase=-1;}
     void GullIntroLogError(string message){throw new Exception(message);}
-    List<int> phases=new List<int>(); int bursts;
-    void ApplyGullIntroPhase(GullIntroVoice voice,AIActor actor,int phase){phases.Add(phase);}
+    int bursts;
     void ReplayGullFeatherBurst(int id,AIActor actor){bursts++;}
+    class GameUIRoot {
+        public static GameUIRoot Instance=new GameUIRoot(); public Controller bossController=new Controller();
+    }
+    class Controller {
+        public int started,ended;
+        public object TriggerBossPortraitCR(object portrait){started++;return portrait;} public void EndBossPortraitEarly(){ended++;}
+    }
+    HashSet<int> shownBossPortraits=new HashSet<int>(); int bossPortraitsShown;
+    int NetworkRoomKey(int room){return room;} void StartCoroutine(object routine){}
+    void Portrait(BossFrame running,bool runningGull){object runningPortrait=new object(); PORTRAIT }
+    struct Vector3 {public float x,y,z;}
+    class tk2dSprite {
+        public int spriteId; public Renderer renderer; public Transform transform=new Transform(); public Bounds GetBounds(){return new Bounds();}
+    }
+    class Renderer {public bool enabled;} class Bounds {public Vector3 size;} class Transform {public Vector3 position;}
+    int mySlot; Dictionary<int,BossFrame> bossFrames=new Dictionary<int,BossFrame>();
+    Dictionary<int,tk2dSprite> bossIntroSprites=new Dictionary<int,tk2dSprite>(), bossIntroGuns=new Dictionary<int,tk2dSprite>();
+    Dictionary<int,object> bossIntroFeathers=new Dictionary<int,object>();
     MEMBERS
     static int failures;
     bool Decode(BossFrame frame, byte[] packet){
@@ -59,9 +90,43 @@ public sealed class GullPhaseReplayTests {
         plugin.TrackGullFeatherPhase(frame,actor);plugin.TrackGullIntroPresentation(frame,actor);
         frame.phase=current;frame.gullExecutedPhase=dispatched;
         for(int repeat=0;repeat<2;repeat++){plugin.TrackGullFeatherPhase(frame,actor);plugin.TrackGullIntroPresentation(frame,actor);}
-        Check(name+" landing",plugin.phases.FindAll(value=>value==9).Count==landing);
+        Check(name+" landing",plugin.gullIntroLandingShakes==landing);
         Check(name+" feather",plugin.bursts==expectedBursts);
-        Check(name+" plucked audio clip",plugin.phases.FindAll(value=>value==11).Count==expectedBursts);
+        GullIntroVoice voice;
+        int plucked=plugin.gullIntroVoices.TryGetValue(frame.id,out voice)?voice.animator.played.FindAll(clip=>clip=="awaken_plucked").Count:0;
+        Check(name+" plucked audio clip",plucked==expectedBursts);
+    }
+    static void PortraitDispatch(){
+        var plugin=new GullPhaseReplayTests(); var frame=new BossFrame{phase=12,gullExecutedPhase=11};
+        var controller=GameUIRoot.Instance.bossController;
+        plugin.Portrait(frame,true);
+        Check("raw 12 before dispatch leaves portrait available",controller.started==0 && plugin.shownBossPortraits.Count==0);
+        frame.gullExecutedPhase=12; plugin.Portrait(frame,true); plugin.Portrait(frame,true);
+        Check("executed 12 starts portrait once",controller.started==1 && plugin.bossPortraitsShown==1);
+        frame.phase=13; plugin.Portrait(frame,true);
+        Check("raw exit ends portrait",controller.ended==1 && controller.started==1);
+        frame.phase=3; frame.room=2; frame.gullExecutedPhase=0; plugin.Portrait(frame,false);
+        Check("generic phase 3 starts portrait",controller.started==2);
+    }
+    static void DelayedLanding(byte executed,string expected){
+        Time.unscaledTime=1;
+        var plugin=new GullPhaseReplayTests(); var frame=new BossFrame{phase=7,gullExecutedPhase=7}; var actor=new AIActor();
+        plugin.TrackGullIntroPresentation(frame,actor);
+        var played=plugin.gullIntroVoices[frame.id].animator.played; played.Clear();
+        frame.phase=executed; frame.gullExecutedPhase=executed; plugin.TrackGullIntroPresentation(frame,actor);
+        Time.unscaledTime+=1; plugin.PumpGullIntroVoices(); plugin.PumpGullIntroVoices();
+        string clips=string.Join(",",played);
+        Check("phase 8 catch-up to "+executed+" then pump: "+clips,clips==expected);
+    }
+    static void Diagnostics(){
+        var plugin=new GullPhaseReplayTests(); const int id=5; plugin.bossIntroSprites[id]=new tk2dSprite();
+        plugin.bossFrames[id]=new BossFrame{phase=3}; ClientGaugeMirrorRow[] rows;
+        var snapshot=plugin.SnapshotBossIntroSprite(id);
+        Check("generic sprite snapshot raw phase",snapshot.phaseTracked && snapshot.phase==3);
+        Check("generic mirror row raw phase",plugin.TryMirrorRows(id,out rows) && rows[0].phase==3);
+        plugin.bossFrames.Remove(id); snapshot=plugin.SnapshotBossIntroSprite(id);
+        Check("sprite without frame has unknown phase",!snapshot.phaseTracked && snapshot.phase==-1);
+        Check("mirror without frame has unknown phase",plugin.TryMirrorRows(id,out rows) && rows[0].phase==-1);
     }
     static void Wire(byte expected, byte raw, params int[] executed){
         Instance=new GullPhaseReplayTests();var source=new GatlingGullIntroDoer();
@@ -88,12 +153,15 @@ public sealed class GullPhaseReplayTests {
         Scenario("early skip",1,1,13,0,0,true);Scenario("countdown reached 11 before dispatch",8,10,11,1,0,true);
         Scenario("late skip after landing",8,9,13,1,0,true);Scenario("normal missed samples",1,12,13,1,1,true);
         Scenario("skip after actual feather",8,11,13,1,1,true);Scenario("other boss material",1,0,13,0,0,false);
+        PortraitDispatch(); Diagnostics();
+        DelayedLanding(8,"land_feathered"); DelayedLanding(10,"awaken_feathered"); DelayedLanding(11,"awaken_feathered,awaken_plucked");
         return failures;
     }
 }
 '@
 $dispatch = $dispatch.Replace('EtgMultiplayerPlugin plugin', 'GullPhaseReplayTests plugin')
-Add-Type -TypeDefinition ($tests.Replace('MEMBERS',"$track`n$feathers`n$dispatch").Replace('UNPACK',$unpack).Replace('PACK',$pack).Replace('INVALID_PHASE',$invalidPhase)) -IgnoreWarnings -WarningAction SilentlyContinue
+$members = (@($track,$feathers,$dispatch) + $presentation + $diagnostics) -join "`n"
+Add-Type -TypeDefinition ($tests.Replace('MEMBERS',$members).Replace('PORTRAIT',$portrait).Replace('UNPACK',$unpack).Replace('PACK',$pack).Replace('INVALID_PHASE',$invalidPhase)) -IgnoreWarnings -WarningAction SilentlyContinue
 $failures = [GullPhaseReplayTests]::Run()
 $audio = Member ([IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerEnemyScriptAudio.cs'))).Replace('public static void EnemyScriptAudioPrefix','private static void EnemyScriptAudioPrefix') 'EnemyScriptAudioPrefix'
 $routes = @'

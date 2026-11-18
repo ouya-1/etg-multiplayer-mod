@@ -143,7 +143,10 @@ namespace EtgMultiplayer
                         LogBoth("GULL INTRO landing shake replayed id=" + voice.id + " phase=" + phase + " total=" + gullIntroLandingShakes);
                     }
                     break;
-                case 10: PlayGullIntroClip(voice, "awaken_feathered", phase); break;
+                case 10:
+                    voice.delayedLandAt = -1f;
+                    PlayGullIntroClip(voice, "awaken_feathered", phase);
+                    break;
                 case 11: PlayGullIntroClip(voice, "awaken_plucked", phase); break;
                 case 13:
                     if (voice.animator != null) voice.animator.enabled = true;

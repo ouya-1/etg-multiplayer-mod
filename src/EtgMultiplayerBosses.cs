@@ -986,7 +986,8 @@ namespace EtgMultiplayer
                 // 这里只在**写进去的值变化**时记一条（有界 32 条），把实际写回的读数固定下来。
                 ReportBossZoomWrite(running.id, running.zoomTarget, running.zoomCurrent);
                 int portraitPhase = runningGull ? 12 : 3;
-                if (running.phase == portraitPhase && runningPortrait != null
+                if (running.phase == portraitPhase && (!runningGull || running.gullExecutedPhase == portraitPhase)
+                    && runningPortrait != null
                     && shownBossPortraits.Add(NetworkRoomKey(running.room)))
                 {
                     bossPortraitsShown++;
@@ -1514,7 +1515,7 @@ namespace EtgMultiplayer
             if (!bossIntroSprites.TryGetValue(id, out sprite)) return snapshot;
             snapshot = FillBossIntroSnapshot(snapshot, id, sprite);
             BossFrame frame;
-            if (bossIntroPhaseSeen.ContainsKey(id) && bossFrames.TryGetValue(id, out frame))
+            if (bossFrames.TryGetValue(id, out frame))
             {
                 snapshot.phase = frame.phase;
                 snapshot.phaseTracked = true;
@@ -1643,7 +1644,7 @@ namespace EtgMultiplayer
             row.gunSpriteId = bossIntroGuns.TryGetValue(bossId, out gun) && gun != null ? gun.spriteId : -1;
             row.featherCount = bossIntroFeathers.ContainsKey(bossId) ? 1 : 0;
             BossFrame frame;
-            row.phase = bossIntroPhaseSeen.ContainsKey(bossId) && bossFrames.TryGetValue(bossId, out frame) ? (int)frame.phase : -1;
+            row.phase = bossFrames.TryGetValue(bossId, out frame) ? (int)frame.phase : -1;
             row.rendererReadable = sprite.renderer != null;
             row.rendererEnabled = sprite.renderer != null && sprite.renderer.enabled;
             row.height = (int)Math.Round(sprite.GetBounds().size.y * 16f);
