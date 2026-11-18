@@ -1,10 +1,10 @@
 # 发布台账（RELEASES）
 
-## 2026-11-19 v0.321.0 发行候选
+## 2026-11-19 v0.321.0 测试发行
 
-- 0.321.0/compat321/wire255，#1256；产品基线`a301d7a3`，发行PR、tag和Gitea发布尚待完成。
-- [累计说明](RELEASE-v0.321.0.md)覆盖317以来全部动画、枪姿、帧声、死亡/光斑及成本修复；插件升级包和日期整包沿实际Release10/asset31依赖与许可。
-- 532源编译0错102警告；最终本地双包Build404/Verify396通过。[证据](evidence-release321-20261119/verification.md)。说明首版未放行保留，待最终独核及实际下载复验。
+- 0.321.0/compat321/wire255，#1256；Release11公开为prerelease，PR1257已合，tag`829d7fdb`。构建产品基线`a301d7a3`，发行PR不改源码。
+- [累计说明](RELEASE-v0.321.0.md)覆盖317以来全部动画、枪姿、帧声、死亡/光斑及成本修复；[插件包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.321.0/EtG-Multiplayer-v0.321.0.zip) asset32与[日期整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.321.0/EtG-Multiplayer-v0.321.0-full-20261119.zip) asset33沿实际Release10/asset31依赖与许可。
+- 532源编译0错102警告；最终双包Build404、实际下载及独立Verify396项通过。[证据](evidence-release321-20261119/verification.md)。说明首版退回保留；首次创建后回读draft=false，恢复草稿才上传，复验后公开，S3不称全程满足。
 - 正式安装仍271，发行不部署、不做实机。旧失败/partial、317发布偏差及清理BLOCKED保留，未用WINDOW。
 
 ## 上一发行与历史

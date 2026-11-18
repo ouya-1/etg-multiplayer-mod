@@ -4,9 +4,11 @@
 
 产品基线 `a301d7a3`，v0.321.0/compat321/wire255。独占TEMP完整构建532源、63PNG、18引用，0错102警告；正式271插件未写。实际上一整包已从Gitea Release10/asset31下载，依赖和许可由现役 `tools/release_packages.ps1` 继承。
 
-本轮先核中文累计说明与双包，再将发行文档PR合入main、固定tag；之后显式draft/prerelease创建Release、上传并下载两个实际附件，独立Verify后公开测试版。本页随后记录真实结果，不以计划代执行。
+先核中文累计说明与双包。PR1257合入main `829d7fdb`，tag v0.321.0固定该提交，产品src与`a301d7a3`无差异；正常推tag，不移动旧tag。Release11已公开为测试版，两个附件及tag目标均回读。
 
-当前证据：编译通过；累计说明独核、双包检查、PR合入、上传下载及公开回读尚待完成。旧发行偏差、产品失败和实机缺证保留。未用 WINDOW。
+累计说明独核、双包检查、PR合入、上传下载及公开回读均完成。构建532源0错102警告。最终Build404，本地与独立本地Verify396、Gitea实际下载及非实现者独立重下载Verify396项通过。asset32插件、asset33整包，保63精灵资源和12个core。实际下载元数据与结果见draft-uploaded.json、download-independent-metadata.json、package-downloaded.json、package-independent-downloaded.json、published.json。没有安装或运行游戏，正式271不变，未用 WINDOW。
+
+操作偏差：创建Release请求显式传draft=true/prerelease=true，创建阶段曾认为确认草稿；随后上传前回读明确draft=false/prerelease=true，流程立即停止，PATCH恢复true并再次确认才上传。记录这一短暂公开，不断言Gitea或其他原因，不伪称全程草稿。最终下载/独核后PATCH公开，回读draft=false/prerelease=true。#1256原S3全程草稿约束未满足，保未勾。317旧调用遗漏及其他失败不改写。
 
 最终中文说明修订后双包Build404、本地Verify396、独立Verify396通过，0失败。插件与整包均0.321.0/compat321/wire255、63精灵资源；整包12个core及原生桥/许可齐。对应轻量结果见package-build.json、package-verify.json与package-independent.json。说明终审和发布操作另核，不将包检查数当产品完成率。
 

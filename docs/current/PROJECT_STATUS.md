@@ -4,7 +4,7 @@
 
 ## 检查点与发行
 
-- **v0.321.0发行候选 / wire255 / compat321**，532源0错102警告，双包Build404/Verify396，PR与Gitea上传下载待。[说明](RELEASE-v0.321.0.md)、[证据](evidence-release321-20261119/verification.md)。317旧偏差/清理BLOCKED保留，实机未验。
+- **v0.321.0 / wire255 / compat321**已发，Release11/tag`829d7fdb`、PR1257合；532源0错102警告，双包Build404/下载与独核396。[说明](RELEASE-v0.321.0.md)、[证据](evidence-release321-20261119/verification.md)。草稿偏差/清理BLOCKED保留，实机未验。
 - 正式安装仍**271**，[部署/回退](evidence-release271-20261113/deployment.md)另授权；发行不替换插件。[台账](RELEASES-LEDGER.md)。
 - 已有会话、大厅、探索、交互、救援、重连与HUD/结算；非全量终验。
 - 默认`LegacyP2P`，Sockets显式选。主机恢复仅楼层边界；Boss身体不代附属、镜头、换体和特殊路线验收。
