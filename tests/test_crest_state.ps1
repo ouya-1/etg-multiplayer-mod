@@ -6,7 +6,7 @@ $out = Join-Path $project ('build\crest-state-' + (Get-Date -Format 'yyyyMMdd-HH
 $inputs = Join-Path $out 'inputs'
 $null = New-Item -ItemType Directory -Path $inputs
 $files = @('src/EtgMultiplayerCrestState.cs','src/EtgMultiplayerCrestWire.cs','src/EtgMultiplayerEnvironment.cs',
-    'src/EtgMultiplayerCrestConversation.cs',
+    'src/EtgMultiplayerCrestConversation.cs','src/EtgMultiplayerVitals.cs',
     'src/EtgMultiplayerProtocol.cs','tests/CrestStateTests.cs','tests/test_crest_state.ps1')
 $manifest = foreach ($relative in $files) {
     $dest = Join-Path $inputs ([IO.Path]::GetFileName($relative))
@@ -59,7 +59,15 @@ if ($Mutations) {
         @{name='ConfirmedPlayer'; from='GameManager.Instance.PrimaryPlayer == player'; to='true'; expected='FAIL: replacement primary player cannot inherit confirmation False'},
         @{name='ConfirmedIdentity'; from='candidate.PickupObjectId == item.PickupObjectId), item);'; to='candidate.PickupObjectId == item.PickupObjectId), player.passiveItems[0]);'; expected='FAIL: replacement after scheduling cannot open or pay False'},
         @{name='ConfirmedFlag'; from='&& player.healthHaver.HasCrest && player.passiveItems != null'; to='&& player.passiveItems != null'; expected='FAIL: confirmation requires current crest flag False'},
-        @{name='ConfirmedDispose'; from='catch { observer.Dispose(); throw; }'; to='catch { throw; }'; expected='FAIL: scheduling failure disposes without consuming or poisoning False'}
+        @{name='ConfirmedDispose'; from='catch { observer.Dispose(); throw; }'; to='catch { throw; }'; expected='FAIL: scheduling failure disposes without consuming or poisoning False'},
+        @{name='RequestClaim'; from='binding.queued || binding.requestPending
+                || !CrestConversationOfferingCurrent'; to='binding.queued
+                || !CrestConversationOfferingCurrent'; expected='FAIL: a claimed door is not requested twice'},
+        @{name='RequestExactCapture'; from='offering = new List<CrestDoorOffering> { binding.requestedOffering };'; to='offering = null;'; expected='FAIL: pending request replays without consuming a replacement crest'},
+        @{name='RequestRetryRelease'; from='if (!binding.requestPending || binding.requestTxn != txn
+                    || EnvironmentId(CrestDoorWire.EnvironmentKind, binding.door) != id) continue;
+                binding.requestPending = false;'; to=''; expected='FAIL: failed request releases the door for a fresh transaction'},
+        @{name='RequestHolder'; from='|| !ReportedCrestHolder(slot)'; to=''; expected='FAIL: host rejects a request when the reported inventory lacks a crest'}
     )
 }
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'

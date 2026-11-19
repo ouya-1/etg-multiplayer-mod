@@ -1,0 +1,34 @@
+[
+  {
+    "path": "src/EtgMultiplayerCrestState.cs",
+    "sha256": "10FF4AC25696E818AABDD46931C01A8C69B673BF3285DACB61B52F4CCC7E19F4"
+  },
+  {
+    "path": "src/EtgMultiplayerCrestWire.cs",
+    "sha256": "00F3F6AE7D951B5286428EB455008105369E6EA59121F24BC430BD94E9C0C350"
+  },
+  {
+    "path": "src/EtgMultiplayerEnvironment.cs",
+    "sha256": "C4A73717442482A94D7B4B6B35FAF72AE95156F3DA886D558C1A20B25127B75F"
+  },
+  {
+    "path": "src/EtgMultiplayerCrestConversation.cs",
+    "sha256": "FF508F7BB0ADA2E686E6E96960F9D49BADF46AB2E22D91D09BCAA092EC858D55"
+  },
+  {
+    "path": "src/EtgMultiplayerVitals.cs",
+    "sha256": "A5451CF2510E778FADF6D39A294FEB3A547B142CFBB5AB55D8BC38EB3C59F07C"
+  },
+  {
+    "path": "src/EtgMultiplayerProtocol.cs",
+    "sha256": "7E0FF323E90744AB859CC38B825E0956F96265CA25A85D52FDE5047903FE31AF"
+  },
+  {
+    "path": "tests/CrestStateTests.cs",
+    "sha256": "C542C4AD49E3CF00033FF3BD12A11533C81CCAD15E794A96FFC4B464C01A9486"
+  },
+  {
+    "path": "tests/test_crest_state.ps1",
+    "sha256": "C66E004AA1CEA380CCBA1590FDE14BD6AA7DD63D4261E58A7DC89D6099DDB70F"
+  }
+]

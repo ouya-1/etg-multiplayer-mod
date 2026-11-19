@@ -473,6 +473,8 @@ namespace EtgMultiplayer
                 PlayerController player = gm == null ? null : gm.PrimaryPlayer;
                 if (player == null || player.inventory == null) return "";
                 List<int> items = new List<int>();
+                if (player.healthHaver != null && player.healthHaver.HasCrest)
+                    items.Add(GlobalItemIds.CathedralCrest);
                 for (int i = 0; i < player.inventory.AllGuns.Count; i++)
                 {
                     Gun gun = player.inventory.AllGuns[i];
@@ -626,6 +628,8 @@ namespace EtgMultiplayer
                         && incoming.lastPacket >= previous.lastPacket && incoming.lastPacket <= Time.unscaledTime)
                     {
                         previous.lastPacket = incoming.lastPacket;
+                        if (!string.IsNullOrEmpty(incoming.equipText))
+                            previous.equipText = incoming.equipText;
                         if (downAnchor.HasValue)
                             ObserveCoopVitals(slot, incoming.deaths, (incoming.flags & 1) != 0, downAnchor, ghostSpeed);
                     }

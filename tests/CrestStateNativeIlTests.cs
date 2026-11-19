@@ -120,6 +120,21 @@ internal static class CrestStateNativeIlTests
                 Check(Method(plugin, "HandleCrestDoorState").Body.Instructions.Count(i => Call(i, "CaptureCrestDoorOffering")) == 1
                     && tick.Body.Instructions.All(i => !Call(i, "CaptureCrestDoorOffering")),
                     "inventory capture belongs to admission not delayed replay tick");
+                var request = Method(plugin, "ApplyCrestDoorRequest");
+                var holder = Method(plugin, "ReportedCrestHolder");
+                var failed = Method(plugin, "CrestDoorRequestFailed");
+                foreach (var method in new[] { request, holder, failed }) Dump(dump, method);
+                Check(request.Body.Instructions.Any(i => Call(i, "ReportedCrestHolder"))
+                    && request.Body.Instructions.Any(i => Call(i, "StartCoroutine"))
+                    && request.Body.Instructions.All(i => !Call(i, "CaptureCrestDoorOffering")),
+                    "host validates the reported holder before native open");
+                Check(holder.Body.Instructions.Any(i => Call(i, "TryGetValue"))
+                    && holder.Body.Instructions.Any(i => Call(i, "Split"))
+                    && holder.Body.Instructions.Any(i => Call(i, "TryParse")),
+                    "host reads the remote equipment ids reported with vitals");
+                Check(failed.Body.Instructions.Any(i => Field(i, Code.Ldfld, "requestPending"))
+                    && failed.Body.Instructions.Any(i => Field(i, Code.Ldfld, "requestTxn")),
+                    "failed request clears the matching door claim");
                 var conversation = Method(plugin.NestedTypes.Single(t => t.Name.Contains("<RunCrestConversation>")), "MoveNext");
                 var schedule = Method(plugin, "ScheduleCrestDoorOffering");
                 var selection = Method(plugin, "CrestConversationOfferingCurrent");

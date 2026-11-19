@@ -1,11 +1,15 @@
+param([string]$ProductPath)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 is required.' }
 $project = Split-Path $PSScriptRoot -Parent
 $game = Split-Path $project -Parent
 $out = Join-Path $project ('build/crest-state-native-il-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $null = New-Item -ItemType Directory -Path $out
+if (-not $ProductPath) { $ProductPath = Join-Path $project 'build/EtgMultiplayerMod.dll' }
+$ProductPath = [IO.Path]::GetFullPath($ProductPath)
+if (-not (Test-Path -LiteralPath $ProductPath -PathType Leaf)) { throw "Product candidate missing: $ProductPath" }
 $inputs = @((Join-Path $game 'EtG_Data/Managed/Assembly-CSharp.dll'),
-    (Join-Path $project 'build/EtgMultiplayerMod.dll'), (Join-Path $game 'BepInEx/core/Mono.Cecil.dll'),
+    $ProductPath, (Join-Path $game 'BepInEx/core/Mono.Cecil.dll'),
     (Join-Path $PSScriptRoot 'CrestStateNativeIlTests.cs'), $PSCommandPath)
 foreach ($input in $inputs) { Copy-Item -LiteralPath $input -Destination $out }
 $inputs | ForEach-Object {
