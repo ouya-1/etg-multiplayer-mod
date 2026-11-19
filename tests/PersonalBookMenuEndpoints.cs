@@ -1,5 +1,3 @@
-using System.Collections;
-using System.Collections.Generic;
 using UnityEngine;
 
 public partial class AmmonomiconController
@@ -14,16 +12,17 @@ public partial class AmmonomiconController
     public AmmonomiconPageRenderer ImpendingRightPageRenderer { get { return m_ImpendingRightPageManager; } }
     public AmmonomiconInstanceManager Ammonomicon = new AmmonomiconInstanceManager();
     private void ForceTerminateClosing() { m_isClosing = false; }
-    private IEnumerator HandleQueuedUnlocks_CR(List<object> entries)
-    {
-        HandlingQueuedUnlocks = true;
-        foreach (object entry in entries)
-        {
-            Object.Instantiate((Object)new GameObject(), new Vector3(), Quaternion.identity);
-            yield return null;
-        }
-        HandlingQueuedUnlocks = false;
-    }
+}
+public class EncounterDatabaseEntry { }
+public static class BraveResources { public static Object Load(string path) { return new GameObject(); } }
+public class AppearedInTheGungeonController : Component
+{
+    public void Appear(EncounterDatabaseEntry entry) { }
+    public void ShwoopClosed() { }
+}
+public partial class GameManager
+{
+    public void AcknowledgeKnownTrackable(EncounterDatabaseEntry entry) { }
 }
 public class AmmonomiconInstanceManager : MonoBehaviour { }
 public class AmmonomiconPageRenderer : MonoBehaviour

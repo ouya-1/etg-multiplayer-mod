@@ -87,7 +87,7 @@ $generated = $header + "`nnamespace EtgMultiplayer { public partial class EtgMul
 $nativeMembers = [ordered]@{
     GameManager = @('PauseRaw', 'DoGameOver')
     AmmonomiconController = @('OpenAmmonomicon', 'OpenAmmonomiconToTrackable', 'OpenInternal',
-        'HandleOpenAmmonomicon', 'HandleQueuedUnlocks', 'HandleQueuedUnlocks_CR', 'CloseAmmonomicon',
+        'HandleOpenAmmonomicon', 'GetAnimationLength', 'HandleQueuedUnlocks', 'HandleQueuedUnlocks_CR', 'CloseAmmonomicon',
         'ForceTerminateClosing', 'HandleCloseMotion', 'HandleCloseAmmonomicon', 'TurnToNextPage',
         'TurnToPreviousPage', 'HandleTurnToNextPage', 'HandleTurnToPreviousPage', 'SetQueuedTransition', 'MakeImpendingCurrent')
     AmmonomiconInstanceManager = @('Close', 'Open', 'OpenDeath', 'InvariantWait', 'HandleOpenAmmonomicon', 'HandleOpenAmmonomiconDeath')

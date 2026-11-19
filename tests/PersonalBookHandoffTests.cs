@@ -205,6 +205,25 @@ namespace EtgMultiplayer
             Check(!book.IsOpen && !book.IsClosing, "ordinary close still completes its native animation");
         }
 
+        private static void NativeAnimationBoundaries()
+        {
+            foreach (bool shortAnimation in new[] { false, true })
+                foreach (float scale in new[] { 1f, 0.5f })
+                {
+                    Fresh("host", false);
+                    AmmonomiconController book = AmmonomiconController.Instance;
+                    Check(book.OpenAnimationFrames.Count > 23, "fixture supplies native short-animation frame ranges");
+                    book.OpenAnimationFrames[3].frameTime = 0.15f;
+                    AccessTools.Field(typeof(AmmonomiconController), "GLOBAL_ANIMATION_SCALE").SetValue(book, scale);
+                    GameManager.Options.HasEverSeenAmmonomicon = shortAnimation;
+                    book.OpenAmmonomicon(false, false);
+                    StepBook(book, 35);
+                    Check(book.IsOpen && !book.IsOpening
+                        && ReferenceEquals(book.lastFrame, book.OpenAnimationFrames[book.OpenAnimationFrames.Count - 1]),
+                        "native full and short opening complete with per-frame durations and scale " + shortAnimation + "/" + scale);
+                }
+        }
+
         public static int Main(string[] arguments)
         {
             try
@@ -216,7 +235,7 @@ namespace EtgMultiplayer
                     prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PersonalPauseLevelPrefix"));
                 harmony.Patch(AccessTools.Method(typeof(GameUIRoot), "HidePauseMenu"),
                     postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PersonalPauseHiddenPostfix"));
-                HandoffCases(true); HandoffCases(false); BoundaryCases();
+                NativeAnimationBoundaries(); HandoffCases(true); HandoffCases(false); BoundaryCases();
                 Console.WriteLine("PERSONAL_BOOK_HANDOFF checks=" + checks + " failures=0 nativeUnity=false");
                 return 0;
             }

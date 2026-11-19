@@ -203,6 +203,7 @@ public partial class AmmonomiconController : MonoBehaviour
     public readonly Dictionary<AmmonomiconPageRenderer.PageType, AmmonomiconPageRenderer> cache =
         new Dictionary<AmmonomiconPageRenderer.PageType, AmmonomiconPageRenderer>();
     public int frameWrites;
+    public AmmonomiconFrameDefinition lastFrame;
     public bool IsOpen { get { return m_isOpen; } }
     public bool IsOpening { get { return m_isOpening; } }
     public bool IsClosing { get { return m_isClosing; } }
@@ -216,8 +217,7 @@ public partial class AmmonomiconController : MonoBehaviour
     public float CoreY { get { return m_AmmonomiconBase.transform.Find("Core").GetComponent<dfPanel>().RelativePosition.y; } }
     private static List<AmmonomiconFrameDefinition> Frames(int count)
     { List<AmmonomiconFrameDefinition> frames = new List<AmmonomiconFrameDefinition>(); for (int index = 0; index < count; index++) frames.Add(new AmmonomiconFrameDefinition()); return frames; }
-    private void SetFrame(AmmonomiconFrameDefinition frame) { frameWrites++; }
-    private float GetAnimationLength(List<AmmonomiconFrameDefinition> frames) { return frames.Count * 0.1f; }
+    private void SetFrame(AmmonomiconFrameDefinition frame) { frameWrites++; lastFrame = frame; }
     private AmmonomiconPageRenderer LoadPageUIAtPath(string path, AmmonomiconPageRenderer.PageType pageType, bool isPreCache, bool isVictory)
     { return LoadPageUIAtPath(path, pageType); }
     private AmmonomiconPageRenderer LoadPageUIAtPath(string path, AmmonomiconPageRenderer.PageType pageType)

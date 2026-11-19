@@ -29,6 +29,7 @@ namespace UnityEngine
             if (!components.TryGetValue(typeof(T), out value)) { value = new T { gameObject = this }; components.Add(typeof(T), value); }
             return (T)value;
         }
+        public T GetComponentInChildren<T>() where T : Component, new() { return GetComponent<T>(); }
     }
     public class Component : Object
     {
@@ -129,7 +130,7 @@ public class dfControl : Component
     public T AddControl<T>() where T : dfControl, new() { return new T(); }
     public void AddControl(dfControl control) { }
 }
-public class dfPanel : dfControl { }
+public class dfPanel : dfControl { public void BringToFront() { } }
 public class dfLabel : dfControl
 {
     public object Font, ShadowOffset, TextAlignment, Pivot;
@@ -209,11 +210,14 @@ public class GungeonActions
     public InputAction MenuSelectAction = new InputAction(), InteractAction = new InputAction(), GunQuickEquipAction = new InputAction();
     public InputAction GunUpAction = new InputAction(), GunDownAction = new InputAction(), Down = new InputAction(), Up = new InputAction(), Left = new InputAction(), Right = new InputAction();
     public InputDevice Device;
+    public bool AnyActionPressed() { return EquipmentMenuAction.pressed || PauseAction.pressed || CancelAction.pressed || MenuSelectAction.pressed; }
 }
 public class BraveInput
 {
     public static BraveInput instance = new BraveInput();
     public static BraveInput PlayerlessInstance { get { return instance; } }
+    public static BraveInput PrimaryPlayerInstance { get { return instance; } }
+    public static BraveInput SecondaryPlayerInstance { get { return instance; } }
     public GungeonActions ActiveActions = new GungeonActions();
     public bool keyboard = true;
     public int flushes;

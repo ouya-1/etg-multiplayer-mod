@@ -36,4 +36,13 @@
 
 旧菜单入口 `tests/test_personal_menu_input.ps1` 加载完整 PersonalBook 产品类，但新增原生依赖使用明确端点，仅保旧菜单回归兼容；生命周期结论必须来自专属夹具。`tests/test_personal_pause_static.py` 同步公共交接函数位置。
 
-全部执行结论为 **NOT_RUN**，完整产品编译和独立静核也待主控分派。未使用 WINDOW。未生成测试输出或二进制，无本轮运行产物需要清理。
+## 首轮执行失败与夹具修正
+
+独立执行者对 `236672bc` 的原失败保留：Book 编译 0，21 条 PASS 后 `HandleOpenAmmonomicon.MoveNext` 越界，属于 INFRA；旧 Menu 编译 0，安装 Book Harmony 时 InvalidProgramException，0 条业务检查；Book 九负控和 Menu 两加载/清层负控未跑，静态 17 项通过。原证据位于集成树 `evidence-five-sync-20261119/book/verification-236672bc.md`，本工作者未改写。
+
+本次仅修夹具：
+
+- Book 删除 `frames.Count * 0.1f` 的总时长替身，改为提取原生 `GetAnimationLength`：逐帧累加 `frameTime * GLOBAL_ANIMATION_SCALE`，与开书中的累计帧阈值一致。原乘法和浮点逐项加法的舍入差可使最后一次阈值先于伪造总时长，导致多取一帧。保留 24 个开帧，满足原生短动画 `[0,9)` 与 `[23,Count)` 两段；scale 默认 1 与原生字段一致，frameTime=0.1 是夹具数据，不冒充资源值。新增长/短动画及非均匀 frameTime、scale=0.5 的完成用例。
+- Menu 删除合成的 `foreach/yield` queuedUnlock 端点，改为提取完整原生 `HandleQueuedUnlocks_CR`，与 Book 专属夹具使用相同迭代器形态及分配调用点；资源/卡片行为仍为端点。旧端点源码已有实例字段读写，因此不把“缺 owner”当成已证实根因；新增安装前的真实生成 owner 字段检查。原 foreach 产生的 finally/迭代器控制流与原生 for 不同，改用原方法消除该夹具差异，保留完整产品安装及业务逻辑；精确 InvalidProgram IL 归因及修正效果仍待独立执行，不能仅凭改源码报通过。
+
+本次修正 **未编译、未执行测试**；产品源码未变。完整产品编译和独立静核仍按主控分派。未使用 WINDOW，未生成运行产物，未触碰已拒清理的旧输出。
