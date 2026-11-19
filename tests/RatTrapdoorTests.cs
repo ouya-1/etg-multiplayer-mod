@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using Dungeonator;
 using HarmonyLib;
@@ -14,6 +15,9 @@ namespace EtgMultiplayer
         private bool sessionStarted, IsClient;
         private byte mySlot;
         private uint environmentRequestCounter;
+        private Guid wireSessionId = Guid.NewGuid();
+        private uint sessionEpoch = 1;
+        private int myFloor = 1;
         private const byte ProtocolRevision = 255, EnvironmentAckApplied = 1, EnvironmentAckBusy = 3;
         private readonly List<byte[]> outgoing = new List<byte[]>();
         private bool EnvironmentSceneReady() { return true; }
@@ -140,13 +144,29 @@ namespace EtgMultiplayer
             Tick(client); Tick(client);
             Check(client.Door.FixtureTexture.uploads == uploads && Take(client).Count == 0,
                 "stationary client neither uploads texture nor sends digging requests");
+            host.Select(); host.Door.OnNearbyExplosion(new Vector3(12, 12, 0));
             client.Select(); client.Door.OnNearbyExplosion(new Vector3(12, 12, 0));
+            Check(Take(client).Count == 0 && client.Door.RevealPercentage == 0f && host.Door.RevealPercentage == 0.125f,
+                "replayed host explosion never emits a new trapdoor request");
+            pendingPlayerExplosionSource = CapturePlayerExplosionSource(new Projectile { Owner = client.Manager.PrimaryPlayer });
+            IEnumerator explosion = ExplosionCallbackEndpoint(client.Door);
+            PlayerExplosionIteratorPostfix(ref explosion);
+            Check(explosion.MoveNext() && activePlayerExplosionSource == null,
+                "existing player explosion scope is released at the yield endpoint");
+            Check(!explosion.MoveNext() && activePlayerExplosionSource == null,
+                "existing player explosion scope resumes and restores around the trapdoor callback");
             DeliverRequests(host, Take(client));
-            Check(host.Door.RevealPercentage == 0.125f, "client explosion uses the host native radius and increment");
+            Check(host.Door.RevealPercentage == 0.25f, "a separate local player explosion adds one native increment after the host explosion");
             client.Select(); client.Door.OnBlank();
             host.Manager.PrimaryPlayer.CurrentRoom = new RoomHandler(new CellArea(new IntVector2(50, 50), new IntVector2(5, 5)));
             DeliverRequests(host, Take(client));
             Check(host.Door.RevealPercentage == 0.3f, "client blank retains its own room despite the host being elsewhere");
+        }
+
+        private static IEnumerator ExplosionCallbackEndpoint(ResourcefulRatMinesHiddenTrapdoor door)
+        {
+            yield return null;
+            door.OnNearbyExplosion(new Vector3(12, 12, 0));
         }
 
         private static void RemoteDigCompletesReveal()

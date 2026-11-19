@@ -4,7 +4,7 @@ param(
     [string]$GameDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
     [string]$DecompiledDirectory,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('none', 'dirty-not-cleared', 'drop-client-dig', 'skip-client-open', 'local-cluster-origin')]
+    [ValidateSet('none', 'dirty-not-cleared', 'drop-client-dig', 'skip-client-open', 'local-cluster-origin', 'replayed-explosion-reported')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -64,12 +64,26 @@ foreach ($name in $nativeMethods.Keys) {
     $generated += "}`n"
     if ($name -eq 'Dungeon') { $generated += "}`n" }
 }
-$productFiles = @('EtgMultiplayerRatTrapdoor.cs', 'EtgMultiplayerRatTrapdoorState.cs', 'EtgMultiplayerRatTrapdoorWire.cs')
+$explosionSource = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerPlayerExplosionDamage.cs') 'EtgMultiplayerPlugin'
+$generated += "`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n"
+foreach ($name in @('PlayerExplosionSource', 'pendingPlayerExplosionSource', 'activePlayerExplosionSource',
+    'CapturePlayerExplosionSource', 'PlayerExplosionIteratorPostfix', 'PlayerExplosionSourceCurrent')) {
+    $members = @($explosionSource.Members | Where-Object {
+        if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+            @($_.Declaration.Variables | Where-Object { $_.Identifier.ValueText -ceq $name }).Count -gt 0
+        } else { $_.Identifier.ValueText -ceq $name }
+    })
+    if ($members.Count -ne 1) { throw "Existing explosion source member missing or ambiguous: $name" }
+    $generated += $members[0].ToString() + "`n"
+}
+$generated += "}}`n"
+$productFiles = @('EtgMultiplayerRatTrapdoor.cs', 'EtgMultiplayerRatTrapdoorState.cs', 'EtgMultiplayerRatTrapdoorWire.cs', 'EtgMultiplayerScopedNativeIterator.cs')
 $mutations = @{
     'dirty-not-cleared' = @('EtgMultiplayerRatTrapdoor.cs', 'RatBlendDirty.SetValue(door, false);', ';', 'FAIL native upload clears dirty so idle digging never reuploads')
     'drop-client-dig' = @('EtgMultiplayerRatTrapdoor.cs', 'binding.Digs[pixel] = amount + __2;', ';', 'FAIL client native movement submits digging rather than only host state')
     'skip-client-open' = @('EtgMultiplayerRatTrapdoorState.cs', 'try { door.Open(); }', 'try { }', 'FAIL authoritative open replays the complete native three-room creation')
     'local-cluster-origin' = @('EtgMultiplayerRatTrapdoorState.cs', 'ratTrapdoorReplay = state;', 'ratTrapdoorReplay = new RatTrapdoorMessage { TargetX = GameManager.Instance.Dungeon.data.Width + 6 };', 'FAIL runtime cluster uses the host origin even with wider client dungeon data')
+    'replayed-explosion-reported' = @('EtgMultiplayerRatTrapdoor.cs', 'if (!plugin.PlayerExplosionSourceCurrent(activePlayerExplosionSource)) return false;', ';', 'FAIL replayed host explosion never emits a new trapdoor request')
 }
 Assert-NoReparseAncestors $output
 $null = New-Item -ItemType Directory -Path $output
@@ -83,6 +97,7 @@ $result = [ordered]@{
     compileSuccess = $false; testExit = $null; cleanup = 'NOT_RUN'; window = 'NOT_USED'
     expectedFailure = if ($NegativeControl -eq 'none') { $null } else { $mutations[$NegativeControl][3] }
     nativeMethods = $nativeMethods; nativeUnityExecution = $false; realHarmony = $true
+    explosionBoundary = 'Client reports require the existing PlayerExplosionSourceCurrent(activePlayerExplosionSource). The fixture extracts the actual capture/current/iterator factory methods and compiles ScopedNativeIterator unchanged. A yielding callback endpoint verifies source lifetime and report filtering; full Exploder and Rocket landing are statically traced, not executed by this fixture. Unattributed client callbacks do not add reveal; host native explosions still run normally.'
     boundary = 'Complete listed native methods are extracted at execution, including LateUpdate/SoftUpdateRadius/Open/AddRuntimeRoomCluster/Interact. Only NoInlining attributes are added; Roslyn compiles the native ref locals without rewriting business branches. Product hooks execute through the actual installer. Room array allocation, three authored prototypes and exits, pitfall assignments and native key branches run. Tilemap rendering, room decoration/population, facewall callback, pathfinder, minimap, input, texture upload, coroutine wait and animation are endpoints. Waits are stepped manually, not timed. DoorLock synchronization is outside this fixture; native NORMAL and personal bitten-key consumption are checked separately from state replay. Network is explicit packet delivery: shared ingress/ACK/retry/queue/envelope and real Steam are not executed, so packet loss recovery and floor isolation still require integration checks. Chunk reorder/duplicate and late binding recovery run through the product mirror. Repeated snapshots and delta masks use byte precision for rendering while host reveal threshold retains native floats. No Unity, multi-process play, frame-rate or pixel acceptance.'
 }
 try {

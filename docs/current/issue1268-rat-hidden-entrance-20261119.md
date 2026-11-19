@@ -15,7 +15,9 @@
 
 固定既有 `0x7D` / environment kind **19**，不更改TransportPolicy，不假定可靠。compat323由主控统一处理。本分支未触碰Environment、Floors、Mod、Protocol、World、Session或短状态。基线BigShotgun已使用kind18，RatMaze分配由主控协调。
 
-客机仍执行真实UpdatePlayerPositions的所有业务条件和dustup，截获SoftUpdateRadius参数，把同像素非负增量合并，每0.1秒按最多128项提交；一次1064字节，含原40字节头。客户端不自行推进权威遮罩/Reveal/Open。原生UpdateGoopedCells在独立本地采样颜色数组运行，已见goop按256个4×4单元压成32字节请求；主机合并白色像素。blank/explosion使用独立事务请求。主机自己的原生挖掘、goop、blank/explosion保持原调用路径。
+客机仍执行真实UpdatePlayerPositions的所有业务条件和dustup，截获SoftUpdateRadius参数，把同像素非负增量合并，每0.1秒按最多128项提交；一次1064字节，含原40字节头。客户端不自行推进权威遮罩/Reveal/Open。原生UpdateGoopedCells在独立本地采样颜色数组运行，已见goop按256个4×4单元压成32字节请求；主机合并白色像素。blank与有本地玩家来源的explosion使用独立事务请求。主机自己的原生挖掘、goop、blank/explosion保持原调用路径。
+
+**爆炸来源修正（静态发现，未执行）：** 首个实现的客户端OnNearbyExplosion无差别上报存在真实重复路径。`RocketSync.ApplyRocketLanding`在客机复制ExplosionData并为本地玩家伤害调用真实Exploder；原生HandleExplosion在yield之后无条件遍历AllRatTrapdoors，故damage=0也不能防回调。环境Break重放也可能在同步replayingEnvironment标记复位后才到该回调；不能只在回调检查这个短标记。现入口复用 `PlayerExplosionSourceCurrent(activePlayerExplosionSource)`，只允许已由现役PlayerExplosionDamage记录的本地玩家弹药爆炸上报（ExplosiveModifier、MatterAntimatter、CerebralBore）；该来源经ScopedNativeIterator穿过yield。主机Rocket/世界爆炸回放无此来源，客户端既不自行加揭示也不上报；其结果跟随主机state。普通敌爆炸和远端弹药表现路径仅SpawnVFX，不调用Exploder。两个不同的主机/本地玩家爆炸仍各加一次，不按空间/时间窗口吞并。未归属到现役来源记录的客户端独有爆炸不据此宣称覆盖，仍需专项溯源；本轮没有新增爆炸归属框架。
 
 主机继续执行原生阈值、GraduallyReveal、锁和Open。遮罩按16块×256像素编码，每像素两字节：红色揭示值、原goop的G/B值；A恒为原生1。红值最多半个byte量化误差，**只有渲染镜像量化**，主机阈值仍用原生float。状态包552字节，含Reveal、锁显示、Open、主机三房原点；仅变化块按0.1秒发布。另每轮完整快照每tick最多2块，16块发完等3秒重播；丢块由后续快照恢复。每块独立seq处理重复/乱序，元数据保留最新seq。客机同一tick最多一次纹理上传，不因重复包重复Apply。
 
@@ -59,8 +61,9 @@ pwsh -NoProfile -File tests/test_rat_trapdoor.ps1 -SourceDirectory src -Negative
 pwsh -NoProfile -File tests/test_rat_trapdoor.ps1 -SourceDirectory src -NegativeControl drop-client-dig -OutputDirectory "$env:TEMP/etgm-rat-trapdoor-dig-20261119"
 pwsh -NoProfile -File tests/test_rat_trapdoor.ps1 -SourceDirectory src -NegativeControl skip-client-open -OutputDirectory "$env:TEMP/etgm-rat-trapdoor-open-20261119"
 pwsh -NoProfile -File tests/test_rat_trapdoor.ps1 -SourceDirectory src -NegativeControl local-cluster-origin -OutputDirectory "$env:TEMP/etgm-rat-trapdoor-origin-20261119"
+pwsh -NoProfile -File tests/test_rat_trapdoor.ps1 -SourceDirectory src -NegativeControl replayed-explosion-reported -OutputDirectory "$env:TEMP/etgm-rat-trapdoor-explosion-20261119"
 ```
 
-夹具运行时直接读取主仓decompiled方法，用Roslyn编译原生ref-local语法，不手抄业务分支。原生LateUpdate/挖掘/blank/explosion/goop/渐显/Open/三房创建/房间出口连通/坑洞/延迟落坑/Interact实际进入真实Harmony installer。覆盖主机原生挖掘、客机独自挖到揭示、客机goop、主机异房的客机blank、两种钥匙分支、动态三房坐标、重复/乱序/迟到与dirty停挖；4个负控应分别命中脚本登记的FAIL标签。
+夹具运行时直接读取主仓decompiled方法，用Roslyn编译原生ref-local语法，不手抄业务分支。原生LateUpdate/挖掘/blank/explosion/goop/渐显/Open/三房创建/房间出口连通/坑洞/延迟落坑/Interact实际进入真实Harmony installer。覆盖主机原生挖掘、客机独自挖到揭示、客机goop、主机异房的客机blank、两种钥匙分支、动态三房坐标、重复/乱序/迟到与dirty停挖；5个负控应分别命中脚本登记的FAIL标签。爆炸夹具提取现役CapturePlayerExplosionSource/PlayerExplosionIteratorPostfix/PlayerExplosionSourceCurrent及原ScopedNativeIterator，检查来源跨yield保存/恢复、无来源回调不上传及独立本地玩家爆炸仍上传；yield回调本身是endpoint，没有在该夹具执行完整Rocket/Exploder。
 
 UI/GPU/材质渲染、原型房间内容填充、灯光/facewall、pathfinder、动画、协程等待是endpoint；没有像素/时序判定。夹具的网络是显式传包，**没有执行共享Environment队列/事务账本/ACK/世界信封、DoorLock网络扣款或真实Steam**。主控接线仍需集成编译及独立静核，必要补接线验证；不将本夹具当真实双端或网络无丢失证明。本次未生成测试输出，清理不适用。

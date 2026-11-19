@@ -141,9 +141,11 @@ public class PlayerController : UnityEngine.Object
     public void ForceFall() { falls++; }
     public void RemovePassiveItem(int id) { passiveItems.RemoveAll(item => item.PickupObjectId == id); }
 }
+public class Projectile { public object Owner; }
 public class GameManager
 {
     public static GameManager Instance;
+    public static bool HasInstance { get { return Instance != null; } }
     public Dungeon Dungeon = new Dungeon();
     public bool IsLoadingLevel;
     public PlayerController PrimaryPlayer = new PlayerController();

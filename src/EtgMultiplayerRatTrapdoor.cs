@@ -178,6 +178,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !plugin.IsClient) return true;
+            if (!plugin.PlayerExplosionSourceCurrent(activePlayerExplosionSource)) return false;
             if ((__instance.transform.position.XY() + new Vector2(2f, 2f) - __0.XY()).sqrMagnitude
                 < __instance.ExplosionReactDistance * __instance.ExplosionReactDistance)
                 plugin.SendRatTrapdoorRequest(plugin.BindRatTrapdoor(__instance), new RatTrapdoorMessage {
