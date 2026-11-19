@@ -458,7 +458,7 @@ namespace EtgMultiplayer
     }
 
     // P4 (plan 10.5): the checkpoint channel is Reliable (opcode 0x0E is a Bulk/Reliable row), so on
-    // the Sockets backend a chunk that does not make it inside the connection is retransmitted by
+    // either Steam backend a chunk that does not make it inside the connection is retransmitted by
     // the SDK itself.  Re-sending the whole checkpoint from a timer is then exactly the kind of
     // duplicate transport retry the plan allows to drop: it costs bandwidth and the receiver has to
     // re-verify every duplicate byte. The application keeps the first pass and UDP retries;
