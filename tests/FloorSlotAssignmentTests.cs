@@ -93,6 +93,8 @@ namespace EtgMultiplayer
         private uint clientHostResumeCompletedEpoch, clientRecoveryCompletedEpoch, sessionEpoch;
         private int myFloor, lastFollowedFloor, sessionSeedCache, blankTransactionCounter, hostFloorCounter;
         private bool RatMazeBaselineReady { get { return true; } }
+        private int ratMazeRecoveryResets;
+        private void ResetRatMazeRecoveryBaseline() { ratMazeRecoveryResets++; }
         private byte mySlot, lastSentIdentity;
         private Guid participantId = new Guid("11111111-2222-3333-4444-555555555555");
         private Guid wireSessionId, localIncarnationId;
@@ -269,12 +271,14 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin p = NewClient(); Clock(5); p.AcceptSlotAssignment(p.Slot());
             Check(p.mySlot == 1 && p.wireSessionId == WireA && p.clientFloorWait == null && p.clientTeamEntryGranted,
                 "normal SlotAssign first does not invent a waiter");
+            Check(p.ratMazeRecoveryResets == 1, "first SlotAssign requests one fresh maze baseline");
             Clock(10); p.ReceiveDescriptor(Descriptor()); FloorDescriptor waiter = p.clientFloorWait;
             Check(p.ClientFloorWaitMatches() && p.clientFloorWaitStartedAt == 10 && p.revivalClears == 4,
                 "normal descriptor captures assigned identity exactly once");
             Clock(11); p.ReceiveDescriptor(Descriptor()); p.AcceptSlotAssignment(p.Slot());
             Check(p.clientFloorWait == waiter && p.clientFloorWaitStartedAt == 10 && p.revivalClears == 4,
                 "normal same-generation and SlotAssign repeats do not restart waiter");
+            Check(p.ratMazeRecoveryResets == 1, "ordinary SlotAssign repeats do not reset maze baseline");
             p.TickExplicitFloor(0); Check(GameManager.Instance.NativeLoads == 0 && p.sent.Count == 0,
                 "normal missing host snapshot cannot load or publish Ready");
             p.fixtureSnapshotReady = true; CompleteThroughTick(p, "normal order");
@@ -355,11 +359,13 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin p = NewClient(); p.AcceptSlotAssignment(p.Slot()); Clock(10); p.ReceiveDescriptor(Descriptor());
             FloorDescriptor waiter = p.clientFloorWait;
             Clock(20); p.AcceptSlotAssignment(p.Slot(1, WireA, 8));
+            Check(p.ratMazeRecoveryResets == 2, "changed binding requests another fresh maze baseline");
             Check(p.localOriginBinding == 8 && p.recoveryBarriers == 2 && p.rotations == 2
                 && p.clientFloorWait == waiter && p.clientFloorWaitWire == WireA && p.clientFloorWaitSlot == 1
                 && p.clientFloorWaitStartedAt == 10 && p.revivalClears == 4,
                 "later same-wire binding change keeps its existing recovery side effects, not a new continuation");
             Clock(30); p.AcceptSlotAssignment(p.Slot(1, WireB, 9)); p.ReceiveDescriptor(Descriptor());
+            Check(p.ratMazeRecoveryResets == 3, "changed wire requests another fresh maze baseline");
             Check(p.wireSessionId == WireB && p.clientFloorWaitWire == WireA && !p.ClientFloorWaitMatches()
                 && !p.ClientFloorWaitAllowsReady() && p.clientFloorWait == waiter && p.clientFloorWaitStartedAt == 10,
                 "later wire/binding change cannot heal an old waiter or same-generation descriptor");

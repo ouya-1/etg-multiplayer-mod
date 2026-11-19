@@ -29,8 +29,8 @@ foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp
 $scratch = [Collections.Generic.List[string]]::new()
 $report = [ordered]@{
     status = 'NOT_RUN'; sourceRoot = $SourceRoot; sourceHead = (git -C $SourceRoot rev-parse HEAD)
-    nativeRoot = $NativeRoot; output = $Out; nativeUnity = $false; realHarmony = $true
-    boundaries = 'Actual complete native SystemController and native answer, partner warp and journal cache methods; modeled geometry, physics, transport, native readiness and personal restore. No Unity, Steam, UDP, pixel or full-product compile acceptance.'
+    fixtureRoot = $PSScriptRoot; nativeRoot = $NativeRoot; output = $Out; nativeUnity = $false; realHarmony = $true
+    boundaries = 'Actual complete native SystemController and native answer, partner warp and journal cache methods; verbatim ResetCurrentClientForReconnect, ClientRecoveryBlocked, AcceptWireSession and SlotAssign branch from SourceRoot. Geometry, physics, transport, dispatcher admission/lastRx, recovery dependencies and personal restore are modeled. No Unity, Steam, UDP, pixel or full-product compile acceptance.'
     cases = [Collections.Generic.List[object]]::new(); cleanup = 'NOT_RUN'; error = $null
 }
 function Read-Source([string]$Root, [string]$Relative) {
@@ -81,6 +81,22 @@ try {
     $inputProduct = Read-Source $SourceRoot 'src/EtgMultiplayerRatMazeInput.cs'
     $floorText = Read-Source $SourceRoot 'src/EtgMultiplayerFloors.cs'
     $floor = Extract-Methods $floorText @('ResourcefulRatSolutionPrefix', 'IsFloorDescriptorPacket', 'LoadCustomLevelHook')
+    $reconnectText = Read-Source $SourceRoot 'src/EtgMultiplayerReconnect.cs'
+    $reconnect = Extract-Methods $reconnectText @('ResetCurrentClientForReconnect')
+    $reconnectTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($reconnectText)
+    $recoveryBlocked = @($reconnectTree.GetRoot().DescendantNodes() | Where-Object {
+        $_.GetType().Name -eq 'PropertyDeclarationSyntax' -and $_.Identifier.ValueText -eq 'ClientRecoveryBlocked'
+    })
+    if ($recoveryBlocked.Count -ne 1) { throw 'ClientRecoveryBlocked property not unique.' }
+    $acceptWire = Extract-Methods (Read-Source $SourceRoot 'src/EtgMultiplayerIdentity.cs') @('AcceptWireSession')
+    $packetHandler = Extract-Methods (Read-Source $SourceRoot 'src/EtgMultiplayerSession.cs') @('HandlePacket')
+    $sessionTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText("class Projection {`n" + $packetHandler + "`n}")
+    $slotBranches = @($sessionTree.GetRoot().DescendantNodes() | Where-Object {
+        $_.GetType().Name -eq 'IfStatementSyntax' -and $_.Condition.ToString() -ceq 'type == MsgSlotAssign'
+    })
+    if ($slotBranches.Count -ne 1) { throw 'SlotAssign branch not unique.' }
+    $slotBranch = $slotBranches[0].ToString()
+    $resetBaseline = Extract-Methods $product @('ResetRatMazeRecoveryBaseline')
     $native = Native-NoInline (Read-Source $NativeRoot 'ResourcefulRatMazeSystemController.cs')
     $gameMembers = Native-NoInline (Extract-Methods (Read-Source $NativeRoot 'GameManager.cs') @('GetResourcefulRatSolution'))
     $gameTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Source $NativeRoot 'GameManager.cs'))
@@ -94,9 +110,13 @@ try {
         'CheckSemaphore', 'GetAmmonomiconFullEntry', 'HandleLongDescSuffix', 'ClearCache'))
     Write-Scratch 'Native.cs' ($native + "`npublic partial class GameManager { $gameMembers }`n" +
         "public partial class PlayerController { $playerMembers }`npublic partial class JournalEntry { $journalMembers }")
-    Write-Scratch 'Fixture.cs' (Read-Source $SourceRoot 'tests/RatMazeAuthorityFixture.cs')
-    Write-Scratch 'Tests.cs' (Read-Source $SourceRoot 'tests/RatMazeAuthorityTests.cs')
-    Write-Scratch 'InputTests.cs' (Read-Source $SourceRoot 'tests/RatMazeInputTests.cs')
+    Write-Scratch 'Fixture.cs' (Read-Source $PSScriptRoot 'RatMazeAuthorityFixture.cs')
+    Write-Scratch 'Tests.cs' (Read-Source $PSScriptRoot 'RatMazeAuthorityTests.cs')
+    Write-Scratch 'InputTests.cs' (Read-Source $PSScriptRoot 'RatMazeInputTests.cs')
+    Write-Scratch 'ReconnectFixture.cs' (Read-Source $PSScriptRoot 'RatMazeReconnectFixture.cs')
+    Write-Scratch 'ReconnectTests.cs' (Read-Source $PSScriptRoot 'RatMazeReconnectTests.cs')
+    Write-Scratch 'RecoveryDependencies.cs' ('using System; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { ' +
+        $recoveryBlocked[0].ToString() + "`n" + $acceptWire + ' } }')
     Write-Scratch 'Wire.cs' (Read-Source $SourceRoot 'src/EtgMultiplayerRatMazeWire.cs')
     Write-Scratch 'InputWire.cs' (Read-Source $SourceRoot 'src/EtgMultiplayerRatMazeInputWire.cs')
     foreach ($name in @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll', 'HarmonyXInterop.dll')) {
@@ -140,16 +160,30 @@ try {
         $variants += [pscustomobject]@{ name = 'negative-native-occlusion-capture';
             code = $product.Replace('plugin.ratMazeNativeOcclusion = true;', 'plugin.ratMazeNativeOcclusion = false;');
             floor = $floor; case = 'Occlusion'; negative = $true }
+        $variants += [pscustomobject]@{ name = 'miss-clear-frame';
+            code = $product.Replace($resetBaseline, $resetBaseline.Replace('ratMazeFrame = null;', ''));
+            floor = $floor; case = 'ShortReconnect'; negative = $true }
+        $variants += [pscustomobject]@{ name = 'miss-connection-reset'; code = $product; floor = $floor;
+            reconnect = $reconnect.Replace('ResetRatMazeRecoveryBaseline();', '');
+            case = 'ShortReconnect'; negative = $true }
+        $variants += [pscustomobject]@{ name = 'miss-slot-reset'; code = $product; floor = $floor;
+            slot = $slotBranch.Replace('ResetRatMazeRecoveryBaseline();', ';');
+            case = 'ShortReconnect'; negative = $true }
     }
     foreach ($variant in $variants) {
         Write-Scratch 'Product.cs' $variant.code
         $inputVariant = if ($variant.PSObject.Properties.Name -contains 'input') { $variant.input } else { $inputProduct }
         Write-Scratch 'InputProduct.cs' $inputVariant
+        $reconnectVariant = if ($variant.PSObject.Properties.Name -contains 'reconnect') { $variant.reconnect } else { $reconnect }
+        $slotVariant = if ($variant.PSObject.Properties.Name -contains 'slot') { $variant.slot } else { $slotBranch }
+        Write-Scratch 'ReconnectProduct.cs' ('using System; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { ' +
+            $reconnectVariant + "`nprivate void AcceptMazeSlotAssignment(byte[] data) { byte type = data[4];`n" + $slotVariant + "`n} } }")
         Write-Scratch 'Floor.cs' ("using System; using System.Text; using Dungeonator; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { " + $variant.floor + ' } }')
         $executable = Join-Path $Out ($variant.name + '.exe'); $scratch.Add($executable)
         $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-',
             '/r:System.dll', '/r:System.Core.dll', ('/r:' + (Join-Path $Out '0Harmony.dll')), ('/out:' + $executable))
-        foreach ($file in @('Native.cs', 'Fixture.cs', 'Tests.cs', 'InputTests.cs', 'Wire.cs', 'InputWire.cs', 'Product.cs', 'InputProduct.cs', 'Floor.cs')) { $arguments += Join-Path $Out $file }
+        foreach ($file in @('Native.cs', 'Fixture.cs', 'Tests.cs', 'InputTests.cs', 'Wire.cs', 'InputWire.cs', 'Product.cs', 'InputProduct.cs', 'Floor.cs',
+            'ReconnectFixture.cs', 'ReconnectTests.cs', 'RecoveryDependencies.cs', 'ReconnectProduct.cs')) { $arguments += Join-Path $Out $file }
         $entry = [ordered]@{ name = $variant.name; negative = $variant.negative; compileExit = $null; testExit = $null }
         $report.cases.Add($entry)
         $entry.compileExit = Run-Child (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') $arguments ($variant.name + '-compile.txt')

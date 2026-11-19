@@ -116,6 +116,9 @@ namespace EtgMultiplayer
             client.Plugin.TickRatMaze(1f);
             Check(!client.Plugin.RatMazeBaselineReady && client.Game.PrimaryPlayer.warps == warps,
                 "environment tick cannot consume recovery apply before the world position restore");
+            Check(!client.Plugin.ApplyRatMazeBaseline() && !client.Plugin.ratMazeFrame.HasValue,
+                "personal restore discards the old target and waits for a new host snapshot");
+            client.Receive(host.Plugin.sent);
             Check(client.Plugin.ApplyRatMazeBaseline() && client.Plugin.ratMazeAppliedSequence == sequence
                 && client.Game.PrimaryPlayer.CurrentRoom == client.Central[1]
                 && client.Game.PrimaryPlayer.transform.position.x == 218
@@ -135,6 +138,9 @@ namespace EtgMultiplayer
             client.Plugin.clientHostResumeApplied = true;
             client.Plugin.TickRatMaze(1f);
             Check(!client.Plugin.RatMazeBaselineReady, "environment tick leaves continuation apply to the restore path");
+            Check(!client.Plugin.ApplyRatMazeBaseline() && !client.Plugin.ratMazeFrame.HasValue,
+                "host continuation also waits for a new snapshot after resetting the baseline");
+            client.Receive(host.Plugin.sent);
             Check(client.Plugin.ApplyRatMazeBaseline() && client.Game.PrimaryPlayer.transform.position.x == 226,
                 "host continuation can reapply the same sequence after its personal restore");
         }

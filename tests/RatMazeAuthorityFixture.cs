@@ -235,7 +235,7 @@ namespace EtgMultiplayer
         private byte[] uplink;
         private const int MaxPeers = 3;
         private byte mySlot = 1;
-        private bool HasManualPeer = true, ClientRecoveryBlocked;
+        private bool HasManualPeer = true;
         private int manualPeer = 1;
         private sealed class Peer { internal int assignedSlot; }
         private sealed class PlayerVitals { internal Vector2 hitboxOffset; internal bool down; }
