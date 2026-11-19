@@ -14,13 +14,26 @@ namespace UnityEngine
         public static Vector2 zero { get { return new Vector2(); } }
         public static bool operator ==(Vector2 a, Vector2 b) { return a.x == b.x && a.y == b.y; }
         public static bool operator !=(Vector2 a, Vector2 b) { return !(a == b); }
+        public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x - b.x, a.y - b.y); }
+        public float sqrMagnitude { get { return x * x + y * y; } }
         public override bool Equals(object value) { return value is Vector2 && this == (Vector2)value; }
         public override int GetHashCode() { return x.GetHashCode() ^ y.GetHashCode(); }
     }
-    public struct Vector3 { public float x, y, z; }
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public static implicit operator Vector2(Vector3 value) { return new Vector2(value.x, value.y); }
+    }
     public class Transform { public Vector3 position; }
     public class Component { public Transform transform = new Transform(); public bool isActiveAndEnabled = true; }
     public class Renderer { public bool enabled; }
+    public static class Time { public static float unscaledTime; }
+    public static class Mathf
+    {
+        public static float Min(float a, float b) { return Math.Min(a, b); }
+        public static float Pow(float a, float b) { return (float)Math.Pow(a, b); }
+    }
 }
 namespace Dungeonator
 {
@@ -70,22 +83,41 @@ public class GameManager
 }
 public class PassiveItem { public int PickupObjectId; }
 public class CathedralCrestItem : PassiveItem { }
+public static class GlobalItemIds { public const int CathedralCrest = 305; }
 public class HealthHaver { public bool HasCrest = true; }
 public class PlayerController
 {
     public HealthHaver healthHaver = new HealthHaver();
     public List<PassiveItem> passiveItems = new List<PassiveItem>();
+    public PlayerSprites playerSprites = new PlayerSprites();
+    public int characterIdentity { get { return playerSprites.characterIdentity; } }
+    public bool IsPrimaryPlayer;
+        public bool isActiveAndEnabled = true;
     public int removals;
     public void RemovePassiveItem(int pickupId)
     {
         MethodInfo guard = typeof(EtgMultiplayer.EtgMultiplayerPlugin).GetMethod("CrestDoorRemovePassivePrefix");
         if (guard != null && !(bool)guard.Invoke(null, new object[] { this, pickupId })) return;
         int index = passiveItems.FindIndex(delegate(PassiveItem item) { return item.PickupObjectId == pickupId; });
-        if (index >= 0) { passiveItems.RemoveAt(index); removals++; }
+        if (index >= 0)
+        {
+            if (passiveItems[index] is CathedralCrestItem) healthHaver.HasCrest = false;
+            passiveItems.RemoveAt(index);
+            removals++;
+        }
     }
 }
+public class Peer
+{
+    public Vector3 netPos;
+    public bool hasIdentity = true, hasPos = true;
+    public byte charIdentity;
+    public int floor = 1;
+}
+public enum TransactionAck : byte { Unknown = 0, Applied = 1, Terminal = 2, Busy = 3 }
 public class SpeculativeRigidbody { public Vector2 Velocity; }
 public class tk2dSprite { public Renderer renderer = new Renderer(); }
+public class PlayerSprites { public int characterIdentity; }
 public class NativeRoutine : IEnumerator, IDisposable
 {
     public int Moves, Reads, Disposes, steps = 1;
@@ -152,10 +184,107 @@ namespace EtgMultiplayer
         private readonly List<byte[]> packets = new List<byte[]>();
         private uint sessionEpoch = 1;
         private int myFloor = 1, hostFloorCounter = 1;
+        private int mySlot = 1;
+        private const int MaxPeers = 3;
+        private const int EnvironmentPacketSize = 40;
+        private const byte EnvironmentAckApplied = 1;
+        private const byte EnvironmentAckTerminal = 2;
+        private const byte EnvironmentAckUnknown = 3;
+        private const byte EnvironmentAckBusy = 4;
+        private const byte BigShotgunEnvironmentKind = 16;
+        private long environmentRequestAcks, environmentRequestExpired;
+        private long environmentRequestRetries;
+        private int environmentRequestUnknown;
+        private uint environmentRequestCounter;
+        private readonly PeerHandle manualPeer = new PeerHandle { IsValid = true };
         private bool EnvironmentSceneReady() { return ready; }
         private static int EnvironmentId(byte kind, CrestDoorController door) { return door.Id; }
         private void BroadcastWorldPacket(byte[] value) { packets.Add(value); }
         private void EnvironmentLogThrottled(string key, string message) { }
+        private void SendEnvironmentAck(PeerHandle source, byte status, uint txn, int id, float applied)
+        { }
+        private void SendWorldPacket(byte[] packet, PeerHandle destination) { sentPackets.Add(packet); }
+        private void TickEnvironmentSends(byte onlyKind = 0) { }
+        private void ProfileRetry() { }
+        private const int EnvironmentRequestWait = 0;
+        private const int EnvironmentRequestResend = 1;
+        private const int EnvironmentRequestExpire = 2;
+        private const float EnvironmentRequestTotalTimeout = 5f;
+        private const float EnvironmentRequestRetryInterval = 0.35f;
+        private static int ClassifyEnvironmentRequest(float now, float firstSentAt, float nextRetryAt)
+        {
+            if (now - firstSentAt >= EnvironmentRequestTotalTimeout) return EnvironmentRequestExpire;
+            return now >= nextRetryAt ? EnvironmentRequestResend : EnvironmentRequestWait;
+        }
+        private sealed class PlayerVitals { public string equipText = ""; }
+        private readonly Dictionary<int, PlayerVitals> playerVitals = new Dictionary<int, PlayerVitals>();
+        private void NoteReportedCrest(int slot)
+        {
+            playerVitals[slot] = new PlayerVitals {
+                equipText = GlobalItemIds.CathedralCrest.ToString()
+            };
+        }
+        private byte ApplyCrestDoorRequestForTest(byte[] packet, int slot)
+        {
+            return ApplyCrestDoorRequest(packet, slot, BitConverter.ToUInt32(packet, 12), new PeerHandle());
+        }
+        private readonly Dictionary<uint, ClientEnvironmentRequest> pendingEnvironmentRequests =
+            new Dictionary<uint, ClientEnvironmentRequest>();
+        private readonly List<byte[]> pendingEnvironmentSends = new List<byte[]>();
+        private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        private readonly List<byte[]> sentPackets = new List<byte[]>();
+        private static readonly bool TransportReady = true;
+        private bool HasManualPeer { get { return IsClient; } }
+        private static bool IsFinite(float value)
+        { return !float.IsNaN(value) && !float.IsInfinity(value); }
+        private void DispatchEnvironmentRequest(byte[] packet, int id, uint txn)
+        {
+            pendingEnvironmentRequests[txn] = new ClientEnvironmentRequest {
+                packet = packet, id = id, txn = txn, firstSentAt = 0f, nextRetryAt = 1f, attempts = 1 };
+            sentPackets.Add(packet);
+        }
+        private int SlotOfPlayer(PlayerController player)
+        {
+            if (player == null) return -1;
+            if (player.IsPrimaryPlayer) return 0;
+            int identity = player.characterIdentity;
+            foreach (KeyValuePair<int, Peer> pair in remotePlayers)
+                if (pair.Value != null && pair.Value.hasIdentity
+                    && (byte)pair.Value.charIdentity == identity) return pair.Key;
+            return -1;
+        }
+        private sealed class ClientEnvironmentRequest
+        {
+            public byte[] packet;
+            public int id;
+            public uint txn;
+            public float firstSentAt, nextRetryAt;
+            public int attempts;
+        }
+        private static bool IsNpcPersonalVariantPacket(byte[] packet) { return false; }
+        private void CompleteBigShotgun(uint txn, byte status) { }
+        private void CompleteNpcPersonalVariant(uint txn, byte status) { }
+        private void ExpireCrestRequestForTest(uint txn)
+        {
+            ClientEnvironmentRequest request;
+            if (!pendingEnvironmentRequests.TryGetValue(txn, out request)) return;
+            pendingEnvironmentRequests.Remove(txn);
+            CrestDoorRequestFailed(request.id, txn);
+            environmentRequestExpired++;
+        }
+        /*ENVIRONMENT_TICK*/
+        /*ENVIRONMENT_ACK*/
+        private void HandleEnvironmentAckForTest(byte status, uint txn, int id)
+        {
+            byte[] packet = new byte[40];
+            packet[4] = 0x85;
+            packet[6] = status;
+            packet[7] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(txn), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(id), 0, packet, 12, 4);
+            HandleEnvironmentAck(packet);
+        }
+        public struct PeerHandle { public bool IsValid; }
         private static int checks;
         /*CONVERSATION_OFFERING*/
         private static void Check(bool pass, string detail)
@@ -164,11 +293,16 @@ namespace EtgMultiplayer
         {
             crestDoorBindings.Clear();
             Instance = new EtgMultiplayerPlugin { IsClient = client };
+            Instance.hosting = !client;
             GameManager.Instance = new GameManager { Dungeon = new Dungeon() };
             RoomLookup.room = new RoomHandler();
             GameManager.Instance.Dungeon.data.rooms.Add(RoomLookup.room);
             door = new CrestDoorController();
             return Instance;
+        }
+        private static byte[] Request(int id, uint txn, byte slot)
+        {
+            return CrestDoorWire.BuildRequest(Magic, ProtocolRevision, slot, id, txn, 0f, 0f);
         }
         private static void Bind(CrestDoorController door)
         {
@@ -211,6 +345,26 @@ namespace EtgMultiplayer
             Check(!CrestDoorWire.Supersedes(next, old) && !CrestDoorWire.Supersedes(next, next), "old and duplicate sequence rejected");
             old = next; old.X = 1;
             Check(!CrestDoorWire.Supersedes(old, next), "identity position immutable");
+            byte[] request = Request(123, 7, 1);
+            Check(CrestDoorWire.TryReadRequest(request, Magic, ProtocolRevision, 1, out value)
+                && value.Id == 123 && value.Sequence == 7, "request round trip");
+            Check(!CrestDoorWire.TryReadRequest(request, Magic, ProtocolRevision, 2, out value),
+                "request sender slot must match its claim");
+            foreach (int offset in new int[] { 0, 4, 5, 6, 7, 24, 25, 26, 27, 39 })
+            {
+                byte[] invalid = (byte[])request.Clone(); invalid[offset] ^= 64;
+                Check(!CrestDoorWire.TryReadRequest(invalid, Magic, ProtocolRevision, 1, out value),
+                    "invalid request field " + offset);
+            }
+            Check(!CrestDoorWire.TryReadRequest(Request(0, 1, 1), Magic, ProtocolRevision, 1, out value),
+                "zero request id rejected");
+            Check(!CrestDoorWire.TryReadRequest(Request(1, 0, 1), Magic, ProtocolRevision, 1, out value),
+                "zero request txn rejected");
+            Check(!CrestDoorWire.TryReadRequest(Request(1, 1, 4), Magic, ProtocolRevision, 4, out value),
+                "request slot out of range rejected");
+            Check(CrestDoorWire.IsCompletePacket(valid, Magic, ProtocolRevision)
+                && CrestDoorWire.IsCompletePacket(request, Magic, ProtocolRevision),
+                "envelope accepts state and request shapes only");
         }
         private static void LifecycleChecks()
         {
@@ -463,7 +617,7 @@ namespace EtgMultiplayer
         }
         private static void ConfirmationChecks()
         {
-            foreach (bool client in new[] { false, true })
+            foreach (bool client in new[] { false })
             {
                 CrestDoorController door;
                 var p = Setup(client, out door);
@@ -479,7 +633,7 @@ namespace EtgMultiplayer
                 player.healthHaver.HasCrest = false;
                 Check(!p.ScheduleCrestDoorOffering(door, player, first), "confirmation requires current crest flag " + client);
                 player.healthHaver.HasCrest = true;
-                Check(p.ScheduleCrestDoorOffering(door, player, first), "confirmed native offering scheduled " + client);
+                Check(p.ScheduleCrestDoorOffering(door, player, first), "confirmed offering scheduled " + client);
                 player.passiveItems.Clear(); player.passiveItems.Add(replacement);
                 Drain(GameManager.Instance.Dungeon);
                 Check(door.nativeOpens == 0 && player.removals == 0 && !FindCrestDoor(door).started,
@@ -514,6 +668,143 @@ namespace EtgMultiplayer
                 Drain(GameManager.Instance.Dungeon);
                 Check(door.nativeOpens == 1 && player.removals == 1, "duplicate local schedules debit only once " + client);
             }
+            ClientRequestChecks();
+            HostRequestChecks();
+        }
+        private static void ClientRequestChecks()
+        {
+            CrestDoorController door;
+            var p = Setup(true, out door); Bind(door);
+            var player = new PlayerController { IsPrimaryPlayer = true };
+            var crest = new CathedralCrestItem { PickupObjectId = 305 };
+            player.passiveItems.Add(crest);
+            GameManager.Instance.PrimaryPlayer = player;
+            GameManager.Instance.AllPlayers = new[] { player };
+            Check(p.ScheduleCrestDoorOffering(door, player, crest), "client sends a crest-door request");
+            Check(p.sentPackets.Count == 1 && p.crestDoorRequests == 1,
+                "client request is queued before the host answers");
+            CrestDoorEvent request;
+            Check(CrestDoorWire.TryReadRequest(p.sentPackets[0], Magic, ProtocolRevision, 1, out request)
+                && request.Id == door.Id && request.Sequence != 0,
+                "client request carries the door identity and transaction");
+            Check(door.nativeOpens == 0 && player.removals == 0 && GameManager.Instance.Dungeon.routines.Count == 0,
+                "client request does not open or consume locally");
+            Check(!p.ScheduleCrestDoorOffering(door, player, crest), "a claimed door is not requested twice");
+
+            var replacement = new CathedralCrestItem { PickupObjectId = 305 };
+            player.passiveItems.Clear(); player.passiveItems.Add(replacement);
+            p.HandleCrestDoorState(State(door.Id, 1));
+            p.TickCrestDoorStates(1);
+            Check(GameManager.Instance.Dungeon.routines.Count == 1 && door.nativeOpens == 0,
+                "pending request does not block the host completion replay");
+            IEnumerator step = GameManager.Instance.Dungeon.routines[0];
+            Check(step.MoveNext() && player.passiveItems.Contains(replacement) && player.removals == 0,
+                "pending request replays without consuming a replacement crest");
+            Check(!step.MoveNext() && FindCrestDoor(door).completed, "completion replay finishes after a request");
+
+            p = Setup(true, out door); Bind(door);
+            player = new PlayerController { IsPrimaryPlayer = true };
+            crest = new CathedralCrestItem { PickupObjectId = 305 };
+            player.passiveItems.Add(crest);
+            GameManager.Instance.PrimaryPlayer = player;
+            GameManager.Instance.AllPlayers = new[] { player };
+            Check(p.ScheduleCrestDoorOffering(door, player, crest), "client request for retry");
+            uint txn = FindCrestDoor(door).requestTxn;
+            p.CrestDoorRequestFailed(door.Id, txn);
+            Check(!FindCrestDoor(door).requestPending
+                && p.ScheduleCrestDoorOffering(door, player, crest)
+                && FindCrestDoor(door).requestTxn != txn,
+                "failed request releases the door for a fresh transaction");
+            uint first = FindCrestDoor(door).requestTxn;
+            p.ExpireCrestRequestForTest(first);
+            Check(!FindCrestDoor(door).requestPending
+                && p.ScheduleCrestDoorOffering(door, player, crest)
+                && FindCrestDoor(door).requestTxn != first,
+                "expired request releases the door for a fresh transaction");
+            uint second = FindCrestDoor(door).requestTxn;
+            p.HandleEnvironmentAckForTest(EnvironmentAckUnknown, second, door.Id);
+            Check(p.environmentRequestUnknown == 1 && !FindCrestDoor(door).requestPending
+                && p.ScheduleCrestDoorOffering(door, player, crest)
+                && FindCrestDoor(door).requestTxn != second,
+                "environment Unknown ACK releases the door for a fresh transaction");
+            uint third = FindCrestDoor(door).requestTxn;
+            long expired = p.environmentRequestExpired;
+            ClientEnvironmentRequest pending;
+            Check(p.pendingEnvironmentRequests.TryGetValue(third, out pending), "timeout uses the admitted request transaction");
+            foreach (uint key in new List<uint>(p.pendingEnvironmentRequests.Keys))
+                if (key != third) p.pendingEnvironmentRequests.Remove(key);
+            pending.firstSentAt = 0f;
+            Time.unscaledTime = 5f;
+            p.TickEnvironmentRequests();
+            Check(p.environmentRequestExpired == expired + 1 && !FindCrestDoor(door).requestPending
+                && p.ScheduleCrestDoorOffering(door, player, crest)
+                && FindCrestDoor(door).requestTxn != third,
+                "environment request timeout releases the door for a fresh transaction");
+        }
+        private static void HostRequestChecks()
+        {
+            CrestDoorController door;
+            var p = Setup(false, out door); Bind(door);
+            var player = new PlayerController { IsPrimaryPlayer = true };
+            var crest = new CathedralCrestItem { PickupObjectId = 305 };
+            player.passiveItems.Add(crest);
+            GameManager.Instance.PrimaryPlayer = player;
+            GameManager.Instance.AllPlayers = new[] { player };
+            p.hostFloorCounter = 1;
+            p.remotePlayers[1] = new Peer { netPos = new Vector3(), floor = 1 };
+            p.NoteReportedCrest(1);
+            byte[] request = Request(door.Id, 41, 1);
+            Check(p.ApplyCrestDoorRequestForTest(request, 1) == 1 && door.nativeOpens == 0 && player.removals == 0,
+                "accepted request waits for the native coroutine");
+            Drain(GameManager.Instance.Dungeon);
+            Check(door.nativeOpens == 1 && player.removals == 1
+                && player.passiveItems.Count == 0 && FindCrestDoor(door).completed,
+                "host native open consumes its local canonical crest");
+            p.TickCrestDoorStates(1);
+            Check(p.packets.Count == 1, "host publishes the completed door state");
+            CrestDoorEvent completion;
+            Check(CrestDoorWire.TryRead(p.packets[0], Magic, ProtocolRevision, out completion)
+                && completion.Id == door.Id, "completion broadcast uses the existing terminal shape");
+            Check(p.ApplyCrestDoorRequestForTest(request, 1) != 1 && door.nativeOpens == 1
+                && player.removals == 1, "a retransmitted request cannot reopen a completed door");
+
+            p = Setup(false, out door); Bind(door);
+            player = new PlayerController { IsPrimaryPlayer = true };
+            GameManager.Instance.PrimaryPlayer = player;
+            GameManager.Instance.AllPlayers = new[] { player };
+            p.remotePlayers[1] = new Peer { netPos = new Vector3(), floor = 1 };
+            Check(p.ApplyCrestDoorRequestForTest(Request(door.Id, 42, 1), 1) != 1 && door.nativeOpens == 0,
+                "host rejects a request when the reported inventory lacks a crest");
+
+            player.passiveItems.Add(new CathedralCrestItem { PickupObjectId = 305 });
+            p.NoteReportedCrest(1);
+            p.remotePlayers[1] = new Peer { netPos = new Vector3(20f, 0f, 0f), floor = 1 };
+            Check(p.ApplyCrestDoorRequestForTest(Request(door.Id, 43, 1), 1) != 1 && door.nativeOpens == 0,
+                "host rejects a request when the requester is away from the door");
+
+            p.remotePlayers[1] = new Peer { netPos = new Vector3(), floor = 2 };
+            Check(p.ApplyCrestDoorRequestForTest(Request(door.Id, 44, 1), 1) != 1 && door.nativeOpens == 0,
+                "host rejects a request from another floor");
+
+            p.remotePlayers[1] = new Peer { netPos = new Vector3(), floor = 1 };
+            Check(p.ApplyCrestDoorRequestForTest(Request(999, 45, 1), 1) != 1 && door.nativeOpens == 0,
+                "host rejects a request for an unknown door");
+
+            p = Setup(false, out door); Bind(door);
+            p.playerVitals[1] = new PlayerVitals { equipText = "12,45" };
+            p.remotePlayers[1] = new Peer { netPos = new Vector3(), floor = 1 };
+            Check(p.ApplyCrestDoorRequestForTest(Request(door.Id, 47, 1), 1) != 1 && door.nativeOpens == 0,
+                "host rejects a reported inventory without the crest");
+
+            var remoteOnly = new PlayerController();
+            GameManager.Instance.PrimaryPlayer = remoteOnly;
+            GameManager.Instance.AllPlayers = new PlayerController[0];
+            p.playerVitals[1].equipText = "12," + GlobalItemIds.CathedralCrest;
+            Check(p.ApplyCrestDoorRequestForTest(Request(door.Id, 46, 1), 1) == 1,
+                "remote reported crest admits the request");
+            Drain(GameManager.Instance.Dungeon);
+            Check(door.nativeOpens == 1 && FindCrestDoor(door).completed,
+                "host without any local player still completes the native open");
         }
         public static int Main()
         {

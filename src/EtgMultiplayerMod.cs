@@ -7823,7 +7823,9 @@ namespace EtgMultiplayer
                         && (data[25] != TorchWire.EnvironmentKind || TorchWire.Valid(data, ProtocolRevision))
                         && (data[25] != DemonFaceWaterWire.EnvironmentKind || DemonFaceWaterWire.Valid(data, ProtocolRevision))
                         && (data[25] != NpcBlocknerWire.EnvironmentKind || NpcBlocknerWire.Valid(data, ProtocolRevision))
-                        && (data[25] != BigShotgunEnvironmentKind || ValidBigShotgunRequest(data, ProtocolRevision));
+                        && (data[25] != BigShotgunEnvironmentKind || ValidBigShotgunRequest(data, ProtocolRevision))
+                        && (data[25] != CrestDoorWire.EnvironmentKind
+                            || CrestDoorWire.IsCompletePacket(data, Magic, ProtocolRevision));
                 case MsgGenAuthority:
                     return IsCompleteGenAuthorityPacket(data);
                 case MsgLeaveSession:

@@ -4,29 +4,29 @@
 
 ## 检查点与发行
 
-- **v0.321.0 / wire255 / compat321**已发，Release11/tag`829d7fdb`、PR1257合；532源0错102警告，双包Build404/下载与独核396。[说明](RELEASE-v0.321.0.md)、[证据](evidence-release321-20261119/verification.md)。草稿偏差/清理BLOCKED保留，实机未验。
+- **v0.321.0 / wire255 / compat321**已发，Release11/tag`829d7fdb`、PR1257合；532源0错102警告，双包Build404/下载与独核396。[说明](RELEASE-v0.321.0.md)、[证据](evidence-release321-20261119/verification.md)。草稿偏差/清理BLOCKED保，实机未验。
 - 正式安装仍**271**，[部署/回退](evidence-release271-20261113/deployment.md)另授权；发行不替换插件。[台账](RELEASES-LEDGER.md)。
 - 已有会话、大厅、探索、交互、救援、重连与HUD/结算；非全量终验。
-- 默认`LegacyP2P`，Sockets显式选。主机恢复仅楼层边界；Boss身体不代附属、镜头、换体和特殊路线验收。
-- [丢弃共享审查](player-drop-sharing-audit-20261117.md)12票均PR合关；1208限定离线3/3、1209退役2/2，最终组合编译通过；存心2/3及清理BLOCKED保，compat316/实机未验。
+- 默认`LegacyP2P`，Sockets显式选。主机恢复仅楼层边界；Boss身体不代附属、镜头、换体与特殊路线验收。
+- [丢弃共享](player-drop-sharing-audit-20261117.md)12票均PR合关；1208离线3/3、1209退役2/2，组合编译过；存心2/3及清理BLOCKED保，compat316/实机未验。
 - 救援3秒/范围2.5；死亡重连不免费复活。共享收入/个人支出，商店/钱包保本地边界。
 - [死亡与救援](player-death-audit-20261117.md)：#1212–#1219及#413已PR1220合关；528源0错103警告，compat317。限定离线通过；#413保3/6、旧失败及实机缺证保留，不部署。
-- 源码 compat321，532源编译通过。当前三票已合关，敌怪动画扩审停止。[台账](enemy-animation-audit-20261114.md)。实机未验。
+- 源码 compat321，532源编译通过。三票已关；敌怪扩审止[台账](enemy-animation-audit-20261114.md)。实机未验。[#1259](issue1259-crest-client-offering-20261119.md)分支待PR：147离线/33变异/29IL；双端未验。
 
 ## 当前优先项
 
 | Issue | 已合入与当前边界 | 下一步/按需证据 |
 |---|---|---|
-| [#369 子动画与挂点](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/369) | **23/23 已收口（关闭）**。严格同seq配对16,470对，clip/帧差达标；原v7 FAIL/max12保留 | [配对方法](issue369-child-anim-strict-20261102.md) |
+| [#369 子动画与挂点](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/369) | **23/23 已收口（关闭）**。严格同seq配对16,470对，clip/帧差达标；原v7 FAIL/max12保 | [配对方法](issue369-child-anim-strict-20261102.md) |
 | [#370 死亡附属物](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/370) | **11/11 整票收口**。四色clip/帧差与碎片簇达标；失败条款保留 | [窗口](issue135-clean-window-20261102.md) |
 | [#371 形态与材质](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/371) | **10/10，已关闭（用户确认）**。`native-371n`9项迁移15–109ms、0xD4配对39/39 max78ms；末项**#213**判据1成立（两具原生无形态控制器） | 仅本票判据，不代各族战斗；公共身体/房间/状态/黑化/动画音频仍按#13/#14。[记录](issue213-no-form-controller-20261102.md)、[覆盖](issue371-named-coverage-20261102.md) |
 | [#318 Boss剩余通道](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/318) | **6/6，已关闭**。原版黑化血条N/A；音频/骨屑/ambient、两族phantom部件与舱盖/pop/可见排气按原票收口 | 旧204条emission统计差、FAIL及像素/枪精灵边界保，不按旧3/6重做。[排气](issue318-exhaust-visible-recompute-20261106.md)、[黑化](issue318-jammed-replica-parts-20261103.md) |
 | [#623 高级龙死亡材质](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/623) | **3/3，已关闭**。第1项A同sprite454/material-633108、alpha0.036→0.259，局部变浅早于全屏白闪，verifier confirmed。第3项w3双端RoarDummy alpha0→1（同entity/partKey/sprite），root退役`retired=1/material=0`；`bf4e5198`移override到tick最后 | 修复工作分支**未进PR641 head、未部署**；w4已并main复验，跨端同刻/异地四人未验。[w4](evidence-623-w4-20261110/summary.json)、[候选](issue623-roardummy-candidate-20261107.md) |
-| [#332 Boss表现总表](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | **8/33（本轮+0）**。PR641整合12候选已main（协议231/0.231.0），未部署；#613–#616/#620为2/3，#623/#612为3/3已关 | #620纹理生效但End早于排队Mesh、m24半径差未过；#436结算A=1/B=0；#613缺离房换层/四人；#617 combat门WINDOW过、入场缺证；不可达/旧FAIL保。[专题](issue332-five-candidate-integration-20261107.md)、[m21](evidence-620/m21-window-20261110.md) |
+| [#332 Boss表现总表](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | **8/33（本轮+0）**。PR641整合12候选已main（协议231/0.231.0），未部署；#613–#616/#620为2/3，#623/#612为3/3关 | #620纹理生效，End早于排队Mesh、m24半径差未过；#436结算A=1/B=0；#613缺离房换层/四人；#617 combat门WINDOW过、入场缺证；不可达/旧FAIL保。[专题](issue332-five-candidate-integration-20261107.md)、[m21](evidence-620/m21-window-20261110.md) |
 
 未重核按实时票面，小怪/Boss优先，#21/#389暂缓。#368收口不含重开#182/#194。#194补DynaM80 0xC6登记，194d原生主机sent40/客机rx24，1/2（条件2父票口径已复核）。#182 **2/2已关**：复制体缺`PowderSkullParticleController`豁免已修。UNCOVERED(particle-offset-residual-80.6%)：客机粒子散布约主机2.7倍，仅解释19.4%，余未归因；未见画错。玩家反馈`707be705`（协议155/0.155.0未部署）：#643围巾**2/4（+2，S1/S2）**，原生R1/R2未跑；#642踢击漏采集/#646身体重建缓存已窄修独核，仍**0/4（+0）**，非整条视听验收。[候选](player-feedback-candidates-20261107.md)。
 
-**PR/无PR积压**：[台账](issue411-pr-backlog-20261111.md)。9PR经#968合main；后续#969/#971亦合关。#457仍PARTIAL、#609未实现。
+**PR/无PR积压**：[台账](issue411-pr-backlog-20261111.md)。9PR经#968合main；#969/#971亦合关。#457PARTIAL、#609未实现。
 - 原530/532、550/653链合关2/4，911/912合关3/3；原32积压与17旧票经707收尾。详情及离线证据见台账，首轮失败/Day缺证保，实机未验。
 - Meduzi入场音频已合，图标材质待核。父928审查4/4、942为2/2，均开放。[八反馈](player-eight-regressions-20261114.md)。
 - 原无PR专项23票分类保历史；#533/#524已PR1182合关2/4，实机未验。#914经PR971合关3/3，仅离线328/0与真负控；#860旧FAIL保。
@@ -42,7 +42,7 @@
 
 ## 待验收
 
-- [#766红心](heart-coin-conversion-20261111.md)/[#769霸权币](meta-coin-auto-collect-20261111.md)已PR776合关，保3/3(+0)；当前组合离线及限定核完成，原BLOCKED保留，真实币同步未验。
+- [#766红心](heart-coin-conversion-20261111.md)/[#769霸权币](meta-coin-auto-collect-20261111.md)已PR776合关，保3/3(+0)；组合离线及限定核完成，原BLOCKED保，真实币同步未验。
 - **PR698已main**（`36d2d4c9`），#695/#711/#713/#714按用户要求关停追测；关闭不补勾、不代卡顿根因解决。布局哈希减分配、挑战读取、永久Closed引用释放已合，未发行部署。[专题](issue695-native-gc-20261108.md)；第五层GC/缺根与非GC残差未归因，Closed释放无暂停收益实测，旧FAIL/partial保。
 - #5–#13的权威、恢复、时钟/预算、Goop、事务、展示租约、换层和独立拥有者；同伴/orbital、音频、复合特效、特殊路线、统计/结局等不能缩出目标。
 - #14/#15及#372–#377总表按实时票面。#375三子项未验，长局增长归属#377/#274；#954已经PR968合关、保0/4，实机未验；五层对照非≥30分钟四人通关。

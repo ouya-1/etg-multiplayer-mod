@@ -16,6 +16,9 @@ namespace EtgMultiplayer
             public RoomHandler room;
             public bool started, completed, failed, queued;
             public List<CrestDoorOffering> offering;
+            public uint requestTxn;
+            public bool requestPending;
+            public CrestDoorOffering requestedOffering;
         }
 
         private sealed class CrestDoorOffering
@@ -40,6 +43,7 @@ namespace EtgMultiplayer
         private uint crestDoorSequence, crestDoorResetSerial;
         private float crestDoorClock, crestDoorPublishAt;
         private int crestDoorCursor;
+        private long crestDoorRequests, crestDoorRejects;
         // Active only during one native MoveNext, never across a coroutine yield.
         private static List<CrestDoorOffering> crestDoorOfferingScope;
 
@@ -174,8 +178,30 @@ namespace EtgMultiplayer
         private bool ScheduleCrestDoorOffering(CrestDoorController door, PlayerController player, CathedralCrestItem item)
         {
             CrestDoorBinding binding = FindCrestDoor(door);
-            if (binding == null || binding.started || binding.failed || binding.queued
+            if (binding == null || binding.started || binding.failed || binding.queued || binding.requestPending
                 || !CrestConversationOfferingCurrent(player, item)) return false;
+            // Only the host may start the native open.  A client submits the same
+            // transaction through the environment queue and waits for the host's
+            // completion broadcast; opening locally would consume only this
+            // process's crest.
+            if (IsClient)
+            {
+                Vector3 position = door.transform.position;
+                int id = EnvironmentId(CrestDoorWire.EnvironmentKind, door);
+                if (id <= 0 || !IsFinite(position.x) || !IsFinite(position.y)
+                    || !TransportReady || !HasManualPeer) return false;
+                uint txn = ++environmentRequestCounter;
+                if (txn == 0) txn = ++environmentRequestCounter;
+                byte[] packet = CrestDoorWire.BuildRequest(Magic, ProtocolRevision, (byte)mySlot,
+                    id, txn, position.x, position.y);
+                crestDoorRequests++;
+                binding.requestPending = true;
+                binding.requestTxn = txn;
+                binding.requestedOffering = new CrestDoorOffering {
+                    player = player, item = item, pickupId = item.PickupObjectId };
+                DispatchEnvironmentRequest(packet, id, txn);
+                return true;
+            }
             List<CrestDoorOffering> offering = CaptureCrestDoorOffering();
             CrestDoorOffering required = offering.Find(value =>
                 ReferenceEquals(value.player, player) && ReferenceEquals(value.item, item));
@@ -286,7 +312,104 @@ namespace EtgMultiplayer
                     return;
                 }
             if (crestDoorTerminals.Count < CrestDoorCapacity)
-                crestDoorTerminals.Add(new CrestDoorTerminal { value = value, offering = CaptureCrestDoorOffering() });
+            {
+                CrestDoorBinding binding = FindCrestDoor(value);
+                List<CrestDoorOffering> offering = null;
+                if (binding != null && binding.requestPending)
+                {
+                    offering = new List<CrestDoorOffering> { binding.requestedOffering };
+                    binding.requestPending = false;
+                    binding.requestedOffering = null;
+                }
+                crestDoorTerminals.Add(new CrestDoorTerminal {
+                    value = value,
+                    offering = offering ?? CaptureCrestDoorOffering()
+                });
+            }
+        }
+
+        // Host side: a client confirmed its exact crest.  Validate the claimed
+        // door, slot, floor and reported holder before the native Open(); the
+        // caller answers this transaction after this method returns.
+        private byte ApplyCrestDoorRequest(byte[] packet, int slot, uint txn, PeerHandle source)
+        {
+            CrestDoorEvent value;
+            if (!CrestDoorWire.TryReadRequest(packet, Magic, ProtocolRevision, (byte)slot, out value))
+                return EnvironmentAckUnknown;
+            crestDoorRequests++;
+            CrestDoorBinding binding = FindCrestDoor(value);
+            if (binding == null || binding.started || binding.failed)
+            {
+                crestDoorRejects++;
+                return EnvironmentAckUnknown;
+            }
+            if (binding.queued)
+                return EnvironmentAckUnknown;
+            Peer remote;
+            if (!remotePlayers.TryGetValue(slot, out remote) || remote == null || !remote.hasIdentity
+                || !remote.hasPos || remote.floor != hostFloorCounter
+                || !ReportedCrestHolder(slot))
+            {
+                crestDoorRejects++;
+                return EnvironmentAckUnknown;
+            }
+            Vector2 position = new Vector2(value.X, value.Y);
+            if (((Vector2)remote.netPos - position).sqrMagnitude > 16f)
+            {
+                crestDoorRejects++;
+                return EnvironmentAckUnknown;
+            }
+            IEnumerator routine = (IEnumerator)CrestOpen.Invoke(binding.door, null);
+            CrestDoorOpenObserver observer = routine as CrestDoorOpenObserver;
+            if (observer == null)
+            {
+                IDisposable disposable = routine as IDisposable;
+                if (disposable != null) disposable.Dispose();
+                return EnvironmentAckUnknown;
+            }
+            binding.queued = true;
+            binding.requestTxn = txn;
+            binding.offering = null;
+            try
+            {
+                binding.dungeon.StartCoroutine(routine);
+            }
+            catch (Exception error)
+            {
+                ((IDisposable)observer).Dispose();
+                binding.queued = false;
+                EnvironmentLogThrottled("crest-request", "Crest request open failed: " + error.Message);
+                return EnvironmentAckUnknown;
+            }
+            return EnvironmentAckApplied;
+        }
+
+        // Remote inventories are absent from the host scene; their equipment
+        // ids arrive with the vitals report and are kept per slot.
+        private bool ReportedCrestHolder(int slot)
+        {
+            PlayerVitals vitals;
+            if (!playerVitals.TryGetValue(slot, out vitals) || vitals == null) return false;
+            string[] items = vitals.equipText.Split(',');
+            for (int i = 0; i < items.Length; i++)
+            {
+                int id;
+                if (int.TryParse(items[i], out id) && id == GlobalItemIds.CathedralCrest) return true;
+            }
+            return false;
+        }
+
+        private void CrestDoorRequestFailed(int id, uint txn)
+        {
+            if (!IsClient) return;
+            foreach (CrestDoorBinding binding in crestDoorBindings)
+            {
+                if (!binding.requestPending || binding.requestTxn != txn
+                    || EnvironmentId(CrestDoorWire.EnvironmentKind, binding.door) != id) continue;
+                binding.requestPending = false;
+                binding.requestedOffering = null;
+                return;
+            }
         }
 
         private void TickCrestDoorStates(float dt)
@@ -318,7 +441,7 @@ namespace EtgMultiplayer
                 if (crestDoorClock < terminal.retryAt) continue;
                 terminal.retryAt = crestDoorClock + 0.75f;
                 CrestDoorBinding binding = FindCrestDoor(terminal.value);
-                if (binding == null || binding.started || binding.failed || binding.queued
+                if (binding == null || binding.started || binding.failed || binding.queued || binding.requestPending
                     || (bool)CrestIsOpen.GetValue(binding.door)) continue;
                 binding.queued = true;
                 binding.offering = terminal.offering;
@@ -338,6 +461,8 @@ namespace EtgMultiplayer
             crestDoorClock = crestDoorPublishAt = 0f;
             crestDoorCursor = 0;
             crestDoorSequence = 0;
+            crestDoorRequests = 0;
+            crestDoorRejects = 0;
         }
     }
 }
