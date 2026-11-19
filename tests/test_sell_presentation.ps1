@@ -135,6 +135,7 @@ try {
     $compile = & $compiler -nologo -noconfig -utf8output -codepage:65001 -langversion:5 -optimize- -define:SELL_PRESENTATION `
         -r:System.dll -r:System.Core.dll "-r:$output/0Harmony.dll" "-out:$($generated[3])" `
         $generated[0] $generated[1] $generated[2] $generated[4] $generated[5] `
+        (Join-Path $source 'EtgMultiplayerProjectileWire.cs') `
         (Join-Path $PSScriptRoot 'SellCreepDropTests.cs') (Join-Path $PSScriptRoot 'SellPresentationTests.cs') 2>&1 | Out-String
     $result.compileExit = $LASTEXITCODE
     $compile | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8

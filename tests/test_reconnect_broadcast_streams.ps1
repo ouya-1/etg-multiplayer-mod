@@ -138,7 +138,7 @@ try {
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $compiled = @($generated, (Join-Path $PSScriptRoot 'ReconnectBroadcastStreamNativeStubs.cs'),
         (Join-Path $PSScriptRoot 'ReconnectBroadcastStreamTests.cs')) +
-        @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerDeathStreamWire.cs' |
+        @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerDeathStreamWire.cs', 'EtgMultiplayerProjectileWire.cs' |
             ForEach-Object { Join-Path $source $_ })
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5',
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.dll')",

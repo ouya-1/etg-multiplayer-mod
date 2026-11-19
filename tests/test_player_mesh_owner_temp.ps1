@@ -167,7 +167,7 @@ try {
     $sourceFiles = @('EtgMultiplayerPlayerMeshes.cs', 'EtgMultiplayerPlayerShotLease.cs', 'EtgMultiplayerPlayerShotProduction.cs',
         'EtgMultiplayerIdentity.cs', 'EtgMultiplayerSession.cs', 'EtgMultiplayerMod.cs', 'EtgMultiplayerWorld.cs',
         'EtgMultiplayerReconnect.cs', 'EtgMultiplayerRecoveryCompletion.cs', 'EtgMultiplayerRecoveryCommit.cs', 'EtgMultiplayerVitals.cs',
-        'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerProjectileDescriptor.cs', 'EtgMultiplayerTeamEntryWire.cs')
+        'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerProjectileDescriptor.cs', 'EtgMultiplayerTeamEntryWire.cs', 'EtgMultiplayerProjectileWire.cs')
     $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
     foreach ($control in @('candidate', 'baseline')) {
         $texts = @{}
@@ -211,7 +211,7 @@ try {
             "/reference:$(Join-Path $framework 'System.dll')", "/reference:$(Join-Path $framework 'System.Core.dll')")
         if ($control -eq 'candidate') { $arguments += '/define:MESH_OWNER_1089' }
         $arguments += $fixtures + @($meshPath, $leasePath, $productPath, $admissionProduct)
-        foreach ($file in @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerProjectileDescriptor.cs', 'EtgMultiplayerTeamEntryWire.cs')) {
+        foreach ($file in @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerProjectileDescriptor.cs', 'EtgMultiplayerTeamEntryWire.cs', 'EtgMultiplayerProjectileWire.cs')) {
             $arguments += Join-Path $Out "$control-$file"
         }
         $compile = Invoke-Recorded "$control-compile" (Join-Path $framework 'csc.exe') $arguments

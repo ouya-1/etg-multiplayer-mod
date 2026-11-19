@@ -74,7 +74,7 @@ try{
     [IO.File]::WriteAllText($generated,$text,[Text.UTF8Encoding]::new($false))
     $result.members=@('TickParticipantHello construction','HandleParticipantHello content prefix','BuildSlotAssignment','BuildPacket','WritePacketHeader','IsCompletePacket hello sections','ContentManifest','TeamEntryWire')
     $compiler=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-    $args=@('-nologo','-noconfig','-langversion:5','-utf8output','-codepage:65001','-r:System.dll','-r:System.Core.dll',('-out:'+$exe),$generated,(Join-Path $root 'src/EtgMultiplayerProtocol.cs'),(Join-Path $root 'src/EtgMultiplayerReliableStream.cs'))
+    $args=@('-nologo','-noconfig','-langversion:5','-utf8output','-codepage:65001','-r:System.dll','-r:System.Core.dll',('-out:'+$exe),$generated,(Join-Path $root 'src/EtgMultiplayerProtocol.cs'),(Join-Path $root 'src/EtgMultiplayerReliableStream.cs'),(Join-Path $root 'src/EtgMultiplayerProjectileWire.cs'))
     $result.compileCommand=@($compiler)+$args
     $lines=@(& $compiler @args 2>&1);$result.compileExit=$LASTEXITCODE
     [IO.File]::WriteAllText((Join-Path $output 'compile.log'),($lines -join "`n"))

@@ -8744,16 +8744,16 @@ namespace EtgMultiplayer
         private static void WritePacketHeader(byte[] pkt, byte type, byte slot, Vector3 pos,
             byte identity, byte anim, ushort floor)
         {
-            Array.Copy(BitConverter.GetBytes(Magic), 0, pkt, 0, 4);
+            ProjectileWire.WriteUInt32(pkt, 0, Magic);
             pkt[4] = type;
             pkt[5] = slot;
             pkt[6] = identity;   // flags on PLAYER_STATE (bit0 = FlipX)
             pkt[7] = anim;       // anim clip index on PLAYER_STATE
-            Array.Copy(BitConverter.GetBytes(pos.x), 0, pkt, 8, 4);
-            Array.Copy(BitConverter.GetBytes(pos.y), 0, pkt, 12, 4);
-            Array.Copy(BitConverter.GetBytes(pos.z), 0, pkt, 16, 4);
+            ProjectileWire.WriteSingle(pkt, 8, pos.x);
+            ProjectileWire.WriteSingle(pkt, 12, pos.y);
+            ProjectileWire.WriteSingle(pkt, 16, pos.z);
             pkt[20] = 0;         // anim frame index (PLAYER_STATE sets it after)
-            Array.Copy(BitConverter.GetBytes(floor), 0, pkt, 22, 2);
+            ProjectileWire.WriteUInt16(pkt, 22, floor);
         }
 
         // V-1②（`Revision` 不动，同版追加）：心跳尾部 [24..27] 是本端**这一条连接上累计成功发送**
@@ -8884,19 +8884,19 @@ namespace EtgMultiplayer
             // and its validator drift apart, and the failure lands in the send path as an
             // IndexOutOfRange from the footer writer instead of as a packet.
             byte[] pkt = new byte[PlayerStatePacketSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, pkt, 0, 4);
+            ProjectileWire.WriteUInt32(pkt, 0, Magic);
             pkt[4] = MsgPlayerState;
             pkt[5] = slot;
             pkt[6] = flags;
             pkt[7] = clipIdx;
-            Array.Copy(BitConverter.GetBytes(pos.x), 0, pkt, 8, 4);
-            Array.Copy(BitConverter.GetBytes(pos.y), 0, pkt, 12, 4);
-            Array.Copy(BitConverter.GetBytes(pos.z), 0, pkt, 16, 4);
+            ProjectileWire.WriteSingle(pkt, 8, pos.x);
+            ProjectileWire.WriteSingle(pkt, 12, pos.y);
+            ProjectileWire.WriteSingle(pkt, 16, pos.z);
             pkt[20] = frameIdx;
             pkt[21] = sprX;
-            Array.Copy(BitConverter.GetBytes(floor), 0, pkt, 22, 2);
-            Array.Copy(BitConverter.GetBytes(seq), 0, pkt, 24, 4);
-            Array.Copy(BitConverter.GetBytes(sourceTick), 0, pkt, 28, 4);
+            ProjectileWire.WriteUInt16(pkt, 22, floor);
+            ProjectileWire.WriteUInt32(pkt, 24, seq);
+            ProjectileWire.WriteUInt32(pkt, 28, sourceTick);
             return pkt;
         }
 

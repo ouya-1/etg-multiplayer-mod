@@ -164,7 +164,7 @@ try {
     if ($marker.Count -ne 1) { throw 'Expected one product replica marker.' }
     $sources += Generated 'ReplicaMarker.cs' ('using UnityEngine; namespace EtgMultiplayer {' +
         (Span $markerText 'src/EtgMultiplayerEnemyReplicaLifecycle.cs' $marker[0] 'NetworkEnemyReplica') + '}')
-    foreach ($file in @('EtgMultiplayerScopedNativeIterator.cs', 'EtgMultiplayerSampleHistory.cs', 'EtgMultiplayerPlayerExplosionDamage.cs')) {
+    foreach ($file in @('EtgMultiplayerScopedNativeIterator.cs', 'EtgMultiplayerSampleHistory.cs', 'EtgMultiplayerPlayerExplosionDamage.cs', 'EtgMultiplayerProjectileWire.cs')) {
         $sources += Generated $file (Product $file)
         $spans.Add([ordered]@{file="src/$file";member='COMPLETE_FILE';control=$Control})
     }
