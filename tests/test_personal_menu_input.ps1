@@ -4,7 +4,7 @@ param(
     [string]$GameDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
     [string]$DecompiledDirectory,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('none', 'missing-foyer', 'missing-wheel', 'world-pause', 'missing-time-hook', 'early-menu-unlock', 'wheel-hides-menu', 'loading-takeover')]
+    [ValidateSet('none', 'missing-foyer', 'missing-wheel', 'world-pause', 'missing-time-hook', 'early-menu-unlock', 'wheel-hides-menu', 'loading-takeover', 'level-clear-takeover')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -16,6 +16,7 @@ $expectedFailures = @{
     'early-menu-unlock' = 'FAIL same-frame invariant update cannot clear menu input lock'
     'wheel-hides-menu' = 'FAIL completed wheel leaves personal menu open until explicit close host'
     'loading-takeover' = 'FAIL loading rejects personal pause before menu or input lock host'
+    'level-clear-takeover' = 'FAIL level clear closes the personal pause panel before the UI root is released host'
 }
 $SourceDirectory = [IO.Path]::GetFullPath($SourceDirectory)
 if (Test-Path -LiteralPath (Join-Path $SourceDirectory 'src/EtgMultiplayerPersonalPause.cs')) {
@@ -94,6 +95,11 @@ if ($NegativeControl -eq 'loading-takeover') {
     $members['PersonalPausePrefix'] = Replace-Once $members['PersonalPausePrefix'] `
         'if (__instance.IsLoadingLevel || plugin.hostFloorLoading)
                 return false;' ';'
+}
+if ($NegativeControl -eq 'level-clear-takeover') {
+    $members['PersonalPauseLevelPrefix'] = Replace-Once $members['PersonalPauseLevelPrefix'] `
+        'if (plugin.personalPauseActive && GameUIRoot.Instance != null)
+                GameUIRoot.Instance.HidePauseMenu();' ';'
 }
 $header = @'
 using System;

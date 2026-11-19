@@ -118,16 +118,18 @@ public class dfControl : Component
 {
     public Vector2 Size = new Vector2(10, 10);
     public Vector3 RelativePosition;
-    public bool IsVisible = true;
-    public dfControl Parent { get { return this; } }
+    public bool IsVisible = true, IsInteractive = true, IsEnabled = true;
+    public dfControl Parent;
+    public dfControl() { Parent = this; }
     public T AddControl<T>() where T : dfControl, new() { return new T(); }
     public void AddControl(dfControl control) { }
 }
+public class dfPanel : dfControl { }
 public class dfLabel : dfControl
 {
     public object Font, ShadowOffset, TextAlignment, Pivot;
     public Color Color, ShadowColor;
-    public bool AutoSize, WordWrap, ProcessMarkup, Shadow, IsInteractive, CanFocus;
+    public bool AutoSize, WordWrap, ProcessMarkup, Shadow, CanFocus;
     public string Text;
     public float TextScale = 1;
 }
@@ -336,7 +338,7 @@ public partial class GameUIRoot : MonoBehaviour
     private float m_deltaTime = 1f;
     public bool GunventoryFolded = true, menuVisible, itemPanels = true;
     public int folds, unfolds, names;
-    public GameObject PauseMenuPanel = new GameObject();
+    public dfPanel PauseMenuPanel = new dfPanel();
     public GameUIAmmoController[] ammoControllers = { new GameUIAmmoController(), new GameUIAmmoController() };
     private List<dfSprite> additionalGunBoxes = new List<dfSprite> { new dfSprite(), new dfSprite(), new dfSprite() };
     private List<dfSprite> additionalGunBoxesSecondary = new List<dfSprite> { new dfSprite(), new dfSprite(), new dfSprite() };
@@ -346,8 +348,10 @@ public partial class GameUIRoot : MonoBehaviour
     private IEnumerator HandlePauseInventoryFolding(PlayerController player, bool doGuns, bool doItems, float duration, int numToL, bool forceUseExistingList = false)
     { if (forceUseExistingList) folds++; else unfolds++; yield break; }
     public IEnumerator HandlePlayerConversationResponse() { yield return null; }
-    [MethodImpl(MethodImplOptions.NoInlining)] public void ShowPauseMenu() { menuVisible = true; HideCoreUI("gm_pause"); }
-    [MethodImpl(MethodImplOptions.NoInlining)] public void HidePauseMenu() { menuVisible = false; }
+    [MethodImpl(MethodImplOptions.NoInlining)] public void ShowPauseMenu()
+    { menuVisible = true; PauseMenuPanel.IsVisible = true; PauseMenuPanel.IsInteractive = true; PauseMenuPanel.IsEnabled = true; HideCoreUI("gm_pause"); }
+    [MethodImpl(MethodImplOptions.NoInlining)] public void HidePauseMenu()
+    { menuVisible = false; PauseMenuPanel.IsVisible = false; PauseMenuPanel.IsInteractive = false; }
     [MethodImpl(MethodImplOptions.NoInlining)] public bool HasOpenPauseSubmenu() { return false; }
     public void ToggleItemPanels(bool targetVisible) { itemPanels = targetVisible; }
     public void ClearGunName(bool primary) { }

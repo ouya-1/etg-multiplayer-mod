@@ -4,8 +4,8 @@
   "mode": "PrivateCompile",
   "target": "Product",
   "baseline": {
-    "toolHead": "617717a650c18dd1f96404ccc89f70d020466f7e",
-    "sourceHead": "617717a650c18dd1f96404ccc89f70d020466f7e"
+    "toolHead": "f2e254b3c0d6e971a8de1ec2d79516041c52a7b0",
+    "sourceHead": "f2e254b3c0d6e971a8de1ec2d79516041c52a7b0"
   },
   "inputs": {
     "sourceDirectory": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Enter the Gungeon\\multiplayer_mod\\src",
@@ -70,8 +70,8 @@
     {
       "name": "full-product-compile",
       "ran": true,
-      "pid": 2848,
-      "started": "2026-11-19T18:32:29.1944065+08:00",
+      "pid": 14100,
+      "started": "2026-11-19T20:13:22.5833336+08:00",
       "waited": true,
       "terminal": "EXITED",
       "exit": 0,
@@ -79,14 +79,11 @@
       "diagnostics": 0
     }
   ],
-  "retained": {
-    "state": "RETAINED",
-    "path": "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-1260-build-final-24ac56ab69124c7ba090e49b711805f3\\EtgMultiplayerMod.dll"
-  },
+  "retained": null,
   "diagnostics": [],
   "warnings": 102,
   "fixture": {
-    "root": "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-1260-build-final-24ac56ab69124c7ba090e49b711805f3",
+    "root": "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-1260-build-b370e8ac8d10464d9b9c70a1a7d37df1",
     "cleanup": {
       "residual": [],
       "state": "DELETED",
