@@ -46,6 +46,11 @@ namespace EtgMultiplayer
     public static class NpcTradeCodec
     {
         public static List<NpcTrade> DecodeOptional(byte[] bytes) { return new List<NpcTrade>(); }
+        public static byte[] Encode(List<NpcTrade> trades)
+        {
+            if (trades.Count != 0) throw new InvalidOperationException("NPC trades are outside the Crest continuation fixture.");
+            return new byte[0];
+        }
         public static void ValidateOwner(byte[] bytes, Guid owner, uint epoch, int floor) { }
         public static void ValidateSuccessor(List<NpcTrade> before, List<NpcTrade> after) { }
         public static bool Same(byte[] first, byte[] second)
@@ -381,7 +386,7 @@ namespace EtgMultiplayer
             client.RestoreCrestRecovery(checkpoint.crest, client.game.PrimaryPlayer);
             Check(client.crestOfferings[committed.operation].frame.epoch == 2
                 && client.crestOfferings[committed.operation].frame.floor == 1,
-                "checkpoint continuation rebases epoch while preserving committed operation and source floor");
+                "runtime restore adopts current epoch while preserving operation and source floor");
         }
 
         private static void HostReadAndCrossFloorReplay()
@@ -465,7 +470,8 @@ namespace EtgMultiplayer
         {
             try
             {
-                CarrierRoundTrips(); AtomicBindingsAndCommitRestore(); HostReadAndCrossFloorReplay(); PersistenceFailureRetry();
+                CarrierRoundTrips(); CheckpointContinuationRoundTrip(); AtomicBindingsAndCommitRestore();
+                HostReadAndCrossFloorReplay(); PersistenceFailureRetry();
                 Console.WriteLine("CREST-PERSISTENCE checks=" + checks + " failures=0 nativeUnityExecution=false");
                 return 0;
             }

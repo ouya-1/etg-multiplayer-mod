@@ -40,11 +40,15 @@ if ($Persistence) {
     }
     $sources['EtgMultiplayerNpcHostJournal.cs'] = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerNpcHostJournal.cs'))
     $sources['CrestPersistenceTests.cs'] = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CrestPersistenceTests.cs'))
+    $sources['CrestCheckpointContinuationTests.cs'] = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CrestCheckpointContinuationTests.cs'))
     $members = [ordered]@{
         'EtgMultiplayerRecoveryJournal.cs' = @('private sealed class RecoveryDrop', 'private sealed class ClientRecoveryJournal',
             'private static void ValidateClientJournal(', 'private static byte[] EncodeClientJournal(', 'private static ClientRecoveryJournal DecodeClientJournal(')
-        'EtgMultiplayerHostCheckpointState.cs' = @('private sealed class CheckpointPlayer',
-            'private static byte[] EncodeCheckpointPlayer(', 'private static CheckpointPlayer DecodeCheckpointPlayer(', 'private static byte[] ReadCheckpointBytes(')
+        'EtgMultiplayerHostCheckpointState.cs' = @('private sealed class CheckpointPlayer', 'private sealed class HostCheckpoint',
+            'private static byte[] EncodeCheckpointPlayer(', 'private static CheckpointPlayer DecodeCheckpointPlayer(', 'private static byte[] ReadCheckpointBytes(',
+            'private static byte[] EncodeHostCheckpoint(', 'private static HostCheckpoint DecodeHostCheckpoint(',
+            'private static void WriteCheckpointString(', 'private static string ReadCheckpointString(', 'private static bool ReadCheckpointBool(')
+        'EtgMultiplayerNpcCheckpoint.cs' = @('private static void ValidateNpcCheckpoint(', 'private static void RebaseNpcCheckpoint(')
         'EtgMultiplayerNpcTradeStorage.cs' = @('private bool EnsureNpcHostTransactions(')
         'EtgMultiplayerRecoveryCommit.cs' = @('private void RestoreClientJournalTransaction(')
     }
@@ -75,7 +79,10 @@ if ($Persistence -and $Mutations) {
         @{name='NoCheckpointTail'; file='EtgMultiplayerHostCheckpointState.cs'; from='if (player.crest != null) WriteCrestRecovery(writer, player.crest);'; to=''; expected='checkpoint carrier retains exact token and cross-floor commit'},
         @{name='NoHostRead'; file='EtgMultiplayerNpcTradeStorage.cs'; from='RestoreCrestTransactions(journal.crest);'; to=''; expected='host restart loads durable commit without rebinding inventory'},
         @{name='NoCommitBinding'; file='EtgMultiplayerRecoveryCommit.cs'; from='RestoreCrestRecovery(restore.snapshot.crest, player);'; to=''; expected='client restore installs exact saved binding'},
-        @{name='NoFailureCleanup'; file='EtgMultiplayerRecoveryCommit.cs'; from='RetainMountedCrestBindings(restore.player);'; to=''; expected='failed native replacement removes dead old bindings'}
+        @{name='NoFailureCleanup'; file='EtgMultiplayerRecoveryCommit.cs'; from='RetainMountedCrestBindings(restore.player);'; to=''; expected='failed native replacement removes dead old bindings'},
+        @{name='NoCrestCheckpointRebase'; file='EtgMultiplayerNpcCheckpoint.cs'; from='frame.epoch = epoch;'; to=';'; expected='rebased crest checkpoint encodes before native restore'},
+        @{name='HostOnlyCrestCheckpointRebase'; file='EtgMultiplayerNpcCheckpoint.cs'; from='if (pair.Key.crest != null)'; to='if (pair.Key.slot == 0 && pair.Key.crest != null)'; expected='rebased crest checkpoint encodes before native restore'},
+        @{name='ChangeCrestSourceFloor'; file='EtgMultiplayerNpcCheckpoint.cs'; from='frame.epoch = epoch;'; to='{ frame.epoch = epoch; frame.floor++; }'; expected='checkpoint migration preserves crest operation source floor owner and token'}
     )
 }
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'

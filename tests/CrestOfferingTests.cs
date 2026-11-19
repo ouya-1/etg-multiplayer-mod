@@ -154,7 +154,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private sealed class NpcPersonalVariant { public int source; }
-        private sealed class FloorDescriptor { }
+        private sealed partial class FloorDescriptor { }
         private sealed class Sent
         {
             public EtgMultiplayerPlugin sender;
