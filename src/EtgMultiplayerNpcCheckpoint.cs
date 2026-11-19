@@ -58,6 +58,8 @@ namespace EtgMultiplayer
                 pair.Key.npcContributions.Clear();
                 pair.Key.npcContributions.AddRange(pair.Value);
                 pair.Key.npcTransactions = trades[pair.Key];
+                if (pair.Key.crest != null)
+                    foreach (CrestOfferingFrame frame in pair.Key.crest.transactions) frame.epoch = epoch;
             }
             checkpoint.npcTransactions = authorityBytes;
         }

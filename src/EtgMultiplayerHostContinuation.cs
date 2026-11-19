@@ -153,6 +153,7 @@ namespace EtgMultiplayer
             string failure = error.Message;
             try
             {
+                if (restore != null && restore.player != null) RetainMountedCrestBindings(restore.player);
                 if (restore != null && CheckpointNativeRestoreMatches(restore, !restore.floorLoadStarted))
                 {
                     RequireCheckpointNativeRestore(restore, !restore.floorLoadStarted);
@@ -473,6 +474,7 @@ namespace EtgMultiplayer
             // 因此本调用的前置依赖是"选进来的玩家必须是 checkpoint.players[slot] 的角色" ——
             // 由 SelectCheckpointCharacter 保证（见那里的注释）。
             ApplyRecoveryInventory(player, saved.inventory, saved.gunSoul);
+            RestoreCrestRecovery(saved.crest, player);
             RestoreGunSoulRecoveryAppearance(player, saved.gunSoul);
             RestoreGunSoulPersonalSequence(saved.gunSoul == null ? 0u : saved.gunSoul.personalSequence);
             RequireCheckpointNativeRestore(restore, true);
@@ -734,7 +736,9 @@ namespace EtgMultiplayer
                 return;
             }
             checkpointGenerationContext = null;
+            if (!clientHostResumeApplied) ResetRatMazeRecoveryBaseline();
             clientHostResumeApplied = true;
+            if (!ApplyRatMazeBaseline()) return;
             CoopLife life;
             if (!coopLives.TryGetValue(mySlot, out life) || life.identity != participantId)
             {

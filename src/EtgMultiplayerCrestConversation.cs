@@ -224,8 +224,6 @@ namespace EtgMultiplayer
                 }
             }
             finally { CloseCrestConversation(scope); }
-            // Host: the original local interaction starts the authoritative open.
-            // Client: this becomes a request; it never opens or consumes locally.
             if (accepted && CanUseLocalNpc(player) && sessionEpoch == scope.epoch
                 && scope.floor == (IsClient ? myFloor : hostFloorCounter)
                 && GameManager.Instance.Dungeon == scope.dungeon && door != null && door.isActiveAndEnabled

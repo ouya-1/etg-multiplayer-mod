@@ -117,29 +117,26 @@ internal static class CrestStateNativeIlTests
                     && guard.Body.Instructions.Any(i => Field(i, Code.Stfld, "consumed")),
                     "guard checks native target identity player and one-shot receipt");
                 Check(ScopedInventoryStep(step), "inventory scope is installed and restored with finally");
-                Check(Method(plugin, "HandleCrestDoorState").Body.Instructions.Count(i => Call(i, "CaptureCrestDoorOffering")) == 1
+                Check(Method(plugin, "HandleCrestDoorState").Body.Instructions.All(i => !Call(i, "CaptureCrestDoorOffering"))
                     && tick.Body.Instructions.All(i => !Call(i, "CaptureCrestDoorOffering")),
-                    "inventory capture belongs to admission not delayed replay tick");
-                var request = Method(plugin, "ApplyCrestDoorRequest");
-                var holder = Method(plugin, "ReportedCrestHolder");
-                var failed = Method(plugin, "CrestDoorRequestFailed");
-                var ack = Method(plugin, "HandleEnvironmentAck");
-                var expiry = Method(plugin, "TickEnvironmentRequests");
-                foreach (var method in new[] { request, holder, failed, ack, expiry }) Dump(dump, method);
-                Check(request.Body.Instructions.Any(i => Call(i, "ReportedCrestHolder"))
-                    && request.Body.Instructions.Any(i => Call(i, "StartCoroutine"))
-                    && request.Body.Instructions.All(i => !Call(i, "CaptureCrestDoorOffering")),
-                    "host validates the reported holder before native open");
-                Check(holder.Body.Instructions.Any(i => Call(i, "TryGetValue"))
-                    && holder.Body.Instructions.Any(i => Call(i, "Split"))
-                    && holder.Body.Instructions.Any(i => Call(i, "TryParse")),
-                    "host reads the remote equipment ids reported with vitals");
-                Check(failed.Body.Instructions.Any(i => Field(i, Code.Ldfld, "requestPending"))
-                    && failed.Body.Instructions.Any(i => Field(i, Code.Ldfld, "requestTxn")),
-                    "failed request clears the matching door claim");
-                Check(ack.Body.Instructions.Any(i => Call(i, "CrestDoorRequestFailed"))
-                    && expiry.Body.Instructions.Any(i => Call(i, "CrestDoorRequestFailed")),
-                    "environment ACK and timeout paths clear the crest request");
+                    "door terminal never captures current inventory");
+                var commit = Method(plugin, "TryCommitCrestOffering");
+                var apply = Method(plugin, "ApplyCrestOffering");
+                var begin = Method(plugin, "StartCommittedCrestDoor");
+                foreach (var method in new[] { commit, apply, begin }) Dump(dump, method);
+                var commitCode = commit.Body.Instructions.ToArray();
+                Check(Array.FindIndex(commitCode, i => Call(i, "PersistNpcContributionState")) >= 0
+                    && Array.FindIndex(commitCode, i => Call(i, "StartCommittedCrestDoor"))
+                        > Array.FindIndex(commitCode, i => Call(i, "PersistNpcContributionState")),
+                    "host persists commit before native open");
+                Check(apply.Body.Instructions.Any(i => Call(i, "RemovePassiveItem"))
+                    && apply.Body.Instructions.Any(i => Call(i, "PersistNpcContributionState"))
+                    && begin.Body.Instructions.Any(i => Call(i, "StartCoroutine")),
+                    "commit consumes through native inventory and opens through native coroutine");
+                Check(Method(plugin, "HandleCrestOfferingPacket").Body.Instructions.All(i => !Call(i, "ReportedCrestHolder")),
+                    "qualification does not use asynchronous equipment text");
+                Check(Method(plugin, "RestoreCrestRecovery").Body.Instructions.Any(i => Call(i, "RestoreCrestTransactions")),
+                    "recovery restores exact inventory tokens and transaction history");
                 var conversation = Method(plugin.NestedTypes.Single(t => t.Name.Contains("<RunCrestConversation>")), "MoveNext");
                 var schedule = Method(plugin, "ScheduleCrestDoorOffering");
                 var selection = Method(plugin, "CrestConversationOfferingCurrent");
@@ -147,15 +144,13 @@ internal static class CrestStateNativeIlTests
                 Check(conversation.Body.Instructions.Count(i => Call(i, "CrestConversationOfferingCurrent")) == 3
                     && conversation.Body.Instructions.Any(i => Call(i, "ScheduleCrestDoorOffering")),
                     "conversation checks selected instance for display response and commit");
-                Check(schedule.Body.Instructions.Any(i => Call(i, "RequireOffering"))
-                    && schedule.Body.Instructions.Any(i => Call(i, "StartCoroutine"))
-                    && schedule.Body.Instructions.Any(i => Call(i, "Dispose")),
-                    "scheduled native observer receives selection and owns failed scheduling cleanup");
+                Check(schedule.Body.Instructions.Any(i => Call(i, "RequestCrestOffering")),
+                    "confirmation enters durable offering transaction");
                 Check(selection.Body.Instructions.Any(i => Call(i, "Find"))
                     && selection.Body.Instructions.Any(i => Call(i, "ReferenceEquals")),
                     "confirmation checks first native id target by object identity");
-                Check(step.Body.Instructions.Any(i => Call(i, "CrestConversationOfferingCurrent")),
-                    "first native step revalidates confirmed selection");
+                Check(Method(plugin, "PrepareLocalCrestOffering").Body.Instructions.Any(i => Call(i, "CurrentCrestToken")),
+                    "transaction preparation resolves the currently owned exact token");
 
                 var consume = open.Body.Instructions.First(i => Call(i, "RemovePassiveItem"));
                 consume.OpCode = OpCodes.Nop; consume.Operand = null;

@@ -215,7 +215,8 @@ namespace EtgMultiplayer
                     RequireRecovery(npcContributions.Count == 0 || SameNpcHostPayload(
                         EncodeNpcHostJournal(new NpcHostJournal { host = journal.host, branch = journal.branch,
                             epoch = journal.epoch, floor = journal.floor, inventory = journal.inventory,
-                            records = CaptureNpcContributions(currentInventory), transactions = journal.transactions }), bytes),
+                            records = CaptureNpcContributions(currentInventory), transactions = journal.transactions,
+                            crest = journal.crest }), bytes),
                         "Runtime NPC evidence conflicts with the durable branch.");
                     if (npcContributions.Count == 0) RestoreNpcContributionRecords(journal.records);
                     npcTrades = restored;
@@ -227,6 +228,7 @@ namespace EtgMultiplayer
                             if (payment.local == NpcTradeLocalPayment.Executing) payment.local = NpcTradeLocalPayment.Uncertain;
                         if (trade.localClaim == NpcTradeLocalClaim.Prepared) npcTradeRecoveredClaims.Add(trade.id);
                     }
+                    RestoreCrestTransactions(journal.crest);
                 }
                 npcTradeLoadedBranch = branch; npcTradeLoadedEpoch = epoch; npcTradeGeneration++;
                 return true;

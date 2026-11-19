@@ -284,6 +284,7 @@ namespace EtgMultiplayer
         // reconnect (review P1-02/P1-05).
         private sealed class PendingEnvironmentRequest
         {
+            public CrestOfferingFrame crestOffering;
             public NpcPersonalVariant personalVariant;
             public TorchEvent torch;
             public DemonFaceWaterEvent demonFaceWater;
@@ -358,13 +359,14 @@ namespace EtgMultiplayer
         // last request older than the plan's queue bound (7.1: a message may
         // not sit 200ms just because the queue is not full), and a request
         // whose object is already terminal never reaches this queue at all.
-        private void TickHostEnvironmentRequests()
+        private void TickHostEnvironmentRequests(bool crestOnly = false)
         {
             int attempts = Math.Min(HostEnvironmentRequestsPerFrame, pendingHostEnvironmentCount);
             for (int budget = 0; budget < attempts; budget++)
             {
                 if (pendingHostEnvironmentCount == 0) return;
                 HostEnvironmentQueue queue = null;
+                PendingEnvironmentRequest crestRequest = null;
                 int scanned = 0;
                 int total = pendingHostEnvironmentRequests.Count;
                 while (scanned <= total && queue == null)
@@ -373,14 +375,28 @@ namespace EtgMultiplayer
                         pendingHostEnvironmentCursor = 0;
                     if (pendingHostEnvironmentRequests.Count == 0) break;
                     HostEnvironmentQueue candidate = pendingHostEnvironmentRequests[pendingHostEnvironmentCursor];
-                    if (candidate.requests.Count > 0) { queue = candidate; break; }
+                    if (candidate.requests.Count > 0)
+                    {
+                        if (!crestOnly) { queue = candidate; break; }
+                        int queued = candidate.requests.Count;
+                        for (int index = 0; index < queued; index++)
+                        {
+                            PendingEnvironmentRequest candidateRequest = candidate.requests.Dequeue();
+                            if (crestRequest == null && candidateRequest.crestOffering != null) crestRequest = candidateRequest;
+                            else candidate.requests.Enqueue(candidateRequest);
+                        }
+                        if (crestRequest != null) { queue = candidate; break; }
+                        pendingHostEnvironmentCursor++;
+                        scanned++;
+                        continue;
+                    }
                     pendingHostEnvironmentRequests.RemoveAt(pendingHostEnvironmentCursor);
                     if (pendingHostEnvironmentCursor >= pendingHostEnvironmentRequests.Count)
                         pendingHostEnvironmentCursor = 0;
                     scanned++;
                 }
                 if (queue == null) return;
-                PendingEnvironmentRequest request = queue.requests.Dequeue();
+                PendingEnvironmentRequest request = crestRequest ?? queue.requests.Dequeue();
                 pendingHostEnvironmentCount--;
                 pendingHostEnvironmentCursor++;
                 if (pendingHostEnvironmentCursor >= pendingHostEnvironmentRequests.Count)
@@ -396,6 +412,13 @@ namespace EtgMultiplayer
                     environmentRequestsStale++;
                     if (queue.connection != null && queue.connection.environmentInFlight > 0)
                         queue.connection.environmentInFlight--;
+                    if (request.crestOffering != null)
+                    {
+                        CrestOfferingTransaction transaction;
+                        if (crestOfferings.TryGetValue(request.crestOffering.operation, out transaction))
+                            RejectCrestOffering(transaction);
+                        continue;
+                    }
                     if ((request.packet[25] == FireplaceWire.EnvironmentKind
                         || request.packet[25] == KickableWire.EnvironmentKind
                         || request.packet[25] == TorchWire.EnvironmentKind
@@ -403,6 +426,7 @@ namespace EtgMultiplayer
                         || request.packet[25] == NpcBlocknerWire.EnvironmentKind
                         || request.packet[25] == BigShotgunEnvironmentKind
                         || request.packet[25] == CrestDoorWire.EnvironmentKind
+                        || request.packet[25] == RatTrapdoorWire.EnvironmentKind
                         || request.personalVariant != null
                         || request.packet[24] == EnvironmentTruthChestUnsealed) && queue.connection != null)
                         queue.connection.environmentLedger.Update(request.txn, EnvironmentAckUnknown);
@@ -413,7 +437,13 @@ namespace EtgMultiplayer
                 if (queue.connection != null && queue.connection.environmentInFlight > 0)
                     queue.connection.environmentInFlight--;
                 long deferredStart = profileClock.ElapsedTicks;
-                if (request.packet[25] == EnvironmentChest && request.packet[24] == EnvironmentTruthChestUnsealed)
+                if (request.crestOffering != null)
+                {
+                    CrestOfferingTransaction transaction;
+                    if (crestOfferings.TryGetValue(request.crestOffering.operation, out transaction))
+                        BeginCrestOffering(transaction, request.slot);
+                }
+                else if (request.packet[25] == EnvironmentChest && request.packet[24] == EnvironmentTruthChestUnsealed)
                 {
                     int id = BitConverter.ToInt32(request.packet, 8);
                     byte answer = ApplyTruthChestRequest(id);
@@ -431,6 +461,20 @@ namespace EtgMultiplayer
                 else if (request.packet[25] == BigShotgunEnvironmentKind)
                 {
                     byte answer = ApplyBigShotgunRequest(request.packet, request.slot);
+                    queue.connection.environmentLedger.Update(request.txn, answer);
+                    SendEnvironmentAck(request.source, answer, request.txn, BitConverter.ToInt32(request.packet, 8), 0f);
+                }
+                else if (request.packet[25] == RatTrapdoorWire.EnvironmentKind)
+                {
+                    byte answer = ApplyRatTrapdoorRequest(RatTrapdoorWire.Read(request.packet));
+                    if (answer == EnvironmentAckBusy && Time.unscaledTime - request.receivedAt < EnvironmentRequestTotalTimeout)
+                    {
+                        queue.requests.Enqueue(request);
+                        pendingHostEnvironmentCount++;
+                        queue.connection.environmentInFlight++;
+                        continue;
+                    }
+                    if (answer == EnvironmentAckBusy) answer = EnvironmentAckUnknown;
                     queue.connection.environmentLedger.Update(request.txn, answer);
                     SendEnvironmentAck(request.source, answer, request.txn, BitConverter.ToInt32(request.packet, 8), 0f);
                 }
@@ -484,16 +528,8 @@ namespace EtgMultiplayer
                 }
                 else if (request.packet[25] == CrestDoorWire.EnvironmentKind)
                 {
-                    byte answer = ApplyCrestDoorRequest(request.packet, request.slot, request.txn, request.source);
-                    if (answer == EnvironmentAckApplied)
-                        request.packet = CrestDoorWire.Build(Magic, ProtocolRevision, new CrestDoorEvent {
-                            Id = BitConverter.ToInt32(request.packet, 8),
-                            Sequence = request.txn,
-                            X = BitConverter.ToSingle(request.packet, 16),
-                            Y = BitConverter.ToSingle(request.packet, 20)
-                        });
-                    queue.connection.environmentLedger.Update(request.txn, answer);
-                    SendEnvironmentAck(request.source, answer, request.txn,
+                    queue.connection.environmentLedger.Update(request.txn, EnvironmentAckUnknown);
+                    SendEnvironmentAck(request.source, EnvironmentAckUnknown, request.txn,
                         BitConverter.ToInt32(request.packet, 8), 0f);
                 }
                 else if (request.personalVariant != null)
@@ -1265,7 +1301,15 @@ namespace EtgMultiplayer
                 HandleNpcPersonalVariantRequest(packet, connection);
                 return;
             }
-            if (packet == null || packet.Length != EnvironmentPacketSize || packet[7] != ProtocolRevision) return;
+            if (packet == null || packet.Length < EnvironmentPacketSize || packet[7] != ProtocolRevision
+                || packet.Length != EnvironmentPacketSize && packet[25] != RatTrapdoorWire.EnvironmentKind) return;
+            if (packet[25] == RatMazeWire.EnvironmentKind)
+            {
+                HandleRatMazeInput(packet, connection);
+                return;
+            }
+            bool ratTrapdoor = packet[25] == RatTrapdoorWire.EnvironmentKind;
+            if (ratTrapdoor && (packet[24] == RatTrapdoorWire.State || packet[5] != connection.assignedSlot)) return;
             if (packet[25] == EnvironmentCursePot)
             {
                 HandleCursePotRequest(packet, connection);
@@ -1294,7 +1338,7 @@ namespace EtgMultiplayer
                 || kickableValue.Slot != connection.assignedSlot)) return;
             byte status = packet[24];
             bool truthChest = packet[25] == EnvironmentChest && status == EnvironmentTruthChestUnsealed;
-            if (!torch && !demonFace && !crest && status != EnvironmentDamaged && status != EnvironmentFlipRequest
+            if (!torch && !demonFace && !crest && !ratTrapdoor && status != EnvironmentDamaged && status != EnvironmentFlipRequest
                 && status != EnvironmentTrapRequest && !truthChest) return;
             CrestDoorEvent crestValue = new CrestDoorEvent();
             if (crest && !CrestDoorWire.TryReadRequest(packet, Magic, ProtocolRevision,
@@ -1302,16 +1346,16 @@ namespace EtgMultiplayer
             int id = torch ? torchValue.Id : demonFace ? water.Id : crest ? crestValue.Id
                 : BitConverter.ToInt32(packet, 8);
             byte kind = packet[25];
-            float damage = torch || demonFace ? 0f : BitConverter.ToSingle(packet, 28);
+            float damage = torch || demonFace || ratTrapdoor ? 0f : BitConverter.ToSingle(packet, 28);
             uint txn = torch ? torchValue.Revision : demonFace ? water.Sequence : crest ? crestValue.Sequence
                 : BitConverter.ToUInt32(packet, 12);
             Vector2 position = torch ? new Vector2(torchValue.X, torchValue.Y)
                 : demonFace ? new Vector2(water.X, water.Y)
                 : crest ? new Vector2(crestValue.X, crestValue.Y)
                 : new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
-            if (!torch && !demonFace && !crest && ((bigShotgun ? id < 0 : id <= 0) || kind < EnvironmentMinor || (!fireplace && !kickable && !blockner && !bigShotgun && kind > EnvironmentTrap) || txn == 0
+            if (!torch && !demonFace && !crest && !ratTrapdoor && ((bigShotgun ? id < 0 : id <= 0) || kind < EnvironmentMinor || (!fireplace && !kickable && !blockner && !bigShotgun && kind > EnvironmentTrap) || txn == 0
                 || !IsFinite(position.x) || !IsFinite(position.y))) return;
-            if (status == EnvironmentTrapRequest && kind != EnvironmentTrap && !fireplace && !kickable && !demonFace && !blockner && !bigShotgun) return;
+            if (status == EnvironmentTrapRequest && kind != EnvironmentTrap && !fireplace && !kickable && !demonFace && !blockner && !bigShotgun && !ratTrapdoor) return;
             if (status == EnvironmentFlipRequest)
             {
                 // A flip names its object kind and the direction its own trigger resolved; anything else
@@ -1360,7 +1404,7 @@ namespace EtgMultiplayer
             // overflow its reliable capacity (plan 7.2) while honest requests
             // waited a frame each behind dead work.  No native call runs here:
             // every branch is a dictionary lookup or a flag test.
-            if (!fireplace && !kickable && !torch && !demonFace && !truthChest && !blockner && !bigShotgun && !crest
+            if (!fireplace && !kickable && !torch && !demonFace && !truthChest && !blockner && !bigShotgun && !crest && !ratTrapdoor
                 && EnvironmentRequestAnswersWithoutWork(id, kind))
             {
                 environmentTerminalAtAdmission++;
@@ -1376,7 +1420,7 @@ namespace EtgMultiplayer
             }
             environmentRequestsDeferred++;
             connection.environmentInFlight++;
-            ledger.Admit(txn, fireplace || kickable || torch || demonFace || truthChest || blockner || bigShotgun || crest
+            ledger.Admit(txn, fireplace || kickable || torch || demonFace || truthChest || blockner || bigShotgun || crest || ratTrapdoor
                 ? EnvironmentAckBusy : EnvironmentAckApplied);
             PendingEnvironmentRequest pending = new PendingEnvironmentRequest();
             pending.torch = torchValue;
@@ -2216,9 +2260,6 @@ namespace EtgMultiplayer
             pendingEnvironmentRequests.Remove(txn);
             if (pending.packet[25] == BigShotgunEnvironmentKind) CompleteBigShotgun(txn, status);
             if (IsNpcPersonalVariantPacket(pending.packet)) CompleteNpcPersonalVariant(txn, status);
-            if (pending.packet[25] == CrestDoorWire.EnvironmentKind
-                && status != EnvironmentAckApplied && status != EnvironmentAckTerminal)
-                CrestDoorRequestFailed(pending.id, txn);
             if (status == EnvironmentAckApplied || status == EnvironmentAckTerminal)
             {
                 environmentRequestAcks++;
@@ -2653,8 +2694,6 @@ namespace EtgMultiplayer
                 pendingEnvironmentRequests.Remove(expired[i]);
                 if (request.packet[25] == BigShotgunEnvironmentKind) CompleteBigShotgun(request.txn, 0);
                 if (IsNpcPersonalVariantPacket(request.packet)) CompleteNpcPersonalVariant(request.txn, 0);
-                if (request.packet[25] == CrestDoorWire.EnvironmentKind)
-                    CrestDoorRequestFailed(request.id, request.txn);
                 // A request that ran out of time is a failure, not a success:
                 // count it and report it without pretending the host answered.
                 environmentRequestExpired++;
@@ -2728,7 +2767,17 @@ namespace EtgMultiplayer
 
         private void HandleEnvironmentState(byte[] packet)
         {
+            if (IsClient && packet.Length >= RatTrapdoorWire.Header && packet[25] == RatTrapdoorWire.EnvironmentKind)
+            {
+                if (packet[24] == RatTrapdoorWire.State) HandleRatTrapdoorState(RatTrapdoorWire.Read(packet));
+                return;
+            }
             if (!IsClient || packet.Length != EnvironmentPacketSize || packet[7] != ProtocolRevision) return;
+            if (packet[25] == RatMazeWire.EnvironmentKind)
+            {
+                HandleRatMazeState(packet);
+                return;
+            }
             if (packet[25] == NpcBlocknerWire.EnvironmentKind)
             {
                 HandleNpcBlocknerState(packet);
@@ -3696,6 +3745,8 @@ namespace EtgMultiplayer
             TickNpcBlockner();
             TickNpcTutorial();
             if (!sessionStarted || !EnvironmentSceneReady()) return;
+            TickRatMaze(dt);
+            TickRatTrapdoors(dt);
             TickSellPresentation();
             TickCursePotStates();
             TickPressureDoorTerminals(dt);
@@ -3835,6 +3886,8 @@ namespace EtgMultiplayer
 
         private void ClearEnvironmentState()
         {
+            ClearRatMaze();
+            ClearRatTrapdoors();
             ClearBigShotgun();
             ClearNpcBlockner();
             ClearNpcTutorial();

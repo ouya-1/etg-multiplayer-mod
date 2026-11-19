@@ -241,6 +241,7 @@ namespace EtgMultiplayer
 
         private void TickPlayerVitals(float dt)
         {
+            TickCrestOfferings(dt);
             if (!sessionStarted) return;
             // P5-6：属性上报（事件驱动 + 0.25s 有界频率）与主机的逐槽位快照都在这里推进——
             // 复用同一条 tick，不新增每帧入口（`src/EtgMultiplayerStats.cs`）。

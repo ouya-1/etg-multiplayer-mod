@@ -1,8 +1,8 @@
-param([string]$ProductPath)
+param([string]$ProductPath, [string]$GamePath)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 is required.' }
 $project = Split-Path $PSScriptRoot -Parent
-$game = Split-Path $project -Parent
+$game = if ($GamePath) { [IO.Path]::GetFullPath($GamePath) } else { Split-Path $project -Parent }
 $out = Join-Path $project ('build/crest-state-native-il-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $null = New-Item -ItemType Directory -Path $out
 if (-not $ProductPath) { $ProductPath = Join-Path $project 'build/EtgMultiplayerMod.dll' }
@@ -14,7 +14,7 @@ $inputs = @((Join-Path $game 'EtG_Data/Managed/Assembly-CSharp.dll'),
 foreach ($input in $inputs) { Copy-Item -LiteralPath $input -Destination $out }
 $inputs | ForEach-Object {
     $snapshot = Get-Item -LiteralPath (Join-Path $out (Split-Path $_ -Leaf))
-    [ordered]@{ source=$_; name=$snapshot.Name; bytes=$snapshot.Length; sha256=(Get-FileHash -LiteralPath $snapshot.FullName).Hash }
+    [ordered]@{ source=$_; name=$snapshot.Name }
 } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $out 'source-manifest.json') -Encoding utf8NoBOM
 $exe = Join-Path $out 'tests.exe'
 & (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') /nologo /utf8output /langversion:5 "/out:$exe" `

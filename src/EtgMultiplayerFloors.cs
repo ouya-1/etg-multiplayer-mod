@@ -339,9 +339,9 @@ namespace EtgMultiplayer
         public static bool ResourcefulRatSolutionPrefix(ref DungeonData.Direction[] __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || plugin.currentFloorDescriptor == null
+            if (plugin == null || !plugin.sessionStarted || plugin.currentFloorDescriptor == null
                 || plugin.currentFloorDescriptor.scene != ResourcefulRatScene
-                || plugin.currentFloorDescriptor.generation != plugin.myFloor
+                || plugin.currentFloorDescriptor.generation != (plugin.IsClient ? plugin.myFloor : plugin.hostFloorCounter)
                 || plugin.currentFloorDescriptor.ratSolution == null) return true;
             DungeonData.Direction[] solution = new DungeonData.Direction[RatSolutionBytes];
             for (int i = 0; i < solution.Length; i++) solution[i] = (DungeonData.Direction)
@@ -352,6 +352,7 @@ namespace EtgMultiplayer
 
         private void InstallFloorHooks(Harmony harmony)
         {
+            InstallRatMazeHooks(harmony);
             InstallBossRushFloorHooks(harmony);
             InstallHiddenFloorEntryHooks(harmony);
             InstallGunslingerRelayHooks(harmony);
@@ -505,7 +506,8 @@ namespace EtgMultiplayer
             if (plugin.IsClient) return plugin.followingHostLoad;
             if (!plugin.hosting || plugin.nativeFloorLoadDepth > 0) return true;
             if (plugin.hostFloorLoading) return false;
-            FloorDescriptor floor = plugin.DescribeNativeDestination(custom, false);
+            FloorDescriptor floor = plugin.hostContinuationPending && custom == ResourcefulRatScene
+                ? plugin.continuingHostCheckpoint.floor : plugin.DescribeNativeDestination(custom, false);
             if (floor == null) return true;
             if (plugin.TryBeginHostCheckpoint(floor, false, custom)) return false;
             plugin.BeginHostFloor(floor);
@@ -774,7 +776,6 @@ namespace EtgMultiplayer
         private void BeginHostFloor(FloorDescriptor floor)
         {
             floor.rainbow = GameStatsManager.Instance.rainbowRunToggled;
-            if (floor.scene == ResourcefulRatScene) floor.ratSolution = CaptureRatSolution();
             RequireRatSolution(floor);
             pendingArkReset = 0;
             PrepareCoopFloorLoad(floor.generation);
@@ -831,7 +832,8 @@ namespace EtgMultiplayer
 
         private static bool IsFloorDescriptorPacket(byte[] data)
         {
-            if (data == null || data.Length < 28 || data[6] == 0 || data[6] > 96) return false;
+            if (data == null || data.Length < 28 || data[6] == 0 || data[6] > 96
+                || data.Length < 28 + data[6]) return false;
             bool rat = Encoding.ASCII.GetString(data, 28, data[6]) == ResourcefulRatScene;
             return data.Length == 28 + data[6] + (rat ? RatSolutionBytes : 0);
         }
@@ -1043,7 +1045,7 @@ namespace EtgMultiplayer
             return ClientFloorWaitAllowsReady()
                 && floor != null && floor.epoch == sessionEpoch && floor.generation == myFloor
                 && lastFollowedFloor == floor.generation && clientLoadingFloor == null
-                && NativeFloorReady(floor) && LocalLayoutHash() != 0u;
+                && NativeFloorReady(floor) && LocalLayoutHash() != 0u && RatMazeBaselineReady;
         }
 
         private void BeginClientFloorWait(FloorDescriptor floor)

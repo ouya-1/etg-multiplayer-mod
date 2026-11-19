@@ -16,6 +16,7 @@ namespace EtgMultiplayer
 
         private void InstallPersonalPauseHooks(Harmony harmony)
         {
+            InstallPersonalBookHooks(harmony);
             System.Type hooks = typeof(EtgMultiplayerPlugin);
             harmony.Patch(AccessTools.Method(typeof(GameManager), "Pause"),
                 prefix: new HarmonyMethod(hooks.GetMethod("PersonalPausePrefix")));
@@ -209,14 +210,21 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return;
-            if (plugin.personalPauseActive && GameUIRoot.Instance != null)
-                GameUIRoot.Instance.HidePauseMenu();
-            if (plugin.personalPausePlayer != null)
-                plugin.personalPausePlayer.ClearInputOverride(PersonalPauseSource);
-            plugin.personalPausePlayer = null;
-            plugin.personalPauseActive = false;
-            plugin.personalPauseClosedFrame = -1;
+            if (plugin.personalPauseActive || plugin.sessionStarted || plugin.hosting || plugin.HasManualPeer)
+                plugin.EndPersonalBook();
+            plugin.HandoffPersonalPause();
             plugin.personalPauseNotice = null;
+        }
+
+        private void HandoffPersonalPause()
+        {
+            if (personalPauseActive && GameUIRoot.Instance != null)
+                GameUIRoot.Instance.HidePauseMenu();
+            if (personalPausePlayer != null)
+                personalPausePlayer.ClearInputOverride(PersonalPauseSource);
+            personalPausePlayer = null;
+            personalPauseActive = false;
+            personalPauseClosedFrame = -1;
         }
 
         public static IEnumerable<CodeInstruction> PersonalPauseInputTranspiler(

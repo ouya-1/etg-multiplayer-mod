@@ -340,6 +340,7 @@ namespace EtgMultiplayer
                 || type == MsgPickupClaim || type == MsgPickupRemove || type == MsgSettlement
                 || type == MsgPickupAck || type == MsgPickupDropAck || type == MsgPickupReject
                 || type == MsgNpcTradeRequest || type == MsgNpcTradeReply
+                || type == CrestOfferingWire.Message
                 || type == MsgPickupRetract
                 || type == MsgCoopLife || type == MsgRescuePulse
                 || type == GunSoulResetWire.Message || type == GunSoulResetWire.AckMessage || type == GunSoulResetWire.BonfireMessage
@@ -739,6 +740,14 @@ namespace EtgMultiplayer
                 return;
             }
             connection.lastRx = 0f;
+            if (packet[4] == CrestOfferingWire.Message
+                && (packet[6] == (byte)CrestOfferingCommand.Ack
+                    || packet[6] == (byte)CrestOfferingCommand.Query
+                    || packet[6] == (byte)CrestOfferingCommand.Cancel))
+            {
+                HandleCrestOfferingPacket(packet, source);
+                return;
+            }
             // 0x86 install receipt: transport/install confirmation (same class as the authored-audio
             // ACK below), not a gameplay commit: handle before the recovery/readiness gates.
             if (packet[4] == MsgGoopBaselineApplied) { HandleGoopBaselineApplied(packet, source); return; }
@@ -780,6 +789,8 @@ namespace EtgMultiplayer
             // 恢复期这里拒收，客机 sender 会重试（不绕过门，也不回 ACK）。
             if (packet[4] == AuthoredAudioDeliveryWire.Message)
             { HandleAuthoredAudioUplink(packet, connection); return; }
+            if (packet[4] == CrestOfferingWire.Message)
+            { HandleCrestOfferingPacket(packet, source); return; }
             if (packet[4] == PlayerImpactAudioWire.Message)
             { HandlePlayerImpactAudioUplink(packet, connection); return; }
             if (packet[4] == ConsumablePickupVfxWire.Message)

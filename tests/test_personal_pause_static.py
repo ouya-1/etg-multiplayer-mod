@@ -202,15 +202,18 @@ class PersonalPauseStaticTests(unittest.TestCase):
 
     def test_level_transition_releases_only_the_personal_override(self):
         reset = method_body("PersonalPauseLevelPrefix")
-        for statement in ("if (plugin.personalPauseActive && GameUIRoot.Instance != null)",
+        handoff = method_body("HandoffPersonalPause")
+        self.assertLess(reset.index("plugin.EndPersonalBook();"), reset.index("plugin.HandoffPersonalPause();"))
+        for statement in ("if (personalPauseActive && GameUIRoot.Instance != null)",
                           "GameUIRoot.Instance.HidePauseMenu();"):
-            self.assertIn(statement, reset)
-        self.assertLess(reset.index("GameUIRoot.Instance.HidePauseMenu();"),
-                        reset.index("ClearInputOverride(PersonalPauseSource);"))
-        self.assertIn("plugin.personalPausePlayer.ClearInputOverride(PersonalPauseSource);", reset)
-        for statement in ("plugin.personalPausePlayer = null;", "plugin.personalPauseActive = false;",
-                          "plugin.personalPauseClosedFrame = -1;", "plugin.personalPauseNotice = null;"):
-            self.assertIn(statement, reset)
+            self.assertIn(statement, handoff)
+        self.assertLess(handoff.index("GameUIRoot.Instance.HidePauseMenu();"),
+                        handoff.index("ClearInputOverride(PersonalPauseSource);"))
+        self.assertIn("personalPausePlayer.ClearInputOverride(PersonalPauseSource);", handoff)
+        for statement in ("personalPausePlayer = null;", "personalPauseActive = false;",
+                          "personalPauseClosedFrame = -1;"):
+            self.assertIn(statement, handoff)
+        self.assertIn("plugin.personalPauseNotice = null;", reset)
 
 
 if __name__ == "__main__":

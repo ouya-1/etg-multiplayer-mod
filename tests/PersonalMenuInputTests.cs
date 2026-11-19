@@ -631,6 +631,12 @@ namespace EtgMultiplayer
             try
             {
                 Fresh("host"); Harmony harmony = new Harmony("etgm.1265.personal-menu");
+                var queuedMoveNext = AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(AmmonomiconController), "HandleQueuedUnlocks_CR"));
+                bool hasBookOwner = false;
+                foreach (var field in queuedMoveNext.DeclaringType.GetFields(System.Reflection.BindingFlags.Instance
+                    | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
+                    if (field.FieldType == typeof(AmmonomiconController)) hasBookOwner = true;
+                Check(hasBookOwner, "native queued-unlock iterator retains its book owner for product Harmony installation");
                 Instance.InstallPersonalGunSelectHooks(harmony); Instance.InstallPersonalPauseHooks(harmony);
                 string scenario = arguments.Length == 0 ? "all" : arguments[0];
                 if (scenario == "all")

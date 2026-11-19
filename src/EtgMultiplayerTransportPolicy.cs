@@ -171,6 +171,7 @@ namespace EtgMultiplayer
         // 不许出现幽灵值、不许重复、不许给信封 `MsgWorldEnvelope` 建行。
         private static readonly TransportOpcodePolicy[] Table = new TransportOpcodePolicy[]
         {
+            Row(0x6C, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "CrestOffering"),
             Row(0xF5, ChannelId.Bulk, DeliveryKind.Reliable, TransportPolicySource.Audited, "MsgPastSceneState"),
             Row(0xFA, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPastSceneControl"),
             Row(0xF0, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "GunSoulReset"),

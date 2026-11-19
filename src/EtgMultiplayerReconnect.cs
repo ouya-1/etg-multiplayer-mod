@@ -688,6 +688,7 @@ namespace EtgMultiplayer
                     bytes = EncodeClientJournal(journal) };
                 // Let the normal transition apply refills and equipment floor callbacks to the saved inventory.
                 ApplyRecoveryInventory(player, journal.inventory, journal.gunSoul);
+                RestoreCrestRecovery(journal.crest, player);
                 if (journal.shop != null) RestoreNpcShopPersonal(player, journal.shop.personal);
                 if (!clientHostResumeRequired && currentFloorDescriptor.arkReset != 0
                     && (journal.vitals.flags & 1) == 0 && player.healthHaver.IsAlive)
@@ -705,7 +706,12 @@ namespace EtgMultiplayer
                     + journal.floor + " -> " + myFloor);
                 return true;
             }
-            catch (Exception error) { SetRecoveryError("Client pre-load restore failed: " + error.Message); return false; }
+            catch (Exception error)
+            {
+                RetainMountedCrestBindings(player);
+                SetRecoveryError("Client pre-load restore failed: " + error.Message);
+                return false;
+            }
         }
 
         private void TickClientRecovery(float dt)
@@ -761,6 +767,7 @@ namespace EtgMultiplayer
                         RestoreClientJournal(pendingClientJournal);
                         RequireRecovery(ClientJournalRestoreCommitted(pendingClientJournal),
                             "Client recovery completion no longer belongs to this owner.");
+                        ResetRatMazeRecoveryBaseline();
                         clientRecoveryApplied = true;
                         clientRecoveryRestores++;
                         recoveryHandshakeTimer = 0f;
@@ -811,6 +818,7 @@ namespace EtgMultiplayer
                     }
                     gunSoulWorldOnlineStartSequence = latestWorldResult.sequence;
                 }
+                if (!ApplyRatMazeBaseline()) return;
                 recoveryHandshakeTimer -= dt;
                 if (recoveryHandshakeTimer <= 0f)
                 {
@@ -932,6 +940,7 @@ namespace EtgMultiplayer
         // **同一份**代码——否则"换绑后哪些状态被清、哪些被保留"会在两条路径上悄悄分叉。
         private void ResetCurrentClientForReconnect()
         {
+            ResetRatMazeRecoveryBaseline();
             if (gunSoulReset != null) BeginGunSoulWorldRecovery();
             ClearBossRevival();
             ClearChestRevival();

@@ -464,7 +464,10 @@ namespace EtgMultiplayer
                 clientJournalRestores.Add(player, restore);
                 bool appliedInventory = !clientRecoveryInventoryPrepared;
                 if (appliedInventory)
+                {
                     ApplyRecoveryInventory(player, restore.snapshot.inventory, restore.snapshot.gunSoul);
+                    RestoreCrestRecovery(restore.snapshot.crest, player);
+                }
                 if (!clientRecoveryInventoryPrepared && restore.snapshot.shop != null)
                     RestoreNpcShopPersonal(player, restore.snapshot.shop.personal);
                 RequireRecoveryManagedInputs(restore);
@@ -516,6 +519,7 @@ namespace EtgMultiplayer
                 if (restore != null && !restore.completed)
                 {
                     restore.failed = true;
+                    RetainMountedCrestBindings(restore.player);
                     CleanupNpcWinchesterRestore(restore);
                     CleanupNpcGunslingRestore(restore);
                     CleanupClientRecoveryStage(restore);

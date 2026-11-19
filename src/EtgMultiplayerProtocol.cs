@@ -697,7 +697,7 @@ namespace EtgMultiplayer
         // #1258: compatibility 322 appends the host's six resourceful-rat directions to the
         // floor descriptor for ss_resourcefulrat; every other destination keeps 28+scene bytes,
         // and gameplay wire byte255 stays unchanged.
-        public const int CompatibilityRevision = 322;
+        public const int CompatibilityRevision = 323;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
@@ -725,6 +725,7 @@ namespace EtgMultiplayer
         // ---------------------------------------------------------------
         private static readonly byte[] RunScopedTypes = new byte[]
         {
+            0x6C,
             0x5C,
             // #614/#615/#616/#619-#622: the Gunon Past scene is a different floor from the one the
             // host is standing on, so both PastScene types are run scoped like 0xCF (boss music).

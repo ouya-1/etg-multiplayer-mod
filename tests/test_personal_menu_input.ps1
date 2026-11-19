@@ -71,7 +71,7 @@ function Assert-NoReparseAncestors([string]$Path) {
     }
 }
 $members = [ordered]@{}
-foreach ($file in @('EtgMultiplayerPersonalPause.cs', 'EtgMultiplayerPersonalGunSelect.cs')) {
+foreach ($file in @('EtgMultiplayerPersonalPause.cs', 'EtgMultiplayerPersonalGunSelect.cs', 'EtgMultiplayerPersonalBook.cs')) {
     $type = Read-Type (Join-Path $SourceDirectory $file) 'EtgMultiplayerPlugin'
     foreach ($member in $type.Members) {
         $name = if ($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
@@ -105,8 +105,8 @@ if ($NegativeControl -eq 'loading-takeover') {
                 return false;' ';'
 }
 if ($NegativeControl -eq 'level-clear-takeover') {
-    $members['PersonalPauseLevelPrefix'] = Replace-Once $members['PersonalPauseLevelPrefix'] `
-        'if (plugin.personalPauseActive && GameUIRoot.Instance != null)
+    $members['HandoffPersonalPause'] = Replace-Once $members['HandoffPersonalPause'] `
+        'if (personalPauseActive && GameUIRoot.Instance != null)
                 GameUIRoot.Instance.HidePauseMenu();' ';'
 }
 if ($NegativeControl -eq 'missing-bestiary-hook') {
@@ -145,7 +145,7 @@ $nativeMembers = [ordered]@{
     PauseMenuController = @('DoShowBestiary', 'DoShowBestiaryToTarget', 'DoReturnToGame', 'DoShowOptions', 'RevertToBaseState', 'ToggleVisibility', 'SetDefaultFocus')
     GameUIRoot = @('HandleMetalGearGunSelect', 'HasOpenPauseSubmenu', 'ReturnToBasePause', 'HidePauseMenu')
     MinimapUIController = @('InfoSelectedItem')
-    AmmonomiconController = @('OpenAmmonomicon', 'OpenAmmonomiconToTrackable', 'CloseAmmonomicon')
+    AmmonomiconController = @('OpenAmmonomicon', 'OpenAmmonomiconToTrackable', 'CloseAmmonomicon', 'HandleQueuedUnlocks_CR')
 }
 foreach ($nativeType in $nativeMembers.Keys) {
     $type = Read-Type (Join-Path $DecompiledDirectory ($nativeType + '.cs')) $nativeType
@@ -186,6 +186,7 @@ $result = [ordered]@{
     boundary = 'Complete product personal pause and gun select partial classes and the listed complete decompiled native methods execute. Extracted InvariantUpdate(float) replaces the old empty shell, with its original signature and all native branches intact. Only named argument labels are removed for C#5 compatibility and NoInlining is added for patchable calls; negative controls explicitly mutate the named hook or condition. Native Foyer and wheel compiler-generated MoveNext methods are patched by the real installers. GameManager Pause/Unpause, ShowPauseMenu, options apply/prompt, modal stack, material/background calls, input devices, player operations and time writes remain observable endpoints. The extracted native RevertToBaseState/HidePauseMenu return paths run; ShwoopClosed completes immediately. Ammonomicon public open/target-open/close methods execute their real admission branches; OpenInternal, HandleCloseAmmonomicon and bookmark focus remain endpoints. Opening/closing/turning flags are supplied inputs, not Unity animations. The existing native Cancel/opening path returns to the menu while Close rejects the opening book; this is characterized, not claimed fixed. Minimap selection is fixture-supplied but the complete InfoSelectedItem branch and target identity execute. Foyer OnSelectedCharacter and wheel folding remain endpoints. No Unity timing/pixels, engine input acceptance, Steam or full game execution. Existing <=1-gun wheel early exit is outside cases; wheel cases use three guns.'
     uploadBoundary = 'Repeated upload-row creation is an explicit offline fault-input characterization: a fresh AdditionalMenuElementsToClear entry is supplied before each frame and the extracted native return clears it. Upload-free cases supply no row, and separate cases retain real additional-element/options/modal return semantics. Diagnostic uploader creation/removal and its production update loop do not execute here. A legacy diagnosticRow field is generated only for pre-removal product sources so their business failure remains runnable.'
     readinessBoundary = 'UNVERIFIABLE: hostFloorLoading and native IsLoadingLevel are fixture inputs. No network floor-loaded/ready messages, peer state, readiness barrier, receive loop or multi-process scheduling execute. A host ready while a client is not ready cannot be declared live or deadlock-free from these menu cases.'
+    bookHandoffBoundary = 'PersonalBook product hooks are installed on the extracted native HandleQueuedUnlocks_CR iterator, including its real controller owner field. Other book/engine operations remain endpoints. Run test_personal_book_handoff.ps1 separately for native PauseRaw, close/open/turn/unlock coroutine handoff cases; this suite does not prove lifecycle cleanup.'
 }
 try {
     [IO.File]::WriteAllText($generatedPath, $generated, [Text.UTF8Encoding]::new($false))
@@ -195,7 +196,8 @@ try {
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.dll')",
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.Core.dll')",
         "/reference:$(Join-Path $output '0Harmony.dll')", "/out:$executable", $generatedPath,
-        (Join-Path $PSScriptRoot 'PersonalMenuInputTests.cs'), (Join-Path $PSScriptRoot 'PersonalMenuInputNativeStubs.cs'))
+        (Join-Path $PSScriptRoot 'PersonalMenuInputTests.cs'), (Join-Path $PSScriptRoot 'PersonalMenuInputNativeStubs.cs'),
+        (Join-Path $PSScriptRoot 'PersonalBookMenuEndpoints.cs'))
     $compile = @(& $compiler @arguments 2>&1)
     $result.compileExit = $LASTEXITCODE
     [IO.File]::WriteAllLines((Join-Path $output 'compile.log'), [string[]]$compile, [Text.UTF8Encoding]::new($false))

@@ -1,0 +1,216 @@
+using System.Collections.Generic;
+using System.Reflection;
+using Dungeonator;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private static readonly FieldInfo RatMazeStep = AccessTools.Field(typeof(ResourcefulRatMazeSystemController), "m_currentTargetDirectionIndex");
+        private static readonly FieldInfo RatMazeLivingRoom = AccessTools.Field(typeof(ResourcefulRatMazeSystemController), "m_currentLivingRoomIndex");
+        private static readonly FieldInfo RatMazeErrors = AccessTools.Field(typeof(ResourcefulRatMazeSystemController), "m_errors");
+        private static readonly FieldInfo RatMazeEntered = AccessTools.Field(typeof(ResourcefulRatMazeSystemController), "m_playerHasLeftEntrance");
+        private static readonly FieldInfo RatMazeActive = AccessTools.Field(typeof(ResourcefulRatMazeSystemController), "m_mazeIsActive");
+        private static readonly MethodInfo RatMazeOcclusion = AccessTools.Method(typeof(ResourcefulRatMazeSystemController), "HandleNearestExitOcclusion");
+        private readonly Dictionary<JournalEntry, FloorDescriptor> ratNoteContexts = new Dictionary<JournalEntry, FloorDescriptor>();
+        private ResourcefulRatMazeSystemController ratMazeController;
+        private RatMazeFrame? ratMazeFrame;
+        private uint ratMazeAppliedSequence;
+        private float ratMazePublishTimer;
+        private bool ratMazeNativeOcclusion;
+
+        private bool RatMazeFloor
+        {
+            get { return sessionStarted && currentFloorDescriptor != null && currentFloorDescriptor.scene == ResourcefulRatScene; }
+        }
+
+        private bool RatMazeBaselineReady
+        {
+            get { return !IsClient || !RatMazeFloor || ratMazeFrame.HasValue
+                && ratMazeAppliedSequence == ratMazeFrame.Value.Sequence; }
+        }
+
+        private void InstallRatMazeHooks(Harmony harmony)
+        {
+            InstallRatMazeInputHooks(harmony);
+            harmony.Patch(AccessTools.Method(typeof(ResourcefulRatMazeSystemController), "Initialize"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RatMazeInitializedPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(ResourcefulRatMazeSystemController), "Update"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RatMazeUpdatePrefix"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RatMazeUpdatePostfix"));
+            harmony.Patch(RatMazeOcclusion,
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RatMazeOcclusionPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(JournalEntry), "GetAmmonomiconFullEntry"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RatNoteDescriptionPrefix"));
+        }
+
+        public static void RatMazeInitializedPostfix(ResourcefulRatMazeSystemController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.RatMazeFloor) plugin.ratMazeController = __instance;
+        }
+
+        public static bool RatMazeUpdatePrefix(ResourcefulRatMazeSystemController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.RatMazeFloor) return true;
+            plugin.ratMazeNativeOcclusion = false;
+            return !plugin.IsClient && plugin.SelectRatMazeInput(__instance);
+        }
+
+        public static void RatMazeOcclusionPostfix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.RatMazeFloor && !plugin.IsClient && plugin.ratMazeDecision != null)
+                plugin.ratMazeNativeOcclusion = true;
+        }
+
+        public static void RatMazeUpdatePostfix(ResourcefulRatMazeSystemController __instance,
+            bool ___m_isInitialized, int ___m_currentTargetDirectionIndex, int ___m_currentLivingRoomIndex,
+            int ___m_errors, bool ___m_playerHasLeftEntrance, bool ___m_mazeIsActive)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.RatMazeFloor || !___m_isInitialized
+                || !plugin.EnvironmentSceneReady()) return;
+            RatMazeFrame frame = new RatMazeFrame {
+                Step = (byte)___m_currentTargetDirectionIndex, LivingRoom = (byte)___m_currentLivingRoomIndex,
+                Errors = (byte)___m_errors, Entered = ___m_playerHasLeftEntrance, Active = ___m_mazeIsActive,
+                Occlusion = plugin.ratMazeNativeOcclusion
+            };
+            if (plugin.ratMazeFrame.HasValue && frame.SameProgress(plugin.ratMazeFrame.Value))
+            {
+                plugin.ratMazeDecision = null;
+                return;
+            }
+            frame.Move = frame.Entered || plugin.ratMazeFrame.HasValue && plugin.ratMazeFrame.Value.Entered;
+            if (frame.Move && plugin.ratMazeDriver > 0 && !plugin.ratMazeNativeWarped)
+            {
+                RatMazeInput input = plugin.ratMazeDecision;
+                frame.X = input.Frame.X; frame.Y = input.Frame.Y;
+                frame.FootOffsetX = input.Frame.FootOffsetX; frame.FootOffsetY = input.Frame.FootOffsetY;
+                frame.Room = NetworkRoomKey(input.Room.area.basePosition);
+                plugin.MoveRatMazePlayer(frame, input.Room);
+            }
+            frame.Sequence = plugin.ratMazeFrame.HasValue ? plugin.ratMazeFrame.Value.Sequence + 1 : 1;
+            plugin.ratMazeController = __instance;
+            plugin.ratMazeFrame = frame;
+            plugin.PublishRatMazeState(true);
+            plugin.ratMazeDecision = null;
+            if (!frame.Entered) plugin.ratMazeDriver = -1;
+        }
+
+        private void PublishRatMazeState(bool transition = false)
+        {
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            if (player.CurrentRoom == null) return;
+            RatMazeFrame frame = ratMazeFrame.Value;
+            Vector2 point = player.transform.position.XY();
+            Vector2 offset = player.specRigidbody.UnitBottomLeft - point;
+            frame.X = point.x; frame.Y = point.y;
+            frame.FootOffsetX = offset.x; frame.FootOffsetY = offset.y;
+            frame.Room = NetworkRoomKey(player.CurrentRoom.area.basePosition);
+            RatMazeInput input;
+            if (!transition && ratMazeDriver > 0 && TryRatMazeInput(ratMazeDriver, out input))
+            {
+                frame.X = input.Frame.X; frame.Y = input.Frame.Y;
+                frame.FootOffsetX = input.Frame.FootOffsetX; frame.FootOffsetY = input.Frame.FootOffsetY;
+                frame.Room = NetworkRoomKey(input.Room.area.basePosition);
+            }
+            ratMazeFrame = frame;
+            BroadcastWorldPacket(RatMazeWire.Write(frame, Magic, ProtocolRevision));
+            ratMazePublishTimer = 0.75f;
+        }
+
+        private void HandleRatMazeState(byte[] packet)
+        {
+            RatMazeFrame frame;
+            if (!RatMazeFloor || !IsClient || !RatMazeWire.TryRead(packet, Magic, ProtocolRevision, out frame)) return;
+            if (ratMazeFrame.HasValue && unchecked((int)(frame.Sequence - ratMazeFrame.Value.Sequence)) < 0) return;
+            ratMazeFrame = frame;
+        }
+
+        private void ResetRatMazeRecoveryBaseline()
+        {
+            ratMazeAppliedSequence = 0;
+            ratMazeFrame = null;
+        }
+
+        private bool ApplyRatMazeBaseline()
+        {
+            if (!IsClient || !RatMazeFloor) return true;
+            if (!ratMazeFrame.HasValue || ratMazeController == null || !EnvironmentSceneReady()
+                || clientRecoveryRequired && !clientRecoveryApplied
+                || clientHostResumeRequired && !clientHostResumeApplied) return false;
+            RatMazeFrame frame = ratMazeFrame.Value;
+            if (ratMazeAppliedSequence == frame.Sequence) return true;
+            RoomHandler target = GameManager.Instance.Dungeon.data.rooms.Find(
+                room => NetworkRoomKey(room.area.basePosition) == frame.Room);
+            if (target == null) return false;
+            RatMazeStep.SetValue(ratMazeController, (int)frame.Step);
+            RatMazeLivingRoom.SetValue(ratMazeController, (int)frame.LivingRoom);
+            RatMazeErrors.SetValue(ratMazeController, (int)frame.Errors);
+            RatMazeEntered.SetValue(ratMazeController, frame.Entered);
+            RatMazeActive.SetValue(ratMazeController, frame.Active);
+            if (frame.Move) MoveRatMazePlayer(frame, target);
+            ratMazeAppliedSequence = frame.Sequence;
+            return true;
+        }
+
+        private void MoveRatMazePlayer(RatMazeFrame frame, RoomHandler target)
+        {
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            Vector2 cameraOffset = GameManager.Instance.MainCameraController.transform.position.XY()
+                - player.transform.position.XY();
+            Vector2 localOffset = player.specRigidbody.UnitBottomLeft - player.transform.position.XY();
+            Vector2 landing = new Vector2(frame.X + frame.FootOffsetX, frame.Y + frame.FootOffsetY) - localOffset;
+            player.WarpToPointAndBringCoopPartner(landing, false, true);
+            player.ForceChangeRoom(target);
+            if (frame.Occlusion)
+                RatMazeOcclusion.Invoke(ratMazeController, new object[] { player });
+            Transform camera = GameManager.Instance.MainCameraController.transform;
+            camera.position = (player.transform.position.XY() + cameraOffset).ToVector3ZUp(camera.position.z);
+        }
+
+        private void TickRatMaze(float dt)
+        {
+            if (!RatMazeFloor || !EnvironmentSceneReady()) return;
+            if (IsClient)
+            {
+                if (HasManualPeer && !ClientRecoveryBlocked) ApplyRatMazeBaseline();
+                SendRatMazeInput(dt);
+            }
+            else if (ratMazeFrame.HasValue)
+            {
+                ratMazePublishTimer -= dt;
+                if (ratMazePublishTimer <= 0f) PublishRatMazeState();
+            }
+        }
+
+        private void ClearRatMaze()
+        {
+            ratMazeController = null;
+            ratMazeFrame = null;
+            ratMazeAppliedSequence = 0;
+            ratMazePublishTimer = 0f;
+            ratNoteContexts.Clear();
+            ratMazeInputs.Clear();
+            ratMazeDriver = -1;
+            ratMazeDecision = null;
+            ratMazeInputTimer = 0f;
+        }
+
+        public static void RatNoteDescriptionPrefix(JournalEntry __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || (int)__instance.SpecialIdentifier < (int)JournalEntry.CustomJournalEntryType.RAT_NOTE_01
+                || (int)__instance.SpecialIdentifier > (int)JournalEntry.CustomJournalEntryType.RAT_NOTE_06) return;
+            FloorDescriptor context = plugin.RatMazeFloor ? plugin.currentFloorDescriptor : null;
+            FloorDescriptor previous;
+            if (plugin.ratNoteContexts.TryGetValue(__instance, out previous) && ReferenceEquals(previous, context)) return;
+            __instance.ClearCache();
+            plugin.ratNoteContexts[__instance] = context;
+        }
+    }
+}

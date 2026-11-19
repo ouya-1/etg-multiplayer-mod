@@ -178,6 +178,8 @@ namespace EtgMultiplayer
                         bool sessionChanged = AcceptWireSession(announcedSession);
                         if (sessionChanged) clientTeamEntryGranted = false;
                         bool bindingChanged = announcedBinding != 0u && announcedBinding != localOriginBinding;
+                        if (firstSlotAssignment || sessionChanged || bindingChanged)
+                            ResetRatMazeRecoveryBaseline();
                         if (bindingChanged)
                         {
                             // The binding belongs to this client's connection.
