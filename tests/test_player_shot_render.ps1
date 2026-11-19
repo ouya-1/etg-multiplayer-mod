@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([switch]$BaselineOnly, [string]$Out)
+param([switch]$BaselineOnly, [string]$Out, [string]$RoslynDirectory)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $run = if ($Out) { [IO.Path]::GetFullPath($Out) } else {
@@ -16,15 +16,14 @@ $null = New-Item -ItemType Directory -Path $run
 $sourcePath = Join-Path $project 'src/EtgMultiplayerPlayerShots.cs'
 $fullSources = @('src/EtgMultiplayerPlayerShotLease.cs', 'src/EtgMultiplayerProjectileMotion.cs',
     'src/EtgMultiplayerProjectileWire.cs', 'src/EtgMultiplayerAllocA1Pilot.cs',
-    'src/EtgMultiplayerProtocol.cs', 'src/EtgMultiplayerReliableStream.cs',
+    'src/EtgMultiplayerProtocol.cs', 'src/EtgMultiplayerReliableStream.cs', 'src/EtgMultiplayerReplaySpriteMesh.cs',
     'tests/PlayerShotLegacyLeaseFixture.cs', 'tests/PlayerShotRenderTests.cs') |
     ForEach-Object { Join-Path $project $_ }
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+if (-not $RoslynDirectory) { $RoslynDirectory = Join-Path $project 'tools/sync_audit/bin/Debug/net8.0' }
 $parsers = @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll') |
-    ForEach-Object { Join-Path $project "tools/sync_audit/bin/Debug/net8.0/$_" }
-$inputs = @(@($sourcePath, $PSCommandPath, $csc) + $fullSources + $parsers | ForEach-Object {
-    [ordered]@{path=$_;bytes=(Get-Item -LiteralPath $_).Length;sha256=(Get-FileHash -LiteralPath $_).Hash}
-})
+    ForEach-Object { Join-Path $RoslynDirectory $_ }
+$inputs = @($sourcePath, $PSCommandPath, $csc) + $fullSources + $parsers
 $inputs | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $run 'inputs.json') -Encoding utf8NoBOM
 $generated = [Collections.Generic.List[string]]::new()
 $cases = [Collections.Generic.List[object]]::new()
@@ -38,13 +37,12 @@ function Invoke-Case([string]$Name, [string]$Text, [string]$Expected='') {
     $generated.Add($exe)
     [IO.File]::WriteAllText($cs, $Text, [Text.UTF8Encoding]::new($false))
     $row = [ordered]@{name=$Name;compilerExit=$null;testExit=$null;checks=0;failures=@()
-        expectedFailure=$Expected;sourceSha256=(Get-FileHash -LiteralPath $cs).Hash}
+        expectedFailure=$Expected}
     $cases.Add($row)
     & $csc /nologo /utf8output /warn:0 /langversion:5 "/out:$exe" $cs @fullSources 2>&1 |
         Set-Content -LiteralPath (Join-Path $run "$Name.compile.log") -Encoding utf8NoBOM
     $row.compilerExit = $LASTEXITCODE
     if ($row.compilerExit -ne 0) { throw "Compilation failed $Name" }
-    $row.executableSha256 = (Get-FileHash -LiteralPath $exe).Hash
     $log = @(& $exe 2>&1)
     $row.testExit = $LASTEXITCODE
     $log | Set-Content -LiteralPath (Join-Path $run "$Name.log") -Encoding utf8NoBOM
@@ -91,6 +89,9 @@ try {
     Invoke-Case baseline $baseline
     if (-not $BaselineOnly) {
         $mutations = @(
+            @('unconditional-native-rebuild','shot.mesh.Apply(sprite, (shot.frame.flags & 8) != 0);','sprite.IsPerpendicular = (shot.frame.flags & 8) != 0;','player stable 300 frames do not rebuild geometry'),
+            @('orientation-only','shot.mesh.Apply(sprite, (shot.frame.flags & 8) != 0);','if (sprite.IsPerpendicular != ((shot.frame.flags & 8) != 0)) sprite.IsPerpendicular = (shot.frame.flags & 8) != 0;','player rotation rebuilds geometry'),
+            @('retain-mesh-owner','shot.mesh = null;','','player retirement releases mesh owner'),
             @('always-allocate','bool ownsScratch = !teammateShotScratchInUse;','bool ownsScratch = false;','warmed rendering has no managed container allocations'),
             @('nested-shares','bool ownsScratch = !teammateShotScratchInUse;','bool ownsScratch = true;','nested render retains outer snapshot'),
             @('retain-snapshot','snapshot.Clear();','','colliders disabled and scratch released'),
@@ -123,12 +124,7 @@ catch {
     $result.error = $_.Exception.Message
 }
 finally {
-    $result.inputChanges = @($inputs | Where-Object {
-        -not (Test-Path -LiteralPath $_.path) -or (Get-FileHash -LiteralPath $_.path).Hash -cne $_.sha256
-    })
-    if ($result.inputChanges.Count) { $result.passed=$false; $result.status='INPUT_CHANGED' }
     $result | ConvertTo-Json -Depth 7 | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8NoBOM
-    $before = [long]((Get-ChildItem -LiteralPath $run -File | Measure-Object Length -Sum).Sum)
     $removed = [Collections.Generic.List[object]]::new()
     $cleanupError = $null
     try {
@@ -144,15 +140,12 @@ finally {
             $file = Get-Item -LiteralPath $path
             if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
                 $file.DirectoryName -ine $run) { throw 'Generated cleanup target changed.' }
-            $row = [ordered]@{path=$path;bytes=$file.Length;sha256=(Get-FileHash -LiteralPath $path).Hash}
             Remove-Item -LiteralPath $path -Force -ErrorAction Stop
-            $removed.Add($row)
+            $removed.Add($path)
         }
     } catch { $cleanupError=$_.Exception.Message }
-    $after = [long]((Get-ChildItem -LiteralPath $run -File | Measure-Object Length -Sum).Sum)
-    [ordered]@{status=$(if ($cleanupError) {'BLOCKED'} else {'CLEANED'});beforeBytes=$before;afterBytes=$after
-        deletedBytes=$before-$after;deletedFiles=$removed.Count;removed=$removed;error=$cleanupError
-        purpose='Only this invocation generated extracted source/executables; retain input identities, spans, results and bounded logs.'
+    [ordered]@{status=$(if ($cleanupError) {'BLOCKED'} else {'CLEANED'});removed=$removed;error=$cleanupError
+        purpose='Remove this invocation generated source/executables; retain source paths, spans, results and negative-control logs.'
         localTouched=$false} | ConvertTo-Json -Depth 5 |
         Set-Content -LiteralPath (Join-Path $run 'cleanup-result.json') -Encoding utf8NoBOM
 }

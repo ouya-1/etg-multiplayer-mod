@@ -2,30 +2,44 @@ $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
 $run = Join-Path $project ('build\enemy-laser-sights-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+if (Test-Path -LiteralPath $run) { throw 'Output must be a fresh build child.' }
+$ancestor = Get-Item -LiteralPath $project
+while ($null -ne $ancestor) {
+    if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse output ancestor.' }
+    $ancestor = $ancestor.Parent
+}
+if ((Test-Path -LiteralPath (Join-Path $project 'build')) -and
+    ((Get-Item -LiteralPath (Join-Path $project 'build')).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'Reparse build directory.'
+}
 $inputDirectory = Join-Path $run 'inputs'
 $null = New-Item -ItemType Directory -Path $inputDirectory -Force
+$generated = [Collections.Generic.List[string]]::new()
+try {
 $names = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerBossChildrenWire.cs',
-    'EtgMultiplayerEnemyLaserWire.cs', 'EtgMultiplayerEnemyLaserSights.cs', 'EtgMultiplayerMod.cs',
+    'EtgMultiplayerEnemyLaserWire.cs', 'EtgMultiplayerEnemyLaserSights.cs', 'EtgMultiplayerReplaySpriteMesh.cs', 'EtgMultiplayerMod.cs',
     'EtgMultiplayerWorld.cs', 'EtgMultiplayerTransportPolicy.cs')
 $paths = @($names | ForEach-Object { Join-Path $project ('src\' + $_) }) + @(
     (Join-Path $PSScriptRoot 'EnemyLaserWireTests.cs'),
     (Join-Path $PSScriptRoot 'EnemyLaserRuntimeTests.cs'), $PSCommandPath)
 $manifest = foreach ($path in $paths) {
     $snapshot = Join-Path $inputDirectory (Split-Path -Leaf $path)
+    $generated.Add($snapshot)
     Copy-Item -LiteralPath $path -Destination $snapshot
-    [pscustomobject]@{ source = $path; snapshot = $snapshot; sha256 = (Get-FileHash -LiteralPath $snapshot).Hash }
+    [pscustomobject]@{ source = $path; snapshot = $snapshot }
 }
 $manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'source-manifest.json') -Encoding utf8
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $common = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerEnemyLaserWire.cs')
 function Invoke-LaserSuite([string]$suite, [string]$label, [string]$replacementName = '', [string]$replacementPath = '') {
     $files = $common + @(if ($suite -eq 'wire') { 'EnemyLaserWireTests.cs' } else {
-        'EtgMultiplayerBossChildrenWire.cs'; 'EtgMultiplayerEnemyLaserSights.cs'; 'EnemyLaserRuntimeTests.cs'
+        'EtgMultiplayerBossChildrenWire.cs'; 'EtgMultiplayerEnemyLaserSights.cs'; 'EtgMultiplayerReplaySpriteMesh.cs'; 'EnemyLaserRuntimeTests.cs'
     })
     $sources = @($files | ForEach-Object {
         if ($_ -eq $replacementName) { $replacementPath } else { Join-Path $inputDirectory $_ }
     })
     $exe = Join-Path $run ($label + '.exe')
+    $generated.Add($exe)
     & $compiler -nologo -utf8output -codepage:65001 -langversion:5 "-out:$exe" @sources 2>&1 |
         Tee-Object -FilePath (Join-Path $run ($label + '-compile.log')) | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Laser $label compilation failed (not a caught mutation): $run" }
@@ -57,12 +71,24 @@ $wiring = @(
     @('world dispatch', $main.Contains('else if (type == EnemyLaserWire.MsgEnemyLaser) { if (IsClient) HandleEnemyLaser(data); }')),
     @('strict validator', [regex]::IsMatch($main, 'case EnemyLaserWire.MsgEnemyLaser:\s*return EnemyLaserWire.Valid\(data, ProtocolRevision\);')),
     @('world whitelist', $world.Contains('|| type == EnemyLaserWire.MsgEnemyLaser')),
-    @('audited state delivery', $policy.Contains('Row(0xB0, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited)')),
+    @('audited state delivery', $policy.Contains('Row(0xB0, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyLaser")')),
     @('pre-fire queue bypass', [regex]::IsMatch($main, 'return type == MsgPlayerState \|\| type == MsgEnemySnap \|\| type == MsgProjectileSnapshot[\s\S]{0,400}\|\| type == EnemyLaserWire.MsgEnemyLaser'))
 )
 foreach ($check in $wiring) { if (-not $check[1]) { throw "FAIL integration $($check[0])" } }
 Write-Output "Enemy laser integration: $($wiring.Count) wiring checks."
 $mutations = @(
+    @{ Name='unconditional-native-rebuild'; Suite='runtime'; File='EtgMultiplayerEnemyLaserSights.cs';
+       Before='view.mesh.Apply(sight, (frame.Flags & EnemyLaserWire.Perpendicular) != 0);';
+       After='sight.IsPerpendicular = (frame.Flags & EnemyLaserWire.Perpendicular) != 0; sight.ForceRotationRebuild();';
+       Expected='FAIL laser stable 300 frames do not rebuild geometry' },
+    @{ Name='orientation-only'; Suite='runtime'; File='EtgMultiplayerEnemyLaserSights.cs';
+       Before='view.mesh.Apply(sight, (frame.Flags & EnemyLaserWire.Perpendicular) != 0);';
+       After='if (sight.IsPerpendicular != ((frame.Flags & EnemyLaserWire.Perpendicular) != 0)) sight.IsPerpendicular = (frame.Flags & EnemyLaserWire.Perpendicular) != 0;';
+       Expected='FAIL laser rotation rebuilds geometry once' },
+    @{ Name='duplicate-rotation-rebuild'; Suite='runtime'; File='EtgMultiplayerEnemyLaserSights.cs';
+       Before='view.mesh.Apply(sight, (frame.Flags & EnemyLaserWire.Perpendicular) != 0);';
+       After='view.mesh.Apply(sight, (frame.Flags & EnemyLaserWire.Perpendicular) != 0); sight.ForceRotationRebuild();';
+       Expected='FAIL laser rotation rebuilds geometry once' },
     @{ Name='zero-owner-rejected'; Suite='wire'; File='EtgMultiplayerEnemyLaserWire.cs';
        Before='return frame != null && frame.Sequence != 0'; After='return frame != null && frame.EnemyId != 0 && frame.Sequence != 0';
        Expected='FAIL enemy zero is a valid sight owner' },
@@ -111,6 +137,7 @@ $negativeResults = foreach ($mutation in $mutations) {
         throw "Mutation target not unique: $($mutation.Name)"
     }
     $mutant = Join-Path $run ($mutation.Name + '.cs')
+    $generated.Add($mutant)
     [IO.File]::WriteAllText($mutant, $original.Replace($mutation.Before, $mutation.After))
     $result = Invoke-LaserSuite $mutation.Suite $mutation.Name $mutation.File $mutant
     if ($result.exit -eq 0 -or $result.output -notcontains $mutation.Expected) {
@@ -124,4 +151,25 @@ $negativeResults = foreach ($mutation in $mutations) {
     note='Real codec and complete runtime source; engine stand-ins. Not multiplayer screenshot/timing acceptance.' } |
     ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8
 Write-Output "ENEMY-LASER-EVIDENCE $run"
+}
+finally {
+    $ancestor = Get-Item -LiteralPath $run
+    while ($null -ne $ancestor) {
+        if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse cleanup ancestor.' }
+        $ancestor = $ancestor.Parent
+    }
+    if (@(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($run + '\', [StringComparison]::OrdinalIgnoreCase) }).Count) {
+        throw 'Generated test process is still active.'
+    }
+    foreach ($path in $generated) {
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        $file = Get-Item -LiteralPath $path
+        if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            ($file.DirectoryName -ine $run -and $file.DirectoryName -ine $inputDirectory)) { throw 'Generated cleanup target changed.' }
+        Remove-Item -LiteralPath $path -Force
+    }
+    [pscustomobject]@{ status='CLEANED'; scope='This invocation copied/generated source and executables';
+        retained='Source paths, result and compile/runtime logs including rejected mutations'; localTouched=$false } |
+        ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'cleanup-result.json') -Encoding utf8
+}
 exit 0

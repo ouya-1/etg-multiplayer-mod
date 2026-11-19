@@ -30,6 +30,7 @@ namespace EtgMultiplayer
         private sealed class EnemyLaserView
         {
             public tk2dTiledSprite sprite;
+            public readonly ReplaySpriteMesh mesh = new ReplaySpriteMesh();
             public bool green;
             public float usedAt;
         }
@@ -241,10 +242,9 @@ namespace EtgMultiplayer
             sight.dimensions = new Vector2(frame.Length, frame.Width);
             sight.FlipX = (frame.Flags & EnemyLaserWire.FlipX) != 0;
             sight.FlipY = (frame.Flags & EnemyLaserWire.FlipY) != 0;
-            sight.IsPerpendicular = (frame.Flags & EnemyLaserWire.Perpendicular) != 0;
+            view.mesh.Apply(sight, (frame.Flags & EnemyLaserWire.Perpendicular) != 0);
             sight.HeightOffGround = frame.Height;
             sight.color = new Color32(frame.R, frame.G, frame.B, frame.A);
-            sight.ForceRotationRebuild();
             sight.UpdateZDepth();
             sight.renderer.enabled = true;
             view.usedAt = Time.unscaledTime;

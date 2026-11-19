@@ -156,6 +156,7 @@ namespace EtgMultiplayer
             // #246：共享表现钟（源时间映射/≤120ms 有界外推/单帧回正限速）；0x77 无重定位位。
             public SourceSampleClock clock;
             public tk2dSprite visual;
+            public ReplaySpriteMesh mesh;
             public PlayerShotAfterImage afterImage;
             public float height;
             public Color32 color;
@@ -1106,6 +1107,7 @@ namespace EtgMultiplayer
             teammateShots.Remove(key);
             ChallengeFriendlyFireVisualEnded(key);
             teammateShotsEnded++;
+            shot.mesh = null;
             DestroyPlayerShotVisual(shot);
         }
 
@@ -1249,7 +1251,8 @@ namespace EtgMultiplayer
             if (!PlayerShotRenderCurrent(key, shot) || !ReferenceEquals(shot.visual, sprite)) return;
             sprite.scale = new Vector3(shot.frame.scale.x, shot.frame.scale.y, 1f);
             sprite.FlipX = (shot.frame.flags & 2) != 0; sprite.FlipY = (shot.frame.flags & 4) != 0;
-            sprite.IsPerpendicular = (shot.frame.flags & 8) != 0;
+            if (shot.mesh == null) shot.mesh = new ReplaySpriteMesh();
+            shot.mesh.Apply(sprite, (shot.frame.flags & 8) != 0);
             sprite.HeightOffGround = shot.height; sprite.color = shot.color;
             sprite.renderer.enabled = (shot.frame.flags & 1) != 0;
             sprite.UpdateZDepth();
