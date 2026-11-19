@@ -114,7 +114,7 @@ namespace EtgMultiplayer
         // 0.276.0 = **未部署**：玩家反馈币终态/图鉴/敌弹/开场与音乐失败缓存窄修；wire byte仍255。
         // 0.278.0 = 未部署：十一Past/Super原进度账，保Day kind1；wire255不变。
         // 0.281.0 = **未部署**：#940碎片/死亡附属记录携实际垂直力、高度及有符号launcher补偿；wire byte仍255。
-        public const string PluginVersion = "0.322.0";
+        public const string PluginVersion = "0.323.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1510,6 +1510,7 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Foyer gate hooks failed: " + e); }
                 try { InstallEnvironmentHooks(h); }
                 catch (Exception e) { LogBoth("Environment hooks failed: " + e); }
+                InstallRatTrapdoorHooks(h);
                 try { InstallNativeEnemyObstacleHooks(h); }
                 catch (Exception e) { LogBoth("Native quarantine obstacle hooks failed: " + e); }
                 try { InstallNativeEnemyPlacementHooks(h); }
@@ -7251,6 +7252,7 @@ namespace EtgMultiplayer
             else if (type == DrillRoomWire.Message) { if (IsClient) HandleDrillRoomEvent(data); }
             else if (type == MsgTableFlip) { if (IsClient) HandleTableFlip(data); }
             else if (type == MsgEnvironmentState) { if (IsClient) HandleEnvironmentState(data); }
+            else if (type == CrestOfferingWire.Message) { if (IsClient) HandleCrestOfferingPacket(data, from); }
             else if (type == MsgGenAuthority) { if (IsClient) HandleGenAuthorityChunk(data); }
             else if (type == MsgBlankUsed) { if (IsClient) HandleBlankRelay(data); }
             // R9.2: the host's answer to a submitted active-item strike, for every peer (the owner
@@ -7818,6 +7820,8 @@ namespace EtgMultiplayer
                 case MsgTableFlip:
                     return data.Length == 32 && data[7] == ProtocolRevision;
                 case MsgEnvironmentState:
+                    if (data.Length >= RatTrapdoorWire.Header && data[25] == RatTrapdoorWire.EnvironmentKind)
+                        return RatTrapdoorWire.Valid(data, ProtocolRevision);
                     return IsNpcPersonalVariantPacket(data) ? ValidNpcPersonalVariantPacket(data)
                         : data.Length == 40 && data[7] == ProtocolRevision
                         && (data[25] != TorchWire.EnvironmentKind || TorchWire.Valid(data, ProtocolRevision))
@@ -7826,6 +7830,8 @@ namespace EtgMultiplayer
                         && (data[25] != BigShotgunEnvironmentKind || ValidBigShotgunRequest(data, ProtocolRevision))
                         && (data[25] != CrestDoorWire.EnvironmentKind
                             || CrestDoorWire.IsCompletePacket(data, Magic, ProtocolRevision));
+                case CrestOfferingWire.Message:
+                    return data.Length >= CrestOfferingWire.Header && data.Length <= CrestOfferingWire.Header + 128;
                 case MsgGenAuthority:
                     return IsCompleteGenAuthorityPacket(data);
                 case MsgLeaveSession:

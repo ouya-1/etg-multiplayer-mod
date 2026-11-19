@@ -473,6 +473,7 @@ namespace EtgMultiplayer
             // 因此本调用的前置依赖是"选进来的玩家必须是 checkpoint.players[slot] 的角色" ——
             // 由 SelectCheckpointCharacter 保证（见那里的注释）。
             ApplyRecoveryInventory(player, saved.inventory, saved.gunSoul);
+            RestoreCrestRecovery(saved.crest, player);
             RestoreGunSoulRecoveryAppearance(player, saved.gunSoul);
             RestoreGunSoulPersonalSequence(saved.gunSoul == null ? 0u : saved.gunSoul.personalSequence);
             RequireCheckpointNativeRestore(restore, true);

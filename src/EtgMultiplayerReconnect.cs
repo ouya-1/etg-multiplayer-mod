@@ -688,6 +688,7 @@ namespace EtgMultiplayer
                     bytes = EncodeClientJournal(journal) };
                 // Let the normal transition apply refills and equipment floor callbacks to the saved inventory.
                 ApplyRecoveryInventory(player, journal.inventory, journal.gunSoul);
+                RestoreCrestRecovery(journal.crest, player);
                 if (journal.shop != null) RestoreNpcShopPersonal(player, journal.shop.personal);
                 if (!clientHostResumeRequired && currentFloorDescriptor.arkReset != 0
                     && (journal.vitals.flags & 1) == 0 && player.healthHaver.IsAlive)
@@ -811,6 +812,7 @@ namespace EtgMultiplayer
                     }
                     gunSoulWorldOnlineStartSequence = latestWorldResult.sequence;
                 }
+                if (!ApplyRatMazeBaseline()) return;
                 recoveryHandshakeTimer -= dt;
                 if (recoveryHandshakeTimer <= 0f)
                 {
