@@ -134,6 +134,7 @@ namespace EtgMultiplayer
         private void ResetRatMazeRecoveryBaseline()
         {
             ratMazeAppliedSequence = 0;
+            ratMazeFrame = null;
         }
 
         private bool ApplyRatMazeBaseline()
@@ -177,7 +178,7 @@ namespace EtgMultiplayer
             if (!RatMazeFloor || !EnvironmentSceneReady()) return;
             if (IsClient)
             {
-                if (!clientRecoveryRequired && !clientHostResumeRequired) ApplyRatMazeBaseline();
+                if (HasManualPeer && !ClientRecoveryBlocked) ApplyRatMazeBaseline();
                 SendRatMazeInput(dt);
             }
             else if (ratMazeFrame.HasValue)
