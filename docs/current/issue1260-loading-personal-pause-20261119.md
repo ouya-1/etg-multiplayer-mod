@@ -2,6 +2,8 @@
 
 基线 `617717a6`，wire255 / compat321。PR 合入后行政关闭功能票；真实双端场景未跑，关闭不等于实机验收。
 
+本次[五项反馈复核](player-five-sync-audit-20261119.md)：原生热键和小地图指定物品都在Pause之后无条件开图鉴，原Pause拒绝未截住后续调用。#1265在两个菜单入口补交接。没有证据支持“只要任一远端未ready，就禁用已就绪主机菜单”；现役readiness已排除本人个人暂停锁，保此行为。原4/4只覆盖既定源码/离线，不包含这个新漏口或真实双端通过。
+
 ## 实现边界
 
 - `PersonalPausePrefix` 在会话存在判断之后检查 `GameManager.IsLoadingLevel` 与本机 `hostFloorLoading`，命中时返回 `false`，不进入个人暂停。

@@ -2,6 +2,8 @@
 
 2026-11-19。源码已随 PR #1263 合入 main（`7aec73d1`）。用户既定口径：PR 合入后行政关闭，实机未验不补勾。
 
+本次[五项反馈复核](player-five-sync-audit-20261119.md)确认：六方向相同仍不能覆盖各端独立推进与传送。网络ghost没有原生PlayerController；SystemController按本地BestActivePlayer判路，只带原生搭档。一方到Boss前厅、一方到失败电梯后，两处集结仍可互等。进程重启恢复只有个人坐标，没有迷宫进度；旧纸条缓存和主机续局答案还存在缺口。由新#1266修复，本票原4/5及既有离线结果保留，不将旧PR解释成整个迷宫已同步。
+
 ## 实现边界
 
 - 楼层描述符对 `ss_resourcefulrat` 追加 6 字节，普通/Past/Boss Rush/隐藏层保持 `28+scene`。

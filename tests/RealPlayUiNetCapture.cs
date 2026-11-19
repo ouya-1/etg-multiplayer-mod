@@ -145,27 +145,6 @@ public sealed partial class RealPlayProbe
         yield return UiNetWait(0.5f);
     }
 
-    private static string UiNetPauseRow(dfControl row)
-    {
-        if (row == null) return "row=absent";
-        CultureInfo c = CultureInfo.InvariantCulture;
-        dfButton button = row as dfButton;
-        Rect r = row.GetScreenRect();
-        string font = "-", atlas = "-";
-        if (button != null && button.Font != null)
-            font = button.Font.name + "/" + button.Font.GetType().Name + "/size" + button.Font.FontSize
-                + "/tex:" + (button.Font.Material != null && button.Font.Material.mainTexture != null
-                    ? button.Font.Material.mainTexture.name : "-");
-        if (button != null && button.Atlas != null)
-            atlas = button.Atlas.name + "/tex:" + (button.Atlas.Material != null && button.Atlas.Material.mainTexture != null
-                ? button.Atlas.Material.mainTexture.name : "-");
-        return "row=present visible=" + row.IsVisible + " rect=" + r.x.ToString("F0", c) + "," + r.y.ToString("F0", c)
-            + "," + r.width.ToString("F0", c) + "," + r.height.ToString("F0", c)
-            + " text=\"" + (button == null ? "" : button.Text) + "\" font=" + font + " atlas=" + atlas
-            + " textScale=" + (button == null ? "-" : button.TextScale.ToString("F3", c))
-            + " localScale=" + row.transform.localScale.x.ToString("F3", c);
-    }
-
     private string UiNetFoyerState()
     {
         dfControl panel = AccessTools.Field(typeof(EtgMultiplayerPlugin), "foyerLobbyPanel").GetValue(mod) as dfControl;
@@ -540,23 +519,6 @@ public sealed partial class RealPlayProbe
                     }
                     finally { UiHideRestore(pauseHidden); }
                     Log("UINET-HIDE phase=pause restored count=" + pauseHidden.Count);
-                }
-                // #365/#19：暂停页右下那块实心灰（与未选中行文字同色 85,85,85）是否来自 Mod 注入的「上传诊断日志」行：
-                // 记下该行的屏幕矩形、字体与图集，再把它隐藏一帧另拍一张，拍完原样恢复。只动这一个显示标志。
-                dfControl row = AccessTools.Field(typeof(EtgMultiplayerPlugin), "diagnosticRow").GetValue(mod) as dfControl;
-                Log("UINET-PAUSE-ROW " + UiNetPauseRow(row) + UiNetScreen());
-                if (row != null && row.IsVisible)
-                {
-                    row.IsVisible = false;
-                    try
-                    {
-                        yield return UiNetWait(0.5f);
-                        yield return WaitForPhotoFrame("ui-pause-norow");
-                        CaptureProbeScreenshot(Path.Combine(output, "ui-pause-norow.png"));
-                        yield return UiNetWait(UiNetSettleAfterCapture);
-                    }
-                    finally { row.IsVisible = true; }
-                    Log("UINET-PAUSE-ROW restored visible=" + row.IsVisible);
                 }
             }
             finally { if (GameManager.Instance != null && GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause(); }

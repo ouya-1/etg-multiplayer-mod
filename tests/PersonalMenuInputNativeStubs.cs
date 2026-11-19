@@ -9,7 +9,8 @@ namespace UnityEngine
     public class Object
     {
         public static implicit operator bool(Object value) { return value != null; }
-        public static void Destroy(Object value) { }
+        public bool destroyed;
+        public static void Destroy(Object value) { if (value != null) value.destroyed = true; }
         public static GameObject Instantiate(GameObject original, Vector3 position, Quaternion rotation)
         { GameObject result = new GameObject(); result.transform.position = position; return result; }
     }
@@ -133,8 +134,27 @@ public class dfLabel : dfControl
     public string Text;
     public float TextScale = 1;
 }
-public class dfButton : dfLabel { public Color TextColor; }
-public class dfGUIManager { public Camera RenderCamera = new Camera(); }
+public class dfButton : dfLabel
+{
+    public Color TextColor;
+    public int focuses;
+    public void Focus() { focuses++; }
+}
+public class dfMouseEventArgs { }
+public class dfGUIManager
+{
+    public Camera RenderCamera = new Camera();
+    public static readonly List<dfControl> modals = new List<dfControl>();
+    public static int pushes, pops;
+    public static dfControl GetModalControl() { return modals.Count == 0 ? null : modals[modals.Count - 1]; }
+    public static void PushModal(dfControl control) { pushes++; modals.Add(control); }
+    public static void PopModal() { pops++; modals.RemoveAt(modals.Count - 1); }
+    public static void PopModalToControl(dfControl control, bool includeControl)
+    {
+        while (GetModalControl() != null && GetModalControl() != control) PopModal();
+        if (includeControl && GetModalControl() == control) PopModal();
+    }
+}
 public class dfSprite : dfControl
 {
     public dfGUIManager GUIManager = new dfGUIManager();
@@ -181,6 +201,7 @@ public class InputDevice
 public class GungeonActions
 {
     public InputAction EquipmentMenuAction = new InputAction(), PauseAction = new InputAction(), SelectLeft = new InputAction(), SelectRight = new InputAction();
+    public InputAction CancelAction = new InputAction();
     public InputAction MenuSelectAction = new InputAction(), InteractAction = new InputAction(), GunQuickEquipAction = new InputAction();
     public InputAction GunUpAction = new InputAction(), GunDownAction = new InputAction(), Down = new InputAction(), Up = new InputAction(), Left = new InputAction(), Right = new InputAction();
     public InputDevice Device;
@@ -188,6 +209,7 @@ public class GungeonActions
 public class BraveInput
 {
     public static BraveInput instance = new BraveInput();
+    public static BraveInput PlayerlessInstance { get { return instance; } }
     public GungeonActions ActiveActions = new GungeonActions();
     public bool keyboard = true;
     public int flushes;
@@ -235,17 +257,27 @@ public class GameOptions
     public FullscreenStyle CurrentFullscreenStyle;
     public bool AllowMoveKeysToChangeGuns;
 }
-public class GameManager
+public class GameStatsManager
+{
+    public static GameStatsManager Instance = new GameStatsManager();
+    public int sessionReads;
+    public bool IsInSession { get { sessionReads++; return false; } }
+}
+public partial class GameManager
 {
     public enum GameType { SINGLE_PLAYER, COOP_2_PLAYER }
+    public enum LevelOverrideState { NONE, FOYER }
     public static GameManager Instance = new GameManager();
     public static GameOptions Options = new GameOptions();
     public static bool IsBossIntro;
     public static float INVARIANT_DELTA_TIME = 0.02f;
-    public bool m_paused, m_preventUnpausing, IsSelectingCharacter, IsLoadingLevel;
-    public int LastPausingPlayerID, pauses, unpauses, updates;
+    public bool m_paused, m_preventUnpausing, IsSelectingCharacter, IsLoadingLevel, IsFoyer;
+    private bool m_bgChecksActive;
+    public int LastPausingPlayerID, pauses, unpauses;
     public GameType CurrentGameType;
-    public Dungeon Dungeon = new Dungeon();
+    public LevelOverrideState CurrentLevelOverrideState;
+    private Dungeon m_dungeon = new Dungeon();
+    public Dungeon Dungeon { get { return m_dungeon; } }
     public CameraController MainCameraController = new CameraController();
     public PlayerController PrimaryPlayer = new PlayerController();
     public PlayerController[] AllPlayers { get { return PrimaryPlayer == null ? new PlayerController[0] : new[] { PrimaryPlayer }; } }
@@ -253,7 +285,8 @@ public class GameManager
     public bool PreventPausing { get { return m_preventUnpausing; } }
     [MethodImpl(MethodImplOptions.NoInlining)] public void Pause() { pauses++; m_paused = true; GameUIRoot.Instance.ShowPauseMenu(); }
     [MethodImpl(MethodImplOptions.NoInlining)] public void Unpause() { unpauses++; m_paused = false; GameUIRoot.Instance.HidePauseMenu(); }
-    [MethodImpl(MethodImplOptions.NoInlining)] public void InvariantUpdate() { updates++; }
+    public void FixtureInvariantUpdate() { InvariantUpdate(INVARIANT_DELTA_TIME); }
+    private void StartEncounterableUnlockedChecks() { m_bgChecksActive = true; }
     [MethodImpl(MethodImplOptions.NoInlining)] public void ClearPerLevelData() { }
 }
 public static class BraveTime
@@ -272,15 +305,45 @@ public class Pixelator
     public void SetOcclusionDirty() { }
 }
 public static class AkSoundEngine { public static void PostEvent(string name, GameObject source) { } }
-public class Minimap { public static Minimap Instance = new Minimap(); public void ToggleMinimap(bool value) { } }
+public class Minimap
+{
+    public static Minimap Instance = new Minimap();
+    public static bool HasInstance { get { return Instance != null; } }
+    public bool HeldOpen;
+    public int toggles;
+    public void ToggleMinimap(bool value) { toggles++; HeldOpen = value; }
+}
+public class EncounterTrackable : UnityEngine.Object { public JournalEntry journalData = new JournalEntry(); }
+public class JournalEntry { public bool SuppressInAmmonomicon; }
+public class PassiveItem { public EncounterTrackable encounterTrackable; }
+public class DockItem { public PassiveItem Second; }
+public partial class MinimapUIController
+{
+    public int m_selectedDockItemIndex = -1;
+    public List<DockItem> SelectedDockItems = new List<DockItem>();
+}
 public class OptionsMenu : dfControl
-{ public dfControl PreOptionsMenu = new dfControl(), ModalKeyBindingDialog = new dfControl(); }
-public class PauseMenuController : Component
+{
+    public dfControl PreOptionsMenu = new dfControl { IsVisible = false }, ModalKeyBindingDialog = new dfControl { IsVisible = false };
+    public int closeRequests;
+    public OptionsMenu() { IsVisible = false; }
+    public void CloseAndMaybeApplyChangesWithPrompt() { closeRequests++; IsVisible = false; }
+}
+public partial class PauseMenuController : MonoBehaviour
 {
     public dfButton ReturnToGameButton = new dfButton();
     public OptionsMenu OptionsMenu = new OptionsMenu();
+    public dfPanel metaCurrencyPanel = new dfPanel();
+    public dfSprite PauseBGSprite = new dfSprite();
     public List<GameObject> AdditionalMenuElementsToClear = new List<GameObject>();
-    [MethodImpl(MethodImplOptions.NoInlining)] public void DoReturnToGame() { GameManager.Instance.Unpause(); }
+    private dfPanel m_panel;
+    public int reverts, materialReveals;
+    public void FixtureBindPanel(dfPanel panel) { m_panel = panel; }
+    public void FixtureReturnToGame() { DoReturnToGame(null, null); }
+    public void FixtureShowOptions() { DoShowOptions(null, null); }
+    private void HandleBGs() { reverts++; }
+    public void ForceMaterialVisibility() { materialReveals++; }
+    public void ShwoopClosed() { m_panel.IsVisible = m_panel.IsInteractive = m_panel.IsEnabled = false; }
 }
 public class InControlInputAdapter { [MethodImpl(MethodImplOptions.NoInlining)] public void Update() { } }
 public class GameCursorController : Component
@@ -291,12 +354,22 @@ public class ConversationBarController
     [MethodImpl(MethodImplOptions.NoInlining)] public void HandleOptionHover() { }
     [MethodImpl(MethodImplOptions.NoInlining)] public void HandleOptionClick() { }
 }
-public class AmmonomiconController : UnityEngine.Object
+public partial class AmmonomiconController : MonoBehaviour
 {
     public static AmmonomiconController Instance = new AmmonomiconController();
-    public bool IsOpen;
-    public void CloseAmmonomicon() { IsOpen = false; }
-    public void OpenAmmonomicon(bool isDeath, bool isVictory) { IsOpen = true; }
+    private bool m_isOpen, m_isOpening, m_isClosing, m_isPageTransitioning;
+    public bool IsOpen { get { return m_isOpen; } set { m_isOpen = value; } }
+    public bool IsOpening { get { return m_isOpening; } set { m_isOpening = value; } }
+    public bool IsClosing { get { return m_isClosing; } set { m_isClosing = value; } }
+    public bool IsTurningPage { get { return m_isPageTransitioning; } set { m_isPageTransitioning = value; } }
+    public bool BookmarkHasFocus = true;
+    public int opens, targetOpens, closes, bookmarkReturns;
+    public EncounterTrackable target;
+    private void OpenInternal(bool isDeath, bool isVictory, EncounterTrackable targetTrackable = null)
+    { if (targetTrackable == null) opens++; else { targetOpens++; target = targetTrackable; } }
+    private IEnumerator HandleCloseAmmonomicon(bool doDestroy)
+    { closes++; m_isOpen = m_isClosing = m_isPageTransitioning = false; yield break; }
+    public void ReturnFocusToBookmark() { bookmarkReturns++; BookmarkHasFocus = true; }
 }
 public class CharacterSelectIdleDoer : Component
 {
@@ -316,6 +389,7 @@ public class FoyerCharacterSelectFlag : Component
 }
 public partial class Foyer : MonoBehaviour
 {
+    public static bool DoMainMenu, IsCurrentlyPlayingCharacterSelect;
     public FoyerCharacterSelectFlag CurrentSelectedCharacterFlag;
     public List<FoyerCharacterSelectFlag> flags = new List<FoyerCharacterSelectFlag> { new FoyerCharacterSelectFlag(), new FoyerCharacterSelectFlag() };
     public int selected;
@@ -335,10 +409,13 @@ public partial class GameUIRoot : MonoBehaviour
 {
     public static GameUIRoot Instance = new GameUIRoot();
     private bool m_metalGearGunSelectActive;
+    private PauseMenuController m_pmc;
     private float m_deltaTime = 1f;
-    public bool GunventoryFolded = true, menuVisible, itemPanels = true;
+    public bool GunventoryFolded = true, itemPanels = true, KeepMetasIsVisible;
+    public bool menuVisible { get { return PauseMenuPanel.IsVisible; } }
     public int folds, unfolds, names;
-    public dfPanel PauseMenuPanel = new dfPanel();
+    public dfPanel PauseMenuPanel = new dfPanel { IsVisible = false, IsInteractive = false };
+    public dfPanel AreYouSurePanel = new dfPanel { IsVisible = false };
     public GameUIAmmoController[] ammoControllers = { new GameUIAmmoController(), new GameUIAmmoController() };
     private List<dfSprite> additionalGunBoxes = new List<dfSprite> { new dfSprite(), new dfSprite(), new dfSprite() };
     private List<dfSprite> additionalGunBoxesSecondary = new List<dfSprite> { new dfSprite(), new dfSprite(), new dfSprite() };
@@ -349,10 +426,7 @@ public partial class GameUIRoot : MonoBehaviour
     { if (forceUseExistingList) folds++; else unfolds++; yield break; }
     public IEnumerator HandlePlayerConversationResponse() { yield return null; }
     [MethodImpl(MethodImplOptions.NoInlining)] public void ShowPauseMenu()
-    { menuVisible = true; PauseMenuPanel.IsVisible = true; PauseMenuPanel.IsInteractive = true; PauseMenuPanel.IsEnabled = true; HideCoreUI("gm_pause"); }
-    [MethodImpl(MethodImplOptions.NoInlining)] public void HidePauseMenu()
-    { menuVisible = false; PauseMenuPanel.IsVisible = false; PauseMenuPanel.IsInteractive = false; }
-    [MethodImpl(MethodImplOptions.NoInlining)] public bool HasOpenPauseSubmenu() { return false; }
+    { PauseMenuPanel.IsVisible = true; PauseMenuPanel.IsInteractive = true; PauseMenuPanel.IsEnabled = true; HideCoreUI("gm_pause"); dfGUIManager.PushModal(PauseMenuPanel); }
     public void ToggleItemPanels(bool targetVisible) { itemPanels = targetVisible; }
     public void ClearGunName(bool primary) { }
     public void TemporarilyShowGunName(bool primary) { names++; }
