@@ -282,7 +282,7 @@ namespace EtgMultiplayer
                 bool ended, changed;
                 if (tracked.sourceKind == AuthoredAudioSourceEnemy)
                 {
-                    ended = !AuthoredAudioEnemyOwnerCurrent(tracked.owner, tracked.owner.actor, 3)
+                    ended = !AuthoredAudioEnemyOwnerCurrent(tracked.owner, tracked.owner.source, tracked.owner.site)
                         || !AuthoredAudioEmitterOwnerCurrent(tracked.emitter, tracked.emitter.emitter);
                     changed = ended;
                     if (!ended)
@@ -434,7 +434,7 @@ namespace EtgMultiplayer
             foreach (object key in expired) authoredAudioOwnerIds.Remove(key);
             List<AuthoredAudioEmitterKey> expiredEmitters = new List<AuthoredAudioEmitterKey>();
             foreach (KeyValuePair<AuthoredAudioEmitterKey, AuthoredAudioLeaseIdentity> pair in authoredAudioEmitterIds)
-                if (!AuthoredAudioEnemyOwnerCurrent(pair.Value.owner, pair.Value.owner.actor, 3)
+                if (!AuthoredAudioEnemyOwnerCurrent(pair.Value.owner, pair.Value.owner.source, pair.Value.owner.site)
                     || !AuthoredAudioEmitterOwnerCurrent(pair.Value.emitter, pair.Value.emitter.emitter))
                     expiredEmitters.Add(pair.Key);
             foreach (AuthoredAudioEmitterKey key in expiredEmitters) authoredAudioEmitterIds.Remove(key);

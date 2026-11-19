@@ -888,6 +888,9 @@ public static partial class AudioCaptureTests
         RunPlaybackCases();
         RunLifecycleCases();
         RunRecoveryCases();
+#if AUTHORED_AUDIO_CHILD
+        RunAudioChildCases();
+#endif
         // #257 lane 257-a1: install the gun/duck capture hooks once, after the enemy hooks above,
         // then register the residual groups. A missing shape is reported as capability=0 and the
         // dependent group turns BLOCKED instead of silently passing.
