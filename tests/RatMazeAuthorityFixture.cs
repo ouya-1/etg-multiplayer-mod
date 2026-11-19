@@ -150,10 +150,13 @@ public class SpeculativeRigidbody
     public Vector2 offset;
     public Vector2 UnitBottomLeft { get { return owner.transform.position.XY() + offset; } }
 }
-public partial class PlayerController : MonoBehaviour
+public class BraveBehaviour : MonoBehaviour
+{
+    public SpeculativeRigidbody specRigidbody { get; set; }
+}
+public partial class PlayerController : BraveBehaviour
 {
     public HealthHaver healthHaver = new HealthHaver();
-    public SpeculativeRigidbody specRigidbody;
     public bool IsGhost;
     public bool InExitCell { get; set; }
     public RoomHandler CurrentRoom { get; set; }

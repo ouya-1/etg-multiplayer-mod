@@ -6,6 +6,8 @@
 
 独立执行反馈：`aa1f6576` 的 Rat runner 在原第 156 行换行开头的 `-or` 处发生 ParserError，主用例与原 7 个负控全部未执行。失败保留在集成树 `docs/current/evidence-five-sync-20261119/rat-maze`，本增量不改旧证据。执行者另报 Floor 83/0、Save 51/0；不外推为 Rat 通过。本增量把 `-or` 放回上一行，仅用 PowerShell `Parser.ParseFile` 检查，解析错误 0；没有运行 runner 或编译。
 
+后续独立执行 `186b1c4b`：parser 已过，positive 编译在 `Native.cs(394,26)` 报 CS0117，夹具的 MonoBehaviour 没有原生 Warp 所需的 `base.specRigidbody`；主用例和负控尚未运行。日志为 TEMP 下 `etgm-ratmaze-ghost-r2-20261119-6b2644d4/positive-compile.txt`。本次仅补夹具 BraveBehaviour 的可读写 specRigidbody 属性并让玩家继承，依据原生 `BraveBehaviour.cs:360`、`PlayerController.cs:3262`；不改提取的 native 方法，不改产品或 readiness。用户另报集成候选 1b4 全产品 541 源编译 0 错，与本夹具失败分开记录。本工作者未编译、未运行测试，修复后结果待独立执行。
+
 ## 资产确认
 
 本轮用已有 UnityPy 1.25.4 只读安装资源，无游戏/Unity 执行，无资源改动：
