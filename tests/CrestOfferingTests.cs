@@ -138,11 +138,18 @@ namespace EtgMultiplayer
     }
     public struct TorchEvent { public int Id; }
     public struct DemonFaceWaterEvent { public int Id; }
+    internal sealed class RatTrapdoorMessage { }
+    internal static class RatTrapdoorWire
+    {
+        internal const byte EnvironmentKind = 19;
+        internal static RatTrapdoorMessage Read(byte[] packet)
+        { throw new InvalidOperationException("RatTrapdoor is outside the Crest fixture scenarios."); }
+    }
     public static class FireplaceWire { public const byte EnvironmentKind = 9; }
     public static class KickableWire { public const byte EnvironmentKind = 10; }
     public static class TorchWire { public const byte EnvironmentKind = 14; }
     public static class DemonFaceWaterWire { public const byte EnvironmentKind = 15; }
-    public static class NpcBlocknerWire { public const byte EnvironmentKind = 18; }
+    public static class NpcBlocknerWire { public const byte EnvironmentKind = 17; }
 
     public partial class EtgMultiplayerPlugin
     {
@@ -231,6 +238,8 @@ namespace EtgMultiplayer
         private byte ApplyKickableRequest(byte[] packet, int slot) { return 1; }
         private byte ApplyTorchRequest(TorchEvent value) { return 1; }
         private byte ApplyDemonFaceWaterRequest(DemonFaceWaterEvent value) { return 1; }
+        private byte ApplyRatTrapdoorRequest(RatTrapdoorMessage value)
+        { throw new InvalidOperationException("RatTrapdoor is outside the Crest fixture scenarios."); }
         private byte ApplyNpcPersonalVariant(NpcPersonalVariant value, Guid owner) { return 1; }
         private void ApplyEnvironmentRequest(byte[] packet, int slot, uint request, PeerHandle source) { regularApplications++; }
         private void SendEnvironmentAck(PeerHandle source, byte answer, uint request, int id, float applied) { }

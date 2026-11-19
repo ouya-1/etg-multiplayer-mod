@@ -46,6 +46,8 @@ Floors 不改；Abbey 目的地仍由原生主机路线决定。重连/HostConti
 
 ## 待独立执行
 
+按集成 `1fe954d4` 的 Environment 接线给 Crest 夹具补 RatTrapdoorMessage、kind19 的 Read 与 ApplyRatTrapdoorRequest 不可达 stub；一旦走到会明确失败，不模拟鼠暗门成功。同步夹具 Blockner kind17，与生产一致，kind18 留给 RatMaze。仍完整提取生产 TickHostEnvironmentRequests，不删分支；RatTrapdoor 行为由其专项测试负责。
+
 所有下列结果均 **NOT RUN**。新增 `-Persistence` 直接编译生产五文件中的载体类、编解码、完整 NpcHostJournal 写入、EnsureNpcHostTransactions 与 RestoreClientJournalTransaction；共用真实 Crest handler/队列/消费逻辑。其它 NPC/钱包/原生库存安装、恢复环境准备和通用库存序列化由夹具提供，文件原子替换使用独占 build 目录下的夹具存储；不使用真实存档、Unity、Steam。测试回归不是实机验收。
 
 覆盖内容：三种载体带尾段/旧无尾段、未知水位、截断与错拥有者/epoch/物品索引、原生捕获替换、绑定整体失败、恢复前/中/后失败、预安装后索引变化、恢复中晚到 Commit、checkpoint 新 epoch、主机分支读回、非请求者 prepared/postdebit journal 在新层恢复及重复可靠 Commit、消费后保存失败的限频重试、真实主机 writer 写盘失败不启动开门。负控移除三种尾段、主机读回、实际安装绑定或失败清理，要求对应行为断言失败。
