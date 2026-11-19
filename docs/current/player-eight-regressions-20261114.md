@@ -2,6 +2,24 @@
 
 总表 [#916](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/916)。排查基线 `origin/main 1f4a27cf`，正式用户版本 v0.271.0 / wire255 / compat271。独立工作树，只提交新修复 PR；不部署、不发行、不启动游戏。另一会话合旧 PR，主线当前摘要由其维护，本专题不覆盖未提交工作。待推候选正常融合当时最新 main，旧版本不是回退目标。
 
+## 2026-11-20 图标材质归属限定修复
+
+基线 `b36e61bd`，隔离分支 `fix/settlement-icon-material-916-20261120`。产品只改 `NormalizeSettlementIconMaterial`：正常 clean 分支从 `sharedMaterial` 读取图集，不先取得会实例化的 `material`；fallback 仍取得自有 `material`，登记到现有 `settlementIconDisplayMaterial`，替换时回收旧实例，重复处理同一实例不自毁。现有 `ClearSettlementIconCache` 负责最终释放，无新增释放入口或协议变化。下文旧材质P2记录属于当时的审查基线，保留其历史结论。
+
+沿用 `test_dropinfo_icon_identity.ps1` 和 `SettlementIconRenderFakes.cs.txt`，归一化调用由原先替换掉改为实际执行；提取当前产品的归一化、渲染、缓存清理及既有图标身份/UV方法。Unity材质按共享资源与renderer自有实例建边界桩，换图模拟tk2d重新绑定definition材质，销毁只标记，不执行Unity原生体。
+
+| 实际执行 | 结果与限制 |
+|---|---|
+| 当前源码 | C#5编译exit0；64项通过，覆盖clean换图/重复处理、fallback自有实例及颜色/浮点属性、两方向切换、真实缓存清理方法、原身份/UV与渲染异常纹理释放。 |
+| 同夹具抽取 `b36e61bd` Scoreboard | 编译exit0、test1，第二项 `clean render never instantiates source` 如实失败；不是编译或基础设施失败。 |
+| 四个变异 | `InstantiateSource`、`SharedFallback`、`UntrackedFallback`、`MissingRetirement` 均编译exit0/test1，分别命中source实例化、共享fallback、fallback未登记、换图未退休断言。 |
+
+复跑入口：`pwsh -NoProfile -File tests/test_dropinfo_icon_identity.ps1 -OutputDirectory <全新独占TEMP目录>`；真实基线追加 `-ScoreboardRevision b36e61bd`，负控分别追加 `-Mutation <上述名称>`。入口记录 `compile.log/test.log/result.json`，失败保持非零退出，不以预期失败伪装产品通过。
+
+作者本轮六份证据位于 `C:/Users/admin/AppData/Local/Temp/etg-916-material-checks-20261120-{baseline,candidate,InstantiateSource,SharedFallback,UntrackedFallback,MissingRetirement}/`。随后独立执行同六种模式：当前64项通过，基线及变体分别在第2/2/9/11/5项命中指定失败，不声称负控跑完64项；静态限定接受。证据见[本轮索引](evidence-open-review-20261120/verification.md)。组合完整544源0错102警告。生成CS/EXE已由入口删除；未做Unity内存/像素、网络或实机测试，未用WINDOW、未部署。
+
+父#916保持open，**当前进度：已勾 0/8（本轮 +0）**。本窄修不代八项玩家验收，不关闭#924或更改旧FAIL/缺证。
+
 ## 当前源码复核（Claude会话0aaa869b）
 
 用户本轮要求核查会话`0aaa869b-8ba6-40d4-959f-444aa70eb343`此前处理是否正确。审查基线为已合PR968的main `ac791695`（源码0.281.0），读取会话原文、原提交、相关完整票面/评论、当前产品与原库`decompiled`。五个独立只读子范围与主控对照，未修改产品、运行测试或实机；上轮通过数只作已有证据，不冒本轮重跑。下列行号均固定于该基线。

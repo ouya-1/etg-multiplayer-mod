@@ -1,0 +1,30 @@
+OUTPUT C:\Users\admin\AppData\Local\Temp\etg-audit-509-rerun-20261120-0021
+baseline passed=True exit=0
+PASS ManualRoundTrip
+PASS InvalidRequests
+PASS BodyCenterAndConnectionBoundary
+PASS RetryAndIdempotence
+PASS FloorLifecycle
+PASS OriginalPathsAndSharedChain
+RESULT scenarios=6 passed=6 failed=0
+BOUNDARY CLR extracted source; Harmony/transport/identity/Fall effects modeled; no game assemblies, Unity execution or WINDOW pairing
+NoInteractPrefix passed=True exit=1
+FAIL: client manual interaction sends request before local fall
+SCENARIO ManualRoundTrip
+RESULT scenarios=1 passed=0 failed=1
+BOUNDARY CLR extracted source; Harmony/transport/identity/Fall effects modeled; no game assemblies, Unity execution or WINDOW pairing
+NoHostDispatch passed=True exit=1
+FAIL: host tick performs native entry then publication and applied ACK
+SCENARIO ManualRoundTrip
+RESULT scenarios=1 passed=0 failed=1
+BOUNDARY CLR extracted source; Harmony/transport/identity/Fall effects modeled; no game assemblies, Unity execution or WINDOW pairing
+NoSubsidiaryPassThrough passed=True exit=1
+FAIL: client shared-chain animation enters subsidiary native fall without request
+SCENARIO OriginalPathsAndSharedChain
+RESULT scenarios=1 passed=0 failed=1
+BOUNDARY CLR extracted source; Harmony/transport/identity/Fall effects modeled; no game assemblies, Unity execution or WINDOW pairing
+Exception: C:\Users\admin\AppData\Local\Temp\etg-open-fixes-20261119\tests\test_hanging_interaction.ps1:139
+Line |
+ 139 |  … ve.Count) { throw 'Cleanup blocked: output still has active consumers …
+     |                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     | Cleanup blocked: output still has active consumers.

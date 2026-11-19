@@ -20,7 +20,30 @@ namespace UnityEngine {
         public RenderTexture(int width, int height, int depth, RenderTextureFormat format) : this() { }
         public void Create() { creates++; }
     }
-    public class Material { public Texture mainTexture; }
+    public class Shader : Object {
+        public static bool available = true;
+        public static Shader Find(string name) { return available ? new Shader() : null; }
+    }
+    public class Material : Object {
+        public static readonly List<Material> created = new List<Material>();
+        public Texture mainTexture;
+        public string name;
+        public Color color;
+        public bool sharedAsset;
+        public readonly Dictionary<string, Color> colors = new Dictionary<string, Color>();
+        public readonly Dictionary<string, float> floats = new Dictionary<string, float>();
+        public Material() { created.Add(this); }
+        public Material(Shader shader) : this() { }
+        public Material(Material source) : this() {
+            mainTexture = source.mainTexture;
+            color = source.color;
+            foreach (KeyValuePair<string, Color> entry in source.colors) colors.Add(entry.Key, entry.Value);
+            foreach (KeyValuePair<string, float> entry in source.floats) floats.Add(entry.Key, entry.Value);
+        }
+        public bool HasProperty(string property) { return colors.ContainsKey(property) || floats.ContainsKey(property); }
+        public void SetColor(string property, Color value) { colors[property] = value; }
+        public void SetFloat(string property, float value) { floats[property] = value; }
+    }
     public struct Vector2 { public float x, y; public Vector2(float a, float b) { x = a; y = b; } }
     public struct Vector3 {
         public float x, y, z;
@@ -30,7 +53,7 @@ namespace UnityEngine {
     }
     public struct Quaternion { public static Quaternion identity { get { return new Quaternion(); } } }
     public struct Rect { public float x, y, width, height; public Rect(float a, float b, float c, float d) { x = a; y = b; width = c; height = d; } }
-    public struct Color { public float a; public Color(float r, float g, float b, float alpha) { a = alpha; } public static Color white = new Color(1, 1, 1, 1); }
+    public struct Color { public float r, g, b, a; public Color(float red, float green, float blue, float alpha) { r = red; g = green; b = blue; a = alpha; } public static Color white = new Color(1, 1, 1, 1); public static Color black = new Color(0, 0, 0, 1); }
     public struct Bounds { public Vector3 center, size; }
     public static class Mathf {
         public static float Abs(float x) { return Math.Abs(x); }
@@ -48,11 +71,21 @@ namespace UnityEngine {
         public static void Label(Rect r, string text, GUIStyle s) { labels++; }
     }
     public class Transform { public Vector3 position, localScale; public Quaternion localRotation; }
-    public class GameObject {
+    public class GameObject : Object {
         public int layer; public Transform transform = new Transform();
-        public T GetComponent<T>() where T : class, new() { return new T(); }
+        internal readonly MeshRenderer renderer = new MeshRenderer();
+        private tk2dClippedSprite sprite;
+        public T GetComponent<T>() where T : class, new() {
+            if (typeof(T) == typeof(MeshRenderer)) return renderer as T;
+            if (typeof(T) == typeof(tk2dClippedSprite)) {
+                if (sprite == null) sprite = new tk2dClippedSprite(renderer);
+                return sprite as T;
+            }
+            return new T();
+        }
     }
     public class Camera {
+        public GameObject gameObject = new GameObject();
         public RenderTexture targetTexture;
         public float aspect, orthographicSize;
         public bool failRender;
@@ -68,24 +101,48 @@ class tk2dSpriteDefinition {
 class tk2dSpriteCollectionData : UnityEngine.Object { public tk2dSpriteDefinition[] spriteDefinitions; }
 class tk2dBaseSprite {
     public tk2dSpriteCollectionData Collection; public int spriteId;
-    public static tk2dClippedSprite AddComponent<T>(GameObject stage, tk2dSpriteCollectionData collection, int id) { return new tk2dClippedSprite(collection, id); }
+    public static tk2dClippedSprite AddComponent<T>(GameObject stage, tk2dSpriteCollectionData collection, int id) {
+        tk2dClippedSprite sprite = stage.GetComponent<tk2dClippedSprite>();
+        sprite.SetSprite(collection, id);
+        return sprite;
+    }
 }
 class tk2dClippedSprite {
     public tk2dClippedSprite() { }
-    public tk2dClippedSprite(tk2dSpriteCollectionData source, int id) { Collection = source; spriteId = id; }
+    public tk2dClippedSprite(MeshRenderer renderer) { boundRenderer = renderer; }
+    private MeshRenderer boundRenderer;
     private int spriteId;
     public tk2dSpriteCollectionData Collection { get; private set; }
     public int SpriteId { get { return spriteId; } }
     public Vector3 scale; public Color color; public bool ignoresTiltworldDepth;
-    public void SetSprite(tk2dSpriteCollectionData collection, int id) { Collection = collection; spriteId = id; }
-    public void Build() { }
+    public void SetSprite(tk2dSpriteCollectionData collection, int id) { Collection = collection; spriteId = id; Build(); }
+    public void Build() {
+        tk2dSpriteDefinition definition = Collection.spriteDefinitions[spriteId];
+        boundRenderer.sharedMaterial = definition.materialInst ?? definition.material;
+    }
     public Bounds GetUntrimmedBounds() {
         Bounds value = new Bounds();
         value.size = new Vector3(2, 1);
         return value;
     }
 }
-class MeshRenderer { public bool enabled; }
+class MeshRenderer {
+    public bool enabled;
+    public int materialReads, materialClones;
+    private Material boundMaterial;
+    public Material sharedMaterial { get { return boundMaterial; } set { boundMaterial = value; } }
+    public Material material {
+        get {
+            materialReads++;
+            if (boundMaterial != null && boundMaterial.sharedAsset) {
+                boundMaterial = new Material(boundMaterial);
+                materialClones++;
+            }
+            return boundMaterial;
+        }
+        set { boundMaterial = value; }
+    }
+}
 class PickupObject { public int PickupObjectId, quality; }
 class Gun : PickupObject { }
 interface IPlayerInteractable { }
@@ -103,6 +160,9 @@ class IconTests {
     private tk2dSpriteCollectionData lastCollection;
     private readonly Dictionary<int, SettlementIcon> settlementIcons = new Dictionary<int, SettlementIcon>();
     private readonly Dictionary<int, SettlementIcon> settlementRuntimeWeaponIcons = new Dictionary<int, SettlementIcon>();
+    private readonly HashSet<int> settlementIconMissing = new HashSet<int>();
+    private Material settlementIconDisplayMaterial;
+    private long settlementIconMaterialNormalizations;
     private GameObject settlementIconStage = new GameObject();
     private Camera settlementIconCamera = new Camera();
     private tk2dSpriteCollectionData nativeCollection = new tk2dSpriteCollectionData {
@@ -121,7 +181,6 @@ class IconTests {
         lastCollection = collection;
         lastSprite = spriteId;
     }
-    private void NormalizeSettlementIconMaterial(MeshRenderer renderer) { }
     private void LogBoth(string message) { }
     private static void Check(bool value, string what) { checkedCases++; if (!value) throw new Exception(what); }
     private static bool Near(float a, float b) { return Math.Abs(a - b) < 0.00001f; }

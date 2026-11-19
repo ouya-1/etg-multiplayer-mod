@@ -33,7 +33,7 @@ $spans = [Collections.Generic.List[object]]::new()
 $result = [ordered]@{
     issue = $(if ($Suite -eq 'ContinuousMuzzle') { 1113 } elseif ($Suite -eq 'ChargeStats') { 1060 } else { 1050 })
     suite = $Suite; status = 'INCOMPLETE'; sourceHead = $null
-    baseline = $(if ($Suite -eq 'ContinuousMuzzle') { '8a3a41f7f6317a4f28bbbdddc7c48d9a1c3f27ce' } elseif ($Suite -eq 'ChargeStats') { 'f46321dd' } else { 'cc9011c7' })
+    baseline = $(if ($Suite -eq 'ContinuousMuzzle') { '8a3a41f7f6317a4f28bbbdddc7c48d9a1c3f27ce' } elseif ($Suite -eq 'ChargeStats') { 'b36e61bd' } else { 'cc9011c7' })
     sourceMode = 'CURRENT_WORKTREE_FILES'; nativeExecution = $false; window = 'NOT_USED'
     boundary = 'DualWield extracts complete footer writer/reader, phase/operation, queue/drain/scene capture, operation ingest and reload casing scheduler/iterator. Unity state, database, coroutine clock, mounts and debris calls are models. Presentation reuses its existing member list and fixture assertions without invoking its historical runner; full PastSceneWire/Protocol/ReliableStream sources supply types, while Past view flags default to None and ghost material restore is an untested no-op boundary. Native input/cooldown, pose envelope, pixels, charged modules, Past behavior and full plugin build are not tested.'
     commands = @(); runs = @(); cleanup = 'NOT_ATTEMPTED'
@@ -58,21 +58,21 @@ $expectedChecks = @(
     'secondary-wrap-skips-zero', 'secondary-wrap-keeps-other-hand', 'secondary-stable-after-wrap'
 )
 if ($Suite -eq 'ChargeStats') {
-    $result.boundary = 'Actual stats collection, report build/accept, snapshot build/handle, table and complete primary charge consumer. External native ProjectileModule.GetChargeProjectile is extracted unchanged only into TEMP. Unity, GetStatValue, resource data, VFX endpoints and connection-slot dispatch are modeled; transport is direct byte delivery. No native Gun clock/input, real resource spawn, pixels, stat recalculation or GC/FPS claim. Module-list allocation removal is reviewed statically, not mirrored in a test.'
-    $expectedChecks = @('charge-old-indices-preserved', 'charge-stat25-appended', 'charge-actual-collect-final-value',
-        'charge-uplink-108-count20', 'charge-host-uses-connection-slot', 'charge-snapshot-104-per-row',
+    $result.boundary = 'Actual stats collection, report build/accept, snapshot build/handle, table and complete primary charge consumer. External native ProjectileModule.GetChargeProjectile is extracted unchanged only into TEMP. Unity, GetStatValue, installed Turbo modifier/field lookup, resource data, VFX endpoints and connection-slot dispatch are modeled; transport is direct byte delivery. Candidate uses 21 stats; pre-491 baseline retains 20 stats and existing charge behavior. No enemy-speed Harmony getter, native Gun clock/input, real resource spawn, pixels, stat recalculation or GC/FPS claim.'
+    $expectedChecks = @('charge-old-indices-preserved', 'charge-stat25-appended', 'charge-enemy-speed-appended',
+        'charge-actual-collect-final-value', 'charge-collect-normalized-enemy-speed',
+        'charge-uplink-113-count21', 'charge-host-uses-connection-slot', 'charge-snapshot-109-per-row',
         'charge-snapshot-mirrors-final-value', 'charge-rejects-old-uplink-shape', 'charge-rejects-old-snapshot-shape',
+        'charge-rejects-20-stat-uplink', 'charge-rejects-20-stat-snapshot', 'charge-enemy-speed-does-not-change-clock',
         'charge-nonfinite-boundary-rejected', 'charge-transport-does-not-recalculate',
         'charge-training-before-threshold', 'charge-training-reaches-at-half-second',
         'charge-training-uses-resource-pool-clone', 'charge-stable-level-spawns-once', 'charge-no-table-default-one',
         'charge-zero-keeps-zero-clock', 'charge-other-slots-do-not-change-primary', 'charge-slot-two-uses-own-final-value',
         'charge-new-mirror-value-updates-live-clock', 'charge-phase-release-retires', 'charge-new-operation-starts-zero',
         'charge-stats-reset-restores-default')
-    $expectedFailures = @('charge-stat25-appended', 'charge-actual-collect-final-value', 'charge-uplink-108-count20',
-        'charge-snapshot-104-per-row', 'charge-snapshot-mirrors-final-value', 'charge-rejects-old-uplink-shape',
-        'charge-rejects-old-snapshot-shape', 'charge-training-reaches-at-half-second',
-        'charge-training-uses-resource-pool-clone', 'charge-zero-keeps-zero-clock',
-        'charge-slot-two-uses-own-final-value', 'charge-new-mirror-value-updates-live-clock')
+    $expectedFailures = @('charge-enemy-speed-appended', 'charge-actual-collect-final-value',
+        'charge-collect-normalized-enemy-speed', 'charge-uplink-113-count21', 'charge-snapshot-109-per-row',
+        'charge-snapshot-mirrors-final-value', 'charge-rejects-20-stat-uplink', 'charge-rejects-20-stat-snapshot')
 }
 if ($Suite -eq 'ContinuousMuzzle') {
     $result.boundary = 'Actual footer writer/reader, descriptor build/ingest, primary visual, continuous Tick/Start/Retire, pool-wrapper construction, RemotePoseFresh and prune/dispose. Model inputs represent 595 two Beam modules, continuous=true and Single normal pool. Unity objects, native VFX spawning/animation, Wwise and packet transport are boundaries; no eight-frame loop or pixel claim. After actual freshness expires the harness removes the body and invokes actual prune, without pretending to execute TickGhosts. Captured flags enter as accepted footer bytes; capture hooks and replay ownership are covered elsewhere. Existing operation-bookkeeping, other presentation and coroutine stubs retain their declared boundaries.'
@@ -221,7 +221,7 @@ try {
         $nativeMethod = $nativeText.Substring($nativeMethods[0].Span.Start, $nativeMethods[0].Span.Length)
         $edits = @(
             @{start=$stubMethods[0].Span.Start;length=$stubMethods[0].Span.Length;text=$nativeMethod},
-            @{start=$players[0].OpenBraceToken.Span.End;length=0;text="`n    public PlayerStats stats;"},
+            @{start=$players[0].OpenBraceToken.Span.End;length=0;text="`n    public PlayerStats stats; public StatModifier m_turboEnemyBulletModifier;"},
             @{start=$charges[0].OpenBraceToken.Span.End;length=0;text="`n        public float ChargeTime;"}
         )
         foreach ($edit in ($edits | Sort-Object start -Descending)) {
@@ -292,7 +292,8 @@ try {
                 'BuildPlayerStatsSnapshot','HandlePlayerStatsSnapshot','LocalStatsSlot','SameStatistics','ResetPlayerStatsSession',
                 'PlayerStatsMaxRecordsPerPacket','statsSnapshotSlots','statsSnapshotValues','statsSnapshotTimer',
                 'statsSendTimer','statsSnapshotRevision','statsSnapshotRows','statsMirrorScratch','hasStatsSnapshot',
-                'statsBaselineSent','statsDirty','statsReportsSent','statsSlotMismatch','statsSelfDrift')
+                'statsBaselineSent','statsDirty','statsReportsSent','statsSlotMismatch','statsSelfDrift',
+                '?statsReportOwners','?statsFloor','?RefreshPlayerStatsFloor')
         }
         $protocol = Read-Source 'src/EtgMultiplayerProtocol.cs' ''
         $wire = [regex]::Match($protocol, 'public const byte Revision = (\d+);')

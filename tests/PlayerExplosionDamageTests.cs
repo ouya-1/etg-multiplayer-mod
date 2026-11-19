@@ -114,7 +114,8 @@ namespace EtgMultiplayer
             MatterAntimatterProjectileModifier modifier = root.AddComponent<MatterAntimatterProjectileModifier>();
             modifier.attachedProjectile = projectile; modifier.specRigidbody = projectile.specRigidbody;
             modifier.isAntimatter = antimatter;
-            modifier.antimatterExplosion = new ExplosionData { damageRadius = 8 };
+            modifier.antimatterExplosion = new ExplosionData {
+                damage = antimatter ? 50f : 7f, damageRadius = antimatter ? 15f : 3f };
             return modifier;
         }
         private static void InvokeBore(CerebralBoreProjectile bore, string method)
@@ -204,10 +205,12 @@ namespace EtgMultiplayer
             });
             Case("matter-antimatter-source", delegate {
                 foreach (bool antimatter in new[] { false, true })
+                foreach (bool deferred in new[] { false, true })
                 {
                     Pair pair = Setup(true);
                     MatterAntimatterProjectileModifier first = Matter(pair, antimatter);
                     MatterAntimatterProjectileModifier other = Matter(pair, !antimatter);
+                    (antimatter ? first : other).antimatterExplosion.usesComprehensiveDelay = deferred;
                     first.gameObject.transform.position = pair.replica.actor.specRigidbody.UnitCenter.ToVector3ZUp();
                     other.gameObject.transform.position = first.gameObject.transform.position;
                     first.specRigidbody.UnitCenter = pair.replica.actor.specRigidbody.UnitCenter;
@@ -233,8 +236,17 @@ namespace EtgMultiplayer
                         + pair.client.sent.Count + " flags=" + (pair.client.sent.Count == 0 ? -1 : pair.client.sent[0][6])
                         + " damage=" + (pair.client.sent.Count == 0 ? -1 : BitConverter.ToSingle(pair.client.sent[0], 16))
                         + " queue=" + ExplosionManager.Instance.QueueCount + " callback=" + before);
-                    Require(pair.client.sent[0][6] == 4 && Near(BitConverter.ToSingle(pair.client.sent[0], 16), 12),
+                    Require(pair.client.sent[0][6] == 4 && Near(BitConverter.ToSingle(pair.client.sent[0], 16), 50),
                         "Matter/Antimatter explosion did not retain native source arguments");
+                    Require(pair.replica.actor.healthHaver.calls == 0,
+                        "Matter/Antimatter replica took local authoritative damage");
+                    Deliver(pair, pair.client.sent[0], deferred);
+                    CheckAck(pair, 50, 50);
+                    Instance = pair.host;
+                    pair.host.HandleEnemyHit(pair.client.sent[0], new PeerHandle(), pair.connection);
+                    Require(pair.authority.actor.healthHaver.calls == 1 && pair.host.acks.Count == 2,
+                        "Matter/Antimatter retry applied its explosion twice");
+                    Instance = pair.client;
                 }
             });
             Case("matter-antimatter-nonlocal-control", delegate {

@@ -2484,22 +2484,26 @@ namespace EtgMultiplayer
                 // 先从 tk2d renderer 取出本 sprite 对应的真实 atlas 纹理，再换成只做
                 // 透明采样的显示材质。tk2d 生成的 mesh/UV 仍然保留，因此不会回到错误的
                 // 轴对齐 UV 裁剪；被替换的只是会继承角色染色和弹药状态的 shader。
-                Material source = renderer.material;
+                Material source = renderer.sharedMaterial;
                 if (source == null) return;
                 Shader cleanShader = Shader.Find("Sprites/Default");
                 if (cleanShader != null)
                 {
-                    if (settlementIconDisplayMaterial != null)
-                        UnityEngine.Object.Destroy(settlementIconDisplayMaterial);
                     Material clean = new Material(cleanShader);
                     clean.name = "EtgmSettlementIconDisplay";
                     clean.mainTexture = source.mainTexture;
                     clean.color = Color.white;
+                    if (settlementIconDisplayMaterial != null)
+                        UnityEngine.Object.Destroy(settlementIconDisplayMaterial);
                     renderer.material = clean;
                     settlementIconDisplayMaterial = clean;
                     settlementIconMaterialNormalizations++;
                     return;
                 }
+                source = renderer.material;
+                if (settlementIconDisplayMaterial != null && settlementIconDisplayMaterial != source)
+                    UnityEngine.Object.Destroy(settlementIconDisplayMaterial);
+                settlementIconDisplayMaterial = source;
                 if (source.HasProperty("_Color")) source.SetColor("_Color", Color.white);
                 if (source.HasProperty("_TintColor")) source.SetColor("_TintColor", Color.white);
                 if (source.HasProperty("_Saturation")) source.SetFloat("_Saturation", 1f);

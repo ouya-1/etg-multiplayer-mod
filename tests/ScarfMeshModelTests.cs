@@ -183,6 +183,8 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, RemotePresentation> remotePresentations =
             new Dictionary<int, RemotePresentation>();
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        private readonly Dictionary<int, uint> playerItemPoofSeen = new Dictionary<int, uint>();
+        private readonly Dictionary<int, uint> kickableKickAudioSeen = new Dictionary<int, uint>();
         private readonly Dictionary<int, byte> ghostIdentity = new Dictionary<int, byte>();
         private readonly Dictionary<int, double> lastFlashDamage = new Dictionary<int, double>();
         private readonly Dictionary<int, object> metalSkinOriginalShader = new Dictionary<int, object>();

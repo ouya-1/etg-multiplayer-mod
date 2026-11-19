@@ -1,0 +1,7 @@
+{
+  "passed": true,
+  "checks": 42,
+  "failures": [],
+  "nativeUnityExecution": false,
+  "scope": "wire + capture-scope only; no product build, no game launch"
+}
