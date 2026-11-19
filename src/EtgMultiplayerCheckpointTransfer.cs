@@ -13,10 +13,6 @@ namespace EtgMultiplayer
             CheckpointUpload = 4, CheckpointReceipt = 5, CheckpointRelease = 6,
             CheckpointRestore = 7, CheckpointCancel = 8;
         private const int CheckpointHeaderSize = 104, CheckpointChunkBytes = 896;
-        // P4（方案 §10.5）：检查点在 Sockets 通道上是 `Bulk/Reliable`，单连接内丢包由 SDK 重传，
-        // 所以「整趟重发」只保留在第一趟、非 Sockets 后端、连接不健康，或距上趟完成超过
-        // `CheckpointRetryPolicy.RepeatPassIntervalSeconds`（兜住丢回执）时。这两个读数进 dump，
-        // 用来证明抑制真的发生而不是纸面规则。
         private long checkpointSenderPasses, checkpointSenderPassSuppressed;
 
         private sealed class CheckpointReceiver
@@ -165,16 +161,13 @@ namespace EtgMultiplayer
         {
             if (Time.unscaledTime < sender.nextSend) return;
             sender.nextSend = Time.unscaledTime + 0.1f;
-            // P4（方案 §10.5）：Sockets 后端的单连接内丢包由 SDK 重传，所以「整份已经完整交出去一趟」
-            // 之后不再按 0.1s 无脑重发整趟（接收端每个重复片都要逐字节复验）。保留重复的三种情形：
-            // 非 Sockets 后端、目标连接正处于回压/挂起、以及距上趟完成超过安全间隔（兜住丢回执）。
             if (sender.passes > 0 && sender.cursor == 0)
             {
                 SteamSocketsTransport sockets = activeTransport as SteamSocketsTransport;
                 double sincePass = sender.passCompletedAt < 0f
                     ? 0.0 : (double)(Time.unscaledTime - sender.passCompletedAt);
                 bool healthy = sockets == null || !sockets.IsPeerCongested(endpoint);
-                if (!CheckpointRetryPolicy.AllowRepeatPass(sockets != null, healthy, sincePass))
+                if (!CheckpointRetryPolicy.AllowRepeatPass(activeTransportKind == TransportKind.Steam, healthy, sincePass))
                 {
                     checkpointSenderPassSuppressed++;
                     return;
@@ -198,6 +191,7 @@ namespace EtgMultiplayer
                     sender.passes++;
                     sender.passCompletedAt = Time.unscaledTime;
                     checkpointSenderPasses++;
+                    break;
                 }
             }
         }

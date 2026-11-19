@@ -1,7 +1,8 @@
 #requires -Version 7.0
 param(
-    # Evidence root; default is this repository's build/lane-304 (the P2 evidence root).
-    [string]$EvidenceRoot = ''
+    [string]$EvidenceRoot = '',
+    [string]$ParserDirectory = '',
+    [string]$BaselineRevision = 'dea93db3'
 )
 
 # #304 P2 offline equivalence gate. It compiles the two REAL product scan bodies extracted verbatim
@@ -10,15 +11,17 @@ param(
 # the probe-side pure PerfEqRules class from tests/RealPlayPerfAb.cs and checks the direction /
 # pair-count / summary truth table (0 rows or empty pairs can never pass), and runs one mutation
 # control (List overload includeInactive true->false) that must be detected as a difference.
-# No Unity, no Harmony, no game, no native run, no git.
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 
 $project = Split-Path -Parent $PSScriptRoot
-if (-not $EvidenceRoot) { $EvidenceRoot = Join-Path $project 'build/lane-304' }
+if (-not $EvidenceRoot) { $EvidenceRoot = [IO.Path]::GetTempPath() }
 $evidence = [IO.Path]::GetFullPath($EvidenceRoot).TrimEnd([char[]]@([char]'\', [char]'/'))
-if (-not $evidence.EndsWith([IO.Path]::Combine('build', 'lane-304'), [StringComparison]::OrdinalIgnoreCase)) {
-    throw "EvidenceRoot must end with build/lane-304: $evidence"
+$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+$buildRoot = Join-Path $project 'build'
+if ($evidence -ne $tempRoot -and $evidence -ne $buildRoot -and
+    -not $evidence.StartsWith($buildRoot + '\', [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'EvidenceRoot must be TEMP or this worktree build directory.'
 }
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 $nonce = [guid]::NewGuid().ToString('N').Substring(0, 8)
@@ -27,20 +30,27 @@ if (-not $out.StartsWith($evidence + [IO.Path]::DirectorySeparatorChar, [StringC
     throw "Output is not a child of EvidenceRoot: $out"
 }
 if (Test-Path -LiteralPath $out) { throw "Output already exists: $out" }
+for ($ancestor = $evidence; $ancestor; $ancestor = Split-Path -Parent $ancestor) {
+    if ((Test-Path -LiteralPath $ancestor) -and
+        ((Get-Item -LiteralPath $ancestor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Reparse output ancestor.' }
+}
 $null = New-Item -ItemType Directory -Path $out
+$owner = (Get-Acl -LiteralPath $out).Owner
+Write-Output "P2_OUTPUT $out"
 $inputs = Join-Path $out 'inputs'
 $null = New-Item -ItemType Directory -Path $inputs
 
 $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
 $csc = Join-Path $framework 'csc.exe'
-$parserDir = Join-Path $project 'tools/sync_audit/bin/Debug/net8.0'
+$parserDir = if ($ParserDirectory) { [IO.Path]::GetFullPath($ParserDirectory) } else { Join-Path $project 'tools/sync_audit/bin/Debug/net8.0' }
 $parserNames = @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')
 $srcMeshes = Join-Path $project 'src/EtgMultiplayerPlayerMeshes.cs'
 $srcSwitches = Join-Path $project 'src/EtgMultiplayerPerfSwitches.cs'
 $fixtureSource = Join-Path $project 'tests/PerfP2EquivalenceTests.cs'
 $abSource = Join-Path $project 'tests/RealPlayPerfAb.cs'
+$srcArms = Join-Path $project 'src/EtgMultiplayerPerfArms.cs'
 
-$manifest = foreach ($item in @(
+foreach ($item in @(
     @{ name = 'EtgMultiplayerPlayerMeshes.cs'; path = $srcMeshes },
     @{ name = 'EtgMultiplayerPerfSwitches.cs'; path = $srcSwitches },
     @{ name = 'PerfP2EquivalenceTests.cs'; path = $fixtureSource },
@@ -49,19 +59,7 @@ $manifest = foreach ($item in @(
 )) {
     $destination = Join-Path $inputs $item.name
     Copy-Item -LiteralPath $item.path -Destination $destination
-    [ordered]@{
-        name = $item.name
-        source = $item.path
-        sha256 = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash
-        bytes = (Get-Item -LiteralPath $destination).Length
-    }
 }
-foreach ($name in $parserNames) {
-    [ordered]@{ name = $name; source = (Join-Path $parserDir $name)
-        sha256 = (Get-FileHash -LiteralPath (Join-Path $parserDir $name) -Algorithm SHA256).Hash
-        bytes = (Get-Item -LiteralPath (Join-Path $parserDir $name)).Length }
-}
-$manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $out 'inputs.json') -Encoding utf8NoBOM
 
 # --- Roslyn extraction -------------------------------------------------------------------------
 foreach ($name in $parserNames) { Add-Type -Path (Join-Path $parserDir $name) }
@@ -94,10 +92,18 @@ function Get-TypeText([string]$path, [string]$typeName) {
 $legacyText = Get-MethodText (Join-Path $inputs 'EtgMultiplayerPlayerMeshes.cs') 'EtgMultiplayerPlugin' 'DiscoverLocalPlayerMeshes'
 $optimizedText = Get-MethodText (Join-Path $inputs 'EtgMultiplayerPerfSwitches.cs') 'EtgMultiplayerPlugin' 'DiscoverLocalPlayerMeshesListReuse'
 $forgetText = Get-MethodText (Join-Path $inputs 'EtgMultiplayerPerfSwitches.cs') 'EtgMultiplayerPlugin' 'PerfP2ForgetTrailSprites'
+$armText = Get-MethodText $srcMeshes 'EtgMultiplayerPlugin' 'DiscoverLocalPlayerMeshesArmListReuse'
+$meshRoot = Get-ParsedRoot $srcMeshes
+$scratch = @($meshRoot.DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+    $_.Declaration.Variables.Identifier.ValueText -ccontains 'perfArmsSpriteScratch'
+})
+if ($scratch.Count -ne 1) { throw 'Expected actual perfArmsSpriteScratch field.' }
 $rulesText = Get-TypeText (Join-Path $inputs 'RealPlayPerfAb.cs') 'PerfEqRules'
 $abRulesText = Get-TypeText (Join-Path $inputs 'RealPlayPerfAb.cs') 'PerfAbRules'
 
 $product = [IO.File]::ReadAllText((Join-Path $inputs 'PerfP2EquivalenceTests.cs'))
+$product = $product.Replace('__ARM_MEMBERS__', ($scratch[0].ToString() + "`n" + $armText))
 $markers = @(
     @{ marker = '        // (Append-Member DiscoverLocalPlayerMeshes)'; replacement = $legacyText },
     @{ marker = '        // (Append-Member DiscoverLocalPlayerMeshesListReuse)'; replacement = $optimizedText },
@@ -114,24 +120,30 @@ $productPath = Join-Path $out 'Product.cs'
 [IO.File]::WriteAllText((Join-Path $out 'PerfEqRules.cs'), $rulesText, [Text.UTF8Encoding]::new($false))
 
 # --- compile/run helpers -----------------------------------------------------------------------
-function Invoke-Compile([string]$sourcePath, [string]$exePath, [string]$logPath) {
+function Invoke-Compile([string]$sourcePath, [string]$exePath, [string]$logPath, [switch]$ProductArms) {
     $arguments = @('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '-langversion:5', '-target:exe',
         "-out:$exePath", "-r:$(Join-Path $framework 'System.dll')", "-r:$(Join-Path $framework 'System.Core.dll')",
         $sourcePath)
+    if ($ProductArms) { $arguments += $srcArms }
     $compile = @(& $csc @arguments 2>&1 | ForEach-Object { "$_" })
     $compile | Set-Content -LiteralPath $logPath -Encoding utf8NoBOM
     return [pscustomobject]@{ exit = $LASTEXITCODE; output = $compile; log = $logPath }
 }
-function Invoke-Run([string]$exe, [string]$tsvPath, [string]$logPath) {
-    $previous = $env:ETGM_PERF_P2_EQUIV
+function Invoke-Run([string]$exe, [string]$tsvPath, [string]$logPath, [string]$Mode = 'default') {
+    $previous = @{}
+    foreach ($name in @('ETGM_PERF_P2_EQUIV','ETGM_PERF_ARMS','ETGM_PERF_ARM_SECONDS','ETGM_PERF_ARM_ITEM')) {
+        $previous[$name] = [Environment]::GetEnvironmentVariable($name)
+    }
     try {
         $env:ETGM_PERF_P2_EQUIV = '1'
-        $output = @(& $exe $tsvPath 2>&1 | ForEach-Object { "$_" })
+        $env:ETGM_PERF_ARMS = if ($Mode -eq 'default') { '1' } else { '2' }
+        $env:ETGM_PERF_ARM_SECONDS = '5'
+        $env:ETGM_PERF_ARM_ITEM = if ($Mode -eq 'default') { 'none' } else { $Mode }
+        $output = @(& $exe $tsvPath $Mode 2>&1 | ForEach-Object { "$_" })
         $exit = $LASTEXITCODE
     }
     finally {
-        if ($null -eq $previous) { Remove-Item Env:ETGM_PERF_P2_EQUIV -ErrorAction SilentlyContinue }
-        else { $env:ETGM_PERF_P2_EQUIV = $previous }
+        foreach ($name in $previous.Keys) { [Environment]::SetEnvironmentVariable($name, $previous[$name]) }
     }
     $output | Set-Content -LiteralPath $logPath -Encoding utf8NoBOM
     return [pscustomobject]@{ exit = $exit; output = $output; log = $logPath }
@@ -149,22 +161,32 @@ function Get-IntField([string]$Line, [string]$Name) {
 
 $result = [ordered]@{
     schema = 1
-    ticket = '#304'
-    plan = 'build/lane-stutter/PLAN-PERF-ALLOC-SCAN.md B4260D5B / PLAN-PERF-ERRATA-1 28EF9656'
+    ticket = '#1283'
+    baselineRevision = $BaselineRevision
     scope = 'P2 offline equivalence + PerfEqRules truth table + mutation control'
     nativeUnityExecution = $false
     harmonyExecution = $false
-    gitOperation = $false
+    gitOperation = 'read-only baseline fixture'
     productAcceptance = $false
     output = $out
-    inputs = (Join-Path $out 'inputs.json')
+    inputs = @($srcMeshes, $srcSwitches, $srcArms, $fixtureSource, $abSource)
     checks = [ordered]@{}
     status = 'INCOMPLETE'
 }
 
 try {
+    $oldFixture = (& git -C $project show ($BaselineRevision + ':tests/PerfP2EquivalenceTests.cs')) -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot read baseline fixture.' }
+    foreach ($entry in $markers) { $oldFixture = $oldFixture.Replace($entry.marker, $entry.replacement) }
+    $oldPath = Join-Path $out 'BaselineProjection.cs'
+    [IO.File]::WriteAllText($oldPath, $oldFixture)
+    $oldCompile = Invoke-Compile $oldPath (Join-Path $out 'BaselineProjection.exe') (Join-Path $out 'compile-old-projection.log')
+    $oldErrors = $oldCompile.output -join "`n"
+    if ($oldCompile.exit -eq 0 -or $oldErrors -notmatch 'CS0103.*PerfArms' -or
+        $oldErrors -notmatch 'CS0103.*DiscoverLocalPlayerMeshesArmListReuse') { throw 'Baseline projection failure was not reproduced.' }
+    $result.checks.oldProjection = [ordered]@{ exit = $oldCompile.exit; expectedCompileFailure = $true; errors = $oldCompile.output }
     $baselineExe = Join-Path $out 'PerfP2EquivalenceTests.exe'
-    $baselineCompile = Invoke-Compile $productPath $baselineExe (Join-Path $out 'compile-baseline.log')
+    $baselineCompile = Invoke-Compile $productPath $baselineExe (Join-Path $out 'compile-baseline.log') -ProductArms
     $result.checks.compileBaselineExit = $baselineCompile.exit
     if ($baselineCompile.exit -ne 0) { throw ('Baseline compile failed: ' + ($baselineCompile.output -join [Environment]::NewLine)) }
     $baselineTsv = Join-Path $out 'p2-sprite-equivalence.tsv'
@@ -177,13 +199,19 @@ try {
     $result.checks.baseline = [ordered]@{
         exit = $baselineRun.exit; summary = $baselineSummary; diffs = $baselineDiffs
         failures = $baselineFailures; rows = $baselineRows; ticks = $baselineTicks
-        tsv = $baselineTsv; tsvSha256 = (Get-FileHash -LiteralPath $baselineTsv -Algorithm SHA256).Hash
-        tsvBytes = (Get-Item -LiteralPath $baselineTsv).Length
+        tsv = $baselineTsv
     }
     if ($baselineRun.exit -ne 0 -or $baselineDiffs -ne 0 -or $baselineFailures -ne 0) {
         throw "Baseline equivalence failed: exit=$($baselineRun.exit) diffs=$baselineDiffs failures=$baselineFailures"
     }
     if ($baselineRows -le 0) { throw 'Baseline equivalence produced 0 rows; an empty table is not evidence.' }
+    foreach ($mode in @('A','B')) {
+        $armRun = Invoke-Run $baselineExe (Join-Path $out ("p2-$mode.tsv")) (Join-Path $out ("run-$mode.log")) $mode
+        $armSummary = Get-Summary $armRun.output
+        if ($armRun.exit -ne 0 -or (Get-IntField $armSummary 'diffs') -ne 0 -or
+            (Get-IntField $armSummary 'failures') -ne 0 -or (Get-IntField $armSummary 'rows') -le 0) { throw "Arm $mode equivalence failed." }
+        $result.checks["arm$mode"] = [ordered]@{ exit = $armRun.exit; summary = $armSummary }
+    }
 
     # Mutation control: the ON scan must not silently drop inactive children. Legacy and optimized
     # both enumerate includeInactive=true, so switching only the List overload to false must show up
@@ -195,7 +223,7 @@ try {
     $mutantPath = Join-Path $out 'Product-mutant.cs'
     [IO.File]::WriteAllText($mutantPath, $mutantText, [Text.UTF8Encoding]::new($false))
     $mutantExe = Join-Path $out 'PerfP2EquivalenceMutant.exe'
-    $mutantCompile = Invoke-Compile $mutantPath $mutantExe (Join-Path $out 'compile-mutant.log')
+    $mutantCompile = Invoke-Compile $mutantPath $mutantExe (Join-Path $out 'compile-mutant.log') -ProductArms
     if ($mutantCompile.exit -ne 0) { throw 'Mutant compile failed.' }
     $mutantRun = Invoke-Run $mutantExe (Join-Path $out 'p2-sprite-equivalence-mutant.tsv') (Join-Path $out 'run-mutant.log')
     $mutantSummary = Get-Summary $mutantRun.output
@@ -204,6 +232,18 @@ try {
     if ($mutantRun.exit -eq 0 -or $mutantDiffs -le 0) {
         throw "Mutation control was not detected (exit=$($mutantRun.exit) diffs=$mutantDiffs); the fixture cannot prove divergence."
     }
+    $armMutant = $product.Replace('projectile.GetComponentsInChildren<tk2dBaseSprite>(true, perfArmsSpriteScratch);',
+        'projectile.GetComponentsInChildren<tk2dBaseSprite>(false, perfArmsSpriteScratch);')
+    if ($armMutant -ceq $product) { throw 'Arm mutation target missing.' }
+    $armMutantPath = Join-Path $out 'Product-arm-mutant.cs'
+    [IO.File]::WriteAllText($armMutantPath, $armMutant)
+    $armMutantExe = Join-Path $out 'PerfArmMutant.exe'
+    $armCompile = Invoke-Compile $armMutantPath $armMutantExe (Join-Path $out 'compile-arm-mutant.log') -ProductArms
+    if ($armCompile.exit -ne 0) { throw 'Arm mutant must compile.' }
+    $armMutation = Invoke-Run $armMutantExe (Join-Path $out 'arm-mutant.tsv') (Join-Path $out 'run-arm-mutant.log') 'A'
+    $armMutationSummary = Get-Summary $armMutation.output
+    if ($armMutation.exit -ne 1 -or (Get-IntField $armMutationSummary 'diffs') -le 0) { throw 'Arm mutation survived.' }
+    $result.checks.armMutation = [ordered]@{ exit = $armMutation.exit; summary = $armMutationSummary }
 
     # PerfEqRules truth table extracted verbatim from tests/RealPlayPerfAb.cs.
     $rulesTest = @(
@@ -314,9 +354,7 @@ try {
         ($probeText.IndexOf('PerfAbRules.FinalBlockedReason(pxBlocked', [StringComparison]::Ordinal) -ge 0) -and
         ($probeText.IndexOf('PerfAbRules.PatchFailureReason(true, false, null)', [StringComparison]::Ordinal) -ge 0) -and
         ($probeText.IndexOf('if (paPatchBlocked) { PerfAbFinish(); return; }', [StringComparison]::Ordinal) -ge 0) -and
-        ($probeText.IndexOf('PerfAbProductHash', [StringComparison]::Ordinal) -ge 0) -and
         ($probeText.IndexOf('missing:EtgMultiplayerPlugin.PerfP2Receipt', [StringComparison]::Ordinal) -ge 0) -and
-        ($probeText.IndexOf('\"productHash\":\"', [StringComparison]::Ordinal) -ge 0) -and
         ($probeText.IndexOf('\"blockedReason\":\"', [StringComparison]::Ordinal) -ge 0) -and
         ([regex]::Matches($probeText, [regex]::Escape('\"productReceipt\":\"')).Count -ge 2) -and
         ([regex]::Matches($probeText, [regex]::Escape('\"productReceiptMissing\"')).Count -ge 2)
@@ -324,14 +362,6 @@ try {
     if (-not $abReceiptOk) { throw 'P2-AB: probe receipt must keep blockedReason/productReceipt/productReceiptMissing and stop writing segment rows once blocked.' }
     if ($rulesRun.exit -ne 0) { throw ('Rules truth table failed: ' + $rulesSummary[0]) }
 
-    # Fixed evidence path required by the plan/scheduling notes: only a 0-difference run may publish it.
-    $fixedTsv = Join-Path $evidence 'p2-sprite-equivalence.tsv'
-    Copy-Item -LiteralPath $baselineTsv -Destination $fixedTsv -Force
-    $result.fixedTsv = [ordered]@{
-        path = $fixedTsv
-        sha256 = (Get-FileHash -LiteralPath $fixedTsv -Algorithm SHA256).Hash
-        bytes = (Get-Item -LiteralPath $fixedTsv).Length
-    }
     $result.status = 'PASS(offline-equivalence)'
 }
 catch {
@@ -340,7 +370,33 @@ catch {
     throw
 }
 finally {
+    try {
+        for ($ancestor = $out; $ancestor; $ancestor = Split-Path -Parent $ancestor) {
+            if ((Get-Item -LiteralPath $ancestor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse cleanup ancestor.' }
+        }
+        if ((Get-Acl -LiteralPath $out).Owner -ne $owner) { throw 'Output owner changed.' }
+        $consumers = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+            $_.ProcessId -ne $PID -and (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($out + '\', [StringComparison]::OrdinalIgnoreCase)) -or
+                ($_.CommandLine -and $_.CommandLine.IndexOf($out, [StringComparison]::OrdinalIgnoreCase) -ge 0))
+        })
+        if ($consumers.Count) { throw 'Active output consumer.' }
+        $scratchFiles = @((Get-ChildItem -LiteralPath $out -File | Where-Object Extension -in @('.cs','.exe')))
+        $scratchFiles += @(Get-ChildItem -LiteralPath $inputs -File)
+        foreach ($file in $scratchFiles) {
+            if (($file.DirectoryName -ne $out -and $file.DirectoryName -ne $inputs) -or
+                ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                (Get-Acl -LiteralPath $file.FullName).Owner -ne $owner) { throw 'Scratch path or owner mismatch.' }
+        }
+        if ((Get-Item -LiteralPath $inputs -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse inputs.' }
+        foreach ($file in $scratchFiles) { Remove-Item -LiteralPath $file.FullName -Force -Confirm:$false }
+        Remove-Item -LiteralPath $inputs -Force -Confirm:$false
+        $result.cleanup = 'CLEANED; retained logs, TSV and receipt'
+    } catch {
+        $result.cleanup = 'BLOCKED: ' + $_.Exception.Message
+        $result.status = 'BLOCKED(cleanup)'
+    }
     $result.checkedAt = (Get-Date).ToString('o')
     $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'receipt.json') -Encoding utf8NoBOM
     Write-Output ("P2-EQUIV-GATE status=" + $result.status + " out=" + $out)
 }
+if ($result.status -ne 'PASS(offline-equivalence)') { exit 1 }

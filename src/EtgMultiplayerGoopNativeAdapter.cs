@@ -787,9 +787,9 @@ namespace EtgMultiplayer
             {
                 float r = op.cx;
                 minX = Mathf.FloorToInt((Mathf.Min(op.ax, op.bx) - r) / grid);
-                maxX = Mathf.CeilToInt((Mathf.Max(op.ax, op.bx) + r) / grid);
+                maxX = Mathf.CeilToInt((Mathf.Max(op.ax, op.bx) + r) / grid) - 1;
                 minY = Mathf.FloorToInt((Mathf.Min(op.ay, op.by) - r) / grid);
-                maxY = Mathf.CeilToInt((Mathf.Max(op.ay, op.by) + r) / grid);
+                maxY = Mathf.CeilToInt((Mathf.Max(op.ay, op.by) + r) / grid) - 1;
                 return true;
             }
             if (op.kind == GoopWire.OpCircle || op.kind == GoopWire.OpRing)
@@ -805,7 +805,7 @@ namespace EtgMultiplayer
         }
 
         // Membership, mirroring the comparisons the native entries make (per-cell grid distance for
-        // the round shapes, the point box for rect, the segment box padded by the radius for line).
+        // the round shapes, the point box for rect, the point-to-segment distance for line).
         // A cell this datagram created and that lies inside one of its ops is that op's own cell.
         private static bool GoopOpCoversCell(GoopOpWire op, IntVector2 cell, float grid)
         {
@@ -816,8 +816,17 @@ namespace EtgMultiplayer
                 return x >= Mathf.Min(op.ax, op.bx) && x <= Mathf.Max(op.ax, op.bx)
                     && y >= Mathf.Min(op.ay, op.by) && y <= Mathf.Max(op.ay, op.by);
             if (op.kind == GoopWire.OpLine)
-                return x >= Mathf.Min(op.ax, op.bx) - op.cx && x <= Mathf.Max(op.ax, op.bx) + op.cx
-                    && y >= Mathf.Min(op.ay, op.by) - op.cx && y <= Mathf.Max(op.ay, op.by) + op.cx;
+            {
+                float startX = op.ax / grid, startY = op.ay / grid;
+                float segmentX = op.bx / grid - startX, segmentY = op.by / grid - startY;
+                float lengthSquared = segmentX * segmentX + segmentY * segmentY;
+                float progress = lengthSquared == 0f ? 0f : Mathf.Clamp01(
+                    ((cell.x - startX) * segmentX + (cell.y - startY) * segmentY) / lengthSquared);
+                float distanceX = cell.x - (startX + progress * segmentX);
+                float distanceY = cell.y - (startY + progress * segmentY);
+                float radius = op.cx / grid;
+                return distanceX * distanceX + distanceY * distanceY < radius * radius;
+            }
             float dx = (float)cell.x - op.ax / grid;
             float dy = (float)cell.y - op.ay / grid;
             float dist = Mathf.Sqrt(dx * dx + dy * dy);

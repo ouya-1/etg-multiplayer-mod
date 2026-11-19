@@ -307,7 +307,8 @@ try {
     $framework = Split-Path -Parent $compiler
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5',
         "/reference:$(Join-Path $framework 'System.dll')", "/reference:$(Join-Path $framework 'System.Core.dll')",
-        "/out:$executable", $productPath, $scopedPath, $wirePath, $fixturePath)
+        "/out:$executable", $productPath, $scopedPath, $wirePath, $fixturePath,
+        (Join-Path $sourceRoot 'src/EtgMultiplayerProjectileWire.cs'))
     $compiled = Invoke-Child $compiler $arguments 'compile'
     $result.compileExit = $compiled.exitCode
     if ($compiled.exitCode -ne 0) { $result.status = 'COMPILE_FAILED'; throw 'Compile failure is not behavior evidence.' }

@@ -1,7 +1,8 @@
-param([string]$SourceDirectory = '', [string]$Label = 'candidate', [string]$OutputRoot = '', [string]$Only = '', [switch]$Journal, [switch]$Transport, [switch]$Playback, [string]$GameDirectory = '', [string]$ExtractorPath = '', [string]$OutputDirectory = '')
+param([string]$SourceDirectory = '', [string]$Label = 'candidate', [string]$OutputRoot = '', [string]$Only = '', [switch]$Journal, [switch]$Transport, [switch]$Playback, [switch]$Child, [string]$GameDirectory = '', [string]$ExtractorPath = '', [string]$OutputDirectory = '')
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 if ($Playback -and !$Transport) { throw 'Playback requires Transport' }
+if ($Child -and !$Playback) { throw 'Child requires Playback' }
 $project = Split-Path -Parent $PSScriptRoot
 if (!$GameDirectory) { $GameDirectory = Split-Path -Parent $project }
 if (!$ExtractorPath) { $ExtractorPath = Join-Path $project 'tools/extract_product_members.ps1' }
@@ -96,6 +97,10 @@ if ($Playback) {
     $sources += Join-Path $inputs.FullName 'AuthoredAudioColdCaptureTests.cs'
 }
 $harmony = Join-Path $GameDirectory 'BepInEx/core/0Harmony.dll'
+if ($Child) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'AuthoredAudioChildTests.cs') -Destination $inputs.FullName
+    $sources += Join-Path $inputs.FullName 'AuthoredAudioChildTests.cs'
+}
 Copy-Item -LiteralPath $harmony -Destination $out
 foreach ($dependency in @('Mono.Cecil.dll','MonoMod.Utils.dll','MonoMod.RuntimeDetour.dll')) {
     Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $harmony) $dependency) -Destination $out
@@ -106,6 +111,7 @@ $args = @('-nologo','-noconfig','-utf8output','-codepage:65001','-langversion:5'
     "-out:$exe","-r:$harmony", ('-r:' + (Join-Path (Split-Path -Parent $compiler) 'System.dll'))) + $sources
 if ($Journal) { $args += '-define:AUTHORED_AUDIO_JOURNAL' }
 if ($Playback) { $args += '-define:AUTHORED_AUDIO_PLAYBACK' }
+if ($Child) { $args += '-define:AUTHORED_AUDIO_CHILD' }
 if ($Transport) {
     $args += '-define:AUTHORED_AUDIO_TRANSPORT'
     $systemReference = Join-Path (Split-Path -Parent $compiler) 'System.dll'

@@ -83,6 +83,8 @@ struct StubSockets : public ISteamNetworkingSockets
      * batch, so the fixture counts both calls and messages rather than trusting a flag. */
     int32_t sendCalls;
     int32_t sendMessageCount;
+    bool mixedSendResults;
+    int32_t runtimeReleases;
 
     bool failInfo;
     bool failClose;
@@ -93,7 +95,7 @@ struct StubSockets : public ISteamNetworkingSockets
 
     StubSockets()
         : count(0), closeCalls(0), lastCloseHandle(0), sendCalls(0), sendMessageCount(0),
-          failInfo(false), failClose(false),
+          mixedSendResults(false), runtimeReleases(0), failInfo(false), failClose(false),
           connectHandle(0), connectUserData(0)
     {
         memset(entries, 0, sizeof(entries));
@@ -114,6 +116,8 @@ struct StubSockets : public ISteamNetworkingSockets
         lastCloseHandle = 0;
         sendCalls = 0;
         sendMessageCount = 0;
+        mixedSendResults = false;
+        runtimeReleases = 0;
         failInfo = false;
         failClose = false;
         connectHandle = 0;
@@ -256,7 +260,18 @@ struct StubSockets : public ISteamNetworkingSockets
     {
         ++sendCalls;
         sendMessageCount += nMessages;
-        (void)pMessages; (void)pOutMessageNumberOrResult; (void)bDeleteFailedMessages;
+        for (int index = 0; index < nMessages; ++index)
+        {
+            int64 result = mixedSendResults && index > 0
+                ? (index == 1 ? -(int64)k_EResultLimitExceeded : 0) : index + 1;
+            pOutMessageNumberOrResult[index] = result;
+            if (result > 0 || bDeleteFailedMessages)
+            {
+                pMessages[index]->Release();
+                ++runtimeReleases;
+                if (!bDeleteFailedMessages) pMessages[index] = NULL;
+            }
+        }
     }
 
     EResult FlushMessagesOnConnection(HSteamNetConnection hConn)
@@ -380,9 +395,11 @@ struct StubSockets : public ISteamNetworkingSockets
 ISteamNetworkingUtils::~ISteamNetworkingUtils() {}
 
 static int32_t g_utilsAllocations = 0;
+static int32_t g_messageReleases = 0;
 
 static void StubMessageRelease(SteamNetworkingMessage_t* message)
 {
+    ++g_messageReleases;
     if (message->m_pData)
     {
         free(message->m_pData);
@@ -1076,6 +1093,82 @@ static void Case11(StubSockets* sockets)
 #endif
 }
 
+static void Case12(StubSockets* sockets)
+{
+    printf("  case 12 send: runtime ownership after success, failure and skipped entry\n");
+    for (int deleteFailed = 0; deleteFailed <= 1; ++deleteFailed)
+    {
+        StubUtils utils;
+        ClearRegistry();
+        sockets->Reset();
+        sockets->mixedSendResults = true;
+        OpenFakeContext(sockets, kCtxToken, &utils);
+        uint64_t token = 0;
+        EgmAllocateConnectionTokenValue(&token);
+        uint32_t handle = RegisterViaConnectP2P(sockets, token, 100);
+        static const uint8_t payload[] = { 1, 2, 3, 4 };
+        EgmNetSendEntry entries[3] = {};
+        EgmNetSendResultEntry slots[3] = {};
+        for (int index = 0; index < 3; ++index)
+        {
+            entries[index].connection = handle;
+            entries[index].data = payload;
+            entries[index].size = sizeof(payload);
+            entries[index].tag = index + 1;
+            slots[index].structSize = sizeof(EgmNetSendResultEntry);
+        }
+        EgmNetSendRequest request = {};
+        request.structSize = sizeof(request);
+        request.abiVersion = EGMT_ABI_VERSION;
+        request.contextToken = kCtxToken;
+        request.entries = entries;
+        request.entryCount = 3;
+        request.deleteFailedMessages = deleteFailed;
+        EgmNetSendResult result = {};
+        result.structSize = sizeof(result);
+        result.entries = slots;
+        result.entriesCapacity = 3;
+        EgmNetMessageCounters before = {};
+        before.structSize = sizeof(before);
+        CheckEq("read counters before send", EgmNet_GetMessageCounters(&before), EGMT_OK);
+        int allocationsBefore = g_utilsAllocations;
+        int releasesBefore = g_messageReleases;
+        CheckEq("mixed batch call succeeds", EgmNet_SendMessages(&request, &result), EGMT_OK);
+        int handed = deleteFailed ? 3 : 1;
+        int retained = deleteFailed ? 0 : 2;
+        CheckEq("SDK called once", sockets->sendCalls, 1);
+        CheckEq("SDK saw three messages", sockets->sendMessageCount, 3);
+        CheckEq("three real allocations", g_utilsAllocations - allocationsBefore, 3);
+        CheckEq("each allocation released once", g_messageReleases - releasesBefore, 3);
+        CheckEq("runtime release count", sockets->runtimeReleases, handed);
+        CheckEq("result allocations", result.entriesAllocated, 3);
+        CheckEq("result queued", result.entriesQueued, 1);
+        CheckEq("result LimitExceeded", result.entriesFailed, 1);
+        CheckEq("result not attempted", result.entriesNotAttempted, 1);
+        CheckEq("result runtime ownership", result.ownedByRuntime, handed);
+        CheckEq("result kept back", result.keptBack, retained);
+        CheckEq("result bridge releases", result.releasedByBridge, retained);
+        CheckEq("success number", slots[0].messageNumberOrResult, 1);
+        CheckEq("failed number", slots[1].messageNumberOrResult, -k_EResultLimitExceeded);
+        CheckEq("skipped number", slots[2].messageNumberOrResult, 0);
+        CheckEq("successful entry queued", slots[0].queued, 1);
+        CheckEq("failed entry release", slots[1].releasedByBridge, deleteFailed ? 0 : 1);
+        CheckEq("skipped entry release", slots[2].releasedByBridge, deleteFailed ? 0 : 1);
+        EgmNetMessageCounters after = {};
+        after.structSize = sizeof(after);
+        CheckEq("read counters after send", EgmNet_GetMessageCounters(&after), EGMT_OK);
+        CheckEq("allocated delta", after.messagesAllocated - before.messagesAllocated, 3);
+        CheckEq("handed delta matches runtime ownership",
+            after.messagesHandedToRuntime - before.messagesHandedToRuntime, handed);
+        CheckEq("bridge release delta", after.messagesReleasedByBridge - before.messagesReleasedByBridge, retained);
+        CheckEq("kept back delta", after.messagesKeptBack - before.messagesKeptBack, retained);
+        CheckEq("not attempted delta", after.messagesNotAttempted - before.messagesNotAttempted, 1);
+        CheckEq("allocated equals handed plus bridge released", after.messagesAllocated - before.messagesAllocated,
+            after.messagesHandedToRuntime - before.messagesHandedToRuntime
+            + after.messagesReleasedByBridge - before.messagesReleasedByBridge);
+    }
+}
+
 /* ------------------------------------------------------------------ main */
 
 int main(void)
@@ -1107,6 +1200,7 @@ int main(void)
     Case09(&sockets);
     Case10(&sockets);
     Case11(&sockets);
+    Case12(&sockets);
 
     printf("S3-02 native fixture checks=%d failures=%d\n", (int)g_checks, (int)g_failures);
     return g_failures == 0 ? 0 : 1;

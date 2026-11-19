@@ -201,6 +201,7 @@ try {
     if ($acks.Count -ne 1) { throw 'Expected one actual ACK dispatch block.' }
     $pieces.Add('private void ReceiveFixtureAck(byte[] data) ' + (Span $mod 'src/EtgMultiplayerMod.cs' $acks[0].Statement 'ACK-dispatch-body'))
     $sources = @()
+    $sources += Generated 'ProjectileWire.cs' (Product 'EtgMultiplayerProjectileWire.cs') 'Complete product scalar writer dependency'
     if ($Control -eq 'Current') { $sources += Join-Path $project 'src/EtgMultiplayerEnemyGunPoseWire.cs' }
     $sources += Generated 'ProductMembers.cs' ('using System; using System.Collections.Generic; using System.Globalization;' +
         'using System.Reflection; using System.Reflection.Emit; using Dungeonator; using HarmonyLib; using UnityEngine;' +

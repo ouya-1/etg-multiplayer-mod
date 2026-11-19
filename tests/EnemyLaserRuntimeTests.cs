@@ -110,8 +110,26 @@ public class tk2dBaseSprite : Component
     public int spriteId;
     public bool FlipX, FlipY, usesOverrideMaterial;
     private bool perpendicular;
-    public int orientationBuilds;
-    public bool IsPerpendicular { get { return perpendicular; } set { perpendicular = value; orientationBuilds++; } }
+    public int orientationBuilds, builds, rotationBuilds;
+    public Quaternion builtRotation;
+    public Vector3 builtScale;
+    private Quaternion cachedRotation;
+    public bool IsPerpendicular { get { return perpendicular; } set { perpendicular = value; orientationBuilds++; Build(); } }
+    public void Build()
+    {
+        builds++;
+        builtRotation = transform.rotation;
+        builtScale = transform.lossyScale;
+    }
+    public void ForceRotationRebuild()
+    {
+        Quaternion rotation = transform.rotation;
+        if (rotation.x == cachedRotation.x && rotation.y == cachedRotation.y
+            && rotation.z == cachedRotation.z && rotation.w == cachedRotation.w) return;
+        rotationBuilds++;
+        Build();
+        cachedRotation = rotation;
+    }
     public float HeightOffGround;
     public Color32 color = new Color32(255, 255, 255, 255);
 }
@@ -131,11 +149,26 @@ public class tk2dTiledSprite : tk2dBaseSprite
                 || spriteId < 0 || spriteId >= Collection.spriteDefinitions.Length
                 || Collection.spriteDefinitions[spriteId] == null)
                 throw new InvalidOperationException("Tiled sprite geometry needs a valid collection before anchor changes");
+            Build();
         }
     }
-    public Vector2 dimensions;
-    public void SetSprite(tk2dSpriteCollectionData collection, int id) { Collection = collection; spriteId = id; }
-    public void ForceRotationRebuild() { }
+    private Vector2 size;
+    public Vector2 dimensions
+    {
+        get { return size; }
+        set
+        {
+            if (size.x == value.x && size.y == value.y) return;
+            size = value;
+            Build();
+        }
+    }
+    public void SetSprite(tk2dSpriteCollectionData collection, int id)
+    {
+        if (Collection == collection && spriteId == id) return;
+        Collection = collection; spriteId = id;
+        Build();
+    }
     public void UpdateZDepth() { }
 }
 public class tk2dSpriteAnimationFrame { public tk2dSpriteCollectionData spriteCollection; }
@@ -255,6 +288,67 @@ namespace EtgMultiplayer
         private bool Visible(int id)
         {
             EnemyLaserView view; return enemyLaserViews.TryGetValue(id, out view) && view.sprite.renderer.enabled;
+        }
+        private static void MeshRebuildChecks(uint collection)
+        {
+            var client = new EtgMultiplayerPlugin { IsClient = true };
+            AIActor actor = client.AddEnemy(0, 0f, 0f);
+            Time.unscaledTime = 20f;
+            EnemyLaserWire.Frame frame;
+            EnemyLaserWire.TryRead(Packet(0, 1, true, collection), ProtocolRevision, out frame);
+            frame.ScaleX = 1f; frame.ScaleY = 1f;
+            client.DrawEnemyLaser(frame, actor);
+            EnemyLaserView view = client.enemyLaserViews[0];
+            tk2dTiledSprite sprite = view.sprite;
+            int builds = sprite.builds;
+            for (int index = 0; index < 300; index++) client.DrawEnemyLaser(frame, actor);
+            Check(sprite.builds == builds, "laser stable 300 frames do not rebuild geometry");
+            frame.Angle += 15f;
+            client.DrawEnemyLaser(frame, actor);
+            Check(sprite.builds == builds + 1 && sprite.builtRotation.z == frame.Angle && sprite.rotationBuilds == 0,
+                "laser rotation rebuilds geometry once");
+            builds = sprite.builds;
+            frame.ScaleX = 2f; frame.ScaleY = 3f;
+            client.DrawEnemyLaser(frame, actor);
+            Check(sprite.builds == builds + 1 && sprite.builtScale.x == 2f && sprite.builtScale.y == 3f,
+                "laser world scale rebuilds geometry");
+            builds = sprite.builds;
+            frame.Flags ^= EnemyLaserWire.Perpendicular;
+            client.DrawEnemyLaser(frame, actor);
+            Check(sprite.builds == builds + 1 && sprite.IsPerpendicular,
+                "laser orientation change rebuilds geometry");
+            builds = sprite.builds;
+            int orientationBuilds = sprite.orientationBuilds;
+            frame.SpriteId = 2;
+            client.DrawEnemyLaser(frame, actor);
+            Check(sprite.builds == builds + 1 && sprite.orientationBuilds == orientationBuilds && sprite.spriteId == 2,
+                "laser SetSprite keeps native frame rebuild");
+            builds = sprite.builds;
+            frame.Length += 16f;
+            client.DrawEnemyLaser(frame, actor);
+            Check(sprite.builds == builds + 1 && sprite.dimensions.x == frame.Length,
+                "laser dimensions keep native geometry update");
+            client.HideEnemyLaser(0);
+            builds = sprite.builds;
+            client.DrawEnemyLaser(frame, actor);
+            Check(sprite.renderer.enabled && sprite.builds == builds,
+                "laser hidden view resumes without geometry rebuild");
+            frame.Angle = 0f; frame.ScaleX = 1f; frame.ScaleY = 1f;
+            frame.Flags = (byte)(frame.Flags & ~EnemyLaserWire.Perpendicular);
+            client.DrawEnemyLaser(frame, actor);
+            var replacement = new GameObject("replacement-laser").AddComponent<tk2dTiledSprite>();
+            replacement.SetSprite(sprite.Collection, sprite.spriteId); replacement.dimensions = sprite.dimensions;
+            view.sprite = replacement;
+            client.DrawEnemyLaser(frame, actor);
+            Check(replacement.orientationBuilds == 1, "laser replacement sprite gets its own geometry");
+            client.DestroyEnemyLaserView(0);
+            Check(replacement.gameObject.destroyed && !client.enemyLaserViews.ContainsKey(0),
+                "laser retirement removes mesh owner");
+            client.DrawEnemyLaser(frame, actor);
+            Check(!ReferenceEquals(client.enemyLaserViews[0].mesh, view.mesh)
+                && client.enemyLaserViews[0].sprite.orientationBuilds == 1,
+                "laser recreated view gets a fresh mesh cache");
+            client.ClearEnemyLaserSights();
         }
         public static int Main()
         {
@@ -436,6 +530,7 @@ namespace EtgMultiplayer
             host.ClearEnemyLaserSights();
             Check(host.enemyLaserSequence == 0 && host.hostEnemyLasers.Count == 0, "host floor reset clears sequence");
             Check(!template.gameObject.destroyed && !native.gameObject.destroyed, "cleanup never destroys native assets or sources");
+            MeshRebuildChecks(key);
             Console.WriteLine("Enemy laser runtime: " + checks + " checks, " + failures + " failures.");
             return failures == 0 ? 0 : 1;
         }

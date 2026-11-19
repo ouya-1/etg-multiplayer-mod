@@ -112,8 +112,14 @@ namespace EtgMultiplayer
             public Func<double> Clock = delegate { return Time.realtimeSinceStartup; };
             public Func<string, bool> Authorize;
 
+            private sealed class PeerRecord
+            {
+                public CSteamID SteamId;
+                public string Text;
+            }
+
             private readonly Dictionary<ulong, int> handleIds = new Dictionary<ulong, int>();
-            private readonly Dictionary<int, CSteamID> peersById = new Dictionary<int, CSteamID>();
+            private readonly Dictionary<int, PeerRecord> peersById = new Dictionary<int, PeerRecord>();
             private readonly Dictionary<ulong, string> failedPeers = new Dictionary<ulong, string>();
             private readonly byte[] probe = new byte[ProbeBufferBytes];
             private TransportState state = TransportState.Closed;
@@ -193,7 +199,7 @@ namespace EtgMultiplayer
                 return true;
             }
 
-            public PeerHandle HandleFor(CSteamID peer)
+            public PeerHandle HandleFor(CSteamID peer, string steamIdText = null)
             {
                 PeerHandle handle = default(PeerHandle);
                 if (peer.m_SteamID == 0UL) return handle;
@@ -204,32 +210,28 @@ namespace EtgMultiplayer
                     // 计划 §5.4：编号来自**进程级**分配器（Legacy 与 Sockets/UDP 共用同一空间）。
                     id = PeerHandleAllocator.Next();
                     handleIds[peer.m_SteamID] = id;
-                    peersById[id] = peer;
+                    peersById[id] = new PeerRecord {
+                        SteamId = peer,
+                        Text = steamIdText ?? peer.m_SteamID.ToString(CultureInfo.InvariantCulture)
+                    };
                 }
                 handle.id = id;
                 handle.endpoint = null;   // Steam 实现里句柄**没有** IP 形状（计划 15.2）
                 return handle;
             }
 
-            private static CSteamID ParseSteamId(string text)
-            {
-                ulong id;
-                if (string.IsNullOrEmpty(text)
-                    || !ulong.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out id)
-                    || id == 0UL) return new CSteamID(0UL);
-                return new CSteamID(id);
-            }
-
             public bool TryPeerId(PeerHandle handle, out CSteamID peer)
             {
-                return peersById.TryGetValue(handle.id, out peer);
+                PeerRecord record;
+                bool found = peersById.TryGetValue(handle.id, out record);
+                peer = found ? record.SteamId : default(CSteamID);
+                return found;
             }
 
             public string SteamIdOf(PeerHandle handle)
             {
-                CSteamID peer;
-                if (!peersById.TryGetValue(handle.id, out peer)) return "";
-                return peer.m_SteamID.ToString(CultureInfo.InvariantCulture);
+                PeerRecord record;
+                return peersById.TryGetValue(handle.id, out record) ? record.Text : "";
             }
 
             public void NotePeerFailed(string steamId)
@@ -294,7 +296,8 @@ namespace EtgMultiplayer
                 packet = null;
                 long drainedBefore = OversizeDrained;
                 SteamPacket steam;
-                if (!TryReceiveSteam(out steam))
+                CSteamID sender;
+                if (!TryReadSteamPacket(out steam, out sender))
                 {
                     if (state == TransportState.Closed || state == TransportState.Failed)
                         return ReceiveResult.Fatal;
@@ -305,7 +308,6 @@ namespace EtgMultiplayer
                 // Steam 的业务来源只能是 ReadP2PPacket 返回的真实 sender。
                 // `sender` 继续留空，避免把 SteamID 伪装成 IPEndPoint；调用方使用 `peer`。
                 packet.sender = null;
-                CSteamID sender = ParseSteamId(steam.senderSteamId);
                 if (sender.m_SteamID == 0UL)
                 {
                     ReceiveErrors++;
@@ -320,7 +322,7 @@ namespace EtgMultiplayer
                     packet = null;
                     return ReceiveResult.Rejected;
                 }
-                packet.peer = HandleFor(sender);
+                packet.peer = HandleFor(sender, steam.senderSteamId);
                 packet.synthetic = false;
                 packet.receivedAt = steam.receivedAt;
                 packet.buffer = steam.buffer;
@@ -332,7 +334,14 @@ namespace EtgMultiplayer
             // lobby/会话层用的形态：带**真实 SteamID**（计划 16.2 第 6 条要求的不可伪报身份）。
             public bool TryReceiveSteam(out SteamPacket packet)
             {
+                CSteamID sender;
+                return TryReadSteamPacket(out packet, out sender);
+            }
+
+            private bool TryReadSteamPacket(out SteamPacket packet, out CSteamID sender)
+            {
                 packet = default(SteamPacket);
+                sender = default(CSteamID);
                 if (state == TransportState.Closed || state == TransportState.Failed)
                 {
                     ReceiveErrors++;
@@ -383,7 +392,6 @@ namespace EtgMultiplayer
                         continue;
                     }
                     uint read;
-                    CSteamID sender;
                     try
                     {
                         if (!SteamNetworking.ReadP2PPacket(probe, (uint)MaxDatagramBytes, out read, out sender, channel))
@@ -409,7 +417,9 @@ namespace EtgMultiplayer
                     Array.Copy(probe, copy, (int)read);
                     PhysicalReceives++;
                     LastReceiveError = "";
-                    packet.senderSteamId = sender.m_SteamID.ToString(CultureInfo.InvariantCulture);
+                    int knownId;
+                    packet.senderSteamId = handleIds.TryGetValue(sender.m_SteamID, out knownId)
+                        ? peersById[knownId].Text : sender.m_SteamID.ToString(CultureInfo.InvariantCulture);
                     packet.channel = (ChannelId)channel;
                     packet.buffer = copy;
                     packet.offset = 0;
@@ -425,7 +435,7 @@ namespace EtgMultiplayer
             {
                 SendsAttempted++;
                 CSteamID target;
-                if (!peersById.TryGetValue(peer.id, out target))
+                if (!TryPeerId(peer, out target))
                 {
                     // R14（计划 5.2）：句柄不认识 ⇒ 这个对端**没有可用的连接状态**，
                     // 与"发送失败"分开（调用方据此判断要不要重试）。
@@ -501,7 +511,7 @@ namespace EtgMultiplayer
             public void Close(PeerHandle peer, DisconnectReason reason)
             {
                 CSteamID target;
-                if (!peersById.TryGetValue(peer.id, out target)) return;
+                if (!TryPeerId(peer, out target)) return;
                 try { SteamNetworking.CloseP2PSessionWithUser(target); }
                 catch (Exception failure) { LastError = "close-exception:" + failure.Message; }
                 if (handleIds.ContainsKey(target.m_SteamID)) handleIds.Remove(target.m_SteamID);

@@ -697,7 +697,7 @@ namespace EtgMultiplayer
         // #1258: compatibility 322 appends the host's six resourceful-rat directions to the
         // floor descriptor for ss_resourcefulrat; every other destination keeps 28+scene bytes,
         // and gameplay wire byte255 stays unchanged.
-        public const int CompatibilityRevision = 324;
+        public const int CompatibilityRevision = 325;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
@@ -832,13 +832,7 @@ namespace EtgMultiplayer
         // participant id.
         public static Guid OriginKey(uint binding)
         {
-            byte[] bytes = new byte[16];
-            Array.Copy(BitConverter.GetBytes(binding), 0, bytes, 0, 4);
-            bytes[4] = 0x4F; // "ORIG"
-            bytes[5] = 0x52;
-            bytes[6] = 0x49;
-            bytes[7] = 0x47;
-            return new Guid(bytes);
+            return new Guid(unchecked((int)binding), 0x524F, 0x4749, 0, 0, 0, 0, 0, 0, 0, 0);
         }
         // ---------------------------------------------------------------
         // Schema fingerprint: the exact set of envelope fields this revision
@@ -1108,15 +1102,27 @@ namespace EtgMultiplayer
             if (!WireProtocol.IsKnownScope(scope))
                 throw new ArgumentException("unknown envelope scope", "scope");
             byte[] packet = new byte[WireProtocol.EnvelopeSize + inner.Length];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, WireProtocol.OffsetMagic, 4);
+            packet[WireProtocol.OffsetMagic] = (byte)(WireProtocol.Magic & 0xFF);
+            packet[WireProtocol.OffsetMagic + 1] = (byte)((WireProtocol.Magic >> 8) & 0xFF);
+            packet[WireProtocol.OffsetMagic + 2] = (byte)((WireProtocol.Magic >> 16) & 0xFF);
+            packet[WireProtocol.OffsetMagic + 3] = (byte)(WireProtocol.Magic >> 24);
             packet[WireProtocol.OffsetEnvelopeType] = WireProtocol.MsgWorldEnvelope;
             packet[WireProtocol.OffsetScope] = scope;
-            Array.Copy(BitConverter.GetBytes(floor), 0, packet, WireProtocol.OffsetFloor, 2);
-            Array.Copy(BitConverter.GetBytes(sessionEpoch), 0, packet, WireProtocol.OffsetSessionEpoch, 4);
+            packet[WireProtocol.OffsetFloor] = (byte)floor;
+            packet[WireProtocol.OffsetFloor + 1] = (byte)(floor >> 8);
+            packet[WireProtocol.OffsetSessionEpoch] = (byte)sessionEpoch;
+            packet[WireProtocol.OffsetSessionEpoch + 1] = (byte)(sessionEpoch >> 8);
+            packet[WireProtocol.OffsetSessionEpoch + 2] = (byte)(sessionEpoch >> 16);
+            packet[WireProtocol.OffsetSessionEpoch + 3] = (byte)(sessionEpoch >> 24);
             Array.Copy(wireSessionId.ToByteArray(), 0, packet, WireProtocol.OffsetWireSessionId, 16);
-            Array.Copy(BitConverter.GetBytes(originBindingId), 0, packet, WireProtocol.OffsetOriginBinding, 4);
-            Array.Copy(BitConverter.GetBytes((ushort)inner.Length), 0, packet, WireProtocol.OffsetInnerLength, 2);
-            Array.Copy(BitConverter.GetBytes(WireProtocol.ReservedMustBeZero), 0, packet, WireProtocol.OffsetReserved, 2);
+            packet[WireProtocol.OffsetOriginBinding] = (byte)originBindingId;
+            packet[WireProtocol.OffsetOriginBinding + 1] = (byte)(originBindingId >> 8);
+            packet[WireProtocol.OffsetOriginBinding + 2] = (byte)(originBindingId >> 16);
+            packet[WireProtocol.OffsetOriginBinding + 3] = (byte)(originBindingId >> 24);
+            packet[WireProtocol.OffsetInnerLength] = (byte)inner.Length;
+            packet[WireProtocol.OffsetInnerLength + 1] = (byte)(inner.Length >> 8);
+            packet[WireProtocol.OffsetReserved] = (byte)WireProtocol.ReservedMustBeZero;
+            packet[WireProtocol.OffsetReserved + 1] = (byte)(WireProtocol.ReservedMustBeZero >> 8);
             Array.Copy(inner, 0, packet, WireProtocol.EnvelopeSize, inner.Length);
             return packet;
         }

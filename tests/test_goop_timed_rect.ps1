@@ -1,10 +1,12 @@
-param([switch]$ExpectCurrentFailure)
+param([switch]$ExpectCurrentFailure, [string]$SourceDirectory = '', [string]$OutputDirectory = '')
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $project = Split-Path $PSScriptRoot -Parent
-$out = Join-Path $project ('build\goop-timed-rect-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$out = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else {
+    Join-Path ([IO.Path]::GetTempPath()) ('goop-timed-rect-' + [guid]::NewGuid().ToString('N')) }
+if (Test-Path -LiteralPath $out) { throw 'Output directory already exists' }
 New-Item -ItemType Directory -Path $out | Out-Null
-$source = Join-Path $project 'src'
+$source = if ($SourceDirectory) { (Resolve-Path -LiteralPath $SourceDirectory).Path } else { Join-Path $project 'src' }
 $goopSource = Join-Path $source 'EtgMultiplayerGoop.cs'
 $wire = Join-Path $source 'EtgMultiplayerGoopWire.cs'
 $fixture = Join-Path $PSScriptRoot 'GoopTimedRectTests.cs'
@@ -61,8 +63,13 @@ $arguments = @(
     "/out:$exe", "-r:$framework\System.dll", "-r:$framework\System.Core.dll",
     $wire, (Join-Path $source 'EtgMultiplayerScopedNativeIterator.cs'), $members, $fixture
 )
-& $csc @arguments
-if ($LASTEXITCODE -ne 0) { throw "COMPILATION_FAILED: exit=$LASTEXITCODE" }
+if ($text.Contains('goopCellAddFrame')) {
+    $arguments += Join-Path $PSScriptRoot 'fixtures/GoopLegacyCellCaptureFields.cs'
+}
+$compile = @(& $csc @arguments 2>&1 | ForEach-Object { "$_" })
+$compileExit = $LASTEXITCODE
+$compile | Set-Content -LiteralPath (Join-Path $out 'compile.log') -Encoding utf8
+if ($compileExit -ne 0) { $compile | Write-Output; throw "COMPILATION_FAILED: exit=$compileExit" }
 
 $env:ETGM_GOOP_SOURCE = $goopSource
 try {
@@ -74,6 +81,7 @@ catch {
     $lines = @($_.Exception.ToString())
 }
 $lines | ForEach-Object { [Console]::WriteLine($_) }
+$lines | Set-Content -LiteralPath (Join-Path $out 'run.log') -Encoding utf8
 $status = if (($runExit -eq 0) -ne [bool]$ExpectCurrentFailure) { 'PASS' } else { 'FAIL' }
 [ordered]@{
     status = $status

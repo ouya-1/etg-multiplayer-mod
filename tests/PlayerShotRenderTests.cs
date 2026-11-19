@@ -22,11 +22,17 @@ namespace UnityEngine
     }
     public struct Quaternion
     {
-        public float angle;
-        public static Quaternion Euler(float x, float y, float z) { return new Quaternion { angle = z }; }
+        public float x, y, z, w;
+        public float angle { get { return z; } }
+        public static Quaternion Euler(float x, float y, float z) { return new Quaternion { x = x, y = y, z = z, w = 1f }; }
     }
     public struct Color32 { public byte r, g, b, a; }
-    public class Transform { public Vector3 position; public Quaternion rotation; }
+    public class Transform
+    {
+        public Vector3 position;
+        public Quaternion rotation;
+        public Vector3 lossyScale = new Vector3(1f, 1f, 1f);
+    }
     public class GameObject { public bool destroyed; }
     public static class Object { public static void Destroy(GameObject o) { o.destroyed = true; } }
     public class Collider
@@ -41,21 +47,48 @@ namespace UnityEngine
     }
     public class Renderer { public bool enabled; }
     public class Collection { public int[] spriteDefinitions = new int[4]; }
-    public class tk2dBaseSprite { }
+    public class tk2dBaseSprite
+    {
+        public Transform transform = new Transform();
+        private bool perpendicular;
+        public int builds, orientationBuilds;
+        public Quaternion builtRotation;
+        public Vector3 builtScale;
+        public bool IsPerpendicular
+        {
+            get { return perpendicular; }
+            set { perpendicular = value; orientationBuilds++; Build(); }
+        }
+        public void Build()
+        {
+            builds++;
+            builtRotation = transform.rotation;
+            builtScale = transform.lossyScale;
+        }
+    }
     public class tk2dSprite : tk2dBaseSprite
     {
         public GameObject gameObject = new GameObject();
-        public Transform transform = new Transform();
         public Collection Collection = new Collection();
         public Renderer renderer = new Renderer();
-        public Vector3 scale;
-        public bool FlipX, FlipY, IsPerpendicular;
+        private Vector3 spriteScale;
+        public Vector3 scale
+        {
+            get { return spriteScale; }
+            set
+            {
+                if (spriteScale.x == value.x && spriteScale.y == value.y && spriteScale.z == value.z) return;
+                spriteScale = value;
+                Build();
+            }
+        }
+        public bool FlipX, FlipY;
         public float HeightOffGround;
         public Color32 color;
         public int spriteId, updates, gets, sets;
         public Action onSet;
         public readonly List<Collider> components = new List<Collider>();
-        public void SetSprite(int id) { spriteId = id; sets++; if (onSet != null) onSet(); }
+        public void SetSprite(int id) { spriteId = id; sets++; Build(); if (onSet != null) onSet(); }
         public void UpdateZDepth() { updates++; }
         public void GetComponents<T>(List<T> output) where T : class
         {
@@ -97,6 +130,7 @@ namespace EtgMultiplayer
             public NetworkProjectile frame;
             public PlayerShotOwnerLease ownerLease;
             public tk2dSprite visual;
+            public ReplaySpriteMesh mesh;
             public PlayerShotAfterImage afterImage;
             public float height;
             public Color32 color;
@@ -127,6 +161,7 @@ namespace EtgMultiplayer
         { return createOverride == null ? new tk2dSprite() : createOverride(); }
         private void NotePlayerShotVisualMissing(NetworkProjectile frame, string reason) { missing++; }
         private void TickTeammateTrailZone(PlayerShot shot, Vector3 displayed) { }
+        private void ChallengeFriendlyFireVisualEnded(ulong key) { }
         // #247 边界：被抽取的 TickTeammateShot 渲染分支引用模型弹类型/常量/计数；本抽取编译集不含
         // PlayerShots.cs 末段声明，这里给最小等价声明（Legacy=false 保留真实分支结构）。
         private static class PlayerShotModel
@@ -337,9 +372,59 @@ namespace EtgMultiplayer
             Console.WriteLine("ALLOCATION warmedFrames=2000 renderedShots=40000 bytes="+bytes);
             Check(bytes==0 && p.ScratchReleased(), "warmed rendering has no managed container allocations");
         }
+        private static void MeshRebuildChecks()
+        {
+            Time.unscaledTime = 10f;
+            BraveTime.DeltaTime = 0f;
+            var plugin = new EtgMultiplayerPlugin();
+            PlayerShot shot = plugin.Add(1, true);
+            plugin.TickTeammateShots(0f);
+            tk2dSprite sprite = shot.visual;
+            int builds = sprite.builds;
+            for (int frame = 0; frame < 300; frame++) plugin.TickTeammateShots(0f);
+            Check(sprite.builds == builds, "player stable 300 frames do not rebuild geometry");
+            shot.frame.angle += 15f;
+            plugin.TickTeammateShots(0f);
+            Check(sprite.builds == builds + 1 && sprite.builtRotation.z == shot.frame.angle,
+                "player rotation rebuilds geometry");
+            builds = sprite.builds;
+            sprite.transform.lossyScale = new Vector3(2f, 3f, 1f);
+            plugin.TickTeammateShots(0f);
+            Check(sprite.builds == builds + 1 && sprite.builtScale.x == 2f && sprite.builtScale.y == 3f,
+                "player world scale rebuilds geometry");
+            builds = sprite.builds;
+            shot.frame.scale = new Vector2(4f, -5f);
+            plugin.TickTeammateShots(0f);
+            Check(sprite.builds == builds + 1 && sprite.scale.x == 4f && sprite.scale.y == -5f,
+                "player sprite scale keeps native geometry update");
+            builds = sprite.builds;
+            shot.frame.flags ^= 8;
+            plugin.TickTeammateShots(0f);
+            Check(sprite.builds == builds + 1 && !sprite.IsPerpendicular,
+                "player orientation change rebuilds geometry");
+            builds = sprite.builds;
+            int orientationBuilds = sprite.orientationBuilds;
+            shot.frame.spriteId = 1;
+            plugin.TickTeammateShots(0f);
+            Check(sprite.builds == builds + 1 && sprite.orientationBuilds == orientationBuilds && sprite.spriteId == 1,
+                "player SetSprite keeps native frame rebuild");
+            shot.frame.angle = 0f;
+            sprite.transform.lossyScale = new Vector3(1f, 1f, 1f);
+            plugin.TickTeammateShots(0f);
+            var replacement = new tk2dSprite { spriteId = 1, scale = sprite.scale };
+            builds = replacement.builds;
+            shot.visual = replacement;
+            plugin.TickTeammateShots(0f);
+            Check(replacement.orientationBuilds == 1 && replacement.builds == builds + 1,
+                "player replacement sprite gets its own geometry");
+            Time.unscaledTime = 11f;
+            plugin.TickTeammateShots(0f);
+            Check(replacement.gameObject.destroyed && shot.visual == null && shot.mesh == null,
+                "player retirement releases mesh owner");
+        }
         public static int Main()
         {
-            RenderChecks(); ReentryChecks(); AllocationChecks();
+            RenderChecks(); ReentryChecks(); AllocationChecks(); MeshRebuildChecks();
             Console.WriteLine("PLAYER-SHOT-RENDER checks="+checks+" failures="+failures);
             return failures==0 ? 0 : 1;
         }

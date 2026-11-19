@@ -66,6 +66,8 @@ public class GoopCell
 
 public class DeadlyDeadlyGoopManager
 {
+    public static readonly List<DeadlyDeadlyGoopManager> Managers = new List<DeadlyDeadlyGoopManager>();
+    public DeadlyDeadlyGoopManager() { Managers.Add(this); }
     public static DeadlyDeadlyGoopManager Current;
     public static float GOOP_GRID_SIZE = 1f;
     public GoopDefinition goopDefinition = new GoopDefinition();
@@ -221,10 +223,12 @@ public class DeadlyDeadlyGoopManager
             GoopCell existing;
             if (cells.TryGetValue(pos, out existing))
             {
-                // The shipping body drops the old data first (RemoveGoopedPosition) before building a
-                // fresh one: the capture must attribute that inner removal, not publish it twice.
-                RemoveGoopedPosition(pos);
+                existing.remainingLifespan = Math.Max(existing.remainingLifespan, goopDefinition.GetLifespan(radiusFraction));
+                existing.lastSourceID = sourceId;
+                return;
             }
+            foreach (DeadlyDeadlyGoopManager manager in Managers)
+                if (manager != this && manager.cells.ContainsKey(pos)) manager.RemoveGoopedPosition(pos);
             GoopCell cell = new GoopCell();
             cell.frameGooped = sourceFrameCount < 0 ? Time.frameCount : sourceFrameCount;
             cell.lastSourceID = sourceId;
@@ -341,16 +345,13 @@ namespace EtgMultiplayer
         private long goopCellNestedPrim, goopCellNestedTransform, goopCellNestedAddPos, goopCellRmReadd,
             goopCellRmOp4, goopCellRmForceClear, goopCellRmAbsent, goopCellRmOther,
             goopCellRmBulkSnapshot, goopCellApplySuppressed, goopCellInstallSuppressed,
-            goopCellAddArgs, goopCellAddDedup, goopCellAddDedupOverflow, goopCellDedupe,
+            goopCellAddArgs, goopCellDedupe,
             goopCellNoDefinition;
         private long goopCellAppliedAdd, goopCellAppliedRemove, goopCellAppliedIgnite,
             goopCellAppliedForceClear, goopCellFaults, goopCellRefused;
         private long goopCellInjectedIgniteVerified, goopCellInjectedRemoveVerified,
             goopCellInjectedForceClearApplied;
         private long goopTransformUnknowns, goopSourceCauseZeroCaptured, goopUnknownOpKindRejects;
-        private readonly Dictionary<IntVector2, int> goopCellAddFrame = new Dictionary<IntVector2, int>();
-        private int goopCellAddFrameStamp = -1;
-        private const int GoopCellAddDedupeCapacity = 512;
         private long goopNativeCellAdds, goopNativeCellRemoves, goopNativeCellIgnites,
             goopNativeCellForceClears, goopNativeCellAddPointsCalls;
         private long goopNativeIgnitions, goopNativeIgnitionsDuringInstall;
@@ -444,6 +445,7 @@ namespace EtgMultiplayer
             Time.unscaledTime = 10f;
             Time.frameCount = 100;
             GameManager.Instance = new GameManager();
+            DeadlyDeadlyGoopManager.Managers.Clear();
             DeadlyDeadlyGoopManager.Current = new DeadlyDeadlyGoopManager();
             plugin.goopDefinitions.Add(DeadlyDeadlyGoopManager.Current.goopDefinition);
             return plugin;
@@ -478,10 +480,19 @@ namespace EtgMultiplayer
         {
             string sourcePath = args != null && args.Length > 0 ? args[0] : null;
             string adapterPath = args != null && args.Length > 1 ? args[1] : null;
+            if (args != null && args.Length > 2 && args[2] == "--capture-only")
+            {
+                CaptureCases();
+                SameFrameCellCases();
+                Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures
+                    + " nativeUnityExecution=false productMembersExtracted=true scope=capture-only");
+                return failures == 0 ? 0 : 1;
+            }
             WireCases();
             SelfTestRetryCases(sourcePath, adapterPath);
             ApplyGoopCellGateCases(sourcePath);
             CaptureCases();
+            SameFrameCellCases();
             ApplyCases();
             Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures
                 + " nativeUnityExecution=false productMembersExtracted=true");
@@ -730,6 +741,9 @@ namespace EtgMultiplayer
                 "capture-remove-absent-is-attributed-not-published");
             m.AddGoopedPosition(new IntVector2(5, 5), 1f, false, -1, -1);
             m.AddGoopedPosition(new IntVector2(5, 5), 1f, false, -1, -1);
+            DeadlyDeadlyGoopManager replacement = new DeadlyDeadlyGoopManager();
+            replacement.AddGoopedPosition(new IntVector2(5, 5), 1f, false, -1, -1);
+            m.AddGoopedPosition(new IntVector2(5, 5), 1f, false, -1, -1);
             Check(plugin.goopCellRmReadd >= 1 && CountKind(GoopWire.OpRemoveCell) == removeOps + 1,
                 "capture-readd-inner-removal-attributed");
             int cellsBefore = 0;
@@ -749,7 +763,6 @@ namespace EtgMultiplayer
                 "capture-force-clear-inner-removal-excluded");
             Check(plugin.goopNativeCellForceClears == 1, "capture-force-clear-native-counted");
             plugin.goopBatch.Clear();
-            plugin.goopCellAddFrame.Clear();
             m.AddGoopPoints(new List<Vector2> { new Vector2(9f, 9f) }, 1f, Vector2.zero, 0f);
             Check(CountKind(GoopWire.OpAddCell) == 1 && plugin.goopCellPublishedAdd == 1,
                 "capture-add-points-publishes-per-cell-op");
@@ -757,15 +770,14 @@ namespace EtgMultiplayer
             Check(plugin.goopNativeCellAdds == 1 && plugin.goopNativeCellAddPointsCalls == 1,
                 "capture-add-cell-native-counts");
             m.AddGoopPoints(new List<Vector2> { new Vector2(9f, 9f) }, 1f, Vector2.zero, 0f);
-            Check(CountKind(GoopWire.OpAddCell) == 1 && plugin.goopCellAddDedup == 1,
-                "capture-add-cell-same-frame-dedup");
+            Check(CountKind(GoopWire.OpAddCell) == 2 && plugin.goopCellPublishedAdd == 2,
+                "capture-add-cell-same-frame-keeps-native-refresh");
             GoopAddPointsPrefix(m);
             m.AddGoopedPosition(new IntVector2(10, 9), 0.5f, true, -1, -1);
             GoopAddPointsPostfix();
-            Check(plugin.goopCellAddArgs == 1 && CountKind(GoopWire.OpAddCell) == 1,
+            Check(plugin.goopCellAddArgs == 1 && CountKind(GoopWire.OpAddCell) == 2,
                 "capture-add-cell-refuses-unexpected-arguments");
             plugin.goopBatch.Clear();
-            plugin.goopCellAddFrame.Clear();
             GoopAddPointsPrefix(m);
             m.AddGoopedPosition(new IntVector2(11, 9), 0f, false, -1, -1);
             GoopAddPointsPostfix();
@@ -781,6 +793,60 @@ namespace EtgMultiplayer
                 "capture-non-host-maps-to-existing-glc-bucket rejects=" + plugin.goopLocalAuthorRejects
                 + " expected=" + (rejects + 1) + " igniteOps=" + CountKind(GoopWire.OpIgniteCell));
             plugin.hosting = true;
+        }
+
+        private static void SameFrameCellCases()
+        {
+            foreach (string scenario in new[] { "fraction", "manager", "remove-add" })
+            {
+                EtgMultiplayerPlugin host = Host();
+                DeadlyDeadlyGoopManager first = DeadlyDeadlyGoopManager.Current;
+                DeadlyDeadlyGoopManager second = new DeadlyDeadlyGoopManager();
+                IntVector2 cell = new IntVector2(12, 13);
+                GoopAddPointsPrefix(first);
+                first.AddGoopedPosition(cell, 0.9f, false, -1, -1);
+                GoopAddPointsPostfix();
+                if (scenario == "remove-add") first.RemoveGoopedPosition(cell);
+                DeadlyDeadlyGoopManager target = scenario == "manager" ? second : first;
+                GoopAddPointsPrefix(target);
+                target.AddGoopedPosition(cell, 0.1f, false, -1, -1);
+                GoopAddPointsPostfix();
+                int expected = scenario == "remove-add" ? 3 : 2;
+                Check(host.goopBatch.Count == expected && CountKind(GoopWire.OpAddCell) == 2,
+                    "same-frame-keeps-all-effective-ops-" + scenario);
+                bool order = host.goopBatch.Count == expected;
+                for (int index = 0; index < host.goopBatch.Count; index++)
+                    order &= host.goopBatch[index].opId == (ulong)index + 1
+                        && host.goopBatch[index].op == (scenario == "remove-add" && index == 1
+                            ? GoopWire.OpRemoveCell : GoopWire.OpAddCell);
+                Check(order, "same-frame-operation-order-" + scenario);
+                if (host.goopBatch.Count == expected)
+                    Check(host.goopBatch[0].bx == 0.9f && host.goopBatch[expected - 1].bx == 0.1f
+                        && ((host.goopBatch[0].definitionIndex != host.goopBatch[expected - 1].definitionIndex)
+                            == (scenario == "manager")), "same-frame-fraction-and-definition-" + scenario);
+                float expectedLife = target.cells[cell].remainingLifespan;
+                bool expectedFirst = first.cells.ContainsKey(cell), expectedSecond = second.cells.ContainsKey(cell);
+                EtgMultiplayerPlugin client = new EtgMultiplayerPlugin { hosting = false };
+                client.goopDefinitions.AddRange(host.goopDefinitions);
+                Instance = client;
+                DeadlyDeadlyGoopManager.Managers.Clear();
+                DeadlyDeadlyGoopManager clientFirst = new DeadlyDeadlyGoopManager { goopDefinition = first.goopDefinition };
+                DeadlyDeadlyGoopManager clientSecond = new DeadlyDeadlyGoopManager { goopDefinition = second.goopDefinition };
+                foreach (GoopOp record in host.goopBatch)
+                {
+                    DeadlyDeadlyGoopManager.Current = host.goopDefinitions[record.definitionIndex] == first.goopDefinition
+                        ? clientFirst : clientSecond;
+                    GoopOpWire wire = WireOp(record.op, record.ax, record.ay, record.bx,
+                        GoopWire.EternalRemainingTicks, record.definitionIndex);
+                    wire.opId = record.opId;
+                    bool repairable;
+                    Check(client.ApplyGoopOp(wire, false, out repairable), "same-frame-replay-op-" + scenario + "-" + record.opId);
+                }
+                DeadlyDeadlyGoopManager clientTarget = scenario == "manager" ? clientSecond : clientFirst;
+                Check(clientFirst.cells.ContainsKey(cell) == expectedFirst && clientSecond.cells.ContainsKey(cell) == expectedSecond
+                    && clientTarget.cells.ContainsKey(cell) && clientTarget.cells[cell].remainingLifespan == expectedLife,
+                    "same-frame-native-final-state-converges-" + scenario);
+            }
         }
 
         private static void ApplyCases()

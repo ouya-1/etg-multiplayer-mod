@@ -165,7 +165,7 @@ $compileExit = -1
 $testExit = -1
 $testOutput = @()
 try {
-    $compilerOutput = @(& $compiler -nologo -codepage:65001 -langversion:5 "-out:$executable" $extracted $protocol $fixture 2>&1)
+    $compilerOutput = @(& $compiler -nologo -codepage:65001 -langversion:5 "-out:$executable" $extracted $protocol $fixture (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') 2>&1)
     $compileExit = $LASTEXITCODE
     $compilerOutput | Out-File -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8
     if ($compileExit -ne 0) { $compilerOutput | Write-Output; throw "Static CLR compilation failed: $compileExit" }

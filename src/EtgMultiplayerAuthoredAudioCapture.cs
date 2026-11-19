@@ -53,6 +53,8 @@ namespace EtgMultiplayer
 
         private struct AuthoredAudioEnemyOwner
         {
+            public UnityEngine.Object source;
+            public int site;
             public Transform sourceParent;
             public string childSlot;
             public int id, floor;
@@ -1012,7 +1014,7 @@ namespace EtgMultiplayer
                     || string.IsNullOrEmpty(state.guid)) return default(AuthoredAudioEnemyOwner);
                 owner = new AuthoredAudioEnemyOwner { id = pair.Key, floor = state.floor,
                     guid = state.guid, actor = actor, state = state, lease = state.authoredAudioLease,
-                    sourceParent = sourceParent, childSlot = childSlot };
+                    source = source, site = site, sourceParent = sourceParent, childSlot = childSlot };
             }
             return owner;
         }

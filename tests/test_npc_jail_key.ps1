@@ -173,6 +173,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NpcJailKeyTests.cs') -Destination $scratch
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NpcEmptyRecoveryDependencies.cs') -Destination $scratch
     Copy-Item -LiteralPath (Join-Path $source 'src/NpcTradeLedger.cs') -Destination $scratch
+    Copy-Item -LiteralPath (Join-Path $source 'src/EtgMultiplayerProjectileWire.cs') -Destination $scratch
     Copy-Item -LiteralPath (Join-Path $decompiled 'NPCCellKeyItem.cs') -Destination $scratch
     Copy-Item -LiteralPath (Join-Path $decompiled 'GungeonFlags.cs') -Destination $scratch
     $nativeMembers = [ordered]@{

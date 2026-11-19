@@ -146,6 +146,7 @@ namespace EtgMultiplayer
             // WouldBlock 是"刚刚被压住"，这里读到的是"SDK 队列里还积着多少"——只看前者会在
             // 队列刚排空但还没成功发送过的空档里误判，只看后者会漏掉突发的一发即满。
             public double LastStatsSeconds;        // 上一次查询时刻（注入钟；新记录为 -∞ ⇒ 立刻采一次）
+            public double LastSuccessfulStatsSeconds;
             public bool StatsValid;                // 上次查询拿到了可用的 realtime 读数
             public int QueueTimeUsec;              // 逐 lane 的最大排队时长（连接级读数不可信）
             public long PendingReliableBytes;      // 还在 SDK 发送队列里的可靠字节
@@ -672,14 +673,14 @@ namespace EtgMultiplayer
         // 上层（诊断/dump，以及 mod 的 Bulk 闸）要能看到"为什么慢"：排队多长、还压着多少可靠字节。
         // 没有可用读数（还没采过 / 上次读不到 / 记录已摘除）⇒ false，调用方按"未知"处理。
         internal bool TryGetPeerQueueStats(PeerHandle peer, out int queueTimeUsec, out long pendingReliableBytes,
-            out long sentUnackedReliableBytes)
+            out long sentUnackedReliableBytes, double notBeforeSeconds = double.NegativeInfinity)
         {
             queueTimeUsec = 0;
             pendingReliableBytes = 0;
             sentUnackedReliableBytes = 0;
             PeerRecord record;
             if (!TryGetRecord(peer, out record)) return false;
-            if (!record.StatsValid) return false;
+            if (!record.StatsValid || record.LastSuccessfulStatsSeconds < notBeforeSeconds) return false;
             queueTimeUsec = record.QueueTimeUsec;
             pendingReliableBytes = record.PendingReliableBytes;
             sentUnackedReliableBytes = record.SentUnackedReliableBytes;
@@ -727,6 +728,7 @@ namespace EtgMultiplayer
             }
 
             record.StatsValid = true;
+            record.LastSuccessfulStatsSeconds = now;
             record.QueueTimeUsec = worstQueue > int.MaxValue ? int.MaxValue : (int)worstQueue;
             record.PendingReliableBytes = statsScratch.pendingReliable;
             record.SentUnackedReliableBytes = statsScratch.sentUnackedReliable;

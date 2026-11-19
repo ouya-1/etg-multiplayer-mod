@@ -70,7 +70,8 @@ foreach ($name in @('SteamPairHost.exe', 'steam_api64.dll', 'steam_appid.txt',
 $hashes | ConvertTo-Json | Out-File -LiteralPath (Join-Path $package 'package.json') -Encoding UTF8
 if ($Test) {
     $testSources = @()
-    foreach ($relative in @('tests\steam-sockets\FakeBridgeExports.cs', 'tests\steam-pair\SteamPairTests.cs')) {
+    foreach ($relative in @('tests\steam-sockets\FakeBridgeExports.cs', 'tests\steam-pair\SteamPairTests.cs',
+        'tests\steam-pair\QueueStatsFreshnessTests.cs')) {
         $dest = Join-Path $inputs ([IO.Path]::GetFileName($relative))
         Snapshot (Join-Path $project $relative) $dest
         $testSources += $dest

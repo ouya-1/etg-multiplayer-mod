@@ -663,23 +663,11 @@ namespace EtgMultiplayer
         // 只写文件、不打日志：热路径/加载期里 `LogBoth`→`ProfileLog` 会抛空引用（§11.57 第 1 节）。
         public static string groundLootTracePath;
         private static long groundLootTraceLines;
-        // 兜底落盘路径：夹具设的路径若没生效，这里照样能拿到证据（游戏根目录）。
-        private static string SweepTraceFile()
-        {
-            if (!string.IsNullOrEmpty(groundLootTracePath)) return groundLootTracePath;
-            try
-            {
-                return System.IO.Path.Combine(
-                    System.IO.Path.GetDirectoryName(UnityEngine.Application.dataPath), "etgm-sweep-trace.tsv");
-            }
-            catch (Exception) { return null; }
-        }
-
         private static void SweepTrace(string line)
         {
             if (groundLootTraceLines >= 600) return;
-            string path = SweepTraceFile();
-            if (path == null) return;
+            string path = groundLootTracePath;
+            if (string.IsNullOrEmpty(path)) return;
             if (groundLootTraceLines == 0)
             {
                 // 通道自证：产品这一侧看到的落盘路径与夹具设的静态字段值（首行只写一次）。
@@ -752,7 +740,7 @@ namespace EtgMultiplayer
                         verdict = "adopted";
                     }
                     // 归因（只在夹具给了路径、且没超行数上限时写）：无论结果都记一条。
-                    if (groundLootTraceLines < 600)
+                    if (!string.IsNullOrEmpty(groundLootTracePath) && groundLootTraceLines < 600)
                         SweepTrace("pickup id=" + pickup.PickupObjectId + " name=" + pickup.name
                             + " coin=" + (coin != null ? 1 : 0) + " verdict=" + verdict
                             + " active=" + (pickup.gameObject.activeInHierarchy ? 1 : 0)
@@ -760,7 +748,7 @@ namespace EtgMultiplayer
                             + " debris=" + (debris != null ? (debris.HasBeenTriggered ? 2 : 1) : 0)
                             + " pos=" + pickup.transform.position);
                 }
-                if (groundLootTraceLines < 600)
+                if (!string.IsNullOrEmpty(groundLootTracePath) && groundLootTraceLines < 600)
                     SweepTrace("sweep found=" + swept + " adopted=" + groundLootSweepAdopted
                         + " sweeps=" + groundLootSweeps);
             }
@@ -771,7 +759,7 @@ namespace EtgMultiplayer
                     groundLootSweepErrors++;
                     LogBoth("ground loot sweep failed: " + e.Message);
                 }
-                if (groundLootTraceLines < 600)
+                if (!string.IsNullOrEmpty(groundLootTracePath) && groundLootTraceLines < 600)
                     SweepTrace("sweep threw: " + e.GetType().Name + ": " + e.Message);
             }
         }

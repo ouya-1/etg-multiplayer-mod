@@ -5,7 +5,7 @@ using UnityEngine;
 namespace UnityEngine
 {
     public struct Vector2 { public float x, y; public Vector2(float x, float y) { this.x = x; this.y = y; } }
-    public static class Time { public static float unscaledTime; }
+    public static class Time { public static float unscaledTime; public static int frameCount; }
 }
 public struct IntVector2
 {
@@ -16,10 +16,11 @@ public class GameManager { public static GameManager Instance = new GameManager(
 public class GoopDefinition { public bool usesLifespan; public float lifespan = 5, fadePeriod; }
 public class DeadlyDeadlyGoopManager
 {
+    public static float GOOP_GRID_SIZE = 0.25f;
     public static DeadlyDeadlyGoopManager Current;
     public GoopDefinition goopDefinition = new GoopDefinition();
     public readonly List<byte> Calls = new List<byte>();
-    public sealed class CellData { public bool onFire; }
+    public sealed class CellData { public bool onFire; public float remainingLifespan; public int frameGooped; }
     public readonly Dictionary<IntVector2, CellData> Cells = new Dictionary<IntVector2, CellData>();
     public bool Exists, ThrowNext;
     public float Age;
@@ -116,7 +117,9 @@ namespace EtgMultiplayer
         void CheckGoopRepairResidual() { }
         ushort GoopDefinitionIndexFor(GoopDefinition d) { return (ushort)goopDefinitions.IndexOf(d); }
         GoopDefinition GoopDefinitionByIndex(ushort i) { return i < goopDefinitions.Count ? goopDefinitions[i] : null; }
+#if !GOOP_HOTPATH
         int GoopNativeAgeCells(DeadlyDeadlyGoopManager m, GoopOpWire op, float age, float life) { m.Age = age; return 1; }
+#endif
 #if !GOOP_REMOVE_ORDER
         bool GoopReplayCellAdd(DeadlyDeadlyGoopManager m, IntVector2 cell, float fraction)
         { m.AddGoopedPosition(cell, fraction); return true; }
@@ -327,6 +330,11 @@ namespace EtgMultiplayer
 #endif
         public static int Main(string[] args)
         {
+#if GOOP_HOTPATH
+            GoopHotpathCases();
+            Console.WriteLine("GOOP_HOTPATH checks=" + checks + " failures=" + failures + " nativeUnityExecution=false");
+            return failures == 0 ? 0 : 1;
+#else
 #if GOOP_REMOVE_ORDER
             if (args.Length == 1 && args[0] == "--interleaved-remove")
             {
@@ -432,6 +440,7 @@ namespace EtgMultiplayer
             Check(m.Calls.Count == count, "host never consumes client apply path");
             Console.WriteLine("GOOP_OPS checks=" + checks + " failures=" + failures + " nativeUnityExecution=false");
             return failures == 0 ? 0 : 1;
+#endif
         }
     }
 }

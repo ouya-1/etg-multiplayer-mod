@@ -217,14 +217,11 @@ namespace EtgMultiplayer
         private readonly List<GoopOp> goopJournal = new List<GoopOp>();
         private float goopFlushAt = -1f;
         private long goopCellPublishedAdd, goopCellNestedAddPos, goopCellAddArgs,
-            goopCellAddDedup, goopCellAddDedupOverflow, goopLocalAuthorRejects,
+            goopLocalAuthorRejects,
             goopCellApplySuppressed, goopCellInstallSuppressed, goopDefinitionOverflow,
             goopNativeCellAdds, goopNativeCellAddPointsCalls;
         private int goopCellReplayGuard;
         private bool goopAddPointsAuthority;
-        private readonly Dictionary<IntVector2, int> goopCellAddFrame = new Dictionary<IntVector2, int>();
-        private int goopCellAddFrameStamp = -1;
-        private const int GoopCellAddDedupeCapacity = 512;
         private readonly List<string> log = new List<string>();
         private void LogBoth(string text) { log.Add(text); }
 
@@ -413,8 +410,8 @@ namespace EtgMultiplayer
 
             plugin.goopBatch.Clear();
             manager.AddGoopPoints(new List<Vector2> { new Vector2(9f, 9f) });
-            Check(Count(GoopWire.OpAddCell) == 0 && plugin.goopCellAddDedup == 1,
-                "beam-same-frame-dedup-is-retained");
+            Check(Count(GoopWire.OpAddCell) == 1 && plugin.goopCellPublishedAdd == 17,
+                "beam-same-frame-native-refresh-is-published");
 
             plugin.goopBatch.Clear();
             GoopAddPointsPrefix(manager);

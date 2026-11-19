@@ -115,7 +115,7 @@ try {
     $exe = Join-Path $Out 'shrine-identity.exe'
     $sources = @(foreach ($name in $complete + @('ShrineTransactionTests.cs', 'ShrineIdentityTests.cs')) {
         Join-Path $Out $name
-    }) + @($generatedPath)
+    }) + @($generatedPath, (Join-Path $Source 'EtgMultiplayerProjectileWire.cs'))
     $arguments = @('/nologo', '/utf8output', '/langversion:5', '/optimize-', '/define:SHRINE_IDENTITY_PROBE',
         "/out:$exe", "/reference:$(Join-Path $Out '0Harmony.dll')") + $sources
     $result.compiler = Identity $csc

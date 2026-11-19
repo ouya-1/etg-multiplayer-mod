@@ -3,15 +3,11 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    // ALLOC-ATTR（#23 主线）：把**每帧真实托管分配**归到阶段，用来回答
-    // "客机 2.5~3.0MB/帧 的分配到底是谁产生的"。
-    //
     // 运行时事实（子代理核实过游戏自带程序集，不是推测）：
     //   * mscorlib 2.0.50727.1433 的 System.GC **没有** GetAllocatedBytesForCurrentThread；
     //   * 唯一可用的每帧信号是 GC.GetTotalMemory(false)（Boehm 堆大小，4KB 页粒度）；
     //   * 因此这里测到的是"净堆增长"，回收帧可能为负 —— 记录时按 0 截断，并单独计回收次数。
     //
-    // 取样点只有 4 个，成本可控，且能把插件自己的 Update 与"其他脚本 + 空闲期分配"分开：
     //   A 帧首（我们的 Update 一开始）、B session 组之后、C tail 组之后、D 本帧末尾。
     //   mod   = D − A   （整段插件 Update）
     //   other = A(本帧) − D(上一帧)（其余 MonoBehaviour 与本帧间隙）
@@ -54,13 +50,6 @@ namespace EtgMultiplayer
         private long allocProbeNs;
         private static readonly float allocReportIntervalSeconds = ReadAllocReportInterval();
 
-        // #23 / 用户 2026-10-19 修订：飞行记录仪。全程只保留**便宜的分桶计数**（就是本文件本来
-        // 每帧跑的 4 次探针，逐帧重置），只有当这一帧 ms>=阈值 或 堆涨幅>=阈值 时才打一行明细，
-        // 打完清空并计入上限。随机出现的尖峰因此不需要事先知道时刻。
-        // 口径：AllocNow() = GC.GetTotalMemory(false)，报的是 Boehm 堆**大小**的变化，不是分配字节。
-        private static readonly bool allocSpikeEnabled = ReadAllocSpikeEnabled();
-        private static readonly long allocSpikeBytes = ReadAllocSpikeBytes();
-        private static readonly float allocSpikeMs = ReadAllocSpikeMs();
         private long allocSpikeCount, allocSpikeOmitted;
         private float allocSummaryAt = -100f;
         // 分段毫秒：每次探针记一次时间，用来回答“671 ms 里有多少被探针盖住”。
@@ -70,33 +59,6 @@ namespace EtgMultiplayer
         private long allocMaxAlloc;
         private bool allocUsedProbeOk, allocUsedProbeTried;
         private long allocUsedA;
-
-        private static bool ReadAllocSpikeEnabled()
-        {
-            return Environment.GetEnvironmentVariable("ETGM_ALLOC_SPIKE") != "0";
-        }
-
-        private static long ReadAllocSpikeBytes()
-        {
-            string raw = Environment.GetEnvironmentVariable("ETGM_ALLOC_FRAME_MB");
-            float mb;
-            if (!string.IsNullOrEmpty(raw)
-                && float.TryParse(raw, System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out mb) && mb > 0f)
-                return (long)(mb * 1048576f);
-            return 8L * 1048576L;
-        }
-
-        private static float ReadAllocSpikeMs()
-        {
-            string raw = Environment.GetEnvironmentVariable("ETGM_ALLOC_SPIKE_MS");
-            float ms;
-            if (!string.IsNullOrEmpty(raw)
-                && float.TryParse(raw, System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out ms) && ms > 0f)
-                return ms;
-            return 100f;
-        }
 
         private static float ReadAllocReportInterval()
         {
@@ -228,8 +190,6 @@ namespace EtgMultiplayer
                 long after = allocMarkA - allocMarkPostRender;
                 if (after > 0) allocPostRenderSum += after;
             }
-            allocMarkPreRender = -1;
-            allocMarkPostRender = -1;
             allocTPostFirst = -1f; allocTPostLast = -1f;
             allocPrevD = allocMarkD;
             if (mod < 0) { allocNegativeFrames++; mod = 0; }
@@ -262,6 +222,8 @@ namespace EtgMultiplayer
                 aaWinWorstCalls = aaHookCalls;
             }
             AllocRecorderFrameEnd(prevD, mod, pre, mid, tail, Time.unscaledDeltaTime * 1000f, gcDelta, now);
+            allocMarkPreRender = -1;
+            allocMarkPostRender = -1;
             if (AllocRecHeavy) GapMark(0, null);
             if (now - aaReportAt >= 10f) AaReport(now);
             // ETGM_ALLOC_INTERVAL shortens the window for attribution runs: a 60 s fixture needs more

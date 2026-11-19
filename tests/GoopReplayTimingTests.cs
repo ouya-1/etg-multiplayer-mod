@@ -475,11 +475,8 @@ namespace EtgMultiplayer
         private long goopCellNestedPrim, goopCellNestedTransform, goopCellNestedAddPos, goopCellRmReadd,
             goopCellRmOp4, goopCellRmForceClear, goopCellRmAbsent, goopCellRmOther,
             goopCellRmBulkSnapshot, goopCellApplySuppressed, goopCellInstallSuppressed,
-            goopCellAddArgs, goopCellAddDedup, goopCellAddDedupOverflow, goopCellDedupe,
+            goopCellAddArgs, goopCellDedupe,
             goopCellNoDefinition, goopCellInjected, goopCellHookFailures;
-        private readonly Dictionary<IntVector2, int> goopCellAddFrame = new Dictionary<IntVector2, int>();
-        private int goopCellAddFrameStamp = -1;
-        private const int GoopCellAddDedupeCapacity = 512;
         private long goopNativeCellAdds, goopNativeCellRemoves, goopNativeCellIgnites,
             goopNativeCellForceClears, goopNativeCellAddPointsCalls;
         private long goopNativeIgnitions, goopNativeIgnitionsDuringInstall;

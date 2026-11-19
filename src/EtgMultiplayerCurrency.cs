@@ -520,7 +520,7 @@ namespace EtgMultiplayer
         private void ObserveWorldCoin(CurrencyPickup coin)
         {
             // 进入即记一行（守卫之前）：判定"没被调用"还是"被守卫挡回"。写文件、不打日志。
-            if (coin != null && groundLootTraceLines < 600)
+            if (coin != null && !string.IsNullOrEmpty(groundLootTracePath) && groundLootTraceLines < 600)
             {
                 GameManager gm0 = GameManager.Instance;
                 SweepTrace(string.Format(
@@ -602,7 +602,7 @@ namespace EtgMultiplayer
             world.isMeta = coin.IsMetaCurrency;
             if (world.isMeta) metaCoinsRegistered++;
             // 归因：主机原生登记的每一枚（诊断只写文件，热路径不打日志）。
-            if (groundLootTraceLines < 600)
+            if (!string.IsNullOrEmpty(groundLootTracePath) && groundLootTraceLines < 600)
                 SweepTrace("host-register coin=" + world.coinId + " pick=" + world.pickupObjectId
                     + " inst=" + coin.GetInstanceID() + " pos=" + position
                     + " meta=" + (world.isMeta ? 1 : 0));
@@ -2102,7 +2102,7 @@ namespace EtgMultiplayer
             uint revision = BitConverter.ToUInt32(packet, 11);
             byte terminalState = packet[10];
             if (terminalState != CoinTerminalState.Collected && terminalState != CoinTerminalState.Expired) return;
-            if (groundLootTraceLines < 600)
+            if (!string.IsNullOrEmpty(groundLootTracePath) && groundLootTraceLines < 600)
                 SweepTrace("remove-received coin=" + coinId + " terminal="
                     + (coinTerminals.IsTerminal(coinId) ? 1 : 0));
             if (coinId == 0u || revision == 0u || revision <= coinTerminals.CutRevision)
@@ -2172,7 +2172,7 @@ namespace EtgMultiplayer
             // （实测：宣告采纳的币被提交两次、钱包 +2，多出来的 origin 就是那次原生登记）。
             coin.pickup = replica;
             coinIdByObject[replica.GetInstanceID()] = coin.coinId;
-            if (groundLootTraceLines < 600)
+            if (!string.IsNullOrEmpty(groundLootTracePath) && groundLootTraceLines < 600)
                 SweepTrace("replica coin=" + coin.coinId + " pick=" + coin.pickupObjectId
                     + " inst=" + replica.GetInstanceID() + " pos=" + coin.position
                     + " announced=" + (coin.announced ? 1 : 0));
@@ -2192,7 +2192,7 @@ namespace EtgMultiplayer
         private void DestroyCoinReplica(uint coinId)
         {
             WorldCoin coin;
-            if (groundLootTraceLines < 600)
+            if (!string.IsNullOrEmpty(groundLootTracePath) && groundLootTraceLines < 600)
                 SweepTrace("destroy-replica coin=" + coinId + " known="
                     + (worldCoins.ContainsKey(coinId) ? 1 : 0));
             if (!worldCoins.TryGetValue(coinId, out coin)) return;

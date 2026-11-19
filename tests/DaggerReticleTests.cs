@@ -314,9 +314,77 @@ namespace EtgMultiplayer
             client.ClearDaggerReticles();
             Check(client.daggerViews.Count == 0 && client.daggerOwners.Count == 0 && !sprite.renderer.enabled, "floor session cleanup destroys views");
         }
+        private static void MeshRebuildCases()
+        {
+            var client = new EtgMultiplayerPlugin { IsClient = true };
+            AIActor actor = client.AddEnemy(0);
+            actor.gameObject.AddComponent<ResourcefulRatController>().ReticleQuad = NativeLine("mesh-template").gameObject;
+            Time.unscaledTime = 20f;
+            DaggerReticleWire.Frame frame = Frame(1, 1);
+            client.DrawDaggerFrame(0, actor, frame);
+            DaggerView view = client.daggerViews[0];
+            tk2dSlicedSprite sprite = view.sprites[1];
+            int builds = sprite.builds;
+            int writes = sprite.SpriteWrites;
+            for (int index = 0; index < 300; index++) client.DrawDaggerFrame(0, actor, frame);
+            Check(sprite.builds == builds && sprite.SpriteWrites == writes,
+                "dagger same sequence 300 frames retain early return");
+            for (int index = 0; index < 300; index++)
+            {
+                frame.Sequence++;
+                client.DrawDaggerFrame(0, actor, frame);
+            }
+            Check(sprite.builds == builds, "dagger unchanged geometry across 300 snapshots does not rebuild");
+            frame.Sequence++; frame.Lines[0].Angle += 15f;
+            client.DrawDaggerFrame(0, actor, frame);
+            Check(sprite.builds == builds + 1 && sprite.builtRotation.z == frame.Lines[0].Angle && sprite.rotationBuilds == 0,
+                "dagger rotation rebuilds geometry once");
+            builds = sprite.builds;
+            frame.Sequence++; frame.Lines[0].ScaleX = 3f; frame.Lines[0].ScaleY = 4f;
+            client.DrawDaggerFrame(0, actor, frame);
+            Check(sprite.builds == builds + 1 && sprite.builtScale.x == 3f && sprite.builtScale.y == 4f,
+                "dagger world scale rebuilds geometry");
+            builds = sprite.builds;
+            frame.Sequence++; frame.Lines[0].Flags ^= 4;
+            client.DrawDaggerFrame(0, actor, frame);
+            Check(sprite.builds == builds + 1 && !sprite.IsPerpendicular,
+                "dagger orientation change rebuilds geometry");
+            builds = sprite.builds;
+            int orientationBuilds = sprite.orientationBuilds;
+            frame.Sequence++; frame.Lines[0].Sprite = 0;
+            client.DrawDaggerFrame(0, actor, frame);
+            Check(sprite.builds == builds + 1 && sprite.orientationBuilds == orientationBuilds && sprite.spriteId == 0,
+                "dagger SetSprite keeps native frame rebuild");
+            builds = sprite.builds;
+            frame.Sequence++; frame.Lines[0].Length += 16f;
+            client.DrawDaggerFrame(0, actor, frame);
+            Check(sprite.builds == builds + 1 && sprite.dimensions.x == frame.Lines[0].Length,
+                "dagger dimensions keep native geometry update");
+            frame.Sequence++; frame.Lines[0].Angle = 0f; frame.Lines[0].ScaleX = 1f; frame.Lines[0].ScaleY = 1f;
+            client.DrawDaggerFrame(0, actor, frame);
+            var replacement = new GameObject("replacement-dagger").AddComponent<tk2dSlicedSprite>();
+            replacement.SetSprite(sprite.Collection, sprite.spriteId); replacement.dimensions = sprite.dimensions;
+            view.sprites[1] = replacement;
+            frame.Sequence++;
+            client.DrawDaggerFrame(0, actor, frame);
+            Check(replacement.orientationBuilds == 1, "dagger replacement sprite gets its own geometry");
+            frame.Sequence++; frame.Lines = new DaggerReticleWire.Line[0];
+            client.DrawDaggerFrame(0, actor, frame);
+            Check(replacement.gameObject.destroyed && view.meshes.Count == 0 && view.sprites.Count == 0,
+                "dagger removed line releases mesh cache");
+            frame.Sequence++; frame.Lines = new[] { Line(1) };
+            client.DrawDaggerFrame(0, actor, frame);
+            tk2dSlicedSprite recreated = view.sprites[1];
+            Check(recreated != replacement && recreated.orientationBuilds == 1,
+                "dagger reused line identity gets fresh geometry");
+            client.ClearDaggerReticles();
+            Check(view.meshes.Count == 0 && recreated.gameObject.destroyed,
+                "dagger view retirement releases mesh caches");
+        }
         public static int Main()
         {
             WireCases(); CaptureCases(); RenderCases();
+            if (failures == 0) MeshRebuildCases();
             Console.WriteLine("Dagger reticles: " + checks + " checks, " + failures + " failures.");
             return failures == 0 ? 0 : 1;
         }

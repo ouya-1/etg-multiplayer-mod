@@ -35,6 +35,7 @@ namespace EtgMultiplayer
             public AIActor actor;
             public uint sequence;
             public readonly Dictionary<uint, tk2dSlicedSprite> sprites = new Dictionary<uint, tk2dSlicedSprite>();
+            public readonly Dictionary<uint, ReplaySpriteMesh> meshes = new Dictionary<uint, ReplaySpriteMesh>();
             public readonly Dictionary<byte, DaggerTemplate> templates = new Dictionary<byte, DaggerTemplate>();
         }
         private static readonly Dictionary<Type, FieldInfo> DaggerLists = new Dictionary<Type, FieldInfo>();
@@ -276,16 +277,15 @@ namespace EtgMultiplayer
                 sprite.dimensions = new Vector2(line.Length, line.Width);
                 sprite.HeightOffGround = line.Height;
                 sprite.FlipX = (line.Flags & 1) != 0; sprite.FlipY = (line.Flags & 2) != 0;
-                sprite.IsPerpendicular = (line.Flags & 4) != 0;
+                ReplaySpriteMesh.For(view.meshes, line.Id).Apply(sprite, (line.Flags & 4) != 0);
                 sprite.color = new Color32(line.R, line.G, line.B, line.A);
-                sprite.ForceRotationRebuild();
                 sprite.UpdateZDepthAttached(line.Z + line.Height, line.Y, sprite.IsPerpendicular);
                 sprite.renderer.enabled = true;
             }
             foreach (uint line in new List<uint>(view.sprites.Keys))
                 if (!used.Contains(line))
                 {
-                    DestroyDaggerSprite(view.sprites[line]); view.sprites.Remove(line);
+                    DestroyDaggerSprite(view.sprites[line]); view.sprites.Remove(line); view.meshes.Remove(line);
                 }
             view.sequence = frame.Sequence;
             return true;
@@ -306,7 +306,10 @@ namespace EtgMultiplayer
         {
             DaggerView view;
             if (daggerViews.TryGetValue(id, out view))
+            {
                 foreach (tk2dSlicedSprite sprite in view.sprites.Values) DestroyDaggerSprite(sprite);
+                view.meshes.Clear();
+            }
             daggerViews.Remove(id);
         }
         private void TickDaggerReticles(float dt)

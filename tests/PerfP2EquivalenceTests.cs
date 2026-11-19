@@ -60,6 +60,7 @@ namespace UnityEngine
 
     public class GameObject : Object
     {
+        public static int ArrayScans, ListScans;
         public bool activeInHierarchy = true;
         private readonly List<Component> components = new List<Component>();
         private readonly List<GameObject> children = new List<GameObject>();
@@ -79,12 +80,14 @@ namespace UnityEngine
         }
         public T[] GetComponentsInChildren<T>(bool includeInactive) where T : class
         {
+            ArrayScans++;
             List<T> results = new List<T>();
             Collect(results, includeInactive);
             return results.ToArray();
         }
         public void GetComponentsInChildren<T>(bool includeInactive, List<T> results) where T : class
         {
+            ListScans++;
             results.Clear();
             Collect(results, includeInactive);
         }
@@ -150,6 +153,8 @@ namespace EtgMultiplayer
         }
 
         internal readonly List<CapturedMesh> captures = new List<CapturedMesh>();
+
+        __ARM_MEMBERS__
 
         // === extracted verbatim from src/EtgMultiplayerPlayerMeshes.cs ===
         // (Append-Member DiscoverLocalPlayerMeshes)
@@ -239,8 +244,12 @@ public static class PerfP2EquivalenceTests
     public static int Main(string[] args)
     {
         string output = args != null && args.Length > 0 ? args[0] : "p2-sprite-equivalence.tsv";
+        string mode = args.Length > 1 ? args[1] : "default";
         try
         {
+            PerfArms.Tick(mode == "A" || mode == "B" ? 5f : 0f);
+            Check("arm-A-gate", PerfArms.Candidate("A") == (mode == "A"));
+            Check("arm-B-gate", PerfArms.Candidate("B") == (mode == "B"));
             tsv = new StreamWriter(output, false, new UTF8Encoding(false));
             tsv.WriteLine("tick" + "\t" + "projectileId" + "\t" + "spriteKind" + "\t" + "childPath"
                 + "\t" + "collectionId" + "\t" + "equal" + "\t" + "legacyPresent" + "\t"
@@ -250,6 +259,8 @@ public static class PerfP2EquivalenceTests
             RunAddChildrenAfterWarmup();
             RunTrailMemoInvalidation();
             RunEmptyScene();
+            Check("actual-array-scan-branch", mode == "A" ? GameObject.ArrayScans == 0 : GameObject.ArrayScans > 0);
+            Check("actual-list-scan-branch", GameObject.ListScans > 0);
             tsv.Flush();
             Console.WriteLine("P2-EQUIV-SUMMARY scenarios=4 ticks=" + ticks.ToString(CultureInfo.InvariantCulture)
                 + " rows=" + rows.ToString(CultureInfo.InvariantCulture)

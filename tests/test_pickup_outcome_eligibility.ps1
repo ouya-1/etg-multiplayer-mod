@@ -96,7 +96,8 @@ try {
     [IO.File]::WriteAllText($generated[0], $projection.ToString(), [Text.UTF8Encoding]::new($false))
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', '/target:exe', "/out:$($generated[1])",
-        '/reference:System.dll', '/reference:System.Core.dll', $generated[0], (Join-Path $PSScriptRoot 'PickupOutcomeEligibilityTests.cs'))
+        '/reference:System.dll', '/reference:System.Core.dll', $generated[0], (Join-Path $PSScriptRoot 'PickupOutcomeEligibilityTests.cs'),
+        (Join-Path $source 'EtgMultiplayerProjectileWire.cs'))
     $compile = @(& $compiler @arguments 2>&1 | ForEach-Object { "$_" })
     $result.compileExit = $LASTEXITCODE
     $compile | Set-Content -LiteralPath (Join-Path $root 'compile.log') -Encoding utf8NoBOM

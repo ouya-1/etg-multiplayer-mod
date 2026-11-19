@@ -96,6 +96,7 @@ try {
         Generate 'Corpses.cs' (Read-Source 'EtgMultiplayerGhostCorpses.cs')
         Generate 'AfterImage.cs' (Read-Source 'EtgMultiplayerPlayerShotAfterImage.cs')
         Generate 'Footprint.cs' (Read-Source 'EtgMultiplayerRoomFootprintWire.cs')
+        Generate 'ProjectileWire.cs' (Read-Source 'EtgMultiplayerProjectileWire.cs')
         Join-Path $PSScriptRoot 'DeathPresentationStubs.cs'
         Join-Path $PSScriptRoot 'DeathPresentationTests.cs'
     )

@@ -248,7 +248,7 @@ try {
         [IO.File]::WriteAllText($sourcePath, ($wrapper + $hello + "`n} }`n"), [Text.UTF8Encoding]::new($false))
         $args = @('/nologo', '/noconfig', '/langversion:5', '/warn:4', '/target:exe', ("/out:$exePath"),
             ('/reference:' + (Join-Path $framework 'System.dll')), ('/reference:' + (Join-Path $framework 'System.Core.dll')),
-            $sourcePath, (Join-Path $Candidate 'tests/FirstLoadAdmissionTests.cs'),
+            $sourcePath, (Join-Path $Candidate 'tests/FirstLoadAdmissionTests.cs'), (Join-Path $Candidate 'src/EtgMultiplayerProjectileWire.cs'),
             (Join-Path $Candidate 'src/EtgMultiplayerTransport.cs'), (Join-Path $Candidate 'src/EtgMultiplayerLobbyRules.cs'))
         $compile = Invoke-Bounded $compiler $args $CompileTimeoutSeconds "$tag.compile" -KeepLogs
         $report[$mode].compile = $compile.receipt

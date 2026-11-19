@@ -6,10 +6,21 @@ using UnityEngine;
 
 namespace UnityEngine
 {
-    public class GameObject { }
-    public static class Object { public static void Destroy(GameObject instance) { } }
+    public class GameObject { public ChallengeManager Owner; }
+    public static class Object
+    {
+        public static void Destroy(GameObject instance)
+        {
+            if (instance.Owner != null) ChallengeManager.Instance = null;
+        }
+    }
     public static class Time { public static float realtimeSinceStartup; }
     public static class Random { public static int Range(int minimum, int maximum) { return minimum; } }
+}
+namespace UnityEngine.SceneManagement
+{
+    public struct Scene { }
+    public enum LoadSceneMode { Single, Additive }
 }
 public static class BraveTime { public static float DeltaTime = 0.02f; }
 public struct IntVector2 { public int x, y; public IntVector2(int horizontal, int vertical) { x = horizontal; y = vertical; } }
@@ -37,12 +48,31 @@ public class ChallengeModifier { public bool enabled; }
 public class BooRoomChallengeModifier : ChallengeModifier { }
 public class ChallengeManager
 {
-    public static ChallengeManager Instance;
+    private static ChallengeManager instance;
+    public static int SceneSearches;
+    public static void SeedSceneRoot(ChallengeManager value) { instance = value; }
+    public static ChallengeManager Instance
+    {
+        get { if (instance == null) SceneSearches++; return instance; }
+        set { instance = value; EtgMultiplayer.EtgMultiplayerPlugin.NativeChallengeBoundary(); }
+    }
+    public static ChallengeModeType ChallengeModeType
+    {
+        get { ChallengeManager current = Instance; return current == null ? ChallengeModeType.None : current.ChallengeMode; }
+        set
+        {
+            EtgMultiplayer.EtgMultiplayerPlugin.NativeChallengeChangeBegin();
+            Instance = value == ChallengeModeType.None ? null : new ChallengeManager { ChallengeMode = value };
+            EtgMultiplayer.EtgMultiplayerPlugin.NativeChallengeChangeFinished();
+        }
+    }
+    public readonly GameObject gameObject;
     public ChallengeModeType ChallengeMode = ChallengeModeType.ChallengeMode;
     public RoomHandler GunslingTargetRoom;
     public bool SuppressChallengeStart;
     public List<ChallengeFloorData> FloorData = new List<ChallengeFloorData>();
     public int Draws, LastCount;
+    public ChallengeManager() { gameObject = new GameObject { Owner = this }; }
     private void TriggerNewChallenges(int count) { Draws++; LastCount = count; }
 }
 public class GameManager
@@ -50,7 +80,13 @@ public class GameManager
     public enum LevelOverrideState { NORMAL, CHARACTER_PAST }
     public static GameManager Instance;
     public PlayerController PrimaryPlayer;
-    public PlayerController[] AllPlayers;
+    private PlayerController[] allPlayers;
+    public static int AllPlayersReads;
+    public PlayerController[] AllPlayers
+    {
+        get { AllPlayersReads++; return allPlayers; }
+        set { allPlayers = value; }
+    }
     public Dungeon Dungeon = new Dungeon();
     public LevelOverrideState CurrentLevelOverrideState;
     public bool InTutorial;
@@ -88,6 +124,8 @@ namespace EtgMultiplayer
         private sealed class Peer { public RoomHandler Room; }
         private sealed class ChallengeParticipant
         {
+            public static int Created;
+            public ChallengeParticipant() { Created++; }
             public int Slot, ReportedGunCount;
             public PlayerController Player;
             public Peer Peer;
@@ -121,6 +159,9 @@ namespace EtgMultiplayer
         private byte mySlot;
         private object manualPeer;
         private float challengeSnapshotTimer, challengeProfileTimer;
+        private RoomHandler localNpcGunslingTarget;
+        private int snapshotCalls, profileCalls;
+        private byte[] lastProfile;
         private uint challengeGeneration, challengeOwnerSequence;
         private readonly List<string> transitions = new List<string>();
         private bool CanCreateEnemyDummies() { return true; }
@@ -130,8 +171,11 @@ namespace EtgMultiplayer
         private bool BossAssemblyHolding(RoomHandler room) { return room.AssemblyHolding; }
         private bool OwnerRoomChallenge(ChallengeModifier modifier) { return false; }
         private void StartBoundRoomChallenge(ChallengeBinding binding) { }
-        private void BroadcastRoomChallengeSnapshot() { }
-        private void SendWorldPacket(byte[] packet, object source) { }
+        private void BroadcastRoomChallengeSnapshot() { snapshotCalls++; }
+        private void SendWorldPacket(byte[] packet, object source) { profileCalls++; lastProfile = packet; }
+        public static void NativeChallengeBoundary() { InvalidateRecoveryChallengeMode(); }
+        public static void NativeChallengeChangeBegin() { RecoveryChallengeChangeBegin(); }
+        public static void NativeChallengeChangeFinished() { RecoveryChallengeChangeFinished(null); }
         private sealed class RescueChannel { public int target; }
         private const byte LifeReasonRescuerLost = 5;
         private readonly Dictionary<int, RescueChannel> rescueChannels = new Dictionary<int, RescueChannel>();
@@ -333,13 +377,88 @@ namespace EtgMultiplayer
                     && BitConverter.ToSingle(eventPacket, 20) == 4.5f, "typed event roundtrip " + kind);
             }
         }
+        private static int idleFailures;
+        private static void IdleCheck(bool condition, string name)
+        {
+            checks++;
+            if (!condition) { idleFailures++; Console.WriteLine("FAIL idle " + name); }
+        }
+
+        private static void TestIdleAndTransitions()
+        {
+            RoomHandler room = Room(90), target = Room(100);
+            PlayerController player = new PlayerController { CurrentRoom = room, RealtimeEnteredCurrentRoom = 2f };
+            GameManager.Instance = new GameManager { PrimaryPlayer = player, AllPlayers = new[] { player } };
+            ChallengeManager.ChallengeModeType = ChallengeModeType.None;
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin();
+            host.PeerIn(1, room);
+            CaptureRecoveryChallengeMode();
+            host.challengeSnapshotTimer = 1f;
+            for (int warmup = 0; warmup < 100; warmup++) host.TickNetworkChallengeRooms(0f);
+            int scans = ChallengeManager.SceneSearches;
+            int players = GameManager.AllPlayersReads;
+            int participants = ChallengeParticipant.Created;
+            Func<long> allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
+                typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes));
+            long before = allocated();
+            for (int iteration = 0; iteration < 10000; iteration++) host.TickNetworkChallengeRooms(0f);
+            long allocation = allocated() - before;
+            scans = ChallengeManager.SceneSearches - scans;
+            players = GameManager.AllPlayersReads - players;
+            participants = ChallengeParticipant.Created - participants;
+            IdleCheck(scans == 0, "host-scene-searches");
+            IdleCheck(players == 0 && participants == 0, "host-occupancy-builds");
+            Console.WriteLine("CHALLENGE_IDLE ticks=10000 scans={0} playerReads={1} participants={2} allocated={3}",
+                scans, players, participants, allocation);
+            host.challengeSnapshotTimer = 0f;
+            for (int tick = 0; tick < 100; tick++) host.TickNetworkChallengeRooms(0.01f);
+            Check(host.snapshotCalls == 4, "None host retains four snapshot sends in one second");
+            ChallengeManager.ChallengeModeType = ChallengeModeType.ChallengeMode;
+            host.TickNetworkChallengeRooms(0.01f);
+            Check(host.challengeRoomGroups.Count == 1, "setter invalidation starts challenge after idle");
+            ChallengeManager.ChallengeModeType = ChallengeModeType.None;
+            host.TickNetworkChallengeRooms(0.01f);
+            Check(host.challengeRoomGroups.Count == 0, "None mode ends existing groups");
+            CaptureRecoveryChallengeMode();
+            ChallengeManager.SeedSceneRoot(new ChallengeManager { ChallengeMode = ChallengeModeType.ChallengeMegaMode });
+            RecoveryChallengeSceneLoaded(new UnityEngine.SceneManagement.Scene(), UnityEngine.SceneManagement.LoadSceneMode.Additive);
+            host.TickNetworkChallengeRooms(0.01f);
+            Check(host.challengeRoomGroups.Count == 1 && host.challengeRoomGroups[90].Manager.ChallengeMode == ChallengeModeType.ChallengeMegaMode,
+                "same-floor scene invalidation discovers replacement manager");
+            ChallengeManager.ChallengeModeType = ChallengeModeType.GunslingKingTemporary;
+            ChallengeManager.Instance.GunslingTargetRoom = target;
+            host.PeerIn(1, target);
+            host.TickNetworkChallengeRooms(0.01f);
+            Check(host.challengeRoomGroups.Count == 1 && host.challengeRoomGroups.ContainsKey(100), "temporary challenge selects target");
+            target.Enemies = false;
+            host.TickNetworkChallengeRooms(0.01f);
+            Check(host.challengeRoomGroups.Count == 0 && CaptureRecoveryChallengeMode() == 0, "temporary challenge clear removes root and groups");
+
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin { IsClient = true, localNpcGunslingTarget = target };
+            target.Enemies = true;
+            Time.realtimeSinceStartup = 5f;
+            CaptureRecoveryChallengeMode();
+            scans = ChallengeManager.SceneSearches;
+            for (int tick = 0; tick < 100; tick++) client.TickNetworkChallengeRooms(0.01f);
+            IdleCheck(ChallengeManager.SceneSearches == scans, "client-scene-searches");
+            Check(client.profileCalls == 10 && client.lastProfile[5] == ChallengeRoomWire.OwnerProfile,
+                "None client retains ten owner profiles in one second");
+            Check(BitConverter.ToUInt16(client.lastProfile, 6) == 2 && BitConverter.ToSingle(client.lastProfile, 20) == 3f
+                && BitConverter.ToInt32(client.lastProfile, 28) == 100, "idle owner profile keeps gun age and temporary target");
+            target.Enemies = false;
+            client.TickNetworkChallengeRooms(0.1f);
+            Check(client.localNpcGunslingTarget == null && BitConverter.ToInt32(client.lastProfile, 28) == 0,
+                "cleared temporary target retires from owner profile");
+        }
+
         public static int Main()
         {
             TestDriver();
             TestRoomSuppressionAndPeerReuse();
             TestWire();
-            Console.WriteLine("CHALLENGE_ROOM_DRIVER_WIRE checks=" + checks + " failures=0 native=false");
-            return 0;
+            TestIdleAndTransitions();
+            Console.WriteLine("CHALLENGE_ROOM_DRIVER_WIRE checks=" + checks + " failures=" + idleFailures + " native=false");
+            return idleFailures == 0 ? 0 : 1;
         }
     }
 }

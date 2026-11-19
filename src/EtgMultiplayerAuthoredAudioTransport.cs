@@ -252,6 +252,14 @@ namespace EtgMultiplayer
                             frame = frame, owner = observation.owner, emitter = observation.emitterOwner,
                             sourceKind = observation.sourceKind, gun = observation.gunSource };
                     }
+                    if (observation.sourceKind == AuthoredAudioSourceEnemy)
+                    {
+                        authoredAudioOwnerIds[observation.owner.lease].owner = observation.owner;
+                        AuthoredAudioLeaseIdentity identity = authoredAudioEmitterIds[new AuthoredAudioEmitterKey {
+                            owner = observation.owner.lease, emitter = observation.emitterOwner.lease }];
+                        identity.owner = observation.owner;
+                        identity.emitter = observation.emitterOwner;
+                    }
                     authoredAudioJournal.Acknowledge(sequence);
                 }
             float now = Time.realtimeSinceStartup;
@@ -282,7 +290,7 @@ namespace EtgMultiplayer
                 bool ended, changed;
                 if (tracked.sourceKind == AuthoredAudioSourceEnemy)
                 {
-                    ended = !AuthoredAudioEnemyOwnerCurrent(tracked.owner, tracked.owner.actor, 3)
+                    ended = !AuthoredAudioEnemyOwnerCurrent(tracked.owner, tracked.owner.source, tracked.owner.site)
                         || !AuthoredAudioEmitterOwnerCurrent(tracked.emitter, tracked.emitter.emitter);
                     changed = ended;
                     if (!ended)
@@ -434,7 +442,7 @@ namespace EtgMultiplayer
             foreach (object key in expired) authoredAudioOwnerIds.Remove(key);
             List<AuthoredAudioEmitterKey> expiredEmitters = new List<AuthoredAudioEmitterKey>();
             foreach (KeyValuePair<AuthoredAudioEmitterKey, AuthoredAudioLeaseIdentity> pair in authoredAudioEmitterIds)
-                if (!AuthoredAudioEnemyOwnerCurrent(pair.Value.owner, pair.Value.owner.actor, 3)
+                if (!AuthoredAudioEnemyOwnerCurrent(pair.Value.owner, pair.Value.owner.source, pair.Value.owner.site)
                     || !AuthoredAudioEmitterOwnerCurrent(pair.Value.emitter, pair.Value.emitter.emitter))
                     expiredEmitters.Add(pair.Key);
             foreach (AuthoredAudioEmitterKey key in expiredEmitters) authoredAudioEmitterIds.Remove(key);

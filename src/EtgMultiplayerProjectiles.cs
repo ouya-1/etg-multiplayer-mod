@@ -230,6 +230,8 @@ namespace EtgMultiplayer
             public SourceSampleClock clock;
             public bool relocateFrame;
             public ProjectileReflectionReplicaState reflection;
+            public ProjectileReflectionObservation reflectionObservation;
+            public ProjectileReflectionAgunimState reflectionAgunim;
             public Projectile reflectionAppliedTo;
             public bool reflectionComponentsRestored;
             public bool reflectionMotionRestored;

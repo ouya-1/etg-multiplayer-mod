@@ -22,9 +22,9 @@ namespace EtgMultiplayer
                 case "default": wantArms = 1; wantSeconds = 14f; wantItem = "none"; break;
                 case "arms2a": wantArms = 2; wantSeconds = 5f; wantItem = "A"; break;
                 case "arms2b": wantArms = 2; wantSeconds = 5f; wantItem = "B"; break;
-                case "arms2c": wantArms = 2; wantSeconds = 5f; wantItem = "C"; break;
-                case "arms2d": wantArms = 2; wantSeconds = 5f; wantItem = "D"; break;
-                case "arms2e": wantArms = 2; wantSeconds = 5f; wantItem = "E"; break;
+                case "arms2c": wantArms = 2; wantSeconds = 5f; wantItem = "none"; break;
+                case "arms2d": wantArms = 2; wantSeconds = 5f; wantItem = "none"; break;
+                case "arms2e": wantArms = 2; wantSeconds = 5f; wantItem = "none"; break;
                 case "arms3b": wantArms = 3; wantSeconds = 5f; wantItem = "B"; break;
                 case "arms4b": wantArms = 4; wantSeconds = 5f; wantItem = "B"; break;
                 case "bounds-hi": wantArms = 4; wantSeconds = 120f; wantItem = "A"; break;
@@ -103,9 +103,9 @@ namespace EtgMultiplayer
             Check(PerfArms.ParseItem("none") == "none", "parse-item-none");
             Check(PerfArms.ParseItem("A") == "A", "parse-item-A");
             Check(PerfArms.ParseItem("B") == "B", "parse-item-B");
-            Check(PerfArms.ParseItem("C") == "C", "parse-item-C");
-            Check(PerfArms.ParseItem("D") == "D", "parse-item-D");
-            Check(PerfArms.ParseItem("E") == "E", "parse-item-E");
+            Check(PerfArms.ParseItem("C") == "none", "parse-item-C");
+            Check(PerfArms.ParseItem("D") == "none", "parse-item-D");
+            Check(PerfArms.ParseItem("E") == "none", "parse-item-E");
             Check(PerfArms.ParseItem("a") == "none", "parse-item-lowercase->none");
             Check(PerfArms.ParseItem("c") == "none", "parse-item-lowercase-c->none");
             Check(PerfArms.ParseItem("F") == "none", "parse-item-other->none");
@@ -167,9 +167,9 @@ namespace EtgMultiplayer
             Check(PerfArms.ArmForItem("none") == -1, "arm-for-item-none");
             Check(PerfArms.ArmForItem("") == -1, "arm-for-item-empty");
             Check(PerfArms.ArmForItem("a") == -1, "arm-for-item-lowercase");
-            Check(PerfArms.ArmForItem("C") == 1, "arm-for-item-C");
-            Check(PerfArms.ArmForItem("D") == 1, "arm-for-item-D");
-            Check(PerfArms.ArmForItem("E") == 1, "arm-for-item-E");
+            Check(PerfArms.ArmForItem("C") == -1, "arm-for-item-C");
+            Check(PerfArms.ArmForItem("D") == -1, "arm-for-item-D");
+            Check(PerfArms.ArmForItem("E") == -1, "arm-for-item-E");
             Check(PerfArms.ArmForItem("F") == -1, "arm-for-item-other");
             Check(PerfArms.ArmForItem(null) == -1, "arm-for-item-null");
         }
@@ -178,9 +178,6 @@ namespace EtgMultiplayer
         {
             if (item == "A") return 1;
             if (item == "B") return 1;
-            if (item == "C") return 1;
-            if (item == "D") return 1;
-            if (item == "E") return 1;
             return -1;
         }
 
@@ -292,14 +289,11 @@ namespace EtgMultiplayer
                 Check(PerfArms.Current == arm, "gate-current-arm" + arm.ToString(CultureInfo.InvariantCulture));
                 bool wantA = count > 1 && item == "A" && arm == armA;
                 bool wantB = count > 1 && item == "B" && arm == armB;
-                bool wantC = count > 1 && item == "C" && arm == armA;
-                bool wantD = count > 1 && item == "D" && arm == armA;
-                bool wantE = count > 1 && item == "E" && arm == armA;
                 Check(PerfArms.Candidate("A") == wantA, "gate-A-arm" + arm.ToString(CultureInfo.InvariantCulture));
                 Check(PerfArms.Candidate("B") == wantB, "gate-B-arm" + arm.ToString(CultureInfo.InvariantCulture));
-                Check(PerfArms.Candidate("C") == wantC, "gate-C-arm" + arm.ToString(CultureInfo.InvariantCulture));
-                Check(PerfArms.Candidate("D") == wantD, "gate-D-arm" + arm.ToString(CultureInfo.InvariantCulture));
-                Check(PerfArms.Candidate("E") == wantE, "gate-E-arm" + arm.ToString(CultureInfo.InvariantCulture));
+                Check(!PerfArms.Candidate("C"), "gate-C-arm" + arm.ToString(CultureInfo.InvariantCulture));
+                Check(!PerfArms.Candidate("D"), "gate-D-arm" + arm.ToString(CultureInfo.InvariantCulture));
+                Check(!PerfArms.Candidate("E"), "gate-E-arm" + arm.ToString(CultureInfo.InvariantCulture));
                 Check(PerfArms.ActiveArm(0) == (count > 1 && arm == 0),
                     "gate-active0-arm" + arm.ToString(CultureInfo.InvariantCulture));
                 Check(PerfArms.ActiveArm(arm) == (count > 1),
