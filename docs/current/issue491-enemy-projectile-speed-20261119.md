@@ -4,7 +4,7 @@
 
 ## 当前结论
 
-范围仅 S1/S2 源码候选与独立离线测试。当前进度：已勾 0/4（本轮 +0）。实施者仅编译，未执行行为测试或独立验收；S1/S2 仍待主集成者接线、统一兼容代及独立验证。R1/R2 实机未验，旧失败/缺证不改。未用 WINDOW，N/T 不适用。未调用 API、推送、实机、部署；Issue 正文与结论评论由主集成者更新。
+范围仅 S1/S2 源码候选与相关离线测试。当前进度：已勾 0/4（本轮 +0）。初轮实施者仅编译；本轮按用户新增授权执行 ChargeStats/StatsConvergence 回归，结果见末节，最终由独立验证复核。用户告知源码已整合为 `cab80378`，另补 Mod 安装和 compat324/version0.324.0；本隔离树仍以 `313b053b` 为测试修订基线，不导入或修改产品全局。R1/R2 实机未验，旧失败/缺证不改。未用 WINDOW，N/T 不适用。未调用 API、推送、实机、部署；Issue 正文与结论评论由主集成者更新。
 
 ## 产品改动
 
@@ -13,10 +13,10 @@
 - `EtgMultiplayerEnemyProjectileSpeed.cs` 给原生 `PlayerStats.GetTotalEnemyProjectileSpeedMultiplier` 加 postfix。仅会话中的主机将当前连接的远端贡献乘入原生结果；主机原生 Primary/Secondary 结果原样保留，原生 `Projectile.UpdateEnemyBulletSpeedMultiplier` 继续处理 base、Dungeon 和原生 coop 因子。没有改敌弹移动、伤害、广播或客机副本速度。
 - 核源码发现正常换层不总经 `ResetCombatSession`，超时移除连接也不经显式 `ReleaseDepartedSeat`。因此统计在采集、接收、快照入口及主机倍率消费时按现役楼层号切换基线；报告记录当时的 Peer，消费要求仍是当前连接。新楼层首次报告即使先于 tick 到达也不会再被 tick 清掉；新连接同值报告仍更新归属，旧连接行不会被新座位继承。显式离开及会话重置沿用已有清表入口。
 
-## 主集成者需完成的两处接线
+## 产品整合边界
 
-1. 当前没有独立 Stats 安装入口；在 `EtgMultiplayerMod.cs` 的现有安装位置，将 `try { InstallVitalsHooks(h); }` 改为 `try { InstallVitalsHooks(h); InstallEnemyProjectileSpeedHooks(h); }`，沿用该处 catch。工作者未改 Mod；**未完成这一步时原生总倍率不会消费远端贡献**。
-2. `EtgMultiplayerProtocol.cs` 的 `CompatibilityRevision` 当前为 323，由主集成者与同轮变更统一合法升版，并同步插件版本及协议说明；byte wire revision 已为 255，勿溢出。此次 20→21 项不允许在旧 compat 下交付。工作者未改 Protocol 或全局状态。
+1. 初轮交接要求在现有 `InstallVitalsHooks(h)` 安装位置调用 `InstallEnemyProjectileSpeedHooks(h)`；用户本轮通知已在整合候选完成，工作者未改 Mod。主机原生消费依赖该实际安装调用。
+2. 用户通知整合候选已统一到 compat324/version0.324.0。byte wire revision 已为 255；此次 20→21 项不能在旧 compat323 下交付。本工作树未修改 Protocol、版本或全局状态，回归不验证整合候选的握手/安装。
 
 ## 离线测试入口与覆盖
 
@@ -37,7 +37,7 @@ pwsh -NoProfile -File 'C:\Users\admin\AppData\Local\Temp\etg-491-fix-20261119\te
   -IncludeMutations
 ```
 
-整合后将 `-SourceRoot` 指到整合源码。测试自身调用产品安装方法；因此还须独立核对 Mod 实际安装调用与 compat 升版，不能以夹具的手动安装代替产品接线。历史 `ChargeStatsTests` 的 20 项/108B 断言及既有 `StatsConvergenceTests` 的 partial stub 尚未迁移，不能将这些旧夹具当本轮已通过；本轮未改它们。
+整合后将 `-SourceRoot` 指到整合源码。测试自身调用产品安装方法；因此还须独立核对 Mod 实际安装调用与 compat 升版，不能以夹具的手动安装代替产品接线。用户安排 Einstein 独立执行这十三种模式，本工作者未重复运行；现役 ChargeStats/StatsConvergence 适配与新增授权下的执行结果见末节。
 
 ## 已执行与局限
 
@@ -45,3 +45,36 @@ pwsh -NoProfile -File 'C:\Users\admin\AppData\Local\Temp\etg-491-fix-20261119\te
 - 测试编译：上述脚本加 `-IncludeMutations -CompileOnly`，正控及十二个负控都编译成功；最新结果 `%TEMP%\etg-491-compile-20261120-r2\result.json`，状态 `COMPILED_NOT_RUN`，全部 `testExit=null`。r1 重复编译记录已按绝对路径、祖先、所有权及活跃消费者检查后清理。
 - 原生重算仅投影本票乘数来源与终值公式，省略协同、生命等无关副作用；传输、几何、其余生命周期依赖为夹具替身。不证明真实游戏重算时序、网络封套接包、Rigidbody 速度、像素、Steam 或双端/四端行为。两件道具倍率取自原票资源证据，本轮未重读游戏资源。
 - 输出清理限定本轮独占 TEMP 目录中的生成投影和可执行文件；编译/测试日志与 result 保留作最小交接证据。未触及正式插件、资源、存档、配置、local 或 .codegraph。既有产品统计摘要逻辑未改，新增测试没有哈希或身份回执断言。
+
+## 现役回归适配（2026-11-20）
+
+此次单独提交仅修改 `ChargeStatsTests.cs`、`StatsConvergenceTests.cs`、`test_dual_wield_operation_temp.ps1` 的 ChargeStats 分支、`test_stats_convergence.ps1` 边界说明和本专题。没有改产品、共享 WeaponPresentation 模型、历史 `ChargeStatsSources.md` 或历史结果。
+
+ChargeStats 保留原有 charge 索引、跨档时刻、生成次数、零倍率、默认值、槽位、动态更新、释放、操作切换和重置用例；布局更新为21项/113B、单行快照121B/每行109B，stat25仍在位置19，stat23追加位置20。新增有效 stat23/Turbo 归一采集、20项旧包拒收及敌弹倍率不改变蓄力时钟检查；原来的 stat25 非有限值反例固定写104偏移，不随新增尾项悄悄改测 stat23。当前共28项。
+
+ChargeStats 当前负控改为本票实现前 `b36e61bd` 的完整实际成员及 StatsWire，预期只有8项新增采集/布局合同失败，其余20项（含所有蓄力行为）保持通过；不重跑 #1060 已结束的旧 `f46321dd` 控制，也不改其历史23/0及12败结果。runner 对当前28项及负控8个失败名称仍精确核验。
+
+StatsConvergence 保留原62项重发、丢包、self drift、会话闸门、去重及重置用例，四行快照改448B；新增8项覆盖21项布局、Turbo归一后的self drift、只改stat23时的收敛、原生值不改写、换层重发及先接报告后tick。当前共70项。
+
+新增 Stats 依赖的 Peer、楼层、Turbo 修饰符/字段查找均在夹具或该 Suite 的 TEMP 模型内提供。ChargeStats 的现役公共表现成员还依赖 `PlayerShotAfterImage`、Hollow 和死亡 footer 接口，已在 ChargeStats 夹具补空类型/空出口，使旧 charge 用例可继续执行；这些出口未被此套验收，不声称验证死亡/Hollow 表现。真正敌弹 Harmony 消费仍由独立 #491 专套负责。
+
+两条实际运行入口均无当前取消的文件哈希断言，无需删除。ChargeStats 只读取旧 `test_weapon_presentation.ps1` 的 AST 字面量成员表，不执行其中历史 hash/local 流程；该旧 runner 未改。
+
+实施者已执行，独立复核待办：
+
+| 套件 | 结果 | 独占 TEMP 最小证据 |
+| --- | --- | --- |
+| ChargeStats | 候选28/0；基线28项恰好8败/20通过；两侧编译0、无 CASE_ERROR，runner PASS_OFFLINE | `etgm-charge491-regression-20261120-r3` |
+| StatsConvergence | 70/0，compile/test/runner均0 | `etgm-stats-837-491-20261120-r1` |
+
+ChargeStats r1 缺 PlayerShotAfterImage、r2 缺死亡 footer 模型入口而编译失败，保留各自失败日志/result，不能当负控通过；r3补齐后重跑完成。各轮runner已核输出范围、所有权、祖先与活跃消费者并删除生成源码/exe，只保文本证据。没有扩跑 Presentation、DualWield、ContinuousMuzzle 或全测试集，也未重新编译产品。
+
+独立验证者在应用本次 tests 提交的工作树执行，输出目录须为新的 TEMP 直接子目录：
+
+```powershell
+pwsh -NoProfile -File tests/test_dual_wield_operation_temp.ps1 -Suite ChargeStats `
+  -NativeModuleSource 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon\multiplayer_mod\decompiled\ProjectileModule.cs' `
+  -Out (Join-Path $env:TEMP ('etgm-charge491-review-' + [guid]::NewGuid().ToString('N')))
+pwsh -NoProfile -File tests/test_stats_convergence.ps1 `
+  -OutputDirectory (Join-Path $env:TEMP ('etgm-stats-837-491-review-' + [guid]::NewGuid().ToString('N')))
+```

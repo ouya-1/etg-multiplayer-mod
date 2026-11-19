@@ -13,7 +13,8 @@ namespace EtgMultiplayer
         public float GetStatValue(StatType type) { return values[(int)type]; }
         public void RecalculateStats() { recalculations++; }
     }
-    public class PlayerController { public PlayerStats stats; }
+    public class StatModifier { public float amount; }
+    public class PlayerController { public PlayerStats stats; public StatModifier m_turboEnemyBulletModifier; }
     public class GameManager
     {
         public static GameManager Instance;
@@ -23,6 +24,17 @@ namespace EtgMultiplayer
     {
         private bool sessionStarted = true, IsClient, hosting, ready = true, connected = true;
         private int mySlot = 1;
+        private int myFloor = 1, hostFloorCounter = 1;
+        private sealed class Peer { public int assignedSlot; }
+        private readonly Dictionary<int, Peer> statsPeers = new Dictionary<int, Peer>();
+        private Peer FindPeerBySlot(int slot)
+        {
+            Peer peer;
+            return statsPeers.TryGetValue(slot, out peer) ? peer : null;
+        }
+        private static readonly System.Reflection.FieldInfo EnemyProjectileTurboModifier =
+            typeof(PlayerController).GetField("m_turboEnemyBulletModifier");
+        private StatModifier nativeTurboModifier;
         private PeerHandle manualPeer = new PeerHandle { id = 1 };
         private readonly PlayerStats nativeStats = new PlayerStats();
         private readonly List<byte[]> attempts = new List<byte[]>();
@@ -62,13 +74,15 @@ namespace EtgMultiplayer
         private static EtgMultiplayerPlugin New(bool client, float value)
         {
             EtgMultiplayerPlugin product = new EtgMultiplayerPlugin { IsClient = client, hosting = !client };
+            for (int slot = 1; slot <= MaxPeers; slot++) product.statsPeers[slot] = new Peer { assignedSlot = slot };
             for (int i = 0; i < PlayerStatsWire.StatIndexCount; i++)
                 product.nativeStats.values[PlayerStatsWire.StatIndexAt(i)] = value + i;
             return product;
         }
         private void Tick(float dt)
         {
-            GameManager.Instance = new GameManager { PrimaryPlayer = new PlayerController { stats = nativeStats } };
+            GameManager.Instance = new GameManager { PrimaryPlayer = new PlayerController {
+                stats = nativeStats, m_turboEnemyBulletModifier = nativeTurboModifier } };
             UnityEngine.Time.unscaledTime += dt;
             TickPlayerStats(dt);
         }
@@ -82,7 +96,7 @@ namespace EtgMultiplayer
             for (int slot = 1; slot <= 3; slot++)
                 host.AcceptPlayerStats(slot, host.BuildPlayerStatsPacket(slot, Values(20 + slot)));
             host.Tick(0);
-            Check(host.snapshots.Count == 1 && host.snapshots[0].Length == 428, "four-slot initial snapshot is 428 bytes");
+            Check(host.snapshots.Count == 1 && host.snapshots[0].Length == 448, "four-slot initial snapshot is 448 bytes");
             uint revision = BitConverter.ToUInt32(host.snapshots[0], 8);
             EtgMultiplayerPlugin[] clients = new EtgMultiplayerPlugin[3];
             for (int i = 0; i < clients.Length; i++)
@@ -225,9 +239,47 @@ namespace EtgMultiplayer
             host.AcceptPlayerStats(2, host.BuildPlayerStatsPacket(2, Values(4)));
             Check(host.statsAccepted == 1, "identical host report preserves value deduplication");
         }
+        private static void EnemySpeedConvergence()
+        {
+            EtgMultiplayerPlugin client = New(true, 1);
+            EtgMultiplayerPlugin host = New(false, 1);
+            client.nativeTurboModifier = new StatModifier { amount = 1.3f };
+            client.nativeStats.values[23] = 1.3f * 0.85f;
+            client.nativeStats.values[25] = 1.2f;
+            client.Tick(0);
+            byte[] report = client.accepted[0];
+            Check(report.Length == 113 && report[6] == 21 && report[103] == 25 && report[108] == 23,
+                "report appends stat23 without moving charge stat25");
+            Check(Math.Abs(BitConverter.ToSingle(report, 109) - 0.85f) < 0.00001f
+                && BitConverter.ToSingle(report, 104) == 1.2f, "report normalizes Turbo without changing charge");
+            host.AcceptPlayerStats(1, report); host.Tick(0);
+            client.HandlePlayerStatsSnapshot(host.snapshots[0]); client.Tick(0.26f);
+            Check(client.statsSelfDrift == 0 && client.accepted.Count == 1,
+                "normalized stat23 snapshot does not create a self-drift loop");
+            client.nativeStats.values[23] = 1.3f;
+            client.NoteLocalStatDirty(); client.Tick(0.26f);
+            Check(client.accepted.Count == 2 && client.statsLastSent[20] == 1f && client.statsLastSent[19] == 1.2f,
+                "stat23-only drop updates report while charge is unchanged");
+            host.AcceptPlayerStats(1, client.accepted[1]); host.Tick(0.21f);
+            client.HandlePlayerStatsSnapshot(host.snapshots[host.snapshots.Count - 1]);
+            Check(client.statsTable.ValuesFor(1)[20] == 1f && client.statsSelfDrift == 0,
+                "new stat23 value converges without rewriting the native Turbo value");
+            Check(client.nativeStats.values[23] == 1.3f && client.nativeStats.recalculations == 0,
+                "enemy-speed transport remains observational");
+            client.myFloor++;
+            client.Tick(0);
+            Check(client.accepted.Count == 3 && client.statsBaselineSent && client.statsLastSent[19] == 1.2f,
+                "floor change sends a fresh baseline retaining charge");
+            host.hostFloorCounter++;
+            host.AcceptPlayerStats(1, client.accepted[2]); host.Tick(0);
+            Check(host.statsTable.ValuesFor(1)[19] == 1.2f && host.statsTable.ValuesFor(1)[20] == 1f,
+                "new-floor report before host tick retains both values");
+        }
+
         public static int Main()
         {
             SteadySnapshotLoss(); RejectedUplink(); SelfDriftRecovery(); GatesDedupReset();
+            EnemySpeedConvergence();
             Console.WriteLine("STATS_CONVERGENCE checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }

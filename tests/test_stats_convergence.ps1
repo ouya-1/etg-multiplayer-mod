@@ -25,7 +25,7 @@ $generated = [Collections.Generic.List[string]]::new()
 $result = [ordered]@{
     sourceDirectory = $src; outputDirectory = $out; status = 'blocked'; cleanup = 'not-run'
     executions = [Collections.Generic.List[object]]::new()
-    boundary = 'Full actual Stats.cs/StatsWire.cs/Transport.cs, verbatim send wrapper and protocol constants; native GetStatValue and transport acceptance stubs. No Unity, real network or reward runtime.'
+    boundary = 'Full actual Stats.cs/StatsWire.cs/Transport.cs, verbatim send wrapper and protocol constants; native GetStatValue, installed Turbo modifier/field lookup, peer lookup and transport acceptance stubs. Includes 21-stat layout and stat23 convergence while preserving charge stat25. No enemy-speed Harmony getter, Unity, real network or reward runtime.'
 }
 $failure = $null
 function Invoke-LoggedProcess([string]$Executable, [string[]]$Arguments, [string]$Name) {
