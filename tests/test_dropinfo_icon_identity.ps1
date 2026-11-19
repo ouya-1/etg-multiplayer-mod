@@ -1,12 +1,27 @@
 param(
     [string]$SourceRoot = (Split-Path -Parent $PSScriptRoot),
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
+    [string]$ScoreboardRevision,
+    [ValidateSet('None', 'InstantiateSource', 'SharedFallback', 'UntrackedFallback', 'MissingRetirement')]
+    [string]$Mutation = 'None',
     [string]$Compiler = 'C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe')
 $ErrorActionPreference = 'Stop'
 $drop = Get-Content -LiteralPath (Join-Path $SourceRoot 'src/EtgMultiplayerDropInfoPanel.cs') -Raw
 $score = Get-Content -LiteralPath (Join-Path $SourceRoot 'src/EtgMultiplayerScoreboard.cs') -Raw
+if ($ScoreboardRevision) {
+    $score = (git -C $SourceRoot show "${ScoreboardRevision}:src/EtgMultiplayerScoreboard.cs") -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot read scoreboard revision' }
+}
 # Only the named small methods/classes below are extracted; no game assemblies or native execution.
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Output already exists' }
+$OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
+$outputAncestor = [IO.DirectoryInfo]::new($OutputDirectory)
+while ($null -ne $outputAncestor) {
+    if ($outputAncestor.Exists -and ($outputAncestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Output ancestor is a reparse point'
+    }
+    $outputAncestor = $outputAncestor.Parent
+}
 $scriptDirectory = $PSScriptRoot
 function Extract-Block([string]$source, [string]$signature) {
     $start = $source.IndexOf($signature, [StringComparison]::Ordinal)
@@ -20,10 +35,19 @@ function Extract-Block([string]$source, [string]$signature) {
     throw "Unclosed source block: $signature"
 }
 $nativeRender = (Extract-Block $score 'private SettlementIcon RenderNativeSettlementIcon(').
-    Replace('NormalizeSettlementIconMaterial(renderer);', 'ObserveNativeSprite(collection, spriteId);').
+    Replace('NormalizeSettlementIconMaterial(renderer);', 'ObserveNativeSprite(collection, spriteId); NormalizeSettlementIconMaterial(renderer);').
     Replace('Bounds untrimmed = sprite.GetUntrimmedBounds();', 'if (nativeMissing) throw new Exception("native fixture missing"); Bounds untrimmed = sprite.GetUntrimmedBounds();')
 if (!$nativeRender.Contains('ObserveNativeSprite(collection, spriteId);')) { throw 'Native fixture observation not injected' }
 if (!$nativeRender.Contains('native fixture missing')) { throw 'Native fixture failure hook not injected' }
+$normalizeMaterial = Extract-Block $score 'private void NormalizeSettlementIconMaterial('
+$mutationBefore = $normalizeMaterial
+switch ($Mutation) {
+    'InstantiateSource' { $normalizeMaterial = $normalizeMaterial.Replace('Material source = renderer.sharedMaterial;', 'Material source = renderer.material;') }
+    'SharedFallback' { $normalizeMaterial = $normalizeMaterial.Replace('source = renderer.material;', 'source = renderer.sharedMaterial;') }
+    'UntrackedFallback' { $normalizeMaterial = $normalizeMaterial.Replace('settlementIconDisplayMaterial = source;', '') }
+    'MissingRetirement' { $normalizeMaterial = $normalizeMaterial.Replace('UnityEngine.Object.Destroy(settlementIconDisplayMaterial);', 'settlementIconDisplayMaterial = null;') }
+}
+if ($Mutation -ne 'None' -and $normalizeMaterial -eq $mutationBefore) { throw 'Material mutation did not change source' }
 $fallbackIcon = Extract-Block $score 'private SettlementIcon ResolveCollectionIconFallback('
 $resolveIcon = Extract-Block $score 'private SettlementIcon ResolveCollectionIcon('
 $parts = @(
@@ -35,6 +59,8 @@ $parts = @(
     (Extract-Block $drop 'private static Rect FitDropInfoIcon('),
     (Extract-Block $score 'private sealed class SettlementIcon'),
     (Extract-Block $score 'private static void DestroySettlementTexture('),
+    (Extract-Block $score 'private void ClearSettlementIconCache('),
+    $normalizeMaterial,
     $nativeRender,
     $fallbackIcon,
     $resolveIcon
@@ -53,15 +79,105 @@ $stubs = [IO.File]::ReadAllText((Join-Path $scriptDirectory 'SettlementIconRende
 $tests = @'
     private static int checkedCases;
     public static int Main() {
-        IconTests h = new IconTests();
-        h.Run();
-        h.RunNativeRenderCleanup();
-        Console.WriteLine("PASS selected-pair/cache/UV and native-render cleanup checks=" + checkedCases + "; Unity/native player not executed.");
-        return 0;
+        try {
+            new IconTests().RunMaterialOwnership();
+            IconTests h = new IconTests();
+            h.Run();
+            h.RunNativeRenderCleanup();
+            h.ClearSettlementIconCache();
+            Console.WriteLine("PASS selected-pair/cache/UV, material ownership and native-render cleanup checks=" + checkedCases + "; Unity/native player not executed.");
+            return 0;
+        }
+        catch (Exception error) {
+            Console.WriteLine("FAIL checks=" + checkedCases + " " + error.Message);
+            return 1;
+        }
+    }
+    private void RunMaterialOwnership() {
+        int materialStart = Material.created.Count;
+        Material firstAsset = new Material { sharedAsset = true, mainTexture = new Texture(), color = Color.black };
+        Material secondAsset = new Material { sharedAsset = true, mainTexture = new Texture(), color = Color.black };
+        firstAsset.colors["_Color"] = Color.black;
+        firstAsset.colors["_TintColor"] = Color.black;
+        firstAsset.colors["_EmissionColor"] = Color.white;
+        firstAsset.colors["_EmissiveColor"] = Color.white;
+        firstAsset.floats["_Saturation"] = 0f;
+        firstAsset.floats["_Desaturation"] = 1f;
+        firstAsset.floats["_EmissivePower"] = 8f;
+        tk2dSpriteCollectionData materialCollection = new tk2dSpriteCollectionData {
+            spriteDefinitions = new[] {
+                new tk2dSpriteDefinition { material = firstAsset },
+                new tk2dSpriteDefinition { materialInst = secondAsset, material = firstAsset }
+            }
+        };
+        MeshRenderer renderer = settlementIconStage.GetComponent<MeshRenderer>();
+        Shader.available = true;
+        SettlementIcon firstIcon = RenderNativeSettlementIcon(materialCollection, 0);
+        Material firstClean = renderer.sharedMaterial;
+        Check(firstIcon != null && firstClean != firstAsset, "clean render owns display material");
+        Check(renderer.materialReads == 0 && renderer.materialClones == 0, "clean render never instantiates source");
+        Check(firstClean == settlementIconDisplayMaterial && firstClean.mainTexture == firstAsset.mainTexture,
+            "clean material tracks actual atlas");
+        Check(firstClean.color.Equals(Color.white) && firstAsset.color.Equals(Color.black), "clean tint leaves shared asset unchanged");
+        SettlementIcon secondIcon = RenderNativeSettlementIcon(materialCollection, 1);
+        Material secondClean = renderer.sharedMaterial;
+        Check(secondIcon != null && firstClean.destroyed && !secondClean.destroyed, "sprite change retires prior clean material");
+        Check(secondClean.mainTexture == secondAsset.mainTexture && secondClean == settlementIconDisplayMaterial,
+            "sprite change uses materialInst atlas");
+        Check(renderer.materialReads == 0 && Material.created.Count == materialStart + 4, "two clean renders allocate only two displays");
+        NormalizeSettlementIconMaterial(renderer);
+        Material repeatedClean = renderer.sharedMaterial;
+        Check(secondClean.destroyed && repeatedClean.mainTexture == secondAsset.mainTexture, "repeat clean normalization retains atlas");
+
+        Shader.available = false;
+        SettlementIcon fallbackIcon = RenderNativeSettlementIcon(materialCollection, 0);
+        Material fallback = renderer.sharedMaterial;
+        Check(fallbackIcon != null && fallback != firstAsset && !fallback.sharedAsset, "fallback modifies owned clone");
+        Check(renderer.materialClones == 1 && repeatedClean.destroyed, "fallback retires previous clean material");
+        Check(fallback == settlementIconDisplayMaterial, "fallback registered for existing cache cleanup");
+        Check(fallback.colors["_Color"].Equals(Color.white) && fallback.colors["_TintColor"].Equals(Color.white), "fallback removes tint");
+        Check(fallback.colors["_EmissionColor"].Equals(Color.black) && fallback.colors["_EmissiveColor"].Equals(Color.black), "fallback removes emission color");
+        Check(Near(fallback.floats["_Saturation"], 1f) && Near(fallback.floats["_Desaturation"], 0f)
+            && Near(fallback.floats["_EmissivePower"], 0f), "fallback removes saturation and emission overrides");
+        Check(firstAsset.colors["_Color"].Equals(Color.black) && firstAsset.colors["_TintColor"].Equals(Color.black)
+            && firstAsset.colors["_EmissionColor"].Equals(Color.white) && firstAsset.colors["_EmissiveColor"].Equals(Color.white), "fallback leaves shared colors unchanged");
+        Check(Near(firstAsset.floats["_Saturation"], 0f) && Near(firstAsset.floats["_Desaturation"], 1f)
+            && Near(firstAsset.floats["_EmissivePower"], 8f), "fallback leaves shared floats unchanged");
+        NormalizeSettlementIconMaterial(renderer);
+        Check(renderer.sharedMaterial == fallback && !fallback.destroyed && renderer.materialClones == 1,
+            "repeat fallback retains current owned material");
+        SettlementIcon nextFallbackIcon = RenderNativeSettlementIcon(materialCollection, 1);
+        Material nextFallback = renderer.sharedMaterial;
+        Check(nextFallbackIcon != null && fallback.destroyed && nextFallback == settlementIconDisplayMaterial,
+            "fallback sprite change retires and tracks clone");
+        Check(nextFallback.mainTexture == secondAsset.mainTexture && renderer.materialClones == 2,
+            "fallback sprite change uses next atlas");
+        Shader.available = true;
+        NormalizeSettlementIconMaterial(renderer);
+        Check(nextFallback.destroyed && renderer.sharedMaterial == settlementIconDisplayMaterial,
+            "clean shader recovery retires fallback");
+        Check(renderer.sharedMaterial.mainTexture == secondAsset.mainTexture && !renderer.sharedMaterial.destroyed,
+            "clean shader recovery retains atlas");
+        Shader.available = false;
+        SettlementIcon lastIcon = RenderNativeSettlementIcon(materialCollection, 0);
+        Material lastFallback = renderer.sharedMaterial;
+        settlementIcons.Add(1, firstIcon);
+        settlementRuntimeWeaponIcons.Add(2, secondIcon);
+        DestroySettlementTexture(fallbackIcon);
+        DestroySettlementTexture(nextFallbackIcon);
+        DestroySettlementTexture(lastIcon);
+        ClearSettlementIconCache();
+        Check(lastFallback.destroyed && settlementIconDisplayMaterial == null, "cache cleanup destroys final fallback");
+        Check(firstIcon.renderedTexture == null && secondIcon.renderedTexture == null
+            && settlementIconStage == null && settlementIconCamera == null, "existing cache cleanup still releases icons and stage");
+        foreach (Material material in Material.created.GetRange(materialStart, Material.created.Count - materialStart))
+            Check(material.sharedAsset ? !material.destroyed : material.destroyed, "all owned materials retired and shared assets preserved");
+        Check(!firstAsset.mainTexture.destroyed && !secondAsset.mainTexture.destroyed, "material cleanup preserves shared atlas textures");
+        Shader.available = true;
     }
     private void Run() {
         Texture atlas = new Texture();
-        tk2dSpriteDefinition def = new tk2dSpriteDefinition { material = new Material { mainTexture = atlas },
+        tk2dSpriteDefinition def = new tk2dSpriteDefinition { material = new Material { mainTexture = atlas, sharedAsset = true },
             uvs = new[] { new Vector2(.2f, .1f), new Vector2(.6f, .1f), new Vector2(.2f, .3f), new Vector2(.6f, .3f) },
             untrimmedBoundsDataExtents = new Vector3(2, 1) };
         tk2dSpriteCollectionData a = new tk2dSpriteCollectionData { id = 11, spriteDefinitions = new[] { def, def } };
@@ -135,10 +251,14 @@ New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $cs = Join-Path $OutputDirectory 'DropInfoIconTests.cs'
 $exe = Join-Path $OutputDirectory 'DropInfoIconTests.exe'
 [IO.File]::WriteAllText($cs, $source, [Text.UTF8Encoding]::new($false))
-& $Compiler -nologo -utf8output -codepage:65001 -langversion:5 -target:exe "-out:$exe" $cs
+& $Compiler -nologo -utf8output -codepage:65001 -langversion:5 -target:exe "-out:$exe" $cs 2>&1 |
+    Tee-Object -FilePath (Join-Path $OutputDirectory 'compile.log')
 if ($LASTEXITCODE -ne 0) { throw 'C#5 stub compilation failed' }
-& $exe
+& $exe 2>&1 | Tee-Object -FilePath (Join-Path $OutputDirectory 'test.log')
 $testExit = $LASTEXITCODE
+[ordered]@{ sourceRoot = $SourceRoot; scoreboardRevision = $ScoreboardRevision; mutation = $Mutation;
+    compileExit = 0; testExit = $testExit; nativeUnityExecution = $false } |
+    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputDirectory 'result.json') -Encoding utf8
 foreach ($generatedFile in @($cs, $exe)) {
     if (Test-Path -LiteralPath $generatedFile) {
         $item = Get-Item -LiteralPath $generatedFile -Force
