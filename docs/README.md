@@ -21,6 +21,7 @@
 
 小怪/Boss具体缺项和对应链接集中在[PROJECT_STATUS](current/PROJECT_STATUS.md)，不在此复制状态。
 
+- 2026-11-20[全部开放票复核](current/open-issue-review-20261120.md)：50票逐项处置、有限修复与配套PR，已有实现、撤误报及未验边界分记。
 - #369：[原行量具](current/issue369-raw-tick-evidence-20261101.md)、[同刻帧差](current/issue369-same-tick-verdict-20261031.md)。
 - #370：[零号头盔](current/issue370-helmet-wirezero-20261101.md)、[终局/GONE](current/issue370-finalized-terminal-20261031.md)。
 - #371：[黑化Keybullet](current/issue371-keybullet-phantom-20261101.md)、[判据分类](current/issue371-analyzer-evidence-20261101.md)。

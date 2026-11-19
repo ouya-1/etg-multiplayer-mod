@@ -99,6 +99,7 @@ if ($Mutations) {
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $results = @()
 $scratch = [Collections.Generic.List[string]]::new()
+$cleanupError = $null
 try {
 foreach ($case in $cases) {
     $directory = Join-Path $OutputRoot $case.Name
@@ -131,6 +132,7 @@ foreach ($case in $cases) {
     if (!$passed) { break }
 }
 } finally {
+    try {
     $active = @(Get-CimInstance Win32_Process | Where-Object {
         $_.ProcessId -ne $PID -and (
             ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($OutputRoot + '\', [StringComparison]::OrdinalIgnoreCase)) -or
@@ -146,14 +148,20 @@ foreach ($case in $cases) {
         Remove-Item -LiteralPath $resolved
     }
     Write-Output 'CLEANUP generated source and executables removed; compile logs and scenario results retained'
+    } catch {
+        $cleanupError = $_.Exception.Message
+        Write-Output ('CLEANUP BLOCKED: ' + $cleanupError)
+    }
 }
 [ordered]@{
     issue = 509; sourceRoot = $SourceRoot; nativeSourceRoot = $NativeSourceRoot
     nativeUnityExecution = $false; gameAssembliesLoaded = $false; windowPairing = $false
     boundary = 'Extracted production queue/send/tick/ACK/replay and native entry/distance bodies. Harmony dispatch, transport, object identity and Fall coroutine effects are models; no physics, damage, explosion, animation timing or pixels validated.'
     extractedMembers = $signatures + @('ClassifyEnvironmentRequest', 'CoopSlotConnected', 'TryCoopPosition')
-    cleanup = 'Generated source and executables removed; compile logs and scenario results retained'
+    cleanup = $(if ($cleanupError) { 'BLOCKED' } else { 'Generated source and executables removed; compile logs and scenario results retained' })
+    cleanupError = $cleanupError
     results = $results
 } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $OutputRoot 'result.json') -Encoding utf8
 if (@($results | Where-Object { !$_.passed }).Count) { throw 'Hanging interaction checks failed; see result.json.' }
+if ($cleanupError) { throw ('Hanging interaction cleanup blocked: ' + $cleanupError) }
 Write-Output "PASS hanging-interaction evidence=$OutputRoot"
