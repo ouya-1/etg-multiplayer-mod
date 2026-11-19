@@ -1,0 +1,162 @@
+param(
+    [string]$SourceRoot = '',
+    [Parameter(Mandatory)][string]$NativeRoot,
+    [Parameter(Mandatory)][string]$Game,
+    [Parameter(Mandatory)][string]$Out,
+    [switch]$IncludeMutations
+)
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
+if (-not $SourceRoot) { $SourceRoot = Split-Path -Parent $PSScriptRoot }
+$SourceRoot = (Resolve-Path -LiteralPath $SourceRoot).Path
+$NativeRoot = (Resolve-Path -LiteralPath $NativeRoot).Path
+$Game = (Resolve-Path -LiteralPath $Game).Path
+$Out = [IO.Path]::GetFullPath($Out)
+$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
+if (-not $Out.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $Out)) {
+    throw 'Output must be a new directory under TEMP.'
+}
+$ancestor = Get-Item -LiteralPath (Split-Path -Parent $Out)
+while ($null -ne $ancestor) {
+    if (($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Reparse output ancestor.' }
+    $ancestor = $ancestor.Parent
+}
+$null = New-Item -ItemType Directory -Path $Out
+$owner = (Get-Acl -LiteralPath $Out).Owner
+foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
+    Add-Type -Path (Join-Path $PSHOME $name)
+}
+$scratch = [Collections.Generic.List[string]]::new()
+$report = [ordered]@{
+    status = 'NOT_RUN'; sourceRoot = $SourceRoot; sourceHead = (git -C $SourceRoot rev-parse HEAD)
+    nativeRoot = $NativeRoot; output = $Out; nativeUnity = $false; realHarmony = $true
+    boundaries = 'Actual complete native SystemController and native answer, partner warp and journal cache methods; modeled geometry, physics, transport, native readiness and personal restore. No Unity, Steam, UDP, pixel or full-product compile acceptance.'
+    cases = [Collections.Generic.List[object]]::new(); cleanup = 'NOT_RUN'; error = $null
+}
+function Read-Source([string]$Root, [string]$Relative) {
+    return [IO.File]::ReadAllText((Join-Path $Root $Relative))
+}
+function Extract-Methods([string]$Text, [string[]]$Names) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($Text)
+    $result = [Collections.Generic.List[string]]::new()
+    foreach ($name in $Names) {
+        $found = @($tree.GetRoot().DescendantNodes() | Where-Object {
+            $_.GetType().Name -eq 'MethodDeclarationSyntax' -and $_.Identifier.ValueText -ceq $name
+        })
+        if ($found.Count -ne 1) { throw "Method not unique: $name" }
+        $result.Add($found[0].ToString())
+    }
+    return $result -join "`n"
+}
+function Native-NoInline([string]$Text) {
+    return [regex]::Replace($Text, '(?m)^(\s*)(public|private|protected)(\s+(?:override\s+|virtual\s+|static\s+)?)([^\r\n]+\([^;\r\n]*\))\s*$',
+        '$1[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]' + "`n" + '$1$2$3$4')
+}
+function Write-Scratch([string]$Name, [string]$Text) {
+    $path = Join-Path $Out $Name
+    [IO.File]::WriteAllText($path, $Text, [Text.UTF8Encoding]::new($false))
+    if (-not $scratch.Contains($path)) { $scratch.Add($path) }
+}
+function Run-Child([string]$Program, [string[]]$Arguments, [string]$Log) {
+    $info = [Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = $Program; $info.WorkingDirectory = $Out; $info.UseShellExecute = $false
+    $info.RedirectStandardOutput = $true; $info.RedirectStandardError = $true
+    $info.CreateNoWindow = $true
+    foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
+    $process = [Diagnostics.Process]::new(); $process.StartInfo = $info
+    $null = $process.Start()
+    $stdout = $process.StandardOutput.ReadToEndAsync(); $stderr = $process.StandardError.ReadToEndAsync()
+    $deadline = [DateTime]::UtcNow.AddSeconds(120)
+    while (-not $process.WaitForExit(1000)) {
+        if ([DateTime]::UtcNow -ge $deadline) { $process.Kill($true); $process.WaitForExit(); throw "Timeout: $Program" }
+    }
+    $text = $stdout.GetAwaiter().GetResult() + $stderr.GetAwaiter().GetResult()
+    [IO.File]::WriteAllText((Join-Path $Out $Log), $text, [Text.UTF8Encoding]::new($false))
+    $code = $process.ExitCode; $process.Dispose()
+    return $code
+}
+$exitCode = 1
+try {
+    $product = Read-Source $SourceRoot 'src/EtgMultiplayerRatMaze.cs'
+    $floorText = Read-Source $SourceRoot 'src/EtgMultiplayerFloors.cs'
+    $floor = Extract-Methods $floorText @('ResourcefulRatSolutionPrefix', 'IsFloorDescriptorPacket', 'LoadCustomLevelHook')
+    $native = Native-NoInline (Read-Source $NativeRoot 'ResourcefulRatMazeSystemController.cs')
+    $gameMembers = Native-NoInline (Extract-Methods (Read-Source $NativeRoot 'GameManager.cs') @('GetResourcefulRatSolution'))
+    $playerMembers = Native-NoInline (Extract-Methods (Read-Source $NativeRoot 'PlayerController.cs') @('WarpToPointAndBringCoopPartner'))
+    $journalMembers = Native-NoInline (Extract-Methods (Read-Source $NativeRoot 'JournalEntry.cs') @(
+        'CheckSemaphore', 'GetAmmonomiconFullEntry', 'HandleLongDescSuffix', 'ClearCache'))
+    Write-Scratch 'Native.cs' ($native + "`npublic partial class GameManager { $gameMembers }`n" +
+        "public partial class PlayerController { $playerMembers }`npublic partial class JournalEntry { $journalMembers }")
+    Write-Scratch 'Fixture.cs' (Read-Source $SourceRoot 'tests/RatMazeAuthorityFixture.cs')
+    Write-Scratch 'Tests.cs' (Read-Source $SourceRoot 'tests/RatMazeAuthorityTests.cs')
+    Write-Scratch 'Wire.cs' (Read-Source $SourceRoot 'src/EtgMultiplayerRatMazeWire.cs')
+    foreach ($name in @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll', 'HarmonyXInterop.dll')) {
+        $target = Join-Path $Out $name
+        Copy-Item -LiteralPath (Join-Path $Game "BepInEx/core/$name") -Destination $target
+        $scratch.Add($target)
+    }
+    $variants = @([pscustomobject]@{ name = 'positive'; code = $product; floor = $floor; case = 'all'; negative = $false })
+    if ($IncludeMutations) {
+        $variants += [pscustomobject]@{ name = 'negative-client-authority';
+            code = $product.Replace('|| !plugin.IsClient;', '|| plugin.IsClient;'); floor = $floor; case = 'Authority'; negative = $true }
+        $variants += [pscustomobject]@{ name = 'negative-repeated-warp';
+            code = $product.Replace('if (ratMazeAppliedSequence == frame.Sequence) return true;', ''); floor = $floor; case = 'Replay'; negative = $true }
+        $variants += [pscustomobject]@{ name = 'negative-progress';
+            code = $product.Replace('RatMazeEntered.SetValue(ratMazeController, frame.Entered);', ''); floor = $floor; case = 'Replay'; negative = $true }
+        $variants += [pscustomobject]@{ name = 'negative-note-cache';
+            code = $product.Replace('__instance.ClearCache();', ''); floor = $floor; case = 'Notes'; negative = $true }
+        $variants += [pscustomobject]@{ name = 'negative-resume-answer'; code = $product;
+            floor = $floor.Replace('plugin.hostContinuationPending', 'false'); case = 'Resume'; negative = $true }
+        $variants += [pscustomobject]@{ name = 'negative-scene-length'; code = $product;
+            floor = $floor.Replace('|| data.Length < 28 + data[6]', ''); case = 'Shape'; negative = $true }
+    }
+    foreach ($variant in $variants) {
+        Write-Scratch 'Product.cs' $variant.code
+        Write-Scratch 'Floor.cs' ("using System; using System.Text; using Dungeonator; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { " + $variant.floor + ' } }')
+        $executable = Join-Path $Out ($variant.name + '.exe'); $scratch.Add($executable)
+        $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-',
+            '/r:System.dll', '/r:System.Core.dll', ('/r:' + (Join-Path $Out '0Harmony.dll')), ('/out:' + $executable))
+        foreach ($file in @('Native.cs', 'Fixture.cs', 'Tests.cs', 'Wire.cs', 'Product.cs', 'Floor.cs')) { $arguments += Join-Path $Out $file }
+        $entry = [ordered]@{ name = $variant.name; negative = $variant.negative; compileExit = $null; testExit = $null }
+        $report.cases.Add($entry)
+        $entry.compileExit = Run-Child (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') $arguments ($variant.name + '-compile.txt')
+        if ($entry.compileExit -ne 0) { throw "Compile failed: $($variant.name)" }
+        $entry.testExit = Run-Child $executable @($variant.case) ($variant.name + '-test.txt')
+        if (($variant.negative -and $entry.testExit -eq 0) -or (-not $variant.negative -and $entry.testExit -ne 0)) {
+            throw "Unexpected test result: $($variant.name)"
+        }
+    }
+    $report.status = 'PASS'; $exitCode = 0
+} catch {
+    $report.status = 'FAIL'; $report.error = $_.ToString()
+} finally {
+    try {
+        $directory = Get-Item -LiteralPath $Out
+        $ancestor = $directory
+        while ($null -ne $ancestor) {
+            if (($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Reparse cleanup ancestor.' }
+            $ancestor = $ancestor.Parent
+        }
+        if ((Get-Acl -LiteralPath $Out).Owner -ne $owner) { throw 'Output ownership changed.' }
+        $consumers = @(Get-CimInstance Win32_Process | Where-Object {
+            $running = $_
+            ($running.ExecutablePath -and $running.ExecutablePath.StartsWith($Out + '\', [StringComparison]::OrdinalIgnoreCase)) -or
+            ($running.CommandLine -and @($scratch | Where-Object {
+                $running.CommandLine.Contains($_, [StringComparison]::OrdinalIgnoreCase)
+            }).Count -gt 0)
+        })
+        if ($consumers.Count) { throw 'Active output consumer.' }
+        foreach ($path in $scratch) {
+            if (-not (Test-Path -LiteralPath $path)) { continue }
+            $item = Get-Item -LiteralPath $path
+            if ($item.DirectoryName -ne $directory.FullName -or (Get-Acl -LiteralPath $path).Owner -ne $owner
+                -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Unowned generated file: $path" }
+            Remove-Item -LiteralPath $path -Force
+        }
+        $report.cleanup = 'Generated native projection, binaries and dependencies removed; text results retained.'
+    } catch { $report.cleanup = 'BLOCKED: ' + $_.ToString() }
+    $json = $report | ConvertTo-Json -Depth 7
+    [IO.File]::WriteAllText((Join-Path $Out 'result.json'), $json, [Text.UTF8Encoding]::new($false))
+    Write-Output $json
+}
+exit $exitCode

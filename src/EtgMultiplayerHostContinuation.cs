@@ -735,6 +735,7 @@ namespace EtgMultiplayer
             }
             checkpointGenerationContext = null;
             clientHostResumeApplied = true;
+            if (!ApplyRatMazeBaseline()) return;
             CoopLife life;
             if (!coopLives.TryGetValue(mySlot, out life) || life.identity != participantId)
             {

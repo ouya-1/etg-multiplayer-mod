@@ -91,7 +91,8 @@ namespace EtgMultiplayer
         private long pastEnterLogged;
         private bool clientTeamEntryGranted, clientHostResumeRequired, clientHostResumePrepared, clientRecoveryRequired;
         private uint clientHostResumeCompletedEpoch, clientRecoveryCompletedEpoch, sessionEpoch;
-        private int myFloor, lastFollowedFloor, sessionSeedCache, blankTransactionCounter;
+        private int myFloor, lastFollowedFloor, sessionSeedCache, blankTransactionCounter, hostFloorCounter;
+        private bool RatMazeBaselineReady { get { return true; } }
         private byte mySlot, lastSentIdentity;
         private Guid participantId = new Guid("11111111-2222-3333-4444-555555555555");
         private Guid wireSessionId, localIncarnationId;
@@ -445,6 +446,11 @@ namespace EtgMultiplayer
             byte[] padded = new byte[packet.Length + 1]; Array.Copy(packet, padded, packet.Length);
             Check(!IsFloorDescriptorPacket(truncated) && !IsFloorDescriptorPacket(padded),
                 "rat descriptor rejects truncated and padded answers");
+            for (int length = 28; length < 28 + ResourcefulRatScene.Length; length++)
+            {
+                byte[] shortScene = new byte[length]; Array.Copy(packet, shortScene, length);
+                Check(!IsFloorDescriptorPacket(shortScene), "truncated scene rejects before decoding");
+            }
             byte[] old = new byte[packet.Length - RatSolutionBytes]; Array.Copy(packet, old, old.Length);
             Check(!IsFloorDescriptorPacket(old), "legacy 28+scene rat descriptor is not silently accepted");
             foreach (byte[] invalid in new[] { new byte[] { 1, 0, 0, 0, 0, 0 }, new byte[] { 3, 2, 4, 0, 2, 6 },
@@ -466,6 +472,9 @@ namespace EtgMultiplayer
             result = null;
             Check(!ResourcefulRatSolutionPrefix(ref result) && result != null
                 && result.Length == RatSolutionBytes, "client prefix still publishes during native generation");
+            client.IsClient = false; client.hostFloorCounter = 2; result = null;
+            Check(!ResourcefulRatSolutionPrefix(ref result) && result != null && result.Length == RatSolutionBytes,
+                "host also uses the saved descriptor answer during continuation generation");
             client = NewClient(); client.sessionStarted = true;
             client.currentFloorDescriptor = Descriptor();
             result = null;
