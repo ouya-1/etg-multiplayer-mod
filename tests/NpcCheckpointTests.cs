@@ -104,7 +104,7 @@ namespace EtgMultiplayer
                     "host checkpoint preserves Ark route alongside contribution evidence " + reset);
             }
             checkpoint.floor.scene = originalScene; checkpoint.floor.pastMode = checkpoint.floor.arkReset = 0;
-            Check(HostCheckpointFormat == 15, "host checkpoint format carries Ark, shortcut and Gun Soul fields");
+            Check(HostCheckpointFormat == 16, "host checkpoint format carries Ark, shortcut, Gun Soul and rat fields");
             for (byte shortcut = 1; shortcut <= 4; shortcut++)
                 foreach (bool first in new[] { false, true })
                 {

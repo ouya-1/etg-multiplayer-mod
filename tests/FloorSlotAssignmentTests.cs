@@ -13,6 +13,9 @@ namespace UnityEngine
 }
 public class PlayerController
 {
+    public sealed class Health { public bool IsAlive = true; }
+    public Health healthHaver = new Health();
+    public bool IsGhost;
     public readonly HashSet<string> Locks = new HashSet<string>();
     public void SetInputOverride(string key) { Locks.Add(key); }
     public void ClearInputOverride(string key) { Locks.Remove(key); }
@@ -25,17 +28,29 @@ public class GameManager
 {
     public static GameManager Instance;
     public static bool HasInstance { get { return Instance != null; } }
+    public enum GameMode { NORMAL, SHORTCUT, BOSSRUSH, SUPERBOSSRUSH }
+    public static bool IsCoopPast, IsGunslingerPast;
     public PlayerController PrimaryPlayer = new PlayerController();
     public readonly List<GameLevelDefinition> dungeonFloors = new List<GameLevelDefinition>();
+    public string InjectedLevelName;
+    public GameMode CurrentGameMode;
+    public byte LastShortcutFloorLoaded;
+    public bool IsLoadingFirstShortcutFloor;
     private int nextLevelIndex;
     public bool IsLoadingLevel, IsFoyer, InputReady;
     public string QueuedScene, LoadedScene;
     public int QueuedNext, LoadedNext, NativeLoads;
     public void SetNextLevelIndex(int index) { nextLevelIndex = index; }
+    public int ReadNextLevelIndex() { return nextLevelIndex; }
     public GameLevelDefinition GetLevelDefinitionFromName(string scene)
     {
         return new GameLevelDefinition { dungeonSceneName = scene, dungeonPrefabPath = "fixture-prefab" };
     }
+    public static Dungeonator.DungeonData.Direction[] RatNative = { Dungeonator.DungeonData.Direction.NORTH,
+        Dungeonator.DungeonData.Direction.EAST, Dungeonator.DungeonData.Direction.SOUTH,
+        Dungeonator.DungeonData.Direction.NORTH, Dungeonator.DungeonData.Direction.EAST,
+        Dungeonator.DungeonData.Direction.WEST };
+    public static Dungeonator.DungeonData.Direction[] GetResourcefulRatSolution() { return RatNative; }
     public void BeginLoad(string scene)
     {
         NativeLoads++; IsLoadingLevel = true; InputReady = false;
@@ -46,6 +61,13 @@ public class GameManager
         LoadedScene = QueuedScene; LoadedNext = QueuedNext;
         QueuedScene = null; IsLoadingLevel = false;
         // The native input gate remains closed until the case explicitly opens it.
+    }
+}
+namespace Dungeonator
+{
+    public class DungeonData
+    {
+        public enum Direction { NORTH, NORTHEAST, EAST, SOUTHEAST, SOUTH, SOUTHWEST, WEST, NORTHWEST }
     }
 }
 namespace EtgMultiplayer
@@ -63,6 +85,8 @@ namespace EtgMultiplayer
             public bool Equals(PeerHandle other) { return id == other.id; }
         }
         private bool IsClient = true, sessionStarted, hosting, clonePreparationPending;
+        private static EtgMultiplayerPlugin FixtureInstance;
+        private static EtgMultiplayerPlugin Instance { get { return FixtureInstance; } }
         private bool followingHostLoad, pendingStartSeen, pendingFoyerRestart, generationAssemblyOpen;
         private long pastEnterLogged;
         private bool clientTeamEntryGranted, clientHostResumeRequired, clientHostResumePrepared, clientRecoveryRequired;
@@ -76,6 +100,10 @@ namespace EtgMultiplayer
         private PeerHandle manualPeer = new PeerHandle { id = 1 };
         private object pendingClientJournal;
         private float followLoadTimer;
+        private bool clientRecoveryApplied;
+        private bool localDowned, clientRecoveryArkFactoryReset;
+        private Guid runId, runBranchId;
+        private void ResetIncomeState() { }
         private int clientGenAuthorityWaitStartFloor = -1;
         private float clientGenAuthorityWaitStartAt;
         private string linkError;
@@ -141,7 +169,8 @@ namespace EtgMultiplayer
         {
             public static int Count(byte mask) { return 2; }
         }
-        private static bool IsPastScene(string scene) { return false; }
+        private static readonly string[] PastSceneNames = { };
+        private static void ResetArkPlayer(PlayerController player, byte reset) { }
         private static bool FloorAlreadyStandsHere(FloorDescriptor floor)
         {
             GameManager gm = GameManager.Instance;
@@ -179,12 +208,23 @@ namespace EtgMultiplayer
         private static void Clock(float time) { Time.realtimeSinceStartup = Time.unscaledTime = time; }
         private static EtgMultiplayerPlugin NewClient()
         {
-            Clock(0); GameManager.Instance = new GameManager(); return new EtgMultiplayerPlugin();
+            Clock(0); GameManager.Instance = new GameManager();
+            FixtureInstance = new EtgMultiplayerPlugin();
+            return FixtureInstance;
         }
         private static FloorDescriptor Descriptor(int generation = 1, uint epoch = 42)
         {
             return new FloorDescriptor { epoch = epoch, generation = generation, seed = 123 + generation,
                 nextIndex = generation + 1, scene = generation == 1 ? "tt_castle" : generation == 2 ? "tt5" : "tt_mines" };
+        }
+        private static byte[] RatSolution()
+        {
+            return new byte[] { 0, 2, 4, 0, 2, 6 };
+        }
+        private static FloorDescriptor RatDescriptor(int generation = 2, uint epoch = 42, byte[] solution = null)
+        {
+            return new FloorDescriptor { epoch = epoch, generation = generation, seed = 123 + generation,
+                nextIndex = 3, scene = ResourcefulRatScene, ratSolution = solution ?? RatSolution() };
         }
         private void ReceiveDescriptor(FloorDescriptor floor) { AcceptFloorDescriptor(BuildFloorDescriptor(floor)); }
         private byte[] Slot(byte slot = 1, Guid? wire = null, uint binding = 7, Guid? identity = null)
@@ -387,11 +427,54 @@ namespace EtgMultiplayer
             Check(p.ClientFloorWaitMatches() && p.sessionEpoch == 43 && p.myFloor == 1 && p.clientFloorWaitStartedAt == 220,
                 "new epoch keeps its actual reset and new waiter semantics");
         }
+        private static void RatSolutionRouting()
+        {
+            GameManager manager = GameManager.Instance;
+            manager.dungeonFloors.Add(new GameLevelDefinition { dungeonSceneName = "tt_castle", dungeonPrefabPath = "p" });
+            manager.dungeonFloors.Add(new GameLevelDefinition { dungeonSceneName = ResourcefulRatScene, dungeonPrefabPath = "p" });
+            byte[] captured = CaptureRatSolution();
+            Check(captured != null && RatSolutionMatches(captured, RatSolution())
+                && captured.Length == RatSolutionBytes, "host capture accepts the native six directions");
+            byte[] packet = BuildFloorDescriptor(RatDescriptor());
+            Check(packet.Length == 28 + ResourcefulRatScene.Length + RatSolutionBytes
+                && IsFloorDescriptorPacket(packet) && BitConverter.ToUInt32(packet, 0) == Magic
+                && packet[4] == MsgFloorDescriptor, "rat descriptor carries exactly six appended answer bytes");
+            Check(IsFloorDescriptorPacket(BuildFloorDescriptor(Descriptor())) && BuildFloorDescriptor(Descriptor()).Length == 28 + "tt_castle".Length,
+                "ordinary descriptor keeps its original length and admission");
+            byte[] truncated = new byte[packet.Length - 1]; Array.Copy(packet, truncated, truncated.Length);
+            byte[] padded = new byte[packet.Length + 1]; Array.Copy(packet, padded, packet.Length);
+            Check(!IsFloorDescriptorPacket(truncated) && !IsFloorDescriptorPacket(padded),
+                "rat descriptor rejects truncated and padded answers");
+            byte[] old = new byte[packet.Length - RatSolutionBytes]; Array.Copy(packet, old, old.Length);
+            Check(!IsFloorDescriptorPacket(old), "legacy 28+scene rat descriptor is not silently accepted");
+            foreach (byte[] invalid in new[] { new byte[] { 1, 0, 0, 0, 0, 0 }, new byte[] { 3, 2, 4, 0, 2, 6 },
+                new byte[] { 6, 0, 0, 0, 0, 0 }, new byte[5], new byte[7] })
+                Check(!ValidRatSolution(invalid), "invalid maze solution rejected: " + string.Join(",", invalid));
+            EtgMultiplayerPlugin client = NewClient();
+            client.sessionStarted = true; client.myFloor = 2;
+            client.currentFloorDescriptor = RatDescriptor();
+            Dungeonator.DungeonData.Direction[] result = null;
+            Check(!ResourcefulRatSolutionPrefix(ref result) && result != null
+                && result.Length == RatSolutionBytes && (byte)result[0] == 0 && (byte)result[5] == 6,
+                "client prefix publishes the host's answer for the current rat floor");
+            client.myFloor = 1;
+            result = null;
+            Check(ResourcefulRatSolutionPrefix(ref result) && result == null,
+                "client prefix leaves the native answer outside the current rat floor");
+            client = NewClient(); client.sessionStarted = true;
+            client.currentFloorDescriptor = Descriptor();
+            result = null;
+            Check(ResourcefulRatSolutionPrefix(ref result) && result == null,
+                "client prefix leaves ordinary floors untouched");
+            Check(RatSolutionMatches(RatSolution(), RatSolution()) && !RatSolutionMatches(RatSolution(), null)
+                && !RatSolutionMatches(RatSolution(), new byte[5]), "solution identity comparison is exact");
+        }
         public static int Main()
         {
             Case("normal", NormalOrder); Case("descriptor-first", DescriptorFirst); Case("admission-deadline", AdmissionDeadline);
             Case("native-in-progress", NativeInProgress); Case("failed-before-assignment", FailedBeforeAssignment);
             Case("later-assignments", LaterAssignments); Case("identity-gates", ExistingIdentityGates); Case("reset-new-floor", ResetAndNewFloor);
+            Case("rat-solution", RatSolutionRouting);
             Console.WriteLine("FLOOR-SLOT checks=" + checks + " failures=" + failures
                 + " actualSlotAssignBranch=true actualFloorWaitTick=true nativeUnityExecution=false boundaryStubs=true");
             return failures == 0 ? 0 : 1;
