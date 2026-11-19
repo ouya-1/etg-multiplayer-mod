@@ -1,14 +1,27 @@
 #requires -Version 7.0
-param([Parameter(Mandatory)][string]$OutputDirectory, [string]$GameDirectory)
+param([Parameter(Mandatory)][string]$OutputDirectory, [string]$GameDirectory,
+    [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'), [switch]$ExpectIdleFailure)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $output = [IO.Path]::GetFullPath($OutputDirectory)
+$sourceRoot = (Resolve-Path -LiteralPath $SourceDirectory).Path
+if (Test-Path -LiteralPath (Join-Path $sourceRoot 'src')) { $sourceRoot = Join-Path $sourceRoot 'src' }
+$tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
+if ([IO.Path]::GetDirectoryName($output) -ine $tempRoot) { throw 'Output must be a direct TEMP child.' }
+for ($ancestor = $tempRoot; $ancestor; $ancestor = Split-Path -Parent $ancestor) {
+    if ((Get-Item -LiteralPath $ancestor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse output ancestor.' }
+}
 if (Test-Path -LiteralPath $output) { throw 'Output directory must be fresh' }
 $null = New-Item -ItemType Directory -Path $output
+$owner = (Get-Acl -LiteralPath $output).Owner
+Write-Output "CHALLENGE_SNAPSHOT_OUTPUT $output"
+$extracted = Join-Path $output 'ActualChallengeRoomSnapshotMethods.cs'
+$executable = Join-Path $output 'ChallengeRoomSnapshotTests.exe'
+try {
 
-$roomsSource = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerChallengeRooms.cs'))
-$transportSource = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerChallengeRoomTransport.cs'))
-$consumerSource = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerChallengeConsumers.cs'))
+$roomsSource = [IO.File]::ReadAllText((Join-Path $sourceRoot 'EtgMultiplayerChallengeRooms.cs'))
+$transportSource = [IO.File]::ReadAllText((Join-Path $sourceRoot 'EtgMultiplayerChallengeRoomTransport.cs'))
+$consumerSource = [IO.File]::ReadAllText((Join-Path $sourceRoot 'EtgMultiplayerChallengeConsumers.cs'))
 
 function Get-MethodText([string]$source, [string]$startMarker, [string]$endMarker) {
     $start = $source.IndexOf($startMarker, [StringComparison]::Ordinal)
@@ -36,10 +49,20 @@ $methods = @(
     (Get-MethodText $roomsSource '        private ChallengeRoomGroup CreateRoomChallengeGroup(' '        private void StopRoomChallengeGroup('),
     (Get-MethodText $roomsSource '        private void StopRoomChallengeGroup(' '        private void SetLocalRoomChallenge('),
     (Get-MethodText $roomsSource '        private void SetLocalRoomChallenge(' '        private void TickNetworkChallengeRooms('),
+    (Get-MethodText $roomsSource '        private void ClearNetworkChallengeRooms(' '        public static bool RoomChallengeManagerStartPrefix('),
     (Get-MethodText $transportSource '        private void BroadcastRoomChallengeSnapshot(' '        private void HandleRoomChallengePacket('),
     (Get-MethodText $transportSource '        private void HandleRoomChallengePacket(' '        private void HandleClientRoomChallengePacket('),
     (Get-MethodText $consumerSource '        private void ApplyRoomChallengeConsumerState(' '        public static bool RoomChallengeCursePotStartPrefix(')
 ) -join "`n"
+$recovery = [IO.File]::ReadAllText((Join-Path $sourceRoot 'EtgMultiplayerRecoveryState.cs'))
+foreach ($name in @('recoveryChallengeNoneKnown', 'recoveryChallengeChangeDepth', 'CaptureRecoveryChallengeMode',
+    'InvalidateRecoveryChallengeMode', 'RecoveryChallengeChangeBegin', 'RecoveryChallengeChangeFinished', 'RecoveryChallengeSceneLoaded')) {
+    $pattern = if ($name.StartsWith('recoveryChallenge')) { '(?m)^        private static (bool|int) ' + $name + ';' }
+        else { '(?s)        private static [^\r\n]+ ' + $name + '\([^\r\n]*\)\s*\{.*?\r?\n        \}' }
+    $member = [regex]::Match($recovery, $pattern)
+    if (-not $member.Success) { throw "Recovery member missing: $name" }
+    $methods += "`n" + $member.Value
+}
 
 $extracted = Join-Path $output 'ActualChallengeRoomSnapshotMethods.cs'
 $generated = "using System; using System.Collections; using System.Collections.Generic; using System.Reflection; using Dungeonator; using HarmonyLib; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + $methods + "`n}}"
@@ -47,15 +70,21 @@ $generated = "using System; using System.Collections; using System.Collections.G
 
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $executable = Join-Path $output 'ChallengeRoomSnapshotTests.exe'
-$wire = Join-Path $project 'src/EtgMultiplayerChallengeRoomWire.cs'
+$wire = Join-Path $sourceRoot 'EtgMultiplayerChallengeRoomWire.cs'
 $fixture = Join-Path $PSScriptRoot 'ChallengeRoomSnapshotTests.cs'
 & $compiler -nologo -codepage:65001 -utf8output -langversion:5 "-out:$executable" `
     $extracted $wire $fixture
 if ($LASTEXITCODE -ne 0) { throw 'Challenge room snapshot fixture compile failed' }
 
 $result = @(& $executable)
+$testExit = $LASTEXITCODE
 $result | Write-Output
-if ($LASTEXITCODE -ne 0) { throw 'Challenge room snapshot fixture failed' }
+$result | Set-Content -LiteralPath (Join-Path $output 'test.log') -Encoding utf8
+$expectedExit = if ($ExpectIdleFailure) { 1 } else { 0 }
+$expectedFailures = if ($ExpectIdleFailure) { 2 } else { 0 }
+if ($testExit -ne $expectedExit -or @($result | Where-Object { $_ -match "^CHALLENGE_ROOM_SNAPSHOT checks=\d+ scenarios=7 failures=$expectedFailures native=false$" }).Count -ne 1) {
+    throw 'Snapshot result did not match expected idle regression.'
+}
 $summary = $result | Where-Object { $_ -like 'CHALLENGE_ROOM_SNAPSHOT *' } | Select-Object -Last 1
 if (-not $summary) { throw 'Challenge room snapshot summary missing' }
 
@@ -181,4 +210,23 @@ Write-Output "CHALLENGE_ROOM_NATIVE_METADATA selectionSites=$($instantiates.Coun
     nativeRuntime = 'unverified'
 } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8
 Write-Output "RESULT_FILE=$(Join-Path $output 'result.json')"
+} finally {
+    for ($ancestor = $output; $ancestor; $ancestor = Split-Path -Parent $ancestor) {
+        if ((Get-Item -LiteralPath $ancestor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Cleanup reparse ancestor.' }
+    }
+    if ((Get-Acl -LiteralPath $output).Owner -ne $owner) { throw 'Output owner changed.' }
+    $active = @(Get-CimInstance Win32_Process | Where-Object {
+        $_.ProcessId -ne $PID -and ($_.ExecutablePath -like "$output\*" -or ($_.CommandLine -and $_.CommandLine.Contains($output)))
+    })
+    if ($active.Count) { throw 'Output has an active consumer.' }
+    foreach ($path in @($extracted, $executable)) {
+        if (Test-Path -LiteralPath $path) {
+            if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($path)) -ine $output -or
+                ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                (Get-Acl -LiteralPath $path).Owner -ne $owner) { throw 'Generated output ownership changed.' }
+            Remove-Item -LiteralPath $path -Force
+        }
+    }
+    Write-Output 'CHALLENGE_SNAPSHOT_CLEANUP removed owned generated source/executable; retained results'
+}
 exit 0

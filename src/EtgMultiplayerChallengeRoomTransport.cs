@@ -31,7 +31,7 @@ namespace EtgMultiplayer
                 });
             }
             BroadcastWorldPacket(ChallengeRoomWire.WriteSnapshot(++challengeSnapshotSequence,
-                (byte)ChallengeManager.ChallengeModeType, records));
+                (byte)CaptureRecoveryChallengeMode(), records));
         }
 
         private void HandleRoomChallengePacket(byte[] packet)
@@ -64,12 +64,12 @@ namespace EtgMultiplayer
             uint snapshot = BitConverter.ToUInt32(packet, 8);
             if (snapshot <= receivedChallengeSnapshot) return;
             if (packet[7] == (byte)ChallengeModeType.None) receivedChallengeSnapshot = snapshot;
-            if (ChallengeManager.ChallengeModeType != (ChallengeModeType)packet[7])
+            if (CaptureRecoveryChallengeMode() != packet[7])
             {
                 ChallengeManager.ChallengeModeType = (ChallengeModeType)packet[7];
                 return;
             }
-            ChallengeManager root = ChallengeManager.Instance;
+            ChallengeManager root = packet[7] == (byte)ChallengeModeType.None ? null : ChallengeManager.Instance;
             if (root == null)
             {
                 if (packet[7] == 0) ClearNetworkChallengeRooms();

@@ -450,7 +450,8 @@ namespace EtgMultiplayer
         {
             if (!sessionStarted || !CanCreateEnemyDummies()) return;
             GameManager manager = GameManager.Instance;
-            ChallengeManager root = ChallengeManager.Instance;
+            ChallengeManager root = CaptureRecoveryChallengeMode() == (int)ChallengeModeType.None
+                ? null : ChallengeManager.Instance;
             if (!IsClient && root != null && root.ChallengeMode == ChallengeModeType.GunslingKingTemporary
                 && root.GunslingTargetRoom != null
                 && !root.GunslingTargetRoom.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear))
@@ -467,7 +468,7 @@ namespace EtgMultiplayer
                     SetLocalRoomChallenge(group, IsLivingLocalRoomOccupant(manager.PrimaryPlayer)
                         && manager.PrimaryPlayer.CurrentRoom == group.Room);
             }
-            else
+            else if (root != null || challengeRoomGroups.Count != 0)
             {
                 Dictionary<RoomHandler, List<ChallengeParticipant>> occupied = new Dictionary<RoomHandler, List<ChallengeParticipant>>();
                 foreach (PlayerController player in manager.AllPlayers)
@@ -557,6 +558,9 @@ namespace EtgMultiplayer
                 foreach (ChallengeRoomGroup group in challengeRoomGroups.Values)
                     if (!group.ForceStopped) SetLocalRoomChallenge(group, IsLivingLocalRoomOccupant(manager.PrimaryPlayer)
                         && manager.PrimaryPlayer.CurrentRoom == group.Room);
+            }
+            if (!IsClient)
+            {
                 challengeSnapshotTimer -= dt;
                 if (challengeSnapshotTimer <= 0f)
                 {

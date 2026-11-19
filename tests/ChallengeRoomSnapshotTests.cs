@@ -259,10 +259,33 @@ public class ZoneControlChallengeModifier : ChallengeModifier
     private float m_timeElapsed;
 }
 
+namespace UnityEngine.SceneManagement
+{
+    public struct Scene { }
+    public enum LoadSceneMode { Single, Additive }
+}
+
 public class ChallengeManager : UnityEngine.FakeComponent
 {
-    public static ChallengeManager Instance;
-    public static ChallengeModeType ChallengeModeType;
+    private static ChallengeManager instance;
+    private static ChallengeModeType mode;
+    public static int SceneSearches;
+    public static ChallengeManager Instance
+    {
+        get { if (instance == null) SceneSearches++; return instance; }
+        set { instance = value; EtgMultiplayer.EtgMultiplayerPlugin.NativeChallengeBoundary(); }
+    }
+    public static ChallengeModeType ChallengeModeType
+    {
+        get { ChallengeManager current = Instance; return current == null ? ChallengeModeType.None : mode; }
+        set
+        {
+            EtgMultiplayer.EtgMultiplayerPlugin.NativeChallengeChangeBegin();
+            mode = value;
+            if (value == ChallengeModeType.None) instance = null;
+            EtgMultiplayer.EtgMultiplayerPlugin.NativeChallengeChangeFinished();
+        }
+    }
     public ChallengeModeType ChallengeMode;
     public RoomHandler GunslingTargetRoom;
     public object FloorData = new List<ChallengeFloorData>();
@@ -449,6 +472,16 @@ namespace EtgMultiplayer
             AccessTools.Field(typeof(ZoneControlChallengeModifier), "m_boxField");
         private readonly Dictionary<int, uint> challengeWaveSequences = new Dictionary<int, uint>();
         private float challengeSnapshotTimer;
+        private float challengeProfileTimer;
+        private uint challengeWorldEventSequence, challengeOwnerSequence;
+        private readonly Dictionary<int, object> challengeOwnerProfiles = new Dictionary<int, object>();
+        private readonly Dictionary<object, RoomHandler> challengeBossRooms = new Dictionary<object, RoomHandler>();
+        public static void NativeChallengeBoundary() { InvalidateRecoveryChallengeMode(); }
+        public static void NativeChallengeChangeBegin() { RecoveryChallengeChangeBegin(); }
+        public static void NativeChallengeChangeFinished() { RecoveryChallengeChangeFinished(null); }
+        private void ClearNetworkAdrenaline() { }
+        private void ClearAllCircleBurstChallenge() { }
+        private void ClearChallengeFriendlyFire() { }
 
         private static int NetworkRoomKey(IntVector2 origin)
         {
@@ -487,11 +520,6 @@ namespace EtgMultiplayer
         private void ClearCircleBurstChallenge(ChallengeRoomGroup group)
         {
             circleClearCalls++;
-        }
-
-        private void ClearNetworkChallengeRooms()
-        {
-            challengeRoomGroups.Clear();
         }
 
         private void ReleaseRoomChallengeConsumerLocalState(ChallengeRoomGroup group)
@@ -802,6 +830,37 @@ namespace EtgMultiplayer
                 "late Gunsling target snapshot started another room");
         }
 
+        private static int idleFailures;
+        private static void TestNoneSnapshotSearches()
+        {
+            ChallengeManager root = Root(ChallengeModeType.ChallengeMode, new ChallengeModifier());
+            RoomHandler room = Room(110);
+            EtgMultiplayerPlugin client = Client(root, ChallengeModeType.ChallengeMode, room);
+            ChallengeRoomGroup group = Group(client, room, root, 1, new ChallengeModifier());
+            byte[] end = ChallengeRoomWire.WriteSnapshot(1, 0, new ChallengeRoomWire.GroupRecord[0]);
+            client.HandleRoomChallengePacket(end);
+            client.HandleRoomChallengePacket(ChallengeRoomWire.WriteSnapshot(2, 0, new ChallengeRoomWire.GroupRecord[0]));
+            Check(client.challengeRoomGroups.Count == 0 && group.Bindings.Count == 0 && client.stopBoundCalls == 1,
+                "None transition runs actual group cleanup");
+            Check(client.receivedChallengeSnapshot == 2, "None snapshot advances receive watermark");
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin();
+            CaptureRecoveryChallengeMode();
+            int beforeSend = ChallengeManager.SceneSearches;
+            for (int iteration = 0; iteration < 100; iteration++) host.BroadcastRoomChallengeSnapshot();
+            int sendSearches = ChallengeManager.SceneSearches - beforeSend;
+            int beforeReceive = ChallengeManager.SceneSearches;
+            for (uint sequence = 3; sequence < 103; sequence++)
+                client.HandleRoomChallengePacket(ChallengeRoomWire.WriteSnapshot(sequence, 0, new ChallengeRoomWire.GroupRecord[0]));
+            int receiveSearches = ChallengeManager.SceneSearches - beforeReceive;
+            checks += 2;
+            if (sendSearches != 0) { idleFailures++; Console.WriteLine("FAIL idle None-snapshot-send-searches"); }
+            if (receiveSearches != 0) { idleFailures++; Console.WriteLine("FAIL idle None-snapshot-receive-searches"); }
+            Check(host.broadcasts.Count == 100 && host.broadcasts[99][7] == 0 && host.broadcasts[99][6] == 0,
+                "None end snapshots retain empty payload");
+            Check(client.receivedChallengeSnapshot == 102, "repeated None snapshots retain ordering");
+            Console.WriteLine("CHALLENGE_SNAPSHOT_IDLE sends=100 sendSearches={0} receives=100 receiveSearches={1}", sendSearches, receiveSearches);
+        }
+
         public static int Main()
         {
             TestRepeatedSnapshotAndZone();
@@ -810,9 +869,10 @@ namespace EtgMultiplayer
             TestLateCatalogRebuild();
             TestLocalRulesOnly();
             TestGunslingTargetLateSnapshot();
+            TestNoneSnapshotSearches();
             Console.WriteLine("CHALLENGE_ROOM_SNAPSHOT checks=" + checks
-                + " scenarios=6 failures=0 native=false");
-            return 0;
+                + " scenarios=7 failures=" + idleFailures + " native=false");
+            return idleFailures == 0 ? 0 : 1;
         }
     }
 }
