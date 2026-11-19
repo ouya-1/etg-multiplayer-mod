@@ -1,3 +1,359 @@
+#if REFLECTION_REPLICA_CACHE
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private bool IsClient = true, hosting, sessionStarted = true;
+        private Guid wireSessionId = Guid.NewGuid();
+        private byte mySlot = 1;
+        private int myFloor = 1;
+        private readonly Dictionary<uint, NetworkProjectile> remoteProjectiles = new Dictionary<uint, NetworkProjectile>();
+        private readonly Dictionary<uint, NetworkProjectile> pendingProjectiles = new Dictionary<uint, NetworkProjectile>();
+        private readonly Dictionary<uint, NetworkProjectile> preparedProjectiles = new Dictionary<uint, NetworkProjectile>();
+        private readonly Dictionary<Projectile, uint> remoteProjectileIds = new Dictionary<Projectile, uint>();
+        private readonly HashSet<uint> removedProjectileIds = new HashSet<uint>();
+        private readonly HashSet<Projectile> quarantined = new HashSet<Projectile>();
+        private long reflectionSnapshotsRejected, reflectionSnapshotsApplied, reflectionReplicaAuthorityReasserted;
+        private long reflectionReplicaMotionRestored, reflectionReplicaMotionSkipped;
+        private long reflectionReplicaComponentsRestored, reflectionReplicaComponentsRejected, projectileUnknownRemovals;
+        private static readonly FieldInfo projectileTrailStoppingField = typeof(ProjectileTrailRendererController)
+            .GetField("isStopping", BindingFlags.Instance | BindingFlags.NonPublic);
+        private int logs, pooled;
+        private readonly BirthLedgerFixture birthGroupLedger = new BirthLedgerFixture();
+        private sealed class BirthLedgerFixture
+        {
+            internal void NoteReleased(uint group, uint id, float now) { }
+            internal void NoteCommitTombstoned(uint group, uint id, float now) { }
+        }
+        private uint LocalOriginBinding() { return 19; }
+        private bool NativeReflectionQuarantined(Projectile projectile) { return quarantined.Contains(projectile); }
+        private void LogBoth(string message) { logs++; }
+        private void ApplyMeduziProjectileVisual(uint id, Projectile projectile) { }
+        private void CaptureMeduziProjectileVisual(uint id, Projectile projectile) { }
+        private void ReplayPreparedRemoteProjectileTerminal(uint id, NetworkProjectile state, byte effects) { }
+        private void AbandonPreparedProjectile(NetworkProjectile state, bool value) { }
+        private void RetireMineFlayerTrail(uint id) { }
+        private void ForgetMeduziProjectileVisual(uint id) { }
+        private void PerfDangerTerminal(double elapsed) { }
+        private void RememberClientReflectionProjection(Projectile projectile, uint id) { }
+        private void StopRemoteProjectilePresentation(Projectile projectile, bool tombstone, byte effects) { }
+        private void RestoreReusedComponentState(Projectile projectile) { }
+        private bool TryReturnProjectileToPool(Projectile projectile) { pooled++; return true; }
+
+        private sealed class CacheScene
+        {
+            internal EtgMultiplayerPlugin Plugin;
+            internal NetworkProjectile State;
+            internal ProjectileReflectionDeliveryRoute Route;
+            internal ProjectileReflectionReplicaState Snapshot;
+        }
+
+        private static Projectile CacheProjectile(bool agunim)
+        {
+            Projectile projectile = new Projectile();
+            if (agunim) projectile.agunimComponents = new[] { new AgunimReflectProjectile() };
+            return projectile;
+        }
+
+        private static CacheScene CacheSceneNew(bool agunim, bool pending = false)
+        {
+            CacheScene scene = new CacheScene { Plugin = new EtgMultiplayerPlugin() };
+            Guid authority = Guid.NewGuid();
+            scene.Route = new ProjectileReflectionDeliveryRoute(scene.Plugin.wireSessionId, Guid.NewGuid(), authority,
+                1, Guid.NewGuid(), new ProjectileReflectionParticipant(1, Guid.NewGuid(), 19),
+                new ProjectileReflectionParticipant(0, authority, 7));
+            scene.State = new NetworkProjectile { id = 7, sequence = 9, projectile = pending ? null : CacheProjectile(agunim) };
+            if (pending) scene.Plugin.pendingProjectiles.Add(scene.State.id, scene.State);
+            else
+            {
+                scene.Plugin.remoteProjectiles.Add(scene.State.id, scene.State);
+                scene.Plugin.remoteProjectileIds.Add(scene.State.projectile, scene.State.id);
+            }
+            scene.Snapshot = CacheSnapshot(scene, 1, 10, 30f, agunim);
+            return scene;
+        }
+
+        private static ProjectileReflectionReplicaState CacheSnapshot(CacheScene scene, ulong version, uint sequence,
+            float speed, bool agunim)
+        {
+            ProjectileReflectionObservation observation = new ProjectileReflectionObservation {
+                X = 7, Y = 8, Z = -1, DirectionX = 0.6f, DirectionY = -0.8f,
+                VelocityX = 18, VelocityY = -24, LastVelocityX = 17, LastVelocityY = -23,
+                Speed = speed, Damage = speed * 2, Angle = 45, AdditionalScale = 2,
+                ScaleX = 2, ScaleY = 3, ScaleZ = 1, SpriteId = 3,
+                PlayerCollision = false, EnemyCollision = true, ProjectileCollision = true, Black = true
+            };
+            ProjectileReflectionAgunimState componentState = null;
+            if (agunim)
+            {
+                Projectile source = CacheProjectile(true);
+                source.agunimComponents[0].TestPlayerReflects = 2;
+                source.spriteAnimator.OverrideTimeScale = 2.25f;
+                CacheRequire(ProjectileReflectionAgunimNative.TryCapture(source, out componentState), "capture Agunim");
+            }
+            ProjectileReflectionLease lease = new ProjectileReflectionLease(scene.Route.WireSession, scene.Route.Branch,
+                scene.Route.AuthorityIncarnation, scene.Route.Floor, scene.State.id, version);
+            ProjectileReflectionReplicaState snapshot = ProjectileReflectionReplicaState.Create(lease, scene.Route.Remote,
+                sequence, ProjectileReflectionStateCodec.Encode(lease, observation, componentState));
+            CacheRequire(snapshot != null, "real codec rejected the input");
+            return snapshot;
+        }
+
+        private static void CacheRequire(bool condition, string message)
+        {
+            if (!condition) throw new InvalidOperationException(message);
+        }
+
+        private static void CacheApply(CacheScene scene)
+        {
+            CacheRequire(scene.Plugin.ApplyProjectileReflectionSnapshot(scene.Snapshot, scene.Route), "snapshot retained");
+        }
+
+        private static bool CacheFlags(Projectile projectile)
+        {
+            return !projectile.collidesWithPlayer && projectile.collidesWithEnemies
+                && projectile.collidesWithProjectiles && projectile.IsBlackBullet;
+        }
+
+        private static void ClearCacheFlags(Projectile projectile)
+        {
+            projectile.collidesWithPlayer = true;
+            projectile.collidesWithEnemies = false;
+            projectile.collidesWithProjectiles = false;
+            projectile.IsBlackBullet = false;
+        }
+
+        private static void CacheAllocation(bool agunim, uint worldSequence)
+        {
+            CacheScene scene = CacheSceneNew(agunim);
+            CacheApply(scene);
+            scene.State.sequence = worldSequence;
+            MethodInfo counter = typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes);
+            CacheRequire(counter != null, "allocation counter unavailable");
+            Func<long> allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>), counter);
+            for (int frame = 0; frame < 30; frame++) scene.Plugin.ApplyProjectileVisual(scene.State);
+            long start = allocated();
+            for (int frame = 0; frame < 300; frame++) scene.Plugin.ApplyProjectileVisual(scene.State);
+            long bytes = allocated() - start;
+            Console.WriteLine("ALLOCATION agunim=" + agunim + " world=" + worldSequence + " frames=300 bytes=" + bytes);
+            CacheRequire(scene.Plugin.reflectionReplicaComponentsRestored == 1, "components restored more than once");
+            CacheRequire(bytes == 0, "repeated presentation allocated " + bytes + " bytes");
+        }
+
+        private static void CacheWorldSequence(uint sequence)
+        {
+            CacheScene scene = CacheSceneNew(true);
+            CacheApply(scene);
+            scene.State.sequence = sequence;
+            Projectile projectile = scene.State.projectile;
+            projectile.Speed = 99;
+            projectile.agunimComponents[0].TestPlayerReflects = 3;
+            projectile.spriteAnimator.OverrideTimeScale = 9;
+            long reasserted = scene.Plugin.reflectionReplicaAuthorityReasserted;
+            for (int frame = 0; frame < 300; frame++)
+            {
+                ClearCacheFlags(projectile);
+                scene.Plugin.ApplyProjectileReflectionComponents(scene.State);
+                CacheRequire(CacheFlags(projectile) == (sequence <= 10), "world sequence reassertion changed");
+            }
+            CacheRequire(projectile.Speed == 99 && projectile.agunimComponents[0].TestPlayerReflects == 3
+                && projectile.spriteAnimator.OverrideTimeScale == 9, "component/motion restored on another frame");
+            CacheRequire(scene.Plugin.reflectionReplicaComponentsRestored == 1
+                && scene.Plugin.reflectionReplicaAuthorityReasserted - reasserted == (sequence <= 10 ? 300 : 0),
+                "restore/reassert counters changed");
+        }
+
+        public static int RunReplicaCacheTests()
+        {
+            List<KeyValuePair<string, Action>> cases = new List<KeyValuePair<string, Action>>();
+            foreach (bool agunim in new[] { false, true })
+            {
+                bool component = agunim;
+                foreach (uint sequence in new uint[] { 9, 10, 11 })
+                {
+                    uint selectedSequence = sequence;
+                    cases.Add(new KeyValuePair<string, Action>("allocation-300-" + agunim + "-world" + sequence,
+                        delegate { CacheAllocation(component, selectedSequence); }));
+                }
+            }
+            foreach (uint sequence in new uint[] { 9, 10, 11 })
+            {
+                uint selectedSequence = sequence;
+                cases.Add(new KeyValuePair<string, Action>("scalar-reassert-world" + sequence,
+                    delegate { CacheWorldSequence(selectedSequence); }));
+            }
+            cases.Add(new KeyValuePair<string, Action>("decoder-public-independent-and-allocation-control", delegate {
+                CacheScene scene = CacheSceneNew(true);
+                ProjectileReflectionObservation first, second;
+                ProjectileReflectionAgunimState firstAgunim, secondAgunim;
+                CacheRequire(scene.Snapshot.TryRead(out first, out firstAgunim), "first decoder read");
+                first.Speed = 999; first.Black = false; first.PlayerCollision = true;
+                CacheRequire(scene.Snapshot.TryRead(out second, out secondAgunim), "second decoder read");
+                CacheRequire(!ReferenceEquals(first, second) && !ReferenceEquals(firstAgunim, secondAgunim)
+                    && second.Speed == 30 && second.Black && !second.PlayerCollision, "public reads share mutable state");
+                Func<long> allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
+                    typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes));
+                long start = allocated();
+                for (int iteration = 0; iteration < 300; iteration++)
+                    CacheRequire(scene.Snapshot.TryRead(out second, out secondAgunim), "decoder control");
+                long bytes = allocated() - start;
+                Console.WriteLine("DECODER_CONTROL reads=300 bytes=" + bytes);
+                CacheRequire(bytes > 0, "real decoder allocation control did not allocate");
+                CacheApply(scene);
+                second.Black = false;
+                ClearCacheFlags(scene.State.projectile);
+                scene.Plugin.ApplyProjectileReflectionComponents(scene.State);
+                CacheRequire(CacheFlags(scene.State.projectile), "public read mutation leaked into presentation");
+            }));
+            cases.Add(new KeyValuePair<string, Action>("restore-read-only-and-replacement", delegate {
+                CacheScene scene = CacheSceneNew(true);
+                CacheApply(scene);
+                Projectile old = scene.State.projectile;
+                old.Speed = 111; old.agunimComponents[0].TestPlayerReflects = 3; old.spriteAnimator.OverrideTimeScale = 9;
+                Projectile replacement = CacheProjectile(true);
+                replacement.enabled = false; replacement.specRigidbody.enabled = false;
+                scene.Plugin.remoteProjectileIds.Remove(old);
+                scene.State.projectile = replacement;
+                scene.Plugin.remoteProjectileIds.Add(replacement, scene.State.id);
+                scene.Plugin.ApplyProjectileVisual(scene.State);
+                CacheRequire(replacement.Speed == 30 && replacement.agunimComponents[0].TestPlayerReflects == 2
+                    && replacement.spriteAnimator.OverrideTimeScale == 2.25f && CacheFlags(replacement),
+                    "native restore or old object mutation contaminated cached observation/Agunim");
+                CacheRequire(!replacement.enabled && !replacement.specRigidbody.enabled, "disabled object awakened");
+                scene.Plugin.ApplyProjectileVisual(scene.State);
+                CacheRequire(scene.Plugin.reflectionReplicaComponentsRestored == 2, "replacement restored more than once");
+            }));
+            cases.Add(new KeyValuePair<string, Action>("lease-new-duplicate-conflict-stale", delegate {
+                CacheScene scene = CacheSceneNew(true);
+                CacheApply(scene);
+                ProjectileReflectionReplicaState old = scene.Snapshot;
+                scene.Snapshot = CacheSnapshot(scene, 2, 12, 45, false);
+                scene.State.projectile.agunimComponents = new AgunimReflectProjectile[0];
+                CacheApply(scene);
+                CacheRequire(scene.State.projectile.Speed == 45 && scene.State.damage == 90 && scene.State.sequence == 12,
+                    "new snapshot did not replace cached scalars");
+                scene.State.projectile.Speed = 71;
+                CacheApply(scene);
+                scene.Plugin.ApplyProjectileReflectionSnapshot(CacheSnapshot(scene, 2, 12, 88, false), scene.Route);
+                scene.Plugin.ApplyProjectileReflectionSnapshot(old, scene.Route);
+                CacheRequire(scene.State.projectile.Speed == 71 && scene.Plugin.reflectionSnapshotsApplied == 2
+                    && scene.Plugin.reflectionSnapshotsRejected == 2 && scene.Plugin.reflectionReplicaComponentsRestored == 2,
+                    "duplicate/conflict/stale lease changed cached state");
+                Projectile replacement = CacheProjectile(false);
+                scene.Plugin.remoteProjectileIds.Remove(scene.State.projectile);
+                scene.State.projectile = replacement; scene.Plugin.remoteProjectileIds.Add(replacement, scene.State.id);
+                scene.Plugin.ApplyProjectileVisual(scene.State);
+                CacheRequire(replacement.Speed == 45 && scene.State.reflectionComponentsRestored,
+                    "new lease retained old Agunim state");
+            }));
+            cases.Add(new KeyValuePair<string, Action>("pending-materialization-newer-world-components", delegate {
+                CacheScene scene = CacheSceneNew(true, true);
+                CacheApply(scene);
+                CacheRequire(scene.Plugin.reflectionReplicaComponentsRestored == 0, "pending state restored components");
+                scene.State.sequence = 11;
+                Projectile projectile = CacheProjectile(true); projectile.Speed = 84;
+                scene.State.projectile = projectile;
+                scene.Plugin.pendingProjectiles.Remove(scene.State.id);
+                scene.Plugin.remoteProjectiles.Add(scene.State.id, scene.State);
+                scene.Plugin.remoteProjectileIds.Add(projectile, scene.State.id);
+                scene.Plugin.ApplyProjectileVisual(scene.State);
+                CacheRequire(projectile.Speed == 84 && !scene.State.reflectionMotionRestored
+                    && projectile.agunimComponents[0].TestPlayerReflects == 2, "delayed creation overwrote newer motion");
+                CacheRequire(scene.Plugin.reflectionReplicaMotionSkipped == 1, "newer world skip not counted");
+            }));
+            cases.Add(new KeyValuePair<string, Action>("component-reject-once-replacement-recovers", delegate {
+                CacheScene scene = CacheSceneNew(true);
+                scene.State.projectile.agunimComponents[0].SpeedIncreases[0]++;
+                CacheApply(scene);
+                for (int frame = 0; frame < 300; frame++) scene.Plugin.ApplyProjectileVisual(scene.State);
+                CacheRequire(scene.Plugin.reflectionReplicaComponentsRejected == 1 && scene.Plugin.logs == 1,
+                    "failed restore repeated every frame");
+                scene.Plugin.remoteProjectileIds.Remove(scene.State.projectile);
+                scene.State.projectile = CacheProjectile(true);
+                scene.Plugin.remoteProjectileIds.Add(scene.State.projectile, scene.State.id);
+                scene.Plugin.ApplyProjectileVisual(scene.State);
+                CacheRequire(scene.State.reflectionComponentsRestored
+                    && scene.State.projectile.agunimComponents[0].TestPlayerReflects == 2, "rejected restore polluted cache");
+            }));
+            cases.Add(new KeyValuePair<string, Action>("retirement-pool-reuse-old-state-gated", delegate {
+                CacheScene scene = CacheSceneNew(true);
+                CacheApply(scene);
+                NetworkProjectile retired = scene.State;
+                Projectile projectile = retired.projectile;
+                scene.Plugin.DestroyRemoteProjectile(retired.id, true);
+                CacheRequire(scene.Plugin.pooled == 1 && scene.Plugin.remoteProjectiles.Count == 0
+                    && scene.Plugin.remoteProjectileIds.Count == 0, "actual retirement did not remove mappings");
+                ClearCacheFlags(projectile); projectile.Speed = 123;
+                scene.Plugin.ApplyProjectileReflectionComponents(retired);
+                CacheRequire(projectile.Speed == 123 && !CacheFlags(projectile), "retired cache still writes the pooled object");
+                scene.State = new NetworkProjectile { id = 8, projectile = projectile, sequence = 9 };
+                scene.Plugin.remoteProjectiles.Add(8, scene.State); scene.Plugin.remoteProjectileIds.Add(projectile, 8);
+                scene.Plugin.ApplyProjectileVisual(scene.State);
+                CacheRequire(scene.State.reflection == null && projectile.Speed == 123, "pool birth inherited previous cache");
+                scene.Snapshot = CacheSnapshot(scene, 1, 10, 52, true); CacheApply(scene);
+                scene.Plugin.ApplyProjectileReflectionComponents(retired);
+                CacheRequire(projectile.Speed == 52 && ReferenceEquals(scene.State.reflection, scene.Snapshot),
+                    "retired identity altered the new lease");
+            }));
+            cases.Add(new KeyValuePair<string, Action>("retired-pending-and-floor-route", delegate {
+                CacheScene scene = CacheSceneNew(true, true); CacheApply(scene);
+                scene.Plugin.DestroyRemoteProjectile(scene.State.id, true);
+                CacheRequire(scene.Plugin.pendingProjectiles.Count == 0, "pending retirement retained presentation");
+                long applied = scene.Plugin.reflectionSnapshotsApplied;
+                CacheApply(scene);
+                CacheRequire(scene.Plugin.reflectionSnapshotsApplied == applied, "tombstone resurrected snapshot");
+                scene.Plugin.myFloor = 2;
+                CacheApply(scene);
+                CacheRequire(scene.Plugin.reflectionSnapshotsRejected == 1, "old floor route was accepted");
+            }));
+            cases.Add(new KeyValuePair<string, Action>("quarantine-and-identity-isolation", delegate {
+                CacheScene scene = CacheSceneNew(true); CacheApply(scene);
+                Projectile projectile = scene.State.projectile;
+                ClearCacheFlags(projectile); scene.Plugin.quarantined.Add(projectile);
+                scene.Plugin.ApplyProjectileReflectionComponents(scene.State);
+                CacheRequire(!CacheFlags(projectile), "quarantined object was rewritten");
+                scene.Plugin.quarantined.Clear(); scene.Plugin.remoteProjectileIds[projectile] = 99;
+                scene.Plugin.ApplyProjectileReflectionComponents(scene.State);
+                CacheRequire(!CacheFlags(projectile), "foreign identity reused cached observation");
+            }));
+            cases.Add(new KeyValuePair<string, Action>("world-wrap-newer-is-not-rolled-back", delegate {
+                CacheScene scene = CacheSceneNew(false);
+                scene.State.sequence = uint.MaxValue - 1;
+                scene.Snapshot = CacheSnapshot(scene, 1, uint.MaxValue, 30, false); CacheApply(scene);
+                scene.State.sequence = 0;
+                ClearCacheFlags(scene.State.projectile);
+                scene.Plugin.ApplyProjectileReflectionComponents(scene.State);
+                CacheRequire(!CacheFlags(scene.State.projectile), "sequence wrap reasserted stale scalar state");
+            }));
+            int passed = 0, failed = 0;
+            foreach (KeyValuePair<string, Action> test in cases)
+            {
+                try { test.Value(); passed++; Console.WriteLine("PASS " + test.Key); }
+                catch (Exception error) { failed++; Console.WriteLine("FAIL " + test.Key + ": " + error.Message); }
+            }
+            Console.WriteLine("REFLECTION_REPLICA_CACHE_RESULT pass=" + passed + " fail=" + failed);
+            return failed == 0 ? 0 : 1;
+        }
+    }
+}
+
+public static class ReflectionReplicaCacheEntry
+{
+    public static int Main(string[] args)
+    {
+        AppDomain.CurrentDomain.AssemblyResolve += delegate(object sender, ResolveEventArgs request) {
+            string path = System.IO.Path.Combine(args[0], new AssemblyName(request.Name).Name + ".dll");
+            return System.IO.File.Exists(path) ? Assembly.LoadFrom(path) : null;
+        };
+        return EtgMultiplayer.EtgMultiplayerPlugin.RunReplicaCacheTests();
+    }
+}
+#else
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -546,3 +902,4 @@ namespace EtgMultiplayer
         }
     }
 }
+#endif

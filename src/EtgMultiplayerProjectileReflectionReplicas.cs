@@ -101,6 +101,8 @@ namespace EtgMultiplayer
             if (!snapshot.TryRead(out observation, out agunim))
             { reflectionSnapshotsRejected++; return true; }
             state.reflection = snapshot;
+            state.reflectionObservation = observation;
+            state.reflectionAgunim = agunim;
             state.reflectionAppliedTo = null;
             state.reflectionComponentsRestored = false;
             state.reflectionMotionRestored = false;
@@ -142,9 +144,8 @@ namespace EtgMultiplayer
             Projectile projectile = state.projectile;
             if (state.reflection == null
                 || !ReflectionReplicaCurrent(state, projectile) || projectile.specRigidbody == null) return;
-            ProjectileReflectionObservation observation;
-            ProjectileReflectionAgunimState agunim;
-            if (!state.reflection.TryRead(out observation, out agunim)) return;
+            ProjectileReflectionObservation observation = state.reflectionObservation;
+            ProjectileReflectionAgunimState agunim = state.reflectionAgunim;
             // The motion and the component block belong to the lease and are
             // restored exactly once, but the world layer keeps rewriting this
             // object from its own sample on every tick -- collision bits above
