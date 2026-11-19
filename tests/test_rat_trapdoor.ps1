@@ -4,7 +4,7 @@ param(
     [string]$GameDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
     [string]$DecompiledDirectory,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('none', 'dirty-not-cleared', 'drop-client-dig', 'skip-client-open', 'local-cluster-origin', 'replayed-explosion-reported')]
+    [ValidateSet('none', 'dirty-not-cleared', 'drop-client-dig', 'skip-client-open', 'local-cluster-origin', 'replayed-explosion-reported', 'skip-journal-resume', 'journal-any-room')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -29,6 +29,15 @@ function Read-Type([string]$Path, [string]$Name) {
     })
     if ($types.Count -ne 1) { throw "Native type missing or ambiguous: $Path $Name" }
     return $types[0]
+}
+function Read-Member($Type, [string]$Name) {
+    $members = @($Type.Members | Where-Object {
+        if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+            @($_.Declaration.Variables | Where-Object { $_.Identifier.ValueText -ceq $Name }).Count -gt 0
+        } else { $_.Identifier.ValueText -ceq $Name }
+    })
+    if ($members.Count -ne 1) { throw "Source member missing or ambiguous: $Name" }
+    return $members[0]
 }
 $nativeMethods = [ordered]@{
     ResourcefulRatMinesHiddenTrapdoor = @('UpdatePlayerPositions', 'CalcAvgRevealedness', 'SoftUpdateRadius', 'UpdateGoopedCells',
@@ -77,6 +86,40 @@ foreach ($name in @('PlayerExplosionSource', 'pendingPlayerExplosionSource', 'ac
     $generated += $members[0].ToString() + "`n"
 }
 $generated += "}}`n"
+$eye = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerTeleporterEye.cs') 'EtgMultiplayerPlugin'
+$generated += "`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n"
+foreach ($name in @('pendingTeleporterJournalPosition', 'TickTeleporterJournalPosition', 'RestoreTeleporterJournalPosition')) {
+    $generated += (Read-Member $eye $name).ToString() + "`n"
+}
+$recovery = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerRecoveryCommit.cs') 'EtgMultiplayerPlugin'
+$restoreType = Read-Member $recovery 'ClientJournalRestore'
+$restoreFields = @($restoreType.Members | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+    @($_.Declaration.Variables | Where-Object {
+        $_.Identifier.ValueText -in @('player', 'data', 'snapshot', 'epoch', 'floor', 'completed', 'positionPending', 'positionBeforeRoomReplay')
+    }).Count -gt 0
+})
+$generated += 'private sealed class ClientJournalRestore {' + (($restoreFields | ForEach-Object ToString) -join "`n") + "}`n"
+$restore = Read-Member $recovery 'RestoreClientJournalTransaction'
+$positionBlocks = @($restore.DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -eq 'restore.snapshot.floor == restore.floor'
+})
+if ($positionBlocks.Count -ne 1) { throw 'Journal position block missing or ambiguous.' }
+$positionStatements = @($positionBlocks[0].Statement.Statements | Where-Object {
+    ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.LocalDeclarationStatementSyntax] -and
+        @($_.Declaration.Variables | Where-Object { $_.Identifier.ValueText -in @('data', 'x') }).Count -gt 0) -or
+    ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString().StartsWith('data.CheckInBoundsAndValid('))
+})
+if ($positionStatements.Count -ne 3) { throw 'Journal geometry projection missing or ambiguous.' }
+$generated += 'private void FixtureRestoreJournalPosition(ClientJournalRestore restore, PlayerController player) { if (' +
+    $positionBlocks[0].Condition.ToString() + ') {' + (($positionStatements | ForEach-Object ToString) -join "`n") + "}}`n"
+$commitStatements = @($restore.DescendantNodes() | Where-Object {
+    ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and $_.ToString() -eq 'restore.completed = true;') -or
+    ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -eq 'restore.positionPending')
+})
+if ($commitStatements.Count -ne 2) { throw 'Journal successful position installation missing or ambiguous.' }
+$generated += 'private void FixtureCommitJournalPosition(ClientJournalRestore restore) {' +
+    (($commitStatements | ForEach-Object ToString) -join "`n") + "}}}`n"
 $productFiles = @('EtgMultiplayerRatTrapdoor.cs', 'EtgMultiplayerRatTrapdoorState.cs', 'EtgMultiplayerRatTrapdoorWire.cs', 'EtgMultiplayerScopedNativeIterator.cs')
 $mutations = @{
     'dirty-not-cleared' = @('EtgMultiplayerRatTrapdoor.cs', 'RatBlendDirty.SetValue(door, false);', ';', 'FAIL native upload clears dirty so idle digging never reuploads')
@@ -84,6 +127,8 @@ $mutations = @{
     'skip-client-open' = @('EtgMultiplayerRatTrapdoorState.cs', 'try { door.Open(); }', 'try { }', 'FAIL authoritative open replays the complete native three-room creation')
     'local-cluster-origin' = @('EtgMultiplayerRatTrapdoorState.cs', 'ratTrapdoorReplay = state;', 'ratTrapdoorReplay = new RatTrapdoorMessage { TargetX = GameManager.Instance.Dungeon.data.Width + 6 };', 'FAIL runtime cluster uses the host origin even with wider client dungeon data')
     'replayed-explosion-reported' = @('EtgMultiplayerRatTrapdoor.cs', 'if (!plugin.PlayerExplosionSourceCurrent(activePlayerExplosionSource)) return false;', ';', 'FAIL replayed host explosion never emits a new trapdoor request')
+    'skip-journal-resume' = @('EtgMultiplayerRatTrapdoor.cs', 'plugin.StartCoroutine(plugin.RestoreTeleporterJournalPosition(restore));', ';', 'FAIL rebuilt rat room resumes the actual pending journal position')
+    'journal-any-room' = @('EtgMultiplayerRatTrapdoor.cs', '__result.Contains(data[journalCell].parentRoom)', 'true', 'FAIL rat cluster leaves another runtime room journal pending')
 }
 Assert-NoReparseAncestors $output
 $null = New-Item -ItemType Directory -Path $output
@@ -97,6 +142,7 @@ $result = [ordered]@{
     compileSuccess = $false; testExit = $null; cleanup = 'NOT_RUN'; window = 'NOT_USED'
     expectedFailure = if ($NegativeControl -eq 'none') { $null } else { $mutations[$NegativeControl][3] }
     nativeMethods = $nativeMethods; nativeUnityExecution = $false; realHarmony = $true
+    recoveryBoundary = 'The original journal geometry branch and successful pending installation statements are AST projections; complete TickTeleporterJournalPosition and RestoreTeleporterJournalPosition execute unchanged. Tests begin with an owned pending transaction and verify actual warp endpoint, target room, cleared pending reference, persistence endpoint and delayed owner/movement cancellation after real native three-room creation. Transaction admission, inventory, recovery handshake and persistence IO are not executed. Room floor stamping, player warp and coroutine scheduling are explicit endpoints; the 0.25-second yield is inspected and manually resumed. This does not accept complete reconnect or wall-clock timing.'
     explosionBoundary = 'Client reports require the existing PlayerExplosionSourceCurrent(activePlayerExplosionSource). The fixture extracts the actual capture/current/iterator factory methods and compiles ScopedNativeIterator unchanged. A yielding callback endpoint verifies source lifetime and report filtering; full Exploder and Rocket landing are statically traced, not executed by this fixture. Unattributed client callbacks do not add reveal; host native explosions still run normally.'
     boundary = 'Complete listed native methods are extracted at execution, including LateUpdate/SoftUpdateRadius/Open/AddRuntimeRoomCluster/Interact. Only NoInlining attributes are added; Roslyn compiles the native ref locals without rewriting business branches. Product hooks execute through the actual installer. Room array allocation, three authored prototypes and exits, pitfall assignments and native key branches run. Tilemap rendering, room decoration/population, facewall callback, pathfinder, minimap, input, texture upload, coroutine wait and animation are endpoints. Waits are stepped manually, not timed. DoorLock synchronization is outside this fixture; native NORMAL and personal bitten-key consumption are checked separately from state replay. Network is explicit packet delivery: shared ingress/ACK/retry/queue/envelope and real Steam are not executed, so packet loss recovery and floor isolation still require integration checks. Chunk reorder/duplicate and late binding recovery run through the product mirror. Repeated snapshots and delta masks use byte precision for rendering while host reveal threshold retains native floats. No Unity, multi-process play, frame-rate or pixel acceptance.'
 }

@@ -32,7 +32,7 @@ namespace UnityEngine
         public void FixtureStep()
         { foreach (IEnumerator routine in new List<IEnumerator>(routines)) if (!routine.MoveNext()) routines.Remove(routine); }
     }
-    public class WaitForSeconds { public WaitForSeconds(float seconds) { } }
+    public class WaitForSeconds { public float duration; public WaitForSeconds(float seconds) { duration = seconds; } }
     public struct Vector2
     {
         public float x, y;
@@ -42,6 +42,12 @@ namespace UnityEngine
         public static Vector2 operator +(Vector2 first, Vector2 second) { return new Vector2(first.x + second.x, first.y + second.y); }
         public static Vector2 operator -(Vector2 first, Vector2 second) { return new Vector2(first.x - second.x, first.y - second.y); }
         public static Vector2 operator /(Vector2 value, float divisor) { return new Vector2(value.x / divisor, value.y / divisor); }
+        public static bool operator ==(Vector2 first, Vector2 second) { return first.x == second.x && first.y == second.y; }
+        public static bool operator !=(Vector2 first, Vector2 second) { return !(first == second); }
+        public override bool Equals(object value) { return value is Vector2 && this == (Vector2)value; }
+        public override int GetHashCode() { return x.GetHashCode() ^ y.GetHashCode(); }
+        public static implicit operator Vector3(Vector2 value) { return new Vector3(value.x, value.y, 0); }
+        public static implicit operator Vector2(Vector3 value) { return value.XY(); }
         public static float Distance(Vector2 first, Vector2 second) { return (first - second).magnitude; }
         public IntVector2 ToIntVector2(VectorConversions conversion) { return new IntVector2((int)Math.Floor(x), (int)Math.Floor(y)); }
     }
@@ -128,16 +134,22 @@ public class SpecialKeyItem : PassiveItem
     public SpecialKeyType keyType;
 }
 public class NPCCellKeyItem : Component { }
-public class PlayerController : UnityEngine.Object
+public class PlayerController : Component
 {
     public Vector2 SpriteBottomCenter = new Vector2(12f, 12f), Velocity = new Vector2(1, 0);
     public bool IsGrounded = true, IsFlying, IsGhost;
-    public int falls;
+    public int falls, warps;
     public GameObject OverrideDustUp;
     public Consumables carriedConsumables = new Consumables();
     public List<PassiveItem> passiveItems = new List<PassiveItem>();
     public List<NPCCellKeyItem> additionalItems = new List<NPCCellKeyItem>();
     public RoomHandler CurrentRoom { get; set; }
+    public void WarpToPoint(Vector2 point, bool poof, bool followers)
+    {
+        transform.position = point;
+        CurrentRoom = GameManager.Instance.Dungeon.data[point.ToIntVector2(VectorConversions.Floor)].parentRoom;
+        warps++;
+    }
     public void ForceFall() { falls++; }
     public void RemovePassiveItem(int id) { passiveItems.RemoveAll(item => item.PickupObjectId == id); }
 }
@@ -204,6 +216,7 @@ public partial class ResourcefulRatMinesHiddenTrapdoor : DungeonPlaceableBehavio
 }
 namespace Dungeonator
 {
+    public enum CellType { WALL, FLOOR }
     public class PrototypeDungeonRoom
     {
         public enum RoomCategory { NORMAL, SECRET }
@@ -228,6 +241,7 @@ namespace Dungeonator
     }
     public class CellData
     {
+        public CellType type;
         public IntVector2 positionInTilemap;
         public CellArea parentArea;
         public RoomHandler parentRoom, nearestRoom, targetPitfallRoom;
@@ -245,7 +259,12 @@ namespace Dungeonator
         public List<RoomHandler> connectedRooms = new List<RoomHandler>(), childRooms = new List<RoomHandler>();
         public Dictionary<object, RoomHandler> connectedRoomsByExit = new Dictionary<object, RoomHandler>();
         public RoomHandler(CellArea value) { area = value; }
-        public void WriteRoomData(DungeonData data) { }
+        public void WriteRoomData(DungeonData data)
+        {
+            for (int horizontal = 0; horizontal < area.dimensions.x; horizontal++)
+                for (int vertical = 0; vertical < area.dimensions.y; vertical++)
+                    data[area.basePosition + new IntVector2(horizontal, vertical)].type = CellType.FLOOR;
+        }
         public void BuildSecretRoomCover() { }
         public void PostGenerationCleanup() { }
     }
@@ -257,8 +276,10 @@ namespace Dungeonator
         public int Width { get { return cellData.Length; } }
         public int Height { get { return cellData[0].Length; } }
         public CellData this[IntVector2 position] { get { return cellData[position.x][position.y]; } }
+        public CellData this[int horizontal, int vertical] { get { return cellData[horizontal][vertical]; } }
         public void ClearCachedCellData() { }
         public bool CheckInBoundsAndValid(IntVector2 point) { return point.x >= 0 && point.x < Width && point.y >= 0 && point.y < Height && this[point] != null; }
+        public bool CheckInBoundsAndValid(int horizontal, int vertical) { return CheckInBoundsAndValid(new IntVector2(horizontal, vertical)); }
         public void GenerateLightsForRoom(object settings, RoomHandler room, Transform transform, LightGenerationStyle style) { }
     }
     public partial class Dungeon

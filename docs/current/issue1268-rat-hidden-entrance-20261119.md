@@ -67,3 +67,23 @@ pwsh -NoProfile -File tests/test_rat_trapdoor.ps1 -SourceDirectory src -Negative
 夹具运行时直接读取主仓decompiled方法，用Roslyn编译原生ref-local语法，不手抄业务分支。原生LateUpdate/挖掘/blank/explosion/goop/渐显/Open/三房创建/房间出口连通/坑洞/延迟落坑/Interact实际进入真实Harmony installer。覆盖主机原生挖掘、客机独自挖到揭示、客机goop、主机异房的客机blank、两种钥匙分支、动态三房坐标、重复/乱序/迟到与dirty停挖；5个负控应分别命中脚本登记的FAIL标签。爆炸夹具提取现役CapturePlayerExplosionSource/PlayerExplosionIteratorPostfix/PlayerExplosionSourceCurrent及原ScopedNativeIterator，检查来源跨yield保存/恢复、无来源回调不上传及独立本地玩家爆炸仍上传；yield回调本身是endpoint，没有在该夹具执行完整Rocket/Exploder。
 
 UI/GPU/材质渲染、原型房间内容填充、灯光/facewall、pathfinder、动画、协程等待是endpoint；没有像素/时序判定。夹具的网络是显式传包，**没有执行共享Environment队列/事务账本/ACK/世界信封、DoorLock网络扣款或真实Steam**。主控接线仍需集成编译及独立静核，必要补接线验证；不将本夹具当真实双端或网络无丢失证明。本次未生成测试输出，清理不适用。
+
+## 三房迟建后的挂起恢复续接增量
+
+在已冻结交执行的 `6146e897` 上追加，不改写既有执行记录。执行者此前基础及5负控均因灯光桩参数不匹配而编译失败，不能算有效负控；`6146e897` 已单独修正该桩。后续执行结果由主控归档，本增量没有运行测试或编译。
+
+独核指出原 `Reconnect.worldReady` 不等待鼠三房，`RestoreClientJournalTransaction` 在缺目标 FLOOR cell 时记录 `positionPending`，成功提交后保留 `pendingTeleporterJournalPosition`。原鼠盖板镜像仅建房，没有接回这一位置。真实续接方法名为 `RestoreTeleporterJournalPosition`，不是 `RestorePendingTeleporterJournalPosition`。
+
+现为已安装的 `Dungeon.AddRuntimeRoomCluster` 增加窄 postfix：只在鼠盖板权威回放作用域内，且挂起目标格是 FLOOR、其 `parentRoom` 属于本次实际返回的三房列表时，调用现役恢复协程。三房数组、连通、贴图及 pathfinder 的原生创建均已返回；协程沿用0.25秒等待和 `TickTeleporterJournalPosition` 对会话、epoch、楼层、DungeonData、原玩家及等待期间XY位置的检查。其他动态房间目标、墙体缓冲格不消费；重复Open快照不再建房，也不会重复续接。未改共享恢复门、未新建恢复归属框架，无新增共享接线。
+
+增量夹具提取原提交方法的完整位置判定分支及成功挂起安装语句，原样执行现役检查和恢复协程。用已有正常goop揭示、NORMAL钥匙消费后产生的权威Open快照，分别恢复矿车房和两个秘密房的挂起坐标，检查实际Warp端点、所属房、pending清除及一次持久化端点；另覆盖重复包、其他动态房目标、墙体缓冲格，以及等待中epoch/楼层/data/玩家/XY移动/pending撤销。完整事务身份准入、库存提交和恢复握手没有执行；地板格填充、Warp、持久化IO及协程调度是明确端点，不以三房晚建本身冒充玩家恢复。
+
+独立执行者取本增量后可用新输出目录运行，旧5负控仍保留；新增两个负控：
+
+```powershell
+pwsh -NoProfile -File tests/test_rat_trapdoor.ps1 -SourceDirectory src -OutputDirectory "$env:TEMP/etgm-rat-trapdoor-journal-baseline-20261119"
+pwsh -NoProfile -File tests/test_rat_trapdoor.ps1 -SourceDirectory src -NegativeControl skip-journal-resume -OutputDirectory "$env:TEMP/etgm-rat-trapdoor-journal-skip-20261119"
+pwsh -NoProfile -File tests/test_rat_trapdoor.ps1 -SourceDirectory src -NegativeControl journal-any-room -OutputDirectory "$env:TEMP/etgm-rat-trapdoor-journal-room-20261119"
+```
+
+`skip-journal-resume` 精确预期 `FAIL rebuilt rat room resumes the actual pending journal position`；`journal-any-room` 精确预期 `FAIL rat cluster leaves another runtime room journal pending`。只有编译成功、退出1且命中登记业务FAIL才算负控有效。当前进度仍0/3（本轮+0），未用WINDOW。

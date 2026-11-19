@@ -59,6 +59,7 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(hooks, "RatTrapdoorExplosionPrefix"));
             harmony.Patch(AccessTools.Method(native, "Open"), prefix: new HarmonyMethod(hooks, "RatTrapdoorOpenPrefix"));
             harmony.Patch(AccessTools.Method(typeof(Dungeon), "AddRuntimeRoomCluster"),
+                postfix: new HarmonyMethod(hooks, "RatTrapdoorClusterPostfix"),
                 transpiler: new HarmonyMethod(hooks, "RatTrapdoorClusterTranspiler"));
         }
 
@@ -227,6 +228,19 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             return plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.ratTrapdoorReplay != null;
+        }
+
+        public static void RatTrapdoorClusterPostfix(Dungeon __instance, List<RoomHandler> __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.ratTrapdoorReplay == null) return;
+            ClientJournalRestore restore = plugin.pendingTeleporterJournalPosition;
+            if (restore == null) return;
+            IntVector2 journalCell = restore.snapshot.position.ToIntVector2(VectorConversions.Floor);
+            DungeonData data = __instance.data;
+            if (data.CheckInBoundsAndValid(journalCell) && data[journalCell].type == CellType.FLOOR
+                && __result.Contains(data[journalCell].parentRoom))
+                plugin.StartCoroutine(plugin.RestoreTeleporterJournalPosition(restore));
         }
 
         public static IEnumerable<CodeInstruction> RatTrapdoorClusterTranspiler(IEnumerable<CodeInstruction> original)

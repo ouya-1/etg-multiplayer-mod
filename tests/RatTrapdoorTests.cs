@@ -9,7 +9,7 @@ namespace EtgMultiplayer
 {
     internal static class WireProtocol { internal const uint Magic = 0x4D475445; }
 
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : MonoBehaviour
     {
         private static EtgMultiplayerPlugin Instance;
         private bool sessionStarted, IsClient;
@@ -24,6 +24,15 @@ namespace EtgMultiplayer
         private static int EnvironmentId(byte kind, ResourcefulRatMinesHiddenTrapdoor door) { return 101; }
         private void DispatchEnvironmentRequest(byte[] packet, int id, uint transaction) { outgoing.Add(packet); }
         private bool BroadcastWorldPacket(byte[] packet) { outgoing.Add(packet); return true; }
+        private sealed class ClientRecoveryJournal { public int floor; public Vector2 position; }
+        private int persistenceCalls;
+        private Vector2 persistedPosition;
+        private bool PersistClientRecovery()
+        {
+            persistenceCalls++;
+            persistedPosition = GameManager.Instance.PrimaryPlayer.transform.position;
+            return true;
+        }
         private static int checks;
 
         private sealed class Side
@@ -259,6 +268,7 @@ namespace EtgMultiplayer
             Check(host.Manager.PrimaryPlayer.carriedConsumables.KeyBullets == 0
                 && client.Manager.PrimaryPlayer.carriedConsumables.KeyBullets == 0,
                 "state replay does not charge other players for the entrance key");
+            PendingJournalRecovery(host, opened);
         }
 
         private static void SnapshotResends()
@@ -278,6 +288,84 @@ namespace EtgMultiplayer
                 "idle authority repeats every snapshot chunk with a two-packet tick budget");
             Check(host.Door.FixtureTexture.uploads == 0,
                 "snapshot retransmission does not upload an unchanged native texture");
+        }
+
+        private static ClientJournalRestore PendingRatJournal(Side client, Vector2 target)
+        {
+            client.Select();
+            PlayerController player = client.Manager.PrimaryPlayer;
+            player.transform.position = new Vector3(4, 5, 0);
+            ClientJournalRestore restore = new ClientJournalRestore {
+                player = player, data = client.Manager.Dungeon.data, epoch = client.Plugin.sessionEpoch,
+                floor = client.Plugin.myFloor, snapshot = new ClientRecoveryJournal { floor = client.Plugin.myFloor, position = target }
+            };
+            client.Plugin.FixtureRestoreJournalPosition(restore, player);
+            Check(restore.positionPending && player.warps == 0 && client.Plugin.pendingTeleporterJournalPosition == null,
+                "actual journal geometry branch defers missing rat room before commit");
+            client.Plugin.FixtureCommitJournalPosition(restore);
+            Check(restore.completed && ReferenceEquals(client.Plugin.pendingTeleporterJournalPosition, restore),
+                "actual journal commit retains pending rat room position");
+            return restore;
+        }
+
+        private static void PendingJournalRecovery(Side host, List<byte[]> opened)
+        {
+            for (int roomIndex = 1; roomIndex <= 3; roomIndex++)
+            {
+                Side client = NewSide("client", 60);
+                Vector2 target = host.Manager.Dungeon.data.rooms[roomIndex].area.basePosition.ToVector2() + new Vector2(2, 2);
+                PendingRatJournal(client, target);
+                DeliverStates(client, opened);
+                Check(client.Door.FixtureRoom != null && client.Manager.PrimaryPlayer.warps == 0,
+                    "native rat cluster finishes before deferred journal warp");
+                Check(client.Plugin.routines.Count == 1 && client.Plugin.routines[0].Current is WaitForSeconds
+                    && ((WaitForSeconds)client.Plugin.routines[0].Current).duration == 0.25f,
+                    "rebuilt rat room resumes the actual pending journal position");
+                DeliverStates(client, opened);
+                Check(client.Plugin.routines.Count == 1, "duplicate rat snapshot does not schedule a second journal resume");
+                client.Plugin.FixtureStep();
+                Check(client.Manager.PrimaryPlayer.warps == 1 && client.Manager.PrimaryPlayer.transform.position.XY() == target
+                    && client.Manager.PrimaryPlayer.CurrentRoom == client.Manager.Dungeon.data.rooms[roomIndex]
+                    && client.Plugin.pendingTeleporterJournalPosition == null && client.Plugin.persistenceCalls == 1
+                    && client.Plugin.persistedPosition == target,
+                    "pending journal reaches its actual rat room and persists once " + roomIndex);
+                DeliverStates(client, opened); client.Plugin.FixtureStep();
+                Check(client.Manager.PrimaryPlayer.warps == 1 && client.Plugin.persistenceCalls == 1,
+                    "completed rat journal is not replayed by repeated state");
+            }
+            Side other = NewSide("client");
+            Vector2 outside = new Vector2(35, 35);
+            ClientJournalRestore otherRestore = PendingRatJournal(other, outside);
+            RoomHandler otherRoom = new RoomHandler(new CellArea(new IntVector2(30, 30), new IntVector2(10, 10)));
+            other.Manager.Dungeon.data.rooms.Add(otherRoom);
+            CellData otherCell = other.Manager.Dungeon.data[outside.ToIntVector2(VectorConversions.Floor)];
+            otherCell.parentRoom = otherRoom; otherCell.type = CellType.FLOOR;
+            DeliverStates(other, opened);
+            Check(other.Plugin.routines.Count == 0 && ReferenceEquals(other.Plugin.pendingTeleporterJournalPosition, otherRestore)
+                && other.Manager.PrimaryPlayer.warps == 0,
+                "rat cluster leaves another runtime room journal pending");
+            Side wall = NewSide("client", 60);
+            ClientJournalRestore wallRestore = PendingRatJournal(wall, new Vector2(105, 7));
+            DeliverStates(wall, opened);
+            Check(wall.Plugin.routines.Count == 0 && ReferenceEquals(wall.Plugin.pendingTeleporterJournalPosition, wallRestore),
+                "rat cluster wall padding cannot consume a pending journal position");
+            foreach (string change in new[] { "epoch", "floor", "data", "player", "movement", "pending" })
+            {
+                Side client = NewSide("client", 60);
+                ClientJournalRestore restore = PendingRatJournal(client, new Vector2(108, 8));
+                DeliverStates(client, opened);
+                Check(client.Plugin.routines.Count == 1, "rat journal cancellation begins after real cluster creation " + change);
+                if (change == "epoch") client.Plugin.sessionEpoch++;
+                else if (change == "floor") client.Plugin.myFloor++;
+                else if (change == "data") client.Manager.Dungeon.data = new DungeonData();
+                else if (change == "player") client.Manager.PrimaryPlayer = new PlayerController();
+                else if (change == "movement") restore.player.transform.position = new Vector3(5, 5, 0);
+                else client.Plugin.pendingTeleporterJournalPosition = null;
+                client.Plugin.FixtureStep();
+                Check(restore.player.warps == 0 && client.Plugin.persistenceCalls == 0
+                    && client.Plugin.pendingTeleporterJournalPosition == null,
+                    "existing delayed journal ownership check cancels stale rat recovery " + change);
+            }
         }
 
         private static void ChunkOrderAndWire()
