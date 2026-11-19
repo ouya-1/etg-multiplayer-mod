@@ -427,6 +427,7 @@ namespace EtgMultiplayer
                         || request.packet[25] == BigShotgunEnvironmentKind
                         || request.packet[25] == CrestDoorWire.EnvironmentKind
                         || request.packet[25] == RatTrapdoorWire.EnvironmentKind
+                        || request.packet[24] == EnvironmentHangingRequest
                         || request.personalVariant != null
                         || request.packet[24] == EnvironmentTruthChestUnsealed) && queue.connection != null)
                         queue.connection.environmentLedger.Update(request.txn, EnvironmentAckUnknown);
@@ -530,6 +531,13 @@ namespace EtgMultiplayer
                 {
                     queue.connection.environmentLedger.Update(request.txn, EnvironmentAckUnknown);
                     SendEnvironmentAck(request.source, EnvironmentAckUnknown, request.txn,
+                        BitConverter.ToInt32(request.packet, 8), 0f);
+                }
+                else if (request.packet[24] == EnvironmentHangingRequest)
+                {
+                    byte answer = ApplyHangingInteractionRequest(request.packet, request.slot);
+                    queue.connection.environmentLedger.Update(request.txn, answer);
+                    SendEnvironmentAck(request.source, answer, request.txn,
                         BitConverter.ToInt32(request.packet, 8), 0f);
                 }
                 else if (request.personalVariant != null)
@@ -801,7 +809,9 @@ namespace EtgMultiplayer
                 harmony.Patch(hangingTrigger, postfix: new HarmonyMethod(hooks.GetMethod("HangingObjectTriggerPostfix")));
             MethodInfo hangingInteract = AccessTools.Method(typeof(HangingObjectController), "Interact", new Type[] { typeof(PlayerController) });
             if (hangingInteract != null)
-                harmony.Patch(hangingInteract, postfix: new HarmonyMethod(hooks.GetMethod("HangingObjectInteractPostfix")));
+                harmony.Patch(hangingInteract,
+                    prefix: new HarmonyMethod(hooks.GetMethod("HangingObjectInteractPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("HangingObjectInteractPostfix")));
             // Breakable callbacks bypass Trigger/Interact; observe the actual native fall too.
             if (NativeHangingHasFallen == null) LogBoth("Hanging fall state field missing: publication disabled.");
             foreach (string name in new string[] { "TriggerFallBroken", "TriggerFallInteracted" })
@@ -1337,8 +1347,10 @@ namespace EtgMultiplayer
             if (kickable && (!KickableWire.TryRead(packet, Magic, ProtocolRevision, true, out kickableValue)
                 || kickableValue.Slot != connection.assignedSlot)) return;
             byte status = packet[24];
+            bool hanging = status == EnvironmentHangingRequest;
+            if (hanging && (packet[25] != EnvironmentTrap || packet[5] != connection.assignedSlot)) return;
             bool truthChest = packet[25] == EnvironmentChest && status == EnvironmentTruthChestUnsealed;
-            if (!torch && !demonFace && !crest && !ratTrapdoor && status != EnvironmentDamaged && status != EnvironmentFlipRequest
+            if (!torch && !demonFace && !crest && !ratTrapdoor && !hanging && status != EnvironmentDamaged && status != EnvironmentFlipRequest
                 && status != EnvironmentTrapRequest && !truthChest) return;
             CrestDoorEvent crestValue = new CrestDoorEvent();
             if (crest && !CrestDoorWire.TryReadRequest(packet, Magic, ProtocolRevision,
@@ -1404,7 +1416,7 @@ namespace EtgMultiplayer
             // overflow its reliable capacity (plan 7.2) while honest requests
             // waited a frame each behind dead work.  No native call runs here:
             // every branch is a dictionary lookup or a flag test.
-            if (!fireplace && !kickable && !torch && !demonFace && !truthChest && !blockner && !bigShotgun && !crest && !ratTrapdoor
+            if (!fireplace && !kickable && !torch && !demonFace && !truthChest && !blockner && !bigShotgun && !crest && !ratTrapdoor && !hanging
                 && EnvironmentRequestAnswersWithoutWork(id, kind))
             {
                 environmentTerminalAtAdmission++;
@@ -1420,7 +1432,7 @@ namespace EtgMultiplayer
             }
             environmentRequestsDeferred++;
             connection.environmentInFlight++;
-            ledger.Admit(txn, fireplace || kickable || torch || demonFace || truthChest || blockner || bigShotgun || crest || ratTrapdoor
+            ledger.Admit(txn, fireplace || kickable || torch || demonFace || truthChest || blockner || bigShotgun || crest || ratTrapdoor || hanging
                 ? EnvironmentAckBusy : EnvironmentAckApplied);
             PendingEnvironmentRequest pending = new PendingEnvironmentRequest();
             pending.torch = torchValue;

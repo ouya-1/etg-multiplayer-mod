@@ -172,6 +172,7 @@ namespace EtgMultiplayer
         private const int HostEnvironmentRequestsPerFrame = 3, PendingHostRequestCapacity = 1024, PendingHostRequestPerConnection = 256;
         private const byte EnvironmentAckApplied = 1, EnvironmentAckUnknown = 3, EnvironmentAckBusy = 4;
         private const byte EnvironmentChest = 5, EnvironmentTruthChestUnsealed = 8, BigShotgunEnvironmentKind = 16;
+        private const byte EnvironmentHangingRequest = 9;
         private bool sessionStarted = true, hosting, IsClient, applyingRecovery, clientJournalRestoreActive, dialog, generationAssemblyOpen, standing = true;
         private bool saveAvailable = true;
         private bool recoveryRuntimeEnabled = true;
@@ -240,6 +241,8 @@ namespace EtgMultiplayer
         private byte ApplyDemonFaceWaterRequest(DemonFaceWaterEvent value) { return 1; }
         private byte ApplyRatTrapdoorRequest(RatTrapdoorMessage value)
         { throw new InvalidOperationException("RatTrapdoor is outside the Crest fixture scenarios."); }
+        private byte ApplyHangingInteractionRequest(byte[] packet, int slot)
+        { throw new InvalidOperationException("Hanging interaction is outside the Crest fixture scenarios."); }
         private byte ApplyNpcPersonalVariant(NpcPersonalVariant value, Guid owner) { return 1; }
         private void ApplyEnvironmentRequest(byte[] packet, int slot, uint request, PeerHandle source) { regularApplications++; }
         private void SendEnvironmentAck(PeerHandle source, byte answer, uint request, int id, float applied) { }

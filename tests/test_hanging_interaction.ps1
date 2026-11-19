@@ -1,7 +1,7 @@
 param(
     [string]$SourceRoot = (Split-Path -Parent $PSScriptRoot),
     [string]$NativeSourceRoot = 'C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon\multiplayer_mod',
-    [string]$OutputRoot = (Join-Path $PSScriptRoot ('HangingInteraction-results-' + [Guid]::NewGuid().ToString('N'))),
+    [string]$OutputRoot = (Join-Path ([IO.Path]::GetTempPath()) ('etg-hanging-interaction-' + [Guid]::NewGuid().ToString('N'))),
     [switch]$Mutations
 )
 $ErrorActionPreference = 'Stop'
