@@ -1421,6 +1421,8 @@ namespace EtgMultiplayer
                     int count = Math.Min(GoopWire.MaxOpsPerMessage, goopBatch.Count - goopBatchSent);
                     goopSequence++;
                     BroadcastWorldPacket(BuildGoopOps(goopBatch, goopBatchSent, count, goopSequence, false));
+                    for (int index = goopBatchSent; index < goopBatchSent + count; index++)
+                        goopBatch[index] = null;
                     goopBatchSent += count;
                     datagrams++;
                 }
@@ -2611,7 +2613,7 @@ namespace EtgMultiplayer
                 + goopCellNestedAddPos + "/" + goopCellRmReadd + "/" + goopCellRmOp4 + "/"
                 + goopCellRmForceClear + "/" + goopCellRmAbsent + "/" + goopCellRmOther + "/"
                 + goopCellRmBulkSnapshot + "/" + goopCellApplySuppressed + "/"
-                + goopCellInstallSuppressed + "/" + goopCellAddArgs + "/"
+                + goopCellInstallSuppressed + "/" + goopCellAddArgs + "/0/0/"
                 + goopCellDedupe + "/" + goopCellNoDefinition
                 + ":injected" + goopCellInjected + ":injTry" + goopCellSelfTestAttempts
                 + ":cellHooks" + goopCellHookFailures + "/" + (goopCellCaptureUnsupported ? 1 : 0)

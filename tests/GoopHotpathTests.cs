@@ -31,6 +31,7 @@ namespace EtgMultiplayer
                 host.hosting = true;
                 DeadlyDeadlyGoopManager manager = DeadlyDeadlyGoopManager.Current;
                 bool ordered = true, budgeted = true, retained = true, compacted = false, paced = true;
+                bool retired = true, unread = true, journalIntact = true;
                 int produced = 0, delivered = 0, lastCompact = 0;
                 for (int tick = 0; tick < 180; tick++)
                 {
@@ -55,6 +56,16 @@ namespace EtgMultiplayer
                     }
                     host.sent.Clear();
                     retained &= host.goopBatch.Count - host.goopBatchSent == produced - delivered;
+                    for (int index = 0; index < host.goopBatchSent; index++)
+                        retired &= host.goopBatch[index] == null;
+                    for (int index = host.goopBatchSent; index < host.goopBatch.Count; index++)
+                        unread &= host.goopBatch[index] != null
+                            && host.goopBatch[index].opId == (ulong)(delivered + index - host.goopBatchSent + 1);
+                    journalIntact &= host.goopJournal.Count >= Math.Min(produced, GoopJournalCapacity)
+                        && host.goopJournal.Count <= GoopJournalCapacity + GoopJournalPruneSlack;
+                    for (int index = 0; index < host.goopJournal.Count; index++)
+                        journalIntact &= host.goopJournal[index] != null
+                            && host.goopJournal[index].opId == (ulong)(produced - host.goopJournal.Count + index + 1);
                     if (host.goopBatchSent < beforeSent)
                     {
                         compacted = true;
@@ -65,10 +76,15 @@ namespace EtgMultiplayer
                     }
                 }
                 Check(ordered && delivered == 180 * 28 && retained, "hotpath-continuous-order-and-unread-" + production);
+                Check(retired, "hotpath-continuous-consumed-slots-release-records-" + production);
+                Check(unread, "hotpath-continuous-unread-records-remain-in-order-" + production);
+                Check(journalIntact, "hotpath-continuous-journal-retains-latest-512-" + production);
                 Check(budgeted, "hotpath-continuous-two-datagram-budget-" + production);
                 Check((production == 40 ? compacted : !compacted) && paced,
                     "hotpath-compaction-waits-for-large-prefix-share-" + production);
                 Check(host.baselines >= 3 && host.baselines <= 5, "hotpath-growing-batch-proactive-offers-" + production);
+                GoopOp[] journalBeforeDrain = host.goopJournal.ToArray();
+                retired = true;
                 int drains = 0;
                 while (host.goopBatch.Count > 0 && drains++ < 1000)
                 {
@@ -94,9 +110,34 @@ namespace EtgMultiplayer
                         foreach (GoopOpWire operation in operations) ordered &= operation.opId == (ulong)++delivered;
                     }
                     host.sent.Clear();
+                    for (int index = 0; index < host.goopBatchSent; index++)
+                        retired &= host.goopBatch[index] == null;
                 }
                 Check(ordered && budgeted && delivered == produced && host.goopBatch.Count == 0
                     && host.goopBatchSent == 0, "hotpath-stopped-production-drains-all-" + production);
+                Check(retired, "hotpath-draining-consumed-slots-release-records-" + production);
+                bool journalPreserved = host.goopJournal.Count == journalBeforeDrain.Length;
+                for (int index = 0; index < host.goopJournal.Count && index < journalBeforeDrain.Length; index++)
+                    journalPreserved &= ReferenceEquals(host.goopJournal[index], journalBeforeDrain[index]);
+                Check(journalPreserved, "hotpath-draining-preserves-journal-references-" + production);
+                bool replayable = true;
+                int replayed = 0;
+                for (int start = host.goopJournal.Count - GoopJournalCapacity; start < host.goopJournal.Count;
+                    start += GoopWire.MaxOpsPerMessage)
+                {
+                    int count = Math.Min(GoopWire.MaxOpsPerMessage, host.goopJournal.Count - start);
+                    byte[] packet = host.BuildGoopOps(host.goopJournal, start, count, 1, true);
+                    uint sequence;
+                    List<GoopOpWire> operations;
+                    GoopWireError error;
+                    bool decoded = GoopWire.TryReadOps(packet, ProtocolRevision, 1, out sequence, out operations, out error);
+                    replayable &= decoded;
+                    if (!decoded) continue;
+                    foreach (GoopOpWire operation in operations)
+                        replayable &= operation.opId == (ulong)(produced - GoopJournalCapacity + ++replayed);
+                }
+                Check(replayable && replayed == GoopJournalCapacity,
+                    "hotpath-drained-journal-replays-latest-512-" + production);
                 Check(compacted && paced, "hotpath-prefix-retired-in-large-batches-" + production);
                 host.TickGoop();
                 Check(host.sent.Count == 0, "hotpath-drained-queue-idle-" + production);
