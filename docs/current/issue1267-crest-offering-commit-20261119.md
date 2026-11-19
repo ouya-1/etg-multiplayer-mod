@@ -2,7 +2,7 @@
 
 基线 main `a0ce3631`，隔离分支 `fix/crest-offering-commit-20261119`。核心候选 `0bba1a14`；本次增量按授权完成 RecoveryJournal、RecoveryCommit、NpcHostJournal、NpcTradeStorage、HostCheckpointState 持久化接线及回归源码。未运行测试/编译、未实机、未部署、未写 Gitea、未推送。原 #1259 的历史离线结果不改写。
 
-当前进度：已勾 4/4（本轮 +4），仅本票源码/离线条件。PR1271已提交，全部共享接线、0x6C白名单及checkpoint epoch迁移补齐；机制129/0与8负控、最终持久204/0与9负控、IL29、最终542源编译及消息可达性检查通过，独立静核有限接受。[持久化证据](evidence-five-sync-20261119/crest/verification-e52e1213.md)。实机未验、未部署、未用WINDOW。下文实现阶段待接/待执行描述为历史过程，当前以此段为准。
+当前进度：已勾 4/4（本轮 +4），仅本票源码/离线条件。PR1271已合入main，Issue按源码合入关闭、实机未验；全部共享接线、0x6C白名单及checkpoint epoch迁移补齐。机制129/0与8负控、最终持久204/0与9负控、IL29、最终542源编译及消息可达性检查通过，独立静核有限接受。[持久化证据](evidence-five-sync-20261119/crest/verification-e52e1213.md)。未部署、未用WINDOW。下文实现阶段待接/待执行描述为历史过程，当前以此段为准。
 
 ## 开门提交
 

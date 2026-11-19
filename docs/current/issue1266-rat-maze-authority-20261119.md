@@ -2,7 +2,7 @@
 
 基线 `a0ce3631`，隔离分支 `fix/rat-maze-authority-20261119`。只实现用户指定鼠迷宫核心、纸条缓存、主机续局答案和场景名长度边界；矿洞隐藏入口不在本候选内。保留 #1258 的原 4/5 与实机缺证。
 
-当前进度：已勾 4/4（本轮 +4），仅本票源码/离线条件。PR1271已提交，等待合入；全部共享接线已完成。最终迷宫193/0及16负控、FloorSlot87/0、先前SaveSlot51/0通过；542源完整编译和独立静核有限接受。真实双端未验、未部署、未用WINDOW。[最终证据](evidence-five-sync-20261119/rat-maze/verification-b60ec7c0.md)。以下实现阶段失败与待执行描述保留为当时记录，不代表当前仍未运行。
+当前进度：已勾 4/4（本轮 +4），仅本票源码/离线条件。PR1271已合入main，Issue按源码合入关闭、实机未验；全部共享接线已完成。最终迷宫193/0及16负控、FloorSlot87/0、先前SaveSlot51/0通过；542源完整编译和独立静核有限接受。真实双端未验、未部署、未用WINDOW。[最终证据](evidence-five-sync-20261119/rat-maze/verification-b60ec7c0.md)。以下实现阶段失败与待执行描述保留为当时记录，不代表当前仍未运行。
 
 独立执行反馈：`aa1f6576` 的 Rat runner 在原第 156 行换行开头的 `-or` 处发生 ParserError，主用例与原 7 个负控全部未执行。失败保留在集成树 `docs/current/evidence-five-sync-20261119/rat-maze`，本增量不改旧证据。执行者另报 Floor 83/0、Save 51/0；不外推为 Rat 通过。本增量把 `-or` 放回上一行，仅用 PowerShell `Parser.ParseFile` 检查，解析错误 0；没有运行 runner 或编译。
 

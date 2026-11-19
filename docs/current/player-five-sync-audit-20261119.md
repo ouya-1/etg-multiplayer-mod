@@ -1,6 +1,6 @@
 # 五项玩家反馈同步复核
 
-2026-11-19。起点 `main a0ce3631`，菜单PR1269已合`b5bcfcd8`，#1265/#19按源码合入行政关闭；后续网络候选compat323/wire255，正式安装271不变。不实机、不部署、不发行。主仓已正常快进并恢复原有12行菜单测试WIP，其余未提交测试、CodeGraph配置与历史产物保留。
+2026-11-19。起点 `main a0ce3631`；菜单[PR1269](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1269)已合`b5bcfcd8`，#1265/#19关闭；后续[PR1271](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1271)已合`0ccfc1a2`，#1266/#1267/#1268/#1270关闭。均按源码合入行政关闭，实机未验，保原勾选/失败/缺证。源码0.323.0/compat323/wire255，正式安装271不变，未部署、未发行。主仓已正常快进并恢复原有12行菜单测试WIP，其余未提交测试、CodeGraph配置与历史产物保留。
 
 ## 范围与当前结论
 
@@ -28,7 +28,7 @@
 
 普通个人图鉴与真正死亡暂停交接、开书阶段清层拒绝Close的相邻缺口由#1270在PR1271修复；不追认PR1269覆盖这些后续改动。
 
-## 最终候选与真实失败
+## 最终合入与真实失败
 
 - #1266：主机按原生状态机统一裁决，存活客机可带队，保主机幽灵、正常输赢与脚底落点。重新获席及库存恢复丢弃旧位置，等新快照后汇合，在线同seq不重复拉人；只重放真实原生遮挡。最终193/0及16负控、FloorSlot87/0、先前SaveSlot51/0。旧parser/编译失败保留。
 - #1267：0x6C run scope提交精确物品令牌，三种现役载体保存同份库存绑定；补完整信封白名单、失败绑定清理与续局落盘前epoch迁移。机制129/0和8负控、最终持久204/0和9负控、IL29。已删除异步装备串资格判定、终态时重抓替代件及无用途的成功构包。
@@ -37,6 +37,6 @@
 
 最终完整产品542源、63PNG、18引用、0错102警告；删除纹章队列未读旧构包后机制129/0与8负控再验，opcode可达性和协议一致性结果保留。独立执行：[纹章持久化](evidence-five-sync-20261119/crest/verification-e52e1213.md)、[最终组合](evidence-five-sync-20261119/integrated/verification-d794be10.md)、[迷宫](evidence-five-sync-20261119/rat-maze/verification-b60ec7c0.md)、[入口](evidence-five-sync-20261119/rat-trapdoor/verification-r3.md)、[图鉴](evidence-five-sync-20261119/book/verification-r2-8b8b5580.md)。[独立静核](evidence-five-sync-20261119/static-review.md)限定接受；不代真实Unity、Steam和正常双端流程。
 
-新构建与迷宫/入口/菜单runner自清scratch，轻量结果入库；Book/Crest/旧Save及IL候选清理被自动审批拒绝，原位置保留BLOCKED，未重试或绕过。七个已结束且无消费者/重解析点/未提交输入的本轮隔离源码工作区已正常git worktree remove，仅保集成树供合并复核及其中测试产物；最后Crest回归未追加删除尝试。未触游戏资源、正式插件、存档配置、local或.codegraph；旧他人产物不动。
+新构建与迷宫/入口/菜单runner自清scratch，轻量结果入库；Book/Crest/旧Save及IL候选清理被自动审批拒绝，原位置保留BLOCKED，未重试或绕过。七个已结束且无消费者/重解析点/未提交输入的本轮隔离源码工作区已正常git worktree remove；集成树保最终候选和其中受阻测试产物，未强删；最后Crest回归未追加删除尝试。未触游戏资源、正式插件、存档配置、local或.codegraph；旧他人产物不动。
 
 未使用WINDOW，N/T不适用。旧实机入口失败、清理BLOCKED和既有验收均不改写。
