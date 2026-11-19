@@ -12,6 +12,7 @@ public static partial class AudioCaptureTests
         internal AudioPlugin host;
         internal AIActor actor;
         internal tk2dSpriteAnimator source;
+        internal AudioAnimatorListener listener;
         internal int site;
         internal float now;
         internal readonly List<AudioPlugin> clients = new List<AudioPlugin>();
@@ -26,7 +27,7 @@ public static partial class AudioCaptureTests
         return frame;
     }
 
-    private static void ChildExchange(AudioChildFixture fixture)
+    private static void ChildExchange(AudioChildFixture fixture, bool playbackMayWait = false)
     {
         fixture.now += 0.1f;
         Pump(fixture.host, fixture.now);
@@ -46,7 +47,9 @@ public static partial class AudioCaptureTests
             foreach (byte[] packet in client.fixtureSent)
                 if (ChildRead(packet).Kind == AudioWire.Ack) Ack(fixture.host, packet, receiver + 1);
             client.fixtureSent.Clear();
-            Require(Outbox(fixture.host, receiver + 1) == 0 && Inbox(client) == 0, "child-delivery-drained");
+            Require(Outbox(fixture.host, receiver + 1) == 0 && (playbackMayWait || Inbox(client) == 0),
+                "child-delivery-drained-time-" + fixture.now + "-outbox-" + Outbox(fixture.host, receiver + 1)
+                    + "-inbox-" + Inbox(client));
         }
     }
 
@@ -63,9 +66,17 @@ public static partial class AudioCaptureTests
         fixture.actor.gameObject.FixtureAttach(fixture.actor);
         fixture.host.FixtureEnemy(10, fixture.actor, 2);
         fixture.source = new tk2dSpriteAnimator();
-        GameObject child = new GameObject("vfx");
+        GameObject child = site < 3 ? new GameObject("vfx") : fixture.actor.gameObject;
         child.FixtureAttach(fixture.source);
-        child.transform.parent = fixture.actor.transform;
+        if (site < 3) child.transform.parent = fixture.actor.transform;
+        else
+        {
+            fixture.source.aiActor = fixture.actor;
+            fixture.actor.emitter = child;
+            fixture.listener = new AudioAnimatorListener { aiActor = fixture.actor, spriteAnimator = fixture.source };
+            child.FixtureAttach(fixture.listener);
+            if (site == 4) fixture.source.CurrentClip = new tk2dSpriteAnimationClip();
+        }
         fixture.source.emitter = customEmitter ? new GameObject("custom-audio") : child;
         Pump(fixture.host, 0f);
         IDictionary deliveries = (IDictionary)Get(fixture.host, "authoredAudioPeers");
@@ -77,7 +88,8 @@ public static partial class AudioCaptureTests
         ChildExchange(fixture);
         AkSoundEngine.ResetPlaybackFixture();
         AudioPlugin.Instance = fixture.host;
-        Play(fixture.source, site);
+        if (fixture.listener != null) StartListener(fixture.listener);
+        if (site != 4) Play(site == 3 ? (object)fixture.actor : fixture.source, site);
         ChildExchange(fixture);
         Require(AkSoundEngine.registered.Count == peers && AkSoundEngine.stopped.Count == 0,
             "child-initial-open");
@@ -107,6 +119,20 @@ public static partial class AudioCaptureTests
                     "child-actual-source-current");
                 Require(!(bool)Invoke(fixture.host, "AuthoredAudioEnemyOwnerCurrent", owner, fixture.actor, 3),
                     "child-root-substitution-rejected");
+            });
+            Test("child-source-animator-disabled-keeps-lifetime-site-" + site, delegate {
+                AudioChildFixture fixture = ChildStart(site, 3, true);
+                fixture.source.enabled = false;
+                for (int tick = 0; tick < 4; tick++) ChildExchange(fixture);
+                Require(((IDictionary)Get(fixture.host, "authoredAudioEmitterIds")).Count == 1
+                    && AkSoundEngine.stopped.Count == 0, "child-disabled-source-still-current");
+                foreach (AudioPlugin client in fixture.clients)
+                    Require(LiveEmitters(client) == 1, "child-disabled-source-does-not-end-emitter");
+                UnityEngine.Object.Destroy(fixture.source);
+                for (int tick = 0; tick < 4; tick++) ChildExchange(fixture);
+                for (int receiver = 0; receiver < fixture.clients.Count; receiver++)
+                    Require(ChildCount(fixture, receiver, AudioWire.End) == 1
+                        && LiveEmitters(fixture.clients[receiver]) == 0, "child-destroyed-source-still-retires");
             });
             foreach (int peerCount in new[] { 1, 3 })
                 foreach (bool custom in new[] { false, true })
@@ -213,5 +239,126 @@ public static partial class AudioCaptureTests
                 });
             }
         }
+        foreach (int initialSite in new[] { 4, 3 })
+            foreach (int peerCount in new[] { 1, 3 })
+            {
+                int firstSite = initialSite, peers = peerCount;
+                Test("child-mixed-source-site-" + firstSite + "-peers-" + peers, delegate {
+                    AudioChildFixture fixture = ChildStart(firstSite, peers, false);
+                    int nextSite = firstSite == 4 ? 3 : 4;
+                    AudioPlugin.Instance = fixture.host;
+                    if (nextSite == 3) Play(fixture.actor, 3);
+                    else fixture.source.AnimationEventTriggered(fixture.source, new tk2dSpriteAnimationClip(), 0);
+                    ChildExchange(fixture);
+                    foreach (List<AudioWire.Frame> frames in fixture.received)
+                        Require(frames.Count == 3 && frames[1].Site == firstSite && frames[2].Site == nextSite
+                            && frames[1].EmitterLease == frames[2].EmitterLease, "child-mixed-capture-shares-emitter");
+                    UnityEngine.Object.Destroy(fixture.listener);
+                    for (int tick = 0; tick < 4; tick++) ChildExchange(fixture);
+                    AudioPlugin.Instance = fixture.host;
+                    Play(fixture.actor, 3);
+                    ChildExchange(fixture);
+                    for (int tick = 0; tick < 4; tick++) ChildExchange(fixture);
+                    for (int receiver = 0; receiver < peers; receiver++)
+                    {
+                        Require(LiveEmitters(fixture.clients[receiver]) == 1, "child-mixed-never-duplicates-live-emitter");
+                        Require(ChildCount(fixture, receiver, AudioWire.Open) == 1
+                            && ChildCount(fixture, receiver, AudioWire.End) == (firstSite == 4 ? 0 : 1),
+                            "child-mixed-latest-source-controls-retirement");
+                        List<AudioWire.Frame> frames = fixture.received[receiver];
+                        Require((frames[1].EmitterLease == frames[frames.Count - 1].EmitterLease) == (firstSite == 4),
+                            "child-mixed-live-reuses-retired-renews-lease");
+                    }
+                    IDictionary identities = (IDictionary)Get(fixture.host, "authoredAudioEmitterIds");
+                    Require(identities.Count == 1, "child-mixed-single-identity");
+                    foreach (object identity in identities.Values)
+                    {
+                        object owner = Member(identity, "owner");
+                        Require(ReferenceEquals(Member(owner, "source"), fixture.actor) && (int)Member(owner, "site") == 3,
+                            "child-mixed-identity-follows-successful-event");
+                        foreach (object delivery in ((IDictionary)Get(fixture.host, "authoredAudioPeers")).Values)
+                        {
+                            IDictionary tracked = (IDictionary)Member(delivery, "emitters");
+                            Require(tracked.Count == 1, "child-mixed-peer-single-live-record");
+                            object trackedOwner = Member(tracked[Member(identity, "id")], "owner");
+                            Require(ReferenceEquals(Member(trackedOwner, "source"), Member(owner, "source"))
+                                && (int)Member(trackedOwner, "site") == (int)Member(owner, "site"),
+                                "child-mixed-peer-and-identity-agree");
+                        }
+                    }
+                    foreach (object identity in ((IDictionary)Get(fixture.host, "authoredAudioOwnerIds")).Values)
+                        Require(ReferenceEquals(Member(Member(identity, "owner"), "source"), fixture.actor),
+                            "child-mixed-owner-identity-follows-successful-event");
+                    fixture.host.FixtureRemoveEnemy(10);
+                    for (int tick = 0; tick < 4; tick++) ChildExchange(fixture);
+                    Require(identities.Count == 0, "child-mixed-owner-retirement-prunes-identity");
+                    for (int receiver = 0; receiver < peers; receiver++)
+                        Require(LiveEmitters(fixture.clients[receiver]) == 0
+                            && ChildCount(fixture, receiver, AudioWire.End) == (firstSite == 4 ? 1 : 2),
+                            "child-mixed-owner-retirement-ends-once");
+                });
+            }
+        Test("child-mixed-source-capacity-defers-identity-update", delegate {
+            AudioChildFixture fixture = ChildStart(4, 1, false);
+            object emitterIdentity = null, ownerIdentity = null;
+            foreach (object identity in ((IDictionary)Get(fixture.host, "authoredAudioEmitterIds")).Values)
+                emitterIdentity = identity;
+            foreach (object identity in ((IDictionary)Get(fixture.host, "authoredAudioOwnerIds")).Values)
+                ownerIdentity = identity;
+            ulong emitterLease = (ulong)Member(emitterIdentity, "id");
+            fixture.host.FixturePeer(1, true);
+            fixture.clients[0] = Client();
+            Open(fixture.host, fixture.clients[0]);
+            object delivery = ((IDictionary)Get(fixture.host, "authoredAudioPeers"))[new EtgMultiplayer.PeerHandle { id = 1 }];
+            fixture.streams[0] = (ulong)Member(Member(delivery, "sender"), "Stream");
+            fixture.received[0].Clear();
+            AIActor release = null;
+            for (int index = 0; index < 128; index++)
+            {
+                AIActor filler = new AIActor();
+                filler.gameObject.FixtureAttach(filler);
+                filler.emitter = filler.gameObject;
+                fixture.host.FixtureEnemy(20 + index, filler, 2);
+                AudioPlugin.Instance = fixture.host;
+                Play(filler, 3);
+                ChildExchange(fixture);
+                if (index == 0) release = filler;
+            }
+            IDictionary tracked = (IDictionary)Member(delivery, "emitters");
+            Require(tracked.Count == 128 && !tracked.Contains(emitterLease)
+                && ((EtgMultiplayer.AuthoredAudioDeliverySender)Member(delivery, "sender")).CanEnqueue,
+                "child-mixed-real-emitter-capacity");
+            AudioPlugin.Instance = fixture.host;
+            Play(fixture.actor, 3);
+            ChildExchange(fixture);
+            Require((int)Member(Get(fixture.host, "authoredAudioJournal"), "Count") == 1
+                && tracked.Count == 128 && !tracked.Contains(emitterLease), "child-mixed-event-stays-queued-at-capacity");
+            foreach (object identity in new[] { emitterIdentity, ownerIdentity })
+            {
+                object owner = Member(identity, "owner");
+                Require(ReferenceEquals(Member(owner, "source"), fixture.listener) && (int)Member(owner, "site") == 4,
+                    "child-mixed-rejected-handoff-keeps-previous-source");
+            }
+            UnityEngine.Object.Destroy(release);
+            for (int tick = 0; tick < 8; tick++) ChildExchange(fixture, true);
+            Require((int)Member(Get(fixture.host, "authoredAudioJournal"), "Count") == 0
+                && tracked.Count == 128 && tracked.Contains(emitterLease) && Inbox(fixture.clients[0]) == 0,
+                "child-mixed-capacity-recovery-admits-once");
+            foreach (object identity in new[] { emitterIdentity, ownerIdentity })
+            {
+                object owner = Member(identity, "owner");
+                Require(ReferenceEquals(Member(owner, "source"), fixture.actor) && (int)Member(owner, "site") == 3,
+                    "child-mixed-successful-handoff-updates-identity");
+            }
+            UnityEngine.Object.Destroy(fixture.listener);
+            for (int tick = 0; tick < 4; tick++) ChildExchange(fixture);
+            AudioPlugin.Instance = fixture.host;
+            Play(fixture.actor, 3);
+            ChildExchange(fixture);
+            Require(tracked.Count == 128 && tracked.Contains(emitterLease)
+                && LiveEmitters(fixture.clients[0]) == 128
+                && (int)Member(Get(fixture.host, "authoredAudioJournal"), "Count") == 0,
+                "child-mixed-capacity-recovery-retains-same-live-lease");
+        });
     }
 }

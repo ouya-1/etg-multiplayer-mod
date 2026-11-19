@@ -147,7 +147,7 @@ public class tk2dSpriteAnimationClip
     public tk2dSpriteAnimationFrame[] frames = { new tk2dSpriteAnimationFrame() };
     public tk2dSpriteAnimationFrame GetFrame(int index) { return frames[index]; }
 }
-public class tk2dSpriteAnimator : UnityEngine.Component
+public class tk2dSpriteAnimator : UnityEngine.MonoBehaviour
 {
     public Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip, int> AnimationEventTriggered;
     public tk2dSpriteAnimationClip CurrentClip;

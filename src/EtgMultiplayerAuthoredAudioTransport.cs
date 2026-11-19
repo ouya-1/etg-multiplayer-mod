@@ -252,6 +252,14 @@ namespace EtgMultiplayer
                             frame = frame, owner = observation.owner, emitter = observation.emitterOwner,
                             sourceKind = observation.sourceKind, gun = observation.gunSource };
                     }
+                    if (observation.sourceKind == AuthoredAudioSourceEnemy)
+                    {
+                        authoredAudioOwnerIds[observation.owner.lease].owner = observation.owner;
+                        AuthoredAudioLeaseIdentity identity = authoredAudioEmitterIds[new AuthoredAudioEmitterKey {
+                            owner = observation.owner.lease, emitter = observation.emitterOwner.lease }];
+                        identity.owner = observation.owner;
+                        identity.emitter = observation.emitterOwner;
+                    }
                     authoredAudioJournal.Acknowledge(sequence);
                 }
             float now = Time.realtimeSinceStartup;
