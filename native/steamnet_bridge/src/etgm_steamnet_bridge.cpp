@@ -3096,7 +3096,6 @@ EGMT_API int32_t EGMT_CALL EgmNet_SendMessages(const EgmNetSendRequest* request,
 
                 EgmCountBump(&g_messages.sendBatches, 1);
                 EgmCountBump(&g_messages.messagesAllocated, (uint64_t)request->entryCount);
-                EgmCountBump(&g_messages.messagesHandedToRuntime, (uint64_t)request->entryCount);
 
                 sockets->SendMessages(request->entryCount, messages, numbers,
                                       request->deleteFailedMessages ? true : false);
@@ -3147,6 +3146,7 @@ EGMT_API int32_t EGMT_CALL EgmNet_SendMessages(const EgmNetSendRequest* request,
                 }
 
                 outResult->entriesAllocated = request->entryCount;
+                EgmCountBump(&g_messages.messagesHandedToRuntime, (uint64_t)outResult->ownedByRuntime);
                 EgmCountBump(&g_messages.messagesKeptBack, (uint64_t)outResult->keptBack);
                 EgmCountBump(&g_messages.messagesReleasedByBridge, (uint64_t)outResult->releasedByBridge);
                 EgmCountBump(&g_messages.messagesNotAttempted, (uint64_t)outResult->entriesNotAttempted);

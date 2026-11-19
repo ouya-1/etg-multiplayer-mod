@@ -642,7 +642,7 @@ typedef struct EgmNetMessageCounters
     int32_t  contextOpen;
     int32_t  reserved0;
     uint64_t messagesAllocated;          /* message objects obtained from the runtime */
-    uint64_t messagesHandedToRuntime;    /* submitted through SendMessages() */
+    uint64_t messagesHandedToRuntime;    /* runtime-owned after SendMessages(); includes failed/skipped if deleteFailedMessages */
     uint64_t messagesKeptBack;           /* left to the caller by the runtime */
     uint64_t messagesReleasedByBridge;   /* of those, released by the bridge */
     uint64_t messagesNotAttempted;       /* skipped after a same-connection failure */

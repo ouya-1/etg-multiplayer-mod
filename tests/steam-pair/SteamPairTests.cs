@@ -101,6 +101,10 @@ namespace EtgMultiplayer.SteamPair
 
         public static int Main()
         {
+            Case("drain-target-realtime-failure-and-other-peer", delegate { QueueStatsFreshnessTests.Run(0); });
+            Case("drain-target-missing-stats-and-other-peer", delegate { QueueStatsFreshnessTests.Run(1); });
+            Case("drain-target-export-failure-and-other-peer", delegate { QueueStatsFreshnessTests.Run(2); });
+            Case("drain-target-actual-host-loop", QueueStatsFreshnessTests.RunHostDrain);
             Case("options-preflight-default", delegate {
                 PairOptions o = PairOptions.Parse(Options());
                 Check(!o.Live && o.Port == 27841 && o.Timeout == 180, "unsafe default");
@@ -242,12 +246,11 @@ namespace EtgMultiplayer.SteamPair
             });
             Case("finish-drain-requires-own-evidence", delegate {
                 // The only drain evidence is a fresh, valid, zero-queue reading of our own live record.
-                Check(PairDrain.IsOwnEvidence(true, true, 0, 0, 3, 2), "a fresh zero reading was refused");
-                Check(!PairDrain.IsOwnEvidence(true, true, 0, 0, 2, 2), "a stale sample counted as drain evidence");
-                Check(!PairDrain.IsOwnEvidence(true, false, 0, 0, 3, 2), "unknown stats were treated as zero");
-                Check(!PairDrain.IsOwnEvidence(true, true, 1, 0, 3, 2), "queued bytes did not block the evidence");
-                Check(!PairDrain.IsOwnEvidence(true, true, 0, 4096, 3, 2), "unacked bytes did not block the evidence");
-                Check(!PairDrain.IsOwnEvidence(false, true, 0, 0, 3, 2), "a dead peer record produced evidence");
+                Check(PairDrain.IsOwnEvidence(true, true, 0, 0), "a fresh zero reading was refused");
+                Check(!PairDrain.IsOwnEvidence(true, false, 0, 0), "stale or unknown stats were treated as zero");
+                Check(!PairDrain.IsOwnEvidence(true, true, 1, 0), "queued bytes did not block the evidence");
+                Check(!PairDrain.IsOwnEvidence(true, true, 0, 4096), "unacked bytes did not block the evidence");
+                Check(!PairDrain.IsOwnEvidence(false, true, 0, 0), "a dead peer record produced evidence");
                 Check(PairDrain.Verdict(true, false) == "PASS", "own evidence must pass");
                 Check(PairDrain.Verdict(true, true) == "PASS", "evidence taken before the peer left must pass");
                 // The host-收尾 blind spot: the peer (host) dying used to end the drain loop as PASS.

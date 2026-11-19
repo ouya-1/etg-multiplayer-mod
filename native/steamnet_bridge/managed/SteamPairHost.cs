@@ -184,10 +184,9 @@ namespace EtgMultiplayer.SteamPair
         // "Our own queue drained" needs a reading of our own live record that is valid (not unknown),
         // zero-queue, and fresh - taken after the drain window opened, so a pre-finish sample cannot
         // be reused. Unknown is not zero; a dead peer record proves nothing about our queued bytes.
-        internal static bool IsOwnEvidence(bool connected, bool statsValid, long pending, long unacked,
-            long polls, long pollsAtStart)
+        internal static bool IsOwnEvidence(bool connected, bool freshStatsValid, long pending, long unacked)
         {
-            return connected && statsValid && pending == 0 && unacked == 0 && polls > pollsAtStart;
+            return connected && freshStatsValid && pending == 0 && unacked == 0;
         }
 
         internal static string Verdict(bool ownEvidence, bool peerGone)
@@ -242,6 +241,7 @@ namespace EtgMultiplayer.SteamPair
             PairSession session, PairSteamRuntime runtime, PairOptions options, Stopwatch clock, double cycleStart,
             double since, Action<string, object> log)
         {
+            double drainStartedAt = clock.Elapsed.TotalSeconds;
             double nextDrainLog = since;
             long pollsAtStart = adapter.PeerStatsPolls;
             int drainValidSamples = 0;
@@ -260,16 +260,16 @@ namespace EtgMultiplayer.SteamPair
                 int queue;
                 long pending, unacked;
                 bool connected = adapter.IsPeerConnected(session.Peer);
-                bool statsValid = adapter.TryGetPeerQueueStats(session.Peer, out queue, out pending, out unacked);
+                bool statsValid = adapter.TryGetPeerQueueStats(session.Peer, out queue, out pending, out unacked,
+                    drainStartedAt);
                 if (!connected && !drainPeerGone) { drainPeerGone = true; drainPeerGoneAt = clock.Elapsed.TotalSeconds; }
                 if (statsValid)
                 {
                     drainValidSamples++;
                     drainLastPending = pending;
                     drainLastUnacked = unacked;
-                    if (adapter.PeerStatsPolls > pollsAtStart) drainFreshSamples++;
-                    if (drainEvidenceAt == 0 && PairDrain.IsOwnEvidence(connected, statsValid, pending, unacked,
-                        adapter.PeerStatsPolls, pollsAtStart))
+                    drainFreshSamples++;
+                    if (drainEvidenceAt == 0 && PairDrain.IsOwnEvidence(connected, statsValid, pending, unacked))
                         drainEvidenceAt = clock.Elapsed.TotalSeconds;
                 }
                 if (clock.Elapsed.TotalSeconds >= nextDrainLog)
@@ -295,6 +295,7 @@ namespace EtgMultiplayer.SteamPair
             evidence["lastPending"] = drainLastPending;
             evidence["lastUnacked"] = drainLastUnacked;
             evidence["completedAt"] = since;
+            evidence["startedAt"] = drainStartedAt;
             evidence["endedAt"] = clock.Elapsed.TotalSeconds;
             return evidence;
         }
