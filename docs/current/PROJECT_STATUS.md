@@ -11,7 +11,7 @@
 - [丢弃共享](player-drop-sharing-audit-20261117.md)12票均PR合关；1208离线3/3、1209退役2/2，组合编译过；存心2/3及清理BLOCKED保，compat316/实机未验。
 - 救援3秒/范围2.5；死亡重连不免费复活。共享收入/个人支出，商店/钱包保本地边界。
 - [死亡与救援](player-death-audit-20261117.md)：#1212–#1219及#413已PR1220合关；528源0错103警告，compat317。限定离线通过；#413保3/6、旧失败及实机缺证保留，不部署。
-- 源码compat322/0.322.0，532源编译过；敌怪扩审止[台账](enemy-animation-audit-20261114.md)。[#1259](issue1259-crest-client-offering-20261119.md)PR1261关、[#1260](issue1260-loading-personal-pause-20261119.md)PR1262关、[#1258](issue1258-rat-solution-20261119.md)PR1263关：鼠层64+重连51、纹章147、暂停219离线复跑通过；双端均未验。
+- 源码compat322/0.322.0，532源编译过；敌怪扩审止[台账](enemy-animation-audit-20261114.md)。[#1259](issue1259-crest-client-offering-20261119.md)PR1261关、[#1260](issue1260-loading-personal-pause-20261119.md)PR1262关、[#1258](issue1258-rat-solution-20261119.md)PR1263关：鼠层64+重连51、纹章147、暂停219离线复跑通过；双端因1920×1080布局门与单进程主菜单前退出均未验。[#1159](issue1159-matter-antimatter-20261119.md) 274湮灭来源离线24/24与基线负控通过，真实双端未验。
 
 ## 当前优先项
 
