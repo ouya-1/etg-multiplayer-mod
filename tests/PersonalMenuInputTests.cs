@@ -9,7 +9,6 @@ namespace EtgMultiplayer
     {
         private static EtgMultiplayerPlugin Instance;
         private bool sessionStarted, hosting, HasManualPeer, hostFloorLoading;
-        private dfButton diagnosticRow;
         private int notices;
         private static void LogBoth(string text) { }
         private static dfButton FirstFontedPauseRow(PauseMenuController menu, dfButton source) { return source; }
@@ -25,11 +24,16 @@ namespace EtgMultiplayer
             Instance = new EtgMultiplayerPlugin { sessionStarted = role == "host" || role == "client",
                 hosting = role == "host" || role == "lobby", HasManualPeer = role == "peer" };
             GameManager.Instance = new GameManager(); GameManager.Options = new GameOptions();
+            GameStatsManager.Instance = new GameStatsManager();
             GameManager.IsBossIntro = false; GameManager.INVARIANT_DELTA_TIME = 0.02f;
             GameUIRoot.Instance = new GameUIRoot(); BraveInput.instance = new BraveInput();
+            GameUIRoot.Instance.PauseMenuPanel.GetComponent<PauseMenuController>().FixtureBindPanel(GameUIRoot.Instance.PauseMenuPanel);
+            Minimap.Instance = new Minimap();
+            dfGUIManager.modals.Clear(); dfGUIManager.pushes = dfGUIManager.pops = 0;
             BraveTime.multipliers.Clear(); BraveTime.registrations = BraveTime.clears = 0;
             AmmonomiconController.Instance = new AmmonomiconController(); Pixelator.Instance = new Pixelator();
             FoyerInfoPanelController.IsTransitioning = false;
+            Foyer.DoMainMenu = Foyer.IsCurrentlyPlayingCharacterSelect = false;
             Input.key = Input.mouse = false; Input.reads = 0; Input.mousePosition = new Vector3();
             Time.frameCount = 1;
             return Instance;
@@ -44,15 +48,15 @@ namespace EtgMultiplayer
         }
         private static void ClosePersonalMenu()
         {
-            GameUIRoot.Instance.PauseMenuPanel.GetComponent<PauseMenuController>().DoReturnToGame();
+            GameUIRoot.Instance.PauseMenuPanel.GetComponent<PauseMenuController>().FixtureReturnToGame();
             Check(Instance.personalPauseActive && !GameUIRoot.Instance.menuVisible,
-                "return-call shell transpiled by real Harmony defers personal input release");
-            int updates = GameManager.Instance.updates;
-            GameManager.Instance.InvariantUpdate();
-            Check(GameManager.Instance.updates == updates && Instance.personalPauseActive,
+                "native return handler transpiled by real Harmony defers personal input release");
+            int updates = GameStatsManager.Instance.sessionReads;
+            GameManager.Instance.FixtureInvariantUpdate();
+            Check(GameStatsManager.Instance.sessionReads == updates && Instance.personalPauseActive,
                 "same-frame invariant update cannot clear menu input lock");
-            Time.frameCount++; GameManager.Instance.InvariantUpdate();
-            Check(!Instance.personalPauseActive && GameManager.Instance.updates == updates + 1,
+            Time.frameCount++; GameManager.Instance.FixtureInvariantUpdate();
+            Check(!Instance.personalPauseActive && GameStatsManager.Instance.sessionReads == updates + 1,
                 "next-frame real input prefix releases only personal menu state");
         }
         private static void FoyerMenus()
@@ -98,7 +102,7 @@ namespace EtgMultiplayer
             Check(actions.MenuSelectAction.reads == 0 && foyer.selected == 0,
                 "world pause blocks native foyer input without a personal menu");
             actions.MenuSelectAction.pressed = false;
-            GameUIRoot.Instance.PauseMenuPanel.GetComponent<PauseMenuController>().DoReturnToGame();
+            GameUIRoot.Instance.PauseMenuPanel.GetComponent<PauseMenuController>().FixtureReturnToGame();
             Check(!GameManager.Instance.IsPaused && GameManager.Instance.unpauses == 1,
                 "offline return button retains native unpause");
             actions.MenuSelectAction.pressed = true;
@@ -308,15 +312,324 @@ namespace EtgMultiplayer
                 ClosePersonalMenu();
             }
         }
-        public static int Main()
+        private static void PressMenuInput(string action)
+        {
+            GungeonActions actions = BraveInput.instance.ActiveActions;
+            InputAction input = action == "Equipment" ? actions.EquipmentMenuAction
+                : action == "Pause" ? actions.PauseAction : actions.CancelAction;
+            Time.frameCount++;
+            input.pressed = true;
+            GameManager.Instance.FixtureInvariantUpdate();
+            input.pressed = false;
+        }
+        private static MinimapUIController SelectedMinimap(EncounterTrackable target)
+        {
+            MinimapUIController minimap = new MinimapUIController { m_selectedDockItemIndex = 0 };
+            minimap.SelectedDockItems.Add(new DockItem { Second = new PassiveItem { encounterTrackable = target } });
+            return minimap;
+        }
+        private static void CheckMenuClosed(string role, string name)
+        {
+            Check(!GameUIRoot.Instance.menuVisible && !GameManager.Instance.IsPaused
+                && !AmmonomiconController.Instance.IsOpen, name);
+            Time.frameCount++; GameManager.Instance.FixtureInvariantUpdate();
+            Check(!Instance.personalPauseActive && !GameManager.Instance.PrimaryPlayer.locks.Contains(PersonalPauseSource)
+                && GameManager.Instance.unpauses == (role == "offline" ? 1 : 0),
+                "native return releases the local menu without changing pause ownership " + role);
+        }
+        private static void RejectedPauseBestiaryPaths(string scenario)
+        {
+            foreach (string role in new[] { "host", "client", "lobby", "peer" })
+                foreach (string entry in new[] { "equipment", "minimap" })
+                {
+                    if (scenario != "all" && scenario != entry + "-floor") continue;
+                    Fresh(role); Instance.hostFloorLoading = true;
+                    EncounterTrackable target = new EncounterTrackable();
+                    MinimapUIController minimap = SelectedMinimap(target);
+                    if (entry == "equipment") PressMenuInput("Equipment");
+                    else minimap.InfoSelectedItem();
+                    AmmonomiconController book = AmmonomiconController.Instance;
+                    Check(!GameManager.Instance.IsLoadingLevel && !book.IsOpen && book.opens == 0 && book.targetOpens == 0,
+                        "host floor barrier blocks native " + entry + (entry == "minimap" ? " target" : "")
+                        + " bestiary after rejected pause " + role);
+                    Check(!Instance.personalPauseActive && !GameManager.Instance.IsPaused && GameManager.Instance.pauses == 0
+                        && !GameUIRoot.Instance.menuVisible && dfGUIManager.GetModalControl() == null
+                        && !GameManager.Instance.PrimaryPlayer.locks.Contains(PersonalPauseSource),
+                        "rejected native bestiary path leaves no orphan modal or input lock " + role + "/" + entry);
+                    Instance.hostFloorLoading = false;
+                    if (entry == "equipment") PressMenuInput("Equipment");
+                    else minimap.InfoSelectedItem();
+                    Check(book.IsOpen && Instance.personalPauseActive && !GameManager.Instance.IsPaused
+                        && (entry == "equipment" ? book.opens == 1 : book.targetOpens == 1 && book.target == target),
+                        "the same native entry opens after the local floor barrier clears " + role + "/" + entry);
+                    PressMenuInput("Pause");
+                    Check(!book.IsOpen && GameUIRoot.Instance.menuVisible && Instance.personalPauseActive,
+                        "recovered bestiary returns to its personal pause menu " + role + "/" + entry);
+                    PressMenuInput("Pause");
+                    CheckMenuClosed(role, "recovered native bestiary returns to gameplay " + role + "/" + entry);
+                }
+        }
+        private static void BestiaryEntryAdmission()
+        {
+            foreach (string role in new[] { "host", "client", "lobby", "peer", "offline" })
+                foreach (string entry in new[] { "button", "target" })
+                    foreach (string state in new[] { "none", "personal", "world", "local", "floor" })
+                    {
+                        Fresh(role);
+                        GameManager manager = GameManager.Instance;
+                        GameUIRoot root = GameUIRoot.Instance;
+                        PauseMenuController menu = root.PauseMenuPanel.GetComponent<PauseMenuController>();
+                        if (state == "world") { manager.m_paused = true; root.ShowPauseMenu(); }
+                        else if (state != "none") manager.Pause();
+                        if (state == "local") manager.IsLoadingLevel = true;
+                        if (state == "floor") Instance.hostFloorLoading = true;
+                        bool visible = root.menuVisible;
+                        dfControl modal = dfGUIManager.GetModalControl();
+                        int pops = dfGUIManager.pops;
+                        EncounterTrackable target = new EncounterTrackable();
+                        if (entry == "button") menu.DoShowBestiary(null, null);
+                        else menu.DoShowBestiaryToTarget(target);
+                        AmmonomiconController book = AmmonomiconController.Instance;
+                        string label = role + "/" + entry + "/" + state;
+                        if (role == "offline" || state == "personal" || state == "world")
+                        {
+                            Check(book.IsOpen && !root.menuVisible && dfGUIManager.GetModalControl() == null
+                                && (entry == "button" ? book.opens == 1 : book.targetOpens == 1 && book.target == target),
+                                "native bestiary admits the existing pause context " + label);
+                            Check(manager.IsPaused == (state == "world" || role == "offline" && state != "none"),
+                                "bestiary opening preserves world pause ownership " + label);
+                        }
+                        else
+                        {
+                            Check(!book.IsOpen && book.opens == 0 && book.targetOpens == 0,
+                                state == "none" ? "network bestiary requires an active pause context " + role + "/" + entry
+                                : "loading blocks bestiary with an active personal menu " + label);
+                            Check(root.menuVisible == visible && dfGUIManager.GetModalControl() == modal && dfGUIManager.pops == pops,
+                                "rejected bestiary handler preserves the existing panel and modal " + label);
+                        }
+                    }
+        }
+        private static void UploadFreePauseExit()
+        {
+            foreach (string role in new[] { "host", "client", "offline" })
+                foreach (string back in new[] { "Pause", "Cancel" })
+                {
+                    Fresh(role); PressMenuInput("Pause");
+                    PressMenuInput(back);
+                    CheckMenuClosed(role, "upload-free native pause exits to gameplay " + role + "/" + back);
+                }
+        }
+        private static void NativeSubmenuReturns()
+        {
+            foreach (string role in new[] { "host", "client", "offline" })
+                foreach (string back in new[] { "Pause", "Cancel" })
+                {
+                    Fresh(role); PressMenuInput("Pause");
+                    GameUIRoot root = GameUIRoot.Instance;
+                    PauseMenuController menu = root.PauseMenuPanel.GetComponent<PauseMenuController>();
+                    GameObject element = new GameObject();
+                    menu.AdditionalMenuElementsToClear.Add(element);
+                    menu.ToggleVisibility(false);
+                    dfGUIManager.PushModal(new dfPanel());
+                    PressMenuInput(back);
+                    Check(root.menuVisible && menu.reverts == 1 && element.destroyed
+                        && menu.AdditionalMenuElementsToClear.Count == 0 && GameManager.Instance.unpauses == 0
+                        && GameManager.Instance.IsPaused == (role == "offline"),
+                        "native additional submenu reverts without unpausing " + role + "/" + back);
+                    Check(dfGUIManager.GetModalControl() == root.PauseMenuPanel && menu.ReturnToGameButton.focuses == 1
+                        && menu.materialReveals == (back == "Pause" ? 2 : 1) && !root.HasOpenPauseSubmenu(),
+                        "native submenu return restores focus material and modal " + role + "/" + back);
+                    PressMenuInput(back);
+                    CheckMenuClosed(role, "real additional submenu needs exactly two back actions " + role + "/" + back);
+                    foreach (string submenu in new[] { "preoptions", "options", "bindings", "confirm", "metas" })
+                    {
+                        Fresh(role); PressMenuInput("Pause");
+                        root = GameUIRoot.Instance;
+                        menu = root.PauseMenuPanel.GetComponent<PauseMenuController>();
+                        if (submenu == "preoptions") menu.FixtureShowOptions();
+                        if (submenu == "options" || submenu == "bindings") menu.OptionsMenu.IsVisible = true;
+                        if (submenu == "bindings") menu.OptionsMenu.ModalKeyBindingDialog.IsVisible = true;
+                        if (submenu == "confirm") root.AreYouSurePanel.IsVisible = true;
+                        if (submenu == "metas") root.KeepMetasIsVisible = true;
+                        PressMenuInput(back);
+                        Check(GameManager.Instance.unpauses == 0 && GameManager.Instance.IsPaused == (role == "offline")
+                            && (role == "offline" || Instance.personalPauseActive)
+                            && menu.reverts == (submenu == "preoptions" ? 1 : 0)
+                            && menu.OptionsMenu.closeRequests == (submenu == "options" ? 1 : 0),
+                            "native options and modal back dispatch remains intact " + role + "/" + back + "/" + submenu);
+                        if (submenu == "preoptions")
+                        {
+                            Check(root.menuVisible && !menu.OptionsMenu.PreOptionsMenu.IsVisible,
+                                "native preoptions back restores pause rows " + role + "/" + back);
+                            PressMenuInput(back);
+                            CheckMenuClosed(role, "preoptions returns to gameplay on the next back action " + role + "/" + back);
+                        }
+                    }
+                }
+        }
+        private static void BestiaryReturnPaths()
+        {
+            foreach (string role in new[] { "host", "client", "offline" })
+                foreach (string entry in new[] { "button", "equipment", "minimap" })
+                    foreach (string back in new[] { "Pause", "Cancel" })
+                    {
+                        Fresh(role);
+                        GameUIRoot root = GameUIRoot.Instance;
+                        PauseMenuController menu = root.PauseMenuPanel.GetComponent<PauseMenuController>();
+                        EncounterTrackable target = new EncounterTrackable();
+                        if (entry == "button") { PressMenuInput("Pause"); menu.DoShowBestiary(null, null); }
+                        else if (entry == "equipment") PressMenuInput("Equipment");
+                        else SelectedMinimap(target).InfoSelectedItem();
+                        AmmonomiconController book = AmmonomiconController.Instance;
+                        string label = role + "/" + entry + "/" + back;
+                        Check(book.IsOpen && !root.menuVisible && dfGUIManager.GetModalControl() == null
+                            && (entry != "minimap" || book.target == target),
+                            "native bestiary entry hides pause rows and preserves selected target " + label);
+                        PressMenuInput(back);
+                        Check(!book.IsOpen && book.closes == 1 && root.menuVisible && menu.reverts == 1
+                            && dfGUIManager.GetModalControl() == root.PauseMenuPanel && GameManager.Instance.unpauses == 0
+                            && GameManager.Instance.IsPaused == (role == "offline")
+                            && (role == "offline" || Instance.personalPauseActive),
+                            "first native back returns bestiary to its pause menu " + label);
+                        PressMenuInput(back);
+                        CheckMenuClosed(role, "second native back returns bestiary flow to gameplay " + label);
+                    }
+        }
+        private static void BestiaryNativeTransitions()
+        {
+            string[][] transitions = {
+                new[] { "Pause", "opening", "blocked" }, new[] { "Pause", "closing", "blocked" },
+                new[] { "Pause", "turning", "blocked" }, new[] { "Pause", "bookmark", "menu" },
+                new[] { "Cancel", "opening", "menu" }, new[] { "Cancel", "closing", "game" },
+                new[] { "Cancel", "turning", "blocked" }, new[] { "Cancel", "bookmark", "focus" },
+                new[] { "Equipment", "opening", "blocked" }, new[] { "Equipment", "closing", "blocked" },
+                new[] { "Equipment", "turning", "game" }, new[] { "Equipment", "bookmark", "game" }
+            };
+            foreach (string role in new[] { "host", "client", "offline" })
+                foreach (string[] transition in transitions)
+                {
+                    Fresh(role); PressMenuInput("Equipment");
+                    AmmonomiconController book = AmmonomiconController.Instance;
+                    GameUIRoot root = GameUIRoot.Instance;
+                    PauseMenuController menu = root.PauseMenuPanel.GetComponent<PauseMenuController>();
+                    book.IsOpening = transition[1] == "opening";
+                    book.IsClosing = transition[1] == "closing";
+                    book.IsTurningPage = transition[1] == "turning";
+                    book.BookmarkHasFocus = transition[1] != "bookmark";
+                    PressMenuInput(transition[0]);
+                    string label = role + "/" + string.Join("/", transition);
+                    if (transition[2] == "blocked")
+                        Check(book.IsOpen && book.closes == 0 && menu.reverts == 0 && !root.menuVisible
+                            && GameManager.Instance.unpauses == 0,
+                            "native animation input gate remains unchanged " + label);
+                    else if (transition[2] == "focus")
+                    {
+                        Check(book.IsOpen && book.BookmarkHasFocus && book.bookmarkReturns == 1
+                            && book.closes == 0 && menu.reverts == 0 && GameManager.Instance.unpauses == 0,
+                            "native Cancel returns bookmark focus before closing the book " + label);
+                        PressMenuInput("Cancel");
+                        Check(!book.IsOpen && root.menuVisible && menu.reverts == 1,
+                            "next Cancel closes the focused book to its pause menu " + role);
+                        PressMenuInput("Cancel");
+                        CheckMenuClosed(role, "bookmark Cancel sequence eventually returns to gameplay " + role);
+                    }
+                    else if (transition[2] == "menu")
+                        Check(!book.IsOpen && book.closes == 1 && root.menuVisible && menu.reverts == 1
+                            && GameManager.Instance.unpauses == 0 && dfGUIManager.GetModalControl() == root.PauseMenuPanel,
+                            "native input-specific animation or bookmark path returns to menu " + label);
+                    else
+                    {
+                        Check(menu.reverts == (transition[0] == "Equipment" ? 1 : 0) && book.closes == 1,
+                            "native Equipment or closing Cancel retains its authored return path " + label);
+                        CheckMenuClosed(role, "native input-specific book close returns to gameplay " + label);
+                    }
+                }
+            foreach (string role in new[] { "host", "client", "offline" })
+                foreach (string animation in new[] { "opening", "closing" })
+                    foreach (string entry in new[] { "button", "target" })
+                    {
+                        Fresh(role); PressMenuInput("Pause");
+                        AmmonomiconController book = AmmonomiconController.Instance;
+                        book.IsOpening = animation == "opening"; book.IsClosing = animation == "closing";
+                        PauseMenuController menu = GameUIRoot.Instance.PauseMenuPanel.GetComponent<PauseMenuController>();
+                        EncounterTrackable target = new EncounterTrackable();
+                        if (entry == "button") menu.DoShowBestiary(null, null);
+                        else menu.DoShowBestiaryToTarget(target);
+                        Check(entry == "button"
+                            ? !book.IsOpen && GameUIRoot.Instance.menuVisible && dfGUIManager.pops == 0
+                            : book.IsOpen && book.target == target && !GameUIRoot.Instance.menuVisible && dfGUIManager.pops == 1,
+                            "native bestiary handlers retain their distinct animation behavior " + role + "/" + animation + "/" + entry);
+                    }
+        }
+        private static void UploadRowRebuildCharacterization()
+        {
+            Fresh("offline"); PressMenuInput("Pause");
+            PauseMenuController menu = GameUIRoot.Instance.PauseMenuPanel.GetComponent<PauseMenuController>();
+            for (int frame = 0; frame < 3; frame++)
+            {
+                GameObject rebuiltRow = new GameObject();
+                menu.AdditionalMenuElementsToClear.Add(rebuiltRow);
+                PressMenuInput("Pause");
+                Check(GameManager.Instance.IsPaused && GameManager.Instance.unpauses == 0 && GameUIRoot.Instance.menuVisible
+                    && menu.reverts == frame + 1 && rebuiltRow.destroyed && menu.AdditionalMenuElementsToClear.Count == 0,
+                    "supplied rebuilt upload row reproduces offline native Revert on every Esc frame " + frame);
+            }
+            PressMenuInput("Pause");
+            CheckMenuClosed("offline", "removing the rebuilt upload row restores offline native pause exit");
+        }
+        private static void NativeLoadingAndMinimapSelection()
+        {
+            foreach (string role in new[] { "host", "client" })
+                foreach (string entry in new[] { "equipment", "minimap", "return-button" })
+                {
+                    Fresh(role);
+                    if (entry == "return-button") PressMenuInput("Pause");
+                    GameManager.Instance.IsLoadingLevel = true;
+                    if (entry == "equipment") PressMenuInput("Equipment");
+                    else if (entry == "minimap") SelectedMinimap(new EncounterTrackable()).InfoSelectedItem();
+                    else GameUIRoot.Instance.PauseMenuPanel.GetComponent<PauseMenuController>().FixtureReturnToGame();
+                    Check(!AmmonomiconController.Instance.IsOpen && GameManager.Instance.pauses == 0
+                        && GameManager.Instance.unpauses == 0 && GameUIRoot.Instance.menuVisible == (entry == "return-button")
+                        && Instance.personalPauseActive == (entry == "return-button"),
+                        "native loading preserves input early return and return-button behavior " + role + "/" + entry);
+                }
+            foreach (string role in new[] { "host", "client", "offline" })
+                foreach (string selection in new[] { "absent", "outside", "null", "suppressed" })
+                {
+                    Fresh(role);
+                    EncounterTrackable target = selection == "null" ? null : new EncounterTrackable();
+                    MinimapUIController minimap = SelectedMinimap(target);
+                    if (selection == "absent") minimap.m_selectedDockItemIndex = -1;
+                    if (selection == "outside") minimap.m_selectedDockItemIndex = 1;
+                    if (selection == "suppressed") target.journalData.SuppressInAmmonomicon = true;
+                    minimap.InfoSelectedItem();
+                    Check(!AmmonomiconController.Instance.IsOpen && Minimap.Instance.toggles == 0
+                        && GameManager.Instance.pauses == 0 && !Instance.personalPauseActive,
+                        "native minimap ignores an ineligible selected item " + role + "/" + selection);
+                }
+        }
+        public static int Main(string[] arguments)
         {
             try
             {
-                Fresh("host"); Harmony harmony = new Harmony("etgm.1083.personal-menu");
+                Fresh("host"); Harmony harmony = new Harmony("etgm.1265.personal-menu");
                 Instance.InstallPersonalGunSelectHooks(harmony); Instance.InstallPersonalPauseHooks(harmony);
-                FoyerMenus(); OfflinePause(); WheelMenus(); WheelOpeningMenu(); WheelNavigation(); WheelExitPaths(); LoadingPause();
-                OpenedMenuDuringLevelClear();
-                Console.WriteLine("PERSONAL_MENU_INPUT checks=" + checks + " failures=0 boundary=NATIVE_COROUTINES_ENGINE_ENDPOINTS");
+                string scenario = arguments.Length == 0 ? "all" : arguments[0];
+                if (scenario == "all")
+                {
+                    FoyerMenus(); OfflinePause(); WheelMenus(); WheelOpeningMenu(); WheelNavigation(); WheelExitPaths(); LoadingPause();
+                    OpenedMenuDuringLevelClear();
+                    Console.WriteLine("LEGACY_PERSONAL_MENU_INPUT checks=" + checks + " failures=0");
+                    UploadFreePauseExit();
+                }
+                RejectedPauseBestiaryPaths(scenario);
+                if (scenario == "all")
+                {
+                    BestiaryEntryAdmission(); NativeSubmenuReturns(); BestiaryReturnPaths();
+                    BestiaryNativeTransitions(); UploadRowRebuildCharacterization(); NativeLoadingAndMinimapSelection();
+                }
+                Console.WriteLine("UNVERIFIABLE floor readiness: no network ready exchange or peer barrier executes in this fixture.");
+                Console.WriteLine("PERSONAL_MENU_INPUT checks=" + checks + " failures=0 boundary=NATIVE_MENU_METHODS_ENGINE_ENDPOINTS window=NOT_USED");
                 return 0;
             }
             catch (Exception error)
