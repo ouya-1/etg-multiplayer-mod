@@ -87,12 +87,20 @@ namespace EtgMultiplayer
         private static void Authority()
         {
             MazeWorld host = Create(false), client = Create(true);
+            Check(!client.Plugin.RatMazeBaselineReady, "missing initial snapshot never completes maze baseline");
             host.Enter(); client.Receive(host.Plugin.sent);
             client.Exit(DungeonData.Direction.EAST);
             Check(client.Game.PrimaryPlayer.CurrentRoom.area.PrototypeRoomName == "side", "client must not settle its independent wrong turn");
             for (int step = 0; step < 6; step++)
             {
                 host.Exit(DungeonData.Direction.NORTH);
+                if (step == 5)
+                {
+                    host.Plugin.sent = null;
+                    Check((bool)RatMazeActive.GetValue(client.Controller), "lost victory snapshot does not invent client success");
+                    host.Plugin.TickRatMaze(1f);
+                    Check(host.Plugin.sent != null, "inactive victory state continues periodic publication");
+                }
                 client.Receive(host.Plugin.sent);
                 Check(client.Game.PrimaryPlayer.CurrentRoom.area.basePosition.x == host.Game.PrimaryPlayer.CurrentRoom.area.basePosition.x,
                     "every native continuation and victory carries the remote participant");
@@ -103,6 +111,9 @@ namespace EtgMultiplayer
                 "native six-step success reaches the actual pre-boss room");
             Check(!(bool)RatMazeActive.GetValue(client.Controller), "client applies native success terminal");
             Check((int)RatMazeErrors.GetValue(client.Controller) == 0, "client wrong turn never increments team errors");
+            int terminalWarps = client.Game.PrimaryPlayer.warps;
+            client.Receive(host.Plugin.sent);
+            Check(client.Game.PrimaryPlayer.warps == terminalWarps, "repeated victory snapshot does not repeat terminal movement");
             host.Game.PrimaryPlayer.CurrentRoom = host.Game.Dungeon.data.Entrance;
             host.Game.PrimaryPlayer.transform.position = host.Game.PrimaryPlayer.CurrentRoom.Epicenter.ToVector2();
             host.Update(); client.Receive(host.Plugin.sent);
@@ -120,7 +131,12 @@ namespace EtgMultiplayer
             host.Exit(DungeonData.Direction.EAST); client.Receive(host.Plugin.sent);
             Check((int)RatMazeErrors.GetValue(client.Controller) == 2 && (int)RatMazeLivingRoom.GetValue(client.Controller) == 7,
                 "second error preserves native temporary failure, not premature final failure");
-            host.Exit(DungeonData.Direction.NORTH); client.Receive(host.Plugin.sent);
+            host.Exit(DungeonData.Direction.NORTH);
+            host.Plugin.sent = null;
+            Check((bool)RatMazeActive.GetValue(client.Controller), "lost failure snapshot leaves the old client state pending");
+            host.Plugin.TickRatMaze(1f);
+            Check(host.Plugin.sent != null, "inactive failure state continues periodic publication");
+            client.Receive(host.Plugin.sent);
             Check(host.Game.PrimaryPlayer.CurrentRoom == host.Fail && client.Game.PrimaryPlayer.CurrentRoom == client.Fail,
                 "next exit after two mistakes reaches native fail room on both ends");
             Check(!(bool)RatMazeActive.GetValue(client.Controller), "failure terminal stops the client maze");

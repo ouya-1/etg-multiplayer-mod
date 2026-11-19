@@ -50,15 +50,17 @@ python -I -B tests/inspect_rat_maze_assets.py --game 'C:/Program Files (x86)/Ste
 2. 同文件 `TickEnvironment(float dt)`：`if (!sessionStarted || !EnvironmentSceneReady()) return;` 后加入 `TickRatMaze(dt);`。该调用负责初次/延迟接收应用及状态重播。
 3. 同文件 `ClearEnvironmentState()`：加入 `ClearRatMaze();`，使换层/离局释放控制器、待应用快照和已应用序号。
 4. `src/EtgMultiplayerReconnect.cs` 的 `TickClientRecovery(float dt)`：在处理 `latestWorldResult` 的位置覆盖块之后、递减 `recoveryHandshakeTimer` 之前加入 `if (!ApplyRatMazeBaseline()) return;`。不能提前到个人 journal、枪魂位置恢复之前。本候选已在 `HostContinuation.cs` 的 `clientHostResumeApplied = true;` 之后加入同样调用，覆盖主机续局。
-5. 主控统一提升插件/CompatibilityRevision，防止旧答案版客机继续独立推进；wire byte 仍用现行策略。本工作者不占用版本文件。
+5. 按本轮协调，主控统一将网络变更候选提升到 CompatibilityRevision 323；菜单候选仍为 322。wire byte 仍用现行策略。本工作者不占用版本文件。
 
 缺少第 1–4 项时只是未接线候选：不允许将源码提交或单元测试结果当完整集成。尤其第 1/2 项缺失会使鼠层就绪等待基线，第 4 项缺失会让普通恢复握手先于迷宫汇合。
 
 ## 通道容量审查
 
-复用 `MsgEnvironmentState=0x7D`，40 字节，`EnvironmentKind=19`；本基线 kind 8 压力门、9 壁炉、10 可踢物、11 Crest、12 柱、13–18 现役扩展中最高 18 为 BigShotgun，19 未占用。主控并行集成时保留 19 给本票。
+复用 `MsgEnvironmentState=0x7D`，40 字节，`EnvironmentKind=20`。协调复查确认主仓和本分支的 `src/EtgMultiplayerBigShotgun.cs:14` 已定义 kind 18，且 Environment 主机请求分派、ACK、Mod 包形状分支已经引用；不能把 18 再给迷宫。按用户分配，19 留给 RatTrapdoor，Crest 保持 11，本票从原候选 19 改为当前空闲 20。主控接 kind 最大边界时需覆盖 20，不改 BigShotgun。
 
 沿用 `ChannelId.State / UnreliableNoDelay`、现有 floor envelope 和源主机校验；不新增顶层消息、不改变各通道容量，不改 `World.cs` 或 `Session.cs`。40 字节远低于现有内部载荷限制。变化立即发送，鼠层稳定期每 0.75 秒一份快照；接收端单槽保存最新值。不是 ACK 日志或新可靠传输框架。
+
+该通道没有可靠交付或逐步提交确认保证。正常推进、重置、成功和失败均保留最新完整状态，并在迷宫不再 active 后继续重播，直到楼层/会话清除；收端序号只用于去重和替换旧状态。首次终态包丢失时，后续快照送达才收敛；持续断网不能宣称送达。未收到初始快照时楼层就绪继续等待，未搬到汇合位置时既有 Boss/电梯集结条件继续生效。本票不更改这些条件，不把发送成功当对端完成。
 
 现有 `Mod.cs:IsCompletePacket` 的环境分支允许 40 字节扩展；Rat 的字段/有限数/状态范围由 `RatMazeWire.TryRead` 在 Rat 接收边界一次校验，无需再在全局判型中重复解析。
 
@@ -74,6 +76,6 @@ pwsh -NoLogo -NoProfile -File tests/test_recovery_save_slot.ps1 -Source ./src -G
 
 专用测试在临时目录从真实 `decompiled` 提取完整 SystemController、原生 GetResourcefulRatSolution、WarpToPointAndBringCoopPartner、JournalEntry 缓存方法，与完整 Rat 产品 partial/wire、实际楼层答案前缀、场景长度方法和 LoadCustomLevelHook 一起执行真实 Harmony。
 
-覆盖：客户端先走不同方向、六步正常成功、两次暂时失败与后续最终失败、入口重置、途中重启恢复、重复/倒序快照、迟到汇合、不同角色脚底偏移、纸条缓存进出切换、续局采用保存答案、鼠层描述符全部截断位置。负控移除客机权威约束、去重、入口进度、纸条失效、保存答案选择和字符串长度检查，应各自触发对应断言。
+覆盖：客户端先走不同方向、六步正常成功、两次暂时失败与后续最终失败、入口重置、途中重启恢复、重复/倒序快照、迟到汇合、不同角色脚底偏移、纸条缓存进出切换、续局采用保存答案、鼠层描述符全部截断位置。通道协调补充：初始基线缺包、首次成功/失败终态丢包后的周期重播，以及终态重复包不重复移动。负控移除客机权威约束、去重、终态重播、入口进度、纸条失效、保存答案选择和字符串长度检查，应各自触发对应断言。均未执行。
 
 几何/物理、原生加载就绪、个人恢复过程、网络发送由夹具模型提供；不运行 Unity，不测试网络封包路由及四处主控接线。已有 FloorSlot 夹具只将 Rat 基线视为已就绪，以保持其原楼层分派范围；真实 Rat 基线行为由专用测试覆盖。全量编译、共享接线检查、独立静态复核由执行者完成；不要以本测试代替这些工作。

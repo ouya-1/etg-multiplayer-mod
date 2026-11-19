@@ -101,6 +101,9 @@ try {
             code = $product.Replace('|| !plugin.IsClient;', '|| plugin.IsClient;'); floor = $floor; case = 'Authority'; negative = $true }
         $variants += [pscustomobject]@{ name = 'negative-repeated-warp';
             code = $product.Replace('if (ratMazeAppliedSequence == frame.Sequence) return true;', ''); floor = $floor; case = 'Replay'; negative = $true }
+        $variants += [pscustomobject]@{ name = 'negative-terminal-republish';
+            code = $product.Replace('else if (ratMazeFrame.HasValue)', 'else if (ratMazeFrame.HasValue && ratMazeFrame.Value.Active)');
+            floor = $floor; case = 'Authority'; negative = $true }
         $variants += [pscustomobject]@{ name = 'negative-progress';
             code = $product.Replace('RatMazeEntered.SetValue(ratMazeController, frame.Entered);', ''); floor = $floor; case = 'Replay'; negative = $true }
         $variants += [pscustomobject]@{ name = 'negative-note-cache';

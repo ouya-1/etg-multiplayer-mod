@@ -19,7 +19,7 @@ namespace EtgMultiplayer
 
     internal static class RatMazeWire
     {
-        internal const byte EnvironmentKind = 19;
+        internal const byte EnvironmentKind = 20;
         internal const int Size = 40;
 
         internal static byte[] Write(RatMazeFrame frame, uint magic, byte revision)
