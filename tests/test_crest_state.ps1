@@ -21,6 +21,14 @@ $protocol = [IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerProtocol.cs
 $revision = [regex]::Match($protocol, 'public const byte Revision = (\d+);').Groups[1].Value
 if (-not $revision) { throw 'Missing protocol revision' }
 $fixture = [IO.File]::ReadAllText((Join-Path $inputs 'CrestStateTests.cs')).Replace('/*REVISION*/101',$revision)
+$regionStart = $envSource.IndexOf('        private void HandleEnvironmentAck(byte[] packet)')
+$regionEnd = $envSource.IndexOf('        private void ClearPendingEnvironmentRequestsForObject', $regionStart)
+if ($regionStart -lt 0 -or $regionEnd -le $regionStart) { throw 'Missing environment ACK member' }
+$fixture = $fixture.Replace('/*ENVIRONMENT_ACK*/', $envSource.Substring($regionStart, $regionEnd - $regionStart))
+$regionStart = $envSource.IndexOf('        private void TickEnvironmentRequests(byte onlyKind = 0)')
+$regionEnd = $envSource.IndexOf('        public static void MajorDamagePostfix', $regionStart)
+if ($regionStart -lt 0 -or $regionEnd -le $regionStart) { throw 'Missing environment request tick' }
+$fixture = $fixture.Replace('/*ENVIRONMENT_TICK*/', $envSource.Substring($regionStart, $regionEnd - $regionStart))
 $conversation = [IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerCrestConversation.cs'))
 $helper = [regex]::Match($conversation, '(?s)        private static bool CrestConversationOfferingCurrent\(.*?\n        \}')
 if (!$helper.Success) { throw 'Missing exact conversation offering predicate' }

@@ -28,6 +28,12 @@ namespace UnityEngine
     public class Transform { public Vector3 position; }
     public class Component { public Transform transform = new Transform(); public bool isActiveAndEnabled = true; }
     public class Renderer { public bool enabled; }
+    public static class Time { public static float unscaledTime; }
+    public static class Mathf
+    {
+        public static float Min(float a, float b) { return Math.Min(a, b); }
+        public static float Pow(float a, float b) { return (float)Math.Pow(a, b); }
+    }
 }
 namespace Dungeonator
 {
@@ -180,15 +186,36 @@ namespace EtgMultiplayer
         private int myFloor = 1, hostFloorCounter = 1;
         private int mySlot = 1;
         private const int MaxPeers = 3;
+        private const int EnvironmentPacketSize = 40;
         private const byte EnvironmentAckApplied = 1;
+        private const byte EnvironmentAckTerminal = 2;
         private const byte EnvironmentAckUnknown = 3;
+        private const byte EnvironmentAckBusy = 4;
+        private const byte BigShotgunEnvironmentKind = 16;
+        private long environmentRequestAcks, environmentRequestExpired;
+        private long environmentRequestRetries;
+        private int environmentRequestUnknown;
         private uint environmentRequestCounter;
+        private readonly PeerHandle manualPeer = new PeerHandle { IsValid = true };
         private bool EnvironmentSceneReady() { return ready; }
         private static int EnvironmentId(byte kind, CrestDoorController door) { return door.Id; }
         private void BroadcastWorldPacket(byte[] value) { packets.Add(value); }
         private void EnvironmentLogThrottled(string key, string message) { }
         private void SendEnvironmentAck(PeerHandle source, byte status, uint txn, int id, float applied)
         { }
+        private void SendWorldPacket(byte[] packet, PeerHandle destination) { sentPackets.Add(packet); }
+        private void TickEnvironmentSends(byte onlyKind = 0) { }
+        private void ProfileRetry() { }
+        private const int EnvironmentRequestWait = 0;
+        private const int EnvironmentRequestResend = 1;
+        private const int EnvironmentRequestExpire = 2;
+        private const float EnvironmentRequestTotalTimeout = 5f;
+        private const float EnvironmentRequestRetryInterval = 0.35f;
+        private static int ClassifyEnvironmentRequest(float now, float firstSentAt, float nextRetryAt)
+        {
+            if (now - firstSentAt >= EnvironmentRequestTotalTimeout) return EnvironmentRequestExpire;
+            return now >= nextRetryAt ? EnvironmentRequestResend : EnvironmentRequestWait;
+        }
         private sealed class PlayerVitals { public string equipText = ""; }
         private readonly Dictionary<int, PlayerVitals> playerVitals = new Dictionary<int, PlayerVitals>();
         private void NoteReportedCrest(int slot)
@@ -234,12 +261,28 @@ namespace EtgMultiplayer
             public float firstSentAt, nextRetryAt;
             public int attempts;
         }
+        private static bool IsNpcPersonalVariantPacket(byte[] packet) { return false; }
+        private void CompleteBigShotgun(uint txn, byte status) { }
+        private void CompleteNpcPersonalVariant(uint txn, byte status) { }
         private void ExpireCrestRequestForTest(uint txn)
         {
             ClientEnvironmentRequest request;
             if (!pendingEnvironmentRequests.TryGetValue(txn, out request)) return;
             pendingEnvironmentRequests.Remove(txn);
             CrestDoorRequestFailed(request.id, txn);
+            environmentRequestExpired++;
+        }
+        /*ENVIRONMENT_TICK*/
+        /*ENVIRONMENT_ACK*/
+        private void HandleEnvironmentAckForTest(byte status, uint txn, int id)
+        {
+            byte[] packet = new byte[40];
+            packet[4] = 0x85;
+            packet[6] = status;
+            packet[7] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(txn), 0, packet, 8, 4);
+            Array.Copy(BitConverter.GetBytes(id), 0, packet, 12, 4);
+            HandleEnvironmentAck(packet);
         }
         public struct PeerHandle { public bool IsValid; }
         private static int checks;
@@ -678,6 +721,25 @@ namespace EtgMultiplayer
                 && p.ScheduleCrestDoorOffering(door, player, crest)
                 && FindCrestDoor(door).requestTxn != first,
                 "expired request releases the door for a fresh transaction");
+            uint second = FindCrestDoor(door).requestTxn;
+            p.HandleEnvironmentAckForTest(EnvironmentAckUnknown, second, door.Id);
+            Check(p.environmentRequestUnknown == 1 && !FindCrestDoor(door).requestPending
+                && p.ScheduleCrestDoorOffering(door, player, crest)
+                && FindCrestDoor(door).requestTxn != second,
+                "environment Unknown ACK releases the door for a fresh transaction");
+            uint third = FindCrestDoor(door).requestTxn;
+            long expired = p.environmentRequestExpired;
+            ClientEnvironmentRequest pending;
+            Check(p.pendingEnvironmentRequests.TryGetValue(third, out pending), "timeout uses the admitted request transaction");
+            foreach (uint key in new List<uint>(p.pendingEnvironmentRequests.Keys))
+                if (key != third) p.pendingEnvironmentRequests.Remove(key);
+            pending.firstSentAt = 0f;
+            Time.unscaledTime = 5f;
+            p.TickEnvironmentRequests();
+            Check(p.environmentRequestExpired == expired + 1 && !FindCrestDoor(door).requestPending
+                && p.ScheduleCrestDoorOffering(door, player, crest)
+                && FindCrestDoor(door).requestTxn != third,
+                "environment request timeout releases the door for a fresh transaction");
         }
         private static void HostRequestChecks()
         {
