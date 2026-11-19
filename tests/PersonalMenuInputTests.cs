@@ -284,6 +284,30 @@ namespace EtgMultiplayer
             Check(!Instance.personalPauseActive && !GameManager.Instance.IsPaused && GameManager.Instance.pauses == 0,
                 "host floor barrier rejects personal pause");
         }
+        private static void OpenedMenuDuringLevelClear()
+        {
+            foreach (string role in new[] { "host", "client" })
+            {
+                Fresh(role); PlayerController player = GameManager.Instance.PrimaryPlayer;
+                GameManager.Instance.Pause();
+                GameUIRoot root = GameUIRoot.Instance;
+                Check(Instance.personalPauseActive && root.menuVisible && root.PauseMenuPanel.IsVisible
+                    && root.PauseMenuPanel.IsInteractive && player.locks.Contains(PersonalPauseSource),
+                    "loaded world opens personal pause before level clear " + role);
+                GameManager.Instance.IsLoadingLevel = true;
+                GameManager.Instance.ClearPerLevelData();
+                Check(!root.PauseMenuPanel.IsVisible && !root.PauseMenuPanel.IsInteractive,
+                    "level clear closes the personal pause panel before the UI root is released " + role);
+                Check(!Instance.personalPauseActive && !player.locks.Contains(PersonalPauseSource),
+                    "level clear releases the personal input lock " + role);
+                GameUIRoot.Instance = root;
+                GameManager.Instance.IsLoadingLevel = false;
+                GameManager.Instance.Pause();
+                Check(Instance.personalPauseActive && GameUIRoot.Instance.menuVisible,
+                    "the next loaded floor can still open personal pause " + role);
+                ClosePersonalMenu();
+            }
+        }
         public static int Main()
         {
             try
@@ -291,6 +315,7 @@ namespace EtgMultiplayer
                 Fresh("host"); Harmony harmony = new Harmony("etgm.1083.personal-menu");
                 Instance.InstallPersonalGunSelectHooks(harmony); Instance.InstallPersonalPauseHooks(harmony);
                 FoyerMenus(); OfflinePause(); WheelMenus(); WheelOpeningMenu(); WheelNavigation(); WheelExitPaths(); LoadingPause();
+                OpenedMenuDuringLevelClear();
                 Console.WriteLine("PERSONAL_MENU_INPUT checks=" + checks + " failures=0 boundary=NATIVE_COROUTINES_ENGINE_ENDPOINTS");
                 return 0;
             }

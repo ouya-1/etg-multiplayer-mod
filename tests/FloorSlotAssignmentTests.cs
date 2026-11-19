@@ -461,6 +461,11 @@ namespace EtgMultiplayer
             result = null;
             Check(ResourcefulRatSolutionPrefix(ref result) && result == null,
                 "client prefix leaves the native answer outside the current rat floor");
+            client.myFloor = 2;
+            GameManager.Instance.IsLoadingLevel = true;
+            result = null;
+            Check(!ResourcefulRatSolutionPrefix(ref result) && result != null
+                && result.Length == RatSolutionBytes, "client prefix still publishes during native generation");
             client = NewClient(); client.sessionStarted = true;
             client.currentFloorDescriptor = Descriptor();
             result = null;

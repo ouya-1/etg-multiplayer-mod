@@ -210,6 +210,8 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return;
+            if (plugin.personalPauseActive && GameUIRoot.Instance != null)
+                GameUIRoot.Instance.HidePauseMenu();
             if (plugin.personalPausePlayer != null)
                 plugin.personalPausePlayer.ClearInputOverride(PersonalPauseSource);
             plugin.personalPausePlayer = null;
