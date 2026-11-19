@@ -11,11 +11,16 @@ using Directory = DiagnosticFiles;
 public static class DiagnosticFiles
 {
     public static readonly Dictionary<string, List<string>> Files = new Dictionary<string, List<string>>();
-    public static int TraceCalls, AppendCalls, RootReads;
+    public static int TraceCalls, AppendCalls, RootReads, FormatCalls;
     public static void Reset()
     {
         Files.Clear();
-        TraceCalls = AppendCalls = RootReads = 0;
+        TraceCalls = AppendCalls = RootReads = FormatCalls = 0;
+    }
+    public static string Format(string format, params object[] arguments)
+    {
+        FormatCalls++;
+        return string.Format(format, arguments);
     }
     public static void CreateDirectory(string path) { }
     public static void AppendAllText(string path, string text)
@@ -70,19 +75,28 @@ namespace UnityEngine
     {
         public int Formats;
         public override string ToString() { Formats++; return "(1,2,3)"; }
+        public static explicit operator Vector2(Position position) { return new Vector2(); }
     }
+    public struct Vector2 { }
+    public static class Mathf { public static int Clamp(int value, int minimum, int maximum) { return Math.Max(minimum, Math.Min(value, maximum)); } }
 }
 
 public sealed class GameManager
 {
-    public static GameManager Instance = new GameManager();
-    public bool IsFoyer, IsLoadingLevel;
+    private static GameManager instance = new GameManager();
+    private bool isFoyer, isLoadingLevel;
+    public static int DiagnosticReads;
+    public static GameManager Instance { get { DiagnosticReads++; return instance; } set { instance = value; } }
+    public bool IsFoyer { get { DiagnosticReads++; return isFoyer; } set { isFoyer = value; } }
+    public bool IsLoadingLevel { get { DiagnosticReads++; return isLoadingLevel; } set { isLoadingLevel = value; } }
 }
 public sealed class Sprite { public bool enabled = true; }
 public sealed class DebrisObject { public bool HasBeenTriggered = true; }
 public class PickupObject
 {
-    public int PickupObjectId, NameReads;
+    private int pickupObjectId;
+    public int PickupIdReads, NameReads;
+    public int PickupObjectId { get { PickupIdReads++; return pickupObjectId; } set { pickupObjectId = value; } }
     public GameObject gameObject = new GameObject();
     public Sprite sprite = new Sprite();
     public Transform transform = new Transform();
@@ -91,7 +105,7 @@ public class PickupObject
     public int GetInstanceID() { return PickupObjectId; }
     public T GetComponent<T>() where T : class { return debris as T; }
 }
-public sealed class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
+public sealed class CurrencyPickup : PickupObject { public bool IsMetaCurrency, PreventPickup; public int currencyValue; }
 public static class Paths { public static string PluginPath = "fixture-plugins"; }
 
 namespace EtgMultiplayer
@@ -116,7 +130,27 @@ namespace EtgMultiplayer
         private bool RegisterNpcPersonalMimicDrop(PickupObject pickup) { return false; }
         private bool ContainsAnnouncedCoin(int instance) { return false; }
         private int EquipmentKind(PickupObject pickup) { return 1; }
-        private void ObserveWorldCoin(CurrencyPickup coin) { coinIdByObject[coin.GetInstanceID()] = 1; }
+        private int coinObserveEntryLog, coinSpawnsObserved, coinLoadingReads;
+        private bool pendingStartSeen;
+        private float followLoadTimer = -1f;
+        private object clientLoadingFloor, manualPeer;
+        private uint nextCoinAnnounceToken = 1;
+        private ulong localCoinSourceEventId = 1;
+        private const float CoinAnnounceRetrySeconds = 1f;
+        private sealed class AnnouncedCoin
+        {
+            public CurrencyPickup pickup;
+            public uint token, ordinal;
+            public ulong sourceEventId;
+            public ushort pickupObjectId;
+            public int amount;
+            public float nextAttemptAt;
+        }
+        private readonly Dictionary<uint, AnnouncedCoin> announcedCoins = new Dictionary<uint, AnnouncedCoin>();
+        private bool IsLoadingLevelForCoins() { coinLoadingReads++; return false; }
+        private void RegisterHostWorldCoin(CurrencyPickup coin, Vector2 position) { coinIdByObject[coin.GetInstanceID()] = 1; }
+        private byte[] BuildCoinAnnounce(AnnouncedCoin announced, CurrencyPickup coin) { return new byte[0]; }
+        private void SendWorldPacket(byte[] packet, object peer) { }
         private void ObserveLocalDrop(PickupObject pickup, DebrisObject debris) { netPickupsByObject[pickup.GetInstanceID()] = 1; }
         private void LogBoth(string text) { logs.Add(text); }
 
@@ -277,6 +311,49 @@ namespace EtgMultiplayer
             AllocFrameEnd();
         }
 
+        private static void CurrencyTraceTests()
+        {
+            foreach (bool live in new[] { false, true })
+                foreach (string path in new string[] { null, "", "explicit-coin-trace.tsv" })
+                    foreach (long used in new long[] { 0, 599, 600 })
+                    {
+                        EtgMultiplayerPlugin plugin = Fresh();
+                        plugin.sessionStarted = live;
+                        plugin.spawningSharedPickup = live;
+                        plugin.coinObserveEntryLog = 3;
+                        groundLootTracePath = path;
+                        groundLootTraceLines = used;
+                        CurrencyPickup coin = new CurrencyPickup { PickupObjectId = 42 };
+                        GameManager.DiagnosticReads = 0;
+                        for (int iteration = 0; iteration < 1000; iteration++) plugin.ObserveWorldCoin(coin);
+                        int expected = string.IsNullOrEmpty(path) ? 0 : (int)(600 - used);
+                        string label = (live ? "live" : "pre-session") + "-" + (path == null ? "null" : path == "" ? "empty" : "enabled") + "-" + used;
+                        Check(DiagnosticFiles.FormatCalls == expected && DiagnosticFiles.TraceCalls == expected,
+                            "currency", label + "-format-count");
+                        Check(coin.PickupIdReads == expected && plugin.coinLoadingReads == expected
+                            && GameManager.DiagnosticReads == expected * 3, "currency", label + "-diagnostic-read-count");
+                        Check(groundLootTraceLines == used + expected
+                            && DiagnosticFiles.AppendCalls == expected + (expected > 0 && used == 0 ? 1 : 0),
+                            "currency", label + "-budget-and-output");
+                        Check(plugin.coinSpawnsObserved == 0 && plugin.coinIdByObject.Count == 0 && plugin.logs.Count == 0,
+                            "currency", label + "-existing-guard-preserved");
+                        if (expected > 0)
+                        {
+                            List<string> lines = DiagnosticFiles.Files[path];
+                            Check(lines[lines.Count - 1].Contains("observe id=42 session=" + (live ? 1 : 0)
+                                + " client=0 spawning=" + (live ? 1 : 0) + " loading=0 gm=in-game"),
+                                "currency", label + "-trace-content");
+                        }
+                    }
+            EtgMultiplayerPlugin empty = Fresh();
+            empty.sessionStarted = false;
+            groundLootTracePath = "explicit-coin-trace.tsv";
+            GameManager.DiagnosticReads = 0;
+            empty.ObserveWorldCoin(null);
+            Check(DiagnosticFiles.FormatCalls == 0 && GameManager.DiagnosticReads == 0
+                && DiagnosticFiles.TraceCalls == 0, "currency", "null-coin-guard-preserved");
+        }
+
         private static void AllocationTests()
         {
             EtgMultiplayerPlugin plugin = Fresh();
@@ -374,12 +451,16 @@ namespace EtgMultiplayer
                 "frames", "disabled-series-stays-off");
         }
 
-        public static int Main()
+        public static int Main(string[] arguments)
         {
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-            TraceTests();
-            AllocationTests();
-            FrameTests();
+            if (arguments.Length > 0 && arguments[0] == "--currency-only") CurrencyTraceTests();
+            else
+            {
+                TraceTests();
+                AllocationTests();
+                FrameTests();
+            }
             Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }

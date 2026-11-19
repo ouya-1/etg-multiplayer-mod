@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [string]$BaselineRevision = 'dea93db3',
+    [switch]$CurrencyOnly,
     [string]$OutputDirectory = (Join-Path ([IO.Path]::GetTempPath()) ('etgm-diagnostics-hot-path-' + [guid]::NewGuid().ToString('N')))
 )
 $ErrorActionPreference = 'Stop'
@@ -87,25 +88,35 @@ try {
     $worldPath = 'src/EtgMultiplayerWorldLoot.cs'
     $allocationPath = 'src/EtgMultiplayerAllocAttribution.cs'
     $profilerPath = 'src/EtgMultiplayerProfiler.cs'
+    $currencyPath = 'src/EtgMultiplayerCurrency.cs'
     $recorder = Read-Product 'src/EtgMultiplayerAllocRecorder.cs'
     $currentWorld = Read-Product $worldPath
     $currentAllocation = Read-Product $allocationPath
     $currentProfiler = Read-Product $profilerPath
+    $currentCurrency = Read-Product $currencyPath
     $baselineWorld = Read-Product $worldPath -Baseline
     $baselineAllocation = Read-Product $allocationPath -Baseline
     $baselineProfiler = Read-Product $profilerPath -Baseline
+    $baselineCurrency = Read-Product $currencyPath -Baseline
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $variants = @(
         @{ name = 'candidate'; group = ''; anchor = '' },
         @{ name = 'baseline-trace'; group = 'trace'; anchor = 'null-no-output' },
         @{ name = 'baseline-markers'; group = 'markers'; anchor = 'first-cycle-current-buckets' },
-        @{ name = 'baseline-frames'; group = 'frames'; anchor = 'first-wrap-full-count' }
+        @{ name = 'baseline-frames'; group = 'frames'; anchor = 'first-wrap-full-count' },
+        @{ name = 'candidate-currency'; group = ''; anchor = '' },
+        @{ name = 'baseline-currency'; group = 'currency'; anchor = 'pre-session-null-0-format-count' }
     )
+    if ($CurrencyOnly) {
+        $variants = @($variants | Where-Object { $_.name.EndsWith('-currency') })
+    }
     foreach ($variant in $variants) {
         $world = if ($variant.group -eq 'trace') { $baselineWorld } else { $currentWorld }
         $allocation = if ($variant.group -eq 'markers') { $baselineAllocation } else { $currentAllocation }
         $profiler = if ($variant.group -eq 'frames') { $baselineProfiler } else { $currentProfiler }
+        $currency = if ($variant.group -eq 'currency') { $baselineCurrency } else { $currentCurrency }
         $members = [Collections.Generic.List[string]]::new()
+        $members.Add((Get-Method $currency 'ObserveWorldCoin').Replace('string.Format(', 'DiagnosticFiles.Format('))
         foreach ($name in @('SweepTrace', 'TickGroundLootSweep')) {
             $method = Get-Method $world $name
             if ($name -eq 'SweepTrace') {
@@ -141,7 +152,8 @@ try {
             '/codepage:65001', '/target:exe', '/r:System.dll', '/r:System.Core.dll',
             ('/out:' + $exePath), $sourcePath) ($variant.name + '-compile')
         if ($compile.exit -ne 0) { throw "Compilation failed: $($variant.name); see $run" }
-        $execution = Invoke-Child $exePath @() ($variant.name + '-test')
+        $testArguments = if ($variant.name.EndsWith('-currency')) { @('--currency-only') } else { @() }
+        $execution = Invoke-Child $exePath $testArguments ($variant.name + '-test')
         $rows = @($execution.text -split '\r?\n' | Where-Object { $_ -match '^CHECK\|' })
         $failed = @($rows | Where-Object { $_ -match '^CHECK\|FAIL\|' })
         $summary = [regex]::Matches($execution.text, '(?m)^SUMMARY checks=(\d+) failures=(\d+)\r?$')
@@ -222,6 +234,7 @@ finally {
         variants = $results.ToArray(); children = $children.ToArray(); nativeUnityExecution = $false
         boundaries = @('Actual extracted methods; modeled Unity discovery, clock, heap and adoption side effects.',
             'Actual trace/export bodies; file operations redirected to memory; SweepTrace entry counted.',
+            'Actual ObserveWorldCoin; string.Format and diagnostic property reads counted; coin business dependencies modeled.',
             'No Unity, Steam, performance timing, complete plugin compilation or independent acceptance.')
         cleanup = $cleanup; cleanupBlockedReasons = $blocked.ToArray()
         retained = 'Compiler/test logs and result.json; generated C#/EXE removed when cleanup checks allow.'
