@@ -38,6 +38,9 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(hooks.GetMethod("PersonalPauseHiddenPostfix")));
             harmony.Patch(AccessTools.Method(typeof(GameManager), "ClearPerLevelData"),
                 prefix: new HarmonyMethod(hooks.GetMethod("PersonalPauseLevelPrefix")));
+            foreach (string target in new string[] { "DoShowBestiary", "DoShowBestiaryToTarget" })
+                harmony.Patch(AccessTools.Method(typeof(PauseMenuController), target),
+                    prefix: new HarmonyMethod(hooks.GetMethod("PersonalPauseBestiaryPrefix")));
             foreach (string target in new string[] { "HandleOptionHover", "HandleOptionClick" })
                 harmony.Patch(AccessTools.Method(typeof(ConversationBarController), target),
                     prefix: new HarmonyMethod(hooks.GetMethod("PersonalPauseConversationInputPrefix")));
@@ -151,18 +154,14 @@ namespace EtgMultiplayer
             manager.Unpause();
         }
 
-        public static bool PersonalPauseHasOpenSubmenu(GameUIRoot root)
+        public static bool PersonalPauseBestiaryPrefix()
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.personalPauseActive) return root.HasOpenPauseSubmenu();
-            PauseMenuController menu = root.PauseMenuPanel.GetComponent<PauseMenuController>();
-            if (menu.OptionsMenu.IsVisible || menu.OptionsMenu.PreOptionsMenu.IsVisible
-                || menu.OptionsMenu.ModalKeyBindingDialog.IsVisible)
+            if (plugin == null || (!plugin.sessionStarted && !plugin.hosting && !plugin.HasManualPeer))
                 return true;
-            GameObject uploadRow = plugin.diagnosticRow != null ? plugin.diagnosticRow.gameObject : null;
-            foreach (GameObject element in menu.AdditionalMenuElementsToClear)
-                if (element != uploadRow) return true;
-            return false;
+            GameManager manager = GameManager.Instance;
+            return !manager.IsLoadingLevel && !plugin.hostFloorLoading
+                && PersonalPauseInputActive(manager);
         }
 
         public static string PersonalPauseUiReason()
@@ -227,7 +226,6 @@ namespace EtgMultiplayer
             FieldInfo prevent = AccessTools.Field(typeof(GameManager), "m_preventUnpausing");
             MethodInfo getter = AccessTools.PropertyGetter(typeof(GameManager), "IsPaused");
             MethodInfo unpause = AccessTools.Method(typeof(GameManager), "Unpause");
-            MethodInfo submenu = AccessTools.Method(typeof(GameUIRoot), "HasOpenPauseSubmenu");
             foreach (CodeInstruction native in original)
             {
                 CodeInstruction instruction = new CodeInstruction(native);
@@ -240,8 +238,6 @@ namespace EtgMultiplayer
                     replacement = "PersonalPausePreventInput";
                 else if (call && Equals(instruction.operand, unpause))
                     replacement = "PersonalPauseClose";
-                else if (call && Equals(instruction.operand, submenu))
-                    replacement = "PersonalPauseHasOpenSubmenu";
                 if (replacement != null)
                 {
                     instruction.opcode = OpCodes.Call;

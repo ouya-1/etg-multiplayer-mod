@@ -124,10 +124,10 @@ class PersonalPauseStaticTests(unittest.TestCase):
 
     def test_input_reads_and_manual_unpause_calls_are_replaced_not_world_state(self):
         route = method_body("PersonalPauseInputTranspiler")
-        for native in ('"m_paused"', '"m_preventUnpausing"', '"IsPaused"', '"Unpause"', '"HasOpenPauseSubmenu"'):
+        for native in ('"m_paused"', '"m_preventUnpausing"', '"IsPaused"', '"Unpause"'):
             self.assertIn(native, route)
         for replacement in ("PersonalPauseInputActive", "PersonalPausePreventInput",
-                            "PersonalPauseClose", "PersonalPauseHasOpenSubmenu"):
+                            "PersonalPauseClose"):
             self.assertIn(f'replacement = "{replacement}";', route)
         self.assertIn("instruction.opcode == OpCodes.Ldfld", route)
         self.assertIn("instruction.opcode == OpCodes.Call || instruction.opcode == OpCodes.Callvirt", route)
@@ -184,16 +184,10 @@ class PersonalPauseStaticTests(unittest.TestCase):
         self.assertIn('"PersonalPauseUiReason"', route)
         self.assertIn("new CodeInstruction(native)", route)
 
-    def test_upload_row_is_not_a_submenu_but_native_options_still_are(self):
-        submenu = method_body("PersonalPauseHasOpenSubmenu")
-        self.assertIn("return root.HasOpenPauseSubmenu();", submenu)
-        for panel in ("menu.OptionsMenu.IsVisible", "menu.OptionsMenu.PreOptionsMenu.IsVisible",
-                      "menu.OptionsMenu.ModalKeyBindingDialog.IsVisible"):
-            self.assertIn(panel, submenu)
-        self.assertIn("plugin.diagnosticRow.gameObject", submenu)
-        self.assertIn("foreach (GameObject element in menu.AdditionalMenuElementsToClear)", submenu)
-        self.assertIn("if (element != uploadRow) return true;", submenu)
-        self.assertIn("TickDiagnosticLogRow(configuredPauseMenu);", MENU)
+    def test_retired_upload_preserves_native_submenu_routing(self):
+        self.assertNotIn("PersonalPauseHasOpenSubmenu", SOURCE)
+        self.assertNotIn('"HasOpenPauseSubmenu"', method_body("PersonalPauseInputTranspiler"))
+        self.assertNotIn("TickDiagnosticLogRow", MENU)
         self.assertIn('"PauseRoomExitPrefix"', MENU)
 
     def test_notice_does_not_replace_or_capture_native_menu_controls(self):
