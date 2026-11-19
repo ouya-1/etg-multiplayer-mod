@@ -1,6 +1,7 @@
 param(
     [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'),
-    [switch]$ExpectAllocationFailure
+    [switch]$ExpectAllocationFailure,
+    [switch]$SupplementOnly
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
@@ -25,9 +26,10 @@ $generated = Join-Path $output 'ProductMembers.cs'
 $executable = Join-Path $output 'PacketAllocationTests.exe'
 $result = [ordered]@{
     status = 'blocked'; source = $source; expectedAllocationFailure = [bool]$ExpectAllocationFailure
+    supplementOnly = [bool]$SupplementOnly
     compileExit = $null; testExit = $null; checks = 0; semanticFailures = $null; allocationFailures = $null
     allocation = @(); cleanup = 'pending'; error = $null; nativeExecution = $false; window = 'NOT_USED'
-    boundary = 'Unmodified product method/class slices and complete ProjectileWire; fixture Vector3 fields. Framework CLR allocation counter; no Unity, Steam, network timing or full plugin execution.'
+    boundary = 'Unmodified product method/class slices and complete ProjectileWire; fixture Vector3 and clock. TickSend pose branch prefix through BuildPlayerStatePacket executes, compared with the same builder to isolate the unused send hash. Footer, envelope, dispatch and receive consumers are outside this prefix. Framework CLR allocation counter; no Unity, Steam, network timing or full plugin execution.'
 }
 try {
     Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
@@ -51,10 +53,33 @@ try {
     }
     $plugin = @(
         Read-Members 'EtgMultiplayerMod.cs' 'EtgMultiplayerPlugin' @('Magic', 'MsgPlayerState', 'PacketSize',
-            'PlayerStatePacketSize', 'WritePacketHeader', 'BuildPlayerStatePacket', 'BuildPacket')
+            'PlayerStatePacketSize', 'WritePacketHeader', 'BuildPlayerStatePacket', 'BuildPacket',
+            'playerStateSendSeq', 'playerStateSourceTick', 'poseTx')
         Read-Members 'EtgMultiplayerWeapons.cs' 'EtgMultiplayerPlugin' @('WeaponSecondaryBlockSize', 'WeaponFooterSize')
         Read-Members 'EtgMultiplayerHollowPresentation.cs' 'EtgMultiplayerPlugin' @('DeathPresentationSize')
+        Read-Members 'EtgMultiplayerSession.cs' 'EtgMultiplayerPlugin' @('PayloadHash')
     )
+    $modRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+        [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerMod.cs'))).GetRoot()
+    $send = @($modRoot.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'TickSend'
+    })
+    if ($send.Count -ne 1) { throw 'Expected one TickSend method.' }
+    $poseBranch = @($send[0].DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq 'type == MsgPlayerState'
+    })
+    if ($poseBranch.Count -ne 1) { throw 'Expected one pose construction branch.' }
+    $statements = @($poseBranch[0].Statement.Statements)
+    $innerDeclaration = @(0..($statements.Count - 1) | Where-Object {
+        $statements[$_].ToString().StartsWith('byte[] inner = BuildPlayerStatePacket(')
+    })
+    if ($innerDeclaration.Count -ne 1) { throw 'Expected one pose builder declaration.' }
+    $plugin += 'private byte[] SamplePoseSendPrefix(Vector3 pos, byte flags, byte clipIdx, byte frameIdx, byte sprX) {' +
+        (($statements[0..$innerDeclaration[0]] | ForEach-Object ToFullString) -join "`n") + 'return inner; }'
+    $plugin += @($modRoot.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+            $_.Declaration.Variables.Identifier.ValueText -ccontains 'lastPosePayloadHash'
+    } | ForEach-Object ToFullString)
     $protocol = @(
         Read-Members 'EtgMultiplayerProtocol.cs' 'WireProtocol' @()
         Read-Members 'EtgMultiplayerProtocol.cs' 'WireEnvelope' @()
@@ -72,7 +97,9 @@ try {
     $result.compileExit = $LASTEXITCODE
     $compile | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8
     if ($result.compileExit -ne 0) { $compile | Write-Output; throw 'Compilation failed.' }
-    $lines = @(& $executable 2>&1 | ForEach-Object { "$_" })
+    $testArguments = @()
+    if ($SupplementOnly) { $testArguments += 'supplement' }
+    $lines = @(& $executable @testArguments 2>&1 | ForEach-Object { "$_" })
     $result.testExit = $LASTEXITCODE
     $lines | Tee-Object -FilePath (Join-Path $output 'test.log') | Write-Output
     $summary = [regex]::Match(($lines -join "`n"), '(?m)^PACKET_ALLOCATION checks=(\d+) semanticFailures=(\d+) allocationFailures=(\d+) native=false$')
@@ -81,12 +108,13 @@ try {
     $result.semanticFailures = [int]$summary.Groups[2].Value
     $result.allocationFailures = [int]$summary.Groups[3].Value
     $result.allocation = @($lines | Where-Object { $_ -like 'ALLOC *' })
-    $expectedFailures = if ($ExpectAllocationFailure) { 3 } else { 0 }
+    $allocationCases = if ($SupplementOnly) { 2 } else { 5 }
+    $expectedFailures = if ($ExpectAllocationFailure) { $allocationCases } else { 0 }
     $expectedExit = if ($ExpectAllocationFailure) { 1 } else { 0 }
     $matched = $result.testExit -eq $expectedExit -and $result.semanticFailures -eq 0 -and
-        $result.allocationFailures -eq $expectedFailures -and $result.allocation.Count -eq 3
+        $result.allocationFailures -eq $expectedFailures -and $result.allocation.Count -eq $allocationCases
     foreach ($line in $result.allocation) {
-        if ($line -notmatch '^ALLOC (envelope|header|pose) iterations=\d+ actual=\d+ required=\d+ excess=(\d+) legacyScalarBytes=(\d+)$') {
+        if ($line -notmatch '^ALLOC (envelope|header|pose|origin-key|pose-send-prefix) iterations=\d+ actual=\d+ required=\d+ excess=(\d+) legacyTemporaryBytes=(\d+)$') {
             $matched = $false
         } elseif ($ExpectAllocationFailure -and [long]$Matches[2] -ne [long]$Matches[3]) {
             $matched = $false

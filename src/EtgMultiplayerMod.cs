@@ -203,7 +203,6 @@ namespace EtgMultiplayer
         private const int PlayerStatePacketSize = PacketSize + 8 + WeaponFooterSize + RoomFootprintWire.Size + DeathPresentationSize;
         private uint playerStateSendSeq;
         private uint playerStateSourceTick;
-        private uint lastPosePayloadHash;
         // R2 identity/pose diagnostics.  These are counters, not gates: the
         // gates are the envelope decoder and the per-peer pose watermark.
         private long wireSessionRejects;
@@ -8073,7 +8072,6 @@ namespace EtgMultiplayer
                     playerStateSendSeq++;
                     playerStateSourceTick = (uint)(Time.unscaledTime * 1000f);
                     ushort poseFloor = (ushort)(IsClient ? myFloor : hostFloorCounter);
-                    lastPosePayloadHash = PayloadHash(pos.x, pos.y, pos.z, flags, clipIdx, frameIdx, sprX);
                     poseTx++;
                     byte[] inner = BuildPlayerStatePacket(mySlot, pos, flags, clipIdx, frameIdx, sprX,
                         poseFloor, playerStateSendSeq, playerStateSourceTick);

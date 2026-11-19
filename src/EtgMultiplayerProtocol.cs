@@ -832,13 +832,7 @@ namespace EtgMultiplayer
         // participant id.
         public static Guid OriginKey(uint binding)
         {
-            byte[] bytes = new byte[16];
-            Array.Copy(BitConverter.GetBytes(binding), 0, bytes, 0, 4);
-            bytes[4] = 0x4F; // "ORIG"
-            bytes[5] = 0x52;
-            bytes[6] = 0x49;
-            bytes[7] = 0x47;
-            return new Guid(bytes);
+            return new Guid(unchecked((int)binding), 0x524F, 0x4749, 0, 0, 0, 0, 0, 0, 0, 0);
         }
         // ---------------------------------------------------------------
         // Schema fingerprint: the exact set of envelope fields this revision

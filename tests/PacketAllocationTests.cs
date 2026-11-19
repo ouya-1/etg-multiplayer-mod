@@ -3,6 +3,11 @@ using UnityEngine;
 
 namespace UnityEngine
 {
+    public static class Time
+    {
+        public static float unscaledTime;
+    }
+
     public struct Vector3
     {
         public float x, y, z;
@@ -24,8 +29,12 @@ namespace EtgMultiplayer
         private static int allocationFailures;
         private static byte[] packetSink;
         private static byte[] guidSink;
+        private static Guid originSink;
         private static Func<long> allocatedBytes;
         private const int Iterations = 20000;
+        private bool IsClient;
+        private ushort myFloor, hostFloorCounter;
+        private byte mySlot;
 
         private static void Check(bool condition, string label)
         {
@@ -168,6 +177,47 @@ namespace EtgMultiplayer
             }
         }
 
+        private static void CheckOriginKeys()
+        {
+            uint[] bindings = { 0u, 1u, 0xFFFFu, 0x12345678u, 0x7FFFFFFFu, 0x80000000u, 0x89ABCDEFu, uint.MaxValue };
+            foreach (uint binding in bindings)
+            {
+                string expectedText = binding.ToString("x8") + "-524f-4749-0000-000000000000";
+                Guid expected = new Guid(expectedText);
+                Guid actual = WireProtocol.OriginKey(binding);
+                Check(actual.ToString() == expectedText, "origin key string layout");
+                Check(actual == expected && actual != Guid.Empty, "origin key full value");
+                Check(actual.GetHashCode() == expected.GetHashCode(), "origin key dictionary hash");
+                Check(WireProtocol.OriginKey(binding) == actual, "origin key repeatable");
+                Check(WireProtocol.OriginKey(binding ^ 1u) != actual, "origin key binding distinguishes value");
+            }
+        }
+
+        private static void CheckPoseSendPrefix()
+        {
+            EtgMultiplayerPlugin sender = new EtgMultiplayerPlugin();
+            sender.mySlot = 3;
+            sender.myFloor = 0x1234;
+            sender.hostFloorCounter = ushort.MaxValue;
+            sender.playerStateSendSeq = uint.MaxValue;
+            Time.unscaledTime = 12.5f;
+            Vector3 position = new Vector3(1.25f, -2.5f, FromBits(0x80000000u));
+            byte[] host = sender.SamplePoseSendPrefix(position, 7, 8, 9, 10);
+            Check(sender.playerStateSendSeq == 0 && sender.playerStateSourceTick == 12500u && sender.poseTx == 1,
+                "send prefix advances sequence tick and count");
+            Check(host[5] == 3 && host[6] == 7 && host[7] == 8 && host[20] == 9 && host[21] == 10,
+                "send prefix preserves pose arguments");
+            Check(BitConverter.ToUInt16(host, 22) == ushort.MaxValue && BitConverter.ToUInt32(host, 24) == 0
+                && BitConverter.ToUInt32(host, 28) == 12500u, "host send prefix wire fields");
+            CheckPosition(host, 0x3FA00000u, 0xC0200000u, 0x80000000u);
+            sender.IsClient = true;
+            Time.unscaledTime = 12.75f;
+            byte[] client = sender.SamplePoseSendPrefix(position, 7, 8, 9, 10);
+            Check(sender.poseTx == 2 && BitConverter.ToUInt16(client, 22) == 0x1234
+                && BitConverter.ToUInt32(client, 24) == 1 && BitConverter.ToUInt32(client, 28) == 12750u,
+                "client send prefix keeps own floor sequence and tick");
+        }
+
         private static long Measure(Action action)
         {
             for (int warmup = 0; warmup < 4096; warmup++) action();
@@ -176,7 +226,7 @@ namespace EtgMultiplayer
             return allocatedBytes() - before;
         }
 
-        private static void CheckAllocation(string name, Action action, Action required, int scalarCount, long scalarBytes)
+        private static void CheckAllocation(string name, Action action, Action required, long legacyBytes)
         {
             long requiredBytes = Measure(required);
             long actualBytes = Measure(action);
@@ -186,14 +236,20 @@ namespace EtgMultiplayer
                 allocationFailures++;
                 Console.WriteLine("FAIL allocation " + name);
             }
-            Console.WriteLine("ALLOC {0} iterations={1} actual={2} required={3} excess={4} legacyScalarBytes={5}",
-                name, Iterations, actualBytes, requiredBytes, actualBytes - requiredBytes, scalarCount * scalarBytes);
+            Console.WriteLine("ALLOC {0} iterations={1} actual={2} required={3} excess={4} legacyTemporaryBytes={5}",
+                name, Iterations, actualBytes, requiredBytes, actualBytes - requiredBytes, legacyBytes);
         }
 
-        public static int Main()
+        public static int Main(string[] arguments)
         {
-            CheckHeadersAndPoses();
-            CheckEnvelopes();
+            bool supplementOnly = arguments.Length > 0 && arguments[0] == "supplement";
+            if (!supplementOnly)
+            {
+                CheckHeadersAndPoses();
+                CheckEnvelopes();
+            }
+            CheckOriginKeys();
+            CheckPoseSendPrefix();
             allocatedBytes = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>),
                 typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", Type.EmptyTypes));
             byte[] inner = new byte[PlayerStatePacketSize];
@@ -202,21 +258,35 @@ namespace EtgMultiplayer
             Vector3 position = new Vector3(1.25f, -2.5f, FromBits(0x80000000u));
             long scalarBytes = Measure(delegate { packetSink = new byte[4]; });
             Check(Measure(delegate { packetSink = new byte[2]; }) == scalarBytes, "scalar allocation calibration");
-            CheckAllocation("envelope", delegate {
-                packetSink = EnvelopeCodec.Write(inner, WireProtocol.ScopeFloor, ushort.MaxValue, uint.MaxValue, session, 0x89ABCDEFu);
+            if (!supplementOnly)
+            {
+                CheckAllocation("envelope", delegate {
+                    packetSink = EnvelopeCodec.Write(inner, WireProtocol.ScopeFloor, ushort.MaxValue, uint.MaxValue, session, 0x89ABCDEFu);
+                }, delegate {
+                    packetSink = new byte[WireProtocol.EnvelopeSize + inner.Length];
+                    guidSink = session.ToByteArray();
+                }, 6 * scalarBytes);
+                CheckAllocation("header", delegate {
+                    WritePacketHeader(header, 0x02, 255, position, 255, 255, ushort.MaxValue);
+                }, delegate { }, 5 * scalarBytes);
+                CheckAllocation("pose", delegate {
+                    packetSink = BuildPlayerStatePacket(255, position, 255, 255, 255, 255, ushort.MaxValue, uint.MaxValue, 0x89ABCDEFu);
+                }, delegate { packetSink = new byte[PlayerStatePacketSize]; }, 7 * scalarBytes);
+            }
+            long guidArrayBytes = Measure(delegate { guidSink = new byte[16]; });
+            CheckAllocation("origin-key", delegate {
+                originSink = WireProtocol.OriginKey(0x89ABCDEFu);
+            }, delegate { }, scalarBytes + guidArrayBytes);
+            EtgMultiplayerPlugin sender = new EtgMultiplayerPlugin();
+            CheckAllocation("pose-send-prefix", delegate {
+                packetSink = sender.SamplePoseSendPrefix(position, 7, 8, 9, 10);
             }, delegate {
-                packetSink = new byte[WireProtocol.EnvelopeSize + inner.Length];
-                guidSink = session.ToByteArray();
-            }, 6, scalarBytes);
-            CheckAllocation("header", delegate {
-                WritePacketHeader(header, 0x02, 255, position, 255, 255, ushort.MaxValue);
-            }, delegate { }, 5, scalarBytes);
-            CheckAllocation("pose", delegate {
-                packetSink = BuildPlayerStatePacket(255, position, 255, 255, 255, 255, ushort.MaxValue, uint.MaxValue, 0x89ABCDEFu);
-            }, delegate { packetSink = new byte[PlayerStatePacketSize]; }, 7, scalarBytes);
+                packetSink = BuildPlayerStatePacket(0, position, 7, 8, 9, 10, 0, sender.playerStateSendSeq, sender.playerStateSourceTick);
+            }, 3 * scalarBytes);
             GC.KeepAlive(packetSink);
             GC.KeepAlive(guidSink);
             GC.KeepAlive(header);
+            GC.KeepAlive(originSink);
             Console.WriteLine("PACKET_ALLOCATION checks={0} semanticFailures={1} allocationFailures={2} native=false",
                 checks, semanticFailures, allocationFailures);
             return semanticFailures == 0 && allocationFailures == 0 ? 0 : 1;
