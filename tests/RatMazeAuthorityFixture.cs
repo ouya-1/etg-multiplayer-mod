@@ -11,12 +11,13 @@ namespace UnityEngine
     }
     public class Transform
     {
-        public Vector3 position;
+        public Vector3 position { get; set; }
         public Transform parent;
     }
     public class MonoBehaviour : Object
     {
-        public Transform transform = new Transform();
+        public Transform transform { get; private set; }
+        public MonoBehaviour() { transform = new Transform(); }
     }
     public struct Vector2
     {
@@ -42,6 +43,7 @@ namespace UnityEngine
     }
     public static class Debug { public static void LogError(object value) { } }
     public static class Application { public static bool isPlaying = true; }
+    public static class Time { public static float unscaledTime; }
 }
 
 public static class FixtureVectors
@@ -141,7 +143,7 @@ public static class BraveUtility
     public static Vector2 GetMajorAxis(Vector2 value) { return value; }
     public static void DrawDebugSquare(Vector2 position, Color color, float duration) { }
 }
-public class HealthHaver : UnityEngine.Object { public bool IsDead; }
+public class HealthHaver : UnityEngine.Object { public bool IsDead { get; set; } }
 public class SpeculativeRigidbody
 {
     public PlayerController owner;
@@ -152,8 +154,9 @@ public partial class PlayerController : MonoBehaviour
 {
     public HealthHaver healthHaver = new HealthHaver();
     public SpeculativeRigidbody specRigidbody;
-    public bool IsGhost, InExitCell;
-    public RoomHandler CurrentRoom;
+    public bool IsGhost;
+    public bool InExitCell { get; set; }
+    public RoomHandler CurrentRoom { get; set; }
     public int warps;
     public Vector2 CenterPosition { get { return transform.position; } }
     public PlayerController() { specRigidbody = new SpeculativeRigidbody { owner = this }; }
@@ -167,8 +170,8 @@ public partial class GameManager
     public static bool HasInstance { get { return Instance != null; } }
     public Dungeon Dungeon = new Dungeon();
     public PlayerController PrimaryPlayer = new PlayerController();
+    public PlayerController SecondaryPlayer;
     public CameraController MainCameraController = new CameraController();
-    public PlayerController BestActivePlayer { get { return PrimaryPlayer; } }
     public bool IsLoadingLevel;
     public static int Hash;
     public static int GetHashByComputerID() { return Hash; }
@@ -216,6 +219,23 @@ namespace EtgMultiplayer
         private bool fixtureSceneReady = true;
         private int fixtureDescriptions;
         private byte[] sent;
+        private byte[] uplink;
+        private const int MaxPeers = 3;
+        private byte mySlot = 1;
+        private bool HasManualPeer = true, ClientRecoveryBlocked;
+        private int manualPeer = 1;
+        private sealed class Peer { internal int assignedSlot; }
+        private sealed class PlayerVitals { internal Vector2 hitboxOffset; internal bool down; }
+        private readonly Dictionary<int, PlayerVitals> playerVitals = new Dictionary<int, PlayerVitals>();
+        private bool CoopSlotConnected(int slot) { return slot == 0 || playerVitals.ContainsKey(slot); }
+        private bool IsCoopDown(int slot)
+        {
+            if (slot == (IsClient ? mySlot : 0))
+                return GameManager.Instance.PrimaryPlayer.IsGhost || GameManager.Instance.PrimaryPlayer.healthHaver.IsDead;
+            PlayerVitals vitals;
+            return playerVitals.TryGetValue(slot, out vitals) && vitals.down;
+        }
+        private void SendWorldPacket(byte[] packet, int peer) { uplink = packet; }
         private class FloorDescriptor
         {
             internal string scene = ResourcefulRatScene;

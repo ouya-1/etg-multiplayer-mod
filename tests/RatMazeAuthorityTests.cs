@@ -238,7 +238,7 @@ namespace EtgMultiplayer
                 new EtgMultiplayerPlugin().InstallRatMazeHooks(harmony);
                 harmony.Patch(AccessTools.Method(typeof(GameManager), "GetResourcefulRatSolution"),
                     prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ResourcefulRatSolutionPrefix"));
-                var cases = new[] { new Action(Authority), Failure, Replay, Notes, Resume, Shape };
+                var cases = new[] { new Action(Authority), Failure, Replay, Notes, Resume, Shape, GhostHost, EntryOrder, InputShape };
                 foreach (Action test in cases)
                     if (selected == "all" || string.Equals(test.Method.Name, selected, StringComparison.OrdinalIgnoreCase)) test();
                 Console.WriteLine("RAT-MAZE checks=" + checks + " failures=0 case=" + selected);

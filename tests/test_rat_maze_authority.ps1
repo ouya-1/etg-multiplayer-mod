@@ -78,10 +78,17 @@ function Run-Child([string]$Program, [string[]]$Arguments, [string]$Log) {
 $exitCode = 1
 try {
     $product = Read-Source $SourceRoot 'src/EtgMultiplayerRatMaze.cs'
+    $inputProduct = Read-Source $SourceRoot 'src/EtgMultiplayerRatMazeInput.cs'
     $floorText = Read-Source $SourceRoot 'src/EtgMultiplayerFloors.cs'
     $floor = Extract-Methods $floorText @('ResourcefulRatSolutionPrefix', 'IsFloorDescriptorPacket', 'LoadCustomLevelHook')
     $native = Native-NoInline (Read-Source $NativeRoot 'ResourcefulRatMazeSystemController.cs')
     $gameMembers = Native-NoInline (Extract-Methods (Read-Source $NativeRoot 'GameManager.cs') @('GetResourcefulRatSolution'))
+    $gameTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Source $NativeRoot 'GameManager.cs'))
+    $bestPlayer = @($gameTree.GetRoot().DescendantNodes() | Where-Object {
+        $_.GetType().Name -eq 'PropertyDeclarationSyntax' -and $_.Identifier.ValueText -eq 'BestActivePlayer'
+    })
+    if ($bestPlayer.Count -ne 1) { throw 'Native BestActivePlayer property not unique.' }
+    $gameMembers += "`n" + $bestPlayer[0].ToString()
     $playerMembers = Native-NoInline (Extract-Methods (Read-Source $NativeRoot 'PlayerController.cs') @('WarpToPointAndBringCoopPartner'))
     $journalMembers = Native-NoInline (Extract-Methods (Read-Source $NativeRoot 'JournalEntry.cs') @(
         'CheckSemaphore', 'GetAmmonomiconFullEntry', 'HandleLongDescSuffix', 'ClearCache'))
@@ -89,7 +96,9 @@ try {
         "public partial class PlayerController { $playerMembers }`npublic partial class JournalEntry { $journalMembers }")
     Write-Scratch 'Fixture.cs' (Read-Source $SourceRoot 'tests/RatMazeAuthorityFixture.cs')
     Write-Scratch 'Tests.cs' (Read-Source $SourceRoot 'tests/RatMazeAuthorityTests.cs')
+    Write-Scratch 'InputTests.cs' (Read-Source $SourceRoot 'tests/RatMazeInputTests.cs')
     Write-Scratch 'Wire.cs' (Read-Source $SourceRoot 'src/EtgMultiplayerRatMazeWire.cs')
+    Write-Scratch 'InputWire.cs' (Read-Source $SourceRoot 'src/EtgMultiplayerRatMazeInputWire.cs')
     foreach ($name in @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll', 'HarmonyXInterop.dll')) {
         $target = Join-Path $Out $name
         Copy-Item -LiteralPath (Join-Path $Game "BepInEx/core/$name") -Destination $target
@@ -98,7 +107,8 @@ try {
     $variants = @([pscustomobject]@{ name = 'positive'; code = $product; floor = $floor; case = 'all'; negative = $false })
     if ($IncludeMutations) {
         $variants += [pscustomobject]@{ name = 'negative-client-authority';
-            code = $product.Replace('|| !plugin.IsClient;', '|| plugin.IsClient;'); floor = $floor; case = 'Authority'; negative = $true }
+            code = $product.Replace('!plugin.IsClient && plugin.SelectRatMazeInput(__instance)', 'plugin.IsClient || plugin.SelectRatMazeInput(__instance)');
+            floor = $floor; case = 'Authority'; negative = $true }
         $variants += [pscustomobject]@{ name = 'negative-repeated-warp';
             code = $product.Replace('if (ratMazeAppliedSequence == frame.Sequence) return true;', ''); floor = $floor; case = 'Replay'; negative = $true }
         $variants += [pscustomobject]@{ name = 'negative-terminal-republish';
@@ -112,14 +122,25 @@ try {
             floor = $floor.Replace('plugin.hostContinuationPending', 'false'); case = 'Resume'; negative = $true }
         $variants += [pscustomobject]@{ name = 'negative-scene-length'; code = $product;
             floor = $floor.Replace('|| data.Length < 28 + data[6]', ''); case = 'Shape'; negative = $true }
+        $variants += [pscustomobject]@{ name = 'negative-ghost-host'; code = $product; floor = $floor;
+            input = $inputProduct.Replace('RemoteRatMazeDecision != null ? manager.PrimaryPlayer : manager.BestActivePlayer', 'manager.BestActivePlayer');
+            case = 'GhostHost'; negative = $true }
+        $variants += [pscustomobject]@{ name = 'negative-stale-input'; code = $product; floor = $floor;
+            input = $inputProduct.Replace('input.Frame.Sequence == ratMazeFrame.Value.Sequence', 'true');
+            case = 'GhostHost'; negative = $true }
+        $variants += [pscustomobject]@{ name = 'negative-initial-pullback';
+            code = $product.Replace('if (frame.Move) MoveRatMazePlayer(frame, target);', 'MoveRatMazePlayer(frame, target);');
+            floor = $floor; case = 'EntryOrder'; negative = $true }
     }
     foreach ($variant in $variants) {
         Write-Scratch 'Product.cs' $variant.code
+        $inputVariant = if ($variant.PSObject.Properties.Name -contains 'input') { $variant.input } else { $inputProduct }
+        Write-Scratch 'InputProduct.cs' $inputVariant
         Write-Scratch 'Floor.cs' ("using System; using System.Text; using Dungeonator; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { " + $variant.floor + ' } }')
         $executable = Join-Path $Out ($variant.name + '.exe'); $scratch.Add($executable)
         $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-',
             '/r:System.dll', '/r:System.Core.dll', ('/r:' + (Join-Path $Out '0Harmony.dll')), ('/out:' + $executable))
-        foreach ($file in @('Native.cs', 'Fixture.cs', 'Tests.cs', 'Wire.cs', 'Product.cs', 'Floor.cs')) { $arguments += Join-Path $Out $file }
+        foreach ($file in @('Native.cs', 'Fixture.cs', 'Tests.cs', 'InputTests.cs', 'Wire.cs', 'InputWire.cs', 'Product.cs', 'InputProduct.cs', 'Floor.cs')) { $arguments += Join-Path $Out $file }
         $entry = [ordered]@{ name = $variant.name; negative = $variant.negative; compileExit = $null; testExit = $null }
         $report.cases.Add($entry)
         $entry.compileExit = Run-Child (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') $arguments ($variant.name + '-compile.txt')
@@ -152,8 +173,8 @@ try {
         foreach ($path in $scratch) {
             if (-not (Test-Path -LiteralPath $path)) { continue }
             $item = Get-Item -LiteralPath $path
-            if ($item.DirectoryName -ne $directory.FullName -or (Get-Acl -LiteralPath $path).Owner -ne $owner
-                -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Unowned generated file: $path" }
+            if ($item.DirectoryName -ne $directory.FullName -or (Get-Acl -LiteralPath $path).Owner -ne $owner -or
+                ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Unowned generated file: $path" }
             Remove-Item -LiteralPath $path -Force
         }
         $report.cleanup = 'Generated native projection, binaries and dependencies removed; text results retained.'

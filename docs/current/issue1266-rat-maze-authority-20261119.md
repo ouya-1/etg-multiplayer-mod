@@ -4,6 +4,8 @@
 
 当前进度：已勾 0/4（本轮 +0）。本工作者未编译、未执行离线测试、未实机、未部署、未修改 Gitea、未推送。下面是待主控接线和独立执行的源码候选，不是验收通过。未用 WINDOW。
 
+独立执行反馈：`aa1f6576` 的 Rat runner 在原第 156 行换行开头的 `-or` 处发生 ParserError，主用例与原 7 个负控全部未执行。失败保留在集成树 `docs/current/evidence-five-sync-20261119/rat-maze`，本增量不改旧证据。执行者另报 Floor 83/0、Save 51/0；不外推为 Rat 通过。本增量把 `-or` 放回上一行，仅用 PowerShell `Parser.ParseFile` 检查，解析错误 0；没有运行 runner 或编译。
+
 ## 资产确认
 
 本轮用已有 UnityPy 1.25.4 只读安装资源，无游戏/Unity 执行，无资源改动：
@@ -25,9 +27,15 @@ python -I -B tests/inspect_rat_maze_assets.py --game 'C:/Program Files (x86)/Ste
 
 主机继续运行完整原生 Update；客机只跳过独立 Update 判路。主机在原生调用结束后读取步骤、居住房序号、错误次数、是否离开入口、迷宫活动状态；变化时发布原生结果。成功仍需原生六步，前两次错误仍去暂时失败房，之后离房才最终失败；回入口仍走原生 ResetMaze。不修改 Boss 门、电梯或伤害。
 
-快照携带完整进度、目标房和真实玩家位置、脚底偏移。客机应用字段后调用原生同行 Warp、ForceChangeRoom、需要的出口遮挡与镜头偏移更新；网络席位各自移动本机真实玩家，没把 ghost 塞进 AllPlayers。主机本地玩家决定路线；客机的独立方向不再生成另一份成功/失败结果。
+快照携带完整进度、目标房和真实玩家位置、脚底偏移。客机应用字段后调用原生同行 Warp、ForceChangeRoom、需要的出口遮挡与镜头偏移更新；网络席位各自移动本机真实玩家，没把 ghost 塞进 AllPlayers。
 
-每次进度变化只增加一次序号；环境 tick 每 0.75 秒重播当前快照及主机当前汇合位置。同序号不再次移动在线客机；丢包后接受最新完整状态，迟到/重启客机首次应用当前状态与汇合位置，不回放旧转向。个人恢复先完成，再应用迷宫基线，避免 journal 的中途坐标覆盖团队汇合位置。楼层就绪还要求该基线已应用。
+`aa1f6576` 的主机本地唯一路线输入有确定缺口：原生 `GameManager.cs:716` 的 BestActivePlayer 在主机 ghost/dead 时返回本机 SecondaryPlayer；网络拓扑下该值为空，`SystemController.cs:113` 因而早退，而活客机的 Update 又被跳过。增量由主机选取进入 RAT_BASE 的首个可用活人输入；同一轮可用时按席位顺序选取。选定后保持带队者，直到倒地/离线/进入恢复不可用才重新选择；主机复活不会抢走仍有效的客机带队权。网络采样的首次可见顺序不等于各端物理到达时间，不宣称严格先到先得。
+
+客机每 0.1 秒上报已应用状态序号、当前房、位置、脚底偏移和 InExitCell。主机只在迷宫 Update 内将 BestActivePlayer、ghost/dead、房间、中心位置、出口格读取路由到所选活人输入；三个原生落点方法只替换源位置/源房间与 Warp 调用。中心偏移沿用现有 PlayerVitals。原生仍计算方向、错误次数、目标与正常输赢；主机真实 ghost/dead 状态不变。原生 Warp 后必须收到对应新状态序号的输入才继续，旧出口样本不能重复触发。输入超过 1.5 秒不再用于判路；不会因超时虚构成功或把仍在线带队者自动换掉。
+
+另一个确定缺口是客机先落入 RAT_BASE、主机仍在入口时，旧初始快照会把客机拉回。增量增加 Move 位：初始未 entered 状态只安装字段、不移动；客机可在完成现有恢复握手后上报自身位置并成为带队者。原生进入、重置与推进才提交团队汇合。明确团队规则为：带队者提交的原生进度使全队汇合，其他玩家独立方向不另生成输赢。不存在让各玩家各走各的六字节方案。
+
+每次进度变化只增加一次序号；环境 tick 每 0.75 秒重播当前快照及带队者当前汇合位置（远端新序号样本未到时保留主机原生落点）。同序号不再次移动在线客机；丢包后接受最新完整状态，迟到/重启客机首次应用当前状态与汇合位置，不回放旧转向。个人恢复先完成，再应用迷宫基线，避免 journal 的中途坐标覆盖团队汇合位置。楼层就绪还要求该基线已应用。
 
 纸条在 `GetAmmonomiconFullEntry` 前比较当前答案所属描述符，变化时只清理该条纸条缓存；包括鼠层进入、退出、会话结束及新答案。普通图鉴项不处理。主机和客机在鼠层都读取已确定的描述符答案。主机续局直接使用 checkpoint.floor，不重新 Describe/Capture；新鼠层仍正常捕获主机答案。
 
@@ -51,6 +59,17 @@ python -I -B tests/inspect_rat_maze_assets.py --game 'C:/Program Files (x86)/Ste
 3. 同文件 `ClearEnvironmentState()`：加入 `ClearRatMaze();`，使换层/离局释放控制器、待应用快照和已应用序号。
 4. `src/EtgMultiplayerReconnect.cs` 的 `TickClientRecovery(float dt)`：在处理 `latestWorldResult` 的位置覆盖块之后、递减 `recoveryHandshakeTimer` 之前加入 `if (!ApplyRatMazeBaseline()) return;`。不能提前到个人 journal、枪魂位置恢复之前。本候选已在 `HostContinuation.cs` 的 `clientHostResumeApplied = true;` 之后加入同样调用，覆盖主机续局。
 5. 按本轮协调，主控统一将网络变更候选提升到 CompatibilityRevision 323；菜单候选仍为 322。wire byte 仍用现行策略。本工作者不占用版本文件。
+6. ghost 输入增量新增：同文件 `HandleEnvironmentRequest(byte[] packet, Peer connection)`，在已有角色和 `EnvironmentPacketSize` / revision 检查之后、其他 kind 分派之前加入：
+
+   ```csharp
+   if (packet[25] == RatMazeWire.EnvironmentKind)
+   {
+       HandleRatMazeInput(packet, connection);
+       return;
+   }
+   ```
+
+主控已报告 aa1f 的 Environment / 普通 Reconnect 接线完成。本增量新增第 6 项；测试夹具直接调用接收方法，不能证明该分派已集成。
 
 缺少第 1–4 项时只是未接线候选：不允许将源码提交或单元测试结果当完整集成。尤其第 1/2 项缺失会使鼠层就绪等待基线，第 4 项缺失会让普通恢复握手先于迷宫汇合。
 
@@ -59,6 +78,8 @@ python -I -B tests/inspect_rat_maze_assets.py --game 'C:/Program Files (x86)/Ste
 复用 `MsgEnvironmentState=0x7D`，40 字节，`EnvironmentKind=20`。协调复查确认主仓和本分支的 `src/EtgMultiplayerBigShotgun.cs:14` 已定义 kind 18，且 Environment 主机请求分派、ACK、Mod 包形状分支已经引用；不能把 18 再给迷宫。按用户分配，19 留给 RatTrapdoor，Crest 保持 11，本票从原候选 19 改为当前空闲 20。主控接 kind 最大边界时需覆盖 20，不改 BigShotgun。
 
 沿用 `ChannelId.State / UnreliableNoDelay`、现有 floor envelope 和源主机校验；不新增顶层消息、不改变各通道容量，不改 `World.cs` 或 `Session.cs`。40 字节远低于现有内部载荷限制。变化立即发送，鼠层稳定期每 0.75 秒一份快照；接收端单槽保存最新值。不是 ACK 日志或新可靠传输框架。
+
+增量仍使用 kind 20：下行 status 5 的 byte29 bit2 为 Move，初始未进入状态为 false。上行 status 6，40 字节；byte5=席位，8=房键，12=已应用 seq，16/20=位置，26=InExitCell，28/32=脚底偏移，27/36..39 保留零。仍为可替换状态输入，不增加 opcode，不占 kind18/19。输入格式在 RatMazeInputWire 接收边界校验一次；主控全局扩展判型需允许此 status6/kind20，不把它送入普通环境操作队列。
 
 该通道没有可靠交付或逐步提交确认保证。正常推进、重置、成功和失败均保留最新完整状态，并在迷宫不再 active 后继续重播，直到楼层/会话清除；收端序号只用于去重和替换旧状态。首次终态包丢失时，后续快照送达才收敛；持续断网不能宣称送达。未收到初始快照时楼层就绪继续等待，未搬到汇合位置时既有 Boss/电梯集结条件继续生效。本票不更改这些条件，不把发送成功当对端完成。
 
@@ -69,13 +90,15 @@ python -I -B tests/inspect_rat_maze_assets.py --game 'C:/Program Files (x86)/Ste
 下列命令本工作者均未执行。每次 `-Out` 必须选不存在的 TEMP 子目录；专用 runner 会清理自己生成的原生源码投影、可执行文件和临时依赖，只保留文本结果。
 
 ```powershell
-pwsh -NoLogo -NoProfile -File tests/test_rat_maze_authority.ps1 -SourceRoot . -NativeRoot 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled' -Game 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon' -Out "$env:TEMP/etgm-rat1266-independent-r1" -IncludeMutations
+pwsh -NoLogo -NoProfile -File tests/test_rat_maze_authority.ps1 -SourceRoot . -NativeRoot 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled' -Game 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon' -Out "$env:TEMP/etgm-rat1266-ghost-r2" -IncludeMutations
 pwsh -NoLogo -NoProfile -File tests/test_floor_slot_assignment.ps1 -SourceRoot . -Out "$env:TEMP/etgm-rat1266-floor-independent-r1"
 pwsh -NoLogo -NoProfile -File tests/test_recovery_save_slot.ps1 -Source ./src -Game 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon' -RoslynDirectory $PSHOME -Out "$env:TEMP/etgm-rat1266-save-independent-r1"
 ```
 
 专用测试在临时目录从真实 `decompiled` 提取完整 SystemController、原生 GetResourcefulRatSolution、WarpToPointAndBringCoopPartner、JournalEntry 缓存方法，与完整 Rat 产品 partial/wire、实际楼层答案前缀、场景长度方法和 LoadCustomLevelHook 一起执行真实 Harmony。
 
+ghost 增量还提取原生 BestActivePlayer getter，补主机 ghost/活客机六步成功、远端出口格暂停、旧样本不能重复推进、不同角色落点、客机先进入而主机仍在入口、带队权保持、客机错误分支及倒地交棒用例。新增 ghost 读取、旧输入序号和初始拉回三个负控，现总计 10 个负控；全部待执行者运行。没有把 Parser.ParseFile 作为这些回归通过。
+
 覆盖：客户端先走不同方向、六步正常成功、两次暂时失败与后续最终失败、入口重置、途中重启恢复、重复/倒序快照、迟到汇合、不同角色脚底偏移、纸条缓存进出切换、续局采用保存答案、鼠层描述符全部截断位置。通道协调补充：初始基线缺包、首次成功/失败终态丢包后的周期重播，以及终态重复包不重复移动。负控移除客机权威约束、去重、终态重播、入口进度、纸条失效、保存答案选择和字符串长度检查，应各自触发对应断言。均未执行。
 
-几何/物理、原生加载就绪、个人恢复过程、网络发送由夹具模型提供；不运行 Unity，不测试网络封包路由及四处主控接线。已有 FloorSlot 夹具只将 Rat 基线视为已就绪，以保持其原楼层分派范围；真实 Rat 基线行为由专用测试覆盖。全量编译、共享接线检查、独立静态复核由执行者完成；不要以本测试代替这些工作。
+几何/物理、原生加载就绪、个人恢复过程、网络发送、席位在线及生命查询由夹具模型提供；不运行 Unity，不测试网络封包路由及共享接线。已有 FloorSlot 夹具只将 Rat 基线视为已就绪，以保持其原楼层分派范围；真实 Rat 基线行为由专用测试覆盖。原生方法转译在实际程序集中的挂接、全量编译、共享接线检查、独立静态复核仍需执行者完成；不要以静态阅读或本测试代替这些工作。
