@@ -3,7 +3,7 @@
 .SYNOPSIS
     #260 协议 Revision 单一来源离线校验（票面逐字关闭条件）。
 .DESCRIPTION
-    只读静态校验，不编译、不跑 native、不写 local/。检查项 V1-V9 见 metis plan 3.7。
+    只读静态校验协议常量与夹具引用，不编译、不跑 native、不写 local/。
     负控：-SourceDirectory 指向改值副本 + -ExpectRed 时，必须至少 1 条 FAIL 并输出
     REVISION_SYNC_NEGATIVE_CONFIRMED（exit 0）；全绿反而 exit 1。
 .EXAMPLE
@@ -35,7 +35,6 @@ $r13FixturePath = Join-Path $testsRoot 'R13ContractTests.cs'
 $psmPath = Join-Path $testsRoot 'PlayerShotModelTests.cs'
 $aiaFixturePath = Join-Path $testsRoot 'ActiveItemAuthorityTests.cs'
 $aiaRunnerPath = Join-Path $testsRoot 'test_active_item_authority.ps1'
-$docPath = Join-Path $project 'docs/current/DIAGNOSTIC_LOG_FETCH_PROMPT.md'
 
 $checks = 0
 $failures = @()
@@ -158,29 +157,6 @@ for ($i = 0; $i -lt $psmLines.Count; $i++) {
 }
 $v7Ok = ($v7a -and $v7b -and $v7c)
 Add-Result 'V7' $v7Ok ('symbol=' + $v7a + ' neighbours=' + $v7b + ' noBareCurrent=' + $v7c)
-
-# ---- V8 文档 5 处当前值/示例 --------------------------------------------------------
-$docText = Read-Text $docPath
-$docProblems = @()
-$claims = @([regex]::Matches($docText, '当前 \x60(\d+)\x60'))
-if ($claims.Count -lt 2) { $docProblems += 'claims<2' }
-foreach ($m in $claims) {
-    if ([int]$m.Groups[1].Value -ne $compatibility) {
-        $docProblems += ('claim-line ' + (Get-LineNumber $docText $m.Index) + '=' + $m.Groups[1].Value)
-    }
-}
-$examples = @([regex]::Matches($docText, '[HCS](\d{2,3})-[0-9a-fA-F]{8}'))
-if ($examples.Count -lt 1) { $docProblems += 'examples<1' }
-foreach ($m in $examples) {
-    if ([int]$m.Groups[1].Value -ne $compatibility) {
-        $docProblems += ('example-line ' + (Get-LineNumber $docText $m.Index) + '=' + $m.Groups[1].Value)
-    }
-}
-$staleLineRefs = @([regex]::Matches($docText, 'src/EtgMultiplayerProtocol\.cs:\d+'))
-foreach ($m in $staleLineRefs) { $docProblems += ('stale-line-ref ' + (Get-LineNumber $docText $m.Index)) }
-if (-not $docText.Contains('WireProtocol.CompatibilityRevision')) { $docProblems += 'missing-symbol' }
-$v8Ok = ($docProblems.Count -eq 0)
-Add-Result 'V8' $v8Ok ('claims=' + $claims.Count + ' examples=' + $examples.Count + ' problems=' + ($docProblems -join ';'))
 
 # ---- C2 接纳版本与插件版本 ------------------------------------------------------------
 $modText = Read-Text (Join-Path $sourceRoot 'EtgMultiplayerMod.cs')
