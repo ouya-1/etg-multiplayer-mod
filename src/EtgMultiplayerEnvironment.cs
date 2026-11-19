@@ -1303,6 +1303,11 @@ namespace EtgMultiplayer
             }
             if (packet == null || packet.Length < EnvironmentPacketSize || packet[7] != ProtocolRevision
                 || packet.Length != EnvironmentPacketSize && packet[25] != RatTrapdoorWire.EnvironmentKind) return;
+            if (packet[25] == RatMazeWire.EnvironmentKind)
+            {
+                HandleRatMazeInput(packet, connection);
+                return;
+            }
             bool ratTrapdoor = packet[25] == RatTrapdoorWire.EnvironmentKind;
             if (ratTrapdoor && (packet[24] == RatTrapdoorWire.State || packet[5] != connection.assignedSlot)) return;
             if (packet[25] == EnvironmentCursePot)
