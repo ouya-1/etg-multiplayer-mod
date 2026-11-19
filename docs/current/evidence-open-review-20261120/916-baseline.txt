@@ -1,0 +1,1 @@
+FAIL checks=2 clean render never instantiates source

@@ -4,7 +4,7 @@
 
 ## 当前结论
 
-范围仅 S1/S2 源码候选与相关离线测试。当前进度：已勾 0/4（本轮 +0）。初轮实施者仅编译；本轮按用户新增授权执行 ChargeStats/StatsConvergence 回归，结果见末节，最终由独立验证复核。用户告知源码已整合为 `cab80378`，另补 Mod 安装和 compat324/version0.324.0；本隔离树仍以 `313b053b` 为测试修订基线，不导入或修改产品全局。R1/R2 实机未验，旧失败/缺证不改。未用 WINDOW，N/T 不适用。未调用 API、推送、实机、部署；Issue 正文与结论评论由主集成者更新。
+范围仅 S1/S2 源码与离线。独立验证已完成：专套102/0及12个实际行为负控、Charge28/0及基线28/8、Stats70/0；Mod实际安装与compat324/version0.324.0已独核。最终组合544源0错102警告。当前进度：已勾 2/4（本轮 +2），PR1272合入后按源码交付行政关闭。限定两件具名道具乘法来源及现役生命周期，不外推任意加法stat23分解。R1/R2实机未验，旧失败/缺证不改，未用WINDOW。证据见[本轮索引](evidence-open-review-20261120/verification.md)。
 
 ## 产品改动
 
@@ -15,8 +15,8 @@
 
 ## 产品整合边界
 
-1. 初轮交接要求在现有 `InstallVitalsHooks(h)` 安装位置调用 `InstallEnemyProjectileSpeedHooks(h)`；用户本轮通知已在整合候选完成，工作者未改 Mod。主机原生消费依赖该实际安装调用。
-2. 用户通知整合候选已统一到 compat324/version0.324.0。byte wire revision 已为 255；此次 20→21 项不能在旧 compat323 下交付。本工作树未修改 Protocol、版本或全局状态，回归不验证整合候选的握手/安装。
+1. 集成候选在现有 `InstallVitalsHooks(h)` 安装位置调用 `InstallEnemyProjectileSpeedHooks(h)`，独立源码核已确认；主机原生消费依赖该实际安装调用。
+2. 集成候选统一到 compat324/version0.324.0，byte wire保持255；20→21项不能在旧compat323下交付。协议同步与分派检查通过，握手实机未跑。
 
 ## 离线测试入口与覆盖
 

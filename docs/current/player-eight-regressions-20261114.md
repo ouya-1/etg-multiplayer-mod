@@ -16,7 +16,7 @@
 
 复跑入口：`pwsh -NoProfile -File tests/test_dropinfo_icon_identity.ps1 -OutputDirectory <全新独占TEMP目录>`；真实基线追加 `-ScoreboardRevision b36e61bd`，负控分别追加 `-Mutation <上述名称>`。入口记录 `compile.log/test.log/result.json`，失败保持非零退出，不以预期失败伪装产品通过。
 
-作者本轮六份证据位于 `C:/Users/admin/AppData/Local/Temp/etg-916-material-checks-20261120-{baseline,candidate,InstantiateSource,SharedFallback,UntrackedFallback,MissingRetirement}/`。生成CS/EXE执行结束后已由入口删除，仅保轻量日志与结果；未触local或其他工作者输出。独立复跑/终审由主流程另行安排，本轮未做完整插件编译、Unity内存/像素、网络或实机测试，未用WINDOW，未API/推送/部署。
+作者本轮六份证据位于 `C:/Users/admin/AppData/Local/Temp/etg-916-material-checks-20261120-{baseline,candidate,InstantiateSource,SharedFallback,UntrackedFallback,MissingRetirement}/`。随后独立执行同六种模式：当前64项通过，基线及变体分别在第2/2/9/11/5项命中指定失败，不声称负控跑完64项；静态限定接受。证据见[本轮索引](evidence-open-review-20261120/verification.md)。组合完整544源0错102警告。生成CS/EXE已由入口删除；未做Unity内存/像素、网络或实机测试，未用WINDOW、未部署。
 
 父#916保持open，**当前进度：已勾 0/8（本轮 +0）**。本窄修不代八项玩家验收，不关闭#924或更改旧FAIL/缺证。
 

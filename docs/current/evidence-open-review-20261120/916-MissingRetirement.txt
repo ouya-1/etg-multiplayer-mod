@@ -1,0 +1,1 @@
+FAIL checks=5 sprite change retires prior clean material

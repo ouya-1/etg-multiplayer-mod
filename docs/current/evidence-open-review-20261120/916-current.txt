@@ -1,0 +1,1 @@
+PASS selected-pair/cache/UV, material ownership and native-render cleanup checks=64; Unity/native player not executed.
