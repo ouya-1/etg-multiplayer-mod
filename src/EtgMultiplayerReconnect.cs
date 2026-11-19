@@ -767,6 +767,7 @@ namespace EtgMultiplayer
                         RestoreClientJournal(pendingClientJournal);
                         RequireRecovery(ClientJournalRestoreCommitted(pendingClientJournal),
                             "Client recovery completion no longer belongs to this owner.");
+                        ResetRatMazeRecoveryBaseline();
                         clientRecoveryApplied = true;
                         clientRecoveryRestores++;
                         recoveryHandshakeTimer = 0f;
