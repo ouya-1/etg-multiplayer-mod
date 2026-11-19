@@ -15,6 +15,7 @@
 - `menu-negative-result.json`：删除加载守卫后精确命中 `FAIL loading rejects personal pause before menu or input lock host`，`checks=209`；负控有效，不把失败改写成通过。
 - `static-result.txt`：`test_personal_pause_static.py` 17 项通过。
 - `compile-result.json`：532 源、63 PNG、18 引用，exit 0、0 诊断、102 警告；私有候选编译，未部署。
+- 2026-11-19 复跑：`PERSONAL_MENU_INPUT checks=219 failures=0`（真实 Harmony、原生协程夹具）；未运行 Unity 或真实双端场景。
 
 上述均属离线/静态，使用真实 Harmony 和原生协程源码但未运行 Unity、游戏程序集、Steam 或双端网络。
 

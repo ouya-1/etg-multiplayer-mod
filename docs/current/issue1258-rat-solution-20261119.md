@@ -14,6 +14,7 @@
 - 全量产品编译 532 源、63 PNG、18 refs、0 diagnostics、102 warnings。
 - 楼层专用夹具 64/64：合法捕获/往返、旧鼠层描述符拒绝、截断/填充/非法方向拒绝、非鼠层长度与现有路由不变。
 - checkpoint 夹具 51/51：格式 16、答案往返、缺失/截断/非法拒绝、重连同答案接收/异答案拒绝。
+- 2026-11-19 复跑：`FLOOR-SLOT checks=64 failures=0`、`SAVE_SLOT checks=51 failures=0`；均为离线夹具，未运行 Unity/游戏程序集。
 
 ## 未验
 

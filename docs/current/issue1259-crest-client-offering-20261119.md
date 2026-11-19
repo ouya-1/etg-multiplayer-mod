@@ -17,6 +17,7 @@
 - `native-il-result.json` / `native-il-source-manifest.json`：29 项 IL 契约通过，仅读现有 Assembly-CSharp 与本次候选，未运行 Unity。
 - `compile-result.json`：532 源、63 PNG、18 引用，exit 0，0 诊断、102 警告；私有候选编译，未部署。
 - `offline-source-manifest.json`：本轮离线输入的路径与旧工具生成的摘要清单，仅作输入定位，不新增产品身份判断。
+- 2026-11-19 复跑：`CREST-STATE checks=147 failures=0`；仍为离线夹具，未运行 Unity、游戏程序集或真实双端。
 
 验证分项：请求包形状与发送槽位、主机缺失/错层/远距/未知门拒绝、远端上报持有校验、重复请求幂等、主机无本地纹章仍完成原生开门、客机完成态只消费精确纹章、替换纹章不消费、环境 Unknown ACK 与真实 5 秒超时路径释放请求、客机不发布完成态。均属离线/静态，不等于实机。
 
