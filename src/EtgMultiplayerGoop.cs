@@ -190,14 +190,9 @@ namespace EtgMultiplayer
         private long goopCellNestedPrim, goopCellNestedTransform, goopCellNestedAddPos, goopCellRmReadd,
             goopCellRmOp4, goopCellRmForceClear, goopCellRmAbsent, goopCellRmOther,
             goopCellRmBulkSnapshot, goopCellApplySuppressed, goopCellInstallSuppressed,
-            goopCellAddArgs, goopCellAddDedup, goopCellAddDedupOverflow, goopCellDedupe,
+            goopCellAddArgs, goopCellDedupe,
             goopCellNoDefinition, goopCellInjected, goopCellHookFailures;
         private bool goopCellCaptureUnsupported;
-        // One cell can be re-added several times inside the same frame by one beam sweep and the
-        // native map keeps only the last state, so only the first add per cell per frame is published.
-        private readonly Dictionary<IntVector2, int> goopCellAddFrame = new Dictionary<IntVector2, int>();
-        private int goopCellAddFrameStamp = -1;
-        private const int GoopCellAddDedupeCapacity = 512;
         // Receive side: parsed per kind, applied per kind, and the two refusal classes.
         private long goopCellRecvAdd, goopCellRecvRemove, goopCellRecvIgnite, goopCellRecvForceClear;
         private long goopCellAppliedAdd, goopCellAppliedRemove, goopCellAppliedIgnite,
@@ -1212,21 +1207,6 @@ namespace EtgMultiplayer
                     plugin.goopCellAddArgs++;
                     return;
                 }
-                int frame = Time.frameCount;
-                if (plugin.goopCellAddFrameStamp != frame)
-                {
-                    plugin.goopCellAddFrame.Clear();
-                    plugin.goopCellAddFrameStamp = frame;
-                }
-                if (plugin.goopCellAddFrame.ContainsKey(__0))
-                {
-                    plugin.goopCellAddDedup++;
-                    return;
-                }
-                if (plugin.goopCellAddFrame.Count >= GoopCellAddDedupeCapacity)
-                    plugin.goopCellAddDedupOverflow++;
-                else
-                    plugin.goopCellAddFrame[__0] = frame;
                 GoopRecordCell(plugin, __instance, GoopWire.OpAddCell, __0.x, __0.y, __1);
             }
             finally
@@ -1419,12 +1399,13 @@ namespace EtgMultiplayer
                 // of them while asking nothing further.  The real cells are therefore offered
                 // without waiting to be asked, throttled so a goop-heavy stretch cannot turn into a
                 // baseline storm.
-                if (goopBatchSent == 0 && goopBatch.Count > GoopJournalCapacity
+                int pendingOps = goopBatch.Count - goopBatchSent;
+                if (pendingOps > GoopJournalCapacity
                     && Time.unscaledTime - goopBaselineProactiveAt >= GoopBaselineProactiveSeconds)
                 {
                     goopBaselineProactiveAt = Time.unscaledTime;
                     goopBaselineProactiveOffers++;
-                    LogBoth("Goop burst of " + goopBatch.Count + " ops exceeds the journal ("
+                    LogBoth("Goop backlog of " + pendingOps + " ops exceeds the journal ("
                         + GoopJournalCapacity + "): offering the real cells to every peer");
                     QueueGoopProactiveCutOffer();
                 }
@@ -1449,6 +1430,12 @@ namespace EtgMultiplayer
             {
                 goopBatch.Clear();
                 goopBatchSent = 0;
+            }
+            else if (goopBatchSent >= GoopJournalCapacity && goopBatchSent >= goopBatch.Count / 2)
+            {
+                goopBatch.RemoveRange(0, goopBatchSent);
+                goopBatchSent = 0;
+                goopFlushAt = Time.unscaledTime;
             }
         }
 
@@ -2624,8 +2611,8 @@ namespace EtgMultiplayer
                 + goopCellNestedAddPos + "/" + goopCellRmReadd + "/" + goopCellRmOp4 + "/"
                 + goopCellRmForceClear + "/" + goopCellRmAbsent + "/" + goopCellRmOther + "/"
                 + goopCellRmBulkSnapshot + "/" + goopCellApplySuppressed + "/"
-                + goopCellInstallSuppressed + "/" + goopCellAddArgs + "/" + goopCellAddDedup + "/"
-                + goopCellAddDedupOverflow + "/" + goopCellDedupe + "/" + goopCellNoDefinition
+                + goopCellInstallSuppressed + "/" + goopCellAddArgs + "/"
+                + goopCellDedupe + "/" + goopCellNoDefinition
                 + ":injected" + goopCellInjected + ":injTry" + goopCellSelfTestAttempts
                 + ":cellHooks" + goopCellHookFailures + "/" + (goopCellCaptureUnsupported ? 1 : 0)
                 + ":epgc" + (goopCellPublishedAdd - goopEpochStartCellPubAdd) + "/"

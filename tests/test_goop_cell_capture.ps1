@@ -1,4 +1,4 @@
-param([switch]$ExpectCurrentFailure)
+param([switch]$ExpectCurrentFailure, [string]$SourceDirectory = '', [string]$OutputDirectory = '', [switch]$CaptureOnly)
 # #254 per-cell goop capture suite: wire kinds 11-14, the four native capture hooks and their
 # suppression matrix, the Eternal/journal invariant, the receiver's replay entries and the
 # definition-free force-clear apply path.
@@ -13,12 +13,14 @@ param([switch]$ExpectCurrentFailure)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $project = Split-Path $PSScriptRoot -Parent
-$out = Join-Path $project ('build/lane-254-a1/offline/goop-cell-capture-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
-New-Item -ItemType Directory -Force $out | Out-Null
+$out = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else {
+    Join-Path ([IO.Path]::GetTempPath()) ('goop-cell-capture-' + [guid]::NewGuid().ToString('N')) }
+if (Test-Path -LiteralPath $out) { throw 'Output directory already exists' }
+New-Item -ItemType Directory -Path $out | Out-Null
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 if (-not (Test-Path -LiteralPath $csc)) { throw "COMPILER_BINDING: not found: $csc" }
 $extractor = Join-Path $project 'tools/extract_product_members.ps1'
-$source = Join-Path $project 'src'
+$source = if ($SourceDirectory) { (Resolve-Path -LiteralPath $SourceDirectory).Path } else { Join-Path $project 'src' }
 $wire = Join-Path $source 'EtgMultiplayerGoopWire.cs'
 $fixture = Join-Path $PSScriptRoot 'GoopCellCaptureTests.cs'
 $members = Join-Path $out 'ProductMembers.cs'
@@ -37,6 +39,7 @@ $adapterSource = Join-Path $source 'EtgMultiplayerGoopNativeAdapter.cs'
         'GoopCirclePostfix', 'GoopRingPostfix', 'GoopLinePostfix', 'GoopRectPostfix',
         'GoopRemoveCirclePostfix', 'GoopTransformPostfix', 'GoopTransformLinePostfix', 'GoopTransformKind',
         'GoopAddPointsPrefix', 'GoopAddPointsPostfix', 'GoopAddPositionPrefix', 'GoopAddPositionPostfix',
+        'goopTimedRectScope',
         'GoopRemovePositionPrefix', 'GoopRemovePositionPostfix',
         'GoopForceClearPrefix', 'GoopForceClearPostfix', 'GoopIgniteCellPrefix', 'GoopIgniteCellPostfix',
         'ApplyGoopOp', 'IsGoopOpApplied', 'MarkGoopOpApplied', 'GoopAgeReplayedOp')
@@ -45,10 +48,18 @@ $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', '/optimi
     "/out:$exe",
     "-r:$framework/System.dll", "-r:$framework/System.Core.dll",
     $wire, $members, $fixture)
-& $csc $arguments
-if ($LASTEXITCODE -ne 0) { throw "COMPILATION_FAILED: exit=$LASTEXITCODE" }
-$runLines = @(& $exe $productSource $adapterSource 2>&1)
+if ([IO.File]::ReadAllText($productSource).Contains('goopCellAddFrame')) {
+    $arguments += Join-Path $PSScriptRoot 'fixtures/GoopLegacyCellCaptureFields.cs'
+}
+$compile = @(& $csc $arguments 2>&1 | ForEach-Object { "$_" })
+$compileExit = $LASTEXITCODE
+$compile | Set-Content -LiteralPath (Join-Path $out 'compile.log') -Encoding utf8
+if ($compileExit -ne 0) { $compile | Write-Output; throw "COMPILATION_FAILED: exit=$compileExit" }
+$runArguments = @($productSource, $adapterSource)
+if ($CaptureOnly) { $runArguments += '--capture-only' }
+$runLines = @(& $exe @runArguments 2>&1)
 $runExit = $LASTEXITCODE
+$runLines | Set-Content -LiteralPath (Join-Path $out 'run.log') -Encoding utf8
 $runLines | ForEach-Object { [Console]::WriteLine($_) }
 $result = [ordered]@{
     status = if (($runExit -eq 0) -ne [bool]$ExpectCurrentFailure) { 'PASS' } else { 'FAIL' }
@@ -57,16 +68,10 @@ $result = [ordered]@{
     expectCurrentFailure = [bool]$ExpectCurrentFailure
     compileExit = 0
     runExit = $runExit
-    source = @(
-        @{ path = $wire; sha256 = (Get-FileHash -Algorithm SHA256 $wire).Hash },
-        @{ path = $productSource; sha256 = (Get-FileHash -Algorithm SHA256 $productSource).Hash },
-        @{ path = $adapterSource; sha256 = (Get-FileHash -Algorithm SHA256 $adapterSource).Hash },
-        @{ path = $fixture; sha256 = (Get-FileHash -Algorithm SHA256 $fixture).Hash },
-        @{ path = $members; sha256 = (Get-FileHash -Algorithm SHA256 $members).Hash },
-        @{ path = $PSCommandPath; sha256 = (Get-FileHash -Algorithm SHA256 $PSCommandPath).Hash },
-        @{ path = $extractor; sha256 = (Get-FileHash -Algorithm SHA256 $extractor).Hash },
-        @{ path = $csc; sha256 = (Get-FileHash -Algorithm SHA256 $csc).Hash })
-    checks = @($runLines | Where-Object { $_ -match '^FAIL ' }).Count
+    source = @($wire, $productSource, $adapterSource, $fixture, $members, $PSCommandPath, $extractor, $csc)
+    command = @($csc) + $arguments
+    runCommand = @($exe) + $runArguments
+    failures = @($runLines | Where-Object { $_ -match '^FAIL ' }).Count
 }
 $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
 Write-Host "GOOP_CELL_CAPTURE_RESULT $out status=$($result.status) exit=$runExit"
