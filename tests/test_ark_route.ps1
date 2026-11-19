@@ -179,7 +179,7 @@ if ($Suite -eq 'entry') {
         'checkpoint-mode' = @('EncodeHostCheckpoint', 'writer.Write(checkpoint.floor.pastMode);', 'writer.Write((byte)0);')
         'checkpoint-reset' = @('EncodeHostCheckpoint', 'writer.Write(checkpoint.floor.arkReset);', 'writer.Write((byte)0);')
         'restore-mode' = @('HandleHostRestoreChunk', '|| checkpoint.floor.pastMode != currentFloorDescriptor.pastMode', '')
-        'checkpoint-format' = @('HostCheckpointFormat', '15', '14')
+        'checkpoint-format' = @('HostCheckpointFormat', '16', '15')
         'reset-retry' = @('TickExplicitFloor', 'clientArkReset = 0;', ';')
         'drop-reset' = @('EquipmentDropAllowedPrefix', 'if (ArkController.IsResettingPlayers) return true;', ';')
         'pickup-reset' = @('EquipmentPickupPrefix', 'if (ArkController.IsResettingPlayers) return true;', ';')

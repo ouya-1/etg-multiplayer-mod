@@ -224,7 +224,7 @@ $report = [ordered]@{
         'CJ16 and CJ17 execute their complete journal writers and readers; CJ12-CJ14 history remains accepted, CJ15 is explicitly rejected, and CJ16/CJ17 are accepted. Current full journal, inventory, pickups, vitals, contributions/reward evidence, trade, jail, Gunsling, Ox, Gun Soul, shop and Winchester codecs execute from SourceDirectory in writer order.'
         'Cold pickup database lookups are counted and return null; decoding must not query it. Ground rat flags exercise all four independent boolean combinations.'
         'Unity/runtime references are data-only placeholders. No capture/restore behavior, random reward generation, physics, Harmony installation, saves, Steam or UDP executes.'
-        'Existing product framing checksum executes; no new identity hash assertions. Current HCP15 framing uses an opaque payload only.')
+        'Existing product framing checksum executes; no new identity hash assertions. Current HCP16 framing uses an opaque payload only.')
 }
 $scratch = [Collections.Generic.List[string]]::new()
 $processes = [Collections.Generic.List[Diagnostics.Process]]::new()

@@ -655,7 +655,7 @@ namespace EtgMultiplayer
         private static void TestCheckpoint()
         {
             Fresh(true);
-            Check(HostCheckpointFormat == 15 && CompatibilityRevision >= 289, "route layout uses host format 15 and shortcut-rainbow-compatible revision");
+            Check(HostCheckpointFormat == 16 && CompatibilityRevision >= 322, "route layout uses host format 16 and rat-compatible revision");
             foreach (FloorDescriptor floor in new[] { Floor("tt_bullethell", 0, 0), Floor("tt_bullethell", 2, 2),
                 Floor("fs_coop", 1, 1), Floor("tt_castle", 2, 0) })
             {

@@ -383,8 +383,8 @@ namespace EtgMultiplayer
             Check(UnpackRecoveryFile(1, frame) == null && UnpackRecoveryFile(2, PackRecoveryFile(1, payload)) == null,
                 "client and host framing stay separate");
             byte[] host = PackRecoveryFile(1, new byte[] { 1 });
-            Check(HostCheckpointFormat == 15 && BitConverter.ToUInt16(host, 4) == 15
-                && UnpackRecoveryFile(1, host) != null, "HCP15 framing accepted with opaque payload");
+            Check(HostCheckpointFormat == 16 && BitConverter.ToUInt16(host, 4) == 16
+                && UnpackRecoveryFile(1, host) != null, "HCP16 framing accepted with opaque payload");
             Check(UnpackRecoveryFile(2, null) == null, "null frame rejected");
             bool rejected = true;
             for (int size = 0; size < frame.Length; size++)

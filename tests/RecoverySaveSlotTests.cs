@@ -85,7 +85,14 @@ public sealed class GameManager
     public static readonly GameManager Instance = new GameManager();
     public static bool HasInstance { get { return true; } }
     public PlayerController PrimaryPlayer = new PlayerController();
+    public static Dungeonator.DungeonData.Direction[] GetResourcefulRatSolution()
+    {
+        return new[] { Dungeonator.DungeonData.Direction.NORTH, Dungeonator.DungeonData.Direction.EAST,
+            Dungeonator.DungeonData.Direction.SOUTH, Dungeonator.DungeonData.Direction.NORTH,
+            Dungeonator.DungeonData.Direction.EAST, Dungeonator.DungeonData.Direction.WEST };
+    }
 }
+namespace Dungeonator { public class DungeonData { public enum Direction { NORTH, NORTHEAST, EAST, SOUTHEAST, SOUTH, SOUTHWEST, WEST, NORTHWEST } } }
 public sealed class PixelCollider : FixtureCollider { }
 public struct IntVector2
 {
@@ -342,7 +349,8 @@ namespace EtgMultiplayer
         }
         private static class BossRushRoutes
         {
-            public static bool ValidDestination(byte mode, int nextIndex, string scene) { return scene == "tt_castle"; }
+            public static bool ValidDestination(byte mode, int nextIndex, string scene)
+            { return scene == "tt_castle" || scene == "ss_resourcefulrat"; }
         }
 
         private void LogBoth(string message) { }
@@ -499,6 +507,20 @@ namespace EtgMultiplayer
             }
             return checkpoint;
         }
+        private HostCheckpoint RatCheckpoint(SaveManager.SaveSlot saveSlot)
+        {
+            HostCheckpoint checkpoint = SavedCheckpoint(saveSlot, saveSlot, false);
+            checkpoint.floor.scene = ResourcefulRatScene;
+            checkpoint.floor.ratSolution = new byte[] { 0, 2, 4, 0, 2, 6 };
+            return checkpoint;
+        }
+        private HostCheckpoint RatRemoteCheckpoint(SaveManager.SaveSlot hostSlot, SaveManager.SaveSlot clientSlot)
+        {
+            HostCheckpoint checkpoint = SavedCheckpoint(hostSlot, clientSlot, true);
+            checkpoint.floor.scene = ResourcefulRatScene;
+            checkpoint.floor.ratSolution = new byte[] { 0, 2, 4, 0, 2, 6 };
+            return checkpoint;
+        }
         private ClientRecoveryJournal SavedJournal(SaveManager.SaveSlot saveSlot)
         {
             return new ClientRecoveryJournal { identity = participantId, host = fixtureHost, slot = 1,
@@ -529,6 +551,11 @@ namespace EtgMultiplayer
             if (!value) failures++;
             if (!caseNames.Add(name)) throw new InvalidOperationException("Duplicate fixture case: " + name);
             Console.WriteLine((value ? "PASS " : "FAIL ") + name);
+        }
+        private static bool RejectsHostCheckpoint(Action encode)
+        {
+            try { encode(); return false; }
+            catch (InvalidDataException) { return true; }
         }
 
         public static int RunSaveSlotCases(string root)
@@ -638,13 +665,43 @@ namespace EtgMultiplayer
             Check(DecodeClientJournal(badJournal) == null, "client-journal-rejects-out-of-range-native-slot");
 
             byte[] payload = new byte[] { 7, 8, 9 };
-            Check(BitConverter.ToUInt16(PackRecoveryFile(1, payload), 4) == 15, "host-file-format-fifteen");
+            Check(BitConverter.ToUInt16(PackRecoveryFile(1, payload), 4) == 16, "host-file-format-sixteen");
             Check(BitConverter.ToUInt16(PackRecoveryFile(2, payload), 4) == 17, "client-file-format-seventeen");
             Check(BitConverter.ToUInt16(PackRecoveryFile(RecoveryKindIncome, payload), 4) == 10, "income-file-format-ten-unchanged");
             Check(BitConverter.ToUInt16(PackRecoveryFile(RecoveryKindNpcHost, payload), 4) == 2, "npc-file-format-two-unchanged");
             byte[] oldHost = PackRecoveryFile(1, payload); oldHost[4] = 10;
             byte[] originalPrHost = PackRecoveryFile(1, payload); originalPrHost[4] = 11;
             byte[] oldClient = PackRecoveryFile(2, payload); oldClient[4] = 11;
+            HostCheckpoint rat = plugin.RatCheckpoint(SaveManager.SaveSlot.A);
+            byte[] ratBytes = EncodeHostCheckpoint(rat);
+            HostCheckpoint ratRoundTrip = DecodeHostCheckpoint(ratBytes);
+            Check(ratRoundTrip != null && ratRoundTrip.floor.scene == ResourcefulRatScene
+                && ratRoundTrip.floor.ratSolution != null && ratRoundTrip.floor.ratSolution.Length == 6
+                && ratRoundTrip.floor.ratSolution[0] == 0 && ratRoundTrip.floor.ratSolution[5] == 6,
+                "checkpoint-roundtrip-retains-rat-solution");
+            rat.floor.ratSolution = null;
+            Check(RejectsHostCheckpoint(delegate { EncodeHostCheckpoint(rat); }),
+                "checkpoint-encode-rejects-missing-rat-solution");
+            rat = plugin.RatCheckpoint(SaveManager.SaveSlot.A); rat.floor.ratSolution[2] = 1;
+            Check(RejectsHostCheckpoint(delegate { EncodeHostCheckpoint(rat); }),
+                "checkpoint-encode-rejects-invalid-rat-solution");
+            rat = plugin.RatCheckpoint(SaveManager.SaveSlot.A); ratBytes = EncodeHostCheckpoint(rat);
+            int answerOffset = 0;
+            using (MemoryStream stream = new MemoryStream(ratBytes))
+            using (BinaryReader reader = new BinaryReader(stream))
+            {
+                reader.ReadBytes(16); reader.ReadBytes(16); reader.ReadInt64();
+                reader.ReadByte(); reader.ReadUInt32(); reader.ReadInt32(); reader.ReadUInt32();
+                reader.ReadBytes(16); reader.ReadUInt64(); reader.ReadInt64();
+                reader.ReadInt32(); reader.ReadInt32(); reader.ReadInt32();
+                int sceneLength = reader.ReadUInt16(); reader.ReadBytes(sceneLength);
+                reader.ReadByte(); reader.ReadByte(); reader.ReadByte(); reader.ReadByte(); reader.ReadByte();
+                answerOffset = (int)stream.Position;
+            }
+            byte[] truncated = new byte[answerOffset + 3]; Array.Copy(ratBytes, truncated, truncated.Length);
+            Check(DecodeHostCheckpoint(truncated) == null, "checkpoint-decode-rejects-truncated-rat-solution");
+            byte[] invalid = (byte[])ratBytes.Clone(); invalid[answerOffset + 1] = 3;
+            Check(DecodeHostCheckpoint(invalid) == null, "checkpoint-decode-rejects-invalid-rat-solution");
             Check(UnpackRecoveryFile(1, oldHost) == null && UnpackRecoveryFile(1, originalPrHost) == null
                 && UnpackRecoveryFile(2, oldClient) == null,
                 "old-unscoped-formats-are-not-inferred-or-migrated");
@@ -701,6 +758,24 @@ namespace EtgMultiplayer
             plugin.HandleHostRestoreChunk(plugin.RestorePacket(remote));
             Check(plugin.clientHostCheckpoint == null && plugin.recoveryError.Contains("B") && plugin.applications == 0,
                 "client-c-rejects-authoritative-b-record-before-restore");
+            plugin = CreateFixture(root);
+            HostCheckpoint ratRemote = plugin.RatRemoteCheckpoint(SaveManager.SaveSlot.A, SaveManager.SaveSlot.B);
+            plugin.currentFloorDescriptor = ratRemote.floor;
+            plugin.sessionEpoch = ratRemote.epoch;
+            plugin.clientHostResumeRequired = true;
+            plugin.incomingCheckpoint = EncodeHostCheckpoint(ratRemote);
+            SaveManager.CurrentSaveSlot = SaveManager.SaveSlot.B;
+            plugin.HandleHostRestoreChunk(plugin.RestorePacket(ratRemote));
+            Check(plugin.clientHostCheckpoint != null && RatSolutionMatches(ratRemote.floor.ratSolution,
+                plugin.clientHostCheckpoint.floor.ratSolution),
+                "reconnect-checkpoint-restores-the-same-rat-solution");
+            plugin.clientHostCheckpoint = null;
+            plugin.incomingCheckpoint = EncodeHostCheckpoint(ratRemote);
+            plugin.currentFloorDescriptor = plugin.RatCheckpoint(SaveManager.SaveSlot.B).floor;
+            plugin.currentFloorDescriptor.ratSolution[4] = 4;
+            plugin.HandleHostRestoreChunk(plugin.RestorePacket(ratRemote));
+            Check(plugin.clientHostCheckpoint == null && plugin.recoveryError.Contains("match"),
+                "reconnect-checkpoint-rejects-a-different-rat-solution");
             plugin = CreateFixture(root);
             string recoveryRoot = Path.Combine(root, "fixture-config", "EtgMultiplayerRecovery");
             Directory.CreateDirectory(recoveryRoot);

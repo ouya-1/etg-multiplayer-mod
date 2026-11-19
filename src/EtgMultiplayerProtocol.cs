@@ -694,7 +694,10 @@ namespace EtgMultiplayer
         // shard records 24→28B and death-drop records 28→32B; gameplay wire byte255 stays unchanged.
         // #1153: compatibility 314 adds the narrow 0x23 radial-slow event used by
         // InstantlyDamageAllProjectile (618 and the same native component elsewhere).
-        public const int CompatibilityRevision = 321;
+        // #1258: compatibility 322 appends the host's six resourceful-rat directions to the
+        // floor descriptor for ss_resourcefulrat; every other destination keeps 28+scene bytes,
+        // and gameplay wire byte255 stays unchanged.
+        public const int CompatibilityRevision = 322;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
