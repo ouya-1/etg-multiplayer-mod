@@ -98,4 +98,6 @@ PR641、PR927在Gitea为`merged=false`，但其head已是当前main祖先，属�
 
 清理：独立爆炸、敌弹、统计、材质和完整编译入口已清各自生成物；事件独核清自有生成切片/EXE，保文本结果。#509独核及部分编辑者调试目录的清理拒绝保留，不重试。隔离worktree带仓库历史tracked `local/`，现役prune仍要求已取消的ApprovePlanSha256，整树退役记BLOCKED，不以git worktree remove绕过；它们不是新增实机证据。未触正式插件、资源、存档、配置、.codegraph或历史他人目录，不统计回收量。
 
+最终API缓存 `%TEMP%/etg-open-audit-20261119-u2n641fn` 的单次PowerShell清理请求在CreateProcess前被自动审批以`blocked by policy`拒绝。该命令中的路径/祖先/所有权/消费者预检及删除均未执行，不声称已检查或清理。请求响应和Issue全文缓存继续留存，记BLOCKED；没有拆项、换工具或重试。实际50票回读结果已归档`evidence-open-review-20261120/delivery.json`。
+
 独立初审原文：[玩家表现15票](evidence-open-review-20261120/player-review.md)、[基础与弱网12票](evidence-open-review-20261120/network-review.md)、[审计总表16票及#598](evidence-open-review-20261120/summary-review.md)。原文的待修判断是实施前状态，最终以本页及对应实现专题为准，不把初审当本轮执行结果。
