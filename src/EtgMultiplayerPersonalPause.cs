@@ -65,6 +65,9 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || (!plugin.sessionStarted && !plugin.hosting && !plugin.HasManualPeer))
                 return true;
+            // 换层装载期间原生 InvariantUpdate 早退，暂停菜单没有恢复路径；也别让原生 Pause 冻结装载。
+            if (__instance.IsLoadingLevel || plugin.hostFloorLoading)
+                return false;
             if (plugin.personalPauseActive || __instance.IsPaused || __instance.PreventPausing)
                 return false;
 
