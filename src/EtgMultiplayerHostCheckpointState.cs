@@ -25,6 +25,7 @@ namespace EtgMultiplayer
             public byte slot;
             public SaveManager.SaveSlot nativeSaveSlot;
             public RecoveryInventory inventory;
+            public CrestRecoverySnapshot crest;
             public GunSoulRecovery gunSoul;
             public PlayerVitals vitals;
             public GameStats sessionStats, savedStats;
@@ -192,6 +193,7 @@ namespace EtgMultiplayer
                 && player.vitals != null && player.synergies.Count <= 4096, "Invalid checkpoint participant.");
             byte[] inventory = EncodeRecoveryInventory(player.inventory);
             ValidateNpcContributionInventory(player.npcContributions, player.identity, player.inventory);
+            ValidateCrestRecovery(player.crest, player.inventory, player.identity, 0, 0);
             byte[] vitals = new byte[VitalsRecordSize];
             WriteVitalsRecord(vitals, 0, player.slot, player.vitals);
             RequireRecovery(ReadVitalsRecord(vitals, 0) != null, "Invalid checkpoint life counters.");
@@ -214,6 +216,7 @@ namespace EtgMultiplayer
                 WriteNpcContributions(writer, player.npcContributions);
                 NpcTradeCodec.WriteJournal(writer, player.npcTransactions);
                 WriteNpcShopPersonal(writer, player.shop);
+                if (player.crest != null) WriteCrestRecovery(writer, player.crest);
                 RequireRecovery(stream.Length <= MaxCheckpointPlayerBytes, "Checkpoint player is too large.");
                 return stream.ToArray();
             }
@@ -243,6 +246,7 @@ namespace EtgMultiplayer
                     player.npcContributions.AddRange(ReadNpcContributions(reader));
                     player.npcTransactions = NpcTradeCodec.ReadJournal(reader);
                     if (stream.Position < stream.Length) player.shop = ReadNpcShopPersonal(reader);
+                    player.crest = ReadCrestRecovery(reader);
                     RequireRecovery(stream.Position == stream.Length, "Unexpected checkpoint player suffix.");
                     EncodeCheckpointPlayer(player);
                     return player;
@@ -259,7 +263,8 @@ namespace EtgMultiplayer
             CheckpointPlayer result = new CheckpointPlayer();
             result.identity = participantId; result.slot = IsClient ? mySlot : (byte)0;
             result.nativeSaveSlot = SaveManager.CurrentSaveSlot;
-            result.inventory = CaptureRecoveryInventory(player);
+            result.inventory = newRun ? CaptureRecoveryInventory(player)
+                : CaptureCrestRecoveryInventory(player, out result.crest);
             result.shop = CaptureNpcShopPersonal(player);
             if (newRun)
             {
@@ -439,6 +444,10 @@ namespace EtgMultiplayer
                         && checkpoint.lives.ContainsKey(slot) && checkpoint.lives[slot] != null,
                         "Inconsistent checkpoint roster.");
                     ValidateNpcCheckpoint(player, checkpoint.epoch, checkpoint.floor.generation);
+                    if (player.crest != null)
+                        foreach (CrestOfferingFrame frame in player.crest.transactions)
+                            RequireRecovery(frame.epoch == checkpoint.epoch && frame.floor <= checkpoint.floor.generation,
+                                "Crest transaction does not belong to the checkpoint world.");
                     byte[] bytes = EncodeCheckpointPlayer(player);
                     writer.Write(bytes.Length); writer.Write(bytes);
                     // 记录宽度跟着 `StatsRecordSize` 走：§11.89 把统计记录从 32 加到 36 之后，

@@ -28,6 +28,7 @@ namespace EtgMultiplayer
             public string address;
             public Vector2 position;
             public RecoveryInventory inventory;
+            public CrestRecoverySnapshot crest;
             public PlayerVitals vitals;
             // R3: the income branch, commit and cumulative are part of the same
             // atomic snapshot as the wallet, so a restored client can never
@@ -71,6 +72,9 @@ namespace EtgMultiplayer
                 "Invalid recovery income watermark.");
             ValidateNpcContributionJournal(journal);
             NpcTradeCodec.ValidateOwner(journal.npcTransactions, journal.identity, journal.epoch, journal.floor);
+            ValidateCrestRecovery(journal.crest, journal.inventory, journal.identity, journal.epoch, journal.floor);
+            RequireRecovery(journal.crest == null || journal.gunSoulWorldSequence.HasValue,
+                "Crest recovery requires the preceding world watermark.");
             RequireRecovery(journal.ox == null || NpcOxSourceWire.Valid(journal.ox), "Invalid Ox progress.");
             byte[] vitals = new byte[VitalsRecordSize];
             WriteVitalsRecord(vitals, 0, journal.slot, journal.vitals);
@@ -142,6 +146,7 @@ namespace EtgMultiplayer
                 WriteNpcShopRecovery(writer, journal.shop);
                 WriteNpcWinchesterGames(writer, journal.npcWinchesterGames);
                 if (journal.gunSoulWorldSequence.HasValue) writer.Write(journal.gunSoulWorldSequence.Value);
+                if (journal.crest != null) WriteCrestRecovery(writer, journal.crest);
                 RequireRecovery(stream.Length <= MaxRecoveryBytes, "Client recovery journal is too large.");
                 return stream.ToArray();
             }
@@ -209,6 +214,7 @@ namespace EtgMultiplayer
                     if (stream.Position < stream.Length) journal.shop = ReadNpcShopRecovery(reader);
                     journal.npcWinchesterGames = ReadNpcWinchesterGames(reader, journal.inventory);
                     if (stream.Position < stream.Length) journal.gunSoulWorldSequence = reader.ReadUInt32();
+                    journal.crest = ReadCrestRecovery(reader);
                     RequireRecovery(stream.Position == stream.Length, "Unexpected recovery journal suffix.");
                     ValidateClientJournal(journal);
                     return journal;
@@ -239,7 +245,7 @@ namespace EtgMultiplayer
             journal.position = player.transform.position;
             if (pendingTeleporterJournalPosition != null)
                 journal.position = pendingTeleporterJournalPosition.snapshot.position;
-            journal.inventory = CaptureRecoveryInventory(player);
+            journal.inventory = CaptureCrestRecoveryInventory(player, out journal.crest);
             journal.gunSoul = CaptureGunSoulRecovery(player, CaptureGunSoulPersonalSequence());
             journal.gunSoulWorldSequence = gunSoulCompletedSequence;
             journal.jail = CaptureNpcJailRecovery(player);

@@ -87,12 +87,6 @@ namespace EtgMultiplayer
             }
         }
 
-        public static bool Complete(byte[] packet)
-        {
-            CrestOfferingFrame frame;
-            return TryRead(packet, out frame);
-        }
-
         public static CrestOfferingFrame Copy(CrestOfferingFrame source, CrestOfferingCommand command)
         {
             var result = new CrestOfferingFrame {

@@ -19,7 +19,7 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<Guid, CrestOfferingTransaction> crestOfferings =
             new Dictionary<Guid, CrestOfferingTransaction>();
-        private readonly Dictionary<Guid, PassiveItem> crestOfferingItems = new Dictionary<Guid, PassiveItem>();
+        private Dictionary<Guid, PassiveItem> crestOfferingItems = new Dictionary<Guid, PassiveItem>();
         private uint crestOfferingEpoch;
 
         private Guid CrestItemToken(PassiveItem item)
@@ -213,7 +213,7 @@ namespace EtgMultiplayer
                 if (IsClient) SendLocalCrestOffer(transaction);
                 return;
             }
-            if (!GameManager.HasInstance || GameManager.Instance.PrimaryPlayer == null || applyingRecovery
+            if (!GameManager.HasInstance || GameManager.Instance.PrimaryPlayer == null || applyingRecovery || clientJournalRestoreActive
                 || !FloorAlreadyStandsHere(currentFloorDescriptor)) return;
             if (transaction.pendingRequest && Time.unscaledTime >= transaction.expiresAt) return;
             Guid token;
@@ -262,7 +262,8 @@ namespace EtgMultiplayer
                 AcknowledgeCrestOffering(transaction);
                 return true;
             }
-            if (!GameManager.HasInstance || GameManager.Instance.PrimaryPlayer == null || applyingRecovery) return false;
+            if (!GameManager.HasInstance || GameManager.Instance.PrimaryPlayer == null
+                || applyingRecovery || clientJournalRestoreActive) return false;
             if (!transaction.localApplied)
             {
                 if (!PersistNpcContributionState()) return false;
@@ -343,6 +344,7 @@ namespace EtgMultiplayer
 
         private void TickCrestOfferings(float dt)
         {
+            if (clientJournalRestoreActive) return;
             if (!sessionStarted || (crestOfferingEpoch != 0 && crestOfferingEpoch != sessionEpoch))
             {
                 crestOfferings.Clear();
@@ -359,15 +361,11 @@ namespace EtgMultiplayer
             if (!IsClient && !EnvironmentSceneReady() && !generationAssemblyOpen && !IsHostOrClientLoading()
                 && FloorAlreadyStandsHere(currentFloorDescriptor))
                 TickHostEnvironmentRequests(true);
+            if (crestOfferings.Count == 0) return;
             foreach (var transaction in new List<CrestOfferingTransaction>(crestOfferings.Values))
             {
                 if (transaction.cancelled) continue;
-                if (transaction.committed)
-                {
-                    if (!transaction.localPersisted) ApplyCrestOffering(transaction);
-                    StartCommittedCrestDoor(transaction);
-                }
-                else if (Time.unscaledTime >= transaction.expiresAt)
+                if (!transaction.committed && Time.unscaledTime >= transaction.expiresAt)
                 {
                     if (IsClient && transaction.pendingRequest)
                     {
@@ -379,6 +377,11 @@ namespace EtgMultiplayer
                 }
                 if (transaction.cancelled || Time.unscaledTime < transaction.retryAt) continue;
                 transaction.retryAt = Time.unscaledTime + 0.35f;
+                if (transaction.committed)
+                {
+                    if (!transaction.localPersisted) ApplyCrestOffering(transaction);
+                    StartCommittedCrestDoor(transaction);
+                }
                 if (IsClient)
                 {
                     if (transaction.committed) continue;

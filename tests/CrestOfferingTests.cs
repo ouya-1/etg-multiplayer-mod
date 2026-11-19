@@ -44,7 +44,7 @@ namespace Dungeonator
             routines.Clear();
         }
     }
-    public class DungeonData { public readonly List<RoomHandler> rooms = new List<RoomHandler>(); }
+    public partial class DungeonData { public readonly List<RoomHandler> rooms = new List<RoomHandler>(); }
     public class RoomHandler { }
 }
 namespace HarmonyLib
@@ -65,7 +65,7 @@ public static class RoomLookup
     public static RoomHandler room;
     public static RoomHandler GetAbsoluteRoom(this Vector3 position) { return room; }
 }
-public class GameManager
+public partial class GameManager
 {
     public static GameManager Instance;
     public static bool HasInstance { get { return Instance != null; } }
@@ -76,7 +76,7 @@ public class GameManager
 public class PassiveItem { public int PickupObjectId = 305; }
 public class CathedralCrestItem : PassiveItem { }
 public class HealthHaver { public bool HasCrest; }
-public class PlayerController
+public partial class PlayerController
 {
     public HealthHaver healthHaver = new HealthHaver();
     public List<PassiveItem> passiveItems = new List<PassiveItem>();
@@ -165,7 +165,7 @@ namespace EtgMultiplayer
         private const int HostEnvironmentRequestsPerFrame = 3, PendingHostRequestCapacity = 1024, PendingHostRequestPerConnection = 256;
         private const byte EnvironmentAckApplied = 1, EnvironmentAckUnknown = 3, EnvironmentAckBusy = 4;
         private const byte EnvironmentChest = 5, EnvironmentTruthChestUnsealed = 8, BigShotgunEnvironmentKind = 16;
-        private bool sessionStarted = true, hosting, IsClient, applyingRecovery, dialog, generationAssemblyOpen, standing = true;
+        private bool sessionStarted = true, hosting, IsClient, applyingRecovery, clientJournalRestoreActive, dialog, generationAssemblyOpen, standing = true;
         private bool saveAvailable = true;
         private bool recoveryRuntimeEnabled = true;
         private byte mySlot;
@@ -189,6 +189,24 @@ namespace EtgMultiplayer
         private byte[] savedCrest;
         private List<PassiveItem> savedInventory;
         private int regularApplications, commitWrites;
+
+        private sealed class PickupState { public int pickupId; public byte kind = 2, flags; }
+        private sealed class RecoveryEquipment { public PickupState state; }
+        private sealed class RecoveryInventory
+        {
+            public readonly List<RecoveryEquipment> passives = new List<RecoveryEquipment>();
+        }
+        private static Action inventoryCaptureCallback;
+        private static RecoveryInventory CaptureRecoveryInventory(PlayerController player)
+        {
+            var result = new RecoveryInventory();
+            foreach (PassiveItem item in player.passiveItems)
+                result.passives.Add(new RecoveryEquipment { state = new PickupState { pickupId = item.PickupObjectId } });
+            if (inventoryCaptureCallback != null) inventoryCaptureCallback();
+            return result;
+        }
+        private static void RequireRecovery(bool valid, string message)
+        { if (!valid) throw new InvalidDataException(message); }
 
         /*PENDING_REQUEST*/
         /*HOST_QUEUE*/
@@ -452,7 +470,8 @@ namespace EtgMultiplayer
             Check(team[0].door.nativeOpens == 1, "qualification needs no asynchronous equipment report");
             byte[] valid = CrestOfferingWire.Build(team[0].Committed().frame);
             valid[6] = 255;
-            Check(!CrestOfferingWire.Complete(valid), "wire rejects unknown command at boundary");
+            CrestOfferingFrame invalid;
+            Check(!CrestOfferingWire.TryRead(valid, out invalid), "wire rejects unknown command at boundary");
         }
 
         public static int Main()

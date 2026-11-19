@@ -18,6 +18,7 @@ namespace EtgMultiplayer
             public uint epoch;
             public int floor;
             public RecoveryInventory inventory;
+            public CrestRecoverySnapshot crest;
             public List<NpcContribution> records;
             public byte[] transactions = new byte[0];
         }
@@ -60,8 +61,8 @@ namespace EtgMultiplayer
                 int generation = npcHostJournalGeneration;
                 if (!NpcHostJournalCurrent(player, host, branch, epoch, floor)) return false;
                 NpcHostJournal journal = new NpcHostJournal {
-                    host = host, branch = branch, epoch = epoch, floor = floor,
-                    inventory = CaptureRecoveryInventory(player) };
+                    host = host, branch = branch, epoch = epoch, floor = floor };
+                journal.inventory = CaptureCrestRecoveryInventory(player, out journal.crest);
                 journal.records = CaptureNpcContributions(journal.inventory);
                 CaptureNpcHostTransactions(journal);
                 byte[] payload = EncodeNpcHostJournal(journal);
@@ -100,6 +101,7 @@ namespace EtgMultiplayer
                 RequireRecovery(trade.host == journal.host && trade.branch == journal.branch
                     && trade.epoch == journal.epoch && trade.floor <= journal.floor, "Foreign NPC transaction authority.");
             ValidateNpcContributionInventory(journal.records, journal.host, journal.inventory);
+            ValidateCrestRecovery(journal.crest, journal.inventory, journal.host, journal.epoch, journal.floor);
             foreach (NpcContribution record in journal.records)
                 RequireRecovery(record.epoch == journal.epoch && record.floor <= journal.floor,
                     "NPC host journal contains foreign floor or epoch evidence.");
@@ -112,6 +114,24 @@ namespace EtgMultiplayer
                 "NPC host journal identity or floor regressed; preserved.");
             NpcTradeCodec.ValidateSuccessor(NpcTradeCodec.DecodeOptional(previous.transactions),
                 NpcTradeCodec.DecodeOptional(next.transactions));
+            if (previous.crest != null)
+                foreach (CrestOfferingFrame old in previous.crest.transactions)
+                {
+                    if (old.command != CrestOfferingCommand.Commit) continue;
+                    CrestOfferingFrame current = next.crest == null ? null
+                        : next.crest.transactions.Find(value => value.operation == old.operation);
+                    RequireRecovery(current != null && current.command == CrestOfferingCommand.Commit
+                        && current.requester == old.requester && current.token == old.token
+                        && current.floor == old.floor && current.door == old.door
+                        && current.offerings.Count == old.offerings.Count,
+                        "NPC host journal would lose a committed crest offering; preserved.");
+                    foreach (var offering in old.offerings)
+                    {
+                        Guid token;
+                        RequireRecovery(current.offerings.TryGetValue(offering.Key, out token) && token == offering.Value,
+                            "NPC host journal would change a committed crest owner token; preserved.");
+                    }
+                }
             foreach (NpcContribution old in previous.records)
             {
                 NpcContribution current = next.records.Find(delegate(NpcContribution item) { return item.id == old.id; });
@@ -144,6 +164,7 @@ namespace EtgMultiplayer
                 writer.Write(inventory.Length); writer.Write(inventory);
                 WriteNpcContributions(writer, journal.records);
                 NpcTradeCodec.WriteJournal(writer, journal.transactions);
+                if (journal.crest != null) WriteCrestRecovery(writer, journal.crest);
                 RequireRecovery(stream.Length <= MaxRecoveryBytes, "NPC host journal is too large.");
                 return stream.ToArray();
             }
@@ -163,6 +184,7 @@ namespace EtgMultiplayer
                 journal.inventory = DecodeRecoveryInventory(reader.ReadBytes(length));
                 journal.records = ReadNpcContributions(reader);
                 journal.transactions = NpcTradeCodec.ReadJournal(reader);
+                journal.crest = ReadCrestRecovery(reader);
                 RequireRecovery(stream.Position == stream.Length, "Unexpected NPC host journal suffix.");
                 ValidateNpcHostJournal(journal);
                 return journal;
