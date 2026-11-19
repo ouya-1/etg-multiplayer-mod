@@ -500,7 +500,7 @@ namespace EtgMultiplayer
             string[][] transitions = {
                 new[] { "Pause", "opening", "blocked" }, new[] { "Pause", "closing", "blocked" },
                 new[] { "Pause", "turning", "blocked" }, new[] { "Pause", "bookmark", "menu" },
-                new[] { "Cancel", "opening", "menu" }, new[] { "Cancel", "closing", "game" },
+                new[] { "Cancel", "opening", "opening-menu" }, new[] { "Cancel", "closing", "closing-game" },
                 new[] { "Cancel", "turning", "blocked" }, new[] { "Cancel", "bookmark", "focus" },
                 new[] { "Equipment", "opening", "blocked" }, new[] { "Equipment", "closing", "blocked" },
                 new[] { "Equipment", "turning", "game" }, new[] { "Equipment", "bookmark", "game" }
@@ -533,6 +533,22 @@ namespace EtgMultiplayer
                         PressMenuInput("Cancel");
                         CheckMenuClosed(role, "bookmark Cancel sequence eventually returns to gameplay " + role);
                     }
+                    else if (transition[2] == "opening-menu")
+                        Check(book.IsOpen && book.closes == 0 && root.menuVisible && menu.reverts == 1
+                            && GameManager.Instance.unpauses == 0,
+                            "native Cancel returns menu while the opening book rejects close " + label);
+                    else if (transition[2] == "closing-game")
+                    {
+                        Check(book.IsOpen && book.closes == 0 && menu.reverts == 0,
+                            "native closing book ignores the additional close request " + label);
+                        Check(!root.menuVisible && !GameManager.Instance.IsPaused,
+                            "native closing Cancel exits its pause context " + label);
+                        Time.frameCount++; GameManager.Instance.FixtureInvariantUpdate();
+                        Check(!Instance.personalPauseActive
+                            && !GameManager.Instance.PrimaryPlayer.locks.Contains(PersonalPauseSource)
+                            && GameManager.Instance.unpauses == (role == "offline" ? 1 : 0),
+                            "native closing Cancel releases only its menu lock " + label);
+                    }
                     else if (transition[2] == "menu")
                         Check(!book.IsOpen && book.closes == 1 && root.menuVisible && menu.reverts == 1
                             && GameManager.Instance.unpauses == 0 && dfGUIManager.GetModalControl() == root.PauseMenuPanel,
@@ -557,7 +573,9 @@ namespace EtgMultiplayer
                         else menu.DoShowBestiaryToTarget(target);
                         Check(entry == "button"
                             ? !book.IsOpen && GameUIRoot.Instance.menuVisible && dfGUIManager.pops == 0
-                            : book.IsOpen && book.target == target && !GameUIRoot.Instance.menuVisible && dfGUIManager.pops == 1,
+                            : book.IsOpen == (animation != "opening")
+                                && book.target == (animation == "opening" ? null : target)
+                                && !GameUIRoot.Instance.menuVisible && dfGUIManager.pops == 1,
                             "native bestiary handlers retain their distinct animation behavior " + role + "/" + animation + "/" + entry);
                     }
         }

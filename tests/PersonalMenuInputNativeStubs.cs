@@ -354,15 +354,21 @@ public class ConversationBarController
     [MethodImpl(MethodImplOptions.NoInlining)] public void HandleOptionHover() { }
     [MethodImpl(MethodImplOptions.NoInlining)] public void HandleOptionClick() { }
 }
-public class AmmonomiconController : UnityEngine.Object
+public partial class AmmonomiconController : MonoBehaviour
 {
     public static AmmonomiconController Instance = new AmmonomiconController();
-    public bool IsOpen, IsOpening, IsClosing, IsTurningPage, BookmarkHasFocus = true;
+    private bool m_isOpen, m_isOpening, m_isClosing, m_isPageTransitioning;
+    public bool IsOpen { get { return m_isOpen; } set { m_isOpen = value; } }
+    public bool IsOpening { get { return m_isOpening; } set { m_isOpening = value; } }
+    public bool IsClosing { get { return m_isClosing; } set { m_isClosing = value; } }
+    public bool IsTurningPage { get { return m_isPageTransitioning; } set { m_isPageTransitioning = value; } }
+    public bool BookmarkHasFocus = true;
     public int opens, targetOpens, closes, bookmarkReturns;
     public EncounterTrackable target;
-    public void CloseAmmonomicon() { closes++; IsOpen = false; }
-    public void OpenAmmonomicon(bool isDeath, bool isVictory) { opens++; IsOpen = true; }
-    public void OpenAmmonomiconToTrackable(EncounterTrackable value) { targetOpens++; target = value; IsOpen = true; }
+    private void OpenInternal(bool isDeath, bool isVictory, EncounterTrackable targetTrackable = null)
+    { if (targetTrackable == null) opens++; else { targetOpens++; target = targetTrackable; } }
+    private IEnumerator HandleCloseAmmonomicon(bool doDestroy)
+    { closes++; m_isOpen = m_isClosing = m_isPageTransitioning = false; yield break; }
     public void ReturnFocusToBookmark() { bookmarkReturns++; BookmarkHasFocus = true; }
 }
 public class CharacterSelectIdleDoer : Component
