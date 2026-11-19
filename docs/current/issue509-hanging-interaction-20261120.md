@@ -8,4 +8,4 @@
 
 独立静态发现共享壁链 `SubTriggerAnim→Interact` 会被初版前缀误拦，已按原 `m_subsidiary` 与 `m_hasFallen` 放行原生联动/幂等路径。新增回归实际抽取原SubTriggerAnim，覆盖共享链双端及已落下重复交互。
 
-独立CLR六场景通过，三变体分别命中缺prefix、缺host消费、缺共享链放行；完整组合544源0错102警告。整条runner在CLR结束后因活跃消费者清理门退出1，保FAILED/CLEANUP_BLOCKED，见[独立执行记录](evidence-open-review-20261120/509-verification.json)。后续只改报告落盘，未重跑；不把清理失败写成整条命令PASS。S1/S2依据限定源码与上述真实执行结果收口，2/4（本轮+2）；Harmony分派是模型，R1/R2实际安装/双端时序仍未验、不勾。PR1272合入后按源码交付行政关闭，未部署、未发行、未用WINDOW；旧事故/失败/清理拒绝原样保留。
+独立CLR六场景通过，三变体分别命中缺prefix、缺host消费、缺共享链放行；完整组合544源0错102警告。整条runner在CLR结束后因活跃消费者清理门退出1，保FAILED/CLEANUP_BLOCKED，见[独立执行记录](evidence-open-review-20261120/509-verification.json)。后续只改报告落盘，未重跑；不把清理失败写成整条命令PASS。S1/S2依据限定源码与上述真实执行结果收口，2/4（本轮+2）；Harmony分派是模型，R1/R2实际安装/双端时序仍未验、不勾。PR1272已合，已按源码交付行政关闭，未部署、未发行、未用WINDOW；旧事故/失败/清理拒绝原样保留。
