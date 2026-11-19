@@ -461,19 +461,18 @@ namespace EtgMultiplayer
     // the Sockets backend a chunk that does not make it inside the connection is retransmitted by
     // the SDK itself.  Re-sending the whole checkpoint from a timer is then exactly the kind of
     // duplicate transport retry the plan allows to drop: it costs bandwidth and the receiver has to
-    // re-verify every duplicate byte.  The application keeps the first pass, keeps repeating while
-    // the transport cannot promise delivery (UDP / Legacy), keeps hammering while the connection
-    // itself is unhealthy, and past that only repeats as a slow safety net for a lost receipt.
+    // re-verify every duplicate byte. The application keeps the first pass and UDP retries;
+    // reliable Steam transports retain the slow retry for a lost receipt.
     internal static class CheckpointRetryPolicy
     {
-        // How long after a completed pass a repeat is still allowed on a healthy Sockets
+        // How long after a completed pass a repeat is still allowed on a healthy Steam
         // connection.  Only a lost receipt can need it, so it is paced in seconds instead of the
         // 0.1s send cadence.
         internal const double RepeatPassIntervalSeconds = 3.0;
 
-        internal static bool AllowRepeatPass(bool socketsBackend, bool connectionHealthy, double secondsSincePassCompleted)
+        internal static bool AllowRepeatPass(bool reliableTransport, bool connectionHealthy, double secondsSincePassCompleted)
         {
-            if (!socketsBackend) return true;
+            if (!reliableTransport) return true;
             if (!connectionHealthy) return true;
             return secondsSincePassCompleted >= RepeatPassIntervalSeconds;
         }
