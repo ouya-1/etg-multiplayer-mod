@@ -131,6 +131,15 @@ try {
         $variants += [pscustomobject]@{ name = 'negative-initial-pullback';
             code = $product.Replace('if (frame.Move) MoveRatMazePlayer(frame, target);', 'MoveRatMazePlayer(frame, target);');
             floor = $floor; case = 'EntryOrder'; negative = $true }
+        $variants += [pscustomobject]@{ name = 'negative-recovery-watermark';
+            code = $product.Replace('ratMazeAppliedSequence = 0;', '');
+            floor = $floor; case = 'SameProcessRecovery'; negative = $true }
+        $variants += [pscustomobject]@{ name = 'negative-inferred-occlusion';
+            code = $product.Replace('if (frame.Occlusion)', 'if (frame.Entered && (frame.Active || frame.Errors == 2))');
+            floor = $floor; case = 'Occlusion'; negative = $true }
+        $variants += [pscustomobject]@{ name = 'negative-native-occlusion-capture';
+            code = $product.Replace('plugin.ratMazeNativeOcclusion = true;', 'plugin.ratMazeNativeOcclusion = false;');
+            floor = $floor; case = 'Occlusion'; negative = $true }
     }
     foreach ($variant in $variants) {
         Write-Scratch 'Product.cs' $variant.code

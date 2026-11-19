@@ -736,6 +736,7 @@ namespace EtgMultiplayer
                 return;
             }
             checkpointGenerationContext = null;
+            if (!clientHostResumeApplied) ResetRatMazeRecoveryBaseline();
             clientHostResumeApplied = true;
             if (!ApplyRatMazeBaseline()) return;
             CoopLife life;

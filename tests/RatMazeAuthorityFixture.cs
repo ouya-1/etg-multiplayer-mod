@@ -78,7 +78,16 @@ namespace Dungeonator
         public enum Direction { NORTH = 0, EAST = 2, SOUTH = 4, WEST = 6 }
         public readonly List<RoomHandler> rooms = new List<RoomHandler>();
         public RoomHandler Entrance;
-        public CellData this[IntVector2 point] { get { return new CellData { position = point }; } }
+        private readonly Dictionary<IntVector2, CellData> cells = new Dictionary<IntVector2, CellData>();
+        public CellData this[IntVector2 point]
+        {
+            get
+            {
+                CellData cell;
+                if (!cells.TryGetValue(point, out cell)) cells[point] = cell = new CellData { position = point };
+                return cell;
+            }
+        }
         public static Direction GetDirectionFromVector2(Vector2 vector)
         {
             if (Math.Abs(vector.x) > Math.Abs(vector.y)) return vector.x > 0 ? Direction.EAST : Direction.WEST;
@@ -134,8 +143,9 @@ public class DungeonPlaceableBehaviour : MonoBehaviour { }
 public class Pixelator
 {
     public static Pixelator Instance = new Pixelator();
+    public int modifiedRanges;
     public void ProcessOcclusionChange(IntVector2 position, float value, RoomHandler room, bool useFloodFill) { }
-    public void ProcessModifiedRanges(IntVector2 first, IntVector2 last) { }
+    public void ProcessModifiedRanges(IntVector2 first, IntVector2 last) { modifiedRanges++; }
     public void MarkOcclusionDirty() { }
 }
 public static class BraveUtility

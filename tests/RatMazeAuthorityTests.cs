@@ -13,9 +13,10 @@ namespace EtgMultiplayer
             internal EtgMultiplayerPlugin Plugin;
             internal GameManager Game;
             internal ResourcefulRatMazeSystemController Controller;
+            internal Pixelator Pixels = new Pixelator();
             internal RoomHandler[] Central = new RoomHandler[8];
             internal RoomHandler Fail, Waiting;
-            internal void Use() { Instance = Plugin; GameManager.Instance = Game; }
+            internal void Use() { Instance = Plugin; GameManager.Instance = Game; Pixelator.Instance = Pixels; }
             internal void Update()
             {
                 Use();
@@ -155,6 +156,8 @@ namespace EtgMultiplayer
             client.Game.PrimaryPlayer.ForceChangeRoom(client.Central[4]);
             client.Plugin.clientRecoveryApplied = true;
             client.Receive(latest);
+            client.Plugin.ApplyRatMazeBaseline();
+            client.Plugin.clientRecoveryRequired = false;
             Check(client.Game.PrimaryPlayer.CurrentRoom == client.Central[6]
                 && (int)RatMazeErrors.GetValue(client.Controller) == 1
                 && (bool)RatMazeEntered.GetValue(client.Controller), "restarted controller inherits maze state and replaces journal coordinate");
@@ -238,7 +241,8 @@ namespace EtgMultiplayer
                 new EtgMultiplayerPlugin().InstallRatMazeHooks(harmony);
                 harmony.Patch(AccessTools.Method(typeof(GameManager), "GetResourcefulRatSolution"),
                     prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ResourcefulRatSolutionPrefix"));
-                var cases = new[] { new Action(Authority), Failure, Replay, Notes, Resume, Shape, GhostHost, EntryOrder, InputShape };
+                var cases = new[] { new Action(Authority), Failure, Replay, Notes, Resume, Shape,
+                    GhostHost, EntryOrder, InputShape, SameProcessRecovery, Occlusion };
                 foreach (Action test in cases)
                     if (selected == "all" || string.Equals(test.Method.Name, selected, StringComparison.OrdinalIgnoreCase)) test();
                 Console.WriteLine("RAT-MAZE checks=" + checks + " failures=0 case=" + selected);

@@ -94,5 +94,109 @@ namespace EtgMultiplayer
             packet[5] = 0;
             Check(!RatMazeInputWire.TryRead(packet, Magic, ProtocolRevision, out read), "host slot is not a remote input");
         }
+
+        private static void SameProcessRecovery()
+        {
+            MazeWorld host = Create(false), client = Create(true);
+            host.Enter(); host.Exit(DungeonData.Direction.NORTH); client.Receive(host.Plugin.sent);
+            uint sequence = client.Plugin.ratMazeAppliedSequence;
+            int warps = client.Game.PrimaryPlayer.warps;
+            host.Use(); host.Game.PrimaryPlayer.transform.position = new Vector2(217, 112);
+            host.Plugin.TickRatMaze(1f); client.Receive(host.Plugin.sent);
+            Check(client.Plugin.ratMazeFrame.Value.Sequence == sequence && client.Game.PrimaryPlayer.warps == warps,
+                "same-sequence live rendezvous update does not pull an online client");
+            client.Plugin.clientRecoveryRequired = true;
+            client.Plugin.clientRecoveryApplied = false;
+            client.Game.PrimaryPlayer.transform.position = client.Central[4].Epicenter.ToVector2();
+            client.Game.PrimaryPlayer.ForceChangeRoom(client.Central[4]);
+            client.Plugin.ResetRatMazeRecoveryBaseline();
+            Check(!client.Plugin.RatMazeBaselineReady && !client.Plugin.ApplyRatMazeBaseline()
+                && client.Game.PrimaryPlayer.warps == warps, "recovery reset still waits for the personal journal");
+            client.Plugin.clientRecoveryApplied = true;
+            client.Plugin.TickRatMaze(1f);
+            Check(!client.Plugin.RatMazeBaselineReady && client.Game.PrimaryPlayer.warps == warps,
+                "environment tick cannot consume recovery apply before the world position restore");
+            Check(client.Plugin.ApplyRatMazeBaseline() && client.Plugin.ratMazeAppliedSequence == sequence
+                && client.Game.PrimaryPlayer.CurrentRoom == client.Central[1]
+                && client.Game.PrimaryPlayer.transform.position.x == 218
+                && client.Game.PrimaryPlayer.warps == warps + 1,
+                "same-process same-floor recovery applies the newer target at the same sequence once");
+            client.Plugin.ApplyRatMazeBaseline(); client.Receive(host.Plugin.sent);
+            Check(client.Game.PrimaryPlayer.warps == warps + 1, "recovery handshake retries do not repeat the forced apply");
+            client.Plugin.clientRecoveryRequired = false;
+            client.Receive(host.Plugin.sent);
+            Check(client.Game.PrimaryPlayer.warps == warps + 1, "online duplicates stay deduplicated after recovery");
+            host.Use(); host.Game.PrimaryPlayer.transform.position = new Vector2(225, 119);
+            host.Plugin.TickRatMaze(1f); client.Receive(host.Plugin.sent);
+            client.Plugin.clientHostResumeRequired = true;
+            client.Plugin.clientHostResumeApplied = false;
+            client.Plugin.ResetRatMazeRecoveryBaseline();
+            Check(!client.Plugin.ApplyRatMazeBaseline(), "host continuation still waits for personal restore");
+            client.Plugin.clientHostResumeApplied = true;
+            client.Plugin.TickRatMaze(1f);
+            Check(!client.Plugin.RatMazeBaselineReady, "environment tick leaves continuation apply to the restore path");
+            Check(client.Plugin.ApplyRatMazeBaseline() && client.Game.PrimaryPlayer.transform.position.x == 226,
+                "host continuation can reapply the same sequence after its personal restore");
+        }
+
+        private static void AddMazeExit(RoomHandler room)
+        {
+            object key = new object();
+            RuntimeRoomExitData exit = new RuntimeRoomExitData { ExitOrigin = new IntVector2(1, 1) };
+            IntVector2 cell = room.area.basePosition + new IntVector2(1, 1);
+            RuntimeExitDefinition definition = new RuntimeExitDefinition { downstreamRoom = room, upstreamRoom = room };
+            definition.IntermediaryCells.Add(cell);
+            room.area.instanceUsedExits.Add(key);
+            room.area.exitToLocalDataMap.Add(key, exit);
+            room.exitDefinitionsByExit.Add(exit, definition);
+        }
+
+        private static void Occlusion()
+        {
+            MazeWorld host = Create(false), client = Create(true);
+            foreach (RoomHandler room in host.Game.Dungeon.data.rooms) AddMazeExit(room);
+            foreach (RoomHandler room in client.Game.Dungeon.data.rooms) AddMazeExit(room);
+            IntVector2 firstCell = client.Central[0].area.basePosition + new IntVector2(1, 1);
+            host.Enter(); client.Receive(host.Plugin.sent);
+            Check(!host.Plugin.ratMazeFrame.Value.Occlusion && !client.Plugin.ratMazeFrame.Value.Occlusion
+                && host.Pixels.modifiedRanges == 0 && client.Pixels.modifiedRanges == 0
+                && !client.Game.Dungeon.data[firstCell].occlusionData.overrideOcclusion,
+                "native first entry and client rendezvous leave the nonempty exit unrevealed");
+            for (int step = 0; step < 6; step++)
+            {
+                host.Exit(DungeonData.Direction.NORTH); client.Receive(host.Plugin.sent);
+                int reveals = step < 5 ? step + 1 : 5;
+                Check(host.Pixels.modifiedRanges == reveals && client.Pixels.modifiedRanges == reveals,
+                    "client replays actual native continuation occlusion but not victory occlusion");
+                Check(client.Plugin.ratMazeFrame.Value.Occlusion == (step < 5),
+                    "wire preserves the actual native transition occlusion marker");
+                client.Receive(host.Plugin.sent);
+                Check(client.Pixels.modifiedRanges == reveals, "duplicate snapshots do not reveal another exit");
+            }
+            IntVector2 continuedCell = client.Central[1].area.basePosition + new IntVector2(1, 1);
+            IntVector2 victoryCell = client.Waiting.area.basePosition + new IntVector2(1, 1);
+            Check(client.Game.Dungeon.data[continuedCell].occlusionData.overrideOcclusion
+                && !client.Game.Dungeon.data[victoryCell].occlusionData.overrideOcclusion,
+                "nonempty exit cells expose continuation changes and remain untouched on victory");
+            host.Game.PrimaryPlayer.CurrentRoom = host.Game.Dungeon.data.Entrance;
+            host.Game.PrimaryPlayer.transform.position = host.Game.PrimaryPlayer.CurrentRoom.Epicenter.ToVector2();
+            host.Update(); client.Receive(host.Plugin.sent);
+            Check(!client.Plugin.ratMazeFrame.Value.Occlusion && host.Pixels.modifiedRanges == 5
+                && client.Pixels.modifiedRanges == 5, "entrance reset does not retain the old occlusion marker");
+            host.Enter(); client.Receive(host.Plugin.sent);
+            for (int mistake = 0; mistake < 3; mistake++)
+            {
+                host.Exit(DungeonData.Direction.EAST); client.Receive(host.Plugin.sent);
+                Check(client.Plugin.ratMazeFrame.Value.Occlusion && host.Pixels.modifiedRanges == 6 + mistake
+                    && client.Pixels.modifiedRanges == 6 + mistake,
+                    "temporary and final failures retain their actual native exit occlusion");
+            }
+            MazeWorld waitingHost = Create(false), firstClient = Create(true);
+            AddMazeExit(waitingHost.Central[0]); AddMazeExit(firstClient.Central[0]);
+            firstClient.Enter(); firstClient.Receive(waitingHost.Plugin.sent);
+            SubmitMazeInput(waitingHost, firstClient); waitingHost.Update(); firstClient.Receive(waitingHost.Plugin.sent);
+            Check(waitingHost.Pixels.modifiedRanges == 0 && firstClient.Pixels.modifiedRanges == 0,
+                "remote first-entry gathering also leaves both nonempty exits unrevealed");
+        }
     }
 }

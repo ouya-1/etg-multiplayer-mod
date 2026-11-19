@@ -8,6 +8,8 @@
 
 后续独立执行 `186b1c4b`：parser 已过，positive 编译在 `Native.cs(394,26)` 报 CS0117，夹具的 MonoBehaviour 没有原生 Warp 所需的 `base.specRigidbody`；主用例和负控尚未运行。日志为 TEMP 下 `etgm-ratmaze-ghost-r2-20261119-6b2644d4/positive-compile.txt`。本次仅补夹具 BraveBehaviour 的可读写 specRigidbody 属性并让玩家继承，依据原生 `BraveBehaviour.cs:360`、`PlayerController.cs:3262`；不改提取的 native 方法，不改产品或 readiness。用户另报集成候选 1b4 全产品 541 源编译 0 错，与本夹具失败分开记录。本工作者未编译、未运行测试，修复后结果待独立执行。
 
+1b4 独立静核又确认两项必须修复：同进程同层恢复保留应用序号，导致同 seq 的新汇合位置被跳过；首进迷宫错误调用原生未执行的出口遮挡。以下增量修复这两点，保留已独核的 ghost 输入 IL、脚底补偿和原生 AllInput 行为，不扩大到 readiness 规则。夹具继承修复已在父提交 `a61651e1`；新结果仍待独立执行，不覆盖上述失败。
+
 ## 资产确认
 
 本轮用已有 UnityPy 1.25.4 只读安装资源，无游戏/Unity 执行，无资源改动：
@@ -38,6 +40,10 @@ python -I -B tests/inspect_rat_maze_assets.py --game 'C:/Program Files (x86)/Ste
 另一个确定缺口是客机先落入 RAT_BASE、主机仍在入口时，旧初始快照会把客机拉回。增量增加 Move 位：初始未 entered 状态只安装字段、不移动；客机可在完成现有恢复握手后上报自身位置并成为带队者。原生进入、重置与推进才提交团队汇合。明确团队规则为：带队者提交的原生进度使全队汇合，其他玩家独立方向不另生成输赢。不存在让各玩家各走各的六字节方案。
 
 每次进度变化只增加一次序号；环境 tick 每 0.75 秒重播当前快照及带队者当前汇合位置（远端新序号样本未到时保留主机原生落点）。同序号不再次移动在线客机；丢包后接受最新完整状态，迟到/重启客机首次应用当前状态与汇合位置，不回放旧转向。个人恢复先完成，再应用迷宫基线，避免 journal 的中途坐标覆盖团队汇合位置。楼层就绪还要求该基线已应用。
+
+同进程同层恢复在个人 journal 恢复成功的单次分支调用 `ResetRatMazeRecoveryBaseline()`，只清应用水位，保留最新完整快照；随后仍在枪魂位置恢复之后 Apply。恢复期间环境 tick 不抢先 Apply，恢复路径负责在位置处理之后应用；否则 journal 已完成但枪魂恢复还在等待时，环境 tick 会提前消耗这次水位重置。恢复握手重试不重复清水位，在线同 seq 更新继续去重。主机续局在 `clientHostResumeApplied` 首次置 true 前做同样的单次清理。没有把 force Apply 放进每 tick 的恢复循环。
+
+出口遮挡改为记录本次主机原生 Update 是否实际调用 `HandleNearestExitOcclusion`，下行保存 Occlusion 位；重播只依该位调用。原生首次进入（`:117`）、ResetMaze 和胜利（`:165`）不调用遮挡；正常继续（`:209`）、暂时失败经继续和最终失败（`:313`）调用。客机和远端带队时的主机初始汇合均不额外揭示出口。该位保留在周期快照中，首次丢包后仍能重放；同 seq 不重复产生该副作用。
 
 纸条在 `GetAmmonomiconFullEntry` 前比较当前答案所属描述符，变化时只清理该条纸条缓存；包括鼠层进入、退出、会话结束及新答案。普通图鉴项不处理。主机和客机在鼠层都读取已确定的描述符答案。主机续局直接使用 checkpoint.floor，不重新 Describe/Capture；新鼠层仍正常捕获主机答案。
 
@@ -73,6 +79,8 @@ python -I -B tests/inspect_rat_maze_assets.py --game 'C:/Program Files (x86)/Ste
 
 主控已报告 aa1f 的 Environment / 普通 Reconnect 接线完成。本增量新增第 6 项；测试夹具直接调用接收方法，不能证明该分派已集成。
 
+7. 本次 P1 新增共享接线：`TickClientRecovery` 内 `if (!clientRecoveryApplied && worldReady)` 的 journal 恢复成功分支，在 `RequireRecovery(ClientJournalRestoreCommitted(...), ...)` 之后、`clientRecoveryApplied = true;` 之前加入 `ResetRatMazeRecoveryBaseline();`。第 4 项既有 Apply 保留在 `latestWorldResult` / 枪魂位置处理之后。不得在每次恢复 tick 或每次握手发送时清水位。`HostContinuation.cs` 对应单次入口本提交已修改，无需主控再接。
+
 缺少第 1–4 项时只是未接线候选：不允许将源码提交或单元测试结果当完整集成。尤其第 1/2 项缺失会使鼠层就绪等待基线，第 4 项缺失会让普通恢复握手先于迷宫汇合。
 
 ## 通道容量审查
@@ -81,7 +89,7 @@ python -I -B tests/inspect_rat_maze_assets.py --game 'C:/Program Files (x86)/Ste
 
 沿用 `ChannelId.State / UnreliableNoDelay`、现有 floor envelope 和源主机校验；不新增顶层消息、不改变各通道容量，不改 `World.cs` 或 `Session.cs`。40 字节远低于现有内部载荷限制。变化立即发送，鼠层稳定期每 0.75 秒一份快照；接收端单槽保存最新值。不是 ACK 日志或新可靠传输框架。
 
-增量仍使用 kind 20：下行 status 5 的 byte29 bit2 为 Move，初始未进入状态为 false。上行 status 6，40 字节；byte5=席位，8=房键，12=已应用 seq，16/20=位置，26=InExitCell，28/32=脚底偏移，27/36..39 保留零。仍为可替换状态输入，不增加 opcode，不占 kind18/19。输入格式在 RatMazeInputWire 接收边界校验一次；主控全局扩展判型需允许此 status6/kind20，不把它送入普通环境操作队列。
+增量仍使用 kind 20：下行 status 5 的 byte29 bit2 为 Move，初始未进入状态为 false；bit3 为实际原生 Occlusion 调用标记。本次只扩展 flags，无新 opcode、kind 或长度。上行 status 6，40 字节；byte5=席位，8=房键，12=已应用 seq，16/20=位置，26=InExitCell，28/32=脚底偏移，27/36..39 保留零。仍为可替换状态输入，不占 kind18/19。输入格式在 RatMazeInputWire 接收边界校验一次；主控全局扩展判型需允许此 status6/kind20，不把它送入普通环境操作队列。
 
 该通道没有可靠交付或逐步提交确认保证。正常推进、重置、成功和失败均保留最新完整状态，并在迷宫不再 active 后继续重播，直到楼层/会话清除；收端序号只用于去重和替换旧状态。首次终态包丢失时，后续快照送达才收敛；持续断网不能宣称送达。未收到初始快照时楼层就绪继续等待，未搬到汇合位置时既有 Boss/电梯集结条件继续生效。本票不更改这些条件，不把发送成功当对端完成。
 
@@ -92,7 +100,7 @@ python -I -B tests/inspect_rat_maze_assets.py --game 'C:/Program Files (x86)/Ste
 下列命令本工作者均未执行。每次 `-Out` 必须选不存在的 TEMP 子目录；专用 runner 会清理自己生成的原生源码投影、可执行文件和临时依赖，只保留文本结果。
 
 ```powershell
-pwsh -NoLogo -NoProfile -File tests/test_rat_maze_authority.ps1 -SourceRoot . -NativeRoot 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled' -Game 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon' -Out "$env:TEMP/etgm-rat1266-ghost-r2" -IncludeMutations
+pwsh -NoLogo -NoProfile -File tests/test_rat_maze_authority.ps1 -SourceRoot . -NativeRoot 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled' -Game 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon' -Out "$env:TEMP/etgm-rat1266-recovery-occlusion-r3" -IncludeMutations
 pwsh -NoLogo -NoProfile -File tests/test_floor_slot_assignment.ps1 -SourceRoot . -Out "$env:TEMP/etgm-rat1266-floor-independent-r1"
 pwsh -NoLogo -NoProfile -File tests/test_recovery_save_slot.ps1 -Source ./src -Game 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon' -RoslynDirectory $PSHOME -Out "$env:TEMP/etgm-rat1266-save-independent-r1"
 ```
@@ -100,6 +108,8 @@ pwsh -NoLogo -NoProfile -File tests/test_recovery_save_slot.ps1 -Source ./src -G
 专用测试在临时目录从真实 `decompiled` 提取完整 SystemController、原生 GetResourcefulRatSolution、WarpToPointAndBringCoopPartner、JournalEntry 缓存方法，与完整 Rat 产品 partial/wire、实际楼层答案前缀、场景长度方法和 LoadCustomLevelHook 一起执行真实 Harmony。
 
 ghost 增量还提取原生 BestActivePlayer getter，补主机 ghost/活客机六步成功、远端出口格暂停、旧样本不能重复推进、不同角色落点、客机先进入而主机仍在入口、带队权保持、客机错误分支及倒地交棒用例。新增 ghost 读取、旧输入序号和初始拉回三个负控，现总计 10 个负控；全部待执行者运行。没有把 Parser.ParseFile 作为这些回归通过。
+
+P1/P2 增量保留原 10 个负控，另加恢复水位未清、旧旗推断遮挡、漏采原生遮挡三个负控，合计 13 个待执行。新增同进程同层同 seq 新位置恢复一次、恢复前 journal 顺序、握手重复及恢复后在线重复不拉回用例；恢复入口由夹具模拟调用，仍须独立核真实 Reconnect 接线。遮挡用例使用非空出口及中间格，保留实际 ProcessCell 写入，观察 cell overrideOcclusion 与 Pixelator 更新次数，覆盖首进、远端首进、继续、胜利、入口重置、两次暂时失败和最终失败；不以空出口无副作用掩盖错误。
 
 覆盖：客户端先走不同方向、六步正常成功、两次暂时失败与后续最终失败、入口重置、途中重启恢复、重复/倒序快照、迟到汇合、不同角色脚底偏移、纸条缓存进出切换、续局采用保存答案、鼠层描述符全部截断位置。通道协调补充：初始基线缺包、首次成功/失败终态丢包后的周期重播，以及终态重复包不重复移动。负控移除客机权威约束、去重、终态重播、入口进度、纸条失效、保存答案选择和字符串长度检查，应各自触发对应断言。均未执行。
 

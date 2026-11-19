@@ -19,6 +19,7 @@ namespace EtgMultiplayer
         private RatMazeFrame? ratMazeFrame;
         private uint ratMazeAppliedSequence;
         private float ratMazePublishTimer;
+        private bool ratMazeNativeOcclusion;
 
         private bool RatMazeFloor
         {
@@ -39,6 +40,8 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(ResourcefulRatMazeSystemController), "Update"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RatMazeUpdatePrefix"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RatMazeUpdatePostfix"));
+            harmony.Patch(RatMazeOcclusion,
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RatMazeOcclusionPostfix"));
             harmony.Patch(AccessTools.Method(typeof(JournalEntry), "GetAmmonomiconFullEntry"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RatNoteDescriptionPrefix"));
         }
@@ -53,7 +56,15 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.RatMazeFloor) return true;
+            plugin.ratMazeNativeOcclusion = false;
             return !plugin.IsClient && plugin.SelectRatMazeInput(__instance);
+        }
+
+        public static void RatMazeOcclusionPostfix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.RatMazeFloor && !plugin.IsClient && plugin.ratMazeDecision != null)
+                plugin.ratMazeNativeOcclusion = true;
         }
 
         public static void RatMazeUpdatePostfix(ResourcefulRatMazeSystemController __instance,
@@ -65,7 +76,8 @@ namespace EtgMultiplayer
                 || !plugin.EnvironmentSceneReady()) return;
             RatMazeFrame frame = new RatMazeFrame {
                 Step = (byte)___m_currentTargetDirectionIndex, LivingRoom = (byte)___m_currentLivingRoomIndex,
-                Errors = (byte)___m_errors, Entered = ___m_playerHasLeftEntrance, Active = ___m_mazeIsActive
+                Errors = (byte)___m_errors, Entered = ___m_playerHasLeftEntrance, Active = ___m_mazeIsActive,
+                Occlusion = plugin.ratMazeNativeOcclusion
             };
             if (plugin.ratMazeFrame.HasValue && frame.SameProgress(plugin.ratMazeFrame.Value))
             {
@@ -119,6 +131,11 @@ namespace EtgMultiplayer
             ratMazeFrame = frame;
         }
 
+        private void ResetRatMazeRecoveryBaseline()
+        {
+            ratMazeAppliedSequence = 0;
+        }
+
         private bool ApplyRatMazeBaseline()
         {
             if (!IsClient || !RatMazeFloor) return true;
@@ -149,7 +166,7 @@ namespace EtgMultiplayer
             Vector2 landing = new Vector2(frame.X + frame.FootOffsetX, frame.Y + frame.FootOffsetY) - localOffset;
             player.WarpToPointAndBringCoopPartner(landing, false, true);
             player.ForceChangeRoom(target);
-            if (frame.Entered && (frame.Active || frame.Errors == 2))
+            if (frame.Occlusion)
                 RatMazeOcclusion.Invoke(ratMazeController, new object[] { player });
             Transform camera = GameManager.Instance.MainCameraController.transform;
             camera.position = (player.transform.position.XY() + cameraOffset).ToVector3ZUp(camera.position.z);
@@ -160,7 +177,7 @@ namespace EtgMultiplayer
             if (!RatMazeFloor || !EnvironmentSceneReady()) return;
             if (IsClient)
             {
-                ApplyRatMazeBaseline();
+                if (!clientRecoveryRequired && !clientHostResumeRequired) ApplyRatMazeBaseline();
                 SendRatMazeInput(dt);
             }
             else if (ratMazeFrame.HasValue)
