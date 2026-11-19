@@ -27,6 +27,7 @@
 - #318：[死亡Phantom](current/issue318-death-phantom-20261101.md)、[黑化节段](current/issue318-jammed-parts-native-20261101.md)。
 - #332：[独立漏同步候选与交接](current/boss-sync-gap-candidates-20261106.md)；PR 候选不代表合并或原生验收。
 - 2026-11-14玩家反馈：[#916八项回归审查](current/player-eight-regressions-20261114.md)，源码候选与未验边界分记，不代实机验收。
+- 2026-11-19[五项同步反馈](current/player-five-sync-audit-20261119.md)：鼠迷宫、古老纹章、换层物品栏、图鉴返回与日志上传退役。
 - [Sell Creep/七叶草箱子](current/sell-clover-audit-20261114.md)：PR980/984已合入#973–#979，各2/3；源码与实机边界分记。
 - [玩家丢弃与共享](current/player-drop-sharing-audit-20261117.md)：武器/道具丢弃、领取、共享与恢复审查，当前修复及剩余范围。
 - [玩家死亡与救援](current/player-death-audit-20261117.md)：死亡接管、幽灵装备与呈现、保护叠加及特殊复活恢复，源码与实机边界分记。
