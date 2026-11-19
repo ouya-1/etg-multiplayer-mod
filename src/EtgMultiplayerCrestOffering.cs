@@ -135,11 +135,9 @@ namespace EtgMultiplayer
                     return;
                 }
                 var request = new PendingEnvironmentRequest {
-                    crestOffering = frame, packet = CrestDoorWire.BuildRequest(Magic, ProtocolRevision, frame.slot,
-                        frame.door, frame.request, frame.x, frame.y), slot = connection.assignedSlot,
-                    txn = frame.request, floor = hostFloorCounter, epoch = sessionEpoch,
-                    connectionGeneration = connection.connectionGeneration, receivedAt = Time.unscaledTime,
-                    source = source };
+                    crestOffering = frame, slot = connection.assignedSlot,
+                    floor = hostFloorCounter, epoch = sessionEpoch,
+                    connectionGeneration = connection.connectionGeneration, receivedAt = Time.unscaledTime };
                 HostEnvironmentQueueFor(connection).requests.Enqueue(request);
                 connection.environmentInFlight++;
                 pendingHostEnvironmentCount++;
