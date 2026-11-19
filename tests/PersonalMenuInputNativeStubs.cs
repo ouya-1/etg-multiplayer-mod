@@ -13,9 +13,12 @@ namespace UnityEngine
         public static void Destroy(Object value) { if (value != null) value.destroyed = true; }
         public static GameObject Instantiate(GameObject original, Vector3 position, Quaternion rotation)
         { GameObject result = new GameObject(); result.transform.position = position; return result; }
+        public static Object Instantiate(Object original, Vector3 position, Quaternion rotation)
+        { return Instantiate((GameObject)original, position, rotation); }
     }
     public class GameObject : Object
     {
+        public void SetActive(bool value) { }
         public int layer;
         private Transform cachedTransform;
         private readonly Dictionary<Type, Component> components = new Dictionary<Type, Component>();
@@ -46,6 +49,7 @@ namespace UnityEngine
     public class MonoBehaviour : Component
     {
         public Coroutine StartCoroutine(IEnumerator routine) { while (routine.MoveNext()) { } return new Coroutine(); }
+        public void StopAllCoroutines() { }
     }
     public class Coroutine { }
     public class WaitForSeconds { public float seconds; public WaitForSeconds(float value) { seconds = value; } }
@@ -102,7 +106,7 @@ namespace UnityEngine
         public Vector3 ScreenToWorldPoint(Vector3 value) { return value; }
         public Vector3 WorldToViewportPoint(Vector3 value) { return value; }
     }
-    public class Renderer { public Material material = new Material(); }
+    public class Renderer { public Material material = new Material(); public Material sharedMaterial = new Material(); }
     public class Material { public object shader; public void SetFloat(string key, float value) { } }
 }
 public struct IntVector2
@@ -284,6 +288,8 @@ public partial class GameManager
     public bool IsPaused { [MethodImpl(MethodImplOptions.NoInlining)] get { return m_paused; } }
     public bool PreventPausing { get { return m_preventUnpausing; } }
     [MethodImpl(MethodImplOptions.NoInlining)] public void Pause() { pauses++; m_paused = true; GameUIRoot.Instance.ShowPauseMenu(); }
+    [MethodImpl(MethodImplOptions.NoInlining)] public void PauseRaw(bool preventUnpausing = false)
+    { m_paused = true; if (preventUnpausing) m_preventUnpausing = true; }
     [MethodImpl(MethodImplOptions.NoInlining)] public void Unpause() { unpauses++; m_paused = false; GameUIRoot.Instance.HidePauseMenu(); }
     public void FixtureInvariantUpdate() { InvariantUpdate(INVARIANT_DELTA_TIME); }
     private void StartEncounterableUnlockedChecks() { m_bgChecksActive = true; }
