@@ -1,6 +1,6 @@
 # 武器特殊弹幕审计
 
-2026-11-16 #1158复核已PR1160合入并发315，累计范围见[说明](RELEASE-v0.315.0.md)，真实下载双包391项通过。BigShotgun真实客机传输来源19/0、旧11目标失败；慢速中继/ACK/binding初版26/0被回压/身份晚到反例否定，返修主组合55/0，独立四场景4/0并静核接受。274湮灭来源另#1159；原生反射等既有缺口保留。[证据](evidence-release315-20261116/verification.md)保旧失败、3/4、2/4及清理BLOCKED，不代全量验收。
+2026-11-19 #1159 274 湮灭来源已源码实现并通过限定离线正负控：入口捕获 `MatterAntimatterProjectileModifier` 的本地 `projectile`，`DieInAir` 后两处 `Explode` 仍走既有 flag 4 宿主裁决；真实 Unity/Steam/双端未验，详见[专题](issue1159-matter-antimatter-20261119.md)。2026-11-16 #1158复核已PR1160合入并发315，累计范围见[说明](RELEASE-v0.315.0.md)，真实下载双包391项通过。BigShotgun真实客机传输来源19/0、旧11目标失败；慢速中继/ACK/binding初版26/0被回压/身份晚到反例否定，返修主组合55/0，独立四场景4/0并静核接受。原生反射等既有缺口保留。[证据](evidence-release315-20261116/verification.md)保旧失败、3/4、2/4及清理BLOCKED，不代全量验收。
 
 2026-11-15，起点 `56237532`（284源码，wire255/compat284）。用户本次目标是通读项目，排查并修复武器特殊弹幕同步的错误、不一致、低效和废弃路径。本专题是持续审计台账，四项修复不代表全量审计结束。不做实机、部署或发行；未用WINDOW，无N/T采样。
 
@@ -103,7 +103,7 @@ CodeGraph先查询安装目录现有索引，再以本工作树源码确认；�
 - 剑资格#1061已合：实际574 Wonderboy及Agunim真/假弹资源脚本对应成立，0x30 flags0x40传实际值，Apply与反射snapshot保位，false清旧对象状态。出生记录在Fire内已冻结，第一包可能早于赋值，后续采样才修正；不改模板/冻结首包，不冒首帧可反射。417/813消弹、Phantom不同脚本边界保留。
 - 蓄力#1060已合：354 Military Training stat25乘1.2、328的0.6秒UsesVfx档为实际反例；现役stats已20项含25，charge消费者按所属slot倍率累计。ResolveChargedModule已移临时List，保空列表不fallback及第一合格优先，无GC/FPS实测；双持完整charge、首份stats前默认1和接收起点偏差保留。
 - 网格材质反驳：121 Energy Cannon＋204正常可染色，原始材质EmissivePower约60.4/ColorPower39.9；0x79消费者复制当前sprite definition材质后换同属性shader，ColorPower有自然来源，不能因未传字段就说重置7。发光shader实读无BRIGHTNESS_CLAMP_ON变体；333＋204非发光shader ON仅做RGB/HSV往返，未闭合可见亮度差。713不同子sprite ColorPower线索依赖INACTIVE协同且本体EXCLUDED，不能强生充正常证据；107为Raiden，染色方法为空。无实机/像素结论，不据此建票或扩大为全部材质已验。
-- 274 Matter/Antimatter实际rawVolley第0 SemiAutomatic、第1 Charged，1.5秒条目UsedProperties48含muzzle override而不含UsesVfx。正常蓄满释放的End分支第0返回false，第1实际选override。普通VFX_Matter_Antimatter_Muzzleflash动画1帧/18fps，override VFX_Crestfallen_Gun_Muzzleflash动画10帧/23fps；旧捕获分类Normal丢身份。#1078候选以规范地址(274,1,0)传递，当前枪与胶带来源按完整池配置固定首个等价项；274为All单组，多组随机选组与DB外资源不冒覆盖。
+- 274 Matter/Antimatter实际rawVolley第0 SemiAutomatic、第1 Charged，1.5秒条目UsedProperties48含muzzle override而不含UsesVfx。正常蓄满释放的End分支第0返回false，第1实际选override。普通VFX_Matter_Antimatter_Muzzleflash动画1帧/18fps，override VFX_Crestfallen_Gun_Muzzleflash动画10帧/23fps；旧捕获分类Normal丢身份。#1078候选以规范地址(274,1,0)传递，当前枪与胶带来源按完整池配置固定首个等价项；274为All单组，多组随机选组与DB外资源不冒覆盖。湮灭来源已由 #1159 补入口捕获，真实双端仍缺证。
 - 瞬时全房弹：481实际0.25秒Charged发Camera_Gun_Projectile；618仅1.5秒强档/耗弹5发Mega_Flash，弱档普通弹。两者Move调用弹丸房间ApplyActionToNearbyEnemies，私有activeEnemies不经过GetActiveEnemies。最小产品1c90b0c1仅替该Move调用并传真实this，复用当前room/floor replica，保原radius/实距/ProcessEnemy，已独核、夹具准备中。481初始无slow/stun，618有0倍率慢速1秒hold/0.5秒out；命中通道不携慢速，RadialSlowComposition仅host，不能称全部玩法同步。资源/源码只读，无实机。
 - 198 Ashes of a Gunslinger普通module0/variant0的Boo_Projectile启用flight/complex/aimAtEnemies，母弹存活超过2秒时正常发1枚Boo_Small；协同135只把间隔乘0.33。Update直接读空原生房间表，Homing/Bore不能补。#1090/PR1092候选只替此查询、用已初始化p接现复制体候选，保随机/harmless规则、原空或重复break及Owner传递；不把母弹提前死亡算缺陷，不冒子弹伤害/像素结论。
 - 0x79席位复用：显式离席释放slot后新participant从mesh1起，旧(slot,id) tombstone可挡到全局Clear；同身份恢复ACK104续ID不属此缺陷。#1089/PR1092候选复用playerShotOwners接纳/退休五表、按原射手binding封套中继；同时让mesh遵守已有恢复门租约退休语义，不只影响离席，不新增独立namespace系统。

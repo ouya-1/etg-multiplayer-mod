@@ -93,7 +93,13 @@ try {
     $parts = @($floors.Substring($start, $end - $start))
     foreach ($anchor in @(
         'internal static class FloorWindowState', 'private sealed class FloorDescriptor',
-        'private static byte[] BuildFloorDescriptor(', 'private void AcceptFloorDescriptor(',
+        'private static bool ValidRatSolution(', 'private static void RequireRatSolution(',
+        'private static bool ValidPastRoute(', 'private static bool ValidShortcutRoute(',
+        'internal static bool IsPastScene(',
+        'private static byte[] BuildFloorDescriptor(', 'private static bool IsFloorDescriptorPacket(',
+        'private void AcceptFloorDescriptor(',
+        'private static byte[] CaptureRatSolution(', 'public static bool ResourcefulRatSolutionPrefix(',
+        'private static bool RatSolutionMatches(',
         'private void BeginClientFloorWait(', 'private bool ClientFloorWaitMatches(',
         'private bool ClientFloorWaitExpired(', 'private bool ClientFloorWaitAllowsReady(',
         'private void FailClientFloorWait(', 'private bool ExplicitFloorRecoveryReady(',
@@ -103,7 +109,7 @@ try {
     $parts += Get-CSharpBlock $identity 'private bool AcceptWireSession('
     $slot = Get-CSharpBlock $session 'if (type == MsgSlotAssign)'
     $parts += "private void AcceptSlotAssignment(byte[] data) { byte type = data[4];`n$slot`n}"
-    $generated = "using System; using System.Reflection; using System.Text; using UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + ($parts -join "`n") + "`n} }"
+    $generated = "using System; using System.Reflection; using System.Text; using Dungeonator; using UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + ($parts -join "`n") + "`n} }"
     [IO.File]::WriteAllText($generatedPath, $generated, [Text.UTF8Encoding]::new($false))
     $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
     $csc = Join-Path $framework 'csc.exe'

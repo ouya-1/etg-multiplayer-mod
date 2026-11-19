@@ -232,6 +232,7 @@ public class SpeculativeRigidbody : MonoBehaviour
     public bool CollideWithOthers = true;
     public Vector2 UnitCenter, Velocity;
     public GameActor gameActor;
+    public Projectile projectile { get { return GetComponent<Projectile>(); } }
     public PixelCollider HitboxPixelCollider;
     public readonly List<PixelCollider> PixelColliders = new List<PixelCollider>();
 }
@@ -290,6 +291,28 @@ public class ExplosionManager : MonoBehaviour
     public void Queue(Exploder value) { QueueCount++; }
     public bool IsExploderReady(Exploder value) { return ready; }
     public void Dequeue() { QueueCount--; }
+}
+public class MatterAntimatterProjectileModifier : BraveBehaviour
+{
+    public bool isAntimatter;
+    public ExplosionData antimatterExplosion;
+    private bool m_hasAnnihilated;
+    public void OnPreCollision(SpeculativeRigidbody myRigidbody, PixelCollider myPixelCollider,
+        SpeculativeRigidbody otherRigidbody, PixelCollider otherPixelCollider)
+    {
+        if (m_hasAnnihilated || !otherRigidbody.projectile) return;
+        MatterAntimatterProjectileModifier component = otherRigidbody.GetComponent<MatterAntimatterProjectileModifier>();
+        if (component != null && component.isAntimatter != isAntimatter)
+        {
+            m_hasAnnihilated = true;
+            component.m_hasAnnihilated = true;
+            otherRigidbody.projectile.DieInAir();
+            projectile.DieInAir();
+            Vector3 vector = ((myRigidbody.UnitCenter + otherRigidbody.UnitCenter) / 2f).ToVector3ZUp();
+            if (isAntimatter) Exploder.Explode(vector, antimatterExplosion, Vector2.zero);
+            else Exploder.Explode(vector, component.antimatterExplosion, Vector2.zero);
+        }
+    }
 }
 public class GameManager
 {

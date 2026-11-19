@@ -1,5 +1,9 @@
 # #1104 玩家弹丸直接爆炸伤害离线夹具
 
+## 2026-11-19 #1159 扩展
+
+同一 runner 现为 24 case：新增 `matter-antimatter-source` 正控与 `matter-antimatter-nonlocal-control` 负控。`MatterAntimatterProjectileModifier` 入口在 `DieInAir` 前捕获本地 `projectile`，两处 `Explode` 使用入口捕获值，仍进入 flag 4 的既有宿主裁决。本轮当前版离线 24/24、0 error；固定 `2fe41037` 精确 16 个指定失败、0 error；这些新增项只属于 #1159，原 #1104 结论、其 22 项边界与实机未验状态均不变。
+
 基线固定 `2fe41037`；产品 `8b341f75`，满 byte 后移除逐记录无效 flag 判断的源差量 `34d0c420`。独立集成树、兼容版本与 PR1105 由 lead 管理。本文件是执行前设计，不是通过报告。实现者未测试、未编译、未调用 API、未推送；当前仅语法解析、提取声明与源码依赖自审。没有使用 WINDOW。
 
 ## 执行入口

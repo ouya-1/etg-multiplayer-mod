@@ -105,6 +105,18 @@ namespace EtgMultiplayer
             bore.explosionData = new ExplosionData();
             return bore;
         }
+        private static MatterAntimatterProjectileModifier Matter(Pair pair, bool antimatter)
+        {
+            GameObject root = new GameObject();
+            Projectile projectile = root.AddComponent<Projectile>();
+            projectile.Owner = pair.player;
+            projectile.specRigidbody = root.AddComponent<SpeculativeRigidbody>();
+            MatterAntimatterProjectileModifier modifier = root.AddComponent<MatterAntimatterProjectileModifier>();
+            modifier.attachedProjectile = projectile; modifier.specRigidbody = projectile.specRigidbody;
+            modifier.isAntimatter = antimatter;
+            modifier.antimatterExplosion = new ExplosionData { damageRadius = 8 };
+            return modifier;
+        }
         private static void InvokeBore(CerebralBoreProjectile bore, string method)
         { typeof(CerebralBoreProjectile).GetMethod(method, Hidden).Invoke(bore, null); }
         private static void Finish()
@@ -189,6 +201,54 @@ namespace EtgMultiplayer
                 Pair pair = Setup(true); InvokeBore(Bore(pair), "OnDestroy"); Finish();
                 Require(pair.client.sent.Count == 1 && pair.client.sent[0][6] == 4,
                     "Bore OnDestroy did not bind the local explosion source");
+            });
+            Case("matter-antimatter-source", delegate {
+                foreach (bool antimatter in new[] { false, true })
+                {
+                    Pair pair = Setup(true);
+                    MatterAntimatterProjectileModifier first = Matter(pair, antimatter);
+                    MatterAntimatterProjectileModifier other = Matter(pair, !antimatter);
+                    first.gameObject.transform.position = pair.replica.actor.specRigidbody.UnitCenter.ToVector3ZUp();
+                    other.gameObject.transform.position = first.gameObject.transform.position;
+                    first.specRigidbody.UnitCenter = pair.replica.actor.specRigidbody.UnitCenter;
+                    other.specRigidbody.UnitCenter = pair.replica.actor.specRigidbody.UnitCenter;
+                    MethodInfo target = AccessTools.Method(typeof(MatterAntimatterProjectileModifier), "OnPreCollision",
+                        new Type[] { typeof(SpeculativeRigidbody), typeof(PixelCollider),
+                            typeof(SpeculativeRigidbody), typeof(PixelCollider) });
+                    List<CodeInstruction> original = PatchProcessor.GetOriginalInstructions(target);
+                    List<CodeInstruction> patched = PatchProcessor.GetCurrentInstructions(target);
+                    Require(original.Exists(i => i.Calls(AccessTools.Method(typeof(Exploder), "Explode"))),
+                        "Matter/Antimatter fixture does not contain the native Explode call");
+                    int before = Exploder.OnExplosionTriggered == null ? 0 : 1;
+                    List<CodeInstruction> instructions = PatchProcessor.GetCurrentInstructions(
+                        target);
+                    MethodInfo captured = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ExplodeCapturedPlayerProjectile");
+                    Require(captured != null && instructions.Exists(i => i.Calls(captured)),
+                        "Matter/Antimatter OnPreCollision is not wired to the local explosion source");
+                    Require(first.isAntimatter != other.isAntimatter && other.specRigidbody.projectile != null,
+                        "Matter/Antimatter fixture does not satisfy the native annihilation guard");
+                    first.OnPreCollision(first.specRigidbody, null, other.specRigidbody, null);
+                    Finish();
+                    Require(pair.client.sent.Count == 1, "Matter/Antimatter lost the local explosion source; sent="
+                        + pair.client.sent.Count + " flags=" + (pair.client.sent.Count == 0 ? -1 : pair.client.sent[0][6])
+                        + " damage=" + (pair.client.sent.Count == 0 ? -1 : BitConverter.ToSingle(pair.client.sent[0], 16))
+                        + " queue=" + ExplosionManager.Instance.QueueCount + " callback=" + before);
+                    Require(pair.client.sent[0][6] == 4 && Near(BitConverter.ToSingle(pair.client.sent[0], 16), 12),
+                        "Matter/Antimatter explosion did not retain native source arguments");
+                }
+            });
+            Case("matter-antimatter-nonlocal-control", delegate {
+                Pair pair = Setup(true);
+                MatterAntimatterProjectileModifier first = Matter(pair, false);
+                MatterAntimatterProjectileModifier other = Matter(pair, true);
+                first.projectile.Owner = new PlayerController();
+                first.OnPreCollision(first.specRigidbody, null, other.specRigidbody, null); Finish();
+                Require(pair.client.sent.Count == 0, "nonlocal Matter/Antimatter acquired local explosion authority");
+                pair = Setup(true);
+                first = Matter(pair, false); other = Matter(pair, true);
+                first.projectile.Owner = null;
+                first.OnPreCollision(first.specRigidbody, null, other.specRigidbody, null); Finish();
+                Require(pair.client.sent.Count == 0, "null-owner Matter/Antimatter acquired local explosion authority");
             });
             Case("destroyed-source-delayed", delegate {
                 Pair pair = Setup(true);
@@ -362,17 +422,25 @@ namespace EtgMultiplayer
         {
             MethodInfo transpiler = typeof(EtgMultiplayerPlugin).GetMethod("PlayerExplosionSourceTranspiler", Hidden);
             Require(transpiler != null, "player explosion source transpiler is absent");
-            foreach (Type source in new[] { typeof(ExplosiveModifier), typeof(CerebralBoreProjectile) })
+            foreach (Type source in new[] {
+                typeof(ExplosiveModifier), typeof(MatterAntimatterProjectileModifier), typeof(CerebralBoreProjectile) })
             {
                 ILGenerator generator = new DynamicMethod("labels", typeof(void), Type.EmptyTypes).GetILGenerator();
                 Label label = generator.DefineLabel();
                 CodeInstruction call = new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(Exploder), "Explode"));
                 call.labels.Add(label); call.blocks.Add(new ExceptionBlock(ExceptionBlockType.BeginExceptionBlock));
-                MethodBase method = AccessTools.Method(source, source == typeof(ExplosiveModifier) ? "Explode" : "OnDestroy");
+                MethodBase method = source == typeof(ExplosiveModifier) ? AccessTools.Method(source, "Explode")
+                    : source == typeof(MatterAntimatterProjectileModifier) ? AccessTools.Method(source, "OnPreCollision",
+                        new Type[] { typeof(SpeculativeRigidbody), typeof(PixelCollider),
+                            typeof(SpeculativeRigidbody), typeof(PixelCollider) })
+                    : AccessTools.Method(source, "OnDestroy");
                 List<CodeInstruction> rewritten = ((IEnumerable<CodeInstruction>)transpiler.Invoke(null,
                     new object[] { new[] { call }, method })).ToList();
                 Require(rewritten[0].opcode == OpCodes.Ldarg_0 && rewritten[0].labels.Contains(label)
-                    && rewritten[0].blocks.Count == 1 && rewritten.Count == (source == typeof(ExplosiveModifier) ? 3 : 2)
+                    && rewritten[0].blocks.Count == 1
+                    && rewritten.Count == (source == typeof(ExplosiveModifier) ? 3 : 2)
+                    && ((MethodInfo)rewritten.Last().operand).Name == (source == typeof(MatterAntimatterProjectileModifier)
+                        ? "ExplodeCapturedPlayerProjectile" : "ExplodeLocalPlayerProjectile")
                     && ((MethodInfo)rewritten.Last().operand).GetParameters().Length == 8,
                     "source replacement did not preserve entry labels blocks and argument arity");
             }

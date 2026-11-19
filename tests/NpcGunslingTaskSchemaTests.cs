@@ -302,8 +302,8 @@ namespace EtgMultiplayer
         private static void Framing()
         {
             byte[] host = PackRecoveryFile(1, new byte[] { 1 });
-            Check(HostCheckpointFormat == 15 && BitConverter.ToUInt16(host, 4) == 15
-                && UnpackRecoveryFile(1, host) != null, "HCP15 framing accepted; host payload is opaque here");
+            Check(HostCheckpointFormat == 16 && BitConverter.ToUInt16(host, 4) == 16
+                && UnpackRecoveryFile(1, host) != null, "HCP16 framing accepted; host payload is opaque here");
             byte[] oldHost = PackLegacy15(1, new byte[] { 1 });
             Check(BitConverter.ToUInt16(oldHost, 4) == 14 && UnpackRecoveryFile(1, oldHost) == null,
                 "actual historical HCP14 framing is rejected; no old host payload compatibility claim");

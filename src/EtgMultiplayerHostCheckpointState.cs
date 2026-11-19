@@ -424,6 +424,10 @@ namespace EtgMultiplayer
                 RequireRecovery(checkpoint.floor.scene.Length > 0, "Missing checkpoint destination.");
                 foreach (char c in checkpoint.floor.scene)
                     RequireRecovery(char.IsLetterOrDigit(c) || c == '_', "Invalid checkpoint destination.");
+                RequireRecovery(checkpoint.floor.scene != ResourcefulRatScene
+                    || ValidRatSolution(checkpoint.floor.ratSolution), "Missing resourceful rat solution.");
+                if (checkpoint.floor.scene == ResourcefulRatScene)
+                    writer.Write(checkpoint.floor.ratSolution);
                 WriteCheckpointNativeContext(writer, checkpoint.native);
                 writer.Write((byte)checkpoint.players.Count);
                 for (int slot = 0; slot <= MaxPeers; slot++)
@@ -483,6 +487,13 @@ namespace EtgMultiplayer
                         bossRushMode = reader.ReadByte(), pastMode = reader.ReadByte(), arkReset = reader.ReadByte(),
                         shortcutFloor = reader.ReadByte(), firstShortcutFloor = ReadCheckpointBool(reader)
                     };
+                    if (checkpoint.floor.scene == ResourcefulRatScene)
+                    {
+                        checkpoint.floor.ratSolution = reader.ReadBytes(RatSolutionBytes);
+                        RequireRecovery(checkpoint.floor.ratSolution.Length == RatSolutionBytes,
+                            "Truncated resourceful rat solution.");
+                        RequireRecovery(ValidRatSolution(checkpoint.floor.ratSolution), "Invalid resourceful rat solution.");
+                    }
                     checkpoint.native = ReadCheckpointNativeContext(reader);
                     checkpoint.floor.rainbow = checkpoint.native.rainbow;
                     int count = reader.ReadByte();

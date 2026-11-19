@@ -121,7 +121,7 @@ if ($Case -eq 'schema') {
         'Shop is a null-only fixture codec: writes one false presence byte, reads it with the real bool reader, throws for nonempty shop. This case makes no nonempty shop compatibility or restoration claim.'
         'Clone inventory and dead/waiting flags are schema inputs from the established native semantics; no native death, CaptureClientJournal, Clone coroutine, handshake or gameplay restore executes.'
         'World drops and contributions are empty. Out-of-scope world packet helpers throw. Unity types are data-only placeholders; Gunsling/Ox gameplay and scene lifecycle do not execute.'
-        'Framing runs in memory with the real product checksum. Historical 77204643 supplies actual CJ15 payload/framing and HCP14 framing for explicit rejection; HCP15 is accepted with an opaque payload. No personal save, disk write, network or installed game execution.'
+        'Framing runs in memory with the real product checksum. Historical 77204643 supplies actual CJ15 payload/framing and HCP14 framing for explicit rejection; HCP16 is accepted with an opaque payload. No personal save, disk write, network or installed game execution.'
     )
 }
 function Write-Scratch([string]$Name, [string]$Text) {

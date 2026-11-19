@@ -595,6 +595,8 @@ namespace EtgMultiplayer
                 || checkpoint.floor.shortcutFloor != currentFloorDescriptor.shortcutFloor
                 || checkpoint.floor.firstShortcutFloor != currentFloorDescriptor.firstShortcutFloor
                 || checkpoint.floor.nextIndex != currentFloorDescriptor.nextIndex
+                || (checkpoint.floor.scene == ResourcefulRatScene
+                    && !RatSolutionMatches(checkpoint.floor.ratSolution, currentFloorDescriptor.ratSolution))
                 || !checkpoint.players.TryGetValue(mySlot, out player) || player.identity != participantId
                 || checkpoint.layout == 0)
             {

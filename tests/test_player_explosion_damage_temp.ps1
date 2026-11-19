@@ -32,6 +32,7 @@ $outputOwner = (Get-Acl -LiteralPath $Out).GetOwner([Security.Principal.Security
 $owned = [Collections.Generic.List[string]]::new()
 $spans = [Collections.Generic.List[object]]::new()
 $cases = @('modifier-inline-ack', 'modifier-deferred-ack', 'bore-completion-source', 'bore-destroy-source',
+    'matter-antimatter-source', 'matter-antimatter-nonlocal-control',
     'destroyed-source-delayed', 'callback-nested-isolation', 'boss-native-damage', 'ordinary-hit-control',
     'snapshot-live-engaged-order', 'snapshot-pending-engaged', 'native-unengaged-control',
     'native-selection-controls', 'host-explosion-inline-eligibility', 'host-explosion-deferred-eligibility',
@@ -43,6 +44,7 @@ $baselineAssertions = [ordered]@{
     'modifier-deferred-ack' = 'native local explosion did not queue its damage request'
     'bore-completion-source' = 'Bore completion did not retain ordinary hit plus explosion'
     'bore-destroy-source' = 'Bore OnDestroy did not bind the local explosion source'
+    'matter-antimatter-source' = 'Matter/Antimatter OnPreCollision is not wired to the local explosion source'
     'destroyed-source-delayed' = 'destroyed projectile lost delayed local explosion provenance'
     'callback-nested-isolation' = 'outer source was not restored after unrelated nested explosion'
     'boss-native-damage' = 'Boss explosion damage did not reach QueueEnemyHit'
@@ -187,7 +189,7 @@ try {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'NetworkEnemyReplica'
     })
     if ($marker.Count -ne 1) { throw 'Expected one product replica marker.' }
-    $sources += Generated 'ReplicaMarker.cs' ('using UnityEngine; namespace EtgMultiplayer {' +
+    $sources += Generated 'ReplicaMarker.cs' ('using UnityEngine; namespace EtgMultiplayer { public class ReplicaRootPlayback { } ' +
         (Span $markerText 'src/EtgMultiplayerEnemyReplicaLifecycle.cs' $marker[0] 'NetworkEnemyReplica') + '}')
     $revision = Members (Product 'EtgMultiplayerProtocol.cs') 'src/EtgMultiplayerProtocol.cs' 'WireProtocol' @('Revision')
     $sources += Generated 'ProtocolRevision.cs' ('namespace EtgMultiplayer { public static class WireProtocol {' + ($revision -join "`n") + '} }')
@@ -284,7 +286,9 @@ public static void DoDistortionWave(Vector3 position, float intensity, float rad
     }
     $counts = @([int]$Matches[1], [int]$Matches[2], [int]$Matches[3])
     $outcomes = @($lines | Where-Object { $_ -match '^(PASS|FAIL|ERROR) ' })
-    $actualCases = @($outcomes | ForEach-Object { ($_ -split ' ', 3)[1] })
+    $actualCases = @($outcomes | ForEach-Object {
+        if ($_ -match '^(?:PASS|FAIL|ERROR) (\S+)') { $Matches[1] } else { '' }
+    })
     $result.failures = @($outcomes | Where-Object { $_ -match '^FAIL ' })
     $result.errors = @($outcomes | Where-Object { $_ -match '^ERROR ' })
     if ($counts[0] -ne $cases.Count -or $outcomes.Count -ne $cases.Count -or
@@ -296,8 +300,13 @@ public static void DoDistortionWave(Vector3 position, float intensity, float rad
         $expected = @($baselineAssertions.Keys | ForEach-Object {
             'FAIL ' + $_ + ' | EtgMultiplayer.EtgMultiplayerPlugin+FixtureAssertion | ' + $baselineAssertions[$_]
         })
-        if ($result.testExit -ne 1 -or @(Compare-Object ($expected | Sort-Object) ($result.failures | Sort-Object) -CaseSensitive).Count -ne 0) {
-            throw 'Baseline did not produce the exact expected assertion types/messages and passing controls.'
+        $actual = @($lines | Where-Object { $_ -match '^FAIL ' })
+        $missing = @($expected | Where-Object { $actual -cnotcontains $_ })
+        $unexpected = @($actual | Where-Object { $expected -cnotcontains $_ })
+        if ($result.testExit -ne 1 -or $missing.Count -ne 0 -or $unexpected.Count -ne 0) {
+            $detail = 'Baseline did not produce the exact expected assertion types/messages and passing controls. missing='
+            $detail += ($missing -join ' || ') + ' unexpected=' + ($unexpected -join ' || ')
+            throw $detail
         }
         $result.status = 'EXPECTED_PRODUCT_REGRESSION'
     } else {

@@ -2,6 +2,7 @@
 using System.Net;
 using System.Reflection;
 using System.Text;
+using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
 
@@ -43,6 +44,8 @@ namespace EtgMultiplayer
         // <FLOOR-WINDOW-STATE-END>
 
         private const byte MsgFloorDescriptor = 0x0B;
+        private const string ResourcefulRatScene = "ss_resourcefulrat";
+        private const int RatSolutionBytes = 6;
         // 我们自己加的那把 `etgm-network-restart` 输入锁是否还挂着（见 `TickExplicitFloor`）。
         private bool networkRestartInputHeld;
         private PlayerController networkRestartLockedPlayer;
@@ -280,6 +283,7 @@ namespace EtgMultiplayer
             public byte arkReset;
             public byte shortcutFloor;
             public bool firstShortcutFloor;
+            public byte[] ratSolution;
         }
 
         private static bool ValidPastRoute(FloorDescriptor floor)
@@ -295,6 +299,57 @@ namespace EtgMultiplayer
                 && (floor.bossRushMode == 0 || floor.shortcutFloor == 0);
         }
 
+        private static bool RatSolutionMatches(byte[] a, byte[] b)
+        {
+            if (a == null || b == null || a.Length != RatSolutionBytes || b.Length != RatSolutionBytes) return false;
+            for (int i = 0; i < RatSolutionBytes; i++)
+                if (a[i] != b[i]) return false;
+            return true;
+        }
+
+        private static void RequireRatSolution(FloorDescriptor floor)
+        {
+            if (floor != null && floor.scene == ResourcefulRatScene && !ValidRatSolution(floor.ratSolution))
+                throw new InvalidOperationException("Resourceful Rat floor is missing its shared maze solution.");
+        }
+
+        private static bool ValidRatSolution(byte[] solution)
+        {
+            if (solution == null || solution.Length != RatSolutionBytes) return false;
+            // DungeonData.Direction: NORTH=0, EAST=2, SOUTH=4, WEST=6; the first room never uses WEST.
+            for (int i = 0; i < solution.Length; i++)
+                if (solution[i] != 0 && solution[i] != 2 && solution[i] != 4 && solution[i] != 6) return false;
+            return solution[0] != 6;
+        }
+
+        private static byte[] CaptureRatSolution()
+        {
+            DungeonData.Direction[] native = GameManager.GetResourcefulRatSolution();
+            if (native == null || native.Length != RatSolutionBytes) return null;
+            byte[] solution = new byte[RatSolutionBytes];
+            for (int i = 0; i < solution.Length; i++)
+            {
+                int direction = (int)native[i];
+                if (direction != 0 && direction != 2 && direction != 4 && direction != 6) return null;
+                solution[i] = (byte)direction;
+            }
+            return ValidRatSolution(solution) ? solution : null;
+        }
+
+        public static bool ResourcefulRatSolutionPrefix(ref DungeonData.Direction[] __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || plugin.currentFloorDescriptor == null
+                || plugin.currentFloorDescriptor.scene != ResourcefulRatScene
+                || plugin.currentFloorDescriptor.generation != plugin.myFloor
+                || plugin.currentFloorDescriptor.ratSolution == null) return true;
+            DungeonData.Direction[] solution = new DungeonData.Direction[RatSolutionBytes];
+            for (int i = 0; i < solution.Length; i++) solution[i] = (DungeonData.Direction)
+                plugin.currentFloorDescriptor.ratSolution[i];
+            __result = solution;
+            return false;
+        }
+
         private void InstallFloorHooks(Harmony harmony)
         {
             InstallBossRushFloorHooks(harmony);
@@ -305,6 +360,8 @@ namespace EtgMultiplayer
             harmony.Patch(typeof(GameManager).GetMethod("LoadCustomLevel"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadCustomLevelHook")),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("LoadCustomLevelPostfix")));
+            harmony.Patch(typeof(GameManager).GetMethod("GetResourcefulRatSolution"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("ResourcefulRatSolutionPrefix")));
             // #237：这两条入口改挂**记账版**前缀 —— 客机在非 follow 窗口仍然不许执行它们
             // （判据与 `ClientDelayedFloorGuard` 逐项相同，没有放宽），但这一次会把引擎的请求
             // 记进待办槽，而不是"挡掉就忘"。
@@ -510,6 +567,7 @@ namespace EtgMultiplayer
                 floor.shortcutFloor = (byte)gm.LastShortcutFloorLoaded;
                 floor.firstShortcutFloor = gm.IsLoadingFirstShortcutFloor;
             }
+            if (floor.scene == ResourcefulRatScene) floor.ratSolution = CaptureRatSolution();
             return floor;
         }
 
@@ -716,6 +774,8 @@ namespace EtgMultiplayer
         private void BeginHostFloor(FloorDescriptor floor)
         {
             floor.rainbow = GameStatsManager.Instance.rainbowRunToggled;
+            if (floor.scene == ResourcefulRatScene) floor.ratSolution = CaptureRatSolution();
+            RequireRatSolution(floor);
             pendingArkReset = 0;
             PrepareCoopFloorLoad(floor.generation);
             ResetLayoutForHostFloor();
@@ -746,8 +806,9 @@ namespace EtgMultiplayer
 
         private static byte[] BuildFloorDescriptor(FloorDescriptor floor)
         {
+            RequireRatSolution(floor);
             byte[] scene = Encoding.ASCII.GetBytes(floor.scene);
-            byte[] packet = new byte[28 + scene.Length];
+            byte[] packet = new byte[28 + scene.Length + (floor.scene == ResourcefulRatScene ? RatSolutionBytes : 0)];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = MsgFloorDescriptor;
             packet[5] = floor.cloneSlot;
@@ -763,7 +824,16 @@ namespace EtgMultiplayer
             packet[26] = floor.resume ? (byte)0 : floor.lobbyMembers;
             packet[27] = floor.bossRushMode;
             Array.Copy(scene, 0, packet, 28, scene.Length);
+            if (floor.scene == ResourcefulRatScene)
+                Array.Copy(floor.ratSolution, 0, packet, 28 + scene.Length, RatSolutionBytes);
             return packet;
+        }
+
+        private static bool IsFloorDescriptorPacket(byte[] data)
+        {
+            if (data == null || data.Length < 28 || data[6] == 0 || data[6] > 96) return false;
+            bool rat = Encoding.ASCII.GetString(data, 28, data[6]) == ResourcefulRatScene;
+            return data.Length == 28 + data[6] + (rat ? RatSolutionBytes : 0);
         }
 
         private void AcceptFloorDescriptor(byte[] packet)
@@ -784,6 +854,13 @@ namespace EtgMultiplayer
             floor.arkReset = (byte)((packet[7] >> 2) & 3);
             floor.shortcutFloor = (byte)((packet[7] >> 4) & 7);
             floor.firstShortcutFloor = (packet[7] & 128) != 0;
+            if (floor.scene == ResourcefulRatScene)
+            {
+                if (packet.Length != 28 + floor.scene.Length + RatSolutionBytes) return;
+                floor.ratSolution = new byte[RatSolutionBytes];
+                Array.Copy(packet, 28 + floor.scene.Length, floor.ratSolution, 0, RatSolutionBytes);
+                if (!ValidRatSolution(floor.ratSolution)) return;
+            }
             if (floor.epoch == 0 || floor.generation < 1 || floor.generation > ushort.MaxValue
                 || floor.seed < 0 || floor.nextIndex < 0 || floor.nextIndex > 100
                 || packet[24] > 3 || packet[25] > 1 || floor.cloneSlot > MaxPeers + 1

@@ -12,7 +12,7 @@ v0.321.0已发，Release11/PR1257；compat321/wire255，双包实际下载独核
 
 [武器](weapon-special-projectile-audit-20261115.md)：连线/LifeOrb/390/601/618已合源码，原1131/1138各0/3、1144为3/4、667为2/4保留；#1159登记274湮灭来源遗漏。完整原生反射、黑洞等仍缺口；旧失败、987/API及LifeOrb清理阻断不改。
 
-[NPC](npc-interaction-audit-20261115.md)：商店0/4、Winchester4/4、教程/鼠戒3/3按原票限定保留；医生本人、Lost与Synergrace服务恢复未完成。[流程](multiplayer-flow-audit-20261115.md)：菜单/取消/保护/Clone/换房/Steam/ACK/广播及枪魂源码已合；枪魂1117/1118保0/4、1134保1/3。五FAIL/旧252/49/广播19/2保，跨接力未支持。CJ17新增可选团队序号尾段，旧无水位不追溯，回滚需旧恢复资料；HCP15。全量与Unity/Steam/实机未验。
+[NPC](npc-interaction-audit-20261115.md)：商店0/4、Winchester4/4、教程/鼠戒3/3按原票限定保留；医生本人、Lost与Synergrace服务恢复未完成。[流程](multiplayer-flow-audit-20261115.md)：菜单/取消/保护/Clone/换房/Steam/ACK/广播及枪魂源码已合；枪魂1117/1118保0/4、1134保1/3。五FAIL/旧252/49/广播19/2保，跨接力未支持。CJ17新增可选团队序号尾段，旧无水位不追溯，回滚需旧恢复资料；HCP16。全量与Unity/Steam/实机未验。
 
 ## 开场只读这些
 

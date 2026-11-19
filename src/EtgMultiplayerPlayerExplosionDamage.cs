@@ -27,6 +27,11 @@ namespace EtgMultiplayer
         {
             HarmonyMethod source = new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerExplosionSourceTranspiler");
             harmony.Patch(AccessTools.Method(typeof(ExplosiveModifier), "Explode"), transpiler: source);
+            MethodInfo antimatter = AccessTools.Method(typeof(MatterAntimatterProjectileModifier), "OnPreCollision",
+                new Type[] { typeof(SpeculativeRigidbody), typeof(PixelCollider),
+                    typeof(SpeculativeRigidbody), typeof(PixelCollider) });
+            harmony.Patch(antimatter, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "MatterAntimatterCapturePrefix"));
+            harmony.Patch(antimatter, transpiler: source);
             harmony.Patch(AccessTools.Method(typeof(CerebralBoreProjectile), "HandleBoring"), transpiler: source);
             harmony.Patch(AccessTools.Method(typeof(CerebralBoreProjectile), "OnDestroy"), transpiler: source);
             MethodInfo iterator = AccessTools.Method(typeof(Exploder), "HandleExplosion");
@@ -41,6 +46,8 @@ namespace EtgMultiplayer
             MethodInfo explode = AccessTools.Method(typeof(Exploder), "Explode");
             MethodInfo projectile = AccessTools.PropertyGetter(typeof(BraveBehaviour), "projectile");
             MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ExplodeLocalPlayerProjectile");
+            MethodInfo captured = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ExplodeCapturedPlayerProjectile");
+            bool antimatter = __originalMethod.DeclaringType == typeof(MatterAntimatterProjectileModifier);
             foreach (CodeInstruction instruction in original)
             {
                 if (!instruction.Calls(explode))
@@ -54,8 +61,13 @@ namespace EtgMultiplayer
                 yield return owner;
                 if (__originalMethod.DeclaringType == typeof(ExplosiveModifier))
                     yield return new CodeInstruction(OpCodes.Call, projectile);
-                yield return new CodeInstruction(OpCodes.Call, replacement);
+                yield return new CodeInstruction(OpCodes.Call, antimatter ? captured : replacement);
             }
+        }
+
+        public static void MatterAntimatterCapturePrefix(MatterAntimatterProjectileModifier __instance)
+        {
+            pendingPlayerExplosionSource = CapturePlayerExplosionSource(__instance != null ? __instance.projectile : null);
         }
 
         public static void ExplodeLocalPlayerProjectile(Vector3 position, ExplosionData data, Vector2 sourceNormal,
@@ -63,17 +75,31 @@ namespace EtgMultiplayer
             Projectile projectile)
         {
             PlayerExplosionSource previous = pendingPlayerExplosionSource;
-            pendingPlayerExplosionSource = null;
+            pendingPlayerExplosionSource = CapturePlayerExplosionSource(projectile);
+            try { Exploder.Explode(position, data, sourceNormal, onExplosionBegin, ignoreQueues, damageTypes, ignoreDamageCaps); }
+            finally { pendingPlayerExplosionSource = previous; }
+        }
+
+        public static void ExplodeCapturedPlayerProjectile(Vector3 position, ExplosionData data, Vector2 sourceNormal,
+            Action onExplosionBegin, bool ignoreQueues, CoreDamageTypes damageTypes, bool ignoreDamageCaps,
+            Projectile projectile)
+        {
+            PlayerExplosionSource previous = pendingPlayerExplosionSource;
+            try { Exploder.Explode(position, data, sourceNormal, onExplosionBegin, ignoreQueues, damageTypes, ignoreDamageCaps); }
+            finally { pendingPlayerExplosionSource = previous; }
+        }
+
+        private static PlayerExplosionSource CapturePlayerExplosionSource(Projectile projectile)
+        {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && plugin.IsClient && plugin.sessionStarted && projectile != null
                 && GameManager.HasInstance && projectile.Owner is PlayerController
                 && projectile.Owner == GameManager.Instance.PrimaryPlayer)
-                pendingPlayerExplosionSource = new PlayerExplosionSource {
+                return new PlayerExplosionSource {
                     player = (PlayerController)projectile.Owner, session = plugin.wireSessionId,
                     epoch = plugin.sessionEpoch, floor = plugin.myFloor
                 };
-            try { Exploder.Explode(position, data, sourceNormal, onExplosionBegin, ignoreQueues, damageTypes, ignoreDamageCaps); }
-            finally { pendingPlayerExplosionSource = previous; }
+            return null;
         }
 
         private static void PlayerExplosionIteratorPostfix(ref IEnumerator __result)

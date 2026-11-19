@@ -45,7 +45,8 @@ try {
             'ReadRecoveryEquipment','RequireRecovery','PackRecoveryFile','UnpackRecoveryFile')
         'EtgMultiplayerGunSoulRecovery.cs' = @('GunSoulRecovery','GunSoulPileRecovery','GunSoulBonfireRecovery',
             'WriteGunSoulRecovery','ReadGunSoulRecovery')
-        'EtgMultiplayerFloors.cs' = @('FloorDescriptor','ValidPastRoute','ValidShortcutRoute','PastSceneNames','IsPastScene')
+        'EtgMultiplayerFloors.cs' = @('FloorDescriptor','ValidPastRoute','ValidShortcutRoute','PastSceneNames','IsPastScene',
+            'ResourcefulRatScene','RatSolutionBytes','ValidRatSolution','RatSolutionMatches')
         'EtgMultiplayerCurrency.cs' = @('RecoveryKindIncome')
         'EtgMultiplayerNpcHostJournal.cs' = @('RecoveryKindNpcHost','NpcHostJournalFormat')
     }
@@ -102,14 +103,17 @@ try {
         'returning-to-original-slot-retains-own-continue-records','same-slot-journal-admitted-for-current-host-connection',
         'same-slot-journal-prepares-inventory-before-floor-load','initialization-after-native-load-uses-ready-slot',
         'role-and-native-slot-form-distinct-paths','checkpoint-player-rejects-out-of-range-native-slot',
-        'client-journal-rejects-out-of-range-native-slot','host-file-format-fifteen','client-file-format-seventeen',
+        'client-journal-rejects-out-of-range-native-slot','host-file-format-sixteen','client-file-format-seventeen',
         'income-file-format-ten-unchanged','npc-file-format-two-unchanged','old-unscoped-formats-are-not-inferred-or-migrated',
         'framing-only-cj12-through14-admitted-cj15-and-hcp14-refused',
         'client-file-mismatched-slot-rejected-before-admission','mismatched-client-record-cannot-reach-inventory-preparation',
         'host-continue-mismatched-slot-rejected-before-assets-or-write','ending-old-host-checkpoint-writes-its-original-slot',
         'same-slot-host-continue-keeps-existing-continuation','host-a-client-b-is-legal-and-preserves-both-native-slots',
         'client-c-rejects-authoritative-b-record-before-restore','old-unscoped-paths-explain-no-migration-without-admission',
-        'old-unscoped-fixture-files-are-not-rewritten-or-copied')
+        'old-unscoped-fixture-files-are-not-rewritten-or-copied','checkpoint-roundtrip-retains-rat-solution',
+        'checkpoint-encode-rejects-missing-rat-solution','checkpoint-encode-rejects-invalid-rat-solution',
+        'checkpoint-decode-rejects-truncated-rat-solution','checkpoint-decode-rejects-invalid-rat-solution',
+        'reconnect-checkpoint-restores-the-same-rat-solution','reconnect-checkpoint-rejects-a-different-rat-solution')
     foreach ($saveSlot in @('A','B','C','D')) {
         $expected += 'production-checkpoint-capture-uses-current-native-slot-' + $saveSlot
         $expected += 'production-client-capture-uses-current-native-slot-' + $saveSlot
