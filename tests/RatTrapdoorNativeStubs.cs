@@ -297,7 +297,7 @@ public class TK2DDungeonAssembler
     public void BuildTileIndicesForCell(Dungeon dungeon, tk2dTileMap map, int horizontal, int vertical) { }
 }
 public static class RenderMeshBuilder { public static int CurrentCellXOffset, CurrentCellYOffset; }
-public static class TK2DInteriorDecorator { public static void PlaceLightDecorationForCell(Dungeon dungeon, tk2dTileMap map, CellData cell, int horizontal, int vertical) { } }
+public static class TK2DInteriorDecorator { public static void PlaceLightDecorationForCell(Dungeon dungeon, tk2dTileMap map, CellData cell, IntVector2 currentPosition) { } }
 public class Pathfinder
 {
     public static Pathfinder Instance = new Pathfinder();
