@@ -3,7 +3,7 @@
 #
 # 判据分两类：
 #   A. 通道确实接上了（wire/dispatch/validate/whitelist/policy/tick 六处都在）。
-#   B. 采集范围只接受三类道具的四个具名资源字段：
+#   B. 采集范围只接受四类道具的五个具名资源字段：
 #      同一种 `PlayEffectOnActor(attached:false, alreadyMiddleCenter:true)` 形状原生有 13 处，
 #      其中 `BankBagItem.DropVFX` 也打在玩家身上。范围一旦放宽，这条通道就变成
 #      "所有玩家 VFX"，票面判据随之失效。
@@ -50,20 +50,20 @@ Assert-True ($world.Contains('HandlePlayerItemPoofUplink(packet, connection);'))
 Assert-True ($policy.Contains('Row(0xD8, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "PlayerItemPoofWire.Message")')) `
     'policy row present'
 
-# ---- B. 采集范围只有 #640/#647/#660 的具名字段 ----
+# ---- B. 保留 #640/#647/#660 与 TeleporterPrototype 的现役具名字段 ----
 $sourcesBlock = [regex]::Match($capture,
     'playerItemPoofSources\s*=\s*new Dictionary<Type, string\[\]>\s*\{(?<body>[\s\S]*?)\};')
 Assert-True $sourcesBlock.Success 'source whitelist literal found'
 if ($sourcesBlock.Success) {
     $body = $sourcesBlock.Groups['body'].Value
     $entries = [regex]::Matches($body, '\{\s*typeof\((?<type>[A-Za-z0-9_]+)\)\s*,\s*new\[\]\s*\{(?<fields>[^}]+)\}\s*\}')
-    Assert-True ($entries.Count -eq 3) ("source whitelist has exactly 3 entries, found " + $entries.Count)
+    Assert-True ($entries.Count -eq 4) ("source whitelist has exactly 4 entries, found " + $entries.Count)
     $pairs = @(foreach ($entry in $entries) {
         foreach ($field in [regex]::Matches($entry.Groups['fields'].Value, '"(?<field>[A-Za-z0-9_]+)"')) {
             $entry.Groups['type'].Value + '.' + $field.Groups['field'].Value
         }
     }) | Sort-Object
-    $want = @('BlinkPassiveItem.BlinkpoofVfx', 'ConsumableStealthItem.poofVfx', 'MachoBraceItem.BurstVFX', 'MachoBraceItem.DustUpVFX')
+    $want = @('BlinkPassiveItem.BlinkpoofVfx', 'ConsumableStealthItem.poofVfx', 'MachoBraceItem.BurstVFX', 'MachoBraceItem.DustUpVFX', 'TeleporterPrototypeItem.TelefragVFXPrefab')
     Assert-True (($pairs -join ',') -eq ($want -join ',')) ('source whitelist is exactly ' + ($want -join ',') + ', found ' + ($pairs -join ','))
     # 越界来源必须不在表里。
     foreach ($forbidden in @('BankBagItem', 'ThrownGunPassiveItem', 'BlackHoleDoer', 'StealthOnReloadPressed',

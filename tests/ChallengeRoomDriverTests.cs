@@ -111,6 +111,8 @@ namespace EtgMultiplayer
         }
         private readonly Dictionary<int, ChallengeRoomGroup> challengeRoomGroups = new Dictionary<int, ChallengeRoomGroup>();
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        private readonly Dictionary<int, uint> playerItemPoofSeen = new Dictionary<int, uint>();
+        private readonly Dictionary<int, uint> kickableKickAudioSeen = new Dictionary<int, uint>();
         private readonly Dictionary<int, SpeculativeRigidbody> remoteTargetBodies = new Dictionary<int, SpeculativeRigidbody>();
         private readonly Dictionary<int, ChallengeParticipant> challengeOwnerProfiles = new Dictionary<int, ChallengeParticipant>();
         private readonly Dictionary<int, GameObject> ghosts = new Dictionary<int, GameObject>();

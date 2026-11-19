@@ -398,6 +398,13 @@ namespace EtgMultiplayer
         private void ResetRemotePoseState(string reason)
         {
             ClearSuperhotClock();
+            if (reason != "slot-assignment")
+            {
+                playerItemPoofSeen.Clear();
+                kickableKickAudioSeen.Clear();
+            }
+            playerItemPoofSendNotConnected += playerItemPoofQueue.Count;
+            playerItemPoofQueue.Clear();
             WireSessionKey session = new WireSessionKey(wireSessionId, sessionEpoch);
             foreach (KeyValuePair<int, Peer> kv in remotePlayers)
             {
@@ -907,6 +914,8 @@ namespace EtgMultiplayer
             Peer removed;
             remotePlayers.TryGetValue(slot, out removed);
             remotePlayers.Remove(slot);
+            playerItemPoofSeen.Remove(slot);
+            kickableKickAudioSeen.Remove(slot);
             RemoveBelloParticipant(slot);
             RemoveDoctorParticipant(slot);
             challengeOwnerProfiles.Remove(slot);
@@ -946,7 +955,7 @@ namespace EtgMultiplayer
             participants.Clear();
             pendingEnemyHits.Clear();
             hitHistories.Clear();
-            remotePlayers.Clear();
+            ClearRemotePlayers();
             ClearGhosts();
             mySlot = 0;
             lastSentIdentity = 255;
@@ -954,6 +963,19 @@ namespace EtgMultiplayer
             rosterRevision++;
             ClearPingSnapshot();
             peerAnnounceTimer = 0f;
+        }
+
+        private void ClearRemotePlayers()
+        {
+            remotePlayers.Clear();
+            playerItemPoofSeen.Clear();
+            kickableKickAudioSeen.Clear();
+            playerItemPoofSendNotConnected += playerItemPoofQueue.Count;
+            playerItemPoofQueue.Clear();
+            kickableKickAudioSendNotConnected += kickableKickAudioQueue.Count
+                + (kickableKickAudioPending == null ? 0 : kickableKickAudioPending.count);
+            kickableKickAudioQueue.Clear();
+            kickableKickAudioPending = null;
         }
 
         // 一条连接的死亡清理（超时、显式离开共用这一份）：每连接的队列/账本必须随连接一起消失，
@@ -975,7 +997,7 @@ namespace EtgMultiplayer
                 ClearCoopPastDuel();
                 ClearSuperhotClock();
                 foreach (int slot in new List<int>(remotePlayers.Keys)) RemoveDoctorParticipant(slot);
-                remotePlayers.Clear();
+                ClearRemotePlayers();
                 ClearGhosts();
                 mySlot = 0;
                 pendingEnemyHits.Clear();

@@ -42,6 +42,8 @@ namespace EtgMultiplayer
         private sealed class Peer { public int assignedSlot; public bool remoteMetalSkin; }
         private sealed class RemotePresentation { }
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        private readonly Dictionary<int, uint> playerItemPoofSeen = new Dictionary<int, uint>();
+        private readonly Dictionary<int, uint> kickableKickAudioSeen = new Dictionary<int, uint>();
         private readonly Dictionary<int, GameObject> ghosts = new Dictionary<int, GameObject>();
         private readonly Dictionary<int, byte> ghostIdentity = new Dictionary<int, byte>();
         private readonly Dictionary<int, object> ghostBodies = new Dictionary<int, object>();
