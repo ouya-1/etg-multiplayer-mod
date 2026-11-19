@@ -169,6 +169,7 @@ namespace EtgMultiplayer
         private void RetireCoinView(WorldCoin coin) { throw new Exception("Unexpected flight retirement"); }
         private Vector2 CoinCollectorPosition(byte slot, Vector2 fallback) { return fallback; }
         private static long groundLootTraceLines;
+        private static string groundLootTracePath;
         private static void SweepTrace(string text) { }
         private void BroadcastWorldPacket(byte[] packet)
         {

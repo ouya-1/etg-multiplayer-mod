@@ -4,7 +4,7 @@
 
 ## 修复范围
 
-每张新增 Issue 均对应本轮整合修复 PR；表中只是源码子范围，不是产品完成率。候选仍在独立复核，最终命令和结果更新本表。
+每张新增 Issue 均对应[整合修复PR #1284](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1284)。11票源码子范围的实现、离线验证和独立核验完成；表中不是产品完成率，行政关票不代实机。
 
 | Issue | 确定问题与修复 | 验证边界 |
 |---|---|---|
@@ -38,17 +38,21 @@
 |---|---|
 | #1273 构包 | 候选1455项通过；基线同测试语义全过、5项分配反例失败。Envelope 392→200B、header160→0B、pose344→120B、OriginKey72→0B；删除未读发送hash另少96B/pose。均Framework CLR，非游戏Mono实测。 |
 | #1274 检查点 | 候选94/0，基线46通过/48失败；heartbeat pose92/0、relay192/0、ping346/0，三心跳变异35/18/23失败。 |
-| #1275 诊断 | 候选44/0，基线trace/marker/ring分别12/5/4失败；另真实文件出口6/0。 |
+| #1275 诊断 | 候选44/0，基线trace/marker/ring分别12/5/4失败；另真实文件出口6/0。Currency五处trace gate补齐，真实ObserveWorldCoin77/0，前补丁16失败；币业务回归116/0。 |
 | #1276 网格 | player34、laser194+82+9、dagger1123+9通过；13/20/23个变异命中。主控执行、独立静核，Unity上传和像素未验。 |
 | #1277 反射 | 候选18/0；基线12通过/6项分配失败，含300帧真实解码及应用入口。 |
-| #1278 音频 | 首版关联471/0、基线子源36项28失败；独核发现混合source生命周期不一致，补修验证中，首版不作为最终接受。 |
+| #1278 音频 | 最终关联478/0，独立child43/0及原生IL四站点；补修前同测5失败，首版原基线子源28失败。独核发现的混合source身份表与peer不一致已修：全部peer成功入队后更新身份表，容量不足保持旧source。 |
 | #1279 Steam入口/身份 | 候选51+17通过，基线5+3失败；200包动态授权保持200次，身份文本复用。 |
 | #1280 普通挑战 | driver116、snapshot23、缓存34通过；基线3+2失败。一万tick查找10000→0、占房参与者20000→0；仍有24B/tick旧闭包分配。 |
 | #1281 Goop | 最终hotpath43、捕获42、TimedRect28通过；原基线分别21/11/1失败。第一版100产28消已发对象未退休被独核拒绝，最终逐包清引用；未发队列仍可增长。 |
 | #1282 排空/桥计数 | managed26/0及A47/A48/A66通过，两个变异分别4/1失败；实际桥C++/SDK stub159/0，基线159/2。 |
 | #1283 工具 | PerfArms11模式1565项、Plan41、Mode115通过；P2默认/A/B各19项/0diff、两个变异各10diff/3失败、规则48通过。旧P2投影两个CS0103保留。 |
 
-新增整合版本为0.325.0/compat325，wire255布局不变；尚未发行。组合544源编译已两次0错102警告，最终补丁仍需重编。协议常量9项通过，opcode检查在首次缺Roslyn参数后显式使用原仓库依赖成功。ping-hud旧夹具缺GunSoul依赖仍BLOCKED_COMPILE，未计通过、未顺手扩修。
+新增整合版本为0.325.0/compat325，wire255布局不变；尚未发行。最终源码`d279d8a0`完整544源/63PNG/18引用编译0错102警告，候选二进制已清理；之后仅补币夹具依赖和文档。协议常量9项通过，opcode检查在首次缺Roslyn参数后显式使用原仓库依赖成功。ping-hud旧夹具缺GunSoul依赖仍BLOCKED_COMPILE，未计通过、未顺手扩修。
+
+主要独立命令均为PowerShell7/禁profile：`test_packet_allocation.ps1`、`test_checkpoint_sender.ps1`、`test_diagnostics_hot_path.ps1`（另`-CurrencyOnly -BaselineRevision d4c61dd7`）、`test_player_shot_render.ps1`、`test_enemy_laser_sights.ps1`、`test_dagger_reticles.ps1`、`test_projectile_reflection_replica.ps1`、`test_authored_audio_child.ps1`、`test_steam_receive_entry.ps1 -NegativeControl`、挑战driver/snapshot/recovery三个入口、Goop hotpath/cell_capture/TimedRect、`test_steam_evidence.ps1 -NegativeControl`、native `run_registry_fixture.ps1 -NegativeControl`、PerfArms/P2两个入口及`tools/build_review_candidate.ps1 -SourceDirectory <隔离候选src>`。每项在独占输出中保留实际命令/退出码/范围；父基线由Git取，未复活旧日志代执行。
+
+关键独核结果目录均在本机TEMP：`etgm-steam-stutter-build-final-20261120`、`etgm-steam-receive-entry-check-independent-20261120`、`etgm-challenge1280-independent-{driver,snapshot,mode}`、`etgm-goop-independent-20261120-r1`、`etgm-diagnostics-hot-path-independent-20261120-r1`、`etgm-diagnostics-hot-path-currency-independent-20261120-r1`、`etgm-steam-evidence-{managed,native}-independent-20261120`；音频/反射输出保存在本轮整合worktree `build/next-round/independent-1277-*` / `independent-1278-*`。Git仅留本专题轻量结果和可复验测试，不提交运行二进制或原始游戏日志。
 
 ## 交付边界
 
