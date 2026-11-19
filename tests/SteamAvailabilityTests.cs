@@ -28,10 +28,63 @@ public class SteamManager
     }
 }
 
+public class GameManager
+{
+    public static bool HasInstance = true;
+    public static GameManager Instance = new GameManager();
+    public bool IsLoadingLevel;
+}
+
 namespace Steamworks
 {
     public struct LobbyCreated_t { }
-    public struct LobbyEnter_t { }
+    public struct LobbyEnter_t
+    {
+        public ulong m_ulSteamIDLobby;
+        public uint m_EChatRoomEnterResponse;
+        public bool m_bLocked;
+    }
+    public struct CSteamID
+    {
+        public ulong m_SteamID;
+        public CSteamID(ulong value) { m_SteamID = value; }
+    }
+    public enum EChatRoomEnterResponse { k_EChatRoomEnterResponseSuccess = 1 }
+    public enum EFriendRelationship { k_EFriendRelationshipFriend = 3 }
+    public static class SteamFriends
+    {
+        public static EFriendRelationship GetFriendRelationship(CSteamID peer)
+        {
+            return EFriendRelationship.k_EFriendRelationshipFriend;
+        }
+    }
+    public struct SteamAPICall_t { }
+    public static class SteamMatchmaking
+    {
+        public static string Metadata;
+        public static int Joins, Leaves;
+        public static SteamAPICall_t JoinLobby(CSteamID lobby) { Joins++; return new SteamAPICall_t(); }
+        public static void LeaveLobby(CSteamID lobby) { Leaves++; }
+        public static int GetNumLobbyMembers(CSteamID lobby) { return 2; }
+        public static CSteamID GetLobbyOwner(CSteamID lobby) { return new CSteamID(76561198000000002UL); }
+        public static CSteamID GetLobbyMemberByIndex(CSteamID lobby, int index)
+        {
+            return new CSteamID(76561198000000001UL + (ulong)index);
+        }
+        public static string GetLobbyData(CSteamID lobby, string key)
+        {
+            switch (key)
+            {
+                case SteamLobbyMetadata.Key: return Metadata;
+                case "etgm_visibility": return "public";
+                case "etgm_mod": return "etg-multiplayer";
+                case "etgm_discovery": return "1";
+                case "etgm_phase": return "lobby";
+                case SteamRejoinRules.MetadataKey: return "";
+                default: return "room";
+            }
+        }
+    }
     public struct GameLobbyJoinRequested_t { }
     public struct LobbyChatUpdate_t { }
     public struct P2PSessionRequest_t { }
@@ -56,12 +109,16 @@ namespace Steamworks
     }
     public sealed class CallResult<T>
     {
+        private Action<T, bool> callback;
+        private bool live = true;
         public static CallResult<T> Create(Action<T, bool> callback)
         {
             Handles.Live++;
-            return new CallResult<T>();
+            return new CallResult<T> { callback = callback };
         }
-        public void Cancel() { Handles.Live--; }
+        public void Set(SteamAPICall_t call) { }
+        public void Fire(T value) { Cancel(); callback(value, false); }
+        public void Cancel() { if (live) { Handles.Live--; live = false; } }
     }
     public sealed class Callback<T>
     {
@@ -166,7 +223,8 @@ namespace EtgMultiplayer
         private string MenuText(string english, string chinese) { return english; }
         private string SteamRoomSummary() { return ""; }
         private void ReadSteamCommandLine() { }
-        private uint LocalContentFingerprint() { return 123u; }
+        private uint fixtureContent = 123u;
+        private uint LocalContentFingerprint() { return fixtureContent; }
         private string OwnSteamId() { return "76561198000000001"; }
         private void LogBoth(string value) { }
         private void SetSteamEvent(string value) { steamLastEvent = value; }
@@ -261,6 +319,7 @@ namespace EtgMultiplayer
             p.RefreshSteamMenuStatus();
             p.Check(Handles.Live == 0 && SteamManager.LazyPropertyReads == 0 && SteamManager.FixtureInitialized,
                 "no lazy game-owned Steam initialization and no leaked callbacks");
+            p.RunEntryReview();
             Console.WriteLine("STEAM_AVAILABILITY_CHECKS " + p.checks + " FAILURES " + p.failures);
             return p.failures;
         }

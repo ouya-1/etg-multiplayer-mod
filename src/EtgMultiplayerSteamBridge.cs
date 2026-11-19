@@ -1136,6 +1136,9 @@ namespace EtgMultiplayer
                 SetSteamEvent("bad-lobby-id");
                 return false;
             }
+            uint content = LocalContentFingerprint();
+            if (content == 0) { steamError = MenuText("Game content is still loading.", "游戏内容仍在加载，请稍后重试。"); return false; }
+            steamContentHash = content.ToString("X8", CultureInfo.InvariantCulture);
             steamOperation = steamLobby.BeginJoinLobby(value);
             try
             {
@@ -1885,6 +1888,7 @@ namespace EtgMultiplayer
 
         private void ConsumePendingSteamInvite()
         {
+            if (steamLobby.PendingInviteCount == 0) return;
             string lobbyId;
             bool ready = SteamLobbyPhase.Idle == steamLobby.Phase && SteamRuntimeReady()
                 && GameManager.HasInstance && !GameManager.Instance.IsLoadingLevel;

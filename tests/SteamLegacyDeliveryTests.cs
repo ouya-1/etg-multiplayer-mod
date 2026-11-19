@@ -49,12 +49,25 @@ namespace Steamworks
         public static readonly List<SendCall> Sends = new List<SendCall>();
         public static bool AcceptSend = true;
         public static bool ThrowOnSend;
+        public sealed class Incoming
+        {
+            public CSteamID Peer;
+            public byte[] Payload;
+        }
+        public static readonly Queue<Incoming>[] Inbox = {
+            new Queue<Incoming>(), new Queue<Incoming>(), new Queue<Incoming>(), new Queue<Incoming>()
+        };
+        public static readonly List<ulong> Closed = new List<ulong>();
+        public static int AvailableCalls, ReadCalls;
 
         public static void Reset()
         {
             Sends.Clear();
             AcceptSend = true;
             ThrowOnSend = false;
+            foreach (Queue<Incoming> channel in Inbox) channel.Clear();
+            Closed.Clear();
+            AvailableCalls = ReadCalls = 0;
         }
 
         public static bool SendP2PPacket(CSteamID target, byte[] payload, uint count,
@@ -74,11 +87,25 @@ namespace Steamworks
         }
 
         public static bool AcceptP2PSessionWithUser(CSteamID peer) { return true; }
-        public static bool CloseP2PSessionWithUser(CSteamID peer) { return true; }
+        public static bool CloseP2PSessionWithUser(CSteamID peer) { Closed.Add(peer.m_SteamID); return true; }
         public static bool IsP2PPacketAvailable(out uint size, int channel)
-        { throw new NotSupportedException("receive is outside this send test"); }
+        {
+            AvailableCalls++;
+            size = Inbox[channel].Count == 0 ? 0u : (uint)Inbox[channel].Peek().Payload.Length;
+            return Inbox[channel].Count > 0;
+        }
         public static bool ReadP2PPacket(byte[] buffer, uint size, out uint count, out CSteamID peer, int channel)
-        { throw new NotSupportedException("receive is outside this send test"); }
+        {
+            ReadCalls++;
+            count = 0;
+            peer = default(CSteamID);
+            if (Inbox[channel].Count == 0 || Inbox[channel].Peek().Payload.Length > size) return false;
+            Incoming incoming = Inbox[channel].Dequeue();
+            count = (uint)incoming.Payload.Length;
+            peer = incoming.Peer;
+            Array.Copy(incoming.Payload, buffer, incoming.Payload.Length);
+            return true;
+        }
         public static bool GetP2PSessionState(CSteamID peer, out P2PSessionState_t state)
         { throw new NotSupportedException("native session readings are outside this test"); }
     }
