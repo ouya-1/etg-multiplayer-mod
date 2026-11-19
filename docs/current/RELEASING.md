@@ -13,7 +13,7 @@
 - v0.317.0 / wire255 / compat317，Release10公开为draft=false/prerelease=true。发行Issue #1221、PR1222已合；tag`63421607`已随PR进入main，与合入树相同。发行始于11-17、11-18完成回读；不启动游戏或永久部署，本机正式安装仍271。
 - 插件包 `EtG-Multiplayer-v0.317.0.zip` 为已有环境根DLL升级；`EtG-Multiplayer-v0.317.0-full-20261117.zip` 解压到游戏根，沿实际v0.315.0整包依赖。累计说明见[RELEASE-v0.317.0.md](RELEASE-v0.317.0.md)。
 - 产品528源码、63资源、18引用完整编译0错误103警告；最终双包Build412项，本地复验403项，Gitea实际下载及独立下载件Verify各403项通过。asset30插件包、asset31整包；Release/tag/附件元数据已回读。静核曾拒绝累计说明遗漏，补齐后重建；早期上传/下载错误和tag处理记录保留。[证据](evidence-release317-20261117/verification.md)。不宣称实机验收。
-- 本版不修改HCP15/CJ17恢复格式。315加入CJ17可选团队水位，未支持该尾段的旧插件不能读取，回退使用升级前插件和恢复资料。旧失败、票面缺证与全量边界保持。
+- 317未修改HCP15/CJ17恢复格式。315加入CJ17可选团队水位，未支持该尾段的旧插件不能读取，回退使用升级前插件和恢复资料。旧失败、票面缺证与全量边界保持。
 - 现役打包入口为 `tools/release_packages.ps1`；Gitea凭据只从用户级安全存储读取，不把二进制放Git。
 
 发布操作审计：创建Release时POST遗漏draft/prerelease字段，Gitea默认先公开；发现后立即改回draft=true/prerelease=true，完成实际附件下载复核后才最终发布。该短暂公开如实留档，不表述为全程草稿；早期API/下载失败及tag处理见[发行证据](evidence-release317-20261117/verification.md)。
