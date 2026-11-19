@@ -340,6 +340,7 @@ namespace EtgMultiplayer
                 || type == MsgPickupClaim || type == MsgPickupRemove || type == MsgSettlement
                 || type == MsgPickupAck || type == MsgPickupDropAck || type == MsgPickupReject
                 || type == MsgNpcTradeRequest || type == MsgNpcTradeReply
+                || type == CrestOfferingWire.Message
                 || type == MsgPickupRetract
                 || type == MsgCoopLife || type == MsgRescuePulse
                 || type == GunSoulResetWire.Message || type == GunSoulResetWire.AckMessage || type == GunSoulResetWire.BonfireMessage

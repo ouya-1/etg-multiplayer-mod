@@ -153,6 +153,7 @@ namespace EtgMultiplayer
             string failure = error.Message;
             try
             {
+                if (restore != null && restore.player != null) RetainMountedCrestBindings(restore.player);
                 if (restore != null && CheckpointNativeRestoreMatches(restore, !restore.floorLoadStarted))
                 {
                     RequireCheckpointNativeRestore(restore, !restore.floorLoadStarted);

@@ -706,7 +706,12 @@ namespace EtgMultiplayer
                     + journal.floor + " -> " + myFloor);
                 return true;
             }
-            catch (Exception error) { SetRecoveryError("Client pre-load restore failed: " + error.Message); return false; }
+            catch (Exception error)
+            {
+                RetainMountedCrestBindings(player);
+                SetRecoveryError("Client pre-load restore failed: " + error.Message);
+                return false;
+            }
         }
 
         private void TickClientRecovery(float dt)
