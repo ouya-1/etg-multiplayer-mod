@@ -228,8 +228,6 @@ namespace EtgMultiplayer
                 long after = allocMarkA - allocMarkPostRender;
                 if (after > 0) allocPostRenderSum += after;
             }
-            allocMarkPreRender = -1;
-            allocMarkPostRender = -1;
             allocTPostFirst = -1f; allocTPostLast = -1f;
             allocPrevD = allocMarkD;
             if (mod < 0) { allocNegativeFrames++; mod = 0; }
@@ -262,6 +260,8 @@ namespace EtgMultiplayer
                 aaWinWorstCalls = aaHookCalls;
             }
             AllocRecorderFrameEnd(prevD, mod, pre, mid, tail, Time.unscaledDeltaTime * 1000f, gcDelta, now);
+            allocMarkPreRender = -1;
+            allocMarkPostRender = -1;
             if (AllocRecHeavy) GapMark(0, null);
             if (now - aaReportAt >= 10f) AaReport(now);
             // ETGM_ALLOC_INTERVAL shortens the window for attribution runs: a 60 s fixture needs more

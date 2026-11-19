@@ -965,6 +965,7 @@ namespace EtgMultiplayer
         private long groundLootSweeps, groundLootSweepAdopted, groundLootSweepErrors, metaCoinsAdopted;
         private static long groundLootTracePickups;
         private static long groundLootTraceLines;
+        public static string groundLootTracePath;
         private readonly Dictionary<int, int> coinIdByObject = new Dictionary<int, int>();
         public static readonly List<string> sweepTrace = new List<string>();
         private static readonly FieldInfo RecoverySelectedItem = null;
@@ -1198,6 +1199,7 @@ public static partial class Fixture
         EtgMultiplayer.EtgMultiplayerPlugin.sweepTrace.Clear();
         typeof(EtgMultiplayer.EtgMultiplayerPlugin).GetField("groundLootTraceLines",
             BindingFlags.Static | BindingFlags.NonPublic).SetValue(null, 0L);
+        EtgMultiplayer.EtgMultiplayerPlugin.groundLootTracePath = "memory-trace";
         GameStatsManager.Instance.IsRainbowRun = false; revivals = rainbowNative = LootEngine.fallback = LootEngine.notes = 0;
         Shader.mapActive = 0;
         Chest.m_IsCoopMode = false; coopVisuals = fuseChecks = 0;

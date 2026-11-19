@@ -577,13 +577,13 @@ namespace EtgMultiplayer
                 if (frameSeries == null) frameSeries = new float[FrameSeriesCapacity];
                 frameSeries[frameSeriesWrite] = (float)frameMs;
                 frameSeriesWrite++;
+                frameSeriesTotal++;
                 if (frameSeriesWrite >= FrameSeriesCapacity)
                 {
                     // 缓冲满 = 一段完整的真实帧序，先落盘再继续覆盖最旧的一帧。
                     frameSeriesWrite = 0;
                     DumpFrameSeries();
                 }
-                frameSeriesTotal++;
                 // 每跑必看卡顿（用户重申 2026-09-20）：夹具进程通常被 harness 直接结束，
                 // 等"环形缓冲写满"才落盘的话短跑什么都留不下 —— 这里每 15 秒落一段。
                 if (frameSeriesLastDump <= 0f) frameSeriesLastDump = Time.unscaledTime;
