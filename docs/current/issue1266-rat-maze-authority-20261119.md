@@ -2,11 +2,11 @@
 
 基线 `a0ce3631`，隔离分支 `fix/rat-maze-authority-20261119`。只实现用户指定鼠迷宫核心、纸条缓存、主机续局答案和场景名长度边界；矿洞隐藏入口不在本候选内。保留 #1258 的原 4/5 与实机缺证。
 
-当前进度：已勾 0/4（本轮 +0）。本工作者未编译、未执行离线测试、未实机、未部署、未修改 Gitea、未推送。下面是待主控接线和独立执行的源码候选，不是验收通过。未用 WINDOW。
+当前进度：已勾 4/4（本轮 +4），仅本票源码/离线条件。PR1271已提交，等待合入；全部共享接线已完成。最终迷宫193/0及16负控、FloorSlot87/0、先前SaveSlot51/0通过；542源完整编译和独立静核有限接受。真实双端未验、未部署、未用WINDOW。[最终证据](evidence-five-sync-20261119/rat-maze/verification-b60ec7c0.md)。以下实现阶段失败与待执行描述保留为当时记录，不代表当前仍未运行。
 
 独立执行反馈：`aa1f6576` 的 Rat runner 在原第 156 行换行开头的 `-or` 处发生 ParserError，主用例与原 7 个负控全部未执行。失败保留在集成树 `docs/current/evidence-five-sync-20261119/rat-maze`，本增量不改旧证据。执行者另报 Floor 83/0、Save 51/0；不外推为 Rat 通过。本增量把 `-or` 放回上一行，仅用 PowerShell `Parser.ParseFile` 检查，解析错误 0；没有运行 runner 或编译。
 
-后续独立执行 `186b1c4b`：parser 已过，positive 编译在 `Native.cs(394,26)` 报 CS0117，夹具的 MonoBehaviour 没有原生 Warp 所需的 `base.specRigidbody`；主用例和负控尚未运行。日志为 TEMP 下 `etgm-ratmaze-ghost-r2-20261119-6b2644d4/positive-compile.txt`。本次仅补夹具 BraveBehaviour 的可读写 specRigidbody 属性并让玩家继承，依据原生 `BraveBehaviour.cs:360`、`PlayerController.cs:3262`；不改提取的 native 方法，不改产品或 readiness。用户另报集成候选 1b4 全产品 541 源编译 0 错，与本夹具失败分开记录。本工作者未编译、未运行测试，修复后结果待独立执行。
+后续独立执行 `186b1c4b`：parser 已过，positive 编译在 `Native.cs(394,26)` 报 CS0117，夹具的 MonoBehaviour 没有原生 Warp 所需的 `base.specRigidbody`；主用例和负控当时未运行。日志为 TEMP 下 `etgm-ratmaze-ghost-r2-20261119-6b2644d4/positive-compile.txt`。补夹具 BraveBehaviour 刚体属性，不改native方法；主控另报首轮集成541源编译通过，与夹具失败分开记录。最终结果见上文。
 
 1b4 独立静核又确认两项必须修复：同进程同层恢复保留应用序号，导致同 seq 的新汇合位置被跳过；首进迷宫错误调用原生未执行的出口遮挡。以下增量修复这两点，保留已独核的 ghost 输入 IL、脚底补偿和原生 AllInput 行为，不扩大到 readiness 规则。夹具继承修复已在父提交 `a61651e1`；新结果仍待独立执行，不覆盖上述失败。
 
@@ -41,7 +41,7 @@ python -I -B tests/inspect_rat_maze_assets.py --game 'C:/Program Files (x86)/Ste
 
 每次进度变化只增加一次序号；环境 tick 每 0.75 秒重播当前快照及带队者当前汇合位置（远端新序号样本未到时保留主机原生落点）。同序号不再次移动在线客机；丢包后接受最新完整状态，迟到/重启客机首次应用当前状态与汇合位置，不回放旧转向。个人恢复先完成，再应用迷宫基线，避免 journal 的中途坐标覆盖团队汇合位置。楼层就绪还要求该基线已应用。
 
-同进程同层恢复在个人 journal 恢复成功的单次分支调用 `ResetRatMazeRecoveryBaseline()`，只清应用水位，保留最新完整快照；随后仍在枪魂位置恢复之后 Apply。恢复期间环境 tick 不抢先 Apply，恢复路径负责在位置处理之后应用；否则 journal 已完成但枪魂恢复还在等待时，环境 tick 会提前消耗这次水位重置。恢复握手重试不重复清水位，在线同 seq 更新继续去重。主机续局在 `clientHostResumeApplied` 首次置 true 前做同样的单次清理。没有把 force Apply 放进每 tick 的恢复循环。
+最终恢复策略：`ResetRatMazeRecoveryBaseline()`同时清水位和缓存快照，等待恢复后的新主机位置。真实重连入口及首次/session/binding重新获席都调用，覆盖同epoch第二次短重连不再安装journal的路径。journal成功、主机续局首次应用仍单次清理，随后在枪魂位置处理之后Apply；环境tick只在有主机且ClientRecoveryBlocked解除后自动应用。普通重复获席与在线同seq包不重复拉人，不在每次握手重试清水位。最终夹具提取真实Reset、ClientRecoveryBlocked、AcceptWireSession及SlotAssign，193/0与16负控覆盖先reset/Apply、后到同seq新位置。
 
 出口遮挡改为记录本次主机原生 Update 是否实际调用 `HandleNearestExitOcclusion`，下行保存 Occlusion 位；重播只依该位调用。原生首次进入（`:117`）、ResetMaze 和胜利（`:165`）不调用遮挡；正常继续（`:209`）、暂时失败经继续和最终失败（`:313`）调用。客机和远端带队时的主机初始汇合均不额外揭示出口。该位保留在周期快照中，首次丢包后仍能重放；同 seq 不重复产生该副作用。
 

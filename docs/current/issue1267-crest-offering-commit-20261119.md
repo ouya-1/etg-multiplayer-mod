@@ -2,14 +2,14 @@
 
 基线 main `a0ce3631`，隔离分支 `fix/crest-offering-commit-20261119`。核心候选 `0bba1a14`；本次增量按授权完成 RecoveryJournal、RecoveryCommit、NpcHostJournal、NpcTradeStorage、HostCheckpointState 持久化接线及回归源码。未运行测试/编译、未实机、未部署、未写 Gitea、未推送。原 #1259 的历史离线结果不改写。
 
-当前进度：已勾 0/4（本轮 +0；待主控剩余入口接入、独立执行及静态核查）。#1267 正文已 GET，四项范围全部保留；不把源码实现标成验收通过。无 WINDOW 判定。
+当前进度：已勾 4/4（本轮 +4），仅本票源码/离线条件。PR1271已提交，全部共享接线、0x6C白名单及checkpoint epoch迁移补齐；机制129/0与8负控、最终持久204/0与9负控、IL29、最终542源编译及消息可达性检查通过，独立静核有限接受。[持久化证据](evidence-five-sync-20261119/crest/verification-e52e1213.md)。实机未验、未部署、未用WINDOW。下文实现阶段待接/待执行描述为历史过程，当前以此段为准。
 
 ## 开门提交
 
 - `CrestOfferingWire.Message=0x6C`，自定义头 schema=1；`[5]` schema、`[6]` command、`[7]` slot 保留。未找到 World envelope 内包全局 `[7]` 版本门，不为头部风格移字段。已删除 `Complete` 包装；接收 handler 作为语义边界只 `TryRead` 一次。磁盘恢复 codec 自己的外部边界仍解析一次。
 - Request/Prepare/Offer/Commit/Ack/Reject/Query/Cancel 使用同一事务 GUID。主机按连接身份收集每个拥有者的本机精确物品令牌，不再用异步 vitals 装备串证明确认时持有。请求者 Offer 必须对应确认时那件；非请求者也持久保存准备时那件，空令牌表示没有祭品。
 - 主机持久写 Commit 后启动原生 Open，并把 Commit 发给参与端。个人消费只通过原令牌映射到原生物品引用，使用原生 RemovePassiveItem；重复 Commit 只补 Ack，不能重新捕获替代件。4 秒门完成广播只是视觉重放，库存 scope 为空。
-- Crest 仍用环境 kind11；RatMaze18、RatTrapdoor19 不占用。`0x7D` 保持不可靠 State，不承载消费承诺。0x6C 必须是可靠 Event/run scope，不能按新楼层过滤旧楼层 Commit/Query。
+- Crest门表现仍用环境kind11；RatMaze20、RatTrapdoor19、既有BigShotgun18互不占用。`0x7D`保持不可靠State，不承载消费承诺。0x6C为可靠Event/run scope，不按新楼层过滤旧楼层Commit/Query。
 - 请求仍走生产 HostEnvironmentQueue。主机个人对话时仅取出 Crest 请求，其它请求相对顺序和原执行条件不变。排队与收集共享首次接收起的 5 秒期限，重试不续期；持久提交结果不因超时撤销。
 
 ## 已完成持久化接线
@@ -46,7 +46,7 @@ Floors 不改；Abbey 目的地仍由原生主机路线决定。重连/HostConti
 
 ## 待独立执行
 
-按集成 `1fe954d4` 的 Environment 接线给 Crest 夹具补 RatTrapdoorMessage、kind19 的 Read 与 ApplyRatTrapdoorRequest 不可达 stub；一旦走到会明确失败，不模拟鼠暗门成功。同步夹具 Blockner kind17，与生产一致，kind18 留给 RatMaze。仍完整提取生产 TickHostEnvironmentRequests，不删分支；RatTrapdoor 行为由其专项测试负责。
+按集成Environment接线给Crest夹具补RatTrapdoor kind19不可达stub，一旦走到明确失败，不模拟鼠暗门成功。Blockner17、BigShotgun18、RatMaze20与生产一致。完整提取生产TickHostEnvironmentRequests；RatTrapdoor行为由专项测试负责。
 
 所有下列结果均 **NOT RUN**。新增 `-Persistence` 直接编译生产五文件中的载体类、编解码、完整 NpcHostJournal 写入、EnsureNpcHostTransactions 与 RestoreClientJournalTransaction；共用真实 Crest handler/队列/消费逻辑。其它 NPC/钱包/原生库存安装、恢复环境准备和通用库存序列化由夹具提供，文件原子替换使用独占 build 目录下的夹具存储；不使用真实存档、Unity、Steam。测试回归不是实机验收。
 
