@@ -102,6 +102,18 @@ class PersonalPauseStaticTests(unittest.TestCase):
         self.assertLess(opening.index("player.SetInputOverride"), opening.index("root.ShowPauseMenu();"))
         self.assertTrue(opening.rstrip().endswith("return false;"))
 
+    def test_loading_rejects_personal_pause_takeover(self):
+        opening = method_body("PersonalPausePrefix")
+        self.assertIn(
+            "if (__instance.IsLoadingLevel || plugin.hostFloorLoading)",
+            opening)
+        loading = opening.index("if (__instance.IsLoadingLevel || plugin.hostFloorLoading)")
+        self.assertLess(loading, opening.index("plugin.personalPauseActive = true;"))
+        self.assertLess(loading, opening.index("player.SetInputOverride(PersonalPauseSource);"))
+        self.assertLess(loading, opening.index("root.ShowPauseMenu();"))
+        # Refuse the request instead of letting native Pause freeze the loading world.
+        self.assertIn("return false;", opening[loading:opening.index("}", loading) + 1])
+
     def test_no_world_pause_or_damage_mutation(self):
         self.assertNotRegex(SOURCE, r"\b(?:BraveTime|PauseRaw|ForceUnpause|PixelateCR|DepixelateCR|"
                             r"SetManualControl|ClearAllInputOverrides|FlushAll|healthHaver|IsVulnerable|"

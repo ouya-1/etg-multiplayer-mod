@@ -8,7 +8,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private static EtgMultiplayerPlugin Instance;
-        private bool sessionStarted, hosting, HasManualPeer;
+        private bool sessionStarted, hosting, HasManualPeer, hostFloorLoading;
         private dfButton diagnosticRow;
         private int notices;
         private static void LogBoth(string text) { }
@@ -260,13 +260,37 @@ namespace EtgMultiplayer
             Check(BraveTime.clears == 0 && Instance.personalGunSelectSources.Count == 0,
                 "network-owned wheel cleanup remains local after session ends");
         }
+        private static void LoadingPause()
+        {
+            foreach (string role in new[] { "host", "client" })
+            {
+                Fresh(role); PlayerController player = GameManager.Instance.PrimaryPlayer;
+                GameManager.Instance.IsLoadingLevel = true;
+                GameManager.Instance.Pause();
+                Check(!Instance.personalPauseActive && !GameManager.Instance.IsPaused
+                    && GameManager.Instance.pauses == 0 && !GameUIRoot.Instance.menuVisible
+                    && !player.locks.Contains(PersonalPauseSource),
+                    "loading rejects personal pause before menu or input lock " + role);
+                GameManager.Instance.IsLoadingLevel = false;
+                GameManager.Instance.Pause();
+                Check(Instance.personalPauseActive && !GameManager.Instance.IsPaused
+                    && GameManager.Instance.pauses == 0 && GameUIRoot.Instance.menuVisible
+                    && player.locks.Contains(PersonalPauseSource),
+                    "loaded world still opens personal pause " + role);
+                ClosePersonalMenu();
+            }
+            Fresh("host"); Instance.hostFloorLoading = true;
+            GameManager.Instance.Pause();
+            Check(!Instance.personalPauseActive && !GameManager.Instance.IsPaused && GameManager.Instance.pauses == 0,
+                "host floor barrier rejects personal pause");
+        }
         public static int Main()
         {
             try
             {
                 Fresh("host"); Harmony harmony = new Harmony("etgm.1083.personal-menu");
                 Instance.InstallPersonalGunSelectHooks(harmony); Instance.InstallPersonalPauseHooks(harmony);
-                FoyerMenus(); OfflinePause(); WheelMenus(); WheelOpeningMenu(); WheelNavigation(); WheelExitPaths();
+                FoyerMenus(); OfflinePause(); WheelMenus(); WheelOpeningMenu(); WheelNavigation(); WheelExitPaths(); LoadingPause();
                 Console.WriteLine("PERSONAL_MENU_INPUT checks=" + checks + " failures=0 boundary=NATIVE_COROUTINES_ENGINE_ENDPOINTS");
                 return 0;
             }

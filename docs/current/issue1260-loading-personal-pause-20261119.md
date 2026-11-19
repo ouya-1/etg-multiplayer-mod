@@ -1,0 +1,23 @@
+# #1260 换层加载期个人暂停入口
+
+基线 `617717a6`，wire255 / compat321。PR 合入后行政关闭功能票；真实双端场景未跑，关闭不等于实机验收。
+
+## 实现边界
+
+- `PersonalPausePrefix` 在会话存在判断之后检查 `GameManager.IsLoadingLevel` 与本机 `hostFloorLoading`，命中时返回 `false`，不进入个人暂停。
+- 原生 `InvariantUpdate` 在加载期直接早退；拒绝接管可避免菜单已显示、返回/取消链却不推进的互锁，也避免原生 `Pause()` 冻结换层装载。
+- 加载解除后仍走原有个人暂停路径：不改子菜单语义、不强制 `Unpause()`、不清理全部输入，也不改世界暂停或伤害。
+- `hostFloorLoading` 只在主机自己的楼层尚未就绪窗口拒绝；普通观战/远端加载不额外改变本地菜单。
+
+## 离线证据
+
+- `menu-result.json`：完整产品个人暂停与枪选 partial 类、真实 Harmony、原生 Foyer/轮盘协程夹具，`PERSONAL_MENU_INPUT checks=219 failures=0`；新增主机/客机加载期拒绝、解除加载后正常打开、主机楼层屏障拒绝。
+- `menu-negative-result.json`：删除加载守卫后精确命中 `FAIL loading rejects personal pause before menu or input lock host`，`checks=209`；负控有效，不把失败改写成通过。
+- `static-result.txt`：`test_personal_pause_static.py` 17 项通过。
+- `compile-result.json`：532 源、63 PNG、18 引用，exit 0、0 诊断、102 警告；私有候选编译，未部署。
+
+上述均属离线/静态，使用真实 Harmony 和原生协程源码但未运行 Unity、游戏程序集、Steam 或双端网络。
+
+## 未验
+
+真实“主机先到下一层、客机仍加载中，主机按物品栏”未跑；未部署、未改正式插件、存档或资源。
