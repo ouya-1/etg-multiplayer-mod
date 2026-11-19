@@ -6,15 +6,11 @@ namespace EtgMultiplayer
     // #308 低噪声测量台：产品内运行时 arm 轮换（默认关闭）。
     //
     // 默认（ETGM_PERF_ARMS 未设/非法）：Count=1，Current 恒 0，Candidate(...) 恒 false，
-    // 候选 A/B/C/D/E 分支永不进入，行为与未引入本类时一致。
     //
     // 开启（ETGM_PERF_ARMS=2..4，进程内只读一次）：
     //   ETGM_PERF_ARM_SECONDS=1..120（默认 14） 臂段长；
-    //   ETGM_PERF_ARM_ITEM=none|A|B|C|D|E（默认 none） 只在对应候选臂上启用该候选。
-    //   A/B 为既有候选；C/D/E 是本轮 #310/#311/#312 的独立候选槽（互不复用 A/B）。
     //   armId = floor(Time.realtimeSinceStartup / ETGM_PERF_ARM_SECONDS) % Count，由 Update
     //   帧首的 Tick 写入字段 Current；一帧内所有消费者读同一个值。每窗只带一个候选，
-    //   item=A/B/C/D/E 都只在 arm 1 启用（arm 0 = 基线），所以 2 臂即可满足每臂 >=5 段（见 ArmForItem）。
     //
     // 本类不做任何分配：Tick 只做几次浮点/取模与字段写入，Candidate 只比较字符串常量。
     // 探针按字段名反射读取 Current/Ticks/Ready（GetField），所以这三个是普通静态字段。
@@ -66,14 +62,10 @@ namespace EtgMultiplayer
             return CandidateAt(Item, item, Current, Count);
         }
 
-        // A|B|C|D|E -> arm 1（每窗只带一个候选，2 臂=基线与候选），其余（含 none/null）-> -1。
         internal static int ArmForItem(string item)
         {
             if (item == "A") return 1;
             if (item == "B") return 1;
-            if (item == "C") return 1;
-            if (item == "D") return 1;
-            if (item == "E") return 1;
             return -1;
         }
 
@@ -119,14 +111,10 @@ namespace EtgMultiplayer
             return DefaultSeconds;
         }
 
-        // 大小写敏感：只接受 A|B|C|D|E，其余（含小写、空串、null）-> "none"。
         internal static string ParseItem(string text)
         {
             if (text == "A") return "A";
             if (text == "B") return "B";
-            if (text == "C") return "C";
-            if (text == "D") return "D";
-            if (text == "E") return "E";
             return "none";
         }
 
