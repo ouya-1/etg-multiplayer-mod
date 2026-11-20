@@ -22,7 +22,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const byte MsgEnemyStatus = 0x8B;
-        private const int EnemyStatusRecordSize = 12;
+        private const int EnemyStatusRecordSize = 16;
         private const float EnemyStatusSendInterval = 0.1f;
         // 有状态在身时的采样间隔：受击闪光只有 0.04 秒宽（见 `TickEnemyStatus` 的说明）。
         private const float EnemyStatusFastInterval = 0.017f;
@@ -62,12 +62,15 @@ namespace EtgMultiplayer
             AccessTools.Field(typeof(GameActor), "m_overrideColorSources");
         private static readonly FieldInfo ExtantStunVfxField =
             AccessTools.Field(typeof(BehaviorSpeculator), "m_extantStunVFX");
+        private static readonly FieldInfo IndependentDamageFlashersField =
+            AccessTools.Field(typeof(HealthHaver), "m_independentDamageFlashers");
 
         private sealed class EnemyStatusSample
         {
             public byte flags;
             public Color tint;
             public byte flashSeq;
+            public int flashCollider = -1;
         }
 
         // 实体定义还没到就收到的记录（新生成实体的定义比状态晚一个往返）。
@@ -76,6 +79,7 @@ namespace EtgMultiplayer
             public byte flags;
             public Color tint;
             public byte flashSeq;
+            public int flashCollider = -1;
             public float until;
         }
 
@@ -89,6 +93,9 @@ namespace EtgMultiplayer
             public byte seq;          // 权威端：这一具已经闪了几次（回绕）
             public float elapsed = -1f; // 接收端游戏时间进度；负值为未播放/已结束。
             public bool firstFrame;
+            public int hitCollider = -1;
+            public bool independent;
+            public tk2dBaseSprite targetSprite;
             public readonly List<Material> materials = new List<Material>();
             public readonly List<Material> outlines = new List<Material>();
             public readonly List<Color> outlineColors = new List<Color>();
@@ -245,10 +252,12 @@ namespace EtgMultiplayer
                     Color tint;
                     ReadEnemyStatus(actor, out flags, out tint);
                     if (flags != 0) sawStatus = true;
-                    byte flashSeq = FlashSeqOf(kv.Key);
+                    int flashCollider;
+                    byte flashSeq = FlashSeqOf(kv.Key, out flashCollider);
                     EnemyStatusSample last;
                     bool changed = !enemyStatusLastSent.TryGetValue(kv.Key, out last)
                         || last.flashSeq != flashSeq
+                        || last.flashCollider != flashCollider
                         || last.flags != flags
                         || Mathf.Abs(last.tint.r - tint.r) > 0.02f
                         || Mathf.Abs(last.tint.g - tint.g) > 0.02f
@@ -267,6 +276,7 @@ namespace EtgMultiplayer
                     sample.flags = flags;
                     sample.tint = tint;
                     sample.flashSeq = flashSeq;
+                    sample.flashCollider = flashCollider;
                     enemyStatusLastSent[kv.Key] = sample;
                     if (packet == null)
                     {
@@ -292,6 +302,7 @@ namespace EtgMultiplayer
                     packet[off + 7] = flashSeq;
                     if (++enemyStatusSequence == 0) enemyStatusSequence++;
                     ProjectileWire.WriteUInt32(packet, off + 8, enemyStatusSequence);
+                    ProjectileWire.WriteUInt32(packet, off + 12, unchecked((uint)flashCollider));
                     count++;
                     if (count >= maxRecords)
                     {
@@ -320,9 +331,13 @@ namespace EtgMultiplayer
 
         private static bool ValidEnemyStatusPacket(byte[] data)
         {
-            return data != null && data.Length >= 8 && BitConverter.ToUInt32(data, 0) == WireProtocol.Magic
+            bool valid = data != null && data.Length >= 8 && BitConverter.ToUInt32(data, 0) == WireProtocol.Magic
                 && data[4] == MsgEnemyStatus && data[6] <= 60 && data[7] == ProtocolRevision
                 && data.Length == 8 + data[6] * EnemyStatusRecordSize;
+            if (!valid) return false;
+            for (int index = 0; index < data[6]; index++)
+                if (BitConverter.ToInt32(data, 8 + index * EnemyStatusRecordSize + 12) < -1) return false;
+            return true;
         }
 
         // 接收端：按**同一个原生入口**登记/注销覆盖色——原生 `ApplyEffect` 做的就是
@@ -341,6 +356,7 @@ namespace EtgMultiplayer
                     data[off + 5] / 255f, data[off + 6] / 255f);
                 byte flashSeq = data[off + 7];
                 uint sequence = BitConverter.ToUInt32(data, off + 8);
+                int flashCollider = BitConverter.ToInt32(data, off + 12);
                 enemyStatusReceived++;
                 uint seen;
                 if (enemyStatusSequenceSeen.TryGetValue(id, out seen)
@@ -353,7 +369,7 @@ namespace EtgMultiplayer
                     // 实体定义还没到（新生成实体的定义比状态晚一个往返，实测每个客户端每轮
                     // 3 条）。**先存下来**，等镜像建出来再落上去：直接丢的话，颜色不再变化的
                     // 稳态状态在这一端就永远不显示（上一版就是直接丢，计数 `miss=3`）。
-                    DeferEnemyStatus(id, flags, tint, flashSeq);
+                    DeferEnemyStatus(id, flags, tint, flashSeq, flashCollider);
                     if (enemyStatusPending.ContainsKey(id)) enemyStatusSequenceSeen[id] = sequence;
                     continue;
                 }
@@ -361,14 +377,14 @@ namespace EtgMultiplayer
                 enemyStatusPending.Remove(id);
                 // 闪光序号变了就按**原生时间线**在本地闪一下：0.04 秒里由本端的帧把材质拉到白，
                 // 到点再放回稳态色。这样闪的时长不受采样时点影响（§11.82 第 8 节那条未决项）。
-                ReceiveEnemyFlashSequence(id, flashSeq);
+                ReceiveEnemyFlashSequence(id, flashSeq, flashCollider);
                 ApplyEnemyStatusToActor(id, actor, flags, tint);
             }
         }
 
         // 首份快照建立基线，不把迟到实体/重连收到的历史累计序号伪装成新受击。
         // 即时和待定记录走同一入口；序号回绕仍由不等比较识别。
-        private void ReceiveEnemyFlashSequence(int id, byte flashSeq)
+        private void ReceiveEnemyFlashSequence(int id, byte flashSeq, int flashCollider = -1)
         {
             byte seen;
             if (enemyFlashSeqSeen.TryGetValue(id, out seen) && seen != flashSeq)
@@ -381,6 +397,7 @@ namespace EtgMultiplayer
                 }
                 flash.elapsed = 0f;
                 flash.firstFrame = true;
+                flash.hitCollider = flashCollider;
                 enemyStatusFlashStarted++;
             }
             enemyFlashSeqSeen[id] = flashSeq;
@@ -388,7 +405,7 @@ namespace EtgMultiplayer
 
         // 权威端：`HealthHaver.FlashOnHit` 的 prefix 在这里记一次"这一具开始闪了"。
         // 只计数，不改变原生行为（prefix 返回 true，原方法照跑）。
-        private void NoteEnemyFlash(HealthHaver haver)
+        private void NoteEnemyFlash(HealthHaver haver, PixelCollider hitPixelCollider)
         {
             if (haver == null || haver.gameActor == null) return;
             int instance = haver.gameActor.gameObject != null
@@ -403,6 +420,11 @@ namespace EtgMultiplayer
                 enemyFlashByEntity[id] = flash;
             }
             flash.seq++;
+            flash.hitCollider = -1;
+            Dictionary<PixelCollider, tk2dBaseSprite> independent =
+                (Dictionary<PixelCollider, tk2dBaseSprite>)IndependentDamageFlashersField.GetValue(haver);
+            if (hitPixelCollider != null && independent != null && independent.ContainsKey(hitPixelCollider))
+                flash.hitCollider = haver.specRigidbody.PixelColliders.IndexOf(hitPixelCollider);
             enemyStatusFlashNative++;
         }
 
@@ -418,10 +440,12 @@ namespace EtgMultiplayer
             return -1;
         }
 
-        private byte FlashSeqOf(int id)
+        private byte FlashSeqOf(int id, out int flashCollider)
         {
             EnemyFlashState flash;
-            return enemyFlashByEntity.TryGetValue(id, out flash) ? flash.seq : (byte)0;
+            enemyFlashByEntity.TryGetValue(id, out flash);
+            flashCollider = flash != null ? flash.hitCollider : -1;
+            return flash != null ? flash.seq : (byte)0;
         }
 
         // 客户端按原生游戏delta推进白→稳态的渐退曲线，结束时恢复当前源色。
@@ -444,10 +468,23 @@ namespace EtgMultiplayer
                 {
                     if (kv.Value.materials.Count != 0) RestoreEnemyFlash(actor, kv.Value);
                     kv.Value.firstFrame = false;
+                    kv.Value.independent = kv.Value.hitCollider >= 0;
+                    kv.Value.targetSprite = null;
+                    if (kv.Value.independent)
+                    {
+                        Dictionary<PixelCollider, tk2dBaseSprite> independent =
+                            (Dictionary<PixelCollider, tk2dBaseSprite>)IndependentDamageFlashersField.GetValue(actor.healthHaver);
+                        if (independent != null && kv.Value.hitCollider < actor.specRigidbody.PixelColliders.Count)
+                            independent.TryGetValue(actor.specRigidbody.PixelColliders[kv.Value.hitCollider], out kv.Value.targetSprite);
+                    }
                     actor.OverrideColorOverridden = true;
                     List<tk2dBaseSprite> bodies = actor.healthHaver.bodySprites;
                     for (int index = -1; index < bodies.Count; index++)
-                        AddEnemyFlashSprite(actor, kv.Value, index < 0 ? actor.sprite : bodies[index], false);
+                    {
+                        tk2dBaseSprite sprite = index < 0 ? actor.sprite : bodies[index];
+                        if (!kv.Value.independent || sprite == kv.Value.targetSprite)
+                            AddEnemyFlashSprite(actor, kv.Value, sprite, false);
+                    }
                 }
                 else kv.Value.elapsed += BraveTime.DeltaTime;
                 if (kv.Value.elapsed < EnemyFlashSeconds)
@@ -522,8 +559,30 @@ namespace EtgMultiplayer
                 EnemyState state;
                 if (pair.Value.elapsed < 0f || !enemyStates.TryGetValue(pair.Key, out state) || state.actor != actor) continue;
                 foreach (tk2dBaseSprite sprite in actor.healthHaver.bodySprites)
-                    AddEnemyFlashSprite(actor, pair.Value, sprite, true);
+                    if (!pair.Value.independent || sprite == pair.Value.targetSprite)
+                        AddEnemyFlashSprite(actor, pair.Value, sprite, true);
                 return;
+            }
+        }
+
+        private void ApplyEnemyFlashToBossChild(int id, AIActor actor, tk2dBaseSprite source, tk2dBaseSprite sprite)
+        {
+            EnemyFlashState flash;
+            if (!enemyFlashByEntity.TryGetValue(id, out flash) || flash.elapsed < 0f || flash.firstFrame) return;
+            if (flash.independent ? source != flash.targetSprite : !actor.healthHaver.bodySprites.Contains(source)) return;
+            AddEnemyFlashSprite(actor, flash, sprite, true);
+            if (flash.clampedMaterials.Contains(source.renderer.sharedMaterial)
+                && !flash.clampedMaterials.Contains(sprite.renderer.sharedMaterial))
+                flash.clampedMaterials.Add(sprite.renderer.sharedMaterial);
+            float progress = 1f - flash.elapsed / EnemyFlashSeconds;
+            sprite.renderer.material.SetColor("_OverrideColor", Color.Lerp(actor.CurrentOverrideColor, Color.white, progress));
+            foreach (tk2dSprite outline in SpriteOutlineManager.GetOutlineSprites(sprite))
+            {
+                if (outline == null || outline.renderer == null) continue;
+                Material material = outline.renderer.material;
+                int index = flash.outlines.IndexOf(material);
+                if (index >= 0)
+                    material.SetColor("_OverrideColor", Color.Lerp(flash.outlineColors[index], Color.white, progress));
             }
         }
 
@@ -544,6 +603,7 @@ namespace EtgMultiplayer
             for (int index = -1; index < bodies.Count; index++)
             {
                 tk2dBaseSprite sprite = index < 0 ? actor.sprite : bodies[index];
+                if (flash.independent && sprite != flash.targetSprite) continue;
                 if (index >= 0 && sprite == actor.sprite) continue;
                 if (sprite == null || sprite.renderer == null) continue;
                 Material material = sprite.renderer.material;
@@ -930,12 +990,13 @@ namespace EtgMultiplayer
         // 实体定义还没到就收到的状态记录：按 id 存起来，等镜像建出来再落上去。
         // 上限与寿命都是硬的（一个越界的 id 不会把内存拖住），过期只是少显示一次状态，
         // 不会留下错误的颜色。
-        private void DeferEnemyStatus(int id, byte flags, Color tint, byte flashSeq)
+        private void DeferEnemyStatus(int id, byte flags, Color tint, byte flashSeq, int flashCollider = -1)
         {
             PendingEnemyStatus pending = new PendingEnemyStatus();
             pending.flags = flags;
             pending.tint = tint;
             pending.flashSeq = flashSeq;
+            pending.flashCollider = flashCollider;
             pending.until = Time.unscaledTime + EnemyStatusPendingSeconds;
             if (!enemyStatusPending.ContainsKey(id) && enemyStatusPending.Count >= EnemyStatusPendingMax)
             {
@@ -965,7 +1026,7 @@ namespace EtgMultiplayer
                 enemyStatusDeferredExpired++;
                 return;
             }
-            ReceiveEnemyFlashSequence(id, pending.flashSeq);
+            ReceiveEnemyFlashSequence(id, pending.flashSeq, pending.flashCollider);
             ApplyEnemyStatusToActor(id, actor, pending.flags, pending.tint);
             enemyStatusDeferredApplied++;
             if (enemyStatusDeferLogged < 8)
@@ -1108,10 +1169,10 @@ namespace EtgMultiplayer
         }
 
         // prefix 只记录"这一具开始闪了"，不改变原方法的任何行为。
-        public static void EnemyFlashPrefix(HealthHaver __instance)
+        public static void EnemyFlashPrefix(HealthHaver __instance, PixelCollider hitPixelCollider)
         {
             if (Instance == null) return;
-            Instance.NoteEnemyFlash(__instance);
+            Instance.NoteEnemyFlash(__instance, hitPixelCollider);
         }
 
         private string DescribeEnemyStatus()

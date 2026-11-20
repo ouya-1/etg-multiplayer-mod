@@ -33,12 +33,15 @@ public class tk2dBaseSprite { public UnityEngine.Renderer renderer=new UnityEngi
 public sealed class tk2dSprite : tk2dBaseSprite { }
 public static class SpriteOutlineManager { public static tk2dSprite[] GetOutlineSprites(tk2dBaseSprite sprite) { return new tk2dSprite[0]; } }
 public sealed class HealthHaver { public readonly List<tk2dBaseSprite> bodySprites = new List<tk2dBaseSprite>(); }
+public sealed class PixelCollider { }
+public sealed class SpeculativeRigidbody { public readonly List<PixelCollider> PixelColliders = new List<PixelCollider>(); }
 public sealed class tk2dSpriteAnimator { }
 public class GameActor { public List<string> m_overrideColorSources=new List<string>(); public UnityEngine.Color CurrentOverrideColor=new UnityEngine.Color(1,1,1,0); }
 public sealed class GameActorFireEffect { }
 public sealed class BehaviorSpeculator { public tk2dSpriteAnimator m_extantStunVFX; }
 public sealed class AIActor : GameActor
 {
+    public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public tk2dBaseSprite sprite=new tk2dBaseSprite(); public BehaviorSpeculator behaviorSpeculator;
     public readonly HealthHaver healthHaver = new HealthHaver();
     public bool OverrideColorOverridden;

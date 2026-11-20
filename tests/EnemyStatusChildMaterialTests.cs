@@ -51,8 +51,12 @@ namespace UnityEngine
     }
 }
 public static class BraveTime { public static float DeltaTime = .01f; }
+namespace HarmonyLib { public static partial class AccessTools { public static System.Reflection.FieldInfo Field(Type type, string name) { return type.GetField(name); } } }
+public sealed class PixelCollider { }
+public sealed class SpeculativeRigidbody { public readonly List<PixelCollider> PixelColliders = new List<PixelCollider>(); }
 public partial class AIActor
 {
+    public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public tk2dBaseSprite sprite = new tk2dBaseSprite();
     public Color CurrentOverrideColor = new Color(1, 1, 1, 0);
     public bool OverrideColorOverridden;

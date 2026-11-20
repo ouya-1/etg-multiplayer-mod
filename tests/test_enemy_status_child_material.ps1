@@ -32,6 +32,7 @@ function Generate([string]$Name, [string]$Text) {
     return $path
 }
 $fixture = [IO.File]::ReadAllText((Join-Path $ChildSourceDirectory 'tests/EnemyChildVisualStateTests.cs'))
+$fixture = $fixture.Replace('public static class AccessTools', 'public static partial class AccessTools')
 foreach ($name in 'Material','Renderer') {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($fixture)
     $node = @($tree.GetRoot().DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name })
@@ -91,8 +92,9 @@ if ($StatusRevision) {
     if ($LASTEXITCODE) { throw 'STATUS_REVISION_NOT_FOUND' }
 } else { $status = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerEnemyStatus.cs')) }
 $statusMembers = Members $status 'EtgMultiplayerPlugin' @('EnemyFlashState','EnemyFlashSeconds','enemyFlashByEntity','enemyFlashSeqSeen','enemyStatusFlashScratch','enemyStatusFlashNative','enemyStatusSyncs','ReceiveEnemyFlashSequence','TickEnemyFlash','RestoreEnemyFlash','SyncMirrorOverrideMaterial')
+if ($status.Contains('IndependentDamageFlashersField')) { $statusMembers += Members $status 'EtgMultiplayerPlugin' @('IndependentDamageFlashersField') }
 if ($status -match '\bAddEnemyFlashSprite\(') { $statusMembers += Members $status 'EtgMultiplayerPlugin' @('AddEnemyFlashSprite') }
-$statusSlice = 'using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($statusMembers -join "`n") + '} }'
+$statusSlice = 'using System; using System.Collections.Generic; using System.Reflection; using HarmonyLib; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($statusMembers -join "`n") + '} }'
 $inputs = @((Generate 'Status.cs' $statusSlice), (Generate 'ChildFixture.cs' $fixture), (Generate 'Dependencies.cs' $dependencies), (Join-Path $PSScriptRoot 'EnemyStatusChildMaterialTests.cs'))
 foreach ($name in 'EtgMultiplayerEnemyChildAnimator.cs','EtgMultiplayerEnemyChildAnimatorWire.cs','EtgMultiplayerEnemyChildPlayback.cs','EtgMultiplayerProjectileWire.cs') { $inputs += Join-Path $ChildSourceDirectory "src/$name" }
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'

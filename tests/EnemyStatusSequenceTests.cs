@@ -84,6 +84,7 @@ public partial class EtgMultiplayerPlugin {
         byte[] data = new byte[8 + EnemyStatusRecordSize]; data[6]=1;
         Array.Copy(BitConverter.GetBytes((ushort)id), 0, data, 8, 2); data[15]=seq;
         ProjectileWire.WriteUInt32(data, 16, ++recordSequence);
+        ProjectileWire.WriteUInt32(data, 20, uint.MaxValue);
         return data;
     }
     private static uint recordSequence;

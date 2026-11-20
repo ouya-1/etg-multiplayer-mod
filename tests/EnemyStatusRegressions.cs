@@ -30,8 +30,8 @@ namespace EtgMultiplayer
             client.HandleEnemyStatus(poisoned);
             Check("late-poison-cannot-undo-new-clear", !client.enemyStates[10].actor.HasSourcedOverrideColor("poison")
                 && client.enemyStatusVfxByEntity[10].identifiers.Count == 0);
-            Check("status-record-includes-independent-uint-version", cleared.Length == 20);
-            if (cleared.Length == 20)
+            Check("status-record-includes-independent-uint-version", cleared.Length == 8 + EnemyStatusRecordSize && EnemyStatusRecordSize >= 12);
+            if (cleared.Length >= 20)
                 Check("full-state-version-advances-without-a-flash", BitConverter.ToUInt32(cleared, 16) > BitConverter.ToUInt32(poisoned, 16));
 
             host = New(true); client = New(false);
