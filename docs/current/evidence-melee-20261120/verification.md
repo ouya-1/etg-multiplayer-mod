@@ -58,4 +58,8 @@ Kepler另只读对照1096基线确认下述两套相邻编译的六条错误均�
 
 ## 清理
 
-各runner已按独占TEMP绝对路径、祖先/重解析点、所有者和活跃消费者核查后清理自有生成源码、exe及依赖副本，保留最小日志、spans/result及必要IL记录。失败目录保原结论。未触碰local、正式插件、游戏资源、存档配置、他人工作树或.codegraph；历史清理BLOCKED仍保留。最终工作树/API请求文件清理状态由收尾台账记录。
+各runner已按独占TEMP绝对路径、祖先/重解析点、所有者和活跃消费者核查后清理自有生成源码、exe及依赖副本，保留最小日志、spans/result及必要IL记录。失败目录保原结论。未触碰local、正式插件、游戏资源、存档配置、他人工作树或.codegraph；历史清理BLOCKED仍保留。
+
+PR1328已合入，六功能Issue正文与结论评论已回读，均3/3（本轮+3，仅限定源码/离线），明确源码已合入、实机未验。原工作区修改/untracked保留。
+
+本轮工作树收尾**BLOCKED**：对TEMP直属`etgm-melee-targets-20261120`的所有权校验发现owner为Administrators（SID S-1-5-32-544），与当前用户SID不一致，在执行git worktree remove之前拒绝。未放宽校验或改换删除方式。其余本轮`etgm-melee-blank-20261120`、`etgm-melee-reflection-20261120`、`etgm-melee-knife-20261120`、`etgm-melee-punch-20261120`、`etgm-melee-audit-20261120`工作树及`etgm-melee-api-20261120`请求/回读JSON亦保留待独立清理；均不是产品运行依赖。各工作者已关闭，工作树最后只读检查干净，所需源码已合main；最小测试记录继续用于复核。不统计回收量，不将清理受阻改写为完成。

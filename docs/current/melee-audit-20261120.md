@@ -13,7 +13,7 @@
 | #1326 | 65旋转刀以Knife Shield来源伤敌，客机不认来源，不上报且抑制伤害，刀仍消耗 | 真实owner绑定、专用0x40能力位，保LIGHTKNIVES及Boss原语义。最终组合29/0，基线16指定失败 |
 | #1327 | 拳套致死ACK按手持枪号猜来源，翻滚/其他效果击杀也补星 | 从真实拳套弹订阅绑定原controller至pending，切枪不改归属。16/0，基线8指定失败 |
 
-最终产品547源0错误/100警告，compat329/wire255。六项离线正负控及Homing/Chain、双持和武器表现通过；两套扩大相邻伤害runner仍因旧模型依赖缺失编译失败，未执行行为。独核最终限定接受，配套[PR1328](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1328)已提交待正常合入。[详细证据与失败](evidence-melee-20261120/verification.md)。
+最终产品547源0错误/100警告，compat329/wire255。六项离线正负控及Homing/Chain、双持和武器表现通过；两套扩大相邻伤害runner仍因旧模型依赖缺失编译失败，未执行行为。独核最终限定接受，[PR1328](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1328)已正常合入main `d3cbfb0b`，#1322–#1327各3/3（本轮+3，仅限定源码/离线）按规则关闭；实机未验，总表未关。[详细证据与失败](evidence-melee-20261120/verification.md)。
 
 ## 阅读与反驳范围
 
