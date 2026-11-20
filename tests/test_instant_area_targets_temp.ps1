@@ -3,6 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$Out,
     [ValidateSet('Current', 'Baseline')][string]$Control = 'Current',
+    [switch]$CompileOnly,
     [string]$NativeRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled',
     [string]$CoreDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/BepInEx/core',
     [string]$ParserDirectory = $PSHOME,
@@ -52,6 +53,7 @@ $result = [ordered]@{
     issue = 1115; refs = @(1115, 373); status = 'INCOMPLETE'; control = $Control; sourceHead = $null; baseline = '00e8b51a'
     sourceMode = $(if ($Control -eq 'Baseline') { 'TRUE_BASELINE_GIT_SHOW' } else { 'CURRENT_WORKTREE_FILES' })
     outputDirectory = $Out; nativeUnity = $false; window = 'NOT_USED'; compileSuccess = $false; testExit = $null
+    compileOnly = [bool]$CompileOnly
     boundary = 'Real target installer and Harmony; complete native InstantlyDamageAllProjectile including Move/ProcessEnemy, native room action and room extensions, native Projectile Owner/OwnerName/ModifiedDamage; actual NetworkDamagePrefix/BeforeEnemyDamage/TryFindEnemy/QueueEnemyHit through the 32-byte payload. CLR Unity and dungeon data, other installer targets, HealthHaver effects, coroutine scheduling, visuals, wrapping and SendTo are models. No prefab loading, real slow, transport, host receive, full gameplay or full plugin build claim.'
     baselineAdaptation = 'NONE: same fixture, all product members read from 00e8b51a; original baseline prefix supplies its own nativePlayerExplosion=false argument and original explosion flag constant is extracted when present; no missing target hook/helper added.'
     commands = @(); cases = $cases; failures = @(); errors = @(); cleanup = 'NOT_ATTEMPTED'
@@ -178,6 +180,8 @@ try {
     [IO.File]::WriteAllLines((Join-Path $Out 'compile.log'), [string[]]@($emitted.Diagnostics | ForEach-Object { $_.ToString() }))
     $result.compileSuccess = $emitted.Success
     if (-not $emitted.Success) { throw 'Compilation failed; not a product negative control.' }
+    if ($CompileOnly) { $result.status = 'COMPILED_BEHAVIOR_NOT_RUN' }
+    else {
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $exe; $start.WorkingDirectory = $Out; $start.UseShellExecute = $false; $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
@@ -223,6 +227,7 @@ try {
     } else {
         if ($result.testExit -ne 0 -or $result.failures.Count -ne 0) { throw 'Current fixture failed.' }
         $result.status = 'PASS_OFFLINE_NOT_NATIVE'
+    }
     }
 } catch {
     $failed = $true; $result.status = 'FAIL_EXECUTION_OR_VALIDATION'; $result.error = $_.Exception.Message

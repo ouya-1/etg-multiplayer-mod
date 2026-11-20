@@ -3,6 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$Out,
     [ValidateSet('Current', 'Baseline')][string]$Control = 'Current',
+    [switch]$CompileOnly,
     [string]$NativeRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled',
     [string]$NativeAssembly = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/EtG_Data/Managed/Assembly-CSharp.dll',
     [string]$CoreDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/BepInEx/core',
@@ -68,6 +69,7 @@ $result = [ordered]@{
     outputDirectory = $Out; outputOwnerAtCreation = $outputOwner
     sourceMode = $(if ($Control -eq 'Baseline') { 'TRUE_BASELINE_GIT_SHOW' } else { 'CURRENT_WORKTREE_FILES' })
     nativeUnity = $false; window = 'NOT_USED'; compileSuccess = $false; testExit = $null
+    compileOnly = [bool]$CompileOnly
     boundary = 'Self-check only. Verbatim Roslyn native class/Start and RoomHandler range method; actual product installer, targets, Combat inline/deferred and ACK. Cecil reads game Mono metadata only. Unity objects, dungeon cells, health effects, VFX, radial sink and transport are CLR models. Legacy flags exercise actual adapters/Combat, not full explosion/chain/LifeOrb native lifecycles. No native execution, deployment, full plugin build or independent acceptance.'
     baselineAdaptation = 'Fixed 0bdd6c6c product sources only; same model and native extraction. Absent instant installer is skipped then fails its explicit assertion; no candidate hooks constants or helpers transplanted.'
     commands = @(); cases = $cases; expectedBaselineFailures = $baselineAssertions
@@ -141,6 +143,9 @@ $selections = [ordered]@{
     'EtgMultiplayerPlayerLifeOrbBurst.cs' = @('EnemyHitNativePlayerLifeOrbBurst', 'ApplyPlayerLifeOrbBurstDamage')
 }
 $failed = $false
+if ($Control -eq 'Current') {
+    $selections['EtgMultiplayerPlayerProjectileTargets.cs'] += 'PlayerReplicaRoomTargets'
+}
 try {
     $result.sourceHead = & git -C $project rev-parse HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Cannot read source HEAD.' }
@@ -192,6 +197,10 @@ try {
     }
     foreach ($file in $selections.Keys) {
         foreach ($piece in (Members (Product $file) "src/$file" 'EtgMultiplayerPlugin' $selections[$file])) { $pieces.Add($piece) }
+    }
+    if ($Control -eq 'Current' -and (Product 'EtgMultiplayerCombat.cs').Contains('EnemyHitNativePlayerKnife')) {
+        foreach ($piece in (Members (Product 'EtgMultiplayerKnifeDamage.cs') 'src/EtgMultiplayerKnifeDamage.cs' `
+            'EtgMultiplayerPlugin' @('EnemyHitNativePlayerKnife'))) { $pieces.Add($piece) }
     }
     $mod = Product 'EtgMultiplayerMod.cs'
     $root = Root $mod 'src/EtgMultiplayerMod.cs'
@@ -291,6 +300,8 @@ try {
     [IO.File]::WriteAllLines((Join-Path $Out 'compile.log'), [string[]]@($emitted.Diagnostics | ForEach-Object { $_.ToString() }))
     $result.compileSuccess = $emitted.Success
     if (-not $emitted.Success) { throw 'Compilation failed; not a behavioral negative control.' }
+    if ($CompileOnly) { $result.status = 'COMPILED_BEHAVIOR_NOT_RUN' }
+    else {
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $exe; $start.WorkingDirectory = $Out; $start.UseShellExecute = $false; $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
@@ -337,6 +348,7 @@ try {
     } else {
         if ($result.testExit -ne 0 -or $result.failures.Count -ne 0) { throw 'Current fixture failed.' }
         $result.status = 'PASS_OFFLINE_SELF_CHECK_NOT_ACCEPTANCE'
+    }
     }
 } catch {
     $failed = $true; $result.status = 'FAIL_EXECUTION_OR_VALIDATION'; $result.error = $_.Exception.Message

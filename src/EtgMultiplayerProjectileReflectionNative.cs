@@ -169,8 +169,8 @@ namespace EtgMultiplayer
         // while the remaining candidates are still enumerated and still decide for
         // themselves.
         private bool clientReflectionTailSkipped;
-        // True while a granted entry is being replayed, i.e. while the entry runs
-        // for a contact that is already over. See the replay in the callers file.
+        // True during ExecuteGrantedClientReflection, including whole-entry replays
+        // and the per-projectile execution of an immediate caller's recorded tail.
         internal static bool clientReflectionReplayInProgress;
 
         private enum ClientReflectionProjection { NotProjection, Live, Unavailable }
@@ -203,9 +203,8 @@ namespace EtgMultiplayer
             // Set only by the finalizer, and only when the shipped body was not skipped
             // and did not throw. A claimed token says nothing about the body running.
             internal bool bodyCompleted;
-            // The whole client parent entry this reflection belongs to. It is
-            // left early when the reflection needs the host, then replayed once
-            // inside the granted window; nothing runs before that.
+            // The parent invocation supplies either a whole-entry replay or the
+            // arguments for this projectile's tail. Siblings can share this record.
             internal NativeReflectionDeferredCall deferred;
             // Numbering is per projectile because each host projection owns its
             // own authority object, stream and receiver, so every projectile's
@@ -225,6 +224,8 @@ namespace EtgMultiplayer
                 // Retiring transport state must not erase the invocation's evidence.
                 ClientReflectionPending tracker = (ClientReflectionPending)MemberwiseClone();
                 tracker.request = null;
+                tracker.deferred = null;
+                tracker.ownerActor = null;
                 tracker.reportTracker = true;
                 return tracker;
             }
@@ -931,13 +932,6 @@ namespace EtgMultiplayer
                 || state == null || state.reflectionLease == null) return false;
             ReflectionTransportPeer peer = ReflectionLeasePeer(state);
             if (peer == null || peer.delivery == null || !ReflectionTransportPeerCurrent(peer)) return false;
-            ProjectileReflectionActor ownerIdentity;
-            if (!TryDescribeReflectionActor(newOwner, out ownerIdentity)) return false;
-            byte[] invocation = ProjectileReflectionObservationCodec.EncodeInvocation(
-                state.reflectionLease.Lease, new ProjectileReflectionInvocation { NewOwner = ownerIdentity,
-                    Retarget = retarget, MinimumSpeed = minimumSpeed, Scale = scale, Damage = damage,
-                    Spread = spread });
-            if (invocation == null) return false;
             ClientReflectionPending previous = null;
             foreach (ClientReflectionPending item in clientReflectionPending)
                 if (ReferenceEquals(item.projectile, p)) { previous = item; break; }
@@ -951,27 +945,22 @@ namespace EtgMultiplayer
                     pending.nextRequest = previous.nextRequest;
             }
             if (pending.request != null) return false;
+            ProjectileReflectionActor ownerIdentity;
+            if (!TryDescribeReflectionActor(newOwner, out ownerIdentity)) return false;
+            byte[] invocation = ProjectileReflectionObservationCodec.EncodeInvocation(
+                state.reflectionLease.Lease, new ProjectileReflectionInvocation { NewOwner = ownerIdentity,
+                    Retarget = retarget, MinimumSpeed = minimumSpeed, Scale = scale, Damage = damage,
+                    Spread = spread });
+            if (invocation == null) return false;
             // The parent entry is the only thing that may run this reflection:
             // without it there is no faithful context to replay, so the local
             // call stays refused rather than executed against a host projection.
             NativeReflectionCallerScope caller = nativeReflectionCaller;
             if (caller == null || !caller.clientDeferred) return false;
-            // A whole-entry deferral carries a record of the exact parent invocation,
-            // and that record is what a granted replay re-runs. The entries that
-            // reflect several projectiles per call keep their own stack instead: the
-            // body already runs, so there is no parent invocation to replay and the
-            // per-projectile record below is the whole carrier. Demanding a deferred
-            // record from them refused every one of those entries here, before a
-            // request could ever be built, which broke the call chain outright.
-            if (caller.deferred != null)
-            {
-                pending.deferred = caller.deferred;
-                // The entry is now genuinely waiting for a grant, so it enters the
-                // pending list. An entry that never reaches this point is never
-                // recorded, so a client shooting only local bullets never grows the
-                // list at all.
-                RememberDeferredClientEntry(caller.deferred);
-            }
+            // Whole-entry replays and immediate tails retain the same parent record.
+            // The latter keep their shared work on the original stack and use only
+            // the recorded arguments when each projectile's grant arrives.
+            if (caller.deferred != null) pending.deferred = caller.deferred;
             else if (!caller.immediate) return false;
             // Each host projection carries its own authority object with its own
             // participant stream and its own receiver, so numbering is per
@@ -1016,6 +1005,7 @@ namespace EtgMultiplayer
                 ProjectileReflectionMessageKind.Request, request, new ProjectileReflectionParticipant(),
                 0u, 0u, TxnState.Unknown, invocation, null);
             if (message == null || !QueueProjectileReflectionMessage(peer.handle, message)) return false;
+            if (pending.deferred != null) pending.deferred.waiting = true;
             pending.nextRequest = sequence;
             clientReflectionNextTransaction = transaction;
             // A fresh request starts a fresh execution. The token of the round
@@ -1969,7 +1959,6 @@ namespace EtgMultiplayer
             // the skip set on a call that then ran its body normally, and the next
             // unrelated collision would be swallowed by it.
             PhysicsEngine.SkipCollision = true;
-            RememberDeferredClientEntry(deferred);
             // The fact that decides how this grant is executed: this entry was
             // suppressed before its body ran, so the entry itself is what has to be
             // replayed. `!immediate` cannot stand in for it -- an entry that reached

@@ -175,7 +175,8 @@ public class tk2dSprite : tk2dBaseSprite { }
 public class tk2dSpriteAnimator : Component
 {
     public tk2dSpriteAnimation Library;
-    public bool IsPlaying(string clip) { return false; }
+    public string PlayingClip;
+    public bool IsPlaying(string clip) { return PlayingClip != null && PlayingClip == clip; }
     public tk2dSpriteAnimationClip GetClipByName(string name)
     {
         if (Library == null || Library.clips == null) return null;
@@ -314,8 +315,15 @@ public static class PickupObjectDatabase
 }
 namespace EtgMultiplayer
 {
+    internal sealed class PlayerShotAfterImage { }
+
     public partial class EtgMultiplayerPlugin
     {
+        private void WriteDeathPresentation(byte[] packet, PlayerController player) { }
+        private static void IngestDeathPresentation(Peer peer, byte[] packet) { }
+        private static void ApplyRemoteHollowPresentation(RemotePresentation state, tk2dBaseSprite body,
+            bool hollow, bool visible) { }
+        private static void ReleaseRemoteHollowPresentation(RemotePresentation state) { }
         private const byte ProtocolRevision = /* REVISION */121, MsgWeaponDescriptorRequest = 0x15;
         private const int PacketSize = 24, Magic = 0x47544d50;
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
@@ -368,6 +376,7 @@ namespace EtgMultiplayer
         private void SendWorldPacket(byte[] data, PeerHandle target) { relays.Add(data); }
         private sealed partial class Peer
         {
+            public bool remoteHollow;
             public int assignedSlot = 1;
             public uint originBinding = 77;
             public float lastRx;

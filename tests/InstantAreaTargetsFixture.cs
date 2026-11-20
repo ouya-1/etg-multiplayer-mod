@@ -158,7 +158,13 @@ public class PlayerStats
     public float bossMultiplier = 3;
     public float GetStatValue(StatType type) { return bossMultiplier; }
 }
-public class Gun : UnityEngine.Object { public int PickupObjectId; }
+public class PunchoutGunController { }
+public class Gun : UnityEngine.Object
+{
+    public int PickupObjectId;
+    public object CurrentOwner;
+    private void DealDamageToEnemiesInArc() { }
+}
 public class ProjectileData { public float damage = 7.25f; }
 public partial class Projectile : BraveBehaviour
 {
@@ -241,6 +247,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         public static EtgMultiplayerPlugin Instance;
+        private PunchoutGunController punchoutDamageController;
         private bool IsClient = true, hosting, sessionStarted = true, settlementPending, settlementFinalized, CheckpointLocalBlocked;
         private byte mySlot = 1;
         private int myFloor = 7, hostFloorCounter = 7;

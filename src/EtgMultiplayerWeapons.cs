@@ -464,6 +464,7 @@ namespace EtgMultiplayer
                     phaseFlags = UpdateOperation(phase, gun, ref localOperationId,
                         ref lastLocalPhase, ref localPhaseStartedAt);
                 }
+                else SlashPhase(PhaseIdle, null);
                 // #225: the second gun is sampled from the object the shooter's own game draws, by
                 // the same rules as the primary (own sprite id/aim/hand/phase, never the primary's
                 // values standing in for it).  CurrentSecondaryGun is the native reading: it is null
@@ -609,7 +610,9 @@ namespace EtgMultiplayer
                 if (gun.CurrentOwner == null && gun.IsPreppedForThrow) return PhaseThrownOut;
                 if (gun.IsPreppedForThrow) return PhaseThrowPrep;
                 if (gun.IsCharging) return PhaseCharge;
-                if (gun.IsReloading) return PhaseReload;
+                if (gun.IsReloading || (gun.IsHeroSword && gun.spriteAnimator != null
+                    && !string.IsNullOrEmpty(gun.reloadAnimation)
+                    && gun.spriteAnimator.IsPlaying(gun.reloadAnimation))) return PhaseReload;
                 if (gun.IsFiring) return PhaseFire;
                 if (gun.DidTransformGunThisFrame) return PhaseTransform;
             }
@@ -664,19 +667,13 @@ namespace EtgMultiplayer
         // projectile (P channel, untouched here, Gun.cs:4617-4620); 574 (HeroSwordDoesntBlank)
         // never captures 0x77.
         //
-        // Protocol: WireProtocol.Revision stays 133 - 7 is a new value on the existing phase
-        // byte, and the only receiver that acts on a phase is `remotePhase == PhaseThrownOut`
-        // (src/EtgMultiplayerWeapons.cs:900-901), so an old peer falls through unchanged.  A
-        // behavioural consumer belongs to #217 and would need its own revision decision.
-        //
         // Semantics: phase 7 is the "legal swing animation window", NOT a damage window - a
         // receiver must not use it for damage.  When the 0.25s latch outlives the clip and the
         // phase falls back to a non-Idle value, the existing UpdateOperation raises the stop
         // bit (bit1) and opens the next operation (bit0); that extra op-id increment is normal
-        // and is supporting evidence only.  A sample with no current gun never reaches this
-        // method, so localSwordAnimWasPlaying is left alone there; the next sword sample still
-        // sees its own edge because the comparison is animator state, not the gun.
+        // and is supporting evidence only.
         private const float SlashLatchSeconds = 0.25f;   // >= HandleSlash's 0.2s window; >= 4 samples at 20Hz
+        private Gun localSwordGun;
         private bool localSwordAnimWasPlaying;
         private float localSlashLatchUntil;
         private bool localSlashUnobservableLogged;
@@ -687,9 +684,17 @@ namespace EtgMultiplayer
         {
             try
             {
-                if (gun == null || !gun.IsHeroSword)
+                if (localSwordGun != gun)
+                {
+                    localSwordGun = gun;
+                    localSwordAnimWasPlaying = false;
+                    localSlashLatchUntil = 0f;
+                }
+                if (gun == null || !gun.IsHeroSword || phase == PhaseReload
+                    || phase == PhaseThrowPrep || phase == PhaseThrownOut)
                 {
                     localSwordAnimWasPlaying = false;
+                    localSlashLatchUntil = 0f;
                     return phase;
                 }
                 tk2dSpriteAnimator anim = gun.spriteAnimator;
@@ -703,6 +708,7 @@ namespace EtgMultiplayer
                             + " anim=" + (anim != null) + " clip=" + (clip == null ? "null" : clip));
                     }
                     localSwordAnimWasPlaying = false;
+                    localSlashLatchUntil = 0f;
                     return phase;
                 }
                 bool playing = anim.IsPlaying(clip);

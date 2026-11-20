@@ -1171,7 +1171,7 @@ namespace EtgMultiplayer
                 Require(probe.Ammo == 1 && probe.Sounds == 1 && probe.Reinitializations == 1
                     && probe.SkippedCollision,
                     "A local projectile stopped running the parent entry's tail.");
-                Require(plugin.clientReflectionDeferredCalls.Count == 0,
+                Require(plugin.clientReflectionPending.Count == 0 && plugin.nativeReflectionCaller == null,
                     "A local entry was recorded as waiting for a grant it never needs.");
             });
             // The two ends must end on the same numbers after an authorized

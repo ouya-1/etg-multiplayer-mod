@@ -57,6 +57,7 @@ $members = @{
         'gunVfxCaptured','gunVfxSpawned','gunVfxFinalSpawned','gunVfxCriticalSpawned',
         'gunVfxReloadSpawned','gunVfxEmptySpawned','gunVfxRetired','gunVfxDropped','gunVfxOverCap',
         'WeaponSecondaryBlockSize','WeaponSecondaryOffset','RemoteSecondarySample','remoteSecondaryGunVisuals','remoteSecondarySamples','scratchSecondaryGunSlots','lastLocalSecondaryGunId','lastLocalSecondaryBaseSprite','lastLocalSecondaryCollectionHash','lastLocalSecondaryContentHash','lastLocalSecondaryClipCount','lastLocalSecondaryPresent','localSecondarySwitches','secondaryPresenceSamples','secondaryFooterMisses','remoteSecondarySamplesReceived','remoteSecondaryRetired','remoteSecondarySpriteFallbacks','remoteSecondaryCollectionMismatches','lastSecondaryPhase','UpdateRemotePrimaryGunVisual','UpdateRemoteSecondaryGunVisual','CreateRemoteSecondaryGunVisual','ApplyRemoteSecondaryGunSprite','DisposeRemoteSecondaryGunVisual','SetRemoteGunVisualsVisible','SetRemoteGunRendererVisible','SlashPhase','localSwordAnimWasPlaying','localSlashUnobservableLogged','localSlashLatchUntil','SlashLatchSeconds',
+        '?localSwordGun',
         # sisyphus 裁定（2026-10-21，#221 窄修）：白名单补本票 charge 消费者成员（仅本票，最小增补）。
         'ChargePoolKey','RemoteChargeLevel','RemoteChargeState','remoteChargeStates','remoteChargePools',
         'scratchChargeSlots','ChargeCloneCapacity','remoteChargeLastAnchorOffset','remoteChargeLastRetire',

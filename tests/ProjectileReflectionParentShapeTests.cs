@@ -318,7 +318,7 @@ namespace EtgMultiplayer
         {
             Console.WriteLine("PARENT_SHAPE_STATE=" + stage
                 + " pending=" + pair.C.clientReflectionPending.Count
-                + " deferred=" + pair.C.clientReflectionDeferredCalls.Count
+                + " deferred=" + pair.C.clientReflectionPending.Count(pending => pending.deferred != null)
                 + " forwarded=" + pair.C.clientReflectionForwarded
                 + " rejected=" + pair.C.clientReflectionRejected
                 + " applied=" + pair.C.clientReflectionApplied

@@ -117,11 +117,6 @@ namespace EtgMultiplayer
         }
 
         private NativeReflectionCallerScope nativeReflectionCaller;
-        // Client parent entries waiting for a grant. They hold real argument
-        // objects, so they are dropped the moment the scope stops being valid.
-        private readonly List<NativeReflectionDeferredCall> clientReflectionDeferredCalls =
-            new List<NativeReflectionDeferredCall>();
-
         private void InstallProjectileReflectionCallerHooks(Harmony harmony)
         {
             Type[] collision = { typeof(SpeculativeRigidbody), typeof(PixelCollider),
@@ -815,15 +810,9 @@ namespace EtgMultiplayer
             // Host: a bracket; the body runs and the native prefix hands out the
             // execution permit.
             if (!client) return true;
-            // Client: still only a bracket. The entry is NOT suppressed here --
-            // a local projectile, an entry that reflects nothing, and every
-            // caller that never touches a host projection must keep their exact
-            // original semantics. What is kept is the exact invocation (method,
-            // instance and the real argument objects), so the one reflection
-            // that does turn out to need the host can leave its whole entry and
-            // be replayed once, inside the granted window. The record lives on
-            // the scope and enters the pending list only if that happens, so a
-            // client shooting local bullets never grows any list.
+            // Client callers retain their exact invocation on the scope. Only a
+            // successfully queued request keeps it alive through its pending record;
+            // a local entry or a refused enqueue leaves no waiting parent behind.
             // ReflectBulletsInRange is the one entry whose own body must run: it
             // returns the number of reflections that really executed, and real
             // callers consume that value in this same stack (Gun.Update pops it,
@@ -953,15 +942,9 @@ namespace EtgMultiplayer
             bool originalRan)
         {
             if (scope.completed) return;
-            // A client scope whose entry was left early has run nothing and
-            // holds no permit: its finalizer must not retire the scope or commit
-            // anything. The scope stays alive until the grant arrives and the
-            // single authorized replay has run.
-            // A client scope whose entry is waiting for its grant -- whether it was
-            // left early at the reflection or deferred whole before the body ran --
-            // has run nothing yet and holds no permit: its finalizer must not retire
-            // the scope or drop the record. The scope stays alive until the grant
-            // arrives and the single authorized replay has run.
+            // Pending requests retain their parent scope. Immediate callers have
+            // already run their shared work; each pending sibling still needs its
+            // own granted reflection and tail before that scope can be released.
             if (scope.clientDeferred && !scope.replayed && scope.deferred != null
                 && scope.deferred.waiting && !scope.deferred.replayed)
             {
@@ -985,11 +968,6 @@ namespace EtgMultiplayer
                 else FinishProjectileReflection(call, !call.failed);
             }
             scope.calls.Clear();
-            // A client scope that ran to its own end never deferred anything:
-            // the record it kept is dropped with it, so the pending list only
-            // ever holds entries whose authorization is genuinely in flight.
-            if (scope.clientDeferred && scope.deferred != null)
-                clientReflectionDeferredCalls.Remove(scope.deferred);
         }
 
         // Keeps one client parent entry whole so it can be replayed after the
@@ -1066,85 +1044,5 @@ namespace EtgMultiplayer
             return null;
         }
 
-        // Publishes an entry that is genuinely waiting for a grant. One record
-        // per entry: a repeat collision inside the same entry cannot queue a
-        // second request, and an entry that never needs the host is never
-        // recorded at all.
-        private void RememberDeferredClientEntry(NativeReflectionDeferredCall deferred)
-        {
-            if (deferred == null || clientReflectionDeferredCalls.Contains(deferred)) return;
-            deferred.waiting = true;
-            clientReflectionDeferredCalls.Add(deferred);
-        }
-
-        // Replays a deferred client parent entry once per projectile, inside that
-        // projectile's granted window. The replayed entry runs its own ReflectBullet
-        // through the same native prefix, so the reflection body and the complete
-        // synchronous tail both execute under the authorization the host granted.
-        // The once-only guard is per projectile, never per grant and never removed:
-        // several projectiles can share one parent entry and each is entitled to its
-        // own single replay, while a repeat grant for the same projectile is refused.
-        private bool ReplayDeferredClientReflection(ClientReflectionPending pending)
-        {
-            NativeReflectionDeferredCall deferred = pending == null ? null : pending.deferred;
-            if (deferred == null || deferred.method == null
-                || !NativeReflectionCallerCurrent(deferred.scope)) return false;
-            if (!deferred.ClaimReplay(pending.projectile)) return false;
-            deferred.replayed = true;
-            deferred.scope.replayed = true;
-            NativeReflectionCallerScope previous = nativeReflectionCaller;
-            NativeReflectionDeferredCall previousReplay = clientReflectionReplaying;
-            try
-            {
-                nativeReflectionCaller = deferred.scope;
-                // The precise token that makes this pass the authorized one. The
-                // entry's own Harmony prefix runs again here, and ReflectBullet
-                // only opens the native body for the entry this token names.
-                // Without it the replayed entry would defer itself a second time
-                // and Invoke would still return normally while nothing ran.
-                clientReflectionReplaying = deferred;
-                // The authorization token itself, scoped to this one deferred call:
-                // it is true only between here and the finally below, so the guard
-                // adaptation can never answer for a call that is not this replay.
-                deferred.authorized = true;
-                // The entry is about to run for the second time, long after the
-                // contact that asked for it. Anything the entry does that is tied
-                // to "this contact" -- arming the engine's collision skip is the
-                // one that matters -- must not happen again here, or the replay
-                // would swallow an unrelated later collision.
-                clientReflectionReplayInProgress = true;
-                // The contact's guard decision is what the host authorized, and it is
-                // re-established at the guard's own call site, not by writing any
-                // field: `condition` is `PassiveReflectItem/Condition` (enum, Int32)
-                // whose only named member is `WhileDodgeRolling = 0`, so forcing it
-                // would mean writing an enum value the game never defines, and the
-                // player's invulnerability is not ours to fake. The guard's second
-                // question -- `tk2dSpriteAnimator.QueryInvulnerabilityFrame` -- is
-                // answered from the recorded contact decision, but only while this
-                // exact deferred call is replaying against the same animator. See
-                // ProjectileReflectionGuardTranspiler / ClientReflectionGuardFrame.
-                deferred.method.Invoke(deferred.instance, deferred.arguments);
-                return true;
-            }
-            catch (TargetInvocationException e)
-            {
-                LogBoth("Deferred client reflection replay failed: "
-                    + (e.InnerException == null ? e.GetType().Name : e.InnerException.GetType().Name));
-                return false;
-            }
-            catch (Exception e)
-            {
-                LogBoth("Deferred client reflection replay failed: " + e.GetType().Name + " " + e.Message);
-                return false;
-            }
-            finally
-            {
-                deferred.authorized = false;
-                clientReflectionReplaying = previousReplay;
-                clientReflectionReplayInProgress = false;
-                nativeReflectionCaller = previous;
-                clientReflectionDeferredCalls.Remove(deferred);
-            }
-        }
     }
 }

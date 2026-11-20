@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Out,
-    [ValidateSet('DualWield', 'Presentation', 'ChargeStats', 'ContinuousMuzzle')][string]$Suite = 'DualWield',
+    [ValidateSet('DualWield', 'Presentation', 'ChargeStats', 'ContinuousMuzzle', 'MeleePhase')][string]$Suite = 'DualWield',
     [string]$NativeModuleSource,
     [string]$ParserDirectory = $PSHOME,
     [ValidateRange(1, 60)][int]$TimeoutSeconds = 60
@@ -111,6 +111,20 @@ if ($Suite -eq 'ContinuousMuzzle') {
         'continuous-null-groups-state-silent', 'continuous-empty-groups-state-silent',
         'continuous-empty-complexes-state-silent'
     )
+}
+if ($Suite -eq 'MeleePhase') {
+    $result.issue = 1323
+    $result.baseline = '1096cf83'
+    $result.boundary = 'Actual complete footer writer/reader and SlashPhase/operation methods. Unity animator, equipment and clock are scalar models from the existing dual-wield fixture. No native input, resource, network or pixel execution.'
+    $expectedChecks = @('melee-idle', 'melee-legal', 'melee-repeat-operation', 'melee-short-tail',
+        'melee-expired', 'melee-same-id-other-gun', 'melee-nonsword-return', 'melee-empty-return',
+        'melee-new-playing-gun-refresh', 'melee-reload', 'melee-throw-prep', 'melee-thrown',
+        'melee-missing-animator-return', 'melee-missing-clip-return', 'melee-next-swing',
+        'melee-native-reload-animation', 'melee-reload-end-clears-latch', 'melee-other-gun-clip-keeps-phase')
+    $expectedFailures = @('melee-same-id-other-gun', 'melee-nonsword-return', 'melee-empty-return',
+        'melee-new-playing-gun-refresh', 'melee-reload', 'melee-throw-prep', 'melee-thrown',
+        'melee-missing-animator-return', 'melee-missing-clip-return',
+        'melee-native-reload-animation', 'melee-reload-end-clears-latch')
 }
 function Read-Source([string]$File, [string]$Revision) {
     if (-not $Revision) { return [IO.File]::ReadAllText((Join-Path $project $File)) }
@@ -230,7 +244,7 @@ try {
         $spans.Add([ordered]@{control='all';file=$result.nativeModuleSource;member='ProjectileModule.GetChargeProjectile';
             line=$nativeMethods[0].GetLocation().GetLineSpan().StartLinePosition.Line + 1})
     }
-    if ($Suite -eq 'DualWield') {
+    if ($Suite -in @('DualWield', 'MeleePhase')) {
         $members = @{
             'EtgMultiplayerWeapons.cs' = @(
                 'NoRemoteGun','WeaponSecondaryBlockSize','WeaponFooterSize','WeaponFooterOffset','WeaponSecondaryOffset','?WeaponMuzzleOverrideOffset',
@@ -245,7 +259,7 @@ try {
                 'descriptorResendAt','localOperationId','?localSecondaryOperationId','lastLocalPhase','lastSecondaryPhase',
                 'gunSwitchedThisSample','localPhaseStartedAt','UpdateOperation','WriteWeaponFooter','IngestWeaponFooter',
                 'WeaponFooterValid','GunPhase','GunStateFlags','GunInHand','SlashPhase','SlashLatchSeconds',
-                'localSwordAnimWasPlaying','localSlashLatchUntil','localSlashUnobservableLogged',
+                'localSwordAnimWasPlaying','localSlashLatchUntil','localSlashUnobservableLogged','?localSwordGun',
                 'LocalFlatColor','CollectionHash','GunContentHash','WeaponOwnerForSlot',
                 'IngestRemoteGunOperation','BeginRemoteGunOperation','CloseRemoteGunReload','ResolveRemoteGunFire',
                 'RemoteGunReloadDuration','StartRemoteReloadCasings','RemoteReloadCasingRoutine','RemoteReloadRoutineCurrent',
@@ -271,6 +285,10 @@ try {
         $fixtures = @($modelPath, $fixturePath)
         $mainType = 'DualWieldOperationTests'
         $controls = @('candidate', 'baseline')
+        if ($Suite -eq 'MeleePhase') {
+            $fixtures += Write-Generated 'MeleePhaseTests.cs' ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'MeleePhaseTests.cs')))
+            $mainType = 'MeleePhaseTests'
+        }
     } else {
         $tokens = $null
         $parseErrors = $null
@@ -322,7 +340,7 @@ try {
         $revision = if ($control -eq 'baseline') { $result.baseline } elseif ($control -eq 'regression') { $result.regression } else { '' }
         $product = Extract-Product $members $control $revision
         $controlFixtures = @($fixtures)
-        if ($Suite -ne 'DualWield') {
+        if ($Suite -notin @('DualWield', 'MeleePhase')) {
             $controlFixtures += Write-Generated "$control-StatsWire.cs" (Read-Source 'src/EtgMultiplayerStatsWire.cs' $revision)
         }
         $exe = Join-Path $Out "$control.exe"
@@ -335,7 +353,7 @@ try {
         $run = Invoke-Recorded "$control-test" $exe @()
         $lines = @(Get-Content -LiteralPath $run.stdout)
         $lines | Write-Host
-        $prefix = if ($Suite -eq 'DualWield') { 'DUAL_WIELD_OPERATION' } elseif ($Suite -eq 'ChargeStats') { 'CHARGE_STATS' } elseif ($Suite -eq 'ContinuousMuzzle') { 'CONTINUOUS_MUZZLE' } else { 'WEAPON' }
+        $prefix = if ($Suite -eq 'MeleePhase') { 'MELEE_PHASE' } elseif ($Suite -eq 'DualWield') { 'DUAL_WIELD_OPERATION' } elseif ($Suite -eq 'ChargeStats') { 'CHARGE_STATS' } elseif ($Suite -eq 'ContinuousMuzzle') { 'CONTINUOUS_MUZZLE' } else { 'WEAPON' }
         $summary = @($lines | Where-Object { $_ -match "^$prefix " })
         if ($summary.Count -ne 1) { throw "$control did not finish." }
         $pattern = if ($Suite -eq 'DualWield') {
@@ -351,7 +369,7 @@ try {
             [int]$match.Groups[1].Value -ne $outcomes.Count -or [int]$match.Groups[2].Value -ne $failures.Count) {
             throw "$control incomplete or erroneous execution."
         }
-        if ($Suite -in @('DualWield', 'ChargeStats', 'ContinuousMuzzle')) {
+        if ($Suite -in @('DualWield', 'ChargeStats', 'ContinuousMuzzle', 'MeleePhase')) {
             $names = @($outcomes | ForEach-Object { $_.Substring(5) })
             if (($Suite -eq 'DualWield' -and [int]$match.Groups[3].Value -ne 0) -or $outcomes.Count -ne $expectedChecks.Count -or
                 @(Compare-Object ($expectedChecks | Sort-Object) ($names | Sort-Object)).Count -ne 0) {

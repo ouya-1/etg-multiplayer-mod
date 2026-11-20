@@ -3,6 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$Out,
     [ValidateSet('Current', 'Baseline')][string]$Control = 'Current',
+    [switch]$CompileOnly,
     [string]$NativeRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled',
     [string]$CoreDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/BepInEx/core',
     [string]$ParserDirectory = $PSHOME,
@@ -60,6 +61,7 @@ $result = [ordered]@{
     outputDirectory = $Out
     sourceMode = $(if ($Control -eq 'Baseline') { 'TRUE_BASELINE_GIT_SHOW' } else { 'CURRENT_WORKTREE_FILES' })
     nativeUnity = $false; window = 'NOT_USED'; compileSuccess = $false; testExit = $null
+    compileOnly = [bool]$CompileOnly
     boundary = 'Actual Harmony chain installer/transpiler on complete native ApplyLinearDamage enemy/player branches; actual HandleDamageCooldown, LineIntersectsAABB/LineIntersectsLine and HasBeenEngaged property/field extracted to TEMP. Selected complete Combat members and ACK dispatch; actual explosion installer/native methods for flag4 regression. CLR Unity objects, scheduler, health effects, transport wrapping/sending, connection admission, player-damage policy and engagement setter side effects are explicit boundaries. Move invokes ApplyLinearDamage reflectively, not physics movement or a product helper. No Unity, physical transport, full plugin build, VFX or complete chain lifecycle claim.'
     baselineAdaptation = 'Same fixture/model/native extraction for both controls. Baseline uses only fixed git-show product sources, original bool callers and explosion installer. Missing chain installer is skipped and asserted as the exact expected failure; no candidate constant helper signature or hook is transplanted.'
     commands = @(); cases = $cases; failures = @(); errors = @(); cleanup = 'NOT_ATTEMPTED'
@@ -136,6 +138,10 @@ try {
     }
     foreach ($file in $selections.Keys) {
         foreach ($piece in (Members (Product $file) "src/$file" 'EtgMultiplayerPlugin' $selections[$file])) { $pieces.Add($piece) }
+    }
+    if ($Control -eq 'Current' -and (Product 'EtgMultiplayerCombat.cs').Contains('EnemyHitNativePlayerKnife')) {
+        foreach ($piece in (Members (Product 'EtgMultiplayerKnifeDamage.cs') 'src/EtgMultiplayerKnifeDamage.cs' `
+            'EtgMultiplayerPlugin' @('EnemyHitNativePlayerKnife'))) { $pieces.Add($piece) }
     }
     foreach ($damageKind in @('LifeOrbBurst', 'InstantEffect')) {
         $constant = 'EnemyHitNativePlayer' + $damageKind
@@ -259,6 +265,8 @@ public static void DoDistortionWave(Vector3 position, float intensity, float rad
     [IO.File]::WriteAllLines((Join-Path $Out 'compile.log'), [string[]]@($emitted.Diagnostics | ForEach-Object { $_.ToString() }))
     $result.compileSuccess = $emitted.Success
     if (-not $emitted.Success) { throw 'Compilation failed; not a behavioral negative control.' }
+    if ($CompileOnly) { $result.status = 'COMPILED_BEHAVIOR_NOT_RUN' }
+    else {
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $exe; $start.WorkingDirectory = $Out; $start.UseShellExecute = $false; $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
@@ -305,6 +313,7 @@ public static void DoDistortionWave(Vector3 position, float intensity, float rad
     } else {
         if ($result.testExit -ne 0 -or $result.failures.Count -ne 0) { throw 'Current fixture failed.' }
         $result.status = 'PASS_OFFLINE_NOT_NATIVE'
+    }
     }
 } catch {
     $failed = $true; $result.status = 'FAIL_EXECUTION_OR_VALIDATION'; $result.error = $_.Exception.Message

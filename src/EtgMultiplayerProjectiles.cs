@@ -265,6 +265,7 @@ namespace EtgMultiplayer
         private void InstallProjectileHooks(Harmony harmony)
         {
             InstallProjectileReflectionHooks(harmony);
+            InstallMeleeBlankHooks(harmony);
             harmony.Patch(typeof(AIBulletBank).GetMethod("CreateProjectileFromBank", new Type[] {
                 typeof(Vector2), typeof(float), typeof(string), typeof(string), typeof(bool), typeof(bool), typeof(bool) }),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyBankProjectileCreated")));
