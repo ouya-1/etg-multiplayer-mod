@@ -4766,7 +4766,7 @@ namespace EtgMultiplayer
         // animation events (bullets, goop, sounds, drops).  Failures are
         // counted and reported at a bounded rate instead of being silently
         // swallowed into a long-lived broken visual.
-        private long enemyBodyFrameInvalid, enemyBodyAnimatorMissing;
+        private long enemyBodyFrameInvalid;
         // Replica presentation counters (why a materialized enemy can still be invisible).
         // "materialized" and "rendered" are different facts: the fixture's hosts-only
         // enemies exist on every client as replicas and are driven every tick, yet the
@@ -4787,7 +4787,6 @@ namespace EtgMultiplayer
         private long replicaBodyResyncs, replicaForceUpdateCleared;
         // 半像素：刚体命中盒按像素取整（`Position.PixelPosition`），小于半像素的偏差对命中与绘制都不可见。
         private const float ReplicaBodyResyncEpsilon = 1f / 32f;
-        private int replicaVisWorst;
         private float enemyBodyDiagAt;
         private readonly HashSet<int> enemyBodyDiagReported = new HashSet<int>();
 
@@ -4911,7 +4910,7 @@ namespace EtgMultiplayer
                         if (liveAnim.ClipFps != st.clipFps) liveAnim.ClipFps = st.clipFps;
                         if (enteringFreeze && liveAnim.CurrentFrame != frameIndex)
                             EnemyChildPlayback.Seek(liveAnim, frameIndex, true);
-                        else if (Mathf.Abs(liveAnim.CurrentFrame - frameIndex) > ReplicaFrameDriftMax
+                        else if (EnemyChildPlayback.Drift(liveAnim.CurrentFrame, frameIndex, clip) > ReplicaFrameDriftMax
                             && Time.unscaledTime - st.replicaFrameNudgeAt >= ReplicaFrameNudgeSeconds)
                         {
                             st.replicaFrameNudgeAt = Time.unscaledTime;
