@@ -16,23 +16,23 @@ namespace EtgMultiplayer
     //
     // 布局（真源就是本文件，tests/EnemyChildAnimatorWireTests.cs 离线复算）：
     //   头 8B：[0..3] magic | [4] 0xD2 | [5] count（1..MaxRecords）| [6] revision | [7] 保留 0
-    //   记录 36B：id u16@0 | slot u8@2 | flags u8@3 | 路径 FNV-1a u32@4（非 0）
+    //   记录 44B：id u16@0 | slot u8@2 | flags u8@3 | 路径 FNV-1a u32@4（非 0）
     //           | clip 名 FNV-1a u32@8（有 clip 时非 0，否则 0）| clip 下标 u16@12 | 帧 u8@14 | 播放代次 u8@15
     //           | 局部位置 x/y/z i16@16/18/20（×16）| rotZ i16@22（度 ×100，折到 ±180）
     //           | scale x/y i16@24/26（×1000）| seq u32@28（逐槽位单调，非 0）| ClipFps f32@32
+    //           | HeightOffGround f32@36 | _EmissivePower f32@40（材质无该属性时为 0）
     //   flags：bit0 有 clip / bit1 可见 / bit2 FlipX / bit3 正在播放 / bit4 有局部变换 / bit5 死亡窗口内
-    //          （身体已经离开活体表，取自死亡表）；bit6 节点在层级中激活 / bit7 保留为 0。没有 clip 时 clip 名、下标、帧都必须为 0；
+    //          （身体已经离开活体表，取自死亡表）；bit6 节点在层级中激活 / bit7 发光材质使用原生覆盖模式。没有 clip 时 clip 名、下标、帧都必须为 0；
     //          没有局部变换时六个变换字段都必须为 0。播放代次在同一 Once 剪辑重新开始时递增，
     //          随心跳保留，丢掉首次重播包也能在下一条状态恢复；不是可靠事件计数。
     public static class EnemyChildAnimatorWire
     {
         public const byte Message = 0xD2;
         public const int HeaderSize = 8;
-        public const int RecordSize = 36;
+        public const int RecordSize = 44;
         public const int MaxRecords = (WireProtocol.MaxInnerPayload - HeaderSize) / RecordSize;
         public const int MaxSlots = 16;
-        public const byte HasClip = 1, Visible = 2, FlipX = 4, Playing = 8, HasTransform = 16, Dying = 32, Active = 64;
-        public const byte FlagMask = HasClip | Visible | FlipX | Playing | HasTransform | Dying | Active;
+        public const byte HasClip = 1, Visible = 2, FlipX = 4, Playing = 8, HasTransform = 16, Dying = 32, Active = 64, EmissiveOverride = 128;
         public const float PositionScale = 16f;
         public const float RotationScale = 100f;
         public const float ScaleScale = 1000f;
@@ -51,6 +51,7 @@ namespace EtgMultiplayer
             public short scaleX, scaleY;
             public uint seq;
             public float clipFps;
+            public float height, emissivePower;
         }
 
         // UTF-16 码元的 FNV-1a 32 位；0 留给「无」，真文本撞到 0 时折到 1，两端一致。
@@ -149,6 +150,8 @@ namespace EtgMultiplayer
                 ProjectileWire.WriteUInt16(data, at + 26, unchecked((ushort)record.scaleY));
                 ProjectileWire.WriteUInt32(data, at + 28, record.seq);
                 ProjectileWire.WriteSingle(data, at + 32, record.clipFps);
+                ProjectileWire.WriteSingle(data, at + 36, record.height);
+                ProjectileWire.WriteSingle(data, at + 40, record.emissivePower);
             }
             return data;
         }
@@ -192,13 +195,16 @@ namespace EtgMultiplayer
             record.scaleY = BitConverter.ToInt16(data, at + 26);
             record.seq = BitConverter.ToUInt32(data, at + 28);
             record.clipFps = ProjectileWire.ReadSingle(data, at + 32);
+            record.height = ProjectileWire.ReadSingle(data, at + 36);
+            record.emissivePower = ProjectileWire.ReadSingle(data, at + 40);
             return true;
         }
 
         public static bool ValidRecord(Record record)
         {
-            if ((record.flags & ~FlagMask) != 0) return false;
             if (float.IsNaN(record.clipFps) || float.IsInfinity(record.clipFps)) return false;
+            if (float.IsNaN(record.height) || float.IsInfinity(record.height)
+                || float.IsNaN(record.emissivePower) || float.IsInfinity(record.emissivePower)) return false;
             if (record.slot >= MaxSlots || record.pathHash == 0u || record.seq == 0u) return false;
             if ((record.flags & HasClip) != 0)
             {

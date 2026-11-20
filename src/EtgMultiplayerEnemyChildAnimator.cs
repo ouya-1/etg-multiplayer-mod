@@ -61,6 +61,9 @@ namespace EtgMultiplayer
             public uint clipHash;
             public ushort clipIndex;
             public float clipFps;
+            public float height, emissivePower;
+            public Material emissiveMaterial, emissiveBaseline;
+            public tk2dBaseSprite.SpriteMaterialOverrideMode originalMaterialMode;
             // #161：上一次真正发出去的帧号。同一 clip 内的相位重置（Once 剪辑播完由主体脚本把
             // 帧号压回 0，再走向末尾）**不是**关键变更，于是要等 15 帧心跳才送达；客机在这段时间
             // 停在旧帧上（native-369p：主机 662811796 回到 0，客机 662811890 才跟上，帧差 12）。
@@ -272,6 +275,7 @@ namespace EtgMultiplayer
                     && slot.transform.IsChildOf(entity.actor.transform)) return true;
                 enemyChildReplicaAnimators.Remove(slot.animator);
                 enemyChildPresentedSprites.Remove(slot.sprite);
+                ReleaseEnemyChildMaterial(slot);
                 slot.bound = false;
             }
             if (entity.actor == null) return false;
@@ -314,11 +318,29 @@ namespace EtgMultiplayer
             if (entity == null) return;
             for (int i = 0; i < entity.slots.Length; i++)
             {
+                ReleaseEnemyChildMaterial(entity.slots[i]);
                 if (!ReferenceEquals(entity.slots[i].animator, null))
                     enemyChildReplicaAnimators.Remove(entity.slots[i].animator);
                 if (!ReferenceEquals(entity.slots[i].sprite, null))
                     enemyChildPresentedSprites.Remove(entity.slots[i].sprite);
             }
+        }
+
+        private static void ReleaseEnemyChildMaterial(EnemyChildSlot slot)
+        {
+            if (slot.emissiveMaterial == null) return;
+            if (slot.sprite != null)
+            {
+                slot.sprite.OverrideMaterialMode = slot.originalMaterialMode;
+                if (slot.sprite.renderer != null && slot.sprite.renderer.sharedMaterial == slot.emissiveMaterial)
+                {
+                    slot.sprite.renderer.sharedMaterial = slot.emissiveBaseline;
+                    if (!slot.sprite.usesOverrideMaterial) slot.sprite.ForceUpdateMaterial();
+                }
+            }
+            UnityEngine.Object.Destroy(slot.emissiveMaterial);
+            slot.emissiveMaterial = null;
+            slot.emissiveBaseline = null;
         }
 
         private void RemoveEnemyChildEntity(ushort id)
@@ -403,7 +425,8 @@ namespace EtgMultiplayer
                 bool rewound = slot.primed && record.clipHash == slot.clipHash
                     && record.clipIndex == slot.clipIndex && record.frame < slot.sentFrameIndex;
                 bool key = !slot.primed || record.clipHash != slot.clipHash || record.clipIndex != slot.clipIndex
-                    || record.flags != slot.flags || record.generation != slot.generation || record.clipFps != slot.clipFps || rewound;
+                    || record.flags != slot.flags || record.generation != slot.generation || record.clipFps != slot.clipFps
+                    || record.height != slot.height || record.emissivePower != slot.emissivePower || rewound;
                 bool moved = record.x != slot.x || record.y != slot.y || record.z != slot.z
                     || record.rotation != slot.rotation || record.scaleX != slot.scaleX || record.scaleY != slot.scaleY;
                 int since = frame - slot.sentFrame;
@@ -442,12 +465,20 @@ namespace EtgMultiplayer
                     ? Array.IndexOf(animator.Library.clips, clip) : -1;
                 record.clipIndex = (ushort)Mathf.Clamp(index, 0, ushort.MaxValue);
                 record.frame = (byte)Mathf.Clamp(EnemyChildPlayback.ReadFrame(animator), 0, Mathf.Min(clip.frames.Length - 1, 255));
-                if (animator.enabled && animator.gameObject.activeInHierarchy && animator.Playing && !animator.Paused)
+                if (animator.enabled && animator.gameObject.activeInHierarchy && animator.Playing && !animator.Paused
+                    && !(clip.frames.Length == 1 && clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once))
                     flags |= EnemyChildAnimatorWire.Playing;
             }
             tk2dBaseSprite sprite = slot.sprite;
             if (slot.transform.gameObject.activeInHierarchy) flags |= EnemyChildAnimatorWire.Active;
             Renderer renderer = sprite.renderer;
+            record.height = sprite.HeightOffGround;
+            Material material = renderer != null ? renderer.sharedMaterial : null;
+            if (material != null && material.HasProperty("_EmissivePower"))
+            {
+                record.emissivePower = material.GetFloat("_EmissivePower");
+                if (sprite.usesOverrideMaterial) flags |= EnemyChildAnimatorWire.EmissiveOverride;
+            }
             if (renderer != null && renderer.enabled && sprite.gameObject.activeInHierarchy)
                 flags |= EnemyChildAnimatorWire.Visible;
             if (sprite.FlipX) flags |= EnemyChildAnimatorWire.FlipX;
@@ -491,6 +522,8 @@ namespace EtgMultiplayer
                 slot.seq = record.seq;
                 slot.sentFrame = frame;
                 slot.clipFps = record.clipFps;
+                slot.height = record.height;
+                slot.emissivePower = record.emissivePower;
                 slot.clipHash = record.clipHash;
                 slot.clipIndex = record.clipIndex;
                 slot.frame = record.frame;
@@ -600,6 +633,9 @@ namespace EtgMultiplayer
                         if (!node.gameObject.activeSelf) node.gameObject.SetActive(true);
                 }
                 else if (slot.transform.gameObject.activeSelf) slot.transform.gameObject.SetActive(false);
+                if ((slot.flags & EnemyChildAnimatorWire.EmissiveOverride) != 0
+                    && (record.flags & EnemyChildAnimatorWire.EmissiveOverride) == 0)
+                    ReleaseEnemyChildMaterial(slot);
                 if ((record.flags & EnemyChildAnimatorWire.HasClip) != 0)
                     result = ApplyEnemyChildClip(slot, record, out clipName);
                 else
@@ -610,6 +646,26 @@ namespace EtgMultiplayer
                     result = "clear";
                 }
                 tk2dBaseSprite sprite = slot.sprite;
+                sprite.HeightOffGround = record.height;
+                if (slot.emissiveMaterial != null
+                    && (sprite.renderer == null || sprite.renderer.sharedMaterial != slot.emissiveMaterial))
+                    ReleaseEnemyChildMaterial(slot);
+                Material material = sprite.renderer != null ? sprite.renderer.sharedMaterial : null;
+                bool emissiveOverride = (record.flags & EnemyChildAnimatorWire.EmissiveOverride) != 0;
+                if (material != null && material.HasProperty("_EmissivePower")
+                    && (material.GetFloat("_EmissivePower") != record.emissivePower
+                        || (emissiveOverride && !sprite.usesOverrideMaterial)))
+                {
+                    if (slot.emissiveMaterial == null)
+                    {
+                        slot.originalMaterialMode = sprite.OverrideMaterialMode;
+                        slot.emissiveBaseline = material;
+                        slot.emissiveMaterial = new Material(material);
+                        sprite.renderer.sharedMaterial = slot.emissiveMaterial;
+                    }
+                    if (emissiveOverride) sprite.usesOverrideMaterial = true;
+                    slot.emissiveMaterial.SetFloat("_EmissivePower", record.emissivePower);
+                }
                 bool visible = (record.flags & EnemyChildAnimatorWire.Visible) != 0;
                 if (sprite.renderer != null && sprite.renderer.enabled != visible) sprite.renderer.enabled = visible;
                 bool flip = (record.flags & EnemyChildAnimatorWire.FlipX) != 0;
@@ -760,6 +816,7 @@ namespace EtgMultiplayer
 
         private void ClearEnemyChildAnimator()
         {
+            foreach (EnemyChildEntity entity in enemyChildEntities.Values) ForgetEnemyChildEntity(entity);
             enemyChildEntities.Clear();
             enemyChildReplicaAnimators.Clear();
             enemyChildPresentedSprites.Clear();

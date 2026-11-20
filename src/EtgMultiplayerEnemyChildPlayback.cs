@@ -23,6 +23,7 @@ namespace EtgMultiplayer
             bool playing, bool restart, ref float nudgeAt, float now)
         {
             frame = Mathf.Clamp(frame, 0, clip.frames.Length - 1);
+            if (clip.frames.Length == 1 && clip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once) playing = false;
             animator.playAutomatically = false;
             animator.deferNextStartClip = true;
             animator.MuteAudio = true;

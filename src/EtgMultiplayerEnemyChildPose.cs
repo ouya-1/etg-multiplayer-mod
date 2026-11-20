@@ -11,14 +11,14 @@ namespace EtgMultiplayer
     //     局部位置）与 `spark`（SimpleSparksDoer.enabled 相位 + 局部位置），上限 MaxRecords
     //     分片、逐实体逐轨道 seq 递增后广播；不改变任何原生动画/AI/伤害链。
     //   * 客机：收到后先 Validate 再逐条应用：vfx 只启用 tk2dSpriteAnimator 并按 clipHash
-    //     反查本端同名 clip 手工贴 clip/frame（换 clip 才 Play，同 clip 内漂移>6 才限流
-    //     SetFrame，口径同 #242 根动画修正）；spark 只写 SimpleSparksDoer.enabled。
+    //     反查本端同名 clip 手工贴 clip/frame（换 clip 才 Play，同 clip 内环距>2 才限流
+    //     SetFrame 并同步播放头，间隔至少 0.2 秒）；spark 只写 SimpleSparksDoer.enabled。
     //     根 0x10 一个字节都不改：本通道是加法型，旧端在三处白名单静默丢弃。
     // 线上布局/量化的真源是 EtgMultiplayerEnemyChildPoseWire；本段只做采样/应用与有界计数。
     public partial class EtgMultiplayerPlugin
     {
         private const float EnemyChildPoseSampleInterval = 0.1f;
-        private const int EnemyChildPoseFrameDriftMax = 6;
+        private const int EnemyChildPoseFrameDriftMax = 2;
         private const float EnemyChildPoseNudgeSeconds = 0.2f;
         private const int EnemyChildPoseMaxViews = 512;
         private const float EnemyChildPoseLogSeconds = 10f;
@@ -342,7 +342,7 @@ namespace EtgMultiplayer
                                     : 0f;
                                 animator.Play(clip, startTime, 0f);
                             }
-                            else if (Mathf.Abs(animator.CurrentFrame - frame) > EnemyChildPoseFrameDriftMax)
+                            else if (EnemyChildPlayback.Drift(animator.CurrentFrame, frame, clip) > EnemyChildPoseFrameDriftMax)
                             {
                                 long key = ((long)record.id << 32) | record.childHash;
                                 float lastNudge;

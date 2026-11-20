@@ -150,6 +150,19 @@ public static class EnemyChildPlaybackTests
             Check(EnemyChildPlayback.Apply(anim, once, 3, true, false, ref at, 5.1f) == "keep", "nudge rate limit holds");
             Check(EnemyChildPlayback.Apply(anim, once, 3, true, false, ref at, 5.3f) == "nudge", "nudge after 0.2 seconds");
             Check(anim.CurrentFrame == 3 && anim.shownFrame == 3 && at == 5.3f, "nudge updates clipTime and timestamp");
+            tk2dSpriteAnimationClip blank = Clip(tk2dSpriteAnimationClip.WrapMode.Once, 1);
+            blank.fps = 100f;
+            anim = new tk2dSpriteAnimator();
+            for (int sample = 0; sample < 120; sample++)
+            {
+                anim.Playing = false;
+                EnemyChildPlayback.Apply(anim, blank, 0, sample % 2 == 0, true, ref at, 6f + sample / 60f);
+            }
+            Check(anim.calls == 1 && anim.Paused && anim.shownFrame == 0, "single Once ignores Playing/restart churn and holds static frame");
+            blank = Clip(tk2dSpriteAnimationClip.WrapMode.Loop, 1);
+            anim = new tk2dSpriteAnimator();
+            EnemyChildPlayback.Apply(anim, blank, 0, true, false, ref at, 9f);
+            Check(anim.Playing && !anim.Paused, "single Loop retains its original playback contract");
             Console.WriteLine("ENEMY_CHILD_PLAYBACK PASS checks=" + checks);
             return 0;
         }
