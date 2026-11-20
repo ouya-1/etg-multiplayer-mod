@@ -22,6 +22,8 @@
 
 小怪/Boss具体缺项和对应链接集中在[PROJECT_STATUS](current/PROJECT_STATUS.md)，不在此复制状态。
 
+- 2026-11-20[近战武器审查](current/melee-audit-20261120.md)：剑、旋转刀、拳套的确定修复、反射无效开销与原生边界。
+
 - 2026-11-20[全部开放票复核](current/open-issue-review-20261120.md)：50票逐项处置、有限修复与配套PR，已有实现、撤误报及未验边界分记。
 - 2026-11-20[Steam卡顿审查](current/steam-stutter-audit-20261120.md)：传输、构包、逐帧展示、Goop、音频与性能工具修复；离线证据和实机缺证分记。
 - #369：[原行量具](current/issue369-raw-tick-evidence-20261101.md)、[同刻帧差](current/issue369-same-tick-verdict-20261031.md)。
