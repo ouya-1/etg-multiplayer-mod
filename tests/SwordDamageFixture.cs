@@ -108,6 +108,7 @@ namespace EtgMultiplayer
         private static void Local(bool deferred, float damage = -1, float force = -1, bool boss = false)
         {
             Pair pair = Setup(); pair.replica.healthHaver.IsBoss = pair.authority.healthHaver.IsBoss = boss;
+            if (boss) pair.player.ActorName = "primaryplayer";
             float nativeDamage = damage > 0 ? damage : 5, nativeForce = force > 0 ? force : 13;
             Require(Near(Hit(pair, damage: damage, force: force), nativeDamage), "native return damage changed");
             float expected = nativeDamage * (boss ? 3 : 1);
@@ -136,12 +137,46 @@ namespace EtgMultiplayer
         private static void NativeControl(bool host)
         {
             Pair pair = Setup(); Instance = host ? pair.host : null;
+            pair.player.ActorName = "primaryplayer";
             pair.authority.healthHaver.IsBoss = true;
             Hit(pair, pair.authority, 7, 23);
             Require(pair.client.sent.Count == 0 && pair.host.sent.Count == 0
                 && Near(pair.authority.healthHaver.currentHealth, 79)
                 && pair.authority.knockbackDoer.calls == 1 && Near(pair.authority.knockbackDoer.force, 23)
                 && string.Join(",", pair.authority.events) == "damage,knockback", "native host or offline semantics changed");
+        }
+        private static void BossSource(bool deferred, bool overridden, string source = null)
+        {
+            Pair native = Setup();
+            if (source != null) native.player.ActorName = source;
+            native.authority.healthHaver.IsBoss = true;
+            Instance = native.host;
+            float damage = overridden ? 7 : 5, force = overridden ? 23 : 13;
+            Require(Near(Hit(native, native.authority, overridden ? damage : -1, overridden ? force : -1), damage),
+                "native host sword return damage changed");
+            Require(native.authority.healthHaver.lastSource == native.player.ActorName
+                && Near(native.authority.healthHaver.currentHealth, 100 - damage)
+                && native.client.sent.Count == 0 && native.host.sent.Count == 0,
+                "nonprimary native Boss source unexpectedly multiplied or queued");
+            Pair client = Setup();
+            if (source != null) client.player.ActorName = source;
+            Require(client.player.ActorName == native.player.ActorName, "host and client source model differs");
+            client.replica.healthHaver.IsBoss = client.authority.healthHaver.IsBoss = true;
+            Require(Near(Hit(client, damage: overridden ? damage : -1, force: overridden ? force : -1), damage),
+                "native client sword return damage changed");
+            Require(client.client.sent.Count == 1, "sword did not queue one damage request");
+            byte[] packet = Packet(client, BitConverter.ToSingle(client.client.sent[0], 16), force);
+            Deliver(client, packet, deferred);
+            Console.WriteLine("SWORD_BOSS_SOURCE source=" + client.player.ActorName + " deferred=" + deferred
+                + " override=" + overridden + " nativeHealth=" + native.authority.healthHaver.currentHealth
+                + " clientHealth=" + client.authority.healthHaver.currentHealth
+                + " wireDamage=" + BitConverter.ToSingle(packet, 16));
+            Require(Near(client.authority.healthHaver.currentHealth, native.authority.healthHaver.currentHealth),
+                "Boss source host/client health mismatch");
+            Landed(client, damage, force);
+            Require(Near(client.authority.knockbackDoer.force, native.authority.knockbackDoer.force)
+                && string.Join(",", native.authority.events) == "damage,knockback", "Boss source native knockback changed");
+            Ack(client, damage, native.authority.healthHaver.currentHealth);
         }
         private static void NonfiniteForce(bool deferred)
         {
@@ -255,6 +290,24 @@ namespace EtgMultiplayer
             Case("negative-native-force", delegate {
                 Pair pair = Setup(); pair.projectile.baseData.force = -7;
                 Hit(pair); Deliver(pair, Packet(pair, force: -7), true); Landed(pair, force: -7);
+            });
+            Case("native-source-boss-default-inline", delegate { BossSource(false, false); });
+            Case("native-source-boss-default-deferred", delegate { BossSource(true, false); });
+            Case("native-source-boss-override-inline", delegate { BossSource(false, true); });
+            Case("native-source-boss-override-deferred", delegate { BossSource(true, true); });
+            Case("nonprimary-source-boss-inline", delegate { BossSource(false, false, "fixture-other-sword-owner"); });
+            Case("nonprimary-source-boss-deferred", delegate { BossSource(true, true, "fixture-other-sword-owner"); });
+            Case("ordinary-native-source-boss", delegate {
+                Pair pair = Setup(); pair.replica.healthHaver.IsBoss = pair.authority.healthHaver.IsBoss = true;
+                pair.replica.healthHaver.ApplyDamage(4, new Vector2(-3, 4), pair.player.ActorName);
+                Require(pair.client.sent.Count == 1, "ordinary native source did not queue");
+                byte[] packet = pair.client.sent[0];
+                Require(packet.Length == 32 && packet[6] == 0 && Near(BitConverter.ToSingle(packet, 16), 12),
+                    "ordinary flag zero Boss behavior changed");
+                Deliver(pair, packet, true);
+                Require(pair.authority.knockbackDoer.calls == 0 && Near(pair.authority.healthHaver.currentHealth, 88),
+                    "ordinary flag zero gained sword behavior");
+                Ack(pair, 12, 88);
             });
         }
         public static int Main()

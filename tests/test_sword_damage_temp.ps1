@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Out,
-    [ValidateSet('Current', 'Baseline')][string]$Control = 'Current',
+    [ValidateSet('Current', 'Baseline', 'BossSourceBaseline')][string]$Control = 'Current',
     [switch]$CompileOnly,
     [string]$ModRevision = '',
     [string]$NativeRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled',
@@ -13,6 +13,8 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $project = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $baseline = '94188764b72726a9d4df7cff355286a4b2a16c35'
+$bossSourceBaseline = '1faed80b77b7344764b598fc571f7ab21e983a5b'
+$productBaseline = if ($Control -eq 'BossSourceBaseline') { $bossSourceBaseline } else { $baseline }
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 if (-not [IO.Path]::IsPathFullyQualified($Out)) { throw 'Out must be absolute.' }
 $Out = [IO.Path]::GetFullPath($Out).TrimEnd('\')
@@ -38,6 +40,10 @@ $cases = @('installer', 'default-inline', 'default-deferred', 'override-inline',
     'retry-inline', 'retry-deferred', 'zero-and-fatal', 'zero-native-force', 'absent-knockback',
     'host-native', 'offline-native', 'ordinary-after-sword', 'legacy-flags', 'session-disabled',
     'complete-packet-shape', 'nonfinite-force-inline', 'nonfinite-force-deferred', 'negative-native-force')
+$sourceCases = @('native-source-boss-default-inline', 'native-source-boss-default-deferred',
+    'native-source-boss-override-inline', 'native-source-boss-override-deferred',
+    'nonprimary-source-boss-inline', 'nonprimary-source-boss-deferred')
+$cases += $sourceCases + @('ordinary-native-source-boss')
 $expectedFailures = @('FAIL installer | sword installer is absent',
     'FAIL complete-packet-shape | real IsCompletePacket accepted a short sword packet',
     'FAIL nonfinite-force-inline | nonfinite sword force reached host damage or queue',
@@ -49,15 +55,22 @@ foreach ($name in @('default-inline', 'default-deferred', 'override-inline', 'ov
 foreach ($name in @('retry-inline', 'retry-deferred', 'zero-and-fatal')) {
     $expectedFailures += "FAIL $name | host sword knockback missing or changed"
 }
+$expectedSourceFailures = @($sourceCases | ForEach-Object { "FAIL $_ | Boss source host/client health mismatch" })
+$expectedNewLegacyFailures = @($sourceCases[0..3] | ForEach-Object { "FAIL $_ | sword force payload missing" }) +
+    @($sourceCases[4..5] | ForEach-Object { "FAIL $_ | sword did not queue one damage request" })
 $result = [ordered]@{
     issue = 1329; status = 'INCOMPLETE'; control = $Control; sourceHead = $null; baseline = $baseline
+    bossSourceBaseline = $bossSourceBaseline; productBaseline = $(if ($Control -eq 'Current') { $null } else { $productBaseline })
     outputDirectory = $Out; compileOnly = [bool]$CompileOnly; compileSuccess = $false; testExit = $null
-    sourceMode = $(if ($Control -eq 'Baseline') { 'TRUE_BASELINE_GIT_SHOW' } else { 'CURRENT_WORKTREE_FILES' })
+    sourceMode = $(if ($Control -ne 'Current') { 'TRUE_BASELINE_GIT_SHOW' } else { 'CURRENT_WORKTREE_FILES' })
     modSource = $null
+    nativeActorName = $null
     nativeUnity = $false; window = 'NOT_USED'
-    boundary = 'Verbatim Gun.DealSwordDamageToEnemy, m_owner, CurrentOwner and native HealthHaver Boss multiplier branch; actual Harmony sword installer, NetworkDamagePrefix, BeforeEnemyDamage, QueueEnemyHit, HandleEnemyHit, deferred drain, retry and ACK. IsCompletePacket initial boundary and MsgEnemyHit section are extracted verbatim from the selected Mod source; unrelated packet cases are excluded. Projectile selection, health sink, knockback sink, Unity and transport are CLR models. Mod installer wiring is not exercised. No game, physical knockback, full plugin build or independent acceptance.'
+    boundary = 'Verbatim PlayerController.Start ActorName assignment only (not full Awake or Start), Gun.DealSwordDamageToEnemy, m_owner, CurrentOwner and native HealthHaver Boss multiplier branch; actual Harmony sword installer, NetworkDamagePrefix, BeforeEnemyDamage, QueueEnemyHit, HandleEnemyHit, deferred drain, retry and ACK. IsCompletePacket initial boundary and MsgEnemyHit section are extracted verbatim from the selected Mod source; unrelated packet cases are excluded. Projectile selection, health sink, knockback sink, Unity and transport are CLR models. Explicit primaryplayer aliases retain old positive controls; fixture-other-sword-owner is synthetic, not a reachable native secondaryplayer claim. Mod installer wiring is not exercised. No game, physical knockback, full plugin build or independent acceptance.'
     baselineAdaptation = 'Fixed 94188764 product members; same native input and models. Missing sword installer is skipped and asserted absent. No candidate implementation transplanted into baseline.'
-    cases = $cases; expectedBaselineFailures = $expectedFailures; commands = @()
+    bossSourceBaselineAdaptation = 'Fixed 1faed80b product including its sword installer; same native input and models. Exact six source health mismatches required; all old cases and ordinary flag zero must pass. No current Combat patch transplanted into baseline.'
+    cases = $cases; expectedBaselineFailures = $expectedFailures; expectedNewLegacyFailures = $expectedNewLegacyFailures
+    expectedBossSourceFailures = $expectedSourceFailures; commands = @()
     failures = @(); errors = @(); cleanup = 'NOT_ATTEMPTED'; error = $null
 }
 function Generated([string]$Name, [string]$Text, [string]$Origin) {
@@ -74,7 +87,7 @@ function Product([string]$Name) {
         return $text -join "`n"
     }
     if ($Control -eq 'Current') { return [IO.File]::ReadAllText((Join-Path $project "src/$Name")) }
-    $text = & git -C $project show "${baseline}:src/$Name"
+    $text = & git -C $project show "${productBaseline}:src/$Name"
     if ($LASTEXITCODE -ne 0) { throw "Missing baseline product: $Name" }
     return $text -join "`n"
 }
@@ -127,7 +140,7 @@ $selections = [ordered]@{
 $failed = $false
 try {
     $result.sourceHead = & git -C $project rev-parse HEAD
-    $result.modSource = if ($Control -eq 'Baseline') { $baseline } else { 'CURRENT_WORKTREE_FILES' }
+    $result.modSource = if ($Control -ne 'Current') { $productBaseline } else { 'CURRENT_WORKTREE_FILES' }
     if ($Control -eq 'Current' -and $ModRevision) {
         $result.modSource = & git -C $project rev-parse --verify "${ModRevision}^{commit}"
         if ($LASTEXITCODE -ne 0) { throw "Cannot resolve ModRevision: $ModRevision" }
@@ -157,12 +170,28 @@ try {
     $sources += Generated 'CombatMembers.cs' ('using System; using System.Collections.Generic; using System.Globalization; using UnityEngine;' +
         'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($pieces -join "`n") + '} }') 'Verbatim product members'
     $sources += Generated 'ProjectileWire.cs' (Product 'EtgMultiplayerProjectileWire.cs') 'Product scalar writer dependency'
-    if ($Control -eq 'Current') {
+    if ($Control -ne 'Baseline') {
         $sources += Generated 'SwordProduct.cs' (Product 'EtgMultiplayerSwordDamage.cs') 'Complete candidate sword product'
     }
     foreach ($name in @('SwordDamageStubs.cs', 'SwordDamageFixture.cs')) {
         $sources += Generated $name ([IO.File]::ReadAllText((Join-Path $PSScriptRoot $name))) 'Fixture model and scenarios'
     }
+    $nativePath = Join-Path $NativeRoot 'PlayerController.cs'
+    $native = [IO.File]::ReadAllText($nativePath)
+    $startMethod = @((Root $native $nativePath).DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+            $_.Identifier.ValueText -ceq 'Start' -and $_.Parent.Identifier.ValueText -ceq 'PlayerController'
+    })
+    if ($startMethod.Count -ne 1) { throw 'Expected one native PlayerController.Start.' }
+    $assignment = @($startMethod[0].Body.Statements | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and
+            $_.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax] -and
+            $_.Expression.Left.ToString() -ceq 'ActorName'
+    })
+    if ($assignment.Count -ne 1) { throw 'Expected one native Start ActorName assignment.' }
+    $result.nativeActorName = $assignment[0].Expression.Right.Token.ValueText
+    $sources += Generated 'NativePlayerActorName.cs' ('public partial class PlayerController { private void InitializeNativeActorName() {' +
+        (Span $native $nativePath $assignment[0] 'PlayerController.Start-ActorName-assignment') + '} }') 'Verbatim native Start ActorName assignment only'
     $nativePath = Join-Path $NativeRoot 'Gun.cs'
     $pieces = Members ([IO.File]::ReadAllText($nativePath)) $nativePath 'Gun' @('m_owner', 'CurrentOwner', 'DealSwordDamageToEnemy')
     $sources += Generated 'NativeGun.cs' ('using UnityEngine; public partial class Gun {' + ($pieces -join "`n") + '}') 'Verbatim native sword method and owner'
@@ -236,8 +265,9 @@ try {
             $counts[1] -ne $result.failures.Count -or $counts[2] -ne $result.errors.Count -or $counts[2] -ne 0) {
             throw 'Incomplete cases or unexpected runtime error; not a negative control.'
         }
-        if ($Control -eq 'Baseline') {
-            if ($result.testExit -ne 1 -or @(Compare-Object ($expectedFailures | Sort-Object) ($result.failures | Sort-Object) -CaseSensitive).Count -ne 0) {
+        if ($Control -ne 'Current') {
+            $expected = if ($Control -eq 'Baseline') { $expectedFailures + $expectedNewLegacyFailures } else { $expectedSourceFailures }
+            if ($result.testExit -ne 1 -or @(Compare-Object ($expected | Sort-Object) ($result.failures | Sort-Object) -CaseSensitive).Count -ne 0) {
                 throw 'Baseline did not produce exact expected failures and passing controls.'
             }
             $result.status = 'EXPECTED_PRODUCT_REGRESSION'

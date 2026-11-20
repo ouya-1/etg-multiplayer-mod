@@ -27,7 +27,7 @@ namespace UnityEngine
 }
 public class GameActor : UnityEngine.Object
 {
-    public string ActorName = "primaryplayer";
+    public string ActorName;
     public HealthHaver healthHaver;
     public KnockbackDoer knockbackDoer;
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
@@ -35,10 +35,11 @@ public class GameActor : UnityEngine.Object
     public readonly List<string> events = new List<string>();
 }
 public class AIActor : GameActor { public bool IsNormalEnemy = true, IsGone, HasBeenEngaged = true; }
-public class PlayerController : GameActor
+public partial class PlayerController : GameActor
 {
     public PlayerStats stats = new PlayerStats();
     public Gun CurrentGun;
+    public PlayerController() { InitializeNativeActorName(); }
 }
 public class PlayerStats
 {
