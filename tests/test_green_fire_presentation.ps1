@@ -58,6 +58,8 @@ foreach ($name in @('StatusIdentifiers', 'OverrideColorSourcesField', 'ExtantStu
     if ($members.Count -ne 1) { throw "Field extraction mismatch: $name" }
     $pieces.Add($members[0].Value)
 }
+$statusBits = [regex]::Matches($body, '(?ms)^        private static readonly byte\[\] StatusBits =\s*[^;]+;')
+if ($statusBits.Count -eq 1) { $pieces.Add($statusBits[0].Value) }
 $pieces.Add('}')
 $extracted = Join-Path $output 'GreenFireProductMethods.cs'
 $executable = Join-Path $output 'GreenFirePresentationTests.exe'
