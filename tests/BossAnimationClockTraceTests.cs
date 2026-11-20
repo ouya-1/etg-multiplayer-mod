@@ -9,6 +9,15 @@ namespace UnityEngine
     {
         public string name;
         public bool destroyed;
+        public static bool operator ==(Object left, Object right)
+        {
+            bool leftNull = ReferenceEquals(left, null) || left.destroyed;
+            bool rightNull = ReferenceEquals(right, null) || right.destroyed;
+            return leftNull || rightNull ? leftNull == rightNull : ReferenceEquals(left, right);
+        }
+        public static bool operator !=(Object left, Object right) { return !(left == right); }
+        public override bool Equals(object other) { return ReferenceEquals(this, other); }
+        public override int GetHashCode() { return base.GetHashCode(); }
         public int GetInstanceID() { return GetHashCode(); }
         public static void Destroy(Object value) { value.destroyed = true; }
     }
@@ -23,6 +32,7 @@ namespace UnityEngine
         private readonly Dictionary<Type, object> components = new Dictionary<Type, object>();
         public Transform transform;
         public bool activeInHierarchy = true;
+        public bool pooled;
         public int scans, componentReads;
         public GameObject(string value) { name = value; transform = Add(new Transform()); }
         public T Add<T>(T component) where T : Component
@@ -81,6 +91,9 @@ public class BroController : Component
 {
     public GameObject enrageVfx, overheadVfx;
     public Transform enrageVfxTransform;
+    public bool m_isEnraged;
+    public GameObject m_overheadVfxInstance;
+    public float m_overheadVfxTimer;
 }
 public class tk2dBaseSprite : Component
 {
@@ -88,20 +101,83 @@ public class tk2dBaseSprite : Component
     public Renderer renderer = new Renderer();
     public void AttachRenderer(tk2dBaseSprite sprite) { }
 }
-public class tk2dSpriteAnimationClip { public string name; }
+public class tk2dSpriteAnimationClip
+{
+    public enum WrapMode { Loop, LoopSection, Once }
+    public string name;
+    public float fps = 10f;
+    public object[] frames;
+    public int loopStart;
+    public WrapMode wrapMode;
+    public float BaseClipLength { get { return frames.Length / fps; } }
+}
 public class tk2dSpriteAnimation { public tk2dSpriteAnimationClip[] clips; }
 public class tk2dSpriteAnimator : Component
 {
     public bool MuteAudio;
     public bool enabled = true;
+    public bool Playing = true;
     public tk2dSpriteAnimationClip CurrentClip;
     public tk2dSpriteAnimation Library;
     public int endCalls, frameReads;
     public string ended;
-    public int CurrentFrame { get { frameReads++; return 2; } }
-    public float ClipTimeSeconds { get { return .2f; } }
-    public bool IsPlaying(string clip) { return CurrentClip != null && CurrentClip.name == clip; }
-    public void PlayAndDestroyObject(string clip) { endCalls++; ended = clip; }
+    private Action onDestroy;
+    public bool deferNextStartClip;
+    public int VisibleFrame;
+    public float clipTime = 2f;
+    public float ClipTimeSeconds
+    {
+        get { return clipTime / (CurrentClip == null ? 10f : CurrentClip.fps); }
+        set { clipTime = value * (CurrentClip == null ? 10f : CurrentClip.fps); }
+    }
+    public int CurrentFrame
+    {
+        get
+        {
+            frameReads++;
+            if (CurrentClip == null || CurrentClip.frames == null) return 2;
+            int frame = (int)(ClipTimeSeconds * CurrentClip.fps);
+            if (CurrentClip.wrapMode == tk2dSpriteAnimationClip.WrapMode.LoopSection && frame >= CurrentClip.loopStart)
+                return CurrentClip.loopStart + (frame - CurrentClip.loopStart) % (CurrentClip.frames.Length - CurrentClip.loopStart);
+            return Math.Min(frame, CurrentClip.frames.Length - 1);
+        }
+    }
+    public tk2dSpriteAnimationClip GetClipByName(string name)
+    {
+        if (Library != null) foreach (var clip in Library.clips) if (clip.name == name) return clip;
+        return null;
+    }
+    public void Play(tk2dSpriteAnimationClip clip, float time, float fps, bool skipEvents = false)
+    {
+        if (time == 0f && CurrentClip == clip && Playing) return;
+        Playing = true;
+        CurrentClip = clip; ClipTimeSeconds = time;
+        if (clip.frames != null) VisibleFrame = (int)clipTime % clip.frames.Length;
+    }
+    public void SetFrame(int frame, bool triggerEvent) { VisibleFrame = frame % CurrentClip.frames.Length; }
+    public void Start()
+    {
+        if (!deferNextStartClip && Library != null && CurrentClip != Library.clips[0])
+            Play(Library.clips[0], 0f, Library.clips[0].fps);
+        deferNextStartClip = false;
+    }
+    public void Stop() { Playing = false; }
+    public bool IsPlaying(string clip) { return Playing && CurrentClip != null && CurrentClip.name == clip; }
+    public void PlayAndDestroyObject(string clip, Action onDestroy = null)
+    { endCalls++; ended = clip; this.onDestroy = onDestroy; CurrentClip = GetClipByName(clip); ClipTimeSeconds = 0f; Playing = true; }
+    public void UpdateAnimation(float deltaTime)
+    {
+        if (!Playing) return;
+        ClipTimeSeconds += deltaTime;
+        if (CurrentClip != null && CurrentClip.frames != null) VisibleFrame = CurrentFrame;
+        if (CurrentClip != null && CurrentClip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once
+            && ClipTimeSeconds >= CurrentClip.BaseClipLength && endCalls > 0)
+        {
+            Playing = false;
+            if (onDestroy != null) onDestroy();
+            SpawnManager.Despawn(gameObject);
+        }
+    }
 }
 public class DirectionalAnimation
 {
@@ -147,7 +223,13 @@ public class AIActor : Component
     public int effectCalls;
     public GameObject lastEffect;
     public GameObject PlayEffectOnActor(GameObject prefab, Vector3 offset, bool attached, bool middle)
-    { effectCalls++; lastEffect = new GameObject("face"); lastEffect.Add(new tk2dSpriteAnimator()); return lastEffect; }
+    {
+        effectCalls++; lastEffect = new GameObject("face");
+        tk2dSpriteAnimator source = prefab.GetComponent<tk2dSpriteAnimator>();
+        lastEffect.Add(new tk2dSpriteAnimator { Library = source == null ? null : source.Library,
+            CurrentClip = source == null ? null : source.CurrentClip, ClipTimeSeconds = 0f });
+        return lastEffect;
+    }
 }
 public class AIShooter { public Gun CurrentGun; }
 public class Gun { public tk2dBaseSprite sprite; }
@@ -156,16 +238,31 @@ public static class SpawnManager
     public static int despawns;
     public static GameObject SpawnVFX(GameObject prefab, Vector3 position, Quaternion rotation)
     { GameObject result = new GameObject("aura"); result.Add(new tk2dBaseSprite()); return result; }
-    public static void Despawn(GameObject instance) { despawns++; instance.destroyed = true; }
+    public static void Despawn(GameObject instance)
+    {
+        despawns++;
+        if (instance.pooled)
+        {
+            tk2dSpriteAnimator animator = instance.GetComponent<tk2dSpriteAnimator>();
+            if (animator != null) animator.Stop();
+            instance.activeInHierarchy = false;
+        }
+        else instance.destroyed = true;
+    }
 }
 namespace EtgMultiplayer
 {
-    public static class AccessTools { public static FieldInfo Field(Type type, string name) { return null; } }
+    public static class AccessTools
+    {
+        public static FieldInfo Field(Type type, string name)
+        { return type.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic); }
+    }
     public static class WireProtocol { public const uint Magic = 0x4d475445; }
     public static class BossChildrenWire
     {
         public static uint Key(string name) { return name == "fire" ? 1u : name == "dive" ? 2u : 99u; }
     }
+#if !TWINS_ENRAGE
     public partial class EtgMultiplayerPlugin
     {
         private const byte ProtocolRevision = 255;
@@ -207,9 +304,15 @@ namespace EtgMultiplayer
             Time.unscaledTime = 10f; BraveTime.DeltaTime = 0f;
             EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
             AIActor actor = Actor();
-            actor.gameObject.Add(new BroController { enrageVfx = new GameObject("aura-prefab"), overheadVfx = new GameObject("face-prefab"), enrageVfxTransform = actor.transform });
+            var facePrefab = new GameObject("face-prefab");
+            var hold = new tk2dSpriteAnimationClip { name = "rage_face_vfx", frames = new object[11], fps = 11f,
+                wrapMode = tk2dSpriteAnimationClip.WrapMode.LoopSection, loopStart = 9 };
+            var exit = new tk2dSpriteAnimationClip { name = "rage_face_vfx_out", frames = new object[5], fps = 12f,
+                wrapMode = tk2dSpriteAnimationClip.WrapMode.Once };
+            facePrefab.Add(new tk2dSpriteAnimator { CurrentClip = hold, Library = new tk2dSpriteAnimation { clips = new[] { hold, exit } } });
+            actor.gameObject.Add(new BroController { enrageVfx = new GameObject("aura-prefab"), overheadVfx = facePrefab, enrageVfxTransform = actor.transform });
             plugin.enemyStates[1] = new EnemyState { actor = actor };
-            plugin.HandleBossActorVisual(BossActorVisualWire.Build(1, true, 1, 1, ProtocolRevision));
+            plugin.HandleBossActorVisual(BossActorVisualWire.Build(1, true, 1, 1, ProtocolRevision, 1, 0f, 0f));
             plugin.TickClientBossActorVisuals();
             return plugin;
         }
@@ -226,7 +329,7 @@ namespace EtgMultiplayer
             paused.Advance(1f, .5f); paused.Advance(1f, .5f); paused.Advance(1f, .5f);
             Check(paused.bossActorVisuals[1].overhead == face, "slow motion preserves strict 1.5 game second threshold");
             paused.Advance(.1f, .01f);
-            Check(paused.bossActorVisuals[1].overhead == null && face.GetComponent<tk2dSpriteAnimator>().ended == "rage_face_vfx_out", "face exits after more than 1.5 game seconds");
+            Check(face.GetComponent<tk2dSpriteAnimator>().ended == "rage_face_vfx_out", "face exits after more than 1.5 game seconds");
             paused.Advance(5f, 5f);
             paused.HandleBossActorVisual(BossActorVisualWire.Build(1, true, 1, 2, ProtocolRevision));
             paused.Advance(0f, 0f);
@@ -234,7 +337,7 @@ namespace EtgMultiplayer
             Check(paused.bossActorVisuals[1].body == aura && !aura.destroyed, "body aura survives face exit");
             paused.HandleBossActorVisual(BossActorVisualWire.Build(1, false, 1, 3, ProtocolRevision));
             Check(aura.destroyed && !paused.bossActorVisuals[1].active, "deactivation despawns aura");
-            paused.HandleBossActorVisual(BossActorVisualWire.Build(1, true, 1, 4, ProtocolRevision));
+            paused.HandleBossActorVisual(BossActorVisualWire.Build(1, true, 1, 4, ProtocolRevision, 1, 0f, 0f));
             paused.Advance(.5f, .5f);
             Check(paused.bossActorVisuals[1].overhead != null, "new activation resets timer");
             paused.ClearBossActorVisuals();
@@ -243,12 +346,12 @@ namespace EtgMultiplayer
             normal.Advance(.5f, .5f); normal.Advance(.5f, .5f); normal.Advance(.5f, .5f);
             Check(normal.bossActorVisuals[1].overhead != null, "normal speed retains face at exact threshold");
             normal.Advance(.01f, .01f);
-            Check(normal.bossActorVisuals[1].overhead == null, "normal speed retires face beyond threshold");
+            Check(normal.bossActorVisuals[1].overhead.GetComponent<tk2dSpriteAnimator>().endCalls == 1, "normal speed starts face exit beyond threshold");
             EtgMultiplayerPlugin slow = Boss();
             for (int frame = 0; frame < 6; frame++) slow.Advance(1f, .25f);
             Check(slow.bossActorVisuals[1].overhead != null, "slow motion alone preserves face after six wall seconds and 1.5 game seconds");
             slow.Advance(.1f, .025f);
-            Check(slow.bossActorVisuals[1].overhead == null, "slow motion alone retires face beyond game threshold");
+            Check(slow.bossActorVisuals[1].overhead.GetComponent<tk2dSpriteAnimator>().endCalls == 1, "slow motion alone starts face exit beyond game threshold");
             EtgMultiplayerPlugin removed = Boss();
             GameObject removedFace = removed.bossActorVisuals[1].overhead;
             removed.enemyStates.Clear(); removed.Advance(0f, 0f);
@@ -335,4 +438,5 @@ namespace EtgMultiplayer
             return failures == 0 ? 0 : 1;
         }
     }
+#endif
 }

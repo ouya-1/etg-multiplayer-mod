@@ -13,6 +13,10 @@ namespace EtgMultiplayer
         // no heal, attack probabilities, movement speed, damage or native enrage coroutine.
         private static readonly FieldInfo BroEnrageActiveField = AccessTools.Field(
             typeof(BroController), "m_isEnraged");
+        private static readonly FieldInfo BroOverheadInstanceField = AccessTools.Field(
+            typeof(BroController), "m_overheadVfxInstance");
+        private static readonly FieldInfo BroOverheadTimerField = AccessTools.Field(
+            typeof(BroController), "m_overheadVfxTimer");
 
         private sealed class BossActorVisualState
         {
@@ -23,6 +27,11 @@ namespace EtgMultiplayer
             public GameObject overhead;
             public float overheadElapsed;
             public bool overheadPlayed;
+            public byte overheadPhase;
+            public float overheadClipTime;
+            public bool overheadDirty, overheadOut;
+            public bool actorBound;
+            public GameObject sampledOverhead;
         }
 
         private readonly Dictionary<int, BossActorVisualState> bossActorVisuals =
@@ -40,7 +49,14 @@ namespace EtgMultiplayer
                 BroController bro = actor.GetComponent<BroController>();
                 if (bro == null) continue;
                 bool active = false;
-                try { active = BroEnrageActiveField != null && (bool)BroEnrageActiveField.GetValue(bro); }
+                GameObject overhead = null;
+                float elapsed = 0f;
+                try
+                {
+                    active = BroEnrageActiveField != null && (bool)BroEnrageActiveField.GetValue(bro);
+                    overhead = BroOverheadInstanceField.GetValue(bro) as GameObject;
+                    elapsed = (float)BroOverheadTimerField.GetValue(bro);
+                }
                 catch (Exception) { }
                 BossActorVisualState state;
                 if (!bossActorVisuals.TryGetValue(pair.Key, out state))
@@ -49,16 +65,41 @@ namespace EtgMultiplayer
                     bossActorVisuals[pair.Key] = state;
                     state.nextSendAt = 0f;
                 }
-                if (state.active != active)
+                if (overhead != null) state.sampledOverhead = overhead;
+                if (!active) state.sampledOverhead = null;
+                byte phase = BossActorVisualWire.FaceNone;
+                float clipTime = 0f;
+                if (state.sampledOverhead != null && state.sampledOverhead.activeInHierarchy)
+                {
+                    tk2dSpriteAnimator animator = state.sampledOverhead.GetComponent<tk2dSpriteAnimator>();
+                    if (animator != null && animator.Playing && animator.CurrentClip != null)
+                    {
+                        if (animator.CurrentClip.name == "rage_face_vfx_out")
+                            phase = BossActorVisualWire.FaceOut;
+                        else if (overhead != null && animator.CurrentClip.name == "rage_face_vfx")
+                            phase = BossActorVisualWire.FaceHold;
+                        if (phase != BossActorVisualWire.FaceNone) clipTime = animator.ClipTimeSeconds;
+                    }
+                }
+                if (phase == BossActorVisualWire.FaceNone)
+                {
+                    elapsed = 0f;
+                    state.sampledOverhead = null;
+                }
+                bool transition = state.active != active || state.overheadPhase != phase;
+                if (!transition && Time.unscaledTime < state.nextSendAt) continue;
+                if (transition || state.overheadElapsed != elapsed || state.overheadClipTime != clipTime)
                 {
                     state.active = active;
-                    state.nextSendAt = 0f;
+                    state.overheadPhase = phase;
+                    state.overheadElapsed = elapsed;
+                    state.overheadClipTime = clipTime;
                     if (++state.sequence == 0) state.sequence++;
                 }
-                if (state.sequence == 0 || Time.unscaledTime < state.nextSendAt) continue;
+                if (state.sequence == 0) continue;
                 state.nextSendAt = Time.unscaledTime + (active ? 0.5f : 2f);
                 byte[] packet = BossActorVisualWire.Build(BossActorVisualWire.BroEnrage,
-                    active, (ushort)pair.Key, state.sequence, ProtocolRevision);
+                    active, (ushort)pair.Key, state.sequence, ProtocolRevision, phase, elapsed, clipTime);
                 if (BroadcastWorldPacket(packet)) bossActorVisualSent++;
                 if (active) LogBoth("BOSS-ACTOR-VISUAL tx id=" + pair.Key + " seq=" + state.sequence
                     + " sent=" + bossActorVisualSent);
@@ -79,6 +120,16 @@ namespace EtgMultiplayer
             if (state.sequence != 0 && (int)(sequence - state.sequence) <= 0) return;
             state.sequence = sequence;
             state.active = BossActorVisualWire.IsActive(data);
+            byte phase = BossActorVisualWire.ReadFacePhase(data);
+            if (state.overhead == null && phase != BossActorVisualWire.FaceNone)
+            {
+                state.overheadPlayed = false;
+                state.overheadOut = false;
+            }
+            state.overheadPhase = phase;
+            state.overheadElapsed = BossActorVisualWire.ReadFaceElapsed(data);
+            state.overheadClipTime = BossActorVisualWire.ReadFaceClipTime(data);
+            state.overheadDirty = true;
             bossActorVisualReceived++;
             if (state.active) LogBoth("BOSS-ACTOR-VISUAL rx id=" + id + " seq=" + sequence
                 + " received=" + bossActorVisualReceived);
@@ -92,10 +143,24 @@ namespace EtgMultiplayer
             {
                 int id = pair.Key;
                 BossActorVisualState state = pair.Value;
+                bool updateOverhead = state.overheadDirty;
+                state.overheadDirty = false;
+                if (state.active && state.overheadPhase != BossActorVisualWire.FaceNone && !updateOverhead)
+                {
+                    state.overheadElapsed += BraveTime.DeltaTime;
+                    state.overheadClipTime += BraveTime.DeltaTime;
+                    if (state.overheadPhase == BossActorVisualWire.FaceHold && state.overheadElapsed > 1.5f)
+                    {
+                        state.overheadPhase = BossActorVisualWire.FaceOut;
+                        state.overheadClipTime = 0f;
+                        updateOverhead = true;
+                    }
+                }
                 EnemyState enemy;
                 if (!state.active || !enemyStates.TryGetValue(id, out enemy)
                     || enemy == null || enemy.actor == null)
                 {
+                    if (!state.actorBound && state.active) continue;
                     if (state.body != null || state.overhead != null || state.active) DropBossActorVisualObjects(state);
                     // A remove can arrive before this tick. Do not keep a stale entry that could
                     // affect a later entity reusing the same id.
@@ -107,6 +172,7 @@ namespace EtgMultiplayer
                     continue;
                 }
                 AIActor actor = enemy.actor;
+                state.actorBound = true;
                 BroController bro = actor.GetComponent<BroController>();
                 if (bro == null) continue;
                 try
@@ -128,25 +194,55 @@ namespace EtgMultiplayer
                         }
                         else if (instance != null) UnityEngine.Object.Destroy(instance);
                     }
-                    if (state.overhead == null && !state.overheadPlayed && bro.overheadVfx != null)
+                    if (state.overheadPhase == BossActorVisualWire.FaceOut && !state.overheadPlayed && bro.overheadVfx != null)
+                    {
+                        tk2dSpriteAnimator prefabAnimator = bro.overheadVfx.GetComponent<tk2dSpriteAnimator>();
+                        tk2dSpriteAnimationClip outClip = prefabAnimator.GetClipByName("rage_face_vfx_out");
+                        if (state.overheadClipTime >= outClip.BaseClipLength)
+                            state.overheadPhase = BossActorVisualWire.FaceNone;
+                    }
+                    if (state.overheadPhase == BossActorVisualWire.FaceNone
+                        || state.overheadOut && state.overheadPhase != BossActorVisualWire.FaceOut)
+                    {
+                        if (state.overhead != null) UnityEngine.Object.Destroy(state.overhead);
+                        state.overhead = null;
+                        state.overheadOut = false;
+                        state.overheadPlayed = false;
+                    }
+                    if (state.overheadPhase != BossActorVisualWire.FaceNone
+                        && state.overhead == null && !state.overheadPlayed && bro.overheadVfx != null)
                     {
                         state.overhead = actor.PlayEffectOnActor(bro.overheadVfx,
                             new Vector3(0f, 1.375f, 0f), true, true);
-                        state.overheadElapsed = 0f;
                         state.overheadPlayed = true;
+                        updateOverhead = true;
                         bossActorVisualOverheadSpawned++;
                         LogBoth("BOSS-ACTOR-VISUAL overhead id=" + id + " instance="
                             + (state.overhead == null ? 0 : state.overhead.GetInstanceID()));
                     }
-                    // Native BroController.Update retires the overhead face after 1.5 seconds.
-                    // The body aura remains for the rest of the enraged survivor's life.
-                    state.overheadElapsed += BraveTime.DeltaTime;
-                    if (state.overhead != null && state.overheadElapsed > 1.5f)
+                    if (state.overhead != null && updateOverhead)
                     {
                         tk2dSpriteAnimator animator = state.overhead.GetComponent<tk2dSpriteAnimator>();
-                        if (animator != null) animator.PlayAndDestroyObject("rage_face_vfx_out");
+                        if (animator != null)
+                        {
+                            string clipName = state.overheadPhase == BossActorVisualWire.FaceOut
+                                ? "rage_face_vfx_out" : "rage_face_vfx";
+                            if (state.overheadPhase == BossActorVisualWire.FaceOut && !state.overheadOut)
+                            {
+                                animator.PlayAndDestroyObject(clipName, delegate
+                                {
+                                    state.overhead = null;
+                                    state.overheadOut = false;
+                                });
+                                state.overheadOut = true;
+                            }
+                            tk2dSpriteAnimationClip clip = animator.GetClipByName(clipName);
+                            animator.deferNextStartClip = true;
+                            animator.Play(clip, 0f, clip.fps, true);
+                            animator.clipTime = state.overheadClipTime * clip.fps;
+                            animator.SetFrame(animator.CurrentFrame, false);
+                        }
                         else UnityEngine.Object.Destroy(state.overhead);
-                        state.overhead = null;
                     }
                 }
                 catch (Exception error)
@@ -168,6 +264,8 @@ namespace EtgMultiplayer
             state.body = null;
             state.overhead = null;
             state.overheadPlayed = false;
+            state.overheadOut = false;
+            state.overheadPhase = BossActorVisualWire.FaceNone;
             state.active = false;
         }
 

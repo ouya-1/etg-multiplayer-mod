@@ -6,15 +6,20 @@ namespace EtgMultiplayer
     // inferred from the body clip. The first kind is BroController's persistent enrage VFX;
     // this is deliberately not a health, movement or behavior command.
     // [0..3] magic | [4] 0xD0 | [5] kind | [6] flags | [7] revision
-    // [8..9] enemy id | [10..13] per-entity sequence | [14..15] reserved zero.
+    // [8..9] enemy id | [10..13] per-entity sequence | [14] face phase | [15] reserved zero
+    // [16..19] native face elapsed | [20..23] actual face clip time in seconds.
     public static class BossActorVisualWire
     {
         public const byte Message = 0xD0;
         public const byte BroEnrage = 1;
         public const byte Active = 1;
-        public const int Size = 16;
+        public const byte FaceNone = 0;
+        public const byte FaceHold = 1;
+        public const byte FaceOut = 2;
+        public const int Size = 24;
 
-        public static byte[] Build(byte kind, bool active, ushort id, uint sequence, byte revision)
+        public static byte[] Build(byte kind, bool active, ushort id, uint sequence, byte revision,
+            byte facePhase = FaceNone, float faceElapsed = 0f, float faceClipTime = 0f)
         {
             byte[] data = new byte[Size];
             Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, data, 0, 4);
@@ -24,22 +29,33 @@ namespace EtgMultiplayer
             data[7] = revision;
             Array.Copy(BitConverter.GetBytes(id), 0, data, 8, 2);
             Array.Copy(BitConverter.GetBytes(sequence), 0, data, 10, 4);
+            data[14] = facePhase;
+            Array.Copy(BitConverter.GetBytes(faceElapsed), 0, data, 16, 4);
+            Array.Copy(BitConverter.GetBytes(faceClipTime), 0, data, 20, 4);
             return data;
         }
 
         public static bool Valid(byte[] data, byte revision)
         {
-            return data != null && data.Length == Size
+            if (!(data != null && data.Length == Size
                 && BitConverter.ToUInt32(data, 0) == WireProtocol.Magic
                 && data[4] == Message && data[5] == BroEnrage && (data[6] & ~Active) == 0
                 // Id 0 is a valid enemy id (`EntityIdAllocator`: ids start at 0 and 0 is never a
                 // sentinel), so only the sequence must be nonzero here.
                 && data[7] == revision && BitConverter.ToUInt32(data, 10) != 0
-                && data[14] == 0 && data[15] == 0;
+                && data[14] <= FaceOut && data[15] == 0)) return false;
+            float elapsed = ReadFaceElapsed(data);
+            float clipTime = ReadFaceClipTime(data);
+            return elapsed >= 0f && !float.IsInfinity(elapsed)
+                && clipTime >= 0f && !float.IsInfinity(clipTime)
+                && (IsActive(data) || data[14] == FaceNone);
         }
 
         public static bool IsActive(byte[] data) { return (data[6] & Active) != 0; }
         public static ushort ReadId(byte[] data) { return BitConverter.ToUInt16(data, 8); }
         public static uint ReadSequence(byte[] data) { return BitConverter.ToUInt32(data, 10); }
+        public static byte ReadFacePhase(byte[] data) { return data[14]; }
+        public static float ReadFaceElapsed(byte[] data) { return BitConverter.ToSingle(data, 16); }
+        public static float ReadFaceClipTime(byte[] data) { return BitConverter.ToSingle(data, 20); }
     }
 }
