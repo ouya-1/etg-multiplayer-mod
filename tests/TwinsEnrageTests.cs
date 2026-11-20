@@ -9,11 +9,13 @@ namespace EtgMultiplayer
         private const byte ProtocolRevision = 255;
         private sealed class EnemyState { public AIActor actor; }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        private readonly HashSet<int> tombstones = new HashSet<int>();
         private readonly List<byte[]> packets = new List<byte[]>();
         private bool IsClient;
         private static int checks, failures;
         private void LogBoth(string message) { }
         private bool BroadcastWorldPacket(byte[] data) { packets.Add(data); return true; }
+        private bool IsEnemyTombstoned(int id) { return tombstones.Contains(id); }
 
         internal static GameObject FacePrefab()
         {
@@ -194,6 +196,8 @@ namespace EtgMultiplayer
             var client = Client(false);
             byte[] initial = host.Sample(0f);
             client.Deliver(initial);
+            Check(!client.IsEnemyTombstoned(0) && client.bossActorVisuals.ContainsKey(0)
+                && !client.bossActorVisuals[0].actorBound, "unburied state before actor remains available for binding");
             client.Advance(1f, .25f);
             client.enemyStates[0] = new EnemyState { actor = Actor() };
             client.Deliver(initial);
@@ -214,6 +218,46 @@ namespace EtgMultiplayer
             client.enemyStates.Clear();
             client.Advance(0f, 0f);
             Check(face == null && client.bossActorVisuals.Count == 0, "bound actor removal clears objects and state");
+        }
+
+        private static void TombstonedRemovalRejectsLateState()
+        {
+            foreach (bool bound in new[] { false, true })
+            {
+                var host = Host(.5f, .5f, true);
+                var client = Client(bound);
+                byte[] initial = host.Sample(0f);
+                client.Deliver(initial);
+                var state = client.bossActorVisuals[0];
+                GameObject body = state.body;
+                GameObject face = state.overhead;
+                Check(state.actorBound == bound, "terminal fixture starts with expected actor binding: " + bound);
+                client.tombstones.Add(0);
+                client.DropBossActorVisual(0);
+                client.enemyStates.Remove(0);
+                Check(client.IsEnemyTombstoned(0) && !client.enemyStates.ContainsKey(0)
+                    && client.bossActorVisuals.Count == 0 && body == null && face == null,
+                    "terminal removes actor and visuals while retaining tombstone: " + bound);
+                long received = client.bossActorVisualReceived;
+                long bodySpawns = client.bossActorVisualBodySpawned;
+                long faceSpawns = client.bossActorVisualOverheadSpawned;
+                byte[] newer = BossActorVisualWire.Build(BossActorVisualWire.BroEnrage,
+                    true, 0, BossActorVisualWire.ReadSequence(initial) + 1, ProtocolRevision,
+                    BossActorVisualWire.FaceHold, .75f, .75f);
+                foreach (byte[] late in new[] { initial, newer })
+                {
+                    client.HandleBossActorVisual(late);
+                    Check(client.bossActorVisuals.Count == 0,
+                        "late D0 cannot rebuild unbound active entry after terminal: " + bound);
+                }
+                for (int tick = 0; tick < 600; tick++) client.Advance(1f / 60f, 1f / 60f);
+                Check(client.bossActorVisuals.Count == 0,
+                    "terminal entry stays absent after 600 client ticks: " + bound);
+                Check(client.bossActorVisualReceived == received
+                    && client.bossActorVisualBodySpawned == bodySpawns
+                    && client.bossActorVisualOverheadSpawned == faceSpawns,
+                    "rejected terminal packets do not count as received or spawn visuals: " + bound);
+            }
         }
 
         private static void NaturalExitAndOff()
@@ -353,6 +397,7 @@ namespace EtgMultiplayer
             Run("exit and retirement", ExitAndRetirement);
             Run("refresh and clock", RefreshAndClock);
             Run("state before actor", StateBeforeActor);
+            Run("tombstoned removal rejects late state", TombstonedRemovalRejectsLateState);
             Run("natural exit and off", NaturalExitAndOff);
             Run("newer out correction", NewerOutCorrectsLocalCompletion);
             Run("pooled face reuse", PooledFaceReusedBeforeNextTick);

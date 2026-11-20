@@ -110,6 +110,7 @@ namespace EtgMultiplayer
         {
             if (!IsClient || !BossActorVisualWire.Valid(data, ProtocolRevision)) return;
             int id = BossActorVisualWire.ReadId(data);
+            if (IsEnemyTombstoned(id)) return;
             uint sequence = BossActorVisualWire.ReadSequence(data);
             BossActorVisualState state;
             if (!bossActorVisuals.TryGetValue(id, out state))

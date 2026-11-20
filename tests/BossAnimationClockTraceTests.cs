@@ -280,6 +280,7 @@ namespace EtgMultiplayer
         private const byte MsgMeduziAnimation = MeduziPresentationWire.AnimationMessage;
         private void LogBoth(string text) { logs.Add(text); }
         private bool BroadcastWorldPacket(byte[] packet) { sent++; return true; }
+        private bool IsEnemyTombstoned(int id) { return false; }
         private bool TryGetBossChildrenActor(int id, out AIActor actor)
         { EnemyState state; actor = enemyStates.TryGetValue(id, out state) ? state.actor : null; return actor != null; }
         private bool TryFindEnemyActor(AIActor actor, out int id) { id = 1; return enemyStates[1].actor == actor; }
