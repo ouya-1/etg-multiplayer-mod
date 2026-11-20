@@ -1,15 +1,21 @@
+param([string]$SourceDirectory = (Join-Path $PSScriptRoot '../src'), [string]$OutputDirectory, [switch]$NoMutations)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
-$run = Join-Path $project ('build\gull-outro-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
+if (!$OutputDirectory) { $OutputDirectory = Join-Path $tempRoot ('gull-outro-' + [guid]::NewGuid().ToString('N')) }
+$run = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
+if ([IO.Path]::GetDirectoryName($run) -ne $tempRoot -or (Test-Path -LiteralPath $run)) { throw 'OUTPUT_NOT_FRESH_TEMP_CHILD' }
 $inputs = Join-Path $run 'inputs'
 $null = New-Item -ItemType Directory -Path $inputs -Force
+$owner = (Get-Acl -LiteralPath $run).Owner
+try {
 $names = @('EtgMultiplayerReplaySpriteMesh.cs','EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerBossChildrenWire.cs',
     'EtgMultiplayerBossPresentationLifetime.cs', 'EtgMultiplayerBeholsterChargeWire.cs',
     'EtgMultiplayerBeholsterCharge.cs', 'EtgMultiplayerGullOutroWire.cs', 'EtgMultiplayerGullOutro.cs',
     'EtgMultiplayerMod.cs', 'EtgMultiplayerWorld.cs', 'EtgMultiplayerTransportPolicy.cs',
     'EtgMultiplayerCorpses.cs', 'EtgMultiplayerEntityIds.cs', 'EtgMultiplayerDeathFx.cs')
-$paths = @($names | ForEach-Object { Join-Path $project "src\$_" }) + @(
+$paths = @($names | ForEach-Object { Join-Path $SourceDirectory $_ }) + @(
     (Join-Path $PSScriptRoot 'EnemyLaserRuntimeTests.cs'), (Join-Path $PSScriptRoot 'GullOutroTests.cs'), $PSCommandPath)
 $manifest = foreach ($path in $paths) {
     $snapshot = Join-Path $inputs (Split-Path -Leaf $path)
@@ -128,7 +134,7 @@ $mutations = @(
     @{Name='drop-part-sprite-scale'; File='EtgMultiplayerGullOutro.cs'; Before='sprite.scale = new Vector3(p.SpriteScaleX, p.SpriteScaleY, 1f);'; After='sprite.scale = new Vector3(1f, 1f, 1f);'; Expected='FAIL client applies body half scale from the wire'},
     @{Name='tail-material-mode'; File='EtgMultiplayerGullOutro.cs'; Before='if (materialModeChanged && !sprite.usesOverrideMaterial) sprite.ForceUpdateMaterial();'; After=''; Expected='FAIL native hidden tail restores NONE atlas without rebuilding stable mesh'}
 )
-$negativeResults = foreach ($mutation in $mutations) {
+$negativeResults = foreach ($mutation in $(if ($NoMutations) { @() } else { $mutations })) {
     if (-not $mutation.Expected) { Write-Host "MUTATION-SKIP $($mutation.Name)"; continue }
     $original = [IO.File]::ReadAllText((Join-Path $inputs $mutation.File))
     if ([regex]::Matches($original, [regex]::Escape($mutation.Before)).Count -ne 1) { throw "Mutation target count: $($mutation.Name)" }
@@ -167,3 +173,26 @@ if (-not $policyRowPresent) { throw 'Gull opcode 0xB7 has no transport-policy ro
     nativeUnityExecution=$false; note='Full production source with engine stand-ins; not actual multiplayer timing or visual acceptance.'} |
     ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8
 Write-Output "GULL-OUTRO PASS: $run"
+} finally {
+    $ancestor = Get-Item -LiteralPath $run
+    while ($null -ne $ancestor) {
+        if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'OUTPUT_REPARSE' }
+        $ancestor = $ancestor.Parent
+    }
+    if ((Get-Acl -LiteralPath $run).Owner -ne $owner) { throw 'OUTPUT_OWNER_CHANGED' }
+    $consumers = @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and
+        (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($run + '\', [StringComparison]::OrdinalIgnoreCase)) -or
+         ($_.CommandLine -and $_.CommandLine.IndexOf($run, [StringComparison]::OrdinalIgnoreCase) -ge 0)) })
+    if ($consumers.Count) { throw 'OUTPUT_HAS_CONSUMER' }
+    foreach ($item in Get-ChildItem -LiteralPath $run -Recurse -Force) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'OUTPUT_DESCENDANT_REPARSE' }
+    }
+    foreach ($item in Get-ChildItem -LiteralPath $run -Recurse -File) {
+        if ($item.Extension -notin @('.cs', '.exe', '.ps1')) { continue }
+        if (!$item.FullName.StartsWith($run + '\', [StringComparison]::OrdinalIgnoreCase) -or
+            (Get-Acl -LiteralPath $item.FullName).Owner -ne $owner) { throw 'OUTPUT_ITEM_INVALID' }
+        Remove-Item -LiteralPath $item.FullName -Confirm:$false
+    }
+    if (!(Get-ChildItem -LiteralPath $inputs -Force)) { Remove-Item -LiteralPath $inputs -Confirm:$false }
+    Write-Output "CLEANUP owned source snapshots/executables removed; logs retained: $run"
+}

@@ -37,23 +37,23 @@ namespace EtgMultiplayer
         private uint sequence;
         public byte[] Frame { get; private set; }
 
-        public BossDeathViewStream(int id, int roomX, int roomY, float now)
+        public BossDeathViewStream(int id, int roomX, int roomY, float now, float gameTime)
         {
             Id = id; RoomX = roomX; RoomY = roomY;
-            lifetime = new BossPresentationLifetime(true, now);
+            lifetime = new BossPresentationLifetime(true, now, gameTime);
         }
 
-        public bool Accept(byte[] data, byte revision, float now)
+        public bool Accept(byte[] data, byte revision, float now, float gameTime)
         {
             if (!BossDeathViewWire.Valid(data, revision) || BitConverter.ToUInt16(data, 12) != Id
                 || BitConverter.ToInt32(data, 16) != RoomX || BitConverter.ToInt32(data, 20) != RoomY
                 || !BossChildrenWire.IsNewer(BitConverter.ToUInt32(data, 8), sequence)
-                || !lifetime.AcceptFrame(now, (data[5] & BossDeathViewWire.Active) != 0)) return false;
+                || !lifetime.AcceptFrame(now, gameTime, (data[5] & BossDeathViewWire.Active) != 0)) return false;
             sequence = BitConverter.ToUInt32(data, 8);
             Frame = data;
             return true;
         }
 
-        public bool Finished(float now) { return lifetime.Finished(now); }
+        public bool Finished(float now, float gameTime) { return lifetime.Finished(now, gameTime); }
     }
 }

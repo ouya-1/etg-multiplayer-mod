@@ -3,6 +3,12 @@ using System.Collections.Generic;
 using EtgMultiplayer;
 using UnityEngine;
 
+public static class BraveTime
+{
+    public static float? gameTime;
+    public static float ScaledTimeSinceStartup { get { return gameTime ?? Time.unscaledTime; } }
+}
+
 namespace UnityEngine
 {
     public static class Time { public static float unscaledTime; }
@@ -146,6 +152,29 @@ namespace EtgMultiplayer
             p.HandleBossDeathView(Frame(1, 3)); p.TickBossDeathView();
             return p;
         }
+        private static void SlowDeathClocks()
+        {
+            BraveTime.gameTime = 100f;
+            var plugin = StartView();
+            for (uint sequence = 2; sequence <= 72; sequence++)
+            {
+                Time.unscaledTime = sequence - 1;
+                BraveTime.gameTime = 100f + sequence * .01f;
+                plugin.HandleBossDeathView(Frame(sequence, 3));
+                plugin.TickBossDeathView();
+            }
+            Check(plugin.bossDeathView != null && GameManager.Instance.MainCameraController.ManualControl,
+                "slow death camera retains fresh stream beyond 45 wall seconds");
+            Time.unscaledTime = 73.99f;
+            plugin.TickBossDeathView();
+            Check(plugin.bossDeathView != null, "paused camera remains before three-wall-second stale bound");
+            Time.unscaledTime = 74f;
+            plugin.TickBossDeathView();
+            Check(plugin.bossDeathView == null && GameManager.Instance.PrimaryPlayer.Overrides.Count == 0,
+                "paused stale camera releases owned input and view in wall time");
+            BraveTime.gameTime = null;
+        }
+
         public static void Main()
         {
             Check(!BossDeathViewWire.Valid(null, ProtocolRevision), "null rejected");
@@ -171,21 +200,21 @@ namespace EtgMultiplayer
             foreach (byte flags in new byte[] { 0, 1, 3 })
                 Check(BossDeathViewWire.Valid(Frame(1, flags), ProtocolRevision), "allowed flags");
             Check(!BossDeathViewWire.Valid(Frame(1, 2), ProtocolRevision), "lock without active rejected");
-            BossDeathViewStream stream = new BossDeathViewStream(7, 10, 20, 0);
-            Check(stream.Accept(valid, ProtocolRevision, 0), "stream accepts");
-            Check(!stream.Accept(Frame(1, 0), ProtocolRevision, 1), "stale end rejected");
+            BossDeathViewStream stream = new BossDeathViewStream(7, 10, 20, 0, 0);
+            Check(stream.Accept(valid, ProtocolRevision, 0, 0), "stream accepts");
+            Check(!stream.Accept(Frame(1, 0), ProtocolRevision, 1, 1), "stale end rejected");
             byte[] wrong = Frame(2, 3); wrong[12] = 8;
-            Check(!stream.Accept(wrong, ProtocolRevision, 1), "different enemy rejected");
+            Check(!stream.Accept(wrong, ProtocolRevision, 1, 1), "different enemy rejected");
             wrong = Frame(2, 3); wrong[16] = 11;
-            Check(!stream.Accept(wrong, ProtocolRevision, 1), "different room rejected");
-            Check(!stream.Accept(Frame(2, 3), ProtocolRevision, 3), "late frame cannot revive timeout");
-            stream = new BossDeathViewStream(7, 10, 20, 0);
-            Check(stream.Accept(Frame(1, 0), ProtocolRevision, 0), "end may arrive first");
-            Check(!stream.Accept(Frame(2, 3), ProtocolRevision, 1) && stream.Finished(1), "end is terminal");
-            stream = new BossDeathViewStream(7, 10, 20, 0);
+            Check(!stream.Accept(wrong, ProtocolRevision, 1, 1), "different room rejected");
+            Check(!stream.Accept(Frame(2, 3), ProtocolRevision, 3, 3), "late frame cannot revive timeout");
+            stream = new BossDeathViewStream(7, 10, 20, 0, 0);
+            Check(stream.Accept(Frame(1, 0), ProtocolRevision, 0, 0), "end may arrive first");
+            Check(!stream.Accept(Frame(2, 3), ProtocolRevision, 1, 1) && stream.Finished(1, 1), "end is terminal");
+            stream = new BossDeathViewStream(7, 10, 20, 0, 0);
             for (uint i = 1; i <= 45; i++)
-                Check(stream.Accept(Frame(i, 1), ProtocolRevision, i - 1), "fresh active stream");
-            Check(!stream.Accept(Frame(46, 1), ProtocolRevision, 45), "absolute display watchdog");
+                Check(stream.Accept(Frame(i, 1), ProtocolRevision, i - 1, i - 1), "fresh active stream");
+            Check(!stream.Accept(Frame(46, 1), ProtocolRevision, 45, 45), "absolute display watchdog");
 
             Reset();
             EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
@@ -278,13 +307,13 @@ namespace EtgMultiplayer
 
             Reset(); p = new EtgMultiplayerPlugin { IsClient = false };
             BossChildrenRetirement retirement = new BossChildrenRetirement
-                { lifetime = new BossPresentationLifetime(false, 0) };
+                { lifetime = new BossPresentationLifetime(false, 0, 0) };
             GameManager.Instance.PrimaryPlayer.CurrentInputState = PlayerInputState.NoInput;
             Pixelator.Instance.fade = 0.25f;
             p.BroadcastBossDeathView(7, retirement);
             Check(p.sent.Count == 1 && BossDeathViewWire.Valid(p.sent[0], ProtocolRevision)
                 && p.sent[0][5] == 3 && BitConverter.ToSingle(p.sent[0], 40) == 0.25f, "host samples native view");
-            retirement.lifetime.ObserveSource(1, false);
+            retirement.lifetime.ObserveSource(1, 1, false);
             p.BroadcastBossDeathView(7, retirement);
             Check(p.sent[1][5] == 3, "actor removal keeps fade tail");
             Pixelator.Instance.fade = 1;
@@ -294,6 +323,7 @@ namespace EtgMultiplayer
             Pixelator.Instance.fade = 0;
             p.BroadcastBossDeathView(7, retirement);
             Check(p.sent[3][5] == 0, "sender end remains terminal");
+            SlowDeathClocks();
             Console.WriteLine("BOSS_DEATH_VIEW PASS checks=" + checks);
         }
     }

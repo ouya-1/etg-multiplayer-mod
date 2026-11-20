@@ -38,7 +38,7 @@ namespace EtgMultiplayer
             }
             if (room == null) return;
             IntVector2 origin = room.area.basePosition;
-            bossDeathView = new BossDeathViewStream(id, origin.x, origin.y, Time.unscaledTime);
+            bossDeathView = new BossDeathViewStream(id, origin.x, origin.y, Time.unscaledTime, BraveTime.ScaledTimeSinceStartup);
             LogBoth("boss death view authorized id=" + id + " room=" + origin.x + "," + origin.y
                 + " roomSource=" + (actor.ParentRoom != null ? "native" : "replica-position"));
         }
@@ -77,7 +77,7 @@ namespace EtgMultiplayer
         {
             if (!IsClient || bossDeathView == null) return;
             bool first = bossDeathView.Frame == null;
-            if (bossDeathView.Accept(packet, ProtocolRevision, Time.unscaledTime) && first)
+            if (bossDeathView.Accept(packet, ProtocolRevision, Time.unscaledTime, BraveTime.ScaledTimeSinceStartup) && first)
                 LogBoth("boss death view first frame id=" + bossDeathView.Id
                     + " sequence=" + BitConverter.ToUInt32(packet, 8));
         }
@@ -105,7 +105,7 @@ namespace EtgMultiplayer
             if (bossDeathView == null) return;
             GameManager gm = GameManager.Instance;
             PlayerController player = gm != null ? gm.PrimaryPlayer : null;
-            if (!IsClient || !sessionStarted || bossDeathView.Finished(Time.unscaledTime)
+            if (!IsClient || !sessionStarted || bossDeathView.Finished(Time.unscaledTime, BraveTime.ScaledTimeSinceStartup)
                 || gm == null || gm.IsLoadingLevel || player == null || player.CurrentRoom == null
                 || player.CurrentRoom.area.basePosition != new IntVector2(bossDeathView.RoomX, bossDeathView.RoomY)
                 || GameManager.IsBossIntro)
