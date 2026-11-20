@@ -55,16 +55,21 @@ namespace EtgMultiplayer
         {
             if (!ValidFrame(frame)) return null;
             byte[] data = new byte[PacketSize];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), data, 4);
+            ProjectileWire.WriteUInt32(data, 0, WireProtocol.Magic);
             data[4] = MsgEnemyLaser; data[5] = frame.Flags; data[7] = revision;
-            Array.Copy(BitConverter.GetBytes(frame.Sequence), 0, data, 8, 4);
-            Array.Copy(BitConverter.GetBytes(frame.EnemyId), 0, data, 12, 2);
-            Array.Copy(BitConverter.GetBytes(frame.SpriteId), 0, data, 14, 2);
-            Array.Copy(BitConverter.GetBytes(frame.Collection), 0, data, 16, 4);
-            float[] values = { frame.X, frame.Y, frame.Z, frame.Angle, frame.Length,
-                frame.Width, frame.Height, frame.ScaleX, frame.ScaleY };
-            for (int i = 0; i < values.Length; i++)
-                Array.Copy(BitConverter.GetBytes(values[i]), 0, data, 20 + i * 4, 4);
+            ProjectileWire.WriteUInt32(data, 8, frame.Sequence);
+            ProjectileWire.WriteUInt16(data, 12, frame.EnemyId);
+            ProjectileWire.WriteUInt16(data, 14, frame.SpriteId);
+            ProjectileWire.WriteUInt32(data, 16, frame.Collection);
+            ProjectileWire.WriteSingle(data, 20, frame.X);
+            ProjectileWire.WriteSingle(data, 24, frame.Y);
+            ProjectileWire.WriteSingle(data, 28, frame.Z);
+            ProjectileWire.WriteSingle(data, 32, frame.Angle);
+            ProjectileWire.WriteSingle(data, 36, frame.Length);
+            ProjectileWire.WriteSingle(data, 40, frame.Width);
+            ProjectileWire.WriteSingle(data, 44, frame.Height);
+            ProjectileWire.WriteSingle(data, 48, frame.ScaleX);
+            ProjectileWire.WriteSingle(data, 52, frame.ScaleY);
             data[56] = frame.R; data[57] = frame.G; data[58] = frame.B; data[59] = frame.A;
             return data;
         }

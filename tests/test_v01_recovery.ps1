@@ -78,7 +78,7 @@ $sources = @(
     'src/EtgMultiplayerTransportPolicy.cs','src/EtgMultiplayerSteamSocketsNative.cs',
     'src/EtgMultiplayerProtocol.cs','src/EtgMultiplayerReliableStream.cs',
     'src/EtgMultiplayerWorkScheduler.cs','src/EtgMultiplayerBaselineTransfer.cs',
-    'src/EtgMultiplayerEnemyLaserWire.cs','src/EtgMultiplayerDaggerReticleWire.cs',
+    'src/EtgMultiplayerEnemyLaserWire.cs','src/EtgMultiplayerProjectileWire.cs','src/EtgMultiplayerDaggerReticleWire.cs',
     'src/EtgMultiplayerBeholsterChargeWire.cs','src/EtgMultiplayerEnemyExplosionWire.cs',
     'src/EtgMultiplayerStatueEyeWire.cs','src/EtgMultiplayerStatueTrailWire.cs',
     'src/EtgMultiplayerGullOutroWire.cs','src/EtgMultiplayerRoomLightingWire.cs',

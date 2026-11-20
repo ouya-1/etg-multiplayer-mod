@@ -21,7 +21,7 @@ $members = @{
     'EtgMultiplayerPlayerMeshes.cs' = @('MsgPlayerMeshEnds')
 }
 $full = @('EtgMultiplayerTransport.cs','EtgMultiplayerTransportPolicy.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerDeathStreamWire.cs','EtgMultiplayerGoopWire.cs',
-    'EtgMultiplayerEnemyLaserWire.cs','EtgMultiplayerDaggerReticleWire.cs','EtgMultiplayerBeholsterChargeWire.cs',
+    'EtgMultiplayerEnemyLaserWire.cs','EtgMultiplayerProjectileWire.cs','EtgMultiplayerDaggerReticleWire.cs','EtgMultiplayerBeholsterChargeWire.cs',
     'EtgMultiplayerEnemyExplosionWire.cs','EtgMultiplayerStatueEyeWire.cs','EtgMultiplayerStatueTrailWire.cs',
     'EtgMultiplayerGullOutroWire.cs','EtgMultiplayerRoomLightingWire.cs','EtgMultiplayerBashelliskDeathWire.cs',
     'EtgMultiplayerMimicBeamWire.cs','EtgMultiplayerDragunIntroWire.cs','EtgMultiplayerBossChildrenWire.cs',

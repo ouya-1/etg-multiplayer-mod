@@ -16,6 +16,7 @@ $maxInner = [int]$budget.Groups[1].Value - [int]$envelope.Groups[1].Value
     Set-Content -LiteralPath (Join-Path $run 'MagicStub.cs') -Encoding utf8
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework/v4.0.30319/csc.exe'
 $sources = @((Join-Path $project 'src/EtgMultiplayerEnemyVfxWire.cs'),
+    (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs'),
     (Join-Path $PSScriptRoot 'EnemyVfxWireTests.cs'), (Join-Path $run 'MagicStub.cs'))
 $exe = Join-Path $run 'EnemyVfxWireTests.exe'
 & $csc /nologo /noconfig /langversion:5 /target:exe ("/out:" + $exe) $sources

@@ -4,7 +4,7 @@ $project = Split-Path -Parent $PSScriptRoot
 $run = Join-Path $project ('build\mimic-beam-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $inputDirectory = Join-Path $run 'inputs'
 $null = New-Item -ItemType Directory -Path $inputDirectory -Force
-$names = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerBossChildrenWire.cs',
+$names = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerBossChildrenWire.cs', 'EtgMultiplayerProjectileWire.cs',
     'EtgMultiplayerEnemyLaserWire.cs', 'EtgMultiplayerMimicBeamWire.cs', 'EtgMultiplayerMimicBeam.cs', 'EtgMultiplayerMod.cs',
     'EtgMultiplayerWorld.cs', 'EtgMultiplayerTransportPolicy.cs')
 $paths = @($names | ForEach-Object { Join-Path $project ('src\' + $_) }) + @(
@@ -21,7 +21,7 @@ $manifest = foreach ($path in $paths) {
 }
 $manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'source-manifest.json') -Encoding utf8
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-$common = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerEnemyLaserWire.cs', 'EtgMultiplayerMimicBeamWire.cs')
+$common = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerEnemyLaserWire.cs', 'EtgMultiplayerMimicBeamWire.cs')
 function Native-Section([string]$file, [string]$start, [string]$end) {
     $text = [IO.File]::ReadAllText((Join-Path $inputDirectory $file))
     if ([regex]::Matches($text, [regex]::Escape($start)).Count -ne 1) { throw "Native start is not unique: $file" }
