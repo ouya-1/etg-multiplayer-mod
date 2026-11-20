@@ -33,7 +33,7 @@ namespace EtgMultiplayer
         public static bool Read(byte[] data, int offset, out EnemyGunPose pose, out bool undefined)
         {
             pose = new EnemyGunPose();
-            undefined = data[offset + 22] != 0 || data[offset + 23] != 0;
+            undefined = (data[offset + 22] & 0xfe) != 0 || data[offset + 23] != 0;
             if (undefined) return false;
             if ((data[offset + 21] & Pair) != 0)
             {

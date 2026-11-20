@@ -7,9 +7,9 @@ namespace EtgMultiplayer
 {
     // #281: client-side local rebuild of the MetalGearRat multi-beam hold.
     //
-    // Zero wire: this module never adds a message, never changes WireProtocol.Revision,
-    // never touches the host branch. The only cross-peer signal it uses is the already
-    // replicated endpoint bullet (0x30 projectile snapshot): the native script fires one
+    // The root snapshot's activity bit extends the hold while the host is still firing.
+    // Creation and aiming use the already replicated endpoint bullet (0x30 projectile
+    // snapshot): the native script fires one
     // LaserBullet at the real end of a real beam every 25 root ticks, so a remote
     // projectile whose owner is the MetalGearRat replica and whose template is the bank's
     // "default" entry carries the authority's beam tip position.
@@ -80,6 +80,7 @@ namespace EtgMultiplayer
             public List<int> acceptedTemplates = new List<int>();
             public int epoch;
             public bool armed;
+            public bool authorityObserved;
             // #286 r4 W0: every F4 window endpoint lives in the UTC wall-clock domain
             // (DateTime.UtcNow.Ticks), the same clock as A's holdFirstUtcTicks and the
             // [beamhold] utc= tokens.  The r3 float fields were BraveTime scaled seconds.
@@ -123,6 +124,23 @@ namespace EtgMultiplayer
         private int enemyBeamHoldSkipTotal;
 
         // ---------------------------------------------------------------- entry points
+
+        private static bool SampleEnemyBeamHoldActive(EnemyState state)
+        {
+            if (!string.Equals(state.guid, EnemyBeamHoldGuid, StringComparison.Ordinal)) return false;
+            if (state.hostBeamHoldShooters == null)
+            {
+                MetalGearRatBeamsBehavior behavior = FindEnemyBeamHoldBehavior(state.actor);
+                if (behavior == null) return false;
+                state.hostBeamHoldShooters = behavior.specificBeamShooters.ToArray();
+            }
+            for (int slotIndex = 0; slotIndex < state.hostBeamHoldShooters.Length; slotIndex++)
+            {
+                AIBeamShooter shooter = state.hostBeamHoldShooters[slotIndex];
+                if (shooter != null && shooter.IsFiringLaser) return true;
+            }
+            return false;
+        }
 
         private void TickEnemyBeamHolds(float dt)
         {
@@ -499,6 +517,7 @@ namespace EtgMultiplayer
         {
             hold.epoch++;
             hold.armed = true;
+            hold.authorityObserved = false;
             hold.hasLastTip = false;
             hold.tips = 0;
             hold.assigns = 0;
@@ -645,6 +664,14 @@ namespace EtgMultiplayer
         private void AdvanceEnemyBeamHold(EnemyBeamHold hold)
         {
             if (!hold.armed) return;
+            EnemyState state;
+            if (enemyStates.TryGetValue(hold.enemyId, out state) && state.beamHoldActive
+                && Time.unscaledTime - state.lastPacket < EnemySnapshotTimeout)
+            {
+                hold.authorityObserved = true;
+                DriveEnemyBeamHold(hold);
+                return;
+            }
             // F4 (#286 r4 W3): absolute UTC wall clock.  The r3 form compared BraveTime
             // .ScaledTimeSinceStartup against a scaled window; the client's local scaled clock runs
             // at its own frame rate/timeScale (r3: rate 0.90-0.97), so a 6.0 s window lasted
@@ -841,6 +868,7 @@ namespace EtgMultiplayer
                     + " realtimeDelta=" + FormatEnemyBeamHoldFloat(Time.realtimeSinceStartup - hold.realtimeAtArm)
                     + " wallDelta=" + FormatEnemyBeamHoldFloat((float)((double)(endUtc - hold.armUtc) / 10000000.0))
                     + " extended=" + (hold.windowEndUtc > floorEndUtc ? "1" : "0")
+                    + " authorityObserved=" + (hold.authorityObserved ? "1" : "0")
                     + " reason=" + reason);
             }
         }
