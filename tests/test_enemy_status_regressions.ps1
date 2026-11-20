@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([Parameter(Mandatory)][string]$OutputDirectory, [string]$BaselineRevision = '')
+param([Parameter(Mandatory)][string]$OutputDirectory, [string]$BaselineRevision = '', [switch]$AllocationChecks)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $run = [IO.Path]::GetFullPath($OutputDirectory)
@@ -62,7 +62,9 @@ $slice = Join-Path $run 'Status1288Product.cs'
 [IO.File]::WriteAllText($slice, ($pieces -join "`n"), [Text.UTF8Encoding]::new($false))
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $executable = Join-Path $run 'Status1288.exe'
-& $compiler -nologo -noconfig -r:System.Core.dll -utf8output -codepage:65001 -langversion:5 '-main:EtgMultiplayer.EnemyStatusRegressionEntry' "-out:$executable" $slice (Join-Path $PSScriptRoot 'EnemyStatusVfxPairingTests.cs') (Join-Path $PSScriptRoot 'EnemyStatusRegressions.cs') (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') 2>&1 | Tee-Object -FilePath (Join-Path $run 'compile.log')
+$entry = if ($AllocationChecks) { 'EtgMultiplayer.EnemyStatusAllocationEntry' } else { 'EtgMultiplayer.EnemyStatusRegressionEntry' }
+[string[]]$extraSources = if ($AllocationChecks) { @(Join-Path $PSScriptRoot 'EnemyStatusAllocationTests.cs') } else { @() }
+& $compiler -nologo -noconfig -r:System.Core.dll -utf8output -codepage:65001 -langversion:5 "-main:$entry" "-out:$executable" $slice (Join-Path $PSScriptRoot 'EnemyStatusVfxPairingTests.cs') (Join-Path $PSScriptRoot 'EnemyStatusRegressions.cs') (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') @extraSources 2>&1 | Tee-Object -FilePath (Join-Path $run 'compile.log')
 if ($LASTEXITCODE -ne 0) { throw 'STATUS1288_COMPILE_FAILED' }
 & $executable 2>&1 | Tee-Object -FilePath (Join-Path $run 'result.log')
 $testExit = $LASTEXITCODE

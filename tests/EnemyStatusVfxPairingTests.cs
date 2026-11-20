@@ -116,7 +116,12 @@ namespace UnityEngine
         public static int RoundToInt(float value) { return (int)Math.Round(value); }
         public static int FloorToInt(float value) { return (int)Math.Floor(value); }
         public static int Clamp(int value, int minimum, int maximum) { return Math.Max(minimum, Math.Min(maximum, value)); }
-        public static float Min(float value) { return value; }
+        public static float Min(params float[] values)
+        {
+            float minimum = values.Length == 0 ? 0f : values[0];
+            for (int index = 1; index < values.Length; index++) minimum = Math.Min(minimum, values[index]);
+            return minimum;
+        }
         public static float Min(float first, float second) { return Math.Min(first, second); }
     }
 }

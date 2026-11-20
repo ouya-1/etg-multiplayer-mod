@@ -50,6 +50,9 @@ namespace EtgMultiplayer
         // 第 5 项是 Revision 65 的合成 key（原生不存在这个名字，只在接收端镜像上注册/注销）。
         private static readonly string[] StatusIdentifiers =
             { "poison", "fire", "freeze", "charm", "etgm-other-tint" };
+        private static readonly byte[] StatusBits =
+            { EnemyDeathProfiles.StatusPoisoned, EnemyDeathProfiles.StatusBurning,
+                EnemyDeathProfiles.StatusFrozen, StatusCharmBit, StatusOtherTintBit };
 
         // `GameActor.m_overrideColorSources`（`decompiled/GameActor.cs:1020` 的 `IndexOf(source)` 用的
         // 就是它）：采集端只在"四个标识符位都不在"时才反射枚举它，判定有没有"其它源"——这样受击
@@ -260,7 +263,7 @@ namespace EtgMultiplayer
                             + " tint=" + tint.r.ToString("F2") + "," + tint.g.ToString("F2")
                             + "," + tint.b.ToString("F2") + "," + tint.a.ToString("F2"));
                     }
-                    EnemyStatusSample sample = new EnemyStatusSample();
+                    EnemyStatusSample sample = last ?? new EnemyStatusSample();
                     sample.flags = flags;
                     sample.tint = tint;
                     sample.flashSeq = flashSeq;
@@ -272,12 +275,12 @@ namespace EtgMultiplayer
                         // 内层载荷再跑一次 `IsCompletePacket`，那里第一件事就是校验 magic。少了这四个
                         // 字节，数据报在**信封闸门**就被静默丢掉——客户端 `enemyStatus[got=0]`，
                         // 而代理抓包显示 52/60 字节的 0x8B 数据报确实上了线（实测 `r1-20260917-222118-484`）。
-                        Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+                        ProjectileWire.WriteUInt32(packet, 0, WireProtocol.Magic);
                         packet[4] = MsgEnemyStatus;
                         packet[7] = ProtocolRevision;
                     }
                     int off = 8 + count * EnemyStatusRecordSize;
-                    Array.Copy(BitConverter.GetBytes((ushort)kv.Key), 0, packet, off, 2);
+                    ProjectileWire.WriteUInt16(packet, off, (ushort)kv.Key);
                     packet[off + 2] = flags;
                     packet[off + 3] = (byte)Mathf.Clamp(Mathf.RoundToInt(tint.r * 255f), 0, 255);
                     packet[off + 4] = (byte)Mathf.Clamp(Mathf.RoundToInt(tint.g * 255f), 0, 255);
@@ -566,11 +569,9 @@ namespace EtgMultiplayer
         private void ApplyEnemyStatusToActor(int id, AIActor actor, byte flags, Color tint)
         {
             // 与 `StatusIdentifiers` 一一对应（Revision 65 起 5 项：四个原生标识符 + 合成 key）。
-            byte[] bits = { EnemyDeathProfiles.StatusPoisoned, EnemyDeathProfiles.StatusBurning,
-                EnemyDeathProfiles.StatusFrozen, StatusCharmBit, StatusOtherTintBit };
             for (int b = 0; b < StatusIdentifiers.Length; b++)
             {
-                bool wanted = (flags & bits[b]) != 0;
+                bool wanted = (flags & StatusBits[b]) != 0;
                 bool present = false;
                 try { present = actor.HasSourcedOverrideColor(StatusIdentifiers[b]); }
                 catch (Exception) { enemyStatusFailed++; continue; }
@@ -691,11 +692,10 @@ namespace EtgMultiplayer
             // `ApplyEnemyStatusToActor` 登记，原生不存在叫这个名字的 effect ⇒ 下面的循环在第 4 项
             // 止步：既不越界索引 `bits[4]`，也不会拿合成名去 `StatusEffectFor` 空查、每拍误增
             // `enemyStatusVfxMissing`。
-            byte[] bits = { EnemyDeathProfiles.StatusPoisoned, EnemyDeathProfiles.StatusBurning,
-                EnemyDeathProfiles.StatusFrozen, StatusCharmBit };
             EnemyStatusVfx entry;
             if (!enemyStatusVfxByEntity.TryGetValue(id, out entry))
             {
+                if (flags == 0 || flags == StatusOtherTintBit) return;
                 entry = new EnemyStatusVfx();
                 enemyStatusVfxByEntity[id] = entry;
             }
@@ -717,7 +717,7 @@ namespace EtgMultiplayer
             for (int b = 0; b < 4 && b < StatusIdentifiers.Length; b++)
             {
                 string identifier = StatusIdentifiers[b];
-                bool wanted = (flags & bits[b]) != 0;
+                bool wanted = (flags & StatusBits[b]) != 0;
                 bool present = false;
                 for (int i = 0; i < entry.identifiers.Count; i++)
                 {
@@ -884,7 +884,7 @@ namespace EtgMultiplayer
                     else entry.emberCounter = embers;
                     if (fire == null) continue;
                     int perSecond = Mathf.RoundToInt((float)fire.flameNumPerSquareUnit * 0.5f
-                        * Mathf.Min(30f, Mathf.Min(dimensions.x * dimensions.y)));
+                        * Mathf.Min(30f, dimensions.x * dimensions.y));
                     float flames = (green ? entry.greenFlameCounter : entry.flameCounter) + dt * perSecond;
                     if (flames > 1f)
                     {
