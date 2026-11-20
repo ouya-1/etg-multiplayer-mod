@@ -51,8 +51,9 @@ public partial class PassiveReflectItem
         GameActor owner, float minimumSpeed, float scale = 1f, float damage = 1f, bool postprocess = false)
     {
         int count = 0;
-        foreach (Projectile projectile in InRange)
+        for (int index = 0; index < InRange.Count; index++)
         {
+            Projectile projectile = InRange[index];
             ReflectBullet(projectile, retarget, owner, minimumSpeed, scale, damage);
             count++;
             if (postprocess && owner is PlayerController)
@@ -289,7 +290,7 @@ namespace EtgMultiplayer
         private static void Collect()
         { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); }
 
-        public static int RunLifetimeTests()
+        public static int RunLifetimeTests(bool installOnly = false)
         {
             Harmony harmony = new Harmony("etgm.tests.reflection-lifetime-1325");
             try
@@ -303,6 +304,11 @@ namespace EtgMultiplayer
                 Instance.InstallProjectileReflectionCallerHooks(harmony);
                 harmony.Patch(AccessTools.DeclaredMethod(typeof(ProjectileReflectionObservationCodec), "EncodeInvocation"),
                     prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveEncode"));
+                if (installOnly)
+                {
+                    Console.WriteLine("REFLECTION_LIFETIME_INSTALL=PASS");
+                    return 0;
+                }
 
                 Case("completed-sword-releases-parent", delegate {
                     EtgMultiplayerPlugin plugin = Client();
@@ -442,6 +448,7 @@ namespace EtgMultiplayer
                     foreach (MethodInfo method in type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly))
                         harmony.Unpatch(method, HarmonyPatchType.Finalizer, harmony.Id);
                 harmony.UnpatchSelf();
+                if (installOnly) Console.WriteLine("REFLECTION_LIFETIME_UNPATCH=PASS");
             }
             Console.WriteLine("REFLECTION_LIFETIME cases=" + checks + " failures=" + failures + " errors=" + errors + " native=false");
             return errors != 0 ? 2 : failures != 0 ? 1 : 0;
@@ -451,5 +458,6 @@ namespace EtgMultiplayer
 
 public static class ProjectileReflectionLifetimeTests
 {
-    public static int Main() { return EtgMultiplayer.EtgMultiplayerPlugin.RunLifetimeTests(); }
+    public static int Main(string[] arguments)
+    { return EtgMultiplayer.EtgMultiplayerPlugin.RunLifetimeTests(arguments.Length == 1 && arguments[0] == "install-only"); }
 }

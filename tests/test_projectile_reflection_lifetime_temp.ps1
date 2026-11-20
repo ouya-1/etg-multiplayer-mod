@@ -5,10 +5,12 @@ param(
     [string]$ParserDirectory = $PSHOME,
     [string]$CoreDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/BepInEx/core',
     [switch]$CompileOnly,
+    [switch]$InstallOnly,
     [ValidateRange(1, 60)][int]$TimeoutSeconds = 60
 )
 
 $ErrorActionPreference = 'Stop'
+if ($CompileOnly -and $InstallOnly) { throw 'CompileOnly and InstallOnly are separate modes.' }
 $PSNativeCommandUseErrorActionPreference = $false
 $project = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
@@ -35,7 +37,8 @@ $processes = [Collections.Generic.List[Diagnostics.Process]]::new()
 $baseline = '1096cf83793d6df10c166e3690106857c580abe6'
 $result = [ordered]@{
     issue = 1325; status = 'INCOMPLETE'; source = $project; baseline = $baseline
-    compileOnly = [bool]$CompileOnly; native = $false; window = 'NOT_USED'
+    compileOnly = [bool]$CompileOnly; installOnly = [bool]$InstallOnly; native = $false; window = 'NOT_USED'
+    compilerOptimization = 'Release /optimize+'
     boundary = 'Actual complete Callers, extracted Native members including Before/Forward/Grant/Execute/Apply/report tracking, complete codecs/handoff/delivery and actual Queue. Unity scalars and native reflection/parent bodies are explicit models. Peer admission and world registration are fixture boundaries; host-only product branches throw if reached. No game, network, full-plugin or native sword-body claim.'
     suites = @(); staticReview = @(); cleanup = 'NOT_ATTEMPTED'
 }
@@ -135,6 +138,19 @@ function Write-ScalarStubs {
     }
     Write-Generated 'scalar-boundaries.cs' ($parts -join "`n")
 }
+function Write-RangeIl([string]$AssemblyPath, [string]$Control) {
+    $options = [Mono.Cecil.ReaderParameters]::new()
+    $options.InMemory = $true
+    $module = [Mono.Cecil.ModuleDefinition]::ReadModule($AssemblyPath, $options)
+    try {
+        $type = $module.Types | Where-Object Name -CEQ 'PassiveReflectItem'
+        $method = $type.Methods | Where-Object Name -CEQ 'ReflectBulletsInRange'
+        $lines = @($method.Body.Variables | ForEach-Object {
+            'LOCAL {0} {1}' -f $_.Index, $_.VariableType.FullName
+        }) + @($method.Body.Instructions | ForEach-Object ToString)
+        [IO.File]::WriteAllLines((Join-Path $Out "$Control-range-il.txt"), [string[]]$lines)
+    } finally { $module.Dispose() }
+}
 function Invoke-Owned([string]$File, [string[]]$Arguments, [string]$Prefix) {
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $File
@@ -163,6 +179,7 @@ try {
     foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
         Add-Type -Path (Join-Path $ParserDirectory $name)
     }
+    Add-Type -Path (Join-Path $CoreDirectory 'Mono.Cecil.dll')
     foreach ($control in @('current', 'baseline')) {
         $revision = if ($control -ceq 'baseline') { $baseline } else { '' }
         $callerRoot = Parse-Source (Read-Source 'src/EtgMultiplayerProjectileReflectionCallers.cs' $revision)
@@ -193,16 +210,28 @@ try {
         $sources += @($scalar, $fixture)
         $exe = Join-Path $Out "$control.exe"
         $generated.Add($exe)
-        $arguments = @('/nologo', '/langversion:5', '/target:exe', '/optimize-',
+        $arguments = @('/nologo', '/langversion:5', '/target:exe', '/optimize+',
             '/main:ProjectileReflectionLifetimeTests', "/out:$exe") +
             @($libraries | ForEach-Object { "/r:$_" }) + $sources
         $suite = [ordered]@{control=$control;compileExit=$null;testExit=$null;cases=@();status='INCOMPLETE'}
         $result.suites += $suite
         $suite.compileExit = Invoke-Owned $compiler $arguments "$control-compile"
         if ($suite.compileExit -ne 0) { throw "Compile failed: $control" }
+        Write-RangeIl $exe $control
         if ($CompileOnly) { $suite.status = 'COMPILED_NOT_EXECUTED'; continue }
-        $suite.testExit = Invoke-Owned $exe @() "$control-test"
+        $testArguments = if ($InstallOnly) { @('install-only') } else { @() }
+        $suite.testExit = Invoke-Owned $exe $testArguments "$control-test"
         $lines = [IO.File]::ReadAllLines((Join-Path $Out "$control-test.stdout.txt"))
+        if ($InstallOnly) {
+            if ($suite.testExit -ne 0 -or
+                @($lines | Where-Object { $_ -ceq 'REFLECTION_LIFETIME_INSTALL=PASS' }).Count -ne 1 -or
+                @($lines | Where-Object { $_ -ceq 'REFLECTION_LIFETIME_UNPATCH=PASS' }).Count -ne 1 -or
+                @($lines | Where-Object { $_ -match '^(PASS|FAIL|ERROR) |^REFLECTION_LIFETIME cases=' }).Count -ne 0) {
+                throw "Install/unpatch smoke failed: $control"
+            }
+            $suite.status = 'INSTALLED_NOT_BEHAVIOR_EXECUTED'
+            continue
+        }
         $suite.cases = @($lines | Where-Object { $_ -match '^(PASS|FAIL|ERROR) ' })
         $summary = @($lines | Where-Object { $_ -match '^REFLECTION_LIFETIME cases=10 failures=\d+ errors=0 native=false$' })
         if ($summary.Count -ne 1 -or $suite.cases.Count -ne $cases.Count) { throw "Missing complete case output: $control" }
@@ -221,7 +250,9 @@ try {
         }
         $suite.status = if ($control -ceq 'baseline') { 'EXPECTED_BEHAVIOR_FAILURES' } else { 'PASS' }
     }
-    $result.status = if ($CompileOnly) { 'COMPILED_NOT_EXECUTED' } else { 'PASS_WITH_BASELINE_NEGATIVE_CONTROL' }
+    $result.status = if ($CompileOnly) { 'COMPILED_NOT_EXECUTED' }
+        elseif ($InstallOnly) { 'INSTALLED_NOT_BEHAVIOR_EXECUTED' }
+        else { 'PASS_WITH_BASELINE_NEGATIVE_CONTROL' }
     $exitCode = 0
 } catch {
     $result.status = 'FAIL'

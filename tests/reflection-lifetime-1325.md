@@ -16,7 +16,8 @@ pwsh -NoProfile -File tests/test_projectile_reflection_lifetime_temp.ps1 -Out "$
 
 默认 Harmony 依赖为实际游戏的 `BepInEx/core`，Roslyn 为 `$PSHOME`；其他安装可用
 `-CoreDirectory`、`-ParserDirectory` 明确指定。`-CompileOnly` 只编译两侧、不执行测试。
-实现方只做编译排错；最终行为结果由独立 executor 登记，不把这里的期望记作已通过。
+`-InstallOnly` 只安装及卸载实际Harmony补丁，两侧均不运行行为用例，与CompileOnly互斥。
+实现方做编译及安装排错；最终行为结果由独立 executor 登记，不把这里的期望记作已通过。
 
 runner 使用候选工作树文件和 `git show 1096cf83:src/...` 的真实基线，保持同一夹具。
 完整编译 Callers、协议、handoff、codec、delivery、Agunim标量消费者；按 Roslyn 成员节点
@@ -49,7 +50,29 @@ Agunim模型回调改变标量，实际捕获/恢复器运行，不声称原生B
 未跑完整插件、游戏、物理网络、WINDOW。
 
 进程均在独占TEMP输出内运行并有超时。结束删除本轮生成源码、EXE及库副本，保留编译/执行日志、
-成员跨度及result；失败也保留真实结果，不复用旧输出或处理local目录。
+成员跨度、编译后Range IL及result；失败也保留真实结果，不复用旧输出或处理local目录。
+
+## 2026-11-20 安装失败修正
+
+独立执行 `TEMP/etgm-melee-reflection-1325-r1` 在全局Harmony安装阶段退出
+`-532462766`，没有行为摘要，不能算预期负控。原失败日志保持不变。
+
+只读核对原生程序集及旧ParentShape模型：原生用索引for，反射后local0递增，最终
+`ldloc.0; ret`。旧本票夹具使用foreach和`/optimize-`，实际编译IL带枚举器finally，
+返回为`ldloc.0; stloc.2; br.s; ldloc.2; ret`，不满足现役tail检查接受的返回形状。
+修正仅将夹具改为索引for，并以`/optimize+`编译两侧；计数、逐弹反射与postprocess条件不变，
+产品tail、10个行为用例和基线五个指定失败预期均未改。
+
+修前编译/IL记录：`TEMP/etgm-reflection1325-shape-before-20261120-r1`。
+修后 `TEMP/etgm-reflection1325-install-20261120-r1` 两侧compiler/test exit均0，
+各安装及卸载标记一次，无行为用例；状态`INSTALLED_NOT_BEHAVIOR_EXECUTED`。
+Release IL返回已是`ldloc.0; ret`。生成物已清理，保留IL/日志/result。
+
+独立executor下一次使用新目录，不覆盖旧r1：
+
+```powershell
+pwsh -NoProfile -File tests/test_projectile_reflection_lifetime_temp.ps1 -Out "$env:TEMP/etgm-melee-reflection-1325-r2"
+```
 
 ## 旧测试影响
 
