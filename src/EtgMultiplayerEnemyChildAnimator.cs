@@ -367,7 +367,7 @@ namespace EtgMultiplayer
                 if (state.floor != hostFloorCounter) continue;
                 SampleEnemyChild((ushort)pair.Key, state.actor, state.guid, false, frame);
             }
-            float now = Time.unscaledTime;
+            float now = BraveTime.ScaledTimeSinceStartup;
             foreach (KeyValuePair<ushort, EnemyVfxDyingBody> pair in enemyVfxDying)
             {
                 if (pair.Value == null || pair.Value.actor == null || now > pair.Value.until) continue;
@@ -847,7 +847,7 @@ namespace EtgMultiplayer
                 if (state == null || state.actor == null || pair.Key < 0 || pair.Key > ushort.MaxValue) continue;
                 ObserveEnemyChild((ushort)pair.Key, state.actor, state.guid, ms);
             }
-            float now = Time.unscaledTime;
+            float now = BraveTime.ScaledTimeSinceStartup;
             foreach (KeyValuePair<ushort, EnemyVfxDyingBody> pair in enemyVfxDying)
             {
                 if (pair.Value == null || pair.Value.actor == null || now > pair.Value.until) continue;
