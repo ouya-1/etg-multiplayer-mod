@@ -159,6 +159,9 @@ namespace EtgMultiplayer
             Check(onPlay == 1, "handoff then destruction restores original delegate exactly once");
             var cleared = State(false, 4, out sprite);
             plugin.ApplyEnemyBodyFrame(4, cleared, sprite);
+            Check(ReferenceEquals(cleared.animator.aiActor, cleared.actor)
+                && !ReplicaRootDeltaTimePrefix(cleared.animator, ref delta),
+                "direct destruction case has an actual actor binding and active clock ownership first");
             typeof(NetworkEnemyReplica).GetMethod("OnDestroy", BindingFlags.Instance | BindingFlags.NonPublic)
                 .Invoke(cleared.replica, new object[0]);
             Check(ReplicaRootDeltaTimePrefix(cleared.animator, ref delta), "destruction without handoff releases root mapping");
@@ -169,6 +172,7 @@ namespace EtgMultiplayer
                 other.actor.companion = kind == "companion";
                 if (kind == "unmarked") other.replica = null;
                 if (kind == "child") other.actor.gameObject = new GameSurface();
+                Check(ReferenceEquals(other.animator.aiActor, other.actor), kind + " exclusion is tested with an actual actor binding");
                 plugin.ApplyEnemyBodyFrame(5, other, sprite);
                 Check(ReplicaRootDeltaTimePrefix(other.animator, ref delta), kind + " retains native GetDeltaTime");
             }
