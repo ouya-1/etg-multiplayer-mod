@@ -225,6 +225,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
 #if MELEE_BLANK
+        private int applyingEffectAttributionSlot = -1;
         private readonly List<byte[]> contactPackets = new List<byte[]>();
         private readonly List<PeerHandle> contactTargets = new List<PeerHandle>();
         private long worldPacketsDroppedNoSession;
