@@ -10,7 +10,7 @@
   "packages": [
     {
       "kind": "plugin",
-      "path": "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-release330-20261121\\packages-r2\\EtG-Multiplayer-v0.330.0.zip",
+      "path": "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-release330-20261121\\packages-r3\\EtG-Multiplayer-v0.330.0.zip",
       "pluginVersion": "0.330.0",
       "wire": 255,
       "compat": 330,
@@ -20,7 +20,7 @@
     },
     {
       "kind": "full",
-      "path": "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-release330-20261121\\packages-r2\\EtG-Multiplayer-v0.330.0-full-20261121.zip",
+      "path": "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-release330-20261121\\packages-r3\\EtG-Multiplayer-v0.330.0-full-20261121.zip",
       "pluginVersion": "0.330.0",
       "wire": 255,
       "compat": 330,
