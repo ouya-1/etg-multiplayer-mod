@@ -7663,8 +7663,7 @@ namespace EtgMultiplayer
                     return data.Length >= 8 && data[6] <= 30 && data[7] == ProtocolRevision
                         && data.Length == 8 + data[6] * CorpseKickRecordSize;
                 case MsgEnemyStatus:
-                    return data.Length >= 8 && data[6] <= 60 && data[7] == ProtocolRevision
-                        && data.Length == 8 + data[6] * 8;
+                    return ValidEnemyStatusPacket(data);
                 // #240：敌人血量镜像。形状的真源在 `EnemyHealthWire`（Unity-free）：
                 // magic/type/mode/count/revision + 严格长度（截断的包绝不半解码成"某几个敌人的血量"）。
                 case EnemyHealthWire.Message:
