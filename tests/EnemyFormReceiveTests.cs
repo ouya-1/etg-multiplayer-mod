@@ -278,6 +278,52 @@ namespace EtgMultiplayer
             }
         }
 
+        private void CaseFormPresenceFlags(byte adapter)
+        {
+            hosting = true;
+            AIActor authority = Actor(14, "FormShader", 0.3f);
+            if (adapter == EnemyFormWire.AdapterBloodbulon)
+                authority.gameObject.Component = new BloodbulonController { m_isTransitioning = true };
+            else if (adapter == EnemyFormWire.AdapterTBulon)
+                authority.gameObject.Component = new TBulonController { m_state = 1 };
+            else if (adapter == EnemyFormWire.AdapterShelleton)
+                authority.gameObject.Component = new ShelletonRespawnController();
+            else
+                authority.behaviorSpeculator.MovementBehaviors.Add(new KeybulletFleeBehavior());
+            Register(authority);
+            var receiver = new EtgMultiplayerPlugin();
+            AIActor replica = Actor(14, "FormShader", 0.3f);
+            receiver.Register(replica);
+            byte transition = adapter == EnemyFormWire.AdapterBloodbulon || adapter == EnemyFormWire.AdapterTBulon
+                ? EnemyFormWire.FlagTransitioning : (byte)0;
+            byte[] presence = { 6, 6, 4, 2, 0 };
+            byte previousSequence = 0;
+            for (int index = 0; index < presence.Length; index++)
+            {
+                authority.IsGone = (presence[index] & EnemyFormWire.FlagHidden) != 0;
+                authority.specRigidbody.CollideWithOthers = (presence[index] & EnemyFormWire.FlagNoCollision) == 0;
+                replica.IsGone = authority.IsGone;
+                replica.specRigidbody.CollideWithOthers = authority.specRigidbody.CollideWithOthers;
+                UnityEngine.Time.unscaledTime = index == 0 ? 40f : 41f + (index - 1) * 0.11f;
+                TickEnemyForm();
+                Check(packets.Count == index + 1,
+                    "form presence change or periodic refresh publishes adapter=" + adapter + " step=" + index);
+                EnemyFormWire.Record record;
+                Check(EnemyFormWire.TryRead(packets[packets.Count - 1], 0, out record)
+                    && record.adapter == adapter && record.flags == (presence[index] | transition),
+                    "form samples presence without discarding transition adapter=" + adapter + " step=" + index);
+                Check(index == 1 ? record.seq == previousSequence : record.seq != previousSequence,
+                    "form presence refresh preserves sequence; changed flags advance it adapter=" + adapter + " step=" + index);
+                receiver.HandleEnemyForm(packets[packets.Count - 1]);
+                Check(replica.IsGone == authority.IsGone
+                    && replica.specRigidbody.CollideWithOthers == authority.specRigidbody.CollideWithOthers,
+                    "form cannot contradict authoritative root presence adapter=" + adapter + " step=" + index);
+                Check(receiver.keybulletFades.Count == 0,
+                    "presence-only form does not start a material fade adapter=" + adapter + " step=" + index);
+                previousSequence = record.seq;
+            }
+        }
+
         public static int RunFormReceiveTests()
         {
             enemyFormTraceMode = 0;
@@ -291,6 +337,13 @@ namespace EtgMultiplayer
             var rx = new EtgMultiplayerPlugin(); rx.Run("rx trace budget", delegate { rx.CaseTraceBudget(false); });
             var grip = new EtgMultiplayerPlugin(); grip.Run("GripMaster native flags", grip.CaseGripMasterFlags);
             var flags = new EtgMultiplayerPlugin(); flags.Run("GripMaster flag changes", flags.CaseGripMasterFlagOnlyChanges);
+            foreach (byte adapter in new[] { EnemyFormWire.AdapterBloodbulon, EnemyFormWire.AdapterTBulon,
+                EnemyFormWire.AdapterShelleton, EnemyFormWire.AdapterKeybullet })
+            {
+                byte selected = adapter;
+                var presence = new EtgMultiplayerPlugin();
+                presence.Run("native form presence " + adapter, delegate { presence.CaseFormPresenceFlags(selected); });
+            }
             Console.WriteLine("Enemy form receive: " + checks + " checks, " + failures + " failures.");
             return failures == 0 ? 0 : 1;
         }
