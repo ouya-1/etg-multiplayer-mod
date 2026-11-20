@@ -114,7 +114,7 @@ namespace EtgMultiplayer
         // 0.276.0 = **未部署**：玩家反馈币终态/图鉴/敌弹/开场与音乐失败缓存窄修；wire byte仍255。
         // 0.278.0 = 未部署：十一Past/Super原进度账，保Day kind1；wire255不变。
         // 0.281.0 = **未部署**：#940碎片/死亡附属记录携实际垂直力、高度及有符号launcher补偿；wire byte仍255。
-        public const string PluginVersion = "0.326.0";
+        public const string PluginVersion = "0.327.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -932,6 +932,8 @@ namespace EtgMultiplayer
 
         private sealed class EnemyState
         {
+            public bool beamHoldActive;
+            public AIBeamShooter[] hostBeamHoldShooters;
             public AIActor actor;
             public NetworkEnemyReplica replica;
             public object authoredAudioLease = new object();
@@ -1015,6 +1017,7 @@ namespace EtgMultiplayer
         // reordered datagram can never leave a half-applied pose behind.
         private sealed class EnemySample
         {
+            public bool beamHoldActive;
             public int id;
             public uint seq;
             public float x;
@@ -3129,6 +3132,7 @@ namespace EtgMultiplayer
                 st.shadowSprite = pose.shadowSprite;
                 st.bodyHeight = pose.height;
                 st.gunPose = pose.gunPose;
+                st.beamHoldActive = pose.beamHoldActive;
                 st.gunHidden = pose.gunHidden;
                 st.handHidden = pose.handHidden;
                 st.hittable = pose.hittable;
@@ -4264,6 +4268,7 @@ namespace EtgMultiplayer
                 pkt[off + 9] = shadowSprite;
                 ProjectileWire.WriteSingle(pkt, off + 14, a.sprite != null ? a.sprite.HeightOffGround : 0f);
                 weaponPose.Write(pkt, off);
+                pkt[off + 22] = SampleEnemyBeamHoldActive(state) ? (byte)1 : (byte)0;
                 ProjectileWire.WriteSingle(pkt, off + 24, clipFps);
                 // The sequence is the sample's identity for the receiver's per-entity ordering rule.
                 state.sampleSeq++;
@@ -4323,6 +4328,7 @@ namespace EtgMultiplayer
                 s.gunHidden = (flags & EnemySnapFlagGunHidden) != 0;
                 s.handHidden = (flags & EnemySnapFlagHandHidden) != 0;
                 s.clip = data[off + 7];
+                s.beamHoldActive = (data[off + 22] & 1) != 0;
                 s.clipFps = ProjectileWire.ReadSingle(data, off + 24);
                 if (float.IsNaN(s.clipFps) || float.IsInfinity(s.clipFps)) { invalid++; continue; }
                 s.frame = data[off + 8];
@@ -4382,6 +4388,7 @@ namespace EtgMultiplayer
                         pose.shadowSprite = s.shadowSprite;
                         pose.height = s.height;
                         pose.gunPose = s.gunPose;
+                        pose.beamHoldActive = s.beamHoldActive;
                         pose.gunHidden = s.gunHidden;
                         pose.handHidden = s.handHidden;
                         pose.hittable = s.hittable;
@@ -4427,6 +4434,7 @@ namespace EtgMultiplayer
                 st.shadowSprite = s.shadowSprite;
                 st.bodyHeight = s.height;
                 st.gunPose = s.gunPose;
+                st.beamHoldActive = s.beamHoldActive;
                 st.hittable = s.hittable;
                 st.visible = s.visible;
                 st.gone = s.gone;

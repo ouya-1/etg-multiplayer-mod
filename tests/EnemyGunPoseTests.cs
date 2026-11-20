@@ -167,6 +167,7 @@ public class GunHandController : Component
     public T[] GetComponentsInChildren<T>(bool inactive) { return (T[])(object)new[] {hand}; }
     /* NATIVE CONTROLLER */
 }
+public class AIBeamShooter { }
 public class AIActor : GameActor
 {
     public GunHandController[] controllers = new GunHandController[0];
@@ -257,6 +258,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private static bool SampleEnemyBeamHoldActive(EnemyState state) { return false; }
         private const uint Magic=0x4D475445;
         private const byte MsgEnemySnap=0x10,ProtocolRevision=255;
         private const int MaxPendingEnemyPoses=4096,MaxMissingEnemyIds=1024;

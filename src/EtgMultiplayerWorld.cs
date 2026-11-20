@@ -294,6 +294,7 @@ namespace EtgMultiplayer
         }
         private sealed class PendingEnemyPose
         {
+            public bool beamHoldActive;
             public Vector3 position;
             public float receivedAt;
             public bool flip;
