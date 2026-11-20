@@ -42,11 +42,8 @@
 
 /* Bump whenever the bridge's own behaviour or reported data changes.  Reported through
  * EgmNetProbeResult::buildId so a stale deployed DLL cannot masquerade as a new one. */
-#define EGMT_BUILD_ID 2026092801u
+#define EGMT_BUILD_ID 2026112001u
 
-/* Identifies the header set this build was compiled against.  The authoritative hashes
- * live in native/steamnet_bridge/SDK_HEADERS.sha256 and are re-verified by the build
- * script, so this string only has to be recognisable, not cryptographic. */
 #define EGMT_SDK_HEADERS_ID "SteamworksSDK165:013/004"
 
 /* Interfaces are requested at exactly the version this build was compiled against.  If

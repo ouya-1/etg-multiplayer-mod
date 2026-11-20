@@ -1,0 +1,163 @@
+{
+  "passed": true,
+  "boundary": "Synthetic metadata/export fixtures only; actual release DLL, ABI execution, installation and Steam unverified; WINDOW not used",
+  "cases": [
+    {
+      "name": "build-upgrade",
+      "passed": true,
+      "expectedFailure": "",
+      "observedFailure": null
+    },
+    {
+      "name": "verify-upgrade",
+      "passed": true,
+      "expectedFailure": "",
+      "observedFailure": null
+    },
+    {
+      "name": "build-legacy",
+      "passed": true,
+      "expectedFailure": "",
+      "observedFailure": null
+    },
+    {
+      "name": "verify-legacy",
+      "passed": true,
+      "expectedFailure": "",
+      "observedFailure": null
+    },
+    {
+      "name": "require-legacy-upgrade",
+      "passed": true,
+      "expectedFailure": "*plugin requires bridge DLL and build stamp together*",
+      "observedFailure": "plugin requires bridge DLL and build stamp together"
+    },
+    {
+      "name": "require-build-inputs",
+      "passed": true,
+      "expectedFailure": "*Build with RequireBridgeBuildId requires*",
+      "observedFailure": "Build with RequireBridgeBuildId requires NativeBridgeDll and NativeBridgeStamp"
+    },
+    {
+      "name": "missing-NativeBridgeDll",
+      "passed": true,
+      "expectedFailure": "*must be supplied together*",
+      "observedFailure": "NativeBridgeDll and NativeBridgeStamp must be supplied together"
+    },
+    {
+      "name": "missing-NativeBridgeStamp",
+      "passed": true,
+      "expectedFailure": "*must be supplied together*",
+      "observedFailure": "NativeBridgeDll and NativeBridgeStamp must be supplied together"
+    },
+    {
+      "name": "build-id-mismatch",
+      "passed": true,
+      "expectedFailure": "*bridge build ID mismatch*",
+      "observedFailure": "plugin bridge build ID mismatch: expected 2026112002, got 2026112001"
+    },
+    {
+      "name": "verify-inputs-rejected",
+      "passed": true,
+      "expectedFailure": "*are Build inputs*",
+      "observedFailure": "NativeBridgeDll and NativeBridgeStamp are Build inputs; Verify inspects packaged bridges"
+    },
+    {
+      "name": "plugin-missing-dll",
+      "passed": true,
+      "expectedFailure": "*requires bridge DLL and build stamp together*",
+      "observedFailure": "plugin requires bridge DLL and build stamp together"
+    },
+    {
+      "name": "plugin-missing-stamp",
+      "passed": true,
+      "expectedFailure": "*requires bridge DLL and build stamp together*",
+      "observedFailure": "plugin requires bridge DLL and build stamp together"
+    },
+    {
+      "name": "plugin-old-id",
+      "passed": true,
+      "expectedFailure": "*bridge build ID mismatch*",
+      "observedFailure": "plugin bridge build ID mismatch: expected 2026112001, got 2026100101"
+    },
+    {
+      "name": "plugin-abi3",
+      "passed": true,
+      "expectedFailure": "*wrong ABI*",
+      "observedFailure": "plugin bridge build stamp metadata missing or wrong ABI"
+    },
+    {
+      "name": "plugin-no-sdk",
+      "passed": true,
+      "expectedFailure": "*requires one sdkHeaderId field*",
+      "observedFailure": "plugin bridge stamp requires one sdkHeaderId field"
+    },
+    {
+      "name": "plugin-duplicate-id",
+      "passed": true,
+      "expectedFailure": "*requires one buildId field*",
+      "observedFailure": "plugin bridge stamp requires one buildId field"
+    },
+    {
+      "name": "plugin-missing-export",
+      "passed": true,
+      "expectedFailure": "*missing callable bridge export: EgmNet_GetLocalTimestamp*",
+      "observedFailure": "plugin missing callable bridge export: EgmNet_GetLocalTimestamp"
+    },
+    {
+      "name": "full-missing-dll",
+      "passed": true,
+      "expectedFailure": "*Missing inherited dependency/license*",
+      "observedFailure": "Missing inherited dependency/license: BepInEx/plugins/etgm_native/etgm_steamnet_bridge.dll"
+    },
+    {
+      "name": "full-missing-stamp",
+      "passed": true,
+      "expectedFailure": "*Missing inherited dependency/license*",
+      "observedFailure": "Missing inherited dependency/license: BepInEx/plugins/etgm_native/etgm_steamnet_bridge.dll.build.txt"
+    },
+    {
+      "name": "full-old-id",
+      "passed": true,
+      "expectedFailure": "*bridge build ID mismatch*",
+      "observedFailure": "full bridge build ID mismatch: expected 2026112001, got 2026100101"
+    },
+    {
+      "name": "full-abi3",
+      "passed": true,
+      "expectedFailure": "*wrong ABI*",
+      "observedFailure": "full bridge build stamp metadata missing or wrong ABI"
+    },
+    {
+      "name": "full-no-sdk",
+      "passed": true,
+      "expectedFailure": "*requires one sdkHeaderId field*",
+      "observedFailure": "full bridge stamp requires one sdkHeaderId field"
+    },
+    {
+      "name": "full-duplicate-id",
+      "passed": true,
+      "expectedFailure": "*requires one buildId field*",
+      "observedFailure": "full bridge stamp requires one buildId field"
+    },
+    {
+      "name": "full-missing-export",
+      "passed": true,
+      "expectedFailure": "*missing callable bridge export: EgmNet_GetLocalTimestamp*",
+      "observedFailure": "full missing callable bridge export: EgmNet_GetLocalTimestamp"
+    },
+    {
+      "name": "unexpected-plugin-entry",
+      "passed": true,
+      "expectedFailure": "*plugin unexpected installation entry*",
+      "observedFailure": "plugin unexpected installation entry: etgm_native/unexpected.dll"
+    },
+    {
+      "name": "optional-bridge-still-checked",
+      "passed": true,
+      "expectedFailure": "*wrong ABI*",
+      "observedFailure": "plugin bridge build stamp metadata missing or wrong ABI"
+    }
+  ],
+  "nativeExecution": false
+}
