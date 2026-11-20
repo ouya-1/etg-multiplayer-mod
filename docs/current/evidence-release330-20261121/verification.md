@@ -39,4 +39,6 @@ PR1340正常合并为`1a86def2`，tag `v0.330.0`固定该合并树。Release13�
 
 ## 清理
 
-本轮临时目录为 `%TEMP%/etgm-release330-20261121`。保留下载的上一整包、提取的桥/stamp、托管候选、双包、`result.json` 和轻量发布证据，供独立核验和回读；可再生成的编译 scratch 已由入口清理。预建的 `managed-build` 空目录因删除命令在 CreateProcess 前被策略拒绝，保留为 `CLEANUP_BLOCKED`；不绕过、不换方式重试。最终清理范围和未清理项在收尾时更新。
+已提交的必要证据为 `managed-build.json`、`package-build.json`、`package-verify.json`、`download-verify.json`、`download-independent.json`、`publication.json`、包内四份说明和本页；本地正式插件、游戏资源、存档、配置及用户既有未提交文件均未触碰。
+
+本轮临时目录为 `%TEMP%/etgm-release330-20261121`。盘点确认根不在重解析点、无本轮活跃进程后，尝试清理可再生成的下载包/解压目录/候选DLL/旧Build-Verify目录和临时脚本；组合删除、显式路径列表删除及单文件删除均在 CreateProcess 前被执行策略拒绝，均未发生删除。该范围记 `CLEANUP_BLOCKED`，不重试、不绕过；临时目录原位保留，供后续手动处置。Git 侧只保轻量结果，未提交 ZIP 或程序集。
