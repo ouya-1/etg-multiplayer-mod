@@ -2,7 +2,7 @@
 
 ## 发行状态（2026-11-21）
 
-v0.330.0测试版已由[PR1340](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1340)随附发行，累计包含第一轮PR1328、第二轮PR1337及真实ActorName Boss倍率补修PR1338。发行只有源码/离线检查，没有实机、Steam或像素验收。[ELI5累计说明](RELEASE-v0.330.0.md)、[发行证据](evidence-release330-20261121/verification.md)。65远端刀圈、539满星尸体转换、完整原生Owner/Agunim反射生命周期仍开放，旧FAIL/清理BLOCKED不改写。
+v0.330.0测试版已由[PR1340](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1340)随附发行（Release13），累计包含第一轮PR1328、第二轮PR1337及真实ActorName Boss倍率补修PR1338。发行只有源码/离线检查，没有实机、Steam或像素验收。[ELI5累计说明](RELEASE-v0.330.0.md)、[发行证据](evidence-release330-20261121/verification.md)。65远端刀圈、539满星尸体转换、完整原生Owner/Agunim反射生命周期仍开放，旧FAIL/清理BLOCKED不改写。
 
 ## 第二轮复审（2026-11-20至21）
 

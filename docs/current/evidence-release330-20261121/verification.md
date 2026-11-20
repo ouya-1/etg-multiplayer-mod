@@ -28,7 +28,7 @@
 
 ## 发布顺序与回读
 
-发行 PR 正常合并后，tag 固定合并树。Release 创建请求显式 `draft=true`、`prerelease=true`；创建、上传前、下载前和独立验证结束均回读草稿。两个附件上传后，从 Gitea 重新下载实际文件，另开输出目录再次 Verify；全部通过后才 PATCH 为 `draft=false`、`prerelease=true`。最终回读 tag、标志、两个附件名称和大小。
+PR1340正常合并为`1a86def2`，tag `v0.330.0`固定该合并树。Release13创建请求显式`draft=true`、`prerelease=true`；创建、上传前、下载前和独立验证结束均回读草稿。两个附件上传后，从Gitea重新下载实际文件，在全新输出目录再次Verify443通过；独立只读检查核实两包63个嵌入PNG、桥ABI4/buildId2026112001、四个说明字段及7/22个条目。全部通过后才PATCH为`draft=false`、`prerelease=true`。最终回读tag、标志、asset36/37名称和大小成立；见[publication.json](publication.json)、[下载Verify](download-verify.json)、[下载独立核验](download-independent.json)。
 
 ## 边界
 

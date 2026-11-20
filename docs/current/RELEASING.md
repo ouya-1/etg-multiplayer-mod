@@ -2,9 +2,9 @@
 
 ## 2026-11-21 v0.330.0测试发行
 
-- #1339，兼容代330/wire255。发行说明按用户当日要求使用ELI5写法：[累计说明](RELEASE-v0.330.0.md)覆盖实际325发行至当前合入，包内README/KNOWN-ISSUES/CHANGELOG也改为玩家可读的直白表述。不部署、不运行游戏，实机未验。
-- 上一整包实际下载自Release12/asset35；325→330无原生源码变化，沿用ABI4/buildId2026112001桥，不重编。托管548源0错100警告；Build452、本地/独立Verify443通过；发布后下载实际附件再独立Verify。
-- 先合入PR1340，tag固定合入树；Release13显式draft=true/prerelease=true，创建、上传、下载和独核结束均回读草稿，完成后公开为prerelease。两个附件为插件升级包和`full-20261121`整包；升级包根DLL与`etgm_native`一起复制。
+- #1339/PR1340，兼容代330/wire255，Release13已公开为prerelease，tag`1a86def2`。[ELI5累计说明](RELEASE-v0.330.0.md)覆盖实际325发行至当前合入，包内README/KNOWN-ISSUES/CHANGELOG也用玩家可读表述。不部署、不运行游戏，实机未验。
+- 上一整包实际下载自Release12/asset35；325→330无原生源码变化，沿用ABI4/buildId2026112001桥，不重编。托管548源0错100警告；Build452、本地/独立Verify443通过；上传后实际下载双包再Verify443、独立核心检查通过。
+- Release13显式draft=true/prerelease=true，创建、上传、下载和独核结束均回读草稿，完成后公开为prerelease。两个附件asset36插件升级包、asset37 `full-20261121`整包；升级包根DLL与`etgm_native`一起复制。
 - HCP16/CJ17/NPC2保持；更早HCP15不能直接给325/330续局，CJ17/NPC2新尾段对旧读取器不兼容。降级须恢复旧插件、桥和升级前恢复资料。65刀圈、539尸体弹、Owner/Agunim与旧FAIL/清理BLOCKED保留，总表不关。见[本版证据](evidence-release330-20261121/verification.md)。
 
 ## 2026-11-20 v0.325.0测试发行

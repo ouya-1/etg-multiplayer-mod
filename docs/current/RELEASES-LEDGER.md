@@ -2,9 +2,9 @@
 
 ## 2026-11-21 v0.330.0 测试发行
 
-- #1339/PR1340，候选待合并并创建Release13；0.330.0/compat330/wire255。[ELI5累计说明](RELEASE-v0.330.0.md)覆盖325以来敌怪动画三轮、近战两批及真实ActorName Boss倍率补修，并保留全部未验边界。
-- [插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.330.0/EtG-Multiplayer-v0.330.0.zip)的根DLL与etgm_native一起放入BepInEx/plugins；[首次安装整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.330.0/EtG-Multiplayer-v0.330.0-full-20261121.zip)解压游戏根。依赖沿实际Release12/asset35，桥无源码变化，沿用ABI4/buildId2026112001。
-- 托管548源0错100警告；Build452、本地与独立Verify443通过。发布后另从实际附件下载并独立Verify，创建到独核阶段回读草稿后才公开；未运行游戏，不部署，正式271不变。[证据](evidence-release330-20261121/verification.md)。
+- #1339/PR1340，Release13已公开为prerelease，tag`1a86def2af1d7f78fa405d3a6191c74ec9aa0d54`；0.330.0/compat330/wire255。[ELI5累计说明](RELEASE-v0.330.0.md)覆盖325以来敌怪动画三轮、近战两批及真实ActorName Boss倍率补修，并保留全部未验边界。
+- [插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.330.0/EtG-Multiplayer-v0.330.0.zip) asset36的根DLL与etgm_native一起放入BepInEx/plugins；[首次安装整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.330.0/EtG-Multiplayer-v0.330.0-full-20261121.zip) asset37解压游戏根。依赖沿实际Release12/asset35，桥无源码变化，沿用ABI4/buildId2026112001。
+- 托管548源0错100警告；Build452、本地与独立Verify443通过。实际下载两个附件后独立Verify443及核心检查通过，创建到独核阶段回读草稿后才公开；未运行游戏，不部署，正式271不变。[证据](evidence-release330-20261121/verification.md)。
 - HCP16/CJ17/NPC2保持；更早HCP15不能直接续局，CJ17/NPC2新尾段对旧读取器不兼容。65刀圈、539尸体弹、Owner/Agunim、#332 8/33及旧FAIL/清理BLOCKED保留，未用WINDOW。
 
 ## 2026-11-20 v0.325.0 测试发行
