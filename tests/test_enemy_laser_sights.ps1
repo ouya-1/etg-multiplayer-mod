@@ -16,7 +16,7 @@ $inputDirectory = Join-Path $run 'inputs'
 $null = New-Item -ItemType Directory -Path $inputDirectory -Force
 $generated = [Collections.Generic.List[string]]::new()
 try {
-$names = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerBossChildrenWire.cs',
+$names = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerBossChildrenWire.cs', 'EtgMultiplayerProjectileWire.cs',
     'EtgMultiplayerEnemyLaserWire.cs', 'EtgMultiplayerEnemyLaserSights.cs', 'EtgMultiplayerReplaySpriteMesh.cs', 'EtgMultiplayerMod.cs',
     'EtgMultiplayerWorld.cs', 'EtgMultiplayerTransportPolicy.cs')
 $paths = @($names | ForEach-Object { Join-Path $project ('src\' + $_) }) + @(
@@ -30,7 +30,7 @@ $manifest = foreach ($path in $paths) {
 }
 $manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'source-manifest.json') -Encoding utf8
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-$common = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerEnemyLaserWire.cs')
+$common = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerEnemyLaserWire.cs')
 function Invoke-LaserSuite([string]$suite, [string]$label, [string]$replacementName = '', [string]$replacementPath = '') {
     $files = $common + @(if ($suite -eq 'wire') { 'EnemyLaserWireTests.cs' } else {
         'EtgMultiplayerBossChildrenWire.cs'; 'EtgMultiplayerEnemyLaserSights.cs'; 'EtgMultiplayerReplaySpriteMesh.cs'; 'EnemyLaserRuntimeTests.cs'

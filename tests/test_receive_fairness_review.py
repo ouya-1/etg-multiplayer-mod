@@ -12,7 +12,7 @@ from test_recovery_journal_income_review import exact, load
 
 COUNT = 38
 FULL = {
-    "EtgMultiplayerTransport.cs", "EtgMultiplayerTransportPolicy.cs", "EtgMultiplayerProtocol.cs",
+    "EtgMultiplayerTransport.cs", "EtgMultiplayerTransportPolicy.cs", "EtgMultiplayerProtocol.cs", "EtgMultiplayerProjectileWire.cs",
     "EtgMultiplayerDeathStreamWire.cs", "EtgMultiplayerGoopWire.cs", "EtgMultiplayerEnemyLaserWire.cs",
     "EtgMultiplayerDaggerReticleWire.cs", "EtgMultiplayerBeholsterChargeWire.cs",
     "EtgMultiplayerEnemyExplosionWire.cs", "EtgMultiplayerStatueEyeWire.cs", "EtgMultiplayerStatueTrailWire.cs",

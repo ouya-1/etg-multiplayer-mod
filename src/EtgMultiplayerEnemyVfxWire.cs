@@ -77,28 +77,28 @@ namespace EtgMultiplayer
             if (records == null || count <= 0 || count > MaxRecords || start < 0
                 || start + count > records.Length || sequence == 0u) return null;
             byte[] data = new byte[HeaderSize + RecordSize * count];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, data, 0, 4);
+            ProjectileWire.WriteUInt32(data, 0, WireProtocol.Magic);
             data[4] = Message;
             data[5] = (byte)count;
             data[6] = 0;
             data[7] = revision;
-            Array.Copy(BitConverter.GetBytes(sequence), 0, data, 8, 4);
+            ProjectileWire.WriteUInt32(data, 8, sequence);
             for (int i = 0; i < count; i++)
             {
                 Record record = records[start + i];
                 if (!ValidRecord(record)) return null;
                 int at = HeaderSize + i * RecordSize;
-                Array.Copy(BitConverter.GetBytes(record.id), 0, data, at, 2);
+                ProjectileWire.WriteUInt16(data, at, record.id);
                 data[at + 2] = record.kind;
                 data[at + 3] = record.flags;
-                Array.Copy(BitConverter.GetBytes(record.nameHash), 0, data, at + 4, 4);
-                Array.Copy(BitConverter.GetBytes(record.hostMillis), 0, data, at + 8, 4);
-                WriteFloat(data, at + 12, record.positionX);
-                WriteFloat(data, at + 16, record.positionY);
-                WriteFloat(data, at + 20, record.normalX);
-                WriteFloat(data, at + 24, record.normalY);
-                WriteFloat(data, at + 28, record.velocityX);
-                WriteFloat(data, at + 32, record.velocityY);
+                ProjectileWire.WriteUInt32(data, at + 4, record.nameHash);
+                ProjectileWire.WriteUInt32(data, at + 8, record.hostMillis);
+                ProjectileWire.WriteSingle(data, at + 12, record.positionX);
+                ProjectileWire.WriteSingle(data, at + 16, record.positionY);
+                ProjectileWire.WriteSingle(data, at + 20, record.normalX);
+                ProjectileWire.WriteSingle(data, at + 24, record.normalY);
+                ProjectileWire.WriteSingle(data, at + 28, record.velocityX);
+                ProjectileWire.WriteSingle(data, at + 32, record.velocityY);
             }
             return data;
         }
@@ -179,12 +179,7 @@ namespace EtgMultiplayer
 
         private static bool Zero(float value)
         {
-            return BitConverter.ToInt32(BitConverter.GetBytes(value), 0) == 0;
-        }
-
-        private static void WriteFloat(byte[] data, int at, float value)
-        {
-            Array.Copy(BitConverter.GetBytes(value), 0, data, at, 4);
+            return value == 0f && float.IsPositiveInfinity(1f / value);
         }
     }
 }
