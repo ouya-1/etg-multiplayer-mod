@@ -11,6 +11,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private readonly List<AIActor> playerProjectileTargets = new List<AIActor>();
+        private readonly List<AIActor> playerMeleeTargets = new List<AIActor>();
 
         private void InstallPlayerProjectileTargetHooks(Harmony harmony)
         {
@@ -24,6 +25,8 @@ namespace EtgMultiplayer
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerProjectileTargetsTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(InstantlyDamageAllProjectile), "Move"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerProjectileTargetsTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(Gun), "DealDamageToEnemiesInArc"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerProjectileTargetsTranspiler"));
         }
 
         public static IEnumerable<CodeInstruction> PlayerProjectileTargetsTranspiler(IEnumerable<CodeInstruction> original,
@@ -32,6 +35,7 @@ namespace EtgMultiplayer
             bool randomTarget = __originalMethod.DeclaringType == typeof(SpawnProjModifier);
             bool chainTarget = __originalMethod.DeclaringType == typeof(ChainBulletsModifier);
             bool nearbyAction = __originalMethod.DeclaringType == typeof(InstantlyDamageAllProjectile);
+            bool meleeTarget = __originalMethod.DeclaringType == typeof(Gun);
             MethodInfo query = nearbyAction
                 ? AccessTools.Method(typeof(RoomHandler), "ApplyActionToNearbyEnemies",
                     new Type[] { typeof(Vector2), typeof(float), typeof(Action<AIActor, float>) })
@@ -42,8 +46,9 @@ namespace EtgMultiplayer
                 : AccessTools.Field(typeof(HomingModifier), "m_projectile");
             MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin),
                 nearbyAction ? "PlayerProjectileNearbyEnemyAction"
-                    : chainTarget ? "PlayerProjectileChainRoomTargets"
-                        : randomTarget ? "PlayerProjectileRandomRoomTarget" : "PlayerProjectileRoomTargets");
+                    : meleeTarget ? "PlayerMeleeRoomTargets"
+                        : chainTarget ? "PlayerProjectileChainRoomTargets"
+                            : randomTarget ? "PlayerProjectileRandomRoomTarget" : "PlayerProjectileRoomTargets");
             foreach (CodeInstruction instruction in original)
             {
                 if (!instruction.Calls(query))
@@ -131,13 +136,29 @@ namespace EtgMultiplayer
                 || projectile.Owner != GameManager.Instance.PrimaryPlayer)
                 return room.GetActiveEnemies(type);
 
-            List<AIActor> targets = plugin.playerProjectileTargets;
+            return plugin.PlayerReplicaRoomTargets(room, plugin.playerProjectileTargets);
+        }
+
+        public static List<AIActor> PlayerMeleeRoomTargets(RoomHandler room,
+            RoomHandler.ActiveEnemyType type, Gun gun)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient
+                || !(gun.CurrentOwner is PlayerController)
+                || gun.CurrentOwner != GameManager.Instance.PrimaryPlayer)
+                return room.GetActiveEnemies(type);
+
+            return plugin.PlayerReplicaRoomTargets(room, plugin.playerMeleeTargets);
+        }
+
+        private List<AIActor> PlayerReplicaRoomTargets(RoomHandler room, List<AIActor> targets)
+        {
             targets.Clear();
             DungeonData dungeon = GameManager.Instance.Dungeon.data;
-            foreach (EnemyState state in plugin.enemyStates.Values)
+            foreach (EnemyState state in enemyStates.Values)
             {
                 AIActor actor = state.actor;
-                if (state.floor != plugin.myFloor || actor == null || !IsNetworkEnemyReplica(actor)) continue;
+                if (state.floor != myFloor || actor == null || !IsNetworkEnemyReplica(actor)) continue;
                 Vector2 position = actor.CenterPosition;
                 IntVector2 cell = new IntVector2(Mathf.FloorToInt(position.x), Mathf.FloorToInt(position.y));
                 if (dungeon.CheckInBoundsAndValid(cell) && dungeon.GetAbsoluteRoomFromPosition(cell) == room)
