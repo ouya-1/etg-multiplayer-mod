@@ -103,6 +103,9 @@ $selections = [ordered]@{
 }
 $failed = $false
 try {
+    if ($Control -eq 'Current') {
+        $selections['EtgMultiplayerSwordDamage.cs'] = @('EnemyHitNativePlayerSword')
+    }
     $null = & git -C $project cat-file -e "${baseline}^{commit}"
     if ($LASTEXITCODE -ne 0) { throw 'Missing true baseline commit.' }
     foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) { Add-Type -Path (Join-Path $PSHOME $name) }
