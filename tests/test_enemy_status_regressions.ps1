@@ -17,6 +17,15 @@ function Read-Product([string]$name) {
 }
 $status = Read-Product 'EtgMultiplayerEnemyStatus.cs'
 $visual = Read-Product 'EtgMultiplayerEnemyVisuals.cs'
+if (!$BaselineRevision -and $status.Contains('private void DropEnemyFlash(')) {
+    $mod = Read-Product 'EtgMultiplayerMod.cs'
+    $removal = [regex]::Match($mod, '(?ms)^        private void HandleEnemyRemove\([^)]*\).*?^        \}').Value
+    $restoreAt = $removal.IndexOf('DropEnemyFlash(id, hadState ? st.actor : null);')
+    $replayAt = $removal.IndexOf('ReplayEnemyDeathVisuals(')
+    $removeAt = $removal.IndexOf('enemyStates.Remove(id);')
+    if ($restoreAt -lt 0 -or $replayAt -le $restoreAt -or $removeAt -le $restoreAt) { throw 'FLASH_HANDOFF_WIRING_MISSING' }
+    Write-Output 'FLASH_HANDOFF actual removal restores before death replay and entity removal; static wiring verified'
+}
 $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using System.Collections.Generic; using System.Reflection; using HarmonyLib; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
 foreach ($match in [regex]::Matches($status, '(?ms)^        private (?:static readonly|readonly|const) [^;]+;|^        private (?:float|bool|long|int|uint) [^;\r\n(]+;|^        private sealed class \w+\s*\{.*?^        \}')) { $pieces.Add($match.Value) }

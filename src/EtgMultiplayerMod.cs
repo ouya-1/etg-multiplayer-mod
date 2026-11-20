@@ -4493,6 +4493,7 @@ namespace EtgMultiplayer
                 }
                 missingEnemyIds.Remove(id);
                 BuryEnemyId(id);
+                DropEnemyFlash(id, hadState ? st.actor : null);
                 DropEnemyStatusVfx(id);
                 DropReplicaBodyParts(id);
                 DropEnemyLaser(id);

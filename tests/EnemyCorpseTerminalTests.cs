@@ -57,6 +57,7 @@ namespace EtgMultiplayer
         private void ProfileEntityRecords(int count) { }
         private string EnemyGuidFromSpawnPacket(byte[] packet) { return null; }
         private void DropEnemyStatusVfx(int id) { }
+        private void DropEnemyFlash(int id, AIActor actor) { }
         private void DropReplicaBodyParts(int id) { }
         private void DropEnemyLaser(int id) { }
         private void DropMeduziRoot(int id) { }
