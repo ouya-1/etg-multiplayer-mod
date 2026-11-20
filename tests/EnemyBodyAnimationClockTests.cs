@@ -64,7 +64,7 @@ public static class SpriteOutlineManager
 }
 public sealed class tk2dSpriteAnimator
 {
-    public bool MuteAudio, playAutomatically;
+    public bool MuteAudio, playAutomatically, ignoreTimeScale;
     public Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip> OnPlayAnimationCalled, AnimationCompleted;
     public Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip, int> AnimationEventTriggered;
     public int nativePosts;
