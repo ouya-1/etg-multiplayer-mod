@@ -1,11 +1,11 @@
 # 发布流程（RELEASING）— 正式部署与测试版分开记录
 
-## 2026-11-20 v0.325.0发行准备
+## 2026-11-20 v0.325.0测试发行
 
 - #1285，兼容代325/wire255。[累计说明](RELEASE-v0.325.0.md)覆盖实际321发行至当前合入。托管544源0错102警告；当前桥重新构建，保持既有ABI4与运行时加载契约，bridge buildId更新2026112001。不部署、不运行游戏。
 - `tools/release_packages.ps1`的Build使用`NativeBridgeDll`/`NativeBridgeStamp`替换整包桥，同时把`etgm_native`放入根DLL升级包。Build和Verify都传`-RequireBridgeBuildId 2026112001`；其它依赖和许可仍来自实际Release11/asset33。插件升级时DLL与桥目录一起复制到`BepInEx/plugins/`。
 - SDK头文件构建checker旧哈希门退役；桥加载器仍消费既有stamp的moduleBytes/moduleSha256等字段，该运行依赖保持，不新增发行哈希清单或字节身份验收。包检查只读取stamp元数据、PE导出、托管资源/依赖和ZIP内容语义；新桥运行未验。
-- 实际包与独立检查、先草稿上传/下载后公开的操作结果待完成，见[本版证据](evidence-release325-20261120/verification.md)。旧321草稿偏差及S3未勾保持，不追认通过。
+- PR1286先合入，tag固定`4a4f1411`；Release12显式draft/prerelease创建，创建后、上传前、下载前后及独核结束均读到草稿。Build452、本地/独立及实际下载/独立Verify443通过后才公开，最终draft=false/prerelease=true，asset34/35与tag回读成立。见[本版证据](evidence-release325-20261120/verification.md)。旧321草稿偏差及S3未勾保持，不追认通过。实机未验、正式271不变，未用WINDOW。
 
 ## 2026-11-19 测试版 v0.321.0
 

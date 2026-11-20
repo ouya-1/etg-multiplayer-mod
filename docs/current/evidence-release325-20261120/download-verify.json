@@ -1,0 +1,34 @@
+{
+  "mode": "Verify",
+  "version": "0.325.0",
+  "compat": 325,
+  "wire": 255,
+  "previousFullZip": "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-release325-api\\EtG-Multiplayer-v0.321.0-full-20261119.zip",
+  "requiredBridgeBuildId": "2026112001",
+  "ok": true,
+  "checks": 443,
+  "packages": [
+    {
+      "kind": "plugin",
+      "path": "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-release325-downloaded\\EtG-Multiplayer-v0.325.0.zip",
+      "pluginVersion": "0.325.0",
+      "wire": 255,
+      "compat": 325,
+      "spriteResources": 63,
+      "coreAssemblies": 0,
+      "bridgeBuildId": "2026112001"
+    },
+    {
+      "kind": "full",
+      "path": "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-release325-downloaded\\EtG-Multiplayer-v0.325.0-full-20261120.zip",
+      "pluginVersion": "0.325.0",
+      "wire": 255,
+      "compat": 325,
+      "spriteResources": 63,
+      "coreAssemblies": 12,
+      "bridgeBuildId": "2026112001"
+    }
+  ],
+  "failure": null,
+  "boundary": "Package inspection only; no native execution, installation, network or byte-identity certification"
+}

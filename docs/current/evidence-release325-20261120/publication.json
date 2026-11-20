@@ -1,0 +1,28 @@
+{
+  "release": 12,
+  "tag": "v0.325.0",
+  "target": "4a4f1411831660a67cff406ff0423ffa9a84c913",
+  "draft": false,
+  "prerelease": true,
+  "pull": 1286,
+  "merged": true,
+  "assets": [
+    {
+      "id": 35,
+      "name": "EtG-Multiplayer-v0.325.0-full-20261120.zip",
+      "browser_download_url": "http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.325.0/EtG-Multiplayer-v0.325.0-full-20261120.zip"
+    },
+    {
+      "id": 34,
+      "name": "EtG-Multiplayer-v0.325.0.zip",
+      "browser_download_url": "http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.325.0/EtG-Multiplayer-v0.325.0.zip"
+    }
+  ],
+  "draftReadbacks": {
+    "create": true,
+    "afterCreate": true,
+    "beforeUploads": true,
+    "beforeDownload": true
+  },
+  "boundary": "Publication and package checks only. No deployment or native execution. No WINDOW."
+}

@@ -1,5 +1,12 @@
 # 发布台账（RELEASES）
 
+## 2026-11-20 v0.325.0 测试发行
+
+- #1285/PR1286，Release12已公开为prerelease，tag固定合入点`4a4f1411831660a67cff406ff0423ffa9a84c913`。0.325.0/compat325/wire255；[累计说明](RELEASE-v0.325.0.md)覆盖321以来8个产品PR及#1159独立修复、工具和全部保留边界。
+- [插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.325.0/EtG-Multiplayer-v0.325.0.zip) asset34的根DLL与etgm_native一起放入BepInEx/plugins；[首次安装整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.325.0/EtG-Multiplayer-v0.325.0-full-20261120.zip) asset35解压游戏根。其它依赖沿实际Release11/asset33，新桥MSVC /MT重新构建，ABI4/buildId2026112001。
+- 托管544源0错102警告、桥0错2条SDK警告；Build452、本地与独立Verify443、实际上传下载及独立下载Verify443通过。创建、上传、下载和独核阶段均回读草稿，完成后才公开；最终元数据及tag确认。[证据](evidence-release325-20261120/verification.md)。未运行桥或游戏，不部署，正式271不变。
+- HCP16拒旧HCP15；CJ17/NPC2新增尾段，321拒新载荷，降级使用升级前资料。旧失败/partial与清理BLOCKED保留，未用WINDOW，不将发行与行政关票当实机验收。
+
 ## 2026-11-19 v0.321.0 测试发行
 
 - 0.321.0/compat321/wire255，#1256；Release11公开为prerelease，PR1257已合，tag`829d7fdb`。构建产品基线`a301d7a3`，发行PR不改源码。
