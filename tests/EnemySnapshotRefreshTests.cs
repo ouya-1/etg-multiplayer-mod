@@ -90,7 +90,7 @@ public partial class EtgMultiplayerPlugin {
     private float enemyFormNextAt, enemyFormRefreshAt;
     private long enemyStatusSent, enemyStatusChanges, enemyStatusLogged;
     private long enemyFormSent, enemyFormReceived, enemyFormApplied, enemyFormUnknown, enemyFormInvalid;
-    private int enemyFormLogLines;
+    private int enemyFormLogLines, enemyFormTraceLines;
     private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
     private readonly Dictionary<int, EnemyStatusSample> enemyStatusLastSent = new Dictionary<int, EnemyStatusSample>();
     private readonly Dictionary<int, PendingEnemyStatus> enemyStatusPending = new Dictionary<int, PendingEnemyStatus>();
@@ -103,6 +103,7 @@ public partial class EtgMultiplayerPlugin {
     private readonly Dictionary<int, byte> enemyFormSentState = new Dictionary<int, byte>();
     private readonly Dictionary<int, byte> enemyFormSentFlags = new Dictionary<int, byte>();
     private readonly Dictionary<int, byte> enemyFormSeq = new Dictionary<int, byte>();
+    private readonly Dictionary<int, byte> enemyFormSeqSeen = new Dictionary<int, byte>();
     private readonly List<int> enemyFormScratchIds = new List<int>();
     private readonly HashSet<int> enemyFormSkipped = new HashSet<int>();
     private readonly List<byte[]> attempted = new List<byte[]>();

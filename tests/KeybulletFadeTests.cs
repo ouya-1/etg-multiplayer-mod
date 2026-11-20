@@ -57,12 +57,13 @@ namespace UnityEngine
         public static float Abs(float value) { return value < 0f ? -value : value; }
     }
 
-    public static class Time { public static float unscaledDeltaTime; }
+    public static class Time { public static float unscaledDeltaTime, unscaledTime; public static int frameCount; }
 
     public sealed class GameObject
     {
         public tk2dSprite Sprite;
-        public T GetComponent<T>() where T : class { return Sprite as T; }
+        public object Component;
+        public T GetComponent<T>() where T : class { return Sprite as T ?? Component as T; }
     }
 
     public static class ShaderCache
@@ -117,7 +118,7 @@ public sealed class AIAnimator
     public float CurrentClipProgress { get { return UnityEngine.Mathf.Clamp01(spriteAnimator.ClipTimeSeconds / CurrentClipLength); } }
 }
 
-public sealed class AIActor
+public sealed partial class AIActor
 {
     private readonly int id;
     public AIActor(int instanceId) { id = instanceId; }
@@ -126,12 +127,15 @@ public sealed class AIActor
     public AIAnimator aiAnimator;
     public UnityEngine.GameObject ShadowObject;
     public bool IsBlackPhantom;
-    public int GetInstanceID() { return id; }
+    public int InstanceIdReads;
+    public int GetInstanceID() { InstanceIdReads++; return id; }
 }
 
 public sealed class EnemyState { public AIActor actor; }
 
+#if !ENEMY_FORM_RECEIVER
 public static class EnemyFormWire { public const byte AdapterKeybullet = 6; }
+#endif
 
 namespace EtgMultiplayer
 {
@@ -139,7 +143,9 @@ namespace EtgMultiplayer
     {
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private readonly List<string> logs = new List<string>();
+#if !ENEMY_FORM_RECEIVER
         private int enemyFormLogLines;
+#endif
 
         private void LogBoth(string text) { logs.Add(text); }
 
@@ -424,16 +430,60 @@ namespace EtgMultiplayer
             AIActor actor = Actor(6, "IdleShader", 0.3f);
             Register(actor);
             UnityEngine.Time.unscaledDeltaTime = 0.5f;
+            int reads = actor.sprite.renderer.MaterialReads;
             ApplyKeybulletFade(actor, EnemyFormWire.AdapterKeybullet, (byte)0);
-            Check(keybulletFades.ContainsKey(6), "non-disappearing still creates a tracking record");
-            Check(!keybulletFades[6].applied, "non-disappearing record carries no fade");
+            Check(!keybulletFades.ContainsKey(6), "non-disappearing without prior fade creates no tracking record");
+            Check(actor.sprite.renderer.MaterialReads == reads, "non-disappearing without prior fade avoids material getter");
             Check(Near(actor.sprite.color.a, 1f), "non-disappearing leaves alpha alone");
             Check(Near(actor.sprite.HeightOffGround, 0.3f), "non-disappearing leaves height alone");
+            ApplyKeybulletFade(actor, EnemyFormWire.AdapterKeybullet, (byte)3);
+            ApplyKeybulletFade(actor, EnemyFormWire.AdapterKeybullet, (byte)0);
+            Check(keybulletFades.ContainsKey(6) && !keybulletFades[6].applied, "previously faded actor retains its inactive record");
             enemyStates.Remove(6);
             TickKeybulletFades();
             Check(keybulletFades.ContainsKey(6) && keybulletFades[6].misses == 1, "one miss keeps the record");
             TickKeybulletFades();
             Check(!keybulletFades.ContainsKey(6), "two misses recycle the record");
+        }
+
+        private void CaseUnrelatedForms()
+        {
+            Reset();
+            for (byte adapter = 1; adapter < EnemyFormWire.AdapterKeybullet; adapter++)
+            {
+                AIActor actor = Actor(100 + adapter, "UnrelatedShader", 0.3f);
+                Register(actor);
+                int reads = actor.sprite.renderer.MaterialReads;
+                for (byte state = 0; state < 4; state++) ApplyKeybulletFade(actor, adapter, state);
+                Check(!keybulletFades.ContainsKey(100 + adapter), "unrelated adapter creates no fade record: " + adapter);
+                Check(actor.sprite.renderer.MaterialReads == reads, "unrelated adapter avoids material getter: " + adapter);
+                int instanceReads = actor.InstanceIdReads;
+                TickKeybulletFades();
+                Check(actor.InstanceIdReads == instanceReads, "unrelated room avoids per-frame actor scan: " + adapter);
+            }
+        }
+
+        private void CaseUnrelatedFormRestoresExistingFade()
+        {
+            Reset();
+            AIActor actor = Actor(19, "OriginalShader", 0.3f);
+            Register(actor);
+            actor.spriteAnimator.clipTime = 15f;
+            ApplyKeybulletFade(actor, EnemyFormWire.AdapterKeybullet, (byte)3);
+            ApplyKeybulletFade(actor, 5, 0);
+            Check(actor.sprite.renderer.material.shader.name == "OriginalShader", "adapter change restores prior fade shader");
+            Check(Near(actor.sprite.color.a, 1f) && Near(actor.ShadowObject.Sprite.color.a, 1f), "adapter change restores body and shadow alpha");
+            Check(Near(actor.sprite.HeightOffGround, 0.3f), "adapter change restores prior height");
+            Check(!keybulletFades[19].applied, "adapter change ends prior fade");
+            AIActor replacement = Actor(19, "ReplacementShader", 0.6f);
+            Register(replacement);
+            int reads = replacement.sprite.renderer.MaterialReads;
+            ApplyKeybulletFade(replacement, 5, 0);
+            Check(replacement.sprite.renderer.MaterialReads == reads, "unrelated replacement avoids material getter");
+            Check(Near(replacement.sprite.HeightOffGround, 0.6f), "unrelated replacement does not inherit old height");
+            TickKeybulletFades();
+            TickKeybulletFades();
+            Check(!keybulletFades.ContainsKey(19), "unrelated replacement does not retain old actor fade record");
         }
 
         private void CaseMissingShapes()
@@ -604,6 +654,8 @@ namespace EtgMultiplayer
             tests.Run("normal retreat", tests.CaseNormalRetreat);
             tests.Run("replacement actor same id", tests.CaseReplacementActorSameId);
             tests.Run("non-disappearing recycle", tests.CaseNonDisappearingRecycle);
+            tests.Run("unrelated forms", tests.CaseUnrelatedForms);
+            tests.Run("unrelated form restores existing fade", tests.CaseUnrelatedFormRestoresExistingFade);
             tests.Run("missing shapes", tests.CaseMissingShapes);
             tests.Run("native clip progress contract", tests.CaseNativeClipProgressContract);
             tests.Run("late phase and repeated Apply", tests.CaseLatePhaseAndRepeatedApply);
