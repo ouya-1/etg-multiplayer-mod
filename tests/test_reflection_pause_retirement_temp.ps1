@@ -6,6 +6,7 @@ param(
     [string]$CoreDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/BepInEx/core',
     [switch]$SwordEntry,
     [switch]$MeleeBlank,
+    [switch]$EarlyDeath,
     [switch]$CompileOnly,
     [string]$KnifeDamageRevision = '',
     [string]$NativeRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled',
@@ -14,6 +15,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
+if ($EarlyDeath) { $MeleeBlank = $true }
 if ($MeleeBlank) { $SwordEntry = $true }
 $project = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
@@ -153,7 +155,7 @@ if ($SwordEntry) {
 }
 if ($MeleeBlank) {
     $result.issue = 1324
-    $result.boundary = 'Extracted native Gun.HandleHeroSwordSlash, first HeroSword branch of Gun.Reload (remaining Reload body modeled), full SilencerInstance.DestroyBulletsInRange and KnifeShieldEffect.HandleCollision/OnPreCollision/DestroyKnife. Actual Harmony blank and knife damage installers; sword reflection tail uses production Priority.Last. Candidate uses current worktree KnifeDamage source unless KnifeDamageRevision is explicitly supplied; baseline remains actual 1096cf83 without either fix. BeforeEnemyDamage is a recording/refusal boundary, not a damage transport acceptance. Actual QueueProjectileContact, HandleProjectileContact, Watch/OnNetworkProjectileDestroyed, RetireHostProjectileAfterNativeDeath/RemoveHostProjectile, packet construction/envelope codec; exact retry branch and ACK statement extracted from production. Projectile.DieInAir models destruction callback and records four arguments; transport, Unity/pool/VFX, admission and caller scope are modeled. Reflection uses stand-in ReflectBullet; no full reflection arbitration acceptance. Reload reports after synchronous Silencer return; trap selection/count is local only, trap network authority remains unverified. Host 0x32 keeps killedEarly=false, sword true: terminal effect parity remains unverified. No game, real network or full build claim.'
+    $result.boundary = 'Extracted native Gun.HandleHeroSwordSlash, first HeroSword branch of Gun.Reload (remaining Reload body modeled), full SilencerInstance.DestroyBulletsInRange and KnifeShieldEffect.HandleCollision/OnPreCollision/DestroyKnife. Actual Harmony blank and knife damage installers; sword reflection tail uses production Priority.Last. Candidate uses current worktree KnifeDamage source unless KnifeDamageRevision is explicitly supplied; baseline remains actual 1096cf83 without either fix. BeforeEnemyDamage is a recording/refusal boundary, not a damage transport acceptance. Actual QueueProjectileContact, HandleProjectileContact, Watch/OnNetworkProjectileDestroyed, RetireHostProjectileAfterNativeDeath/RemoveHostProjectile, packet construction/envelope codec; exact retry branch and ACK statement extracted from production. Actual ObserveRemoteProjectileAirDeath is installed as a Harmony prefix on the fixture DieInAir, which models destruction callback and records four arguments. Transport, Unity/pool/VFX, admission and caller scope are modeled. Reflection uses stand-in ReflectBullet; no full reflection arbitration acceptance. Reload reports after synchronous Silencer return; trap selection/count is local only, trap network authority remains unverified. No game, real network or full build claim.'
     $baselineRevision = '1096cf83'
     $allCases += @('melee-blank-417', 'melee-blank-813', 'melee-retry-ack',
         'melee-prior-contact-deduplicated', 'melee-live-mapping-no-contact', 'melee-local-host-offline',
@@ -169,12 +171,56 @@ if ($MeleeBlank) {
         'reload-local-clear' = 'Hero sword reload retired locally without one contact request.'
         'reload-callback-order' = 'Reload callback lost its confirmed destruction request.'
     }
-    $selections['EtgMultiplayerProjectiles.cs'] += 'RetireHostProjectileAfterNativeDeath'
+    $selections['EtgMultiplayerProjectiles.cs'] += @('RetireHostProjectileAfterNativeDeath', 'ObserveRemoteProjectileAirDeath')
     $selections['EtgMultiplayerVitals.cs'] = @('MsgProjectileContact', 'MsgProjectileContactAck',
         'PendingProjectileContact', 'pendingProjectileContacts', 'pendingContactsDroppedNoSession',
         'localProjectileContacts', 'projectileContactsAccepted', 'QueueProjectileContact', 'HandleProjectileContact')
     $selections['EtgMultiplayerMod.cs'] = @('PacketSize', 'BuildPacket', 'WritePacketHeader')
     $selections['EtgMultiplayerWorld.cs'] = @('WrapWithScope', 'WrapWorldPacket', 'SendWorldPacket')
+}
+if ($EarlyDeath) {
+    $result.issue = 1330
+    $result.boundary = $result.boundary.Replace('baseline remains actual 1096cf83 without either fix',
+        'baseline is actual 94188764 including the prior melee and knife fixes') +
+        ' EarlyDeath tests 0x32 byte6 bit0, host native arguments, 0x31 byte7 bit128, client prior-contact marking, retry and duplicate ACK. Separate presentation executable runs unmodified actual ReplayRemoteProjectileTerminal/Midair with recording VFX/fallback primitives. No native DieInAir body, actual VFX assets, pixels or end-to-end peer presentation claim; collision/explosion branches are outside this suite. No WINDOW pairing.'
+    $baselineRevision = '94188764'
+    $allCases += @('early-sword-wire', 'early-reload-wire', 'early-knife-ordinary', 'early-contact-ordinary',
+        'early-contact-high-bit-ordinary', 'early-host-request-bit', 'early-retry-preserves-bit',
+        'early-prior-sword', 'early-prior-reload', 'early-prior-knife', 'early-client-observer-set',
+        'early-client-observer-clear', 'early-host-observer-early', 'early-host-observer-early-suppressed-override',
+        'early-host-observer-ordinary', 'early-host-observer-ordinary-suppressed',
+        'early-host-observer-early-no-override-suppressed', 'early-host-observer-air-suppressed',
+        'early-host-observer-no-effects', 'early-host-observer-offline', 'early-terminal-byte7')
+    $baselineAssertions = [ordered]@{
+        'melee-retry-ack' = 'Native blank arguments or call count changed.'
+        'reload-local-clear' = 'Native blank arguments or call count changed.'
+        'early-sword-wire' = 'Sword contact lost byte6 bit0.'
+        'early-reload-wire' = 'Reload contact lost byte6 bit0.'
+        'early-host-request-bit' = 'Host ignored byte6 bit0.'
+        'early-retry-preserves-bit' = 'Retry lost the early death bit.'
+        'early-prior-sword' = 'Prior contact queued the wrong early death bit.'
+        'early-prior-reload' = 'Prior contact queued the wrong early death bit.'
+        'early-prior-knife' = 'Client observer retained stale early state.'
+        'early-client-observer-set' = 'Client death prefix did not record the native early state.'
+        'early-client-observer-clear' = 'Client death prefix did not record the native early state.'
+        'early-host-observer-early' = 'Host observer selected the wrong terminal flags.'
+        'early-host-observer-early-suppressed-override' = 'Host observer selected the wrong terminal flags.'
+        'early-terminal-byte7' = 'Removal byte7 lost the early override despite midair suppression.'
+    }
+    $presentationCases = @(foreach ($route in @('terminal', 'direct')) {
+        foreach ($mode in @('early', 'early-suppressed', 'ordinary', 'ordinary-suppressed', 'early-missing',
+            'early-missing-suppressed', 'fallback', 'early-fallback', 'always-midair', 'no-effects',
+            'early-bit-only', 'no-bits', 'death-only')) {
+            if ($route -eq 'direct' -and $mode -in @('early-bit-only', 'no-bits', 'death-only')) { continue }
+            "presentation-$route-$mode"
+        }
+    })
+    $presentationAssertions = [ordered]@{
+        'presentation-terminal-early' = 'Midair selection chose the wrong prefab.'
+        'presentation-terminal-early-suppressed' = 'Midair selection produced the wrong spawn count.'
+        'presentation-direct-early' = 'Midair selection chose the wrong prefab.'
+        'presentation-direct-early-suppressed' = 'Midair selection produced the wrong spawn count.'
+    }
 }
 
 function Read-Source([string]$Relative, [string]$Revision) {
@@ -395,7 +441,7 @@ function Read-SwordWiring([string]$Control, [string]$Revision) {
             $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
             $_.Expression.ToString() -ceq 'InstallMeleeBlankHooks'
         })
-        $checks['melee-installation-count'] = $calls.Count -eq $(if ($Revision) { 0 } else { 1 })
+        $checks['melee-installation-count'] = $calls.Count -eq $(if ($Revision -and -not $EarlyDeath) { 0 } else { 1 })
     }
     foreach ($entry in @(@('CreateRemoteProjectile', 'false'), @('PrepareRemoteProjectile', 'true'))) {
         $calls = @($methods[$entry[0]].DescendantNodes() | Where-Object {
@@ -481,10 +527,11 @@ function Read-SwordWiring([string]$Control, [string]$Revision) {
 }
 
 function Compile-SwordFixture([string]$Control, [string[]]$Sources, [string[]]$Libraries,
-    [string]$Framework, [string]$Executable) {
+    [string]$Framework, [string]$Executable, [string]$Main = $entryPoint) {
     $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
     $symbols = @('SWORD_ENTRY')
     if ($MeleeBlank) { $symbols += 'MELEE_BLANK' }
+    if ($EarlyDeath) { $symbols += 'EARLY_DEATH' }
     $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
         [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp7_2).WithPreprocessorSymbols([string[]]$symbols)
     foreach ($path in $Sources) {
@@ -497,7 +544,7 @@ function Compile-SwordFixture([string]$Control, [string[]]$Sources, [string[]]$L
         $references.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($path))
     }
     $compileOptions = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new(
-        [Microsoft.CodeAnalysis.OutputKind]::ConsoleApplication).WithMainTypeName($entryPoint)
+        [Microsoft.CodeAnalysis.OutputKind]::ConsoleApplication).WithMainTypeName($Main)
     $compilation = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create(
         "$Control-sword-entry", $trees.ToArray(), $references.ToArray(), $compileOptions)
     $stream = [IO.File]::Create($Executable)
@@ -545,6 +592,38 @@ function Invoke-Recorded([string]$Name, [string]$Program, [string[]]$Arguments) 
     return $record
 }
 
+function Test-FixtureResult($Run, [string]$Control, [string[]]$Cases, $Expected, [string]$Prefix) {
+    $lines = @(Get-Content -LiteralPath $Run.stdout)
+    $summary = @($lines | Where-Object { $_ -match ('^' + $Prefix + ' ') })
+    if ($summary.Count -ne 1) { throw "$Control did not finish its fixture." }
+    $match = [regex]::Match($summary[0], ('^' + $Prefix + ' cases=(\d+) failures=(\d+) errors=(\d+) native=false$'))
+    if (-not $match.Success) { throw "$Control has an invalid summary." }
+    $outcomes = @($lines | Where-Object { $_ -match '^(PASS|FAIL|ERROR) ' })
+    $actualCases = @($outcomes | ForEach-Object { ($_ -split ' ', 3)[1] })
+    $failures = [ordered]@{}
+    foreach ($line in $outcomes | Where-Object { $_ -match '^FAIL ' }) {
+        $failure = [regex]::Match($line, '^FAIL ([a-z0-9-]+) \| (.+)$')
+        if (-not $failure.Success) { throw "$Control has an invalid failure record." }
+        $failures[$failure.Groups[1].Value] = $failure.Groups[2].Value
+    }
+    $errors = @($outcomes | Where-Object { $_ -match '^ERROR ' })
+    $result.suites += [ordered]@{control=$Control;exitCode=$Run.exitCode;cases=[int]$match.Groups[1].Value;
+        failures=$failures;errors=$errors;expectedAssertions=$Expected}
+    if ([int]$match.Groups[1].Value -ne $Cases.Count -or $outcomes.Count -ne $Cases.Count -or
+        @(Compare-Object ($Cases | Sort-Object) ($actualCases | Sort-Object)).Count -ne 0 -or
+        [int]$match.Groups[2].Value -ne $failures.Count -or [int]$match.Groups[3].Value -ne $errors.Count) {
+        throw "$Control did not execute the complete case set."
+    }
+    if ($errors.Count -ne 0) { throw "$Control runtime errors are not behavioral negative controls." }
+    $expectedExit = if ($Expected.Count) { 1 } else { 0 }
+    if ($Run.exitCode -ne $expectedExit -or $failures.Count -ne $Expected.Count) {
+        throw "$Control did not produce the expected behavioral result."
+    }
+    foreach ($name in $Expected.Keys) {
+        if ($failures[$name] -cne $Expected[$name]) { throw "$Control failed at the wrong assertion: $name" }
+    }
+}
+
 try {
     $result.sourceHead = & git -C $project rev-parse --verify HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve candidate HEAD.' }
@@ -574,6 +653,11 @@ try {
         $extraSources += Write-NativeKnife
         $extraSources += Write-NativeReload
     }
+    if ($EarlyDeath) {
+        $extraSources += Write-Generated 'ProjectileEarlyDeathTests.cs' (Read-Source 'tests/ProjectileEarlyDeathTests.cs' '')
+        $presentationFixture = Write-Generated 'ProjectileEarlyDeathPresentationTests.cs' (
+            Read-Source 'tests/ProjectileEarlyDeathPresentationTests.cs' '')
+    }
     $libraries = @(foreach ($name in @('0Harmony.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll', 'Mono.Cecil.dll')) {
         $path = Join-Path $Out $name
         $generated.Add($path)
@@ -589,14 +673,15 @@ try {
             $spans.Add([ordered]@{control=$control;file=$relative;member='COMPLETE_FILE';line=1})
             Write-Generated "$control-$file" (Read-Source $relative $revision)
         })
-        if ($MeleeBlank -and $control -eq 'candidate') {
+        if ($MeleeBlank -and ($control -eq 'candidate' -or $EarlyDeath)) {
             $relative = 'src/EtgMultiplayerMeleeBlank.cs'
             $spans.Add([ordered]@{control=$control;file=$relative;member='COMPLETE_FILE';line=1})
-            $sources += Write-Generated "$control-EtgMultiplayerMeleeBlank.cs" (Read-Source $relative '')
+            $sources += Write-Generated "$control-EtgMultiplayerMeleeBlank.cs" (Read-Source $relative $revision)
             $relative = 'src/EtgMultiplayerKnifeDamage.cs'
+            $knifeRevision = if ($control -eq 'baseline') { $revision } else { $result.knifeDamageCommit }
             $spans.Add([ordered]@{control=$control;file=$relative;member='COMPLETE_FILE';line=1;
-                source=$result.knifeDamageSource;revision=$result.knifeDamageCommit})
-            $sources += Write-Generated "$control-EtgMultiplayerKnifeDamage.cs" (Read-Source $relative $result.knifeDamageCommit)
+                source=$(if ($knifeRevision) { 'commit' } else { 'current_source' });revision=$knifeRevision})
+            $sources += Write-Generated "$control-EtgMultiplayerKnifeDamage.cs" (Read-Source $relative $knifeRevision)
         }
         $exe = Join-Path $Out "$control.exe"
         $generated.Add($exe)
@@ -611,37 +696,27 @@ try {
             $compile = Invoke-Recorded "$control-compile" (Join-Path $framework 'csc.exe') $arguments
             if ($compile.exitCode -ne 0) { throw "$control compilation failed; not a behavioral negative control." }
         }
-        if ($CompileOnly) { continue }
-        $run = Invoke-Recorded "$control-test" $exe @()
-        $lines = @(Get-Content -LiteralPath $run.stdout)
-        $summary = @($lines | Where-Object { $_ -match ('^' + $summaryPrefix + ' ') })
-        if ($summary.Count -ne 1) { throw "$control did not finish its fixture." }
-        $match = [regex]::Match($summary[0], ('^' + $summaryPrefix + ' cases=(\d+) failures=(\d+) errors=(\d+) native=false$'))
-        if (-not $match.Success) { throw "$control has an invalid summary." }
-        $outcomes = @($lines | Where-Object { $_ -match '^(PASS|FAIL|ERROR) ' })
-        $actualCases = @($outcomes | ForEach-Object { ($_ -split ' ', 3)[1] })
-        $failures = [ordered]@{}
-        foreach ($line in $outcomes | Where-Object { $_ -match '^FAIL ' }) {
-            $failure = [regex]::Match($line, '^FAIL ([a-z0-9-]+) \| (.+)$')
-            if (-not $failure.Success) { throw "$control has an invalid failure record." }
-            $failures[$failure.Groups[1].Value] = $failure.Groups[2].Value
+        if ($EarlyDeath) {
+            $relative = 'src/EtgMultiplayerProjectilePresentation.cs'
+            $pieces = @(Read-Members $control $relative (Read-Source $relative $revision) `
+                @('ReplayRemoteProjectileTerminal', 'ReplayRemoteProjectileMidair'))
+            $presentationSource = Write-Generated "$control-presentation.cs" (
+                'using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' +
+                ($pieces -join "`n") + '} }')
+            $presentationExe = Join-Path $Out "$control-presentation.exe"
+            $generated.Add($presentationExe)
+            Compile-SwordFixture "$control-presentation" @($presentationSource, $presentationFixture) @() $framework `
+                $presentationExe 'ProjectileEarlyDeathPresentationTests'
         }
-        $errors = @($outcomes | Where-Object { $_ -match '^ERROR ' })
-        $expected = if ($control -eq 'baseline') { $baselineAssertions } else { [ordered]@{} }
-        $result.suites += [ordered]@{control=$control;exitCode=$run.exitCode;cases=[int]$match.Groups[1].Value;
-            failures=$failures;errors=$errors;expectedAssertions=$expected}
-        if ([int]$match.Groups[1].Value -ne $allCases.Count -or $outcomes.Count -ne $allCases.Count -or
-            @(Compare-Object ($allCases | Sort-Object) ($actualCases | Sort-Object)).Count -ne 0 -or
-            [int]$match.Groups[2].Value -ne $failures.Count -or [int]$match.Groups[3].Value -ne $errors.Count) {
-            throw "$control did not execute the complete case set."
-        }
-        if ($errors.Count -ne 0) { throw "$control runtime errors are not behavioral negative controls." }
-        $expectedExit = if ($expected.Count) { 1 } else { 0 }
-        if ($run.exitCode -ne $expectedExit -or $failures.Count -ne $expected.Count) {
-            throw "$control did not produce the expected behavioral result."
-        }
-        foreach ($name in $expected.Keys) {
-            if ($failures[$name] -cne $expected[$name]) { throw "$control failed at the wrong assertion: $name" }
+        if (-not $CompileOnly) {
+            $run = Invoke-Recorded "$control-test" $exe @()
+            $expected = if ($control -eq 'baseline') { $baselineAssertions } else { [ordered]@{} }
+            Test-FixtureResult $run $control $allCases $expected $summaryPrefix
+            if ($EarlyDeath) {
+                $run = Invoke-Recorded "$control-presentation-test" $presentationExe @()
+                $expected = if ($control -eq 'baseline') { $presentationAssertions } else { [ordered]@{} }
+                Test-FixtureResult $run "$control-presentation" $presentationCases $expected 'EARLY_PRESENTATION'
+            }
         }
     }
     $result.status = if ($CompileOnly) { 'COMPILE_ONLY_BEHAVIOR_NOT_RUN' } else { 'PASS_OFFLINE_CANDIDATE_AND_BASELINE_NEGATIVE' }

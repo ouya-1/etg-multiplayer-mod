@@ -97,7 +97,7 @@ namespace EtgMultiplayer
         private void RemoveMineFlayerTrailCapture(uint id) { }
         private void RetireMineFlayerTrail(uint id) { }
         private void ForgetLocalPlayerShot(Projectile projectile, bool captureFinalPosition = true) { }
-        private void QueueProjectileContact(uint id) { }
+        private void QueueProjectileContact(uint id, bool killedEarly = false) { }
         private void RememberClientReflectionProjection(Projectile projectile, uint id) { }
         private void StopRemoteProjectilePresentation(Projectile projectile, bool terminal,
             byte effects, bool nativeDestruction = false) { }
