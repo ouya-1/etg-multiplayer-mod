@@ -81,6 +81,7 @@ namespace EtgMultiplayer
         {
             UnityEngine.Time.unscaledTime=10;BraveTime.DeltaTime=0.01f;
             EtgMultiplayerPlugin p=new EtgMultiplayerPlugin();AIActor actor=new AIActor();
+            actor.healthHaver.bodySprites.Add(actor.sprite);
             actor.CurrentOverrideColor=new UnityEngine.Color(0,1,0,1);actor.sprite.renderer.material.color=actor.CurrentOverrideColor;
             p.enemyStates[1]=new EnemyState { actor=actor };
             p.ReceiveEnemyFlashSequence(1,4);Check(p.enemyStatusFlashStarted==0,"first sequence only establishes baseline");
@@ -96,9 +97,12 @@ namespace EtgMultiplayer
             Check(Same(actor.sprite.renderer.material.color,paused)&&p.enemyStatusFlashFinished==0,"first paused frame preserves the last visible flash phase");
             UnityEngine.Time.unscaledTime+=2;p.TickEnemyFlash(2);
             Check(Same(actor.sprite.renderer.material.color,paused)&&p.enemyStatusFlashFinished==0,"paused game delta holds flash despite unscaled wall time");
-            BraveTime.DeltaTime=0.01f;p.TickEnemyFlash(0.01f);p.TickEnemyFlash(0.01f);
+            BraveTime.DeltaTime=0.01f;p.TickEnemyFlash(0.01f);
+            int rootWritesBeforeEnd=actor.sprite.renderer.material.writes;
+            p.TickEnemyFlash(0.01f);
             Check(Same(actor.sprite.renderer.material.color,actor.CurrentOverrideColor)&&p.enemyStatusFlashFinished==1,"flash endpoint restores current source tint exactly once");
             p.TickEnemyFlash(0.01f);Check(p.enemyStatusFlashFinished==1,"finished flash stays inactive");
+            Check(actor.sprite.renderer.material.writes==rootWritesBeforeEnd+1,"root/body alias restoration writes once and inactive tick adds no writes");
             p.ReceiveEnemyFlashSequence(1,255);p.ReceiveEnemyFlashSequence(1,0);
             Check(p.enemyStatusFlashStarted==3,"byte wrap still starts a new flash");
             p.enemyStates.Remove(1);p.TickEnemyFlash(0.01f);

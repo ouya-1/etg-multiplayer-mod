@@ -61,10 +61,11 @@ foreach ($member in $plugin[0].Members) {
 foreach ($name in @('ReadEnemyStatus', 'TickEnemyStatus', 'SendEnemyStatusPacket', 'HandleEnemyStatus',
     'ReceiveEnemyFlashSequence', 'FlashSeqOf', 'TickEnemyFlash', 'ApplyEnemyStatusToActor', 'SyncMirrorOverrideMaterial',
     'StatusEffectFor', 'SyncEnemyStatusVfx', 'TickBurningSparks', 'DropEnemyStatusVfx', 'DeferEnemyStatus',
-    'ApplyPendingEnemyStatus', 'TickPendingEnemyStatus', 'ResetEnemyStatusState', 'RestoreEnemyFlash')) {
+    'ApplyPendingEnemyStatus', 'TickPendingEnemyStatus', 'ResetEnemyStatusState', 'RestoreEnemyFlash', 'AddEnemyFlashSprite')) {
     $method = @($plugin[0].Members | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name
     })
+    if ($method.Count -eq 0 -and $name -eq 'AddEnemyFlashSprite') { continue }
     if ($method.Count -ne 1) { throw "METHOD_NOT_UNIQUE: $name" }
     $pieces.Add($method[0].ToString())
 }

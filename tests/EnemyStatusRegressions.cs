@@ -182,9 +182,76 @@ namespace EtgMultiplayer
                 && Same(child.outlines[0].renderer.material.tint, childOutline) && !actor.OverrideColorOverridden);
         }
 
+        private static void FlashHandoffCases()
+        {
+            foreach (bool poisoned in new[] { false, true })
+            {
+                EtgMultiplayerPlugin client = New(false);
+                AIActor actor = client.enemyStates[10].actor;
+                actor.healthHaver.RegisterBodySprite(actor.sprite);
+                SpriteOutlineManager.AddOutlineToSprite(actor.sprite, Color.black, .1f);
+                actor.sprite.renderer.material.EnableKeyword("BRIGHTNESS_CLAMP_ON");
+                if (poisoned) client.ApplyEnemyStatusToActor(10, actor, EnemyDeathProfiles.StatusPoisoned, new Color(0, 1, 0, 1));
+                client.ReceiveEnemyFlashSequence(10, 0); client.ReceiveEnemyFlashSequence(10, 1);
+                BraveTime.DeltaTime = .01f; client.TickEnemyFlash(.01f);
+                MethodInfo drop = typeof(EtgMultiplayerPlugin).GetMethod("DropEnemyFlash", BindingFlags.Instance | BindingFlags.NonPublic);
+                if (drop != null) drop.Invoke(client, new object[] { 10, actor });
+                Check("death-handoff-restores-body-before-retention-" + poisoned,
+                    Same(actor.sprite.renderer.material.tint, actor.CurrentOverrideColor));
+                Check("death-handoff-restores-outline-before-retention-" + poisoned,
+                    Same(actor.sprite.outlines[0].renderer.material.tint, Color.black));
+                Check("death-handoff-releases-color-ownership-and-clamp-" + poisoned, !actor.OverrideColorOverridden
+                    && actor.sprite.renderer.material.IsKeywordEnabled("BRIGHTNESS_CLAMP_ON")
+                    && !actor.sprite.renderer.material.IsKeywordEnabled("BRIGHTNESS_CLAMP_OFF"));
+                Check("death-handoff-retires-flash-before-state-removal-" + poisoned,
+                    !client.enemyFlashByEntity.ContainsKey(10) && !client.enemyFlashSeqSeen.ContainsKey(10));
+                client.enemyStates.Remove(10);
+                BraveTime.DeltaTime = .1f; client.TickEnemyFlash(.1f);
+                Check("retained-corpse-stays-restored-without-actor-table-" + poisoned,
+                    Same(actor.sprite.renderer.material.tint, actor.CurrentOverrideColor) && !actor.OverrideColorOverridden);
+            }
+        }
+
+        private static void LateBodyFlashCases()
+        {
+            EtgMultiplayerPlugin client = New(false);
+            AIActor actor = client.enemyStates[10].actor;
+            tk2dBaseSprite child = new GameObject("late-body").sprite;
+            actor.aiAnimator = new AIAnimator { healthHaver = actor.healthHaver, sprite = actor.sprite,
+                ChildAnimator = new AIAnimator { healthHaver = actor.healthHaver, sprite = child, IsBodySprite = true } };
+            Color outlineColor = new Color(.3f, .2f, .1f, 1);
+            SpriteOutlineManager.AddOutlineToSprite(child, outlineColor, .1f);
+            child.renderer.material.EnableKeyword("BRIGHTNESS_CLAMP_ON");
+            Color poison = new Color(0, 1, 0, 1);
+            client.ApplyEnemyStatusToActor(10, actor, EnemyDeathProfiles.StatusPoisoned, poison);
+            client.ReceiveEnemyFlashSequence(10, 0); client.ReceiveEnemyFlashSequence(10, 1);
+            BraveTime.DeltaTime = .01f; client.TickEnemyFlash(.01f);
+            client.RegisterStatusBodiesForTest(actor);
+            Check("late-body-joins-first-flash-frame", Same(child.renderer.material.tint, Color.white));
+            Check("late-body-outline-and-clamp-join-flash", Same(child.outlines[0].renderer.material.tint, Color.white)
+                && !child.renderer.material.IsKeywordEnabled("BRIGHTNESS_CLAMP_ON"));
+            client.TickEnemyFlash(.01f);
+            GameObject handPrefab = new GameObject("late-hand");
+            handPrefab.hand = new PlayerHandController(handPrefab);
+            ReplicaGunHandStack stack = client.BuildReplicaGunHandStack(new GunHandController { handObject = handPrefab.hand }, actor);
+            Check("late-mimic-hand-joins-current-flash-phase", Same(stack.hand.renderer.material.tint, Color.Lerp(poison, Color.white, .75f)));
+            Check("late-hand-outline-joins-current-flash-phase", Same(stack.hand.outlines[0].renderer.material.tint, Color.Lerp(Color.black, Color.white, .75f)));
+            Check("late-tintable-bodies-keep-override-on-frame-change", child.usesOverrideMaterial && stack.hand.usesOverrideMaterial);
+            client.RegisterStatusBodiesForTest(actor);
+            Color updated = new Color(.8f, .3f, .1f, 1);
+            client.ApplyEnemyStatusToActor(10, actor, EnemyDeathProfiles.StatusBurning, updated);
+            BraveTime.DeltaTime = .05f; client.TickEnemyFlash(.05f);
+            Check("late-body-and-hand-restore-current-status-without-heartbeat", Same(actor.sprite.renderer.material.tint, updated)
+                && Same(child.renderer.material.tint, updated) && Same(stack.hand.renderer.material.tint, updated));
+            Check("late-registration-restores-original-outline-once", Same(child.outlines[0].renderer.material.tint, outlineColor)
+                && Same(stack.hand.outlines[0].renderer.material.tint, Color.black));
+            Check("late-registration-restores-clamp-and-releases-color", child.renderer.material.IsKeywordEnabled("BRIGHTNESS_CLAMP_ON")
+                && !child.renderer.material.IsKeywordEnabled("BRIGHTNESS_CLAMP_OFF") && !actor.OverrideColorOverridden);
+        }
+
         internal static int RunStatusRegressions()
         {
-            StatusOrderCases(); BurningClockCases(); BodyFlashCases();
+            StatusOrderCases(); BurningClockCases(); BodyFlashCases(); FlashHandoffCases(); LateBodyFlashCases();
             Console.WriteLine("STATUS1288 checks=" + checks + " failures=" + failures + " native=false");
             return failures == 0 ? 0 : 1;
         }

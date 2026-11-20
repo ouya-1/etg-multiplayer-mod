@@ -581,7 +581,7 @@ namespace EtgMultiplayer
                         if (animator.healthHaver != null && animator.ChildAnimator != null
                             && animator.ChildAnimator.sprite != null && animator.ChildAnimator.IsBodySprite)
                             animator.healthHaver.RegisterBodySprite(animator.ChildAnimator.sprite);
-                    SyncMirrorOverrideMaterial(actor);
+                    SyncRegisteredEnemyStatusBodies(actor);
                 }
                 // 双子那对兄弟：`BroController` 两具都有（`decompiled/BroController.cs:73-75` 在 Awake 里
                 // 把两具都登记进 `StaticReferenceManager.AllBros`，副本也跑得到 Awake），而
@@ -1130,7 +1130,7 @@ namespace EtgMultiplayer
                         SpriteOutlineManager.AddOutlineToSprite(handSprite, Color.black, 0.1f);
                         stack.hand = handSprite;
                         actor.healthHaver.RegisterBodySprite(handSprite);
-                        SyncMirrorOverrideMaterial(actor);
+                        SyncRegisteredEnemyStatusBodies(actor);
                     }
                 }
             }

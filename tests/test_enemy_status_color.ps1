@@ -9,9 +9,9 @@ $null = New-Item -ItemType Directory -Path $out
 if (-not $SourcePath) { $SourcePath = Join-Path $root 'src/EtgMultiplayerEnemyStatus.cs' }
 $text = [IO.File]::ReadAllText($SourcePath)
 $members = @()
-foreach ($name in @('ReadEnemyStatus', 'ReceiveEnemyFlashSequence', 'TickEnemyFlash', 'RestoreEnemyFlash')) {
+foreach ($name in @('ReadEnemyStatus', 'ReceiveEnemyFlashSequence', 'TickEnemyFlash', 'RestoreEnemyFlash', 'AddEnemyFlashSprite')) {
     $match = [regex]::Matches($text, '(?ms)^        private [^\r\n]*\b' + $name + '\([^)]*\).*?^        \}')
-    if ($match.Count -eq 0 -and $name -eq 'RestoreEnemyFlash') { continue }
+    if ($match.Count -eq 0 -and $name -in @('RestoreEnemyFlash', 'AddEnemyFlashSprite')) { continue }
     if ($match.Count -ne 1) { throw "STATUS_METHOD_NOT_UNIQUE: $name" }
     $members += $match[0].Value
 }

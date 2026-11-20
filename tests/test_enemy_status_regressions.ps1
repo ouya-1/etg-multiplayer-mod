@@ -20,9 +20,9 @@ $visual = Read-Product 'EtgMultiplayerEnemyVisuals.cs'
 $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using System.Collections.Generic; using System.Reflection; using HarmonyLib; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
 foreach ($match in [regex]::Matches($status, '(?ms)^        private (?:static readonly|readonly|const) [^;]+;|^        private (?:float|bool|long|int|uint) [^;\r\n(]+;|^        private sealed class \w+\s*\{.*?^        \}')) { $pieces.Add($match.Value) }
-foreach ($name in @('ReadEnemyStatus', 'TickEnemyStatus', 'SendEnemyStatusPacket', 'HandleEnemyStatus', 'ReceiveEnemyFlashSequence', 'FlashSeqOf', 'TickEnemyFlash', 'ApplyEnemyStatusToActor', 'SyncMirrorOverrideMaterial', 'StatusEffectFor', 'SyncEnemyStatusVfx', 'TickBurningSparks', 'DropEnemyStatusVfx', 'DeferEnemyStatus', 'ApplyPendingEnemyStatus', 'TickPendingEnemyStatus', 'ResetEnemyStatusState', 'RestoreEnemyFlash', 'ValidEnemyStatusPacket')) {
+foreach ($name in @('ReadEnemyStatus', 'TickEnemyStatus', 'SendEnemyStatusPacket', 'HandleEnemyStatus', 'ReceiveEnemyFlashSequence', 'FlashSeqOf', 'TickEnemyFlash', 'ApplyEnemyStatusToActor', 'SyncMirrorOverrideMaterial', 'StatusEffectFor', 'SyncEnemyStatusVfx', 'TickBurningSparks', 'DropEnemyStatusVfx', 'DeferEnemyStatus', 'ApplyPendingEnemyStatus', 'TickPendingEnemyStatus', 'ResetEnemyStatusState', 'RestoreEnemyFlash', 'ValidEnemyStatusPacket', 'DropEnemyFlash', 'AddEnemyFlashSprite', 'SyncRegisteredEnemyStatusBodies')) {
     $found = [regex]::Matches($status, '(?ms)^        private [^\r\n]*\b' + $name + '\([^)]*\)[^\r\n]*\r?\n        \{.*?^        \}')
-    if ($found.Count -eq 0 -and $name -in @('RestoreEnemyFlash', 'ValidEnemyStatusPacket')) { continue }
+    if ($found.Count -eq 0 -and $name -in @('RestoreEnemyFlash', 'ValidEnemyStatusPacket', 'DropEnemyFlash', 'AddEnemyFlashSprite', 'SyncRegisteredEnemyStatusBodies')) { continue }
     if ($found.Count -ne 1) { throw "METHOD_NOT_UNIQUE: $name" }
     $pieces.Add($found[0].Value)
 }
@@ -31,7 +31,7 @@ foreach ($name in @('ReplicaGunHandStack', 'BuildReplicaGunHandStack')) {
     if ($found.Count -ne 1) { throw "VISUAL_MEMBER_NOT_UNIQUE: $name" }
     $pieces.Add($found[0].Value)
 }
-$registration = [regex]::Matches($visual, '(?ms)^                if \(actor.healthHaver != null\)\s*\{.*?SyncMirrorOverrideMaterial\(actor\);\s*\}')
+$registration = [regex]::Matches($visual, '(?ms)^                if \(actor.healthHaver != null\)\s*\{.*?Sync(?:MirrorOverrideMaterial|RegisteredEnemyStatusBodies)\(actor\);\s*\}')
 if ($registration.Count -gt 1) { throw 'BODY_REGISTRATION_NOT_UNIQUE' }
 $pieces.Add('private void RegisterStatusBodiesForTest(AIActor actor) {' + $(if ($registration.Count) { $registration[0].Value } else { '' }) + '}')
 $pieces.Add('} ')

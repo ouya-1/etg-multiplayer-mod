@@ -439,35 +439,12 @@ namespace EtgMultiplayer
                 if (kv.Value.elapsed < 0f) continue; // 权威端那份只有计数，没有时间线
                 if (kv.Value.firstFrame)
                 {
-                    RestoreEnemyFlash(actor, kv.Value);
+                    if (kv.Value.materials.Count != 0) RestoreEnemyFlash(actor, kv.Value);
                     kv.Value.firstFrame = false;
                     actor.OverrideColorOverridden = true;
                     List<tk2dBaseSprite> bodies = actor.healthHaver.bodySprites;
                     for (int index = -1; index < bodies.Count; index++)
-                    {
-                        tk2dBaseSprite sprite = index < 0 ? actor.sprite : bodies[index];
-                        if (sprite == null || sprite.renderer == null) continue;
-                        Material material = sprite.renderer.material;
-                        if (material == null || kv.Value.materials.Contains(material)) continue;
-                        sprite.usesOverrideMaterial = true;
-                        kv.Value.materials.Add(material);
-                        if (material.IsKeywordEnabled("BRIGHTNESS_CLAMP_ON"))
-                        {
-                            material.DisableKeyword("BRIGHTNESS_CLAMP_ON");
-                            material.EnableKeyword("BRIGHTNESS_CLAMP_OFF");
-                            kv.Value.clampedMaterials.Add(material);
-                        }
-                        tk2dSprite[] outlines = SpriteOutlineManager.GetOutlineSprites(sprite);
-                        for (int outlineIndex = 0; outlineIndex < outlines.Length; outlineIndex++)
-                        {
-                            tk2dSprite outline = outlines[outlineIndex];
-                            if (outline == null || outline.renderer == null) continue;
-                            Material outlineMaterial = outline.renderer.material;
-                            if (outlineMaterial == null || kv.Value.outlines.Contains(outlineMaterial)) continue;
-                            kv.Value.outlines.Add(outlineMaterial);
-                            kv.Value.outlineColors.Add(outlineMaterial.GetColor("_OverrideColor"));
-                        }
-                    }
+                        AddEnemyFlashSprite(actor, kv.Value, index < 0 ? actor.sprite : bodies[index], false);
                 }
                 else kv.Value.elapsed += BraveTime.DeltaTime;
                 if (kv.Value.elapsed < EnemyFlashSeconds)
@@ -500,10 +477,76 @@ namespace EtgMultiplayer
             }
         }
 
+        private static void AddEnemyFlashSprite(AIActor actor, EnemyFlashState flash, tk2dBaseSprite sprite, bool registered)
+        {
+            if (sprite == null || sprite.renderer == null) return;
+            Material material = sprite.renderer.material;
+            if (material == null || flash.materials.Contains(material)) return;
+            if (sprite == actor.sprite || (registered && material.HasProperty("_OverrideColor")))
+                sprite.usesOverrideMaterial = true;
+            flash.materials.Add(material);
+            if (material.IsKeywordEnabled("BRIGHTNESS_CLAMP_ON"))
+            {
+                material.DisableKeyword("BRIGHTNESS_CLAMP_ON");
+                material.EnableKeyword("BRIGHTNESS_CLAMP_OFF");
+                flash.clampedMaterials.Add(material);
+            }
+            float progress = 1f - flash.elapsed / EnemyFlashSeconds;
+            if (registered) material.SetColor("_OverrideColor", Color.Lerp(actor.CurrentOverrideColor, Color.white, progress));
+            tk2dSprite[] outlines = SpriteOutlineManager.GetOutlineSprites(sprite);
+            for (int index = 0; index < outlines.Length; index++)
+            {
+                tk2dSprite outline = outlines[index];
+                if (outline == null || outline.renderer == null) continue;
+                Material outlineMaterial = outline.renderer.material;
+                if (outlineMaterial == null || flash.outlines.Contains(outlineMaterial)) continue;
+                Color source = outlineMaterial.GetColor("_OverrideColor");
+                flash.outlines.Add(outlineMaterial);
+                flash.outlineColors.Add(source);
+                if (registered) outlineMaterial.SetColor("_OverrideColor", Color.Lerp(source, Color.white, progress));
+            }
+        }
+
+        private void SyncRegisteredEnemyStatusBodies(AIActor actor)
+        {
+            if (!actor.OverrideColorOverridden)
+            {
+                SyncMirrorOverrideMaterial(actor);
+                return;
+            }
+            foreach (KeyValuePair<int, EnemyFlashState> pair in enemyFlashByEntity)
+            {
+                EnemyState state;
+                if (pair.Value.elapsed < 0f || !enemyStates.TryGetValue(pair.Key, out state) || state.actor != actor) continue;
+                foreach (tk2dBaseSprite sprite in actor.healthHaver.bodySprites)
+                    AddEnemyFlashSprite(actor, pair.Value, sprite, true);
+                return;
+            }
+        }
+
+        private void DropEnemyFlash(int id, AIActor actor)
+        {
+            EnemyFlashState flash;
+            if (enemyFlashByEntity.TryGetValue(id, out flash) && flash.elapsed >= 0f && actor != null)
+                RestoreEnemyFlash(actor, flash);
+            enemyFlashByEntity.Remove(id);
+            enemyFlashSeqSeen.Remove(id);
+        }
+
         private static void RestoreEnemyFlash(AIActor actor, EnemyFlashState flash)
         {
             foreach (Material material in flash.materials)
                 if (material != null) material.SetColor("_OverrideColor", actor.CurrentOverrideColor);
+            List<tk2dBaseSprite> bodies = actor.healthHaver.bodySprites;
+            for (int index = -1; index < bodies.Count; index++)
+            {
+                tk2dBaseSprite sprite = index < 0 ? actor.sprite : bodies[index];
+                if (index >= 0 && sprite == actor.sprite) continue;
+                if (sprite == null || sprite.renderer == null) continue;
+                Material material = sprite.renderer.material;
+                if (material != null && material.HasProperty("_OverrideColor") && !flash.materials.Contains(material))
+                    material.SetColor("_OverrideColor", actor.CurrentOverrideColor);
+            }
             for (int index = 0; index < flash.outlines.Count; index++)
                 if (flash.outlines[index] != null) flash.outlines[index].SetColor("_OverrideColor", flash.outlineColors[index]);
             foreach (Material material in flash.clampedMaterials)
