@@ -197,6 +197,87 @@ namespace EtgMultiplayer
             enemyFormTraceMode = 0;
         }
 
+        private void CaseGripMasterFlags()
+        {
+            hosting = true;
+            AIActor authority = Actor(12, "GripShader", 0.3f);
+            var grip = new GripMasterController();
+            authority.gameObject.Component = grip;
+            authority.IsGone = true;
+            authority.specRigidbody.CollideWithOthers = false;
+            Register(authority);
+            UnityEngine.Time.unscaledTime = 20f;
+            TickEnemyForm();
+            Check(packets.Count == 1, "GripMaster Start produces a form packet");
+            EnemyFormWire.Record first;
+            Check(EnemyFormWire.TryRead(packets[0], 0, out first)
+                && first.adapter == EnemyFormWire.AdapterGripMaster && first.state == 0,
+                "GripMaster Start is sampled through its native controller");
+            Check((first.flags & EnemyFormWire.FlagHidden) != 0
+                && (first.flags & EnemyFormWire.FlagNoCollision) != 0,
+                "GripMaster Start carries gone and disabled collision");
+
+            var receiver = new EtgMultiplayerPlugin();
+            AIActor replica = Actor(12, "GripShader", 0.3f);
+            replica.IsGone = true;
+            replica.specRigidbody.CollideWithOthers = false;
+            receiver.Register(replica);
+            receiver.HandleEnemyForm(packets[0]);
+            Check(replica.IsGone && !replica.specRigidbody.CollideWithOthers,
+                "GripMaster form cannot undo the hidden non-colliding root pose");
+
+            UnityEngine.Time.unscaledTime = 21f;
+            TickEnemyForm();
+            receiver.HandleEnemyForm(packets[1]);
+            Check(replica.IsGone && !replica.specRigidbody.CollideWithOthers,
+                "GripMaster periodic refresh preserves native Start state");
+
+            grip.m_isEnemy = true;
+            authority.IsGone = false;
+            authority.specRigidbody.CollideWithOthers = true;
+            UnityEngine.Time.unscaledTime = 21.2f;
+            TickEnemyForm();
+            EnemyFormWire.Record ended;
+            Check(EnemyFormWire.TryRead(packets[2], 0, out ended) && ended.state == 1
+                && ended.flags == 0 && ended.seq != first.seq,
+                "GripMaster End carries the visible colliding enemy state");
+            receiver.HandleEnemyForm(packets[2]);
+            Check(!replica.IsGone && replica.specRigidbody.CollideWithOthers,
+                "GripMaster End restores visibility and collision on receiver");
+            receiver.HandleEnemyForm(packets[0]);
+            Check(!replica.IsGone && replica.specRigidbody.CollideWithOthers,
+                "late GripMaster Start cannot override accepted End");
+            Check(receiver.keybulletFades.Count == 0,
+                "GripMaster replay creates no unrelated Keybullet material state");
+        }
+
+        private void CaseGripMasterFlagOnlyChanges()
+        {
+            hosting = true;
+            AIActor authority = Actor(13, "GripShader", 0.3f);
+            authority.gameObject.Component = new GripMasterController();
+            Register(authority);
+            byte[] combinations = { 0, EnemyFormWire.FlagHidden,
+                (byte)(EnemyFormWire.FlagHidden | EnemyFormWire.FlagNoCollision), EnemyFormWire.FlagNoCollision, 0 };
+            byte previous = 0;
+            for (int index = 0; index < combinations.Length; index++)
+            {
+                byte expected = combinations[index];
+                authority.IsGone = (expected & EnemyFormWire.FlagHidden) != 0;
+                authority.specRigidbody.CollideWithOthers = (expected & EnemyFormWire.FlagNoCollision) == 0;
+                UnityEngine.Time.unscaledTime = 30f + index * 0.11f;
+                TickEnemyForm();
+                Check(packets.Count == index + 1,
+                    "GripMaster flag-only change sends before refresh: " + index);
+                EnemyFormWire.Record record;
+                Check(EnemyFormWire.TryRead(packets[packets.Count - 1], 0, out record)
+                    && record.state == 0 && record.flags == expected,
+                    "GripMaster samples hidden and collision independently: " + index);
+                Check(record.seq != previous, "GripMaster flag-only change advances sequence: " + index);
+                previous = record.seq;
+            }
+        }
+
         public static int RunFormReceiveTests()
         {
             enemyFormTraceMode = 0;
@@ -208,6 +289,8 @@ namespace EtgMultiplayer
             var unknown = new EtgMultiplayerPlugin(); unknown.Run("unknown state", unknown.CaseUnknownState);
             var tx = new EtgMultiplayerPlugin(); tx.Run("tx trace budget", delegate { tx.CaseTraceBudget(true); });
             var rx = new EtgMultiplayerPlugin(); rx.Run("rx trace budget", delegate { rx.CaseTraceBudget(false); });
+            var grip = new EtgMultiplayerPlugin(); grip.Run("GripMaster native flags", grip.CaseGripMasterFlags);
+            var flags = new EtgMultiplayerPlugin(); flags.Run("GripMaster flag changes", flags.CaseGripMasterFlagOnlyChanges);
             Console.WriteLine("Enemy form receive: " + checks + " checks, " + failures + " failures.");
             return failures == 0 ? 0 : 1;
         }
