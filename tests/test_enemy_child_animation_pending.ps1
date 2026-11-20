@@ -1,9 +1,11 @@
 #requires -Version 7.0
 # #826: offline only. Compile this checkout's complete child-animation sources plus
 # verbatim dependency declarations. No mutation, prebuilt product, or identity manifest.
-param([Parameter(Mandatory)][string]$OutputDirectory)
+param(
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src')
+)
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
 $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
 if (-not [IO.Path]::IsPathFullyQualified($OutputDirectory)) { throw 'OUTPUT_MUST_BE_ABSOLUTE' }
 $out = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
@@ -21,7 +23,7 @@ $null = Start-Transcript -LiteralPath (Join-Path $out 'result.log')
 try {
     # These two short members close at their declaration indentation. Copy the
     # whole declaration unchanged; never reimplement the sequence comparator.
-    $modPath = Join-Path $root 'src/EtgMultiplayerMod.cs'
+    $modPath = Join-Path $SourceDirectory 'EtgMultiplayerMod.cs'
     $mod = [IO.File]::ReadAllText($modPath)
     $members = @()
     foreach ($signature in @('private static bool IsEnemySampleNewer(uint incoming, uint previous)', 'private bool IsClient')) {
@@ -30,12 +32,12 @@ try {
         $members += $matches[0].Value
         Write-Output "PRODUCT member=$signature source=$modPath"
     }
-    $identityPath = Join-Path $root 'src/EtgMultiplayerIdentity.cs'
+    $identityPath = Join-Path $SourceDirectory 'EtgMultiplayerIdentity.cs'
     $identity = [IO.File]::ReadAllText($identityPath)
     $revision = [regex]::Matches($identity, '(?m)^        private const byte ProtocolRevision = [^;]+;')
     if ($revision.Count -ne 1) { throw 'PROTOCOL_REVISION_NOT_UNIQUE' }
     $members += $revision[0].Value
-    $protocolPath = Join-Path $root 'src/EtgMultiplayerProtocol.cs'
+    $protocolPath = Join-Path $SourceDirectory 'EtgMultiplayerProtocol.cs'
     $protocol = [IO.File]::ReadAllText($protocolPath)
     $constants = @()
     foreach ($name in @('Revision', 'EnvelopeSize', 'DatagramBudget', 'MaxInnerPayload', 'Magic')) {
@@ -46,14 +48,14 @@ try {
     $generated = "namespace EtgMultiplayer { public static class WireProtocol {`n" + ($constants -join "`n") +
         "`n} public partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + "`n} }`n"
     [IO.File]::WriteAllText($dependencies, $generated, [Text.UTF8Encoding]::new($false))
-    $inputs = @((Join-Path $root 'src/EtgMultiplayerEnemyChildAnimation.cs'),
-        (Join-Path $root 'src/EtgMultiplayerEnemyChildAnimationWire.cs'),
-        (Join-Path $root 'src/EtgMultiplayerEnemyChildPose.cs'),
-        (Join-Path $root 'src/EtgMultiplayerEnemyChildPoseWire.cs'),
-        (Join-Path $root 'src/EtgMultiplayerEnemyChildPlayback.cs'),
-        (Join-Path $root 'src/EtgMultiplayerProjectileWire.cs'),
+    $inputs = @((Join-Path $SourceDirectory 'EtgMultiplayerEnemyChildAnimation.cs'),
+        (Join-Path $SourceDirectory 'EtgMultiplayerEnemyChildAnimationWire.cs'),
+        (Join-Path $SourceDirectory 'EtgMultiplayerEnemyChildPose.cs'),
+        (Join-Path $SourceDirectory 'EtgMultiplayerEnemyChildPoseWire.cs'),
+        (Join-Path $SourceDirectory 'EtgMultiplayerEnemyChildPlayback.cs'),
+        (Join-Path $SourceDirectory 'EtgMultiplayerProjectileWire.cs'),
         (Join-Path $PSScriptRoot 'EnemyChildAnimationPendingTests.cs'), $dependencies)
-    Write-Output "ENEMY_CHILD_PENDING candidate=$root"
+    Write-Output "ENEMY_CHILD_PENDING candidate=$SourceDirectory"
     Write-Output "PRODUCT constants=$protocolPath revision=$identityPath"
     $arguments = @('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '-langversion:5', '-target:exe',
         '-main:EtgMultiplayer.EtgMultiplayerPlugin', "-out:$exe",

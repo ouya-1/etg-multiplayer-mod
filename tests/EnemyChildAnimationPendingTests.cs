@@ -355,6 +355,29 @@ namespace EtgMultiplayer
             Receive(p, Record(81, 4, 0, "loop"));
             Check(eyes.CurrentFrame == 8, "Coal nudge remains rate limited");
         }
+        private static void CoalLoopBoundary()
+        {
+            UnityEngine.Time.unscaledTime = 1f;
+            var plugin = new EtgMultiplayerPlugin();
+            var actor = Actor("hot_move_eyes");
+            plugin.enemyStates[85] = new EnemyState { actor = actor };
+            var eyes = actor.controller.eyes;
+            eyes.Library.clips[0].frames = new object[4];
+            Receive(plugin, Record(85, 1, 3, "hot_move_eyes"));
+            eyes.clipTime = 3.25f;
+            Receive(plugin, Record(85, 2, 0, "hot_move_eyes"));
+            Check(eyes.clipTime == 3.25f && eyes.setFrameCalls == 0,
+                "Coal four-frame loop 3 to 0 is adjacent and preserves fractional phase");
+            eyes.UpdateAnimation(0.1f);
+            Check(eyes.CurrentFrame == 0 && eyes.clipTime == 4.25f,
+                "Coal continues naturally across the loop boundary");
+            UnityEngine.Time.unscaledTime = 2f;
+            Receive(plugin, Record(85, 3, 3, "hot_move_eyes"));
+            Check(eyes.clipTime == 4.25f && eyes.setFrameCalls == 0,
+                "Coal reverse loop boundary does not rewind the playback head");
+            Check(!plugin.enemyChildAnimationNudgeAt.ContainsKey(Key(85)),
+                "Coal adjacent wrap does not consume the nudge interval");
+        }
         private static void PoseNudgeHead()
         {
             UnityEngine.Time.unscaledTime = 1f;
@@ -586,15 +609,16 @@ namespace EtgMultiplayer
             Run("ttl-boundaries-and-pruning", ExpiryAndPruning);
             Run("role-guards-and-reset", RoleAndReset);
             Run("coal-nudge-playback-head", CoalNudgeHead);
+            Run("coal-native-four-frame-loop-boundary", CoalLoopBoundary);
             Run("dynamite-nudge-playback-head", PoseNudgeHead);
             Run("dynamite-resource-short-loops", ShortDynamiteLoops);
             Run("actual-lookup-diagnostics", AppliedDiagnostics);
-            Console.WriteLine("ENEMY_CHILD_PENDING_EXISTING cases=9 failed=" + failed + " checks=" + checks);
+            Console.WriteLine("ENEMY_CHILD_PENDING_EXISTING cases=11 failed=" + failed + " checks=" + checks);
             Run("host-long-no-clip-short", HostClipTransitions);
             Run("host-cross-instance-pool-reuse", HostCrossInstanceReuse);
             Run("no-coal-sampling-allocation", EmptyCoalSampling);
             Console.WriteLine("ENEMY_CHILD_PENDING " + (failed == 0 ? "PASS" : "FAIL")
-                + " cases=13 failed=" + failed + " checks=" + checks + " (offline; native Unity not run)");
+                + " cases=14 failed=" + failed + " checks=" + checks + " (offline; native Unity not run)");
             return failed == 0 ? 0 : 1;
         }
     }
