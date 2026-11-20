@@ -2,7 +2,7 @@
 
 ## 当前目标
 
-v0.330.0双包候选已通过本地构建、双包独立Verify及ELI5说明检查，待PR1339合并后创建Release13并实际下载回读；compat330/wire255，548源0错100警告，上一桥ABI4/buildId2026112001沿用。正式271不变、实机未验。[说明（ELI5）](RELEASE-v0.330.0.md)。
+v0.330.0双包候选已通过本地构建、双包独立Verify及ELI5说明检查，待PR1340合并后创建Release13并实际下载回读；compat330/wire255，548源0错100警告，上一桥ABI4/buildId2026112001沿用。正式271不变、实机未验。[说明（ELI5）](RELEASE-v0.330.0.md)。
 
 接续：[近战复审](melee-audit-20261120.md)两批八票已合关，真实ActorName的Boss倍率反例已PR1338补修再关#1329；65刀圈、539尸体弹、Owner/Agunim仍缺，旧FAIL/清理BLOCKED保。PR1328保。[敌怪三轮](enemy-animation-review-r3-20261120.md)PR1321已合，#1312保2/3；#21/#389暂缓。
 
