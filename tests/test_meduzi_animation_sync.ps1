@@ -64,7 +64,7 @@ if (-not $freezeAmount -or -not $freezeWrite) { throw 'NATIVE_FREEZE_EXTRACTION_
 $generated += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private static void NativeFreeze(AIActor actor) {' + $freezeAmount + $freezeWrite + '} } }'
 $generated += 'public partial class AIAnimator {' + ((Members $nativeAi 'AIAnimator' @('FpsScale','IsIdle','EndAnimation','EndAnimationIf','GetFps')) -join "`n") + '}'
 $generated += 'public partial class tk2dSpriteAnimator {' + ((Members $nativeTk 'tk2dSpriteAnimator' @('ClipFps','UpdateAnimation','SetFrameInternal')) -join "`n") + '}'
-$generated += 'namespace EtgMultiplayer { internal static class EnemyChildPlayback {' + ((Members (Product 'EtgMultiplayerEnemyChildPlayback.cs') 'EnemyChildPlayback' @('Seek')) -join "`n") + '} }'
+$generated += 'namespace EtgMultiplayer { internal static class EnemyChildPlayback {' + ((Members (Product 'EtgMultiplayerEnemyChildPlayback.cs') 'EnemyChildPlayback' @('Seek','Drift')) -join "`n") + '} }'
 $paths = @()
 foreach ($entry in @(
     @{ name='ProductMembers.cs'; text=$generated },
