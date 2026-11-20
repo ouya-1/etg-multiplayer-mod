@@ -147,6 +147,10 @@ namespace EtgMultiplayer
         private AIActor clientMeduziIntroActor;
         private int clientMeduziIntroId;
         private readonly Dictionary<int, MeduziBodyReplay> meduziBodyReplays = new Dictionary<int, MeduziBodyReplay>();
+        private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        private readonly Dictionary<int, object> meduziPendingBody = new Dictionary<int, object>();
+        private readonly Dictionary<int, object> meduziUnderwaterSamples = new Dictionary<int, object>();
+        private readonly Dictionary<int, object> meduziUnitySamples = new Dictionary<int, object>();
         private bool hosting, clientBossIntro;
         private class BossFrame { public int id, flags; }
         private readonly HashSet<int> enemyBodyDiagReported = new HashSet<int>();
@@ -450,6 +454,7 @@ namespace EtgMultiplayer
             Check(sprite.spriteId == 2 && !state.animator.enabled && !state.actor.aiAnimator.enabled,
                 "ended action returns body to snapshots without a late idle write");
             plugin.clientMeduziIntroStarted = true;
+            plugin.clientMeduziIntroId = 1;
             state.animator.enabled = true;
             state.animator.CurrentClip.name = "intro";
             sprite.spriteId = 9;
@@ -631,6 +636,7 @@ namespace EtgMultiplayer
         {
             var plugin = new EtgMultiplayerPlugin { clientBossIntro = true }; tk2dBaseSprite sprite;
             EnemyState state = State(true, 0, out sprite);
+            plugin.enemyStates[4] = state;
             state.actor.intro = new MeduziIntroDoer();
             var animator = state.animator;
             animator.MuteAudio = originalMute;

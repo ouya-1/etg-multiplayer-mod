@@ -1713,6 +1713,13 @@ namespace EtgMultiplayer
         {
             if (hosting || !clientBossIntro || clientMeduziIntroStarted || actor == null) return;
             if ((frame.flags & 1) == 0) return;
+            EnemyState state;
+            if (!enemyStates.TryGetValue(frame.id, out state) || state.actor != actor || state.frameIndex == 255) return;
+            tk2dSpriteAnimator root = actor.spriteAnimator;
+            if (root == null || root.Library == null || root.Library.clips == null
+                || state.clipIndex >= root.Library.clips.Length) return;
+            tk2dSpriteAnimationClip clip = root.Library.clips[state.clipIndex];
+            if (clip == null || clip.name != "intro" || clip.frames == null || clip.frames.Length == 0) return;
             try
             {
                 if (actor.GetComponent<MeduziIntroDoer>() == null) return;
@@ -1720,13 +1727,14 @@ namespace EtgMultiplayer
                 // Disable only that writer while the client-driven authored intro plays; the
                 // sprite animator is re-enabled and resumed at EndClientBossIntro.
                 if (actor.aiAnimator != null) actor.aiAnimator.enabled = false;
-                if (actor.spriteAnimator == null) return;
                 clientMeduziIntroActor = actor;
                 clientMeduziIntroId = frame.id;
                 clientMeduziIntroStarted = true;
-                MeduziBodyReplayFor(frame.id, actor).MuteRoot(actor.spriteAnimator);
-                actor.spriteAnimator.enabled = true;
-                actor.spriteAnimator.Play("intro");
+                MeduziBodyReplayFor(frame.id, actor).MuteRoot(root);
+                root.enabled = true;
+                root.Stop();
+                root.Play(clip, 0f, state.clipFps, true);
+                EnemyChildPlayback.Seek(root, Mathf.Clamp(state.frameIndex, 0, clip.frames.Length - 1), false);
                 LogBoth("meduzi client intro clip started id=" + frame.id
                     + " clip=" + (actor.spriteAnimator.CurrentClip == null ? "none" : actor.spriteAnimator.CurrentClip.name));
             }
