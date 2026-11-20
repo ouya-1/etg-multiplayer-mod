@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
+using EtgMultiplayer;
 
 public struct Color {
     public float r, g, b, a;
     public Color(float r, float g, float b, float a) { this.r=r; this.g=g; this.b=b; this.a=a; }
 }
 public static class Time { public static float unscaledTime; }
+public static class BraveTime { public static float DeltaTime; }
+public sealed class Material { }
 public static class Mathf {
     public static float Abs(float x) { return Math.Abs(x); }
     public static int RoundToInt(float x) { return (int)Math.Round(x); }
@@ -62,6 +65,8 @@ public partial class EtgMultiplayerPlugin {
     private readonly Dictionary<int, PendingEnemyStatus> enemyStatusPending = new Dictionary<int, PendingEnemyStatus>();
     private readonly Dictionary<int, EnemyFlashState> enemyFlashByEntity = new Dictionary<int, EnemyFlashState>();
     private readonly Dictionary<int, byte> enemyFlashSeqSeen = new Dictionary<int, byte>();
+    private readonly Dictionary<int, uint> enemyStatusSequenceSeen = new Dictionary<int, uint>();
+    private uint enemyStatusSequence;
     private readonly List<int> enemyStatusPendingScratch = new List<int>();
     private readonly List<byte[]> sent = new List<byte[]>();
     private int applied;
@@ -76,10 +81,12 @@ public partial class EtgMultiplayerPlugin {
     private static int checks, failures;
     private static void Check(bool value, string label) { checks++; if (!value) { failures++; Console.WriteLine("FAIL " + label); } }
     private static byte[] Record(int id, byte seq) {
-        byte[] data = new byte[16]; data[6]=1;
+        byte[] data = new byte[8 + EnemyStatusRecordSize]; data[6]=1;
         Array.Copy(BitConverter.GetBytes((ushort)id), 0, data, 8, 2); data[15]=seq;
+        ProjectileWire.WriteUInt32(data, 16, ++recordSequence);
         return data;
     }
+    private static uint recordSequence;
     private static void BatchCapacity(int size) {
         EtgMultiplayerPlugin host = new EtgMultiplayerPlugin { hosting=true };
         for (int id=0; id<size; id++) host.enemyStates[id] = new EnemyState { actor=new AIActor() };
@@ -87,7 +94,7 @@ public partial class EtgMultiplayerPlugin {
         HashSet<int> ids = new HashSet<int>();
         foreach (byte[] packet in host.sent) {
             Check(AcceptsStatusShape(packet), "actual packet gate accepts batch of " + size + " (count=" + packet[6] + ")");
-            for (int i=0; i<packet[6]; i++) Check(ids.Add(BitConverter.ToUInt16(packet, 8+i*8)), "each entity is emitted once");
+            for (int i=0; i<packet[6]; i++) Check(ids.Add(BitConverter.ToUInt16(packet, 8+i*EnemyStatusRecordSize)), "each entity is emitted once");
         }
         Check(ids.Count==size, "all entities in status batch emitted " + size);
     }

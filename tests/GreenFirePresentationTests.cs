@@ -142,6 +142,7 @@ public class SpeculativeRigidbody
 
 public class GameActor
 {
+    public Color CurrentOverrideColor = new Color(0, 1, .05f, 1);
     public readonly List<string> m_overrideColorSources = new List<string>();
     public readonly Dictionary<string, GameActorEffect> effects = new Dictionary<string, GameActorEffect>();
     public bool HasSourcedOverrideColor(string source) { return m_overrideColorSources.Contains(source); }
@@ -280,12 +281,13 @@ public partial class EtgMultiplayerPlugin
         ReadEnemyStatus(producer, out flags, out tint);
         Check(flags == 0x70, "green fire and stun preserve separate bits and other tint");
         producer.behaviorSpeculator.SetObservedVfx(null);
-        Check(tint.g == 1 && tint.a == 1, "capture preserves actual material color");
+        Check(tint.g == 1 && tint.a == 1, "capture preserves steady source color");
         producer.m_overrideColorSources.Add("fire");
         ReadEnemyStatus(producer, out flags, out tint);
         Check(flags == 0x42, "red green coexistence preserves both active bits");
         producer.effects.Clear(); producer.m_overrideColorSources.Clear();
         producer.sprite.renderer.material.tint = new Color(1, 1, 1, 0);
+        producer.CurrentOverrideColor = new Color(1, 1, 1, 0);
         ReadEnemyStatus(producer, out flags, out tint);
         Check(flags == 0, "natural source removal clears active green bit");
         producer.effects["green_fire"] = green;
@@ -306,6 +308,7 @@ public partial class EtgMultiplayerPlugin
         ReadEnemyStatus(producer, out flags, out tint);
         Check(flags == 0, "material hit flash with only base source is not active fire or other tint");
         producer.m_overrideColorSources.Add("cheese");
+        producer.CurrentOverrideColor = new Color(1, 1, 1, 1);
         ReadEnemyStatus(producer, out flags, out tint);
         Check(flags == 0x10, "existing other tint source is not green fire");
 

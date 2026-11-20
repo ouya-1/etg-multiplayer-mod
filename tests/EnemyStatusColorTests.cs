@@ -21,12 +21,18 @@ namespace UnityEngine
         public Color GetColor(string name) { return color; }
         public bool HasProperty(string name) { return name=="_OverrideColor"; }
         public void SetColor(string name,Color value) { color=value; writes++; }
+        public bool IsKeywordEnabled(string name) { return false; }
+        public void EnableKeyword(string name) { }
+        public void DisableKeyword(string name) { }
     }
     public sealed class Renderer { public Material material=new Material(); }
 }
 namespace HarmonyLib { public static class AccessTools { public static FieldInfo Field(Type t,string n) { return t.GetField(n,BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic); } } }
 public static class BraveTime { public static float DeltaTime; }
-public sealed class tk2dBaseSprite { public UnityEngine.Renderer renderer=new UnityEngine.Renderer(); public bool usesOverrideMaterial; }
+public class tk2dBaseSprite { public UnityEngine.Renderer renderer=new UnityEngine.Renderer(); public bool usesOverrideMaterial; }
+public sealed class tk2dSprite : tk2dBaseSprite { }
+public static class SpriteOutlineManager { public static tk2dSprite[] GetOutlineSprites(tk2dBaseSprite sprite) { return new tk2dSprite[0]; } }
+public sealed class HealthHaver { public readonly List<tk2dBaseSprite> bodySprites = new List<tk2dBaseSprite>(); }
 public sealed class tk2dSpriteAnimator { }
 public class GameActor { public List<string> m_overrideColorSources=new List<string>(); public UnityEngine.Color CurrentOverrideColor=new UnityEngine.Color(1,1,1,0); }
 public sealed class GameActorFireEffect { }
@@ -34,6 +40,8 @@ public sealed class BehaviorSpeculator { public tk2dSpriteAnimator m_extantStunV
 public sealed class AIActor : GameActor
 {
     public tk2dBaseSprite sprite=new tk2dBaseSprite(); public BehaviorSpeculator behaviorSpeculator;
+    public readonly HealthHaver healthHaver = new HealthHaver();
+    public bool OverrideColorOverridden;
     public bool HasSourcedOverrideColor(string source) { return m_overrideColorSources.Contains(source); }
     public object GetEffect(string name) { return null; }
 }

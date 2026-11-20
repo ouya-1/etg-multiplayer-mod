@@ -11,6 +11,7 @@ public struct Color {
     public Color(float r, float g, float b, float a) { this.r=r; this.g=g; this.b=b; this.a=a; }
 }
 public static class Time { public static float unscaledTime; }
+public static class BraveTime { public static float DeltaTime; }
 public static class Mathf {
     public static float Abs(float value) { return Math.Abs(value); }
     public static int RoundToInt(float value) { return (int)Math.Round(value); }
@@ -94,7 +95,11 @@ public partial class EtgMultiplayerPlugin {
     private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
     private readonly Dictionary<int, EnemyStatusSample> enemyStatusLastSent = new Dictionary<int, EnemyStatusSample>();
     private readonly Dictionary<int, PendingEnemyStatus> enemyStatusPending = new Dictionary<int, PendingEnemyStatus>();
-    private readonly Dictionary<int, byte> enemyFlashByEntity = new Dictionary<int, byte>();
+    private readonly Dictionary<int, EnemyFlashState> enemyFlashByEntity = new Dictionary<int, EnemyFlashState>();
+    private sealed class EnemyFlashState { public byte seq; public float elapsed = -1f; }
+    private static void RestoreEnemyFlash(AIActor actor, EnemyFlashState flash) { }
+    private readonly Dictionary<int, uint> enemyStatusSequenceSeen = new Dictionary<int, uint>();
+    private uint enemyStatusSequence;
     private readonly Dictionary<int, byte> enemyFlashSeqSeen = new Dictionary<int, byte>();
     private readonly Dictionary<int, EnemyStatusVfx> enemyStatusVfxByEntity = new Dictionary<int, EnemyStatusVfx>();
     private readonly List<int> enemyStatusVfxScratch = new List<int>();
@@ -122,7 +127,7 @@ public partial class EtgMultiplayerPlugin {
     // Status receive/material/Flash are deliberately not part of this sender regression.
     private void DeliverStatusEndpoint(byte[] data) {
         for (int i=0; i<data[6]; i++) {
-            int offset=8+i*8;
+            int offset=8+i*EnemyStatusRecordSize;
             EnemyState state;
             if (!enemyStates.TryGetValue(BitConverter.ToUInt16(data, offset), out state)) continue;
             state.actor.flags=data[offset+2];
@@ -130,7 +135,7 @@ public partial class EtgMultiplayerPlugin {
         }
     }
     private static void ReadEnemyStatus(AIActor actor, out byte flags, out Color tint) { flags=actor.flags; tint=actor.tint; }
-    private byte FlashSeqOf(int id) { byte seq; return enemyFlashByEntity.TryGetValue(id, out seq) ? seq : (byte)0; }
+    private byte FlashSeqOf(int id) { EnemyFlashState flash; return enemyFlashByEntity.TryGetValue(id, out flash) ? flash.seq : (byte)0; }
     private void TickEnemyFlash(float dt) { }
     private void TickPendingEnemyStatus(float dt) { }
     private void TickBurningSparks(float dt) { }
@@ -158,7 +163,7 @@ public partial class EtgMultiplayerPlugin {
     private static void StatusStability() {
         EtgMultiplayerPlugin host = new EtgMultiplayerPlugin { hosting=true };
         host.enemyStates[1] = new EnemyState { actor=new AIActor { flags=1, tint=new Color(.3f, 1, .4f, 1) } };
-        host.enemyFlashByEntity[1]=7;
+        host.enemyFlashByEntity[1]=new EnemyFlashState { seq=7 };
         host.TickEnemyStatus(.125f);
         Check(host.attempted.Count==1, "status change emits at the first sample");
         for (int i=0; i<6; i++) host.TickEnemyStatus(.125f);
@@ -222,7 +227,7 @@ public partial class EtgMultiplayerPlugin {
             int count=form ? data[5] : data[6];
             valid &= data.Length<=WireProtocol.MaxInnerPayload;
             valid &= form ? count<=64 && EnemyFormWire.Valid(data, ProtocolRevision) : AcceptsStatusShape(data);
-            for (int i=0; i<count; i++) unique &= ids.Add(BitConverter.ToUInt16(data, 8+i*8));
+            for (int i=0; i<count; i++) unique &= ids.Add(BitConverter.ToUInt16(data, 8+i*(form ? 8 : EnemyStatusRecordSize)));
         }
         Check(valid && unique && ids.Count==expected, label);
     }

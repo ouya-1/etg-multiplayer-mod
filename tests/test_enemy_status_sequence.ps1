@@ -9,9 +9,9 @@ $null = New-Item -ItemType Directory -Path $run
 $source = Join-Path $project 'src\EtgMultiplayerEnemyStatus.cs'
 $body = [IO.File]::ReadAllText($source)
 $pieces = [Collections.Generic.List[string]]::new()
-$pieces.Add('using System; using System.Collections.Generic; public partial class EtgMultiplayerPlugin {')
+$pieces.Add('using System; using System.Collections.Generic; using EtgMultiplayer; public partial class EtgMultiplayerPlugin {')
 foreach ($name in @('TickEnemyStatus', 'SendEnemyStatusPacket', 'HandleEnemyStatus', 'ReceiveEnemyFlashSequence',
-    'FlashSeqOf', 'DeferEnemyStatus', 'ApplyPendingEnemyStatus', 'TickPendingEnemyStatus')) {
+    'FlashSeqOf', 'DeferEnemyStatus', 'ApplyPendingEnemyStatus', 'TickPendingEnemyStatus', 'ValidEnemyStatusPacket')) {
     $m = [regex]::Matches($body, '(?ms)^        private [^\r\n]*\b' + $name + '\([^)]*\).*?^        \}')
     if ($m.Count -ne 1) { throw "Method extraction mismatch: $name" }
     $pieces.Add($m[0].Value)
@@ -27,11 +27,7 @@ foreach ($name in @('MsgEnemyStatus', 'EnemyStatusRecordSize', 'EnemyStatusSendI
     if ($m.Count -ne 1) { throw "Constant extraction mismatch: $name" }
     $pieces.Add($m[0].Value)
 }
-# Compile the actual MsgEnemyStatus shape predicate, not a second model of its limit.
-$mod = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerMod.cs'))
-$shape = [regex]::Matches($mod, '(?ms)case MsgEnemyStatus:\s*(return .*?;)')
-if ($shape.Count -ne 1) { throw 'STATUS_SHAPE_NOT_UNIQUE' }
-$pieces.Add('private static bool AcceptsStatusShape(byte[] data) { ' + $shape[0].Groups[1].Value + ' }')
+$pieces.Add('private static bool AcceptsStatusShape(byte[] data) { return ValidEnemyStatusPacket(data); }')
 $pieces.Add('}')
 $protocol = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerProtocol.cs'))
 $constants = @()
@@ -47,7 +43,7 @@ $extracted = Join-Path $run 'EnemyStatusMethods.cs'
 $fixture = Join-Path $PSScriptRoot 'EnemyStatusSequenceTests.cs'
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $exe = Join-Path $run 'EnemyStatusTests.exe'
-& $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture
+& $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs')
 if ($LASTEXITCODE -ne 0) { throw "Sequence compilation failed: $run" }
 & $exe | Tee-Object -FilePath (Join-Path $run 'result.log')
 if ($LASTEXITCODE -ne 0) { throw "Sequence regression failed: $run" }
@@ -67,7 +63,7 @@ foreach ($mutation in $mutations) {
     $mutated = Join-Path $run ($mutation.Name + '.cs')
     [IO.File]::WriteAllText($mutated, $baseline.Replace($mutation.Old, $mutation.New))
     $mutantExe = Join-Path $run ($mutation.Name + '.exe')
-    & $csc -nologo -codepage:65001 -langversion:5 "-out:$mutantExe" $mutated $fixture *> (Join-Path $run ($mutation.Name + '-compile.log'))
+    & $csc -nologo -codepage:65001 -langversion:5 "-out:$mutantExe" $mutated $fixture (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') *> (Join-Path $run ($mutation.Name + '-compile.log'))
     if ($LASTEXITCODE -ne 0) { throw "Mutation must compile: $($mutation.Name)" }
     $output = & $mutantExe
     $code = $LASTEXITCODE

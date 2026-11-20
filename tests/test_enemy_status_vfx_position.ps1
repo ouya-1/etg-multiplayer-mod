@@ -61,7 +61,7 @@ foreach ($member in $plugin[0].Members) {
 foreach ($name in @('ReadEnemyStatus', 'TickEnemyStatus', 'SendEnemyStatusPacket', 'HandleEnemyStatus',
     'ReceiveEnemyFlashSequence', 'FlashSeqOf', 'TickEnemyFlash', 'ApplyEnemyStatusToActor', 'SyncMirrorOverrideMaterial',
     'StatusEffectFor', 'SyncEnemyStatusVfx', 'TickBurningSparks', 'DropEnemyStatusVfx', 'DeferEnemyStatus',
-    'ApplyPendingEnemyStatus', 'TickPendingEnemyStatus', 'ResetEnemyStatusState')) {
+    'ApplyPendingEnemyStatus', 'TickPendingEnemyStatus', 'ResetEnemyStatusState', 'RestoreEnemyFlash')) {
     $method = @($plugin[0].Members | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name
     })
@@ -73,7 +73,7 @@ $source = Join-Path $run 'EnemyStatusVfxPositionProduct.cs'
 [IO.File]::WriteAllText($source, ($pieces -join "`n"), [Text.UTF8Encoding]::new($false))
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $executable = Join-Path $run 'EnemyStatusVfxPositionTests.exe'
-& $compiler -nologo -noconfig -utf8output -codepage:65001 -langversion:5 "-out:$executable" $source (Join-Path $PSScriptRoot 'EnemyStatusVfxPairingTests.cs') 2>&1 |
+& $compiler -nologo -noconfig -utf8output -codepage:65001 -langversion:5 "-out:$executable" $source (Join-Path $PSScriptRoot 'EnemyStatusVfxPairingTests.cs') (Join-Path $SourceDirectory 'EtgMultiplayerProjectileWire.cs') 2>&1 |
     Tee-Object -FilePath (Join-Path $run 'compile.log')
 if ($LASTEXITCODE -ne 0) { throw 'STATUS_VFX_POSITION_COMPILE_FAILED' }
 & $executable 2>&1 | Tee-Object -FilePath (Join-Path $run 'result.log')

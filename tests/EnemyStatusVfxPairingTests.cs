@@ -23,9 +23,11 @@ namespace UnityEngine
         public static GameObject Instantiate(GameObject prefab)
         {
             GameObject clone = new GameObject(prefab.name);
+            if (prefab.hand != null) clone.hand = new PlayerHandController(clone);
             spawned.Add(clone);
             return clone;
         }
+        public static Gun Instantiate(Gun prefab) { return new Gun(); }
         public static bool operator ==(Object left, Object right)
         {
             bool leftNull = ReferenceEquals(left, null) || left.destroyed;
@@ -41,13 +43,18 @@ namespace UnityEngine
         public string name;
         public readonly Transform transform = new Transform();
         public readonly tk2dBaseSprite sprite;
-        public GameObject(string value) { name = value; sprite = new tk2dBaseSprite(this); }
-        public T GetComponent<T>() where T : class { return sprite as T; }
+        public PlayerHandController hand;
+        public GameObject(string value) { name = value; sprite = new tk2dSprite(this); }
+        public T GetComponent<T>() where T : class { return (sprite as T) ?? (hand as T); }
+        public void SetActive(bool value) { }
     }
     public sealed class Transform
     {
         public Transform parent;
         public Vector3 position;
+        public Vector3 localPosition;
+        public int childCount;
+        public Transform Find(string name) { return null; }
     }
     public struct Vector2
     {
@@ -82,6 +89,7 @@ namespace UnityEngine
         public float r, g, b, a;
         public Color(float red, float green, float blue, float alpha) { r = red; g = green; b = blue; a = alpha; }
         public static Color white { get { return new Color(1, 1, 1, 1); } }
+        public static Color black { get { return new Color(0, 0, 0, 1); } }
         public static Color Lerp(Color first, Color second, float amount)
         {
             return new Color(first.r + (second.r - first.r) * amount, first.g + (second.g - first.g) * amount,
@@ -92,6 +100,10 @@ namespace UnityEngine
     public sealed class Material
     {
         public Color tint = new Color(1, 1, 1, 0);
+        public readonly List<string> keywords = new List<string>();
+        public bool IsKeywordEnabled(string name) { return keywords.Contains(name); }
+        public void EnableKeyword(string name) { keywords.Add(name); }
+        public void DisableKeyword(string name) { keywords.Remove(name); }
         public bool HasProperty(string property) { return property == "_OverrideColor"; }
         public Color GetColor(string property) { return tint; }
         public void SetColor(string property, Color value) { tint = value; }
@@ -109,7 +121,7 @@ namespace UnityEngine
     }
 }
 
-public sealed class tk2dBaseSprite
+public class tk2dBaseSprite
 {
     public readonly GameObject gameObject;
     public readonly Renderer renderer = new Renderer();
@@ -118,6 +130,8 @@ public sealed class tk2dBaseSprite
     public float HeightOffGround;
     public bool usesOverrideMaterial;
     public bool IsPerpendicular;
+    public tk2dSprite[] outlines = new tk2dSprite[0];
+    public Transform transform { get { return gameObject.transform; } }
     public int depthUpdates;
     private tk2dBaseSprite attachParent;
     private readonly List<tk2dBaseSprite> attachedRenderers = new List<tk2dBaseSprite>();
@@ -146,12 +160,37 @@ public sealed class tk2dBaseSprite
         }
     }
 }
+public sealed class tk2dSprite : tk2dBaseSprite { public tk2dSprite(GameObject owner) : base(owner) { } }
+public static class SpriteOutlineManager
+{
+    public static tk2dSprite[] GetOutlineSprites(tk2dBaseSprite sprite) { return sprite.outlines; }
+    public static void AddOutlineToSprite(tk2dBaseSprite sprite, Color color, float depth)
+    {
+        sprite.outlines = new[] { (tk2dSprite)new GameObject("outline").sprite };
+        sprite.outlines[0].renderer.material.tint = color;
+    }
+}
+public static class DepthLookupManager { public static void ProcessRenderer(Renderer renderer) { } }
+public static class BraveUtility { public static Vector3 QuantizeVector(Vector3 value, float units) { return value; } }
+public sealed class PlayerHandController
+{
+    public readonly GameObject gameObject;
+    public bool enabled;
+    public PlayerHandController(GameObject owner) { gameObject = owner; }
+}
+public sealed class GunHandController
+{
+    public readonly Transform transform = new Transform();
+    public int GunId = 1;
+    public PlayerHandController handObject;
+}
 public class GameActor : UnityEngine.Object
 {
     private readonly List<string> m_overrideColorSources = new List<string>();
     public readonly Dictionary<string, Color> colors = new Dictionary<string, Color>();
     public Color CurrentOverrideColor = new Color(1, 1, 1, 0);
     public bool IsGone;
+    public bool OverrideColorOverridden;
     public GameActorEffect GetEffect(string identifier) { return null; }
     public bool HasSourcedOverrideColor(string identifier) { return colors.ContainsKey(identifier); }
     public void RegisterOverrideColor(Color tint, string identifier)
@@ -170,6 +209,7 @@ public class GameActor : UnityEngine.Object
 }
 public sealed class AIActor : GameActor
 {
+    public AIAnimator aiAnimator;
     public readonly GameObject gameObject = new GameObject("GunNut");
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public readonly HealthHaver healthHaver = new HealthHaver();
@@ -180,16 +220,38 @@ public sealed class AIActor : GameActor
     public GameObject PlayEffectOnActor(GameObject prefab, Vector2 offset, bool attached, bool alreadyMiddleCenter)
     { return UnityEngine.Object.Instantiate(prefab); }
 }
+public sealed class AIAnimator
+{
+    public AIAnimator ChildAnimator;
+    public HealthHaver healthHaver;
+    public tk2dBaseSprite sprite;
+    public bool IsBodySprite;
+}
 public sealed class BehaviorSpeculator { public tk2dSpriteAnimator m_extantStunVFX; }
 public sealed class tk2dSpriteAnimator { }
 public static class BraveTime { public static float DeltaTime; }
 public static class ResourceCache { public static object Acquire(string path) { return new GameObject(path); } }
 public static class SpawnManager { public static void Despawn(GameObject instance) { UnityEngine.Object.Destroy(instance); } }
-public sealed class Gun { public ProjectileModule DefaultModule = new ProjectileModule(); }
+public sealed class Gun
+{
+    public ProjectileModule DefaultModule = new ProjectileModule();
+    public readonly GameObject gameObject = new GameObject("gun");
+    public Transform transform { get { return gameObject.transform; } }
+    public Transform PrimaryHandAttachPoint = new Transform();
+    public bool NoOwnerOverride, enabled;
+    public void Initialize(AIActor actor) { }
+    public tk2dBaseSprite GetSprite() { return gameObject.sprite; }
+}
 public sealed class ProjectileModule { public Projectile[] projectiles = { new Projectile() }; }
 public sealed class Projectile { public GameActorFireEffect fireEffect = new GameActorFireEffect { IsGreenFire = true }; }
 public static class PickupObjectDatabase { public static object GetById(int identifier) { return new Gun(); } }
-public sealed class HealthHaver { public bool IsDead; }
+public sealed partial class HealthHaver
+{
+    public bool IsDead;
+    public readonly List<tk2dBaseSprite> bodySprites = new List<tk2dBaseSprite>();
+    public void RegisterBodySprite(tk2dBaseSprite sprite)
+    { if (!bodySprites.Contains(sprite)) bodySprites.Add(sprite); }
+}
 public enum ColliderType { Ground }
 public sealed class PixelCollider
 {
@@ -231,8 +293,9 @@ public static class GlobalSparksDoer
 {
     public enum SparksType { EMBERS_SWIRLING, STRAIGHT_UP_FIRE, STRAIGHT_UP_GREEN_FIRE }
     public static int calls;
+    public static readonly int[] totals = new int[3];
     public static void DoRandomParticleBurst(int count, Vector2 minimum, Vector2 maximum, Vector3 velocity,
-        float angle, float magnitude, object lifetime, object size, object color, SparksType kind) { calls++; }
+        float angle, float magnitude, object lifetime, object size, object color, SparksType kind) { calls++; totals[(int)kind] += count; }
 }
 
 namespace EtgMultiplayer
@@ -361,6 +424,7 @@ namespace EtgMultiplayer
             actor.specRigidbody = new SpeculativeRigidbody();
             GlobalSparksDoer.calls = 0;
             actor.IsGone = true;
+            BraveTime.DeltaTime = .2f;
             client.TickEnemyStatus(.2f);
             Check("isgone-keeps-existing-burning-particle-semantics", GlobalSparksDoer.calls > 0);
             Transfer(host, client, fire);
@@ -379,7 +443,7 @@ namespace EtgMultiplayer
             byte fire = EnemyDeathProfiles.StatusBurning, poison = EnemyDeathProfiles.StatusPoisoned;
             byte both = (byte)(fire | poison);
             byte[] first = Transfer(host, client, fire);
-            Check("real-wire-keeps-fire-byte", first != null && first.Length == 16 && first[10] == fire);
+            Check("real-wire-keeps-fire-byte", first != null && first.Length == 8 + EnemyStatusRecordSize && first[10] == fire);
             EnemyStatusVfx entry = client.enemyStatusVfxByEntity[10];
             Check("fire-has-one-empty-object-slot", entry.identifiers.Count == 1 && entry.objects.Count == 1 && entry.objects[0] == null);
             client.HandleEnemyStatus(first);

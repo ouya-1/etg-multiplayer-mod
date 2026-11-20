@@ -17,7 +17,7 @@ $form = [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerEnemyForm.cs'))
 $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using System.Collections.Generic; using System.Reflection; using EtgMultiplayer; public partial class EtgMultiplayerPlugin {')
 foreach ($spec in @(
-    @{ Body=$status; Methods=@('TickEnemyStatus', 'SendEnemyStatusPacket', 'ResetEnemyStatusState') },
+    @{ Body=$status; Methods=@('TickEnemyStatus', 'SendEnemyStatusPacket', 'ResetEnemyStatusState', 'ValidEnemyStatusPacket') },
     @{ Body=$form; Methods=@('FieldOf', 'ReadEnemyForm', 'FindBehavior', 'Scan', 'ScanGroup', 'IntOf', 'BoolOf',
         'go_IsGone', 'go_Collides', 'TickEnemyForm', 'FlushEnemyForm', 'HandleEnemyForm', 'ApplyEnemyForm', 'ClearEnemyForm') }
 )) {
@@ -58,10 +58,7 @@ foreach ($name in @('BloodbulonState', 'BloodbulonTransitioning', 'TBulonState',
     if ($matches.Count -ne 1) { throw "FIELD_EXTRACTION_MISMATCH: $name" }
     $pieces.Add($matches[0].Value)
 }
-$mod = [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerMod.cs'))
-$shape = [regex]::Matches($mod, '(?ms)case MsgEnemyStatus:\s*(return .*?;)')
-if ($shape.Count -ne 1) { throw 'STATUS_SHAPE_NOT_UNIQUE' }
-$pieces.Add('private static bool AcceptsStatusShape(byte[] data) { ' + $shape[0].Groups[1].Value + ' }')
+$pieces.Add('private static bool AcceptsStatusShape(byte[] data) { return ValidEnemyStatusPacket(data); }')
 $pieces.Add('}')
 $protocol = [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerProtocol.cs'))
 $constants = @()

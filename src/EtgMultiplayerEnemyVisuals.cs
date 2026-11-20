@@ -574,6 +574,15 @@ namespace EtgMultiplayer
                 view.shooter = actor.aiShooter;
                 view.animator = actor.GetComponent<tk2dSpriteAnimator>();
                 if (view.animator == null) view.animator = actor.GetComponentInChildren<tk2dSpriteAnimator>();
+                if (actor.healthHaver != null)
+                {
+                    if (actor.sprite != null) actor.healthHaver.RegisterBodySprite(actor.sprite);
+                    for (AIAnimator animator = actor.aiAnimator; animator != null; animator = animator.ChildAnimator)
+                        if (animator.healthHaver != null && animator.ChildAnimator != null
+                            && animator.ChildAnimator.sprite != null && animator.ChildAnimator.IsBodySprite)
+                            animator.healthHaver.RegisterBodySprite(animator.ChildAnimator.sprite);
+                    SyncMirrorOverrideMaterial(actor);
+                }
                 // 双子那对兄弟：`BroController` 两具都有（`decompiled/BroController.cs:73-75` 在 Awake 里
                 // 把两具都登记进 `StaticReferenceManager.AllBros`，副本也跑得到 Awake），而
                 // `BulletBrosIntroDoer` 只有其中一具；这个 doer 一处代码同时开关**两具**的枪/手
@@ -957,7 +966,7 @@ namespace EtgMultiplayer
         // `m_gun.Initialize(m_body)`、`sprite.AttachRenderer`、`m_gun.PrimaryHandAttachPoint` 上挂手），
         // 而副本的 MonoBehaviour 在 `Start` 之前就被冻结了 ⇒ **两端都只有两个空手节点**
         //（`-370aa` 的 `ROSTER-ATTACH`：`gun=0 gunKids=0` 两端一致）。这里在客机上补一次同样的创建，
-        // 只做表现：不跑 `Update`（不瞄准、不开火），不动 `HealthHaver` 登记（不参与受击）；
+        // 只做表现：不跑 `Update`（不瞄准、不开火）；
         // 之后枪/手的 renderer 按与 `AIShooter` 那一路完全相同的权威位开关。
         // 失败一律只记一次日志、留 `NoHands`，绝不在每帧重试。
         // #148/#149：拟态一族的枪/手只由 `GunHandController.Start()` 造
@@ -965,8 +974,8 @@ namespace EtgMultiplayer
         // `m_gun.Initialize(m_body)`、`sprite.AttachRenderer`、在 `m_gun.PrimaryHandAttachPoint` 上
         // `AttachNewHandToTransform` 造出**那只手**），而副本的 MonoBehaviour 在 `Start` 之前就被冻结
         // ⇒ **两端都只有两个空手节点**（`-370aa`/`-370ac` 的 `ROSTER-ATTACH`：`gun=0 gunKids=0` 两端一致）。
-        // 这里在客机上补一次同样的创建，只做表现：不跑 `Update`（不瞄准、不开火）、不动 `HealthHaver`
-        // 登记、不改 `GunHandController` 的任何原生字段（`m_gun` 保持 null，那个组件在本端仍是冻结的）；
+        // 这里在客机上补一次同样的创建，只做表现：不跑 `Update`（不瞄准、不开火）、
+        // 不改 `GunHandController` 的任何原生字段（`m_gun` 保持 null，那个组件在本端仍是冻结的）；
         // 之后枪/手的 renderer 按与 `AIShooter` 那一路完全相同的权威位开关。
         // 失败一律只记一次日志、留 `NoGunHands`，绝不在每帧重试。
         private void PrepareReplicaGunHands(ReplicaStackView view)
@@ -1091,9 +1100,6 @@ namespace EtgMultiplayer
                 }
             }
             catch (Exception) { stack.sprite = null; }
-            // 手：原生 `AttachNewHandToTransform` 用 `handObject`（`PlayerHandController` 原型）实例化，
-            // 挂点取 `m_gun.PrimaryHandAttachPoint`。**不注册** `healthHaver.RegisterBodySprite`
-            // （本端受击由产品自己算，不能让一只只画出来的手进受击精灵表）。
             try
             {
                 PlayerHandController prototype = controller.handObject;
@@ -1123,6 +1129,8 @@ namespace EtgMultiplayer
                         if (stack.sprite != null) stack.sprite.AttachRenderer(handSprite);
                         SpriteOutlineManager.AddOutlineToSprite(handSprite, Color.black, 0.1f);
                         stack.hand = handSprite;
+                        actor.healthHaver.RegisterBodySprite(handSprite);
+                        SyncMirrorOverrideMaterial(actor);
                     }
                 }
             }
