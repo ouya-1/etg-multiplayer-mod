@@ -182,6 +182,7 @@ try {
     }
     if ($Control -eq 'Current') {
         $productFiles['EtgMultiplayerCombat.cs'] += 'applyingEffectAttributionSlot'
+        $productFiles['EtgMultiplayerSwordDamage.cs'] = @('EnemyHitNativePlayerSword')
         foreach ($file in $productFiles.Keys) {
             $text = Product $file
             $memberText = Members $text "src/$file" 'EtgMultiplayerPlugin' $productFiles[$file]

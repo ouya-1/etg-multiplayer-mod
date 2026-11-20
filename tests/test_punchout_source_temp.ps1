@@ -79,6 +79,9 @@ try {
         'BeforeEnemyDamage', 'TryFindEnemy', 'QueueEnemyHit', 'HandleEnemyHitAck')) {
         Extract $combat 'src/EtgMultiplayerCombat.cs' 'EtgMultiplayerPlugin' $name
     }
+    if ($combat.Contains('EnemyHitNativePlayerSword')) {
+        $members += Extract (Product 'src/EtgMultiplayerSwordDamage.cs') 'src/EtgMultiplayerSwordDamage.cs' 'EtgMultiplayerPlugin' 'EnemyHitNativePlayerSword'
+    }
     $sources.Add((Generated 'CombatMembers.cs' ('using System; using System.Collections.Generic; using UnityEngine;' +
         'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($members -join "`n") + '}}')))
     $sources.Add((Generated 'NativePunchout.cs' ([IO.File]::ReadAllText((Join-Path $NativeRoot 'PunchoutGunController.cs')))))

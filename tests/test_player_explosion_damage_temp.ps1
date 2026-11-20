@@ -136,6 +136,9 @@ try {
     }
     $mod = Product 'EtgMultiplayerMod.cs'
     $pieces = [Collections.Generic.List[string]]::new()
+    if ((Product 'EtgMultiplayerCombat.cs').Contains('EnemyHitNativePlayerSword')) {
+        $selections['EtgMultiplayerSwordDamage.cs'] = @('EnemyHitNativePlayerSword')
+    }
     if ((Product 'EtgMultiplayerCombat.cs').Contains('private int applyingEffectAttributionSlot')) {
         $selections['EtgMultiplayerCombat.cs'] += 'applyingEffectAttributionSlot'
     }
@@ -211,6 +214,8 @@ try {
     foreach ($file in @('PlayerExplosionDamageStubs.cs', 'PlayerExplosionDamageTests.cs')) {
         $fixtureText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $file))
         if ($file -eq 'PlayerExplosionDamageStubs.cs') {
+            $fixtureText = [regex]::Replace($fixtureText, 'public class GameActor : BraveBehaviour\s*\{',
+                'public class GameActor : BraveBehaviour { public KnockbackDoer knockbackDoer;')
             $fixtureText = $fixtureText.Replace('public bool nativeEngaged, IsGone, UniquePlayerTargetFlag;',
                 'public bool IsNormalEnemy = true; public bool nativeEngaged, IsGone, UniquePlayerTargetFlag;')
         }

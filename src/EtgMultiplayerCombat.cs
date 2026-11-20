@@ -218,6 +218,7 @@ namespace EtgMultiplayer
             public byte flags;
             public float damage;
             public Vector2 direction;
+            public float swordForce;
             public int damageTypes;
             public DamageCategory category;
             public PeerHandle source;
@@ -383,7 +384,7 @@ namespace EtgMultiplayer
 
         private bool BeforeEnemyDamage(HealthHaver health, float damage, Vector2 direction, string source,
             CoreDamageTypes damageTypes, DamageCategory category, bool ignoreFrames, PixelCollider collider,
-            bool ignoreCaps, byte nativePlayerDamageFlags, ref object observation)
+            bool ignoreCaps, byte nativePlayerDamageFlags, ref object observation, float swordForce = 0f)
         {
             if (IsGhostDamage(health, source)) return true;
             int id;
@@ -410,10 +411,11 @@ namespace EtgMultiplayer
                 if (sessionStarted && mySlot > 0 && enemy.floor == myFloor && localPlayerDamage
                     && IsFinite(damage) && damage > 0f)
                 {
-                    if (nativePlayerDamageFlags == 0 && health.IsBoss && GameManager.Instance != null && GameManager.Instance.PrimaryPlayer != null)
+                    if ((nativePlayerDamageFlags == 0 || nativePlayerDamageFlags == EnemyHitNativePlayerSword)
+                        && health.IsBoss && GameManager.Instance != null && GameManager.Instance.PrimaryPlayer != null)
                         damage *= GameManager.Instance.PrimaryPlayer.stats.GetStatValue(PlayerStats.StatType.DamageToBosses);
                     QueueEnemyHit(id, enemy, damage, direction, damageTypes, category, ignoreFrames, collider, ignoreCaps,
-                        nativePlayerDamageFlags);
+                        nativePlayerDamageFlags, swordForce);
                 }
                 return false;
             }
@@ -492,13 +494,14 @@ namespace EtgMultiplayer
 
         private void QueueEnemyHit(int id, EnemyState enemy, float damage, Vector2 direction,
             CoreDamageTypes damageTypes, DamageCategory category, bool ignoreFrames, PixelCollider collider, bool ignoreCaps,
-            byte nativePlayerDamageFlags)
+            byte nativePlayerDamageFlags, float swordForce = 0f)
         {
             if (pendingEnemyHits.Count >= 512 || !IsFinite(damage) || damage <= 0f
                 || !IsFinite(direction.x) || !IsFinite(direction.y)) return;
             uint sequence = ++nextHitSequence;
             if (sequence == 0) sequence = ++nextHitSequence;
-            byte[] packet = new byte[32];
+            bool nativePlayerSword = (nativePlayerDamageFlags & EnemyHitNativePlayerSword) != 0;
+            byte[] packet = new byte[nativePlayerSword ? 36 : 32];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = MsgEnemyHit;
             packet[5] = mySlot;
@@ -514,6 +517,7 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(direction.x), 0, packet, 20, 4);
             Array.Copy(BitConverter.GetBytes(direction.y), 0, packet, 24, 4);
             Array.Copy(BitConverter.GetBytes((int)damageTypes), 0, packet, 28, 4);
+            if (nativePlayerSword) Array.Copy(BitConverter.GetBytes(swordForce), 0, packet, 32, 4);
             PendingEnemyHit pending = new PendingEnemyHit();
             // 会话没开就不排队：裸包对端不认，排了也只是每 0.15 秒发一次注定被丢的包。
             pending.packet = WrapWorldPacket(packet);
@@ -545,6 +549,8 @@ namespace EtgMultiplayer
             bool nativePlayerLifeOrbBurst = (packet[6] & EnemyHitNativePlayerLifeOrbBurst) != 0;
             bool nativePlayerInstantEffect = (packet[6] & EnemyHitNativePlayerInstantEffect) != 0;
             bool nativePlayerKnife = (packet[6] & EnemyHitNativePlayerKnife) != 0;
+            bool nativePlayerSword = (packet[6] & EnemyHitNativePlayerSword) != 0;
+            float swordForce = nativePlayerSword ? BitConverter.ToSingle(packet, 32) : 0f;
             if (sequence == 0 || !IsFinite(damage) || damage <= 0f || damage > 1000000f
                 || !IsFinite(direction.x) || !IsFinite(direction.y)
                 || !Enum.IsDefined(typeof(DamageCategory), category)) return;
@@ -616,6 +622,7 @@ namespace EtgMultiplayer
                     deferred.flags = packet[6];
                     deferred.damage = damage;
                     deferred.direction = direction;
+                    deferred.swordForce = swordForce;
                     deferred.damageTypes = BitConverter.ToInt32(packet, 28);
                     deferred.category = category;
                     deferred.source = source;
@@ -653,6 +660,8 @@ namespace EtgMultiplayer
                             : nativePlayerKnife ? "Knife Shield" : "etgm-player-" + connection.assignedSlot,
                         (CoreDamageTypes)BitConverter.ToInt32(packet, 28), category,
                         (packet[6] & 1) != 0, collider, (packet[6] & 2) != 0);
+                    if (nativePlayerSword && enemy.actor.knockbackDoer)
+                        enemy.actor.knockbackDoer.ApplyKnockback(direction, swordForce);
                 }
                 finally { applyingHitSlot = previousSlot; landingRemoteHit = previousLanding; }
                 double inlineApplyMs = ProfileSeconds(profileClock.ElapsedTicks - inlineApplyStart) * 1000.0;
@@ -768,6 +777,8 @@ namespace EtgMultiplayer
                                     : "etgm-player-" + (hit.connection != null ? hit.connection.assignedSlot : -1),
                             (CoreDamageTypes)hit.damageTypes, hit.category,
                             (hit.flags & 1) != 0, collider, (hit.flags & 2) != 0);
+                        if ((hit.flags & EnemyHitNativePlayerSword) != 0 && enemy.actor.knockbackDoer)
+                            enemy.actor.knockbackDoer.ApplyKnockback(hit.direction, hit.swordForce);
                     }
                     finally { applyingHitSlot = previousSlot; }
                     // P1-1: only the native call is the "ApplyDamage" half; the index/query

@@ -117,6 +117,10 @@ try {
         'nextHitSequence', 'applyingHitSlot', 'applyingEffectSlot', 'effectCauseSlot', 'effectCauseUntil',
         'DamageObservation', 'enemyHitsReported', 'NetworkDamagePrefix', 'BeforeEnemyDamage', 'TryFindEnemy', 'QueueEnemyHit')
     $pieces = @(Members $combat 'src/EtgMultiplayerCombat.cs' 'EtgMultiplayerPlugin' $combatNames)
+    if ($combat.Contains('EnemyHitNativePlayerSword')) {
+        $pieces += Members (Product 'EtgMultiplayerSwordDamage.cs') 'src/EtgMultiplayerSwordDamage.cs' `
+            'EtgMultiplayerPlugin' @('EnemyHitNativePlayerSword')
+    }
     $pieces += Members (Product 'EtgMultiplayerMod.cs') 'src/EtgMultiplayerMod.cs' 'EtgMultiplayerPlugin' @('Magic')
     if ($combat.Contains('EnemyHitNativePlayerExplosion')) {
         $pieces += Members (Product 'EtgMultiplayerPlayerExplosionDamage.cs') 'src/EtgMultiplayerPlayerExplosionDamage.cs' `
