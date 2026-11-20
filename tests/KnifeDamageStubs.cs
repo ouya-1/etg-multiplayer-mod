@@ -104,6 +104,7 @@ public class PlayerStats
     public float GetStatValue(StatType type) { return bossMultiplier; }
 }
 public class Gun { public int PickupObjectId = 19; }
+public class PunchoutGunController { }
 public class PlayerItem : BraveBehaviour
 {
     protected virtual void DoEffect(PlayerController user) { }
@@ -199,6 +200,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         public static EtgMultiplayerPlugin Instance;
+        private PunchoutGunController punchoutDamageController;
         private bool IsClient, hosting, sessionStarted = true, settlementPending, settlementFinalized, CheckpointLocalBlocked;
         private uint sessionEpoch = 1;
         private int myFloor = 2, hostFloorCounter = 2;

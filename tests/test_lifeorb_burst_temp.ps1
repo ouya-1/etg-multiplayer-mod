@@ -3,6 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$Out,
     [ValidateSet('Current', 'Baseline')][string]$Control = 'Current',
+    [switch]$CompileOnly,
     [string]$BaselineRevision = 'f34f914b',
     [string]$NativeRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled',
     [string]$CoreDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/BepInEx/core',
@@ -92,6 +93,7 @@ $result = [ordered]@{
     baselineRevision = $BaselineRevision; outputDirectory = $Out
     sourceMode = $(if ($Control -eq 'Baseline') { 'TRUE_BASELINE_GIT_SHOW' } else { 'CURRENT_WORKTREE_FILES' })
     nativeUnity = $false; window = 'NOT_USED'; compileSuccess = $false; testExit = $null
+    compileOnly = [bool]$CompileOnly
     commands = @(); cases = $cases; failures = @(); errors = @(); cleanup = 'NOT_ATTEMPTED'
 }
 function Generated([string]$Name, [string]$Text) {
@@ -246,6 +248,8 @@ try {
         [string[]]@($emitted.Diagnostics | ForEach-Object { $_.ToString() }))
     $result.compileSuccess = $emitted.Success
     if (-not $emitted.Success) { throw 'Compilation failed; not a behavioural negative control.' }
+    if ($CompileOnly) { $result.status = 'COMPILED_BEHAVIOR_NOT_RUN' }
+    else {
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $exe; $start.WorkingDirectory = $Out
     $start.UseShellExecute = $false; $start.CreateNoWindow = $true
@@ -313,9 +317,42 @@ try {
         if ($result.testExit -ne 0 -or $result.failures.Count -ne 0) { throw 'Current fixture failed.' }
         $result.status = 'PASS_OFFLINE_NOT_NATIVE'
     }
+    }
 } catch {
     $failed = $true; $result.status = 'FAIL_EXECUTION_OR_VALIDATION'; $result.error = $_.Exception.Message
 } finally {
+    $canWrite = $false
+    try {
+        if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Out)) -ine $tempRoot) { throw 'Cleanup escaped TEMP child.' }
+        Assert-PlainAncestors $Out
+        if ((Get-Acl -LiteralPath $Out).GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $outputOwner) { throw 'Output owner changed.' }
+        $canWrite = $true
+        $live = @(Get-CimInstance Win32_Process | Where-Object {
+            $item = $_
+            $uses = $item.ExecutablePath -and $item.ExecutablePath.StartsWith($Out + '\', [StringComparison]::OrdinalIgnoreCase)
+            if (-not $uses -and $item.CommandLine) {
+                foreach ($path in $owned) { if ($item.CommandLine.IndexOf($path, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $uses = $true; break } }
+            }
+            $item.ProcessId -ne $PID -and $uses
+        })
+        if ($live.Count) { throw 'Live process consumes generated inputs.' }
+        $remove = [Collections.Generic.List[string]]::new()
+        foreach ($path in $owned) {
+            $absolute = [IO.Path]::GetFullPath($path)
+            if ([IO.Path]::GetDirectoryName($absolute) -ine $Out) { throw 'Cleanup path escaped output.' }
+            if (-not (Test-Path -LiteralPath $absolute)) { continue }
+            $item = Get-Item -LiteralPath $absolute -Force
+            if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Generated input changed kind.' }
+            if ((Get-Acl -LiteralPath $absolute).GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $outputOwner) { throw 'Generated input owner changed.' }
+            $remove.Add($absolute)
+        }
+        foreach ($path in $remove) { Remove-Item -LiteralPath $path }
+        $result.cleanup = 'REMOVED_OWNED_SOURCE_EXE_DLL_COPIES; RETAINED_LOGS_SPANS_RESULT'
+    } catch { $failed = $true; $result.cleanup = 'BLOCKED: ' + $_.Exception.Message }
+    if ($canWrite) {
+        $spans | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $Out 'spans.json') -Encoding utf8NoBOM
+        $result | ConvertTo-Json -Depth 7 | Set-Content -LiteralPath (Join-Path $Out 'result.json') -Encoding utf8NoBOM
+    }
     $result | ConvertTo-Json -Depth 7
 }
 if ($failed) { throw 'LifeOrb burst fixture execution failed; inspect retained result/logs.' }

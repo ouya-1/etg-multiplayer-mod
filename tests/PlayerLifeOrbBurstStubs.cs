@@ -240,6 +240,7 @@ public class PlayerController : GameActor
     public void RaiseDealtDamage(float damage, bool fatal, HealthHaver target)
     { if (OnDealtDamageContext != null) OnDealtDamageContext(this, damage, fatal, target); }
 }
+public class PunchoutGunController { }
 public class Gun : BraveBehaviour
 {
     public int PickupObjectId = 595;
@@ -387,6 +388,7 @@ namespace EtgMultiplayer
         private float effectCauseUntil;
         private uint sessionEpoch = 1;
         private static EtgMultiplayerPlugin Instance;
+        private PunchoutGunController punchoutDamageController;
         private PeerHandle manualPeer = new PeerHandle(100);
         private long pendingEnemyHitsDroppedNoSession, enemyHitsReported;
         private long hostHitRequestsReceived, hostHitNoSuchEnemy, hostHitWrongFloor, hostHitActorGone;

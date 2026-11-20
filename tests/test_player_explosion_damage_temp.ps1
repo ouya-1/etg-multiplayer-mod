@@ -3,6 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$Out,
     [ValidateSet('Current', 'Baseline')][string]$Control = 'Current',
+    [switch]$CompileOnly,
     [string]$NativeRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled',
     [string]$CoreDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/BepInEx/core',
     [string]$ParserDirectory = $PSHOME,
@@ -61,6 +62,7 @@ $result = [ordered]@{
     issue = 1104; status = 'INCOMPLETE'; control = $Control; sourceHead = $null; baseline = '2fe41037'
     sourceMode = $(if ($Control -eq 'Baseline') { 'TRUE_BASELINE_GIT_SHOW' } else { 'CURRENT_WORKTREE_FILES' })
     nativeUnity = $false; window = 'NOT_USED'; compileSuccess = $false; testExit = $null
+    compileOnly = [bool]$CompileOnly
     boundary = 'Complete native Exploder.HandleExplosion iterator and actual Explode/DoDefaultExplosion/DoExplode, complete ExplosiveModifier, actual CerebralBore HandleBoring/OnDestroy and their used fields extracted to TEMP. Actual Harmony source/factory/MoveNext hooks and actual product BeforeEnemyDamage/QueueEnemyHit/inline/deferred/dedup/ACK plus sender/decoder/pending adoption. Unity objects, scheduler, geometry math, HealthHaver.ApplyDamage health effects, unrelated environment/Goop/force/audio, transport wrapping/sending and connection admission are explicit CLR boundaries. No in-game native, pixels, physical transport, full plugin build, run-scope cross-floor or complete explosion synchronization claim.'
     baselineAdaptation = 'No product replacements. Missing new installer is not invoked; marker fields are accessed reflectively so the empty baseline marker compiles. Actual baseline NetworkDamagePrefix calls its original required signature. No direct test call to BeforeEnemyDamage or QueueEnemyHit.'
     commands = @(); cases = $cases; failures = @(); errors = @(); cleanup = 'NOT_ATTEMPTED'
@@ -143,6 +145,10 @@ try {
     }
     foreach ($file in $selections.Keys) {
         foreach ($piece in (Members (Product $file) "src/$file" 'EtgMultiplayerPlugin' $selections[$file])) { $pieces.Add($piece) }
+    }
+    if ($Control -eq 'Current' -and (Product 'EtgMultiplayerCombat.cs').Contains('EnemyHitNativePlayerKnife')) {
+        foreach ($piece in (Members (Product 'EtgMultiplayerKnifeDamage.cs') 'src/EtgMultiplayerKnifeDamage.cs' `
+            'EtgMultiplayerPlugin' @('EnemyHitNativePlayerKnife'))) { $pieces.Add($piece) }
     }
     if ((Product 'EtgMultiplayerCombat.cs').Contains('EnemyHitNativePlayerChainLightning')) {
         $chainProduct = Product 'EtgMultiplayerPlayerChainLightningDamage.cs'
@@ -260,6 +266,8 @@ public static void DoDistortionWave(Vector3 position, float intensity, float rad
     [IO.File]::WriteAllLines((Join-Path $Out 'compile.log'), [string[]]@($emitted.Diagnostics | ForEach-Object { $_.ToString() }))
     $result.compileSuccess = $emitted.Success
     if (-not $emitted.Success) { throw 'Compilation failed; not a behavioral negative control.' }
+    if ($CompileOnly) { $result.status = 'COMPILED_BEHAVIOR_NOT_RUN' }
+    else {
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $exe; $start.WorkingDirectory = $Out; $start.UseShellExecute = $false; $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
@@ -312,6 +320,7 @@ public static void DoDistortionWave(Vector3 position, float intensity, float rad
     } else {
         if ($result.testExit -ne 0 -or $result.failures.Count -ne 0) { throw 'Current fixture failed.' }
         $result.status = 'PASS_OFFLINE_NOT_NATIVE'
+    }
     }
 } catch {
     $failed = $true; $result.status = 'FAIL_EXECUTION_OR_VALIDATION'; $result.error = $_.Exception.Message
