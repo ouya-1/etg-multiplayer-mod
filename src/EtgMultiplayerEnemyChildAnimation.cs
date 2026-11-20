@@ -408,7 +408,7 @@ namespace EtgMultiplayer
                                 : 0f;
                             animator.Play(clip, startTime, 0f);
                         }
-                        else if (Mathf.Abs(animator.CurrentFrame - frame)
+                        else if (EnemyChildPlayback.Drift(animator.CurrentFrame, frame, clip)
                             > EnemyChildAnimationFrameDriftMax)
                         {
                             float lastNudge;

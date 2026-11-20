@@ -10,7 +10,7 @@ namespace EtgMultiplayer
         private sealed class ExplosionSend
         {
             public EnemyExplosionWire.Frame frame;
-            public float next, expires;
+            public float next, expires, createdGameTime;
         }
         private sealed class ExplosionView
         {
@@ -48,7 +48,7 @@ namespace EtgMultiplayer
             if (explosionSends.Count >= 256) { explosionSendOverflow++; return; }
             BroadcastWorldPacket(EnemyExplosionWire.Encode(frame, ProtocolRevision));
             explosionSends.Add(new ExplosionSend { frame = frame, next = Time.unscaledTime + 0.10f,
-                expires = Time.unscaledTime + 0.75f });
+                expires = Time.unscaledTime + 0.75f, createdGameTime = BraveTime.ScaledTimeSinceStartup });
         }
         private void TickEnemyExplosionVisuals()
         {
@@ -62,6 +62,8 @@ namespace EtgMultiplayer
                     if (now < send.next) continue;
                     send.next = now + 0.20f;
                     send.frame.SentMs = unchecked((uint)Environment.TickCount);
+                    if (send.frame.Kind != EnemyExplosionWire.End)
+                        send.frame.PhaseSeconds = BraveTime.ScaledTimeSinceStartup - send.createdGameTime;
                     BroadcastWorldPacket(EnemyExplosionWire.Encode(send.frame, ProtocolRevision));
                 }
                 if (now >= explosionPulseAt)
@@ -277,8 +279,8 @@ namespace EtgMultiplayer
             if (animator != null && animator.DefaultClip != null)
             {
                 float fps = frame.Fps > 0 ? frame.Fps : animator.DefaultClip.fps;
-                animator.Play(animator.DefaultClip, age, fps, true);
-                float remaining = animator.DefaultClip.frames.Length / Mathf.Max(0.01f, fps) - age;
+                animator.Play(animator.DefaultClip, frame.PhaseSeconds, fps, true);
+                float remaining = animator.DefaultClip.frames.Length / Mathf.Max(0.01f, fps) - frame.PhaseSeconds;
                 if (frame.Kind == EnemyExplosionWire.Warning)
                     view.expires = BraveTime.ScaledTimeSinceStartup + Mathf.Clamp(remaining + 0.15f, 0.05f, 6f);
             }

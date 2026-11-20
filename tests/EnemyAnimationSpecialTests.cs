@@ -29,6 +29,7 @@ public class HealthHaver { public bool HasHealthBar, IsBoss; }
 public class NetworkEnemyReplica { public bool engaged; internal EtgMultiplayer.ReplicaRootPlayback rootPlayback; }
 internal static class CompanionAdmission { internal static bool ActorIsCompanion(AIActor actor) { return false; } }
 public class PositionSampleHistory { public PositionSampleHistory(float interval) { } public void Add(float x, float y, float time, uint seq) { } }
+public class AIBeamShooter { }
 public class AIActor
 {
     public bool procedurallyOutlined;

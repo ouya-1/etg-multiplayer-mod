@@ -63,7 +63,9 @@ $freezeWrite = [regex]::Match($freeze, 'actor\.aiAnimator\.FpsScale = \(\(!actor
 if (-not $freezeAmount -or -not $freezeWrite) { throw 'NATIVE_FREEZE_EXTRACTION_FAILED' }
 $generated += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private static void NativeFreeze(AIActor actor) {' + $freezeAmount + $freezeWrite + '} } }'
 $generated += 'public partial class AIAnimator {' + ((Members $nativeAi 'AIAnimator' @('FpsScale','IsIdle','EndAnimation','EndAnimationIf','GetFps')) -join "`n") + '}'
-$generated += 'public partial class tk2dSpriteAnimator {' + ((Members $nativeTk 'tk2dSpriteAnimator' @('ClipFps','UpdateAnimation','SetFrameInternal')) -join "`n") + '}'
+$generated += 'public partial class tk2dSpriteAnimator {' + ((Members $nativeTk 'tk2dSpriteAnimator' @('ClipFps','UpdateAnimation','SetFrameInternal','GetDeltaTime','LateUpdate')) -join "`n") + '}'
+$nativeActor = [IO.File]::ReadAllText((Join-Path $NativeRoot 'AIActor.cs'))
+$generated += 'public partial class AIActor {' + ((Members $nativeActor 'AIActor' @('LocalDeltaTime')) -join "`n") + '}'
 $generated += 'namespace EtgMultiplayer { internal static class EnemyChildPlayback {' + ((Members (Product 'EtgMultiplayerEnemyChildPlayback.cs') 'EnemyChildPlayback' @('Seek','Drift')) -join "`n") + '} }'
 $paths = @()
 foreach ($entry in @(

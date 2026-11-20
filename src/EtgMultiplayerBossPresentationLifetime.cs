@@ -7,38 +7,39 @@ namespace EtgMultiplayer
         public const float StaleSeconds = 3f;
         public const float EndRepeatSeconds = 2f;
         public readonly bool IsReplica;
-        private readonly float startedAt;
+        private readonly float startedGameTime;
         private float lastFrameAt, endedAt;
         public bool Ended { get; private set; }
 
-        public BossPresentationLifetime(bool isReplica, float now)
+        public BossPresentationLifetime(bool isReplica, float now, float gameTime)
         {
             IsReplica = isReplica;
-            startedAt = lastFrameAt = now;
+            startedGameTime = gameTime;
+            lastFrameAt = now;
         }
 
-        public void ObserveSource(float now, bool sourceExists)
+        public void ObserveSource(float now, float gameTime, bool sourceExists)
         {
             if (IsReplica || Ended) return;
-            if (!sourceExists || now - startedAt >= MaximumSeconds)
+            if (!sourceExists || gameTime - startedGameTime >= MaximumSeconds)
             {
                 Ended = true;
                 endedAt = now;
             }
         }
 
-        public bool AcceptFrame(float now, bool hasParts)
+        public bool AcceptFrame(float now, float gameTime, bool hasParts)
         {
-            if (!IsReplica || Finished(now)) return false;
+            if (!IsReplica || Finished(now, gameTime)) return false;
             lastFrameAt = now;
             if (!hasParts) Ended = true;
             return true;
         }
 
-        public bool Finished(float now)
+        public bool Finished(float now, float gameTime)
         {
             return IsReplica
-                ? Ended || now - startedAt >= MaximumSeconds || now - lastFrameAt >= StaleSeconds
+                ? Ended || gameTime - startedGameTime >= MaximumSeconds || now - lastFrameAt >= StaleSeconds
                 : Ended && now - endedAt >= EndRepeatSeconds;
         }
     }

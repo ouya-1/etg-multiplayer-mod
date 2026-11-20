@@ -786,7 +786,7 @@ namespace EtgMultiplayer
                         // 与 vfx 轨道同一容差口径：换 clip 用 Play，同 clip 帧差 >2 才 SetFrame。
                         if (view.animator.CurrentClip != clip)
                             view.animator.Play(clip, frame / (clip.fps > 0f ? clip.fps : 1f), 0f);
-                        else if (Mathf.Abs(view.animator.CurrentFrame - frame) > EnemySubPartsFrameTolerance)
+                        else if (EnemyChildPlayback.Drift(view.animator.CurrentFrame, frame, clip) > EnemySubPartsFrameTolerance)
                             EnemyChildPlayback.Seek(view.animator, frame, true);
                     }
                     catch (Exception) { toadieSceptersClipMissing++; }

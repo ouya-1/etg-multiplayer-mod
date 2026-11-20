@@ -53,11 +53,12 @@ public sealed class tk2dBaseSprite
 }
 public sealed class tk2dSpriteAnimationClip
 {
-    public enum WrapMode { Loop, PingPong, Once }
+    public enum WrapMode { Loop, PingPong, Once, RandomLoop, LoopFidget, LoopSection }
     public string name;
     public float fps = 10f;
     public object[] frames = new object[16];
     public WrapMode wrapMode;
+    public int loopStart;
 }
 public sealed class tk2dSpriteAnimation { public tk2dSpriteAnimationClip[] clips; }
 public sealed class tk2dSpriteAnimator
@@ -183,6 +184,38 @@ namespace EtgMultiplayer
             ApplyEnemySubPartVfx(view, Pending(2));
             Check(view.vfxAnimator.clipTime == 28f && view.vfxAnimator.shownFrame == 2, "vfx correction preserves existing reverse direction");
         }
+        private void ScepterLoopBoundary()
+        {
+            var actor = new AIActor();
+            enemyStates[0] = new EnemyState { actor = actor };
+            boundView = new ToadieScepterView { actor = actor, animator = Animator(), sprite = new tk2dBaseSprite(),
+                scepter = new UnityEngine.Transform { parent = actor.transform } };
+            var animator = boundView.animator;
+            animator.CurrentClip.name = "scepter_idle";
+            animator.CurrentClip.frames = new object[4];
+            animator.CurrentClip.fps = 6f;
+            animator.ClipFps = 6f;
+            animator.clipTime = 3.25f;
+            var snapshot = Pending(0);
+            snapshot.clipKey = EnemySubPartsWire.Key("scepter_idle");
+            ApplyToadieScepterPart(0, snapshot);
+            Check(animator.clipTime == 3.25f && animator.setCalls == 0,
+                "Toadie four-frame scepter loop 3 to 0 preserves fractional phase");
+            animator.UpdateAnimation(0.2f);
+            Check(animator.CurrentFrame == 0 && animator.clipTime > 4f,
+                "Toadie scepter naturally crosses its loop boundary");
+            float phase = animator.clipTime;
+            snapshot.frame = 3;
+            ApplyToadieScepterPart(0, snapshot);
+            Check(animator.clipTime == phase && animator.setCalls == 0,
+                "Toadie reverse loop boundary does not rewind the playback head");
+            animator.CurrentClip.wrapMode = tk2dSpriteAnimationClip.WrapMode.Once;
+            animator.clipTime = 0f;
+            animator.setCalls = 0;
+            ApplyToadieScepterPart(0, snapshot);
+            Check(animator.clipTime == 3f && animator.setCalls == 1,
+                "nonlooping endpoints still exceed the existing two-frame tolerance");
+        }
         private void Freeze()
         {
             IsClient = true;
@@ -236,6 +269,7 @@ namespace EtgMultiplayer
         {
             new EtgMultiplayerPlugin().Vfx(); new EtgMultiplayerPlugin().Scepter(); new EtgMultiplayerPlugin().Direction();
             new EtgMultiplayerPlugin().Freeze();
+            new EtgMultiplayerPlugin().ScepterLoopBoundary();
             Console.WriteLine("SUBPART_PLAYBACK checks=" + checks + " failures=" + failures + " native=not-run window=not-used");
             return failures == 0 ? 0 : 1;
         }

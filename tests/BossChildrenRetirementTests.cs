@@ -3,6 +3,12 @@ using System.Collections.Generic;
 using EtgMultiplayer;
 using UnityEngine;
 
+public static class BraveTime
+{
+    public static float? gameTime;
+    public static float ScaledTimeSinceStartup { get { return gameTime ?? Time.unscaledTime; } }
+}
+
 namespace UnityEngine
 {
     public class Object
@@ -205,6 +211,46 @@ public partial class EtgMultiplayerPlugin
             "world reset removes all countdown frames");
     }
 
+    private static void SlowDeathClocks()
+    {
+        Time.unscaledTime = 0f;
+        BraveTime.gameTime = 100f;
+        var client = new EtgMultiplayerPlugin();
+        var replica = client.Retain(25, true);
+        client.tombstones.Add(25);
+        var host = new EtgMultiplayerPlugin { IsClient = false };
+        var actor = host.Retain(25, false);
+        for (uint sequence = 1; sequence <= 70; sequence++)
+        {
+            Time.unscaledTime = sequence;
+            BraveTime.gameTime = 100f + sequence * .01f;
+            client.Receive(25, sequence, 1);
+            client.PruneBossChildren();
+            host.PruneBossChildren();
+        }
+        Check(!replica.gameObject.destroyed && client.bossChildrenRetirements.ContainsKey(25),
+            "slow streamed death retains replica beyond 45 wall seconds");
+        Check(host.bossChildrenRetirements.ContainsKey(25) && !host.bossChildrenRetirements[25].lifetime.Ended,
+            "slow streamed death retains native host source");
+        Time.unscaledTime = 72.99f;
+        client.PruneBossChildren();
+        Check(!replica.gameObject.destroyed, "paused client remains before stale wall deadline");
+        Time.unscaledTime = 73f;
+        client.Receive(25, 71, 1);
+        client.PruneBossChildren();
+        Check(replica.gameObject.destroyed, "paused late frame cannot revive three-wall-second stale owner");
+        host.bossChildrenRetirements[25].actor = null;
+        host.PruneBossChildren();
+        Time.unscaledTime = 74.99f;
+        host.PruneBossChildren();
+        Check(host.bossChildrenRetirements.ContainsKey(25), "native end repeats before two wall seconds while paused");
+        Time.unscaledTime = 75f;
+        host.PruneBossChildren();
+        Check(!host.bossChildrenRetirements.ContainsKey(25) && !actor.gameObject.destroyed,
+            "native end closes at two wall seconds without destroying native actor");
+        BraveTime.gameTime = null;
+    }
+
     public static void Main()
     {
         EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
@@ -294,6 +340,7 @@ public partial class EtgMultiplayerPlugin
         Check(p.bossChildren.Count == 0 && p.bossChildrenRetirements.Count == 0 && p.bossChildrenFrames.Count == 0,
             "reset clears all display state");
         CheckOrdinaryChildWaves();
+        SlowDeathClocks();
         Console.WriteLine("BOSS_CHILDREN_RETIREMENT PASS checks=" + checks);
     }
 }

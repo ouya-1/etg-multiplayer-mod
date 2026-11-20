@@ -294,6 +294,7 @@ namespace EtgMultiplayer
         }
         private sealed class PendingEnemyPose
         {
+            public bool beamHoldActive;
             public Vector3 position;
             public float receivedAt;
             public bool flip;
@@ -1041,7 +1042,7 @@ namespace EtgMultiplayer
                     ? DeathFlagsBoss : (byte)0;
                 BossChildrenRetirement retirement;
                 if (bossChildrenRetirements.TryGetValue(id, out retirement) && !retirement.lifetime.IsReplica
-                    && !retirement.lifetime.Finished(Time.unscaledTime))
+                    && !retirement.lifetime.Finished(Time.unscaledTime, BraveTime.ScaledTimeSinceStartup))
                     removal[8 + 3 * i + 2] |= DeathFlagsStreamedBoss;
             }
             return removal;

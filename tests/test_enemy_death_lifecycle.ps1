@@ -1,7 +1,8 @@
 #requires -Version 7
 param(
-    [ValidateSet('Death', 'Explosion')][string]$Suite = 'Death',
+    [ValidateSet('Death', 'Explosion', 'DropOwner')][string]$Suite = 'Death',
     [switch]$CorpseTimeline,
+    [switch]$MechClock,
     [string]$SourceDirectory = (Join-Path $PSScriptRoot '../src'),
     [Parameter(Mandatory)][string]$OutputDirectory
 )
@@ -64,6 +65,23 @@ if ($Suite -eq 'Death') {
         $inputs.Add((Join-Path $PSScriptRoot 'EnemyCorpseAnimationTests.cs'))
         $generated = $generated.Replace('return DeathTimingFixture.RunIssue1293();', 'return DeathTimingFixture.RunIssue1297Timeline();')
     }
+    if ($MechClock) {
+        $mechEntry = [regex]::Match($boss, '(?ms)^                if \(controller\.GetType\(\)\.Name == "MetalGearRatDeathController"\)\s*\{(?<body>.*?)^                \}')
+        if (!$mechEntry.Success) { throw 'MECH_ENTRY_NOT_FOUND' }
+        $generated += "`npublic partial class DeathTimingFixture { private long mechDeathShows;`n" +
+            (Read-Method $boss 'private IEnumerator ReplayMechDeathShowRoutine') + "`n" +
+            'private void BeginMechForTest(AIActor actor, int token) {' + $mechEntry.Groups['body'].Value + "`n} }"
+        $inputs.Add((Join-Path $PSScriptRoot 'EnemyMechDeathClockTests.cs'))
+        $generated = $generated.Replace('return DeathTimingFixture.RunIssue1293();', 'return DeathTimingFixture.RunMechClock();')
+    }
+} elseif ($Suite -eq 'DropOwner') {
+    $drop = Get-Content -Raw -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerEnemyDeathDrop.cs')
+    $members.Add((Read-Span $drop 'private const float DeathDropDeathIdSeconds' 'private int deathDropLogLines'))
+    $members.Add((Read-Method $drop 'private void NoteDeathDropDeathId'))
+    $members.Add((Read-Method $drop 'private int DeathDropIdForInstance'))
+    $generated = "using System; using System.Collections.Generic; using UnityEngine;`npublic partial class DeathDropClockFixture {`n" +
+        ($members -join "`n") + "`n}"
+    $inputs.Add((Join-Path $PSScriptRoot 'EnemyDeathDropOwnerClockTests.cs'))
 } else {
     $capture = Get-Content -Raw -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerNativeExplosionCapture.cs')
     $visuals = Get-Content -Raw -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerEnemyExplosionVisuals.cs')

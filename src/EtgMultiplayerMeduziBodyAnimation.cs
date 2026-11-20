@@ -15,6 +15,7 @@ namespace EtgMultiplayer
             public string name;
             public float facing;
             public bool facingKnown, lockFacing;
+            public bool introIgnoreTimeScale;
             public float tracedAt = -100f;
             private tk2dSpriteAnimator mutedRoot;
             private bool originalMute;
@@ -240,6 +241,9 @@ namespace EtgMultiplayer
             clientMeduziIntroStarted = false;
             if (actor != null && actor.aiAnimator != null) actor.aiAnimator.enabled = true;
             tk2dSpriteAnimator root = actor != null ? actor.spriteAnimator : null;
+            MeduziBodyReplay replay;
+            if (root != null && meduziBodyReplays.TryGetValue(clientMeduziIntroId, out replay))
+                root.ignoreTimeScale = replay.introIgnoreTimeScale;
             if (root != null && root.CurrentClip != null && root.CurrentClip.name != "intro") return;
             if (root != null) root.Stop();
             ReleaseMeduziRootAudio(clientMeduziIntroId);
@@ -299,6 +303,7 @@ namespace EtgMultiplayer
             if (actor.aiAnimator == null || actor.spriteAnimator == null) return;
             if (kind == MeduziPresentationWire.UnderwaterDisappear || kind == MeduziPresentationWire.UnderwaterReappear)
             {
+                if (clientMeduziIntroStarted && clientMeduziIntroId == id) EndClientMeduziIntro();
                 MeduziAnimationSample sample = new MeduziAnimationSample {
                     kind = kind, receivedAt = Time.unscaledTime,
                     name = MeduziUnderwaterName(actor, kind) };
@@ -362,6 +367,7 @@ namespace EtgMultiplayer
                 {
                     string name = MeduziBodyLogicalName(animator, key);
                     if (name == null) { MeduziBodyMissing(id, kind, key); return; }
+                    if (clientMeduziIntroStarted && clientMeduziIntroId == id) EndClientMeduziIntro();
                     if (replay.facingKnown) animator.FacingDirection = replay.facing;
                     animator.LockFacingDirection = replay.lockFacing;
                     replay.MuteRoot(actor.spriteAnimator);

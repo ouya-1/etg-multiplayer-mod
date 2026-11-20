@@ -116,7 +116,7 @@ namespace EtgMultiplayer
                 {
                     GullOutroReplica replica = gullOutroReplicas[id];
                     GullOutroPending pending;
-                    if (replica.corpse == null || (replica.lifetime != null && replica.lifetime.Finished(now))
+                    if (replica.corpse == null || (replica.lifetime != null && replica.lifetime.Finished(now, BraveTime.ScaledTimeSinceStartup))
                         || (replica.lifetime == null && now - replica.registeredAt >= BossPresentationLifetime.MaximumSeconds))
                     { FinishGullOutro(id); continue; }
                     if (!gullOutroPending.TryGetValue(id, out pending) || pending.frame == null
@@ -124,11 +124,11 @@ namespace EtgMultiplayer
                         || pending.frame.Sequence == replica.sequence) continue;
                     try
                     {
-                        if (replica.lifetime == null) replica.lifetime = new BossPresentationLifetime(true, now);
-                        if (!replica.lifetime.AcceptFrame(now, pending.frame.Parts.Length != 0))
+                        if (replica.lifetime == null) replica.lifetime = new BossPresentationLifetime(true, now, BraveTime.ScaledTimeSinceStartup);
+                        if (!replica.lifetime.AcceptFrame(now, BraveTime.ScaledTimeSinceStartup, pending.frame.Parts.Length != 0))
                         { FinishGullOutro(id); continue; }
                         DrawGullOutro(id, replica, pending.frame);
-                        if (replica.lifetime.Finished(now)) FinishGullOutro(id);
+                        if (replica.lifetime.Finished(now, BraveTime.ScaledTimeSinceStartup)) FinishGullOutro(id);
                     }
                     catch (Exception error) { FinishGullOutro(id); GullOutroFailed(error); }
                 }
@@ -149,7 +149,7 @@ namespace EtgMultiplayer
                     List<GatlingGullCrowController> crows = GullCrowsField.GetValue(outro) as List<GatlingGullCrowController>;
                     if (crows == null) continue; // Native BossKillCam has not triggered the sequence yet.
                     gullOutroSources.Add(pair.Key, new GullOutroSource { corpse = pair.Value, outro = outro,
-                        crows = crows, shadow = GullShadow(pair.Value), lifetime = new BossPresentationLifetime(false, now) });
+                        crows = crows, shadow = GullShadow(pair.Value), lifetime = new BossPresentationLifetime(false, now, BraveTime.ScaledTimeSinceStartup) });
                     LogBoth("GULL OUTRO source enemy=" + pair.Key + " crows=" + crows.Count);
                 }
                 catch (Exception error) { FinishGullOutro(pair.Key); GullOutroFailed(error); }
@@ -169,8 +169,8 @@ namespace EtgMultiplayer
                             if (source.crows[i] != null) SampleGullPart(parts, (byte)(i + 2), source.crows[i].sprite);
                     }
                     bool visible = parts.Exists(delegate(GullOutroWire.Part p) { return (p.Flags & 1) != 0; });
-                    source.lifetime.ObserveSource(now, visible);
-                    if (source.lifetime.Finished(now)) { FinishGullOutro(id); continue; }
+                    source.lifetime.ObserveSource(now, BraveTime.ScaledTimeSinceStartup, visible);
+                    if (source.lifetime.Finished(now, BraveTime.ScaledTimeSinceStartup)) { FinishGullOutro(id); continue; }
                     if (source.lifetime.Ended) parts.Clear();
                     if (++gullOutroSequence == 0) ++gullOutroSequence;
                     byte[][] packets = GullOutroWire.Encode(new GullOutroWire.Frame { Enemy = (ushort)id,

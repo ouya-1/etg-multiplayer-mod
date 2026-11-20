@@ -183,7 +183,10 @@ namespace EtgMultiplayer
                 // 客机只重放身体；具名震屏走 0xD1，直接生成的爆炸走 0xB5，不重复造。
                 if (controller.GetType().Name == "MetalGearRatDeathController")
                 {
-                    StartCoroutine(ReplayMechDeathShowRoutine(actor, token));
+                    EnemyDeathPlayback playback = new EnemyDeathPlayback { body = actor.gameObject,
+                        routine = ReplayMechDeathShowRoutine(actor, token) };
+                    activeEnemyDeaths.Add(token, playback);
+                    StartCoroutine(playback.routine);
                     return;
                 }
 
@@ -536,10 +539,16 @@ namespace EtgMultiplayer
                 + " clipLen=" + clipLength.ToString("0.00") + " shows=" + shows);
             // OnDeathCR 与剪辑并行，完整尾段仍未重放；这里仅保持既有剪辑退休，
             // 直接爆炸已独立承载，不依赖这具客机身体的生命周期。
-            float holdUntil = Time.unscaledTime + Mathf.Clamp(clipLength, 0f, BossShowDeadlineSeconds);
-            while (actor != null && actor.gameObject != null && Time.unscaledTime < holdUntil) yield return null;
+            float elapsed = 0f;
+            float holdDuration = Mathf.Clamp(clipLength, 0f, BossShowDeadlineSeconds);
+            while (actor != null && actor.gameObject != null && elapsed < holdDuration)
+            {
+                yield return null;
+                elapsed += BraveTime.DeltaTime;
+            }
             LogBoth("mech client death show complete: token=" + token + " death=" + (started ? 1 : 0)
                 + " clipLen=" + clipLength.ToString("0.00") + " shows=" + shows);
+            activeEnemyDeaths.Remove(token);
             RetireBossBody(actor, token, RetiringVisualReason.ClipDone);
         }
 

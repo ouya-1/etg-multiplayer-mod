@@ -1713,6 +1713,7 @@ namespace EtgMultiplayer
         {
             if (hosting || !clientBossIntro || clientMeduziIntroStarted || actor == null) return;
             if ((frame.flags & 1) == 0) return;
+            if (actor.aiAnimator != null && actor.aiAnimator.enabled && !actor.aiAnimator.IsIdle()) return;
             EnemyState state;
             if (!enemyStates.TryGetValue(frame.id, out state) || state.actor != actor || state.frameIndex == 255) return;
             tk2dSpriteAnimator root = actor.spriteAnimator;
@@ -1730,7 +1731,10 @@ namespace EtgMultiplayer
                 clientMeduziIntroActor = actor;
                 clientMeduziIntroId = frame.id;
                 clientMeduziIntroStarted = true;
-                MeduziBodyReplayFor(frame.id, actor).MuteRoot(root);
+                MeduziBodyReplay replay = MeduziBodyReplayFor(frame.id, actor);
+                replay.MuteRoot(root);
+                replay.introIgnoreTimeScale = root.ignoreTimeScale;
+                root.ignoreTimeScale = true;
                 root.enabled = true;
                 root.Stop();
                 root.Play(clip, 0f, state.clipFps, true);

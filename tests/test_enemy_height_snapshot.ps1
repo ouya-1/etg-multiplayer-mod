@@ -184,6 +184,7 @@ $pending
         private readonly List<KeyValuePair<int, EnemyState>> snapshotActors =
             new List<KeyValuePair<int, EnemyState>>();
         private byte[] capturedPacket;
+        private static bool SampleEnemyBeamHoldActive(EnemyState state) { return false; }
         private static EnemyGunPose SampleAuthorityWeaponRenderBits(AIActor actor, out bool gunDrawn, out bool handDrawn)
         {
             gunDrawn = true;

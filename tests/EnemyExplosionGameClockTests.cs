@@ -113,6 +113,81 @@ namespace EtgMultiplayer
             ClockCheck(client.explosionViews.Count == 0, "network stale age remains milliseconds");
         }
 
+        private static void RetryPhase(byte kind, float[] steps, float[] scales, float expectedPhase)
+        {
+            var host = new EtgMultiplayerPlugin { hosting = true, sessionStarted = true };
+            Switch(host);
+            Time.unscaledTime = 100f;
+            BraveTime.ScaledTimeSinceStartup = 10f;
+            host.explosionPulseAt = 1000f;
+            var frame = ClockFrame(kind, 40);
+            host.QueueEnemyExplosionVisual(frame);
+            for (int index = 0; index < steps.Length; index++)
+                AdvanceClock(host, steps[index], scales[index]);
+            EnemyExplosionWire.Frame retry;
+            EnemyExplosionWire.TryRead(host.broadcast[host.broadcast.Count - 1], host.ProtocolRevision, out retry);
+            retry.SentMs = unchecked((uint)Environment.TickCount);
+            retry.CreatedMs = retry.SentMs - 300u;
+            byte[] packet = EnemyExplosionWire.Encode(retry, host.ProtocolRevision);
+            var client = ClockClient();
+            BraveTime.ScaledTimeSinceStartup = 1234f;
+            client.HandleEnemyExplosionVisual(packet);
+            var view = client.explosionViews[frame.Sequence];
+            var animator = AnimatorOf(view.owned[0]);
+            ClockCheck(Near(animator.playedStart, expectedPhase),
+                "lost first packet recovers host game phase " + kind + " expected=" + expectedPhase + " actual=" + animator.playedStart);
+            if (kind == EnemyExplosionWire.Warning)
+                ClockCheck(Near(view.expires - BraveTime.ScaledTimeSinceStartup, .65f - expectedPhase),
+                    "warning remaining lifetime subtracts host game phase " + expectedPhase);
+            else
+                ClockCheck(view.soundAgeMs == 300u, "sound age remains transport milliseconds");
+            AdvanceClock(client, 2f, 0f);
+            client.HandleEnemyExplosionVisual(packet);
+            ClockCheck(animator.playCalls == 1 && client.explosionRendered == 1,
+                "duplicate does not rewind accepted phase " + kind);
+            client.ClearEnemyExplosionVisuals();
+            client.HandleEnemyExplosionVisual(packet);
+            animator = AnimatorOf(client.explosionViews[frame.Sequence].owned[0]);
+            ClockCheck(Near(animator.playedStart, expectedPhase), "recovery reuses host phase after local clear " + kind);
+            client.ClearEnemyExplosionVisuals();
+        }
+
+        private static void PhaseWire()
+        {
+            var frame = ClockFrame(EnemyExplosionWire.Warning, 50);
+            byte[] packet = EnemyExplosionWire.Encode(frame, WireProtocol.Revision);
+            ClockCheck(packet.Length == 100, "phase wire is 100 bytes");
+            if (packet.Length != 100) return;
+            var legacy = new byte[96];
+            Array.Copy(packet, legacy, legacy.Length);
+            ClockCheck(!EnemyExplosionWire.Valid(legacy, WireProtocol.Revision), "legacy phase-less packet rejected");
+            ClockCheck(!EnemyExplosionWire.Valid(packet, (byte)(WireProtocol.Revision - 1)), "mixed revision rejected");
+            foreach (float phase in new float[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity, -.001f })
+            {
+                Array.Copy(BitConverter.GetBytes(phase), 0, packet, 96, 4);
+                ClockCheck(!EnemyExplosionWire.Valid(packet, WireProtocol.Revision), "invalid phase rejected " + phase);
+            }
+            foreach (float phase in new float[] { 0f, .003f, .75f })
+            {
+                Array.Copy(BitConverter.GetBytes(phase), 0, packet, 96, 4);
+                EnemyExplosionWire.Frame decoded;
+                ClockCheck(EnemyExplosionWire.TryRead(packet, WireProtocol.Revision, out decoded), "finite phase admitted " + phase);
+                byte[] roundtrip = EnemyExplosionWire.Encode(decoded, WireProtocol.Revision);
+                ClockCheck(Near(BitConverter.ToSingle(roundtrip, 96), phase), "phase roundtrip " + phase);
+            }
+            var replay = new EnemyExplosionWire.Replay();
+            uint age;
+            frame.CreatedMs = uint.MaxValue - 10u;
+            frame.SentMs = 5u;
+            ClockCheck(replay.Accept(frame, 100u, out age) && age == 16u, "transport tick wrap preserved");
+            replay.Clear();
+            var end = ClockFrame(EnemyExplosionWire.End, 51);
+            end.Target = frame.Sequence;
+            ClockCheck(replay.Accept(end, end.SentMs, out age), "end accepted before retry");
+            frame.CreatedMs = frame.SentMs = end.SentMs;
+            ClockCheck(!replay.Accept(frame, end.SentMs, out age), "ended phase cannot revive from retry");
+        }
+
         public static int RunIssue1293()
         {
             Main();
@@ -121,6 +196,13 @@ namespace EtgMultiplayer
             Lifetime(EnemyExplosionWire.Warning);
             EndAndReset();
             TransportClock();
+            RetryPhase(EnemyExplosionWire.Warning, new float[] { .30f }, new float[] { .01f }, .003f);
+            RetryPhase(EnemyExplosionWire.Warning, new float[] { .30f }, new float[] { 0f }, 0f);
+            RetryPhase(EnemyExplosionWire.Warning, new float[] { .11f, .22f }, new float[] { 1f, .01f }, .1122f);
+            RetryPhase(EnemyExplosionWire.Warning, new float[] { .11f, .22f }, new float[] { .01f, 1f }, .2211f);
+            RetryPhase(EnemyExplosionWire.Blast, new float[] { .30f }, new float[] { .01f }, .003f);
+            RetryPhase(EnemyExplosionWire.ChainBlast, new float[] { .30f }, new float[] { 0f }, 0f);
+            PhaseWire();
             Console.WriteLine("EXPLOSION1293 checks={0} failures={1}", clockChecks, clockFailures);
             return clockFailures == 0 ? 0 : 1;
         }

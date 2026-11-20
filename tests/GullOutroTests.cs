@@ -3,6 +3,12 @@ using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
 
+public static class BraveTime
+{
+    public static float? gameTime;
+    public static float ScaledTimeSinceStartup { get { return gameTime ?? Time.unscaledTime; } }
+}
+
 // Engine stand-ins extend the shared laser fixture (EngineStubs.generated.cs). The
 // production wire codec, the native-resource sampler and the replica renderer are
 // compiled UNCHANGED against these stubs; this is not native Unity execution and it
@@ -732,11 +738,53 @@ namespace EtgMultiplayer
             TransferNativeCorpseShadow(actor, local.Item1);
             Check(true, "absent native shadow or owner is safe");
         }
+        private static void SlowDeathClocks()
+        {
+            BraveTime.gameTime = 100f;
+            var host = HostPlugin();
+            var native = Corpse("SlowNativeGull", 100, true);
+            host.corpseObjectByEntity[1] = native.Item1;
+            var client = ClientPlugin();
+            var local = Corpse("SlowReplicaGull", 100, false);
+            client.RegisterGullOutroReplica(1, local.Item1);
+            for (int tick = 0; tick <= 70; tick++)
+            {
+                Time.unscaledTime = 10f + tick;
+                BraveTime.gameTime = 100f + tick * .01f;
+                host.sent.Clear();
+                host.TickGullOutro();
+                foreach (byte[] packet in host.sent) client.HandleGullOutro(packet);
+                client.TickGullOutro();
+            }
+            Check(host.gullOutroSources.ContainsKey(1) && client.gullOutroReplicas.ContainsKey(1),
+                "slow native crow stream survives 45 wall seconds on both ends");
+            Check(client.gullOutroReplicas.ContainsKey(1) && client.gullOutroReplicas[1].birds.Count == 100,
+                "slow native outro still draws all observed crows");
+            Time.unscaledTime = 82.99f;
+            client.TickGullOutro();
+            Check(client.gullOutroReplicas.ContainsKey(1), "paused crow view waits only until stale wall deadline");
+            Time.unscaledTime = 83f;
+            client.TickGullOutro();
+            Check(!client.gullOutroReplicas.ContainsKey(1), "paused disconnected crow view closes in three wall seconds");
+            host.corpseObjectByEntity[1] = null;
+            if (host.gullOutroSources.ContainsKey(1)) host.gullOutroSources[1].corpse = null;
+            host.TickGullOutro();
+            Time.unscaledTime = 84.9f;
+            host.TickGullOutro();
+            Check(host.gullOutroSources.ContainsKey(1), "crow terminal repeats while game clock is stopped");
+            Time.unscaledTime = 85.1f;
+            host.TickGullOutro();
+            Check(!host.gullOutroSources.ContainsKey(1), "crow terminal repetition ends after two wall seconds");
+            host.ClearGullOutro(); client.ClearGullOutro();
+            BraveTime.gameTime = null;
+        }
+
         public static int Main()
         {
             WireCases(); HostCases(); CrowCountCases(); ClientCases(); ScaleRoundTripCases(); PendingBoundCases(); LifecycleBoundCases(); GuardCases();
             AllocatedBoundaryCases();
             ShadowTransferCases();
+            SlowDeathClocks();
             Console.WriteLine("Gull outro: " + checks + " checks, " + failures + " failures.");
             return failures == 0 ? 0 : 1;
         }

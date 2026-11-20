@@ -139,6 +139,8 @@ namespace EtgMultiplayer
             {
                 adapter = EnemyFormWire.AdapterGripMaster;
                 state = BoolOf(GripMasterIsEnemy, grip) ? (byte)1 : (byte)0;
+                if (go_IsGone(actor)) flags |= EnemyFormWire.FlagHidden;
+                if (!go_Collides(actor)) flags |= EnemyFormWire.FlagNoCollision;
                 return true;
             }
             // 这两个是**行为**而不是组件：`TransformBehavior : BasicAttackBehavior`、

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using EtgMultiplayer;
 using UnityEngine;
+public static class BraveTime { public static float ScaledTimeSinceStartup { get { return Time.unscaledTime; } } }
 
 namespace UnityEngine
 {

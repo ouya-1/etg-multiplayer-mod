@@ -167,6 +167,7 @@ public class GunHandController : Component
     public T[] GetComponentsInChildren<T>(bool inactive) { return (T[])(object)new[] {hand}; }
     /* NATIVE CONTROLLER */
 }
+public class AIBeamShooter { }
 public class AIActor : GameActor
 {
     public GunHandController[] controllers = new GunHandController[0];
@@ -257,6 +258,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private static bool SampleEnemyBeamHoldActive(EnemyState state) { return false; }
         private const uint Magic=0x4D475445;
         private const byte MsgEnemySnap=0x10,ProtocolRevision=255;
         private const int MaxPendingEnemyPoses=4096,MaxMissingEnemyIds=1024;
@@ -365,15 +367,15 @@ namespace EtgMultiplayer
                 if (index == 2 || index == 4) Check(right.m_gunFlipped == (index == 2),"native 90 degree hysteresis on both sides");
                 byte[] packet = sender.Encode(host,(uint)index+1);
 #if PAIR_HANDS
-                Check(packet[8+22]==0 && packet[8+23]==0,"dual pose writes zero reserved bytes");
+                Check(packet[8+22]==0 && packet[8+23]==0,"dual pose leaves beam activity and reserved byte zero");
                 foreach (int offset in new[] { 22, 23 })
                 {
                     byte[] invalid = (byte[])packet.Clone();
-                    invalid[8+offset] = 1;
+                    invalid[8+offset] = (byte)(offset == 22 ? 2 : 1);
                     long before = receiver.snapUndefinedFlagCount;
                     receiver.HandleEnemySnap(invalid);
                     Check(receiver.snapUndefinedFlagCount == before+1 && state.sampleSeq != (uint)index+1,
-                        "dual pose rejects reserved byte " + offset);
+                        "dual pose rejects undefined extension at " + offset);
                 }
                 if (index == 4)
                 {

@@ -89,7 +89,7 @@ namespace EtgMultiplayer
             return capture != null && !IsClient && hosting && sessionStarted
                 && capture.floor == hostFloorCounter
                 && object.ReferenceEquals(capture.generation, bashelliskCaptureGeneration)
-                && Time.unscaledTime < capture.expiresAt && CanCreateEnemyDummies();
+                && BraveTime.ScaledTimeSinceStartup < capture.expiresAt && CanCreateEnemyDummies();
         }
 
         private void BashelliskCaptureFailed(Exception error)
@@ -120,7 +120,7 @@ namespace EtgMultiplayer
                     throw new InvalidOperationException("Bashellisk authored capture prefab unavailable");
                 var capture = new BashelliskDeathCapture(new BashelliskDeathResources(prefab)) {
                     id = pair.Key, floor = hostFloorCounter,
-                    generation = bashelliskCaptureGeneration, expiresAt = Time.unscaledTime + 8f,
+                    generation = bashelliskCaptureGeneration, expiresAt = BraveTime.ScaledTimeSinceStartup + 8f,
                     actor = actor, head = head };
                 try
                 {
@@ -268,7 +268,7 @@ namespace EtgMultiplayer
             {
                 LogBoth("Bashellisk death capture end id=" + id + " steps="
                     + bashelliskDeathCaptures[id].steps + " samples=" + bashelliskDeathCaptures[id].published
-                    + " remaining=" + (bashelliskDeathCaptures[id].expiresAt - Time.unscaledTime).ToString("F2"));
+                    + " remaining=" + (bashelliskDeathCaptures[id].expiresAt - BraveTime.ScaledTimeSinceStartup).ToString("F2"));
                 DisposeBashelliskCapture(bashelliskDeathCaptures[id]);
                 bashelliskDeathCaptures.Remove(id);
             }
