@@ -1,5 +1,34 @@
 # 近战武器审查
 
+## 第二轮复审（2026-11-20至21）
+
+接续实际 `origin/main 94188764`，不重复PR1328。主控独立候选 `fix/melee-audit-r2-20261120`，compat330/wire255；原工作区五处修改与历史untracked保留。全547源文件作近战符号/调用关系筛选，按剑、反射、旋转刀、拳套、库存与表现/归属展开原生和跨模块入口；不是逐行全项目终验，也不把索引结果当实际代码。相关开放票39张、最新提交、开放PR及全部里程碑已回读，#223/#374与六项旧修复正文/评论核完；反射独核读#17全部208评论。#13正文及58唯一评论已取回/检索，相关方案细读，10条超长小怪矩阵未逐段审读，不称全部语义读完。
+
+| Issue | 第二轮确定子范围 | 当前结论 |
+|---|---|---|
+| #1329 | 剑弧原生force未进主机伤害请求；同次选弹捕获默认/override force，36B/0x80，主机即时/延后伤害后击退 | 独立24项当前通过、真实基线18指定FAIL，0ERROR；同次取弹、Boss倍率与边界有限值核验完成 |
+| #1330 | 剑挥击/装填提前死亡语义丢失；0x32保early参数，0x31保early终态，原override优先 | 最终独立57+23项通过，真实基线14+4指定FAIL、0ERROR；组合依赖编译FAIL保留 |
+| #1331 | 原生清星后迟到致死ACK重新补回旧星；RemoveAllStars取消该controller旧pending补星资格 | 独立当前25项通过、真实基线6指定FAIL，0ERROR；旧来源绑定保留 |
+| #1332 | 真实来源迁移后pending枪号无消费者，每次命中仍读当前枪 | 删字段/读取与三处过期断言，保其余pending元数据；无实测帧率收益主张 |
+| #1333 | 主机本端Knife Shield未按真实owner记伤害/击杀，可能入unknown或借用环境归属 | 原来源不变，沿既有归属作用域设slot0并恢复；独立26项通过/10指定基线FAIL，0ERROR |
+| #1334 | LIGHTKNIVES反射Abort后原刀消耗尾部未执行 | 成功Grant后执行原生DestroyKnife；独立10项通过/4指定基线FAIL，0ERROR |
+| #1335 | 在途Grant保旧对象引用，退休复用后可修改新ID弹丸 | 第一次恢复写入前核当前绑定，退池释放执行引用、保可靠报告；独立12项通过/9指定基线FAIL，0ERROR |
+| #1336 | Grant出队背压后，已提升租约但授权无待发记录，永久停模 | 保同一Grant待发恢复，不重新Release/Promote；独立9项通过/4指定基线FAIL，0ERROR |
+
+最终548源、63PNG、18引用独立完整产品编译exit0、0错误/100警告。各真实基线均为94188764，未用异常或编译失败代负控；相邻刀伤29项通过。当前PR待提交/合入，未预记关票；最终票面按源码/限定离线口径收口。独立实现、命令执行与静核分工，[第二轮详细证据](evidence-melee-r2-20261121/verification.md)。正式271/已发325不改变。未用WINDOW，N/T不适用。
+
+### 进一步确认而未实施的整链缺口
+
+- **539满星尸体转换正常可达**：安装资源的满星modifier为`CompletelyBecomeProjectile=1`，BaseProjectile为Placeholder、基础伤害5.5。客机仅伤害ACK不执行转换；主机原生Instantiate产物Owner/Shooter为空，玩家与敌弹捕获均不接收，且换成任意敌人sprite。需整体处理真实致死→转换→无owner弹丸出生/动态sprite→权威碰撞/退休，不能补PlayerController Owner或用普通539模板伪装完成。`Pinball`最大血量×2属于另一分支，正常无sprite目标未证；不能与尸体弹数值混用。
+- **65远端刀圈确实缺入口**：真实刀片既不是Projectile、AIActor也不是PlayerOrbital；投掷后item会清effect引用而刀仍飞，不能只扫描item字段。正常D级无前置、掉落表权重1，实际8刀/30伤害；现有刀伤夹具不含Update/OnDestroy。逐刀接同伴20记录上限会在16刀+5已有对象正常组合溢出，group也需真正分包/容量改动、材质深度与真实退休链，不交只能画部分刀的补丁；本轮未实施。
+- **主机反射采纳原生归属仍不完整**：adoptedOwner/Shooter仅用于导出，没有完整恢复原生Owner、碰撞例外/mask、BulletScript控制、距离重置；Agunim玩家归属敏感回调因此不由网络身份正确代证。远端没有真实PlayerController，不能拿主机玩家替代。保#17原生整链缺证，不以本轮寿命/排队修复宣称闭合。
+- **413/Katana不能按类存在认定常规产品损坏**：413虽注册/有掉落表项，但quality为EXCLUDED、原RewardManager资格拒绝、已读玩家起始道具不含；Katana在824槽无注册且未找到正常获取入口，资源扫描5个脚本解析失败保留。条件性特殊来源伤害不回传线索保留，不猜修或删除原类。
+- 本机资源98为Excaliber，345为Excaliber_Green/Fightsabre；均非IsHeroSword，345装填反射实际走Gun→ReflectBulletsInRange，训练机器人已有库存/环绕通道。539两弹DelayedDamageToExploders=0，未找到运行时赋值，不能将未补协程猜作正常故障。
+
+第一轮冻结结果如下，不能因新修复倒改为已验所有边界。
+
+## 第一轮已合检查点
+
 基线 `origin/main 1096cf83`，compat328/wire255。按2026-11-20用户要求审查近战武器的损坏、不一致、无效开销和退役实现；确定项配套修复Issue与PR。主工作区既有测试、codegraph及untracked改动未纳入本轮；候选在独立worktree。游戏目录AGENTS实际不存在，遵守仓库规则，PowerShell7禁profile。CodeGraph优先查询，再以实际源码和decompiled校正索引（索引有待同步文件，本轮不改索引）。
 
 ## 修复范围
