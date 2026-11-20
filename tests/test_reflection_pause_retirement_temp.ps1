@@ -7,7 +7,7 @@ param(
     [switch]$SwordEntry,
     [switch]$MeleeBlank,
     [switch]$CompileOnly,
-    [string]$KnifeDamageRevision = '4568a465',
+    [string]$KnifeDamageRevision = '',
     [string]$NativeRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled',
     [ValidateRange(1, 60)][int]$TimeoutSeconds = 60
 )
@@ -153,7 +153,7 @@ if ($SwordEntry) {
 }
 if ($MeleeBlank) {
     $result.issue = 1324
-    $result.boundary = 'Extracted native Gun.HandleHeroSwordSlash, first HeroSword branch of Gun.Reload (remaining Reload body modeled), full SilencerInstance.DestroyBulletsInRange and KnifeShieldEffect.HandleCollision/OnPreCollision/DestroyKnife. Actual Harmony blank and knife damage installers; sword reflection tail uses production Priority.Last. Candidate includes KnifeDamageRevision source; baseline remains actual 1096cf83 without either fix. BeforeEnemyDamage is a recording/refusal boundary, not a damage transport acceptance. Actual QueueProjectileContact, HandleProjectileContact, Watch/OnNetworkProjectileDestroyed, RetireHostProjectileAfterNativeDeath/RemoveHostProjectile, packet construction/envelope codec; exact retry branch and ACK statement extracted from production. Projectile.DieInAir models destruction callback and records four arguments; transport, Unity/pool/VFX, admission and caller scope are modeled. Reflection uses stand-in ReflectBullet; no full reflection arbitration acceptance. Reload reports after synchronous Silencer return; trap selection/count is local only, trap network authority remains unverified. Host 0x32 keeps killedEarly=false, sword true: terminal effect parity remains unverified. No game, real network or full build claim.'
+    $result.boundary = 'Extracted native Gun.HandleHeroSwordSlash, first HeroSword branch of Gun.Reload (remaining Reload body modeled), full SilencerInstance.DestroyBulletsInRange and KnifeShieldEffect.HandleCollision/OnPreCollision/DestroyKnife. Actual Harmony blank and knife damage installers; sword reflection tail uses production Priority.Last. Candidate uses current worktree KnifeDamage source unless KnifeDamageRevision is explicitly supplied; baseline remains actual 1096cf83 without either fix. BeforeEnemyDamage is a recording/refusal boundary, not a damage transport acceptance. Actual QueueProjectileContact, HandleProjectileContact, Watch/OnNetworkProjectileDestroyed, RetireHostProjectileAfterNativeDeath/RemoveHostProjectile, packet construction/envelope codec; exact retry branch and ACK statement extracted from production. Projectile.DieInAir models destruction callback and records four arguments; transport, Unity/pool/VFX, admission and caller scope are modeled. Reflection uses stand-in ReflectBullet; no full reflection arbitration acceptance. Reload reports after synchronous Silencer return; trap selection/count is local only, trap network authority remains unverified. Host 0x32 keeps killedEarly=false, sword true: terminal effect parity remains unverified. No game, real network or full build claim.'
     $baselineRevision = '1096cf83'
     $allCases += @('melee-blank-417', 'melee-blank-813', 'melee-retry-ack',
         'melee-prior-contact-deduplicated', 'melee-live-mapping-no-contact', 'melee-local-host-offline',
@@ -551,8 +551,13 @@ try {
     $result.baselineCommit = & git -C $project rev-parse --verify ($baselineRevision + '^{commit}')
     if ($LASTEXITCODE -ne 0) { throw "Cannot resolve baseline $baselineRevision." }
     if ($MeleeBlank) {
-        $result.knifeDamageCommit = & git -C $project rev-parse --verify ($KnifeDamageRevision + '^{commit}')
-        if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve KnifeDamageRevision.' }
+        $result.knifeDamageCommit = $null
+        $result.knifeDamageSource = 'current_source'
+        if ($KnifeDamageRevision) {
+            $result.knifeDamageCommit = & git -C $project rev-parse --verify ($KnifeDamageRevision + '^{commit}')
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve KnifeDamageRevision.' }
+            $result.knifeDamageSource = 'commit'
+        }
     }
     foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
         Add-Type -Path (Join-Path $ParserDirectory $name)
@@ -590,7 +595,7 @@ try {
             $sources += Write-Generated "$control-EtgMultiplayerMeleeBlank.cs" (Read-Source $relative '')
             $relative = 'src/EtgMultiplayerKnifeDamage.cs'
             $spans.Add([ordered]@{control=$control;file=$relative;member='COMPLETE_FILE';line=1;
-                revision=$result.knifeDamageCommit})
+                source=$result.knifeDamageSource;revision=$result.knifeDamageCommit})
             $sources += Write-Generated "$control-EtgMultiplayerKnifeDamage.cs" (Read-Source $relative $result.knifeDamageCommit)
         }
         $exe = Join-Path $Out "$control.exe"
