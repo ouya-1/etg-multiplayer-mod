@@ -1,5 +1,9 @@
 # 近战武器审查
 
+## 发行状态（2026-11-21）
+
+v0.330.0测试版已由[PR1340](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1340)随附发行，累计包含第一轮PR1328、第二轮PR1337及真实ActorName Boss倍率补修PR1338。发行只有源码/离线检查，没有实机、Steam或像素验收。[ELI5累计说明](RELEASE-v0.330.0.md)、[发行证据](evidence-release330-20261121/verification.md)。65远端刀圈、539满星尸体转换、完整原生Owner/Agunim反射生命周期仍开放，旧FAIL/清理BLOCKED不改写。
+
 ## 第二轮复审（2026-11-20至21）
 
 **收尾新反例及补修**：PR1337后复核真实PlayerController.Start/GameManager重建赋值为`ActorName="Player ID 0"`；剑使用该ActorName，HealthHaver只对`primaryplayer/secondaryplayer`乘Boss倍率。原夹具默认primaryplayer掩盖真实分支，剑请求一律乘Primary倍率会与主机原生不一致。#1329重开后已[PR1338](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1338)限定Sword仅真实primaryplayer源乘倍率，原生ID0保持原值、普通flag0不改；真实Start赋值驱动新夹具，独立31/0/0、真实PR1337合入基线六指定FAIL、0ERROR，548源0错100警告与独核完成。源码补修合入后再次关#1329，3/3本轮+0；原24项有限通过/旧accept和新增来源FAIL分别保留，不倒改历史。
@@ -17,7 +21,7 @@
 | #1335 | 在途Grant保旧对象引用，退休复用后可修改新ID弹丸 | 第一次恢复写入前核当前绑定，退池释放执行引用、保可靠报告；独立12项通过/9指定基线FAIL，0ERROR |
 | #1336 | Grant出队背压后，已提升租约但授权无待发记录，永久停模 | 保同一Grant待发恢复，不重新Release/Promote；独立9项通过/4指定基线FAIL，0ERROR |
 
-最终548源、63PNG、18引用独立完整产品编译exit0、0错误/100警告。各真实基线均为94188764，未用异常或编译失败代负控；相邻刀伤29项通过。[PR1337](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1337)已正常合入main，#1329/#1330/#1331/#1333各3/3、#1332/#1334/#1335/#1336各2/2，均仅源码/限定离线，按规则关闭并回读票面；实机未验，总表#17/#374/#13保持开放。独立实现、命令执行与静核分工，[第二轮详细证据](evidence-melee-r2-20261121/verification.md)。正式271/已发325不改变。未用WINDOW，N/T不适用。
+最终548源、63PNG、18引用独立完整产品编译exit0、0错误/100警告。各真实基线均为94188764，未用异常或编译失败代负控；相邻刀伤29项通过。[PR1337](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1337)已正常合入main，#1329/#1330/#1331/#1333各3/3、#1332/#1334/#1335/#1336各2/2，均仅源码/限定离线，按规则关闭并回读票面；实机未验，总表#17/#374/#13保持开放。独立实现、命令执行与静核分工，[第二轮详细证据](evidence-melee-r2-20261121/verification.md)。正式271/已发325不改变；随后以v0.330.0测试版发行。未用WINDOW，N/T不适用。
 
 ### 进一步确认而未实施的整链缺口
 

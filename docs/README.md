@@ -14,8 +14,9 @@
 | [local清理入口](current/issue20-execution-20261012.md) | 现役保护边界；根AGENTS最新修订优先 |
 | [v0.315.0累计说明](current/RELEASE-v0.315.0.md) | 双包安装、284之后三会话全部合入、独核纠正与未验边界 |
 | [v0.317.0累计说明](current/RELEASE-v0.317.0.md) | 双包安装、315以来奖励/丢弃共享/死亡救援合入及剩余边界 |
-| [v0.325.0累计说明](current/RELEASE-v0.325.0.md) | 已发双包测试版；321以来鼠层/纹章/菜单、开放票修复和Steam性能；含新原生桥 |
-| [v0.321.0累计说明](current/RELEASE-v0.321.0.md) | 上一实际双包测试版；317以来敌怪动画/枪姿/帧声、Boss死亡/光斑与成本修复 |
+| [v0.330.0累计说明](current/RELEASE-v0.330.0.md) | 最新双包测试版；325以来近战两批、敌怪动画三轮和真实Boss倍率补修；ELI5安装/回滚/缺口 |
+| [v0.325.0累计说明](current/RELEASE-v0.325.0.md) | 上一实际双包测试版；321以来鼠层/纹章/菜单、开放票修复和Steam性能；含新原生桥 |
+| [v0.321.0累计说明](current/RELEASE-v0.321.0.md) | 历史双包测试版；317以来敌怪动画/枪姿/帧声、Boss死亡/光斑与成本修复 |
 | [发布台账](current/RELEASES-LEDGER.md) / [发布方式](current/RELEASING.md) | 历史部署、依赖和累计发行规则 |
 
 ## 当前优先证据
@@ -23,6 +24,7 @@
 小怪/Boss具体缺项和对应链接集中在[PROJECT_STATUS](current/PROJECT_STATUS.md)，不在此复制状态。
 
 - 2026-11-20[近战武器审查](current/melee-audit-20261120.md)：剑、旋转刀、拳套的确定修复、反射无效开销与原生边界。
+- 2026-11-21[近战/敌怪 v0.330.0 测试发行](current/RELEASE-v0.330.0.md)：ELI5安装、回滚、两批近战修复、敌怪累计与仍开放缺口。
 
 - 2026-11-20[全部开放票复核](current/open-issue-review-20261120.md)：50票逐项处置、有限修复与配套PR，已有实现、撤误报及未验边界分记。
 - 2026-11-20[Steam卡顿审查](current/steam-stutter-audit-20261120.md)：传输、构包、逐帧展示、Goop、音频与性能工具修复；离线证据和实机缺证分记。
