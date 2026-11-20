@@ -48,6 +48,7 @@ namespace EtgMultiplayer
         // 历史死亡描述符中的爆炸位保留在线格式；实际爆炸表现来自
         // NativeExplosionCapture 的原生 Trigger stream，不再据此位推断/生成爆炸。
         public const byte FlagExplosion = 4;
+        public const byte FlagBulletScriptDeath = 64;
 
         public const byte CorpseNone = 0;
         public const byte CorpseVisualOnly = 1;
@@ -122,16 +123,19 @@ namespace EtgMultiplayer
         // `played` reports whether the clip was already started here (paths 1-3 do it), so the caller only
         // plays what is left to play; `directional` reports which path resolved the clip.
         public static tk2dSpriteAnimationClip Resolve(AIActor actor, HealthHaver health,
-            tk2dSpriteAnimator animator, byte angle, out bool played, out bool directional, out string path)
+            tk2dSpriteAnimator animator, byte angle, out bool played, out bool directional, out string path,
+            byte flags = 0)
         {
             played = false;
             directional = false;
             path = "none";
             tk2dSpriteAnimationClip clip = null;
             if (actor == null || animator == null) return null;
-            if (health != null && !string.IsNullOrEmpty(health.overrideDeathAnimation))
+            string overrideName = health == null ? null : (flags & FlagBulletScriptDeath) != 0
+                ? health.overrideDeathAnimBulletScript : health.overrideDeathAnimation;
+            if (!string.IsNullOrEmpty(overrideName))
             {
-                clip = animator.GetClipByName(health.overrideDeathAnimation);
+                clip = animator.GetClipByName(overrideName);
                 if (clip != null)
                 {
                     path = "override";

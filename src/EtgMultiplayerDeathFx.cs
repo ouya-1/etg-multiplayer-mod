@@ -226,7 +226,7 @@ namespace EtgMultiplayer
                 bool played = false, directional = false;
                 string path = "none";
                 clip = EnemyDeathProfiles.Resolve(actor, health, animator, descriptor.Value.angle,
-                    out played, out directional, out path);
+                    out played, out directional, out path, descriptor.Value.flags);
                 // R10.3 (plan 13.4.1 / 13.5): the variant the authority's own chain ran wins over the
                 // ordinary directional clip - the freeze family plays the body's own freeze/shatter
                 // animation, which is the timeline the authority played too.

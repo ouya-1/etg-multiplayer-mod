@@ -217,13 +217,13 @@ static class GlobalSparksDoer
 class RootPlaybackFixture { public int restores; public void Restore() { restores++; } }
 class ReplicaFixture { public RootPlaybackFixture rootPlayback = new RootPlaybackFixture(); }
 class EnemyState { public AIActor actor; public string guid = "book"; public ushort wireId; public ReplicaFixture replica; }
-struct EnemyDeathDescriptor { public byte variant, angle, corpsePolicy, causeFlags; }
+struct EnemyDeathDescriptor { public byte variant, angle, corpsePolicy, causeFlags, flags; }
 static class EnemyDeathProfiles
 {
     public const byte AngleUnknown = 255, StatusBurning = 2, VariantNormal = 0, VariantFreeze = 1,
         VariantShatter = 2, VariantDissolve = 4, CorpseVisualOnly = 1, CorpseAuthoritative = 2;
     public static tk2dSpriteAnimationClip Resolve(AIActor actor, HealthHaver health, tk2dSpriteAnimator anim,
-        byte angle, out bool played, out bool directional, out string path)
+        byte angle, out bool played, out bool directional, out string path, byte flags = 0)
     { played = false; directional = false; path = "override"; return anim.CurrentClip; }
     public static byte QuantiseAngle(float angle) { return 0; }
     public static string VariantName(byte variant) { return variant.ToString(); }

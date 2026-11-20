@@ -4174,6 +4174,13 @@ namespace EtgMultiplayer
                     if ((death.causeFlags & EnemyDeathProfiles.StatusPoisoned) != 0) deathStatusPoisoned++;
                 }
                 death.variant = erased ? EnemyDeathProfiles.VariantDissolve : NativeDeathVariant(a);
+                HealthHaver deathHealth = a.healthHaver;
+                tk2dSpriteAnimator deathAnimator = a.spriteAnimator;
+                if (death.variant == EnemyDeathProfiles.VariantNormal && deathHealth != null
+                    && deathHealth.spawnBulletScript && !string.IsNullOrEmpty(deathHealth.overrideDeathAnimBulletScript)
+                    && deathAnimator != null && deathAnimator.CurrentClip != null
+                    && ReferenceEquals(deathAnimator.CurrentClip, deathAnimator.GetClipByName(deathHealth.overrideDeathAnimBulletScript)))
+                    death.flags |= EnemyDeathProfiles.FlagBulletScriptDeath;
                 CaptureCorpsePresentation(a, ref death);
                 if (death.variant == EnemyDeathProfiles.VariantFreeze) deathVariantFreeze++;
                 else if (death.variant == EnemyDeathProfiles.VariantShatter) deathVariantShatter++;

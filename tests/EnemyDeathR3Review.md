@@ -59,7 +59,7 @@
 - BashelliskDeath的Capture/Transport/Visual/Sampler/Resources及材质调用链按寿命、终点、复借、采样/接收和Dispose复核；未重做材质逐像素或全资源穷举，未据每帧分配/列表搜索直接声称真实帧时瓶颈。DemonWall/DeathStream只复核上轮已区分的网络期限，不重新改墙钟。
 - #1300/#1303–#1306/#1308已合时钟/相位不重复改动。8秒CorpseClaim回退无独立正常具名延迟触发，明确排除。已有护栏、wire身份字段和旧失败不删除或改写。
 - Meduzi在原生死亡clip结束后保留可被弹丸击碎的身体，客机仍主动Shatter；仅修清场不能宣称该终点一致。其旧墙钟/碰撞策略需要独立权威终点设计，未用单改时钟掩盖。
-- 新读资源确认 `BulletShotgunMan_West/SawedOff` 的 `spawnBulletScript=1/chance=1/overrideDeathAnimBulletScript=burst`；普通/Pirate=0.3、Blue/Executioner=0.5。`HealthHaver.Die:899` 在随机成功时选该override；产品 `EnemyDeathProfiles.Resolve` 只读普通override/directional death，描述符未承载实际成功分支。此线索需要在Mod死亡装配链带出原生已选结果，不能在客机重抽随机。本域禁止编辑Mod，当前只交主控，不把它登记为已修或已通过；尚未完成独立方法红绿。
+- 新读资源确认六霰弹兵族的burst死亡选择未随描述符传递。主控随后授权仅编辑Mod死亡装配块，并建#1320；实际CurrentClip匹配→flags64→Resolve已完成200项37败→0，原生IL8及邻接221/161通过，详见 `EnemyBulletScriptDeathReview.md`。此项属于后续独立提交，不回填本报告前三票的范围与计数。
 - 已读两轮审计、当前39张开放票/3里程碑列表，相关#1296/#1297/#1300/#1303–#1306/#1308/#412正文与评论；#80/#110/#111 API完整获取，但单次显示截断处不冒充全文人工读完。旧历史实机证据保留。
 
 没有编辑 `EtgMultiplayerMod.cs`，三项候选不需要新增接线或协议变更。独立反驳和PR仍待主控，不push。未用 WINDOW，N/T 不适用；未游戏、未部署、未发行，不声明像素、原生调度、Steam或四端全流程通过。
