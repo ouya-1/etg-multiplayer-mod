@@ -552,6 +552,7 @@ namespace EtgMultiplayer
             bool nativePlayerChainLightning = (packet[6] & EnemyHitNativePlayerChainLightning) != 0;
             bool nativePlayerLifeOrbBurst = (packet[6] & EnemyHitNativePlayerLifeOrbBurst) != 0;
             bool nativePlayerInstantEffect = (packet[6] & EnemyHitNativePlayerInstantEffect) != 0;
+            bool nativePlayerKnife = (packet[6] & EnemyHitNativePlayerKnife) != 0;
             if (sequence == 0 || !IsFinite(damage) || damage <= 0f || damage > 1000000f
                 || !IsFinite(direction.x) || !IsFinite(direction.y)
                 || !Enum.IsDefined(typeof(DamageCategory), category)) return;
@@ -586,7 +587,7 @@ namespace EtgMultiplayer
             EnemyState enemy;
             if (enemyStates.TryGetValue(id, out enemy) && enemy.actor != null && enemy.floor == hostFloorCounter
                 && enemy.actor.healthHaver != null && !enemy.actor.healthHaver.IsDead
-                && (nativePlayerInstantEffect ? enemy.actor.IsNormalEnemy
+                && (nativePlayerInstantEffect || nativePlayerKnife ? enemy.actor.IsNormalEnemy
                     : nativePlayerLifeOrbBurst ? enemy.actor.IsNormalEnemy && !enemy.actor.IsGone
                     : nativePlayerExplosion || nativePlayerChainLightning ? enemy.actor.HasBeenEngaged
                     : !enemy.actor.IsGone && enemy.actor.specRigidbody != null && enemy.actor.specRigidbody.enabled
@@ -656,7 +657,8 @@ namespace EtgMultiplayer
                     health.ApplyDamage(damage, direction, nativePlayerExplosion
                         ? StringTableManager.GetEnemiesString("#EXPLOSION")
                         : nativePlayerChainLightning ? "Chain Lightning"
-                            : nativePlayerInstantEffect ? "projectile" : "etgm-player-" + connection.assignedSlot,
+                            : nativePlayerInstantEffect ? "projectile"
+                            : nativePlayerKnife ? "Knife Shield" : "etgm-player-" + connection.assignedSlot,
                         (CoreDamageTypes)BitConverter.ToInt32(packet, 28), category,
                         (packet[6] & 1) != 0, collider, (packet[6] & 2) != 0);
                 }
@@ -742,10 +744,11 @@ namespace EtgMultiplayer
                 bool nativePlayerChainLightning = (hit.flags & EnemyHitNativePlayerChainLightning) != 0;
                 bool nativePlayerLifeOrbBurst = (hit.flags & EnemyHitNativePlayerLifeOrbBurst) != 0;
                 bool nativePlayerInstantEffect = (hit.flags & EnemyHitNativePlayerInstantEffect) != 0;
+                bool nativePlayerKnife = (hit.flags & EnemyHitNativePlayerKnife) != 0;
                 if (enemyStates.TryGetValue(hit.id, out enemy) && enemy.actor != null
                     && enemy.floor == hostFloorCounter && enemy.actor.healthHaver != null
                     && !enemy.actor.healthHaver.IsDead
-                    && (nativePlayerInstantEffect ? enemy.actor.IsNormalEnemy
+                    && (nativePlayerInstantEffect || nativePlayerKnife ? enemy.actor.IsNormalEnemy
                         : nativePlayerLifeOrbBurst ? enemy.actor.IsNormalEnemy && !enemy.actor.IsGone
                         : nativePlayerExplosion || nativePlayerChainLightning ? enemy.actor.HasBeenEngaged
                         : !enemy.actor.IsGone && enemy.actor.specRigidbody != null && enemy.actor.specRigidbody.enabled
@@ -769,6 +772,7 @@ namespace EtgMultiplayer
                             nativePlayerExplosion ? StringTableManager.GetEnemiesString("#EXPLOSION")
                                 : nativePlayerChainLightning ? "Chain Lightning"
                                     : nativePlayerInstantEffect ? "projectile"
+                                    : nativePlayerKnife ? "Knife Shield"
                                     : "etgm-player-" + (hit.connection != null ? hit.connection.assignedSlot : -1),
                             (CoreDamageTypes)hit.damageTypes, hit.category,
                             (hit.flags & 1) != 0, collider, (hit.flags & 2) != 0);
