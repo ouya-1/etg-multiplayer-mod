@@ -244,6 +244,10 @@ function Read-Members([string]$Control, [string]$Relative, [string]$Text, [strin
         $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
     })
     $selectedSpans = [Collections.Generic.HashSet[int]]::new()
+    if ($Relative -ceq 'src/EtgMultiplayerProjectileReflectionNative.cs' -and
+        @($members | Where-Object { $_.Identifier.ValueText -ceq 'TrySendPendingProjectileReflectionGrant' }).Count -eq 1) {
+        $Names += 'TrySendPendingProjectileReflectionGrant'
+    }
     foreach ($name in $Names) {
         $nodes = @($members | Where-Object {
             if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
