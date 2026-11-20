@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using Dungeonator;
+public static class BraveTime { public static float ScaledTimeSinceStartup { get { return Time.unscaledTime; } } }
 namespace UnityEngine
 {
     public static class Time { public static float unscaledTime; }

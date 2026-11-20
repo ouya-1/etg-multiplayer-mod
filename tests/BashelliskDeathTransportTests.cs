@@ -1,6 +1,14 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+public static class BraveTime
+{
+#if DEATH_GAME_CLOCK
+    public static float ScaledTimeSinceStartup;
+#else
+    public static float ScaledTimeSinceStartup { get { return Time.unscaledTime; } }
+#endif
+}
 namespace UnityEngine {
     public static class Time { public static float unscaledTime; }
     public struct Vector2 { public static Vector2 zero; public float x, y; }

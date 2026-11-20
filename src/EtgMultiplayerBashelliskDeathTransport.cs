@@ -54,11 +54,11 @@ namespace EtgMultiplayer
             {
                 if (bashelliskDeathStreams.Count >= 32) return;
                 stream = new BashelliskDeathStream { assembler = new BashelliskDeathWire.Assembler(id),
-                    expiresAt = Time.unscaledTime + 8f };
+                    expiresAt = BraveTime.ScaledTimeSinceStartup + 8f };
                 bashelliskDeathStreams.Add(id, stream);
             }
             if (stream.closed) return;
-            if (Time.unscaledTime >= stream.expiresAt)
+            if (BraveTime.ScaledTimeSinceStartup >= stream.expiresAt)
             {
                 stream.closed = true; stream.frame = null; stream.assembler = null; return;
             }
@@ -80,11 +80,11 @@ namespace EtgMultiplayer
                 bool leave = stream.terminalReceived && (gm == null || gm.IsLoadingLevel
                     || gm.Dungeon != stream.dungeon || gm.PrimaryPlayer == null
                     || gm.PrimaryPlayer.CurrentRoom != stream.room);
-                if (!IsClient || !sessionStarted || leave || Time.unscaledTime >= stream.expiresAt)
+                if (!IsClient || !sessionStarted || leave || BraveTime.ScaledTimeSinceStartup >= stream.expiresAt)
                 {
                     if (stream.view != null || stream.resources != null)
                         LogBoth("Bashellisk death view dropped leave=" + leave + " expired="
-                            + (Time.unscaledTime >= stream.expiresAt) + " terminal=" + stream.terminalReceived);
+                            + (BraveTime.ScaledTimeSinceStartup >= stream.expiresAt) + " terminal=" + stream.terminalReceived);
                     stream.closed = true; stream.frame = null; stream.assembler = null;
                     DisposeBashelliskView(stream);
                 }
@@ -165,7 +165,7 @@ namespace EtgMultiplayer
             {
                 if (bashelliskDeathStreams.Count >= 32) return BashelliskViewRefused(id, "capacity");
                 stream = new BashelliskDeathStream { assembler = new BashelliskDeathWire.Assembler((ushort)id),
-                    expiresAt = Time.unscaledTime + 8f };
+                    expiresAt = BraveTime.ScaledTimeSinceStartup + 8f };
                 bashelliskDeathStreams.Add((ushort)id, stream);
             }
             if (stream.terminalReceived) return true;
@@ -174,7 +174,7 @@ namespace EtgMultiplayer
                 // The gameplay terminal supplies provenance. Early B9 packets alone
                 // cannot hide a live replica or authorize resources for an arbitrary owner.
                 var prefab = ResolveEnemyResourcePrefab(actor.EnemyGuid);
-                if (!stream.closed && Time.unscaledTime < stream.expiresAt)
+                if (!stream.closed && BraveTime.ScaledTimeSinceStartup < stream.expiresAt)
                 {
                     stream.resources = new BashelliskDeathResources(prefab);
                     stream.view = new BashelliskDeathVisual((ushort)id, stream.resources);

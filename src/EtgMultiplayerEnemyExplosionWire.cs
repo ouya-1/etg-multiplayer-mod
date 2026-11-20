@@ -9,7 +9,7 @@ namespace EtgMultiplayer
     {
         public const byte Message = 0xB5;
         public const byte Pulse = 0, Blast = 1, ChainBlast = 2, Warning = 3, End = 4, MechDeath = 5;
-        public const int Size = 96, Window = 2048;
+        public const int Size = 100, Window = 2048;
         public const uint MaxAgeMs = 800;
         public sealed class Frame
         {
@@ -20,6 +20,7 @@ namespace EtgMultiplayer
             public bool DefaultEffect;
             public int RoomX, RoomY;
             public float X, Y, Z, Angle, NormalX, NormalY, Fps, Height;
+            public float PhaseSeconds;
             public float ScaleX = 1, ScaleY = 1, ScaleZ = 1;
         }
         private static bool Finite(float x, float bound)
@@ -35,6 +36,7 @@ namespace EtgMultiplayer
                 && Finite(f.Angle,360) && Finite(f.NormalX,65536) && Finite(f.NormalY,65536)
                 && Finite(f.Fps,10000) && f.Fps >= 0 && (f.Kind != Warning || f.Fps > 0)
                 && Finite(f.Height,128) && Finite(f.ScaleX,128) && Finite(f.ScaleY,128) && Finite(f.ScaleZ,128)
+                && Finite(f.PhaseSeconds,float.MaxValue) && f.PhaseSeconds >= 0
                 && unchecked(f.SentMs - f.CreatedMs) <= 10000;
         }
         public static byte[] Encode(Frame f, byte revision)
@@ -47,7 +49,8 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(f.RoomX),0,b,36,4);Array.Copy(BitConverter.GetBytes(f.RoomY),0,b,40,4);
             float[] v={f.X,f.Y,f.Z,f.Angle,f.NormalX,f.NormalY,f.Fps,f.Height,f.ScaleX,f.ScaleY,f.ScaleZ};
             for(int i=0;i<v.Length;i++)Array.Copy(BitConverter.GetBytes(v[i]),0,b,44+i*4,4);
-            Put(b,88,f.CreatedMs);Put(b,92,f.SentMs);return b;
+            Put(b,88,f.CreatedMs);Put(b,92,f.SentMs);
+            Array.Copy(BitConverter.GetBytes(f.PhaseSeconds),0,b,96,4);return b;
         }
         private static void Put(byte[] b,int at,uint v){Array.Copy(BitConverter.GetBytes(v),0,b,at,4);}
         public static bool TryRead(byte[] b,byte revision,out Frame f)
@@ -62,7 +65,8 @@ namespace EtgMultiplayer
                 X=BitConverter.ToSingle(b,44),Y=BitConverter.ToSingle(b,48),Z=BitConverter.ToSingle(b,52),Angle=BitConverter.ToSingle(b,56),
                 NormalX=BitConverter.ToSingle(b,60),NormalY=BitConverter.ToSingle(b,64),Fps=BitConverter.ToSingle(b,68),Height=BitConverter.ToSingle(b,72),
                 ScaleX=BitConverter.ToSingle(b,76),ScaleY=BitConverter.ToSingle(b,80),ScaleZ=BitConverter.ToSingle(b,84),
-                CreatedMs=BitConverter.ToUInt32(b,88),SentMs=BitConverter.ToUInt32(b,92)};
+                CreatedMs=BitConverter.ToUInt32(b,88),SentMs=BitConverter.ToUInt32(b,92),
+                PhaseSeconds=BitConverter.ToSingle(b,96)};
             if(!ValidFrame(x))return false;f=x;return true;
         }
         public static bool Valid(byte[] b,byte revision){Frame f;return TryRead(b,revision,out f);}

@@ -21,6 +21,14 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+public static class BraveTime
+{
+#if DEATH_GAME_CLOCK
+ public static float ScaledTimeSinceStartup;
+#else
+ public static float ScaledTimeSinceStartup { get { return Time.unscaledTime; } }
+#endif
+}
 namespace UnityEngine {
  public class GameObject { public Transform transform; public GameObject() { transform=new Transform { gameObject=this }; } }
  public struct Vector2 {} public struct Vector3 {} public struct Quaternion {} public class Transform { public GameObject gameObject; }

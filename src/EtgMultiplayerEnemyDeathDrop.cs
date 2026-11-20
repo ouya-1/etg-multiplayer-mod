@@ -354,7 +354,7 @@ namespace EtgMultiplayer
         private void NoteDeathDropDeathId(int deathInstance, int id)
         {
             if (!hosting || deathInstance == 0 || id < 0 || id > UInt16.MaxValue) return;
-            float now = Time.unscaledTime;
+            float now = BraveTime.ScaledTimeSinceStartup;
             if (deathDropDeathIds.Count >= DeathDropDeathIdMax)
             {
                 deathDropDeathIdStale.Clear();
@@ -376,7 +376,7 @@ namespace EtgMultiplayer
         {
             float until;
             ushort id;
-            if (deathDropDeathIdAt.TryGetValue(deathInstance, out until) && Time.unscaledTime > until)
+            if (deathDropDeathIdAt.TryGetValue(deathInstance, out until) && BraveTime.ScaledTimeSinceStartup > until)
             {
                 deathDropDeathIds.Remove(deathInstance);
                 deathDropDeathIdAt.Remove(deathInstance);
