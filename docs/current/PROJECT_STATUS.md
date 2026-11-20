@@ -4,9 +4,10 @@
 
 ## 检查点与发行
 
-- [近战复审](melee-audit-20261120.md)：八票PR1337合关，真实ActorName的Boss倍率反例已PR1338补修再关#1329，仅源码/离线。compat330/wire255，548源0错100警告、来源31对照及旧正负控/独核保。修剑击退/早死、拳套清星、刀归属、光刀尾部与Grant寿命/背压，PR1328保。65刀圈、539尸体弹、Owner/Agunim仍缺，旧FAIL/清理BLOCKED保；实机未验、未部署发行。
-- [敌怪动画三轮](enemy-animation-review-r3-20261120.md)：#1310–#1320已PR1321合关；545源0错100警告、组合/独核通过；#1312保2/3、#332仍8/33。旧失败/清理BLOCKED保留，实机未验。
-- **v0.325.0已发**：#1285/PR1286、Release12，tag`4a4f1411`，compat325/wire255；544源0错102警告，新桥MSVC /MT 0错2警告、ABI4/buildId2026112001。Build452、本地/独立及实际下载/独立Verify443通过，草稿检查后公开。[说明](RELEASE-v0.325.0.md)、[证据](evidence-release325-20261120/verification.md)。旧HCP15不能直接在325续局；升级包DLL与etgm_native一起复制。实机未验、不部署。
+- **v0.330.0候选已过本地双包**：#1339/PR1339；compat330/wire255，548源0错100警告，实际325整包桥ABI4/buildId2026112001。Build452、独立Verify443；待合并、Release13上传下载回读。[ELI5](RELEASE-v0.330.0.md)、[证据](evidence-release330-20261121/verification.md)。HCP16/CJ17/NPC2保持；65刀圈、539尸体弹、Owner/Agunim/旧FAIL保留；实机未验、正式271不变。
+- [近战复审](melee-audit-20261120.md)：两批八票已合关，真实ActorName倍率补修再关#1329；仅源码/离线。剑击退/早死、拳套清星、刀归属、光刀尾部与Grant寿命/背压；65刀圈、539尸体弹、Owner/Agunim/旧FAIL保留。
+- [敌怪动画三轮](enemy-animation-review-r3-20261120.md)：#1310–#1320已PR1321合关；#1312保2/3、#332仍8/33；旧失败/清理BLOCKED保留，实机未验。
+- **v0.325.0已发**：#1285/PR1286、Release12，tag`4a4f1411`，compat325/wire255；新桥ABI4/buildId2026112001。双包及下载Verify443通过。[说明](RELEASE-v0.325.0.md)、[证据](evidence-release325-20261120/verification.md)。实机未验、不部署。
 - [Steam卡顿审查](steam-stutter-audit-20261120.md)：PR1284已合、#1273–#1283按源码口径关票，随325发行。覆盖构包、检查点、诊断、网格/反射、音频子源、Legacy入口、普通挑战、Goop和性能工具；混合source与高产前缀经反驳补修，离线及独核完成。实机未验、未部署，#377/#8及旧FAIL保留；不宣称卡顿全部定因。
 - [开放票复核](open-issue-review-20261120.md)：50票/1041评论核完，**PR1272已合、11票已关、余39票开放**。compat324修#491敌弹速度、#509壁链、#640/#642/#647水位退休及#916图标材质；补#1159回归，#643/#646已有实现、#928/#942审查及#598撤误报收尾。#491/#509各2/4(+2)，其它保原勾选；#916保0/8开放。544源0错102警告、限定独核/离线完成，壁链runner清理失败与旧失败保留；实机未验、未部署、未发行。
 - **v0.321.0 / wire255 / compat321**已发，Release11/tag`829d7fdb`、PR1257合；532源0错102警告，双包Build404/下载与独核396。[说明](RELEASE-v0.321.0.md)、[证据](evidence-release321-20261119/verification.md)。草稿偏差/清理BLOCKED保，实机未验。

@@ -4,12 +4,12 @@
 
 ## 最新下载
 
-[v0.325.0测试版 / wire255、兼容代325](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.325.0)（2026-11-20）：
+[v0.330.0测试版 / wire255、兼容代330](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.330.0)（2026-11-21）：
 
-- [EtG-Multiplayer-v0.325.0-full-20261120.zip 整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.325.0/EtG-Multiplayer-v0.325.0-full-20261120.zip)：含BepInEx及新版原生桥，首次安装解压到游戏根目录；会覆盖同名Doorstop配置，自定义过请先备份。
-- [插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.325.0/EtG-Multiplayer-v0.325.0.zip)：已有BepInEx环境，将根DLL和 `etgm_native` 目录一起复制到 `BepInEx/plugins/`，本版必须同时更新桥。
+- [EtG-Multiplayer-v0.330.0-full-20261121.zip 整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.330.0/EtG-Multiplayer-v0.330.0-full-20261121.zip)：第一次安装用，解压到游戏根目录；会覆盖同名Doorstop配置，自定义过请先备份。
+- [插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.330.0/EtG-Multiplayer-v0.330.0.zip)：已有BepInEx环境，将根DLL和 `etgm_native` 目录一起复制到 `BepInEx/plugins/`，两样都要换。
 
-所有端必须同为0.325.0，不能只凭内包byte255判兼容。[累计说明](docs/current/RELEASE-v0.325.0.md)覆盖321以来鼠层/纹章/菜单、战斗与生命周期、Steam性能修复。544源和当前桥编译、双包实际下载及独立复验通过；真实Steam帧率/Unity/全流程未验，旧失败保留。325不接受321的HCP15主机检查点；降级须恢复旧插件、桥及升级前恢复资料。本机正式安装仍271。
+简单说：这版主要修客机挥剑的击退、清弹和Boss倍率，也修旋转刀、光刀反射、拳套清星，并带上325之后合入的敌怪动画修复。所有端必须同为0.330.0，不能只凭内包byte255判兼容。[累计说明](docs/current/RELEASE-v0.330.0.md)用大白话覆盖325到330的全部合入和没修完的部分。548源和上一版桥编译/检查、双包实际下载及独立复验通过；真实Steam/Unity/全流程未验，旧失败保留。本版沿用HCP16/CJ17/NPC2，HCP15旧检查点不能直接续局；降级须全员恢复旧插件、桥及升级前资料。本机正式安装仍271。
 
 ## 新会话入口
 

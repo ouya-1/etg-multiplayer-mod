@@ -2,9 +2,9 @@
 
 ## 当前目标
 
-v0.325.0双包测试版已发，Release12/PR1286、#1285；compat325/wire255，含新原生桥及321以来合入。544源与桥编译通过，实际下载及独立Verify443通过；全程观测草稿后公开。正式271不变、实机未验。[说明](RELEASE-v0.325.0.md)。
+v0.330.0双包候选已通过本地构建、双包独立Verify及ELI5说明检查，待PR1339合并后创建Release13并实际下载回读；compat330/wire255，548源0错100警告，上一桥ABI4/buildId2026112001沿用。正式271不变、实机未验。[说明（ELI5）](RELEASE-v0.330.0.md)。
 
-接续：[近战复审](melee-audit-20261120.md)，八票已PR1337合关，真实ActorName的Boss倍率反例已PR1338补修再关#1329。compat330/wire255，548源0错100警告，31项来源对照及旧正负控/独核保。65刀圈、539尸体弹、Owner/Agunim仍缺；旧FAIL/清理BLOCKED保，实机未验、未部署发行。PR1328保。[敌怪三轮](enemy-animation-review-r3-20261120.md)PR1321已合，#1312保2/3；#21/#389暂缓。
+接续：[近战复审](melee-audit-20261120.md)两批八票已合关，真实ActorName的Boss倍率反例已PR1338补修再关#1329；65刀圈、539尸体弹、Owner/Agunim仍缺，旧FAIL/清理BLOCKED保。PR1328保。[敌怪三轮](enemy-animation-review-r3-20261120.md)PR1321已合，#1312保2/3；#21/#389暂缓。
 
 [开放票复核](open-issue-review-20261120.md)：PR1272已合关11票，原39票保留；compat324修敌弹、壁链、事件退休与图标材质，原未验/失败保留。
 
