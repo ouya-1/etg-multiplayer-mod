@@ -1,6 +1,7 @@
 #requires -Version 7
 param(
     [ValidateSet('Death', 'Explosion')][string]$Suite = 'Death',
+    [switch]$CorpseTimeline,
     [string]$SourceDirectory = (Join-Path $PSScriptRoot '../src'),
     [Parameter(Mandatory)][string]$OutputDirectory
 )
@@ -59,6 +60,10 @@ if ($Suite -eq 'Death') {
         ($members -join "`n") + "`n}`npublic static class Issue1293Runner { public static int Main() { return DeathTimingFixture.RunIssue1293(); } }"
     $inputs.Add((Join-Path $PSScriptRoot 'EnemyDeathAnimationTimingTests.cs'))
     $inputs.Add((Join-Path $PSScriptRoot 'EnemyDeathRetirementTests.cs'))
+    if ($CorpseTimeline) {
+        $inputs.Add((Join-Path $PSScriptRoot 'EnemyCorpseAnimationTests.cs'))
+        $generated = $generated.Replace('return DeathTimingFixture.RunIssue1293();', 'return DeathTimingFixture.RunIssue1297Timeline();')
+    }
 } else {
     $capture = Get-Content -Raw -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerNativeExplosionCapture.cs')
     $visuals = Get-Content -Raw -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerEnemyExplosionVisuals.cs')

@@ -329,10 +329,6 @@ namespace EtgMultiplayer
                 try { if (animator != null) animator.enabled = false; } catch { }
             }
 
-            // Corpse: a clone of the final sprite that sinks and fades.  R10.3 (plan 13.4.6): only when
-            // the authority's own chain really left one - `CorpseNone` is the erase/dissolve path and
-            // must not grow a corpse on a client either.  A descriptor that never arrived keeps the
-            // legacy behaviour of the path it replaced.
             // R10.3 (plan 13.4.6): the authority's own chain registered a real corpse in
             // `StaticReferenceManager.AllCorpses`, so this end builds the *same native object* through
             // the same native entry the game uses - a kickable, eatable corpse instead of a clone.
@@ -340,6 +336,8 @@ namespace EtgMultiplayer
                 && actor.OnCorpseVFX != null && actor.specRigidbody != null)
                 actor.OnCorpseVFX.SpawnAtPosition(actor.specRigidbody.GetUnitCenter(ColliderType.HitBox),
                     0f, null, Vector2.zero, Vector2.zero);
+            if (!dissolve && (timelineFinished || clip == null) && actor != null)
+                PresentBlackPhantomDeath(actor, descriptor);
             bool nativeCorpse = descriptor.HasValue
                 && descriptor.Value.corpsePolicy == EnemyDeathProfiles.CorpseAuthoritative;
             bool nativeBuilt = nativeCorpse && BuildNativeCorpse(actor, body, guid, entityId, descriptor);
@@ -423,10 +421,15 @@ namespace EtgMultiplayer
                 return false;
             }
             corpse.name = "EtgmCorpse_" + guid;
+            DebrisObject debris = corpse.GetComponent<DebrisObject>();
             try
             {
-                DebrisObject debris = corpse.GetComponent<DebrisObject>();
-                if (debris != null) debris.IsCorpse = true;
+                if (debris != null)
+                {
+                    debris.IsCorpse = true;
+                    if (PassiveItem.IsFlagSetAtAll(typeof(CorpseExplodeActiveItem)))
+                        debris.Priority = EphemeralObject.EphemeralPriority.Critical;
+                }
             }
             catch (Exception) { }
             try
@@ -435,60 +438,91 @@ namespace EtgMultiplayer
                     StaticReferenceManager.AllCorpses.Add(corpse);
             }
             catch (Exception) { }
+            CorpseSpawnController controller = corpse.GetComponent<CorpseSpawnController>();
             try
             {
-                CorpseSpawnController controller = corpse.GetComponent<CorpseSpawnController>();
                 if (controller != null) controller.Init(actor);
             }
             catch (Exception) { }
             tk2dSprite sprite = corpse.GetComponent<tk2dSprite>();
-            if (sprite != null && body != null)
+            bool fade = true;
+            if (controller == null && sprite != null && body != null)
             {
                 try
                 {
                     sprite.SetSprite(body.Collection, body.spriteId);
                     sprite.FlipX = body.FlipX;
+                    sprite.OverrideMaterialMode = tk2dBaseSprite.SpriteMaterialOverrideMode.OVERRIDE_MATERIAL_COMPLEX;
                 }
                 catch (Exception) { }
                 try
                 {
                     if (body.renderer != null)
                     {
-                        sprite.renderer.material = body.renderer.material;
-                        sprite.HeightOffGround = body.HeightOffGround;
-                        sprite.UpdateZDepth();
+                        Material source = body.renderer.sharedMaterial;
+                        bool palette = actor.optionalPalette != null;
+                        bool tint = descriptor.HasValue
+                            && (descriptor.Value.tintFlags & EnemyDeathProfiles.TintDeathTint) != 0;
+                        if (actor.CorpseShadow)
+                        {
+                            if (tint)
+                            {
+                                sprite.renderer.material = source;
+                                Material material = sprite.renderer.material;
+                                if (material.HasProperty("_OverrideColor"))
+                                {
+                                    material.SetColor("_OverrideColor", descriptor.Value.deathTint);
+                                    if ((descriptor.Value.flags & DeathFlagEffectTint) != 0)
+                                    {
+                                        material.SetFloat("_ValueMaximum", .6f);
+                                        material.SetFloat("_ValueMinimum", .2f);
+                                        if (!palette && material.shader.name.Contains("PixelShadow"))
+                                            material.shader = ShaderCache.Acquire("Brave/LitCutoutUber");
+                                    }
+                                    material.DisableKeyword("BRIGHTNESS_CLAMP_OFF");
+                                    material.EnableKeyword("BRIGHTNESS_CLAMP_ON");
+                                    material.DisableKeyword("EMISSIVE_ON");
+                                    material.EnableKeyword("EMISSIVE_OFF");
+                                    fade = false;
+                                    deathCorpseTintApplied++;
+                                }
+                                else deathCorpseTintMissing++;
+                            }
+                            else
+                            {
+                                Material material = sprite.renderer.material;
+                                material.shader = ShaderCache.Acquire(palette
+                                    ? "Brave/LitTk2dCustomFalloffTiltedCutoutFastPixelShadowPalette"
+                                    : "Brave/LitTk2dCustomFalloffTiltedCutoutFastPixelShadow");
+                                if (palette)
+                                {
+                                    material.SetTexture("_MainTex", source.GetTexture("_MainTex"));
+                                    material.SetTexture("_PaletteTex", source.GetTexture("_PaletteTex"));
+                                }
+                            }
+                        }
+                        else if (palette) sprite.renderer.material = source;
                     }
+                    sprite.IsPerpendicular = false;
+                    sprite.HeightOffGround = -1f;
+                    sprite.UpdateZDepth();
                 }
                 catch (Exception) { }
+                TransferNativeCorpseShadow(actor, corpse);
             }
-            // R10.3（计划 13.5「火死」行）：权威端的尸体路径会把**死亡色**写到尸体材质上
-            // （`AIActor.ForceDeath`，`decompiled/AIActor.cs:3085-3125`：死者身上带
-            // `AppliesDeathTint` 的效果时用它的 `DeathTintColor`，燃烧的尸体因此是灰烬色而不是火红；
-            // 同时设 `_ValueMaximum/_ValueMinimum` 并打开亮度钳制）。镜像身上没有效果在跑，
-            // 所以这个颜色只能由权威端送过来（`tintFlags` 的 bit0 + RGBA），这里照同一处写法落上去。
-            if (descriptor.HasValue
-                && (descriptor.Value.tintFlags & EnemyDeathProfiles.TintDeathTint) != 0
-                && sprite != null && sprite.renderer != null)
+            if (debris != null)
             {
-                try
+                Vector2 direction = Vector2.zero;
+                if (descriptor.HasValue && descriptor.Value.angle != EnemyDeathProfiles.AngleUnknown
+                    && (descriptor.Value.flags & DeathFlagZeroCorpseDirection) == 0)
                 {
-                    Material material = sprite.renderer.material;
-                    if (material != null && material.HasProperty("_OverrideColor"))
-                    {
-                        material.SetColor("_OverrideColor", descriptor.Value.deathTint);
-                        if (material.HasProperty("_ValueMaximum")) material.SetFloat("_ValueMaximum", 0.6f);
-                        if (material.HasProperty("_ValueMinimum")) material.SetFloat("_ValueMinimum", 0.2f);
-                        material.DisableKeyword("BRIGHTNESS_CLAMP_OFF");
-                        material.EnableKeyword("BRIGHTNESS_CLAMP_ON");
-                        material.DisableKeyword("EMISSIVE_ON");
-                        material.EnableKeyword("EMISSIVE_OFF");
-                        deathCorpseTintApplied++;
-                    }
-                    else deathCorpseTintMissing++;
+                    float radians = EnemyDeathProfiles.AngleOf(descriptor.Value.angle) * Mathf.Deg2Rad;
+                    direction = new Vector2(Mathf.Cos(radians), Mathf.Sin(radians));
                 }
-                catch (Exception) { deathCorpseTintMissing++; }
+                debris.Trigger(direction, .1f);
+                if (fade) debris.FadeToOverrideColor(new Color(0, 0, 0, .6f), .25f);
+                debris.AssignFinalWorldDepth(-1.25f);
             }
-            TransferNativeCorpseShadow(actor, corpse);
             deathFxCorpsesBuilt++;
             deathFxNativeCorpses++;
             corpseObjects.Add(corpse);

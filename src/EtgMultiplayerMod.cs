@@ -2500,28 +2500,19 @@ namespace EtgMultiplayer
             plugin.erasedEntities[wireId] = Time.unscaledTime;
         }
 
-        // The victim's own status at death, from the game's objects: `GameActor.IsFrozen` is the game's
-        // own flag, and the running effects are read from its own list (the effect classes carry the fire
-        // and poison identities, so no name of this mod's own is involved).
-        // 权威端自己的"这次死亡会留尸体吗"。两个信号分开计数，读数不互相顶替：
-        //   * 注册表命中（`CorpseRegisteredNear`）是**更强**的信号——尸体已经在原生那份玩法读的
-        //     注册表里了；
-        //   * 只命中原生自己的判据（`CorpseObject != null && !StealthDeath`，`AIActor.cs:3039`）
-        //     说明这次死亡会走留尸分支，但描述子装配早于注册（实测：装配发生在死亡后一帧，
-        //     注册更晚），所以这一档也要发 `CorpseAuthoritative`，否则客户端永远收不到真尸体。
-        // 已知的窄化：原生还要求 `!isFalling` 与 `allowCorpse`，前者没有公开访问器、
-        // 后者是这次死亡调用的实参；掉落中死亡会多建一具尸体（罕见路径），夹具用两端对数来发现它。
-        private bool CorpseExpectedNatively(AIActor actor)
+        private bool? CorpseExpectedNatively(AIActor actor)
         {
             try
             {
-                if (actor == null || actor.CorpseObject == null) return false;
-                if (actor.StealthDeath) return false;
+                if (actor == null) return null;
+                if (actor.CorpseObject == null || actor.StealthDeath || actor.IsFalling || actor.IsBlackPhantom) return false;
+                NativeCorpsePolicy policy = actor.GetComponent<NativeCorpsePolicy>();
+                if (policy != null && !policy.allowCorpse) return false;
                 if (CorpseRegisteredNear(actor)) deathPolicyCorpseByRegistry++;
                 else deathPolicyCorpseByPrefab++;
                 return true;
             }
-            catch (Exception) { return false; }
+            catch (Exception) { return null; }
         }
 
         // 权威端自己的"这次死亡真的留了尸体吗"：读原生注册表里、死亡位置附近、带
@@ -4105,6 +4096,7 @@ namespace EtgMultiplayer
             death.cause = 0;
             death.category = 0;
             death.flags = manual ? EnemyDeathProfiles.FlagManualShow : (byte)0;
+            death.corpsePolicy = EnemyDeathProfiles.CorpseVisualOnly;
             int deathInstance = a != null && a.gameObject != null
                 ? a.gameObject.GetInstanceID() : 0;
             // #205：把这次死亡的原生 actor 实例→线上 id 交给碎片事实捕获（上限 512，含合法 id 0）。
@@ -4147,15 +4139,15 @@ namespace EtgMultiplayer
                 // instead of a fading clone that can be neither kicked nor eaten.  A scan that
                 // cannot answer keeps the previous policy: unknown is never written as the new
                 // behaviour.
-                bool corpseLeft = !erased && CorpseExpectedNatively(a);
+                bool? nativeCorpse = erased ? false : CorpseExpectedNatively(a);
+                bool corpseLeft = nativeCorpse == true;
                 if (corpseLeft) deathPolicyCorpseAuthoritative++;
                 // R11：这一具的尸体运动会广播出去，所以在这里把实体 id 与死亡位置记成一条认领，
                 // 由尸体同步 tick 在自己的注册表里绑到那一具体的对象上（一具只绑一次）。
                 if (corpseLeft && a != null)
                     NoteCorpseClaim((ushort)id, a.transform.position);
-                death.corpsePolicy = erased ? EnemyDeathProfiles.CorpseNone
-                    : corpseLeft ? EnemyDeathProfiles.CorpseAuthoritative
-                    : EnemyDeathProfiles.CorpseVisualOnly;
+                death.corpsePolicy = corpseLeft ? EnemyDeathProfiles.CorpseAuthoritative
+                    : nativeCorpse == false ? EnemyDeathProfiles.CorpseNone : EnemyDeathProfiles.CorpseVisualOnly;
                 // The cause branch's own inputs, read from the game's objects here: the status the
                 // victim carried (`GameActor.IsFrozen`, its running effects) and the variant its
                 // own `FreezeOnDeath` controller took.  A receiver that has both can present the
@@ -4171,6 +4163,7 @@ namespace EtgMultiplayer
                     if ((death.causeFlags & EnemyDeathProfiles.StatusPoisoned) != 0) deathStatusPoisoned++;
                 }
                 death.variant = erased ? EnemyDeathProfiles.VariantDissolve : NativeDeathVariant(a);
+                CaptureCorpsePresentation(a, ref death);
                 if (death.variant == EnemyDeathProfiles.VariantFreeze) deathVariantFreeze++;
                 else if (death.variant == EnemyDeathProfiles.VariantShatter) deathVariantShatter++;
                 else if (death.variant == EnemyDeathProfiles.VariantQuickShatter)
@@ -4178,7 +4171,7 @@ namespace EtgMultiplayer
                 else if (death.variant == EnemyDeathProfiles.VariantDissolve) deathVariantDissolve++;
                 else deathVariantNormal++;
                 if (erased) deathPublishesErased++;
-                else { deathPublishesCorpse++; death.flags |= EnemyDeathProfiles.FlagCorpse; }
+                else if (corpseLeft) { deathPublishesCorpse++; death.flags |= EnemyDeathProfiles.FlagCorpse; }
                 // Explosion visuals are emitted only when native Exploder/chain
                 // actually spawns the effect. Component presence/death type here
                 // is not evidence: PreDeath, animation and canceled paths differ.

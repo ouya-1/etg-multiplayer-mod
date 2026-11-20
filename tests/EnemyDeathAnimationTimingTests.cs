@@ -228,6 +228,7 @@ public partial class DeathTimingFixture
     private readonly List<IEnumerator> scheduled = new List<IEnumerator>();
     private readonly Dictionary<int, GameObject> nativeCorpses = new Dictionary<int, GameObject>();
     private int stopped, dissolveFrames, dissolveWrites;
+    private int blackDeathPlaybackCalls;
     private int deathDescriptorsApplied, built, retired;
     private static int failures, checks;
     private int EnemyIdOfInstance(int token) { return 0; }
@@ -254,6 +255,7 @@ public partial class DeathTimingFixture
     }
     private string DeathVariantOf(AIActor actor, tk2dSpriteAnimationClip clip) { return "normal"; }
     private void SpawnVariantVfx(AIActor actor, byte variant) { }
+    private void PresentBlackPhantomDeath(AIActor actor, EnemyDeathDescriptor? descriptor) { blackDeathPlaybackCalls++; }
     private tk2dSpriteAnimationClip VariantClip(AIActor actor, tk2dSpriteAnimator anim, byte variant) { return null; }
     private tk2dSpriteAnimationClip FindDeathClip(AIActor actor, tk2dSpriteAnimator anim) { return null; }
     private void RetireBossBody(AIActor actor, int token, RetiringVisualReason reason) { retired++; }
