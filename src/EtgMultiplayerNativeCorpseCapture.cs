@@ -53,7 +53,7 @@ namespace EtgMultiplayer
         {
             return owner != null && nativeCorpseHooksInstalled && !IsClient && hosting && sessionStarted
                 && owner.floor == hostFloorCounter && owner.generation == nativeCorpseGeneration
-                && Time.unscaledTime <= owner.expires && CanCreateEnemyDummies();
+                && BraveTime.ScaledTimeSinceStartup <= owner.expires && CanCreateEnemyDummies();
         }
 
         private NativeCorpseOwner MakeNativeCorpseOwner(ushort entity, AIActor actor)
@@ -62,7 +62,7 @@ namespace EtgMultiplayer
                 || !CanCreateEnemyDummies() || actor == null || actor.CorpseObject == null
                 || actor.CompanionOwner != null || actor.GetComponent<CompanionController>() != null) return null;
             return new NativeCorpseOwner { actor = actor, prefab = actor.CorpseObject, entity = entity,
-                floor = hostFloorCounter, generation = nativeCorpseGeneration, expires = Time.unscaledTime + 45f };
+                floor = hostFloorCounter, generation = nativeCorpseGeneration, expires = BraveTime.ScaledTimeSinceStartup + 45f };
         }
 
         // Manual death shows can outlive the enemy-state entry; retain only its exact native identity.
