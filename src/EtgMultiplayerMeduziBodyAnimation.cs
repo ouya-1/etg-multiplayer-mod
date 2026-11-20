@@ -15,6 +15,7 @@ namespace EtgMultiplayer
             public string name;
             public float facing;
             public bool facingKnown, lockFacing;
+            public bool introIgnoreTimeScale;
             public float tracedAt = -100f;
             private tk2dSpriteAnimator mutedRoot;
             private bool originalMute;
@@ -240,6 +241,9 @@ namespace EtgMultiplayer
             clientMeduziIntroStarted = false;
             if (actor != null && actor.aiAnimator != null) actor.aiAnimator.enabled = true;
             tk2dSpriteAnimator root = actor != null ? actor.spriteAnimator : null;
+            MeduziBodyReplay replay;
+            if (root != null && meduziBodyReplays.TryGetValue(clientMeduziIntroId, out replay))
+                root.ignoreTimeScale = replay.introIgnoreTimeScale;
             if (root != null && root.CurrentClip != null && root.CurrentClip.name != "intro") return;
             if (root != null) root.Stop();
             ReleaseMeduziRootAudio(clientMeduziIntroId);

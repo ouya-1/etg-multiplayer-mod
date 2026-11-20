@@ -89,7 +89,17 @@ public class tk2dSpriteAnimationClip
     public tk2dSpriteAnimationFrame[] frames;
 }
 public class tk2dSpriteAnimation { public tk2dSpriteAnimationClip[] clips; public tk2dSpriteAnimationClip GetClipByName(string name) { return Array.Find(clips, clip => clip.name == name); } }
-public class SpriteBase : Component { public tk2dBaseSprite sprite; }
+public class SpriteBase : Component { public tk2dBaseSprite sprite; public AIActor aiActor { get { return GetComponent<AIActor>(); } } }
+public static class BraveTime { public static float DeltaTime; }
+public static class BlackPhantomProperties { public static float LocalTimeScaleMultiplier = 1f; }
+public static class GameOptions { public enum GenericHighMedLowOption { LOW, HIGH } }
+public static class GameManager
+{
+    public static bool IsBossIntro;
+    public static float INVARIANT_DELTA_TIME;
+    public static readonly OptionsState Options = new OptionsState();
+    public sealed class OptionsState { public GameOptions.GenericHighMedLowOption ShaderQuality; }
+}
 public partial class tk2dSpriteAnimator : SpriteBase
 {
     [Flags] private enum State { Stopped = 0, Playing = 1 }
@@ -103,6 +113,9 @@ public partial class tk2dSpriteAnimator : SpriteBase
     public float clipTime;
     public int plays;
     public bool MuteAudio, IsFrameBlendedAnimation;
+    public bool AnimateDuringBossIntros, ignoreTimeScale, maximumDeltaOneFrame, deferNextStartClip;
+    public float OverrideTimeScale = -1f;
+    private void HandleVisibilityCheck() { }
     public bool Playing { get { return state == State.Playing; } }
     public int CurrentFrame { get { return previousFrame; } }
     public float ClipTimeSeconds { get { return clipTime / ClipFps; } }
@@ -158,7 +171,7 @@ public partial class AIAnimator : AnimatorBase
     public void StopVfx(string name) { calls.Add("vfx-" + name); }
 }
 public class HealthHaver { public bool HasHealthBar = true, IsBoss = true, IsDead; }
-public class AIActor : Component
+public partial class AIActor : Component
 {
     public string EnemyGuid = "c367f00240a64d5d9f3c26484dc35833";
     public HealthHaver healthHaver = new HealthHaver();
@@ -171,6 +184,8 @@ public class AIActor : Component
     public AIShooter aiShooter;
     public float FreezeAmount;
     public bool IsFrozen, IsFalling;
+    public bool IsBlackPhantom;
+    public float LocalTimeScale = 1f;
     public T GetComponentInChildren<T>() where T : class { return GetComponent<T>(); }
 }
 public class BehaviorBase { }
@@ -368,6 +383,51 @@ namespace EtgMultiplayer
             entry.clipIndex=0; plugin.ApplyEnemyBodyFrame(1,entry,entry.actor.sprite);
             Check(!plugin.clientMeduziIntroStarted && !entry.animator.enabled && !entry.animator.MuteAudio,"authority leaves intro and returns root ownership");
         }
+        private static void IntroClock()
+        {
+            foreach (float gameDelta in new[] { 0f, .0025f, .02f })
+            foreach (bool originalIgnore in new[] { false, true })
+            foreach (string exit in new[] { "end", "root", "remove", "clear", "action" })
+            {
+                var plugin = new EtgMultiplayerPlugin { clientBossIntro = true };
+                EnemyState entry = Actor(); plugin.enemyStates[1] = entry;
+                entry.clipIndex = 1; entry.frameIndex = 23; entry.clipFps = 8f;
+                entry.actor.LocalTimeScale = .5f;
+                entry.animator.ignoreTimeScale = originalIgnore;
+                BraveTime.DeltaTime = gameDelta; GameManager.INVARIANT_DELTA_TIME = .02f;
+                GameManager.IsBossIntro = true;
+                plugin.TryStartClientMeduziIntro(new BossFrame { id = 1, flags = 1, phase = 2 }, entry.actor);
+                float before = entry.animator.clipTime;
+                entry.animator.LateUpdate();
+                Check(Math.Abs(entry.animator.clipTime - before - .16f) < .0001f,
+                    "intro uses invariant LateUpdate delta=" + gameDelta + " prior=" + originalIgnore + " exit=" + exit);
+                plugin.TryStartClientMeduziIntro(new BossFrame { id = 1, flags = 1, phase = 2 }, entry.actor);
+                if (exit == "action")
+                    plugin.ApplyMeduziBodyCommand(1, entry.actor, MeduziPresentationWire.BodyFinished, 0, 0f, BossChildrenWire.Key("spin"));
+                if (exit == "root")
+                {
+                    entry.clipIndex = 0;
+                    plugin.ApplyEnemyBodyFrame(1, entry, entry.actor.sprite);
+                }
+                else if (exit == "remove") plugin.DropMeduziRoot(1);
+                else if (exit == "clear")
+                {
+                    plugin.EndClientMeduziIntro();
+                    plugin.ClearMeduziAnimations();
+                }
+                else plugin.EndClientMeduziIntro();
+                Check(entry.animator.ignoreTimeScale == originalIgnore && !plugin.clientMeduziIntroStarted,
+                    "intro clock restored prior=" + originalIgnore + " exit=" + exit);
+                GameManager.IsBossIntro = false;
+                entry.animator.Stop();
+                entry.animator.Play(entry.animator.Library.clips[3], 0f, 10f, true);
+                before = entry.animator.clipTime;
+                entry.animator.LateUpdate();
+                float expected = originalIgnore ? .2f : gameDelta * .5f * 10f;
+                Check(Math.Abs(entry.animator.clipTime - before - expected) < .0001f,
+                    "post-intro action keeps native clock delta=" + gameDelta + " prior=" + originalIgnore + " exit=" + exit);
+            }
+        }
         private static void Hook()
         {
             var plugin=new EtgMultiplayerPlugin(); Instance=plugin;
@@ -411,7 +471,7 @@ namespace EtgMultiplayer
         private static void Run(string name, Action action) { try { action(); } catch(Exception error) { failures++; Console.WriteLine("ERROR "+name+" "+error); } }
         public static int Main()
         {
-            Run("transport",Transport); Run("pending",Pending); Run("root",Root); Run("intro",Intro); Run("hook",Hook); Run("sampling",Sampling);
+            Run("transport",Transport); Run("pending",Pending); Run("root",Root); Run("intro",Intro); Run("intro-clock",IntroClock); Run("hook",Hook); Run("sampling",Sampling);
             Console.WriteLine("MEDUZI_SYNC checks="+checks+" failures="+failures+" nativeUnityExecution=false"); return failures==0?0:1;
         }
     }

@@ -1730,7 +1730,10 @@ namespace EtgMultiplayer
                 clientMeduziIntroActor = actor;
                 clientMeduziIntroId = frame.id;
                 clientMeduziIntroStarted = true;
-                MeduziBodyReplayFor(frame.id, actor).MuteRoot(root);
+                MeduziBodyReplay replay = MeduziBodyReplayFor(frame.id, actor);
+                replay.MuteRoot(root);
+                replay.introIgnoreTimeScale = root.ignoreTimeScale;
+                root.ignoreTimeScale = true;
                 root.enabled = true;
                 root.Stop();
                 root.Play(clip, 0f, state.clipFps, true);
