@@ -30,6 +30,8 @@ namespace EtgMultiplayer
         private readonly List<IEnumerator> scheduled = new List<IEnumerator>();
         private int casingSchedules, shellCalls;
         private void SendWeaponDescriptor() { }
+        private void WriteDeathPresentation(byte[] packet, PlayerController player) { }
+        private static void IngestDeathPresentation(Peer peer, byte[] packet) { }
         private void DisposeRemoteSecondaryGunVisual(int slot, string reason) { }
         private void LogBoth(string message) { }
         private bool RemoteGunShotSeen(int slot, float since) { return false; }
