@@ -287,6 +287,8 @@ namespace EtgMultiplayer
                     now = Time.unscaledTime;
                     if (!nested)
                     {
+                        if (retryProjectileReflectionGrants != null)
+                            retryProjectileReflectionGrants(peer);
                         QueueProjectileReflectionLeaseQueries(peer, now);
                         // The native unit owns report retries; nested calls only drain queued work.
                         if (retryProjectileReflectionReports != null)
@@ -436,6 +438,7 @@ namespace EtgMultiplayer
         private Func<ReflectionTransportPeer, ProjectileReflectionMessage, bool>
             inboundProjectileReflectionGrant;
         private Action<ReflectionTransportPeer, float> retryProjectileReflectionReports;
+        private Action<ReflectionTransportPeer> retryProjectileReflectionGrants;
 
         private bool HandleInboundProjectileReflection(ReflectionTransportPeer peer,
             ProjectileReflectionMessage message)
