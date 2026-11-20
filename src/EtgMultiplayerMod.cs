@@ -5474,7 +5474,7 @@ namespace EtgMultiplayer
             missingEnemyIds.Clear();
             removedEnemyIds.Clear();
             replicaDiscardDeadlines.Clear();
-            corpseGraces.Clear();
+            ClearCorpseGraces();
             // The evicted-tombstone memory is floor/session scoped as well;
             // a new floor's ids start over, so keeping the filter would reject
             // legitimate new spawns.  F5: the exact dead-id ledger is floor
