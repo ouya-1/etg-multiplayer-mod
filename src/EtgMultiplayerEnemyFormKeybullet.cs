@@ -59,15 +59,16 @@ namespace EtgMultiplayer
             if (actor == null || actor.sprite == null || actor.sprite.renderer == null) return;
             int id = 0;
             try { id = actor.GetInstanceID(); } catch (Exception) { return; }
+            bool disappearing = adapter == EnemyFormWire.AdapterKeybullet && state == 3;
             KeybulletFade fade;
             if (!keybulletFades.TryGetValue(id, out fade) || fade == null || !ReferenceEquals(fade.actor, actor))
             {
+                if (!disappearing) return;
                 // id 已被另一具复用：旧记录（连同它记着的原材质）对新副本没有意义，换一条新的。
                 fade = new KeybulletFade();
                 fade.actor = actor;
                 keybulletFades[id] = fade;
             }
-            bool disappearing = adapter == EnemyFormWire.AdapterKeybullet && state == 3;
             try
             {
                 tk2dBaseSprite sprite = actor.sprite;
@@ -234,10 +235,6 @@ namespace EtgMultiplayer
 
         // 每帧推进淡出（`ApplyEnemyForm` 只在收到记录时跑一次；alpha 是连续的），顺手回收已经不在
         // 产品表里的条目。
-        //
-        // 回收必须对**每一条**记录每帧做，包括 `applied == false` 的那些（每条 0xD4 记录都会建一条：
-        // 非 keybullet 的怪、从没进过消失态的 keybullet 都在这里）。否则它们永远走不到回收，
-        // 同一层里按「收到过 0xD4 的敌人实例数」单调增长，只有换层才回落。
         //
         // 存活判定用**引用**而不是实例 id：Unity 的 `GetInstanceID()` 会在对象销毁后被新对象复用，
         // 只看 id 会把旧记录判成还活着、进而把这套淡出施加到一具无关的新副本上（核验 R-B 提过）。

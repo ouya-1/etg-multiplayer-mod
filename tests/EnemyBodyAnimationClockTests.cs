@@ -47,8 +47,9 @@ public sealed class tk2dSpriteAnimationFrame {
 }
 public sealed class tk2dSpriteAnimationClip
 {
-    public enum WrapMode { Loop, PingPong, Once }
+    public enum WrapMode { Loop, LoopSection, Once, PingPong, RandomFrame, RandomLoop, Single, LoopFidget }
     public tk2dSpriteAnimationFrame[] frames; public float fps = 10f; public WrapMode wrapMode; public string name;
+    public int loopStart;
 }
 public sealed class tk2dSpriteAnimation { public tk2dSpriteAnimationClip[] clips; }
 public sealed class tk2dBaseSprite
@@ -77,6 +78,14 @@ public sealed class tk2dSpriteAnimator
         get
         {
             int length = CurrentClip.frames.Length;
+            if (CurrentClip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Single) return 0;
+            if (CurrentClip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once) return Math.Min((int)clipTime, length);
+            if (CurrentClip.wrapMode == tk2dSpriteAnimationClip.WrapMode.LoopSection)
+            {
+                int frame = (int)clipTime;
+                return frame < CurrentClip.loopStart ? frame
+                    : CurrentClip.loopStart + (frame - CurrentClip.loopStart) % (length - CurrentClip.loopStart);
+            }
             if (CurrentClip.wrapMode != tk2dSpriteAnimationClip.WrapMode.PingPong) return (int)clipTime % length;
             int phase = (int)clipTime % (2 * length - 2);
             return phase < length ? phase : 2 * length - 2 - phase;
@@ -103,6 +112,14 @@ public sealed class tk2dSpriteAnimator
         if (!enabled || !Playing) return;
         int previous = CurrentFrame;
         clipTime += dt * ClipFps;
+        if (CurrentClip.wrapMode == tk2dSpriteAnimationClip.WrapMode.Once && clipTime >= CurrentClip.frames.Length)
+        {
+            shownFrame = CurrentClip.frames.Length - 1;
+            Playing = false;
+            if (sprite != null) sprite.SetSprite(CurrentClip.frames[shownFrame].spriteCollection, CurrentClip.frames[shownFrame].spriteId);
+            if (AnimationCompleted != null) AnimationCompleted(this, CurrentClip);
+            return;
+        }
         if (CurrentFrame == previous) return;
         shownFrame = CurrentFrame;
         if (sprite != null) sprite.SetSprite(CurrentClip.frames[shownFrame].spriteCollection, CurrentClip.frames[shownFrame].spriteId);
@@ -130,12 +147,16 @@ namespace EtgMultiplayer
         private AIActor clientMeduziIntroActor;
         private int clientMeduziIntroId;
         private readonly Dictionary<int, MeduziBodyReplay> meduziBodyReplays = new Dictionary<int, MeduziBodyReplay>();
+        private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        private readonly Dictionary<int, object> meduziPendingBody = new Dictionary<int, object>();
+        private readonly Dictionary<int, object> meduziUnderwaterSamples = new Dictionary<int, object>();
+        private readonly Dictionary<int, object> meduziUnitySamples = new Dictionary<int, object>();
         private bool hosting, clientBossIntro;
         private class BossFrame { public int id, flags; }
         private readonly HashSet<int> enemyBodyDiagReported = new HashSet<int>();
         private const string MeduziMuzzleGuid = "c367f00240a64d5d9f3c26484dc35833";
         private void LogBoth(string text) { }
-        private static int checks, failures;
+        private static int checks, failures, cases;
         private static void Check(bool value, string label) { checks++; if (!value) throw new Exception("FAIL " + label); }
         private static EnemyState State(bool boss, byte target, out tk2dBaseSprite sprite)
         {
@@ -194,6 +215,161 @@ namespace EtgMultiplayer
             Check(s.animator.clipTime == 28f && s.animator.shownFrame == 2, "root seek keeps existing PingPong direction");
             s.animator.UpdateAnimation(0.1f);
             Check(s.animator.CurrentFrame == 1 && s.animator.shownFrame == 1, "PingPong continues descending after correction");
+        }
+        private static EnemyState RootClipState(tk2dSpriteAnimationClip.WrapMode mode, int length,
+            int loopStart, float phase, byte target, out tk2dBaseSprite sprite)
+        {
+            EnemyState state = State(false, target, out sprite);
+            var collection = new tk2dSpriteCollectionData { spriteDefinitions = new object[length] };
+            var clip = state.animator.CurrentClip;
+            clip.wrapMode = mode;
+            clip.loopStart = loopStart;
+            clip.frames = Enumerable.Range(0, length).Select(index => new tk2dSpriteAnimationFrame
+                { spriteCollection = collection, spriteId = index }).ToArray();
+            state.animator.clipTime = phase;
+            state.animator.shownFrame = state.animator.CurrentFrame;
+            sprite.Collection = collection;
+            sprite.spriteId = state.animator.shownFrame;
+            return state;
+        }
+        private static void LoopBoundary(tk2dSpriteAnimationClip.WrapMode mode, bool reverse)
+        {
+            UnityEngine.Time.unscaledTime = 1f;
+            var plugin = new EtgMultiplayerPlugin(); tk2dBaseSprite sprite;
+            EnemyState state = RootClipState(mode, 8, 0, reverse ? 0.25f : 7.25f,
+                (byte)(reverse ? 7 : 0), out sprite);
+            state.animator.CurrentClip.name = "idle";
+            state.animator.CurrentClip.fps = state.animator.ClipFps = state.clipFps = 14f;
+            float phase = state.animator.clipTime;
+            int shown = state.animator.shownFrame;
+            float nudgeAt = state.replicaFrameNudgeAt;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(plugin.replicaFrameNudges == 0 && state.replicaFrameNudgeAt == nudgeAt,
+                mode + " adjacent endpoints do not consume correction or per-entity cooldown, reverse=" + reverse);
+            Check(state.animator.clipTime == phase && state.animator.shownFrame == shown,
+                mode + " adjacent endpoints retain fractional playback head and displayed frame");
+            state.animator.UpdateAnimation(0.0625f);
+            Check(state.animator.CurrentFrame == (reverse ? 1 : 0),
+                mode + " continues locally across the cycle boundary");
+        }
+        private static void LargeCircularDrift(bool section)
+        {
+            UnityEngine.Time.unscaledTime = 1f;
+            var plugin = new EtgMultiplayerPlugin(); tk2dBaseSprite sprite;
+            EnemyState state = RootClipState(section ? tk2dSpriteAnimationClip.WrapMode.LoopSection
+                : tk2dSpriteAnimationClip.WrapMode.Loop, section ? 24 : 16, section ? 8 : 0,
+                section ? 23.25f : 15.25f, (byte)(section ? 16 : 8), out sprite);
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(plugin.replicaFrameNudges == 1 && state.replicaFrameNudgeAt == 1f,
+                "seven-frame circular drift still consumes one correction");
+            Check(state.animator.clipTime == state.frameIndex && state.animator.shownFrame == state.frameIndex,
+                "large circular drift seeks head and displayed frame together");
+            state.animator.UpdateAnimation(0.125f);
+            Check(state.animator.CurrentFrame == state.frameIndex + 1 && state.animator.shownFrame == state.frameIndex + 1,
+                "large circular correction advances from the corrected head");
+        }
+        private static void LoopSectionBoundary(bool reverse)
+        {
+            UnityEngine.Time.unscaledTime = 1f;
+            var plugin = new EtgMultiplayerPlugin(); tk2dBaseSprite sprite;
+            EnemyState state = RootClipState(tk2dSpriteAnimationClip.WrapMode.LoopSection, 16, 8,
+                reverse ? 8.25f : 15.25f, (byte)(reverse ? 15 : 8), out sprite);
+            float phase = state.animator.clipTime;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(plugin.replicaFrameNudges == 0 && state.animator.clipTime == phase
+                && state.animator.shownFrame == (reverse ? 8 : 15),
+                "LoopSection suffix endpoints are adjacent, reverse=" + reverse);
+            state.animator.UpdateAnimation(0.125f);
+            Check(state.animator.CurrentFrame == (reverse ? 9 : 8), "LoopSection continues within its suffix");
+        }
+        private static void LoopSectionPrefix(bool reverse, bool bothPrefix)
+        {
+            UnityEngine.Time.unscaledTime = 1f;
+            var plugin = new EtgMultiplayerPlugin(); tk2dBaseSprite sprite;
+            EnemyState state = RootClipState(tk2dSpriteAnimationClip.WrapMode.LoopSection, 16,
+                bothPrefix ? 12 : 8, reverse ? 15.25f : 0.25f,
+                (byte)(bothPrefix ? 11 : reverse ? 0 : 15), out sprite);
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(plugin.replicaFrameNudges == 1 && state.animator.clipTime == state.frameIndex
+                && state.animator.shownFrame == state.frameIndex,
+                "LoopSection prefix remains linear, reverse=" + reverse + " bothPrefix=" + bothPrefix);
+            state.animator.UpdateAnimation(0.125f);
+            Check(state.animator.CurrentFrame == (bothPrefix ? 12 : reverse ? 1 : 8),
+                "LoopSection advances from the corrected prefix or suffix frame");
+        }
+        private static void LinearEndpoints(tk2dSpriteAnimationClip.WrapMode mode, bool reverse)
+        {
+            UnityEngine.Time.unscaledTime = 1f;
+            var plugin = new EtgMultiplayerPlugin(); tk2dBaseSprite sprite;
+            EnemyState state = RootClipState(mode, 8, 0, reverse ? 0.25f : 7.25f,
+                (byte)(reverse ? 7 : 0), out sprite);
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(plugin.replicaFrameNudges == 1 && state.animator.clipTime == state.frameIndex
+                && state.animator.shownFrame == state.frameIndex,
+                mode + " endpoints remain seven frames apart, reverse=" + reverse);
+            state.animator.UpdateAnimation(0.125f);
+            if (mode == tk2dSpriteAnimationClip.WrapMode.Once && reverse)
+                Check(!state.animator.Playing && state.animator.CurrentFrame == 8 && state.animator.shownFrame == 7,
+                    "Once reaches terminal clock while displaying its last frame without wrapping");
+            else Check(state.animator.CurrentFrame == (reverse ? 6 : 1), mode + " continues according to its non-loop clock");
+        }
+        private static void CircularThresholdsAndClocks()
+        {
+            UnityEngine.Time.unscaledTime = 1f;
+            var plugin = new EtgMultiplayerPlugin(); tk2dBaseSprite firstSprite, secondSprite;
+            EnemyState first = RootClipState(tk2dSpriteAnimationClip.WrapMode.Loop, 24, 0, 0.25f, 18, out firstSprite);
+            EnemyState second = RootClipState(tk2dSpriteAnimationClip.WrapMode.Loop, 24, 0, 0.25f, 17, out secondSprite);
+            second.replicaFrameNudgeAt = 0.75f;
+            plugin.ApplyEnemyBodyFrame(1, first, firstSprite);
+            Check(plugin.replicaFrameNudges == 0 && first.animator.clipTime == 0.25f
+                && first.replicaFrameNudgeAt == -1000f, "circular drift exactly six is tolerated without consuming cooldown");
+            first.frameIndex = 17;
+            plugin.ApplyEnemyBodyFrame(1, first, firstSprite);
+            Check(plugin.replicaFrameNudges == 1 && first.animator.shownFrame == 17
+                && first.replicaFrameNudgeAt == 1f, "circular drift seven corrects at the unchanged threshold");
+            first.frameIndex = 10;
+            UnityEngine.Time.unscaledTime = 1.499f;
+            plugin.ApplyEnemyBodyFrame(1, first, firstSprite);
+            Check(first.animator.shownFrame == 17 && first.replicaFrameNudgeAt == 1f,
+                "first entity cannot correct again after only 0.499 seconds");
+            plugin.ApplyEnemyBodyFrame(2, second, secondSprite);
+            Check(plugin.replicaFrameNudges == 2 && second.animator.shownFrame == 17
+                && second.replicaFrameNudgeAt == 1.499f, "second entity uses its own eligible cooldown during the first entity's throttle");
+            UnityEngine.Time.unscaledTime = 1.5f;
+            plugin.ApplyEnemyBodyFrame(1, first, firstSprite);
+            Check(plugin.replicaFrameNudges == 3 && first.animator.shownFrame == 10
+                && first.replicaFrameNudgeAt == 1.5f && second.replicaFrameNudgeAt == 1.499f,
+                "first entity corrects exactly at 0.5 seconds despite the other entity's recent correction");
+            first.frameIndex = 4;
+            UnityEngine.Time.unscaledTime = 2f;
+            plugin.ApplyEnemyBodyFrame(1, first, firstSprite);
+            Check(plugin.replicaFrameNudges == 3 && first.animator.shownFrame == 10
+                && first.replicaFrameNudgeAt == 1.5f, "eligible cooldown still does not permit a six-frame correction");
+        }
+        private static void FrozenCircularBoundary(bool reverse)
+        {
+            UnityEngine.Time.unscaledTime = 1f;
+            var plugin = new EtgMultiplayerPlugin(); tk2dBaseSprite sprite;
+            EnemyState state = RootClipState(tk2dSpriteAnimationClip.WrapMode.Loop, 8, 0,
+                reverse ? 0.25f : 7.25f, (byte)(reverse ? 7 : 0), out sprite);
+            state.replicaFrameNudgeAt = 1f;
+            state.clipFps = 0.001f;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(state.animator.clipTime == state.frameIndex && state.animator.shownFrame == state.frameIndex
+                && state.animator.ClipFps == 0.001f && plugin.replicaFrameNudges == 0,
+                "entering freeze aligns adjacent circular frames despite the cooldown, reverse=" + reverse);
+            state.animator.UpdateAnimation(0.25f);
+            float frozenPhase = state.animator.clipTime;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(frozenPhase > state.frameIndex && state.animator.clipTime == frozenPhase
+                && state.replicaFrameNudgeAt == 1f, "steady freeze retains fractional clock and nudge timestamp");
+            state.clipFps = 10f;
+            plugin.ApplyEnemyBodyFrame(1, state, sprite);
+            Check(state.animator.clipTime == frozenPhase && state.animator.ClipFps == 10f,
+                "thaw restores rate without resetting the frozen playback phase");
+            state.animator.UpdateAnimation(0.125f);
+            Check(state.animator.CurrentFrame == (reverse ? 0 : 1) && state.animator.Playing,
+                "thawed loop advances normally through the endpoint");
         }
         private static void GunNutRate()
         {
@@ -278,6 +454,7 @@ namespace EtgMultiplayer
             Check(sprite.spriteId == 2 && !state.animator.enabled && !state.actor.aiAnimator.enabled,
                 "ended action returns body to snapshots without a late idle write");
             plugin.clientMeduziIntroStarted = true;
+            plugin.clientMeduziIntroId = 1;
             state.animator.enabled = true;
             state.animator.CurrentClip.name = "intro";
             sprite.spriteId = 9;
@@ -459,6 +636,7 @@ namespace EtgMultiplayer
         {
             var plugin = new EtgMultiplayerPlugin { clientBossIntro = true }; tk2dBaseSprite sprite;
             EnemyState state = State(true, 0, out sprite);
+            plugin.enemyStates[4] = state;
             state.actor.intro = new MeduziIntroDoer();
             var animator = state.animator;
             animator.MuteAudio = originalMute;
@@ -485,11 +663,32 @@ namespace EtgMultiplayer
             Check(animator.MuteAudio == originalMute && !plugin.clientMeduziIntroStarted, exit + " restores prior mute");
         }
         private static void Run(string name, Action action)
-        { try { action(); Console.WriteLine("PASS " + name); } catch (Exception e) { failures++; Console.WriteLine(e.Message); } }
+        { cases++; try { action(); Console.WriteLine("PASS " + name); } catch (Exception e) { failures++; Console.WriteLine(e.Message); } }
         public static int Main()
         {
+            Console.WriteLine("BOUNDARY extracted ApplyEnemyBodyFrame, Seek and Drift; Unity animator clock and rendering are CLR models; no native or WINDOW evidence.");
             Run("corrected-clock", CorrectHead); Run("per-entity-clocks", IndependentClocks); Run("unchanged-branches", ExistingBranches);
             Run("pingpong-direction", PingPongDirection);
+            foreach (var mode in new[] { tk2dSpriteAnimationClip.WrapMode.Loop, tk2dSpriteAnimationClip.WrapMode.RandomLoop })
+            {
+                Run(mode + "-last-to-first", delegate { LoopBoundary(mode, false); });
+                Run(mode + "-first-to-last", delegate { LoopBoundary(mode, true); });
+            }
+            Run("loop-large-circular-drift", delegate { LargeCircularDrift(false); });
+            Run("section-large-circular-drift", delegate { LargeCircularDrift(true); });
+            Run("section-suffix-last-to-first", delegate { LoopSectionBoundary(false); });
+            Run("section-suffix-first-to-last", delegate { LoopSectionBoundary(true); });
+            Run("section-prefix-to-suffix", delegate { LoopSectionPrefix(false, false); });
+            Run("section-suffix-to-prefix", delegate { LoopSectionPrefix(true, false); });
+            Run("section-prefix-is-linear", delegate { LoopSectionPrefix(false, true); });
+            foreach (var mode in new[] { tk2dSpriteAnimationClip.WrapMode.Once, tk2dSpriteAnimationClip.WrapMode.PingPong })
+            {
+                Run(mode + "-last-to-first", delegate { LinearEndpoints(mode, false); });
+                Run(mode + "-first-to-last", delegate { LinearEndpoints(mode, true); });
+            }
+            Run("circular-thresholds-and-independent-clocks", CircularThresholdsAndClocks);
+            Run("frozen-loop-last-to-first", delegate { FrozenCircularBoundary(false); });
+            Run("frozen-loop-first-to-last", delegate { FrozenCircularBoundary(true); });
             Run("meduzi-dedicated-ownership", MeduziOwnership);
             Run("root-events", RootEvents);
             Run("first-spawn-outline", delegate { FirstSpawnOutline(true); });
@@ -500,7 +699,7 @@ namespace EtgMultiplayer
             Run("gunnut-rate", GunNutRate);
             Run("frozen-spawn-outline", FrozenSpawnOutline);
             Run("Cubulead rewind", CubuleadRewind); Run("Meduzi intro audio", MeduziIntroAudio);
-            Console.WriteLine("BODY_ANIMATION_CLOCK cases=15 checks=" + checks + " failures=" + failures);
+            Console.WriteLine("BODY_ANIMATION_CLOCK cases=" + cases + " checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }
     }

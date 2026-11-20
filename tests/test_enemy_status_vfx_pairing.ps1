@@ -186,7 +186,15 @@ if ($PrepareOnly) {
         'ApplyPendingEnemyStatus','TickPendingEnemyStatus','ResetEnemyStatusState')) {
         $pieces.Add((One-Method $root $name).ToString())
     }
+    foreach ($name in @('RestoreEnemyFlash', 'AddEnemyFlashSprite')) {
+        if ($status -match ('\b' + $name + '\(')) { $pieces.Add((One-Method $root $name).ToString()) }
+    }
     $pieces.Add('} }')
+    if ($status.Contains('ProjectileWire.WriteUInt32(packet, off + 8')) {
+        $wireRoot = Parse-Source ([IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerProjectileWire.cs')))
+        foreach ($using in $wireRoot.Usings) { $pieces.Insert(0, $using.ToString()) }
+        foreach ($member in $wireRoot.Members) { $pieces.Add($member.ToString()) }
+    }
     $prepared = $pieces -join "`n"
     $null = Parse-Source $prepared
     $preparedPath = Join-Path $OutputDirectory 'PreparedEnemyStatusVfxPairing.cs'

@@ -41,8 +41,9 @@ $boundary
 public class GameObject { public bool activeInHierarchy=true; }
 public struct Vector3 { public float x,y,z; }
 public class Transform { public GameObject gameObject=new GameObject(); public Vector3 localPosition,localScale,localEulerAngles; }
-public class Renderer { public bool enabled=true; }
-public class tk2dBaseSprite { public bool FlipX; public Renderer renderer=new Renderer(); public GameObject gameObject=new GameObject(); }
+public class Material { public bool HasProperty(string name){return false;} public float GetFloat(string name){return 0f;} }
+public class Renderer { public bool enabled=true; public Material sharedMaterial; }
+public class tk2dBaseSprite { public enum SpriteMaterialOverrideMode { NONE, OVERRIDE_MATERIAL_SIMPLE, OVERRIDE_MATERIAL_COMPLEX } public bool FlipX,usesOverrideMaterial; public float HeightOffGround; public Renderer renderer=new Renderer(); public GameObject gameObject=new GameObject(); }
 public class Library { public tk2dSpriteAnimationClip[] clips; }
 public class Time { public static float unscaledTime; }
 public class AnimBase { public tk2dSpriteAnimator spriteAnimator; }

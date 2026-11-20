@@ -31,6 +31,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, byte> enemyFormSentState = new Dictionary<int, byte>();
         private readonly Dictionary<int, byte> enemyFormSentFlags = new Dictionary<int, byte>();
         private readonly Dictionary<int, byte> enemyFormSeq = new Dictionary<int, byte>();
+        private readonly Dictionary<int, byte> enemyFormSeqSeen = new Dictionary<int, byte>();
         private readonly List<int> enemyFormScratchIds = new List<int>();
         private readonly HashSet<int> enemyFormSkipped = new HashSet<int>();
         private float enemyFormNextAt;
@@ -57,7 +58,6 @@ namespace EtgMultiplayer
 
         private void EnemyFormTrace(string line)
         {
-            if (!EnemyFormTraceAll() && enemyFormTraceLines >= 512) return;
             enemyFormTraceLines++;
             LogBoth("[enemy-form] " + line);
         }
@@ -309,9 +309,10 @@ namespace EtgMultiplayer
                 enemyFormSentAdapter[id] = adapter;
                 enemyFormSentState[id] = formState;
                 enemyFormSentFlags[id] = flags;
-                EnemyFormTrace("tx id=" + id + " guid=" + EnemyFormGuid(state.actor)
-                    + " adapter=" + EnemyFormWire.AdapterName(adapter) + "(" + adapter + ")"
-                    + " state=" + formState + " flags=" + flags + " seq=" + seq + " tc=" + EnemyFormClock());
+                if (EnemyFormTraceAll() || enemyFormTraceLines < 512)
+                    EnemyFormTrace("tx id=" + id + " guid=" + EnemyFormGuid(state.actor)
+                        + " adapter=" + EnemyFormWire.AdapterName(adapter) + "(" + adapter + ")"
+                        + " state=" + formState + " flags=" + flags + " seq=" + seq + " tc=" + EnemyFormClock());
                 EnemyFormWire.Record record = new EnemyFormWire.Record();
                 record.id = (ushort)id;
                 record.adapter = adapter;
@@ -362,6 +363,13 @@ namespace EtgMultiplayer
                     enemyFormUnknown++;
                     continue;
                 }
+                byte previous;
+                if (enemyFormSeqSeen.TryGetValue(record.id, out previous))
+                {
+                    int delta = record.seq - previous;
+                    if (delta < 0) delta += 255;
+                    if (delta > 127) continue;
+                }
                 ApplyEnemyForm(state.actor, record);
             }
         }
@@ -382,12 +390,14 @@ namespace EtgMultiplayer
                 // 原生那段只在跑 AI 的那一端发生过，客机副本从来没有；见 `EtgMultiplayerEnemyFormKeybullet.cs`。
                 ApplyKeybulletFade(actor, record.adapter, record.state);
                 enemyFormApplied++;
-                EnemyFormTrace("rx id=" + record.id + " guid=" + EnemyFormGuid(actor)
-                    + " adapter=" + EnemyFormWire.AdapterName(record.adapter) + "(" + record.adapter + ")"
-                    + " state=" + record.state + " flags=" + record.flags + " seq=" + record.seq
-                    + " gone=" + (actor.IsGone ? 1 : 0)
-                    + " collides=" + (actor.specRigidbody != null && actor.specRigidbody.CollideWithOthers ? 1 : 0)
-                    + " tc=" + EnemyFormClock());
+                enemyFormSeqSeen[record.id] = record.seq;
+                if (EnemyFormTraceAll() || enemyFormTraceLines < 512)
+                    EnemyFormTrace("rx id=" + record.id + " guid=" + EnemyFormGuid(actor)
+                        + " adapter=" + EnemyFormWire.AdapterName(record.adapter) + "(" + record.adapter + ")"
+                        + " state=" + record.state + " flags=" + record.flags + " seq=" + record.seq
+                        + " gone=" + (actor.IsGone ? 1 : 0)
+                        + " collides=" + (actor.specRigidbody != null && actor.specRigidbody.CollideWithOthers ? 1 : 0)
+                        + " tc=" + EnemyFormClock());
             }
             catch (Exception error)
             {
@@ -439,6 +449,7 @@ namespace EtgMultiplayer
             enemyFormSentState.Clear();
             enemyFormSentFlags.Clear();
             enemyFormSeq.Clear();
+            enemyFormSeqSeen.Clear();
             enemyFormScratchIds.Clear();
             enemyFormSkipped.Clear();
             enemyFormNextAt = 0f;

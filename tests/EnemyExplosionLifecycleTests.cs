@@ -174,7 +174,7 @@ namespace UnityEngine
         public static float Max(float a, float b) { return a > b ? a : b; }
         public static float Clamp(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
     }
-    public static class Time { public static float unscaledTime; }
+    public static class Time { public static float unscaledTime; public static int frameCount; }
     public static class LayerMask { public static int NameToLayer(string layerName) { return 31; } }
     public static class LayerExtensions
     {
@@ -186,6 +186,7 @@ namespace UnityEngine
     }
 }
 
+public static class BraveTime { public static float ScaledTimeSinceStartup; }
 public class ExplosionData { public GameObject effect; }
 public class ExplodeOnDeath : UnityEngine.MonoBehaviour
 {
@@ -410,6 +411,7 @@ namespace EtgMultiplayer
             Switch(client);
             SetClientRoom(4, 5);
             Time.unscaledTime = 100f;
+            BraveTime.ScaledTimeSinceStartup = 100f;
 
             byte[] blastPacket = host.broadcast[0];
             client.HandleEnemyExplosionVisual(blastPacket);
@@ -469,6 +471,7 @@ namespace EtgMultiplayer
             Check(warningFrame.Kind == EnemyExplosionWire.Warning && warningFrame.Fps == 40f, "warning kind and fps parity");
             Switch(client);
             Time.unscaledTime = 200f;
+            BraveTime.ScaledTimeSinceStartup = 200f;
             client.HandleEnemyExplosionVisual(host.broadcast[2]);
             Check(client.explosionViews.Count == 3, "receiver created the warning view");
             ExplosionView warningView;

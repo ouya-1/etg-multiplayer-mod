@@ -105,7 +105,8 @@ namespace EtgMultiplayer
                         if (explosionSoundErrors <= 8) LogBoth("native explosion default sound failed: " + error);
                     }
                 }
-                if (!IsClient || !sessionStarted || !CanCreateEnemyDummies() || view.go == null || now >= view.expires
+                if (!IsClient || !sessionStarted || !CanCreateEnemyDummies() || view.go == null
+                    || BraveTime.ScaledTimeSinceStartup >= view.expires
                     || room == null || room.area.basePosition.x != view.roomX || room.area.basePosition.y != view.roomY)
                     DestroyExplosionView(id);
             }
@@ -247,7 +248,7 @@ namespace EtgMultiplayer
             GameObject staging = new GameObject("EtgmExplosion_" + frame.Sequence);
             staging.SetActive(false);
             ExplosionView view = new ExplosionView { go = staging, roomX = frame.RoomX,
-                roomY = frame.RoomY, expires = Time.unscaledTime + 6f };
+                roomY = frame.RoomY, expires = BraveTime.ScaledTimeSinceStartup + 6f };
             explosionViews[frame.Sequence] = view;
             GameObject go = UnityEngine.Object.Instantiate(prefab, new Vector3(frame.X, frame.Y, frame.Z),
                 Quaternion.Euler(0, 0, frame.Angle), staging.transform);
@@ -279,7 +280,7 @@ namespace EtgMultiplayer
                 animator.Play(animator.DefaultClip, age, fps, true);
                 float remaining = animator.DefaultClip.frames.Length / Mathf.Max(0.01f, fps) - age;
                 if (frame.Kind == EnemyExplosionWire.Warning)
-                    view.expires = Time.unscaledTime + Mathf.Clamp(remaining + 0.15f, 0.05f, 6f);
+                    view.expires = BraveTime.ScaledTimeSinceStartup + Mathf.Clamp(remaining + 0.15f, 0.05f, 6f);
             }
             if (frame.Kind != EnemyExplosionWire.Warning && frame.Kind != EnemyExplosionWire.MechDeath)
             {

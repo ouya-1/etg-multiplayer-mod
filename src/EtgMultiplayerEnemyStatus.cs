@@ -22,7 +22,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const byte MsgEnemyStatus = 0x8B;
-        private const int EnemyStatusRecordSize = 8; // (ushort id, byte flags, r, g, b, a, byte flashSeq)
+        private const int EnemyStatusRecordSize = 12;
         private const float EnemyStatusSendInterval = 0.1f;
         // 有状态在身时的采样间隔：受击闪光只有 0.04 秒宽（见 `TickEnemyStatus` 的说明）。
         private const float EnemyStatusFastInterval = 0.017f;
@@ -86,11 +86,17 @@ namespace EtgMultiplayer
             public byte seq;          // 权威端：这一具已经闪了几次（回绕）
             public float elapsed = -1f; // 接收端游戏时间进度；负值为未播放/已结束。
             public bool firstFrame;
+            public readonly List<Material> materials = new List<Material>();
+            public readonly List<Material> outlines = new List<Material>();
+            public readonly List<Color> outlineColors = new List<Color>();
+            public readonly List<Material> clampedMaterials = new List<Material>();
         }
 
         private readonly Dictionary<int, EnemyFlashState> enemyFlashByEntity =
             new Dictionary<int, EnemyFlashState>();
         private readonly Dictionary<int, byte> enemyFlashSeqSeen = new Dictionary<int, byte>();
+        private readonly Dictionary<int, uint> enemyStatusSequenceSeen = new Dictionary<int, uint>();
+        private uint enemyStatusSequence;
 
         private readonly Dictionary<int, EnemyStatusSample> enemyStatusLastSent =
             new Dictionary<int, EnemyStatusSample>();
@@ -173,7 +179,7 @@ namespace EtgMultiplayer
                 // 客户端也要在这里走一拍：待定记录会过期（实体一直没来），闪光时间线按本端帧跑。
                 TickPendingEnemyStatus(dt);
                 // 燃烧中持续冒的火星/火苗（原生 `EffectTick` 的可见那一半，见 `TickBurningSparks`）。
-                TickBurningSparks(dt);
+                TickBurningSparks(BraveTime.DeltaTime);
                 TickEnemyFlash(dt);
                 foreach (KeyValuePair<int, EnemyStatusVfx> pair in enemyStatusVfxByEntity)
                 {
@@ -281,6 +287,8 @@ namespace EtgMultiplayer
                     // 序号只在权威端由 `HealthHaver.FlashOnHit` 的 prefix 递增（见 `NoteEnemyFlash`），
                     // 所以"闪了几次"是原生事实，不是采样猜出来的。
                     packet[off + 7] = flashSeq;
+                    if (++enemyStatusSequence == 0) enemyStatusSequence++;
+                    ProjectileWire.WriteUInt32(packet, off + 8, enemyStatusSequence);
                     count++;
                     if (count >= maxRecords)
                     {
@@ -307,6 +315,13 @@ namespace EtgMultiplayer
             enemyStatusSent += count;
         }
 
+        private static bool ValidEnemyStatusPacket(byte[] data)
+        {
+            return data != null && data.Length >= 8 && BitConverter.ToUInt32(data, 0) == WireProtocol.Magic
+                && data[4] == MsgEnemyStatus && data[6] <= 60 && data[7] == ProtocolRevision
+                && data.Length == 8 + data[6] * EnemyStatusRecordSize;
+        }
+
         // 接收端：按**同一个原生入口**登记/注销覆盖色——原生 `ApplyEffect` 做的就是
         // `RegisterOverrideColor(TintColor, effectIdentifier)`，`RemoveEffect` 做的是
         // `DeregisterOverrideColor(effectIdentifier)`，这里一字不差地照做，只是不跑 effect 本身。
@@ -322,7 +337,11 @@ namespace EtgMultiplayer
                 Color tint = new Color(data[off + 3] / 255f, data[off + 4] / 255f,
                     data[off + 5] / 255f, data[off + 6] / 255f);
                 byte flashSeq = data[off + 7];
+                uint sequence = BitConverter.ToUInt32(data, off + 8);
                 enemyStatusReceived++;
+                uint seen;
+                if (enemyStatusSequenceSeen.TryGetValue(id, out seen)
+                    && unchecked((int)(sequence - seen)) <= 0) continue;
                 EnemyState state;
                 AIActor actor = null;
                 if (enemyStates.TryGetValue(id, out state)) actor = state.actor;
@@ -332,8 +351,11 @@ namespace EtgMultiplayer
                     // 3 条）。**先存下来**，等镜像建出来再落上去：直接丢的话，颜色不再变化的
                     // 稳态状态在这一端就永远不显示（上一版就是直接丢，计数 `miss=3`）。
                     DeferEnemyStatus(id, flags, tint, flashSeq);
+                    if (enemyStatusPending.ContainsKey(id)) enemyStatusSequenceSeen[id] = sequence;
                     continue;
                 }
+                enemyStatusSequenceSeen[id] = sequence;
+                enemyStatusPending.Remove(id);
                 // 闪光序号变了就按**原生时间线**在本地闪一下：0.04 秒里由本端的帧把材质拉到白，
                 // 到点再放回稳态色。这样闪的时长不受采样时点影响（§11.82 第 8 节那条未决项）。
                 ReceiveEnemyFlashSequence(id, flashSeq);
@@ -415,23 +437,27 @@ namespace EtgMultiplayer
                     continue;
                 }
                 if (kv.Value.elapsed < 0f) continue; // 权威端那份只有计数，没有时间线
-                if (kv.Value.firstFrame) kv.Value.firstFrame = false;
+                if (kv.Value.firstFrame)
+                {
+                    if (kv.Value.materials.Count != 0) RestoreEnemyFlash(actor, kv.Value);
+                    kv.Value.firstFrame = false;
+                    actor.OverrideColorOverridden = true;
+                    List<tk2dBaseSprite> bodies = actor.healthHaver.bodySprites;
+                    for (int index = -1; index < bodies.Count; index++)
+                        AddEnemyFlashSprite(actor, kv.Value, index < 0 ? actor.sprite : bodies[index], false);
+                }
                 else kv.Value.elapsed += BraveTime.DeltaTime;
                 if (kv.Value.elapsed < EnemyFlashSeconds)
                 {
                     try
                     {
-                        tk2dBaseSprite sprite = actor.sprite;
-                        if (sprite != null && sprite.renderer != null)
-                        {
-                            Material material = sprite.renderer.material;
-                            if (material != null && material.HasProperty("_OverrideColor"))
-                            {
-                                float t = 1f - kv.Value.elapsed / EnemyFlashSeconds;
+                        float t = 1f - kv.Value.elapsed / EnemyFlashSeconds;
+                        foreach (Material material in kv.Value.materials)
+                            if (material != null)
                                 material.SetColor("_OverrideColor", Color.Lerp(actor.CurrentOverrideColor, Color.white, t));
-                                sprite.usesOverrideMaterial = true;
-                            }
-                        }
+                        for (int index = 0; index < kv.Value.outlines.Count; index++)
+                            if (kv.Value.outlines[index] != null)
+                                kv.Value.outlines[index].SetColor("_OverrideColor", Color.Lerp(kv.Value.outlineColors[index], Color.white, t));
                     }
                     catch (Exception) { }
                     continue;
@@ -439,13 +465,7 @@ namespace EtgMultiplayer
                 kv.Value.elapsed = -1f;
                 try
                 {
-                    tk2dBaseSprite sprite = actor.sprite;
-                    if (sprite != null && sprite.renderer != null)
-                    {
-                        Material material = sprite.renderer.material;
-                        if (material != null && material.HasProperty("_OverrideColor"))
-                            material.SetColor("_OverrideColor", actor.CurrentOverrideColor);
-                    }
+                    RestoreEnemyFlash(actor, kv.Value);
                 }
                 catch (Exception) { }
                 enemyStatusFlashFinished++;
@@ -455,6 +475,91 @@ namespace EtgMultiplayer
                 enemyFlashByEntity.Remove(enemyStatusFlashScratch[i]);
                 enemyFlashSeqSeen.Remove(enemyStatusFlashScratch[i]);
             }
+        }
+
+        private static void AddEnemyFlashSprite(AIActor actor, EnemyFlashState flash, tk2dBaseSprite sprite, bool registered)
+        {
+            if (sprite == null || sprite.renderer == null) return;
+            Material material = sprite.renderer.material;
+            if (material == null || flash.materials.Contains(material)) return;
+            if (sprite == actor.sprite || (registered && material.HasProperty("_OverrideColor")))
+                sprite.usesOverrideMaterial = true;
+            flash.materials.Add(material);
+            if (material.IsKeywordEnabled("BRIGHTNESS_CLAMP_ON"))
+            {
+                material.DisableKeyword("BRIGHTNESS_CLAMP_ON");
+                material.EnableKeyword("BRIGHTNESS_CLAMP_OFF");
+                flash.clampedMaterials.Add(material);
+            }
+            float progress = 1f - flash.elapsed / EnemyFlashSeconds;
+            if (registered) material.SetColor("_OverrideColor", Color.Lerp(actor.CurrentOverrideColor, Color.white, progress));
+            tk2dSprite[] outlines = SpriteOutlineManager.GetOutlineSprites(sprite);
+            for (int index = 0; index < outlines.Length; index++)
+            {
+                tk2dSprite outline = outlines[index];
+                if (outline == null || outline.renderer == null) continue;
+                Material outlineMaterial = outline.renderer.material;
+                if (outlineMaterial == null || flash.outlines.Contains(outlineMaterial)) continue;
+                Color source = outlineMaterial.GetColor("_OverrideColor");
+                flash.outlines.Add(outlineMaterial);
+                flash.outlineColors.Add(source);
+                if (registered) outlineMaterial.SetColor("_OverrideColor", Color.Lerp(source, Color.white, progress));
+            }
+        }
+
+        private void SyncRegisteredEnemyStatusBodies(AIActor actor)
+        {
+            if (!actor.OverrideColorOverridden)
+            {
+                SyncMirrorOverrideMaterial(actor);
+                return;
+            }
+            foreach (KeyValuePair<int, EnemyFlashState> pair in enemyFlashByEntity)
+            {
+                EnemyState state;
+                if (pair.Value.elapsed < 0f || !enemyStates.TryGetValue(pair.Key, out state) || state.actor != actor) continue;
+                foreach (tk2dBaseSprite sprite in actor.healthHaver.bodySprites)
+                    AddEnemyFlashSprite(actor, pair.Value, sprite, true);
+                return;
+            }
+        }
+
+        private void DropEnemyFlash(int id, AIActor actor)
+        {
+            EnemyFlashState flash;
+            if (enemyFlashByEntity.TryGetValue(id, out flash) && flash.elapsed >= 0f && actor != null)
+                RestoreEnemyFlash(actor, flash);
+            enemyFlashByEntity.Remove(id);
+            enemyFlashSeqSeen.Remove(id);
+        }
+
+        private static void RestoreEnemyFlash(AIActor actor, EnemyFlashState flash)
+        {
+            foreach (Material material in flash.materials)
+                if (material != null) material.SetColor("_OverrideColor", actor.CurrentOverrideColor);
+            List<tk2dBaseSprite> bodies = actor.healthHaver.bodySprites;
+            for (int index = -1; index < bodies.Count; index++)
+            {
+                tk2dBaseSprite sprite = index < 0 ? actor.sprite : bodies[index];
+                if (index >= 0 && sprite == actor.sprite) continue;
+                if (sprite == null || sprite.renderer == null) continue;
+                Material material = sprite.renderer.material;
+                if (material != null && material.HasProperty("_OverrideColor") && !flash.materials.Contains(material))
+                    material.SetColor("_OverrideColor", actor.CurrentOverrideColor);
+            }
+            for (int index = 0; index < flash.outlines.Count; index++)
+                if (flash.outlines[index] != null) flash.outlines[index].SetColor("_OverrideColor", flash.outlineColors[index]);
+            foreach (Material material in flash.clampedMaterials)
+                if (material != null)
+                {
+                    material.DisableKeyword("BRIGHTNESS_CLAMP_OFF");
+                    material.EnableKeyword("BRIGHTNESS_CLAMP_ON");
+                }
+            flash.materials.Clear();
+            flash.outlines.Clear();
+            flash.outlineColors.Clear();
+            flash.clampedMaterials.Clear();
+            actor.OverrideColorOverridden = false;
         }
 
         // 把一条状态记录落到某一端的镜像上：只动原生覆盖色栈，不跑 effect。
@@ -499,11 +604,6 @@ namespace EtgMultiplayer
                     }
                 }
             }
-            // 原生 `OnOverrideColorsChanged` 只往 `healthHaver.bodySprites` 上写颜色，而镜像敌人的
-            // 那份列表是**空的**：登记身体精灵的 `AIAnimator.Start()`（`decompiled/AIAnimator.cs:370`）
-            // 在镜像上永远不会跑——`HandleEnemySpawn` 实例化之后立刻把所有 MonoBehaviour 关掉了。
-            // 所以这里照原生同一处写法的另一半，把当前覆盖色落到这具镜像自己的精灵材质上：
-            // 不改任何游戏状态，只是让客户端画面显示权威端已经在显示的那个颜色。
             SyncMirrorOverrideMaterial(actor);
             // R10/R11（用户报告「怪物死亡的粒子特效在非主机端不渲染」）：状态效果**自己挂在身上**的
             // VFX（`GameActorEffect.OverheadVFX`）也是同一条道理——接收端不跑 effect，所以它从来没被
@@ -899,6 +999,14 @@ namespace EtgMultiplayer
             enemyStatusPendingTimer = 0f;
             enemyStatusLastSent.Clear();
             enemyStatusRefreshTimer = 0f;
+            enemyStatusSequence = 0;
+            enemyStatusSequenceSeen.Clear();
+            foreach (KeyValuePair<int, EnemyFlashState> pair in enemyFlashByEntity)
+            {
+                EnemyState state;
+                if (pair.Value.elapsed >= 0f && enemyStates.TryGetValue(pair.Key, out state) && state.actor != null)
+                    RestoreEnemyFlash(state.actor, pair.Value);
+            }
             enemyFlashByEntity.Clear();
             enemyFlashSeqSeen.Clear();
             // 状态 VFX 是本端建出来的对象，换层/复位时必须自己收掉（不能留给下一层）。
@@ -915,15 +1023,20 @@ namespace EtgMultiplayer
         // 再把 `CurrentOverrideColor`（原生覆盖色栈顶）写进 `_OverrideColor`。
         private void SyncMirrorOverrideMaterial(AIActor actor)
         {
-            if (actor == null) return;
+            if (actor == null || actor.OverrideColorOverridden) return;
             try
             {
-                tk2dBaseSprite sprite = actor.sprite;
-                if (sprite == null || sprite.renderer == null) return;
-                Material material = sprite.renderer.material;
-                if (material == null || !material.HasProperty("_OverrideColor")) return;
-                sprite.usesOverrideMaterial = true;
-                material.SetColor("_OverrideColor", actor.CurrentOverrideColor);
+                List<tk2dBaseSprite> bodies = actor.healthHaver.bodySprites;
+                for (int index = -1; index < bodies.Count; index++)
+                {
+                    tk2dBaseSprite sprite = index < 0 ? actor.sprite : bodies[index];
+                    if (index >= 0 && sprite == actor.sprite) continue;
+                    if (sprite == null || sprite.renderer == null) continue;
+                    Material material = sprite.renderer.material;
+                    if (material == null || !material.HasProperty("_OverrideColor")) continue;
+                    sprite.usesOverrideMaterial = true;
+                    material.SetColor("_OverrideColor", actor.CurrentOverrideColor);
+                }
                 enemyStatusSyncs++;
             }
             catch (Exception) { enemyStatusFailed++; }

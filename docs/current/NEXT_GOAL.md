@@ -4,11 +4,11 @@
 
 v0.325.0双包测试版已发，Release12/PR1286、#1285；compat325/wire255，含新原生桥及321以来合入。544源与桥编译通过，实际下载及独立Verify443通过；全程观测草稿后公开。正式271不变、实机未验。[说明](RELEASE-v0.325.0.md)。
 
-当前接续：[Steam卡顿源码审查](steam-stutter-audit-20261120.md)，PR1284已合、#1273–#1283按源码口径关票并随325发行；实机未验、未部署，性能总表开放。全量目标保留，小怪/Boss优先，#21/#389暂缓。
+当前接续：[敌怪动画复核](enemy-animation-audit-20261114.md)，10票限定修复；编码PR1294已合关#1292，其余9票compat326组合545源编译及独核完成，待PR。实机未验。BeamHold/爆炸包龄初相位缺口保留；#21/#389暂缓。
 
 [开放票复核](open-issue-review-20261120.md)：PR1272已合关11票，原39票保留；compat324修敌弹、壁链、事件退休与图标材质，原未验/失败保留。
 
-[五项反馈](player-five-sync-audit-20261119.md)已PR1269/1271合关；[敌怪动画](enemy-animation-audit-20261114.md)三票已PR1253–1255合关，原缺证保留。
+[五项反馈](player-five-sync-audit-20261119.md)已PR1269/1271合关；旧动画PR1253–1255已合，原缺证保留。
 
 [丢弃共享审查](player-drop-sharing-audit-20261117.md)12票已PR合关；存心2/3、撤回UNKNOWN、原生入坑及清理BLOCKED保留。[#712](issue712-personal-loot-audit-20261117.md)。
 

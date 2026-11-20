@@ -75,7 +75,11 @@ namespace EtgMultiplayer
         private static tk2dBaseSprite FindMeduziCrawl(AIActor actor)
         {
             if (actor == null || actor.EnemyGuid != "c367f00240a64d5d9f3c26484dc35833") return null;
-            List<MeduziUnderwaterBehavior> behaviors = FindMeduziUnderwaters(actor);
+            return FindMeduziCrawl(FindMeduziUnderwaters(actor));
+        }
+
+        private static tk2dBaseSprite FindMeduziCrawl(List<MeduziUnderwaterBehavior> behaviors)
+        {
             tk2dBaseSprite result = null;
             for (int i = 0; i < behaviors.Count; i++)
             {
@@ -108,7 +112,7 @@ namespace EtgMultiplayer
                         + " isGroup=" + (behavior is IAttackBehaviorGroup) + " isUnderwater=" + (behavior is MeduziUnderwaterBehavior)
                         + " field=" + (field != null ? 1 : 0) + " list=" + (children != null ? children.Count : -1));
                 }
-            tk2dBaseSprite crawl = FindMeduziCrawl(actor);
+            tk2dBaseSprite crawl = FindMeduziCrawl(underwaters);
             MeduziUnderwaterBehavior underwater = null;
             bool active = false;
             for (int i = 0; i < underwaters.Count; i++)
@@ -177,10 +181,10 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(crawl != null ? crawl.transform.eulerAngles.z : 0f), 0, packet, 24, 4);
             TraceMeduziVisualBody(id, actor);
             BroadcastWorldPacket(packet);
-            string key = flags + ":" + state + ":" + (crawlVisible ? crawl.spriteId : -1) + ":" + shadow.ToString("F2");
             byte old;
             if (meduziProbeLogged.Add(id) || meduziLastCapturedFlags.TryGetValue(id, out old) && old != state)
             {
+                string key = flags + ":" + state + ":" + (crawlVisible ? crawl.spriteId : -1) + ":" + shadow.ToString("F2");
                 meduziLastCapturedFlags[id] = state;
                 LogBoth("meduzi visual host id=" + id + " underwater=" + underwaters.Count + " active=" + (active ? 1 : 0)
                     + " state=" + state + " crawlActive=" + (crawlActive ? 1 : 0) + " crawlVisible=" + (crawlVisible ? 1 : 0)
@@ -202,7 +206,6 @@ namespace EtgMultiplayer
         private readonly HashSet<int> meduziProbeLogged = new HashSet<int>();
         private readonly Dictionary<tk2dBaseSprite, Material> meduziNormalMaterials = new Dictionary<tk2dBaseSprite, Material>();
         private readonly HashSet<tk2dBaseSprite> meduziTransparentApplied = new HashSet<tk2dBaseSprite>();
-        private static readonly uint[] meduziPending = new uint[1024];
 
         private void HandleMeduziVisual(byte[] packet)
         {
@@ -420,6 +423,11 @@ namespace EtgMultiplayer
 
         private void HandleMeduziEvent(byte[] packet)
         {
+            if (packet != null && packet.Length == MeduziPresentationWire.AnimationSize)
+            {
+                HandleMeduziAnimation(packet);
+                return;
+            }
             if (!MeduziPresentationWire.ValidEvent(packet, ProtocolRevision)) return;
             int id = BitConverter.ToUInt16(packet, 12); uint sequence = BitConverter.ToUInt32(packet, 8);
             uint previous;
@@ -444,7 +452,6 @@ namespace EtgMultiplayer
             meduziNormalMaterials.Clear(); meduziTransparentApplied.Clear(); meduziPendingVisuals.Clear();
             meduziPendingExpired.Clear(); meduziEventSeen.Clear(); meduziPendingEvents.Clear(); meduziBodyTraceAt.Clear();
             ClearMeduziProjectileVisuals(); ClearMeduziAnimations();
-            Array.Clear(meduziPending, 0, meduziPending.Length);
         }
     }
 }

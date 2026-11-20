@@ -37,6 +37,22 @@ public static class BossActorVisualWireTests
             Check(!BossActorVisualWire.Valid(bad, revision), "reserved bytes rejected");
             Check(!BossActorVisualWire.Valid(new byte[15], revision), "short frame rejected");
             Check(!BossActorVisualWire.Valid(null, revision), "null rejected");
+            byte[] hold = BossActorVisualWire.Build(1, true, 0, 10, revision, BossActorVisualWire.FaceHold, 1.25f, 1.125f);
+            Check(hold.Length == 24 && BossActorVisualWire.Valid(hold, revision), "extended face state validates");
+            Check(BossActorVisualWire.ReadFacePhase(hold) == BossActorVisualWire.FaceHold
+                && BossActorVisualWire.ReadFaceElapsed(hold) == 1.25f
+                && BossActorVisualWire.ReadFaceClipTime(hold) == 1.125f, "actual face elapsed and clip time round-trip independently");
+            byte[] exit = BossActorVisualWire.Build(1, true, 0, 11, revision, BossActorVisualWire.FaceOut, 1.75f, .25f);
+            Check(BossActorVisualWire.Valid(exit, revision) && BossActorVisualWire.ReadFacePhase(exit) == BossActorVisualWire.FaceOut, "native out phase validates");
+            Check(BossActorVisualWire.ReadFacePhase(on) == BossActorVisualWire.FaceNone, "persistent enrage does not imply face presence");
+            Check(!BossActorVisualWire.Valid(new byte[16], revision), "previous packet size rejected");
+            foreach (float value in new[] { -1f, float.NaN, float.PositiveInfinity, float.NegativeInfinity })
+            {
+                Check(!BossActorVisualWire.Valid(BossActorVisualWire.Build(1, true, 1, 1, revision, 1, value, 0f), revision), "invalid native elapsed rejected: " + value);
+                Check(!BossActorVisualWire.Valid(BossActorVisualWire.Build(1, true, 1, 1, revision, 1, 0f, value), revision), "invalid clip time rejected: " + value);
+            }
+            Check(!BossActorVisualWire.Valid(BossActorVisualWire.Build(1, true, 1, 1, revision, 3, 0f, 0f), revision), "unknown face phase rejected");
+            Check(!BossActorVisualWire.Valid(BossActorVisualWire.Build(1, false, 1, 1, revision, 1, 0f, 0f), revision), "inactive aura with active face rejected");
             Console.WriteLine("BOSS_ACTOR_VISUAL_WIRE PASS checks=" + checks);
             return 0;
         }

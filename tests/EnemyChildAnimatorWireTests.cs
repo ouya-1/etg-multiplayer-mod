@@ -20,7 +20,7 @@ public static class EnemyChildAnimatorWireTests
         record.slot = 3;
         record.flags = (byte)(EnemyChildAnimatorWire.HasClip | EnemyChildAnimatorWire.Visible
             | EnemyChildAnimatorWire.FlipX | EnemyChildAnimatorWire.Playing | EnemyChildAnimatorWire.HasTransform
-            | EnemyChildAnimatorWire.Dying | EnemyChildAnimatorWire.Active);
+            | EnemyChildAnimatorWire.Dying | EnemyChildAnimatorWire.Active | EnemyChildAnimatorWire.EmissiveOverride);
         record.pathHash = EnemyChildAnimatorWire.HashText("vfx/bullet limbs");
         record.clipHash = EnemyChildAnimatorWire.HashText("twirl_left_vfx");
         record.clipIndex = 0x1234;
@@ -34,6 +34,8 @@ public static class EnemyChildAnimatorWireTests
         record.scaleY = 1000;
         record.seq = 0xFFFFFFFEu;
         record.clipFps = 0.001f;
+        record.height = -0.05f;
+        record.emissivePower = 45f;
         return record;
     }
 
@@ -66,7 +68,7 @@ public static class EnemyChildAnimatorWireTests
             && a.clipHash == b.clipHash && a.clipIndex == b.clipIndex && a.frame == b.frame
             && a.generation == b.generation && a.x == b.x
             && a.y == b.y && a.z == b.z && a.rotation == b.rotation && a.scaleX == b.scaleX && a.scaleY == b.scaleY
-            && a.seq == b.seq && a.clipFps == b.clipFps;
+            && a.seq == b.seq && a.clipFps == b.clipFps && a.height == b.height && a.emissivePower == b.emissivePower;
     }
 
     private static byte[] allocationSink;
@@ -153,7 +155,24 @@ public static class EnemyChildAnimatorWireTests
             byte[] previous = new byte[H + 32];
             Array.Copy(data, previous, previous.Length);
             Check(!EnemyChildAnimatorWire.Valid(previous, Revision), "compat318 D2 length rejected");
-            Check(EnemyChildAnimatorWire.MaxRecords == 32 && H + 32 * EnemyChildAnimatorWire.RecordSize == 1160, "D2 full packet size");
+            previous = new byte[H + 36];
+            Array.Copy(data, previous, previous.Length);
+            Check(!EnemyChildAnimatorWire.Valid(previous, Revision), "compat325 D2 length rejected");
+            Check(EnemyChildAnimatorWire.MaxRecords == 26 && H + 26 * EnemyChildAnimatorWire.RecordSize == 1152, "D2 full packet size");
+            Check(BitConverter.ToSingle(data, H + 36) == -0.05f && BitConverter.ToSingle(data, H + 40) == 45f,
+                "signed sprite height at +36 and actual emission at +40");
+            Check(data[H + 36] == 0xcd && data[H + 37] == 0xcc && data[H + 38] == 0x4c && data[H + 39] == 0xbd
+                && data[H + 40] == 0 && data[H + 41] == 0 && data[H + 42] == 0x34 && data[H + 43] == 0x42,
+                "height and emission use little endian floats");
+            foreach (float invalid in new[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity })
+            {
+                foreach (int offset in new[] { 36, 40 })
+                {
+                    byte[] malformed = (byte[])data.Clone();
+                    Array.Copy(BitConverter.GetBytes(invalid), 0, malformed, H + offset, 4);
+                    Check(!EnemyChildAnimatorWire.Valid(malformed, Revision), "nonfinite visual float rejected at " + offset);
+                }
+            }
             EnemyChildAnimatorWire.Record precise = full;
             precise.clipFps = 7.123456f;
             Check(EnemyChildAnimatorWire.TryRead(Frame(precise), 0, out read) && read.clipFps == precise.clipFps, "normal float precision");
@@ -185,7 +204,8 @@ public static class EnemyChildAnimatorWireTests
             EnemyChildAnimatorWire.Record active = Bare();
             active.flags |= EnemyChildAnimatorWire.Active;
             Check(EnemyChildAnimatorWire.Valid(Frame(active), Revision), "active node bit6 validates");
-            Check(!EnemyChildAnimatorWire.Valid(Mutate(data, H + 3, 0x80), Revision), "flag bit7 rejected");
+            active.flags |= EnemyChildAnimatorWire.EmissiveOverride;
+            Check(EnemyChildAnimatorWire.Valid(Frame(active), Revision), "bit7 preserves native emission material override even without clip");
             Check(!EnemyChildAnimatorWire.Valid(Mutate(data, H + 2, EnemyChildAnimatorWire.MaxSlots), Revision),
                 "slot at MaxSlots rejected");
             byte[] noPath = (byte[])data.Clone();

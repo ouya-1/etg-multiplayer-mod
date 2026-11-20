@@ -49,14 +49,6 @@ namespace EtgMultiplayer
         // NativeExplosionCapture 的原生 Trigger stream，不再据此位推断/生成爆炸。
         public const byte FlagExplosion = 4;
 
-        // The three policies of plan 13.4.6, in the terms the native game itself uses:
-        //   * `CorpseNone` - the body went through `AIActor.EraseFromExistence`: it dissolves and the
-        //     game registers no corpse, so no end may grow one.
-        //   * `CorpseVisualOnly` - any other removal leaves the kickable corpse the game puts in
-        //     `StaticReferenceManager.AllCorpses`; receiving ends present it as their own visual, and
-        //     no authoritative corpse entity exists on a client.
-        //   * `CorpseAuthoritative` - reserved for a later slice (an authority-owned corpse with
-        //     replicated kicking/eating); nothing produces it today and no end claims it.
         public const byte CorpseNone = 0;
         public const byte CorpseVisualOnly = 1;
         public const byte CorpseAuthoritative = 2;

@@ -114,7 +114,7 @@ namespace EtgMultiplayer
         // 0.276.0 = **未部署**：玩家反馈币终态/图鉴/敌弹/开场与音乐失败缓存窄修；wire byte仍255。
         // 0.278.0 = 未部署：十一Past/Super原进度账，保Day kind1；wire255不变。
         // 0.281.0 = **未部署**：#940碎片/死亡附属记录携实际垂直力、高度及有符号launcher补偿；wire byte仍255。
-        public const string PluginVersion = "0.325.0";
+        public const string PluginVersion = "0.326.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1553,7 +1553,11 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Helicopter death hooks failed: " + e); }
                 try { InstallBossDialogueHook(h); }
                 catch (Exception e) { LogBoth("Boss dialogue hook failed: " + e); }
-                try { InstallNativeCorpseHooks(h); }
+                try
+                {
+                    InstallNativeCorpseHooks(h);
+                    InstallCorpsePresentationHooks(h);
+                }
                 catch (Exception e) { LogBoth("Native corpse hooks failed: " + e); }
                 try { InstallTreadnaughtPresentationHooks(h); }
                 catch (Exception e) { LogBoth("Treadnaught presentation hooks failed: " + e); }
@@ -2500,28 +2504,19 @@ namespace EtgMultiplayer
             plugin.erasedEntities[wireId] = Time.unscaledTime;
         }
 
-        // The victim's own status at death, from the game's objects: `GameActor.IsFrozen` is the game's
-        // own flag, and the running effects are read from its own list (the effect classes carry the fire
-        // and poison identities, so no name of this mod's own is involved).
-        // 权威端自己的"这次死亡会留尸体吗"。两个信号分开计数，读数不互相顶替：
-        //   * 注册表命中（`CorpseRegisteredNear`）是**更强**的信号——尸体已经在原生那份玩法读的
-        //     注册表里了；
-        //   * 只命中原生自己的判据（`CorpseObject != null && !StealthDeath`，`AIActor.cs:3039`）
-        //     说明这次死亡会走留尸分支，但描述子装配早于注册（实测：装配发生在死亡后一帧，
-        //     注册更晚），所以这一档也要发 `CorpseAuthoritative`，否则客户端永远收不到真尸体。
-        // 已知的窄化：原生还要求 `!isFalling` 与 `allowCorpse`，前者没有公开访问器、
-        // 后者是这次死亡调用的实参；掉落中死亡会多建一具尸体（罕见路径），夹具用两端对数来发现它。
-        private bool CorpseExpectedNatively(AIActor actor)
+        private bool? CorpseExpectedNatively(AIActor actor)
         {
             try
             {
-                if (actor == null || actor.CorpseObject == null) return false;
-                if (actor.StealthDeath) return false;
+                if (actor == null) return null;
+                if (actor.CorpseObject == null || actor.StealthDeath || actor.IsFalling || actor.IsBlackPhantom) return false;
+                NativeCorpsePolicy policy = actor.GetComponent<NativeCorpsePolicy>();
+                if (policy != null && !policy.allowCorpse) return false;
                 if (CorpseRegisteredNear(actor)) deathPolicyCorpseByRegistry++;
                 else deathPolicyCorpseByPrefab++;
                 return true;
             }
-            catch (Exception) { return false; }
+            catch (Exception) { return null; }
         }
 
         // 权威端自己的"这次死亡真的留了尸体吗"：读原生注册表里、死亡位置附近、带
@@ -4105,6 +4100,7 @@ namespace EtgMultiplayer
             death.cause = 0;
             death.category = 0;
             death.flags = manual ? EnemyDeathProfiles.FlagManualShow : (byte)0;
+            death.corpsePolicy = EnemyDeathProfiles.CorpseVisualOnly;
             int deathInstance = a != null && a.gameObject != null
                 ? a.gameObject.GetInstanceID() : 0;
             // #205：把这次死亡的原生 actor 实例→线上 id 交给碎片事实捕获（上限 512，含合法 id 0）。
@@ -4147,15 +4143,15 @@ namespace EtgMultiplayer
                 // instead of a fading clone that can be neither kicked nor eaten.  A scan that
                 // cannot answer keeps the previous policy: unknown is never written as the new
                 // behaviour.
-                bool corpseLeft = !erased && CorpseExpectedNatively(a);
+                bool? nativeCorpse = erased ? false : CorpseExpectedNatively(a);
+                bool corpseLeft = nativeCorpse == true;
                 if (corpseLeft) deathPolicyCorpseAuthoritative++;
                 // R11：这一具的尸体运动会广播出去，所以在这里把实体 id 与死亡位置记成一条认领，
                 // 由尸体同步 tick 在自己的注册表里绑到那一具体的对象上（一具只绑一次）。
                 if (corpseLeft && a != null)
                     NoteCorpseClaim((ushort)id, a.transform.position);
-                death.corpsePolicy = erased ? EnemyDeathProfiles.CorpseNone
-                    : corpseLeft ? EnemyDeathProfiles.CorpseAuthoritative
-                    : EnemyDeathProfiles.CorpseVisualOnly;
+                death.corpsePolicy = corpseLeft ? EnemyDeathProfiles.CorpseAuthoritative
+                    : nativeCorpse == false ? EnemyDeathProfiles.CorpseNone : EnemyDeathProfiles.CorpseVisualOnly;
                 // The cause branch's own inputs, read from the game's objects here: the status the
                 // victim carried (`GameActor.IsFrozen`, its running effects) and the variant its
                 // own `FreezeOnDeath` controller took.  A receiver that has both can present the
@@ -4171,6 +4167,7 @@ namespace EtgMultiplayer
                     if ((death.causeFlags & EnemyDeathProfiles.StatusPoisoned) != 0) deathStatusPoisoned++;
                 }
                 death.variant = erased ? EnemyDeathProfiles.VariantDissolve : NativeDeathVariant(a);
+                CaptureCorpsePresentation(a, ref death);
                 if (death.variant == EnemyDeathProfiles.VariantFreeze) deathVariantFreeze++;
                 else if (death.variant == EnemyDeathProfiles.VariantShatter) deathVariantShatter++;
                 else if (death.variant == EnemyDeathProfiles.VariantQuickShatter)
@@ -4178,7 +4175,7 @@ namespace EtgMultiplayer
                 else if (death.variant == EnemyDeathProfiles.VariantDissolve) deathVariantDissolve++;
                 else deathVariantNormal++;
                 if (erased) deathPublishesErased++;
-                else { deathPublishesCorpse++; death.flags |= EnemyDeathProfiles.FlagCorpse; }
+                else if (corpseLeft) { deathPublishesCorpse++; death.flags |= EnemyDeathProfiles.FlagCorpse; }
                 // Explosion visuals are emitted only when native Exploder/chain
                 // actually spawns the effect. Component presence/death type here
                 // is not evidence: PreDeath, animation and canceled paths differ.
@@ -4496,6 +4493,7 @@ namespace EtgMultiplayer
                 }
                 missingEnemyIds.Remove(id);
                 BuryEnemyId(id);
+                DropEnemyFlash(id, hadState ? st.actor : null);
                 DropEnemyStatusVfx(id);
                 DropReplicaBodyParts(id);
                 DropEnemyLaser(id);
@@ -4766,7 +4764,7 @@ namespace EtgMultiplayer
         // animation events (bullets, goop, sounds, drops).  Failures are
         // counted and reported at a bounded rate instead of being silently
         // swallowed into a long-lived broken visual.
-        private long enemyBodyFrameInvalid, enemyBodyAnimatorMissing;
+        private long enemyBodyFrameInvalid;
         // Replica presentation counters (why a materialized enemy can still be invisible).
         // "materialized" and "rendered" are different facts: the fixture's hosts-only
         // enemies exist on every client as replicas and are driven every tick, yet the
@@ -4787,7 +4785,6 @@ namespace EtgMultiplayer
         private long replicaBodyResyncs, replicaForceUpdateCleared;
         // 半像素：刚体命中盒按像素取整（`Position.PixelPosition`），小于半像素的偏差对命中与绘制都不可见。
         private const float ReplicaBodyResyncEpsilon = 1f / 32f;
-        private int replicaVisWorst;
         private float enemyBodyDiagAt;
         private readonly HashSet<int> enemyBodyDiagReported = new HashSet<int>();
 
@@ -4856,19 +4853,8 @@ namespace EtgMultiplayer
                 // above still means "authority has no clip", so their current presentation is kept.
                 // Other enemies retain the smooth local playback introduced for #242.
                 bool bossPresentation = st.actor.healthHaver != null && st.actor.healthHaver.HasHealthBar;
-                if (st.guid == MeduziMuzzleGuid && liveAnim == st.actor.spriteAnimator && liveAnim.enabled)
-                {
-                    if (clientMeduziIntroStarted && liveAnim.CurrentClip != null && liveAnim.CurrentClip.name == "intro") return;
-                    AIAnimator body = st.actor.aiAnimator;
-                    if (body != null && body.enabled)
-                    {
-                        if (!body.IsIdle() || !string.IsNullOrEmpty(body.OverrideIdleAnimation)
-                            || !string.IsNullOrEmpty(body.OverrideMoveAnimation)) return;
-                        body.enabled = false;
-                    }
-                    liveAnim.enabled = false;
-                    ReleaseMeduziRootAudio(enemyId);
-                }
+                if (st.guid == MeduziMuzzleGuid
+                    && ApplyMeduziRootFrame(enemyId, st, liveAnim, clip)) return;
                 if (!bossPresentation && liveAnim != null && liveAnim.Library != null
                     && ReferenceEquals(liveAnim.gameObject, spr.gameObject))
                 {
@@ -4911,7 +4897,7 @@ namespace EtgMultiplayer
                         if (liveAnim.ClipFps != st.clipFps) liveAnim.ClipFps = st.clipFps;
                         if (enteringFreeze && liveAnim.CurrentFrame != frameIndex)
                             EnemyChildPlayback.Seek(liveAnim, frameIndex, true);
-                        else if (Mathf.Abs(liveAnim.CurrentFrame - frameIndex) > ReplicaFrameDriftMax
+                        else if (EnemyChildPlayback.Drift(liveAnim.CurrentFrame, frameIndex, clip) > ReplicaFrameDriftMax
                             && Time.unscaledTime - st.replicaFrameNudgeAt >= ReplicaFrameNudgeSeconds)
                         {
                             st.replicaFrameNudgeAt = Time.unscaledTime;
@@ -5486,7 +5472,7 @@ namespace EtgMultiplayer
             missingEnemyIds.Clear();
             removedEnemyIds.Clear();
             replicaDiscardDeadlines.Clear();
-            corpseGraces.Clear();
+            ClearCorpseGraces();
             // The evicted-tombstone memory is floor/session scoped as well;
             // a new floor's ids start over, so keeping the filter would reject
             // legitimate new spawns.  F5: the exact dead-id ledger is floor
@@ -7675,8 +7661,7 @@ namespace EtgMultiplayer
                     return data.Length >= 8 && data[6] <= 30 && data[7] == ProtocolRevision
                         && data.Length == 8 + data[6] * CorpseKickRecordSize;
                 case MsgEnemyStatus:
-                    return data.Length >= 8 && data[6] <= 60 && data[7] == ProtocolRevision
-                        && data.Length == 8 + data[6] * 8;
+                    return ValidEnemyStatusPacket(data);
                 // #240：敌人血量镜像。形状的真源在 `EnemyHealthWire`（Unity-free）：
                 // magic/type/mode/count/revision + 严格长度（截断的包绝不半解码成"某几个敌人的血量"）。
                 case EnemyHealthWire.Message:

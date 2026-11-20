@@ -64,7 +64,19 @@ namespace EtgMultiplayer
 
         public static bool ValidAnimation(byte[] data, byte revision)
         {
-            if (!Header(data, AnimationSize, AnimationMessage, revision) || data[14] < 1 || data[14] > VfxStop
+            return Header(data, AnimationSize, AnimationMessage, revision)
+                && data[14] == UnityAnimation && ValidAnimationFields(data);
+        }
+
+        public static bool ValidAnimationCommand(byte[] data, byte revision)
+        {
+            return Header(data, AnimationSize, EventMessage, revision)
+                && data[14] != UnityAnimation && ValidAnimationFields(data);
+        }
+
+        private static bool ValidAnimationFields(byte[] data)
+        {
+            if (data[14] < 1 || data[14] > VfxStop
                 || data[15] > 3 || !Finite(F32(data, 16), 10000f)) return false;
             if (data[14] <= UnityAnimation)
                 return U32(data, 20) == 0 && F32(data, 16) >= 0f && F32(data, 16) <= 120f
@@ -80,6 +92,7 @@ namespace EtgMultiplayer
 
         public static bool ValidEvent(byte[] data, byte revision)
         {
+            if (data != null && data.Length == AnimationSize) return ValidAnimationCommand(data, revision);
             if (!Header(data, EventSize, EventMessage, revision)) return false;
             if (data[14] != StoneDistortion || data[15] != 0) return false;
             for (int at = 16; at < 40; at += 4)

@@ -50,6 +50,7 @@ try {
         (Join-Path $root 'src/EtgMultiplayerEnemyChildAnimationWire.cs'),
         (Join-Path $root 'src/EtgMultiplayerEnemyChildPose.cs'),
         (Join-Path $root 'src/EtgMultiplayerEnemyChildPoseWire.cs'),
+        (Join-Path $root 'src/EtgMultiplayerEnemyChildPlayback.cs'),
         (Join-Path $root 'src/EtgMultiplayerProjectileWire.cs'),
         (Join-Path $PSScriptRoot 'EnemyChildAnimationPendingTests.cs'), $dependencies)
     Write-Output "ENEMY_CHILD_PENDING candidate=$root"

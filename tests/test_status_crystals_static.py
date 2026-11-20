@@ -38,7 +38,7 @@ class StatusCrystalsStaticTests(unittest.TestCase):
 
     def test_control_existing_status_color_and_overhead_are_present(self):
         self.assertIn("MsgEnemyStatus = 0x8B;", self.sources["EnemyStatus"])
-        self.assertIn("EnemyStatusRecordSize = 8;", self.sources["EnemyStatus"])
+        self.assertIn("EnemyStatusRecordSize = 12;", self.sources["EnemyStatus"])
         self.assertIn('HasSourcedOverrideColor(StatusIdentifiers[2])', self.member("EnemyStatus", "ReadEnemyStatus"))
         apply = self.member("EnemyStatus", "ApplyEnemyStatusToActor")
         self.assertIn("RegisterOverrideColor(tint, StatusIdentifiers[b]);", apply)

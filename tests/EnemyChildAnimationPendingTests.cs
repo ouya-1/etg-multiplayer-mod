@@ -52,6 +52,9 @@ public sealed class tk2dBaseSprite
 }
 public sealed class tk2dSpriteAnimationClip
 {
+    public enum WrapMode { Once, Loop, LoopSection, PingPong, RandomFrame, RandomLoop, LoopFidget, Single }
+    public WrapMode wrapMode = WrapMode.Loop;
+    public int loopStart;
     public string name;
     public object[] frames = new object[16];
     public float fps = 10f;
@@ -68,7 +71,12 @@ public sealed class tk2dSpriteAnimator
     public int playCalls, setFrameCalls, lastSetFrame;
     public float lastStartTime, clipTime;
     private float clipFps;
-    public bool enabled;
+    public bool enabled, Playing, Paused, playAutomatically, deferNextStartClip, MuteAudio, alwaysUpdateOffscreen;
+    public Action OnPlayAnimationCalled, AnimationCompleted, AnimationEventTriggered;
+    public void Stop() { Playing = false; }
+    public void Pause() { Paused = true; }
+    public void Resume() { Paused = false; }
+    public void Play(tk2dSpriteAnimationClip clip, float startTime, float fps, bool skipEvents) { Play(clip, startTime, fps); }
     public T GetComponent<T>() where T : class { return sprite as T; }
     public tk2dSpriteAnimationClip GetClipByName(string name) { return null; }
     // 普通 Loop 的原生边界：Play 设播放头，SetFrame只贴图，Update再按播放头推进。
@@ -354,8 +362,8 @@ namespace EtgMultiplayer
             AIActor actor = PoseActor("loop"); p.enemyStates[82] = new EnemyState { actor = actor };
             tk2dSpriteAnimator animator = (tk2dSpriteAnimator)actor.transform.children[EnemyChildPoseWire.VfxPath].component;
             ReceivePose(p, 82, 1, 0, "loop");
-            ReceivePose(p, 82, 2, 6, "loop");
-            Check(animator.CurrentFrame == 0 && animator.setFrameCalls == 0, "Dynamite original greater-than-six threshold retained");
+            ReceivePose(p, 82, 2, 2, "loop");
+            Check(animator.CurrentFrame == 0 && animator.setFrameCalls == 0, "Dynamite greater-than-two threshold retained");
             ReceivePose(p, 82, 3, 7, "loop");
             Check(animator.CurrentFrame == 7 && animator.lastSetFrame == 7, "Dynamite nudge synchronizes head and sprite");
             animator.UpdateAnimation(0.1f);
@@ -380,6 +388,38 @@ namespace EtgMultiplayer
             ReceivePose(p, 84, 2, 7, "loop");
             Check(p.enemyChildPoseApplied[key].frame == 7 && p.enemyChildPoseApplied[key].clipResolved,
                 "Dynamite diagnostic records received frame and actual lookup");
+        }
+        private static void ShortDynamiteLoops()
+        {
+            foreach (float fps in new[] { 8f, 10f })
+            {
+                UnityEngine.Time.unscaledTime = 1f;
+                EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+                AIActor actor = PoseActor("move_front_right_vfx");
+                plugin.enemyStates[85] = new EnemyState { actor = actor };
+                tk2dSpriteAnimator animator = (tk2dSpriteAnimator)actor.transform.children[EnemyChildPoseWire.VfxPath].component;
+                animator.Library.clips[0].frames = new object[6]; animator.Library.clips[0].fps = fps;
+                ReceivePose(plugin, 85, 1, 0, "move_front_right_vfx");
+                ReceivePose(plugin, 85, 2, 5, "move_front_right_vfx");
+                Check(animator.CurrentFrame == 0 && animator.setFrameCalls == 0, "six-frame ring wrap is adjacent");
+                ReceivePose(plugin, 85, 3, 2, "move_front_right_vfx");
+                Check(animator.CurrentFrame == 0 && animator.setFrameCalls == 0, "exact two-frame error remains below correction threshold");
+                ReceivePose(plugin, 85, 4, 3, "move_front_right_vfx");
+                Check(animator.CurrentFrame == 3 && animator.lastSetFrame == 3, "six-frame Dynamite loop corrects three-frame drift at " + fps + " fps");
+                animator.UpdateAnimation(1f / fps);
+                Check(animator.CurrentFrame == 4, "short loop advances from corrected playback head");
+                UnityEngine.Time.unscaledTime = 1.19f;
+                ReceivePose(plugin, 85, 5, 1, "move_front_right_vfx");
+                Check(animator.CurrentFrame == 4 && animator.setFrameCalls == 1, "0.2 second throttle prevents early correction");
+                UnityEngine.Time.unscaledTime = 1.21f;
+                ReceivePose(plugin, 85, 6, 1, "move_front_right_vfx");
+                Check(animator.CurrentFrame == 1 && animator.setFrameCalls == 2, "correction resumes beyond throttle");
+                animator.Library.clips[0].frames = new object[4];
+                animator.clipTime = 0; UnityEngine.Time.unscaledTime = 2f;
+                ReceivePose(plugin, 85, 7, 3, "move_front_right_vfx");
+                ReceivePose(plugin, 85, 8, 2, "move_front_right_vfx");
+                Check(animator.CurrentFrame == 0 && animator.setFrameCalls == 2, "four-frame idle has circular distance at most two");
+            }
         }
         private static EtgMultiplayerPlugin CoalHost()
         {
@@ -547,13 +587,14 @@ namespace EtgMultiplayer
             Run("role-guards-and-reset", RoleAndReset);
             Run("coal-nudge-playback-head", CoalNudgeHead);
             Run("dynamite-nudge-playback-head", PoseNudgeHead);
+            Run("dynamite-resource-short-loops", ShortDynamiteLoops);
             Run("actual-lookup-diagnostics", AppliedDiagnostics);
             Console.WriteLine("ENEMY_CHILD_PENDING_EXISTING cases=9 failed=" + failed + " checks=" + checks);
             Run("host-long-no-clip-short", HostClipTransitions);
             Run("host-cross-instance-pool-reuse", HostCrossInstanceReuse);
             Run("no-coal-sampling-allocation", EmptyCoalSampling);
             Console.WriteLine("ENEMY_CHILD_PENDING " + (failed == 0 ? "PASS" : "FAIL")
-                + " cases=12 failed=" + failed + " checks=" + checks + " (offline; native Unity not run)");
+                + " cases=13 failed=" + failed + " checks=" + checks + " (offline; native Unity not run)");
             return failed == 0 ? 0 : 1;
         }
     }

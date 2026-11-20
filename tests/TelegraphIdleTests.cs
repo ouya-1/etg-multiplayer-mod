@@ -101,6 +101,11 @@ public sealed class GameManager
     public PlayerController PrimaryPlayer;
 }
 
+public static class BraveTime
+{
+    public static float ScaledTimeSinceStartup { get { return UnityEngine.Time.unscaledTime; } }
+}
+
 public enum AKRESULT
 {
     AK_Success = 0,

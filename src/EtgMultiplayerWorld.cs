@@ -120,8 +120,17 @@ namespace EtgMultiplayer
             corpseGraceResolved++;
             return state;
         }
-        // No descriptor inside the window: destroy exactly as the terminal path used to, and count it
-        // once - this is the number that reads as "an end really lost this death".
+        private void ClearCorpseGraces()
+        {
+            foreach (PendingCorpseGrace grace in corpseGraces.Values)
+            {
+                AIActor actor = grace.state != null ? grace.state.actor : null;
+                if (actor != null) UnityEngine.Object.Destroy(actor.gameObject);
+            }
+            corpseGraces.Clear();
+            scratchGraceIds.Clear();
+        }
+
         private void ExpireCorpseGraces()
         {
             if (corpseGraces.Count == 0) return;
@@ -146,17 +155,7 @@ namespace EtgMultiplayer
                 {
                     ReplayEnemyDeathVisuals(expired, (EnemyDeathDescriptor?)null);
                     enemyReplicasDiscarded++;   // 与旧路径同一个事实：这具复制体被丢弃了
-                    continue;
                 }
-                AIActor doomed = grace.state != null ? grace.state.actor : null;
-                if (doomed == null || doomed.gameObject == null) continue;
-                try
-                {
-                    if (!SpawnManager.Despawn(doomed.gameObject))
-                        UnityEngine.Object.Destroy(doomed.gameObject);
-                }
-                catch (Exception) { UnityEngine.Object.Destroy(doomed.gameObject); }
-                enemyReplicasDiscarded++;
             }
         }
         // P3-2 根因修复：主机侧把“Unity 已销毁但 C# 引用非 null”的敌人从登记表剔除的计数。

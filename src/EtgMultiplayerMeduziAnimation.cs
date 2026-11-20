@@ -23,6 +23,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, MeduziAnimationSample> meduziUnderwaterSamples = new Dictionary<int, MeduziAnimationSample>();
         private readonly Dictionary<int, MeduziAnimationSample> meduziUnitySamples = new Dictionary<int, MeduziAnimationSample>();
         private readonly Dictionary<int, uint> meduziAnimationSequences = new Dictionary<int, uint>();
+        private readonly Dictionary<int, uint> meduziCommandSequences = new Dictionary<int, uint>();
         private readonly HashSet<int> meduziAnimationLogs = new HashSet<int>();
         private readonly List<int> meduziAnimationExpired = new List<int>();
         private int meduziAnimationReplayDepth;
@@ -142,7 +143,9 @@ namespace EtgMultiplayer
             if (id < 0 || id > ushort.MaxValue) return;
             byte[] packet = new byte[MeduziPresentationWire.AnimationSize];
             Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
-            packet[4] = MsgMeduziAnimation; packet[7] = ProtocolRevision;
+            packet[4] = kind == MeduziPresentationWire.UnityAnimation
+                ? MsgMeduziAnimation : MeduziPresentationWire.EventMessage;
+            packet[7] = ProtocolRevision;
             Array.Copy(BitConverter.GetBytes(++meduziSequence), 0, packet, 8, 4);
             Array.Copy(BitConverter.GetBytes((ushort)id), 0, packet, 12, 2);
             packet[14] = (byte)kind; packet[15] = (byte)direction;
@@ -157,13 +160,16 @@ namespace EtgMultiplayer
 
         private void HandleMeduziAnimation(byte[] packet)
         {
-            if (!MeduziPresentationWire.ValidAnimation(packet, ProtocolRevision)) return;
+            if (!MeduziPresentationWire.ValidAnimation(packet, ProtocolRevision)
+                && !MeduziPresentationWire.ValidAnimationCommand(packet, ProtocolRevision)) return;
             int id = BitConverter.ToUInt16(packet, 12); uint sequence = BitConverter.ToUInt32(packet, 8), old;
-            if (IsEnemyTombstoned(id) || meduziAnimationSequences.TryGetValue(id, out old)
-                && !BossChildrenWire.IsNewer(sequence, old)) return;
-            meduziAnimationSequences[id] = sequence;
             int kind = packet[14];
-            if (kind >= MeduziPresentationWire.BodyCancelled)
+            Dictionary<int, uint> sequences = kind == MeduziPresentationWire.UnityAnimation
+                ? meduziAnimationSequences : meduziCommandSequences;
+            if (IsEnemyTombstoned(id) || sequences.TryGetValue(id, out old)
+                && !BossChildrenWire.IsNewer(sequence, old)) return;
+            sequences[id] = sequence;
+            if (kind != MeduziPresentationWire.UnityAnimation)
             {
                 HandleMeduziBodyAnimation(id, kind, packet[15], BitConverter.ToSingle(packet, 16), BitConverter.ToUInt32(packet, 20));
                 return;
@@ -171,13 +177,8 @@ namespace EtgMultiplayer
             MeduziAnimationSample sample = new MeduziAnimationSample {
                 kind = kind, direction = packet[15], time = BitConverter.ToSingle(packet, 16),
                 receivedAt = Time.unscaledTime,
-                name = kind == MeduziPresentationWire.UnityAnimation ? MeduziUnityName(packet[15])
-                    : kind == MeduziPresentationWire.UnderwaterDisappear ? "dive" : "surface" };
-            Dictionary<int, MeduziAnimationSample> samples = kind == MeduziPresentationWire.UnityAnimation
-                ? meduziUnitySamples : meduziUnderwaterSamples;
-            // Latest sample wins only within the same kind.  Never erase an active water
-            // transition when a shot sample arrives (or vice versa).
-            samples[id] = sample;
+                name = MeduziUnityName(packet[15]) };
+            meduziUnitySamples[id] = sample;
             AIActor actor;
             if (TryGetBossChildrenActor(id, out actor) && actor != null)
                 TryApplyMeduziAnimation(id, actor, sample);
@@ -358,6 +359,7 @@ namespace EtgMultiplayer
         private void ClearMeduziAnimations()
         {
             meduziUnderwaterSamples.Clear(); meduziUnitySamples.Clear(); meduziAnimationSequences.Clear();
+            meduziCommandSequences.Clear();
             meduziAnimationLogs.Clear(); meduziAnimationExpired.Clear(); meduziUnityPoses.Clear();
             ClearMeduziBodyAnimations();
         }

@@ -94,10 +94,9 @@ namespace EtgMultiplayer
             else if (active != null) name = active.GetType().Name;
             meduziBodyBehaviorScope = new MeduziBodyBehaviorScope { plugin = plugin, id = id, behavior = name };
         }
-        public static Exception MeduziBodyBehaviorFinalizer(MeduziBodyBehaviorScope __state)
+        public static void MeduziBodyBehaviorFinalizer(MeduziBodyBehaviorScope __state)
         {
             meduziBodyBehaviorScope = __state;
-            return null;
         }
         public static void MeduziBodyEndIfPostfix(AIAnimator __instance, string name, bool __result)
         {
@@ -251,17 +250,46 @@ namespace EtgMultiplayer
             if (clientMeduziIntroStarted && clientMeduziIntroId == id) EndClientMeduziIntro();
             ReleaseMeduziRootAudio(id);
             meduziBodyReplays.Remove(id);
+            meduziPendingBody.Remove(id);
+            meduziUnderwaterSamples.Remove(id);
+            meduziUnitySamples.Remove(id);
+        }
+
+        private bool ApplyMeduziRootFrame(int id, EnemyState state, tk2dSpriteAnimator root,
+            tk2dSpriteAnimationClip clip)
+        {
+            if (root != state.actor.spriteAnimator || !root.enabled) return false;
+            bool intro = clientMeduziIntroStarted && clientMeduziIntroId == id
+                && root.CurrentClip != null && root.CurrentClip.name == "intro";
+            if (intro && clip.name != "intro")
+            {
+                EndClientMeduziIntro();
+                intro = false;
+            }
+            AIAnimator body = state.actor.aiAnimator;
+            bool action = body != null && body.enabled && (!body.IsIdle()
+                || !string.IsNullOrEmpty(body.OverrideIdleAnimation)
+                || !string.IsNullOrEmpty(body.OverrideMoveAnimation));
+            if (intro || action)
+            {
+                if (root.CurrentClip == clip && root.ClipFps != state.clipFps) root.ClipFps = state.clipFps;
+                return true;
+            }
+            if (body != null) body.enabled = false;
+            root.enabled = false;
+            ReleaseMeduziRootAudio(id);
+            return false;
         }
 
         private void HandleMeduziBodyAnimation(int id, int kind, int flags, float value, uint key)
         {
             AIActor actor;
-            if (!TryGetBossChildrenActor(id, out actor) || actor == null || actor.EnemyGuid != MeduziMuzzleGuid)
+            List<MeduziBodyCommand> pending;
+            if (meduziPendingBody.TryGetValue(id, out pending)
+                || !TryGetBossChildrenActor(id, out actor) || actor == null || actor.EnemyGuid != MeduziMuzzleGuid)
             {
-                List<MeduziBodyCommand> pending;
-                if (!meduziPendingBody.TryGetValue(id, out pending)) meduziPendingBody[id] = pending = new List<MeduziBodyCommand>();
-                pending.RemoveAll(delegate(MeduziBodyCommand item) { return item.kind == kind; });
-                if (pending.Count < 16) pending.Add(new MeduziBodyCommand { kind = kind, flags = flags, value = value, key = key });
+                if (pending == null) meduziPendingBody[id] = pending = new List<MeduziBodyCommand>();
+                pending.Add(new MeduziBodyCommand { kind = kind, flags = flags, value = value, key = key });
                 return;
             }
             ApplyMeduziBodyCommand(id, actor, kind, flags, value, key);
@@ -269,6 +297,15 @@ namespace EtgMultiplayer
         private void ApplyMeduziBodyCommand(int id, AIActor actor, int kind, int flags, float value, uint key)
         {
             if (actor.aiAnimator == null || actor.spriteAnimator == null) return;
+            if (kind == MeduziPresentationWire.UnderwaterDisappear || kind == MeduziPresentationWire.UnderwaterReappear)
+            {
+                MeduziAnimationSample sample = new MeduziAnimationSample {
+                    kind = kind, receivedAt = Time.unscaledTime,
+                    name = MeduziUnderwaterName(actor, kind) };
+                meduziUnderwaterSamples[id] = sample;
+                TryApplyMeduziAnimation(id, actor, sample);
+                return;
+            }
             MeduziBodyReplay replay = MeduziBodyReplayFor(id, actor);
             AIAnimator animator = actor.aiAnimator;
             if (kind == MeduziPresentationWire.VfxPlay || kind == MeduziPresentationWire.VfxStop)

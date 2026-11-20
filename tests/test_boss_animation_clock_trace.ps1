@@ -22,7 +22,7 @@ function Read-ProductSource([string]$Name) {
 $members = @{
     'EtgMultiplayerMeduziAnimation.cs' = @(
         'MeduziAnimationTraceEnabled', 'MeduziAnimationSample', 'MeduziUnityPoseState',
-        'meduziUnityPoses', 'meduziAnimationExpired', 'meduziAnimationLogs', 'meduziAnimationReplayDepth',
+        'meduziUnityPoses', 'meduziUnderwaterSamples', 'meduziAnimationExpired', 'meduziAnimationLogs', 'meduziAnimationReplayDepth',
         'MeduziUnityAnimationSamplePostfix', 'SendMeduziAnimation', 'TraceMeduziUnityPose', 'LogMeduziBodyFrame',
         'MeduziUnityName', 'MeduziUnderwaterName', 'TryApplyMeduziAnimation', 'TickMeduziAnimationSamples'
     )

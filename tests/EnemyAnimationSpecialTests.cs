@@ -106,6 +106,11 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private void ReleaseMeduziRootAudio(int id) { }
+        private bool ApplyMeduziRootFrame(int id, EnemyState state, tk2dSpriteAnimator animator,
+            tk2dSpriteAnimationClip clip)
+        {
+            throw new InvalidOperationException("Meduzi requires the dedicated animation sync suite.");
+        }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private readonly List<EnemySample> enemySamplePool = new List<EnemySample>();
         private readonly Dictionary<int, PendingEnemyPose> pendingEnemyPoses = new Dictionary<int, PendingEnemyPose>();
