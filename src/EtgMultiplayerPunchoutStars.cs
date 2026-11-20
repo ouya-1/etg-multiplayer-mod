@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using HarmonyLib;
 using UnityEngine;
 
@@ -34,6 +36,7 @@ namespace EtgMultiplayer
         private int punchoutLogCount;
         private float punchoutLogAt;
         private MethodInfo punchoutHandleEnemyHit;
+        private PunchoutGunController punchoutDamageController;
 
         private void InstallPunchoutStarHooks(Harmony harmony)
         {
@@ -55,6 +58,8 @@ namespace EtgMultiplayer
                 }
                 harmony.Patch(worldPacket, prefix: new HarmonyMethod(
                     typeof(EtgMultiplayerPlugin).GetMethod("PunchoutHitAckPrefix")));
+                harmony.Patch(AccessTools.Method(typeof(Projectile), "HandleDamage"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PunchoutDamageTranspiler"));
                 punchoutHooked = 1;
                 LogBoth("Punchout star hooks installed (0x21 confirmed-hit ack -> native star).");
             }
@@ -63,6 +68,53 @@ namespace EtgMultiplayer
                 punchoutHooked = 0;
                 LogBoth("Punchout star hooks failed: " + error);
             }
+        }
+
+        public static IEnumerable<CodeInstruction> PunchoutDamageTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo damage = AccessTools.Method(typeof(HealthHaver), "ApplyDamage", new Type[] {
+                typeof(float), typeof(Vector2), typeof(string), typeof(CoreDamageTypes),
+                typeof(DamageCategory), typeof(bool), typeof(PixelCollider), typeof(bool) });
+            foreach (CodeInstruction instruction in instructions)
+            {
+                if (!instruction.Calls(damage))
+                {
+                    yield return instruction;
+                    continue;
+                }
+                CodeInstruction source = new CodeInstruction(OpCodes.Ldarg_0);
+                source.labels.AddRange(instruction.labels);
+                source.blocks.AddRange(instruction.blocks);
+                yield return source;
+                yield return new CodeInstruction(OpCodes.Call,
+                    AccessTools.Method(typeof(EtgMultiplayerPlugin), "ApplyPunchoutProjectileDamage"));
+            }
+        }
+
+        public static void ApplyPunchoutProjectileDamage(HealthHaver health, float damage, Vector2 direction,
+            string sourceName, CoreDamageTypes damageTypes, DamageCategory category,
+            bool ignoreFrames, PixelCollider collider, bool ignoreCaps, Projectile projectile)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted)
+            {
+                health.ApplyDamage(damage, direction, sourceName, damageTypes, category, ignoreFrames, collider, ignoreCaps);
+                return;
+            }
+            PunchoutGunController previous = plugin.punchoutDamageController;
+            plugin.punchoutDamageController = null;
+            if (projectile.OnHitEnemy != null)
+                foreach (Delegate callback in projectile.OnHitEnemy.GetInvocationList())
+                    if (callback.Target is PunchoutGunController && callback.Method == plugin.punchoutHandleEnemyHit)
+                    {
+                        plugin.punchoutDamageController = (PunchoutGunController)callback.Target;
+                        break;
+                    }
+            try
+            {
+                health.ApplyDamage(damage, direction, sourceName, damageTypes, category, ignoreFrames, collider, ignoreCaps);
+            }
+            finally { plugin.punchoutDamageController = previous; }
         }
 
         // Runs before the dispatcher removes the pending entry.  Never rethrows: a
@@ -116,14 +168,7 @@ namespace EtgMultiplayer
                 punchoutAckMissed++;
                 return;
             }
-            Gun currentGun = player.CurrentGun;
-            if (pending.gunId != PunchoutGunId || currentGun == null
-                || currentGun.PickupObjectId != PunchoutGunId)
-            {
-                punchoutAckMissed++;
-                return;
-            }
-            PunchoutGunController controller = currentGun.GetComponent<PunchoutGunController>();
+            PunchoutGunController controller = pending.punchoutController;
             if (controller == null)
             {
                 punchoutAckMissed++;
