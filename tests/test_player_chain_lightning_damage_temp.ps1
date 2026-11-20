@@ -130,6 +130,9 @@ try {
     }
     $mod = Product 'EtgMultiplayerMod.cs'
     $pieces = [Collections.Generic.List[string]]::new()
+    if ((Product 'EtgMultiplayerCombat.cs').Contains('EnemyHitNativePlayerSword')) {
+        $selections['EtgMultiplayerSwordDamage.cs'] = @('EnemyHitNativePlayerSword')
+    }
     if ((Product 'EtgMultiplayerCombat.cs').Contains('private int applyingEffectAttributionSlot')) {
         $selections['EtgMultiplayerCombat.cs'] += 'applyingEffectAttributionSlot'
     }
@@ -186,6 +189,8 @@ try {
     }
     $stubPath = Join-Path $PSScriptRoot 'PlayerExplosionDamageStubs.cs'
     $stubs = [IO.File]::ReadAllText($stubPath)
+    $stubs = [regex]::Replace($stubs, 'public class GameActor : BraveBehaviour\s*\{',
+        'public class GameActor : BraveBehaviour { public KnockbackDoer knockbackDoer;')
     $stubRoot = Root $stubs $stubPath
     $actor = @($stubRoot.DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'AIActor'

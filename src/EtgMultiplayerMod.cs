@@ -114,7 +114,7 @@ namespace EtgMultiplayer
         // 0.276.0 = **未部署**：玩家反馈币终态/图鉴/敌弹/开场与音乐失败缓存窄修；wire byte仍255。
         // 0.278.0 = 未部署：十一Past/Super原进度账，保Day kind1；wire255不变。
         // 0.281.0 = **未部署**：#940碎片/死亡附属记录携实际垂直力、高度及有符号launcher补偿；wire byte仍255。
-        public const string PluginVersion = "0.329.0";
+        public const string PluginVersion = "0.330.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1466,6 +1466,7 @@ namespace EtgMultiplayer
                     InstallPlayerLifeOrbBurstHooks(h);
                     InstallPlayerInstantEffectDamageHooks(h);
                     InstallKnifeDamageHooks(h);
+                    InstallSwordDamageHooks(h);
                     InstallBigShotgunHooks(h);
                 }
                 catch (Exception e) { LogBoth("Player native damage hooks failed: " + e); }
@@ -7501,7 +7502,8 @@ namespace EtgMultiplayer
                 case MsgVitalsSnapshot:
                     return data.Length >= 12 && data[6] <= 4 && data.Length >= 12 + data[6] * VitalsRecordSize;
                 case MsgEnemyHit:
-                    return data.Length >= 32;
+                    return data.Length >= 32
+                        && ((data[6] & EnemyHitNativePlayerSword) == 0 || data.Length >= 36);
                 case MsgRunStats:
                     // R11（计划 14.3.1）：快照是"变化的记录"集合，一条 36 字节，最多 12 条一包。
                     return data.Length >= 12 && data[6] <= StatsMaxRecordsPerPacket

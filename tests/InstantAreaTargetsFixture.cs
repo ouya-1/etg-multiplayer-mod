@@ -331,7 +331,7 @@ namespace EtgMultiplayer
                 && sequence != 0 && Near(BitConverter.ToSingle(packet, 16), amount)
                 && Near(BitConverter.ToSingle(packet, 20), 0) && Near(BitConverter.ToSingle(packet, 24), 0)
                 && BitConverter.ToInt32(packet, 28) == 12, "actual queued payload fields differ");
-            Require(pendingEnemyHits.TryGetValue(sequence, out pending) && pending.gunId == gunId
+            Require(pendingEnemyHits.TryGetValue(sequence, out pending)
                 && pending.floor == 7 && pending.epoch == 2 && Near(pending.nextSend, 10.15f) && Near(pending.expires, 14),
                 "actual pending hit metadata differs");
         }

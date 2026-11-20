@@ -1013,7 +1013,8 @@ namespace EtgMultiplayer
             uint id;
             if (remoteProjectileIds.TryGetValue(projectile, out id))
             {
-                if (localProjectileContacts.Remove(id)) QueueProjectileContact(id);
+                if (localProjectileContacts.Remove(id))
+                    QueueProjectileContact(id, (remoteProjectiles[id].terminalEffects & 128) != 0);
                 removedProjectileIds.Add(id);
                 RetireMineFlayerTrail(id);
                 // Same boundary from the object's own destruction path: the
@@ -1028,14 +1029,23 @@ namespace EtgMultiplayer
             else if (hostProjectileIds.TryGetValue(projectile, out id)) RemoveHostProjectile(id);
         }
 
-        private static void ObserveRemoteProjectileAirDeath(Projectile __instance, bool suppressInAirEffects)
+        private static void ObserveRemoteProjectileAirDeath(Projectile __instance, bool suppressInAirEffects, bool killedEarly)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.IsClient || !plugin.hosting || suppressInAirEffects) return;
+            if (plugin == null) return;
             uint id;
+            if (plugin.IsClient)
+            {
+                if (plugin.remoteProjectileIds.TryGetValue(__instance, out id))
+                    plugin.remoteProjectiles[id].terminalEffects = (byte)(killedEarly ? 128 : 0);
+                return;
+            }
+            if (!plugin.hosting || suppressInAirEffects) return;
             if (plugin.hostProjectileIds.TryGetValue(__instance, out id)
-                && __instance.hitEffects != null && !__instance.hitEffects.suppressMidairDeathVfx)
-                plugin.hostProjectiles[id].terminalEffects |= 2;
+                && __instance.hitEffects != null
+                && ((killedEarly && __instance.hitEffects.overrideEarlyDeathVfx != null)
+                    || !__instance.hitEffects.suppressMidairDeathVfx))
+                plugin.hostProjectiles[id].terminalEffects |= (byte)(2 | (killedEarly ? 128 : 0));
         }
 
         private static void ObserveRemoteProjectileDestruction(Projectile __instance)
@@ -1105,11 +1115,11 @@ namespace EtgMultiplayer
         // must let the native death run first. DieInAir is the only place the midair, explosion
         // and death visuals are observed; retiring first published 0x31 with effects=0 while the
         // host still played the impact a frame later, so the client silently lost it.
-        private void RetireHostProjectileAfterNativeDeath(uint id, bool suppressInAirEffects = false)
+        private void RetireHostProjectileAfterNativeDeath(uint id, bool suppressInAirEffects = false, bool killedEarly = false)
         {
             NetworkProjectile state;
             bool died = hostProjectiles.TryGetValue(id, out state) && state.projectile != null;
-            if (died) state.projectile.DieInAir(suppressInAirEffects, true, true, false);
+            if (died) state.projectile.DieInAir(suppressInAirEffects, true, true, killedEarly);
             RemoveHostProjectile(id);
         }
 

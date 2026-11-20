@@ -141,7 +141,7 @@ namespace EtgMultiplayer
             else Console.WriteLine("PASS " + name);
         }
 
-        private void QueueProjectileContact(uint id) { queuedContacts.Add(id); }
+        private void QueueProjectileContact(uint id, bool killedEarly = false) { queuedContacts.Add(id); }
         private void LogBoth(string text) { fixtureErrors.Add(text); }
         private void RetireProjectileReflectionLease(Projectile projectile) { reflectionLeaseRetirements++; }
         private void ForgetReusedPlayerMeshes(Projectile projectile) { reusedMeshCalls++; }

@@ -136,6 +136,9 @@ try {
         Add-Type -Path (Join-Path $ParserDirectory $name)
     }
     $pieces = [Collections.Generic.List[string]]::new()
+    if ($Control -eq 'Current') {
+        $selections['EtgMultiplayerSwordDamage.cs'] = @('EnemyHitNativePlayerSword')
+    }
     foreach ($file in $selections.Keys) {
         foreach ($piece in (Members (Product $file) "src/$file" 'EtgMultiplayerPlugin' $selections[$file])) { $pieces.Add($piece) }
     }
@@ -156,7 +159,13 @@ try {
         $sources += Generated 'KnifeProduct.cs' (Product 'EtgMultiplayerKnifeDamage.cs') 'Complete current knife product; no Mod installer wiring'
     }
     foreach ($name in @('KnifeDamageStubs.cs', 'KnifeDamageFixture.cs')) {
-        $sources += Generated $name ([IO.File]::ReadAllText((Join-Path $PSScriptRoot $name))) 'Fixture CLR model and scenarios'
+        $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $name))
+        if ($name -eq 'KnifeDamageStubs.cs' -and $Control -eq 'Current') {
+            $fixture = $fixture.Replace('public class GameActor : BraveBehaviour {',
+                'public class GameActor : BraveBehaviour { public KnockbackDoer knockbackDoer = new KnockbackDoer();')
+            $fixture += 'public class KnockbackDoer : UnityEngine.Object { public void ApplyKnockback(UnityEngine.Vector2 direction, float force) { throw new System.InvalidOperationException("Non-sword regression invoked sword knockback."); } }'
+        }
+        $sources += Generated $name $fixture 'Fixture CLR model and scenarios; current non-sword knockback rejection sink'
     }
     $nativePath = Join-Path $NativeRoot 'KnifeShieldEffect.cs'
     $nativeMembers = Members ([IO.File]::ReadAllText($nativePath)) $nativePath 'KnifeShieldEffect' @(

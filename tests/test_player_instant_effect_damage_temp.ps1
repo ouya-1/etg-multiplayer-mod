@@ -192,6 +192,9 @@ try {
             callbackIl=@($callbacks[0].Body.Instructions | ForEach-Object ToString)}
     } finally { $assembly.Dispose() }
     $pieces = [Collections.Generic.List[string]]::new()
+    if ((Product 'EtgMultiplayerCombat.cs').Contains('EnemyHitNativePlayerSword')) {
+        $selections['EtgMultiplayerSwordDamage.cs'] = @('EnemyHitNativePlayerSword')
+    }
     if ((Product 'EtgMultiplayerCombat.cs').Contains('private int applyingEffectAttributionSlot')) {
         $selections['EtgMultiplayerCombat.cs'] += 'applyingEffectAttributionSlot'
     }
@@ -236,6 +239,8 @@ try {
     }
     $stubPath = Join-Path $PSScriptRoot 'PlayerExplosionDamageStubs.cs'
     $stubs = [IO.File]::ReadAllText($stubPath)
+    $stubs = [regex]::Replace($stubs, 'public class GameActor : BraveBehaviour\s*\{',
+        'public class GameActor : BraveBehaviour { public KnockbackDoer knockbackDoer;')
     $projectile = Find-Class $stubs $stubPath 'Projectile'
     $die = @($projectile.Members | Where-Object { $_.Identifier.ValueText -ceq 'DieInAir' })
     if ($die.Count -ne 1) { throw 'Expected one shared projectile death sink.' }

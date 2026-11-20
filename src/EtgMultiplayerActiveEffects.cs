@@ -3807,8 +3807,7 @@ namespace EtgMultiplayer
         // Read confirmed damage before the dispatcher removes its pending request. The pending
         // retry packet contains the world envelope followed by the original hit payload: burst
         // flag 0x10 suppresses Life Orb accumulation for both fatal and nonfatal acknowledgements.
-        // Other hits retain the CurrentGun consumer; pending.gunId records the submission-time gun
-        // but does not resolve switching here. Fatal still derives from positive applied damage
+        // Other hits retain the CurrentGun consumer. Fatal still derives from positive applied damage
         // and nonpositive remaining health; the ACK carries no separate fatal bit.
         public static bool LifeOrbHitAckPrefix(byte[] data, PeerHandle from)
         {

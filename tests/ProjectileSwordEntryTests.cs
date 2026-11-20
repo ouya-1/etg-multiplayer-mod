@@ -47,6 +47,7 @@ public sealed partial class Projectile
 #endif
     }
 #if MELEE_BLANK
+    public HitEffectHandler hitEffects = new HitEffectHandler();
     public bool ImmuneToBlanks, ImmuneToSustainedBlanks, isFakeBullet;
     public ChainLightningModifier chain;
     public T GetComponent<T>() where T : class { return chain as T; }
@@ -148,6 +149,11 @@ public partial class Gun
 }
 
 #if MELEE_BLANK
+public sealed class HitEffectHandler
+{
+    public bool suppressMidairDeathVfx;
+    public GameObject overrideEarlyDeathVfx;
+}
 namespace UnityEngine
 {
     public partial struct Vector3
@@ -219,6 +225,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
 #if MELEE_BLANK
+        private int applyingEffectAttributionSlot = -1;
         private readonly List<byte[]> contactPackets = new List<byte[]>();
         private readonly List<PeerHandle> contactTargets = new List<PeerHandle>();
         private long worldPacketsDroppedNoSession;
@@ -313,6 +320,8 @@ namespace EtgMultiplayer
                 if (install != null) install.Invoke(new EtgMultiplayerPlugin(), new object[] { harmony });
                 MethodInfo knifeInstall = AccessTools.DeclaredMethod(typeof(EtgMultiplayerPlugin), "InstallKnifeDamageHooks");
                 if (knifeInstall != null) knifeInstall.Invoke(new EtgMultiplayerPlugin(), new object[] { harmony });
+                harmony.Patch(AccessTools.DeclaredMethod(typeof(Projectile), "DieInAir"),
+                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveRemoteProjectileAirDeath"));
                 foreach (int pickupId in new[] { 417, 813 })
                 {
                     Case("melee-blank-" + pickupId, delegate {
@@ -336,7 +345,7 @@ namespace EtgMultiplayer
                     Require(pair.client.contactPackets.Count == 2, "Lost contact was not retried.");
                     Instance = pair.host;
                     pair.host.HandleProjectileContact(ContactPayload(pair.client, 1, MsgProjectileContact, pair.id), pair.peer.handle);
-                    RequireBlankArguments(pair.projectile, false);
+                    RequireBlankArguments(pair.projectile, true);
                     Require(!pair.host.hostProjectiles.ContainsKey(pair.id)
                         && !pair.host.hostProjectileIds.ContainsKey(pair.projectile)
                         && pair.host.projectileContactsAccepted == 1, "Host did not retire on the contact.");
@@ -346,7 +355,7 @@ namespace EtgMultiplayer
                     pair.client.TickMeleeContactRetry();
                     Require(pair.client.contactPackets.Count == 3, "Lost ACK did not cause a retry.");
                     pair.host.HandleProjectileContact(ContactPayload(pair.client, 2, MsgProjectileContact, pair.id), pair.peer.handle);
-                    RequireBlankArguments(pair.projectile, false);
+                    RequireBlankArguments(pair.projectile, true);
                     Require(pair.host.projectileContactsAccepted == 1 && pair.host.contactPackets.Count == 2
                         && pair.host.worldPackets.FindAll(packet => packet[4] == MsgProjectileRemove).Count == removals,
                         "Duplicate contact repeated host retirement or lost its ACK.");
@@ -500,7 +509,7 @@ namespace EtgMultiplayer
                     byte[] request = ContactPayload(pair.client, 0, MsgProjectileContact, pair.id);
                     pair.host.HandleProjectileContact(request, pair.peer.handle);
                     pair.host.HandleProjectileContact(request, pair.peer.handle);
-                    RequireBlankArguments(pair.projectile, false);
+                    RequireBlankArguments(pair.projectile, true);
                     Require(!pair.host.hostProjectiles.ContainsKey(pair.id) && pair.host.projectileContactsAccepted == 1,
                         "Reload request failed to retire the host exactly once.");
                     pair.client.HandleMeleeContactAck(ContactPayload(pair.host, 1, MsgProjectileContactAck, pair.id));
@@ -808,6 +817,9 @@ namespace EtgMultiplayer
             finally { harmony.UnpatchSelf(); }
 #if MELEE_BLANK
             RunMeleeBlankCases();
+#endif
+#if EARLY_DEATH
+            RunEarlyDeathCases();
 #endif
             Console.WriteLine("SWORD_ENTRY cases=" + cases + " failures=" + failures + " errors=" + errors + " native=false");
             return errors != 0 ? 2 : failures != 0 ? 1 : 0;

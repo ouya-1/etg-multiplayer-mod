@@ -60,7 +60,7 @@ namespace EtgMultiplayer
             SilencerInstance.DestroyBulletsInRange(centerPoint, radius, destroysEnemyBullets,
                 destroysPlayerBullets, user, reflectsBullets, previousRadius, true, observe);
             foreach (KeyValuePair<Projectile, uint> target in targets)
-                if (!plugin.remoteProjectileIds.ContainsKey(target.Key)) plugin.QueueProjectileContact(target.Value);
+                if (!plugin.remoteProjectileIds.ContainsKey(target.Key)) plugin.QueueProjectileContact(target.Value, true);
         }
 
         private static IEnumerable<CodeInstruction> MeleeBlankTranspiler(IEnumerable<CodeInstruction> instructions)
@@ -86,7 +86,7 @@ namespace EtgMultiplayer
             bool remote = plugin != null && plugin.IsClient
                 && plugin.remoteProjectileIds.TryGetValue(projectile, out id);
             projectile.DieInAir(suppressInAirEffects, allowActorSpawns, allowProjectileSpawns, killedEarly);
-            if (remote && !plugin.remoteProjectileIds.ContainsKey(projectile)) plugin.QueueProjectileContact(id);
+            if (remote && !plugin.remoteProjectileIds.ContainsKey(projectile)) plugin.QueueProjectileContact(id, killedEarly);
         }
     }
 }

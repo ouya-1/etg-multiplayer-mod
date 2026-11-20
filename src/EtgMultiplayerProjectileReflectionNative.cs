@@ -51,6 +51,9 @@ namespace EtgMultiplayer
             // of that same request is recognised by its own identity instead of by a
             // lease version that has already advanced past it.
             public ProjectileReflectionRequest inProgress;
+            public ProjectileReflectionGrant pendingGrant;
+            public byte[] pendingGrantInvocation;
+            public ProjectileReflectionMessageDelivery pendingGrantChannel;
             // The identity the projection now carries, as reported by the
             // granted client. The reflecting player is remote on this end, so
             // the live object cannot be re-described into that identity.
@@ -244,6 +247,7 @@ namespace EtgMultiplayer
             inboundProjectileReflectionAuthority = HandleInboundProjectileReflectionAuthority;
             inboundProjectileReflectionGrant = HandleInboundProjectileReflectionClient;
             retryProjectileReflectionReports = RetryClientReflectionReports;
+            retryProjectileReflectionGrants = RetryHostProjectileReflectionGrants;
         }
 
         private void InstallProjectileReflectionHooks(Harmony harmony)
@@ -1283,12 +1287,6 @@ namespace EtgMultiplayer
                 new Type[] { typeof(Vector2), typeof(float), typeof(bool), typeof(bool),
                     typeof(PlayerController), typeof(bool), typeof(float?), typeof(bool),
                     typeof(Action<Projectile>) })) return true;
-            // The four one-to-one entries reach their single reflection with nothing left to
-            // reproduce: their shipped tails are SkipCollision, a knockback, a knife
-            // destruction or an effect playback, and every one of those belongs to the entry
-            // that already ran in this same stack. Matching them explicitly is what keeps
-            // them out of the range tail below, where argument 7 means something else
-            // entirely -- falling through would read a collider as applyPostprocess.
             if (ReflectionParentMatches(parent, typeof(ActiveShieldItem), "PreventBulletCollisions",
                 false, typeof(void),
                 new Type[] { typeof(SpeculativeRigidbody), typeof(PixelCollider),
@@ -1300,7 +1298,13 @@ namespace EtgMultiplayer
             if (ReflectionParentMatches(parent, typeof(KnifeShieldEffect), "OnPreCollision",
                 false, typeof(void),
                 new Type[] { typeof(SpeculativeRigidbody), typeof(PixelCollider),
-                    typeof(SpeculativeRigidbody), typeof(PixelCollider) })) return true;
+                    typeof(SpeculativeRigidbody), typeof(PixelCollider) }))
+            {
+                AccessTools.Method(typeof(KnifeShieldEffect), "DestroyKnife",
+                    new Type[] { typeof(SpeculativeRigidbody) }).Invoke(deferred.instance,
+                        new object[] { deferred.arguments[0] });
+                return true;
+            }
             if (ReflectionParentMatches(parent, typeof(AgunimReflectProjectile), "OnPreRigidbodyCollision",
                 false, typeof(void),
                 new Type[] { typeof(SpeculativeRigidbody), typeof(PixelCollider),
@@ -1406,6 +1410,11 @@ namespace EtgMultiplayer
             if (pending == null || grant == null || stateBytes == null || stateBytes.Length == 0) return false;
             Projectile projectile = pending.projectile;
             if (projectile == null || projectile.specRigidbody == null || projectile.baseData == null) return false;
+            uint id;
+            NetworkProjectile state;
+            if (!remoteProjectileIds.TryGetValue(projectile, out id) || id != pending.id
+                || !remoteProjectiles.TryGetValue(id, out state) || state.id != id
+                || !ReferenceEquals(state.projectile, projectile)) return false;
             ProjectileReflectionObservation observation;
             ProjectileReflectionAgunimState agunim;
             // The block was captured while the host still held the released
@@ -1437,6 +1446,25 @@ namespace EtgMultiplayer
             {
                 projectile.enabled = projectileEnabled;
                 body.enabled = bodyEnabled;
+            }
+        }
+
+        private void RetireClientReflectionExecution(Projectile projectile)
+        {
+            if (ReferenceEquals(projectile, null)) return;
+            for (int index = clientReflectionPending.Count - 1; index >= 0; index--)
+            {
+                ClientReflectionPending pending = clientReflectionPending[index];
+                if (!ReferenceEquals(pending.projectile, projectile)) continue;
+                bool executing = pending.endpoint != null && pending.endpoint.ExecutionState == TxnState.Executing;
+                if (pending.endpoint != null) pending.endpoint.Close();
+                pending.projectile = null;
+                pending.request = null;
+                pending.deferred = null;
+                pending.ownerActor = null;
+                pending.consumed = true;
+                pending.reportTracker = true;
+                if (!executing && (pending.applied == null || pending.confirmed)) clientReflectionPending.RemoveAt(index);
             }
         }
 
@@ -1800,7 +1828,7 @@ namespace EtgMultiplayer
                 && entry.inProgress.PayloadHash == request.PayloadHash)
             {
                 hostReflectionRequestDuplicate++;
-                return false;
+                return TrySendPendingProjectileReflectionGrant(peer, entry);
             }
             if (entry.authority.CurrentLease.Version != request.ExpectedLease.Version
                 || entry.epoch != sessionEpoch || entry.binding != LocalOriginBinding())
@@ -1832,14 +1860,46 @@ namespace EtgMultiplayer
                     entry.stopped = CaptureNativeReflection(entry);
                     return entry.stopped == null ? 0u : entry.stopped.hash;
                 }, entry.pendingCaller != null, out grant)) return false;
-            // Record the transaction the moment its grant goes out: from here on a
-            // byte-identical repeat is the duplicate of this transaction, whatever
-            // version the lease has moved to. Anything else still goes through the
-            // stale and phase gates above.
-            if (!SendProjectileReflectionGrant(peer, grant, entry.stopped, message.Invocation))
-                return false;
             entry.inProgress = request;
+            entry.pendingGrant = grant;
+            entry.pendingGrantInvocation = message.Invocation;
+            entry.pendingGrantChannel = peer.delivery;
+            TrySendPendingProjectileReflectionGrant(peer, entry);
             return true;
+        }
+
+        private bool TrySendPendingProjectileReflectionGrant(ReflectionTransportPeer peer,
+            HostProjectileReflection entry)
+        {
+            if (entry.pendingGrant == null) return false;
+            if (!HostReflectionCurrent(entry)
+                || entry.authority.Phase != ProjectileReflectionPhase.AwaitingApplication
+                || !ReferenceEquals(entry.pendingGrantChannel, peer.delivery)
+                || !entry.authority.Holder.Equals(peer.delivery.Route.Remote))
+            {
+                entry.pendingGrant = null;
+                entry.pendingGrantInvocation = null;
+                entry.pendingGrantChannel = null;
+                return false;
+            }
+            if (!SendProjectileReflectionGrant(peer, entry.pendingGrant, entry.stopped,
+                entry.pendingGrantInvocation)) return false;
+            entry.pendingGrant = null;
+            entry.pendingGrantInvocation = null;
+            entry.pendingGrantChannel = null;
+            return true;
+        }
+
+        private void RetryHostProjectileReflectionGrants(ReflectionTransportPeer peer)
+        {
+            if (IsClient || !hosting || peer == null || peer.delivery == null
+                || !ReflectionTransportPeerCurrent(peer)) return;
+            foreach (HostProjectileReflection entry in hostProjectileReflections.Values)
+            {
+                if (entry.pendingGrant == null
+                    || !entry.pendingGrant.Request.Requester.Equals(peer.delivery.Route.Remote)) continue;
+                if (!TrySendPendingProjectileReflectionGrant(peer, entry)) break;
+            }
         }
 
         private Projectile ReflectionProjectileOf(ProjectileReflectionLease lease)
@@ -2263,6 +2323,9 @@ namespace EtgMultiplayer
             QuarantineUnsettledNativeReflection(entry);
             entry.endpoint.Close();
             entry.authority.Retire(5u);
+            entry.pendingGrant = null;
+            entry.pendingGrantInvocation = null;
+            entry.pendingGrantChannel = null;
             hostProjectileReflections.Remove(p);
         }
 
@@ -2273,6 +2336,9 @@ namespace EtgMultiplayer
                 QuarantineUnsettledNativeReflection(entry);
                 entry.endpoint.Close();
                 entry.authority.Retire(6u);
+                entry.pendingGrant = null;
+                entry.pendingGrantInvocation = null;
+                entry.pendingGrantChannel = null;
             }
             hostProjectileReflections.Clear();
             nativeReflectionCaller = null;

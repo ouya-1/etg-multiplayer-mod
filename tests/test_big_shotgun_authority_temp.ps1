@@ -246,6 +246,10 @@ try {
     foreach ($name in @('TryFindEnemy','BeforeEnemyDamage')) {
         foreach ($piece in (Members $combat 'src/EtgMultiplayerCombat.cs' 'EtgMultiplayerPlugin' @($name))) { $pieces.Add($piece) }
     }
+    if ($combat.Contains('EnemyHitNativePlayerSword')) {
+        foreach ($piece in (Members (Product 'EtgMultiplayerSwordDamage.cs') 'src/EtgMultiplayerSwordDamage.cs' `
+            'EtgMultiplayerPlugin' @('EnemyHitNativePlayerSword'))) { $pieces.Add($piece) }
+    }
     foreach ($piece in (Members (Product 'EtgMultiplayerPlayerLifeOrbBurst.cs') 'src/EtgMultiplayerPlayerLifeOrbBurst.cs' 'EtgMultiplayerPlugin' @('PlayerLifeOrbBurstEnemyAction'))) { $pieces.Add($piece) }
     $replica = Product 'EtgMultiplayerEnemyReplicaLifecycle.cs'
     foreach ($piece in (Members $replica 'src/EtgMultiplayerEnemyReplicaLifecycle.cs' 'EtgMultiplayerPlugin' @('IsNetworkEnemyReplica'))) { $pieces.Add($piece) }
@@ -352,7 +356,11 @@ try {
         })
         if ($install.Count -ne 0) { throw 'Baseline unexpectedly installs BigShotgun hooks.' }
     }
-    $sources += Generated 'BigShotgunAuthorityFixture.cs' ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'BigShotgunAuthorityFixture.cs'))) 'Fixture boundary models and scenarios'
+    $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'BigShotgunAuthorityFixture.cs'))
+    if ($combat.Contains('EnemyHitNativePlayerSword')) {
+        $fixture = $fixture.Replace('bool ignoreCaps, byte flags)', 'bool ignoreCaps, byte flags, float swordForce = 0f)')
+    }
+    $sources += Generated 'BigShotgunAuthorityFixture.cs' $fixture 'Fixture boundary models and scenarios; optional sword force argument'
     $libraries = @()
     foreach ($file in @('0Harmony.dll','Mono.Cecil.dll','MonoMod.RuntimeDetour.dll','MonoMod.Utils.dll')) {
         $path = Join-Path $Out $file; Copy-Item -LiteralPath (Join-Path $CoreDirectory $file) -Destination $path

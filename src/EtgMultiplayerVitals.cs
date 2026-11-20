@@ -202,10 +202,11 @@ namespace EtgMultiplayer
             vitalsSendTimer = 0f;
         }
 
-        private void QueueProjectileContact(uint id)
+        private void QueueProjectileContact(uint id, bool killedEarly = false)
         {
             if (id == 0 || pendingProjectileContacts.ContainsKey(id) || pendingProjectileContacts.Count >= 512) return;
             byte[] packet = BuildPacket(MsgProjectileContact, mySlot, Vector3.zero);
+            packet[6] = (byte)(killedEarly ? 1 : 0);
             Array.Copy(BitConverter.GetBytes(id), 0, packet, 8, 4);
             PendingProjectileContact pending = new PendingProjectileContact();
             pending.packet = WrapWorldPacket(packet);
@@ -221,7 +222,7 @@ namespace EtgMultiplayer
             NetworkProjectile state;
             if (hostProjectiles.TryGetValue(id, out state))
             {
-                RetireHostProjectileAfterNativeDeath(id);
+                RetireHostProjectileAfterNativeDeath(id, false, (packet[6] & 1) != 0);
                 projectileContactsAccepted++;
             }
             byte[] ack = BuildPacket(MsgProjectileContactAck, 0, Vector3.zero);
