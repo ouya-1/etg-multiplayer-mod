@@ -1,5 +1,7 @@
 # #1290 Meduzi 动画交付与接线
 
+当前组合已在 `12c4cc2a` 落入真实Mod入口；不带覆盖开关的55项和根33例132项通过，独立静态核验无阻断。下文是作者隔离候选的验证边界与历史命令，不代表当前仍缺接线。
+
 隔离树 `C:/Users/admin/AppData/Local/Temp/etgm-meduzi-animation-20261120`，分支 `fix/meduzi-animation-20261120`，基线 `78873e186a3aadd2cdb9cad02b25e5bb90bd2d59`。未提交、未推送、未写 Issue。完整编译、独立核验和 PR 由主代理安排。
 
 ## 线上布局

@@ -1,5 +1,7 @@
 # #1293 第一阶段离线回归
 
+当前组合 `77a282a6` 已真实调用ClearCorpseGraces，随后runner增加ClearEnemies调用的静态核验。组合死亡137项、爆炸173项与原死亡99项通过；下文接线提示记录作者隔离阶段，当前缺口已消除。
+
 基线 `78873e18`，隔离目录 `C:/Users/admin/AppData/Local/Temp/etgm-enemy-death-animation-20261120`。
 只覆盖普通死亡／宽限清场、爆炸与预警寿命、燃烧死亡火星画质及宽限过期不可达尾段；不包含尸体策略、初始化、运动或 Boss 专用死亡修改。
 

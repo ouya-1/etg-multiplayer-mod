@@ -47,9 +47,12 @@ $finalized = [regex]::Match($mod, '(?ms)^        private sealed class FinalizedH
 if (!$finalized.Success) { throw 'Missing finalized death product fields' }
 $members += $finalized.Value
 $policy = Join-Path $sourceRoot 'EtgMultiplayerCorpsePresentation.cs'
+$captureBinding = 'baseline has no allowCorpse observer or black death playback'
 if (!$Revision -and (Test-Path -LiteralPath $policy)) {
     $inputs += $policy
     $members += 'private void CaptureAllowance(AIActor actor, Vector2 direction, bool allow) { NativeCorpsePolicyPrefix(actor, direction, allow); }'
+    if ($mod -notmatch '(?m)^\s*InstallCorpsePresentationHooks\(h\);') { throw 'Missing corpse presentation hook installation' }
+    $captureBinding = 'actual prefix/postfix; main installation statically verified'
 } else {
     $members += 'private void CaptureAllowance(AIActor actor, Vector2 direction, bool allow) { }'
     $members += 'private void PresentBlackPhantomDeath(AIActor actor, EnemyDeathDescriptor? descriptor) { }'
@@ -83,7 +86,7 @@ try {
     $testLog | Write-Output
     [ordered]@{ issue = 1297; sourceDirectory = $sourceRoot; revision = $Revision; compileExit = $compileExit
         testExit = $testExit; terminalCapture = [bool]$TerminalCapture; nativeExecution = $false; window = 'NOT_USED'
-        capture = $(if (!$Revision -and (Test-Path -LiteralPath $policy)) { 'actual prefix; installation requires integration' } else { 'baseline has no allowCorpse observer or black death playback' }) } |
+        capture = $captureBinding } |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputRoot 'result.json') -Encoding utf8
 } finally {
     $ancestor = Get-Item -LiteralPath $outputRoot
