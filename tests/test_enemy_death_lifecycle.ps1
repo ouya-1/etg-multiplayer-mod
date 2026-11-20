@@ -30,6 +30,8 @@ if ($Suite -eq 'Death') {
     $death = Get-Content -Raw -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerDeathFx.cs')
     $boss = Get-Content -Raw -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerBossDeath.cs')
     $world = Get-Content -Raw -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerWorld.cs')
+    $mod = Get-Content -Raw -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerMod.cs')
+    $clear = Read-Method $mod 'private void ClearEnemies'
     $members.Add((Read-Span $death 'private const float DeathFxLifetime' 'private void ReplayEnemyDeathVisuals'))
     foreach ($method in @('private void ReplayEnemyDeathVisuals', 'private void PresentDeathParticles',
         'private IEnumerator PlayDeathAnimationThenCorpse', 'private void ClearDeathFx')) {
@@ -45,14 +47,13 @@ if ($Suite -eq 'Death') {
     }
     $members.Add((Read-Span $world 'private const float CorpseGraceSeconds' '// P3-2 根因修复：主机侧'))
     if (!$world.Contains('private void ClearCorpseGraces(')) {
-        $mod = Get-Content -Raw -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerMod.cs')
-        $clear = Read-Method $mod 'private void ClearEnemies'
         $statement = [regex]::Match($clear, '(?m)^\s*corpseGraces\.Clear\(\);').Value
         if (!$statement) { throw 'Missing baseline grace clear statement' }
         $members.Add("private void ClearCorpseGraces() { $statement }")
         $clearBinding = 'baseline ClearEnemies corpseGraces.Clear statement'
     } else {
-        $clearBinding = 'product ClearCorpseGraces; shared Mod.cs call requires integration'
+        if ($clear -notmatch '(?m)^\s*ClearCorpseGraces\(\);') { throw 'Missing ClearEnemies grace cleanup call' }
+        $clearBinding = 'product ClearCorpseGraces; ClearEnemies call statically verified'
     }
     $generated = "using System; using System.Collections; using System.Collections.Generic; using UnityEngine;`npublic partial class DeathTimingFixture {`n" +
         ($members -join "`n") + "`n}`npublic static class Issue1293Runner { public static int Main() { return DeathTimingFixture.RunIssue1293(); } }"
