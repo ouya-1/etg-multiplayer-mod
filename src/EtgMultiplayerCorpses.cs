@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using UnityEngine;
 
 namespace EtgMultiplayer
@@ -81,6 +82,9 @@ namespace EtgMultiplayer
         private readonly List<ushort> corpseRemoveIdScratch = new List<ushort>();
         private readonly Dictionary<int, Vector2> corpseLastSample = new Dictionary<int, Vector2>();
         private readonly List<GameObject> corpseScan = new List<GameObject>();
+        private readonly HashSet<int> corpseScanInstances = new HashSet<int>();
+        private static readonly FieldInfo CorpseDebrisPosition = typeof(DebrisObject).GetField(
+            "m_currentPosition", BindingFlags.Instance | BindingFlags.NonPublic);
         // 客户端：实体 id -> 本端那具副本
         private readonly Dictionary<int, GameObject> corpseFollowers = new Dictionary<int, GameObject>();
         // 权威端：实体 id -> 已绑定的那一具（踢动输入要按实体 id 找回对象）
@@ -167,6 +171,7 @@ namespace EtgMultiplayer
             // 扫描缓存也是本模块自己的状态：换层之后旧层的引用不该留在里面（实测 `r1-20260917-202836-153`：
             // A 端的扫描缓存里还留着一个已销毁的尸体引用，六个容器里只有它没被清）。
             corpseScan.Clear();
+            corpseScanInstances.Clear();
             corpseDyingLastSample.Clear();
             ReleaseCorpseFollowers();
             LogBoth("corpse sync state reset (" + reason + ")");
@@ -221,17 +226,7 @@ namespace EtgMultiplayer
                 corpseRemoveScratch.Clear();
                 foreach (KeyValuePair<int, GameObject> kv in corpseBoundObjects)
                 {
-                    bool gone = kv.Value == null;
-                    if (!gone)
-                    {
-                        gone = true;
-                        for (int i = 0; i < corpseScan.Count; i++)
-                            if (corpseScan[i] != null && corpseScan[i].GetInstanceID() == kv.Key)
-                            {
-                                gone = false;
-                                break;
-                            }
-                    }
+                    bool gone = kv.Value == null || !corpseScanInstances.Contains(kv.Key);
                     if (gone) corpseRemoveScratch.Add(kv.Key);
                 }
                 for (int i = 0; i < corpseRemoveScratch.Count; i++)
@@ -377,11 +372,16 @@ namespace EtgMultiplayer
         private void FillCorpseScan()
         {
             corpseScan.Clear();
+            corpseScanInstances.Clear();
             try
             {
                 List<GameObject> corpses = StaticReferenceManager.AllCorpses;
                 for (int i = 0; i < corpses.Count; i++)
-                    if (corpses[i] != null) corpseScan.Add(corpses[i]);
+                    if (corpses[i] != null)
+                    {
+                        corpseScan.Add(corpses[i]);
+                        corpseScanInstances.Add(corpses[i].GetInstanceID());
+                    }
             }
             catch (Exception) { }
         }
@@ -527,7 +527,13 @@ namespace EtgMultiplayer
                         corpseFollowersMoved++;
                     }
                     DebrisObject debris = corpse.GetComponent<DebrisObject>();
-                    if (debris != null) debris.ClearVelocity();
+                    if (debris != null)
+                    {
+                        Vector3 current = debris.UnadjustedDebrisPosition;
+                        CorpseDebrisPosition.SetValue(debris, new Vector3(x, y - current.z, current.z));
+                        debris.ClearVelocity();
+                        if (debris.specRigidbody != null) debris.specRigidbody.Reinitialize();
+                    }
                 }
                 catch (Exception) { }
                 // 记下"权威端对齐到的位置/时刻"：客户端踢动上报就是拿本地位置和这里比
