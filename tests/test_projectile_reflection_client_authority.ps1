@@ -3,8 +3,16 @@ param(
     [Parameter(Mandatory)][string]$Out,
     [switch]$ExpectFailure,
     [switch]$InstallOnly,
-    [switch]$TraceEntry
+    [switch]$TraceEntry,
+    [switch]$KnifeReflectionTail,
+    [switch]$CompileOnly
 )
+if ($KnifeReflectionTail) {
+    if ($Source -or $InstallOnly -or $TraceEntry) { throw 'KnifeReflectionTail uses the worktree source and its own diagnostic mode.' }
+    & (Join-Path $PSScriptRoot 'test_KnifeReflectionTail_temp.ps1') -Out $Out -Baseline:$ExpectFailure -CompileOnly:$CompileOnly
+    return
+}
+if ($CompileOnly) { throw 'CompileOnly is supported by KnifeReflectionTail only.' }
 # The install-only diagnostic is its own verdict. Combining it with the expected-failure
 # mode would let one mode's expectation cover the other's result, so the conflict is
 # refused before anything is generated. The trace is a read-only observation of a normal

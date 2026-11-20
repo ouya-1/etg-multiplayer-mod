@@ -1283,12 +1283,6 @@ namespace EtgMultiplayer
                 new Type[] { typeof(Vector2), typeof(float), typeof(bool), typeof(bool),
                     typeof(PlayerController), typeof(bool), typeof(float?), typeof(bool),
                     typeof(Action<Projectile>) })) return true;
-            // The four one-to-one entries reach their single reflection with nothing left to
-            // reproduce: their shipped tails are SkipCollision, a knockback, a knife
-            // destruction or an effect playback, and every one of those belongs to the entry
-            // that already ran in this same stack. Matching them explicitly is what keeps
-            // them out of the range tail below, where argument 7 means something else
-            // entirely -- falling through would read a collider as applyPostprocess.
             if (ReflectionParentMatches(parent, typeof(ActiveShieldItem), "PreventBulletCollisions",
                 false, typeof(void),
                 new Type[] { typeof(SpeculativeRigidbody), typeof(PixelCollider),
@@ -1300,7 +1294,13 @@ namespace EtgMultiplayer
             if (ReflectionParentMatches(parent, typeof(KnifeShieldEffect), "OnPreCollision",
                 false, typeof(void),
                 new Type[] { typeof(SpeculativeRigidbody), typeof(PixelCollider),
-                    typeof(SpeculativeRigidbody), typeof(PixelCollider) })) return true;
+                    typeof(SpeculativeRigidbody), typeof(PixelCollider) }))
+            {
+                AccessTools.Method(typeof(KnifeShieldEffect), "DestroyKnife",
+                    new Type[] { typeof(SpeculativeRigidbody) }).Invoke(deferred.instance,
+                        new object[] { deferred.arguments[0] });
+                return true;
+            }
             if (ReflectionParentMatches(parent, typeof(AgunimReflectProjectile), "OnPreRigidbodyCollision",
                 false, typeof(void),
                 new Type[] { typeof(SpeculativeRigidbody), typeof(PixelCollider),
