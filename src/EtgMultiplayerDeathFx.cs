@@ -80,6 +80,13 @@ namespace EtgMultiplayer
         // native body, never just the wire id, so an entity that is handed the same
         // id after a floor change can never be destroyed by an old presentation (E02).
         private int retiringVisualToken;
+        private sealed class EnemyDeathPlayback
+        {
+            public GameObject body;
+            public IEnumerator routine;
+        }
+        private readonly Dictionary<int, EnemyDeathPlayback> activeEnemyDeaths =
+            new Dictionary<int, EnemyDeathPlayback>();
 
         private void ReplayEnemyDeathVisuals(EnemyState st, EnemyDeathDescriptor? descriptor)
         {
@@ -119,8 +126,11 @@ namespace EtgMultiplayer
                     return;
                 }
                 if (descriptor.HasValue) deathDescriptorsApplied++;
-                StartCoroutine(PlayDeathAnimationThenCorpse(actor, st.guid, retiringVisualToken, descriptor,
-                    st.wireId));
+                EnemyDeathPlayback playback = new EnemyDeathPlayback { body = actor.gameObject };
+                playback.routine = PlayDeathAnimationThenCorpse(actor, st.guid, retiringVisualToken, descriptor,
+                    st.wireId);
+                activeEnemyDeaths.Add(retiringVisualToken, playback);
+                StartCoroutine(playback.routine);
             }
             catch (Exception e)
             {
@@ -150,7 +160,8 @@ namespace EtgMultiplayer
             // `DestroyFlames`），这里按同一公式补一次。
             bool burning = descriptor.HasValue
                 && (descriptor.Value.causeFlags & EnemyDeathProfiles.StatusBurning) != 0;
-            if (!burning) { deathEmberBurstsSkipped++; return; }
+            if (!burning || GameManager.Options.ShaderQuality != GameOptions.GenericHighMedLowOption.HIGH)
+            { deathEmberBurstsSkipped++; return; }
             try
             {
                 SpeculativeRigidbody body = actor.specRigidbody;
@@ -197,11 +208,12 @@ namespace EtgMultiplayer
             {
                 bool ran = false;
                 float reached = -1f;
-                yield return StartCoroutine(DissolveTimeline(actor, delegate(bool ok, float value)
+                IEnumerator dissolveTimeline = DissolveTimeline(actor, delegate(bool ok, float value)
                 {
                     ran = ok;
                     reached = value;
-                }));
+                });
+                while (dissolveTimeline.MoveNext()) yield return dissolveTimeline.Current;
                 deathDissolveLastValue = reached;
                 if (ran) deathDissolvePlays++; else deathDissolveMissing++;
                 timelineFinished = ran;
@@ -368,6 +380,7 @@ namespace EtgMultiplayer
             }
             if (bodyKeeper != null)
                 try { UnityEngine.Object.Destroy(bodyKeeper); } catch { }
+            activeEnemyDeaths.Remove(token);
             // One idempotent release on every exit path: the clip ended, there was no
             // visual entry to play (no body/animator/clip), or the wait ran into the
             // fixed bound.  A body that a *different* instance now owns is never
@@ -742,6 +755,12 @@ namespace EtgMultiplayer
 
         private void ClearDeathFx()
         {
+            foreach (EnemyDeathPlayback playback in activeEnemyDeaths.Values)
+            {
+                StopCoroutine(playback.routine);
+                if (playback.body != null) UnityEngine.Object.Destroy(playback.body);
+            }
+            activeEnemyDeaths.Clear();
             for (int i = 0; i < deathFxCorpses.Count; i++)
                 if (deathFxCorpses[i] != null)
                     try { UnityEngine.Object.Destroy(deathFxCorpses[i]); } catch { }

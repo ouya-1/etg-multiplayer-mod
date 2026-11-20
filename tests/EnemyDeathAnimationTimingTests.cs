@@ -75,15 +75,23 @@ class Dungeon { public DungeonData data = new DungeonData(); }
 class GameManager
 {
     public static GameManager Instance;
+    public static GameOptions Options = new GameOptions();
     public static bool HasInstance { get { return Instance != null; } }
     public Dungeon Dungeon = new Dungeon();
+}
+class GameOptions
+{
+    public enum GenericHighMedLowOption { HIGH, MEDIUM, LOW, VERY_LOW }
+    public GenericHighMedLowOption ShaderQuality = GenericHighMedLowOption.HIGH;
 }
 public class GameObject
 {
     internal readonly Transform transform = new Transform();
     internal bool destroyed;
     internal GameObject(string name = "") { }
-    internal int GetInstanceID() { return 1; }
+    private static int nextId;
+    private readonly int instanceId = ++nextId;
+    internal int GetInstanceID() { return instanceId; }
     internal T AddComponent<T>() where T : new() { return new T(); }
 }
 class Renderer { public object material; }
@@ -183,11 +191,13 @@ static class SpawnManager
 {
     public static int effects;
     public static void SpawnVFX(object effect, Vector3 pos, object rotation) { effects++; }
+    public static bool Despawn(GameObject target) { UnityEngine.Object.Destroy(target); return true; }
 }
 static class GlobalSparksDoer
 {
     public enum SparksType { EMBERS_SWIRLING }
-    public static void DoRandomParticleBurst(params object[] args) { }
+    public static int bursts;
+    public static void DoRandomParticleBurst(params object[] args) { bursts++; }
 }
 class RootPlaybackFixture { public int restores; public void Restore() { restores++; } }
 class ReplicaFixture { public RootPlaybackFixture rootPlayback = new RootPlaybackFixture(); }
@@ -204,26 +214,44 @@ static class EnemyDeathProfiles
     public static string VariantName(byte variant) { return variant.ToString(); }
 }
 static class BraveMathCollege { public static float ClampAngle360(float angle) { return angle; } }
-enum RetiringVisualReason { MissingEntry, ClipDone, Timeout }
+enum RetiringVisualReason { MissingEntry, ClipDone, Timeout, Reset }
 class RetiringVisualLedger
 {
     public bool Begin(int token, float now) { return true; }
     public void Dispose(int token, RetiringVisualReason reason, float now) { }
+    public void ReclaimAll(RetiringVisualReason reason, float now) { }
 }
 
 public partial class DeathTimingFixture
 {
     private IEnumerator active;
+    private readonly List<IEnumerator> scheduled = new List<IEnumerator>();
+    private readonly Dictionary<int, GameObject> nativeCorpses = new Dictionary<int, GameObject>();
+    private int stopped, dissolveFrames, dissolveWrites;
     private int deathDescriptorsApplied, built, retired;
     private static int failures, checks;
     private int EnemyIdOfInstance(int token) { return 0; }
     private void DropEnemyStatusVfx(int id) { }
     private void LogBoth(string message) { }
-    private IEnumerator StartCoroutine(IEnumerator routine) { routine.MoveNext(); return active = routine; }
-    private IEnumerator DissolveTimeline(AIActor actor, Action<bool, float> done) { done(true, 1f); yield break; }
+    private IEnumerator StartCoroutine(IEnumerator routine)
+    {
+        if (routine.MoveNext()) scheduled.Add(routine);
+        return active = routine;
+    }
+    private void StopCoroutine(IEnumerator routine) { if (scheduled.Remove(routine)) stopped++; }
+    private IEnumerator DissolveTimeline(AIActor actor, Action<bool, float> done)
+    {
+        for (int frame = 0; frame < dissolveFrames; frame++) { dissolveWrites++; yield return null; }
+        done(true, 1f);
+    }
     private IEnumerator FadeDeathFxCorpse(GameObject corpse) { yield break; }
     private bool BuildNativeCorpse(AIActor actor, tk2dBaseSprite body, string guid, ushort id, EnemyDeathDescriptor? desc)
-    { built++; return true; }
+    { built++; nativeCorpses[id] = new GameObject(); return true; }
+    private void ReleaseNativeCorpses(string reason)
+    {
+        foreach (GameObject corpse in nativeCorpses.Values) UnityEngine.Object.Destroy(corpse);
+        nativeCorpses.Clear();
+    }
     private string DeathVariantOf(AIActor actor, tk2dSpriteAnimationClip clip) { return "normal"; }
     private void SpawnVariantVfx(AIActor actor, byte variant) { }
     private tk2dSpriteAnimationClip VariantClip(AIActor actor, tk2dSpriteAnimator anim, byte variant) { return null; }
