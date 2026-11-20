@@ -26,12 +26,17 @@ public class GameObject { public bool activeSelf; public void SetActive(bool val
 public class Transform { public Vector3 position; }
 public class Renderer { public bool enabled; }
 public class HealthHaver { public bool HasHealthBar, IsBoss; }
+public static class BraveTime { public static float DeltaTime = 0.1f; }
+public static class GameManager { public static float INVARIANT_DELTA_TIME = 0.1f; }
+public class BlackPhantomProperties { public float LocalTimeScaleMultiplier = 1f; }
 public class NetworkEnemyReplica { public bool engaged; internal EtgMultiplayer.ReplicaRootPlayback rootPlayback; }
 internal static class CompanionAdmission { internal static bool ActorIsCompanion(AIActor actor) { return false; } }
 public class PositionSampleHistory { public PositionSampleHistory(float interval) { } public void Add(float x, float y, float time, uint seq) { } }
 public class AIBeamShooter { }
 public class AIActor
 {
+    public bool IsBlackPhantom;
+    public BlackPhantomProperties BlackPhantomProperties = new BlackPhantomProperties();
     public bool procedurallyOutlined;
     public tk2dBaseSprite sprite = new tk2dBaseSprite();
     public GameObject gameObject = new GameObject(); public Transform transform = new Transform(); public HealthHaver healthHaver = new HealthHaver();
@@ -79,6 +84,9 @@ public class tk2dBaseSprite
 }
 public class tk2dSpriteAnimator
 {
+    public AIActor aiActor;
+    public bool ignoreTimeScale, maximumDeltaOneFrame;
+    public float OverrideTimeScale = -1f;
     public GameObject gameObject; public tk2dSpriteAnimation Library; public tk2dSpriteAnimationClip CurrentClip;
     public bool enabled = true, Playing, Paused, playAutomatically, deferNextStartClip, MuteAudio, alwaysUpdateOffscreen;
     public Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip> OnPlayAnimationCalled, AnimationCompleted;

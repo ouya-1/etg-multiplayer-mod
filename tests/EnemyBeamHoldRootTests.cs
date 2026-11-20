@@ -49,6 +49,7 @@ public class PositionSampleHistory
 }
 public partial class AIActor
 {
+    public float LocalTimeScale = 1f;
     public bool IsGone, HasBeenEngaged;
     public GameObject gameObject = new GameObject(), ShadowObject;
     public Transform transform { get { return gameObject.transform; } }

@@ -125,10 +125,10 @@ namespace EtgMultiplayer
         private const byte MsgFloorSync = 0x05;    // [8..11] int seed, [12..15] int floor number
         private const byte MsgIdentity = 0x06;     // [6] PlayableCharacters byte
         private const byte MsgLeaveSession = 0x7E;  // explicit cooperative leave
-        private const byte MsgEnemySnap = 0x10;    // host->client: [6]=count, then 28B/enemy
+        private const byte MsgEnemySnap = 0x10;    // host->client: [6]=count, then 32B/enemy
         //   记录：id u16 | x i16(1/16) | y i16(1/16) | flags u8 | clip u8 | frame u8 |
         //   shadowSprite u8 | seq u32 | height f32 | gunRotation i16(1/16 degree) |
-        //   gunFlags u8 (present/input/attachSide/FlipY/handsHigh) | gunHeightTier u8 | reserved u16 | clipFps f32
+        //   gunFlags u8 (present/input/attachSide/FlipY/handsHigh) | gunHeightTier u8 | reserved u16 | clipFps f32 | rootTimeScale f32
         // Enemy-pose flags byte (one per record, at record offset 6).  Bits 0-2 were the
         // original three; bits 3-4 are the weapon-visibility pair and ride the same byte,
         // so this is not a layout change: an older sender never sets them, and an older
@@ -308,8 +308,8 @@ namespace EtgMultiplayer
         }
         // B1 (plan 6.1): the enemy record carries a 4B per-entity sample
         // sequence.  The chunk cap keeps one datagram inside the plan's ~1200B
-        // payload target: 8 + 41*28 = 1156 bytes before the world envelope.
-        private const int EnemySnapshotRecordSize = 28;
+        // payload target: 8 + 36*32 = 1160 bytes before the world envelope.
+        private const int EnemySnapshotRecordSize = 32;
         // Derived from the wire budget, never hand-typed: 74 records were chosen when the
         // envelope was smaller, and 74 * 16 + 8 = 1192 had been over MaxInnerPayload (1164)
         // ever since - EnvelopeCodec.Write threw on every full chunk, which aborted the whole
@@ -973,6 +973,7 @@ namespace EtgMultiplayer
             public bool visible = true;
             public float bodyHeight;
             public float clipFps;
+            public float rootTimeScale = 1f;
             public bool gone;
             public bool inactive;
             public bool engaged;
@@ -1041,6 +1042,7 @@ namespace EtgMultiplayer
             public byte shadowSprite = 255;
             public float height;
             public float clipFps;
+            public float rootTimeScale;
         }
 
         // Grow-only pool: the decode phase runs at 10Hz per entity and must not
@@ -3128,6 +3130,7 @@ namespace EtgMultiplayer
                 st.flip = pose.flip;
                 st.clipIndex = pose.clip;
                 st.clipFps = pose.clipFps;
+                st.rootTimeScale = pose.rootTimeScale;
                 st.frameIndex = pose.frame;
                 st.shadowSprite = pose.shadowSprite;
                 st.bodyHeight = pose.height;
@@ -4270,6 +4273,7 @@ namespace EtgMultiplayer
                 weaponPose.Write(pkt, off);
                 pkt[off + 22] = SampleEnemyBeamHoldActive(state) ? (byte)1 : (byte)0;
                 ProjectileWire.WriteSingle(pkt, off + 24, clipFps);
+                ProjectileWire.WriteSingle(pkt, off + 28, a.LocalTimeScale);
                 // The sequence is the sample's identity for the receiver's per-entity ordering rule.
                 state.sampleSeq++;
                 ProjectileWire.WriteUInt32(pkt, off + 10, state.sampleSeq);
@@ -4331,6 +4335,9 @@ namespace EtgMultiplayer
                 s.beamHoldActive = (data[off + 22] & 1) != 0;
                 s.clipFps = ProjectileWire.ReadSingle(data, off + 24);
                 if (float.IsNaN(s.clipFps) || float.IsInfinity(s.clipFps)) { invalid++; continue; }
+                s.rootTimeScale = ProjectileWire.ReadSingle(data, off + 28);
+                if (float.IsNaN(s.rootTimeScale) || float.IsInfinity(s.rootTimeScale)
+                    || s.rootTimeScale < 0f) { invalid++; continue; }
                 s.frame = data[off + 8];
                 s.shadowSprite = data[off + 9];
                 float height = BitConverter.ToSingle(data, off + 14);
@@ -4384,6 +4391,7 @@ namespace EtgMultiplayer
                         pose.flip = s.flip;
                         pose.clip = s.clip;
                         pose.clipFps = s.clipFps;
+                        pose.rootTimeScale = s.rootTimeScale;
                         pose.frame = s.frame;
                         pose.shadowSprite = s.shadowSprite;
                         pose.height = s.height;
@@ -4430,6 +4438,7 @@ namespace EtgMultiplayer
                     && (st.bodyFrameRewound || s.frame < st.frameIndex);
                 st.clipIndex = s.clip;
                 st.clipFps = s.clipFps;
+                st.rootTimeScale = s.rootTimeScale;
                 st.frameIndex = s.frame;
                 st.shadowSprite = s.shadowSprite;
                 st.bodyHeight = s.height;
@@ -4872,6 +4881,10 @@ namespace EtgMultiplayer
                         && !CompanionAdmission.ActorIsCompanion(st.actor);
                     if (takingOverRoot)
                         st.replica.rootPlayback = new ReplicaRootPlayback(liveAnim, st.actor);
+                    bool enteringTimeStop = st.replica != null && st.replica.rootPlayback != null
+                        && st.replica.rootPlayback.timeScale > 0f && st.rootTimeScale == 0f;
+                    if (st.replica != null && st.replica.rootPlayback != null)
+                        st.replica.rootPlayback.timeScale = st.rootTimeScale;
                     if (!liveAnim.enabled)
                     {
                         // 造副本时统一关掉了 MonoBehaviour，animator 也一起被关；
@@ -4882,7 +4895,8 @@ namespace EtgMultiplayer
                     bool liveClipChanged = liveAnim.CurrentClip != clip;
                     if ((takingOverRoot || liveClipChanged) && st.replica != null && st.replica.rootPlayback != null)
                         st.replica.rootPlayback.BeginClip();
-                    bool enteringFreeze = !liveClipChanged && liveAnim.ClipFps != st.clipFps && st.clipFps > 0f && st.clipFps <= 0.001f;
+                    bool enteringFreeze = !liveClipChanged && (enteringTimeStop
+                        || (liveAnim.ClipFps != st.clipFps && st.clipFps > 0f && st.clipFps <= 0.001f));
                     bool rewound = st.bodyFrameRewound;
                     st.bodyFrameRewound = false;
                     if (liveClipChanged)

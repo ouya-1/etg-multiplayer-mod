@@ -10,9 +10,33 @@ namespace UnityEngine
         public static int Clamp(int v, int a, int b) { return Math.Max(a, Math.Min(b, v)); }
         public static int Abs(int v) { return Math.Abs(v); }
         public static float Min(float a, float b) { return Math.Min(a, b); }
+        public static float Round(float value) { return (float)Math.Round(value); }
+        public static float Clamp(float value, float min, float max) { return Math.Max(min, Math.Min(max, value)); }
     }
 }
 public sealed class HealthHaver { public bool HasHealthBar, IsBoss; }
+public static class BraveTime { public static float DeltaTime = 0.1f; }
+public static class GameManager { public static bool IsBossIntro; public static float INVARIANT_DELTA_TIME = 0.1f; }
+public sealed class BlackPhantomProperties { public float LocalTimeScaleMultiplier = 1f; }
+public class BraveBehaviour { public AIActor aiActor; }
+public sealed class GameSurface
+{
+    public TransformSurface transform = new TransformSurface();
+    public bool activeInHierarchy = true;
+    public tk2dBaseSprite sprite;
+    public T GetComponent<T>() where T : class { return sprite as T; }
+}
+public sealed class RendererSurface { public bool enabled = true; }
+public sealed class BodySurface { public bool enabled = true, CollideWithOthers = true; }
+public sealed class TransformSurface { public UnityEngine.Vector3 position; }
+namespace UnityEngine
+{
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+    }
+}
 public sealed class MeduziIntroDoer { }
 public sealed class AIAnimator
 {
@@ -20,9 +44,16 @@ public sealed class AIAnimator
     public string OverrideIdleAnimation, OverrideMoveAnimation;
     public bool IsIdle() { return idle; }
 }
-public sealed class AIActor
+public sealed partial class AIActor
 {
-    public object gameObject = new object(); public HealthHaver healthHaver = new HealthHaver();
+    public static implicit operator bool(AIActor actor) { return actor != null; }
+    public GameSurface gameObject = new GameSurface(); public HealthHaver healthHaver = new HealthHaver();
+    public float LocalTimeScale = 1f;
+    public bool IsBlackPhantom, IsGone, HasBeenEngaged;
+    public BlackPhantomProperties BlackPhantomProperties = new BlackPhantomProperties();
+    public TransformSurface transform = new TransformSurface();
+    public BodySurface specRigidbody = new BodySurface();
+    public GameSurface ShadowObject;
     public tk2dSpriteAnimator animator;
     public AIAnimator aiAnimator;
     public tk2dSpriteAnimator spriteAnimator { get { return animator; } }
@@ -54,16 +85,21 @@ public sealed class tk2dSpriteAnimationClip
 public sealed class tk2dSpriteAnimation { public tk2dSpriteAnimationClip[] clips; }
 public sealed class tk2dBaseSprite
 {
+    public bool FlipX;
+    public float HeightOffGround;
+    public RendererSurface renderer = new RendererSurface();
     public AIActor owner;
-    public object gameObject; public tk2dSpriteCollectionData Collection; public int spriteId;
+    public GameSurface gameObject; public tk2dSpriteCollectionData Collection; public int spriteId;
     public void SetSprite(tk2dSpriteCollectionData collection, int id) { Collection = collection; spriteId = id; }
 }
 public static class SpriteOutlineManager
 {
     public static bool HasOutline(tk2dBaseSprite sprite) { return sprite.owner.outline; }
 }
-public sealed class tk2dSpriteAnimator
+public sealed partial class tk2dSpriteAnimator : BraveBehaviour
 {
+    public bool AnimateDuringBossIntros, maximumDeltaOneFrame;
+    public float OverrideTimeScale = -1f;
     public bool MuteAudio, playAutomatically, ignoreTimeScale;
     public Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip> OnPlayAnimationCalled, AnimationCompleted;
     public Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip, int> AnimationEventTriggered;
@@ -128,7 +164,9 @@ public sealed class tk2dSpriteAnimator
 namespace EtgMultiplayer
 {
     internal static class CompanionAdmission { internal static bool ActorIsCompanion(AIActor actor) { return actor.companion; } }
-    internal class NetworkEnemyReplica { internal ReplicaRootPlayback rootPlayback; }
+#if !ROOT_TIME_SCALE
+    internal class NetworkEnemyReplica { internal ReplicaRootPlayback rootPlayback; public bool engaged; }
+#endif
     public partial class EtgMultiplayerPlugin
     {
         private sealed class EnemyState
@@ -138,6 +176,17 @@ namespace EtgMultiplayer
             public string guid;
             public NetworkEnemyReplica replica = new NetworkEnemyReplica();
             public float clipFps = 10f;
+            public float rootTimeScale = 1f;
+            public uint sampleSeq;
+            public float lastPacket = -99f, lastPoseAt, bodyHeight;
+            public long poses;
+            public UnityEngine.Vector3 prev, net;
+            public bool flip, beamHoldActive, hittable, visible, gone, inactive, engaged, gunHidden, handHidden;
+            public byte shadowSprite = 255;
+#if ROOT_TIME_SCALE
+            public EnemyGunPose gunPose;
+            public PositionSampleHistory history = new PositionSampleHistory();
+#endif
             public float replicaFrameNudgeAt = -1000f;
         }
         private float replicaFrameNudgeAt = -1000f;
@@ -168,6 +217,7 @@ namespace EtgMultiplayer
             tk2dSpriteAnimator animator = new tk2dSpriteAnimator { gameObject = actor.gameObject,
                 Library = new tk2dSpriteAnimation { clips = new[] { clip } }, CurrentClip = clip, clipTime = 10f, shownFrame = 10 };
             actor.animator = animator;
+            animator.aiActor = actor;
             sprite = new tk2dBaseSprite { gameObject = actor.gameObject, Collection = collection, spriteId = 10 };
             sprite.owner = actor; actor.sprite = sprite;
             return new EnemyState { actor = actor, animator = animator, frameIndex = target };
@@ -479,7 +529,7 @@ namespace EtgMultiplayer
                 state.actor.healthHaver.IsBoss = kind == "secret-boss" || kind == "Meduzi";
                 state.actor.companion = kind == "companion";
                 if (kind == "unmarked") state.replica = null;
-                if (kind == "child-fallback") state.actor.gameObject = new object();
+                if (kind == "child-fallback") state.actor.gameObject = new GameSurface();
                 var animator = state.animator;
                 int played = 0, finishedSpawning = 0, completed = 0;
                 animator.playAutomatically = true;

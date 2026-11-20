@@ -309,6 +309,7 @@ namespace EtgMultiplayer
             public byte shadowSprite = 255;
             public float height;
             public float clipFps;
+            public float rootTimeScale = 1f;
             public EnemyGunPose gunPose;
             public bool gunHidden;
             public bool handHidden;
