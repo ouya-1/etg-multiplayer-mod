@@ -60,6 +60,8 @@ namespace EtgMultiplayer
                     typeof(EtgMultiplayerPlugin).GetMethod("PunchoutHitAckPrefix")));
                 harmony.Patch(AccessTools.Method(typeof(Projectile), "HandleDamage"),
                     transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PunchoutDamageTranspiler"));
+                harmony.Patch(AccessTools.Method(typeof(PunchoutGunController), "RemoveAllStars"),
+                    postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PunchoutStarsClearedPostfix"));
                 punchoutHooked = 1;
                 LogBoth("Punchout star hooks installed (0x21 confirmed-hit ack -> native star).");
             }
@@ -68,6 +70,14 @@ namespace EtgMultiplayer
                 punchoutHooked = 0;
                 LogBoth("Punchout star hooks failed: " + error);
             }
+        }
+
+        public static void PunchoutStarsClearedPostfix(PunchoutGunController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            foreach (PendingEnemyHit pending in plugin.pendingEnemyHits.Values)
+                if (ReferenceEquals(pending.punchoutController, __instance)) pending.punchoutController = null;
         }
 
         public static IEnumerable<CodeInstruction> PunchoutDamageTranspiler(IEnumerable<CodeInstruction> instructions)

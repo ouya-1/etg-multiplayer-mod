@@ -129,7 +129,7 @@ namespace EtgMultiplayer
             Case("switch-before-ack", delegate {
                 Context context = Setup(); uint sequence = Hit(context, Fire(context, context.glove));
                 context.controller.OnDisable(); context.player.CurrentGun = new Gun { PickupObjectId = 19 };
-                Receive(context, Ack(sequence)); Require(Stars(context.controller) == 1, "switch before ack lost original controller");
+                Receive(context, Ack(sequence)); Require(Stars(context.controller) == 0, "switch reset restored old star");
             });
             Case("same-id-before-hit", delegate {
                 Context context = Setup(); Projectile projectile = Fire(context, context.glove);
@@ -163,6 +163,91 @@ namespace EtgMultiplayer
                 for (int index = 0; index < 4; index++) { projectile.Hit(context.target); Receive(context, Ack(context.plugin.nextHitSequence)); }
                 Require(Stars(context.controller) == 3 && context.glove.chargeAnimation == "super", "native cap or charge override changed");
                 context.player.ReceiveDamage(); Require(Stars(context.controller) == 0, "native damage clear changed");
+            });
+            Case("damage-before-ack", delegate {
+                Context context = Setup(); Projectile projectile = Fire(context, context.glove);
+                uint first = Hit(context, projectile); uint second = Hit(context, projectile);
+                PendingEnemyHit pending = context.plugin.pendingEnemyHits[first]; byte[] packet = pending.packet;
+                float expires = pending.expires;
+                context.player.ReceiveDamage();
+                Require(context.plugin.pendingEnemyHits.Count == 2
+                    && ReferenceEquals(context.plugin.pendingEnemyHits[first], pending)
+                    && ReferenceEquals(pending.packet, packet) && pending.expires == expires,
+                    "damage reset changed pending request");
+                Receive(context, Ack(second)); Receive(context, Ack(first)); Receive(context, Ack(first));
+                Require(Stars(context.controller) == 0, "damage reset restored old stars");
+                Require(context.plugin.pendingEnemyHits.Count == 0, "reset hit ACK did not retire request");
+            });
+            Case("ack-before-damage", delegate {
+                Context context = Setup(); uint sequence = Hit(context, Fire(context, context.glove));
+                Receive(context, Ack(sequence)); Require(Stars(context.controller) == 1, "confirmed hit did not add star");
+                context.player.ReceiveDamage(); Receive(context, Ack(sequence));
+                Require(Stars(context.controller) == 0, "duplicate ACK undid later damage reset");
+            });
+            Case("damage-before-hit", delegate {
+                Context context = Setup(); Projectile projectile = Fire(context, context.glove);
+                context.player.ReceiveDamage(); uint sequence = Hit(context, projectile);
+                Receive(context, Ack(sequence)); Require(Stars(context.controller) == 1, "damage reset rejected later impact");
+            });
+            Case("disabled-damage-before-ack", delegate {
+                Context context = Setup(); Projectile projectile = Fire(context, context.glove);
+                context.controller.enabled = false; context.controller.OnDisable();
+                uint sequence = Hit(context, projectile); context.player.ReceiveDamage();
+                Receive(context, Ack(sequence));
+                Require(Stars(context.controller) == 1, "disabled damage handler cancelled pending star");
+            });
+            Case("reset-one-controller", delegate {
+                Context context = Setup(); uint first = Hit(context, Fire(context, context.glove));
+                PunchoutGunController otherController; Gun other = Glove(context.player, out otherController);
+                uint second = Hit(context, Fire(context, other));
+                context.target.healthHaver.ApplyDamage(7f, Vector2.zero, "DODGEROLL");
+                uint roll = context.plugin.nextHitSequence;
+                context.controller.OnDisable();
+                Require(context.plugin.pendingEnemyHits.Count == 3, "controller reset removed damage requests");
+                Receive(context, Ack(second)); Receive(context, Ack(first)); Receive(context, Ack(roll));
+                Require(Stars(otherController) == 1, "controller reset cancelled another glove");
+                Require(Stars(context.controller) == 0, "controller reset retained own pending star");
+                Require(context.plugin.pendingEnemyHits.Count == 0, "mixed ACKs did not retire requests");
+            });
+            Case("damage-new-hit-before-old-ack", delegate {
+                Context context = Setup(); uint oldSequence = Hit(context, Fire(context, context.glove));
+                context.player.ReceiveDamage(); uint newSequence = Hit(context, Fire(context, context.glove));
+                Receive(context, Ack(newSequence));
+                Require(Stars(context.controller) == 1, "reset rejected new kill");
+                Receive(context, Ack(oldSequence)); Receive(context, Ack(oldSequence)); Receive(context, Ack(newSequence));
+                Require(Stars(context.controller) == 1, "old ACK contaminated new stars");
+                Require(context.plugin.pendingEnemyHits.Count == 0, "new and old ACKs left pending hits");
+            });
+            Case("drop-repickup-before-ack", delegate {
+                Context context = Setup(); uint sequence = Hit(context, Fire(context, context.glove));
+                context.glove.CurrentOwner = null; context.glove.OnDropped();
+                context.glove.CurrentOwner = context.player;
+                Require(context.plugin.pendingEnemyHits.ContainsKey(sequence), "drop reset removed damage request");
+                Receive(context, Ack(sequence));
+                Require(Stars(context.controller) == 0, "repickup restored pre-drop star");
+            });
+            Case("consume-before-ack", delegate {
+                Context context = Setup(); Projectile projectile = Fire(context, context.glove);
+                for (int index = 0; index < 3; index++) { projectile.Hit(context.target); Receive(context, Ack(context.plugin.nextHitSequence)); }
+                Require(Stars(context.controller) == 3, "full-star setup failed");
+                projectile.Hit(context.target); uint sequence = context.plugin.nextHitSequence;
+                context.controller.OverrideProjectile = new Projectile();
+                Projectile selected = context.glove.OnPreFireProjectileModifier(context.glove,
+                    context.controller.OverrideProjectile, new ProjectileModule());
+                Require(ReferenceEquals(selected, context.controller.OverrideProjectile) && Stars(context.controller) == 0
+                    && context.glove.OverrideAnimations, "native full-star shot did not consume stars");
+                Require(context.plugin.pendingEnemyHits.ContainsKey(sequence), "star consumption removed damage request");
+                Receive(context, Ack(sequence));
+                Require(Stars(context.controller) == 0, "consumption restored pre-consume star");
+            });
+            Case("prefire-without-stars", delegate {
+                Context context = Setup(); uint sequence = Hit(context, Fire(context, context.glove));
+                context.controller.BaseProjectile = new Projectile(); context.controller.OverrideProjectile = new Projectile();
+                Projectile selected = context.glove.OnPreFireProjectileModifier(context.glove,
+                    context.controller.OverrideProjectile, new ProjectileModule());
+                Require(ReferenceEquals(selected, context.controller.BaseProjectile), "uncharged selection changed");
+                Receive(context, Ack(sequence));
+                Require(Stars(context.controller) == 1, "non-consuming prefire cancelled pending star");
             });
             Console.WriteLine("PUNCHOUT_SOURCE cases=" + checks + " failures=" + failures + " errors=" + errors);
             return failures + errors == 0 ? 0 : 1;

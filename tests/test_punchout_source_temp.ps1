@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Out,
-    [ValidateSet('Current', 'Baseline')][string]$Control = 'Current',
+    [ValidateSet('Current', 'Baseline', 'ResetBaseline')][string]$Control = 'Current',
     [switch]$CompileOnly,
     [string]$NativeRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled',
     [string]$CoreDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/BepInEx/core',
@@ -11,7 +11,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $project = Split-Path -Parent $PSScriptRoot
-$baseline = '1096cf83793d6df10c166e3690106857c580abe6'
+$resetBaseline = '94188764b72726a9d4df7cff355286a4b2a16c35'
+$baseline = if ($Control -eq 'Baseline') { '1096cf83793d6df10c166e3690106857c580abe6' } else { $resetBaseline }
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 if (-not [IO.Path]::IsPathFullyQualified($Out)) { throw 'Out must be absolute.' }
 $Out = [IO.Path]::GetFullPath($Out).TrimEnd('\')
@@ -31,7 +32,7 @@ $owner = (Get-Acl -LiteralPath $Out).GetOwner([Security.Principal.SecurityIdenti
 $generated = [Collections.Generic.List[string]]::new()
 $spans = [Collections.Generic.List[object]]::new()
 $result = [ordered]@{
-    issue = 1327; status = 'INCOMPLETE'; control = $Control; baseline = $baseline
+    issue = $(if ($Control -eq 'Baseline') { 1327 } else { 1331 }); status = 'INCOMPLETE'; control = $Control; baseline = $baseline
     compileOnly = [bool]$CompileOnly; compileSuccess = $false; testExit = $null
     nativeUnity = $false; window = 'NOT_USED'; outputDirectory = $Out
     boundary = 'Verbatim product PunchoutStars, Combat damage prefix/classification/pending/ACK, native PunchoutGunController and Projectile.HandleDamage. CLR Unity objects, health, HUD, physical collision driver, Gun.Emit and envelope/transport sinks. Host ACK outcome is scenario input, not host damage validation. No Unity/game execution or full plugin build.'
@@ -102,8 +103,15 @@ try {
     })[0]
     $sources.Add((Generated 'UnityModel.cs' ('using System; using System.Collections; using System.Collections.Generic;' +
         'using System.Runtime.CompilerServices; using UnityEngine; namespace UnityEngine {' + ($unity -join "`n") + '}' + $scheduler.ToString())))
-    $sources.Add((Join-Path $PSScriptRoot 'PunchoutSourceStubs.cs'))
-    $sources.Add((Join-Path $PSScriptRoot 'PunchoutSourceTests.cs'))
+    foreach ($name in @('PunchoutSourceStubs.cs', 'PunchoutSourceTests.cs')) {
+        if ($Control -eq 'Baseline') {
+            $lines = & git -C $project show ($resetBaseline + ':tests/' + $name)
+            if ($LASTEXITCODE -ne 0) { throw "Cannot read legacy fixture $name" }
+            $sources.Add((Generated $name ($lines -join "`n")))
+        } else {
+            $sources.Add((Join-Path $PSScriptRoot $name))
+        }
+    }
     $libraries = foreach ($name in @('0Harmony.dll', 'Mono.Cecil.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll')) {
         $target = Join-Path $Out $name
         Copy-Item -LiteralPath (Join-Path $CoreDirectory $name) -Destination $target
@@ -147,26 +155,37 @@ try {
         }
         $lines = [IO.File]::ReadAllLines((Join-Path $Out 'test.log'))
         $summary = @($lines | Where-Object { $_ -match '^PUNCHOUT_SOURCE ' })
-        if ($summary.Count -ne 1 -or $summary[0] -notmatch '^PUNCHOUT_SOURCE cases=16 failures=(\d+) errors=(\d+)$') { throw 'Incomplete test summary.' }
-        $failureCount = [int]$Matches[1]; $errorCount = [int]$Matches[2]
+        if ($summary.Count -ne 1 -or $summary[0] -notmatch '^PUNCHOUT_SOURCE cases=(\d+) failures=(\d+) errors=(\d+)$') { throw 'Incomplete test summary.' }
+        $caseCount = [int]$Matches[1]; $failureCount = [int]$Matches[2]; $errorCount = [int]$Matches[3]
         $cases = @('installer', 'glove-fatal', 'roll', 'other-inflight', 'unsubscribed-539', 'nonfatal',
             'zero-damage', 'duplicate-ack', 'switch-before-hit', 'switch-before-ack', 'same-id-before-hit',
             'same-id-before-ack', 'projectile-gone-before-ack', 'dropped-before-ack', 'roll-after-glove', 'star-cap')
+        if ($Control -ne 'Baseline') {
+            $cases += @('damage-before-ack', 'ack-before-damage', 'damage-before-hit', 'disabled-damage-before-ack',
+                'reset-one-controller', 'damage-new-hit-before-old-ack', 'drop-repickup-before-ack',
+                'consume-before-ack', 'prefire-without-stars')
+        }
         $actual = @($lines | Where-Object { $_ -match '^(PASS|FAIL|ERROR) ' } | ForEach-Object { ($_ -split ' ', 3)[1] })
-        if ($actual.Count -ne $cases.Count -or @(Compare-Object ($actual | Sort-Object) ($cases | Sort-Object)).Count) {
+        if ($caseCount -ne $cases.Count -or $actual.Count -ne $cases.Count -or @(Compare-Object ($actual | Sort-Object) ($cases | Sort-Object)).Count) {
             throw 'Missing or duplicated named cases.'
         }
         $result.failures = @($lines | Where-Object { $_ -match '^FAIL ' })
         $result.errors = @($lines | Where-Object { $_ -match '^ERROR ' })
         if ($errorCount -ne 0 -or $failureCount -ne $result.failures.Count) { throw 'Unexpected runtime error or count.' }
-        if ($Control -eq 'Baseline') {
-            $expected = @('FAIL roll | roll added star', 'FAIL other-inflight | other projectile added star',
+        if ($Control -ne 'Current') {
+            $expected = if ($Control -eq 'Baseline') { @('FAIL roll | roll added star', 'FAIL other-inflight | other projectile added star',
                 'FAIL unsubscribed-539 | gun id replaced subscription',
                 'FAIL switch-before-hit | switch before hit lost original controller',
                 'FAIL switch-before-ack | switch before ack lost original controller',
                 'FAIL same-id-before-hit | same id hit reassigned controller',
                 'FAIL same-id-before-ack | same id ack reassigned controller',
                 'FAIL roll-after-glove | projectile context leaked to roll')
+            } else { @('FAIL switch-before-ack | switch reset restored old star',
+                'FAIL damage-before-ack | damage reset restored old stars',
+                'FAIL reset-one-controller | controller reset retained own pending star',
+                'FAIL damage-new-hit-before-old-ack | old ACK contaminated new stars',
+                'FAIL drop-repickup-before-ack | repickup restored pre-drop star',
+                'FAIL consume-before-ack | consumption restored pre-consume star') }
             if ($result.testExit -ne 1 -or @(Compare-Object ($expected | Sort-Object) ($result.failures | Sort-Object)).Count) {
                 throw 'True baseline did not produce exact expected failures.'
             }

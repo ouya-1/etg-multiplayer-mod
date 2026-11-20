@@ -1,4 +1,62 @@
-# #1327 拳套命中来源
+# 拳套 ACK：命中来源与清星（#1327 / #1331）
+
+## #1331 当前实现与交接
+
+工作树 `C:/Users/admin/AppData/Local/Temp/etgm-melee-punch-reset-r2-20261120`，分支 `fix/melee-punch-reset-r2-20261120`，启动 HEAD `94188764b72726a9d4df7cff355286a4b2a16c35`，启动工作树干净。实际使用 PowerShell 7.6.5、禁 profile；游戏父 AGENTS 不存在，worktree 祖先未发现额外 AGENTS。沿用本会话先前从主仓 CodeGraph 定位后核实际源码、decompiled 与安装资源的审查结果，不更新索引。
+
+写集只有 `src/EtgMultiplayerPunchoutStars.cs`、`tests/PunchoutSourceTests.cs`、`tests/test_punchout_source_temp.ps1` 和本说明；`PunchoutSourceStubs.cs`无需修改。Combat、Mod、主仓既有修改及剑 worker 的文件未改。按本轮用户指定范围不写 API、不推送、不运行游戏；票面、集成和独立最终执行由主控接续。
+
+### 原生清星边界
+
+安装器给真实 `PunchoutGunController.RemoveAllStars` 加 postfix。只遍历既有 pending，把同一 controller 实例的 `pending.punchoutController` 置 null；伤害请求、包、过期时间、其他 controller 和此后命中保留。没有新增代际字典、协议或伤害归属规则。
+
+这一个边界覆盖原生受伤、OnDisable、OnDropped、OnDestroy 和满星发射消耗。`HandleWasDamaged` 的原生 `enabled` 门照旧决定是否调用清星，不另挂玩家伤害事件。`switch-before-hit`仍给原枪补星；`switch-before-ack`按本轮指令改为清掉旧 pending 的补星资格。后者是本次行为修正，不能沿用 #1327 的旧预期判本次失败；旧16项负控仍用不可变提交中的原夹具执行。
+
+### 离线覆盖与负控
+
+实际完整 controller、产品安装器/Harmony、Projectile.HandleDamage、Combat提交与ACK删除代码继续直接参与。健康、HUD、发送、碰撞驱动仍为CLR模型；受伤由模型派发真实 controller 已订阅的事件，禁用由模型显式调用真实 OnDisable，并不声称验证了 Unity 消息调度。主机致死结果仍是输入，不证明主机伤害与尸体转换。
+
+当前25项：原16项（仅上述切枪后ACK预期更新），新增9项为多pending受伤清星/逆序及重复ACK、ACK先于受伤、受伤后在飞拳才命中、disabled受伤不清新pending、不同controller及翻滚请求保留、新击杀先ACK而旧ACK迟到、丢枪重新获得后旧ACK、真实满星prefire消耗、未满星prefire不清pending。请求保留与ACK正常退休均有行为断言。
+
+| 模式 | 产品源码 | 夹具 | 调试结果 |
+|---|---|---|---|
+| `Current` | 当前worktree | 当前25项 | 25项、0失败、0错误 |
+| `ResetBaseline` | 两个产品输入均来自 `git show 94188764:<path>` | 同一当前25项 | 精确6项行为失败、0错误 |
+| `Baseline` | 两个产品输入均来自 `git show 1096cf83:<path>` | 从94188764读取原测试/桩，保留旧16项 | 原8项行为失败、0错误 |
+
+ResetBaseline指定失败：`switch-before-ack`、`damage-before-ack`、`reset-one-controller`、`damage-new-hit-before-old-ack`、`drop-repickup-before-ack`、`consume-before-ack`。编译失败、运行异常、缺少/重复用例或其他失败集合不能算负控通过。
+
+作者调试输出位于 TEMP：`etgm-punch1331-author-current-r1`、`etgm-punch1331-author-reset-baseline-r1`、`etgm-punch1331-author-legacy-baseline-r1`。三次入口均按绝对路径、祖先/重解析点、所有权及消费者核验后删除生成源码、EXE及DLL副本，只留日志、spans和result。完整产品另在 `etgm-punch1331-author-product-r1` 编译547源、0错误/100警告，构建入口已清候选与scratch，仅留最小结果。这些是作者调试及编译，**独立最终执行待完成**。
+
+独立执行者在本worktree用PS7禁profile，输出使用以下尚未创建的独占TEMP目录：
+
+```powershell
+& ./tests/test_punchout_source_temp.ps1 -Out 'C:/Users/admin/AppData/Local/Temp/etgm-punch1331-executor-current-r1'
+& ./tests/test_punchout_source_temp.ps1 -Out 'C:/Users/admin/AppData/Local/Temp/etgm-punch1331-executor-reset-baseline-r1' -Control ResetBaseline
+& ./tests/test_punchout_source_temp.ps1 -Out 'C:/Users/admin/AppData/Local/Temp/etgm-punch1331-executor-legacy-baseline-r1' -Control Baseline
+```
+
+未使用WINDOW，N/T不适用。未部署、未发行，独立执行结果不得用本节作者调试结果代填。
+
+### 尸体缺口的资源来源与后续修复边界
+
+本会话只读实际安装目录 `C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/EtG_Data/StreamingAssets/Assets` 的 `brave_resources_001`、`shared_auto_001`、`shared_auto_002`，用既有 TEMP `unitypy_site13` 依赖及 `python -B` 内存脚本，未下载依赖或写资源。入口是 `assets/resourcesbundle/pickupobjectdatabase.asset` 的 `Objects[539]`，再由Gun根上的真实 `PunchoutGunController` 沿资源引用读取；这些是序列化资源证据，不是游戏执行。
+
+| 资源关系 | 本轮实读 |
+|---|---|
+| 普通拳 `BaseProjectile` | `Boxing_Glove_Projectile`，pathId `178515048267628902`；damage12、speed100、range3.5、force40、DelayedDamageToExploders=0 |
+| 满星拳 `OverrideProjectile` | `Boxing_Glove_Star_Projectile`，pathId `-43258070431954118`；蓄力0.5秒，damage200、speed100、range3.5、force400、DelayedDamageToExploders=0 |
+| 满星弹modifier | 实际根组件 `KilledEnemiesBecomeProjectileModifier`，已核字段 `CompletelyBecomeProjectile=1`，BaseProjectile引用 `-5383366194276469586` |
+| 转换产物 | `Placeholder_Projectile`，Projectile pathId `-5383366194276469586`；damage5.5、speed23、range1000、force9，collidesWithEnemies=1、collidesWithPlayer=1；子节点Sprite有真实tk2dSprite |
+
+已核引用所在资源柜为 `CAB-a8f24eb0ea0aa32d916e54aecc3fb639`。该名字是资源原有地址，不是新身份校验或验收哈希。旧 `docs/current/gun-discovery-20261016-resources.json` 的539卡可交叉定位普通/满星组件，但不含完整modifier参数，不能替代以上安装资源读取。
+
+1. **客机满星致死不转换**：`Combat.cs:414/657`只提交/落普通伤害，`Projectile.cs:2443/1861`因本地未致死给modifier false，`PunchoutStars.cs`只补原controller的星。需要从真实命中弹携带转换能力、资源参数、源弹LastVelocity，主机在本次实际致死结果上执行具名转换；同步处理即时与延后落地，先明确 `EraseFromExistence`、ExplodeOnDeath销毁和敌人死亡/退休顺序。不能仅在ACK端补调用全体OnHitEnemy，也不能按当前枪号或200伤害猜能力。
+2. **主机尸体产物不进弹体同步**：`KilledEnemiesBecomeProjectileModifier.cs:35/39`直接Instantiate、复制敌人sprite并设旋转，没有赋Owner/Shooter；`Projectile.cs:45`的Owner初始为空。`PlayerShotProduction.cs:231`及`PlayerShots.cs:456`要求本地玩家Owner，`Projectiles.cs:904`要求AIActor Owner，均不收该产物。后续需在真实转换出生点登记主机产物，表达实际敌人sprite集合/帧及飞行、死亡终点；远端只表现，碰撞与伤害仍由权威执行。不能赋PlayerController Owner来硬接玩家通道，这会改变原生所有权、归属及碰撞相关语义；539普通charge描述也不足以表达任意敌人外观。
+
+`KilledEnemiesBecomeProjectileModifier.cs:47/53`的Pinball最大血量×2仅在另一分支，当前完整转换配置和有sprite的普通敌人不走它；无sprite正常目标可达性未证。尸体弹基础5.5也不能被Pinball公式替代。后续离线需检验真实modifier分支、Boss/非致死不转换、去重、延期落地、产物Owner语义、实际sprite描述及终止，原生死亡时序与物理仍须单独保留缺证。**本提交不实现这两条转换补丁。**
+
+## #1327 原实施记录（本次未改写旧结果）
 
 实现工作树：`C:/Users/admin/AppData/Local/Temp/etgm-melee-punch-20261120`，分支 `fix/melee-punch-20261120`，基线 `1096cf83793d6df10c166e3690106857c580abe6`。启动已核 PS7、禁 profile、cwd/root/branch/HEAD 与干净状态。CodeGraph 从主仓只读定位，后续核实际文件；未改索引。
 
