@@ -25,14 +25,16 @@ foreach ($name in @('ReplicaFrameDriftMax', 'ReplicaFrameNudgeSeconds')) {
 }
 $file = Join-Path $out 'BodyConsumer.cs'
 [IO.File]::WriteAllText($file, 'using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($members -join "`n") + '} }', [Text.UTF8Encoding]::new($false))
-$seekText = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerEnemyChildPlayback.cs'))
-$seek = [regex]::Matches($seekText, '(?ms)^        (?:private|internal) static void Seek\([^)]*\).*?^        \}')
+$playbackText = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerEnemyChildPlayback.cs'))
+$seek = [regex]::Matches($playbackText, '(?ms)^        (?:private|internal) static void Seek\([^)]*\).*?^        \}')
 if ($seek.Count -ne 1) { throw 'BODY_SEEK_NOT_UNIQUE' }
-$seekFile = Join-Path $out 'BodySeek.cs'
-[IO.File]::WriteAllText($seekFile, 'namespace EtgMultiplayer { internal static class EnemyChildPlayback {' + $seek[0].Value + '} }', [Text.UTF8Encoding]::new($false))
+$drift = [regex]::Matches($playbackText, '(?ms)^        public static int Drift\([^)]*\).*?^        \}')
+if ($drift.Count -ne 1) { throw 'BODY_DRIFT_NOT_UNIQUE' }
+$playbackFile = Join-Path $out 'BodyPlayback.cs'
+[IO.File]::WriteAllText($playbackFile, 'using System; namespace EtgMultiplayer { internal static class EnemyChildPlayback {' + $seek[0].Value + "`n" + $drift[0].Value + '} }', [Text.UTF8Encoding]::new($false))
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $exe = Join-Path $out 'EnemyBodyAnimationClockTests.exe'
-& $csc -nologo -noconfig -codepage:65001 -langversion:5 "-out:$exe" ("-r:" + (Join-Path (Split-Path -Parent $csc) 'System.dll')) ("-r:" + (Join-Path (Split-Path -Parent $csc) 'System.Core.dll')) $file $seekFile (Join-Path $SourceDirectory 'EtgMultiplayerReplicaRootPlayback.cs') (Join-Path $PSScriptRoot 'EnemyBodyAnimationClockTests.cs')
+& $csc -nologo -noconfig -codepage:65001 -langversion:5 "-out:$exe" ("-r:" + (Join-Path (Split-Path -Parent $csc) 'System.dll')) ("-r:" + (Join-Path (Split-Path -Parent $csc) 'System.Core.dll')) $file $playbackFile (Join-Path $SourceDirectory 'EtgMultiplayerReplicaRootPlayback.cs') (Join-Path $PSScriptRoot 'EnemyBodyAnimationClockTests.cs')
 if ($LASTEXITCODE -ne 0) { throw 'BODY_CLOCK_COMPILE_FAILED' }
 & $exe
 if ($LASTEXITCODE -ne 0) { throw 'BODY_CLOCK_TEST_FAILED' }
