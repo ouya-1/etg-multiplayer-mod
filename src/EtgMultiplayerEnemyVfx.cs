@@ -473,7 +473,7 @@ namespace EtgMultiplayer
             }
             EnemyVfxDyingBody body = new EnemyVfxDyingBody();
             body.actor = actor;
-            body.until = Time.unscaledTime + EnemyVfxDyingSeconds;
+            body.until = BraveTime.ScaledTimeSinceStartup + EnemyVfxDyingSeconds;
             enemyVfxDying[(ushort)id] = body;
             enemyVfxDyingNoted++;
         }
@@ -481,7 +481,7 @@ namespace EtgMultiplayer
         private AIActor EnemyVfxDyingBodyFor(ushort id)
         {
             EnemyVfxDyingBody body;
-            if (!enemyVfxDying.TryGetValue(id, out body) || body.actor == null || Time.unscaledTime > body.until)
+            if (!enemyVfxDying.TryGetValue(id, out body) || body.actor == null || BraveTime.ScaledTimeSinceStartup > body.until)
                 return null;
             return body.actor;
         }
@@ -489,7 +489,7 @@ namespace EtgMultiplayer
         private int EnemyVfxDyingIdFor(AIActor actor)
         {
             if (actor == null || enemyVfxDying.Count == 0) return -1;
-            float now = Time.unscaledTime;
+            float now = BraveTime.ScaledTimeSinceStartup;
             foreach (KeyValuePair<ushort, EnemyVfxDyingBody> pair in enemyVfxDying)
                 if (ReferenceEquals(pair.Value.actor, actor) && now <= pair.Value.until) return pair.Key;
             return -1;
@@ -498,7 +498,7 @@ namespace EtgMultiplayer
         private void PruneEnemyVfxDying()
         {
             if (enemyVfxDying.Count == 0) return;
-            float now = Time.unscaledTime;
+            float now = BraveTime.ScaledTimeSinceStartup;
             enemyVfxDyingStale.Clear();
             foreach (KeyValuePair<ushort, EnemyVfxDyingBody> pair in enemyVfxDying)
                 if (pair.Value.actor == null || now > pair.Value.until) enemyVfxDyingStale.Add(pair.Key);
