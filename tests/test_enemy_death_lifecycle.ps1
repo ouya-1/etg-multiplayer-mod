@@ -3,6 +3,8 @@ param(
     [ValidateSet('Death', 'Explosion', 'DropOwner')][string]$Suite = 'Death',
     [switch]$CorpseTimeline,
     [switch]$MechClock,
+    [switch]$BossRetirement,
+    [string]$Revision,
     [string]$SourceDirectory = (Join-Path $PSScriptRoot '../src'),
     [Parameter(Mandatory)][string]$OutputDirectory
 )
@@ -12,6 +14,13 @@ $outputRoot = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
 if ([IO.Path]::GetDirectoryName($outputRoot) -ne $tempRoot) { throw 'OUTPUT_NOT_TEMP_CHILD' }
 if (Test-Path -LiteralPath $outputRoot) { throw 'OUTPUT_NOT_FRESH' }
 $sourceRoot = (Resolve-Path -LiteralPath $SourceDirectory).Path
+function Read-Product([string]$name) {
+    if (!$Revision) { return Get-Content -Raw -LiteralPath (Join-Path $sourceRoot $name) }
+    $content = @(& git -C (Split-Path $sourceRoot -Parent) show "${Revision}:src/$name")
+    if ($LASTEXITCODE -ne 0) { throw "Cannot read product revision: $name" }
+    $content -join "`n"
+}
+if ($Revision -and $Suite -ne 'Death') { throw 'REVISION_REQUIRES_DEATH_SUITE' }
 
 function Read-Method([string]$text, [string]$signature) {
     $match = [regex]::Match($text, '(?ms)^        ' + [regex]::Escape($signature) + '\(.*?^        \}')
@@ -29,10 +38,10 @@ $members = [Collections.Generic.List[string]]::new()
 $inputs = [Collections.Generic.List[string]]::new()
 $clearBinding = 'not applicable'
 if ($Suite -eq 'Death') {
-    $death = Get-Content -Raw -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerDeathFx.cs')
-    $boss = Get-Content -Raw -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerBossDeath.cs')
-    $world = Get-Content -Raw -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerWorld.cs')
-    $mod = Get-Content -Raw -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerMod.cs')
+    $death = Read-Product 'EtgMultiplayerDeathFx.cs'
+    $boss = Read-Product 'EtgMultiplayerBossDeath.cs'
+    $world = Read-Product 'EtgMultiplayerWorld.cs'
+    $mod = Read-Product 'EtgMultiplayerMod.cs'
     $clear = Read-Method $mod 'private void ClearEnemies'
     $members.Add((Read-Span $death 'private const float DeathFxLifetime' 'private void ReplayEnemyDeathVisuals'))
     foreach ($method in @('private void ReplayEnemyDeathVisuals', 'private void PresentDeathParticles',
@@ -40,7 +49,7 @@ if ($Suite -eq 'Death') {
         $members.Add((Read-Method $death $method))
     }
     foreach ($method in @('private IEnumerator ReplayRatBurrowDeathShowRoutine',
-        'private static Vector2 RatBurrowTarget', 'private bool PlayRetiringBossClip')) {
+        'private static Vector2 RatBurrowTarget', 'private bool PlayRetiringBossClip', 'private void RetireBossBody')) {
         $members.Add((Read-Method $boss $method))
     }
     foreach ($match in [regex]::Matches($boss,
@@ -73,6 +82,27 @@ if ($Suite -eq 'Death') {
             'private void BeginMechForTest(AIActor actor, int token) {' + $mechEntry.Groups['body'].Value + "`n} }"
         $inputs.Add((Join-Path $PSScriptRoot 'EnemyMechDeathClockTests.cs'))
         $generated = $generated.Replace('return DeathTimingFixture.RunIssue1293();', 'return DeathTimingFixture.RunMechClock();')
+    }
+    if ($BossRetirement) {
+        $ratEntry = [regex]::Match($boss, '(?ms)^                if \(controller\.GetType\(\)\.Name == "ResourcefulRatDeathController"\)\s*\{(?<body>.*?)^                \}')
+        $watchEntry = [regex]::Match($boss, '(?ms)^                    // The persistent plugin owns only the watchdog, not the authored show\.\r?\n(?<body>.*?)^                    return;')
+        if (!$ratEntry.Success -or !$watchEntry.Success) { throw 'BOSS_RETIREMENT_ENTRY_NOT_FOUND' }
+        $generated = "using System.Reflection; using HarmonyLib;`n" + $generated
+        $generated += "`npublic partial class DeathTimingFixture {`n" +
+            ((@('private void ReplayMeduziDeathShow', 'private IEnumerator ReplayMeduziDeathShowRoutine',
+                'private IEnumerator WatchBossDeathShow') | ForEach-Object {
+                    Read-Method $boss $_
+                }) -join "`n") + "`n" +
+            'private void BeginRatForTest(AIActor actor, int token) {' + $ratEntry.Groups['body'].Value + "`n}" +
+            'private void BeginWatcherForTest(AIActor actor, int token) {' + $watchEntry.Groups['body'].Value + "`n} }"
+        foreach ($name in @('Guide', 'Convict')) {
+            $past = Read-Product "EtgMultiplayer${name}DeathReplay.cs"
+            $generated += "`npublic partial class DeathTimingFixture {`n" +
+                (Read-Method $past "private void Replay${name}DeathShow") + "`n" +
+                (Read-Method $past "private IEnumerator Replay${name}DeathShowRoutine") + "`n}"
+        }
+        $inputs.Add((Join-Path $PSScriptRoot 'EnemyBossDeathRetirementTests.cs'))
+        $generated = $generated.Replace('return DeathTimingFixture.RunIssue1293();', 'return DeathTimingFixture.RunBossRetirement();')
     }
 } elseif ($Suite -eq 'DropOwner') {
     $drop = Get-Content -Raw -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerEnemyDeathDrop.cs')
@@ -126,7 +156,7 @@ try {
     $testExit = $LASTEXITCODE
     $testLog | Set-Content -LiteralPath (Join-Path $outputRoot 'test.log') -Encoding utf8
     $testLog | Write-Output
-    [ordered]@{ issue = 1293; suite = $Suite; sourceDirectory = $sourceRoot; compileExit = $compileExit
+    [ordered]@{ issue = 1293; suite = $Suite; sourceDirectory = $sourceRoot; revision = $Revision; compileExit = $compileExit
         testExit = $testExit; clearBinding = $clearBinding; nativeExecution = $false; window = 'NOT_USED' } |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputRoot 'result.json') -Encoding utf8
 } finally {

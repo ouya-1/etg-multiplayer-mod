@@ -19,6 +19,7 @@ $members = @(
     Get-ProductMethod $boss 'IEnumerator ReplayRatBurrowDeathShowRoutine'
     Get-ProductMethod $boss 'static Vector2 RatBurrowTarget'
     Get-ProductMethod $boss 'bool PlayRetiringBossClip'
+    Get-ProductMethod $boss 'void RetireBossBody'
     [regex]::Matches($boss, '(?m)^        private (?:const float (?:RatBurrowWarmupSeconds|BossShowDeadlineSeconds) = [^;]+|long ratBurrowShows);').Value
 )
 Add-Type -TypeDefinition ($fixture + "`npublic partial class DeathTimingFixture {`n" + ($members -join "`n") + "`n}") -CompilerOptions '/nowarn:0169,0649,0414'

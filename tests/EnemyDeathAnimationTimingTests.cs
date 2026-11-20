@@ -5,7 +5,11 @@ using UnityEngine;
 
 namespace UnityEngine
 {
-    public static class Object { public static void Destroy(GameObject target) { target.destroyed = true; } }
+    public static class Object
+    {
+        public static void Destroy(GameObject target) { target.destroyed = true; }
+        public static T FindObjectOfType<T>() where T : new() { return new T(); }
+    }
 }
 
 struct Vector2
@@ -26,6 +30,7 @@ struct Vector3
     public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
     public static implicit operator Vector3(Vector2 value) { return new Vector3(value.x, value.y, 0); }
     public static implicit operator Vector2(Vector3 value) { return new Vector2(value.x, value.y); }
+    public static Vector3 zero { get { return new Vector3(); } }
 }
 
 static class VectorExtensions
@@ -93,6 +98,7 @@ public class GameObject
     private readonly int instanceId = ++nextId;
     internal int GetInstanceID() { return instanceId; }
     internal T AddComponent<T>() where T : new() { return new T(); }
+    internal void SetActive(bool active) { }
 }
 class Renderer { public object material; }
 class tk2dBaseSprite
@@ -155,7 +161,12 @@ class AIAnimator
     public bool enabled, LockFacingDirection;
     public float FacingDirection, CurrentClipLength = .4f;
     public readonly List<string> clips = new List<string>();
-    public bool PlayUntilCancelled(string clip, bool suppressHitStates) { clips.Add(clip); return true; }
+    public tk2dSpriteAnimator spriteAnimator;
+    public AIAnimator ChildAnimator;
+    public readonly GameObject gameObject = new GameObject();
+    public bool playing = true;
+    public bool IsPlaying(string clip) { return playing; }
+    public bool PlayUntilCancelled(string clip, bool suppressHitStates = false) { clips.Add(clip); return true; }
 }
 enum ColliderType { HitBox }
 class SpeculativeRigidbody
@@ -170,7 +181,11 @@ class VFXPool
     public readonly List<Vector2> positions = new List<Vector2>();
     public void SpawnAtPosition(Vector3 pos, float rot, object parent, Vector2 normal, Vector2 velocity) { positions.Add(pos); }
 }
-class HealthHaver { public object deathEffect = new object(); }
+class HealthHaver
+{
+    public object deathEffect = new object();
+    public Action<Vector2> OnPreDeath;
+}
 class AIActor
 {
     public readonly GameObject gameObject = new GameObject();
@@ -258,7 +273,10 @@ public partial class DeathTimingFixture
     private void PresentBlackPhantomDeath(AIActor actor, EnemyDeathDescriptor? descriptor) { blackDeathPlaybackCalls++; }
     private tk2dSpriteAnimationClip VariantClip(AIActor actor, tk2dSpriteAnimator anim, byte variant) { return null; }
     private tk2dSpriteAnimationClip FindDeathClip(AIActor actor, tk2dSpriteAnimator anim) { return null; }
-    private void RetireBossBody(AIActor actor, int token, RetiringVisualReason reason) { retired++; }
+    private void ObserveOldKingRetireEntry(int token) { }
+    private void DropBossActorVisual(int id) { }
+    private void LogBulletKingNativeShow(int token, RetiringVisualReason reason) { }
+    private void ObserveOldKingRetired(int token, RetiringVisualReason reason) { retired++; }
 
     private static void Check(bool condition, string name)
     {
