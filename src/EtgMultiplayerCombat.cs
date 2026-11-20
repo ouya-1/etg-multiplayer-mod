@@ -553,6 +553,7 @@ namespace EtgMultiplayer
             float swordForce = nativePlayerSword ? BitConverter.ToSingle(packet, 32) : 0f;
             if (sequence == 0 || !IsFinite(damage) || damage <= 0f || damage > 1000000f
                 || !IsFinite(direction.x) || !IsFinite(direction.y)
+                || !IsFinite(swordForce)
                 || !Enum.IsDefined(typeof(DamageCategory), category)) return;
             HitHistory history;
             if (!hitHistories.TryGetValue(connection, out history))

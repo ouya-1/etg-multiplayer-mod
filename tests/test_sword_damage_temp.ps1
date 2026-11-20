@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)][string]$Out,
     [ValidateSet('Current', 'Baseline')][string]$Control = 'Current',
     [switch]$CompileOnly,
+    [string]$ModRevision = '',
     [string]$NativeRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled',
     [string]$CoreDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/BepInEx/core',
     [string]$ParserDirectory = $PSHOME
@@ -35,10 +36,14 @@ $spans = [Collections.Generic.List[object]]::new()
 $cases = @('installer', 'default-inline', 'default-deferred', 'override-inline', 'override-deferred',
     'nonpositive-override', 'boss-inline', 'boss-deferred', 'single-random-selection', 'switch-gun',
     'retry-inline', 'retry-deferred', 'zero-and-fatal', 'zero-native-force', 'absent-knockback',
-    'host-native', 'offline-native', 'ordinary-after-sword', 'legacy-flags', 'session-disabled')
-$expectedFailures = @('FAIL installer | sword installer is absent')
+    'host-native', 'offline-native', 'ordinary-after-sword', 'legacy-flags', 'session-disabled',
+    'complete-packet-shape', 'nonfinite-force-inline', 'nonfinite-force-deferred', 'negative-native-force')
+$expectedFailures = @('FAIL installer | sword installer is absent',
+    'FAIL complete-packet-shape | real IsCompletePacket accepted a short sword packet',
+    'FAIL nonfinite-force-inline | nonfinite sword force reached host damage or queue',
+    'FAIL nonfinite-force-deferred | nonfinite sword force reached host damage or queue')
 foreach ($name in @('default-inline', 'default-deferred', 'override-inline', 'override-deferred',
-    'nonpositive-override', 'boss-inline', 'boss-deferred', 'single-random-selection', 'switch-gun', 'zero-native-force')) {
+    'nonpositive-override', 'boss-inline', 'boss-deferred', 'single-random-selection', 'switch-gun', 'zero-native-force', 'negative-native-force')) {
     $expectedFailures += "FAIL $name | sword force payload missing"
 }
 foreach ($name in @('retry-inline', 'retry-deferred', 'zero-and-fatal')) {
@@ -48,8 +53,9 @@ $result = [ordered]@{
     issue = 1329; status = 'INCOMPLETE'; control = $Control; sourceHead = $null; baseline = $baseline
     outputDirectory = $Out; compileOnly = [bool]$CompileOnly; compileSuccess = $false; testExit = $null
     sourceMode = $(if ($Control -eq 'Baseline') { 'TRUE_BASELINE_GIT_SHOW' } else { 'CURRENT_WORKTREE_FILES' })
+    modSource = $null
     nativeUnity = $false; window = 'NOT_USED'
-    boundary = 'Verbatim Gun.DealSwordDamageToEnemy, m_owner, CurrentOwner and native HealthHaver Boss multiplier branch; actual Harmony sword installer, NetworkDamagePrefix, BeforeEnemyDamage, QueueEnemyHit, HandleEnemyHit, deferred drain, retry and ACK. Projectile selection, health sink, knockback sink, Unity and transport are CLR models. Mod installer wiring and PacketValid are controller integration, not exercised here. No game, physical knockback, full plugin build or independent acceptance.'
+    boundary = 'Verbatim Gun.DealSwordDamageToEnemy, m_owner, CurrentOwner and native HealthHaver Boss multiplier branch; actual Harmony sword installer, NetworkDamagePrefix, BeforeEnemyDamage, QueueEnemyHit, HandleEnemyHit, deferred drain, retry and ACK. IsCompletePacket initial boundary and MsgEnemyHit section are extracted verbatim from the selected Mod source; unrelated packet cases are excluded. Projectile selection, health sink, knockback sink, Unity and transport are CLR models. Mod installer wiring is not exercised. No game, physical knockback, full plugin build or independent acceptance.'
     baselineAdaptation = 'Fixed 94188764 product members; same native input and models. Missing sword installer is skipped and asserted absent. No candidate implementation transplanted into baseline.'
     cases = $cases; expectedBaselineFailures = $expectedFailures; commands = @()
     failures = @(); errors = @(); cleanup = 'NOT_ATTEMPTED'; error = $null
@@ -62,6 +68,11 @@ function Generated([string]$Name, [string]$Text, [string]$Origin) {
     return $path
 }
 function Product([string]$Name) {
+    if ($Name -eq 'EtgMultiplayerMod.cs' -and $Control -eq 'Current' -and $ModRevision) {
+        $text = & git -C $project show "$($result.modSource):src/$Name"
+        if ($LASTEXITCODE -ne 0) { throw "Missing selected Mod source: $($result.modSource)" }
+        return $text -join "`n"
+    }
     if ($Control -eq 'Current') { return [IO.File]::ReadAllText((Join-Path $project "src/$Name")) }
     $text = & git -C $project show "${baseline}:src/$Name"
     if ($LASTEXITCODE -ne 0) { throw "Missing baseline product: $Name" }
@@ -116,12 +127,32 @@ $selections = [ordered]@{
 $failed = $false
 try {
     $result.sourceHead = & git -C $project rev-parse HEAD
+    $result.modSource = if ($Control -eq 'Baseline') { $baseline } else { 'CURRENT_WORKTREE_FILES' }
+    if ($Control -eq 'Current' -and $ModRevision) {
+        $result.modSource = & git -C $project rev-parse --verify "${ModRevision}^{commit}"
+        if ($LASTEXITCODE -ne 0) { throw "Cannot resolve ModRevision: $ModRevision" }
+    }
     foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
         Add-Type -Path (Join-Path $ParserDirectory $name)
     }
     $pieces = foreach ($file in $selections.Keys) {
         Members (Product $file) "src/$file" 'EtgMultiplayerPlugin' $selections[$file]
     }
+    $mod = Product 'EtgMultiplayerMod.cs'
+    $modPath = "src/EtgMultiplayerMod.cs@$($result.modSource)"
+    $complete = @((Root $mod $modPath).DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+            $_.Identifier.ValueText -ceq 'IsCompletePacket'
+    })
+    if ($complete.Count -ne 1) { throw 'Expected one real IsCompletePacket method.' }
+    $validation = @($complete[0].Body.Statements[1].Sections | Where-Object {
+        @($_.Labels | Where-Object { $_.ToString() -ceq 'case MsgEnemyHit:' }).Count -eq 1
+    })
+    if ($validation.Count -ne 1) { throw 'Expected real IsCompletePacket MsgEnemyHit section.' }
+    $pieces += 'private static bool IsCompletePacket(byte[] data) {' +
+        (Span $mod $modPath $complete[0].Body.Statements[0] 'IsCompletePacket-entry') +
+        'switch(data[4]) {' + (Span $mod $modPath $validation[0] 'IsCompletePacket-MsgEnemyHit') +
+        'default: throw new NotSupportedException("Packet outside sword fixture scope."); } }'
     $sources = @()
     $sources += Generated 'CombatMembers.cs' ('using System; using System.Collections.Generic; using System.Globalization; using UnityEngine;' +
         'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($pieces -join "`n") + '} }') 'Verbatim product members'

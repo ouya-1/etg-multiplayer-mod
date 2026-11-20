@@ -74,6 +74,7 @@ namespace EtgMultiplayer
         }
         private static void Deliver(Pair pair, byte[] packet, bool deferred)
         {
+            Require(IsCompletePacket(packet), "real IsCompletePacket rejected outgoing hit");
             Instance = pair.host; pair.host.hostHitBudget = deferred ? 0 : 8;
             pair.host.HandleEnemyHit(packet, new PeerHandle(), pair.connection);
             if (deferred)
@@ -142,6 +143,47 @@ namespace EtgMultiplayer
                 && pair.authority.knockbackDoer.calls == 1 && Near(pair.authority.knockbackDoer.force, 23)
                 && string.Join(",", pair.authority.events) == "damage,knockback", "native host or offline semantics changed");
         }
+        private static void NonfiniteForce(bool deferred)
+        {
+            foreach (float force in new[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity })
+            {
+                Pair pair = Setup(); Hit(pair);
+                byte[] packet = new byte[36];
+                Array.Copy(pair.client.sent[0], packet, pair.client.sent[0].Length);
+                packet[6] = 0x80;
+                Buffer.BlockCopy(BitConverter.GetBytes(force), 0, packet, 32, 4);
+                Require(IsCompletePacket(packet), "real shape boundary rejected complete nonfinite request");
+                Instance = pair.host; pair.host.hostHitBudget = deferred ? 0 : 8;
+                pair.host.HandleEnemyHit(packet, new PeerHandle(), pair.connection);
+                Require(pair.authority.events.Count == 0 && pair.host.deferredHostHitCount == 0
+                    && pair.host.hitHistories.Count == 0 && pair.host.acks.Count == 0,
+                    "nonfinite sword force reached host damage or queue");
+                Buffer.BlockCopy(BitConverter.GetBytes(13f), 0, packet, 32, 4);
+                Deliver(pair, packet, deferred); Landed(pair); Ack(pair, 5, 95);
+            }
+        }
+        private static void CompletePacketShape()
+        {
+            Require(!IsCompletePacket(null), "real IsCompletePacket accepted null");
+            for (int flags = 0; flags <= byte.MaxValue; flags++)
+                for (int length = 0; length <= 37; length++)
+                {
+                    byte[] packet = new byte[length];
+                    if (length >= 4) Buffer.BlockCopy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+                    if (length >= 5) packet[4] = MsgEnemyHit;
+                    if (length >= 7) packet[6] = (byte)flags;
+                    bool valid = IsCompletePacket(packet);
+                    if (length >= 32 && length < 36 && (flags & 0x80) != 0)
+                        Require(!valid, "real IsCompletePacket accepted a short sword packet");
+                    else
+                        Require(valid == (length >= 32), "real IsCompletePacket changed other hit lengths");
+                    if (length >= 4)
+                    {
+                        packet[0] ^= 0xff;
+                        Require(!IsCompletePacket(packet), "real IsCompletePacket accepted foreign magic");
+                    }
+                }
+        }
         private static void RunCases()
         {
             Case("installer", delegate {
@@ -206,6 +248,13 @@ namespace EtgMultiplayer
                 Pair pair = Setup(); pair.client.sessionStarted = false; Hit(pair);
                 Require(pair.client.sent.Count == 0 && pair.replica.healthHaver.calls == 0
                     && pair.replica.knockbackDoer.calls == 1, "inactive client native behavior changed");
+            });
+            Case("complete-packet-shape", CompletePacketShape);
+            Case("nonfinite-force-inline", delegate { NonfiniteForce(false); });
+            Case("nonfinite-force-deferred", delegate { NonfiniteForce(true); });
+            Case("negative-native-force", delegate {
+                Pair pair = Setup(); pair.projectile.baseData.force = -7;
+                Hit(pair); Deliver(pair, Packet(pair, force: -7), true); Landed(pair, force: -7);
             });
         }
         public static int Main()
