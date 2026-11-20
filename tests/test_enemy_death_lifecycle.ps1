@@ -66,8 +66,11 @@ if ($Suite -eq 'Death') {
         $generated = $generated.Replace('return DeathTimingFixture.RunIssue1293();', 'return DeathTimingFixture.RunIssue1297Timeline();')
     }
     if ($MechClock) {
+        $mechEntry = [regex]::Match($boss, '(?ms)^                if \(controller\.GetType\(\)\.Name == "MetalGearRatDeathController"\)\s*\{(?<body>.*?)^                \}')
+        if (!$mechEntry.Success) { throw 'MECH_ENTRY_NOT_FOUND' }
         $generated += "`npublic partial class DeathTimingFixture { private long mechDeathShows;`n" +
-            (Read-Method $boss 'private IEnumerator ReplayMechDeathShowRoutine') + "`n}"
+            (Read-Method $boss 'private IEnumerator ReplayMechDeathShowRoutine') + "`n" +
+            'private void BeginMechForTest(AIActor actor, int token) {' + $mechEntry.Groups['body'].Value + "`n} }"
         $inputs.Add((Join-Path $PSScriptRoot 'EnemyMechDeathClockTests.cs'))
         $generated = $generated.Replace('return DeathTimingFixture.RunIssue1293();', 'return DeathTimingFixture.RunMechClock();')
     }

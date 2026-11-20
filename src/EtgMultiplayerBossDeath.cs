@@ -183,7 +183,10 @@ namespace EtgMultiplayer
                 // 客机只重放身体；具名震屏走 0xD1，直接生成的爆炸走 0xB5，不重复造。
                 if (controller.GetType().Name == "MetalGearRatDeathController")
                 {
-                    StartCoroutine(ReplayMechDeathShowRoutine(actor, token));
+                    EnemyDeathPlayback playback = new EnemyDeathPlayback { body = actor.gameObject,
+                        routine = ReplayMechDeathShowRoutine(actor, token) };
+                    activeEnemyDeaths.Add(token, playback);
+                    StartCoroutine(playback.routine);
                     return;
                 }
 
@@ -545,6 +548,7 @@ namespace EtgMultiplayer
             }
             LogBoth("mech client death show complete: token=" + token + " death=" + (started ? 1 : 0)
                 + " clipLen=" + clipLength.ToString("0.00") + " shows=" + shows);
+            activeEnemyDeaths.Remove(token);
             RetireBossBody(actor, token, RetiringVisualReason.ClipDone);
         }
 
