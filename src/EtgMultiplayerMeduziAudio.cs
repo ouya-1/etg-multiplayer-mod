@@ -58,7 +58,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.hosting || __0 != AuthoredAudioSwitchGroup || __2 == null) return;
             AIBulletBank bank = __2.GetComponentInParent<AIBulletBank>();
-            if (bank == null || bank.aiActor == null || bank.aiActor.EnemyGuid != "c367f00240a64d5d9f3c26484dc35833") return;
+            if (bank == null || bank.aiActor == null) return;
             plugin.CaptureMeduziBankSwitch(bank, __1, __2);
         }
 
@@ -67,6 +67,7 @@ namespace EtgMultiplayer
             AuthoredAudioOrigin origin = CaptureAuthoredAudioOrigin();
             if (origin.plugin == null || authoredAudioNativePlaybackDepth != 0) return;
             AuthoredAudioEnemyOwner owner = CaptureAuthoredAudioEnemyOwner(bank, 4);
+            if (owner.state == null) return;
             AuthoredAudioEmitterOwner emitterOwner = CaptureAuthoredAudioEmitterOwner(emitter);
             origin.createdMs = unchecked((uint)Environment.TickCount);
             Vector3 position = emitter.transform.position;
@@ -77,7 +78,8 @@ namespace EtgMultiplayer
             try { ObserveAuthoredAudio(origin, state, emitter, bank, 4, 0u, owner, emitterOwner, sequence,
                 AuthoredAudioDeliveryWire.Switch); }
             finally { authoredAudioPostsInFlight--; if (owner.state != null && emitterOwner.lease != null) authoredAudioJournal.Cancel(sequence); }
-            LogBoth("meduzi bank audio host kind=switch state=" + state);
+            if (bank.aiActor.EnemyGuid == "c367f00240a64d5d9f3c26484dc35833")
+                LogBoth("meduzi bank audio host kind=switch state=" + state);
         }
     }
 }
