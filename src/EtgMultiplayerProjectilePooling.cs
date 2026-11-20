@@ -70,6 +70,7 @@ namespace EtgMultiplayer
             uint previous;
             if (remoteProjectileIds.TryGetValue(projectile, out previous) && previous != newId)
             {
+                RetireClientReflectionExecution(projectile);
                 remoteProjectileIds.Remove(projectile);
                 NetworkProjectile stale;
                 if (remoteProjectiles.TryGetValue(previous, out stale)
@@ -92,6 +93,7 @@ namespace EtgMultiplayer
         // undone.
         internal void RestoreReusedComponentState(Projectile projectile)
         {
+            RetireClientReflectionExecution(projectile);
             if (projectile == null) return;
             // Visual-only replicas switched the native movement and the physics body off; the
             // object goes back to the engine pool, so every part of that has to be undone before
@@ -132,12 +134,16 @@ namespace EtgMultiplayer
         // entirely (destroyed, half-created, or swept at a clear face).
         internal void ForgetPooledProjectileState(Projectile projectile)
         {
+            RetireClientReflectionExecution(projectile);
             if (projectile == null) return;
             pooledDisabledComponents.Remove(projectile);
         }
 
         internal void ClearPooledProjectileState()
         {
+            foreach (ClientReflectionPending pending in clientReflectionPending)
+                if (pending.endpoint != null) pending.endpoint.Close();
+            clientReflectionPending.Clear();
             pooledDisabledComponents.Clear();
         }
     }

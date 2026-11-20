@@ -1410,6 +1410,11 @@ namespace EtgMultiplayer
             if (pending == null || grant == null || stateBytes == null || stateBytes.Length == 0) return false;
             Projectile projectile = pending.projectile;
             if (projectile == null || projectile.specRigidbody == null || projectile.baseData == null) return false;
+            uint id;
+            NetworkProjectile state;
+            if (!remoteProjectileIds.TryGetValue(projectile, out id) || id != pending.id
+                || !remoteProjectiles.TryGetValue(id, out state) || state.id != id
+                || !ReferenceEquals(state.projectile, projectile)) return false;
             ProjectileReflectionObservation observation;
             ProjectileReflectionAgunimState agunim;
             // The block was captured while the host still held the released
@@ -1441,6 +1446,25 @@ namespace EtgMultiplayer
             {
                 projectile.enabled = projectileEnabled;
                 body.enabled = bodyEnabled;
+            }
+        }
+
+        private void RetireClientReflectionExecution(Projectile projectile)
+        {
+            if (ReferenceEquals(projectile, null)) return;
+            for (int index = clientReflectionPending.Count - 1; index >= 0; index--)
+            {
+                ClientReflectionPending pending = clientReflectionPending[index];
+                if (!ReferenceEquals(pending.projectile, projectile)) continue;
+                bool executing = pending.endpoint != null && pending.endpoint.ExecutionState == TxnState.Executing;
+                if (pending.endpoint != null) pending.endpoint.Close();
+                pending.projectile = null;
+                pending.request = null;
+                pending.deferred = null;
+                pending.ownerActor = null;
+                pending.consumed = true;
+                pending.reportTracker = true;
+                if (!executing && (pending.applied == null || pending.confirmed)) clientReflectionPending.RemoveAt(index);
             }
         }
 
