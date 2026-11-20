@@ -36,6 +36,16 @@ pwsh -NoProfile -File tests/test_meduzi_animation_sync.ps1 -OutputDirectory <另
 
 完整编译调用原仓库 `tools/build_review_candidate.ps1 -SourceDirectory <本树/src> -OutputDirectory <本树/build/product-build-r2>`，**545源、0错误100警告**，构建入口已清理自有编译临时目录。无需主控产品接线。组合根夹具的 `EnemyBodyAnimationClockTests.cs` 中 tk2d 桩需要新增 `ignoreTimeScale` 布尔字段，交由该支线维护者整合；本树没有修改根夹具。
 
+## 独立退回：新动作立即交还
+
+首提交 `90a0a40c` 被独立核验退回：BodyFinished/BodyCancelled在入场中起播新剪辑时没有结束入场时钟借用；原145项的action分支随后人工调用End，不能证明命令自身交还。上述旧运行结果保留，不据此声称该缺口已验。
+
+补修在身体动作和潜水命令实际接管前调用既有EndClientMeduziIntro；新动作已由AIAnimator持有时，旧Boss入场标记/根intro样本不重新起播入场。产品仅增加三行，不改战斗时钟、协议、Mod或World。
+
+改原action用例取消人工End，并增加真实入场→BodyFinished/BodyCancelled/UnderwaterDisappear/UnderwaterReappear→立即检查恢复→原生LateUpdate→旧入场样本再到的24组用例。仍覆盖零速/慢速/常速、局部倍率0.5及原ignore值两种，保留静音归属。新动作下次LateUpdate之前没有人工End、Stop、Play或清除Boss入场标记。
+
+同217项以 `-BaselineRevision 90a0a40c` 对首提交执行：**69失败**；补修候选 **0失败**。输出为本树 `build/meduzi-handoff-red` / `meduzi-handoff-green`，命令及NativeRoot/HarmonyPath与前节相同。`build/product-handoff-build/result.json` 完整545源编译 **0错误100警告**。补修仍待独立复核；旧145项和退回结论不改写。
+
 ## 其它已核路径与限制
 
 | 模块 | 本轮核查与结论 |
@@ -53,4 +63,4 @@ pwsh -NoProfile -File tests/test_meduzi_animation_sync.ps1 -OutputDirectory <另
 
 ## 本轮自有清理
 
-四个Meduzi切片输出目录的生成C#、测试EXE及Harmony/Cecil/MonoMod依赖副本已清理，保留compile/result日志和轻量JSON；两个完整编译输出由构建入口清临时目录。删除前核绝对路径位于本worktree/build，逐级无重解析点，所有者为当前管理员组，无活跃消费者；仅删本轮明确文件名。未触碰local、原仓库.codegraph、正式插件、游戏资源、存档配置及他人输出。本worktree源码保留供PR与独核。
+四个初修及两个交还补修Meduzi切片输出目录的生成C#、测试EXE及Harmony/Cecil/MonoMod依赖副本已清理，保留compile/result日志和轻量JSON；三个完整编译输出由构建入口清临时目录。删除前核绝对路径位于本worktree/build，逐级无重解析点，所有者为当前管理员组，无活跃消费者；仅删本轮明确文件名。未触碰local、原仓库.codegraph、正式插件、游戏资源、存档配置及他人输出。本worktree源码保留供PR与独核。

@@ -415,7 +415,7 @@ namespace EtgMultiplayer
                     plugin.EndClientMeduziIntro();
                     plugin.ClearMeduziAnimations();
                 }
-                else plugin.EndClientMeduziIntro();
+                else if (exit != "action") plugin.EndClientMeduziIntro();
                 Check(entry.animator.ignoreTimeScale == originalIgnore && !plugin.clientMeduziIntroStarted,
                     "intro clock restored prior=" + originalIgnore + " exit=" + exit);
                 GameManager.IsBossIntro = false;
@@ -427,6 +427,42 @@ namespace EtgMultiplayer
                 Check(Math.Abs(entry.animator.clipTime - before - expected) < .0001f,
                     "post-intro action keeps native clock delta=" + gameDelta + " prior=" + originalIgnore + " exit=" + exit);
             }
+        }
+        private static void IntroActionHandoff()
+        {
+            foreach (float gameDelta in new[] { 0f, .0025f, .02f })
+            foreach (bool originalIgnore in new[] { false, true })
+            foreach (int kind in new[] { MeduziPresentationWire.BodyFinished, MeduziPresentationWire.BodyCancelled,
+                MeduziPresentationWire.UnderwaterDisappear, MeduziPresentationWire.UnderwaterReappear })
+            {
+                var plugin = new EtgMultiplayerPlugin { clientBossIntro = true };
+                EnemyState entry = Actor(); plugin.enemyStates[1] = entry;
+                entry.clipIndex = 1; entry.frameIndex = 23; entry.clipFps = 8f;
+                entry.actor.LocalTimeScale = .5f;
+                entry.animator.ignoreTimeScale = originalIgnore;
+                BraveTime.DeltaTime = gameDelta; GameManager.INVARIANT_DELTA_TIME = .02f;
+                GameManager.IsBossIntro = true;
+                var bossFrame = new BossFrame { id = 1, flags = 1, phase = 2 };
+                plugin.TryStartClientMeduziIntro(bossFrame, entry.actor);
+                string expectedClip = kind == MeduziPresentationWire.UnderwaterDisappear ? "dive"
+                    : kind == MeduziPresentationWire.UnderwaterReappear ? "surface" : "spin";
+                plugin.ApplyMeduziBodyCommand(1, entry.actor, kind, 0, 0f, BossChildrenWire.Key(expectedClip));
+                Check(!plugin.clientMeduziIntroStarted && entry.animator.ignoreTimeScale == originalIgnore
+                    && entry.animator.CurrentClip.name == expectedClip && entry.animator.MuteAudio,
+                    "command immediately returns intro clock kind=" + kind + " prior=" + originalIgnore);
+                float phase = entry.animator.clipTime;
+                entry.animator.LateUpdate();
+                float expected = originalIgnore ? .2f : gameDelta * .5f * 10f;
+                Check(Math.Abs(entry.animator.clipTime - phase - expected) < .0001f,
+                    "command next LateUpdate uses original clock kind=" + kind + " delta=" + gameDelta + " prior=" + originalIgnore);
+                phase = entry.animator.clipTime;
+                plugin.ApplyEnemyBodyFrame(1, entry, entry.actor.sprite);
+                plugin.TryStartClientMeduziIntro(bossFrame, entry.actor);
+                Check(!plugin.clientMeduziIntroStarted && entry.animator.ignoreTimeScale == originalIgnore
+                    && entry.animator.CurrentClip.name == expectedClip && entry.animator.clipTime == phase,
+                    "pending intro snapshots cannot reclaim the new action kind=" + kind + " prior=" + originalIgnore);
+            }
+            GameManager.IsBossIntro = false;
         }
         private static void Hook()
         {
@@ -471,7 +507,7 @@ namespace EtgMultiplayer
         private static void Run(string name, Action action) { try { action(); } catch(Exception error) { failures++; Console.WriteLine("ERROR "+name+" "+error); } }
         public static int Main()
         {
-            Run("transport",Transport); Run("pending",Pending); Run("root",Root); Run("intro",Intro); Run("intro-clock",IntroClock); Run("hook",Hook); Run("sampling",Sampling);
+            Run("transport",Transport); Run("pending",Pending); Run("root",Root); Run("intro",Intro); Run("intro-clock",IntroClock); Run("intro-action-handoff",IntroActionHandoff); Run("hook",Hook); Run("sampling",Sampling);
             Console.WriteLine("MEDUZI_SYNC checks="+checks+" failures="+failures+" nativeUnityExecution=false"); return failures==0?0:1;
         }
     }

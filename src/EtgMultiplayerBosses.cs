@@ -1713,6 +1713,7 @@ namespace EtgMultiplayer
         {
             if (hosting || !clientBossIntro || clientMeduziIntroStarted || actor == null) return;
             if ((frame.flags & 1) == 0) return;
+            if (actor.aiAnimator != null && actor.aiAnimator.enabled && !actor.aiAnimator.IsIdle()) return;
             EnemyState state;
             if (!enemyStates.TryGetValue(frame.id, out state) || state.actor != actor || state.frameIndex == 255) return;
             tk2dSpriteAnimator root = actor.spriteAnimator;
