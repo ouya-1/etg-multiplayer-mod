@@ -158,7 +158,12 @@ public class PlayerStats
     public float bossMultiplier = 3;
     public float GetStatValue(StatType type) { return bossMultiplier; }
 }
-public class Gun : UnityEngine.Object { public int PickupObjectId; }
+public class Gun : UnityEngine.Object
+{
+    public int PickupObjectId;
+    public object CurrentOwner;
+    private void DealDamageToEnemiesInArc() { }
+}
 public class ProjectileData { public float damage = 7.25f; }
 public partial class Projectile : BraveBehaviour
 {

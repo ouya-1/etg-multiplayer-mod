@@ -141,6 +141,9 @@ $selections = [ordered]@{
     'EtgMultiplayerPlayerLifeOrbBurst.cs' = @('EnemyHitNativePlayerLifeOrbBurst', 'ApplyPlayerLifeOrbBurstDamage')
 }
 $failed = $false
+if ($Control -eq 'Current') {
+    $selections['EtgMultiplayerPlayerProjectileTargets.cs'] += 'PlayerReplicaRoomTargets'
+}
 try {
     $result.sourceHead = & git -C $project rev-parse HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Cannot read source HEAD.' }

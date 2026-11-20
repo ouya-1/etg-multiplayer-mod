@@ -173,6 +173,11 @@ public class InstantlyDamageAllProjectile : Projectile
 {
     private void Move() { }
 }
+public class Gun : Component
+{
+    public object CurrentOwner;
+    private void DealDamageToEnemiesInArc() { }
+}
 #if !PLAYER_PROJECTILE_TARGETS_CHAIN
 public class ChainBulletsModifier : Component
 {
