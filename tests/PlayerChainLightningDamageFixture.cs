@@ -157,7 +157,7 @@ namespace EtgMultiplayer
                 "chain arguments did not reach the 32B flag8 request");
             PendingEnemyHit pending = pair.client.pendingEnemyHits[BitConverter.ToUInt32(packet, 12)];
             Require(pending.epoch == pair.client.sessionEpoch && pending.floor == pair.client.myFloor
-                && pending.gunId == 19 && Near(pending.nextSend, .15f) && Near(pending.expires, 4),
+                && Near(pending.nextSend, .15f) && Near(pending.expires, 4),
                 "chain request lost existing pending metadata");
             Require(pair.replica.actor.healthHaver.calls == 0, "client replica took authoritative health damage");
         }

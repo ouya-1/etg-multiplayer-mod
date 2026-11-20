@@ -193,7 +193,7 @@ namespace EtgMultiplayer
                 "instant damage types amount category or default flags changed");
             PendingEnemyHit pending = pair.client.pendingEnemyHits[BitConverter.ToUInt32(packet, 12)];
             Require(pending.epoch == pair.client.sessionEpoch && pending.floor == pair.client.myFloor
-                && pending.gunId == 19 && Near(pending.nextSend, .15f) && Near(pending.expires, 4), "pending metadata changed");
+                && Near(pending.nextSend, .15f) && Near(pending.expires, 4), "pending metadata changed");
             Require(pair.replica.actor.healthHaver.calls == 0, "replica took authoritative damage");
         }
         private static void NativeArguments(HealthHaver health)

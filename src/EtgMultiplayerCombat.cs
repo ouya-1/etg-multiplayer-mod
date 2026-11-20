@@ -234,10 +234,6 @@ namespace EtgMultiplayer
             public int floor;
             public float nextSend;
             public float expires;
-            // #231: the local gun held when this client-side hit was submitted.  Local
-            // bookkeeping only - never serialized into the 0x20 packet; -1 when no local
-            // primary player/gun existed at submission time.
-            public int gunId;
             public PunchoutGunController punchoutController;
         }
 
@@ -526,10 +522,6 @@ namespace EtgMultiplayer
             pending.floor = myFloor;
             pending.nextSend = Time.unscaledTime + 0.15f;
             pending.expires = Time.unscaledTime + 4f;
-            GameManager localManager = GameManager.HasInstance ? GameManager.Instance : null;
-            PlayerController localPlayer = localManager != null ? localManager.PrimaryPlayer : null;
-            pending.gunId = localPlayer != null && localPlayer.CurrentGun != null
-                ? localPlayer.CurrentGun.PickupObjectId : -1;
             pending.punchoutController = nativePlayerDamageFlags == 0 ? punchoutDamageController : null;
             pendingEnemyHits[sequence] = pending;
             SendTo(pending.packet, manualPeer);
