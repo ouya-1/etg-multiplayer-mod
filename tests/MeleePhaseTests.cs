@@ -87,6 +87,19 @@ namespace EtgMultiplayer
 
                 rig = MeleeRig();
                 StartMelee(rig);
+                rig.primary.spriteAnimator.PlayingClip = rig.primary.reloadAnimation;
+                CheckMelee(!rig.primary.IsReloading && rig.Write()[WeaponPhaseOffset] == PhaseReload,
+                    "melee-native-reload-animation");
+                rig.primary.spriteAnimator.PlayingClip = null;
+                CheckMelee(rig.Write()[WeaponPhaseOffset] == PhaseIdle, "melee-reload-end-clears-latch");
+
+                rig = MeleeRig();
+                rig.primary.IsHeroSword = false;
+                rig.primary.spriteAnimator.PlayingClip = rig.primary.reloadAnimation;
+                CheckMelee(rig.Write()[WeaponPhaseOffset] == PhaseIdle, "melee-other-gun-clip-keeps-phase");
+
+                rig = MeleeRig();
+                StartMelee(rig);
                 rig.primary.IsPreppedForThrow = true;
                 CheckMelee(rig.Write()[WeaponPhaseOffset] == PhaseThrowPrep, "melee-throw-prep");
 

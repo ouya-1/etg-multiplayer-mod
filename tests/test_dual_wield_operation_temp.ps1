@@ -119,10 +119,12 @@ if ($Suite -eq 'MeleePhase') {
     $expectedChecks = @('melee-idle', 'melee-legal', 'melee-repeat-operation', 'melee-short-tail',
         'melee-expired', 'melee-same-id-other-gun', 'melee-nonsword-return', 'melee-empty-return',
         'melee-new-playing-gun-refresh', 'melee-reload', 'melee-throw-prep', 'melee-thrown',
-        'melee-missing-animator-return', 'melee-missing-clip-return', 'melee-next-swing')
+        'melee-missing-animator-return', 'melee-missing-clip-return', 'melee-next-swing',
+        'melee-native-reload-animation', 'melee-reload-end-clears-latch', 'melee-other-gun-clip-keeps-phase')
     $expectedFailures = @('melee-same-id-other-gun', 'melee-nonsword-return', 'melee-empty-return',
         'melee-new-playing-gun-refresh', 'melee-reload', 'melee-throw-prep', 'melee-thrown',
-        'melee-missing-animator-return', 'melee-missing-clip-return')
+        'melee-missing-animator-return', 'melee-missing-clip-return',
+        'melee-native-reload-animation', 'melee-reload-end-clears-latch')
 }
 function Read-Source([string]$File, [string]$Revision) {
     if (-not $Revision) { return [IO.File]::ReadAllText((Join-Path $project $File)) }

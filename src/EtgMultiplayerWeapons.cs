@@ -610,7 +610,9 @@ namespace EtgMultiplayer
                 if (gun.CurrentOwner == null && gun.IsPreppedForThrow) return PhaseThrownOut;
                 if (gun.IsPreppedForThrow) return PhaseThrowPrep;
                 if (gun.IsCharging) return PhaseCharge;
-                if (gun.IsReloading) return PhaseReload;
+                if (gun.IsReloading || (gun.IsHeroSword && gun.spriteAnimator != null
+                    && !string.IsNullOrEmpty(gun.reloadAnimation)
+                    && gun.spriteAnimator.IsPlaying(gun.reloadAnimation))) return PhaseReload;
                 if (gun.IsFiring) return PhaseFire;
                 if (gun.DidTransformGunThisFrame) return PhaseTransform;
             }
