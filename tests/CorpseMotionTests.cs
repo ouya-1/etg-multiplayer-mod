@@ -353,6 +353,52 @@ namespace EtgMultiplayer
             plugin.TickCorpseSync(0f);
             Check(!plugin.corpseObjectByEntity.ContainsKey(9) && plugin.corpseRemovals.Contains(9), "newly bound corpse can retire on the very next tick");
         }
+        private static void AccumulateSmallMotion(bool dyingBody)
+        {
+            StaticReferenceManager.AllCorpses.Clear();
+            var host = new EtgMultiplayerPlugin();
+            var client = new EtgMultiplayerPlugin { hosting = false };
+            var sourceActor = new AIActor();
+            var targetActor = new AIActor();
+            GameObject sourceCorpse = Corpse(0f, true, false, false);
+            GameObject targetCorpse = Corpse(0f, true, false, false);
+            Transform source = dyingBody ? sourceActor.transform : sourceCorpse.transform;
+            Transform target = dyingBody ? targetActor.transform : targetCorpse.transform;
+            source.position = new Vector3(0f, 0f, 9f);
+            target.position = source.position;
+            if (dyingBody)
+            {
+                host.enemyVfxDying[9] = new EnemyVfxDyingBody { actor = sourceActor };
+                client.enemyVfxDying[9] = new EnemyVfxDyingBody { actor = targetActor };
+            }
+            else
+            {
+                StaticReferenceManager.AllCorpses.Add(sourceCorpse);
+                host.Bind(9, sourceCorpse);
+                client.RegisterCorpseFollower(9, targetCorpse);
+            }
+            int delivered = 0;
+            foreach (float direction in new[] { 1f, -1f })
+            {
+                float origin = source.position.x;
+                int frames = direction > 0f ? 120 : 180;
+                for (int frame = 0; frame <= frames; frame++)
+                {
+                    source.position = new Vector3(origin + direction * .005f * frame, 0f, 9f);
+                    host.TickCorpseSync(dyingBody ? 0f : CorpseSendInterval);
+                    while (delivered < host.packets.Count) client.HandleCorpseState(host.packets[delivered++]);
+                }
+                Check(Math.Abs(source.position.x - target.position.x) <= .051f,
+                    "small motion accumulates into authoritative position packets dying=" + dyingBody + " direction=" + direction);
+            }
+            Check(delivered > 2, "continuous subthreshold motion emits cumulative updates dying=" + dyingBody);
+            int beforeStill = host.packets.Count;
+            for (int frame = 0; frame < 4; frame++) host.TickCorpseSync(dyingBody ? 0f : CorpseSendInterval);
+            Check(host.packets.Count == beforeStill, "stationary source does not emit duplicates dying=" + dyingBody);
+            host.ResetCorpseState("small motion reset");
+            Check(host.corpseLastSample.Count == 0 && host.corpseDyingLastSample.Count == 0,
+                "reset releases motion emission positions dying=" + dyingBody);
+        }
         private static void Run(string name, Action action)
         {
             cases++;
@@ -375,6 +421,8 @@ namespace EtgMultiplayer
             Run("scan cost", ScanCost);
             Run("retirement and reset", RemovalAndReset);
             Run("claim and immediate removal", ClaimAndImmediateRemoval);
+            Run("slow dying body position stream", delegate { AccumulateSmallMotion(true); });
+            Run("slow corpse position stream", delegate { AccumulateSmallMotion(false); });
             Console.WriteLine("CORPSE_MOTION checks=" + checks + " failures=" + failures + " cases=" + cases);
             return failures == 0 ? 0 : 1;
         }
