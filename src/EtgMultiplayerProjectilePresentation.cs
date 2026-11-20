@@ -164,7 +164,7 @@ namespace EtgMultiplayer
                     finally { projectile.hitEffects.suppressHitEffectsIfOffscreen = suppressOffscreen; }
                 }
             }
-            if ((effects & 2) != 0) ReplayRemoteProjectileMidair(projectile);
+            if ((effects & 2) != 0) ReplayRemoteProjectileMidair(projectile, (effects & 128) != 0);
             if ((effects & 4) != 0 && projectile.hitEffects != null && projectile.hitEffects.HasProjectileDeathVFX)
                 projectile.hitEffects.HandleProjectileDeathVFX(center, 0f, null, Vector2.zero,
                     projectile.specRigidbody.Velocity);
@@ -200,9 +200,16 @@ namespace EtgMultiplayer
             }
         }
 
-        private void ReplayRemoteProjectileMidair(Projectile projectile)
+        private void ReplayRemoteProjectileMidair(Projectile projectile, bool killedEarly = false)
         {
-            if (projectile.hitEffects == null || projectile.hitEffects.suppressMidairDeathVfx) return;
+            if (projectile.hitEffects == null) return;
+            if (killedEarly && projectile.hitEffects.overrideEarlyDeathVfx != null)
+            {
+                SpawnManager.SpawnVFX(projectile.hitEffects.overrideEarlyDeathVfx,
+                    projectile.transform.position, Quaternion.identity);
+                return;
+            }
+            if (projectile.hitEffects.suppressMidairDeathVfx) return;
             if (projectile.hitEffects.overrideMidairDeathVFX != null || projectile.hitEffects.alwaysUseMidair)
             {
                 GameObject visual = SpawnManager.SpawnVFX(projectile.hitEffects.overrideMidairDeathVFX,
