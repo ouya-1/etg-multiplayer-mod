@@ -25,7 +25,8 @@ namespace EtgMultiplayer
         private const byte ProtocolRevision = AudioFixtureProtocol.Revision;
         // These transport cases do not create reinforcement VFX instances.
         private int ReinforcementAudioDisposition(AuthoredAudioDeliveryWire.Frame frame) { return 0; }
-        private void LogBoth(string message) { }
+        public readonly List<string> fixtureLogs = new List<string>();
+        private void LogBoth(string message) { fixtureLogs.Add(message); }
         private const float PeerTimeout = 30;
         private int myFloor = 2;
         private PeerHandle manualPeer = new PeerHandle { id = 1 };

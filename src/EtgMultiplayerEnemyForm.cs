@@ -109,6 +109,8 @@ namespace EtgMultiplayer
             state = 0;
             flags = 0;
             if (actor == null || actor.gameObject == null) return false;
+            if (go_IsGone(actor)) flags |= EnemyFormWire.FlagHidden;
+            if (!go_Collides(actor)) flags |= EnemyFormWire.FlagNoCollision;
             GameObject go = actor.gameObject;
             BloodbulonController blood = go.GetComponent<BloodbulonController>();
             if (blood != null && BloodbulonState != null)
@@ -139,8 +141,6 @@ namespace EtgMultiplayer
             {
                 adapter = EnemyFormWire.AdapterGripMaster;
                 state = BoolOf(GripMasterIsEnemy, grip) ? (byte)1 : (byte)0;
-                if (go_IsGone(actor)) flags |= EnemyFormWire.FlagHidden;
-                if (!go_Collides(actor)) flags |= EnemyFormWire.FlagNoCollision;
                 return true;
             }
             // 这两个是**行为**而不是组件：`TransformBehavior : BasicAttackBehavior`、
@@ -154,8 +154,6 @@ namespace EtgMultiplayer
                 adapter = EnemyFormWire.AdapterTransform;
                 state = (byte)IntOf(TransformStateField, transform, 0);
                 if (state == 1 || state == 3) flags |= EnemyFormWire.FlagTransitioning;
-                if (go_IsGone(actor)) flags |= EnemyFormWire.FlagHidden;
-                if (!go_Collides(actor)) flags |= EnemyFormWire.FlagNoCollision;
                 return true;
             }
             KeybulletFleeBehavior flee = FindBehavior<KeybulletFleeBehavior>(speculator);
@@ -164,7 +162,6 @@ namespace EtgMultiplayer
                 adapter = EnemyFormWire.AdapterKeybullet;
                 state = (byte)IntOf(KeybulletState, flee, 0);
                 if (state == 3) flags |= EnemyFormWire.FlagTransitioning;
-                if (go_IsGone(actor)) flags |= EnemyFormWire.FlagHidden;
                 return true;
             }
             return false;

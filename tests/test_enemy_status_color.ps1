@@ -18,8 +18,9 @@ foreach ($name in @('ReadEnemyStatus', 'ReceiveEnemyFlashSequence', 'TickEnemyFl
 $state = [regex]::Matches($text, '(?ms)^        private sealed class EnemyFlashState\b.*?^        \}')
 if ($state.Count -ne 1) { throw 'FLASH_STATE_NOT_UNIQUE' }
 $members += $state[0].Value
-foreach ($name in @('EnemyFlashSeconds', 'StatusCharmBit', 'StatusOtherTintBit', 'StatusStunVfxBit', 'StatusGreenFireBit', 'StatusIdentifiers', 'OverrideColorSourcesField', 'ExtantStunVfxField')) {
+foreach ($name in @('EnemyFlashSeconds', 'StatusCharmBit', 'StatusOtherTintBit', 'StatusStunVfxBit', 'StatusGreenFireBit', 'StatusIdentifiers', 'OverrideColorSourcesField', 'ExtantStunVfxField', 'IndependentDamageFlashersField')) {
     $match = [regex]::Matches($text, '(?ms)^        private static readonly [^\r\n]*\b' + $name + '\b[^;]*;|^        private const [^\r\n]*\b' + $name + '\b[^;]*;')
+    if ($match.Count -eq 0 -and $name -eq 'IndependentDamageFlashersField') { continue }
     if ($match.Count -ne 1) { throw "STATUS_DECLARATION_NOT_UNIQUE: $name" }
     $members += $match[0].Value
 }

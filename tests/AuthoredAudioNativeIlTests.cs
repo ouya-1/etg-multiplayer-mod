@@ -11,8 +11,11 @@ public static class AuthoredAudioNativeIlTests
         int failures = 0;
         try
         {
-            foreach (string path in paths) assemblies.Add(AssemblyDefinition.ReadAssembly(path));
+            for (int index = 0; index < 2; index++) assemblies.Add(AssemblyDefinition.ReadAssembly(paths[index]));
             ModuleDefinition game = assemblies.Find(assembly => assembly.MainModule.GetType("AIActor") != null).MainModule;
+#if ENEMY_AUDIO_R3
+            EnemyAudioR3NativeIlTests.Run(game, assemblies[1].MainModule, paths[2]);
+#endif
             foreach (var edge in new[] {
                 new[] { "AIActor", "InitializeCallbacks", "HandleAnimationEvent" },
                 new[] { "AIActor", "HandleAnimationEvent", "finishedSpawning" },

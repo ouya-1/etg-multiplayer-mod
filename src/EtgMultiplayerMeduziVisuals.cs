@@ -215,7 +215,11 @@ namespace EtgMultiplayer
             if (IsEnemyTombstoned(id) || meduziVisualSequences.TryGetValue(id, out old) && !BossChildrenWire.IsNewer(sequence, old)) return;
             meduziVisualSequences[id] = sequence;
             if (!TryApplyMeduziVisual(id, packet)) meduziPendingVisuals[id] = new MeduziPendingVisual { packet=packet, receivedAt=Time.unscaledTime };
-            else TraceMeduziVisualBody(id, actorForTrace(id));
+            else
+            {
+                meduziPendingVisuals.Remove(id);
+                TraceMeduziVisualBody(id, actorForTrace(id));
+            }
         }
 
         private sealed class MeduziPendingVisual

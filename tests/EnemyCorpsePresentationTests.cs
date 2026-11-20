@@ -129,7 +129,12 @@ namespace UnityEngine
         public static float Sin(float value) { return (float)Math.Sin(value); }
         public static int Clamp(int value, int lower, int upper) { return Math.Max(lower, Math.Min(upper, value)); }
     }
-    public static class Random { public static float Range(float lower, float upper) { return lower; } }
+    public static class Random
+    {
+        public static float Range(float lower, float upper) { return lower; }
+        public static int Range(int lower, int upper) { return lower; }
+    }
+    public static class Debug { public static void LogWarning(string message) { } }
     public static class Time { public static float unscaledTime; }
     public struct Quaternion { public static Quaternion identity { get { return new Quaternion(); } } }
 }
@@ -170,6 +175,7 @@ namespace HarmonyLib
     }
 }
 public static class BraveMathCollege { public static float ClampAngle360(float angle) { return (angle % 360 + 360) % 360; } }
+public static class BraveTime { public static float ScaledTimeSinceStartup; }
 public class tk2dBaseSprite : MonoBehaviour
 {
     public enum SpriteMaterialOverrideMode { NONE, OVERRIDE_MATERIAL_COMPLEX }
@@ -184,12 +190,34 @@ public class tk2dBaseSprite : MonoBehaviour
     public void UpdateZDepth() { depthUpdates++; }
 }
 public class tk2dSprite : tk2dBaseSprite { }
-public class tk2dSpriteAnimationClip { public string name; }
-public class tk2dSpriteAnimator
+public class tk2dSpriteAnimationClip
 {
-    public tk2dSpriteAnimationClip CurrentClip;
-    public tk2dSpriteAnimationClip GetClipByName(string name) { return null; }
-    public void Play(tk2dSpriteAnimationClip clip) { }
+    public enum WrapMode { Once, Single, RandomFrame, RandomLoop }
+    public string name;
+    public float fps = 10f;
+    public WrapMode wrapMode;
+    public int[] frames = new int[12];
+}
+public partial class tk2dSpriteAnimator
+{
+    private enum State { Playing = 1 }
+    private State state;
+    private tk2dSpriteAnimationClip currentClip;
+    public tk2dSpriteAnimationClip CurrentClip { get { return currentClip; } set { currentClip = value; } }
+    public bool Playing { get { return (state & State.Playing) != 0; } set { state = value ? State.Playing : 0; } }
+    public int plays;
+    public readonly Dictionary<string, tk2dSpriteAnimationClip> clips = new Dictionary<string, tk2dSpriteAnimationClip>();
+    public tk2dSpriteAnimationClip GetClipByName(string name)
+    { tk2dSpriteAnimationClip clip; return clips.TryGetValue(name, out clip) ? clip : null; }
+    public void Play(tk2dSpriteAnimationClip clip)
+    {
+        plays++;
+#if BULLET_SCRIPT_NATIVE_PLAY
+        Play(clip, 0f, 0f);
+#else
+        CurrentClip = clip; Playing = true;
+#endif
+    }
 }
 public class AIAnimator
 {
@@ -208,9 +236,10 @@ public class GameActor : MonoBehaviour
 }
 public class HealthHaver
 {
-    public bool IsBoss, IsDead, persistsOnDeath;
+    public bool IsBoss, IsDead, persistsOnDeath, spawnBulletScript;
     public AIActor aiActor;
-    public string overrideDeathAnimation;
+    public string overrideDeathAnimation, overrideDeathAnimBulletScript;
+    public float chanceToSpawnBulletScript;
     public Vector2 lastIncurredDamageDirection;
     public tk2dSpriteAnimationClip GetDeathClip(float angle) { return null; }
 }
@@ -218,12 +247,14 @@ public class AIActor : GameActor
 {
     public string EnemyGuid = "fixture-enemy";
     public int nativeDeaths;
+    public byte nativeDeathVariant;
     public Action DuringForceDeath;
     public GameObject CorpseObject, ShadowObject;
     public bool IsBlackPhantom, CorpseShadow = true, TransferShadowToCorpse;
     public Texture2D optionalPalette;
     public tk2dSprite sprite;
     public readonly AIAnimator aiAnimator = new AIAnimator();
+    public readonly tk2dSpriteAnimator spriteAnimator = new tk2dSpriteAnimator();
     public readonly HealthHaver healthHaver = new HealthHaver();
     public AIActor()
     {
@@ -352,7 +383,7 @@ namespace EtgMultiplayer
         private void NoteEnemyVfxDying(int id, AIActor actor) { }
         private void NoteCorpseClaim(ushort id, Vector2 position) { claims++; }
         private static byte NativeStatusFlags(AIActor actor) { return 0; }
-        private static byte NativeDeathVariant(AIActor actor) { return 0; }
+        private static byte NativeDeathVariant(AIActor actor) { return actor.nativeDeathVariant; }
         private void RegisterCorpseFollower(ushort id, GameObject corpse) { followers++; }
         private void LogBoth(string text) { }
         private static void Check(bool value, string name)

@@ -42,6 +42,8 @@ namespace EtgMultiplayer
             // `BeginState(FireState.Charging)`，发射器是 `PrimaryPlayer.gameObject`，按发射器解析
             // 宿主时会被放行，所以在实例上按 `BehaviorBase.m_aiActor` 捕获。
             PatchBehaviorAudio(harmony, typeof(ZeldaChargeBehavior), "EnemyScriptAudioZeldaPrefix");
+            harmony.Patch(AccessTools.Method(typeof(DashBehavior), "BeginState"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EnemyDashAudioTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(GameActorCharmEffect), "OnEffectApplied",
                 new Type[] { typeof(GameActor), typeof(RuntimeGameActorEffectData), typeof(float) }),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CharmEffectAudioTranspiler"));
@@ -50,6 +52,25 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(freezeClosure, "<>m__1"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FreezeDeathAudioTranspiler"));
             enemyScriptAudioHookInstalled = true;
+        }
+
+        public static IEnumerable<CodeInstruction> EnemyDashAudioTranspiler(IEnumerable<CodeInstruction> original)
+        {
+            foreach (CodeInstruction instruction in original)
+            {
+                if (instruction.opcode == OpCodes.Call && Equals(instruction.operand, AuthoredAudioNativePost))
+                {
+                    CodeInstruction source = new CodeInstruction(OpCodes.Ldarg_0);
+                    source.labels.AddRange(instruction.labels);
+                    source.blocks.AddRange(instruction.blocks);
+                    yield return source;
+                    yield return new CodeInstruction(OpCodes.Ldfld, AccessTools.Field(typeof(BehaviorBase), "m_aiActor"));
+                    yield return new CodeInstruction(OpCodes.Ldc_I4_3);
+                    yield return new CodeInstruction(OpCodes.Call,
+                        AccessTools.Method(typeof(EtgMultiplayerPlugin), "PostAuthoredAudio"));
+                }
+                else yield return instruction;
+            }
         }
 
         public static IEnumerable<CodeInstruction> CharmEffectAudioTranspiler(IEnumerable<CodeInstruction> original)
@@ -260,11 +281,12 @@ namespace EtgMultiplayer
             int counted;
             enemyScriptAudioPerId.TryGetValue(owner.id, out counted);
             enemyScriptAudioPerId[owner.id] = counted + 1;
+            if (enemyScriptAudioCaptured > 8) return;
             try
             {
                 MethodInfo log = typeof(EtgMultiplayerPlugin).GetMethod("LogBoth",
                     BindingFlags.Instance | BindingFlags.NonPublic, null, new Type[] { typeof(string) }, null);
-                if (log != null && enemyScriptAudioCaptured <= 8)
+                if (log != null)
                     log.Invoke(this, new object[] { "enemy script audio captured id=" + owner.id
                         + " event=" + eventName + " captured=" + enemyScriptAudioCaptured
                         + " skipped=" + enemyScriptAudioSkipped });

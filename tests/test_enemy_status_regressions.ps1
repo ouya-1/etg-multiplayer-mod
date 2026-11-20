@@ -1,5 +1,6 @@
 #requires -Version 7.0
-param([Parameter(Mandatory)][string]$OutputDirectory, [string]$BaselineRevision = '')
+param([Parameter(Mandatory)][string]$OutputDirectory, [string]$BaselineRevision = '', [switch]$AllocationChecks,
+    [switch]$IndependentFlashChecks, [string]$NativeRoot = '')
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $run = [IO.Path]::GetFullPath($OutputDirectory)
@@ -44,6 +45,22 @@ $registration = [regex]::Matches($visual, '(?ms)^                if \(actor.heal
 if ($registration.Count -gt 1) { throw 'BODY_REGISTRATION_NOT_UNIQUE' }
 $pieces.Add('private void RegisterStatusBodiesForTest(AIActor actor) {' + $(if ($registration.Count) { $registration[0].Value } else { '' }) + '}')
 $pieces.Add('} ')
+if ($IndependentFlashChecks) {
+    $capture = @()
+    foreach ($name in @('NoteEnemyFlash', 'EnemyIdOfInstance', 'EnemyFlashPrefix', 'ApplyEnemyFlashToBossChild')) {
+        $found = [regex]::Matches($status, '(?ms)^        (?:private|public) [^\r\n]*\b' + $name + '\([^)]*\)[^\r\n]*\r?\n        \{.*?^        \}')
+        if ($found.Count -eq 0 -and $name -eq 'ApplyEnemyFlashToBossChild') { continue }
+        if ($found.Count -ne 1) { throw "CAPTURE_METHOD_NOT_UNIQUE: $name" }
+        $capture += $found[0].Value
+    }
+    $boss = Read-Product 'EtgMultiplayerBossChildren.cs'
+    $call = 'ApplyEnemyFlashToBossChild(entry.Key, actor, part.source, sprite);'
+    $callAt = $boss.IndexOf($call)
+    if (!$BaselineRevision -and ($callAt -le $boss.IndexOf('ApplyBossChildOverrideColor(part, packet, overrideAt);'))) { throw 'BOSS_FLASH_MUST_FOLLOW_FINAL_MATERIAL_WRITE' }
+    $pieces.Add('public partial class EtgMultiplayerPlugin { ' + ($capture -join "`n") + ' }')
+    $pieces.Add('public partial class EtgMultiplayerPlugin { private void ReplayBossFlashForTest(int id, AIActor actor, tk2dBaseSprite source, tk2dBaseSprite sprite) {' + $(if ($callAt -ge 0) { 'var entry = new KeyValuePair<int, int>(id, 0); var part = new FlashPartBoundary { source = source }; ' + $call } else { '' }) + '} private sealed class FlashPartBoundary { public tk2dBaseSprite source; } }')
+    Write-Output ('BOSS_FLASH_WIRING static tail check present=' + ($callAt -ge 0))
+}
 foreach ($spec in @(
     @{ File='EtgMultiplayerProtocol.cs'; Class='WireProtocol'; Names=@('Revision','Magic','EnvelopeSize','DatagramBudget','MaxInnerPayload') },
     @{ File='EtgMultiplayerEnemyDeathProfiles.cs'; Class='EnemyDeathProfiles'; Names=@('StatusFrozen','StatusBurning','StatusPoisoned') }
@@ -62,7 +79,22 @@ $slice = Join-Path $run 'Status1288Product.cs'
 [IO.File]::WriteAllText($slice, ($pieces -join "`n"), [Text.UTF8Encoding]::new($false))
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $executable = Join-Path $run 'Status1288.exe'
-& $compiler -nologo -noconfig -r:System.Core.dll -utf8output -codepage:65001 -langversion:5 '-main:EtgMultiplayer.EnemyStatusRegressionEntry' "-out:$executable" $slice (Join-Path $PSScriptRoot 'EnemyStatusVfxPairingTests.cs') (Join-Path $PSScriptRoot 'EnemyStatusRegressions.cs') (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') 2>&1 | Tee-Object -FilePath (Join-Path $run 'compile.log')
+$entry = if ($IndependentFlashChecks) { 'EtgMultiplayer.EnemyIndependentFlashEntry' } elseif ($AllocationChecks) { 'EtgMultiplayer.EnemyStatusAllocationEntry' } else { 'EtgMultiplayer.EnemyStatusRegressionEntry' }
+[string[]]$extraSources = if ($IndependentFlashChecks) { @(Join-Path $PSScriptRoot 'EnemyIndependentFlashTests.cs') } elseif ($AllocationChecks) { @(Join-Path $PSScriptRoot 'EnemyStatusAllocationTests.cs') } else { @() }
+$fixturePath = Join-Path $PSScriptRoot 'EnemyStatusVfxPairingTests.cs'
+if ($IndependentFlashChecks) {
+    if (!$NativeRoot) { throw 'NATIVE_ROOT_REQUIRED_FOR_REGISTRATION_METHOD' }
+    $native = [IO.File]::ReadAllText((Join-Path $NativeRoot 'HealthHaver.cs'))
+    $register = [regex]::Matches($native, '(?ms)^\tpublic void RegisterBodySprite\([^)]*\)\s*\{.*?^\t\}')
+    if ($register.Count -ne 1) { throw 'NATIVE_REGISTER_NOT_UNIQUE' }
+    $fixture = [IO.File]::ReadAllText($fixturePath)
+    $fixture = [regex]::Replace($fixture, '(?ms)^    public void RegisterBodySprite\([^)]*\)\s*\{[^}]+\}', $register[0].Value)
+    $fixture = $fixture.Replace('public sealed partial class HealthHaver', 'public sealed partial class HealthHaver : NativeFlashHaverBoundary').Replace('    public SpeculativeRigidbody specRigidbody;', '')
+    $fixture += "`npublic class NativeFlashHaverBoundary { public SpeculativeRigidbody specRigidbody; }"
+    $fixturePath = Join-Path $run 'NativeRegistrationFixture.cs'
+    [IO.File]::WriteAllText($fixturePath, $fixture, [Text.UTF8Encoding]::new($false))
+}
+& $compiler -nologo -noconfig -r:System.Core.dll -utf8output -codepage:65001 -langversion:5 "-main:$entry" "-out:$executable" $slice $fixturePath (Join-Path $PSScriptRoot 'EnemyStatusRegressions.cs') (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') @extraSources 2>&1 | Tee-Object -FilePath (Join-Path $run 'compile.log')
 if ($LASTEXITCODE -ne 0) { throw 'STATUS1288_COMPILE_FAILED' }
 & $executable 2>&1 | Tee-Object -FilePath (Join-Path $run 'result.log')
 $testExit = $LASTEXITCODE

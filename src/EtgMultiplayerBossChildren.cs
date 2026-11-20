@@ -777,6 +777,7 @@ namespace EtgMultiplayer
                     // UpdateMaterial, which replaces the material with the shared materialInst, so the
                     // override color must be the last write of this tick.
                     ApplyBossChildOverrideColor(part, packet, overrideAt);
+                    ApplyEnemyFlashToBossChild(entry.Key, actor, part.source, sprite);
                     // The source can be attached to a perpendicular parent. Recalculating depth as
                     // a standalone sprite puts the king behind his throne. Keep its sampled Z and
                     // propagate that exact depth to the outline using tk2d's attachment path.

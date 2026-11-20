@@ -3,7 +3,6 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using Dungeonator;
-using HarmonyLib;
 using UnityEngine;
 
 namespace EtgMultiplayer
@@ -20,12 +19,6 @@ namespace EtgMultiplayer
         // invokes the controller's own death coroutine on the replica, which
         // replays the full native show without any per-boss protocol.
         private const byte DeathFlagsBoss = 0x01;
-
-        // EnemyRemove gains one flag byte per removed id: [flags].
-        private static readonly MethodInfo BossDeathCoroutine = AccessTools.Method(
-            typeof(BulletKingDeathController), "OnDeathExplosionsCR");
-        private static readonly FieldInfo ControllerExplosions = AccessTools.Field(
-            typeof(BulletKingDeathController), "explosionVfx");
 
         private long bossDeathShows;
 
@@ -172,7 +165,10 @@ namespace EtgMultiplayer
                 // 同一条"专用重放"路径；房间/地牢/击杀镜头三项原版副作用不在此端伪造。
                 if (controller.GetType().Name == "ResourcefulRatDeathController")
                 {
-                    StartCoroutine(ReplayRatBurrowDeathShowRoutine(actor, token));
+                    EnemyDeathPlayback playback = new EnemyDeathPlayback { body = actor.gameObject,
+                        routine = ReplayRatBurrowDeathShowRoutine(actor, token) };
+                    activeEnemyDeaths.Add(token, playback);
+                    StartCoroutine(playback.routine);
                     return;
                 }
 
@@ -251,7 +247,10 @@ namespace EtgMultiplayer
                     // The native show destroys the actor. A coroutine on that actor would die with
                     // it before reaching RetireBossBody, leaving its ledger token active forever.
                     // The persistent plugin owns only the watchdog, not the authored show.
-                    StartCoroutine(WatchBossDeathShow(actor, token));
+                    EnemyDeathPlayback playback = new EnemyDeathPlayback { body = actor.gameObject,
+                        routine = WatchBossDeathShow(actor, token) };
+                    activeEnemyDeaths.Add(token, playback);
+                    StartCoroutine(playback.routine);
                     return;
                 }
                 LogBoth("boss death show: no death entry on " + controller.GetType().Name
@@ -273,7 +272,10 @@ namespace EtgMultiplayer
         {
             // The shatter path also destroys its owner; keep the replay and its retirement on the
             // persistent plugin so the final ledger release cannot be cancelled with that object.
-            StartCoroutine(ReplayMeduziDeathShowRoutine(actor, controller, token));
+            EnemyDeathPlayback playback = new EnemyDeathPlayback { body = actor.gameObject,
+                routine = ReplayMeduziDeathShowRoutine(actor, controller, token) };
+            activeEnemyDeaths.Add(token, playback);
+            StartCoroutine(playback.routine);
         }
 
         // ------------------------------------------------------------------ M4
@@ -548,7 +550,6 @@ namespace EtgMultiplayer
             }
             LogBoth("mech client death show complete: token=" + token + " death=" + (started ? 1 : 0)
                 + " clipLen=" + clipLength.ToString("0.00") + " shows=" + shows);
-            activeEnemyDeaths.Remove(token);
             RetireBossBody(actor, token, RetiringVisualReason.ClipDone);
         }
 
@@ -572,6 +573,7 @@ namespace EtgMultiplayer
 
         private void RetireBossBody(AIActor actor, int token, RetiringVisualReason reason)
         {
+            activeEnemyDeaths.Remove(token);
             ObserveOldKingRetireEntry(token);
             DropBossActorVisual(EnemyIdOfInstance(token));
             // #77 N4 证据：原生 show 是否真的产出了王座/死亡灯光，以及子动画器是否被:57 隐藏。

@@ -41,6 +41,7 @@ public class CompanionController { }
 public class GatlingGullOutroDoer { }
 public class DebrisObject { }
 public class SpawnManager { }
+public static class BraveTime { public static float ScaledTimeSinceStartup; }
 public class AIActor : GameObject
 {
     public GameObject CorpseObject = new GameObject();
@@ -81,6 +82,7 @@ namespace EtgMultiplayer
             StaticReferenceManager.AllCorpses.Clear();
             nativeCorpseScope = null;
             Time.unscaledTime = 0;
+            BraveTime.ScaledTimeSinceStartup = 0;
             Instance = new EtgMultiplayerPlugin();
             HarmonyLib.Harmony harmony = new HarmonyLib.Harmony();
             Instance.InstallNativeCorpseHooks(harmony);
@@ -124,6 +126,7 @@ namespace EtgMultiplayer
                 edge = Fresh(); edgeActor = edge.Add(id);
                 edge.NoteCorpseClaim(id, new Vector2()); edge.enemyStates.Clear();
                 Time.unscaledTime = 12f;
+                BraveTime.ScaledTimeSinceStartup = 12f;
                 Death(edgeActor, true, null);
                 Check(edge.corpseObjectByEntity.ContainsKey(id), "allocated boundary corpse binds after retirement");
             }
@@ -143,6 +146,7 @@ namespace EtgMultiplayer
             p.NoteCorpseClaim(21, new Vector2());
             p.enemyStates.Remove(21);
             Time.unscaledTime = 12f;
+            BraveTime.ScaledTimeSinceStartup = 12f;
             Death(actor, true, null);
             Check(p.corpseObjectByEntity.ContainsKey(21), "delayed native death survives enemy removal and eight seconds");
             Check(p.corpseClaims.Count == 0 && p.nativeCorpseOwners.Count == 0,
@@ -151,6 +155,7 @@ namespace EtgMultiplayer
             p = Fresh(); actor = p.Add(22);
             p.NoteCorpseClaim(22, new Vector2()); p.enemyStates.Clear();
             Time.unscaledTime = 46f;
+            BraveTime.ScaledTimeSinceStartup = 46f;
             Death(actor, true, null);
             Check(p.corpseClaimsBound == 0, "expired retained owner cannot bind");
             p.PruneNativeCorpseOwners();
@@ -198,7 +203,7 @@ namespace EtgMultiplayer
                 if (i == 3) p.canCreate = false;
                 if (i == 4) p.hostFloorCounter++;
                 if (i == 5) p.ResetNativeCorpseCapture();
-                if (i == 6) Time.unscaledTime = 46f;
+                if (i == 6) Time.unscaledTime = BraveTime.ScaledTimeSinceStartup = 46f;
                 if (i == 7) p.nativeCorpseHooksInstalled = false;
                 Spawn(actor, true);
                 if (i == 8) p.hostFloorCounter++;
@@ -272,9 +277,65 @@ namespace EtgMultiplayer
                 "observation errors bounded");
         }
 
+        private static void DelayedGunNutCorpse()
+        {
+            foreach (float gameOrigin in new[] { 0f, 1700f })
+            {
+                EtgMultiplayerPlugin plugin = Fresh();
+                Time.unscaledTime = 5000f;
+                BraveTime.ScaledTimeSinceStartup = gameOrigin;
+                AIActor actor = plugin.Add(31);
+                plugin.NoteCorpseClaim(31, new Vector2());
+                plugin.enemyStates.Remove(31);
+                Time.unscaledTime += 46f;
+                BraveTime.ScaledTimeSinceStartup += .46f;
+                plugin.PruneNativeCorpseOwners();
+                Check(plugin.nativeCorpseOwners.Count == 1,
+                    "GunNut slow death retains exact owner before seven-frame clip completes " + gameOrigin);
+                Time.unscaledTime += 120f;
+                plugin.PruneNativeCorpseOwners();
+                Check(plugin.nativeCorpseOwners.Count == 1,
+                    "pause during GunNut death retains exact owner " + gameOrigin);
+                Time.unscaledTime += 24f;
+                BraveTime.ScaledTimeSinceStartup = gameOrigin + .7f;
+                GameObject corpse = Death(actor, true, null);
+                GameObject bound;
+                Check(plugin.corpseObjectByEntity.TryGetValue(31, out bound) && ReferenceEquals(bound, corpse),
+                    "GunNut resumed native terminal binds its exact corpse after seventy active wall seconds " + gameOrigin);
+                Check(plugin.nativeCorpseOwners.Count == 0 && plugin.corpseClaims.Count == 0,
+                    "delayed native terminal consumes owner and obsolete fallback claim " + gameOrigin);
+            }
+
+            EtgMultiplayerPlugin expiry = Fresh();
+            Time.unscaledTime = 5000f;
+            BraveTime.ScaledTimeSinceStartup = 100f;
+            AIActor expiring = expiry.Add(32);
+            expiry.NoteCorpseClaim(32, new Vector2());
+            expiry.enemyStates.Clear();
+            BraveTime.ScaledTimeSinceStartup = 145f;
+            expiry.PruneNativeCorpseOwners();
+            Check(expiry.nativeCorpseOwners.Count == 1, "exact forty-five game second boundary retained");
+            BraveTime.ScaledTimeSinceStartup += .01f;
+            expiry.PruneNativeCorpseOwners();
+            Death(expiring, true, null);
+            Check(expiry.nativeCorpseOwners.Count == 0 && expiry.corpseClaimsBound == 0,
+                "game-time expiry retires owner even without wall-time advancement");
+
+            EtgMultiplayerPlugin reset = Fresh();
+            AIActor resetting = reset.Add(33);
+            reset.NoteCorpseClaim(33, new Vector2());
+            reset.enemyStates.Clear();
+            Time.unscaledTime = 120f;
+            reset.ResetNativeCorpseCapture();
+            Death(resetting, true, null);
+            Check(reset.nativeCorpseOwners.Count == 0 && reset.corpseClaimsBound == 0,
+                "clear during pause still retires delayed ownership");
+        }
+
         public static int Main()
         {
             Binding(); Guards(); ProvenanceAndExceptions();
+            DelayedGunNutCorpse();
             Console.WriteLine("Native corpse capture: " + checks + " checks, " + failures + " failures.");
             return failures == 0 ? 0 : 1;
         }

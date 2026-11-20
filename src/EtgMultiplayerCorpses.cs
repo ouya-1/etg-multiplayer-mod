@@ -286,7 +286,6 @@ namespace EtgMultiplayer
                     Vector2 last;
                     bool moved = !corpseLastSample.TryGetValue(instance, out last)
                         || (at - last).sqrMagnitude > CorpseMotionEpsilon * CorpseMotionEpsilon;
-                    corpseLastSample[instance] = at;
                     if (!moved) { corpseSamplesSkipped++; continue; }
                     if (packet == null) packet = NewCorpseStatePacket();
                     if (count >= maxRecords)
@@ -302,6 +301,7 @@ namespace EtgMultiplayer
                     Array.Copy(BitConverter.GetBytes(entityId), 0, packet, off, 2);
                     Array.Copy(BitConverter.GetBytes(QuantiseCorpsePosition(at.x)), 0, packet, off + 2, 2);
                     Array.Copy(BitConverter.GetBytes(QuantiseCorpsePosition(at.y)), 0, packet, off + 4, 2);
+                    corpseLastSample[instance] = at;
                     count++;
                     corpseSamplesSent++;
                 }
@@ -343,7 +343,6 @@ namespace EtgMultiplayer
                 Vector2 last;
                 bool moved = !corpseDyingLastSample.TryGetValue(dyingId, out last)
                     || (at - last).sqrMagnitude > CorpseMotionEpsilon * CorpseMotionEpsilon;
-                corpseDyingLastSample[dyingId] = at;
                 if (!moved) continue;
                 if (packet == null || count >= maxRecords)
                 {
@@ -359,6 +358,7 @@ namespace EtgMultiplayer
                 Array.Copy(BitConverter.GetBytes(dyingId), 0, packet, off, 2);
                 Array.Copy(BitConverter.GetBytes(QuantiseCorpsePosition(at.x)), 0, packet, off + 2, 2);
                 Array.Copy(BitConverter.GetBytes(QuantiseCorpsePosition(at.y)), 0, packet, off + 4, 2);
+                corpseDyingLastSample[dyingId] = at;
                 count++;
                 corpseDyingSamplesSent++;
             }

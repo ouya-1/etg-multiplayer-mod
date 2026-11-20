@@ -44,7 +44,7 @@ namespace EtgMultiplayer
         private const byte MsgEnemyRemove = 0x11, DeathFlagsBoss = 1, DeathFlagsStreamedBoss = 2;
         private sealed class PendingDeathResend { public byte[] packet; public float at; public int remaining; public uint seq; }
         private sealed class BossChildrenRetirement { public readonly Lifetime lifetime = new Lifetime(); }
-        private sealed class Lifetime { public bool IsReplica; public bool Finished(float now) { return false; } }
+        private sealed class Lifetime { public bool IsReplica; public bool Finished(float now, float gameTime = 0f) { return false; } }
         private void CaptureNpcTutorialKill(HealthHaver health) { }
         private bool TryRetireCompanionEnemy(int id, EnemyState state) { return false; }
         private bool ShouldSyncEnemy(EnemyState state) { return true; }

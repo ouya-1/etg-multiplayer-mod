@@ -11,6 +11,11 @@ namespace EtgMultiplayer
     {
         public bool engaged;
         internal ReplicaRootPlayback rootPlayback;
+
+        private void OnDestroy()
+        {
+            if (rootPlayback != null) rootPlayback.Restore();
+        }
     }
 
     public partial class EtgMultiplayerPlugin
@@ -25,6 +30,8 @@ namespace EtgMultiplayer
 
         private void InstallEnemyReplicaLifecycleHooks(Harmony harmony)
         {
+            harmony.Patch(AccessTools.Method(typeof(tk2dSpriteAnimator), "GetDeltaTime"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ReplicaRootDeltaTimePrefix"));
             harmony.Patch(AccessTools.Method(typeof(BossStatueDeathController), "OnDestroy"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ReplicaStatueDestroyTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(DraGunController), "BlockPitTiles"),
@@ -32,6 +39,11 @@ namespace EtgMultiplayer
             foreach (string method in new string[] { "ForceDeath", "HandleRewards" })
                 harmony.Patch(AccessTools.Method(typeof(AIActor), method),
                     prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ReplicaDeathAuthorityPrefix"));
+        }
+
+        public static bool ReplicaRootDeltaTimePrefix(tk2dSpriteAnimator __instance, ref float __result)
+        {
+            return !ReplicaRootPlayback.TryGetDeltaTime(__instance, out __result);
         }
 
         public static bool ReplicaDeathAuthorityPrefix(AIActor __instance)

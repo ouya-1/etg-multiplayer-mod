@@ -73,6 +73,7 @@ namespace UnityEngine
     public static class Time { public static int frameCount; public static float unscaledTime; }
 }
 
+public static class BraveTime { public static float ScaledTimeSinceStartup; }
 public class SpriteBoundary { public Renderer renderer = new Renderer(); }
 public class tk2dSpriteDefinition { public Material materialInst; }
 public class tk2dSpriteCollectionData { public tk2dSpriteDefinition[] spriteDefinitions; }

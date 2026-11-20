@@ -206,7 +206,10 @@ namespace EtgMultiplayer
                 if (entry != null) actor.healthHaver.OnPreDeath -=
                     (Action<Vector2>)Delegate.CreateDelegate(typeof(Action<Vector2>), controller, entry);
             }
-            StartCoroutine(ReplayGuideDeathShowRoutine(actor, controller, token));
+            EnemyDeathPlayback playback = new EnemyDeathPlayback { body = actor.gameObject,
+                routine = ReplayGuideDeathShowRoutine(actor, controller, token) };
+            activeEnemyDeaths.Add(token, playback);
+            StartCoroutine(playback.routine);
         }
 
         private IEnumerator ReplayGuideDeathShowRoutine(AIActor actor, Component controller, int token)

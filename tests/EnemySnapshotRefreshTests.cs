@@ -135,7 +135,7 @@ public partial class EtgMultiplayerPlugin {
         }
     }
     private static void ReadEnemyStatus(AIActor actor, out byte flags, out Color tint) { flags=actor.flags; tint=actor.tint; }
-    private byte FlashSeqOf(int id) { EnemyFlashState flash; return enemyFlashByEntity.TryGetValue(id, out flash) ? flash.seq : (byte)0; }
+    private byte FlashSeqOf(int id, out int collider) { collider = -1; EnemyFlashState flash; return enemyFlashByEntity.TryGetValue(id, out flash) ? flash.seq : (byte)0; }
     private void TickEnemyFlash(float dt) { }
     private void TickPendingEnemyStatus(float dt) { }
     private void TickBurningSparks(float dt) { }

@@ -20,6 +20,7 @@ namespace UnityEngine
         public bool destroyed;
         public static readonly List<GameObject> spawned = new List<GameObject>();
         public static void Destroy(Object value) { if (!ReferenceEquals(value, null)) value.destroyed = true; }
+        public int GetInstanceID() { return GetHashCode(); }
         public static GameObject Instantiate(GameObject prefab)
         {
             GameObject clone = new GameObject(prefab.name);
@@ -108,7 +109,7 @@ namespace UnityEngine
         public Color GetColor(string property) { return tint; }
         public void SetColor(string property, Color value) { tint = value; }
     }
-    public sealed class Renderer { public readonly Material material = new Material(); public bool enabled = true; }
+    public sealed class Renderer { public Material material = new Material(); public Material sharedMaterial { get { return material; } } public bool enabled = true; }
     public static class Time { public static float unscaledTime; }
     public static class Mathf
     {
@@ -116,7 +117,12 @@ namespace UnityEngine
         public static int RoundToInt(float value) { return (int)Math.Round(value); }
         public static int FloorToInt(float value) { return (int)Math.Floor(value); }
         public static int Clamp(int value, int minimum, int maximum) { return Math.Max(minimum, Math.Min(maximum, value)); }
-        public static float Min(float value) { return value; }
+        public static float Min(params float[] values)
+        {
+            float minimum = values.Length == 0 ? 0f : values[0];
+            for (int index = 1; index < values.Length; index++) minimum = Math.Min(minimum, values[index]);
+            return minimum;
+        }
         public static float Min(float first, float second) { return Math.Min(first, second); }
     }
 }
@@ -191,6 +197,7 @@ public class GameActor : UnityEngine.Object
     public Color CurrentOverrideColor = new Color(1, 1, 1, 0);
     public bool IsGone;
     public bool OverrideColorOverridden;
+    public GameObject gameObject;
     public GameActorEffect GetEffect(string identifier) { return null; }
     public bool HasSourcedOverrideColor(string identifier) { return colors.ContainsKey(identifier); }
     public void RegisterOverrideColor(Color tint, string identifier)
@@ -210,7 +217,7 @@ public class GameActor : UnityEngine.Object
 public sealed class AIActor : GameActor
 {
     public AIAnimator aiAnimator;
-    public readonly GameObject gameObject = new GameObject("GunNut");
+    public AIActor() { gameObject = new GameObject("GunNut"); healthHaver.gameActor = this; healthHaver.specRigidbody = specRigidbody; }
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public readonly HealthHaver healthHaver = new HealthHaver();
     public readonly BehaviorSpeculator behaviorSpeculator = new BehaviorSpeculator();
@@ -248,6 +255,9 @@ public static class PickupObjectDatabase { public static object GetById(int iden
 public sealed partial class HealthHaver
 {
     public bool IsDead;
+    public GameActor gameActor;
+    public SpeculativeRigidbody specRigidbody;
+    public Dictionary<PixelCollider, tk2dBaseSprite> m_independentDamageFlashers;
     public readonly List<tk2dBaseSprite> bodySprites = new List<tk2dBaseSprite>();
     public void RegisterBodySprite(tk2dBaseSprite sprite)
     { if (!bodySprites.Contains(sprite)) bodySprites.Add(sprite); }
@@ -262,6 +272,7 @@ public sealed class PixelCollider
 }
 public sealed class SpeculativeRigidbody
 {
+    public readonly List<PixelCollider> PixelColliders = new List<PixelCollider>();
     public PixelCollider HitboxPixelCollider = new PixelCollider();
     public PixelCollider GetPixelCollider(ColliderType kind) { return null; }
 }
@@ -302,6 +313,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private static EtgMultiplayerPlugin Instance;
         private sealed class EnemyState { public AIActor actor; }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private readonly List<GoopDefinition> goopDefinitions = new List<GoopDefinition>();

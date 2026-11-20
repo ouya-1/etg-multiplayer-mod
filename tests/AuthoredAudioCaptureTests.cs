@@ -84,6 +84,10 @@ namespace UnityEngine
             if (active) Signal(component, "OnEnable");
             return component;
         }
+        public T GetComponentInParent<T>() where T : Component
+        {
+            return transform.GetComponentInParent<T>();
+        }
         private static void Signal(MonoBehaviour component, string message)
         {
             MethodInfo method = component.GetType().GetMethod(message, BindingFlags.Instance | BindingFlags.NonPublic);
@@ -234,8 +238,8 @@ public class BraveBehaviour : UnityEngine.MonoBehaviour
 public class DraGunDeathController : BraveBehaviour
 {
 }
-public class AIBulletBank : BraveBehaviour { }
-public class GenericIntroDoer : BraveBehaviour { }
+public partial class AIBulletBank : BraveBehaviour { }
+public partial class GenericIntroDoer : BraveBehaviour { }
 public class GunonDeathController : BraveBehaviour { }
 // #372：`ZeldaChargeBehavior.BeginState` 是「发射器是玩家」那一声的唯一入口。产品那边按实例读
 // `BehaviorBase.m_aiActor`（protected 字段）解析宿主，所以这里的桩只需给出同名的 protected 字段与
@@ -254,6 +258,7 @@ public class ZeldaChargeBehavior : BasicAttackBehavior
     {
     }
 }
+public partial class DashBehavior : BasicAttackBehavior { }
 // #257 lane 257-a1: reflection-only shapes the #220 gun/duck installer resolves at install
 // time. CurrentOwner/PickupObjectId/CurrentGun/PrimaryPlayer/Instance mirror the real members;
 // no Unity behaviour is simulated beyond what the capture/playback partials read.
@@ -904,6 +909,9 @@ public static partial class AudioCaptureTests
 #endif
 #if AUTHORED_AUDIO_FREEZE_DEATH
         RunFreezeDeathAudioCases();
+#endif
+#if ENEMY_AUDIO_R3
+        RunEnemyAudioR3Cases();
 #endif
         Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures
             + " skipped=" + residualSkipped + " blocked=" + residualBlocked

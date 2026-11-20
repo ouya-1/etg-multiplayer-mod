@@ -9,7 +9,7 @@
     not implement the wire. Static/CLR evidence only: no Unity start, game,
     Steam, pixels or native layer-order proof.
 #>
-param([string]$OutputDirectory = '', [ValidateSet(0,1,41)][int]$WriterRecords = 0)
+param([string]$OutputDirectory = '', [ValidateSet(0,1,36)][int]$WriterRecords = 0)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
@@ -149,6 +149,7 @@ namespace EtgMultiplayer
     }
     public class AIActor
     {
+        public float LocalTimeScale = 1f;
         public tk2dSpriteAnimator animator;
         public Transform transform = new Transform();
         public tk2dBaseSprite sprite = new tk2dBaseSprite();

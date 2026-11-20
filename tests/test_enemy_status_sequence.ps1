@@ -52,7 +52,7 @@ $mutations = @(
     @{ Name='seq-not-remembered'; Old='sample.flashSeq = flashSeq;'; New=''; Failure='unchanged sequence does not resend forever' },
     @{ Name='seq-not-on-wire'; Old='packet[off + 7] = flashSeq;'; New='packet[off + 7] = 0;'; Failure='sequence alone emits exact flash byte despite unchanged tint' },
     @{ Name='pending-seq-discarded'; Old='pending.flashSeq = flashSeq;'; New=''; Failure='undefined entity retains sequence without material writes' },
-    @{ Name='pending-seq-not-applied'; Old='ReceiveEnemyFlashSequence(id, pending.flashSeq);'; New=''; Failure='pending apply establishes latest sequence baseline without replaying old hit' },
+    @{ Name='pending-seq-not-applied'; Old='ReceiveEnemyFlashSequence(id, pending.flashSeq, pending.flashCollider);'; New=''; Failure='pending apply establishes latest sequence baseline without replaying old hit' },
     @{ Name='pending-expiry-not-checked'; Old='if (Time.unscaledTime >= pending.until)'; New='if (false)'; Failure='expiry is enforced at spawn even before periodic sweep' },
     @{ Name='duplicate-restarts-flash'; Old='&& seen != flashSeq'; New=''; Failure='duplicate cannot restart flash deadline' },
     @{ Name='first-seq-replays-history'; Old='enemyFlashSeqSeen.TryGetValue(id, out seen) && seen != flashSeq'; New='!enemyFlashSeqSeen.TryGetValue(id, out seen) || seen != flashSeq'; Failure='first snapshot is a baseline not a historical hit replay' },

@@ -1,8 +1,9 @@
-param([string]$SourceDirectory = '', [string]$Label = 'candidate', [string]$OutputRoot = '', [string]$Only = '', [switch]$Journal, [switch]$Transport, [switch]$Playback, [switch]$Child, [string]$GameDirectory = '', [string]$ExtractorPath = '', [string]$OutputDirectory = '')
+param([string]$SourceDirectory = '', [string]$Label = 'candidate', [string]$OutputRoot = '', [string]$Only = '', [switch]$Journal, [switch]$Transport, [switch]$Playback, [switch]$Child, [switch]$EnemyR3, [string]$GameDirectory = '', [string]$ExtractorPath = '', [string]$OutputDirectory = '')
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 if ($Playback -and !$Transport) { throw 'Playback requires Transport' }
 if ($Child -and !$Playback) { throw 'Child requires Playback' }
+if ($EnemyR3 -and !$Playback) { throw 'EnemyR3 requires Playback' }
 $project = Split-Path -Parent $PSScriptRoot
 if (!$GameDirectory) { $GameDirectory = Split-Path -Parent $project }
 if (!$ExtractorPath) { $ExtractorPath = Join-Path $project 'tools/extract_product_members.ps1' }
@@ -101,6 +102,14 @@ if ($Child) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'AuthoredAudioChildTests.cs') -Destination $inputs.FullName
     $sources += Join-Path $inputs.FullName 'AuthoredAudioChildTests.cs'
 }
+if ($EnemyR3) {
+    foreach ($path in @((Join-Path $SourceDirectory 'EtgMultiplayerMeduziAudio.cs'),
+        (Join-Path $PSScriptRoot 'EnemyAudioR3Tests.cs'))) {
+        Copy-Item -LiteralPath $path -Destination $inputs.FullName
+        $sources += Join-Path $inputs.FullName (Split-Path -Leaf $path)
+    }
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'EnemyAudioR3NativeIlTests.cs') -Destination $inputs.FullName
+}
 Copy-Item -LiteralPath $harmony -Destination $out
 foreach ($dependency in @('Mono.Cecil.dll','MonoMod.Utils.dll','MonoMod.RuntimeDetour.dll')) {
     Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $harmony) $dependency) -Destination $out
@@ -112,6 +121,7 @@ $args = @('-nologo','-noconfig','-utf8output','-codepage:65001','-langversion:5'
 if ($Journal) { $args += '-define:AUTHORED_AUDIO_JOURNAL' }
 if ($Playback) { $args += '-define:AUTHORED_AUDIO_PLAYBACK' }
 if ($Child) { $args += '-define:AUTHORED_AUDIO_CHILD' }
+if ($EnemyR3) { $args += '-define:ENEMY_AUDIO_R3' }
 if ($Transport) {
     $args += '-define:AUTHORED_AUDIO_TRANSPORT'
     $systemReference = Join-Path (Split-Path -Parent $compiler) 'System.dll'
@@ -131,6 +141,9 @@ if ($compileExit -eq 0) {
 $nativeExe = Join-Path $out 'AuthoredAudioNativeIlTests.exe'
 $nativeArgs = @('-nologo','-noconfig','-utf8output','-langversion:5',"-out:$nativeExe",
     "-r:$(Join-Path $out 'Mono.Cecil.dll')",(Join-Path $inputs.FullName 'AuthoredAudioNativeIlTests.cs'))
+if ($EnemyR3) {
+    $nativeArgs += @('-define:ENEMY_AUDIO_R3', "-r:$harmony", (Join-Path $inputs.FullName 'EnemyAudioR3NativeIlTests.cs'))
+}
 $nativeOutput = @(& $compiler @nativeArgs 2>&1 | ForEach-Object { "$_" })
 $nativeCompileExit = $LASTEXITCODE
 $nativeOutput | Set-Content -LiteralPath (Join-Path $out 'native-compile.log') -Encoding utf8
@@ -138,6 +151,7 @@ $nativeExit = $null
 $nativeInputs = @('Assembly-CSharp.dll','Assembly-CSharp-firstpass.dll') | ForEach-Object {
     Join-Path $GameDirectory "EtG_Data/Managed/$_"
 }
+if ($EnemyR3) { $nativeInputs += $exe }
 if ($nativeCompileExit -eq 0) {
     $nativeOutput = @(& $nativeExe @nativeInputs 2>&1 | ForEach-Object { "$_" })
     $nativeExit = $LASTEXITCODE
