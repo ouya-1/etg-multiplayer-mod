@@ -2,6 +2,18 @@
 
 基线 `origin/main 94188764`；候选 `fix/melee-audit-r2-20261120`，compat330/wire255。产品最终为3d5f6f87；其后5ae9f940仅维护测试提取依赖。未运行游戏、部署、发行或使用WINDOW，N/T不适用。历史PR1328及既有实机证据不改写。
 
+PR1337已正常合入main `1faed80b`；八修复票均已更新正文/真实勾选与≤300字评论并回读关闭状态，源码已合入、实机未验。#1329/#1330/#1331/#1333各3/3，另外四票2/2；父总表不因子票合入关闭。全部待推提交逐一安全检查，明确路径提交，主树原五处修改/untracked未纳入。
+
+## 最后Boss来源反例（已补修）
+
+PR1337后收到独立反驳：实际PlayerController.Start:1329及GameManager重建:1667设ActorName为Player ID 0，原Gun用该字段，HealthHaver的Boss倍率只识别primaryplayer/secondaryplayer。前轮夹具默认primaryplayer，有限通过没有覆盖实际正常玩家名；一律Sword乘Primary倍率是新确认的FAIL，#1329已重开，不改此前24项/旧accept。
+
+限定修复603a6893只对Sword+primaryplayer源乘Primary倍率，Player ID 0不乘，普通flag0旧通路不改；未证正常secondary源不增加fallback。测试b4c013df精确抽原生Start的ActorName赋值驱动模型并保显式primary正控。Herschel编写、Plato独立执行和静核：Current **31/0/0**，真实PR1337合入基线1faed80b **6指定FAIL/0ERROR**、其余25通过；native-source对照主机/客机健康95/93一致。独立完整548源0错误/100警告，来源修复无剩余must-fix。初次把赋值归Awake的表述已校正为Start，因果与源值不变。
+
+最小结果：TEMP直属`etgm-melee-boss-source-independent-current-r1`、`etgm-melee-boss-source-independent-base-r1`和`etgm-melee-boss-source-build-independent-r1`，生成副本清理通过。新增`test_sword_damage_temp.ps1 -Control BossSourceBaseline`固定全部产品于1faed80b；旧94188764模式保18旧失败并另新增6指定失败，作者调试不代独立结果。模型不执行完整PlayerController.Start、真实Unity/物理或Steam。未用WINDOW，未实机/部署发行。
+
+[PR1338](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1338)已正常合入main `d986b3f0`，#1329正文/评论再更新并行政关闭，原3/3、本轮+0；实机未验。两待推提交分别安全检查，未将原生资料/测试二进制入Git。
+
 ## 分工与限定来源
 
 主控实现早死语义、主机刀归属及组合安装；Locke实现剑力/死代码、Curie实现拳套清星/授权退租、Aquinas实现刀圈授权尾部、Plato实现Grant队列。Locke与Poincare分别执行非本人实现的套件；Plato另独立执行剑回归。独立静核结论单列，不当作测试通过。CodeGraph先查询，实际生产与decompiled校正；父AGENTS确实不存在，PowerShell7禁profile。
@@ -66,3 +78,5 @@ Plato的第二份独立剑24/0/0及真实基线18指定FAIL也成立，不累计
 Plato对#1329/#1330/#1333限定接受；同次force、Boss倍率、早死优先、接触先后和主机归属恢复均对照真实原生。Locke对非本人实现的#1334/#1335/#1336最终组合限定接受：原光刀参数/一次消耗、Grant写入前绑定/退池清执行且保报告、背压恢复不重复停模/提升/执行。Poincare另对#1331/#1335限定接受，清星只取消旧pending、执行中退休保Indeterminate可靠report且不再授权旧对象。Owner/Agunim架构保持未实施。静核不是原生通过，不以作者自核替代。
 
 多数runner已按绝对路径、祖先/重解析点、所有者及活跃消费者核查清掉自有生成源码、EXE/DLL/依赖副本，仅留最小日志/spans/result。`etgm-melee-r2-exec-tail-base-r1`行为负控成立，但cleanup因live consumer检查**BLOCKED**，保四个DLL与EXE及相应输入；未改换方式删除、未将清理阻断改写为通过。失败结果保留不降低功能判定。未碰local、正式插件、资源/存档/配置、他人工作树或.codegraph。当前候选/工作者树的必要用途与最终清理状态另记，不绕过历史owner保护拒绝，不统计回收量。
+
+收尾只读核TEMP直属 `etgm-melee-audit-r2-20261120` 与 `etgm-melee-sword-force-r2-20261120`：绝对范围正确、根非重解析点，但ACL owner不等于当前用户SID，在任何递归删除/git worktree remove前拒绝，**工作树清理BLOCKED**。未放宽owner门或换方式删除；其余本轮实施/测试树也保留，由合法清理入口后续独立核范围，不视为产品运行依赖。初次盘点命令PS解析错误未执行，修正只读盘点后记录此拒绝。新Boss来源补修树仍为活跃候选，不能删除。
