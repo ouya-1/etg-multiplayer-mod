@@ -5,12 +5,15 @@ param(
     [string]$ParserDirectory = $PSHOME,
     [string]$CoreDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/BepInEx/core',
     [switch]$SwordEntry,
+    [switch]$MeleeBlank,
+    [switch]$CompileOnly,
     [string]$NativeRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled',
     [ValidateRange(1, 60)][int]$TimeoutSeconds = 60
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
+if ($MeleeBlank) { $SwordEntry = $true }
 $project = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
 if (-not [IO.Path]::IsPathFullyQualified($Out)) { throw 'Output must be an absolute path.' }
@@ -147,6 +150,26 @@ if ($SwordEntry) {
         'NativeReflectionCallerCurrent', 'RememberDeferredClientEntry',
         'ProjectileReflectionTailTranspiler', 'ProjectileReflectionTailAllowed')
 }
+if ($MeleeBlank) {
+    $result.issue = 1324
+    $result.boundary = 'Extracted native Gun.HandleHeroSwordSlash, KnifeShieldEffect.HandleCollision/OnPreCollision/DestroyKnife with real Harmony blank installation and sword reflection tail. Actual QueueProjectileContact, HandleProjectileContact, Watch/OnNetworkProjectileDestroyed, RetireHostProjectileAfterNativeDeath/RemoveHostProjectile, packet construction/envelope codec; exact retry branch and ACK statement extracted from production. Projectile.DieInAir models destruction callback and records four arguments; transport, Unity/pool/VFX, admission and caller scope are modeled. Lightknife native reflection uses a stand-in ReflectBullet; no reflection arbitration acceptance. Host 0x32 keeps killedEarly=false, sword true: terminal effect parity remains unverified. No game, real network or full build claim.'
+    $baselineRevision = '1096cf83'
+    $allCases += @('melee-blank-417', 'melee-blank-813', 'melee-retry-ack',
+        'melee-prior-contact-deduplicated', 'melee-live-mapping-no-contact', 'melee-local-host-offline',
+        'melee-574-reflection-only', 'knife-ordinary-clear', 'knife-light-no-blank', 'knife-live-and-player-no-contact')
+    $baselineAssertions = [ordered]@{
+        'melee-blank-417' = 'Sword blank retired locally without one contact request.'
+        'melee-blank-813' = 'Sword blank retired locally without one contact request.'
+        'melee-retry-ack' = 'Sword blank did not enter the retry queue.'
+        'knife-ordinary-clear' = 'Knife blank retired locally without one contact request.'
+    }
+    $selections['EtgMultiplayerProjectiles.cs'] += 'RetireHostProjectileAfterNativeDeath'
+    $selections['EtgMultiplayerVitals.cs'] = @('MsgProjectileContact', 'MsgProjectileContactAck',
+        'PendingProjectileContact', 'pendingProjectileContacts', 'pendingContactsDroppedNoSession',
+        'localProjectileContacts', 'projectileContactsAccepted', 'QueueProjectileContact', 'HandleProjectileContact')
+    $selections['EtgMultiplayerMod.cs'] = @('PacketSize', 'BuildPacket', 'WritePacketHeader')
+    $selections['EtgMultiplayerWorld.cs'] = @('WrapWithScope', 'WrapWorldPacket', 'SendWorldPacket')
+}
 
 function Read-Source([string]$Relative, [string]$Revision) {
     if ($Revision) {
@@ -195,6 +218,30 @@ function Write-ProductSlice([string]$Control, [string]$Revision) {
             $pieces.Add($piece)
         }
     }
+    if ($MeleeBlank) {
+        foreach ($entry in @(
+            @('src/EtgMultiplayerVitals.cs', 'TickPlayerVitals', 'IsClient', 'private void TickMeleeContactRetry()'),
+            @('src/EtgMultiplayerMod.cs', '', 'type == MsgProjectileContactAck',
+                'private void HandleMeleeContactAck(byte[] data)'))) {
+            $text = Read-Source $entry[0] $Revision
+            $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
+            $nodes = @($root.DescendantNodes() | Where-Object {
+                $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+                $_.Condition.ToString() -ceq $entry[2] -and
+                (-not $entry[1] -or $_.Parent.Parent.Identifier.ValueText -ceq $entry[1])
+            })
+            if ($nodes.Count -ne 1) { throw "Expected one production branch: $Control/$($entry[2])" }
+            $node = $nodes[0]
+            $length = $node.Statement.Span.End - $node.Span.Start
+            $spans.Add([ordered]@{control=$Control;file=$entry[0];member=$entry[2];
+                line=$node.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+                start=$node.Span.Start;length=$length})
+            $pieces.Add($entry[3] + '{')
+            if (-not $entry[1]) { $pieces.Add('byte type = data[4];') }
+            $pieces.Add($text.Substring($node.Span.Start, $length))
+            $pieces.Add('}')
+        }
+    }
     $pieces.Add('} }')
     Write-Generated "$Control-product.cs" ($pieces -join "`n")
 }
@@ -210,7 +257,9 @@ function Write-ScalarStubs {
                 $node.Name.ToString() -ceq 'EtgMultiplayer') { continue }
             if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
                 $node.Identifier.ValueText -ceq 'ReflectionNativeTestEntry') { continue }
-            $pieces.Add($text.Substring($node.Span.Start, $node.Span.Length))
+            $piece = $text.Substring($node.Span.Start, $node.Span.Length)
+            if ($MeleeBlank) { $piece = $piece.Replace('public struct Vector3', 'public partial struct Vector3') }
+            $pieces.Add($piece)
             $spans.Add([ordered]@{control='shared-fixture';file=$relative;member=$node.GetType().Name;
                 line=$node.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
                 start=$node.Span.Start;length=$node.Span.Length})
@@ -242,6 +291,45 @@ function Write-NativeSword {
         $text.Substring($node.Span.Start, $node.Span.Length) + '}')
 }
 
+function Write-NativeKnife {
+    $path = Join-Path $NativeRoot 'KnifeShieldEffect.cs'
+    $text = [IO.File]::ReadAllText($path)
+    $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
+    $pieces = [Collections.Generic.List[string]]::new()
+    $pieces.Add('using System; using UnityEngine; public partial class KnifeShieldEffect {')
+    foreach ($name in @('HandleCollision', 'OnPreCollision', 'DestroyKnife')) {
+        $nodes = @($root.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+            $_.Parent.Identifier.ValueText -ceq 'KnifeShieldEffect' -and $_.Identifier.ValueText -ceq $name
+        })
+        if ($nodes.Count -ne 1) { throw "Cannot extract actual native knife method: $name" }
+        $node = $nodes[0]
+        $spans.Add([ordered]@{control='native-source';file=$path;member=$name;
+            line=$node.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+            start=$node.Span.Start;length=$node.Span.Length})
+        $pieces.Add($text.Substring($node.Span.Start, $node.Span.Length))
+    }
+    $pieces.Add('}')
+    Write-Generated 'NativeKnife.cs' ($pieces -join "`n")
+}
+
+function Read-PauseFixture {
+    $text = Read-Source 'tests/ReflectionPauseRetirementTests.cs' ''
+    if ($MeleeBlank) {
+        $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
+        $nodes = @($root.DescendantNodes() | Where-Object {
+            $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and
+            (($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+                $_.Identifier.ValueText -ceq 'QueueProjectileContact') -or
+            ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+                $_.Declaration.Variables.Identifier.ValueText -ccontains 'localProjectileContacts'))
+        } | Sort-Object { $_.Span.Start } -Descending)
+        if ($nodes.Count -ne 2) { throw 'Cannot replace fixture contact stubs with production members.' }
+        foreach ($node in $nodes) { $text = $text.Remove($node.Span.Start, $node.Span.Length) }
+    }
+    return $text
+}
+
 function Read-SwordWiring([string]$Control, [string]$Revision) {
     $text = Read-Source 'src/EtgMultiplayerProjectiles.cs' $Revision
     $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
@@ -250,6 +338,13 @@ function Read-SwordWiring([string]$Control, [string]$Revision) {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]
     }) { $methods[$node.Identifier.ValueText] = $node }
     $checks = [ordered]@{}
+    if ($MeleeBlank) {
+        $calls = @($methods['InstallProjectileHooks'].DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+            $_.Expression.ToString() -ceq 'InstallMeleeBlankHooks'
+        })
+        $checks['melee-installation-count'] = $calls.Count -eq $(if ($Revision) { 0 } else { 1 })
+    }
     foreach ($entry in @(@('CreateRemoteProjectile', 'false'), @('PrepareRemoteProjectile', 'true'))) {
         $calls = @($methods[$entry[0]].DescendantNodes() | Where-Object {
             $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
@@ -336,8 +431,10 @@ function Read-SwordWiring([string]$Control, [string]$Revision) {
 function Compile-SwordFixture([string]$Control, [string[]]$Sources, [string[]]$Libraries,
     [string]$Framework, [string]$Executable) {
     $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
+    $symbols = @('SWORD_ENTRY')
+    if ($MeleeBlank) { $symbols += 'MELEE_BLANK' }
     $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
-        [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp7_2).WithPreprocessorSymbols([string[]]@('SWORD_ENTRY'))
+        [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp7_2).WithPreprocessorSymbols([string[]]$symbols)
     foreach ($path in $Sources) {
         $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
             [IO.File]::ReadAllText($path), $options, $path, [Text.Encoding]::UTF8))
@@ -404,7 +501,7 @@ try {
     foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
         Add-Type -Path (Join-Path $ParserDirectory $name)
     }
-    $fixture = Write-Generated 'ReflectionPauseRetirementTests.cs' (Read-Source 'tests/ReflectionPauseRetirementTests.cs' '')
+    $fixture = Write-Generated 'ReflectionPauseRetirementTests.cs' (Read-PauseFixture)
     $stubs = Write-ScalarStubs
     $extraSources = @()
     if ($SwordEntry) {
@@ -412,6 +509,7 @@ try {
         $extraSources += Write-Generated 'ProjectileSwordEntryTests.cs' (Read-Source 'tests/ProjectileSwordEntryTests.cs' '')
         $extraSources += Write-NativeSword
     }
+    if ($MeleeBlank) { $extraSources += Write-NativeKnife }
     $libraries = @(foreach ($name in @('0Harmony.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll', 'Mono.Cecil.dll')) {
         $path = Join-Path $Out $name
         $generated.Add($path)
@@ -427,6 +525,11 @@ try {
             $spans.Add([ordered]@{control=$control;file=$relative;member='COMPLETE_FILE';line=1})
             Write-Generated "$control-$file" (Read-Source $relative $revision)
         })
+        if ($MeleeBlank -and $control -eq 'candidate') {
+            $relative = 'src/EtgMultiplayerMeleeBlank.cs'
+            $spans.Add([ordered]@{control=$control;file=$relative;member='COMPLETE_FILE';line=1})
+            $sources += Write-Generated "$control-EtgMultiplayerMeleeBlank.cs" (Read-Source $relative '')
+        }
         $exe = Join-Path $Out "$control.exe"
         $generated.Add($exe)
         if ($SwordEntry) {
@@ -440,6 +543,7 @@ try {
             $compile = Invoke-Recorded "$control-compile" (Join-Path $framework 'csc.exe') $arguments
             if ($compile.exitCode -ne 0) { throw "$control compilation failed; not a behavioral negative control." }
         }
+        if ($CompileOnly) { continue }
         $run = Invoke-Recorded "$control-test" $exe @()
         $lines = @(Get-Content -LiteralPath $run.stdout)
         $summary = @($lines | Where-Object { $_ -match ('^' + $summaryPrefix + ' ') })
@@ -472,7 +576,7 @@ try {
             if ($failures[$name] -cne $expected[$name]) { throw "$control failed at the wrong assertion: $name" }
         }
     }
-    $result.status = 'PASS_OFFLINE_CANDIDATE_AND_BASELINE_NEGATIVE'
+    $result.status = if ($CompileOnly) { 'COMPILE_ONLY_BEHAVIOR_NOT_RUN' } else { 'PASS_OFFLINE_CANDIDATE_AND_BASELINE_NEGATIVE' }
     $exitCode = 0
 } catch {
     $result.status = 'FAIL_EXECUTION_OR_VALIDATION'

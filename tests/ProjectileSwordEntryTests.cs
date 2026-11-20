@@ -34,8 +34,18 @@ public sealed partial class Projectile
     public bool ForcePlayerBlankable;
     public int blankCalls;
     public static implicit operator bool(Projectile value) { return value != null; }
-    public void DieInAir(bool suppressInAirEffects, bool allowActorSpawns,
-        bool allowProjectileSpawns, bool killedEarly) { blankCalls++; }
+    public bool[] blankArguments;
+    public bool completeBlank = true;
+    public float ModifiedDamage { get { return baseData.damage; } }
+    public void DieInAir(bool suppressInAirEffects = false, bool allowActorSpawns = true,
+        bool allowProjectileSpawns = true, bool killedEarly = false)
+    {
+        blankCalls++;
+        blankArguments = new[] { suppressInAirEffects, allowActorSpawns, allowProjectileSpawns, killedEarly };
+#if MELEE_BLANK
+        if (completeBlank) Die();
+#endif
+    }
 }
 public sealed partial class AIActor
 {
@@ -45,6 +55,9 @@ public sealed partial class Sprite
 {
     public Vector2 WorldCenter = new Vector2(0.5f, 0f);
     public static implicit operator bool(Sprite value) { return value != null; }
+#if MELEE_BLANK
+    public void PlayEffectOnSprite(GameObject effect, Vector3 offset, bool attached) { }
+#endif
 }
 public sealed partial class SpeculativeRigidbody
 {
@@ -52,6 +65,10 @@ public sealed partial class SpeculativeRigidbody
     public bool CollideWithTileMap;
     public static implicit operator bool(SpeculativeRigidbody value) { return value != null; }
     public void AddCollisionLayerIgnoreOverride(int mask) { }
+#if MELEE_BLANK
+    public readonly Sprite sprite = new Sprite();
+    public readonly GameObject gameObject = new GameObject();
+#endif
 }
 public enum CollisionLayer { HighObstacle, LowObstacle, EnemyCollider, EnemyHitBox }
 public static class CollisionMask
@@ -61,6 +78,10 @@ public static class CollisionMask
 public sealed class HealthHaver
 {
     public static implicit operator bool(HealthHaver value) { return value != null; }
+#if MELEE_BLANK
+    public void ApplyDamage(float damage, Vector2 direction, string source)
+    { throw new InvalidOperationException("Knife enemy damage is outside this fixture."); }
+#endif
 }
 public sealed class MinorBreakable
 {
@@ -98,10 +119,250 @@ public partial class Gun
         float damage, float force, List<SpeculativeRigidbody> alreadyHit) { arcCalls++; }
 }
 
+#if MELEE_BLANK
+namespace UnityEngine
+{
+    public partial struct Vector3
+    {
+        public static Vector3 zero { get { return new Vector3(); } }
+    }
+}
+public sealed class CollisionData { }
+public sealed class PixelCollider { }
+public static class PhysicsEngine { public static bool SkipCollision; }
+public partial class KnifeShieldEffect
+{
+    public float knifeDamage = 5f, remainingHealth = 10f;
+    public GameObject deathVFX;
+    private bool m_lightknife;
+    protected PlayerController m_player;
+    protected SpeculativeRigidbody[] m_knives;
+    public KnifeShieldEffect(bool light)
+    {
+        m_lightknife = light;
+        m_player = GameManager.Instance.PrimaryPlayer;
+        m_knives = new[] { new SpeculativeRigidbody() };
+    }
+    public SpeculativeRigidbody Knife { get { return m_knives[0]; } }
+    public void Contact(Projectile projectile, bool preCollision)
+    {
+        projectile.specRigidbody.projectile = projectile;
+        SpeculativeRigidbody knife = Knife;
+        if (preCollision) OnPreCollision(knife, null, projectile.specRigidbody, null);
+        HandleCollision(projectile.specRigidbody, knife, null);
+    }
+}
+#endif
+
 namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+#if MELEE_BLANK
+        private readonly List<byte[]> contactPackets = new List<byte[]>();
+        private readonly List<PeerHandle> contactTargets = new List<PeerHandle>();
+        private long worldPacketsDroppedNoSession;
+        private void EnsureWireSession() { Setup(wireSessionId != Guid.Empty, "modeled admitted session"); }
+        private void SendTo(byte[] packet, PeerHandle target)
+        {
+            contactPackets.Add((byte[])packet.Clone());
+            contactTargets.Add(target);
+        }
+
+        private static byte[] ContactPayload(EtgMultiplayerPlugin sender, int index, byte type, uint id)
+        {
+            byte[] packet = sender.contactPackets[index];
+            WireEnvelope envelope;
+            string error;
+            Setup(EnvelopeCodec.TryRead(packet, packet.Length, out envelope, out error), "contact envelope: " + error);
+            Require(envelope.WireSessionId == sender.wireSessionId && envelope.SessionEpoch == sender.sessionEpoch
+                && envelope.OriginBindingId == sender.binding && envelope.Floor == sender.myFloor,
+                "Contact lost its session or floor envelope.");
+            byte[] payload = new byte[envelope.InnerLength];
+            Array.Copy(packet, envelope.InnerOffset, payload, 0, payload.Length);
+            Require(payload[4] == type && BitConverter.ToUInt32(payload, 8) == id, "Contact type or id changed.");
+            return payload;
+        }
+
+        private static Projectile PrepareMeleePair(Pair pair)
+        {
+            AdmitSwordRequester(pair);
+            Projectile replica = pair.Remote.projectile;
+            pair.client.WatchProjectile(replica);
+            Require(pair.client.localProjectileContacts.Count == 0, "Fixture introduced a prior player collision.");
+            return replica;
+        }
+
+        private static void RequireBlankArguments(Projectile projectile, bool killedEarly)
+        {
+            Require(projectile.blankCalls == 1 && projectile.blankArguments != null
+                && !projectile.blankArguments[0] && projectile.blankArguments[1]
+                && projectile.blankArguments[2] && projectile.blankArguments[3] == killedEarly,
+                "Native blank arguments or call count changed.");
+        }
+
+        private static void RequireMeleeRequest(Pair pair, Projectile replica, string failure)
+        {
+            Require(!pair.client.remoteProjectileIds.ContainsKey(replica)
+                && !pair.client.remoteProjectiles.ContainsKey(pair.id)
+                && pair.client.removedProjectileIds.Contains(pair.id), "Native destruction did not retire the client mapping.");
+            Require(pair.client.pendingProjectileContacts.Count == 1 && pair.client.contactPackets.Count == 1, failure);
+            ContactPayload(pair.client, 0, MsgProjectileContact, pair.id);
+            Require(pair.client.contactTargets[0].Equals(pair.client.manualPeer), "Contact was not sent to the host.");
+            Require(pair.host.hostProjectiles.ContainsKey(pair.id), "Host retired before receiving a contact.");
+            Require(pair.clientChannel.OutboxCount == 0, "Blank incorrectly sent a reflection request.");
+        }
+
+        private static void RunMeleeBlankCases()
+        {
+            Harmony harmony = new Harmony("etgm.tests.melee-blank-1324");
+            try
+            {
+                MethodInfo install = AccessTools.DeclaredMethod(typeof(EtgMultiplayerPlugin), "InstallMeleeBlankHooks");
+                harmony.Patch(AccessTools.DeclaredMethod(typeof(Gun), "HandleHeroSwordSlash"),
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ProjectileReflectionTailTranspiler"));
+                if (install != null) install.Invoke(new EtgMultiplayerPlugin(), new object[] { harmony });
+                foreach (int pickupId in new[] { 417, 813 })
+                {
+                    Case("melee-blank-" + pickupId, delegate {
+                        Pair pair = new Pair();
+                        Projectile replica = PrepareMeleePair(pair);
+                        SlashReplica(pair, false, 60);
+                        RequireBlankArguments(replica, true);
+                        RequireMeleeRequest(pair, replica, "Sword blank retired locally without one contact request.");
+                    });
+                }
+                Case("melee-retry-ack", delegate {
+                    Pair pair = new Pair();
+                    Projectile replica = PrepareMeleePair(pair);
+                    SlashReplica(pair, false, 61);
+                    RequireMeleeRequest(pair, replica, "Sword blank did not enter the retry queue.");
+                    Time.unscaledTime = 10.14f;
+                    pair.client.TickMeleeContactRetry();
+                    Require(pair.client.contactPackets.Count == 1, "Contact retried before its deadline.");
+                    Time.unscaledTime = 10.16f;
+                    pair.client.TickMeleeContactRetry();
+                    Require(pair.client.contactPackets.Count == 2, "Lost contact was not retried.");
+                    Instance = pair.host;
+                    pair.host.HandleProjectileContact(ContactPayload(pair.client, 1, MsgProjectileContact, pair.id), pair.peer.handle);
+                    RequireBlankArguments(pair.projectile, false);
+                    Require(!pair.host.hostProjectiles.ContainsKey(pair.id)
+                        && !pair.host.hostProjectileIds.ContainsKey(pair.projectile)
+                        && pair.host.projectileContactsAccepted == 1, "Host did not retire on the contact.");
+                    int removals = pair.host.worldPackets.FindAll(packet => packet[4] == MsgProjectileRemove).Count;
+                    Require(removals == 1, "Host did not emit one removal.");
+                    Time.unscaledTime = 10.32f;
+                    pair.client.TickMeleeContactRetry();
+                    Require(pair.client.contactPackets.Count == 3, "Lost ACK did not cause a retry.");
+                    pair.host.HandleProjectileContact(ContactPayload(pair.client, 2, MsgProjectileContact, pair.id), pair.peer.handle);
+                    RequireBlankArguments(pair.projectile, false);
+                    Require(pair.host.projectileContactsAccepted == 1 && pair.host.contactPackets.Count == 2
+                        && pair.host.worldPackets.FindAll(packet => packet[4] == MsgProjectileRemove).Count == removals,
+                        "Duplicate contact repeated host retirement or lost its ACK.");
+                    byte[] ack = ContactPayload(pair.host, 1, MsgProjectileContactAck, pair.id);
+                    Require(pair.host.contactTargets[1].Equals(pair.peer.handle), "ACK went to another peer.");
+                    pair.client.HandleMeleeContactAck(ack);
+                    pair.client.HandleMeleeContactAck(ack);
+                    Time.unscaledTime = 11f;
+                    pair.client.TickMeleeContactRetry();
+                    Require(pair.client.pendingProjectileContacts.Count == 0 && pair.client.contactPackets.Count == 3,
+                        "Acknowledged contact kept retrying.");
+                });
+                Case("melee-prior-contact-deduplicated", delegate {
+                    Pair pair = new Pair();
+                    Projectile replica = PrepareMeleePair(pair);
+                    pair.client.localProjectileContacts.Add(pair.id);
+                    SlashReplica(pair, false, 62);
+                    RequireMeleeRequest(pair, replica, "Prior contact duplicated the blank request.");
+                    Require(pair.client.localProjectileContacts.Count == 0, "Prior contact was not consumed.");
+                });
+                Case("melee-live-mapping-no-contact", delegate {
+                    Pair pair = new Pair();
+                    Projectile replica = PrepareMeleePair(pair);
+                    replica.completeBlank = false;
+                    SlashReplica(pair, false, 63);
+                    RequireBlankArguments(replica, true);
+                    Require(pair.client.remoteProjectileIds.ContainsKey(replica) && pair.client.contactPackets.Count == 0,
+                        "A surviving mapping produced a contact.");
+                });
+                Case("melee-local-host-offline", delegate {
+                    foreach (bool knife in new[] { false, true })
+                    {
+                        for (int mode = 0; mode < 4; mode++)
+                        {
+                            Pair pair = new Pair();
+                            Projectile projectile = mode == 0 ? pair.projectile : new Projectile { Owner = new AIActor() };
+                            Instance = mode == 0 ? pair.host : mode == 1 ? pair.client
+                                : mode == 2 ? new EtgMultiplayerPlugin { hosting = false, sessionStarted = false } : null;
+                            if (knife) new KnifeShieldEffect(false).Contact(projectile, true);
+                            else
+                            {
+                                StaticReferenceManager.ProjectileObjects.Clear();
+                                StaticReferenceManager.ProjectileObjects.Add(projectile);
+                                Gun gun = new Gun();
+                                gun.Slash(64);
+                                Require(gun.arcCalls == 1, "Local or host slash repeated its arc.");
+                            }
+                            RequireBlankArguments(projectile, !knife);
+                            Require(pair.client.contactPackets.Count == 0 && pair.host.contactPackets.Count == 0,
+                                "Local or host blank sent a client contact.");
+                            if (mode == 0) Require(!pair.host.hostProjectiles.ContainsKey(pair.id), "Host native death did not retire.");
+                        }
+                    }
+                });
+                Case("melee-574-reflection-only", delegate {
+                    Pair pair = new Pair(0, true);
+                    Projectile replica = PrepareMeleePair(pair);
+                    pair.client.ApplyProjectileVisual(pair.Remote);
+                    harmony.Patch(AccessTools.DeclaredMethod(typeof(PassiveReflectItem), "ReflectBullet"),
+                        prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "SwordReflectBoundary"));
+                    SlashReplica(pair, true, 65);
+                    Require(replica.blankCalls == 0 && pair.client.contactPackets.Count == 0,
+                        "574 reflection entered blank retirement.");
+                    AssertSwordRequest(pair, "574 lost its reflection request alongside blank patch.");
+                    harmony.Unpatch(AccessTools.DeclaredMethod(typeof(PassiveReflectItem), "ReflectBullet"),
+                        HarmonyPatchType.Prefix, harmony.Id);
+                });
+                Case("knife-ordinary-clear", delegate {
+                    Pair pair = new Pair();
+                    Projectile replica = PrepareMeleePair(pair);
+                    KnifeShieldEffect knife = new KnifeShieldEffect(false);
+                    knife.Contact(replica, true);
+                    RequireBlankArguments(replica, false);
+                    RequireMeleeRequest(pair, replica, "Knife blank retired locally without one contact request.");
+                    Require(knife.remainingHealth == 9f && knife.Knife != null, "Knife damage consumption changed.");
+                });
+                Case("knife-light-no-blank", delegate {
+                    Pair pair = new Pair();
+                    Projectile replica = PrepareMeleePair(pair);
+                    KnifeShieldEffect knife = new KnifeShieldEffect(true);
+                    knife.Contact(replica, false);
+                    Require(replica.blankCalls == 0 && pair.client.contactPackets.Count == 0
+                        && knife.remainingHealth == 9f, "Lightknife trigger entered blank retirement.");
+                    knife.Contact(replica, true);
+                    Require(replica.calls == 1 && replica.receivedRetarget && replica.receivedMinimum == 10f
+                        && replica.Owner == GameManager.Instance.PrimaryPlayer && knife.Knife == null,
+                        "Native Lightknife reflection or knife destruction changed.");
+                    Require(replica.blankCalls == 0 && pair.client.contactPackets.Count == 0,
+                        "Lightknife reflection sent a blank contact.");
+                });
+                Case("knife-live-and-player-no-contact", delegate {
+                    foreach (bool playerOwned in new[] { false, true })
+                    {
+                        Pair pair = new Pair();
+                        Projectile replica = PrepareMeleePair(pair);
+                        replica.completeBlank = false;
+                        if (playerOwned) replica.Owner = GameManager.Instance.PrimaryPlayer;
+                        new KnifeShieldEffect(false).Contact(replica, false);
+                        Require(replica.blankCalls == (playerOwned ? 0 : 1)
+                            && pair.client.remoteProjectileIds.ContainsKey(replica) && pair.client.contactPackets.Count == 0,
+                            "Knife reported a surviving or player-owned projectile.");
+                    }
+                });
+            }
+            finally { harmony.UnpatchSelf(); }
+        }
+#endif
         private sealed class PreparedHideState { internal bool projectileEnabled = true; }
         private readonly Dictionary<uint, PreparedHideState> preparedHideStates =
             new Dictionary<uint, PreparedHideState>();
@@ -147,6 +408,7 @@ namespace EtgMultiplayer
         private static Gun SlashReplica(Pair pair, bool doesntBlank, int slashId)
         {
             Instance = pair.client;
+            Projectile replica = pair.Remote.projectile;
             pair.client.nativeReflectionCaller = new NativeReflectionCallerScope {
                 plugin = pair.client, lifetime = pair.client.projectileReflectionLifetime,
                 session = pair.client.wireSessionId, epoch = pair.client.sessionEpoch,
@@ -157,7 +419,7 @@ namespace EtgMultiplayer
             try { gun.Slash(slashId); }
             finally { pair.client.nativeReflectionCaller = null; }
             Require(gun.arcCalls == 1, "Sword shared arc did not run exactly once.");
-            Require(pair.Remote.projectile.calls == 0, "Unauthorized reflection body ran locally.");
+            Require(replica.calls == 0, "Unauthorized reflection body ran locally.");
             return gun;
         }
 
@@ -318,6 +580,9 @@ namespace EtgMultiplayer
                 });
             }
             finally { harmony.UnpatchSelf(); }
+#if MELEE_BLANK
+            RunMeleeBlankCases();
+#endif
             Console.WriteLine("SWORD_ENTRY cases=" + cases + " failures=" + failures + " errors=" + errors + " native=false");
             return errors != 0 ? 2 : failures != 0 ? 1 : 0;
         }
