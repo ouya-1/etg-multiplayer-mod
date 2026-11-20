@@ -46,6 +46,11 @@ public sealed partial class Projectile
         if (completeBlank) Die();
 #endif
     }
+#if MELEE_BLANK
+    public bool ImmuneToBlanks, ImmuneToSustainedBlanks, isFakeBullet;
+    public ChainLightningModifier chain;
+    public T GetComponent<T>() where T : class { return chain as T; }
+#endif
 }
 public sealed partial class AIActor
 {
@@ -56,7 +61,8 @@ public sealed partial class Sprite
     public Vector2 WorldCenter = new Vector2(0.5f, 0f);
     public static implicit operator bool(Sprite value) { return value != null; }
 #if MELEE_BLANK
-    public void PlayEffectOnSprite(GameObject effect, Vector3 offset, bool attached) { }
+    public int effects;
+    public void PlayEffectOnSprite(GameObject effect, Vector3 offset, bool attached) { effects++; }
 #endif
 }
 public sealed partial class SpeculativeRigidbody
@@ -68,6 +74,15 @@ public sealed partial class SpeculativeRigidbody
 #if MELEE_BLANK
     public readonly Sprite sprite = new Sprite();
     public readonly GameObject gameObject = new GameObject();
+    public AIActor aiActor;
+    public HealthHaver health;
+    public T GetComponent<T>() where T : class
+    {
+        if (typeof(T) == typeof(Projectile)) return projectile as T;
+        if (typeof(T) == typeof(AIActor) || typeof(T) == typeof(GameActor)) return aiActor as T;
+        return health as T;
+    }
+    public Vector2 GetUnitCenter(ColliderType type) { return UnitCenter; }
 #endif
 }
 public enum CollisionLayer { HighObstacle, LowObstacle, EnemyCollider, EnemyHitBox }
@@ -79,8 +94,12 @@ public sealed class HealthHaver
 {
     public static implicit operator bool(HealthHaver value) { return value != null; }
 #if MELEE_BLANK
-    public void ApplyDamage(float damage, Vector2 direction, string source)
-    { throw new InvalidOperationException("Knife enemy damage is outside this fixture."); }
+    public int damageCalls;
+    public float lastDamage;
+    public void ApplyDamage(float damage, Vector2 direction, string source,
+        CoreDamageTypes damageTypes = CoreDamageTypes.None, DamageCategory damageCategory = DamageCategory.Normal,
+        bool ignoreInvulnerabilityFrames = false, PixelCollider hitPixelCollider = null, bool ignoreDamageCaps = false)
+    { damageCalls++; lastDamage = damage; }
 #endif
 }
 public sealed class MinorBreakable
@@ -117,6 +136,15 @@ public partial class Gun
     { HandleHeroSwordSlash(new List<SpeculativeRigidbody>(), Vector2.zero, slashId); }
     private void DealDamageToEnemiesInArc(Vector2 origin, float angle, float radius,
         float damage, float force, List<SpeculativeRigidbody> alreadyHit) { arcCalls++; }
+#if MELEE_BLANK
+    public bool IsHeroSword = true, m_isCurrentlyFiring;
+    public float blankReloadRadius = 2f;
+    public string reloadAnimation = "reload";
+    public tk2dSpriteAnimator m_anim = new tk2dSpriteAnimator();
+    public GameActor CurrentOwner { get { return m_owner; } }
+    public int reloadPlays, otherReloadCalls;
+    public void Play(string animation) { reloadPlays++; }
+#endif
 }
 
 #if MELEE_BLANK
@@ -126,6 +154,37 @@ namespace UnityEngine
     {
         public static Vector3 zero { get { return new Vector3(); } }
     }
+    public static class Debug
+    {
+        public static void LogError(string text) { throw new InvalidOperationException(text); }
+    }
+}
+public enum DamageCategory { Normal }
+public enum ColliderType { HitBox }
+public sealed partial class tk2dSpriteAnimator
+{
+    public bool playing;
+    public bool IsPlaying(string animation) { return playing; }
+}
+public sealed class ChainLightningModifier
+{
+    public readonly GameObject gameObject = new GameObject();
+    public static implicit operator GameObject(ChainLightningModifier value) { return value.gameObject; }
+    public static implicit operator bool(ChainLightningModifier value) { return value != null; }
+}
+public sealed class BasicTrapController
+{
+    public bool triggerOnBlank = true;
+    public Vector2 center;
+    public int triggers;
+    public Action onTrigger;
+    public static implicit operator bool(BasicTrapController value) { return value != null; }
+    public Vector2 CenterPoint() { return center; }
+    public void Trigger() { triggers++; if (onTrigger != null) onTrigger(); }
+}
+public static partial class StaticReferenceManager
+{
+    public static readonly List<BasicTrapController> AllTriggeredTraps = new List<BasicTrapController>();
 }
 public sealed class CollisionData { }
 public sealed class PixelCollider { }
@@ -144,6 +203,7 @@ public partial class KnifeShieldEffect
         m_knives = new[] { new SpeculativeRigidbody() };
     }
     public SpeculativeRigidbody Knife { get { return m_knives[0]; } }
+    public void Contact(SpeculativeRigidbody other) { HandleCollision(other, Knife, null); }
     public void Contact(Projectile projectile, bool preCollision)
     {
         projectile.specRigidbody.projectile = projectile;
@@ -162,6 +222,22 @@ namespace EtgMultiplayer
         private readonly List<byte[]> contactPackets = new List<byte[]>();
         private readonly List<PeerHandle> contactTargets = new List<PeerHandle>();
         private long worldPacketsDroppedNoSession;
+        private int knifeDamageObservations;
+        private HealthHaver knifeDamageTarget;
+        private float knifeDamageAmount;
+        private bool BeforeEnemyDamage(HealthHaver health, float damage, Vector2 direction, string sourceName,
+            CoreDamageTypes damageTypes, DamageCategory damageCategory, bool ignoreInvulnerabilityFrames,
+            PixelCollider hitPixelCollider, bool ignoreDamageCaps, byte flags, ref object observation)
+        {
+            knifeDamageObservations++;
+            knifeDamageTarget = health;
+            knifeDamageAmount = damage;
+            Require(direction.x == 0f && direction.y == 0f && sourceName == "Knife Shield"
+                && damageTypes == CoreDamageTypes.None && damageCategory == DamageCategory.Normal
+                && !ignoreInvulnerabilityFrames && hitPixelCollider == null && !ignoreDamageCaps && flags == 0x40,
+                "Combined knife patch changed damage arguments or flag.");
+            return false;
+        }
         private void EnsureWireSession() { Setup(wireSessionId != Guid.Empty, "modeled admitted session"); }
         private void SendTo(byte[] packet, PeerHandle target)
         {
@@ -186,6 +262,7 @@ namespace EtgMultiplayer
 
         private static Projectile PrepareMeleePair(Pair pair)
         {
+            StaticReferenceManager.AllTriggeredTraps.Clear();
             AdmitSwordRequester(pair);
             Projectile replica = pair.Remote.projectile;
             pair.client.WatchProjectile(replica);
@@ -213,6 +290,17 @@ namespace EtgMultiplayer
             Require(pair.clientChannel.OutboxCount == 0, "Blank incorrectly sent a reflection request.");
         }
 
+        private static void InvokeReloadBlank(Gun gun, bool reflects, bool useCallback, Action<Projectile> callback)
+        {
+            MethodInfo wrapper = AccessTools.DeclaredMethod(typeof(EtgMultiplayerPlugin), "MeleeReloadBlank");
+            if (wrapper != null)
+                wrapper.Invoke(null, new object[] { Vector2.zero, 2f, true, false,
+                    GameManager.Instance.PrimaryPlayer, reflects, null, useCallback, callback, gun });
+            else
+                SilencerInstance.DestroyBulletsInRange(Vector2.zero, 2f, true, false,
+                    GameManager.Instance.PrimaryPlayer, reflects, null, useCallback, callback);
+        }
+
         private static void RunMeleeBlankCases()
         {
             Harmony harmony = new Harmony("etgm.tests.melee-blank-1324");
@@ -220,8 +308,11 @@ namespace EtgMultiplayer
             {
                 MethodInfo install = AccessTools.DeclaredMethod(typeof(EtgMultiplayerPlugin), "InstallMeleeBlankHooks");
                 harmony.Patch(AccessTools.DeclaredMethod(typeof(Gun), "HandleHeroSwordSlash"),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ProjectileReflectionTailTranspiler"));
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ProjectileReflectionTailTranspiler")
+                        { priority = Priority.Last });
                 if (install != null) install.Invoke(new EtgMultiplayerPlugin(), new object[] { harmony });
+                MethodInfo knifeInstall = AccessTools.DeclaredMethod(typeof(EtgMultiplayerPlugin), "InstallKnifeDamageHooks");
+                if (knifeInstall != null) knifeInstall.Invoke(new EtgMultiplayerPlugin(), new object[] { harmony });
                 foreach (int pickupId in new[] { 417, 813 })
                 {
                     Case("melee-blank-" + pickupId, delegate {
@@ -331,6 +422,36 @@ namespace EtgMultiplayer
                     RequireBlankArguments(replica, false);
                     RequireMeleeRequest(pair, replica, "Knife blank retired locally without one contact request.");
                     Require(knife.remainingHealth == 9f && knife.Knife != null, "Knife damage consumption changed.");
+                    Require(pair.client.knifeDamageObservations == 0, "Projectile clear entered knife enemy damage.");
+                });
+                Case("knife-combined-damage-clear", delegate {
+                    Pair pair = new Pair();
+                    Projectile replica = PrepareMeleePair(pair);
+                    KnifeShieldEffect knife = new KnifeShieldEffect(false);
+                    SpeculativeRigidbody blade = knife.Knife;
+                    knife.Contact(replica, true);
+                    RequireBlankArguments(replica, false);
+                    Require(knife.Knife == blade && blade.gameObject.activeInHierarchy && blade.sprite.effects == 0,
+                        "Clearing one projectile consumed the knife.");
+                    HealthHaver health = new HealthHaver();
+                    SpeculativeRigidbody target = new SpeculativeRigidbody { aiActor = new AIActor(), health = health };
+                    knife.Contact(target);
+                    Require(pair.client.knifeDamageObservations == 1 && pair.client.knifeDamageTarget == health
+                        && pair.client.knifeDamageAmount == 5f && health.damageCalls == 0,
+                        "Combined knife collision did not route owned enemy damage.");
+                    Require(knife.Knife == null && !blade.gameObject.activeInHierarchy && blade.sprite.effects == 1
+                        && knife.remainingHealth == 9f, "Enemy damage lost the native knife consumption tail.");
+                    RequireMeleeRequest(pair, replica, "Combined knife damage lost its projectile clear request.");
+                    Patches patches = Harmony.GetPatchInfo(AccessTools.DeclaredMethod(typeof(KnifeShieldEffect), "HandleCollision"));
+                    Require(patches.Transpilers.Count == 2
+                        && patches.Transpilers[0].PatchMethod.Name == "MeleeBlankTranspiler"
+                        && patches.Transpilers[1].PatchMethod.Name == "KnifeDamageTranspiler",
+                        "Combined knife patches were not installed once in product order.");
+                    Patches sword = Harmony.GetPatchInfo(AccessTools.DeclaredMethod(typeof(Gun), "HandleHeroSwordSlash"));
+                    Require(sword.Transpilers.Count == 2 && sword.Transpilers[0].priority == Priority.Last
+                        && sword.Transpilers[0].PatchMethod.Name == "ProjectileReflectionTailTranspiler"
+                        && sword.Transpilers[1].PatchMethod.Name == "MeleeBlankTranspiler",
+                        "Sword composition did not retain production reflection tail priority.");
                 });
                 Case("knife-light-no-blank", delegate {
                     Pair pair = new Pair();
@@ -357,6 +478,110 @@ namespace EtgMultiplayer
                         Require(replica.blankCalls == (playerOwned ? 0 : 1)
                             && pair.client.remoteProjectileIds.ContainsKey(replica) && pair.client.contactPackets.Count == 0,
                             "Knife reported a surviving or player-owned projectile.");
+                    }
+                });
+                Case("reload-local-clear", delegate {
+                    Pair pair = new Pair();
+                    Projectile replica = PrepareMeleePair(pair);
+                    Gun gun = new Gun { m_owner = GameManager.Instance.PrimaryPlayer };
+                    BasicTrapController trap = new BasicTrapController();
+                    BasicTrapController outside = new BasicTrapController { center = new Vector2(20f, 0f) };
+                    BasicTrapController disabled = new BasicTrapController { triggerOnBlank = false };
+                    StaticReferenceManager.AllTriggeredTraps.Add(trap);
+                    StaticReferenceManager.AllTriggeredTraps.Add(outside);
+                    StaticReferenceManager.AllTriggeredTraps.Add(disabled);
+                    Require(!gun.Reload() && gun.reloadPlays == 1 && gun.otherReloadCalls == 0,
+                        "Hero sword reload did not preserve native animation and return.");
+                    RequireBlankArguments(replica, true);
+                    Require(trap.triggers == 1 && outside.triggers == 0 && disabled.triggers == 0,
+                        "Reload changed native trap selection or count.");
+                    RequireMeleeRequest(pair, replica, "Hero sword reload retired locally without one contact request.");
+                    Instance = pair.host;
+                    byte[] request = ContactPayload(pair.client, 0, MsgProjectileContact, pair.id);
+                    pair.host.HandleProjectileContact(request, pair.peer.handle);
+                    pair.host.HandleProjectileContact(request, pair.peer.handle);
+                    RequireBlankArguments(pair.projectile, false);
+                    Require(!pair.host.hostProjectiles.ContainsKey(pair.id) && pair.host.projectileContactsAccepted == 1,
+                        "Reload request failed to retire the host exactly once.");
+                    pair.client.HandleMeleeContactAck(ContactPayload(pair.host, 1, MsgProjectileContactAck, pair.id));
+                    Require(pair.client.pendingProjectileContacts.Count == 0, "Reload ACK did not clear its request.");
+                });
+                Case("reload-callback-order", delegate {
+                    Pair pair = new Pair();
+                    Projectile replica = PrepareMeleePair(pair);
+                    replica.chain = new ChainLightningModifier();
+                    int callbacks = 0;
+                    BasicTrapController trap = new BasicTrapController();
+                    trap.onTrigger = delegate {
+                        Require(callbacks == 1 && replica.blankCalls == 1
+                            && !pair.client.remoteProjectileIds.ContainsKey(replica) && pair.client.contactPackets.Count == 0,
+                            "Reload callback, destruction, trap and reporting order changed.");
+                    };
+                    StaticReferenceManager.AllTriggeredTraps.Add(trap);
+                    InvokeReloadBlank(new Gun { m_owner = GameManager.Instance.PrimaryPlayer }, false, true,
+                        delegate(Projectile projectile) {
+                            callbacks++;
+                            Require(projectile == replica && replica.blankCalls == 0
+                                && pair.client.remoteProjectileIds.ContainsKey(replica) && !replica.chain.gameObject.activeInHierarchy,
+                                "Reload callback did not follow chain removal and precede native death.");
+                        });
+                    Require(callbacks == 1 && trap.triggers == 1, "Reload repeated callback or trap.");
+                    RequireBlankArguments(replica, true);
+                    RequireMeleeRequest(pair, replica, "Reload callback lost its confirmed destruction request.");
+                });
+                Case("reload-reflection-callback-flags", delegate {
+                    foreach (bool reflects in new[] { false, true })
+                    {
+                        Pair pair = new Pair();
+                        Projectile replica = PrepareMeleePair(pair);
+                        int callbacks = 0;
+                        InvokeReloadBlank(new Gun { m_owner = GameManager.Instance.PrimaryPlayer }, reflects, reflects,
+                            delegate(Projectile projectile) { callbacks++; });
+                        Require(callbacks == 0, "Reload enabled a disabled callback or invoked it during reflection.");
+                        if (reflects)
+                        {
+                            Require(replica.calls == 1 && replica.receivedRetarget && replica.receivedMinimum == 10f
+                                && replica.Owner == GameManager.Instance.PrimaryPlayer && replica.blankCalls == 0
+                                && pair.client.remoteProjectileIds.ContainsKey(replica) && pair.client.contactPackets.Count == 0,
+                                "Reload wrapper changed reflection into destruction.");
+                        }
+                        else RequireBlankArguments(replica, true);
+                    }
+                });
+                Case("reload-scope-controls", delegate {
+                    for (int mode = 0; mode < 5; mode++)
+                    {
+                        Pair pair = new Pair();
+                        Projectile replica = PrepareMeleePair(pair);
+                        Gun gun = new Gun { m_owner = mode == 0 ? new PlayerController()
+                            : mode == 1 ? (GameActor)new AIActor() : GameManager.Instance.PrimaryPlayer };
+                        if (mode == 2) Instance = pair.host;
+                        if (mode == 3) Instance = null;
+                        if (mode == 4) SilencerInstance.DestroyBulletsInRange(Vector2.zero, 2f, true, false);
+                        else gun.Reload();
+                        RequireBlankArguments(replica, true);
+                        Require(pair.client.contactPackets.Count == 0 && pair.host.contactPackets.Count == 0,
+                            "Unrelated silencer or nonlocal reload sent a contact.");
+                    }
+                });
+                Case("reload-selector-and-survival", delegate {
+                    for (int mode = 0; mode < 6; mode++)
+                    {
+                        Pair pair = new Pair();
+                        Projectile replica = PrepareMeleePair(pair);
+                        Gun gun = new Gun { m_owner = GameManager.Instance.PrimaryPlayer };
+                        if (mode == 0) replica.completeBlank = false;
+                        if (mode == 1) replica.ImmuneToBlanks = true;
+                        if (mode == 2) replica.sprite.WorldCenter = new Vector2(20f, 0f);
+                        if (mode == 3) gun.HeroSwordDoesntBlank = true;
+                        if (mode == 4) gun.m_isCurrentlyFiring = true;
+                        if (mode == 5) gun.m_anim.playing = true;
+                        gun.Reload();
+                        Require(replica.blankCalls == (mode == 0 ? 1 : 0)
+                            && pair.client.remoteProjectileIds.ContainsKey(replica) && pair.client.contactPackets.Count == 0,
+                            "Reload reported an excluded or surviving projectile.");
+                        Require(gun.reloadPlays == (mode < 3 ? 1 : 0) && gun.otherReloadCalls == (mode < 3 ? 0 : 1),
+                            "Reload changed native HeroSword branch selection.");
                     }
                 });
             }
@@ -453,7 +678,8 @@ namespace EtgMultiplayer
                 harmony.Patch(AccessTools.DeclaredMethod(typeof(PassiveReflectItem), "ReflectBullet"),
                     prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "SwordReflectBoundary"));
                 harmony.Patch(AccessTools.DeclaredMethod(typeof(Gun), "HandleHeroSwordSlash"),
-                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ProjectileReflectionTailTranspiler"));
+                    transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ProjectileReflectionTailTranspiler")
+                        { priority = Priority.Last });
                 Case("sword-default-false", delegate {
                     Pair pair = new Pair();
                     Require(!new Projectile().IsReflectedBySword, "Bare projectile default must be false.");

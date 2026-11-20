@@ -7,6 +7,7 @@ param(
     [switch]$SwordEntry,
     [switch]$MeleeBlank,
     [switch]$CompileOnly,
+    [string]$KnifeDamageRevision = '4568a465',
     [string]$NativeRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled',
     [ValidateRange(1, 60)][int]$TimeoutSeconds = 60
 )
@@ -152,16 +153,21 @@ if ($SwordEntry) {
 }
 if ($MeleeBlank) {
     $result.issue = 1324
-    $result.boundary = 'Extracted native Gun.HandleHeroSwordSlash, KnifeShieldEffect.HandleCollision/OnPreCollision/DestroyKnife with real Harmony blank installation and sword reflection tail. Actual QueueProjectileContact, HandleProjectileContact, Watch/OnNetworkProjectileDestroyed, RetireHostProjectileAfterNativeDeath/RemoveHostProjectile, packet construction/envelope codec; exact retry branch and ACK statement extracted from production. Projectile.DieInAir models destruction callback and records four arguments; transport, Unity/pool/VFX, admission and caller scope are modeled. Lightknife native reflection uses a stand-in ReflectBullet; no reflection arbitration acceptance. Host 0x32 keeps killedEarly=false, sword true: terminal effect parity remains unverified. No game, real network or full build claim.'
+    $result.boundary = 'Extracted native Gun.HandleHeroSwordSlash, first HeroSword branch of Gun.Reload (remaining Reload body modeled), full SilencerInstance.DestroyBulletsInRange and KnifeShieldEffect.HandleCollision/OnPreCollision/DestroyKnife. Actual Harmony blank and knife damage installers; sword reflection tail uses production Priority.Last. Candidate includes KnifeDamageRevision source; baseline remains actual 1096cf83 without either fix. BeforeEnemyDamage is a recording/refusal boundary, not a damage transport acceptance. Actual QueueProjectileContact, HandleProjectileContact, Watch/OnNetworkProjectileDestroyed, RetireHostProjectileAfterNativeDeath/RemoveHostProjectile, packet construction/envelope codec; exact retry branch and ACK statement extracted from production. Projectile.DieInAir models destruction callback and records four arguments; transport, Unity/pool/VFX, admission and caller scope are modeled. Reflection uses stand-in ReflectBullet; no full reflection arbitration acceptance. Reload reports after synchronous Silencer return; trap selection/count is local only, trap network authority remains unverified. Host 0x32 keeps killedEarly=false, sword true: terminal effect parity remains unverified. No game, real network or full build claim.'
     $baselineRevision = '1096cf83'
     $allCases += @('melee-blank-417', 'melee-blank-813', 'melee-retry-ack',
         'melee-prior-contact-deduplicated', 'melee-live-mapping-no-contact', 'melee-local-host-offline',
-        'melee-574-reflection-only', 'knife-ordinary-clear', 'knife-light-no-blank', 'knife-live-and-player-no-contact')
+        'melee-574-reflection-only', 'knife-ordinary-clear', 'knife-light-no-blank', 'knife-live-and-player-no-contact',
+        'knife-combined-damage-clear', 'reload-local-clear', 'reload-callback-order',
+        'reload-reflection-callback-flags', 'reload-scope-controls', 'reload-selector-and-survival')
     $baselineAssertions = [ordered]@{
         'melee-blank-417' = 'Sword blank retired locally without one contact request.'
         'melee-blank-813' = 'Sword blank retired locally without one contact request.'
         'melee-retry-ack' = 'Sword blank did not enter the retry queue.'
         'knife-ordinary-clear' = 'Knife blank retired locally without one contact request.'
+        'knife-combined-damage-clear' = 'Combined knife collision did not route owned enemy damage.'
+        'reload-local-clear' = 'Hero sword reload retired locally without one contact request.'
+        'reload-callback-order' = 'Reload callback lost its confirmed destruction request.'
     }
     $selections['EtgMultiplayerProjectiles.cs'] += 'RetireHostProjectileAfterNativeDeath'
     $selections['EtgMultiplayerVitals.cs'] = @('MsgProjectileContact', 'MsgProjectileContactAck',
@@ -258,7 +264,15 @@ function Write-ScalarStubs {
             if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
                 $node.Identifier.ValueText -ceq 'ReflectionNativeTestEntry') { continue }
             $piece = $text.Substring($node.Span.Start, $node.Span.Length)
-            if ($MeleeBlank) { $piece = $piece.Replace('public struct Vector3', 'public partial struct Vector3') }
+            if ($MeleeBlank) {
+                $piece = $piece.Replace('public struct Vector3', 'public partial struct Vector3').Replace(
+                    'public sealed class tk2dSpriteAnimator', 'public sealed partial class tk2dSpriteAnimator')
+                if ($node.Identifier.ValueText -ceq 'SpeculativeRigidbody') {
+                    $component = @($node.Members | Where-Object { $_.Identifier.ValueText -ceq 'GetComponent' })
+                    if ($component.Count -ne 1) { throw 'Cannot replace scalar GetComponent model.' }
+                    $piece = $piece.Remove($component[0].Span.Start - $node.Span.Start, $component[0].Span.Length)
+                }
+            }
             $pieces.Add($piece)
             $spans.Add([ordered]@{control='shared-fixture';file=$relative;member=$node.GetType().Name;
                 line=$node.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
@@ -313,9 +327,45 @@ function Write-NativeKnife {
     Write-Generated 'NativeKnife.cs' ($pieces -join "`n")
 }
 
+function Write-NativeReload {
+    $path = Join-Path $NativeRoot 'Gun.cs'
+    $text = [IO.File]::ReadAllText($path)
+    $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
+    $reload = @($root.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+        $_.Parent.Identifier.ValueText -ceq 'Gun' -and $_.Identifier.ValueText -ceq 'Reload'
+    })
+    if ($reload.Count -ne 1) { throw 'Cannot extract native Reload.' }
+    $branch = $reload[0].Body.Statements[0]
+    if ($branch -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -or
+        $branch.Condition.ToString() -cne 'IsHeroSword && !HeroSwordDoesntBlank && !m_isCurrentlyFiring && !m_anim.IsPlaying(reloadAnimation)') {
+        throw 'Cannot identify native HeroSword Reload branch.'
+    }
+    $spans.Add([ordered]@{control='native-source';file=$path;member='Reload/HeroSword branch only';
+        line=$branch.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+        start=$branch.Span.Start;length=$branch.Span.Length})
+    Write-Generated 'NativeReload.cs' ('using UnityEngine; public partial class Gun { public bool Reload() {' +
+        $text.Substring($branch.Span.Start, $branch.Span.Length) + 'otherReloadCalls++; return false; } }')
+    $path = Join-Path $NativeRoot 'SilencerInstance.cs'
+    $text = [IO.File]::ReadAllText($path)
+    $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
+    $nodes = @($root.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+        $_.Identifier.ValueText -ceq 'DestroyBulletsInRange'
+    })
+    if ($nodes.Count -ne 1) { throw 'Cannot extract native Silencer method.' }
+    $node = $nodes[0]
+    $spans.Add([ordered]@{control='native-source';file=$path;member='DestroyBulletsInRange';
+        line=$node.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+        start=$node.Span.Start;length=$node.Span.Length})
+    Write-Generated 'NativeSilencer.cs' ('using System; using System.Collections.Generic; using System.Collections.ObjectModel;' +
+        'using UnityEngine; public static class SilencerInstance {' + $text.Substring($node.Span.Start, $node.Span.Length) + '}')
+}
+
 function Read-PauseFixture {
     $text = Read-Source 'tests/ReflectionPauseRetirementTests.cs' ''
     if ($MeleeBlank) {
+        $text = $text.Replace('public static class StaticReferenceManager', 'public static partial class StaticReferenceManager')
         $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
         $nodes = @($root.DescendantNodes() | Where-Object {
             $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and
@@ -498,6 +548,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve candidate HEAD.' }
     $result.baselineCommit = & git -C $project rev-parse --verify ($baselineRevision + '^{commit}')
     if ($LASTEXITCODE -ne 0) { throw "Cannot resolve baseline $baselineRevision." }
+    if ($MeleeBlank) {
+        $result.knifeDamageCommit = & git -C $project rev-parse --verify ($KnifeDamageRevision + '^{commit}')
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve KnifeDamageRevision.' }
+    }
     foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
         Add-Type -Path (Join-Path $ParserDirectory $name)
     }
@@ -509,7 +563,10 @@ try {
         $extraSources += Write-Generated 'ProjectileSwordEntryTests.cs' (Read-Source 'tests/ProjectileSwordEntryTests.cs' '')
         $extraSources += Write-NativeSword
     }
-    if ($MeleeBlank) { $extraSources += Write-NativeKnife }
+    if ($MeleeBlank) {
+        $extraSources += Write-NativeKnife
+        $extraSources += Write-NativeReload
+    }
     $libraries = @(foreach ($name in @('0Harmony.dll', 'MonoMod.RuntimeDetour.dll', 'MonoMod.Utils.dll', 'Mono.Cecil.dll')) {
         $path = Join-Path $Out $name
         $generated.Add($path)
@@ -529,6 +586,10 @@ try {
             $relative = 'src/EtgMultiplayerMeleeBlank.cs'
             $spans.Add([ordered]@{control=$control;file=$relative;member='COMPLETE_FILE';line=1})
             $sources += Write-Generated "$control-EtgMultiplayerMeleeBlank.cs" (Read-Source $relative '')
+            $relative = 'src/EtgMultiplayerKnifeDamage.cs'
+            $spans.Add([ordered]@{control=$control;file=$relative;member='COMPLETE_FILE';line=1;
+                revision=$result.knifeDamageCommit})
+            $sources += Write-Generated "$control-EtgMultiplayerKnifeDamage.cs" (Read-Source $relative $result.knifeDamageCommit)
         }
         $exe = Join-Path $Out "$control.exe"
         $generated.Add($exe)
