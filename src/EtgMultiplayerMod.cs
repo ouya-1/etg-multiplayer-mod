@@ -1553,7 +1553,11 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Helicopter death hooks failed: " + e); }
                 try { InstallBossDialogueHook(h); }
                 catch (Exception e) { LogBoth("Boss dialogue hook failed: " + e); }
-                try { InstallNativeCorpseHooks(h); }
+                try
+                {
+                    InstallNativeCorpseHooks(h);
+                    InstallCorpsePresentationHooks(h);
+                }
                 catch (Exception e) { LogBoth("Native corpse hooks failed: " + e); }
                 try { InstallTreadnaughtPresentationHooks(h); }
                 catch (Exception e) { LogBoth("Treadnaught presentation hooks failed: " + e); }
