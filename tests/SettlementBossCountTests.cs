@@ -50,7 +50,6 @@ namespace EtgMultiplayer
         private bool settlementSortDescending, settlementCorrectionPublished;
         private float settlementCorrectionResendUntil, settlementDrainStarted = -1f;
         private float runStartUnscaled, closingStableSince, settlementSendTimer, finalReadySendTimer;
-        private Vector2 settlementScroll;
         private byte[] finalSettlementPacket;
         private SettlementViewModel settlementView;
         private double worldUnknownDamage, perfReceiveMaxMs;

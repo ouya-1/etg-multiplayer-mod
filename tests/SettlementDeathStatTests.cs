@@ -50,7 +50,6 @@ namespace EtgMultiplayer
         private byte settlementUnconfirmedSlots, settlementMissingSlots;
         private float closingStableSince, settlementDrainStarted, settlementSendTimer, finalReadySendTimer;
         private float runStartUnscaled, settlementCorrectionResendUntil;
-        private UnityEngine.Vector2 settlementScroll;
         private object settlementView;
         private byte[] finalSettlementPacket;
         private int acknowledgements, frozenControls, broadcasts;

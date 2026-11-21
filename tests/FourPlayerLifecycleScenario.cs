@@ -5441,8 +5441,7 @@ public sealed partial class FourPlayerScenario
                 Check(selected >= 0 && selected <= 3 && detailLine.Contains("个人明细"),
                     "selecting a participant produces a personal detail line on " + role
                     + " (slot=" + selected + " " + detailLine + ")");
-                // 【已停用】用户 2026-09-18：这张自绘面板不再显示，它的 IMGUI 布局断言随之停用
-                // （面板绘制入口已直接返回，`settlementDetailLineWidth` 等量值恒为 0，留着必然判红）。
+                // 【已停用】用户 2026-09-18：自绘面板不再显示，因此此处只验证个人明细数据，不读旧布局量。
                 // 上面那条"选中参与者产生个人明细行"仍然保留：它量的是**面板数据层**（视图模型
                 // 里的选中项与明细文本），与是否显示无关，冻结账本身仍要被断言。
                 // 停用的只有下面这三条纯排版断言（单行裁剪、明细行放得下、格子不被切）。
