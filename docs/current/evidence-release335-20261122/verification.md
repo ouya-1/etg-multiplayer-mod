@@ -33,9 +33,16 @@
 
 ## 发布顺序与回读
 
-发行 PR 合并后创建 tag `v0.335.0`，目标固定为合并提交。创建 Release 时显式传 `draft=true`、`prerelease=true`；创建、上传前、下载前和独立验证结束均回读草稿。两个附件上传后，从 Gitea 重新下载实际文件，在全新输出目录再次 Verify 443 并独立检查；全部通过后才 PATCH 为 `draft=false`、`prerelease=true`。最终回读 tag、标志、两个 asset 的名称和大小。
+PR1377 正常合并为 `4c9eb0b62f1ac5cac79da72f57ffdf231e9b5f63`，tag `v0.335.0` 固定该合并树。Release14 创建时显式传 `draft=true`、`prerelease=true`；创建、上传后、下载前和独立验证结束均回读草稿。两个附件上传后，从 Gitea 重新下载实际文件，在全新输出目录再次 Verify 443 并独立检查；全部通过后才 PATCH 为 `draft=false`、`prerelease=true`。最终回读 tag、标志、asset38/39 的名称和大小成立；见 [publication.json](publication.json)、[下载 Verify](download-verify.json)、[下载独立核验](download-independent.json)。
 
-本轮操作失败如实保留：未认证拼接 Release 下载返回 404；`gitea_api.py` 不允许 Release 下载路径；随后通过 `git credential fill` 安全取凭据并用 Basic auth 下载，未回显秘密。写 `independent.json` 首轮因 PowerShell 裸 `true` 被当命令，文件未生成，改 `$true/$false` 后成功。
+本轮操作失败如实保留：
+
+- 未认证拼接 Release 下载返回 404；`gitea_api.py` 不允许 Release 下载路径；随后通过 `git credential fill` 安全取凭据并用 Basic auth 下载，未回显秘密。
+- 首次上传脚本未给 `git credential fill` 传 stdin，安全存储返回空值，上传未发起；补 stdin 后成功。
+- 写 `independent.json` 首轮因 PowerShell 裸 `true` 被当命令，文件未生成，改 `$true/$false` 后成功。
+- 下载 Verify 首轮漏传 `-FullZip`，入口在 112 项处报缺少包输入，未通过；补齐两个实际下载 ZIP 后 Verify 443 通过。
+- 下载独立检查首轮在释放 ZIP 后才读条目流，脚本报 disposed，未写出结果；改为归档存活期内取字节后成功。
+- 证据目录整理时 `New-Item -LiteralPath` 不成立，目录被原子改名为 `-pending` 后恢复；无构建或验证结果改写。
 
 ## 边界
 
@@ -46,4 +53,4 @@
 
 ## 清理
 
-已提交的必要证据为本文件、`managed-build.json`、`package-build.json`、`package-verify.json`、`independent.json`、发布后回下载结果、包内四份说明和发行说明；本地正式插件、游戏资源、存档、配置及用户既有未提交文件均未触碰。临时目录只保留可复验输入；清理结果在发行结束时补充，若被执行策略拒绝则记 `CLEANUP_BLOCKED`，不绕过。
+已提交的必要证据为本文件、`managed-build.json`、`package-build.json`、`package-verify.json`、`independent.json`、`download-verify.json`、`download-independent.json`、`publication.json`、包内四份说明和发行说明；本地正式插件、游戏资源、存档、配置及用户既有未提交文件均未触碰。临时目录只保留可复验输入；清理结果在发行结束时补充，若被执行策略拒绝则记 `CLEANUP_BLOCKED`，不绕过。

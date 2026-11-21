@@ -1,10 +1,10 @@
 # 发布台账（RELEASES）
 
-## 2026-11-22 v0.335.0 测试发行（候选）
+## 2026-11-22 v0.335.0 测试发行
 
-- 0.335.0/compat335/wire255，上一实际发行 v0.330.0/Release13/tag`1a86def2`。[累计说明](RELEASE-v0.335.0.md)覆盖330以来玩家反馈、Boss协同箱和关卡流程修复，保留全部未验边界。
-- 插件升级包与日期整包沿实际v0.330.0整包依赖，桥沿用ABI4/buildId2026112001；HCP16/CJ17/NPC2格式号保持，兼容代335，330与335不能混用。[证据](evidence-release335-20261122/verification.md)。
-- 完整551源0错99警告；双包构建/本地Verify完成后上传草稿并实际下载复验，最后回读tag/标志/附件。未运行游戏、不部署、正式271不变。
+- #1376/PR1377，Release14已公开为prerelease，tag`v0.335.0`固定`4c9eb0b62f1ac5cac79da72f57ffdf231e9b5f63`；0.335.0/compat335/wire255。[累计说明](RELEASE-v0.335.0.md)覆盖330以来玩家反馈、Boss协同箱和关卡流程修复，保留全部未验边界。
+- [插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.335.0/EtG-Multiplayer-v0.335.0.zip) asset38的根DLL与etgm_native一起放入BepInEx/plugins；[首次安装整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.335.0/EtG-Multiplayer-v0.335.0-full-20261122.zip) asset39解压游戏根。依赖沿实际v0.330.0整包，桥沿用ABI4/buildId2026112001；HCP16/CJ17/NPC2格式号保持，兼容代335，330与335不能混用。[证据](evidence-release335-20261122/verification.md)。
+- 完整551源0错99警告；Build452、本地与下载后独立Verify443通过。草稿在上传前后及下载独核结束均回读，之后才公开；未运行游戏、不部署、正式271不变，未用WINDOW。
 
 ## 2026-11-21 v0.330.0 测试发行
 

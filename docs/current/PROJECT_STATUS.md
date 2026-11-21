@@ -6,7 +6,7 @@
 
 - [流程复审](level-flow-review-20261121.md)：PR1371修Rush离场；PR1373修巫妖客机悖论；#1374修故障箱客机转发2/3，离线143/0、负控1，TEMP清理BLOCKED。教程/鼠锁/Coop缺证，旧FAIL/BLOCKED保，未实机。
 - [玩家反馈](player-eight-feedback-audit-20261121.md)：#1355/PR1356已合关2/3，compat332，549源编译/836项过；七旧票已合关。丢弃未定因，实机未验，旧失败/清理BLOCKED保。未部署发行。
-- **v0.335.0候选**：Release14，compat335/wire255，桥沿用ABI4/buildId2026112001；[说明](RELEASE-v0.335.0.md)、[证据](evidence-release335-20261122/verification.md)。完整551源0错99警告；实机未验、正式271不变。
+- **v0.335.0已发**：#1376/PR1377、Release14，tag`v0.335.0`@`4c9eb0b6`；compat335/wire255，桥沿用ABI4/buildId2026112001。[说明](RELEASE-v0.335.0.md)、[证据](evidence-release335-20261122/verification.md)。完整551源0错99警告，双包/下载443过；实机未验、正式271不变。
 - [近战复审](melee-audit-20261120.md)：八票已合关，真实ActorName倍率已补修#1329；仅源码/离线。65刀圈、539尸体弹、Owner/Agunim/旧FAIL保留。
 - [敌怪三轮](enemy-animation-review-r3-20261120.md)：PR1321合关；#1312保2/3、#332仍8/33；旧FAIL/清理BLOCKED保，实机未验。
 - **v0.325.0已发**：#1285/PR1286、Release12/tag`4a4f1411`，compat325/wire255、桥ABI4。双包/下载443过，[说明](RELEASE-v0.325.0.md)、[证据](evidence-release325-20261120/verification.md)；实机未验、不部署。

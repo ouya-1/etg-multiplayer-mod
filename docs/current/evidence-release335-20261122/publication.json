@@ -1,0 +1,29 @@
+{
+  "release": 14,
+  "tag": "v0.335.0",
+  "target": "4c9eb0b62f1ac5cac79da72f57ffdf231e9b5f63",
+  "pull": 1377,
+  "merged": true,
+  "draft": false,
+  "prerelease": true,
+  "assets": [
+    {
+      "id": 39,
+      "name": "EtG-Multiplayer-v0.335.0-full-20261122.zip",
+      "size": 3131462
+    },
+    {
+      "id": 38,
+      "name": "EtG-Multiplayer-v0.335.0.zip",
+      "size": 2535688
+    }
+  ],
+  "draftReadbacks": {
+    "create": true,
+    "afterUpload": true,
+    "beforeDownload": true,
+    "afterDownloadVerification": true
+  },
+  "publishedAfterDownloadVerify": true,
+  "boundary": "Publication and package checks only. No deployment or native execution. No WINDOW."
+}
