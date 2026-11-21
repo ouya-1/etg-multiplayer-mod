@@ -689,10 +689,6 @@ namespace EtgMultiplayer
             foreach (Peer peer in peers.Values)
                 if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout) SendPickupOutcomePacket(outcome.packet, peer);
             if (slot <= MaxPeers) CommitRainbowChoice(entry);
-            // P4-7（D21）：本条广播的获胜者是**别人**时，主机自己也要吃"队友加成"。
-            // 主机作为获胜者（slot 0）时不调用——它已经在自己那条 `FilterEquipmentPickup`
-            // 路径里跑过原生的 +50%/+20%，重复调用会变成叠加。
-            if (slot != 0) ApplySpreadAmmoToTeammate(entry.state, slot);
             LogBoth("Pickup committed " + entry.netId + " winner=" + slot
                 + " item=" + entry.pickupObjectId + " floor=" + hostFloorCounter);
         }
@@ -1129,8 +1125,6 @@ namespace EtgMultiplayer
             }
             else
             {
-                // P4-7（D21）：散弹被队友拿走时，本端拿"队友加成"（原版只给另一名玩家，这里给全部队友）。
-                ApplySpreadAmmoToTeammate(outcome.state, outcome.slot);
                 DestroyGroundPickup(outcome.localPickup, "claim-lost");
             }
             outcome.localPickup = null;

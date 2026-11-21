@@ -9460,9 +9460,6 @@ namespace EtgMultiplayer
             // visitedRefused/staleVerdicts/requestsSent/retries`）—— 定长计数器，与上面两条同理
             // 进周期行（四端实跑要能从日志读到"已访问拒绝"与"事务放行"的次数）。
             sb.Append(", ").Append(DescribeMapTeleport());
-            // P4-7（D21）：散弹队友加成的施加次数与补弹枪数（一次权威广播 = 每名非获胜者各 +1）。
-            sb.Append(", spread=").Append(spreadAmmoTeammateApplies).Append('/')
-                .Append(spreadAmmoGunsRefilled);
             // P5-4：本机观测到的属性重算次数 / 其中提前触发上报的次数（离散事件 -> 立即上报）。
             sb.Append(", recalc=").Append(statRecalcObserved).Append('/').Append(statRecalcPushes);
             // P6-1：副本动画器查找次数（改前≈每帧×副本数）与 `Reinitialize()` 次数（改前同上）。

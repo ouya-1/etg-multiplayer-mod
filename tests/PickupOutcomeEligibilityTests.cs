@@ -102,7 +102,13 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, object> playerVitals = new Dictionary<int, object>();
         private readonly Dictionary<int, object> statsTable = new Dictionary<int, object>();
         private readonly Dictionary<int, object> curseBySlot = new Dictionary<int, object>();
-        private readonly Dictionary<int, object> coopLives = new Dictionary<int, object>();
+        private sealed class CoopLife { public uint lifeRevision; }
+        private readonly Dictionary<int, CoopLife> coopLives = new Dictionary<int, CoopLife>();
+        private CoopLife GetCoopLife(int slot)
+        {
+            CoopLife life;
+            return coopLives.TryGetValue(slot, out life) ? life : new CoopLife();
+        }
         private readonly Dictionary<int, object> rescueSequences = new Dictionary<int, object>();
         private readonly Dictionary<int, object> finalReadyVitals = new Dictionary<int, object>();
         private readonly Dictionary<Peer, object> hitHistories = new Dictionary<Peer, object>();
@@ -310,14 +316,14 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin host = Host();
             host.HandlePickupClaim(BuildPickupControl(MsgPickupClaim, host.Reward(102, true).netId), 11);
             PickupOutcome outcome = host.pickupOutcomes[102];
-            Check(host.manager.PrimaryPlayer.CurrentGun.ammo == 30 && host.spreadAmmoTeammateApplies == 1,
-                "real host spread applies database percentage to host guns");
+            Check(host.manager.PrimaryPlayer.CurrentGun.ammo == 0 && host.manager.PrimaryPlayer.CurrentGun.reloads == 0,
+                "host observing a remote spread pickup keeps its own ammo");
             EtgMultiplayerPlugin teammate = Endpoint(TeammateOwner, 2);
             teammate.Receive(host.LastPacket(22, MsgPickupRemove));
-            Check(teammate.manager.PrimaryPlayer.inventory.AllGuns[0].ammo == 30
-                && teammate.manager.PrimaryPlayer.inventory.AllGuns[1].ammo == 24
-                && teammate.manager.PrimaryPlayer.CurrentGun.reloads == 1 && teammate.grants == 0,
-                "original teammate receives real spread ammo and reload once");
+            Check(teammate.manager.PrimaryPlayer.inventory.AllGuns[0].ammo == 0
+                && teammate.manager.PrimaryPlayer.inventory.AllGuns[1].ammo == 0
+                && teammate.manager.PrimaryPlayer.CurrentGun.reloads == 0 && teammate.grants == 0,
+                "original teammate receives only the terminal without ammo or reload");
             Ack(host, teammate, host.peers[22], 102);
             Peer departed = host.peers[22];
             host.peers.Remove(22);
@@ -327,7 +333,7 @@ namespace EtgMultiplayer
             byte[] removal = host.LastPacket(44, MsgPickupRemove);
             EtgMultiplayerPlugin newcomer = Endpoint(NewOwner, 2);
             newcomer.Receive(removal);
-            Check(newcomer.manager.PrimaryPlayer.CurrentGun.ammo == 0 && newcomer.spreadAmmoTeammateApplies == 0
+            Check(newcomer.manager.PrimaryPlayer.CurrentGun.ammo == 0 && newcomer.manager.PrimaryPlayer.CurrentGun.reloads == 0
                 && newcomer.grants == 0, "new Guid reusing a slot does not receive old spread ammo");
             host.Activate();
             host.HandlePickupClaim(BuildPickupControl(MsgPickupClaim, 102), 44);
@@ -340,7 +346,7 @@ namespace EtgMultiplayer
             byte[] returningPacket = host.LastPacket(returning.handle, MsgPickupRemove);
             EtgMultiplayerPlugin returned = Endpoint(TeammateOwner, 3);
             returned.Receive(returningPacket);
-            Check(returned.manager.PrimaryPlayer.CurrentGun.ammo == 0 && returned.spreadAmmoTeammateApplies == 0,
+            Check(returned.manager.PrimaryPlayer.CurrentGun.ammo == 0 && returned.manager.PrimaryPlayer.CurrentGun.reloads == 0,
                 "explicitly departed teammate rejoining another slot cannot recover old spread");
             Check(ReferenceEquals(removal, returningPacket), "different ineligible identities reuse one cached removal");
             Check(outcome.winner == WinnerOwner && outcome.packet[22] == 1 && ReadParticipantId(outcome.packet, 24) == WinnerOwner,
@@ -378,13 +384,13 @@ namespace EtgMultiplayer
                     client.Tick();
                     Check(client.grants == 1, "retained winner resumes unfinished grant through the client tick");
                 }
-                else Check(client.manager.PrimaryPlayer.CurrentGun.ammo == 30 && client.spreadAmmoTeammateApplies == 1,
-                    "retained disconnected teammate recovers unfinished spread benefit");
+                else Check(client.manager.PrimaryPlayer.CurrentGun.ammo == 0 && client.manager.PrimaryPlayer.CurrentGun.reloads == 0,
+                    "retained disconnected teammate completes terminal without spread benefit");
                 Check(client.completedPickupGrants.Contains(103) && client.CountPackets(0, MsgPickupAck) == 0,
                     "completed benefit with failed persistence does not send a premature ACK");
                 client.persist = true;
                 client.Receive(packet);
-                Check(spread ? client.spreadAmmoTeammateApplies == 1 : client.grants == 1,
+                Check(spread ? client.manager.PrimaryPlayer.CurrentGun.reloads == 0 : client.grants == 1,
                     "natural reconnect duplicate terminal does not repeat completed benefit");
                 Ack(host, client, returned, 103);
             }
@@ -412,7 +418,7 @@ namespace EtgMultiplayer
             client.sellPickupPresentations[104] = new SellPickupPresentation {
                 id = 104, owner = WinnerOwner, beginAcknowledged = true, displayScale = 0 };
             client.Receive(marked);
-            Check(client.grants == 0 && client.spreadAmmoTeammateApplies == 0 && client.completedPickupGrants.Contains(104)
+            Check(client.grants == 0 && client.manager.PrimaryPlayer.CurrentGun.reloads == 0 && client.completedPickupGrants.Contains(104)
                 && !client.sellPickupRemovals.ContainsKey(104), "slot255 sale terminal finishes and ACKs without equipment or spread");
             Ack(host, client, host.peers[11], 104);
             Peer newcomer = host.Join(NewOwner, 3, 77, true);
@@ -424,10 +430,10 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin laterFloor = Endpoint(NewOwner, 3);
             laterFloor.myFloor = 5;
             laterFloor.Receive(filteredSale);
-            Check(laterFloor.grants == 0 && laterFloor.spreadAmmoTeammateApplies == 0
+            Check(laterFloor.grants == 0 && laterFloor.manager.PrimaryPlayer.CurrentGun.reloads == 0
                 && laterFloor.sellPickupRemovals.Count == 0 && laterFloor.completedPickupGrants.Contains(104),
                 "old-floor sale terminal bypasses presentation wait and produces no benefit");
-            Check(host.spreadAmmoTeammateApplies == 0, "slot255 does not apply spread on the host");
+            Check(host.manager.PrimaryPlayer.CurrentGun.reloads == 0, "slot255 does not apply spread on the host");
         }
 
         private static void CrossFloorEligibility()
@@ -462,12 +468,12 @@ namespace EtgMultiplayer
                         "natural cross-floor winner resumes the unfinished equipment grant");
                 }
                 else
-                    Check(client.spreadAmmoTeammateApplies == 1 && client.manager.PrimaryPlayer.CurrentGun.ammo == 30,
-                        "natural cross-floor teammate resumes the unfinished spread benefit");
+                    Check(client.manager.PrimaryPlayer.CurrentGun.reloads == 0 && client.manager.PrimaryPlayer.CurrentGun.ammo == 0,
+                        "natural cross-floor teammate completes terminal without spread benefit");
                 int grants = client.grants;
-                long spreadApplies = client.spreadAmmoTeammateApplies;
+                int reloads = client.manager.PrimaryPlayer.CurrentGun.reloads;
                 client.Receive(host.LastPacket(returned.handle, MsgPickupRemove));
-                Check(client.grants == grants && client.spreadAmmoTeammateApplies == spreadApplies,
+                Check(client.grants == grants && client.manager.PrimaryPlayer.CurrentGun.reloads == reloads,
                     "natural cross-floor duplicate does not repeat the unfinished benefit");
                 Ack(host, client, returned, 105);
             }
@@ -498,7 +504,7 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin client = Endpoint(identity, (byte)slot);
                 client.myFloor = 5;
                 client.Receive(packet);
-                Check(client.grants == 0 && client.spreadAmmoTeammateApplies == 0
+                Check(client.grants == 0 && client.manager.PrimaryPlayer.CurrentGun.reloads == 0
                     && client.manager.PrimaryPlayer.CurrentGun.ammo == 0 && client.completedPickupGrants.Contains(105),
                     label + "receives no old benefit and completes removal");
                 Check(host.pickupOutcomes[105].packet == original && original[22] == 1
@@ -524,7 +530,7 @@ namespace EtgMultiplayer
             host.Tick();
             EtgMultiplayerPlugin client = Endpoint(NewOwner, 3);
             client.Receive(host.LastPacket(newcomer.handle, MsgPickupRemove));
-            Check(client.spreadAmmoTeammateApplies == 0 && client.manager.PrimaryPlayer.CurrentGun.ammo == 0,
+            Check(client.manager.PrimaryPlayer.CurrentGun.reloads == 0 && client.manager.PrimaryPlayer.CurrentGun.ammo == 0,
                 "peer admitted after commit cannot acquire an earlier spread entitlement");
         }
 
@@ -766,10 +772,10 @@ namespace EtgMultiplayer
                 Check(bounded && client.completedPickupGrants.Count == 5 && client.CountPackets(0, MsgPickupAck) == 0
                     && client.persistenceCalls == 5 && client.deferredPickupOutcomes.Count == 0,
                     label + "failed persistence withholds ACK after bounded grants without requeueing completed outcomes");
-                Check(spread ? client.spreadAmmoTeammateApplies == 5 && client.manager.PrimaryPlayer.CurrentGun.ammo == 150
-                    && client.manager.PrimaryPlayer.CurrentGun.reloads == 5 && client.grants == 0
+                Check(spread ? client.manager.PrimaryPlayer.CurrentGun.reloads == 0 && client.manager.PrimaryPlayer.CurrentGun.ammo == 0
+                    && client.grants == 0
                     : client.grants == 5 && new HashSet<int>(client.acquiredPickupIds).Count == 5,
-                    label + "applies each benefit once before persistence succeeds");
+                    label + "applies only winner benefits before persistence succeeds");
                 client.ClearPickupState();
                 int attemptsAfterGrant = client.acquisitionCalls;
                 for (int repeat = 0; repeat < 2; repeat++)
@@ -825,8 +831,8 @@ namespace EtgMultiplayer
                 client.Tick();
                 Check(client.acquisitionCalls == attemptsAfterGrant && client.persistenceCalls == persistedAfterDuplicates
                     && client.deferredPickupOutcomes.Count == 0
-                    && (spread ? client.spreadAmmoTeammateApplies == 5 && client.manager.PrimaryPlayer.CurrentGun.ammo == 150
-                        && client.manager.PrimaryPlayer.CurrentGun.reloads == 5 : client.grants == 5),
+                    && (spread ? client.manager.PrimaryPlayer.CurrentGun.reloads == 0 && client.manager.PrimaryPlayer.CurrentGun.ammo == 0
+                        : client.grants == 5),
                     label + "persistence recovery and completed duplicates never reapply the benefit");
             }
         }
@@ -859,9 +865,8 @@ namespace EtgMultiplayer
                 "budget mixed blocked winners and nonwinners share two finish attempts each tick");
             Check(client.completedPickupGrants.Contains(701) && client.completedPickupGrants.Contains(702)
                 && client.completedPickupGrants.Contains(704) && client.completedPickupGrants.Contains(705)
-                && client.spreadAmmoTeammateApplies == 2 && client.manager.PrimaryPlayer.CurrentGun.ammo == 60
-                && client.manager.PrimaryPlayer.CurrentGun.reloads == 2,
-                "budget mixed ready nonwinners progress without giving slot255 a spread benefit");
+                && client.manager.PrimaryPlayer.CurrentGun.reloads == 0 && client.manager.PrimaryPlayer.CurrentGun.ammo == 0,
+                "budget mixed nonwinners and slot255 progress without any ammo benefit");
             Check(!groundCopies[0].destroyed && !groundCopies[3].destroyed && groundCopies[1].destroyed
                 && groundCopies[2].destroyed && groundCopies[4].destroyed && groundCopies[5].destroyed,
                 "budget mixed nonwinners retire ground copies while blocked winners keep theirs");
@@ -871,12 +876,12 @@ namespace EtgMultiplayer
             client.ready = true;
             client.Tick();
             Check(client.grants == 2 && client.acquisitionCalls == 2 && client.completedPickupGrants.Count == 6
-                && client.deferredPickupOutcomes.Count == 0 && client.spreadAmmoTeammateApplies == 2,
+                && client.deferredPickupOutcomes.Count == 0 && client.manager.PrimaryPlayer.CurrentGun.reloads == 0,
                 "budget mixed blocked winners recover together within the remaining two-outcome budget");
             foreach (byte[] packet in packets) client.HandlePickupRemove(packet);
             client.Tick();
-            Check(client.grants == 2 && client.spreadAmmoTeammateApplies == 2
-                && client.manager.PrimaryPlayer.CurrentGun.ammo == 60 && client.manager.PrimaryPlayer.CurrentGun.reloads == 2,
+            Check(client.grants == 2 && client.manager.PrimaryPlayer.CurrentGun.reloads == 0
+                && client.manager.PrimaryPlayer.CurrentGun.ammo == 0,
                 "budget mixed duplicate terminals never repeat equipment or teammate ammo");
         }
 
