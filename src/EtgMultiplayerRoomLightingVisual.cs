@@ -12,7 +12,6 @@ namespace EtgMultiplayer
         private PlayerController lightingPlayer;
         private float[] lightingCurrent, lightingSaved, lightingApplied;
         private bool lightingSavedDark, lightingSavedPlayer, lightingAppliedDark, lightingAppliedPlayer;
-        private object lightingLocalGeneration;
 
         private static void ReadLighting(Dungeon dungeon, Pixelator pixelator, float[] values)
         {
@@ -27,19 +26,28 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.Instance;
             PlayerController player = gm == null ? null : gm.PrimaryPlayer;
             RoomHandler room = player == null ? null : player.CurrentRoom;
-            if (!IsClient || !sessionStarted || gm == null || gm.IsLoadingLevel
+            if ((!IsClient && !hosting) || !sessionStarted || gm == null || gm.IsLoadingLevel
                 || gm.Dungeon == null || room == null || room.area == null || !Pixelator.HasInstance)
             { ClearRoomLightingVisual(); return; }
             if (lightingRoom != null && (lightingRoom != room || lightingDungeon != gm.Dungeon
                 || lightingPixelator != Pixelator.Instance || lightingPlayer != player))
                 ClearRoomLightingVisual();
             if (lightingSuppressedRoom != room) lightingSuppressedRoom = null;
-            if (lightingLocalGeneration != null) { ClearRoomLightingVisual(); return; }
-            RoomLightingStream stream;
             byte[] frame;
-            if (!roomLightingStreams.TryGetValue(NetworkRoomKey(room.area.basePosition), out stream)
-                || !stream.TryGet(Time.unscaledTime, out frame))
-            { ClearRoomLightingVisual(); return; }
+            if (IsClient)
+            {
+                RoomLightingStream stream;
+                if (!roomLightingStreams.TryGetValue(NetworkRoomKey(room.area.basePosition), out stream)
+                    || !stream.TryGet(Time.unscaledTime, out frame))
+                { ClearRoomLightingVisual(); return; }
+            }
+            else
+            {
+                RoomLightingObservation observation;
+                if (!observedRoomLighting.TryGetValue(room, out observation) || observation.Packet == null)
+                { ClearRoomLightingVisual(); return; }
+                frame = observation.Packet;
+            }
             bool active = (frame[5] & RoomLightingWire.Active) != 0;
             if (!active) lightingSuppressedRoom = null;
             if (lightingSuppressedRoom == room) return;
@@ -56,7 +64,7 @@ namespace EtgMultiplayer
             else
             {
                 ReadLighting(lightingDungeon, lightingPixelator, lightingCurrent);
-                bool changed = lightingRoom.IsDarkAndTerrifying != lightingAppliedDark
+                bool changed = (IsClient && lightingRoom.IsDarkAndTerrifying != lightingAppliedDark)
                     || lightingDungeon.PlayerIsLight != lightingAppliedPlayer;
                 for (int i = 0; i < lightingCurrent.Length; i++) changed |= lightingCurrent[i] != lightingApplied[i];
                 if (changed)
@@ -76,7 +84,7 @@ namespace EtgMultiplayer
             lightingDungeon.PlayerLightColor = new Color(lightingApplied[4], lightingApplied[5],
                 lightingApplied[6], lightingApplied[7]);
             lightingDungeon.PlayerIsLight = lightingAppliedPlayer;
-            lightingRoom.IsDarkAndTerrifying = lightingAppliedDark;
+            if (IsClient) lightingRoom.IsDarkAndTerrifying = lightingAppliedDark;
             // A terminal carries the native recovered values, not our pre-effect defaults.
             if (!active) ForgetRoomLightingVisual();
         }
@@ -113,7 +121,7 @@ namespace EtgMultiplayer
                 if (gm != null && gm.Dungeon == lightingDungeon && lightingPixelator != null
                     && lightingPixelator.pointLightMultiplier == lightingApplied[3])
                     lightingPixelator.pointLightMultiplier = lightingSaved[3];
-                if (lightingRoom != null && lightingRoom.IsDarkAndTerrifying == lightingAppliedDark)
+                if (IsClient && lightingRoom != null && lightingRoom.IsDarkAndTerrifying == lightingAppliedDark)
                     lightingRoom.IsDarkAndTerrifying = lightingSavedDark;
             }
             ForgetRoomLightingVisual();

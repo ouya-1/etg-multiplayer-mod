@@ -2,7 +2,7 @@ param(
     [string]$SourceRoot = (Split-Path -Parent $PSScriptRoot),
     [string]$OutputDirectory,
     [string]$OriginalRef = '2290e8bddcfea29879f15c6f639bd124348b9bb0',
-    [ValidateSet('normal', 'wire', 'integration')][string]$Mode = 'normal'
+    [ValidateSet('normal', 'wire', 'integration', 'transport', 'enumerator')][string]$Mode = 'normal'
 )
 
 # Invoke with PowerShell 7 -NoProfile. Full product sources, no slicing or mutation.
@@ -35,9 +35,10 @@ $result = [ordered]@{
     childTimeoutMs = 30000; outerTimeoutMs = 120000; commands = $commands
     current = [ordered]@{ compile = 'not_run'; run = 'not_run'; originalControls = 'not_run'; reuseTargets = 'not_run' }
     original = [ordered]@{ compile = 'not_run'; run = 'not_run'; originalControls = 'not_run'; missingReuse = 'not_run' }
+    staticWiring = [ordered]@{ status = 'not_run'; checks = 0; productAcceptance = $false }
     boundaries = [ordered]@{
-        coreSources = 'full product classes'; unity = 'C# fixture stubs'; harmony = 'integration fixture stubs, not patched'
-        clock = 'controlled unscaledTime'; transport = 'integration BroadcastWorldPacket/dispatch boundary model'
+        coreSources = 'full product classes'; unity = 'C# fixture stubs'; harmony = 'fixture stubs, not patched'
+        clock = 'controlled unscaledTime'; transport = 'BroadcastWorldPacket capture and direct HandleRoomLighting calls; no native network'
         wire = 'actual Wire/Protocol/ReliableStream'; nativeExecuted = $false; gcFpsWeaknetPixelsMeasured = $false
         oldWireIntegrationTransportWrappersExecuted = $false; mutationExecuted = $false; windowUsed = $false
     }
@@ -98,10 +99,13 @@ try {
     $result.base = $baseline.text.Trim()
     $common = @('src/EtgMultiplayerRoomLightingWire.cs', 'src/EtgMultiplayerProtocol.cs', 'src/EtgMultiplayerReliableStream.cs')
     $paths = switch ($Mode) {
+        'enumerator' { @('src/EtgMultiplayerLightingEnumerator.cs','tests/LightingEnumeratorTests.cs') }
         'normal' { @('src/EtgMultiplayerRoomLightingVisual.cs') + $common + @('tests/RoomLightingVisualTests.cs') }
         'wire' { $common + @('tests/RoomLightingWireTests.cs') }
         'integration' { @('src/EtgMultiplayerRoomLighting.cs', 'src/EtgMultiplayerRoomLightingVisual.cs',
             'src/EtgMultiplayerLightingEnumerator.cs') + $common + @('tests/RoomLightingIntegrationTests.cs') }
+        'transport' { @('src/EtgMultiplayerRoomLighting.cs', 'src/EtgMultiplayerRoomLightingVisual.cs',
+            'src/EtgMultiplayerLightingEnumerator.cs') + $common + @('tests/RoomLightingTransportTests.cs') }
     }
     $currentDirectory = Join-Path $out 'current'
     $null = New-Item -ItemType Directory -Path $currentDirectory
@@ -121,6 +125,24 @@ try {
     $current = Invoke-Child 'current-run' $exe @()
     $result.current.run = $current.receipt.status
     Require-Exit $current 0 'Current full suite run'
+    if ($Mode -eq 'transport') {
+        $result.staticWiring.status = 'failed'
+        $mod = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerMod.cs'))
+        $world = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerWorld.cs'))
+        $policy = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerTransportPolicy.cs'))
+        foreach ($check in @(
+            @($mod.Contains('TickRoomLighting();'), 'tick'),
+            @($mod.Contains('else if (type == RoomLightingWire.Message) { if (IsClient) HandleRoomLighting(data); }'), 'dispatch'),
+            @($mod.Contains("case RoomLightingWire.Message:`r`n                    return RoomLightingWire.Valid(data, ProtocolRevision);") -or
+              $mod.Contains("case RoomLightingWire.Message:`n                    return RoomLightingWire.Valid(data, ProtocolRevision);"), 'validator'),
+            @($world.Contains('|| type == RoomLightingWire.Message'), 'floor envelope'),
+            @($policy.Contains('Row(0xB8, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgRoomLighting")'), 'lane'))) {
+            if (!$check[0]) { throw "Missing lighting wiring: $($check[1])" }
+            $result.staticWiring.checks++
+        }
+        $result.staticWiring.status = 'passed'
+        Write-Output "STATIC wiring checks=$($result.staticWiring.checks) productAcceptance=False"
+    }
     if ($Mode -eq 'normal') {
         if ($current.text -notmatch '(?m)^ORIGINAL_CONTROLS_PASS checks=\d+\r?$') {
             throw 'Current run did not complete original controls'

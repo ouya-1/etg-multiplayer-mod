@@ -15,9 +15,7 @@
 //     Product channels: boss frame bit2 = actor body renderer (src/EtgMultiplayerBosses.cs:200 encode,
 //     :463-464 apply); 0xB8 room lighting samples every native step including the terminal one
 //     (src/EtgMultiplayerRoomLighting.cs:58-129, src/EtgMultiplayerLightingEnumerator.cs:24-50) and the
-//     client writes room.IsDarkAndTerrifying / the light values (src/EtgMultiplayerRoomLightingVisual.cs:67-80);
-//     a client that still sits in a dark room when the authority says cleared replays only the owed
-//     END_TERRIFYING_AND_DARK action (src/EtgMultiplayerRoomDarkness.cs:7-25, src/EtgMultiplayerRooms.cs:786).
+//     client writes room.IsDarkAndTerrifying / the light values (src/EtgMultiplayerRoomLightingVisual.cs).
 //   * independent eyes     src/EtgMultiplayerBossChildren.cs:168-190 maps ONLY the two authored eyes
 //     ("left eye"/"right eye" in Boss_Giant_Powderskull_Collection) and :429-430 publishes their renderer
 //     flag; the eye flash/loop VFX pools are the 4/5 kinds of src/EtgMultiplayerBeholsterChargeWire.cs:9.

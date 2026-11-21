@@ -9,9 +9,14 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private object roomLightingGeneration = new object();
+        private sealed class RoomLightingObservation
+        {
+            public byte[] Packet;
+        }
+
         private uint roomLightingSequence;
-        private byte[] observedRoomLighting;
+        private readonly Dictionary<RoomHandler, RoomLightingObservation> observedRoomLighting =
+            new Dictionary<RoomHandler, RoomLightingObservation>();
         private float roomLightingSendAt;
         private readonly Dictionary<int, RoomLightingStream> roomLightingStreams =
             new Dictionary<int, RoomLightingStream>();
@@ -22,14 +27,17 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.Instance;
             if (!sessionStarted || gm == null || gm.IsLoadingLevel || gm.Dungeon == null
                 || gm.Dungeon.data == null) return;
-            if (IsClient || !hosting || observedRoomLighting == null
+            if (IsClient || !hosting || observedRoomLighting.Count == 0
                 || Time.unscaledTime < roomLightingSendAt) return;
             roomLightingSendAt = Time.unscaledTime + 0.1f;
-            byte[] packet = (byte[])observedRoomLighting.Clone();
-            // Steady plateaus and recovered values need fresh receipts to repair loss.
-            if (++roomLightingSequence == 0) roomLightingSequence++;
-            Array.Copy(BitConverter.GetBytes(roomLightingSequence), 0, packet, 8, 4);
-            if (RoomLightingWire.Valid(packet, ProtocolRevision)) BroadcastWorldPacket(packet);
+            foreach (RoomLightingObservation observation in observedRoomLighting.Values)
+            {
+                if (observation.Packet == null) continue;
+                byte[] packet = (byte[])observation.Packet.Clone();
+                if (++roomLightingSequence == 0) roomLightingSequence++;
+                Array.Copy(BitConverter.GetBytes(roomLightingSequence), 0, packet, 8, 4);
+                if (RoomLightingWire.Valid(packet, ProtocolRevision)) BroadcastWorldPacket(packet);
+            }
         }
 
         private void HandleRoomLighting(byte[] packet)
@@ -73,32 +81,23 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.Instance;
             if (plugin != null && plugin.IsClient && plugin.sessionStarted && __result != null)
             {
-                plugin.ClearRoomLightingVisual();
-                object local = new object();
-                plugin.lightingLocalGeneration = local;
-                __result = new LightingEnumerator(__result, delegate(bool completed)
-                {
-                    if (reverse && completed && object.ReferenceEquals(plugin.lightingLocalGeneration, local))
-                        plugin.lightingLocalGeneration = null;
-                }, delegate(Exception error) { plugin.LogBoth("Local lighting coroutine failed: " + error); },
-                delegate
-                {
-                    if (object.ReferenceEquals(plugin.lightingLocalGeneration, local))
-                        plugin.lightingLocalGeneration = null;
-                });
+                __result = SkipClientRoomLighting();
                 return;
             }
             if (plugin == null || plugin.IsClient || !plugin.hosting || !plugin.sessionStarted
                 || __result == null || __instance == null || __instance.area == null
                 || gm == null || gm.IsLoadingLevel || gm.Dungeon == null) return;
             var dungeon = gm.Dungeon;
-            object generation = new object();
-            plugin.roomLightingGeneration = generation;
-            plugin.observedRoomLighting = null;
             RoomHandler room = __instance;
+            var observation = new RoomLightingObservation();
+            plugin.observedRoomLighting[room] = observation;
+            float[] visibleLighting = new float[8];
+            bool visiblePlayerLight = false;
+            Pixelator visiblePixelator = null;
             __result = new LightingEnumerator(__result, delegate(bool completed)
             {
-                if (!object.ReferenceEquals(plugin.roomLightingGeneration, generation)
+                RoomLightingObservation current;
+                if (!plugin.observedRoomLighting.TryGetValue(room, out current) || current != observation
                     || plugin.IsClient || !plugin.hosting || !plugin.sessionStarted
                     || GameManager.Instance != gm || gm.IsLoadingLevel || gm.Dungeon != dungeon
                     || !Pixelator.HasInstance) return;
@@ -107,35 +106,66 @@ namespace EtgMultiplayer
                 float[] values = { RenderSettings.ambientIntensity, dungeon.PlayerLightRadius,
                     dungeon.PlayerLightIntensity, pixelator.pointLightMultiplier,
                     color.r, color.g, color.b, color.a };
+                if (completed && observation.Packet != null)
+                    for (int index = 0; index < values.Length; index++)
+                        values[index] = BitConverter.ToSingle(observation.Packet, 20 + index * 4);
                 byte flags = (byte)((!reverse || !completed ? RoomLightingWire.Active : 0)
                     | (room.IsDarkAndTerrifying ? RoomLightingWire.Dark : 0)
                     | (dungeon.PlayerIsLight ? RoomLightingWire.PlayerLight : 0));
+                if (completed && observation.Packet != null)
+                {
+                    flags = (byte)((flags & ~RoomLightingWire.PlayerLight)
+                        | (observation.Packet[5] & RoomLightingWire.PlayerLight));
+                    if (reverse && !dungeon.PreventPlayerLightInDarkTerrifyingRooms)
+                        flags = (byte)(flags & ~RoomLightingWire.PlayerLight);
+                }
                 if (++plugin.roomLightingSequence == 0) plugin.roomLightingSequence++;
                 IntVector2 origin = room.area.basePosition;
-                plugin.observedRoomLighting = RoomLightingWire.Encode(ProtocolRevision,
+                observation.Packet = RoomLightingWire.Encode(ProtocolRevision,
                     plugin.roomLightingSequence, origin.x, origin.y, flags, values);
-                if (plugin.observedRoomLighting == null)
+                if (observation.Packet == null)
                     throw new InvalidOperationException("Native room lighting sample rejected by wire bounds");
             }, delegate(Exception error)
             {
-                if (object.ReferenceEquals(plugin.roomLightingGeneration, generation))
-                    plugin.observedRoomLighting = null;
+                RoomLightingObservation current;
+                if (plugin.observedRoomLighting.TryGetValue(room, out current) && current == observation)
+                    plugin.observedRoomLighting.Remove(room);
                 plugin.LogBoth("Room lighting observation failed: " + error);
             }, delegate
             {
-                if (object.ReferenceEquals(plugin.roomLightingGeneration, generation))
-                    plugin.observedRoomLighting = null;
+                RoomLightingObservation current;
+                if (plugin.observedRoomLighting.TryGetValue(room, out current) && current == observation)
+                    plugin.observedRoomLighting.Remove(room);
+            }, delegate
+            {
+                visiblePixelator = Pixelator.HasInstance ? Pixelator.Instance : null;
+                if (visiblePixelator == null) return;
+                ReadLighting(dungeon, visiblePixelator, visibleLighting);
+                visiblePlayerLight = dungeon.PlayerIsLight;
+            }, delegate
+            {
+                if (visiblePixelator == null || GameManager.Instance != gm || gm.Dungeon != dungeon) return;
+                RenderSettings.ambientIntensity = visibleLighting[0];
+                dungeon.PlayerLightRadius = visibleLighting[1];
+                dungeon.PlayerLightIntensity = visibleLighting[2];
+                visiblePixelator.pointLightMultiplier = visibleLighting[3];
+                dungeon.PlayerLightColor = new Color(visibleLighting[4], visibleLighting[5],
+                    visibleLighting[6], visibleLighting[7]);
+                dungeon.PlayerIsLight = visiblePlayerLight;
             });
+        }
+
+        private static IEnumerator SkipClientRoomLighting()
+        {
+            yield break;
         }
 
         private void ClearRoomLightingObservation()
         {
             ClearRoomLightingVisual();
-            lightingLocalGeneration = null;
             lightingSuppressedRoom = null;
-            roomLightingGeneration = new object();
             roomLightingSequence = 0;
-            observedRoomLighting = null;
+            observedRoomLighting.Clear();
             roomLightingSendAt = 0f;
             roomLightingStreams.Clear();
         }

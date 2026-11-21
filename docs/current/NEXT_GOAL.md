@@ -2,15 +2,13 @@
 
 ## 当前目标
 
-v0.330.0双包测试版已发，Release13/PR1340、#1339；compat330/wire255，548源0错100警告，上一桥ABI4/buildId2026112001沿用。实际下载及独立Verify443通过，ELI5说明随包发布。正式271不变、实机未验。[说明（ELI5）](RELEASE-v0.330.0.md)。
+当前审查[八项玩家反馈](player-eight-feedback-audit-20261121.md)：黑暗残留、水桶挡碰、死亡结算、道具丢弃、翻滚踩杀、怪物亡语、个人补弹、幽灵弹幕。基线9193331a；#1341结算/#1342黑暗/#1343桶/#1344翻滚/#1345补弹/#1346亡语处理中，丢弃及幽灵仍追根。每张新功能票须对应修复PR，缺证不称通过；本轮不实机/部署/发行。
+
+最近发行仍v0.330.0，Release13/PR1340/#1339，compat330/wire255；[说明](RELEASE-v0.330.0.md)。正式271不变。当前候选与未验边界见专题，不把上一Release当此次反馈已修。
 
 接续：[近战复审](melee-audit-20261120.md)两批八票已合关，真实ActorName的Boss倍率反例已PR1338补修再关#1329；65刀圈、539尸体弹、Owner/Agunim仍缺，旧FAIL/清理BLOCKED保。PR1328保。[敌怪三轮](enemy-animation-review-r3-20261120.md)PR1321已合，#1312保2/3；#21/#389暂缓。
 
-[开放票复核](open-issue-review-20261120.md)：PR1272已合关11票，原39票保留；compat324修敌弹、壁链、事件退休与图标材质，原未验/失败保留。
-
-[五项反馈](player-five-sync-audit-20261119.md)已PR1269/1271合关；旧动画PR1253–1255已合，原缺证保留。
-
-[丢弃共享审查](player-drop-sharing-audit-20261117.md)12票已PR合关；存心2/3、撤回UNKNOWN、原生入坑及清理BLOCKED保留。[#712](issue712-personal-loot-audit-20261117.md)。
+[开放票复核](open-issue-review-20261120.md)原39票保留；[五项反馈](player-five-sync-audit-20261119.md)与[丢弃共享](player-drop-sharing-audit-20261117.md)旧PR已合，实机缺证、存心2/3、撤回UNKNOWN、原生入坑及清理BLOCKED保留。
 
 [武器](weapon-special-projectile-audit-20261115.md)：连线/LifeOrb/390/601/618已合；1131/1138各0/3、1144为3/4、667为2/4保留。完整反射/黑洞、旧失败及清理阻断不改。
 
