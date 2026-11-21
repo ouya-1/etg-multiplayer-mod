@@ -57,3 +57,5 @@ PR1364已合入`d1b724c0`，#1363按源码口径2/3行政关闭、实机未验�
 本轮1357/1358执行目录只保轻量result/log，生成源、EXE/DLL经自有入口或执行者核依赖/重解析点后清理；未触碰正式插件、游戏资源、存档配置、`.codegraph` 或历史BLOCKED。活跃工作树及其历史tracked local输入保持，不绕现役local清理入口。PR1359已合入，两票正文/短评按2/3行政关闭并保原失败/缺证；原主树安全快进后他人未提交仍在，本地HEAD与origin/main一致。未部署/发行，不将审查矩阵或闭票数量作为目标完成率。
 
 11月22日compat333准入30/0、协议同步9项过；551源/63资源/18引用编译0错100警告。opcode默认parser缺失r1 INFRA保，显式支持parser的r2静态exit0，219值可达、93策略差异及1未分类照实保，不当真实投递通过。兼容/协议/opcode/full输出清理完成、full仅留result；终局四个已审目录定点清理在启动前被拒，仍留生成源/EXE/复制DLL及轻量日志，记BLOCKED、不绕过。执行者无活跃job，未动正式安装或旧local阻断。
+
+#1370/PR1371（候选`76125755`）：前厅Rush/Super首碰仍由共享准备拦截；`StartSession`仅在多人、冻结选择确为Rush/Super且主机时补设原模式并调用`DelayedLoadBossrushFloor(0.5f)`，普通前门/普通捷径/单人/客户端保留原路径，避免第二次碰撞依赖。完整551源0诊断99警告，foyer399/0（两模式各一载、普通0载）及BossRush floor300/0；rush-start/rush-mode/rush-ordinary/client/timer负控均编译0业务1具名。S1仅按源码/离线勾1/3；S2独立审查尚未执行、R1未实机，Unity协程/支付集合/首层到达/连续层/同层重连缺证。未部署发行、未用WINDOW。
