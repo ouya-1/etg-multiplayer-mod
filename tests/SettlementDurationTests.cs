@@ -90,6 +90,7 @@ namespace EtgMultiplayer
         private void RefreshCardData() { }
         private void LogRunStatsShares() { }
         private void EndHostCheckpoint() { }
+        private void RequestCoopGameOver() { }
         private void FreezeLocalRunControls() { }
         private Guid participantId;
         private void BroadcastRunPacket(byte[] packet) { }

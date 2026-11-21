@@ -9,6 +9,10 @@ using UnityEngine;
 
 namespace UnityEngine
 {
+    public static class Object
+    {
+        public static void DontDestroyOnLoad(object target) { }
+    }
     public struct Vector2
     {
         public float x, y;
@@ -71,6 +75,7 @@ public sealed class GameLevelDefinition
 
 public sealed class GameManager
 {
+    public object gameObject = new object();
     public enum GameMode { NORMAL, SHORTCUT, BOSSRUSH, SUPERBOSSRUSH }
     public static GameManager Instance;
     public static bool HasInstance { get { return Instance != null; } }
@@ -129,7 +134,6 @@ namespace EtgMultiplayer
         private static readonly FieldInfo NativeNextFloor = typeof(GameManager).GetField("nextLevelIndex", BindingFlags.Instance | BindingFlags.NonPublic);
         private bool IsClient, sessionStarted = true, hosting = true, localDowned = true;
         private bool settlementPending, settlementFinalized, gameOverRequested, hostFloorLoading, nextFloorRestartsRun;
-        private bool nativeGameOverEntryPending;
         private bool nativeDeathPageOwnsSettlement, settlementPanelRetired, settlementVisible, panelOpen;
         private int gameOverRequests, gameOverRequestFailures, hostFloorCounter = 3, hostSeed = 123;
         private string deathSummaryOpenReport;
@@ -168,6 +172,7 @@ namespace EtgMultiplayer
         }
         private sealed class FloorDescriptor
         {
+            public byte[] ratSolution;
             public uint epoch;
             public int generation, seed, nextIndex;
             public string scene;
@@ -229,6 +234,16 @@ namespace EtgMultiplayer
         private void ClearGhostExploration() { }
         private void ClearGhosts() { }
         private void FreezeLocalRunControls() { }
+        private void BeginSettlement(byte reason) { settlementPending = true; }
+        private const string ResourcefulRatScene = "ss_resourcefulrat";
+        private const int RatSolutionBytes = 6;
+        private static byte[] CaptureRatSolution()
+        { throw new NotSupportedException("Rat maze is outside the Clone fixture."); }
+        private static void RequireRatSolution(FloorDescriptor floor)
+        {
+            if (floor.scene == ResourcefulRatScene)
+                throw new NotSupportedException("Rat maze is outside the Clone fixture.");
+        }
         private void LogBoth(string message) { }
 
         private static EtgMultiplayerPlugin Setup(int slot, byte waitingMask)
@@ -273,7 +288,7 @@ namespace EtgMultiplayer
 
             plugin = Setup(0, 2);
             plugin.heroEntryPending = true;
-            plugin.RequestNativeGameOver(GameManager.Instance.PrimaryPlayer);
+            plugin.RequestCoopGameOver();
             Check(plugin.teamCloneSlot == 0 && !plugin.gameOverRequested
                 && GameManager.Instance.PrimaryPlayer.effects == 0,
                 "pending Hero boundary keeps current priority before Clone");
@@ -283,7 +298,7 @@ namespace EtgMultiplayer
             Check(!plugin.CoopTeamWiped(-1), "live remote teammate prevents team wipe regardless room");
             plugin.coopLives[3].downed = true;
             Check(plugin.CoopTeamWiped(-1), "all four connected down is team wipe");
-            plugin.RequestNativeGameOver(GameManager.Instance.PrimaryPlayer);
+            plugin.RequestCoopGameOver();
             Check(plugin.teamCloneSlot == 2 && !plugin.gameOverRequested, "host selects waiting slot1 instead of settlement");
             Check(plugin.clonePreparationPending && GameManager.Instance.pauses == 0, "native effect starts without pausing world");
             Check(plugin.restores == 1 && !plugin.restoreHeal, "Clone exits down without ordinary rescue healing");
@@ -298,22 +313,22 @@ namespace EtgMultiplayer
             for (int selected = 0; selected <= MaxPeers; selected++)
             {
                 plugin = Setup(0, (byte)(1 << selected));
-                plugin.RequestNativeGameOver(GameManager.Instance.PrimaryPlayer);
+                plugin.RequestCoopGameOver();
                 Check(plugin.teamCloneSlot == selected + 1, "host selects actual waiting slot " + selected);
             }
             plugin = Setup(0, 14);
             plugin.peers[1].lastRx = 8f;
-            plugin.RequestNativeGameOver(GameManager.Instance.PrimaryPlayer);
+            plugin.RequestCoopGameOver();
             Check(plugin.teamCloneSlot == 3, "timeout slot is not selected");
             plugin = Setup(0, 14);
             plugin.peers[1].recoveryRequired = true;
-            plugin.RequestNativeGameOver(GameManager.Instance.PrimaryPlayer);
+            plugin.RequestCoopGameOver();
             Check(plugin.teamCloneSlot == 3, "recovering slot is not selected");
 
             plugin = Setup(2, 4);
             player = GameManager.Instance.PrimaryPlayer;
             player.characterIdentity = PlayableCharacters.Robot;
-            plugin.RequestNativeGameOver(player);
+            plugin.RequestCoopGameOver();
             Check(!plugin.gameOverRequested && player.effects == 0, "client waits for explicit host decision");
             plugin.StartCoroutine(plugin.PrepareLocalClone(4, 3));
             plugin.StartCoroutine(plugin.PrepareLocalClone(4, 3));
@@ -336,37 +351,37 @@ namespace EtgMultiplayer
             Check(foreign.removals == 1, "unrelated native owner removal remains");
 
             plugin = Setup(0, 0);
-            plugin.RequestNativeGameOver(GameManager.Instance.PrimaryPlayer);
+            plugin.RequestCoopGameOver();
             Check(plugin.gameOverRequested && GameManager.Instance.pauses == 1, "no Clone retains ordinary host settlement");
             plugin = Setup(1, 0);
-            plugin.RequestNativeGameOver(GameManager.Instance.PrimaryPlayer);
+            plugin.RequestCoopGameOver();
             Check(!plugin.gameOverRequested, "client cannot invent early failure");
             plugin.settlementPending = true;
-            plugin.RequestNativeGameOver(GameManager.Instance.PrimaryPlayer);
+            plugin.RequestCoopGameOver();
             Check(plugin.gameOverRequested && GameManager.Instance.pauses == 1, "host announced failure enables client settlement");
             plugin = Setup(0, 2);
             plugin.hostFloorLoading = true;
-            plugin.RequestNativeGameOver(GameManager.Instance.PrimaryPlayer);
+            plugin.RequestCoopGameOver();
             Check(!plugin.gameOverRequested && GameManager.Instance.PrimaryPlayer.effects == 0, "loading world cannot start another failure or Clone");
 
             plugin = Setup(0, 1);
             GameManager.Instance.CurrentGameMode = GameManager.GameMode.SHORTCUT;
             GameManager.Instance.LastShortcutFloorLoaded = 2;
-            plugin.RequestNativeGameOver(GameManager.Instance.PrimaryPlayer);
+            plugin.RequestCoopGameOver();
             plugin.Advance();
             Check(plugin.checkpointFloor.scene == "tt_mines" && plugin.checkpointFloor.nextIndex == 4, "Shortcut retains native starting destination");
             foreach (GameManager.GameMode mode in new[] { GameManager.GameMode.BOSSRUSH, GameManager.GameMode.SUPERBOSSRUSH })
             {
                 plugin = Setup(0, 1);
                 GameManager.Instance.CurrentGameMode = mode;
-                plugin.RequestNativeGameOver(GameManager.Instance.PrimaryPlayer);
+                plugin.RequestCoopGameOver();
                 plugin.Advance();
                 Check(plugin.checkpointFloor.scene == "tt_castle" && plugin.checkpointFloor.nextIndex == 2, "rush target1 maps to Castle cursor2 " + mode);
                 Check(plugin.checkpointFloor.bossRushMode == (byte)mode, "rush mode remains " + mode);
             }
             plugin = Setup(0, 1);
             plugin.checkpointEnabled = false;
-            plugin.RequestNativeGameOver(GameManager.Instance.PrimaryPlayer);
+            plugin.RequestCoopGameOver();
             plugin.Advance();
             Check(GameManager.Instance.nextCalls == 1 && GameManager.Instance.loading, "without checkpoint native delayed call remains");
 

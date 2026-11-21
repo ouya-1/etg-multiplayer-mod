@@ -152,6 +152,7 @@ namespace EtgMultiplayer
             public uint binding, connectionGeneration;
             public float lastRx, lastPacketTime;
             public bool recoveryRequired, hostResumeRequired, contentVerified, hasIdentity, hasPos, hasClover;
+            public bool hasChestFriendship, hasBankBag;
             public object hostResumeSender;
             public byte spiceStage;
             public uint spiceSequence, cloverSequence;

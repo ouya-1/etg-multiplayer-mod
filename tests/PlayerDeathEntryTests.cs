@@ -145,6 +145,8 @@ namespace EtgMultiplayer
         private bool StartNativeGameOverSettlement(PlayerController player, bool death)
         { SettlementRequests++; return SettlementAllowed; }
         private void OpenRegisteredNativeGameOver(GameManager manager) { SettlementOpens++; }
+        private void RequestCoopGameOver()
+        { SettlementRequests++; if (SettlementAllowed) SettlementOpens++; }
         private void RecoverCoopPitFall(PlayerController player) { }
         private void ProtectCoopPlayer(PlayerController player) { }
         private void ApplyCoopDowningNative(PlayerController player, Action validate)

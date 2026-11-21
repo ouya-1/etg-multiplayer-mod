@@ -106,12 +106,6 @@ namespace EtgMultiplayer
         private bool settlementFinalized;
         private bool settlementVisible;
         private bool settlementDeathRecorded;
-        // 用户 2026-09-18：**全灭之后看的是游戏自己那本结算页**，不是这张自绘面板。
-        // 交棒发生在 `StartNativeGameOverSettlement`（全灭登记/玩家死亡边沿主动走
-        // `DoGameOver`），从那一刻起这一局就不再显示自绘面板——只关显示，
-        // **结算协议本身照旧跑**（身份、校验和、逐端确认都还是
-        // 要被夹具断言的）。只加"原生页开着就让位"是不够的：全灭那一刻原生页还没开出来，
-        // 自绘面板会先弹出来、而且不会再让开。
         private bool nativeDeathPageOwnsSettlement;
         // 自绘面板的显示开关。用**字段**而不是 `return;` 常量，是为了不触发"不可达代码"警告，
         // 也就不需要 `#pragma` 把整段绘制包起来（那段代码要留着备查）。
@@ -1206,6 +1200,7 @@ namespace EtgMultiplayer
             settlementMissingSlots = packet[SettlementMissingOffset];
             settlementPending = false;
             settlementFinalized = true;
+            if (settlementReason == 1) RequestCoopGameOver();
             settlementVisible = !nativeDeathPageOwnsSettlement;
             panelOpen = false;
             RecordLocalSettlementDeath();
@@ -3143,11 +3138,6 @@ namespace EtgMultiplayer
             // 不能只依赖 deathSummaryPage：原生页是异步生成的，而 settlementVisible 可能早一帧
             // 就已被打开。owner 标志一旦置上，整个自绘结算入口立即失效，直到下一局 ResetSettlement。
             if (!settlementVisible || (!settlementPending && !settlementFinalized)) return;
-            // 用户 2026-09-18：全灭之后**看的是游戏自己的结算页**，不是这张自绘面板。
-            // 方案一让原生页真的会开起来（`DoGameOver` → `OpenAmmonomicon(isDeath: true)`），
-            // 而这层 IMGUI 画在它上面会把整页盖住——实测 `r1-20260918-185838-742` 的
-            // `native-death-page.png`：原生页 `seen=122` 确实开着，截出来的却是自绘面板。
-            // 所以原生页一开着，这里立刻让位；面板本身不销毁，原生页关掉后照旧可用。
             if (deathSummaryPage != null) return;
             // Scale changes invalidate every cached style. Do this before creating any of
             // them, including the very first frame (scale starts at -1), not inside an
