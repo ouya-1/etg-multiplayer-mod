@@ -4,7 +4,7 @@
 
 ## 检查点与发行
 
-- [流程复审](level-flow-review-20261121.md)：#1357/#1358已PR1359合关各2/3；#1360坑324/0、#1361终局255/0及负控/独核过，PR1362待合、compat333。#1363 Rush普通flow在途；鼠锁/教程/Coop旗标待核，未实机。
+- [流程复审](level-flow-review-20261121.md)：1357/1358已PR1359合关；1360坑324/0、1361终局255/0已PR1362合关，各2/3/compat333/551源编译过。1363 Rush普通flow在途；鼠锁/教程/Coop旗标待核，旧失败/清理BLOCKED保，未实机。
 - [玩家反馈](player-eight-feedback-audit-20261121.md)：#1355/PR1356已合关2/3，compat332，549源编译/836项过；七旧票已合关。丢弃未定因，实机未验，旧失败/清理BLOCKED保。未部署发行。
 - **v0.330.0已发**：#1339/PR1340、Release13，tag`1a86def2`；compat330/wire255，桥ABI4/buildId2026112001。[说明](RELEASE-v0.330.0.md)、[编译/双包/实际下载独核证据](evidence-release330-20261121/verification.md)。HCP16/CJ17/NPC2保持；实机未验、正式271不变。
 - [近战复审](melee-audit-20261120.md)：八票已合关，真实ActorName倍率已补修#1329；仅源码/离线。65刀圈、539尸体弹、Owner/Agunim/旧FAIL保留。
