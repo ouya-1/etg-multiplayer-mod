@@ -160,7 +160,8 @@ $result = [ordered]@{
     cleanup = 'Retained dedicated output for independent execution review; no automatic deletion.'
 }
 try {
-    $defines = if ($hasTerminalCoordination) { @('/define:TERMINAL_COORDINATION') } else { @() }
+    $defines = @()
+    if ($hasTerminalCoordination) { $defines += '/define:TERMINAL_COORDINATION' }
     $compile = @(& $compiler '/nologo' '/noconfig' '/langversion:5' '/optimize-' '/utf8output' '/codepage:65001' `
         @defines `
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.dll')" `
