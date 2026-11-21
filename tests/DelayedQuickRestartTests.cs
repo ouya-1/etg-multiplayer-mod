@@ -431,6 +431,7 @@ namespace EtgMultiplayer
         public void RunFoyerRestart() { EnterFoyerRestart(); }
         private byte[] BuildPacket(byte type, int slot, Vector3 position) { return new byte[8]; }
         private void BroadcastPacket(byte[] packet) { Broadcasts++; }
+        private bool NormalLichParadoxReached { get { return false; } }
         private void ReleaseRecoveryProtection() { }
         private void ResetCoopSession() { }
         private void ResetCombatSession() { }

@@ -52,7 +52,13 @@ namespace EtgMultiplayer
         private readonly List<uint> finishedBossFlagProgress = new List<uint>();
         private readonly List<PeerHandle> departedBossFlagRecipients = new List<PeerHandle>();
         private WireSessionKey bossFlagProgressRun;
+        private WireSessionKey normalLichParadoxRun;
         private uint bossFlagProgressEvent;
+
+        private bool NormalLichParadoxReached
+        {
+            get { return normalLichParadoxRun.Equals(new WireSessionKey(wireSessionId, sessionEpoch)); }
+        }
 
         partial void NoteNpcBlocknerReward(GungeonFlags flag);
 
@@ -140,8 +146,19 @@ namespace EtgMultiplayer
             bool eligible = player.IsTemporaryEeveeForUnlock;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && plugin.sessionStarted && !plugin.IsClient)
+            {
+                plugin.normalLichParadoxRun = new WireSessionKey(plugin.wireSessionId, plugin.sessionEpoch);
                 plugin.PublishBossFlagProgress((int)GungeonFlags.FLAG_EEVEE_UNLOCKED, NormalLichParadoxProgress);
+            }
             return eligible;
+        }
+
+        private void ApplyNormalLichParadoxProgress()
+        {
+            if (NormalLichParadoxReached) return;
+            normalLichParadoxRun = new WireSessionKey(wireSessionId, sessionEpoch);
+            if (GameManager.Instance.PrimaryPlayer.IsTemporaryEeveeForUnlock)
+                GameStatsManager.Instance.SetFlag(GungeonFlags.FLAG_EEVEE_UNLOCKED, true);
         }
 
         public static IEnumerable<CodeInstruction> SuperRushMetaProgressTranspiler(IEnumerable<CodeInstruction> original)
@@ -307,11 +324,7 @@ namespace EtgMultiplayer
                 else if (packet[5] == 8) GameStatsManager.Instance.SetCharacterSpecificFlag(PlayableCharacters.Guide, CharacterSpecificGungeonFlags.KILLED_PAST, true);
                 else if (packet[5] == 9) GameStatsManager.Instance.SetCharacterSpecificFlag(PlayableCharacters.Robot, CharacterSpecificGungeonFlags.KILLED_PAST, true);
                 else if (packet[5] == 10) GameStatsManager.Instance.SetCharacterSpecificFlag(CharacterSpecificGungeonFlags.KILLED_PAST, true);
-                else if (packet[5] == NormalLichParadoxProgress)
-                {
-                    if (GameManager.Instance.PrimaryPlayer.IsTemporaryEeveeForUnlock)
-                        GameStatsManager.Instance.SetFlag(GungeonFlags.FLAG_EEVEE_UNLOCKED, true);
-                }
+                else if (packet[5] == NormalLichParadoxProgress) ApplyNormalLichParadoxProgress();
                 else if (packet[5] == 3 || packet[5] == 5)
                 {
                     GameStatsManager manager = GameStatsManager.Instance;

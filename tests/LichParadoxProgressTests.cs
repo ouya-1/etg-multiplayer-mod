@@ -7,6 +7,51 @@ using System.Reflection.Emit;
 using EtgMultiplayer;
 using HarmonyLib;
 
+namespace UnityEngine
+{
+    public struct Vector3
+    {
+        public float x, y, z;
+        public static Vector3 zero { get { return new Vector3(); } }
+    }
+}
+
+public partial class GameManager
+{
+    public static bool HasInstance { get { return Instance != null; } }
+    public bool IsLoadingLevel { get; set; }
+    public bool IsFoyer { get; set; }
+}
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private bool hosting { get { return !IsClient; } }
+        private bool HasManualPeer = true;
+        private byte mySlot { get { return IsClient ? (byte)1 : (byte)0; } }
+        private byte[] broadcastReturn;
+        private void LogBoth(string text) { }
+        private void RetireFoyerRecovery() { }
+        private void EnterFoyerRestart() { Started(false); Leave(); }
+        private void BroadcastPacket(byte[] packet) { broadcastReturn = packet; }
+
+        internal byte[] SendFoyerReturn()
+        {
+            broadcastReturn = null;
+            RestartToFoyer();
+            return broadcastReturn;
+        }
+
+        internal void ReceiveFoyerReturn(byte[] packet, bool fromHost = true)
+        {
+            HandleRestartFoyerPacket(packet, fromHost ? manualPeer : new PeerHandle(9));
+        }
+
+        internal bool FoyerReturnPending { get { return pendingFoyerRestart; } }
+    }
+}
+
 internal sealed class FakeLichParadoxEnding
 {
     public bool clockhairComplete;
@@ -30,10 +75,11 @@ internal sealed class FakeLichParadoxEnding
 
 internal static class LichParadoxProgressTests
 {
-    private const byte Progress = 0xE9, Ack = 0xEA, HellClearKind = 2, UnlockKind = 11;
+    private const byte Progress = 0xE9, Ack = 0xEA, FoyerReturn = 0x83, HellClearKind = 2, UnlockKind = 11;
     private const int UnlockPayload = 130001;
     private const GungeonFlags UnlockFlag = GungeonFlags.FLAG_EEVEE_UNLOCKED;
     private static int checks, failures;
+    private enum ProgressOrder { Dropped, ReturnFirst, ProgressFirst }
 
     private static void Check(bool condition, string name)
     {
@@ -70,11 +116,101 @@ internal static class LichParadoxProgressTests
         foreach (byte[] ack in client.sent) host.Ack(ack, peer, binding);
     }
 
+    private static bool MatchesUnlock(GameStatsManager stats, bool expectsUnlock)
+    {
+        return stats.flags.Contains(UnlockFlag) == expectsUnlock && stats.writes.Count == (expectsUnlock ? 1 : 0);
+    }
+
+    private static void CheckReturnClients(byte[] packet, byte[] unlock, uint epoch, uint binding)
+    {
+        foreach (ProgressOrder order in new[] { ProgressOrder.Dropped, ProgressOrder.ReturnFirst, ProgressOrder.ProgressFirst })
+        foreach (bool eligible in new[] { true, false })
+        {
+            string name = (eligible ? "eligible-" : "ineligible-") + order;
+            PlayerController local = new PlayerController { IsTemporaryEeveeForUnlock = eligible };
+            GameManager.Instance.PrimaryPlayer = local;
+            GameStatsManager stats = new GameStatsManager();
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin();
+            client.Activate(stats);
+            client.Client(binding);
+            client.Epoch(epoch);
+
+            if (order == ProgressOrder.Dropped && eligible)
+            {
+                client.ReceiveFoyerReturn(packet, fromHost: false);
+                Check(!client.FoyerReturnPending && MatchesUnlock(stats, false), "marked-return-from-non-host-is-ignored");
+            }
+            if (order == ProgressOrder.ProgressFirst)
+            {
+                client.Receive(unlock);
+                Check(MatchesUnlock(stats, eligible), name + "-e9-before-return-writes");
+                local.IsTemporaryEeveeForUnlock = true;
+            }
+
+            client.ReceiveFoyerReturn(packet);
+            int priorProgress = order == ProgressOrder.ProgressFirst ? 1 : 0;
+            Check(client.FoyerReturnPending && client.Applied() == priorProgress && client.sent.Count == priorProgress
+                && MatchesUnlock(stats, eligible), name + "-return");
+
+            if (order == ProgressOrder.ReturnFirst)
+            {
+                local.IsTemporaryEeveeForUnlock = true;
+                client.Receive(unlock);
+                Check(client.Applied() == 1 && client.sent.Count == 1 && client.sent[0][4] == Ack
+                    && MatchesUnlock(stats, eligible), name + "-late-e9-acks-without-recheck");
+            }
+        }
+    }
+
+    private static void CheckReturnWithoutFact(byte[] packet, uint epoch, string name)
+    {
+        GameManager.Instance.PrimaryPlayer = new PlayerController { IsTemporaryEeveeForUnlock = true };
+        GameStatsManager stats = new GameStatsManager();
+        EtgMultiplayerPlugin client = new EtgMultiplayerPlugin();
+        client.Activate(stats);
+        client.Client(101u);
+        client.Epoch(epoch);
+        client.ReceiveFoyerReturn(packet);
+        Check(client.FoyerReturnPending && MatchesUnlock(stats, false), name);
+    }
+
+    private static void CheckFoyerReturn(FakeLichParadoxEnding ending)
+    {
+        const uint endingEpoch = 11u, nextEpoch = 12u, binding = 101u;
+        GameManager.Instance = new GameManager();
+        EtgMultiplayerPlugin ordinaryHost = new EtgMultiplayerPlugin();
+        ordinaryHost.Epoch(endingEpoch);
+        byte[] ordinaryReturn = ordinaryHost.SendFoyerReturn();
+        Check(ordinaryReturn[4] == FoyerReturn && BitConverter.ToUInt32(ordinaryReturn, 8) == 0u,
+            "ordinary-return-leaves-epoch-word-empty");
+
+        EtgMultiplayerPlugin host = new EtgMultiplayerPlugin();
+        host.Activate(new GameStatsManager());
+        host.AddPeer(1, 1, binding, 0f, true);
+        host.Epoch(endingEpoch);
+        ending.OnDeathExplosionsCR().MoveNext();
+        byte[] unlock = host.sent.Single(packet => packet[4] == Progress && packet[5] == UnlockKind);
+        byte[] markedReturn = host.SendFoyerReturn();
+        Check(markedReturn[4] == FoyerReturn && BitConverter.ToUInt32(markedReturn, 8) == endingEpoch,
+            "lich-return-encodes-current-epoch");
+
+        host.Epoch(nextEpoch);
+        host.Started(true);
+        byte[] nextReturn = host.SendFoyerReturn();
+        Check(nextReturn[4] == FoyerReturn && BitConverter.ToUInt32(nextReturn, 8) == 0u,
+            "host-does-not-mark-return-from-next-epoch");
+
+        CheckReturnClients(markedReturn, unlock, endingEpoch, binding);
+        CheckReturnWithoutFact(ordinaryReturn, endingEpoch, "ordinary-return-queues-without-paradox-fact");
+        CheckReturnWithoutFact(markedReturn, nextEpoch, "old-epoch-mark-queues-return-without-paradox-fact");
+    }
+
     public static int Main()
     {
         Check(WireProtocol.CompatibilityRevision == 335 && WireProtocol.Revision == 255
-            && WireProtocol.ScopeOf(Progress) == WireProtocol.ScopeRun && WireProtocol.ScopeOf(Ack) == WireProtocol.ScopeRun,
-            "compat335-wire255-existing-run-scoped-e9-ea");
+            && WireProtocol.ScopeOf(Progress) == WireProtocol.ScopeRun && WireProtocol.ScopeOf(Ack) == WireProtocol.ScopeRun
+            && WireProtocol.ScopeOf(FoyerReturn) == WireProtocol.ScopeControl,
+            "compat335-wire255-existing-run-scoped-e9-ea-and-control-scoped-return");
 
         PropertyInfo eligibility = typeof(PlayerController).GetProperty("IsTemporaryEeveeForUnlock");
         MethodInfo replacement = typeof(EtgMultiplayerPlugin).GetMethod("ReadLichParadoxEligibility", new[] { typeof(PlayerController) });
@@ -157,6 +293,7 @@ internal static class LichParadoxProgressTests
                 relay ? "relay-branch-does-not-publish-or-write-paradox" : "super-branch-does-not-publish-or-write-paradox");
         }
 
+        CheckFoyerReturn(ending);
         Console.WriteLine("LICH_PARADOX_PROGRESS checks={0} failures={1}", checks, failures);
         return failures == 0 ? 0 : 1;
     }
