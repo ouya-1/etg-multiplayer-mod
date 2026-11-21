@@ -2,7 +2,7 @@
 
 ## 新增协同宝箱反馈 #1355 / PR1356
 
-起始main70d16e3e，产品795cb7e3（compat332/wire255）；只改Boss奖励函数的两处原生宝箱出生及其环境同步衔接。Ampere独核安装DLL实际调用和Chest_Synergy资源；Plato独核接收/回放全链，指出40字节接纳、出生期间破坏、协作位移与锁缓存四个反例，补修后有限接受。没有实机、部署、发行或WINDOW；原八项旧结论保持。
+起始main70d16e3e，产品795cb7e3（compat332/wire255），PR1356已合入a8aa1d4d，#1355保2/3行政关闭；只改Boss奖励函数的两处原生宝箱出生及其环境同步衔接。Ampere独核安装DLL实际调用和Chest_Synergy资源；Plato独核接收/回放全链，指出40字节接纳、出生期间破坏、协作位移与锁缓存四个反例，补修后有限接受。没有实机、部署、发行或WINDOW；原八项旧结论保持。
 
 | 检查 | 结果与范围 |
 |---|---|
@@ -25,7 +25,7 @@
 
 主检新套件命令：`tests/test_boss_reward_chest.ps1 -SourceDirectory <候选>/src -GameDirectory <游戏根> -DecompiledRoot <主仓>/decompiled -Case all -Mutation none`。作者负控为同入口`-Mutation all`。完整编译用主仓`tools/build_review_candidate.ps1 -SourceDirectory <候选>/src -OutputDirectory <r3独占目录>`。
 
-新套件及完整编译已清生成源码/DLL/EXE，只保轻量结果；相邻retirement-before、retirement-adapted、retirement-v2、session-reset的生成源码删除被工具策略拒绝（blocked by policy），记BLOCKED，不换方式、不改ACL。所有旧失败保留，不触local、正式插件、资源、存档或.codegraph。
+新套件及完整编译已清生成源码/DLL/EXE，只保轻量结果；相邻retirement-before、retirement-adapted、retirement-v2、session-reset的生成源码删除被工具策略拒绝（blocked by policy），记BLOCKED，不换方式、不改ACL。三个本轮隔离worktree净树且已提交，经绝对路径、祖先无reparse、owner及可读进程字段无消费者核查后由git worktree remove清理。所有旧失败保留，不触local、正式插件、资源、存档或.codegraph。
 
 ## 原八项反馈
 
