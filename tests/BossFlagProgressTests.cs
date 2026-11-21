@@ -19,6 +19,7 @@ public class PlayerController
     public PlayableCharacters characterIdentity;
     public bool downed;
     public bool CharacterUsesRandomGuns;
+    public bool IsTemporaryEeveeForUnlock { get; set; }
 }
 public partial class GameManager
 {
