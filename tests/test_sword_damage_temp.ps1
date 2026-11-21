@@ -137,6 +137,9 @@ $selections = [ordered]@{
     'EtgMultiplayerPlayerInstantEffectDamage.cs' = @('EnemyHitNativePlayerInstantEffect')
     'EtgMultiplayerKnifeDamage.cs' = @('EnemyHitNativePlayerKnife')
 }
+if ($Control -eq 'Current') {
+    $selections['EtgMultiplayerRollDamage.cs'] = @('EnemyHitNativePlayerRoll', 'EnemyHitNativePlayerFrozenRoll', 'ApplyRemoteEnemyDamage')
+}
 $failed = $false
 try {
     $result.sourceHead = & git -C $project rev-parse HEAD

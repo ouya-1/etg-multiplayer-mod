@@ -49,6 +49,7 @@ namespace EtgMultiplayer
         // NativeExplosionCapture 的原生 Trigger stream，不再据此位推断/生成爆炸。
         public const byte FlagExplosion = 4;
         public const byte FlagBulletScriptDeath = 64;
+        public const byte FlagDodgeRollDeath = 128;
 
         public const byte CorpseNone = 0;
         public const byte CorpseVisualOnly = 1;
@@ -131,7 +132,8 @@ namespace EtgMultiplayer
             path = "none";
             tk2dSpriteAnimationClip clip = null;
             if (actor == null || animator == null) return null;
-            string overrideName = health == null ? null : (flags & FlagBulletScriptDeath) != 0
+            string overrideName = (flags & FlagDodgeRollDeath) != 0 ? actor.OverrideDodgeRollDeath
+                : health == null ? null : (flags & FlagBulletScriptDeath) != 0
                 ? health.overrideDeathAnimBulletScript : health.overrideDeathAnimation;
             if (!string.IsNullOrEmpty(overrideName))
             {

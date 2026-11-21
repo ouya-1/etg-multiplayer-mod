@@ -4183,6 +4183,10 @@ namespace EtgMultiplayer
                     && deathAnimator != null && deathAnimator.CurrentClip != null
                     && ReferenceEquals(deathAnimator.CurrentClip, deathAnimator.GetClipByName(deathHealth.overrideDeathAnimBulletScript)))
                     death.flags |= EnemyDeathProfiles.FlagBulletScriptDeath;
+                if (death.variant == EnemyDeathProfiles.VariantNormal && a.HasOverrideDodgeRollDeath
+                    && deathAnimator != null && deathAnimator.CurrentClip != null
+                    && ReferenceEquals(deathAnimator.CurrentClip, deathAnimator.GetClipByName(a.OverrideDodgeRollDeath)))
+                    death.flags |= EnemyDeathProfiles.FlagDodgeRollDeath;
                 CaptureCorpsePresentation(a, ref death);
                 if (death.variant == EnemyDeathProfiles.VariantFreeze) deathVariantFreeze++;
                 else if (death.variant == EnemyDeathProfiles.VariantShatter) deathVariantShatter++;

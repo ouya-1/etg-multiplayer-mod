@@ -10,7 +10,7 @@ namespace UnityEngine
         public static implicit operator bool(Object value) { return !ReferenceEquals(value, null); }
     }
     public class Transform : Object { }
-    public struct Vector2
+    public partial struct Vector2
     {
         public float x, y;
         public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
@@ -22,7 +22,7 @@ namespace UnityEngine
         public float x, y, z;
         public static Vector3 zero { get { return new Vector3(); } }
     }
-    public static class Mathf { public static float Max(float left, float right) { return Math.Max(left, right); } }
+    public static partial class Mathf { public static float Max(float left, float right) { return Math.Max(left, right); } }
     public static class Time { public static float unscaledTime; }
 }
 public class GameActor : UnityEngine.Object
@@ -34,18 +34,24 @@ public class GameActor : UnityEngine.Object
     public Transform transform = new Transform();
     public readonly List<string> events = new List<string>();
 }
-public class AIActor : GameActor { public bool IsNormalEnemy = true, IsGone, HasBeenEngaged = true; }
+public partial class AIActor : GameActor
+{
+    public bool IsNormalEnemy = true, IsGone, HasBeenEngaged = true;
+    public bool HasOverrideDodgeRollDeath;
+    public string OverrideDodgeRollDeath;
+}
 public partial class PlayerController : GameActor
 {
     public PlayerStats stats = new PlayerStats();
     public Gun CurrentGun;
     public PlayerController() { InitializeNativeActorName(); }
 }
-public class PlayerStats
+public partial class PlayerStats
 {
-    public enum StatType { DamageToBosses }
+    public enum StatType { DamageToBosses, DodgeRollDamage }
     public float bossMultiplier = 3;
-    public float GetStatValue(StatType type) { return bossMultiplier; }
+    public float rollDamage=5,rollMultiplier=1;
+    public float GetStatValue(StatType type) { return type==StatType.DodgeRollDamage ? rollMultiplier : bossMultiplier; }
 }
 public partial class Gun
 {
@@ -89,8 +95,8 @@ public class KnockbackDoer : UnityEngine.Object
     }
 }
 public class PunchoutGunController { }
-public class PixelCollider { }
-public class SpeculativeRigidbody
+public partial class PixelCollider { }
+public partial class SpeculativeRigidbody : UnityEngine.Object
 {
     public bool enabled = true, CollideWithOthers = true;
     public readonly List<PixelCollider> PixelColliders = new List<PixelCollider>();
@@ -99,6 +105,8 @@ public class SpeculativeRigidbody
 public enum DamageCategory { Normal, DoT, Collision }
 public partial class HealthHaver : UnityEngine.Object
 {
+    public AIActor aiActor { get { return gameActor as AIActor; } }
+    public string overrideDeathAnimation="",lastDeathOverride;
     public GameActor gameActor;
     public bool IsBoss, IsDead, vulnerable = true;
     public float currentHealth = 100, lastDamage;
@@ -121,9 +129,10 @@ public partial class HealthHaver : UnityEngine.Object
         damage = NativeBossMultiplier(damage, sourceName);
         if (vulnerable) currentHealth = Math.Max(0, currentHealth - damage);
         IsDead = currentHealth == 0;
+        if(IsDead) lastDeathOverride=overrideDeathAnimation;
     }
 }
-public class GameManager
+public partial class GameManager
 {
     public static GameManager Instance;
     public static bool HasInstance { get { return Instance != null; } }

@@ -652,7 +652,7 @@ namespace EtgMultiplayer
             try
             {
                 if (RemoveActorCollisionHandlers(body)) replicaTouchDetached++;
-                body.AddCollisionLayerIgnoreOverride(ReplicaPlayerBodyIgnoreMask);
+                UpdateReplicaRollCollision(body);
                 actor.CollisionDamage = 0f;
             }
             catch (Exception e)

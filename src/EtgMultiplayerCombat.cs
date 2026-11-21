@@ -317,6 +317,7 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("NetworkDamagePostfix")));
             LogBoth("HealthHaver damage authority hooks applied.");
             InstallPunchoutStarHooks(harmony);
+            InstallRollDamageHooks(harmony);
         }
 
         public static bool NetworkDamagePrefix(HealthHaver __instance, float damage, Vector2 direction,
@@ -390,6 +391,8 @@ namespace EtgMultiplayer
             int id;
             EnemyState enemy;
             if (!TryFindEnemy(health, out id, out enemy)) return true;
+            if (source == "DODGEROLL") nativePlayerDamageFlags = EnemyHitNativePlayerRoll;
+            else if (source == "DODGEROLL OF AWESOME") nativePlayerDamageFlags = EnemyHitNativePlayerFrozenRoll;
             // D27 实锤：客户端驾驶者碾敌的伤害今天被这里整包丢掉 —— 原生碾压的来源名是
             // `"Minecart Damage"`（`MineCartController.HandleRigidbodyCollision` → `HealthHaver.cs:550`），
             // 它不在上面那四个"本端玩家造成"的名字里，于是既没进 `QueueEnemyHit`（客户端），
@@ -545,10 +548,10 @@ namespace EtgMultiplayer
             float damage = BitConverter.ToSingle(packet, 16);
             Vector2 direction = new Vector2(BitConverter.ToSingle(packet, 20), BitConverter.ToSingle(packet, 24));
             DamageCategory category = (DamageCategory)packet[7];
-            bool nativePlayerExplosion = (packet[6] & EnemyHitNativePlayerExplosion) != 0;
-            bool nativePlayerChainLightning = (packet[6] & EnemyHitNativePlayerChainLightning) != 0;
-            bool nativePlayerLifeOrbBurst = (packet[6] & EnemyHitNativePlayerLifeOrbBurst) != 0;
-            bool nativePlayerInstantEffect = (packet[6] & EnemyHitNativePlayerInstantEffect) != 0;
+            bool nativePlayerExplosion = (packet[6] & 0xFC) == EnemyHitNativePlayerExplosion;
+            bool nativePlayerChainLightning = (packet[6] & 0xFC) == EnemyHitNativePlayerChainLightning;
+            bool nativePlayerLifeOrbBurst = (packet[6] & 0xFC) == EnemyHitNativePlayerLifeOrbBurst;
+            bool nativePlayerInstantEffect = (packet[6] & 0xFC) == EnemyHitNativePlayerInstantEffect;
             bool nativePlayerKnife = (packet[6] & EnemyHitNativePlayerKnife) != 0;
             bool nativePlayerSword = (packet[6] & EnemyHitNativePlayerSword) != 0;
             float swordForce = nativePlayerSword ? BitConverter.ToSingle(packet, 32) : 0f;
@@ -655,13 +658,13 @@ namespace EtgMultiplayer
                 long inlineApplyStart = profileClock.ElapsedTicks;
                 try
                 {
-                    health.ApplyDamage(damage, direction, nativePlayerExplosion
+                    ApplyRemoteEnemyDamage(health, damage, direction, nativePlayerExplosion
                         ? StringTableManager.GetEnemiesString("#EXPLOSION")
                         : nativePlayerChainLightning ? "Chain Lightning"
                             : nativePlayerInstantEffect ? "projectile"
                             : nativePlayerKnife ? "Knife Shield" : "etgm-player-" + connection.assignedSlot,
                         (CoreDamageTypes)BitConverter.ToInt32(packet, 28), category,
-                        (packet[6] & 1) != 0, collider, (packet[6] & 2) != 0);
+                        (packet[6] & 1) != 0, collider, (packet[6] & 2) != 0, packet[6]);
                     if (nativePlayerSword && enemy.actor.knockbackDoer)
                         enemy.actor.knockbackDoer.ApplyKnockback(direction, swordForce);
                 }
@@ -743,10 +746,10 @@ namespace EtgMultiplayer
                 float applied = 0f;
                 float remaining = 0f;
                 HitHistory history;
-                bool nativePlayerExplosion = (hit.flags & EnemyHitNativePlayerExplosion) != 0;
-                bool nativePlayerChainLightning = (hit.flags & EnemyHitNativePlayerChainLightning) != 0;
-                bool nativePlayerLifeOrbBurst = (hit.flags & EnemyHitNativePlayerLifeOrbBurst) != 0;
-                bool nativePlayerInstantEffect = (hit.flags & EnemyHitNativePlayerInstantEffect) != 0;
+                bool nativePlayerExplosion = (hit.flags & 0xFC) == EnemyHitNativePlayerExplosion;
+                bool nativePlayerChainLightning = (hit.flags & 0xFC) == EnemyHitNativePlayerChainLightning;
+                bool nativePlayerLifeOrbBurst = (hit.flags & 0xFC) == EnemyHitNativePlayerLifeOrbBurst;
+                bool nativePlayerInstantEffect = (hit.flags & 0xFC) == EnemyHitNativePlayerInstantEffect;
                 bool nativePlayerKnife = (hit.flags & EnemyHitNativePlayerKnife) != 0;
                 if (enemyStates.TryGetValue(hit.id, out enemy) && enemy.actor != null
                     && enemy.floor == hostFloorCounter && enemy.actor.healthHaver != null
@@ -771,14 +774,14 @@ namespace EtgMultiplayer
                     long deferredApplyStart = profileClock.ElapsedTicks;
                     try
                     {
-                        health.ApplyDamage(hit.damage, hit.direction,
+                        ApplyRemoteEnemyDamage(health, hit.damage, hit.direction,
                             nativePlayerExplosion ? StringTableManager.GetEnemiesString("#EXPLOSION")
                                 : nativePlayerChainLightning ? "Chain Lightning"
                                     : nativePlayerInstantEffect ? "projectile"
                                     : nativePlayerKnife ? "Knife Shield"
                                     : "etgm-player-" + (hit.connection != null ? hit.connection.assignedSlot : -1),
                             (CoreDamageTypes)hit.damageTypes, hit.category,
-                            (hit.flags & 1) != 0, collider, (hit.flags & 2) != 0);
+                            (hit.flags & 1) != 0, collider, (hit.flags & 2) != 0, hit.flags);
                         if ((hit.flags & EnemyHitNativePlayerSword) != 0 && enemy.actor.knockbackDoer)
                             enemy.actor.knockbackDoer.ApplyKnockback(hit.direction, hit.swordForce);
                     }
