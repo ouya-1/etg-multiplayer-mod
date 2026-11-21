@@ -11,6 +11,7 @@ namespace EtgMultiplayer
     {
         private const byte MsgBossFlagProgress = 0xE9;
         private const byte MsgBossFlagProgressAck = 0xEA;
+        private const byte NormalLichParadoxProgress = 11;
         private const float BossFlagProgressRetryInterval = 0.35f;
         private static readonly HashSet<GungeonFlags> sharedBossFlags = new HashSet<GungeonFlags> {
             GungeonFlags.TUTORIAL_KILLED_MANFREDS_RIVAL,
@@ -51,7 +52,13 @@ namespace EtgMultiplayer
         private readonly List<uint> finishedBossFlagProgress = new List<uint>();
         private readonly List<PeerHandle> departedBossFlagRecipients = new List<PeerHandle>();
         private WireSessionKey bossFlagProgressRun;
+        private WireSessionKey normalLichParadoxRun;
         private uint bossFlagProgressEvent;
+
+        private bool NormalLichParadoxReached
+        {
+            get { return normalLichParadoxRun.Equals(new WireSessionKey(wireSessionId, sessionEpoch)); }
+        }
 
         partial void NoteNpcBlocknerReward(GungeonFlags flag);
 
@@ -115,6 +122,43 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
             plugin.PublishBossFlagProgress((int)flag, flag == CharacterSpecificGungeonFlags.CLEARED_BULLET_HELL ? (byte)2 : (byte)10);
+        }
+
+        public static IEnumerable<CodeInstruction> LichParadoxProgressTranspiler(IEnumerable<CodeInstruction> original)
+        {
+            MethodInfo eligibility = AccessTools.PropertyGetter(typeof(PlayerController), "IsTemporaryEeveeForUnlock");
+            MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ReadLichParadoxEligibility");
+            foreach (CodeInstruction instruction in original)
+            {
+                if (instruction.Calls(eligibility))
+                {
+                    CodeInstruction copy = new CodeInstruction(instruction);
+                    copy.opcode = OpCodes.Call;
+                    copy.operand = replacement;
+                    yield return copy;
+                }
+                else yield return instruction;
+            }
+        }
+
+        public static bool ReadLichParadoxEligibility(PlayerController player)
+        {
+            bool eligible = player.IsTemporaryEeveeForUnlock;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.sessionStarted && !plugin.IsClient)
+            {
+                plugin.normalLichParadoxRun = new WireSessionKey(plugin.wireSessionId, plugin.sessionEpoch);
+                plugin.PublishBossFlagProgress((int)GungeonFlags.FLAG_EEVEE_UNLOCKED, NormalLichParadoxProgress);
+            }
+            return eligible;
+        }
+
+        private void ApplyNormalLichParadoxProgress()
+        {
+            if (NormalLichParadoxReached) return;
+            normalLichParadoxRun = new WireSessionKey(wireSessionId, sessionEpoch);
+            if (GameManager.Instance.PrimaryPlayer.IsTemporaryEeveeForUnlock)
+                GameStatsManager.Instance.SetFlag(GungeonFlags.FLAG_EEVEE_UNLOCKED, true);
         }
 
         public static IEnumerable<CodeInstruction> SuperRushMetaProgressTranspiler(IEnumerable<CodeInstruction> original)
@@ -252,7 +296,7 @@ namespace EtgMultiplayer
 
         private static bool BossFlagProgressPacketValid(byte[] data)
         {
-            if (data[7] != ProtocolRevision || data[5] > 10 || data[6] != 0) return false;
+            if (data[7] != ProtocolRevision || data[5] > NormalLichParadoxProgress || data[6] != 0) return false;
             if (data[4] == MsgBossFlagProgressAck) return data.Length == 12 && BitConverter.ToUInt32(data, 8) != 0u;
             return data.Length == 20 && BitConverter.ToUInt32(data, 8) != 0u && BitConverter.ToUInt32(data, 12) != 0u
                 && (data[5] == 0 ? sharedBossFlags.Contains((GungeonFlags)BitConverter.ToInt32(data, 16))
@@ -260,6 +304,7 @@ namespace EtgMultiplayer
                     : data[5] == 2 ? BitConverter.ToInt32(data, 16) == (int)CharacterSpecificGungeonFlags.CLEARED_BULLET_HELL
                     : data[5] == 3 ? BitConverter.ToInt32(data, 16) == (int)TrackedStats.META_CURRENCY
                     : data[5] == 5 ? BitConverter.ToInt32(data, 16) == (int)TrackedStats.TIMES_KILLED_PAST
+                    : data[5] == NormalLichParadoxProgress ? BitConverter.ToInt32(data, 16) == (int)GungeonFlags.FLAG_EEVEE_UNLOCKED
                     : BitConverter.ToInt32(data, 16) == (int)CharacterSpecificGungeonFlags.KILLED_PAST);
         }
 
@@ -279,6 +324,7 @@ namespace EtgMultiplayer
                 else if (packet[5] == 8) GameStatsManager.Instance.SetCharacterSpecificFlag(PlayableCharacters.Guide, CharacterSpecificGungeonFlags.KILLED_PAST, true);
                 else if (packet[5] == 9) GameStatsManager.Instance.SetCharacterSpecificFlag(PlayableCharacters.Robot, CharacterSpecificGungeonFlags.KILLED_PAST, true);
                 else if (packet[5] == 10) GameStatsManager.Instance.SetCharacterSpecificFlag(CharacterSpecificGungeonFlags.KILLED_PAST, true);
+                else if (packet[5] == NormalLichParadoxProgress) ApplyNormalLichParadoxProgress();
                 else if (packet[5] == 3 || packet[5] == 5)
                 {
                     GameStatsManager manager = GameStatsManager.Instance;

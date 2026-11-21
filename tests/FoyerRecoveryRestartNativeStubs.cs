@@ -244,6 +244,8 @@ namespace EtgMultiplayer
         private byte[] BuildPacket(byte kind, byte slot, Vector3 position)
         { byte[] packet = new byte[PacketSize]; packet[4] = kind; packet[5] = slot; return packet; }
         private void BroadcastPacket(byte[] packet) { broadcasts++; lastBroadcast = (byte[])packet.Clone(); }
+        private bool NormalLichParadoxReached { get { return false; } }
+        private void ApplyNormalLichParadoxProgress() { throw new InvalidOperationException("Unexpected Paradox completion in the foyer recovery fixture."); }
         private void SendTo(byte[] packet, PeerHandle handle) { if (packet[4] == MsgLeaveSession) sentLeaves++; }
         private void TickGunslingerRelay() { }
         private void ResetFloorDescriptors() { floorResets++; clientLoadingFloor = null; }
@@ -253,6 +255,18 @@ namespace EtgMultiplayer
         private void FreezeFoyerRushEntry() { events.Add("prepare"); }
         private bool UseFoyerRushAssembly() { return false; }
         private byte FoyerRushAssemblyMask() { return 0; }
+        private bool foyerRushFrozen { get { return false; } }
+        private FoyerRushChoice? foyerRushSelection;
+        private FoyerRushElevator foyerRushElevator;
+        private struct FoyerRushChoice
+        {
+            public bool IsBossRush, IsSuperBossRush;
+        }
+        private sealed class FoyerRushElevator
+        {
+            public object TriggerShortcut() { throw new InvalidOperationException("Unexpected Rush departure in the foyer recovery fixture."); }
+            public void StartCoroutine(object routine) { throw new InvalidOperationException("Unexpected Rush coroutine in the foyer recovery fixture."); }
+        }
         private bool SetSteamRoomJoinable(bool joinable, string phase) { events.Add(phase); return true; }
         private string SteamIdOfPeer(PeerHandle handle) { return handle.value.ToString(); }
         private bool IsExpectedSteamMember(string steamId) { return false; }

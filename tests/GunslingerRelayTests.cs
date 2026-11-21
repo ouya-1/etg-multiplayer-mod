@@ -92,6 +92,7 @@ namespace EtgMultiplayer
         private void RetireFoyerRecovery() { }
         private void TickFoyerRecoveryCharacter() { }
         private void BroadcastPacket(byte[] packet) { foyerBroadcasts++; }
+        private bool NormalLichParadoxReached { get { return false; } }
         private void LogBoth(string text) { }
         private static int DerivedSeed(int seed, int floor) { return seed + floor; }
         private void PrepareCoopFloorLoad(int floor) { }

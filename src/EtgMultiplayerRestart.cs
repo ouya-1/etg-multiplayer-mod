@@ -45,6 +45,8 @@ namespace EtgMultiplayer
             {
                 LogBoth("Host requested a coordinated return to the foyer.");
                 byte[] packet = BuildPacket(MsgRestartFoyer, 0, Vector3.zero);
+                if (NormalLichParadoxReached)
+                    Array.Copy(BitConverter.GetBytes(sessionEpoch), 0, packet, 8, 4);
                 // A per-restart sequence lets clients discard the redundant
                 // retransmits below instead of replaying the reload.
                 packet[6] = ++foyerRestartSequence;
@@ -90,6 +92,8 @@ namespace EtgMultiplayer
                 LogBoth("Return acknowledged in the existing foyer; native character entry retained.");
                 return;
             }
+            if (sessionStarted && BitConverter.ToUInt32(packet, 8) == sessionEpoch)
+                ApplyNormalLichParadoxProgress();
             pendingFoyerRestart = true;
         }
 

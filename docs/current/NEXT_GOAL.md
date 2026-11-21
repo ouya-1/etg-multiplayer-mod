@@ -2,7 +2,7 @@
 
 ## 当前目标
 
-当前[关卡流程复审](level-flow-review-20261121.md)：#1370/PR1371修Rush原版离场，前厅407/楼层300；compat334。继续核普通巫妖客机悖论解锁；鼠锁恢复/Coop完成缺证，教程政策待定。旧FAIL/清理BLOCKED保，未实机、整体未完。
+当前[关卡流程复审](level-flow-review-20261121.md)：PR1371修Rush原版离场；PR1373修巫妖客机悖论解锁/回厅顺序，compat335。继续核故障箱客机入口、鼠锁恢复、Coop完成；教程待裁定。旧FAIL/BLOCKED保，未实机、整体未完。
 
 [玩家反馈](player-eight-feedback-audit-20261121.md)八票已PR1356及此前PR合关，compat332；协同箱2/3，549源/836项离线过。丢弃未定因，旧失败/清理BLOCKED保，实机未验。
 
