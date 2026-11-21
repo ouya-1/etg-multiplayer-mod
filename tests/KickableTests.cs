@@ -12,6 +12,9 @@ namespace UnityEngine
         public Vector2(float a, float b) { x = a; y = b; }
         public static Vector2 zero { get { return new Vector2(); } }
         public float sqrMagnitude { get { return x*x + y*y; } }
+        public float magnitude { get { return (float)Math.Sqrt(sqrMagnitude); } }
+        public Vector2 normalized { get { return magnitude == 0 ? zero : new Vector2(x/magnitude,y/magnitude); } }
+        public static Vector2 operator *(Vector2 value,float scale) { return new Vector2(value.x*scale,value.y*scale); }
         public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x-b.x,a.y-b.y); }
         public static Vector2 operator -(Vector2 value) { return new Vector2(-value.x,-value.y); }
         public static explicit operator Vector3(Vector2 v) { return new Vector3(v.x,v.y,0); }
@@ -37,11 +40,19 @@ namespace UnityEngine
         public GameObject gameObject=new GameObject();
         public MinorBreakable minor;
         public SpeculativeRigidbody specRigidbody;
+        public bool enabled=true;
+        public Renderer renderer=new Renderer();
         public int GetInstanceID() { return instance; }
-        public T GetComponent<T>() where T:class { return minor as T; }
+        public T GetComponent<T>() where T:class
+        { return this is SpeculativeRigidbody && typeof(T)==typeof(Projectile) ? ((SpeculativeRigidbody)this).projectile as T : minor as T; }
     }
+    public class Renderer { public bool isVisible=true; }
     public static class Time { public static float unscaledTime; }
-    public static class Mathf { public static float Sign(float value) { return value >= 0 ? 1 : -1; } }
+    public static class Mathf
+    {
+        public static float Sign(float value) { return value >= 0 ? 1 : -1; }
+        public static float Min(float first,float second) { return Math.Min(first,second); }
+    }
 }
 namespace Dungeonator
 {
@@ -83,13 +94,26 @@ public static class BraveMathCollege
 }
 public class SpeculativeRigidbody:Component
 {
-    public object projectile;
+    public Projectile projectile;
+    public object gameActor;
+    public MinorBreakable minorBreakable { get { return minor; } }
+    public delegate void OnPreRigidbodyCollisionDelegate(SpeculativeRigidbody own,PixelCollider ownCollider,SpeculativeRigidbody other,PixelCollider otherCollider);
+    public OnPreRigidbodyCollisionDelegate OnPreRigidbodyCollision;
     public Vector2 Velocity,UnitCenter;
     public int Reinitializations;
     public void Reinitialize() { Reinitializations++; }
 }
 public partial class PixelCollider { }
-public static class PhysicsEngine { public static bool SkipCollision; }
+public static partial class PhysicsEngine { public static bool SkipCollision; public static object PendingCastResult; }
+public static class LinearCastResult
+{
+    public static class Pool { public static void Free(ref object result) { result=null; } }
+}
+public class Projectile
+{
+    public object Owner;
+    public static explicit operator bool(Projectile projectile) { return projectile!=null; }
+}
 public class CollisionData
 {
     public enum CollisionType { Rigidbody, TileMap }
@@ -123,8 +147,11 @@ public class Animator
     public tk2dSpriteAnimation Library;
     public void Stop() { Stops++; }
 }
-public class MinorBreakable:Component
+public partial class MinorBreakable:Component
 {
+    public bool OnlyBrokenByCode,OnlyBreaksOnScreen,onlyVulnerableToGunfire,OnlyPlayerProjectilesCanBreak;
+    public bool isInvulnerableToGameActors,isImpermeableToGameActors,stopsBullets;
+    private bool m_isBroken { get { return IsBroken; } }
     public bool IsBroken,goopsOnBreak=true,canSpawnFairy=true,FailBreak;
     public bool destroyOnBreak=true,makeParallelOnBreak=true,explodesOnBreak=true;
     public string breakAnimName="red_barrel_explode_idle",BrokenAnimation;
@@ -139,7 +166,7 @@ public class PlayerController
     public HealthHaver healthHaver=new HealthHaver();
     public SpeculativeRigidbody specRigidbody=new SpeculativeRigidbody();
     public Vector2 CenterPosition;
-    public bool IsGhost,IsInputOverridden,IsFalling;
+    public bool IsGhost,IsInputOverridden,IsFalling,IsEthereal;
 }
 public class GameManager
 {
@@ -156,7 +183,7 @@ public partial class KickableObject:Component
 {
     public int Stops;
     private void OnPlayerCollision(CollisionData collision) { }
-    public bool enabled=true,ThrowKick;
+    public bool ThrowKick;
     public int Kicks,Deregistrations,LastQuadrant;
     public Sprite sprite=new Sprite();
     public Animator spriteAnimator=new Animator();

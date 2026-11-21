@@ -13,7 +13,7 @@ public partial class PixelCollider
     public CollisionLayer CollisionLayer;
     public PixelColliderGeneration ColliderGenerationMode;
     public int CollisionLayerIgnoreOverride,CollisionLayerCollidableOverride;
-    public bool Enabled=true,IsTileCollider;
+    public bool Enabled=true,IsTileCollider,IsTrigger;
     private List<PixelCollider> m_frameSpecificCollisionExceptions=new List<PixelCollider>();
 }
 namespace EtgMultiplayer

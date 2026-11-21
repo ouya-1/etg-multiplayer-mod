@@ -1,5 +1,5 @@
 param([ValidateSet('None','ClientKick','Identity','Range','Scope','World','Supersession','BreakPosition','BreakGoop','GenericBreakPosition','ReplayBudget',
-    'PendingAck','QueueDispatch','QueueEpoch','QueueFloor','QueueGeneration','StaleLedger','Reserved','BreakSelection','BreakSafe','BreakCachedFrame','RemoteSafeBreak','RemoteBodyMask')]
+    'PendingAck','QueueDispatch','QueueEpoch','QueueFloor','QueueGeneration','StaleLedger','Reserved','BreakSelection','BreakSafe','BreakCachedFrame','RemoteSafeBreak','RemoteBodyMask','RemoteMinorPreCollision')]
     [string]$Mutation='None',
     [string]$NativeRoot='C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled')
 $ErrorActionPreference='Stop'
@@ -70,6 +70,7 @@ switch($Mutation) {
     BreakCachedFrame { $from='binding.minor.IsBroken && binding.item.sprite.hasOffScreenCachedUpdate';$to='false';$expected='FAIL: offscreen terminal captures native cached break frame' }
     Reserved { $from='|| packet[27] != 0 || BitConverter.ToUInt32(packet, 36) != 0';$to='';$expected='FAIL: invalid state field 27' }
     RemoteSafeBreak { $from='__instance.RollingDestroysSafely && (peer.remoteGunState & 8) != 0';$to='false';$expected='FAIL: remote roll selects native safe break semantics' }
+    RemoteMinorPreCollision { $from='|| !plugin.IsRemoteTargetBody(otherRigidbody)) return true;';$to='|| true) return true;';$expected='FAIL: remote proxy cannot break non-barrel in either native callback order: remoteFirst=True' }
     RemoteBodyMask { $from='~CollisionMask.LayerToMask('; $to='~CollisionMask.LayerToMask('; $expected='FAIL: native layer matrix limits remote ground to barrel obstacle layers: LowObstacle' }
 }
 if($Mutation -ne 'None' -and $Mutation -ne 'RemoteBodyMask') {
@@ -87,18 +88,25 @@ $exe=Join-Path $out 'kickable.exe'
 $native=[IO.File]::ReadAllText((Join-Path $NativeRoot 'KickableObject.cs'))
 $collision=[regex]::Match($native,'(?ms)^\tprivate void OnCollision\(CollisionData collision\)\r?\n\t\{.*?^\t\}')
 if(-not $collision.Success) { throw 'Missing native barrel collision method' }
-[IO.File]::WriteAllText((Join-Path $out 'NativeCollision.cs'),('using UnityEngine; public partial class KickableObject {'+$collision.Value+'}'))
+$nativeMinor=[IO.File]::ReadAllText((Join-Path $NativeRoot 'MinorBreakable.cs'))
+$minorPre=[regex]::Match($nativeMinor,'(?ms)^\tprivate void OnPreCollision\(.*?^\t\}')
+$nativePhysics=[IO.File]::ReadAllText((Join-Path $NativeRoot 'PhysicsEngine.cs'))
+$dispatch=[regex]::Match($nativePhysics,'(?ms)^\t{5}SkipCollision = false;\r?\n\t{5}PendingCastResult = result;.*?^\t{5}if \(SkipCollision\)\r?\n\t{5}\{.*?^\t{5}\}')
+if(-not $minorPre.Success -or -not $dispatch.Success) { throw 'Missing native minor/physics pre collision path' }
+$nativeSource='using UnityEngine; public partial class KickableObject {'+$collision.Value+'} public partial class MinorBreakable {'+$minorPre.Value+'} public static partial class PhysicsEngine { public static object RunNativePreCollision(SpeculativeRigidbody rigidbody,PixelCollider collider,SpeculativeRigidbody speculativeRigidbody,PixelCollider otherCollider) { object result=new object();'+$dispatch.Value+'return result; }}'
+[IO.File]::WriteAllText((Join-Path $out 'NativeCollision.cs'),$nativeSource)
 $targets=[IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerTargets.cs'))
 if($Mutation -eq 'RemoteBodyMask') {
     $targets=[regex]::Replace($targets,'~CollisionMask.LayerToMask\(\s*CollisionLayer.LowObstacle, CollisionLayer.HighObstacle\)','int.MaxValue')
 }
 $ground=[regex]::Match($targets,'body.PixelColliders.Add\((new PixelCollider \{.*?\})\);',[Text.RegularExpressions.RegexOptions]::Singleline)
 $eligible=[regex]::Match($targets,'(?ms)^        private bool IsRemoteTargetEligible\(.*?^        \}')
-if(-not $ground.Success -or -not $eligible.Success) { throw 'Missing remote collision construction/eligibility.' }
+$targetBody=[regex]::Match($targets,'(?ms)^        private bool IsRemoteTargetBody\(.*?^        \}')
+if(-not $ground.Success -or -not $eligible.Success -or -not $targetBody.Success) { throw 'Missing remote collision construction/eligibility.' }
 $nativePixels=[IO.File]::ReadAllText((Join-Path $NativeRoot 'PixelCollider.cs'))
 $pairing=[regex]::Match($nativePixels,'(?ms)^\tpublic bool CanCollideWith\(PixelCollider otherCollider.*?^\t\}')
 if(-not $pairing.Success) { throw 'Missing native pixel collider pairing.' }
-$targetSource='using System;using UnityEngine;public partial class PixelCollider {'+$pairing.Value+'} namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private static PixelCollider NewRemoteGroundCollider() { return '+$ground.Groups[1].Value+'; }'+$eligible.Value+'}}'
+$targetSource='using System;using UnityEngine;public partial class PixelCollider {'+$pairing.Value+'} namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private static PixelCollider NewRemoteGroundCollider() { return '+$ground.Groups[1].Value+'; }'+$eligible.Value+$targetBody.Value+'}}'
 [IO.File]::WriteAllText((Join-Path $out 'TargetCollision.cs'),$targetSource)
 foreach($file in @('CollisionLayer.cs','CollisionLayerMatrix.cs')) { Copy-Item -LiteralPath (Join-Path $NativeRoot $file) -Destination (Join-Path $out $file) }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'KickableTargetCollisionTests.cs') -Destination (Join-Path $inputs 'KickableTargetCollisionTests.cs')

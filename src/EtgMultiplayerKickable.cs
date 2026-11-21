@@ -54,6 +54,20 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "KickableDirectionPrefix"));
             harmony.Patch(AccessTools.Method(typeof(KickableObject), "OnPlayerCollision"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "KickablePlayerCollisionPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(MinorBreakable), "OnPreCollision"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RemoteKickableMinorCollisionPrefix"));
+        }
+
+        public static bool RemoteKickableMinorCollisionPrefix(MinorBreakable __instance,
+            SpeculativeRigidbody otherRigidbody)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient
+                || !plugin.IsRemoteTargetBody(otherRigidbody)) return true;
+            KickableBinding binding = FindKickable(__instance);
+            if (binding != null && !binding.minor.IsBroken) return true;
+            PhysicsEngine.SkipCollision = true;
+            return false;
         }
 
         private void RemoteKickablePreCollision(SpeculativeRigidbody body, PixelCollider own,
