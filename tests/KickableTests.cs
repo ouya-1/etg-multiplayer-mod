@@ -12,7 +12,11 @@ namespace UnityEngine
         public Vector2(float a, float b) { x = a; y = b; }
         public static Vector2 zero { get { return new Vector2(); } }
         public float sqrMagnitude { get { return x*x + y*y; } }
+        public float magnitude { get { return (float)Math.Sqrt(sqrMagnitude); } }
+        public Vector2 normalized { get { return magnitude == 0 ? zero : new Vector2(x/magnitude,y/magnitude); } }
+        public static Vector2 operator *(Vector2 value,float scale) { return new Vector2(value.x*scale,value.y*scale); }
         public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x-b.x,a.y-b.y); }
+        public static Vector2 operator -(Vector2 value) { return new Vector2(-value.x,-value.y); }
         public static explicit operator Vector3(Vector2 v) { return new Vector3(v.x,v.y,0); }
         public static explicit operator Vector2(Vector3 v) { return new Vector2(v.x,v.y); }
     }
@@ -35,10 +39,20 @@ namespace UnityEngine
         public Transform transform=new Transform();
         public GameObject gameObject=new GameObject();
         public MinorBreakable minor;
+        public SpeculativeRigidbody specRigidbody;
+        public bool enabled=true;
+        public Renderer renderer=new Renderer();
         public int GetInstanceID() { return instance; }
-        public T GetComponent<T>() where T:class { return minor as T; }
+        public T GetComponent<T>() where T:class
+        { return this is SpeculativeRigidbody && typeof(T)==typeof(Projectile) ? ((SpeculativeRigidbody)this).projectile as T : minor as T; }
     }
+    public class Renderer { public bool isVisible=true; }
     public static class Time { public static float unscaledTime; }
+    public static class Mathf
+    {
+        public static float Sign(float value) { return value >= 0 ? 1 : -1; }
+        public static float Min(float first,float second) { return Math.Min(first,second); }
+    }
 }
 namespace Dungeonator
 {
@@ -56,7 +70,7 @@ namespace HarmonyLib
     public static class AccessTools
     {
         public static MethodInfo Method(Type type,string name)
-        { return type.GetMethod(name,BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance|BindingFlags.Static); }
+        { foreach(var method in type.GetMethods(BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance|BindingFlags.Static)) if(method.Name==name)return method;return null; }
     }
     public class HarmonyMethod { public HarmonyMethod(Type type,string name) { } }
     public class Harmony
@@ -73,15 +87,39 @@ public struct IntVector2
 }
 public static class BraveMathCollege
 {
+    public static float ActualSign(float value) { return Math.Sign(value); }
     public static int Calls;
     public static int VectorToQuadrant(Vector2 v)
     { Calls++; return Math.Abs(v.x)>Math.Abs(v.y)?(v.x>0?1:3):(v.y>0?0:2); }
 }
-public class SpeculativeRigidbody
+public class SpeculativeRigidbody:Component
 {
+    public Projectile projectile;
+    public object gameActor;
+    public MinorBreakable minorBreakable { get { return minor; } }
+    public delegate void OnPreRigidbodyCollisionDelegate(SpeculativeRigidbody own,PixelCollider ownCollider,SpeculativeRigidbody other,PixelCollider otherCollider);
+    public OnPreRigidbodyCollisionDelegate OnPreRigidbodyCollision;
     public Vector2 Velocity,UnitCenter;
     public int Reinitializations;
     public void Reinitialize() { Reinitializations++; }
+}
+public partial class PixelCollider { }
+public static partial class PhysicsEngine { public static bool SkipCollision; public static object PendingCastResult; }
+public static class LinearCastResult
+{
+    public static class Pool { public static void Free(ref object result) { result=null; } }
+}
+public class Projectile
+{
+    public object Owner;
+    public static explicit operator bool(Projectile projectile) { return projectile!=null; }
+}
+public class CollisionData
+{
+    public enum CollisionType { Rigidbody, TileMap }
+    public CollisionType collisionType;
+    public SpeculativeRigidbody OtherRigidbody;
+    public Vector2 Normal, Contact;
 }
 public class SpriteCollection { public object[] spriteDefinitions=new object[600]; }
 public class Sprite
@@ -109,14 +147,18 @@ public class Animator
     public tk2dSpriteAnimation Library;
     public void Stop() { Stops++; }
 }
-public class MinorBreakable:Component
+public partial class MinorBreakable:Component
 {
+    public bool OnlyBrokenByCode,OnlyBreaksOnScreen,onlyVulnerableToGunfire,OnlyPlayerProjectilesCanBreak;
+    public bool isInvulnerableToGameActors,isImpermeableToGameActors,stopsBullets;
+    private bool m_isBroken { get { return IsBroken; } }
     public bool IsBroken,goopsOnBreak=true,canSpawnFairy=true,FailBreak;
     public bool destroyOnBreak=true,makeParallelOnBreak=true,explodesOnBreak=true;
     public string breakAnimName="red_barrel_explode_idle",BrokenAnimation;
     public int BreakCalls;
     public Vector3 BrokenAt;
     public void Break() { BreakCalls++; if(FailBreak)return; IsBroken=true;BrokenAt=transform.position;BrokenAnimation=breakAnimName; }
+    public void Break(Vector2 direction) { Break(); }
 }
 public class HealthHaver { public bool IsDead; }
 public class PlayerController
@@ -124,7 +166,7 @@ public class PlayerController
     public HealthHaver healthHaver=new HealthHaver();
     public SpeculativeRigidbody specRigidbody=new SpeculativeRigidbody();
     public Vector2 CenterPosition;
-    public bool IsGhost,IsInputOverridden,IsFalling;
+    public bool IsGhost,IsInputOverridden,IsFalling,IsEthereal;
 }
 public class GameManager
 {
@@ -137,11 +179,12 @@ public static class NativeRoomLookup
     public static RoomHandler Room=new RoomHandler(),Other=new RoomHandler();
     public static RoomHandler GetAbsoluteRoom(this Vector3 position) { return position.x>100?Other:Room; }
 }
-public class KickableObject:Component
+public partial class KickableObject:Component
 {
-    public bool enabled=true,ThrowKick;
+    public int Stops;
+    private void OnPlayerCollision(CollisionData collision) { }
+    public bool ThrowKick;
     public int Kicks,Deregistrations,LastQuadrant;
-    public SpeculativeRigidbody specRigidbody=new SpeculativeRigidbody();
     public Sprite sprite=new Sprite();
     public Animator spriteAnimator=new Animator();
     public GameObject timerVFX;
@@ -150,7 +193,8 @@ public class KickableObject:Component
     public string[] impactAnimations={"red_barrel_explode_north","red_barrel_explode_right","red_barrel_explode_south","red_barrel_explode_left"};
     public KickableObject()
     {
-        minor=new MinorBreakable();minor.transform=transform;
+        specRigidbody=new SpeculativeRigidbody();
+        minor=new MinorBreakable();minor.transform=transform;specRigidbody.minor=minor;
         var clips=new List<tk2dSpriteAnimationClip>();
         string[] names={"red_barrel_explode_right","red_barrel_explode_left","red_barrel_explode_north","red_barrel_explode_south","red_barrel_explode_idle","red_barrel_break"};
         int[][] sprites={new[]{339,354},new[]{339,354},new[]{320,345},new[]{320,345},new[]{359,361},new[]{360}};
@@ -166,6 +210,7 @@ public class KickableObject:Component
     public void ForceDeregister() { Deregistrations++;NativeRoomLookup.Room.registered.Remove(this);RoomHandler.unassignedInteractableObjects.Remove(this); }
     public void Start() { }
     public void StopRolling() { specRigidbody.Velocity=Vector2.zero; }
+    public void StopRolling(bool bounceBack) { Stops++;StopRolling();EtgMultiplayer.EtgMultiplayerPlugin.KickableMotionPostfix(this); }
     public void Interact(PlayerController p)
     {
         if(!EtgMultiplayer.EtgMultiplayerPlugin.KickableInteractPrefix(this,p))return;
@@ -229,12 +274,18 @@ namespace EtgMultiplayer
         private struct PeerHandle { }
         private sealed class Peer
         {
+            public byte remoteGunState;
+            public bool hasPos=true;
+            public int floor=1;
+            public float lastPacketTime;
             public Guid participantId;
             public int assignedSlot=1,environmentInFlight;
             public uint connectionGeneration=1;
             public PeerHandle handle;
             public EnvironmentTransactionLedger environmentLedger=new EnvironmentTransactionLedger();
         }
+        private readonly Dictionary<int, SpeculativeRigidbody> remoteTargetBodies=new Dictionary<int, SpeculativeRigidbody>();
+        private readonly Dictionary<int, Peer> remotePlayers=new Dictionary<int, Peer>();
         // QUEUE_SOURCE
         // MINOR_REPLAY_SOURCE
         private byte ApplyFireplaceRequest(byte[] packet,int slot,bool waitForPosition = false) { throw new Exception("wrong fireplace dispatcher"); }
@@ -577,7 +628,7 @@ namespace EtgMultiplayer
         }
         public static int Main()
         {
-            try { FuseTests();WireTests();RuntimeTests();BreakAnimationTests();QueueTests();Console.WriteLine("PASS kickable checks="+checks);return 0; }
+            try { RemoteCollisionTests();FuseTests();WireTests();RuntimeTests();BreakAnimationTests();QueueTests();Console.WriteLine("PASS kickable checks="+checks);return 0; }
             catch(Exception e) { Console.WriteLine(e.Message);return 1; }
         }
     }

@@ -163,6 +163,13 @@ namespace EtgMultiplayer
                     hitbox.ColliderGenerationMode = PixelCollider.PixelColliderGeneration.Manual;
                     hitbox.CollisionLayerIgnoreOverride = int.MaxValue;
                     body.PixelColliders.Add(hitbox);
+                    body.PixelColliders.Add(new PixelCollider {
+                        CollisionLayer = CollisionLayer.PlayerCollider,
+                        ColliderGenerationMode = PixelCollider.PixelColliderGeneration.Manual,
+                        CollisionLayerIgnoreOverride = ~CollisionMask.LayerToMask(
+                            CollisionLayer.LowObstacle, CollisionLayer.HighObstacle)
+                    });
+                    body.OnPreRigidbodyCollision += RemoteKickablePreCollision;
                     remoteTargetBodies[entry.Key] = body;
                 }
                 PixelCollider collider = body.PrimaryPixelCollider;
@@ -176,6 +183,12 @@ namespace EtgMultiplayer
                 collider.ManualOffsetY = y;
                 collider.ManualWidth = width;
                 collider.ManualHeight = height;
+                PixelCollider ground = body.PixelColliders[1];
+                ground.ManualOffsetX = x;
+                ground.ManualOffsetY = y;
+                ground.ManualWidth = width;
+                ground.ManualHeight = height;
+                ground.Enabled = (vitals.flags & 2) == 0;
                 body.transform.position = entry.Value.netPos;
                 body.Initialize();
                 if (resized) body.ForceRegenerate();
