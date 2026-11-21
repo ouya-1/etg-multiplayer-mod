@@ -122,7 +122,6 @@ namespace EtgMultiplayer
         private float settlementSendTimer;
         private float finalReadySendTimer;
         private byte[] finalSettlementPacket;
-        private Vector2 settlementScroll;
         // ---- R12（计划 14.4）结算视图：view-model 只在一组输入变化时重建 ----
         // 输入 = 冻结表 revision/是否已冻结、页签、排序键与方向、选中的玩家、窗口宽度档、
         // 名字表版本、完整性标志、历史参与者与世界未归属量。读数与字符串都在重建时算一次，
@@ -876,12 +875,8 @@ namespace EtgMultiplayer
         private GUIStyle settlementHeadStyle;
         private GUIStyle settlementCellStyle;
         private GUIStyle settlementNameStyle;
-        // §11.95 的换行反例：明细行折行压到表格上。这两项就是量它的尺子——本帧真正画出来的明细行
-        // 有多宽（真实 GUIStyle.CalcSize），以及面板可用宽度；样式是不是真的单行裁剪。测试只读
-        // 这三项，不需要在测试树里引用 UnityEngine.IMGUIModule。
+        // 保留旧style夹具直接检查的单行裁剪状态；团队页使用UiTheme，不消费此字段。
         private bool settlementPanelTextWrapFree;
-        private float settlementDetailLineWidth = -1f;
-        private float settlementAvailableWidth = -1f;
 
         private bool RosterAllDead()
         {
@@ -1555,7 +1550,6 @@ namespace EtgMultiplayer
             settlementIdentities.Clear();
             finalReadyVitals.Clear();
             settlementAcknowledged.Clear();
-            settlementScroll = Vector2.zero;
             runStartUnscaled = -1f;
             settlementView = null;
             settlementTab = 0;
@@ -2232,36 +2226,10 @@ namespace EtgMultiplayer
             settlementSelectedSlot = settlementView.rows[index].slot;
         }
 
-        // 表格里每一格的文字都按真实 GUIStyle 量过一遍：被矩形切掉的最大像素数（0 = 一处都没切）。
-        // 没有这项就只能靠肉眼看截图，而"救援 1 只剩一个救"这类切口在缩略图里根本看不出来。
-        private float settlementCellOverflowPx;
-        private void SettlementMeasureCell(string text, float budget, GUIStyle style)
-        {
-            float width = style.CalcSize(new GUIContent(text)).x;
-            if (width - budget > settlementCellOverflowPx) settlementCellOverflowPx = width - budget;
-        }
-
         private static string SettlementNumber(double value)
         {
             return value < 100000d ? value.ToString("0.#", CultureInfo.InvariantCulture)
                 : value.ToString("0.##e+0", CultureInfo.InvariantCulture);
-        }
-
-        // 面板按键（计划 14.4 的"排序与恢复 slot 顺序、页签、个人明细"）：键盘命令与夹具
-        // 调的是同一组方法，所以夹具量到的就是玩家能按到的东西。
-        private void SettlementPanelKeys()
-        {
-            if (Input.GetKeyDown(KeyCode.S)) SettlementCycleSort();
-            if (Input.GetKeyDown(KeyCode.D)) SettlementToggleSortDirection();
-            if (Input.GetKeyDown(KeyCode.R)) SettlementRestoreSlotOrder();
-            if (Input.GetKeyDown(KeyCode.T)) SettlementCycleTab();
-            if (Input.GetKeyDown(KeyCode.LeftArrow)) SettlementSelectSlot(-1);
-            if (Input.GetKeyDown(KeyCode.RightArrow)) SettlementSelectSlot(1);
-            // R11（用户 2026-09-18）：**原版结算页**上的队友切换。方向键已经被上面这套自绘面板
-            // 用掉了（改键会让既有夹具与玩家的肌肉记忆一起失效），所以这里用 Q/E：
-            // 结算页开着时任一下都会被本功能吃掉，页没开时原样放行、不影响玩法。
-            if (Input.GetKeyDown(KeyCode.Q)) HandleDeathSummarySwitch(-1);
-            if (Input.GetKeyDown(KeyCode.E)) HandleDeathSummarySwitch(1);
         }
 
         // 参考图那种"每人一张卡片"的排版（用户 2026-09-18 的需求）。一张卡片里从上到下：
@@ -3195,11 +3163,5 @@ namespace EtgMultiplayer
             return;
         }
 
-        // 页签被点击之后，下一帧按新页签重建（点击发生在绘制中间，同一帧里改输入摘要会让这一帧
-        // 画的还是旧内容——所以只是把输入摘要作废，让下一帧重建一次）。
-        private void settlementEnsureViewNextFrame()
-        {
-            if (settlementView != null) settlementView.inputs = "";
-        }
     }
 }
