@@ -172,27 +172,26 @@ flow 节点按 `roomCategory` 分：`n` 普通 / `h` HUB / `b` BOSS / `r` 奖励
 
 ### 3.3 Rat's Lair（`ss_resourcefulrat`，社区「3.5」）
 
-三条入口，全部指向同一场景：
+两个地下入口通向同一场景；Mines表面活板门是地下入口A的上游，不是绕过咬痕锁的第三条直达路线：
 
 | # | 入口对象 | 位置 | 门禁 | 证据 |
 |---|---|---|---|---|
 | A | `ResourcefulRat_MinesGrate`（`SecretFloorInteractableController`，pid `-5518004536912230917`） | `ResourcefulRat_SecondSecretRoom_01`（cat 6，Mines） | `WorldLocks` 1 把 **`lockMode=1`(RESOURCEFUL_RAT)**、`UnlockAnimName=resourcefulrat_lock_open`；进入时消耗背包里的 `SpecialKeyItem`（**咬痕钥匙**，`PickupObjectId=316`） | `[资产]` `InteractableLock.cs:187-198` |
 | B | `SewersRatExit`（pid 同族） | `SewersToResourcefulRat_Room`（cat 5 SPECIAL，Oubliette） | 1 把 `lockMode=1` 的锁（同样吃咬痕钥匙） | `[资产]` |
-| C | `ResourcefulRat_MinesTrapdoor`（`ResourcefulRatMinesHiddenTrapdoor`，pid `-7215646904070512659`） | 由 `Dungeon.PlaceRatGrate()` 在 **Mines** 的随机地面生成（`Dungeonator/Dungeon.cs:433-437,1213-1217`） | ①**必须已拿到「能杀过去的子弹」**（`BLACKSMITH_BULLET_COMPLETE`，`:435`）；②`Lock` 是 `lockMode=0`(NORMAL) → 1 把钥匙；③挖：`OnNearbyExplosion`/`OnBlank` 每次 +0.25/+0.5 揭示度（上限 0.3），揭示度到 1 才 `Open()`（`ResourcefulRatMinesHiddenTrapdoor.cs:118-140,245-310`） | `[资产]`+`[源码]` |
+| C（A的上游） | `ResourcefulRat_MinesTrapdoor`（`ResourcefulRatMinesHiddenTrapdoor`，pid `-7215646904070512659`） | 由 `Dungeon.PlaceRatGrate()` 在 **Mines** 的随机地面生成（`Dungeonator/Dungeon.cs:433-437,1213-1217`） | ①生成要求`BLACKSMITH_BULLET_COMPLETE`（`:435`）；②`Lock` 是 `lockMode=0`(NORMAL) → 1 把普通钥匙；③爆炸/空包分别 +0.125/+0.5、均封顶0.3，仍需正常揭土至1才 `Open()`；打开后创建同层三房簇并设置坑落点，地下仍需A的咬痕锁（`ResourcefulRatMinesHiddenTrapdoor.cs:118-140,245-310,311-398`） | `[资产]`+`[源码]` |
 
 - 房间结构（`ResourcefulRatLair_flow`，56 节点）：`ResourcefulRat_Entrance`(cat7) →
   **`RAT_BASE` 迷宫**（`ResourcefulRatMazeSystemController`：方向序列由
   `GameManager.GetResourcefulRatSolution()` 依 **本机 deviceUniqueIdentifier 哈希**生成，6 步、无回头；
-  错 2 次传送 `RAT_FailRoom_Elevator`）→ 6 个居住房 → `ResourcefulRatRoom01`(cat3 BOSS) →
+  前两次错误各进入临时失败房；已有errors≥2后再次离开时进入 `RAT_FailRoom_Elevator` 永久失败分支（`ResourcefulRatMazeSystemController.cs:152-159`））→ 6 个居住房 → `ResourcefulRatRoom01`(cat3 BOSS) →
   `MetalGearRatRoom01`(cat3，拳击) → `baby_dragun_room_001`(cat6，`RatJailDoor` `lockMode=3` RAT_REWARD) →
   `ResourcefulRat_RewardRoom_01`(cat5，4 只 `ChestIdentifier=RAT` 的鼠箱 + 8 座固定物品台，同样吃 RAT_REWARD 锁) →
   `ResourcefulRat_DepartureSplitHallway` → 两个出口。
 - 出口（都是 cat8 EXIT）：`Rat Exit Catacombs` 内 `Elevator_Departure_Rat`（`UsesOverrideTargetFloor=1`，
   `OverrideTargetFloor=32`）→ `tt_catacombs`；`Rat Exit Forge` 内 `Elevator_Departure_Rat_Forge`（override 64）→ `tt_forge`。
   因为当前 `LevelOverrideState=RESOURCEFUL_RAT`，**不会写中途存档**（`ElevatorDepartureController.cs:315-330`）。
-- 咬痕钥匙来源：拳击阶段结束按 `Opponent.NumKeysDropped` 掉 0–4 把（`PunchoutController.cs:560-580`）；
-  另有商店逻辑按 `AMOUNT_PAID_FOR_RAT_KEY` 累计到 1000 出售（`ShopItemController.cs:58-72,320-336,505-546`）。
-  **该钥匙的确切进货表本轮没在资源里定位到** → `未定位`。
+- 咬痕钥匙316用于地下`RESOURCEFUL_RAT`锁，商店按 `AMOUNT_PAID_FOR_RAT_KEY` 累计到1000出售（`ShopItemController.cs:58-72,320-336,505-546`）；确切进货表资源仍未定位。
+- 拳击结束按 `Opponent.NumKeysDropped` 最多掉6把**鼠奖励钥匙727**（`PunchoutController.cs:560-585`、`GlobalItemIds.cs:49`），增加 `ResourcefulRatKeys`、用于`RAT_REWARD`门/鼠箱；不是咬痕钥匙，不能用来替代入口钥匙。
 
 ### 3.4 R&G Dept.（`tt_nakatomi`，用户举例的「膛室 4.5」）
 
@@ -304,7 +303,7 @@ flow 节点按 `roomCategory` 分：`n` 普通 / `h` HUB / `b` BOSS / `r` 奖励
 |---|---|---|---|
 | 教程 | Breach 下方拱门 `Foyer_Archway_Lower_Left`（`FoyerGungeonDoor LoadsCustomLevel=1, LevelNameToLoad=tt_tutorial`） | `tt_tutorial`；**合作模式下该门直接 `return`（进不去）**（`FoyerGungeonDoor.cs:26-31`） | `[资产]`+`[源码]` |
 | 教程离开 | `Tutorial Exit` 的 `Elevator_Departure_Tutorial`（`ReturnToFoyerWithNewInstance=1`） | `DelayedReturnToFoyer` | `[资产]` |
-| 6.1 Glitch Chest | 箱子初始化：Castle/Gungeon/Mines 且 `NUMBER_ATTEMPTS>10` 且 `BOSSKILLED_BEHOLSTER` 且非教程，`Random.value<0.001`；或 `ForceGlitchChest` | 开箱时 `InjectedFlowPath="Core Game Flows/Secret_DoubleBeholster_Flow"` + `DelayedLoadNextLevel` → **同层重生成成双 Beholster 路线** | `Chest.cs:647-650,1111-1124` `[源码]`；flow `Secret_DoubleBeholster_Flow`(4 节点) `[资产]` |
+| 6.1 Glitch Chest | 箱子初始化：Castle/Gungeon/Mines 且 `NUMBER_ATTEMPTS>10` 且 `BOSSKILLED_BEHOLSTER` 且非教程，`Random.value<0.001`；或 `ForceGlitchChest` | 开箱时 `InjectedFlowPath="Core Game Flows/Secret_DoubleBeholster_Flow"` + `DelayedLoadNextLevel` → **正常推进下一层游标并使用双 Beholster 布局**，没有回退为同层重生成 | `Chest.cs:647-650,1111-1124`、`GameManager.cs:1986` `[源码]`；flow `Secret_DoubleBeholster_Flow`(4 节点) `[资产]` |
 | 6.2 Teleporter Prototype | item449实际字段Next/Eye/Special/Boss/Secret分别1%/1%/10%/5%/1%；一次Random按else-if顺序判断 | Next区间在Forge/Hell无动作；Eye需非战斗，否则落Special；Boss阈值0.17在隐藏阈值0.13之前，故现配置隐藏路线不可达。目标不存在不重抽。DOUBLE_TELEPORTERS在Eye/Special/Boss分支按原DidDamage减少冷却 | `TeleporterPrototypeItem.cs:97-213`及实际PickupObjectDatabase[449] `[源码]`+`[资产复核]`；[只读字段结果](evidence-flow1063-20261115/assets-r1.json)，更正初版仅源码推断的“1%隐藏入口” |
 | 6.3 Clone | `ExtraLifeItem(CLONE)` 死亡触发 | 满血复活，`SetNextLevelIndex(1 (+LastShortcutFloorLoaded))`，重开本局第 1 层（合作会把幽灵队友拉回） | `PlayerController.cs:3892-3975` `[源码]` |
 | 6.4 Quick Restart | 死亡页 Space | 清中途存档，`nextLevelIndex=1 (+LastShortcutFloorLoaded)`；BOSSRUSH 直接回第 1 层；**SUPERBOSSRUSH 按钮被禁** | `GameManager.cs:1187-1263`、`AmmonomiconDeathPageController.cs:628-645` `[源码]` |

@@ -2,7 +2,9 @@
 
 ## 当前目标
 
-当前[玩家反馈](player-eight-feedback-audit-20261121.md)：#1355协同箱出生同步已PR1356合关，compat332/wire255；独核/549源编译、13场景836项与9负控通过，2/3，实机未验。此前七项已PR1347–1351/1353/1354合关。丢弃仍待具体道具、主客身份与操作方式。冻结镜像冻碎、Meduzi特殊资源、旧夹具缺依赖/失败及清理BLOCKED保留。
+当前[关卡流程复审](level-flow-review-20261121.md)：#1357修客机胜利前清演出/暂停/旧图鉴交接，#1358修结果页重开及无效模式收费；候选验证中，未合入、未实机。继续特殊坑、鼠特殊锁、通用终局及Guide/Convict时机，整体审计未完。
+
+[玩家反馈](player-eight-feedback-audit-20261121.md)八票已PR1356及此前PR合关，compat332；协同箱2/3，549源/836项离线过。丢弃未定因，旧失败/清理BLOCKED保，实机未验。
 
 最近发行仍v0.330.0，Release13/PR1340/#1339，compat330/wire255；[说明](RELEASE-v0.330.0.md)。正式271不变。当前候选与未验边界见专题，不把上一Release当此次反馈已修。
 
@@ -10,9 +12,7 @@
 
 [开放票复核](open-issue-review-20261120.md)原39票保留；[五项反馈](player-five-sync-audit-20261119.md)与[丢弃共享](player-drop-sharing-audit-20261117.md)旧PR已合，实机缺证、存心2/3、撤回UNKNOWN、原生入坑及清理BLOCKED保留。
 
-[武器](weapon-special-projectile-audit-20261115.md)：连线/LifeOrb/390/601/618已合；1131/1138各0/3、1144为3/4、667为2/4保留。完整反射/黑洞、旧失败及清理阻断不改。
-
-[NPC](npc-interaction-audit-20261115.md)：医生本人、Lost与Synergrace服务恢复未完成；原商店0/4等边界保留。[流程](multiplayer-flow-audit-20261115.md)：已合菜单/换房/Steam/枪魂等源码；枪魂0/4与1/3、五FAIL/旧252/49/广播19/2保，跨接力未支持。CJ17/HCP16，旧无水位不追溯。全量与实机未验。
+[武器](weapon-special-projectile-audit-20261115.md)：1131/1138各0/3、1144为3/4、667为2/4；[NPC](npc-interaction-audit-20261115.md)医生/Lost/Synergrace恢复未完、商店0/4。[旧流程](multiplayer-flow-audit-20261115.md)枪魂0/4、1134为1/3、五FAIL/旧252/49/广播19/2保，跨接力未支持；CJ17/HCP16。旧失败/缺证不改。
 
 ## 开场只读这些
 

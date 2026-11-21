@@ -1,0 +1,19 @@
+{
+  "issue": 1011,
+  "sourceHead": "ecca64756d3418e2242fcdb7df528c2525ec7d9b",
+  "sourceDirectory": "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-level-flow-audit-20261121\\src",
+  "sourceMode": "CURRENT_WORKTREE",
+  "negativeControl": "warp-loading-reset",
+  "scope": "Actual prefix, complete frame consumer, client native-page opener and wire codecs; game objects, visual work, settlement request and network are stand-ins",
+  "native": false,
+  "window": "NOT_USED",
+  "compileExit": 0,
+  "testExit": 1,
+  "checks": 36,
+  "failures": 2,
+  "failedCases": [
+    "FAIL discarded Warp during loading releases the control allowance",
+    "FAIL discarded Warp cannot admit a later local victory"
+  ],
+  "cleanup": "REMOVED_EXECUTABLE_AND_GENERATED_SOURCES"
+}
