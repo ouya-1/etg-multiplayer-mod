@@ -3,12 +3,11 @@ param(
     [string]$BaselineRevision = '',
     [switch]$ExpectRegression,
     [ValidateSet('none', 'victory-blocks-native', 'gameover-blocks-native',
-        'victory-freezes-input', 'gameover-freezes-input', 'gameover-resumes-input',
+        'victory-freezes-input', 'gameover-skips-input', 'gameover-resumes-input',
         'direct-victory-loses-page',
         'past-victory-skips-native-open',
-        'gameover-reentry-unlimited',
-        'gameover-failure-keeps-native',
-        'gameover-double-opens')]
+        'gameover-hides-custom', 'gameover-opens-native', 'gameover-double-registers',
+        'final-death-skips-handoff', 'final-victory-starts-death')]
     [string]$NegativeControl = 'none'
 )
 
@@ -42,6 +41,7 @@ foreach ($file in @('EtgMultiplayerScoreboard.cs', 'EtgMultiplayerCombat.cs', 'E
     } else { [IO.File]::ReadAllText((Join-Path $project ('src\' + $file))) }
 }
 $score = $sources['EtgMultiplayerScoreboard.cs']
+$originalScore = $score
 $combat = $sources['EtgMultiplayerCombat.cs']
 $lifecycle = $sources['EtgMultiplayerLifecycle.cs']
 $originalLifecycle = $lifecycle
@@ -59,15 +59,12 @@ elseif ($NegativeControl -eq 'victory-freezes-input') {
     $lifecycle = $lifecycle.Replace("                if (customPage)`n                {",
         "                FreezeLocalRunControls();`n                if (customPage)`n                {")
 }
-elseif ($NegativeControl -eq 'gameover-freezes-input') {
-    $needle = "            LogBoth(openedByCaller"
-    if (-not $lifecycle.Contains($needle)) { throw 'gameover freeze mutation target missing' }
-    $lifecycle = $lifecycle.Replace($needle,
-        "            FreezeLocalRunControls();`n" + $needle)
+elseif ($NegativeControl -eq 'gameover-skips-input') {
+    $lifecycle = $lifecycle.Replace("                FreezeLocalRunControls();`n                gm.PauseRaw(true);",
+        "                gm.PauseRaw(true);")
 }
 elseif ($NegativeControl -eq 'gameover-resumes-input') {
-    $lifecycle = $lifecycle.Replace("                if (gm.IsPaused) gm.ForceUnpause();",
-        "                GC.KeepAlive(gm);")
+    $lifecycle = $lifecycle.Replace("            if (plugin.gameOverRequested) return false;", "")
 }
 elseif ($NegativeControl -eq 'direct-victory-loses-page') {
     $lifecycle = $lifecycle.Replace("            bool customPage = reason == 3 || !nativeVictoryPage;",
@@ -77,23 +74,30 @@ elseif ($NegativeControl -eq 'past-victory-skips-native-open') {
     $lifecycle = $lifecycle.Replace("                AmmonomiconController controller = AmmonomiconController.ForceInstance;`n                if (controller != null) controller.OpenAmmonomicon(true, true);",
         "                AmmonomiconController controller = AmmonomiconController.ForceInstance;")
 }
-elseif ($NegativeControl -eq 'gameover-reentry-unlimited') {
-    $lifecycle = $lifecycle.Replace("            if (plugin.gameOverRequested && plugin.nativeGameOverEntryPending) return true;",
-        "            if (plugin.gameOverRequested) return true;")
+elseif ($NegativeControl -eq 'gameover-hides-custom') {
+    $lifecycle = $lifecycle.Replace("            nativeDeathPageOwnsSettlement = false;", "            nativeDeathPageOwnsSettlement = true;")
 }
-elseif ($NegativeControl -eq 'gameover-failure-keeps-native') {
-    $lifecycle = $lifecycle.Replace("                nativeDeathPageOwnsSettlement = false;`n                settlementVisible = settlementPending || settlementFinalized;`n                deathSummaryOpenReport = `"custom-fallback`";",
-        "                GC.KeepAlive(settlementPending);")
+elseif ($NegativeControl -eq 'gameover-opens-native') {
+    $lifecycle = $lifecycle.Replace("            if (plugin.gameOverRequested) return false;", "            if (plugin.gameOverRequested) return true;")
+    $lifecycle = $lifecycle.Replace("                gm.PauseRaw(true);`n                UnityEngine.Object.DontDestroyOnLoad(gm.gameObject);",
+        "                gm.DoGameOver();")
 }
-elseif ($NegativeControl -eq 'gameover-double-opens') {
-    $lifecycle = $lifecycle.Replace("            if (!StartNativeGameOverSettlement(player, false)) return;`n            GameManager gm = GameManager.Instance;",
-        "            StartNativeGameOverSettlement(player, false);`n            GameManager gm = GameManager.Instance;")
+elseif ($NegativeControl -eq 'gameover-double-registers') {
+    $lifecycle = $lifecycle.Replace("            if (gameOverRequested) return;", "")
+}
+elseif ($NegativeControl -eq 'final-death-skips-handoff') {
+    $score = $score.Replace('            if (settlementReason == 1) RequestCoopGameOver();', '')
+}
+elseif ($NegativeControl -eq 'final-victory-starts-death') {
+    $score = $score.Replace('            if (settlementReason == 1) RequestCoopGameOver();',
+        '            RequestCoopGameOver();')
 }
 if ($NegativeControl -ne 'none') {
-    if ($lifecycle -eq $originalLifecycle) {
+    if ($lifecycle -eq $originalLifecycle -and $score -eq $originalScore) {
         throw "Negative control target missing: $NegativeControl"
     }
     $sources['EtgMultiplayerLifecycle.cs'] = $lifecycle
+    $sources['EtgMultiplayerScoreboard.cs'] = $score
 }
 $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using System.Collections.Generic; using System.Globalization; using System.Text; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
@@ -107,13 +111,18 @@ $methodGroups = @{
         'CountBossRooms', 'RunDurationSeconds', 'SettlementNumber', 'BeginSettlement',
         'FinalReportsReady', 'HandleFinalStatsReady')
     'EtgMultiplayerLifecycle.cs' = @('CoopVictoryPagePrefix', 'CoopGameOverPrefix',
-        'RequestVictorySettlement', 'OpenClientPastVictoryPage', 'RequestNativeGameOver',
-        'OpenRegisteredNativeGameOver', 'StartNativeGameOverSettlement', 'HandleCoopLife', 'LifeIsDown')
+        'RequestVictorySettlement', 'OpenClientPastVictoryPage', 'HandleCoopLife', 'LifeIsDown', 'TickTeamWipeRelease')
     'EtgMultiplayerCombat.cs' = @('FreezeRoomLedger', 'WriteRunStatsRecord', 'ReadRunStatsRecord',
         'WriteRunStatsShares', 'WriteRunStatsCard', 'WriteCardText', 'ReadCardText', 'StatsShareCompare',
         'RoomShareHash', 'CloneRunStats', 'IsFinite')
     'EtgMultiplayerIdentity.cs' = @('ReadParticipantId')
     'EtgMultiplayerMod.cs' = @('BuildPacket', 'WritePacketHeader')
+}
+if ($lifecycle.Contains('private void RequestCoopGameOver()')) {
+    $methodGroups['EtgMultiplayerLifecycle.cs'] += 'RequestCoopGameOver'
+} else {
+    $methodGroups['EtgMultiplayerLifecycle.cs'] += @('RequestNativeGameOver', 'OpenRegisteredNativeGameOver', 'StartNativeGameOverSettlement')
+    $pieces.Add('private void RequestCoopGameOver() { RequestNativeGameOver(GameManager.Instance.PrimaryPlayer); }')
 }
 foreach ($file in $methodGroups.Keys) {
     foreach ($name in $methodGroups[$file]) {
@@ -131,7 +140,7 @@ foreach ($match in [regex]::Matches($score, '(?ms)^        private const [^\r\n]
 foreach ($match in [regex]::Matches($score, '(?m)^        private (?:long settlementBossesKilled|float settlementDurationSeconds = -1f);')) {
     $pieces.Add($match.Value)
 }
-foreach ($match in [regex]::Matches($sources['EtgMultiplayerLifecycle.cs'], '(?m)^        private const (?:byte Life\w+|int CoopLifeRecordSize|float RescueDuration|string CoopResultsInput) = [^;]+;')) {
+foreach ($match in [regex]::Matches($sources['EtgMultiplayerLifecycle.cs'], '(?m)^        private const (?:byte Life\w+|int CoopLifeRecordSize|float RescueDuration|float WipeHoldSeconds|string CoopResultsInput) = [^;]+;')) {
     $pieces.Add($match.Value)
 }
 $packetSize = [regex]::Matches($sources['EtgMultiplayerMod.cs'], '(?m)^        private const int PacketSize = [^;]+;')
@@ -181,7 +190,7 @@ try {
     }
     $summary = [regex]::Match(($testOutput -join "`n"), 'SETTLEMENT_CORRECTION_STATIC_CLR checks=(\d+) failures=(\d+) native=false')
     [ordered]@{
-        issues = @(438, 1006)
+        issues = @(438, 1006, 1341)
         sourceHead = $(if ($BaselineRevision) { $BaselineRevision } else { (& git -C $project rev-parse HEAD) })
         sourceMode = $(if ($BaselineRevision) { 'COMMITTED_BASELINE' } else { 'CURRENT_WORKTREE_FILES' })
         scope = 'EXTRACTED_PRODUCT_ENTRY_BEGIN_DEADLINE_READY_CORRECTION_CODEC_ACK_AND_VIEW_WITH_STUBBED_GAME_NETWORK_UI'

@@ -72,6 +72,7 @@ namespace EtgMultiplayer
         private void FreezeRoomLedger() { }
         private void LogRunStatsShares() { }
         private void EndHostCheckpoint() { }
+        private void RequestCoopGameOver() { }
         private void FreezeLocalRunControls() { frozenControls++; }
         private void BroadcastRunPacket(byte[] packet) { broadcasts++; }
         private void BroadcastCoopLife() { }

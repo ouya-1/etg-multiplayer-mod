@@ -20,6 +20,7 @@ namespace UnityEngine
         public bool destroyed;
         public int GetInstanceID() { return identity; }
         public static void Destroy(Object value) { value.destroyed = true; }
+        public static void DontDestroyOnLoad(Object target) { }
     }
     public class Component : Object
     {
@@ -307,6 +308,10 @@ namespace EtgMultiplayer
         private PlayerController recoveryProtectedPlayer;
         private bool recoverySavedPreventDamage;
         private bool nativeDeathPageOwnsSettlement, settlementPanelRetired;
+        private void BeginSettlement(byte reason) { settlementPending = true; }
+        private void CaptureSettlementPortraits() { }
+        private void CaptureRuntimeWeaponIcons() { }
+        private void FreezeLocalRunControls() { }
         private bool hostFloorLoading;
         private byte teamCloneSlot;
         private string deathSummaryOpenReport;
@@ -371,6 +376,7 @@ namespace EtgMultiplayer
         private bool LocalVitalsReady() { return sessionStarted && (IsClient ? mySlot > 0 : hosting); }
         private void LogBoth(string message) { }
         private void TickPlayerStats(float delta) { }
+        private void TickCrestOfferings(float delta) { }
         private byte CollectLocalMeterBits() { return 0; }
         private string SelfEquipText() { return "7,8"; }
         private void NotePlayerCurse(int slot, byte curse) { }

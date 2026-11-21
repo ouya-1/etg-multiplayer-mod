@@ -133,7 +133,8 @@ internal static class BossRushPaymentNativeIlTests
                     || method.DeclaringType.FullName == "HutongGames.PlayMaker.Actions.TakeConsumable"
                     || method.Name == "SetBossRushPaymentValid" || method.Name == "SendWorldPacket"
                     || method.Name == "BroadcastPacket" || method.Name == "TriggerShortcut"
-                    || method.Name.Contains("Settlement") || method.Name == "RequestNativeGameOver");
+                    || method.Name.Contains("Settlement") || method.Name == "RequestNativeGameOver"
+                    || method.Name == "RequestCoopGameOver");
             }), "candidate-prefix-has-no-direct-account-payment-network-departure-or-settlement-call-sites");
             MethodReference positionTransform = add >= 7 ? body[add - 6].Operand as MethodReference : null;
             Check(add >= 7 && body[add - 7].OpCode == OpCodes.Ldarg_0
