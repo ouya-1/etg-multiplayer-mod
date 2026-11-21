@@ -69,12 +69,14 @@ public class GameManager
     public bool IsFoyer = true, IsLoadingLevel, IsPaused, IsSelectingCharacter, IsLoadingFirstShortcutFloor;
     public GameMode CurrentGameMode;
     public int CurrentRunSeed = 2345, LastShortcutFloorLoaded, nextLevelIndex, seedInitializations, delayedLoads;
+    public int rushTargetIndex;
     public string loadedScene;
     public float loadDelay;
     public void SetNextLevelIndex(int value) { nextLevelIndex = value; }
     public void InitializeForRunWithSeed(int seed) { seedInitializations++; }
     public void DelayedLoadCustomLevel(float delay, string scene) { delayedLoads++; loadDelay = delay; loadedScene = scene; }
-    public void DelayedLoadBossrushFloor(float delay) { delayedLoads++; loadDelay = delay; loadedScene = "bossrush"; }
+    public void DelayedLoadBossrushFloor(float delay)
+    { rushTargetIndex = nextLevelIndex++; delayedLoads++; loadDelay = delay; loadedScene = "bossrush"; }
     public PlayerController PrimaryPlayer = new PlayerController();
     public GameType CurrentGameType;
     public PlayerController[] AllPlayers { get { return new[] { PrimaryPlayer }; } }
@@ -115,7 +117,8 @@ public partial class ShortcutElevatorController
     public void Configure(int selection, bool paid, bool rotating, bool departing)
     { m_selectedShortcutIndex = selection; m_bossRushValid = paid; m_isRotating = rotating; m_isDeparting = departing; }
     public void RefreshUnlocked() { DetermineAvailableShortcuts(); }
-    private void StartCoroutine(IEnumerator routine) { nativeDepartures++; routines.Enqueue(routine); }
+    public void StartCoroutine(IEnumerator routine)
+    { nativeDepartures++; if (routine.MoveNext()) routines.Enqueue(routine); }
     public void DrainDeparture()
     {
         while (routines.Count > 0)
@@ -149,7 +152,7 @@ public sealed class Foyer
     public static Foyer Instance = new Foyer();
     public static bool DoMainMenu;
     public int departures;
-    public void OnDepartedFoyer() { departures++; }
+    public void OnDepartedFoyer() { departures++; GameManager.Instance.IsFoyer = false; }
 }
 public sealed class NativeSprite { public void SetSprite(string name) { } }
 public sealed class NativeAnimator
@@ -164,7 +167,8 @@ public static class BraveTime { public static float DeltaTime = 0.3f; }
 public sealed class Pixelator
 {
     public static Pixelator Instance = new Pixelator();
-    public void FadeToBlack(float duration) { }
+    public float fadeDuration;
+    public void FadeToBlack(float duration) { fadeDuration = duration; }
 }
 public sealed class TalkDoerLite
 {
@@ -256,6 +260,7 @@ namespace EtgMultiplayer
             Time.unscaledTime = 10;
             GameManager.Instance = new GameManager();
             GameStatsManager.Instance = new GameStatsManager(); Foyer.Instance = new Foyer(); Foyer.DoMainMenu = false;
+            Pixelator.Instance = new Pixelator();
             StaticReferenceManager.AllNpcs.Clear(); TextBoxManager.notices = 0;
             GameManager.Instance.PrimaryPlayer.transform.position = new Vector2(30, 30);
             Instance.lobbyMembers = Instance.lobbyFoyerMask = (byte)((1 << members) - 1);
@@ -317,15 +322,26 @@ namespace EtgMultiplayer
                     p.lobbyHoldMask = 2;
                     Check(p.FoyerAssemblyMask() != p.lobbyMembers, "held seat cannot commit");
                     p.lobbyHoldMask = 0;
-                    p.lobbyStage = 2;
-                    p.StartSession();
-                    Check(p.startLoadTimer == -1, "native entry suppresses ordinary timer");
+                    foreach (PeerHandle handle in p.peers.Keys)
+                    {
+                        byte[] ack = new byte[24];
+                        Array.Copy(BitConverter.GetBytes(p.lobbyEpoch), 0, ack, 8, 4);
+                        Array.Copy(BitConverter.GetBytes(p.lobbyStartId), 0, ack, 12, 4);
+                        p.AcceptLobbyAck(ack, handle);
+                    }
+                    p.TickFoyerLobby(0.1f);
+                    Time.unscaledTime = p.lobbyCountdownAt;
+                    foreach (Peer peer in p.remotePlayers.Values) peer.lastPacketTime = Time.unscaledTime;
+                    p.TickFoyerLobby(0.1f);
+                    Check(p.sessionStarted && p.startLoadTimer == -1, "native entry suppresses ordinary timer");
+                    Check(p.foyerRushFrozen && elevator.nativeDepartures == 1 && GameManager.Instance.delayedLoads == 0,
+                        "shared commit starts one native elevator coroutine before load");
                     p.remotePlayers[1].netPos = new Vector2(10, 10);
                     elevator.Collide(body, floor, true);
-                    Check(elevator.nativeDepartures == 0, "missing member cannot depart after commit");
+                    Check(elevator.nativeDepartures == 1, "missing member cannot start another departure");
                     p.remotePlayers[1].netPos = new Vector2(30, 30);
                     elevator.Collide(body, floor, true);
-                    Check(elevator.nativeDepartures == 1, "shared commit permits original native collision");
+                    Check(elevator.nativeDepartures == 1, "repeat collision cannot start a second departure");
                     elevator.Collide(body, new SpeculativeRigidbody(), true);
                     Check(elevator.nativeDepartures == 1, "wrong native floor refused");
                     elevator.Collide(new SpeculativeRigidbody { player = new PlayerController() }, floor, true);
@@ -334,6 +350,11 @@ namespace EtgMultiplayer
                     elevator.Collide(body, floor, true);
                     Check(elevator.nativeDepartures == 1, "pause refuses departure");
                     GameManager.Instance.IsPaused = false;
+                    elevator.DrainDeparture();
+                    elevator.Collide(body, floor, true);
+                    Check(elevator.nativeDepartures == 1 && GameManager.Instance.delayedLoads == 1
+                        && GameManager.Instance.rushTargetIndex == 1 && GameManager.Instance.nextLevelIndex == 2,
+                        "native departure schedules only Rush floor one and preserves advanced cursor");
                     p.ResetFoyerRushEntry();
                     Check(!p.foyerRushFrozen && p.foyerRushElevator == null && p.foyerRushFloor == null
                         && !p.foyerRushSelection.HasValue, "reset clears native references and snapshot");
@@ -349,6 +370,7 @@ namespace EtgMultiplayer
             elevator.Collide(PlayerBody(), floor, false);
             Check(elevator.nativeDepartures == 1, "original native collision leaves without remote party prepare");
             p.hosting = false;
+            elevator.Configure(0, true, false, false);
             elevator.Collide(PlayerBody(), floor, true);
             Check(elevator.nativeDepartures == 2, "offline collision untouched");
             p.IsClient = true;
@@ -358,6 +380,16 @@ namespace EtgMultiplayer
                 elevator.Collide(PlayerBody(), floor, true);
             }
             Check(elevator.nativeDepartures == 2, "client cannot independently depart even with another selection");
+            {
+                p = New(1);
+                var singleElevator = new ShortcutElevatorController();
+                var singleFloor = new SpeculativeRigidbody();
+                singleElevator.Configure(0, true, false, false);
+                singleElevator.Collide(PlayerBody(), singleFloor, true);
+                p.TickFoyerLobby(0.1f); p.TickFoyerGate(0.1f);
+                Check(!p.sessionStarted && singleElevator.nativeDepartures == 0 && GameManager.Instance.delayedLoads == 0,
+                    "single hosted seat cannot commit a shared Rush departure");
+            }
             p = New(2);
             elevator.Configure(2, true, false, false);
             elevator.Collide(PlayerBody(), floor, true);
@@ -367,11 +399,15 @@ namespace EtgMultiplayer
             p.lobbyStage = 1;
             Check(!p.UseFoyerRushAssembly(), "front prepare cannot redirect to elevator");
             p.lobbyStage = 0;
+            p.foyerRushElevator = null;
+            p.foyerRushFloor = null;
+            p.foyerRushSelection = null;
             GameManager.Instance.PrimaryPlayer.transform.position = new Vector2(10, 10);
             p.remotePlayers[1].netPos = new Vector2(10, 10);
             Check(p.FoyerAssemblyMask() == 3, "leaving elevator restores front door assembly");
             p.FreezeFoyerRushEntry(); p.StartSession();
-            Check(!p.foyerRushFrozen && p.startLoadTimer == 2, "front door retains ordinary timer");
+            Check(!p.foyerRushFrozen && p.startLoadTimer == 2 && GameManager.Instance.delayedLoads == 0,
+                "front door retains ordinary timer without Rush load");
             GameManager.Instance.PrimaryPlayer.transform.position = new Vector2(30, 31);
             Check(!p.UseFoyerRushAssembly(), "local native foot position used");
             p = New(2);

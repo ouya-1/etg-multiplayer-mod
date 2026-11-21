@@ -305,11 +305,21 @@ namespace EtgMultiplayer
                 }
                 host.TickFoyerLobby(0.1f); Time.unscaledTime = host.lobbyCountdownAt;
                 foreach (Peer peer in host.remotePlayers.Values) peer.lastPacketTime = Time.unscaledTime;
-                host.TickFoyerLobby(0.1f); rush.Collide(PlayerBody(), floor, true); rush.DrainDeparture();
-                Check(GameManager.Instance.loadedScene == "bossrush"
+                host.TickFoyerLobby(0.1f);
+                Check(rush.nativeDepartures == 1 && GameManager.Instance.delayedLoads == 0
+                    && GameManager.Instance.PrimaryPlayer.CurrentInputState == PlayerInputState.NoInput
+                    && rush.Elevator.CurrentClip == "bullet_elevator_depart",
+                    "paid Rush commit begins original animation and input lock before dispatch " + selection);
+                rush.Collide(PlayerBody(), floor, true); rush.DrainDeparture();
+                Check(rush.nativeDepartures == 1 && GameManager.Instance.delayedLoads == 1
+                    && GameManager.Instance.loadedScene == "bossrush"
                     && GameManager.Instance.CurrentGameMode == (selection == 0 ? GameManager.GameMode.BOSSRUSH : GameManager.GameMode.SUPERBOSSRUSH)
-                    && !GameManager.Instance.IsLoadingFirstShortcutFloor && GameStatsManager.Instance.attempts == 0,
+                    && !GameManager.Instance.IsLoadingFirstShortcutFloor && GameStatsManager.Instance.attempts == 0
+                    && GameManager.Instance.rushTargetIndex == 1 && GameManager.Instance.loadDelay == 0.5f,
                     "paid Rush routes retain original native dispatch " + selection);
+                Check(!GameManager.Instance.IsFoyer && !rush.ElevatorFloor.enabled && Foyer.Instance.departures == 1
+                    && GameManager.Instance.PrimaryPlayer.scenePreparations == 1 && Pixelator.Instance.fadeDuration == 0.5f,
+                    "paid Rush preserves foyer departure and scene preparation " + selection);
             }
 
             host = New(2);
