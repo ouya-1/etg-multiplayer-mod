@@ -154,3 +154,7 @@ runner:29 的 control 表、:135/:185 的一次性精确 mutation 和 :311 的�
 ### 本次收口
 
 **三增量的真实方法链接成立，且 r3 已提供上述离线局部序列具名通过证据；未发现确证测试缺陷或新的产品阻断。** T2/T3/T4 不再沿用“尚无这些局部用例”的描述；其新增证据不回填到旧 revision，也不升级为完整 ClearBossState、完整原生剧情、真实网络或 Unity 实机通过。未扩大审查范围、未新增无限附加条件；未修改产品/测试，未使用 WINDOW。
+
+### 后续补读：新增 reset 负控
+
+已只读 `C:\Users\admin\AppData\Local\Temp\etgm1361-terminal-reset-r1` 的 result.json、test.log 及生成源。result 为 suite=review、negativeControl=reset-retains-final、compileExit=0、testExit=1、`EXPECTED_BUSINESS_REJECTION`；test.log 恰有一条完整、大小写精确匹配的 `FAIL Guide reset clears cached final and terminal authorization`。生成源:2469 确实仅把 Reset 中清空 finalSettlementPacket 的语句替换成空语句。该证据确认新增 cached-final 断言会拒绝此业务 mutation，不是编译失败冒充命中；属于后续新增离线负控证据，不回改旧 revision/旧结论，不证明完整原生清场或实机。
