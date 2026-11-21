@@ -1,7 +1,9 @@
 {
   "release": 14,
   "tag": "v0.335.0",
+  "tagObject": "9f3bb3fd09b35b8db6a0ddd0244dcadbbc04d420",
   "target": "4c9eb0b62f1ac5cac79da72f57ffdf231e9b5f63",
+  "targetTree": "8325bce37605376983dcbb271ec9eebb315ca87e",
   "pull": 1377,
   "merged": true,
   "draft": false,
@@ -19,11 +21,18 @@
     }
   ],
   "draftReadbacks": {
-    "create": true,
+    "afterCreate": true,
     "afterUpload": true,
     "beforeDownload": true,
-    "afterDownloadVerification": true
+    "afterDownloadVerification": true,
+    "afterPublish": false
   },
-  "publishedAfterDownloadVerify": true,
+  "downloadVerification": {
+    "verifyChecks": 443,
+    "independentChecks": "DLL/bridge same across packages, 7/22 entries"
+  },
+  "recordedMain": "030223952f513622dc2470eee0d3fa8e73724b16",
+  "publicationCommitParent": "4c9eb0b62f1ac5cac79da72f57ffdf231e9b5f63",
+  "cleanup": "CLEANUP_BLOCKED",
   "boundary": "Publication and package checks only. No deployment or native execution. No WINDOW."
 }

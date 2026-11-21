@@ -53,4 +53,6 @@ PR1377 正常合并为 `4c9eb0b62f1ac5cac79da72f57ffdf231e9b5f63`，tag `v0.335.
 
 ## 清理
 
-已提交的必要证据为本文件、`managed-build.json`、`package-build.json`、`package-verify.json`、`independent.json`、`download-verify.json`、`download-independent.json`、`publication.json`、包内四份说明和发行说明；本地正式插件、游戏资源、存档、配置及用户既有未提交文件均未触碰。临时目录只保留可复验输入；清理结果在发行结束时补充，若被执行策略拒绝则记 `CLEANUP_BLOCKED`，不绕过。
+已提交的必要证据为本文件、`managed-build.json`、`package-build.json`、`package-verify.json`、`independent.json`、`download-verify.json`、`download-independent.json`、`publication.json`、包内四份说明和发行说明；本地正式插件、游戏资源、存档、配置及用户既有未提交文件均未触碰。
+
+发行结束时盘点 8 个本轮 TEMP 目录，均在 `%TEMP%` 下、非重解析点，唯一匹配进程是当前盘点命令；未发现本轮活跃构建、下载或验证进程。随后对两个可再生的 Verify 输出尝试 `Remove-Item -Recurse`，在执行前被执行策略拒绝，未发生删除；其余包、下载、产品候选及桥输入目录也未再尝试绕过。该范围统一记 `CLEANUP_BLOCKED`，原位保留供后续手动处置，不把清理当作验收通过。Git 侧只保轻量结果，未提交 ZIP、DLL 或游戏资源。
