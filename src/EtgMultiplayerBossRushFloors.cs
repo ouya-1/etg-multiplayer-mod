@@ -44,7 +44,7 @@ namespace EtgMultiplayer
             if (floor == null || gm == null || !BossRushRoutes.ValidMode(floor.bossRushMode)) return false;
             GameLevelDefinition definition = gm.GetLevelDefinitionFromName(floor.scene);
             if (definition == null || string.IsNullOrEmpty(definition.dungeonPrefabPath)) return false;
-            if (floor.bossRushMode == 0)
+            if (BossRushRoutes.UsesOrdinaryLoader(floor.bossRushMode))
             {
                 if (gm.dungeonFloors == null || floor.nextIndex < 0 || floor.nextIndex > gm.dungeonFloors.Count) return false;
                 if (string.Equals(floor.scene, "tt_tutorial", StringComparison.Ordinal)) return floor.nextIndex == 0;
@@ -66,6 +66,9 @@ namespace EtgMultiplayer
             if (floor.bossRushMode == 0)
                 return gm.CurrentGameMode == (floor.shortcutFloor == 0 ? GameManager.GameMode.NORMAL : GameManager.GameMode.SHORTCUT)
                     && (floor.shortcutFloor == 0 || gm.LastShortcutFloorLoaded == floor.shortcutFloor);
+            if (floor.bossRushMode == BossRushRoutes.OrdinaryNormal || floor.bossRushMode == BossRushRoutes.OrdinarySuper)
+                return gm.CurrentGameMode == (floor.bossRushMode == BossRushRoutes.OrdinaryNormal
+                    ? GameManager.GameMode.BOSSRUSH : GameManager.GameMode.SUPERBOSSRUSH);
             string flow, prefab;
             if ((byte)gm.CurrentGameMode != floor.bossRushMode || definition == null
                 || !BossRushRoutes.TryResolve(floor.bossRushMode, floor.nextIndex, floor.scene, out flow, out prefab)
@@ -80,11 +83,14 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.Instance;
             GameManager.IsCoopPast = (floor.pastMode & 1) != 0;
             GameManager.IsGunslingerPast = (floor.pastMode & 2) != 0;
-            if (floor.bossRushMode == 0)
+            if (BossRushRoutes.UsesOrdinaryLoader(floor.bossRushMode))
             {
-                gm.CurrentGameMode = floor.shortcutFloor == 0 ? GameManager.GameMode.NORMAL : GameManager.GameMode.SHORTCUT;
+                gm.CurrentGameMode = floor.bossRushMode == BossRushRoutes.OrdinaryNormal ? GameManager.GameMode.BOSSRUSH
+                    : floor.bossRushMode == BossRushRoutes.OrdinarySuper ? GameManager.GameMode.SUPERBOSSRUSH
+                    : floor.shortcutFloor == 0 ? GameManager.GameMode.NORMAL : GameManager.GameMode.SHORTCUT;
                 gm.LastShortcutFloorLoaded = floor.shortcutFloor;
                 gm.IsLoadingFirstShortcutFloor = floor.firstShortcutFloor;
+                if (floor.bossRushMode != 0) gm.SetNextLevelIndex(floor.nextIndex);
                 gm.LoadCustomLevel(floor.scene);
                 return;
             }

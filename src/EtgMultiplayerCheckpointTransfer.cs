@@ -457,7 +457,7 @@ namespace EtgMultiplayer
             checkpointLoadBypass = true;
             try
             {
-                if (barrier.floor.bossRushMode != 0) InvokeNativeFloorDestination(barrier.floor);
+                if (!BossRushRoutes.UsesOrdinaryLoader(barrier.floor.bossRushMode)) InvokeNativeFloorDestination(barrier.floor);
                 else if (barrier.next) GameManager.Instance.LoadNextLevel();
                 else GameManager.Instance.LoadCustomLevel(barrier.custom);
             }

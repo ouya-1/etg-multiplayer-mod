@@ -289,7 +289,7 @@ namespace EtgMultiplayer
         private static bool ValidPastRoute(FloorDescriptor floor)
         {
             return floor.pastMode <= 3 && (floor.arkReset == 0
-                || (floor.bossRushMode == 0 && (floor.arkReset == 1 && IsPastScene(floor.scene)
+                || (BossRushRoutes.UsesOrdinaryLoader(floor.bossRushMode) && (floor.arkReset == 1 && IsPastScene(floor.scene)
                     || floor.arkReset == 2 && floor.scene == "tt_bullethell" && (floor.pastMode & 2) != 0)));
         }
 
@@ -560,6 +560,8 @@ namespace EtgMultiplayer
             floor.seed = DerivedSeed(hostSeed, floor.generation);
             floor.nextIndex = after;
             floor.scene = scene;
+            floor.bossRushMode = gm.CurrentGameMode == GameManager.GameMode.BOSSRUSH ? BossRushRoutes.OrdinaryNormal
+                : gm.CurrentGameMode == GameManager.GameMode.SUPERBOSSRUSH ? BossRushRoutes.OrdinarySuper : (byte)0;
             floor.restart = nextFloorRestartsRun;
             floor.cloneSlot = teamCloneSlot;
             floor.pastMode = (byte)((GameManager.IsCoopPast ? 1 : 0) | (GameManager.IsGunslingerPast ? 2 : 0));
@@ -1000,7 +1002,7 @@ namespace EtgMultiplayer
                 || !FloorDestinationAvailable(floor, gm) || !NativeBossRushFloorMatches(floor, gm, definition)) return false;
             // Past endings deliberately do not advance/set the client's mainline cursor.
             // All indexed routes, including Boss Rush and the tutorial reset, must agree.
-            return (floor.bossRushMode == 0 && IsPastScene(floor.scene))
+            return (BossRushRoutes.UsesOrdinaryLoader(floor.bossRushMode) && IsPastScene(floor.scene))
                 || (NativeNextFloor != null && (int)NativeNextFloor.GetValue(gm) == floor.nextIndex);
         }
 

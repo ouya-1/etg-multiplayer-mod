@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Text;
@@ -26,32 +27,56 @@ public class PlayerController
 {
     public object CurrentRoom = new object(), specRigidbody = new object();
     public bool IsFalling, inputReady = true;
+    public bool IsGhost;
+    public HealthHaver healthHaver = new HealthHaver();
     public void SetInputOverride(string value) { inputReady = false; }
 }
+public class HealthHaver { public bool IsAlive = true; }
+public static class SceneManager { public static void LoadScene(string scene) { } public static Scene GetActiveScene() { return new Scene(); } }
+public class Scene { public string name = "tt_castle"; }
+public class Pixelator { public static Pixelator Instance = new Pixelator(); public void FadeToBlack(float delay) { } }
 public partial class GameManager
 {
     public enum GameMode { NORMAL, SHORTCUT, BOSSRUSH, SUPERBOSSRUSH }
     public static GameManager Instance;
     public GameMode CurrentGameMode;
     public bool IsLoadingLevel, IsFoyer, m_loadingLevel;
+    public int LastShortcutFloorLoaded;
+    public bool IsLoadingFirstShortcutFloor;
     public PlayerController PrimaryPlayer = new PlayerController();
     public Dungeon Dungeon = new Dungeon();
     public List<GameLevelDefinition> dungeonFloors = new List<GameLevelDefinition>();
+    public List<GameLevelDefinition> customFloors = new List<GameLevelDefinition>();
     public GameLevelDefinition last = new GameLevelDefinition();
     public string calledFlow, calledPrefab, calledScene;
-    public int calls, nextIndex;
+    public int calls;
+    public int nextIndex { get { return nextLevelIndex; } }
     private int nextLevelIndex;
     public Action onLoad;
     public GameLevelDefinition GetLastLoadedLevelDefinition() { return last; }
-    public GameLevelDefinition GetLevelDefinitionFromName(string scene) { return dungeonFloors.Find(x => x.dungeonSceneName == scene); }
-    public void SetNextLevelIndex(int value) { nextIndex = nextLevelIndex = value; }
+    public static bool SKIP_FOYER, IsCoopPast, IsGunslingerPast;
+    public static bool HasInstance { get { return Instance != null; } }
+    public string InjectedLevelName, InjectedFlowPath;
+    public RunData RunData = new RunData();
+    public GameLevelDefinition GetLevelDefinitionFromName(string scene)
+    { return dungeonFloors.Find(level => level.dungeonSceneName == scene) ?? customFloors.Find(level => level.dungeonSceneName == scene); }
+    public void SetNextLevelIndex(int value) { nextLevelIndex = value; }
     public void LoadCustomFlowForDebug(string flowpath, string dungeonPrefab, string sceneName)
     { calls++; calledFlow = flowpath; calledPrefab = dungeonPrefab; calledScene = sceneName; if (onLoad != null) onLoad(); }
-    public void LoadCustomLevel(string scene) { calls++; calledFlow = null; calledScene = scene; }
-    public void LoadNextLevel() { calls++; calledFlow = null; calledScene = "next"; }
-    public void DelayedLoadBossrushFloor(float delay) { }
+    public void DelayedLoadNextLevel(float delay) { LoadNextLevel(); }
     public void LoadMainMenu() { calls++; calledFlow = calledScene = null; }
     public void NativeTarget(int target) { InstantLoadBossRushFloor(target); }
+    public void FlushAudio() { }
+    public void ClearPerLevelData() { }
+    public void StartCoroutine(IEnumerator routine) { while (routine.MoveNext()) { } }
+    public IEnumerator LoadNextLevelAsync_CR(GameLevelDefinition definition)
+    {
+        calls++; calledFlow = string.IsNullOrEmpty(InjectedFlowPath) ? null : InjectedFlowPath; InjectedFlowPath = null;
+        calledScene = definition.dungeonSceneName; calledPrefab = definition.dungeonPrefabPath;
+        last = definition; if (onLoad != null) onLoad(); IsLoadingLevel = m_loadingLevel = false;
+        yield break;
+    }
+    public IEnumerator LoadLevelByIndex(int target) { SetNextLevelIndex(target); yield break; }
 }
 namespace EtgMultiplayer
 {
@@ -79,6 +104,9 @@ namespace EtgMultiplayer
         private Guid wireSessionId, clientFloorWaitWire;
         private byte mySlot, clientFloorWaitSlot;
         private FloorDescriptor clientFloorWait;
+        private Guid runId, runBranchId;
+        private byte clientArkReset, pendingArkReset, teamCloneSlot;
+        private bool clientRecoveryApplied, localDowned;
         private float clientFloorWaitStartedAt;
         private bool clientFloorNativeWaitStarted, clientFloorWaitFailed;
         private static class Time { public static float unscaledTime = 10f, realtimeSinceStartup = 10f; }
@@ -103,6 +131,21 @@ namespace EtgMultiplayer
         private void HoldLobbyLoadInput() { }
         private void InvalidateRemoteFloorPosition() { }
         private void BeginFloorTransitionTrace(FloorDescriptor floor) { }
+        private void BeginClientFloorTiming(FloorDescriptor floor) { }
+        private void ReleaseLobbyLoadInput() { }
+        private void ResetIncomeState() { }
+        private void ClearBossRevival() { }
+        private void ClearChestRevival() { }
+        private void SetCoopChestMode(bool value) { }
+        private void ClearHeroSacrifice() { }
+        private void StartCoroutine(IEnumerator routine) { while (routine.MoveNext()) { } }
+        private IEnumerator PrepareLocalClone(int generation, byte slot) { yield break; }
+        private const int MaxPeers = 3;
+        private const string ResourcefulRatScene = "ss_resourcefulrat";
+        private const int RatSolutionBytes = 6;
+        private static bool ValidRatSolution(byte[] solution) { return solution != null && solution.Length == RatSolutionBytes; }
+        private static byte[] CaptureRatSolution() { return new byte[RatSolutionBytes]; }
+        private static void RequireRatSolution(FloorDescriptor floor) { }
         private sealed class Peer { public int assignedSlot; public Guid processIdentity; public object handle; }
         private sealed class HostCheckpointBarrier
         {
@@ -111,16 +154,15 @@ namespace EtgMultiplayer
             public string custom;
             public Guid id;
             public Dictionary<int, Peer> roster = new Dictionary<int, Peer>();
+            public Dictionary<int, CheckpointPlayer> players = new Dictionary<int, CheckpointPlayer>();
         }
         private HostCheckpointBarrier hostCheckpointBarrier;
-        private object pendingHostCheckpoint;
+        private HostCheckpoint pendingHostCheckpoint;
         private bool checkpointLoadBypass, CheckpointLocalBlocked, assemblyFails;
         private int protectionReleases, checkpointErrors;
         private Guid participantId;
         private const byte CheckpointRelease = 1, CheckpointCancel = 2;
         private readonly List<byte> releases = new List<byte>();
-        private object AssembleHostCheckpoint(HostCheckpointBarrier barrier)
-        { if (assemblyFails) throw new Exception("assembly"); return barrier; }
         private void SetHostCheckpointError(string error) { checkpointErrors++; }
         private void ReleaseRecoveryProtection() { protectionReleases++; }
         private byte[] BuildCheckpointPacket(byte kind, byte slot, uint epoch, int floor, Guid id,
@@ -134,12 +176,14 @@ namespace EtgMultiplayer
         {
             Instance = new EtgMultiplayerPlugin { sessionStarted = true, hosting = true };
             GameManager.Instance = new GameManager();
+            GameManager.IsCoopPast = GameManager.IsGunslingerPast = false;
+            GameStatsManager.Instance = new GameStatsManager();
             GameManager.Instance.Dungeon.data.rooms.Add(GameManager.Instance.PrimaryPlayer.CurrentRoom);
         }
         private static FloorDescriptor Floor(byte mode, int next, string scene)
         { return new FloorDescriptor { epoch = 42, generation = 2, seed = 100, nextIndex = next, scene = scene, bossRushMode = mode }; }
 
-        public static int Main()
+        public static int Main(string[] args)
         {
             try
             {
@@ -195,7 +239,7 @@ namespace EtgMultiplayer
                         Check(!NativeFloorReady(floor) && FloorAlreadyStandsHere(floor), "resume preserves native input lock semantics");
                     }
                 }
-                foreach (byte mode in new byte[] { 1, 4, 255 })
+                foreach (byte mode in new byte[] { 1, 6, 255 })
                     Reject(Floor(mode, 2, "tt_castle"), "unknown mode rejected before state change");
                 Reject(Floor(2, 3, "tt_castle"), "wrong scene index rejected before state change");
                 Reject(Floor(2, 7, "tt_forge"), "normal out of range rejected before state change");
@@ -215,6 +259,10 @@ namespace EtgMultiplayer
                     "ordinary follow unchanged");
                 CheckHook();
                 CheckBarrier();
+                CheckOrdinaryRush();
+                CheckOrdinaryCheckpoints();
+                CheckOrdinaryPastCheckpoints();
+                CheckNativeLoaderIl(args[0]);
                 Console.WriteLine("BOSSRUSH-FLOORS checks=" + checks + " failures=0 nativeUnityExecution=false");
                 return 0;
             }
@@ -264,7 +312,8 @@ namespace EtgMultiplayer
                         Fresh();
                         EtgMultiplayerPlugin p = Instance;
                         p.assemblyFails = assembleFail;
-                        p.hostCheckpointBarrier = new HostCheckpointBarrier { floor = Floor(3, 9, "tt_bullethell"), custom = "tt_bullethell" };
+                        p.hostCheckpointBarrier = new HostCheckpointBarrier { floor = Floor(3, 9, "tt_bullethell"), custom = "tt_bullethell", id = Guid.NewGuid() };
+                        PrepareCheckpointPlayers(p.hostCheckpointBarrier);
                         p.hostCheckpointBarrier.roster[1] = new Peer { assignedSlot = 1 };
                         bool bypassObserved = false;
                         GameManager.Instance.onLoad = delegate {
@@ -286,9 +335,12 @@ namespace EtgMultiplayer
             foreach (bool next in new bool[] { false, true })
             {
                 Fresh();
+                InstallOrdinaryLevels();
+                GameManager.Instance.SetNextLevelIndex(2);
                 Instance.hostCheckpointBarrier = new HostCheckpointBarrier { floor = Floor(0, 3, "tt5"), next = next, custom = "tt5" };
                 Instance.CompleteCheckpointBarrier(false);
-                Check(GameManager.Instance.calledScene == (next ? "next" : "tt5"), "ordinary checkpoint completion unchanged");
+                Check(GameManager.Instance.calledScene == "tt5" && GameManager.Instance.nextIndex == 3,
+                    "ordinary checkpoint completion unchanged");
             }
         }
     }
