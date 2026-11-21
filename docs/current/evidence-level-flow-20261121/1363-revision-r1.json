@@ -1,0 +1,12 @@
+{
+  "issue": 1363,
+  "sourceRoot": "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-level-flow-audit-20261121",
+  "sourceHead": "409a03c91d66ae47a0ee4267d036907f44cb7f02",
+  "kind": "STATIC_PROTOCOL_REVISION_SOURCE_AND_FIXTURE_REFERENCES",
+  "runnerExit": 0,
+  "summary": [
+    "REVISION_SYNC_OK revision=255 checks=9"
+  ],
+  "nativeUnityExecution": false,
+  "window": "NOT_USED"
+}
