@@ -110,16 +110,15 @@ $mutations = @{
     'start-shortcut-first' = @('StartSession', 'gm.IsLoadingFirstShortcutFloor = false;', ';')
     'client-payment' = @('entry', 'if (plugin == null || !plugin.IsClient || !GameManager.Instance.IsFoyer) return true;',
         'if (true) return true;')
-    'rush-start' = @('StartSession', 'if (foyerRushFrozen) StartFrozenFoyerRush();', ';')
-    'rush-mode' = @('entry', 'GameManager.Instance.CurrentGameMode = foyerRushSelection.Value.IsSuperBossRush',
-        'GameManager.Instance.CurrentGameMode = GameManager.GameMode.BOSSRUSH; var ignored = foyerRushSelection.Value.IsSuperBossRush')
-    'rush-ordinary' = @('entry', '(!foyerRushSelection.Value.IsBossRush && !foyerRushSelection.Value.IsSuperBossRush)',
-        'false')
+    'rush-start' = @('TickFoyerLobby', 'foyerRushElevator.StartCoroutine(foyerRushElevator.TriggerShortcut());', ';')
+    'rush-mode' = @('native', 'GameManager.Instance.CurrentGameMode = GameManager.GameMode.SUPERBOSSRUSH;',
+        'GameManager.Instance.CurrentGameMode = GameManager.GameMode.BOSSRUSH;')
+    'rush-ordinary' = @('TickFoyerLobby', ' && (foyerRushSelection.Value.IsBossRush || foyerRushSelection.Value.IsSuperBossRush)', '')
 }
 if ($NegativeControl -ne 'none') {
     $mutation = $mutations[$NegativeControl]
     if ($mutation[0] -eq 'entry') { $entry = Replace-Once $entry $mutation[1] $mutation[2] }
-    else { $members[$mutation[0]] = Replace-Once $members[$mutation[0]] $mutation[1] $mutation[2] }
+    elseif ($mutation[0] -ne 'native') { $members[$mutation[0]] = Replace-Once $members[$mutation[0]] $mutation[1] $mutation[2] }
 }
 $generated = "using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n"
 $generated += ($members.Values -join "`n") + "`n}}`n"
@@ -133,6 +132,7 @@ $ungated = (Read-Member $native 'OnElevatorTriggerEnter').Replace('void OnElevat
 $nativeGenerated += $ungated + "`n}`n"
 $definition = Read-Type (Join-Path $DecompiledDirectory 'ShortcutDefinition.cs') 'ShortcutDefinition'
 $nativeGenerated += $definition.ToString()
+if ($NegativeControl -eq 'rush-mode') { $nativeGenerated = Replace-Once $nativeGenerated $mutation[1] $mutation[2] }
 Write-Output "FOYER_OUTPUT=$output"
 Assert-NoReparseAncestors $output
 $null = New-Item -ItemType Directory -Path $output
@@ -144,7 +144,7 @@ $nativePath = Join-Path $output 'NativeShortcutMembers.cs'
 $executable = Join-Path $output 'FoyerBossRushTests.exe'
 $scratch = @($entryPath, $generatedPath, $nativePath, $executable) + @($dependencies | ForEach-Object { Join-Path $output $_ })
 $result = [ordered]@{
-    status = 'INCOMPLETE'; issue = 1034; negativeControl = $NegativeControl
+    status = 'INCOMPLETE'; issue = 1370; negativeControl = $NegativeControl
     sourceDirectory = $SourceDirectory; entrySourceDirectory = $EntrySourceDirectory
     decompiledDirectory = [IO.Path]::GetFullPath($DecompiledDirectory)
     compileExit = $null; testExit = $null; cleanup = 'NOT_RUN'; outputOwner = $owner

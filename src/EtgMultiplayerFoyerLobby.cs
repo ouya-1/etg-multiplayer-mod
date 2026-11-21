@@ -824,6 +824,8 @@ namespace EtgMultiplayer
                     {
                         if (SteamHasLobby) SetSteamRoomJoinable(false, "in_run");
                         StartSession();
+                        if (foyerRushFrozen && (foyerRushSelection.Value.IsBossRush || foyerRushSelection.Value.IsSuperBossRush))
+                            foyerRushElevator.StartCoroutine(foyerRushElevator.TriggerShortcut());
                         BroadcastSessionState();
                     }
                     else CancelLobbyStart();

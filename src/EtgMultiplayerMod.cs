@@ -3714,7 +3714,6 @@ namespace EtgMultiplayer
             }
             catch (Exception e) { LogBoth("Seed init failed: " + e.Message); }
             startLoadTimer = nativeRestart || foyerRushFrozen ? -1f : 2f;
-            if (foyerRushFrozen) StartFrozenFoyerRush();
         }
 
         // 2026-09-19（用户实机报"同种子但两侧地图不同"）：每次真正进入一层时，四个端各打一行
