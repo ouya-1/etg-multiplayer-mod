@@ -23,6 +23,7 @@
 
 小怪/Boss具体缺项和对应链接集中在[PROJECT_STATUS](current/PROJECT_STATUS.md)，不在此复制状态。
 
+- 2026-11-21[八项玩家同步反馈](current/player-eight-feedback-audit-20261121.md)：黑暗、桶、结算、丢弃、踩杀、亡语、个人补弹与幽灵弹幕；修复PR、独立离线证据和未确定项分记。
 - 2026-11-20[近战武器审查](current/melee-audit-20261120.md)：剑、旋转刀、拳套的确定修复、反射无效开销与原生边界。
 - 2026-11-21[近战/敌怪 v0.330.0 测试发行](current/RELEASE-v0.330.0.md)：ELI5安装、回滚、两批近战修复、敌怪累计与仍开放缺口。
 

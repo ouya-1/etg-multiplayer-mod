@@ -8,6 +8,9 @@
 | #1343/#1344碰撞375f7e15 | 完整549源0错100警告；桶196与3负控，翻滚78与6负控 | Hubble实现，Pasteur独核发现并复核非桶pre副作用补修，Avicenna独立执行。负控命中指定失败run1且runner0。冻结镜像冻碎未修；实际碰撞/像素未验。纯常量c55410fc升compat331后待最终整合编译 |
 | #1345个人补弹61404d8b | 原生补弹48/0、实际outcome316/0、548源0错100警告 | Russell实现，主检独立执行并对照原生/调用链；网络为SINGLE_PLAYER，删除实际D21赠弹，不新增理论coop补丁。PR1347已合，2/3行政关闭 |
 | #1346延后亡语1b3d776f | 捕获21/0、548源0错100警告；实现者修前8败 | Fermat实现，Hubble独核普通亡语/死GUID消费，主检独立执行。新增ordinary夹具不覆盖Meduzi特殊资源，原生调度与像素未验。PR1348已合，2/3行政关闭 |
+| #1341结算a5847f44 | 最终296/0独立执行，作者12负控、死亡22/用时55/Boss83/前厅159，548源0错100警告 | Pasteur实现，Gibbs独核发现并核销final先于life的未暂停反例，Avicenna独立最终主套件。Hero1436/Clone327/恢复185/死亡入口36是实现者先前不变路径结果，不冒独立执行。PR1353已合2/3 |
+| #1352幽灵b22c6759 | 呈现38/0、收发48/0独立执行；旧9193331a四槽client指定失败，host通过 | Fermat实现，Hubble从实际Objects[197]资源引用独立核层级、原生getter/Awake及材质清理，Avicenna独立执行。PR1354已合2/3；像素/帧序未验 |
+| 合并main e1584587 | 完整548源/63 PNG/18引用，0错误100警告；协议9项通过，opcode219/219可达 | 主检执行，compat331/wire255；编译私有DLL已清理。opcode policy既有93差异不冒已修，不等实机 |
 
 ## 可定位的执行记录
 
@@ -18,9 +21,14 @@
 - 碰撞：`etgm-collision-independent-build-375f7e15-20261121-b9a6c731`、`etgm-collision-independent-kickable-375f7e15-20261121-b9a6c731/build`、`etgm-collision-independent-roll-375f7e15-{None,Collision,Duplicate,Source,DeathFlag,Freeze,Mask}-20261121-b9a6c731`。
 - 补弹：`etgm1345-independent-native-ammo`、`etgm1345-independent-outcome`、`etgm1345-independent-build`。
 - 亡语：`etgm1346-independent-capture`、`etgm1346-independent-build`。
+- 结算/幽灵独立命令与负控原文：`etgm-independent-settlement-ghost-20261121-67dfab82/verification.md`；结算作者完整分版本结果见`etgm1341-handoff/verification.md`与`final-review.json`。
+- 最终合并编译：`etgm-feedback-eight-integrated-e1584587-20261121/result.json`。
+- 幽灵资源只读证据：`etgm-feedback-eight-20261121/ghost-shot-resource-evidence-1352.json`及同目录`ghost-shot-resource-audit.py`。从实际数据库索引197的枪模块引用解析Pea_Projectile：根只有Transform/SpeculativeRigidbody/Projectile；直接Sprite子级含唯一tk2dSprite/MeshRenderer（启用、layer22），局部零位置/单位旋转与缩放，attachParent空。独立复核重新解析原始四bundle而非只读作者报告；无资源副本入库。
 
 ## 清理与失败
 
 完整编译由现役build_review_candidate完成输入/DLL清理，仅留轻量报告。灯光与碰撞局部输出因owner与当前SID不一致被现役入口拒清，记录BLOCKED；曾发生的自动策略拒绝同样保留，不改ACL、不搬移、不换入口重试。库存及亡语旧拒清记录也保留。未操作local、正式插件、资源、存档、配置或.codegraph。
 
-测试中的Unity/Harmony/物理/收发桩及提取的原生方法各有范围；计数仅说明覆盖断言执行，不是产品完成率。结算与剩余丢弃/幽灵最终结果另待本专题更新，不能据已合两票宣布八项全部完成。
+测试中的Unity/Harmony/物理/收发桩及提取的原生方法各有范围；计数仅说明覆盖断言执行，不是产品完成率。七项确定修复已合入，丢弃尚未定因，不能宣布八项全部完成。
+
+丢弃审查者另外读取实际UI资源和安装DLL，核按钮/图标/相机/碰撞/显示事件、原生G长按与Tab地图入口、Mod前缀及物品领取/恢复字段。入口40/0、个人菜单636/0为审查者离线结果，没有独立实机鼠标命中或具体物品状态证据。未知反馈未作猜测修复、未建无对应修复PR的占位票。
