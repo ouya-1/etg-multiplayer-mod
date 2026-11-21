@@ -72,4 +72,4 @@ PR1373初版未接受：独立IL在普通巫妖迭代器唯一`IL_046B`确认条
 
 修订专项37/0，实际抽取产品回厅发包、接包及包头，覆盖E9缺失、先到/后到（含本人不合资格）、非主机、普通回厅和上局epoch；删回厅标记负控编译0、业务1且命中指定四条。修订完整551源0错99警告，重开209/0。前厅恢复首轮因PR1371带来三个Rush夹具依赖未声明在编译期失败，定点补桩后另次159/0，旧失败保留；旧接力夹具仍因鼠层解法成员漏抽编译失败，业务未运行，保留而不改旧结论。所有新执行目录只保报告/日志。真实Unity协程、网络、持久化未验，未用WINDOW。
 
-接续核故障箱：主机开启仍走原`InjectedFlowPath`与Next，客机布局来自主机已捕获的生成产物，不能单凭描述符未含flow路径判定客机会进错层。普通多人状态的客机`ChestOpenPrefix`拦截故障箱时不转发，但复活箱模式存在另一条环境请求路径；待确认合法对象、费用/请求归属及分支原裁定后决定修复，不把前厅或战斗流程的旧实机缺证抹去。
+#1374故障箱客机入口：`ChestOpenPrefix`删除`m_isGlitchChest && !coopChestMode`的静默抑制，共享故障箱与普通箱一样进入`EnvironmentChest`请求；NPC个人、replaying、ChestCarry终态及host早退未改。主机仍`OpenChestForClient`→原生`Open`→`Secret_DoubleBeholster_Flow`，无新flow/协议字段。离线ChestRevival 143/0、glitch-suppress 143/1命中未转发、ChestSource 130/0、neighbor 130/10、完整551源0错99警告。独立静核无blocker/major；测试只到发送入口，真实Transport/ACK、主机原生秘密层、客机回厅与R1未验；既有Unlock不证明钥匙消费，箱子变体/布局一致性仍缺证。

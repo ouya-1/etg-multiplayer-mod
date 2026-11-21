@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$SourceDirectory,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('none', 'target-tie', 'byte51-drop', 'restore-true')][string]$NegativeControl = 'none',
+    [ValidateSet('none', 'target-tie', 'byte51-drop', 'restore-true', 'glitch-suppress')][string]$NegativeControl = 'none',
     [string]$GameAssembly = 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\EtG_Data\Managed\Assembly-CSharp.dll',
     [string]$ParserDirectory = 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\multiplayer_mod\tools\sync_audit\bin\Debug\net8.0',
     [string]$HarmonyDirectory = 'G:\SteamLibrary\steamapps\common\Enter the Gungeon\BepInEx\core'
@@ -78,22 +78,32 @@ try {
     $chestText = [IO.File]::ReadAllText($chestPath)
     $lifeText = [IO.File]::ReadAllText($lifePath)
     $chestInput = $chestPath
+    $environmentInput = $environmentPath
     if ($NegativeControl -ne 'none') {
         $needle = switch ($NegativeControl) {
             'target-tie' { 'if (distance >= nearest) continue;' }
             'byte51-drop' { 'packet[offset + 51] = (byte)life.revival;' }
             'restore-true' { 'RestoreCoopPlayer(false);' }
+            'glitch-suppress' { 'plugin.SendEnvironmentRequest(__instance, EnvironmentChest, 1f);' }
         }
         $replacement = switch ($NegativeControl) {
             'target-tie' { 'if (distance > nearest) continue;' }
             'byte51-drop' { 'packet[offset + 51] = 0;' }
             'restore-true' { 'RestoreCoopPlayer(true);' }
+            'glitch-suppress' {
+                "if (__instance.IsGlitched) return false;`r`n            plugin.FxRecordEnvironmentRequest(__instance, EnvironmentChest);"
+            }
         }
-        $text = if ($NegativeControl -eq 'byte51-drop') { $lifeText } else { $chestText }
+        $text = if ($NegativeControl -eq 'byte51-drop') { $lifeText }
+            elseif ($NegativeControl -eq 'glitch-suppress') { [IO.File]::ReadAllText($environmentPath) }
+            else { $chestText }
         $result.mutations = ([regex]::Matches($text, [regex]::Escape($needle))).Count
         if ($result.mutations -ne 1) { throw 'MUTATION_SHAPE' }
         if ($NegativeControl -eq 'byte51-drop') {
             $lifeText = $text.Replace($needle, $replacement)
+        } elseif ($NegativeControl -eq 'glitch-suppress') {
+            [IO.File]::WriteAllText($mutationPath, $text.Replace($needle, $replacement), [Text.UTF8Encoding]::new($false))
+            $environmentInput = $mutationPath
         } else {
             [IO.File]::WriteAllText($mutationPath, $text.Replace($needle, $replacement), [Text.UTF8Encoding]::new($false))
             $chestInput = $mutationPath
@@ -120,7 +130,7 @@ try {
         @{ text = [IO.File]::ReadAllText($vitalsPath); wanted = @(
             'PlayerVitals', 'playerVitals', 'localVitals', 'vitalsSendTimer', 'AcceptPlayerVitals'
         ) }
-        @{ text = [IO.File]::ReadAllText($environmentPath); wanted = @(
+        @{ text = [IO.File]::ReadAllText($environmentInput); wanted = @(
             'MsgEnvironmentState', 'EnvironmentPacketSize', 'EnvironmentMinor', 'EnvironmentMajor',
             'EnvironmentObject', 'EnvironmentTableSpawn', 'EnvironmentChest', 'EnvironmentTrap',
             'EnvironmentAlive', 'EnvironmentBroken', 'EnvironmentSpawned', 'EnvironmentOpened',
@@ -254,6 +264,7 @@ try {
                     'target-tie' { 'FAIL actual equidistant down target prefers lower slot' }
                     'byte51-drop' { 'FAIL actual 0x60 byte51 encodes Chest kind' }
                     'restore-true' { 'FAIL actual chest native tail avoids ordinary one two' }
+                    'glitch-suppress' { 'FAIL actual guest glitch chest forwards its shared chest request' }
                 }
                 if ($child.ExitCode -ne 1 -or $result.failures -eq 0 -or -not $text.Contains($expected)) {
                     throw 'NEGATIVE_CONTROL_NOT_BEHAVIOR_FAILURE'
