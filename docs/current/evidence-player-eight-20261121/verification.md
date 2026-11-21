@@ -1,5 +1,34 @@
 # 八项反馈：离线与独立核验
 
+## 新增协同宝箱反馈 #1355 / PR1356
+
+起始main70d16e3e，产品795cb7e3（compat332/wire255）；只改Boss奖励函数的两处原生宝箱出生及其环境同步衔接。Ampere独核安装DLL实际调用和Chest_Synergy资源；Plato独核接收/回放全链，指出40字节接纳、出生期间破坏、协作位移与锁缓存四个反例，补修后有限接受。没有实机、部署、发行或WINDOW；原八项旧结论保持。
+
+| 检查 | 结果与范围 |
+|---|---|
+| 主检最终产品编译 | r3：549源、63PNG、18引用，0错100警告；源码/DLL输入由现役入口清理。r1/r2早期编译不冒最终验收 |
+| 新套件主检独立执行 | 13场景836项、0失败/异常，compile0/run0。实际产品出生捕获、Build/Handle/Drain、来源携带、开箱/major，真实完整性头与环境包switch、实际快照foreach |
+| 新套件作者负控 | no-record、envelope40、carry-lost、birth-wait-lost、major-gate-lost、major-hp-gate-lost、instance-lookup-lost、origin-lost、coop-lock-lost九项均compile0/run1并命中指定行为失败；主检读取报告，不冒独立重跑 |
+| 相邻候选 | Epicurus独立执行ChestBreak16例3317项，内置旧基线3项预期失败；神龛224项、原生初始化IL22项过 |
+| 相邻缺证 | SourceRetirement/ChestRevival/SessionReset因既有Rat入口缺依赖编译失败；BossRevival因既有nativeDeathPageOwnsSettlement缺依赖失败，均未执行行为断言。5个既有文件只补本次依赖，不改期待 |
+| 协议/分派 | 主检版本真源9项过；opcode219/219可达、0不可达，既有93策略差异保留 |
+
+新夹具原样提取3个原生Spawn重载与HandleCoopChestTransform，真实Harmony patch作用于模型奖励调用点/Initialize；安装游戏DLL的IL另核真实两调用签名。Unity克隆、出生调度、帧动画完成、物理和传输均为显式端点模型，不证明实际像素/帧序；合成flags不证明每种组合原生可出现。coordinates第13例直接Record检负数/小数XY和非零Z；真实Boss调用仍整数XY、Z0。单机、重复、仅终态晚加入、出生未完opened/major、携带先到、场景未就绪/恢复等待、换层丢弃pending、协作位移/锁缓存及畸形输入均有具名行为覆盖。
+
+所有路径位于`C:/Users/admin/AppData/Local/Temp/`：
+
+- 主检最终编译：`etgm-synergy1355-build-r3-20261121/result.json`。
+- 新套件主检正控：`etgm-boss-reward-chest-run-d7c85eab4c4342f7a155ce5a9a5a58b4/result.json`。
+- 作者最终正控与九负控：`etgm-boss-reward-chest-run-f7e69ec30d2b45b4a02ec67d0fe6c2d6/result.json`。
+- 实际资源与DLL：`etgm-synergy-chest-native-20261121-8066868c8bca/resource-facts.json`、`native-il-facts.json`；只读原资源，无副本入仓。
+- 相邻命令/边界：`etgm-1355-adjacent-summary.md`；输出为`etgm-1355-adjacent-{chest-break,shrine,retirement-v2,revival-v2,session-reset,boss-revival}`。
+
+主检新套件命令：`tests/test_boss_reward_chest.ps1 -SourceDirectory <候选>/src -GameDirectory <游戏根> -DecompiledRoot <主仓>/decompiled -Case all -Mutation none`。作者负控为同入口`-Mutation all`。完整编译用主仓`tools/build_review_candidate.ps1 -SourceDirectory <候选>/src -OutputDirectory <r3独占目录>`。
+
+新套件及完整编译已清生成源码/DLL/EXE，只保轻量结果；相邻retirement-before、retirement-adapted、retirement-v2、session-reset的生成源码删除被工具策略拒绝（blocked by policy），记BLOCKED，不换方式、不改ACL。所有旧失败保留，不触local、正式插件、资源、存档或.codegraph。
+
+## 原八项反馈
+
 2026-11-21。基线9193331a，PowerShell7 / NoProfile。所有游戏原生代码只从现有decompiled只读提取，未提交反编译源码或程序集。下表不等价于Unity、Steam、双端像素或实机全流程验收；本轮未实机、未部署、未使用WINDOW。
 
 | 子范围 | 实际验证与结果 | 独立性和边界 |
