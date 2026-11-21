@@ -176,11 +176,12 @@ namespace EtgMultiplayer
                 shot.view.transform.position = position;
                 shot.view.transform.rotation = rotation;
                 shot.view.transform.localScale = prefab.transform.localScale;
-                GameObject spriteView = UnityEngine.Object.Instantiate(prefab.sprite.gameObject);
+                tk2dBaseSprite sourceSprite = prefab.GetComponentInChildren<tk2dBaseSprite>(true);
+                GameObject spriteView = UnityEngine.Object.Instantiate(sourceSprite.gameObject);
                 spriteView.transform.SetParent(shot.view.transform, false);
-                spriteView.transform.localPosition = prefab.sprite.transform.localPosition;
-                spriteView.transform.localRotation = prefab.sprite.transform.localRotation;
-                spriteView.transform.localScale = prefab.sprite.transform.localScale;
+                spriteView.transform.localPosition = sourceSprite.transform.localPosition;
+                spriteView.transform.localRotation = sourceSprite.transform.localRotation;
+                spriteView.transform.localScale = sourceSprite.transform.localScale;
                 spriteView.SetActive(true);
             }
             shot.view.name = "EtgmGhostShot_" + shot.frame.Id;

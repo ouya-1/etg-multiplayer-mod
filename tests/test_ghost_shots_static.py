@@ -55,7 +55,9 @@ def physical_visual_contract(files):
     assert "GhostShotLifetime = GhostShotWire.MaxAge;" in source
     assert "GhostShotScale = 0.7f;" in source and "GhostShotAlpha = 0.7f;" in source
     assert "if (physical) shot.view = UnityEngine.Object.Instantiate(prefab.gameObject, position, rotation);" in create
-    assert "UnityEngine.Object.Instantiate(prefab.sprite.gameObject)" in create
+    assert "tk2dBaseSprite sourceSprite = prefab.GetComponentInChildren<tk2dBaseSprite>(true);" in create
+    assert "UnityEngine.Object.Instantiate(sourceSprite.gameObject)" in create
+    assert "prefab.sprite" not in create
     assert "spriteView.transform.SetParent(shot.view.transform, false);" in create
     assert "shot.view.transform.localScale = prefab.transform.localScale;" in create
     assert 'shot.material.SetColor("_FlatColor", GhostFormColor);' in create
@@ -170,6 +172,7 @@ MUTATIONS = (
     (input_contract, "GhostShots", "!SourceTickCodec.IsNewer(intent.RequestSequence, emitter.requestSequence)", "false"),
     (input_contract, "World", "AcceptGhostShotIntent(connection.assignedSlot,", "AcceptGhostShotIntent(packet[5],"),
     (physical_visual_contract, "GhostShots", "GhostShotGunId = 197;", "GhostShotGunId = 674;"),
+    (physical_visual_contract, "GhostShots", "prefab.GetComponentInChildren<tk2dBaseSprite>(true)", "prefab.sprite"),
     (physical_visual_contract, "GhostShots", "CreateGhostShotView(shot, false);", "CreateGhostShotView(shot, true);"),
     (physical_visual_contract, "GhostShots", "UnityEngine.Object.DestroyImmediate(native);", ""),
     (physical_visual_contract, "GhostShots", "shot.body.OnCollision = GhostShotCollision;", ""),
