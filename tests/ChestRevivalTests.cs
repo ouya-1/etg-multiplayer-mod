@@ -504,7 +504,10 @@ namespace EtgMultiplayer
         private int hostFloorCounter;
         private bool settlementPending;
         private bool settlementFinalized;
+        private bool victorySettlementRequested;
         private bool settlementVisible;
+        private byte terminalSettlementPhase;
+        private byte[] finalSettlementPacket;
         private bool nativeDeathPageOwnsSettlement;
         private bool panelOpen;
         private Guid participantId;
@@ -541,6 +544,10 @@ namespace EtgMultiplayer
         private bool lastRestoreHeal;
         private bool fxThrowAtTail;
         private int fxTraversalStarts;
+        private int fxEnvironmentRequests;
+        private int fxLastEnvironmentRequestKind;
+        private int fxLastEnvironmentRequestId;
+        private Component fxLastEnvironmentRequestTarget;
 
         private sealed class PeerHandle
         {
@@ -770,6 +777,10 @@ namespace EtgMultiplayer
                 chestRevival = chestRevival
             };
         }
+        internal void FxSetEnvironmentStatus(int id, byte status)
+        {
+            environmentStates[id].lastStatus = status;
+        }
         internal bool FxStateCoopChest(int id)
         {
             EnvironmentState state;
@@ -889,6 +900,17 @@ namespace EtgMultiplayer
         internal int FxTraversalStarts { get { return fxTraversalStarts; } }
         internal int FxWorldPacketCount { get { return fxWorldPackets.Count; } }
         internal int FxDeferredCount { get { return pendingEnvironmentReplays.Count; } }
+        internal int FxEnvironmentRequestCount { get { return fxEnvironmentRequests; } }
+        internal int FxLastEnvironmentRequestKind { get { return fxLastEnvironmentRequestKind; } }
+        internal int FxLastEnvironmentRequestId { get { return fxLastEnvironmentRequestId; } }
+        internal Component FxLastEnvironmentRequestTarget { get { return fxLastEnvironmentRequestTarget; } }
+        private void FxRecordEnvironmentRequest(Component component, byte kind)
+        {
+            fxEnvironmentRequests++;
+            fxLastEnvironmentRequestKind = kind;
+            fxLastEnvironmentRequestId = EnvironmentId(kind, component);
+            fxLastEnvironmentRequestTarget = component;
+        }
         internal bool FxCoopChestMode { get { return coopChestMode; } }
         internal IEnumerator FxNativeRevival { get { return chestNativeRevival; } }
         internal PlayerController FxChestRevivingPlayer { get { return chestRevivingPlayer; } }
@@ -992,7 +1014,10 @@ namespace EtgMultiplayer
 
         private bool ClientRecoveryEnvironmentHeld() { return false; }
 
-        private void SendEnvironmentRequest(Component component, byte kind, float damage) { }
+        private void SendEnvironmentRequest(Component component, byte kind, float damage)
+        {
+            FxRecordEnvironmentRequest(component, kind);
+        }
 
         private void NotePlayerCurse(int slot, byte value) { }
 
@@ -1079,6 +1104,16 @@ namespace EtgMultiplayer
 
         private void HandlePressureDoorState(byte[] packet) { }
 
+        private void HandleRatTrapdoorState(object value) { }
+
+        private void HandleRatMazeState(byte[] packet) { }
+
+        private void HandleRatMazeInput(byte[] packet, Peer connection) { }
+
+        private bool ClientEndingReplayRequired { get { return false; } }
+
+        private bool RosterAllDead() { return false; }
+
         private Component FindEnvironmentObject(int id, byte kind, Vector2 position, byte source)
         {
             Component target;
@@ -1105,6 +1140,14 @@ namespace EtgMultiplayer
     internal static class KickableWire { public const byte EnvironmentKind = 9; }
     internal static class FireplaceWire { public const byte EnvironmentKind = 10; }
     internal static class PressureDoorWire { public const byte EnvironmentKind = 11; }
+    internal static class RatTrapdoorWire
+    {
+        public const byte EnvironmentKind = 19;
+        public const byte State = 1;
+        public const int Header = 40;
+        public static object Read(byte[] packet) { return null; }
+    }
+    internal static class RatMazeWire { public const byte EnvironmentKind = 20; }
 
     public static class ChestRevivalTests
     {
@@ -1546,6 +1589,42 @@ namespace EtgMultiplayer
             byte[] glitchWire = glitchHost.FxLastWorldPacket();
             Check(glitchWire != null && glitchWire[27] == 0,
                 "actual glitch open excludes chest revival bit");
+
+            EtgMultiplayerPlugin glitchClient = FxClient(1, false);
+            Chest sharedGlitch = new Chest { IsGlitched = true };
+            sharedGlitch.transform.position = new Vector3(12f, 3f, 0f);
+            int sharedGlitchId = glitchClient.FxEnvironmentId(
+                EtgMultiplayerPlugin.FxEnvironmentChest, sharedGlitch);
+            Check(!EtgMultiplayerPlugin.ChestOpenPrefix(sharedGlitch)
+                && glitchClient.FxEnvironmentRequestCount == 1
+                && glitchClient.FxLastEnvironmentRequestKind == EtgMultiplayerPlugin.FxEnvironmentChest
+                && glitchClient.FxLastEnvironmentRequestId == sharedGlitchId
+                && glitchClient.FxLastEnvironmentRequestTarget == sharedGlitch,
+                "actual guest glitch chest forwards its shared chest request");
+
+            EtgMultiplayerPlugin ordinaryClient = FxClient(1, false);
+            Chest sharedOrdinary = new Chest();
+            sharedOrdinary.transform.position = new Vector3(14f, 3f, 0f);
+            int sharedOrdinaryId = ordinaryClient.FxEnvironmentId(
+                EtgMultiplayerPlugin.FxEnvironmentChest, sharedOrdinary);
+            Check(!EtgMultiplayerPlugin.ChestOpenPrefix(sharedOrdinary)
+                && ordinaryClient.FxEnvironmentRequestCount == 1
+                && ordinaryClient.FxLastEnvironmentRequestKind == EtgMultiplayerPlugin.FxEnvironmentChest
+                && ordinaryClient.FxLastEnvironmentRequestId == sharedOrdinaryId
+                && ordinaryClient.FxLastEnvironmentRequestTarget == sharedOrdinary,
+                "actual guest ordinary chest forwards its shared chest request");
+
+            EtgMultiplayerPlugin carriedClient = FxClient(1, false);
+            Chest carriedGlitch = new Chest { IsGlitched = true };
+            carriedGlitch.transform.position = new Vector3(16f, 3f, 0f);
+            int carriedGlitchId = carriedClient.FxEnvironmentId(
+                EtgMultiplayerPlugin.FxEnvironmentChest, carriedGlitch);
+            carriedClient.FxSeedEnvironmentState(carriedGlitchId, EtgMultiplayerPlugin.FxEnvironmentChest,
+                1, carriedGlitch.transform.position, false, false);
+            carriedClient.FxSetEnvironmentStatus(carriedGlitchId, 7);
+            Check(!EtgMultiplayerPlugin.ChestOpenPrefix(carriedGlitch)
+                && carriedClient.FxEnvironmentRequestCount == 0,
+                "actual guest carried source chest does not forward a shared chest request");
         }
 
         private static void RunEnvironmentReplayAndIdentity()

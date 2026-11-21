@@ -4,7 +4,7 @@
 
 ## 检查点与发行
 
-- [流程复审](level-flow-review-20261121.md)：PR1371修Rush离场；PR1373修巫妖客机悖论解锁与回厅乱序，离线37/0、compat335。教程/鼠锁/Coop缺证，旧FAIL/BLOCKED保，未实机。
+- [流程复审](level-flow-review-20261121.md)：PR1371修Rush离场；PR1373修巫妖客机悖论；#1374修故障箱客机转发2/3，离线143/0、负控1。教程/鼠锁/Coop缺证，旧FAIL/BLOCKED保，未实机。
 - [玩家反馈](player-eight-feedback-audit-20261121.md)：#1355/PR1356已合关2/3，compat332，549源编译/836项过；七旧票已合关。丢弃未定因，实机未验，旧失败/清理BLOCKED保。未部署发行。
 - **v0.330.0已发**：#1339/PR1340、Release13，tag`1a86def2`；compat330/wire255，桥ABI4/buildId2026112001。[说明](RELEASE-v0.330.0.md)、[编译/双包/实际下载独核证据](evidence-release330-20261121/verification.md)。HCP16/CJ17/NPC2保持；实机未验、正式271不变。
 - [近战复审](melee-audit-20261120.md)：八票已合关，真实ActorName倍率已补修#1329；仅源码/离线。65刀圈、539尸体弹、Owner/Agunim/旧FAIL保留。

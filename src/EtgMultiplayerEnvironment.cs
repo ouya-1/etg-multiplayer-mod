@@ -1926,15 +1926,6 @@ namespace EtgMultiplayer
                     && __instance.ChestIdentifier == Chest.SpecialChestIdentifier.NORMAL;
                 return true;
             }
-            // A glitch chest loads a secret level; that transition belongs to
-            // the host's coordinated floor loading, never to a client.
-            if (AccessTools.Field(typeof(Chest), "m_isGlitchChest") != null
-                && (bool)AccessTools.Field(typeof(Chest), "m_isGlitchChest").GetValue(__instance)
-                && !plugin.coopChestMode)
-            {
-                plugin.LogBoth("Client suppressed a glitch chest transition.");
-                return false;
-            }
             plugin.SendEnvironmentRequest(__instance, EnvironmentChest, 1f);
             return false;
         }

@@ -297,6 +297,14 @@ namespace EtgMultiplayer
         public const byte EnvironmentKind = 15;
         public static object Read(byte[] packet) { throw new NotSupportedException("Demon face water is outside this fixture."); }
     }
+    public static class RatTrapdoorWire
+    {
+        public const byte EnvironmentKind = 19;
+        public const byte State = 1;
+        public const int Header = 40;
+        public static object Read(byte[] packet) { throw new NotSupportedException("Rat trapdoor is outside this fixture."); }
+    }
+    public static class RatMazeWire { public const byte EnvironmentKind = 20; }
 
     public partial class EtgMultiplayerPlugin
     {
@@ -435,6 +443,12 @@ namespace EtgMultiplayer
         private void HandleKickableState(byte[] packet) {}
         private void HandleFireplaceState(byte[] packet) {}
         private void HandlePressureDoorState(byte[] packet) {}
+        private void HandleRatTrapdoorState(object value) {}
+        private void HandleRatMazeState(byte[] packet) {}
+        private void HandleRatMazeInput(byte[] packet, Peer connection) {}
+        private bool ClientEndingReplayRequired { get { return false; } }
+        private bool RosterAllDead() { return false; }
+        private bool victorySettlementRequested;
         private void TryReplayDragunBridge(EnvironmentState state) {}
         private bool TrySpawnFoldingTable(Vector2 position) { return false; }
         private bool TryReplayMajorHitPoints(int id, Vector2 position, float hp) { return false; }
