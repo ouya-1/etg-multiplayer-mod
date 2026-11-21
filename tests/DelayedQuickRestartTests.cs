@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using EtgMultiplayer;
@@ -24,18 +25,261 @@ internal static class DelayedQuickRestartTests
         GameManager.LastUsedPlayerPrefab = new GameObject(PlayableCharacters.Gunslinger);
         GameUIRoot.Instance = new GameUIRoot();
         GameStatsManager.Instance = new GameStatsManager();
+        AmmonomiconController.Instance = new AmmonomiconController();
+        Pixelator.Instance = new Pixelator();
+        SaveManager.Deletes = 0;
+        dfGUIManager.Modals = 0;
+        RenderTexture.Releases = 0;
+        AkSoundEngine.Events = 0;
+        ChallengeManager.ChallengeModeType = ChallengeModeType.None;
+        Input.Pressed = KeyCode.None;
+        BraveInput.PrimaryPlayerInstance = new TestPlayerInput();
+        BraveInput.SelectPressed = false;
         ResourceCache.Acquires = 0;
-        AmmonomiconDeathPageController.Queries = 0;
         EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
         plugin.Configure(session, host, client, coordinated);
         EtgMultiplayerPlugin.Instance = plugin;
         return plugin;
     }
 
+    private static void SetMode(string mode)
+    {
+        PlayerController player = GameManager.Instance.PrimaryPlayer;
+        player.characterIdentity = mode == "eevee" ? PlayableCharacters.Eevee
+            : mode.StartsWith("gunslinger", StringComparison.Ordinal) ? PlayableCharacters.Gunslinger
+            : PlayableCharacters.Hunter;
+        player.CharacterUsesRandomGuns = mode == "random";
+        GameManager.LastUsedPlayerPrefab = new GameObject(player.characterIdentity);
+        GameManager.Instance.CurrentGameMode = mode == "bossrush" ? GameManager.GameMode.BOSSRUSH
+            : GameManager.GameMode.NORMAL;
+        ChallengeManager.ChallengeModeType = mode.StartsWith("mega", StringComparison.Ordinal)
+            ? ChallengeModeType.ChallengeMegaMode : mode.StartsWith("challenge", StringComparison.Ordinal)
+            ? ChallengeModeType.ChallengeMode : ChallengeModeType.None;
+        GameStatsManager.Instance.GunslingerUnlocked = mode == "gunslinger-unlocked";
+        GameStatsManager.Instance.ChallengeAttempts = mode.EndsWith("veteran", StringComparison.Ordinal) ? 30f : 0f;
+    }
+
+    private static bool SameOptions(QuickRestartOptions actual, QuickRestartOptions expected)
+    {
+        return actual.NumMetas == expected.NumMetas && actual.GunGame == expected.GunGame
+            && actual.BossRush == expected.BossRush && actual.ChallengeMode == expected.ChallengeMode;
+    }
+
+    private static bool ResultUntouched(AmmonomiconDeathPageController page, GameObject character)
+    {
+        return GameManager.Instance.ResultRoutineStarts == 0 && !page.DoingSomething
+            && AmmonomiconController.Instance.IsOpen && AmmonomiconController.Instance.Closes == 0
+            && AmmonomiconController.Instance.CurrentLeftPageRenderer.Disables == 0
+            && AmmonomiconController.Instance.CurrentRightPageRenderer.Disposes == 0
+            && SaveManager.Deletes == 0 && Pixelator.Instance.Fades == 0
+            && Pixelator.Instance.Clears == 0 && Pixelator.Instance.DoFinalNonFadedLayer
+            && RenderTexture.Releases == 0 && AkSoundEngine.Events == 0
+            && GameUIRoot.Instance.CameraEnabled && GameUIRoot.Instance.ModifierPrompts == 0
+            && GameStatsManager.Instance.Metas == 20f && GameStatsManager.Instance.StatWrites == 0
+            && GameStatsManager.Instance.FlagReads == 0 && ResourceCache.Acquires == 0
+            && GameManager.LastUsedPlayerPrefab == character && !GameManager.Instance.IsLoadingLevel;
+    }
+
+    private static void RunResultScenarios()
+    {
+        EtgMultiplayerPlugin plugin = Reset(true, false, true, false);
+        SetMode("bossrush");
+        AmmonomiconDeathPageController page = new AmmonomiconDeathPageController();
+        GameObject character = GameManager.LastUsedPlayerPrefab;
+        page.ClickRestart();
+        Check(ResultUntouched(page, character) && plugin.Broadcasts == 0,
+            "client result click stops before every native side effect");
+        Check(page.RestartButton.Text == "等待主机返回集结前厅",
+            "client result button describes waiting for the host");
+        page.ClickRestart();
+        Check(ResultUntouched(page, character), "client repeated result click keeps the book intact");
+        foreach (bool controller in new[] { false, true })
+        {
+            plugin = Reset(true, false, true, false);
+            SetMode("random");
+            page = new AmmonomiconDeathPageController();
+            character = GameManager.LastUsedPlayerPrefab;
+            page.PressRestart(controller);
+            Check(ResultUntouched(page, character) && plugin.Broadcasts == 0,
+                controller ? "client controller result shortcut stops before native side effects"
+                    : "client Space result shortcut stops before native side effects");
+        }
+
+        foreach (bool client in new[] { false, true })
+        {
+            Reset(true, !client, client, false);
+            page = new AmmonomiconDeathPageController();
+            page.InitializeForTest();
+            Check(page.RestartButton.Text == (client ? "等待主机返回集结前厅" : "返回集结前厅"),
+                client ? "result page client label describes waiting"
+                    : "result page host label describes the coordinated foyer exit");
+            PauseMenuController menu = new PauseMenuController();
+            menu.Show();
+            Check(menu.QuickRestartButton.Text == (client ? "等待主机返回集结前厅" : "返回集结前厅"),
+                client ? "pause visibility client label describes waiting" : "pause visibility host label describes foyer exit");
+        }
+
+        Reset(false, false, false, false);
+        page = new AmmonomiconDeathPageController();
+        page.InitializeForTest();
+        PauseMenuController nativeMenu = new PauseMenuController();
+        nativeMenu.Show();
+        Check(page.RestartButton.Text == "native restart" && nativeMenu.QuickRestartButton.Text == "native restart",
+            "single-player labels remain native");
+
+        Reset(true, false, true, true);
+        page = new AmmonomiconDeathPageController();
+        page.InitializeForTest();
+        Check(page.RestartButton.Text == "native restart", "coordinated result label remains native");
+
+        plugin = Reset(true, true, false, false);
+        SetMode("ordinary");
+        page = new AmmonomiconDeathPageController();
+        page.ClickRestart();
+        GameManager.Instance.AdvanceCoroutines();
+        Check(plugin.Broadcasts == 1 && GameManager.Instance.QuickCalls == 1
+            && GameManager.Instance.LastTarget == 0 && GameUIRoot.Instance.ModifierPrompts == 0
+            && AmmonomiconController.Instance.Closes == 1 && SaveManager.Deletes == 1
+            && Pixelator.Instance.Fades == 1 && !GameUIRoot.Instance.CameraEnabled,
+            "ordinary host result page keeps the native exit sequence and coordinated foyer destination");
+
+        plugin = Reset(true, true, false, false);
+        SetMode("ordinary");
+        GameManager.Instance.CurrentGameMode = GameManager.GameMode.SUPERBOSSRUSH;
+        page = new AmmonomiconDeathPageController();
+        page.ClickRestart();
+        Check(GameManager.Instance.ResultRoutineStarts == 0 && SaveManager.Deletes == 0 && plugin.Broadcasts == 0,
+            "native SUPERBOSSRUSH result restart remains unavailable");
+
+        plugin = Reset(true, true, false, false);
+        SetMode("ordinary");
+        GameManager.Instance.SetLoading(true);
+        page = new AmmonomiconDeathPageController();
+        page.ClickRestart();
+        Check(!page.DoingSomething && GameManager.Instance.QuickCalls == 0 && plugin.Broadcasts == 0
+            && GameManager.Instance.IsLoadingLevel && Pixelator.Instance.Fades == 0,
+            "host result iterator preserves the real loading gate");
+    }
+
+    private static void RunHostFeeScenario(string mode, bool resultPage)
+    {
+        EtgMultiplayerPlugin plugin = Reset(true, true, false, false);
+        SetMode(mode);
+        QuickRestartOptions nativeOptions = AmmonomiconDeathPageController.GetNumMetasToQuickRestart();
+        Check(nativeOptions.NumMetas > 0, "host " + (resultPage ? "result " : "pause ") + mode + " has a real native fee");
+        if (resultPage)
+        {
+            AmmonomiconDeathPageController page = new AmmonomiconDeathPageController();
+            page.ClickRestart();
+            GameManager.Instance.AdvanceCoroutines();
+            if (GameUIRoot.Instance.KeepMetasIsVisible)
+            {
+                GameUIRoot.Instance.AnswerModifiers(true);
+                GameManager.Instance.AdvanceCoroutines();
+            }
+        }
+        else
+        {
+            PauseMenuController menu = new PauseMenuController();
+            menu.ClickRestart();
+            Check(GameUIRoot.Instance.Confirmations == 1 && GameUIRoot.Instance.LastPrompt == "#AYS_QUICKRESTART"
+                && GameManager.Instance.QuickCalls == 0, "host pause " + mode + " retains ordinary confirmation");
+            menu.Answer(true);
+            if (GameUIRoot.Instance.KeepMetasIsVisible) menu.Answer(true);
+        }
+        GameManager.Instance.FinishDelay();
+        Check(GameUIRoot.Instance.ModifierPrompts == 0 && GameStatsManager.Instance.Metas == 20f
+            && GameStatsManager.Instance.StatWrites == 0 && GameManager.Instance.QuickCalls == 1
+            && GameManager.Instance.LastTarget == 0 && plugin.Broadcasts == 1
+            && SameOptions(GameManager.Instance.LastOptions, default(QuickRestartOptions)),
+            "host " + (resultPage ? "result " : "pause ") + mode + " returns to foyer without a modifier payment");
+    }
+
+    private static void RunNativeFeeScenario(string mode, int fee, bool resultPage, bool keep, bool coordinated, bool absent)
+    {
+        EtgMultiplayerPlugin plugin = Reset(coordinated, coordinated, false, coordinated);
+        SetMode(mode);
+        if (absent) EtgMultiplayerPlugin.Instance = null;
+        string scenario = (coordinated ? "coordinated " : absent ? "absent-plugin " : "single-player ")
+            + (resultPage ? "result " : "pause ") + mode + (keep ? " keep" : " decline");
+        QuickRestartOptions expected = AmmonomiconDeathPageController.GetNumMetasToQuickRestart();
+        Check(expected.NumMetas == fee, scenario + " calculates the native fee");
+        if (resultPage)
+        {
+            AmmonomiconDeathPageController page = new AmmonomiconDeathPageController();
+            page.ClickRestart();
+            GameManager.Instance.AdvanceCoroutines();
+            Check(GameUIRoot.Instance.KeepMetasIsVisible && GameManager.Instance.QuickCalls == 0,
+                scenario + " waits for native modifier choice");
+            if (GameUIRoot.Instance.KeepMetasIsVisible) GameUIRoot.Instance.AnswerModifiers(keep);
+            GameManager.Instance.AdvanceCoroutines();
+        }
+        else
+        {
+            PauseMenuController menu = new PauseMenuController();
+            menu.ClickRestart();
+            menu.Answer(true);
+            Check(GameUIRoot.Instance.KeepMetasIsVisible && GameManager.Instance.QuickCalls == 0,
+                scenario + " waits for native modifier choice");
+            if (GameUIRoot.Instance.KeepMetasIsVisible) menu.Answer(keep);
+        }
+        GameManager.Instance.FinishDelay();
+        Check(GameUIRoot.Instance.ModifierPrompts == 1 && GameStatsManager.Instance.Metas == (keep ? 20f - fee : 20f)
+            && GameStatsManager.Instance.StatWrites == (keep ? 2 : 0)
+            && GameManager.Instance.DelayedStarts == 1 && GameManager.Instance.QuickCalls == 1
+            && SameOptions(GameManager.Instance.LastOptions, keep ? expected : default(QuickRestartOptions))
+            && plugin.Broadcasts == 0 && GameManager.Instance.LastTarget == -1,
+            scenario + " preserves native modifier payment and options");
+    }
+
+    private static void RunFeeScenarios()
+    {
+        string[] modes = { "bossrush", "challenge", "mega", "random", "eevee", "gunslinger", "gunslinger-unlocked",
+            "challenge-veteran", "mega-veteran" };
+        int[] fees = { 3, 6, 12, 6, 5, 5, 7, 1, 2 };
+        for (int index = 0; index < modes.Length; index++)
+            foreach (bool resultPage in new[] { false, true })
+            {
+                RunHostFeeScenario(modes[index], resultPage);
+                RunNativeFeeScenario(modes[index], fees[index], resultPage, true, false, false);
+                RunNativeFeeScenario(modes[index], fees[index], resultPage, false, false, false);
+            }
+        foreach (bool resultPage in new[] { false, true })
+        {
+            RunNativeFeeScenario("bossrush", 3, resultPage, true, true, false);
+            RunNativeFeeScenario("challenge", 6, resultPage, false, true, false);
+            RunNativeFeeScenario("random", 6, resultPage, true, false, true);
+        }
+        EtgMultiplayerPlugin plugin = Reset(true, true, false, false);
+        SetMode("bossrush");
+        PauseMenuController menu = new PauseMenuController();
+        menu.ClickRestart();
+        menu.Answer(false);
+        Check(menu.Visible && plugin.Broadcasts == 0 && GameManager.Instance.QuickCalls == 0
+            && GameUIRoot.Instance.ModifierPrompts == 0 && GameStatsManager.Instance.Metas == 20f,
+            "host fee-bearing pause cancellation still leaves the run untouched");
+        plugin = Reset(true, true, false, true);
+        QuickRestartOptions relay = new QuickRestartOptions {
+            GunGame = true, BossRush = true, ChallengeMode = ChallengeModeType.ChallengeMegaMode, NumMetas = 12 };
+        GameManager.Instance.QuickRestart(relay);
+        Check(SameOptions(GameManager.Instance.LastOptions, relay) && plugin.Broadcasts == 0,
+            "coordinated direct relay keeps all supplied options");
+    }
+
     public static int Main()
     {
+        try { return RunTests(); }
+        catch (Exception error)
+        {
+            Console.WriteLine("INFRA " + error);
+            return 2;
+        }
+    }
+
+    private static int RunTests()
+    {
         Harmony harmony = new Harmony("etgm.tests.delayed-quick-restart");
-        EtgMultiplayerPlugin.InstallRestartTestHooks(harmony);
+        new EtgMultiplayerPlugin().InstallRestartTestHooks(harmony);
 
         EtgMultiplayerPlugin plugin = Reset(true, true, false, false);
         GameManager.Instance.DelayedQuickRestart(0.05f);
@@ -107,10 +351,10 @@ internal static class DelayedQuickRestartTests
         menu.ClickRestart();
         Check(menu.CoroutineStarts == 0 && GameUIRoot.Instance.Confirmations == 0 && menu.Visible,
             "client menu stops before native confirmation and menu hiding");
-        Check(menu.QuickRestartButton.Text == "仅主机可重开",
+        Check(menu.QuickRestartButton.Text == "等待主机返回集结前厅",
             "client sees host-only permission on original restart control");
         Check(GameManager.LastUsedPlayerPrefab == originalCharacter && ResourceCache.Acquires == 0 &&
-            AmmonomiconDeathPageController.Queries == 0 && GameUIRoot.Instance.CameraEnabled &&
+            GameStatsManager.Instance.FlagReads == 0 && GameUIRoot.Instance.CameraEnabled &&
             !GameStatsManager.Instance.isChump && !GameManager.Instance.IsLoadingLevel,
             "client leaves character modifiers HUD stats and loading untouched");
         menu.ClickRestart();
@@ -125,7 +369,7 @@ internal static class DelayedQuickRestartTests
             "host retains original confirmation before any restart");
         menu.Answer(false);
         Check(menu.Visible && menu.QuickRestartButton.FocusCalls == 1 &&
-            menu.QuickRestartButton.Text == "native restart" && GameUIRoot.Instance.CameraEnabled &&
+            menu.QuickRestartButton.Text == "返回集结前厅" && GameUIRoot.Instance.CameraEnabled &&
             !GameManager.Instance.IsLoadingLevel && plugin.Broadcasts == 0,
             "host cancellation restores native menu with no restart");
 
@@ -140,6 +384,7 @@ internal static class DelayedQuickRestartTests
             GameStatsManager.Instance.isChump, "host original character and HUD operations remain in native order");
 
         plugin = Reset(false, false, false, false);
+        SetMode("ordinary");
         menu = new PauseMenuController();
         menu.ClickRestart();
         menu.Answer(true);
@@ -153,6 +398,9 @@ internal static class DelayedQuickRestartTests
         menu.ClickRestart();
         Check(GameUIRoot.Instance.Confirmations == 1 && menu.QuickRestartButton.Text == "native restart",
             "coordinated menu bypass retains original confirmation");
+
+        RunResultScenarios();
+        RunFeeScenarios();
 
         Console.WriteLine("DELAYED_QUICK_RESTART checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
@@ -202,11 +450,15 @@ public partial class GameManager
     public const float INVARIANT_DELTA_TIME = 0.02f;
     private bool m_loadingLevel;
     private IEnumerator delay;
+    private readonly List<IEnumerator> routines = new List<IEnumerator>();
     public bool IsLoadingLevel { get { return m_loadingLevel; } }
     public bool IsPaused, IsFoyer;
     public PlayerController PrimaryPlayer = new PlayerController { characterIdentity = PlayableCharacters.Gunslinger };
     public int TargetQuickRestartLevel = -1;
-    public int DelayedStarts, QuickCalls, LastTarget;
+    public int DelayedStarts, ResultRoutineStarts, QuickCalls, LastTarget;
+    public enum GameMode { NORMAL, BOSSRUSH, SUPERBOSSRUSH }
+    public GameMode CurrentGameMode;
+    public PlayerController[] AllPlayers { get { return new[] { PrimaryPlayer }; } }
     public bool CoordinatedAtQuick;
     public QuickRestartOptions LastOptions;
     public Dungeon Dungeon = new Dungeon();
@@ -214,15 +466,29 @@ public partial class GameManager
     public void SetLoading(bool value) { m_loadingLevel = value; }
     public void ForceUnpause() { IsPaused = false; }
 
-    private void StartCoroutine(IEnumerator routine)
+    public void StartCoroutine(IEnumerator routine)
     {
-        DelayedStarts++;
-        delay = routine.MoveNext() ? routine : null;
+        if (routine.GetType().Name.IndexOf("DelayedQuickRestart_CR", StringComparison.Ordinal) >= 0)
+        {
+            DelayedStarts++;
+            delay = routine.MoveNext() ? routine : null;
+        }
+        else
+        {
+            ResultRoutineStarts++;
+            if (routine.MoveNext()) routines.Add(routine);
+        }
+    }
+
+    public void AdvanceCoroutines()
+    {
+        foreach (IEnumerator routine in routines.ToArray())
+            if (!routine.MoveNext()) routines.Remove(routine);
     }
 
     public void FinishDelay()
     {
-        int remaining = 20;
+        int remaining = 100;
         while (delay != null && remaining-- > 0)
             if (!delay.MoveNext()) delay = null;
         if (delay != null) throw new InvalidOperationException("Delay did not finish");
@@ -260,61 +526,227 @@ public partial class PauseMenuController
 
     public void Answer(bool answer)
     {
-        GameUIRoot.Instance.Selected = true;
-        GameUIRoot.Instance.Answer = answer;
+        if (GameUIRoot.Instance.KeepMetasIsVisible) GameUIRoot.Instance.AnswerModifiers(answer);
+        else GameUIRoot.Instance.AnswerConfirmation(answer);
         if (pending != null && !pending.MoveNext()) pending = null;
     }
 
-    private void ToggleVisibility(bool value) { Visible = value; }
+    public void Show() { ToggleVisibility(true); }
+
+    private void ToggleVisibility(bool value)
+    {
+        Visible = value;
+        OnVisibilityChanged(null, value);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void OnVisibilityChanged(dfControl control, bool value)
+    {
+        if (value) QuickRestartButton.Text = "native restart";
+    }
 }
 
-public class dfControl { }
-public class dfMouseEventArgs { }
-public class dfButton : dfControl
+public partial class AmmonomiconDeathPageController : MonoBehaviour
+{
+    private dfButton quickRestartButton = new dfButton();
+    private dfButton mainMenuButton = new dfButton();
+    private bool m_doingSomething;
+    private RenderTexture m_temporaryPhotoTex = new RenderTexture();
+    private Vector4 m_cachedUVRescale;
+    private dfTextureSprite photoSprite = new dfTextureSprite();
+    public bool isRightPage, isVictoryPage = true;
+    public bool DoingSomething { get { return m_doingSomething; } }
+    public dfButton RestartButton { get { return quickRestartButton; } }
+
+    public void ClickRestart() { DoQuickRestart(quickRestartButton, new dfMouseEventArgs()); }
+    public void InitializeForTest() { InitializeLeftPage(); }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void InitializeLeftPage() { quickRestartButton.Text = "native restart"; }
+
+    public void PressRestart(bool controller)
+    {
+        BraveInput.PrimaryPlayerInstance.Keyboard = !controller;
+        BraveInput.SelectPressed = controller;
+        Input.Pressed = controller ? KeyCode.None : KeyCode.Space;
+        Update();
+        BraveInput.SelectPressed = false;
+        Input.Pressed = KeyCode.None;
+    }
+
+    private void DoMainMenu(dfControl control, dfMouseEventArgs mouseEvent)
+    {
+        throw new NotSupportedException("Main-menu exit is outside the restart fixture.");
+    }
+}
+
+public class AmmonomiconController
+{
+    public static AmmonomiconController Instance;
+    public bool IsOpen = true, IsOpening, IsClosing, HandlingQueuedUnlocks;
+    public int Closes;
+    public AmmonomiconPageRenderer CurrentLeftPageRenderer = new AmmonomiconPageRenderer();
+    public AmmonomiconPageRenderer CurrentRightPageRenderer = new AmmonomiconPageRenderer();
+    public void CloseAmmonomicon() { Closes++; IsOpen = false; }
+    public static implicit operator bool(AmmonomiconController controller) { return controller != null; }
+}
+
+public class AmmonomiconPageRenderer
+{
+    public int Disables, Disposes;
+    public void Disable() { Disables++; }
+    public void Dispose() { Disposes++; }
+}
+
+public class Pixelator
+{
+    public static Pixelator Instance;
+    public int Clears, Fades;
+    public bool DoFinalNonFadedLayer = true;
+    public void ClearCachedFrame() { Clears++; }
+    public void FadeToBlack(float duration) { Fades++; }
+}
+
+public static class SaveManager
+{
+    public static int Deletes;
+    public static void DeleteCurrentSlotMidGameSave() { Deletes++; }
+}
+
+public static class AkSoundEngine
+{
+    public static int Events;
+    public static void PostEvent(string name, GameObject source) { Events++; }
+}
+
+public class TestPlayerInput
+{
+    public bool Keyboard = true;
+    public bool IsKeyboardAndMouse() { return Keyboard; }
+}
+
+public static class BraveInput
+{
+    public static TestPlayerInput PrimaryPlayerInstance;
+    public static bool SelectPressed;
+    public static bool WasSelectPressed() { return SelectPressed; }
+    public static bool WasCancelPressed() { return false; }
+}
+
+public class dfControl
 {
     public string Text = "native restart";
-    public int FocusCalls;
-    public void Focus() { FocusCalls++; }
+    public bool IsVisible = true;
+    public Transform transform = new Transform();
+    public void PerformLayout() { }
+    public string getLocalizedValue(string key) { return key; }
 }
-public struct QuickRestartOptions { public int NumMetas; }
-public enum PlayableCharacters { Gunslinger, Eevee }
+public class dfMouseEventArgs { public void Use() { } }
+public class dfButton : dfControl
+{
+    public int FocusCalls;
+    public bool HasFocus, Enabled = true;
+    private UIKeyControls keys = new UIKeyControls();
+    public event Action<dfControl, dfMouseEventArgs> Click;
+    public void Focus() { FocusCalls++; HasFocus = true; }
+    public void Disable() { Enabled = false; }
+    public void ModifyLocalizedText(string text) { Text = text; }
+    public string ForceGetLocalizedValue(string key) { return key; }
+    public TComponent GetComponent<TComponent>() where TComponent : class { return keys as TComponent; }
+    public void Press()
+    {
+        if (Enabled && Click != null) Click(this, new dfMouseEventArgs());
+    }
+}
+public class dfLabel : dfControl { public bool IsLocalized; }
+public class dfPanel : dfControl
+{
+    public readonly dfButton Yes = new dfButton(), No = new dfButton();
+    public dfPanel()
+    {
+        transform.Children.Add("AreYouSurePanelBGSlicedSprite", new Transform(new dfControl()));
+        transform.Children.Add("YesButton", new Transform(Yes));
+        transform.Children.Add("NoButton", new Transform(No));
+        transform.Children.Add("TopLabel", new Transform(new dfLabel()));
+    }
+    public void BringToFront() { }
+}
+public class dfGUIManager
+{
+    public static int Modals;
+    public dfPanel Panel;
+    public object AddPrefab(GameObject prefab)
+    {
+        GameUIRoot.Instance.ModifierPrompts++;
+        Panel = new dfPanel();
+        return Panel;
+    }
+    public static void PushModal(dfControl control) { Modals++; }
+    public static void PopModal() { Modals--; }
+}
+public class UIKeyControls { public dfControl up; }
+public class dfTextureSprite { public Material RenderMaterial = new Material(); }
+public struct QuickRestartOptions
+{
+    public int NumMetas;
+    public bool GunGame, BossRush;
+    public ChallengeModeType ChallengeMode;
+}
+public enum PlayableCharacters { Hunter, Gunslinger, Eevee }
 public enum GungeonFlags { GUNSLINGER_UNLOCKED }
-public class PlayerController { public PlayableCharacters characterIdentity; }
+public enum TrackedStats { META_CURRENCY, CHALLENGE_MODE_ATTEMPTS }
+public enum ChallengeModeType { None, ChallengeMode, ChallengeMegaMode }
+public static class ChallengeManager
+{
+    public static ChallengeModeType ChallengeModeType;
+    public static bool CHALLENGE_MODE_ACTIVE { get { return ChallengeModeType != global::ChallengeModeType.None; } }
+}
+public class PlayerController
+{
+    public PlayableCharacters characterIdentity;
+    public bool CharacterUsesRandomGuns;
+    public static implicit operator bool(PlayerController player) { return player != null; }
+}
 public static class CharacterSelectController
 {
     public static string GetCharacterPathFromQuickStart() { return "PlayerQuickStart"; }
 }
-public static class AmmonomiconDeathPageController
-{
-    public static int Queries;
-    public static QuickRestartOptions GetNumMetasToQuickRestart()
-    {
-        Queries++;
-        return default(QuickRestartOptions);
-    }
-}
 public class GameStatsManager
 {
     public static GameStatsManager Instance;
-    public bool isChump;
-    public bool GetFlag(GungeonFlags flag) { return false; }
+    public bool isChump, GunslingerUnlocked;
+    public float Metas = 20f, ChallengeAttempts;
+    public int FlagReads, StatWrites;
+    public bool GetFlag(GungeonFlags flag) { FlagReads++; return GunslingerUnlocked; }
+    public float GetPlayerStatValue(TrackedStats stat) { return stat == TrackedStats.META_CURRENCY ? Metas : ChallengeAttempts; }
+    public void ClearStatValueGlobal(TrackedStats stat) { StatWrites++; Metas = 0f; }
+    public void SetStat(TrackedStats stat, float value) { StatWrites++; Metas = value; }
 }
 public static class ResourceCache
 {
     public static int Acquires;
     public static object Acquire(string path) { Acquires++; return new GameObject(PlayableCharacters.Eevee); }
 }
-public class GameUIRoot
+public partial class GameUIRoot
 {
     public static GameUIRoot Instance;
-    public int Confirmations;
+    public int Confirmations, ModifierPrompts;
     public string LastPrompt;
-    public bool Selected, Answer;
+    private bool m_hasSelectedAreYouSureOption, m_AreYouSureSelection;
+    private dfGUIManager m_manager = new dfGUIManager();
+    public bool KeepMetasIsVisible;
     public bool CameraEnabled = true;
-    public void DoAreYouSure(string prompt) { Confirmations++; LastPrompt = prompt; Selected = false; }
-    public bool HasSelectedAreYouSureOption() { return Selected; }
-    public bool GetAreYouSureOption() { return Answer; }
-    public void CheckKeepModifiersQuickRestart(int count) { DoAreYouSure("modifiers"); }
+    public void DoAreYouSure(string prompt) { Confirmations++; LastPrompt = prompt; m_hasSelectedAreYouSureOption = false; }
+    public bool HasSelectedAreYouSureOption() { return m_hasSelectedAreYouSureOption; }
+    public bool GetAreYouSureOption() { return m_AreYouSureSelection; }
+    public void AnswerConfirmation(bool answer) { m_hasSelectedAreYouSureOption = true; m_AreYouSureSelection = answer; }
+    public void AnswerModifiers(bool answer)
+    {
+        if (m_manager.Panel == null) throw new InvalidOperationException("No native modifier confirmation exists.");
+        (answer ? m_manager.Panel.Yes : m_manager.Panel.No).Press();
+    }
+    private void StartCoroutine(IEnumerator routine) { routine.MoveNext(); }
+    private IEnumerator DelayedCenterControl(dfControl control) { yield break; }
     public void ToggleUICamera(bool enable) { CameraEnabled = enable; }
 }
 public class Dungeon
@@ -328,7 +760,31 @@ public static class GlobalDungeonData { public enum ValidTilesets { CASTLEGEON }
 namespace UnityEngine
 {
     public struct Vector3 { public static readonly Vector3 zero = new Vector3(); }
+    public struct Vector4 { }
+    public enum KeyCode { None, Escape, Space }
+    public static class Input
+    {
+        public static KeyCode Pressed;
+        public static bool GetKeyDown(KeyCode key) { return Pressed == key; }
+    }
     public static class Time { public static float unscaledTime; }
+    public class MonoBehaviour { public GameObject gameObject = new GameObject(PlayableCharacters.Hunter); }
+    public class Material { public void SetVector(string name, Vector4 vector) { } }
+    public class RenderTexture
+    {
+        public static int Releases;
+        public static void ReleaseTemporary(RenderTexture texture) { Releases++; }
+        public static implicit operator bool(RenderTexture texture) { return texture != null; }
+    }
+    public class Transform
+    {
+        public readonly Dictionary<string, Transform> Children = new Dictionary<string, Transform>();
+        private object component;
+        public Transform() { }
+        public Transform(object value) { component = value; }
+        public Transform Find(string name) { return Children[name]; }
+        public TComponent GetComponent<TComponent>() where TComponent : class { return component as TComponent; }
+    }
     public class GameObject
     {
         private readonly PlayerController player;
@@ -336,4 +792,9 @@ namespace UnityEngine
         public TComponent GetComponent<TComponent>() where TComponent : class { return player as TComponent; }
         public static implicit operator bool(GameObject value) { return value != null; }
     }
+}
+
+public static class BraveResources
+{
+    public static object Load(string name) { return new GameObject(PlayableCharacters.Hunter); }
 }

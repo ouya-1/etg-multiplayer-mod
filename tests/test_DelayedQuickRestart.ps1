@@ -4,7 +4,8 @@ param(
     [string]$GameDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
     [string]$DecompiledDirectory,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('none', 'no-delayed-hook', 'no-menu-hook', 'allow-loading')]
+    [ValidateSet('none', 'no-delayed-hook', 'no-menu-hook', 'allow-loading', 'no-result-hook',
+        'no-pause-options', 'no-result-options', 'no-label-hooks', 'suppress-native-options')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -69,13 +70,21 @@ function Assert-NoReparseAncestors([string]$Path) {
 
 $life = Read-Class (Join-Path $SourceDirectory 'EtgMultiplayerLifecycle.cs') 'EtgMultiplayerPlugin'
 $menu = Read-Class (Join-Path $SourceDirectory 'EtgMultiplayerMenu.cs') 'EtgMultiplayerPlugin'
+$resultRestart = Read-Class (Join-Path $SourceDirectory 'EtgMultiplayerResultRestart.cs') 'EtgMultiplayerPlugin'
 $restart = Read-Class (Join-Path $SourceDirectory 'EtgMultiplayerRestart.cs') 'EtgMultiplayerPlugin'
 $mod = Read-Class (Join-Path $SourceDirectory 'EtgMultiplayerMod.cs') 'EtgMultiplayerPlugin'
 $nativeManager = Read-Class (Join-Path $DecompiledDirectory 'GameManager.cs') 'GameManager'
 $nativeMenu = Read-Class (Join-Path $DecompiledDirectory 'PauseMenuController.cs') 'PauseMenuController'
+$nativeResult = Read-Class (Join-Path $DecompiledDirectory 'AmmonomiconDeathPageController.cs') 'AmmonomiconDeathPageController'
+$nativeUi = Read-Class (Join-Path $DecompiledDirectory 'GameUIRoot.cs') 'GameUIRoot'
 $quickPatch = Read-Patch $life 'InstallLifecycleHooks' 'QuickRestart'
 $delayedPatch = Read-Patch $life 'InstallLifecycleHooks' 'DelayedQuickRestart'
 $menuPatch = Read-Patch $menu 'InstallNetworkMenuHooks' 'DoQuickRestart'
+$resultHookCalls = @((Read-Member $menu 'InstallNetworkMenuHooks').Body.Statements | Where-Object {
+    $_.ToString() -ceq 'InstallResultRestartHooks(harmony);'
+})
+if ($resultHookCalls.Count -ne 1) { throw 'Result restart installer is not called by the menu installer.' }
+$resultHookCall = $resultHookCalls[0].ToString()
 if ($NegativeControl -eq 'no-delayed-hook') { $delayedPatch = '' }
 if ($NegativeControl -eq 'no-menu-hook') { $menuPatch = '' }
 $members = @(
@@ -86,6 +95,34 @@ $members = @(
     (Read-Member $mod 'HasManualPeer').ToString()
     (Read-Member $mod 'IsClient').ToString()
 )
+foreach ($name in @('InstallResultRestartHooks', 'PrepareMenuQuickRestart', 'ResultQuickRestartPrefix',
+    'ResultRestartLabelPostfix', 'PauseRestartLabelPostfix', 'MenuQuickRestartOptions', 'MenuRestartOptionsTranspiler')) {
+    $member = (Read-Member $resultRestart $name).ToString()
+    if ($name -eq 'InstallResultRestartHooks') {
+        if ($NegativeControl -eq 'no-result-hook') {
+            $member = $member.Replace((Read-Patch $resultRestart $name 'DoQuickRestart'), '')
+        }
+        if ($NegativeControl -eq 'no-label-hooks') {
+            foreach ($target in @('InitializeLeftPage', 'OnVisibilityChanged')) {
+                $member = $member.Replace((Read-Patch $resultRestart $name $target), '')
+            }
+        }
+        if ($NegativeControl -in @('no-pause-options', 'no-result-options')) {
+            $needle = 'new[] { typeof(PauseMenuController), typeof(AmmonomiconDeathPageController) }'
+            if (-not $member.Contains($needle)) { throw 'Options hook mutation target missing.' }
+            $remaining = if ($NegativeControl -eq 'no-pause-options') {
+                'new[] { typeof(AmmonomiconDeathPageController) }'
+            } else { 'new[] { typeof(PauseMenuController) }' }
+            $member = $member.Replace($needle, $remaining)
+        }
+    }
+    if ($name -eq 'MenuQuickRestartOptions' -and $NegativeControl -eq 'suppress-native-options') {
+        $needle = 'plugin != null && plugin.sessionStarted && !plugin.coordinatedRestart'
+        if (-not $member.Contains($needle)) { throw 'Native options mutation target missing.' }
+        $member = $member.Replace($needle, 'true')
+    }
+    $members += $member
+}
 foreach ($name in @('MsgRestartFoyer', 'coordinatedRestart', 'enteringFoyerRestart', 'foyerRestartSequence',
     'foyerRestartPacket', 'foyerRestartRemaining', 'foyerRestartRetryAt', 'RestartToFoyer', 'EnterFoyerRestart')) {
     $member = (Read-Member $restart $name).ToString()
@@ -99,6 +136,7 @@ foreach ($name in @('MsgRestartFoyer', 'coordinatedRestart', 'enteringFoyerResta
 $generated = @'
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
@@ -109,17 +147,20 @@ public partial class EtgMultiplayerPlugin {
 $generated += ($members -join "`n")
 $generated += @"
 
-public static void InstallRestartTestHooks(Harmony harmony) {
+public void InstallRestartTestHooks(Harmony harmony) {
 BindingFlags all = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
 $quickPatch
 $delayedPatch
 $menuPatch
+$resultHookCall
 }
 } }
 "@
 foreach ($native in @(
     @{ Class = $nativeManager; Name = 'GameManager'; Methods = @('DelayedQuickRestart', 'DelayedQuickRestart_CR') },
-    @{ Class = $nativeMenu; Name = 'PauseMenuController'; Methods = @('DoQuickRestart', 'HandleQuickRestart') }
+    @{ Class = $nativeMenu; Name = 'PauseMenuController'; Methods = @('DoQuickRestart', 'HandleQuickRestart') },
+    @{ Class = $nativeResult; Name = 'AmmonomiconDeathPageController'; Methods = @('Update', 'DoQuickRestart', 'HandleQuickRestart', 'GetNumMetasToQuickRestart') },
+    @{ Class = $nativeUi; Name = 'GameUIRoot'; Methods = @('CheckKeepModifiersQuickRestart') }
 )) {
     $generated += "`npublic partial class $($native.Name) {`n"
     foreach ($name in $native.Methods) {
@@ -133,12 +174,24 @@ Assert-NoReparseAncestors $output
 $null = New-Item -ItemType Directory -Path $output
 $owner = (Get-Acl -LiteralPath $output).Owner
 $dependencies = @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll')
+$expectedFailures = @{
+    'no-delayed-hook' = 'host delayed entry reaches coordinated restart before loading'
+    'no-menu-hook' = 'client menu stops before native confirmation and menu hiding'
+    'allow-loading' = 'real loading gate refuses both host restart entries without clearing loading'
+    'no-result-hook' = 'client result click stops before every native side effect'
+    'no-pause-options' = 'host pause bossrush returns to foyer without a modifier payment'
+    'no-result-options' = 'host result bossrush returns to foyer without a modifier payment'
+    'no-label-hooks' = 'result page host label describes the coordinated foyer exit'
+    'suppress-native-options' = 'single-player pause bossrush keep waits for native modifier choice'
+}
 $generatedPath = Join-Path $output 'RestartSourceMembers.cs'
 $executable = Join-Path $output 'DelayedQuickRestartTests.exe'
 $scratch = @($generatedPath, $executable) + @($dependencies | ForEach-Object { Join-Path $output $_ })
 $result = [ordered]@{
     status = 'INCOMPLETE'
+    issue = 1358
     negativeControl = $NegativeControl
+    expectedFailure = $expectedFailures[$NegativeControl]
     sourceDirectory = [IO.Path]::GetFullPath($SourceDirectory)
     decompiledDirectory = [IO.Path]::GetFullPath($DecompiledDirectory)
     compileExit = $null
@@ -149,7 +202,7 @@ $result = [ordered]@{
     nativeUnityExecution = $false
     gameAssemblyLoaded = $false
     recoveryBoundary = 'Ordinary delayed/direct restart scenarios begin with a player and no old recovery journal, continuation checkpoint or pending peer recovery. RetireFoyerRecovery is a no-op dependency stub. Recovery retirement and no-player recovery selection are not tested here; the separate #1072 FoyerRecoveryRestartTests fixture exercises those paths. This fixture retains its delayed/coordinated restart and prefab scope.'
-    boundary = 'Extracted product methods and four native source methods execute with Harmony on fake engine objects. QuickRestart body, transport, UI rendering, teardown and coroutine scheduler are stubs. Not a full product build or native acceptance.'
+    boundary = 'Extracted product methods and nine native source methods execute with Harmony, including both real restart iterators, the result shortcut dispatcher, native options calculation and native payment callback. QuickRestart body, transport, UI objects/rendering, label initialization, teardown and coroutine scheduling are stubs. Fee callback writes a fake stats store; no game save is touched. Not a full product build or native acceptance.'
 }
 try {
     [IO.File]::WriteAllText($generatedPath, $generated, [Text.UTF8Encoding]::new($false))
@@ -171,10 +224,19 @@ try {
     $testOutput | Write-Output
     $result.checks = @($testOutput | Where-Object { $_ -match '^(PASS|FAIL) ' }).Count
     $result.failures = @($testOutput | Where-Object { $_ -match '^FAIL ' })
-    if ($result.testExit -ne 0 -or $result.checks -eq 0 -or $result.failures.Count -ne 0) {
-        throw 'Offline restart fixture failed; see test.log.'
+    $infrastructure = @($testOutput | Where-Object { $_ -match '^INFRA ' })
+    if ($NegativeControl -eq 'none') {
+        if ($result.testExit -ne 0 -or $result.checks -eq 0 -or $result.failures.Count -ne 0 -or $infrastructure.Count) {
+            throw 'Offline restart fixture failed; see test.log.'
+        }
+        $result.status = 'PASS_OFFLINE_ONLY'
+    } else {
+        $namedFailures = @($result.failures | Where-Object { $_ -ceq ('FAIL ' + $result.expectedFailure) })
+        if ($result.testExit -ne 1 -or $namedFailures.Count -eq 0 -or $infrastructure.Count) {
+            throw 'Negative control did not fail its named business assertion; see test.log.'
+        }
+        $result.status = 'EXPECTED_BUSINESS_REJECTION'
     }
-    $result.status = 'PASS_OFFLINE_ONLY'
 }
 catch {
     $result.status = 'FAIL'

@@ -4,7 +4,8 @@ param(
     [string]$GameDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
     [string]$DecompiledDirectory,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('none', 'missing-raw-handoff', 'missing-level-book', 'old-coroutines', 'old-bookmarks', 'opening-stays', 'closing-stays', 'queued-turn-stays', 'untracked-card', 'confirm-cancelled-card')]
+    [ValidateSet('all', 'legacy', 'victory')][string]$Suite = 'all',
+    [ValidateSet('none', 'missing-raw-handoff', 'missing-level-book', 'old-coroutines', 'old-bookmarks', 'opening-stays', 'closing-stays', 'queued-turn-stays', 'untracked-card', 'confirm-cancelled-card', 'missing-client-clear', 'missing-client-pause', 'client-pause-before-clear', 'baseline-client-victory')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -18,6 +19,15 @@ $expectedFailures = @{
     'queued-turn-stays' = 'FAIL interrupted turn loses references and queued transition host/queued-turn/death'
     'untracked-card' = 'FAIL native queued-unlock allocation is tracked through Harmony'
     'confirm-cancelled-card' = 'FAIL interruption does not acknowledge displayed or pending unlocks host/queued/death'
+    'missing-client-clear' = 'FAIL client victory releases Past control client/opening/new'
+    'missing-client-pause' = 'FAIL client victory opens result book and closes personal menu client/opening/new'
+    'client-pause-before-clear' = 'FAIL client victory retains native pause prohibition client/opening/new'
+    'baseline-client-victory' = 'FAIL client victory opens result book and closes personal menu client/opening/new'
+}
+$victoryControls = @('missing-client-clear', 'missing-client-pause', 'client-pause-before-clear', 'baseline-client-victory')
+if (($Suite -eq 'legacy' -and $NegativeControl -in $victoryControls) -or
+    ($Suite -eq 'victory' -and $NegativeControl -ne 'none' -and $NegativeControl -notin $victoryControls)) {
+    throw 'Negative control must run its corresponding suite.'
 }
 $SourceDirectory = [IO.Path]::GetFullPath($SourceDirectory)
 if (-not $DecompiledDirectory) { $DecompiledDirectory = Join-Path $GameDirectory 'multiplayer_mod/decompiled' }
@@ -84,6 +94,23 @@ if ($mutations.ContainsKey($NegativeControl)) {
     $bookText = Replace-Once $bookText $mutations[$NegativeControl][0] $mutations[$NegativeControl][1]
 }
 $generated = $header + "`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n$pauseText`n}}`n"
+$lifecycle = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerLifecycle.cs') 'EtgMultiplayerPlugin'
+$lifecycleMembers = @('CoopResultsInput', 'victorySettlementRequested', 'OpenClientPastVictoryPage',
+    'CoopVictoryPagePrefix', 'RequestVictorySettlement')
+$lifecycleText = ($lifecycleMembers | ForEach-Object { (Read-Member $lifecycle $_).ToString() }) -join "`n"
+$lifecycleText = $lifecycleText.Replace("`r`n", "`n")
+if ($NegativeControl -eq 'missing-client-clear') {
+    $lifecycleText = Replace-Once $lifecycleText 'ClearPastScene();' ';'
+} elseif ($NegativeControl -eq 'missing-client-pause') {
+    $lifecycleText = Replace-Once $lifecycleText 'GameManager.Instance.PauseRaw(true);' ';'
+} elseif ($NegativeControl -eq 'client-pause-before-clear') {
+    $lifecycleText = Replace-Once $lifecycleText 'ClearPastScene();' 'GameManager.Instance.PauseRaw(true);'
+    $lifecycleText = Replace-Once $lifecycleText "GameManager.Instance.PauseRaw(true);`n            pastSceneApplyingControl = true;" "ClearPastScene();`n            pastSceneApplyingControl = true;"
+}
+$modType = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerMod.cs') 'EtgMultiplayerPlugin'
+$pastType = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerPastScene.cs') 'EtgMultiplayerPlugin'
+$lifecycleText += "`n" + (Read-Member $modType 'IsClient').ToString() + "`n" + (Read-Member $pastType 'PastSceneInput').ToString()
+$generated += "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n$lifecycleText`n}}`n"
 $nativeMembers = [ordered]@{
     GameManager = @('PauseRaw', 'DoGameOver')
     AmmonomiconController = @('OpenAmmonomicon', 'OpenAmmonomiconToTrackable', 'OpenInternal',
@@ -116,11 +143,14 @@ foreach ($name in @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.
 $executable = Join-Path $output 'PersonalBookHandoffTests.exe'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $result = [ordered]@{
-    issue = 1270; status = 'NOT_RUN'; negativeControl = $NegativeControl
+    issue = 1357; regressionIssue = 1270; status = 'NOT_RUN'; negativeControl = $NegativeControl; suite = $Suite
+    sourceDirectory = $SourceDirectory
     expectedFailure = $expectedFailures[$NegativeControl]
     compileExit = $null; testExit = $null; nativeUnityExecution = $false; window = 'NOT_USED'
     boundary = 'Full product PersonalBook partial and source-projected PersonalPause handoff methods; listed native methods with real Harmony. Unity coroutine scheduling, pages/cache creation, GUI/resources/input/time are observable fixture endpoints, not Unity. Scheduler advances one MoveNext per explicit step and never drains a yielded iterator. Native book close tail and page Disable execute. Native LoadPageUIAtPath/PrecacheAllData and actual resource destruction are not executed.'
     nativeMethods = $nativeMembers
+    productLifecycleMembers = $lifecycleMembers
+    victoryBoundary = 'Complete actual OpenClientPastVictoryPage, CoopVictoryPagePrefix and RequestVictorySettlement, with source IsClient and real Harmony victory prefix priority First. ClearPastScene is a behavioral stub ONLY for returning the acquired Past input lock, restoring saved PreventPausing and resetting scene/control flags; it does not execute scene visuals/camera/resource cleanup. Portrait/icon capture, FreezeLocalRunControls, BeginSettlement and logging are observable endpoints. Victory cases call the Outcome helper directly; wire receive/ApplyPastSceneFrame, Unity frames, actual resources, movement/ESC and pixels are not tested. Pending/finalized tables are seeded states, not received packets. Absent-book cases inject null through the existing ForceInstance endpoint, not the native getter, which can find/create a controller. They test only the helper null branch; existing pending/finalized custom settlements retain victorySettlementRequested=false. baseline-client-victory never mutates source and must use the unfixed source directory.'
     cleanup = 'Retained dedicated output for independent execution review; no automatic deletion.'
 }
 try {
@@ -128,11 +158,12 @@ try {
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.dll')" `
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.Core.dll')" `
         "/reference:$(Join-Path $output '0Harmony.dll')" "/out:$executable" $generatedPath $productPath `
-        (Join-Path $PSScriptRoot 'PersonalBookNativeStubs.cs') (Join-Path $PSScriptRoot 'PersonalBookHandoffTests.cs') 2>&1)
+        (Join-Path $PSScriptRoot 'PersonalBookNativeStubs.cs') (Join-Path $PSScriptRoot 'PersonalBookVictoryStubs.cs') `
+        (Join-Path $PSScriptRoot 'PersonalBookHandoffTests.cs') 2>&1)
     $result.compileExit = $LASTEXITCODE
     $compile | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8
     if ($result.compileExit -ne 0) { throw 'Fixture compilation failed; see compile.log.' }
-    $testOutput = @(& $executable $NegativeControl 2>&1)
+    $testOutput = @(& $executable $NegativeControl $Suite 2>&1)
     $result.testExit = $LASTEXITCODE
     $testOutput | Set-Content -LiteralPath (Join-Path $output 'test.log') -Encoding utf8
     $testOutput | Write-Output

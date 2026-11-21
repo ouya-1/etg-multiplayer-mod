@@ -157,6 +157,7 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PauseRoomExitPrefix")));
             harmony.Patch(AccessTools.Method(typeof(PauseMenuController), "DoQuickRestart"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("PauseQuickRestartPrefix")));
+            InstallResultRestartHooks(harmony);
             InstallPersonalGunSelectHooks(harmony);
             InstallPersonalPauseHooks(harmony);
             LogBoth("Native multiplayer menu installed below New Game; pause leave hook installed.");
@@ -229,11 +230,7 @@ namespace EtgMultiplayer
 
         public static bool PauseQuickRestartPrefix(PauseMenuController __instance)
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.coordinatedRestart || !plugin.IsClient)
-                return true;
-            __instance.QuickRestartButton.Text = MenuText("Only the host can restart", "仅主机可重开");
-            return false;
+            return PrepareMenuQuickRestart(__instance.QuickRestartButton);
         }
 
         private static dfButton FirstFontedPauseRow(PauseMenuController menu, dfButton fallback)

@@ -180,6 +180,7 @@ namespace EtgMultiplayer
         private void LogRunStatsShares() { }
         private void EndHostCheckpoint() { }
         private void FreezeLocalRunControls() { controlFreezes++; GameManager.Instance.PrimaryPlayer.inputs.Add(CoopResultsInput); }
+        private void ClearPastScene() { pastSceneActive = false; }
         private readonly Dictionary<int, CoopLife> coopLives = new Dictionary<int, CoopLife>();
         private uint receivedCoopLifeRevision;
         private bool hasCoopLifeRevision;

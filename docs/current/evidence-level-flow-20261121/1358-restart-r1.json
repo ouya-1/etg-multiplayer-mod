@@ -1,0 +1,26 @@
+{
+  "status": "PASS_OFFLINE_ONLY",
+  "issue": 1358,
+  "negativeControl": "none",
+  "expectedFailure": null,
+  "sourceDirectory": "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-level-flow-audit-20261121\\src",
+  "decompiledDirectory": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Enter the Gungeon\\multiplayer_mod\\decompiled",
+  "compileExit": 0,
+  "testExit": 0,
+  "outputOwner": "BUILTIN\\Administrators",
+  "cleanup": "DELETED_SCRATCH_LOGS_RETAINED",
+  "cleanupFiles": [
+    "RestartSourceMembers.cs",
+    "DelayedQuickRestartTests.exe",
+    "0Harmony.dll",
+    "MonoMod.Utils.dll",
+    "MonoMod.RuntimeDetour.dll",
+    "Mono.Cecil.dll"
+  ],
+  "nativeUnityExecution": false,
+  "gameAssemblyLoaded": false,
+  "recoveryBoundary": "Ordinary delayed/direct restart scenarios begin with a player and no old recovery journal, continuation checkpoint or pending peer recovery. RetireFoyerRecovery is a no-op dependency stub. Recovery retirement and no-player recovery selection are not tested here; the separate #1072 FoyerRecoveryRestartTests fixture exercises those paths. This fixture retains its delayed/coordinated restart and prefab scope.",
+  "boundary": "Extracted product methods and nine native source methods execute with Harmony, including both real restart iterators, the result shortcut dispatcher, native options calculation and native payment callback. QuickRestart body, transport, UI objects/rendering, label initialization, teardown and coroutine scheduling are stubs. Fee callback writes a fake stats store; no game save is touched. Not a full product build or native acceptance.",
+  "checks": 209,
+  "failures": []
+}

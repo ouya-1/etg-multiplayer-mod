@@ -1,0 +1,59 @@
+{
+  "issue": 1357,
+  "regressionIssue": 1270,
+  "status": "EXPECTED_BUSINESS_REJECTION",
+  "negativeControl": "missing-client-pause",
+  "suite": "victory",
+  "sourceDirectory": "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-level-flow-audit-20261121\\src",
+  "expectedFailure": "FAIL client victory opens result book and closes personal menu client/opening/new",
+  "compileExit": 0,
+  "testExit": 1,
+  "nativeUnityExecution": false,
+  "window": "NOT_USED",
+  "boundary": "Full product PersonalBook partial and source-projected PersonalPause handoff methods; listed native methods with real Harmony. Unity coroutine scheduling, pages/cache creation, GUI/resources/input/time are observable fixture endpoints, not Unity. Scheduler advances one MoveNext per explicit step and never drains a yielded iterator. Native book close tail and page Disable execute. Native LoadPageUIAtPath/PrecacheAllData and actual resource destruction are not executed.",
+  "nativeMethods": {
+    "GameManager": [
+      "PauseRaw",
+      "DoGameOver"
+    ],
+    "AmmonomiconController": [
+      "OpenAmmonomicon",
+      "OpenAmmonomiconToTrackable",
+      "OpenInternal",
+      "HandleOpenAmmonomicon",
+      "GetAnimationLength",
+      "HandleQueuedUnlocks",
+      "HandleQueuedUnlocks_CR",
+      "CloseAmmonomicon",
+      "ForceTerminateClosing",
+      "HandleCloseMotion",
+      "HandleCloseAmmonomicon",
+      "TurnToNextPage",
+      "TurnToPreviousPage",
+      "HandleTurnToNextPage",
+      "HandleTurnToPreviousPage",
+      "SetQueuedTransition",
+      "MakeImpendingCurrent"
+    ],
+    "AmmonomiconInstanceManager": [
+      "Close",
+      "Open",
+      "OpenDeath",
+      "InvariantWait",
+      "HandleOpenAmmonomicon",
+      "HandleOpenAmmonomiconDeath"
+    ],
+    "AmmonomiconPageRenderer": [
+      "Disable"
+    ]
+  },
+  "productLifecycleMembers": [
+    "CoopResultsInput",
+    "victorySettlementRequested",
+    "OpenClientPastVictoryPage",
+    "CoopVictoryPagePrefix",
+    "RequestVictorySettlement"
+  ],
+  "victoryBoundary": "Complete actual OpenClientPastVictoryPage, CoopVictoryPagePrefix and RequestVictorySettlement, with source IsClient and real Harmony victory prefix priority First. ClearPastScene is a behavioral stub ONLY for returning the acquired Past input lock, restoring saved PreventPausing and resetting scene/control flags; it does not execute scene visuals/camera/resource cleanup. Portrait/icon capture, FreezeLocalRunControls, BeginSettlement and logging are observable endpoints. Victory cases call the Outcome helper directly; wire receive/ApplyPastSceneFrame, Unity frames, actual resources, movement/ESC and pixels are not tested. Pending/finalized tables are seeded states, not received packets. Absent-book cases inject null through the existing ForceInstance endpoint, not the native getter, which can find/create a controller. They test only the helper null branch; existing pending/finalized custom settlements retain victorySettlementRequested=false. baseline-client-victory never mutates source and must use the unfixed source directory.",
+  "cleanup": "Retained dedicated output for independent execution review; no automatic deletion."
+}

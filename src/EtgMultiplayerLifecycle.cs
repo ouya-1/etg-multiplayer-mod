@@ -547,6 +547,8 @@ namespace EtgMultiplayer
         private void OpenClientPastVictoryPage()
         {
             if (!IsClient || victorySettlementRequested) return;
+            ClearPastScene();
+            GameManager.Instance.PauseRaw(true);
             pastSceneApplyingControl = true;
             try
             {
