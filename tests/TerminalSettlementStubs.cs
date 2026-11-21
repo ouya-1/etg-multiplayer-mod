@@ -42,6 +42,15 @@ namespace UnityEngine
         public override bool Equals(object other) { return other is Color && this == (Color)other; }
         public override int GetHashCode() { return r.GetHashCode() ^ g.GetHashCode() ^ b.GetHashCode() ^ a.GetHashCode(); }
     }
+    public struct Color32
+    {
+        public byte r, g, b, a;
+        public Color32(byte red, byte green, byte blue, byte alpha) { r = red; g = green; b = blue; a = alpha; }
+        public static implicit operator Color(Color32 value)
+        {
+            return new Color { r = value.r / 255f, g = value.g / 255f, b = value.b / 255f, a = value.a / 255f };
+        }
+    }
     public sealed class Coroutine : Object
     {
         public readonly IEnumerator Routine;
@@ -73,7 +82,29 @@ public enum GungeonFlags { GUNSLINGER_UNLOCKED }
 public enum TrackedStats { NUMBER_DEATHS }
 public enum PlayerInputState { AllInput, NoInput }
 public class QuickRestartOptions { }
-public class Dungeon { }
+public struct IntVector2
+{
+    public int x, y;
+    public IntVector2(int horizontal, int vertical) { x = horizontal; y = vertical; }
+    public static bool operator ==(IntVector2 first, IntVector2 second) { return first.x == second.x && first.y == second.y; }
+    public static bool operator !=(IntVector2 first, IntVector2 second) { return !(first == second); }
+    public override bool Equals(object other) { return other is IntVector2 && this == (IntVector2)other; }
+    public override int GetHashCode() { return x.GetHashCode() ^ y.GetHashCode(); }
+}
+public class RoomArea { public IntVector2 basePosition; }
+public class Room { public RoomArea area = new RoomArea(); }
+public class DungeonData
+{
+    public Room room = new Room();
+    public bool CheckInBoundsAndValid(IntVector2 cell) { return true; }
+    public Room GetAbsoluteRoomFromPosition(IntVector2 cell) { return room; }
+}
+public class Dungeon { public DungeonData data = new DungeonData(); }
+public class AIActor : UnityEngine.Object
+{
+    public Room ParentRoom;
+    public Transform transform = new Transform();
+}
 public class HealthHaver { public bool IsDead, PreventAllDamage; }
 public class SpeculativeRigidbody { public Vector2 Velocity; }
 public class Gun { public void CeaseAttack(bool value) { } }
@@ -84,6 +115,7 @@ public class PlayerController : UnityEngine.Object
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public Gun CurrentGun;
     public Sprite sprite = new Sprite();
+    public Room CurrentRoom = new Room();
     public bool IsGhost, IsVisible = true;
     public PlayerInputState CurrentInputState;
     public PlayableCharacters characterIdentity;
@@ -94,6 +126,7 @@ public class PlayerController : UnityEngine.Object
 }
 public class CameraController : UnityEngine.Object
 {
+    public Transform transform = new Transform();
     public bool ManualControl;
     public Vector3 OverridePosition;
     public float OverrideZoomScale, CurrentZoomScale;
@@ -103,6 +136,7 @@ public class CameraController : UnityEngine.Object
 public class Pixelator : UnityEngine.Object
 {
     public static Pixelator Instance = new Pixelator();
+    public static bool HasInstance { get { return Instance != null; } }
     public float fade;
     public Color FadeColor;
     public void ClearFreezeFrame() { }
@@ -115,13 +149,18 @@ public class GameUIRoot : UnityEngine.Object
     public static GameUIRoot Instance = new GameUIRoot();
     public void ToggleUICamera(bool enable) { }
 }
-public static class BraveTime { public static void ClearMultiplier(GameObject target) { } }
+public static class BraveTime
+{
+    public static float ScaledTimeSinceStartup { get { return Time.unscaledTime; } }
+    public static void ClearMultiplier(GameObject target) { }
+}
 public class GameManager : UnityEngine.Object
 {
     public enum GameMode { NORMAL, BOSSRUSH, SUPERBOSSRUSH }
     public enum LevelOverrideState { NONE, END_TIMES }
     public static GameManager Instance = new GameManager();
     public static bool HasInstance { get { return Instance != null; } }
+    public static bool IsBossIntro;
     public Dungeon Dungeon = new Dungeon();
     public PlayerController PrimaryPlayer = new PlayerController();
     public PlayerController[] AllPlayers;

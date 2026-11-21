@@ -292,39 +292,166 @@ namespace EtgMultiplayer
                     && AmmonomiconController.ForceInstance.opens == 1,
                     name + " real wrapper finally hands off after native MoveNext false");
 
-                foreach (BossNativePresentationDriver.Exit exit in new BossNativePresentationDriver.Exit[] {
-                    BossNativePresentationDriver.Exit.Stalled, BossNativePresentationDriver.Exit.TimedOut,
-                    BossNativePresentationDriver.Exit.SourceDestroyed, BossNativePresentationDriver.Exit.Failed,
-                    BossNativePresentationDriver.Exit.Aborted })
-                {
-                    client = Fixture(true, scene);
-                    IEnumerator routine = exit == BossNativePresentationDriver.Exit.Failed ? BrokenRoutine() : ParkedRoutine();
-                    InstallLease(client, guide, routine, () => exit != BossNativePresentationDriver.Exit.SourceDestroyed,
-                        2f, exit == BossNativePresentationDriver.Exit.TimedOut ? 2f : 100f);
-                    ReceiveOutcome(client, 1);
-                    Advance(client, guide);
-                    driver = Driver(client, guide);
-                    if (exit == BossNativePresentationDriver.Exit.Aborted) driver.Abort();
-                    else if (exit == BossNativePresentationDriver.Exit.Failed) Advance(client, guide);
-                    else if (exit != BossNativePresentationDriver.Exit.SourceDestroyed) { Time.unscaledTime = 3f; driver.Tick(false); }
-                    Finish(client, guide);
-                    client.TickTerminalCoordination();
-                    Check(driver.Result == exit && !client.ClientEndingReplayReady && AmmonomiconController.ForceInstance.opens == 0,
-                        name + " true failure cannot become Ready exit=" + exit);
-                }
+                FailedReplayFinishes(guide);
                 client = Fixture(true, scene);
                 InstallLease(client, guide, guide ? TerminalNativeProjection.GuideTail() : TerminalNativeProjection.ConvictTail(), () => true, 2f, 100f);
                 CompleteTail(client, guide);
                 driver = Driver(client, guide);
-                client.ClearGuideReplays();
-                client.ClearConvictReplays();
-                client.ResetTerminalCoordination();
+                client.ClearTerminalReplayState();
                 client.TickTerminalCoordination();
                 Check(!client.hostVictoryReceived && client.guideEndingReplay == null && client.convictEndingReplay == null
                     && !GameManager.Instance.PrimaryPlayer.inputs.Contains("past") && !GameManager.Instance.PrimaryPlayer.inputs.Contains("time tube")
                     && driver.Result == BossNativePresentationDriver.Exit.Completed && AmmonomiconController.ForceInstance.opens == 0,
                     name + " retired Finished waiter releases locks without revival");
             }
+        }
+
+        private static void FailedReplayFinishes(bool guide)
+        {
+            string name = guide ? "Guide" : "Convict";
+            foreach (BossNativePresentationDriver.Exit exit in new BossNativePresentationDriver.Exit[] {
+                BossNativePresentationDriver.Exit.Stalled, BossNativePresentationDriver.Exit.TimedOut,
+                BossNativePresentationDriver.Exit.SourceDestroyed, BossNativePresentationDriver.Exit.Failed,
+                BossNativePresentationDriver.Exit.Aborted })
+            {
+                EtgMultiplayerPlugin client = Fixture(true, guide ? "fs_guide" : "fs_convict");
+                IEnumerator routine = exit == BossNativePresentationDriver.Exit.Failed ? BrokenRoutine() : ParkedRoutine();
+                InstallLease(client, guide, routine, () => exit != BossNativePresentationDriver.Exit.SourceDestroyed,
+                    2f, exit == BossNativePresentationDriver.Exit.TimedOut ? 2f : 100f);
+                ReceiveOutcome(client, 1);
+                Advance(client, guide);
+                BossNativePresentationDriver driver = Driver(client, guide);
+                ConvictEndingReplayLease convictLease = client.convictEndingReplay;
+                if (exit == BossNativePresentationDriver.Exit.Aborted) driver.Abort();
+                else if (exit == BossNativePresentationDriver.Exit.Failed) Advance(client, guide);
+                else if (exit != BossNativePresentationDriver.Exit.SourceDestroyed) { Time.unscaledTime = 3f; driver.Tick(false); }
+                Finish(client, guide);
+                client.TickTerminalCoordination();
+                Check(driver.Result == exit && !client.ClientEndingReplayReady && AmmonomiconController.ForceInstance.opens == 0,
+                    name + " true failure cannot become Ready exit=" + exit);
+                Check(client.guideEndingReplay == null && client.convictEndingReplay == null
+                    && (guide ? client.guideEndingAborted : client.convictEndingAborted) == 1
+                    && !GameManager.Instance.PrimaryPlayer.inputs.Contains("past")
+                    && !GameManager.Instance.PrimaryPlayer.inputs.Contains("time tube")
+                    && (guide || convictLease.Anchor == null),
+                    name + " failed Finish retires lease and restores original locks exit=" + exit);
+            }
+        }
+
+        private static void Review()
+        {
+            EtgMultiplayerPlugin victoryHost = FinalHost(2);
+            byte[] victory = victoryHost.finalSettlementPacket;
+            byte[] victoryLife = victoryHost.BuildCoopLifePacket();
+            EtgMultiplayerPlugin deathHost = FinalHost(1);
+            byte[] death = deathHost.finalSettlementPacket;
+            byte[] deathLife = deathHost.BuildCoopLifePacket();
+            foreach (bool guide in new bool[] { true, false })
+            {
+                string name = guide ? "Guide" : "Convict";
+                string scene = guide ? "fs_guide" : "fs_convict";
+                EtgMultiplayerPlugin client = Fixture(true, scene);
+                InstallLease(client, guide, EmptyRoutine(), () => true, 2f, 100f);
+                ReceiveOutcome(client, 1);
+                BossNativePresentationDriver driver = Driver(client, guide);
+                Check(!Advance(client, guide) && driver.Result == BossNativePresentationDriver.Exit.Completed,
+                    name + " empty native routine completes without endpoint");
+                Finish(client, guide);
+                client.TickTerminalCoordination();
+                Check(client.guideEndingReplay == null && client.convictEndingReplay == null
+                    && (guide ? client.guideEndingAborted : client.convictEndingAborted) == 1
+                    && !client.ClientEndingReplayReady && !client.victorySettlementRequested
+                    && !GameManager.Instance.PrimaryPlayer.inputs.Contains("past")
+                    && !GameManager.Instance.PrimaryPlayer.inputs.Contains("time tube")
+                    && AmmonomiconController.ForceInstance.opens == 0,
+                    name + " EmptyRoutine actual Finish aborts restores and never opens");
+                FailedReplayFinishes(guide);
+
+                client = Fixture(true, scene);
+                InstallLease(client, guide, ParkedRoutine(), () => true, 2f, 100f);
+                Advance(client, guide);
+                driver = Driver(client, guide);
+                client.HandleCoopLife(victoryLife);
+                client.HandleSettlement(victory);
+                Check(client.finalSettlementPacket != null && client.hostVictoryReceived
+                    && client.terminalSettlementPhase == 2 && !client.ClientEndingReplayReady
+                    && !client.settlementPending && !client.settlementFinalized,
+                    name + " unfinished replay holds validated final phase and host authorization");
+                client.ClearTerminalReplayState();
+                Check(client.finalSettlementPacket == null && !client.hostVictoryReceived
+                    && !client.clientVictoryPageOpening && client.hostVictoryOutcomePackets == null
+                    && client.terminalSettlementPhase == 0 && !client.settlementPending && !client.settlementFinalized,
+                    name + " reset clears cached final and terminal authorization");
+                client.TickTerminalCoordination();
+                Check(client.guideEndingReplay == null && client.convictEndingReplay == null
+                    && driver.Result == BossNativePresentationDriver.Exit.Aborted
+                    && !GameManager.Instance.PrimaryPlayer.inputs.Contains("past")
+                    && !GameManager.Instance.PrimaryPlayer.inputs.Contains("time tube")
+                    && AmmonomiconController.ForceInstance.opens == 0,
+                    name + " Reset first clears running lease locks without consuming old final");
+
+                client = Fixture(true, scene);
+                InstallLease(client, guide, guide ? TerminalNativeProjection.GuideTail() : TerminalNativeProjection.ConvictTail(), () => true, 2f, 100f);
+                CompleteTail(client, guide);
+                driver = Driver(client, guide);
+                client.HandleCoopLife(deathLife);
+                client.HandleSettlement(death);
+                Check(client.settlementFinalized && client.finalSettlementPacket != null
+                    && (guide ? client.guideEndingReplay != null : client.convictEndingReplay != null),
+                    name + " Finished waiter receives genuine death final before teardown");
+                client.ClearTerminalReplayState();
+                client.TickTerminalCoordination();
+                Check(client.finalSettlementPacket == null && !client.settlementPending && !client.settlementFinalized
+                    && !client.hostVictoryReceived && client.terminalSettlementPhase == 0
+                    && client.guideEndingReplay == null && client.convictEndingReplay == null
+                    && driver.Result == BossNativePresentationDriver.Exit.Completed
+                    && !GameManager.Instance.PrimaryPlayer.inputs.Contains("past")
+                    && !GameManager.Instance.PrimaryPlayer.inputs.Contains("time tube")
+                    && AmmonomiconController.ForceInstance.opens == 0,
+                    name + " Reset before Finished clear permits real Restore despite old death display");
+            }
+            LateDeathView();
+        }
+
+        private static void LateDeathView()
+        {
+            EtgMultiplayerPlugin client = Fixture(true, "tt_dragun");
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            AIActor actor = new AIActor { ParentRoom = player.CurrentRoom };
+            byte[] frame = new byte[BossDeathViewWire.Size];
+            Array.Copy(BitConverter.GetBytes(Magic), 0, frame, 0, 4);
+            frame[4] = BossDeathViewWire.MsgBossDeathView;
+            frame[5] = BossDeathViewWire.Active | BossDeathViewWire.Locked;
+            frame[7] = ProtocolRevision;
+            Array.Copy(BitConverter.GetBytes(1u), 0, frame, 8, 4);
+            Array.Copy(BitConverter.GetBytes((ushort)1), 0, frame, 12, 2);
+            Array.Copy(BitConverter.GetBytes(2f), 0, frame, 24, 4);
+            Array.Copy(BitConverter.GetBytes(3f), 0, frame, 28, 4);
+            Array.Copy(BitConverter.GetBytes(1f), 0, frame, 32, 4);
+            Array.Copy(BitConverter.GetBytes(1f), 0, frame, 36, 4);
+            Check(BossDeathViewWire.Valid(frame, ProtocolRevision), "late view fixture is a valid actual view packet");
+            client.BeginBossDeathView(1, actor);
+            client.HandleBossDeathView(frame);
+            client.TickBossDeathView();
+            Check(client.bossDeathView != null && client.bossDeathCamera == GameManager.Instance.MainCameraController
+                && GameManager.Instance.MainCameraController.ManualControl && player.inputs.Contains(BossDeathViewReason),
+                "real Begin Handle Tick acquires valid pre-result death view");
+            ReceiveOutcome(client, 1);
+            CameraController camera = GameManager.Instance.MainCameraController;
+            Vector3 resultPosition = camera.OverridePosition;
+            float resultZoom = camera.CurrentZoomScale;
+            int pauses = GameManager.Instance.pauses;
+            client.BeginBossDeathView(1, actor);
+            Check(client.victorySettlementRequested && client.bossDeathView == null,
+                "real late Begin refuses death view after victory request");
+            Array.Copy(BitConverter.GetBytes(2u), 0, frame, 8, 4);
+            client.HandleBossDeathView(frame);
+            client.TickBossDeathView();
+            Check(client.bossDeathView == null && client.bossDeathCamera == null && !camera.ManualControl
+                && camera.OverridePosition == resultPosition && camera.CurrentZoomScale == resultZoom
+                && !player.inputs.Contains(BossDeathViewReason) && GameManager.Instance.IsPaused
+                && GameManager.Instance.pauses == pauses && AmmonomiconController.ForceInstance.opens == 1,
+                "real late Handle Tick cannot acquire camera or overwrite result ownership");
         }
 
         private static EtgMultiplayerPlugin FinalHost(byte reason)
@@ -594,6 +721,7 @@ namespace EtgMultiplayer
                 if (suite == "all" || suite == "replay") Replay();
                 if (suite == "all" || suite == "final") Final();
                 if (suite == "all" || suite == "delivery") Delivery();
+                if (suite == "all" || suite == "review") Review();
                 Console.WriteLine("TERMINAL_SETTLEMENT checks=" + checks + " failures=0 native=false window=NOT_USED");
                 return 0;
             }

@@ -4,11 +4,11 @@ param(
     [string]$GameDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
     [string]$DecompiledDirectory,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('all', 'authority', 'replay', 'final', 'delivery')][string]$Suite = 'all',
+    [ValidateSet('all', 'authority', 'replay', 'final', 'delivery', 'review')][string]$Suite = 'all',
     [ValidateSet('none', 'visual-gates-authority', 'duplicate-outcome', 'legacy-client-admission',
         'skip-local-ready', 'ignore-native-endpoint', 'ignore-driver-completed', 'finish-restores-waiter',
         'final-displays-early', 'final-loses-authority', 'duplicate-loses-ack', 'correction-loses-ack',
-        'death-view-after-pause', 'skip-outcome-resend')][string]$NegativeControl = 'none',
+        'death-view-after-pause', 'skip-outcome-resend', 'reset-retains-final')][string]$NegativeControl = 'none',
     [switch]$PrepareOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -40,6 +40,7 @@ $controls = @{
     'correction-loses-ack' = @('final', 'FAIL correction final ACKs while waiting')
     'death-view-after-pause' = @('delivery', 'FAIL BossRush returns death view before Pause')
     'skip-outcome-resend' = @('delivery', 'FAIL dropped first Outcome is retransmitted by real settlement tick')
+    'reset-retains-final' = @('review', 'FAIL Guide reset clears cached final and terminal authorization')
 }
 if ($NegativeControl -ne 'none' -and $Suite -ne $controls[$NegativeControl][0]) {
     throw 'Select the exact suite associated with the negative control.'
@@ -89,7 +90,7 @@ $result = [ordered]@{
     sourceDirectory = $SourceDirectory; sourceMode = 'CURRENT_WORKTREE_FILES'; prepareOnly = [bool]$PrepareOnly
     compileExit = $null; testExit = $null; expectedFailure = $(if ($NegativeControl -ne 'none') { $controls[$NegativeControl][1] } else { $null })
     nativeUnityExecution = $false; window = 'NOT_USED'
-    boundary = 'Actual terminal partial, victory entry/helper, replay advance/finish/monitor/restore/clear, settlement receive/apply/ACK/Begin/Freeze/correction/tick, stats/card codecs and view cache/build methods. Real Driver/Scheduler, PastScene codec/assembler and Harmony. Native projections retain original terminal conditions and credits-yield/open statements, not full dialogue, boarding, credits, pixels or Unity scheduling. UI/visual/resource/network endpoints and native inventory/vitals snapshots are observable stubs. PastScene Apply projection is ONLY the two native Outcome branches; no other visual branch is claimed. Driver clock and child completion are explicit fixture inputs. No fake FreezeSettlement or void stats/view consumer.'
+    boundary = 'Actual terminal partial, victory entry/helper, replay advance/finish/monitor/restore/clear, settlement receive/apply/ACK/Begin/Freeze/correction/tick, stats/card codecs and view cache/build methods. Real Driver/Scheduler, PastScene codec/assembler and Harmony. Actual DeathView Begin/Handle/Tick/Clear/lock methods use observable actor/room/dungeon/camera/UI stubs, not Unity scene geometry or full visuals. Cleanup projects only Reset/Past/DeathView/Guide/Convict calls in original ClearBossState order, excluding unrelated boss cleanup. Native ending projections retain terminal conditions and credits-yield/open statements, not full dialogue, boarding, credits or pixels. NPC recovery/checkpoint predicates and vitals snapshots remain fixed fixture inputs; driver clock and child resume/completion are explicit test inputs, not Unity evidence. PastScene Apply projects ONLY the two Outcome branches. No fake FreezeSettlement or void stats/view consumer.'
     cleanup = 'Dedicated fresh TEMP output retained for execution/review; no local/, deployment or automatic deletion.'
 }
 try {
@@ -124,7 +125,8 @@ try {
             'AdvanceConvictEnding', 'RunConvictEndingReplay', 'ConvictUnscaledWait', 'ObserveConvictEnding', 'TickConvictReplays',
             'FinishConvictEndingReplay', 'RestoreConvictEnding', 'DestroyConvictAnchor', 'ClearConvictReplays',
             'ConvictCarClip', 'ConvictCarX', 'ConvictBaldoClip')
-        'EtgMultiplayerBossDeathView.cs' = @('ClearBossDeathView', 'SetBossDeathViewLocked')
+        'EtgMultiplayerBossDeathView.cs' = @('ClearBossDeathView', 'SetBossDeathViewLocked',
+            'BeginBossDeathView', 'HandleBossDeathView', 'TickBossDeathView')
     }
     $pieces = [Collections.Generic.List[string]]::new()
     $pieces.Add('using System; using System.Collections; using System.Collections.Generic; using System.Globalization; using System.Reflection; using System.Text; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
@@ -180,6 +182,17 @@ try {
     if ($gateSections.Count -ne 3) { throw 'INFRA terminal packet shape gate changed' }
     $pieces.Add('private static bool TerminalPacketComplete(byte[] data) {' + $packetGate.Body.Statements[0].ToString() +
         ' switch (data[4]) {' + (($gateSections | ForEach-Object { $_.ToString() }) -join "`n") + ' default: return false; } }')
+    $cleanup = Read-Member (Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerBosses.cs') 'EtgMultiplayerPlugin') 'ClearBossState'
+    $cleanupNames = @('ResetTerminalCoordination', 'ClearPastScene', 'ClearBossDeathView', 'ClearGuideReplays', 'ClearConvictReplays')
+    $cleanupStatements = @($cleanup.Body.Statements | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and
+        $_.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+        $_.Expression.Expression.ToString() -in $cleanupNames
+    })
+    if ($cleanupStatements.Count -ne $cleanupNames.Count) { throw 'INFRA terminal cleanup projection changed' }
+    $pieces.Add('private void ClearTerminalReplayState() {' +
+        (($cleanupStatements | ForEach-Object { $_.ToString() }) -join "`n") + '}')
+    $result.cleanupProjection = @($cleanupStatements | ForEach-Object { $_.Expression.Expression.ToString() })
     $pieces.Add('} }')
     $terminal = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerTerminalCoordination.cs')).Replace("`r`n", "`n")
     if ($NegativeControl -eq 'visual-gates-authority') {
@@ -192,6 +205,8 @@ try {
         $terminal = Replace-Once $terminal 'guideEndingReplay.Finished && guideEndingReplay.NativeVictoryReached' 'guideEndingReplay.Finished'
     } elseif ($NegativeControl -eq 'ignore-driver-completed') {
         $terminal = Replace-Once $terminal '&& guideEndingReplay.Driver.Result == BossNativePresentationDriver.Exit.Completed' ''
+    } elseif ($NegativeControl -eq 'reset-retains-final') {
+        $terminal = Replace-Once $terminal 'finalSettlementPacket = null;' ';'
     }
     $pieces.Add($terminal)
     $protocol = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerProtocol.cs') 'WireProtocol'
