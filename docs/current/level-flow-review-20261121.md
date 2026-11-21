@@ -10,9 +10,9 @@
 
 | 范围 | 已追踪的当前链 | 剩余边界 |
 |---|---|---|
-| 主线/隐藏层 | 普通电梯、Oubliette、Abbey献纹章、鼠表面井与地下咬痕锁、迷宫/拳击/奖励门及双出口、R&G卖货坑与直升机、Bullet Hell抓取 | #1360特殊坑误伤确认；鼠锁现有个人付费裁定下共享入口语义待核。真实主客进入/门/换层时序未验 |
+| 主线/隐藏层 | 普通电梯、Oubliette、Abbey献纹章、鼠表面井与地下咬痕锁、迷宫/拳击/奖励门及双出口、R&G卖货坑与直升机、Bullet Hell抓取 | #1360坑误伤已合；鼠锁普通在线归属矛盾经独核未成立，个人已开锁同层恢复仍缺证。真实主客进入/门/换层时序未验 |
 | 模式与附加入层 | Shortcut、BossRush/Super专用flow、故障箱、原型传送、教程、Cryo、Continue、Clone | #1363已确认Rush可正常获得原型449，普通flow后模式不同导致ready卡住，修复在途；网络教程政策、Turbo/Blessed恢复未核完 |
-| 真终点 | Ark直接胜利/角色Past/Hell选路；Pilot、Convict、Marine、Guide、Robot、Bullet、Coop；Lich三阶段/双Lich；Paradox接力；BossRush/Super | #1361统一主机真终点及客机本地剧情完成协调，限定离线过/PR待合；完整演出实机未验。Coop旗标归属待核，不据原Outro缺席擅自授旗 |
+| 真终点 | Ark直接胜利/角色Past/Hell选路；Pilot、Convict、Marine、Guide、Robot、Bullet、Coop；Lich三阶段/双Lich；Paradox接力；BossRush/Super | #1361协调已合，完整演出实机未验。Coop到达两旗已有#699裁定/代码，固定Cultist完成账仍缺合法完成事实映射，不能按到达/冠军/断线无条件授旗 |
 | 结算与退出 | Begin/ready/六秒截止/Freeze/补正/ACK/页面归属；原生胜利书/死亡多人页；QuickRestart/返回菜单/团队回厅 | #1357修页面交接；#1358修结果页早拦截及无效模式收费；通用终点时机仍待后续修复 |
 | 恢复与全灭 | 大厅恢复选角、同层/跨层journal、主机checkpoint、Clone、枪魂、猪/圣骑士垃圾骑士、接力新局 | 原枪魂0/4、1134的1/3、五FAIL等不改；离线跨接力、中途协程断点、真实四端和正常难度全流程仍未验 |
 
@@ -37,10 +37,12 @@
 ## 待修，不提前建无实现票
 
 - #1360特殊坑已PR1362合入：在Fall缓存目的地过滤前识别本次合法特殊坑，沿原FallDownCR/PitRespawn枚举器作用域免去误分类伤害，仍本层正常回坑并等主机选层。完整原方法/Harmony324/0、9新增具名负控、550源编译及独立实际IL/作用域静核接受；真实游戏Harmony并装缺证。相邻ghost form静态5合同/10负控过，ghost lifecycle仍因已退役RequestNativeGameOver断言失败；pit-camera r1三编译失败保，补两恢复桩声明后r2正控/两负控过。不将静态或桩落点当实机。
-- 鼠锁：RESOURCEFUL_RAT/RAT_REWARD被请求/状态/周期快照排除，本地消费不广播；独核补查发现旧裁定是个人持有/各自付费，故撤回原报告“必须全队共享开锁”的过强定性。个人消费与主机物理入口如何衔接仍是范围疑点，未修、不当PASS；不能改用普通KeyBullets付费。
+- 鼠锁：RESOURCEFUL_RAT/RAT_REWARD不走通用广播；11月22日个人政策窄独核确认主机合法入层后客机按描述符加载，不再过个人锁资格，正常在线链无确证矛盾，撤“必须全队共享”定性，不当产品PASS。个人已付开锁后同层进程重建的结果恢复仍UNVERIFIABLE，待实际资产/必经位置绑定；不能改用KeyBullets付费或擅自授主机资格。
 - #1361真终局限定收口、PR1362已合：主机真true/true统一Outcome，客机专用开书准入；Guide/Convict保现有完整原生剧情，Finished/Driver.Completed/原生终点及主机授权都满足才交接。合法胜利final缓存/ACK与展示分开，可兜底UDP丢Outcome，不将phase生命或本地书调用当胜利。旧Outcome36/结算296/原生书1736/用时55、551源编译过；PS单项define展开r1编译失败保，修runner后r2另记。新专项r1漏const编译失败保，修抽取r2为186/0；独核要求的Finish真实失败退休/锁恢复、原Reset→Clear顺序与缓存final清除、真实迟到DeathView Begin/Handle/Tick已补，r3为255/0且增量独核无阻断。原13负控及新增reset-retains-final各编译0/业务1精确具名命中，两个受影响负控另记r2。不代完整对白/上车/credits、NPC恢复/checkpoint/vitals、子协程时机、真实UDP/Steam或Unity画面；S1/S2仅按票面限定源码/离线口径，R1不勾。
 - #1363模式交叉：原型449在Rush可正常获得，Next按原版走普通flow，但描述符原mode0令客机NORMAL、主机保Rush且ready拒绝。修复在独立树表示普通flow的原Rush/Super模式，不改物品抽签/原版跳法、不以放宽ready掩盖双端差异。教程custom门也可局部离厅，团队进入政策未完，不能私自永久禁止代完整路线支持。
 - 路线文档故障箱推进、鼠上游入口、拳击钥匙类型、揭土数值、迷宫失败时刻五处误述已按源码纠正随PR1359合入；不是新玩法验收。
+
+11月22日教程/Coop政策补核：客机未开局独进教程仍被本地敌人隔离且无主机教程世界/死亡生产；共享教程若原生ReturnToFoyer，则旧Mod run未沿该返回退休，两条源码根因不当实机失败。私有/团队教程入口政策仍未定，不能私自封门/踢人/全局放行AI。Coop到达两旗沿#699全队共享既有实现；固定Cultist完成账原writer被抑制但#554仍NO_FAITHFUL_MINIMAL_HOOK_FOUND，正常最后场/断线/双KO事实不能混授；原失败与缺证保。正常离房已有席位清理/决斗裁定，未证单端离场必崩。
 
 ## 清理与交付
 
