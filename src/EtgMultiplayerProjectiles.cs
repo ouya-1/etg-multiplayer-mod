@@ -24,6 +24,7 @@ namespace EtgMultiplayer
         // 当前 52B 记录取 22 条（16 + 22*52 = 1160 ≤ 1164）；一个采样 tick 的 live 弹丸仍由多包完整覆盖。
         private const int MaxProjectileSnapshotRecords = 22;
         private const float ProjectileSnapshotInterval = 0.05f;
+        private readonly Dictionary<AIBulletBank, int> enemyScriptOwners = new Dictionary<AIBulletBank, int>();
         // ------------------------------------------------------------------
         // 陷阱/建筑类炮塔弹丸的唯一权威（缺陷：四端各发一份）
         // ------------------------------------------------------------------
@@ -271,6 +272,10 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyBankProjectileCreated")));
             harmony.Patch(AccessTools.Method(typeof(AIBulletBank), "BulletSpawnedHandler"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("MeduziBulletSpawned")));
+            harmony.Patch(AccessTools.Method(typeof(BulletScriptSource), "Initialize"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyBulletScriptInitializing")));
+            harmony.Patch(AccessTools.Method(typeof(BulletScriptSource), "OnDestroy"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("EnemyBulletScriptDestroyed")));
             InstallMeduziProjectileHooks(harmony);
             harmony.Patch(typeof(Projectile).GetMethod("Update"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("NetworkProjectileUpdate")));
@@ -326,8 +331,27 @@ namespace EtgMultiplayer
         public static void MeduziBulletSpawned(AIBulletBank __instance, Brave.BulletScript.Bullet bullet)
         {
             Projectile projectile = bullet != null ? bullet.Projectile : null;
-            if (projectile == null || __instance == null || __instance.aiActor == null) return;
+            if (projectile == null || __instance == null) return;
             EnemyBankProjectileCreated(__instance, bullet.BankName, projectile.gameObject);
+        }
+
+        public static void EnemyBulletScriptInitializing(BulletScriptSource __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.hosting || !plugin.sessionStarted) return;
+            AIBulletBank bank = __instance.BulletManager;
+            AIActor actor = bank != null ? bank.aiActor : null;
+            if (actor == null || bank == actor.bulletBank) return;
+            int owner;
+            if (!plugin.TryFindEnemyActor(actor, out owner)) owner = plugin.EnemyVfxDyingIdFor(actor);
+            if (owner >= 0) plugin.enemyScriptOwners[bank] = owner;
+        }
+
+        public static void EnemyBulletScriptDestroyed(BulletScriptSource __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && !ReferenceEquals(__instance.BulletManager, null))
+                plugin.enemyScriptOwners.Remove(__instance.BulletManager);
         }
 
         private static int MeduziBankProjectileIndex(AIBulletBank bank, string bulletName, Projectile projectile)
@@ -366,16 +390,21 @@ namespace EtgMultiplayer
                 plugin.HandleTrapBankProjectile(__instance, bulletName, __result, false);
                 return;
             }
-            if (__instance.aiActor == null)
+            int owner;
+            bool scriptOwner = plugin.enemyScriptOwners.TryGetValue(__instance, out owner);
+            if (__instance.aiActor == null && !scriptOwner)
             {
                 plugin.HandleTrapBankProjectile(__instance, bulletName, __result, false);
                 return;
             }
             if (plugin.IsClient || !plugin.hosting) return;
-            int owner;
-            if (!plugin.TryFindEnemyActor(__instance.aiActor, out owner)) return;
+            if (!scriptOwner && !plugin.TryFindEnemyActor(__instance.aiActor, out owner))
+            {
+                owner = plugin.EnemyVfxDyingIdFor(__instance.aiActor);
+                if (owner < 0) return;
+            }
             int index = __instance.Bullets.IndexOf(__instance.GetBullet(bulletName));
-            if (__instance.aiActor.EnemyGuid == "c367f00240a64d5d9f3c26484dc35833")
+            if (__instance.aiActor != null && __instance.aiActor.EnemyGuid == "c367f00240a64d5d9f3c26484dc35833")
             {
                 // GetBullet can fall back to `default` when a requested name is missing.
                 // A temporary bank shares BulletObject with the authored bank: use that
@@ -2575,6 +2604,7 @@ namespace EtgMultiplayer
             ClearPooledProjectileState();
             hostProjectiles.Clear();
             hostProjectileIds.Clear();
+            enemyScriptOwners.Clear();
             meduziBankCaptureLogs.Clear();
             pendingProjectiles.Clear();
             removedProjectileIds.Clear();
