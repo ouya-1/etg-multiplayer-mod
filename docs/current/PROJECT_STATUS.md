@@ -4,7 +4,8 @@
 
 ## 检查点与发行
 
-- **v0.330.0已发**：#1339/PR1340、Release13，tag`1a86def2`；compat330/wire255，548源0错100警告，桥ABI4/buildId2026112001。Build452、独立Verify443及实际下载/独核443通过，ELI5说明。[说明](RELEASE-v0.330.0.md)、[证据](evidence-release330-20261121/verification.md)。HCP16/CJ17/NPC2保持；65刀圈、539尸体弹、Owner/Agunim/旧FAIL保留；实机未验、正式271不变。
+- [八项玩家反馈](player-eight-feedback-audit-20261121.md)：#1341–#1346处理中；黑暗、桶、结算、踩杀、补弹及亡语已定位，丢弃/幽灵继续追根。离线不代实机；旧失败与清理BLOCKED保。
+- **v0.330.0已发**：#1339/PR1340、Release13，tag`1a86def2`；compat330/wire255，桥ABI4/buildId2026112001。[说明](RELEASE-v0.330.0.md)、[编译/双包/实际下载独核证据](evidence-release330-20261121/verification.md)。HCP16/CJ17/NPC2保持；实机未验、正式271不变。
 - [近战复审](melee-audit-20261120.md)：两批八票已合关，真实ActorName倍率补修再关#1329；仅源码/离线。剑击退/早死、拳套清星、刀归属、光刀尾部与Grant寿命/背压；65刀圈、539尸体弹、Owner/Agunim/旧FAIL保留。
 - [敌怪动画三轮](enemy-animation-review-r3-20261120.md)：#1310–#1320已PR1321合关；#1312保2/3、#332仍8/33；旧失败/清理BLOCKED保留，实机未验。
 - **v0.325.0已发**：#1285/PR1286、Release12，tag`4a4f1411`，compat325/wire255；新桥ABI4/buildId2026112001。双包及下载Verify443通过。[说明](RELEASE-v0.325.0.md)、[证据](evidence-release325-20261120/verification.md)。实机未验、不部署。

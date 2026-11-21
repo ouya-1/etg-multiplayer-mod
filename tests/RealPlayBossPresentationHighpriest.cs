@@ -1820,9 +1820,8 @@ public sealed partial class RealPlayProbe
         BossPresentationHighpriestUncoveredItem("client-cleared-room-reconcile-not-attributed",
             "the arena prototype's roomEvents list is empty and the static gate keeps it that way"
             + " (tests/ProjectileInstanceArenaTests.cs:944), so the native room's"
-            + " ON_ENEMIES_CLEARED -> END_TERRIFYING_AND_DARK event does not exist in the fixture; the product's"
-            + " ReconcileClearedRoomDarkness (src/EtgMultiplayerRoomDarkness.cs:7-25) is only covered offline"
-            + " (tests/RoomDarknessTests.cs), and this window records only the observed restore and the client's"
+            + " ON_ENEMIES_CLEARED -> END_TERRIFYING_AND_DARK event does not exist in the fixture;"
+            + " the client consumes the host room-lighting terminal, and this window records only the observed restore and the client's"
             + " residual-free state");
         BossPresentationHighpriestUncoveredItem("the room Entered -> TriggerSequence route",
             "the arena has no native boss trigger zone; the entrance is the original's own explicit"

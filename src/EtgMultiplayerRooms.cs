@@ -836,7 +836,6 @@ namespace EtgMultiplayer
                         // entry). Reconcile the same guarded, idempotent seal.
                         SealClientEnteredRoom(room, state);
                         TickClientRoomMusic(room, state);
-                        ReconcileClearedRoomDarkness(room, state.flags, state.enemies);
                         // The client's own seal (from ClientRoomEnteredPostfix)
                         // has no native clear path: frozen dummies never fire
                         // DeregisterEnemy's room-clear chain.  When the host's

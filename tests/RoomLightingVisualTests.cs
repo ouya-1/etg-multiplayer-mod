@@ -42,7 +42,10 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private bool IsClient = true, sessionStarted = true;
+        private bool IsClient = true, sessionStarted = true, hosting;
+        private sealed class RoomLightingObservation { public byte[] Packet; }
+        private readonly Dictionary<RoomHandler,RoomLightingObservation> observedRoomLighting =
+            new Dictionary<RoomHandler,RoomLightingObservation>();
         private readonly Dictionary<int,RoomLightingStream> roomLightingStreams = new Dictionary<int,RoomLightingStream>();
         private static int NetworkRoomKey(IntVector2 p) { return p.x * 10001 + p.y; }
         private uint sequence;
@@ -90,8 +93,6 @@ namespace EtgMultiplayer
                 "new local owner preserved with other fields restored");
             p.Receive(7); Check(RenderSettings.ambientIntensity == .6f,"local takeover suppresses steady repair");
             p.Receive(0); p.Receive(7); Check(RenderSettings.ambientIntensity == .1f,"later attack can acquire");
-            p=Fresh(); p.lightingLocalGeneration=new object(); p.Receive(7);
-            Check(RenderSettings.ambientIntensity == 1,"native coroutine owns lighting");
             p=Fresh(); p.IsClient=false; p.Receive(7); Check(RenderSettings.ambientIntensity == 1,"host cannot apply");
             p=Fresh(); p.sessionStarted=false; p.Receive(7); Check(RenderSettings.ambientIntensity == 1,"inactive session cannot apply");
             p=Fresh(); p.Receive(0); Check(GameManager.Instance.Dungeon.PlayerLightRadius == 4.5f,"unowned terminal ignored");
@@ -215,10 +216,10 @@ namespace EtgMultiplayer
             p.TickRoomLightingVisual(); p.ClearRoomLightingVisual();
             CheckReleased(p,"terminal stays unowned"); CheckValues(Observed(),recovered,"no stale saved restore after terminal");
             p.ReceiveValues(7,active); CheckNewBuffers(p,buffers,recovered,"owner after terminal");
-            buffers=Buffers(p); p.lightingLocalGeneration=new object(); p.TickRoomLightingVisual();
-            CheckReleased(p,"local generation"); CheckValues(Observed(),recovered,"local generation releases owned fields");
-            p.lightingLocalGeneration=null; p.ReceiveValues(7,updated);
-            CheckNewBuffers(p,buffers,recovered,"owner after local generation");
+            buffers=Buffers(p); p.ClearRoomLightingVisual();
+            CheckReleased(p,"release"); CheckValues(Observed(),recovered,"release restores owned fields");
+            p.ReceiveValues(7,updated);
+            CheckNewBuffers(p,buffers,recovered,"owner after release");
             p.ClearRoomLightingVisual();
 
             for (int field=0;field<8;field++)

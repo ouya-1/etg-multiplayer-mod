@@ -76,6 +76,15 @@ public static class LightingEnumeratorTests
         wrapper.Dispose();
         Check(!wrapper.MoveNext() && native.moves == 1 && native.disposes == 1 && cancellations == 1,
             "mid-sequence cancellation");
+        foreach (bool nativeFailure in new[] { false,true })
+        {
+            native=new Native { fail=nativeFailure };
+            int starts=0,ends=0;
+            wrapper=new LightingEnumerator(native,delegate { throw new Exception("sample failure"); },null,null,
+                delegate { starts++; },delegate { ends++; });
+            try { wrapper.MoveNext(); } catch (InvalidOperationException) { }
+            Check(starts==1 && ends==1,"step scope restores after native or sample failure");
+        }
         Console.WriteLine("PASS lighting enumerator checks=" + checks + " nativeUnityExecution=False");
         return 0;
     }

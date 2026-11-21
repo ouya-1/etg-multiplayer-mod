@@ -10,43 +10,52 @@ namespace EtgMultiplayer
         private readonly Action<bool> sample;
         private readonly Action<Exception> report;
         private readonly Action interrupted;
+        private readonly Action beforeStep, afterStep;
         private bool ended, disposed, observationFailed;
 
         public LightingEnumerator(IEnumerator native, Action<bool> sample, Action<Exception> report,
-            Action interrupted = null)
+            Action interrupted = null, Action beforeStep = null, Action afterStep = null)
         {
             if (native == null) throw new ArgumentNullException("native");
             if (sample == null) throw new ArgumentNullException("sample");
             this.native = native; this.sample = sample; this.report = report;
             this.interrupted = interrupted;
+            this.beforeStep = beforeStep; this.afterStep = afterStep;
         }
 
         public object Current { get { return native.Current; } }
         public bool MoveNext()
         {
             if (ended || disposed) return false;
-            bool more;
-            try { more = native.MoveNext(); }
-            catch (Exception error)
+            if (beforeStep != null) beforeStep();
+            try
             {
-                ended = true;
-                Report(error);
-                try { Dispose(); } catch { }
-                throw;
-            }
-            ended = !more;
-            if (!observationFailed)
-            {
-                try { sample(!more); }
+                bool more;
+                try { more = native.MoveNext(); }
                 catch (Exception error)
                 {
-                    observationFailed = true;
-                    // Diagnostics must not break the native visual coroutine.
+                    ended = true;
                     Report(error);
+                    try { Dispose(); } catch { }
+                    throw;
                 }
+                ended = !more;
+                if (!observationFailed)
+                {
+                    try { sample(!more); }
+                    catch (Exception error)
+                    {
+                        observationFailed = true;
+                        Report(error);
+                    }
+                }
+                if (!more) Dispose();
+                return more;
             }
-            if (!more) Dispose();
-            return more;
+            finally
+            {
+                if (afterStep != null) afterStep();
+            }
         }
 
         public void Reset() { throw new NotSupportedException(); }
