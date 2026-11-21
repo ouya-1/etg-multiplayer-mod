@@ -1,0 +1,15 @@
+{
+  "issue": 440,
+  "sourceHead": "0dcd7f0d8d811eca303642159e966bcd9456c770",
+  "sourceMode": "CURRENT_WORKTREE_FILES",
+  "scope": "EXTRACTED_PRODUCT_DURATION_FREEZE_CODEC_AND_VIEW_WITH_STUBBED_GAME_NETWORK_UI",
+  "native": false,
+  "window": "NOT_USED",
+  "compileExit": 0,
+  "testExit": 0,
+  "checks": 55,
+  "failures": 0,
+  "failedCases": [],
+  "expectedRegression": false,
+  "cleanup": "REMOVED_TEST_EXECUTABLE_AND_EXTRACTED_SOURCES"
+}
