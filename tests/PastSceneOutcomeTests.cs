@@ -55,6 +55,7 @@ namespace EtgMultiplayer
     public class GameManager
     {
         public static GameManager Instance = new GameManager();
+        public void PauseRaw(bool preventUnpausing) { }
         public bool IsLoadingLevel;
         public PlayerController PrimaryPlayer;
         public Dungeon Dungeon = new Dungeon();
@@ -133,6 +134,7 @@ namespace EtgMultiplayer
             pastSceneBodies.Remove(id);
         }
         private void LogBoth(string value) { }
+        private void ClearPastScene() { pastSceneActive = false; }
         private void PublishPastScene(PastSceneWire.Frame frame, bool control)
         {
             if (!control) throw new InvalidOperationException("Outcome must use control delivery");
