@@ -46,6 +46,9 @@ namespace EtgMultiplayer
 
         private Chest FindChestCarrySource(int id, Vector2 position)
         {
+            EnvironmentState state;
+            if (environmentStates.TryGetValue(id, out state) && state.bossRewardChestInstance != null)
+                return state.bossRewardChestInstance;
             Chest found = null;
             foreach (Chest candidate in StaticReferenceManager.AllChests)
             {
@@ -79,7 +82,10 @@ namespace EtgMultiplayer
             state = new EnvironmentState {
                 id = record.sourceId, kind = EnvironmentChest, revision = revision,
                 position = new Vector2(record.x, record.y), lastStatus = EnvironmentChestCarried,
-                chestCarrySlot = (byte)slot, chestCarryToken = token
+                chestCarrySlot = (byte)slot, chestCarryToken = token,
+                bossRewardChest = state == null ? null : state.bossRewardChest,
+                bossRewardChestSpawned = state != null && state.bossRewardChestSpawned,
+                bossRewardChestInstance = state == null ? null : state.bossRewardChestInstance
             };
             environmentStates[state.id] = state;
             RetireChestCarrySource(source, item);
@@ -110,7 +116,11 @@ namespace EtgMultiplayer
                 return state.chestCarryApplied;
             }
             Chest source = FindChestCarrySource(id, position);
-            if (source == null) return false;
+            if (source == null)
+            {
+                state.chestCarryApplied = state.bossRewardChest != null;
+                return state.chestCarryApplied;
+            }
             ChestTeleporterItem item = (ChestTeleporterItem)PickupObjectDatabase.GetById(573);
             RetireChestCarrySource(source, item);
             state.chestCarryApplied = true;

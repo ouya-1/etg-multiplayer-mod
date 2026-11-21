@@ -72,6 +72,9 @@ namespace EtgMultiplayer
             public bool coopChest;
             public bool chestRevival;
             public bool truthChest;
+            public ShrineChestResult bossRewardChest;
+            public bool bossRewardChestSpawned;
+            public Chest bossRewardChestInstance;
         }
 
         private readonly Dictionary<int, uint> tableRevisions = new Dictionary<int, uint>();
@@ -673,7 +676,9 @@ namespace EtgMultiplayer
                 long replayStart = profileClock.ElapsedTicks;
                 byte status = packet[24], kind = packet[25];
                 bool done;
-                if (status == EnvironmentSpawned && kind == EnvironmentTableSpawn)
+                if (kind == EnvironmentChest && !TryReplayBossRewardChestBirth(id)) done = false;
+                else if (status == EnvironmentSpawned && kind == EnvironmentChest) done = true;
+                else if (status == EnvironmentSpawned && kind == EnvironmentTableSpawn)
                     done = TrySpawnFoldingTable(new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20)));
                 else if (status == EnvironmentOpened && kind == EnvironmentChest)
                     done = TryReplayChestOpen(id, new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20)));
@@ -688,7 +693,7 @@ namespace EtgMultiplayer
                 {
                     int attempts;
                     if ((IsColumnTerminalStatus(kind, status)
-                            || (kind == EnvironmentChest && (status == EnvironmentChestCarried || (packet[27] & 4) != 0)))
+                            || (kind == EnvironmentChest && (status == EnvironmentChestCarried || (packet[27] & 12) != 0)))
                         && pendingEnvironmentReplayAttempts.TryGetValue(id, out attempts)
                         && attempts >= EnvironmentReplayMaxAttempts)
                     {
@@ -2000,6 +2005,7 @@ namespace EtgMultiplayer
             Component target = FindEnvironmentObject(id, EnvironmentMajor, position, EnvironmentSourceState);
             if (target == null) return false;
             MajorBreakable major = (MajorBreakable)target;
+            if (BossRewardChestSpawning(major.GetComponent<Chest>())) return false;
             if (major.IsDestroyed) return true;
             float delta = major.HitPoints - hitPoints;
             if (delta <= 0f) return true;
@@ -2753,7 +2759,17 @@ namespace EtgMultiplayer
         // direction 携带悬挂物的 Trigger index；只有 Chest/Carried 用同一偏移携带 owner slot。
         private void PublishEnvironmentState(EnvironmentState state, byte status, byte direction = 0)
         {
-            byte[] packet = new byte[EnvironmentPacketSize];
+            byte[] packet = BuildEnvironmentStatePacket(state, status, direction);
+            if (state.kind == EnvironmentSellPit) SendSellPitSnapshot(state, packet);
+            else BroadcastWorldPacket(packet);
+            state.lastStatus = status;
+            state.lastPublished = Time.unscaledTime;
+        }
+
+        private byte[] BuildEnvironmentStatePacket(EnvironmentState state, byte status, byte direction = 0)
+        {
+            ShrineChestResult birth = state.bossRewardChest;
+            byte[] packet = new byte[birth == null ? EnvironmentPacketSize : BossRewardChestPacketSize];
             Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
             packet[4] = MsgEnvironmentState;
             packet[7] = ProtocolRevision;
@@ -2763,7 +2779,8 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(state.position.y), 0, packet, 20, 4);
             packet[24] = status;
             packet[25] = state.kind;
-            packet[27] = (byte)((state.coopChest ? 1 : 0) | (state.chestRevival ? 2 : 0) | (state.truthChest ? 4 : 0));
+            packet[27] = (byte)((state.coopChest ? 1 : 0) | (state.chestRevival ? 2 : 0) | (state.truthChest ? 4 : 0)
+                | (birth != null ? 8 : 0));
             Array.Copy(BitConverter.GetBytes(state.hitPoints), 0, packet, 28, 4);
             if (direction != 0) packet[EnvironmentFlipDirectionOffset] = direction;
             if (state.kind == EnvironmentChest && status == EnvironmentChestCarried)
@@ -2771,10 +2788,14 @@ namespace EtgMultiplayer
                 packet[EnvironmentFlipDirectionOffset] = state.chestCarrySlot;
                 Array.Copy(BitConverter.GetBytes(state.chestCarryToken), 0, packet, 32, 4);
             }
-            if (state.kind == EnvironmentSellPit) SendSellPitSnapshot(state, packet);
-            else BroadcastWorldPacket(packet);
-            state.lastStatus = status;
-            state.lastPublished = Time.unscaledTime;
+            if (birth != null)
+            {
+                packet[40] = birth.prefab; packet[41] = birth.lootKind;
+                packet[42] = birth.chestType; packet[43] = birth.identifier;
+                BitConverter.GetBytes(birth.flags).CopyTo(packet, 44);
+                BitConverter.GetBytes(birth.z).CopyTo(packet, 46);
+            }
+            return packet;
         }
 
         private void HandleEnvironmentState(byte[] packet)
@@ -2784,7 +2805,13 @@ namespace EtgMultiplayer
                 if (packet[24] == RatTrapdoorWire.State) HandleRatTrapdoorState(RatTrapdoorWire.Read(packet));
                 return;
             }
-            if (!IsClient || packet.Length != EnvironmentPacketSize || packet[7] != ProtocolRevision) return;
+            if (!IsClient || (packet.Length != EnvironmentPacketSize && packet.Length != BossRewardChestPacketSize)
+                || packet[7] != ProtocolRevision) return;
+            bool hasBirth = packet[25] == EnvironmentChest && (packet[27] & 8) != 0;
+            if (hasBirth != (packet.Length == BossRewardChestPacketSize)) return;
+            if (hasBirth && (packet[40] < 1 || packet[40] > 7 || packet[41] < 1 || packet[41] > 2
+                || packet[42] > 2 || packet[43] > 2 || BitConverter.ToUInt16(packet, 44) > 127
+                || !IsFinite(BitConverter.ToSingle(packet, 46)))) return;
             if (packet[25] == RatMazeWire.EnvironmentKind)
             {
                 HandleRatMazeState(packet);
@@ -2845,7 +2872,7 @@ namespace EtgMultiplayer
             // the "status > EnvironmentTriggered" ceiling.  A column admits ONLY
             // its two authoritative statuses (cracked / broken); any other
             // status for that kind is rejected here and again at replay.
-            if (id <= 0 || revision == 0 || packet[27] > (kind == EnvironmentChest ? 7 : 3)
+            if (id <= 0 || revision == 0 || packet[27] > (kind == EnvironmentChest ? 15 : 3)
                 || (status > EnvironmentTriggered && !(kind == EnvironmentColumn && status == EnvironmentColumnCracked)
                     && !(kind == EnvironmentChest && (status == EnvironmentChestCarried || status == EnvironmentTruthChestUnsealed)))
                 || kind < EnvironmentMinor || kind > EnvironmentColumn
@@ -2858,11 +2885,15 @@ namespace EtgMultiplayer
             if (!IsFinite(position.x) || !IsFinite(position.y) || float.IsNaN(hitPoints) || float.IsInfinity(hitPoints)) return;
             EnvironmentState old;
             environmentStates.TryGetValue(id, out old);
+            ShrineChestResult birth = hasBirth ? new ShrineChestResult {
+                prefab = packet[40], lootKind = packet[41], chestType = packet[42], identifier = packet[43],
+                flags = BitConverter.ToUInt16(packet, 44), x = position.x, y = position.y,
+                z = BitConverter.ToSingle(packet, 46) } : old == null ? null : old.bossRewardChest;
             if (ClientRecoveryEnvironmentHeld())
             {
                 bool affected = kind == EnvironmentMajor || kind == EnvironmentMinor || kind == EnvironmentObject
                     || kind == EnvironmentColumn
-                    || kind == EnvironmentChest && (status == EnvironmentOpened
+                    || kind == EnvironmentChest && (hasBirth || status == EnvironmentOpened
                         || status == EnvironmentChestCarried || (packet[27] & 4) != 0
                         || status == EnvironmentBroken);
                 if (!affected) return;
@@ -2874,6 +2905,9 @@ namespace EtgMultiplayer
                     terminalTrigger = kind == EnvironmentDragunBridge && old != null && old.terminalTrigger,
                     coopChest = (packet[27] & 1) != 0, chestRevival = (packet[27] & 2) != 0,
                     truthChest = (packet[27] & 4) != 0,
+                    bossRewardChest = birth,
+                    bossRewardChestSpawned = old != null && old.bossRewardChestSpawned,
+                    bossRewardChestInstance = old == null ? null : old.bossRewardChestInstance,
                     chestCarrySlot = packet[EnvironmentFlipDirectionOffset],
                     chestCarryToken = BitConverter.ToUInt32(packet, 32)
                 };
@@ -2918,7 +2952,9 @@ namespace EtgMultiplayer
             EnvironmentState state = new EnvironmentState { id = id, kind = kind, revision = revision,
                 position = position, hitPoints = hitPoints, destroyed = status == EnvironmentBroken, lastStatus = status,
                 terminalTrigger = kind == EnvironmentDragunBridge && old != null && old.terminalTrigger,
-                coopChest = (packet[27] & 1) != 0, chestRevival = (packet[27] & 2) != 0, truthChest = (packet[27] & 4) != 0 };
+                coopChest = (packet[27] & 1) != 0, chestRevival = (packet[27] & 2) != 0, truthChest = (packet[27] & 4) != 0,
+                bossRewardChest = birth, bossRewardChestSpawned = old != null && old.bossRewardChestSpawned,
+                bossRewardChestInstance = old == null ? null : old.bossRewardChestInstance };
             if (kind == EnvironmentChest && status == EnvironmentChestCarried)
             {
                 state.chestCarrySlot = packet[EnvironmentFlipDirectionOffset];
@@ -2949,6 +2985,12 @@ namespace EtgMultiplayer
                 DeferEnvironmentReplay(id, packet);
                 return;
             }
+            if (kind == EnvironmentChest && !TryReplayBossRewardChestBirth(id))
+            {
+                DeferEnvironmentReplay(id, packet);
+                return;
+            }
+            if (status == EnvironmentSpawned && kind == EnvironmentChest) return;
             if (status == EnvironmentSpawned && kind == EnvironmentTableSpawn)
             {
                 if (!TrySpawnFoldingTable(position)) DeferEnvironmentReplay(id, packet);
@@ -3042,6 +3084,7 @@ namespace EtgMultiplayer
                 {
                     MajorBreakable major = (MajorBreakable)target;
                     Chest chest = major.GetComponent<Chest>();
+                    if (BossRewardChestSpawning(chest)) return false;
                     if (chest != null && ChangeCoopChest(chest, environmentStates[id].coopChest).routine != null) return false;
                     replayingCoopChestBreak = chest != null && environmentStates[id].chestRevival;
                     major.Break(position - (Vector2)target.transform.position);
@@ -3888,7 +3931,7 @@ namespace EtgMultiplayer
             // chest closed on one client forever, so republish until every
             // client has converged (receivers dedupe by revision).
             foreach (EnvironmentState state in environmentStates.Values)
-                if ((state.destroyed || state.lastStatus == EnvironmentOpened
+                if ((state.bossRewardChest != null || state.destroyed || state.lastStatus == EnvironmentOpened
                         || state.lastStatus == EnvironmentChestCarried
                         || state.lastStatus == EnvironmentTruthChestUnsealed
                         || (state.terminalTrigger && state.lastStatus == EnvironmentTriggered))

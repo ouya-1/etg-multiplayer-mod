@@ -316,6 +316,7 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(hooks.GetMethod("BossRewardPrefix")),
                 transpiler: new HarmonyMethod(hooks.GetMethod("CoopBossRewardPlayerTranspiler")));
             harmony.Patch(bossClear, transpiler: new HarmonyMethod(hooks, "BossRoomRewardTranspiler"));
+            harmony.Patch(bossClear, transpiler: new HarmonyMethod(hooks, "BossRewardChestTranspiler"));
             harmony.Patch(AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(RewardPedestal), "SpawnBehavior_CR")),
                 transpiler: new HarmonyMethod(hooks, "BossPedestalRevivalTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(PlayerController), "ResurrectFromBossKill"),

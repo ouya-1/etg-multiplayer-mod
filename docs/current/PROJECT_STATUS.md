@@ -4,7 +4,7 @@
 
 ## 检查点与发行
 
-- [八项反馈](player-eight-feedback-audit-20261121.md)：七票PR合关2/3；e1584587，compat331，548源0错100警告。丢弃未定因；冻碎/像素未验，旧失败及清理BLOCKED保。未部署发行。
+- [玩家反馈](player-eight-feedback-audit-20261121.md)：#1355/PR1356待合2/3，compat332，549源编译/836项过；七旧票已合关。丢弃未定因，实机未验，旧失败/清理BLOCKED保。未部署发行。
 - **v0.330.0已发**：#1339/PR1340、Release13，tag`1a86def2`；compat330/wire255，桥ABI4/buildId2026112001。[说明](RELEASE-v0.330.0.md)、[编译/双包/实际下载独核证据](evidence-release330-20261121/verification.md)。HCP16/CJ17/NPC2保持；实机未验、正式271不变。
 - [近战复审](melee-audit-20261120.md)：两批八票已合关，真实ActorName倍率补修再关#1329；仅源码/离线。剑击退/早死、拳套清星、刀归属、光刀尾部与Grant寿命/背压；65刀圈、539尸体弹、Owner/Agunim/旧FAIL保留。
 - [敌怪动画三轮](enemy-animation-review-r3-20261120.md)：#1310–#1320已PR1321合关；#1312保2/3、#332仍8/33；旧失败/清理BLOCKED保留，实机未验。

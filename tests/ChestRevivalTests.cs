@@ -1044,6 +1044,13 @@ namespace EtgMultiplayer
         private bool PrepareKickableBreak(MinorBreakable minor, Vector2 position)
         { throw new NotSupportedException("Kickable break is outside the chest revival fixture."); }
 
+        private bool BossRewardChestSpawning(Chest chest) { return false; }
+        private bool TryReplayBossRewardChestBirth(int id)
+        {
+            if (environmentStates[id].bossRewardChest != null)
+                throw new NotSupportedException("Boss reward birth is outside the chest revival fixture.");
+            return true;
+        }
         private bool TryReplayChestCarrySource(int id, Vector2 position)
         { throw new NotSupportedException("Carry replay is outside the chest revival fixture."); }
 
