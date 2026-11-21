@@ -154,10 +154,10 @@ try {
         if ($file -in @('EtgMultiplayerCombat.cs', 'EtgMultiplayerScoreboard.cs', 'EtgMultiplayerLifecycle.cs')) {
             foreach ($field in $type.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] }) {
                 $fieldName = $field.Declaration.Variables[0].Identifier.ValueText
-                if ($field.Modifiers.ToString() -match '\bconst\b' -and
-                    ($file -eq 'EtgMultiplayerCombat.cs' -and $fieldName -like 'Stats*' -or
-                    $file -eq 'EtgMultiplayerScoreboard.cs' -and $fieldName -match '^(Settlement|MsgSettlement|MsgFinalStatsReady)' -or
-                    $file -eq 'EtgMultiplayerLifecycle.cs' -and $fieldName -match '^(Life|CoopLifeRecordSize|CoopResultsInput|RescueDuration|MsgCoopLife)')) {
+                if (($field.Modifiers.ValueText -contains 'const') -and
+                    (($file -eq 'EtgMultiplayerCombat.cs' -and $fieldName -like 'Stats*') -or
+                    ($file -eq 'EtgMultiplayerScoreboard.cs' -and $fieldName -match '^(Settlement|MsgSettlement|MsgFinalStatsReady)') -or
+                    ($file -eq 'EtgMultiplayerLifecycle.cs' -and $fieldName -match '^(Life|CoopLifeRecordSize|CoopResultsInput|RescueDuration|MsgCoopLife)'))) {
                     $pieces.Add($field.ToString())
                 }
             }
