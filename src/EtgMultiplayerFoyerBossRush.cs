@@ -123,5 +123,18 @@ namespace EtgMultiplayer
             return plugin.sessionStarted && plugin.foyerRushFrozen && plugin.lobbyLoadMembers != 0
                 && plugin.FoyerRushAssemblyMask() == plugin.lobbyLoadMembers;
         }
+
+        // The first collision arms the shared prepare and is deliberately swallowed. Once the
+        // host commits that frozen entry, start the same native loader without requiring a
+        // second collision; its captured next index is the first Boss Rush floor (1).
+        private void StartFrozenFoyerRush()
+        {
+            if (!foyerRushFrozen || lobbyLoadMembers == 0 || !foyerRushSelection.HasValue
+                || (!foyerRushSelection.Value.IsBossRush && !foyerRushSelection.Value.IsSuperBossRush)
+                || IsClient || GameManager.Instance == null) return;
+            GameManager.Instance.CurrentGameMode = foyerRushSelection.Value.IsSuperBossRush
+                ? GameManager.GameMode.SUPERBOSSRUSH : GameManager.GameMode.BOSSRUSH;
+            GameManager.Instance.DelayedLoadBossrushFloor(0.5f);
+        }
     }
 }

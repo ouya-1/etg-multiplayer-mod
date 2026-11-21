@@ -320,6 +320,10 @@ namespace EtgMultiplayer
                     p.lobbyStage = 2;
                     p.StartSession();
                     Check(p.startLoadTimer == -1, "native entry suppresses ordinary timer");
+                    Check(p.foyerRushFrozen && GameManager.Instance.delayedLoads == 1
+                        && GameManager.Instance.loadedScene == "bossrush" && GameManager.Instance.loadDelay == 0.5f
+                        && GameManager.Instance.nextLevelIndex == 1,
+                        "shared commit starts native Rush load once");
                     p.remotePlayers[1].netPos = new Vector2(10, 10);
                     elevator.Collide(body, floor, true);
                     Check(elevator.nativeDepartures == 0, "missing member cannot depart after commit");
@@ -358,6 +362,17 @@ namespace EtgMultiplayer
                 elevator.Collide(PlayerBody(), floor, true);
             }
             Check(elevator.nativeDepartures == 2, "client cannot independently depart even with another selection");
+            {
+                p = New(1);
+                var singleElevator = new ShortcutElevatorController();
+                var singleFloor = new SpeculativeRigidbody();
+                singleElevator.Configure(0, true, false, false);
+                singleElevator.Collide(PlayerBody(), singleFloor, true);
+                p.lobbyStage = 1;
+                p.FreezeFoyerRushEntry(); p.StartSession();
+                Check(!p.foyerRushFrozen && GameManager.Instance.delayedLoads == 0,
+                    "single-player shortcut retains native collision");
+            }
             p = New(2);
             elevator.Configure(2, true, false, false);
             elevator.Collide(PlayerBody(), floor, true);
@@ -367,11 +382,15 @@ namespace EtgMultiplayer
             p.lobbyStage = 1;
             Check(!p.UseFoyerRushAssembly(), "front prepare cannot redirect to elevator");
             p.lobbyStage = 0;
+            p.foyerRushElevator = null;
+            p.foyerRushFloor = null;
+            p.foyerRushSelection = null;
             GameManager.Instance.PrimaryPlayer.transform.position = new Vector2(10, 10);
             p.remotePlayers[1].netPos = new Vector2(10, 10);
             Check(p.FoyerAssemblyMask() == 3, "leaving elevator restores front door assembly");
             p.FreezeFoyerRushEntry(); p.StartSession();
-            Check(!p.foyerRushFrozen && p.startLoadTimer == 2, "front door retains ordinary timer");
+            Check(!p.foyerRushFrozen && p.startLoadTimer == 2 && GameManager.Instance.delayedLoads == 0,
+                "front door retains ordinary timer without Rush load");
             GameManager.Instance.PrimaryPlayer.transform.position = new Vector2(30, 31);
             Check(!p.UseFoyerRushAssembly(), "local native foot position used");
             p = New(2);

@@ -8,7 +8,7 @@ param(
     [ValidateSet('none', 'ordinary-bypass', 'ordinary-paid', 'payment', 'rotation', 'departing',
         'renderer', 'selection', 'client', 'member', 'commit', 'timer', 'frozen-entry', 'foot',
         'expiry', 'reset', 'ack', 'countdown', 'start-mode', 'start-shortcut-floor',
-        'start-shortcut-first', 'client-payment', 'readiness-reset')]
+        'start-shortcut-first', 'client-payment', 'readiness-reset', 'rush-start', 'rush-mode', 'rush-ordinary')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -110,6 +110,11 @@ $mutations = @{
     'start-shortcut-first' = @('StartSession', 'gm.IsLoadingFirstShortcutFloor = false;', ';')
     'client-payment' = @('entry', 'if (plugin == null || !plugin.IsClient || !GameManager.Instance.IsFoyer) return true;',
         'if (true) return true;')
+    'rush-start' = @('StartSession', 'if (foyerRushFrozen) StartFrozenFoyerRush();', ';')
+    'rush-mode' = @('entry', 'GameManager.Instance.CurrentGameMode = foyerRushSelection.Value.IsSuperBossRush',
+        'GameManager.Instance.CurrentGameMode = GameManager.GameMode.BOSSRUSH; var ignored = foyerRushSelection.Value.IsSuperBossRush')
+    'rush-ordinary' = @('entry', '(!foyerRushSelection.Value.IsBossRush && !foyerRushSelection.Value.IsSuperBossRush)',
+        'false')
 }
 if ($NegativeControl -ne 'none') {
     $mutation = $mutations[$NegativeControl]

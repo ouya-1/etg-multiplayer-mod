@@ -305,8 +305,15 @@ namespace EtgMultiplayer
                 }
                 host.TickFoyerLobby(0.1f); Time.unscaledTime = host.lobbyCountdownAt;
                 foreach (Peer peer in host.remotePlayers.Values) peer.lastPacketTime = Time.unscaledTime;
-                host.TickFoyerLobby(0.1f); rush.Collide(PlayerBody(), floor, true); rush.DrainDeparture();
-                Check(GameManager.Instance.loadedScene == "bossrush"
+                host.TickFoyerLobby(0.1f);
+                Check(GameManager.Instance.delayedLoads == 1
+                    && GameManager.Instance.loadedScene == "bossrush"
+                    && GameManager.Instance.CurrentGameMode == (selection == 0 ? GameManager.GameMode.BOSSRUSH : GameManager.GameMode.SUPERBOSSRUSH)
+                    && !GameManager.Instance.IsLoadingFirstShortcutFloor && GameStatsManager.Instance.attempts == 0,
+                    "paid Rush commit starts native dispatch once " + selection);
+                rush.Collide(PlayerBody(), floor, true); rush.DrainDeparture();
+                Check(GameManager.Instance.delayedLoads == 2
+                    && GameManager.Instance.loadedScene == "bossrush"
                     && GameManager.Instance.CurrentGameMode == (selection == 0 ? GameManager.GameMode.BOSSRUSH : GameManager.GameMode.SUPERBOSSRUSH)
                     && !GameManager.Instance.IsLoadingFirstShortcutFloor && GameStatsManager.Instance.attempts == 0,
                     "paid Rush routes retain original native dispatch " + selection);
