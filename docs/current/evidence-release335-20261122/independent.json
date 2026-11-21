@@ -1,0 +1,17 @@
+{
+  "product": "C:\\Users\\admin\\AppData\\Local\\Temp\\issue4-candidate-build-c3177126fc1c44fcb0491c4f630101f2\\EtgMultiplayerMod.dll",
+  "productSha256": "C995B70561E2E687D7D0D44C5B0BE0B6C7B3016EB7303A6AFD296C535A5CC44A",
+  "pluginZip": "EtG-Multiplayer-v0.335.0.zip",
+  "pluginZipBytes": 2535688,
+  "pluginZipSha256": "E5A8ED83942115EC9F4D1686A40CA7BAA84580ADABF31716CD9F5FDD5A94F21C",
+  "fullZip": "EtG-Multiplayer-v0.335.0-full-20261122.zip",
+  "fullZipBytes": 3131462,
+  "fullZipSha256": "04B5EEC4BDC7C2B6FACBB448D8AC0E67269FEA1F798C98BF632953EB40FA6806",
+  "pluginEntries": 7,
+  "fullEntries": 22,
+  "dllSame": true,
+  "bridgeSame": true,
+  "productMatch": true,
+  "bridgeSha256": "033396B3EF97AB6AB951ABDD6CE360AC625F5BCA3720DF5DD179CDA391F1367E",
+  "boundary": "Independent ZIP/assembly/package inspection only; no native execution, installation or network"
+}
