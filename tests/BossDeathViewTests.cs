@@ -116,7 +116,7 @@ namespace EtgMultiplayer
             public IntVector2 room = new IntVector2(10, 20);
             public bool viewEnded;
         }
-        private bool IsClient = true, sessionStarted = true;
+        private bool IsClient = true, sessionStarted = true, victorySettlementRequested;
         private const uint Magic = WireProtocol.Magic;
         private const byte ProtocolRevision = WireProtocol.Revision;
         private readonly List<byte[]> sent = new List<byte[]>();

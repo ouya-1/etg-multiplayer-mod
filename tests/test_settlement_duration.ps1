@@ -46,6 +46,8 @@ $methodGroups = @{
     'EtgMultiplayerIdentity.cs' = @('ReadParticipantId')
     'EtgMultiplayerDeathSummary.cs' = @('FormatDuration')
 }
+$hasTerminalCoordination = $score.Contains('private void ApplyReceivedSettlement()')
+if ($hasTerminalCoordination) { $methodGroups['EtgMultiplayerScoreboard.cs'] += 'ApplyReceivedSettlement' }
 foreach ($file in $methodGroups.Keys) {
     foreach ($name in $methodGroups[$file]) {
         $matches = [regex]::Matches($sources[$file], '(?ms)^        private [^\r\n]*\b' + $name + '\([^)]*\).*?^        \}')
@@ -83,7 +85,8 @@ $compileExit = -1
 $testExit = -1
 $testOutput = @()
 try {
-    $compilerOutput = @(& $compiler -nologo -codepage:65001 -langversion:5 "-out:$executable" $extracted $protocol $fixture 2>&1)
+    $defines = if ($hasTerminalCoordination) { @('-define:TERMINAL_COORDINATION') } else { @() }
+    $compilerOutput = @(& $compiler -nologo -codepage:65001 -langversion:5 @defines "-out:$executable" $extracted $protocol $fixture 2>&1)
     $compileExit = $LASTEXITCODE
     $compilerOutput | Out-File -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8
     if ($compileExit -ne 0) { $compilerOutput | Write-Output; throw "Static CLR compilation failed: $compileExit" }

@@ -275,15 +275,19 @@ namespace EtgMultiplayer
                     Check(resultPages && !Instance.personalPauseActive && !root.menuVisible,
                         "client victory opens result book and closes personal menu " + context);
                     Check(Instance.clearPastCalls == 1 && !Instance.pastSceneActive && !Instance.pastSceneViewAcquired
-                        && !Instance.pastSceneApplyingControl && Instance.pastScenePlayer == null
+                        && !Instance.clientVictoryPageOpening && !Instance.pastSceneApplyingControl && Instance.pastScenePlayer == null
                         && !manager.PrimaryPlayer.locks.Contains(PastSceneInput),
                         "client victory releases Past control " + context);
+#if TERMINAL_COORDINATION
+                    Check(Instance.clearBossDeathViewCalls == 1 && Instance.hostVictoryPublications == 0,
+                        "client handoff retires death view without publishing authority " + context);
+#endif
                     Check(manager.IsPaused && manager.PreventPausing && PersonalPausePreventInput(manager)
                         && Instance.victoryOpenPaused && Instance.victoryOpenPreventPausing
                         && BraveTime.multipliers[manager.gameObject] == 0f,
                         "client victory retains native pause prohibition " + context);
                     Check(Instance.rawPauseCalls == 1 && Instance.nativeVictoryOpens == 1
-                        && Instance.victoryOpenApplyingControl
+                        && Instance.victoryOpenAuthorized
                         && string.Join(",", Instance.victoryTrace.ToArray()) == "clear,pause,open",
                         "client victory clears then pauses then enters real OpenInternal once " + context);
                     Check(Instance.personalPausePlayer == null && Instance.personalPauseClosedFrame == -1
@@ -370,8 +374,8 @@ namespace EtgMultiplayer
                 && !Instance.nativeDeathPageOwnsSettlement && Instance.pastSceneActive,
                 "real Harmony prefix rejects local Past victory before authoritative helper");
             Instance.OpenClientPastVictoryPage();
-            Check(Instance.nativeVictoryOpens == 1 && Instance.victorySettlementRequested && !Instance.pastSceneApplyingControl,
-                "authoritative helper enters same patched native method and resets applying flag");
+            Check(Instance.nativeVictoryOpens == 1 && Instance.victorySettlementRequested && !Instance.clientVictoryPageOpening,
+                "authoritative helper enters same patched native method and resets admission flag");
 
             foreach (string role in new[] { "offline", "peer", "host" })
             {
@@ -381,6 +385,10 @@ namespace EtgMultiplayer
                     && Instance.beginSettlementCalls == (role == "host" ? 1 : 0)
                     && Instance.rawPauseCalls == 0 && Instance.clearPastCalls == 0,
                     "native prefix keeps actual host and no-session admission " + role);
+#if TERMINAL_COORDINATION
+                Check(Instance.hostVictoryPublications == (role == "host" ? 1 : 0),
+                    "native prefix reaches host publisher endpoint only in session " + role);
+#endif
             }
 
             Fresh("peer", true);
@@ -431,7 +439,7 @@ namespace EtgMultiplayer
                     && Instance.portraitCaptures == (newSettlement ? 1 : 0)
                     && Instance.iconCaptures == (newSettlement ? 1 : 0) && Instance.beginSettlementCalls == 0,
                     "absent book preserves custom settlement and existing table state " + settlement);
-                Check(!Instance.personalPauseActive && !Instance.pastSceneActive && !Instance.pastSceneApplyingControl
+                Check(!Instance.personalPauseActive && !Instance.pastSceneActive && !Instance.clientVictoryPageOpening && !Instance.pastSceneApplyingControl
                     && GameManager.Instance.IsPaused && GameManager.Instance.PreventPausing
                     && Instance.clearPastCalls == 1 && Instance.rawPauseCalls == (newSettlement ? 2 : 1)
                     && GameManager.Instance.PrimaryPlayer.locks.Contains("another-owner"),

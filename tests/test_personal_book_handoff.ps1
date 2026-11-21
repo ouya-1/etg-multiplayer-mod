@@ -99,17 +99,23 @@ $lifecycleMembers = @('CoopResultsInput', 'victorySettlementRequested', 'OpenCli
     'CoopVictoryPagePrefix', 'RequestVictorySettlement')
 $lifecycleText = ($lifecycleMembers | ForEach-Object { (Read-Member $lifecycle $_).ToString() }) -join "`n"
 $lifecycleText = $lifecycleText.Replace("`r`n", "`n")
+$hasTerminalCoordination = $lifecycleText.Contains('clientVictoryPageOpening')
+$victoryOpeningFlag = if ($hasTerminalCoordination) { 'clientVictoryPageOpening' } else { 'pastSceneApplyingControl' }
 if ($NegativeControl -eq 'missing-client-clear') {
     $lifecycleText = Replace-Once $lifecycleText 'ClearPastScene();' ';'
 } elseif ($NegativeControl -eq 'missing-client-pause') {
     $lifecycleText = Replace-Once $lifecycleText 'GameManager.Instance.PauseRaw(true);' ';'
 } elseif ($NegativeControl -eq 'client-pause-before-clear') {
     $lifecycleText = Replace-Once $lifecycleText 'ClearPastScene();' 'GameManager.Instance.PauseRaw(true);'
-    $lifecycleText = Replace-Once $lifecycleText "GameManager.Instance.PauseRaw(true);`n            pastSceneApplyingControl = true;" "ClearPastScene();`n            pastSceneApplyingControl = true;"
+    $lifecycleText = Replace-Once $lifecycleText "GameManager.Instance.PauseRaw(true);`n            $victoryOpeningFlag = true;" "ClearPastScene();`n            $victoryOpeningFlag = true;"
 }
 $modType = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerMod.cs') 'EtgMultiplayerPlugin'
 $pastType = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerPastScene.cs') 'EtgMultiplayerPlugin'
 $lifecycleText += "`n" + (Read-Member $modType 'IsClient').ToString() + "`n" + (Read-Member $pastType 'PastSceneInput').ToString()
+if ($hasTerminalCoordination) {
+    $terminalType = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerTerminalCoordination.cs') 'EtgMultiplayerPlugin'
+    $lifecycleText += "`n" + (Read-Member $terminalType 'clientVictoryPageOpening').ToString()
+}
 $generated += "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n$lifecycleText`n}}`n"
 $nativeMembers = [ordered]@{
     GameManager = @('PauseRaw', 'DoGameOver')
@@ -150,11 +156,13 @@ $result = [ordered]@{
     boundary = 'Full product PersonalBook partial and source-projected PersonalPause handoff methods; listed native methods with real Harmony. Unity coroutine scheduling, pages/cache creation, GUI/resources/input/time are observable fixture endpoints, not Unity. Scheduler advances one MoveNext per explicit step and never drains a yielded iterator. Native book close tail and page Disable execute. Native LoadPageUIAtPath/PrecacheAllData and actual resource destruction are not executed.'
     nativeMethods = $nativeMembers
     productLifecycleMembers = $lifecycleMembers
-    victoryBoundary = 'Complete actual OpenClientPastVictoryPage, CoopVictoryPagePrefix and RequestVictorySettlement, with source IsClient and real Harmony victory prefix priority First. ClearPastScene is a behavioral stub ONLY for returning the acquired Past input lock, restoring saved PreventPausing and resetting scene/control flags; it does not execute scene visuals/camera/resource cleanup. Portrait/icon capture, FreezeLocalRunControls, BeginSettlement and logging are observable endpoints. Victory cases call the Outcome helper directly; wire receive/ApplyPastSceneFrame, Unity frames, actual resources, movement/ESC and pixels are not tested. Pending/finalized tables are seeded states, not received packets. Absent-book cases inject null through the existing ForceInstance endpoint, not the native getter, which can find/create a controller. They test only the helper null branch; existing pending/finalized custom settlements retain victorySettlementRequested=false. baseline-client-victory never mutates source and must use the unfixed source directory.'
+    victoryBoundary = 'Complete actual OpenClientPastVictoryPage, CoopVictoryPagePrefix and RequestVictorySettlement, with source IsClient and dedicated clientVictoryPageOpening field when present; real Harmony victory prefix priority First. ClearPastScene is a behavioral stub ONLY for returning the acquired Past input lock, restoring saved PreventPausing and resetting scene/control flags; it does not execute scene visuals/camera/resource cleanup. ClearBossDeathView and PublishHostVictoryOutcome are counted endpoints, not production implementations. Replay depths/leases are stand-ins; completion coordination is not tested here. Portrait/icon capture, FreezeLocalRunControls, BeginSettlement and logging are observable endpoints. Victory cases call the Outcome helper directly; wire receive/ApplyPastSceneFrame, Unity frames, actual resources, movement/ESC and pixels are not tested. Pending/finalized tables are seeded states, not received packets. Absent-book cases inject null through the existing ForceInstance endpoint, not the native getter, which can find/create a controller. They test only the helper null branch; existing pending/finalized custom settlements retain victorySettlementRequested=false. baseline-client-victory never mutates source and must use the unfixed source directory.'
     cleanup = 'Retained dedicated output for independent execution review; no automatic deletion.'
 }
 try {
+    $defines = if ($hasTerminalCoordination) { @('/define:TERMINAL_COORDINATION') } else { @() }
     $compile = @(& $compiler '/nologo' '/noconfig' '/langversion:5' '/optimize-' '/utf8output' '/codepage:65001' `
+        @defines `
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.dll')" `
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.Core.dll')" `
         "/reference:$(Join-Path $output '0Harmony.dll')" "/out:$executable" $generatedPath $productPath `

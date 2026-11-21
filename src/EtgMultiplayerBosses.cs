@@ -2095,6 +2095,7 @@ namespace EtgMultiplayer
 
         private void ClearBossState()
         {
+            ResetTerminalCoordination();
             ClearPastScene();
             ClearBossDeathView();
             EndClientBossIntro();

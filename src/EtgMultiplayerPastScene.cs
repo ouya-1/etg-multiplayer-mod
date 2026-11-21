@@ -198,8 +198,6 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneWorldPostfix"));
             harmony.Patch(AccessTools.Method(typeof(MegalichIntroDoer), "BlockPitTiles"),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastScenePitTilesPostfix"));
-            harmony.Patch(AccessTools.Method(typeof(AmmonomiconController), "OpenAmmonomicon", new[] { typeof(bool), typeof(bool) }),
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneOutcomePrefix") { priority = Priority.First });
             harmony.Patch(AccessTools.Method(typeof(GameManager), "QuickRestart", new[] { typeof(QuickRestartOptions) }),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneRestartPrefix") { priority = Priority.First });
         }
@@ -575,20 +573,6 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted || !plugin.pastSceneActive || !plugin.IsClient) return true;
             __result = PastSceneNoLocalDirector();
             return false;
-        }
-
-        public static bool PastSceneOutcomePrefix(bool isDeath, bool isVictory)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || !plugin.pastSceneActive || !isDeath || !isVictory) return true;
-            // The client's own Past director is replaced, so the only local
-            // OpenAmmonomicon is the one ApplyPastSceneFrame issues for an
-            // authoritative outcome.  Let that single call through; any other
-            // local native ending still waits for the host.
-            if (plugin.IsClient) return plugin.pastSceneApplyingControl;
-            plugin.PublishPastScene(new PastSceneWire.Frame { Kind = PastSceneWire.Outcome, Id = 4,
-                Values = new[] { 0f, isDeath ? 1f : 0f, isVictory ? 1f : 0f, 0f, 0f, 0f } }, true);
-            return true;
         }
 
         public static bool PastSceneRestartPrefix(QuickRestartOptions options)
@@ -1089,6 +1073,12 @@ namespace EtgMultiplayer
             PastSceneWire.Frame frame = pastSceneAssembler.Accept(packet);
             if (frame == null) return;
             if ((settlementPending || settlementFinalized) && frame.Kind != PastSceneWire.Outcome) return;
+            if (frame.Kind == PastSceneWire.Outcome && frame.Values[0] == 0f)
+            {
+                pastSceneReceived++;
+                ApplyPastSceneFrame(frame);
+                return;
+            }
             if (!pastSceneActive) pastSceneDiscoverAt = 0f;
             pastSceneActive = true;
             pastSceneReceived++;
@@ -1100,6 +1090,11 @@ namespace EtgMultiplayer
         {
             if (frame.Kind == PastSceneWire.Outcome && frame.Values[0] == 0f
                 && (frame.Values[1] == 0f || frame.Values[2] == 0f)) return;
+            if (frame.Kind == PastSceneWire.Outcome && frame.Values[0] == 0f)
+            {
+                ReceiveHostVictoryOutcome();
+                return;
+            }
             if (frame.Kind == PastSceneWire.View)
             {
                 pastSceneViewFrame = frame;
@@ -1281,8 +1276,7 @@ namespace EtgMultiplayer
             else if (frame.Kind == PastSceneWire.Outcome)
             {
                 foreach (int id in new List<int>(pastSceneBodies.Keys)) ReleasePastSceneBody(id, RetiringVisualReason.ClipDone);
-                if (frame.Values[0] == 0f) OpenClientPastVictoryPage();
-                else LogBoth("PAST-SCENE host restart result; existing coordinated floor restart owns the load");
+                LogBoth("PAST-SCENE host restart result; existing coordinated floor restart owns the load");
             }
             pastSceneApplyingControl = false;
         }

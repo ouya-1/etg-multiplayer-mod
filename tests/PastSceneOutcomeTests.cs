@@ -21,6 +21,11 @@ namespace EtgMultiplayer
     public class Renderer : Component { public T GetComponent<T>() { throw new InvalidOperationException(); } }
     public class ParticleSystem { }
     public class Texture { }
+    public class BossNativePresentationDriver
+    {
+        public enum Exit { Completed }
+        public Exit Result;
+    }
     public class EndTimesNebulaController { public void BecomeActive() { } public void BecomeInactive(bool value) { } }
     public enum CellType { PIT }
     public class CellData { public CellType type; public bool IsPlayerInaccessible, fallingPrevented; }
@@ -94,6 +99,22 @@ namespace EtgMultiplayer
         private static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, pastSceneActive = true, IsClient, pastSceneApplyingControl;
         private bool victorySettlementRequested, settlementPending, settlementFinalized;
+#if !TERMINAL_COORDINATION
+        private bool clientVictoryPageOpening;
+        private void ReceiveHostVictoryOutcome() { OpenClientPastVictoryPage(); }
+#endif
+        private byte[] finalSettlementPacket;
+        private int guideEndingMoveNextDepth, convictEndingMoveNextDepth;
+        private long guideEndingCompleted, convictEndingCompleted;
+        private sealed class EndingReplayLease
+        {
+            public bool Finished, NativeVictoryReached;
+            public BossNativePresentationDriver Driver;
+        }
+        private EndingReplayLease guideEndingReplay, convictEndingReplay;
+        private sealed class FloorDescriptor { public string scene; }
+        private FloorDescriptor currentFloorDescriptor;
+        private readonly Dictionary<uint, byte[][]> pastSceneControls = new Dictionary<uint, byte[][]>();
         private int myFloor = 6;
         private long pastSceneReceived, pastBodyFramesClient;
         private readonly PastSceneWire.Assembler pastSceneAssembler = new PastSceneWire.Assembler();
@@ -134,13 +155,21 @@ namespace EtgMultiplayer
             pastSceneBodies.Remove(id);
         }
         private void LogBoth(string value) { }
-        private void ClearPastScene() { pastSceneActive = false; }
+        private void ClearPastScene()
+        {
+            pastSceneActive = false;
+            foreach (int id in new List<int>(pastSceneBodies.Keys)) ReleasePastSceneBody(id, RetiringVisualReason.ClipDone);
+        }
+        private void ClearBossDeathView() { }
+        private void ApplyReceivedSettlement() { settlementFinalized = true; settlementPending = false; }
         private void PublishPastScene(PastSceneWire.Frame frame, bool control)
         {
             if (!control) throw new InvalidOperationException("Outcome must use control delivery");
             frame.Floor = 6;
             frame.Sequence = 1;
-            published.AddRange(PastSceneWire.Encode(frame, WireProtocol.Revision));
+            byte[][] packets = PastSceneWire.Encode(frame, WireProtocol.Revision);
+            pastSceneControls[frame.Id] = packets;
+            published.AddRange(packets);
         }
         private static EtgMultiplayerPlugin Fresh(bool client)
         {
@@ -178,7 +207,7 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin plugin = Fresh(client);
                 plugin.pastSceneActive = active;
                 plugin.sessionStarted = session;
-                bool allowed = PastSceneOutcomePrefix(false, false);
+                bool allowed = CoopVictoryPagePrefix(false, false);
                 Check(allowed && plugin.published.Count == 0 && plugin.victoryRequests == 0
                     && plugin.pastSceneBodies.Count == 1 && !plugin.pastSceneApplyingControl,
                     "ordinary bestiary stays local client=" + client + " active=" + active + " session=" + session);
@@ -187,7 +216,7 @@ namespace EtgMultiplayer
             foreach (bool isVictory in new[] { false, true })
             {
                 EtgMultiplayerPlugin host = Fresh(false);
-                Check(PastSceneOutcomePrefix(isDeath, isVictory), "host native call continues " + isDeath + "/" + isVictory);
+                Check(CoopVictoryPagePrefix(isDeath, isVictory), "host native call continues " + isDeath + "/" + isVictory);
                 bool actualVictory = isDeath && isVictory;
                 Check((host.published.Count > 0) == actualVictory,
                     "only real ending publishes result " + isDeath + "/" + isVictory);
@@ -210,15 +239,19 @@ namespace EtgMultiplayer
                     "encoded legacy nonvictory cannot retire or settle " + isDeath + "/" + isVictory);
             }
             EtgMultiplayerPlugin remote = Fresh(true);
-            Check(!PastSceneOutcomePrefix(true, true) && remote.published.Count == 0,
+            Check(!CoopVictoryPagePrefix(true, true) && remote.published.Count == 0,
                 "client native victory waits for authority");
             remote = Fresh(true);
-            Check(!PastSceneOutcomePrefix(true, true) && AmmonomiconController.opens == 0
+            Check(!CoopVictoryPagePrefix(true, true) && AmmonomiconController.opens == 0
                 && remote.victoryRequests == 0,
                 "client without an authoritative outcome neither opens nor settles");
             remote = Fresh(true);
+#if TERMINAL_COORDINATION
+            remote.clientVictoryPageOpening = true;
+#else
             remote.pastSceneApplyingControl = true;
-            Check(PastSceneOutcomePrefix(true, true) && remote.published.Count == 0,
+#endif
+            Check(CoopVictoryPagePrefix(true, true) && remote.published.Count == 0,
                 "client reentrant book open is the only local native allowance");
             remote = Fresh(true);
             AmmonomiconController.ForceInstance = null;
@@ -261,7 +294,7 @@ namespace EtgMultiplayer
                 "discarded Warp during loading releases the control allowance");
             Check(PlayerController.warps == 0,
                 "discarded Warp during loading never teleports the local player");
-            Check(!PastSceneOutcomePrefix(true, true) && remote.published.Count == 0,
+            Check(!CoopVictoryPagePrefix(true, true) && remote.published.Count == 0,
                 "discarded Warp cannot admit a later local victory");
             Console.WriteLine("PAST_OUTCOME checks=" + checks + " failures=" + failures + " native=false");
             return failures == 0 ? 0 : 1;

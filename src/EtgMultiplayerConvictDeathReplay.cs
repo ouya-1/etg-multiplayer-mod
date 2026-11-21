@@ -34,6 +34,7 @@ namespace EtgMultiplayer
             public BossNativePresentationDriver Driver;
             public Coroutine Coroutine;
             public bool Finished;
+            public bool NativeVictoryReached;
             public bool UnityResumed;
             public object ResumedInstruction;
             public bool CameraManual;
@@ -406,20 +407,18 @@ namespace EtgMultiplayer
         {
             if (lease == null || lease.Finished) return;
             lease.Finished = true;
-            if (convictEndingReplay == lease) convictEndingReplay = null;
             convictEndingMoveNextDepth = 0;
             DestroyConvictAnchor(lease);
-            bool completed = exit == BossNativePresentationDriver.Exit.Completed;
-            bool handedToSettlement = completed
-                && (victorySettlementRequested || settlementPending || settlementFinalized);
-            if (handedToSettlement) convictEndingCompleted++;
+            bool completed = exit == BossNativePresentationDriver.Exit.Completed && lease.NativeVictoryReached;
+            if (completed) TryCompleteClientVictory();
             else
             {
+                if (convictEndingReplay == lease) convictEndingReplay = null;
                 convictEndingAborted++;
                 RestoreConvictEnding(lease);
             }
             LogBoth("convict client native ending replay finished: exit=" + exit
-                + " steps=" + lease.Driver.Steps + " settlement=" + (handedToSettlement ? 1 : 0)
+                + " steps=" + lease.Driver.Steps + " settlement=" + (victorySettlementRequested ? 1 : 0)
                 + " blockedWrites=" + convictEndingAuthorityWritesBlocked
                 + " completed=" + convictEndingCompleted + " aborted=" + convictEndingAborted
                 + (lease.Driver.Error == null ? "" : " error=" + lease.Driver.Error.Message));
@@ -488,6 +487,12 @@ namespace EtgMultiplayer
             convictEndingMoveNextDepth = 0;
             ConvictEndingReplayLease lease = convictEndingReplay;
             if (lease == null) return;
+            if (lease.Finished)
+            {
+                RestoreConvictEnding(lease);
+                convictEndingReplay = null;
+                return;
+            }
             lease.Driver.Abort();
             if (lease.Coroutine != null) StopCoroutine(lease.Coroutine);
             FinishConvictEndingReplay(lease, BossNativePresentationDriver.Exit.Aborted);

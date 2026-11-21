@@ -1142,7 +1142,7 @@ namespace EtgMultiplayer
             float duration = BitConverter.ToSingle(packet, SettlementDurationOffset);
             if (!IsFinite(duration) || (duration < 0f && duration != -1f)) return;
             if (revision == 0) return;
-            if (settlementFinalized)
+            if (finalSettlementPacket != null)
             {
                 // 同一版重传：原样回 ACK。**版本前进**则是计划 14.3.5 的显式补正——收下新版，
                 // 旧版作废（表头坐标、校验和、逐槽数字整张换掉），再回 ACK。
@@ -1167,7 +1167,7 @@ namespace EtgMultiplayer
                 identities[slot] = ReadParticipantId(packet, offset + SettlementIdentityOffset);
             }
             if (incoming.Count != 4) return;
-            if (settlementFinalized)
+            if (finalSettlementPacket != null)
             {
                 settlementCorrectionsApplied++;
                 LogBoth("Settlement correction applied: revision " + settlementRevision + " -> " + revision
@@ -1198,17 +1198,24 @@ namespace EtgMultiplayer
             settlementIncompleteBacklog = BitConverter.ToUInt32(packet, SettlementBacklogOffset);
             settlementUnconfirmedSlots = packet[SettlementUnconfirmedOffset];
             settlementMissingSlots = packet[SettlementMissingOffset];
+            finalSettlementPacket = packet;
+            SendSettlementAck();
+            if (settlementReason == 2) ReceiveHostVictoryOutcome();
+            else ApplyReceivedSettlement();
+            LogBoth("Final settlement received id=" + settlementId.ToString("N") + " revision="
+                + revision + " freezeTick=" + settlementFreezeTick + " commitCut="
+                + settlementCommitCut + " membership=" + settlementMembershipRevision
+                + " integrity=" + settlementIntegrity);
+        }
+
+        private void ApplyReceivedSettlement()
+        {
             settlementPending = false;
             settlementFinalized = true;
             if (settlementReason == 1) RequestCoopGameOver();
             settlementVisible = !nativeDeathPageOwnsSettlement;
             panelOpen = false;
             RecordLocalSettlementDeath();
-            SendSettlementAck();
-            LogBoth("Final settlement received id=" + settlementId.ToString("N") + " revision="
-                + revision + " freezeTick=" + settlementFreezeTick + " commitCut="
-                + settlementCommitCut + " membership=" + settlementMembershipRevision
-                + " integrity=" + settlementIntegrity);
         }
 
         private void RecordLocalSettlementDeath()
@@ -1395,6 +1402,7 @@ namespace EtgMultiplayer
         private void TickSettlement(float dt)
         {
             if (!sessionStarted) return;
+            TickTerminalCoordination();
             if (runStartUnscaled < 0f) runStartUnscaled = Time.unscaledTime;
             // 视图（冻结账、参与度、逐槽位卡片数据）**在 tick 里建**，与"面板显不显示"解耦。
             // 之前它只长在绘制路径上：自绘面板一停用，主机这边 `settlementVisible=false`，
@@ -1414,7 +1422,8 @@ namespace EtgMultiplayer
                 FreezeLocalRunControls();
             if (IsClient)
             {
-                if (!settlementPending || settlementFinalized || !LocalVitalsReady()
+                if ((!settlementPending && terminalSettlementPhase == 0) || settlementFinalized || finalSettlementPacket != null
+                    || !LocalVitalsReady()
                     || pendingEnemyHits.Count != 0 || pendingProjectileContacts.Count != 0) return;
                 finalReadySendTimer -= dt;
                 if (finalReadySendTimer <= 0f)
@@ -1449,6 +1458,8 @@ namespace EtgMultiplayer
                     if (resend || !settlementAcknowledged.Contains(peer.participantId))
                     {
                         SendRunPacket(finalSettlementPacket, peer.handle);
+                        if (hostVictoryOutcomePackets != null)
+                            foreach (byte[] outcome in hostVictoryOutcomePackets) SendWorldPacket(outcome, peer.handle);
                         if (resend) settlementCorrectionResends++;
                     }
                 }
@@ -1520,6 +1531,7 @@ namespace EtgMultiplayer
 
         private void ResetSettlement()
         {
+            ResetTerminalCoordination();
             ClearSettlementIconCache();
             settlementPending = settlementFinalized = settlementVisible = false;
             settlementDeathRecorded = false;

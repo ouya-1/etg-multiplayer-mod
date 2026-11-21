@@ -27,7 +27,14 @@ $testExit = -1
 $testOutput = @()
 try {
     $sources = @{}
-    foreach ($name in @('EtgMultiplayerPastScene.cs', 'EtgMultiplayerLifecycle.cs', 'EtgMultiplayerPastSceneWire.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs')) {
+    $sourceNames = @('EtgMultiplayerPastScene.cs', 'EtgMultiplayerLifecycle.cs', 'EtgMultiplayerPastSceneWire.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs')
+    $hasTerminalCoordination = Test-Path -LiteralPath (Join-Path $source 'EtgMultiplayerTerminalCoordination.cs')
+    if ($BaselineRevision) {
+        & git -C $sourceProject cat-file -e ($BaselineRevision + ':src/EtgMultiplayerTerminalCoordination.cs') 2>$null
+        $hasTerminalCoordination = $LASTEXITCODE -eq 0
+    }
+    if ($hasTerminalCoordination) { $sourceNames += 'EtgMultiplayerTerminalCoordination.cs' }
+    foreach ($name in $sourceNames) {
         $sources[$name] = if ($BaselineRevision) {
             $text = & git -C $sourceProject show ($BaselineRevision + ':src/' + $name)
             if ($LASTEXITCODE -ne 0) { throw "Cannot read baseline $name" }
@@ -51,14 +58,16 @@ try {
     }
     $pieces = [Collections.Generic.List[string]]::new()
     $pieces.Add('using System; using System.Collections.Generic; using System.Reflection; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
-    foreach ($entry in @(@('PastSceneOutcomePrefix', 'EtgMultiplayerPastScene.cs'), @('ApplyPastSceneFrame', 'EtgMultiplayerPastScene.cs'),
+    $victoryEntry = if ($hasTerminalCoordination) { @('CoopVictoryPagePrefix', 'EtgMultiplayerLifecycle.cs') } else { @('PastSceneOutcomePrefix', 'EtgMultiplayerPastScene.cs') }
+    foreach ($entry in @($victoryEntry, @('ApplyPastSceneFrame', 'EtgMultiplayerPastScene.cs'),
             @('OpenClientPastVictoryPage', 'EtgMultiplayerLifecycle.cs'), @('HandlePastScene', 'EtgMultiplayerPastScene.cs'))) {
         $name = $entry[0]
         $matches = [regex]::Matches($sources[$entry[1]], '(?ms)^        (?:public|private) [^\r\n]*\b' + $name + '\([^)]*\).*?^        \}')
         if ($matches.Count -ne 1) { throw "Expected one method: $name" }
-        $pieces.Add($matches[0].Value)
+        $pieces.Add($matches[0].Value.Replace('PastSceneOutcomePrefix', 'CoopVictoryPagePrefix'))
     }
     $pieces.Add('} }')
+    if ($hasTerminalCoordination) { $pieces.Add($sources['EtgMultiplayerTerminalCoordination.cs']) }
     $methods = Join-Path $output 'PastSceneOutcomeProduct.cs'
     [IO.File]::WriteAllText($methods, ($pieces -join "`n"), [Text.UTF8Encoding]::new($false))
     $generated.Add($methods)
@@ -70,6 +79,7 @@ try {
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $executable = Join-Path $output 'PastSceneOutcomeTests.exe'
     $defines = @()
+    if ($hasTerminalCoordination) { $defines += '-define:TERMINAL_COORDINATION' }
     if ($sources['EtgMultiplayerPastSceneWire.cs'].Contains('enum ViewFlags')) { $defines += '-define:PAST_SCENE_VIEW_FLAGS' }
     $compile = @(& $compiler -nologo -utf8output -codepage:65001 -langversion:5 "-out:$executable" @defines @generated (Join-Path $PSScriptRoot 'PastSceneOutcomeTests.cs') 2>&1)
     $compileExit = $LASTEXITCODE
