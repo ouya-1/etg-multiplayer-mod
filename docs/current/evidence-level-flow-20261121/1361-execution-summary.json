@@ -1,0 +1,32 @@
+{
+  "issue": 1361,
+  "sourceHead": "0a832f5c",
+  "mode": "OFFLINE_SOURCE_SCOPED",
+  "terminal": {
+    "r1": "INFRA_COMPILE_FAILED",
+    "r2": "186/0",
+    "r3": "255/0",
+    "negativeControls": 14,
+    "affectedNewR2": 2
+  },
+  "compatibility": {
+    "revision": 333,
+    "wire": 255,
+    "checks": 30,
+    "failures": 0
+  },
+  "opcode": {
+    "r1": "INFRA missing default parser",
+    "r2": "static runner exit0 with explicit supported parser",
+    "policyDeltas": 93,
+    "unclassified": 1,
+    "scope": "Static inventory only; not proof of live policy delivery"
+  },
+  "compile": {
+    "sources": 551,
+    "errors": 0,
+    "warnings": 100,
+    "nativeExecution": false
+  },
+  "window": "NOT_USED"
+}

@@ -96,6 +96,10 @@ namespace EtgMultiplayer
         private void BroadcastRunPacket(byte[] packet) { }
         private void BroadcastCoopLife() { }
         private void SendSettlementAck() { ackCalls++; }
+#if TERMINAL_COORDINATION
+        private void ReceiveHostVictoryOutcome() { ApplyReceivedSettlement(); }
+#endif
+        private void ResetTerminalCoordination() { }
         private void LogBoth(string text) { }
         private void ClearSettlementIconCache() { }
         private string DisplayName(int slot) { return "P" + slot; }

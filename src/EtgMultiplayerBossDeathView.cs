@@ -21,7 +21,7 @@ namespace EtgMultiplayer
 
         private void BeginBossDeathView(int id, AIActor actor)
         {
-            if (bossDeathView != null || actor == null) return;
+            if (victorySettlementRequested || bossDeathView != null || actor == null) return;
             var room = actor.ParentRoom;
             if (room == null)
             {

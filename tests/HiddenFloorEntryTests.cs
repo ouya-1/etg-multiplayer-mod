@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
@@ -189,14 +190,15 @@ namespace EtgMultiplayer
                         && GameUIRoot.Instance.hides == (string.IsNullOrEmpty(expected) ? 0 : 1),
                         "transpiled Fall filters both reads before peer lock cache and UI " + role + "/" + destination);
                     player.DrainFixtureCoroutines();
-                    bool ordinaryPit = string.IsNullOrEmpty(expected);
-                    Check(player.healthHaver.damageCalls == (ordinaryPit ? 1 : 0)
-                        && player.fixturePitReturns == (ordinaryPit ? 1 : 0)
-                        && player.healthHaver.health == (ordinaryPit ? 5.5f : 6f)
-                        && GameManager.Instance.customLoads == (!ordinaryPit && expected != "midgamesave" ? 1 : 0)
-                        && (ordinaryPit || expected == "midgamesave" || GameManager.Instance.loadedScene == expected)
+                    bool localReturn = string.IsNullOrEmpty(expected);
+                    bool damage = string.IsNullOrEmpty(destination);
+                    Check(player.healthHaver.damageCalls == (damage ? 1 : 0)
+                        && player.fixturePitReturns == (localReturn ? 1 : 0)
+                        && player.healthHaver.health == (damage ? 5.5f : 6f)
+                        && GameManager.Instance.customLoads == (!localReturn && expected != "midgamesave" ? 1 : 0)
+                        && (localReturn || expected == "midgamesave" || GameManager.Instance.loadedScene == expected)
                         && player.CurrentInputState == PlayerInputState.AllInput && !player.IsFalling,
-                        "fixture fall completion consumes actual native cache and preserves ordinary damage return " + role + "/" + destination);
+                        "native FallDownCR and PitRespawn exempt only special entry and retain ordinary damage return " + role + "/" + destination);
                 }
 
             foreach (string role in new[] { "client", "host", "offline", "absent" })
@@ -214,6 +216,7 @@ namespace EtgMultiplayer
                         "Fall internal Nakatomi assignment is filtered at read sites " + role + "/" + shop);
                     player.DrainFixtureCoroutines();
                     Check(GameManager.Instance.customLoads == (role == "client" ? 0 : 1)
+                        && player.healthHaver.damageCalls == 0
                         && (role == "client" ? player.fixturePitReturns == 1 : GameManager.Instance.loadedScene == "tt_nakatomi"),
                         "Nakatomi route respects authority after fixture completion " + role + "/" + shop);
                 }
@@ -222,7 +225,7 @@ namespace EtgMultiplayer
             {
                 PlayerController player = Fresh(role);
                 RoomHandler source = player.CurrentRoom, target = new RoomHandler();
-                int transfers = 0; source.TargetPitfallRoom = target; source.OnTargetPitfallRoom = delegate { transfers++; };
+                int transfers = 0; source.TargetPitfallRoom = target; target.OnTargetPitfallRoom = delegate { transfers++; };
                 if (role == "client") player.LevelToLoadOnPitfall = "ss_resourcefulrat";
                 player.ExerciseFall();
                 Check(ReferenceEquals(source.TargetPitfallRoom, target) && player.baseFallCalls == 1 && player.fixtureFallRoutines == 1,
@@ -243,15 +246,119 @@ namespace EtgMultiplayer
             }
         }
 
+        private static void TestSpecialReturn()
+        {
+            foreach (string destination in new[] { "tt_sewer", "tt_nakatomi", "ss_resourcefulrat" })
+                foreach (int armor in new[] { 0, 2 })
+                    foreach (bool crest in new[] { false, true })
+                    {
+                        PlayerController player = Fresh("client");
+                        player.healthHaver.Armor = armor;
+                        if (crest) new CathedralCrestItem().Pickup(player);
+                        float startingArmor = player.healthHaver.Armor;
+                        int received = 0;
+                        player.OnReceivedDamage += delegate { received++; };
+                        player.LevelToLoadOnPitfall = destination;
+                        player.SetCachedPosition(Vector2.zero);
+                        player.UseArmorlessAnim = armor == 0;
+                        RoomHandler room = player.CurrentRoom;
+                        player.ExerciseFall();
+                        Check(!player.specRigidbody.CollideWithTileMap && !player.specRigidbody.CollideWithOthers,
+                            "special uses actual falling collision phase " + destination + "/" + armor + "/" + crest);
+                        player.DrainFixtureCoroutines();
+                        Check(player.healthHaver.health == 6f && player.healthHaver.Armor == startingArmor
+                            && received == 0 && player.healthHaver.HasCrest == crest && player.removedPassiveId == -1
+                            && !player.ImmuneToPits.value && clientSpecialPitScope == null,
+                            "special preserves health armor native crest subscription and no persistent immunity " + destination + "/" + armor + "/" + crest);
+                        Check(ReferenceEquals(player.CurrentRoom, room) && room.landingSearches == 1
+                            && player.transform.position.x == 12f && player.transform.position.y == 13f
+                            && player.specRigidbody.CollideWithTileMap && player.specRigidbody.CollideWithOthers
+                            && player.specRigidbody.reinitializations == 1 && player.specRigidbody.Velocity.x == 0f
+                            && player.specRigidbody.Velocity.y == 0f && player.sprite.renderer.enabled
+                            && player.spriteAnimator.CurrentClip == (player.UseArmorlessAnim ? "pitfall_return_armorless" : "pitfall_return")
+                            && player.CurrentInputState == PlayerInputState.AllInput && !player.IsFalling
+                            && !player.FixtureInterrupted && !player.FixtureAnimating && player.fixturePitReturns == 1
+                            && GameManager.Instance.customLoads == 0 && GameManager.saves == 0 && Pixelator.Instance.fades == 0,
+                            "special retains native safe current-floor landing animation collision input and wait " + destination + "/" + armor + "/" + crest);
+                        player.ExerciseFall();
+                        player.DrainFixtureCoroutines();
+                        Check(player.healthHaver.damageCalls == 1 && received == 1
+                            && player.healthHaver.health == (startingArmor == 0f ? 5.5f : 6f)
+                            && player.healthHaver.Armor == Math.Max(0f, startingArmor - 1f)
+                            && !player.healthHaver.HasCrest && player.removedPassiveId == (crest ? 305 : -1)
+                            && player.fixturePitReturns == 2 && !player.ImmuneToPits.value && clientSpecialPitScope == null,
+                            "next ordinary fall hurts armor or health and runs real CathedralCrestItem.PlayerDamaged " + destination + "/" + armor + "/" + crest);
+                    }
+
+            PlayerController immune = Fresh("client");
+            immune.ImmuneToPits.value = true;
+            immune.LevelToLoadOnPitfall = "tt_sewer";
+            immune.ExerciseFall(); immune.DrainFixtureCoroutines();
+            immune.ExerciseFall(); immune.DrainFixtureCoroutines();
+            Check(immune.ImmuneToPits.value && immune.healthHaver.damageCalls == 0 && immune.fixturePitReturns == 2,
+                "existing native ImmuneToPits remains effective and unmodified");
+
+            PlayerController cellPlayer = Fresh("client");
+            RoomHandler cellTarget = new RoomHandler();
+            GameManager.Instance.Dungeon.data.cell.targetPitfallRoom = cellTarget;
+            cellPlayer.ExerciseFall(); cellPlayer.DrainFixtureCoroutines();
+            Check(ReferenceEquals(cellPlayer.CurrentRoom, cellTarget) && cellPlayer.fixtureRoomTransfers == 1
+                && cellPlayer.fixturePitReturns == 0 && cellPlayer.healthHaver.damageCalls == 0,
+                "actual GetCurrentCellPitfallTarget retains same-floor cell route");
+        }
+
+        private static void TestSpecialScope()
+        {
+            PlayerController player = Fresh("client");
+            PlayerController other = GameManager.Instance.SecondaryPlayer;
+            player.LevelToLoadOnPitfall = "tt_sewer";
+            bool sawScopedRead = false;
+            int returnResumes = 0;
+            player.spriteAnimator.onIsPlaying = delegate(string clip) {
+                if (clip != "pitfall_return") return;
+                returnResumes++;
+                Check(clientSpecialPitScope != null && clientSpecialPitScope.player == player,
+                    "actual PitRespawn return animation resumes within its own bound fall scope");
+            };
+            player.ImmuneToPits.onRead = delegate {
+                sawScopedRead = clientSpecialPitScope != null;
+                Check(!ReadClientSpecialPitImmunity(false, other), "special immunity cannot cover another player during native damage gate");
+            };
+            player.ExerciseFall(); player.DrainFixtureCoroutines();
+            Check(sawScopedRead && returnResumes == 2 && player.healthHaver.damageCalls == 0 && clientSpecialPitScope == null,
+                "native respawn retains scope after FallDownCR ends and restores it after every resume");
+            other.ExerciseFall(); other.DrainFixtureCoroutines();
+            Check(other.healthHaver.damageCalls == 1, "other player ordinary fall after special remains harmful");
+
+            player = Fresh("client");
+            player.LevelToLoadOnPitfall = "tt_sewer";
+            player.ExerciseFall();
+            GameManager.Instance.Dungeon.data = new DungeonData();
+            player.DrainFixtureCoroutines();
+            Check(player.healthHaver.damageCalls == 1 && clientSpecialPitScope == null,
+                "fall scope cannot exempt native respawn after dungeon data changes");
+
+            player = Fresh("client");
+            player.LevelToLoadOnPitfall = "tt_sewer";
+            player.ExerciseFall();
+            Check(clientSpecialPitScope == null, "yielded actual fall has no globally active special immunity");
+            foreach (IEnumerator routine in player.routines) ((IDisposable)routine).Dispose();
+            player.routines.Clear(); player.SetAlreadyFalling(false);
+            player.ExerciseFall(); player.DrainFixtureCoroutines();
+            Check(player.healthHaver.damageCalls == 1 && clientSpecialPitScope == null,
+                "disposed special coroutine does not exempt next ordinary fall");
+        }
+
         public static bool FixtureBlockFall() { return false; }
 
-        public static int Main()
+        public static int Main(string[] arguments)
         {
             try
             {
                 Fresh("host");
-                Instance.InstallHiddenEntryFixture(new Harmony("etgm.1043.hidden.entry"));
-                TestHell(); TestSecret(); TestFall();
+                Instance.InstallHiddenEntryFixture(new Harmony("etgm.1360.hidden.entry"));
+                TestHell(); TestSecret(); TestFall(); TestSpecialReturn(); TestSpecialScope();
+                HiddenFloorEntryNativeIlTests.Verify(arguments[0], Check);
                 Console.WriteLine("HIDDEN_ENTRY checks=" + checks + " failures=0 boundary=EXTRACTED_NATIVE_METHODS_ENGINE_STANDINS");
                 return 0;
             }

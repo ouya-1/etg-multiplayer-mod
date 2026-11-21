@@ -1,0 +1,42 @@
+{
+  "candidate": "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-level-flow-audit-20261121",
+  "negativeControl": "none",
+  "members": [
+    "TickParticipantHello construction",
+    "HandleParticipantHello content prefix",
+    "BuildSlotAssignment",
+    "BuildPacket",
+    "WritePacketHeader",
+    "IsCompletePacket hello sections",
+    "ContentManifest",
+    "TeamEntryWire"
+  ],
+  "compileExit": 0,
+  "testExit": 0,
+  "checks": 30,
+  "failures": [],
+  "status": "passed",
+  "error": null,
+  "cleanup": "completed",
+  "native": false,
+  "limits": [
+    "Hello sender is the actual construction block, without transport/readiness gates.",
+    "Host hello is the actual prefix through content admission, not slot-allocation side effects.",
+    "Legacy ingress and assignment are actual accepted-source projections, not old plugin runtime."
+  ],
+  "compileCommand": [
+    "C:\\WINDOWS\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe",
+    "-nologo",
+    "-noconfig",
+    "-langversion:5",
+    "-utf8output",
+    "-codepage:65001",
+    "-r:System.dll",
+    "-r:System.Core.dll",
+    "-out:C:\\Users\\admin\\AppData\\Local\\Temp\\etgm1361-compat-r1\\AdmissionCompatibilityTests.exe",
+    "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm1361-compat-r1\\ProductMembers.cs",
+    "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-level-flow-audit-20261121\\src\\EtgMultiplayerProtocol.cs",
+    "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-level-flow-audit-20261121\\src\\EtgMultiplayerReliableStream.cs",
+    "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-level-flow-audit-20261121\\src\\EtgMultiplayerProjectileWire.cs"
+  ]
+}

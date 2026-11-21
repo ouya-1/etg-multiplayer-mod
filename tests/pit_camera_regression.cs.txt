@@ -73,6 +73,8 @@ class GameManager {
 static class Time { public static float unscaledTime = 10; }
 class Program {
     PlayerController coopProtectedPlayer; int coopProtectedPlayerId, coopPitRecoveries;
+    PlayerController recoveryProtectedPlayer;
+    bool recoverySavedPreventDamage;
     bool coopSavedPreventDamage, coopSavedCollisions; Color coopSavedColor;
     FieldInfo coopDodgeRollStateField, coopDodgeRollDepthField, coopLeapInteractablesField, coopInterruptingPitRespawnField;
     bool clientBossIntro, bossHostManualCamera, bossCameraLeaseApplied, bossCameraLeaseSavedManual;

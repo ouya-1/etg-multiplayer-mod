@@ -1,0 +1,16 @@
+{
+  "issue": 1011,
+  "sourceHead": "f9502d1260618d3881ef660e8d9fe6dadd5f81bb",
+  "sourceDirectory": "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-level-flow-audit-20261121\\src",
+  "sourceMode": "CURRENT_WORKTREE",
+  "negativeControl": "none",
+  "scope": "Actual prefix, complete frame consumer, client native-page opener and wire codecs; game objects, visual work, settlement request and network are stand-ins",
+  "native": false,
+  "window": "NOT_USED",
+  "compileExit": 0,
+  "testExit": 0,
+  "checks": 36,
+  "failures": 0,
+  "failedCases": [],
+  "cleanup": "REMOVED_EXECUTABLE_AND_GENERATED_SOURCES"
+}

@@ -35,7 +35,7 @@ try {
     }
     $members = @{
         'EtgMultiplayerScoreboard.cs' = @('settlementDeathRecorded', 'FreezeSettlement', 'HandleSettlement',
-            'RecordLocalSettlementDeath', 'ResetSettlement', 'RepublishSettlement', 'BuildSettlementPacket', 'SettlementChecksum')
+            'ApplyReceivedSettlement', 'RecordLocalSettlementDeath', 'ResetSettlement', 'RepublishSettlement', 'BuildSettlementPacket', 'SettlementChecksum')
         'EtgMultiplayerCombat.cs' = @('PlayerRunStats', 'RoomLedgerShare', 'WriteRunStatsRecord',
             'WriteRunStatsCard', 'WriteCardText', 'ReadCardText', 'WriteRunStatsShares', 'StatsShareCompare',
             'RoomShareHash', 'ReadRunStatsRecord', 'CloneRunStats', 'statsShareScratch', 'IsFinite')

@@ -1,0 +1,33 @@
+{
+  "status": "PASS",
+  "source_root": "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-level-flow-audit-20261121",
+  "scope": "RecoverCoopPitFall, ProtectCoopPlayer, TickBossCameraLease; ClearBossState lease-release block only, NOT complete ClearBossState; native stubs, no gameplay validation",
+  "cases": [
+    {
+      "case": "candidate",
+      "passed": true,
+      "compile_returncode": 0,
+      "returncode": 0,
+      "expected_behavior_failures": []
+    },
+    {
+      "case": "missing-others",
+      "passed": true,
+      "compile_returncode": 0,
+      "returncode": 1,
+      "expected_behavior_failures": [
+        "pit/snapshot-restores-collisions"
+      ]
+    },
+    {
+      "case": "nested-tracking",
+      "passed": true,
+      "compile_returncode": 0,
+      "returncode": 1,
+      "expected_behavior_failures": [
+        "tick/native-manual-false",
+        "clear/native-manual-false"
+      ]
+    }
+  ]
+}

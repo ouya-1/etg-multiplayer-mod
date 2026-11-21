@@ -77,6 +77,8 @@ namespace EtgMultiplayer
         private void BroadcastRunPacket(byte[] packet) { broadcasts++; }
         private void BroadcastCoopLife() { }
         private void SendSettlementAck() { acknowledgements++; }
+        private void ReceiveHostVictoryOutcome() { ApplyReceivedSettlement(); }
+        private void ResetTerminalCoordination() { }
         private void ClearSettlementIconCache() { }
         private void LogBoth(string message) { }
         private static Guid ReadParticipantId(byte[] packet, int offset)

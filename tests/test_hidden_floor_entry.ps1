@@ -8,7 +8,9 @@ param(
         'missing-secret-flight', 'missing-secret-interact', 'missing-fall-transpiler',
         'hell-client-allowed', 'hell-cryo-blocked', 'secret-client-allowed', 'secret-host-blocked', 'secret-cryo-allowed',
         'pit-client-allowed', 'pit-host-filtered', 'pit-cryo-filtered', 'pit-first-read-only',
-        'pit-last-read-only', 'whole-fall-blocked')]
+        'pit-last-read-only', 'whole-fall-blocked', 'special-capture-after-filter', 'special-fall-unbound',
+        'special-respawn-unbound', 'special-immunity-missing', 'ordinary-pit-immune', 'special-player-unbound',
+        'special-data-unbound', 'missing-special-respawn-install', 'missing-special-immunity-install')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -68,7 +70,9 @@ function Assert-NoReparseAncestors([string]$Path) {
 $product = Read-Class (Join-Path $SourceDirectory 'EtgMultiplayerHiddenFloorEntry.cs') 'EtgMultiplayerPlugin'
 $members = [ordered]@{}
 foreach ($name in @('HellEntryCryo', 'InstallHiddenFloorEntryHooks', 'ClientHellEntryPrefix',
-    'ClientSecretFloorEntryPrefix', 'ClientPitfallRouteTranspiler', 'FilterClientPitfallDestination')) {
+    'ClientSecretFloorEntryPrefix', 'ClientPitfallRouteTranspiler', 'FilterClientPitfallDestination',
+    'clientSpecialPitScope', 'ClientSpecialPit', 'IsClientSpecialPitDestination', 'BindClientSpecialPitFall',
+    'ClientSpecialPitRespawnPostfix', 'ClientSpecialPitImmunityTranspiler', 'ReadClientSpecialPitImmunity')) {
     $members[$name] = (Read-Member $product $name).ToString()
 }
 $floors = Read-Class (Join-Path $SourceDirectory 'EtgMultiplayerFloors.cs') 'EtgMultiplayerPlugin'
@@ -104,6 +108,14 @@ $mutations = @{
     'pit-client-allowed' = @('FilterClientPitfallDestination', '? string.Empty : destination', '? destination : destination')
     'pit-host-filtered' = @('FilterClientPitfallDestination', '&& plugin.IsClient', '')
     'pit-cryo-filtered' = @('FilterClientPitfallDestination', '&& destination != "midgamesave"', '')
+    'special-capture-after-filter' = @('ClientPitfallRouteTranspiler', 'yield return new CodeInstruction(OpCodes.Dup);',
+        'yield return new CodeInstruction(OpCodes.Call, filter); yield return new CodeInstruction(OpCodes.Dup);')
+    'special-fall-unbound' = @('BindClientSpecialPitFall', 'if (!special) return native;', 'return native;')
+    'special-respawn-unbound' = @('ClientSpecialPitRespawnPostfix', 'if (scope != null && scope.player == __instance)', 'if (false)')
+    'special-immunity-missing' = @('ReadClientSpecialPitImmunity', 'return immune || scope != null', 'return immune || false && scope != null')
+    'ordinary-pit-immune' = @('IsClientSpecialPitDestination', '!string.IsNullOrEmpty(destination)', 'true')
+    'special-player-unbound' = @('ReadClientSpecialPitImmunity', 'scope.player == player &&', '')
+    'special-data-unbound' = @('ReadClientSpecialPitImmunity', '&& scope.data == GameManager.Instance.Dungeon.data', '')
 }
 if ($mutations.ContainsKey($NegativeControl)) {
     $mutation = $mutations[$NegativeControl]
@@ -118,9 +130,17 @@ if ($NegativeControl -eq 'secret-cryo-allowed') {
 }
 if ($NegativeControl -in @('pit-first-read-only', 'pit-last-read-only')) {
     $text = $members['ClientPitfallRouteTranspiler']
-    $text = Replace-Once $text 'foreach (CodeInstruction instruction in instructions)' 'int fixtureRead = 0; foreach (CodeInstruction instruction in instructions)'
+    $text = Replace-Once $text 'for (int index = 0; index < body.Count; index++)' 'int fixtureRead = 0; for (int index = 0; index < body.Count; index++)'
     $condition = if ($NegativeControl -eq 'pit-first-read-only') { '++fixtureRead == 1' } else { '++fixtureRead > 1' }
     $members['ClientPitfallRouteTranspiler'] = Replace-Once $text 'Equals(instruction.operand, destination)' "Equals(instruction.operand, destination) && $condition"
+}
+if ($NegativeControl -in @('missing-special-respawn-install', 'missing-special-immunity-install')) {
+    $target = if ($NegativeControl -eq 'missing-special-respawn-install') { 'ClientSpecialPitRespawnPostfix' } else { 'ClientSpecialPitImmunityTranspiler' }
+    $installer = Read-Member $product 'InstallHiddenFloorEntryHooks'
+    $statements = @($installer.Body.Statements | Where-Object { -not $_.ToString().Contains('"' + $target + '"') })
+    if ($statements.Count -ne $installer.Body.Statements.Count - 1) { throw 'Special pit install mutation is ambiguous.' }
+    $members['InstallHiddenFloorEntryHooks'] = 'private void InstallHiddenFloorEntryHooks(Harmony harmony) {' +
+        (($statements | ForEach-Object { $_.ToString() }) -join "`n") + '}'
 }
 $generated = @'
 using System;
@@ -139,12 +159,14 @@ $nativeMethods = [ordered]@{
     HellDragZoneController = @('ProcessTriggerEntered', 'ProcessTriggerFrame', 'GrabPlayer', 'HandleGrabbyGrab', 'SetHoleSize', 'LerpHoleSize')
     SecretFloorInteractableController = @('HandleFlightCollider', 'Interact', 'IsValidForUse', 'HandleTriggerRemain',
         'FrameDelayedTriggerRemainCheck', 'HandleTriggerEntered', 'HandleTriggerExited')
-    PlayerController = @('Fall')
+    PlayerController = @('Fall', 'FallDownCR', 'PitRespawn', 'GetCurrentCellPitfallTarget')
+    CathedralCrestItem = @('Pickup', 'PlayerDamaged')
 }
 $nativeFields = @{
     HellDragZoneController = @('HoleObject', 'HellDragVFX', 'HoleMaterial', 'm_holeIsActive', 'm_cryoBool')
     SecretFloorInteractableController = @('targetLevelName', 'WorldLocks', 'TargetTileset', 'm_cryoBool', 'm_timeHovering', 'm_isLoading')
-    PlayerController = @()
+    PlayerController = @('m_cachedLevelToLoadOnPitfall', 'm_interruptingPitRespawn', 'm_skipPitRespawn', 'm_handlingQueuedAnimation')
+    CathedralCrestItem = @()
 }
 foreach ($name in $nativeMethods.Keys) {
     $nativeClass = Read-Class (Join-Path $DecompiledDirectory ($name + '.cs')) $name
@@ -152,7 +174,7 @@ foreach ($name in $nativeMethods.Keys) {
     foreach ($field in $nativeFields[$name]) { $generated += (Read-Member $nativeClass $field).ToString() + "`n" }
     foreach ($method in $nativeMethods[$name]) {
         $text = (Read-Member $nativeClass $method).ToString()
-        $text = $text -replace '\b(value|reverse|targetVisible|permanent|unloadGameData|doMainMenu):\s*', ''
+        $text = $text -replace '\b(value|reverse|targetVisible|permanent|unloadGameData|doMainMenu|doClip|includeInactive|enable|doOptimize):\s*', ''
         $generated += '[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]' + $text + "`n"
     }
     $generated += "}`n"
@@ -167,12 +189,12 @@ $generatedPath = Join-Path $output 'HiddenFloorSourceMembers.cs'
 $executable = Join-Path $output 'HiddenFloorEntryTests.exe'
 $scratch = @($generatedPath, $executable) + @($dependencies | ForEach-Object { Join-Path $output $_ })
 $result = [ordered]@{
-    status = 'INCOMPLETE'; issue = 1043; negativeControl = $NegativeControl
+    status = 'INCOMPLETE'; issue = 1360; negativeControl = $NegativeControl
     sourceDirectory = $SourceDirectory; decompiledDirectory = [IO.Path]::GetFullPath($DecompiledDirectory)
     compileExit = $null; testExit = $null; cleanup = 'NOT_RUN'; outputOwner = $owner
     cleanupFiles = @($scratch | ForEach-Object { [IO.Path]::GetFileName($_) })
     nativeUnityExecution = $false; gameAssemblyLoaded = $false; realHarmony = $true
-    boundary = 'Real product installer called through its extracted InstallFloorHooks statement; actual prefixes and Fall transpiler execute with Harmony. Complete native Hell triggers/GrabPlayer/HandleGrabbyGrab/hole interpolation, Secret flight/Interact/validity/triggers/remain coroutine, and PlayerController.Fall are extracted. Named argument labels are removed for C#5 with parameter order unchanged. Unity components, coroutine timing, loaders, save calls, base Fall, FallDownCR/PitRespawn damage and same-floor return/transfer endpoints are stand-ins. No game launch, real save writes, native collision, actual pit damage, native room transfer, rendering, timing, Steam or pixel acceptance.'
+    boundary = 'Actual product installer, Fall capture/binding and PitRespawn immunity transpilers execute through Harmony. Complete decompiled Fall/FallDownCR/PitRespawn/GetCurrentCellPitfallTarget and CathedralCrestItem.Pickup/PlayerDamaged plus prior Hell/Secret methods are extracted; only named argument labels are removed for C#5. ScopedNativeIterator is actual product source. Health damage/armor, passive removal, room/grid/landing, animation, collision, time, save and loaders are explicit engine stand-ins. Separate native IL projection consumes original Assembly-CSharp instructions without loading game types; only hook-relevant operands are mapped, other instructions are retained but not emitted or executed. No Unity, game, real save, physics, Steam, timing or pixel acceptance.'
 }
 try {
     [IO.File]::WriteAllText($generatedPath, $generated, [Text.UTF8Encoding]::new($false))
@@ -181,13 +203,15 @@ try {
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-',
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.dll')",
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.Core.dll')",
-        "/reference:$(Join-Path $output '0Harmony.dll')", "/out:$executable", $generatedPath,
-        (Join-Path $PSScriptRoot 'HiddenFloorEntryTests.cs'), (Join-Path $PSScriptRoot 'HiddenFloorNativeStubs.cs'))
+        "/reference:$(Join-Path $output '0Harmony.dll')", "/reference:$(Join-Path $output 'Mono.Cecil.dll')",
+        "/out:$executable", $generatedPath, (Join-Path $SourceDirectory 'EtgMultiplayerScopedNativeIterator.cs'),
+        (Join-Path $PSScriptRoot 'HiddenFloorEntryTests.cs'), (Join-Path $PSScriptRoot 'HiddenFloorEntryNativeStubs.cs'),
+        (Join-Path $PSScriptRoot 'HiddenFloorEntryNativeIlTests.cs'))
     $compile = @(& $compiler @arguments 2>&1)
     $result.compileExit = $LASTEXITCODE
     $compile | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8
     if ($result.compileExit -ne 0) { throw 'Fixture compile failed; see compile.log.' }
-    $testOutput = @(& $executable 2>&1)
+    $testOutput = @(& $executable (Join-Path $GameDirectory 'EtG_Data/Managed/Assembly-CSharp.dll') 2>&1)
     $result.testExit = $LASTEXITCODE
     $testOutput | Set-Content -LiteralPath (Join-Path $output 'test.log') -Encoding utf8
     $testOutput | Write-Output

@@ -26,6 +26,7 @@ namespace EtgMultiplayer
             public BossNativePresentationDriver Driver;
             public Coroutine Coroutine;
             public bool Finished;
+            public bool NativeVictoryReached;
             public bool UnityResumed;
             public object ResumedInstruction;
             public bool CameraManual;
@@ -389,19 +390,17 @@ namespace EtgMultiplayer
         {
             if (lease == null || lease.Finished) return;
             lease.Finished = true;
-            if (guideEndingReplay == lease) guideEndingReplay = null;
             guideEndingMoveNextDepth = 0;
-            bool completed = exit == BossNativePresentationDriver.Exit.Completed;
-            bool handedToSettlement = completed
-                && (victorySettlementRequested || settlementPending || settlementFinalized);
-            if (handedToSettlement) guideEndingCompleted++;
+            bool completed = exit == BossNativePresentationDriver.Exit.Completed && lease.NativeVictoryReached;
+            if (completed) TryCompleteClientVictory();
             else
             {
+                if (guideEndingReplay == lease) guideEndingReplay = null;
                 guideEndingAborted++;
                 RestoreGuideEnding(lease);
             }
             LogBoth("guide client native ending replay finished: exit=" + exit
-                + " steps=" + lease.Driver.Steps + " settlement=" + (handedToSettlement ? 1 : 0)
+                + " steps=" + lease.Driver.Steps + " settlement=" + (victorySettlementRequested ? 1 : 0)
                 + " blockedWrites=" + guideEndingAuthorityWritesBlocked
                 + " completed=" + guideEndingCompleted + " aborted=" + guideEndingAborted
                 + (lease.Driver.Error == null ? "" : " error=" + lease.Driver.Error.Message));
@@ -452,6 +451,12 @@ namespace EtgMultiplayer
             guideEndingMoveNextDepth = 0;
             GuideEndingReplayLease lease = guideEndingReplay;
             if (lease == null) return;
+            if (lease.Finished)
+            {
+                RestoreGuideEnding(lease);
+                guideEndingReplay = null;
+                return;
+            }
             lease.Driver.Abort();
             if (lease.Coroutine != null) StopCoroutine(lease.Coroutine);
             FinishGuideEndingReplay(lease, BossNativePresentationDriver.Exit.Aborted);

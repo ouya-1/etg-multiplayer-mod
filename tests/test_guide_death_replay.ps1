@@ -40,7 +40,8 @@ Check ($replay.Contains('yield return GuideUnscaledWait(pending);')) 'zero-time 
 Check ($replay.Contains('ClearInputOverride("past");')) 'owned Past input not restored on abort'
 Check ($replay.Contains('ClearInputOverride("time tube");')) 'owned credits input not restored on abort'
 Check ($replay.Contains('BraveTime.ClearMultiplier(lease.Controller.gameObject)')) 'owned zero multiplier not cleared'
-Check ($replay.Contains('victorySettlementRequested || settlementPending || settlementFinalized')) 'normal team settlement handoff not recognized'
+Check ($replay.Contains('exit == BossNativePresentationDriver.Exit.Completed && lease.NativeVictoryReached')) 'native ending completion not recognized'
+Check ($replay.Contains('if (completed) TryCompleteClientVictory();')) 'normal team settlement handoff not coordinated'
 Check ($bosses.Contains('ClearGuideReplays();')) 'floor/session cleanup missing'
 
 # #110 client Past aborted every run: GuidePastController.HandleDogGoingNuts opens with

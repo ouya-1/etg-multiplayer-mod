@@ -30,6 +30,16 @@ namespace EtgMultiplayer
     public struct PeerHandle { public int id; }
     public static class Screen { public static int width = 1280; }
     public static class Time { public static float unscaledTime = 30f; }
+    public class BossNativePresentationDriver
+    {
+        public enum Exit { Completed }
+        public Exit Result;
+    }
+    public static class PastSceneWire
+    {
+        public const byte Outcome = 13;
+        public sealed class Frame { public byte Kind; public uint Id; public float[] Values; }
+    }
     public sealed class GameManager
     {
         public static GameManager Instance = new GameManager();
@@ -181,6 +191,26 @@ namespace EtgMultiplayer
         private void EndHostCheckpoint() { }
         private void FreezeLocalRunControls() { controlFreezes++; GameManager.Instance.PrimaryPlayer.inputs.Add(CoopResultsInput); }
         private void ClearPastScene() { pastSceneActive = false; }
+        private void ClearBossDeathView() { }
+#if !TERMINAL_COORDINATION
+        private bool clientVictoryPageOpening;
+#endif
+        private int guideEndingMoveNextDepth, convictEndingMoveNextDepth;
+        private long guideEndingCompleted, convictEndingCompleted;
+        private sealed class EndingReplayLease
+        {
+            public bool Finished, NativeVictoryReached;
+            public BossNativePresentationDriver Driver;
+        }
+        private EndingReplayLease guideEndingReplay, convictEndingReplay;
+        private sealed class FloorDescriptor { public string scene; }
+        private FloorDescriptor currentFloorDescriptor;
+        private readonly Dictionary<uint, byte[][]> pastSceneControls = new Dictionary<uint, byte[][]>();
+        private void PublishPastScene(PastSceneWire.Frame frame, bool control)
+        {
+            pastSceneControls[frame.Id] = new byte[0][];
+        }
+        private void SendWorldPacket(byte[] packet, PeerHandle target) { }
         private readonly Dictionary<int, CoopLife> coopLives = new Dictionary<int, CoopLife>();
         private uint receivedCoopLifeRevision;
         private bool hasCoopLifeRevision;
@@ -656,15 +686,27 @@ namespace EtgMultiplayer
                 client.HandleSettlement(host.finalSettlementPacket);
                 client.TickTeamWipeRelease(WipeHoldSeconds);
                 bool death = reason == 1;
+#if TERMINAL_COORDINATION
+                Check(client.settlementFinalized && !client.settlementPending && client.settlementVisible == death
+#else
                 Check(client.settlementFinalized && !client.settlementPending && client.settlementVisible
+#endif
                     && client.coopLives[0].phase == LifePhaseAlive,
                     "final-first accepts authority before teammate life catches up reason=" + reason);
+#if TERMINAL_COORDINATION
+                Check(client.gameOverRequested == death && GameManager.Instance.IsPaused
+#else
                 Check(client.gameOverRequested == death && GameManager.Instance.IsPaused == death
+#endif
                     && client.controlFreezes == (death ? 1 : 0)
                     && GameManager.Instance.PrimaryPlayer.inputs.Contains(CoopResultsInput) == death,
                     "final-first pauses death without waiting for local wipe and preserves victory reason=" + reason);
+#if TERMINAL_COORDINATION
+                Check(GameManager.Instance.gameOvers == 0 && AmmonomiconController.opens == (death ? 0 : 1),
+#else
                 Check(GameManager.Instance.gameOvers == 0 && AmmonomiconController.opens == 0,
-                    "final-first does not open a native book reason=" + reason);
+#endif
+                    "final-first opens only an authoritative victory book reason=" + reason);
                 Guid ending = client.settlementId;
                 client.HandleSettlement(host.finalSettlementPacket);
                 Check(client.settlementId == ending && client.settlementCorrectionsApplied == 0,
@@ -674,7 +716,11 @@ namespace EtgMultiplayer
                 Check(client.settlementId == host.settlementId && client.settlementId != ending
                     && client.settlementCorrectionsApplied == 1
                     && client.gameOverRequests == (death ? 1 : 0)
+#if TERMINAL_COORDINATION
+                    && GameManager.Instance.pauses == 1,
+#else
                     && GameManager.Instance.pauses == (death ? 1 : 0),
+#endif
                     "final-first retry and correction preserve a single handoff reason=" + reason);
                 lifePacket[7] = 1;
                 Array.Copy(BitConverter.GetBytes(2u), 0, lifePacket, 8, 4);
@@ -685,12 +731,21 @@ namespace EtgMultiplayer
                 client.HandleCoopLife(lifePacket);
                 Check(client.coopLives[0].downed && client.settlementFinalized && !client.settlementPending
                     && client.gameOverRequests == (death ? 1 : 0)
+#if TERMINAL_COORDINATION
+                    && GameManager.Instance.pauses == 1,
+#else
                     && GameManager.Instance.pauses == (death ? 1 : 0),
+#endif
                     "late life packet preserves final handoff reason=" + reason);
                 if (!death)
                 {
+#if TERMINAL_COORDINATION
+                    Check(!CoopVictoryPagePrefix(true, true) && client.nativeDeathPageOwnsSettlement
+                        && !client.gameOverRequested && GameManager.Instance.IsPaused,
+#else
                     Check(CoopVictoryPagePrefix(true, true) && client.nativeDeathPageOwnsSettlement
                         && !client.gameOverRequested && !GameManager.Instance.IsPaused,
+#endif
                         "final-first victory retains native page handoff");
                 }
             }

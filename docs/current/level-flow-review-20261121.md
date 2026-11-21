@@ -2,17 +2,17 @@
 
 2026-11-21，审查起点 `ecca6475`（compat332/wire255）。本轮按普通/隐藏入口、终局生产者、页面交接、恢复与出口分开追踪。原主树的未提交测试和 CodeGraph 配置保持原样，产品在独立工作树修改；游戏父目录及祖先未找到 AGENTS.md，使用 PowerShell 7 禁 profile 和现行仓库规则。CodeGraph 先查调用关系，陈旧位置以当前源码及 `decompiled` 为准，不修改索引。
 
-已读取实时39张开放 Issue、开放 PR（0）、3个里程碑、最新提交及相关票正文/评论。列表不足一页；#12评论21条已逐条读完，但分页接口后续页返回重复内容，未把重复当新评论。既有 #1009/#1134/#1270/#1341 的失败与未验项保留。源码审查不是 Unity、Steam、双端或全流程验收；未用 WINDOW，N/T 不适用。
+开场读取39张开放 Issue、0开放 PR、3里程碑；11月22日续核42张开放Issue、PR1362、3里程碑及当前相关票正文/全部评论，列表末页核完。#12评论21条已逐条读完，但分页接口后续页返回重复内容，未把重复当新评论。既有 #1009/#1134/#1270/#1341 的失败与未验项保留。源码审查不是 Unity、Steam、双端或全流程验收；未用 WINDOW，N/T 不适用。
 
 ## 已审路线与边界
 
-#1357/#1358已由PR1359合入`355bebe6`，各2/3按源码口径行政关闭，实机项未勾；#1360特殊坑修复在途。鼠锁原报告的全队共享开锁定性经补核撤回为归属/入口衔接疑点，不当通过。
+#1357/#1358已由PR1359合入`355bebe6`，各2/3按源码口径行政关闭，实机项未勾；#1360/#1361限定离线/独核完成，PR1362待合，compat333拒旧终局语义。鼠锁原报告的全队共享开锁定性经补核撤回为归属/入口衔接疑点，不当通过。
 
 | 范围 | 已追踪的当前链 | 剩余边界 |
 |---|---|---|
 | 主线/隐藏层 | 普通电梯、Oubliette、Abbey献纹章、鼠表面井与地下咬痕锁、迷宫/拳击/奖励门及双出口、R&G卖货坑与直升机、Bullet Hell抓取 | #1360特殊坑误伤确认；鼠锁现有个人付费裁定下共享入口语义待核。真实主客进入/门/换层时序未验 |
-| 模式与附加入层 | Shortcut、BossRush/Super专用flow、故障箱、原型传送、教程、Cryo、Continue、Clone | 网络教程入口政策、Rush内原型传送可获得性、Turbo/Blessed全套状态与恢复未核完 |
-| 真终点 | Ark直接胜利/角色Past/Hell选路；Pilot、Convict、Marine、Guide、Robot、Bullet、Coop；Lich三阶段/双Lich；Paradox接力；BossRush/Super | 通用Outcome漏覆盖BossRush、Guide/Convict；后两者本地剧情可先于主机开书。Coop旗标归属需进一步核既有裁定，不据原Outro缺席擅自授旗 |
+| 模式与附加入层 | Shortcut、BossRush/Super专用flow、故障箱、原型传送、教程、Cryo、Continue、Clone | #1363已确认Rush可正常获得原型449，普通flow后模式不同导致ready卡住，修复在途；网络教程政策、Turbo/Blessed恢复未核完 |
+| 真终点 | Ark直接胜利/角色Past/Hell选路；Pilot、Convict、Marine、Guide、Robot、Bullet、Coop；Lich三阶段/双Lich；Paradox接力；BossRush/Super | #1361统一主机真终点及客机本地剧情完成协调，限定离线过/PR待合；完整演出实机未验。Coop旗标归属待核，不据原Outro缺席擅自授旗 |
 | 结算与退出 | Begin/ready/六秒截止/Freeze/补正/ACK/页面归属；原生胜利书/死亡多人页；QuickRestart/返回菜单/团队回厅 | #1357修页面交接；#1358修结果页早拦截及无效模式收费；通用终点时机仍待后续修复 |
 | 恢复与全灭 | 大厅恢复选角、同层/跨层journal、主机checkpoint、Clone、枪魂、猪/圣骑士垃圾骑士、接力新局 | 原枪魂0/4、1134的1/3、五FAIL等不改；离线跨接力、中途协程断点、真实四端和正常难度全流程仍未验 |
 
@@ -36,11 +36,14 @@
 
 ## 待修，不提前建无实现票
 
-- #1360特殊坑：当前客机过滤目的地后走普通PitRespawn伤害，合法入口可能扣半心/护甲/纹章。修复在独立树实施；保特殊坑无伤属性和主机选层权，普通危险坑仍正常伤害，不造保存退出哨兵。
+- #1360特殊坑已实现、PR1362验证中：在Fall缓存目的地过滤前识别本次合法特殊坑，沿原FallDownCR/PitRespawn枚举器作用域免去误分类伤害，仍本层正常回坑并等主机选层。完整原方法/Harmony324/0、9新增具名负控、550源编译及独立实际IL/作用域静核接受；真实游戏Harmony并装缺证。相邻ghost form静态5合同/10负控过，ghost lifecycle仍因已退役RequestNativeGameOver断言失败；pit-camera r1三编译失败保，补两恢复桩声明后r2正控/两负控过。不将静态或桩落点当实机。
 - 鼠锁：RESOURCEFUL_RAT/RAT_REWARD被请求/状态/周期快照排除，本地消费不广播；独核补查发现旧裁定是个人持有/各自付费，故撤回原报告“必须全队共享开锁”的过强定性。个人消费与主机物理入口如何衔接仍是范围疑点，未修、不当PASS；不能改用普通KeyBullets付费。
-- 真终局：通用主机true/true需要发布不依赖视觉active的唯一Outcome；Guide/Convict须保本地完整剧情且等主机真终点，不因简单挡开书丢结尾。BossRush、中间阶段、接力另设反例，不能在Boss死亡/写旗或TimeTube入口提前结算。
+- #1361真终局限定收口、PR1362待合：主机真true/true统一Outcome，客机专用开书准入；Guide/Convict保现有完整原生剧情，Finished/Driver.Completed/原生终点及主机授权都满足才交接。合法胜利final缓存/ACK与展示分开，可兜底UDP丢Outcome，不将phase生命或本地书调用当胜利。旧Outcome36/结算296/原生书1736/用时55、551源编译过；PS单项define展开r1编译失败保，修runner后r2另记。新专项r1漏const编译失败保，修抽取r2为186/0；独核要求的Finish真实失败退休/锁恢复、原Reset→Clear顺序与缓存final清除、真实迟到DeathView Begin/Handle/Tick已补，r3为255/0且增量独核无阻断。原13负控及新增reset-retains-final各编译0/业务1精确具名命中，两个受影响负控另记r2。不代完整对白/上车/credits、NPC恢复/checkpoint/vitals、子协程时机、真实UDP/Steam或Unity画面；S1/S2仅按票面限定源码/离线口径，R1不勾。
+- #1363模式交叉：原型449在Rush可正常获得，Next按原版走普通flow，但描述符原mode0令客机NORMAL、主机保Rush且ready拒绝。修复在独立树表示普通flow的原Rush/Super模式，不改物品抽签/原版跳法、不以放宽ready掩盖双端差异。教程custom门也可局部离厅，团队进入政策未完，不能私自永久禁止代完整路线支持。
 - 路线文档故障箱推进、鼠上游入口、拳击钥匙类型、揭土数值、迷宫失败时刻五处误述已按源码纠正随PR1359合入；不是新玩法验收。
 
 ## 清理与交付
 
 本轮1357/1358执行目录只保轻量result/log，生成源、EXE/DLL经自有入口或执行者核依赖/重解析点后清理；未触碰正式插件、游戏资源、存档配置、`.codegraph` 或历史BLOCKED。活跃工作树及其历史tracked local输入保持，不绕现役local清理入口。PR1359已合入，两票正文/短评按2/3行政关闭并保原失败/缺证；原主树安全快进后他人未提交仍在，本地HEAD与origin/main一致。未部署/发行，不将审查矩阵或闭票数量作为目标完成率。
+
+11月22日compat333准入30/0、协议同步9项过；551源/63资源/18引用编译0错100警告。opcode默认parser缺失r1 INFRA保，显式支持parser的r2静态exit0，219值可达、93策略差异及1未分类照实保，不当真实投递通过。兼容/协议/opcode/full输出清理完成、full仅留result；终局四个已审目录定点清理在启动前被拒，仍留生成源/EXE/复制DLL及轻量日志，记BLOCKED、不绕过。执行者无活跃job，未动正式安装或旧local阻断。

@@ -336,7 +336,16 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !isDeath || !isVictory) return true;
-            if (plugin.IsClient && plugin.pastSceneActive && !plugin.pastSceneApplyingControl) return false;
+            if (plugin.IsClient)
+            {
+                if (plugin.clientVictoryPageOpening) return true;
+                if (plugin.guideEndingMoveNextDepth != 0 && plugin.guideEndingReplay != null)
+                    plugin.guideEndingReplay.NativeVictoryReached = true;
+                if (plugin.convictEndingMoveNextDepth != 0 && plugin.convictEndingReplay != null)
+                    plugin.convictEndingReplay.NativeVictoryReached = true;
+                return false;
+            }
+            plugin.PublishHostVictoryOutcome();
             plugin.RequestVictorySettlement(nativeVictoryPage: true);
             return true;
         }
@@ -540,16 +549,13 @@ namespace EtgMultiplayer
             }
         }
 
-        // The client's Past director never reaches the native ending, so the
-        // authoritative Outcome opens the book here before registering the
-        // background table.  The one reentrant prefix admission is the book
-        // open below; all other local endings still wait for the host.
         private void OpenClientPastVictoryPage()
         {
             if (!IsClient || victorySettlementRequested) return;
             ClearPastScene();
+            ClearBossDeathView();
             GameManager.Instance.PauseRaw(true);
-            pastSceneApplyingControl = true;
+            clientVictoryPageOpening = true;
             try
             {
                 AmmonomiconController controller = AmmonomiconController.ForceInstance;
@@ -564,7 +570,7 @@ namespace EtgMultiplayer
             }
             finally
             {
-                pastSceneApplyingControl = false;
+                clientVictoryPageOpening = false;
             }
             RequestVictorySettlement(nativeVictoryPage: true);
         }
@@ -1640,7 +1646,10 @@ namespace EtgMultiplayer
             hasCoopLifeRevision = true;
             foreach (KeyValuePair<int, CoopLife> pair in incoming) coopLives[pair.Key] = pair.Value;
             SetCoopChestMode(packet[5] == 1 && chestFloor == myFloor);
-            if (packet[7] != 0 && !settlementFinalized && !settlementPending)
+            terminalSettlementPhase = packet[7];
+            if (terminalSettlementPhase == 1 && !settlementFinalized && !settlementPending
+                && finalSettlementPacket == null
+                && (!ClientEndingReplayRequired || victorySettlementRequested || RosterAllDead()))
             {
                 settlementPending = true;
                 settlementVisible = !nativeDeathPageOwnsSettlement;

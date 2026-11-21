@@ -12,13 +12,20 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private bool pastSceneActive, pastSceneApplyingControl, pastSceneViewAcquired, pastSceneSavedPause;
+#if !TERMINAL_COORDINATION
+        private bool clientVictoryPageOpening;
+#endif
+        private int guideEndingMoveNextDepth, convictEndingMoveNextDepth;
+        private sealed class EndingReplayLease { public bool NativeVictoryReached; }
+        private EndingReplayLease guideEndingReplay, convictEndingReplay;
         private PlayerController pastScenePlayer;
         private bool settlementPending, settlementFinalized, nativeDeathPageOwnsSettlement;
         private bool settlementPanelRetired, settlementVisible, panelOpen;
         private string deathSummaryOpenReport;
         private int clearPastCalls, rawPauseCalls, nativeVictoryOpens, beginSettlementCalls;
+        private int clearBossDeathViewCalls, hostVictoryPublications;
         private int portraitCaptures, iconCaptures, controlFreezes;
-        private bool victoryOpenApplyingControl, victoryOpenPaused, victoryOpenPreventPausing;
+        private bool victoryOpenAuthorized, victoryOpenPaused, victoryOpenPreventPausing;
         private readonly List<string> victoryTrace = new List<string>();
         private readonly List<string> settlementLogs = new List<string>();
 
@@ -39,6 +46,8 @@ namespace EtgMultiplayer
         }
 
         private void CaptureSettlementPortraits() { portraitCaptures++; }
+        private void ClearBossDeathView() { clearBossDeathViewCalls++; }
+        private void PublishHostVictoryOutcome() { hostVictoryPublications++; }
         private void CaptureRuntimeWeaponIcons() { iconCaptures++; }
         private void FreezeLocalRunControls()
         {
@@ -59,7 +68,11 @@ namespace EtgMultiplayer
             if (!isDeath || !isVictory) return;
             Instance.nativeVictoryOpens++;
             Instance.victoryTrace.Add("open");
-            Instance.victoryOpenApplyingControl = Instance.pastSceneApplyingControl;
+#if TERMINAL_COORDINATION
+            Instance.victoryOpenAuthorized = Instance.clientVictoryPageOpening;
+#else
+            Instance.victoryOpenAuthorized = Instance.pastSceneApplyingControl;
+#endif
             Instance.victoryOpenPaused = GameManager.Instance.IsPaused;
             Instance.victoryOpenPreventPausing = GameManager.Instance.PreventPausing;
         }

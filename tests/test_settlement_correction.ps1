@@ -31,9 +31,16 @@ while ($ancestor) {
 }
 $null = New-Item -ItemType Directory -Path $output
 $sources = @{}
-foreach ($file in @('EtgMultiplayerScoreboard.cs', 'EtgMultiplayerCombat.cs', 'EtgMultiplayerIdentity.cs',
+$sourceNames = @('EtgMultiplayerScoreboard.cs', 'EtgMultiplayerCombat.cs', 'EtgMultiplayerIdentity.cs',
     'EtgMultiplayerProtocol.cs', 'EtgMultiplayerMod.cs', 'EtgMultiplayerTeamSettlement.cs',
-    'EtgMultiplayerLifecycle.cs')) {
+    'EtgMultiplayerLifecycle.cs')
+$hasTerminalCoordination = Test-Path -LiteralPath (Join-Path $project 'src/EtgMultiplayerTerminalCoordination.cs')
+if ($BaselineRevision) {
+    & git -C $project cat-file -e ($BaselineRevision + ':src/EtgMultiplayerTerminalCoordination.cs') 2>$null
+    $hasTerminalCoordination = $LASTEXITCODE -eq 0
+}
+if ($hasTerminalCoordination) { $sourceNames += 'EtgMultiplayerTerminalCoordination.cs' }
+foreach ($file in $sourceNames) {
     $sources[$file] = if ($BaselineRevision) {
         $text = & git -C $project show ($BaselineRevision + ':src/' + $file)
         if ($LASTEXITCODE -ne 0) { throw "Cannot read baseline source: $file" }
@@ -118,6 +125,7 @@ $methodGroups = @{
     'EtgMultiplayerIdentity.cs' = @('ReadParticipantId')
     'EtgMultiplayerMod.cs' = @('BuildPacket', 'WritePacketHeader')
 }
+if ($hasTerminalCoordination) { $methodGroups['EtgMultiplayerScoreboard.cs'] += 'ApplyReceivedSettlement' }
 if ($lifecycle.Contains('private void RequestCoopGameOver()')) {
     $methodGroups['EtgMultiplayerLifecycle.cs'] += 'RequestCoopGameOver'
 } else {
@@ -160,6 +168,7 @@ foreach ($entry in @(
     $pieces.Add($matches[0].Value)
 }
 $pieces.Add('} }')
+if ($hasTerminalCoordination) { $pieces.Add($sources['EtgMultiplayerTerminalCoordination.cs']) }
 $protocolClass = [regex]::Matches($sources['EtgMultiplayerProtocol.cs'], '(?ms)^    public static class WireProtocol\b.*?^    \}')
 if ($protocolClass.Count -ne 1) { throw 'Protocol class extraction mismatch' }
 $extracted = Join-Path $output 'SettlementCorrectionProductMethods.cs'
@@ -174,7 +183,9 @@ $compileExit = -1
 $testExit = -1
 $testOutput = @()
 try {
-    $compilerOutput = @(& $compiler -nologo -codepage:65001 -langversion:5 "-out:$executable" $extracted $protocol $fixture (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') 2>&1)
+    $defines = @()
+    if ($hasTerminalCoordination) { $defines += '-define:TERMINAL_COORDINATION' }
+    $compilerOutput = @(& $compiler -nologo -codepage:65001 -langversion:5 @defines "-out:$executable" $extracted $protocol $fixture (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') 2>&1)
     $compileExit = $LASTEXITCODE
     $compilerOutput | Out-File -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8
     if ($compileExit -ne 0) { $compilerOutput | Write-Output; throw "Static CLR compilation failed: $compileExit" }
