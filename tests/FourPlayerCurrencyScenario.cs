@@ -521,12 +521,6 @@ public sealed partial class FourPlayerScenario
         return found;
     }
 
-        // P4-7（D21）散弹探针：一次真实的世界消耗品仲裁（kind 4 / SPREAD_AMMO），验证
-    //   (1) 非获胜者的**每一把枪**都按 `FloorToInt(AdjustedMaxAmmo * 0.2)` 补弹（原版只补"另一名玩家"）；
-    //   (2) 获胜者**不**吃队友加成（否则与原生 +50%/+20% 叠加）；
-    //   (3) 四人抢同一次广播时加成**只施加一次**（计数 = 1，不是 4）。
-    // 这一支走的是既有权威通道：host 登记（`RegisterOwnedHostPickup`）-> 广播 spawn -> 拾取者的碰撞
-    // 变成 claim -> host `CommitHostPickup` 广播 `MsgPickupRemove` -> 各端本地施加。
     private IEnumerator RunSpreadAmmoProbe(int mySlot)
     {
         PlayerController local = GameManager.Instance.PrimaryPlayer;
@@ -582,7 +576,6 @@ public sealed partial class FourPlayerScenario
             delegate { return AllMarked("spread-ready"); }, 60f);
         if (failed) yield break;
 
-        long appliesBefore = Field<long>("spreadAmmoTeammateApplies");
         Vector2 spot = Vector2.zero;
         int pickupId = -1;
         // 目标 id（以及放置点）必须广播给所有进程：只有 host 知道它挑中的模板 id，
@@ -659,27 +652,26 @@ public sealed partial class FourPlayerScenario
         if (failed) yield break;
         yield return YieldUnscaled(1.5f);
 
-        long applies = Field<long>("spreadAmmoTeammateApplies") - appliesBefore;
         bool winner = role == SpreadClaimRole;
+        AmmoPickup source = PickupObjectDatabase.GetById(pickupId) as AmmoPickup;
         int mismatches = 0;
         string detail = "";
         for (int i = 0; i < guns.Count; i++)
         {
             Gun gun = guns[i];
             if (gun == null || gun.InfiniteAmmo) continue;
-            int expected = winner ? gun.ammo : Mathf.Min(maxima[i], before[i] + Mathf.FloorToInt(maxima[i] * 0.2f));
+            int expected = winner ? Mathf.Min(maxima[i], before[i] + (gun == local.CurrentGun
+                ? Mathf.CeilToInt(maxima[i] * source.SpreadAmmoCurrentGunPercent)
+                : Mathf.FloorToInt(maxima[i] * source.SpreadAmmoOtherGunsPercent))) : before[i];
             if (gun.ammo != expected)
             {
                 mismatches++;
                 detail += " [" + i + " " + before[i] + "->" + gun.ammo + " want " + expected + "/max" + maxima[i] + "]";
             }
         }
-        Check(applies == (winner ? 0 : 1),
-            "the " + role + " spread teammate bonus applied " + applies + " time(s)"
-                + (winner ? " (it won the pickup)" : " (it did not win)"));
         Check(mismatches == 0, "the " + role + " ammo deltas match the native formula" + detail);
         Log("SPREAD-RESULT role=" + role + " slot=" + mySlot + " winner=" + winner
-            + " applies=" + applies + " mismatches=" + mismatches + " gunId=" + pickupId);
+            + " mismatches=" + mismatches + " gunId=" + pickupId);
     }
 
 

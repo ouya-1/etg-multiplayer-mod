@@ -31,12 +31,18 @@ $members = [ordered]@{
     'EtgMultiplayerMod.cs' = @('BuildPacket', 'WritePacketHeader')
     'EtgMultiplayerIdentity.cs' = @('ParticipantForSlot')
     'EtgMultiplayerSession.cs' = @('ReleaseDepartedSeat')
-    'EtgMultiplayerWorldLoot.cs' = @('spreadAmmoTeammateApplies', 'spreadAmmoGunsRefilled', 'ApplySpreadAmmoToTeammate')
     'EtgMultiplayerSellPresentation.cs' = @('SellPickupPresentation', 'sellPickupPresentations')
     'EtgMultiplayerSellDelivery.cs' = @('sellPickupRemovals', 'SendPickupOutcomePacket', 'DeferSellPickupRemoval')
 }
 $projection = [Text.StringBuilder]::new('using System; using System.Collections.Generic; using System.IO; using System.Text; using UnityEngine; using Dungeonator; using PeerHandle = System.Int32; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
 $extracted = @()
+if ($SourceRevision) {
+    $oldLoot = @(& git -C $sourceProject show "${SourceRevision}:src/EtgMultiplayerWorldLoot.cs")
+    if ($LASTEXITCODE -ne 0) { throw 'SOURCE_REVISION_UNAVAILABLE EtgMultiplayerWorldLoot.cs' }
+    if (($oldLoot -join "`n").Contains('private void ApplySpreadAmmoToTeammate(')) {
+        $members['EtgMultiplayerWorldLoot.cs'] = @('spreadAmmoTeammateApplies', 'spreadAmmoGunsRefilled', 'ApplySpreadAmmoToTeammate')
+    }
+}
 foreach ($file in $members.Keys) {
     if ($SourceRevision) {
         $sourceText = @(& git -C $sourceProject show "${SourceRevision}:src/$file")

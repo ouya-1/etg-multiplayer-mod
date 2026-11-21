@@ -1041,50 +1041,6 @@ namespace EtgMultiplayer
             return false;
         }
 
-        // P4-7（D21）：散弹（SPREAD_AMMO）被**任意一名队友**拾取后，**其余每名队友**的所有枪 +20% 弹药。
-        // 原版合作模式只照顾"另一名玩家"（`decompiled/AmmoPickup.cs:128-141`），且该分支要求
-        // `CurrentGameType == COOP_2_PLAYER` —— 本 mod 全程单机拓扑，因此原版分支**从不执行**；
-        // 这里按 `D21` 把它推广为"全部队友"，数值严格镜像原版那一支：
-        //   `FloorToInt(gun.AdjustedMaxAmmo * SpreadAmmoOtherGunsPercent)`，**不排除当前枪**（原版也没排除），
-        //   结束后 `CurrentGun.ForceImmediateReload()`。
-        // 触发时机：同一条 `MsgPickupRemove` 权威广播（host 单点提交，netId 去重 ⇒ 四人同拾**不会叠加**）。
-        // 距离：不加限制（`D4b`：队友可能在不同房间/层，弹药是抽象资源）。
-        private long spreadAmmoTeammateApplies;
-        private long spreadAmmoGunsRefilled;
-
-        private void ApplySpreadAmmoToTeammate(PickupState state, int winnerSlot)
-        {
-            // kind 4 = 世界消耗品；uses = `AmmoPickupMode`（0 ONE_CLIP / 1 FULL_AMMO / 2 SPREAD_AMMO，
-            // 见 `EtgMultiplayerPickupState.cs:65`）。
-            if (state == null || state.kind != 4 || state.uses != 2 || winnerSlot == byte.MaxValue) return;
-            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-            PlayerController player = gm != null ? gm.PrimaryPlayer : null;
-            if (player == null || player.inventory == null) return;
-            // 原版只挡 ghost（`if (!otherPlayer.IsGhost)`）；保持一致，不额外挡倒地/死亡——
-            // 弹药是数据层资源，死亡玩家的枪照样应当被补满（复活后即生效）。
-            if (player.IsGhost) return;
-            float percent = 0.2f;   // 与 `AmmoPickup.SpreadAmmoOtherGunsPercent` 的缺省一致
-            try
-            {
-                AmmoPickup source = PickupObjectDatabase.GetById(state.pickupId) as AmmoPickup;
-                if (source != null) percent = source.SpreadAmmoOtherGunsPercent;
-            }
-            catch (Exception) { }
-            int guns = 0;
-            for (int i = 0; i < player.inventory.AllGuns.Count; i++)
-            {
-                Gun gun = player.inventory.AllGuns[i];
-                if (gun == null) continue;
-                gun.GainAmmo(Mathf.FloorToInt((float)gun.AdjustedMaxAmmo * percent));
-                guns++;
-            }
-            if (player.CurrentGun != null) player.CurrentGun.ForceImmediateReload();
-            spreadAmmoTeammateApplies++;
-            spreadAmmoGunsRefilled += guns;
-            LogBoth("Spread ammo teammate bonus applied winnerSlot=" + winnerSlot
-                + " guns=" + guns + " percent=" + percent.ToString("0.###"));
-        }
-
         private static bool CanCollectWorldConsumable(PickupObject pickup, PlayerController player)
         {
             if (player == null || player.IsGhost || player.healthHaver == null || player.healthHaver.IsDead) return false;
