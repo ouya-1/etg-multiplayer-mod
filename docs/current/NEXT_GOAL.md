@@ -6,7 +6,7 @@
 
 [玩家反馈](player-eight-feedback-audit-20261121.md)八票已PR1356及此前PR合关，compat332；协同箱2/3，549源/836项离线过。丢弃未定因，旧失败/清理BLOCKED保，实机未验。
 
-最近发行仍v0.330.0，Release13/PR1340/#1339，compat330/wire255；[说明](RELEASE-v0.330.0.md)。正式271不变。当前候选与未验边界见专题，不把上一Release当此次反馈已修。
+发行v0.335.0候选/Release14，compat335/wire255；[说明](RELEASE-v0.335.0.md)。正式271不变。实机未验，旧失败/清理BLOCKED保。
 
 接续：[近战复审](melee-audit-20261120.md)两批八票已合关，真实ActorName的Boss倍率反例已PR1338补修再关#1329；65刀圈、539尸体弹、Owner/Agunim仍缺，旧FAIL/清理BLOCKED保。PR1328保。[敌怪三轮](enemy-animation-review-r3-20261120.md)PR1321已合，#1312保2/3；#21/#389暂缓。
 

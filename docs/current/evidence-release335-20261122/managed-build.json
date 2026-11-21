@@ -1,0 +1,71 @@
+{
+  "task": "issue414-private-candidate-build",
+  "command": "pwsh -NoProfile -File tools/build_review_candidate.ps1",
+  "mode": "PrivateCompile",
+  "target": "Product",
+  "baseline": {
+    "toolHead": "1706febaf00f400216c13874eec563a18cee32b7",
+    "sourceHead": "1706febaf00f400216c13874eec563a18cee32b7"
+  },
+  "inputs": {
+    "sourceDirectory": "src",
+    "sources": 551,
+    "resources": 63,
+    "references": 18,
+    "productPath": "",
+    "probeSources": null,
+    "extractedSource": null
+  },
+  "authority": {
+    "entry": "build_and_run.ps1",
+    "resolvedBy": "PowerShell AST: $csc / $compileArgs / $references / $spriteResources assignments plus the single $csc invocation",
+    "flags": [
+      "-nologo",
+      "-utf8output",
+      "-codepage:65001",
+      "-nostdlib+",
+      "-target:library",
+      "-langversion:5",
+      "-optimize+"
+    ],
+    "commandLineFlags": [
+      "-noconfig"
+    ],
+    "referenceKeys": 18,
+    "spriteFolders": [
+      "sprites",
+      "browser-sprites"
+    ],
+    "neverWritten": [
+      "local",
+      "build/EtgMultiplayerMod.dll",
+      "build/product-compile.rsp",
+      "BepInEx/plugins",
+      "saves",
+      "configuration"
+    ]
+  },
+  "case": {
+    "name": "full-product-compile",
+    "ran": true,
+    "waited": true,
+    "terminal": "EXITED",
+    "exit": 0,
+    "drained": true,
+    "diagnostics": 0
+  },
+  "retained": {
+    "state": "RETAINED",
+    "name": "EtgMultiplayerMod.dll",
+    "bytes": 5776896
+  },
+  "warnings": 99,
+  "stage": "compiled",
+  "ok": true,
+  "failure": null,
+  "evidenceLimits": [
+    "A successful compile qualifies only the reported target and source set. It is not native acceptance, a runtime test or a deployment.",
+    "No Unity native method body, no EtG process and no game assembly execution happens here; the compiler reads the game assemblies as references."
+  ],
+  "firstAttempt": "预建输出目录被入口以 FIXTURE_ROOT_NOT_FRESH 拒绝，未编译；改用新 TEMP 目录后成功。"
+}
