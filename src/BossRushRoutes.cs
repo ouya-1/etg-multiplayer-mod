@@ -6,6 +6,7 @@ namespace EtgMultiplayer
     {
         // GameManager.GameMode values; the rows mirror InstantLoadBossRushFloor.
         internal const byte Normal = 2, Super = 3;
+        internal const byte OrdinaryNormal = 4, OrdinarySuper = 5;
         private static readonly string[] Scenes = {
             "tt_castle", "tt_sewer", "tt5", "tt_cathedral",
             "tt_mines", "tt_catacombs", "tt_forge", "tt_bullethell" };
@@ -20,12 +21,17 @@ namespace EtgMultiplayer
 
         internal static bool ValidMode(byte mode)
         {
-            return mode == 0 || mode == Normal || mode == Super;
+            return UsesOrdinaryLoader(mode) || mode == Normal || mode == Super;
+        }
+
+        internal static bool UsesOrdinaryLoader(byte mode)
+        {
+            return mode == 0 || mode == OrdinaryNormal || mode == OrdinarySuper;
         }
 
         internal static bool ValidDestination(byte mode, int nextIndex, string scene)
         {
-            if (mode == 0) return nextIndex >= 0 && nextIndex <= 100;
+            if (UsesOrdinaryLoader(mode)) return nextIndex >= 0 && nextIndex <= 100;
             string flow, prefab;
             return TryResolve(mode, nextIndex, scene, out flow, out prefab);
         }
