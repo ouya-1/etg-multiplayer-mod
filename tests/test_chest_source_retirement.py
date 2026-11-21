@@ -39,7 +39,7 @@ def main():
         return found[0]
 
     names = (
-        "EnvironmentState", "ComputeEnvironmentId", "PublishEnvironmentState", "HandleEnvironmentState",
+        "EnvironmentState", "ComputeEnvironmentId", "PublishEnvironmentState", "BuildEnvironmentStatePacket", "HandleEnvironmentState",
         "TryReplayEnvironmentState", "EnvironmentReplayAllowed", "DeferEnvironmentReplay",
         "EnvironmentReplayEpisodeExhausted", "EnvironmentReplayEpisodeClear", "ClearPendingEnvironmentReplay",
         "DrainEnvironmentReplays", "ChestOpenPrefix", "ChestOpenPostfix", "OpenChestForClient",
@@ -47,6 +47,14 @@ def main():
         "ApplyEnvironmentRequest", "MajorBreakPrefix", "MajorBreakPostfix",
     )
     methods = "\n".join(member(name) for name in names)
+    birth_result = re.search(
+        r"(?ms)^    public sealed class ShrineChestResult\s*\{.*?^    \}",
+        (source / "EtgMultiplayerShrineRules.cs").read_text(encoding="utf-8-sig"),
+    ).group(0)
+    birth_packet_size = re.search(
+        r"(?m)^        private const int BossRewardChestPacketSize\s*=\s*[^;\r\n]+;",
+        (source / "EtgMultiplayerBossRewardChest.cs").read_text(encoding="utf-8-sig"),
+    ).group(0)
     curse_pot_constant = re.search(
         r"(?m)^        private const byte EnvironmentCursePot\s*=\s*[^;\r\n]+;",
         (source / "EtgMultiplayerCursePots.cs").read_text(encoding="utf-8-sig"),
@@ -54,8 +62,8 @@ def main():
     generated = output / "EnvironmentMethods.cs"
     generated.write_text(
         "using System; using System.Collections.Generic; using UnityEngine; using Dungeonator; using HarmonyLib;\n"
-        "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {\n"
-        + curse_pot_constant + "\n" + methods + "\n} }\n",
+        "namespace EtgMultiplayer {\n" + birth_result + "\npublic partial class EtgMultiplayerPlugin {\n"
+        + curse_pot_constant + "\n" + birth_packet_size + "\n" + methods + "\n} }\n",
         encoding="utf-8",
     )
     carry = (source / "EtgMultiplayerChestCarry.cs").read_text(encoding="utf-8-sig")
@@ -133,7 +141,7 @@ def main():
         "output": execution.stdout.splitlines() if execution else [],
         "staticWiring": wiring, "environmentMembers": names,
         "nativeExecuted": False, "window": "NOT_USED",
-        "limits": "World objects, transport, timing, spawn, sound and VFX are ports; no native Harmony/Unity/Steam acceptance.",
+        "limits": "World objects, transport, timing, spawn, sound and VFX are ports; boss reward birth rejects birth-bearing states and spawning query returns false for non-Boss cases; no boss birth or native Harmony/Unity/Steam acceptance.",
     }
     (output / "result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if compiled.returncode != 0 or verdict is None:

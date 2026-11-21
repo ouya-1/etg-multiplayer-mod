@@ -65,6 +65,7 @@ $result = [ordered]@{
     fakeBoundaries = @(
         'Unity/GameManager/PlayerController/Chest native coroutine and visual bodies',
         'transport, scene registry, audio, input, and unrelated feature hooks',
+        'Boss reward birth replay rejects birth-bearing states; spawning query is a false endpoint for non-Boss cases',
         'RunCookieRevival, RestoreCoopPlayerNative, scene lookup, and ClearEnvironmentState execution'
     )
     failure = $null
@@ -130,8 +131,9 @@ try {
             'EnvironmentId', 'FrozenEnvironmentId', 'FrozenEnvironmentIdOf', 'FreezeEnvironmentId',
             'ComputeEnvironmentId',
             'OpenChestForClient', 'ChestOpenPrefix', 'ChestOpenPostfix', 'TryReplayChestOpen',
-            'PublishEnvironmentState', 'HandleEnvironmentState', 'TryReplayEnvironmentState'
+            'PublishEnvironmentState', 'BuildEnvironmentStatePacket', 'HandleEnvironmentState', 'TryReplayEnvironmentState'
         ) }
+        @{ text = [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerBossRewardChest.cs')); wanted = @('BossRewardChestPacketSize') }
         @{ text = [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerChestCarrySource.cs')); wanted = @(
             'EnvironmentChestCarried', 'IsChestCarrySourceTerminal', 'FindChestCarrySource'
         ) }
@@ -173,6 +175,13 @@ try {
         $_.Identifier.ValueText -eq 'CoopRevivalKind'
     })
     if ($kind.Count -ne 1) { throw 'COOP_REVIVAL_KIND_SHAPE' }
+    $shrineRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+        [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerShrineRules.cs'))).GetRoot()
+    $birthResult = @($shrineRoot.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+        $_.Identifier.ValueText -ceq 'ShrineChestResult'
+    })
+    if ($birthResult.Count -ne 1) { throw 'SHRINE_CHEST_RESULT_SHAPE' }
     $product = [Text.StringBuilder]::new()
     [void]$product.AppendLine('using System;')
     [void]$product.AppendLine('using System.Collections;')
@@ -184,6 +193,7 @@ try {
     [void]$product.AppendLine('using UnityEngine;')
     [void]$product.AppendLine('namespace EtgMultiplayer {')
     [void]$product.AppendLine($kind[0].ToFullString())
+    [void]$product.AppendLine($birthResult[0].ToFullString())
     [void]$product.AppendLine('public partial class EtgMultiplayerPlugin {')
     foreach ($member in $members) { [void]$product.AppendLine($member) }
     [void]$product.AppendLine('} }')

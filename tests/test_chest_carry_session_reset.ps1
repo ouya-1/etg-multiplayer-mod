@@ -63,7 +63,7 @@ function Clear-Projection($Method, [string[]]$Expressions) {
 $environmentType = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerEnvironment.cs')
 $modType = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerMod.cs')
 $environmentNames = @(
-    'EnvironmentState', 'ComputeEnvironmentId', 'PublishEnvironmentState', 'HandleEnvironmentState',
+    'EnvironmentState', 'ComputeEnvironmentId', 'PublishEnvironmentState', 'BuildEnvironmentStatePacket', 'HandleEnvironmentState',
     'TryReplayEnvironmentState', 'EnvironmentReplayAllowed', 'DeferEnvironmentReplay',
     'EnvironmentReplayEpisodeExhausted', 'EnvironmentReplayEpisodeClear', 'ClearPendingEnvironmentReplay',
     'DrainEnvironmentReplays', 'ChestOpenPrefix', 'ChestOpenPostfix', 'OpenChestForClient',
@@ -81,6 +81,15 @@ $members['ClearEnvironmentState'] = Clear-Projection (Read-Member $environmentTy
 )
 $curseType = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerCursePots.cs')
 $members['EnvironmentCursePot'] = (Read-Member $curseType 'EnvironmentCursePot').ToString()
+$birthType = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerBossRewardChest.cs')
+$members['BossRewardChestPacketSize'] = (Read-Member $birthType 'BossRewardChestPacketSize').ToString()
+$shrineRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+    [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerShrineRules.cs'))).GetRoot()
+$birthResult = @($shrineRoot.DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+    $_.Identifier.ValueText -ceq 'ShrineChestResult'
+})
+if ($birthResult.Count -ne 1) { throw 'SHRINE_CHEST_RESULT_SHAPE' }
 $carrySource = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerChestCarrySource.cs'))
 $mutations = @{
     'skip-leave' = @('ResetLocalSessionState', 'ClearHostChestCarries();', ';', 'leave clears host registry')
@@ -113,7 +122,7 @@ $fixturePath = Join-Path $output 'ChestSourceRetirementFixture.cs'
 $sourcePath = Join-Path $output 'EtgMultiplayerChestCarrySource.cs'
 [IO.File]::WriteAllText($generatedPath,
     "using System; using System.Collections.Generic; using UnityEngine; using Dungeonator; using HarmonyLib;`n" +
-    "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
+    "namespace EtgMultiplayer {`n" + $birthResult[0].ToFullString() + "`npublic partial class EtgMultiplayerPlugin {`n" +
     ($members.Values -join "`n") + "`n} }`n")
 [IO.File]::WriteAllText($fixturePath, $fixture)
 [IO.File]::WriteAllText($sourcePath, $carrySource)
@@ -156,6 +165,7 @@ $result = [ordered]@{
     passed = $passed
     nativeExecuted = $false
     window = 'NOT_USED'
+    bossBirthBoundary = 'Birth replay rejects birth-bearing states; spawning query is a false endpoint for non-Boss cases. No boss reward birth acceptance.'
     boundary = 'Full StartSession and ResetLocalSessionState execute with unrelated session, recovery, combat, NPC, seed and game services as explicit endpoints. Complete ChestCarry/ChestCarrySource, wire and ledger product files execute. Existing source-retirement world fixture is reused with only GameManager made partial in the generated copy. Named AST projections retain ClearEnemies -> ClearEnvironmentState -> ClearChestCarrySources plus environmentStates.Clear; no other world cleanup executes. Real product registration and plan methods create local/remote carries and placement histories, then exercise leave, ordinary/native-restart starts, a higher new-run floor, reused remote tokens and ordinary next-floor consumption/resend. Inventory/scene lifetime, Unity, native restart/restore, transport, Steam, Wwise and complete recovery are not accepted. Negative controls modify only generated members/source; compile failures and missing named behavioral failures never count as caught controls.'
 }
 [IO.File]::WriteAllText((Join-Path $output 'result.json'), ($result | ConvertTo-Json -Depth 5) + "`n")

@@ -300,6 +300,13 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        private bool BossRewardChestSpawning(Chest chest) { return false; }
+        private bool TryReplayBossRewardChestBirth(int id)
+        {
+            if (environmentStates[id].bossRewardChest != null)
+                throw new NotSupportedException("Boss reward birth is outside the source retirement fixture.");
+            return true;
+        }
         private static class NpcBlocknerWire { public const byte EnvironmentKind = 17; }
         private void HandleNpcBlocknerState(byte[] packet)
         { throw new NotSupportedException("Blockner state is outside the chest source fixture."); }
