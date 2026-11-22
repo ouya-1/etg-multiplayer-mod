@@ -160,7 +160,7 @@ namespace EtgMultiplayer
             UiSkin.DrawTipBase(panel, false);
             float cursor = panel.y + DropInfoPanelPad * scale;
             UiSkin.ShadowLabel(new Rect(panel.x + DropInfoPanelPad * scale, cursor,
-                panel.width - DropInfoPanelPad * 2f, lineHeight), DropInfoTextTitle(), dropInfoTitleStyle);
+                panel.width - DropInfoPanelPad * 2f * scale, lineHeight), DropInfoTextTitle(), dropInfoTitleStyle);
             cursor += lineHeight;
             float textX = panel.x + DropInfoPanelPad * scale + iconSize + 4f * scale;
             float textWidth = panel.xMax - DropInfoPanelPad * scale - textX;
@@ -182,11 +182,11 @@ namespace EtgMultiplayer
             float bottom = panel.yMax - DropInfoPanelPad * scale
                 - (showCycleHint ? hintHeight + DropInfoPanelGap * scale : 0f);
             DrawDropInfoDescription(new Rect(panel.x + DropInfoPanelPad * scale, cursor,
-                panel.width - DropInfoPanelPad * 2f, Mathf.Max(0f, bottom - cursor)), scale);
+                panel.width - DropInfoPanelPad * 2f * scale, Mathf.Max(0f, bottom - cursor)), scale);
             if (showCycleHint)
                 UiSkin.ShadowLabel(new Rect(panel.x + DropInfoPanelPad * scale,
                     panel.yMax - DropInfoPanelPad * scale - hintHeight,
-                    panel.width - DropInfoPanelPad * 2f, hintHeight),
+                    panel.width - DropInfoPanelPad * 2f * scale, hintHeight),
                     DropInfoTextCycleHint(), dropInfoHintStyle);
             if (shareHint.Length > 0)
             {
@@ -194,7 +194,7 @@ namespace EtgMultiplayer
                     panel.width, shareBoxHeight);
                 UiSkin.DrawTipBase(shareBox, false);
                 UiSkin.ShadowLabel(new Rect(shareBox.x + DropInfoPanelPad * scale,
-                    shareBox.y + DropInfoPanelPad * scale, shareBox.width - DropInfoPanelPad * 2f,
+                    shareBox.y + DropInfoPanelPad * scale, shareBox.width - DropInfoPanelPad * 2f * scale,
                     hintHeight), shareHint, dropInfoHintStyle);
             }
 
