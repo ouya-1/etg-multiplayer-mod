@@ -30,7 +30,8 @@ namespace EtgMultiplayer
             MethodInfo antimatter = AccessTools.Method(typeof(MatterAntimatterProjectileModifier), "OnPreCollision",
                 new Type[] { typeof(SpeculativeRigidbody), typeof(PixelCollider),
                     typeof(SpeculativeRigidbody), typeof(PixelCollider) });
-            harmony.Patch(antimatter, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "MatterAntimatterCapturePrefix"));
+            harmony.Patch(antimatter, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "MatterAntimatterCapturePrefix"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "MatterAntimatterCapturePostfix"));
             harmony.Patch(antimatter, transpiler: source);
             harmony.Patch(AccessTools.Method(typeof(CerebralBoreProjectile), "HandleBoring"), transpiler: source);
             harmony.Patch(AccessTools.Method(typeof(CerebralBoreProjectile), "OnDestroy"), transpiler: source);
@@ -70,6 +71,11 @@ namespace EtgMultiplayer
             pendingPlayerExplosionSource = CapturePlayerExplosionSource(__instance != null ? __instance.projectile : null);
         }
 
+        public static void MatterAntimatterCapturePostfix()
+        {
+            pendingPlayerExplosionSource = null;
+        }
+
         public static void ExplodeLocalPlayerProjectile(Vector3 position, ExplosionData data, Vector2 sourceNormal,
             Action onExplosionBegin, bool ignoreQueues, CoreDamageTypes damageTypes, bool ignoreDamageCaps,
             Projectile projectile)
@@ -82,11 +88,10 @@ namespace EtgMultiplayer
 
         public static void ExplodeCapturedPlayerProjectile(Vector3 position, ExplosionData data, Vector2 sourceNormal,
             Action onExplosionBegin, bool ignoreQueues, CoreDamageTypes damageTypes, bool ignoreDamageCaps,
-            Projectile projectile)
+            object source)
         {
-            PlayerExplosionSource previous = pendingPlayerExplosionSource;
             try { Exploder.Explode(position, data, sourceNormal, onExplosionBegin, ignoreQueues, damageTypes, ignoreDamageCaps); }
-            finally { pendingPlayerExplosionSource = previous; }
+            finally { pendingPlayerExplosionSource = null; }
         }
 
         private static PlayerExplosionSource CapturePlayerExplosionSource(Projectile projectile)

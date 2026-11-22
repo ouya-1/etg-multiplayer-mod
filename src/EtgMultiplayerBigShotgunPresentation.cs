@@ -251,7 +251,7 @@ namespace EtgMultiplayer
             }
             if (remote.Root == null)
             {
-                AIActor template = EnemyDatabase.GetOrLoadByGuid(frame.Enemy.ToString("N"));
+                AIActor template = EnemyDatabase.GetOrLoadByGuid(remote.Enemy);
                 if (template == null || template.sprite == null || template.sprite.Collection == null)
                 {
                     remoteBigShotgunCopies.Remove(key);

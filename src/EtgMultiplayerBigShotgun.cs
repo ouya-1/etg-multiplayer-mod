@@ -119,7 +119,6 @@ namespace EtgMultiplayer
                 && BitConverter.ToUInt32(packet, 12) != 0 && IsFinite(BitConverter.ToSingle(packet, 16))
                 && IsFinite(BitConverter.ToSingle(packet, 20)) && packet[24] == EnvironmentTrapRequest
                 && packet[25] == BigShotgunEnvironmentKind && packet[26] == 0 && packet[27] == 0
-                && IsFinite(BitConverter.ToSingle(packet, 28)) && IsFinite(BitConverter.ToSingle(packet, 32))
                 && IsFinite(BitConverter.ToSingle(packet, 36));
         }
 

@@ -644,7 +644,6 @@ namespace EtgMultiplayer
                     if (deferredHostHitCount > hostHitsQueueMax) hostHitsQueueMax = deferredHostHitCount;
                     return;
                 }
-                if (hostHitBudget <= 0) hostHitsInlineOverflow++;
                 history.seen[sequence % 2048] = sequence;
                 if (!history.hasHighest || unchecked((int)(sequence - history.highest)) > 0)
                     history.highest = sequence;
@@ -653,8 +652,6 @@ namespace EtgMultiplayer
                 preHitHealth = before;
                 int previousSlot = applyingHitSlot;
                 applyingHitSlot = connection.assignedSlot;
-                bool previousLanding = landingRemoteHit;
-                landingRemoteHit = true;
                 long inlineApplyStart = profileClock.ElapsedTicks;
                 try
                 {
@@ -668,7 +665,7 @@ namespace EtgMultiplayer
                     if (nativePlayerSword && enemy.actor.knockbackDoer)
                         enemy.actor.knockbackDoer.ApplyKnockback(direction, swordForce);
                 }
-                finally { applyingHitSlot = previousSlot; landingRemoteHit = previousLanding; }
+                finally { applyingHitSlot = previousSlot; }
                 double inlineApplyMs = ProfileSeconds(profileClock.ElapsedTicks - inlineApplyStart) * 1000.0;
                 remaining = health.GetCurrentHealth();
                 postHitHealth = remaining;
@@ -858,19 +855,28 @@ namespace EtgMultiplayer
             if (!IsClient) DrainDeferredHostHits(HostHitsPerFrameDrain);
             if (IsClient)
             {
-                List<uint> discard = new List<uint>();
-                foreach (KeyValuePair<uint, PendingEnemyHit> entry in pendingEnemyHits)
+                if (pendingEnemyHits.Count > 0)
                 {
-                    PendingEnemyHit pending = entry.Value;
-                    if (!sessionStarted || pending.epoch != sessionEpoch || pending.floor != myFloor
-                        || (!settlementPending && Time.unscaledTime >= pending.expires)) { discard.Add(entry.Key); continue; }
-                    if (Time.unscaledTime >= pending.nextSend)
+                    List<uint> discard = null;
+                    foreach (KeyValuePair<uint, PendingEnemyHit> entry in pendingEnemyHits)
                     {
-                        SendTo(pending.packet, manualPeer);
-                        pending.nextSend = Time.unscaledTime + 0.15f;
+                        PendingEnemyHit pending = entry.Value;
+                        if (!sessionStarted || pending.epoch != sessionEpoch || pending.floor != myFloor
+                            || (!settlementPending && Time.unscaledTime >= pending.expires))
+                        {
+                            if (discard == null) discard = new List<uint>();
+                            discard.Add(entry.Key);
+                            continue;
+                        }
+                        if (Time.unscaledTime >= pending.nextSend)
+                        {
+                            SendTo(pending.packet, manualPeer);
+                            pending.nextSend = Time.unscaledTime + 0.15f;
+                        }
                     }
+                    if (discard != null)
+                        foreach (uint sequence in discard) pendingEnemyHits.Remove(sequence);
                 }
-                foreach (uint sequence in discard) pendingEnemyHits.Remove(sequence);
             }
             else if (hosting && sessionStarted && !settlementFinalized)
             {

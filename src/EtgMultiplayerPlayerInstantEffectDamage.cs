@@ -64,7 +64,13 @@ namespace EtgMultiplayer
         public static void PlayerInstantEffectEnemyAction(RoomHandler room, Vector2 position, float radius,
             Action<AIActor, float> action, InstantProjectileEffectModifier modifier)
         {
-            PlayerProjectileNearbyEnemyAction(room, position, radius, action, modifier.projectile);
+            Projectile projectile = modifier != null ? modifier.projectile : null;
+            if (projectile == null)
+            {
+                if (room != null) room.ApplyActionToNearbyEnemies(position, radius, action);
+                return;
+            }
+            PlayerProjectileNearbyEnemyAction(room, position, radius, action, projectile);
         }
 
         public static void ApplyPlayerInstantEffectDamage(HealthHaver health, float damage, Vector2 direction,
@@ -73,9 +79,10 @@ namespace EtgMultiplayer
             InstantProjectileEffectModifier modifier)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            Projectile projectile = modifier.projectile;
+            Projectile projectile = modifier != null ? modifier.projectile : null;
             object observation = null;
-            if (plugin != null && plugin.IsClient && plugin.sessionStarted && projectile.Owner is PlayerController
+            if (plugin != null && plugin.IsClient && plugin.sessionStarted && projectile != null
+                && GameManager.HasInstance && projectile.Owner is PlayerController
                 && projectile.Owner == GameManager.Instance.PrimaryPlayer
                 && !plugin.BeforeEnemyDamage(health, damage, direction, sourceName, damageTypes, damageCategory,
                     ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps,
