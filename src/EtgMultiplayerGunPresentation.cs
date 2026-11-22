@@ -287,7 +287,7 @@ namespace EtgMultiplayer
                 try
                 {
                     float angle = peer.remoteGunAngle * 360f / 65535f;
-                    float zRotation = gun.preventRotation ? 0f : angle;
+                    float zRotation = gun.preventRotation ? 0f : BrakeAngle180(angle);
                     pool.SpawnAtPosition(muzzlePosition, zRotation,
                         visual.go != null ? visual.go.transform : null,
                         Vector2.zero, Vector2.zero, -0.05f, true);

@@ -150,7 +150,7 @@ namespace EtgMultiplayer
                 }
                 if (record == null || record.root == null) return;
                 EnsureRemoteGunChildActivated(record, visual);
-                if (record.root == null) return;
+                if (record.root == null || !record.stageActivated) return;
                 if (record.kind == RemoteGunChildKindIdleVfx) TickRemoteGunChildIdleVfx(record);
                 else if (record.kind == RemoteGunChildKindGunderfury) TickRemoteGunChildGunderfury(record, template, visual);
                 else if (record.kind == RemoteGunChildKindParticles) TickRemoteGunChildParticles(record, peer);
@@ -710,10 +710,11 @@ namespace EtgMultiplayer
             stage = null;
             destroyed = 0;
             if (source == null || parent == null) return false;
+            GameObject created = null;
             try
             {
                 Transform sourceTransform = source.transform;
-                GameObject created = new GameObject(name);
+                created = new GameObject(name);
                 created.transform.parent = parent;
                 created.transform.localPosition = sourceTransform.localPosition;
                 created.transform.localRotation = sourceTransform.localRotation;
@@ -735,11 +736,12 @@ namespace EtgMultiplayer
             }
             catch (Exception)
             {
-                if (stage != null)
+                if (created != null)
                 {
-                    try { UnityEngine.Object.Destroy(stage); }
+                    try { UnityEngine.Object.Destroy(created); }
                     catch (Exception) { }
                 }
+                stage = null;
                 return false;
             }
         }
