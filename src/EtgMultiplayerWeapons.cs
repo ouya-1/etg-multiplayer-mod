@@ -430,6 +430,13 @@ namespace EtgMultiplayer
             {
                 GameManager gm = GameManager.Instance;
                 PlayerController player = gm != null ? gm.PrimaryPlayer : null;
+                if (player != null)
+                {
+                    try { overrideColor = player.CurrentOverrideColor; }
+                    catch (Exception) { }
+                    try { flatColor = LocalFlatColor(player.sprite); }
+                    catch (Exception) { }
+                }
                 Gun gun = player != null ? player.CurrentGun : null;
                 gunInHand = gun;
                 if (gun != null)
@@ -449,10 +456,6 @@ namespace EtgMultiplayer
                     Vector3 gunPos = gun.transform.position;
                     Vector3 rootPos = player.transform.position;
                     handOffset = new Vector2(gunPos.x - rootPos.x, gunPos.y - rootPos.y);
-                    try { overrideColor = player.CurrentOverrideColor; }
-                    catch (Exception) { }
-                    try { flatColor = LocalFlatColor(player.sprite); }
-                    catch (Exception) { }
                     tk2dBaseSprite gunSprite = gun.sprite;
                     if (gunSprite != null)
                     {
@@ -526,7 +529,6 @@ namespace EtgMultiplayer
             // equipment revision explicitly or the receiver would never receive the new record.
             // A swap changes the primary too, so the revision is bumped once per sample.
             if (secondaryPresent != lastLocalSecondaryPresent || secondaryGunId != lastLocalSecondaryGunId
-                || secondaryBaseSprite != lastLocalSecondaryBaseSprite
                 || secondaryCollectionHash != lastLocalSecondaryCollectionHash
                 || secondaryContentHash != lastLocalSecondaryContentHash
                 || secondaryClipCount != lastLocalSecondaryClipCount)
@@ -1001,7 +1003,10 @@ namespace EtgMultiplayer
         {
             return a[7] == b[7] && a[10] == b[10] && a[11] == b[11]
                 && a[14] == b[14] && a[15] == b[15] && a[16] == b[16] && a[17] == b[17]
-                && a[26] == b[26] && a[27] == b[27];
+                && a[26] == b[26] && a[27] == b[27]
+                && a[40] == b[40] && a[41] == b[41]
+                && a[44] == b[44] && a[45] == b[45] && a[46] == b[46] && a[47] == b[47]
+                && a[56] == b[56] && a[57] == b[57];
         }
 
         private static bool SameWeaponSample(byte[] a, byte[] b)
@@ -1139,15 +1144,6 @@ namespace EtgMultiplayer
             return fresh;
         }
 
-        private void IngestWeaponDescriptorRequest(Peer peer, byte[] data)
-        {
-            if (peer == null || data.Length < 12) { descriptorRefused++; return; }
-            if (data[5] != mySlot) return;                  // not about us
-            if (data[6] != ProtocolRevision) { descriptorRefused++; return; }
-            descriptorRequestsAnswered++;
-            SendWeaponDescriptor();
-        }
-
         private void RequestWeaponDescriptor(Peer peer)
         {
             if (peer == null || Time.unscaledTime - peer.lastDescriptorRequestAt < 1f) return;
@@ -1186,7 +1182,11 @@ namespace EtgMultiplayer
             if (data == null || data.Length < 12) { descriptorRefused++; return; }
             // A request about this process's own gun is answered directly; anything else is the
             // host's business and is ignored here.
-            if (data[5] == mySlot && data[6] == ProtocolRevision) SendWeaponDescriptor();
+            if (data[5] == mySlot && data[6] == ProtocolRevision)
+            {
+                descriptorRequestsAnswered++;
+                SendWeaponDescriptor();
+            }
         }
 
         // Host side: a client's descriptor.  It must describe the sender's own slot (a client
@@ -1232,17 +1232,16 @@ namespace EtgMultiplayer
 
         private void HandleClientWeaponDescriptorRequest(byte[] data, Peer connection)
         {
-            if (data == null || data.Length < 12) { descriptorRefused++; return; }
-            if (data[5] == mySlot) { SendWeaponDescriptor(); return; }
-            Peer wanted = PeerForSlot(data[5]);
-            if (wanted == null || wanted.handle.IsValid == false) { descriptorRefused++; return; }
-            byte[] relay = (byte[])data.Clone();
-            if (wanted.assignedSlot == 0 || data[5] == 0)
+            if (data == null || data.Length < 12 || data[6] != ProtocolRevision) { descriptorRefused++; return; }
+            if (data[5] == mySlot)
             {
-                // The host's own descriptor is sent by the host, not relayed.
+                descriptorRequestsAnswered++;
                 SendWeaponDescriptor();
                 return;
             }
+            Peer wanted = PeerForSlot(data[5]);
+            if (wanted == null || wanted.handle.IsValid == false) { descriptorRefused++; return; }
+            byte[] relay = (byte[])data.Clone();
             SendWorldPacket(relay, wanted.handle);
         }
 
@@ -2502,14 +2501,16 @@ namespace EtgMultiplayer
         private void DisposeAllRemoteGunVisuals(string reason)
         {
             RetireAllRemoteGunPresentations(reason);
-            List<int> slots = new List<int>(remoteGunVisuals.Keys);
-            for (int i = 0; i < slots.Count; i++) DisposeRemoteGunVisual(slots[i], reason);
+            scratchGunSlots.Clear();
+            foreach (int slot in remoteGunVisuals.Keys) scratchGunSlots.Add(slot);
+            for (int i = 0; i < scratchGunSlots.Count; i++) DisposeRemoteGunVisual(scratchGunSlots[i], reason);
             // #225: the secondary visuals and their per-sample state die with the primary ones.
             // Ghost clearing, peer exit and floor changes all route through here, so no second gun
             // object or stale sample can outlive the body it was drawn for.
-            List<int> secondarySlots = new List<int>(remoteSecondaryGunVisuals.Keys);
-            for (int i = 0; i < secondarySlots.Count; i++)
-                DisposeRemoteSecondaryGunVisual(secondarySlots[i], reason);
+            scratchSecondaryGunSlots.Clear();
+            foreach (int slot in remoteSecondaryGunVisuals.Keys) scratchSecondaryGunSlots.Add(slot);
+            for (int i = 0; i < scratchSecondaryGunSlots.Count; i++)
+                DisposeRemoteSecondaryGunVisual(scratchSecondaryGunSlots[i], reason);
             remoteSecondarySamples.Clear();
             // Lane #221: charge VFX state is part of the same slot lease as the gun visuals;
             // retire it before the resource swap below clears the clone cache.
@@ -3725,7 +3726,8 @@ namespace EtgMultiplayer
             int count = ((flags & FlagShotCountMask) >> 6) + 1;
             if (count < 1) count = 1;
             if (count > GunVfxEventsPerSample) count = GunVfxEventsPerSample;
-            float zRotation = template.preventRotation ? 0f : angle;
+            float signedAngle = angle > 180f ? angle - 360f : angle;
+            float zRotation = template.preventRotation ? 0f : signedAngle;
             GunVfxSpawnScope previous = gunVfxSpawnScope;
             gunVfxSpawnScope = new GunVfxSpawnScope { slot = slot, pool = pool };
             try
@@ -3770,7 +3772,10 @@ namespace EtgMultiplayer
             // gun angle - 180 - it when the player sprite is flipped; the offset is unscaled for
             // the spawn and mirrored on x afterwards.
             float localZ = templateAnchor.localEulerAngles.z;
-            float zRotation = mirrored ? angle - 180f - localZ : angle + localZ;
+            float signedAngle = angle > 180f ? angle - 360f : angle;
+            float zRotation = mirrored ? signedAngle - 180f - localZ : signedAngle + localZ;
+            while (zRotation > 180f) zRotation -= 360f;
+            while (zRotation <= -180f) zRotation += 360f;
             anchor.localScale = Vector3.one;
             GunVfxSpawnScope previous = gunVfxSpawnScope;
             gunVfxSpawnScope = new GunVfxSpawnScope { slot = slot, pool = pool };

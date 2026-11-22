@@ -234,12 +234,18 @@ namespace EtgMultiplayer
                     return true;
                 }
                 for (int i = 0; i < passives.Count; i++)
+                {
                     if (TryResolveProcessorOwner(passives[i], go, out itemId, out variant)) return true;
+                    if (itemId != 0) recognizedUnpublishable = itemId;
+                }
             }
             GunInventory inventory = player.inventory;
             if (inventory != null && inventory.AllGuns != null)
                 for (int i = 0; i < inventory.AllGuns.Count; i++)
+                {
                     if (TryResolveProcessorOwner(inventory.AllGuns[i], go, out itemId, out variant)) return true;
+                    if (itemId != 0) recognizedUnpublishable = itemId;
+                }
             // 走到这里说明没找到可用创建者；但若中途认出来过一个"证明不了可上线"的，要把 id 交回调用方，
             // 让它记成 `unpublishable`（拒绝上线）而不是 `skippedUnidentified`（没看清）。
             if (recognizedUnpublishable != 0) { itemId = recognizedUnpublishable; variant = ""; }
@@ -678,6 +684,7 @@ namespace EtgMultiplayer
                 LocalCompanion entry = companionLocalLive[i];
                 if (entry.stamp == stamp) continue;
                 companionRemovedKeys.Add(entry.key);
+                entry.target = null;
                 companionLocalLive.RemoveAt(i);
                 companionLocalPool.Add(entry);
             }
@@ -866,6 +873,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < companionLocalLive.Count; i++)
             {
                 companionRemovedKeys.Add(companionLocalLive[i].key);
+                companionLocalLive[i].target = null;
                 companionLocalPool.Add(companionLocalLive[i]);
             }
             companionLocalLive.Clear();
@@ -2004,7 +2012,16 @@ namespace EtgMultiplayer
         {
             if (proxy.kind == CompanionKindActor)
             {
-                CompanionFollowPlayerBehavior follow = go.GetComponentInChildren<CompanionFollowPlayerBehavior>(true);
+                CompanionFollowPlayerBehavior follow = null;
+                BehaviorSpeculator speculator = go.GetComponent<BehaviorSpeculator>();
+                if (speculator != null && speculator.MovementBehaviors != null)
+                {
+                    for (int i = 0; i < speculator.MovementBehaviors.Count; i++)
+                    {
+                        follow = speculator.MovementBehaviors[i] as CompanionFollowPlayerBehavior;
+                        if (follow != null) break;
+                    }
+                }
                 if (follow != null)
                 {
                     if (follow.IdealRadius > 0f) proxy.idealRadius = follow.IdealRadius;
@@ -2262,6 +2279,8 @@ namespace EtgMultiplayer
             proxy.orbitAverage = average;
             if (CompanionMotion.ShouldSnapOrbital(Vector2.Distance(center, proxy.pos)))
             {
+                average = center;
+                proxy.orbitAverage = center;
                 proxy.pos = center;
                 proxy.orbitPhaseSet = false;
             }

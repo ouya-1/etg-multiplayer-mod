@@ -170,10 +170,10 @@ namespace EtgMultiplayer
                     state.roomCooldown = reader.ReadInt32();
                     state.uses = reader.ReadInt32();
                     int mergedCount = reader.ReadByte();
+                    if (mergedCount > 16 || (state.kind != 1 && mergedCount > 0)) return null;
                     for (int i = 0; i < mergedCount; i++)
                     {
                         int mergedId = reader.ReadUInt16();
-                        if (mergedId == 0) return null;
                         state.mergedGunIds.Add(mergedId);
                     }
                     int count = reader.ReadUInt16();

@@ -306,12 +306,12 @@ namespace EtgMultiplayer
         // what a tick flush carries.  `damageCreditGeneration` is the ledger's identity: it changes
         // whenever the ledger is dropped, so a receiver can tell "the authority started over" from "a
         // total that is not newer than what I applied".
-        private byte damageCreditGeneration = 1;
+        private byte damageCreditGeneration = 1, damageCreditAppliedGeneration;
         private float damageCreditLedgerTotal;
         private long damageCreditLedgerEvents;
         private float damageCreditSentTotal;
         private float damageCreditNextSendAt;
-        private uint damageCreditSequence;
+        private uint damageCreditSequence, damageCreditAppliedSequence;
         private long damageCreditLogged;
         // The counter names below keep their R9.13 spelling: the fixtures read them by name, and the
         // quantities they name (messages sent, events credited, the last update's amount, its record)
@@ -330,10 +330,7 @@ namespace EtgMultiplayer
         // Receiver side: the ledger generation this process is applying and the total of it that it
         // has already applied.  The cumulative message is what makes duplicates harmless; the last
         // update sequence is kept as evidence, not as a dedupe key.
-        private byte damageCreditAppliedGeneration;
-        private float damageCreditAppliedTotal;
-        private uint damageCreditAppliedSequence;
-        private float activeItemDamageCreditAppliedTotal;
+        private float activeItemDamageCreditAppliedTotal, damageCreditAppliedTotal;
         // Diagnostic accessor for the fixtures: the longest shield window any slot still has open, in
         // seconds (0 when none).  A field, not a property, because the fixture bridge reads fields; it
         // is recomputed from the real window bookkeeping every tick, and only the host tracks windows,
@@ -628,11 +625,14 @@ namespace EtgMultiplayer
             // A late rejection has no pending request left to echo; carry its flags for the receipt.
             if (!unknown && result == ActiveItemResultRejected)
                 answer.packet[ActiveItemRequestFlagsOffset] = flags;
-            if (!unknown && result == ActiveItemResultExecuted && profile == ActiveProfileEscape)
+            if (!unknown && result == ActiveItemResultExecuted)
             {
                 answer.packet[ActiveItemRequestFlagsOffset] = flags;
-                answer.packet[27] = pendingTeleporterResult;
-                answer.escapeWorldPending = (pendingTeleporterResult & TeleporterDestinationMask) == TeleporterRoom;
+                if (profile == ActiveProfileEscape)
+                {
+                    answer.packet[27] = pendingTeleporterResult;
+                    answer.escapeWorldPending = (pendingTeleporterResult & TeleporterDestinationMask) == TeleporterRoom;
+                }
             }
             // Every authenticated process that has to apply the shared half of this result.  A profile
             // that reaches other processes has a local half on *every* process: the heal applies to each
@@ -935,12 +935,13 @@ namespace EtgMultiplayer
                 LogBoth("Life Orb observation hooks failed: "
                     + (lifeOrbError != null ? lifeOrbError.Message : "unknown"));
             }
-            LogBoth(installed == 11
-                ? "Active-item profile hooks installed (DoStrike + 2x HandleEngoopening + radial control"
+            LogBoth(installed == 12
+                ? "Active-item profile hooks installed (DoStrike + CorpseBlast + 2x HandleEngoopening + radial control"
                     + " + shield + heal + escape + spawn-object + room-object + escape-rope"
                     + " + damage credit)."
-                : "Active-item profile hooks PARTIAL: installed=" + installed + "/11 (targeted strike="
-                    + (strike != null) + " goop circle=" + (circle != null) + " goop line=" + (line != null)
+                : "Active-item profile hooks PARTIAL: installed=" + installed + "/12 (targeted strike="
+                    + (strike != null) + " corpse-blast=" + (corpseBlast != null)
+                    + " goop circle=" + (circle != null) + " goop line=" + (line != null)
                     + " radial control=" + (radial != null) + " shield=" + (shield != null) + " heal="
                     + (heal != null) + " escape=" + (escape != null) + " spawn-object=" + (summon != null)
                     + " room-object=" + (roomObject != null) + " escape-rope=" + (rope != null)
@@ -3207,6 +3208,11 @@ namespace EtgMultiplayer
             PlayerController local = gm != null ? gm.PrimaryPlayer : null;
             if (local == null || local.IsGhost || local.activeItems == null)
             {
+                if (local != null && local.IsGhost)
+                {
+                    damageCreditAppliedTotal = total;
+                    damageCreditAppliedSequence = sequence;
+                }
                 activeItemDamageCreditIgnored++;
                 LogBoth("Active-item damage credit not applied: local=" + (local != null)
                     + " ghost=" + (local != null && local.IsGhost));
@@ -3378,7 +3384,7 @@ namespace EtgMultiplayer
                 }
                 // A first answer can also arrive after its pending was already abandoned; it is still
                 // applied below and confirmed here from the packet itself.
-                if (packet[25] == (byte)mySlot && HasManualPeer
+                if (!ackPending && packet[25] == (byte)mySlot && HasManualPeer
                     && ActiveItemAckLookup(mySlot, ordinal) == null
                     && (packet[5] == ActiveItemResultExecuted || ordinaryRejection
                         || (packet[5] == ActiveItemResultRejected
@@ -3632,6 +3638,9 @@ namespace EtgMultiplayer
             activeItemDamageCreditEvents = 0;
             activeItemDamageCreditAmount = 0f;
             activeItemDamageCreditAppliedTotal = 0f;
+            damageCreditAppliedGeneration = 0;
+            damageCreditAppliedTotal = 0f;
+            damageCreditAppliedSequence = 0;
             // The entities themselves belong to the floor the reset is tearing down; the game destroys
             // them with it.  Only the bookkeeping is dropped, so a ledger entry can never outlive the
             // world it describes (nothing here re-creates an entity, which is also the late-join rule:
@@ -3892,6 +3901,12 @@ namespace EtgMultiplayer
 
         private bool LifeOrbAckSeen(uint sequence)
         {
+            if (sequence == 1 && lifeOrbAckCursor > 0
+                && lifeOrbAckRing[(lifeOrbAckCursor + lifeOrbAckRing.Length - 1) % lifeOrbAckRing.Length] != 1)
+            {
+                Array.Clear(lifeOrbAckRing, 0, lifeOrbAckRing.Length);
+                lifeOrbAckCursor = 0;
+            }
             for (int i = 0; i < lifeOrbAckRing.Length; i++)
                 if (lifeOrbAckRing[i] == sequence) return true;
             lifeOrbAckRing[lifeOrbAckCursor] = sequence;
