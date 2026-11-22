@@ -6,7 +6,7 @@
 
 ## 验证
 
-`tests/test_enemy_target_scratch_allocations.ps1` 从 `origin/main` 与候选源码提取实际 `IsRemoteTargetEligible`、`TickRemoteTargets` 方法，通过PowerShell 7内存编译并在CLR上测量。预热后各执行2048 tick：
+`tests/test_enemy_target_scratch_allocations.ps1` 从 `origin/main` 与候选源码提取实际 `IsRemoteTargetEligible`、`TickRemoteTargets` 方法，通过PowerShell 7内存编译并在CLR上测量。Unity/刚体方法、敌人目标消费为stub，`enemyStates`为空；读数只验证远端槽位暂存集合的稳态分配，不代表完整产品tick总分配。预热后各执行2048 tick：
 
 | 远端玩家数 | 基线分配 | 候选分配 |
 |---:|---:|---:|

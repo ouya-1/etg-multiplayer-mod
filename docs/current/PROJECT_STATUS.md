@@ -10,7 +10,7 @@
 - **v0.335.0已发**：#1376/PR1377、Release14，tag`v0.335.0`@`4c9eb0b6`；compat335/wire255，桥ABI4/buildId2026112001。[说明](RELEASE-v0.335.0.md)、[证据](evidence-release335-20261122/verification.md)。551源0错99警告，双包/下载443过；实机未验、正式271不变。
 - [近战复审](melee-audit-20261120.md)：八票已合关，真实ActorName倍率已补修#1329；仅源码/离线。65刀圈、539尸体弹、Owner/Agunim/旧FAIL保留。
 - [敌怪三轮](enemy-animation-review-r3-20261120.md)：PR1321合关；#1312保2/3、#332仍8/33；旧FAIL/清理BLOCKED保，实机未验。
-- [敌人目标热路径](issue1401-enemy-target-allocation-20261123.md)：#1401 2/2（+2），预热后0/1/3远端玩家各2048 tick分配由196608/409600/409600B降至0；失效/换层剪枝离线通过。PR #1402开放、源码未合入；完整编译与实机未验。
+- [敌人目标热路径](issue1401-enemy-target-allocation-20261123.md)：#1401 2/2（+2），stub CLR 暂存集合夹具中0/1/3远端玩家各2048 tick分配由196608/409600/409600B降至0；失效/换层剪枝通过。PR #1402开放；完整编译/实机未验。
 - **v0.325.0已发**：#1285/PR1286、Release12/tag`4a4f1411`，compat325/wire255、桥ABI4。[说明](RELEASE-v0.325.0.md)、[证据](evidence-release325-20261120/verification.md)；实机未验、不部署。
 - [Steam卡顿审查](steam-stutter-audit-20261120.md)：PR1284已合、#1273–#1283按源码口径关票，随325发行。实机未验、未部署，#377/#8及旧FAIL保留；不宣称卡顿全部定因。
 - [开放票复核](open-issue-review-20261120.md)：PR1272合main；50票/1041评论已复核，11票关、39票仍开。compat324窄修与旧失败、清理阻断边界见专题；实机未验、未部署/发行。
