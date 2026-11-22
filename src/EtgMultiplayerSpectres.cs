@@ -36,6 +36,7 @@ namespace EtgMultiplayer
             public float angle;
             public byte count;
             public uint revision;
+            public float enteredAt;
             public float lastSent = -99f;
         }
 
@@ -137,7 +138,8 @@ namespace EtgMultiplayer
                     phase = (byte)state,
                     angle = angle,
                     count = (byte)count,
-                    revision = (entry != null ? entry.revision : 0u) + 1u
+                    revision = (entry != null ? entry.revision : 0u) + 1u,
+                    enteredAt = Time.unscaledTime
                 };
             }
 
@@ -158,7 +160,7 @@ namespace EtgMultiplayer
                 // spectre mid-attack on a client.  A never-sent entry
                 // (lastSent = -99) must transmit regardless of phase.
                 bool neverSent = entry.lastSent < -50f;
-                if (entry.phase == 0 && !neverSent && Time.unscaledTime - entry.lastSent > 2.5f) continue;
+                if (entry.phase == 0 && !neverSent && Time.unscaledTime - entry.enteredAt > 2.5f) continue;
                 if (!neverSent && Time.unscaledTime - entry.lastSent < 0.5f) continue;
                 entry.lastSent = Time.unscaledTime;
                 BroadcastSpectrePhase(kv.Key, entry);

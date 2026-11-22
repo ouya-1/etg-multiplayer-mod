@@ -513,9 +513,9 @@ namespace EtgMultiplayer
             for (int i = 0; i < count; i++)
             {
                 int offset = PlayerMeshHeaderSize + i * PlayerMeshVertexSize, index = start + i;
-                if (BitConverter.ToInt16(packet, offset) != (short)(frame.vertices[index].x * 64f)
-                    || BitConverter.ToInt16(packet, offset + 2) != (short)(frame.vertices[index].y * 64f)
-                    || BitConverter.ToInt16(packet, offset + 4) != (short)(frame.vertices[index].z * 64f)
+                if (BitConverter.ToInt16(packet, offset) != (short)Mathf.RoundToInt(frame.vertices[index].x * 64f)
+                    || BitConverter.ToInt16(packet, offset + 2) != (short)Mathf.RoundToInt(frame.vertices[index].y * 64f)
+                    || BitConverter.ToInt16(packet, offset + 4) != (short)Mathf.RoundToInt(frame.vertices[index].z * 64f)
                     || BitConverter.ToUInt16(packet, offset + 6) != (ushort)Mathf.RoundToInt(frame.uv[index].x * 65535f)
                     || BitConverter.ToUInt16(packet, offset + 8) != (ushort)Mathf.RoundToInt(frame.uv[index].y * 65535f)
                     || frame.colors[index].r != packet[offset + 10] || frame.colors[index].g != packet[offset + 11]
@@ -959,7 +959,8 @@ namespace EtgMultiplayer
                     meshBudgetDeferrals++;
                     return;
                 }
-                if (meshQueuedSendBytes + frame.vertices.Length / PlayerMeshChunkVertices * (PlayerMeshHeaderSize + PlayerMeshChunkVertices * PlayerMeshVertexSize)
+                int chunks = (frame.vertices.Length + PlayerMeshChunkVertices - 1) / PlayerMeshChunkVertices;
+                if (meshQueuedSendBytes + chunks * (PlayerMeshHeaderSize + PlayerMeshChunkVertices * PlayerMeshVertexSize)
                     > MaxQueuedMeshSendBytes)
                 {
                     meshWindowRejects++;
