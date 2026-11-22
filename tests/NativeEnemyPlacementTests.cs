@@ -45,11 +45,13 @@ namespace Dungeonator
 {
     public class RoomHandler
     {
+        public bool EverHadEnemies;
         public readonly List<AIActor> activeEnemies = new List<AIActor>();
         public readonly List<AIActor> autoAimTargets = new List<AIActor>();
         public readonly List<AIActor> registeredEvents = new List<AIActor>();
         public void RegisterEnemy(AIActor enemy)
         {
+            EverHadEnemies = true;
             activeEnemies.Add(enemy);
             autoAimTargets.Add(enemy);
             registeredEvents.Add(enemy);
@@ -134,7 +136,7 @@ public static class NativeEnemyPlacementTests
 
     private static void Register(Dungeonator.RoomHandler room, AIActor enemy)
     {
-        if (EtgMultiplayerPlugin.QuarantinedEnemyRegisterPrefix(enemy)) room.RegisterEnemy(enemy);
+        if (EtgMultiplayerPlugin.QuarantinedEnemyRegisterPrefix(room, enemy)) room.RegisterEnemy(enemy);
     }
 
     // exiles < 0: no quarantine at all (host/native actor).
@@ -195,6 +197,7 @@ public static class NativeEnemyPlacementTests
         exiledRoot.Add(exiledEnemy);
         exiledRoot.Add(new NativeEnemyQuarantine());
         Register(room, exiledEnemy);
+        Check(room.EverHadEnemies, "quarantined spawn retains the room history bit");
         Check(room.activeEnemies.Count == 0, "quarantined local actor is not an active room enemy");
         Check(room.autoAimTargets.Count == 0, "quarantined local actor is not an auto-aim target");
         Check(room.registeredEvents.Count == 0, "quarantined local actor emits no room registration event");

@@ -24,10 +24,12 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "QuarantinedEnemyRegisterPrefix"));
         }
 
-        public static bool QuarantinedEnemyRegisterPrefix(AIActor enemy)
+        public static bool QuarantinedEnemyRegisterPrefix(RoomHandler __instance, AIActor enemy)
         {
             // The client disables native local spawns in OnEnable, but placement registers them later.
-            return enemy.GetComponent<NativeEnemyQuarantine>() == null;
+            if (enemy.GetComponent<NativeEnemyQuarantine>() == null) return true;
+            __instance.EverHadEnemies = true;
+            return false;
         }
 
         private static NativeEnemyQuarantine ExiledPlacementOwner(Component placed)
