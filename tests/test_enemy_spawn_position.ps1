@@ -1,0 +1,60 @@
+#requires -Version 7.0
+param([string]$SourceRoot = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'))
+$ErrorActionPreference = 'Stop'
+
+function Get-ProductMethod([string]$source, [string]$name) {
+    $matches = [regex]::Matches($source, '(?ms)^        private [^\r\n]*\b' + [regex]::Escape($name) + '\([^)]*\)[^\r\n]*\r?\n        \{.*?^        \}')
+    if ($matches.Count -ne 1) { throw "PRODUCT_METHOD_NOT_UNIQUE: $name ($($matches.Count))" }
+    return $matches[0].Value
+}
+
+$world = [IO.File]::ReadAllText((Join-Path $SourceRoot 'EtgMultiplayerWorld.cs'))
+$mod = [IO.File]::ReadAllText((Join-Path $SourceRoot 'EtgMultiplayerMod.cs'))
+$projectiles = [IO.File]::ReadAllText((Join-Path $SourceRoot 'EtgMultiplayerProjectiles.cs'))
+$placement = [IO.File]::ReadAllText((Join-Path $SourceRoot 'EtgMultiplayerEnemySpawnPosition.cs'))
+$history = [IO.File]::ReadAllText((Join-Path $SourceRoot 'EtgMultiplayerSampleHistory.cs'))
+$fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'EnemySpawnPositionTests.cs'))
+$body = @(
+    'using System.Text; using System.Collections.Generic; using UnityEngine;'
+    $history
+    $fixture
+    'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {'
+    (Get-ProductMethod $world 'BuildEnemyDefinition')
+    (Get-ProductMethod $world 'TryReadEnemyDefinitionSampleSequence')
+    (Get-ProductMethod $mod 'IsEnemySampleNewer')
+    (Get-ProductMethod $mod 'ApplyEnemySpawnDefinitionPosition')
+    (Get-ProductMethod $mod 'ApplyEnemySnapSample')
+    (Get-ProductMethod $mod 'ApplyPendingEnemyPoseAfterSpawn')
+    (Get-ProductMethod $projectiles 'TryFindEnemyActor')
+    (Get-ProductMethod $placement 'TrackEnemySpawnPosition')
+    (Get-ProductMethod $placement 'CompletePendingEnemySpawnPositions')
+    (Get-ProductMethod $placement 'PublishEnemySpawnPosition')
+    '} }'
+) -join "`r`n"
+Add-Type -TypeDefinition $body -Language CSharp
+if ([EtgMultiplayer.EtgMultiplayerPlugin]::Run() -ne 0) { throw 'Enemy spawn position contract failed' }
+
+$complete = [IO.File]::ReadAllText((Join-Path $SourceRoot 'EtgMultiplayerMod.cs'))
+$required = @(
+    'TryReadEnemyDefinitionSampleSequence(data, positionOffset,',
+    'ApplyEnemySpawnDefinitionPosition(existing, spawnPosition, spawnSampleSequence);',
+    'ApplyPendingEnemyPoseAfterSpawn(id, st, go);',
+    'out spawnSampleSequence);',
+    'st.sampleSeq = 0;',
+    'st.hasSampleSeq = false;',
+    'if (state.hasSampleSeq && !IsEnemySampleNewer(sample.seq, state.sampleSeq)) return false;',
+    'if (!ApplyEnemySnapSample(st, s, arrivalTime)) { stale++; continue; }',
+    'if (!appliedPendingPose && IsClient && st.actor != null)',
+    'InstallEnemySpawnPositionHooks(h)'
+)
+foreach ($anchor in $required) {
+    if (-not $complete.Contains($anchor)) { throw "MISSING_SPAWN_SEQUENCE_INTEGRATION: $anchor" }
+}
+if (-not $placement.Contains('typeof(SpawnEnemyOnDeath), "HandleSpawn"')) { throw 'SPAWN_POSITION_HOOK_TARGET_MISSING' }
+if (-not $placement.Contains('AccessTools.Method(typeof(PhysicsEngine), "LateUpdate")')) { throw 'POST_PHYSICS_HOOK_TARGET_MISSING' }
+if (-not $placement.Contains('plugin.TrackEnemySpawnPosition(spawnedActor);')) { throw 'SPAWN_TRACKING_HOOK_MISSING' }
+if (-not $placement.Contains('plugin.CompletePendingEnemySpawnPositions();')) { throw 'POST_PHYSICS_COMPLETION_MISSING' }
+if (-not $world.Contains('state.publishedPosition = position;')) { throw 'DEFINITION_POSITION_WATERMARK_MISSING' }
+if (-not $complete.Contains('state.publishedPosition = p;')) { throw 'SNAPSHOT_POSITION_WATERMARK_MISSING' }
+if (-not $placement.Contains('position.x == state.publishedPosition.x')) { throw 'POSITION_CORRECTION_WATERMARK_MISSING' }
+Write-Output 'PASS enemy spawn position integration: optional legacy sequence, post-physics Harmony hook, deferred placement, independent snapshot/position watermarks, resend sequencing, real sample history'

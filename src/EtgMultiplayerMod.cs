@@ -984,11 +984,13 @@ namespace EtgMultiplayer
             public bool gunHidden;
             public bool handHidden;
             public EnemyGunPose gunPose;
-            // B1 (plan 6.1): host = the last sequence this entity was published
-            // with; client = the last sequence applied to the replica.  Samples
-            // are compared per entity with uint wrap-around so a reordered or
-            // duplicated datagram cannot roll that entity's pose backwards.
+            // Full snapshots and position-only corrections use separate receive watermarks.
             public uint sampleSeq;
+            public bool hasSampleSeq;
+            public uint positionSeq;
+            public bool hasPositionSeq;
+            public Vector3 publishedPosition;
+            public bool hasPublishedPosition;
             // Plan 6.2/6.3: three timestamped render samples per entity, so
             // interpolation uses the real sample spacing instead of a fixed
             // send interval.  F2: enemy snapshots run at 10Hz, so same-frame
@@ -1595,6 +1597,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Enemy VFX hooks failed: " + e); }
                 try { InstallReinforcementVfx(h); }
                 catch (Exception e) { LogBoth("Reinforcement VFX observation hook failed: " + e); }
+                try { InstallEnemySpawnPositionHooks(h); }
+                catch (Exception e) { LogBoth("Enemy spawn position hooks failed: " + e.Message); }
                 InstallStatusCrystalHooks(h);
                 try { InstallEnemyChildAnimatorHooks(h); }
                 catch (Exception e) { LogBoth("Enemy child animator hooks failed: " + e); }
@@ -2929,6 +2933,9 @@ namespace EtgMultiplayer
             }
             int positionOffset = 9 + guidLen;
             bool haveSpawnPosition = data.Length >= positionOffset + 12;
+            uint spawnSampleSequence;
+            bool haveSpawnSampleSequence = TryReadEnemyDefinitionSampleSequence(data, positionOffset,
+                out spawnSampleSequence);
             Vector3 spawnPosition = Vector3.zero;
             if (haveSpawnPosition)
             {
@@ -2939,7 +2946,12 @@ namespace EtgMultiplayer
             }
             if (IsEnemyTombstoned(id)) return;
             EnemyState existing;
-            if (enemyStates.TryGetValue(id, out existing) && existing.actor != null) return;
+            if (enemyStates.TryGetValue(id, out existing) && existing.actor != null)
+            {
+                if (haveSpawnPosition && haveSpawnSampleSequence)
+                    ApplyEnemySpawnDefinitionPosition(existing, spawnPosition, spawnSampleSequence);
+                return;
+            }
             if (!CanCreateEnemyDummies())
             {
                 pendingEnemySpawns[id] = data;
@@ -3107,12 +3119,17 @@ namespace EtgMultiplayer
             st.guid = guid;
             st.floor = myFloor;
             st.wireId = (ushort)id;
+            st.sampleSeq = 0;
+            st.hasSampleSeq = false;
+            st.positionSeq = haveSpawnSampleSequence ? spawnSampleSequence : 0;
+            st.hasPositionSeq = haveSpawnSampleSequence;
             st.hittable = !sessionStarted;
             st.prev = st.net = go.transform.position;
             st.createdAt = Time.unscaledTime;
             // One real sample at the authoritative spawn point, so interpolation between it and the
             // first pose ramps from the truth instead of from the prefab origin.
-            if (haveSpawnPosition) st.history.Add(spawnPosition.x, spawnPosition.y, Time.unscaledTime, 0);
+            if (haveSpawnPosition) st.history.Add(spawnPosition.x, spawnPosition.y, Time.unscaledTime,
+                st.hasPositionSeq ? st.positionSeq : 0);
             enemyStates[id] = st;
             missingEnemyIds.Remove(id);
             // 状态记录可能比定义先到（新生成实体的定义晚一个往返）：建出镜像的这一刻把它落上去，
@@ -3126,37 +3143,8 @@ namespace EtgMultiplayer
             // #196：eyes 子相位读数可能比定义先到——建出镜像的这一刻落上去。
             ApplyPendingEnemyChildAnimation(id, st.actor);
             ApplyPendingLichCosmics();
-            PendingEnemyPose pose;
-            if (pendingEnemyPoses.TryGetValue(id, out pose))
-            {
-                st.prev = st.net = pose.position;
-                st.lastPacket = pose.receivedAt;
-                st.flip = pose.flip;
-                st.clipIndex = pose.clip;
-                st.clipFps = pose.clipFps;
-                st.rootTimeScale = pose.rootTimeScale;
-                st.frameIndex = pose.frame;
-                st.shadowSprite = pose.shadowSprite;
-                st.bodyHeight = pose.height;
-                st.gunPose = pose.gunPose;
-                st.beamHoldActive = pose.beamHoldActive;
-                st.gunHidden = pose.gunHidden;
-                st.handHidden = pose.handHidden;
-                st.hittable = pose.hittable;
-                st.visible = pose.visible;
-                st.gone = pose.gone;
-                st.inactive = pose.inactive;
-                st.engaged = pose.engaged;
-                st.replica.engaged = st.engaged;
-                // The pose already applied carries its sequence, so replays of
-                // that same datagram cannot move the fresh replica backwards.
-                st.sampleSeq = pose.seq;
-                go.transform.position = pose.position;
-                pendingEnemyPoses.Remove(id);
-                ApplyEnemyPresence(st);
-                ApplyEnemyVisibility(st);
-            }
-            else if (IsClient && st.actor != null)
+            bool appliedPendingPose = ApplyPendingEnemyPoseAfterSpawn(id, st, go);
+            if (!appliedPendingPose && IsClient && st.actor != null)
             {
                 // 2026-09-26 实测：客户端"不会动的小怪贴图"。只有定义、还没收到过任何姿态的复制体
                 // `visible` 默认为 true，停在出生点原样画出来；而主机从不给它发姿态（不在发布范围，
@@ -4292,6 +4280,8 @@ namespace EtgMultiplayer
                 // The sequence is the sample's identity for the receiver's per-entity ordering rule.
                 state.sampleSeq++;
                 ProjectileWire.WriteUInt32(pkt, off + 10, state.sampleSeq);
+                state.publishedPosition = p;
+                state.hasPublishedPosition = true;
                 off += EnemySnapshotRecordSize;
             }
             BroadcastWorldPacket(pkt);
@@ -4303,6 +4293,121 @@ namespace EtgMultiplayer
         private static bool IsEnemySampleNewer(uint incoming, uint previous)
         {
             return unchecked((int)(incoming - previous)) > 0;
+        }
+
+        private void ApplyEnemySpawnDefinitionPosition(EnemyState state, Vector3 position, uint sequence)
+        {
+            if (state.hasPositionSeq && !IsEnemySampleNewer(sequence, state.positionSeq)) return;
+            float arrivalTime = SampleArrivalTime();
+            state.positionSeq = sequence;
+            state.hasPositionSeq = true;
+            if (state.lastPacket < -50f) state.prev = state.net = position;
+            else
+            {
+                state.prev = state.net;
+                state.net = position;
+            }
+            state.history.Add(position.x, position.y, arrivalTime, sequence);
+            state.lastPacket = arrivalTime;
+            state.lastPoseAt = Time.unscaledTime;
+            state.poses++;
+        }
+
+        private bool ApplyEnemySnapSample(EnemyState state, EnemySample sample, float arrivalTime)
+        {
+            if (state.hasSampleSeq && !IsEnemySampleNewer(sample.seq, state.sampleSeq)) return false;
+            state.sampleSeq = sample.seq;
+            state.hasSampleSeq = true;
+            state.lastPoseAt = Time.unscaledTime;
+            state.poses++;
+            if (!state.hasPositionSeq || IsEnemySampleNewer(sample.seq, state.positionSeq))
+            {
+                state.positionSeq = sample.seq;
+                state.hasPositionSeq = true;
+                state.history.Add(sample.x, sample.y, arrivalTime, sample.seq);
+                if (state.lastPacket < -50f)
+                {
+                    state.prev = new Vector3(sample.x, sample.y, sample.y);
+                    state.net = state.prev;
+                }
+                else
+                {
+                    state.prev = state.net;
+                    state.net = new Vector3(sample.x, sample.y, sample.y);
+                }
+            }
+            else
+            {
+                state.prev = state.net;
+            }
+            state.lastPacket = arrivalTime;
+            state.flip = sample.flip;
+            state.bodyFrameRewound = state.clipIndex == sample.clip && state.frameIndex != 255 && sample.frame != 255
+                && (state.bodyFrameRewound || sample.frame < state.frameIndex);
+            state.clipIndex = sample.clip;
+            state.clipFps = sample.clipFps;
+            state.rootTimeScale = sample.rootTimeScale;
+            state.frameIndex = sample.frame;
+            state.shadowSprite = sample.shadowSprite;
+            state.bodyHeight = sample.height;
+            state.gunPose = sample.gunPose;
+            state.beamHoldActive = sample.beamHoldActive;
+            state.hittable = sample.hittable;
+            state.visible = sample.visible;
+            state.gone = sample.gone;
+            state.inactive = sample.inactive;
+            state.engaged = sample.engaged;
+            state.replica.engaged = state.engaged;
+            state.gunHidden = sample.gunHidden;
+            state.handHidden = sample.handHidden;
+            return true;
+        }
+
+        private bool ApplyPendingEnemyPoseAfterSpawn(int id, EnemyState state, GameObject gameObject)
+        {
+            PendingEnemyPose pose;
+            if (!pendingEnemyPoses.TryGetValue(id, out pose)) return false;
+            bool applied = false;
+            if (!state.hasSampleSeq || IsEnemySampleNewer(pose.seq, state.sampleSeq))
+            {
+                state.lastPacket = pose.receivedAt;
+                state.flip = pose.flip;
+                state.clipIndex = pose.clip;
+                state.clipFps = pose.clipFps;
+                state.rootTimeScale = pose.rootTimeScale;
+                state.frameIndex = pose.frame;
+                state.shadowSprite = pose.shadowSprite;
+                state.bodyHeight = pose.height;
+                state.gunPose = pose.gunPose;
+                state.beamHoldActive = pose.beamHoldActive;
+                state.gunHidden = pose.gunHidden;
+                state.handHidden = pose.handHidden;
+                state.hittable = pose.hittable;
+                state.visible = pose.visible;
+                state.gone = pose.gone;
+                state.inactive = pose.inactive;
+                state.engaged = pose.engaged;
+                state.replica.engaged = state.engaged;
+                state.sampleSeq = pose.seq;
+                state.hasSampleSeq = true;
+                if (!state.hasPositionSeq || IsEnemySampleNewer(pose.seq, state.positionSeq))
+                {
+                    state.positionSeq = pose.seq;
+                    state.hasPositionSeq = true;
+                    state.prev = state.net = pose.position;
+                    state.history.Add(pose.position.x, pose.position.y, pose.receivedAt, pose.seq);
+                    gameObject.transform.position = pose.position;
+                }
+                else
+                {
+                    state.prev = state.net;
+                }
+                ApplyEnemyPresence(state);
+                ApplyEnemyVisibility(state);
+                applied = true;
+            }
+            pendingEnemyPoses.Remove(id);
+            return applied;
         }
 
         private EnemySample GetEnemySample(int index)
@@ -4429,44 +4534,7 @@ namespace EtgMultiplayer
                     }
                     continue;
                 }
-                if (!IsEnemySampleNewer(s.seq, st.sampleSeq)) { stale++; continue; }
-                st.sampleSeq = s.seq;
-                st.lastPoseAt = Time.unscaledTime;
-                st.poses++;
-                // Enemy wire records have no source clock. Use receive spacing,
-                // not the time spent waiting for dispatch; Add retains the
-                // minimum interval for same-frame bursts.
-                st.history.Add(s.x, s.y, arrivalTime, s.seq);
-                if (st.lastPacket < -50f)
-                {
-                    st.prev = new Vector3(s.x, s.y, s.y);
-                    st.net = st.prev;
-                }
-                else
-                {
-                    st.prev = st.net;
-                    st.net = new Vector3(s.x, s.y, s.y);
-                }
-                st.lastPacket = arrivalTime;
-                st.flip = s.flip;
-                st.bodyFrameRewound = st.clipIndex == s.clip && st.frameIndex != 255 && s.frame != 255
-                    && (st.bodyFrameRewound || s.frame < st.frameIndex);
-                st.clipIndex = s.clip;
-                st.clipFps = s.clipFps;
-                st.rootTimeScale = s.rootTimeScale;
-                st.frameIndex = s.frame;
-                st.shadowSprite = s.shadowSprite;
-                st.bodyHeight = s.height;
-                st.gunPose = s.gunPose;
-                st.beamHoldActive = s.beamHoldActive;
-                st.hittable = s.hittable;
-                st.visible = s.visible;
-                st.gone = s.gone;
-                st.inactive = s.inactive;
-                st.engaged = s.engaged;
-                st.replica.engaged = st.engaged;
-                st.gunHidden = s.gunHidden;
-                st.handHidden = s.handHidden;
+                if (!ApplyEnemySnapSample(st, s, arrivalTime)) { stale++; continue; }
             }
             if (stale > 0)
             {

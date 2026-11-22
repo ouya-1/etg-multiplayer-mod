@@ -935,6 +935,11 @@ namespace EtgMultiplayer
             // (108.5, 121.1) - 107 units away, on the same four-end run that C and D got right
             // (they had a pending pose, B did not).
             Vector3 position = state.actor != null ? state.actor.transform.position : state.net;
+            if (state.hasPublishedPosition && (position.x != state.publishedPosition.x
+                || position.y != state.publishedPosition.y || position.z != state.publishedPosition.z))
+                state.sampleSeq++;
+            state.publishedPosition = position;
+            state.hasPublishedPosition = true;
             // Existing database identities retain the protocol-67 dummy/body flag.
             // Component identities already resolve to one specific native body.
             bool realBody = false;
@@ -944,7 +949,7 @@ namespace EtgMultiplayer
                 try { entryPrefab = ResolveEnemyResourcePrefab(guid); } catch (Exception) { }
                 realBody = entryPrefab is AIActorDummy;
             }
-            byte[] packet = new byte[22 + length];
+            byte[] packet = new byte[26 + length];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = MsgEnemySpawn;
             Array.Copy(BitConverter.GetBytes((ushort)id), 0, packet, 6, 2);
@@ -955,7 +960,19 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(position.y), 0, packet, tail + 4, 4);
             Array.Copy(BitConverter.GetBytes(position.z), 0, packet, tail + 8, 4);
             packet[tail + 12] = realBody ? (byte)1 : (byte)0;
+            Array.Copy(BitConverter.GetBytes(state.sampleSeq), 0, packet, tail + 13, 4);
             return packet;
+        }
+
+        private static bool TryReadEnemyDefinitionSampleSequence(byte[] data, int positionOffset, out uint sequence)
+        {
+            if (data.Length < positionOffset + 17)
+            {
+                sequence = 0;
+                return false;
+            }
+            sequence = BitConverter.ToUInt32(data, positionOffset + 13);
+            return true;
         }
         private void TickEnemyRecovery(float dt)
         {
