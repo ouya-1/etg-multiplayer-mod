@@ -69,11 +69,12 @@ namespace EtgMultiplayer
         {
             byte[] guid = new byte[16];
             Array.Copy(packet, 20, guid, 0, guid.Length);
-            if (new Guid(guid) == Guid.Empty) return null;
+            Guid enemy = new Guid(guid);
+            if (enemy == Guid.Empty) return null;
             return new BigShotgunFrame {
                 Slot = packet[5], End = packet[6] != 0,
                 Id = BitConverter.ToUInt32(packet, 8), Sequence = BitConverter.ToUInt32(packet, 12),
-                Floor = BitConverter.ToInt32(packet, 16), Enemy = new Guid(guid),
+                Floor = BitConverter.ToInt32(packet, 16), Enemy = enemy,
                 SpriteId = BitConverter.ToInt32(packet, 36),
                 X = BitConverter.ToSingle(packet, 40), Y = BitConverter.ToSingle(packet, 44),
                 Z = BitConverter.ToSingle(packet, 48), Rotation = BitConverter.ToSingle(packet, 52),
