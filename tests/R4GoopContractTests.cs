@@ -167,19 +167,19 @@ public static class R4GoopContractTests
 
         byte[] truncated = new byte[packet.Length - 1];
         Array.Copy(packet, truncated, truncated.Length);
-        byte[] zeroOwner = (byte[])packet.Clone();
-        zeroOwner[6] = zeroOwner[7] = 0;
+        byte[] zeroOwner = ProjectileDescriptorWire.BuildTerminalDefinition(0x4D475445u, Revision, 0,
+            catalogId, fingerprint);
         byte[] zeroId = (byte[])packet.Clone();
         zeroId[8] = zeroId[9] = zeroId[10] = zeroId[11] = 0;
         byte[] wrongType = (byte[])packet.Clone();
         wrongType[4] = 0x13;
+        bool acceptsZeroOwner = zeroOwner != null
+            && ProjectileDescriptorWire.ValidateShape(zeroOwner, Revision)
+            && BitConverter.ToUInt16(zeroOwner, 6) == 0;
         bool rejects = !ProjectileDescriptorWire.ValidateShape(truncated, Revision)
-            && !ProjectileDescriptorWire.ValidateShape(zeroOwner, Revision)
             && !ProjectileDescriptorWire.ValidateShape(zeroId, Revision)
             && !ProjectileDescriptorWire.ValidateShape(wrongType, Revision)
             && !ProjectileDescriptorWire.ValidateShape(null, Revision)
-            && ProjectileDescriptorWire.BuildTerminalDefinition(0x4D475445u, Revision, (ushort)0, catalogId,
-                fingerprint) == null
             && ProjectileDescriptorWire.BuildTerminalDefinition(0x4D475445u, Revision, owner, 0u,
                 fingerprint) == null;
         // The legacy host had no terminal answer at all, and its descriptor was
@@ -188,8 +188,9 @@ public static class R4GoopContractTests
             && R5LegacyDescriptorReference.UsesInlineDescriptor()
             && R5LegacyDescriptorReference.NegotiatedIdFor("01972dee89fc4404a5c408d50007dad5") == 0u;
         Case("R5-P03", "terminal descriptor round-trips a negotiated id + fingerprint and rejects malformed shapes",
-            legacyCounterexample, roundTrip && shapeGate && rejects,
-            "roundTrip=" + roundTrip + " shapeGate=" + shapeGate + " rejects=" + rejects
+            legacyCounterexample, roundTrip && shapeGate && acceptsZeroOwner && rejects,
+            "roundTrip=" + roundTrip + " shapeGate=" + shapeGate + " acceptsZeroOwner=" + acceptsZeroOwner
+            + " rejects=" + rejects
             + " length=" + (packet == null ? -1 : packet.Length) + " legacyInline=" + legacyCounterexample);
     }
 

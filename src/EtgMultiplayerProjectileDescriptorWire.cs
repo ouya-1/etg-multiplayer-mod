@@ -32,14 +32,13 @@ namespace EtgMultiplayer
             NullOrShort,
             WrongType,
             WrongRevision,
-            OwnerRange,
             CatalogId
         }
 
         public static byte[] BuildTerminalDefinition(uint magic, byte revision, ushort owner, uint catalogId,
             uint fingerprint)
         {
-            if (owner == 0 || catalogId == 0) return null;
+            if (catalogId == 0) return null;
             byte[] packet = new byte[TerminalDefinitionSize];
             Array.Copy(BitConverter.GetBytes(magic), 0, packet, 0, 4);
             packet[4] = MsgEnemyTerminalDefinition;
@@ -60,7 +59,6 @@ namespace EtgMultiplayer
             owner = BitConverter.ToUInt16(data, 6);
             catalogId = BitConverter.ToUInt32(data, 8);
             fingerprint = BitConverter.ToUInt32(data, 12);
-            if (owner == 0) { error = DescriptorError.OwnerRange; return false; }
             if (catalogId == 0) { error = DescriptorError.CatalogId; return false; }
             error = DescriptorError.None;
             return true;

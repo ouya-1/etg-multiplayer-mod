@@ -151,6 +151,15 @@ namespace EtgMultiplayer
                 client.Receive(host.sent);
                 client.RequireResource(10, first);
             });
+            Run("zero-owner-terminal-resource", delegate {
+                Dictionary<string, AIActor> resources = Resources(first);
+                EtgMultiplayerPlugin host = new EtgMultiplayerPlugin(true, resources);
+                EtgMultiplayerPlugin client = new EtgMultiplayerPlugin(false, resources);
+                host.RememberDeadEnemyGuid(0, first);
+                host.RequestTerminal(0);
+                client.Receive(host.sent);
+                client.RequireResource(0, first);
+            });
             Run("terminal-adds-earlier-resource", delegate {
                 Dictionary<string, AIActor> resources = Resources(first, last);
                 EtgMultiplayerPlugin host = new EtgMultiplayerPlugin(true, resources);
