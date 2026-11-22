@@ -195,6 +195,18 @@ namespace EtgMultiplayer
             return ToSeconds(sourceMillis) + offsetSeconds;
         }
 
+        internal static float InitialDisplayTime(float presentationTime, float wallTime)
+        {
+            return presentationTime >= 0f ? presentationTime : wallTime - ProjectileMotionHistory.Delay;
+        }
+
+        internal static bool IsFutureSampleAnomaly(float sampleTime, float presentationTime, float receivedAt)
+        {
+            // Require both local playback and wall-time arrival alignment to rule out a local hit-stop.
+            return sampleTime - presentationTime > SourceSampleClock.ClockAnomalyLimit
+                && sampleTime - (receivedAt - ProjectileMotionHistory.Delay) > SourceSampleClock.ClockAnomalyLimit;
+        }
+
         // wrap-safe：a 是否严格新于 b（0x30 的 IsProjectileSampleNewer 同口径）。
         internal static bool IsNewer(uint incoming, uint previous)
         {

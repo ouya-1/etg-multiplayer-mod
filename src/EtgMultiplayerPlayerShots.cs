@@ -800,11 +800,10 @@ namespace EtgMultiplayer
                     // 不回拉、不按距离判；首帧把表现钟锚到本地 goal。
                     // 首样本只做锚定、不做异常判定（首个包延迟大时不会让该 id 永久被丢）。
                     bool firstSample = !shot.clock.Seeded;
-                    if (firstSample) shot.clock.Seed(Time.unscaledTime - ProjectileMotionHistory.Delay);
-                    float drift = mappedSource - shot.clock.DisplayTime;
+                    if (firstSample) shot.clock.Seed(SourceClock.InitialDisplayTime(replicaPresentationTime, Time.unscaledTime));
                     // #829：网络延迟上升会让有序源样本落后表现钟；仍写入历史，否则持续来包也会永久停在旧点。
                     // seq/描述已在上方校验，历史自身合并非递增时间；这里只拒绝异常超前，不把迟到当时钟跳变。
-                    if (!firstSample && drift > SourceSampleClock.ClockAnomalyLimit)
+                    if (!firstSample && SourceClock.IsFutureSampleAnomaly(mappedSource, shot.clock.DisplayTime, receivedAt))
                     {
                         shot.clock.Anomaly();
                         sourceClockAnomalies++;
