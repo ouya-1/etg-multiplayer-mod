@@ -767,7 +767,7 @@ namespace EtgMultiplayer
 
         private void DestroyGroundPickup(PickupObject pickup, string reason)
         {
-            if (pickup == null) return;
+            if (pickup == null || LocalGameReclaimed(pickup)) return;
             TraceNpcRewardOrigin(pickup, "destroy:" + reason);
             npcRewardOrigins.Remove(pickup);
             groundPickupsDestroyed++;

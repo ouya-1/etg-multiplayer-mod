@@ -903,7 +903,6 @@ namespace EtgMultiplayer
             else if (packet[4] == MsgEnvironmentState) HandleEnvironmentRequest(packet, connection);
             // D27：客户端的上/下车请求与（驾驶者身份的）车姿上报，全部由 host 校验后广播全表。
             else if (packet[4] == MsgMineCartRequest) HandleMineCartRequest(packet, connection);
-            else if (packet[4] == MsgBlankUsed) HandleBlankUsed(packet, source);
             else if (packet[4] == MsgPlayerViewport) HandlePlayerViewport(packet, connection);
             // Without this branch the host silently dropped every teammate's
             // name announcement and its team HUD stayed on the P1..P4
