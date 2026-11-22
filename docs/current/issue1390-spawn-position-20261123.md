@@ -16,5 +16,6 @@
 - 完整私有编译通过：552 个源文件、63 个 PNG、18 个引用、0 错误、101 个警告；结果见 `C:\Users\admin\AppData\Local\Temp\etgm-enemy-spawn-position-1390-20261123-r5\result.json`。
 - 独立静态复核未发现新格式路径待修；静态结论不代表 Harmony 实机、Steam 或像素验收。
 - 未实机、未部署/发行；未用 WINDOW，N/T 不适用。
+- 清理：旧 f68/r1-r4 临时目录均仅含 `result.json`，只读核实无仓库引用、无重解析点及匹配的非PowerShell进程；显式 PowerShell 清理被策略拒绝，未换方式重试。保留为受阻旧结果；r5 是当前编译证据。
 
 当前进度：已勾 3/3（本轮 +3）。PR #1398 开放；源码合入前不关闭功能票。全量敌人 Wiki 落地函数复审仍未完成。
