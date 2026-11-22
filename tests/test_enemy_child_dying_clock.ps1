@@ -19,7 +19,7 @@ foreach ($name in 'NoteEnemyVfxDying','EnemyVfxDyingBodyFor','PruneEnemyVfxDying
     if ($found.Count -ne 1) { throw "VFX_METHOD_NOT_UNIQUE $name" }
     $members += $found[0].Value
 }
-foreach ($name in 'EnemyVfxDyingMax','EnemyVfxDyingSeconds') {
+foreach ($name in 'EnemyVfxDyingMax','EnemyVfxDyingSeconds','EnemyVfxAdvancedDragunDyingSeconds','AdvancedDraGunEnemyGuid') {
     $found = [regex]::Matches($vfx, '(?m)^        private const \w+ ' + $name + ' = [^;]+;')
     if ($found.Count -ne 1) { throw "VFX_CONSTANT_NOT_UNIQUE $name" }
     $members += $found[0].Value
