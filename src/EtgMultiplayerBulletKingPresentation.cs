@@ -194,7 +194,7 @@ namespace EtgMultiplayer
 
         private void ApplyToadieEvent(int id, byte kind, Vector2 direction, bool hasDirection)
         {
-            if (!IsClient || !sessionStarted || id <= 0) return;
+            if (!IsClient || !sessionStarted || id < 0) return;
             if (IsEnemyTombstoned(id)) return;
             EnemyState state;
             if (!enemyStates.TryGetValue(id, out state) || state == null || state.actor == null)
@@ -267,7 +267,7 @@ namespace EtgMultiplayer
         // 客机：国王死亡就等于「哭泣」这个事实。BulletKingToadieController.cs:62-66 在主机上
         // 用同一条件把权杖 play("scepter_drop") 并挂到 SpawnManager.VFX 下，所以这里对同房间
         // 每个 ShouldCry 的侍从复制体调用同一个原生方法即可，不需要额外协议。
-        private void ReplayToadieCryDrops(AIActor king, int kingId)
+        private void ReplayToadieCryDrops(AIActor king)
         {
             if (!IsClient || !sessionStarted || king == null) return;
             RoomHandler room = king.ParentRoom;
@@ -292,14 +292,14 @@ namespace EtgMultiplayer
             if (actor == null || controller == null || actor.gameObject == null) return false;
             if (controller.GetType().Name != BulletKingDeathControllerName) return false;
             int token = actor.gameObject.GetInstanceID();
-            int id = state != null ? state.wireId : 0;
+            int id = state != null ? state.wireId : -1;
             BulletKingNativeShow prior;
             if (bulletKingNativeShows.TryGetValue(token, out prior) && prior != null && prior.prepared) return true;
             prior = new BulletKingNativeShow();
             try
             {
                 // a) 释放 0xAD 镜像并恢复作者级渲染器（DropBossChildren 只会销毁镜像，不恢复源）。
-                RestoreBulletKingChildForNativeShow(actor, id, prior);
+                RestoreBulletKingChildForNativeShow(actor, state, prior);
                 // b) 子动画器：King Sprite 的 AIAnimator + tk2dSpriteAnimator。
                 AIAnimator root = actor.aiAnimator;
                 AIAnimator child = root != null ? root.ChildAnimator : null;
@@ -350,7 +350,7 @@ namespace EtgMultiplayer
                     LogBoth("BK-takeover id=" + id + " token=" + token + " root=" + (root != null ? 1 : 0)
                         + " child=" + (child != null ? 1 : 0) + " lights0=" + prior.lightsAtStart);
                 // d) 侍从的哭泣落杖与国王死亡是同一个事实，在这里补做。
-                ReplayToadieCryDrops(actor, id);
+                ReplayToadieCryDrops(actor);
                 return true;
             }
             catch (Exception error)
@@ -362,12 +362,12 @@ namespace EtgMultiplayer
             }
         }
 
-        private void RestoreBulletKingChildForNativeShow(AIActor actor, int id, BulletKingNativeShow prior)
+        private void RestoreBulletKingChildForNativeShow(AIActor actor, EnemyState state, BulletKingNativeShow prior)
         {
             // 常见路径：0xAD 的镜像已经被 DropBossChildren 释放（只销毁镜像、不恢复源渲染器），
             // 所以要从自身的 King Sprite 子树上把作者级渲染器重新打开。
             BossChildren children;
-            if (id > 0 && bossChildren.TryGetValue(id, out children) && children != null)
+            if (state != null && bossChildren.TryGetValue(state.wireId, out children) && children != null)
             {
                 foreach (BossChildView part in children.parts.Values)
                 {
@@ -402,8 +402,8 @@ namespace EtgMultiplayer
                     if (part.material != null) UnityEngine.Object.Destroy(part.material);
                 }
                 children.parts.Clear();
-                bossChildren.Remove(id);
-                bossChildrenFrames.Remove(id);
+                bossChildren.Remove(state.wireId);
+                bossChildrenFrames.Remove(state.wireId);
             }
             AIAnimator root = actor.aiAnimator;
             AIAnimator child = root != null ? root.ChildAnimator : null;
