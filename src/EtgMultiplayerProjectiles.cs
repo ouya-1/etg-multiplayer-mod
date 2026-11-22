@@ -931,6 +931,8 @@ namespace EtgMultiplayer
             // `ForgetLocalPlayerShot` 又丢掉玩家通道条目，对象被两条通道各复制一次且都不落定。
             if (localPlayerShots.ContainsKey(projectile)) return;
             AIActor actor = projectile.Owner as AIActor;
+            if (actor == null && projectile.Owner == null && projectile.Shooter != null)
+                actor = projectile.Shooter.aiActor;
             int owner;
             if (actor == null || !TryFindEnemyActor(actor, out owner) || actor.CompanionOwner != null) return;
             AIBulletBank bank = actor.bulletBank;
