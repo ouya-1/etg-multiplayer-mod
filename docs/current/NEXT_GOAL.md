@@ -2,7 +2,9 @@
 
 ## 当前目标
 
-当前[关卡流程复审](level-flow-review-20261121.md)：PR1371修Rush离场；PR1373修巫妖客机悖论；#1374修故障箱客机转发。继续核鼠锁恢复、Coop完成；教程待裁定。旧FAIL/BLOCKED保，未实机、整体未完。
+当前[敌人同步全量复审](issue1404-enemy-projectile-ownerless-20261123.md)：#1404/#1405修Owner为空、Shooter指向已登记敌人的0x30弹丸捕获。候选99/0、main负控99/2，551源0错101警，未实机。仅限bank/gun可解模板；按Wiki落地函数继续全量审查，不缩成单票。
+
+[流程复审](level-flow-review-20261121.md)：PR1371/1373已合；#1374为2/3。鼠锁/Coop缺证，教程待裁定；旧FAIL/BLOCKED保，未实机。
 
 [玩家反馈](player-eight-feedback-audit-20261121.md)八票已PR1356及此前PR合关，compat332；协同箱2/3，549源/836项离线过。丢弃未定因，旧失败/清理BLOCKED保，实机未验。
 
