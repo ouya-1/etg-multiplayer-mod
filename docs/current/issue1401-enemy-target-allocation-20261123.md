@@ -14,7 +14,7 @@
 | 1 | 409600 B | 0 B |
 | 3 | 409600 B | 0 B |
 
-同一CLR回归确认玩家换层、位置失效时代理按原规则剪枝。基线 `gcCalls=0` 是GC次数，不是分配量；旧profiling的15.4微秒/次不作真实帧收益推断。静态diff确认目标资格、房间代理更新和 `RemoveRemoteTarget` 调用保持原语义。
+stub回归确认玩家换层、位置失效时 `remoteTargetBodies` 槽位键按原规则剪枝；它不验证 `RemoveRemoteTarget` 的 `OverrideTarget` 释放、代理禁用/销毁副作用。候选仍调用未修改的生产移除helper。基线 `gcCalls=0` 是GC次数，不是分配量；旧profiling的15.4微秒/次不作真实帧收益推断。独立静态复核未发现重入或剪枝顺序反例。
 
 未运行完整产品编译（本机无 .NET SDK/Roslyn 7.3）、Unity或游戏；未实机、未用WINDOW，N/T不适用。测试通过PowerShell Add-Type内存编译，没有生成持久输出文件。
 
