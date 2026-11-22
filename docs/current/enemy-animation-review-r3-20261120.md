@@ -4,7 +4,7 @@
 
 开场已fetch并核origin/main、最新提交、39张开放Issue、3个里程碑、0张开放PR。#332正文及71条唯一评论、各域相关旧票正文/评论按分工读取；Gitea部分分页重复返回全集，以唯一id数量核实，未声称得到空末页。旧实机通过、失败、BLOCKED和缺证不改写，#332仍8/33开放。
 
-2026-11-22 复核#93 AdvancedDraGun N4：`HealthHaver.Die` 先触发 `OnPreDeath`，高级体再由 `ManualDeathHandling` 提前返回；主机首次 dead snapshot 即将其移出 `enemyStates` 并启动死亡表，客机在移除、回放之前登记。原 8 秒归属早于死亡协程末段；AdvancedDraGun 根 PlayVfx 又被通用路由整族排除，0xD1 Dragun 采样在 actor 移出时结束。预制体确认 `roar_shake`、`death_small_shake`、`death_big_shake`、`death_slow_shake` 仅为 `OtherScreenShake` 名称、不在 `OtherVFX` 池；开场 `roar_shake` 在死亡表登记前调用。修复候选按名字转发这四项，保留心脏/手部池对象走 0xD1，并将高级体死亡归属延至18游戏秒。定向源切片32/0、完整551源编译0错99警告；未运行游戏，未用WINDOW，#332仍8/33（+0），#93旧失败/缺证不改。
+2026-11-22 复核#93 AdvancedDraGun N4，候选在[PR #1380](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1380)：`HealthHaver.Die` 先触发 `OnPreDeath`，高级体再由 `ManualDeathHandling` 提前返回；主机首次 dead snapshot 即将其移出 `enemyStates` 并启动死亡表，客机在移除、回放之前登记。原 8 秒归属早于死亡协程末段；AdvancedDraGun 根 PlayVfx 又被通用路由整族排除，0xD1 Dragun 采样在 actor 移出时结束。预制体确认 `roar_shake`、`death_small_shake`、`death_big_shake`、`death_slow_shake` 仅为 `OtherScreenShake` 名称、不在 `OtherVFX` 池；开场 `roar_shake` 在死亡表登记前调用。修复候选按名字转发这四项，保留心脏/手部池对象走 0xD1，并将高级体死亡归属延至18游戏秒。定向源切片32/0、完整551源编译0错99警告；未运行游戏，未用WINDOW，#332仍8/33（+0），#93旧失败/缺证不改。
 
 ## 修复和证据
 
