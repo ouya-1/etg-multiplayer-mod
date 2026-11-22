@@ -4,7 +4,7 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
 
 ## 2026-11-23：本地暂停与新弹时钟
 
-基线`a101ab4f`。本轮只处理0x30敌弹及0x77队友弹的新实体接收：首样本沿本端表现钟播种；已建立映射的后续超前判定同时比较表现钟与按到达时刻推导的播放目标，避免本端hit-stop期间把正常新包当未来时钟异常。Legacy、首样本和显式0x30重定位沿旧路径；源偏移播种期的原始时间跳变仍未覆盖。
+基线`a101ab4f`，候选见[PR1403](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1403)。本轮只处理0x30敌弹及0x77队友弹的新实体接收：首样本沿本端表现钟播种；已建立映射的后续超前判定同时比较表现钟与按到达时刻推导的播放目标，避免本端hit-stop期间把正常新包当未来时钟异常。Legacy、首样本和显式0x30重定位沿旧路径；源偏移播种期的原始时间跳变仍未覆盖。
 
 按真实Gitea票面保持#23 **0/0（本轮+0）**，未新增或勾验收项。红测分别复现了暂停中新弹墙钟起钟、以及冻结超过250ms后合法续包被拒；修后`tests/test_projectile_motion.ps1`完整31/0，`tests/test_player_shot_delay_step.ps1`31/0，`tests/test_source_offset_estimator.ps1`14/0。整包编译551源、0错误/101警告。独立静态复核未发现时钟初始化副作用；测试使用真实抽取的接收/运动源码，但Unity、Rigidbody、原生显示/命中均为夹具。
 
@@ -23,6 +23,8 @@ Issue：<http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/23>
 - `C:\Users\admin\.codex\worktrees\f14b\multiplayer_mod\build\issue23-teammate-clock-red-r4-20261123`
 - `C:\Users\admin\AppData\Local\Temp\issue23-shot-pause-anomaly-red-20261123`
 - `C:\Users\admin\AppData\Local\Temp\issue23-shot-pause-anomaly-red-r2-20261123`
+- `C:\Users\admin\AppData\Local\Temp\etgm-issue23-live-20261123.json`
+- `C:\Users\admin\AppData\Local\Temp\etgm-issue23-update-20261123.json`
 
 ## 用户反馈与优先级
 
