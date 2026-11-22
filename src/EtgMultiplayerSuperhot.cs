@@ -73,8 +73,9 @@ namespace EtgMultiplayer
                     && (player.CurrentInputState == PlayerInputState.AllInput
                         || player.CurrentInputState == PlayerInputState.OnlyMovement))
                 {
-                    local.movementRatio = Mathf.Clamp01(player.specRigidbody.Velocity.magnitude
-                        / player.stats.MovementSpeed);
+                    float moveSpeed = player.stats != null ? player.stats.MovementSpeed : 0f;
+                    local.movementRatio = moveSpeed > 0.0001f
+                        ? Mathf.Clamp01(player.specRigidbody.Velocity.magnitude / moveSpeed) : 0f;
                     local.rolling = player.IsDodgeRolling;
                     foreach (PassiveItem item in player.passiveItems)
                         if (item is SuperhotItem && item.PickedUp && item.Owner == player) local.watchCount++;

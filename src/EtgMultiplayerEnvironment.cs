@@ -3760,6 +3760,8 @@ namespace EtgMultiplayer
         public static void FoldingTablePrePrefix()
         {
             tablesBeforeFoldingEffect.Clear();
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted) return;
             foreach (FlippableCover cover in UnityEngine.Object.FindObjectsOfType<FlippableCover>())
                 if (cover != null) tablesBeforeFoldingEffect.Add(cover);
         }
@@ -3767,7 +3769,11 @@ namespace EtgMultiplayer
         public static void FoldingTablePostfix(FoldingTableItem __instance, PlayerController user)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.IsClient || !plugin.sessionStarted) return;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted)
+            {
+                tablesBeforeFoldingEffect.Clear();
+                return;
+            }
             foreach (FlippableCover cover in UnityEngine.Object.FindObjectsOfType<FlippableCover>())
             {
                 if (cover == null || tablesBeforeFoldingEffect.Contains(cover)) continue;
