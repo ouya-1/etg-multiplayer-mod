@@ -65,7 +65,7 @@ namespace EtgMultiplayer
             if (start < 0 || start + count > ids.Count || start + count > current.Count
                 || start + count > max.Count || start + count > seq.Count) return null;
             byte[] packet = new byte[HeaderSize + RecordSize * count];
-            Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
+            ProjectileWire.WriteUInt32(packet, 0, WireProtocol.Magic);
             packet[4] = Message;
             packet[5] = mode;
             packet[6] = (byte)count;
@@ -74,10 +74,10 @@ namespace EtgMultiplayer
             {
                 int off = HeaderSize + i * RecordSize;
                 int index = start + i;
-                Array.Copy(BitConverter.GetBytes(ids[index]), 0, packet, off + IdOffset, 2);
-                Array.Copy(BitConverter.GetBytes(current[index]), 0, packet, off + CurrentOffset, 4);
-                Array.Copy(BitConverter.GetBytes(max[index]), 0, packet, off + MaxOffset, 4);
-                Array.Copy(BitConverter.GetBytes(seq[index]), 0, packet, off + SeqOffset, 4);
+                ProjectileWire.WriteUInt16(packet, off + IdOffset, ids[index]);
+                ProjectileWire.WriteSingle(packet, off + CurrentOffset, current[index]);
+                ProjectileWire.WriteSingle(packet, off + MaxOffset, max[index]);
+                ProjectileWire.WriteUInt32(packet, off + SeqOffset, seq[index]);
             }
             return packet;
         }

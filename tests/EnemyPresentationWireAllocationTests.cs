@@ -45,6 +45,7 @@ public static class EnemyPresentationWireAllocationTests
     {
         if (EnemyLaserWireTests.Main() != 0) semanticFailures++;
         if (EnemyVfxWireTests.Main() != 0) semanticFailures++;
+        if (EnemyHealthWireTests.Main() != 0) semanticFailures++;
         var laser = new EnemyLaserWire.Frame {
             EnemyId = 0x1234, Sequence = 0x12345678, SpriteId = 0x5678, Collection = 0x87654321,
             Flags = 31, X = -1.25f, Y = 2.5f, Z = -3.75f, Angle = 45f, Length = 12f,
@@ -113,6 +114,31 @@ public static class EnemyPresentationWireAllocationTests
             Allocation("vfx-validate-" + count, delegate { validSink = EnemyVfxWire.Valid(packet, Revision); }, 0);
             Check(validSink, "measured validator accepts packet");
         }
+        ushort[] healthIds = new ushort[EnemyHealthWire.MaxRecords];
+        float[] healthCurrent = new float[EnemyHealthWire.MaxRecords];
+        float[] healthMax = new float[EnemyHealthWire.MaxRecords];
+        uint[] healthSeq = new uint[EnemyHealthWire.MaxRecords];
+        for (int index = 0; index < healthIds.Length; index++)
+        {
+            healthIds[index] = (ushort)index;
+            healthCurrent[index] = 80.25f - index;
+            healthMax[index] = 100.5f + index;
+            healthSeq[index] = 0x12340000u + (uint)index;
+        }
+        Allocation("enemy-health-single", delegate {
+            packetSink = EnemyHealthWire.Build(EnemyHealthWire.ModeDelta, Revision, healthIds,
+                healthCurrent, healthMax, healthSeq, 0, 1);
+        }, EnemyHealthWire.HeaderSize + EnemyHealthWire.RecordSize);
+        Allocation("enemy-health-full", delegate {
+            packetSink = EnemyHealthWire.Build(EnemyHealthWire.ModeSnapshot, Revision, healthIds,
+                healthCurrent, healthMax, healthSeq, 0, EnemyHealthWire.MaxRecords);
+        }, EnemyHealthWire.HeaderSize + EnemyHealthWire.RecordSize * EnemyHealthWire.MaxRecords);
+        byte[] healthPacket = EnemyHealthWire.Build(EnemyHealthWire.ModeSnapshot, Revision, healthIds,
+            healthCurrent, healthMax, healthSeq, 0, EnemyHealthWire.MaxRecords);
+        Allocation("enemy-health-validate", delegate {
+            validSink = EnemyHealthWire.Validate(healthPacket, Revision);
+        }, 0);
+        Check(validSink, "measured enemy health validator accepts full packet");
         GC.KeepAlive(packetSink);
         Console.WriteLine("PRESENTATION_WIRE checks=" + checks + " semanticFailures=" + semanticFailures + " allocationFailures=" + allocationFailures);
         return semanticFailures == 0 && allocationFailures == 0 ? 0 : 1;
