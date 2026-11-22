@@ -72,7 +72,9 @@ namespace EtgMultiplayer
             playerBurnBurstScope = null;
         }
 
-        public static void PlayerBurnBurstRadialPrefix(object[] __args)
+        public static void PlayerBurnBurstRadialPrefix(int num, Vector3 minPosition, Vector3 maxPosition,
+            float angleVariance, float baseMagnitude, float magnitudeVariance, float? startSize,
+            float? startLifetime, Color? startColor, GlobalSparksDoer.SparksType systemType)
         {
             if (playerBurnBurstReplayDepth != 0) return;
             PlayerController player = playerBurnBurstScope;
@@ -82,23 +84,18 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !playerBurnBurstHooksReady) return;
             if (!plugin.sessionStarted || (!plugin.hosting && !plugin.IsClient)) return;
-            try { plugin.CapturePlayerBurnBurst(__args); }
+            try
+            {
+                plugin.CapturePlayerBurnBurst(num, minPosition, maxPosition, angleVariance,
+                    baseMagnitude, magnitudeVariance, startSize, startLifetime, startColor, systemType);
+            }
             catch (Exception e) { plugin.PlayerBurnBurstLog("capture failed: " + e.Message); }
         }
 
-        private void CapturePlayerBurnBurst(object[] args)
+        private void CapturePlayerBurnBurst(int num, Vector3 min, Vector3 max, float angleVariance,
+            float baseMagnitude, float magnitudeVariance, float? startSize, float? startLifetime,
+            Color? startColor, GlobalSparksDoer.SparksType systemType)
         {
-            if (args == null || args.Length < 10) { playerBurnBurstMismatch++; return; }
-            int num = (int)args[0];
-            Vector3 min = (Vector3)args[1];
-            Vector3 max = (Vector3)args[2];
-            float angleVariance = (float)args[3];
-            float baseMagnitude = (float)args[4];
-            float magnitudeVariance = (float)args[5];
-            float? startSize = (float?)args[6];
-            float? startLifetime = (float?)args[7];
-            Color? startColor = (Color?)args[8];
-            GlobalSparksDoer.SparksType systemType = (GlobalSparksDoer.SparksType)args[9];
             if (num != PlayerBurnBurstNum || angleVariance != PlayerBurnBurstAngleVariance
                 || baseMagnitude != PlayerBurnBurstBaseMagnitude
                 || magnitudeVariance != PlayerBurnBurstMagnitudeVariance
