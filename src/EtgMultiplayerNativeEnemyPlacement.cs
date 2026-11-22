@@ -1,4 +1,5 @@
 using System;
+using Dungeonator;
 using HarmonyLib;
 using UnityEngine;
 
@@ -19,6 +20,14 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(WallMimicController), "ConfigureOnPlacement"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "QuarantinedPlacementPrefix"),
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "QuarantinedPlacementFinalizer"));
+            harmony.Patch(AccessTools.Method(typeof(RoomHandler), "RegisterEnemy"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "QuarantinedEnemyRegisterPrefix"));
+        }
+
+        public static bool QuarantinedEnemyRegisterPrefix(AIActor enemy)
+        {
+            // The client disables native local spawns in OnEnable, but placement registers them later.
+            return enemy.GetComponent<NativeEnemyQuarantine>() == null;
         }
 
         private static NativeEnemyQuarantine ExiledPlacementOwner(Component placed)

@@ -35,7 +35,9 @@ $mutants = @(
     @('no-restore', '__state.transform.position += __state.ExileOffset;', '', 'FAIL exiled actor returns to exile with the native snap kept'),
     @('swallow-error', 'return __exception;', 'return null;', 'FAIL native placement error still propagates'),
     @('fixed-offset', '__state.transform.position -= __state.ExileOffset;', '__state.transform.position -= new Vector3(500f, 500f, 0f);', 'FAIL repeated exile undone in full'),
-    @('wrong-target', '"ConfigureOnPlacement"', '"Start"', 'FAIL hook installed on native wall mimic placement')
+    @('wrong-target', '"ConfigureOnPlacement"', '"Start"', 'FAIL hook installed on native wall mimic placement'),
+    @('quarantine-register-filter', 'return enemy.GetComponent<NativeEnemyQuarantine>() == null;', 'return true;', 'FAIL quarantined local actor is not an active room enemy'),
+    @('quarantine-register-hook', 'typeof(RoomHandler), "RegisterEnemy"', 'typeof(RoomHandler), "DeregisterEnemy"', 'FAIL quarantine registration hook installed at the native room boundary')
 )
 foreach ($m in $mutants) {
     if (-not $source.Contains($m[1])) { throw "Missing mutation anchor $($m[0])" }
@@ -50,7 +52,7 @@ if (-not $exile.Success) { throw 'Exile does not record its offset' }
 if (([regex]::Matches($mod, 'NativeEnemyExileOffset')).Count -ne 3) { throw 'Unexpected exile offset uses' }
 if (-not $mod.Contains('try { InstallNativeEnemyPlacementHooks(h); }')) { throw 'Missing installation wiring' }
 if (-not $probe.Contains('typeof(WallMimicController), "ConfigureOnPlacement",')) { throw 'Missing native audit wiring' }
-@{ passed=$true; checks=13; mutationCount=$mutants.Count; nativeUnityExecution=$false;
+@{ passed=$true; checks=19; mutationCount=$mutants.Count; nativeUnityExecution=$false;
     experience='Offline placement contract only; native floor generation is verified separately.' } | ConvertTo-Json |
     Set-Content -LiteralPath (Join-Path $run 'summary.json') -Encoding utf8
 Get-Content -LiteralPath (Join-Path $run 'baseline.log')
