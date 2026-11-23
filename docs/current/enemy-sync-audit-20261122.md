@@ -1,5 +1,25 @@
 # 敌人同步全量复审（2026-11-22）
 
+## #1438 毒火命中与持续伤害归属
+
+基线`fbc42b66`（compat343），候选344/wire255，修复PR #1439进行中。40开放Issue/0PR/3里程碑及#6正文38评论、#432正文3评论已核；#432只呈现，不含玩法上行，旧3/5及协同入口/自然结束缺证保。客机实际毒火ApplyEffect未上行，blank等已装的DOT无首次实例来源。现沿既有20B有序动作增加4/5普通Health/Fire、6/7beam；保原生概率、partial、混合顺序与存活门，不另发状态包。
+
+共享冻结来源表及枪模块寻址，支持普通枪、ProjectileSynergy、BulletStatus、Chaos；同地址精确类型分派、同ID完整静态配置匹配。Health/Fire直接返回资源引用且不重置计时，冻结继续复制动态amount；此协议只携资源地址，不证明远端原始运行实例分组或火焰精确相位。首次原生OnEffectApplied调用边记录明确slot，Refresh/Stack保首runtime；实际Remove/AIActor销毁清理，Health基类tick作用域只执行一次，未登记DOT显式unknown并阻止近期环境窗口补认领。
+
+559源/63PNG/18引用编译0错101警告。资源237/0两方、七负控各237检查：忽略DPS2失败、忽略FireVFX4、类型混淆13、错误clone18、Freeze共享源13、错比动态amount14、忽略duration8；主线程复现类型/clone。原native API与夹具编译均过，两个CS0169仅提取的Fire私有计时字段。生产resolver与真实枪模块助手执行，DB/对象/资源引用为合成输入；不代实际资源加载或协同激活。独立资源静核接受，资源正例133/0→235/0→237/0，无非预期失败。
+
+原生Health/Fire最终339/0两方：真实Projectile/GameActor/Health/Fire片段、Harmony生产hook及事务，零/6直接伤害后DOT每tick一次、玩家/房间统计、Refresh首runtime/原effect/owner、自然移除/派生销毁、真实环境窗口及异常恢复通过。普通/beam混合变形/毒/冻/火/眩晕顺序、概率/partial、首发完整动作、延期与重试、致死及自焚后原调用顺序、双目标共享Fire独立runtime和真实私有timer均执行。真实延迟iterator先效果→DOT1.5→独立直伤ACK98.5，未重复状态；client原生活动效果为0。解析地址为注入字典，资源另套验证。
+
+十一原生负控：缺捕获20/12、提前发送20/12，各运行两个普通remote用例；丢延期8/2运行两个延期用例，其余完整339检查：缺owner安装29失败、倒序4、删原生概率门4、错致死门2、丢partial5、环境抢归4、重新判状态死亡2、漏finalizer13。均编译成功、指定失败且无用例异常，独核逐日志接受；主线程复现捕获/环境/倒序。概率负控不是主机重新掷随机。Devolver152/0与旧爆炸24/0两方，Sword31/0主线程；冻结219/0、眩晕272/0、爆炸冻268/0、空响218/0及准入30/0、角标42/0、opcode219/219。独立产品、资源及有限原生测试静核接受。
+
+失败保留：首轮scope/install未整合23/11，集成后118/0、扩展290/0。339/1为夹具误期望Fire两目标timer0.4，原生每目标0.5合1，修断言后339/0。四相邻suite编译成功后因共享桩参数data与真实effectData不同在Harmony安装失败、无summary；修桩后冻结/眩晕/空响过，爆炸冻268/1仅旧compat341断言，改成当前PluginVersion与CompatibilityRevision一致后268/0。无产品新修被这些夹具失败掩盖，所有旧结果保留。
+
+真实资产样本：207毒3DPS/2.5秒/None概率0.5，336红火4/4/Fire；722 green_fire4/120，来自336+407/570/631任一的337协同变形。Chaos569毒5/10、火4/4，两权重2；333协同48毒10/5（beam），598+152协同189火4/4但AffectsPlayers1/None，不套普通枪模板。毒共享实际头顶资源，绿火独立颜色/VFX；普通毒/红火显示仍取既有Goop定义，不冒称本票解决无Goop显示或精确粒子相位。
+
+当前进度：已勾 3/3（本轮 +3），PR待合，仅源码/离线。Health算术、Unity生命周期/显示/Goop端点、资源装载为明确边界，beam遍历/调度有限驱动；共享资源地址不复原原始实例分组/粒子相位/随机序列，Fire计时不直接决定DOT和每actor寿命。未实机、未用WINDOW，N/T不适用，未部署发行。结束的测试生成物已清仅留日志，主最终`etgm-health-final-main-d5b43e2d67ac444e9d2efd9293fcf890`；旧清理BLOCKED不重试。Bleed、Aura/trail/Ioun动态Goop、后续点燃Goop归属及同伴等仍在全量目标。
+
+后续同伴缺口已补完整源证据：狼492不仅缺Wolf5伤害/RED_RIDING上行，还因TargetPlayerBehavior读取空activeEnemies而不选副本，FollowPlayer.DisableInCombat的HasActiveEnemies空表继续跟主人并阻止Seek，近距离直接伤害样例不能代自然接敌。Blue270升级反击同样先调用空表的ApplyActionToNearbyEnemies，单加伤害scope不够；原生100f/真实Owner/冷却和目标资格须保持。远端同伴代理已有禁碰撞/注销物理/移除玩法，不新增重复guard。减益VFX与后续火粒子相位仍是独立待审，不先开无修复PR票。
+
 ## #1435 Gold空响单次原生伤害
 
 基线`f300b4a2`（compat342），源码compat343/wire255；修复PR #1436已合（`3820a8f5`），#1435按源码口径关闭，实机未验，父总表开放。Gold321真实配置50伤害/25半径，旧remote原生10/7后手工50/25，导致外圈少10、内圈两次命中，以及中心距离、含边界、ignoreFrames与原生资格差异。新transpiler仅替换TriggerSilencer内真正DoRadialDamage调用边，接收原生基础值后合并capability伤害/最大半径，调用一次原生径向逻辑。作用域绑定实际silencer实例，保嵌套host值、ForceNoDamage门、原生hitbox严格距离和其它参数；finally恢复。删除旧manual loop、HasGameplay与三个无消费者计数；MakeBlankDealDamage独立控制加成，不额外要求正伤害。
