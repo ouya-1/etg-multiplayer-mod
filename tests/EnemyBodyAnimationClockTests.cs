@@ -169,7 +169,7 @@ namespace EtgMultiplayer
 #endif
     public partial class EtgMultiplayerPlugin
     {
-        private sealed class EnemyState
+        private sealed partial class EnemyState
         {
             public AIActor actor; public tk2dSpriteAnimator animator; public byte clipIndex, frameIndex;
             public bool bodyFrameRewound;

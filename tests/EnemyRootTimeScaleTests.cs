@@ -19,6 +19,14 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        private sealed partial class EnemyState
+        {
+            public bool hasSampleSeq, hasPositionSeq, hasPublishedPosition;
+            public uint positionSeq;
+            public Vector3 publishedPosition;
+            public float positionReceivedAt = -99f;
+        }
+
         private const uint Magic = WireProtocol.Magic;
         private const byte ProtocolRevision = 255;
         private const int MaxPendingEnemyPoses = 128, MaxMissingEnemyIds = 128;
@@ -79,7 +87,7 @@ namespace EtgMultiplayer
             if (deferred)
             {
                 receiver.enemyStates[1] = replica;
-                receiver.AdoptRootPose(1, replica);
+                receiver.ApplyPendingEnemyPoseAfterSpawn(1, replica, replica.actor.gameObject);
             }
             receiver.ApplyEnemyBodyFrame(1, replica, replicaSprite);
             replica.actor.LocalTimeScale = 0.73f;

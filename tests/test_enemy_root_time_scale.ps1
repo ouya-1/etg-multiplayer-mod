@@ -21,6 +21,7 @@ function Block([string]$Text, [string]$Marker) {
 }
 $members = @{
     'EtgMultiplayerMod.cs' = @('BroadcastEnemySnapshotChunk', 'HandleEnemySnap', 'IsEnemySampleNewer',
+        'ApplyEnemySnapSample', 'ApplyPendingEnemyPoseAfterSpawn',
         'GetEnemySample', 'EnemySample', 'EnemySnapshotRecordSize', 'EnemySnapshotChunkSize', 'MsgEnemySnap',
         'EnemySnapFlagFlip', 'EnemySnapFlagHittable', 'EnemySnapFlagVisible', 'EnemySnapFlagGunHidden',
         'EnemySnapFlagHandHidden', 'EnemySnapFlagGone', 'EnemySnapFlagInactive', 'EnemySnapFlagEngaged',
@@ -32,10 +33,32 @@ $members = @{
         'EndClientMeduziIntro','DropMeduziRoot','ApplyMeduziRootFrame')
 }
 $slice = Join-Path $run 'RootPipeline.cs'
-& (Join-Path (Split-Path -Parent $PSScriptRoot) 'tools/extract_product_members.ps1') -Source $SourceDirectory -Out $slice -Members $members
+foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
+    Add-Type -Path (Join-Path $PSHOME $name)
+}
+$declarations = [Collections.Generic.List[string]]::new()
+foreach ($file in ($members.Keys | Sort-Object)) {
+    $text = [IO.File]::ReadAllText((Join-Path $SourceDirectory $file))
+    $syntax = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
+    foreach ($requested in $members[$file]) {
+        $optional = $requested.StartsWith('?')
+        $name = $requested.TrimStart('?')
+        $nodes = @($syntax.DescendantNodes() | Where-Object {
+            if ($_.Parent.Identifier.ValueText -cne 'EtgMultiplayerPlugin') { return $false }
+            if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+                return $_.Declaration.Variables.Identifier.ValueText -ccontains $name
+            }
+            return $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name
+        })
+        if ($optional -and $nodes.Count -eq 0) { continue }
+        if ($nodes.Count -ne 1) { throw "Expected one product member: $file / $name" }
+        $declarations.Add($text.Substring($nodes[0].Span.Start, $nodes[0].Span.Length))
+    }
+}
+[IO.File]::WriteAllText($slice,
+    "using System; using System.Collections.Generic; using UnityEngine; using GameObject = GameSurface;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
+    ($declarations -join "`n") + "`n} }", [Text.UTF8Encoding]::new($false))
 $mod = Get-Content -Raw -LiteralPath (Join-Path $SourceDirectory 'EtgMultiplayerMod.cs')
-$spawn = Block $mod 'private void HandleEnemySpawn(byte[] data)'
-$adoption = Block $spawn 'if (pendingEnemyPoses.TryGetValue(id, out pose))'
 $admission = [regex]::Match($mod, '(?s)case MsgEnemySnap:(.*?)case MsgEnemyRemove:').Groups[1].Value
 $lifecycle = Get-Content -Raw -LiteralPath (Join-Path $SourceDirectory 'EtgMultiplayerEnemyReplicaLifecycle.cs')
 $marker = Block $lifecycle 'internal sealed class NetworkEnemyReplica'
@@ -58,11 +81,6 @@ $marker
 internal static class EnemyChildPlayback { $seek $drift }
 public partial class EtgMultiplayerPlugin {
 $prefix
-private void AdoptRootPose(int id, EnemyState st) {
-    PendingEnemyPose pose;
-    var go = st.actor.gameObject;
-    $adoption
-}
 private static bool CompleteRootPacket(byte[] data) { $admission }
 }}
 "@

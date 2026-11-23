@@ -51,7 +51,8 @@ foreach ($name in @('EnemyState','EnemySample')) {
     $parts += Block $mod "(?m)^        private sealed class $name\s*\{"
 }
 $parts += Block $world '(?m)^        private sealed class PendingEnemyPose\s*\{'
-foreach ($name in @('ApplyEnemyPresence','GetEnemySample','IsEnemySampleNewer','HandleEnemySnap')) {
+foreach ($name in @('ApplyEnemyPresence','GetEnemySample','IsEnemySampleNewer','HandleEnemySnap',
+    'ApplyEnemySnapSample','ApplyPendingEnemyPoseAfterSpawn')) {
     $parts += Block $mod "(?m)^        private (?:static )?\w+ $name\([^)]*\)\s*\{"
 }
 $flags = [regex]::Matches($mod, '(?m)^        private const byte EnemySnap(?:Flag\w+|DefinedFlags)\s*=[^;]+;')
@@ -64,7 +65,6 @@ $gunSource = Get-Content -LiteralPath (Join-Path $project 'src/EtgMultiplayerEne
 $gunType = Block $gunSource '(?m)^    public struct EnemyGunPose\s*\{'
 $encoder = [regex]::Match($mod, '(?s)                bool inactive = !a\.gameObject\.activeInHierarchy;.*?pkt\[off \+ 6\] = .*?;')
 if (-not $encoder.Success) { throw 'Missing actual host encoder.' }
-$pending = Block $mod '(?m)^            if \(pendingEnemyPoses.TryGetValue\(id, out pose\)\)'
 $tick = Block $mod '(?m)^        private void TickEnemyGhosts\(float dt\)'
 if ($tick -notmatch 'if \(st.lastPacket < -50f\) continue;[^\r\n]*\r?\n\s*ApplyEnemyPresence\(st\);') {
     throw 'Tick must repair presence after the first-snapshot guard.'
@@ -85,7 +85,7 @@ $filter = @($combatRoot.DescendantNodes() | Where-Object {
 } | ForEach-Object { '(' + $_.Condition.ToString() + ')' })
 if ($filter.Count -ne $filterConditions.Count) { throw 'Missing actual combat eligibility predicates.' }
 $generated = $template.Replace('/* PRODUCT */', ($parts -join "`n")).
-    Replace('/* ENCODER */', $encoder.Value).Replace('/* PENDING */', "PendingEnemyPose pose;`n" + $pending).
+    Replace('/* ENCODER */', $encoder.Value).
     Replace('/* COMBAT FILTER */', ($filter -join ' || '))
 $generated = $generated.Replace('public sealed class Tests', $gunType + "`npublic sealed class Tests")
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -115,22 +115,22 @@ if (-not $SkipMutations) {
     $mutations = @(
         @('encode','a.IsGone ? EnemySnapFlagGone : 0','0','encoder preserves independent authority bits'),
         @('decode','s.gone = (flags & EnemySnapFlagGone) != 0;','s.gone = false;','live presence round trip'),
-        @('live','st.gone = s.gone;','st.gone = false;','live presence round trip'),
+        @('live','state.gone = sample.gone;','state.gone = false;','live presence round trip'),
         @('pending','pose.gone = s.gone;','pose.gone = false;','pending pose carries gone'),
-        @('adopt','st.gone = pose.gone;','st.gone = false;','late spawn adopts native presence'),
+        @('adopt','state.gone = pose.gone;','state.gone = false;','late spawn adopts native presence'),
         @('apply','state.actor.IsGone = state.gone;','state.actor.IsGone = false;','live presence round trip'),
         @('conflate','state.actor.IsGone = state.gone;','state.actor.IsGone = !state.hittable;','live presence round trip'),
         @('client','!IsClient || state == null','state == null','host state is never overwritten'),
         @('floor','state.floor != myFloor || ','','old floor is never applied'),
         @('unsampled','state.lastPacket < -50f','false','no sample preserves native state'),
-        @('stale','if (!IsEnemySampleNewer(s.seq, st.sampleSeq))','if (false)','stale sample cannot resurrect'),
+        @('stale','if (state.hasSampleSeq && !IsEnemySampleNewer(sample.seq, state.sampleSeq))','if (false)','stale sample cannot resurrect'),
         @('pending-stale','if (!IsEnemySampleNewer(s.seq, pose.seq))','if (false)','pending stale cannot clear gone'),
-        @('spawn-apply','ApplyEnemyPresence(st);','/* omitted */','late spawn adopts native presence'),
+        @('spawn-apply','                ApplyEnemyPresence(state);','','late spawn adopts native presence'),
         @('inactive-encode','inactive ? EnemySnapFlagInactive : 0','0','inactive authority is not published as active'),
         @('inactive-decode','s.inactive = (flags & EnemySnapFlagInactive) != 0;','s.inactive = false;','live activity round trip'),
-        @('inactive-live','st.inactive = s.inactive;','st.inactive = false;','live activity round trip'),
+        @('inactive-live','state.inactive = sample.inactive;','state.inactive = false;','live activity round trip'),
         @('inactive-pending','pose.inactive = s.inactive;','pose.inactive = false;','pending carries activity'),
-        @('inactive-adopt','st.inactive = pose.inactive;','st.inactive = false;','pending spawn adopts inactivity'),
+        @('inactive-adopt','state.inactive = pose.inactive;','state.inactive = false;','pending spawn adopts inactivity'),
         @('inactive-apply','body.SetActive(!state.inactive);','body.SetActive(true);','live activity round trip'),
         @('inactive-hittable','bool hittable = !inactive &&','bool hittable =','encoder preserves independent authority bits'),
         @('inactive-hierarchy','bool inactive = !a.gameObject.activeInHierarchy;','bool inactive = !a.gameObject.activeSelf;','inactive parent is authoritative'),

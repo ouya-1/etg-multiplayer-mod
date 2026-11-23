@@ -1,5 +1,6 @@
 #requires -Version 7.0
-param([string]$OutputDirectory, [string]$BaselineRevision = '4af56f5e')
+param([string]$OutputDirectory, [string]$BaselineRevision = '4af56f5e',
+    [ValidateSet('Historical', 'OwnerlessShooter')][string]$BaselineProfile = 'Historical')
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
@@ -17,7 +18,7 @@ $null = New-Item -ItemType Directory -Path $run
 $runOwner = (Get-Acl -LiteralPath $run).Owner
 $generated = [Collections.Generic.List[string]]::new()
 $result = [ordered]@{
-    issue = 1015; status = 'incomplete'; baseline = $BaselineRevision; nativeExecution = $false; runs = @()
+    issue = 1015; status = 'incomplete'; baseline = $BaselineRevision; baselineProfile = $BaselineProfile; nativeExecution = $false; runs = @()
     boundary = 'Actual player/enemy/Beholster capture, registration, both resolvers, resource keys/cache insertion and hits, mesh capture/resolution, model selection and casing selector. Unity/resource database, reflection/lifecycle hooks, physics sampling, transport/birth groups, boss admission and coroutine scheduling are fixtures. No native execution or pixel acceptance.'
 }
 function Read-Source([string]$Relative, [string]$Revision) {
@@ -46,7 +47,7 @@ try {
     }
     $controls = @('candidate')
     if ($BaselineRevision) { $controls += 'baseline' }
-    $ownerlessControl = $BaselineRevision -and (git -C $project rev-parse --short=8 $BaselineRevision) -eq 'a101ab4f'
+    $ownerlessControl = $BaselineProfile -eq 'OwnerlessShooter'
     foreach ($control in $controls) {
         $revision = if ($control -eq 'baseline') { $BaselineRevision } else { '' }
         $members = [Collections.Generic.List[string]]::new()

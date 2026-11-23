@@ -85,14 +85,16 @@ $pending = Get-Block $world 'private sealed class PendingEnemyPose'
 $visibility = Get-Block $mod 'private static void ApplyEnemyVisibility(EnemyState state)'
 $sampleType = Get-Block $mod 'private sealed class EnemySample'
 $sampleType = $sampleType.Replace('private sealed class EnemySample', 'public sealed class EnemySample')
+$stateType = (Get-Block $mod 'private sealed class EnemyState').Replace('private sealed class EnemyState', 'public sealed class EnemyState')
+$applySample = Get-Block $mod 'private bool ApplyEnemySnapSample('
+$applyPending = Get-Block $mod 'private bool ApplyPendingEnemyPoseAfterSpawn('
+$isNewer = Get-Block $mod 'private static bool IsEnemySampleNewer('
 $spawnHeight = Get-Line $mod 'st.bodyHeight = st.actor.sprite != null ? st.actor.sprite.HeightOffGround : 0f;'
-$poseHeight = Get-Line $mod 'pose.height = s.height;'
-$adoptHeight = Get-Line $mod 'st.bodyHeight = pose.height;'
-$liveHeight = Get-Line $mod 'st.bodyHeight = s.height;'
 
 $source = @"
 using System;
 using System.Collections.Generic;
+using GameObject = EtgMultiplayer.GameSurface;
 namespace EtgMultiplayer
 {
     public static class WireProtocol
@@ -117,11 +119,19 @@ namespace EtgMultiplayer
     public sealed class RendererState { public bool enabled = true; }
     public sealed class GameSurface
     {
+        public Transform transform = new Transform();
         public bool activeInHierarchy = true;
         public T GetComponent<T>() where T : class { return null; }
         public T GetComponentInChildren<T>() where T : class { return null; }
     }
     public sealed class Transform { public Vector3 position; }
+    public sealed class AIBeamShooter { }
+    public sealed class NetworkEnemyReplica { public bool engaged; }
+    public sealed class PositionSampleHistory
+    {
+        public PositionSampleHistory(float interval) { }
+        public void Add(float horizontal, float vertical, float received, uint sequence) { }
+    }
     public sealed class RigidbodyState
     {
         public bool enabled = true;
@@ -171,16 +181,16 @@ $sampleType
         private const int MaxMissingEnemyIds = 64;
 $flags
 $constants
-        public sealed class EnemyState
-        {
-            public AIActor actor = new AIActor();
-            public float bodyHeight;
-            public float clipFps;
-            public bool visible = true;
-            public uint sampleSeq;
-        }
+$stateType
 $pending
         private long snapUndefinedFlagCount;
+        private int snapRxCount, snapInvalidCount, enemyPoseRejects, enemyMissingClears,
+            enemyStaleRejects, unseenSnapWarnings;
+        private bool listenFailed;
+        private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        private readonly Dictionary<int, PendingEnemyPose> pendingEnemyPoses = new Dictionary<int, PendingEnemyPose>();
+        private readonly Dictionary<int, object> pendingEnemySpawns = new Dictionary<int, object>();
+        private readonly HashSet<int> missingEnemyIds = new HashSet<int>();
         private readonly List<EnemySample> enemySamplePool = new List<EnemySample>();
         private readonly List<KeyValuePair<int, EnemyState>> snapshotActors =
             new List<KeyValuePair<int, EnemyState>>();
@@ -193,7 +203,19 @@ $pending
             return new EnemyGunPose();
         }
         private void BroadcastWorldPacket(byte[] packet) { capturedPacket = packet; }
+        private float SampleArrivalTime() { return Time.unscaledTime; }
+        private bool IsEnemyTombstoned(int id) { return false; }
+        private void ProfileEntityRecords(int count) { }
+        private void ProfileInvalidPacket(byte message) { }
+        private void ProfileMergedSample() { }
+        private void ProfileStaleSample(int count) { }
+        private void LogBoth(string message) { }
+        private void ApplyEnemyPresence(EnemyState state) { }
 $encoder
+$handle
+$isNewer
+$applySample
+$applyPending
         public void AddSnapshotActor(int id, float height, float fps = 10f)
         {
             AIActor actor = new AIActor();
@@ -251,25 +273,28 @@ $complete
 $spawnHeight
             return st;
         }
-        public EnemyState AdoptPendingForTest(EnemySample sample)
+        public EnemyState QueuePendingForTest(byte[] packet)
         {
-            EnemySample s = sample;
-            PendingEnemyPose pose = new PendingEnemyPose();
-$poseHeight
-$(Get-Line $mod 'pose.clipFps = s.clipFps;')
-            EnemyState st = new EnemyState();
-$adoptHeight
-$(Get-Line $mod 'st.clipFps = pose.clipFps;')
-            return st;
+            HandleEnemySnap(packet);
+            EnemyState state = new EnemyState { actor = new AIActor(), replica = new NetworkEnemyReplica() };
+            enemyStates.Add(BitConverter.ToUInt16(packet, 8), state);
+            return state;
+        }
+        public float PendingHeightForTest(int id) { return pendingEnemyPoses[id].height; }
+        public EnemyState AdoptPendingForTest(int id)
+        {
+            EnemyState state = enemyStates[id];
+            if (!ApplyPendingEnemyPoseAfterSpawn(id, state, state.actor.gameObject))
+                throw new Exception("Pending sample was not applied");
+            return state;
         }
         public EnemyState ApplyLiveForTest(EnemySample sample)
         {
-            EnemyState st = new EnemyState();
-            EnemySample s = sample;
-$liveHeight
-$(Get-Line $mod 'st.clipFps = s.clipFps;')
-            ApplyEnemyVisibility(st);
-            return st;
+            EnemyState state = new EnemyState { actor = new AIActor(), replica = new NetworkEnemyReplica() };
+            if (!ApplyEnemySnapSample(state, sample, Time.unscaledTime))
+                throw new Exception("Live sample was not applied");
+            ApplyEnemyVisibility(state);
+            return state;
         }
 $visibility
         public void ApplyVisibilityForTest(EnemyState state) { ApplyEnemyVisibility(state); }
