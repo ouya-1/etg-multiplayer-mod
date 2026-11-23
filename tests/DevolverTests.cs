@@ -88,7 +88,7 @@ public class BraveBehaviour : MonoBehaviour
 public sealed class BehaviorSpeculator : UnityEngine.Object
 {
     public void InterruptAndDisable() { }
-    public void Stun(float duration) { }
+    public void Stun(float duration, bool createVFX = true) { }
 }
 public class GameActor : BraveBehaviour
 {

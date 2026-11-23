@@ -65,6 +65,12 @@ namespace UnityEngine
         public float r, g, b, a;
         public Color(float red, float green, float blue, float alpha) { r = red; g = green; b = blue; a = alpha; }
         public static Color white { get { return new Color(1, 1, 1, 1); } }
+        public static Color Lerp(Color first, Color second, float amount)
+        {
+            amount = Math.Max(0, Math.Min(1, amount));
+            return new Color(first.r + (second.r - first.r) * amount, first.g + (second.g - first.g) * amount,
+                first.b + (second.b - first.b) * amount, first.a + (second.a - first.a) * amount);
+        }
     }
     public struct Vector2
     {
@@ -98,11 +104,20 @@ namespace UnityEngine
     public sealed class Material
     {
         private Color tint = new Color(1, 1, 1, 0);
+        private readonly HashSet<string> keywords = new HashSet<string>();
+        public bool IsKeywordEnabled(string name) { return keywords.Contains(name); }
+        public void EnableKeyword(string name) { keywords.Add(name); }
+        public void DisableKeyword(string name) { keywords.Remove(name); }
         public bool HasProperty(string name) { return name == "_OverrideColor"; }
         public Color GetColor(string name) { return tint; }
         public void SetColor(string name, Color value) { tint = value; }
     }
-    public sealed class Renderer { public readonly Material material = new Material(); }
+    public sealed class Renderer
+    {
+        public readonly Material material = new Material();
+        public Material sharedMaterial { get { return material; } }
+        public bool enabled = true;
+    }
 }
 
 namespace HarmonyLib
@@ -141,6 +156,9 @@ namespace HarmonyLib
 
 public static class BraveExtensions
 {
+    public static Vector2 XY(this Vector3 value) { return new Vector2(value.x, value.y); }
+    public static Vector2 Quantize(this Vector2 value, float step)
+    { return new Vector2((float)Math.Round(value.x / step) * step, (float)Math.Round(value.y / step) * step); }
     public static Vector3 ToVector3ZUp(this Vector2 value, float depth = 0) { return new Vector3(value.x, value.y, depth); }
     public static Vector2 WithX(this Vector2 value, float horizontal) { return new Vector2(horizontal, value.y); }
     public static Vector3 WithY(this Vector3 value, float vertical) { return new Vector3(value.x, vertical, value.z); }
@@ -157,7 +175,14 @@ public class tk2dBaseSprite : Component
     public Vector2 WorldTopCenter { get { return new Vector2(transform.position.x, transform.position.y) + topOffset; } }
     public Bounds GetBounds() { return new Bounds { min = new Vector3(0, 0, 0), max = new Vector3(1, 1, 0) }; }
     public void AttachRenderer(tk2dBaseSprite sprite) { attachedRenderers++; }
+    public void UpdateZDepth() { }
 }
+public sealed class tk2dSprite : tk2dBaseSprite { public tk2dSprite(GameObject owner) : base(owner) { } }
+public static class SpriteOutlineManager
+{
+    public static tk2dSprite[] GetOutlineSprites(tk2dBaseSprite sprite) { return new tk2dSprite[0]; }
+}
+public static class BraveTime { public static float DeltaTime = 1f / 60f; }
 public sealed class tk2dSpriteAnimator : Component { public tk2dSpriteAnimator(GameObject owner) { gameObject = owner; } }
 public class GameActor : Component
 {
@@ -166,6 +191,7 @@ public class GameActor : Component
     public tk2dBaseSprite sprite;
     public HealthHaver healthHaver;
     public BehaviorSpeculator behaviorSpeculator;
+    public bool IsGone, OverrideColorOverridden;
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public readonly List<GameObject> effects = new List<GameObject>();
     public GameActor()
@@ -223,6 +249,9 @@ public sealed class BehaviorSpeculator
 public sealed class HealthHaver
 {
     public readonly GameActor gameActor;
+    public SpeculativeRigidbody specRigidbody { get { return gameActor.specRigidbody; } }
+    public readonly List<tk2dBaseSprite> bodySprites = new List<tk2dBaseSprite>();
+    public readonly Dictionary<PixelCollider, tk2dBaseSprite> m_independentDamageFlashers = new Dictionary<PixelCollider, tk2dBaseSprite>();
     public bool IsDead, IsBoss, IsSubboss;
     public bool IsVulnerable = true;
     public int damageCalls;
@@ -237,10 +266,13 @@ public sealed class PixelCollider
     public enum PixelColliderGeneration { Manual, Automatic }
     public PixelColliderGeneration ColliderGenerationMode;
     public Vector2 UnitBottomLeft = new Vector2(0, 0), UnitTopRight = new Vector2(1, 1), UnitDimensions = new Vector2(1, 1);
+    public Vector2 UnitBottomCenter { get { return new Vector2((UnitBottomLeft.x + UnitTopRight.x) / 2, UnitBottomLeft.y); } }
+    public Vector2 UnitTopCenter { get { return new Vector2((UnitBottomLeft.x + UnitTopRight.x) / 2, UnitTopRight.y); } }
 }
 public sealed class SpeculativeRigidbody
 {
     public PixelCollider HitboxPixelCollider = new PixelCollider();
+    public readonly List<PixelCollider> PixelColliders = new List<PixelCollider>();
     public PixelCollider GetPixelCollider(ColliderType type) { return null; }
 }
 public sealed class Projectile { public GameActorFireEffect fireEffect; }
@@ -277,12 +309,12 @@ namespace EtgMultiplayer
 {
     public static class EnemyDeathProfiles { public const byte StatusPoisoned = 4, StatusBurning = 2, StatusFrozen = 1; }
     public struct EnemyDeathDescriptor { }
-    public static class CompanionAdmission { public const byte DeathFlagsSilentRetire = 0x10; }
+    public static class CompanionAdmission { public const byte DeathFlagsSilentRetire = 0x10, DeathFlagsDisplacerImage = 0x08; }
     public partial class EtgMultiplayerPlugin
     {
         public static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, hosting, HasManualPeer;
-        private sealed class EnemyState { public AIActor actor; public string guid = "gun-nut"; public Vector3 net; public float lastPacket = -99; public ushort wireId; }
+        private sealed class EnemyState { public AIActor actor; public string guid = "gun-nut"; public Vector3 net; public float lastPacket = -99; public ushort wireId; public bool displacerImage; }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private readonly Dictionary<int, object> remotePlayers = new Dictionary<int, object>();
         private readonly List<GoopDefinition> goopDefinitions = new List<GoopDefinition>();
@@ -343,12 +375,15 @@ namespace EtgMultiplayer
             if (actor != null) client.enemyStates[id] = new EnemyState { actor = actor };
             return client;
         }
-        private static byte[] Record(int id, byte flags, byte sequence)
+        private static uint recordSequence = 100;
+        private static byte[] Record(int id, byte flags, byte flashSequence)
         {
-            byte[] data = new byte[16]; Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, data, 0, 4);
+            byte[] data = new byte[24]; Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, data, 0, 4);
             data[4] = 0x8B; data[6] = 1; data[7] = WireProtocol.Revision;
             Array.Copy(BitConverter.GetBytes((ushort)id), 0, data, 8, 2);
-            data[10] = flags; data[11] = 80; data[12] = 150; data[13] = 220; data[14] = 255; data[15] = sequence;
+            data[10] = flags; data[11] = 80; data[12] = 150; data[13] = 220; data[14] = 255; data[15] = flashSequence;
+            ProjectileWire.WriteUInt32(data, 16, ++recordSequence);
+            ProjectileWire.WriteUInt32(data, 20, unchecked((uint)-1));
             return data;
         }
         private static byte[] Removal(int id, byte flags)
@@ -389,19 +424,20 @@ namespace EtgMultiplayer
             Check((flags & 0x30) == 0x30, "stun ring does not conceal other sourced tint");
             host.TickEnemyStatus(1);
             byte[] packet = host.sent[0];
-            Check(packet.Length == 16 && packet[6] == 1, "unchanged eight-byte record size");
+            Check(packet.Length == 24 && packet[6] == 1, "current sixteen-byte status record size");
             Check(packet[4] == 0x8B && BitConverter.ToUInt16(packet, 8) == 0 && (packet[10] & 0x20) != 0,
                 "actual sender carries ring for legitimate enemy zero");
-            Check(packet[7] == WireProtocol.Revision && PluginVersion == "0." + WireProtocol.Revision + ".0",
+            Check(packet[7] == WireProtocol.Revision && PluginVersion == "0." + WireProtocol.CompatibilityRevision + ".0",
                 "new semantics use the integrated protocol and matching version");
             Check(AdmitStatusPacket(packet) && WireProtocol.ScopeOf(0x8B) == WireProtocol.ScopeFloor, "actual status admission branch and protocol scope accept current packet");
             byte[] legacy = (byte[])packet.Clone(); legacy[7] = 151;
             Check(!AdmitStatusPacket(legacy), "actual admission branch refuses mixed old protocol");
-            Check(!AdmitStatusPacket(new byte[15]), "truncated packet is rejected before actor effects");
-            byte[] oversized = new byte[8 + 61 * 8]; Array.Copy(packet, oversized, packet.Length); oversized[6] = 61;
+            byte[] truncated = new byte[23]; Array.Copy(packet, truncated, truncated.Length);
+            Check(!AdmitStatusPacket(truncated), "truncated packet is rejected before actor effects");
+            byte[] oversized = new byte[8 + 61 * 16]; Array.Copy(packet, oversized, packet.Length); oversized[6] = 61;
             Check(!AdmitStatusPacket(oversized), "existing sixty-record admission ceiling remains");
-            int sentBefore = host.sent.Count; host.TickEnemyStatus(1);
-            Check(host.sent.Count == sentBefore, "unchanged ring and tint do not resend forever");
+            int sentBefore = host.sent.Count; host.TickEnemyStatus(0.1f);
+            Check(host.sent.Count == sentBefore, "unchanged ring and tint do not resend before refresh interval");
             AIActor replica = new AIActor(); EtgMultiplayerPlugin client = Client(0, replica);
             Deliver(client, packet); GameObject displayed = Ring(replica);
             Check(displayed != null && Rings(replica).Count == 1, "client receives and creates one authoritative ring");
@@ -493,7 +529,8 @@ namespace EtgMultiplayer
             deferred.enemyStates[7] = new EnemyState { actor = expired }; deferred.ApplyPendingEnemyStatus(7, expired);
             Check(Rings(expired).Count == 0 && !deferred.enemyStatusPending.ContainsKey(7), "expired pending ring cannot spawn at late definition");
             Deliver(deferred, Record(5, 0x20, 255)); int flashBefore = (int)deferred.enemyStatusFlashStarted;
-            Deliver(deferred, Record(5, 0x20, 0)); Deliver(deferred, Record(5, 0x20, 0));
+            byte[] wrappedFlash = Record(5, 0x20, 0);
+            Deliver(deferred, wrappedFlash); Deliver(deferred, wrappedFlash);
             Check(deferred.enemyStatusFlashStarted == flashBefore + 1 && Rings(late).Count == 1, "existing flash wrap and duplicate behavior survive with ring");
             AIActor poison = new AIActor(); EtgMultiplayerPlugin coexist = Client(8, poison);
             coexist.goopDefinitions.Add(new GoopDefinition { HealthModifierEffect = new GameActorEffect { effectIdentifier = "poison", OverheadVFX = new GameObject("VFX_Poison_Status") } });

@@ -70,7 +70,7 @@ try {
     Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
     $combat = Product 'EtgMultiplayerCombat.cs'
     $devolver = Product 'EtgMultiplayerDevolver.cs'
-    $result.boundary += ' Freeze hit dependencies are non-applicable stubs; no freeze authority or 0x2C-0x2F packet coverage.'
+    $result.boundary += ' Freeze and stun hit dependencies and installers are non-applicable stubs; BehaviorSpeculator.Stun(float,bool) is a signature-only boundary. No freeze/stun authority, kind-3 action or 0x2C-0x2F packet coverage.'
     $expected = ''
     switch ($NegativeControl) {
         'missing-install' {
