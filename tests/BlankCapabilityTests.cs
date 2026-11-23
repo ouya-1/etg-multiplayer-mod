@@ -119,6 +119,7 @@ public partial class HealthHaver
     { m_damageCap = damageCap; m_bossDpsCap = bossDpsCap; m_recentBossDps = recentDps; }
     public float GoldRecentDps { get { return m_recentBossDps; } }
 }
+public sealed partial class DamageCall { public bool ignoreFrames, ignoreCaps; }
 public partial class Exploder
 {
     private static bool IsPlayerBlockedByWall(PlayerController player, Vector3 position) { return false; }
@@ -340,7 +341,7 @@ namespace EtgMultiplayer
         {
             actor.specRigidbody.UnitCenter = point;
             actor.specRigidbody.HitboxPixelCollider.UnitCenter = point;
-            actor.specRigidbody.HitboxPixelCollider.UnitBottomLeft = point;
+            actor.specRigidbody.HitboxPixelCollider.UnitBottomLeft = point - actor.specRigidbody.HitboxPixelCollider.UnitDimensions / 2;
             actor.transform.position = point;
         }
         private static AIActor BlankTarget(Pair pair, int id, Vector2 point, RoomHandler room)
@@ -549,7 +550,14 @@ namespace EtgMultiplayer
                 GameManager.Instance.PrimaryPlayer = user;
                 user.ForceBlank(breaksWalls: false);
             }
-            else ExecuteRequestedBlank(pair, packet);
+            else
+            {
+                pair.host.HandleBlankUsed(packet, pair.peer.handle);
+                pair.host.HandleBlankUsed(packet, pair.peer.handle);
+                Check(pair.host.pendingBlankReplays.Count == 1 && pair.authority.healthHaver.calls.Count == 0 && outer.healthHaver.calls.Count == 0,
+                    "Gold queued retry preserves single deferred transaction without damage");
+                pair.host.TickDeferredBlanks();
+            }
             Check(pair.authority.healthHaver.calls.Count == 1 && pair.authority.healthHaver.calls[0].damage == 60 &&
                 pair.authority.healthHaver.calls[0].source == "#EXPLOSION" && pair.authority.healthHaver.currentHealth == 140,
                 "Gold center receives one native60 " + hostLocal);
@@ -564,6 +572,10 @@ namespace EtgMultiplayer
                 "Gold actual native radial edge preserves flags and merged parameters " + hostLocal);
             Check(string.Join(",", goldWorldEvents.ToArray()) == "status,knockback,damage",
                 "Gold native status precedes knockback and one radial damage " + hostLocal);
+            Check(pair.authority.healthHaver.calls.Count == 1 && outer.healthHaver.calls.Count == 1 &&
+                !pair.authority.healthHaver.calls[0].ignoreFrames && !pair.authority.healthHaver.calls[0].ignoreCaps &&
+                !outer.healthHaver.calls[0].ignoreFrames && !outer.healthHaver.calls[0].ignoreCaps,
+                "Gold final HealthHaver call preserves both ignore flags false " + hostLocal);
             if (!hostLocal)
             {
                 ExecuteRequestedBlank(pair, packet);
@@ -604,13 +616,14 @@ namespace EtgMultiplayer
             PlayerController user = GameManager.Instance.PrimaryPlayer;
             byte[] packet = hostLocal ? null : RequestBlank(pair);
             HostBlankWorld(pair);
-            AIActor exact = BlankTarget(pair, 1, new Vector2(25, 0), pair.authority.parentRoom);
+            AIActor exact = BlankTarget(pair, 1, new Vector2(25.5f, 0), pair.authority.parentRoom);
             AIActor inside = BlankTarget(pair, 2, new Vector2(24.99f, 0), pair.authority.parentRoom);
             AIActor edge = BlankTarget(pair, 3, new Vector2(26, 0), pair.authority.parentRoom);
             edge.specRigidbody.HitboxPixelCollider.UnitBottomLeft = new Vector2(24, -1);
             edge.specRigidbody.HitboxPixelCollider.UnitDimensions = new Vector2(4, 2);
             AIActor outside = BlankTarget(pair, 4, new Vector2(26, 0), pair.authority.parentRoom);
             outside.specRigidbody.HitboxPixelCollider.UnitBottomLeft = new Vector2(25, -1);
+            outside.specRigidbody.HitboxPixelCollider.UnitDimensions = new Vector2(2, 2);
             if (hostLocal) { GameManager.Instance.PrimaryPlayer = user; user.ForceBlank(breaksWalls: false); }
             else ExecuteRequestedBlank(pair, packet);
             Check(exact.healthHaver.calls.Count == 0 && outside.healthHaver.calls.Count == 0,
@@ -618,6 +631,9 @@ namespace EtgMultiplayer
             Check(inside.healthHaver.calls.Count == 1 && inside.healthHaver.calls[0].damage == 60 &&
                 edge.healthHaver.calls.Count == 1 && edge.healthHaver.calls[0].damage == 60,
                 "Gold native rectangle edge inside25 wins over center outside25 " + hostLocal);
+            Check(edge.specRigidbody.UnitCenter.x == 26 && edge.specRigidbody.HitboxPixelCollider.UnitBottomLeft.x == 24 &&
+                edge.specRigidbody.HitboxPixelCollider.UnitDimensions.x == 4 && exact.specRigidbody.HitboxPixelCollider.UnitBottomLeft.x == 25,
+                "Gold geometry uses consistent distinct center bottomLeft and dimensions " + hostLocal);
         }
         private static void GoldTargetEligibility(bool hostLocal)
         {
@@ -654,11 +670,34 @@ namespace EtgMultiplayer
             Check(pair.authority.healthHaver.calls.Count == 1 && pair.authority.healthHaver.calls[0].damage == 110 &&
                 pair.authority.healthHaver.currentHealth == 160,
                 "Gold combined110 passes through real per-hit cap once " + hostLocal);
+            Check(!pair.authority.healthHaver.calls[0].ignoreFrames && !pair.authority.healthHaver.calls[0].ignoreCaps &&
+                !boss.healthHaver.calls[0].ignoreFrames && !boss.healthHaver.calls[0].ignoreCaps,
+                "Gold caps receive actual final invocation flags " + hostLocal);
             Check(boss.healthHaver.calls.Count == 1 && boss.healthHaver.calls[0].damage == 110 &&
                 boss.healthHaver.currentHealth == 90 && boss.healthHaver.GoldRecentDps == 60,
                 "Gold real boss DPS cap and recent damage accounting retained " + hostLocal);
             Check(pair.host.GetRunStats(hostLocal ? 0 : 1).damageDealt == 50 && pair.host.RoomLedgerFor("fixture-room").damage == 50,
                 "Gold stats report actual capped health loss " + hostLocal);
+        }
+        private static void GoldHealthFlagBranches()
+        {
+            Pair pair = BlankPair(); HostBlankWorld(pair);
+            AIActor ignoreFrames = BlankTarget(pair, 1, Vector2.zero, pair.authority.parentRoom);
+            ignoreFrames.healthHaver.ConfigureGoldCaps(5, -1, 0);
+            ignoreFrames.healthHaver.spriteAnimator.invulnerable = true;
+            ignoreFrames.healthHaver.ApplyDamage(60, Vector2.zero, "native-health-boundary", ignoreInvulnerabilityFrames: true);
+            Check(ignoreFrames.healthHaver.currentHealth == 40 && ignoreFrames.healthHaver.calls[0].ignoreFrames && !ignoreFrames.healthHaver.calls[0].ignoreCaps,
+                "extracted native ignoreFrames bypasses animation iframe and cap");
+            AIActor ignoreCaps = BlankTarget(pair, 2, Vector2.zero, pair.authority.parentRoom);
+            ignoreCaps.healthHaver.ConfigureGoldCaps(5, -1, 0);
+            ignoreCaps.healthHaver.ApplyDamage(60, Vector2.zero, "native-health-boundary", ignoreDamageCaps: true);
+            Check(ignoreCaps.healthHaver.currentHealth == 40 && !ignoreCaps.healthHaver.calls[0].ignoreFrames && ignoreCaps.healthHaver.calls[0].ignoreCaps,
+                "extracted native ignoreCaps bypasses cap independently");
+            AIActor vulnerableFalse = BlankTarget(pair, 3, Vector2.zero, pair.authority.parentRoom);
+            vulnerableFalse.healthHaver.IsVulnerable = false;
+            vulnerableFalse.healthHaver.ApplyDamage(60, Vector2.zero, "native-health-boundary", ignoreInvulnerabilityFrames: true);
+            Check(vulnerableFalse.healthHaver.currentHealth == 100,
+                "extracted native ignoreFrames still respects vulnerable false");
         }
         private static void GoldNoDamage(bool hostLocal)
         {
@@ -804,6 +843,7 @@ namespace EtgMultiplayer
                 Case("Gold nested context " + current, delegate { GoldNestedScope(current); });
             }
             Case("Gold native exception scope", GoldExceptionScope);
+            Case("Gold native health flag branches", GoldHealthFlagBranches);
             Case("322 native transaction", delegate { BlankTransaction(322); });
             Case("344 native transaction", delegate { BlankTransaction(344); });
             Case("duplicate 322", BlankDuplicates);
