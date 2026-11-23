@@ -14,7 +14,7 @@ param(
     [ValidateSet('none','missing-freeze-transpiler','missing-finalizer','early-send','missing-deferred',
         'wrong-radius','lost-amount','wrong-gone','wrong-lethal','lost-thaw-owner','after-only','lost-host-owner','zero-apply')]
     [string]$ExplosionNegativeControl = 'none',
-    [ValidateSet('none','missing-additional','missing-force','lost-owner','duplicate-effects')]
+    [ValidateSet('none','missing-additional','missing-force','lost-owner','missing-owner-scope','duplicate-effects')]
     [string]$BlankNegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -489,14 +489,21 @@ try {
                 $blank = Mutate $blank '140f * (capability != null ? capability.forceMultiplier : 1f)' '140f'
                 $expected = 'FAIL duplicate 322 force25 follows native distance attenuation once'
             }
+            'missing-owner-scope' {
+                $blank = Mutate $blank 'applyingFreezeHitSlot = pending.slot;' ''
+                $blank = Mutate $blank 'plugin.applyingFreezeHitSlot = 0;' ''
+                $expected = 'FAIL blank direct and natural thaw retain owner and room False'
+            }
             'duplicate-effects' {
-                $blank = Mutate $blank 'blankRequestsDuplicate++;' @'
+                $request = (Members $blank 'EtgMultiplayerPlugin' @('HandleBlankUsed')) -join "`n"
+                $mutatedRequest = Mutate $request 'blankRequestsDuplicate++;' @'
 blankRequestsDuplicate++;
 if (decision.State == TxnState.Executed)
     ExecuteBlankEffect(new Vector2(x, y), radius, timeAtMaxRadius,
         (packet[6] & BlankFlagSilent) != 0, (packet[6] & BlankFlagBreaksWalls) != 0,
         (packet[6] & BlankFlagBreaksObjects) != 0, true, ReadBlankCapability(packet, connection.assignedSlot));
 '@
+                $blank = Mutate $blank $request $mutatedRequest
                 $expected = 'FAIL completed retry never rerolls freeze 0.49'
             }
         }
@@ -538,7 +545,7 @@ if (decision.State == TxnState.Executed)
         } | ForEach-Object ToFullString)
         $sources += Generated 'BlankActorBoundary.cs' ('using System; using System.Collections.Generic; using UnityEngine;' + ($outside -join "`n"))
         $sources += Join-Path $PSScriptRoot 'BlankCapabilityTests.cs'
-        $result.boundary = 'Complete native SilencerInstance.TriggerSilencer/ProcessBlankModificationItemAdditionalEffects, PlayerController.ForceBlank, Exploder.DoRadialDamage/DoRadialKnockback, geometry and Vector2.ToIntVector2; real Harmony Blank installer/private delegate, production Emit/HandleBlankUsed/TickDeferredBlanks/ExecuteHostBlank/profile/ACK and reliable ledger. Shared native Freeze application/EffectTick/IsFinished/OnEffectRemoved, BehaviorSpeculator.Stun/Interrupt/EndContinuousBehavior, ExplodeInRadius.EndContinuousUpdate and production Combat damage/room attribution. Pickup DB values are configured resource boundaries; 325 fire/poison internals are sinks and their DOT attribution is not tested. Coordinate-to-room registry, health arithmetic, physical knockback, empty FreezeCrystals, VFX and HandleSilence display coroutines are boundaries. Native client room excludes network replicas but includes legitimate local actors. No Unity/Steam/game execution; no visual or scheduler acceptance.'
+        $result.boundary = 'Complete native SilencerInstance.TriggerSilencer/ProcessBlankModificationItemAdditionalEffects, PlayerController.ForceBlank, Exploder.DoRadialDamage/DoRadialKnockback, geometry and Vector2.ToIntVector2; real Harmony Blank installer/private delegate, production Emit/HandleBlankUsed/TickDeferredBlanks/ExecuteHostBlank/profile/ACK and reliable ledger. Shared native Freeze application/EffectTick/IsFinished/OnEffectRemoved, BehaviorSpeculator.Stun/Interrupt/EndContinuousBehavior, ExplodeInRadius.EndContinuousUpdate and production Combat damage/room attribution. Pickup DB values are configured resource boundaries; 325 fire/poison internals are sinks and their DOT attribution is not tested. Coordinate-to-room registry, health arithmetic, physical knockback, empty FreezeCrystals, VFX and HandleSilence display coroutines are boundaries. Health death does not deregister active-room/global lists, so live-list removal and skipped-enemy iteration are not validated. Native client room excludes network replicas but includes legitimate local actors. No Unity/Steam/game execution; no visual or scheduler acceptance.'
     }
     $references = [Collections.Generic.List[Microsoft.CodeAnalysis.MetadataReference]]::new()
     foreach ($name in @('mscorlib.dll','System.dll','System.Core.dll')) { $references.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile((Join-Path $framework $name))) }
