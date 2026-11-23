@@ -2,9 +2,9 @@
 
 ## #1435 Gold空响单次原生伤害
 
-基线`f300b4a2`（compat342），候选compat343/wire255，修复PR #1436进行中。Gold321真实配置50伤害/25半径，旧remote原生10/7后手工50/25，导致外圈少10、内圈两次命中，以及中心距离、含边界、ignoreFrames与原生资格差异。新transpiler仅替换TriggerSilencer内真正DoRadialDamage调用边，接收原生基础值后合并capability伤害/最大半径，调用一次原生径向逻辑。作用域绑定实际silencer实例，保嵌套host值、ForceNoDamage门、原生hitbox严格距离和其它参数；finally恢复。删除旧manual loop、HasGameplay与三个无消费者计数；MakeBlankDealDamage独立控制加成，不额外要求正伤害。
+基线`f300b4a2`（compat342），源码compat343/wire255；修复PR #1436已合（`3820a8f5`），#1435按源码口径关闭，实机未验，父总表开放。Gold321真实配置50伤害/25半径，旧remote原生10/7后手工50/25，导致外圈少10、内圈两次命中，以及中心距离、含边界、ignoreFrames与原生资格差异。新transpiler仅替换TriggerSilencer内真正DoRadialDamage调用边，接收原生基础值后合并capability伤害/最大半径，调用一次原生径向逻辑。作用域绑定实际silencer实例，保嵌套host值、ForceNoDamage门、原生hitbox严格距离和其它参数；finally恢复。删除旧manual loop、HasGameplay与三个无消费者计数；MakeBlankDealDamage独立控制加成，不额外要求正伤害。
 
-完整558源/63PNG/18引用编译0错误101警告；profile26/0两方通过，新正伤害过滤负控26项2失败，另四负控分别12/1/7/13失败。ACK11/0、旧caller97/0、reconnect19/0、wire22/0两方过，准入30/0、角标42/0、opcode219/219，最终共享runner冻结219/0、眩晕272/0。产品和有限测试独立静核无阻断，静核不代动态执行。当前进度：已勾 3/3（本轮 +3），仅源码/离线判据，PR待合。
+完整558源/63PNG/18引用编译0错误101警告；profile26/0两方通过，新正伤害过滤负控26项2失败，另四负控分别12/1/7/13失败。ACK11/0、旧caller97/0、reconnect19/0、wire22/0两方过，准入30/0、角标42/0、opcode219/219，最终共享runner冻结219/0、眩晕272/0。产品和有限测试独立静核无阻断，静核不代动态执行。当前进度：已勾 3/3（本轮 +3），仅源码/离线判据，不将行政关闭当实机通过。
 
 原生suite最终218/0两方通过：host/remote近处和7外25内均一次60，双份一次110；无Gold10、小半径/静音、严格边界/矩形几何、Gone/非正常/失活过滤，ForceNoDamage门与两个ignore参数均保原生。提取真实HealthHaver invulnerability及per-hit/boss-DPS cap分支，110按单次cap40落血，统计记实际损失；排队/已完成重试无新增伤害。原生AdditionalEffects→击退→一次伤害顺序、host/remote来源及既有冻结自然移除保持。五负控每项218检查：缺安装38失败、丢半径18、丢实例隔离3、绕cap12、丢恢复4；主线程独立复现安装/实例/cap三项。它们是定向变异，不是旧manual整链重建。
 
