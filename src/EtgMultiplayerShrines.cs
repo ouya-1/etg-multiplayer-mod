@@ -131,8 +131,9 @@ namespace EtgMultiplayer
             shrineRequestsRejected, shrineRequestsDuplicate, shrineRequestsExpired, shrineRequestsDropped,
             shrineRelaysSent, shrineRelaysApplied, shrineRelaysDeduped, shrineEffectsRun, shrineRollbacks,
             shrineFloorResets, shrineHostQueueMax, shrineGateFailures, shrineDonationsMirrored, shrineStateBroadcasts,
-            shrineReplaysDeferred, shrineReplaysDropped, shrineRelayTimeouts, shrineEffectsSkipped,
-            shrineRollCacheHits;
+            shrineReplaysDeferred, shrineReplaysDropped, shrineEffectsSkipped;
+        // #1447：shrineRelayTimeouts（:relayTimeout=）与 shrineRollCacheHits（:rollHit=）已退役——
+        // 已提交神龛中继按层重播无独立超时分支（执行前超时记入 shrineRequestsExpired），主机掷点去重已统一收归 shrineLedger（记入 shrineRequestsDuplicate）。
         private float shrineReadyLogged;
 
         private sealed class PendingShrineInteraction
@@ -1570,8 +1571,7 @@ namespace EtgMultiplayer
                 .Append(":exp=").Append(shrineRequestsExpired).Append(":drop=").Append(shrineRequestsDropped)
                 .Append(":cast=").Append(shrineStateBroadcasts).Append(":relay=").Append(shrineRelaysSent)
                 .Append(":replay=").Append(shrineReplaysDeferred).Append(":replayDrop=").Append(shrineReplaysDropped)
-                .Append(":relayTimeout=").Append(shrineRelayTimeouts).Append(":fxSkip=").Append(shrineEffectsSkipped)
-                .Append(":rollHit=").Append(shrineRollCacheHits)
+                .Append(":fxSkip=").Append(shrineEffectsSkipped)
                 .Append(":relayOk=").Append(shrineRelaysApplied).Append(":relayDup=").Append(shrineRelaysDeduped)
                 .Append(":fx=").Append(shrineEffectsRun).Append(":rollback=").Append(shrineRollbacks)
                 .Append(":gateFail=").Append(shrineGateFailures).Append(":donMirror=").Append(shrineDonationsMirrored)

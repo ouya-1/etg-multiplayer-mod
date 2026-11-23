@@ -94,9 +94,7 @@ namespace EtgMultiplayer
         private long shotFrameRejected, shotEndedLatchDrops, shotCapacityDrops;
         // 第 26 轮：`[shots-end]` 定向读数的有界预算（每端最多 30 条），用于 `SHOT-LIFE-FAIL` 归因。
         private int shotEndArrivalLogs;
-        // 第 20 轮：`pendingPlayerShotReplays` 的 16 条上限会让"同一 tick 内死亡超过 16 发"的那些**静默**
-        // 失去重放（Beehive 这类齐射正是这个形状）。只加读数，不改上限行为 —— 先让下一跑能定性。
-        private long shotReplayCapDrops;
+        // #1447：shotReplayCapDrops（:rcap）已退役——pendingPlayerShotReplays 在 EtgMultiplayerPlayerShotProduction.cs 已无 16 条上限分支。
         // 第 22 轮：`HandlePlayerShots` 里**剩下的三个静默闸**（此前一律裸 `continue`/`return`，于是
         // "帧到了但被闸掉"与"帧根本没到"在读数上分不开 —— 这正是 bee 那条 `no-replica` 的盲区）：
         //   `:hdr` 头部闸（slot/own-slot/sequence==0）——整包拒，**主机拒则连中继都不做**（全端一起看不见）；

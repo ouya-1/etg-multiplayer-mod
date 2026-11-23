@@ -291,7 +291,7 @@ namespace EtgMultiplayer
                     if (count >= maxRecords)
                     {
                         packet[6] = (byte)count;
-                        BroadcastWorldPacket(ResizeCorpsePacket(packet, count));
+                        if (BroadcastWorldPacket(ResizeCorpsePacket(packet, count))) corpseRecordsSent += count;
                         maxRecords = -1; // 标记：本 tick 已满一包，剩下的下个 tick 继续
                         packet = null;
                         count = 0;
@@ -310,7 +310,7 @@ namespace EtgMultiplayer
             if (packet != null && count > 0)
             {
                 packet[6] = (byte)count;
-                BroadcastWorldPacket(ResizeCorpsePacket(packet, count));
+                if (BroadcastWorldPacket(ResizeCorpsePacket(packet, count))) corpseRecordsSent += count;
             }
         }
 
@@ -349,7 +349,7 @@ namespace EtgMultiplayer
                     if (packet != null && count > 0)
                     {
                         packet[6] = (byte)count;
-                        BroadcastWorldPacket(ResizeCorpsePacket(packet, count));
+                        if (BroadcastWorldPacket(ResizeCorpsePacket(packet, count))) corpseRecordsSent += count;
                     }
                     packet = NewCorpseStatePacket();
                     count = 0;
@@ -365,7 +365,7 @@ namespace EtgMultiplayer
             if (packet != null && count > 0)
             {
                 packet[6] = (byte)count;
-                BroadcastWorldPacket(ResizeCorpsePacket(packet, count));
+                if (BroadcastWorldPacket(ResizeCorpsePacket(packet, count))) corpseRecordsSent += count;
             }
         }
 

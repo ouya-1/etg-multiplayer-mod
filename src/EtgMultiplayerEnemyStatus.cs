@@ -395,6 +395,7 @@ namespace EtgMultiplayer
                     // 实体定义还没到（新生成实体的定义比状态晚一个往返，实测每个客户端每轮
                     // 3 条）。**先存下来**，等镜像建出来再落上去：直接丢的话，颜色不再变化的
                     // 稳态状态在这一端就永远不显示（上一版就是直接丢，计数 `miss=3`）。
+                    enemyStatusMissing++;
                     DeferEnemyStatus(id, flags, tint, flashSeq, flashCollider);
                     if (enemyStatusPending.ContainsKey(id)) enemyStatusSequenceSeen[id] = sequence;
                     continue;

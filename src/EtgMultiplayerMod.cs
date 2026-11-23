@@ -1109,8 +1109,7 @@ namespace EtgMultiplayer
         private int enemyRemovalSendLogs;
         // diag `:res`。W-1（Revision 65）后语义 = **按水位补发的次数**（P3-1 盲重发已退役）。
         private long deathDescriptorResendsSent;
-        // E7：因会话闸门未开而被推迟（而非计入已发）的重播次数（W-1 后死亡半边不再产生；移除包保留）。
-        private long deathDescriptorResendDeferred;
+        // #1447：deathDescriptorResendDeferred（:rdef）已退役——W-1 退役盲重发队列后改走 DrainDeathStreamRedelivery 水位补发，已无对应推迟分支。
         // E7: count of recovery-driven replays of recent descriptors.
         private long deathDescriptorRecoveryReplays;
         // 收到的死亡描述里带毒因位的条数：证明毒死的原因位真的到达了对端，
@@ -9418,7 +9417,6 @@ namespace EtgMultiplayer
                 // `res` 是冗余重播实际发出的次数（F.17 读到 4）。
                 .Append(":ns").Append(worldPacketsDroppedNoSession)
                 .Append(":res").Append(deathDescriptorResendsSent)
-                .Append(":rdef").Append(deathDescriptorResendDeferred)
                 // E7：被会话/纪元门按类型丢掉的死亡描述符数（永久计数，清会话不清零）。
                 .Append(":edr").Append(envDeathEpochRejectsEver)
                 .Append(":app").Append(deathDescriptorsApplied)
@@ -9539,8 +9537,6 @@ namespace EtgMultiplayer
                 // 判据（runId 20260921-053137-276 的 `no-replica`/bee 分诊）：任一值在涨 ⇒ 按该闸修；
                 // `rx` 在涨而三者恒 0 ⇒ 帧根本没到 ⇒ 走发送/路由。
                 + ":frj" + shotFrameRejected + ":latch" + shotEndedLatchDrops + ":cap" + shotCapacityDrops
-                // 第 20 轮：重放队列 16 条上限造成的静默失去重放（对齐射定性）。
-                + ":rcap" + shotReplayCapDrops
                 // 第 22 轮：收端**剩下的三个静默闸**（头部/乱序/描述变更）——`frj/latch/cap` 全 0 也不再
                 // 等于"帧到了"：三者任一在涨就说明帧到了却被闸掉（`:hdr` 还带主机中继的二阶效应）。
                 + ":hdr" + shotHeaderRejected + ":seq" + shotStaleSequenceDrops + ":desc" + shotDescriptionDrops);

@@ -85,7 +85,7 @@ try {
         'GoopRepairAskPerIdCap', 'GoopUnresolvedCapacity', 'appliedGoopOpIds', 'appliedGoopOpOrder',
         'appliedGoopOpPrefix', 'goopRequestedFloor', 'goopNextExpectedOpId', 'goopCutApplied',
         'goopUnresolvedOpIds', 'goopUnresolvedDropped', 'goopRepairPending', 'goopRepairNextAt',
-        'goopRepairReason', 'goopRepairGaveUp', 'goopExpiredReplaySettled', 'goopGapDetected',
+        'goopRepairReason', 'goopExpiredReplaySettled', 'goopGapDetected',
         'goopReplayRequests', 'goopBaselineRequested', 'goopBaselineRequestedAt',
         'GoopBaselineRepeatSeconds', 'goopBaselineRequestsSuppressed', 'GoopRepairStallLimit',
         'goopRepairLastCut', 'goopRepairStalls', 'goopBaselineEscalations',
