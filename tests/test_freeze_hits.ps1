@@ -475,6 +475,21 @@ try {
         $boundary = $boundary.Replace('public static float value { get { draws++; return sample; } }', 'public static float value { get { draws++; return samples.Count > 0 ? samples.Dequeue() : sample; } }')
         $boundary = $boundary.Replace('actor.healthHaver.currentHealth = health;', 'actor.healthHaver.currentHealth = health; actor.healthHaver.healthHaver = actor.healthHaver;')
         $boundary = $boundary.Replace('actor.specRigidbody.PixelColliders.Add(new PixelCollider());', 'actor.specRigidbody.PixelColliders.Add(new PixelCollider()); actor.healthHaver.specRigidbody = actor.specRigidbody;')
+        $healthRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Native 'HealthHaver')).GetRoot()
+        $directional = @($healthRoot.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'ApplyDamageDirectional'
+        })[0]
+        $cap = @($directional.Body.Statements | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq '!m_player && !ignoreInvulnerabilityFrames && damage <= 999f && !ignoreDamageCaps'
+        })
+        $invulnerability = @($directional.Body.Statements | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq 'ignoreInvulnerabilityFrames'
+        })
+        if ($cap.Count -ne 1 -or $invulnerability.Count -ne 1) { throw 'Missing native HealthHaver caps or invulnerability branch.' }
+        $boundary = Mutate $boundary 'if (!IsVulnerable) return;' $invulnerability[0].ToFullString()
+        $boundary = Mutate $boundary 'currentHealth = Math.Max(0f, currentHealth - damage);' ($cap[0].ToFullString() + 'if (damage <= 0f) return; currentHealth = Math.Max(0f, currentHealth - damage);')
+        $capFields = Members (Native 'HealthHaver') 'HealthHaver' @('m_damageCap','m_bossDpsCap','m_recentBossDps')
+        $sources += Generated 'BlankNativeHealthCaps.cs' ('public partial class HealthHaver {' + ($capFields -join "`n") + '}')
     }
     $sources += Generated 'FreezeSharedBoundary.cs' $boundary
     $sources += Join-Path $PSScriptRoot 'FreezeHitTests.cs'
@@ -516,7 +531,7 @@ if (decision.State == TxnState.Executed)
         $blankPieces += Members (Product 'EtgMultiplayerEnemyStatus.cs') 'EtgMultiplayerPlugin' @('EnemyStunPrefix')
         $blankPieces += Members (Product 'EtgMultiplayerIdentity.cs') 'EtgMultiplayerPlugin' @('ProtocolRevision')
         $blankPieces += Members $mod 'EtgMultiplayerPlugin' @('EnemyIdForActor')
-        $sources += Generated 'BlankProduct.cs' ('using System; using System.Collections.Generic; using System.Net; using System.Reflection; using HarmonyLib; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($blankPieces -join "`n") + '}}')
+        $sources += Generated 'BlankProduct.cs' ('using System; using System.Collections.Generic; using System.Net; using System.Reflection; using System.Reflection.Emit; using HarmonyLib; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($blankPieces -join "`n") + '}}')
         foreach ($file in @('EtgMultiplayerEffectProfiles.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs')) { $sources += Join-Path $sourceRoot $file }
         $sources += Join-Path $nativeRoot 'CoreDamageTypes.cs'
         $sources += Join-Path $nativeRoot 'VectorConversions.cs'
@@ -545,7 +560,7 @@ if (decision.State == TxnState.Executed)
         } | ForEach-Object ToFullString)
         $sources += Generated 'BlankActorBoundary.cs' ('using System; using System.Collections.Generic; using UnityEngine;' + ($outside -join "`n"))
         $sources += Join-Path $PSScriptRoot 'BlankCapabilityTests.cs'
-        $result.boundary = 'Complete native SilencerInstance.TriggerSilencer/ProcessBlankModificationItemAdditionalEffects, PlayerController.ForceBlank, Exploder.DoRadialDamage/DoRadialKnockback, geometry and Vector2.ToIntVector2; real Harmony Blank installer/private delegate, production Emit/HandleBlankUsed/TickDeferredBlanks/ExecuteHostBlank/profile/ACK and reliable ledger. Shared native Freeze application/EffectTick/IsFinished/OnEffectRemoved, BehaviorSpeculator.Stun/Interrupt/EndContinuousBehavior, ExplodeInRadius.EndContinuousUpdate and production Combat damage/room attribution. Pickup DB values are configured resource boundaries; 325 fire/poison internals are sinks and their DOT attribution is not tested. Coordinate-to-room registry, health arithmetic, physical knockback, empty FreezeCrystals, VFX and HandleSilence display coroutines are boundaries. Health death does not deregister active-room/global lists, so live-list removal and skipped-enemy iteration are not validated. Native client room excludes network replicas but includes legitimate local actors. No Unity/Steam/game execution; no visual or scheduler acceptance.'
+        $result.boundary = 'Complete native SilencerInstance.TriggerSilencer/ProcessBlankModificationItemAdditionalEffects, PlayerController.ForceBlank, Exploder.DoRadialDamage/DoRadialKnockback, geometry and Vector2.ToIntVector2; real Harmony Blank installer/private delegate/Gold call-edge transpiler, production Emit/HandleBlankUsed/TickDeferredBlanks/ExecuteHostBlank/profile/ACK and reliable ledger. Shared native Freeze application/EffectTick/IsFinished/OnEffectRemoved, BehaviorSpeculator.Stun/Interrupt/EndContinuousBehavior, ExplodeInRadius.EndContinuousUpdate and production Combat damage/room attribution. Exact HealthHaver.ApplyDamageDirectional invulnerability and per-hit/boss-DPS cap branches run inside the shared health boundary; unrelated HealthHaver modifier/death internals remain outside scope. Gold ForceNoDamage case sets the native flag at Trigger entry; nested and throwing callbacks enter at real DoRadialKnockback. Pickup DB values are configured resource boundaries; 325 fire/poison internals are sinks and their DOT attribution is not tested. Coordinate-to-room registry, health subtraction, physical knockback, empty FreezeCrystals, VFX and HandleSilence display coroutines are boundaries. Health death does not deregister active-room/global lists, so live-list removal and skipped-enemy iteration are not validated. Native client room excludes network replicas but includes legitimate local actors. No Unity/Steam/game execution; no visual or scheduler acceptance.'
     }
     $references = [Collections.Generic.List[Microsoft.CodeAnalysis.MetadataReference]]::new()
     foreach ($name in @('mscorlib.dll','System.dll','System.Core.dll')) { $references.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile((Join-Path $framework $name))) }

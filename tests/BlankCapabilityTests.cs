@@ -113,6 +113,12 @@ public sealed class HelmetItem { public const float EXPLOSION_RADIUS_MULTIPLIER 
 public enum ColliderType { HitBox }
 public class VFXPool { public void SpawnAtPosition(Vector2 point) { } }
 public partial class SpeculativeRigidbody { public PixelCollider GetPixelCollider(ColliderType type) { return HitboxPixelCollider; } }
+public partial class HealthHaver
+{
+    public void ConfigureGoldCaps(float damageCap, float bossDpsCap, float recentDps)
+    { m_damageCap = damageCap; m_bossDpsCap = bossDpsCap; m_recentBossDps = recentDps; }
+    public float GoldRecentDps { get { return m_recentBossDps; } }
+}
 public partial class Exploder
 {
     private static bool IsPlayerBlockedByWall(PlayerController player, Vector3 position) { return false; }
@@ -197,6 +203,29 @@ namespace EtgMultiplayer
         private static readonly List<BlankEffectCall> blankEffectCalls = new List<BlankEffectCall>();
         private static readonly List<PlayerController> blankNativeUsers = new List<PlayerController>();
         private static readonly List<PlayerController> blankAdditionalUsers = new List<PlayerController>();
+        private sealed class GoldRadialCall
+        {
+            public float damage, radius;
+            public bool damagePlayers, damageEnemies, ignoreDamageCaps;
+            public VFXPool hitVfx;
+        }
+        private static readonly List<GoldRadialCall> goldRadialCalls = new List<GoldRadialCall>();
+        private static readonly List<string> goldWorldEvents = new List<string>();
+        private static Action goldDuringKnockback;
+        private static bool goldForceNoDamage;
+        public static void ObserveGoldRadial(float damage, float radius, bool damagePlayers, bool damageEnemies, bool ignoreDamageCaps, VFXPool hitVFX)
+        {
+            goldWorldEvents.Add("damage");
+            goldRadialCalls.Add(new GoldRadialCall { damage = damage, radius = radius, damagePlayers = damagePlayers,
+                damageEnemies = damageEnemies, ignoreDamageCaps = ignoreDamageCaps, hitVfx = hitVFX });
+        }
+        public static void ObserveGoldKnockback()
+        {
+            goldWorldEvents.Add("knockback");
+            Action callback = goldDuringKnockback;
+            goldDuringKnockback = null;
+            if (callback != null) callback();
+        }
         public static void ObserveBlankEffect(GameActor __instance, GameActorEffect effect, float sourcePartialAmount, Projectile sourceProjectile)
         {
             blankEffectCalls.Add(new BlankEffectCall { actor = __instance, effect = effect, partial = sourcePartialAmount, source = sourceProjectile });
@@ -204,8 +233,12 @@ namespace EtgMultiplayer
         }
         public static void ObserveBlankDamage(HealthHaver __instance, string sourceName)
         { __instance.gameActor.nativeEvents.Add("damage:" + sourceName); }
-        public static void ObserveBlankTrigger(PlayerController user) { blankNativeUsers.Add(user); }
-        public static void ObserveBlankAdditional(PlayerController user) { blankAdditionalUsers.Add(user); }
+        public static void ObserveBlankTrigger(SilencerInstance __instance, PlayerController user)
+        {
+            blankNativeUsers.Add(user);
+            if (goldForceNoDamage) __instance.ForceNoDamage = true;
+        }
+        public static void ObserveBlankAdditional(PlayerController user) { blankAdditionalUsers.Add(user); goldWorldEvents.Add("status"); }
         private static BlankModificationItem BlankItem(int itemId)
         {
             BlankModificationItem item = new BlankModificationItem {
@@ -227,6 +260,8 @@ namespace EtgMultiplayer
             Pair pair = Fresh(false);
             BraveTime.DeltaTime = 0.1f;
             blankEffectCalls.Clear(); blankNativeUsers.Clear(); blankAdditionalUsers.Clear();
+            goldRadialCalls.Clear(); goldWorldEvents.Clear(); goldDuringKnockback = null;
+            goldForceNoDamage = false;
             pair.replica.gameObject.AddComponent<BehaviorSpeculator>().Bind(pair.replica);
             pair.authority.gameObject.AddComponent<BehaviorSpeculator>().Bind(pair.authority);
             pair.replica.knockbackDoer = new KnockbackDoer(); pair.authority.knockbackDoer = new KnockbackDoer();
@@ -240,14 +275,15 @@ namespace EtgMultiplayer
             foreach (int itemId in itemIds) clientPlayer.passiveItems.Add(BlankItem(itemId));
             return pair;
         }
-        private static byte[] RequestBlank(Pair pair, Vector2? center = null)
+        private static byte[] RequestBlank(Pair pair, Vector2? center = null, float radius = 25, bool silent = false)
         {
             Instance = pair.client;
-            GameManager.Instance.PrimaryPlayer.ForceBlank(breaksWalls: false, overrideCenter: center);
+            GameManager.Instance.PrimaryPlayer.ForceBlank(overrideRadius: radius, silent: silent, breaksWalls: false, overrideCenter: center);
             return pair.client.acks[pair.client.acks.Count - 1];
         }
         private static void HostBlankWorld(Pair pair)
         {
+            goldRadialCalls.Clear(); goldWorldEvents.Clear();
             GameManager.Instance.PrimaryPlayer = new PlayerController { gameObject = new GameObject() };
             GameManager.Instance.Dungeon.data.room = pair.authority.parentRoom;
             pair.authority.parentRoom.activeEnemies.Add(pair.authority);
@@ -486,19 +522,198 @@ namespace EtgMultiplayer
                 "remote native delegate and Trigger receive null user");
             Check(pair.authority.behaviorSpeculator.Timer == 1 && pair.authority.knockbackDoer.forces[0] == 140 && hostGun.ammoGained == 0,
                 "remote null user never borrows host passives or refills ammo");
-            Check(pair.authority.healthHaver.calls.Count == 2 && pair.authority.healthHaver.calls[0].damage == 10 &&
-                pair.authority.healthHaver.calls[0].source == "#EXPLOSION" && pair.authority.healthHaver.calls[1].damage == 50 &&
-                pair.authority.healthHaver.calls[1].source == "coop-blank-capability",
-                "native base damage precedes unchanged extra capability damage");
+            Check(pair.authority.healthHaver.calls.Count == 1 && pair.authority.healthHaver.calls[0].damage == 60 &&
+                pair.authority.healthHaver.calls[0].source == "#EXPLOSION",
+                "Gold capability merges into one native radial damage call");
             Check(string.Join(",", pair.authority.nativeEvents.ToArray()) ==
-                "stun,apply:freeze,freeze,stun,damage:#EXPLOSION,damage:coop-blank-capability",
-                "mixed native statuses precede base and legacy extra damage");
+                "stun,apply:freeze,freeze,stun,damage:#EXPLOSION",
+                "mixed native statuses precede one merged radial damage");
             Check(pair.host.GetRunStats(1).damageDealt == 60 && pair.host.RoomLedgerFor("fixture-room").damage == 60 &&
                 pair.host.GetRunStats(0).damageDealt == 0 && pair.host.worldUnknownDamage == 0,
-                "base and extra share remote player and room attribution");
+                "merged Gold damage retains remote player and room attribution");
             ExecuteRequestedBlank(pair, packet);
-            Check(pair.authority.healthHaver.calls.Count == 2 && blankEffectCalls.Count == 1 && UnityEngine.Random.draws == 1,
-                "duplicate mixed transaction repeats neither status nor extra damage");
+            Check(pair.authority.healthHaver.calls.Count == 1 && blankEffectCalls.Count == 1 && UnityEngine.Random.draws == 1,
+                "duplicate mixed transaction repeats neither status nor merged damage");
+        }
+        private static void GoldNativeDamage(bool hostLocal)
+        {
+            Pair pair = BlankPair(321);
+            pair.authority.healthHaver.currentHealth = pair.authority.healthHaver.maximumHealth = 200;
+            PlayerController user = GameManager.Instance.PrimaryPlayer;
+            byte[] packet = hostLocal ? null : RequestBlank(pair);
+            HostBlankWorld(pair);
+            AIActor outer = BlankTarget(pair, 1, new Vector2(10, 0), pair.authority.parentRoom);
+            outer.healthHaver.currentHealth = outer.healthHaver.maximumHealth = 200;
+            if (hostLocal)
+            {
+                GameManager.Instance.PrimaryPlayer = user;
+                user.ForceBlank(breaksWalls: false);
+            }
+            else ExecuteRequestedBlank(pair, packet);
+            Check(pair.authority.healthHaver.calls.Count == 1 && pair.authority.healthHaver.calls[0].damage == 60 &&
+                pair.authority.healthHaver.calls[0].source == "#EXPLOSION" && pair.authority.healthHaver.currentHealth == 140,
+                "Gold center receives one native60 " + hostLocal);
+            Check(outer.healthHaver.calls.Count == 1 && outer.healthHaver.calls[0].damage == 60 &&
+                outer.healthHaver.calls[0].source == "#EXPLOSION" && outer.healthHaver.currentHealth == 140,
+                "Gold outside7 inside25 receives one native60 " + hostLocal);
+            int slot = hostLocal ? 0 : 1;
+            Check(pair.host.GetRunStats(slot).damageDealt == 120 && pair.host.RoomLedgerFor("fixture-room").damage == 120 &&
+                pair.host.worldUnknownDamage == 0, "Gold native player and room totals match two60 hits " + hostLocal);
+            Check(goldRadialCalls.Count == 1 && goldRadialCalls[0].damage == 60 && goldRadialCalls[0].radius == 25 &&
+                !goldRadialCalls[0].damagePlayers && goldRadialCalls[0].damageEnemies && !goldRadialCalls[0].ignoreDamageCaps && goldRadialCalls[0].hitVfx == null,
+                "Gold actual native radial edge preserves flags and merged parameters " + hostLocal);
+            Check(string.Join(",", goldWorldEvents.ToArray()) == "status,knockback,damage",
+                "Gold native status precedes knockback and one radial damage " + hostLocal);
+            if (!hostLocal)
+            {
+                ExecuteRequestedBlank(pair, packet);
+                Check(pair.authority.healthHaver.calls.Count == 1 && outer.healthHaver.calls.Count == 1 && pair.host.blankExecutions == 1,
+                    "Gold completed retry preserves one native damage per target");
+            }
+        }
+        private static void GoldCountsAndSmallRadius(bool hostLocal)
+        {
+            foreach (int copies in new[] { 0, 1, 2 }) foreach (bool small in new[] { false, true }) foreach (bool silent in new[] { false, true })
+            {
+                int[] ids = copies == 0 ? new int[0] : copies == 1 ? new[] { 321 } : new[] { 321, 321 };
+                Pair pair = BlankPair(ids);
+                pair.authority.healthHaver.currentHealth = pair.authority.healthHaver.maximumHealth = 200;
+                PlayerController user = GameManager.Instance.PrimaryPlayer;
+                float maximumRadius = small ? 3 : 25;
+                byte[] packet = hostLocal ? null : RequestBlank(pair, null, maximumRadius, silent);
+                HostBlankWorld(pair);
+                AIActor outer = BlankTarget(pair, 1, new Vector2(4, 0), pair.authority.parentRoom);
+                outer.healthHaver.currentHealth = outer.healthHaver.maximumHealth = 200;
+                if (hostLocal) { GameManager.Instance.PrimaryPlayer = user; user.ForceBlank(maximumRadius, silent: silent, breaksWalls: false); }
+                else ExecuteRequestedBlank(pair, packet);
+                float expectedDamage = 10 + copies * 50, expectedRadius = copies > 0 ? 25 : small ? 3 : 7;
+                string label = hostLocal + "/" + copies + "/" + small + "/" + silent;
+                Check(goldRadialCalls.Count == 1 && goldRadialCalls[0].damage == expectedDamage && goldRadialCalls[0].radius == expectedRadius,
+                    "Gold counts small and silent preserve one native radial call " + label);
+                Check(pair.authority.healthHaver.calls.Count == 1 && pair.authority.healthHaver.calls[0].damage == expectedDamage &&
+                    pair.authority.healthHaver.currentHealth == 200 - expectedDamage,
+                    "Gold zero one or duplicate item gives10 60 or110 once " + label);
+                Check(outer.healthHaver.calls.Count == (expectedRadius > 4 ? 1 : 0),
+                    "Gold item extends small blank radius through native geometry " + label);
+            }
+        }
+        private static void GoldGeometry(bool hostLocal)
+        {
+            Pair pair = BlankPair(321);
+            pair.authority.healthHaver.currentHealth = 200;
+            PlayerController user = GameManager.Instance.PrimaryPlayer;
+            byte[] packet = hostLocal ? null : RequestBlank(pair);
+            HostBlankWorld(pair);
+            AIActor exact = BlankTarget(pair, 1, new Vector2(25, 0), pair.authority.parentRoom);
+            AIActor inside = BlankTarget(pair, 2, new Vector2(24.99f, 0), pair.authority.parentRoom);
+            AIActor edge = BlankTarget(pair, 3, new Vector2(26, 0), pair.authority.parentRoom);
+            edge.specRigidbody.HitboxPixelCollider.UnitBottomLeft = new Vector2(24, -1);
+            edge.specRigidbody.HitboxPixelCollider.UnitDimensions = new Vector2(4, 2);
+            AIActor outside = BlankTarget(pair, 4, new Vector2(26, 0), pair.authority.parentRoom);
+            outside.specRigidbody.HitboxPixelCollider.UnitBottomLeft = new Vector2(25, -1);
+            if (hostLocal) { GameManager.Instance.PrimaryPlayer = user; user.ForceBlank(breaksWalls: false); }
+            else ExecuteRequestedBlank(pair, packet);
+            Check(exact.healthHaver.calls.Count == 0 && outside.healthHaver.calls.Count == 0,
+                "Gold radial distance strict25 excludes touching hitbox " + hostLocal);
+            Check(inside.healthHaver.calls.Count == 1 && inside.healthHaver.calls[0].damage == 60 &&
+                edge.healthHaver.calls.Count == 1 && edge.healthHaver.calls[0].damage == 60,
+                "Gold native rectangle edge inside25 wins over center outside25 " + hostLocal);
+        }
+        private static void GoldTargetEligibility(bool hostLocal)
+        {
+            Pair pair = BlankPair(321);
+            PlayerController user = GameManager.Instance.PrimaryPlayer;
+            byte[] packet = hostLocal ? null : RequestBlank(pair);
+            HostBlankWorld(pair);
+            AIActor nonnormal = BlankTarget(pair, 1, Vector2.zero, pair.authority.parentRoom); nonnormal.IsNormalEnemy = false;
+            AIActor disabled = BlankTarget(pair, 2, Vector2.zero, pair.authority.parentRoom); disabled.enabled = false;
+            AIActor inactive = BlankTarget(pair, 3, Vector2.zero, pair.authority.parentRoom); inactive.gameObject.activeSelf = false;
+            AIActor gone = BlankTarget(pair, 4, Vector2.zero, pair.authority.parentRoom); gone.IsGone = true;
+            AIActor invulnerable = BlankTarget(pair, 5, Vector2.zero, pair.authority.parentRoom); invulnerable.healthHaver.IsVulnerable = false;
+            AIActor iframe = BlankTarget(pair, 6, Vector2.zero, pair.authority.parentRoom); iframe.healthHaver.spriteAnimator.invulnerable = true;
+            if (hostLocal) { GameManager.Instance.PrimaryPlayer = user; user.ForceBlank(breaksWalls: false); }
+            else ExecuteRequestedBlank(pair, packet);
+            Check(nonnormal.healthHaver.calls.Count == 0 && disabled.healthHaver.calls.Count == 0 && inactive.healthHaver.calls.Count == 0 && gone.healthHaver.calls.Count == 0,
+                "Gold native radial filters nonnormal disabled inactive Gone " + hostLocal);
+            Check(invulnerable.healthHaver.calls.Count == 1 && iframe.healthHaver.calls.Count == 1 &&
+                invulnerable.healthHaver.currentHealth == 100 && iframe.healthHaver.currentHealth == 100 &&
+                !iframe.healthHaver.IsVulnerable, "Gold native IsVulnerable still rejects iframe and invulnerability " + hostLocal);
+        }
+        private static void GoldDamageCaps(bool hostLocal)
+        {
+            Pair pair = BlankPair(321, 321);
+            pair.authority.healthHaver.currentHealth = 200;
+            pair.authority.healthHaver.ConfigureGoldCaps(40, -1, 0);
+            PlayerController user = GameManager.Instance.PrimaryPlayer;
+            byte[] packet = hostLocal ? null : RequestBlank(pair);
+            HostBlankWorld(pair);
+            AIActor boss = BlankTarget(pair, 1, Vector2.zero, pair.authority.parentRoom);
+            boss.healthHaver.IsBoss = true; boss.healthHaver.ConfigureGoldCaps(80, 20, 50);
+            if (hostLocal) { GameManager.Instance.PrimaryPlayer = user; user.ForceBlank(breaksWalls: false); }
+            else ExecuteRequestedBlank(pair, packet);
+            Check(pair.authority.healthHaver.calls.Count == 1 && pair.authority.healthHaver.calls[0].damage == 110 &&
+                pair.authority.healthHaver.currentHealth == 160,
+                "Gold combined110 passes through real per-hit cap once " + hostLocal);
+            Check(boss.healthHaver.calls.Count == 1 && boss.healthHaver.calls[0].damage == 110 &&
+                boss.healthHaver.currentHealth == 90 && boss.healthHaver.GoldRecentDps == 60,
+                "Gold real boss DPS cap and recent damage accounting retained " + hostLocal);
+            Check(pair.host.GetRunStats(hostLocal ? 0 : 1).damageDealt == 50 && pair.host.RoomLedgerFor("fixture-room").damage == 50,
+                "Gold stats report actual capped health loss " + hostLocal);
+        }
+        private static void GoldNoDamage(bool hostLocal)
+        {
+            Pair pair = BlankPair(321);
+            PlayerController user = GameManager.Instance.PrimaryPlayer;
+            byte[] packet = hostLocal ? null : RequestBlank(pair);
+            HostBlankWorld(pair); goldForceNoDamage = true;
+            if (hostLocal) { GameManager.Instance.PrimaryPlayer = user; user.ForceBlank(breaksWalls: false); }
+            else ExecuteRequestedBlank(pair, packet);
+            Check(goldRadialCalls.Count == 0 && pair.authority.healthHaver.calls.Count == 0 && pair.authority.healthHaver.currentHealth == 30,
+                "Gold ForceNoDamage native gate prevents all damage " + hostLocal);
+            Check(pair.authority.behaviorSpeculator.Timer == 1 && pair.authority.knockbackDoer.forces.Count == 1,
+                "Gold ForceNoDamage preserves native status and knockback " + hostLocal);
+            goldForceNoDamage = false;
+        }
+        private static void GoldNestedScope(bool nativePrimary)
+        {
+            Pair pair = BlankPair(321);
+            pair.authority.healthHaver.currentHealth = 300;
+            byte[] packet = RequestBlank(pair);
+            HostBlankWorld(pair);
+            PlayerController primary = GameManager.Instance.PrimaryPlayer;
+            primary.passiveItems.Add(BlankItem(321));
+            bool sameOuterAfter = false;
+            goldDuringKnockback = delegate {
+                SilencerInstance outerSilencer = blankDamageSilencer;
+                BlankEffectSpec outerCapability = blankDamageCapability;
+                if (nativePrimary) primary.ForceBlank(breaksWalls: false);
+                else ExecuteBlankEffect(Vector2.zero, 25, 0.5f, false, false, true, true);
+                sameOuterAfter = ReferenceEquals(outerSilencer, blankDamageSilencer) && ReferenceEquals(outerCapability, blankDamageCapability);
+            };
+            ExecuteRequestedBlank(pair, packet);
+            float nestedDamage = nativePrimary ? 60 : 10;
+            Check(goldRadialCalls.Count == 2 && goldRadialCalls[0].damage == nestedDamage && goldRadialCalls[1].damage == 60,
+                "Gold nested silencer avoids outer bonus then resumes correct damage " + nativePrimary);
+            Check(sameOuterAfter && blankDamageSilencer == null && blankDamageCapability == null,
+                "Gold nested context restores outer then clears root " + nativePrimary);
+            Check(pair.authority.healthHaver.calls.Count == 2 && pair.authority.healthHaver.currentHealth == 300 - 60 - nestedDamage,
+                "Gold nested each native invocation damages exactly once " + nativePrimary);
+            Check(pair.host.GetRunStats(1).damageDealt == (nativePrimary ? 60 : 70) &&
+                pair.host.GetRunStats(0).damageDealt == (nativePrimary ? 60 : 0) && pair.host.worldUnknownDamage == 0,
+                "Gold nested nativePrimary and remote attribution remain separated " + nativePrimary);
+        }
+        private static void GoldExceptionScope()
+        {
+            Pair pair = BlankPair(321);
+            byte[] packet = RequestBlank(pair); HostBlankWorld(pair);
+            goldDuringKnockback = delegate { throw new InvalidOperationException("gold native knockback failure"); };
+            ExecuteRequestedBlank(pair, packet);
+            Check(pair.host.blankLogs.Exists(delegate(string message) { return message.Contains("gold native knockback failure"); }) &&
+                goldRadialCalls.Count == 0 && pair.authority.healthHaver.calls.Count == 0,
+                "Gold native Trigger exception reaches existing catch before damage");
+            Check(blankDamageSilencer == null && blankDamageCapability == null && pair.host.applyingEffectAttributionSlot == -1 &&
+                pair.host.applyingFreezeHitSlot == -1 && !pair.host.replayingBlank,
+                "Gold Trigger exception restores new and existing scopes");
         }
         private static void BlankClientLocalRoom()
         {
@@ -574,6 +789,21 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(HealthHaver), "ApplyDamage"), prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveBlankDamage"));
             harmony.Patch(AccessTools.Method(typeof(SilencerInstance), "TriggerSilencer"), prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveBlankTrigger"));
             harmony.Patch(AccessTools.Method(typeof(SilencerInstance), "ProcessBlankModificationItemAdditionalEffects"), prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveBlankAdditional"));
+            harmony.Patch(AccessTools.Method(typeof(Exploder), "DoRadialDamage"), prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveGoldRadial"));
+            harmony.Patch(AccessTools.Method(typeof(Exploder), "DoRadialKnockback"), prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveGoldKnockback"));
+            Case("Gold host native minimum", delegate { GoldNativeDamage(true); });
+            Case("Gold remote native minimum", delegate { GoldNativeDamage(false); });
+            foreach (bool hostLocal in new[] { false, true })
+            {
+                bool current = hostLocal;
+                Case("Gold counts small silent " + current, delegate { GoldCountsAndSmallRadius(current); });
+                Case("Gold native geometry " + current, delegate { GoldGeometry(current); });
+                Case("Gold native target eligibility " + current, delegate { GoldTargetEligibility(current); });
+                Case("Gold native caps " + current, delegate { GoldDamageCaps(current); });
+                Case("Gold native ForceNoDamage " + current, delegate { GoldNoDamage(current); });
+                Case("Gold nested context " + current, delegate { GoldNestedScope(current); });
+            }
+            Case("Gold native exception scope", GoldExceptionScope);
             Case("322 native transaction", delegate { BlankTransaction(322); });
             Case("344 native transaction", delegate { BlankTransaction(344); });
             Case("duplicate 322", BlankDuplicates);
