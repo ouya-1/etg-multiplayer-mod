@@ -20,9 +20,9 @@
 
 基线`2a88017b`（compat346），候选347/wire255；源码6/7，未实机。真实upgrade prefab的shot反击15/3秒；普通270不启用（10/3秒的IDOLHANDS orbital是另一来源），协同357需270及158/286/69之一。原生由Owner的碰撞弹击中orbital、Owner.CurrentRoom内CenterPosition半径100且只查actor/HealthHaver。
 
-新transpiler只替换`PlayerOrbital.HandleRigidbodyCollision`内的房间查询边；升级270且Owner为本端PrimaryPlayer才接管。客机按副本本层、绝对房间与严格`<100²`逐个排队`0x34`，空方向/None/15，不执行本地房间回调；循环遇单个排队失败只跳过该目标。主机保留原生房间查询与15/空来源，不另设dead/Normal/Gone/碰撞体门，不覆盖其它玩家归属。接收端即时/延期允许零伤害Blue，ACK实际扣血；`0x34`精确32B，0x35–0x37保留`ignoreFrames/ignoreCaps`低位。
+新transpiler只替换`PlayerOrbital.HandleRigidbodyCollision`内的房间查询边；升级270且Owner为本端PrimaryPlayer才接管。客机按副本本层、绝对房间与严格`<100²`逐个排队`0x34`，空方向/None/15，不执行本地房间回调；循环遇单个排队失败只跳过该目标。主机保留原生房间查询与15/空来源，不另设dead/Normal/Gone/碰撞体门；回调期间slot0，finally恢复先前值。接收端即时/延期允许零伤害Blue，ACK实际扣血；`0x34`精确32B，0x35–0x37保留`ignoreFrames/ignoreCaps`低位。
 
-完整564源/63PNG/18引用0错50警；Devolver181/0（strict半径、主机归属、延期空来源三负控命中）、Freeze219/0、Wolf153/0、opcode221/221。真实Harmony/离线事务与完整编译已验；资源加载、物理、Unity帧序、像素及异地四人未验，未用WINDOW，N/T不适用。
+完整564源/63PNG/18引用0错50警；Devolver182/0，三条负控分别严格半径（含精确100边界2项）、主机slot0归属、延期空来源各命中指定断言。Freeze219/0、Wolf153/0、opcode221/221。真实Harmony/离线事务与完整编译已验；资源加载、物理、Unity帧序、像素及异地四人未验，未用WINDOW，N/T不适用。
 
 ## #1441 同伴共同选敌输入
 

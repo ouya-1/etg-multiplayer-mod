@@ -117,8 +117,8 @@ try {
             $combat = Mutate $combat 'if (observation.devolverErasure) return;' ''
             $expected = 'FAIL player and room damage exclude native erasure'
         }
-        'blue-radius' { $expected = 'FAIL client sends only strict inside replica' }
-        'blue-host' { $expected = 'FAIL Blue host does not overwrite another player attribution slot' }
+        'blue-radius' { $expected = 'FAIL Blue client sends only strict inside replica' }
+        'blue-host' { $expected = 'FAIL Blue host attributes PrimaryPlayer damage to slot zero' }
         'blue-ack' { $expected = 'FAIL Blue deferred applies empty source and native damage' }
     }
     $names = @('MsgEnemyHit','MsgEnemyHitAck','pendingEnemyHits','pendingEnemyHitsDroppedNoSession',
@@ -176,7 +176,7 @@ try {
         $orbital = Mutate $orbital 'if (offset.sqrMagnitude >= squaredRadius) continue;' 'if (offset.sqrMagnitude > squaredRadius) continue;'
     }
     if ($NegativeControl -eq 'blue-host') {
-        $orbital = Mutate $orbital 'if (plugin.IsClient)' 'if (!plugin.IsClient)'
+        $orbital = Mutate $orbital 'plugin.applyingHitSlot = 0;' 'plugin.applyingHitSlot = 1;'
     }
     $sources += Generated 'BlueGuonProduct.cs' $orbital
     $sources += Join-Path $sourceRoot 'EtgMultiplayerProjectileWire.cs'
