@@ -9,7 +9,7 @@
 - [EtG-Multiplayer-v0.336.0-full-20261123.zip 整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.336.0/EtG-Multiplayer-v0.336.0-full-20261123.zip)：第一次安装用，解压到游戏根目录；会覆盖同名Doorstop配置，自定义过请先备份。
 - [插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.336.0/EtG-Multiplayer-v0.336.0.zip)：已有BepInEx环境，将根DLL和 `etgm_native` 目录一起复制到 `BepInEx/plugins/`，两样都要换。
 
-简单说：这版包含五项审查修复（特殊弹药/枪械表现、双持副枪动画、枪口VFX、主动道具回执、Superhot除零、同伴跟随、环绕体与网格分片，以及着火粒子、胶带魔灯、投枪与DropInfo），另含DisplacerBeast真身与镜像受击淡化同步。所有端必须同为0.336.0，不能只凭内包byte255判兼容。[累计说明](docs/current/RELEASE-v0.336.0.md)用大白话覆盖335到336的全部合入和没修完的部分。551源和上一版桥编译/检查、双包实际下载及独立复验通过；源码已合入，真实Steam/Unity/全流程实机未验，旧失败保留。本版沿用HCP16/CJ17/NPC2，HCP15旧检查点不能直接续局；降级须全员恢复旧插件、桥及升级前资料。本机正式安装仍271。
+简单说：这版包含五项审查修复与另两项表现同步（特殊弹药/枪械表现、双持副枪动画、枪口VFX、主动道具回执与伤害充能、Superhot除零、同伴跟随、环绕体与网格分片、着火粒子装箱、胶带魔灯、投枪撤回与DropInfo缩放，以及DisplacerBeast真身与镜像受击淡化）。所有端必须同为0.336.0，不能只凭内包byte255判兼容。[累计说明](docs/current/RELEASE-v0.336.0.md)用大白话覆盖335到336的全部合入和没修完的部分。551源和上一版桥编译/检查、双包实际下载及独立复验通过；源码已合入，真实Steam/Unity/全流程实机未验，旧失败保留。本版沿用HCP16/CJ17/NPC2，HCP15旧检查点不能直接续局；降级须全员恢复旧插件、桥及升级前资料。本机正式安装仍271。
 
 ## 新会话入口
 
