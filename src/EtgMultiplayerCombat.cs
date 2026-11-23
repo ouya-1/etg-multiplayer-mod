@@ -219,6 +219,7 @@ namespace EtgMultiplayer
             public float damage;
             public Vector2 direction;
             public float swordForce;
+            public string[] devolverTargets;
             public int damageTypes;
             public DamageCategory category;
             public PeerHandle source;
@@ -318,6 +319,7 @@ namespace EtgMultiplayer
             LogBoth("HealthHaver damage authority hooks applied.");
             InstallPunchoutStarHooks(harmony);
             InstallRollDamageHooks(harmony);
+            InstallDevolverHooks(harmony);
         }
 
         public static bool NetworkDamagePrefix(HealthHaver __instance, float damage, Vector2 direction,
@@ -500,7 +502,8 @@ namespace EtgMultiplayer
             CoreDamageTypes damageTypes, DamageCategory category, bool ignoreFrames, PixelCollider collider, bool ignoreCaps,
             byte nativePlayerDamageFlags, float swordForce = 0f)
         {
-            if (pendingEnemyHits.Count >= 512 || !IsFinite(damage) || damage <= 0f
+            if (pendingEnemyHits.Count >= 512 || !IsFinite(damage) || damage < 0f
+                || (damage == 0f && nativePlayerDamageFlags != EnemyHitDevolver)
                 || !IsFinite(direction.x) || !IsFinite(direction.y)) return;
             uint sequence = ++nextHitSequence;
             if (sequence == 0) sequence = ++nextHitSequence;
@@ -532,7 +535,7 @@ namespace EtgMultiplayer
             pending.expires = Time.unscaledTime + 4f;
             pending.punchoutController = nativePlayerDamageFlags == 0 ? punchoutDamageController : null;
             pendingEnemyHits[sequence] = pending;
-            SendTo(pending.packet, manualPeer);
+            if (!HoldDevolverHit(id, packet, pending)) SendTo(pending.packet, manualPeer);
             enemyHitsReported++;
         }
 
@@ -548,6 +551,7 @@ namespace EtgMultiplayer
             float damage = BitConverter.ToSingle(packet, 16);
             Vector2 direction = new Vector2(BitConverter.ToSingle(packet, 20), BitConverter.ToSingle(packet, 24));
             DamageCategory category = (DamageCategory)packet[7];
+            bool nativeDevolver = (packet[6] & 0xFC) == EnemyHitDevolver;
             bool nativePlayerExplosion = (packet[6] & 0xFC) == EnemyHitNativePlayerExplosion;
             bool nativePlayerChainLightning = (packet[6] & 0xFC) == EnemyHitNativePlayerChainLightning;
             bool nativePlayerLifeOrbBurst = (packet[6] & 0xFC) == EnemyHitNativePlayerLifeOrbBurst;
@@ -555,7 +559,7 @@ namespace EtgMultiplayer
             bool nativePlayerKnife = (packet[6] & EnemyHitNativePlayerKnife) != 0;
             bool nativePlayerSword = (packet[6] & EnemyHitNativePlayerSword) != 0;
             float swordForce = nativePlayerSword ? BitConverter.ToSingle(packet, 32) : 0f;
-            if (sequence == 0 || !IsFinite(damage) || damage <= 0f || damage > 1000000f
+            if (sequence == 0 || !IsFinite(damage) || damage < 0f || (damage == 0f && !nativeDevolver) || damage > 1000000f
                 || !IsFinite(direction.x) || !IsFinite(direction.y)
                 || !IsFinite(swordForce)
                 || !Enum.IsDefined(typeof(DamageCategory), category)) return;
@@ -583,6 +587,7 @@ namespace EtgMultiplayer
             }
             float applied = 0f;
             float remaining = 0f;
+            string[] devolverTargets = ReadDevolverTargets(packet);
             // 主机**收到的**命中请求与它为什么不能落地，各记一笔。没有这一组计数时，
             // "客户端说打中了、主机说没这回事"只能靠猜（实测 `20260918-140413-641`：
             // 子弹已经到主机了，伤害链一点动静都没有，所有既有计数器都还是 0）。
@@ -628,6 +633,7 @@ namespace EtgMultiplayer
                     deferred.damage = damage;
                     deferred.direction = direction;
                     deferred.swordForce = swordForce;
+                    deferred.devolverTargets = devolverTargets;
                     deferred.damageTypes = BitConverter.ToInt32(packet, 28);
                     deferred.category = category;
                     deferred.source = source;
@@ -655,7 +661,7 @@ namespace EtgMultiplayer
                 long inlineApplyStart = profileClock.ElapsedTicks;
                 try
                 {
-                    ApplyRemoteEnemyDamage(health, damage, direction, nativePlayerExplosion
+                    if (damage > 0f || !nativeDevolver) ApplyRemoteEnemyDamage(health, damage, direction, nativePlayerExplosion
                         ? StringTableManager.GetEnemiesString("#EXPLOSION")
                         : nativePlayerChainLightning ? "Chain Lightning"
                             : nativePlayerInstantEffect ? "projectile"
@@ -671,6 +677,7 @@ namespace EtgMultiplayer
                 postHitHealth = remaining;
                 applied = Mathf.Max(0f, before - remaining);
                 if (applied > 0f) enemyHitsApplied++;
+                ApplyRemoteDevolver(enemy.actor, devolverTargets, connection.assignedSlot);
                 // R12（计划 14.3.3）：权威端应用过的命中序数——冻结表的 `commitCut`。
                 appliedHitOrdinal++;
                 hostHitBudget--;
@@ -771,7 +778,7 @@ namespace EtgMultiplayer
                     long deferredApplyStart = profileClock.ElapsedTicks;
                     try
                     {
-                        ApplyRemoteEnemyDamage(health, hit.damage, hit.direction,
+                        if (hit.damage > 0f || hit.devolverTargets == null) ApplyRemoteEnemyDamage(health, hit.damage, hit.direction,
                             nativePlayerExplosion ? StringTableManager.GetEnemiesString("#EXPLOSION")
                                 : nativePlayerChainLightning ? "Chain Lightning"
                                     : nativePlayerInstantEffect ? "projectile"
@@ -789,6 +796,8 @@ namespace EtgMultiplayer
                     remaining = health.GetCurrentHealth();
                     applied = Mathf.Max(0f, before - remaining);
                     if (applied > 0f) enemyHitsApplied++;
+                    ApplyRemoteDevolver(enemy.actor, hit.devolverTargets,
+                        hit.connection != null ? hit.connection.assignedSlot : -1);
                     // 延后应用的那一批同样算"业已提交"：冻结发生在它们之前就必须标不完整。
                     appliedHitOrdinal++;
                 }
