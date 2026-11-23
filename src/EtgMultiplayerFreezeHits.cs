@@ -39,6 +39,8 @@ namespace EtgMultiplayer
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FreezeHitRemovedFinalizer"));
             harmony.Patch(AccessTools.Method(typeof(GameActor), "OnDestroy"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FreezeHitActorDestroyedPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(AIActor), "OnDestroy"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FreezeHitActorDestroyedPrefix"));
         }
 
         public static void FreezeHitActorDestroyedPrefix(GameActor __instance)
