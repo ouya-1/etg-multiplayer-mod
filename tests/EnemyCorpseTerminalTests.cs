@@ -36,6 +36,7 @@ namespace EtgMultiplayer
         private readonly List<EnemyDeathDescriptor?> presentedDeaths = new List<EnemyDeathDescriptor?>();
         private object udpTransport = new object();
         private bool listenFailed;
+        private bool TransportReady = true;
         private int roomDeaths, graces;
         private long hostDeadReplicaPruned, deathDescriptorsSent, deathDescriptorMisses, missingOwnerDescriptorDrops;
         private float terminalToCollisionOffMs, terminalToCollisionOffMaxMs;
