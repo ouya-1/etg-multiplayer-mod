@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateSet('none','missing-hook','lost-amount','lost-partial','missing-deferred','local-apply','reverse-order','probability','beam-lethal','lost-thaw-owner','missing-destroy-cleanup','missing-derived-hook')]
     [string]$NegativeControl = 'none',
-    [ValidateSet('Freeze','Stun','ExplosionFreeze','Blank','HealthFire')][string]$Suite = 'Freeze',
+    [ValidateSet('Freeze','Stun','ExplosionFreeze','Blank','HealthFire','Wolf')][string]$Suite = 'Freeze',
     [ValidateSet('none','missing-projectile-transpiler','missing-beam-transpiler','missing-deferred',
         'lost-vfx','wrong-lethal','reverse-order','probability','accumulate-timer','skip-uninterruptible',
         'missing-stun-owner','missing-beam-decay','recheck-status-death')]
@@ -376,6 +376,17 @@ try {
     $sources += Generated 'FreezeDevolver.cs' $devolver
     $sources += Generated 'StunProduct.cs' $stun
     $sources += Generated 'HealthProduct.cs' $health
+    if ($Suite -eq 'Wolf') {
+        $sources += Join-Path $sourceRoot 'EtgMultiplayerWolfHits.cs'
+        $sources += Join-Path $nativeRoot 'AIActorDebuffEffect.cs'
+        $sources += Join-Path $PSScriptRoot 'WolfTests.cs'
+        $wolfMembers = Members (Native 'WolfCompanionAttackBehavior') 'WolfCompanionAttackBehavior' @(
+            'State','m_state','EnemyDebuff','DebuffSynergy','EndContinuousUpdate')
+        $sources += Generated 'WolfNativeAttack.cs' ('using UnityEngine; using Dungeonator; public class WolfCompanionAttackBehavior : AttackBehaviorBase {' + ($wolfMembers -join "`n") + '}')
+        $healthMembers = Members (Native 'HealthHaver') 'HealthHaver' @('SetHealthMaximum','GetCurrentHealthPercentage')
+        $sources += Generated 'WolfNativeHealth.cs' ('using UnityEngine; public partial class HealthHaver {' + ($healthMembers -join "`n") + '}')
+        $result.boundary = 'Native WolfCompanionAttackBehavior.EndContinuousUpdate, complete AIActorDebuffEffect and native HealthHaver.SetHealthMaximum/GetCurrentHealthPercentage; shared GameActor.ApplyEffect and production Wolf Harmony prefix/transpiler/finalizer, Combat/ACK/room accounting and Mod packet admission. Real ResolveWolfDebuff with configured enemy prefab boundary. Health subtraction, adjusted maximum (unmodified maximum), animation/behavior base, transport and Unity lifecycle are boundaries. No full Speculator scheduling or health-state channel acceptance in this minimal case; no game/Unity/Steam execution.'
+    }
     if ($Suite -eq 'HealthFire') {
         $sources += Join-Path $nativeRoot 'GameActorHealthEffect.cs'
         $sources += Join-Path $nativeRoot 'GameActorFireEffect.cs'
