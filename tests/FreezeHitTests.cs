@@ -168,7 +168,7 @@ public class GameActorCharmEffect : GameActorEffect { }
 #if !HEALTH_FIRE_TESTS
 public class GameActorHealthEffect : GameActorEffect
 {
-    public override void EffectTick(GameActor actor, RuntimeGameActorEffectData data) { base.EffectTick(actor, data); }
+    public override void EffectTick(GameActor actor, RuntimeGameActorEffectData effectData) { base.EffectTick(actor, effectData); }
 }
 public class GameActorFireEffect : GameActorHealthEffect { }
 #endif
