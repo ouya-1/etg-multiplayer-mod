@@ -12,7 +12,7 @@ namespace UnityEngine
     {
         public static T Instantiate<T>(T original) where T : Object { return original; }
     }
-    public class Transform : Object
+    public partial class Transform : Object
     {
         public Transform parent;
         public Vector3 position;
@@ -132,7 +132,7 @@ public partial class PixelCollider
     public float UnitBottom;
 }
 public partial class SpeculativeRigidbody { public PixelCollider HitboxPixelCollider { get { return PixelColliders[0]; } } }
-public class MinorBreakable : UnityEngine.Object { public bool enabled; }
+public partial class MinorBreakable : UnityEngine.Object { public bool enabled; }
 public class DebrisObject : Component
 {
     public tk2dSprite sprite;
@@ -201,7 +201,7 @@ public sealed class Gun
     public int vfxDespawns;
     public void DespawnVFX() { vfxDespawns++; }
 }
-public static class StaticReferenceManager
+public static partial class StaticReferenceManager
 {
     public static readonly List<AIActor> AllEnemies = new List<AIActor>();
 }
@@ -228,7 +228,7 @@ public partial class HealthHaver
     public float maximumHealth = 100;
     public float GetMaxHealth() { return maximumHealth; }
 }
-public class PassiveItem : UnityEngine.Object { public static bool IsFlagSetAtAll(Type type) { return false; } }
+public partial class PassiveItem : UnityEngine.Object { public static bool IsFlagSetAtAll(Type type) { return false; } }
 public class BattleStandardItem { public const float BattleStandardCharmDurationMultiplier = 2; }
 public partial class PlayerController
 {
@@ -274,6 +274,9 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+#if !EXPLOSION_TESTS
+        private bool HoldPlayerExplosionHit(int id, byte[] packet, PendingEnemyHit pending) { return false; }
+#endif
         private struct FreezeEffectSource
         {
             public ushort pickup;

@@ -139,6 +139,12 @@ try {
     if ((Product 'EtgMultiplayerCombat.cs').Contains('EnemyHitNativePlayerSword')) {
         $selections['EtgMultiplayerSwordDamage.cs'] = @('EnemyHitNativePlayerSword')
     }
+    if ($Control -eq 'Current') {
+        $selections['EtgMultiplayerRollDamage.cs'] = @('EnemyHitNativePlayerRoll', 'EnemyHitNativePlayerFrozenRoll', 'ApplyRemoteEnemyDamage')
+        $selections['EtgMultiplayerDevolver.cs'] = @('DevolverHit')
+        $selections['EtgMultiplayerMod.cs'] += @('ApplyEnemySnapSample', 'ApplyPendingEnemyPoseAfterSpawn')
+        $pieces.Add('private static bool TryDescribeFreezeEffect(GameActorFreezeEffect effect, out FreezeEffectSource source) { throw new NotSupportedException("Freeze sources are outside the direct explosion damage regression fixture."); }')
+    }
     if ((Product 'EtgMultiplayerCombat.cs').Contains('private int applyingEffectAttributionSlot')) {
         $selections['EtgMultiplayerCombat.cs'] += 'applyingEffectAttributionSlot'
     }
@@ -169,15 +175,19 @@ try {
         }
     }
     $root = Root $mod 'src/EtgMultiplayerMod.cs'
-    $pending = @($root.DescendantNodes() | Where-Object {
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
-        $_.Condition.ToString() -ceq 'pendingEnemyPoses.TryGetValue(id, out pose)'
-    })
-    if ($pending.Count -ne 1) { throw 'Expected one actual pending-spawn adoption block.' }
-    $pendingBody = Span $mod 'src/EtgMultiplayerMod.cs' $pending[0].Statement 'pending-spawn-body'
-    $pendingCondition = Span $mod 'src/EtgMultiplayerMod.cs' $pending[0].Condition 'pending-spawn-condition'
-    $pieces.Add('private void AdoptFixturePose(int id, EnemyState st) { var go = st.actor.gameObject; PendingEnemyPose pose; if (' +
-        $pendingCondition + ') ' + $pendingBody + ' }')
+    if ($Control -eq 'Current') {
+        $pieces.Add('private void AdoptFixturePose(int id, EnemyState state) { ApplyPendingEnemyPoseAfterSpawn(id, state, state.actor.gameObject); }')
+    } else {
+        $pending = @($root.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+            $_.Condition.ToString() -ceq 'pendingEnemyPoses.TryGetValue(id, out pose)'
+        })
+        if ($pending.Count -ne 1) { throw 'Expected one actual pending-spawn adoption block.' }
+        $pendingBody = Span $mod 'src/EtgMultiplayerMod.cs' $pending[0].Statement 'pending-spawn-body'
+        $pendingCondition = Span $mod 'src/EtgMultiplayerMod.cs' $pending[0].Condition 'pending-spawn-condition'
+        $pieces.Add('private void AdoptFixturePose(int id, EnemyState st) { var go = st.actor.gameObject; PendingEnemyPose pose; if (' +
+            $pendingCondition + ') ' + $pendingBody + ' }')
+    }
     $acks = @($root.DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq 'type == MsgEnemyHitAck'
     })
@@ -187,7 +197,7 @@ try {
     if ($Control -eq 'Current') {
         $sources += Join-Path $PSScriptRoot 'NonDevolverCombatStubs.cs'
         $sources += Join-Path $PSScriptRoot 'NonFreezeHitStubs.cs'
-        $result.boundary += ' Devolver and freeze hit dependencies are non-applicable stubs; no Devolver or freeze authority coverage.'
+        $result.boundary += ' Devolver, freeze and stun hit dependencies are non-applicable stubs. GameActor.ApplyEffect has the native three-argument signature but rejects execution. Only direct explosion damage and ordinary 32-byte hits are covered; no explosion freeze, effect-only request, extended 0x04 packet admission or status authority coverage.'
     }
     if ($Control -eq 'Current') {
         $sources += Join-Path $project 'src/EtgMultiplayerEnemyGunPoseWire.cs'
@@ -203,7 +213,7 @@ try {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'NetworkEnemyReplica'
     })
     if ($marker.Count -ne 1) { throw 'Expected one product replica marker.' }
-    $sources += Generated 'ReplicaMarker.cs' ('using UnityEngine; namespace EtgMultiplayer { public class ReplicaRootPlayback { } ' +
+    $sources += Generated 'ReplicaMarker.cs' ('using UnityEngine; namespace EtgMultiplayer { public class ReplicaRootPlayback { public void Restore() { } } ' +
         (Span $markerText 'src/EtgMultiplayerEnemyReplicaLifecycle.cs' $marker[0] 'NetworkEnemyReplica') + '}')
     $revision = Members (Product 'EtgMultiplayerProtocol.cs') 'src/EtgMultiplayerProtocol.cs' 'WireProtocol' @('Revision')
     $sources += Generated 'ProtocolRevision.cs' ('namespace EtgMultiplayer { public static class WireProtocol {' + ($revision -join "`n") + '} }')

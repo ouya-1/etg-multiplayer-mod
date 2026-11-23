@@ -205,6 +205,7 @@ try {
     if ($Control -eq 'Current') {
         $sources += Join-Path $PSScriptRoot 'NonDevolverCombatStubs.cs'
         $sources += Join-Path $PSScriptRoot 'NonFreezeHitStubs.cs'
+        $sources += Join-Path $PSScriptRoot 'NonExplosionFreezeStubs.cs'
         $result.boundary += ' Devolver and freeze hit dependencies are non-applicable stubs; no Devolver or freeze authority coverage.'
     }
     $sources += Generated 'ProductMembers.cs' ('using System; using System.Collections.Generic;' +

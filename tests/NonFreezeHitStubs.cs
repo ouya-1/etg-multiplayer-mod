@@ -7,15 +7,24 @@ namespace EtgMultiplayer
     {
         private const byte EnemyHitFreeze = 0x2C;
 
+        private struct FreezeEffectSource
+        {
+            public ushort pickup;
+            public byte kind, projectileKind, module, variant, component;
+        }
+
         private sealed class FreezeHitAction
         {
             public Guid target;
+            public byte kind;
+            public FreezeEffectSource source;
+            public float amount, partial;
         }
 
         private void InstallFreezeHitHooks(Harmony harmony) { }
         private void InstallStunHitHooks(Harmony harmony) { }
 
-        private static byte[] BuildFreezeHitPacket(object hit)
+        private static byte[] BuildFreezeHitPacket(object hit, byte hitKind = EnemyHitFreeze)
         {
             throw new NotSupportedException("Freeze and stun hits are outside this regression fixture.");
         }
@@ -27,7 +36,7 @@ namespace EtgMultiplayer
 
         private static FreezeHitAction[] ReadFreezeHitActions(byte[] packet)
         {
-            if ((packet[6] & 0xFC) == EnemyHitFreeze)
+            if ((packet[6] & 0xFC) == EnemyHitFreeze || ((packet[6] & 0xFC) == 0x04 && packet.Length > 32))
                 throw new NotSupportedException("Freeze and stun hits are outside this regression fixture.");
             return null;
         }

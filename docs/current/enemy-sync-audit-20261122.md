@@ -1,5 +1,27 @@
 # 敌人同步全量复审（2026-11-22）
 
+## #1429 玩家爆炸冻结权威
+
+基线`eae7a4fd`，候选compat341/wire255，修复PR #1430当前WIP。已重新核40开放Issue/0PR/3里程碑及#1104正文与全部评论；旧票明确仅直接爆炸伤害，不覆盖状态。本项沿已有PlayerExplosionSource跨原生等待，捕获Exploder.HandleExplosion实际Freeze ApplyEffect，同目标伤害与冻结首次完整发送，保0x04爆炸资格及#EXPLOSION来源。32B纯伤害、52B附单冻结；Lawgiver doDamage0/doForce1用零伤害效果请求，不造ApplyDamage(0)。
+
+独立真实资源核查纠正前轮初判：Glacier130/Chamber659的raw damageRadius=2，但forceUseThisRadius=false，所用VFX_Frost_Explosion_Small带ExplosionRadiusDefiner.Radius=3，实际GetDefinedDamageRadius=3，与freezeRadius相同；没有先前推测的2–3纯冻结外圈，不将该推断当实际验收输入。Lawgiver184末发四选一冰弹实际doDamage0/doForce1，冻结101/12秒成立。Glacier55/10、Chamber659为70/10；后者由正常枪647在Hollow变形选659。默认Ice转换真实DefaultFreezeExplosionEffect为120/10，静态配置与Gun597普通variant6一致；转换用raw damageRadius设freezeRadius，随后伤害才取定义半径，二者不得混同。原始轻量摘要保留TEMP `player-explosion-freeze-agent5-47dba267b0e54d22aadddcf1d4bc4525`，仅资源/源码非运行验收。
+
+实现不改共享ScopedNativeIterator：实际原生MoveNext装finalizer，清当前来源的请求列表后发送，外层原有wrapper随后还原scope，正常/yield/异常均有收尾。主机本地冻结记录slot0，原生效果/自然解冻继续执行；主机玩家直接爆炸伤害也只在原生ApplyDamage调用边保持slot0，避免既有unknown，不重复观察，finally恢复。onExplosionBegin仍在该范围外；ApplyDamage内部同步伤害可继承上下文，不能笼统声称全部callback不受影响。即时/延期沿既有动作解码与ACK，Gone只挡冻结不挡原爆炸伤害。核心、资源整合及主机归属补修均558源/63PNG/18引用编译0错误101警告；准入30/0、角标42/0、opcode219/219可达。独立核心/资源联接/主机直接归属静核接受，定向夹具继续。
+
+资源kind6按同类型ExplosiveModifier实际component序号登记doExplosion/isFreezeExplosion配置，不要求doDamage；复制保真实资源及duration12区别。实现者与主线程最终125/0，主线程错误要求doDamage负控125项10失败。实现者十二负控各125检查：漏爆炸31失败、误收disabled2、误收未启用冻结2、要求damage10、错组件1、忽略duration6；旧共享模板13、丢爆裂15、比较动态量14、错协同组件3、漏beam4、忽略资源2。r1为122/0及11项预期负控，r2增加duration判据；没有非预期失败。CLR资源引用为合成对象，真实资产证据独立记录。r1前一条临时API编译/清理命令在CreateProcess前被策略拒绝，未启动、未求值GUID且未创建目标；后专用runner使用新独占目录，未处理原被拒目标，拒绝不当编译已执行。
+
+旧爆炸直接伤害回归已两方24/0/0，保持32B类别和旧engaged消费者；该夹具ApplyEffect明确不适用、不代新冻结。早期旧爆炸a1在pending-spawn adoption锚点不唯一处退出、未编译；a2缺AIBeamShooter及ReplicaRootPlayback.Restore两条编译错误，程序未执行，补依赖后24/0，旧失败保留。Stun相邻compat340硬编码1失败已改为PluginVersion与compat配对，主线程272/0。冻结最终两方219/0；Devolver两方152/0，主线程Sword31/0。其它普通命中runner只补必要范围外依赖，未执行项不记通过。
+
+`tests/test_explosion_freeze.ps1`复用现有冻结/健康/事务模型，执行完整原生ExplosiveModifier、ExplosionData、Exploder.HandleExplosion协程与三个工厂、真实Harmony源/factory/MoveNext transpiler/finalizer，真实GameActor效果与解冻链。最终两方268/0；Lawgiver纯冻结无直接伤害调用，默认Ice取raw冻结半径、实际伤害取VFX definer，严格边界/房间/ignore/engaged/Gone/致死保，源弹销毁后等待、嵌套来源、重试/延期及纯32B对照均覆盖。两次Glacier直接伤6加自然解冻33.33，inline/deferred/host均玩家及房间45.33、world0，首次实例归属及清理成立；声明的是有限健康桩下统计，不代实际游戏血量。
+
+实现者扩展负控：提前发送183检查80失败、漏延期229/19、错半径251/7、丢量268/22、错Gone268/2、错致死268/3、丢解冻归属268/3、仅正常返回收尾267/2、丢host伤害归属268/2、伪零伤害268/2；主线程独立复现提前发送、错半径、仅正常收尾三项。部分负控缺包会使后续步骤异常，按实际完成检查数记，不假称全部268。早期基础50/0及缺冻结transpiler31/14、缺finalizer12/8保留，未称最终版本重跑。
+
+完整原生ExplosionData.GetDefinedDamageRadius参与执行，配置RadiusDefiner与冻结资源地址为夹具输入，资源发现另由125项及只读资产证明。Unity销毁时刻/对象、协程时钟/物理遍历、Health扣血、VFX/Goop/击退/通知/弹丸清除为明确边界；Bore和MatterAntimatter调用点安装但本新套件不冒称覆盖，它们直接伤害仍由旧24项承担。首扩展232项1失败为夹具Object真值判断遇未初始化组件，修后259项1失败为重复爆炸复用首次收包的累计计数断言；最终按本次前后delta验证，旧失败保留。
+
+本轮编译/定向/资源/相邻生成源码/exe/DLL均已清、保独占TEMP日志结果；主线程最终输出`etgm-explosion-freeze-final-main-e5001cce6bde4a70a8780441cc73d189`。旧资源脚本及此前清理BLOCKED不重试。
+
+当前进度：已勾 3/3（本轮 +3），产品/资源/事务定向及最终独立测试审查均接受；普通命中相邻补必要范围外依赖，Devolver152/0、提前发负控120/44、伪零伤害152/4。补依赖中的重复Hold与负控多行锚点问题由静核发现并在执行前修正，不记虚假运行失败。修复PR #1430待合入。未实机、未用WINDOW，N/T不适用，未部署发行，旧失败/缺证及清理BLOCKED保留。IceBomb109/ProximityMine、blank/同伴及其它状态来源另行处理，不以本票代全量。
+
 ## #1426 眩晕命中权威
 
 PR #1427已合入main（`9a2250c5`），#1426按源码口径关闭；实机未验，父总表保持开放。
@@ -147,9 +169,11 @@ Wiki 分类目录克隆于 `%TEMP%\etg-enemy-wiki-audit-20261122`，本地核到
 - Gun539普通命中及331光束眩晕已#1426/PR1427修复合关，3/3仅源码/离线；#456历史星环3/4及实机边界保持。原生其它Stun来源仍需按实际入口审查，不以本票代全量。
 - 其它已定位的后续子范围：Ice_Gun130及Lawgiver184爆炸协程冻结未上行（#1104只含直接伤害）；远端blank以user=null重放，护符状态与击退强化未执行（#1122只修ACK）；狼扑击5点Wolf伤害/减益、升级蓝色Guon15点空来源伤害在客机无上行，主机归属unknown。来源与现役边界已静核，未当实机结果或全族覆盖，不先开没有修复PR的票。
 - 后续实际装配证据已补：磁石护符322击退倍率5/眩晕3秒、冰霜护符344冻结概率0.5/积冻105/持续10秒，两者不加直接伤害；344除积冻量外与现六类冻配置/资源一致。狼492确实装配WolfCompanionAttackBehavior，解锁需猎人Past，RED_RIDING需346+492；减益速度/生命各0.5、保持血量比例、5秒Refresh，头顶引用是非空VFX_Debuff_Status（FullSerializer引用0不是null）。蓝Guon270仅升级体开启15点反击/3秒冷却，协同需270与158/286/69之一；普通体未启用。仅资源/源码，未实机，不把库存默认字段当生效。
-- 爆炸下一票方案：复用已有PlayerExplosionSource跨原生协程作用域，在真正ApplyEffect调用边捕获冻结，保持爆炸类别0x04的HasBeenEngaged资格与#EXPLOSION来源，同目标伤害/冻结合一事务；32B纯伤害、52B带实际冻结，纯效果不造ApplyDamage(0)。Lawgiver doDamage0/doForce1及Glacier伤害半径2/冻结3的外圈是必测正常路径；资源可新增明确ExplosiveModifier来源kind6，主机本地解冻归属也需记录。现ScopedNativeIterator的after只在正常MoveNext返回执行，不能直接拿它保证异常收尾；最终实现须先核现有消费者，使用最小自然finally而不为理论情况扩框架。IceBomb109/ProximityMine入口尚无来源scope，另记未覆盖。
+- 爆炸冻结已开#1429/PR1430，当前实现与资源半径初判纠正见首节。Lawgiver纯效果成立，Glacier所谓外圈被实际RadiusDefiner反驳；不改写为已验。现ScopedNativeIterator的after只在正常MoveNext返回执行，产品改为原生MoveNext finalizer收尾而保共享入口；IceBomb109/ProximityMine入口尚无来源scope，另记未覆盖。
 - blank后续范围先限322/344：真实ProcessBlankModificationItemAdditionalEffects可复用，但user=null时库存补弹分支需窄处理，不能伪造主机玩家；击退倍率按原生逐件连乘并只进一次TriggerSilencer。现有额外伤害路径保留，附加效果函数本身不调用BlankDamage，不另手工眩晕；ACK专项计数桩不足，须用原生效果片段验证重复事务不会重掷骰或重复施加。方案尚未实施，不计验收。
 - Item295实际燃烧效果只留客机副本，主机不推进DOT；主机原生毒伤后续tick也缺施加者归属，需保存实际运行效果因果，不能把所有poison硬归slot0。Devolver独立poof与旧体销毁音频另需终态消费；#214/#372既有登记与旧捕获证据不等于该擦除链已验，不改写旧证据。
+- 毒火后续真实资产补证：295启用Fire为4DPS/4秒/fire，普通概率0.2；204启用Health为3DPS/2.5秒/poison，普通概率0.5；两者beam均用SliceProbability(0.25,tickRate)，Refresh/None抗性。295点燃Goop、204不点燃；295两种真实身体火焰引用、204毒头顶与拖尾均非空，不把闲置Health/Fire字段当启用效果。两者没有有效GreenFire来源，不冒认绿火资产覆盖。
+- 毒火持续归属的准确后续插点已由源码/真实IL确认：GameActor.ApplyEffect新实例分支的OnEffectApplied调用（IL_03BA）登记，旧ID刷新分支提前ret，不抢环境先装实例；RemoveEffect(int,bool)的OnEffectRemoved调用（IL_0042）清理，AIActor.OnDestroy补死亡跳过移除路径。只在Health.EffectTick包来源，Fire仅调用一次基类，避免双扣；不钩共享基类空OnEffectApplied，不按“owner缺项”给已有环境状态补归。当前只读方案，不是已实现或验收。
 - 客机投射物状态命中的上行缺口已由源码与实际资源独立确认：Gun223「寒45」普通弹伤害6、AppliesFreeze=1/概率1、FreezeAmount=30积累，命中100HP且无效果抗性的GunNut后，客机原生ApplyEffect只作用于副本，0x20未携效果；主机仅扣血、不增加冻结积累。副本AIActor被禁用又不推进EffectTick。0x8B及#434/#432/#537/#456均为下行表现，#456票面明确不含玩法命中传输。冻结枪弹/beam修复见#1423首节；毒/火/魅惑/奶酪/眩晕和爆炸/blank/同伴等独立入口继续审查，不以冻结一票代全量。
 - 冻结配置是内嵌普通C# class，ResourceCache不能按对象查询；实际寒45/Condenser/Chaos的FreezeAmount分别30/33/150，排除固定模板。#1423已按真实来源和动态积冻量编码，不发送Unity实例ID；实际资源地址的独立核验结果与执行边界见首节。
 - `DevolverModifier.HandleHitEnemy` 权威缺口曾在 `967445bc` 独立定因，现已#1420/PR1421合入；主机主动Transmogrify的旧#213验收不能证明当时客机请求已覆盖。其它变形来源与独立表现仍在范围内，当前状态见本专题首节。

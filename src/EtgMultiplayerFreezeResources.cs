@@ -12,6 +12,7 @@ namespace EtgMultiplayer
         internal const byte FreezeSourceBulletStatusItem = 3;
         internal const byte FreezeSourceChaosBullets = 4;
         internal const byte FreezeSourceIounStone = 5;
+        internal const byte FreezeSourceExplosiveModifier = 6;
 
         internal struct FreezeEffectSource
         {
@@ -127,6 +128,14 @@ namespace EtgMultiplayer
                 if (synergy.AddsFreezeEffect)
                     AddFreezeEffectSource(gun, FreezeSourceBeamSynergy, projectileKind, module, variant,
                         index, synergy.FreezeEffect);
+            }
+            ExplosiveModifier[] explosives = projectile.GetComponents<ExplosiveModifier>();
+            for (int index = 0; index < explosives.Length && index <= byte.MaxValue; index++)
+            {
+                ExplosiveModifier explosive = explosives[index];
+                if (explosive.doExplosion && explosive.explosionData != null && explosive.explosionData.isFreezeExplosion)
+                    AddFreezeEffectSource(gun, FreezeSourceExplosiveModifier, projectileKind, module, variant,
+                        index, explosive.explosionData.freezeEffect);
             }
         }
 

@@ -70,7 +70,7 @@ try {
     Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
     $combat = Product 'EtgMultiplayerCombat.cs'
     $devolver = Product 'EtgMultiplayerDevolver.cs'
-    $result.boundary += ' Freeze and stun hit dependencies and installers are non-applicable stubs; BehaviorSpeculator.Stun(float,bool) is a signature-only boundary. No freeze/stun authority, kind-3 action or 0x2C-0x2F packet coverage.'
+    $result.boundary += ' Freeze, stun and explosion-freeze hit dependencies and installers are non-applicable stubs; BehaviorSpeculator.Stun(float,bool) is a signature-only boundary. No freeze/stun authority, kind-3 action or 0x2C-0x2F packet coverage.'
     $expected = ''
     switch ($NegativeControl) {
         'missing-install' {
@@ -88,7 +88,7 @@ try {
             $expected = 'FAIL first request carries selected native target'
         }
         'early-send' {
-            $combat = Mutate $combat 'if (!HoldDevolverHit(id, packet, pending)) SendTo(pending.packet, manualPeer);' 'HoldDevolverHit(id, packet, pending); SendTo(pending.packet, manualPeer);'
+            $combat = Mutate $combat 'if (!HoldPlayerExplosionHit(id, packet, pending) && !HoldDevolverHit(id, packet, pending))' '{ HoldPlayerExplosionHit(id, packet, pending); HoldDevolverHit(id, packet, pending); }'
             $expected = 'FAIL first send follows complete native callback list'
         }
         'missing-deferred' {
@@ -105,7 +105,7 @@ try {
             $expected = 'FAIL ACK retains direct damage and pre-erasure remaining'
         }
         'fake-zero-damage' {
-            $combat = Mutate $combat 'if (damage > 0f || (!nativeDevolver && !nativeFreeze)) ApplyRemoteEnemyDamage' 'ApplyRemoteEnemyDamage'
+            $combat = Mutate $combat 'if (damage > 0f || (!nativeDevolver && !nativeFreeze && !explosionFreeze)) ApplyRemoteEnemyDamage' 'ApplyRemoteEnemyDamage'
             $expected = 'FAIL zero damage effect makes no direct ApplyDamage call'
         }
         'missing-finalizer' {
@@ -158,6 +158,7 @@ try {
         'switch (data[4]) {' + $hitSection[0].ToFullString() + ' default: return false; }}'
     $sources = @()
     $sources += Join-Path $PSScriptRoot 'NonFreezeHitStubs.cs'
+    $sources += Join-Path $PSScriptRoot 'NonExplosionFreezeStubs.cs'
     $sources += Generated 'DevolverCombat.cs' ('using System; using System.Collections.Generic; using System.Globalization; using System.Reflection; using UnityEngine; using HarmonyLib; using Dungeonator; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($pieces -join "`n") + '}}')
     $sources += Generated 'DevolverProduct.cs' $devolver
     $sources += Join-Path $sourceRoot 'EtgMultiplayerProjectileWire.cs'

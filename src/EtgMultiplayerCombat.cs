@@ -507,7 +507,8 @@ namespace EtgMultiplayer
             byte nativePlayerDamageFlags, float swordForce = 0f)
         {
             if (pendingEnemyHits.Count >= 512 || !IsFinite(damage) || damage < 0f
-                || (damage == 0f && nativePlayerDamageFlags != EnemyHitDevolver && nativePlayerDamageFlags != EnemyHitFreeze)
+                || (damage == 0f && nativePlayerDamageFlags != EnemyHitDevolver && nativePlayerDamageFlags != EnemyHitFreeze
+                    && nativePlayerDamageFlags != EnemyHitNativePlayerExplosion)
                 || !IsFinite(direction.x) || !IsFinite(direction.y)) return;
             uint sequence = ++nextHitSequence;
             if (sequence == 0) sequence = ++nextHitSequence;
@@ -539,7 +540,8 @@ namespace EtgMultiplayer
             pending.expires = Time.unscaledTime + 4f;
             pending.punchoutController = nativePlayerDamageFlags == 0 ? punchoutDamageController : null;
             pendingEnemyHits[sequence] = pending;
-            if (!HoldDevolverHit(id, packet, pending)) SendTo(pending.packet, manualPeer);
+            if (!HoldPlayerExplosionHit(id, packet, pending) && !HoldDevolverHit(id, packet, pending))
+                SendTo(pending.packet, manualPeer);
             enemyHitsReported++;
         }
 
@@ -564,7 +566,9 @@ namespace EtgMultiplayer
             bool nativePlayerKnife = (packet[6] & EnemyHitNativePlayerKnife) != 0;
             bool nativePlayerSword = (packet[6] & EnemyHitNativePlayerSword) != 0;
             float swordForce = nativePlayerSword ? BitConverter.ToSingle(packet, 32) : 0f;
-            if (sequence == 0 || !IsFinite(damage) || damage < 0f || (damage == 0f && !nativeDevolver && !nativeFreeze) || damage > 1000000f
+            bool explosionFreeze = nativePlayerExplosion && packet.Length == 52;
+            if (sequence == 0 || !IsFinite(damage) || damage < 0f
+                || (damage == 0f && !nativeDevolver && !nativeFreeze && !explosionFreeze) || damage > 1000000f
                 || !IsFinite(direction.x) || !IsFinite(direction.y)
                 || !IsFinite(swordForce)
                 || !Enum.IsDefined(typeof(DamageCategory), category)) return;
@@ -668,7 +672,7 @@ namespace EtgMultiplayer
                 long inlineApplyStart = profileClock.ElapsedTicks;
                 try
                 {
-                    if (damage > 0f || (!nativeDevolver && !nativeFreeze)) ApplyRemoteEnemyDamage(health, damage, direction, nativePlayerExplosion
+                    if (damage > 0f || (!nativeDevolver && !nativeFreeze && !explosionFreeze)) ApplyRemoteEnemyDamage(health, damage, direction, nativePlayerExplosion
                         ? StringTableManager.GetEnemiesString("#EXPLOSION")
                         : nativePlayerChainLightning ? "Chain Lightning"
                             : nativePlayerInstantEffect ? "projectile"
@@ -684,7 +688,8 @@ namespace EtgMultiplayer
                 applied = Mathf.Max(0f, before - remaining);
                 if (applied > 0f) enemyHitsApplied++;
                 ApplyRemoteDevolver(enemy.actor, devolverTargets, connection.assignedSlot);
-                ApplyRemoteFreezeHits(enemy.actor, freezeActions, connection.assignedSlot);
+                if (!nativePlayerExplosion || !enemy.actor.IsGone)
+                    ApplyRemoteFreezeHits(enemy.actor, freezeActions, connection.assignedSlot);
                 double inlineApplyMs = ProfileSeconds(profileClock.ElapsedTicks - inlineApplyStart) * 1000.0;
                 // R12（计划 14.3.3）：权威端应用过的命中序数——冻结表的 `commitCut`。
                 appliedHitOrdinal++;
@@ -805,8 +810,9 @@ namespace EtgMultiplayer
                     if (applied > 0f) enemyHitsApplied++;
                     ApplyRemoteDevolver(enemy.actor, hit.devolverTargets,
                         hit.connection != null ? hit.connection.assignedSlot : -1);
-                    ApplyRemoteFreezeHits(enemy.actor, hit.freezeActions,
-                        hit.connection != null ? hit.connection.assignedSlot : -1);
+                    if (!nativePlayerExplosion || !enemy.actor.IsGone)
+                        ApplyRemoteFreezeHits(enemy.actor, hit.freezeActions,
+                            hit.connection != null ? hit.connection.assignedSlot : -1);
                     deferredApplyMs = ProfileSeconds(profileClock.ElapsedTicks - deferredApplyStart) * 1000.0;
                     // 延后应用的那一批同样算"业已提交"：冻结发生在它们之前就必须标不完整。
                     appliedHitOrdinal++;

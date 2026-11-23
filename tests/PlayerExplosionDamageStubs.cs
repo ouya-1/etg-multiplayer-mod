@@ -175,10 +175,16 @@ public class BraveBehaviour : MonoBehaviour
 public class GameActor : BraveBehaviour
 {
     public HealthHaver healthHaver;
-    public void ApplyEffect(GameActorEffect effect) { }
+    public void ApplyEffect(GameActorEffect effect, float sourcePartialAmount = 1f, Projectile sourceProjectile = null)
+    {
+        throw new NotSupportedException("Status effects are outside the direct explosion damage regression fixture.");
+    }
 }
 public class AIActor : GameActor
 {
+    public bool HasOverrideDodgeRollDeath;
+    public string OverrideDodgeRollDeath;
+    public float LocalTimeScale = 1f;
     public bool nativeEngaged, IsGone, UniquePlayerTargetFlag;
     public int engagedSetterCalls;
     public GameActor CompanionOwner;
@@ -207,6 +213,7 @@ public class PlayerStats
 }
 public class Gun { public int PickupObjectId = 19; }
 public class PunchoutGunController { }
+public class AIBeamShooter { }
 public class Projectile : BraveBehaviour
 {
     public GameActor Owner;
@@ -217,8 +224,8 @@ public class Projectile : BraveBehaviour
     public Vector2 LastVelocity;
     public void DieInAir() { UnityEngine.Object.Destroy(this); }
 }
-public class GameActorEffect { }
-public class GameActorFreezeEffect : GameActorEffect { }
+public class GameActorEffect { public string effectIdentifier; }
+public class GameActorFreezeEffect : GameActorEffect { public float FreezeAmount; }
 public class GameActorFireEffect : GameActorEffect { }
 public class GameActorHealthEffect : GameActorEffect { }
 public class CollisionData { public Vector2 Contact; }
@@ -244,6 +251,7 @@ public class HealthHaver : BraveBehaviour
     public KnockbackDoer knockbackDoer;
     public float currentHealth = 100;
     public bool IsBoss, IsDead, vulnerable = true;
+    public string overrideDeathAnimation;
     public bool IsAlive { get { return !IsDead; } }
     public int calls;
     public float lastDamage;
@@ -407,6 +415,7 @@ namespace EtgMultiplayer
     {
         public static EtgMultiplayerPlugin Instance;
         private PunchoutGunController punchoutDamageController;
+        private int applyingFreezeHitSlot = -1;
         private bool IsClient, hosting, sessionStarted = true, settlementPending, settlementFinalized, CheckpointLocalBlocked;
         private Guid wireSessionId = Guid.NewGuid();
         private uint sessionEpoch = 1;
@@ -452,5 +461,6 @@ namespace EtgMultiplayer
         private void LogBoth(string message) { }
         private void ApplyEnemyPresence(EnemyState state) { }
         private void ApplyEnemyVisibility(EnemyState state) { }
+        private static bool SampleEnemyBeamHoldActive(EnemyState state) { return false; }
     }
 }

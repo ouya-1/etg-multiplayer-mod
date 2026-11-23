@@ -3,7 +3,8 @@ param(
     [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'),
     [string]$GameDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('none', 'shared-source', 'missing-explosion', 'amount-match', 'wrong-component', 'skip-beam', 'ignore-resource')]
+    [ValidateSet('none', 'shared-source', 'missing-explosion', 'amount-match', 'wrong-component', 'skip-beam', 'ignore-resource',
+        'skip-explosive', 'disabled-explosion', 'unmarked-explosion', 'explosion-requires-damage', 'explosion-component', 'explosion-duration')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -35,7 +36,7 @@ $scratch = @($resourcePath, $helperPath, $nativePath, $executable, $apiLibrary)
 $result = [ordered]@{
     status = 'INCOMPLETE'; negativeControl = $NegativeControl; apiCompileExit = $null
     compileExit = $null; testExit = $null; cleanup = 'NOT_RUN'; gameExecution = $false
-    boundary = 'Production resource resolver and gun helper methods; native field declarations with synthetic six-source objects and resource references. No asset-bundle or Unity execution.'
+    boundary = 'Production resource resolver and gun helper methods; native field declarations with synthetic seven-source objects and resource references, including supplied explosion amount/duration examples. No asset-bundle or Unity execution.'
 }
 try {
     $resource = Get-Content -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerFreezeResources.cs') -Raw
@@ -92,6 +93,36 @@ try {
             $target = '&& left.vfxExplosion == right.vfxExplosion'
             $replacement = ''
             $expected = 'FAIL static mismatch 27 rejected'
+        }
+        'skip-explosive' {
+            $target = 'if (explosive.doExplosion && explosive.explosionData != null && explosive.explosionData.isFreezeExplosion)'
+            $replacement = 'if (false)'
+            $expected = 'FAIL glacier explosion described'
+        }
+        'disabled-explosion' {
+            $target = 'explosive.doExplosion && explosive.explosionData != null'
+            $replacement = 'explosive.explosionData != null'
+            $expected = 'FAIL disabled explosion is not a producer'
+        }
+        'unmarked-explosion' {
+            $target = ' && explosive.explosionData.isFreezeExplosion'
+            $replacement = ''
+            $expected = 'FAIL unmarked explosion field is not a producer'
+        }
+        'explosion-requires-damage' {
+            $target = ' && explosive.explosionData.isFreezeExplosion'
+            $replacement = ' && explosive.explosionData.doDamage && explosive.explosionData.isFreezeExplosion'
+            $expected = 'FAIL lawgiver pure freeze final volley described'
+        }
+        'explosion-component' {
+            $target = 'index, explosive.explosionData.freezeEffect);'
+            $replacement = '0, explosive.explosionData.freezeEffect);'
+            $expected = 'FAIL charged explosive component address'
+        }
+        'explosion-duration' {
+            $target = ' && left.duration == right.duration'
+            $replacement = ''
+            $expected = 'FAIL lawgiver clone keeps duration 12 source'
         }
     }
     if ($target) {

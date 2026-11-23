@@ -77,6 +77,7 @@ try {
     if ($Control -eq 'Current') {
         $sources.Add((Join-Path $PSScriptRoot 'NonDevolverCombatStubs.cs'))
         $sources.Add((Join-Path $PSScriptRoot 'NonFreezeHitStubs.cs'))
+        $sources.Add((Join-Path $PSScriptRoot 'NonExplosionFreezeStubs.cs'))
         $result.boundary += ' Devolver and freeze hit dependencies are non-applicable stubs; no Devolver or freeze authority coverage.'
     }
     $sources.Add((Generated 'PunchoutProduct.cs' (Product 'src/EtgMultiplayerPunchoutStars.cs')))
