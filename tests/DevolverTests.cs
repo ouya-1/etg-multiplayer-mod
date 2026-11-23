@@ -98,8 +98,8 @@ public class GameActor : BraveBehaviour
 }
 public sealed class GameActorFreezeEffect { }
 public class PassiveItem { }
-public sealed class BulletStatusEffectItem : PassiveItem { public bool AppliesFreeze; }
-public sealed class ChaosBulletsItem : PassiveItem { public float FreezeModifierWeight; }
+public sealed class BulletStatusEffectItem : PassiveItem { public bool AppliesFreeze, AppliesDamageOverTime, AppliesFire; }
+public sealed class ChaosBulletsItem : PassiveItem { public float FreezeModifierWeight, PoisonModifierWeight, BurnModifierWeight; }
 public partial class AIActor : GameActor
 {
     public bool IsNormalEnemy = true, IsHarmlessEnemy, IsMimicEnemy, IsGone, HasBeenEngaged = true;
