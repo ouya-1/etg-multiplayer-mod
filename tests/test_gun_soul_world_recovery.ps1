@@ -26,14 +26,15 @@ function Assert-NoReparse([string]$Path) {
 }
 
 $selectedPaths = @('src/EtgMultiplayerGunSoulWorldRecovery.cs', 'src/EtgMultiplayerGunSoulReset.cs',
-    'src/EtgMultiplayerGunSoulWorld.cs', 'src/EtgMultiplayerGunSoulResetWire.cs')
+    'src/EtgMultiplayerGunSoulWorld.cs', 'src/EtgMultiplayerGunSoulResetWire.cs', 'src/EtgMultiplayerMod.cs')
 $worldSource = Join-Path $sourceRoot $selectedPaths[0]
 $resetSource = Join-Path $sourceRoot $selectedPaths[1]
 $roomSource = Join-Path $sourceRoot $selectedPaths[2]
 $wireSource = Join-Path $sourceRoot $selectedPaths[3]
+$modSource = Join-Path $sourceRoot $selectedPaths[4]
 $fixtureSource = Join-Path $PSScriptRoot 'GunSoulWorldRecoveryTests.cs'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-foreach ($path in @($worldSource, $resetSource, $roomSource, $wireSource, $fixtureSource, $compiler)) {
+foreach ($path in @($worldSource, $resetSource, $roomSource, $wireSource, $modSource, $fixtureSource, $compiler)) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing input: $path" }
 }
 Assert-NoReparse $output
@@ -43,7 +44,7 @@ $sourceChanges = @(& git -C $sourceRoot diff HEAD --name-only -- $selectedPaths)
 if ($LASTEXITCODE -ne 0) { throw 'Cannot read selected product differences.' }
 
 $expectedCases = @('history-end-required', 'ordered-multipart', 'readiness-barriers', 'room-prototype-barriers',
-    'replay-yield', 'live-then-history', 'retirement-history', 'history-end-monotonic')
+    'replay-yield', 'live-then-history', 'retirement-history', 'history-end-monotonic', 'wire-shape-gate')
 $negativeFailures = @{
     'replay-early' = 'FAIL replay-yield :: replay yield cannot advance history or publish results'
     'live-reapply' = 'FAIL live-then-history :: history must not reset an already applied live plan'
@@ -160,6 +161,20 @@ try {
     if ($parts.Count -ne 9 -or $result.mutations -ne [int]($NegativeControl -ne 'none')) {
         throw 'Incomplete extraction or negative control was not applied exactly once.'
     }
+    $modTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($modSource))
+    if (@($modTree.GetDiagnostics() | Where-Object Severity -eq 'Error').Count) { throw "Product source parse error: $modSource" }
+    $completeMethods = @($modTree.GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'IsCompletePacket'
+    })
+    if ($completeMethods.Count -ne 1) { throw 'Product IsCompletePacket is not unique.' }
+    $gunSoulSections = @($completeMethods[0].DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchSectionSyntax] -and
+            @($_.Labels | Where-Object { $_.ToString() -ceq 'case GunSoulResetWire.Message:' }).Count -eq 1
+    })
+    if ($gunSoulSections.Count -ne 1) { throw 'Missing GunSoulResetWire.Message completeness branch.' }
+    $parts.Add('private static bool IsCompletePacket(byte[] data) { ' +
+        $completeMethods[0].Body.Statements[0].ToString() +
+        ' switch (data[4]) { ' + $gunSoulSections[0].ToString() + ' default: return false; } }')
     $productPath = Join-Path $output 'ProductMembers.cs'
     $wirePath = Join-Path $output 'GunSoulResetWire.cs'
     $fixturePath = Join-Path $output 'GunSoulWorldRecoveryTests.cs'

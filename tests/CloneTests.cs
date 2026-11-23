@@ -134,7 +134,7 @@ namespace EtgMultiplayer
         private static readonly FieldInfo NativeNextFloor = typeof(GameManager).GetField("nextLevelIndex", BindingFlags.Instance | BindingFlags.NonPublic);
         private bool IsClient, sessionStarted = true, hosting = true, localDowned = true;
         private bool settlementPending, settlementFinalized, gameOverRequested, hostFloorLoading, nextFloorRestartsRun;
-        private bool nativeDeathPageOwnsSettlement, settlementPanelRetired, settlementVisible, panelOpen;
+        private bool nativeDeathPageOwnsSettlement, settlementVisible, panelOpen;
         private int gameOverRequests, gameOverRequestFailures, hostFloorCounter = 3, hostSeed = 123;
         private string deathSummaryOpenReport;
         private uint sessionEpoch = 17;

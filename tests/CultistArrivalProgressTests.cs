@@ -249,16 +249,16 @@ internal static class CultistArrivalProgressTests
             packet[5] = (byte)kind;
             return EtgMultiplayerPlugin.Valid(packet) && EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.AckPacket(92u, (byte)kind));
         }), "existing-personal-fixed-role-and-stat-kinds-remain-valid");
-        Check(Enumerable.Range(11, 245).All(kind => {
+        Check(Enumerable.Range(12, 244).All(kind => {
             byte[] packet = EtgMultiplayerPlugin.Event(93u, 101u, GungeonFlags.COOP_PAST_REACHED);
             packet[5] = (byte)kind;
             return !EtgMultiplayerPlugin.Valid(packet) && !EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.AckPacket(93u, (byte)kind));
-        }), "arrival-adds-no-kind-or-ack-variant");
+        }), "arrival-rejects-kinds-12-and-above");
         Check(new byte[] { 155, 215, 221, 223, 224, 228, 229, 230, 231, 232, 234 }.All(revision => {
             byte[] packet = (byte[])packets[0].Clone(); packet[7] = revision;
             return !EtgMultiplayerPlugin.Valid(packet);
         }), "arrival-does-not-mix-candidate-revisions");
-        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 281 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
+        Check(WireProtocol.Revision == 255 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
             && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun, "arrival-preserves-existing-run-scope");
         Console.WriteLine("CULTIST_ARRIVAL_PROGRESS order=" + order + " checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;

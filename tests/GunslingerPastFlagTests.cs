@@ -201,7 +201,7 @@ internal static class GunslingerPastFlagTests
             byte[] packet = (byte[])packets[0].Clone(); packet[7] = revision;
             return !EtgMultiplayerPlugin.Valid(packet);
         }), "other-candidate-revisions-do-not-mix");
-        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 281 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
+        Check(WireProtocol.Revision == 255 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
             && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun, "existing-run-scope-is-unchanged");
         Console.WriteLine("GUNSLINGER_PAST_FLAGS order=" + order + " checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;

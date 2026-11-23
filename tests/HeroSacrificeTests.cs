@@ -307,7 +307,7 @@ namespace EtgMultiplayer
         private bool settlementVisible, panelOpen, suppressWipeDeathAnimation;
         private PlayerController recoveryProtectedPlayer;
         private bool recoverySavedPreventDamage;
-        private bool nativeDeathPageOwnsSettlement, settlementPanelRetired;
+        private bool nativeDeathPageOwnsSettlement;
         private void BeginSettlement(byte reason) { settlementPending = true; }
         private void CaptureSettlementPortraits() { }
         private void CaptureRuntimeWeaponIcons() { }

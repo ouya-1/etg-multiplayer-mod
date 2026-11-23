@@ -8036,7 +8036,7 @@ namespace EtgMultiplayer
                 case MsgCoopLife:
                     return data[6] == 4 && data.Length == 16 + 4 * CoopLifeRecordSize;
                 case GunSoulResetWire.Message:
-                    return true;
+                    return GunSoulResetWire.IsCompletePacket(data, ProtocolRevision);
                 case GunSoulResetWire.AckMessage:
                     return data.Length == 12 && data[7] == ProtocolRevision && data[5] >= 1 && data[5] <= 4;
                 case GunSoulResetWire.BonfireMessage:

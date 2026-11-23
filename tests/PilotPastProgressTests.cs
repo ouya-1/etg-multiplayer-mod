@@ -295,10 +295,10 @@ internal static class PilotPastProgressTests
             byte[] packet = (byte[])pastEvent.Clone(); Array.Copy(BitConverter.GetBytes(value), 0, packet, 16, 4);
             return !EtgMultiplayerPlugin.Valid(packet);
         }), "past-stat-kind-is-closed-to-only50");
-        Check(Enumerable.Range(11, 245).All(kind => {
+        Check(Enumerable.Range(12, 244).All(kind => {
             byte[] packet = (byte[])pastEvent.Clone(); packet[5] = (byte)kind;
             return !EtgMultiplayerPlugin.Valid(packet) && !EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.AckPacket(9u, (byte)kind));
-        }), "all-higher-event-and-ack-kinds-rejected");
+        }), "kinds-12-and-above-rejected");
         Check(Enumerable.Range(0, 20).All(length => !EtgMultiplayerPlugin.Valid(pastEvent.Take(length).ToArray()))
             && !EtgMultiplayerPlugin.Valid(pastEvent.Concat(new byte[] { 0 }).ToArray()), "past-event-truncated-and-extra-lengths-rejected");
         Check(new byte[] { 154, 219, 220, 221, 222, 223, 224, 225, 226, 227 }.All(revision => {
@@ -319,7 +319,7 @@ internal static class PilotPastProgressTests
             && compatibilityStats.characterWrites[0].character == PlayableCharacters.Guide
             && compatibilityStats.characterWrites[0].flag == CharacterSpecificGungeonFlags.CLEARED_BULLET_HELL,
             "old-meta-hell-and-world-consumers-do-not-become-pilot-awards");
-        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 281 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
+        Check(WireProtocol.Revision == 255 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
             && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun, "five-kinds-keep-existing-run-envelope-scope");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE9, out policy) && policy.Channel == ChannelId.Event

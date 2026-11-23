@@ -20,7 +20,7 @@ namespace EtgMultiplayer
         private EndingReplayLease guideEndingReplay, convictEndingReplay;
         private PlayerController pastScenePlayer;
         private bool settlementPending, settlementFinalized, nativeDeathPageOwnsSettlement;
-        private bool settlementPanelRetired, settlementVisible, panelOpen;
+        private bool settlementVisible, panelOpen;
         private string deathSummaryOpenReport;
         private int clearPastCalls, rawPauseCalls, nativeVictoryOpens, beginSettlementCalls;
         private int clearBossDeathViewCalls, hostVictoryPublications;

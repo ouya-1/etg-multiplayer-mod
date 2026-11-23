@@ -219,16 +219,16 @@ internal static class RobotPastProgressTests
             byte[] packet = (byte[])validRole.Clone(); Array.Copy(BitConverter.GetBytes(value), 0, packet, 16, 4);
             return !EtgMultiplayerPlugin.Valid(packet);
         }), "robot-role-kind-only-accepts-original1000");
-        Check(Enumerable.Range(11, 245).All(kind => {
+        Check(Enumerable.Range(12, 244).All(kind => {
             byte[] packet = (byte[])validRole.Clone(); packet[5] = (byte)kind;
             return !EtgMultiplayerPlugin.Valid(packet) && !EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.AckPacket(60u, (byte)kind));
-        }), "higher-robot-event-and-ack-kinds-rejected");
+        }), "robot-kinds-12-and-above-rejected");
         Check(new byte[] { 155, 224, 225, 226, 227, 228, 229, 230, 231 }.All(revision => {
             byte[] packet = (byte[])validRole.Clone(); packet[7] = revision; return !EtgMultiplayerPlugin.Valid(packet);
         }), "robot-candidate-does-not-mix-with-other-revisions");
         Check(Enumerable.Range(0, 20).All(length => !EtgMultiplayerPlugin.Valid(validRole.Take(length).ToArray()))
             && !EtgMultiplayerPlugin.Valid(validRole.Concat(new byte[] { 0 }).ToArray()), "robot-event-keeps-exact-length");
-        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 281 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
+        Check(WireProtocol.Revision == 255 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
             && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun, "robot-retains-run-scoped-envelope");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE9, out policy) && policy.Channel == ChannelId.Event

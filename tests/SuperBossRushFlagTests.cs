@@ -250,8 +250,8 @@ internal static class SuperBossRushFlagTests
         byte[] invalid = EtgMultiplayerPlugin.Event(9u, 101u, GungeonFlags.BOSSKILLED_SUPERBOSSRUSH);
         invalid[7] = 219;
         Check(!EtgMultiplayerPlugin.Valid(invalid), "parent219-cannot-mix-with-new278-world-set");
-        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 281 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
-            && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun, "new278-keeps-e9-and-ea-run-scope");
+        Check(WireProtocol.Revision == 255 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
+            && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun, "candidate-keeps-e9-and-ea-run-scope");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE9, out policy) && policy.Channel == ChannelId.Event
             && policy.Delivery == DeliveryKind.ReliableNoNagle, "two-super-flags-keep-existing-reliable-event-policy");

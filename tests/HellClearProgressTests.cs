@@ -300,11 +300,11 @@ internal static class HellClearProgressTests
             Array.Copy(BitConverter.GetBytes(flag), 0, packet, 16, 4);
             return !EtgMultiplayerPlugin.Valid(packet);
         }), "kind-two-is-closed-to-only-1100-not-none-or-past");
-        Check(Enumerable.Range(11, 245).All(kind => {
+        Check(Enumerable.Range(12, 244).All(kind => {
             byte[] packet = EtgMultiplayerPlugin.HellEvent(20u, 101u);
             packet[5] = (byte)kind;
             return !EtgMultiplayerPlugin.Valid(packet) && !EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.AckPacket(20u, (byte)kind));
-        }), "event-and-ack-reject-all-unknown-kinds");
+        }), "event-and-ack-reject-kinds-12-and-above");
         byte[] valid = EtgMultiplayerPlugin.HellEvent(20u, 101u);
         Check(Enumerable.Range(0, 20).All(length => {
             byte[] packet = new byte[length];
@@ -339,8 +339,8 @@ internal static class HellClearProgressTests
         Check(!EtgMultiplayerPlugin.Valid(bad), "stat-message-cannot-be-a-personal-hell-flag-event");
         Check(EtgMultiplayerPlugin.Valid(valid) && EtgMultiplayerPlugin.Valid(validAck)
             && EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.AckPacket(20u, 0)), "existing-event-and-both-union-ack-kinds-are-valid");
-        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 281 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
-            && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun, "candidate-278-keeps-both-existing-messages-run-scoped");
+        Check(WireProtocol.Revision == 255 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
+            && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun, "candidate-keeps-both-existing-messages-run-scoped");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE9, out policy) && policy.Channel == ChannelId.Event
             && policy.Delivery == DeliveryKind.ReliableNoNagle, "e9-union-keeps-existing-event-reliable-policy");

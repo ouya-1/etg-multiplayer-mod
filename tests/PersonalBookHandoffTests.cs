@@ -250,7 +250,7 @@ namespace EtgMultiplayer
                     AcquirePastControl(false);
                     Instance.settlementPending = settlement == "pending";
                     Instance.settlementFinalized = settlement == "finalized";
-                    Instance.settlementVisible = Instance.panelOpen = Instance.settlementPanelRetired = true;
+                    Instance.settlementVisible = Instance.panelOpen = true;
                     GameObject otherMultiplier = new GameObject();
                     BraveTime.multipliers.Add(otherMultiplier, 0.25f);
                     List<Coroutine> oldRoutines = new List<Coroutine>(book.routines);
@@ -301,7 +301,7 @@ namespace EtgMultiplayer
                     Check(root.hidden.Contains("gm_pause") && root.hidden.Contains("pause"),
                         "client victory retains raw pause UI ownership " + context);
                     Check(Instance.victorySettlementRequested && Instance.nativeDeathPageOwnsSettlement
-                        && !Instance.settlementVisible && !Instance.settlementPanelRetired && !Instance.panelOpen
+                        && !Instance.settlementVisible && !Instance.panelOpen
                         && Instance.deathSummaryOpenReport == "native-victory"
                         && Instance.settlementPending == (settlement != "finalized")
                         && Instance.settlementFinalized == (settlement == "finalized")

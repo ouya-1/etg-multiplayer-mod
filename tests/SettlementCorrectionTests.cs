@@ -83,7 +83,7 @@ namespace EtgMultiplayer
         private bool testSlotOneConnected = true;
         private bool sessionStarted = true, panelOpen, nativeDeathPageOwnsSettlement, gameOverRequested;
         private bool nativeGameOverEntryPending;
-        private bool victorySettlementRequested, settlementPanelRetired, hostFloorLoading;
+        private bool victorySettlementRequested, hostFloorLoading;
         private bool pastSceneActive;
         private bool pastSceneApplyingControl;
         private int teamCloneSlot;

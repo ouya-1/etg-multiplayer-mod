@@ -914,7 +914,8 @@ namespace EtgMultiplayer
         public uint beholsterDonationRevision;
         public uint beholsterCompletedRevision;
 
-        public long Grants, Spends, Duplicates, Rejects, Relays, FloorResets, Donations;
+        // 已退役原中继计数（#1453）：OutcomeRelay 被 Decide 拒绝，真实中继包发送已并入 EtgMultiplayerPlugin 的 FlushShrineDeliveries / RefreshShrineChestDeliveries 并由 shrineRelaysSent 统计。
+        public long Grants, Spends, Duplicates, Rejects, FloorResets, Donations;
 
         public static long KeyOf(int shrineId, uint txn)
         {
@@ -1146,7 +1147,7 @@ namespace EtgMultiplayer
             StringBuilder sb = new StringBuilder();
             sb.Append("shrine=[grant=").Append(Grants).Append(":spent=").Append(Spends)
                 .Append(":dup=").Append(Duplicates).Append(":rej=").Append(Rejects)
-                .Append(":relay=").Append(Relays).Append(":floorReset=").Append(FloorResets)
+                .Append(":floorReset=").Append(FloorResets)
                 .Append(":tracked=").Append(uses.Count).Append(":don=").Append(beholsterDonationMask)
                 .Append(":donN=").Append(Donations).Append(']');
             return sb.ToString();

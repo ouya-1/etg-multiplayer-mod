@@ -234,7 +234,6 @@ namespace EtgMultiplayer
         private bool settlementPending;
         private bool settlementFinalized;
         private bool nativeDeathPageOwnsSettlement;
-        private bool settlementPanelRetired;
         private bool settlementVisible;
         private bool panelOpen;
         private string deathSummaryOpenReport;
