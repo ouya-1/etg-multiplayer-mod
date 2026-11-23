@@ -16,7 +16,10 @@ param(
     [string]$ExplosionNegativeControl = 'none',
     [ValidateSet('none','missing-additional','missing-force','lost-owner','missing-owner-scope','duplicate-effects',
         'missing-gold-transpiler','gold-radius','gold-instance','gold-caps','gold-restore')]
-    [string]$BlankNegativeControl = 'none'
+    [string]$BlankNegativeControl = 'none',
+    [ValidateSet('none','missing-capture','missing-owner-hook','missing-deferred','early-send','reverse-order',
+        'probability','wrong-lethal','lost-partial','unknown-fallback','recheck-status-death','lost-finalizer')]
+    [string]$HealthNegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
 $sourceRoot = [IO.Path]::GetFullPath($SourceDirectory)
@@ -45,7 +48,7 @@ $executable = Join-Path $output ($Suite + 'HitTests.exe')
 $scratch = [Collections.Generic.List[string]]::new()
 $scratch.Add($executable)
 $result = [ordered]@{
-    status = 'INCOMPLETE'; suite = $Suite; negativeControl = $(if ($Suite -eq 'Stun') { $StunNegativeControl } elseif ($Suite -eq 'ExplosionFreeze') { $ExplosionNegativeControl } elseif ($Suite -eq 'Blank') { $BlankNegativeControl } else { $NegativeControl }); compileExit = $null; testExit = $null
+    status = 'INCOMPLETE'; suite = $Suite; negativeControl = $(if ($Suite -eq 'Stun') { $StunNegativeControl } elseif ($Suite -eq 'ExplosionFreeze') { $ExplosionNegativeControl } elseif ($Suite -eq 'Blank') { $BlankNegativeControl } elseif ($Suite -eq 'HealthFire') { $HealthNegativeControl } else { $NegativeControl }); compileExit = $null; testExit = $null
     cleanup = 'NOT_RUN'; nativeUnityExecution = $false; window = 'NOT_USED'
     sourceDirectory = $sourceRoot; devolverFixture = $devolverFixture
     boundary = 'Complete native GameActorFreezeEffect/GameActorEffect/RuntimeGameActorEffectData and DevolverModifier; verbatim GameActor.ApplyEffect/resistance/removal and effect-update block, Projectile.HandleDamage/delayed iterator, AIActor.Transmogrify/EraseFromExistence/OnDestroy, HealthHaver.IsVulnerable and passive beam callbacks. Real Harmony installers, production FreezeHits/Devolver/Combat immediate/deferred/retry/ACK and Mod 0x20 validation. Destruction invokes the native AIActor override that bypasses GameActor.OnDestroy; gun VFX, room registry and callback deregistration are observed sinks, Unity destruction scheduling is not executed. Beam traversal wraps native damage/callback/freeze statements. Source description/resolution is an injected configured-address boundary; actual resource discovery is tested separately. CLR health/lifecycle, graphics, random inputs, clock, spawn/reward and transport sinks; no Unity/Steam/game execution.'
@@ -86,12 +89,59 @@ try {
     $devolver = Product 'EtgMultiplayerDevolver.cs'
     $freeze = Product 'EtgMultiplayerFreezeHits.cs'
     $stun = Product 'EtgMultiplayerStunHits.cs'
+    $health = Product 'EtgMultiplayerHealthEffects.cs'
     $projectile = Native 'Projectile'
     $behavior = Native 'BehaviorSpeculator'
     $beamSource = Native 'BasicBeamController'
     $explosion = Product 'EtgMultiplayerPlayerExplosionDamage.cs'
     $exploder = Native 'Exploder'
     $expected = ''
+    switch ($HealthNegativeControl) {
+        'missing-capture' {
+            $devolver = Mutate $devolver 'InstallFreezeHitHooks(harmony);' ''
+            $expected = 'FAIL Health client never applies status or damage'
+        }
+        'missing-owner-hook' {
+            $devolver = Mutate $devolver 'InstallHealthEffectHooks(harmony);' ''
+            $expected = 'FAIL Health real ApplyEffect call edge records initial owner'
+        }
+        'missing-deferred' {
+            $combat = Mutate $combat 'deferred.freezeActions = freezeActions;' 'deferred.freezeActions = null;'
+            $expected = 'FAIL Health deferred action survives queue False'
+        }
+        'early-send' {
+            $devolver = Mutate $devolver 'devolverScope.hits.Add(new DevolverHit { id = id, packet = packet, pending = pending });' 'devolverScope.hits.Add(new DevolverHit { id = id, packet = packet, pending = pending }); SendTo(pending.packet, manualPeer);'
+            $expected = 'FAIL Health native collision emits one complete request'
+        }
+        'reverse-order' {
+            $freeze = Mutate $freeze 'foreach (FreezeHitAction action in actions)' 'Array.Reverse(actions); foreach (FreezeHitAction action in actions)'
+            $expected = 'FAIL Health mixed host native action order False/False'
+        }
+        'probability' {
+            $projectile = Mutate $projectile 'AppliesPoison && UnityEngine.Random.value < PoisonApplyChance' 'AppliesPoison'
+            $expected = 'FAIL Health native probability selects once False/False/False'
+        }
+        'wrong-lethal' {
+            $freeze = Mutate $freeze 'action.kind == 2 || action.kind >= 6 || survivedDirectHit' 'action.kind == 2 || survivedDirectHit'
+            $expected = 'FAIL Health direct lethal ordinary skips but beam calls native effect False/True/False'
+        }
+        'lost-partial' {
+            $freeze = Mutate $freeze 'action.partial = BitConverter.ToSingle(packet, offset + 12);' 'action.partial = 1f;'
+            $expected = 'FAIL Health receiver passes decoded actual partial to native ApplyEffect'
+        }
+        'unknown-fallback' {
+            $combat = Mutate $combat 'if (slot < 0 && !healthEffectDamageSlot.HasValue) slot = EnvironmentAttributionSlot();' 'if (slot < 0) slot = EnvironmentAttributionSlot();'
+            $expected = 'FAIL Health explicit unknown bypasses active cause and environment fallbacks environment'
+        }
+        'recheck-status-death' {
+            $freeze = Mutate $freeze 'action.kind == 2 || action.kind >= 6 || survivedDirectHit' 'action.kind == 2 || action.kind >= 6 || !actor.healthHaver.IsDead'
+            $expected = 'FAIL Health cached direct-hit survival keeps status calls after native self-immolation False/False'
+        }
+        'lost-finalizer' {
+            $health = Mutate $health 'if (Instance != null) Instance.healthEffectDamageSlot = __state;' ''
+            $expected = 'FAIL Health tick and receive scopes restore'
+        }
+    }
     if ($BlankNegativeControl -eq 'lost-owner') {
         $freeze = Mutate $freeze 'plugin.applyingEffectAttributionSlot = owner.slot;' ''
         $expected = 'FAIL blank direct and natural thaw retain owner and room False'
@@ -126,7 +176,7 @@ try {
             $expected = 'FAIL native random miss sends ordinary damage only'
         }
         'beam-lethal' {
-            $freeze = Mutate $freeze 'action.kind == 2 || survivedDirectHit' 'survivedDirectHit'
+            $freeze = Mutate $freeze 'action.kind == 2 || action.kind >= 6 || survivedDirectHit' 'action.kind >= 6 || survivedDirectHit'
             $expected = 'FAIL beam lethal hit still calls native freeze'
         }
         'lost-thaw-owner' {
@@ -191,7 +241,7 @@ try {
             $expected = 'FAIL native self-immolation credits requester damage15 kill1 without unknown'
         }
         'recheck-status-death' {
-            $freeze = Mutate $freeze 'action.kind == 2 || survivedDirectHit' 'action.kind == 2 || !actor.healthHaver.IsDead'
+            $freeze = Mutate $freeze 'action.kind == 2 || action.kind >= 6 || survivedDirectHit' 'action.kind == 2 || action.kind >= 6 || !actor.healthHaver.IsDead'
             $freeze = Mutate $freeze '(action.stunFlags & 2) != 0 || survivedDirectHit' '(action.stunFlags & 2) != 0 || !actor.healthHaver.IsDead'
             $expected = 'FAIL ordinary status list freeze still invokes native effect after stun self-immolation'
         }
@@ -325,7 +375,7 @@ try {
     $sources += Generated 'FreezeProduct.cs' $freeze
     $sources += Generated 'FreezeDevolver.cs' $devolver
     $sources += Generated 'StunProduct.cs' $stun
-    $sources += Join-Path $sourceRoot 'EtgMultiplayerHealthEffects.cs'
+    $sources += Generated 'HealthProduct.cs' $health
     if ($Suite -eq 'HealthFire') {
         $sources += Join-Path $nativeRoot 'GameActorHealthEffect.cs'
         $sources += Join-Path $nativeRoot 'GameActorFireEffect.cs'
@@ -640,7 +690,7 @@ if (decision.State == TxnState.Executed)
     $result.compileExit = if ($emitted.Success) { 0 } else { 1 }
     $emitted.Diagnostics | ForEach-Object ToString | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8
     if ($result.compileExit -ne 0) { throw "$Suite fixture compilation failed; see compile.log." }
-    $testOutput = @(& $executable $core 2>&1)
+    $testOutput = @(& $executable $core $result.negativeControl 2>&1)
     $result.testExit = $LASTEXITCODE
     $testOutput | Set-Content -LiteralPath (Join-Path $output 'test.log') -Encoding utf8
     $testOutput | Write-Output
