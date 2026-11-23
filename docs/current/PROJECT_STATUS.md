@@ -7,10 +7,10 @@
 - [枪械道具审查](gun-item-audit-20261123.md)：#1387/PR1388、#1389/PR1391、#1392/PR1393、#1394/PR1395、#1396/PR1397已合关（各3/4，离线/负控全过，实机未验），检查点`572bece3`。
 - [流程复审](level-flow-review-20261121.md)：PR1371修Rush离场；PR1373修巫妖客机悖论；#1374修故障箱客机转发2/3，离线143/0、负控1，TEMP清理BLOCKED。教程/鼠锁/Coop缺证，旧FAIL/BLOCKED保，未实机。
 - [玩家反馈](player-eight-feedback-audit-20261121.md)：#1355/PR1356已合关2/3，compat332，549源编译/836项过；七旧票已合关。丢弃未定因，实机未验，旧失败/清理BLOCKED保。
-- **v0.335.0已发**：#1376/PR1377、Release14，tag`v0.335.0`@`4c9eb0b6`；compat335/wire255，桥ABI4/buildId2026112001。[说明](RELEASE-v0.335.0.md)、[证据](evidence-release335-20261122/verification.md)。551源0错99警告，双包/下载443过；实机未验、正式271不变。
+- **v0.335.0已发**：#1376/PR1377、Release14/tag`v0.335.0`@`4c9eb0b6`，compat335/wire255；551源0错99警，双包/下载443过；实机未验。
 - [近战复审](melee-audit-20261120.md)：八票已合关，真实ActorName倍率已补修#1329；仅源码/离线。65刀圈、539尸体弹、Owner/Agunim/旧FAIL保留。
 - [敌怪三轮](enemy-animation-review-r3-20261120.md)：PR1321合关；#1312保2/3、#332仍8/33；旧FAIL/清理BLOCKED保，实机未验。
-- [敌人同步复审](issue-displacer-image-fade-20261123.md)：#1406淡化compat336源码/离线/编译通过；Erase镜像角色终态172/0，PR#1407已合；v0.336.0发行准备#1408，构建/包检过，未实机、TEMP清理BLOCKED，全量审查续。
+- [敌人同步复审](issue-displacer-image-fade-20261123.md)：#1406/PR1407已合。**v0.336.0已发**：#1408/PR1409、Release15/tag`v0.336.0`@`64575cb0`；[说明](RELEASE-v0.336.0.md)、[证据](evidence-release336-20261123/verification.md)。551源0错101警，Build452/Verify443、下载443过；实机未验、清理BLOCKED，全量审查续。
 - **v0.325.0已发**：#1285/PR1286、Release12/tag`4a4f1411`，compat325/wire255、桥ABI4。[说明](RELEASE-v0.325.0.md)、[证据](evidence-release325-20261120/verification.md)；实机未验、不部署。
 - [Steam卡顿审查](steam-stutter-audit-20261120.md)：PR1284已合、#1273–#1283按源码口径关票，随325发行。实机未验、未部署，#377/#8及旧FAIL保留；不宣称卡顿全部定因。
 - [开放票复核](open-issue-review-20261120.md)：50票/1041评论核完，PR1272合、11关/39开。compat324修#491/#509/#640/#642/#647/#916，补#1159；#928/#942/#598收尾。#491/#509各2/4(+2)，#916为0/8，其它勾选保原。544源0错102警，独核/离线完成；壁链runner清理失败、旧FAIL保留，未实机/部署/发行。

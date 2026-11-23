@@ -1,9 +1,9 @@
 # 发布台账（RELEASES）
 
-## 2026-11-23 v0.336.0 测试发行（准备中）
+## 2026-11-23 v0.336.0 测试发行
 
-- #1408，产品0.336.0/compat336/wire255；上一实际发行v0.335.0（Release14/tag`4c9eb0b6`），累计覆盖#1387/#1389/#1392/#1394/#1396及#1406。发行文档/PR/tag/Release待完成；未实机。
-- 完整551源/63 PNG/18引用，0错误101警告；Build452、本地Verify443通过；双包暂存`<release-packages>`，包内BUILD-INFO已重建为实际结果。证据见[本版](evidence-release336-20261123/verification.md)。
+- #1408/PR1409，产品0.336.0/compat336/wire255；上一实际发行v0.335.0（Release14/tag`4c9eb0b6`），累计覆盖#1387/#1389/#1392/#1394/#1396及#1406。Release15已公开为prerelease，tag`v0.336.0`固定`64575cb0`；未实机。
+- 完整551源/63 PNG/18引用，0错误101警告；Build452、本地及下载后Verify各443通过；asset40插件、asset41`full-20261123`整包，独立只读7/22条目与63资源过。[证据](evidence-release336-20261123/verification.md)。TEMP清理BLOCKED保，正式271不变。
 
 ## 2026-11-22 v0.335.0 测试发行
 

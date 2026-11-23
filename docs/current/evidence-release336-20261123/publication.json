@@ -1,0 +1,38 @@
+{
+  "release": 15,
+  "tag": "v0.336.0",
+  "tagObject": "a0442b970b5d9da437ea7ff2cf83d6b050e5c4f9",
+  "target": "64575cb0bc8c54355de32046c1d4208c698199f5",
+  "targetTree": "37bde056ca6068287bf3724e754436ff47566e8c",
+  "pull": 1409,
+  "merged": true,
+  "draft": false,
+  "prerelease": true,
+  "assets": [
+    {
+      "id": 40,
+      "name": "EtG-Multiplayer-v0.336.0.zip",
+      "size": 2537976
+    },
+    {
+      "id": 41,
+      "name": "EtG-Multiplayer-v0.336.0-full-20261123.zip",
+      "size": 3133750
+    }
+  ],
+  "draftReadbacks": {
+    "afterCreate": true,
+    "afterUpload": true,
+    "beforeDownload": true,
+    "afterDownloadVerification": true,
+    "afterPublish": false
+  },
+  "downloadVerification": {
+    "verifyChecks": 443,
+    "independentChecks": "DLL/bridge same across packages; 7/22 entries; 63 embedded resources; notes fields pass"
+  },
+  "recordedMain": "TBD",
+  "publicationCommitParent": "64575cb0bc8c54355de32046c1d4208c698199f5",
+  "cleanup": "See verification.md",
+  "boundary": "Publication and package checks only. No deployment or native execution. No WINDOW."
+}
