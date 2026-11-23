@@ -1,5 +1,13 @@
 # 敌人同步全量复审（2026-11-22）
 
+## #1426 眩晕命中权威
+
+基线 `950e0588`（已合冻结compat339），候选compat340/wire255。实时开放41票/1PR、3里程碑及分页末尾已核，#456正文与4条全部评论已读，旧星环下行及3/4历史验收不改。本票仅承接普通Projectile与BasicBeamController实际Stun调用上行；纯眩晕弹进入既有命中scope，主机原生Stun保概率、Max计时、免疫/无敌帧与中断语义，0x2C有序动作新增kind3。普通非致死门与beam致死后实际调用分开，保冻结/退化顺序，不改星环下行。
+
+当前进度：已勾 0/3（本轮 +0），产品、定向测试、相邻回归在独立worktree并行，独立静核和真实资源检查分开。未实机、未用WINDOW，N/T不适用，未部署发行；旧失败/缺证及清理BLOCKED保留。该票不代爆炸/blank/同伴或其它状态来源。
+
+独立只读真实资源确认Gun539未蓄力/蓄力档分别12/200伤害，眩晕均0.3概率/3秒；普通正控使用前者。Gun331 Disintegrator实际ShootStyle.Beam/AppliesStun=1、眩晕3秒，BasicBeamController的statusEffectChance≈0.6、TimeToStatus0.5、chargeDelay≈0.6；beam概率由原生SliceProbability而非弹丸默认StunApplyChance=1决定。Barrel7为0.2/2.5秒，H4MMER91末发0.2/3.5秒，Pillow335第二模块1/5秒，Tachyon562同类型协同组件0为0.25/1秒。Camera481协同属于特殊区域攻击，不自动算入本票。资源报告保留于TEMP `stun-resources-agent5-0e4a416aa61a4fbf924659583db1f27a`；两份本轮资源检查脚本清理在执行前被策略拒绝，标BLOCKED、不换方式重删。报告前首次stdin读取因输出路径错误退出，无失败报告或解包产物；不是产品行为反例。
+
 ## #1423 冻结命中权威
 
 PR #1424已合入main（`4d0eae0c`），#1423按源码口径关闭；实机未验，父总表保持开放。
@@ -118,7 +126,7 @@ Wiki 分类目录克隆于 `%TEMP%\etg-enemy-wiki-audit-20261122`，本地核到
 
 ## 后续审查
 
-- 下一窄修为Gun539普通命中的眩晕上行：真实0秒蓄力弹伤害12、概率0.3、时长3秒；客机现有EnemyStunPrefix只跳过副本，主机没有该动作，#456历史只验主机星环下行。拟在Projectile.HandleDamage和BasicBeamController真实Stun调用点捕获duration/createVFX，沿命中有序动作执行主机原生Stun，保留普通非致死门、beam致死后实际调用、抗性/无敌/中断与Max计时；未实现/未开票时不计验收。
+- Gun539普通命中的眩晕上行已开#1426，实际0秒蓄力弹伤害12、概率0.3、时长3秒；客机现有EnemyStunPrefix只跳过副本，主机没有该动作，#456历史只验主机星环下行。修复与当前状态见本专题首节，不计为已验收。
 - 其它已定位的后续子范围：Ice_Gun130及Lawgiver184爆炸协程冻结未上行（#1104只含直接伤害）；远端blank以user=null重放，护符状态与击退强化未执行（#1122只修ACK）；狼扑击5点Wolf伤害/减益、升级蓝色Guon15点空来源伤害在客机无上行，主机归属unknown。来源与现役边界已静核，未当实机结果或全族覆盖，不先开没有修复PR的票。
 - Item295实际燃烧效果只留客机副本，主机不推进DOT；主机原生毒伤后续tick也缺施加者归属，需保存实际运行效果因果，不能把所有poison硬归slot0。Devolver独立poof与旧体销毁音频另需终态消费；#214/#372既有登记与旧捕获证据不等于该擦除链已验，不改写旧证据。
 - 客机投射物状态命中的上行缺口已由源码与实际资源独立确认：Gun223「寒45」普通弹伤害6、AppliesFreeze=1/概率1、FreezeAmount=30积累，命中100HP且无效果抗性的GunNut后，客机原生ApplyEffect只作用于副本，0x20未携效果；主机仅扣血、不增加冻结积累。副本AIActor被禁用又不推进EffectTick。0x8B及#434/#432/#537/#456均为下行表现，#456票面明确不含玩法命中传输。冻结枪弹/beam修复见#1423首节；毒/火/魅惑/奶酪/眩晕和爆炸/blank/同伴等独立入口继续审查，不以冻结一票代全量。
