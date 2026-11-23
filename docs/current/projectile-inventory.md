@@ -143,6 +143,9 @@ A/B帧表1332/1387、drop0，双端ID及场地身份相符；B各4次方向符�
 `verification.native=review_required`、`status=in_progress`、performance=not_run；
 childExit0及外层NATIVE_OBSERVED_REVIEW_REQUIRED不是完整原生通过，完成数不增加。
 
+2026-11-23通用0x30/0x77时钟修正候选已有离线接收夹具回归，未重跑WaveBullet。
+不增加#33源端、客机几何或压力证据，以上状态不变。
+
 `native_result`绑定g155回执及SHA；当前用例后补状态，与冻结输入身份不同。
 同时间主客机几何尚未比较，本弹压力尚未运行。先分析现有轨迹，不再重跑场地。
 g155即时清理22586991 -> 3544572B，158删除/89保留逐项核同；

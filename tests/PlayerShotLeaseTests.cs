@@ -206,6 +206,7 @@ namespace EtgMultiplayer
         private Guid wireSessionId = new Guid("1f1b5324-8522-469e-bf1e-455b0c621103");
         private int myFloor = 4, hostFloorCounter = 4;
         private byte mySlot;
+        private float replicaPresentationTime = -1f;
         private PeerHandle manualPeer = new PeerHandle(100);
         private long envelopeRejects, envelopeSessionRejects, wireSessionRejects, envelopeFloorRejects;
         private long envChunkEpochRejectsEver, envBeginEpochRejectsEver, envEndEpochRejectsEver;

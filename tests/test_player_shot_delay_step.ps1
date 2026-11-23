@@ -28,7 +28,7 @@ try {
     Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
     $requests = [ordered]@{
         'src/EtgMultiplayerPlayerShots.cs' = @(
-            'PlayerShot', 'PlayerShotKey', 'ValidatePlayerShotFrames', 'ReadPlayerShotFrame', 'HandlePlayerShots',
+            'PlayerShot', 'PlayerShotKey', 'PlayerShotTerminalReplay', 'ValidatePlayerShotFrames', 'ReadPlayerShotFrame', 'HandlePlayerShots',
             'HandlePlayerShotEnds', 'DestroyTeammateShot', 'TickTeammateShots', 'TickTeammateShot',
             'PlayerShotModel', 'LinearShotModel', 'UpdateTeammateShotModel', 'PlayerShotModelEligible',
             'PlayerShotModelModuleCharged', 'TryGunShotModule', 'PlayerShotHasOverrideMotion', 'PlayerShotHasForbiddenComponent',

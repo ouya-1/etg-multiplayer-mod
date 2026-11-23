@@ -1715,7 +1715,7 @@ namespace EtgMultiplayer
                     bool relocated = (flags & 0x80) != 0;
                     // 首样本只做锚定、不做异常判定（首个包延迟大时不会让该 id 永久被丢）。
                     bool firstSample = !state.clock.Seeded;
-                    if (firstSample) state.clock.Seed(Time.unscaledTime - ProjectileMotionHistory.Delay);
+                    if (firstSample) state.clock.Seed(SourceClock.InitialDisplayTime(replicaPresentationTime, Time.unscaledTime));
                     if (relocated)
                     {
                         state.clock.Relocate(Time.unscaledTime - ProjectileMotionHistory.Delay);
@@ -1724,8 +1724,7 @@ namespace EtgMultiplayer
                     }
                     else if (!firstSample)
                     {
-                        float drift = mappedTime - state.clock.DisplayTime;
-                        if (drift > SourceSampleClock.ClockAnomalyLimit)
+                        if (SourceClock.IsFutureSampleAnomaly(mappedTime, state.clock.DisplayTime, arrivedAt))
                         {
                             // 丢该样本但刷新新鲜度，否则持续异常会让副本因 0.75s 无包被销毁（HOLD 变消失）。
                             state.clock.Anomaly();
