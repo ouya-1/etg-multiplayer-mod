@@ -44,6 +44,10 @@ namespace EtgMultiplayer
         private const byte StatusOtherTintBit = 0x10;
         private const byte StatusStunVfxBit = 0x20;
         private const byte StatusGreenFireBit = 0x40;
+        private const byte StatusWolfDebuffBit = 0x80;
+        private static readonly FieldInfo WolfStatusEffectsField = AccessTools.Field(typeof(GameActor), "m_activeEffects");
+        private static readonly FieldInfo WolfStatusDataField = AccessTools.Field(typeof(GameActor), "m_activeEffectData");
+        private static AIActorDebuffEffect wolfDebuffVisualEffect;
 
         // 原生注册覆盖色用的来源名：就是 effectIdentifier（`GameActor.ApplyEffect`
         // 里按 "poison"/"fire"/"freeze"/"charm" 判抗性类型，见 `decompiled/GameActor.cs:546`）。
@@ -173,6 +177,18 @@ namespace EtgMultiplayer
                 && (tk2dSpriteAnimator)ExtantStunVfxField.GetValue(actor.behaviorSpeculator) != null)
                 flags |= StatusStunVfxBit;
             if (actor.GetEffect("green_fire") is GameActorFireEffect) flags |= StatusGreenFireBit;
+            List<GameActorEffect> effects = (List<GameActorEffect>)WolfStatusEffectsField.GetValue(actor);
+            List<RuntimeGameActorEffectData> effectData = (List<RuntimeGameActorEffectData>)WolfStatusDataField.GetValue(actor);
+            for (int index = 0; index < effects.Count; index++)
+            {
+                AIActorDebuffEffect debuff = effects[index] as AIActorDebuffEffect;
+                if (debuff != null && effectData[index].instanceOverheadVFX != null
+                    && debuff.OverheadVFX == WolfDebuffVisualEffect().OverheadVFX)
+                {
+                    flags |= StatusWolfDebuffBit;
+                    break;
+                }
+            }
         }
 
         private void TickEnemyStatus(float dt)
@@ -201,6 +217,13 @@ namespace EtgMultiplayer
                         stunVfx.transform.position = actor.sprite.WorldTopCenter
                             .ToVector3ZUp(stunVfx.transform.position.z);
                     bool positionedOverheadVfx = false;
+                    tk2dBaseSprite debuffVfx = pair.Value.debuffVfx;
+                    if (debuffVfx != null)
+                    {
+                        debuffVfx.transform.position = actor.specRigidbody.HitboxPixelCollider.UnitTopCenter.Quantize(0.0625f);
+                        debuffVfx.renderer.enabled = !actor.IsGone;
+                        positionedOverheadVfx = true;
+                    }
                     for (int index = 0; index < pair.Value.objects.Count; index++)
                     {
                         GameObject overheadVfx = pair.Value.objects[index];
@@ -681,6 +704,7 @@ namespace EtgMultiplayer
             public readonly List<string> identifiers = new List<string>();
             public readonly List<GameObject> objects = new List<GameObject>();
             public GameObject stunVfx;
+            public tk2dBaseSprite debuffVfx;
             public bool redFire, greenFire;
             // 燃烧中持续爆发的两个计数器（原生 `GameActorFireEffect.EffectTick` 的同一套速率）。
             public float emberCounter;
@@ -696,6 +720,16 @@ namespace EtgMultiplayer
             new Dictionary<string, GameActorEffect>();
         private long enemyStatusVfxSpawned, enemyStatusVfxRemoved, enemyStatusVfxMissing;
         private long enemyStatusBurningBursts;
+
+        private static AIActorDebuffEffect WolfDebuffVisualEffect()
+        {
+            if (wolfDebuffVisualEffect == null)
+            {
+                CompanionItem item = (CompanionItem)PickupObjectDatabase.GetById(492);
+                wolfDebuffVisualEffect = ResolveWolfDebuff(new Guid(item.CompanionGuid));
+            }
+            return wolfDebuffVisualEffect;
+        }
 
         // 按 `effectIdentifier` 从**本端自己的** goop 定义表里找那个效果（定义表是 R4 同步过来的，
         // 所以四端拿到的是同一份数据；找不到就计数，不猜预制体名）。
@@ -774,6 +808,32 @@ namespace EtgMultiplayer
             }
             entry.redFire = (flags & EnemyDeathProfiles.StatusBurning) != 0;
             entry.greenFire = (flags & StatusGreenFireBit) != 0;
+            if ((flags & StatusWolfDebuffBit) != 0 && entry.debuffVfx == null)
+            {
+                GameObject clone = UnityEngine.Object.Instantiate(WolfDebuffVisualEffect().OverheadVFX);
+                clone.transform.parent = actor.transform;
+                tk2dBaseSprite sprite = clone.GetComponent<tk2dBaseSprite>();
+                if (actor.healthHaver.IsBoss)
+                    clone.transform.position = actor.specRigidbody.HitboxPixelCollider.UnitTopCenter;
+                else
+                {
+                    Bounds bounds = actor.sprite.GetBounds();
+                    Vector3 position = actor.transform.position
+                        + new Vector3((bounds.max.x + bounds.min.x) / 2f, bounds.max.y, 0f).Quantize(0.0625f);
+                    clone.transform.position = actor.sprite.WorldCenter.ToVector3ZUp().WithY(position.y);
+                }
+                sprite.HeightOffGround = 0.5f;
+                actor.sprite.AttachRenderer(sprite);
+                sprite.renderer.enabled = !actor.IsGone;
+                entry.debuffVfx = sprite;
+                enemyStatusVfxSpawned++;
+            }
+            else if ((flags & StatusWolfDebuffBit) == 0 && entry.debuffVfx != null)
+            {
+                UnityEngine.Object.Destroy(entry.debuffVfx.gameObject);
+                entry.debuffVfx = null;
+                enemyStatusVfxRemoved++;
+            }
             for (int b = 0; b < 4 && b < StatusIdentifiers.Length; b++)
             {
                 string identifier = StatusIdentifiers[b];
@@ -982,6 +1042,11 @@ namespace EtgMultiplayer
             if (entry.stunVfx != null)
             {
                 SpawnManager.Despawn(entry.stunVfx);
+                enemyStatusVfxRemoved++;
+            }
+            if (entry.debuffVfx != null)
+            {
+                UnityEngine.Object.Destroy(entry.debuffVfx.gameObject);
                 enemyStatusVfxRemoved++;
             }
             enemyStatusVfxByEntity.Remove(id);
