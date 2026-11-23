@@ -23,12 +23,22 @@ namespace EtgMultiplayer
         private sealed class FreezeEffectSourceEntry
         {
             public FreezeEffectSource source;
-            public GameActorFreezeEffect effect;
+            public GameActorEffect effect;
         }
 
         private static List<FreezeEffectSourceEntry> freezeEffectSources;
 
         internal static bool TryDescribeFreezeEffect(GameActorFreezeEffect effect, out FreezeEffectSource source)
+        {
+            return TryDescribeEffectSource(effect, out source);
+        }
+
+        internal static bool TryDescribeHealthEffect(GameActorHealthEffect effect, out FreezeEffectSource source)
+        {
+            return TryDescribeEffectSource(effect, out source);
+        }
+
+        private static bool TryDescribeEffectSource(GameActorEffect effect, out FreezeEffectSource source)
         {
             source = default(FreezeEffectSource);
             if (effect == null) return false;
@@ -43,7 +53,12 @@ namespace EtgMultiplayer
             for (int index = 0; index < entries.Count; index++)
             {
                 FreezeEffectSourceEntry entry = entries[index];
-                if (!SameFreezeEffectConfiguration(effect, entry.effect)) continue;
+                if (effect.GetType() != entry.effect.GetType()) continue;
+                GameActorFreezeEffect freeze = effect as GameActorFreezeEffect;
+                bool matches = freeze != null
+                    ? SameFreezeEffectConfiguration(freeze, (GameActorFreezeEffect)entry.effect)
+                    : SameHealthEffectConfiguration((GameActorHealthEffect)effect, (GameActorHealthEffect)entry.effect);
+                if (!matches) continue;
                 source = entry.source;
                 return true;
             }
@@ -57,7 +72,21 @@ namespace EtgMultiplayer
             {
                 FreezeEffectSourceEntry entry = entries[index];
                 if (!SameFreezeEffectSource(source, entry.source)) continue;
-                return CopyFreezeEffect(entry.effect, freezeAmount);
+                if (entry.effect.GetType() != typeof(GameActorFreezeEffect)) continue;
+                return CopyFreezeEffect((GameActorFreezeEffect)entry.effect, freezeAmount);
+            }
+            return null;
+        }
+
+        internal static GameActorHealthEffect ResolveHealthEffect(FreezeEffectSource source, bool fire)
+        {
+            Type effectType = fire ? typeof(GameActorFireEffect) : typeof(GameActorHealthEffect);
+            List<FreezeEffectSourceEntry> entries = FreezeEffectSources();
+            for (int index = 0; index < entries.Count; index++)
+            {
+                FreezeEffectSourceEntry entry = entries[index];
+                if (!SameFreezeEffectSource(source, entry.source) || entry.effect.GetType() != effectType) continue;
+                return (GameActorHealthEffect)entry.effect;
             }
             return null;
         }
@@ -81,52 +110,81 @@ namespace EtgMultiplayer
                         if (module == null) continue;
                         int normalCount = module.projectiles.Count + (module.finalProjectile != null ? 1 : 0);
                         for (int variant = 0; variant < normalCount && variant <= byte.MaxValue; variant++)
-                            AddProjectileFreezeSources(gun, moduleIndex, 1, variant,
+                            AddProjectileEffectSources(gun, moduleIndex, 1, variant,
                                 GunShotProjectileAt(module, 1, variant));
                         int chargeCount = module.chargeProjectiles != null ? module.chargeProjectiles.Count : 0;
                         for (int variant = 0; variant < chargeCount && variant <= byte.MaxValue; variant++)
-                            AddProjectileFreezeSources(gun, moduleIndex, 2, variant,
+                            AddProjectileEffectSources(gun, moduleIndex, 2, variant,
                                 GunShotProjectileAt(module, 2, variant));
                     }
                 }
                 BulletStatusEffectItem bulletStatus = pickup as BulletStatusEffectItem;
-                if (bulletStatus != null && bulletStatus.AppliesFreeze)
-                    AddFreezeEffectSource(pickup, FreezeSourceBulletStatusItem, 0, 0, 0, 0,
-                        bulletStatus.FreezeModifierEffect);
+                if (bulletStatus != null)
+                {
+                    if (bulletStatus.AppliesFreeze)
+                        AddEffectSource(pickup, FreezeSourceBulletStatusItem, 0, 0, 0, 0,
+                            bulletStatus.FreezeModifierEffect);
+                    if (bulletStatus.AppliesDamageOverTime)
+                        AddEffectSource(pickup, FreezeSourceBulletStatusItem, 0, 0, 0, 0,
+                            bulletStatus.HealthModifierEffect);
+                    if (bulletStatus.AppliesFire)
+                        AddEffectSource(pickup, FreezeSourceBulletStatusItem, 0, 0, 0, 0,
+                            bulletStatus.FireModifierEffect);
+                }
                 ChaosBulletsItem chaosBullets = pickup as ChaosBulletsItem;
                 if (chaosBullets != null)
-                    AddFreezeEffectSource(pickup, FreezeSourceChaosBullets, 0, 0, 0, 0,
+                {
+                    AddEffectSource(pickup, FreezeSourceChaosBullets, 0, 0, 0, 0,
                         chaosBullets.FreezeModifierEffect);
+                    if (chaosBullets.PoisonModifierWeight > 0f)
+                        AddEffectSource(pickup, FreezeSourceChaosBullets, 0, 0, 0, 0,
+                            chaosBullets.HealthModifierEffect);
+                    if (chaosBullets.BurnModifierWeight > 0f)
+                        AddEffectSource(pickup, FreezeSourceChaosBullets, 0, 0, 0, 0,
+                            chaosBullets.FireModifierEffect);
+                }
                 IounStoneOrbitalItem iounStone = pickup as IounStoneOrbitalItem;
                 if (iounStone != null && iounStone.Identifier == IounStoneOrbitalItem.IounStoneIdentifier.CLEAR)
-                    AddFreezeEffectSource(pickup, FreezeSourceIounStone, 0, 0, 0, 0,
+                    AddEffectSource(pickup, FreezeSourceIounStone, 0, 0, 0, 0,
                         iounStone.DefaultFreezeEffect);
             }
             return freezeEffectSources;
         }
 
-        private static void AddProjectileFreezeSources(Gun gun, int module, int projectileKind, int variant,
+        private static void AddProjectileEffectSources(Gun gun, int module, int projectileKind, int variant,
             Projectile projectile)
         {
             if (projectile == null) return;
             if (projectile.AppliesFreeze)
-                AddFreezeEffectSource(gun, FreezeSourceGunBase, projectileKind, module, variant, 0,
+                AddEffectSource(gun, FreezeSourceGunBase, projectileKind, module, variant, 0,
                     projectile.freezeEffect);
+            if (projectile.AppliesPoison)
+                AddEffectSource(gun, FreezeSourceGunBase, projectileKind, module, variant, 0,
+                    projectile.healthEffect);
+            if (projectile.AppliesFire)
+                AddEffectSource(gun, FreezeSourceGunBase, projectileKind, module, variant, 0,
+                    projectile.fireEffect);
             ModifyProjectileSynergyProcessor[] projectileSynergies =
                 projectile.GetComponents<ModifyProjectileSynergyProcessor>();
             for (int index = 0; index < projectileSynergies.Length && index <= byte.MaxValue; index++)
             {
                 ModifyProjectileSynergyProcessor synergy = projectileSynergies[index];
                 if (synergy.AddsFreeze)
-                    AddFreezeEffectSource(gun, FreezeSourceProjectileSynergy, projectileKind, module, variant,
+                    AddEffectSource(gun, FreezeSourceProjectileSynergy, projectileKind, module, variant,
                         index, synergy.FreezeEffect);
+                if (synergy.AddsPoison)
+                    AddEffectSource(gun, FreezeSourceProjectileSynergy, projectileKind, module, variant,
+                        index, synergy.PoisonEffect);
+                if (synergy.AddsFire)
+                    AddEffectSource(gun, FreezeSourceProjectileSynergy, projectileKind, module, variant,
+                        index, synergy.FireEffect);
             }
             ModifyBeamSynergyProcessor[] beamSynergies = projectile.GetComponents<ModifyBeamSynergyProcessor>();
             for (int index = 0; index < beamSynergies.Length && index <= byte.MaxValue; index++)
             {
                 ModifyBeamSynergyProcessor synergy = beamSynergies[index];
                 if (synergy.AddsFreezeEffect)
-                    AddFreezeEffectSource(gun, FreezeSourceBeamSynergy, projectileKind, module, variant,
+                    AddEffectSource(gun, FreezeSourceBeamSynergy, projectileKind, module, variant,
                         index, synergy.FreezeEffect);
             }
             ExplosiveModifier[] explosives = projectile.GetComponents<ExplosiveModifier>();
@@ -134,13 +192,13 @@ namespace EtgMultiplayer
             {
                 ExplosiveModifier explosive = explosives[index];
                 if (explosive.doExplosion && explosive.explosionData != null && explosive.explosionData.isFreezeExplosion)
-                    AddFreezeEffectSource(gun, FreezeSourceExplosiveModifier, projectileKind, module, variant,
+                    AddEffectSource(gun, FreezeSourceExplosiveModifier, projectileKind, module, variant,
                         index, explosive.explosionData.freezeEffect);
             }
         }
 
-        private static void AddFreezeEffectSource(PickupObject pickup, byte kind, int projectileKind,
-            int module, int variant, int component, GameActorFreezeEffect effect)
+        private static void AddEffectSource(PickupObject pickup, byte kind, int projectileKind,
+            int module, int variant, int component, GameActorEffect effect)
         {
             if (effect == null) return;
             FreezeEffectSource source = new FreezeEffectSource
@@ -162,7 +220,7 @@ namespace EtgMultiplayer
                 && left.variant == right.variant && left.component == right.component;
         }
 
-        private static bool SameFreezeEffectConfiguration(GameActorFreezeEffect left, GameActorFreezeEffect right)
+        private static bool SameEffectConfiguration(GameActorEffect left, GameActorEffect right)
         {
             return left.AffectsPlayers == right.AffectsPlayers
                 && left.AffectsEnemies == right.AffectsEnemies
@@ -178,7 +236,29 @@ namespace EtgMultiplayer
                 && left.AppliesOutlineTint == right.AppliesOutlineTint
                 && SameFreezeColor(left.OutlineTintColor, right.OutlineTintColor)
                 && left.OverheadVFX == right.OverheadVFX
-                && left.PlaysVFXOnActor == right.PlaysVFXOnActor
+                && left.PlaysVFXOnActor == right.PlaysVFXOnActor;
+        }
+
+        private static bool SameHealthEffectConfiguration(GameActorHealthEffect left, GameActorHealthEffect right)
+        {
+            if (!SameEffectConfiguration(left, right)
+                || left.DamagePerSecondToEnemies != right.DamagePerSecondToEnemies
+                || left.ignitesGoops != right.ignitesGoops) return false;
+            GameActorFireEffect leftFire = left as GameActorFireEffect;
+            if (leftFire == null) return true;
+            GameActorFireEffect rightFire = (GameActorFireEffect)right;
+            return SameFreezeCrystals(leftFire.FlameVfx, rightFire.FlameVfx)
+                && leftFire.flameNumPerSquareUnit == rightFire.flameNumPerSquareUnit
+                && leftFire.flameBuffer.x == rightFire.flameBuffer.x
+                && leftFire.flameBuffer.y == rightFire.flameBuffer.y
+                && leftFire.flameFpsVariation == rightFire.flameFpsVariation
+                && leftFire.flameMoveChance == rightFire.flameMoveChance
+                && leftFire.IsGreenFire == rightFire.IsGreenFire;
+        }
+
+        private static bool SameFreezeEffectConfiguration(GameActorFreezeEffect left, GameActorFreezeEffect right)
+        {
+            return SameEffectConfiguration(left, right)
                 && left.UnfreezeDamagePercent == right.UnfreezeDamagePercent
                 && SameFreezeCrystals(left.FreezeCrystals, right.FreezeCrystals)
                 && left.crystalNum == right.crystalNum

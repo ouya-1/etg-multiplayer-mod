@@ -429,7 +429,8 @@ namespace EtgMultiplayer
                 return false;
             }
             if (settlementFinalized || (settlementPending && applyingHitSlot < 0)) return false;
-            int slot = applyingHitSlot >= 0 ? applyingHitSlot
+            int slot = healthEffectDamageSlot.HasValue ? healthEffectDamageSlot.Value
+                : applyingHitSlot >= 0 ? applyingHitSlot
                 : applyingEffectAttributionSlot >= 0 ? applyingEffectAttributionSlot
                 : localPlayerDamage ? 0 : -1;
             // R11（计划 14.1/14.2）：**显式因果优先**。权威端替某个参与者跑的效果（主动道具
@@ -437,13 +438,13 @@ namespace EtgMultiplayer
             // 这类伤害归到那个参与者——而不是下面那条"最近 4 秒谁按过 Blank / 谁提过环境请求"
             // 的窗口启发式（计划 14.2.4：归属不到就进 world/unknown，不能塞给最近按 Blank 的人）。
             bool explicitCause = false;
-            if (slot < 0 && applyingEffectSlot >= 0)
+            if (slot < 0 && !healthEffectDamageSlot.HasValue && applyingEffectSlot >= 0)
             {
                 slot = applyingEffectSlot;
                 explicitCause = true;
             }
             // 有界因果窗口：这次激活自己那条**延后**的原生伤害链（爆炸协程等）。
-            if (slot < 0 && effectCauseSlot >= 0 && Time.unscaledTime <= effectCauseUntil)
+            if (slot < 0 && !healthEffectDamageSlot.HasValue && effectCauseSlot >= 0 && Time.unscaledTime <= effectCauseUntil)
             {
                 slot = effectCauseSlot;
                 explicitCause = true;
@@ -451,7 +452,7 @@ namespace EtgMultiplayer
             // Unattributed native damage inside a fresh environment window
             // (explosions chained from a player's break or blank request)
             // belongs to that player.
-            if (slot < 0) slot = EnvironmentAttributionSlot();
+            if (slot < 0 && !healthEffectDamageSlot.HasValue) slot = EnvironmentAttributionSlot();
             // 归属不到（含 `slot == -1`）的伤害也要观察：它进 world/unknown 桶，不进任何人的账。
             // 这正是计划 14.2 那条恒等式的第二项，少了它 sum(participants) 会被当成全部伤害。
             if (hosting && sessionStarted && enemy.floor == hostFloorCounter)

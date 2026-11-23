@@ -90,15 +90,20 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             GameActorFreezeEffect freeze = effect as GameActorFreezeEffect;
+            GameActorHealthEffect health = effect as GameActorHealthEffect;
+            bool healthEffect = health != null && (health.GetType() == typeof(GameActorHealthEffect)
+                || health.GetType() == typeof(GameActorFireEffect));
             AIActor actor = __instance as AIActor;
-            if (plugin == null || !plugin.IsClient || plugin.devolverScope == null || freeze == null || actor == null) return true;
+            if (plugin == null || !plugin.IsClient || plugin.devolverScope == null
+                || (freeze == null && !healthEffect) || actor == null) return true;
             int id;
             EnemyState enemy;
             if (!plugin.TryFindEnemy(actor.healthHaver, out id, out enemy) || enemy.floor != plugin.myFloor) return true;
             FreezeEffectSource source;
-            if (!TryDescribeFreezeEffect(freeze, out source))
+            if (!(freeze != null ? TryDescribeFreezeEffect(freeze, out source)
+                : TryDescribeHealthEffect(health, out source)))
             {
-                plugin.LogBoth("Freeze hit source unresolved: " + freeze.effectIdentifier);
+                plugin.LogBoth("Status hit source unresolved: " + effect.effectIdentifier);
                 return false;
             }
             DevolverHit hit = null;
@@ -125,8 +130,10 @@ namespace EtgMultiplayer
                     hit.targets = null;
                 }
             }
-            hit.effects.Add(new FreezeHitAction { kind = plugin.devolverScope.beam ? (byte)2 : (byte)1,
-                source = source, amount = freeze.FreezeAmount, partial = sourcePartialAmount });
+            byte kind = freeze != null ? (plugin.devolverScope.beam ? (byte)2 : (byte)1)
+                : (byte)((health is GameActorFireEffect ? 5 : 4) + (plugin.devolverScope.beam ? 2 : 0));
+            hit.effects.Add(new FreezeHitAction { kind = kind,
+                source = source, amount = freeze != null ? freeze.FreezeAmount : 0f, partial = sourcePartialAmount });
             return false;
         }
 
@@ -167,7 +174,7 @@ namespace EtgMultiplayer
                 return false;
             for (int offset = 32; offset < packet.Length; offset += 20)
             {
-                if (packet[offset] > 3) return false;
+                if (packet[offset] > 7) return false;
                 if (packet[offset] == 0)
                 {
                     if (packet[offset + 1] != 0 || packet[offset + 2] != 0 || packet[offset + 3] != 0) return false;
@@ -182,6 +189,7 @@ namespace EtgMultiplayer
                 }
                 else if (packet[offset + 3] > 6 || !IsFinite(BitConverter.ToSingle(packet, offset + 8))
                     || !IsFinite(BitConverter.ToSingle(packet, offset + 12))
+                    || (packet[offset] >= 4 && BitConverter.ToSingle(packet, offset + 8) != 0f)
                     || BitConverter.ToUInt32(packet, offset + 16) != 0) return false;
             }
             return true;
@@ -238,17 +246,25 @@ namespace EtgMultiplayer
                     if (((action.stunFlags & 2) != 0 || survivedDirectHit) && actor.behaviorSpeculator != null)
                         ApplyStunHit(actor.behaviorSpeculator, action.stunDuration, (action.stunFlags & 1) != 0, slot);
                 }
-                else if (action.kind == 2 || survivedDirectHit)
+                else if (action.kind == 2 || action.kind >= 6 || survivedDirectHit)
                 {
-                    GameActorFreezeEffect effect = ResolveFreezeEffect(action.source, action.amount);
+                    GameActorEffect effect = action.kind <= 2
+                        ? (GameActorEffect)ResolveFreezeEffect(action.source, action.amount)
+                        : ResolveHealthEffect(action.source, action.kind == 5 || action.kind == 7);
                     if (effect != null)
                     {
-                        int previous = applyingFreezeHitSlot;
-                        applyingFreezeHitSlot = slot;
+                        int previousFreeze = applyingFreezeHitSlot;
+                        int previousHealth = applyingHealthHitSlot;
+                        if (action.kind <= 2) applyingFreezeHitSlot = slot;
+                        else applyingHealthHitSlot = slot;
                         try { actor.ApplyEffect(effect, action.partial); }
-                        finally { applyingFreezeHitSlot = previous; }
+                        finally
+                        {
+                            applyingFreezeHitSlot = previousFreeze;
+                            applyingHealthHitSlot = previousHealth;
+                        }
                     }
-                    else LogBoth("Freeze hit resource unresolved: " + action.source.pickup + "/" + action.source.kind);
+                    else LogBoth("Status hit resource unresolved: " + action.source.pickup + "/" + action.source.kind);
                 }
             }
         }
