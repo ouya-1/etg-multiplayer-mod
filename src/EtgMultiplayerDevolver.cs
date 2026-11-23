@@ -42,6 +42,7 @@ namespace EtgMultiplayer
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DevolverTranspiler"));
             InstallFreezeHitHooks(harmony);
             InstallStunHitHooks(harmony);
+            InstallHealthEffectHooks(harmony);
         }
 
         private object BeginDevolverScope(Projectile projectile, bool beam = false)
@@ -50,13 +51,18 @@ namespace EtgMultiplayer
                 || CheckpointLocalBlocked || projectile == null
                 || projectile.Owner != GameManager.Instance.PrimaryPlayer) return null;
             bool capture = projectile.GetComponent<DevolverModifier>() != null || projectile.AppliesFreeze || projectile.AppliesStun
-                || projectile.statusEffectsToApply.Exists(effect => effect is GameActorFreezeEffect);
+                || projectile.AppliesPoison || projectile.AppliesFire
+                || projectile.statusEffectsToApply.Exists(effect => effect is GameActorFreezeEffect
+                    || (effect is GameActorHealthEffect && (effect.GetType() == typeof(GameActorHealthEffect)
+                        || effect.GetType() == typeof(GameActorFireEffect))));
             if (!capture && beam)
                 foreach (PassiveItem item in GameManager.Instance.PrimaryPlayer.passiveItems)
                 {
                     BulletStatusEffectItem status = item as BulletStatusEffectItem;
                     ChaosBulletsItem chaos = item as ChaosBulletsItem;
-                    if ((status != null && status.AppliesFreeze) || (chaos != null && chaos.FreezeModifierWeight > 0f))
+                    if ((status != null && (status.AppliesFreeze || status.AppliesDamageOverTime || status.AppliesFire))
+                        || (chaos != null && (chaos.FreezeModifierWeight > 0f
+                            || chaos.PoisonModifierWeight > 0f || chaos.BurnModifierWeight > 0f)))
                     {
                         capture = true;
                         break;
