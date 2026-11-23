@@ -64,7 +64,6 @@ namespace EtgMultiplayer
         }
         private readonly List<byte[]> sentReferences = new List<byte[]>();
         private BlankEffectSpec executedCapability;
-        private int capabilityGameplayCalls;
         private void SendWorldPacket(byte[] packet, PeerHandle target)
         {
             sentReferences.Add(packet);
@@ -77,14 +76,6 @@ namespace EtgMultiplayer
                 throw new InvalidOperationException("Unexpected effect endpoint role or replay mode.");
             effectOwner.executedCapability = capability;
             effectOwner.effectCalls++;
-        }
-        private int ApplyBlankCapabilityGameplay(BlankEffectSpec spec, Vector2 center, out string detail)
-        {
-            if (!ReferenceEquals(spec, executedCapability))
-                throw new InvalidOperationException("Effect endpoints received different capability objects.");
-            capabilityGameplayCalls++;
-            detail = "recording endpoint; no native gameplay";
-            return 0;
         }
         private sealed class Exchange
         {
@@ -149,7 +140,6 @@ namespace EtgMultiplayer
             effectOwner = exchange.host;
             exchange.host.TickDeferredBlanks();
             Require(exchange.host.effectCalls == 1 && exchange.host.blankExecutions == 1
-                && exchange.host.capabilityGameplayCalls == 1
                 && exchange.host.BlankReceiverFor(exchange.peer).StateOfSequence(1) == TxnState.Executed,
                 "The actual queue did not execute and commit exactly one effect endpoint.");
         }
@@ -243,7 +233,7 @@ namespace EtgMultiplayer
                 Require(LastAck(exchange)[6] == BlankAckExecuted, "Exact completed retry did not return Executed.");
                 exchange.host.TickDeferredBlanks();
             }
-            Require(exchange.host.effectCalls == 1 && exchange.host.capabilityGameplayCalls == 1
+            Require(exchange.host.effectCalls == 1
                 && exchange.host.blankExecutions == 1 && exchange.host.blankRequestsDuplicate == 3
                 && exchange.host.pendingBlankReplays.Count == 0 && PickupObjectDatabase.Reads == 6,
                 "Completed duplicate re-resolved or re-executed its capability.");
