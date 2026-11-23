@@ -385,7 +385,7 @@ try {
         $sources += Generated 'WolfNativeAttack.cs' ('using UnityEngine; using Dungeonator; public class WolfCompanionAttackBehavior : AttackBehaviorBase {' + ($wolfMembers -join "`n") + '}')
         $healthMembers = Members (Native 'HealthHaver') 'HealthHaver' @('SetHealthMaximum','GetCurrentHealthPercentage')
         $sources += Generated 'WolfNativeHealth.cs' ('using UnityEngine; public partial class HealthHaver {' + ($healthMembers -join "`n") + '}')
-        $result.boundary = 'Native WolfCompanionAttackBehavior.EndContinuousUpdate, complete AIActorDebuffEffect and native HealthHaver.SetHealthMaximum/GetCurrentHealthPercentage; shared GameActor.ApplyEffect and production Wolf Harmony prefix/transpiler/finalizer, Combat/ACK/room accounting and Mod packet admission. Real ResolveWolfDebuff with configured enemy prefab boundary. Health subtraction, adjusted maximum (unmodified maximum), animation/behavior base, transport and Unity lifecycle are boundaries. No full Speculator scheduling or health-state channel acceptance in this minimal case; no game/Unity/Steam execution.'
+        $result.boundary = 'Native WolfCompanionAttackBehavior.EndContinuousUpdate, complete AIActorDebuffEffect and native HealthHaver.SetHealthMaximum/GetCurrentHealthPercentage; shared GameActor.ApplyEffect and production Wolf Harmony prefix/transpiler/finalizer, Combat immediate/deferred/retry/ACK/room accounting and Mod packet admission. Real ResolveWolfDebuff with configured enemy prefab boundary. Target switch occurs in a synthetic synergy-query callback after the native damage call edge: this verifies End target rereading, not an actual native death callback or reentry. Health subtraction, adjusted maximum (unmodified maximum), animation/behavior base, transport and Unity lifecycle are boundaries. No full Speculator scheduling or health-state channel acceptance yet; no game/Unity/Steam execution.'
     }
     if ($Suite -eq 'HealthFire') {
         $sources += Join-Path $nativeRoot 'GameActorHealthEffect.cs'
@@ -711,7 +711,7 @@ if (decision.State == TxnState.Executed)
     $testOutput | Set-Content -LiteralPath (Join-Path $output 'test.log') -Encoding utf8
     $testOutput | Write-Output
     if (-not ($testOutput -match ('^' + $Suite.ToUpperInvariant() + ' checks='))) { throw 'Missing completed fixture summary.' }
-    if ($Suite -in @('Blank','HealthFire') -and ($testOutput -match '^FAIL case ')) { throw 'Unexpected case exception; not negative-control evidence.' }
+    if ($Suite -in @('Blank','HealthFire','Wolf') -and ($testOutput -match '^FAIL case ')) { throw 'Unexpected case exception; not negative-control evidence.' }
     if ($result.negativeControl -ne 'none') {
         if ($result.testExit -ne 1 -or -not ($testOutput -contains $expected)) { throw 'Negative control escaped its intended assertion.' }
         $result.status = 'NEGATIVE_CONTROL_REFUTED'
