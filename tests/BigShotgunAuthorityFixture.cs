@@ -391,6 +391,7 @@ namespace EtgMultiplayer
         private int replayedEnvironment;
         private const string MineCartCrushSource = "Minecart Damage";
         private bool settlementPending, settlementFinalized;
+        private HealthHaver devolvingHealth = null;
         private sealed class PlayerDamageObservation { public float health, armor; public uint projectile; }
         private sealed class PlayerRunStats { public Guid participantId; public int slot; public bool departed; public double damageDealt; public uint revision; }
         private bool BeforePlayerDamage(HealthHaver health, ref object observation) { return false; }

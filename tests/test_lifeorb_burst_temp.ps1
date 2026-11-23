@@ -183,6 +183,7 @@ try {
     if ($Control -eq 'Current') {
         $productFiles['EtgMultiplayerCombat.cs'] += 'applyingEffectAttributionSlot'
         $productFiles['EtgMultiplayerSwordDamage.cs'] = @('EnemyHitNativePlayerSword')
+        $productFiles['EtgMultiplayerRollDamage.cs'] = @('EnemyHitNativePlayerRoll', 'EnemyHitNativePlayerFrozenRoll')
         foreach ($file in $productFiles.Keys) {
             $text = Product $file
             $memberText = Members $text "src/$file" 'EtgMultiplayerPlugin' $productFiles[$file]
@@ -201,6 +202,10 @@ try {
         }
     }
     $sources = @()
+    if ($Control -eq 'Current') {
+        $sources += Join-Path $PSScriptRoot 'NonDevolverCombatStubs.cs'
+        $result.boundary += ' Devolver dependencies are non-applicable stubs; no Devolver coverage.'
+    }
     $sources += Generated 'ProductMembers.cs' ('using System; using System.Collections.Generic;' +
         'using System.Globalization; using System.Reflection; using System.Reflection.Emit;' +
         'using Dungeonator; using HarmonyLib; using UnityEngine;' +

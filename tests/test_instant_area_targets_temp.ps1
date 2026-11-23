@@ -110,6 +110,10 @@ try {
         Add-Type -Path (Join-Path $ParserDirectory $name)
     }
     $sources = @()
+    if ($Control -eq 'Current') {
+        $sources += Join-Path $PSScriptRoot 'NonDevolverCombatStubs.cs'
+        $result.boundary += ' Devolver dependencies are non-applicable stubs; no Devolver coverage.'
+    }
     $sources += Generated 'TargetsProduct.cs' (Product 'EtgMultiplayerPlayerProjectileTargets.cs')
     $sources += Generated 'InstantAreaTargetsFixture.cs' ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'InstantAreaTargetsFixture.cs')))
     $combat = Product 'EtgMultiplayerCombat.cs'

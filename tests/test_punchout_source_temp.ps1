@@ -74,6 +74,10 @@ try {
         Add-Type -Path (Join-Path $ParserDirectory $name)
     }
     $sources = [Collections.Generic.List[string]]::new()
+    if ($Control -eq 'Current') {
+        $sources.Add((Join-Path $PSScriptRoot 'NonDevolverCombatStubs.cs'))
+        $result.boundary += ' Devolver dependencies are non-applicable stubs; no Devolver coverage.'
+    }
     $sources.Add((Generated 'PunchoutProduct.cs' (Product 'src/EtgMultiplayerPunchoutStars.cs')))
     $combat = Product 'src/EtgMultiplayerCombat.cs'
     $members = foreach ($name in @('PendingEnemyHit', 'DamageObservation', 'NetworkDamagePrefix',
@@ -82,6 +86,11 @@ try {
     }
     if ($combat.Contains('EnemyHitNativePlayerSword')) {
         $members += Extract (Product 'src/EtgMultiplayerSwordDamage.cs') 'src/EtgMultiplayerSwordDamage.cs' 'EtgMultiplayerPlugin' 'EnemyHitNativePlayerSword'
+    }
+    if ($Control -eq 'Current' -and $combat.Contains('EnemyHitNativePlayerRoll')) {
+        $roll = Product 'src/EtgMultiplayerRollDamage.cs'
+        $members += Extract $roll 'src/EtgMultiplayerRollDamage.cs' 'EtgMultiplayerPlugin' 'EnemyHitNativePlayerRoll'
+        $members += Extract $roll 'src/EtgMultiplayerRollDamage.cs' 'EtgMultiplayerPlugin' 'EnemyHitNativePlayerFrozenRoll'
     }
     $sources.Add((Generated 'CombatMembers.cs' ('using System; using System.Collections.Generic; using UnityEngine;' +
         'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($members -join "`n") + '}}')))

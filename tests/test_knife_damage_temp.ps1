@@ -152,6 +152,10 @@ try {
     $pieces.Add('private static bool ValidateFixturePacket(byte[] data) { switch (data[4]) {' +
         (Span $mod 'src/EtgMultiplayerMod.cs' $validation[0] 'EnemyHit-validation') + 'default: return false; } }')
     $sources = @()
+    if ($Control -eq 'Current') {
+        $sources += Join-Path $PSScriptRoot 'NonDevolverCombatStubs.cs'
+        $result.boundary += ' Devolver dependencies are non-applicable stubs; no Devolver coverage.'
+    }
     $sources += Generated 'ProductMembers.cs' ('using System; using System.Collections.Generic; using System.Globalization; using UnityEngine;' +
         'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($pieces -join "`n") + '} }') 'Verbatim selected product members'
     $sources += Generated 'ProjectileWire.cs' (Product 'EtgMultiplayerProjectileWire.cs') 'Complete product scalar writer dependency'

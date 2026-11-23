@@ -105,11 +105,16 @@ $failed = $false
 try {
     if ($Control -eq 'Current') {
         $selections['EtgMultiplayerSwordDamage.cs'] = @('EnemyHitNativePlayerSword')
+        $selections['EtgMultiplayerRollDamage.cs'] = @('EnemyHitNativePlayerRoll', 'EnemyHitNativePlayerFrozenRoll')
     }
     $null = & git -C $project cat-file -e "${baseline}^{commit}"
     if ($LASTEXITCODE -ne 0) { throw 'Missing true baseline commit.' }
     foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) { Add-Type -Path (Join-Path $PSHOME $name) }
     $sources = [Collections.Generic.List[string]]::new()
+    if ($Control -eq 'Current') {
+        $sources.Add((Join-Path $PSScriptRoot 'NonDevolverCombatStubs.cs'))
+        $result.boundary += ' Devolver dependencies are non-applicable stubs; no Devolver coverage.'
+    }
     foreach ($file in $selections.Keys) {
         $null = Generated $file (Product $file)
         $output = Join-Path $Out ('Members-' + $file)

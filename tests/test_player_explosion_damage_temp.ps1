@@ -185,6 +185,10 @@ try {
     $pieces.Add('private void ReceiveFixtureAck(byte[] data) ' + (Span $mod 'src/EtgMultiplayerMod.cs' $acks[0].Statement 'ACK-dispatch-body'))
     $sources = @()
     if ($Control -eq 'Current') {
+        $sources += Join-Path $PSScriptRoot 'NonDevolverCombatStubs.cs'
+        $result.boundary += ' Devolver dependencies are non-applicable stubs; no Devolver coverage.'
+    }
+    if ($Control -eq 'Current') {
         $sources += Join-Path $project 'src/EtgMultiplayerEnemyGunPoseWire.cs'
         $sources += Join-Path $project 'src/EtgMultiplayerProjectileWire.cs'
         $pieces.Add('private static EnemyGunPose SampleAuthorityWeaponRenderBits(AIActor actor, out bool gun, out bool hand) { gun = hand = true; return new EnemyGunPose(); }')
