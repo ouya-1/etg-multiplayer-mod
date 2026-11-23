@@ -1,5 +1,6 @@
 #requires -Version 7.0
 param([string]$SourceRevision = '', [switch]$ExpectAllocationFailure,
+    [ValidateRange(-1,20)][int]$ExpectedAllocationFailures = -1,
     [string]$OutputDirectory = (Join-Path $env:TEMP ('etgm-wire1292-' + [Guid]::NewGuid().ToString('N'))))
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
@@ -14,12 +15,14 @@ $null = New-Item -ItemType Directory -Path $output
 $owner = (Get-Acl -LiteralPath $output).Owner
 $generated = [Collections.Generic.List[string]]::new()
 $result = [ordered]@{ status = 'blocked'; revision = $SourceRevision; compileExit = $null; testExit = $null;
-    semanticFailures = $null; allocationFailures = $null; cleanup = 'pending'; error = $null;
+    semanticFailures = $null; allocationFailures = $null; expectedAllocationFailures = $null;
+    cleanup = 'pending'; error = $null;
     nativeExecution = $false; window = 'NOT_USED' }
 Write-Output "PRESENTATION_WIRE_OUTPUT $output"
 try {
     $sources = @()
     foreach ($name in @('EtgMultiplayerEnemyLaserWire.cs','EtgMultiplayerEnemyVfxWire.cs',
+        'EtgMultiplayerEnemyHealthWire.cs',
         'EtgMultiplayerProjectileWire.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs')) {
         $path = Join-Path $output $name
         $text = if ($SourceRevision) {
@@ -31,7 +34,8 @@ try {
         $generated.Add($path)
         $sources += $path
     }
-    $sources += @('EnemyLaserWireTests.cs','EnemyVfxWireTests.cs','EnemyPresentationWireAllocationTests.cs') |
+    $sources += @('EnemyLaserWireTests.cs','EnemyVfxWireTests.cs','EnemyHealthWireTests.cs',
+        'EnemyPresentationWireAllocationTests.cs') |
         ForEach-Object { Join-Path $PSScriptRoot $_ }
     $executable = Join-Path $output 'EnemyPresentationWireAllocationTests.exe'
     $generated.Add($executable)
@@ -49,8 +53,10 @@ try {
     $null = $summary[0] -match 'semanticFailures=(\d+) allocationFailures=(\d+)'
     $result.semanticFailures = [int]$Matches[1]
     $result.allocationFailures = [int]$Matches[2]
-    $expectedExit = if ($ExpectAllocationFailure) { 1 } else { 0 }
-    $expectedFailures = if ($ExpectAllocationFailure) { 7 } else { 0 }
+    $expectedFailures = if ($ExpectedAllocationFailures -ge 0) { $ExpectedAllocationFailures }
+        elseif ($ExpectAllocationFailure) { 9 } else { 0 }
+    $result.expectedAllocationFailures = $expectedFailures
+    $expectedExit = if ($expectedFailures -gt 0) { 1 } else { 0 }
     if ($result.testExit -ne $expectedExit -or $result.semanticFailures -ne 0 -or
         $result.allocationFailures -ne $expectedFailures) { throw 'Unexpected semantic or allocation result.' }
     $result.status = 'passed'
