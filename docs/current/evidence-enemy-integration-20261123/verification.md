@@ -1,6 +1,6 @@
 # 十项敌人同步候选整合验证
 
-基线 `d112d2f4`，整合PR #1411；compat337、wire255。原PR #1379/#1380/#1383/#1384/#1386/#1398/#1400/#1402/#1403/#1405 的提交保留。没有运行游戏、Unity或Steam，没有WINDOW判定，N/T不适用。
+基线 `d112d2f4`，整合PR #1411已合入 `b67f6b1b`；compat337、wire255。原PR #1379/#1380/#1383/#1384/#1386/#1398/#1400/#1402/#1403/#1405 的提交保留。八功能Issue已关闭，#23/#332开放，正文进度均+0；原十PR已关闭并注明经1411整合。没有运行游戏、Unity或Steam，没有WINDOW判定，N/T不适用。
 
 ## 生产源码与独立复核
 
@@ -50,3 +50,5 @@ Wiki通过 `.wiki.git` 取得 `33770063`，对照联机实现地图与本批 `AI
 主树TEMP前缀 `etgm-integration-20261123-` 下保留命令、结果及失败日志；无原生日志或个人资料。catalog、delay、height、presence、root、BossLight及编译入口已清各自生成物；额外清除了本轮bulletking、child、death-script、VFX、旧root、snapshot-refresh及build下placement目录的exe/源码切片/旧identity，仅留必要结果。清理前核对绝对路径、祖先无重解析点、当前所有权及无活跃消费者。
 
 独立执行阶段，`command-afcd21d30fa0/enemy-teleport-radius` 的两个生成文件与build下同前缀source-offset目录的exe，在同一清理命令中被自动策略以 `blocked by policy` 拒绝；未换方式重试，保留CLEANUP_BLOCKED。旧会话清理阻断也不重试。Wiki克隆保留作后续全量审查输入；未触local、正式插件、游戏资源、存档配置或.codegraph。
+
+灯光实现者的 `etgm-boss-light-*` TEMP输出和隔离工作树清理也被策略拒绝，保留CLEANUP_BLOCKED；主线程未重试。独立执行者最后两套 `light-vfx-clock-ade5f1723678` / `light-child-clock-ade5f1723678` 以及主树 `root-fixed` 的生成源码和exe已按相同检查清除，保留日志/结果。主树本轮已无运行测试进程；原有未跟踪请求JSON和工具未暂存。

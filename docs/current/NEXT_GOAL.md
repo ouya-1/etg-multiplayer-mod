@@ -4,7 +4,7 @@
 
 [流程复审](level-flow-review-20261121.md)：PR1371/1373/1375已合；鼠锁/Coop/教程缺证，旧FAIL/BLOCKED保，实机未验。
 
-当前[敌人同步复审](enemy-sync-audit-20261122.md)十个PR由PR1411整合，补修灯光依赖、暂停爬行及位置预测时钟。[离线/独核](evidence-enemy-integration-20261123/verification.md)通过，553源0错101警；全量未完、实机未验，继续Wiki逐函数审查。
+当前[敌人同步复审](enemy-sync-audit-20261122.md)十个PR已由PR1411合入，八功能票关闭；补修灯光、暂停爬行及预测时钟。[验证](evidence-enemy-integration-20261123/verification.md)通过，553源0错101警；全量未完、实机未验，继续Wiki逐函数审查。
 
 [玩家反馈](player-eight-feedback-audit-20261121.md)八票已PR1356及此前PR合关，compat332；协同箱2/3，549源/836项离线过。丢弃未定因，旧失败/清理BLOCKED保，实机未验。
 
