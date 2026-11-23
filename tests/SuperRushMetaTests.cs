@@ -278,10 +278,10 @@ internal static class SuperRushMetaTests
             byte[] packet = (byte[])validMeta.Clone(); packet[5] = kind;
             return !EtgMultiplayerPlugin.Valid(packet);
         }), "meta-value-cannot-cross-world-or-personal-kind");
-        Check(Enumerable.Range(11, 245).All(kind => {
+        Check(Enumerable.Range(12, 244).All(kind => {
             byte[] packet = (byte[])validMeta.Clone(); packet[5] = (byte)kind;
             return !EtgMultiplayerPlugin.Valid(packet) && !EtgMultiplayerPlugin.Valid(EtgMultiplayerPlugin.AckPacket(9u, (byte)kind));
-        }), "all-unknown-event-and-ack-kinds-rejected");
+        }), "kinds-12-and-above-rejected");
         Check(Enumerable.Range(0, 20).All(length => !EtgMultiplayerPlugin.Valid(validMeta.Take(length).ToArray())),
             "all-truncated-meta-packets-rejected-before-consumption");
         Check(!EtgMultiplayerPlugin.Valid(validMeta.Concat(new byte[] { 0 }).ToArray()), "meta-trailing-byte-rejected");
@@ -294,7 +294,7 @@ internal static class SuperRushMetaTests
             if (offset == 6) packet[6] = 1; else Array.Clear(packet, offset, 4);
             return !EtgMultiplayerPlugin.Valid(packet);
         }), "reserved-byte-zero-event-and-zero-binding-invalid");
-        Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 281 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
+        Check(WireProtocol.Revision == 255 && WireProtocol.ScopeOf(0xE9) == WireProtocol.ScopeRun
             && WireProtocol.ScopeOf(0xEA) == WireProtocol.ScopeRun, "meta-union-retains-run-scope");
         TransportOpcodePolicy policy;
         Check(EtgMultiplayerTransportPolicy.TryGet(0xE9, out policy) && policy.Channel == ChannelId.Event

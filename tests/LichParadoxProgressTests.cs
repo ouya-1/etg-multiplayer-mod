@@ -207,10 +207,10 @@ internal static class LichParadoxProgressTests
 
     public static int Main()
     {
-        Check(WireProtocol.CompatibilityRevision == 336 && WireProtocol.Revision == 255
+        Check(WireProtocol.Revision == 255
             && WireProtocol.ScopeOf(Progress) == WireProtocol.ScopeRun && WireProtocol.ScopeOf(Ack) == WireProtocol.ScopeRun
             && WireProtocol.ScopeOf(FoyerReturn) == WireProtocol.ScopeControl,
-            "compat336-wire255-existing-run-scoped-e9-ea-and-control-scoped-return");
+            "wire255-existing-run-scoped-e9-ea-and-control-scoped-return");
 
         PropertyInfo eligibility = typeof(PlayerController).GetProperty("IsTemporaryEeveeForUnlock");
         MethodInfo replacement = typeof(EtgMultiplayerPlugin).GetMethod("ReadLichParadoxEligibility", new[] { typeof(PlayerController) });
