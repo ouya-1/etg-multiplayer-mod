@@ -342,7 +342,7 @@ namespace EtgMultiplayer
                 Pair pair = StunPair(mode == "direct-lethal" ? 20 : 12);
                 pair.replica.healthHaver.currentHealth = pair.authority.healthHaver.currentHealth = 15;
                 pair.authority.behaviorSpeculator.Running(new ExplodeInRadius(pair.authority));
-                GameActorFreezeEffect effect = Configured(30);
+                GameActorFreezeEffect effect = Configured(33);
                 FreezeEffectSource source = new FreezeEffectSource { pickup = 278, kind = 3 };
                 configuredSources[effect] = source; configuredTemplates[SourceKey(source)] = effect;
                 pair.projectile.statusEffectsToApply.Add(effect);
