@@ -40,7 +40,7 @@ namespace EtgMultiplayer
         readonly Queue<ulong> appliedGoopOpOrder = new Queue<ulong>();
         readonly List<ulong> goopUnresolvedOpIds = new List<ulong>();
         readonly Dictionary<ulong, byte> goopUnresolvedAsks = new Dictionary<ulong, byte>();
-        long goopUnresolvedDropped, goopExpiredReplaySettled, goopReplayRequests, goopGapDetected, goopRepairGaveUp;
+        long goopUnresolvedDropped, goopExpiredReplaySettled, goopReplayRequests, goopGapDetected;
         bool goopRepairPending, goopBaselineRequested, goopSnapshotRequired, goopDeferredPrompt;
         float goopRepairNextAt, goopBaselineRequestedAt = -1000f, goopDiagAt;
         string goopRepairReason = "";
@@ -102,7 +102,7 @@ namespace EtgMultiplayer
             p.TickGoopRepair();
             Check(p.sent.Count == 3 && HasBit(p.LastSent(), GoopWire.RequestWantBaseline)
                 && !HasBit(p.LastSent(), GoopWire.RequestWantReplay), "repair-no-progress-asks-cells-only");
-            Check(p.goopRepairEscalations == 1 && p.goopRepairGaveUp == 0, "repair-escalates-instead-of-giving-up");
+            Check(p.goopRepairEscalations == 1 && p.goopBaselineRequested, "repair-escalates-instead-of-giving-up");
             Check(p.goopRepairAskMax <= GoopRepairAskPerIdCap, "repair-ask-max-bounded");
 
             // 3) in-flight snapshot: Installing/Committing suppress, AwaitingParts still may re-ask.

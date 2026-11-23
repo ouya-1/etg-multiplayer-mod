@@ -2523,7 +2523,7 @@ namespace EtgMultiplayer
                 + ":fbt" + goopFreshBaselineThrottled
                 + ":brs" + goopBaselineRequestsSuppressed
                 + ":gap" + goopGapDetected + ":rr" + goopReplayRequests + ":ru" + goopUnresolvedOpIds.Count
-                + ":rg" + goopRepairGaveUp + ":rd" + goopUnresolvedDropped
+                + ":rd" + goopUnresolvedDropped
                 // #253 D1/D2/D3: repair progress, per-id ask cap, in-flight suppression, residual
                 // and the definition-table need counters (:exp keeps its old meaning = marker
                 // receipts; :expi is the distinct-id count).
@@ -2774,7 +2774,7 @@ namespace EtgMultiplayer
         private bool goopRepairPending;
         private float goopRepairNextAt;
         private string goopRepairReason = "";
-        private long goopRepairGaveUp;
+        // #1447：goopRepairGaveUp（:rg）已退役——#253 C4 已移除放弃路径，改由无进展/达上限后升级基线快照（goopRepairEscalations）。
         private long goopExpiredReplaySettled;
         private ulong goopGapDetected;
         private long goopExpiredReplayMarkers;

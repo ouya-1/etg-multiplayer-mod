@@ -155,7 +155,8 @@ namespace EtgMultiplayer
         // counters are the dirty updates for objects whose pose changed under our own hands.
         private long environmentIdIndexSeeded;
         private long environmentListWalkItems;
-        private long environmentIndexInvalidated;
+        // #1447：environmentIndexInvalidated 已退役——桌子与可破坏物身份均已冻结（移动不再使旧 id 失效），
+        // 销毁对象的过期条目按需在查表时惰性驱逐并记入 environmentIndexStale（/st），冻结表修剪记入 :fzP。
         private long environmentTableReindexes;
         private readonly Dictionary<int, int> environmentTableIdByInstance = new Dictionary<int, int>();
         // 冻结的"作者位置"身份（本次修复的核心，仿表的 `environmentTableIdByInstance` 先例）。
@@ -3544,7 +3545,7 @@ namespace EtgMultiplayer
             return "hit" + environmentIndexHits + "/ms" + environmentIndexMisses + "/st" + environmentIndexStale
                 + ":rb" + environmentIndexRebuilds + "/sc" + environmentIndexScans
                 + ":seed" + environmentIdIndexSeeded + ":walk" + environmentListWalkItems
-                + ":inv" + environmentIndexInvalidated + ":tre" + environmentTableReindexes
+                + ":tre" + environmentTableReindexes
                 + ":live" + environmentIndex.Count
                 // 身份锚定的读数：`fz` = 本层冻结了几个对象、`fzHit` = 有多少次命中冻结值、
                 // `fzP` = 重建时清掉多少、`fzOv` = 容量溢出次数（应为 0）、`rmiss` = 解析 miss 次数。

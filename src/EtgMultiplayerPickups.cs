@@ -385,6 +385,7 @@ namespace EtgMultiplayer
                 if (npcReward) return;
                 PickupState state = CapturePickupState(drop.pickup);
                 if (state == null) return;
+                localDropsGrounded++;
                 TraceNpcRewardOrigin(drop.pickup, "grounded", drop.debris);
                 FlushNpcRewardReceipt(drop.pickup);
                 if (!IsClient)
