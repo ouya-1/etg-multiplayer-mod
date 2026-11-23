@@ -21,9 +21,22 @@ public partial class AIAnimator
 {
     public bool LockFacingDirection, charging;
     public float FacingDirection;
-    public void PlayForDuration(string animation, float duration, bool suppressHitStates) { charging = true; }
+    public string durationAnimation, finishedAnimation;
+    public float requestedDuration;
+    public bool durationSuppressesHitStates, finishedSuppressesHitStates;
+    public void PlayForDuration(string animation, float duration, bool suppressHitStates)
+    {
+        durationAnimation = animation;
+        requestedDuration = duration;
+        durationSuppressesHitStates = suppressHitStates;
+        charging = true;
+    }
     public bool IsPlaying(string animation) { return charging; }
-    public void PlayUntilFinished(string animation, bool suppressHitStates) { }
+    public void PlayUntilFinished(string animation, bool suppressHitStates)
+    {
+        finishedAnimation = animation;
+        finishedSuppressesHitStates = suppressHitStates;
+    }
 }
 public enum ColliderType { HitBox }
 public static partial class BraveUtility
@@ -117,7 +130,8 @@ namespace EtgMultiplayer
                 OverheadVFX = overhead
             };
             WolfCompanionAttackBehavior attack = new WolfCompanionAttackBehavior {
-                EnemyDebuff = effect, leapDistance = 2f, leapTime = 0.3f, leadAmount = 1f
+                EnemyDebuff = effect, leapDistance = 2f, leapTime = 0.3f, leadAmount = 1f,
+                maximumChargeTime = 0.25f, chargeAnim = "bark", leapAnim = "attack"
             };
             attack.Init(wolf.gameObject, wolf, null);
             EnemyDatabase.prefabs[Low].behaviorSpeculator = new BehaviorSpeculator();
@@ -149,6 +163,7 @@ namespace EtgMultiplayer
             Pair pair = Fresh(false);
             WolfCompanionAttackBehavior attack = WolfAttack(pair);
             Check(attack.leapDistance == 2f && attack.leapTime == 0.3f && attack.leadAmount == 1f
+                && attack.maximumChargeTime == 0.25f && attack.chargeAnim == "bark" && attack.leapAnim == "attack"
                 && attack.EnemyDebuff.effectIdentifier == "effect" && attack.EnemyDebuff.duration == 5f
                 && attack.EnemyDebuff.HealthMultiplier == 0.5f && attack.EnemyDebuff.SpeedMultiplier == 0.5f
                 && !attack.EnemyDebuff.AffectsPlayers && attack.EnemyDebuff.OverheadVFX != null,
@@ -260,6 +275,9 @@ namespace EtgMultiplayer
             scheduler.TickWolf(0.1f);
             Check(wolf.BehaviorOverridesVelocity && attack.UpdateEveryFrame() && pair.client.sent.Count == 0,
                 "native Speculator Update enters Wolf charging without sending hit");
+            Check(wolf.aiAnimator.durationAnimation == "bark" && wolf.aiAnimator.requestedDuration == 0.25f
+                && wolf.aiAnimator.durationSuppressesHitStates,
+                "native Wolf requests bark for quarter second with hit states suppressed");
             if (interrupt) scheduler.Interrupt();
             else
             {
@@ -267,6 +285,8 @@ namespace EtgMultiplayer
                 scheduler.TickWolf(0.1f);
                 Check(wolf.BehaviorVelocity.magnitude > 0 && wolf.PathableTiles == (Dungeonator.CellTypes.FLOOR | Dungeonator.CellTypes.PIT),
                     "native Wolf charging transitions to leap velocity");
+                Check(wolf.aiAnimator.finishedAnimation == "attack" && wolf.aiAnimator.finishedSuppressesHitStates,
+                    "native Wolf requests attack until finished with hit states suppressed");
                 scheduler.TickWolf(attack.leapTime - 0.1f);
                 Check(pair.client.sent.Count == 0, "native Wolf leap does not finish before elapsed timer");
                 scheduler.TickWolf(0.1f);
