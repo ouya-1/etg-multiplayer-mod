@@ -25,6 +25,7 @@
 
 小怪/Boss具体缺项和对应链接集中在[PROJECT_STATUS](current/PROJECT_STATUS.md)，不在此复制状态。
 
+- 2026-11-24[wiki 联机实现地图 × 源码全量对照](current/wiki-map-audit-20261124.md)：1303 主题分布、族级覆盖清单、2 个确证缺口（变形/弹药）与 17 疑似逐条判定。
 - 2026-11-21[八项玩家同步反馈](current/player-eight-feedback-audit-20261121.md)：黑暗、桶、结算、丢弃、踩杀、亡语、个人补弹与幽灵弹幕；修复PR、独立离线证据和未确定项分记。
 - 2026-11-20[近战武器审查](current/melee-audit-20261120.md)：剑、旋转刀、拳套的确定修复、反射无效开销与原生边界。
 - 2026-11-23[枪械道具/DisplacerBeast v0.336.0 测试发行](current/RELEASE-v0.336.0.md)：安装、回滚、五项枪械/道具审查修复、DisplacerBeast受击淡化同步与实机未验边界。

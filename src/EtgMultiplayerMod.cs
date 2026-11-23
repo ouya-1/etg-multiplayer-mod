@@ -1533,6 +1533,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Native quarantine placement hooks failed: " + e); }
                 try { InstallEnemyReplicaLifecycleHooks(h); }
                 catch (Exception e) { LogBoth("Enemy replica lifecycle hooks failed: " + e); }
+                try { InstallEnemyTransmogrifyHooks(h); }
+                catch (Exception e) { LogBoth("Enemy transmogrify hooks failed: " + e); }
                 try { InstallCompanionAdmissionHooks(h); }
                 catch (Exception e) { LogBoth("Companion admission hooks failed: " + e); }
                 try { InstallMineCartHooks(h); }
@@ -2918,6 +2920,7 @@ namespace EtgMultiplayer
                 int id = wireId;
                 st.wireId = wireId;
                 enemyStates[id] = st;
+                NoteTransmogrifySpawnedEnemy(id, guid);
                 ObserveEnemyShooter(actor);
                 BroadcastWorldPacket(BuildEnemyDefinition(id, st));
             }
@@ -3155,6 +3158,8 @@ namespace EtgMultiplayer
                     st.hasPositionSeq ? st.positionSeq : 0);
             }
             enemyStates[id] = st;
+            if (pendingTransmogrifiedIds.Remove(id) && st.actor != null)
+                st.actor.IsTransmogrified = true;
             missingEnemyIds.Remove(id);
             // 状态记录可能比定义先到（新生成实体的定义晚一个往返）：建出镜像的这一刻把它落上去，
             // 否则那条记录在接收端会被丢掉，稳态状态就永远不显示（`EtgMultiplayerEnemyStatus.cs`）。
@@ -5573,6 +5578,7 @@ namespace EtgMultiplayer
             ClearEnemyDeathDrop();
             ClearEnemyShardFx();
             ClearEnemyForm();
+            ClearEnemyTransmogrify();
             ClearStatusCrystals();
             ClearKeybulletFades();
             ClearEnemyExplosionVisuals();
@@ -6823,7 +6829,7 @@ namespace EtgMultiplayer
                 || type == DaggerReticleWire.Message
                 || type == TreadnaughtPresentationWire.Message
                 || type == BeholsterChargeWire.Message
-                || type == BabyDragunWire.Message
+                || type == BabyDragunWire.Message || type == BabyDragunWire.MsgBabyDragunPose
                 || type == EnemyExplosionWire.Message || type == StatueEyeWire.Message || type == GullOutroWire.Message
                 || type == ReinforcementVfxWire.Message
                 || type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage
@@ -6837,6 +6843,8 @@ namespace EtgMultiplayer
                 // #205：碎片簇事实是低频、一次性、死亡事务的一部分（同 0x1A MsgEnemyDeath），
                 // 丢失无法本地重建，因此与死亡描述符同等豁免有界积压。
                 || type == MsgEnemyShardBurst
+                // #1459：敌人变形一次性事件，丢失无法本地重建。
+                || type == EnemyTransmogrifyWire.Message
                 // #370：死亡附属物事实是死亡事务的一部分（同 0x1A/0x1B），丢失无法本地重建。
                 || type == EnemyDeathDropWire.Message
                 || type == EnemyFormWire.Message
@@ -7371,7 +7379,7 @@ namespace EtgMultiplayer
             else if (type == AuthoredAudioDeliveryWire.AckMessage) { if (IsClient) HandleAuthoredAudioUplinkAck(data); }
             else if (type == TreadnaughtPresentationWire.Message) { if (IsClient) HandleTreadnaughtPresentation(data); }
             else if (type == BeholsterChargeWire.Message) { if (IsClient) HandleBeholsterCharge(data); }
-            else if (type == BabyDragunWire.Message) { if (IsClient) HandleBabyDragun(data); }
+            else if (type == BabyDragunWire.Message || type == BabyDragunWire.MsgBabyDragunPose) { if (IsClient) HandleBabyDragun(data); }
             else if (type == BossDeathViewWire.MsgBossDeathView) { if (IsClient) HandleBossDeathView(data); }
             else if (type == PastSceneWire.Message || type == PastSceneWire.MsgPastSceneControl) { if (IsClient) HandlePastScene(data); }
             else if (type == BossMusicWire.Message) { if (IsClient) HandleBossMusic(data); }
@@ -7431,6 +7439,8 @@ namespace EtgMultiplayer
             // #205：Mouser 死亡碎片簇事实（主机 → 全体，Event/ReliableNoNagle 加法型；只传事实，
             // 客机用本端同 prefab 的原生 SpawnManager.SpawnDebris + DebrisObject.Trigger 重放）。
             else if (type == MsgEnemyShardBurst) { if (IsClient) HandleEnemyShardBurst(data); }
+            // #1459：敌人变形一次性可靠事件（主机 → 全体，floor 作用域，加法型）。
+            else if (type == EnemyTransmogrifyWire.Message) { if (IsClient) HandleEnemyTransmogrify(data); }
             // #370：死亡附属物（头盔/死亡 debris launcher）事实包。只用 kind+index，预制体取本端同一具。
             else if (type == EnemyDeathDropWire.Message) { if (IsClient) HandleEnemyDeathDrop(data); }
             // #371：形态状态包。接收端只贴「隐藏/无碰撞」这两个原生动画事件本身会造成的结果。
@@ -7765,6 +7775,7 @@ namespace EtgMultiplayer
                 case BeholsterChargeWire.Message:
                     return BeholsterChargeWire.Valid(data, ProtocolRevision);
                 case BabyDragunWire.Message:
+                case BabyDragunWire.MsgBabyDragunPose:
                     return BabyDragunWire.Valid(data, ProtocolRevision);
                 case MsgRocketState:
                 case MsgRocketEnd:
@@ -7850,6 +7861,9 @@ namespace EtgMultiplayer
                 // ValidateEnemyShardBurst：magic/type/保留位/count/revision + 严格长度 + 保留字 0。
                 case MsgEnemyShardBurst:
                     return ValidateEnemyShardBurst(data, ProtocolRevision);
+                // #1459：敌人变形一次性可靠事件（精确长度门 = 25 + guidLen + vfxLen）。
+                case EnemyTransmogrifyWire.Message:
+                    return EnemyTransmogrifyWire.Validate(data, ProtocolRevision);
                 // #370：死亡附属物事实包。形状真源 EnemyDeathDropWire.Valid：magic/type/保留 0/count/revision
                 // + 严格长度 + kind 白名单；截断包绝不半解码。
                 case EnemyDeathDropWire.Message:

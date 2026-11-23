@@ -628,9 +628,11 @@ function Invoke-TransportPolicyCheck {
     # the send boundary would have to reject real traffic it cannot classify.
     $covered = @{}
     foreach ($row in $rows) { $covered[[int]$row.value] = $true }
+    # #1458: 0x04 MsgSessionStart and 0x05 MsgFloorSync are retired receive-only legacy opcodes with no outbound sender.
+    $retiredReceiveOnlyValues = @(0x04, 0x05)
     $missingRows = New-Object 'System.Collections.Generic.List[string]'
     foreach ($key in @($Reachability.declaredValues.Keys | Sort-Object)) {
-        if ($envelopeValues -contains $key) { continue }
+        if ($envelopeValues -contains $key -or $retiredReceiveOnlyValues -contains $key) { continue }
         if (-not $covered.ContainsKey([int]$key)) { $missingRows.Add('0x' + ([int]$key).ToString('x2')) }
     }
     if ($missingRows.Count -gt 0) {
@@ -722,8 +724,10 @@ function Invoke-TransportPolicyCheck {
         0xD7 = 'State'
         # #643: periodic scarf meshes repair a lost state sample.
         0xDB = 'State'
-        # #614/#615/#616/#619-#622: PastScene state uses reliable Bulk fragments.
-        0xF5 = 'Bulk'
+        # #1458: BabyDragun 10 Hz replaceable pose split onto State/UnreliableNoDelay; 0xF4 keeps Birth/Terminal on Event/ReliableNoNagle.
+        0x6F = 'State'
+        # #614/#615/#616/#619-#622/#1458: PastScene state is latest-value overwrite on State/UnreliableNoDelay; 0xFA keeps control kinds on Event/ReliableNoNagle.
+        0xF5 = 'State'
         # #616: cosmic material state moved off the drill candidate's 0xF8.
         0xFC = 'State'
         # #513: actual reinforcement VFX snapshots use an independent State lane.

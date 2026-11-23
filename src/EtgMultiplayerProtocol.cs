@@ -605,10 +605,10 @@ namespace EtgMultiplayer
         //   0x10 普通敌人记录 16→20B（+14 承载 bodyHeight，末 2B 保留）——#612；
         //   0xB5 EnemyExplosion kind=5 MechDeath——#609；
         //   0xF3 FuselierTraps（Event/ReliableNoNagle）——#610；
-        //   0xF4 BabyDragun（State/ReliableNoNagle）——#613；
+        //   0xF4 BabyDragun（Birth/Terminal：Event/ReliableNoNagle）与 0x6F MsgBabyDragunPose（Pose：State/UnreliableNoDelay）——#613/#1458；
         //   AddCell 半径分数允许原生 0（#611）。旧 151 端在 0x10 长度、kind 白名单和
         //   0xF3/0xF4 未注册处各自拒收，不静默混跑。
-        // 214: #614/#615/#616/#619–#622 主机驱动 Past 场景、准星与结局（0xF5 Bulk / 0xFA Event）。
+        // 214: #614/#615/#616/#619–#622 主机驱动 Past 场景、准星与结局（0xF5 State/UnreliableNoDelay / 0xFA Event/ReliableNoNagle，#1458）。
         // 215: #625 主机权威邪教徒决斗（0xFB Event）。
         // 216: #625 主机唯一 Punchout（0xF9 State）。
         // 210: #617 Door Lord 真门眼火与 blocker（0xF6 Event）。
@@ -676,6 +676,8 @@ namespace EtgMultiplayer
         // existing hunt/map/audio contracts and gameplay wire byte255 stay unchanged.
         // #504: compatibility 272 adds run-scoped native boss flags and ACK as 0xE9/0xEA;
         // existing hunt/kill/map/audio contracts and gameplay wire byte255 stay unchanged.
+        // #1459: additive floor-scoped enemy transmogrify event 0x1F (Event/ReliableNoNagle,
+        // 25+guidLen+vfxLen exact length; gameplay wire byte 255 unchanged).
         public const byte Revision = 255;
         // #505: compatibility 273 adds own-character flags to qualified Dragun E9 consumption.
         // #508/#515/#543/#547: compatibility 274 extends E7 to 20B with finite stats and own Master run.
@@ -704,6 +706,7 @@ namespace EtgMultiplayer
         public const uint Magic = 0x4D475445; // "ETGM" LE
         public const ushort ReservedMustBeZero = 0;
         public const byte MsgWorldEnvelope = 0x0F;
+        public const byte MsgEnemyTransmogrify = 0x1F;
         public const int OffsetMagic = 0;
         public const int OffsetEnvelopeType = 4;
         public const int OffsetScope = 5;
@@ -779,8 +782,6 @@ namespace EtgMultiplayer
         {
             0x02, // MsgHeartbeat
             0x03, // MsgSlotAssign
-            0x04, // MsgSessionStart
-            0x05, // MsgFloorSync
             0x06, // MsgIdentity
             0x07, // MsgRoster
             0x08, // MsgReject

@@ -985,7 +985,7 @@ namespace EtgMultiplayer
             // Mod.cs:1761/2776/2786/2845/6659 都按 `>= 0f` 判），置 -1 会放宽它们。
             // 真正的定时器只保留在"必须靠时间退避"或"根本没有描述符可等"的路径上：本文件 :1466
             // （原生入口抛异常后的有界重试）、Mod.cs:3031（客机回 Foyer 后的旧跟随）、
-            // Session.cs:1000（旧 MsgSessionStart/MsgFloorSync 跟随，当前构建只收不发，见 Mod.cs:5174）。
+            // Session.cs:1100（旧 MsgSessionStart/MsgFloorSync 跟随，已整体退役——策略表与 ControlScopedTypes 已移除，仅保留旧端接收解析与首层判据）。
             followLoadTimer = 0f;
             pendingStartSeen = gm == null || gm.PrimaryPlayer == null || gm.IsLoadingLevel;
             floorReadySendTimer = 0f;
