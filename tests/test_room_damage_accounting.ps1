@@ -37,7 +37,7 @@ $parts += Extract '(?m)^        private readonly List<RoomLedgerShare> statsShar
 $parts += Extract '(?m)^        private readonly Dictionary<int, HealthHaver> recordedRoomDeathBodies = .*;'
 $parts += Extract '(?m)^        private int recordedRoomDeathFloor = -1;'
 $capture = Extract '(?ms)^                DamageObservation state = new DamageObservation\(\);.*?^                observation = state;'
-$parts += "private object CaptureDamage(HealthHaver health, EnemyState enemy, int slot, bool explicitCause) { object observation = null; $capture return observation; }"
+$parts += "private object CaptureDamage(HealthHaver health, EnemyState enemy, int slot, bool explicitCause, string source = null) { object observation = null; $capture return observation; }"
 $mod = Get-Content -LiteralPath (Join-Path $out 'EtgMultiplayerMod.cs') -Raw
 $sweep = [regex]::Match($mod, '(?m)^                    if \(a != null\) RecordEnemyRoomDeath\(kv.Value, a.healthHaver, wasBoss\);')
 if (-not $sweep.Success -or $mod.Contains('resolvedRoomSlot') -or $source.Contains('resolvedRoomSlot')) {

@@ -438,6 +438,7 @@ namespace EtgMultiplayer
             public float healthBefore;
             public bool wasDead;
             public bool explicitCause;
+            public bool devolverErasure;
         }
         // Fixture-side helpers.  They only inspect or seed state; every decision
         // under test still runs through the extracted product members above.

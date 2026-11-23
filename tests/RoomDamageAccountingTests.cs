@@ -33,6 +33,7 @@ public partial class EtgMultiplayerPlugin
     private static EtgMultiplayerPlugin Instance;
     private const int MaxPeers = 3;
     private bool settlementFinalized;
+    private HealthHaver devolvingHealth = null;
     private bool hosting = true, sessionStarted = true, IsClient, statsRetiredDirty;
     private int hostFloorCounter = 1, myFloor = 1;
     private int statsRetainedRecords;

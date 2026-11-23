@@ -1,5 +1,23 @@
 # 敌人同步全量复审（2026-11-22）
 
+## #1420 Devolver命中权威
+
+基线 `e6f5ceb8`，修复PR #1421，compat338/wire255。已复核40张开放Issue、3个里程碑；本项无重复修复票。针对真实 `DevolverModifier.HandleHitEnemy` 回调，普通弹碰撞和BasicBeamController帧处理内先保留本次实际伤害请求，在原生概率与层级选择执行后把退化目标附入首次发送的0x20包；不重发同序号的升级包。0x28类型使用32B旧头及按顺序16B GUID目标，允许仅效果的零伤害请求。沿现有重试、去重与预算延期；主机先落真实伤害并记录ACK血量，再调用原生Transmogrify，致死跳过。无直接伤害及延迟伤害前的退化不补造伤害；主机原生入口保留，不给复制体设置ParentRoom。
+
+补充核实：`HealthHaver.IsVulnerable` 的getter本身读取 `!spriteAnimator.QueryInvulnerabilityFrame()`，所以前轮“无敌帧OnHitEnemy可达”不足以证明可成功换体。该路径仍按原生资格判断，不能把设计疑点当新产品缺陷。
+
+独立静核检出初稿统计错误：30血受6伤害后退化，原生Erasure清除剩余24血被追加到玩家及房间伤害，虽然ACK仍为6。已用真实变形健康对象和Erasure来源记录本次清理，保留死亡/击杀归属后跳过伤害累计；本端主机Devolver也使用同一语义。新旧体登记及奖励链已有消费者；直接SpawnVFX的poof未被现有具名VFX捕获，wizardred音频虽有hook但源对象在下一次投递前销毁会丢失租约，两者仍未修。
+
+`tests/test_devolver.ps1` 的152项由实现者与主线程独立执行，均0失败。编译完整原生DevolverModifier/DevolverTier，以及原生Projectile伤害/延迟协程、Transmogrify/EraseFromExistence/IsVulnerable切片；真实Harmony和生产安装/收发/延期/ACK/Postfix/房间账参与执行。普通与beam多目标、原生概率/层级/拒绝、零伤害与延迟顺序、列表多目标及异常作用域均覆盖；即时、延期及主机本地路径均为伤害6、房间6、击杀记账1、Spawn调用1及奖励调用1，接收ACK为6/24。碰撞/beam遍历、Unity对象、调度、生命扣减及Spawn/奖励内容仍为边界桩，不能当真实生成、掉落或游戏验收。
+
+九个变异均检出：缺安装95项29失败、缺transpiler95/26、提前发送120/44、漏延期152/16、致死前换体152/7、擦除后取ACK152/2、伪造零伤害调用152/4、缺finalizer152/3、清理伤害入账152/8。主线程另独立复现缺安装及清理入账两项。负控中的缺失结果使部分后续夹具步骤异常，按实际完成项记数，不冒充全部152项；runner均确认指定行为反例。首次夹具CS1738为旧C#5编译器不支持原生反编译命名参数语法，改Roslyn后通过，失败记录保留。
+
+初稿及统计补修后完整555源/63PNG/18引用均编译0错误101警告，准入30/0、版本角标42/0。opcode入口首次因默认Roslyn目录缺失退出，改用现有PS7 parser参数后219/219可达、策略reasons=0；保留首次工具失败。独立静核接受统计补修，并以实际HarmonyX 2.9 IL及安装顺序核实现有Vitals接触记录与Devolver作用域在普通路径下互不覆盖。当前进度：已勾 3/3（本轮 +3），仅源码/离线判据；修复PR #1421，未实机。
+
+相邻Punchout 25/0、Sword 31/0由实现者和主线程各执行一次；旧命中切片补齐非Devolver依赖，明确不代新功能覆盖，Sword原有长度遍历排除新的0x28–0x2B类型并交本票定向suite验证。其它定位发现旧夹具缺roll依赖、ReplicaRootPlayback、AIBeamShooter、Exploder.Explode及旧pending-spawn提取锚点失配；未当通过。LifeOrb/knife attribution补roll常量后未复跑，原失败保留。只读真实Assembly-CSharp IL另核实普通弹先伤害后OnHit、Beam三个回调、Devolver单一Transmogrify调用，以及换体Spawn→HandleRewards→Erase与原生IsVulnerable动画帧门；属于静态证据，不是游戏执行。
+
+本轮编译、准入、角标及相邻测试均已清理其生成源码/exe/DLL，只留结果。旧失败/清理BLOCKED保留，未实机、未用WINDOW、N/T不适用，未部署发行。其它变形来源、独立poof与音频同步继续审查，本票不代全量。
+
 ## #1413 出生队列的定义顺序
 
 接续基线 `d4171d65`，compat337/wire255。已重新读取40张开放Issue、全部开放PR（0张）、3个里程碑及#1390正文/全部评论。沿Wiki `SpawnEnemyOnDeath.HandleSpawn` 到原生延迟物理、主机初始/最终定义、客机建体边界继续检查。
@@ -74,7 +92,9 @@ Wiki 分类目录克隆于 `%TEMP%\etg-enemy-wiki-audit-20261122`，本地核到
 
 ## 后续审查
 
-- `DevolverModifier.HandleHitEnemy` 权威缺口已在 `967445bc` 独立定因：客机伤害被转发，随后OnHitEnemy仍正常执行、概率及层级可通过；但复制体裸Instantiate且未ConfigureOnPlacement，`AIActor.Transmogrify` 的parentRoom门使换体不发生。主机立即/延期伤害处理只调用ApplyDamage，没有该回调；队友弹只有表现也不会补跑。主机主动Transmogrify的旧#213验收不能证明客机请求已覆盖。尚未实现或创建独立Issue，后续须带修复PR交付。
+- 客机投射物状态命中的上行缺口已由源码与实际资源独立确认：Gun223「寒45」普通弹伤害6、AppliesFreeze=1/概率1、FreezeAmount=30积累，命中100HP且无效果抗性的GunNut后，客机原生ApplyEffect只作用于副本，0x20未携效果；主机仅扣血、不增加冻结积累。副本AIActor被禁用又不推进EffectTick。0x8B及#434/#432/#537/#456均为下行表现，#456票面明确不含玩法命中传输。尚未实现/开独立Issue；下一步确定真实效果来源和参数编码，不能以七个位套模板替代原生配置。
+- 冻结配置是内嵌普通C# class，ResourceCache不能按对象查询；既有弹丸kind/gunId/module/variant能还原基础prefab，但协同、被动及statusEffectsToApply会替换或改值。实际寒45/Condenser/Chaos的FreezeAmount分别30/33/150，排除固定模板。后续须捕获真正传入ApplyEffect的配置来源及effectIdentifier、AffectsEnemies、resistanceType、stackMode、FreezeAmount、UnfreezeDamagePercent等实际参数；crystals/vfx资源仍取真实来源，不发送Unity实例ID或新增manifest哈希。
+- `DevolverModifier.HandleHitEnemy` 权威缺口已在 `967445bc` 独立定因：客机伤害被转发，随后OnHitEnemy仍正常执行、概率及层级可通过；但复制体裸Instantiate且未ConfigureOnPlacement，`AIActor.Transmogrify` 的parentRoom门使换体不发生。主机立即/延期伤害处理只调用ApplyDamage，没有该回调；队友弹只有表现也不会补跑。主机主动Transmogrify的旧#213验收不能证明客机请求已覆盖。当前#1420/PR1421实现及验证中，以上节为准。
 - 该修复须保留实际modifier配置（枪、Devolver子弹及协同有不同安装/命中概率），并将每次目标命中与真实非致死结果关联；不能在OnHitEnemy阶段升级已经首次发送的同序号伤害包，否则ACK去重/延期队列会忽略新字段。不能给客机补ParentRoom而本地换体。还需处理原生无直接伤害但有回调的路径：动画无敌帧返回HEALTH、零伤害、爆炸怪延迟伤害，以及BasicBeamController的三个OnHitEnemy调用点。仅把变化绑定到一个现有damage pending不足以覆盖这些语义；无实机证据，不把待设计当完成。
 - Boss音乐 `0xCF` 把 owner 0 用作全局语义，但敌人ID 0也合法；客机按 `owner != 0` 才查敌人。该身份歧义影响 emitter 选择；原生方法确实把参数对象交给 Wwise，但现有代码称Boss曲为2D，且 `MaxAttenuation=0` 不能证明空间/总线后果。没有听觉或绑定证据证明可见产品偏差，不新建修复Issue。玩家枪龙消失 #924 仍为独立UNVERIFIABLE问题，勿把它归因于此。
 - `SpawnEnemyOnDeath` 初审仅发现先Spawn再移动的顺序疑点；后续#1390已对照原生延迟物理消费定位并实现，PR1411补齐跨通道预测时钟。限定源码/离线成立，仍无实机首帧呈现证据。

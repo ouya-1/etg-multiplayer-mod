@@ -62,6 +62,7 @@ $deathText=$deathFlag[0].ToFullString()
 if($Mutation -eq 'DeathFlag') { $deathText='' }
 $pieces+='private static byte CaptureRollDeathFlag(AIActor a,byte variant) { var death=new EnemyDeathDescriptor { variant=variant };var deathAnimator=a.spriteAnimator;'+$deathText+'return death.flags; }'
 $sources=@(Generated 'Combat.cs' ('using System;using System.Collections.Generic;using System.Globalization;using System.Reflection;using UnityEngine;using HarmonyLib;namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {'+($pieces -join "`n")+'}}'))
+$sources+=Join-Path $PSScriptRoot 'NonDevolverCombatStubs.cs'
 $roll=Product 'EtgMultiplayerRollDamage.cs'
 switch($Mutation) {
     Collision { $roll=$roll.Replace('if (RollCheckTableRaycast(actor, __2, __0)) __instance.ApplyRollDamage(actor);','') }

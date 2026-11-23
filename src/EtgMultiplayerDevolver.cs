@@ -1,0 +1,190 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte EnemyHitDevolver = 0x28;
+        private DevolverScope devolverScope;
+        private HealthHaver devolvingHealth;
+
+        private sealed class DevolverHit
+        {
+            public int id;
+            public byte[] packet;
+            public PendingEnemyHit pending;
+            public List<Guid> targets;
+        }
+
+        private sealed class DevolverScope
+        {
+            public Projectile projectile;
+            public DevolverScope previous;
+            public readonly List<DevolverHit> hits = new List<DevolverHit>();
+        }
+
+        private void InstallDevolverHooks(Harmony harmony)
+        {
+            harmony.Patch(AccessTools.Method(typeof(Projectile), "OnRigidbodyCollision"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DevolverProjectilePrefix"),
+                finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DevolverScopeFinalizer"));
+            harmony.Patch(AccessTools.Method(typeof(BasicBeamController), "FrameUpdate"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DevolverBeamPrefix"),
+                finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DevolverScopeFinalizer"));
+            harmony.Patch(AccessTools.Method(typeof(DevolverModifier), "HandleHitEnemy"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DevolverTranspiler"));
+        }
+
+        private object BeginDevolverScope(Projectile projectile)
+        {
+            if (!IsClient || !sessionStarted || settlementPending || settlementFinalized
+                || CheckpointLocalBlocked || projectile == null
+                || projectile.Owner != GameManager.Instance.PrimaryPlayer
+                || projectile.GetComponent<DevolverModifier>() == null) return null;
+            DevolverScope scope = new DevolverScope { projectile = projectile, previous = devolverScope };
+            devolverScope = scope;
+            return scope;
+        }
+
+        public static void DevolverProjectilePrefix(Projectile __instance, ref object __state)
+        {
+            if (Instance != null) __state = Instance.BeginDevolverScope(__instance);
+        }
+
+        public static void DevolverBeamPrefix(BasicBeamController __instance, ref object __state)
+        {
+            if (Instance != null) __state = Instance.BeginDevolverScope(__instance.projectile);
+        }
+
+        public static void DevolverScopeFinalizer(object __state)
+        {
+            DevolverScope scope = __state as DevolverScope;
+            if (scope == null) return;
+            EtgMultiplayerPlugin plugin = Instance;
+            plugin.devolverScope = scope.previous;
+            foreach (DevolverHit hit in scope.hits)
+            {
+                if (hit.targets != null)
+                {
+                    byte[] packet = new byte[32 + 16 * hit.targets.Count];
+                    Array.Copy(hit.packet, packet, 32);
+                    packet[6] = (byte)((packet[6] & 3) | EnemyHitDevolver);
+                    for (int index = 0; index < hit.targets.Count; index++)
+                        Array.Copy(hit.targets[index].ToByteArray(), 0, packet, 32 + index * 16, 16);
+                    hit.pending.packet = plugin.WrapWorldPacket(packet);
+                }
+                plugin.SendTo(hit.pending.packet, plugin.manualPeer);
+            }
+        }
+
+        private bool HoldDevolverHit(int id, byte[] packet, PendingEnemyHit pending)
+        {
+            int kind = packet[6] & 0xFC;
+            if (devolverScope == null || (kind != 0 && kind != EnemyHitDevolver)) return false;
+            devolverScope.hits.Add(new DevolverHit { id = id, packet = packet, pending = pending });
+            return true;
+        }
+
+        public static IEnumerable<CodeInstruction> DevolverTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo transform = AccessTools.Method(typeof(AIActor), "Transmogrify");
+            foreach (CodeInstruction instruction in instructions)
+            {
+                if (!instruction.Calls(transform))
+                {
+                    yield return instruction;
+                    continue;
+                }
+                CodeInstruction source = new CodeInstruction(OpCodes.Ldarg_1);
+                source.labels.AddRange(instruction.labels);
+                source.blocks.AddRange(instruction.blocks);
+                yield return source;
+                yield return new CodeInstruction(OpCodes.Call,
+                    AccessTools.Method(typeof(EtgMultiplayerPlugin), "DevolverTransmogrify"));
+            }
+        }
+
+        public static void DevolverTransmogrify(AIActor actor, AIActor target, GameObject effect, Projectile source)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.devolverScope == null || plugin.devolverScope.projectile != source)
+            {
+                if (plugin != null && plugin.hosting && plugin.sessionStarted
+                    && source.Owner == GameManager.Instance.PrimaryPlayer)
+                    plugin.TransformDevolverEnemy(actor, target, effect, 0);
+                else actor.Transmogrify(target, effect);
+                return;
+            }
+            int id;
+            EnemyState enemy;
+            if (!plugin.TryFindEnemy(actor.healthHaver, out id, out enemy) || enemy.floor != plugin.myFloor) return;
+            DevolverHit hit = null;
+            for (int index = plugin.devolverScope.hits.Count - 1; index >= 0; index--)
+                if (plugin.devolverScope.hits[index].id == id)
+                {
+                    hit = plugin.devolverScope.hits[index];
+                    break;
+                }
+            if (hit == null)
+            {
+                int before = plugin.devolverScope.hits.Count;
+                plugin.QueueEnemyHit(id, enemy, 0f, Vector2.zero, CoreDamageTypes.None,
+                    DamageCategory.Normal, false, null, false, EnemyHitDevolver);
+                if (plugin.devolverScope.hits.Count == before) return;
+                hit = plugin.devolverScope.hits[before];
+            }
+            if (hit.targets == null) hit.targets = new List<Guid>();
+            hit.targets.Add(new Guid(target.EnemyGuid));
+        }
+
+        private static bool DevolverHitPacketValid(byte[] packet)
+        {
+            return packet.Length >= 48 && packet.Length <= WireProtocol.MaxInnerPayload
+                && (packet.Length - 32) % 16 == 0;
+        }
+
+        private static string[] ReadDevolverTargets(byte[] packet)
+        {
+            if ((packet[6] & 0xFC) != EnemyHitDevolver) return null;
+            string[] targets = new string[(packet.Length - 32) / 16];
+            byte[] guid = new byte[16];
+            for (int index = 0; index < targets.Length; index++)
+            {
+                Array.Copy(packet, 32 + index * 16, guid, 0, 16);
+                targets[index] = new Guid(guid).ToString("N");
+            }
+            return targets;
+        }
+
+        private void ApplyRemoteDevolver(AIActor actor, string[] targets, int slot)
+        {
+            if (targets == null || actor.healthHaver.IsDead) return;
+            foreach (string guid in targets)
+            {
+                AIActor target = EnemyDatabase.GetOrLoadByGuid(guid);
+                if (target != null)
+                    TransformDevolverEnemy(actor, target,
+                        (GameObject)ResourceCache.Acquire("Global VFX/VFX_Item_Spawn_Poof"), slot);
+            }
+        }
+
+        private void TransformDevolverEnemy(AIActor actor, AIActor target, GameObject effect, int slot)
+        {
+            int previous = applyingEffectAttributionSlot;
+            HealthHaver previousHealth = devolvingHealth;
+            applyingEffectAttributionSlot = slot;
+            devolvingHealth = actor.healthHaver;
+            try { actor.Transmogrify(target, effect); }
+            finally
+            {
+                applyingEffectAttributionSlot = previous;
+                devolvingHealth = previousHealth;
+            }
+        }
+    }
+}
