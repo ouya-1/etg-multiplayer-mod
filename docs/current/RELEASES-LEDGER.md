@@ -1,5 +1,10 @@
 # 发布台账（RELEASES）
 
+## 2026-11-23 v0.336.0 测试发行（准备中）
+
+- #1408，产品0.336.0/compat336/wire255；上一实际发行v0.335.0（Release14/tag`4c9eb0b6`），累计覆盖#1387/#1389/#1392/#1394/#1396及#1406。发行文档/PR/tag/Release待完成；未实机。
+- 完整551源/63 PNG/18引用，0错误101警告；Build452、本地Verify443通过；双包暂存`<release-packages>`，包内BUILD-INFO已重建为实际结果。证据见[本版](evidence-release336-20261123/verification.md)。
+
 ## 2026-11-22 v0.335.0 测试发行
 
 - #1376/PR1377，Release14已公开为prerelease，tag`v0.335.0`固定`4c9eb0b62f1ac5cac79da72f57ffdf231e9b5f63`；0.335.0/compat335/wire255。[累计说明](RELEASE-v0.335.0.md)覆盖330以来玩家反馈、Boss协同箱和关卡流程修复，保留全部未验边界。
