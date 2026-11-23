@@ -111,6 +111,8 @@ internal static class BabyDragunCaptureTests
         Check(host.Removed(7) && host.LocalCount == 0, "old companion key retired");
         Check(host.Packets.Count == 2 && host.Packets[0][5] == BabyDragunWire.KindBirth
             && host.Packets[1][5] == BabyDragunWire.KindPose, "birth then pose");
+        Check(host.Packets[0][4] == BabyDragunWire.Message
+            && host.Packets[1][4] == BabyDragunWire.MsgBabyDragunPose, "birth reliable opcode and pose state opcode");
         Check(BabyDragunWire.Valid(host.Packets[0], BabyDragunWire.Revision)
             && BabyDragunWire.Valid(host.Packets[1], BabyDragunWire.Revision), "host packets valid");
         Check(host.Packets[1][6] == 21, "one head and twenty segments");

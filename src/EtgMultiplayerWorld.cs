@@ -361,7 +361,7 @@ namespace EtgMultiplayer
                 || type == TreadnaughtPresentationWire.Message
                 || type == BeholsterChargeWire.Message || type == EnemyExplosionWire.Message || type == StatueEyeWire.Message
                 || type == FuselierTrapWire.Message
-                || type == BabyDragunWire.Message
+                || type == BabyDragunWire.Message || type == BabyDragunWire.MsgBabyDragunPose
                 || type == GullOutroWire.Message
                 || type == RoomLightingWire.Message
                 || type == BashelliskDeathWire.Message

@@ -46,7 +46,11 @@ internal static class BabyDragunWireTests
         // Match the producer's argument; the outer packet gate uses the product revision.
         byte[] birth = BabyDragunWire.BuildBirth(1, 2, 3, itemId, 20, 4, 5, 0, BabyDragunWire.Revision);
         Check(birth != null && birth.Length == BabyDragunWire.BirthSize, "birth length");
+        Check(birth[4] == BabyDragunWire.Message, "birth uses reliable event opcode");
         Check(BabyDragunWire.Valid(birth, revision), "birth valid");
+        byte[] birthWrongOpcode = (byte[])birth.Clone();
+        birthWrongOpcode[4] = BabyDragunWire.MsgBabyDragunPose;
+        Check(!BabyDragunWire.Valid(birthWrongOpcode, revision), "birth on pose opcode rejected");
         Check(!BabyDragunWire.Valid(birth, (byte)(revision + 1)), "birth revision rejected");
         Check(BabyDragunWire.ReadItemId(birth) == itemId, "birth item");
         Check(BabyDragunWire.ReadSegmentCount(birth) == 20, "birth segments");
@@ -59,7 +63,11 @@ internal static class BabyDragunWireTests
 
         byte[] terminal = BabyDragunWire.BuildTerminal(4, 2, 3, 0, BabyDragunWire.Revision);
         Check(terminal != null && terminal.Length == BabyDragunWire.HeaderSize, "terminal length");
+        Check(terminal[4] == BabyDragunWire.Message, "terminal uses reliable event opcode");
         Check(BabyDragunWire.Valid(terminal, revision), "terminal valid");
+        byte[] terminalWrongOpcode = (byte[])terminal.Clone();
+        terminalWrongOpcode[4] = BabyDragunWire.MsgBabyDragunPose;
+        Check(!BabyDragunWire.Valid(terminalWrongOpcode, revision), "terminal on pose opcode rejected");
         Check(!BabyDragunWire.Valid(terminal, (byte)(revision + 1)), "terminal revision rejected");
         byte[] terminalBad = (byte[])terminal.Clone();
         terminalBad[6] = 1;
@@ -70,7 +78,11 @@ internal static class BabyDragunWireTests
 
         byte[] pose = Pose(5, 2, 3, 21, 0, BabyDragunWire.Revision);
         Check(pose != null && pose.Length == BabyDragunWire.HeaderSize + 21 * BabyDragunWire.PartSize, "pose length");
+        Check(pose[4] == BabyDragunWire.MsgBabyDragunPose, "pose uses loss-tolerant state opcode");
         Check(BabyDragunWire.Valid(pose, revision), "pose valid");
+        byte[] poseWrongOpcode = (byte[])pose.Clone();
+        poseWrongOpcode[4] = BabyDragunWire.Message;
+        Check(!BabyDragunWire.Valid(poseWrongOpcode, revision), "pose on reliable opcode rejected");
         Check(!BabyDragunWire.Valid(pose, (byte)(revision + 1)), "pose revision rejected");
         Check(BabyDragunWire.ReadPartCount(pose) == 21, "pose count");
         BabyDragunPart first = BabyDragunWire.ReadPart(pose, 0);

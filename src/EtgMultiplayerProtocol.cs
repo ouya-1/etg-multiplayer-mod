@@ -605,10 +605,10 @@ namespace EtgMultiplayer
         //   0x10 普通敌人记录 16→20B（+14 承载 bodyHeight，末 2B 保留）——#612；
         //   0xB5 EnemyExplosion kind=5 MechDeath——#609；
         //   0xF3 FuselierTraps（Event/ReliableNoNagle）——#610；
-        //   0xF4 BabyDragun（State/ReliableNoNagle）——#613；
+        //   0xF4 BabyDragun（Birth/Terminal：Event/ReliableNoNagle）与 0x6F MsgBabyDragunPose（Pose：State/UnreliableNoDelay）——#613/#1458；
         //   AddCell 半径分数允许原生 0（#611）。旧 151 端在 0x10 长度、kind 白名单和
         //   0xF3/0xF4 未注册处各自拒收，不静默混跑。
-        // 214: #614/#615/#616/#619–#622 主机驱动 Past 场景、准星与结局（0xF5 Bulk / 0xFA Event）。
+        // 214: #614/#615/#616/#619–#622 主机驱动 Past 场景、准星与结局（0xF5 State/UnreliableNoDelay / 0xFA Event/ReliableNoNagle，#1458）。
         // 215: #625 主机权威邪教徒决斗（0xFB Event）。
         // 216: #625 主机唯一 Punchout（0xF9 State）。
         // 210: #617 Door Lord 真门眼火与 blocker（0xF6 Event）。
@@ -779,8 +779,6 @@ namespace EtgMultiplayer
         {
             0x02, // MsgHeartbeat
             0x03, // MsgSlotAssign
-            0x04, // MsgSessionStart
-            0x05, // MsgFloorSync
             0x06, // MsgIdentity
             0x07, // MsgRoster
             0x08, // MsgReject

@@ -5,6 +5,7 @@ namespace EtgMultiplayer
     public static class BabyDragunWire
     {
         public const byte Message = 0xF4;
+        public const byte MsgBabyDragunPose = 0x6F;
         public const int HeaderSize = 24;
         public const int BirthSize = 36;
         public const int PartSize = 32;
@@ -92,7 +93,7 @@ namespace EtgMultiplayer
             uint instanceKey, uint companionKey, byte ownerSlot)
         {
             Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
-            packet[4] = Message;
+            packet[4] = kind == KindPose ? MsgBabyDragunPose : Message;
             packet[5] = kind;
             packet[6] = count;
             packet[7] = revision;
@@ -106,7 +107,7 @@ namespace EtgMultiplayer
         {
             if (data == null || data.Length < HeaderSize
                 || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
-                || data[4] != Message || data[7] != revision
+                || data[4] != (data[5] == KindPose ? MsgBabyDragunPose : Message) || data[7] != revision
                 || BitConverter.ToUInt32(data, 8) == 0
                 || BitConverter.ToUInt32(data, 12) == 0
                 || BitConverter.ToUInt32(data, 16) == 0

@@ -610,22 +610,25 @@ namespace EtgMultiplayer
         {
             foreach (uint id in new List<uint>(pastSceneLatestStates.Keys))
             {
-                if (pastSceneSends.ContainsKey(id)) continue;
                 pastSceneSends[id] = new PastSceneSend { Packets = pastSceneLatestStates[id] };
                 pastSceneLatestStates.Remove(id);
             }
             int budget = 48;
             while (budget > 0 && pastSceneSends.Count > 0)
             {
+                bool progressed = false;
                 foreach (uint id in new List<uint>(pastSceneSends.Keys))
                 {
                     PastSceneSend send = pastSceneSends[id];
-                    if (BroadcastWorldPacket(send.Packets[send.Next])) pastSceneSent++;
+                    if (!BroadcastWorldPacket(send.Packets[send.Next])) continue;
+                    pastSceneSent++;
                     send.Next++;
                     budget--;
+                    progressed = true;
                     if (send.Next == send.Packets.Length) pastSceneSends.Remove(id);
                     if (budget == 0) break;
                 }
+                if (!progressed) break;
             }
         }
 

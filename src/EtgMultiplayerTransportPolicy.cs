@@ -172,7 +172,7 @@ namespace EtgMultiplayer
         private static readonly TransportOpcodePolicy[] Table = new TransportOpcodePolicy[]
         {
             Row(0x6C, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "CrestOffering"),
-            Row(0xF5, ChannelId.Bulk, DeliveryKind.Reliable, TransportPolicySource.Audited, "MsgPastSceneState"),
+            Row(0xF5, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "PastSceneWire.Message"),
             Row(0xFA, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPastSceneControl"),
             Row(0xF0, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "GunSoulReset"),
             Row(0xF1, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "GunSoulResetAck"),
@@ -183,8 +183,6 @@ namespace EtgMultiplayer
             Row(0x02, ChannelId.Control, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgHeartbeat"), // MsgHeartbeat
             // Control / ReliableNoNagle：准入、参与者确认、会话/楼层屏障（§9.3 第 1~4 行）。
             Row(0x03, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgSlotAssign"),   // MsgSlotAssign
-            Row(0x04, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgSessionStart"),   // MsgSessionStart
-            Row(0x05, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgFloorSync"),   // MsgFloorSync
             Row(0x06, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgIdentity"),   // MsgIdentity
             Row(0x07, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgRoster"),   // MsgRoster
             Row(0x08, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgReject"),   // MsgReject
@@ -377,8 +375,8 @@ namespace EtgMultiplayer
             Row(0xBC, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgMineFlayerTrail"),   // MineFlayerTrailWire.Message
             Row(0xBD, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgCannonbalrogSmoke"),   // CannonbalrogSmokeWire.Message
             Row(0xBE, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgDemonWallDeath"),   // DemonWallDeathWire.Message
-            Row(0xBF, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgAuthoredAudioDelivery"),
-            Row(0xC0, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgAuthoredAudioDeliveryAck"),
+            Row(0xBF, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "AuthoredAudioDeliveryWire.Message"),
+            Row(0xC0, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "AuthoredAudioDeliveryWire.AckMessage"),
             Row(0xC1, ChannelId.Control, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgProjectileReflectionTransport"),
             // #240：敌人血量的实例级镜像。State（高频、可丢、按最新覆盖）——丢一次由每秒的全量快照补回，
             // 逐实体 `seq` 保证乱序数据报不会把血量往回滚。少了这一行，发送边界会按
@@ -418,7 +416,8 @@ namespace EtgMultiplayer
             Row(0xCB, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgMeduziEvent"),
             Row(0xCC, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgMeduziProjectileVisual"),
             Row(0xCD, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgMeduziAnimation"),
-            Row(0xF4, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgBabyDragun"),
+            Row(0xF4, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "BabyDragunWire.Message"),
+            Row(0x6F, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "BabyDragunWire.MsgBabyDragunPose"),
             // #77：子弹王侍从的一次性事件（权杖落地 / 掉帽子）。Event/ReliableNoNagle —— 与 0x1B 死亡碎片簇同例：
             // 这是一次性副作用（权杖 DropScepter / 帽子 LoseHat 只会发生一次），没有周期重发能修丢包，
             // 应用层另有三连重发兜底（BulletKingToadieWire.ResendCount）。少了这一行，发送边界会按

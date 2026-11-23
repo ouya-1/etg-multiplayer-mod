@@ -62,6 +62,9 @@ public static class PastSceneWireTests
         for (int index = 0; index < kinds.Length; index++)
         {
             PastSceneWire.Frame source = Frame(kinds[index], lengths[index]);
+            byte expectedOpcode = PastSceneWire.IsControl(source.Kind) ? PastSceneWire.MsgPastSceneControl : PastSceneWire.Message;
+            byte[][] encoded = PastSceneWire.Encode(source, WireProtocol.Revision);
+            Check(encoded.Length > 0 && encoded[0][4] == expectedOpcode, "opcode split " + source.Kind);
             PastSceneWire.Frame decoded = Complete(source);
             Check(decoded.Kind == source.Kind && decoded.Id == source.Id && decoded.Sequence == source.Sequence
                 && decoded.Floor == 7, "identity " + source.Kind);

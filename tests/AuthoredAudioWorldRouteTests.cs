@@ -157,13 +157,13 @@ internal static class AuthoredAudioWorldRouteTests
             object policy = Policy(0xBF);
             return policy != null && PolicyField(policy, "Lane") == "Event"
                 && PolicyField(policy, "Delivery") == "ReliableNoNagle"
-                && PolicyField(policy, "Name") == "MsgAuthoredAudioDelivery";
+                && PolicyField(policy, "Name") == "AuthoredAudioDeliveryWire.Message";
         });
         Check("route-audio-ack-row-is-control-reliable-no-nagle", delegate {
             object policy = Policy(0xC0);
             return policy != null && PolicyField(policy, "Lane") == "Control"
                 && PolicyField(policy, "Delivery") == "ReliableNoNagle"
-                && PolicyField(policy, "Name") == "MsgAuthoredAudioDeliveryAck";
+                && PolicyField(policy, "Name") == "AuthoredAudioDeliveryWire.AckMessage";
         });
         Check("route-audio-frames-are-not-loss-tolerant", delegate {
             return !(bool)Call("EtgMultiplayerTransportPolicy", "IsLossTolerant", (byte)0xBF)
@@ -218,7 +218,7 @@ internal static class AuthoredAudioWorldRouteTests
             object policy = Policy(0x13);
             if (policy == null) return false;
             string name = PolicyField(policy, "Name");
-            return name != "MsgAuthoredAudioDelivery" && name != "MsgAuthoredAudioDeliveryAck";
+            return name != "AuthoredAudioDeliveryWire.Message" && name != "AuthoredAudioDeliveryWire.AckMessage";
         });
         Check("route-audio-zero-capture-sequence-refused", delegate {
             byte[] bad = EventPacket(1, 1); Array.Clear(bad, 32, 8);

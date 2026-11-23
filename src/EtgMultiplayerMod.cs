@@ -6823,7 +6823,7 @@ namespace EtgMultiplayer
                 || type == DaggerReticleWire.Message
                 || type == TreadnaughtPresentationWire.Message
                 || type == BeholsterChargeWire.Message
-                || type == BabyDragunWire.Message
+                || type == BabyDragunWire.Message || type == BabyDragunWire.MsgBabyDragunPose
                 || type == EnemyExplosionWire.Message || type == StatueEyeWire.Message || type == GullOutroWire.Message
                 || type == ReinforcementVfxWire.Message
                 || type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage
@@ -7371,7 +7371,7 @@ namespace EtgMultiplayer
             else if (type == AuthoredAudioDeliveryWire.AckMessage) { if (IsClient) HandleAuthoredAudioUplinkAck(data); }
             else if (type == TreadnaughtPresentationWire.Message) { if (IsClient) HandleTreadnaughtPresentation(data); }
             else if (type == BeholsterChargeWire.Message) { if (IsClient) HandleBeholsterCharge(data); }
-            else if (type == BabyDragunWire.Message) { if (IsClient) HandleBabyDragun(data); }
+            else if (type == BabyDragunWire.Message || type == BabyDragunWire.MsgBabyDragunPose) { if (IsClient) HandleBabyDragun(data); }
             else if (type == BossDeathViewWire.MsgBossDeathView) { if (IsClient) HandleBossDeathView(data); }
             else if (type == PastSceneWire.Message || type == PastSceneWire.MsgPastSceneControl) { if (IsClient) HandlePastScene(data); }
             else if (type == BossMusicWire.Message) { if (IsClient) HandleBossMusic(data); }
@@ -7762,6 +7762,7 @@ namespace EtgMultiplayer
                 case BeholsterChargeWire.Message:
                     return BeholsterChargeWire.Valid(data, ProtocolRevision);
                 case BabyDragunWire.Message:
+                case BabyDragunWire.MsgBabyDragunPose:
                     return BabyDragunWire.Valid(data, ProtocolRevision);
                 case MsgRocketState:
                 case MsgRocketEnd:
