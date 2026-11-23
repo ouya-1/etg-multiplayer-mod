@@ -2,6 +2,8 @@
 
 ## #1432 空响护符附加效果与能力列表
 
+PR #1433已合入main（`bb904f70`），#1432按源码口径关闭；实机未验，父总表保持开放。
+
 基线`e77ffc98`，候选compat342/wire255。40开放Issue/0PR/3里程碑及#1122正文/全部评论已核；旧票仅ACK编号，不含真实空响效果。原user=null主机重放不调用护符AdditionalEffects，profile只记录最大force/stun；列表去重并限4条。现保实际份数/顺序、按每件原生倍率连乘，解析出的BlankModificationItem逐份调用原生私有方法，再执行唯一TriggerSilencer。最小52B布局与空relay保留，请求按count延长，byte255最多1056B，既有payload比较涵盖第五以后ID。
 
 实际PickupDB及普通掉落表确认六件321/322/325/342/343/344均可获取，无4件上限；全部RegainAmmoFraction0、Reflectfalse，不为闲置字段新增null库存防护。322 force5/stun3，344冻概率0.5/积冻105/10秒/stun1，325火毒冻各独立0.5，342毒0.5半径30，343火0.5，其它效果半径25、stun1；321启用额外伤害50。新调用保中心房间ActiveEnemyType.All及各item的BlankDamageRadius，不能误用清弹半径或旧spec.damageRadius。
@@ -18,7 +20,7 @@ profile首轮生成源码漏using UnityEngine导致Mathf编译失败，未执行
 
 房间表/对象/Health扣血、物理位移、VFX与HandleSilence显示协程为明确边界，客机不登记网络体是生产静核及夹具条件而非真实注册调度执行。live activeEnemies原生正序循环保留，Stun死亡移除导致下一项跳过是原版语义；Health模型未真实执行房间注销，不能冒称验证了这条跳项。Gold321旧外圈差异已独核确认：完整位于7外25内时原生60而旧remote50，本票保原旧damage路径，不宣称它已修。没有游戏/Unity/Steam或像素验收。
 
-当前进度：已勾 3/3（本轮 +3），真实效果/事务、变长列表、负控与有限测试独核均接受，修复PR #1433待合入。已有scope嵌套被动空响按实际user取来源，保存/恢复成立，不把外层remote原因误当内层host原生施加者。测试/编译生成源码、exe/DLL已清，只留独占TEMP日志结果，主线程完整结果`etgm-blank-native-expanded-main-f0615c10fdbb4676b49ffb89dfd9049f`。未实机、未用WINDOW，N/T不适用，未部署发行，旧失败/缺证与清理BLOCKED保留。反射/特殊blank回调、Gold旧伤害范围、毒火持续DOT来源等仍在总目标，不以本票代全量。
+当前进度：已勾 3/3（本轮 +3），真实效果/事务、变长列表、负控与有限测试独核均接受，修复PR #1433已合入。已有scope嵌套被动空响按实际user取来源，保存/恢复成立，不把外层remote原因误当内层host原生施加者。测试/编译生成源码、exe/DLL已清，只留独占TEMP日志结果，主线程完整结果`etgm-blank-native-expanded-main-f0615c10fdbb4676b49ffb89dfd9049f`。未实机、未用WINDOW，N/T不适用，未部署发行，旧失败/缺证与清理BLOCKED保留。反射/特殊blank回调、Gold旧伤害范围、毒火持续DOT来源等仍在总目标，不以本票代全量。
 
 ## #1429 玩家爆炸冻结权威
 
