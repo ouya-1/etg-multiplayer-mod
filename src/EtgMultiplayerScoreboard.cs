@@ -107,10 +107,6 @@ namespace EtgMultiplayer
         private bool settlementVisible;
         private bool settlementDeathRecorded;
         private bool nativeDeathPageOwnsSettlement;
-        // 自绘面板的显示开关。用**字段**而不是 `return;` 常量，是为了不触发"不可达代码"警告，
-        // 也就不需要 `#pragma` 把整段绘制包起来（那段代码要留着备查）。
-        // 要恢复这张面板：把这里改成 false 即可。
-        private bool settlementPanelRetired = false;
         private byte settlementReason;
         private byte settlementConnectedMask;
         private uint settlementRevision;
@@ -2749,7 +2745,6 @@ namespace EtgMultiplayer
             // 直接 NRE（实测 `r1-20260918-200519-917`：A 端 `scenario exception`）。
             SettlementEnsureView();
             SettlementViewModel view = settlementView;
-            if (settlementPanelRetired) return;
             settlementViewModelDraws++;
             DrawTeamSettlement(view);
             return;

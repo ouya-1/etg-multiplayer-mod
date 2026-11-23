@@ -513,7 +513,6 @@ namespace EtgMultiplayer
             // the screen to the native book when the Harmony entry opened it.
             bool customPage = reason == 3 || !nativeVictoryPage;
             nativeDeathPageOwnsSettlement = !customPage;
-            settlementPanelRetired = false;
             settlementVisible = customPage;
             panelOpen = false;
             deathSummaryOpenReport = reason == 3 ? "custom-coop-past-duel"
@@ -594,7 +593,6 @@ namespace EtgMultiplayer
             gameOverRequested = true;
             gameOverRequests++;
             nativeDeathPageOwnsSettlement = false;
-            settlementPanelRetired = false;
             settlementVisible = true;
             panelOpen = false;
             deathSummaryOpenReport = "custom-game-over";
@@ -1672,7 +1670,7 @@ namespace EtgMultiplayer
             LogBoth("settlement visible " + (settlementVisible ? "on" : "off")
                 + " paused=" + (traced != null && traced.IsPaused)
                 + " finalized=" + settlementFinalized + " pending=" + settlementPending
-                + " retired=" + settlementPanelRetired + " frame=" + Time.frameCount);
+                + " frame=" + Time.frameCount);
             if (wasVisible && !settlementVisible)
             {
                 // 往哪翻已经知道，还差"谁翻的"：关掉这一下必须带调用栈。

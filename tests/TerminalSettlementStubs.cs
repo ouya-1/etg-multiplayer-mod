@@ -238,7 +238,7 @@ namespace EtgMultiplayer
         private const float PeerTimeout = 10f;
         private bool IsClient, hosting, sessionStarted = true;
         private bool settlementPending, settlementFinalized, settlementVisible, panelOpen;
-        private bool nativeDeathPageOwnsSettlement, settlementPanelRetired, victorySettlementRequested;
+        private bool nativeDeathPageOwnsSettlement, victorySettlementRequested;
         private bool settlementDeathRecorded;
         private bool gameOverRequested, hostFloorLoading, localDowned, ClientRecoveryBlocked, CheckpointLocalBlocked;
         private int teamCloneSlot;
