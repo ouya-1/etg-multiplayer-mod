@@ -3918,7 +3918,7 @@ namespace EtgMultiplayer
 
         private void BroadcastEnemySnap()
         {
-            if (udpTransport == null || listenFailed || enemyStates.Count == 0) return;
+            if (!TransportReady || enemyStates.Count == 0) return;
 
             scratchRemoveIds.Clear();
             List<int> removeIds = scratchRemoveIds;
@@ -8134,7 +8134,7 @@ namespace EtgMultiplayer
             // 这一条就是"主机永不判超时 ⇒ 出口闸门永久阻塞"的正面修复：心跳停下，主机最迟 8s
             // 走 `TickPeerMaintenance` 的超时清理（与收到 `MsgLeaveSession` 时同一条路径）。
             if (localSessionLeftNatively) return;
-            if (udpTransport == null || listenFailed) return;
+            if (!TransportReady) return;
 
             AdvanceDownlinkSilence(dt);
             if (ClientUplinkMuted) return;
