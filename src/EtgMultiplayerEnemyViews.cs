@@ -32,6 +32,10 @@ namespace EtgMultiplayer
             public Rect bounds;
             public SpeculativeRigidbody target;
             public RoomHandler destination;
+            public AIActor teleportActor;
+            public List<SpeculativeRigidbody> additionalTargets;
+            public float minimumDistanceSquared, maximumDistanceSquared;
+            public bool hasViewport, redirecting;
         }
 
         [ThreadStatic]
@@ -401,16 +405,79 @@ namespace EtgMultiplayer
             AIActor actor = respawn != null ? respawn.aiActor : (AIActor)NativeBehaviorActor.GetValue(__instance);
             if (actor == null) return;
             plugin.UpdateNetworkEnemyTarget(actor);
-            Rect bounds;
             SpeculativeRigidbody target = actor.TargetRigidbody;
-            if (!plugin.TryRemoteViewport(target, out bounds)) return;
-            EnemyViewportScope scope = new EnemyViewportScope { bounds = bounds, target = target };
             TeleportBehavior teleport = __instance as TeleportBehavior;
+            Rect bounds;
+            bool hasViewport = plugin.TryRemoteViewport(target, out bounds);
+            RoomHandler destination = null;
+            RoomHandler candidateRoom = actor.ParentRoom;
             if (teleport != null && teleport.AllowCrossRoomTeleportation)
-                scope.destination = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(
-                    target.UnitCenter.ToIntVector2(VectorConversions.Floor));
+            {
+                candidateRoom = GameManager.Instance.BestActivePlayer.CurrentRoom;
+                if (hasViewport)
+                {
+                    destination = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(
+                        target.UnitCenter.ToIntVector2(VectorConversions.Floor));
+                    if (destination != null) candidateRoom = destination;
+                }
+            }
+            List<SpeculativeRigidbody> additionalTargets = teleport == null ? null
+                : plugin.RemoteTeleportAdditionalPlayers(actor, target, candidateRoom);
+            if (!hasViewport && additionalTargets == null) return;
+            EnemyViewportScope scope = new EnemyViewportScope { bounds = bounds, target = target,
+                destination = destination, hasViewport = hasViewport,
+                teleportActor = additionalTargets == null ? null : actor,
+                additionalTargets = additionalTargets,
+                minimumDistanceSquared = teleport == null || teleport.MinDistanceFromPlayer <= 0f
+                    ? 0f : teleport.MinDistanceFromPlayer * teleport.MinDistanceFromPlayer,
+                maximumDistanceSquared = teleport == null || teleport.MaxDistanceFromPlayer <= 0f
+                    ? 0f : teleport.MaxDistanceFromPlayer * teleport.MaxDistanceFromPlayer };
             enemyViewportScope = scope;
-            plugin.remoteEnemyViewportScopes++;
+            if (hasViewport) plugin.remoteEnemyViewportScopes++;
+        }
+
+        private List<SpeculativeRigidbody> RemoteTeleportAdditionalPlayers(AIActor actor,
+            SpeculativeRigidbody target, RoomHandler room)
+        {
+            if (actor == null || target == null || room == null) return null;
+            PlayerController nativeTarget = actor.PlayerTarget as PlayerController;
+            PlayerController nativeOther = GameManager.Instance.CurrentGameType == GameManager.GameType.COOP_2_PLAYER
+                && nativeTarget != null ? GameManager.Instance.GetOtherPlayer(nativeTarget) : null;
+            List<SpeculativeRigidbody> result = null;
+            foreach (PlayerController player in GameManager.Instance.AllPlayers)
+            {
+                if (player == null || player.IsGhost || player.healthHaver == null || !player.healthHaver.IsAlive
+                    || player.CurrentRoom != room || player.specRigidbody == null || player.specRigidbody == target
+                    || player == nativeOther) continue;
+                if (result == null) result = new List<SpeculativeRigidbody>();
+                result.Add(player.specRigidbody);
+            }
+            foreach (KeyValuePair<int, SpeculativeRigidbody> entry in remoteTargetBodies)
+            {
+                Peer peer;
+                if (entry.Value == null || entry.Value == target
+                    || !remotePlayers.TryGetValue(entry.Key, out peer) || ResolveRemoteRoom(peer) != room) continue;
+                if (result == null) result = new List<SpeculativeRigidbody>();
+                result.Add(entry.Value);
+            }
+            return result;
+        }
+
+        private static bool RemoteTeleportCellPasses(EnemyViewportScope scope, IntVector2 cell)
+        {
+            if (scope.teleportActor == null || scope.additionalTargets == null) return true;
+            PixelCollider actorHitbox = scope.teleportActor.specRigidbody.HitboxPixelCollider;
+            Vector2 lower = new Vector2(cell.x + 0.5f * (scope.teleportActor.Clearance.x - actorHitbox.UnitWidth), cell.y);
+            Vector2 upper = lower + actorHitbox.UnitDimensions;
+            foreach (SpeculativeRigidbody target in scope.additionalTargets)
+            {
+                PixelCollider targetHitbox = target.HitboxPixelCollider;
+                float distanceSquared = BraveMathCollege.AABBDistanceSquared(lower, upper,
+                    targetHitbox.UnitBottomLeft, targetHitbox.UnitTopRight);
+                if (scope.minimumDistanceSquared > 0f && distanceSquared < scope.minimumDistanceSquared) return false;
+                if (scope.maximumDistanceSquared > 0f && distanceSquared > scope.maximumDistanceSquared) return false;
+            }
+            return true;
         }
 
         public static Exception EnemyViewportFinalizer(Exception __exception, object __state)
@@ -422,18 +489,33 @@ namespace EtgMultiplayer
         public static bool EnemyViewportQueryPrefix(Vector2 __0, ViewportType __1, ref Vector3 __result)
         {
             EnemyViewportScope scope = enemyViewportScope;
-            if (scope == null || __1 != ViewportType.Gameplay) return true;
+            if (scope == null || !scope.hasViewport || __1 != ViewportType.Gameplay) return true;
             __result = new Vector3(scope.bounds.xMin + __0.x * scope.bounds.width,
                 scope.bounds.yMin + __0.y * scope.bounds.height, 0f);
             return false;
         }
 
         public static bool EnemyTeleportRoomPrefix(RoomHandler __instance, IntVector2? __0, CellTypes? __1,
-            bool __2, CellValidator __3, ref IntVector2? __result)
+            bool __2, ref CellValidator __3, ref IntVector2? __result)
         {
             EnemyViewportScope scope = enemyViewportScope;
-            if (scope == null || scope.destination == null || scope.destination == __instance) return true;
-            __result = scope.destination.GetRandomAvailableCell(__0, __1, __2, __3);
+            if (scope == null) return true;
+            if (scope.teleportActor != null && scope.additionalTargets != null && !scope.redirecting)
+            {
+                CellValidator nativeValidator = __3;
+                __3 = delegate(IntVector2 cell)
+                {
+                    return (nativeValidator == null || nativeValidator(cell))
+                        && RemoteTeleportCellPasses(scope, cell);
+                };
+            }
+            if (scope.destination == null || scope.destination == __instance) return true;
+            scope.redirecting = true;
+            try
+            {
+                __result = scope.destination.GetRandomAvailableCell(__0, __1, __2, __3);
+            }
+            finally { scope.redirecting = false; }
             return false;
         }
 
@@ -471,7 +553,7 @@ namespace EtgMultiplayer
         public static SpeculativeRigidbody EnemyTeleportPlayerBody(BraveBehaviour owner)
         {
             EnemyViewportScope scope = enemyViewportScope;
-            return scope != null && owner is PlayerController ? scope.target : owner.specRigidbody;
+            return scope != null && scope.hasViewport && owner is PlayerController ? scope.target : owner.specRigidbody;
         }
     }
 }

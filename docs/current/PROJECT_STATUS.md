@@ -12,6 +12,7 @@
 - [近战复审](melee-audit-20261120.md)：八票已合关，真实ActorName倍率已补修#1329；仅源码/离线。65刀圈、539尸体弹、Owner/Agunim/旧FAIL保留。
 - [敌怪三轮](enemy-animation-review-r3-20261120.md)：PR1321合关；#1312保2/3、#332仍8/33；PR1379的ID0终态候选正在整合，实机未验，旧FAIL/清理BLOCKED保。
 - [敌人同步复审](issue-displacer-image-fade-20261123.md)：#1406/PR1407已合。**v0.336.0已发**：#1408/PR1409、Release15/tag`v0.336.0`@`64575cb0`；[说明](RELEASE-v0.336.0.md)、[证据](evidence-release336-20261123/verification.md)。551源0错101警，Build452/Verify443、下载443过；实机未验、清理BLOCKED，全量审查续。
+- [传送半径](issue1399-teleport-player-radius-20261123.md)：#1399为2/2、离线10/10；PR1400候选整合中，当前组合编译待验。
 - **v0.325.0已发**：#1285/PR1286、Release12/tag`4a4f1411`，compat325/wire255、桥ABI4。[说明](RELEASE-v0.325.0.md)、[证据](evidence-release325-20261120/verification.md)；实机未验、不部署。
 - [Steam卡顿审查](steam-stutter-audit-20261120.md)：PR1284已合、#1273–#1283按源码口径关票，随325发行。实机未验、未部署，#377/#8及旧FAIL保留；不宣称卡顿全部定因。
 - [开放票复核](open-issue-review-20261120.md)：50票/1041评论核完，PR1272合、11关/39开。compat324修#491/#509/#640/#642/#647/#916，补#1159；#928/#942/#598收尾。#491/#509各2/4(+2)，#916为0/8，其它勾选保原。544源0错102警，独核/离线完成；壁链runner清理失败、旧FAIL保留，未实机/部署/发行。

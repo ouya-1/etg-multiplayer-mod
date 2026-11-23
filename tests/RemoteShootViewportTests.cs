@@ -234,6 +234,7 @@ public sealed class SpeculativeRigidbody
 public sealed class PlayerController
 {
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
+    public RoomHandler CurrentRoom = new RoomHandler();
     public bool enabled = true;
 
     public static implicit operator bool(PlayerController value)
@@ -248,6 +249,11 @@ public sealed class AIActor
     public PlayerController PlayerTarget;
     public IntVector2 Clearance = IntVector2.One;
     public RoomHandler ParentRoom = new RoomHandler();
+
+    public RoomHandler GetAbsoluteParentRoom()
+    {
+        return ParentRoom;
+    }
 
     public bool HasLineOfSightToRigidbody(SpeculativeRigidbody target)
     {
@@ -268,9 +274,16 @@ public class BasicAttackBehavior
     protected AIActor m_aiActor;
 }
 
+public sealed class ZeldaChargeBehavior : BasicAttackBehavior
+{
+    public void Update() { }
+}
+
 public sealed class TeleportBehavior : BasicAttackBehavior
 {
     public bool AllowCrossRoomTeleportation;
+    public float MinDistanceFromPlayer = 4f;
+    public float MaxDistanceFromPlayer = -1f;
 
     public void DoTeleport()
     {
@@ -318,6 +331,11 @@ public sealed class GameManager
     public GameType CurrentGameType = GameType.SINGLE_PLAYER;
     public Dungeon Dungeon = new Dungeon();
     public PlayerController PrimaryPlayer;
+
+    public PlayerController BestActivePlayer
+    {
+        get { return PrimaryPlayer; }
+    }
 
     public static bool HasInstance
     {
@@ -392,6 +410,12 @@ namespace EtgMultiplayer
         {
         }
 
+        private List<SpeculativeRigidbody> RemoteTeleportAdditionalPlayers(AIActor actor,
+            SpeculativeRigidbody target, RoomHandler room)
+        {
+            return null;
+        }
+
         private void LogBoth(string message)
         {
         }
@@ -407,7 +431,7 @@ namespace EtgMultiplayer
         }
 
         public static bool EnemyTeleportRoomPrefix(RoomHandler __instance, IntVector2? __0,
-            CellTypes? __1, bool __2, CellValidator __3, ref IntVector2? __result)
+            CellTypes? __1, bool __2, ref CellValidator __3, ref IntVector2? __result)
         {
             return true;
         }
