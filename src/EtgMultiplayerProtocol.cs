@@ -697,7 +697,7 @@ namespace EtgMultiplayer
         // #1258: compatibility 322 appends the host's six resourceful-rat directions to the
         // floor descriptor for ss_resourcefulrat; every other destination keeps 28+scene bytes,
         // and gameplay wire byte255 stays unchanged.
-        public const int CompatibilityRevision = 338;
+        public const int CompatibilityRevision = 339;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

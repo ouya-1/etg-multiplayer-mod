@@ -19,11 +19,13 @@ namespace EtgMultiplayer
             public byte[] packet;
             public PendingEnemyHit pending;
             public List<Guid> targets;
+            public List<FreezeHitAction> effects;
         }
 
         private sealed class DevolverScope
         {
             public Projectile projectile;
+            public bool beam;
             public DevolverScope previous;
             public readonly List<DevolverHit> hits = new List<DevolverHit>();
         }
@@ -38,15 +40,17 @@ namespace EtgMultiplayer
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DevolverScopeFinalizer"));
             harmony.Patch(AccessTools.Method(typeof(DevolverModifier), "HandleHitEnemy"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DevolverTranspiler"));
+            InstallFreezeHitHooks(harmony);
         }
 
-        private object BeginDevolverScope(Projectile projectile)
+        private object BeginDevolverScope(Projectile projectile, bool beam = false)
         {
             if (!IsClient || !sessionStarted || settlementPending || settlementFinalized
                 || CheckpointLocalBlocked || projectile == null
                 || projectile.Owner != GameManager.Instance.PrimaryPlayer
-                || projectile.GetComponent<DevolverModifier>() == null) return null;
-            DevolverScope scope = new DevolverScope { projectile = projectile, previous = devolverScope };
+                || (!beam && projectile.GetComponent<DevolverModifier>() == null && !projectile.AppliesFreeze
+                    && !projectile.statusEffectsToApply.Exists(effect => effect is GameActorFreezeEffect))) return null;
+            DevolverScope scope = new DevolverScope { projectile = projectile, beam = beam, previous = devolverScope };
             devolverScope = scope;
             return scope;
         }
@@ -58,7 +62,7 @@ namespace EtgMultiplayer
 
         public static void DevolverBeamPrefix(BasicBeamController __instance, ref object __state)
         {
-            if (Instance != null) __state = Instance.BeginDevolverScope(__instance.projectile);
+            if (Instance != null) __state = Instance.BeginDevolverScope(__instance.projectile, true);
         }
 
         public static void DevolverScopeFinalizer(object __state)
@@ -69,7 +73,8 @@ namespace EtgMultiplayer
             plugin.devolverScope = scope.previous;
             foreach (DevolverHit hit in scope.hits)
             {
-                if (hit.targets != null)
+                if (hit.effects != null) hit.pending.packet = plugin.WrapWorldPacket(BuildFreezeHitPacket(hit));
+                else if (hit.targets != null)
                 {
                     byte[] packet = new byte[32 + 16 * hit.targets.Count];
                     Array.Copy(hit.packet, packet, 32);
@@ -85,7 +90,7 @@ namespace EtgMultiplayer
         private bool HoldDevolverHit(int id, byte[] packet, PendingEnemyHit pending)
         {
             int kind = packet[6] & 0xFC;
-            if (devolverScope == null || (kind != 0 && kind != EnemyHitDevolver)) return false;
+            if (devolverScope == null || (kind != 0 && kind != EnemyHitDevolver && kind != EnemyHitFreeze)) return false;
             devolverScope.hits.Add(new DevolverHit { id = id, packet = packet, pending = pending });
             return true;
         }
@@ -138,8 +143,12 @@ namespace EtgMultiplayer
                 if (plugin.devolverScope.hits.Count == before) return;
                 hit = plugin.devolverScope.hits[before];
             }
-            if (hit.targets == null) hit.targets = new List<Guid>();
-            hit.targets.Add(new Guid(target.EnemyGuid));
+            if (hit.effects != null) hit.effects.Add(new FreezeHitAction { target = new Guid(target.EnemyGuid) });
+            else
+            {
+                if (hit.targets == null) hit.targets = new List<Guid>();
+                hit.targets.Add(new Guid(target.EnemyGuid));
+            }
         }
 
         private static bool DevolverHitPacketValid(byte[] packet)
