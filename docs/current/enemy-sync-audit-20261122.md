@@ -2,6 +2,8 @@
 
 ## #1420 Devolver命中权威
 
+交付状态：PR #1421已合入main，#1420按源码口径关闭，实机未验。
+
 基线 `e6f5ceb8`，修复PR #1421，compat338/wire255。已复核40张开放Issue、3个里程碑；本项无重复修复票。针对真实 `DevolverModifier.HandleHitEnemy` 回调，普通弹碰撞和BasicBeamController帧处理内先保留本次实际伤害请求，在原生概率与层级选择执行后把退化目标附入首次发送的0x20包；不重发同序号的升级包。0x28类型使用32B旧头及按顺序16B GUID目标，允许仅效果的零伤害请求。沿现有重试、去重与预算延期；主机先落真实伤害并记录ACK血量，再调用原生Transmogrify，致死跳过。无直接伤害及延迟伤害前的退化不补造伤害；主机原生入口保留，不给复制体设置ParentRoom。
 
 补充核实：`HealthHaver.IsVulnerable` 的getter本身读取 `!spriteAnimator.QueryInvulnerabilityFrame()`，所以前轮“无敌帧OnHitEnemy可达”不足以证明可成功换体。该路径仍按原生资格判断，不能把设计疑点当新产品缺陷。
@@ -40,7 +42,7 @@
 
 当前进度：已勾 2/2（本轮 +2），PR #1417已合、功能票关闭；仅codec分配证据，不代表Unity GC或Steam帧率。未实机、未用WINDOW、未部署发行，#513保7/9、#884保1/3及旧失败。所有本轮codec输出位于TEMP `etgm-reinforcement-wire-*`，入口已删除源码副本/exe，保留compile/test/result；构建仅留结果，旧清理BLOCKED不重试。
 
-环境消费者审查：Meduzi正常房间的隔离actor仍由原生PlaceObjects挂在room层级，递归水面扫描足以覆盖，未当缺陷修；独立屋顶雪景见#1416。Devolver客机命中变形的权威缺口已独立确认，修复设计未定，见后续审查；不以Health/Status/Form存在当覆盖。
+环境消费者审查：Meduzi正常房间的隔离actor仍由原生PlaceObjects挂在room层级，递归水面扫描足以覆盖，未当缺陷修；独立屋顶雪景见#1416。Devolver客机命中变形的权威缺口已由#1420修复，证据及剩余表现边界见本专题首节；不以Health/Status/Form存在当覆盖。
 
 ## #1416 屋顶雪景网络Boss绑定
 
@@ -94,7 +96,7 @@ Wiki 分类目录克隆于 `%TEMP%\etg-enemy-wiki-audit-20261122`，本地核到
 
 - 客机投射物状态命中的上行缺口已由源码与实际资源独立确认：Gun223「寒45」普通弹伤害6、AppliesFreeze=1/概率1、FreezeAmount=30积累，命中100HP且无效果抗性的GunNut后，客机原生ApplyEffect只作用于副本，0x20未携效果；主机仅扣血、不增加冻结积累。副本AIActor被禁用又不推进EffectTick。0x8B及#434/#432/#537/#456均为下行表现，#456票面明确不含玩法命中传输。尚未实现/开独立Issue；下一步确定真实效果来源和参数编码，不能以七个位套模板替代原生配置。
 - 冻结配置是内嵌普通C# class，ResourceCache不能按对象查询；既有弹丸kind/gunId/module/variant能还原基础prefab，但协同、被动及statusEffectsToApply会替换或改值。实际寒45/Condenser/Chaos的FreezeAmount分别30/33/150，排除固定模板。后续须捕获真正传入ApplyEffect的配置来源及effectIdentifier、AffectsEnemies、resistanceType、stackMode、FreezeAmount、UnfreezeDamagePercent等实际参数；crystals/vfx资源仍取真实来源，不发送Unity实例ID或新增manifest哈希。
-- `DevolverModifier.HandleHitEnemy` 权威缺口已在 `967445bc` 独立定因：客机伤害被转发，随后OnHitEnemy仍正常执行、概率及层级可通过；但复制体裸Instantiate且未ConfigureOnPlacement，`AIActor.Transmogrify` 的parentRoom门使换体不发生。主机立即/延期伤害处理只调用ApplyDamage，没有该回调；队友弹只有表现也不会补跑。主机主动Transmogrify的旧#213验收不能证明客机请求已覆盖。当前#1420/PR1421实现及验证中，以上节为准。
+- `DevolverModifier.HandleHitEnemy` 权威缺口曾在 `967445bc` 独立定因，现已#1420/PR1421合入；主机主动Transmogrify的旧#213验收不能证明当时客机请求已覆盖。其它变形来源与独立表现仍在范围内，当前状态见本专题首节。
 - 该修复须保留实际modifier配置（枪、Devolver子弹及协同有不同安装/命中概率），并将每次目标命中与真实非致死结果关联；不能在OnHitEnemy阶段升级已经首次发送的同序号伤害包，否则ACK去重/延期队列会忽略新字段。不能给客机补ParentRoom而本地换体。还需处理原生无直接伤害但有回调的路径：动画无敌帧返回HEALTH、零伤害、爆炸怪延迟伤害，以及BasicBeamController的三个OnHitEnemy调用点。仅把变化绑定到一个现有damage pending不足以覆盖这些语义；无实机证据，不把待设计当完成。
 - Boss音乐 `0xCF` 把 owner 0 用作全局语义，但敌人ID 0也合法；客机按 `owner != 0` 才查敌人。该身份歧义影响 emitter 选择；原生方法确实把参数对象交给 Wwise，但现有代码称Boss曲为2D，且 `MaxAttenuation=0` 不能证明空间/总线后果。没有听觉或绑定证据证明可见产品偏差，不新建修复Issue。玩家枪龙消失 #924 仍为独立UNVERIFIABLE问题，勿把它归因于此。
 - `SpawnEnemyOnDeath` 初审仅发现先Spawn再移动的顺序疑点；后续#1390已对照原生延迟物理消费定位并实现，PR1411补齐跨通道预测时钟。限定源码/离线成立，仍无实机首帧呈现证据。
