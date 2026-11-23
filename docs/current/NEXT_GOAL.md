@@ -8,7 +8,7 @@
 
 发行v0.335.0已发：#1376/PR1377、Release14/tag`v0.335.0`，compat335/wire255；[说明](RELEASE-v0.335.0.md)。正式271不变。实机未验，旧失败/清理BLOCKED保。
 
-接续：[近战复审](melee-audit-20261120.md)两批八票已合关，真实ActorName的Boss倍率反例已PR1338补修再关#1329；65刀圈、539尸体弹、Owner/Agunim仍缺，旧FAIL/清理BLOCKED保。PR1328保。[敌怪三轮](enemy-animation-review-r3-20261120.md)PR1321已合，#1312保2/3；#21/#389暂缓。
+接续：[近战复审](melee-audit-20261120.md)两批八票已合关，真实ActorName的Boss倍率反例已PR1338补修再关#1329；65刀圈、539尸体弹、Owner/Agunim仍缺，旧FAIL/清理BLOCKED保。PR1328保。[敌怪三轮](enemy-animation-review-r3-20261120.md)PR1321已合，#1312保2/3；#21/#389暂缓。[敌人同步总审](issue-displacer-image-fade-20261123.md)：#1406淡化compat336源码/离线/编译过，PR#1407待审；无实机、清理BLOCKED，全量审查续。
 
 [开放票复核](open-issue-review-20261120.md)原39票保留；[五项反馈](player-five-sync-audit-20261119.md)与[丢弃共享](player-drop-sharing-audit-20261117.md)旧PR已合，实机缺证、存心2/3、撤回UNKNOWN、原生入坑及清理BLOCKED保留。
 

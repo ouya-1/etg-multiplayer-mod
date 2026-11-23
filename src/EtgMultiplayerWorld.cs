@@ -1023,7 +1023,8 @@ namespace EtgMultiplayer
         // compensation reply for a missing ID must build byte-identical
         // packets; the old reply still used 2B records while the receiver
         // validated 3B ones, so a compensation delete was dropped.
-        private byte[] BuildEnemyRemovalPacket(List<int> ids, int start, int count, ICollection<int> bossDeathIds)
+        private byte[] BuildEnemyRemovalPacket(List<int> ids, int start, int count, ICollection<int> bossDeathIds,
+            ICollection<int> displacerImageIds = null)
         {
             byte[] removal = new byte[8 + 3 * count];
             Array.Copy(BitConverter.GetBytes(Magic), 0, removal, 0, 4);
@@ -1044,6 +1045,8 @@ namespace EtgMultiplayer
                 if (bossChildrenRetirements.TryGetValue(id, out retirement) && !retirement.lifetime.IsReplica
                     && !retirement.lifetime.Finished(Time.unscaledTime, BraveTime.ScaledTimeSinceStartup))
                     removal[8 + 3 * i + 2] |= DeathFlagsStreamedBoss;
+                if (displacerImageIds != null && displacerImageIds.Contains(id))
+                    removal[8 + 3 * i + 2] |= CompanionAdmission.DeathFlagsDisplacerImage;
             }
             return removal;
         }
@@ -1245,7 +1248,7 @@ namespace EtgMultiplayer
             // entity that was already removed and de-duplicated.
             for (int start = 0; start < gone.Count; start += 255)
                 SendWorldPacket(BuildEnemyRemovalPacket(gone, start,
-                    Math.Min(255, gone.Count - start), null), source);
+                    Math.Min(255, gone.Count - start), null, null), source);
         }
         private void HandleEnemyTerminalDefinition(byte[] packet)
         {

@@ -10,6 +10,20 @@ namespace UnityEngine
         public static void Destroy(GameObject target) { target.destroyed = true; }
         public static T FindObjectOfType<T>() where T : new() { return new T(); }
     }
+    public struct Color
+    {
+        public float r, g, b, a;
+        public Color(float r, float g, float b, float a) { this.r=r; this.g=g; this.b=b; this.a=a; }
+    }
+    public sealed class Material
+    {
+        private readonly Dictionary<string, float> floats = new Dictionary<string, float>();
+        public void SetFloat(string property, float value) { floats[property]=value; }
+        public float GetFloat(string property) { float value; return floats.TryGetValue(property,out value) ? value : 0f; }
+        public void SetColor(string property, Color value) { }
+        public void EnableKeyword(string keyword) { }
+        public void DisableKeyword(string keyword) { }
+    }
 }
 
 struct Vector2
@@ -93,17 +107,21 @@ public class GameObject
 {
     internal readonly Transform transform = new Transform();
     internal bool destroyed;
+    internal readonly List<object> components = new List<object>();
+    public T GetComponent<T>() where T : class { foreach (object value in components) if (value is T) return value as T; return null; }
     internal GameObject(string name = "") { }
     private static int nextId;
     private readonly int instanceId = ++nextId;
     internal int GetInstanceID() { return instanceId; }
-    internal T AddComponent<T>() where T : new() { return new T(); }
+    internal T AddComponent<T>() where T : new() { T value = new T(); components.Add(value); return value; }
     internal void SetActive(bool active) { }
 }
-class Renderer { public object material; }
+class Renderer { public UnityEngine.Material material = new UnityEngine.Material(); }
 class tk2dBaseSprite
 {
     public Renderer renderer = new Renderer();
+    public bool usesOverrideMaterial, hasOutline;
+    public UnityEngine.Color color;
     public object Collection;
     public int spriteId;
     public bool FlipX, IsPerpendicular;
@@ -165,6 +183,8 @@ class AIAnimator
     public AIAnimator ChildAnimator;
     public readonly GameObject gameObject = new GameObject();
     public bool playing = true;
+    public float CurrentClipProgress { get { return spriteAnimator == null || spriteAnimator.CurrentClip == null
+        ? 0f : spriteAnimator.Playing ? (float)spriteAnimator.CurrentFrame / spriteAnimator.CurrentClip.frames.Length : 1f; } }
     public bool IsPlaying(string clip) { return playing; }
     public bool PlayUntilCancelled(string clip, bool suppressHitStates = false) { clips.Add(clip); return true; }
 }
@@ -196,10 +216,26 @@ class AIActor
     public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public readonly VFXPool OnCorpseVFX = new VFXPool();
     public readonly HealthHaver healthHaver = new HealthHaver();
+    public readonly GameObject ShadowObject = new GameObject();
     public bool StealthDeath;
     public float FacingDirection;
-    public T GetComponent<T>() where T : class { return spriteAnimator as T; }
+    public bool procedurallyOutlined;
+    public DisplacedImageController displacedImageController;
+    public Renderer renderer { get { return sprite.renderer; } }
+    public AIActor()
+    {
+        aiAnimator.spriteAnimator = spriteAnimator;
+        ShadowObject.AddComponent<tk2dSprite>();
+    }
+    public T GetComponent<T>() where T : class { return displacedImageController as T ?? spriteAnimator as T; }
     public T GetComponentInChildren<T>() where T : class { return spriteAnimator as T; }
+    public void SetOutlines(bool value) { if (procedurallyOutlined) sprite.hasOutline=value; }
+}
+class DisplacedImageController { }
+static class SpriteOutlineManager
+{
+    public static UnityEngine.Material GetOutlineMaterial(tk2dBaseSprite sprite)
+    { return sprite != null && sprite.hasOutline ? sprite.renderer.material : null; }
 }
 static class Quaternion { public static readonly object identity = new object(); }
 static class SpawnManager
@@ -216,12 +252,13 @@ static class GlobalSparksDoer
 }
 class RootPlaybackFixture { public int restores; public void Restore() { restores++; } }
 class ReplicaFixture { public RootPlaybackFixture rootPlayback = new RootPlaybackFixture(); }
-class EnemyState { public AIActor actor; public string guid = "book"; public ushort wireId; public ReplicaFixture replica; }
+class EnemyState { public AIActor actor; public string guid = "book"; public ushort wireId; public ReplicaFixture replica; public bool displacerImage; }
 struct EnemyDeathDescriptor { public byte variant, angle, corpsePolicy, causeFlags, flags; }
 static class EnemyDeathProfiles
 {
     public const byte AngleUnknown = 255, StatusBurning = 2, VariantNormal = 0, VariantFreeze = 1,
-        VariantShatter = 2, VariantDissolve = 4, CorpseVisualOnly = 1, CorpseAuthoritative = 2;
+        VariantShatter = 2, VariantDissolve = 4, CorpseVisualOnly = 1, CorpseAuthoritative = 2,
+        FlagDisplacerImage = 8;
     public static tk2dSpriteAnimationClip Resolve(AIActor actor, HealthHaver health, tk2dSpriteAnimator anim,
         byte angle, out bool played, out bool directional, out string path, byte flags = 0)
     { played = false; directional = false; path = "override"; return anim.CurrentClip; }
@@ -330,6 +367,34 @@ public partial class DeathTimingFixture
         Check(actor.gameObject.destroyed && deathFxCorpsesBuilt == 1, "fallback retires to visual corpse");
         Check(actor.OnCorpseVFX.positions.Count == (timeout ? 0 : 1)
             && deathTimelineTimeouts == (timeout ? 1 : 0), "only completed fallback emits corpse VFX");
+    }
+
+    private void DisplacerDeathVisuals()
+    {
+        BraveTime.DeltaTime = .01f;
+        AIActor image = new AIActor { procedurallyOutlined = true };
+        image.renderer.material.SetFloat("_DisplacerFade", 1.2f);
+        image.sprite.usesOverrideMaterial = true;
+        tk2dSprite shadow = image.ShadowObject.GetComponent<tk2dSprite>();
+        shadow.color = new UnityEngine.Color(1f, 1f, 1f, .2f);
+        EnemyState state = new EnemyState { actor = image, guid = "45192ff6d6cb43ed8f1a874ab6bef316",
+            displacerImage = false };
+        ReplayEnemyDeathVisuals(state, new EnemyDeathDescriptor { flags = EnemyDeathProfiles.FlagDisplacerImage });
+        Check(image.renderer.material.GetFloat("_DisplacerFade") == 0f && !image.sprite.usesOverrideMaterial
+            && shadow.color.a == 1f, "death descriptor identifies an image and applies the native fade reset");
+        image.spriteAnimator.CurrentFrame = 4;
+        Check(active.MoveNext() && Math.Abs(shadow.color.a - (5f / 9f)) < .001f,
+            "Displacer death shadow follows the native death clip progress");
+        image.spriteAnimator.CurrentFrame = 8;
+        image.spriteAnimator.Playing = false;
+        active.MoveNext();
+        Check(shadow.color.a == 0f, "Displacer death shadow reaches zero on the terminal frame");
+
+        AIActor unsampledImage = new AIActor { procedurallyOutlined = true,
+            displacedImageController = new DisplacedImageController() };
+        unsampledImage.renderer.material.SetFloat("_DisplacerFade", .9f);
+        Check(IsDisplacerImage(new EnemyState { guid = "45192ff6d6cb43ed8f1a874ab6bef316" }, unsampledImage),
+            "native controller identifies an image that died before form sampling");
     }
 
     private static void Advance(IEnumerator routine, int frames, float realDelta, float scale)
@@ -459,6 +524,7 @@ public partial class DeathTimingFixture
         new DeathTimingFixture().Death(false, false, true, true);
         new DeathTimingFixture().DeathWithoutDescriptor(false);
         new DeathTimingFixture().DeathWithoutDescriptor(true);
+        new DeathTimingFixture().DisplacerDeathVisuals();
         new DeathTimingFixture().Rat(true);
         new DeathTimingFixture().Rat(false);
         foreach (string binding in new[] { "authored", "borrowed animator", "parentless", "missing cell", "no placeable" })

@@ -16,6 +16,7 @@ namespace EtgMultiplayer
         //      (overrideDeathAnimation -> directional death -> die_N),
         //   3. after the clip completes, OnCorpseVFX and the corpse presentation.
         private const float DeathFxLifetime = 2.2f;
+        private const string DeathFxDisplacerGuid = "45192ff6d6cb43ed8f1a874ab6bef316";
         private const float DeathFxSinkPerSecond = 0.55f;
         // R10.3 (plan 13.4): the presentation's own timeline bound.  The native chain ends the body when
         // the death clip's *own* animation completes, so the wait is that clip's length plus a slack for
@@ -99,6 +100,34 @@ namespace EtgMultiplayer
             }
             AIActor actor = st.actor;
             if (st.replica != null && st.replica.rootPlayback != null) st.replica.rootPlayback.Restore();
+            bool displacerImage = IsDisplacerImage(st, actor) || (descriptor.HasValue
+                && (descriptor.Value.flags & EnemyDeathProfiles.FlagDisplacerImage) != 0);
+            if (st.guid == DeathFxDisplacerGuid)
+            {
+                actor.renderer.material.SetFloat("_DisplacerFade", 0f);
+                actor.sprite.usesOverrideMaterial = false;
+                if (!displacerImage)
+                {
+                    actor.SetOutlines(value: true);
+                    Material outline = SpriteOutlineManager.GetOutlineMaterial(actor.sprite);
+                    if (outline != null)
+                    {
+                        outline.SetColor("_OverrideColor", new UnityEngine.Color(0f, 11f, 33f, 1f));
+                        outline.EnableKeyword("EXCLUDE_INTERIOR");
+                        outline.DisableKeyword("INCLUDE_INTERIOR");
+                    }
+                }
+                if (actor.ShadowObject != null)
+                {
+                    tk2dSprite shadow = actor.ShadowObject.GetComponent<tk2dSprite>();
+                    if (shadow != null)
+                    {
+                        UnityEngine.Color shadowColor = shadow.color;
+                        shadowColor.a = 1f;
+                        shadow.color = shadowColor;
+                    }
+                }
+            }
             // 这一具身上还挂着状态 VFX 的话，跟着身体一起收掉（镜像身体马上要销毁，
             // 但登记表不能留下已销毁的条目）。
             if (actor.gameObject != null)
@@ -128,7 +157,7 @@ namespace EtgMultiplayer
                 if (descriptor.HasValue) deathDescriptorsApplied++;
                 EnemyDeathPlayback playback = new EnemyDeathPlayback { body = actor.gameObject };
                 playback.routine = PlayDeathAnimationThenCorpse(actor, st.guid, retiringVisualToken, descriptor,
-                    st.wireId);
+                    st.wireId, displacerImage);
                 activeEnemyDeaths.Add(retiringVisualToken, playback);
                 StartCoroutine(playback.routine);
             }
@@ -138,6 +167,12 @@ namespace EtgMultiplayer
                 retiringVisuals.Dispose(retiringVisualToken, RetiringVisualReason.MissingEntry,
                     Time.unscaledTime);
             }
+        }
+
+        private static bool IsDisplacerImage(EnemyState state, AIActor actor)
+        {
+            return state != null && state.guid == DeathFxDisplacerGuid
+                && (state.displacerImage || (actor != null && actor.GetComponent<DisplacedImageController>() != null));
         }
 
         // 死亡的两条粒子通道（R10/R11，用户报告）。都用**本端自己的**预制体/参数，走原生同一串调用；
@@ -181,7 +216,7 @@ namespace EtgMultiplayer
         // replica body, then swaps in the sinking corpse clone.  The replica's
         // animator was disabled at spawn; we re-enable it for this one clip.
         private IEnumerator PlayDeathAnimationThenCorpse(AIActor actor, string guid, int token,
-            EnemyDeathDescriptor? descriptor, ushort entityId)
+            EnemyDeathDescriptor? descriptor, ushort entityId, bool displacerImage)
         {
             tk2dBaseSprite body = null;
             try { body = actor.sprite; } catch { }
@@ -200,6 +235,9 @@ namespace EtgMultiplayer
             bool timelineFinished = false;
             GameObject bodyKeeper = actor.gameObject;
             float elapsed = 0f;
+            tk2dSprite displacerShadow = displacerImage && actor.ShadowObject != null
+                ? actor.ShadowObject.GetComponent<tk2dSprite>() : null;
+            float displacerShadowStartAlpha = displacerShadow != null ? displacerShadow.color.a : 1f;
             // Re-enable the animator first: the clip the profile resolves is played through this
             // component, and a disabled component would hold its first frame forever.
             if (body != null && animator != null)
@@ -315,6 +353,12 @@ namespace EtgMultiplayer
                     try
                     {
                         if (animator == null) break;
+                        if (displacerShadow != null && actor.aiAnimator != null)
+                        {
+                            UnityEngine.Color shadowColor = displacerShadow.color;
+                            shadowColor.a = displacerShadowStartAlpha * (1f - actor.aiAnimator.CurrentClipProgress);
+                            displacerShadow.color = shadowColor;
+                        }
                         if (!animator.IsPlaying(clip) || (clip.wrapMode != tk2dSpriteAnimationClip.WrapMode.Once
                             && animator.CurrentFrame >= clip.frames.Length - 1))
                         { finished = true; break; }

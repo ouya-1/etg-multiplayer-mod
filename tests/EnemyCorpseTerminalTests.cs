@@ -6,7 +6,7 @@ namespace EtgMultiplayer
 {
     public static class CompanionAdmission
     {
-        public const byte DeathFlagsSilentRetire = 4;
+        public const byte DeathFlagsSilentRetire = 4, DeathFlagsDisplacerImage = 8;
         public static bool ActorIsCompanion(AIActor actor) { return false; }
     }
 
@@ -21,6 +21,7 @@ namespace EtgMultiplayer
         private readonly HashSet<int> silentRetiredEnemyIds = new HashSet<int>();
         private readonly List<int> scratchRemoveIds = new List<int>(), scratchBossDeathIds = new List<int>(),
             scratchPrunedDeadIds = new List<int>();
+        private readonly List<int> scratchDisplacerImageIds = new List<int>();
         private readonly List<KeyValuePair<int, EnemyState>> scratchAliveEnemies = new List<KeyValuePair<int, EnemyState>>();
         private readonly List<EnemyDeathDescriptor> scratchDeaths = new List<EnemyDeathDescriptor>();
         private readonly List<PendingDeathResend> recentDeathDescriptors = new List<PendingDeathResend>(),
@@ -38,6 +39,7 @@ namespace EtgMultiplayer
         private int roomDeaths, graces;
         private long hostDeadReplicaPruned, deathDescriptorsSent, deathDescriptorMisses, missingOwnerDescriptorDrops;
         private float terminalToCollisionOffMs, terminalToCollisionOffMaxMs;
+        private bool lastGraceImageRole;
         private const int RecentDeathDescriptorCapacity = 256, RecentEnemyRemovalCapacity = 256,
             EnemySnapshotChunkSize = 32, EnemyRemovalResendCount = 3;
         private const float EnemyRemovalResendInterval = .25f;
@@ -75,7 +77,7 @@ namespace EtgMultiplayer
         private bool TryRetainStreamedBossTerminal(int id, AIActor actor, byte flags) { return false; }
         private void RemoveSpectreView(int id) { }
         private void ReplayBossDeathShow(EnemyState state) { }
-        private void BeginCorpseGrace(int id, EnemyState state) { graces++; }
+        private void BeginCorpseGrace(int id, EnemyState state) { graces++; lastGraceImageRole = state.displacerImage; }
 
         private AIActor RegisterTerminalActor(bool dead, bool noPrefab)
         {
@@ -189,6 +191,30 @@ namespace EtgMultiplayer
             DeliverTerminal(EnemyDeathProfiles.CorpseAuthoritative, label);
         }
 
+        private void DisplacerTerminalRole()
+        {
+            RegisterTerminalActor(true, false);
+            EnemyState state = enemyStates[7];
+            state.guid = "45192ff6d6cb43ed8f1a874ab6bef316";
+            state.displacerImage = true;
+            BroadcastEnemySnap();
+            byte[] descriptor = null, removal = null;
+            foreach (byte[] packet in sentPackets)
+            {
+                if (packet[4] == MsgEnemyDeath) descriptor = packet;
+                else if (packet[4] == MsgEnemyRemove) removal = packet;
+            }
+            Check(descriptor != null && (descriptor[13] & EnemyDeathProfiles.FlagDisplacerImage) != 0,
+                "death descriptor carries mirror role");
+            Check(removal != null && (removal[10] & CompanionAdmission.DeathFlagsDisplacerImage) != 0,
+                "terminal removal independently carries mirror role");
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin { hosting = false, IsClient = true };
+            client.enemyStates[7] = new EnemyState { actor = Actor(), guid = state.guid };
+            client.HandleEnemyRemove(removal);
+            Check(client.graces == 1 && client.lastGraceImageRole,
+                "descriptorless terminal grace retains mirror role without 0xD4");
+        }
+
         public static int RunCorpseTerminals()
         {
             Main();
@@ -198,6 +224,7 @@ namespace EtgMultiplayer
             Instance = new EtgMultiplayerPlugin(); Instance.FalseWithBodyRetained();
             Instance = new EtgMultiplayerPlugin(); Instance.NormalTrue(false);
             Instance = new EtgMultiplayerPlugin(); Instance.NormalTrue(true);
+            Instance = new EtgMultiplayerPlugin(); Instance.DisplacerTerminalRole();
             Console.WriteLine("CORPSE1297-TERMINAL checks={0} failures={1}", checks, failures);
             return failures == 0 ? 0 : 1;
         }

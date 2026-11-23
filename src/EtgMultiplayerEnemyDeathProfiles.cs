@@ -45,6 +45,7 @@ namespace EtgMultiplayer
         public const byte AngleUnknown = 255;
         public const byte FlagManualShow = 1;
         public const byte FlagCorpse = 2;
+        public const byte FlagDisplacerImage = 8;
         // 历史死亡描述符中的爆炸位保留在线格式；实际爆炸表现来自
         // NativeExplosionCapture 的原生 Trigger stream，不再据此位推断/生成爆炸。
         public const byte FlagExplosion = 4;

@@ -263,7 +263,7 @@ public partial class EtgMultiplayerPlugin
         AIActor terminal = new AIActor();
         Check(p.TryRetainStreamedBossTerminal(2, terminal, DeathFlagsStreamedBoss),
             "explicit host terminal retains compatible boss");
-        byte[] built = p.BuildEnemyRemovalPacket(new List<int> { 2, 3 }, 0, 2, new List<int> { 3 });
+        byte[] built = p.BuildEnemyRemovalPacket(new List<int> { 2, 3 }, 0, 2, new List<int> { 3 }, null);
         Check(built[10] == 0 && built[13] == DeathFlagsBoss, "replica retirement cannot author terminal");
         p.ClearBossChildren();
         Check(terminal.gameObject.destroyed, "terminal probe reclaimed");
@@ -315,10 +315,10 @@ public partial class EtgMultiplayerPlugin
         actor = p.Retain(11, false);
         p.IsClient = false;
         Check(actor.bodies[0].enabled, "host native physics untouched");
-        built = p.BuildEnemyRemovalPacket(new List<int> { 11, 12 }, 0, 2, null);
+        built = p.BuildEnemyRemovalPacket(new List<int> { 11, 12 }, 0, 2, null, null);
         Check(built[10] == DeathFlagsStreamedBoss && built[13] == 0, "host retention marks terminal");
         p.silentRetiredEnemyIds.Add(11);
-        built = p.BuildEnemyRemovalPacket(new List<int> { 11, 12 }, 0, 2, new List<int> { 11, 12 });
+        built = p.BuildEnemyRemovalPacket(new List<int> { 11, 12 }, 0, 2, new List<int> { 11, 12 }, null);
         Check(built[10] == CompanionAdmission.DeathFlagsSilentRetire && built[13] == DeathFlagsBoss,
             "silent retirement overrides both boss death flags without affecting neighbours");
         p.silentRetiredEnemyIds.Clear();

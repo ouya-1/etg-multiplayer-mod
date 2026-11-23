@@ -44,7 +44,8 @@ if ($Suite -eq 'Death') {
     $mod = Read-Product 'EtgMultiplayerMod.cs'
     $clear = Read-Method $mod 'private void ClearEnemies'
     $members.Add((Read-Span $death 'private const float DeathFxLifetime' 'private void ReplayEnemyDeathVisuals'))
-    foreach ($method in @('private void ReplayEnemyDeathVisuals', 'private void PresentDeathParticles',
+    foreach ($method in @('private void ReplayEnemyDeathVisuals', 'private static bool IsDisplacerImage',
+        'private void PresentDeathParticles',
         'private IEnumerator PlayDeathAnimationThenCorpse', 'private void ClearDeathFx')) {
         $members.Add((Read-Method $death $method))
     }

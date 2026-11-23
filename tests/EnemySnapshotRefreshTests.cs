@@ -16,6 +16,8 @@ public static class Mathf {
     public static float Abs(float value) { return Math.Abs(value); }
     public static int RoundToInt(float value) { return (int)Math.Round(value); }
     public static int Clamp(int value, int low, int high) { return Math.Max(low, Math.Min(high, value)); }
+    public static float Clamp01(float value) { return value < 0 ? 0 : value > 1 ? 1 : value; }
+    public static float Min(float left, float right) { return Math.Min(left, right); }
 }
 public sealed class HealthHaver { public bool IsDead; }
 public struct Vector3 {
@@ -29,20 +31,39 @@ public struct Vector2 {
     public static implicit operator Vector3(Vector2 value) { return value.ToVector3ZUp(0); }
 }
 public sealed class Transform { public Vector3 position; }
-public sealed class Sprite { public Vector2 WorldTopCenter; public void UpdateZDepth() { } }
-public sealed class Renderer { public bool enabled; }
-public sealed class tk2dBaseSprite { public Renderer renderer = new Renderer(); public void UpdateZDepth() { } }
+public sealed class Sprite : tk2dBaseSprite { public Vector2 WorldTopCenter; }
+public sealed class Renderer { public bool enabled; public Material material = new Material(), sharedMaterial = new Material(); }
+public class tk2dBaseSprite {
+    public Renderer renderer = new Renderer();
+    public bool usesOverrideMaterial;
+    public Color color;
+    public void UpdateZDepth() { }
+}
 public sealed class GameActorEffect { public bool PlaysVFXOnActor; }
 public sealed class PixelCollider { public Vector2 UnitBottomCenter, UnitTopCenter; }
+public sealed class Material {
+    public bool HasProperty(string property) { return true; }
+    public float GetFloat(string property) { return 0f; }
+    public void SetFloat(string property, float value) { }
+    public void SetColor(string property, Color value) { }
+    public void EnableKeyword(string keyword) { }
+    public void DisableKeyword(string keyword) { }
+}
 public sealed class GameObject {
     public Transform transform = new Transform();
-    public T GetComponent<T>() where T : class { return null; }
+    public object Component;
+    public T GetComponent<T>() where T : class { return Component as T; }
 }
 public sealed class SpecRigidbody { public bool CollideWithOthers = true; public PixelCollider HitboxPixelCollider; }
+public sealed class DisplacedImageController { private AIActor m_host; public float Fade; }
 public sealed class AIActor {
+    private static int nextInstanceId;
+    private readonly int instanceId = ++nextInstanceId;
     public GameObject gameObject = new GameObject();
     public Transform transform { get { return gameObject.transform; } }
     public Sprite sprite = new Sprite();
+    public Renderer renderer = new Renderer();
+    public GameObject ShadowObject = new GameObject();
     public HealthHaver healthHaver = new HealthHaver();
     public BehaviorSpeculator behaviorSpeculator = new BehaviorSpeculator();
     public SpecRigidbody specRigidbody = new SpecRigidbody();
@@ -51,6 +72,15 @@ public sealed class AIActor {
     public byte flags;
     public Color tint = new Color(1, 1, 1, 0);
     public byte appliedFormState;
+    public bool procedurallyOutlined;
+    public int GetInstanceID() { return instanceId; }
+    public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }
+    public void SetOutlines(bool value) { }
+}
+public sealed class tk2dSprite : tk2dBaseSprite { }
+public static class SpriteOutlineManager {
+    public static bool HasOutline(tk2dBaseSprite sprite) { return false; }
+    public static Material GetOutlineMaterial(tk2dBaseSprite sprite) { return new Material(); }
 }
 public sealed class BehaviorSpeculator {
     public IList OverrideBehaviors = new ArrayList(), TargetBehaviors = new ArrayList();
@@ -77,7 +107,7 @@ public static class AccessTools {
 }
 
 public partial class EtgMultiplayerPlugin {
-    private sealed class EnemyState { public AIActor actor; }
+    private sealed class EnemyState { public AIActor actor; public string guid; public bool displacerImage; }
     private sealed class EnemyStatusVfx {
         public GameObject stunVfx;
         public readonly List<GameObject> objects = new List<GameObject>();
@@ -104,13 +134,11 @@ public partial class EtgMultiplayerPlugin {
     private readonly Dictionary<int, EnemyStatusVfx> enemyStatusVfxByEntity = new Dictionary<int, EnemyStatusVfx>();
     private readonly List<int> enemyStatusVfxScratch = new List<int>();
     private readonly List<EnemyFormWire.Record> enemyFormBatch = new List<EnemyFormWire.Record>();
-    private readonly Dictionary<int, byte> enemyFormSentAdapter = new Dictionary<int, byte>();
-    private readonly Dictionary<int, byte> enemyFormSentState = new Dictionary<int, byte>();
-    private readonly Dictionary<int, byte> enemyFormSentFlags = new Dictionary<int, byte>();
-    private readonly Dictionary<int, byte> enemyFormSeq = new Dictionary<int, byte>();
+    private readonly Dictionary<int, EnemyFormWire.Record> enemyFormLastSent = new Dictionary<int, EnemyFormWire.Record>();
     private readonly Dictionary<int, byte> enemyFormSeqSeen = new Dictionary<int, byte>();
     private readonly List<int> enemyFormScratchIds = new List<int>();
     private readonly HashSet<int> enemyFormSkipped = new HashSet<int>();
+    private readonly Dictionary<int, Material> enemyFormDisplacerOutlineMaterials = new Dictionary<int, Material>();
     private readonly List<byte[]> attempted = new List<byte[]>();
     private EtgMultiplayerPlugin peer;
     private bool dropNext, failNext;
@@ -241,7 +269,8 @@ public partial class EtgMultiplayerPlugin {
     }
     private static void FormStability() {
         EtgMultiplayerPlugin host = new EtgMultiplayerPlugin { hosting=true };
-        host.enemyStates[1]=new EnemyState { actor=Keybullet(3) };
+        AIActor actor=Keybullet(3);
+        host.enemyStates[1]=new EnemyState { actor=actor };
         FormTick(host, 10);
         Check(host.attempted.Count==1 && host.attempted[0][11]==3, "real form sampler emits Keybullet state three immediately");
         FormTick(host, 10.125f); FormTick(host, 10.875f);
@@ -252,8 +281,16 @@ public partial class EtgMultiplayerPlugin {
             Check(host.attempted[1][10]==EnemyFormWire.AdapterKeybullet && host.attempted[1][11]==3
                 && host.attempted[1][12]==EnemyFormWire.FlagTransitioning && host.attempted[1][13]==1,
                 "form heartbeat preserves current adapter state flags and sequence");
+        actor.behaviorSpeculator.MovementBehaviors.Clear();
+        actor.EnemyGuid = "45192ff6d6cb43ed8f1a874ab6bef316";
+        host.enemyStates[1].guid=actor.EnemyGuid;
         FormTick(host, 11.125f);
-        Check(host.attempted.Count==2, "form refresh clock restarts after the deadline");
+        Check(host.attempted.Count==3, "switching into Displacer form refreshes before the old deadline");
+        if (host.attempted.Count>=3)
+            Check(host.attempted[2][10]==EnemyFormWire.AdapterDisplacer
+                && host.attempted[2][13]==2, "adapter transition advances the shared entity sequence");
+        FormTick(host, 11.25f);
+        Check(host.attempted.Count==3, "form refresh clock restarts after the deadline");
     }
     private static void FormLostTransition() {
         EtgMultiplayerPlugin client = new EtgMultiplayerPlugin();
@@ -266,6 +303,8 @@ public partial class EtgMultiplayerPlugin {
         FormTick(host, 20.125f);
         Check(host.attempted.Count==2 && host.attempted[1][11]==3 && client.enemyFormApplied==1,
             "lost Keybullet transition was emitted immediately but not applied");
+        Check(host.attempted.Count==2 && host.attempted[1][13]!=host.attempted[0][13],
+            "form state change advances its entity sequence");
         FormTick(host, 20.875f);
         Check(host.attempted.Count==2 && !mirror.IsGone, "lost form transition does not cause per-sample retries");
         FormTick(host, 21);

@@ -33,7 +33,7 @@ $methods = @(
     (Read-Method $main 'private void HandleEnemyRemove(byte[] data)'),
     (Read-Method $main 'private void SilentRetireCompanionReplica(int id, EnemyState st, bool hadState)'),
     (Read-Method $main 'private static string EnemyGuidFromSpawnPacket(byte[] packet)'),
-    (Read-Method $world 'private byte[] BuildEnemyRemovalPacket(List<int> ids, int start, int count, ICollection<int> bossDeathIds)'),
+    (Read-Method $world 'private byte[] BuildEnemyRemovalPacket(List<int> ids, int start, int count, ICollection<int> bossDeathIds,'),
     (Read-Method $world 'private void HandleEnemyRequest(byte[] request, PeerHandle source)')
 ) -join "`n"
 $guard = [regex]::Match($main, 'if \(DeferCompanionAdmission\(actor\)\) return;\s*if \(CompanionAdmission.ActorIsCompanion\(actor\)\)\s*\{\s*companionAdmissionSuppressed\+\+;\s*return;\s*\}')
@@ -84,7 +84,7 @@ $mutations = @(
     @{Name='lose-ledger'; Before='if (silentRetiredEnemyIds.Contains(id)) return true;'; After=''; Expected='retirement idempotent after actor lost'},
     @{Name='ignore-client'; Before='if (IsClient || state == null'; After='if (state == null'; Expected='client cannot originate retirement'},
     @{Name='ignore-state-floor'; Before='(sessionStarted && state.floor != hostFloorCounter)'; After='false'; Expected='stale floor cannot retire'},
-    @{Name='unknown-flags'; Before='if (flags > 3 && flags != DeathFlagsSilentRetire) return false;'; After=''; Expected='known removal flags 5'},
+    @{Name='unknown-flags'; Before='if (flags != DeathFlagsSilentRetire'; After='if (false'; Expected='known removal flags 5'},
     @{Name='no-callsite-guard'; Before='wrapper == null || count != expected'; After='wrapper == null'; Expected='native call count drift rejected CompanionItem'},
     @{Name='repair-republishes'; Wiring=$true; Before=' && !TryRetireCompanionEnemy(id, state)'; After=''; Expected='repair before sweep cannot publish companion definition'},
     @{Name='repair-loses-flag'; Wiring=$true; Before='if (silentRetiredEnemyIds.Contains(id))'; After='if (false)'; Expected='shared builder silent flag excludes death flags'},
@@ -112,7 +112,7 @@ $wiringChecks = @(
     ($snap.IndexOf('TryRetireCompanionEnemy(kv.Key, kv.Value)') -lt $snap.IndexOf('if (a == null)')),
     ($snap.IndexOf('TryRetireCompanionEnemy(kv.Key, kv.Value)') -lt $snap.IndexOf('a.healthHaver.IsDead')),
     $main.Contains('return CompanionAdmission.IsRemovalPacket(data);'),
-    $snap.Contains('BuildEnemyRemovalPacket(removeIds, start, count, removeBossDeathIds)')
+    $snap.Contains('BuildEnemyRemovalPacket(removeIds, start, count, removeBossDeathIds,')
 )
 if ($wiringChecks -contains $false) { throw "Companion wiring failure: $run [$wiringChecks]" }
 [pscustomobject]@{result='PASS'; nativeUnityExecution=$false;

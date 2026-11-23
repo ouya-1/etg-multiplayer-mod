@@ -34,15 +34,13 @@ public sealed class GripMasterController { public bool m_isEnemy; }
 public sealed class TransformBehavior { public int m_state; }
 public sealed class KeybulletFleeBehavior { public int m_state; }
 public sealed class SpecRigidbody { public bool CollideWithOthers = true; }
+public sealed class DisplacedImageController { }
 
 public sealed partial class AIActor
 {
-    public UnityEngine.GameObject gameObject = new UnityEngine.GameObject();
     public BehaviorSpeculator behaviorSpeculator = new BehaviorSpeculator();
     public SpecRigidbody specRigidbody = new SpecRigidbody();
     public bool IsGone;
-    public int GuidReads;
-    public string EnemyGuid { get { GuidReads++; return "fixture-keybullet"; } }
 }
 
 namespace EtgMultiplayer
@@ -324,6 +322,170 @@ namespace EtgMultiplayer
             }
         }
 
+        private void CaseDisplacerFadePair()
+        {
+            hosting = true;
+            AIActor host = Actor(0, "DisplacerShader", 0.3f);
+            host.EnemyGuidValue = "45192ff6d6cb43ed8f1a874ab6bef316";
+            host.procedurallyOutlined = true;
+            host.sprite.hasOutline = true;
+            host.sprite.usesOverrideMaterial = true;
+            host.renderer.material.SetFloat("_DisplacerFade", 0.9f);
+            host.renderer.sharedMaterial.SetFloat("_DisplacerFade", 0.9f);
+            UnityEngine.Color hostShadowColor = host.ShadowObject.Sprite.color;
+            hostShadowColor.a = 0.4f;
+            host.ShadowObject.Sprite.color = hostShadowColor;
+            Register(host);
+            AIActor image = Actor(12, "DisplacerShader", 0.3f);
+            image.EnemyGuidValue = host.EnemyGuidValue;
+            image.gameObject.Component = new DisplacedImageController();
+            image.procedurallyOutlined = true;
+            image.sprite.hasOutline = true;
+            image.sprite.usesOverrideMaterial = true;
+            image.renderer.material.SetFloat("_DisplacerFade", 0.6f);
+            image.renderer.sharedMaterial.SetFloat("_DisplacerFade", 0.6f);
+            UnityEngine.Color imageShadowColor = image.ShadowObject.Sprite.color;
+            imageShadowColor.a = 0.6f;
+            image.ShadowObject.Sprite.color = imageShadowColor;
+            Register(image);
+
+            AIActor unrelated = Actor(13, "DisplacerShader", 0.3f);
+            Register(unrelated);
+
+            UnityEngine.Time.unscaledTime = 50f;
+            TickEnemyForm();
+            Check(packets.Count == 1 && packets[0][5] == 2,
+                "Displacer body and image publish independent per-entity visual state");
+            EnemyFormWire.Record imageRecord, hostRecord;
+            Check(EnemyFormWire.TryRead(packets[0], 0, out hostRecord)
+                && hostRecord.id == 0 && hostRecord.adapter == EnemyFormWire.AdapterDisplacer
+                && hostRecord.state == 153 && hostRecord.shadowAlpha == 102
+                && (hostRecord.flags & EnemyFormWire.FlagDisplacerOverrideMaterial) != 0
+                && (hostRecord.flags & EnemyFormWire.FlagDisplacerOutline) != 0,
+                "host record carries its rendered fade and shadow alpha at legal ID zero");
+            Check(EnemyFormWire.TryRead(packets[0], 1, out imageRecord)
+                && imageRecord.id == 12 && imageRecord.adapter == EnemyFormWire.AdapterDisplacer
+                && imageRecord.state == 102 && imageRecord.shadowAlpha == 153
+                && (imageRecord.flags & EnemyFormWire.FlagDisplacerOverrideMaterial) != 0
+                && (imageRecord.flags & EnemyFormWire.FlagDisplacerOutline) != 0,
+                "image record carries native shader fade, shadow alpha, material override, and outline");
+
+            EtgMultiplayerPlugin receiver = new EtgMultiplayerPlugin();
+            AIActor remoteHost = Actor(0, "DisplacerShader", 0.3f);
+            remoteHost.EnemyGuidValue = host.EnemyGuidValue;
+            remoteHost.procedurallyOutlined = true;
+            remoteHost.sprite.renderer.sharedMaterial = remoteHost.renderer.material;
+            AIActor remoteImage = Actor(12, "DisplacerShader", 0.3f);
+            remoteImage.EnemyGuidValue = host.EnemyGuidValue;
+            remoteImage.procedurallyOutlined = true;
+            remoteImage.sprite.renderer.sharedMaterial = remoteImage.renderer.material;
+            receiver.Register(remoteHost);
+            receiver.Register(remoteImage);
+            receiver.HandleEnemyForm(packets[0]);
+            Check(Near(remoteImage.renderer.material.GetFloat("_DisplacerFade"), 0.6f)
+                && remoteImage.sprite.usesOverrideMaterial && Near(remoteImage.ShadowObject.Sprite.color.a, 0.6f)
+                && remoteImage.sprite.hasOutline && receiver.enemyStates[12].displacerImage,
+                "image applies sampled shader fade, override state, shadow alpha, and outline");
+            Check(Near(remoteHost.renderer.material.GetFloat("_DisplacerFade"), 0.9f)
+                && remoteHost.sprite.usesOverrideMaterial && Near(remoteHost.ShadowObject.Sprite.color.a, 0.4f)
+                && remoteHost.sprite.hasOutline,
+                "host applies its sampled fade, shadow alpha, material override, and outline");
+
+            UnityEngine.Material recreatedOutline = new UnityEngine.Material();
+            remoteHost.sprite.renderer.sharedMaterial = recreatedOutline;
+            receiver.Deliver(hostRecord);
+            Check(recreatedOutline.ColorWrites == 1 && recreatedOutline.IsKeywordEnabled("EXCLUDE_INTERIOR")
+                && !recreatedOutline.IsKeywordEnabled("INCLUDE_INTERIOR"),
+                "a replacement Displacer outline material receives its own native style");
+
+            UnityEngine.Material priorMaterial = remoteHost.renderer.material;
+            byte staleSequence = hostRecord.seq == 1 ? (byte)255 : (byte)(hostRecord.seq - 1);
+            receiver.Deliver(new EnemyFormWire.Record { id = 0, adapter = EnemyFormWire.AdapterDisplacer,
+                state = 0, shadowAlpha = 255, flags = EnemyFormWire.FlagDisplacerOutline, seq = staleSequence });
+            Check(Near(priorMaterial.GetFloat("_DisplacerFade"), 0.9f)
+                && Near(remoteHost.ShadowObject.Sprite.color.a, 0.4f), "stale host fade cannot restore the replica early");
+
+            host.renderer.material.SetFloat("_DisplacerFade", 0.075f);
+            host.renderer.sharedMaterial.SetFloat("_DisplacerFade", 0.075f);
+            host.sprite.hasOutline = false;
+            hostShadowColor = host.ShadowObject.Sprite.color;
+            hostShadowColor.a = 0.95f;
+            host.ShadowObject.Sprite.color = hostShadowColor;
+            image.renderer.material.SetFloat("_DisplacerFade", 1.275f);
+            image.renderer.sharedMaterial.SetFloat("_DisplacerFade", 1.275f);
+            imageShadowColor = image.ShadowObject.Sprite.color;
+            imageShadowColor.a = 0.15f;
+            image.ShadowObject.Sprite.color = imageShadowColor;
+            UnityEngine.Time.unscaledTime = 50.11f;
+            TickEnemyForm();
+            Check(packets.Count == 2 && packets[1][5] == 2,
+                "per-entity updates carry the native maximum image clamp and host visual");
+            receiver.HandleEnemyForm(packets[1]);
+            Check(Near(remoteImage.renderer.material.GetFloat("_DisplacerFade"), (217f / 255f) * 1.5f)
+                && Near(remoteImage.ShadowObject.Sprite.color.a, 38f / 255f),
+                "image material and shadow preserve their separately sampled 0.85 clamp");
+            Check(Near(remoteHost.renderer.material.GetFloat("_DisplacerFade"), (13f / 255f) * 1.5f)
+                && Near(remoteHost.ShadowObject.Sprite.color.a, 242f / 255f)
+                && !remoteHost.sprite.hasOutline,
+                "host independently applies shader, shadow, and outline removal");
+
+            image.renderer.material.SetFloat("_DisplacerFade", 0f);
+            image.renderer.sharedMaterial.SetFloat("_DisplacerFade", 0f);
+            image.sprite.usesOverrideMaterial = false;
+            imageShadowColor = image.ShadowObject.Sprite.color;
+            imageShadowColor.a = 1f;
+            image.ShadowObject.Sprite.color = imageShadowColor;
+            host.renderer.material.SetFloat("_DisplacerFade", 0f);
+            host.renderer.sharedMaterial.SetFloat("_DisplacerFade", 0f);
+            host.sprite.hasOutline = true;
+            host.sprite.usesOverrideMaterial = false;
+            hostShadowColor = host.ShadowObject.Sprite.color;
+            hostShadowColor.a = 1f;
+            host.ShadowObject.Sprite.color = hostShadowColor;
+            UnityEngine.Time.unscaledTime = 50.22f;
+            TickEnemyForm();
+            Check(packets.Count == 3 && packets[2][5] == 2,
+                "native host unlink/reset is published while both enemy IDs remain registered");
+            receiver.HandleEnemyForm(packets[2]);
+            Check(Near(remoteHost.renderer.material.GetFloat("_DisplacerFade"), 0f)
+                && !remoteHost.sprite.usesOverrideMaterial && Near(remoteHost.ShadowObject.Sprite.color.a, 1f)
+                && remoteHost.sprite.hasOutline
+                && Near(remoteImage.renderer.material.GetFloat("_DisplacerFade"), 0f)
+                && !remoteImage.sprite.usesOverrideMaterial && Near(remoteImage.ShadowObject.Sprite.color.a, 1f),
+                "native host/image unlink reset restores both rendered entities");
+
+            EnemyFormWire.Record resetHost = new EnemyFormWire.Record(), resetImage = new EnemyFormWire.Record();
+            Check(EnemyFormWire.TryRead(packets[2], 0, out resetHost)
+                && EnemyFormWire.TryRead(packets[2], 1, out resetImage), "Displacer reset records remain decodable");
+            UnityEngine.Time.unscaledTime = 51.22f;
+            TickEnemyForm();
+            EnemyFormWire.Record refreshHost, refreshImage;
+            Check(packets.Count == 4 && packets[3][5] == 2
+                && EnemyFormWire.TryRead(packets[3], 0, out refreshHost)
+                && EnemyFormWire.TryRead(packets[3], 1, out refreshImage)
+                && refreshHost.seq == resetHost.seq && refreshHost.state == 0 && refreshHost.shadowAlpha == 255
+                && refreshImage.seq == resetImage.seq && refreshImage.state == 0 && refreshImage.shadowAlpha == 255,
+                "stable Displacer reset and shadow alpha are retained in the periodic refresh");
+            receiver.HandleEnemyForm(packets[3]);
+            Check(Near(remoteHost.renderer.material.GetFloat("_DisplacerFade"), 0f)
+                && Near(remoteHost.ShadowObject.Sprite.color.a, 1f)
+                && Near(remoteImage.renderer.material.GetFloat("_DisplacerFade"), 0f)
+                && Near(remoteImage.ShadowObject.Sprite.color.a, 1f),
+                "periodic Displacer refresh reapplies the terminal visual state");
+        }
+
+        private void CaseDisplacerWithoutImage()
+        {
+            hosting = true;
+            AIActor host = Actor(20, "DisplacerShader", 0.3f);
+            host.EnemyGuidValue = "45192ff6d6cb43ed8f1a874ab6bef316";
+            Register(host);
+            UnityEngine.Time.unscaledTime = 60f;
+            TickEnemyForm();
+            Check(packets.Count == 1 && packets[0][5] == 1,
+                "Displacer host without an image still publishes its own rendered state");
+        }
+
         public static int RunFormReceiveTests()
         {
             enemyFormTraceMode = 0;
@@ -344,6 +506,8 @@ namespace EtgMultiplayer
                 var presence = new EtgMultiplayerPlugin();
                 presence.Run("native form presence " + adapter, delegate { presence.CaseFormPresenceFlags(selected); });
             }
+            var displacer = new EtgMultiplayerPlugin(); displacer.Run("Displacer image fade", displacer.CaseDisplacerFadePair);
+            var noImage = new EtgMultiplayerPlugin(); noImage.Run("Displacer without image", noImage.CaseDisplacerWithoutImage);
             Console.WriteLine("Enemy form receive: " + checks + " checks, " + failures + " failures.");
             return failures == 0 ? 0 : 1;
         }

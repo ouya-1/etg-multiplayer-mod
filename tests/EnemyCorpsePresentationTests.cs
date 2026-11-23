@@ -246,6 +246,8 @@ public class HealthHaver
 public class AIActor : GameActor
 {
     public string EnemyGuid = "fixture-enemy";
+    public bool HasOverrideDodgeRollDeath;
+    public string OverrideDodgeRollDeath;
     public int nativeDeaths;
     public byte nativeDeathVariant;
     public Action DuringForceDeath;
@@ -273,6 +275,7 @@ public class AIActor : GameActor
     public GameObject PlayEffectOnActor(GameObject effect, Vector3 offset, bool attached = true)
     { GlobalSparksDoer.effects++; return effect; }
 }
+public sealed class DisplacedImageController : MonoBehaviour { }
 public class EphemeralObject { public enum EphemeralPriority { Critical, Important, Middling } }
 public class DebrisObject : MonoBehaviour
 {
@@ -349,14 +352,14 @@ namespace EtgMultiplayer
             public ushort wireId;
             public float lastPacket = -100;
             public Vector3 net;
+            public bool displacerImage;
         }
         private readonly Dictionary<int, byte> hostDeathAngles = new Dictionary<int, byte>();
         private readonly Dictionary<int, int> hostDeathCauses = new Dictionary<int, int>();
-        private readonly Dictionary<int, bool> erasedEntities = new Dictionary<int, bool>();
         private readonly List<GameObject> corpseObjects = new List<GameObject>();
         private long deathFxCorpseNoPrefab, deathFxCorpsesBuilt, deathFxNativeCorpses, deathCorpseTintApplied, deathCorpseTintMissing;
-        private long deathPolicyCorpseByRegistry, deathPolicyCorpseByPrefab, deathPolicyNoActor, bossesKilled;
-        private long deathAnglesRecorded, deathAnglesMissing, deathPolicyEraseHits, deathPolicyCorpseAuthoritative;
+        private long deathPolicyCorpseByRegistry, deathPolicyCorpseByPrefab, bossesKilled;
+        private long deathAnglesRecorded, deathAnglesMissing, deathPolicyCorpseAuthoritative;
         private long deathTintCarried, deathStatusFrozen, deathStatusBurning, deathStatusPoisoned;
         private long deathVariantFreeze, deathVariantShatter, deathVariantQuickShatter, deathVariantDissolve, deathVariantNormal;
         private long deathPublishesErased, deathPublishesCorpse;
@@ -399,7 +402,7 @@ namespace EtgMultiplayer
         private EnemyDeathDescriptor Describe(AIActor actor, bool erased = false)
         {
             if (actor != null) hostDeathAngles[actor.gameObject.GetInstanceID()] = 64;
-            if (erased) erasedEntities[7] = true;
+            if (erased) erasedEntities[7] = new ErasedEnemy { at = Time.unscaledTime };
             bool manual;
             return AssembleHostDeath(7, new EnemyState(), actor, out manual);
         }
@@ -574,6 +577,32 @@ namespace EtgMultiplayer
                 Check(Math.Abs(received.deathTint.r - descriptor.deathTint.r) <= 1f / 255f, "wire retains existing tint quantization");
             }
         }
+
+        private void EraseImageRole()
+        {
+            AIActor image = Actor();
+            image.EnemyGuid = "45192ff6d6cb43ed8f1a874ab6bef316";
+            image.gameObject.AddComponent<DisplacedImageController>();
+            enemyStates[7] = new EnemyState { actor = image, guid = image.EnemyGuid, wireId = 7 };
+            Instance = this;
+            EnemyErasePrefix(image);
+            ErasedEnemy erased;
+            Check(erasedEntities.TryGetValue(7, out erased) && erased.displacerImage,
+                "erase prefix retains the native Displacer image role");
+            UnityEngine.Object.Destroy(image.gameObject);
+            BroadcastEnemySnap();
+            byte[] descriptor = null, removal = null;
+            foreach (byte[] packet in sentPackets)
+            {
+                if (packet[4] == MsgEnemyDeath) descriptor = packet;
+                else if (packet[4] == 0x11) removal = packet;
+            }
+            Check(descriptor != null && (descriptor[13] & EnemyDeathProfiles.FlagDisplacerImage) != 0
+                && descriptor[14] == EnemyDeathProfiles.CorpseNone,
+                "erased image descriptor keeps image identity and no-corpse policy after native destruction");
+            Check(removal != null && (removal[10] & CompanionAdmission.DeathFlagsDisplacerImage) != 0,
+                "erased image removal keeps mirror role for descriptorless receivers");
+        }
         public static int Main()
         {
             foreach (string mode in new[] { "normal", "allow", "no-prefab", "falling", "stealth", "phantom", "no-allow", "erase", "unknown" })
@@ -583,6 +612,7 @@ namespace EtgMultiplayer
             Instance = new EtgMultiplayerPlugin(); Instance.Phantom();
             Instance = new EtgMultiplayerPlugin(); Instance.DirectionAndCapture();
             Instance = new EtgMultiplayerPlugin(); Instance.Wire();
+            Instance = new EtgMultiplayerPlugin(); Instance.EraseImageRole();
             Console.WriteLine("CORPSE1297 checks={0} failures={1}", checks, failures);
             return failures == 0 ? 0 : 1;
         }

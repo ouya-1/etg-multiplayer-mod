@@ -2,8 +2,12 @@
 param([string]$SourceDirectory = (Join-Path $PSScriptRoot '../src'))
 $ErrorActionPreference = 'Stop'
 $death = Get-Content -Raw -LiteralPath (Join-Path $SourceDirectory 'EtgMultiplayerDeathFx.cs')
+$mod = Get-Content -Raw -LiteralPath (Join-Path $SourceDirectory 'EtgMultiplayerMod.cs')
 $boss = Get-Content -Raw -LiteralPath (Join-Path $SourceDirectory 'EtgMultiplayerBossDeath.cs')
 $fixture = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'EnemyDeathAnimationTimingTests.cs')
+if ($mod -notmatch '(?m)^\s+if \(IsDisplacerImage\(state, a\)\) death\.flags \|= EnemyDeathProfiles\.FlagDisplacerImage;') {
+    throw 'Host death descriptor no longer carries the Displacer image role.'
+}
 function Get-ProductMethod($source, $signature) {
     $pattern = '(?ms)^        private ' + [regex]::Escape($signature) + '\(.*?^        \}'
     $match = [regex]::Match($source, $pattern)
@@ -14,6 +18,7 @@ $members = @(
     $death.Substring($death.IndexOf('private const float DeathFxLifetime'),
         $death.IndexOf('private void ReplayEnemyDeathVisuals') - $death.IndexOf('private const float DeathFxLifetime'))
     Get-ProductMethod $death 'void ReplayEnemyDeathVisuals'
+    Get-ProductMethod $death 'static bool IsDisplacerImage'
     Get-ProductMethod $death 'void PresentDeathParticles'
     Get-ProductMethod $death 'IEnumerator PlayDeathAnimationThenCorpse'
     Get-ProductMethod $boss 'IEnumerator ReplayRatBurrowDeathShowRoutine'

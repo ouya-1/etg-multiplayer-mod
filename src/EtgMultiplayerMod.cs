@@ -114,7 +114,8 @@ namespace EtgMultiplayer
         // 0.276.0 = **未部署**：玩家反馈币终态/图鉴/敌弹/开场与音乐失败缓存窄修；wire byte仍255。
         // 0.278.0 = 未部署：十一Past/Super原进度账，保Day kind1；wire255不变。
         // 0.281.0 = **未部署**：#940碎片/死亡附属记录携实际垂直力、高度及有符号launcher补偿；wire byte仍255。
-        public const string PluginVersion = "0.335.0";
+        // 0.336.0 = **未部署**：#1406 以0xD4逐实体同步Displacer shader fade、影子alpha与轮廓；wire byte仍255。
+        public const string PluginVersion = "0.336.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -783,6 +784,7 @@ namespace EtgMultiplayer
         private readonly List<int> scratchDeadIds = new List<int>();
         private readonly List<int> scratchRemoveIds = new List<int>();
         private readonly List<int> scratchBossDeathIds = new List<int>();
+        private readonly List<int> scratchDisplacerImageIds = new List<int>();
         // TickEnemySync's deferred-spawn pass runs every frame on the client; it
         // used to copy the whole pending-spawn map before looking at its first
         // four entries.
@@ -938,6 +940,7 @@ namespace EtgMultiplayer
             public NetworkEnemyReplica replica;
             public object authoredAudioLease = new object();
             public bool deathObserved;
+            public bool displacerImage;
             public Guid deathParticipant;
             public bool roomDeathRecorded;
             public string guid;
@@ -1147,7 +1150,12 @@ namespace EtgMultiplayer
         // ids are reused (a lingering entry marked a *fresh* body erased), and matching the actor
         // *reference* in the sweep never hit, because the entry the sweep holds is a different object than
         // the one the erase call arrives on.  Wire ids are assigned once and never reused.
-        private readonly Dictionary<int, float> erasedEntities = new Dictionary<int, float>();
+        private struct ErasedEnemy
+        {
+            public float at;
+            public bool displacerImage;
+        }
+        private readonly Dictionary<int, ErasedEnemy> erasedEntities = new Dictionary<int, ErasedEnemy>();
         // #205/#212：原生 `HealthHaver.FinalizeDeath` 同步跑完的死亡（没有死亡剪辑的敌人：Mouser、
         // Chicken、Snake）。`FinalizeDeath` 先触发 `OnDeath`（原生尸体在这一刻登记），紧接着
         // `Destroy(gameObject)` —— 身体在当帧末就没了，扫描只会看到一个没有 erase 记录的已销毁
@@ -2510,7 +2518,14 @@ namespace EtgMultiplayer
                     + " dead=" + (__instance.healthHaver != null && __instance.healthHaver.IsDead));
             }
             if (wireId < 0) return;
-            plugin.erasedEntities[wireId] = Time.unscaledTime;
+            EnemyState state;
+            bool displacerImage = plugin.enemyStates.TryGetValue(wireId, out state)
+                && IsDisplacerImage(state, __instance);
+            plugin.erasedEntities[wireId] = new ErasedEnemy
+            {
+                at = Time.unscaledTime,
+                displacerImage = displacerImage
+            };
         }
 
         private bool? CorpseExpectedNatively(AIActor actor)
@@ -2682,9 +2697,9 @@ namespace EtgMultiplayer
             if (erasedEntities.Count == 0) return;
             float now = Time.unscaledTime;
             List<int> stale = null;
-            foreach (KeyValuePair<int, float> kv in erasedEntities)
+            foreach (KeyValuePair<int, ErasedEnemy> kv in erasedEntities)
             {
-                if (now - kv.Value <= DeathDescriptorTtl) continue;
+                if (now - kv.Value.at <= DeathDescriptorTtl) continue;
                 if (stale == null) stale = new List<int>();
                 stale.Add(kv.Key);
             }
@@ -3906,6 +3921,7 @@ namespace EtgMultiplayer
             List<KeyValuePair<int, EnemyState>> alive = scratchAliveEnemies;
             scratchBossDeathIds.Clear();
             List<int> removeBossDeathIds = scratchBossDeathIds;
+            scratchDisplacerImageIds.Clear();
             scratchDeaths.Clear();
             List<EnemyDeathDescriptor> deaths = scratchDeaths;
             foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
@@ -3924,8 +3940,10 @@ namespace EtgMultiplayer
                     // removal with no descriptor is exactly what makes a receiver fall back to building a
                     // corpse.  The hook's record is the last evidence on this end, so the terminal
                     // descriptor is assembled here, from that record, as `CorpseNone`.
-                    if (erasedEntities.Remove(kv.Key))
+                    ErasedEnemy erased;
+                    if (erasedEntities.TryGetValue(kv.Key, out erased))
                     {
+                        erasedEntities.Remove(kv.Key);
                         deathPolicyEraseHits++;
                         deathPolicyNoActor++;
                         deathPublishesErased++;
@@ -3934,7 +3952,7 @@ namespace EtgMultiplayer
                         erasedDeath.angle = EnemyDeathProfiles.AngleUnknown;
                         erasedDeath.cause = 0;
                         erasedDeath.category = 0;
-                        erasedDeath.flags = 0;
+                        erasedDeath.flags = erased.displacerImage ? EnemyDeathProfiles.FlagDisplacerImage : (byte)0;
                         erasedDeath.corpsePolicy = EnemyDeathProfiles.CorpseNone;
                         erasedDeath.causeFlags = 0;
                         erasedDeath.variant = EnemyDeathProfiles.VariantDissolve;
@@ -3951,6 +3969,10 @@ namespace EtgMultiplayer
                         if (finalized.manual) removeBossDeathIds.Add(kv.Key);
                         finalizedDeathPublishes++;
                     }
+                    if (kv.Value.displacerImage || (deaths.Count > 0
+                        && deaths[deaths.Count - 1].id == kv.Key
+                        && (deaths[deaths.Count - 1].flags & EnemyDeathProfiles.FlagDisplacerImage) != 0))
+                        scratchDisplacerImageIds.Add(kv.Key);
                     removeIds.Add(kv.Key);
                     continue;
                 }
@@ -3978,6 +4000,7 @@ namespace EtgMultiplayer
                         if (manual) removeBossDeathIds.Add(kv.Key);
                         deaths.Add(death);
                     }
+                    if (IsDisplacerImage(kv.Value, a)) scratchDisplacerImageIds.Add(kv.Key);
                     // #94：死亡到移除之间，主机还会让尸体继续移动（`IsDead` 之后
                     // `AIActor` 仍写 `m_knockbackVelocity`，#412 量到 5.3 单位）。
                     // 快照只发 `alive`，所以客机永远收不到那一帧 —— 尸体会停在死亡瞬间。
@@ -4002,6 +4025,9 @@ namespace EtgMultiplayer
             for (int i = 0; i < scratchPrunedDeadIds.Count; i++)
             {
                 int prunedId = scratchPrunedDeadIds[i];
+                EnemyState pruned;
+                if (enemyStates.TryGetValue(prunedId, out pruned) && pruned != null && pruned.displacerImage)
+                    scratchDisplacerImageIds.Add(prunedId);
                 if (enemyStates.Remove(prunedId)) hostDeadReplicaPruned++;
                 if (!removeIds.Contains(prunedId)) removeIds.Add(prunedId);
                 BuryEnemyId(prunedId);
@@ -4062,7 +4088,8 @@ namespace EtgMultiplayer
             for (int start = 0; start < removeIds.Count; start += 255)
             {
                 int count = Math.Min(255, removeIds.Count - start);
-                byte[] removalPacket = BuildEnemyRemovalPacket(removeIds, start, count, removeBossDeathIds);
+                byte[] removalPacket = BuildEnemyRemovalPacket(removeIds, start, count, removeBossDeathIds,
+                    scratchDisplacerImageIds);
 
                 BroadcastWorldPacket(removalPacket);
                 // P3-2：登记一次有界重发（与死亡描述符同一条环的形状）。
@@ -4111,6 +4138,7 @@ namespace EtgMultiplayer
             death.cause = 0;
             death.category = 0;
             death.flags = manual ? EnemyDeathProfiles.FlagManualShow : (byte)0;
+            if (IsDisplacerImage(state, a)) death.flags |= EnemyDeathProfiles.FlagDisplacerImage;
             death.corpsePolicy = EnemyDeathProfiles.CorpseVisualOnly;
             int deathInstance = a != null && a.gameObject != null
                 ? a.gameObject.GetInstanceID() : 0;
@@ -4493,6 +4521,8 @@ namespace EtgMultiplayer
                 byte flags = data[off + 2];
                 EnemyState st;
                 bool hadState = enemyStates.TryGetValue(id, out st);
+                if (hadState && st != null && (flags & CompanionAdmission.DeathFlagsDisplacerImage) != 0)
+                    st.displacerImage = true;
                 // #94：尸体位置。主机在判死那一帧把这一具也放进快照（见 `BroadcastEnemySnap` 的
                 // dead 分支），所以 `st.net` 已经是它的最终位置；但客机的渲染位置是逐帧插值过去的，
                 // 而收包与 tick 不同步 —— 移除包一到就把 actor 销毁/交给死亡重放时，
@@ -5497,6 +5527,7 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<int, EnemyState> kv in enemyStates) kv.Value.history.Clear();
             DropAllReplicaBodyParts();
             enemyStates.Clear();
+            erasedEntities.Clear();
             // #370：终局捕获候选是楼层/会话作用域的暂存，不是历史。它只在扫描取走之前替一条已经
             // 装配好的描述符占位（同层内没被取走的由 TTL 过期，见 `PruneFinalizedHostDeaths`）；
             // 而 `nextEnemyId` 会在本方法末尾归零、id 在新楼层重新分配，捕获若跨层留下就会落到
