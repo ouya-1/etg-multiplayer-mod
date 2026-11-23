@@ -2,6 +2,8 @@
 
 ## #1423 冻结命中权威
 
+PR #1424已合入main（`4d0eae0c`），#1423按源码口径关闭；实机未验，父总表保持开放。
+
 基线 `9312bafc`，源码候选compat339/wire255，修复PR #1424。开放Issue40张、PR0张已核，独立发现的寒45命中缺口见后续审查。本项把实际GameActorFreezeEffect调用及原生配置来源、FreezeAmount、partialAmount附入现有命中事务；不重掷概率，不把冻结抗性/积累规则改写成手工公式。普通Projectile伤害路径只在非致死时施加；BasicBeamController原生在伤害/OnHitEnemy之后施加冻结，即使本次致死也会调用，按独立action保留其语义。冻结与Devolver共同出现时保存实际调用顺序。
 
 普通碰撞、无外层碰撞的Projectile.HandleDamage（如钻头路径）及有冻结配置/被动来源的beam建立作用域；无此能力的beam不额外分配等待列表。0x2C类型沿32B命中头，后接20B动作（退化或冻结，来源地址及实际积冻参数）；即时/延期、重试与ACK继续既有0x20机制。来源表按PickupObjectDatabase及现有gun module/variant助手解析普通/蓄力/最终弹、alternate/final volley、弹丸/beam协同、BulletStatusEffectItem、ChaosBulletsItem和Clear IounStone。接收时复制真实配置并仅改FreezeAmount，保留晶体、爆裂和头顶资源引用，不修改共享模板或先前活动效果。
@@ -18,7 +20,7 @@
 
 该只读核验还找到Lawgiver184最终volley的模块1/普通variant2冰爆炸：ExplosiveModifier的FreezeAmount101、duration12，六类表未登记且无法按配置匹配。它属于票面排除的独立爆炸来源；另一子代理核到Exploder协程等待后才施加，普通冰爆炸无命中scope且延迟时外层scope已退，因此是既有爆炸上行缺口，不是本修复吞掉效果，不计入已覆盖。原始轻量交接保留在TEMP `issue1423-freeze-resources-agent5-4f0067a90fa94adbbaadafbc3bb24755`，不拷贝游戏资源；爆炸链另行审查。
 
-资源整合后与派生销毁补修后均完整557源、63PNG、18引用编译0错误101警告，准入30/0、角标42/0、opcode219/219及策略reasons=0。相邻Devolver152/0、Punchout25/0、Sword31/0均由实现者与主线程各运行一次；实现者fake-zero-damage负控152项4失败。旧命中夹具明确排除新冻结分支并由定向suite负责；其余旧runner只补依赖，未重跑则不记通过。当前进度：已勾 3/3（本轮 +3），仅源码/离线判据；PR #1424待合入，实机未验。
+资源整合后与派生销毁补修后均完整557源、63PNG、18引用编译0错误101警告，准入30/0、角标42/0、opcode219/219及策略reasons=0。相邻Devolver152/0、Punchout25/0、Sword31/0均由实现者与主线程各运行一次；实现者fake-zero-damage负控152项4失败。旧命中夹具明确排除新冻结分支并由定向suite负责；其余旧runner只补依赖，未重跑则不记通过。当前进度：已勾 3/3（本轮 +3），仅源码/离线判据；PR #1424已合入，实机未验。
 
 本轮行为/资源/产品及相邻输出在独占TEMP目录，生成源码/exe/DLL已清、仅留结果。最初资源目录`etgm-freeze-resources-20261123`的Git链接所指工作区配置实际指向`8781/multiplayer_mod`，停止使用并保留原稿，不改旧Git配置；合法v2工作区的提交才被整合。旧API临时目录及freeze-native-rg.txt先前清理受策略拒绝，保持BLOCKED、不换方式重删。其它旧失败/清理BLOCKED保留。不运行实机、不用WINDOW，N/T不适用，未部署发行。
 
@@ -116,6 +118,9 @@ Wiki 分类目录克隆于 `%TEMP%\etg-enemy-wiki-audit-20261122`，本地核到
 
 ## 后续审查
 
+- 下一窄修为Gun539普通命中的眩晕上行：真实0秒蓄力弹伤害12、概率0.3、时长3秒；客机现有EnemyStunPrefix只跳过副本，主机没有该动作，#456历史只验主机星环下行。拟在Projectile.HandleDamage和BasicBeamController真实Stun调用点捕获duration/createVFX，沿命中有序动作执行主机原生Stun，保留普通非致死门、beam致死后实际调用、抗性/无敌/中断与Max计时；未实现/未开票时不计验收。
+- 其它已定位的后续子范围：Ice_Gun130及Lawgiver184爆炸协程冻结未上行（#1104只含直接伤害）；远端blank以user=null重放，护符状态与击退强化未执行（#1122只修ACK）；狼扑击5点Wolf伤害/减益、升级蓝色Guon15点空来源伤害在客机无上行，主机归属unknown。来源与现役边界已静核，未当实机结果或全族覆盖，不先开没有修复PR的票。
+- Item295实际燃烧效果只留客机副本，主机不推进DOT；主机原生毒伤后续tick也缺施加者归属，需保存实际运行效果因果，不能把所有poison硬归slot0。Devolver独立poof与旧体销毁音频另需终态消费；#214/#372既有登记与旧捕获证据不等于该擦除链已验，不改写旧证据。
 - 客机投射物状态命中的上行缺口已由源码与实际资源独立确认：Gun223「寒45」普通弹伤害6、AppliesFreeze=1/概率1、FreezeAmount=30积累，命中100HP且无效果抗性的GunNut后，客机原生ApplyEffect只作用于副本，0x20未携效果；主机仅扣血、不增加冻结积累。副本AIActor被禁用又不推进EffectTick。0x8B及#434/#432/#537/#456均为下行表现，#456票面明确不含玩法命中传输。冻结枪弹/beam修复见#1423首节；毒/火/魅惑/奶酪/眩晕和爆炸/blank/同伴等独立入口继续审查，不以冻结一票代全量。
 - 冻结配置是内嵌普通C# class，ResourceCache不能按对象查询；实际寒45/Condenser/Chaos的FreezeAmount分别30/33/150，排除固定模板。#1423已按真实来源和动态积冻量编码，不发送Unity实例ID；实际资源地址的独立核验结果与执行边界见首节。
 - `DevolverModifier.HandleHitEnemy` 权威缺口曾在 `967445bc` 独立定因，现已#1420/PR1421合入；主机主动Transmogrify的旧#213验收不能证明当时客机请求已覆盖。其它变形来源与独立表现仍在范围内，当前状态见本专题首节。
