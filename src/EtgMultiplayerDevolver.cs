@@ -47,9 +47,21 @@ namespace EtgMultiplayer
         {
             if (!IsClient || !sessionStarted || settlementPending || settlementFinalized
                 || CheckpointLocalBlocked || projectile == null
-                || projectile.Owner != GameManager.Instance.PrimaryPlayer
-                || (!beam && projectile.GetComponent<DevolverModifier>() == null && !projectile.AppliesFreeze
-                    && !projectile.statusEffectsToApply.Exists(effect => effect is GameActorFreezeEffect))) return null;
+                || projectile.Owner != GameManager.Instance.PrimaryPlayer) return null;
+            bool capture = projectile.GetComponent<DevolverModifier>() != null || projectile.AppliesFreeze
+                || projectile.statusEffectsToApply.Exists(effect => effect is GameActorFreezeEffect);
+            if (!capture && beam)
+                foreach (PassiveItem item in GameManager.Instance.PrimaryPlayer.passiveItems)
+                {
+                    BulletStatusEffectItem status = item as BulletStatusEffectItem;
+                    ChaosBulletsItem chaos = item as ChaosBulletsItem;
+                    if ((status != null && status.AppliesFreeze) || (chaos != null && chaos.FreezeModifierWeight > 0f))
+                    {
+                        capture = true;
+                        break;
+                    }
+                }
+            if (!capture) return null;
             DevolverScope scope = new DevolverScope { projectile = projectile, beam = beam, previous = devolverScope };
             devolverScope = scope;
             return scope;
