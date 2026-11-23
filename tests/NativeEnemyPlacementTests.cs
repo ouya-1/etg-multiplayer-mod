@@ -27,7 +27,12 @@ namespace UnityEngine
         { foreach (Component component in components) if (component is T) return component as T; return null; }
         public void Add(Component component) { component.transform = this; components.Add(component); }
     }
-    public class Component { public Transform transform; }
+    public class Component
+    {
+        public Transform transform;
+        public T GetComponent<T>() where T : class
+        { return transform == null ? null : transform.GetComponent<T>(); }
+    }
     public class MonoBehaviour : Component
     {
         public bool enabled = true;
@@ -36,7 +41,23 @@ namespace UnityEngine
     public class Renderer : MonoBehaviour { }
     public static class Time { public static float unscaledTime; }
 }
-namespace Dungeonator { public class RoomHandler { } }
+namespace Dungeonator
+{
+    public class RoomHandler
+    {
+        public bool EverHadEnemies;
+        public readonly List<AIActor> activeEnemies = new List<AIActor>();
+        public readonly List<AIActor> autoAimTargets = new List<AIActor>();
+        public readonly List<AIActor> registeredEvents = new List<AIActor>();
+        public void RegisterEnemy(AIActor enemy)
+        {
+            EverHadEnemies = true;
+            activeEnemies.Add(enemy);
+            autoAimTargets.Add(enemy);
+            registeredEvents.Add(enemy);
+        }
+    }
+}
 namespace HarmonyLib
 {
     public static class AccessTools
@@ -76,6 +97,8 @@ namespace EtgMultiplayer
 }
 // Native shape (decompiled/WallMimicController.cs:262-299): the hideout cell comes from
 // transform.position, the facing probe reads Dungeon.data and the indexer has no bounds check.
+public class AIActor : MonoBehaviour { }
+public class NetworkEnemyReplica : MonoBehaviour { }
 public class WallMimicController : MonoBehaviour
 {
     public const int Width = 64, Height = 64;
@@ -109,6 +132,11 @@ public static class NativeEnemyPlacementTests
         try { if (mimic != null) mimic.ConfigureOnPlacement(new Dungeonator.RoomHandler()); }
         catch (Exception error) { thrown = error; }
         return EtgMultiplayerPlugin.QuarantinedPlacementFinalizer(thrown, state);
+    }
+
+    private static void Register(Dungeonator.RoomHandler room, AIActor enemy)
+    {
+        if (EtgMultiplayerPlugin.QuarantinedEnemyRegisterPrefix(room, enemy)) room.RegisterEnemy(enemy);
     }
 
     // exiles < 0: no quarantine at all (host/native actor).
@@ -163,6 +191,27 @@ public static class NativeEnemyPlacementTests
 
         Check(Place(null) == null, "null original unchanged");
 
+        Dungeonator.RoomHandler room = new Dungeonator.RoomHandler();
+        Transform exiledRoot = new Transform();
+        AIActor exiledEnemy = new AIActor();
+        exiledRoot.Add(exiledEnemy);
+        exiledRoot.Add(new NativeEnemyQuarantine());
+        Register(room, exiledEnemy);
+        Check(room.EverHadEnemies, "quarantined spawn retains the room history bit");
+        Check(room.activeEnemies.Count == 0, "quarantined local actor is not an active room enemy");
+        Check(room.autoAimTargets.Count == 0, "quarantined local actor is not an auto-aim target");
+        Check(room.registeredEvents.Count == 0, "quarantined local actor emits no room registration event");
+
+        Transform replicaRoot = new Transform();
+        AIActor replica = new AIActor();
+        replicaRoot.Add(replica);
+        replicaRoot.Add(new NetworkEnemyReplica());
+        Register(room, replica);
+        Check(room.activeEnemies.Count == 1 && room.activeEnemies[0] == replica,
+            "network replica without native quarantine retains room registration");
+        Check(room.autoAimTargets.Count == 1 && room.registeredEvents.Count == 1,
+            "ordinary room registration side effects remain");
+
         EtgMultiplayerPlugin.Instance = new EtgMultiplayerPlugin();
         mimic = Spawn(real, 1, out quarantine);
         Place(mimic);
@@ -173,9 +222,11 @@ public static class NativeEnemyPlacementTests
             "each quarantined placement leaves one native evidence line");
 
         List<string> patches = EtgMultiplayerPlugin.Install();
-        Check(patches.Count == 1 && patches[0] == "WallMimicController.ConfigureOnPlacement"
+        Check(patches.Count == 2 && patches[0] == "WallMimicController.ConfigureOnPlacement"
             + " prefix=QuarantinedPlacementPrefix finalizer=QuarantinedPlacementFinalizer",
             "hook installed on native wall mimic placement with prefix and finalizer");
+        Check(patches.Count > 1 && patches[1] == "RoomHandler.RegisterEnemy prefix=QuarantinedEnemyRegisterPrefix finalizer=-",
+            "quarantine registration hook installed at the native room boundary");
 
         Console.WriteLine("NATIVE-PLACEMENT checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
