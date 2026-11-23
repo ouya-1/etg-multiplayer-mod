@@ -10,9 +10,13 @@
 
 图标以0x80采样实际effect/runtime成对条目及仍存活的Overhead实例，不按通用identifier猜测；客机取真实狼资源，初始按原生Boss/普通布局，后续按hitbox顶点量化或transform跟随，IsGone只隐藏，清位/退休销毁，不ApplyEffect。原生死亡可留下effect条目但销毁图标，正常死亡由既有终态Drop清客户端对象，不能声称死体必发一次零位。
 
-原生End/AIActorDebuffEffect及SetHealthMaximum最小13/0，扩展目标重读、即时/延期重复事务、主机归属59/0，主树独跑通过。目标切换由合成协同回调驱动，证明End重读而非真实死亡回调；血量基础算术、无修饰最大值、动画与行为基类仍为模型，自然Speculator结束/中断及生命下行未验。首最小运行0/1空引用、首扩展55/4异常保留，修后另记；不拿异常当负控。LifeOrb实际ACK链31/0含8个Wolf标志/致死组合，保0x10抑制，不代Wolf生产端验收。
+源码/离线最终证据：候选346已合最新main至`fc0550e5`；完整构建563源/63 PNG/18 refs，0错50警。原生资源参数（距离2/蓄力0.25/飞跃0.3/lead1/bark/attack，减益5秒、速度/生命0.5、AffectsPlayers=false）进入提取原生路径；BehaviorSpeculator自然完成/Interrupt→End、目标/Owner重读、直接/延期/重复/致死/无敌/无协同，**153/0**。ACK仍为直接5/95，最终47.5/50、二次扑击42.5/50、刷新到期85/100及速度回调撤销由原生命通道验证。
 
-相邻Devolver152/旧爆炸24/Sword31通过，early-send负控120/44；首Devolver缺Wolf常量/Install/Hold的7条CS0103编译失败未执行，补依赖后另记。另一T3code会话#1446/PR1448清理已正常合入候选，集成561源/63PNG/18引用0错59警；其#1447诊断计数器独立进行，后续合并前重新fetch查冲突。独立核心/资源静核接受，完整生命周期与图标suite仍在实现。当前进度：已勾 0/3（本轮 +0），未实机、未用WINDOW，N/T不适用，未部署发行；旧失败/清理BLOCKED保留。
+状态图标独立采样/收发/延期/退休/跟随/隐藏/销毁及原生Apply/Remove片段**54/0**；真实资源解析按既有492/GUID和本地资源模型，Unity运行时/资产/像素仍未验。LifeOrb ACK31/0；Freeze219/0、Stun272/0、ExplosionFreeze268/0、Blank218/0、HealthFire339/0；状态序列600/0、快照36/0、颜色24/0、状态回归57/0、位置38/0、配对38/0、Stun VFX48/0、Green Fire32/0。独核接受三项验收；候选PR待合，源码/离线、不部署不发行。
+
+共8项Wolf负控在完整runner版本逐一触发指定失败；Status定向变异含效应列表错配、Unity-null、遗漏pending/sequence/terminal Drop均触发失败。早期失败保留：最初编译10错（桩重复成员/缺动画成员），最小跑0/1（测试prefab未建AttackBehaviors），split首跑55/4（ACK偏移读错及延期只drain一项）；相邻status首编译缺debuffVfx/transform等桩和依赖，现已修复并复跑。真实死亡回调、HealthHaver伤害数值实现、完整Unity特效生命周期/物理/像素仍是边界；不将窗口配对用于此票，N/T不适用。当前进度：已勾3/3（本轮 +3），实机未验；保留旧失败/清理BLOCKED。
+
+下一缺口Blue Guon升级270：真实upgrade prefab的shot反击15/3秒；普通270 prefab不启用（10/3秒的IDOLHANDS orbital是另一来源），协同357需270及158/286/69之一。原生由Owner的碰撞弹击中orbital、Owner.CurrentRoom内CenterPosition半径100且只查actor/HealthHaver；缺副本时必须保原资格、冷却与Owner伤害归属。实现/Issue/修复PR尚未开始，避免扩大为全Orbital改写。
 
 ## #1441 同伴共同选敌输入
 
