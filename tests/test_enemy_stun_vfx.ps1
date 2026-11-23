@@ -1,5 +1,6 @@
 param(
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
+    [string]$SourceDirectory = '',
     [string]$BaselineRevision = '',
     [ValidateSet('', 'omit-removal-ring-drop', 'timer-instead-of-object', 'omit-client-stun-prefix')][string]$Mutation = '',
     [switch]$ExpectRegression
@@ -8,9 +9,14 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
+if (-not $SourceDirectory) { $SourceDirectory = Join-Path $project 'src' }
+$SourceDirectory = [IO.Path]::GetFullPath($SourceDirectory)
+$sourceProject = Split-Path -Parent $SourceDirectory
+$sourceHead = if ($BaselineRevision) { $BaselineRevision } else { (& git -C $sourceProject rev-parse HEAD) }
 $temp = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
 $output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
-if (-not $output.StartsWith($temp + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Output must be under TEMP' }
+if (-not [IO.Path]::IsPathFullyQualified($OutputDirectory) -or
+    -not $output.StartsWith($temp + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Output must be absolute and under TEMP' }
 if (Test-Path -LiteralPath $output) { throw 'Fresh output required' }
 function Assert-OutputPath {
     $ancestor = $output
@@ -41,10 +47,10 @@ try {
     $sources = @{}
     foreach ($file in @('EtgMultiplayerEnemyStatus.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerMod.cs')) {
         $sources[$file] = if ($BaselineRevision) {
-            $text = & git -C $project show ($BaselineRevision + ':src/' + $file)
+            $text = & git -C $sourceProject show ($BaselineRevision + ':src/' + $file)
             if ($LASTEXITCODE -ne 0) { throw "Cannot read baseline source: $file" }
             $text -join "`n"
-        } else { [IO.File]::ReadAllText((Join-Path $project ('src\' + $file))) }
+        } else { [IO.File]::ReadAllText((Join-Path $SourceDirectory $file)) }
     }
     $source = $sources['EtgMultiplayerMod.cs']
     if ($Mutation) {
@@ -121,10 +127,11 @@ try {
     $summary = [regex]::Match(($testOutput -join "`n"), 'ENEMY_STUN_VFX_STATIC_CLR checks=(\d+) failures=(\d+) native=false')
     [ordered]@{
         issue = 456
-        sourceHead = $(if ($BaselineRevision) { $BaselineRevision } else { (& git -C $project rev-parse HEAD) })
+        sourceHead = $sourceHead
+        sourceDirectory = $SourceDirectory
         sourceMode = $(if ($BaselineRevision) { 'COMMITTED_BASELINE' } else { 'CURRENT_WORKTREE_FILES' })
         scope = 'FULL_STATUS_PROTOCOL_AND_RELIABLE_STREAM_WITH_MOD_REMOVAL_SILENT_RETIRE_LOOKUP_CLIENT_PROPERTY_AND_STATUS_ADMISSION_BRANCH'
-        excludedScope = 'STUN_HIT_AUTHORITY_AND_KIND3_ACTIONS; FREEZE_HITS; NATIVE_STUN_GAMEPLAY; PIXEL_DEPTH_AND_OUTLINE_RENDERING'
+        excludedScope = 'STUN_HIT_AUTHORITY_AND_KIND3_ACTIONS; FREEZE_HITS; NATIVE_STUN_GAMEPLAY; PIXEL_DEPTH_AND_OUTLINE_RENDERING; WOLF_EFFECTS_EMPTY_AND_RESOURCE_LOOKUP_THROWS'
         modeledBoundaries = @('UNITY_OBJECTS_AND_SPRITES', 'GAMEACTOR_EFFECT_PLACEMENT', 'SPECULATOR_STUN', 'SPAWN_POOL', 'HARMONY_PREFIX_DISPATCH', 'TRANSPORT_SEND', 'DEATH_REPLAY_AND_CORPSE_GRACE_AND_OTHER_TERMINAL_EFFECTS')
         native = $false
         window = 'NOT_USED'

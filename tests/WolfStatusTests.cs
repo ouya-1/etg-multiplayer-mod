@@ -4,8 +4,6 @@ using UnityEngine;
 
 public partial class GameActor
 {
-    protected readonly List<GameActorEffect> m_activeEffects = new List<GameActorEffect>();
-    protected readonly List<RuntimeGameActorEffectData> m_activeEffectData = new List<RuntimeGameActorEffectData>();
     public bool ImmuneToAllEffects;
     public float GetResistanceForEffectType(EffectResistanceType type) { return 0f; }
     public RuntimeGameActorEffectData RuntimeAt(int index) { return m_activeEffectData[index]; }
@@ -36,15 +34,12 @@ public partial class GameActorEffect
     public void OnEffectRemoved(GameActor actor, RuntimeGameActorEffectData data) { removed++; }
     public void OnDarkSoulsAccumulate(GameActor actor, RuntimeGameActorEffectData data, float partial, Projectile source) { }
 }
-public sealed class RuntimeGameActorEffectData
+public sealed partial class RuntimeGameActorEffectData
 {
     public GameActor actor;
     public float elapsed;
-    public tk2dBaseSprite instanceOverheadVFX;
 }
 public sealed class GameActorCharmEffect : GameActorEffect { }
-public sealed class AIActorDebuffEffect : GameActorEffect { }
-public sealed class CompanionItem { public string CompanionGuid; }
 public class AttackBehaviorBase { }
 public sealed class WolfCompanionAttackBehavior : AttackBehaviorBase { public AIActorDebuffEffect EnemyDebuff; }
 public sealed partial class BehaviorSpeculator

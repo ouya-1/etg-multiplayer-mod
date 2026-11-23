@@ -44,6 +44,10 @@ public struct Vector3
     { x = horizontal; y = vertical; z = depth; }
     public static Vector3 zero { get { return new Vector3(); } }
     public Vector3 WithY(float value) { return new Vector3(x, value, z); }
+    public Vector3 Quantize(float step)
+    { return new Vector3((float)Math.Round(x / step) * step, (float)Math.Round(y / step) * step, (float)Math.Round(z / step) * step); }
+    public static Vector3 operator +(Vector3 first, Vector3 second)
+    { return new Vector3(first.x + second.x, first.y + second.y, first.z + second.z); }
 }
 
 public static class Mathf
@@ -69,6 +73,7 @@ public class Material
 public class Renderer
 {
     public Material material = new Material();
+    public bool enabled = true;
 }
 
 public struct Bounds
@@ -78,6 +83,7 @@ public struct Bounds
 
 public class tk2dBaseSprite
 {
+    public GameObject gameObject;
     public Renderer renderer = new Renderer();
     public Vector2 WorldCenter, WorldTopCenter;
     public float HeightOffGround;
@@ -131,6 +137,7 @@ public class PixelCollider
     public Vector2 UnitBottomLeft = new Vector2(-1, -1);
     public Vector2 UnitTopRight = new Vector2(1, 1);
     public Vector2 UnitDimensions = new Vector2(2, 2);
+    public Vector2 UnitTopCenter { get { return new Vector2((UnitBottomLeft.x + UnitTopRight.x) / 2f, UnitTopRight.y); } }
 }
 
 public class SpeculativeRigidbody
@@ -142,6 +149,9 @@ public class SpeculativeRigidbody
 
 public class GameActor
 {
+    protected readonly List<GameActorEffect> m_activeEffects = new List<GameActorEffect>();
+    protected readonly List<RuntimeGameActorEffectData> m_activeEffectData = new List<RuntimeGameActorEffectData>();
+    public bool IsGone;
     public Color CurrentOverrideColor = new Color(0, 1, .05f, 1);
     public readonly List<string> m_overrideColorSources = new List<string>();
     public readonly Dictionary<string, GameActorEffect> effects = new Dictionary<string, GameActorEffect>();
@@ -155,6 +165,7 @@ public class GameActor
 
 public class AIActor : GameActor
 {
+    public HealthHaver healthHaver = new HealthHaver();
     public Transform transform = new Transform();
     public tk2dBaseSprite sprite = new tk2dBaseSprite();
     public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
@@ -174,6 +185,10 @@ public class GameActorEffect
     public GameObject OverheadVFX;
     public bool PlaysVFXOnActor;
 }
+public sealed class HealthHaver { public bool IsBoss; }
+public sealed class RuntimeGameActorEffectData { public tk2dBaseSprite instanceOverheadVFX; }
+public sealed class AIActorDebuffEffect : GameActorEffect { }
+public sealed class CompanionItem { public string CompanionGuid; }
 
 public class GameActorFireEffect : GameActorEffect
 {
@@ -234,6 +249,8 @@ public static class GlobalSparksDoer
 
 public partial class EtgMultiplayerPlugin
 {
+    private static AIActorDebuffEffect ResolveWolfDebuff(Guid guid)
+    { throw new InvalidOperationException("Wolf resource is outside the green fire fixture"); }
     private class EnemyState { public AIActor actor; }
     private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
     private readonly Dictionary<int, EnemyStatusVfx> enemyStatusVfxByEntity = new Dictionary<int, EnemyStatusVfx>();

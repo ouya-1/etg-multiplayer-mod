@@ -104,7 +104,6 @@ try {
     $fixture = $fixture.Replace('public static bool operator ==(Object left, Object right)', 'public static implicit operator bool(Object value) { return value != null; } public static bool operator ==(Object left, Object right)')
     $fixture = $fixture.Replace('public static float Abs(float value)', 'public static float Max(float first, float second) { return Math.Max(first, second); } public static float Abs(float value)')
     $fixture = $fixture.Replace('public static object GetById(int id) { throw new InvalidOperationException("Green-fire resource is outside the stun fixture"); }', '')
-    $fixture = $fixture.Replace('public static Vector2 Quantize(this Vector2 value, float step)', 'public static Vector3 Quantize(this Vector3 value, float step) { return new Vector3((float)Math.Round(value.x / step) * step, (float)Math.Round(value.y / step) * step, (float)Math.Round(value.z / step) * step); } public static Vector2 Quantize(this Vector2 value, float step)')
     $compileSources.Add((Write-Generated 'ExistingStunFixture.cs' $fixture))
     $native = [IO.File]::ReadAllText((Join-Path $DecompiledDirectory 'GameActor.cs'))
     $nativePieces = [Collections.Generic.List[string]]::new()
@@ -124,7 +123,7 @@ try {
     $executable = Join-Path $output 'WolfStatusTests.exe'
     $generated.Add($executable)
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-    $compileOutput = @(& $compiler -nologo -noconfig -r:System.dll -r:System.Core.dll -utf8output -codepage:65001 -langversion:5 -main:WolfStatusRunner "-out:$executable" @compileSources 2>&1)
+    $compileOutput = @(& $compiler -nologo -noconfig -r:System.dll -r:System.Core.dll -define:WOLF_STATUS_FIXTURE -utf8output -codepage:65001 -langversion:5 -main:WolfStatusRunner "-out:$executable" @compileSources 2>&1)
     $compileExit = $LASTEXITCODE
     $compileOutput | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8NoBOM
     if ($compileExit -ne 0) { $compileOutput | Write-Output; throw 'WOLF_STATUS_COMPILE_FAILED' }
