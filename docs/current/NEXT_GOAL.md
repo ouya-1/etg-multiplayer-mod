@@ -4,11 +4,11 @@
 
 [流程复审](level-flow-review-20261121.md)：PR1371/1373/1375已合；鼠锁/Coop/教程缺证，旧FAIL/BLOCKED保，实机未验。
 
-当前[敌人同步复审](enemy-sync-audit-20261122.md)：#1420/1423/1426及#1429/PR1430已合关；爆炸冻结3/3、268项过、compat341。接续护符/毒火；同伴/变形音画仍缺。全量未完、实机未验。
+当前[敌人同步复审](enemy-sync-audit-20261122.md)：#1420/1423/1426/1429已合关。#1432空响护符3/3、97项过，PR1433待合、compat342。Gold伤害范围/毒火/同伴/变形音画仍缺，全量未完、实机未验。
 
 [玩家反馈](player-eight-feedback-audit-20261121.md)八票已PR1356及此前PR合关，compat332；协同箱2/3，549源/836项离线过。丢弃未定因，旧失败/清理BLOCKED保，实机未验。
 
-**v0.336.0已发**：#1408/PR1409，Release15/tag`v0.336.0`；[说明](RELEASE-v0.336.0.md)、[证据](evidence-release336-20261123/verification.md)。实机未验，正式271不变，旧失败/清理BLOCKED保。本轮源码compat341，未发行部署。
+**v0.336.0已发**：#1408/PR1409，Release15/tag`v0.336.0`；[说明](RELEASE-v0.336.0.md)、[证据](evidence-release336-20261123/verification.md)。实机未验，正式271不变，旧失败/清理BLOCKED保。本轮源码compat342，未发行部署。
 
 接续：[近战复审](melee-audit-20261120.md)两批八票已合关，真实ActorName的Boss倍率反例已PR1338补修再关#1329；65刀圈、539尸体弹、Owner/Agunim仍缺，旧FAIL/清理BLOCKED保。PR1328保。[敌怪三轮](enemy-animation-review-r3-20261120.md)PR1321已合，#1312保2/3；#21/#389暂缓。[敌人同步总审](issue-displacer-image-fade-20261123.md)：#1406淡化已PR1407合、随336发；无实机、清理BLOCKED，全量审查续。
 

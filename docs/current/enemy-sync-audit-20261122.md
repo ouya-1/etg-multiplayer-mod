@@ -1,5 +1,25 @@
 # 敌人同步全量复审（2026-11-22）
 
+## #1432 空响护符附加效果与能力列表
+
+基线`e77ffc98`，候选compat342/wire255。40开放Issue/0PR/3里程碑及#1122正文/全部评论已核；旧票仅ACK编号，不含真实空响效果。原user=null主机重放不调用护符AdditionalEffects，profile只记录最大force/stun；列表去重并限4条。现保实际份数/顺序、按每件原生倍率连乘，解析出的BlankModificationItem逐份调用原生私有方法，再执行唯一TriggerSilencer。最小52B布局与空relay保留，请求按count延长，byte255最多1056B，既有payload比较涵盖第五以后ID。
+
+实际PickupDB及普通掉落表确认六件321/322/325/342/343/344均可获取，无4件上限；全部RegainAmmoFraction0、Reflectfalse，不为闲置字段新增null库存防护。322 force5/stun3，344冻概率0.5/积冻105/10秒/stun1，325火毒冻各独立0.5，342毒0.5半径30，343火0.5，其它效果半径25、stun1；321启用额外伤害50。新调用保中心房间ActiveEnemyType.All及各item的BlankDamageRadius，不能误用清弹半径或旧spec.damageRadius。
+
+host实际TriggerSilencer(user=PrimaryPlayer)与远端ExecuteHostBlank分别在同步阶段保持slot0/请求slot及Freeze首次实例归属，finally恢复；不以4秒环境窗口代解冻归属。首版曾按“客机ForceBlank会向副本施加状态”增加额外ApplyEffect调用边拦截；回读真实房间选择发现网络复制体不ConfigureOnPlacement且AIActor禁用，不进入房间活动表，隔离原生体也已由#1382排除，因此删除这段无普通路径证据的拦截，不用人工列表夹具制造防护需求。保旧基础/额外伤害路径，仅确认本票不重复施加，尚不声称Gold321的旧外圈基础伤害语义等于原生；该旧缺口继续独核。
+
+初稿、删冗余拦截及恢复旧额外伤害replay边界后均558源/63PNG/18引用编译0错误101警告；准入30/0、角标42/0、opcode219/219。能力profile两方23/0，四负控每项23检查：四槽12失败、倍率取max1、去重7、只解析首项11，主线程独立复现去重23/7。原生对象/库存为CLR边界，实际六资源另核。ACK11/0、旧caller/lifecycle97/0、reconnect19/0两方过，旧local/hash入口未运行，不记完整identity suite通过。
+
+profile首轮生成源码漏using UnityEngine导致Mathf编译失败，未执行断言；reconnect首轮缺ResetRatMazeRecoveryBaseline一条CS0103，未执行，补依赖后另记通过。原生护符夹具首轮提取EnemyStunPrefix错误退出未编译，后一次7条ProtocolRevision/EnemyIdForActor缺依赖编译失败；修后真实322/344的ForceBlank→请求→延期→native效果→ACK基础32/0，扩展78/0后继续补边界，主线程最新97/0。
+
+变长wire套件实际执行Collect/Resolve/Build/Write/Read/IsComplete分支及可靠ledger、重试、ACK与relay；22/0两方通过，最大count255=1056B、重复ID/六ID、固定revision而第五/六ID改变冲突、丢ACK完整重试与ownEcho均覆盖。四负控22检查：只比较前四ID4失败、旧固定长度14、重复份数丢失2、重试截断2；主线程独立复现尾部比较22/4。首轮漏blanksBroadcastReceived一条CS0103未执行，补真实成员后通过。此suite效果为记录端点，不代原生效果验收。
+
+原生效果suite执行完整Silencer Trigger/AdditionalEffects与PlayerController.ForceBlank、Exploder径向伤害/击退/几何方法，实际Harmony开放委托与生产空响事务；profile使用实际ID对应合成配置。两份322得到25倍率且按距离只击退一次，344概率成功/等于0.5/未命中与重试不重掷，两个房间/25与30半径、不同效果原引用/顺序、null原生user不借host被动、基础10及旧额外50各一次、host/remote自然解冻与Stun自焚归属均执行。完整97/0两方通过；五负控每项97检查：漏附加调用35失败、漏force3、旧解冻归属2、新remote/host来源入口4、重复执行7。主线程独立复现漏附加、旧归属及新入口三项。首次重复效果负控锚点匹配request/relay两处而编译前退出，改成先提取HandleBlankUsed再变异后97/7，旧失败保留；无非预期正例运行失败。冻结219/0、眩晕272/0主线程相邻通过。
+
+房间表/对象/Health扣血、物理位移、VFX与HandleSilence显示协程为明确边界，客机不登记网络体是生产静核及夹具条件而非真实注册调度执行。live activeEnemies原生正序循环保留，Stun死亡移除导致下一项跳过是原版语义；Health模型未真实执行房间注销，不能冒称验证了这条跳项。Gold321旧外圈差异已独核确认：完整位于7外25内时原生60而旧remote50，本票保原旧damage路径，不宣称它已修。没有游戏/Unity/Steam或像素验收。
+
+当前进度：已勾 3/3（本轮 +3），真实效果/事务、变长列表、负控与有限测试独核均接受，修复PR #1433待合入。已有scope嵌套被动空响按实际user取来源，保存/恢复成立，不把外层remote原因误当内层host原生施加者。测试/编译生成源码、exe/DLL已清，只留独占TEMP日志结果，主线程完整结果`etgm-blank-native-expanded-main-f0615c10fdbb4676b49ffb89dfd9049f`。未实机、未用WINDOW，N/T不适用，未部署发行，旧失败/缺证与清理BLOCKED保留。反射/特殊blank回调、Gold旧伤害范围、毒火持续DOT来源等仍在总目标，不以本票代全量。
+
 ## #1429 玩家爆炸冻结权威
 
 PR #1430已合入main（`f2e463e9`），#1429按源码口径关闭，实机未验，父总表保持开放。
@@ -172,7 +192,7 @@ Wiki 分类目录克隆于 `%TEMP%\etg-enemy-wiki-audit-20261122`，本地核到
 - 其它已定位的后续子范围：Ice_Gun130及Lawgiver184爆炸协程冻结未上行（#1104只含直接伤害）；远端blank以user=null重放，护符状态与击退强化未执行（#1122只修ACK）；狼扑击5点Wolf伤害/减益、升级蓝色Guon15点空来源伤害在客机无上行，主机归属unknown。来源与现役边界已静核，未当实机结果或全族覆盖，不先开没有修复PR的票。
 - 后续实际装配证据已补：磁石护符322击退倍率5/眩晕3秒、冰霜护符344冻结概率0.5/积冻105/持续10秒，两者不加直接伤害；344除积冻量外与现六类冻配置/资源一致。狼492确实装配WolfCompanionAttackBehavior，解锁需猎人Past，RED_RIDING需346+492；减益速度/生命各0.5、保持血量比例、5秒Refresh，头顶引用是非空VFX_Debuff_Status（FullSerializer引用0不是null）。蓝Guon270仅升级体开启15点反击/3秒冷却，协同需270与158/286/69之一；普通体未启用。仅资源/源码，未实机，不把库存默认字段当生效。
 - 爆炸冻结已开#1429/PR1430，当前实现与资源半径初判纠正见首节。Lawgiver纯效果成立，Glacier所谓外圈被实际RadiusDefiner反驳；不改写为已验。现ScopedNativeIterator的after只在正常MoveNext返回执行，产品改为原生MoveNext finalizer收尾而保共享入口；IceBomb109/ProximityMine入口尚无来源scope，另记未覆盖。
-- blank后续范围先限322/344：真实ProcessBlankModificationItemAdditionalEffects可复用，但user=null时库存补弹分支需窄处理，不能伪造主机玩家；击退倍率按原生逐件连乘并只进一次TriggerSilencer。现有额外伤害路径保留，附加效果函数本身不调用BlankDamage，不另手工眩晕；ACK专项计数桩不足，须用原生效果片段验证重复事务不会重掷骰或重复施加。方案尚未实施，不计验收。
+- blank附加效果与份数列表已开#1432/PR1433，当前状态见首节。实际六护符RegainAmmoFraction均0，撤回早期“需要处理补弹null分支”的推断，不新增库存防护；保真效果与事务验证继续，Gold321旧外圈伤害、毒火持续来源等不冒称本票覆盖。
 - Item295实际燃烧效果只留客机副本，主机不推进DOT；主机原生毒伤后续tick也缺施加者归属，需保存实际运行效果因果，不能把所有poison硬归slot0。Devolver独立poof与旧体销毁音频另需终态消费；#214/#372既有登记与旧捕获证据不等于该擦除链已验，不改写旧证据。
 - 毒火后续真实资产补证：295启用Fire为4DPS/4秒/fire，普通概率0.2；204启用Health为3DPS/2.5秒/poison，普通概率0.5；两者beam均用SliceProbability(0.25,tickRate)，Refresh/None抗性。295点燃Goop、204不点燃；295两种真实身体火焰引用、204毒头顶与拖尾均非空，不把闲置Health/Fire字段当启用效果。两者没有有效GreenFire来源，不冒认绿火资产覆盖。
 - 毒火持续归属的准确后续插点已由源码/真实IL确认：GameActor.ApplyEffect新实例分支的OnEffectApplied调用（IL_03BA）登记，旧ID刷新分支提前ret，不抢环境先装实例；RemoveEffect(int,bool)的OnEffectRemoved调用（IL_0042）清理，AIActor.OnDestroy补死亡跳过移除路径。只在Health.EffectTick包来源，Fire仅调用一次基类，避免双扣；不钩共享基类空OnEffectApplied，不按“owner缺项”给已有环境状态补归。当前只读方案，不是已实现或验收。
