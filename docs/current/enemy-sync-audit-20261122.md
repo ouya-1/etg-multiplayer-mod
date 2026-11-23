@@ -2,7 +2,7 @@
 
 ## #1438 毒火命中与持续伤害归属
 
-基线`fbc42b66`（compat343），候选344/wire255，修复PR #1439进行中。40开放Issue/0PR/3里程碑及#6正文38评论、#432正文3评论已核；#432只呈现，不含玩法上行，旧3/5及协同入口/自然结束缺证保。客机实际毒火ApplyEffect未上行，blank等已装的DOT无首次实例来源。现沿既有20B有序动作增加4/5普通Health/Fire、6/7beam；保原生概率、partial、混合顺序与存活门，不另发状态包。
+基线`fbc42b66`（compat343），当前344/wire255；修复PR #1439已合（`e709352c`），#1438按源码口径关闭，实机未验，父总表开放。40开放Issue/0PR/3里程碑及#6正文38评论、#432正文3评论已核；#432只呈现，不含玩法上行，旧3/5及协同入口/自然结束缺证保。客机实际毒火ApplyEffect未上行，blank等已装的DOT无首次实例来源。现沿既有20B有序动作增加4/5普通Health/Fire、6/7beam；保原生概率、partial、混合顺序与存活门，不另发状态包。
 
 共享冻结来源表及枪模块寻址，支持普通枪、ProjectileSynergy、BulletStatus、Chaos；同地址精确类型分派、同ID完整静态配置匹配。Health/Fire直接返回资源引用且不重置计时，冻结继续复制动态amount；此协议只携资源地址，不证明远端原始运行实例分组或火焰精确相位。首次原生OnEffectApplied调用边记录明确slot，Refresh/Stack保首runtime；实际Remove/AIActor销毁清理，Health基类tick作用域只执行一次，未登记DOT显式unknown并阻止近期环境窗口补认领。
 
@@ -16,7 +16,7 @@
 
 真实资产样本：207毒3DPS/2.5秒/None概率0.5，336红火4/4/Fire；722 green_fire4/120，来自336+407/570/631任一的337协同变形。Chaos569毒5/10、火4/4，两权重2；333协同48毒10/5（beam），598+152协同189火4/4但AffectsPlayers1/None，不套普通枪模板。毒共享实际头顶资源，绿火独立颜色/VFX；普通毒/红火显示仍取既有Goop定义，不冒称本票解决无Goop显示或精确粒子相位。
 
-当前进度：已勾 3/3（本轮 +3），PR待合，仅源码/离线。Health算术、Unity生命周期/显示/Goop端点、资源装载为明确边界，beam遍历/调度有限驱动；共享资源地址不复原原始实例分组/粒子相位/随机序列，Fire计时不直接决定DOT和每actor寿命。未实机、未用WINDOW，N/T不适用，未部署发行。结束的测试生成物已清仅留日志，主最终`etgm-health-final-main-d5b43e2d67ac444e9d2efd9293fcf890`；旧清理BLOCKED不重试。Bleed、Aura/trail/Ioun动态Goop、后续点燃Goop归属及同伴等仍在全量目标。
+当前进度：已勾 3/3（本轮 +3），仅源码/离线，不将行政关闭当实机通过。Health算术、Unity生命周期/显示/Goop端点、资源装载为明确边界，beam遍历/调度有限驱动；共享资源地址不复原原始实例分组/粒子相位/随机序列，Fire计时不直接决定DOT和每actor寿命。未实机、未用WINDOW，N/T不适用，未部署发行。结束的测试生成物已清仅留日志，主最终`etgm-health-final-main-d5b43e2d67ac444e9d2efd9293fcf890`；旧清理BLOCKED不重试。Bleed、Aura/trail/Ioun动态Goop、后续点燃Goop归属及同伴等仍在全量目标。
 
 后续同伴缺口已补完整源证据：狼492不仅缺Wolf5伤害/RED_RIDING上行，还因TargetPlayerBehavior读取空activeEnemies而不选副本，FollowPlayer.DisableInCombat的HasActiveEnemies空表继续跟主人并阻止Seek，近距离直接伤害样例不能代自然接敌。Blue270升级反击同样先调用空表的ApplyActionToNearbyEnemies，单加伤害scope不够；原生100f/真实Owner/冷却和目标资格须保持。远端同伴代理已有禁碰撞/注销物理/移除玩法，不新增重复guard。减益VFX与后续火粒子相位仍是独立待审，不先开无修复PR票。
 
