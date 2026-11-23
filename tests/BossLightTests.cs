@@ -94,11 +94,13 @@ public class HealthHaver : Component
 {
     public bool IsBoss = true;
     public float Current = 100f, Maximum = 100f, Armor;
+    public Action HealthChanging;
     public bool IsDead { get { return GetCurrentHealth() <= 0f && Armor <= 0f; } }
     public float GetCurrentHealth() { return Current; }
     public float GetMaxHealth() { return Maximum; }
     public float GetCurrentHealthPercentage() { return Current / Maximum; }
-    public void ForceSetCurrentHealth(float value) { Current = Math.Min(value, Maximum); }
+    public void ForceSetCurrentHealth(float value)
+    { if (HealthChanging != null) HealthChanging(); Current = Math.Min(value, Maximum); }
     public void SetHealthMaximum(float value) { Maximum = value; }
 }
 public class AIActor : Behaviour { public HealthHaver healthHaver = new HealthHaver(); public string EnemyGuid = "gull"; }
@@ -162,6 +164,13 @@ namespace EtgMultiplayer
         { WriteEnemyHealth(enemyStates[identity].actor.healthHaver, current, maximum, identity); }
         public void ReceiveDeath(int identity)
         { NoteEnemyVfxDying(identity, enemyStates[identity].actor); enemyStates.Remove(identity); }
+        public void RegisterDying(int identity, AIActor actor) { NoteEnemyVfxDying(identity, actor); }
+        public bool HasDyingRegistration(ushort identity, AIActor actor)
+        {
+            EnemyVfxDyingBody body;
+            return enemyVfxDyingNoted > 0 && enemyVfxDying.TryGetValue(identity, out body)
+                && ReferenceEquals(body.actor, actor);
+        }
     }
 }
 public static class BossLightTests
@@ -208,8 +217,9 @@ public static class BossLightTests
         plugin.Install(new Harmony("etgm.boss-light.1382"));
         Patches start = Harmony.GetPatchInfo(AccessTools.Method(typeof(BossLightHelper), "Start"));
         Patches terminal = Harmony.GetPatchInfo(AccessTools.Method(typeof(EtgMultiplayerPlugin), "NoteEnemyVfxDying"));
-        Check(start != null && start.Prefixes.Count == 1 && terminal != null && terminal.Postfixes.Count == 1,
-            "real Harmony binds native Start and actual accepted-death method");
+        Check(start != null && start.Prefixes.Count == 1, "real Harmony binds native Start");
+        Check(terminal == null || terminal.Prefixes.Count + terminal.Postfixes.Count + terminal.Transpilers.Count == 0,
+            "plugin death registration uses an ordinary call without a self patch");
         Case("late-boss-binding", delegate {
             plugin = Fresh();
             BossLightHelper helper = Lamp(10f);
@@ -233,7 +243,10 @@ public static class BossLightTests
             plugin.MirrorHealth(0, 10f, 100f); Update(helper);
             Check(helper.GetComponent<Light>().intensity > 2f, "actual native low-health pulse remains active");
             boss.healthHaver.Armor = 2f;
+            bool registeredBeforeLighting = false;
+            boss.healthHaver.HealthChanging = delegate { registeredBeforeLighting = plugin.HasDyingRegistration(0, boss); };
             plugin.ReceiveDeath(0);
+            Check(registeredBeforeLighting, "lighting terminal runs after the actual body registration and counter update");
             Check(boss.healthHaver.IsDead, "accepted terminal supplies dead health and armor before a final health packet");
             Update(helper);
             Check((bool)Field(helper, "m_isDead") && helper.StartedCoroutines == 1, "native death coroutine begins exactly once");
@@ -281,6 +294,13 @@ public static class BossLightTests
             Check(other.healthHaver.Current == 100f && !helper.enabled, "unrelated room death does not alter health or bind the light");
             helper.Destroyed = true; plugin.StepCoroutines();
             Check(plugin.PendingCoroutines == 0, "destroyed waiting room light releases its coroutine");
+        });
+        Case("rejected-registration", delegate {
+            plugin = Fresh(); BossLightHelper helper = Lamp(10f); helper.Start();
+            AIActor boss = Boss(10f);
+            plugin.RegisterDying(-1, boss); plugin.RegisterDying(65536, boss); plugin.RegisterDying(0, null);
+            Check(boss.healthHaver.Current == 100f && !helper.enabled,
+                "invalid death registrations cannot trigger lighting initialization or terminal health");
         });
         Case("host-native-path", delegate {
             plugin = Fresh(); plugin.IsClient = false; plugin.hosting = true;

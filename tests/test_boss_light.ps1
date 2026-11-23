@@ -4,9 +4,11 @@ param(
     [string]$GameDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$BaselineRevision = '',
+    [ValidateSet('none', 'missing-terminal')][string]$NegativeControl = 'none',
     [switch]$CompileOnly
 )
 $ErrorActionPreference = 'Stop'
+if ($BaselineRevision -and $NegativeControl -ne 'none') { throw 'Choose a baseline or a negative control.' }
 $sourceRoot = [IO.Path]::GetFullPath($SourceDirectory)
 $repository = Split-Path -Parent $sourceRoot
 $output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
@@ -58,7 +60,7 @@ $placementPath = Join-Path $output 'NativeEnemyPlacement.cs'
 $membersPath = Join-Path $output 'ActualBossLightMembers.cs'
 $nativePath = Join-Path $GameDirectory 'multiplayer_mod/decompiled/BossLightHelper.cs'
 $scratch = @($placementPath, $membersPath, $executable)
-$result = [ordered]@{ status = 'INCOMPLETE'; baseline = $BaselineRevision; compileOnly = [bool]$CompileOnly;
+$result = [ordered]@{ status = 'INCOMPLETE'; baseline = $BaselineRevision; negativeControl = $NegativeControl; compileOnly = [bool]$CompileOnly;
     compileExit = $null; testExit = $null; cleanup = 'NOT_RUN'; nativeUnityExecution = $false;
     boundary = 'Real Harmony installation; complete native BossLightHelper source and actual product NoteEnemyVfxDying/WriteEnemyHealth. Unity object lifetime, coroutine scheduling, rooms and HealthHaver are fixtures. No game assembly is loaded.' }
 try {
@@ -67,9 +69,18 @@ try {
         'EnemyVfxDyingSeconds', 'EnemyVfxAdvancedDragunDyingSeconds', 'AdvancedDraGunEnemyGuid',
         'EnemyVfxDyingMax', 'EnemyVfxDyingBody', 'enemyVfxDying', 'enemyVfxDyingStale', 'enemyVfxDyingNoted',
         'NoteEnemyVfxDying', 'PruneEnemyVfxDying', 'EvictOldestEnemyVfxDying'))
+    $enemyVfxSource = Read-Product 'EtgMultiplayerEnemyVfx.cs'
+    if (-not $enemyVfxSource.Contains('BossLightEnemyDying(actor);')) {
+        $members += 'private void BossLightEnemyDying(AIActor actor) { }'
+    }
     $members += Select-Members (Read-Product 'EtgMultiplayerEnemyHealth.cs') @('WriteEnemyHealth')
     $generated = 'using System; using System.Collections.Generic; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' +
         ($members -join "`n") + '}}'
+    if ($NegativeControl -eq 'missing-terminal') {
+        $call = 'BossLightEnemyDying(actor);'
+        if ([regex]::Matches($generated, [regex]::Escape($call)).Count -ne 1) { throw 'Terminal call missing or ambiguous.' }
+        $generated = $generated.Replace($call, '')
+    }
     [IO.File]::WriteAllText($membersPath, $generated)
     $sources = @($placementPath, $membersPath, $nativePath, (Join-Path $PSScriptRoot 'BossLightTests.cs'))
     if (-not $BaselineRevision) { $sources += Join-Path $sourceRoot 'EtgMultiplayerBossLight.cs' }
@@ -91,6 +102,12 @@ try {
                 throw 'Old baseline did not reproduce missing native room binding.'
             }
             $result.status = 'BASELINE_REFUTED'
+        }
+        elseif ($NegativeControl -eq 'missing-terminal') {
+            if ($result.testExit -eq 0 -or -not ($testOutput -match '^FAIL lighting terminal runs after')) {
+                throw 'Disconnected terminal call escaped the fixture.'
+            }
+            $result.status = 'NEGATIVE_CONTROL_REFUTED'
         }
         else {
             if ($result.testExit -ne 0) { throw 'Boss light fixture failed; see test.log.' }

@@ -480,6 +480,7 @@ namespace EtgMultiplayer
             body.until = BraveTime.ScaledTimeSinceStartup + lifetime;
             enemyVfxDying[(ushort)id] = body;
             enemyVfxDyingNoted++;
+            BossLightEnemyDying(actor);
         }
 
         private AIActor EnemyVfxDyingBodyFor(ushort id)

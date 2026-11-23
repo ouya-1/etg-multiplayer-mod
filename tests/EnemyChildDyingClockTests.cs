@@ -53,6 +53,7 @@ namespace EtgMultiplayer
         }
 
         private void RemoveEnemyChildEntity(ushort id) { enemyChildEntities.Remove(id); }
+        private void BossLightEnemyDying(AIActor actor) { }
         private void FlushEnemyChildAnimator(int frame) { }
         private void LogEnemyChildSummary() { }
         private static bool EnemyChildTraceOn() { return true; }

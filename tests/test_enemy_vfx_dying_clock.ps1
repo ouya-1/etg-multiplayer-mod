@@ -43,6 +43,7 @@ public sealed class EtgMultiplayerPlugin {
     public void DestroyActorForTest(ushort id) { enemyVfxDying[id].actor = null; }
     private int EnemyIdForActor(AIActor actor) { return object.ReferenceEquals(actor, liveActor) ? liveId : -1; }
     private static bool HasMimicIntro(AIActor actor) { return false; }
+    private void BossLightEnemyDying(AIActor actor) { }
 '@
 $generated = Join-Path $run 'EnemyVfxDyingProduct.cs'
 ($wrapper + ($constants -join "`n") + ($members -join "`n") + '}}') |

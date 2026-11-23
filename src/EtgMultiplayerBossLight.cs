@@ -1,4 +1,3 @@
-using System;
 using System.Collections;
 using System.Reflection;
 using Dungeonator;
@@ -19,8 +18,6 @@ namespace EtgMultiplayer
         {
             harmony.Patch(AccessTools.Method(typeof(BossLightHelper), "Start"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossLightStartPrefix"));
-            harmony.Patch(AccessTools.Method(typeof(EtgMultiplayerPlugin), "NoteEnemyVfxDying"),
-                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossLightEnemyDyingPostfix"));
         }
 
         public static bool BossLightStartPrefix(BossLightHelper __instance)
@@ -65,9 +62,9 @@ namespace EtgMultiplayer
             helper.enabled = true;
         }
 
-        public static void BossLightEnemyDyingPostfix(EtgMultiplayerPlugin __instance, AIActor actor)
+        private void BossLightEnemyDying(AIActor actor)
         {
-            if (!__instance.IsClient || actor == null || actor.healthHaver == null || !actor.healthHaver.IsBoss) return;
+            if (!IsClient || actor == null || actor.healthHaver == null || !actor.healthHaver.IsBoss) return;
             RoomHandler room = GameManager.Instance.Dungeon.GetRoomFromPosition(actor.transform.position.IntXY());
             if (room == null) return;
             bool bound = false;
@@ -75,7 +72,7 @@ namespace EtgMultiplayer
             {
                 object current = BossLightHealth.GetValue(helper);
                 if (current == null) InitializeBossLight(helper, actor.healthHaver);
-                else if (!ReferenceEquals(current, actor.healthHaver)) continue;
+                else if (!object.ReferenceEquals(current, actor.healthHaver)) continue;
                 bound = true;
             }
             if (!bound) return;
