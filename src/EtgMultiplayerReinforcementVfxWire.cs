@@ -29,29 +29,35 @@ namespace EtgMultiplayer
         {
             int count = Math.Min(MaxRecords, snapshot.Records.Length - start);
             byte[] data = new byte[HeaderSize + count * RecordSize];
-            Put(data, 0, BitConverter.GetBytes(WireProtocol.Magic));
+            ProjectileWire.WriteUInt32(data, 0, WireProtocol.Magic);
             data[4] = Message; data[5] = (byte)count; data[7] = revision;
-            Put(data, 8, BitConverter.GetBytes(snapshot.Sequence));
-            Put(data, 12, BitConverter.GetBytes((ushort)snapshot.Records.Length));
-            Put(data, 14, BitConverter.GetBytes((ushort)start));
-            Put(data, 16, BitConverter.GetBytes(snapshot.HostMs));
-            Put(data, 20, BitConverter.GetBytes(snapshot.ScaledTime));
-            Put(data, 24, BitConverter.GetBytes(snapshot.TimeScale));
+            ProjectileWire.WriteUInt32(data, 8, snapshot.Sequence);
+            ProjectileWire.WriteUInt16(data, 12, (ushort)snapshot.Records.Length);
+            ProjectileWire.WriteUInt16(data, 14, (ushort)start);
+            ProjectileWire.WriteUInt32(data, 16, snapshot.HostMs);
+            ProjectileWire.WriteSingle(data, 20, snapshot.ScaledTime);
+            ProjectileWire.WriteSingle(data, 24, snapshot.TimeScale);
             for (int index = 0; index < count; index++)
             {
                 Record record = snapshot.Records[start + index];
                 int at = HeaderSize + index * RecordSize;
-                Put(data, at, BitConverter.GetBytes(record.AudioSequence));
-                Put(data, at + 8, BitConverter.GetBytes(record.Enemy));
+                ProjectileWire.WriteUInt32(data, at, (uint)record.AudioSequence);
+                ProjectileWire.WriteUInt32(data, at + 4, (uint)(record.AudioSequence >> 32));
+                ProjectileWire.WriteUInt16(data, at + 8, record.Enemy);
                 data[at + 10] = record.Kind;
                 data[at + 11] = record.Paused ? (byte)1 : (byte)0;
-                Put(data, at + 12, BitConverter.GetBytes(record.RoomX));
-                Put(data, at + 16, BitConverter.GetBytes(record.RoomY));
-                Put(data, at + 20, BitConverter.GetBytes(record.Frames));
-                float[] values = { record.Phase, record.Fps, record.X, record.Y, record.Z,
-                    record.Height, record.ScaleX, record.ScaleY, record.ScaleZ };
-                for (int value = 0; value < values.Length; value++)
-                    Put(data, at + 24 + value * 4, BitConverter.GetBytes(values[value]));
+                ProjectileWire.WriteUInt32(data, at + 12, unchecked((uint)record.RoomX));
+                ProjectileWire.WriteUInt32(data, at + 16, unchecked((uint)record.RoomY));
+                ProjectileWire.WriteUInt32(data, at + 20, unchecked((uint)record.Frames));
+                ProjectileWire.WriteSingle(data, at + 24, record.Phase);
+                ProjectileWire.WriteSingle(data, at + 28, record.Fps);
+                ProjectileWire.WriteSingle(data, at + 32, record.X);
+                ProjectileWire.WriteSingle(data, at + 36, record.Y);
+                ProjectileWire.WriteSingle(data, at + 40, record.Z);
+                ProjectileWire.WriteSingle(data, at + 44, record.Height);
+                ProjectileWire.WriteSingle(data, at + 48, record.ScaleX);
+                ProjectileWire.WriteSingle(data, at + 52, record.ScaleY);
+                ProjectileWire.WriteSingle(data, at + 56, record.ScaleZ);
             }
             return data;
         }
@@ -138,6 +144,5 @@ namespace EtgMultiplayer
         }
 
         private static bool Finite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
-        private static void Put(byte[] data, int at, byte[] value) { Buffer.BlockCopy(value, 0, data, at, value.Length); }
     }
 }
