@@ -1092,6 +1092,7 @@ namespace EtgMultiplayer
             {
                 ExecuteBlankEffect(pending.center, pending.radius, pending.timeAtMaxRadius, pending.silent,
                     pending.breaksWalls, pending.breaksObjects, true, pending.capability);
+                replayingBlank = previousReplay;
                 if (pending.capability != null)
                 {
                     string capabilityDetail;
