@@ -18,6 +18,8 @@ namespace EtgMultiplayer
             public Guid session;
             public uint epoch;
             public int floor;
+            public bool capturesFreeze;
+            public List<DevolverHit> hits;
         }
 
         [ThreadStatic] private static PlayerExplosionSource pendingPlayerExplosionSource;
@@ -38,7 +40,8 @@ namespace EtgMultiplayer
             MethodInfo iterator = AccessTools.Method(typeof(Exploder), "HandleExplosion");
             harmony.Patch(iterator, postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerExplosionIteratorPostfix"));
             harmony.Patch(AccessTools.EnumeratorMoveNext(iterator),
-                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerExplosionDamageTranspiler"));
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerExplosionDamageTranspiler"),
+                finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerExplosionMoveNextFinalizer"));
         }
 
         public static IEnumerable<CodeInstruction> PlayerExplosionSourceTranspiler(IEnumerable<CodeInstruction> original,
@@ -97,21 +100,23 @@ namespace EtgMultiplayer
         private static PlayerExplosionSource CapturePlayerExplosionSource(Projectile projectile)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.IsClient && plugin.sessionStarted && projectile != null
+            if (plugin != null && (plugin.IsClient || plugin.hosting) && plugin.sessionStarted && projectile != null
                 && GameManager.HasInstance && projectile.Owner is PlayerController
                 && projectile.Owner == GameManager.Instance.PrimaryPlayer)
                 return new PlayerExplosionSource {
                     player = (PlayerController)projectile.Owner, session = plugin.wireSessionId,
-                    epoch = plugin.sessionEpoch, floor = plugin.myFloor
+                    epoch = plugin.sessionEpoch, floor = plugin.IsClient ? plugin.myFloor : plugin.hostFloorCounter
                 };
             return null;
         }
 
-        private static void PlayerExplosionIteratorPostfix(ref IEnumerator __result)
+        private static void PlayerExplosionIteratorPostfix(ExplosionData data, CoreDamageTypes damageTypes, ref IEnumerator __result)
         {
             PlayerExplosionSource source = pendingPlayerExplosionSource;
             pendingPlayerExplosionSource = null;
             if (source == null && activePlayerExplosionSource == null) return;
+            if (source != null)
+                source.capturesFreeze = data.isFreezeExplosion || (damageTypes & CoreDamageTypes.Ice) != 0;
             __result = new ScopedNativeIterator<PlayerExplosionSource>(__result, source,
                 delegate { return activePlayerExplosionSource; },
                 delegate(PlayerExplosionSource value) { activePlayerExplosionSource = value; }, null);
@@ -119,8 +124,8 @@ namespace EtgMultiplayer
 
         private bool PlayerExplosionSourceCurrent(PlayerExplosionSource source)
         {
-            return source != null && IsClient && sessionStarted && source.session == wireSessionId
-                && source.epoch == sessionEpoch && source.floor == myFloor && source.player != null
+            return source != null && (IsClient || hosting) && sessionStarted && source.session == wireSessionId
+                && source.epoch == sessionEpoch && source.floor == (IsClient ? myFloor : hostFloorCounter) && source.player != null
                 && GameManager.HasInstance && source.player == GameManager.Instance.PrimaryPlayer;
         }
 
@@ -132,12 +137,16 @@ namespace EtgMultiplayer
                 typeof(DamageCategory), typeof(bool), typeof(PixelCollider), typeof(bool) });
             MethodInfo readEngaged = AccessTools.Method(typeof(EtgMultiplayerPlugin), "PlayerExplosionEnemyEngaged");
             MethodInfo applyDamage = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ApplyPlayerExplosionDamage");
+            MethodInfo effect = AccessTools.Method(typeof(GameActor), "ApplyEffect");
+            MethodInfo applyEffect = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ApplyPlayerExplosionFreeze");
             foreach (CodeInstruction instruction in original)
             {
                 if (instruction.Calls(engaged))
                     yield return new CodeInstruction(instruction) { opcode = OpCodes.Call, operand = readEngaged };
                 else if (instruction.Calls(damage))
                     yield return new CodeInstruction(instruction) { opcode = OpCodes.Call, operand = applyDamage };
+                else if (instruction.Calls(effect))
+                    yield return new CodeInstruction(instruction) { opcode = OpCodes.Call, operand = applyEffect };
                 else yield return instruction;
             }
         }
@@ -145,7 +154,7 @@ namespace EtgMultiplayer
         public static bool PlayerExplosionEnemyEngaged(AIActor actor)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.PlayerExplosionSourceCurrent(activePlayerExplosionSource))
+            if (plugin != null && plugin.IsClient && plugin.PlayerExplosionSourceCurrent(activePlayerExplosionSource))
                 for (Transform owner = actor.transform; owner != null; owner = owner.parent)
                 {
                     NetworkEnemyReplica replica = owner.GetComponent<NetworkEnemyReplica>();
@@ -160,12 +169,92 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             object observation = null;
-            if (plugin != null && plugin.PlayerExplosionSourceCurrent(activePlayerExplosionSource)
+            if (plugin != null && plugin.IsClient && plugin.PlayerExplosionSourceCurrent(activePlayerExplosionSource)
                 && !plugin.BeforeEnemyDamage(health, damage, direction, sourceName, damageTypes, damageCategory,
                     ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps,
                     EnemyHitNativePlayerExplosion, ref observation)) return;
             health.ApplyDamage(damage, direction, sourceName, damageTypes, damageCategory,
                 ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps);
+        }
+
+        private bool HoldPlayerExplosionHit(int id, byte[] packet, PendingEnemyHit pending)
+        {
+            PlayerExplosionSource source = activePlayerExplosionSource;
+            if ((packet[6] & 0xFC) != EnemyHitNativePlayerExplosion || source == null || !source.capturesFreeze)
+                return false;
+            if (source.hits == null) source.hits = new List<DevolverHit>();
+            source.hits.Add(new DevolverHit { id = id, packet = packet, pending = pending });
+            return true;
+        }
+
+        public static void PlayerExplosionMoveNextFinalizer()
+        {
+            PlayerExplosionSource source = activePlayerExplosionSource;
+            if (source == null || source.hits == null) return;
+            List<DevolverHit> hits = source.hits;
+            source.hits = null;
+            EtgMultiplayerPlugin plugin = Instance;
+            foreach (DevolverHit hit in hits)
+            {
+                if (hit.effects != null)
+                    hit.pending.packet = plugin.WrapWorldPacket(BuildFreezeHitPacket(hit, EnemyHitNativePlayerExplosion));
+                plugin.SendTo(hit.pending.packet, plugin.manualPeer);
+            }
+        }
+
+        public static void ApplyPlayerExplosionFreeze(GameActor actor, GameActorEffect effect,
+            float sourcePartialAmount, Projectile sourceProjectile)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            GameActorFreezeEffect freeze = effect as GameActorFreezeEffect;
+            if (plugin == null || freeze == null || !(actor is AIActor)
+                || !plugin.PlayerExplosionSourceCurrent(activePlayerExplosionSource))
+            {
+                actor.ApplyEffect(effect, sourcePartialAmount, sourceProjectile);
+                return;
+            }
+            if (!plugin.IsClient)
+            {
+                int previous = plugin.applyingFreezeHitSlot;
+                plugin.applyingFreezeHitSlot = 0;
+                try { actor.ApplyEffect(effect, sourcePartialAmount, sourceProjectile); }
+                finally { plugin.applyingFreezeHitSlot = previous; }
+                return;
+            }
+            int id;
+            EnemyState enemy;
+            if (!plugin.TryFindEnemy(actor.healthHaver, out id, out enemy) || enemy.floor != plugin.myFloor)
+            {
+                actor.ApplyEffect(effect, sourcePartialAmount, sourceProjectile);
+                return;
+            }
+            FreezeEffectSource effectSource;
+            if (!TryDescribeFreezeEffect(freeze, out effectSource))
+            {
+                plugin.LogBoth("Explosion freeze source unresolved: " + freeze.effectIdentifier);
+                return;
+            }
+            PlayerExplosionSource source = activePlayerExplosionSource;
+            DevolverHit hit = null;
+            if (source.hits != null)
+                for (int index = source.hits.Count - 1; index >= 0; index--)
+                    if (source.hits[index].id == id && source.hits[index].effects == null)
+                    {
+                        hit = source.hits[index];
+                        break;
+                    }
+            if (hit == null)
+            {
+                int before = source.hits != null ? source.hits.Count : 0;
+                plugin.QueueEnemyHit(id, enemy, 0f, Vector2.zero, CoreDamageTypes.None,
+                    DamageCategory.Normal, false, null, false, EnemyHitNativePlayerExplosion);
+                if (source.hits == null || source.hits.Count == before) return;
+                hit = source.hits[before];
+            }
+            hit.effects = new List<FreezeHitAction> {
+                new FreezeHitAction { kind = 1, source = effectSource,
+                    amount = freeze.FreezeAmount, partial = sourcePartialAmount }
+            };
         }
     }
 }

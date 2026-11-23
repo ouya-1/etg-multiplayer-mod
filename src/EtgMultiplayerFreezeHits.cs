@@ -130,11 +130,11 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private static byte[] BuildFreezeHitPacket(DevolverHit hit)
+        private static byte[] BuildFreezeHitPacket(DevolverHit hit, byte hitKind = EnemyHitFreeze)
         {
             byte[] packet = new byte[32 + hit.effects.Count * 20];
             Array.Copy(hit.packet, packet, 32);
-            packet[6] = (byte)((packet[6] & 3) | EnemyHitFreeze);
+            packet[6] = (byte)((packet[6] & 3) | hitKind);
             for (int index = 0; index < hit.effects.Count; index++)
             {
                 FreezeHitAction action = hit.effects[index];
@@ -180,7 +180,7 @@ namespace EtgMultiplayer
                         || BitConverter.ToUInt32(packet, offset + 12) != 0
                         || BitConverter.ToUInt32(packet, offset + 16) != 0) return false;
                 }
-                else if (packet[offset + 3] > 5 || !IsFinite(BitConverter.ToSingle(packet, offset + 8))
+                else if (packet[offset + 3] > 6 || !IsFinite(BitConverter.ToSingle(packet, offset + 8))
                     || !IsFinite(BitConverter.ToSingle(packet, offset + 12))
                     || BitConverter.ToUInt32(packet, offset + 16) != 0) return false;
             }
@@ -189,7 +189,8 @@ namespace EtgMultiplayer
 
         private static FreezeHitAction[] ReadFreezeHitActions(byte[] packet)
         {
-            if ((packet[6] & 0xFC) != EnemyHitFreeze) return null;
+            int kind = packet[6] & 0xFC;
+            if (kind != EnemyHitFreeze && (kind != EnemyHitNativePlayerExplosion || packet.Length != 52)) return null;
             FreezeHitAction[] actions = new FreezeHitAction[(packet.Length - 32) / 20];
             for (int index = 0; index < actions.Length; index++)
             {
