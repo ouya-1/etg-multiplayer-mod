@@ -1,6 +1,7 @@
 #requires -Version 7.0
 param(
     [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'),
+    [string]$DevolverFixturePath = (Join-Path $PSScriptRoot 'DevolverTests.cs'),
     [string]$GameDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateSet('none','missing-hook','lost-amount','lost-partial','missing-deferred','local-apply','reverse-order','probability','beam-lethal','lost-thaw-owner','missing-destroy-cleanup','missing-derived-hook')]
@@ -8,6 +9,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $sourceRoot = [IO.Path]::GetFullPath($SourceDirectory)
+$devolverFixture = [IO.Path]::GetFullPath($DevolverFixturePath)
 $output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 if ([IO.Path]::GetDirectoryName($output) -ne $tempRoot) { throw 'Output must be a fresh direct TEMP child.' }
@@ -34,6 +36,7 @@ $scratch.Add($executable)
 $result = [ordered]@{
     status = 'INCOMPLETE'; negativeControl = $NegativeControl; compileExit = $null; testExit = $null
     cleanup = 'NOT_RUN'; nativeUnityExecution = $false; window = 'NOT_USED'
+    sourceDirectory = $sourceRoot; devolverFixture = $devolverFixture
     boundary = 'Complete native GameActorFreezeEffect/GameActorEffect/RuntimeGameActorEffectData and DevolverModifier; verbatim GameActor.ApplyEffect/resistance/removal and effect-update block, Projectile.HandleDamage/delayed iterator, AIActor.Transmogrify/EraseFromExistence/OnDestroy, HealthHaver.IsVulnerable and passive beam callbacks. Real Harmony installers, production FreezeHits/Devolver/Combat immediate/deferred/retry/ACK and Mod 0x20 validation. Destruction invokes the native AIActor override that bypasses GameActor.OnDestroy; gun VFX, room registry and callback deregistration are observed sinks, Unity destruction scheduling is not executed. Beam traversal wraps native damage/callback/freeze statements. Source description/resolution is an injected configured-address boundary; actual resource discovery is tested separately. CLR health/lifecycle, graphics, random inputs, clock, spawn/reward and transport sinks; no Unity/Steam/game execution.'
 }
 function Members([string]$text, [string]$class, [string[]]$names) {
@@ -144,7 +147,7 @@ try {
         'recordedRoomDeathBodies','recordedRoomDeathFloor','RecordEnemyRoomDeath','RecordRoomKill')
     $pieces = @(Members $combat 'EtgMultiplayerPlugin' $names)
     $mod = Product 'EtgMultiplayerMod.cs'
-    $pieces += Members $mod 'EtgMultiplayerPlugin' @('Magic','PacketSize','BuildPacket','WritePacketHeader')
+    $pieces += Members $mod 'EtgMultiplayerPlugin' @('Magic','PacketSize','BuildPacket','WritePacketHeader','PluginVersion')
     foreach ($selection in @(
         @('EtgMultiplayerRollDamage.cs','EnemyHitNativePlayerRoll','EnemyHitNativePlayerFrozenRoll','ApplyRemoteEnemyDamage'),
         @('EtgMultiplayerSwordDamage.cs','EnemyHitNativePlayerSword'),
@@ -206,11 +209,14 @@ try {
     foreach ($name in @('GameActorEffect','GameActorFreezeEffect','RuntimeGameActorEffectData','ActorEffectResistance','EffectResistanceType','DevolverModifier','DevolverTier')) {
         $sources += Join-Path $nativeRoot ($name + '.cs')
     }
-    $boundary = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'DevolverTests.cs'))
+    $boundary = [IO.File]::ReadAllText($devolverFixture)
     $boundaryRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($boundary).GetRoot()
     $remove = @($boundaryRoot.DescendantNodes() | Where-Object {
-        ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -in @('BasicBeamController','SpawnManager')) -or
-        ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'ApplyEffect' -and $_.Parent.Identifier.ValueText -ceq 'GameActor')
+        ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -in @(
+            'BasicBeamController','SpawnManager','GameActorFreezeEffect','PassiveItem','BulletStatusEffectItem','ChaosBulletsItem')) -or
+        ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'ApplyEffect' -and $_.Parent.Identifier.ValueText -ceq 'GameActor') -or
+        ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Parent.Identifier.ValueText -ceq 'PlayerController' -and
+            $_.Declaration.Variables.Identifier.ValueText -ccontains 'passiveItems')
     } | Sort-Object { $_.Span.Start } -Descending)
     foreach ($node in $remove) { $boundary = $boundary.Remove($node.Span.Start, $node.Span.Length) }
     foreach ($class in @('Object','GameObject','Component','BraveBehaviour','GameActor','PlayerController','GameManager','RoomHandler','PixelCollider','SpeculativeRigidbody','BehaviorSpeculator','Mathf','Vector2','Vector3','Quaternion','Random')) {
