@@ -220,7 +220,10 @@ namespace EtgMultiplayer
                     tk2dBaseSprite debuffVfx = pair.Value.debuffVfx;
                     if (debuffVfx != null)
                     {
-                        debuffVfx.transform.position = actor.specRigidbody.HitboxPixelCollider.UnitTopCenter.Quantize(0.0625f);
+                        Vector2 position = actor.transform.position.XY();
+                        if (actor.specRigidbody != null && actor.specRigidbody.HitboxPixelCollider != null)
+                            position = actor.specRigidbody.HitboxPixelCollider.UnitTopCenter.Quantize(0.0625f);
+                        debuffVfx.transform.position = position;
                         debuffVfx.renderer.enabled = !actor.IsGone;
                         positionedOverheadVfx = true;
                     }
