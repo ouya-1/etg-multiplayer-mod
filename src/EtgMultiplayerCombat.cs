@@ -303,6 +303,7 @@ namespace EtgMultiplayer
             public EnemyState enemy;
             public float healthBefore;
             public bool wasDead;
+            public bool devolverErasure;
             // R11（计划 14.1/14.2）：这一笔伤害来自**显式因果**（权威端替某个参与者跑的效果），
             // 而不是"最近 4 秒的环境/Blank 窗口"推测出来的。
             public bool explicitCause;
@@ -354,6 +355,7 @@ namespace EtgMultiplayer
                     System.Globalization.CultureInfo.InvariantCulture);
             if (applied <= 0f) { Instance.damagePostfixZeroApplied++; return; }
             Instance.NoteEnemyDeathCredit(__instance, observation);
+            if (observation.devolverErasure) return;
             // Both local and remote damage reach this postfix. Keep the room share
             // on the same observation as the total, including nested native damage.
             Instance.RecordRoomHit(__instance, applied, observation.slot);
@@ -459,6 +461,7 @@ namespace EtgMultiplayer
                 state.enemy = enemy;
                 state.healthBefore = health.GetCurrentHealth();
                 state.wasDead = health.IsDead;
+                state.devolverErasure = source == "Erasure" && health == devolvingHealth;
                 state.explicitCause = explicitCause;
                 observation = state;
             }

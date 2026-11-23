@@ -11,6 +11,7 @@ namespace EtgMultiplayer
     {
         private const byte EnemyHitDevolver = 0x28;
         private DevolverScope devolverScope;
+        private HealthHaver devolvingHealth;
 
         private sealed class DevolverHit
         {
@@ -113,7 +114,10 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || plugin.devolverScope == null || plugin.devolverScope.projectile != source)
             {
-                actor.Transmogrify(target, effect);
+                if (plugin != null && plugin.hosting && plugin.sessionStarted
+                    && source.Owner == GameManager.Instance.PrimaryPlayer)
+                    plugin.TransformDevolverEnemy(actor, target, effect, 0);
+                else actor.Transmogrify(target, effect);
                 return;
             }
             int id;
@@ -160,18 +164,27 @@ namespace EtgMultiplayer
         private void ApplyRemoteDevolver(AIActor actor, string[] targets, int slot)
         {
             if (targets == null || actor.healthHaver.IsDead) return;
-            int previous = applyingEffectAttributionSlot;
-            applyingEffectAttributionSlot = slot;
-            try
+            foreach (string guid in targets)
             {
-                foreach (string guid in targets)
-                {
-                    AIActor target = EnemyDatabase.GetOrLoadByGuid(guid);
-                    if (target != null)
-                        actor.Transmogrify(target, (GameObject)ResourceCache.Acquire("Global VFX/VFX_Item_Spawn_Poof"));
-                }
+                AIActor target = EnemyDatabase.GetOrLoadByGuid(guid);
+                if (target != null)
+                    TransformDevolverEnemy(actor, target,
+                        (GameObject)ResourceCache.Acquire("Global VFX/VFX_Item_Spawn_Poof"), slot);
             }
-            finally { applyingEffectAttributionSlot = previous; }
+        }
+
+        private void TransformDevolverEnemy(AIActor actor, AIActor target, GameObject effect, int slot)
+        {
+            int previous = applyingEffectAttributionSlot;
+            HealthHaver previousHealth = devolvingHealth;
+            applyingEffectAttributionSlot = slot;
+            devolvingHealth = actor.healthHaver;
+            try { actor.Transmogrify(target, effect); }
+            finally
+            {
+                applyingEffectAttributionSlot = previous;
+                devolvingHealth = previousHealth;
+            }
         }
     }
 }
