@@ -83,6 +83,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private void InstallBossLightHooks(HarmonyLib.Harmony harmony) { }
         internal static void ReleaseNativeQuarantineObstacles(NativeEnemyQuarantine quarantine) { }
         public static EtgMultiplayerPlugin Instance;
         public readonly List<string> logs = new List<string>();
