@@ -23,6 +23,8 @@ namespace EtgMultiplayer
             public Guid target;
             public FreezeEffectSource source;
             public float amount, partial;
+            public byte stunFlags;
+            public float stunDuration;
         }
 
         private void InstallFreezeHitHooks(Harmony harmony)
@@ -139,6 +141,11 @@ namespace EtgMultiplayer
                 int offset = 32 + index * 20;
                 packet[offset] = action.kind;
                 if (action.kind == 0) Array.Copy(action.target.ToByteArray(), 0, packet, offset + 4, 16);
+                else if (action.kind == 3)
+                {
+                    packet[offset + 1] = action.stunFlags;
+                    ProjectileWire.WriteSingle(packet, offset + 8, action.stunDuration);
+                }
                 else
                 {
                     ProjectileWire.WriteUInt16(packet, offset + 1, action.source.pickup);
@@ -160,10 +167,18 @@ namespace EtgMultiplayer
                 return false;
             for (int offset = 32; offset < packet.Length; offset += 20)
             {
-                if (packet[offset] > 2) return false;
+                if (packet[offset] > 3) return false;
                 if (packet[offset] == 0)
                 {
                     if (packet[offset + 1] != 0 || packet[offset + 2] != 0 || packet[offset + 3] != 0) return false;
+                }
+                else if (packet[offset] == 3)
+                {
+                    if ((packet[offset + 1] & ~3) != 0 || BitConverter.ToUInt16(packet, offset + 2) != 0
+                        || BitConverter.ToUInt32(packet, offset + 4) != 0
+                        || !IsFinite(BitConverter.ToSingle(packet, offset + 8))
+                        || BitConverter.ToUInt32(packet, offset + 12) != 0
+                        || BitConverter.ToUInt32(packet, offset + 16) != 0) return false;
                 }
                 else if (packet[offset + 3] > 5 || !IsFinite(BitConverter.ToSingle(packet, offset + 8))
                     || !IsFinite(BitConverter.ToSingle(packet, offset + 12))
@@ -186,6 +201,11 @@ namespace EtgMultiplayer
                     Array.Copy(packet, offset + 4, guid, 0, 16);
                     action.target = new Guid(guid);
                 }
+                else if (action.kind == 3)
+                {
+                    action.stunFlags = packet[offset + 1];
+                    action.stunDuration = BitConverter.ToSingle(packet, offset + 8);
+                }
                 else
                 {
                     action.source = new FreezeEffectSource { pickup = BitConverter.ToUInt16(packet, offset + 1),
@@ -202,6 +222,7 @@ namespace EtgMultiplayer
         private void ApplyRemoteFreezeHits(AIActor actor, FreezeHitAction[] actions, int slot)
         {
             if (actions == null) return;
+            bool survivedDirectHit = !actor.healthHaver.IsDead;
             foreach (FreezeHitAction action in actions)
             {
                 if (action.kind == 0)
@@ -211,7 +232,12 @@ namespace EtgMultiplayer
                     if (target != null) TransformDevolverEnemy(actor, target,
                         (GameObject)ResourceCache.Acquire("Global VFX/VFX_Item_Spawn_Poof"), slot);
                 }
-                else if (action.kind == 2 || !actor.healthHaver.IsDead)
+                else if (action.kind == 3)
+                {
+                    if (((action.stunFlags & 2) != 0 || survivedDirectHit) && actor.behaviorSpeculator != null)
+                        ApplyStunHit(actor.behaviorSpeculator, action.stunDuration, (action.stunFlags & 1) != 0, slot);
+                }
+                else if (action.kind == 2 || survivedDirectHit)
                 {
                     GameActorFreezeEffect effect = ResolveFreezeEffect(action.source, action.amount);
                     if (effect != null)

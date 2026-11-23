@@ -12,28 +12,34 @@ $temp = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
 $output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
 if (-not $output.StartsWith($temp + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Output must be under TEMP' }
 if (Test-Path -LiteralPath $output) { throw 'Fresh output required' }
-$ancestor = $output
-while ($ancestor) {
-    if ((Test-Path -LiteralPath $ancestor) -and
-        ((Get-Item -LiteralPath $ancestor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw "Reparse ancestor: $ancestor"
+function Assert-OutputPath {
+    $ancestor = $output
+    while ($ancestor) {
+        if ((Test-Path -LiteralPath $ancestor) -and
+            ((Get-Item -LiteralPath $ancestor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Reparse ancestor: $ancestor"
+        }
+        $parent = [IO.Path]::GetDirectoryName($ancestor)
+        if ($parent -eq $ancestor) { break }
+        $ancestor = $parent
     }
-    $parent = [IO.Path]::GetDirectoryName($ancestor)
-    if ($parent -eq $ancestor) { break }
-    $ancestor = $parent
 }
+Assert-OutputPath
 $null = New-Item -ItemType Directory -Path $output
+$owner = (Get-Acl -LiteralPath $output).Owner
 $status = Join-Path $output 'EnemyStatusProduct.cs'
 $protocol = Join-Path $output 'ProtocolProduct.cs'
 $reliable = Join-Path $output 'ReliableStreamProduct.cs'
+$wire = Join-Path $output 'ProjectileWireProduct.cs'
 $extracted = Join-Path $output 'EnemyStatusIntegration.cs'
 $executable = Join-Path $output 'EnemyStunVfxTests.exe'
 $compileExit = -1
 $testExit = -1
 $testOutput = @()
+$cleanup = 'NOT_RUN'
 try {
     $sources = @{}
-    foreach ($file in @('EtgMultiplayerEnemyStatus.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerMod.cs')) {
+    foreach ($file in @('EtgMultiplayerEnemyStatus.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerMod.cs')) {
         $sources[$file] = if ($BaselineRevision) {
             $text = & git -C $project show ($BaselineRevision + ':src/' + $file)
             if ($LASTEXITCODE -ne 0) { throw "Cannot read baseline source: $file" }
@@ -84,26 +90,41 @@ try {
     [IO.File]::WriteAllText($status, $sources['EtgMultiplayerEnemyStatus.cs'], [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText($protocol, $sources['EtgMultiplayerProtocol.cs'], [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText($reliable, $sources['EtgMultiplayerReliableStream.cs'], [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($wire, $sources['EtgMultiplayerProjectileWire.cs'], [Text.UTF8Encoding]::new($false))
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $fixture = Join-Path $PSScriptRoot 'EnemyStunVfxTests.cs'
-    $compilerOutput = @(& $compiler -nologo -utf8output -codepage:65001 -langversion:5 -main:EtgMultiplayer.EtgMultiplayerPlugin "-out:$executable" $status $protocol $reliable $extracted $fixture 2>&1)
+    $compilerOutput = @(& $compiler -nologo -utf8output -codepage:65001 -langversion:5 -main:EtgMultiplayer.EtgMultiplayerPlugin "-out:$executable" $status $protocol $reliable $wire $extracted $fixture 2>&1)
     $compileExit = $LASTEXITCODE
+    $compilerOutput | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8NoBOM
     if ($compileExit -ne 0) { $compilerOutput | Write-Output; throw "Static CLR compilation failed: $compileExit" }
     $testOutput = @(& $executable 2>&1)
     $testExit = $LASTEXITCODE
+    $testOutput | Set-Content -LiteralPath (Join-Path $output 'test.log') -Encoding utf8NoBOM
     $testOutput | Write-Output
 } finally {
-    foreach ($path in @($executable, $status, $protocol, $reliable, $extracted)) {
-        $resolved = [IO.Path]::GetFullPath($path)
-        if (-not $resolved.StartsWith($output + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Cleanup escapes owned output' }
-        if (Test-Path -LiteralPath $resolved) { Remove-Item -LiteralPath $resolved -Force }
+    try {
+        Assert-OutputPath
+        if ((Get-Acl -LiteralPath $output).Owner -ne $owner) { throw 'Output owner changed.' }
+        $consumers = @(Get-CimInstance Win32_Process | Where-Object {
+            $_.ProcessId -ne $PID -and (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($output + '\', [StringComparison]::OrdinalIgnoreCase)) -or
+                ($_.CommandLine -and $_.CommandLine.Contains($output)))
+        })
+        if ($consumers.Count) { throw 'Output has active consumers.' }
+        foreach ($path in @($executable, $status, $protocol, $reliable, $wire, $extracted)) {
+            $resolved = [IO.Path]::GetFullPath($path)
+            if ([IO.Path]::GetDirectoryName($resolved) -ne $output) { throw 'Cleanup escapes owned output' }
+            if (Test-Path -LiteralPath $resolved) { Remove-Item -LiteralPath $resolved -Force }
+        }
+        $cleanup = 'REMOVED_TEST_EXECUTABLE_AND_PRODUCT_SOURCE_COPIES'
     }
+    catch { $cleanup = 'BLOCKED: ' + $_.Exception.Message }
     $summary = [regex]::Match(($testOutput -join "`n"), 'ENEMY_STUN_VFX_STATIC_CLR checks=(\d+) failures=(\d+) native=false')
     [ordered]@{
         issue = 456
         sourceHead = $(if ($BaselineRevision) { $BaselineRevision } else { (& git -C $project rev-parse HEAD) })
         sourceMode = $(if ($BaselineRevision) { 'COMMITTED_BASELINE' } else { 'CURRENT_WORKTREE_FILES' })
         scope = 'FULL_STATUS_PROTOCOL_AND_RELIABLE_STREAM_WITH_MOD_REMOVAL_SILENT_RETIRE_LOOKUP_CLIENT_PROPERTY_AND_STATUS_ADMISSION_BRANCH'
+        excludedScope = 'STUN_HIT_AUTHORITY_AND_KIND3_ACTIONS; FREEZE_HITS; NATIVE_STUN_GAMEPLAY; PIXEL_DEPTH_AND_OUTLINE_RENDERING'
         modeledBoundaries = @('UNITY_OBJECTS_AND_SPRITES', 'GAMEACTOR_EFFECT_PLACEMENT', 'SPECULATOR_STUN', 'SPAWN_POOL', 'HARMONY_PREFIX_DISPATCH', 'TRANSPORT_SEND', 'DEATH_REPLAY_AND_CORPSE_GRACE_AND_OTHER_TERMINAL_EFFECTS')
         native = $false
         window = 'NOT_USED'
@@ -114,7 +135,7 @@ try {
         failedCases = @($testOutput | Where-Object { $_ -like 'FAIL *' })
         expectedRegression = [bool]$ExpectRegression
         mutation = $Mutation
-        cleanup = 'REMOVED_TEST_EXECUTABLE_AND_PRODUCT_SOURCE_COPIES'
+        cleanup = $cleanup
     } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8NoBOM
 }
 if (-not $summary.Success) { throw 'Missing static CLR result' }

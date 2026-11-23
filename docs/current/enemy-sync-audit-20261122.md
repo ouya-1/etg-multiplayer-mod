@@ -1,5 +1,29 @@
 # 敌人同步全量复审（2026-11-22）
 
+## #1426 眩晕命中权威
+
+基线 `950e0588`（已合冻结compat339），候选compat340/wire255。实时开放41票/1PR、3里程碑及分页末尾已核，#456正文与4条全部评论已读，旧星环下行及3/4历史验收不改。本票仅承接普通Projectile与BasicBeamController实际Stun调用上行；纯眩晕弹进入既有命中scope，主机原生Stun保概率、Max计时、免疫/无敌帧与中断语义，0x2C有序动作新增kind3。普通非致死门与beam致死后实际调用分开，保冻结/退化顺序，不改星环下行。
+
+修复PR #1427待合入。产品已整合真实Stun调用点wrapper及kind3参数：flags bit0为createVFX、bit1为beam允许本次致死后的调用，offset8为有限float时长，其它保留位入口检验一次；普通动作保原非致死门。捕获scope核实际source projectile，多目标沿最近对应pending，零伤害效果不伪造ApplyDamage；原生EnemyStunPrefix仍负责范围外副本调用。本轮核心及后续衰减补修均558源/63PNG/18引用编译0错误101警告；准入30/0、角标42/0、opcode入口exit0。相邻Devolver152/0及既有星环48/0两方各执行一次，实现者fake-zero-damage负控152项4失败；相邻夹具不代新Stun功能。
+
+主线程检查原生GameActor.Update发现BeamStatusAmount原来每帧减DeltaTime/2；客机AIActor禁用后只加不减，导致331门槛提前、停火后不回落。已在现有client TickEnemyGhosts有效actor之后、parked/outage/无快照早退之前补同一原生公式，使用BraveTime.DeltaTime而非unscaled dt。独立静核确认现役client每帧一次、host不重复执行；定向时钟/停火验证待收口，不声称跨端同帧相位。
+
+独立最终核心审查确认实际HarmonyX2.9按ParameterType注入MethodBase，不要求transpiler参数名；真实游戏IL两处Stun各一次，beam的BraveBehaviour.projectile getter及压栈顺序成立，Glaive独立碰撞入口未被重复捕获。另发现确定中断副作用：真实BulletManVest15HP、explode动画12帧均非无敌，Gun539伤12后成功Stun会经Interrupt→EndContinuousBehavior→ExplodeInRadius.EndContinuousUpdate同步self-immolation，原初稿action前已恢复命中slot，使剩余3血与击杀归unknown。已在真实Stun期间保存/设置/恢复现有applyingEffectAttributionSlot，remote用请求slot、hostlocal用0，保原生自焚/奖励；ACK仍只记直接伤害，不把结束回调伤害再并入。此补修后再完整558源编译0错101警告，独立最终静核接受，实际中断链正负控待补验。
+
+星环旧夹具首轮43条编译错误（compileExit1、testExit-1、checks0）保留，原因是现役BraveTime、材质/精灵/碰撞体、身体字段、ProjectileWire及Displacer退休字段依赖缺失，未执行断言。随后补齐依赖与旧8字节状态/版本/间隔期望才48/0；后者仅阅读发现，不伪作首轮断言失败。首轮目录`etgm-1426-stun-vfx-current-20261123-a1`保result，旧runner未写compile.log，错误数量来自当次工具输出、不重跑补造。
+
+实现者另核Gun539带霜子弹时，普通Projectile在状态块前只算一次killedTarget；Stun中断自焚后仍会继续调用列表冻结。候选已将普通状态资格缓存为直接伤害后存活结果，kind1/普通kind3使用该值，Devolver实时死亡资格及beam调用语义保持。恢复的是原生调用一致性，未宣称已证像素或玩法损失；独立复核确认0x28/0x2C解析互斥、入口没有更早独立退化动作污染该资格。最后此窄修完整558源0错101警告，原生混合顺序正负控随定向suite交付。
+
+`tests/test_stun_hits.ps1`复用冻结runner而非另造伤害模型，编译真实BehaviorSpeculator.Stun/IsInterruptable/Interrupt/EndContinuousBehavior/类级中断/OnPreDeath/EndStun/VFX退休与原生计时语句；Stun调用保留在被真实Harmony改写的Projectile.HandleDamage与BasicBeamController.FrameUpdate体内。原生ExplodeInRadius.EndContinuousUpdate实际经生产NetworkDamagePrefix/Postfix和房间/击杀账；即时/延期/host自焚均伤害15、击杀1、world0，ACK仍12/3，异常finally还原原归属。光束真实概率/门槛及每帧积累与衰减对照，停火回零后重新积累；普通自焚后仍按原生调用列表冻结。
+
+实现者完整272/0，主线程最后将278基准积冻量校为33后独立272/0；基础191/0、扩展首轮249/0保留，本轮Stun夹具无非预期编译/运行失败。实现者十负控每项272检查：漏延期25失败、丢VFX9、错beam致死门2、反序4、改概率3、时长累加3、误拒不可中断2、丢归属3、漏衰减10、状态阶段重判死亡2，均命中指定断言。主线程独立复现最后三项，272/3、272/10、272/2。早期缺Projectile transpiler125/34、缺beam transpiler191/16保留，未称最终版本重跑。冻结最终相邻主线程219/0；旧Devolver152/0及星环48/0保留。负控锚点因存活资格缓存变更已同步，静态核对不单算测试通过。
+
+行为夹具对资源解析使用显式地址边界，Health扣血、Unity对象、VFX、生成/奖励、碰撞遍历与调度仍有桩；beam充能/发射/状态门执行原生条件，骨骼/渲染工作不模拟。副本衰减执行生产foreach前缀并静态核真实client调用资格，不宣称Unity更新帧序或跨端阈值相位。实际资源只读报告不代运行时加载。生成源码/exe/DLL均在独占TEMP清理，主线程最终结果保留`etgm-stun-final-main-0dc0d1d024c44223870bed3af41c0d1d`，负控/相邻结果同前缀各自独占；旧资源脚本清理BLOCKED不绕过。
+
+当前进度：已勾 3/3（本轮 +3），独立最终静核接受产品及有限测试保真性，恢复动态死亡门的负控对应实际原生调用差异。修复PR #1427待合；未实机、未用WINDOW，N/T不适用，未部署发行；旧失败/缺证及清理BLOCKED保留。该票不代爆炸/blank/同伴或其它状态来源。
+
+独立只读真实资源确认Gun539未蓄力/蓄力档分别12/200伤害，眩晕均0.3概率/3秒；普通正控使用前者。Gun331 Disintegrator实际ShootStyle.Beam/AppliesStun=1、眩晕3秒，BasicBeamController的statusEffectChance≈0.6、TimeToStatus0.5、chargeDelay≈0.6；beam概率由原生SliceProbability而非弹丸默认StunApplyChance=1决定。Barrel7为0.2/2.5秒，H4MMER91末发0.2/3.5秒，Pillow335第二模块1/5秒，Tachyon562同类型协同组件0为0.25/1秒。Camera481协同属于特殊区域攻击，不自动算入本票。资源报告保留于TEMP `stun-resources-agent5-0e4a416aa61a4fbf924659583db1f27a`；两份本轮资源检查脚本清理在执行前被策略拒绝，标BLOCKED、不换方式重删。报告前首次stdin读取因输出路径错误退出，无失败报告或解包产物；不是产品行为反例。
+
 ## #1423 冻结命中权威
 
 PR #1424已合入main（`4d0eae0c`），#1423按源码口径关闭；实机未验，父总表保持开放。
@@ -118,8 +142,9 @@ Wiki 分类目录克隆于 `%TEMP%\etg-enemy-wiki-audit-20261122`，本地核到
 
 ## 后续审查
 
-- 下一窄修为Gun539普通命中的眩晕上行：真实0秒蓄力弹伤害12、概率0.3、时长3秒；客机现有EnemyStunPrefix只跳过副本，主机没有该动作，#456历史只验主机星环下行。拟在Projectile.HandleDamage和BasicBeamController真实Stun调用点捕获duration/createVFX，沿命中有序动作执行主机原生Stun，保留普通非致死门、beam致死后实际调用、抗性/无敌/中断与Max计时；未实现/未开票时不计验收。
+- Gun539普通命中的眩晕上行已开#1426，实际0秒蓄力弹伤害12、概率0.3、时长3秒；客机现有EnemyStunPrefix只跳过副本，主机没有该动作，#456历史只验主机星环下行。修复与当前状态见本专题首节，不计为已验收。
 - 其它已定位的后续子范围：Ice_Gun130及Lawgiver184爆炸协程冻结未上行（#1104只含直接伤害）；远端blank以user=null重放，护符状态与击退强化未执行（#1122只修ACK）；狼扑击5点Wolf伤害/减益、升级蓝色Guon15点空来源伤害在客机无上行，主机归属unknown。来源与现役边界已静核，未当实机结果或全族覆盖，不先开没有修复PR的票。
+- 后续实际装配证据已补：磁石护符322击退倍率5/眩晕3秒、冰霜护符344冻结概率0.5/积冻105/持续10秒，两者不加直接伤害；344除积冻量外与现六类冻配置/资源一致。狼492确实装配WolfCompanionAttackBehavior，解锁需猎人Past，RED_RIDING需346+492；减益速度/生命各0.5、保持血量比例、5秒Refresh，头顶引用是非空VFX_Debuff_Status（FullSerializer引用0不是null）。蓝Guon270仅升级体开启15点反击/3秒冷却，协同需270与158/286/69之一；普通体未启用。仅资源/源码，未实机，不把库存默认字段当生效。
 - Item295实际燃烧效果只留客机副本，主机不推进DOT；主机原生毒伤后续tick也缺施加者归属，需保存实际运行效果因果，不能把所有poison硬归slot0。Devolver独立poof与旧体销毁音频另需终态消费；#214/#372既有登记与旧捕获证据不等于该擦除链已验，不改写旧证据。
 - 客机投射物状态命中的上行缺口已由源码与实际资源独立确认：Gun223「寒45」普通弹伤害6、AppliesFreeze=1/概率1、FreezeAmount=30积累，命中100HP且无效果抗性的GunNut后，客机原生ApplyEffect只作用于副本，0x20未携效果；主机仅扣血、不增加冻结积累。副本AIActor被禁用又不推进EffectTick。0x8B及#434/#432/#537/#456均为下行表现，#456票面明确不含玩法命中传输。冻结枪弹/beam修复见#1423首节；毒/火/魅惑/奶酪/眩晕和爆炸/blank/同伴等独立入口继续审查，不以冻结一票代全量。
 - 冻结配置是内嵌普通C# class，ResourceCache不能按对象查询；实际寒45/Condenser/Chaos的FreezeAmount分别30/33/150，排除固定模板。#1423已按真实来源和动态积冻量编码，不发送Unity实例ID；实际资源地址的独立核验结果与执行边界见首节。
