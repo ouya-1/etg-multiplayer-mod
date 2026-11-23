@@ -19,9 +19,6 @@ namespace EtgMultiplayer
         private const byte MsgLobbyKick = 0xAB;
         private readonly HashSet<Guid> lobbyRemovedIdentities = new HashSet<Guid>();
         private readonly HashSet<string> lobbyRemovedSteamIds = new HashSet<string>();
-        private dfButton[] foyerLobbyKickButtons;
-        private dfButton foyerLobbyCharacterButton;
-        private dfLabel[] foyerLobbyEventLines;
         private readonly List<string> foyerLobbyEvents = new List<string>();
         private uint lobbyEpoch, lobbyRevision, lobbyStartId, lobbySeenRevision, lobbyRequestId, lobbyRetiredEpoch;
         private byte lobbyMembers, lobbyReady, lobbyAcks, lobbyStage, lobbySeconds, lobbyFoyerMask;
@@ -48,34 +45,18 @@ namespace EtgMultiplayer
         private readonly float[] lobbyNameRequestTimes = new float[MaxPeers + 1];
         private byte lobbyLocalCharacter = 255;
         private dfPanel foyerLobbyPanel;
-        private dfTextureSprite foyerLobbyTopBar, foyerLobbySideBar, foyerLobbyBottomBar;
-        private dfLabel foyerLobbyTitle, foyerLobbyStatus, foyerLobbyConnection, foyerLobbyNotice;
         private dfLabel[] foyerLobbyRuleLines;
-        private dfLabel[] foyerLobbyNames;
-        private dfLabel[] foyerLobbyDetails;
-        private dfTextureSprite[] foyerLobbyIcons;
-        private dfButton foyerLobbyReadyButton, foyerLobbyStartButton, foyerLobbyInviteButton, foyerLobbyInfoButton;
         private dfButton foyerLobbyRulesButton;
-        private dfButton foyerLobbyLeaveButton, foyerLobbyCollapseButton;
         // 用户裁定（2026-09-24）：大厅是和设计稿一样的**占满画面**的面板，插入在进入选角大厅之前，
         // 不是悬浮在选角大厅右上角的小窗；面板打开期间本机玩法输入由 UI 接管（设计 §2.5），
         // 收起后才允许在前厅自由移动（夹具的"等待不锁输入"断言配合收起点）。
         private bool foyerLobbyCollapsed;
         private const string FoyerLobbyInput = "etgm-foyer-lobby";
         private PlayerController foyerLobbyInputPlayer;
-        private float foyerLobbyLeaveConfirmUntil;
-        private dfAtlas foyerLobbyButtonAtlas;
         private Material foyerLobbyButtonMaterial;
-        private Texture2D foyerLobbyButtonFill, foyerLobbyButtonHover;
         private readonly List<string> foyerLanAddresses = new List<string>();
         private int foyerLanIndex;
         private bool foyerLanScanned;
-        private dfGUIManager foyerLobbyManager;
-        private dfTextureSprite foyerLobbyBackground;
-        // 用户要求（2026-09-24）：面板自适应分辨率——记录基准字号与当前缩放，按屏幕变化重排。
-        private float foyerLobbyLayoutScale = -1f;
-        private float foyerLobbyTitleScale = 1f;
-        private float foyerLobbyStatusScale = 1f;
         private readonly Dictionary<string, Texture2D> foyerLobbyTextures = new Dictionary<string, Texture2D>();
 
         private bool LocalFoyerReady()
@@ -925,7 +906,6 @@ namespace EtgMultiplayer
             foyerLobbyPanel = null;
             if (foyerLobbyButtonMaterial != null) UnityEngine.Object.Destroy(foyerLobbyButtonMaterial);
             foyerLobbyButtonMaterial = null;
-            foyerLobbyButtonAtlas = null;
             foreach (Texture2D texture in foyerLobbyTextures.Values)
                 if (texture != null) UnityEngine.Object.Destroy(texture);
             foyerLobbyTextures.Clear();

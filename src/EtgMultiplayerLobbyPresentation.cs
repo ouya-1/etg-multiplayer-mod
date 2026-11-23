@@ -62,48 +62,6 @@ namespace EtgMultiplayer
         }
     }
 
-    // Keep tk2d's actual UV orientation, including rotated atlas entries. No
-    // game textures are copied or exported by this presentation-only control.
-    public sealed class LobbyActorSprite : dfTextureSprite
-    {
-        private tk2dSpriteDefinition definition;
-
-        public void SetBody(tk2dBaseSprite body)
-        {
-            tk2dSpriteDefinition next = body == null || body.Collection == null
-                || body.spriteId < 0 || body.spriteId >= body.Collection.spriteDefinitions.Length
-                ? null : body.Collection.spriteDefinitions[body.spriteId];
-            if (next == null || next.material == null || next.uvs == null || next.uvs.Length < 4)
-            {
-                Texture = null;
-                definition = null;
-                return;
-            }
-            Texture = next.material.mainTexture;
-            if (definition != next) { definition = next; Invalidate(); }
-        }
-
-        public Vector2 FrameSize
-        {
-            get
-            {
-                if (definition == null) return new Vector2(24f, 32f);
-                Vector3 extent = definition.position3 - definition.position0;
-                return new Vector2(Mathf.Max(0.01f, Mathf.Abs(extent.x)),
-                    Mathf.Max(0.01f, Mathf.Abs(extent.y)));
-            }
-        }
-
-        protected override void rebuildUV(dfRenderData buffer)
-        {
-            if (definition == null) { base.rebuildUV(buffer); return; }
-            buffer.UV.Add(definition.uvs[2]);
-            buffer.UV.Add(definition.uvs[3]);
-            buffer.UV.Add(definition.uvs[1]);
-            buffer.UV.Add(definition.uvs[0]);
-        }
-    }
-
     public partial class EtgMultiplayerPlugin
     {
         // 联机大厅与结算页、ESC 设置同一套主题「黄铜与暗紫」（src/EtgMultiplayerUiTheme.cs）。
