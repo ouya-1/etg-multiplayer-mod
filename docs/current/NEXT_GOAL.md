@@ -4,7 +4,9 @@
 
 当前[关卡流程复审](level-flow-review-20261121.md)：PR1371修Rush；PR1373修巫妖悖论；#1374修故障箱转发。鼠锁恢复/Coop/教程缺证；旧FAIL/BLOCKED保，未实机、整体未完。
 
-[玩家反馈](player-eight-feedback-audit-20261121.md)八票已PR1356及此前PR合关，compat332；协同箱2/3，549源/836项离线过。丢弃未定因、旧失败/清理BLOCKED保，实机未验。
+当前整合[敌人同步复审](enemy-sync-audit-20261122.md)候选，逐项核对Wiki与反编译源码、独立复核和离线回归；全量未完，实机未验。
+
+[玩家反馈](player-eight-feedback-audit-20261121.md)八票已PR1356及此前PR合关，compat332；协同箱2/3，549源/836项离线过。丢弃未定因，旧失败/清理BLOCKED保，实机未验。
 
 上一发行v0.335.0：#1376/PR1377、Release14/tag`v0.335.0`，compat335/wire255。**v0.336.0已发**：#1408/PR1409，Release15/tag`v0.336.0`@`64575cb0`；[说明](RELEASE-v0.336.0.md)、[证据](evidence-release336-20261123/verification.md)。551源0错101警，Build452/Verify443过；实机未验，正式271不变，旧失败/清理BLOCKED保。
 
