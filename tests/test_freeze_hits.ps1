@@ -3,7 +3,7 @@ param(
     [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'),
     [string]$GameDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('none','missing-hook','lost-amount','lost-partial','missing-deferred','local-apply','reverse-order','probability','beam-lethal','lost-thaw-owner','missing-destroy-cleanup')]
+    [ValidateSet('none','missing-hook','lost-amount','lost-partial','missing-deferred','local-apply','reverse-order','probability','beam-lethal','lost-thaw-owner','missing-destroy-cleanup','missing-derived-hook')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -34,7 +34,7 @@ $scratch.Add($executable)
 $result = [ordered]@{
     status = 'INCOMPLETE'; negativeControl = $NegativeControl; compileExit = $null; testExit = $null
     cleanup = 'NOT_RUN'; nativeUnityExecution = $false; window = 'NOT_USED'
-    boundary = 'Complete native GameActorFreezeEffect/GameActorEffect/RuntimeGameActorEffectData and DevolverModifier; verbatim GameActor.ApplyEffect/resistance/removal and effect-update block, Projectile.HandleDamage/delayed iterator, AIActor.Transmogrify/EraseFromExistence, HealthHaver.IsVulnerable and passive beam callbacks. Real Harmony installers, production FreezeHits/Devolver/Combat immediate/deferred/retry/ACK and Mod 0x20 validation. Beam traversal wraps native damage/callback/freeze statements. Source description/resolution is an injected configured-address boundary; actual resource discovery is tested separately. CLR health/lifecycle, graphics, random inputs, clock, spawn/reward and transport sinks; no Unity/Steam/game execution.'
+    boundary = 'Complete native GameActorFreezeEffect/GameActorEffect/RuntimeGameActorEffectData and DevolverModifier; verbatim GameActor.ApplyEffect/resistance/removal and effect-update block, Projectile.HandleDamage/delayed iterator, AIActor.Transmogrify/EraseFromExistence/OnDestroy, HealthHaver.IsVulnerable and passive beam callbacks. Real Harmony installers, production FreezeHits/Devolver/Combat immediate/deferred/retry/ACK and Mod 0x20 validation. Destruction invokes the native AIActor override that bypasses GameActor.OnDestroy; gun VFX, room registry and callback deregistration are observed sinks, Unity destruction scheduling is not executed. Beam traversal wraps native damage/callback/freeze statements. Source description/resolution is an injected configured-address boundary; actual resource discovery is tested separately. CLR health/lifecycle, graphics, random inputs, clock, spawn/reward and transport sinks; no Unity/Steam/game execution.'
 }
 function Members([string]$text, [string]$class, [string[]]$names) {
     $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
@@ -114,6 +114,16 @@ try {
             $freeze = Mutate $freeze 'foreach (RuntimeGameActorEffectData effect in remove) plugin.freezeHitOwners.Remove(effect);' ''
             $expected = 'FAIL native OnDestroy removes only destroyed actor ownership'
         }
+        'missing-derived-hook' {
+            $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($freeze).GetRoot()
+            $install = @($root.DescendantNodes() | Where-Object {
+                $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and
+                $_.ToString().Contains('harmony.Patch(AccessTools.Method(typeof(AIActor), "OnDestroy")')
+            })
+            if ($install.Count -ne 1) { throw 'Missing unique derived destruction installation.' }
+            $freeze = Mutate $freeze $install[0].ToString() ''
+            $expected = 'FAIL native OnDestroy removes only destroyed actor ownership'
+        }
     }
     $names = @('MsgEnemyHit','MsgEnemyHitAck','pendingEnemyHits','pendingEnemyHitsDroppedNoSession',
         'hostHitRequestsReceived','hostHitUnexplainedLast','preHitHealth','hostHitEnemyDead','hitHistories',
@@ -163,7 +173,7 @@ try {
     $sources += Generated 'FreezeWire.cs' ('namespace EtgMultiplayer { public static class WireProtocol {' + ($wire -join "`n") + '}}')
     foreach ($selection in @(
         @('Projectile','HandleDamageResult','HandleDamage','HandleDelayedDamage'),
-        @('AIActor','Transmogrify','EraseFromExistence'), @('HealthHaver','IsVulnerable'),
+        @('AIActor','Transmogrify','EraseFromExistence','OnDestroy'), @('HealthHaver','IsVulnerable'),
         @('GameActor','ApplyEffect','GetResistanceForEffectType','m_activeEffects','m_activeEffectData','OnDestroy'),
         @('BulletStatusEffectItem','PostProcessBeamTick'), @('ChaosBulletsItem','PostProcessBeamTick'),
         @('PlayerController','DoPostProcessBeamTick'), @('BraveMathCollege','SliceProbability'))) {
@@ -203,7 +213,7 @@ try {
         ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'ApplyEffect' -and $_.Parent.Identifier.ValueText -ceq 'GameActor')
     } | Sort-Object { $_.Span.Start } -Descending)
     foreach ($node in $remove) { $boundary = $boundary.Remove($node.Span.Start, $node.Span.Length) }
-    foreach ($class in @('Object','GameObject','Component','BraveBehaviour','GameActor','PlayerController','GameManager','PixelCollider','SpeculativeRigidbody','BehaviorSpeculator','Mathf','Vector2','Vector3','Quaternion','Random')) {
+    foreach ($class in @('Object','GameObject','Component','BraveBehaviour','GameActor','PlayerController','GameManager','RoomHandler','PixelCollider','SpeculativeRigidbody','BehaviorSpeculator','Mathf','Vector2','Vector3','Quaternion','Random')) {
         $boundary = [regex]::Replace($boundary, "public (?:sealed )?class $class\b", "public partial class $class")
         $boundary = $boundary.Replace("public struct $class", "public partial struct $class")
     }

@@ -179,10 +179,39 @@ public partial class AIActor
 {
     public bool IsSignatureEnemy, BehaviorOverridesVelocity;
     public int forcedDeaths;
+    public Gun CurrentGun;
+    public int callbackDeregistrations;
+    public void OnPlayerEntered(PlayerController player) { }
+    private void DeregisterCallbacks() { callbackDeregistrations++; }
     public void ForceDeath(Vector2 direction, bool allowCorpse) { forcedDeaths++; }
     public void ClearPath() { }
     public void SetOverrideOutlineColor(Color color) { }
     public void ClearOverrideOutlineColor() { }
+}
+public sealed class Gun
+{
+    public int vfxDespawns;
+    public void DespawnVFX() { vfxDespawns++; }
+}
+public static class StaticReferenceManager
+{
+    public static readonly List<AIActor> AllEnemies = new List<AIActor>();
+}
+public partial class GameManager
+{
+    public static bool IsShuttingDown, IsReturningToBreach;
+    public static bool HasInstance { get { return Instance != null; } }
+    public bool IsLoadingLevel;
+}
+namespace Dungeonator
+{
+    public partial class RoomHandler
+    {
+        public event Action<PlayerController> Entered;
+        public readonly List<AIActor> deregistered = new List<AIActor>();
+        public int EntryCallbacks { get { return Entered == null ? 0 : Entered.GetInvocationList().Length; } }
+        public void DeregisterEnemy(AIActor actor) { deregistered.Add(actor); }
+    }
 }
 public partial class HealthHaver
 {
@@ -540,12 +569,29 @@ namespace EtgMultiplayer
             Instance = destroyed.host;
             destroyed.projectile.OnRigidbodyCollision(another.specRigidbody);
             RuntimeGameActorEffectData survivor = another.ActiveData;
-            AccessTools.Method(typeof(GameActor), "OnDestroy").Invoke(destroyed.authority, null);
-            Check(destroyed.host.freezeHitOwners.Count == 1 && destroyed.host.freezeHitOwners.ContainsKey(survivor) && destroyed.authority.destroyCallbacks == 1,
+            StaticReferenceManager.AllEnemies.Clear();
+            foreach (AIActor actor in new[] { destroyed.authority, another })
+            {
+                actor.CurrentGun = new Gun();
+                StaticReferenceManager.AllEnemies.Add(actor);
+                actor.parentRoom.Entered += actor.OnPlayerEntered;
+            }
+            MethodInfo destroy = typeof(AIActor).GetMethod("OnDestroy", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+            int damageCalls = destroyed.authority.healthHaver.calls.Count + another.healthHaver.calls.Count;
+            destroy.Invoke(destroyed.authority, null);
+            Check(destroyed.host.freezeHitOwners.Count == 1 && destroyed.host.freezeHitOwners.ContainsKey(survivor),
                 "native OnDestroy removes only destroyed actor ownership");
-            AccessTools.Method(typeof(GameActor), "OnDestroy").Invoke(another, null);
-            Check(destroyed.host.freezeHitOwners.Count == 0 && another.destroyCallbacks == 1,
+            Check(destroyed.authority.destroyCallbacks == 0 && destroyed.authority.callbackDeregistrations == 1 &&
+                destroyed.authority.CurrentGun.vfxDespawns == 1 && destroyed.authority.parentRoom.EntryCallbacks == 0 &&
+                destroyed.authority.parentRoom.deregistered.Contains(destroyed.authority) &&
+                !StaticReferenceManager.AllEnemies.Contains(destroyed.authority) && StaticReferenceManager.AllEnemies.Contains(another),
+                "native derived destruction bypasses base and reaches authored lifecycle calls");
+            destroy.Invoke(another, null);
+            Check(destroyed.host.freezeHitOwners.Count == 0 && damageCalls == destroyed.authority.healthHaver.calls.Count + another.healthHaver.calls.Count,
                 "native OnDestroy releases final runtime without thaw damage");
+            Check(another.destroyCallbacks == 0 && another.callbackDeregistrations == 1 && another.CurrentGun.vfxDespawns == 1 &&
+                another.parentRoom.EntryCallbacks == 0 && another.parentRoom.deregistered.Contains(another) && StaticReferenceManager.AllEnemies.Count == 0,
+                "second native derived destruction completes independent lifecycle calls");
         }
         private static void FreezeWire()
         {
