@@ -90,6 +90,7 @@ public sealed class Projectile
     public readonly ProjectileData baseData = new ProjectileData();
     public readonly SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
     public readonly Sprite sprite = new Sprite();
+    public bool IsReflectedBySword;
     public ProjectileTrailRendererController TrailRendererController;
     public CoreDamageTypes damageTypes;
     public bool IsBlackBullet, collidesWithPlayer = true;
@@ -104,10 +105,46 @@ public static class StaticReferenceManager
 namespace EtgMultiplayer
 {
     public sealed class ProjectileReflectionReplicaState { }
+    public sealed class ProjectileReflectionObservation { }
+    public sealed class ProjectileReflectionAgunimState { }
     public sealed class ProjectileReflectionLeaseLookup { }
     public sealed class ProjectileReflectionMessageDelivery { }
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class RemoteProjectileExplosion { }
+        private enum ProjectileReflectionPhase { AwaitingApplication }
+        private sealed class HostProjectileReflection
+        {
+            public ReflectionAuthority authority;
+            public ReflectionEndpoint endpoint;
+        }
+        private sealed class ReflectionAuthority
+        {
+            public ProjectileReflectionPhase Phase;
+            public object Holder, CurrentLease;
+        }
+        private sealed class ReflectionEndpoint { public bool CanSimulate; }
+        private sealed class ReflectionTransportPeer
+        {
+            public bool ready;
+            public ReflectionTransportDelivery delivery;
+        }
+        private sealed class ReflectionTransportDelivery
+        {
+            public bool Closed;
+            public ReflectionTransportRoute Route;
+        }
+        private sealed class ReflectionTransportRoute
+        {
+            public object Remote;
+            public bool Contains(object lease) { return false; }
+        }
+        private readonly Dictionary<Projectile, HostProjectileReflection> hostProjectileReflections =
+            new Dictionary<Projectile, HostProjectileReflection>();
+        private readonly Dictionary<int, ReflectionTransportPeer> reflectionTransportPeers =
+            new Dictionary<int, ReflectionTransportPeer>();
+        private bool HostReflectionCurrent(HostProjectileReflection state) { return false; }
+        private bool ReflectionTransportPeerCurrent(ReflectionTransportPeer peer) { return false; }
         // #246：生成路径引用的 Lease.cs 诊断/时钟成员在 PlayerShotLease.cs（不在本编译集），按边界补齐。
         private long sourceClockNetGaps, sourceClockSourceStalls, sourceClockRelocations, sourceClockAnomalies;
         private void SourceClockDiagLog() { }
@@ -652,6 +689,30 @@ namespace EtgMultiplayer
                 p.Receive(1, 1, 0, 0, 260, -44, 10, 10);
                 p.Step(10.05f, 1f / 60, 0);
                 Require(s.projectile.specRigidbody.Velocity.sqrMagnitude == 0, "Pause retained an obsolete correction velocity.");
+            });
+            Case("new-projectile-seeds-from-paused-presentation-clock", delegate {
+                EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                p.Replica(1);
+                p.Receive(1, 1, 0, 0, 0, 0, 10f, 10f);
+                p.Step(10.05f, 1f / 60f);
+                p.Step(10.10f, 1f / 60f, 0f);
+                float pausedDisplayTime = p.replicaPresentationTime;
+                NetworkProjectile arriving = p.Replica(2);
+                p.Receive(2, 1, 12, 0, 0, 0, 10.30f, 10.30f);
+                Require(arriving.clock.DisplayTime == pausedDisplayTime,
+                    "A new projectile clock advanced on wall time during local hit-stop.");
+            });
+            Case("paused-presentation-clock-accepts-current-projectile-samples", delegate {
+                EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
+                NetworkProjectile state = p.Replica(1);
+                p.Receive(1, 1, 0, 0, 0, 0, 10f, 10f);
+                p.Step(10.05f, 1f / 60f);
+                p.Step(10.10f, 1f / 60f, 0f);
+                p.Receive(1, 2, 1, 0, 0, 0, 10.40f, 10.40f, 10.35f);
+                Require(state.sequence == 2 && state.motion.Count == 2 && p.sourceClockAnomalies == 0,
+                    "A current source sample was rejected against the frozen local presentation clock.");
+                Require(state.clock.DisplayTime < 10.0f,
+                    "Receiving an authoritative sample advanced presentation during local hit-stop.");
             });
             Case("missing-samples-stop-without-overshoot", delegate {
                 EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();

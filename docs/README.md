@@ -40,6 +40,8 @@
 - [玩家丢弃与共享](current/player-drop-sharing-audit-20261117.md)：武器/道具丢弃、领取、共享与恢复审查，当前修复及剩余范围。
 - [玩家死亡与救援](current/player-death-audit-20261117.md)：死亡接管、幽灵装备与呈现、保护叠加及特殊复活恢复，源码与实机边界分记。
 - [敌怪动画审查](current/enemy-animation-audit-20261114.md)：11月18日接续根/子动画、枪手、状态挂件、Boss时钟与诊断，修复及缺证分记。
+- [敌人同步全量复审](current/enemy-sync-audit-20261122.md)：Wiki落地入口映射、敌人ID边界修复、候选PR及未覆盖审查线。
+- [敌怪分裂出生落点](current/issue1390-spawn-position-20261123.md)：原生延迟物理落点同步与序号边界。
 - [NPC交互审查](current/npc-interaction-audit-20261115.md)：当前审查覆盖、确定缺陷、修复与验证边界；整体仍在进行。
 - [#982原版流程分支](current/game-route-branches-20261115.md)：层表/flow/隐藏层入口与触发条件的离线取证，不含实机结论。
 - [联机流程审查](current/multiplayer-flow-audit-20261115.md)：结算、重开与隐藏/特殊路线调用链，修复与剩余范围分记。

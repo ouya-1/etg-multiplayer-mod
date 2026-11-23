@@ -1,5 +1,6 @@
 #requires -Version 7.0
-param([string]$OutputDirectory, [string]$BaselineRevision = '4af56f5e')
+param([string]$OutputDirectory, [string]$BaselineRevision = '4af56f5e',
+    [ValidateSet('Historical', 'OwnerlessShooter')][string]$BaselineProfile = 'Historical')
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
@@ -17,7 +18,7 @@ $null = New-Item -ItemType Directory -Path $run
 $runOwner = (Get-Acl -LiteralPath $run).Owner
 $generated = [Collections.Generic.List[string]]::new()
 $result = [ordered]@{
-    issue = 1015; status = 'incomplete'; baseline = $BaselineRevision; nativeExecution = $false; runs = @()
+    issue = 1015; status = 'incomplete'; baseline = $BaselineRevision; baselineProfile = $BaselineProfile; nativeExecution = $false; runs = @()
     boundary = 'Actual player/enemy/Beholster capture, registration, both resolvers, resource keys/cache insertion and hits, mesh capture/resolution, model selection and casing selector. Unity/resource database, reflection/lifecycle hooks, physics sampling, transport/birth groups, boss admission and coroutine scheduling are fixtures. No native execution or pixel acceptance.'
 }
 function Read-Source([string]$Relative, [string]$Revision) {
@@ -46,6 +47,7 @@ try {
     }
     $controls = @('candidate')
     if ($BaselineRevision) { $controls += 'baseline' }
+    $ownerlessControl = $BaselineProfile -eq 'OwnerlessShooter'
     foreach ($control in $controls) {
         $revision = if ($control -eq 'baseline') { $BaselineRevision } else { '' }
         $members = [Collections.Generic.List[string]]::new()
@@ -89,7 +91,7 @@ try {
         $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
         $compilerArguments = @('/noconfig', '/nologo', '/utf8output', '/langversion:5',
             '/r:System.dll', '/r:System.Core.dll', "/out:$executable")
-        if ($control -eq 'candidate') { $compilerArguments += '/define:LINK_MESH_1131' }
+        if ($control -eq 'candidate' -or $ownerlessControl) { $compilerArguments += '/define:LINK_MESH_1131' }
         $compilerArguments += $sources
         & $compiler @compilerArguments 2>&1 |
             Set-Content -LiteralPath (Join-Path $run "$control-compile.log") -Encoding utf8
@@ -107,12 +109,17 @@ try {
         if ($control -eq 'candidate') {
             if ($entry.testExit -ne 0 -or $entry.failures.Count -ne 0) { throw 'Candidate fixture failed.' }
         } else {
-            $requiredFailures = @('395-swapped-canonical-template', '395-trail-capture-and-resolve',
-                '464-beam-mesh-0', '464-beam-mesh-1', '184-final-source-gun', '184-native-casing-selection',
-                '91-final-projectile-appended', '6-source-before-alias-0',
-                'enemy-swap-registration', 'beholster-swap-registration',
-                'enemy-charge-registration', 'beholster-charge-registration',
-                'enemy-swap-30-to-79-cache', 'beholster-charge-77-to-30-cache')
+            $requiredFailures = @('enemy-ownerless-shooter-bank-capture', 'enemy-ownerless-shooter-gun-capture')
+            if (-not $ownerlessControl) {
+                $requiredFailures += @('395-swapped-canonical-template', '395-trail-capture-and-resolve',
+                    '464-beam-mesh-0', '464-beam-mesh-1', '184-final-source-gun', '184-native-casing-selection',
+                    '91-final-projectile-appended', '6-source-before-alias-0',
+                    'enemy-swap-registration', 'beholster-swap-registration',
+                    'enemy-charge-registration', 'beholster-charge-registration',
+                    'enemy-swap-30-to-79-cache', 'beholster-charge-77-to-30-cache')
+            } elseif ($entry.failures.Count -ne $requiredFailures.Count) {
+                throw 'Current baseline did not report exactly the ownerless shooter failures.'
+            }
             if ($entry.testExit -ne 1) { throw 'Baseline did not report behavioral failure.' }
             foreach ($required in $requiredFailures) {
                 if ($entry.failures -cnotcontains $required) { throw "Baseline missed target failure: $required" }

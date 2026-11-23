@@ -12,6 +12,8 @@ namespace EtgMultiplayer
     {
         private readonly Dictionary<int, SpeculativeRigidbody> remoteTargetBodies =
             new Dictionary<int, SpeculativeRigidbody>();
+        private readonly HashSet<int> remoteTargetScratchLive = new HashSet<int>();
+        private readonly List<int> remoteTargetScratchRetired = new List<int>();
         private readonly Dictionary<AIActor, SpeculativeRigidbody> networkEnemyTargets =
             new Dictionary<AIActor, SpeculativeRigidbody>();
         private float targetSelectionTimer;
@@ -144,7 +146,7 @@ namespace EtgMultiplayer
                 if (remoteTargetBodies.Count > 0) ClearRemoteTargets();
                 return;
             }
-            HashSet<int> live = new HashSet<int>();
+            remoteTargetScratchLive.Clear();
             foreach (KeyValuePair<int, Peer> entry in remotePlayers)
             {
                 if (!IsRemoteTargetEligible(entry.Key, entry.Value)) continue;
@@ -194,11 +196,12 @@ namespace EtgMultiplayer
                 if (resized) body.ForceRegenerate();
                 body.Reinitialize();
                 body.Velocity = entry.Value.velocity;
-                live.Add(entry.Key);
+                remoteTargetScratchLive.Add(entry.Key);
             }
-            List<int> gone = new List<int>();
-            foreach (int slot in remoteTargetBodies.Keys) if (!live.Contains(slot)) gone.Add(slot);
-            foreach (int slot in gone) RemoveRemoteTarget(slot);
+            remoteTargetScratchRetired.Clear();
+            foreach (int slot in remoteTargetBodies.Keys)
+                if (!remoteTargetScratchLive.Contains(slot)) remoteTargetScratchRetired.Add(slot);
+            foreach (int slot in remoteTargetScratchRetired) RemoveRemoteTarget(slot);
 
             targetSelectionTimer -= dt;
             if (targetSelectionTimer > 0f) return;

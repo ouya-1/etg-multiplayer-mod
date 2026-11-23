@@ -76,7 +76,9 @@ namespace EtgMultiplayer
                 Check(decoded == 1 && invalid == 0 && undefinedFlags == 0, "host packet decodes one record");
                 Check(hostSamples[0].height == 7f, "host height round-trips as 7");
                 Check(host[30] == 0 && host[31] == 0 && host[32] == 0x6f && host[33] == 0x12 && host[34] == 0x83 && host[35] == 0x3a, "gun reserved bytes and little-endian 0.001f at record +24");
-                Check(plugin.AdoptPendingForTest(hostSamples[0]).clipFps == 0.001f && plugin.ApplyLiveForTest(hostSamples[0]).clipFps == 0.001f, "frozen rate survives pending and live paths");
+                var pendingRate = new EtgMultiplayerPlugin();
+                pendingRate.QueuePendingForTest(host);
+                Check(pendingRate.AdoptPendingForTest(17).clipFps == 0.001f && plugin.ApplyLiveForTest(hostSamples[0]).clipFps == 0.001f, "frozen rate survives pending and live paths");
                 byte[] priorGunPacket = new byte[8 + 24];
                 Array.Copy(host, priorGunPacket, priorGunPacket.Length);
                 CheckComplete(plugin, priorGunPacket, false, "compat318 24-byte record rejected");
@@ -130,12 +132,13 @@ namespace EtgMultiplayer
                 plugin.DecodeSnapshot(infinity, out decoded, out invalid, out undefinedFlags);
                 Check(decoded == 0 && invalid == 1, "infinite height rejected at decode");
 
-                EtgMultiplayerPlugin.EnemyState pending = plugin.AdoptPendingForTest(hostSamples[0]);
-                Check(pending.bodyHeight == 7f, "pending pose carries height before the definition");
+                var pendingReceiver = new EtgMultiplayerPlugin();
+                EtgMultiplayerPlugin.EnemyState pending = pendingReceiver.QueuePendingForTest(host);
+                Check(pendingReceiver.PendingHeightForTest(17) == 7f, "pending pose carries height before the definition");
                 Check(pending.actor.sprite.HeightOffGround == 0f && pending.actor.sprite.depthUpdates == 0,
                     "pending height does not touch depth before the definition");
-                plugin.ApplyVisibilityForTest(pending);
-                Check(pending.actor.sprite.HeightOffGround == 7f && pending.actor.sprite.depthUpdates == 1,
+                pendingReceiver.AdoptPendingForTest(17);
+                Check(pending.bodyHeight == 7f && pending.actor.sprite.HeightOffGround == 7f && pending.actor.sprite.depthUpdates == 1,
                     "pending spawn applies height and refreshes tk2d depth");
 
                 EtgMultiplayerPlugin.EnemyState live = plugin.ApplyLiveForTest(samples[2]);

@@ -84,6 +84,10 @@ public static class PickupObjectDatabase { public static object GetById(int id) 
 
 namespace EtgMultiplayer
 {
+    internal sealed class ReplaySpriteMesh
+    {
+        internal void Apply(tk2dSprite sprite, bool enabled) { }
+    }
     public partial class EtgMultiplayerPlugin
     {
         // Wire DTO fields used by the unchanged receiver/render slices.
@@ -109,6 +113,7 @@ namespace EtgMultiplayer
         private long playerShotModelFramesRendered, playerShotModelCorrectionsApplied, playerShotModelDemotionsObserved;
         private long playerShotModelExtrapFrames, playerShotModelHoldFrames;
         private int shotEndArrivalLogs;
+        private float replicaPresentationTime = -1f;
         private double currentDatagramQueueDelay;
         private static readonly bool replicaJumpCap = true;
         private Projectile ResolvePlayerShotPrefab(NetworkProjectile frame) { return new CurvedProjectile(); }
@@ -266,6 +271,43 @@ namespace EtgMultiplayer
                 && shot.motion.NewestTime > newest, "valid sample resumes after positive anomaly");
         }
 
+        private static void PausedPresentationClockChecks()
+        {
+            Time.unscaledTime = 10f;
+            BraveTime.DeltaTime = 0f;
+            EtgMultiplayerPlugin p = new EtgMultiplayerPlugin { IsClient = true, mySlot = 2 };
+            p.replicaPresentationTime = 9.925f;
+            Check(p.Receive(1, 10000, 0f), "first teammate sample is accepted during hit-stop");
+            PlayerShot shot = p.Current;
+            float pausedDisplayTime = shot.clock.DisplayTime;
+            Time.unscaledTime = 10.4f;
+            bool accepted = p.Receive(2, 10350, .5f);
+            Check(accepted && shot.frame.sequence == 2 && shot.motion.Count == 2
+                && p.sourceClockAnomalies == 0,
+                "valid teammate samples remain accepted while the local presentation clock is paused");
+            Check(shot.clock.DisplayTime == pausedDisplayTime,
+                "receiving teammate samples does not advance the paused presentation clock");
+            p.TickTeammateShots(0f);
+            Vector3 frozenPosition = shot.visual.transform.position;
+            bool stayedFrozen = true;
+            for (uint sequence = 3; sequence <= 18; sequence++)
+            {
+                Time.unscaledTime = 10.4f + (sequence - 2) * .05f;
+                accepted &= p.Receive(sequence, 10350 + (sequence - 2) * 50, sequence * .5f);
+                p.TickTeammateShots(0f);
+                Vector3 position = shot.visual.transform.position;
+                stayedFrozen &= Near(position.x, frozenPosition.x)
+                    && Near(position.y, frozenPosition.y) && Near(position.z, frozenPosition.z);
+            }
+            Check(accepted && shot.frame.sequence == 18 && shot.motion.Count == 8,
+                "paused receive continues through a full history rollover");
+            Check(stayedFrozen && shot.clock.DisplayTime == pausedDisplayTime,
+                "paused rendering stays at the displayed point after history eviction");
+            p.Render(Time.unscaledTime + Dt);
+            Check(shot.visual.transform.position.x > frozenPosition.x,
+                "teammate motion resumes after local hit-stop");
+        }
+
         private static void StreamEndChecks(EtgMultiplayerPlugin p, EtgMultiplayerPlugin ended)
         {
             PlayerShot shot = p.Current;
@@ -302,6 +344,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin client = NetworkRun("client-step-40-to-400ms", 40, 400, true);
             RejectionChecks(client);
             PositiveAnomalyCheck(client);
+            PausedPresentationClockChecks();
             StreamEndChecks(step, low);
             Console.WriteLine("PLAYER-SHOT-DELAY checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;

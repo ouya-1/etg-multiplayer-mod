@@ -43,7 +43,15 @@ namespace EtgMultiplayer
         private int hostFloorCounter = 1, myFloor = 1;
         private struct PeerHandle { public int id; }
         private sealed class Peer { public PeerHandle handle; public int assignedSlot; }
-        private sealed class EnemyState { public string guid; public AIActor actor; public Vector3 net; public int floor; }
+        private sealed class EnemyState
+        {
+            public string guid;
+            public AIActor actor;
+            public Vector3 net, publishedPosition;
+            public int floor;
+            public uint sampleSeq;
+            public bool hasPublishedPosition;
+        }
         private readonly FrameWorkGovernor workGovernor = new FrameWorkGovernor();
         private readonly Stopwatch profileClock = Stopwatch.StartNew();
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
@@ -70,7 +78,8 @@ namespace EtgMultiplayer
         private static double ProfileSeconds(long ticks) { return (double)ticks / Stopwatch.Frequency; }
         private void SendWorldPacket(byte[] packet, PeerHandle destination) { sent.Add(packet); }
         private void BroadcastWorldPacket(byte[] packet) { sent.Add(packet); }
-        private static byte[] BuildEnemyRemovalPacket(List<int> gone, int start, int count, object flags)
+        private static byte[] BuildEnemyRemovalPacket(List<int> gone, int start, int count,
+            ICollection<int> bossDeathIds, ICollection<int> displacerImageIds = null)
         {
             return new byte[] { 0, 0, 0, 0, 0x11 };
         }
@@ -150,6 +159,15 @@ namespace EtgMultiplayer
                     "new terminal resource did not publish its catalog before the control answer");
                 client.Receive(host.sent);
                 client.RequireResource(10, first);
+            });
+            Run("zero-owner-terminal-resource", delegate {
+                Dictionary<string, AIActor> resources = Resources(first);
+                EtgMultiplayerPlugin host = new EtgMultiplayerPlugin(true, resources);
+                EtgMultiplayerPlugin client = new EtgMultiplayerPlugin(false, resources);
+                host.RememberDeadEnemyGuid(0, first);
+                host.RequestTerminal(0);
+                client.Receive(host.sent);
+                client.RequireResource(0, first);
             });
             Run("terminal-adds-earlier-resource", delegate {
                 Dictionary<string, AIActor> resources = Resources(first, last);

@@ -27,6 +27,7 @@ public sealed class tk2dSpriteAnimator { }
 public sealed class SpeculativeRigidbody { public bool enabled = true, CollideWithOthers = true; }
 public sealed class HealthHaver { public bool IsDead; }
 public sealed class CompanionController { }
+public sealed class AIBeamShooter { }
 public sealed class NetworkEnemyReplica { public bool engaged; }
 public sealed class AIActor
 {
@@ -81,8 +82,7 @@ public sealed class Tests
     }
     private void Adopt(int id, EnemyState st)
     {
-        var go = new GameObject();
-        /* PENDING */
+        ApplyPendingEnemyPoseAfterSpawn(id, st, st.actor.gameObject);
     }
     private static int checks;
     private static void Check(bool value, string label)

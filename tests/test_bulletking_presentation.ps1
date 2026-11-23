@@ -1,7 +1,12 @@
+#requires -Version 7
+param(
+    [string]$OutputDirectory = (Join-Path $env:TEMP ('etgm-bulletking-presentation-' + [guid]::NewGuid().ToString('N'))),
+    [string]$PresentationSource = (Join-Path $PSScriptRoot '../src/EtgMultiplayerBulletKingPresentation.cs')
+)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
-$out = Join-Path $project 'build\BulletKingPresentationTests.exe'
-New-Item -ItemType Directory -Force (Split-Path -Parent $out) | Out-Null
+New-Item -ItemType Directory -Path $OutputDirectory | Out-Null
+$out = Join-Path $OutputDirectory 'BulletKingPresentationTests.exe'
 & 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' -nologo -codepage:65001 -langversion:5 "-out:$out" `
     (Join-Path $project 'src\EtgMultiplayerProtocol.cs') `
     (Join-Path $project 'src\EtgMultiplayerReliableStream.cs') `
@@ -9,6 +14,8 @@ New-Item -ItemType Directory -Force (Split-Path -Parent $out) | Out-Null
     (Join-Path $project 'src\EtgMultiplayerEnemySubPartsWire.cs') `
     (Join-Path $project 'src\EtgMultiplayerProjectileWire.cs') `
     (Join-Path $project 'src\EtgMultiplayerBulletKingWire.cs') `
+    $PresentationSource `
+    (Join-Path $PSScriptRoot 'BulletKingEventReplayTests.cs') `
     (Join-Path $PSScriptRoot 'BulletKingPresentationTests.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Bullet king presentation offline test compilation failed.' }
 $wireOutput = & $out
@@ -16,7 +23,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Bullet king presentation offline test failed.'
 $wireOutput | Where-Object { $_ -match 'PASS|checked=' } | ForEach-Object { Write-Host $_ }
 
 # --- 观察器离线自证（Lead 2026-10-25 硬规则）：合成读数逐字段验证 N1..N5 有真实数值 ---
-$verdictOut = Join-Path $project 'buildBulletKingVerdictsTests.exe'
+$verdictOut = Join-Path $OutputDirectory 'BulletKingVerdictsTests.exe'
 & 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' -nologo -codepage:65001 -langversion:5 "-out:$verdictOut" `
     (Join-Path $PSScriptRoot 'BulletKingObservationVerdicts.cs') `
     (Join-Path $PSScriptRoot 'BulletKingObservationVerdictsTests.cs')

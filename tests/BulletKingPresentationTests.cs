@@ -76,7 +76,7 @@ public static class BulletKingPresentationTests
         // 编解码往返：字段逐项相等（含方向量化）。
         BulletKingToadieWire.Batch batch = new BulletKingToadieWire.Batch();
         batch.Records = new BulletKingToadieWire.Record[2];
-        batch.Records[0] = new BulletKingToadieWire.Record { Id = 7, Kind = BulletKingToadieWire.ScepterDrop, Sequence = 3 };
+        batch.Records[0] = new BulletKingToadieWire.Record { Id = 0, Kind = BulletKingToadieWire.ScepterDrop, Sequence = 3 };
         batch.Records[1] = new BulletKingToadieWire.Record
         {
             Id = 9, Kind = BulletKingToadieWire.HatLoss, Flags = BulletKingToadieWire.FlagHasDirection,
@@ -89,9 +89,9 @@ public static class BulletKingPresentationTests
         BulletKingToadieWire.Batch back;
         Check(BulletKingToadieWire.TryRead(packet, WireProtocol.Revision, out back), "roundtrip accepted");
         Check(back.Records.Length == 2, "roundtrip count");
-        Check(back.Records[0].Id == 7 && back.Records[0].Kind == BulletKingToadieWire.ScepterDrop
+        Check(back.Records[0].Id == 0 && back.Records[0].Kind == BulletKingToadieWire.ScepterDrop
             && back.Records[0].Sequence == 3 && back.Records[0].DirectionX == 0 && back.Records[0].DirectionY == 0,
-            "roundtrip scepter drop");
+            "roundtrip valid ID zero scepter drop");
         Check(back.Records[1].Id == 9 && back.Records[1].DirectionX == 600 && back.Records[1].DirectionY == -800
             && back.Records[1].Sequence == 11 && BulletKingToadieWire.HasDirection(back.Records[1].Flags),
             "roundtrip hat loss");
@@ -210,5 +210,6 @@ public static class BulletKingPresentationTests
         ToadieWireChecks();
         SubPartPartTwoChecks();
         Console.WriteLine("PASS bulletking presentation offline: " + checks + " checks");
+        EtgMultiplayerPlugin.CheckBulletKingZeroIdReplay();
     }
 }

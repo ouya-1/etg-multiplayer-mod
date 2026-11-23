@@ -19,7 +19,7 @@ namespace EtgMultiplayer
     //     move_vfx 10 / 15，teleport_in 与 KeybulletMan 死亡帧只在主机出现），所以帧事件也由主机转发。
     //     转译器把这两处调用换成静态包装：主机据此给记录标来源，客机在主机会转发的同一批副本上不调原生，
     //     等主机那一条，避免双播。
-    //   * 死亡之后：两端各有一张同结构的死亡表（线上 id → 正在演死亡的身体，8 秒）：主机在把死者扫出
+    //   * 死亡之后：两端各有一张同结构的死亡表（线上 id → 正在演死亡的身体）：主机在把死者扫出
     //     enemyStates 的同一处登记，客机在收到终止、开始死亡表现之前登记；死亡剪辑帧事件与死亡控制器的
     //     VFX 按这张表落到同一具身体上。id 0 是有效 id（EtgMultiplayerMod.cs 的 nextEnemyId 从 0 起），
     //     所以不能借用把 0 当「无」的 #205 碎片映射。
@@ -40,8 +40,10 @@ namespace EtgMultiplayer
         private const int EnemyVfxTraceBudget = 48;
         private const float EnemyVfxSummarySeconds = 10f;
         private const int EnemyVfxDone = 0, EnemyVfxWait = 1, EnemyVfxDrop = 2;
-        // 两端各从自己的死亡起点计时；死亡剪辑远短于此，窗口边界上不会再有帧事件。
+        // 普通死亡剪辑使用短窗口；高级枪龙原生分阶段死亡协程单独保留到末段根 VFX 结束。
         private const float EnemyVfxDyingSeconds = 8f;
+        private const float EnemyVfxAdvancedDragunDyingSeconds = 18f;
+        private const string AdvancedDraGunEnemyGuid = "05b8afe0b6cc4fffa9dc6036fa24c8ec";
         private const int EnemyVfxDyingMax = 256;
 
         private sealed class EnemyVfxPending
@@ -461,7 +463,7 @@ namespace EtgMultiplayer
 
         // 死亡表登记：主机在死亡扫描把死者移出 enemyStates 的同一处（EtgMultiplayerMod.cs 的
         // BroadcastEnemySnap），客机在 HandleEnemyRemove 开始死亡表现之前。主机据此继续转发这具身体的 VFX，
-        // 客机据此把收到的记录落到它上面、本地帧事件也据此让位。8 秒后或身体销毁即失效；满了先清过期，
+        // 客机据此把收到的记录落到它上面、本地帧事件也据此让位。到期或身体销毁即失效；满了先清过期，
         // 再挤掉最早到期的一条，不整表清空（整表清空会让刚死的敌人在一端失去归属）。
         private void NoteEnemyVfxDying(int id, AIActor actor)
         {
@@ -473,9 +475,12 @@ namespace EtgMultiplayer
             }
             EnemyVfxDyingBody body = new EnemyVfxDyingBody();
             body.actor = actor;
-            body.until = BraveTime.ScaledTimeSinceStartup + EnemyVfxDyingSeconds;
+            float lifetime = actor.EnemyGuid == AdvancedDraGunEnemyGuid
+                ? EnemyVfxAdvancedDragunDyingSeconds : EnemyVfxDyingSeconds;
+            body.until = BraveTime.ScaledTimeSinceStartup + lifetime;
             enemyVfxDying[(ushort)id] = body;
             enemyVfxDyingNoted++;
+            BossLightEnemyDying(actor);
         }
 
         private AIActor EnemyVfxDyingBodyFor(ushort id)
@@ -523,18 +528,21 @@ namespace EtgMultiplayer
 
         // 已有专用通道的 (GUID, 名字)：拟态入场枪口焰与 Cannonbalrog 眼睛走 BeholsterCharge 通道
         // （EtgMultiplayerMimicIntro.cs / EtgMultiplayerCannonbalrogEyes.cs），这里再发就是双播。
-        // 整条 GUID 排除的是「专用通道已经搬运该 actor 的 OtherVFX 池内容」的两具：
+        // Boss 专用通道按实际搬运的内容排除：
         //   * Meduzi：`EtgMultiplayerMeduziAnimation.cs:47-50` 在 PlayVfx/StopVfx 上转发该 actor 的
         //     **任意**名字（客机 `EtgMultiplayerMeduziBodyAnimation.cs:240-241` 原样重放），名字级做不干净。
         //   * DraGun / AdvancedDraGun：`EtgMultiplayerDragunIntroResources.cs:33-36` 把这个 actor 上
         //     每个 `AIAnimator.OtherVFX` 池都收进 `pools`，`LiveRoots()` 把池里活实例原样交给采样器，
         //     客机 `DragunIntroVisual` 再逐个画成 sprite（`ApplySprite`）。`heart_burst`/`hand_poof_*`/
-        //     `heart_heal` 全在这条通道里，走 0xD1 就是同一池再生成一份。
+        //     `heart_heal` 全在这条通道里，走 0xD1 就是同一池再生成一份。高级体死亡四种震屏不属于池；
+        //     开场 roar_shake 在死亡表登记前发出，因此这四个名字级例外不依赖 dying 状态。
         private static bool EnemyVfxExcluded(AIActor actor, string name)
         {
             if (actor.EnemyGuid == MeduziMuzzleGuid) return true;
             if (actor.EnemyGuid == "465da2bb086a4a88a803f79fe3a27677") return true;   // DraGun
-            if (actor.EnemyGuid == "05b8afe0b6cc4fffa9dc6036fa24c8ec") return true;   // AdvancedDraGun
+            if (actor.EnemyGuid == AdvancedDraGunEnemyGuid)
+                return name != "roar_shake" && name != "death_small_shake"
+                    && name != "death_big_shake" && name != "death_slow_shake";
             if (name == "intro_shoot" && HasMimicIntro(actor)) return true;
             if ((name == "eyeflash" || name == "shoot_vfx") && actor.EnemyGuid == CannonbalrogEyeGuid) return true;
             return false;

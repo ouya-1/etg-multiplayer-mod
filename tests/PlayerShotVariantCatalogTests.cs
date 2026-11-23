@@ -58,6 +58,7 @@ public class Projectile
     public Gun PossibleSourceGun;
     public ChainLightningModifier chainLightning;
     public object Owner;
+    public SpeculativeRigidbody Shooter;
     public BeamController beam;
     public T GetComponent<T>() where T : class
     {
@@ -142,6 +143,7 @@ public class AIActor
         return result.ToArray();
     }
 }
+public class SpeculativeRigidbody { public AIActor aiActor; }
 public class AIShooter { public Gun EquippedGun, CurrentGun; }
 public class BeholsterTentacleController { public Gun Gun; public int GunId; public Projectile OverrideProjectile; }
 public class AIBulletBank
@@ -733,6 +735,56 @@ namespace EtgMultiplayer
                 && ReferenceEquals(plugin.ResolveProjectilePrefab(state, plugin.enemyStates[100]), prefab), "beholster-kind3-priority");
         }
 
+        private static void OwnerlessAiShooterCapture()
+        {
+            PickupObjectDatabase.Instance.Objects.Clear();
+            Projectile bankPrefab = Prefab("8x8_enemy_projectile_dark", 52);
+            Projectile gunPrefab = Prefab("DirectAim_Bullet", 53);
+            Gun gun = AddGun(433, gunPrefab);
+            EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+            AIActor wizard = new AIActor { EnemyGuid = "c4fba8def15e47b297865b18e36cbef8", bulletBank = new AIBulletBank() };
+            wizard.bulletBank.Bullets.Add(new AIBulletBank.Entry { BulletObject = new GameObject { component = bankPrefab } });
+            plugin.enemyStates[120] = new EnemyState { actor = wizard, guid = wizard.EnemyGuid, floor = plugin.hostFloorCounter };
+            AIActor gunner = AddEnemy(plugin, gun, 121);
+            SpeculativeRigidbody wizardBody = new SpeculativeRigidbody { aiActor = wizard };
+
+            Projectile bankShot = Live(null, bankPrefab, bankPrefab.name + "(Clone)", 52);
+            bankShot.Shooter = wizardBody;
+            plugin.CaptureEnemyProjectile(bankShot);
+            NetworkProjectile state = Registered(plugin, bankShot);
+            Check(bankShot.Owner == null && state != null && state.owner == 120 && state.kind == 0 && state.template == 0
+                && plugin.emitted.Count == 1 && ReferenceEquals(plugin.emitted[0], state)
+                && ReferenceEquals(plugin.ResolveProjectilePrefab(state, plugin.enemyStates[120]), bankPrefab),
+                "enemy-ownerless-shooter-bank-capture");
+
+            Projectile gunShot = Live(null, gunPrefab, gunPrefab.name + "(Clone)", 53);
+            gunShot.Shooter = new SpeculativeRigidbody { aiActor = gunner };
+            plugin.CaptureEnemyProjectile(gunShot);
+            state = Registered(plugin, gunShot);
+            Check(gunShot.Owner == null && state != null && state.owner == 121 && state.kind == 1 && state.template == 433
+                && ReferenceEquals(plugin.ResolveProjectilePrefab(state, plugin.enemyStates[121]), gunPrefab),
+                "enemy-ownerless-shooter-gun-capture");
+
+            AIActor unregistered = new AIActor { EnemyGuid = wizard.EnemyGuid, bulletBank = wizard.bulletBank };
+            Projectile unregisteredShot = Live(null, bankPrefab, bankPrefab.name + "(Clone)001", 52);
+            unregisteredShot.Shooter = new SpeculativeRigidbody { aiActor = unregistered };
+            plugin.CaptureEnemyProjectile(unregisteredShot);
+            Check(Registered(plugin, unregisteredShot) == null, "enemy-ownerless-unregistered-shooter-rejected");
+
+            wizard.CompanionOwner = new object();
+            Projectile companionShot = Live(null, bankPrefab, bankPrefab.name + "(Clone)002", 52);
+            companionShot.Shooter = wizardBody;
+            plugin.CaptureEnemyProjectile(companionShot);
+            Check(Registered(plugin, companionShot) == null, "enemy-ownerless-companion-shooter-rejected");
+
+            wizard.CompanionOwner = null;
+            Projectile playerOwnedShot = Live(null, bankPrefab, bankPrefab.name + "(Clone)003", 52);
+            playerOwnedShot.Owner = new PlayerController();
+            playerOwnedShot.Shooter = wizardBody;
+            plugin.CaptureEnemyProjectile(playerOwnedShot);
+            Check(Registered(plugin, playerOwnedShot) == null, "player-owner-not-recaptured-from-ai-shooter");
+        }
+
         private static void NullModuleSlots()
         {
             PickupObjectDatabase.Instance.Objects.Clear();
@@ -793,7 +845,7 @@ namespace EtgMultiplayer
             AlternateWand(); AlternateBeams(); FinalVolleyCasing(); FinalProjectile(); ZorgunAliases();
             OrdinaryIndicesAndCharge(); StrengthRegression();
             EnemyAndBeholsterSwap(); EnemyAndBeholsterCharge(); EnemyNameAndFrameContracts();
-            OrdinaryEnemyIndices(); BankAndOverridePriority(); NullModuleSlots(); RepeatedModuleSlots();
+            OrdinaryEnemyIndices(); BankAndOverridePriority(); OwnerlessAiShooterCapture(); NullModuleSlots(); RepeatedModuleSlots();
             Console.WriteLine("SHOT-VARIANT-CATALOG checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }
