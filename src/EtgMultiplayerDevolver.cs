@@ -45,7 +45,7 @@ namespace EtgMultiplayer
 
         private object BeginDevolverScope(Projectile projectile, bool beam = false)
         {
-            if (!IsClient || !sessionStarted || settlementPending || settlementFinalized
+            if ((!IsClient && !hosting) || !sessionStarted || settlementPending || settlementFinalized
                 || CheckpointLocalBlocked || projectile == null
                 || projectile.Owner != GameManager.Instance.PrimaryPlayer) return null;
             bool capture = projectile.GetComponent<DevolverModifier>() != null || projectile.AppliesFreeze
@@ -129,7 +129,7 @@ namespace EtgMultiplayer
         public static void DevolverTransmogrify(AIActor actor, AIActor target, GameObject effect, Projectile source)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.devolverScope == null || plugin.devolverScope.projectile != source)
+            if (plugin == null || !plugin.IsClient || plugin.devolverScope == null || plugin.devolverScope.projectile != source)
             {
                 if (plugin != null && plugin.hosting && plugin.sessionStarted
                     && source.Owner == GameManager.Instance.PrimaryPlayer)

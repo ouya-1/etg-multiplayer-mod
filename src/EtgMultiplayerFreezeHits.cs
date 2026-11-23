@@ -8,6 +8,14 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const byte EnemyHitFreeze = 0x2C;
+        private int applyingFreezeHitSlot = -1;
+        private readonly Dictionary<RuntimeGameActorEffectData, FreezeHitOwner> freezeHitOwners =
+            new Dictionary<RuntimeGameActorEffectData, FreezeHitOwner>();
+
+        private sealed class FreezeHitOwner
+        {
+            public int slot;
+        }
 
         private sealed class FreezeHitAction
         {
@@ -24,6 +32,47 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(Projectile), "HandleDamage"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FreezeHitDamagePrefix"),
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DevolverScopeFinalizer"));
+            harmony.Patch(AccessTools.Method(typeof(GameActorFreezeEffect), "OnEffectApplied"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FreezeHitAppliedPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(GameActorFreezeEffect), "OnEffectRemoved"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FreezeHitRemovedPrefix"),
+                finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FreezeHitRemovedFinalizer"));
+            harmony.Patch(AccessTools.Method(typeof(GameActor), "OnDestroy"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FreezeHitActorDestroyedPrefix"));
+        }
+
+        public static void FreezeHitActorDestroyedPrefix(GameActor __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.freezeHitOwners.Count == 0) return;
+            List<RuntimeGameActorEffectData> remove = new List<RuntimeGameActorEffectData>();
+            foreach (RuntimeGameActorEffectData effect in plugin.freezeHitOwners.Keys)
+                if (effect.actor == __instance) remove.Add(effect);
+            foreach (RuntimeGameActorEffectData effect in remove) plugin.freezeHitOwners.Remove(effect);
+        }
+
+        public static void FreezeHitAppliedPostfix(RuntimeGameActorEffectData effectData)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.hosting || !plugin.sessionStarted) return;
+            int slot = plugin.applyingFreezeHitSlot >= 0 ? plugin.applyingFreezeHitSlot
+                : plugin.devolverScope != null ? 0 : -1;
+            if (slot >= 0) plugin.freezeHitOwners.Add(effectData, new FreezeHitOwner { slot = slot });
+        }
+
+        public static void FreezeHitRemovedPrefix(RuntimeGameActorEffectData effectData, ref object __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            FreezeHitOwner owner;
+            if (plugin == null || !plugin.freezeHitOwners.TryGetValue(effectData, out owner)) return;
+            __state = plugin.applyingEffectAttributionSlot;
+            plugin.applyingEffectAttributionSlot = owner.slot;
+            plugin.freezeHitOwners.Remove(effectData);
+        }
+
+        public static void FreezeHitRemovedFinalizer(object __state)
+        {
+            if (__state != null) Instance.applyingEffectAttributionSlot = (int)__state;
         }
 
         public static void FreezeHitDamagePrefix(Projectile __instance, ref object __state)
@@ -38,7 +87,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             GameActorFreezeEffect freeze = effect as GameActorFreezeEffect;
             AIActor actor = __instance as AIActor;
-            if (plugin == null || plugin.devolverScope == null || freeze == null || actor == null) return true;
+            if (plugin == null || !plugin.IsClient || plugin.devolverScope == null || freeze == null || actor == null) return true;
             int id;
             EnemyState enemy;
             if (!plugin.TryFindEnemy(actor.healthHaver, out id, out enemy) || enemy.floor != plugin.myFloor) return true;
@@ -163,7 +212,13 @@ namespace EtgMultiplayer
                 else if (action.kind == 2 || !actor.healthHaver.IsDead)
                 {
                     GameActorFreezeEffect effect = ResolveFreezeEffect(action.source, action.amount);
-                    if (effect != null) actor.ApplyEffect(effect, action.partial);
+                    if (effect != null)
+                    {
+                        int previous = applyingFreezeHitSlot;
+                        applyingFreezeHitSlot = slot;
+                        try { actor.ApplyEffect(effect, action.partial); }
+                        finally { applyingFreezeHitSlot = previous; }
+                    }
                     else LogBoth("Freeze hit resource unresolved: " + action.source.pickup + "/" + action.source.kind);
                 }
             }
