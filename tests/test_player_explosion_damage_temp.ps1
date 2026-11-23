@@ -197,7 +197,7 @@ try {
     if ($Control -eq 'Current') {
         $sources += Join-Path $PSScriptRoot 'NonDevolverCombatStubs.cs'
         $sources += Join-Path $PSScriptRoot 'NonFreezeHitStubs.cs'
-        $result.boundary += ' Devolver, freeze and stun hit dependencies are non-applicable stubs. GameActor.ApplyEffect has the native three-argument signature but rejects execution. Only direct explosion damage and ordinary 32-byte hits are covered; no explosion freeze, effect-only request, extended 0x04 packet admission or status authority coverage.'
+        $result.boundary += ' Devolver, freeze, stun and Wolf hit dependencies are non-applicable stubs. GameActor.ApplyEffect has the native three-argument signature but rejects execution. Only direct explosion damage and ordinary 32-byte hits are covered; no explosion freeze, effect-only request, extended 0x04 packet admission, status or Wolf authority coverage.'
     }
     if ($Control -eq 'Current') {
         $sources += Join-Path $project 'src/EtgMultiplayerEnemyGunPoseWire.cs'

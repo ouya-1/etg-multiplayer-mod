@@ -6,6 +6,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const byte EnemyHitFreeze = 0x2C;
+        private const byte EnemyHitWolf = 0x30;
         private int? healthEffectDamageSlot = null;
 
         private struct FreezeEffectSource
@@ -25,6 +26,14 @@ namespace EtgMultiplayer
         private void InstallFreezeHitHooks(Harmony harmony) { }
         private void InstallStunHitHooks(Harmony harmony) { }
         private void InstallHealthEffectHooks(Harmony harmony) { }
+        private void InstallWolfHitHooks(Harmony harmony) { }
+
+        private bool HoldWolfHit(int id, byte[] packet, PendingEnemyHit pending)
+        {
+            if ((packet[6] & 0xFC) == EnemyHitWolf)
+                throw new NotSupportedException("Wolf hits are outside this regression fixture.");
+            return false;
+        }
 
         private static byte[] BuildFreezeHitPacket(object hit, byte hitKind = EnemyHitFreeze)
         {
@@ -38,6 +47,8 @@ namespace EtgMultiplayer
 
         private static FreezeHitAction[] ReadFreezeHitActions(byte[] packet)
         {
+            if ((packet[6] & 0xFC) == EnemyHitWolf)
+                throw new NotSupportedException("Wolf hits are outside this regression fixture.");
             if ((packet[6] & 0xFC) == EnemyHitFreeze || ((packet[6] & 0xFC) == 0x04 && packet.Length > 32))
                 throw new NotSupportedException("Freeze, stun and health/fire hits are outside this regression fixture.");
             return null;
