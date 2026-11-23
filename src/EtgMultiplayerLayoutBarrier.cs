@@ -44,6 +44,7 @@ namespace EtgMultiplayer
         private static int genDiagCalls;
         private static string genDiagFlow;
         private static string genDiagInputs;
+        // genDiagSeen 同时作为生成权威快照来源，不受诊断日志上限截断；GenDiagMaxDistinct 只限制 genDiagOrder。
         private static readonly Dictionary<string, string> genDiagSeen = new Dictionary<string, string>();
         private static readonly List<string> genDiagOrder = new List<string>();
         private const int GenDiagMaxDistinct = 600;
@@ -278,17 +279,18 @@ namespace EtgMultiplayer
                 string previous;
                 if (genDiagSeen.TryGetValue(key, out previous))
                 {
-                    // 同一键在窗口内读到了不同值（生成过程中存档被写过）：也要可见。
-                    if (previous != value && genDiagOrder.Count < GenDiagMaxDistinct)
+                    // 同一键在窗口内读到了不同值（生成过程中存档被写过）：权威快照始终保留最新值，诊断列表受上限约束。
+                    if (previous != value)
                     {
                         genDiagSeen[key] = value;
-                        genDiagOrder.Add(item + "(changed)");
+                        if (genDiagOrder.Count < GenDiagMaxDistinct)
+                            genDiagOrder.Add(item + "(changed)");
                     }
                     return;
                 }
-                if (genDiagOrder.Count >= GenDiagMaxDistinct) return;
                 genDiagSeen[key] = value;
-                genDiagOrder.Add(item);
+                if (genDiagOrder.Count < GenDiagMaxDistinct)
+                    genDiagOrder.Add(item);
             }
             catch (Exception) { }
         }

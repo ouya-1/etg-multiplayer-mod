@@ -395,7 +395,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin hostAtCap = Start(false, true);
             for (int index = 0; index < 600; index++) GenDiagRecord("fixture:" + index, "0");
             GenDiagRecord("fixture:overflow", "0");
-            Check(genDiagOrder.Count == 600 && !genDiagSeen.ContainsKey("fixture:overflow"), "real-diagnostic-cap-reached");
+            Check(genDiagOrder.Count == 600 && !genDiagOrder.Contains("fixture:overflow=0") && genDiagSeen.ContainsKey("fixture:overflow"), "real-diagnostic-cap-reached");
             PassiveItem.LocalFlag = true;
             PassiveItem.IsFlagSetAtAll(typeof(SevenLeafCloverItem));
             PassiveItem.LocalFlag = false;
