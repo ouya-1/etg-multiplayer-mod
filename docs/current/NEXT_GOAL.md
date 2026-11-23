@@ -4,7 +4,7 @@
 
 [流程复审](level-flow-review-20261121.md)：PR1371/1373/1375已合；鼠锁/Coop/教程缺证，旧FAIL/BLOCKED保，实机未验。
 
-当前[敌人同步复审](enemy-sync-audit-20261122.md)：#1420/PR1421修Devolver权威，源码离线3/3，152项/9负控、555源与独核过。寒45冻结上行及变形poof/音频仍缺。compat338；全量未完、实机未验，继续Wiki审查。
+当前[敌人同步复审](enemy-sync-audit-20261122.md)：#1420/PR1421已合关，Devolver源码离线3/3，152项/9负控、555源与独核过。寒45冻结上行及变形poof/音频仍缺。compat338；全量未完、实机未验，继续Wiki审查。
 
 [玩家反馈](player-eight-feedback-audit-20261121.md)八票已PR1356及此前PR合关，compat332；协同箱2/3，549源/836项离线过。丢弃未定因，旧失败/清理BLOCKED保，实机未验。
 
