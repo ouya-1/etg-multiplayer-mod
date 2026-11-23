@@ -8,9 +8,9 @@
 
 候选仅在入口从incoming/pending选择较新序号的整份定义，随后继续原就绪、额度与建体流程，保留最早排队时间。序号回绕沿用现有比较；已有序号的pending不会被无序号重试抹掉，纯旧格式继续原行为。不新增消息、协议字段、重排队列或防御框架。
 
-`tests/test_enemy_spawn_position.ps1` 新增实际 `HandleEnemySpawn` 资源解析前路径；Unity建体替换为记录包、位置和最早arrival。覆盖两个创建限制、限制解除时旧包到达、重复/回绕、新旧格式、墓碑和额度。主线程基线 `-SourceRevision d4171d65` 为54项12失败，候选54/0。夹具开发中的重名变量和缺Vector3.zero编译失败先修后执行，不当行为负控。完整553源、63PNG、18引用编译0错误101警告；独立反驳确认IP和每帧预算下可达，静核接受。最后独立执行与相邻回归待回填。
+`tests/test_enemy_spawn_position.ps1` 新增实际 `HandleEnemySpawn` 资源解析前路径；Unity建体替换为记录包、位置和最早arrival。覆盖两个创建限制、限制解除时旧包到达、重复/回绕、新旧格式、墓碑和额度。主线程及独立执行基线 `-SourceRevision d4171d65` 均为54项12失败（exit1预期负控），候选54/0（exit0）。夹具开发中的重名变量和缺Vector3.zero编译失败先修后执行，不当行为负控。完整553源、63PNG、18引用编译0错误101警告；独立反驳确认IP和每帧预算下可达，静核接受。相邻高度46/0、存在性1331/0及26变异通过（入口exit0；变异程序exit1预期）。
 
-当前进度：已勾 0/2（本轮 +0），待PR交付。未实机、未用WINDOW、未部署发行；N/T不适用。测试内存编译，无新增持久DLL；私有产品编译仅留TEMP结果。旧失败和清理BLOCKED保留。
+当前进度：已勾 2/2（本轮 +2），PR #1414交付。未实机、未用WINDOW、未部署发行；N/T不适用。出生测试内存编译；高度、存在性和私有产品编译自动清除生成物，仅留TEMP日志/结果：`etgm-pending-spawn-20261123-product`、`etgm-pending-spawn-height-114688aec9da485fbb25f330c65cf5c6`、`etgm-pending-spawn-presence-6fa025c55fc447648f9e7d591633951c`。旧失败和清理BLOCKED保留。
 
 ## 2026-11-23 当前整合
 
