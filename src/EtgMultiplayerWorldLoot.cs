@@ -531,7 +531,7 @@ namespace EtgMultiplayer
         // `ObserveCurrencyNow`：权威端登记，客户端走宣告（本端自造的币由主机定价）。
         // 接收端的复制品走 `SpawnManager.SpawnDebris`（`CreateCoinReplica`），不经过这里，
         // 所以不会把自己的复制品再宣告一遍。
-        public static void WorldLootSpawnPostfix(DebrisObject __result)
+        public static void WorldLootSpawnPostfix(GameObject __0, DebrisObject __result)
         {
             try
             {
@@ -539,9 +539,23 @@ namespace EtgMultiplayer
                 if (plugin == null || !plugin.sessionStarted || plugin.spawningSharedPickup) return;
                 if (__result == null) return;
                 PickupObject pickup = __result.GetComponent<PickupObject>();
-                if (pickup == null || !(pickup is CurrencyPickup)) return;
+                if (pickup == null || pickup.gameObject == null) return;
                 if (plugin.IsLoadingLevelForCoins()) return;
-                plugin.ObserveCurrencyNow(pickup);
+                if (pickup is CurrencyPickup)
+                {
+                    plugin.ObserveCurrencyNow(pickup);
+                    return;
+                }
+                if (plugin.IsClient || pickup is Gun) return;
+                // PlayerItem.Drop calls LootEngine.SpawnItem(base.gameObject) before setting
+                // m_pickedUpThisRun and CopyStateFrom; EquipmentDroppedPostfix observes it after Drop finishes.
+                PlayerItem sourceActive = __0 != null ? __0.GetComponent<PlayerItem>() : null;
+                if (sourceActive != null
+                    && (sourceActive.LastOwner != null || (bool)ActivePickedThisRun.GetValue(sourceActive)))
+                    return;
+                DebrisObject debris;
+                if (plugin.EvaluateGroundLootVerdict(pickup, out debris) == null)
+                    plugin.ObserveLocalDrop(pickup, debris);
             }
             catch (Exception e)
             {
@@ -549,7 +563,7 @@ namespace EtgMultiplayer
                 if (plugin2 != null && plugin2.coinEntryErrors < 4)
                 {
                     plugin2.coinEntryErrors++;
-                    plugin2.LogBoth("spawn-item coin entry failed: " + e.Message);
+                    plugin2.LogBoth("spawn-item loot entry failed: " + e.Message);
                 }
             }
         }
@@ -689,6 +703,24 @@ namespace EtgMultiplayer
         // 实例字段（夹具用 FieldOr 读实例字段，静态字段读不到）。
         private long metaCoinsAdopted;
 
+        private string EvaluateGroundLootVerdict(PickupObject pickup, out DebrisObject debris)
+        {
+            debris = null;
+            if (RegisterNpcPersonalMimicDrop(pickup)) return "npc-personal";
+            if (!pickup.gameObject.activeInHierarchy) return "inactive";
+            if (pickup.sprite == null) return "no-sprite";
+            if (!pickup.sprite.enabled) return "sprite-off";
+            debris = pickup.GetComponent<DebrisObject>();
+            if (debris == null) return "no-debris";
+            if (!debris.HasBeenTriggered) return "not-triggered";
+            int instance = pickup.GetInstanceID();
+            if (coinIdByObject.ContainsKey(instance) || netPickupsByObject.ContainsKey(instance)
+                || pendingLocalDrops.ContainsKey(instance) || ContainsAnnouncedCoin(instance))
+                return "already-known";
+            if (!(pickup is CurrencyPickup) && EquipmentKind(pickup) == 0) return "not-equipment";
+            return null;
+        }
+
         private void TickGroundLootSweep()
         {
             if (!sessionStarted || spawningSharedPickup || IsClient) return;
@@ -710,28 +742,12 @@ namespace EtgMultiplayer
                 int swept = 0;
                 foreach (PickupObject pickup in UnityEngine.Object.FindObjectsOfType<PickupObject>())
                 {
-                    string verdict = null;
                     groundLootTracePickups++;
                     swept++;
                     if (pickup == null || pickup.gameObject == null) continue;
-                    if (RegisterNpcPersonalMimicDrop(pickup)) verdict = "npc-personal";
-                    else if (!pickup.gameObject.activeInHierarchy) verdict = "inactive";
-                    else if (pickup.sprite == null) verdict = "no-sprite";
-                    else if (!pickup.sprite.enabled) verdict = "sprite-off";
-                    DebrisObject debris = null;
-                    if (verdict == null)
-                    {
-                        debris = pickup.GetComponent<DebrisObject>();
-                        if (debris == null) verdict = "no-debris";
-                        else if (!debris.HasBeenTriggered) verdict = "not-triggered";
-                    }
-                    int instance = pickup.GetInstanceID();
-                    if (verdict == null
-                        && (coinIdByObject.ContainsKey(instance) || netPickupsByObject.ContainsKey(instance)
-                            || pendingLocalDrops.ContainsKey(instance) || ContainsAnnouncedCoin(instance)))
-                        verdict = "already-known";
+                    DebrisObject debris;
+                    string verdict = EvaluateGroundLootVerdict(pickup, out debris);
                     CurrencyPickup coin = pickup as CurrencyPickup;
-                    if (verdict == null && coin == null && EquipmentKind(pickup) == 0) verdict = "not-equipment";
                     if (verdict == null)
                     {
                         if (coin != null && coin.IsMetaCurrency) metaCoinsAdopted++;

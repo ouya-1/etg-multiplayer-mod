@@ -1106,7 +1106,11 @@ namespace EtgMultiplayer
         private void TraceNpcRewardOrigin(PickupObject pickup, string stage, DebrisObject debris) { }
         private void FlushNpcRewardReceipt(PickupObject pickup) { }
         private bool IsPersonalBossDrop(PickupObject pickup, PickupState state) { return false; }
-        private void RegisterPersonalWorldLoot(PickupObject pickup, PickupState state, bool boss) { shared++; }
+        private void RegisterPersonalWorldLoot(PickupObject pickup, PickupState state, bool boss)
+        {
+            shared++;
+            if (pickup != null) netPickupsByObject[pickup.GetInstanceID()] = new NetPickup { pickup = pickup };
+        }
         private void PublishPickupDefinition(NetPickup entry)
         {
             shared++;

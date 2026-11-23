@@ -305,7 +305,7 @@ public class PlayerItem : PickupObject
 public class SpecialKeyItem : PassiveItem { public enum SpecialKeyType { RESOURCEFUL_RAT_LAIR } public SpecialKeyType keyType; }
 public class HealthPickup : PickupObject { public float healAmount; public int armorAmount; public void OnTrigger(SpeculativeRigidbody first, SpeculativeRigidbody second, object collision) { } }
 public class AmmoPickup : PickupObject { public enum AmmoPickupMode { ONE_CLIP, FULL_AMMO, SPREAD_AMMO } public AmmoPickupMode mode; public bool pickedUp; }
-public class KeyBulletPickup : PickupObject { public int numberKeyBullets; }
+public class KeyBulletPickup : PickupObject { public int numberKeyBullets; public bool IsRatKey; }
 public class CurrencyPickup : PickupObject { public int currencyValue; public bool IsMetaCurrency; public void ForceSetPickedUp() { } }
 public class SilencerItem : PickupObject { public bool ForceAsExtant; }
 public class RewardPedestal : BraveBehaviour { }
@@ -778,6 +778,21 @@ namespace EtgMultiplayer
                 Check(plugin.ClaimIsInReach(1, entry), "nearby collision claim accepted");
                 remote.floor = 3;
                 Check(!plugin.ClaimIsInReach(1, entry), "old floor rejected");
+                remote.floor = 4; remote.netPos = Vector3.zero;
+                KeyBulletPickup ratKey = FixtureWorld.Root(new Vector2(100, 0)).AddComponent<KeyBulletPickup>();
+                ratKey.IsRatKey = true;
+                NetPickup ratEntry = new NetPickup { pickup = ratKey, owner = plugin.slots[1] };
+                Check(plugin.ClaimIsInReach(1, ratEntry), "owned rat key allows cross-room auto-claim");
+                remote.netPos = new Vector3(80, 0, 0);
+                Check(!plugin.ClaimIsInReach(1, ratEntry), "owned rat key still rejects same-room distant claim");
+                remote.netPos = Vector3.zero;
+                ratEntry.owner = Guid.Empty;
+                Check(!plugin.ClaimIsInReach(1, ratEntry), "unowned rat key rejects cross-room claim");
+                ratEntry.owner = Guid.NewGuid();
+                Check(!plugin.ClaimIsInReach(1, ratEntry), "foreign-owned rat key rejects cross-room claim");
+                ratEntry.owner = plugin.slots[1];
+                ratKey.IsRatKey = false;
+                Check(!plugin.ClaimIsInReach(1, ratEntry), "non-rat key rejects cross-room claim");
             });
             Run("native-grant", delegate {
                 EtgMultiplayerPlugin plugin = Fresh(true); PlayerController player = GameManager.Instance.PrimaryPlayer;
