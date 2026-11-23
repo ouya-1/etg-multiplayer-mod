@@ -958,6 +958,7 @@ namespace EtgMultiplayer
             public Vector3 net;
             public float createdAt;
             public float lastPacket = -99f;
+            public float positionReceivedAt = -99f;
             // P3-2：姿态记录应用到 state 的本地时间；lastPacket 保存该记录的接收时间。
             public float lastPoseAt;
             // P3-2：该复制体**收到过多少次姿态**（用于分辨“主机还在发”与“早已停发”）。
@@ -3143,8 +3144,12 @@ namespace EtgMultiplayer
             st.createdAt = Time.unscaledTime;
             // One real sample at the authoritative spawn point, so interpolation between it and the
             // first pose ramps from the truth instead of from the prefab origin.
-            if (haveSpawnPosition) st.history.Add(spawnPosition.x, spawnPosition.y, Time.unscaledTime,
-                st.hasPositionSeq ? st.positionSeq : 0);
+            if (haveSpawnPosition)
+            {
+                st.positionReceivedAt = Time.unscaledTime;
+                st.history.Add(spawnPosition.x, spawnPosition.y, st.positionReceivedAt,
+                    st.hasPositionSeq ? st.positionSeq : 0);
+            }
             enemyStates[id] = st;
             missingEnemyIds.Remove(id);
             // 状态记录可能比定义先到（新生成实体的定义晚一个往返）：建出镜像的这一刻把它落上去，
@@ -3874,10 +3879,10 @@ namespace EtgMultiplayer
             // The player's independently mapped render clock stays unchanged.
             float x, y, vx, vy;
             if (state.history != null && state.history.Count >= 3
-                && state.history.TrySampleFromAge(Time.unscaledTime - state.lastPacket,
+                && state.history.TrySampleFromAge(Time.unscaledTime - state.positionReceivedAt,
                     out x, out y, out vx, out vy))
                 return new Vector3(x, y, state.net.z);
-            return InterpEntityHistory(state.history, state.prev, state.net, state.lastPacket, interval);
+            return InterpEntityHistory(state.history, state.prev, state.net, state.positionReceivedAt, interval);
         }
 
         private void TickFlipMonitor()
@@ -4336,6 +4341,7 @@ namespace EtgMultiplayer
                 state.net = position;
             }
             state.history.Add(position.x, position.y, arrivalTime, sequence);
+            state.positionReceivedAt = arrivalTime;
             state.lastPacket = arrivalTime;
             state.lastPoseAt = Time.unscaledTime;
             state.poses++;
@@ -4353,6 +4359,7 @@ namespace EtgMultiplayer
                 state.positionSeq = sample.seq;
                 state.hasPositionSeq = true;
                 state.history.Add(sample.x, sample.y, arrivalTime, sample.seq);
+                state.positionReceivedAt = arrivalTime;
                 if (state.lastPacket < -50f)
                 {
                     state.prev = new Vector3(sample.x, sample.y, sample.y);
@@ -4422,6 +4429,7 @@ namespace EtgMultiplayer
                 {
                     state.positionSeq = pose.seq;
                     state.hasPositionSeq = true;
+                    state.positionReceivedAt = pose.receivedAt;
                     state.prev = state.net = pose.position;
                     state.history.Add(pose.position.x, pose.position.y, pose.receivedAt, pose.seq);
                     gameObject.transform.position = pose.position;

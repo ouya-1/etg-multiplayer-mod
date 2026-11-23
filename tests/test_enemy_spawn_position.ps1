@@ -1,6 +1,16 @@
 #requires -Version 7.0
-param([string]$SourceRoot = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'))
+param(
+    [string]$SourceRoot = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'),
+    [string]$SourceRevision
+)
 $ErrorActionPreference = 'Stop'
+
+function Read-ProductSource([string]$name) {
+    if (-not $SourceRevision) { return [IO.File]::ReadAllText((Join-Path $SourceRoot $name)) }
+    $lines = & git -C (Split-Path -Parent $PSScriptRoot) show "${SourceRevision}:src/$name"
+    if ($LASTEXITCODE -ne 0) { throw "PRODUCT_SOURCE_UNAVAILABLE: $SourceRevision src/$name" }
+    return $lines -join "`n"
+}
 
 function Get-ProductMethod([string]$source, [string]$name) {
     $matches = [regex]::Matches($source, '(?ms)^        private [^\r\n]*\b' + [regex]::Escape($name) + '\([^)]*\)[^\r\n]*\r?\n        \{.*?^        \}')
@@ -8,11 +18,11 @@ function Get-ProductMethod([string]$source, [string]$name) {
     return $matches[0].Value
 }
 
-$world = [IO.File]::ReadAllText((Join-Path $SourceRoot 'EtgMultiplayerWorld.cs'))
-$mod = [IO.File]::ReadAllText((Join-Path $SourceRoot 'EtgMultiplayerMod.cs'))
-$projectiles = [IO.File]::ReadAllText((Join-Path $SourceRoot 'EtgMultiplayerProjectiles.cs'))
-$placement = [IO.File]::ReadAllText((Join-Path $SourceRoot 'EtgMultiplayerEnemySpawnPosition.cs'))
-$history = [IO.File]::ReadAllText((Join-Path $SourceRoot 'EtgMultiplayerSampleHistory.cs'))
+$world = Read-ProductSource 'EtgMultiplayerWorld.cs'
+$mod = Read-ProductSource 'EtgMultiplayerMod.cs'
+$projectiles = Read-ProductSource 'EtgMultiplayerProjectiles.cs'
+$placement = Read-ProductSource 'EtgMultiplayerEnemySpawnPosition.cs'
+$history = Read-ProductSource 'EtgMultiplayerSampleHistory.cs'
 $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'EnemySpawnPositionTests.cs'))
 $body = @(
     'using System.Text; using System.Collections.Generic; using UnityEngine;'
@@ -25,6 +35,9 @@ $body = @(
     (Get-ProductMethod $mod 'ApplyEnemySpawnDefinitionPosition')
     (Get-ProductMethod $mod 'ApplyEnemySnapSample')
     (Get-ProductMethod $mod 'ApplyPendingEnemyPoseAfterSpawn')
+    (Get-ProductMethod $mod 'InterpEntity')
+    (Get-ProductMethod $mod 'InterpEntityHistory')
+    (Get-ProductMethod $mod 'InterpEnemyHistory')
     (Get-ProductMethod $projectiles 'TryFindEnemyActor')
     (Get-ProductMethod $placement 'TrackEnemySpawnPosition')
     (Get-ProductMethod $placement 'CompletePendingEnemySpawnPositions')
@@ -34,7 +47,7 @@ $body = @(
 Add-Type -TypeDefinition $body -Language CSharp
 if ([EtgMultiplayer.EtgMultiplayerPlugin]::Run() -ne 0) { throw 'Enemy spawn position contract failed' }
 
-$complete = [IO.File]::ReadAllText((Join-Path $SourceRoot 'EtgMultiplayerMod.cs'))
+$complete = $mod
 $required = @(
     'TryReadEnemyDefinitionSampleSequence(data, positionOffset,',
     'ApplyEnemySpawnDefinitionPosition(existing, spawnPosition, spawnSampleSequence);',
@@ -46,6 +59,10 @@ $required = @(
     'if (!ApplyEnemySnapSample(st, s, arrivalTime)) { stale++; continue; }',
     'if (!appliedPendingPose && IsClient && st.actor != null)',
     'InstallEnemySpawnPositionHooks(h)'
+    'st.positionReceivedAt = Time.unscaledTime;'
+    'state.positionReceivedAt = arrivalTime;'
+    'state.positionReceivedAt = pose.receivedAt;'
+    'Time.unscaledTime - state.positionReceivedAt'
 )
 foreach ($anchor in $required) {
     if (-not $complete.Contains($anchor)) { throw "MISSING_SPAWN_SEQUENCE_INTEGRATION: $anchor" }

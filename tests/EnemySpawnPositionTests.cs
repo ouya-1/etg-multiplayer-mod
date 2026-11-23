@@ -4,6 +4,16 @@ namespace UnityEngine
     {
         public float x, y, z;
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public static Vector3 operator +(Vector3 left, Vector3 right)
+        { return new Vector3(left.x + right.x, left.y + right.y, left.z + right.z); }
+        public static Vector3 operator -(Vector3 left, Vector3 right)
+        { return new Vector3(left.x - right.x, left.y - right.y, left.z - right.z); }
+        public static Vector3 operator *(Vector3 value, float scale)
+        { return new Vector3(value.x * scale, value.y * scale, value.z * scale); }
+        public static Vector3 operator /(Vector3 value, float scale)
+        { return new Vector3(value.x / scale, value.y / scale, value.z / scale); }
+        public static Vector3 LerpUnclamped(Vector3 start, Vector3 end, float amount)
+        { return start + (end - start) * amount; }
     }
 
     public struct IntVector2
@@ -25,6 +35,7 @@ namespace UnityEngine
         public bool isActiveAndEnabled = true;
     }
     public static class Time { public static float unscaledTime; }
+    public static class Mathf { public static float Min(float left, float right) { return Math.Min(left, right); } }
 }
 
 namespace EtgMultiplayer
@@ -60,6 +71,7 @@ namespace EtgMultiplayer
             public bool hasPublishedPosition;
             public int floor;
             public float lastPacket, lastPoseAt;
+            public float positionReceivedAt = -99f;
             public long poses;
             public PositionSampleHistory history = new PositionSampleHistory(0.1f);
             public bool flip, hittable, visible, gone, inactive, engaged, bodyFrameRewound;
@@ -452,8 +464,110 @@ namespace EtgMultiplayer
                 && legacyReplica.actor.transform.position.x == 17f,
                 "legacy spawn definitions without sequence retain pending-pose behavior");
 
+            EnemyState movingReplica = new EnemyState();
+            Time.unscaledTime = 0f;
+            plugin.ApplyEnemySnapSample(movingReplica, new EnemySample { seq = 1, x = 0f }, 0f);
+            Time.unscaledTime = 0.1f;
+            plugin.ApplyEnemySnapSample(movingReplica, new EnemySample { seq = 2, x = 1f }, 0.1f);
+            Time.unscaledTime = 0.2f;
+            plugin.ApplyEnemySpawnDefinitionPosition(movingReplica, new Vector3(2f, 0f, 0f), 4);
+            Time.unscaledTime = 0.25f;
+            Vector3 beforeLateSnapshot = InterpEnemyHistory(movingReplica, 0.1f);
+            Check(movingReplica.history.Count == 3 && Math.Abs(beforeLateSnapshot.x - 2.5f) < 0.0001f,
+                "three production samples predict forward from the accepted correction");
+            bool appliedLateSnapshot = plugin.ApplyEnemySnapSample(movingReplica, new EnemySample
+            {
+                seq = 3, x = 1.5f, clip = 3, frame = 7, visible = true,
+                inactive = true, gone = true, beamHoldActive = true
+            }, 0.25f);
+            Vector3 afterLateSnapshot = InterpEnemyHistory(movingReplica, 0.1f);
+            Console.WriteLine("live old-seq prediction before=" + beforeLateSnapshot.x
+                + " after=" + afterLateSnapshot.x);
+            Check(appliedLateSnapshot && Math.Abs(afterLateSnapshot.x - beforeLateSnapshot.x) < 0.0001f
+                && movingReplica.positionSeq == 4 && movingReplica.net.x == 2f,
+                "late full snapshot with older position does not rewind three-sample prediction");
+            Check(movingReplica.lastPacket == 0.25f && movingReplica.lastPoseAt == 0.25f
+                && movingReplica.clipIndex == 3 && movingReplica.frameIndex == 7
+                && movingReplica.visible && movingReplica.inactive && movingReplica.gone
+                && movingReplica.beamHoldActive,
+                "late full snapshot still refreshes presence beam and animation state");
+
+            Time.unscaledTime = 0.3f;
+            bool appliedSamePositionSequence = plugin.ApplyEnemySnapSample(movingReplica,
+                new EnemySample { seq = 4, x = 2f, frame = 8 }, 0.3f);
+            Check(appliedSamePositionSequence && Math.Abs(InterpEnemyHistory(movingReplica, 0.1f).x - 3f) < 0.0001f
+                && movingReplica.lastPacket == 0.3f && movingReplica.frameIndex == 8,
+                "same-position sequence updates full state without restarting prediction");
+            Time.unscaledTime = 0.35f;
+            Check(!plugin.ApplyEnemySnapSample(movingReplica, new EnemySample { seq = 4, x = 90f }, 0.35f)
+                && Math.Abs(InterpEnemyHistory(movingReplica, 0.1f).x - 3.5f) < 0.0001f
+                && movingReplica.lastPacket == 0.3f,
+                "duplicate full snapshot changes neither prediction nor packet freshness");
+            Time.unscaledTime = 0.4f;
+            plugin.ApplyEnemySnapSample(movingReplica, new EnemySample { seq = 5, x = 4f }, 0.4f);
+            Time.unscaledTime = 0.45f;
+            Check(Math.Abs(InterpEnemyHistory(movingReplica, 0.1f).x - 4.5f) < 0.0001f,
+                "newer live position advances the prediction clock");
+
+            EnemyState pendingClockReplica = new EnemyState { actor = new AIActor() };
+            Time.unscaledTime = 1f;
+            plugin.ApplyEnemySpawnDefinitionPosition(pendingClockReplica, new Vector3(0f, 0f, 0f), 1);
+            Time.unscaledTime = 1.1f;
+            plugin.ApplyEnemySpawnDefinitionPosition(pendingClockReplica, new Vector3(1f, 0f, 0f), 2);
+            Time.unscaledTime = 1.2f;
+            plugin.ApplyEnemySpawnDefinitionPosition(pendingClockReplica, new Vector3(2f, 0f, 0f), 4);
+            pendingClockReplica.actor.transform.position = pendingClockReplica.net;
+            plugin.pendingEnemyPoses.Add(45, new PendingEnemyPose
+            {
+                seq = 3, position = new Vector3(1.5f, 0f, 0f), receivedAt = 1.15f,
+                clip = 4, frame = 9, visible = true, inactive = true, beamHoldActive = true
+            });
+            Time.unscaledTime = 1.25f;
+            Vector3 beforePendingPose = InterpEnemyHistory(pendingClockReplica, 0.1f);
+            bool appliedPendingFields = plugin.ApplyPendingEnemyPoseAfterSpawn(45, pendingClockReplica,
+                pendingClockReplica.actor.gameObject);
+            Vector3 afterPendingPose = InterpEnemyHistory(pendingClockReplica, 0.1f);
+            Console.WriteLine("pending old-seq prediction before=" + beforePendingPose.x
+                + " after=" + afterPendingPose.x);
+            Check(appliedPendingFields && Math.Abs(beforePendingPose.x - 2.5f) < 0.0001f
+                && Math.Abs(afterPendingPose.x - beforePendingPose.x) < 0.0001f
+                && pendingClockReplica.positionSeq == 4 && pendingClockReplica.actor.transform.position.x == 2f,
+                "older pending position preserves the accepted position prediction clock");
+            Check(pendingClockReplica.lastPacket == 1.15f && pendingClockReplica.clipIndex == 4
+                && pendingClockReplica.frameIndex == 9 && pendingClockReplica.visible
+                && pendingClockReplica.inactive && pendingClockReplica.beamHoldActive,
+                "older pending snapshot retains its own receipt time and complete state");
+
+            plugin.pendingEnemyPoses.Add(45, new PendingEnemyPose
+            {
+                seq = 4, position = new Vector3(2f, 0f, 0f), receivedAt = 1.3f, frame = 10
+            });
+            Time.unscaledTime = 1.3f;
+            Check(plugin.ApplyPendingEnemyPoseAfterSpawn(45, pendingClockReplica, pendingClockReplica.actor.gameObject)
+                && Math.Abs(InterpEnemyHistory(pendingClockReplica, 0.1f).x - 3f) < 0.0001f
+                && pendingClockReplica.frameIndex == 10 && pendingClockReplica.lastPacket == 1.3f,
+                "same-position pending sequence does not restart prediction");
+            plugin.pendingEnemyPoses.Add(45, new PendingEnemyPose
+            {
+                seq = 3, position = new Vector3(90f, 0f, 0f), receivedAt = 1.35f
+            });
+            Time.unscaledTime = 1.35f;
+            Check(!plugin.ApplyPendingEnemyPoseAfterSpawn(45, pendingClockReplica, pendingClockReplica.actor.gameObject)
+                && Math.Abs(InterpEnemyHistory(pendingClockReplica, 0.1f).x - 3.5f) < 0.0001f
+                && pendingClockReplica.lastPacket == 1.3f && !plugin.pendingEnemyPoses.ContainsKey(45),
+                "stale pending full snapshot changes neither prediction nor packet freshness");
+            plugin.pendingEnemyPoses.Add(45, new PendingEnemyPose
+            {
+                seq = 5, position = new Vector3(4f, 0f, 0f), receivedAt = 1.4f
+            });
+            Time.unscaledTime = 1.45f;
+            Check(plugin.ApplyPendingEnemyPoseAfterSpawn(45, pendingClockReplica, pendingClockReplica.actor.gameObject)
+                && Math.Abs(InterpEnemyHistory(pendingClockReplica, 0.1f).x - 4.5f) < 0.0001f,
+                "newer pending position advances prediction using receipt time rather than application time");
+
             if (failures.Count != 0)
             {
+                Console.Error.WriteLine("SUMMARY checks=" + checks + " failures=" + failures.Count);
                 Console.Error.WriteLine("FAIL " + string.Join("; ", failures.ToArray()));
                 return 1;
             }
