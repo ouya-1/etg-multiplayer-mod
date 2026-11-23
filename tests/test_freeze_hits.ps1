@@ -14,6 +14,7 @@ param(
     [ValidateSet('none','missing-freeze-transpiler','missing-finalizer','early-send','missing-deferred',
         'wrong-radius','lost-amount','wrong-gone','wrong-lethal','lost-thaw-owner','after-only','lost-host-owner','zero-apply')]
     [string]$ExplosionNegativeControl = 'none',
+    [ValidateSet('none','missing-additional','missing-force','lost-owner','duplicate-effects')]
     [string]$BlankNegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -90,6 +91,10 @@ try {
     $explosion = Product 'EtgMultiplayerPlayerExplosionDamage.cs'
     $exploder = Native 'Exploder'
     $expected = ''
+    if ($BlankNegativeControl -eq 'lost-owner') {
+        $freeze = Mutate $freeze 'plugin.applyingEffectAttributionSlot = owner.slot;' ''
+        $expected = 'FAIL blank direct and natural thaw retain owner and room False'
+    }
     switch ($NegativeControl) {
         'missing-hook' {
             $devolver = Mutate $devolver 'InstallFreezeHitHooks(harmony);' ''
@@ -462,6 +467,10 @@ try {
     if ($Suite -eq 'Blank') {
         $boundary = $boundary.Replace('public class MonoBehaviour', 'public partial class MonoBehaviour')
         $boundary = $boundary.Replace('private sealed class Peer', 'private sealed partial class Peer')
+        $boundary = Mutate $boundary 'private void LogBoth(string text) { }' 'private void LogBoth(string text) { blankLogs.Add(text); }'
+        $boundary = Mutate $boundary 'public IntVector2 ToIntVector2(VectorConversions conversion) { return new IntVector2(); }' ''
+        $boundary = Mutate $boundary 'public struct IntVector2 { }' 'public partial struct IntVector2 { }'
+        $boundary = Mutate $boundary 'public enum VectorConversions { Floor }' ''
         $boundary = $boundary.Replace('return new Vector2(2, 3);', 'return specRigidbody == null ? Vector2.zero : specRigidbody.UnitCenter;')
         $boundary = $boundary.Replace('public static float value { get { draws++; return sample; } }', 'public static float value { get { draws++; return samples.Count > 0 ? samples.Dequeue() : sample; } }')
         $boundary = $boundary.Replace('actor.healthHaver.currentHealth = health;', 'actor.healthHaver.currentHealth = health; actor.healthHaver.healthHaver = actor.healthHaver;')
@@ -471,6 +480,26 @@ try {
     $sources += Join-Path $PSScriptRoot 'FreezeHitTests.cs'
     if ($Suite -eq 'Blank') {
         $blank = Product 'EtgMultiplayerBlanks.cs'
+        switch ($BlankNegativeControl) {
+            'missing-additional' {
+                $blank = Mutate $blank 'blankAdditionalEffects(silencer, item, center, null);' ';'
+                $expected = 'FAIL native additional delegate executes configured stun 322'
+            }
+            'missing-force' {
+                $blank = Mutate $blank '140f * (capability != null ? capability.forceMultiplier : 1f)' '140f'
+                $expected = 'FAIL duplicate 322 force25 follows native distance attenuation once'
+            }
+            'duplicate-effects' {
+                $blank = Mutate $blank 'blankRequestsDuplicate++;' @'
+blankRequestsDuplicate++;
+if (decision.State == TxnState.Executed)
+    ExecuteBlankEffect(new Vector2(x, y), radius, timeAtMaxRadius,
+        (packet[6] & BlankFlagSilent) != 0, (packet[6] & BlankFlagBreaksWalls) != 0,
+        (packet[6] & BlankFlagBreaksObjects) != 0, true, ReadBlankCapability(packet, connection.assignedSlot));
+'@
+                $expected = 'FAIL completed retry never rerolls freeze 0.49'
+            }
+        }
         $blankRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($blank).GetRoot()
         $blankClass = @($blankRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })[0]
         $blankPieces = @($blankClass.Members | Where-Object {
@@ -483,6 +512,9 @@ try {
         $sources += Generated 'BlankProduct.cs' ('using System; using System.Collections.Generic; using System.Net; using System.Reflection; using HarmonyLib; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($blankPieces -join "`n") + '}}')
         foreach ($file in @('EtgMultiplayerEffectProfiles.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs')) { $sources += Join-Path $sourceRoot $file }
         $sources += Join-Path $nativeRoot 'CoreDamageTypes.cs'
+        $sources += Join-Path $nativeRoot 'VectorConversions.cs'
+        $vectorConversion = Members (Native 'Vector2Extensions') 'Vector2Extensions' @('ToIntVector2')
+        $sources += Generated 'BlankNativeVectorConversion.cs' ('using UnityEngine; public static class Vector2Extensions {' + $vectorConversion + '}')
         foreach ($selection in @(
             @('SilencerInstance','TriggerSilencer','ProcessBlankModificationItemAdditionalEffects','s_MaxRadiusLimiter','m_camera','m_distortionMaterial','dIntensity','dRadius','ForceNoDamage','UsesCustomProjectileCallback','OnCustomBlankedProjectile','GetCenterPointInScreenUV'),
             @('PlayerController','ForceBlank'), @('Exploder','DoRadialDamage','DoRadialKnockback'),
@@ -506,7 +538,7 @@ try {
         } | ForEach-Object ToFullString)
         $sources += Generated 'BlankActorBoundary.cs' ('using System; using System.Collections.Generic; using UnityEngine;' + ($outside -join "`n"))
         $sources += Join-Path $PSScriptRoot 'BlankCapabilityTests.cs'
-        $result.boundary = 'Complete native SilencerInstance.TriggerSilencer/ProcessBlankModificationItemAdditionalEffects, PlayerController.ForceBlank, Exploder.DoRadialDamage/DoRadialKnockback and geometry methods; real Harmony Blank installer/private delegate, production Emit/HandleBlankUsed/TickDeferredBlanks/ExecuteHostBlank/profile/ACK and reliable ledger. Shared native Freeze lifecycle/Stun interruption and production Combat damage/room attribution. Pickup DB, room registration, health arithmetic, physical knockback, VFX and HandleSilence display coroutines are boundaries. Native client room excludes network replicas. No Unity/Steam/game execution; no visual or scheduler acceptance.'
+        $result.boundary = 'Complete native SilencerInstance.TriggerSilencer/ProcessBlankModificationItemAdditionalEffects, PlayerController.ForceBlank, Exploder.DoRadialDamage/DoRadialKnockback, geometry and Vector2.ToIntVector2; real Harmony Blank installer/private delegate, production Emit/HandleBlankUsed/TickDeferredBlanks/ExecuteHostBlank/profile/ACK and reliable ledger. Shared native Freeze application/EffectTick/IsFinished/OnEffectRemoved, BehaviorSpeculator.Stun/Interrupt/EndContinuousBehavior, ExplodeInRadius.EndContinuousUpdate and production Combat damage/room attribution. Pickup DB values are configured resource boundaries; 325 fire/poison internals are sinks and their DOT attribution is not tested. Coordinate-to-room registry, health arithmetic, physical knockback, empty FreezeCrystals, VFX and HandleSilence display coroutines are boundaries. Native client room excludes network replicas but includes legitimate local actors. No Unity/Steam/game execution; no visual or scheduler acceptance.'
     }
     $references = [Collections.Generic.List[Microsoft.CodeAnalysis.MetadataReference]]::new()
     foreach ($name in @('mscorlib.dll','System.dll','System.Core.dll')) { $references.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile((Join-Path $framework $name))) }

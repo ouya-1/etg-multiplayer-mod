@@ -16,7 +16,6 @@ namespace UnityEngine
         public static T Instantiate<T>(T original, Vector3 position, Quaternion rotation) where T : Object { return original; }
     }
     public partial class Component { public bool isActiveAndEnabled { get { return enabled; } } }
-    public partial struct Vector2 { public IntVector2 ToIntVector2() { return new IntVector2(); } }
     public partial struct Vector3
     {
         public IntVector2 IntXY(VectorConversions conversion) { return new IntVector2(); }
@@ -26,6 +25,8 @@ namespace UnityEngine
     public static partial class Mathf
     {
         public static int CeilToInt(float value) { return (int)Math.Ceiling(value); }
+        public static int FloorToInt(float value) { return (int)Math.Floor(value); }
+        public static int RoundToInt(float value) { return (int)Math.Round(value); }
         public static int Min(int left, int right) { return Math.Min(left, right); }
         public static float Clamp(float value, float minimum, float maximum) { return Math.Max(minimum, Math.Min(maximum, value)); }
         public static float Sqrt(float value) { return (float)Math.Sqrt(value); }
@@ -38,6 +39,11 @@ namespace UnityEngine
         public void SetVector(string name, Vector4 value) { }
     }
     public static class Debug { public static void Log(string message) { } }
+}
+public partial struct IntVector2
+{
+    public int x, y;
+    public IntVector2(int horizontal, int vertical) { x = horizontal; y = vertical; }
 }
 public sealed class KnockbackDoer : UnityEngine.Object
 {
@@ -121,7 +127,14 @@ public static partial class StaticReferenceManager
 public sealed class DungeonData
 {
     public RoomHandler room = new RoomHandler();
-    public RoomHandler GetAbsoluteRoomFromPosition(IntVector2 position) { return room; }
+    public IntVector2 lastLookup;
+    public readonly Dictionary<IntVector2, RoomHandler> rooms = new Dictionary<IntVector2, RoomHandler>();
+    public RoomHandler GetAbsoluteRoomFromPosition(IntVector2 position)
+    {
+        lastLookup = position;
+        RoomHandler mapped;
+        return rooms.TryGetValue(position, out mapped) ? mapped : room;
+    }
 }
 public sealed class Dungeon { public DungeonData data = new DungeonData(); }
 public partial class GameManager
@@ -134,8 +147,9 @@ namespace Dungeonator
     public partial class RoomHandler
     {
         public enum ActiveEnemyType { All }
+        public bool returnNull;
         public readonly List<AIActor> activeEnemies = new List<AIActor>();
-        public List<AIActor> GetActiveEnemies(ActiveEnemyType type) { return activeEnemies; }
+        public List<AIActor> GetActiveEnemies(ActiveEnemyType type) { return returnNull ? null : activeEnemies; }
     }
 }
 namespace EtgMultiplayer
@@ -170,11 +184,49 @@ namespace EtgMultiplayer
         private readonly Guid wireSessionId = new Guid("11111111-2222-3333-4444-555555555555");
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private readonly FrameWorkGovernor workGovernor = new FrameWorkGovernor();
+        private readonly List<string> blankLogs = new List<string>();
         private Guid CurrentBranchId() { return wireSessionId; }
         private uint BindPeerOrigin(Peer peer) { return peer.originBinding; }
-        private static void BlankTransaction(int itemId)
+        private sealed class BlankEffectCall
+        {
+            public GameActor actor;
+            public GameActorEffect effect;
+            public float partial;
+            public Projectile source;
+        }
+        private static readonly List<BlankEffectCall> blankEffectCalls = new List<BlankEffectCall>();
+        private static readonly List<PlayerController> blankNativeUsers = new List<PlayerController>();
+        private static readonly List<PlayerController> blankAdditionalUsers = new List<PlayerController>();
+        public static void ObserveBlankEffect(GameActor __instance, GameActorEffect effect, float sourcePartialAmount, Projectile sourceProjectile)
+        {
+            blankEffectCalls.Add(new BlankEffectCall { actor = __instance, effect = effect, partial = sourcePartialAmount, source = sourceProjectile });
+            __instance.nativeEvents.Add("apply:" + effect.effectIdentifier);
+        }
+        public static void ObserveBlankDamage(HealthHaver __instance, string sourceName)
+        { __instance.gameActor.nativeEvents.Add("damage:" + sourceName); }
+        public static void ObserveBlankTrigger(PlayerController user) { blankNativeUsers.Add(user); }
+        public static void ObserveBlankAdditional(PlayerController user) { blankAdditionalUsers.Add(user); }
+        private static BlankModificationItem BlankItem(int itemId)
+        {
+            BlankModificationItem item = new BlankModificationItem {
+                PickupObjectId = itemId, name = "blank-" + itemId, BlankDamageRadius = itemId == 342 ? 30 : 25,
+                BlankForceMultiplier = itemId == 322 ? 5 : 1, BlankStunTime = itemId == 322 ? 3 : 1,
+                BlankFreezeChance = itemId == 344 || itemId == 325 ? 0.5f : 0, BlankFreezeEffect = Configured(105),
+                BlankFireChance = itemId == 343 || itemId == 325 ? 0.5f : 0,
+                BlankPoisonChance = itemId == 325 ? 0.5f : 0,
+                BlankFireEffect = new GameActorFireEffect { effectIdentifier = "fire" },
+                BlankPoisonEffect = new GameActorHealthEffect { effectIdentifier = "poison" },
+                MakeBlankDealDamage = itemId == 321, BlankDamage = itemId == 321 ? 50 : 0
+            };
+            item.BlankFreezeEffect.duration = 10;
+            PickupObjectDatabase.items[itemId] = item;
+            return item;
+        }
+        private static Pair BlankPair(params int[] itemIds)
         {
             Pair pair = Fresh(false);
+            BraveTime.DeltaTime = 0.1f;
+            blankEffectCalls.Clear(); blankNativeUsers.Clear(); blankAdditionalUsers.Clear();
             pair.replica.gameObject.AddComponent<BehaviorSpeculator>().Bind(pair.replica);
             pair.authority.gameObject.AddComponent<BehaviorSpeculator>().Bind(pair.authority);
             pair.replica.knockbackDoer = new KnockbackDoer(); pair.authority.knockbackDoer = new KnockbackDoer();
@@ -183,28 +235,42 @@ namespace EtgMultiplayer
             StaticReferenceManager.AllEnemies.Clear(); StaticReferenceManager.AllHealthHavers.Clear();
             StaticReferenceManager.AllMajorBreakables = new List<MajorBreakable>();
             PickupObjectDatabase.items.Clear(); UnityEngine.Random.samples.Clear();
-            BlankModificationItem item = new BlankModificationItem {
-                PickupObjectId = itemId, name = "blank-" + itemId, BlankDamageRadius = 25,
-                BlankForceMultiplier = itemId == 322 ? 5 : 1, BlankStunTime = itemId == 322 ? 3 : 1,
-                BlankFreezeChance = itemId == 344 ? 0.5f : 0, BlankFreezeEffect = Configured(105)
-            };
-            item.BlankFreezeEffect.duration = 10;
-            PickupObjectDatabase.items.Add(itemId, item);
             PlayerController clientPlayer = GameManager.Instance.PrimaryPlayer;
-            clientPlayer.gameObject = new GameObject(); clientPlayer.passiveItems.Add(item);
+            clientPlayer.gameObject = new GameObject();
+            foreach (int itemId in itemIds) clientPlayer.passiveItems.Add(BlankItem(itemId));
+            return pair;
+        }
+        private static byte[] RequestBlank(Pair pair, Vector2? center = null)
+        {
             Instance = pair.client;
-            clientPlayer.ForceBlank(breaksWalls: false);
-            Check(pair.client.acks.Count == 1 && pair.client.acks[0][4] == MsgBlankUsed, "native ForceBlank emits one real request " + itemId);
-            Check(pair.replica.applied == 0 && pair.replica.behaviorSpeculator.nativeStunCalls == 0,
-                "client native room excludes network replica " + itemId);
-            byte[] packet = pair.client.acks[0];
-            Check(IsCompletePacket(packet) && packet[32] == 1 && BitConverter.ToInt32(packet, 36) == itemId,
-                "actual Mod admission and capability id " + itemId);
+            GameManager.Instance.PrimaryPlayer.ForceBlank(breaksWalls: false, overrideCenter: center);
+            return pair.client.acks[pair.client.acks.Count - 1];
+        }
+        private static void HostBlankWorld(Pair pair)
+        {
             GameManager.Instance.PrimaryPlayer = new PlayerController { gameObject = new GameObject() };
             GameManager.Instance.Dungeon.data.room = pair.authority.parentRoom;
             pair.authority.parentRoom.activeEnemies.Add(pair.authority);
             StaticReferenceManager.AllEnemies.Add(pair.authority); StaticReferenceManager.AllHealthHavers.Add(pair.authority.healthHaver);
             Instance = pair.host;
+        }
+        private static void ExecuteRequestedBlank(Pair pair, byte[] packet)
+        {
+            Instance = pair.host;
+            pair.host.HandleBlankUsed(packet, pair.peer.handle);
+            pair.host.TickDeferredBlanks();
+        }
+        private static void BlankTransaction(int itemId)
+        {
+            Pair pair = BlankPair(itemId);
+            BlankModificationItem item = (BlankModificationItem)PickupObjectDatabase.GetById(itemId);
+            byte[] packet = RequestBlank(pair);
+            Check(pair.client.acks.Count == 1 && pair.client.acks[0][4] == MsgBlankUsed, "native ForceBlank emits one real request " + itemId);
+            Check(pair.replica.applied == 0 && pair.replica.behaviorSpeculator.nativeStunCalls == 0,
+                "client native room excludes network replica " + itemId);
+            Check(IsCompletePacket(packet) && packet[32] == 1 && BitConverter.ToInt32(packet, 36) == itemId,
+                "actual Mod admission and capability id " + itemId);
+            HostBlankWorld(pair);
             pair.host.HandleBlankUsed(packet, pair.peer.handle);
             Check(pair.host.pendingBlankReplays.Count == 1 && pair.authority.healthHaver.calls.Count == 0 &&
                 pair.authority.behaviorSpeculator.nativeStunCalls == 0, "receive queues native effects until deferred tick " + itemId);
@@ -234,6 +300,268 @@ namespace EtgMultiplayer
             Check(pair.host.applyingEffectAttributionSlot == -1 && pair.host.applyingFreezeHitSlot == -1,
                 "blank effect attribution restores after transaction " + itemId);
         }
+        private static void PositionBlankTarget(AIActor actor, Vector2 point)
+        {
+            actor.specRigidbody.UnitCenter = point;
+            actor.specRigidbody.HitboxPixelCollider.UnitCenter = point;
+            actor.specRigidbody.HitboxPixelCollider.UnitBottomLeft = point;
+            actor.transform.position = point;
+        }
+        private static AIActor BlankTarget(Pair pair, int id, Vector2 point, RoomHandler room)
+        {
+            AIActor actor = AIActor.Create(High, 100, true);
+            actor.parentRoom = room;
+            actor.gameObject.AddComponent<BehaviorSpeculator>().Bind(actor);
+            actor.knockbackDoer = new KnockbackDoer();
+            PositionBlankTarget(actor, point);
+            room.activeEnemies.Add(actor);
+            StaticReferenceManager.AllEnemies.Add(actor); StaticReferenceManager.AllHealthHavers.Add(actor.healthHaver);
+            pair.host.enemyStates.Add(id, new EnemyState { actor = actor });
+            return actor;
+        }
+        private static void BlankDuplicates()
+        {
+            Pair pair = BlankPair(322, 322);
+            byte[] packet = RequestBlank(pair);
+            HostBlankWorld(pair); PositionBlankTarget(pair.authority, new Vector2(3, 0));
+            pair.host.HandleBlankUsed(packet, pair.peer.handle);
+            BlankEffectSpec capability = pair.host.pendingBlankReplays[0].capability;
+            Check(capability.items.Count == 2 && capability.forceMultiplier == 25 && capability.itemCount == 2,
+                "duplicate 322 declarations retain two native items and product25");
+            pair.host.TickDeferredBlanks();
+            Check(pair.authority.behaviorSpeculator.nativeStunCalls == 2 && pair.authority.behaviorSpeculator.Timer == 3,
+                "two 322 native stun calls keep max timer three");
+            Check(pair.authority.knockbackDoer.forces.Count == 1 && Math.Abs(pair.authority.knockbackDoer.forces[0] - 2800) < 0.001,
+                "duplicate 322 force25 follows native distance attenuation once");
+            Check(pair.authority.healthHaver.calls.Count == 1 && pair.authority.healthHaver.currentHealth == 20,
+                "duplicate passives preserve one base damage");
+            ExecuteRequestedBlank(pair, packet);
+            Check(pair.authority.behaviorSpeculator.nativeStunCalls == 2 && pair.authority.knockbackDoer.forces.Count == 1 && UnityEngine.Random.draws == 0,
+                "duplicate transaction never repeats native item enumeration");
+        }
+        private static void BlankProbability()
+        {
+            foreach (float sample in new[] { 0.49f, 0.5f, 0.75f })
+            {
+                Pair pair = BlankPair(344);
+                byte[] packet = RequestBlank(pair);
+                Check(UnityEngine.Random.draws == 0 && pair.replica.parentRoom == null &&
+                    !GameManager.Instance.Dungeon.data.room.activeEnemies.Contains(pair.replica) && pair.client.enemyStates[0].actor == pair.replica,
+                    "unregistered replica cannot consume blank probability " + sample);
+                HostBlankWorld(pair); UnityEngine.Random.sample = sample;
+                ExecuteRequestedBlank(pair, packet);
+                bool success = sample < 0.5f;
+                Check(UnityEngine.Random.draws == 1 && pair.authority.ActiveEffects == (success ? 1 : 0) &&
+                    pair.authority.FreezeAmount == (success ? 105 : 0), "native half chance preserves strict comparison " + sample);
+                Check(pair.authority.behaviorSpeculator.Timer == 1 && pair.authority.healthHaver.currentHealth == 20,
+                    "freeze miss retains native stun and base damage " + sample);
+                UnityEngine.Random.sample = success ? 0.75f : 0;
+                ExecuteRequestedBlank(pair, packet);
+                Check(UnityEngine.Random.draws == 1 && pair.authority.ActiveEffects == (success ? 1 : 0) &&
+                    pair.authority.FreezeAmount == (success ? 105 : 0), "completed retry never rerolls freeze " + sample);
+            }
+        }
+        private static void BlankRoomsAndRadius()
+        {
+            Pair pair = BlankPair(322, 342);
+            Vector2 center = new Vector2(100.2f, -20.2f);
+            byte[] packet = RequestBlank(pair, center);
+            HostBlankWorld(pair);
+            RoomHandler intended = pair.authority.parentRoom, adjacent = new RoomHandler();
+            GameManager.Instance.Dungeon.data.room = adjacent;
+            GameManager.Instance.Dungeon.data.rooms.Add(new IntVector2(100, -20), intended);
+            PositionBlankTarget(pair.authority, center + new Vector2(3, 0));
+            AIActor at25 = BlankTarget(pair, 1, center + new Vector2(25, 0), intended);
+            AIActor over25 = BlankTarget(pair, 2, center + new Vector2(25.01f, 0), intended);
+            AIActor at30 = BlankTarget(pair, 3, center + new Vector2(30, 0), intended);
+            AIActor over30 = BlankTarget(pair, 4, center + new Vector2(30.01f, 0), intended);
+            AIActor otherRoom = BlankTarget(pair, 5, center + new Vector2(1, 0), adjacent);
+            ExecuteRequestedBlank(pair, packet);
+            IntVector2 lookup = GameManager.Instance.Dungeon.data.lastLookup;
+            Check(lookup.x == 100 && lookup.y == -20 && pair.authority.behaviorSpeculator.nativeStunCalls == 2,
+                "native center conversion selects intended room");
+            Check(at25.behaviorSpeculator.nativeStunCalls == 2 && at25.behaviorSpeculator.Timer == 3,
+                "native item radius includes exact25 boundary");
+            Check(over25.behaviorSpeculator.nativeStunCalls == 1 && at30.behaviorSpeculator.nativeStunCalls == 1 &&
+                over25.behaviorSpeculator.Timer == 1 && at30.behaviorSpeculator.Timer == 1,
+                "native radius30 item reaches beyond radius25");
+            Check(over30.behaviorSpeculator.nativeStunCalls == 0 && otherRoom.behaviorSpeculator.nativeStunCalls == 0,
+                "native status excludes outside item radius and adjacent room");
+            Check(pair.authority.knockbackDoer.forces.Count == 1 && Math.Abs(pair.authority.knockbackDoer.forces[0] - 560) < 0.001,
+                "native nonzero distance knockback retains product force");
+            Check(at25.healthHaver.calls.Count == 0 && over25.healthHaver.calls.Count == 0 && at30.healthHaver.calls.Count == 0,
+                "native status radius does not enlarge base damage radius");
+        }
+        private static void BlankElementOrder()
+        {
+            Pair pair = BlankPair(325, 343, 344);
+            byte[] packet = RequestBlank(pair);
+            HostBlankWorld(pair);
+            foreach (float sample in new[] { 0.1f, 0.9f, 0.2f, 0.3f, 0.8f }) UnityEngine.Random.samples.Enqueue(sample);
+            ExecuteRequestedBlank(pair, packet);
+            Check(UnityEngine.Random.draws == 5 && UnityEngine.Random.samples.Count == 0,
+                "native item order draws fire poison freeze independently");
+            Check(blankEffectCalls.Count == 3 &&
+                ReferenceEquals(blankEffectCalls[0].effect, ((BlankModificationItem)PickupObjectDatabase.GetById(325)).BlankFireEffect) &&
+                ReferenceEquals(blankEffectCalls[1].effect, ((BlankModificationItem)PickupObjectDatabase.GetById(325)).BlankFreezeEffect) &&
+                ReferenceEquals(blankEffectCalls[2].effect, ((BlankModificationItem)PickupObjectDatabase.GetById(343)).BlankFireEffect),
+                "native per-item effect order passes original configured references");
+            Check(blankEffectCalls.TrueForAll(delegate(BlankEffectCall call) { return call.partial == 1 && call.source == null && call.actor == pair.authority; }),
+                "native blank ApplyEffect retains default partial and null projectile");
+            string events = string.Join(",", pair.authority.nativeEvents.ToArray());
+            Check(events == "stun,apply:fire,apply:freeze,freeze,stun,apply:fire,stun,damage:#EXPLOSION",
+                "native item status sequence precedes single base damage");
+        }
+        private static void BlankThaw(bool hostLocal)
+        {
+            Pair pair = BlankPair(344);
+            pair.authority.healthHaver.currentHealth = 100;
+            PlayerController user = GameManager.Instance.PrimaryPlayer;
+            byte[] packet = hostLocal ? null : RequestBlank(pair);
+            HostBlankWorld(pair);
+            if (hostLocal)
+            {
+                GameManager.Instance.PrimaryPlayer = user;
+                user.ForceBlank(breaksWalls: false);
+            }
+            else ExecuteRequestedBlank(pair, packet);
+            int owner = hostLocal ? 0 : 1;
+            Check(pair.authority.FreezeAmount == 105 && pair.host.freezeHitOwners.Count == 1 &&
+                pair.host.freezeHitOwners[pair.authority.ActiveData].slot == owner,
+                "blank native freeze captures runtime owner " + hostLocal);
+            pair.authority.TickNativeEffects();
+            Check(pair.authority.IsFrozen && pair.authority.FreezeAmount == 100, "blank native effect tick freezes " + hostLocal);
+            pair.host.applyingEffectAttributionSlot = 3;
+            Time.unscaledTime = 6; BraveTime.DeltaTime = 6;
+            pair.authority.TickNativeEffects();
+            Check(pair.authority.ActiveEffects == 0 && !pair.authority.IsFrozen && pair.authority.MovementModifiers == null &&
+                pair.authority.healthHaver.calls.Count == 2 && pair.authority.healthHaver.calls[1].source == "Freezer Burn",
+                "blank native natural removal applies thaw damage " + hostLocal);
+            PlayerRunStats stats = pair.host.GetRunStats(owner);
+            Check(Math.Abs(stats.damageDealt - 43.3) < 0.001 &&
+                Math.Abs(pair.host.RoomLedgerFor("fixture-room").damage - 43.3) < 0.001 &&
+                Math.Abs(RoomShareFor(stats, "fixture-room").damage - 43.3) < 0.001 &&
+                pair.host.GetRunStats(3).damageDealt == 0 && pair.host.worldUnknownDamage == 0,
+                "blank direct and natural thaw retain owner and room " + hostLocal);
+            Check(pair.host.freezeHitOwners.Count == 0 && pair.host.applyingEffectAttributionSlot == 3 && pair.host.applyingFreezeHitSlot == -1,
+                "blank natural removal releases owner and restores prior scope " + hostLocal);
+            Check(pair.replica.applied == 0 && pair.replica.healthHaver.calls.Count == 0 && pair.replica.forcedDeaths == 0,
+                "blank replica never applies native freeze death or thaw " + hostLocal);
+            if (hostLocal) Check(pair.host.blankRequestsSent == 0 && pair.host.sent.Count == 0 && pair.host.blankExecutions == 0,
+                "host local blank stays native without remote transaction");
+        }
+        private static void BlankStunInterruption(bool hostLocal)
+        {
+            Pair pair = BlankPair(322);
+            pair.authority.healthHaver.currentHealth = 15;
+            ExplodeInRadius behavior = new ExplodeInRadius(pair.authority);
+            pair.authority.behaviorSpeculator.Running(behavior);
+            PlayerController user = GameManager.Instance.PrimaryPlayer;
+            byte[] packet = hostLocal ? null : RequestBlank(pair);
+            HostBlankWorld(pair);
+            if (hostLocal) { GameManager.Instance.PrimaryPlayer = user; user.ForceBlank(breaksWalls: false); }
+            else ExecuteRequestedBlank(pair, packet);
+            Check(behavior.ends == 1 && pair.authority.healthHaver.IsDead && pair.authority.healthHaver.calls[0].source == "self-immolation" &&
+                pair.authority.healthHaver.calls[0].damage == float.MaxValue,
+                "blank real Stun Interrupt ends explosive behavior " + hostLocal);
+            PlayerRunStats stats = pair.host.GetRunStats(hostLocal ? 0 : 1);
+            Check(stats.damageDealt == 15 && stats.kills == 1 && pair.host.RoomLedgerFor("fixture-room").damage == 15 &&
+                pair.host.RoomLedgerFor("fixture-room").kills == 1 && pair.host.worldUnknownDamage == 0,
+                "blank interruption self-immolation credits player and room " + hostLocal);
+            Check(pair.host.applyingEffectAttributionSlot == -1 && pair.host.applyingFreezeHitSlot == -1,
+                "blank interruption restores attribution " + hostLocal);
+        }
+        private static void BlankNullUserAndExtraDamage()
+        {
+            Pair pair = BlankPair(344, 321);
+            pair.authority.healthHaver.currentHealth = 100;
+            byte[] packet = RequestBlank(pair);
+            HostBlankWorld(pair);
+            PlayerController hostPlayer = GameManager.Instance.PrimaryPlayer;
+            hostPlayer.passiveItems.Add(BlankItem(322));
+            Gun hostGun = new Gun(); hostPlayer.inventory.AllGuns.Add(hostGun);
+            ExecuteRequestedBlank(pair, packet);
+            Check(blankNativeUsers.Count == 2 && blankNativeUsers[1] == null && blankAdditionalUsers.Count == 4 &&
+                blankAdditionalUsers[2] == null && blankAdditionalUsers[3] == null,
+                "remote native delegate and Trigger receive null user");
+            Check(pair.authority.behaviorSpeculator.Timer == 1 && pair.authority.knockbackDoer.forces[0] == 140 && hostGun.ammoGained == 0,
+                "remote null user never borrows host passives or refills ammo");
+            Check(pair.authority.healthHaver.calls.Count == 2 && pair.authority.healthHaver.calls[0].damage == 10 &&
+                pair.authority.healthHaver.calls[0].source == "#EXPLOSION" && pair.authority.healthHaver.calls[1].damage == 50 &&
+                pair.authority.healthHaver.calls[1].source == "coop-blank-capability",
+                "native base damage precedes unchanged extra capability damage");
+            Check(string.Join(",", pair.authority.nativeEvents.ToArray()) ==
+                "stun,apply:freeze,freeze,stun,damage:#EXPLOSION,damage:coop-blank-capability",
+                "mixed native statuses precede base and legacy extra damage");
+            Check(pair.host.GetRunStats(1).damageDealt == 60 && pair.host.RoomLedgerFor("fixture-room").damage == 60 &&
+                pair.host.GetRunStats(0).damageDealt == 0 && pair.host.worldUnknownDamage == 0,
+                "base and extra share remote player and room attribution");
+            ExecuteRequestedBlank(pair, packet);
+            Check(pair.authority.healthHaver.calls.Count == 2 && blankEffectCalls.Count == 1 && UnityEngine.Random.draws == 1,
+                "duplicate mixed transaction repeats neither status nor extra damage");
+        }
+        private static void BlankClientLocalRoom()
+        {
+            Pair pair = BlankPair(344);
+            AIActor local = AIActor.Create(Other, 100, true);
+            local.gameObject.AddComponent<BehaviorSpeculator>().Bind(local);
+            GameManager.Instance.Dungeon.data.room.activeEnemies.Add(local);
+            StaticReferenceManager.AllEnemies.Add(local); StaticReferenceManager.AllHealthHavers.Add(local.healthHaver);
+            RequestBlank(pair);
+            Check(local.applied == 1 && local.FreezeAmount == 105 && local.behaviorSpeculator.Timer == 1 && local.healthHaver.currentHealth == 90,
+                "native client blank still affects legitimate local room actor");
+            Check(pair.client.enemyStates[0].actor == pair.replica && pair.replica.parentRoom == null && pair.replica.applied == 0 &&
+                pair.replica.healthHaver.calls.Count == 0 && pair.replica.behaviorSpeculator.nativeStunCalls == 0 && pair.replica.forcedDeaths == 0,
+                "network replica dictionary does not imply native room registration");
+            Check(UnityEngine.Random.draws == 1 && pair.client.acks.Count == 1,
+                "native local actor consumes one draw before one request");
+        }
+        private static void BlankEmptyRoom()
+        {
+            Pair pair = BlankPair(344);
+            byte[] packet = RequestBlank(pair);
+            HostBlankWorld(pair);
+            GameManager.Instance.Dungeon.data.room.returnNull = true;
+            ExecuteRequestedBlank(pair, packet);
+            Check(pair.authority.behaviorSpeculator.nativeStunCalls == 0 && pair.authority.applied == 0 && UnityEngine.Random.draws == 0,
+                "native null active-enemy list skips item status work");
+            Check(pair.authority.healthHaver.currentHealth == 20 && pair.host.blankExecutions == 1,
+                "null status room retains native global base damage and transaction");
+        }
+        private static void BlankAttributionBoundaries()
+        {
+            foreach (bool nullUser in new[] { true, false })
+            {
+                Pair pair = BlankPair(322); HostBlankWorld(pair);
+                pair.host.applyingEffectAttributionSlot = 2; pair.host.applyingFreezeHitSlot = 3;
+                PlayerController user = nullUser ? null : new PlayerController { gameObject = new GameObject() };
+                new GameObject().AddComponent<SilencerInstance>().TriggerSilencer(Vector2.zero, 50, 25, null, 0, 0, 0, 0, 140, 15, 0.5f, user, false);
+                Check(pair.host.GetRunStats(2).damageDealt == 10 && pair.host.GetRunStats(0).damageDealt == 0 &&
+                    pair.host.applyingEffectAttributionSlot == 2 && pair.host.applyingFreezeHitSlot == 3,
+                    "native nonprimary or null user preserves caller attribution " + nullUser);
+            }
+            foreach (bool hostLocal in new[] { false, true })
+            {
+                Pair pair = BlankPair(322);
+                PlayerController user = GameManager.Instance.PrimaryPlayer;
+                byte[] packet = hostLocal ? null : RequestBlank(pair);
+                HostBlankWorld(pair);
+                pair.authority.behaviorSpeculator.Running(new ThrowingBehavior());
+                pair.host.applyingEffectAttributionSlot = 2; pair.host.applyingFreezeHitSlot = 3;
+                bool threw = false;
+                try
+                {
+                    if (hostLocal) { GameManager.Instance.PrimaryPlayer = user; user.ForceBlank(breaksWalls: false); }
+                    else ExecuteRequestedBlank(pair, packet);
+                }
+                catch (InvalidOperationException error) { threw = error.Message == "native interruption boundary failure"; }
+                bool recorded = pair.host.blankLogs.Exists(delegate(string message) { return message.Contains("Blank effect failed: native interruption boundary failure"); });
+                Check(hostLocal ? threw : recorded, "native interruption reaches existing exception boundary " + hostLocal);
+                Check(pair.host.applyingEffectAttributionSlot == 2 && pair.host.applyingFreezeHitSlot == 3 && !pair.host.replayingBlank,
+                    "native exception restores both blank attribution scopes " + hostLocal);
+                Check(pair.authority.healthHaver.calls.Count == 0, "native interruption exception stops later base damage " + hostLocal);
+            }
+        }
         public static int RunBlankTests()
         {
             Harmony harmony = new Harmony("etgm.blank.native.offline");
@@ -242,8 +570,26 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(BehaviorSpeculator), "Stun"), prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "EnemyStunPrefix"));
             harmony.Patch(AccessTools.Method(typeof(BehaviorSpeculator), "Stun"), postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveStun"));
             harmony.Patch(AccessTools.Method(typeof(GameActorFreezeEffect), "OnEffectApplied"), prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveFreezeApplied"));
+            harmony.Patch(AccessTools.Method(typeof(GameActor), "ApplyEffect"), prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveBlankEffect"));
+            harmony.Patch(AccessTools.Method(typeof(HealthHaver), "ApplyDamage"), prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveBlankDamage"));
+            harmony.Patch(AccessTools.Method(typeof(SilencerInstance), "TriggerSilencer"), prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveBlankTrigger"));
+            harmony.Patch(AccessTools.Method(typeof(SilencerInstance), "ProcessBlankModificationItemAdditionalEffects"), prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveBlankAdditional"));
             Case("322 native transaction", delegate { BlankTransaction(322); });
             Case("344 native transaction", delegate { BlankTransaction(344); });
+            Case("duplicate 322", BlankDuplicates);
+            Case("native freeze probability", BlankProbability);
+            Case("native room and per-item radii", BlankRoomsAndRadius);
+            Case("native independent element order", BlankElementOrder);
+            Case("native mixed null-user capability", BlankNullUserAndExtraDamage);
+            Case("native client local room", BlankClientLocalRoom);
+            Case("native null room list", BlankEmptyRoom);
+            Case("native attribution boundaries", BlankAttributionBoundaries);
+            foreach (bool hostLocal in new[] { false, true })
+            {
+                bool current = hostLocal;
+                Case("native thaw " + current, delegate { BlankThaw(current); });
+                Case("native stun interruption " + current, delegate { BlankStunInterruption(current); });
+            }
             Console.WriteLine("BLANK checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }
