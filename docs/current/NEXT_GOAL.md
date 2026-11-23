@@ -4,11 +4,11 @@
 
 当前[关卡流程复审](level-flow-review-20261121.md)：PR1371修Rush；PR1373修巫妖悖论；#1374修故障箱转发。鼠锁恢复/Coop/教程缺证；旧FAIL/BLOCKED保，未实机、整体未完。
 
-当前整合[敌人同步复审](enemy-sync-audit-20261122.md)候选，逐项核对Wiki与反编译源码、独立复核和离线回归；全量未完，实机未验。
+当前整合[敌人同步复审](enemy-sync-audit-20261122.md)十个PR；复核发现灯光依赖、暂停爬行与位置预测时钟问题，正在补修。全量未完，实机未验。
 
 [玩家反馈](player-eight-feedback-audit-20261121.md)八票已PR1356及此前PR合关，compat332；协同箱2/3，549源/836项离线过。丢弃未定因，旧失败/清理BLOCKED保，实机未验。
 
-上一发行v0.335.0：#1376/PR1377、Release14/tag`v0.335.0`，compat335/wire255。**v0.336.0已发**：#1408/PR1409，Release15/tag`v0.336.0`@`64575cb0`；[说明](RELEASE-v0.336.0.md)、[证据](evidence-release336-20261123/verification.md)。551源0错101警，Build452/Verify443过；实机未验，正式271不变，旧失败/清理BLOCKED保。
+**v0.336.0已发**：#1408/PR1409，Release15/tag`v0.336.0`；[说明](RELEASE-v0.336.0.md)、[证据](evidence-release336-20261123/verification.md)。实机未验，正式271不变，旧失败/清理BLOCKED保。当前整合源码compat337，未发行部署。
 
 接续：[近战复审](melee-audit-20261120.md)两批八票已合关，真实ActorName的Boss倍率反例已PR1338补修再关#1329；65刀圈、539尸体弹、Owner/Agunim仍缺，旧FAIL/清理BLOCKED保。PR1328保。[敌怪三轮](enemy-animation-review-r3-20261120.md)PR1321已合，#1312保2/3；#21/#389暂缓。[敌人同步总审](issue-displacer-image-fade-20261123.md)：#1406淡化已PR1407合、随336发；无实机、清理BLOCKED，全量审查续。
 
@@ -37,4 +37,4 @@
 
 只保当前Goal，≤4 KiB；结果放短状态和对应Issue/专题。
 
-已删的旧接续全文可按[历史检索说明](../README.md#历史)查阅；它们是历史证据，不是今天的待办。九月和十月初旧计划已退役，83项旧审核仅作兼容测试输入，不是完成率分母。
+旧计划按[历史检索](../README.md#历史)查阅；83项旧审核仅作兼容输入，不是完成率分母。

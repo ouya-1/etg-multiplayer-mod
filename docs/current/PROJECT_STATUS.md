@@ -6,21 +6,14 @@
 
 - [枪械道具审查](gun-item-audit-20261123.md)：#1387/PR1388、#1389/PR1391、#1392/PR1393、#1394/PR1395、#1396/PR1397已合关（各3/4，离线/负控全过，实机未验），检查点`572bece3`。
 - [流程复审](level-flow-review-20261121.md)：PR1371修Rush离场；PR1373修巫妖客机悖论；#1374修故障箱客机转发2/3，离线143/0、负控1，TEMP清理BLOCKED。教程/鼠锁/Coop缺证，旧FAIL/BLOCKED保，未实机。
-- [敌人同步全量复审](enemy-sync-audit-20261122.md)：整合既有PR，核对Wiki与反编译源码；全量未完、未实机。
+- [敌人同步全量复审](enemy-sync-audit-20261122.md)：十个PR整合候选，compat337；552源0错101警，离线/独核进行中。全量未完、未实机、未发行部署。
 - [玩家反馈](player-eight-feedback-audit-20261121.md)：#1355/PR1356已合关2/3，compat332，549源编译/836项过；七旧票已合关。丢弃未定因，实机未验，旧失败/清理BLOCKED保。
-- **v0.335.0已发**：#1376/PR1377、Release14/tag`v0.335.0`@`4c9eb0b6`，compat335/wire255；551源0错99警，双包/下载443过；实机未验。
 - [近战复审](melee-audit-20261120.md)：八票已合关，真实ActorName倍率已补修#1329；仅源码/离线。65刀圈、539尸体弹、Owner/Agunim/旧FAIL保留。
 - [敌怪三轮](enemy-animation-review-r3-20261120.md)：PR1321合关；#1312保2/3、#332仍8/33；PR1379的ID0终态候选正在整合，实机未验，旧FAIL/清理BLOCKED保。
 - [敌人同步复审](issue-displacer-image-fade-20261123.md)：#1406/PR1407已合。**v0.336.0已发**：#1408/PR1409、Release15/tag`v0.336.0`@`64575cb0`；[说明](RELEASE-v0.336.0.md)、[证据](evidence-release336-20261123/verification.md)。551源0错101警，Build452/Verify443、下载443过；实机未验、清理BLOCKED，全量审查续。
-- [传送半径](issue1399-teleport-player-radius-20261123.md)：#1399为2/2、离线10/10；PR1400候选整合中，当前组合编译待验。
-- **v0.325.0已发**：#1285/PR1286、Release12/tag`4a4f1411`，compat325/wire255、桥ABI4。[说明](RELEASE-v0.325.0.md)、[证据](evidence-release325-20261120/verification.md)；实机未验、不部署。
 - [Steam卡顿审查](steam-stutter-audit-20261120.md)：PR1284已合、#1273–#1283按源码口径关票，随325发行。实机未验、未部署，#377/#8及旧FAIL保留；不宣称卡顿全部定因。
 - [开放票复核](open-issue-review-20261120.md)：50票/1041评论核完，PR1272合、11关/39开。compat324修#491/#509/#640/#642/#647/#916，补#1159；#928/#942/#598收尾。#491/#509各2/4(+2)，#916为0/8，其它勾选保原。544源0错102警，独核/离线完成；壁链runner清理失败、旧FAIL保留，未实机/部署/发行。
-- [弹幕暂停时钟](issue23-projectile-motion-20261015.md)：PR1403修0x30/0x77暂停时新弹起播/续包误拒；31/0×2、14/0离线，551源编译0错101警；0/0(+0)，未实机。#33几何/压力及#23全量未验。
-- [#1390分裂出生](issue1390-spawn-position-20261123.md)：PR1398开放，3/3（本轮+3）；25项离线与接线、独立静态通过，完整552源编译0错101警告。未实机/部署/发行；旧无序号定义与pending先后不可判。
-- [敌人目标热路径](issue1401-enemy-target-allocation-20261123.md)：#1401 2/2（+2），stub CLR暂存夹具中0/1/3玩家2048 tick由196608/409600/409600B降至0；槽位剪枝通过，原生销毁未验。PR #1402开放；完整编译未验。
-- [敌人弹丸捕获](issue1404-enemy-projectile-ownerless-20261123.md)：#1404/#1405开放；修Owner为空的WizardRed bank弹捕获。离线99/0、main负控99/2，551源编译0错101警；未实机。全量复审未完。
-- **v0.321.0已发**：Release11/tag`829d7fdb`、PR1257，532源编译、双包/下载独核396过。[说明](RELEASE-v0.321.0.md)、[证据](evidence-release321-20261119/verification.md)。草稿偏差/清理BLOCKED保，实机未验。
+- [弹幕暂停时钟](issue23-projectile-motion-20261015.md)：PR1403整合中，#23仍0/0(+0)；#33几何/压力及实机未验。分裂出生、传送半径、目标集合与无Owner敌弹候选见敌人复审台账。
 - 正式安装仍**271**，[部署/回退](evidence-release271-20261113/deployment.md)另授权；发行不替换插件。[台账](RELEASES-LEDGER.md)。
 - 会话/大厅/救援/重连/HUD结算已有，非全量终验。默认`LegacyP2P`，Sockets显式选；主机仅楼层边界恢复，Boss身体不代附属/特殊路线。
 - [丢弃共享](player-drop-sharing-audit-20261117.md)12票PR合关；1208离线3/3、1209退役2/2；存心2/3及清理BLOCKED保，实机未验。
