@@ -24,6 +24,11 @@ $projectiles = Read-ProductSource 'EtgMultiplayerProjectiles.cs'
 $placement = Read-ProductSource 'EtgMultiplayerEnemySpawnPosition.cs'
 $history = Read-ProductSource 'EtgMultiplayerSampleHistory.cs'
 $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'EnemySpawnPositionTests.cs'))
+$spawnMethod = Get-ProductMethod $mod 'HandleEnemySpawn'
+$creationBoundary = $spawnMethod.IndexOf('            AIActor prefab = null;', [StringComparison]::Ordinal)
+if ($creationBoundary -lt 0) { throw 'SPAWN_RESOURCE_BOUNDARY_NOT_FOUND' }
+$spawnAdmission = $spawnMethod.Substring(0, $creationBoundary) +
+    "            RecordSpawnForTest(data, spawnPosition, spawnReceivedAt);`n        }"
 $body = @(
     'using System.Text; using System.Collections.Generic; using UnityEngine;'
     $history
@@ -35,6 +40,7 @@ $body = @(
     (Get-ProductMethod $mod 'ApplyEnemySpawnDefinitionPosition')
     (Get-ProductMethod $mod 'ApplyEnemySnapSample')
     (Get-ProductMethod $mod 'ApplyPendingEnemyPoseAfterSpawn')
+    $spawnAdmission
     (Get-ProductMethod $mod 'InterpEntity')
     (Get-ProductMethod $mod 'InterpEntityHistory')
     (Get-ProductMethod $mod 'InterpEnemyHistory')
