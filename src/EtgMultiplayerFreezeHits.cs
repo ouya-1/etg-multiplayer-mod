@@ -234,7 +234,7 @@ namespace EtgMultiplayer
                 else if (action.kind == 3)
                 {
                     if (((action.stunFlags & 2) != 0 || !actor.healthHaver.IsDead) && actor.behaviorSpeculator != null)
-                        actor.behaviorSpeculator.Stun(action.stunDuration, (action.stunFlags & 1) != 0);
+                        ApplyStunHit(actor.behaviorSpeculator, action.stunDuration, (action.stunFlags & 1) != 0, slot);
                 }
                 else if (action.kind == 2 || !actor.healthHaver.IsDead)
                 {

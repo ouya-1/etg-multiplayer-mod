@@ -49,7 +49,10 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.IsClient || plugin.devolverScope == null
                 || plugin.devolverScope.projectile != source)
             {
-                target.Stun(duration, createVFX);
+                if (plugin != null && plugin.hosting && plugin.sessionStarted
+                    && source.Owner == GameManager.Instance.PrimaryPlayer)
+                    plugin.ApplyStunHit(target, duration, createVFX, 0);
+                else target.Stun(duration, createVFX);
                 return;
             }
             AIActor actor = target.aiActor;
@@ -87,6 +90,14 @@ namespace EtgMultiplayer
             }
             hit.effects.Add(new FreezeHitAction { kind = 3, stunDuration = duration,
                 stunFlags = (byte)((createVFX ? 1 : 0) | (allowAfterLethal ? 2 : 0)) });
+        }
+
+        private void ApplyStunHit(BehaviorSpeculator target, float duration, bool createVFX, int slot)
+        {
+            int previous = applyingEffectAttributionSlot;
+            applyingEffectAttributionSlot = slot;
+            try { target.Stun(duration, createVFX); }
+            finally { applyingEffectAttributionSlot = previous; }
         }
     }
 }
