@@ -222,6 +222,7 @@ namespace EtgMultiplayer
         private void ApplyRemoteFreezeHits(AIActor actor, FreezeHitAction[] actions, int slot)
         {
             if (actions == null) return;
+            bool survivedDirectHit = !actor.healthHaver.IsDead;
             foreach (FreezeHitAction action in actions)
             {
                 if (action.kind == 0)
@@ -233,10 +234,10 @@ namespace EtgMultiplayer
                 }
                 else if (action.kind == 3)
                 {
-                    if (((action.stunFlags & 2) != 0 || !actor.healthHaver.IsDead) && actor.behaviorSpeculator != null)
+                    if (((action.stunFlags & 2) != 0 || survivedDirectHit) && actor.behaviorSpeculator != null)
                         ApplyStunHit(actor.behaviorSpeculator, action.stunDuration, (action.stunFlags & 1) != 0, slot);
                 }
-                else if (action.kind == 2 || !actor.healthHaver.IsDead)
+                else if (action.kind == 2 || survivedDirectHit)
                 {
                     GameActorFreezeEffect effect = ResolveFreezeEffect(action.source, action.amount);
                     if (effect != null)
