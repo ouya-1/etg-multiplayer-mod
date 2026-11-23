@@ -94,7 +94,8 @@ namespace EtgMultiplayer
             try
             {
                 health.ApplyDamage(damage, direction, kind == EnemyHitNativePlayerRoll ? "DODGEROLL"
-                    : kind == EnemyHitNativePlayerFrozenRoll ? "DODGEROLL OF AWESOME" : source,
+                    : kind == EnemyHitNativePlayerFrozenRoll ? "DODGEROLL OF AWESOME"
+                    : kind == EnemyHitWolf ? "Wolf" : source,
                     damageTypes, category, ignoreFrames, collider, ignoreCaps);
             }
             finally
