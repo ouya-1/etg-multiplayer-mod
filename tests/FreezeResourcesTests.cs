@@ -52,8 +52,10 @@ public class ProjectileModule
 }
 public class Projectile
 {
-    public bool AppliesFreeze;
+    public bool AppliesFreeze, AppliesPoison, AppliesFire;
     public GameActorFreezeEffect freezeEffect;
+    public GameActorHealthEffect healthEffect;
+    public GameActorFireEffect fireEffect;
     public List<object> components = new List<object>();
     public T[] GetComponents<T>()
     {
@@ -65,8 +67,10 @@ public class Projectile
 }
 public class ModifyProjectileSynergyProcessor
 {
-    public bool AddsFreeze;
+    public bool AddsFreeze, AddsPoison, AddsFire;
     public GameActorFreezeEffect FreezeEffect;
+    public GameActorHealthEffect PoisonEffect;
+    public GameActorFireEffect FireEffect;
 }
 public class ModifyBeamSynergyProcessor
 {
@@ -85,10 +89,18 @@ public class ExplosionData
 }
 public class BulletStatusEffectItem : PickupObject
 {
-    public bool AppliesFreeze;
+    public bool AppliesFreeze, AppliesDamageOverTime, AppliesFire;
     public GameActorFreezeEffect FreezeModifierEffect;
+    public GameActorHealthEffect HealthModifierEffect;
+    public GameActorFireEffect FireModifierEffect;
 }
-public class ChaosBulletsItem : PickupObject { public GameActorFreezeEffect FreezeModifierEffect; }
+public class ChaosBulletsItem : PickupObject
+{
+    public GameActorFreezeEffect FreezeModifierEffect;
+    public float PoisonModifierWeight, BurnModifierWeight;
+    public GameActorHealthEffect HealthModifierEffect;
+    public GameActorFireEffect FireModifierEffect;
+}
 public class IounStoneOrbitalItem : PickupObject
 {
     public enum IounStoneIdentifier { GENERIC, CLEAR }
@@ -166,6 +178,269 @@ namespace EtgMultiplayer
             CheckResource(resolved != null && resolved.effectIdentifier == effect.effectIdentifier,
                 label + " resolved");
             return source;
+        }
+
+        private static GameActorHealthEffect RuntimeHealthClone(GameActorHealthEffect original)
+        {
+            GameActorFireEffect originalFire = original as GameActorFireEffect;
+            GameActorHealthEffect copy;
+            if (originalFire != null)
+                copy = new GameActorFireEffect
+                {
+                    FlameVfx = originalFire.FlameVfx,
+                    flameNumPerSquareUnit = originalFire.flameNumPerSquareUnit,
+                    flameBuffer = originalFire.flameBuffer,
+                    flameFpsVariation = originalFire.flameFpsVariation,
+                    flameMoveChance = originalFire.flameMoveChance,
+                    IsGreenFire = originalFire.IsGreenFire
+                };
+            else copy = new GameActorHealthEffect();
+            copy.AffectsPlayers = original.AffectsPlayers;
+            copy.AffectsEnemies = original.AffectsEnemies;
+            copy.effectIdentifier = original.effectIdentifier;
+            copy.resistanceType = original.resistanceType;
+            copy.stackMode = original.stackMode;
+            copy.duration = original.duration;
+            copy.maxStackedDuration = original.maxStackedDuration;
+            copy.AppliesTint = original.AppliesTint;
+            copy.TintColor = original.TintColor;
+            copy.AppliesDeathTint = original.AppliesDeathTint;
+            copy.DeathTintColor = original.DeathTintColor;
+            copy.AppliesOutlineTint = original.AppliesOutlineTint;
+            copy.OutlineTintColor = original.OutlineTintColor;
+            copy.OverheadVFX = original.OverheadVFX;
+            copy.PlaysVFXOnActor = original.PlaysVFXOnActor;
+            copy.DamagePerSecondToEnemies = original.DamagePerSecondToEnemies;
+            copy.ignitesGoops = original.ignitesGoops;
+            return copy;
+        }
+
+        private static FreezeEffectSource AssertHealthSource(GameActorHealthEffect effect, ushort pickup,
+            byte kind, byte projectileKind, byte module, byte variant, byte component, string label)
+        {
+            FreezeEffectSource source;
+            CheckResource(TryDescribeHealthEffect(effect, out source), label + " described");
+            CheckResource(source.pickup == pickup && source.kind == kind && source.projectileKind == projectileKind
+                && source.module == module && source.variant == variant && source.component == component,
+                label + " address");
+            CheckResource(ReferenceEquals(ResolveHealthEffect(source, effect is GameActorFireEffect), effect),
+                label + " reference resolved");
+            return source;
+        }
+
+        private static Gun ResourceGun(int pickup, Projectile projectile)
+        {
+            ProjectileModule module = new ProjectileModule();
+            module.projectiles.Add(projectile);
+            return new Gun { PickupObjectId = pickup, singleModule = module };
+        }
+
+        private static void HealthResourceCases()
+        {
+            freezeEffectSources = null;
+            PickupObjectDatabase database = new PickupObjectDatabase();
+            PickupObjectDatabase.Instance = database;
+            GameActorHealthEffect poison = new GameActorHealthEffect
+                { effectIdentifier = "poison", DamagePerSecondToEnemies = 3f, duration = 2.5f };
+            GameActorFireEffect fire = new GameActorFireEffect
+                { effectIdentifier = "fire", DamagePerSecondToEnemies = 4f, duration = 4f,
+                    OverheadVFX = new GameObject("fire overhead"),
+                    FlameVfx = new List<GameObject> { new GameObject("flame one"), new GameObject("flame two") } };
+            GameActorHealthEffect chaosPoison = RuntimeHealthClone(poison);
+            chaosPoison.DamagePerSecondToEnemies = 5f;
+            chaosPoison.duration = 10f;
+            GameActorFireEffect chaosFire = (GameActorFireEffect)RuntimeHealthClone(fire);
+            GameActorHealthEffect gunPoison = RuntimeHealthClone(poison);
+            GameActorFireEffect gunFire = (GameActorFireEffect)RuntimeHealthClone(fire);
+            gunFire.AffectsPlayers = false;
+            gunFire.resistanceType = EffectResistanceType.Fire;
+            GameActorHealthEffect synergyPoison = RuntimeHealthClone(poison);
+            synergyPoison.DamagePerSecondToEnemies = 10f;
+            synergyPoison.duration = 5f;
+            synergyPoison.resistanceType = EffectResistanceType.None;
+            GameActorFireEffect synergyFire = (GameActorFireEffect)RuntimeHealthClone(fire);
+            synergyFire.AffectsPlayers = true;
+            synergyFire.resistanceType = EffectResistanceType.None;
+            GameActorFireEffect greenFire = (GameActorFireEffect)RuntimeHealthClone(gunFire);
+            greenFire.effectIdentifier = "green_fire";
+            greenFire.duration = 120f;
+            greenFire.IsGreenFire = true;
+            greenFire.AppliesTint = true;
+            greenFire.TintColor = new Color(0f, 1f, 0f, 1f);
+            greenFire.FlameVfx = new List<GameObject> { new GameObject("green flame one"), new GameObject("green flame two") };
+            database.items.Add(new BulletStatusEffectItem { PickupObjectId = 204,
+                AppliesDamageOverTime = true, HealthModifierEffect = poison });
+            database.items.Add(new BulletStatusEffectItem { PickupObjectId = 295,
+                AppliesFire = true, FireModifierEffect = fire });
+            database.items.Add(new ChaosBulletsItem { PickupObjectId = 569,
+                PoisonModifierWeight = 1f, HealthModifierEffect = chaosPoison,
+                BurnModifierWeight = 1f, FireModifierEffect = chaosFire });
+            database.items.Add(new ChaosBulletsItem { PickupObjectId = 60004,
+                HealthModifierEffect = new GameActorHealthEffect { effectIdentifier = "inactive chaos poison" },
+                FireModifierEffect = new GameActorFireEffect { effectIdentifier = "inactive chaos fire" } });
+            database.items.Add(ResourceGun(207, new Projectile { AppliesPoison = true, healthEffect = gunPoison }));
+            database.items.Add(ResourceGun(336, new Projectile { AppliesFire = true, fireEffect = gunFire }));
+            database.items.Add(ResourceGun(722, new Projectile { AppliesFire = true, fireEffect = greenFire }));
+            Projectile poisonSynergyProjectile = new Projectile();
+            poisonSynergyProjectile.components.Add(new ModifyProjectileSynergyProcessor());
+            poisonSynergyProjectile.components.Add(new ModifyProjectileSynergyProcessor
+                { AddsPoison = true, PoisonEffect = synergyPoison });
+            database.items.Add(ResourceGun(333, poisonSynergyProjectile));
+            Projectile fireSynergyProjectile = new Projectile();
+            fireSynergyProjectile.components.Add(new ModifyProjectileSynergyProcessor());
+            fireSynergyProjectile.components.Add(new ModifyBeamSynergyProcessor());
+            fireSynergyProjectile.components.Add(new ModifyProjectileSynergyProcessor());
+            fireSynergyProjectile.components.Add(new ModifyProjectileSynergyProcessor
+                { AddsFire = true, FireEffect = synergyFire });
+            database.items.Add(ResourceGun(598, fireSynergyProjectile));
+            GameActorFreezeEffect sameAddressFreeze = AuthoredFreeze("same-address", 50f);
+            GameActorHealthEffect sameAddressPoison = new GameActorHealthEffect
+                { effectIdentifier = "same-address", DamagePerSecondToEnemies = 7f };
+            GameActorFireEffect sameAddressFire = new GameActorFireEffect
+                { effectIdentifier = "same-address", DamagePerSecondToEnemies = 7f };
+            Gun mixedGun = ResourceGun(60000, new Projectile
+            {
+                AppliesFreeze = true, freezeEffect = sameAddressFreeze,
+                AppliesPoison = true, healthEffect = sameAddressPoison,
+                AppliesFire = true, fireEffect = sameAddressFire
+            });
+            database.items.Add(mixedGun);
+            GameActorHealthEffect chargedPoison = new GameActorHealthEffect { effectIdentifier = "charged poison" };
+            GameActorFireEffect chargedFire = new GameActorFireEffect { effectIdentifier = "charged fire" };
+            mixedGun.singleModule.chargeProjectiles.Add(new ProjectileModule.ChargeProjectile());
+            mixedGun.singleModule.chargeProjectiles.Add(new ProjectileModule.ChargeProjectile
+            {
+                Projectile = new Projectile { AppliesPoison = true, healthEffect = chargedPoison,
+                    AppliesFire = true, fireEffect = chargedFire }
+            });
+            GameActorHealthEffect inactivePoison = new GameActorHealthEffect { effectIdentifier = "inactive poison" };
+            GameActorFireEffect inactiveFire = new GameActorFireEffect { effectIdentifier = "inactive fire" };
+            Projectile inactiveProjectile = new Projectile { healthEffect = inactivePoison, fireEffect = inactiveFire };
+            inactiveProjectile.components.Add(new ModifyProjectileSynergyProcessor
+                { PoisonEffect = inactivePoison, FireEffect = inactiveFire });
+            database.items.Add(ResourceGun(60001, inactiveProjectile));
+            database.items.Add(new BulletStatusEffectItem { PickupObjectId = 60002,
+                HealthModifierEffect = inactivePoison, FireModifierEffect = inactiveFire });
+            database.items.Add(new ChaosBulletsItem { PickupObjectId = 60003,
+                HealthModifierEffect = inactivePoison, FireModifierEffect = inactiveFire });
+            FreezeEffectSource source;
+            CheckResource(TryDescribeHealthEffect(poison, out source) && source.pickup == 204 && source.kind == 3,
+                "health bullet source described");
+            CheckResource(ReferenceEquals(ResolveHealthEffect(source, false), poison), "health returns original reference");
+            CheckResource(ResolveHealthEffect(source, true) == null, "health address cannot resolve fire");
+            CheckResource(TryDescribeHealthEffect(fire, out source) && source.pickup == 295 && source.kind == 3,
+                "fire bullet source described");
+            CheckResource(ReferenceEquals(ResolveHealthEffect(source, true), fire), "fire returns original reference");
+            CheckResource(ReferenceEquals(ResolveHealthEffect(source, true), fire), "fire repeated resolve shares reference");
+            CheckResource(ResolveHealthEffect(source, false) == null, "fire inheritance cannot resolve health");
+            FreezeEffectSource fireSource = source;
+            AssertHealthSource(poison, 204, 3, 0, 0, 0, 0, "bullet poison");
+            AssertHealthSource(fire, 295, 3, 0, 0, 0, 0, "bullet fire");
+            FreezeEffectSource chaosPoisonSource = AssertHealthSource(chaosPoison, 569, 4, 0, 0, 0, 0, "chaos poison");
+            AssertHealthSource(chaosFire, 569, 4, 0, 0, 0, 0, "chaos fire");
+            AssertHealthSource(gunPoison, 207, 0, 1, 0, 0, 0, "gun poison");
+            AssertHealthSource(gunFire, 336, 0, 1, 0, 0, 0, "gun fire");
+            AssertHealthSource(greenFire, 722, 0, 1, 0, 0, 0, "green gun fire");
+            AssertHealthSource(synergyPoison, 333, 1, 1, 0, 0, 1, "indexed poison synergy");
+            AssertHealthSource(synergyFire, 598, 1, 1, 0, 0, 2, "indexed fire synergy");
+            FreezeEffectSource mixedSource = AssertSource(sameAddressFreeze, 60000, 0, 1, 0, 0, 0, "mixed address freeze");
+            AssertHealthSource(sameAddressPoison, 60000, 0, 1, 0, 0, 0, "mixed address poison");
+            AssertHealthSource(sameAddressFire, 60000, 0, 1, 0, 0, 0, "mixed address fire");
+            AssertHealthSource(chargedPoison, 60000, 0, 2, 0, 1, 0, "charged poison");
+            AssertHealthSource(chargedFire, 60000, 0, 2, 0, 1, 0, "charged fire");
+            CheckResource(ResolveFreezeEffect(fireSource, 10f) == null, "fire does not resolve as freeze");
+            CheckResource(!TryDescribeHealthEffect(null, out source), "null health effect unknown");
+            CheckResource(!TryDescribeHealthEffect(inactivePoison, out source), "inactive poison fields excluded");
+            CheckResource(!TryDescribeHealthEffect(inactiveFire, out source), "inactive fire fields excluded");
+            CheckResource(!TryDescribeHealthEffect(((ChaosBulletsItem)database.items[3]).HealthModifierEffect, out source),
+                "zero-weight chaos poison excluded");
+            CheckResource(!TryDescribeHealthEffect(((ChaosBulletsItem)database.items[3]).FireModifierEffect, out source),
+                "zero-weight chaos fire excluded");
+            CheckResource(freezeEffectSources.Count == 14, "health reachable candidates only");
+            CheckResource(TryDescribeHealthEffect(RuntimeHealthClone(gunFire), out source)
+                && source.pickup == 336, "fire clone preserves player and resistance differences");
+            CheckResource(TryDescribeHealthEffect(RuntimeHealthClone(chaosPoison), out source)
+                && SameFreezeEffectSource(source, chaosPoisonSource), "same id poison preserves dps and duration");
+            CheckResource(TryDescribeHealthEffect(RuntimeHealthClone(synergyPoison), out source)
+                && source.pickup == 333 && source.kind == 1, "same id synergy poison keeps 10 dps 5 seconds");
+            CheckResource(TryDescribeHealthEffect(RuntimeHealthClone(sameAddressFire), out source)
+                && SameFreezeEffectSource(source, mixedSource), "same id same base configuration keeps fire type");
+            CheckResource(ReferenceEquals(ResolveHealthEffect(source, true), sameAddressFire), "same address fire skips health entry");
+            GameActorFireEffect greenClone = (GameActorFireEffect)RuntimeHealthClone(greenFire);
+            greenClone.FlameVfx = new List<GameObject>(greenFire.FlameVfx);
+            CheckResource(TryDescribeHealthEffect(greenClone, out source) && source.pickup == 722,
+                "green fire clone keeps ordered native references");
+            GameActorFireEffect restoredGreen = ResolveHealthEffect(source, true) as GameActorFireEffect;
+            CheckResource(restoredGreen != null && ReferenceEquals(restoredGreen.FlameVfx, greenFire.FlameVfx)
+                && restoredGreen.IsGreenFire && restoredGreen.duration == 120f
+                && restoredGreen.DamagePerSecondToEnemies == 4f && restoredGreen.TintColor.g == 1f,
+                "green fire resources tint and gameplay preserved");
+            Action<GameActorHealthEffect>[] healthChanges = {
+                effect => effect.AffectsPlayers = !effect.AffectsPlayers,
+                effect => effect.AffectsEnemies = !effect.AffectsEnemies,
+                effect => effect.effectIdentifier = "unregistered health",
+                effect => effect.resistanceType = EffectResistanceType.Freeze,
+                effect => effect.stackMode = GameActorEffect.EffectStackingMode.Stack,
+                effect => effect.duration += 0.25f, effect => effect.maxStackedDuration += 0.25f,
+                effect => effect.AppliesTint = !effect.AppliesTint,
+                effect => effect.TintColor.r += 0.01f,
+                effect => effect.AppliesDeathTint = !effect.AppliesDeathTint,
+                effect => effect.DeathTintColor.g += 0.01f,
+                effect => effect.AppliesOutlineTint = !effect.AppliesOutlineTint,
+                effect => effect.OutlineTintColor.a += 0.01f,
+                effect => effect.OverheadVFX = new GameObject("unregistered overhead"),
+                effect => effect.PlaysVFXOnActor = !effect.PlaysVFXOnActor,
+                effect => effect.DamagePerSecondToEnemies += 1f,
+                effect => effect.ignitesGoops = !effect.ignitesGoops
+            };
+            for (int index = 0; index < healthChanges.Length; index++)
+            {
+                GameActorHealthEffect different = RuntimeHealthClone(poison);
+                healthChanges[index](different);
+                CheckResource(!TryDescribeHealthEffect(different, out source), "health static mismatch " + index + " rejected");
+                different = RuntimeHealthClone(fire);
+                healthChanges[index](different);
+                CheckResource(!TryDescribeHealthEffect(different, out source), "fire base mismatch " + index + " rejected");
+            }
+            Action<GameActorFireEffect>[] fireChanges = {
+                effect => effect.FlameVfx = null,
+                effect => effect.FlameVfx = new List<GameObject> { fire.FlameVfx[0] },
+                effect => effect.FlameVfx = new List<GameObject> { fire.FlameVfx[1], fire.FlameVfx[0] },
+                effect => effect.FlameVfx = new List<GameObject> { new GameObject("flame one"), fire.FlameVfx[1] },
+                effect => effect.flameNumPerSquareUnit++,
+                effect => effect.flameBuffer.x += 0.01f,
+                effect => effect.flameBuffer.y += 0.01f,
+                effect => effect.flameFpsVariation += 0.01f,
+                effect => effect.flameMoveChance += 0.01f,
+                effect => effect.IsGreenFire = !effect.IsGreenFire
+            };
+            for (int index = 0; index < fireChanges.Length; index++)
+            {
+                GameActorFireEffect different = (GameActorFireEffect)RuntimeHealthClone(fire);
+                fireChanges[index](different);
+                CheckResource(!TryDescribeHealthEffect(different, out source), "fire static mismatch " + index + " rejected");
+            }
+            System.Reflection.BindingFlags privateFields = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            System.Reflection.FieldInfo particleTimer = typeof(GameActorFireEffect).GetField("m_particleTimer", privateFields);
+            System.Reflection.FieldInfo emberCounter = typeof(GameActorFireEffect).GetField("m_emberCounter", privateFields);
+            particleTimer.SetValue(fire, 0.375f);
+            emberCounter.SetValue(fire, 0.625f);
+            GameActorFireEffect runtimeFireClone = (GameActorFireEffect)RuntimeHealthClone(fire);
+            runtimeFireClone.FlameVfx = new List<GameObject>(fire.FlameVfx);
+            CheckResource(TryDescribeHealthEffect(runtimeFireClone, out source) && SameFreezeEffectSource(source, fireSource),
+                "fire private runtime state ignored for source matching");
+            GameActorHealthEffect resolvedFire = ResolveHealthEffect(source, true);
+            CheckResource(ReferenceEquals(resolvedFire, fire) && (float)particleTimer.GetValue(resolvedFire) == 0.375f
+                && (float)emberCounter.GetValue(resolvedFire) == 0.625f, "fire resolve preserves shared runtime timers");
+            int candidateCount = freezeEffectSources.Count;
+            bool clonesMatched = true;
+            for (int index = 0; index < 1000; index++)
+                clonesMatched &= TryDescribeHealthEffect(RuntimeHealthClone(chaosPoison), out source);
+            CheckResource(clonesMatched && freezeEffectSources.Count == candidateCount, "health clones do not grow candidates");
+            CheckResource(poison.DamagePerSecondToEnemies == 3f && poison.duration == 2.5f
+                && chaosPoison.DamagePerSecondToEnemies == 5f && chaosPoison.duration == 10f
+                && fire.DamagePerSecondToEnemies == 4f && fire.duration == 4f, "health and fire templates remain unchanged");
+            CheckResource(database.reads == 1, "health database enumerated once");
         }
 
         public static int Main()
@@ -426,6 +701,7 @@ namespace EtgMultiplayer
             CheckResource(allClonesMatched, "ephemeral clones all describe");
             CheckResource(freezeEffectSources.Count == candidateCount, "ephemeral clones do not grow source table");
             CheckResource(database.reads == 1, "loaded database enumerated only once");
+            HealthResourceCases();
             Console.WriteLine("FREEZE-RESOURCES checks=" + resourceChecks + " failures=" + resourceFailures);
             return resourceFailures == 0 ? 0 : 1;
         }

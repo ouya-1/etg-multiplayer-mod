@@ -4,7 +4,8 @@ param(
     [string]$GameDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateSet('none', 'shared-source', 'missing-explosion', 'amount-match', 'wrong-component', 'skip-beam', 'ignore-resource',
-        'skip-explosive', 'disabled-explosion', 'unmarked-explosion', 'explosion-requires-damage', 'explosion-component', 'explosion-duration')]
+        'skip-explosive', 'disabled-explosion', 'unmarked-explosion', 'explosion-requires-damage', 'explosion-component', 'explosion-duration',
+        'health-ignore-dps', 'health-ignore-fire-vfx', 'health-type-resolution', 'health-copy')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -36,7 +37,7 @@ $scratch = @($resourcePath, $helperPath, $nativePath, $executable, $apiLibrary)
 $result = [ordered]@{
     status = 'INCOMPLETE'; negativeControl = $NegativeControl; apiCompileExit = $null
     compileExit = $null; testExit = $null; cleanup = 'NOT_RUN'; gameExecution = $false
-    boundary = 'Production resource resolver and gun helper methods; native field declarations with synthetic seven-source objects and resource references, including supplied explosion amount/duration examples. No asset-bundle or Unity execution.'
+    boundary = 'Production resource resolver and gun helper methods; native Freeze/Health/Fire field declarations with synthetic pickup objects and resource references, including supplied native configurations. No asset-bundle, effect tick or Unity execution.'
 }
 try {
     $resource = Get-Content -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerFreezeResources.cs') -Raw
@@ -56,17 +57,24 @@ try {
     $decompiled = Join-Path $GameDirectory 'multiplayer_mod/decompiled'
     $baseEffect = Get-Content -LiteralPath (Join-Path $decompiled 'GameActorEffect.cs') -Raw
     $freezeEffect = Get-Content -LiteralPath (Join-Path $decompiled 'GameActorFreezeEffect.cs') -Raw
+    $healthEffect = Get-Content -LiteralPath (Join-Path $decompiled 'GameActorHealthEffect.cs') -Raw
+    $fireEffect = Get-Content -LiteralPath (Join-Path $decompiled 'GameActorFireEffect.cs') -Raw
     $baseFields = [regex]::Match($baseEffect, '(?s)public abstract class GameActorEffect\s*\{.*?(?=\s*public virtual bool ResistanceAffectsDuration)')
     $freezeFields = [regex]::Match($freezeEffect, '(?s)public class GameActorFreezeEffect\s*:\s*GameActorEffect\s*\{.*?(?=\s*public bool ShouldVanishOnDeath)')
-    if (-not $baseFields.Success -or -not $freezeFields.Success) { throw 'Native freeze field boundaries not found.' }
-    $native = "using System;`nusing System.Collections.Generic;`nusing UnityEngine;`n" + $baseFields.Value + "`n}`n" + $freezeFields.Value + "`n}`n"
+    $healthFields = [regex]::Match($healthEffect, '(?s)public class GameActorHealthEffect\s*:\s*GameActorEffect\s*\{.*?(?=\s*public override void EffectTick)')
+    $fireFields = [regex]::Match($fireEffect, '(?s)public class GameActorFireEffect\s*:\s*GameActorHealthEffect\s*\{.*?(?=\s*public override bool ResistanceAffectsDuration)')
+    if (-not $baseFields.Success -or -not $freezeFields.Success -or -not $healthFields.Success -or -not $fireFields.Success) {
+        throw 'Native effect field boundaries not found.'
+    }
+    $native = "using System;`nusing System.Collections.Generic;`nusing UnityEngine;`n" + $baseFields.Value + "`n}`n" +
+        $freezeFields.Value + "`n}`n" + $healthFields.Value + "`n}`n" + $fireFields.Value + "`n}`n"
     $native = [regex]::Replace($native, '(?m)^\s*\[(ShowInInspectorIf|ColorUsage|NonSerialized)[^\r\n]*\]\s*$', '')
     [IO.File]::WriteAllText($nativePath, $native)
     $target = ''; $replacement = ''; $expected = ''
     switch ($NegativeControl) {
         'shared-source' {
-            $target = 'return CopyFreezeEffect(entry.effect, freezeAmount);'
-            $replacement = 'entry.effect.FreezeAmount = freezeAmount; return entry.effect;'
+            $target = 'return CopyFreezeEffect((GameActorFreezeEffect)entry.effect, freezeAmount);'
+            $replacement = '((GameActorFreezeEffect)entry.effect).FreezeAmount = freezeAmount; return (GameActorFreezeEffect)entry.effect;'
             $expected = 'FAIL shared source amount preserved'
         }
         'missing-explosion' {
@@ -75,8 +83,8 @@ try {
             $expected = 'FAIL explosion resource retained'
         }
         'amount-match' {
-            $target = 'return left.AffectsPlayers == right.AffectsPlayers'
-            $replacement = 'return left.FreezeAmount == right.FreezeAmount && left.AffectsPlayers == right.AffectsPlayers'
+            $target = 'return SameEffectConfiguration(left, right)'
+            $replacement = 'return left.FreezeAmount == right.FreezeAmount && SameEffectConfiguration(left, right)'
             $expected = 'FAIL clone amount ignored with ordered shared resources'
         }
         'wrong-component' {
@@ -123,6 +131,26 @@ try {
             $target = ' && left.duration == right.duration'
             $replacement = ''
             $expected = 'FAIL lawgiver clone keeps duration 12 source'
+        }
+        'health-ignore-dps' {
+            $target = '|| left.DamagePerSecondToEnemies != right.DamagePerSecondToEnemies'
+            $replacement = '|| false'
+            $expected = 'FAIL fire base mismatch 15 rejected'
+        }
+        'health-ignore-fire-vfx' {
+            $target = 'return SameFreezeCrystals(leftFire.FlameVfx, rightFire.FlameVfx)'
+            $replacement = 'return true'
+            $expected = 'FAIL fire static mismatch 0 rejected'
+        }
+        'health-type-resolution' {
+            $target = 'Type effectType = fire ? typeof(GameActorFireEffect) : typeof(GameActorHealthEffect);'
+            $replacement = 'Type effectType = typeof(GameActorHealthEffect);'
+            $expected = 'FAIL same address fire skips health entry'
+        }
+        'health-copy' {
+            $target = 'return (GameActorHealthEffect)entry.effect;'
+            $replacement = 'return RuntimeHealthClone((GameActorHealthEffect)entry.effect);'
+            $expected = 'FAIL fire resolve preserves shared runtime timers'
         }
     }
     if ($target) {
