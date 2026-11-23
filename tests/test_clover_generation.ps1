@@ -204,8 +204,15 @@ try {
         if ($variant -eq 'diagnostic-cap') {
             $assignment = 'genDiagSeen["P:SevenLeafClover"] = __result ? "1" : "0";'
             if (-not $productText.Contains($assignment)) { throw 'Diagnostic-cap negative control mutation target missing.' }
+            $uncappedInsert = "                genDiagSeen[key] = value;`r`n                if (genDiagOrder.Count < GenDiagMaxDistinct)`r`n                    genDiagOrder.Add(item);"
+            $uncappedInsertLf = $uncappedInsert.Replace("`r`n", "`n")
+            $cappedInsert = "                if (genDiagOrder.Count >= GenDiagMaxDistinct) return;`r`n                genDiagSeen[key] = value;`r`n                genDiagOrder.Add(item);"
+            $mutated = $productText.Replace($assignment, 'GenDiagRecord("P:SevenLeafClover", __result ? "1" : "0");')
+            if ($mutated.Contains($uncappedInsert)) { $mutated = $mutated.Replace($uncappedInsert, $cappedInsert) }
+            elseif ($mutated.Contains($uncappedInsertLf)) { $mutated = $mutated.Replace($uncappedInsertLf, $cappedInsert) }
+            else { throw 'Diagnostic-cap GenDiagRecord mutation target missing.' }
             $input = Join-Path $run 'CappedCloverMethods.cs'
-            [IO.File]::WriteAllText($input, $productText.Replace($assignment, 'GenDiagRecord("P:SevenLeafClover", __result ? "1" : "0");'))
+            [IO.File]::WriteAllText($input, $mutated)
         }
         if ($variant -like 'team-*' -and $variant -ne 'team-candidate') {
             $changed = $productText
