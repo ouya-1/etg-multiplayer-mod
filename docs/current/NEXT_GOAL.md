@@ -2,13 +2,13 @@
 
 ## 当前目标
 
-当前[关卡流程复审](level-flow-review-20261121.md)：PR1371修Rush离场；PR1373修巫妖客机悖论；#1374修故障箱客机转发。继续核鼠锁恢复、Coop完成；教程待裁定。旧FAIL/BLOCKED保，未实机、整体未完。
+当前[关卡流程复审](level-flow-review-20261121.md)：PR1371修Rush；PR1373修巫妖悖论；#1374修故障箱转发。鼠锁恢复/Coop/教程缺证；旧FAIL/BLOCKED保，未实机、整体未完。
 
-[玩家反馈](player-eight-feedback-audit-20261121.md)八票已PR1356及此前PR合关，compat332；协同箱2/3，549源/836项离线过。丢弃未定因，旧失败/清理BLOCKED保，实机未验。
+[玩家反馈](player-eight-feedback-audit-20261121.md)八票已PR1356及此前PR合关，compat332；协同箱2/3，549源/836项离线过。丢弃未定因、旧失败/清理BLOCKED保，实机未验。
 
-发行v0.335.0已发：#1376/PR1377、Release14/tag`v0.335.0`，compat335/wire255；[说明](RELEASE-v0.335.0.md)。正式271不变。实机未验，旧失败/清理BLOCKED保。v0.336.0准备：#1408，构建/包检过，PR待建。
+上一发行v0.335.0：#1376/PR1377、Release14/tag`v0.335.0`，compat335/wire255。**v0.336.0已发**：#1408/PR1409，Release15/tag`v0.336.0`@`64575cb0`；[说明](RELEASE-v0.336.0.md)、[证据](evidence-release336-20261123/verification.md)。551源0错101警，Build452/Verify443过；实机未验，正式271不变，旧失败/清理BLOCKED保。
 
-接续：[近战复审](melee-audit-20261120.md)两批八票已合关，真实ActorName的Boss倍率反例已PR1338补修再关#1329；65刀圈、539尸体弹、Owner/Agunim仍缺，旧FAIL/清理BLOCKED保。PR1328保。[敌怪三轮](enemy-animation-review-r3-20261120.md)PR1321已合，#1312保2/3；#21/#389暂缓。[敌人同步总审](issue-displacer-image-fade-20261123.md)：#1406淡化compat336源码/离线/编译过，PR#1407已合；无实机、清理BLOCKED，全量审查续。
+接续：[近战复审](melee-audit-20261120.md)两批八票已合关，真实ActorName的Boss倍率反例已PR1338补修再关#1329；65刀圈、539尸体弹、Owner/Agunim仍缺，旧FAIL/清理BLOCKED保。PR1328保。[敌怪三轮](enemy-animation-review-r3-20261120.md)PR1321已合，#1312保2/3；#21/#389暂缓。[敌人同步总审](issue-displacer-image-fade-20261123.md)：#1406淡化已PR1407合、随336发；无实机、清理BLOCKED，全量审查续。
 
 [开放票复核](open-issue-review-20261120.md)原39票保留；[五项反馈](player-five-sync-audit-20261119.md)与[丢弃共享](player-drop-sharing-audit-20261117.md)旧PR已合，实机缺证、存心2/3、撤回UNKNOWN、原生入坑及清理BLOCKED保。
 
@@ -20,7 +20,7 @@
 2. [PROJECT_STATUS.md](PROJECT_STATUS.md)：短的当前进度、失败与下一步。
 3. 本文件：目标与接续方式。README只作项目导航；专题文档按当前任务的链接读取，不在开场展开全部历史。
 
-检查本地未提交工作并 `git fetch origin`，读取 `origin/main` 的上述文档。通过 `tools/gitea_api.py` 读取Gitea最新提交、开放Issue、正文/全部评论与里程碑；列表逐页取完，不按旧快照/固定commit/关闭数选接续点。NAS不可用时记录受阻，不声称已读到最新状态。
+检查本地未提交工作并 `git fetch origin`，读 `origin/main` 上述文档。用 `tools/gitea_api.py` 读Gitea最新提交、开放Issue、正文/全部评论与里程碑，列表逐页取完；NAS不可用记受阻，不称已读到最新。
 
 ## 接续与交付
 

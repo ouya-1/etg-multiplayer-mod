@@ -33,7 +33,13 @@
 
 ## 发布顺序与回读
 
-（待 PR/tag/Release 状态回填）
+PR1409 正常合并为 `64575cb0bc8c54355de32046c1d4208c698199f5`，tag `v0.336.0` 固定该合并树。Release15 创建时显式传 `draft=true`、`prerelease=true`；创建后、两次上传后、下载前和独立验证结束均回读草稿。两个附件上传后，从 Gitea 重新下载实际文件到新目录，再次 Verify 443 并独立检查；全部通过后才 PATCH 为 `draft=false`、`prerelease=true`。最终回读 tag、标志、asset40/41 的名称和大小成立；见 [publication.json](publication.json)、[下载 Verify](download-verify.json)、[下载独立核验](download-independent.json)。
+
+本轮操作失败如实保留：
+
+- 首次打包读取的 BUILD-INFO 仍是旧复制树的“待回填”，包内检查发现后修正复制树并重建，不沿用首包。
+- `gitea_api.ps1 -UploadFile` 使用 `token` 认证头，本机存储凭据并非 token，上传返回凭据无效；未上传成功。随后使用 Python 内置 `http.client` 的 Basic auth 小型附件工具，多段上传因请求体处理返回 404；项目内 PowerShell `Invoke-WebRequest -Form` 以同一安全凭据上传两个 ZIP，返回 HTTP 201。
+- 临时 JSON 删除和部分 TEMP 清理被执行策略拒绝；未绕过。
 
 ## 边界
 
@@ -44,4 +50,4 @@
 
 ## 清理
 
-本轮 TEMP 保留实际下载的 335 整包、解包输入、编译候选、双包和 Verify 结果；待发布和下载复核完成后按范围盘点。Git 侧只保轻量结果，未提交 ZIP、DLL 或游戏资源。主工作区他人未提交文件未触碰。
+已移除项目内 `release-upload-336/` 的两个上传副本。TEMP 中保留实际下载的 335 整包、薄包装副本、编译候选、双包、下载件和 Verify 结果；检查时未发现本轮活跃构建/验证进程。TEMP 的最终删除与部分临时 JSON 删除被执行策略拒绝，记为 `CLEANUP_BLOCKED`，未以其它方式绕过。Git 侧只保轻量结果，未提交 ZIP、DLL 或游戏资源。主工作区他人未提交文件未触碰。

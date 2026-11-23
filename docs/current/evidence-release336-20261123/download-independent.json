@@ -1,0 +1,23 @@
+{
+  "task": "release336-download-independent",
+  "pluginZip": "<release-download>\\EtG-Multiplayer-v0.336.0.zip",
+  "fullZip": "<release-download>\\EtG-Multiplayer-v0.336.0-full-20261123.zip",
+  "productBytes": 5781504,
+  "productPluginEqualsFull": true,
+  "bridgeBytes": 260096,
+  "bridgePluginEqualsFull": true,
+  "noteLengths": {
+    "README": 451,
+    "KNOWN_ISSUES": 352,
+    "BUILD_INFO": 407,
+    "CHANGELOG": 701
+  },
+  "buildInfoLines": [
+    "产品版本：0.336.0",
+    "兼容代：336",
+    "玩法内包wire byte：255",
+    "编译结果：0 错误，101 条既有警告（551 源 / 63 PNG / 18 引用）"
+  ],
+  "ok": true,
+  "boundary": "Downloaded assets only; package inspection, no runtime or pixel acceptance"
+}
