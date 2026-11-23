@@ -3,6 +3,7 @@ namespace UnityEngine
     public struct Vector3
     {
         public float x, y, z;
+        public static Vector3 zero { get { return new Vector3(); } }
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
         public static Vector3 operator +(Vector3 left, Vector3 right)
         { return new Vector3(left.x + right.x, left.y + right.y, left.z + right.z); }
@@ -56,6 +57,15 @@ namespace EtgMultiplayer
         private const byte MsgEnemySpawn = 0x13;
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private readonly Dictionary<int, PendingEnemyPose> pendingEnemyPoses = new Dictionary<int, PendingEnemyPose>();
+        private readonly Dictionary<int, byte[]> pendingEnemySpawns = new Dictionary<int, byte[]>();
+        private readonly Dictionary<int, float> pendingEnemySpawnAt = new Dictionary<int, float>();
+        private readonly HashSet<int> tombstones = new HashSet<int>();
+        private readonly FrameWorkGovernor workGovernor = new FrameWorkGovernor();
+        private bool canCreate;
+        private int spawnReceiveDiag = 8;
+        private byte[] materializedDefinition;
+        private Vector3 materializedPosition;
+        private float materializedArrival;
         private readonly List<AIActor> pendingEnemySpawnPositions = new List<AIActor>();
         private readonly List<byte[]> sentPackets = new List<byte[]>();
         private bool sessionStarted = true;
@@ -107,6 +117,22 @@ namespace EtgMultiplayer
 
         private static readonly List<string> failures = new List<string>();
         private static int checks;
+
+        private sealed class FrameWorkGovernor
+        {
+            public const int CreateClassEnemy = 1;
+            public bool available = true;
+            public int consumed, deferred;
+            public bool TryConsumeCreate(int createClass)
+            { if (!available) return false; consumed++; return true; }
+            public void NoteCreateDeferred(int createClass) { deferred++; }
+        }
+
+        private bool CanCreateEnemyDummies() { return canCreate; }
+        private bool IsEnemyTombstoned(int id) { return tombstones.Contains(id); }
+        private void LogBoth(string message) { }
+        private void RecordSpawnForTest(byte[] packet, Vector3 position, float arrival)
+        { materializedDefinition = packet; materializedPosition = position; materializedArrival = arrival; }
 
         private void AddCatalogGuid(string guid) { }
         private AIActor ResolveEnemyResourcePrefab(string guid) { return null; }
@@ -564,6 +590,86 @@ namespace EtgMultiplayer
             Check(plugin.ApplyPendingEnemyPoseAfterSpawn(45, pendingClockReplica, pendingClockReplica.actor.gameObject)
                 && Math.Abs(InterpEnemyHistory(pendingClockReplica, 0.1f).x - 4.5f) < 0.0001f,
                 "newer pending position advances prediction using receipt time rather than application time");
+
+            foreach (bool readinessBlocked in new bool[] { true, false })
+            {
+                EtgMultiplayerPlugin sender = new EtgMultiplayerPlugin();
+                EnemyState sourceState = new EnemyState { guid = "queued-enemy", net = new Vector3(2f, 3f, 0f) };
+                byte[] oldDefinition = sender.BuildEnemyDefinition(0, sourceState);
+                sourceState.net = new Vector3(12f, 13f, 0f);
+                byte[] newDefinition = sender.BuildEnemyDefinition(0, sourceState);
+                EtgMultiplayerPlugin deferred = new EtgMultiplayerPlugin { canCreate = !readinessBlocked };
+                deferred.workGovernor.available = readinessBlocked;
+                Time.unscaledTime = 30f;
+                deferred.HandleEnemySpawn(newDefinition);
+                Time.unscaledTime = 30.1f;
+                deferred.HandleEnemySpawn(oldDefinition);
+                Check(object.ReferenceEquals(deferred.pendingEnemySpawns[0], newDefinition)
+                    && deferred.pendingEnemySpawnAt[0] == 30f && deferred.materializedDefinition == null,
+                    "deferred newer definition survives an older arrival; readinessBlocked=" + readinessBlocked);
+                deferred.canCreate = true;
+                deferred.workGovernor.available = true;
+                Time.unscaledTime = 30.2f;
+                deferred.HandleEnemySpawn(deferred.pendingEnemySpawns[0]);
+                Check(object.ReferenceEquals(deferred.materializedDefinition, newDefinition)
+                    && deferred.materializedPosition.x == 12f && deferred.materializedArrival == 30f
+                    && deferred.pendingEnemySpawns.Count == 0 && deferred.pendingEnemySpawnAt.Count == 0
+                    && deferred.workGovernor.consumed == 1,
+                    "queue drain creates the newest known position once; readinessBlocked=" + readinessBlocked);
+
+                deferred = new EtgMultiplayerPlugin { canCreate = !readinessBlocked };
+                deferred.workGovernor.available = readinessBlocked;
+                Time.unscaledTime = 31f;
+                deferred.HandleEnemySpawn(newDefinition);
+                deferred.canCreate = true;
+                deferred.workGovernor.available = true;
+                Time.unscaledTime = 31.1f;
+                deferred.HandleEnemySpawn(oldDefinition);
+                Check(object.ReferenceEquals(deferred.materializedDefinition, newDefinition)
+                    && deferred.materializedPosition.x == 12f && deferred.materializedArrival == 31f,
+                    "older arrival when creation resumes uses the newer queued definition; readinessBlocked=" + readinessBlocked);
+
+                deferred = new EtgMultiplayerPlugin { canCreate = !readinessBlocked };
+                deferred.workGovernor.available = readinessBlocked;
+                deferred.HandleEnemySpawn(oldDefinition);
+                deferred.HandleEnemySpawn(newDefinition);
+                Check(object.ReferenceEquals(deferred.pendingEnemySpawns[0], newDefinition),
+                    "newer arrival replaces an older pending definition");
+                byte[] sameSequence = (byte[])newDefinition.Clone();
+                deferred.HandleEnemySpawn(sameSequence);
+                Check(object.ReferenceEquals(deferred.pendingEnemySpawns[0], newDefinition),
+                    "equal sequence keeps the first accepted pending definition");
+
+                sourceState.sampleSeq = uint.MaxValue;
+                byte[] beforeWrap = sender.BuildEnemyDefinition(0, sourceState);
+                sourceState.net = new Vector3(22f, 23f, 0f);
+                byte[] afterWrap = sender.BuildEnemyDefinition(0, sourceState);
+                deferred = new EtgMultiplayerPlugin { canCreate = !readinessBlocked };
+                deferred.workGovernor.available = readinessBlocked;
+                deferred.HandleEnemySpawn(beforeWrap);
+                deferred.HandleEnemySpawn(afterWrap);
+                deferred.HandleEnemySpawn(beforeWrap);
+                Check(object.ReferenceEquals(deferred.pendingEnemySpawns[0], afterWrap),
+                    "pending definition sequence comparison handles wraparound");
+
+                byte[] unsequencedDefinition = new byte[afterWrap.Length - 4];
+                Array.Copy(afterWrap, unsequencedDefinition, unsequencedDefinition.Length);
+                deferred.HandleEnemySpawn(unsequencedDefinition);
+                Check(object.ReferenceEquals(deferred.pendingEnemySpawns[0], afterWrap),
+                    "unsequenced retry cannot erase a sequenced pending correction");
+                deferred = new EtgMultiplayerPlugin { canCreate = !readinessBlocked };
+                deferred.workGovernor.available = readinessBlocked;
+                deferred.HandleEnemySpawn(unsequencedDefinition);
+                deferred.HandleEnemySpawn(afterWrap);
+                Check(object.ReferenceEquals(deferred.pendingEnemySpawns[0], afterWrap),
+                    "sequenced definition upgrades an unsequenced pending definition");
+                deferred.tombstones.Add(0);
+                deferred.canCreate = true;
+                deferred.workGovernor.available = true;
+                deferred.HandleEnemySpawn(afterWrap);
+                Check(deferred.materializedDefinition == null && deferred.workGovernor.consumed == 0,
+                    "tombstoned pending enemy never consumes creation budget or materializes");
+            }
 
             if (failures.Count != 0)
             {

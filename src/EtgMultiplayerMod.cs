@@ -2932,6 +2932,15 @@ namespace EtgMultiplayer
         private void HandleEnemySpawn(byte[] data)
         {
             int id = BitConverter.ToUInt16(data, 6);
+            byte[] queuedDefinition;
+            if (pendingEnemySpawns.TryGetValue(id, out queuedDefinition))
+            {
+                uint queuedSequence, incomingSequence;
+                if (TryReadEnemyDefinitionSampleSequence(queuedDefinition, 9 + queuedDefinition[8], out queuedSequence)
+                    && (!TryReadEnemyDefinitionSampleSequence(data, 9 + data[8], out incomingSequence)
+                        || !IsEnemySampleNewer(incomingSequence, queuedSequence)))
+                    data = queuedDefinition;
+            }
             int guidLen = data[8];
             if (guidLen == 0 || 9 + guidLen > data.Length) return;
             string guid = System.Text.Encoding.ASCII.GetString(data, 9, guidLen);
