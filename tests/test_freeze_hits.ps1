@@ -5,7 +5,11 @@ param(
     [string]$GameDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateSet('none','missing-hook','lost-amount','lost-partial','missing-deferred','local-apply','reverse-order','probability','beam-lethal','lost-thaw-owner','missing-destroy-cleanup','missing-derived-hook')]
-    [string]$NegativeControl = 'none'
+    [string]$NegativeControl = 'none',
+    [ValidateSet('Freeze','Stun')][string]$Suite = 'Freeze',
+    [ValidateSet('none','missing-projectile-transpiler','missing-beam-transpiler','missing-deferred',
+        'lost-vfx','wrong-lethal','reverse-order','probability','accumulate-timer','skip-uninterruptible')]
+    [string]$StunNegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
 $sourceRoot = [IO.Path]::GetFullPath($SourceDirectory)
@@ -26,15 +30,15 @@ function Assert-OutputPath {
 Assert-OutputPath
 $null = New-Item -ItemType Directory -Path $output
 $owner = (Get-Acl -LiteralPath $output).Owner
-Write-Output "FREEZE_OUTPUT=$output"
+Write-Output "$($Suite.ToUpperInvariant())_OUTPUT=$output"
 $core = Join-Path $GameDirectory 'BepInEx/core'
 $nativeRoot = Join-Path $GameDirectory 'multiplayer_mod/decompiled'
 $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
-$executable = Join-Path $output 'FreezeHitTests.exe'
+$executable = Join-Path $output ($Suite + 'HitTests.exe')
 $scratch = [Collections.Generic.List[string]]::new()
 $scratch.Add($executable)
 $result = [ordered]@{
-    status = 'INCOMPLETE'; negativeControl = $NegativeControl; compileExit = $null; testExit = $null
+    status = 'INCOMPLETE'; suite = $Suite; negativeControl = $(if ($Suite -eq 'Stun') { $StunNegativeControl } else { $NegativeControl }); compileExit = $null; testExit = $null
     cleanup = 'NOT_RUN'; nativeUnityExecution = $false; window = 'NOT_USED'
     sourceDirectory = $sourceRoot; devolverFixture = $devolverFixture
     boundary = 'Complete native GameActorFreezeEffect/GameActorEffect/RuntimeGameActorEffectData and DevolverModifier; verbatim GameActor.ApplyEffect/resistance/removal and effect-update block, Projectile.HandleDamage/delayed iterator, AIActor.Transmogrify/EraseFromExistence/OnDestroy, HealthHaver.IsVulnerable and passive beam callbacks. Real Harmony installers, production FreezeHits/Devolver/Combat immediate/deferred/retry/ACK and Mod 0x20 validation. Destruction invokes the native AIActor override that bypasses GameActor.OnDestroy; gun VFX, room registry and callback deregistration are observed sinks, Unity destruction scheduling is not executed. Beam traversal wraps native damage/callback/freeze statements. Source description/resolution is an injected configured-address boundary; actual resource discovery is tested separately. CLR health/lifecycle, graphics, random inputs, clock, spawn/reward and transport sinks; no Unity/Steam/game execution.'
@@ -74,7 +78,10 @@ try {
     $combat = Product 'EtgMultiplayerCombat.cs'
     $devolver = Product 'EtgMultiplayerDevolver.cs'
     $freeze = Product 'EtgMultiplayerFreezeHits.cs'
+    $stun = Product 'EtgMultiplayerStunHits.cs'
     $projectile = Native 'Projectile'
+    $behavior = Native 'BehaviorSpeculator'
+    $beamSource = Native 'BasicBeamController'
     $expected = ''
     switch ($NegativeControl) {
         'missing-hook' {
@@ -128,6 +135,45 @@ try {
             $expected = 'FAIL native OnDestroy removes only destroyed actor ownership'
         }
     }
+    switch ($StunNegativeControl) {
+        'missing-projectile-transpiler' {
+            $stun = Mutate $stun 'typeof(Projectile), "HandleDamage"' 'typeof(Projectile), "Dispatch"'
+            $expected = 'FAIL replica never executes native stun'
+        }
+        'missing-beam-transpiler' {
+            $stun = Mutate $stun 'typeof(BasicBeamController), "FrameUpdate"' 'typeof(Projectile), "Dispatch"'
+            $expected = 'FAIL beam replica never executes native stun'
+        }
+        'missing-deferred' {
+            $combat = Mutate $combat 'deferred.freezeActions = freezeActions;' 'deferred.freezeActions = null;'
+            $expected = 'FAIL deferred native stun applied once'
+        }
+        'lost-vfx' {
+            $freeze = Mutate $freeze '(action.stunFlags & 1) != 0' 'false'
+            $expected = 'FAIL native stun creates one requested VFX'
+        }
+        'wrong-lethal' {
+            $freeze = Mutate $freeze '(action.stunFlags & 2) != 0 || !actor.healthHaver.IsDead' '!actor.healthHaver.IsDead'
+            $expected = 'FAIL lethal beam reaches native stun which rejects dead invulnerable target'
+        }
+        'reverse-order' {
+            $freeze = Mutate $freeze 'foreach (FreezeHitAction action in actions)' 'Array.Reverse(actions); foreach (FreezeHitAction action in actions)'
+            $expected = 'FAIL host mixed ordinary order freeze stun devolve'
+        }
+        'probability' {
+            $projectile = Mutate $projectile 'AppliesStun && UnityEngine.Random.value < StunApplyChance' 'AppliesStun'
+            $beamSource = Mutate $beamSource 'base.projectile.AppliesStun && (bool)gameActor.behaviorSpeculator && UnityEngine.Random.value < BraveMathCollege.SliceProbability(statusEffectChance, BraveTime.DeltaTime)' 'base.projectile.AppliesStun && (bool)gameActor.behaviorSpeculator'
+            $expected = 'FAIL native projectile probability miss retains damage only'
+        }
+        'accumulate-timer' {
+            $behavior = Mutate $behavior 'm_stunTimer = Mathf.Max(m_stunTimer, duration);' 'm_stunTimer += duration;'
+            $expected = 'FAIL native stun timer takes max rather than adding'
+        }
+        'skip-uninterruptible' {
+            $behavior = Mutate $behavior 'm_stunTimer = Mathf.Max(m_stunTimer, duration);' 'if (!IsInterruptable) return; m_stunTimer = Mathf.Max(m_stunTimer, duration);'
+            $expected = 'FAIL uninterruptible behavior still receives timer VFX and path clear'
+        }
+    }
     $names = @('MsgEnemyHit','MsgEnemyHitAck','pendingEnemyHits','pendingEnemyHitsDroppedNoSession',
         'hostHitRequestsReceived','hostHitUnexplainedLast','preHitHealth','hostHitEnemyDead','hitHistories',
         'nextHitSequence','applyingHitSlot','applyingEffectAttributionSlot','landingRemoteHit','applyingEffectSlot',
@@ -171,6 +217,7 @@ try {
     $sources += Generated 'FreezeCombat.cs' ('using System; using System.Collections.Generic; using System.Globalization; using System.Reflection; using UnityEngine; using HarmonyLib; using Dungeonator; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($pieces -join "`n") + '}}')
     $sources += Generated 'FreezeProduct.cs' $freeze
     $sources += Generated 'FreezeDevolver.cs' $devolver
+    $sources += Generated 'StunProduct.cs' $stun
     $sources += Join-Path $sourceRoot 'EtgMultiplayerProjectileWire.cs'
     $wire = Members (Product 'EtgMultiplayerProtocol.cs') 'WireProtocol' @('Revision','CompatibilityRevision','MaxInnerPayload','DatagramBudget','EnvelopeSize')
     $sources += Generated 'FreezeWire.cs' ('namespace EtgMultiplayer { public static class WireProtocol {' + ($wire -join "`n") + '}}')
@@ -194,7 +241,21 @@ try {
         }
         $sources += Generated ("FreezeNative$class.cs") ('using System; using System.Collections; using System.Collections.Generic; using UnityEngine; using Random = UnityEngine.Random; public partial class ' + $class + ' {' + ($members -join "`n") + '}')
     }
-    $beamNative = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Native 'BasicBeamController')).GetRoot()
+    if ($Suite -eq 'Stun') {
+        $members = @(Members $behavior 'BehaviorSpeculator' @('Stun','IsStunned','ImmuneToStun','IsInterruptable',
+            'Interrupt','InterruptAndDisable','EndContinuousBehavior','EndClassSpecificContinuousBehavior',
+            'UpdateStunVFX','UpdateStun','EndStun','OnPreDeath','m_stunTimer','m_extantStunVFX',
+            'm_activeContinuousBehavior','m_classSpecificContinuousBehavior','m_behaviors'))
+        $update = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Members $behavior 'BehaviorSpeculator' @('Update'))).GetRoot()
+        $timer = @($update.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and
+            ($_.ToString().StartsWith('m_stunTimer =') -or $_.ToString() -ceq 'UpdateStunVFX();') })
+        if ($timer.Count -ne 2) { throw 'Missing native stun timer update block.' }
+        $members += 'public void TickNativeStun() {' + (($timer | ForEach-Object ToFullString) -join "`n") + '}'
+        $sources += Generated 'StunNativeBehavior.cs' ('using System; using System.Collections; using System.Collections.Generic; using UnityEngine; public partial class BehaviorSpeculator {' + ($members -join "`n") + '}')
+        $sources += Join-Path $PSScriptRoot 'StunHitTests.cs'
+        $result.boundary += ' Stun suite additionally executes verbatim BehaviorSpeculator.Stun/IsInterruptable/Interrupt/EndContinuousBehavior/EndClassSpecificContinuousBehavior/OnPreDeath/UpdateStunVFX/EndStun and the native timer decrement. Full AI scheduler and Unity VFX implementation are not executed; VFX and behavior termination are observed sinks. Native beam Stun stays inline in FrameUpdate for the production transpiler, with native firing, charge-time, accumulated status and SliceProbability gates; target traversal and charge render/bone work are bounded drivers. Gun331 values come from the independent resource report, not runtime resource loading.'
+    }
+    $beamNative = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($beamSource).GetRoot()
     $beamFreeze = @($beamNative.DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq 'base.projectile.AppliesFreeze'
     })
@@ -204,8 +265,19 @@ try {
     } | Sort-Object { $_.Span.Length })[0]
     $damageStart = @($beamDamage.Statements | Where-Object { $_.ToString() -ceq 'HealthHaver obj2 = speculativeRigidbody.healthHaver;' })[0]
     $damageEnd = @($beamDamage.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq 'base.projectile.OnHitEnemy != null' })[0]
-    $beamText = (Native 'BasicBeamController').Substring($damageStart.Span.Start, $damageEnd.Span.End - $damageStart.Span.Start)
-    $sources += Generated 'FreezeNativeBeam.cs' ('using UnityEngine; public partial class BasicBeamController { public void NativeBeamTarget(SpeculativeRigidbody speculativeRigidbody) { bool isAlive3 = !speculativeRigidbody.healthHaver.IsDead; float num6 = projectile.baseData.damage * BraveTime.DeltaTime; string empty = projectile.OwnerName; PixelCollider pixelCollider = speculativeRigidbody.PixelColliders[0];' + $beamText + ' GameActor gameActor = speculativeRigidbody.gameActor;' + $beamFreeze[0].ToFullString() + ' GameManager.Instance.PrimaryPlayer.DoPostProcessBeamTick(this, speculativeRigidbody, BraveTime.DeltaTime); }}')
+    $beamText = $beamSource.Substring($damageStart.Span.Start, $damageEnd.Span.End - $damageStart.Span.Start)
+    $beamStun = @($beamNative.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString().StartsWith('base.projectile.AppliesStun &&') })
+    $statusGate = $beamStun[0].Parent.Parent.Condition.ToString()
+    $statusAccumulate = @($beamNative.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and $_.ToString().StartsWith('gameActor.BeamStatusAmount +=') })
+    $firingGate = @($beamNative.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq 'State != BeamState.Firing && State != BeamState.Disconnected' })
+    $chargeIncrement = @($beamNative.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and $_.ToString() -ceq 'm_chargeTimer += BraveTime.DeltaTime;' })
+    $chargeGate = @($beamNative.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq 'm_chargeTimer >= chargeDelay' })
+    if ($beamStun.Count -ne 1 -or $statusAccumulate.Count -ne 1 -or $firingGate.Count -ne 1 -or $chargeGate.Count -ne 1 -or $chargeIncrement.Count -ne 1) { throw 'Missing unique native beam gate.' }
+    $sources += Generated 'FreezeNativeBeam.cs' ('using UnityEngine; using System.Runtime.CompilerServices; public partial class BasicBeamController { [MethodImpl(MethodImplOptions.NoInlining)] public void FrameUpdate() {' +
+        'if (State == BeamState.Charging) {' + $chargeIncrement[0].ToFullString() + 'if (' + $chargeGate[0].Condition + ') State = BeamState.Firing; return; }' + $firingGate[0].ToFullString() +
+        'foreach (SpeculativeRigidbody speculativeRigidbody in targets) { bool isAlive3 = !speculativeRigidbody.healthHaver.IsDead; float num6 = projectile.baseData.damage * BraveTime.DeltaTime; string empty = projectile.OwnerName; PixelCollider pixelCollider = speculativeRigidbody.PixelColliders[0];' + $beamText +
+        ' GameActor gameActor = speculativeRigidbody.gameActor;' + $statusAccumulate[0].ToFullString() + 'if (' + $statusGate + ') {' + $beamStun[0].ToFullString() + '}' + $beamFreeze[0].ToFullString() +
+        ' GameManager.Instance.PrimaryPlayer.DoPostProcessBeamTick(this, speculativeRigidbody, BraveTime.DeltaTime); } if (tail != null) tail(); }}')
     foreach ($name in @('GameActorEffect','GameActorFreezeEffect','RuntimeGameActorEffectData','ActorEffectResistance','EffectResistanceType','DevolverModifier','DevolverTier')) {
         $sources += Join-Path $nativeRoot ($name + '.cs')
     }
@@ -213,7 +285,7 @@ try {
     $boundaryRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($boundary).GetRoot()
     $remove = @($boundaryRoot.DescendantNodes() | Where-Object {
         ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -in @(
-            'BasicBeamController','SpawnManager','GameActorFreezeEffect','PassiveItem','BulletStatusEffectItem','ChaosBulletsItem')) -or
+            'BasicBeamController','SpawnManager','BehaviorSpeculator','GameActorFreezeEffect','PassiveItem','BulletStatusEffectItem','ChaosBulletsItem')) -or
         ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'ApplyEffect' -and $_.Parent.Identifier.ValueText -ceq 'GameActor') -or
         ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Parent.Identifier.ValueText -ceq 'PlayerController' -and
             $_.Declaration.Variables.Identifier.ValueText -ccontains 'passiveItems')
@@ -235,26 +307,28 @@ try {
     foreach ($name in @('mscorlib.dll','System.dll','System.Core.dll')) { $references.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile((Join-Path $framework $name))) }
     $references.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile((Join-Path $core '0Harmony.dll')))
     $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
+    $parseOptions = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default
+    if ($Suite -eq 'Stun') { $parseOptions = $parseOptions.WithPreprocessorSymbols([string[]]@('STUN_TESTS')) }
     foreach ($path in $sources) {
-        $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path), [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default, $path))
+        $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path), $parseOptions, $path))
     }
-    $options = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new([Microsoft.CodeAnalysis.OutputKind]::ConsoleApplication).WithMainTypeName('FreezeEntry')
-    $compilation = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('FreezeHitTests', $trees.ToArray(), $references.ToArray(), $options)
+    $options = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new([Microsoft.CodeAnalysis.OutputKind]::ConsoleApplication).WithMainTypeName($Suite + 'Entry')
+    $compilation = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create($Suite + 'HitTests', $trees.ToArray(), $references.ToArray(), $options)
     $stream = [IO.File]::Create($executable)
     try { $emitted = $compilation.Emit($stream) } finally { $stream.Dispose() }
     $result.compileExit = if ($emitted.Success) { 0 } else { 1 }
     $emitted.Diagnostics | ForEach-Object ToString | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8
-    if ($result.compileExit -ne 0) { throw 'Freeze fixture compilation failed; see compile.log.' }
+    if ($result.compileExit -ne 0) { throw "$Suite fixture compilation failed; see compile.log." }
     $testOutput = @(& $executable $core 2>&1)
     $result.testExit = $LASTEXITCODE
     $testOutput | Set-Content -LiteralPath (Join-Path $output 'test.log') -Encoding utf8
     $testOutput | Write-Output
-    if (-not ($testOutput -match '^FREEZE checks=')) { throw 'Missing completed fixture summary.' }
-    if ($NegativeControl -ne 'none') {
+    if (-not ($testOutput -match ('^' + $Suite.ToUpperInvariant() + ' checks='))) { throw 'Missing completed fixture summary.' }
+    if ($result.negativeControl -ne 'none') {
         if ($result.testExit -ne 1 -or -not ($testOutput -contains $expected)) { throw 'Negative control escaped its intended assertion.' }
         $result.status = 'NEGATIVE_CONTROL_REFUTED'
     } else {
-        if ($result.testExit -ne 0) { throw 'Freeze fixture failed; see test.log.' }
+        if ($result.testExit -ne 0) { throw "$Suite fixture failed; see test.log." }
         $result.status = 'PASS_OFFLINE_ONLY'
     }
 }

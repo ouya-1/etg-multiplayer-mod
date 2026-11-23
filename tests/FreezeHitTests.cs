@@ -23,7 +23,7 @@ namespace UnityEngine
         public Transform transform = new Transform();
         public void SetLayerRecursively(int layer) { }
     }
-    public partial class Component { public Transform transform { get { return gameObject.transform; } } }
+public partial class Component { public bool enabled = true; public Transform transform { get { return gameObject.transform; } } }
     public partial struct Vector2
     {
         public static Vector2 operator +(Vector2 left, Vector2 right) { return new Vector2(left.x + right.x, left.y + right.y); }
@@ -80,7 +80,7 @@ public static class Tuple
     { return new Tuple<TFirst, TSecond> { First = first, Second = second }; }
 }
 public class tk2dSpriteAnimationClip { public string name; }
-public class tk2dSpriteAnimator : UnityEngine.Object
+public partial class tk2dSpriteAnimator : Component
 {
     public bool invulnerable;
     public tk2dSpriteAnimationClip CurrentClip;
@@ -88,7 +88,7 @@ public class tk2dSpriteAnimator : UnityEngine.Object
     public bool QueryPreviousInvulnerabilityFrame(int frame) { return false; }
     public bool IsPlaying(tk2dSpriteAnimationClip clip) { return true; }
 }
-public class tk2dBaseSprite : Component
+public partial class tk2dBaseSprite : Component
 {
     public float HeightOffGround;
     public bool IsPerpendicular;
@@ -108,6 +108,8 @@ public class AIShooter : UnityEngine.Object { public float AimTimeScale = 1; }
 public class AIBulletBank : UnityEngine.Object { public float TimeScale = 1; }
 public partial class BraveBehaviour
 {
+    public AIActor aiActor;
+    public Projectile projectile { get; set; }
     public tk2dSprite sprite = new tk2dSprite();
     public AIAnimator aiAnimator;
     public AIShooter aiShooter;
@@ -115,10 +117,14 @@ public partial class BraveBehaviour
     public int destroyCallbacks;
     protected virtual void OnDestroy() { destroyCallbacks++; }
 }
-public partial class BehaviorSpeculator
+public partial class BehaviorSpeculator : BraveBehaviour
 {
-    public bool enabled = true, IsInterruptable = true;
     public float CooldownScale = 1;
+#if !STUN_TESTS
+    public bool IsInterruptable = true;
+    public void InterruptAndDisable() { }
+    public void Stun(float duration, bool createVFX = true) { }
+#endif
 }
 public partial class PixelCollider
 {
@@ -136,7 +142,7 @@ public class DebrisObject : Component
     public MinorBreakable minorBreakable;
     public void Trigger(Vector3 force, float height) { }
 }
-public class SpawnManager
+public partial class SpawnManager
 {
     public static SpawnManager Instance = new SpawnManager();
     public Transform VFX = new Transform();
@@ -165,6 +171,7 @@ public partial class GameActor
     public delegate void MovementModifier(ref Vector2 voluntary, ref Vector2 involuntary);
     public MovementModifier MovementModifiers;
     public float FreezeAmount, FreezeDispelFactor = 20;
+    public float BeamStatusAmount;
     public bool IsFrozen, IsFalling, IsGone, ImmuneToAllEffects, SuppressEffectUpdates;
     public ActorEffectResistance[] EffectResistances = new ActorEffectResistance[0];
     public readonly List<string> nativeEvents = new List<string>();
@@ -184,7 +191,8 @@ public partial class AIActor
     public void OnPlayerEntered(PlayerController player) { }
     private void DeregisterCallbacks() { callbackDeregistrations++; }
     public void ForceDeath(Vector2 direction, bool allowCorpse) { forcedDeaths++; }
-    public void ClearPath() { }
+    public int pathClears;
+    public void ClearPath() { pathClears++; }
     public void SetOverrideOutlineColor(Color color) { }
     public void ClearOverrideOutlineColor() { }
 }
@@ -245,22 +253,21 @@ public partial class ChaosBulletsItem : PassiveItem
     public string TransmogTargetGuid;
     public void Attach(PlayerController player) { player.passiveItems.Add(this); player.PostProcessBeamTick += PostProcessBeamTick; }
 }
-public class BeamController : UnityEngine.Object
+public class BeamController : BraveBehaviour
 {
-    public Projectile projectile;
+    public GameActor Owner { get { return projectile.Owner; } }
     public Vector2 Direction = new Vector2(1, 0);
 }
 public partial class BasicBeamController : BeamController
 {
     public float statusEffectAccumulateMultiplier = 1;
+    public float TimeToStatus, statusEffectChance = 0.6f;
+    public float chargeDelay = 0.6f;
+    private float m_chargeTimer;
+    public enum BeamState { Charging, Telegraphing, Firing, Dissipating, Disconnected }
+    public BeamState State = BeamState.Firing;
     public readonly List<SpeculativeRigidbody> targets = new List<SpeculativeRigidbody>();
     public Action tail;
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public void FrameUpdate()
-    {
-        foreach (SpeculativeRigidbody body in targets) NativeBeamTarget(body);
-        if (tail != null) tail();
-    }
 }
 
 namespace EtgMultiplayer
@@ -595,7 +602,8 @@ namespace EtgMultiplayer
         }
         private static void FreezeWire()
         {
-            Check(WireProtocol.CompatibilityRevision == 339 && WireProtocol.Revision == 255, "freeze compat339 wire255");
+            Check(new Version(PluginVersion).Minor == WireProtocol.CompatibilityRevision && WireProtocol.Revision == 255,
+                "freeze plugin version matches compatibility and wire255 retained");
             foreach (int length in new[] { 32, 51, 53, 71, 1172 })
                 Check(!IsCompletePacket(Shape(length, 0x2C)), "freeze shape rejects invalid length " + length);
             foreach (int length in new[] { 52, 72, 1152 })
