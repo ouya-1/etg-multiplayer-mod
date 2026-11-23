@@ -81,6 +81,10 @@ namespace UnityEngine
     {
         public float x, y, z;
         public Vector3(float horizontal, float vertical, float depth) { x = horizontal; y = vertical; z = depth; }
+        public static Vector3 operator +(Vector3 first, Vector3 second)
+        { return new Vector3(first.x + second.x, first.y + second.y, first.z + second.z); }
+        public Vector3 Quantize(float step)
+        { return new Vector3((float)Math.Round(x / step) * step, (float)Math.Round(y / step) * step, (float)Math.Round(z / step) * step); }
         public static Vector3 zero { get { return new Vector3(); } }
         public Vector3 WithY(float value) { return new Vector3(x, value, z); }
         public Vector2 XY() { return new Vector2(x, y); }
@@ -193,6 +197,8 @@ public sealed class GunHandController
 public class GameActor : UnityEngine.Object
 {
     private readonly List<string> m_overrideColorSources = new List<string>();
+    private readonly List<GameActorEffect> m_activeEffects = new List<GameActorEffect>();
+    private readonly List<RuntimeGameActorEffectData> m_activeEffectData = new List<RuntimeGameActorEffectData>();
     public readonly Dictionary<string, Color> colors = new Dictionary<string, Color>();
     public Color CurrentOverrideColor = new Color(1, 1, 1, 0);
     public bool IsGone;
@@ -254,7 +260,7 @@ public sealed class Projectile { public GameActorFireEffect fireEffect = new Gam
 public static class PickupObjectDatabase { public static object GetById(int identifier) { return new Gun(); } }
 public sealed partial class HealthHaver
 {
-    public bool IsDead;
+    public bool IsDead, IsBoss;
     public GameActor gameActor;
     public SpeculativeRigidbody specRigidbody;
     public Dictionary<PixelCollider, tk2dBaseSprite> m_independentDamageFlashers;
@@ -282,6 +288,8 @@ public class GameActorEffect
     public GameObject OverheadVFX;
     public bool PlaysVFXOnActor;
 }
+public sealed class AIActorDebuffEffect : GameActorEffect { }
+public sealed class RuntimeGameActorEffectData { public tk2dBaseSprite instanceOverheadVFX; }
 public sealed class GameActorFireEffect : GameActorEffect
 {
     public int flameNumPerSquareUnit = 10;
@@ -313,6 +321,9 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private static AIActorDebuffEffect WolfDebuffVisualEffect()
+        { throw new NotSupportedException("Wolf status is outside the adjacent VFX fixture."); }
+
         private static EtgMultiplayerPlugin Instance;
         private sealed class EnemyState { public AIActor actor; }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();

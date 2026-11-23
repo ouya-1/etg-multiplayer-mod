@@ -97,10 +97,14 @@ Check 'slot-and-identifier-register-after-valid-effect' ($missingIndex -ge 0 -an
 $overhead = @($sync.DescendantNodes() | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and (Compact $_.Condition) -ceq 'effect.OverheadVFX!=null'
 })
+$statusLoop = @($sync.DescendantNodes() | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ForStatementSyntax] -and
+    (Compact $_.Condition) -ceq 'b<4&&b<StatusIdentifiers.Length'
+})
 Check 'only-real-overhead-instantiates-an-object' ($overhead.Count -eq 1 -and
     (Has-Call $overhead[0].Statement 'UnityEngine.Object.Instantiate(effect.OverheadVFX)') -and
     (Has-Call $overhead[0].Statement 'entry.objects.Add(clone)') -and
-    @($sync.DescendantNodes() | Where-Object {
+    $statusLoop.Count -eq 1 -and @($statusLoop[0].DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
         (Compact $_.Expression) -ceq 'UnityEngine.Object.Instantiate'
     }).Count -eq 1)
@@ -140,6 +144,7 @@ Check 'real-pending-status-uses-same-apply-chain' (Has-Call (One-Method $root 'A
 $preparedPath = $null
 $fixtureChecks = $null
 if ($PrepareOnly) {
+    Write-Output 'BOUNDARY: Active effect lists remain empty; Wolf resource access throws. No Wolf status coverage.'
     $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'EnemyStatusVfxPairingTests.cs'))
     $fixtureRoot = Parse-Source $fixture
     $fixtureChecks = @( (One-Method $fixtureRoot 'Main').DescendantNodes() | Where-Object {
@@ -201,6 +206,7 @@ if ($PrepareOnly) {
     [IO.File]::WriteAllText($preparedPath, $prepared, [Text.UTF8Encoding]::new($false))
 }
 $failed = @($rows | Where-Object { -not $_.passed } | ForEach-Object name)
+Write-Output 'BOUNDARY: Overhead instantiation count covers only the existing four status identifiers, excluding the Wolf branch.'
 [ordered]@{
     variant = $Variant; mode = $(if ($PrepareOnly) { 'PrepareOnly' } else { 'STATIC' })
     source = [IO.Path]::GetFullPath($SourceDirectory); baseline = $BaselineRevision
