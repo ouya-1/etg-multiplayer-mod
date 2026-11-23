@@ -7,7 +7,7 @@ if (Test-Path -LiteralPath $Out) { throw 'Output already exists.' }
 $null = Get-Item -LiteralPath (Split-Path -Parent $Out)
 $null = New-Item -ItemType Directory -Path $Out
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$sources = @('src/EtgMultiplayerProtocol.cs', 'src/EtgMultiplayerReliableStream.cs',
+$sources = @('src/EtgMultiplayerProtocol.cs', 'src/EtgMultiplayerReliableStream.cs', 'src/EtgMultiplayerProjectileWire.cs',
     'src/EtgMultiplayerReinforcementVfxWire.cs', 'tests/ReinforcementVfxWireTests.cs') |
     ForEach-Object { Join-Path $project $_ }
 $exe = Join-Path $Out 'reinforcement-wire.exe'

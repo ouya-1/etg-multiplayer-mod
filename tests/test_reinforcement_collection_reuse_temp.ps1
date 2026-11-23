@@ -181,6 +181,7 @@ try {
         }
         $product = Write-Generated ($label + '-product.cs') (Get-ProductSlice $texts[$sourcePaths[0]])
         $wire = Write-Generated ($label + '-wire.cs') $texts[$sourcePaths[1]]
+        $writer = Join-Path $SourceRoot 'src/EtgMultiplayerProjectileWire.cs'
         $protocolClass = Get-CSharpBlock $texts[$sourcePaths[2]] '^    public static class WireProtocol\s*$'
         $protocol = Write-Generated ($label + '-protocol.cs') ("using System;`nusing System.Text;`nnamespace EtgMultiplayer {`n" + $protocolClass + "`n}`n")
         $test = Write-Generated ($label + '-fixture.cs') $fixture
@@ -188,7 +189,7 @@ try {
         $exe = Join-Path $scratch ($label + '.exe'); $generated.Add($exe)
         $compile = Invoke-Child $compiler @('-nologo', '-noconfig', '-utf8output', '-langversion:5', '-optimize+',
             '-r:System.dll', '-r:System.Core.dll', '-main:ReinforcementCollectionReuseTests', ('-out:' + $exe),
-            $product, $wire, $protocol, $test, $oldTest) ($label + '-compile')
+            $product, $wire, $writer, $protocol, $test, $oldTest) ($label + '-compile')
         $row.compile = $compile
         if ($compile.timedOut) { throw "$label compile timeout." }
         if ($compile.exit -ne 0) { $row.status = 'failed'; throw "$label compile failed; negative control must compile successfully." }
