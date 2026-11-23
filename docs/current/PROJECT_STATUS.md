@@ -6,14 +6,14 @@
 
 - [枪械道具审查](gun-item-audit-20261123.md)：#1387/PR1388、#1389/PR1391、#1392/PR1393、#1394/PR1395、#1396/PR1397已合关（各3/4，离线/负控全过，实机未验），检查点`572bece3`。
 - [流程复审](level-flow-review-20261121.md)：PR1371修Rush离场；PR1373修巫妖客机悖论；#1374修故障箱客机转发2/3，离线143/0、负控1，TEMP清理BLOCKED。教程/鼠锁/Coop缺证，旧FAIL/BLOCKED保，未实机。
-- [敌人同步全量复审](enemy-sync-audit-20261122.md)：十个PR整合候选，compat337；552源0错101警，离线/独核进行中。全量未完、未实机、未发行部署。
+- [敌人同步全量复审](enemy-sync-audit-20261122.md)：十个PR由PR1411整合，compat337；补修灯光/暂停/预测时钟，[验证](evidence-enemy-integration-20261123/verification.md)通过，553源0错101警。全量未完、实机未验、未发行部署。
 - [玩家反馈](player-eight-feedback-audit-20261121.md)：#1355/PR1356已合关2/3，compat332，549源编译/836项过；七旧票已合关。丢弃未定因，实机未验，旧失败/清理BLOCKED保。
 - [近战复审](melee-audit-20261120.md)：八票已合关，真实ActorName倍率已补修#1329；仅源码/离线。65刀圈、539尸体弹、Owner/Agunim/旧FAIL保留。
-- [敌怪三轮](enemy-animation-review-r3-20261120.md)：PR1321合关；#1312保2/3、#332仍8/33；PR1379的ID0终态候选正在整合，实机未验，旧FAIL/清理BLOCKED保。
+- [敌怪三轮](enemy-animation-review-r3-20261120.md)：PR1321合关；#1312保2/3、#332仍8/33；PR1379的ID0终态由PR1411整合，实机未验，旧FAIL/清理BLOCKED保。
 - [敌人同步复审](issue-displacer-image-fade-20261123.md)：#1406/PR1407已合。**v0.336.0已发**：#1408/PR1409、Release15/tag`v0.336.0`@`64575cb0`；[说明](RELEASE-v0.336.0.md)、[证据](evidence-release336-20261123/verification.md)。551源0错101警，Build452/Verify443、下载443过；实机未验、清理BLOCKED，全量审查续。
 - [Steam卡顿审查](steam-stutter-audit-20261120.md)：PR1284已合、#1273–#1283按源码口径关票，随325发行。实机未验、未部署，#377/#8及旧FAIL保留；不宣称卡顿全部定因。
 - [开放票复核](open-issue-review-20261120.md)：50票/1041评论核完，PR1272合、11关/39开。compat324修#491/#509/#640/#642/#647/#916，补#1159；#928/#942/#598收尾。#491/#509各2/4(+2)，#916为0/8，其它勾选保原。544源0错102警，独核/离线完成；壁链runner清理失败、旧FAIL保留，未实机/部署/发行。
-- [弹幕暂停时钟](issue23-projectile-motion-20261015.md)：PR1403整合中，#23仍0/0(+0)；#33几何/压力及实机未验。分裂出生、传送半径、目标集合与无Owner敌弹候选见敌人复审台账。
+- [弹幕暂停时钟](issue23-projectile-motion-20261015.md)：PR1403由PR1411整合，34/0；#23仍0/0(+0)，#33几何/压力及实机未验。分裂出生、传送、目标集合及无Owner敌弹见敌人复审。
 - 正式安装仍**271**，[部署/回退](evidence-release271-20261113/deployment.md)另授权；发行不替换插件。[台账](RELEASES-LEDGER.md)。
 - 会话/大厅/救援/重连/HUD结算已有，非全量终验。默认`LegacyP2P`，Sockets显式选；主机仅楼层边界恢复，Boss身体不代附属/特殊路线。
 - [丢弃共享](player-drop-sharing-audit-20261117.md)12票PR合关；1208离线3/3、1209退役2/2；存心2/3及清理BLOCKED保，实机未验。
@@ -30,7 +30,7 @@
 | [#371 形态与材质](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/371) | **10/10，已关闭（用户确认）**。`native-371n`9项迁移15–109ms、0xD4配对39/39 max78ms；末项**#213**判据1成立 | 仅本票判据，不代各族战斗。[记录](issue213-no-form-controller-20261102.md)、[覆盖](issue371-named-coverage-20261102.md) |
 | [#318 Boss剩余通道](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/318) | **6/6，已关闭**。原版黑化血条N/A；音频/骨屑/ambient、两族phantom部件与舱盖/pop/可见排气按原票收口 | 旧204条emission统计差、FAIL及像素/枪精灵边界保。[排气](issue318-exhaust-visible-recompute-20261106.md)、[黑化](issue318-jammed-replica-parts-20261103.md) |
 | [#623 高级龙死亡材质](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/623) | **3/3，已关闭**。第1项A同sprite454/material-633108、alpha0.036→0.259，verifier confirmed；第3项w3双端RoarDummy alpha0→1（同entity/partKey/sprite），root退役`retired=1/material=0` | 修复工作分支**未进PR641 head、未部署**；w4已并main复验，跨端同刻/异地四人未验。[w4](evidence-623-w4-20261110/summary.json) |
-| [#332 Boss表现总表](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | **8/33（本轮+0）**；PR1380候选、未部署。#613–#616/#620为2/3，#623/#612为3/3关 | #93四名震屏转发、18秒归属；离线32/0、全编译0错99警告，未实机。[PR1380](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1380)、[R3专题](enemy-animation-review-r3-20261120.md)；旧FAIL/缺证保留 |
+| [#332 Boss表现总表](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | **8/33（本轮+0）**；PR1380由PR1411整合、未部署。#613–#616/#620为2/3，#623/#612为3/3关 | #93四名震屏转发、18秒归属；离线32/0，未实机。[R3专题](enemy-animation-review-r3-20261120.md)；旧FAIL/缺证保留 |
 
 未重核按实时票面，小怪/Boss优先，#21/#389暂缓。#368收口不含重开#182/#194；#194为1/2，#182**2/2已关**。UNCOVERED(particle-offset-residual-80.6%)：客机粒子散布约主机2.7倍，仅解释19.4%，余未归因；未见画错。`707be705`（协议155/0.155.0未部署）：#643围巾**2/4（+2）**；#642/#646窄修独核仍**0/4**。[候选](player-feedback-candidates-20261107.md)。
 
