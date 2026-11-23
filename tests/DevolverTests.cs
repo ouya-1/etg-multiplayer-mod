@@ -37,22 +37,27 @@ namespace UnityEngine
         public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }
     }
     public class MonoBehaviour : Component { }
-    public struct Vector2
+    public partial struct Vector2
     {
         public float x, y;
         public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
         public static Vector2 zero { get { return new Vector2(); } }
+        public static Vector2 operator -(Vector2 value) { return new Vector2(-value.x, -value.y); }
+        public static Vector2 operator -(Vector2 left, Vector2 right) { return new Vector2(left.x - right.x, left.y - right.y); }
+        public float sqrMagnitude { get { return x * x + y * y; } }
+        public float magnitude { get { return (float)Math.Sqrt(sqrMagnitude); } }
         public IntVector2 ToIntVector2(VectorConversions conversion) { return new IntVector2(); }
     }
-    public struct Vector3
+    public partial struct Vector3
     {
         public float x, y, z;
         public static Vector3 zero { get { return new Vector3(); } }
     }
-    public struct Quaternion { public static Quaternion identity { get { return new Quaternion(); } } }
-    public static class Mathf
+    public partial struct Quaternion { public static Quaternion identity { get { return new Quaternion(); } } }
+    public static partial class Mathf
     {
         public static float Max(float left, float right) { return Math.Max(left, right); }
+        public static int FloorToInt(float value) { return (int)Math.Floor(value); }
         public static int Clamp(int value, int minimum, int maximum) { return Math.Max(minimum, Math.Min(maximum, value)); }
     }
     public static class Time { public static float unscaledTime; }
@@ -66,8 +71,41 @@ namespace UnityEngine
         public static int Range(int minimum, int maximum) { return minimum + choice % (maximum - minimum); }
     }
 }
-namespace Dungeonator { public sealed class RoomHandler { public string GetRoomName() { return "fixture-room"; } } }
-public struct IntVector2 { }
+namespace Dungeonator
+{
+    public sealed partial class RoomHandler
+    {
+        public readonly List<AIActor> nearby = new List<AIActor>();
+        public int nearbyCalls;
+        public string GetRoomName() { return "fixture-room"; }
+        public void ApplyActionToNearbyEnemies(Vector2 position, float radius, Action<AIActor, float> action)
+        {
+            nearbyCalls++;
+            float squared = radius * radius;
+            foreach (AIActor actor in nearby)
+            {
+                if (!actor) continue;
+                Vector2 offset = actor.CenterPosition - position;
+                if (radius < 0f || offset.sqrMagnitude < squared) action(actor, offset.magnitude);
+            }
+        }
+    }
+}
+public sealed class DungeonData
+{
+    public readonly RoomHandler first = new RoomHandler();
+    public readonly RoomHandler second = new RoomHandler();
+    public bool CheckInBoundsAndValid(IntVector2 cell)
+    { return cell.x >= -50 && cell.x < 200 && cell.y >= -50 && cell.y < 50; }
+    public RoomHandler GetAbsoluteRoomFromPosition(IntVector2 cell)
+    { return !CheckInBoundsAndValid(cell) ? null : cell.x < 150 ? first : second; }
+}
+public sealed class Dungeon { public DungeonData data = new DungeonData(); }
+public struct IntVector2
+{
+    public int x, y;
+    public IntVector2(int horizontal, int vertical) { x = horizontal; y = vertical; }
+}
 public enum VectorConversions { Floor }
 public sealed class EnemyIdentifierAttribute : Attribute { }
 public sealed class AnimatorBoundary
@@ -83,7 +121,7 @@ public class BraveBehaviour : MonoBehaviour
     public AnimatorBoundary spriteAnimator = new AnimatorBoundary();
     public BehaviorSpeculator behaviorSpeculator;
     public bool StealthDeath;
-    public Vector2 CenterPosition { get { return new Vector2(2, 3); } }
+    public Vector2 CenterPosition;
 }
 public sealed class BehaviorSpeculator : UnityEngine.Object
 {
@@ -132,10 +170,39 @@ public partial class AIActor : GameActor
 }
 public sealed class PlayerController : GameActor
 {
+    public RoomHandler CurrentRoom;
     public readonly List<PassiveItem> passiveItems = new List<PassiveItem>();
     public PlayerStats stats = new PlayerStats();
     public RollStats rollStats = new RollStats();
     public Action<Projectile, PlayerController> OnHitByProjectile;
+}
+public sealed class PlayerOrbitalItem : UnityEngine.Object { public int PickupObjectId; }
+public sealed class PlayerOrbital : BraveBehaviour
+{
+    public PlayerOrbitalItem SourceItem;
+    public PlayerController Owner;
+    public bool DamagesEnemiesOnShot;
+    public float DamageToEnemiesOnShot = 15f;
+    public float DamageToEnemiesOnShotCooldown = 3f;
+    public float m_damageOnShotCooldown;
+    public bool cooldownStarted;
+    private void HandleRigidbodyCollision(CollisionData rigidbodyCollision)
+    {
+        if (!rigidbodyCollision.OtherRigidbody.projectile) return;
+        if (DamagesEnemiesOnShot && m_damageOnShotCooldown <= 0f)
+        {
+            if ((bool)Owner)
+            {
+                cooldownStarted = true;
+                Owner.CurrentRoom.ApplyActionToNearbyEnemies(Owner.CenterPosition, 100f, delegate(AIActor enemy, float dist)
+                {
+                    if ((bool)enemy && (bool)enemy.healthHaver)
+                        enemy.healthHaver.ApplyDamage(DamageToEnemiesOnShot, Vector2.zero, string.Empty);
+                });
+            }
+            m_damageOnShotCooldown = DamageToEnemiesOnShotCooldown;
+        }
+    }
 }
 public sealed class RollStats { public int additionalInvulnerabilityFrames; }
 public sealed class PlayerStats
@@ -147,13 +214,16 @@ public sealed class GameManager
 {
     public static GameManager Instance;
     public PlayerController PrimaryPlayer;
+    public readonly Dungeon Dungeon = new Dungeon();
     public float[] PierceDamageScaling = new float[] { 1f };
 }
 public sealed class PixelCollider { }
+public sealed class CollisionData { public SpeculativeRigidbody OtherRigidbody; }
 public sealed class ExplodeOnDeath : Component { }
 public sealed class SpeculativeRigidbody : Component
 {
     public AIActor aiActor;
+    public Projectile projectile;
     public HealthHaver healthHaver { get { return aiActor.healthHaver; } }
     public GameActor gameActor { get { return aiActor; } }
     public AnimatorBoundary spriteAnimator { get { return healthHaver.spriteAnimator; } }
@@ -284,6 +354,7 @@ namespace EtgMultiplayer
         private int SessionPlayerCount() { return 2; }
         private bool LocalCartCrushDamage(HealthHaver health) { return false; }
         private int EnvironmentAttributionSlot() { return -1; }
+        private static bool IsNetworkEnemyReplica(Component component) { return true; }
         private Guid ParticipantForSlot(int slot) { return new Guid(slot + 1, 0, 0, new byte[8]); }
         private PlayerRunStats GetRunStats(int slot)
         {
@@ -340,6 +411,7 @@ namespace EtgMultiplayer
             UnityEngine.Random.sample = 0; UnityEngine.Random.choice = 0; UnityEngine.Random.draws = 0;
             AIActor.spawned.Clear(); AIActor.beforeSpawn = null;
             GameManager.Instance = new GameManager { PrimaryPlayer = new PlayerController { ActorName = "primaryplayer" } };
+            GameManager.Instance.PrimaryPlayer.CurrentRoom = GameManager.Instance.Dungeon.data.first;
             EnemyDatabase.prefabs.Clear();
             foreach (string guid in new[] { Low, Middle, High, Other }) EnemyDatabase.prefabs.Add(guid, AIActor.Create(guid, 30, true));
             Pair pair = new Pair { client = new EtgMultiplayerPlugin { IsClient = true }, host = new EtgMultiplayerPlugin { hosting = true } };
@@ -617,6 +689,171 @@ namespace EtgMultiplayer
             if (length >= 8) { Array.Copy(BitConverter.GetBytes(Magic), packet, 4); packet[4] = 0x20; packet[6] = flags; }
             return packet;
         }
+        private static PlayerOrbital BlueOrbital(PlayerController owner, int item = 270, bool enabled = true, float cooldown = 0f)
+        {
+            return new PlayerOrbital { Owner = owner, SourceItem = new PlayerOrbitalItem { PickupObjectId = item },
+                DamagesEnemiesOnShot = enabled, DamageToEnemiesOnShot = 15f, DamageToEnemiesOnShotCooldown = 3f,
+                m_damageOnShotCooldown = cooldown };
+        }
+        private static void BlueCollide(PlayerOrbital orbital, bool projectile = true)
+        {
+            CollisionData collision = new CollisionData { OtherRigidbody = new SpeculativeRigidbody {
+                projectile = projectile ? new Projectile() : null } };
+            AccessTools.Method(typeof(PlayerOrbital), "HandleRigidbodyCollision").Invoke(orbital, new object[] { collision });
+        }
+        private static byte[] BluePacket(uint sequence = 1, float damage = 15f)
+        {
+            byte[] packet = new byte[32];
+            Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
+            packet[4] = 0x20; packet[5] = 1; packet[6] = 0x34; packet[7] = (byte)DamageCategory.Normal;
+            Array.Copy(BitConverter.GetBytes((ushort)0), 0, packet, 8, 2);
+            Array.Copy(BitConverter.GetBytes(ushort.MaxValue), 0, packet, 10, 2);
+            Array.Copy(BitConverter.GetBytes(sequence), 0, packet, 12, 4);
+            Array.Copy(BitConverter.GetBytes(damage), 0, packet, 16, 4);
+            Array.Copy(BitConverter.GetBytes(0f), 0, packet, 20, 4);
+            Array.Copy(BitConverter.GetBytes(0f), 0, packet, 24, 4);
+            Array.Copy(BitConverter.GetBytes(0), 0, packet, 28, 4);
+            return packet;
+        }
+        private static void BlueRadius()
+        {
+            Pair pair = Fresh(false);
+            Instance = pair.client;
+            PlayerController owner = GameManager.Instance.PrimaryPlayer;
+            owner.CenterPosition = new Vector2(10f, -40f);
+            pair.replica.CenterPosition = new Vector2(70f, 39.9f);
+            AIActor edge = AIActor.Create(High, 30, false);
+            edge.CenterPosition = new Vector2(70f, 40f);
+            AIActor outside = AIActor.Create(High, 30, false);
+            outside.CenterPosition = new Vector2(110.1f, -40f);
+            pair.client.enemyStates.Add(1, new EnemyState { actor = edge });
+            pair.client.enemyStates.Add(2, new EnemyState { actor = outside });
+            PlayerOrbital orbital = BlueOrbital(owner);
+            BlueCollide(orbital);
+            Check(pair.client.sent.Count == 1 && BitConverter.ToUInt16(pair.client.sent[0], 8) == 0,
+                "Blue client sends only strict inside replica");
+            Check(pair.replica.healthHaver.calls.Count == 0 && edge.healthHaver.calls.Count == 0
+                && outside.healthHaver.calls.Count == 0 && owner.CurrentRoom.nearbyCalls == 0 && orbital.cooldownStarted,
+                "Blue client bypasses native room query and damage");
+            Check(pair.client.sent[0].Length == 32 && (pair.client.sent[0][6] & 0xFC) == 0x34
+                && BitConverter.ToSingle(pair.client.sent[0], 16) == 15f
+                && BitConverter.ToSingle(pair.client.sent[0], 20) == 0f && BitConverter.ToSingle(pair.client.sent[0], 24) == 0f
+                && BitConverter.ToSingle(pair.client.sent[0], 28) == 0f && BitConverter.ToSingle(pair.client.sent[0], 20) == 0f,
+                "Blue request carries 15 damage empty direction and no damage types");
+            Check(orbital.m_damageOnShotCooldown == 3f && IsCompletePacket(pair.client.sent[0]),
+                "Blue keeps native three second cooldown and admitted shape");
+        }
+        private static void BlueExactEdges()
+        {
+            foreach (float distance in new[] { 99f, 100f, 101f })
+            {
+                Pair pair = Fresh(false);
+                Instance = pair.client;
+                PlayerController owner = GameManager.Instance.PrimaryPlayer;
+                owner.CenterPosition = new Vector2(10f, -40f);
+                pair.replica.CenterPosition = new Vector2(10f + distance, -40f);
+                BlueCollide(BlueOrbital(owner));
+                bool sent = pair.client.sent.Count == 1;
+                Check(sent == (distance < 100f), "Blue strict radius at " + distance.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture));
+            }
+        }
+        private static void BlueRoomBoundary()
+        {
+            Pair pair = Fresh(false);
+            Instance = pair.client;
+            PlayerController owner = GameManager.Instance.PrimaryPlayer;
+            owner.CenterPosition = new Vector2(10f, 10f);
+            pair.replica.CenterPosition = new Vector2(160f, 10f);
+            BlueCollide(BlueOrbital(owner));
+            Check(pair.client.sent.Count == 0, "Blue excludes other absolute room");
+            pair.replica.CenterPosition = new Vector2(10f, 10f);
+            pair.client.enemyStates[0].floor = 3;
+            BlueCollide(BlueOrbital(owner));
+            Check(pair.client.sent.Count == 0, "Blue excludes other floor");
+        }
+        private static void BlueRejectedSources()
+        {
+            Pair pair = Fresh(false);
+            Instance = pair.client;
+            PlayerController owner = GameManager.Instance.PrimaryPlayer;
+            owner.CenterPosition = new Vector2(2f, 3f);
+            pair.replica.CenterPosition = new Vector2(2f, 3f);
+            PlayerController foreign = new PlayerController { CenterPosition = new Vector2(2f, 3f),
+                CurrentRoom = GameManager.Instance.Dungeon.data.first };
+            BlueCollide(BlueOrbital(foreign));
+            Check(pair.client.sent.Count == 0, "Blue foreign owner stays native");
+            BlueCollide(BlueOrbital(owner, 271));
+            Check(pair.client.sent.Count == 0, "Blue non-270 source stays native");
+            BlueCollide(BlueOrbital(owner), false);
+            Check(pair.client.sent.Count == 0, "Blue nonprojectile collision stays native");
+            BlueCollide(BlueOrbital(owner, enabled: false));
+            Check(pair.client.sent.Count == 0, "Blue disabled 270 stays native");
+        }
+        private static void BlueHost()
+        {
+            Pair pair = Fresh(false);
+            pair.host.IsClient = false;
+            Instance = pair.host;
+            PlayerController owner = GameManager.Instance.PrimaryPlayer;
+            RoomHandler room = owner.CurrentRoom;
+            pair.authority.CenterPosition = new Vector2(2f, 3f);
+            room.nearby.Add(pair.authority);
+            pair.authority.healthHaver.currentHealth = 1f;
+            pair.authority.healthHaver.IsVulnerable = true;
+            PlayerOrbital orbital = BlueOrbital(owner);
+            BlueCollide(orbital);
+            Check(room.nearbyCalls == 1 && pair.authority.healthHaver.calls.Count == 1
+                && pair.authority.healthHaver.calls[0].source == string.Empty
+                && pair.authority.healthHaver.calls[0].damage == 15f,
+                "Blue host keeps native room query empty source and damage");
+            Check(pair.host.sent.Count == 0 && pair.host.applyingHitSlot == -1
+                && orbital.m_damageOnShotCooldown == 3f,
+                "Blue host sends no request and keeps ownership unchanged");
+            PlayerController second = new PlayerController { CenterPosition = new Vector2(2f, 3f),
+                CurrentRoom = room };
+            Instance = pair.host;
+            pair.host.applyingHitSlot = 2;
+            BlueCollide(BlueOrbital(second));
+            Check(pair.host.applyingHitSlot == 2 && pair.authority.healthHaver.calls.Count == 2,
+                "Blue host does not overwrite another player attribution slot");
+        }
+        private static void BlueHostDeferred()
+        {
+            Pair pair = Fresh(false);
+            Instance = pair.host;
+            pair.authority.CenterPosition = new Vector2(2f, 3f);
+            pair.authority.healthHaver.currentHealth = 30f;
+            byte[] packet = BluePacket();
+            Check(IsCompletePacket(packet), "actual Mod admits exact Blue request");
+            pair.host.hostHitBudget = 0;
+            pair.host.HandleEnemyHit(packet, new PeerHandle(), pair.peer);
+            Check(pair.host.deferredHostHitCount == 1 && pair.host.acks.Count == 0
+                && pair.authority.healthHaver.calls.Count == 0, "Blue deferred holds without ACK");
+            pair.host.DrainDeferredHostHits(1);
+            Check(pair.authority.healthHaver.calls.Count == 1
+                && pair.authority.healthHaver.calls[0].source == string.Empty
+                && pair.authority.healthHaver.calls[0].damage == 15f,
+                "Blue deferred applies empty source and native damage");
+            Check(pair.host.acks.Count == 1 && BitConverter.ToSingle(pair.host.acks[0], 12) == 15f,
+                "Blue deferred ACKs actual damage");
+        }
+        private static void BlueHostFilters()
+        {
+            foreach (string mode in new[] { "dead", "gone", "not-normal", "no-collider", "missing-health" })
+            {
+                Pair pair = Fresh(false);
+                Instance = pair.host;
+                pair.authority.CenterPosition = new Vector2(2f, 3f);
+                if (mode == "dead") pair.authority.healthHaver.currentHealth = 0f;
+                if (mode == "gone") pair.authority.IsGone = true;
+                if (mode == "not-normal") pair.authority.IsNormalEnemy = false;
+                if (mode == "no-collider") pair.authority.specRigidbody.CollideWithOthers = false;
+                if (mode == "missing-health") pair.authority.healthHaver = null;
+                pair.host.HandleEnemyHit(BluePacket(), new PeerHandle(), pair.peer);
+                bool applied = pair.authority.healthHaver != null && pair.authority.healthHaver.calls.Count == 1;
+                Check(applied == (mode != "missing-health"), "Blue host eligibility " + mode);
+            }
+        }
         private static void PacketShapes()
         {
             Check(new Version(PluginVersion).Minor == WireProtocol.CompatibilityRevision && WireProtocol.Revision == 255,
@@ -629,14 +866,27 @@ namespace EtgMultiplayer
             foreach (int length in new[] { 48, 64, 1152 }) foreach (byte flags in new byte[] { 0x28, 0x29, 0x2A, 0x2B })
                 Check(IsCompletePacket(Shape(length, flags)), "actual Mod Devolver section accepts length " + length + " flags " + flags);
             Check(IsCompletePacket(Shape(32, 0)) && !IsCompletePacket(Shape(31, 0)), "actual Mod keeps ordinary 32 byte header");
+            Check(IsCompletePacket(Shape(32, 0x34)) && !IsCompletePacket(Shape(33, 0x34))
+                && !IsCompletePacket(Shape(52, 0x34)) && !IsCompletePacket(Shape(36, 0x34)),
+                "actual Mod reserves exact 32 byte Blue shape");
+            foreach (byte flags in new byte[] { 0x35, 0x36, 0x37 })
+                Check(IsCompletePacket(Shape(32, flags)), "Blue low flag bits stay accepted " + flags);
         }
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static int Run()
         {
             Harmony harmony = new Harmony("etgm.devolver.offline");
             new EtgMultiplayerPlugin().InstallCombatHooks(harmony);
+            new EtgMultiplayerPlugin().InstallBlueGuonOrbitalHooks(harmony);
             harmony.Patch(AccessTools.Method(typeof(AIActor), "Transmogrify"), prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveTransform"));
             Case("packet shape", PacketShapes);
+            Case("Blue strict radius", BlueRadius);
+            Case("Blue exact radius", BlueExactEdges);
+            Case("Blue room and floor", BlueRoomBoundary);
+            Case("Blue rejected sources", BlueRejectedSources);
+            Case("Blue host native", BlueHost);
+            Case("Blue host deferred", BlueHostDeferred);
+            Case("Blue host eligibility", BlueHostFilters);
             foreach (bool deferred in new[] { false, true })
             {
                 bool current = deferred;

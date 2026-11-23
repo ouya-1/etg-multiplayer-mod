@@ -415,6 +415,7 @@ try {
     $pieces += 'private static bool IsCompletePacket(byte[] data) {' + $packetMethod.Body.Statements[0].ToFullString() +
         'switch (data[4]) {' + $hitSection[0].ToFullString() + $blankSection + ' default: return false; }}'
     $sources = @()
+    $sources += Generated 'FreezeBlueBoundary.cs' 'using System; using HarmonyLib; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private const byte EnemyHitNativeBlueGuon = 0x34; private void InstallBlueGuonOrbitalHooks(Harmony harmony) {} } }'
     $sources += Generated 'FreezeCombat.cs' ('using System; using System.Collections.Generic; using System.Globalization; using System.Reflection; using UnityEngine; using HarmonyLib; using Dungeonator; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($pieces -join "`n") + '}}')
     $sources += Generated 'FreezeProduct.cs' $freeze
     $sources += Generated 'FreezeDevolver.cs' $devolver
@@ -609,6 +610,9 @@ try {
         $boundary = $boundary.Replace("public struct $class", "public partial struct $class")
     }
     $boundary = $boundary.Replace('public static class Mathf', 'public static partial class Mathf').Replace('public static class Random', 'public static partial class Random')
+    $boundary = $boundary.Replace('        public float sqrMagnitude { get { return x * x + y * y; } }
+        public float magnitude { get { return (float)Math.Sqrt(sqrMagnitude); } }
+', '')
     $boundary = $boundary.Replace('public object healthEffect, speedEffect, charmEffect, freezeEffect, cheeseEffect, bleedEffect, fireEffect;', 'public GameActorEffect healthEffect, speedEffect, charmEffect, freezeEffect, cheeseEffect, bleedEffect, fireEffect;')
     $boundary = $boundary.Replace('List<object> statusEffectsToApply = new List<object>()','List<GameActorEffect> statusEffectsToApply = new List<GameActorEffect>()')
     $boundary = $boundary.Replace('AnimatorBoundary spriteAnimator', 'tk2dSpriteAnimator spriteAnimator').Replace('new AnimatorBoundary()', 'new tk2dSpriteAnimator()')

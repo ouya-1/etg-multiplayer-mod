@@ -510,7 +510,8 @@ namespace EtgMultiplayer
         {
             if (pendingEnemyHits.Count >= 512 || !IsFinite(damage) || damage < 0f
                 || (damage == 0f && nativePlayerDamageFlags != EnemyHitDevolver && nativePlayerDamageFlags != EnemyHitFreeze
-                    && nativePlayerDamageFlags != EnemyHitNativePlayerExplosion && nativePlayerDamageFlags != EnemyHitWolf)
+                    && nativePlayerDamageFlags != EnemyHitNativePlayerExplosion && nativePlayerDamageFlags != EnemyHitWolf
+                    && nativePlayerDamageFlags != EnemyHitNativeBlueGuon)
                 || !IsFinite(direction.x) || !IsFinite(direction.y)) return;
             uint sequence = ++nextHitSequence;
             if (sequence == 0) sequence = ++nextHitSequence;
@@ -563,6 +564,8 @@ namespace EtgMultiplayer
             bool nativeDevolver = (packet[6] & 0xFC) == EnemyHitDevolver;
             bool nativeFreeze = (packet[6] & 0xFC) == EnemyHitFreeze;
             bool nativeWolf = (packet[6] & 0xFC) == EnemyHitWolf;
+            bool nativeBlueGuonOrbital = (packet[6] & 0xFC) == EnemyHitNativeBlueGuon;
+            bool nativeNativeRoomDamage = nativeWolf || nativeBlueGuonOrbital;
             bool nativePlayerExplosion = (packet[6] & 0xFC) == EnemyHitNativePlayerExplosion;
             bool nativePlayerChainLightning = (packet[6] & 0xFC) == EnemyHitNativePlayerChainLightning;
             bool nativePlayerLifeOrbBurst = (packet[6] & 0xFC) == EnemyHitNativePlayerLifeOrbBurst;
@@ -572,7 +575,7 @@ namespace EtgMultiplayer
             float swordForce = nativePlayerSword ? BitConverter.ToSingle(packet, 32) : 0f;
             bool explosionFreeze = nativePlayerExplosion && packet.Length == 52;
             if (sequence == 0 || !IsFinite(damage) || damage < 0f
-                || (damage == 0f && !nativeDevolver && !nativeFreeze && !explosionFreeze && !nativeWolf) || damage > 1000000f
+                || (damage == 0f && !nativeDevolver && !nativeFreeze && !explosionFreeze && !nativeNativeRoomDamage) || damage > 1000000f
                 || !IsFinite(direction.x) || !IsFinite(direction.y)
                 || !IsFinite(swordForce)
                 || !Enum.IsDefined(typeof(DamageCategory), category)) return;
@@ -608,8 +611,8 @@ namespace EtgMultiplayer
             hostHitRequestsReceived++;
             EnemyState enemy;
             if (enemyStates.TryGetValue(id, out enemy) && enemy.actor != null && enemy.floor == hostFloorCounter
-                && enemy.actor.healthHaver != null && (nativeWolf || !enemy.actor.healthHaver.IsDead)
-                && (nativeWolf || (nativePlayerInstantEffect || nativePlayerKnife ? enemy.actor.IsNormalEnemy
+                && enemy.actor.healthHaver != null && (nativeNativeRoomDamage || !enemy.actor.healthHaver.IsDead)
+                && (nativeNativeRoomDamage || (nativePlayerInstantEffect || nativePlayerKnife ? enemy.actor.IsNormalEnemy
                     : nativePlayerLifeOrbBurst ? enemy.actor.IsNormalEnemy && !enemy.actor.IsGone
                     : nativePlayerExplosion || nativePlayerChainLightning ? enemy.actor.HasBeenEngaged
                     : !enemy.actor.IsGone && enemy.actor.specRigidbody != null && enemy.actor.specRigidbody.enabled
@@ -676,11 +679,11 @@ namespace EtgMultiplayer
                 long inlineApplyStart = profileClock.ElapsedTicks;
                 try
                 {
-                    if (damage > 0f || (!nativeDevolver && !nativeFreeze && !explosionFreeze && !nativeWolf)) ApplyRemoteEnemyDamage(health, damage, direction, nativePlayerExplosion
-                        ? StringTableManager.GetEnemiesString("#EXPLOSION")
-                        : nativePlayerChainLightning ? "Chain Lightning"
-                            : nativePlayerInstantEffect ? "projectile"
-                            : nativePlayerKnife ? "Knife Shield" : "etgm-player-" + connection.assignedSlot,
+                    if (damage > 0f || (!nativeDevolver && !nativeFreeze && !explosionFreeze && !nativeNativeRoomDamage)) ApplyRemoteEnemyDamage(health, damage, direction, nativeBlueGuonOrbital ? string.Empty
+                        : nativePlayerExplosion ? StringTableManager.GetEnemiesString("#EXPLOSION")
+                            : nativePlayerChainLightning ? "Chain Lightning"
+                                : nativePlayerInstantEffect ? "projectile"
+                                : nativePlayerKnife ? "Knife Shield" : "etgm-player-" + connection.assignedSlot,
                         (CoreDamageTypes)BitConverter.ToInt32(packet, 28), category,
                         (packet[6] & 1) != 0, collider, (packet[6] & 2) != 0, packet[6]);
                     if (nativePlayerSword && enemy.actor.knockbackDoer)
@@ -772,11 +775,13 @@ namespace EtgMultiplayer
                 bool nativePlayerLifeOrbBurst = (hit.flags & 0xFC) == EnemyHitNativePlayerLifeOrbBurst;
                 bool nativePlayerInstantEffect = (hit.flags & 0xFC) == EnemyHitNativePlayerInstantEffect;
                 bool nativeWolf = (hit.flags & 0xFC) == EnemyHitWolf;
+                bool nativeBlueGuonOrbital = (hit.flags & 0xFC) == EnemyHitNativeBlueGuon;
+                bool nativeNativeRoomDamage = nativeWolf || nativeBlueGuonOrbital;
                 bool nativePlayerKnife = (hit.flags & EnemyHitNativePlayerKnife) != 0;
                 if (enemyStates.TryGetValue(hit.id, out enemy) && enemy.actor != null
                     && enemy.floor == hostFloorCounter && enemy.actor.healthHaver != null
-                    && (nativeWolf || !enemy.actor.healthHaver.IsDead)
-                    && (nativeWolf || (nativePlayerInstantEffect || nativePlayerKnife ? enemy.actor.IsNormalEnemy
+                    && (nativeNativeRoomDamage || !enemy.actor.healthHaver.IsDead)
+                    && (nativeNativeRoomDamage || (nativePlayerInstantEffect || nativePlayerKnife ? enemy.actor.IsNormalEnemy
                         : nativePlayerLifeOrbBurst ? enemy.actor.IsNormalEnemy && !enemy.actor.IsGone
                         : nativePlayerExplosion || nativePlayerChainLightning ? enemy.actor.HasBeenEngaged
                         : !enemy.actor.IsGone && enemy.actor.specRigidbody != null && enemy.actor.specRigidbody.enabled
@@ -797,11 +802,12 @@ namespace EtgMultiplayer
                     try
                     {
                         if (hit.damage > 0f || (hit.devolverTargets == null && hit.freezeActions == null)) ApplyRemoteEnemyDamage(health, hit.damage, hit.direction,
-                            nativePlayerExplosion ? StringTableManager.GetEnemiesString("#EXPLOSION")
-                                : nativePlayerChainLightning ? "Chain Lightning"
-                                    : nativePlayerInstantEffect ? "projectile"
-                                    : nativePlayerKnife ? "Knife Shield"
-                                    : "etgm-player-" + (hit.connection != null ? hit.connection.assignedSlot : -1),
+                            nativeBlueGuonOrbital ? string.Empty
+                                : nativePlayerExplosion ? StringTableManager.GetEnemiesString("#EXPLOSION")
+                                    : nativePlayerChainLightning ? "Chain Lightning"
+                                        : nativePlayerInstantEffect ? "projectile"
+                                        : nativePlayerKnife ? "Knife Shield"
+                                        : "etgm-player-" + (hit.connection != null ? hit.connection.assignedSlot : -1),
                             (CoreDamageTypes)hit.damageTypes, hit.category,
                             (hit.flags & 1) != 0, collider, (hit.flags & 2) != 0, hit.flags);
                         if ((hit.flags & EnemyHitNativePlayerSword) != 0 && enemy.actor.knockbackDoer)
