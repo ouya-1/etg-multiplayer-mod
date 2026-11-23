@@ -4,7 +4,7 @@
 
 [流程复审](level-flow-review-20261121.md)：PR1371/1373/1375已合；鼠锁/Coop/教程缺证，旧FAIL/BLOCKED保，实机未验。
 
-当前[敌人同步复审](enemy-sync-audit-20261122.md)：#1413/PR1414已合关；#1415增援codec分配修复待PR，#1416屋顶雪景绑定实现中，Devolver待核。compat337；全量未完、实机未验，继续Wiki逐函数审查。
+当前[敌人同步复审](enemy-sync-audit-20261122.md)：#1413/PR1414、#1415/PR1417已合关；#1416/PR1418屋顶雪景绑定源码离线2/2，42项/554源与独核过。Devolver待核。compat337；全量未完、实机未验，继续Wiki逐函数审查。
 
 [玩家反馈](player-eight-feedback-audit-20261121.md)八票已PR1356及此前PR合关，compat332；协同箱2/3，549源/836项离线过。丢弃未定因，旧失败/清理BLOCKED保，实机未验。
 

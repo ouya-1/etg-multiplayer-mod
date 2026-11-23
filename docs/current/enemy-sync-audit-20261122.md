@@ -20,9 +20,21 @@
 
 验证入口 `tests/test_reinforcement_wire_allocations.ps1`，基线带 `-SourceRevision 9ae96b65 -ExpectAllocationFailure`。基线runner exit0/内部程序exit1为预期负控，候选均exit0。旧wire/集合runner仅补writer编译依赖；旧集合入口锁定已不存在的特定PowerShell路径，未绕过执行。额外运行旧 `test_spawn_reticle_audit.py`：16项12过4失败，原因是旧音频字段/调用串、插件号等于wire byte及旧22B定义锚点；不改变无关旧检查或其失败。
 
-当前进度：已勾 2/2（本轮 +2），待PR交付；仅codec分配证据，不代表Unity GC或Steam帧率。未实机、未用WINDOW、未部署发行，#513保7/9、#884保1/3及旧失败。所有本轮codec输出位于TEMP `etgm-reinforcement-wire-*`，入口已删除源码副本/exe，保留compile/test/result；构建仅留结果，旧清理BLOCKED不重试。
+当前进度：已勾 2/2（本轮 +2），PR #1417已合、功能票关闭；仅codec分配证据，不代表Unity GC或Steam帧率。未实机、未用WINDOW、未部署发行，#513保7/9、#884保1/3及旧失败。所有本轮codec输出位于TEMP `etgm-reinforcement-wire-*`，入口已删除源码副本/exe，保留compile/test/result；构建仅留结果，旧清理BLOCKED不重试。
 
-环境消费者审查：Meduzi正常房间的隔离actor仍由原生PlaceObjects挂在room层级，递归水面扫描足以覆盖，未当缺陷修；独立屋顶雪景确认失去网络Helicopter绑定，#1416实现中。Devolver客机命中变形仍需对照权限/回调取证，未实现，不以Health/Status/Form存在当覆盖。
+环境消费者审查：Meduzi正常房间的隔离actor仍由原生PlaceObjects挂在room层级，递归水面扫描足以覆盖，未当缺陷修；独立屋顶雪景见#1416。Devolver客机命中变形仍需对照权限/回调取证，未实现，不以Health/Status/Form存在当覆盖。
+
+## #1416 屋顶雪景网络Boss绑定
+
+实现基线 `9ae96b65`，整合基线 `8b150e9e`。原生 `HelicopterSnowController.OnEnable` 只查一次房间活动敌人；客机隔离的原生敌人和网络复制体均不在该表，`ProcessParticles` 因无boss而将涡旋范围置负。实际资源链 `Base_Nakatomi → FS4_Nakatomi_Flow → HelicopterRoom01` 的0号Helicopter与9号独立 `HelicopterBossPlaceable_Alt` 均必生；Snow System启用该组件，半径10、速度约0.05、250粒子/秒。此缺陷仅取消涡旋，普通降雪仍存在。
+
+客户端OnEnable改为等待同楼层、同房、GUID `41ee1c8538e8474a82a74c4aff99c712` 的网络actor，绑定后退出等待；原生Start/Update/ProcessParticles继续执行。每次重启取消旧等待并清旧绑定，禁用、销毁、换层或退出client结束等待；原生死亡body仍保留涡旋到对象销毁。0.1秒实时等待每次新建，遵循本游戏Unity中构造时固定截止时间的语义；不恢复原生活动表、不传粒子、不改协议。主机保持原生入口。
+
+`tests/test_helicopter_snow.ps1` 编译完整原生控制器、真实Harmony安装入口与生产绑定方法，Unity生命周期/调度/粒子为夹具。实现者与主线程各42/0；禁用安装反例均42项15失败。其余6个变异：错楼层8失败、错GUID7、错房间8、重复等待1、旧绑定1、复用等待1，均被指定断言检出。BossLight相邻入口两方24/0；placement实现者直接编译20/0。主线程整合554源、63PNG、18引用编译0错101警告。独立静核接受：带位置Instantiate在OnEnable前定位、跨字典移除不破坏枚举、同步完成可清登记、重启取消旧协程且死亡引用寿命成立。当前进度：已勾 2/2（本轮 +2），修复PR #1418；交付仅限源码与离线判据。
+
+开发失败保留：首轮执行异常缺汇总，查明Harmony桩参数名不符；修后41项7失败为销毁桩漏处理组件，修桩41/0；随后真实Unity IL揭示等待对象不可复用，改产品并增加负控后42/0。placement首次相对路径被旧csc误解析，三条CS1504，绝对路径重跑20/0；这些不是产品基线行为反例。
+
+TEMP `etgm-helicopter-snow-*` 下雪景/相邻BossLight/产品编译已清生成源码、exe及DLL，只留日志结果；主线程产品结果 `etgm-helicopter-snow-product-9ba412ec179845dc8c7cd26ce79dd12c`。实现者placement输出 `etgm-helicopter-snow-placement-6e37b4cc505e4b8380b00e669c834c5c` 的exe因自动审批 `blocked by policy` 保留，未换方式重删。未实机、未用WINDOW，N/T不适用；无部署发行，#332仍8/33，旧失败和清理BLOCKED保留。
 
 ## 2026-11-23 当前整合
 

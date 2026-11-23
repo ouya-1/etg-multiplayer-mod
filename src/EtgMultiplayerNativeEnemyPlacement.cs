@@ -23,6 +23,7 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(RoomHandler), "RegisterEnemy"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "QuarantinedEnemyRegisterPrefix"));
             InstallBossLightHooks(harmony);
+            InstallHelicopterSnowHooks(harmony);
         }
 
         public static bool QuarantinedEnemyRegisterPrefix(RoomHandler __instance, AIActor enemy)
