@@ -41,6 +41,7 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(DevolverModifier), "HandleHitEnemy"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DevolverTranspiler"));
             InstallFreezeHitHooks(harmony);
+            InstallStunHitHooks(harmony);
         }
 
         private object BeginDevolverScope(Projectile projectile, bool beam = false)
@@ -48,7 +49,7 @@ namespace EtgMultiplayer
             if ((!IsClient && !hosting) || !sessionStarted || settlementPending || settlementFinalized
                 || CheckpointLocalBlocked || projectile == null
                 || projectile.Owner != GameManager.Instance.PrimaryPlayer) return null;
-            bool capture = projectile.GetComponent<DevolverModifier>() != null || projectile.AppliesFreeze
+            bool capture = projectile.GetComponent<DevolverModifier>() != null || projectile.AppliesFreeze || projectile.AppliesStun
                 || projectile.statusEffectsToApply.Exists(effect => effect is GameActorFreezeEffect);
             if (!capture && beam)
                 foreach (PassiveItem item in GameManager.Instance.PrimaryPlayer.passiveItems)
