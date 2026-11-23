@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Net;
 using System.Reflection;
+using System.Reflection.Emit;
 using HarmonyLib;
 using UnityEngine;
 
@@ -72,6 +73,8 @@ namespace EtgMultiplayer
         private const byte BlankReasonStale = 2;
         private const byte BlankReasonInvalid = 3;
         private static Action<SilencerInstance, BlankModificationItem, Vector2, PlayerController> blankAdditionalEffects;
+        private static SilencerInstance blankDamageSilencer;
+        private static BlankEffectSpec blankDamageCapability;
 
         private const int PendingBlankCapacity = 32;         // total queued replays
         private const int BlankRequestsPerConnection = 8;    // accepted, not yet executed
@@ -101,8 +104,7 @@ namespace EtgMultiplayer
         // R9 (plan 12.4) enhanced Blank: what the initiator's capabilities did.  These are the numbers
         // the fixtures read to prove the capability path was really taken (and not silently skipped).
         private long blankCapabilitySent, blankCapabilityAccepted, blankCapabilityRejected;
-        private long blankCapabilityItems, blankCapabilityHits, blankCapabilityDamageEvents;
-        private float blankCapabilityExtraDamage;
+        private long blankCapabilityItems;
         private string blankCapabilityLast = "none", blankCapabilityLastRefusal = "none";
         private long blankRequestsAccepted, blankRequestsDuplicate, blankRequestsStale;
         private long blankQueueRejects, blankAcksReceived, blankExecutedAcks;
@@ -386,6 +388,7 @@ namespace EtgMultiplayer
                 typeof(Action<SilencerInstance, BlankModificationItem, Vector2, PlayerController>), additional);
             harmony.Patch(AccessTools.Method(typeof(SilencerInstance), "TriggerSilencer"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankNativeAttributionPrefix"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankNativeDamageTranspiler"),
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankNativeAttributionFinalizer"));
             // ForceBlank is the entry for the consumable blank, the lost-armor
             // blank, the reusable blank and autoblank vest items, blank
@@ -403,6 +406,36 @@ namespace EtgMultiplayer
                     typeof(EtgMultiplayerPlugin).GetMethod("TableBlankPostfix")));
             LogBoth("Blank synchronization hooks applied (ForceBlank"
                 + (tableBlank != null ? " + TableFlipItem.InternalForceBlank" : "") + ").");
+        }
+
+        public static IEnumerable<CodeInstruction> BlankNativeDamageTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo radialDamage = AccessTools.Method(typeof(Exploder), "DoRadialDamage");
+            foreach (CodeInstruction instruction in instructions)
+            {
+                if (!instruction.Calls(radialDamage))
+                {
+                    yield return instruction;
+                    continue;
+                }
+                CodeInstruction silencer = new CodeInstruction(OpCodes.Ldarg_0);
+                silencer.labels.AddRange(instruction.labels);
+                silencer.blocks.AddRange(instruction.blocks);
+                yield return silencer;
+                yield return new CodeInstruction(OpCodes.Call,
+                    AccessTools.Method(typeof(EtgMultiplayerPlugin), "ApplyBlankRadialDamage"));
+            }
+        }
+
+        private static void ApplyBlankRadialDamage(float damage, Vector3 position, float radius,
+            bool damagePlayers, bool damageEnemies, bool ignoreDamageCaps, VFXPool hitVFX, SilencerInstance silencer)
+        {
+            if (ReferenceEquals(silencer, blankDamageSilencer) && blankDamageCapability != null)
+            {
+                damage += blankDamageCapability.damage;
+                radius = Mathf.Max(radius, blankDamageCapability.damageRadius);
+            }
+            Exploder.DoRadialDamage(damage, position, radius, damagePlayers, damageEnemies, ignoreDamageCaps, hitVFX);
         }
 
         public static void BlankNativeAttributionPrefix(PlayerController user, ref object __state)
@@ -1092,15 +1125,6 @@ namespace EtgMultiplayer
             {
                 ExecuteBlankEffect(pending.center, pending.radius, pending.timeAtMaxRadius, pending.silent,
                     pending.breaksWalls, pending.breaksObjects, true, pending.capability);
-                replayingBlank = previousReplay;
-                if (pending.capability != null)
-                {
-                    string capabilityDetail;
-                    int hits = ApplyBlankCapabilityGameplay(pending.capability, pending.center, out capabilityDetail);
-                    LogBoth("Host applied slot " + pending.slot + " blank capability "
-                        + pending.capability.Describe() + " -> " + capabilityDetail);
-                    blankCapabilityHits += hits;
-                }
             }
             finally
             {
@@ -1178,11 +1202,23 @@ namespace EtgMultiplayer
                 if (authoritative && capability != null)
                     foreach (BlankModificationItem item in capability.items)
                         blankAdditionalEffects(silencer, item, center, null);
-                silencer.TriggerSilencer(center, 50f, radius, vfx, silent ? 0f : 0.15f,
-                    silent ? 0f : 0.2f, silent ? 0f : 50f, silent ? 0f : 10f,
-                    silent ? 0f : 140f * (capability != null ? capability.forceMultiplier : 1f),
-                    breakProps ? (silent ? 5f : 15f) : 0f,
-                    timeAtMaxRadius, null, breakWalls, !authoritative);
+                SilencerInstance previousSilencer = blankDamageSilencer;
+                BlankEffectSpec previousCapability = blankDamageCapability;
+                blankDamageSilencer = silencer;
+                blankDamageCapability = authoritative ? capability : null;
+                try
+                {
+                    silencer.TriggerSilencer(center, 50f, radius, vfx, silent ? 0f : 0.15f,
+                        silent ? 0f : 0.2f, silent ? 0f : 50f, silent ? 0f : 10f,
+                        silent ? 0f : 140f * (capability != null ? capability.forceMultiplier : 1f),
+                        breakProps ? (silent ? 5f : 15f) : 0f,
+                        timeAtMaxRadius, null, breakWalls, !authoritative);
+                }
+                finally
+                {
+                    blankDamageSilencer = previousSilencer;
+                    blankDamageCapability = previousCapability;
+                }
             }
             catch (Exception e)
             {
