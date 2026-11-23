@@ -72,7 +72,10 @@ namespace EtgMultiplayer
                 }
                 return;
             }
-            room.ApplyActionToNearbyEnemies(position, radius, action);
+            int previous = plugin.applyingHitSlot;
+            plugin.applyingHitSlot = 0;
+            try { room.ApplyActionToNearbyEnemies(position, radius, action); }
+            finally { plugin.applyingHitSlot = previous; }
         }
     }
 }

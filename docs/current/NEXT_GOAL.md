@@ -4,7 +4,7 @@
 
 [流程复审](level-flow-review-20261121.md)：PR1371/1373/1375已合；鼠锁/Coop/教程缺证，旧FAIL/BLOCKED保，实机未验。
 
-当前[敌人同步复审](enemy-sync-audit-20261122.md)：#1438/#1441/#1444已合关；#1472 Blue270反击源码6/7已验，564源0错50警、Devolver181/0、Freeze219/0、Wolf153/0，实机未验。下一项Charm/Cheese；全量未完。
+当前[敌人同步复审](enemy-sync-audit-20261122.md)：#1438/#1441/#1444已合关；#1472 Blue270反击源码6/7已验，564源0错50警、Devolver182/0，实机未验。下一项Charm/Cheese；全量未完。
 
 [玩家反馈](player-eight-feedback-audit-20261121.md)八票已PR1356及此前PR合关，compat332；协同箱2/3，549源/836项离线过。丢弃未定因，旧失败/清理BLOCKED保，实机未验。
 

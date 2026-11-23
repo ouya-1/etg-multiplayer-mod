@@ -798,7 +798,7 @@ namespace EtgMultiplayer
             RoomHandler room = owner.CurrentRoom;
             pair.authority.CenterPosition = new Vector2(2f, 3f);
             room.nearby.Add(pair.authority);
-            pair.authority.healthHaver.currentHealth = 1f;
+            pair.authority.healthHaver.currentHealth = 31f;
             pair.authority.healthHaver.IsVulnerable = true;
             PlayerOrbital orbital = BlueOrbital(owner);
             BlueCollide(orbital);
@@ -808,14 +808,17 @@ namespace EtgMultiplayer
                 "Blue host keeps native room query empty source and damage");
             Check(pair.host.sent.Count == 0 && pair.host.applyingHitSlot == -1
                 && orbital.m_damageOnShotCooldown == 3f,
-                "Blue host sends no request and keeps ownership unchanged");
-            PlayerController second = new PlayerController { CenterPosition = new Vector2(2f, 3f),
-                CurrentRoom = room };
+                "Blue host sends no request and restores empty attribution");
+            double slotZeroBefore = pair.host.GetRunStats(0).damageDealt;
+            double slotTwoBefore = pair.host.GetRunStats(2).damageDealt;
             Instance = pair.host;
             pair.host.applyingHitSlot = 2;
-            BlueCollide(BlueOrbital(second));
+            BlueCollide(BlueOrbital(owner, cooldown: 0f));
+            Check(pair.host.GetRunStats(0).damageDealt - slotZeroBefore == 15
+                && pair.host.GetRunStats(2).damageDealt == slotTwoBefore,
+                "Blue host attributes PrimaryPlayer damage to slot zero");
             Check(pair.host.applyingHitSlot == 2 && pair.authority.healthHaver.calls.Count == 2,
-                "Blue host does not overwrite another player attribution slot");
+                "Blue host restores the previous attribution slot");
         }
         private static void BlueHostDeferred()
         {
