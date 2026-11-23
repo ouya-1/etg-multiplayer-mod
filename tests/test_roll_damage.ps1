@@ -64,6 +64,7 @@ $pieces+='private static byte CaptureRollDeathFlag(AIActor a,byte variant) { var
 $sources=@(Generated 'Combat.cs' ('using System;using System.Collections.Generic;using System.Globalization;using System.Reflection;using UnityEngine;using HarmonyLib;namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {'+($pieces -join "`n")+'}}'))
 $sources+=Join-Path $PSScriptRoot 'NonDevolverCombatStubs.cs'
 $sources+=Join-Path $PSScriptRoot 'NonFreezeHitStubs.cs'
+$sources+=Join-Path $PSScriptRoot 'NonExplosionFreezeStubs.cs'
 $roll=Product 'EtgMultiplayerRollDamage.cs'
 switch($Mutation) {
     Collision { $roll=$roll.Replace('if (RollCheckTableRaycast(actor, __2, __0)) __instance.ApplyRollDamage(actor);','') }
