@@ -27,11 +27,10 @@ namespace UnityEngine
     public partial struct Vector2
     {
         public static Vector2 operator +(Vector2 left, Vector2 right) { return new Vector2(left.x + right.x, left.y + right.y); }
-        public static Vector2 operator -(Vector2 left, Vector2 right) { return new Vector2(left.x - right.x, left.y - right.y); }
-        public static Vector2 operator -(Vector2 value) { return new Vector2(-value.x, -value.y); }
         public static Vector2 operator *(Vector2 value, float scale) { return new Vector2(value.x * scale, value.y * scale); }
         public static Vector2 operator /(Vector2 value, float scale) { return new Vector2(value.x / scale, value.y / scale); }
-        public float magnitude { get { return (float)Math.Sqrt(x * x + y * y); } }
+        public float sqrMagnitude { get { return x * x + y * y; } }
+        public float magnitude { get { return (float)Math.Sqrt(sqrMagnitude); } }
         public Vector2 normalized { get { return magnitude == 0 ? zero : this / magnitude; } }
         public float ToAngle() { return 0; }
         public Vector3 ToVector3ZUp() { return new Vector3(x, y, 0); }

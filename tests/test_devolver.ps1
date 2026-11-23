@@ -4,7 +4,8 @@ param(
     [string]$GameDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateSet('none', 'missing-install', 'missing-transpiler', 'early-send', 'missing-deferred',
-        'lethal-first', 'post-erasure-ack', 'fake-zero-damage', 'missing-finalizer', 'erasure-counted')]
+        'lethal-first', 'post-erasure-ack', 'fake-zero-damage', 'missing-finalizer', 'erasure-counted',
+        'blue-radius', 'blue-host', 'blue-ack')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -116,6 +117,9 @@ try {
             $combat = Mutate $combat 'if (observation.devolverErasure) return;' ''
             $expected = 'FAIL player and room damage exclude native erasure'
         }
+        'blue-radius' { $expected = 'FAIL client sends only strict inside replica' }
+        'blue-host' { $expected = 'FAIL Blue host does not overwrite another player attribution slot' }
+        'blue-ack' { $expected = 'FAIL Blue deferred applies empty source and native damage' }
     }
     $names = @('MsgEnemyHit','MsgEnemyHitAck','pendingEnemyHits','pendingEnemyHitsDroppedNoSession',
         'hostHitRequestsReceived','hostHitUnexplainedLast','preHitHealth','hostHitEnemyDead','hitHistories',
@@ -144,7 +148,8 @@ try {
         @('EtgMultiplayerPlayerExplosionDamage.cs','EnemyHitNativePlayerExplosion'),
         @('EtgMultiplayerPlayerChainLightningDamage.cs','EnemyHitNativePlayerChainLightning'),
         @('EtgMultiplayerPlayerLifeOrbBurst.cs','EnemyHitNativePlayerLifeOrbBurst'),
-        @('EtgMultiplayerPlayerInstantEffectDamage.cs','EnemyHitNativePlayerInstantEffect'))) {
+        @('EtgMultiplayerPlayerInstantEffectDamage.cs','EnemyHitNativePlayerInstantEffect'),
+        @('EtgMultiplayerPlayerProjectileTargets.cs','PlayerReplicaRoomTargets'))) {
         $pieces += Members (Product $selection[0]) 'EtgMultiplayerPlugin' $selection[1..($selection.Length - 1)]
     }
     $modRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($mod).GetRoot()
@@ -160,8 +165,20 @@ try {
     $sources += Join-Path $PSScriptRoot 'NonFreezeHitStubs.cs'
     $sources += Join-Path $PSScriptRoot 'NonExplosionFreezeStubs.cs'
     $sources += Generated 'DevolverHealthBoundary.cs' 'public class GameActorHealthEffect { } public class GameActorFireEffect : GameActorHealthEffect { }'
-    $sources += Generated 'DevolverCombat.cs' ('using System; using System.Collections.Generic; using System.Globalization; using System.Reflection; using UnityEngine; using HarmonyLib; using Dungeonator; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($pieces -join "`n") + '}}')
+    $combatText = 'using System; using System.Collections.Generic; using System.Globalization; using System.Reflection; using UnityEngine; using HarmonyLib; using Dungeonator; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($pieces -join "`n") + '}}'
+    if ($NegativeControl -eq 'blue-ack') {
+        $combatText = $combatText.Replace('nativeBlueGuonOrbital ? string.Empty', 'nativeBlueGuonOrbital ? "etgm-player"')
+    }
+    $sources += Generated 'DevolverCombat.cs' $combatText
     $sources += Generated 'DevolverProduct.cs' $devolver
+    $orbital = Product 'EtgMultiplayerPlayerOrbitalDamage.cs'
+    if ($NegativeControl -eq 'blue-radius') {
+        $orbital = Mutate $orbital 'if (offset.sqrMagnitude >= squaredRadius) continue;' 'if (offset.sqrMagnitude > squaredRadius) continue;'
+    }
+    if ($NegativeControl -eq 'blue-host') {
+        $orbital = Mutate $orbital 'if (plugin.IsClient)' 'if (!plugin.IsClient)'
+    }
+    $sources += Generated 'BlueGuonProduct.cs' $orbital
     $sources += Join-Path $sourceRoot 'EtgMultiplayerProjectileWire.cs'
     $wire = Members (Product 'EtgMultiplayerProtocol.cs') 'WireProtocol' @('Revision','CompatibilityRevision','MaxInnerPayload','DatagramBudget','EnvelopeSize')
     $sources += Generated 'DevolverWire.cs' ('namespace EtgMultiplayer { public static class WireProtocol {' + ($wire -join "`n") + '}}')

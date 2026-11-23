@@ -16,7 +16,13 @@
 
 共8项Wolf负控在完整runner版本逐一触发指定失败；Status定向变异含效应列表错配、Unity-null、遗漏pending/sequence/terminal Drop均触发失败。早期失败保留：最初编译10错（桩重复成员/缺动画成员），最小跑0/1（测试prefab未建AttackBehaviors），split首跑55/4（ACK偏移读错及延期只drain一项）；相邻status首编译缺debuffVfx/transform等桩和依赖，现已修复并复跑。真实死亡回调、HealthHaver伤害数值实现、完整Unity特效生命周期/物理/像素仍是边界；不将窗口配对用于此票，N/T不适用。当前进度：已勾3/3（本轮 +3），实机未验；保留旧失败/清理BLOCKED。
 
-下一缺口Blue Guon升级270：真实upgrade prefab的shot反击15/3秒；普通270 prefab不启用（10/3秒的IDOLHANDS orbital是另一来源），协同357需270及158/286/69之一。原生由Owner的碰撞弹击中orbital、Owner.CurrentRoom内CenterPosition半径100且只查actor/HealthHaver；缺副本时必须保原资格、冷却与Owner伤害归属。实现/Issue/修复PR尚未开始，避免扩大为全Orbital改写。
+## #1472 Blue Guon升级270反击
+
+基线`2a88017b`（compat346），候选347/wire255；源码6/7，未实机。真实upgrade prefab的shot反击15/3秒；普通270不启用（10/3秒的IDOLHANDS orbital是另一来源），协同357需270及158/286/69之一。原生由Owner的碰撞弹击中orbital、Owner.CurrentRoom内CenterPosition半径100且只查actor/HealthHaver。
+
+新transpiler只替换`PlayerOrbital.HandleRigidbodyCollision`内的房间查询边；升级270且Owner为本端PrimaryPlayer才接管。客机按副本本层、绝对房间与严格`<100²`逐个排队`0x34`，空方向/None/15，不执行本地房间回调；循环遇单个排队失败只跳过该目标。主机保留原生房间查询与15/空来源，不另设dead/Normal/Gone/碰撞体门，不覆盖其它玩家归属。接收端即时/延期允许零伤害Blue，ACK实际扣血；`0x34`精确32B，0x35–0x37保留`ignoreFrames/ignoreCaps`低位。
+
+完整564源/63PNG/18引用0错50警；Devolver181/0（strict半径、主机归属、延期空来源三负控命中）、Freeze219/0、Wolf153/0、opcode221/221。真实Harmony/离线事务与完整编译已验；资源加载、物理、Unity帧序、像素及异地四人未验，未用WINDOW，N/T不适用。
 
 ## #1441 同伴共同选敌输入
 
