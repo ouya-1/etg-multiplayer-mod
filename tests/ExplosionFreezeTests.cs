@@ -513,8 +513,8 @@ namespace EtgMultiplayer
         }
         private static void ExplosionWire()
         {
-            Check(WireProtocol.CompatibilityRevision == 341 && new Version(PluginVersion).Minor == 341 && WireProtocol.Revision == 255,
-                "explosion freeze candidate compat341 wire255");
+            Check(new Version(PluginVersion).Minor == WireProtocol.CompatibilityRevision && WireProtocol.Revision == 255,
+                "explosion freeze compatibility matches plugin and wire255");
             Pair pair = ExplosionPair(); byte[] valid = ExplosionShoot(pair, ResourceExplosion(184));
             Check(IsCompletePacket(valid) && ReadFreezeHitActions(valid)[0].source.kind == 6, "actual Mod accepts one kind1 explosive source record");
             foreach (int size in new[] { 31, 33, 48, 51, 53, 72 }) Check(!IsCompletePacket(Shape(size, 4)), "actual explosion packet rejects size " + size);
