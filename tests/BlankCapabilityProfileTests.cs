@@ -1,6 +1,14 @@
 using System;
 using System.Collections.Generic;
 
+namespace UnityEngine
+{
+    public static class Mathf
+    {
+        public static float Max(float left, float right) { return Math.Max(left, right); }
+    }
+}
+
 public class PickupObject
 {
     public int PickupObjectId;
@@ -138,7 +146,7 @@ namespace EtgMultiplayer
             Check(spec != null && spec.forceMultiplier == 25f, "force multipliers use native product");
             Check(spec != null && spec.damage == 50f && spec.damageRadius == 25f,
                 "existing damage aggregation is preserved");
-            Check(spec != null && spec.HasGameplay && spec.sourceSlot == 2 && spec.capabilityRevision == revision,
+            Check(spec != null && spec.items.Count > 0 && spec.sourceSlot == 2 && spec.capabilityRevision == revision,
                 "modifier profile retains its source slot and revision");
 
             BlankEffectSpec repeatedDamage = ResolveBlankCapability(0, new int[] { 321, 321 }, 1, out rejected);
@@ -147,6 +155,21 @@ namespace EtgMultiplayer
                 && ReferenceEquals(repeatedDamage.items[1], damage), "duplicate damage modifiers remain distinct entries");
             Check(repeatedDamage != null && repeatedDamage.damage == 100f && repeatedDamage.damageRadius == 25f,
                 "duplicate damage aggregation remains additive");
+
+            BlankModificationItem zeroDamage = Modifier(390, "Zero Damage Modifier", damage: true, radius: 30f);
+            PickupObjectDatabase.Add(zeroDamage);
+            BlankEffectSpec zeroDamageSpec = ResolveBlankCapability(0, new int[] { 390 }, 1, out rejected);
+            Check(zeroDamageSpec != null && zeroDamageSpec.damage == 0f && zeroDamageSpec.damageRadius == 30f
+                && zeroDamageSpec.items.Count == 1, "blank damage flag contributes radius even when authored damage is zero");
+            BlankEffectSpec expandedDamage = ResolveBlankCapability(0, new int[] { 321, 390 }, 1, out rejected);
+            Check(expandedDamage != null && expandedDamage.damage == 50f && expandedDamage.damageRadius == 30f,
+                "zero damage modifier expands combined damage radius");
+            BlankModificationItem disabledDamage = Modifier(391, "Disabled Damage Modifier", blankDamage: 90f, radius: 40f);
+            PickupObjectDatabase.Add(disabledDamage);
+            BlankEffectSpec disabledDamageSpec = ResolveBlankCapability(0, new int[] { 321, 391 }, 1, out rejected);
+            Check(disabledDamageSpec != null && disabledDamageSpec.damage == 50f && disabledDamageSpec.damageRadius == 25f
+                && disabledDamageSpec.items.Count == 2 && ReferenceEquals(disabledDamageSpec.items[1], disabledDamage),
+                "disabled blank damage flag excludes scalar contribution but retains item");
 
             BlankEffectSpec partial = ResolveBlankCapability(0, new int[] { 322, 12345, 344 }, 0, out rejected);
             Check(partial != null && rejected == 1 && partial.items.Count == 2
@@ -182,7 +205,7 @@ namespace EtgMultiplayer
                 && six.stunTime == 3f, "six ammolet aggregation preserves damage and maximum stun summary");
             BlankEffectSpec statusOnly = ResolveBlankCapability(0, new int[] { 325, 342, 343, 344 }, 1, out rejected);
             Check(statusOnly != null && statusOnly.items.Count == 4 && statusOnly.damage == 0f
-                && statusOnly.forceMultiplier == 1f && statusOnly.HasGameplay,
+                && statusOnly.forceMultiplier == 1f,
                 "status-only modifiers remain gameplay capabilities");
             uint forwardRevision = revision;
             player.passiveItems.Reverse();
