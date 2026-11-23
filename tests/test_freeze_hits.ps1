@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateSet('none','missing-hook','lost-amount','lost-partial','missing-deferred','local-apply','reverse-order','probability','beam-lethal','lost-thaw-owner','missing-destroy-cleanup','missing-derived-hook')]
     [string]$NegativeControl = 'none',
-    [ValidateSet('Freeze','Stun','ExplosionFreeze','Blank')][string]$Suite = 'Freeze',
+    [ValidateSet('Freeze','Stun','ExplosionFreeze','Blank','HealthFire')][string]$Suite = 'Freeze',
     [ValidateSet('none','missing-projectile-transpiler','missing-beam-transpiler','missing-deferred',
         'lost-vfx','wrong-lethal','reverse-order','probability','accumulate-timer','skip-uninterruptible',
         'missing-stun-owner','missing-beam-decay','recheck-status-death')]
@@ -281,7 +281,10 @@ try {
         $pieces += Members (Product $selection[0]) 'EtgMultiplayerPlugin' $selection[1..($selection.Length - 1)]
     }
     $modRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($mod).GetRoot()
-    if ($Suite -eq 'Stun') {
+    if ($Suite -eq 'HealthFire') {
+        $pieces += Members (Product 'EtgMultiplayerBlanks.cs') 'EtgMultiplayerPlugin' @('EnvironmentAttributionSlot','environmentActorSlot','environmentActorExpiresAt')
+    }
+    if ($Suite -in @('Stun','HealthFire')) {
         $ghostMethod = @($modRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'TickEnemyGhosts' })[0]
         $ghostLoop = @($ghostMethod.Body.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ForEachStatementSyntax] })[0]
         $decay = $ghostLoop.Statement.Statements[2]
@@ -322,6 +325,13 @@ try {
     $sources += Generated 'FreezeProduct.cs' $freeze
     $sources += Generated 'FreezeDevolver.cs' $devolver
     $sources += Generated 'StunProduct.cs' $stun
+    $sources += Join-Path $sourceRoot 'EtgMultiplayerHealthEffects.cs'
+    if ($Suite -eq 'HealthFire') {
+        $sources += Join-Path $nativeRoot 'GameActorHealthEffect.cs'
+        $sources += Join-Path $nativeRoot 'GameActorFireEffect.cs'
+        $sources += Join-Path $PSScriptRoot 'HealthFireTests.cs'
+        $result.boundary = 'Native Projectile.HandleDamage/HandleDelayedDamage and GameActor.ApplyEffect/RemoveEffect/lifecycle update block, complete Health/Fire/Freeze effects and runtime data. Production Combat, ordered action codec/Mod admission, immediate/deferred/retry/ACK, HealthEffect Apply/Remove call-edge transpilers, Health tick scope and derived AIActor destruction hooks execute through real Harmony installation. Health/Fire address description and resolution are configured boundaries returning original references; real resource discovery is tested independently. Beam traversal/charge rendering are bounded drivers retaining native damage/OnHitEnemy and full gameActor status block inside patched FrameUpdate, followed by native player/passive beam callbacks. Health arithmetic, Unity lifecycle/VFX/particles/goop and transport are observed boundaries; no Unity/Steam/game execution, no pixels or full scheduler claim.'
+    }
     if ($Suite -eq 'ExplosionFreeze') {
         $installCall = @($modRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and $_.ToString() -ceq 'InstallPlayerExplosionDamageHooks(h);' })
         if ($installCall.Count -ne 1) { throw 'Missing unique actual Mod explosion installer call.' }
@@ -341,7 +351,12 @@ try {
             $members = Members (Native $class) $class $selection[1..($selection.Length - 1)]
             $sources += Generated ("ExplosionNative$class.cs") ('using System; using System.Collections; using UnityEngine; public partial class ' + $class + ' {' + ($members -join "`n") + '}')
         }
-        $sources += Join-Path $PSScriptRoot 'ExplosionFreezeTests.cs'
+        $explosionFixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ExplosionFreezeTests.cs'))
+        $explosionFixtureRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($explosionFixture).GetRoot()
+        $oldHealthType = @($explosionFixtureRoot.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'GameActorHealthEffect'
+        })[0]
+        $sources += Generated 'ExplosionCompatibleFixture.cs' ($explosionFixture.Remove($oldHealthType.Span.Start, $oldHealthType.Span.Length))
         $oldBoundaryRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PlayerExplosionDamageStubs.cs'))).GetRoot()
         $environment = @($oldBoundaryRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
             $_.Identifier.ValueText -in @('FixtureScheduler','ExplosionManager','SharedSettings','Dungeon','CameraController','DeadlyDeadlyGoopManager',
@@ -374,7 +389,7 @@ try {
         }
         $sources += Generated ("FreezeNative$class.cs") ('using System; using System.Collections; using System.Collections.Generic; using UnityEngine; using Random = UnityEngine.Random; public partial class ' + $class + ' {' + ($members -join "`n") + '}')
     }
-    if ($Suite -in @('Stun','Blank')) {
+    if ($Suite -in @('Stun','Blank','HealthFire')) {
         $members = @(Members $behavior 'BehaviorSpeculator' @('Stun','IsStunned','ImmuneToStun','IsInterruptable',
             'Interrupt','InterruptAndDisable','EndContinuousBehavior','EndClassSpecificContinuousBehavior',
             'UpdateStunVFX','UpdateStun','EndStun','OnPreDeath','m_stunTimer','m_extantStunVFX',
@@ -387,7 +402,11 @@ try {
         $sources += Generated 'StunNativeBehavior.cs' ('using System; using System.Collections; using System.Collections.Generic; using UnityEngine; public partial class BehaviorSpeculator {' + ($members -join "`n") + '}')
         $explosion = Members (Native 'ExplodeInRadius') 'ExplodeInRadius' @('EndContinuousUpdate')
         $sources += Generated 'StunNativeExplodeInRadius.cs' ('using UnityEngine; public partial class ExplodeInRadius {' + $explosion + '}')
-        if ($Suite -eq 'Stun') { $sources += Join-Path $PSScriptRoot 'StunHitTests.cs' }
+        if ($Suite -eq 'Stun') {
+            $stunFixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'StunHitTests.cs'))
+            $stunFixture = Mutate $stunFixture 'unknown[32] = 4;' 'unknown[32] = 8;'
+            $sources += Generated 'StunCompatibleFixture.cs' ($stunFixture.Replace('unknown kind4 rejected', 'unknown kind8 rejected'))
+        }
         else {
             $stunFixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'StunHitTests.cs'))
             $stunRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($stunFixture).GetRoot()
@@ -418,10 +437,18 @@ try {
     $chargeIncrement = @($beamNative.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and $_.ToString() -ceq 'm_chargeTimer += BraveTime.DeltaTime;' })
     $chargeGate = @($beamNative.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq 'm_chargeTimer >= chargeDelay' })
     if ($beamStun.Count -ne 1 -or $statusAccumulate.Count -ne 1 -or $firingGate.Count -ne 1 -or $chargeGate.Count -ne 1 -or $chargeIncrement.Count -ne 1) { throw 'Missing unique native beam gate.' }
+    $beamStatuses = ' GameActor gameActor = speculativeRigidbody.gameActor;' + $statusAccumulate[0].ToFullString() + 'if (' + $statusGate + ') {' + $beamStun[0].ToFullString() + '}' + $beamFreeze[0].ToFullString()
+    if ($Suite -eq 'HealthFire') {
+        $actorStatusBlock = @($beamNative.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq '(bool)speculativeRigidbody.gameActor'
+        })
+        if ($actorStatusBlock.Count -ne 1) { throw 'Missing unique native beam gameActor status block.' }
+        $beamStatuses = $actorStatusBlock[0].ToFullString()
+    }
     $sources += Generated 'FreezeNativeBeam.cs' ('using UnityEngine; using System.Runtime.CompilerServices; public partial class BasicBeamController { [MethodImpl(MethodImplOptions.NoInlining)] public void FrameUpdate() {' +
         'if (State == BeamState.Charging) {' + $chargeIncrement[0].ToFullString() + 'if (' + $chargeGate[0].Condition + ') State = BeamState.Firing; return; }' + $firingGate[0].ToFullString() +
         'foreach (SpeculativeRigidbody speculativeRigidbody in targets) { bool isAlive3 = !speculativeRigidbody.healthHaver.IsDead; float num6 = projectile.baseData.damage * BraveTime.DeltaTime; string empty = projectile.OwnerName; PixelCollider pixelCollider = speculativeRigidbody.PixelColliders[0];' + $beamText +
-        ' GameActor gameActor = speculativeRigidbody.gameActor;' + $statusAccumulate[0].ToFullString() + 'if (' + $statusGate + ') {' + $beamStun[0].ToFullString() + '}' + $beamFreeze[0].ToFullString() +
+        $beamStatuses +
         ' GameManager.Instance.PrimaryPlayer.DoPostProcessBeamTick(this, speculativeRigidbody, BraveTime.DeltaTime); } if (tail != null) tail(); }}')
     foreach ($name in @('GameActorEffect','GameActorFreezeEffect','RuntimeGameActorEffectData','ActorEffectResistance','EffectResistanceType','DevolverModifier','DevolverTier')) {
         $sources += Join-Path $nativeRoot ($name + '.cs')
@@ -447,6 +474,12 @@ try {
         })
         $remove = $remove | Sort-Object { $_.Span.Start } -Descending
     }
+    if ($Suite -eq 'HealthFire') {
+        $remove += @($boundaryRoot.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EnvironmentAttributionSlot'
+        })
+        $remove = $remove | Sort-Object { $_.Span.Start } -Descending
+    }
     foreach ($node in $remove) { $boundary = $boundary.Remove($node.Span.Start, $node.Span.Length) }
     foreach ($class in @('Object','GameObject','Component','BraveBehaviour','GameActor','PlayerController','GameManager','RoomHandler','PixelCollider','SpeculativeRigidbody','BehaviorSpeculator','ExplodeOnDeath','Mathf','Vector2','Vector3','Quaternion','Random')) {
         $boundary = [regex]::Replace($boundary, "public (?:sealed )?class $class\b", "public partial class $class")
@@ -458,6 +491,9 @@ try {
     $boundary = $boundary.Replace('AnimatorBoundary spriteAnimator', 'tk2dSpriteAnimator spriteAnimator').Replace('new AnimatorBoundary()', 'new tk2dSpriteAnimator()')
     $boundary = $boundary.Replace('None = 0, Fire = 4', 'None = 0, Ice = 2, Fire = 4').Replace('Normal, DoT, Collision, BlackBullet, Unstoppable', 'Normal, DoT, Collision, BlackBullet, Unstoppable, DamageOverTime')
     $boundary = $boundary.Replace('currentHealth = Math.Max(0f, currentHealth - damage);','currentHealth = Math.Max(0f, currentHealth - damage); if (IsDead && OnPreDeath != null) OnPreDeath(direction);')
+    if ($Suite -eq 'HealthFire') {
+        $boundary = Mutate $boundary 'public static float value { get { draws++; return sample; } }' 'public static float value { get { draws++; return samples.Count > 0 ? samples.Dequeue() : sample; } }'
+    }
     if ($Suite -eq 'ExplosionFreeze') {
         $boundary = $boundary.Replace('public class MonoBehaviour', 'public partial class MonoBehaviour')
         $boundary = Mutate $boundary 'return !ReferenceEquals(value, null);' 'return !ReferenceEquals(value, null) && !value.destroyRequested && (!(value is Component) || !((Component)value).gameObject.destroyRequested);'
@@ -580,7 +616,7 @@ if (decision.State == TxnState.Executed)
         $sources += Generated 'BlankUnityBoundary.cs' ('using System; using System.Collections; using System.Collections.Generic; using UnityEngine; namespace UnityEngine {' + ($reused -join "`n") + '}')
         $outside = @($explosionBoundaryRoot.ChildNodes() | Where-Object {
             $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -in @(
-                'PixelCollider','SpeculativeRigidbody','HealthHaver','PassiveItem','MinorBreakable','StaticReferenceManager','GameActorHealthEffect')
+                'PixelCollider','SpeculativeRigidbody','HealthHaver','PassiveItem','MinorBreakable','StaticReferenceManager')
         } | ForEach-Object ToFullString)
         $sources += Generated 'BlankActorBoundary.cs' ('using System; using System.Collections.Generic; using UnityEngine;' + ($outside -join "`n"))
         $sources += Join-Path $PSScriptRoot 'BlankCapabilityTests.cs'
@@ -592,6 +628,7 @@ if (decision.State == TxnState.Executed)
     $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
     $parseOptions = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default
     if ($Suite -in @('Stun','Blank')) { $parseOptions = $parseOptions.WithPreprocessorSymbols([string[]]@('STUN_TESTS')) }
+    if ($Suite -eq 'HealthFire') { $parseOptions = $parseOptions.WithPreprocessorSymbols([string[]]@('STUN_TESTS','HEALTH_FIRE_TESTS')) }
     if ($Suite -eq 'ExplosionFreeze') { $parseOptions = $parseOptions.WithPreprocessorSymbols([string[]]@('EXPLOSION_TESTS')) }
     foreach ($path in $sources) {
         $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path), $parseOptions, $path))
@@ -608,7 +645,7 @@ if (decision.State == TxnState.Executed)
     $testOutput | Set-Content -LiteralPath (Join-Path $output 'test.log') -Encoding utf8
     $testOutput | Write-Output
     if (-not ($testOutput -match ('^' + $Suite.ToUpperInvariant() + ' checks='))) { throw 'Missing completed fixture summary.' }
-    if ($Suite -eq 'Blank' -and ($testOutput -match '^FAIL case ')) { throw 'Unexpected Blank case exception; not negative-control evidence.' }
+    if ($Suite -in @('Blank','HealthFire') -and ($testOutput -match '^FAIL case ')) { throw 'Unexpected case exception; not negative-control evidence.' }
     if ($result.negativeControl -ne 'none') {
         if ($result.testExit -ne 1 -or -not ($testOutput -contains $expected)) { throw 'Negative control escaped its intended assertion.' }
         $result.status = 'NEGATIVE_CONTROL_REFUTED'

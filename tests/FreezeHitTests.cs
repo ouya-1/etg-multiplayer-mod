@@ -79,7 +79,7 @@ public static class Tuple
     public static Tuple<TFirst, TSecond> Create<TFirst, TSecond>(TFirst first, TSecond second)
     { return new Tuple<TFirst, TSecond> { First = first, Second = second }; }
 }
-public class tk2dSpriteAnimationClip { public string name; }
+public partial class tk2dSpriteAnimationClip { public string name; }
 public partial class tk2dSpriteAnimator : Component
 {
     public bool invulnerable;
@@ -165,7 +165,13 @@ public partial class BraveMathCollege
 }
 public static class BraveTime { public static float DeltaTime = 0.1f; }
 public class GameActorCharmEffect : GameActorEffect { }
-public class GameActorFireEffect : GameActorEffect { }
+#if !HEALTH_FIRE_TESTS
+public class GameActorHealthEffect : GameActorEffect
+{
+    public override void EffectTick(GameActor actor, RuntimeGameActorEffectData data) { base.EffectTick(actor, data); }
+}
+public class GameActorFireEffect : GameActorHealthEffect { }
+#endif
 public partial class GameActor
 {
     public delegate void MovementModifier(ref Vector2 voluntary, ref Vector2 involuntary);
@@ -283,6 +289,11 @@ namespace EtgMultiplayer
             public byte kind, projectileKind, module, variant, component;
         }
         private static readonly Dictionary<GameActorFreezeEffect, FreezeEffectSource> configuredSources = new Dictionary<GameActorFreezeEffect, FreezeEffectSource>();
+#if !HEALTH_FIRE_TESTS
+        private static bool TryDescribeHealthEffect(GameActorHealthEffect effect, out FreezeEffectSource source)
+        { source = new FreezeEffectSource(); return false; }
+        private static GameActorHealthEffect ResolveHealthEffect(FreezeEffectSource source, bool fire) { return null; }
+#endif
         private static readonly Dictionary<string, GameActorFreezeEffect> configuredTemplates = new Dictionary<string, GameActorFreezeEffect>();
         private static FreezeEffectSource resolvedSource;
         private static float resolvedAmount;
