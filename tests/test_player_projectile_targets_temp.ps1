@@ -165,6 +165,10 @@ try {
     $product = Generated-Source 'PlayerProjectileTargetsProduct.cs' (Read-Product 'EtgMultiplayerPlayerProjectileTargets.cs')
     $model = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PlayerProjectileTargetsTests.cs'))
     $extraSources = @()
+    if ($Control -eq 'Current') {
+        $extraSources += Generated-Source 'CompanionTargetsProduct.cs' (Read-Product 'EtgMultiplayerCompanionTargets.cs')
+        $result.boundary += ' Companion target product is compiled for the shared installer; TargetPlayerBehavior.Update is an empty installation dependency, not companion behavior coverage.'
+    }
     if ($Suite -ne 'Homing') {
         foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
             Add-Type -Path (Join-Path $ParserDirectory $name)

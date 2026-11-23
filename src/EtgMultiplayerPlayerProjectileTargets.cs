@@ -27,6 +27,8 @@ namespace EtgMultiplayer
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerProjectileTargetsTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(Gun), "DealDamageToEnemiesInArc"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerProjectileTargetsTranspiler"));
+            harmony.Patch(AccessTools.Method(typeof(TargetPlayerBehavior), "Update"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CompanionTargetsTranspiler"));
         }
 
         public static IEnumerable<CodeInstruction> PlayerProjectileTargetsTranspiler(IEnumerable<CodeInstruction> original,

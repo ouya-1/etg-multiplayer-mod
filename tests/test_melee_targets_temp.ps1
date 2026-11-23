@@ -126,6 +126,10 @@ try {
         Add-Type -Path (Join-Path $ParserDirectory $name)
     }
     $sources = @(Generated 'Product.cs' (Read-Product 'EtgMultiplayerPlayerProjectileTargets.cs'))
+    if ($Control -eq 'Current') {
+        $sources += Generated 'CompanionTargetsProduct.cs' (Read-Product 'EtgMultiplayerCompanionTargets.cs')
+        $result.boundary += ' Companion target product is compiled for the shared installer; TargetPlayerBehavior.Update is an empty installation dependency, not companion behavior coverage.'
+    }
     foreach ($name in @('MeleeTargetsFixture.cs', 'MeleeTargetsTests.cs')) {
         $sources += Generated $name ([IO.File]::ReadAllText((Join-Path $PSScriptRoot $name)))
     }

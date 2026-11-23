@@ -1,5 +1,19 @@
 # 敌人同步全量复审（2026-11-22）
 
+## #1441 同伴共同选敌输入
+
+基线`a238b8ad`（compat344），候选345/wire255，修复PR #1442进行中。41开放Issue/1PR/3里程碑、#13正文59评论与#1382正文3评论已核，无重复修复。真实创建链核到24不同prefab，23装TargetPlayerBehavior：普通/协同同伴、四创建入口及Payday处理器归属成立；SimpleTurtle没有该Target，不强造攻击。客机网络敌人不入原生活动表，Target.Update唯一GetActiveEnemies未接副本列表。现只替换该调用边并追加真实BehaviorBase.m_aiActor，本端玩家所属客机同伴复用PlayerReplicaRoomTargets，host/其它owner仍原查询；不硬编码23GUID、不把副本登记回房间。
+
+保原生GridPosition房间、最近目标、Normal/Gone/harmless/self/PreventAllDamage、隐身/保持/重选规则，不增Radius/LOS或engaged筛选。旧Follow推论已纠正：ClientHasNoActiveEnemies虽名称旧，实际用networkRooms的enemy数/flags提供布尔结果，不需要另加Follow补丁。目标缺失仍可使原Follow不走战斗Continue，原生远处Target→Follow/Seek验证在做；GetAbsoluteParentRoom按位置求房，不依赖未填ParentRoom字段。
+
+560源/63PNG/18引用编译0错误101警告，准入兼容30/0、角标42/0、opcode219/219。完整原生Target/Follow/Seek/基类及提取的BehaviorSpeculator启动/Upkeep/分派执行，真实room prefix与产品query通过Harmony安装；最终71/0两方。六负控每项71检查：缺hook41失败、错owner1、错房间2、共享scratch1、缺已有room同步2、另加半径34，主线程独立复现前三项。安装1、最小5、movement8、filters13、owner/room18、retention21、IL/scratch5；没有把新候选原本不筛IsDead改成新要求，原保持期检查顺序不变。
+
+狼真实输入：Target35/LOStrue/ObjectPermanencetrue/SearchInterval0.25；Follow DisableInCombattrue、Ideal3、CatchUpRadius8、accel3/speed6/max10；Seek CustomRange−1/StopWhenInRangefalse/ReturnToSpawnfalse/PathInterval0.25。owner2、同伴0、敌20，真实原生分派产生Pathfind请求；位置不被夹具推进。只证选敌→Follow让位→Seek请求，不证实际导航、物理/完整调度/狼攻击，不曾加载全部23prefab或跑CopMovement。GridPosition与body中心同值，不声称偏移覆盖。相邻Homing10/Bore16/Spawn16/Chain18/Melee19/Instant18共97/0，主独立Homing/Chain/Instant46/0；这些空Target安装依赖不计同伴验收。
+
+旧准入runner含取消的hash/manifest，旧入口未执行；本轮更新原checker删除身份记录，SourceDirectory+fresh TEMP，仅生成必要输入并按所有权/活跃消费者清scratch，原NativeCompanionAdmissionTests未改。正例312/0两方、六接线检查；22原变异各312完成并检出，失败数按原序4/5/1/3/1/2/1/1/3/4/1/2/1/2/1/247/4/3/3/4/1/4。此套不代原生创建/选敌，旧native IL复制入口仍NOTRUN。
+
+失败保留：movement首编译3条CS0117为桩继承层级漏behaviorSpeculator/aiShooter，未运行；修后14/0再扩71/0。相邻首次Homing缺Target类型、首次Instant缺ReplicaRootPlayback/两个Roll常量/applyingEffectAttributionSlot，均编译失败未执行；补依赖后过。准入迁移首次-noconfig漏System/System.Core引用，4条Linq/HashSet/Stopwatch错误未执行，补真实引用后312/0。独立产品与有限测试核验接受。当前进度：已勾 3/3（本轮 +3），PR待合，仅源码/离线；未实机、未用WINDOW，N/T不适用。测试/构建生成物已清，留独占TEMP日志；旧失败/清理BLOCKED不重试，未部署发行。
+
 ## #1438 毒火命中与持续伤害归属
 
 基线`fbc42b66`（compat343），当前344/wire255；修复PR #1439已合（`e709352c`），#1438按源码口径关闭，实机未验，父总表开放。40开放Issue/0PR/3里程碑及#6正文38评论、#432正文3评论已核；#432只呈现，不含玩法上行，旧3/5及协同入口/自然结束缺证保。客机实际毒火ApplyEffect未上行，blank等已装的DOT无首次实例来源。现沿既有20B有序动作增加4/5普通Health/Fire、6/7beam；保原生概率、partial、混合顺序与存活门，不另发状态包。
@@ -18,7 +32,7 @@
 
 当前进度：已勾 3/3（本轮 +3），仅源码/离线，不将行政关闭当实机通过。Health算术、Unity生命周期/显示/Goop端点、资源装载为明确边界，beam遍历/调度有限驱动；共享资源地址不复原原始实例分组/粒子相位/随机序列，Fire计时不直接决定DOT和每actor寿命。未实机、未用WINDOW，N/T不适用，未部署发行。结束的测试生成物已清仅留日志，主最终`etgm-health-final-main-d5b43e2d67ac444e9d2efd9293fcf890`；旧清理BLOCKED不重试。Bleed、Aura/trail/Ioun动态Goop、后续点燃Goop归属及同伴等仍在全量目标。
 
-后续同伴缺口已补完整源证据：狼492不仅缺Wolf5伤害/RED_RIDING上行，还因TargetPlayerBehavior读取空activeEnemies而不选副本，FollowPlayer.DisableInCombat的HasActiveEnemies空表继续跟主人并阻止Seek，近距离直接伤害样例不能代自然接敌。Blue270升级反击同样先调用空表的ApplyActionToNearbyEnemies，单加伤害scope不够；原生100f/真实Owner/冷却和目标资格须保持。远端同伴代理已有禁碰撞/注销物理/移除玩法，不新增重复guard。减益VFX与后续火粒子相位仍是独立待审，不先开无修复PR票。
+后续同伴缺口：狼492缺Wolf5伤害/RED_RIDING上行，并因TargetPlayerBehavior读取空activeEnemies而不选副本。此前把Follow.HasActiveEnemies也按空表判断是静核误判，已由#1441重核纠正：现有ClientHasNoActiveEnemies提供同步布尔结果，无需新增Follow补丁；目标缺失仍影响原战斗移动分支，近距离直接伤害样例不代自然接敌。Blue270升级反击另读ApplyActionToNearbyEnemies空表，单加伤害scope不够；100f/真实Owner/冷却及原资格须保持。远端同伴代理已有禁碰撞/注销物理/移除玩法，不新增重复guard。减益VFX及火粒子相位仍独立待审，不先开无修复PR票。
 
 ## #1435 Gold空响单次原生伤害
 
