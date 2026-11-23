@@ -271,13 +271,17 @@ namespace EtgMultiplayer
             {
                 EtgMultiplayerPlugin plugin = Fresh(); AIActor companion = Actor<AIActor>(0);
                 companion.IsNormalEnemy = false; companion.CompanionOwner = GameManager.Instance.PrimaryPlayer;
+                GameManager.Instance.PrimaryPlayer.transform.position = new Vector3(2, 0, 0);
+                GameManager.Instance.PrimaryPlayer.specRigidbody.UnitCenter = GameManager.Instance.PrimaryPlayer.CenterPosition;
                 AIActor remote = plugin.Enemy(20);
                 RoomHandler room = GameManager.Instance.PrimaryPlayer.CurrentRoom;
                 plugin.networkRooms.Add(NetworkRoomKey(room.area.basePosition), new NetworkRoom { flags = (byte)(syncEnemies ? 4 : 0), enemies = 0 });
                 companion.gameObject.Add<AIAnimator>(); BehaviorSpeculator speculator = companion.gameObject.Add<BehaviorSpeculator>(); speculator.Bind(companion);
-                speculator.TargetBehaviors.Add(new TargetPlayerBehavior());
-                speculator.MovementBehaviors.Add(new CompanionFollowPlayerBehavior());
-                speculator.MovementBehaviors.Add(new SeekTargetBehavior { CustomRange = 3, ReturnToSpawn = false });
+                speculator.TargetBehaviors.Add(new TargetPlayerBehavior { Radius = 35, LineOfSight = true, ObjectPermanence = true, SearchInterval = 0.25f });
+                speculator.MovementBehaviors.Add(new CompanionFollowPlayerBehavior { DisableInCombat = true, PathInterval = 0.25f,
+                    IdealRadius = 3, CatchUpRadius = 8, CatchUpAccelTime = 3, CatchUpSpeed = 6, CatchUpMaxSpeed = 10 });
+                speculator.MovementBehaviors.Add(new SeekTargetBehavior { CustomRange = -1, StopWhenInRange = false, LineOfSight = true,
+                    ReturnToSpawn = false, PathInterval = 0.25f, SpecifyRange = false });
                 speculator.StartNativeBehaviors(); speculator.TickNativeBehaviors(0.1f);
                 Check(ReferenceEquals(companion.PlayerTarget, remote), "scheduler selects distant network target " + syncEnemies);
                 Check(room.HasActiveEnemies(RoomHandler.ActiveEnemyType.All) == syncEnemies && !room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear),
