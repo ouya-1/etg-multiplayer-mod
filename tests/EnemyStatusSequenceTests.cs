@@ -31,7 +31,7 @@ public sealed class GameObject {
     public T GetComponent<T>() where T : class { return null; }
 }
 public sealed class Renderer { public bool enabled; }
-public sealed class tk2dBaseSprite { public Renderer renderer = new Renderer(); public void UpdateZDepth() { } }
+public sealed class tk2dBaseSprite { public Transform transform = new Transform(); public Renderer renderer = new Renderer(); public void UpdateZDepth() { } }
 public sealed class GameActorEffect { public bool PlaysVFXOnActor; }
 public sealed class PixelCollider { public Vector2 UnitBottomCenter, UnitTopCenter; }
 public sealed class SpecRigidbody { public PixelCollider HitboxPixelCollider; }
@@ -50,6 +50,7 @@ public partial class EtgMultiplayerPlugin {
     private sealed class EnemyState { public AIActor actor; }
     private sealed class EnemyStatusVfx {
         public GameObject stunVfx;
+        public tk2dBaseSprite debuffVfx = null;
         public readonly List<GameObject> objects = new List<GameObject>();
         public readonly List<string> identifiers = new List<string>();
     }
@@ -57,7 +58,7 @@ public partial class EtgMultiplayerPlugin {
     private bool sessionStarted = true, hosting, enemyStatusActive;
     private const byte ProtocolRevision = 94;
     private float enemyStatusTimer, enemyStatusPendingTimer, enemyStatusRefreshTimer;
-    private long enemyStatusSent, enemyStatusReceived, enemyStatusChanges, enemyStatusLogged;
+    private long enemyStatusSent, enemyStatusReceived, enemyStatusChanges, enemyStatusLogged, enemyStatusMissing;
     private long enemyStatusDeferred, enemyStatusDeferredApplied, enemyStatusDeferredExpired;
     private long enemyStatusDeferLogged, enemyStatusFlashStarted;
     private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();

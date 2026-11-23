@@ -18,9 +18,9 @@ foreach ($name in @('ReadEnemyStatus', 'ReceiveEnemyFlashSequence', 'TickEnemyFl
 $state = [regex]::Matches($text, '(?ms)^        private sealed class EnemyFlashState\b.*?^        \}')
 if ($state.Count -ne 1) { throw 'FLASH_STATE_NOT_UNIQUE' }
 $members += $state[0].Value
-foreach ($name in @('EnemyFlashSeconds', 'StatusCharmBit', 'StatusOtherTintBit', 'StatusStunVfxBit', 'StatusGreenFireBit', 'StatusIdentifiers', 'OverrideColorSourcesField', 'ExtantStunVfxField', 'IndependentDamageFlashersField')) {
+foreach ($name in @('EnemyFlashSeconds', 'StatusCharmBit', 'StatusOtherTintBit', 'StatusStunVfxBit', 'StatusGreenFireBit', 'StatusIdentifiers', 'OverrideColorSourcesField', 'ExtantStunVfxField', 'IndependentDamageFlashersField', 'StatusWolfDebuffBit', 'WolfStatusEffectsField', 'WolfStatusDataField')) {
     $match = [regex]::Matches($text, '(?ms)^        private static readonly [^\r\n]*\b' + $name + '\b[^;]*;|^        private const [^\r\n]*\b' + $name + '\b[^;]*;')
-    if ($match.Count -eq 0 -and $name -eq 'IndependentDamageFlashersField') { continue }
+    if ($match.Count -eq 0 -and $name -in @('IndependentDamageFlashersField', 'StatusWolfDebuffBit', 'WolfStatusEffectsField', 'WolfStatusDataField')) { continue }
     if ($match.Count -ne 1) { throw "STATUS_DECLARATION_NOT_UNIQUE: $name" }
     $members += $match[0].Value
 }
@@ -28,6 +28,7 @@ $source = Join-Path $out 'StatusColorMethods.cs'
 [IO.File]::WriteAllText($source, 'using System; using System.Collections.Generic; using System.Reflection; using UnityEngine; using HarmonyLib; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($members -join "`n") + '} }', [Text.UTF8Encoding]::new($false))
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $exe = Join-Path $out 'EnemyStatusColorTests.exe'
+Write-Output 'BOUNDARY: Active effect lists remain empty; Wolf resource access throws. No Wolf status coverage.'
 & $csc -nologo -noconfig -codepage:65001 -langversion:5 ("-r:" + (Join-Path (Split-Path -Parent $csc) 'System.dll')) ("-r:" + (Join-Path (Split-Path -Parent $csc) 'System.Core.dll')) "-out:$exe" $source (Join-Path $PSScriptRoot 'EnemyStatusColorTests.cs')
 if ($LASTEXITCODE -ne 0) { throw 'STATUS_COLOR_COMPILE_FAILED' }
 & $exe
