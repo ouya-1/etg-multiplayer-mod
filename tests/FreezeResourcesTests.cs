@@ -73,6 +73,16 @@ public class ModifyBeamSynergyProcessor
     public bool AddsFreezeEffect;
     public GameActorFreezeEffect FreezeEffect;
 }
+public class ExplosiveModifier
+{
+    public bool doExplosion = true;
+    public ExplosionData explosionData;
+}
+public class ExplosionData
+{
+    public bool doDamage, isFreezeExplosion;
+    public GameActorFreezeEffect freezeEffect;
+}
 public class BulletStatusEffectItem : PickupObject
 {
     public bool AppliesFreeze;
@@ -209,6 +219,53 @@ namespace EtgMultiplayer
             chaosEffect.FreezeAmount = 150f;
             GameActorFreezeEffect iounEffect = RuntimeClone(cold);
             iounEffect.FreezeAmount = 30f;
+            GameActorFreezeEffect glacierEffect = RuntimeClone(cold);
+            glacierEffect.FreezeAmount = 55f;
+            glacierEffect.duration = 10f;
+            Projectile glacier = new Projectile();
+            glacier.components.Add(new ExplosiveModifier { explosionData = new ExplosionData
+                { doDamage = true, isFreezeExplosion = true, freezeEffect = glacierEffect } });
+            ProjectileModule glacierModule = new ProjectileModule();
+            glacierModule.projectiles.Add(glacier);
+            Gun glacierGun = new Gun { PickupObjectId = 130, singleModule = glacierModule };
+            GameActorFreezeEffect lawgiverEffect = RuntimeClone(cold);
+            lawgiverEffect.FreezeAmount = 101f;
+            lawgiverEffect.duration = 12f;
+            Projectile lawgiver = new Projectile();
+            lawgiver.components.Add(new ExplosiveModifier { explosionData = new ExplosionData
+                { doDamage = false, isFreezeExplosion = true, freezeEffect = lawgiverEffect } });
+            ProjectileModule lawgiverModule = new ProjectileModule();
+            lawgiverModule.projectiles.Add(new Projectile());
+            lawgiverModule.finalVolley = new ProjectileVolleyData();
+            ProjectileModule lawgiverFinal = new ProjectileModule();
+            lawgiverFinal.projectiles.Add(new Projectile());
+            lawgiverFinal.projectiles.Add(new Projectile());
+            lawgiverFinal.projectiles.Add(lawgiver);
+            lawgiverModule.finalVolley.projectiles.Add(lawgiverFinal);
+            Gun lawgiverGun = new Gun { PickupObjectId = 184, singleModule = lawgiverModule };
+            GameActorFreezeEffect chamberEffect = RuntimeClone(glacierEffect);
+            chamberEffect.FreezeAmount = 70f;
+            Projectile chamber = new Projectile();
+            chamber.components.Add(new ExplosiveModifier { explosionData = new ExplosionData
+                { doDamage = true, isFreezeExplosion = true, freezeEffect = chamberEffect } });
+            ProjectileModule chamberModule = new ProjectileModule();
+            chamberModule.projectiles.Add(chamber);
+            Gun chamberGun = new Gun { PickupObjectId = 659, singleModule = chamberModule };
+            GameActorFreezeEffect disabledExplosionEffect = AuthoredFreeze("disabled-explosion", 35f);
+            GameActorFreezeEffect unmarkedExplosionEffect = AuthoredFreeze("unmarked-explosion", 45f);
+            GameActorFreezeEffect indexedExplosionEffect = AuthoredFreeze("indexed-explosion", 65f);
+            Projectile indexedExplosion = new Projectile();
+            indexedExplosion.components.Add(new ExplosiveModifier { doExplosion = false,
+                explosionData = new ExplosionData { isFreezeExplosion = true, freezeEffect = disabledExplosionEffect } });
+            indexedExplosion.components.Add(new ModifyProjectileSynergyProcessor());
+            indexedExplosion.components.Add(new ExplosiveModifier { explosionData = new ExplosionData
+                { doDamage = true, isFreezeExplosion = false, freezeEffect = unmarkedExplosionEffect } });
+            indexedExplosion.components.Add(new ExplosiveModifier());
+            indexedExplosion.components.Add(new ExplosiveModifier { explosionData = new ExplosionData
+                { isFreezeExplosion = true } });
+            indexedExplosion.components.Add(new ExplosiveModifier { explosionData = new ExplosionData
+                { doDamage = true, isFreezeExplosion = true, freezeEffect = indexedExplosionEffect } });
+            singleModule.chargeProjectiles.Add(new ProjectileModule.ChargeProjectile { Projectile = indexedExplosion });
             database.items.Add(null);
             database.items.Add(gun);
             database.items.Add(singleGun);
@@ -217,6 +274,9 @@ namespace EtgMultiplayer
             database.items.Add(new IounStoneOrbitalItem { PickupObjectId = 264, Identifier = IounStoneOrbitalItem.IounStoneIdentifier.CLEAR, DefaultFreezeEffect = iounEffect });
             database.items.Add(new BulletStatusEffectItem { PickupObjectId = 10, FreezeModifierEffect = inactiveEffect });
             database.items.Add(new IounStoneOrbitalItem { PickupObjectId = 11, DefaultFreezeEffect = inactiveEffect });
+            database.items.Add(glacierGun);
+            database.items.Add(lawgiverGun);
+            database.items.Add(chamberGun);
             FreezeEffectSource coldSource = AssertSource(cold, 223, 0, 1, 0, 1, 0, "gun normal");
             AssertSource(finalEffect, 223, 0, 1, 0, 2, 0, "gun final projectile");
             AssertSource(chargeEffect, 223, 1, 2, 0, 1, 1, "charged synergy component");
@@ -227,11 +287,65 @@ namespace EtgMultiplayer
             FreezeEffectSource bulletSource = AssertSource(bulletEffect, 278, 3, 0, 0, 0, 0, "bullet item");
             AssertSource(chaosEffect, 569, 4, 0, 0, 0, 0, "chaos item");
             AssertSource(iounEffect, 264, 5, 0, 0, 0, 0, "clear ioun");
+            FreezeEffectSource glacierSource = AssertSource(glacierEffect, 130, 6, 1, 0, 0, 0, "glacier explosion");
+            FreezeEffectSource lawgiverSource = AssertSource(lawgiverEffect, 184, 6, 1, 1, 2, 0, "lawgiver pure freeze final volley");
+            FreezeEffectSource chamberSource = AssertSource(chamberEffect, 659, 6, 1, 0, 0, 0, "chamber explosion fixture");
+            FreezeEffectSource indexedSource = AssertSource(indexedExplosionEffect, 7, 6, 2, 0, 0, 4, "charged explosive component");
+            CheckResource(!TryDescribeFreezeEffect(disabledExplosionEffect, out source), "disabled explosion is not a producer");
+            CheckResource(!TryDescribeFreezeEffect(unmarkedExplosionEffect, out source), "unmarked explosion field is not a producer");
             CheckResource(!TryDescribeFreezeEffect(inactiveEffect, out source), "inactive fields are not producers");
             CheckResource(!TryDescribeFreezeEffect(null, out source), "null effect is unknown");
             CheckResource(!TryDescribeFreezeEffect(AuthoredFreeze("unknown", 30f), out source), "unknown does not fall back to cold45");
             int candidateCount = freezeEffectSources.Count;
-            CheckResource(candidateCount == 10, "only reachable source entries collected");
+            CheckResource(candidateCount == 14, "only reachable source entries collected");
+            FreezeEffectSource[] explosionSources = { glacierSource, lawgiverSource, chamberSource, indexedSource };
+            GameActorFreezeEffect[] explosionEffects = { glacierEffect, lawgiverEffect, chamberEffect, indexedExplosionEffect };
+            float[] explosionAmounts = { 55f, 101f, 70f, 65f };
+            for (int index = 0; index < explosionSources.Length; index++)
+            {
+                GameActorFreezeEffect template = explosionEffects[index];
+                GameActorFreezeEffect restored = ResolveFreezeEffect(explosionSources[index], 90f + index);
+                CheckResource(restored != null && !ReferenceEquals(restored, template)
+                    && restored.FreezeAmount == 90f + index, "explosive resolve returns new actual amount " + index);
+                CheckResource(template.FreezeAmount == explosionAmounts[index], "explosive source amount preserved " + index);
+                CheckResource(restored != null && SameFreezeEffectConfiguration(restored, template),
+                    "explosive static configuration retained " + index);
+                CheckResource(restored != null && ReferenceEquals(restored.FreezeCrystals, template.FreezeCrystals)
+                    && ReferenceEquals(restored.vfxExplosion, template.vfxExplosion)
+                    && ReferenceEquals(restored.OverheadVFX, template.OverheadVFX), "explosive resource references retained " + index);
+                GameActorFreezeEffect explosionClone = RuntimeClone(template);
+                explosionClone.FreezeAmount = 222f;
+                explosionClone.FreezeCrystals = new List<GameObject>(template.FreezeCrystals);
+                bool described = TryDescribeFreezeEffect(explosionClone, out source);
+                GameActorFreezeEffect cloneRestored = described ? ResolveFreezeEffect(source, explosionClone.FreezeAmount) : null;
+                CheckResource(cloneRestored != null && source.kind == 6 && cloneRestored.FreezeAmount == 222f
+                    && SameFreezeEffectConfiguration(cloneRestored, template), "explosive runtime clone matches static resources " + index);
+            }
+            GameActorFreezeEffect lawgiverClone = RuntimeClone(lawgiverEffect);
+            lawgiverClone.FreezeAmount = 180f;
+            CheckResource(TryDescribeFreezeEffect(lawgiverClone, out source) && source.kind == 6
+                && source.pickup == 184 && source.projectileKind == 1 && source.module == 1 && source.variant == 2
+                && source.component == 0, "lawgiver clone keeps duration 12 source");
+            GameActorFreezeEffect lawgiverRestored = ResolveFreezeEffect(source, lawgiverClone.FreezeAmount);
+            CheckResource(lawgiverRestored != null && lawgiverRestored.duration == 12f && lawgiverRestored.FreezeAmount == 180f
+                && ReferenceEquals(lawgiverRestored.FreezeCrystals, lawgiverEffect.FreezeCrystals)
+                && ReferenceEquals(lawgiverRestored.vfxExplosion, lawgiverEffect.vfxExplosion)
+                && ReferenceEquals(lawgiverRestored.OverheadVFX, lawgiverEffect.OverheadVFX), "lawgiver clone restores duration 12 and source resources");
+            CheckResource(lawgiverEffect.duration == 12f && lawgiverEffect.FreezeAmount == 101f
+                && glacierEffect.duration == 10f && glacierEffect.FreezeAmount == 55f,
+                "duration 12 and 10 source templates unchanged");
+            GameActorFreezeEffect defaultExplosion = RuntimeClone(cold);
+            defaultExplosion.FreezeAmount = 120f;
+            CheckResource(TryDescribeFreezeEffect(defaultExplosion, out source) && source.kind == 0
+                && source.pickup == coldSource.pickup, "default ice explosion uses existing equivalent source");
+            GameActorFreezeEffect defaultRestored = ResolveFreezeEffect(source, 120f);
+            CheckResource(defaultRestored != null && defaultRestored.FreezeAmount == 120f
+                && ReferenceEquals(defaultRestored.FreezeCrystals, cold.FreezeCrystals)
+                && ReferenceEquals(defaultRestored.vfxExplosion, cold.vfxExplosion)
+                && ReferenceEquals(defaultRestored.OverheadVFX, cold.OverheadVFX), "default ice explosion restores shared resources");
+            GameActorFreezeEffect unknownExplosion = RuntimeClone(glacierEffect);
+            unknownExplosion.vfxExplosion = new GameObject("UnregisteredExplosion");
+            CheckResource(!TryDescribeFreezeEffect(unknownExplosion, out source), "unknown explosive resource is not substituted");
             GameActorFreezeEffect copy = ResolveFreezeEffect(coldSource, 91f);
             CheckResource(copy != null && !ReferenceEquals(copy, cold) && copy.FreezeAmount == 91f,
                 "resolve returns distinct copy with actual amount");
@@ -294,7 +408,7 @@ namespace EtgMultiplayer
                 switch (index)
                 {
                     case 0: invalid.pickup = 65535; break;
-                    case 1: invalid.kind = 6; break;
+                    case 1: invalid.kind = 7; break;
                     case 2: invalid.projectileKind = 0; break;
                     case 3: invalid.module = 255; break;
                     case 4: invalid.variant = 255; break;
