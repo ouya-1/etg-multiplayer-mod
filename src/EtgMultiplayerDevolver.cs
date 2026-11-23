@@ -17,7 +17,7 @@ namespace EtgMultiplayer
             public int id;
             public byte[] packet;
             public PendingEnemyHit pending;
-            public readonly List<Guid> targets = new List<Guid>();
+            public List<Guid> targets;
         }
 
         private sealed class DevolverScope
@@ -68,7 +68,7 @@ namespace EtgMultiplayer
             plugin.devolverScope = scope.previous;
             foreach (DevolverHit hit in scope.hits)
             {
-                if (hit.targets.Count > 0)
+                if (hit.targets != null)
                 {
                     byte[] packet = new byte[32 + 16 * hit.targets.Count];
                     Array.Copy(hit.packet, packet, 32);
@@ -134,6 +134,7 @@ namespace EtgMultiplayer
                 if (plugin.devolverScope.hits.Count == before) return;
                 hit = plugin.devolverScope.hits[before];
             }
+            if (hit.targets == null) hit.targets = new List<Guid>();
             hit.targets.Add(new Guid(target.EnemyGuid));
         }
 

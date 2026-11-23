@@ -672,12 +672,12 @@ namespace EtgMultiplayer
                         enemy.actor.knockbackDoer.ApplyKnockback(direction, swordForce);
                 }
                 finally { applyingHitSlot = previousSlot; }
-                double inlineApplyMs = ProfileSeconds(profileClock.ElapsedTicks - inlineApplyStart) * 1000.0;
                 remaining = health.GetCurrentHealth();
                 postHitHealth = remaining;
                 applied = Mathf.Max(0f, before - remaining);
                 if (applied > 0f) enemyHitsApplied++;
                 ApplyRemoteDevolver(enemy.actor, devolverTargets, connection.assignedSlot);
+                double inlineApplyMs = ProfileSeconds(profileClock.ElapsedTicks - inlineApplyStart) * 1000.0;
                 // R12（计划 14.3.3）：权威端应用过的命中序数——冻结表的 `commitCut`。
                 appliedHitOrdinal++;
                 hostHitBudget--;
@@ -792,12 +792,12 @@ namespace EtgMultiplayer
                     finally { applyingHitSlot = previousSlot; }
                     // P1-1: only the native call is the "ApplyDamage" half; the index/query
                     // half is the whole deferred item minus this call.
-                    deferredApplyMs = ProfileSeconds(profileClock.ElapsedTicks - deferredApplyStart) * 1000.0;
                     remaining = health.GetCurrentHealth();
                     applied = Mathf.Max(0f, before - remaining);
                     if (applied > 0f) enemyHitsApplied++;
                     ApplyRemoteDevolver(enemy.actor, hit.devolverTargets,
                         hit.connection != null ? hit.connection.assignedSlot : -1);
+                    deferredApplyMs = ProfileSeconds(profileClock.ElapsedTicks - deferredApplyStart) * 1000.0;
                     // 延后应用的那一批同样算"业已提交"：冻结发生在它们之前就必须标不完整。
                     appliedHitOrdinal++;
                 }
