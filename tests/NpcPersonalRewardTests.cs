@@ -972,7 +972,7 @@ namespace EtgMultiplayer
         private readonly List<PlayerController> recoveryInventoryQuarantine = new List<PlayerController>();
         public int shared, destroyed, requests, publications, coins, coinEntryErrors;
         public int droppedPersonalCaches;
-        public long localDropsObserved, localDropLogCount, dropRejectedByGateTotal, dropGateLogCount;
+        public long localDropsObserved, localDropLogCount, localDropsGrounded, dropRejectedByGateTotal, dropGateLogCount;
         private static readonly FieldInfo PassivePickedThisRun = AccessTools.Field(typeof(PassiveItem), "m_pickedUpThisRun");
         private static readonly FieldInfo ActivePickedThisRun = AccessTools.Field(typeof(PlayerItem), "m_pickedUpThisRun");
         private static readonly FieldInfo NativeCoopChestMode = AccessTools.Field(typeof(Chest), "m_IsCoopMode");
@@ -1106,7 +1106,11 @@ namespace EtgMultiplayer
         private void TraceNpcRewardOrigin(PickupObject pickup, string stage, DebrisObject debris) { }
         private void FlushNpcRewardReceipt(PickupObject pickup) { }
         private bool IsPersonalBossDrop(PickupObject pickup, PickupState state) { return false; }
-        private void RegisterPersonalWorldLoot(PickupObject pickup, PickupState state, bool boss) { shared++; }
+        private void RegisterPersonalWorldLoot(PickupObject pickup, PickupState state, bool boss)
+        {
+            shared++;
+            if (pickup != null) netPickupsByObject[pickup.GetInstanceID()] = new NetPickup { pickup = pickup };
+        }
         private void PublishPickupDefinition(NetPickup entry)
         {
             shared++;

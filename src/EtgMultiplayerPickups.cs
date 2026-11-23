@@ -623,7 +623,10 @@ namespace EtgMultiplayer
             }
             if (((Vector2)remote.netPos + offset - (Vector2)entry.pickup.transform.position).sqrMagnitude <= 9f)
                 return true;
-            if (!(entry.pickup is NPCCellKeyItem)) return false;
+            KeyBulletPickup ratKey = entry.pickup as KeyBulletPickup;
+            bool crossRoomRatKey = ratKey != null && ratKey.IsRatKey
+                && entry.owner != Guid.Empty && entry.owner == ParticipantForSlot(slot);
+            if (!(entry.pickup is NPCCellKeyItem) && !crossRoomRatKey) return false;
             RoomHandler keyRoom = entry.pickup.transform.position.GetAbsoluteRoom();
             RoomHandler remoteRoom = remote.netPos.GetAbsoluteRoom();
             return keyRoom != null && remoteRoom != null && keyRoom != remoteRoom;

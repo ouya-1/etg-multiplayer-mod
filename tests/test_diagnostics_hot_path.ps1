@@ -127,6 +127,7 @@ try {
             $members.Add($method)
         }
         $members.Add((Get-Method $world 'SweepTraceFile' -Optional))
+        $members.Add((Get-Method $world 'EvaluateGroundLootVerdict' -Optional))
         foreach ($name in @('AllocCameraPreRender', 'AllocCameraPostRender', 'AllocLateProbe',
             'AllocMarkSession', 'AllocMarkTail', 'AllocFrameEnd')) {
             $members.Add((Get-Method $allocation $name))

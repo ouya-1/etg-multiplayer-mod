@@ -396,6 +396,11 @@ namespace EtgMultiplayer
                 LogBoth("MINIGAME-TERMINAL outcome=" + minigameTerminalOutcome
                     + " winnerSlot=" + minigameTerminalWinner + " keys=" + minigameTerminalKeys
                     + " rewards=" + (minigameTerminalRewards == null ? 0 : minigameTerminalRewards.Length));
+                if (data[12] == (byte)MinigameKind.Punchout
+                    && minigameTerminalOutcome != (byte)MinigameOutcome.Aborted
+                    && minigameTerminalOutcome != (byte)MinigameOutcome.None
+                    && GameStatsManager.HasInstance)
+                    GameStatsManager.Instance.SetFlag(GungeonFlags.ITEMSPECIFIC_BOXING_GLOVE, true);
                 ClearMinigameAuthority(false);
                 ShowMinigameResult();
             }

@@ -316,6 +316,20 @@ public class ActionState
     public bool IsPressed;
 }
 
+public enum GungeonFlags
+{
+    ITEMSPECIFIC_BOXING_GLOVE = 171003,
+}
+
+public class GameStatsManager
+{
+    public static GameStatsManager Instance = new GameStatsManager();
+    public static bool HasInstance { get { return Instance != null; } }
+    public readonly Dictionary<GungeonFlags, bool> flags = new Dictionary<GungeonFlags, bool>();
+    public void SetFlag(GungeonFlags flag, bool value) { flags[flag] = value; }
+    public bool GetFlag(GungeonFlags flag) { bool value; return flags.TryGetValue(flag, out value) && value; }
+}
+
 public class GameManager : Component
 {
     public static GameManager Instance = new GameManager();
@@ -472,6 +486,7 @@ public static class MinigameAuthorityRuntimeTests
         GameManager.Instance = new GameManager {
             PrimaryPlayer = new GameObject("local-player").AddComponent<PlayerController>()
         };
+        GameStatsManager.Instance = new GameStatsManager();
         GameManager.Instance.AllPlayers = new[] { GameManager.Instance.PrimaryPlayer };
         GameUIRoot.Instance = new GameUIRoot {
             Manager = new GameObject("ui-manager").AddComponent<dfGUIManager>()
@@ -667,6 +682,8 @@ public static class MinigameAuthorityRuntimeTests
             && Field<byte>(client, "minigameTerminalKeys") == 2
             && Field<int[]>(client, "minigameTerminalRewards")[0] == 42,
             "client preserves actual host escape, key and reward result without locally awarding it");
+        Check(GameStatsManager.Instance.GetFlag(GungeonFlags.ITEMSPECIFIC_BOXING_GLOVE),
+            "non-aborted punchout terminal sets client ITEMSPECIFIC_BOXING_GLOVE flag");
         Check(!State(client).IsActive && Field<object>(client, "minigameView") == null
             && !GameManager.Instance.PrimaryPlayer.inputOverrides.Contains("etgm-minigame"),
             "terminal retires pure client view and releases its own input override");
@@ -677,6 +694,16 @@ public static class MinigameAuthorityRuntimeTests
         client.ClearMinigameAuthority(true);
         Check(resultLabel.gameObject.destroyed && Field<dfLabel>(client, "minigameResultLabel") == null,
             "session or floor cleanup reclaims the owned result label");
+        GameStatsManager.Instance = new GameStatsManager();
+        client.HandleMinigameAuthority(MinigameAuthorityWire.BuildTerminal(41, 216, MinigameKind.Punchout,
+            MinigameOutcome.Aborted, 255, 2, 11, 0, null));
+        Check(!GameStatsManager.Instance.GetFlag(GungeonFlags.ITEMSPECIFIC_BOXING_GLOVE),
+            "aborted punchout terminal does not set ITEMSPECIFIC_BOXING_GLOVE");
+        GameStatsManager.Instance = null;
+        client.HandleMinigameAuthority(MinigameAuthorityWire.BuildTerminal(42, 216, MinigameKind.Punchout,
+            MinigameOutcome.PunchoutWin, 0, 0, 14, 1, null));
+        GameStatsManager.Instance = new GameStatsManager();
+        client.ClearMinigameAuthority(true);
     }
 
     private static void SourceCollectionsAreReferencesOnly()

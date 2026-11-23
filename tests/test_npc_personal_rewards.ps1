@@ -105,6 +105,9 @@ foreach ($signature in @('private void HandleEnvironmentAck(', 'private void Reg
     $product += Extract $environment $signature
 }
 $product += Extract $world 'public static void WorldLootSpawnPostfix('
+if ($world.Contains('private string EvaluateGroundLootVerdict(')) {
+    $product += Extract $world 'private string EvaluateGroundLootVerdict('
+}
 $product += Extract $world 'private void TickGroundLootSweep('
 $product += Extract (Source-Text 'src/EtgMultiplayerRainbowLoot.cs') 'public static bool RainbowLootProcessingPrefix('
 $product += Extract $revival 'public static IEnumerable<CodeInstruction> CoopChestTranspiler('

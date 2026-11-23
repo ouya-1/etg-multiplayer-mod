@@ -159,7 +159,7 @@ public class Gun : PickupObject, IPlayerInteractable { }
 public class PassiveItem : PickupObject, IPlayerInteractable { }
 public class PlayerItem : PickupObject, IPlayerInteractable { }
 public class CurrencyPickup : PickupObject { }
-public class KeyBulletPickup : PickupObject { }
+public class KeyBulletPickup : PickupObject { public bool IsRatKey; }
 public class NPCCellKeyItem : PickupObject { public bool IsBeingDestroyed; }
 public class HealthPickup : PickupObject { }
 public class DebrisObject : Component
@@ -282,6 +282,11 @@ namespace EtgMultiplayer
 #endif
         }
         private static byte EquipmentKind(PickupObject pickup) { return pickup is Gun ? (byte)1 : (byte)2; }
+        private Guid ParticipantForSlot(int slot)
+        {
+            Peer remote;
+            return remotePlayers.TryGetValue(slot, out remote) ? remote.participantId : Guid.Empty;
+        }
         private static PickupState CapturePickupState(PickupObject pickup)
         { throw new NotSupportedException("No jail source in sell fixture"); }
         private void RegisterPersonalWorldLoot(PickupObject pickup, PickupState state, bool bossReward)
