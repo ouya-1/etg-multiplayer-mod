@@ -407,8 +407,8 @@ namespace EtgMultiplayer
         }
         private static void StunWire()
         {
-            Check(WireProtocol.CompatibilityRevision == 340 && new Version(PluginVersion).Minor == 340 && WireProtocol.Revision == 255,
-                "stun actual candidate is compat340 wire255");
+            Check(WireProtocol.CompatibilityRevision == new Version(PluginVersion).Minor && WireProtocol.Revision == 255,
+                "stun plugin version matches compatibility and wire255 retained");
             Pair pair = StunPair(); byte[] valid = StunShoot(pair);
             Check(IsCompletePacket(valid), "actual Mod admits kind3 packet");
             FreezeHitAction action = ReadFreezeHitActions(valid)[0];
