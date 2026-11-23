@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateSet('none','missing-hook','lost-amount','lost-partial','missing-deferred','local-apply','reverse-order','probability','beam-lethal','lost-thaw-owner','missing-destroy-cleanup','missing-derived-hook')]
     [string]$NegativeControl = 'none',
-    [ValidateSet('Freeze','Stun','ExplosionFreeze','Blank','HealthFire')][string]$Suite = 'Freeze',
+    [ValidateSet('Freeze','Stun','ExplosionFreeze','Blank','HealthFire','Wolf')][string]$Suite = 'Freeze',
     [ValidateSet('none','missing-projectile-transpiler','missing-beam-transpiler','missing-deferred',
         'lost-vfx','wrong-lethal','reverse-order','probability','accumulate-timer','skip-uninterruptible',
         'missing-stun-owner','missing-beam-decay','recheck-status-death')]
@@ -19,7 +19,9 @@ param(
     [string]$BlankNegativeControl = 'none',
     [ValidateSet('none','missing-capture','missing-owner-hook','missing-deferred','early-send','reverse-order',
         'probability','wrong-lethal','lost-partial','unknown-fallback','recheck-status-death','lost-finalizer')]
-    [string]$HealthNegativeControl = 'none'
+    [string]$HealthNegativeControl = 'none',
+    [ValidateSet('none','missing-hook','missing-damage-transpiler','early-send','missing-deferred','zero-apply',
+        'wrong-lethal','lost-host-owner','lost-finalizer')][string]$WolfNegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
 $sourceRoot = [IO.Path]::GetFullPath($SourceDirectory)
@@ -48,7 +50,7 @@ $executable = Join-Path $output ($Suite + 'HitTests.exe')
 $scratch = [Collections.Generic.List[string]]::new()
 $scratch.Add($executable)
 $result = [ordered]@{
-    status = 'INCOMPLETE'; suite = $Suite; negativeControl = $(if ($Suite -eq 'Stun') { $StunNegativeControl } elseif ($Suite -eq 'ExplosionFreeze') { $ExplosionNegativeControl } elseif ($Suite -eq 'Blank') { $BlankNegativeControl } elseif ($Suite -eq 'HealthFire') { $HealthNegativeControl } else { $NegativeControl }); compileExit = $null; testExit = $null
+    status = 'INCOMPLETE'; suite = $Suite; negativeControl = $(if ($Suite -eq 'Stun') { $StunNegativeControl } elseif ($Suite -eq 'ExplosionFreeze') { $ExplosionNegativeControl } elseif ($Suite -eq 'Blank') { $BlankNegativeControl } elseif ($Suite -eq 'HealthFire') { $HealthNegativeControl } elseif ($Suite -eq 'Wolf') { $WolfNegativeControl } else { $NegativeControl }); compileExit = $null; testExit = $null
     cleanup = 'NOT_RUN'; nativeUnityExecution = $false; window = 'NOT_USED'
     sourceDirectory = $sourceRoot; devolverFixture = $devolverFixture
     boundary = 'Complete native GameActorFreezeEffect/GameActorEffect/RuntimeGameActorEffectData and DevolverModifier; verbatim GameActor.ApplyEffect/resistance/removal and effect-update block, Projectile.HandleDamage/delayed iterator, AIActor.Transmogrify/EraseFromExistence/OnDestroy, HealthHaver.IsVulnerable and passive beam callbacks. Real Harmony installers, production FreezeHits/Devolver/Combat immediate/deferred/retry/ACK and Mod 0x20 validation. Destruction invokes the native AIActor override that bypasses GameActor.OnDestroy; gun VFX, room registry and callback deregistration are observed sinks, Unity destruction scheduling is not executed. Beam traversal wraps native damage/callback/freeze statements. Source description/resolution is an injected configured-address boundary; actual resource discovery is tested separately. CLR health/lifecycle, graphics, random inputs, clock, spawn/reward and transport sinks; no Unity/Steam/game execution.'
@@ -96,6 +98,43 @@ try {
     $explosion = Product 'EtgMultiplayerPlayerExplosionDamage.cs'
     $exploder = Native 'Exploder'
     $expected = ''
+    if ($Suite -eq 'Wolf') {
+        $wolf = Product 'EtgMultiplayerWolfHits.cs'
+        switch ($WolfNegativeControl) {
+            'missing-hook' {
+                $combat = Mutate $combat 'InstallWolfHitHooks(harmony);' ''
+                $expected = 'FAIL native Wolf End sends one combined request'
+            }
+            'missing-damage-transpiler' {
+                $wolf = Mutate $wolf 'bool damageCall = instruction.Calls(damage);' 'bool damageCall = false;'
+                $expected = 'FAIL native Wolf direct damage is five once'
+            }
+            'early-send' {
+                $combat = Mutate $combat ' && !HoldWolfHit(id, packet, pending)' ''
+                $expected = 'FAIL native Wolf End sends one combined request'
+            }
+            'missing-deferred' {
+                $combat = Mutate $combat 'deferred.freezeActions = freezeActions;' 'deferred.freezeActions = null;'
+                $expected = 'FAIL Wolf host and deferred native source preserve direct five then percentage'
+            }
+            'zero-apply' {
+                $combat = Mutate $combat 'damage > 0f || (!nativeDevolver && !nativeFreeze && !explosionFreeze && !nativeWolf)' 'damage > 0f || (!nativeDevolver && !nativeFreeze && !explosionFreeze)'
+                $expected = 'FAIL Wolf effect-only B never fabricates ApplyDamage zero'
+            }
+            'wrong-lethal' {
+                $freeze = Mutate $freeze 'if (effect != null) actor.ApplyEffect(effect);' 'if (effect != null && !actor.healthHaver.IsDead) actor.ApplyEffect(effect);'
+                $expected = 'FAIL Wolf native debuff call remains eligible after lethal direct damage'
+            }
+            'lost-host-owner' {
+                $wolf = Mutate $wolf 'plugin.applyingEffectAttributionSlot = 0;' ''
+                $expected = 'FAIL Wolf direct damage alone credits player and room'
+            }
+            'lost-finalizer' {
+                $wolf = Mutate $wolf 'plugin.wolfHitScope = scope.previous;' ''
+                $expected = 'FAIL Wolf exception finalizer restores previous capture scope'
+            }
+        }
+    }
     switch ($HealthNegativeControl) {
         'missing-capture' {
             $devolver = Mutate $devolver 'InstallFreezeHitHooks(harmony);' ''
@@ -368,6 +407,11 @@ try {
     $hitSection = @($packetSwitch.Sections | Where-Object { $_.Labels.ToString() -ceq 'case MsgEnemyHit:' })
     if ($hitSection.Count -ne 1) { throw 'Missing unique actual MsgEnemyHit shape section.' }
     $blankSection = if ($Suite -eq 'Blank') { ($packetSwitch.Sections | Where-Object { $_.Labels.ToString().Contains('case MsgBlankUsed:') } | ForEach-Object ToFullString) -join "`n" } else { '' }
+    if ($Suite -eq 'Wolf') {
+        $blankSection += ($packetSwitch.Sections | Where-Object { $_.Labels.ToString().Contains('case EnemyHealthWire.Message:') } | ForEach-Object ToFullString) -join "`n"
+        $pieces += Members $mod 'EtgMultiplayerPlugin' @('IsEnemySampleNewer')
+        $pieces += Members (Product 'EtgMultiplayerIdentity.cs') 'EtgMultiplayerPlugin' @('ProtocolRevision')
+    }
     $pieces += 'private static bool IsCompletePacket(byte[] data) {' + $packetMethod.Body.Statements[0].ToFullString() +
         'switch (data[4]) {' + $hitSection[0].ToFullString() + $blankSection + ' default: return false; }}'
     $sources = @()
@@ -376,6 +420,29 @@ try {
     $sources += Generated 'FreezeDevolver.cs' $devolver
     $sources += Generated 'StunProduct.cs' $stun
     $sources += Generated 'HealthProduct.cs' $health
+    if ($Suite -eq 'Wolf') {
+        $sources += Generated 'WolfProduct.cs' $wolf
+        $sources += Join-Path $nativeRoot 'AIActorDebuffEffect.cs'
+        $sources += Join-Path $PSScriptRoot 'WolfTests.cs'
+        foreach ($class in @('WolfCompanionAttackBehavior','BehaviorBase','AttackBehaviorBase','BehaviorResult','ContinuousBehaviorResult')) {
+            $sources += Join-Path $nativeRoot ($class + '.cs')
+        }
+        $specMembers = Members (Native 'BehaviorSpeculator') 'BehaviorSpeculator' @(
+            'RegisterBehaviors','StartBehaviors','UpkeepBehaviors','UpdateBehaviors','UpdateBehaviorClass',
+            'EndContinuousBehavior','EndClassSpecificContinuousBehavior','Interrupt','m_behaviors',
+            'm_activeContinuousBehavior','m_classSpecificContinuousBehavior','m_tickTimer','m_attackCooldownTimer')
+        $sources += Generated 'WolfNativeSpeculator.cs' ('using System.Collections; using System.Collections.Generic; using System.Linq; using UnityEngine; public partial class BehaviorSpeculator {' + ($specMembers -join "`n") + '}')
+        $sources += Join-Path $sourceRoot 'EtgMultiplayerEnemyHealth.cs'
+        $sources += Join-Path $sourceRoot 'EtgMultiplayerEnemyHealthWire.cs'
+        $healthMembers = Members (Native 'HealthHaver') 'HealthHaver' @('SetHealthMaximum','GetCurrentHealthPercentage','ForceSetCurrentHealth')
+        $sources += Generated 'WolfNativeHealth.cs' ('using UnityEngine; public partial class HealthHaver {' + ($healthMembers -join "`n") + '}')
+        $result.boundary = 'Complete native WolfCompanionAttackBehavior, BehaviorBase, AttackBehaviorBase and AIActorDebuffEffect; native Speculator Register/Start/Upkeep/UpdateBehaviors/UpdateBehaviorClass/Interrupt/End dispatch, HealthHaver.SetHealthMaximum/GetCurrentHealthPercentage/ForceSetCurrentHealth and GameActor effect lifecycle. Real production Wolf Harmony prefix/transpiler/finalizer, Combat immediate/deferred/retry/ACK/room accounting, Mod admission and EnemyHealth sampling/codec/receiver execute. Resource inputs are leapDistance2, leapTime0.3, leadAmount1, target distance1.5 and debuff identifier effect/duration5/health0.5/speed0.5/AffectsPlayers=false with non-null overhead VFX. Wolf VFX instantiation is a boundary that supplies a distinct sprite-bearing runtime object; positioning/rendering are not validated. ResolveWolfDebuff uses the configured enemy prefab. Target/owner switch uses a synthetic synergy-query callback after the native damage call edge to verify End rereads and does not append the effect to the previous target request; this is not native death callback reentry. Animation completion, clock and dispatch entry are bounded drivers; no full Unity frame scheduler, physics or navigation. Health subtraction and adjusted maximum (unmodified maximum), transport and Unity lifecycle remain boundaries; no game/Unity/Steam execution.'
+    }
+    elseif (Test-Path -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerWolfHits.cs')) {
+        $wolfKind = Members (Product 'EtgMultiplayerWolfHits.cs') 'EtgMultiplayerPlugin' @('EnemyHitWolf')
+        $sources += Generated 'UnusedWolfBoundary.cs' ('using System; using HarmonyLib; public class AIActorDebuffEffect : GameActorEffect {} namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + $wolfKind + ' private void InstallWolfHitHooks(Harmony harmony) {} private bool HoldWolfHit(int id, byte[] packet, PendingEnemyHit pending) { return false; } private static AIActorDebuffEffect ResolveWolfDebuff(Guid guid) { return null; } }}')
+        $result.boundary += ' Wolf hooks and resolution are unexecuted dependency boundaries outside Suite Wolf.'
+    }
     if ($Suite -eq 'HealthFire') {
         $sources += Join-Path $nativeRoot 'GameActorHealthEffect.cs'
         $sources += Join-Path $nativeRoot 'GameActorFireEffect.cs'
@@ -417,6 +484,7 @@ try {
     }
     $sources += Join-Path $sourceRoot 'EtgMultiplayerProjectileWire.cs'
     $wire = Members (Product 'EtgMultiplayerProtocol.cs') 'WireProtocol' @('Revision','CompatibilityRevision','MaxInnerPayload','DatagramBudget','EnvelopeSize')
+    if ($Suite -eq 'Wolf') { $wire += Members (Product 'EtgMultiplayerProtocol.cs') 'WireProtocol' @('Magic') }
     if ($Suite -ne 'Blank') { $sources += Generated 'FreezeWire.cs' ('namespace EtgMultiplayer { public static class WireProtocol {' + ($wire -join "`n") + '}}') }
     foreach ($selection in @(
         @('Projectile','HandleDamageResult','HandleDamage','HandleDelayedDamage'),
@@ -586,7 +654,15 @@ try {
         $sources += Generated 'BlankNativeHealthCaps.cs' ('public partial class HealthHaver {' + ($capFields -join "`n") + '}')
     }
     $sources += Generated 'FreezeSharedBoundary.cs' $boundary
-    $sources += Join-Path $PSScriptRoot 'FreezeHitTests.cs'
+    if ($Suite -eq 'Wolf') {
+        $sharedFixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'FreezeHitTests.cs'))
+        $sharedFixture = Mutate $sharedFixture 'public class AIAnimator : UnityEngine.Object' 'public partial class AIAnimator : Component'
+        $sharedFixture = Mutate $sharedFixture 'public static class BraveUtility' 'public static partial class BraveUtility'
+        $sharedFixture = Mutate $sharedFixture 'public struct Color' 'public partial struct Color'
+        $sharedFixture = Mutate $sharedFixture 'public static T Instantiate<T>(T original) where T : Object { return original; }' 'public static T Instantiate<T>(T original) where T : Object { return WolfVfxBoundary.Instantiate(original); }'
+        $sources += Generated 'WolfSharedFixture.cs' $sharedFixture
+    }
+    else { $sources += Join-Path $PSScriptRoot 'FreezeHitTests.cs' }
     if ($Suite -eq 'Blank') {
         $blank = Product 'EtgMultiplayerBlanks.cs'
         switch ($BlankNegativeControl) {
@@ -700,7 +776,7 @@ if (decision.State == TxnState.Executed)
     $testOutput | Set-Content -LiteralPath (Join-Path $output 'test.log') -Encoding utf8
     $testOutput | Write-Output
     if (-not ($testOutput -match ('^' + $Suite.ToUpperInvariant() + ' checks='))) { throw 'Missing completed fixture summary.' }
-    if ($Suite -in @('Blank','HealthFire') -and ($testOutput -match '^FAIL case ')) { throw 'Unexpected case exception; not negative-control evidence.' }
+    if ($Suite -in @('Blank','HealthFire','Wolf') -and ($testOutput -match '^FAIL case ')) { throw 'Unexpected case exception; not negative-control evidence.' }
     if ($result.negativeControl -ne 'none') {
         if ($result.testExit -ne 1 -or -not ($testOutput -contains $expected)) { throw 'Negative control escaped its intended assertion.' }
         $result.status = 'NEGATIVE_CONTROL_REFUTED'

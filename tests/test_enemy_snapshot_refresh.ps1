@@ -74,9 +74,10 @@ $baseline = $pieces -join "`r`n"
 $extracted = Join-Path $run 'EnemySnapshotMethods.cs'
 [IO.File]::WriteAllText($extracted, $baseline)
 $fixture = Join-Path $PSScriptRoot 'EnemySnapshotRefreshTests.cs'
-$formWire = @((Join-Path $source 'EtgMultiplayerEnemyFormWire.cs'), (Join-Path (Split-Path -Parent $PSScriptRoot) 'src/EtgMultiplayerProjectileWire.cs'))
+$formWire = @((Join-Path $source 'EtgMultiplayerEnemyFormWire.cs'), (Join-Path $source 'EtgMultiplayerProjectileWire.cs'))
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $exe = Join-Path $run 'EnemySnapshotRefreshTests.exe'
+Write-Output 'BOUNDARY: Wolf debuffVfx remains null; no Wolf sampling, resource, effect or icon coverage.'
 & $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture $formWire *> (Join-Path $run 'compile.log')
 if ($LASTEXITCODE -ne 0) { throw "Snapshot compilation failed: $run" }
 & $exe | Tee-Object -FilePath (Join-Path $run 'result.log')

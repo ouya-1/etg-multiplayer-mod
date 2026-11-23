@@ -70,7 +70,7 @@ try {
     Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
     $combat = Product 'EtgMultiplayerCombat.cs'
     $devolver = Product 'EtgMultiplayerDevolver.cs'
-    $result.boundary += ' Freeze, stun, health/fire and explosion-freeze hit dependencies and installers are non-applicable stubs; healthEffectDamageSlot stays null. Health/Fire types preserve native inheritance for scope eligibility only, and BehaviorSpeculator.Stun(float,bool) is a signature-only boundary. No freeze/stun/health/fire authority, DOT ownership, kind-3 through kind-7 action or 0x2C-0x2F packet coverage.'
+    $result.boundary += ' Freeze, stun, health/fire, explosion-freeze and Wolf hit dependencies and installers are non-applicable stubs; healthEffectDamageSlot stays null. Health/Fire types preserve native inheritance for scope eligibility only, and BehaviorSpeculator.Stun(float,bool) is a signature-only boundary. No freeze/stun/health/fire/Wolf authority, DOT ownership, kind-3 through kind-8 action or 0x2C-0x33 packet coverage.'
     $expected = ''
     switch ($NegativeControl) {
         'missing-install' {
@@ -88,7 +88,7 @@ try {
             $expected = 'FAIL first request carries selected native target'
         }
         'early-send' {
-            $combat = Mutate $combat 'if (!HoldPlayerExplosionHit(id, packet, pending) && !HoldDevolverHit(id, packet, pending))' '{ HoldPlayerExplosionHit(id, packet, pending); HoldDevolverHit(id, packet, pending); }'
+            $combat = Mutate $combat "if (!HoldPlayerExplosionHit(id, packet, pending) && !HoldWolfHit(id, packet, pending)`n                && !HoldDevolverHit(id, packet, pending))" '{ HoldPlayerExplosionHit(id, packet, pending); HoldWolfHit(id, packet, pending); HoldDevolverHit(id, packet, pending); }'
             $expected = 'FAIL first send follows complete native callback list'
         }
         'missing-deferred' {
@@ -105,7 +105,7 @@ try {
             $expected = 'FAIL ACK retains direct damage and pre-erasure remaining'
         }
         'fake-zero-damage' {
-            $combat = Mutate $combat 'if (damage > 0f || (!nativeDevolver && !nativeFreeze && !explosionFreeze)) ApplyRemoteEnemyDamage' 'ApplyRemoteEnemyDamage'
+            $combat = Mutate $combat 'if (damage > 0f || (!nativeDevolver && !nativeFreeze && !explosionFreeze && !nativeWolf)) ApplyRemoteEnemyDamage' 'ApplyRemoteEnemyDamage'
             $expected = 'FAIL zero damage effect makes no direct ApplyDamage call'
         }
         'missing-finalizer' {

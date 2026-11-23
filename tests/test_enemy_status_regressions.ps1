@@ -1,6 +1,7 @@
 #requires -Version 7.0
 param([Parameter(Mandatory)][string]$OutputDirectory, [string]$BaselineRevision = '', [switch]$AllocationChecks,
-    [switch]$IndependentFlashChecks, [string]$NativeRoot = '')
+    [switch]$IndependentFlashChecks, [string]$NativeRoot = '',
+    [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'))
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $run = [IO.Path]::GetFullPath($OutputDirectory)
@@ -14,7 +15,7 @@ function Read-Product([string]$name) {
         if ($LASTEXITCODE -ne 0) { throw "BASELINE_READ_FAILED: $name" }
         return $content -join "`n"
     }
-    [IO.File]::ReadAllText((Join-Path $project ('src/' + $name)))
+    [IO.File]::ReadAllText((Join-Path $SourceDirectory $name))
 }
 $status = Read-Product 'EtgMultiplayerEnemyStatus.cs'
 $visual = Read-Product 'EtgMultiplayerEnemyVisuals.cs'
@@ -94,7 +95,8 @@ if ($IndependentFlashChecks) {
     $fixturePath = Join-Path $run 'NativeRegistrationFixture.cs'
     [IO.File]::WriteAllText($fixturePath, $fixture, [Text.UTF8Encoding]::new($false))
 }
-& $compiler -nologo -noconfig -r:System.Core.dll -utf8output -codepage:65001 -langversion:5 "-main:$entry" "-out:$executable" $slice $fixturePath (Join-Path $PSScriptRoot 'EnemyStatusRegressions.cs') (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') @extraSources 2>&1 | Tee-Object -FilePath (Join-Path $run 'compile.log')
+Write-Output 'BOUNDARY: Active effect lists remain empty; Wolf resource access throws. No Wolf status coverage.'
+& $compiler -nologo -noconfig -r:System.Core.dll -utf8output -codepage:65001 -langversion:5 "-main:$entry" "-out:$executable" $slice $fixturePath (Join-Path $PSScriptRoot 'EnemyStatusRegressions.cs') (Join-Path $SourceDirectory 'EtgMultiplayerProjectileWire.cs') @extraSources 2>&1 | Tee-Object -FilePath (Join-Path $run 'compile.log')
 if ($LASTEXITCODE -ne 0) { throw 'STATUS1288_COMPILE_FAILED' }
 & $executable 2>&1 | Tee-Object -FilePath (Join-Path $run 'result.log')
 $testExit = $LASTEXITCODE

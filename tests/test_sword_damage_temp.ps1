@@ -174,7 +174,7 @@ try {
         $sources += Join-Path $PSScriptRoot 'NonDevolverCombatStubs.cs'
         $sources += Join-Path $PSScriptRoot 'NonFreezeHitStubs.cs'
         $sources += Join-Path $PSScriptRoot 'NonExplosionFreezeStubs.cs'
-        $result.boundary += ' Devolver, freeze and explosion-freeze hit dependencies are non-applicable stubs; complete-packet-shape retains ordinary 32-byte 0x04 and excludes extended explosion-freeze, Devolver flags 0x28-0x2B and freeze flags 0x2C-0x2F; no status authority coverage.'
+        $result.boundary += ' Devolver, freeze, explosion-freeze and Wolf hit dependencies are non-applicable stubs; complete-packet-shape retains ordinary 32-byte 0x04 and excludes extended explosion-freeze, Devolver flags 0x28-0x2B, freeze flags 0x2C-0x2F and Wolf flags 0x30-0x33; no status or Wolf authority coverage.'
     }
     $sources += Generated 'CombatMembers.cs' ('using System; using System.Collections.Generic; using System.Globalization; using UnityEngine;' +
         'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($pieces -join "`n") + '} }') 'Verbatim product members'

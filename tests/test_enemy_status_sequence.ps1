@@ -1,12 +1,13 @@
 #requires -Version 7.0
-param([Parameter(Mandatory)][string]$OutputDirectory)
+param([Parameter(Mandatory)][string]$OutputDirectory, [string]$SourceDirectory = '')
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
+if (-not $SourceDirectory) { $SourceDirectory = Join-Path $project 'src' }
 if (-not [IO.Path]::IsPathFullyQualified($OutputDirectory)) { throw 'OUTPUT_MUST_BE_ABSOLUTE' }
 $run = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $run) { throw 'OUTPUT_NOT_FRESH' }
 $null = New-Item -ItemType Directory -Path $run
-$source = Join-Path $project 'src\EtgMultiplayerEnemyStatus.cs'
+$source = Join-Path $SourceDirectory 'EtgMultiplayerEnemyStatus.cs'
 $body = [IO.File]::ReadAllText($source)
 $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using System.Collections.Generic; using EtgMultiplayer; public partial class EtgMultiplayerPlugin {')
@@ -29,7 +30,7 @@ foreach ($name in @('MsgEnemyStatus', 'EnemyStatusRecordSize', 'EnemyStatusSendI
 }
 $pieces.Add('private static bool AcceptsStatusShape(byte[] data) { return ValidEnemyStatusPacket(data); }')
 $pieces.Add('}')
-$protocol = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerProtocol.cs'))
+$protocol = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerProtocol.cs'))
 $constants = @()
 foreach ($name in @('EnvelopeSize', 'DatagramBudget', 'MaxInnerPayload', 'Magic')) {
     $match = [regex]::Matches($protocol, '(?m)^        public const \w+ ' + $name + ' = [^;]+;')
@@ -43,7 +44,8 @@ $extracted = Join-Path $run 'EnemyStatusMethods.cs'
 $fixture = Join-Path $PSScriptRoot 'EnemyStatusSequenceTests.cs'
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $exe = Join-Path $run 'EnemyStatusTests.exe'
-& $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs')
+Write-Output 'BOUNDARY: Wolf debuffVfx remains null; no Wolf sampling, resource, effect or icon coverage.'
+& $csc -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted $fixture (Join-Path $SourceDirectory 'EtgMultiplayerProjectileWire.cs')
 if ($LASTEXITCODE -ne 0) { throw "Sequence compilation failed: $run" }
 & $exe | Tee-Object -FilePath (Join-Path $run 'result.log')
 if ($LASTEXITCODE -ne 0) { throw "Sequence regression failed: $run" }
@@ -63,7 +65,7 @@ foreach ($mutation in $mutations) {
     $mutated = Join-Path $run ($mutation.Name + '.cs')
     [IO.File]::WriteAllText($mutated, $baseline.Replace($mutation.Old, $mutation.New))
     $mutantExe = Join-Path $run ($mutation.Name + '.exe')
-    & $csc -nologo -codepage:65001 -langversion:5 "-out:$mutantExe" $mutated $fixture (Join-Path $project 'src/EtgMultiplayerProjectileWire.cs') *> (Join-Path $run ($mutation.Name + '-compile.log'))
+    & $csc -nologo -codepage:65001 -langversion:5 "-out:$mutantExe" $mutated $fixture (Join-Path $SourceDirectory 'EtgMultiplayerProjectileWire.cs') *> (Join-Path $run ($mutation.Name + '-compile.log'))
     if ($LASTEXITCODE -ne 0) { throw "Mutation must compile: $($mutation.Name)" }
     $output = & $mutantExe
     $code = $LASTEXITCODE

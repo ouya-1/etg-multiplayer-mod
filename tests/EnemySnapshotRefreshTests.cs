@@ -34,6 +34,7 @@ public sealed class Transform { public Vector3 position; }
 public sealed class Sprite : tk2dBaseSprite { public Vector2 WorldTopCenter; }
 public sealed class Renderer { public bool enabled; public Material material = new Material(), sharedMaterial = new Material(); }
 public class tk2dBaseSprite {
+    public Transform transform = new Transform();
     public Renderer renderer = new Renderer();
     public bool usesOverrideMaterial;
     public Color color;
@@ -110,6 +111,7 @@ public partial class EtgMultiplayerPlugin {
     private sealed class EnemyState { public AIActor actor; public string guid; public bool displacerImage; }
     private sealed class EnemyStatusVfx {
         public GameObject stunVfx;
+        public tk2dBaseSprite debuffVfx = null;
         public readonly List<GameObject> objects = new List<GameObject>();
         public readonly List<string> identifiers = new List<string>();
     }

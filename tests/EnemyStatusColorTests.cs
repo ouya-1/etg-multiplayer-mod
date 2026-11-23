@@ -36,8 +36,16 @@ public sealed class HealthHaver { public readonly List<tk2dBaseSprite> bodySprit
 public sealed class PixelCollider { }
 public sealed class SpeculativeRigidbody { public readonly List<PixelCollider> PixelColliders = new List<PixelCollider>(); }
 public sealed class tk2dSpriteAnimator { }
-public class GameActor { public List<string> m_overrideColorSources=new List<string>(); public UnityEngine.Color CurrentOverrideColor=new UnityEngine.Color(1,1,1,0); }
-public sealed class GameActorFireEffect { }
+public class GameActor {
+    public List<string> m_overrideColorSources=new List<string>();
+    public UnityEngine.Color CurrentOverrideColor=new UnityEngine.Color(1,1,1,0);
+    private readonly List<GameActorEffect> m_activeEffects = new List<GameActorEffect>();
+    private readonly List<RuntimeGameActorEffectData> m_activeEffectData = new List<RuntimeGameActorEffectData>();
+}
+public class GameActorEffect { public object OverheadVFX; }
+public sealed class GameActorFireEffect : GameActorEffect { }
+public sealed class AIActorDebuffEffect : GameActorEffect { }
+public sealed class RuntimeGameActorEffectData { public tk2dBaseSprite instanceOverheadVFX; }
 public sealed class BehaviorSpeculator { public tk2dSpriteAnimator m_extantStunVFX; }
 public sealed class AIActor : GameActor
 {
@@ -53,6 +61,8 @@ namespace EtgMultiplayer
     internal static class EnemyDeathProfiles { public const byte StatusPoisoned=1,StatusBurning=2,StatusFrozen=4; }
     public partial class EtgMultiplayerPlugin
     {
+        private static AIActorDebuffEffect WolfDebuffVisualEffect()
+        { throw new NotSupportedException("Wolf effects are outside the color regression fixture."); }
         private sealed class EnemyState { public AIActor actor; }
         private readonly Dictionary<int,EnemyState> enemyStates=new Dictionary<int,EnemyState>();
         private readonly Dictionary<int,EnemyFlashState> enemyFlashByEntity=new Dictionary<int,EnemyFlashState>();

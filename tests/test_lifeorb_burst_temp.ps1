@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)][string]$Out,
     [ValidateSet('Current', 'Baseline')][string]$Control = 'Current',
     [switch]$CompileOnly,
+    [switch]$WolfAckOnly,
     [string]$BaselineRevision = 'f34f914b',
     [string]$NativeRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled',
     [string]$CoreDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/BepInEx/core',
@@ -12,6 +13,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
+if ($WolfAckOnly -and $Control -ne 'Current') { throw 'Wolf ACK cases require Current source.' }
 $project = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 if (-not [IO.Path]::IsPathFullyQualified($Out)) { throw 'Out must be absolute.' }
@@ -88,12 +90,19 @@ $baselineExpectedFailures = @(
 # In the pre-fix baseline the native no-soul guard still exists, so this case
 # must pass there; keep the full 23-case expectation explicit.
 $baselineExpectedPasses = @('native-reload-no-soul-no-burst')
+if ($Control -eq 'Current') {
+    $wolfCases = @(foreach ($flags in 0x30..0x33) {
+        foreach ($fatal in @($false, $true)) { 'wolf-pending-ack-' + $flags.ToString('X2') + '-fatal-' + $fatal }
+    })
+    $cases = if ($WolfAckOnly) { $wolfCases } else { $cases + $wolfCases }
+}
 $result = [ordered]@{
     issue = 1138; status = 'INCOMPLETE'; control = $Control; sourceHead = $null
     baselineRevision = $BaselineRevision; outputDirectory = $Out
     sourceMode = $(if ($Control -eq 'Baseline') { 'TRUE_BASELINE_GIT_SHOW' } else { 'CURRENT_WORKTREE_FILES' })
     nativeUnity = $false; window = 'NOT_USED'; compileSuccess = $false; testExit = $null
     compileOnly = [bool]$CompileOnly
+    wolfAckOnly = [bool]$WolfAckOnly
     commands = @(); cases = $cases; failures = @(); errors = @(); cleanup = 'NOT_ATTEMPTED'
 }
 function Generated([string]$Name, [string]$Text) {
@@ -184,6 +193,7 @@ try {
         $productFiles['EtgMultiplayerCombat.cs'] += 'applyingEffectAttributionSlot'
         $productFiles['EtgMultiplayerSwordDamage.cs'] = @('EnemyHitNativePlayerSword')
         $productFiles['EtgMultiplayerRollDamage.cs'] = @('EnemyHitNativePlayerRoll', 'EnemyHitNativePlayerFrozenRoll')
+        $productFiles['EtgMultiplayerPlayerExplosionDamage.cs'] = @('EnemyHitNativePlayerExplosion')
         foreach ($file in $productFiles.Keys) {
             $text = Product $file
             $memberText = Members $text "src/$file" 'EtgMultiplayerPlugin' $productFiles[$file]
@@ -206,7 +216,7 @@ try {
         $sources += Join-Path $PSScriptRoot 'NonDevolverCombatStubs.cs'
         $sources += Join-Path $PSScriptRoot 'NonFreezeHitStubs.cs'
         $sources += Join-Path $PSScriptRoot 'NonExplosionFreezeStubs.cs'
-        $result.boundary += ' Devolver and freeze hit dependencies are non-applicable stubs; no Devolver or freeze authority coverage.'
+        $result.boundary += ' Devolver, freeze and Wolf hit dependencies are non-applicable stubs; EnemyHitWolf, HoldWolfHit and InstallWolfHitHooks come from NonFreezeHitStubs. EnemyHitNativePlayerExplosion is extracted only for QueueEnemyHit compilation. Wolf ACK cases change only the flags byte of a real ordinary pending request, then execute the actual LifeOrbHitAckPrefix, ConfirmLifeOrbHit, BuildHitAck, HandleEnemyHitAck and native LifeOrb handler. Envelope and Unity boundaries remain fixtures. No Wolf producer, damage, debuff, packet admission or source mapping coverage.'
     }
     $sources += Generated 'ProductMembers.cs' ('using System; using System.Collections.Generic;' +
         'using System.Globalization; using System.Reflection; using System.Reflection.Emit;' +
@@ -260,6 +270,7 @@ try {
     else {
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $exe; $start.WorkingDirectory = $Out
+    if ($WolfAckOnly) { $start.Arguments = "--wolf-ack-only" }
     $start.UseShellExecute = $false; $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
     $start.StandardOutputEncoding = [Text.Encoding]::UTF8

@@ -157,6 +157,8 @@ namespace HarmonyLib
 public static class BraveExtensions
 {
     public static Vector2 XY(this Vector3 value) { return new Vector2(value.x, value.y); }
+    public static Vector3 Quantize(this Vector3 value, float step)
+    { return new Vector3((float)Math.Round(value.x / step) * step, (float)Math.Round(value.y / step) * step, (float)Math.Round(value.z / step) * step); }
     public static Vector2 Quantize(this Vector2 value, float step)
     { return new Vector2((float)Math.Round(value.x / step) * step, (float)Math.Round(value.y / step) * step); }
     public static Vector3 ToVector3ZUp(this Vector2 value, float depth = 0) { return new Vector3(value.x, value.y, depth); }
@@ -186,6 +188,8 @@ public static class BraveTime { public static float DeltaTime = 1f / 60f; }
 public sealed class tk2dSpriteAnimator : Component { public tk2dSpriteAnimator(GameObject owner) { gameObject = owner; } }
 public class GameActor : Component
 {
+    protected readonly List<GameActorEffect> m_activeEffects = new List<GameActorEffect>();
+    protected readonly List<RuntimeGameActorEffectData> m_activeEffectData = new List<RuntimeGameActorEffectData>();
     private readonly List<string> m_overrideColorSources = new List<string>();
     private readonly Dictionary<string, Color> colors = new Dictionary<string, Color>();
     public tk2dBaseSprite sprite;
@@ -283,6 +287,9 @@ public static class PickupObjectDatabase
     public static object GetById(int id) { throw new InvalidOperationException("Green-fire resource is outside the stun fixture"); }
 }
 public class GameActorEffect { public string effectIdentifier; public GameObject OverheadVFX; public bool PlaysVFXOnActor; }
+public sealed partial class RuntimeGameActorEffectData { public tk2dBaseSprite instanceOverheadVFX; }
+public sealed class AIActorDebuffEffect : GameActorEffect { }
+public sealed class CompanionItem { public string CompanionGuid; }
 public sealed class GameActorFireEffect : GameActorEffect { public float flameNumPerSquareUnit = 1; public bool IsGreenFire; }
 public sealed class GoopDefinition { public GameActorEffect fireEffect, HealthModifierEffect, SpeedModifierEffect, CharmModifierEffect, CheeseModifierEffect; }
 public sealed class GameOptions
@@ -312,6 +319,10 @@ namespace EtgMultiplayer
     public static class CompanionAdmission { public const byte DeathFlagsSilentRetire = 0x10, DeathFlagsDisplacerImage = 0x08; }
     public partial class EtgMultiplayerPlugin
     {
+#if !WOLF_STATUS_FIXTURE
+        private static AIActorDebuffEffect ResolveWolfDebuff(Guid guid)
+        { throw new InvalidOperationException("Wolf resource is outside the stun fixture"); }
+#endif
         public static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, hosting, HasManualPeer;
         private sealed class EnemyState { public AIActor actor; public string guid = "gun-nut"; public Vector3 net; public float lastPacket = -99; public ushort wireId; public bool displacerImage; }

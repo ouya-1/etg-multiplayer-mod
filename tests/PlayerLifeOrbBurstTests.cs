@@ -20,7 +20,7 @@ public static partial class PlayerLifeOrbBurstTests
         BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
 
     private static int cases, failures, errors;
-    public static int Main()
+    public static int Main(string[] args)
     {
 #if LIFEORB_BURST_1138
         try
@@ -37,7 +37,8 @@ public static partial class PlayerLifeOrbBurstTests
             Console.WriteLine("ERROR harness :: " + error.GetType().Name + ": " + error.Message);
         }
 #endif
-        RunCases();
+        if (Array.IndexOf(args, "--wolf-ack-only") >= 0) SectionWolfAck();
+        else RunCases();
         Console.WriteLine("LIFEORB_BURST cases=" + cases + " failures=" + failures
             + " errors=" + errors + " nativeUnity=false");
         return errors > 0 ? 2 : failures > 0 ? 1 : 0;
@@ -212,6 +213,50 @@ public static partial class PlayerLifeOrbBurstTests
         SectionProcessEnemy();
         SectionAck();
         SectionInstaller();
+        SectionWolfAck();
+    }
+
+    private static void SectionWolfAck()
+    {
+#if LIFEORB_BURST_1138
+        foreach (byte flags in new byte[] { 0x30, 0x31, 0x32, 0x33 })
+        foreach (bool fatal in new[] { false, true })
+        {
+            string name = "wolf-pending-ack-" + flags.ToString("X2") + "-fatal-" + fatal;
+            Case(name, delegate {
+                EtgMultiplayerPlugin plugin = Plugin();
+                RoomHandler room = new RoomHandler();
+                World(room, 0, 0, 128, 128);
+                PlayerController player = LocalPlayer(room, new Vector2(5.5f, 5.5f));
+                AIActor actor = Enemy(38, new Vector2(8f, 5.5f), replica: true);
+                Register(plugin, 38, actor, 4);
+                LifeOrbGunModifier modifier = Attach(player.CurrentGun);
+                uint sequence = plugin.FixtureOrdinaryPendingHit(actor, 5f);
+                var pending = (System.Collections.IDictionary)Get(plugin, "pendingEnemyHits");
+                byte[] packet = (byte[])Get(pending[sequence], "packet");
+                Require(packet.Length == WireProtocol.EnvelopeSize + 32
+                    && packet[WireProtocol.EnvelopeSize + 6] == 0
+                    && BitConverter.ToSingle(packet, WireProtocol.EnvelopeSize + 16) == 5f,
+                    "ordinary producer did not create expected pending request");
+                packet[WireProtocol.EnvelopeSize + 6] = flags;
+                byte[] ack = HitAck(plugin, sequence, 38, 5f, fatal ? 0f : 95f);
+                plugin.FixtureApplyAckPrefix(ack);
+                bool suppressed = plugin.FixturePendingFlags(sequence) == flags
+                    && plugin.FixturePendingCount() == 1 && plugin.FixtureDelivered() == 0
+                    && plugin.FixtureDedup() == 0
+                    && (float)Get(modifier, "m_totalDamageDealtToLastTarget") == 0f
+                    && (float)Get(modifier, "m_storedSoulDamage") == 0f;
+                bool dispatched = plugin.FixtureDispatchAck(ack) && plugin.FixturePendingCount() == 0;
+                plugin.FixtureApplyAckPrefix(ack);
+                bool duplicateIgnored = plugin.FixtureDelivered() == 0 && plugin.FixtureDedup() == 0;
+                uint ordinary = plugin.FixtureOrdinaryPendingHit(actor, 7f);
+                plugin.FixtureApplyAckPrefix(HitAck(plugin, ordinary, 38, 7f, 0f));
+                Check(suppressed && dispatched && duplicateIgnored && ordinary != sequence
+                    && plugin.FixtureDelivered() == 1
+                    && (float)Get(modifier, "m_storedSoulDamage") == 7f, name);
+            });
+        }
+#endif
     }
 
     // ---- native HandleReloadPressed (through the real transpiler) ------------

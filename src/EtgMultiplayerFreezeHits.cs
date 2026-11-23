@@ -147,7 +147,7 @@ namespace EtgMultiplayer
                 FreezeHitAction action = hit.effects[index];
                 int offset = 32 + index * 20;
                 packet[offset] = action.kind;
-                if (action.kind == 0) Array.Copy(action.target.ToByteArray(), 0, packet, offset + 4, 16);
+                if (action.kind == 0 || action.kind == 8) Array.Copy(action.target.ToByteArray(), 0, packet, offset + 4, 16);
                 else if (action.kind == 3)
                 {
                     packet[offset + 1] = action.stunFlags;
@@ -198,13 +198,14 @@ namespace EtgMultiplayer
         private static FreezeHitAction[] ReadFreezeHitActions(byte[] packet)
         {
             int kind = packet[6] & 0xFC;
-            if (kind != EnemyHitFreeze && (kind != EnemyHitNativePlayerExplosion || packet.Length != 52)) return null;
+            if (kind != EnemyHitFreeze && kind != EnemyHitWolf
+                && (kind != EnemyHitNativePlayerExplosion || packet.Length != 52)) return null;
             FreezeHitAction[] actions = new FreezeHitAction[(packet.Length - 32) / 20];
             for (int index = 0; index < actions.Length; index++)
             {
                 int offset = 32 + index * 20;
                 FreezeHitAction action = new FreezeHitAction { kind = packet[offset] };
-                if (action.kind == 0)
+                if (action.kind == 0 || action.kind == 8)
                 {
                     byte[] guid = new byte[16];
                     Array.Copy(packet, offset + 4, guid, 0, 16);
@@ -234,7 +235,13 @@ namespace EtgMultiplayer
             bool survivedDirectHit = !actor.healthHaver.IsDead;
             foreach (FreezeHitAction action in actions)
             {
-                if (action.kind == 0)
+                if (action.kind == 8)
+                {
+                    AIActorDebuffEffect effect = ResolveWolfDebuff(action.target);
+                    if (effect != null) actor.ApplyEffect(effect);
+                    else LogBoth("Wolf debuff resource unresolved: " + action.target);
+                }
+                else if (action.kind == 0)
                 {
                     if (actor.healthHaver.IsDead) continue;
                     AIActor target = EnemyDatabase.GetOrLoadByGuid(action.target.ToString("N"));

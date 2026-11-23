@@ -322,6 +322,7 @@ namespace EtgMultiplayer
             InstallPunchoutStarHooks(harmony);
             InstallRollDamageHooks(harmony);
             InstallDevolverHooks(harmony);
+            InstallWolfHitHooks(harmony);
         }
 
         public static bool NetworkDamagePrefix(HealthHaver __instance, float damage, Vector2 direction,
@@ -509,7 +510,7 @@ namespace EtgMultiplayer
         {
             if (pendingEnemyHits.Count >= 512 || !IsFinite(damage) || damage < 0f
                 || (damage == 0f && nativePlayerDamageFlags != EnemyHitDevolver && nativePlayerDamageFlags != EnemyHitFreeze
-                    && nativePlayerDamageFlags != EnemyHitNativePlayerExplosion)
+                    && nativePlayerDamageFlags != EnemyHitNativePlayerExplosion && nativePlayerDamageFlags != EnemyHitWolf)
                 || !IsFinite(direction.x) || !IsFinite(direction.y)) return;
             uint sequence = ++nextHitSequence;
             if (sequence == 0) sequence = ++nextHitSequence;
@@ -541,7 +542,8 @@ namespace EtgMultiplayer
             pending.expires = Time.unscaledTime + 4f;
             pending.punchoutController = nativePlayerDamageFlags == 0 ? punchoutDamageController : null;
             pendingEnemyHits[sequence] = pending;
-            if (!HoldPlayerExplosionHit(id, packet, pending) && !HoldDevolverHit(id, packet, pending))
+            if (!HoldPlayerExplosionHit(id, packet, pending) && !HoldWolfHit(id, packet, pending)
+                && !HoldDevolverHit(id, packet, pending))
                 SendTo(pending.packet, manualPeer);
             enemyHitsReported++;
         }
@@ -560,6 +562,7 @@ namespace EtgMultiplayer
             DamageCategory category = (DamageCategory)packet[7];
             bool nativeDevolver = (packet[6] & 0xFC) == EnemyHitDevolver;
             bool nativeFreeze = (packet[6] & 0xFC) == EnemyHitFreeze;
+            bool nativeWolf = (packet[6] & 0xFC) == EnemyHitWolf;
             bool nativePlayerExplosion = (packet[6] & 0xFC) == EnemyHitNativePlayerExplosion;
             bool nativePlayerChainLightning = (packet[6] & 0xFC) == EnemyHitNativePlayerChainLightning;
             bool nativePlayerLifeOrbBurst = (packet[6] & 0xFC) == EnemyHitNativePlayerLifeOrbBurst;
@@ -569,7 +572,7 @@ namespace EtgMultiplayer
             float swordForce = nativePlayerSword ? BitConverter.ToSingle(packet, 32) : 0f;
             bool explosionFreeze = nativePlayerExplosion && packet.Length == 52;
             if (sequence == 0 || !IsFinite(damage) || damage < 0f
-                || (damage == 0f && !nativeDevolver && !nativeFreeze && !explosionFreeze) || damage > 1000000f
+                || (damage == 0f && !nativeDevolver && !nativeFreeze && !explosionFreeze && !nativeWolf) || damage > 1000000f
                 || !IsFinite(direction.x) || !IsFinite(direction.y)
                 || !IsFinite(swordForce)
                 || !Enum.IsDefined(typeof(DamageCategory), category)) return;
@@ -605,12 +608,12 @@ namespace EtgMultiplayer
             hostHitRequestsReceived++;
             EnemyState enemy;
             if (enemyStates.TryGetValue(id, out enemy) && enemy.actor != null && enemy.floor == hostFloorCounter
-                && enemy.actor.healthHaver != null && !enemy.actor.healthHaver.IsDead
-                && (nativePlayerInstantEffect || nativePlayerKnife ? enemy.actor.IsNormalEnemy
+                && enemy.actor.healthHaver != null && (nativeWolf || !enemy.actor.healthHaver.IsDead)
+                && (nativeWolf || (nativePlayerInstantEffect || nativePlayerKnife ? enemy.actor.IsNormalEnemy
                     : nativePlayerLifeOrbBurst ? enemy.actor.IsNormalEnemy && !enemy.actor.IsGone
                     : nativePlayerExplosion || nativePlayerChainLightning ? enemy.actor.HasBeenEngaged
                     : !enemy.actor.IsGone && enemy.actor.specRigidbody != null && enemy.actor.specRigidbody.enabled
-                        && enemy.actor.specRigidbody.CollideWithOthers))
+                        && enemy.actor.specRigidbody.CollideWithOthers)))
             {
                 PixelCollider collider = null;
                 ushort colliderIndex = BitConverter.ToUInt16(packet, 10);
@@ -673,7 +676,7 @@ namespace EtgMultiplayer
                 long inlineApplyStart = profileClock.ElapsedTicks;
                 try
                 {
-                    if (damage > 0f || (!nativeDevolver && !nativeFreeze && !explosionFreeze)) ApplyRemoteEnemyDamage(health, damage, direction, nativePlayerExplosion
+                    if (damage > 0f || (!nativeDevolver && !nativeFreeze && !explosionFreeze && !nativeWolf)) ApplyRemoteEnemyDamage(health, damage, direction, nativePlayerExplosion
                         ? StringTableManager.GetEnemiesString("#EXPLOSION")
                         : nativePlayerChainLightning ? "Chain Lightning"
                             : nativePlayerInstantEffect ? "projectile"
@@ -768,15 +771,16 @@ namespace EtgMultiplayer
                 bool nativePlayerChainLightning = (hit.flags & 0xFC) == EnemyHitNativePlayerChainLightning;
                 bool nativePlayerLifeOrbBurst = (hit.flags & 0xFC) == EnemyHitNativePlayerLifeOrbBurst;
                 bool nativePlayerInstantEffect = (hit.flags & 0xFC) == EnemyHitNativePlayerInstantEffect;
+                bool nativeWolf = (hit.flags & 0xFC) == EnemyHitWolf;
                 bool nativePlayerKnife = (hit.flags & EnemyHitNativePlayerKnife) != 0;
                 if (enemyStates.TryGetValue(hit.id, out enemy) && enemy.actor != null
                     && enemy.floor == hostFloorCounter && enemy.actor.healthHaver != null
-                    && !enemy.actor.healthHaver.IsDead
-                    && (nativePlayerInstantEffect || nativePlayerKnife ? enemy.actor.IsNormalEnemy
+                    && (nativeWolf || !enemy.actor.healthHaver.IsDead)
+                    && (nativeWolf || (nativePlayerInstantEffect || nativePlayerKnife ? enemy.actor.IsNormalEnemy
                         : nativePlayerLifeOrbBurst ? enemy.actor.IsNormalEnemy && !enemy.actor.IsGone
                         : nativePlayerExplosion || nativePlayerChainLightning ? enemy.actor.HasBeenEngaged
                         : !enemy.actor.IsGone && enemy.actor.specRigidbody != null && enemy.actor.specRigidbody.enabled
-                            && enemy.actor.specRigidbody.CollideWithOthers))
+                            && enemy.actor.specRigidbody.CollideWithOthers)))
                 {
                     PixelCollider collider = null;
                     SpeculativeRigidbody body = enemy.actor.specRigidbody;

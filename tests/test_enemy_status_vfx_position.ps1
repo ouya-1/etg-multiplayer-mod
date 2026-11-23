@@ -74,6 +74,7 @@ $source = Join-Path $run 'EnemyStatusVfxPositionProduct.cs'
 [IO.File]::WriteAllText($source, ($pieces -join "`n"), [Text.UTF8Encoding]::new($false))
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $executable = Join-Path $run 'EnemyStatusVfxPositionTests.exe'
+Write-Output 'BOUNDARY: Active effect lists remain empty; Wolf resource access throws. No Wolf status coverage.'
 & $compiler -nologo -noconfig -utf8output -codepage:65001 -langversion:5 "-out:$executable" $source (Join-Path $PSScriptRoot 'EnemyStatusVfxPairingTests.cs') (Join-Path $SourceDirectory 'EtgMultiplayerProjectileWire.cs') 2>&1 |
     Tee-Object -FilePath (Join-Path $run 'compile.log')
 if ($LASTEXITCODE -ne 0) { throw 'STATUS_VFX_POSITION_COMPILE_FAILED' }

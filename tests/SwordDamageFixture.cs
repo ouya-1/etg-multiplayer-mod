@@ -209,6 +209,7 @@ namespace EtgMultiplayer
                     if (length >= 7) packet[6] = (byte)flags;
 #if NON_AUTHORITY_HIT_PROTOCOLS
                     if (length >= 7 && ((flags & 0xFC) == EnemyHitDevolver || (flags & 0xFC) == EnemyHitFreeze
+                        || (flags & 0xFC) == EnemyHitWolf
                         || ((flags & 0xFC) == EnemyHitNativePlayerExplosion && length > 32))) continue;
 #endif
                     bool valid = IsCompletePacket(packet);
