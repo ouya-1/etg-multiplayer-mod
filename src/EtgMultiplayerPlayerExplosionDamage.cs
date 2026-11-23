@@ -173,6 +173,18 @@ namespace EtgMultiplayer
                 && !plugin.BeforeEnemyDamage(health, damage, direction, sourceName, damageTypes, damageCategory,
                     ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps,
                     EnemyHitNativePlayerExplosion, ref observation)) return;
+            if (plugin != null && plugin.hosting && plugin.PlayerExplosionSourceCurrent(activePlayerExplosionSource))
+            {
+                int previous = plugin.applyingEffectAttributionSlot;
+                plugin.applyingEffectAttributionSlot = 0;
+                try
+                {
+                    health.ApplyDamage(damage, direction, sourceName, damageTypes, damageCategory,
+                        ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps);
+                }
+                finally { plugin.applyingEffectAttributionSlot = previous; }
+                return;
+            }
             health.ApplyDamage(damage, direction, sourceName, damageTypes, damageCategory,
                 ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps);
         }
