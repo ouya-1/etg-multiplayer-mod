@@ -105,7 +105,7 @@ try {
             $expected = 'FAIL ACK retains direct damage and pre-erasure remaining'
         }
         'fake-zero-damage' {
-            $combat = Mutate $combat 'if (damage > 0f || (!nativeDevolver && !nativeFreeze && !explosionFreeze)) ApplyRemoteEnemyDamage' 'ApplyRemoteEnemyDamage'
+            $combat = Mutate $combat 'if (damage > 0f || (!nativeDevolver && !nativeFreeze && !explosionFreeze && !nativeWolf)) ApplyRemoteEnemyDamage' 'ApplyRemoteEnemyDamage'
             $expected = 'FAIL zero damage effect makes no direct ApplyDamage call'
         }
         'missing-finalizer' {
