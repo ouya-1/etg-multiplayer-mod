@@ -2,7 +2,6 @@
 using System.Collections.Generic;
 using System.Net;
 using System.Reflection;
-using System.Reflection.Emit;
 using HarmonyLib;
 using UnityEngine;
 
@@ -383,8 +382,6 @@ namespace EtgMultiplayer
         private void InstallBlankHooks(Harmony harmony)
         {
             MethodInfo additional = AccessTools.Method(typeof(SilencerInstance), "ProcessBlankModificationItemAdditionalEffects");
-            harmony.Patch(additional,
-                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankAdditionalEffectsTranspiler"));
             blankAdditionalEffects = (Action<SilencerInstance, BlankModificationItem, Vector2, PlayerController>)Delegate.CreateDelegate(
                 typeof(Action<SilencerInstance, BlankModificationItem, Vector2, PlayerController>), additional);
             harmony.Patch(AccessTools.Method(typeof(SilencerInstance), "TriggerSilencer"),
@@ -406,25 +403,6 @@ namespace EtgMultiplayer
                     typeof(EtgMultiplayerPlugin).GetMethod("TableBlankPostfix")));
             LogBoth("Blank synchronization hooks applied (ForceBlank"
                 + (tableBlank != null ? " + TableFlipItem.InternalForceBlank" : "") + ").");
-        }
-
-        public static IEnumerable<CodeInstruction> BlankAdditionalEffectsTranspiler(IEnumerable<CodeInstruction> instructions)
-        {
-            MethodInfo effect = AccessTools.Method(typeof(GameActor), "ApplyEffect");
-            MethodInfo replacement = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ApplyBlankStatusEffect");
-            foreach (CodeInstruction instruction in instructions)
-                if (instruction.Calls(effect))
-                    yield return new CodeInstruction(instruction) { opcode = OpCodes.Call, operand = replacement };
-                else yield return instruction;
-        }
-
-        public static void ApplyBlankStatusEffect(GameActor actor, GameActorEffect effect,
-            float sourcePartialAmount, Projectile sourceProjectile)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.IsClient && plugin.sessionStarted
-                && plugin.EnemyIdForActor(actor as AIActor) >= 0) return;
-            actor.ApplyEffect(effect, sourcePartialAmount, sourceProjectile);
         }
 
         public static void BlankNativeAttributionPrefix(PlayerController user, ref object __state)
