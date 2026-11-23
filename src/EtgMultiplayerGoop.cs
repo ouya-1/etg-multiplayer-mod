@@ -904,7 +904,7 @@ namespace EtgMultiplayer
             record.opId = plugin.nextGoopOpId++;
             if (plugin.nextGoopOpId == 0UL) plugin.nextGoopOpId = 1UL;
             record.tick = plugin.goopHostTick;
-            record.recordedAt = Time.unscaledTime;
+            record.recordedAt = BraveTime.ScaledTimeSinceStartup;
             record.lifespanSeconds = def.usesLifespan ? def.lifespan + def.fadePeriod : float.MaxValue;
             if (sourceCause == 0) plugin.goopSourceCauseZeroCaptured++;
             record.sourceCauseId = GoopWire.EncodeSourceCause(sourceCause);
@@ -961,7 +961,7 @@ namespace EtgMultiplayer
             record.opId = plugin.nextGoopOpId++;
             if (plugin.nextGoopOpId == 0UL) plugin.nextGoopOpId = 1UL;
             record.tick = plugin.goopHostTick;
-            record.recordedAt = Time.unscaledTime;
+            record.recordedAt = BraveTime.ScaledTimeSinceStartup;
             record.lifespanSeconds = float.MaxValue;
             record.sourceCauseId = GoopWire.EncodeSourceCause(GoopWire.SourceCauseNone);
             record.suppressSplashes = false;
@@ -1462,11 +1462,12 @@ namespace EtgMultiplayer
         }
 
         // Remaining lifetime as the receiver will need it: a replay must hand over
-        // the *real* remainder, never a fresh lifespan.
+        // the *real* remainder in scaled game time (matching DeadlyDeadlyGoopManager.LateUpdate,
+        // which decrements remainingLifespan by BraveTime.DeltaTime and skips paused/timeScale<=0 frames).
         private uint RemainingTicks(float recordedAt, float lifespanSeconds)
         {
             if (lifespanSeconds == float.MaxValue) return GoopWire.EternalRemainingTicks;
-            float remaining = recordedAt + lifespanSeconds - Time.unscaledTime;
+            float remaining = recordedAt + lifespanSeconds - BraveTime.ScaledTimeSinceStartup;
             if (remaining <= 0f) return GoopWire.MissingRemainingTicks;
             double ticks = remaining * GoopWire.TicksPerSecond;
             if (ticks >= GoopWire.EternalRemainingTicks - 1u) return GoopWire.EternalRemainingTicks - 1u;

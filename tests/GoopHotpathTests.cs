@@ -211,6 +211,69 @@ namespace EtgMultiplayer
                 "hotpath-old-line-preserves-same-frame-new-cell-outside-line");
             Check(cells.Cells[new IntVector2(0, 0)].remainingLifespan == 5,
                 "hotpath-age-preserves-older-frame-cell");
+
+            // #1484: Goop remaining lifespan uses BraveTime.ScaledTimeSinceStartup so slow motion
+            // and pause/time-stop keep host RemainingTicks aligned with native DeadlyDeadlyGoopManager.
+            try
+            {
+                EtgMultiplayerPlugin scaledHost = Client();
+                scaledHost.hosting = true;
+                DeadlyDeadlyGoopManager scaledManager = DeadlyDeadlyGoopManager.Current;
+                scaledManager.goopDefinition.usesLifespan = true;
+                scaledManager.goopDefinition.lifespan = 5f;
+                scaledManager.goopDefinition.fadePeriod = 1f;
+                Time.unscaledTime = 10f;
+                BraveTime.scaledTime = 100f;
+                GoopRecord(scaledHost, scaledManager, GoopWire.OpCircle, 0.5f, 0.5f, 0.5f, 0, 0, -1, false);
+                GoopOp recorded = scaledHost.goopJournal[0];
+                Check(Math.Abs(recorded.recordedAt - 100f) < 0.0001f && Math.Abs(recorded.lifespanSeconds - 6f) < 0.0001f,
+                    "lifespan-record-uses-scaled-clock");
+
+                // Pause / time-stop: wall clock advances 20s (> 6s lifespan) while scaled clock is frozen.
+                Time.unscaledTime = 30f;
+                uint pausedTicks = scaledHost.RemainingTicks(recorded.recordedAt, recorded.lifespanSeconds);
+                Check(pausedTicks == (uint)(6.0 * GoopWire.TicksPerSecond) + 1u && pausedTicks != GoopWire.MissingRemainingTicks,
+                    "lifespan-pause-does-not-decay-or-expire");
+
+                // Slow motion (0.5x): 4s wall clock = 2s scaled -> 4s remaining (not expired by wall clock).
+                Time.unscaledTime = 34f;
+                BraveTime.scaledTime = 102f;
+                uint slowTicks = scaledHost.RemainingTicks(recorded.recordedAt, recorded.lifespanSeconds);
+                Check(slowTicks == (uint)(4.0 * GoopWire.TicksPerSecond) + 1u && slowTicks != GoopWire.MissingRemainingTicks,
+                    "lifespan-slowmo-uses-scaled-elapsed");
+
+                // Client replay under slowmo ages by ~2s (6 - 4.02 = 1.98s), leaving ~4.02s on cell.
+                EtgMultiplayerPlugin scaledClient = Client();
+                scaledClient.goopDefinitions[0].usesLifespan = true;
+                scaledClient.goopDefinitions[0].lifespan = 5f;
+                scaledClient.goopDefinitions[0].fadePeriod = 1f;
+                DeadlyDeadlyGoopManager clientMap = DeadlyDeadlyGoopManager.Current;
+                Time.frameCount = 90;
+                clientMap.OnEntry = delegate
+                {
+                    clientMap.Cells[new IntVector2(2, 2)] = new DeadlyDeadlyGoopManager.CellData
+                    {
+                        frameGooped = 90,
+                        remainingLifespan = 6f
+                    };
+                };
+                byte[] replayPacket = scaledHost.BuildGoopOps(scaledHost.goopJournal, 0, 1, 1, true);
+                scaledClient.HandleGoopOps(replayPacket);
+                float clientRemaining = clientMap.Cells[new IntVector2(2, 2)].remainingLifespan;
+                Check(scaledClient.goopExpiredReplayRejects == 0 && Math.Abs(clientRemaining - 4.02f) < 0.03f,
+                    "lifespan-slowmo-replay-ages-by-scaled-delta");
+
+                // True expiry happens only when scaled clock reaches recordedAt + lifespanSeconds.
+                BraveTime.scaledTime = 106f;
+                Check(scaledHost.RemainingTicks(recorded.recordedAt, recorded.lifespanSeconds) == GoopWire.MissingRemainingTicks,
+                    "lifespan-expires-when-scaled-clock-elapses");
+                Check(scaledHost.RemainingTicks(recorded.recordedAt, float.MaxValue) == GoopWire.EternalRemainingTicks,
+                    "lifespan-eternal-sentinel-preserved");
+            }
+            finally
+            {
+                BraveTime.scaledTime = null;
+            }
         }
     }
 }

@@ -12,6 +12,11 @@ public struct IntVector2
     public int x, y;
     public IntVector2(int x, int y) { this.x = x; this.y = y; }
 }
+public static class BraveTime
+{
+    public static float? scaledTime;
+    public static float ScaledTimeSinceStartup { get { return scaledTime.HasValue ? scaledTime.Value : Time.unscaledTime; } }
+}
 public class GameManager { public static GameManager Instance = new GameManager(); public bool IsLoadingLevel; }
 public class GoopDefinition { public bool usesLifespan; public float lifespan = 5, fadePeriod; }
 public class DeadlyDeadlyGoopManager
