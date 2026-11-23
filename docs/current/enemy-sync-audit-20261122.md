@@ -2,7 +2,9 @@
 
 ## #1429 玩家爆炸冻结权威
 
-基线`eae7a4fd`，候选compat341/wire255，修复PR #1430当前WIP。已重新核40开放Issue/0PR/3里程碑及#1104正文与全部评论；旧票明确仅直接爆炸伤害，不覆盖状态。本项沿已有PlayerExplosionSource跨原生等待，捕获Exploder.HandleExplosion实际Freeze ApplyEffect，同目标伤害与冻结首次完整发送，保0x04爆炸资格及#EXPLOSION来源。32B纯伤害、52B附单冻结；Lawgiver doDamage0/doForce1用零伤害效果请求，不造ApplyDamage(0)。
+PR #1430已合入main（`f2e463e9`），#1429按源码口径关闭，实机未验，父总表保持开放。
+
+基线`eae7a4fd`，源码compat341/wire255。已重新核40开放Issue/0PR/3里程碑及#1104正文与全部评论；旧票明确仅直接爆炸伤害，不覆盖状态。本项沿已有PlayerExplosionSource跨原生等待，捕获Exploder.HandleExplosion实际Freeze ApplyEffect，同目标伤害与冻结首次完整发送，保0x04爆炸资格及#EXPLOSION来源。32B纯伤害、52B附单冻结；Lawgiver doDamage0/doForce1用零伤害效果请求，不造ApplyDamage(0)。
 
 独立真实资源核查纠正前轮初判：Glacier130/Chamber659的raw damageRadius=2，但forceUseThisRadius=false，所用VFX_Frost_Explosion_Small带ExplosionRadiusDefiner.Radius=3，实际GetDefinedDamageRadius=3，与freezeRadius相同；没有先前推测的2–3纯冻结外圈，不将该推断当实际验收输入。Lawgiver184末发四选一冰弹实际doDamage0/doForce1，冻结101/12秒成立。Glacier55/10、Chamber659为70/10；后者由正常枪647在Hollow变形选659。默认Ice转换真实DefaultFreezeExplosionEffect为120/10，静态配置与Gun597普通variant6一致；转换用raw damageRadius设freezeRadius，随后伤害才取定义半径，二者不得混同。原始轻量摘要保留TEMP `player-explosion-freeze-agent5-47dba267b0e54d22aadddcf1d4bc4525`，仅资源/源码非运行验收。
 
@@ -20,7 +22,7 @@
 
 本轮编译/定向/资源/相邻生成源码/exe/DLL均已清、保独占TEMP日志结果；主线程最终输出`etgm-explosion-freeze-final-main-e5001cce6bde4a70a8780441cc73d189`。旧资源脚本及此前清理BLOCKED不重试。
 
-当前进度：已勾 3/3（本轮 +3），产品/资源/事务定向及最终独立测试审查均接受；普通命中相邻补必要范围外依赖，Devolver152/0、提前发负控120/44、伪零伤害152/4。补依赖中的重复Hold与负控多行锚点问题由静核发现并在执行前修正，不记虚假运行失败。修复PR #1430待合入。未实机、未用WINDOW，N/T不适用，未部署发行，旧失败/缺证及清理BLOCKED保留。IceBomb109/ProximityMine、blank/同伴及其它状态来源另行处理，不以本票代全量。
+当前进度：已勾 3/3（本轮 +3），产品/资源/事务定向及最终独立测试审查均接受；普通命中相邻补必要范围外依赖，Devolver152/0、提前发负控120/44、伪零伤害152/4。补依赖中的重复Hold与负控多行锚点问题由静核发现并在执行前修正，不记虚假运行失败。修复PR #1430已合入。未实机、未用WINDOW，N/T不适用，未部署发行，旧失败/缺证及清理BLOCKED保留。IceBomb109/ProximityMine、blank/同伴及其它状态来源另行处理，不以本票代全量。
 
 ## #1426 眩晕命中权威
 
