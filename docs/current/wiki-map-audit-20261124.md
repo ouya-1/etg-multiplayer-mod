@@ -36,7 +36,7 @@
 | 缺口 | 票 / PR | 说明 |
 |---|---|---|
 | `AIActor::Transmogrify(AIActor,GameObject)` 客机零表现 | #1459 / #1461 | wiki 记为变形小蛇/箭子弹怪/鸡/子弹鲨的落地函数。新增 0x1F 可靠事件通道：主机捕获后下发实体 id、新 guid、位置、VFX、是否鸡；客机换形、播 poof 与 `wizardred_appear`（鸡加 cluck）、置 `IsTransmogrified`、旧副本静默退役 |
-| 弹药不在武器 footer 里 | #1463 | `EtgMultiplayerWeapons.cs:15` 明写 "no ammo"。`MimicGunController.Update`（`decompiled/MimicGunController.cs:52-66`）与 `AmmoRegenSynergyProcessor`（`:32`）的 `GainAmmo`、`ChamberGunProcessor.ChangeForme`（`:102-106`）都不经过我们订阅的事件 |
+| 弹药不在武器 footer 里 | #1463（**复核后改判：登记待实机，不修**） | `EtgMultiplayerWeapons.cs:15` 明写 "no ammo"，但复核确认：客机界面从不显示队友弹药，副本 `Gun.ammo` 无任何本地消费者（`git grep "\.ammo"` 在武器/枪表现文件为 0）。因此不含弹药是架构上正确的取舍；唯一残留是 `mimic_gun_intro/laugh` 本机动画，属表现差异，需实机确认可见才值得加通道 |
 
 ## 17 个疑似的逐条判定
 
