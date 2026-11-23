@@ -70,6 +70,7 @@ try {
     Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
     $combat = Product 'EtgMultiplayerCombat.cs'
     $devolver = Product 'EtgMultiplayerDevolver.cs'
+    $result.boundary += ' Freeze hit dependencies are non-applicable stubs; no freeze authority or 0x2C-0x2F packet coverage.'
     $expected = ''
     switch ($NegativeControl) {
         'missing-install' {
@@ -104,7 +105,7 @@ try {
             $expected = 'FAIL ACK retains direct damage and pre-erasure remaining'
         }
         'fake-zero-damage' {
-            $combat = Mutate $combat 'if (damage > 0f || !nativeDevolver) ApplyRemoteEnemyDamage' 'ApplyRemoteEnemyDamage'
+            $combat = Mutate $combat 'if (damage > 0f || (!nativeDevolver && !nativeFreeze)) ApplyRemoteEnemyDamage' 'ApplyRemoteEnemyDamage'
             $expected = 'FAIL zero damage effect makes no direct ApplyDamage call'
         }
         'missing-finalizer' {
@@ -135,7 +136,7 @@ try {
         'recordedRoomDeathBodies','recordedRoomDeathFloor','RecordEnemyRoomDeath','RecordRoomKill')
     $pieces = @(Members $combat 'EtgMultiplayerPlugin' $names)
     $mod = Product 'EtgMultiplayerMod.cs'
-    $pieces += Members $mod 'EtgMultiplayerPlugin' @('Magic','PacketSize','BuildPacket','WritePacketHeader')
+    $pieces += Members $mod 'EtgMultiplayerPlugin' @('Magic','PacketSize','BuildPacket','WritePacketHeader','PluginVersion')
     foreach ($selection in @(
         @('EtgMultiplayerRollDamage.cs','EnemyHitNativePlayerRoll','EnemyHitNativePlayerFrozenRoll','ApplyRemoteEnemyDamage'),
         @('EtgMultiplayerSwordDamage.cs','EnemyHitNativePlayerSword'),
@@ -156,6 +157,7 @@ try {
     $pieces += 'private static bool IsCompletePacket(byte[] data) {' + $packetMethod.Body.Statements[0].ToFullString() +
         'switch (data[4]) {' + $hitSection[0].ToFullString() + ' default: return false; }}'
     $sources = @()
+    $sources += Join-Path $PSScriptRoot 'NonFreezeHitStubs.cs'
     $sources += Generated 'DevolverCombat.cs' ('using System; using System.Collections.Generic; using System.Globalization; using System.Reflection; using UnityEngine; using HarmonyLib; using Dungeonator; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($pieces -join "`n") + '}}')
     $sources += Generated 'DevolverProduct.cs' $devolver
     $sources += Join-Path $sourceRoot 'EtgMultiplayerProjectileWire.cs'

@@ -215,7 +215,8 @@ try {
     $sources = @()
     if ($Control -eq 'Current') {
         $sources += Join-Path $PSScriptRoot 'NonDevolverCombatStubs.cs'
-        $result.boundary += ' Devolver dependencies are non-applicable stubs; no Devolver coverage.'
+        $sources += Join-Path $PSScriptRoot 'NonFreezeHitStubs.cs'
+        $result.boundary += ' Devolver and freeze hit dependencies are non-applicable stubs; no Devolver or freeze authority coverage.'
     }
     $sources += Generated 'ProjectileWire.cs' (Product 'EtgMultiplayerProjectileWire.cs') 'Complete product scalar writer dependency'
     if ($Control -eq 'Current') { $sources += Join-Path $project 'src/EtgMultiplayerEnemyGunPoseWire.cs' }

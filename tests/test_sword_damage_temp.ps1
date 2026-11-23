@@ -172,7 +172,8 @@ try {
     $sources = @()
     if ($Control -eq 'Current') {
         $sources += Join-Path $PSScriptRoot 'NonDevolverCombatStubs.cs'
-        $result.boundary += ' Devolver dependencies are non-applicable stubs; complete-packet-shape excludes Devolver flags 0x28-0x2B; no Devolver coverage.'
+        $sources += Join-Path $PSScriptRoot 'NonFreezeHitStubs.cs'
+        $result.boundary += ' Devolver and freeze hit dependencies are non-applicable stubs; complete-packet-shape excludes Devolver flags 0x28-0x2B and freeze flags 0x2C-0x2F; no Devolver or freeze authority coverage.'
     }
     $sources += Generated 'CombatMembers.cs' ('using System; using System.Collections.Generic; using System.Globalization; using UnityEngine;' +
         'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($pieces -join "`n") + '} }') 'Verbatim product members'
@@ -225,7 +226,7 @@ try {
     foreach ($path in $referencePaths) { $references.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($path)) }
     $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
     $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp7_2)
-    if ($Control -eq 'Current') { $options = $options.WithPreprocessorSymbols([string[]]@('NON_DEVOLVER_COMBAT')) }
+    if ($Control -eq 'Current') { $options = $options.WithPreprocessorSymbols([string[]]@('NON_AUTHORITY_HIT_PROTOCOLS')) }
     foreach ($path in $sources) {
         $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path), $options, $path, [Text.Encoding]::UTF8))
     }

@@ -207,8 +207,8 @@ namespace EtgMultiplayer
                     if (length >= 4) Buffer.BlockCopy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
                     if (length >= 5) packet[4] = MsgEnemyHit;
                     if (length >= 7) packet[6] = (byte)flags;
-#if NON_DEVOLVER_COMBAT
-                    if (length >= 7 && (flags & 0xFC) == EnemyHitDevolver) continue;
+#if NON_AUTHORITY_HIT_PROTOCOLS
+                    if (length >= 7 && ((flags & 0xFC) == EnemyHitDevolver || (flags & 0xFC) == EnemyHitFreeze)) continue;
 #endif
                     bool valid = IsCompletePacket(packet);
                     if (length >= 32 && length < 36 && (flags & 0x80) != 0)

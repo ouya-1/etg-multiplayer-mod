@@ -12,6 +12,8 @@ namespace EtgMultiplayer
         {
             if ((packet[6] & 0xFC) == EnemyHitDevolver)
                 throw new NotSupportedException("Devolver is outside this regression fixture.");
+            if ((packet[6] & 0xFC) == EnemyHitFreeze)
+                throw new NotSupportedException("Freeze hits are outside this regression fixture.");
             return false;
         }
 
