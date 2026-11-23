@@ -2,7 +2,7 @@
 
 ## #1441 同伴共同选敌输入
 
-基线`a238b8ad`（compat344），候选345/wire255，修复PR #1442进行中。41开放Issue/1PR/3里程碑、#13正文59评论与#1382正文3评论已核，无重复修复。真实创建链核到24不同prefab，23装TargetPlayerBehavior：普通/协同同伴、四创建入口及Payday处理器归属成立；SimpleTurtle没有该Target，不强造攻击。客机网络敌人不入原生活动表，Target.Update唯一GetActiveEnemies未接副本列表。现只替换该调用边并追加真实BehaviorBase.m_aiActor，本端玩家所属客机同伴复用PlayerReplicaRoomTargets，host/其它owner仍原查询；不硬编码23GUID、不把副本登记回房间。
+基线`a238b8ad`（compat344），当前345/wire255；修复PR #1442已合（`73ddfe75`），#1441按源码口径关闭，实机未验，父总表开放。41开放Issue/1PR/3里程碑、#13正文59评论与#1382正文3评论已核，无重复修复。真实创建链核到24不同prefab，23装TargetPlayerBehavior：普通/协同同伴、四创建入口及Payday处理器归属成立；SimpleTurtle没有该Target，不强造攻击。客机网络敌人不入原生活动表，Target.Update唯一GetActiveEnemies未接副本列表。现只替换该调用边并追加真实BehaviorBase.m_aiActor，本端玩家所属客机同伴复用PlayerReplicaRoomTargets，host/其它owner仍原查询；不硬编码23GUID、不把副本登记回房间。
 
 保原生GridPosition房间、最近目标、Normal/Gone/harmless/self/PreventAllDamage、隐身/保持/重选规则，不增Radius/LOS或engaged筛选。旧Follow推论已纠正：ClientHasNoActiveEnemies虽名称旧，实际用networkRooms的enemy数/flags提供布尔结果，不需要另加Follow补丁。目标缺失仍可使原Follow不走战斗Continue，原生远处Target→Follow/Seek验证在做；GetAbsoluteParentRoom按位置求房，不依赖未填ParentRoom字段。
 
@@ -12,7 +12,7 @@
 
 旧准入runner含取消的hash/manifest，旧入口未执行；本轮更新原checker删除身份记录，SourceDirectory+fresh TEMP，仅生成必要输入并按所有权/活跃消费者清scratch，原NativeCompanionAdmissionTests未改。正例312/0两方、六接线检查；22原变异各312完成并检出，失败数按原序4/5/1/3/1/2/1/1/3/4/1/2/1/2/1/247/4/3/3/4/1/4。此套不代原生创建/选敌，旧native IL复制入口仍NOTRUN。
 
-失败保留：movement首编译3条CS0117为桩继承层级漏behaviorSpeculator/aiShooter，未运行；修后14/0再扩71/0。相邻首次Homing缺Target类型、首次Instant缺ReplicaRootPlayback/两个Roll常量/applyingEffectAttributionSlot，均编译失败未执行；补依赖后过。准入迁移首次-noconfig漏System/System.Core引用，4条Linq/HashSet/Stopwatch错误未执行，补真实引用后312/0。独立产品与有限测试核验接受。当前进度：已勾 3/3（本轮 +3），PR待合，仅源码/离线；未实机、未用WINDOW，N/T不适用。测试/构建生成物已清，留独占TEMP日志；旧失败/清理BLOCKED不重试，未部署发行。
+失败保留：movement首编译3条CS0117为桩继承层级漏behaviorSpeculator/aiShooter，未运行；修后14/0再扩71/0。相邻首次Homing缺Target类型、首次Instant缺ReplicaRootPlayback/两个Roll常量/applyingEffectAttributionSlot，均编译失败未执行；补依赖后过。准入迁移首次-noconfig漏System/System.Core引用，4条Linq/HashSet/Stopwatch错误未执行，补真实引用后312/0。独立产品与有限测试核验接受。当前进度：已勾 3/3（本轮 +3），仅源码/离线，不将行政关闭当实机通过。未实机、未用WINDOW，N/T不适用。测试/构建生成物已清，留独占TEMP日志；旧失败/清理BLOCKED不重试，未部署发行。
 
 ## #1438 毒火命中与持续伤害归属
 
