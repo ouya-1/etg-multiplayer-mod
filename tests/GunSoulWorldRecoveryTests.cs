@@ -486,6 +486,43 @@ namespace EtgMultiplayer
                 "new topology readiness preserves the applied history");
         }
 
+        private void WireShapeGate()
+        {
+            GunSoulResetWire.Frame frame = History(1, 7);
+            frame.steps.Add(RoomStep());
+            byte[] validPacket = GunSoulResetWire.Encode(frame, ProtocolRevision);
+            byte[] shortHeaderPacket = new byte[GunSoulResetWire.HeaderSize - 1];
+            Array.Copy(validPacket, shortHeaderPacket, shortHeaderPacket.Length);
+            byte[] extraHeaderPacket = new byte[GunSoulResetWire.HeaderSize + 1];
+            Array.Copy(validPacket, extraHeaderPacket, extraHeaderPacket.Length);
+            Array.Copy(BitConverter.GetBytes((ushort)0), 0, extraHeaderPacket, 24, 2);
+            byte[] countMismatchPacket = (byte[])validPacket.Clone();
+            Array.Copy(BitConverter.GetBytes((ushort)(frame.steps.Count + 1)), 0, countMismatchPacket, 24, 2);
+            byte[] wrongRevisionPacket = (byte[])validPacket.Clone();
+            wrongRevisionPacket[7]--;
+            bool shortHeaderOk = IsCompletePacket(shortHeaderPacket);
+            bool extraHeaderOk = IsCompletePacket(extraHeaderPacket);
+            bool countMismatchOk = IsCompletePacket(countMismatchPacket);
+            bool wrongRevisionOk = IsCompletePacket(wrongRevisionPacket);
+            bool validPacketOk = IsCompletePacket(validPacket);
+            Console.WriteLine("WIRE_SHAPE_GATE"
+                + " shortHeader=" + shortHeaderOk
+                + " extraHeader=" + extraHeaderOk
+                + " countMismatch=" + countMismatchOk
+                + " wrongRevision=" + wrongRevisionOk
+                + " validPacket=" + validPacketOk);
+            Check(!shortHeaderOk && !GunSoulResetWire.IsCompletePacket(shortHeaderPacket, ProtocolRevision),
+                "IsCompletePacket rejects length HeaderSize - 1");
+            Check(!extraHeaderOk && !GunSoulResetWire.IsCompletePacket(extraHeaderPacket, ProtocolRevision),
+                "IsCompletePacket rejects length HeaderSize + 1");
+            Check(!countMismatchOk && !GunSoulResetWire.IsCompletePacket(countMismatchPacket, ProtocolRevision),
+                "IsCompletePacket rejects count/length mismatch");
+            Check(!wrongRevisionOk && !GunSoulResetWire.IsCompletePacket(wrongRevisionPacket, ProtocolRevision),
+                "IsCompletePacket rejects wrong revision");
+            Check(validPacketOk && GunSoulResetWire.IsCompletePacket(validPacket, ProtocolRevision),
+                "IsCompletePacket accepts valid packet");
+        }
+
         private static int cases, checks, failures, errors;
         private static string activeCase;
         private sealed class AssertionFailure : Exception { }
@@ -543,6 +580,7 @@ namespace EtgMultiplayer
             Run("live-then-history", plugin => plugin.LiveThenHistory());
             Run("retirement-history", plugin => plugin.RetirementHistory());
             Run("history-end-monotonic", plugin => plugin.HistoryEndMonotonic());
+            Run("wire-shape-gate", plugin => plugin.WireShapeGate());
             Console.WriteLine("GUNSOUL-WORLD cases=" + cases + " checks=" + checks + " failures=" + failures + " errors=" + errors);
             return errors != 0 || checks == 0 ? 2 : failures == 0 ? 0 : 1;
         }

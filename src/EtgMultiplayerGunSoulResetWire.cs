@@ -80,6 +80,13 @@ namespace EtgMultiplayer
             return packet;
         }
 
+        internal static bool IsCompletePacket(byte[] packet, byte revision)
+        {
+            if (packet == null || packet.Length < HeaderSize || packet[4] != Message || packet[7] != revision) return false;
+            int count = BitConverter.ToUInt16(packet, 24);
+            return count <= StepsPerPart && packet.Length == HeaderSize + count * StepSize;
+        }
+
         internal static bool TryRead(byte[] packet, byte revision, out Frame frame)
         {
             frame = null;
