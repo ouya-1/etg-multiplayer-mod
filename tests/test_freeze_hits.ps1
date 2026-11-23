@@ -368,6 +368,11 @@ try {
     $hitSection = @($packetSwitch.Sections | Where-Object { $_.Labels.ToString() -ceq 'case MsgEnemyHit:' })
     if ($hitSection.Count -ne 1) { throw 'Missing unique actual MsgEnemyHit shape section.' }
     $blankSection = if ($Suite -eq 'Blank') { ($packetSwitch.Sections | Where-Object { $_.Labels.ToString().Contains('case MsgBlankUsed:') } | ForEach-Object ToFullString) -join "`n" } else { '' }
+    if ($Suite -eq 'Wolf') {
+        $blankSection += ($packetSwitch.Sections | Where-Object { $_.Labels.ToString().Contains('case EnemyHealthWire.Message:') } | ForEach-Object ToFullString) -join "`n"
+        $pieces += Members $mod 'EtgMultiplayerPlugin' @('IsEnemySampleNewer')
+        $pieces += Members (Product 'EtgMultiplayerIdentity.cs') 'EtgMultiplayerPlugin' @('ProtocolRevision')
+    }
     $pieces += 'private static bool IsCompletePacket(byte[] data) {' + $packetMethod.Body.Statements[0].ToFullString() +
         'switch (data[4]) {' + $hitSection[0].ToFullString() + $blankSection + ' default: return false; }}'
     $sources = @()
@@ -380,12 +385,19 @@ try {
         $sources += Join-Path $sourceRoot 'EtgMultiplayerWolfHits.cs'
         $sources += Join-Path $nativeRoot 'AIActorDebuffEffect.cs'
         $sources += Join-Path $PSScriptRoot 'WolfTests.cs'
-        $wolfMembers = Members (Native 'WolfCompanionAttackBehavior') 'WolfCompanionAttackBehavior' @(
-            'State','m_state','EnemyDebuff','DebuffSynergy','EndContinuousUpdate')
-        $sources += Generated 'WolfNativeAttack.cs' ('using UnityEngine; using Dungeonator; public class WolfCompanionAttackBehavior : AttackBehaviorBase {' + ($wolfMembers -join "`n") + '}')
-        $healthMembers = Members (Native 'HealthHaver') 'HealthHaver' @('SetHealthMaximum','GetCurrentHealthPercentage')
+        foreach ($class in @('WolfCompanionAttackBehavior','BehaviorBase','AttackBehaviorBase','BehaviorResult','ContinuousBehaviorResult')) {
+            $sources += Join-Path $nativeRoot ($class + '.cs')
+        }
+        $specMembers = Members (Native 'BehaviorSpeculator') 'BehaviorSpeculator' @(
+            'RegisterBehaviors','StartBehaviors','UpkeepBehaviors','UpdateBehaviors','UpdateBehaviorClass',
+            'EndContinuousBehavior','EndClassSpecificContinuousBehavior','Interrupt','m_behaviors',
+            'm_activeContinuousBehavior','m_classSpecificContinuousBehavior','m_tickTimer','m_attackCooldownTimer')
+        $sources += Generated 'WolfNativeSpeculator.cs' ('using System.Collections; using System.Collections.Generic; using System.Linq; using UnityEngine; public partial class BehaviorSpeculator {' + ($specMembers -join "`n") + '}')
+        $sources += Join-Path $sourceRoot 'EtgMultiplayerEnemyHealth.cs'
+        $sources += Join-Path $sourceRoot 'EtgMultiplayerEnemyHealthWire.cs'
+        $healthMembers = Members (Native 'HealthHaver') 'HealthHaver' @('SetHealthMaximum','GetCurrentHealthPercentage','ForceSetCurrentHealth')
         $sources += Generated 'WolfNativeHealth.cs' ('using UnityEngine; public partial class HealthHaver {' + ($healthMembers -join "`n") + '}')
-        $result.boundary = 'Native WolfCompanionAttackBehavior.EndContinuousUpdate, complete AIActorDebuffEffect and native HealthHaver.SetHealthMaximum/GetCurrentHealthPercentage; shared GameActor.ApplyEffect and production Wolf Harmony prefix/transpiler/finalizer, Combat immediate/deferred/retry/ACK/room accounting and Mod packet admission. Real ResolveWolfDebuff with configured enemy prefab boundary. Target switch occurs in a synthetic synergy-query callback after the native damage call edge: this verifies End target rereading, not an actual native death callback or reentry. Health subtraction, adjusted maximum (unmodified maximum), animation/behavior base, transport and Unity lifecycle are boundaries. No full Speculator scheduling or health-state channel acceptance yet; no game/Unity/Steam execution.'
+        $result.boundary = 'Complete native WolfCompanionAttackBehavior, BehaviorBase, AttackBehaviorBase and AIActorDebuffEffect; native Speculator Register/Start/Upkeep/UpdateBehaviors/UpdateBehaviorClass/Interrupt/End dispatch, HealthHaver.SetHealthMaximum/GetCurrentHealthPercentage/ForceSetCurrentHealth and GameActor effect lifecycle. Real production Wolf Harmony prefix/transpiler/finalizer, Combat immediate/deferred/retry/ACK/room accounting, Mod admission and EnemyHealth sampling/codec/receiver execute. ResolveWolfDebuff uses a configured enemy prefab; debuff effect identifier effect, duration5 and speed/health multipliers0.5 are configured resource inputs. Target switch uses a synthetic synergy-query callback after the native damage call edge, verifying End target rereading, not native death callback reentry. Animation completion, clock and dispatch entry are bounded drivers; no full Unity frame scheduler, physics or navigation. Health subtraction and adjusted maximum (unmodified maximum), graphics, transport and Unity lifecycle remain boundaries; no game/Unity/Steam execution.'
     }
     if ($Suite -eq 'HealthFire') {
         $sources += Join-Path $nativeRoot 'GameActorHealthEffect.cs'
@@ -428,6 +440,7 @@ try {
     }
     $sources += Join-Path $sourceRoot 'EtgMultiplayerProjectileWire.cs'
     $wire = Members (Product 'EtgMultiplayerProtocol.cs') 'WireProtocol' @('Revision','CompatibilityRevision','MaxInnerPayload','DatagramBudget','EnvelopeSize')
+    if ($Suite -eq 'Wolf') { $wire += Members (Product 'EtgMultiplayerProtocol.cs') 'WireProtocol' @('Magic') }
     if ($Suite -ne 'Blank') { $sources += Generated 'FreezeWire.cs' ('namespace EtgMultiplayer { public static class WireProtocol {' + ($wire -join "`n") + '}}') }
     foreach ($selection in @(
         @('Projectile','HandleDamageResult','HandleDamage','HandleDelayedDamage'),
@@ -597,7 +610,14 @@ try {
         $sources += Generated 'BlankNativeHealthCaps.cs' ('public partial class HealthHaver {' + ($capFields -join "`n") + '}')
     }
     $sources += Generated 'FreezeSharedBoundary.cs' $boundary
-    $sources += Join-Path $PSScriptRoot 'FreezeHitTests.cs'
+    if ($Suite -eq 'Wolf') {
+        $sharedFixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'FreezeHitTests.cs'))
+        $sharedFixture = Mutate $sharedFixture 'public class AIAnimator : UnityEngine.Object' 'public partial class AIAnimator : Component'
+        $sharedFixture = Mutate $sharedFixture 'public static class BraveUtility' 'public static partial class BraveUtility'
+        $sharedFixture = Mutate $sharedFixture 'public struct Color' 'public partial struct Color'
+        $sources += Generated 'WolfSharedFixture.cs' $sharedFixture
+    }
+    else { $sources += Join-Path $PSScriptRoot 'FreezeHitTests.cs' }
     if ($Suite -eq 'Blank') {
         $blank = Product 'EtgMultiplayerBlanks.cs'
         switch ($BlankNegativeControl) {

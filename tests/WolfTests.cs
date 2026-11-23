@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
@@ -7,29 +8,58 @@ using UnityEngine;
 
 public class LongNumericEnumAttribute : Attribute { }
 public enum CustomSynergyType { WolfDebuff }
-public enum BehaviorResult { Continue, RunContinuous }
-public enum ContinuousBehaviorResult { Continue, Finished }
-public sealed class WolfAnimator : AIAnimator { public bool LockFacingDirection; }
-public class BehaviorBase
+public partial class AIAnimator
 {
-    protected AIActor m_aiActor;
-    protected WolfAnimator m_aiAnimator = new WolfAnimator();
-    protected bool m_updateEveryFrame;
-    protected float m_deltaTime;
-    public void Bind(AIActor actor) { m_aiActor = actor; }
-    public virtual void EndContinuousUpdate() { }
+    public bool LockFacingDirection, charging;
+    public float FacingDirection;
+    public void PlayForDuration(string animation, float duration, bool suppressHitStates) { charging = true; }
+    public bool IsPlaying(string animation) { return charging; }
+    public void PlayUntilFinished(string animation, bool suppressHitStates) { }
 }
-public class AttackBehaviorBase : BehaviorBase { }
+public enum ColliderType { HitBox }
+public static partial class BraveUtility
+{
+    public enum LogVerbosity { IMPORTANT }
+    public static void Log(string text, Color color, LogVerbosity verbosity) { throw new InvalidOperationException(text); }
+}
+namespace UnityEngine
+{
+    public partial struct Color { public static Color red { get { return new Color(1, 0, 0, 1); } } }
+    public partial struct Vector2
+    {
+        public static float Distance(Vector2 first, Vector2 second) { return (first - second).magnitude; }
+        public static Vector2 Lerp(Vector2 first, Vector2 second, float amount) { return first + (second - first) * amount; }
+    }
+}
 public partial class AIActor
 {
     public PlayerController CompanionOwner;
     public SpeculativeRigidbody TargetRigidbody;
     public Dungeonator.CellTypes PathableTiles;
     public bool DoDustUps;
+    public Vector2 BehaviorVelocity;
 }
 public partial class BehaviorSpeculator
 {
+    private AIActor m_aiActor;
     public List<AttackBehaviorBase> AttackBehaviors = new List<AttackBehaviorBase>();
+    public List<BehaviorBase> OverrideBehaviors = new List<BehaviorBase>(), TargetBehaviors = new List<BehaviorBase>(),
+        MovementBehaviors = new List<BehaviorBase>(), OtherBehaviors = new List<BehaviorBase>();
+    public bool PreventMovement;
+    public float LocalDeltaTime;
+    public void StartWolf(WolfCompanionAttackBehavior attack)
+    {
+        m_aiActor = aiActor;
+        AttackBehaviors.Add(attack);
+        RegisterBehaviors(AttackBehaviors);
+        StartBehaviors();
+    }
+    public void TickWolf(float delta)
+    {
+        m_tickTimer = LocalDeltaTime = delta;
+        UpkeepBehaviors(true);
+        UpdateBehaviors(true, false);
+    }
 }
 public partial class PlayerController
 {
@@ -44,6 +74,9 @@ public partial class PlayerController
 public partial class SpeculativeRigidbody
 {
     public Action<SpeculativeRigidbody> OnPreMovement;
+    public Vector2 UnitCenter;
+    public SpeculativeRigidbody specRigidbody { get { return this; } }
+    public Vector2 GetUnitCenter(ColliderType type) { return UnitCenter; }
 }
 public partial class HealthHaver
 {
@@ -58,18 +91,21 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private readonly List<byte[]> healthPackets = new List<byte[]>();
+        private bool BroadcastWorldPacket(byte[] packet) { healthPackets.Add((byte[])packet.Clone()); return true; }
         private static WolfCompanionAttackBehavior WolfAttack(Pair pair, bool host = false)
         {
             pair.replica.healthHaver.currentHealth = pair.authority.healthHaver.currentHealth = 100;
             AIActor wolf = AIActor.Create(Low, 100, true);
+            wolf.aiAnimator = wolf.gameObject.AddComponent<AIAnimator>();
             wolf.CompanionOwner = GameManager.Instance.PrimaryPlayer;
             wolf.TargetRigidbody = (host ? pair.authority : pair.replica).specRigidbody;
             AIActorDebuffEffect effect = new AIActorDebuffEffect {
-                effectIdentifier = "wolf", HealthMultiplier = 0.5f, KeepHealthPercentage = true,
-                duration = 100, AffectsEnemies = true
+                effectIdentifier = "effect", HealthMultiplier = 0.5f, KeepHealthPercentage = true,
+                SpeedMultiplier = 0.5f, duration = 5, AffectsEnemies = true
             };
             WolfCompanionAttackBehavior attack = new WolfCompanionAttackBehavior { EnemyDebuff = effect };
-            attack.Bind(wolf);
+            attack.Init(wolf.gameObject, wolf, null);
             EnemyDatabase.prefabs[Low].behaviorSpeculator = new BehaviorSpeculator();
             EnemyDatabase.prefabs[Low].behaviorSpeculator.AttackBehaviors.Add(attack);
             return attack;
@@ -188,6 +224,78 @@ namespace EtgMultiplayer
                 "Wolf host scope restores prior attribution without emitting request");
             WolfStats(pair.host, host ? 0 : 1, 5);
         }
+        private static void WolfNatural(bool interrupt)
+        {
+            Pair pair = Fresh(false);
+            WolfCompanionAttackBehavior attack = WolfAttack(pair);
+            AIActor wolf = (AIActor)AccessTools.Field(typeof(BehaviorBase), "m_aiActor").GetValue(attack);
+            wolf.TargetRigidbody.UnitCenter = new Vector2(2, 0);
+            BehaviorSpeculator scheduler = wolf.gameObject.AddComponent<BehaviorSpeculator>();
+            scheduler.aiActor = wolf;
+            wolf.behaviorSpeculator = scheduler;
+            scheduler.StartWolf(attack);
+            Instance = pair.client;
+            scheduler.TickWolf(0.1f);
+            Check(wolf.BehaviorOverridesVelocity && attack.UpdateEveryFrame() && pair.client.sent.Count == 0,
+                "native Speculator Update enters Wolf charging without sending hit");
+            if (interrupt) scheduler.Interrupt();
+            else
+            {
+                wolf.aiAnimator.charging = false;
+                scheduler.TickWolf(0.1f);
+                Check(wolf.BehaviorVelocity.magnitude > 0 && wolf.PathableTiles == (Dungeonator.CellTypes.FLOOR | Dungeonator.CellTypes.PIT),
+                    "native Wolf charging transitions to leap velocity");
+                scheduler.TickWolf(attack.leapTime - 0.1f);
+                Check(pair.client.sent.Count == 0, "native Wolf leap does not finish before elapsed timer");
+                scheduler.TickWolf(0.1f);
+            }
+            Check(pair.client.sent.Count == 1 && !attack.UpdateEveryFrame() && !wolf.BehaviorOverridesVelocity,
+                "native Speculator completion or interrupt calls patched Wolf End once");
+            Receive(pair, pair.client.sent[0], false);
+            Check(pair.authority.healthHaver.currentHealth == 47.5f && pair.authority.ActiveEffects == 1,
+                "scheduled Wolf transaction applies native damage and debuff");
+            scheduler.Interrupt();
+            Check(pair.client.sent.Count == 1, "native ended behavior cannot be interrupted twice");
+        }
+        private static void WolfLifecycleAndHealth()
+        {
+            Pair pair = Fresh(false);
+            WolfCompanionAttackBehavior attack = WolfAttack(pair);
+            Instance = pair.client;
+            attack.EndContinuousUpdate();
+            Receive(pair, pair.client.sent[0], false);
+            WolfAck(pair, 0, 5, 95, 0);
+            Check(pair.replica.healthHaver.currentHealth == 100 && pair.replica.ActiveEffects == 0,
+                "Wolf ACK never pretends to apply final debuffed health");
+            Instance = pair.host;
+            pair.host.TickEnemyHealth(0.1f);
+            Check(pair.host.healthPackets.Count == 1, "production health sampler emits Wolf final state");
+            byte[] healthPacket = pair.host.healthPackets[0];
+            Check(IsCompletePacket(healthPacket), "actual Mod admits enemy health channel packet");
+            Instance = pair.client;
+            pair.client.HandleEnemyHealth(healthPacket);
+            Check(pair.replica.healthHaver.currentHealth == 47.5f && pair.replica.healthHaver.maximumHealth == 50 && pair.replica.ActiveEffects == 0 && pair.replica.healthHaver.calls.Count == 0,
+                "actual health receiver writes 47.5 of 50 without damage or effect replay");
+            Instance = pair.host;
+            SpeculativeRigidbody body = pair.authority.specRigidbody;
+            body.Velocity = new Vector2(8, 0);
+            body.OnPreMovement(body);
+            Check(body.Velocity.x == 4, "native debuff installs half speed modifier");
+            BraveTime.DeltaTime = 4.9f;
+            pair.authority.TickNativeEffects();
+            Check(pair.authority.ActiveEffects == 1, "native five second debuff remains before expiry");
+            BraveTime.DeltaTime = 0.2f;
+            pair.authority.TickNativeEffects();
+            Check(pair.authority.ActiveEffects == 0 && pair.authority.healthHaver.currentHealth == 95 && pair.authority.healthHaver.maximumHealth == 100 && body.OnPreMovement == null,
+                "native expiry removes speed callback and restores percentage health");
+            WolfStats(pair.host, 1, 5);
+            pair.host.TickEnemyHealth(0.1f);
+            Instance = pair.client;
+            pair.client.HandleEnemyHealth(pair.host.healthPackets[1]);
+            pair.client.HandleEnemyHealth(healthPacket);
+            Check(pair.replica.healthHaver.currentHealth == 95 && pair.replica.healthHaver.maximumHealth == 100 && pair.client.enemyHealthStale == 1,
+                "production health delta restores expiry state and rejects stale debuffed snapshot");
+        }
         public static int RunWolfTests()
         {
             Harmony harmony = new Harmony("etgm.wolf.native.offline");
@@ -197,6 +305,9 @@ namespace EtgMultiplayer
                 Case("native Wolf target reread " + deferred, delegate { WolfSwitch(deferred); });
             Case("Wolf deferred", delegate { WolfDeferredAndHost(false); });
             Case("Wolf host local", delegate { WolfDeferredAndHost(true); });
+            Case("Wolf native natural completion", delegate { WolfNatural(false); });
+            Case("Wolf native interruption", delegate { WolfNatural(true); });
+            Case("Wolf lifecycle and health channel", WolfLifecycleAndHealth);
             Console.WriteLine("WOLF checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }
