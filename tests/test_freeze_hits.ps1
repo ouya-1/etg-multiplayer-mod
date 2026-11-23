@@ -8,7 +8,8 @@ param(
     [string]$NegativeControl = 'none',
     [ValidateSet('Freeze','Stun')][string]$Suite = 'Freeze',
     [ValidateSet('none','missing-projectile-transpiler','missing-beam-transpiler','missing-deferred',
-        'lost-vfx','wrong-lethal','reverse-order','probability','accumulate-timer','skip-uninterruptible')]
+        'lost-vfx','wrong-lethal','reverse-order','probability','accumulate-timer','skip-uninterruptible',
+        'missing-stun-owner','missing-beam-decay','recheck-status-death')]
     [string]$StunNegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -113,7 +114,7 @@ try {
             $expected = 'FAIL native random miss sends ordinary damage only'
         }
         'beam-lethal' {
-            $freeze = Mutate $freeze 'action.kind == 2 || !actor.healthHaver.IsDead' '!actor.healthHaver.IsDead'
+            $freeze = Mutate $freeze 'action.kind == 2 || survivedDirectHit' 'survivedDirectHit'
             $expected = 'FAIL beam lethal hit still calls native freeze'
         }
         'lost-thaw-owner' {
@@ -153,7 +154,7 @@ try {
             $expected = 'FAIL native stun creates one requested VFX'
         }
         'wrong-lethal' {
-            $freeze = Mutate $freeze '(action.stunFlags & 2) != 0 || !actor.healthHaver.IsDead' '!actor.healthHaver.IsDead'
+            $freeze = Mutate $freeze '(action.stunFlags & 2) != 0 || survivedDirectHit' 'survivedDirectHit'
             $expected = 'FAIL lethal beam reaches native stun which rejects dead invulnerable target'
         }
         'reverse-order' {
@@ -172,6 +173,15 @@ try {
         'skip-uninterruptible' {
             $behavior = Mutate $behavior 'm_stunTimer = Mathf.Max(m_stunTimer, duration);' 'if (!IsInterruptable) return; m_stunTimer = Mathf.Max(m_stunTimer, duration);'
             $expected = 'FAIL uninterruptible behavior still receives timer VFX and path clear'
+        }
+        'missing-stun-owner' {
+            $stun = Mutate $stun 'applyingEffectAttributionSlot = slot;' ''
+            $expected = 'FAIL native self-immolation credits requester damage15 kill1 without unknown'
+        }
+        'recheck-status-death' {
+            $freeze = Mutate $freeze 'action.kind == 2 || survivedDirectHit' 'action.kind == 2 || !actor.healthHaver.IsDead'
+            $freeze = Mutate $freeze '(action.stunFlags & 2) != 0 || survivedDirectHit' '(action.stunFlags & 2) != 0 || !actor.healthHaver.IsDead'
+            $expected = 'FAIL ordinary status list freeze still invokes native effect after stun self-immolation'
         }
     }
     $names = @('MsgEnemyHit','MsgEnemyHitAck','pendingEnemyHits','pendingEnemyHitsDroppedNoSession',
@@ -205,6 +215,33 @@ try {
         $pieces += Members (Product $selection[0]) 'EtgMultiplayerPlugin' $selection[1..($selection.Length - 1)]
     }
     $modRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($mod).GetRoot()
+    if ($Suite -eq 'Stun') {
+        $ghostMethod = @($modRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'TickEnemyGhosts' })[0]
+        $ghostLoop = @($ghostMethod.Body.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ForEachStatementSyntax] })[0]
+        $decay = $ghostLoop.Statement.Statements[2]
+        if (-not $decay.ToString().StartsWith('st.actor.BeamStatusAmount =') -or
+            $ghostLoop.Statement.Statements[1].Condition.ToString() -cne 'st.actor == null || st.actor.gameObject == null' -or
+            -not $ghostLoop.Statement.Statements[3].ToString().StartsWith('float lastSeen =')) {
+            throw 'Replica beam decay is not immediately after the actor boundary and before timeout/parked/snapshot decisions.'
+        }
+        $tickCall = @($modRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and $_.ToString() -ceq 'TickEnemyGhosts(dt);' })
+        if ($tickCall.Count -ne 1) { throw 'Missing unique replica tick call.' }
+        $clientBranch = $tickCall[0].Parent.Parent.Parent
+        if ($clientBranch.Condition.ToString() -cne 'IsClient' -or $clientBranch.Parent.Parent.Condition.ToString() -cne 'hosting' -or
+            $clientBranch.Parent.Parent.Parent.Parent.Identifier.ValueText -cne 'TickEnemySync') {
+            throw 'Replica decay call no longer belongs to the non-host client branch of TickEnemySync.'
+        }
+        $driver = $clientBranch.Statement.Statements[-2].ToFullString() + $clientBranch.Statement.Statements[-1].ToFullString()
+        $driver = $driver.Replace('TickEnemyGhosts(dt);', 'TickReplicaBeamStatus();')
+        $prefix = ($ghostLoop.Statement.Statements[0..2] | ForEach-Object ToFullString) -join "`n"
+        if ($StunNegativeControl -eq 'missing-beam-decay') {
+            $prefix = Mutate $prefix $decay.ToFullString() ''
+            $expected = 'FAIL replica production decay matches native accumulation every tick'
+        }
+        $pieces += 'private void TickReplicaBeamStatus() { List<int> gone = new List<int>(); foreach (KeyValuePair<int, EnemyState> kv in enemyStates) {' + $prefix + '}}'
+        $pieces += 'private void TickBeamClientBoundary() { if (hosting) {} else if (IsClient) {' + $driver + '}}'
+        $result.beamDecayStaticBoundary = 'One call in TickEnemySync non-host IsClient branch, loading/start/follow guards retained. Exact foreach prefix after actor null guard and before timeout/parked/snapshot branches. No claim of Unity frame scheduling.'
+    }
     $packetMethod = @($modRoot.DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'IsCompletePacket'
     })[0]
@@ -238,6 +275,7 @@ try {
             $effects = @($update.Body.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq '!SuppressEffectUpdates' })
             if ($effects.Count -ne 1) { throw 'Missing native effect lifecycle block.' }
             $members += 'public void TickNativeEffects() {' + $effects[0].ToFullString() + '}'
+            $members += 'public void TickNativeBeamStatus() {' + $update.Body.Statements[0].ToFullString() + '}'
         }
         $sources += Generated ("FreezeNative$class.cs") ('using System; using System.Collections; using System.Collections.Generic; using UnityEngine; using Random = UnityEngine.Random; public partial class ' + $class + ' {' + ($members -join "`n") + '}')
     }
@@ -252,8 +290,10 @@ try {
         if ($timer.Count -ne 2) { throw 'Missing native stun timer update block.' }
         $members += 'public void TickNativeStun() {' + (($timer | ForEach-Object ToFullString) -join "`n") + '}'
         $sources += Generated 'StunNativeBehavior.cs' ('using System; using System.Collections; using System.Collections.Generic; using UnityEngine; public partial class BehaviorSpeculator {' + ($members -join "`n") + '}')
+        $explosion = Members (Native 'ExplodeInRadius') 'ExplodeInRadius' @('EndContinuousUpdate')
+        $sources += Generated 'StunNativeExplodeInRadius.cs' ('using UnityEngine; public partial class ExplodeInRadius {' + $explosion + '}')
         $sources += Join-Path $PSScriptRoot 'StunHitTests.cs'
-        $result.boundary += ' Stun suite additionally executes verbatim BehaviorSpeculator.Stun/IsInterruptable/Interrupt/EndContinuousBehavior/EndClassSpecificContinuousBehavior/OnPreDeath/UpdateStunVFX/EndStun and the native timer decrement. Full AI scheduler and Unity VFX implementation are not executed; VFX and behavior termination are observed sinks. Native beam Stun stays inline in FrameUpdate for the production transpiler, with native firing, charge-time, accumulated status and SliceProbability gates; target traversal and charge render/bone work are bounded drivers. Gun331 values come from the independent resource report, not runtime resource loading.'
+        $result.boundary += ' Stun suite additionally executes verbatim BehaviorSpeculator.Stun/IsInterruptable/Interrupt/EndContinuousBehavior/EndClassSpecificContinuousBehavior/OnPreDeath/UpdateStunVFX/EndStun and the native timer decrement. Full AI scheduler and Unity VFX implementation are not executed; VFX and generic behavior termination are observed sinks. ExplodeInRadius.EndContinuousUpdate is verbatim and its self-immolation calls the shared health boundary through actual NetworkDamagePrefix/Postfix and room/death credit. Native beam Stun stays inline in FrameUpdate for the production transpiler, with native firing, charge-time, accumulated status and SliceProbability gates; target traversal and charge render/bone work are bounded drivers. Replica decay executes the production foreach prefix with statically checked actual client call guards; comparison executes the native GameActor.Update first statement. Gun331 values come from the independent resource report, not runtime resource loading; no Unity frame scheduling claim.'
     }
     $beamNative = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($beamSource).GetRoot()
     $beamFreeze = @($beamNative.DescendantNodes() | Where-Object {
@@ -291,7 +331,7 @@ try {
             $_.Declaration.Variables.Identifier.ValueText -ccontains 'passiveItems')
     } | Sort-Object { $_.Span.Start } -Descending)
     foreach ($node in $remove) { $boundary = $boundary.Remove($node.Span.Start, $node.Span.Length) }
-    foreach ($class in @('Object','GameObject','Component','BraveBehaviour','GameActor','PlayerController','GameManager','RoomHandler','PixelCollider','SpeculativeRigidbody','BehaviorSpeculator','Mathf','Vector2','Vector3','Quaternion','Random')) {
+    foreach ($class in @('Object','GameObject','Component','BraveBehaviour','GameActor','PlayerController','GameManager','RoomHandler','PixelCollider','SpeculativeRigidbody','BehaviorSpeculator','ExplodeOnDeath','Mathf','Vector2','Vector3','Quaternion','Random')) {
         $boundary = [regex]::Replace($boundary, "public (?:sealed )?class $class\b", "public partial class $class")
         $boundary = $boundary.Replace("public struct $class", "public partial struct $class")
     }

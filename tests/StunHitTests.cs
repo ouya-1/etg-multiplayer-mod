@@ -30,13 +30,32 @@ public partial class AIActor
         GameObject root = new GameObject(); root.AddComponent<tk2dSpriteAnimator>(); return root;
     }
 }
-public sealed class BehaviorBase
+public class BehaviorBase
 {
     public bool overridable = true;
     public int ends, preDeaths;
     public bool IsOverridable() { return overridable; }
-    public void EndContinuousUpdate() { ends++; }
+    public virtual void EndContinuousUpdate() { ends++; }
     public void OnActorPreDeath() { preDeaths++; }
+}
+public class AttackBehaviorBase : BehaviorBase
+{
+    protected AIActor m_aiActor;
+    protected bool m_updateEveryFrame;
+}
+public partial class ExplodeInRadius : AttackBehaviorBase
+{
+    public ExplodeInRadius(AIActor actor) { m_aiActor = actor; }
+}
+public sealed class ThrowingBehavior : BehaviorBase
+{
+    public override void EndContinuousUpdate() { throw new InvalidOperationException("native interruption boundary failure"); }
+}
+public partial class HealthHaver { public bool PreventAllDamage; }
+public partial class ExplodeOnDeath
+{
+    public bool LinearChainExplosion, ChainIsReversed;
+    public ProjectileData explosionData = new ProjectileData();
 }
 public partial class BehaviorSpeculator
 {
@@ -60,12 +79,18 @@ public partial class BehaviorSpeculator
         else m_activeContinuousBehavior = behavior;
         return behavior;
     }
+    public void Running(BehaviorBase behavior)
+    {
+        m_behaviors.Add(behavior); m_activeContinuousBehavior = behavior;
+    }
 }
 
 namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private bool pendingStartSeen;
+        private float followLoadTimer = -1;
         public static void ObserveStun(BehaviorSpeculator __instance, bool createVFX)
         {
             __instance.nativeStunCalls++; __instance.lastCreateVfx = createVFX;
@@ -94,6 +119,7 @@ namespace EtgMultiplayer
         }
         private static BasicBeamController StunBeam(Pair pair, bool ready = true)
         {
+            pair.projectile.StunApplyChance = 1;
             BasicBeamController beam = new BasicBeamController {
                 projectile = pair.projectile, TimeToStatus = 0.5f, statusEffectChance = 0.6f,
                 statusEffectAccumulateMultiplier = 0.2f, chargeDelay = 0.6f
@@ -143,6 +169,8 @@ namespace EtgMultiplayer
             Check(behavior.Timer == 0 && !behavior.IsStunned && !behavior.HasStunVfx && SpawnManager.stunDespawns == 1,
                 "native expiry clamps zero and despawns VFX once");
             behavior.TickNativeStun(); Check(SpawnManager.stunDespawns == 1, "expired timer does not despawn twice");
+            Receive(pair, StunShoot(pair), false); behavior.EndStun();
+            Check(!behavior.IsStunned && !behavior.HasStunVfx && SpawnManager.stunDespawns == 2, "native explicit EndStun clears timer and VFX");
             foreach (bool classSpecific in new[] { false, true })
             {
                 Pair blocked = StunPair(0); BehaviorBase running = blocked.authority.behaviorSpeculator.Running(false, classSpecific);
@@ -221,6 +249,123 @@ namespace EtgMultiplayer
             Pair hit = StunPair(26); BasicBeamController success = StunBeam(hit);
             UnityEngine.Random.sample = BraveMathCollege.SliceProbability(0.6f, 0.1f) / 2; success.FrameUpdate();
             Check(hit.client.sent[0].Length == 52, "Gun331 sliced probability success captures native stun");
+        }
+        private static void StunBeamDecay()
+        {
+            Pair pair = StunPair(26);
+            BasicBeamController clientBeam = StunBeam(pair, false), hostBeam = StunBeam(pair, false);
+            hostBeam.targets.Clear(); hostBeam.targets.Add(pair.authority.specRigidbody);
+            clientBeam.State = hostBeam.State = BasicBeamController.BeamState.Charging;
+            for (int tick = 0; tick < 6; tick++)
+            {
+                Instance = pair.client; pair.client.TickBeamClientBoundary(); clientBeam.FrameUpdate();
+                Instance = pair.host; pair.authority.TickNativeBeamStatus(); hostBeam.FrameUpdate();
+                Check(pair.client.sent.Count == 0 && pair.authority.behaviorSpeculator.nativeStunCalls == 0,
+                    "Gun331 native charging gate suppresses hits tick " + tick);
+            }
+            Check(clientBeam.State == BasicBeamController.BeamState.Firing && hostBeam.State == BasicBeamController.BeamState.Firing,
+                "Gun331 chargeDelay transitions at 0.6 seconds in bounded driver");
+            for (int contact = 1; contact <= 5; contact++)
+            {
+                Instance = pair.client; pair.client.TickBeamClientBoundary(); clientBeam.FrameUpdate();
+                Instance = pair.host; pair.authority.TickNativeBeamStatus(); hostBeam.FrameUpdate();
+                Check(Math.Abs(pair.replica.BeamStatusAmount - pair.authority.BeamStatusAmount) < 0.00001f,
+                    "replica production decay matches native accumulation every tick");
+                Check((pair.client.sent[contact - 1].Length == 52) == (contact == 5) &&
+                    pair.authority.behaviorSpeculator.nativeStunCalls == (contact == 5 ? 1 : 0),
+                    "native and replica TimeToStatus crossing agrees contact " + contact);
+            }
+            for (int tick = 0; tick < 20; tick++) { pair.client.TickBeamClientBoundary(); pair.authority.TickNativeBeamStatus(); }
+            Check(pair.replica.BeamStatusAmount == 0 && pair.authority.BeamStatusAmount == 0,
+                "stopped beam decays accumulated status to zero on both paths");
+            for (int contact = 1; contact <= 5; contact++)
+            {
+                Instance = pair.client; pair.client.TickBeamClientBoundary(); clientBeam.FrameUpdate();
+                Instance = pair.host; pair.authority.TickNativeBeamStatus(); hostBeam.FrameUpdate();
+                Check((pair.client.sent[4 + contact].Length == 52) == (contact == 5) &&
+                    pair.authority.behaviorSpeculator.nativeStunCalls == (contact == 5 ? 2 : 1),
+                    "recontact requires fresh native accumulation contact " + contact);
+            }
+            float before = pair.authority.BeamStatusAmount; pair.host.TickBeamClientBoundary();
+            Check(pair.authority.BeamStatusAmount == before, "host does not run extra replica decay");
+            pair.client.pendingStartSeen = true; before = pair.replica.BeamStatusAmount; pair.client.TickBeamClientBoundary();
+            Check(pair.replica.BeamStatusAmount == before, "actual client tick start guard retained");
+            pair.client.pendingStartSeen = false; GameManager.Instance.IsLoadingLevel = true; pair.client.TickBeamClientBoundary();
+            Check(pair.replica.BeamStatusAmount == before, "actual client tick loading guard retained");
+            GameManager.Instance.IsLoadingLevel = false; pair.client.followLoadTimer = 0; pair.client.TickBeamClientBoundary();
+            Check(pair.replica.BeamStatusAmount == before, "actual client tick follow-load guard retained");
+        }
+        private static void StunInterruptionDamage()
+        {
+            foreach (string mode in new[] { "inline", "deferred", "host" })
+            {
+                Pair pair = StunPair(); pair.replica.healthHaver.currentHealth = pair.authority.healthHaver.currentHealth = 15;
+                pair.authority.behaviorSpeculator.Running(new ExplodeInRadius(pair.authority));
+                int slot = mode == "host" ? 0 : 1;
+                if (mode == "host") { Instance = pair.host; pair.projectile.OnRigidbodyCollision(pair.authority.specRigidbody); }
+                else Receive(pair, StunShoot(pair), mode == "deferred");
+                Check(pair.authority.healthHaver.IsDead && pair.authority.healthHaver.calls.Count == 2 &&
+                    pair.authority.healthHaver.calls[1].source == "self-immolation" && pair.authority.healthHaver.calls[1].damage == float.MaxValue,
+                    "real ExplodeInRadius interruption self-immolates remaining three HP " + mode);
+                PlayerRunStats stats = pair.host.GetRunStats(slot);
+                RoomLedgerEntry room = pair.host.RoomLedgerFor("fixture-room");
+                RoomLedgerShare share = RoomShareFor(stats, "fixture-room");
+                Check(stats.damageDealt == 15 && stats.kills == 1 && room.damage == 15 && room.kills == 1 &&
+                    share.damage == 15 && share.kills == 1 && pair.host.worldUnknownDamage == 0,
+                    "native self-immolation credits requester damage15 kill1 without unknown");
+                Check(pair.host.applyingEffectAttributionSlot == -1 && pair.host.applyingHitSlot == -1,
+                    "stun interruption restores prior attribution scope " + mode);
+                if (mode != "host") Ack(pair, 12, 3);
+                else Check(pair.host.sent.Count == 0, "host self-immolation stays native without request");
+                Check(pair.replica.healthHaver.currentHealth == 15 && pair.replica.behaviorSpeculator.nativeStunCalls == 0,
+                    "replica never runs explosive interruption");
+            }
+            foreach (bool host in new[] { false, true })
+            {
+                Pair pair = StunPair(); pair.authority.behaviorSpeculator.Running(new ThrowingBehavior());
+                pair.host.applyingEffectAttributionSlot = 2;
+                bool threw = false;
+                try
+                {
+                    if (host) { Instance = pair.host; pair.projectile.OnRigidbodyCollision(pair.authority.specRigidbody); }
+                    else Receive(pair, StunShoot(pair), false);
+                }
+                catch (InvalidOperationException) { threw = true; }
+                Check(threw && pair.host.applyingEffectAttributionSlot == 2 && pair.host.applyingHitSlot == -1 && pair.host.devolverScope == null,
+                    "native interrupt exception restores attribution and hit scopes " + host);
+            }
+        }
+        private static void StunInterruptionStatusList()
+        {
+            foreach (string mode in new[] { "host", "inline", "deferred", "direct-lethal" })
+            {
+                Pair pair = StunPair(mode == "direct-lethal" ? 20 : 12);
+                pair.replica.healthHaver.currentHealth = pair.authority.healthHaver.currentHealth = 15;
+                pair.authority.behaviorSpeculator.Running(new ExplodeInRadius(pair.authority));
+                GameActorFreezeEffect effect = Configured(30);
+                FreezeEffectSource source = new FreezeEffectSource { pickup = 278, kind = 3 };
+                configuredSources[effect] = source; configuredTemplates[SourceKey(source)] = effect;
+                pair.projectile.statusEffectsToApply.Add(effect);
+                if (mode == "host") { Instance = pair.host; pair.projectile.OnRigidbodyCollision(pair.authority.specRigidbody); }
+                else
+                {
+                    byte[] packet = StunShoot(pair); FreezeHitAction[] actions = ReadFreezeHitActions(packet);
+                    Check(actions.Length == 2 && actions[0].kind == 3 && actions[1].kind == 1 && actions[1].source.pickup == 278,
+                        "Gun539 configured Frost Bullets status list follows stun in native HandleDamage");
+                    Receive(pair, packet, mode == "deferred");
+                }
+                if (mode == "direct-lethal")
+                    Check(pair.authority.applied == 0 && pair.authority.behaviorSpeculator.nativeStunCalls == 0,
+                        "ordinary direct lethal still rejects the entire status block");
+                else
+                {
+                    Check(pair.authority.healthHaver.IsDead && string.Join(",", pair.authority.nativeEvents.ToArray()) == "stun,freeze" &&
+                        pair.authority.applied == 1 && pair.authority.ActiveEffects == 1,
+                        "ordinary status list freeze still invokes native effect after stun self-immolation");
+                    Check(pair.replica.applied == 0 && pair.replica.forcedDeaths == 0, "post-interruption status never applies to replica");
+                    if (mode != "host") Ack(pair, 12, 3);
+                }
+            }
         }
         private static void StunMixedOrder(bool beam)
         {
@@ -302,6 +447,9 @@ namespace EtgMultiplayer
             Case("native gates and probability", StunGates);
             Case("zero delayed and ordinary lethal", StunZeroDelayedAndLethal);
             Case("beam native calls", StunBeamPaths);
+            Case("beam native and replica decay", StunBeamDecay);
+            Case("native stun interruption damage", StunInterruptionDamage);
+            Case("native status list after stun interruption", StunInterruptionStatusList);
             Case("ordinary mixed order", delegate { StunMixedOrder(false); });
             Case("beam mixed order", delegate { StunMixedOrder(true); });
             Case("host local and finalizer", StunHostAndException);

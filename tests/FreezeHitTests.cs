@@ -23,7 +23,7 @@ namespace UnityEngine
         public Transform transform = new Transform();
         public void SetLayerRecursively(int layer) { }
     }
-public partial class Component { public bool enabled = true; public Transform transform { get { return gameObject.transform; } } }
+    public partial class Component { public bool enabled = true; public Transform transform { get { return gameObject.transform; } } }
     public partial struct Vector2
     {
         public static Vector2 operator +(Vector2 left, Vector2 right) { return new Vector2(left.x + right.x, left.y + right.y); }
