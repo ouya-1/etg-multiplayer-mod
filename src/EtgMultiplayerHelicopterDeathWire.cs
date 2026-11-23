@@ -163,7 +163,7 @@ namespace EtgMultiplayer
 
         private static bool ValidRecord(Record record)
         {
-            if (record.kind > Effect || record.sequence == 0 || !Finite(record.x)
+            if (record.kind > Effect || record.sequence == 0 || record.frame < 0 || !Finite(record.x)
                 || !Finite(record.y) || !Finite(record.z) || !Finite(record.angle)
                 || !Finite(record.scaleX) || !Finite(record.scaleY) || !Finite(record.height)
                 || !Finite(record.age) || !Finite(record.directionX) || !Finite(record.directionY)

@@ -300,6 +300,22 @@ namespace EtgMultiplayer
             Check(Math.Abs(actor.transform.position.x - 12f) < .001f
                 && Math.Abs(actor.transform.position.y - 13f) < .001f && animator.CurrentFrame == 5,
                 "client replay applies the host body frame");
+            HelicopterDeathWire.Frame negWire = new HelicopterDeathWire.Frame {
+                Enemy = 9, Sequence = 102, Flags = 0, ScaleX = 1, ScaleY = 1,
+                Records = new HelicopterDeathWire.Record[] {
+                    new HelicopterDeathWire.Record {
+                        kind = HelicopterDeathWire.FrameKind, channel = HelicopterDeathWire.ClipDeath,
+                        sequence = 106, x = 99, y = 99, scaleX = 1, scaleY = 1, clip = "death", frame = 2
+                    }
+                }
+            };
+            byte[] negPacket = HelicopterDeathWire.Encode(negWire, WireProtocol.Revision);
+            Array.Copy(BitConverter.GetBytes(-3), 0, negPacket, HelicopterDeathWire.HeaderSize + 44, 4);
+            long invalidBefore = plugin.helicopterInvalid;
+            plugin.ApplyHelicopterDeath(negPacket);
+            Check(plugin.helicopterInvalid == invalidBefore + 1 && animator.CurrentFrame == 5
+                && Math.Abs(actor.transform.position.x - 12f) < .001f,
+                "client replay rejects negative frame packet without calling PlayFromFrame");
             Check(Math.Abs(actor.ShadowObject.transform.localPosition.x - 4f) < .001f
                 && Math.Abs(actor.ShadowObject.transform.localPosition.y - 5f) < .001f,
                 "client replay applies the host shadow sink");
@@ -404,6 +420,25 @@ namespace EtgMultiplayer
                 trailing[trailing.Length - 1] = 0;
                 Check(!HelicopterDeathWire.Valid(trailing, WireProtocol.Revision),
                     "trailing bytes rejected");
+                HelicopterDeathWire.Record badFrameRecord = new HelicopterDeathWire.Record {
+                    kind = HelicopterDeathWire.FrameKind, channel = HelicopterDeathWire.ClipDeath,
+                    sequence = 5, x = 1, y = 2, z = 0, scaleX = 1, scaleY = 1, clip = "death", frame = -1
+                };
+                HelicopterDeathWire.Frame badFrameWire = new HelicopterDeathWire.Frame {
+                    Enemy = 7, Sequence = 4, Flags = 0, ScaleX = 1, ScaleY = 1,
+                    Records = new HelicopterDeathWire.Record[] { badFrameRecord }
+                };
+                Check(HelicopterDeathWire.Encode(badFrameWire, WireProtocol.Revision) == null,
+                    "negative frame rejected on encode");
+                badFrameRecord.frame = 0;
+                badFrameWire.Records = new HelicopterDeathWire.Record[] { badFrameRecord };
+                byte[] tamperedNegativeFrame = HelicopterDeathWire.Encode(badFrameWire, WireProtocol.Revision);
+                Check(tamperedNegativeFrame != null && HelicopterDeathWire.TryRead(tamperedNegativeFrame, WireProtocol.Revision, out decoded)
+                    && decoded.Records[0].frame == 0, "zero frame accepted");
+                Array.Copy(BitConverter.GetBytes(-1), 0, tamperedNegativeFrame, HelicopterDeathWire.HeaderSize + 44, 4);
+                Check(!HelicopterDeathWire.TryRead(tamperedNegativeFrame, WireProtocol.Revision, out decoded)
+                    && !HelicopterDeathWire.Valid(tamperedNegativeFrame, WireProtocol.Revision),
+                    "tampered negative frame packet rejected by TryRead and Valid");
 
                 EtgMultiplayerPlugin plugin = instance = new EtgMultiplayerPlugin();
                 AIActor actor = new AIActor();

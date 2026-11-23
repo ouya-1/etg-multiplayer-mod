@@ -93,7 +93,11 @@ namespace UnityEngine
         public readonly Material material = new Material();
         public Material sharedMaterial;
     }
-    public class tk2dSpriteCollectionData : Object { }
+    public class tk2dSpriteDefinition { }
+    public class tk2dSpriteCollectionData : Object
+    {
+        public tk2dSpriteDefinition[] spriteDefinitions = new tk2dSpriteDefinition[64];
+    }
     public class tk2dBaseSprite : Component
     {
         public tk2dSpriteCollectionData Collection;

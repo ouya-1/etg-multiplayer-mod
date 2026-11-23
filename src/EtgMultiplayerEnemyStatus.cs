@@ -179,14 +179,23 @@ namespace EtgMultiplayer
             if (actor.GetEffect("green_fire") is GameActorFireEffect) flags |= StatusGreenFireBit;
             List<GameActorEffect> effects = (List<GameActorEffect>)WolfStatusEffectsField.GetValue(actor);
             List<RuntimeGameActorEffectData> effectData = (List<RuntimeGameActorEffectData>)WolfStatusDataField.GetValue(actor);
-            for (int index = 0; index < effects.Count; index++)
+            if (effects != null && effectData != null)
             {
-                AIActorDebuffEffect debuff = effects[index] as AIActorDebuffEffect;
-                if (debuff != null && effectData[index].instanceOverheadVFX != null
-                    && debuff.OverheadVFX == WolfDebuffVisualEffect().OverheadVFX)
+                for (int index = 0; index < effects.Count; index++)
                 {
-                    flags |= StatusWolfDebuffBit;
-                    break;
+                    if (index >= effectData.Count) break;
+                    AIActorDebuffEffect debuff = effects[index] as AIActorDebuffEffect;
+                    if (debuff != null && effectData[index] != null
+                        && effectData[index].instanceOverheadVFX != null)
+                    {
+                        AIActorDebuffEffect wolfDebuff = WolfDebuffVisualEffect();
+                        if (wolfDebuff != null && wolfDebuff.OverheadVFX != null
+                            && debuff.OverheadVFX == wolfDebuff.OverheadVFX)
+                        {
+                            flags |= StatusWolfDebuffBit;
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -729,7 +738,8 @@ namespace EtgMultiplayer
         {
             if (wolfDebuffVisualEffect == null)
             {
-                CompanionItem item = (CompanionItem)PickupObjectDatabase.GetById(492);
+                CompanionItem item = PickupObjectDatabase.GetById(492) as CompanionItem;
+                if (item == null || string.IsNullOrEmpty(item.CompanionGuid)) return null;
                 wolfDebuffVisualEffect = ResolveWolfDebuff(new Guid(item.CompanionGuid));
             }
             return wolfDebuffVisualEffect;
@@ -814,23 +824,27 @@ namespace EtgMultiplayer
             entry.greenFire = (flags & StatusGreenFireBit) != 0;
             if ((flags & StatusWolfDebuffBit) != 0 && entry.debuffVfx == null)
             {
-                GameObject clone = UnityEngine.Object.Instantiate(WolfDebuffVisualEffect().OverheadVFX);
-                clone.transform.parent = actor.transform;
-                tk2dBaseSprite sprite = clone.GetComponent<tk2dBaseSprite>();
-                if (actor.healthHaver.IsBoss)
-                    clone.transform.position = actor.specRigidbody.HitboxPixelCollider.UnitTopCenter;
-                else
+                AIActorDebuffEffect wolfDebuff = WolfDebuffVisualEffect();
+                if (wolfDebuff != null && wolfDebuff.OverheadVFX != null)
                 {
-                    Bounds bounds = actor.sprite.GetBounds();
-                    Vector3 position = actor.transform.position
-                        + new Vector3((bounds.max.x + bounds.min.x) / 2f, bounds.max.y, 0f).Quantize(0.0625f);
-                    clone.transform.position = actor.sprite.WorldCenter.ToVector3ZUp().WithY(position.y);
+                    GameObject clone = UnityEngine.Object.Instantiate(wolfDebuff.OverheadVFX);
+                    clone.transform.parent = actor.transform;
+                    tk2dBaseSprite sprite = clone.GetComponent<tk2dBaseSprite>();
+                    if (actor.healthHaver.IsBoss)
+                        clone.transform.position = actor.specRigidbody.HitboxPixelCollider.UnitTopCenter;
+                    else
+                    {
+                        Bounds bounds = actor.sprite.GetBounds();
+                        Vector3 position = actor.transform.position
+                            + new Vector3((bounds.max.x + bounds.min.x) / 2f, bounds.max.y, 0f).Quantize(0.0625f);
+                        clone.transform.position = actor.sprite.WorldCenter.ToVector3ZUp().WithY(position.y);
+                    }
+                    sprite.HeightOffGround = 0.5f;
+                    actor.sprite.AttachRenderer(sprite);
+                    sprite.renderer.enabled = !actor.IsGone;
+                    entry.debuffVfx = sprite;
+                    enemyStatusVfxSpawned++;
                 }
-                sprite.HeightOffGround = 0.5f;
-                actor.sprite.AttachRenderer(sprite);
-                sprite.renderer.enabled = !actor.IsGone;
-                entry.debuffVfx = sprite;
-                enemyStatusVfxSpawned++;
             }
             else if ((flags & StatusWolfDebuffBit) == 0 && entry.debuffVfx != null)
             {
