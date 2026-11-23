@@ -29,6 +29,7 @@ namespace EtgMultiplayer
         public const byte World = 16;
         public const byte Tunnel = 17;
         public const byte PitTiles = 18;
+        public const int MaxPitTileDimension = 256;
         public const byte Player = 19;
 
         [Flags]

@@ -539,6 +539,50 @@ namespace EtgMultiplayer
                         requester + " ordinary share publishes once " + shape);
                 }
             }
+            // P4 (#1468): seenDropKeys preserves run-scoped idempotency across floors while capping size at 512.
+            EtgMultiplayerPlugin bounded = NewHost(CellType.FLOOR, false);
+            GameObject.sellObject = null;
+            bounded.HandlePickupDrop(Drop(1, new Vector2(20, 20)), new PeerHandle());
+            int firstNetId = bounded.lastAck;
+            bounded.HandlePickupDrop(Drop(1, new Vector2(20, 20)), new PeerHandle());
+            Check(firstNetId > 0 && bounded.lastAck == firstNetId && bounded.creations == 1,
+                "duplicate same-floor drop remains idempotent");
+            bounded.hostFloorCounter = 2;
+            bounded.netPickupsById.Clear();
+            bounded.netPickupsByObject.Clear();
+            bounded.HandlePickupDrop(Drop(1, new Vector2(20, 20)), new PeerHandle());
+            Check(bounded.lastAck == firstNetId && bounded.creations == 1,
+                "cross-floor replay of acknowledged drop still returns original netId");
+            int opSeq = 2;
+            for (int floor = 2; floor <= 7; floor++)
+            {
+                bounded.hostFloorCounter = floor;
+                bounded.netPickupsById.Clear();
+                bounded.netPickupsByObject.Clear();
+                for (int k = 0; k < 100; k++)
+                {
+                    byte[] req = Drop(opSeq++, new Vector2(20, 20));
+                    Array.Copy(BitConverter.GetBytes((ushort)floor), 0, req, 5, 2);
+                    bounded.HandlePickupDrop(req, new PeerHandle());
+                }
+            }
+            Check(bounded.seenDropKeys.Count == 512, "seenDropKeys stays capped at 512 across floors");
+            string peerPrefix = bounded.peers[new PeerHandle()].participantId.ToString("N") + ":";
+            Check(!bounded.seenDropKeys.ContainsKey(peerPrefix + "1") && bounded.seenDropKeys.ContainsKey(peerPrefix + (opSeq - 1)),
+                "oldest drop key evicted while latest drop keys remain cached");
+            int latestAck = bounded.lastAck;
+            int creationsBeforeReplay = bounded.creations;
+            byte[] latestReq = Drop(opSeq - 1, new Vector2(20, 20));
+            Array.Copy(BitConverter.GetBytes((ushort)7), 0, latestReq, 5, 2);
+            bounded.HandlePickupDrop(latestReq, new PeerHandle());
+            Check(bounded.lastAck == latestAck && bounded.creations == creationsBeforeReplay,
+                "latest drop replay stays idempotent after eviction");
+            EtgMultiplayerPlugin rejectedFlood = NewHost(CellType.FLOOR, false);
+            GameObject.sellObject = null;
+            rejectedFlood.hostFloorCounter = 2;
+            for (int op = 1; op <= 600; op++)
+                rejectedFlood.HandlePickupDrop(Drop(op, new Vector2(20, 20)), new PeerHandle());
+            Check(rejectedFlood.seenDropKeys.Count == 512, "rejected drops (netId=0) also respect 512 cap");
             Console.WriteLine("SELL-CREEP checks=" + checks + " failures=" + failures + " nativeUnityExecution=false");
             return failures == 0 ? 0 : 1;
 #endif

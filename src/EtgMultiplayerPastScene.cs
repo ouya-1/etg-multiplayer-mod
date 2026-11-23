@@ -1179,12 +1179,26 @@ namespace EtgMultiplayer
             }
             if (frame.Kind == PastSceneWire.PitTiles)
             {
-                DungeonData data = GameManager.Instance.Dungeon.data;
-                for (int column = 0; column < (int)frame.Values[2]; column++)
-                    for (int row = 0; row < (int)frame.Values[3]; row++)
+                DungeonData data = GameManager.Instance != null && GameManager.Instance.Dungeon != null
+                    ? GameManager.Instance.Dungeon.data : null;
+                if (data == null) return;
+                float rawWidth = frame.Values[2], rawHeight = frame.Values[3];
+                if (!(rawWidth > 0f && rawWidth <= PastSceneWire.MaxPitTileDimension)
+                    || !(rawHeight > 0f && rawHeight <= PastSceneWire.MaxPitTileDimension)) return;
+                float rawBaseX = frame.Values[0], rawBaseY = frame.Values[1];
+                if (!(rawBaseX >= -1048576f && rawBaseX <= 1048576f)
+                    || !(rawBaseY >= -1048576f && rawBaseY <= 1048576f)) return;
+                int baseX = (int)rawBaseX, baseY = (int)rawBaseY;
+                int width = (int)rawWidth, height = (int)rawHeight;
+                if (width <= 0 || height <= 0) return;
+                bool inaccessible = frame.Values[4] != 0f;
+                for (int column = 0; column < width; column++)
+                    for (int row = 0; row < height; row++)
                     {
-                        CellData cell = data[new IntVector2((int)frame.Values[0] + column, (int)frame.Values[1] + row)];
-                        if (cell != null && cell.type == CellType.PIT) cell.IsPlayerInaccessible = frame.Values[4] != 0f;
+                        int x = baseX + column, y = baseY + row;
+                        if (!data.CheckInBoundsAndValid(x, y)) continue;
+                        CellData cell = data[new IntVector2(x, y)];
+                        if (cell != null && cell.type == CellType.PIT) cell.IsPlayerInaccessible = inaccessible;
                     }
                 return;
             }

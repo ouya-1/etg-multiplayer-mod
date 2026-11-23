@@ -48,6 +48,8 @@ namespace EtgMultiplayer
         private const float CorpseKickMaxSpeed = 60f;         // 权威端接受的输入速度上限（真实踢动远低于它）
         private const float CorpseVelocityScale = 10f;        // 速度量化：0.1 单位/秒
         private const int CorpseRecordSize = 6;
+        private const int CorpseMaxRecordsPerPacket = 60;
+        private const int CorpseRemovalMaxPerPacket = 120;
         private const float CorpseSendInterval = 0.1f;
         private const float CorpsePositionScale = 10f;   // 0.1 单位分辨率
         private const float CorpseMotionEpsilon = 0.02f; // 位移 > 2cm 才算"在动"
@@ -269,7 +271,8 @@ namespace EtgMultiplayer
                 ResendCorpseRemovals();
             }
 
-            int maxRecords = Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / CorpseRecordSize);
+            // 受接收端上限（CorpseMaxRecordsPerPacket = 60）与负载预算共同约束，(byte)count 恒 <= 60。
+            int maxRecords = Math.Min(Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / CorpseRecordSize), CorpseMaxRecordsPerPacket);
             byte[] packet = null;
             int count = 0;
             try
@@ -332,7 +335,8 @@ namespace EtgMultiplayer
         {
             byte[] packet = null;
             int count = 0;
-            int maxRecords = Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / CorpseRecordSize);
+            // 受接收端上限（CorpseMaxRecordsPerPacket = 60）与负载预算共同约束，(byte)count 恒 <= 60。
+            int maxRecords = Math.Min(Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / CorpseRecordSize), CorpseMaxRecordsPerPacket);
             foreach (KeyValuePair<ushort, EnemyVfxDyingBody> pair in enemyVfxDying)
             {
                 AIActor dying = pair.Value != null ? pair.Value.actor : null;
@@ -415,7 +419,8 @@ namespace EtgMultiplayer
 
         private int SendCorpseRemovalIds(List<ushort> ids)
         {
-            int maxRecords = Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / 2);
+            // 受接收端上限（CorpseRemovalMaxPerPacket = 120）与负载预算共同约束，(byte)count 恒 <= 120（不会发生 byte 截断）。
+            int maxRecords = Math.Min(Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / 2), CorpseRemovalMaxPerPacket);
             int start = 0;
             int total = 0;
             while (start < ids.Count)
@@ -459,7 +464,7 @@ namespace EtgMultiplayer
 
         private static byte[] NewCorpseStatePacket()
         {
-            int capacity = Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / CorpseRecordSize);
+            int capacity = Math.Min(Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / CorpseRecordSize), CorpseMaxRecordsPerPacket);
             byte[] packet = new byte[8 + capacity * CorpseRecordSize];
             Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), 0, packet, 0, 4);
             packet[4] = MsgCorpseState;
