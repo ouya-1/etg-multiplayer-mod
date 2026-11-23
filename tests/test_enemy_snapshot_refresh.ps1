@@ -18,8 +18,9 @@ $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using System.Collections.Generic; using System.Reflection; using EtgMultiplayer; public partial class EtgMultiplayerPlugin {')
 foreach ($spec in @(
     @{ Body=$status; Methods=@('TickEnemyStatus', 'SendEnemyStatusPacket', 'ResetEnemyStatusState', 'ValidEnemyStatusPacket') },
-    @{ Body=$form; Methods=@('FieldOf', 'ReadEnemyForm', 'FindBehavior', 'Scan', 'ScanGroup', 'IntOf', 'BoolOf',
-        'go_IsGone', 'go_Collides', 'TickEnemyForm', 'FlushEnemyForm', 'HandleEnemyForm', 'ApplyEnemyForm', 'ClearEnemyForm') }
+    @{ Body=$form; Methods=@('FieldOf', 'ReadEnemyForm', 'ReadDisplacerVisual', 'FindBehavior', 'Scan', 'ScanGroup', 'IntOf', 'BoolOf',
+        'go_IsGone', 'go_Collides', 'TickEnemyForm', 'FlushEnemyForm',
+        'HandleEnemyForm', 'ApplyEnemyForm', 'ApplyDisplacerVisual', 'ClearEnemyForm') }
 )) {
     foreach ($name in $spec.Methods) {
         $matches = [regex]::Matches($spec.Body, '(?ms)^        private [^\r\n]*\b' + $name + '(?:<[^>]+>)?\([^)]*\)[^\r\n]*\r?\n        \{.*?^        \}')
@@ -35,7 +36,8 @@ foreach ($name in @('EnemyStatusSample', 'PendingEnemyStatus')) {
 }
 foreach ($spec in @(
     @{ Body=$status; Names=@('MsgEnemyStatus', 'EnemyStatusRecordSize', 'EnemyStatusSendInterval', 'EnemyStatusFastInterval') },
-    @{ Body=$form; Names=@('EnemyFormSendInterval', 'EnemyFormMaxRecords') }
+    @{ Body=$form; Names=@('EnemyFormSendInterval', 'EnemyFormMaxRecords', 'DisplacerBeastGuid',
+        'DisplacerFadeProperty', 'DisplacerOutlineKeyword') }
 )) {
     foreach ($name in $spec.Names) {
         $matches = [regex]::Matches($spec.Body, '(?m)^        private const [^\r\n]*\b' + $name + ' = [^;]+;')
@@ -86,7 +88,7 @@ $mutations = @(
     @{ Name='status-clock-not-reset'; Old='enemyStatusRefreshTimer = 0f;'; New='enemyStatusRefreshTimer += 0f;'; Failure='status refresh clock restarts after the deadline' },
     @{ Name='form-refresh-disabled'; Old='if (!changed && !refresh) continue;'; New='if (!changed) continue;'; Failure='form before entity recovers from the subsequent full refresh'; Method='TickEnemyForm' },
     @{ Name='form-every-sample'; Old='if (!changed && !refresh) continue;'; New='if (false) continue;'; Failure='stable form is quiet before the one-second deadline'; Method='TickEnemyForm' },
-    @{ Name='form-heartbeat-sequence'; Old='if (changed)'; New='if (true)'; Failure='form heartbeat preserves current adapter state flags and sequence'; Method='TickEnemyForm' },
+    @{ Name='form-change-sequence'; Old='if (changed) seq ='; New='if (false) seq ='; Failure='form state change advances its entity sequence'; Method='TickEnemyForm' },
     @{ Name='form-clear-clock-not-reset'; Old='enemyFormRefreshAt = 0f;'; New=''; Failure='form clear discards the previous refresh deadline'; Method='ClearEnemyForm' }
 )
 foreach ($mutation in $mutations) {

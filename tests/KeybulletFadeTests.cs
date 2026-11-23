@@ -19,7 +19,14 @@ namespace UnityEngine
     {
         public Shader shader;
         public int Writes;
+        public int ColorWrites;
+        public bool ExcludeInteriorEnabled, IncludeInteriorEnabled;
         private readonly Dictionary<string, float> values = new Dictionary<string, float>();
+        public void SetColor(string property, Color value) { Writes++; ColorWrites++; }
+        public void EnableKeyword(string keyword) { if (keyword == "EXCLUDE_INTERIOR") ExcludeInteriorEnabled = true; if (keyword == "INCLUDE_INTERIOR") IncludeInteriorEnabled = true; }
+        public void DisableKeyword(string keyword) { if (keyword == "EXCLUDE_INTERIOR") ExcludeInteriorEnabled = false; if (keyword == "INCLUDE_INTERIOR") IncludeInteriorEnabled = false; }
+        public bool IsKeywordEnabled(string keyword) { return keyword == "EXCLUDE_INTERIOR" ? ExcludeInteriorEnabled : IncludeInteriorEnabled; }
+        public bool HasProperty(string property) { return true; }
         public void SetFloat(string property, float value) { Writes++; values[property] = value; }
         public void SetFloat(int property, float value) { Writes++; values[property.ToString()] = value; }
         public float GetFloat(string property) { float value; return values.TryGetValue(property, out value) ? value : 0f; }
@@ -55,6 +62,8 @@ namespace UnityEngine
         public static float Clamp01(float value) { return value < 0f ? 0f : value > 1f ? 1f : value; }
         public static float Lerp(float a, float b, float t) { return a + (b - a) * Clamp01(t); }
         public static float Abs(float value) { return value < 0f ? -value : value; }
+        public static float Min(float left, float right) { return left < right ? left : right; }
+        public static int RoundToInt(float value) { return (int)Math.Round(value, MidpointRounding.AwayFromZero); }
     }
 
     public static class Time { public static float unscaledDeltaTime, unscaledTime; public static int frameCount; }
@@ -84,6 +93,7 @@ public class tk2dBaseSprite
         set { currentColor = value; ColorWrites++; }
     }
     public bool usesOverrideMaterial;
+    public bool hasOutline;
     public float HeightOffGround;
     public int DepthUpdates;
     public void UpdateZDepth() { DepthUpdates++; }
@@ -122,16 +132,31 @@ public sealed partial class AIActor
 {
     private readonly int id;
     public AIActor(int instanceId) { id = instanceId; }
+    public UnityEngine.GameObject gameObject = new UnityEngine.GameObject();
+    public int GuidReads;
+    public string EnemyGuidValue = "fixture-keybullet";
+    public string EnemyGuid { get { GuidReads++; return EnemyGuidValue; } }
     public tk2dBaseSprite sprite;
     public tk2dSpriteAnimator spriteAnimator;
     public AIAnimator aiAnimator;
     public UnityEngine.GameObject ShadowObject;
     public bool IsBlackPhantom;
+    public bool procedurallyOutlined;
+    public UnityEngine.Renderer renderer { get { return sprite == null ? null : sprite.renderer; } }
     public int InstanceIdReads;
     public int GetInstanceID() { InstanceIdReads++; return id; }
+    public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }
+    public void SetOutlines(bool value) { if (sprite != null && procedurallyOutlined) sprite.hasOutline = value; }
 }
 
-public sealed class EnemyState { public AIActor actor; }
+public static class SpriteOutlineManager
+{
+    public static bool HasOutline(tk2dBaseSprite sprite) { return sprite != null && sprite.hasOutline; }
+    public static UnityEngine.Material GetOutlineMaterial(tk2dBaseSprite sprite)
+    { return sprite == null || !sprite.hasOutline || sprite.renderer == null ? null : sprite.renderer.sharedMaterial; }
+}
+
+public sealed class EnemyState { public AIActor actor; public string guid; public bool displacerImage; }
 
 #if !ENEMY_FORM_RECEIVER
 public static class EnemyFormWire { public const byte AdapterKeybullet = 6; }
@@ -198,6 +223,7 @@ namespace EtgMultiplayer
         {
             EnemyState state = new EnemyState();
             state.actor = actor;
+            state.guid = actor.EnemyGuid;
             enemyStates[actor.GetInstanceID()] = state;
         }
 

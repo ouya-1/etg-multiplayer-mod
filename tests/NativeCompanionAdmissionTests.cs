@@ -46,6 +46,7 @@ namespace HarmonyLib
 }
 public class CompanionController { }
 public class HealthHaver { public bool IsDead; }
+public static class BraveTime { public static float ScaledTimeSinceStartup; }
 public class AIActor
 {
     public GameObject gameObject = new GameObject();
@@ -97,11 +98,12 @@ namespace EtgMultiplayer
         private long companionAdmissionSuppressed, companionReplicaRetired, companionReplicaRetiredClient;
         private const uint Magic = 1;
         private const byte MsgEnemyRemove = 0x11, ProtocolRevision = 108, DeathFlagsBoss = 1, DeathFlagsStreamedBoss = 2;
-        private class EnemyState { public AIActor actor; public int floor = 2; public string guid = "test"; public ushort wireId; public float lastPacket = -99f; public Vector3 net; }
+        private class EnemyState { public AIActor actor; public int floor = 2; public string guid = "test"; public ushort wireId; public float lastPacket = -99f; public Vector3 net; public bool displacerImage; }
         private struct EnemyDeathDescriptor { }
-        private class Lifetime { public bool IsReplica; public bool Finished(float t) { return false; } }
+        private class Lifetime { public bool IsReplica; public bool Finished(float t, float gameTime = 0f) { return false; } }
         private class BossChildrenRetirement { public Lifetime lifetime = new Lifetime(); }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        private readonly List<int> scratchDisplacerImageIds = new List<int>();
         private readonly Dictionary<int, BossChildrenRetirement> bossChildrenRetirements = new Dictionary<int, BossChildrenRetirement>();
         private readonly Dictionary<int, byte[]> pendingEnemySpawns = new Dictionary<int, byte[]>();
         private readonly Dictionary<int, float> pendingEnemySpawnAt = new Dictionary<int, float>(), pendingEnemyPoses = new Dictionary<int, float>();
@@ -118,6 +120,7 @@ namespace EtgMultiplayer
         private float terminalToCollisionOffMs, terminalToCollisionOffMaxMs;
         private uint descriptorCatalogFingerprint;
         private bool observerThrows, loggerThrows;
+        private bool lastDeathImageRole;
         private void LogBoth(string value) { if (loggerThrows) throw new Exception("logger"); logs++; }
         private void OnEnemyEnabled(AIActor actor)
         {
@@ -130,6 +133,9 @@ namespace EtgMultiplayer
         private void ProfileEntityRecords(int n) { }
         private void DropReplicaBodyParts(int id) { }
         private void DropReplicaBodyPartsFor(AIActor actor) { }
+        private void DropEnemyFlash(int id, AIActor actor) { }
+        private void DropEnemyStatusVfx(int id) { }
+        private void RestoreLichCosmic(int id) { }
         private void DropEnemyLaser(int id) { }
         private void DropDaggerReticles(int id) { }
         private void DropBeholsterCharge(int id) { }
@@ -139,12 +145,13 @@ namespace EtgMultiplayer
         private void DropTreadnaughtPresentation(int id) { }
         private void NoteEnemyVfxDying(int id, AIActor actor) { }
         private bool TryRetainDemonWallDeath(int id, EnemyState state) { deathEffects++; return false; }
+        private bool TryRetainPastSceneTerminal(int id, AIActor actor) { return false; }
         private void DropBossChildren(int id, bool destroy) { children.Remove(id); }
         private void RemoveSpectreView(int id) { spectres.Remove(id); }
         private bool TryRetainStreamedBossTerminal(int id, AIActor actor, byte flags) { deathEffects++; return false; }
         private bool TryBeginBashelliskDeathView(int id, AIActor actor) { deathEffects++; return false; }
         private void ReplayBossDeathShow(EnemyState state) { deathEffects++; }
-        private void BeginCorpseGrace(int id, EnemyState state) { deathEffects++; }
+        private void BeginCorpseGrace(int id, EnemyState state) { deathEffects++; lastDeathImageRole = state.displacerImage; }
         private bool HasCorpseGrace(int id) { return false; }
         private void ReplayEnemyDeathVisuals(EnemyState state, EnemyDeathDescriptor? desc) { deathEffects++; }
         private byte[] BuildEnemyDefinition(int id, EnemyState state) { return new byte[] { (byte)id }; }
@@ -257,22 +264,22 @@ namespace EtgMultiplayer
             host.Request(9);
             Check(host.sent.Count == 1 && host.sent[0].Length == 11 && host.sent[0][10] == 4,
                 "repair before sweep cannot publish companion definition");
-            byte[] removal = host.BuildEnemyRemovalPacket(new List<int> { 9, 10 }, 0, 2, new List<int> { 9, 10 });
+            byte[] removal = host.BuildEnemyRemovalPacket(new List<int> { 9, 10 }, 0, 2, new List<int> { 9, 10 }, null);
             Check(removal[10] == 4 && removal[13] == 1, "shared builder silent flag excludes death flags");
             host.enemyStates.Remove(9); host.sent.Clear(); Time.unscaledTime = 10000; host.Request(9);
             Check(host.sent.Count == 1 && host.sent[0][10] == 4, "repair after expiry retains silent semantics");
             host.enemyStates[10] = new EnemyState { actor = new AIActor() }; host.sent.Clear(); host.Request(10);
             Check(host.sent.Count == 1 && host.sent[0].Length == 1, "ordinary enemy repair unchanged");
-            host.ResetAdmission(); Check(host.BuildEnemyRemovalPacket(new List<int> { 9 }, 0, 1, null)[10] == 0, "new floor may reuse id");
+            host.ResetAdmission(); Check(host.BuildEnemyRemovalPacket(new List<int> { 9 }, 0, 1, null, null)[10] == 0, "new floor may reuse id");
             for (int f = 0; f < 256; f++)
             {
                 byte[] data = new byte[11]; data[6] = 1; data[10] = (byte)f;
-                Check(CompanionAdmission.IsRemovalPacket(data) == (f <= 4), "known removal flags " + f);
+                Check(CompanionAdmission.IsRemovalPacket(data) == (f <= 4 || (f >= 8 && f <= 11)), "known removal flags " + f);
             }
             Check(!CompanionAdmission.IsRemovalPacket(null) && !CompanionAdmission.IsRemovalPacket(new byte[7]), "short removal rejected");
             byte[] legacy = new byte[10]; legacy[6] = 1; Check(!CompanionAdmission.IsRemovalPacket(legacy), "legacy two-byte removal rejected");
             EtgMultiplayerPlugin client = New(true); client.AddReplica(9); GameObject replica = client.enemyStates[9].actor.gameObject;
-            removal = host.BuildEnemyRemovalPacket(new List<int> { 9 }, 0, 1, null); removal[10] = 4;
+            removal = host.BuildEnemyRemovalPacket(new List<int> { 9 }, 0, 1, null, null); removal[10] = 4;
             client.HandleEnemyRemove(removal); client.HandleEnemyRemove(removal);
             Check(replica.destroyed && !client.enemyStates.ContainsKey(9), "receiver destroys only enemy replica");
             Check(client.deathEffects == 0 && client.deathDescriptorMisses == 0 && client.replicaDiscardDeadlines.Count == 0,
@@ -283,6 +290,12 @@ namespace EtgMultiplayer
             Check(!client.pendingDeathDescriptors.ContainsKey(9) && !client.children.Contains(9) && !client.spectres.Contains(9),
                 "receiver clears owned presentation and descriptors");
             Check(client.companionReplicaRetiredClient == 1, "duplicate remove is idempotent");
+            EtgMultiplayerPlugin delayed = New(true); delayed.AddReplica(12);
+            delayed.pendingDeathDescriptors.Remove(12);
+            byte[] imageRemoval = host.BuildEnemyRemovalPacket(new List<int> { 12 }, 0, 1, null, new List<int> { 12 });
+            Check(imageRemoval[10] == CompanionAdmission.DeathFlagsDisplacerImage, "terminal carries image role");
+            delayed.HandleEnemyRemove(imageRemoval);
+            Check(delayed.lastDeathImageRole, "descriptorless death grace retains terminal image role");
             client.AddReplica(10); replica = client.enemyStates[10].actor.gameObject; removal[8] = 10; SpawnManager.throws = true;
             client.HandleEnemyRemove(removal); Check(replica.destroyed, "despawn exception still destroys replica");
             removal[8] = 11; removal[10] = 0; client.AddReplica(11); client.HandleEnemyRemove(removal);

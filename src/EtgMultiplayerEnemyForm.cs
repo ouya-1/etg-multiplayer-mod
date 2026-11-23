@@ -25,15 +25,16 @@ namespace EtgMultiplayer
         // 变化即时的不可靠快照每秒重发当前值，兼作丢失/实体尚未到达时的正常恢复。
         private const float EnemyFormRefreshInterval = 1f;
         private const int EnemyFormMaxRecords = 64;
+        private const string DisplacerBeastGuid = "45192ff6d6cb43ed8f1a874ab6bef316";
+        private const string DisplacerFadeProperty = "_DisplacerFade";
+        private const string DisplacerOutlineKeyword = "EXCLUDE_INTERIOR";
 
         private readonly List<EnemyFormWire.Record> enemyFormBatch = new List<EnemyFormWire.Record>();
-        private readonly Dictionary<int, byte> enemyFormSentAdapter = new Dictionary<int, byte>();
-        private readonly Dictionary<int, byte> enemyFormSentState = new Dictionary<int, byte>();
-        private readonly Dictionary<int, byte> enemyFormSentFlags = new Dictionary<int, byte>();
-        private readonly Dictionary<int, byte> enemyFormSeq = new Dictionary<int, byte>();
+        private readonly Dictionary<int, EnemyFormWire.Record> enemyFormLastSent = new Dictionary<int, EnemyFormWire.Record>();
         private readonly Dictionary<int, byte> enemyFormSeqSeen = new Dictionary<int, byte>();
         private readonly List<int> enemyFormScratchIds = new List<int>();
         private readonly HashSet<int> enemyFormSkipped = new HashSet<int>();
+        private readonly Dictionary<int, Material> enemyFormDisplacerOutlineMaterials = new Dictionary<int, Material>();
         private float enemyFormNextAt;
         private float enemyFormRefreshAt;
         private long enemyFormSent, enemyFormReceived, enemyFormApplied, enemyFormUnknown, enemyFormInvalid;
@@ -276,8 +277,14 @@ namespace EtgMultiplayer
                 int id = enemyFormScratchIds[i];
                 EnemyState state;
                 if (!enemyStates.TryGetValue(id, out state) || state == null || state.actor == null) continue;
-                byte adapter, formState, flags;
-                if (!ReadEnemyForm(state.actor, out adapter, out formState, out flags))
+                byte adapter, formState, flags, shadowAlpha = 0;
+                if (state.guid == DisplacerBeastGuid)
+                {
+                    adapter = EnemyFormWire.AdapterDisplacer;
+                    ReadDisplacerVisual(state.actor, out formState, out flags, out shadowAlpha);
+                    state.displacerImage = (flags & EnemyFormWire.FlagDisplacerImage) != 0;
+                }
+                else if (!ReadEnemyForm(state.actor, out adapter, out formState, out flags))
                 {
                     if (EnemyFormTraceAll() && enemyFormSkipped.Add(id))
                         EnemyFormTrace("skip id=" + id + " guid=" + EnemyFormGuid(state.actor)
@@ -292,36 +299,45 @@ namespace EtgMultiplayer
                             + " tc=" + EnemyFormClock());
                     continue;
                 }
-                byte lastAdapter, lastState, lastFlags;
-                bool changed = !(enemyFormSentAdapter.TryGetValue(id, out lastAdapter)
-                    && enemyFormSentState.TryGetValue(id, out lastState)
-                    && enemyFormSentFlags.TryGetValue(id, out lastFlags)
-                    && lastAdapter == adapter && lastState == formState && lastFlags == flags);
+                EnemyFormWire.Record last;
+                bool changed = !enemyFormLastSent.TryGetValue(id, out last) || last.adapter != adapter
+                    || last.state != formState || last.flags != flags || last.shadowAlpha != shadowAlpha;
                 if (!changed && !refresh) continue;
-                byte seq;
-                enemyFormSeq.TryGetValue(id, out seq);
-                if (changed)
-                {
-                    seq = seq == 255 ? (byte)1 : (byte)(seq + 1);
-                    enemyFormSeq[id] = seq;
-                }
-                enemyFormSentAdapter[id] = adapter;
-                enemyFormSentState[id] = formState;
-                enemyFormSentFlags[id] = flags;
-                if (EnemyFormTraceAll() || enemyFormTraceLines < 512)
-                    EnemyFormTrace("tx id=" + id + " guid=" + EnemyFormGuid(state.actor)
-                        + " adapter=" + EnemyFormWire.AdapterName(adapter) + "(" + adapter + ")"
-                        + " state=" + formState + " flags=" + flags + " seq=" + seq + " tc=" + EnemyFormClock());
+                byte seq = last.seq;
+                if (changed) seq = seq == 255 ? (byte)1 : (byte)(seq + 1);
                 EnemyFormWire.Record record = new EnemyFormWire.Record();
                 record.id = (ushort)id;
                 record.adapter = adapter;
                 record.state = formState;
                 record.flags = flags;
                 record.seq = seq;
+                record.shadowAlpha = shadowAlpha;
+                enemyFormLastSent[id] = record;
+                if (EnemyFormTraceAll() || enemyFormTraceLines < 512)
+                    EnemyFormTrace("tx id=" + id + " guid=" + EnemyFormGuid(state.actor)
+                        + " adapter=" + EnemyFormWire.AdapterName(adapter) + "(" + adapter + ")"
+                        + " state=" + formState + " flags=" + flags + " seq=" + seq + " tc=" + EnemyFormClock());
                 enemyFormBatch.Add(record);
                 if (enemyFormBatch.Count >= EnemyFormMaxRecords) FlushEnemyForm();
             }
             FlushEnemyForm();
+        }
+
+        private static void ReadDisplacerVisual(AIActor actor, out byte fade, out byte flags, out byte shadowAlpha)
+        {
+            tk2dBaseSprite sprite = actor.sprite;
+            Material body = sprite.renderer.material;
+            float value = body.GetFloat(DisplacerFadeProperty) / 1.5f;
+            fade = (byte)Mathf.RoundToInt(Mathf.Clamp01(value) * 255f);
+            flags = 0;
+            if (actor.GetComponent<DisplacedImageController>() != null)
+                flags |= EnemyFormWire.FlagDisplacerImage;
+            tk2dSprite shadow = actor.ShadowObject == null ? null : actor.ShadowObject.GetComponent<tk2dSprite>();
+            shadowAlpha = shadow == null ? (byte)255 : (byte)Mathf.RoundToInt(Mathf.Clamp01(shadow.color.a) * 255f);
+            if (sprite.usesOverrideMaterial) flags |= EnemyFormWire.FlagDisplacerOverrideMaterial;
+            Material outline = SpriteOutlineManager.GetOutlineMaterial(sprite);
+            if (outline == null) return;
+            flags |= EnemyFormWire.FlagDisplacerOutline;
         }
 
         private void FlushEnemyForm()
@@ -378,16 +394,22 @@ namespace EtgMultiplayer
             if (actor == null || actor.gameObject == null) return;
             try
             {
-                // 只贴这两个原生动画事件本身会造成的结果（`TransformBehavior.AnimationEventTriggered`
-                // 的 `collider_on` / `collider_off`），不写控制器私有状态。
-                bool hidden = (record.flags & EnemyFormWire.FlagHidden) != 0;
-                bool collides = (record.flags & EnemyFormWire.FlagNoCollision) == 0;
-                if (actor.IsGone != hidden) actor.IsGone = hidden;
-                if (actor.specRigidbody != null && actor.specRigidbody.CollideWithOthers != collides)
-                    actor.specRigidbody.CollideWithOthers = collides;
-                // #202 钥匙/Chance 子弹离场时的形态材质（换 `Brave/LitBlendUber`、抬高度、按进度淡出）。
-                // 原生那段只在跑 AI 的那一端发生过，客机副本从来没有；见 `EtgMultiplayerEnemyFormKeybullet.cs`。
-                ApplyKeybulletFade(actor, record.adapter, record.state);
+                if (record.adapter == EnemyFormWire.AdapterDisplacer)
+                {
+                    ApplyDisplacerVisual(actor, record);
+                    EnemyState state;
+                    if (enemyStates.TryGetValue(record.id, out state) && state != null)
+                        state.displacerImage = (record.flags & EnemyFormWire.FlagDisplacerImage) != 0;
+                }
+                else
+                {
+                    bool hidden = (record.flags & EnemyFormWire.FlagHidden) != 0;
+                    bool collides = (record.flags & EnemyFormWire.FlagNoCollision) == 0;
+                    if (actor.IsGone != hidden) actor.IsGone = hidden;
+                    if (actor.specRigidbody != null && actor.specRigidbody.CollideWithOthers != collides)
+                        actor.specRigidbody.CollideWithOthers = collides;
+                    ApplyKeybulletFade(actor, record.adapter, record.state);
+                }
                 enemyFormApplied++;
                 enemyFormSeqSeen[record.id] = record.seq;
                 if (EnemyFormTraceAll() || enemyFormTraceLines < 512)
@@ -407,6 +429,43 @@ namespace EtgMultiplayer
                     LogBoth("enemy form apply failed id=" + record.id + " " + error.Message);
                 }
             }
+        }
+
+        private void ApplyDisplacerVisual(AIActor actor, EnemyFormWire.Record record)
+        {
+            tk2dBaseSprite sprite = actor.sprite;
+            Material body = sprite.renderer.material;
+            float fade = record.state * (1.5f / 255f);
+            if (body.GetFloat(DisplacerFadeProperty) != fade)
+                body.SetFloat(DisplacerFadeProperty, fade);
+            sprite.usesOverrideMaterial = (record.flags & EnemyFormWire.FlagDisplacerOverrideMaterial) != 0;
+            tk2dSprite shadow = actor.ShadowObject == null ? null : actor.ShadowObject.GetComponent<tk2dSprite>();
+            if (shadow != null)
+            {
+                Color shadowColor = shadow.color;
+                shadowColor.a = record.shadowAlpha / 255f;
+                shadow.color = shadowColor;
+            }
+            bool outlined = (record.flags & EnemyFormWire.FlagDisplacerOutline) != 0;
+            Material outline = SpriteOutlineManager.GetOutlineMaterial(sprite);
+            if (outlined != (outline != null))
+            {
+                actor.SetOutlines(outlined);
+                if (outlined) outline = SpriteOutlineManager.GetOutlineMaterial(sprite);
+            }
+            if (!outlined)
+            {
+                enemyFormDisplacerOutlineMaterials.Remove(actor.GetInstanceID());
+                return;
+            }
+            int instanceId = actor.GetInstanceID();
+            Material previousOutline;
+            if (outline == null || (enemyFormDisplacerOutlineMaterials.TryGetValue(instanceId, out previousOutline)
+                && object.ReferenceEquals(previousOutline, outline))) return;
+            outline.SetColor("_OverrideColor", new Color(0f, 11f, 33f, 1f));
+            outline.EnableKeyword(DisplacerOutlineKeyword);
+            outline.DisableKeyword("INCLUDE_INTERIOR");
+            enemyFormDisplacerOutlineMaterials[instanceId] = outline;
         }
 
         // 与 `EnemyVfxClock` 同一时钟（系统启动毫秒数），夹具与分析器用同一把尺子配对两端。
@@ -444,13 +503,11 @@ namespace EtgMultiplayer
         private void ClearEnemyForm()
         {
             enemyFormBatch.Clear();
-            enemyFormSentAdapter.Clear();
-            enemyFormSentState.Clear();
-            enemyFormSentFlags.Clear();
-            enemyFormSeq.Clear();
+            enemyFormLastSent.Clear();
             enemyFormSeqSeen.Clear();
             enemyFormScratchIds.Clear();
             enemyFormSkipped.Clear();
+            enemyFormDisplacerOutlineMaterials.Clear();
             enemyFormNextAt = 0f;
             enemyFormRefreshAt = 0f;
         }

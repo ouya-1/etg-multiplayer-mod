@@ -18,8 +18,9 @@ namespace EtgMultiplayer
     // 布局（真源就是本文件，tests/EnemyFormWireTests.cs 离线复算）：
     //   头 8B：[0..3] magic | [4] 0xD4 | [5] count（1..MaxRecords）| [6] revision | [7] 保留 0
     //   记录 8B：id u16@0 | adapter u8@2 | state u8@3 | flags u8@4 | seq u8@5（逐实体单调，非 0）
-    //           | reserved u16@6（必须为 0）
+    //           | Displacer shadowAlpha u8@6（其他适配器为 0）| reserved u8@7（必须为 0）
     // flags：bit0 正在过渡（形态动画还没播完）/ bit1 该形态不可见 / bit2 该形态无碰撞。
+    // #1406 的 Displacer 按实体传实际视觉值：state 为量化 shader fade，flags 为轮廓与材质覆盖。
     // 未知 adapter/state 的接收端一律忽略并计数——绝不猜一种形态来贴。
     public static class EnemyFormWire
     {
@@ -32,6 +33,10 @@ namespace EtgMultiplayer
         public const byte FlagHidden = 2;
         public const byte FlagNoCollision = 4;
         public const byte FlagMask = FlagTransitioning | FlagHidden | FlagNoCollision;
+        public const byte FlagDisplacerOutline = 8;
+        public const byte FlagDisplacerOverrideMaterial = 16;
+        public const byte FlagDisplacerImage = 32;
+        private const byte DisplacerFlagMask = FlagDisplacerOutline | FlagDisplacerOverrideMaterial | FlagDisplacerImage;
 
         // 适配器编号就是线上契约的一部分：改编号 = 改协议。数值一旦发布不得复用。
         public const byte AdapterNone = 0;        // 保留：接收端按未知处理
@@ -41,8 +46,9 @@ namespace EtgMultiplayer
         public const byte AdapterGripMaster = 4;  // state 0/1 = NotEnemy/Enemy
         public const byte AdapterTransform = 5;   // state 0..3 = None/InTrans/Transformed/OutTrans
         public const byte AdapterKeybullet = 6;   // state 0..3 = Idle/Fleeing/WaitingToDisappear/Disappearing
+        public const byte AdapterDisplacer = 7;
         public const byte AdapterMask = AdapterBloodbulon | AdapterTBulon | AdapterShelleton
-            | AdapterGripMaster | AdapterTransform | AdapterKeybullet;
+            | AdapterGripMaster | AdapterTransform | AdapterKeybullet | AdapterDisplacer;
 
         public struct Record
         {
@@ -51,11 +57,14 @@ namespace EtgMultiplayer
             public byte state;
             public byte flags;
             public byte seq;
+            public byte shadowAlpha;
         }
 
         public static bool AdapterKnown(byte adapter)
         {
-            return adapter != AdapterNone && (adapter & ~AdapterMask) == 0;
+            return adapter == AdapterBloodbulon || adapter == AdapterTBulon
+                || adapter == AdapterShelleton || adapter == AdapterGripMaster
+                || adapter == AdapterTransform || adapter == AdapterKeybullet || adapter == AdapterDisplacer;
         }
 
         public static byte[] Build(byte revision, Record[] records, int start, int count)
@@ -77,17 +86,14 @@ namespace EtgMultiplayer
             for (int i = 0; i < count; i++)
             {
                 Record record = records[start + i];
-                if (!AdapterKnown(record.adapter)) return null;
-                if ((record.flags & ~FlagMask) != 0) return null;
-                if (record.seq == 0) return null;
+                if (!ValidRecord(record.adapter, record.flags, record.seq, record.shadowAlpha)) return null;
                 int off = HeaderSize + i * RecordSize;
                 ProjectileWire.WriteUInt16(packet, off, record.id);
                 packet[off + 2] = record.adapter;
                 packet[off + 3] = record.state;
                 packet[off + 4] = record.flags;
                 packet[off + 5] = record.seq;
-                packet[off + 6] = 0;
-                packet[off + 7] = 0;
+                packet[off + 6] = record.shadowAlpha;
             }
             return packet;
         }
@@ -105,11 +111,8 @@ namespace EtgMultiplayer
             record.state = data[off + 3];
             record.flags = data[off + 4];
             record.seq = data[off + 5];
-            if (BitConverter.ToUInt16(data, off + 6) != 0) return false;
-            if (!AdapterKnown(record.adapter)) return false;
-            if ((record.flags & ~FlagMask) != 0) return false;
-            if (record.seq == 0) return false;
-            return true;
+            record.shadowAlpha = data[off + 6];
+            return data[off + 7] == 0 && ValidRecord(record.adapter, record.flags, record.seq, record.shadowAlpha);
         }
 
         // 严格长度 + revision + 保留字节 + adapter/flags/seq 白名单：截断的包绝不半解码成「某几种形态」。
@@ -126,10 +129,8 @@ namespace EtgMultiplayer
             for (int i = 0; i < count; i++)
             {
                 int off = HeaderSize + i * RecordSize;
-                if (!AdapterKnown(data[off + 2])) return false;
-                if ((data[off + 4] & ~FlagMask) != 0) return false;
-                if (data[off + 5] == 0) return false;
-                if (BitConverter.ToUInt16(data, off + 6) != 0) return false;
+                if (data[off + 7] != 0 || !ValidRecord(data[off + 2], data[off + 4], data[off + 5], data[off + 6]))
+                    return false;
             }
             return true;
         }
@@ -153,6 +154,7 @@ namespace EtgMultiplayer
                 case AdapterKeybullet:
                     return state == 0 ? "Idle" : state == 1 ? "Fleeing"
                         : state == 2 ? "WaitingToDisappear" : state == 3 ? "Disappearing" : "?" + state;
+                case AdapterDisplacer: return "Fade(" + state + "/255)";
                 default:
                     return "none";
             }
@@ -168,6 +170,7 @@ namespace EtgMultiplayer
                 case AdapterGripMaster: return "gripmaster";
                 case AdapterTransform: return "transform";
                 case AdapterKeybullet: return "keybullet";
+                case AdapterDisplacer: return "displacer";
                 default: return "none";
             }
         }
@@ -183,8 +186,16 @@ namespace EtgMultiplayer
                 case AdapterGripMaster: return state <= 1;
                 case AdapterTransform: return state <= 3;
                 case AdapterKeybullet: return state <= 3;
+                case AdapterDisplacer: return true;
                 default: return false;
             }
+        }
+
+        private static bool ValidRecord(byte adapter, byte flags, byte seq, byte shadowAlpha)
+        {
+            return AdapterKnown(adapter) && seq != 0 && (adapter == AdapterDisplacer
+                ? (flags & ~DisplacerFlagMask) == 0
+                : (flags & ~FlagMask) == 0 && shadowAlpha == 0);
         }
     }
 }

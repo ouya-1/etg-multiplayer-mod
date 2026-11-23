@@ -29,9 +29,11 @@ $mod = Read-Product 'EtgMultiplayerMod.cs'
 $world = Read-Product 'EtgMultiplayerWorld.cs'
 $members = @(
     (Read-Method $death 'BuildNativeCorpse'),
+    (Read-Method $death 'IsDisplacerImage'),
     (Read-Method $death 'TransferNativeCorpseShadow'),
     (Read-Method $mod 'CorpseExpectedNatively'),
     (Read-Method $mod 'AssembleHostDeath'),
+    (Read-Method $mod 'EnemyErasePrefix'),
     (Read-Method $mod 'NativeDeathTint'),
     (Read-Method $mod 'EnemyIdForActor'),
     (Read-Method $mod 'CaptureFinalizedDeath'),
@@ -42,6 +44,15 @@ $members = @(
     (Read-Method $world 'BuildEnemyDeathPacket'),
     (Read-Method $world 'ParseDeathRecords')
 )
+$eraseFields = [regex]::Match($mod, '(?ms)^        private struct ErasedEnemy\s*\{.*?^        private readonly Dictionary<int, ErasedEnemy> erasedEntities = new Dictionary<int, ErasedEnemy>\(\);')
+if (!$eraseFields.Success) { throw 'Missing erase role capture fields' }
+$members += $eraseFields.Value
+$eraseHooks = [regex]::Match($mod, '(?ms)^        private long deathPolicyEraseHits, deathPolicyNoActor, deathEraseHookFires;\r?\n        private bool eraseHookLogged;')
+if (!$eraseHooks.Success) { throw 'Missing erase hook fields' }
+$members += $eraseHooks.Value
+$displacerGuid = [regex]::Match($death, '(?m)^        private const string DeathFxDisplacerGuid = "[^"]+";')
+if (!$displacerGuid.Success) { throw 'Missing Displacer image GUID' }
+$members += $displacerGuid.Value
 $inputs = @((Join-Path $PSScriptRoot 'EnemyCorpsePresentationTests.cs'),
     (Join-Path $PSScriptRoot 'EnemyCorpseTerminalTests.cs'),
     (Join-Path $sourceRoot 'EtgMultiplayerDeathStreamWire.cs'))

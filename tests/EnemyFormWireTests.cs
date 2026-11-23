@@ -102,7 +102,10 @@ public static class EnemyFormWireTests
         Check(!EnemyFormWire.Valid(zeroSeq, Revision), "zero seq refused");
         byte[] recordReserved = (byte[])packet.Clone();
         recordReserved[EnemyFormWire.HeaderSize + 6] = 1;
-        Check(!EnemyFormWire.Valid(recordReserved, Revision), "record reserved refused");
+        Check(!EnemyFormWire.Valid(recordReserved, Revision), "non-Displacer shadow byte refused");
+        byte[] recordReservedByte = (byte[])packet.Clone();
+        recordReservedByte[EnemyFormWire.HeaderSize + 7] = 1;
+        Check(!EnemyFormWire.Valid(recordReservedByte, Revision), "record reserved byte refused");
         byte[] wrongMagic = (byte[])packet.Clone();
         wrongMagic[0] = 0;
         Check(!EnemyFormWire.Valid(wrongMagic, Revision), "wrong magic refused");
@@ -134,6 +137,7 @@ public static class EnemyFormWireTests
         Check(!EnemyFormWire.AdapterKnown(EnemyFormWire.AdapterNone), "adapter none not known");
         Check(!EnemyFormWire.AdapterKnown(9), "adapter 9 not known");
         Check(!EnemyFormWire.AdapterKnown(8), "adapter 8 not known");
+        Check(EnemyFormWire.AdapterKnown(EnemyFormWire.AdapterDisplacer), "Displacer adapter known");
         Check(EnemyFormWire.StateKnown(EnemyFormWire.AdapterBloodbulon, 2), "bloodbulon large known");
         Check(!EnemyFormWire.StateKnown(EnemyFormWire.AdapterBloodbulon, 3), "bloodbulon state 3 refused");
         Check(EnemyFormWire.StateKnown(EnemyFormWire.AdapterShelleton, 1), "shelleton regen known");
@@ -144,6 +148,7 @@ public static class EnemyFormWireTests
         Check(!EnemyFormWire.StateKnown(EnemyFormWire.AdapterTransform, 4), "transform state 4 refused");
         Check(EnemyFormWire.StateKnown(EnemyFormWire.AdapterKeybullet, 3), "keybullet disappearing known");
         Check(!EnemyFormWire.StateKnown(EnemyFormWire.AdapterKeybullet, 4), "keybullet state 4 refused");
+        Check(EnemyFormWire.StateKnown(EnemyFormWire.AdapterDisplacer, 102), "Displacer fade known");
         Check(!EnemyFormWire.StateKnown(EnemyFormWire.AdapterNone, 0), "adapter none accepts nothing");
 
         // 状态名：与反编译枚举逐字一致（日志与回执按它核对）。
@@ -154,6 +159,7 @@ public static class EnemyFormWireTests
         Check(EnemyFormWire.StateName(EnemyFormWire.AdapterShelleton, 1) == "SkullRegeneration", "shelleton regen name");
         Check(EnemyFormWire.StateName(EnemyFormWire.AdapterTransform, 3) == "OutTrans", "transform out name");
         Check(EnemyFormWire.StateName(EnemyFormWire.AdapterKeybullet, 3) == "Disappearing", "keybullet disappear name");
+        Check(EnemyFormWire.StateName(EnemyFormWire.AdapterDisplacer, 102) == "Fade(102/255)", "Displacer fade name");
         Check(EnemyFormWire.StateName(EnemyFormWire.AdapterGripMaster, 1) == "Enemy", "gripmaster enemy name");
         Check(EnemyFormWire.StateName(EnemyFormWire.AdapterNone, 0) == "none", "unknown adapter has no state name");
         Check(EnemyFormWire.AdapterName(EnemyFormWire.AdapterBloodbulon) == "bloodbulon", "adapter name");
@@ -163,9 +169,30 @@ public static class EnemyFormWireTests
         Check((EnemyFormWire.FlagTransitioning & ~EnemyFormWire.FlagMask) == 0, "transitioning allowed");
         Check((EnemyFormWire.FlagHidden & ~EnemyFormWire.FlagMask) == 0, "hidden allowed");
         Check((EnemyFormWire.FlagNoCollision & ~EnemyFormWire.FlagMask) == 0, "no-collision allowed");
-        Check((0x08 & ~EnemyFormWire.FlagMask) != 0, "flag 0x08 refused");
+        Check((EnemyFormWire.FlagDisplacerOutline & ~EnemyFormWire.FlagMask) != 0,
+            "Displacer outline bit is adapter-specific");
+        Check((EnemyFormWire.FlagDisplacerOverrideMaterial & ~EnemyFormWire.FlagMask) != 0,
+            "Displacer material bit is adapter-specific");
+        Check((EnemyFormWire.FlagDisplacerImage & ~EnemyFormWire.FlagMask) != 0,
+            "Displacer image role bit is adapter-specific");
+        EnemyFormWire.Record displacer = Row(10, EnemyFormWire.AdapterDisplacer, 102,
+            (byte)(EnemyFormWire.FlagDisplacerOutline | EnemyFormWire.FlagDisplacerOverrideMaterial
+                | EnemyFormWire.FlagDisplacerImage), 1);
+        displacer.shadowAlpha = 153;
+        byte[] displacerPacket = EnemyFormWire.Build(Revision, new[] { displacer }, 0, 1);
+        Check(displacerPacket != null && EnemyFormWire.TryRead(displacerPacket, 0, out back)
+            && back.shadowAlpha == 153 && back.state == 102,
+            "Displacer body fade and shadow alpha round trip independently");
+        EnemyFormWire.Record badDisplacerFlags = Row(10, EnemyFormWire.AdapterDisplacer, 102,
+            EnemyFormWire.FlagTransitioning, 1);
+        Check(EnemyFormWire.Build(Revision, new[] { badDisplacerFlags }, 0, 1) == null,
+            "Displacer form rejects unrelated transition flags");
+        EnemyFormWire.Record badRegularShadow = Row(10, EnemyFormWire.AdapterKeybullet, 2, 0, 1);
+        badRegularShadow.shadowAlpha = 1;
+        Check(EnemyFormWire.Build(Revision, new[] { badRegularShadow }, 0, 1) == null,
+            "ordinary adapters keep the added shadow byte reserved");
         Check((EnemyFormWire.AdapterMask & EnemyFormWire.AdapterNone) == 0, "adapter mask excludes none");
-        for (byte a = 1; a <= 6; a++) Check(EnemyFormWire.AdapterKnown(a), "adapter " + a + " is known");
+        for (byte a = 1; a <= 7; a++) Check(EnemyFormWire.AdapterKnown(a), "adapter " + a + " is known");
 
         Console.WriteLine("OK " + checks + " checks");
         return 0;

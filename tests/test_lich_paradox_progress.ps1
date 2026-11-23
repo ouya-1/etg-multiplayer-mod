@@ -8,6 +8,7 @@ param(
 
 . (Join-Path $PSScriptRoot 'steam-evidence/OfflineFixture.ps1')
 $Source = (Resolve-Path -LiteralPath $Source).Path
+$testRoot = Join-Path (Split-Path -Parent $Source) 'tests'
 $HarmonyDirectory = (Resolve-Path -LiteralPath $HarmonyDirectory).Path
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $framework = Split-Path -Parent $compiler
@@ -68,7 +69,7 @@ $($members -join "`n")
         (Join-Path $Source 'EtgMultiplayerBossFlagProgress.cs'), (Join-Path $Source 'EtgMultiplayerProtocol.cs'),
         (Join-Path $Source 'EtgMultiplayerTransportPolicy.cs'), (Join-Path $Source 'EtgMultiplayerReliableStream.cs'),
         (Join-Path $Source 'EtgMultiplayerProjectileWire.cs'), $restartMembers,
-        (Join-Path $PSScriptRoot 'BossFlagProgressTests.cs'), (Join-Path $PSScriptRoot 'LichParadoxProgressTests.cs'))
+        (Join-Path $testRoot 'BossFlagProgressTests.cs'), (Join-Path $testRoot 'LichParadoxProgressTests.cs'))
     $compile = Invoke-OfflineFixtureProcess -Run $run -File $compiler -Arguments $arguments -Name 'compile'
     if ($compile.ExitCode -ne 0) { throw "Fixture compilation failed; see $($run.Output)\compile.log." }
     $test = Invoke-OfflineFixtureProcess -Run $run -File $executable -Arguments @() -Name 'test'

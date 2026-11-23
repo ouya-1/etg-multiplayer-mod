@@ -34,9 +34,9 @@ if ($builder.Count -ne 1) { throw 'Removal builder extraction mismatch' }
 $pieces.Add($builder[0].Value)
 $pieces.Add('}')
 $admission = Join-Path $SourceDirectory 'EtgMultiplayerCompanionAdmission.cs'
-$flag = [regex]::Matches([IO.File]::ReadAllText($admission), 'public const byte DeathFlagsSilentRetire\s*=\s*0x04;')
-if ($flag.Count -ne 1) { throw 'Silent retirement flag extraction mismatch' }
-$pieces.Add('internal static class CompanionAdmission { ' + $flag[0].Value + ' }')
+$flag = [regex]::Matches([IO.File]::ReadAllText($admission), 'public const byte DeathFlagsSilentRetire\s*=\s*0x04;|public const byte DeathFlagsDisplacerImage\s*=\s*0x08;')
+if ($flag.Count -ne 2) { throw 'Removal flag extraction mismatch' }
+$pieces.Add('internal static class CompanionAdmission { ' + (($flag | ForEach-Object { $_.Value }) -join ' ') + ' }')
 $extracted = Join-Path $run 'BossChildrenRetirementMethods.cs'
 [IO.File]::WriteAllText($extracted, ($pieces -join "`r`n"))
 $fixture = Join-Path $PSScriptRoot 'BossChildrenRetirementTests.cs'
