@@ -972,7 +972,7 @@ namespace EtgMultiplayer
         private readonly List<PlayerController> recoveryInventoryQuarantine = new List<PlayerController>();
         public int shared, destroyed, requests, publications, coins, coinEntryErrors;
         public int droppedPersonalCaches;
-        public long localDropsObserved, localDropLogCount, dropRejectedByGateTotal, dropGateLogCount;
+        public long localDropsObserved, localDropLogCount, localDropsGrounded, dropRejectedByGateTotal, dropGateLogCount;
         private static readonly FieldInfo PassivePickedThisRun = AccessTools.Field(typeof(PassiveItem), "m_pickedUpThisRun");
         private static readonly FieldInfo ActivePickedThisRun = AccessTools.Field(typeof(PlayerItem), "m_pickedUpThisRun");
         private static readonly FieldInfo NativeCoopChestMode = AccessTools.Field(typeof(Chest), "m_IsCoopMode");
