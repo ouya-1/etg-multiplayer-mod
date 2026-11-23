@@ -2,6 +2,10 @@
 
 产品起始基线 `4d1ce858`，依赖静核另对照组合 `d661cabf`，Issue1110 / PR1111。作者树 `C:/Users/admin/AppData/Local/Temp/etgm-flow-reconnect-stream-tests-20261115`，分支 `test/flow-reconnect-broadcast-streams-20261115`。仅新测试文件；不改产品、旧测试或旧失败记录。作者未编译、执行 runner、启动游戏或部署。由 Wegener 独立执行，当前不补验收勾选。
 
+#1432 相邻维护基线 `8eddd856`（compat342）：首跑 a1 因缺少 `ResetRatMazeRecoveryBaseline` 发生1条 CS0103，未执行用例；保留 TEMP `etgm-1432-blank-reconnect-20261123-a1` 的 compile.log/result.json。该已有产品依赖只增加记录调用的生命周期端点，不模拟或验收 Rat Maze baseline。真实 `BuildBlankDatagram` 使用可选能力数量默认0；无能力 relay 仍52字节，client effect 仍调用七参端点。本套不证明原生 Blank modifier、状态效果或变长包准入。
+
+补依赖后 a2 编译成功，19/0/0；TEMP `etgm-1432-blank-reconnect-20261123-a2` 保留 compile.log/tests.log/result.json。两次运行的生成源码/EXE均已清理，无清理阻断。未运行原生或本轮负控，未用 WINDOW。
+
 用户回报的旧 r1：正向18/0、drop-all 18/11且六目标成立；原日志/结果保留。本次依据 Bohr 独核修正角色模型、补第二连接退休对照及 adapter 错身份场景，静态枚举19项；新版本及新增负控待执行者运行，不沿用旧18项结果声称已通过。
 
 组合依赖维护：作者树正常合入产品分支 `d70a4327`（含最新main及1122产品/测试），仅新增 `BlankAckExecuted` 真实常量提取，满足1122重复ACK映射引用。原1110 r2 `19/2`（bound/zero-binding的幸存请求重投ACK失败）保留，不改断言、不重写原日志，不声称组合已经通过。当前实际抽取的 `DiscardConnectionWork` / `ResetCurrentClientForReconnect` 没有 `ForgetNpcDoctorCursor` / `ResetClientNpcDoctorCatchup` 调用；`RemoveDoctorParticipant` 在未抽取的 `RemoveRemotePlayer` / `ClearPeerState` 内，仍沿既有明确摘字典端点，不新增假定依赖或冒充医生恢复覆盖。
