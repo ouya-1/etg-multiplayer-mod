@@ -11,7 +11,8 @@ param(
         'lost-vfx','wrong-lethal','reverse-order','probability','accumulate-timer','skip-uninterruptible',
         'missing-stun-owner','missing-beam-decay','recheck-status-death')]
     [string]$StunNegativeControl = 'none',
-    [ValidateSet('none','missing-freeze-transpiler','missing-finalizer')]
+    [ValidateSet('none','missing-freeze-transpiler','missing-finalizer','early-send','missing-deferred',
+        'wrong-radius','lost-amount','wrong-gone','wrong-lethal','lost-thaw-owner','after-only','lost-host-owner','zero-apply')]
     [string]$ExplosionNegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -197,6 +198,49 @@ try {
             $explosion = Mutate $explosion 'finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerExplosionMoveNextFinalizer")' 'finalizer: null'
             $expected = 'FAIL native explosion sends one combined target request'
         }
+        'early-send' {
+            $combat = Mutate $combat '!HoldPlayerExplosionHit(id, packet, pending) && !HoldDevolverHit(id, packet, pending)' '!HoldDevolverHit(id, packet, pending)'
+            $expected = 'FAIL explosion first send waits for complete native target iteration'
+        }
+        'missing-deferred' {
+            $combat = Mutate $combat 'deferred.freezeActions = freezeActions;' 'deferred.freezeActions = null;'
+            $expected = 'FAIL deferred explosion retains native freeze'
+        }
+        'wrong-radius' {
+            $exploder = Mutate $exploder 'float damageRadius = data.GetDefinedDamageRadius();' 'float damageRadius = data.damageRadius;'
+            $expected = 'FAIL resource blast radius3 includes distance2.5 target 130'
+        }
+        'lost-amount' {
+            $freeze = Mutate $freeze 'action.amount = BitConverter.ToSingle(packet, offset + 8);' 'action.amount = 10f;'
+            $expected = 'FAIL actual configured resource amount reaches native accumulation 130'
+        }
+        'wrong-gone' {
+            $anchor = 'if (!nativePlayerExplosion || !enemy.actor.IsGone)'
+            if ([regex]::Matches($combat, [regex]::Escape($anchor)).Count -ne 2) { throw 'Expected inline and deferred explosion gone boundaries.' }
+            $combat = $combat.Replace($anchor, 'if (true)')
+            $expected = 'FAIL explosion damages gone target but rejects freeze'
+        }
+        'wrong-lethal' {
+            $freeze = Mutate $freeze 'action.kind == 2 || survivedDirectHit' 'true'
+            $expected = 'FAIL lethal explosion never invokes native freeze'
+        }
+        'lost-thaw-owner' {
+            $freeze = Mutate $freeze 'plugin.applyingEffectAttributionSlot = owner.slot;' ''
+            $expected = 'FAIL direct explosion and natural thaw credit requester and room'
+        }
+        'after-only' {
+            $explosion = Mutate $explosion 'finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerExplosionMoveNextFinalizer")' 'finalizer: null'
+            $explosion = Mutate $explosion 'delegate(PlayerExplosionSource value) { activePlayerExplosionSource = value; }, null);' 'delegate(PlayerExplosionSource value) { activePlayerExplosionSource = value; }, delegate(PlayerExplosionSource value) { PlayerExplosionMoveNextFinalizer(); });'
+            $expected = 'FAIL exception MoveNext finalizer flushes completed target before scope restoration'
+        }
+        'lost-host-owner' {
+            $explosion = Mutate $explosion 'plugin.applyingEffectAttributionSlot = 0;' ''
+            $expected = 'FAIL direct explosion and natural thaw credit requester and room'
+        }
+        'zero-apply' {
+            $combat = Mutate $combat 'damage > 0f || (!nativeDevolver && !nativeFreeze && !explosionFreeze)' 'damage > 0f || (!nativeDevolver && !nativeFreeze)'
+            $expected = 'FAIL pure explosion freeze never fabricates damage call'
+        }
     }
     $names = @('MsgEnemyHit','MsgEnemyHitAck','pendingEnemyHits','pendingEnemyHitsDroppedNoSession',
         'hostHitRequestsReceived','hostHitUnexplainedLast','preHitHealth','hostHitEnemyDead','hitHistories',
@@ -271,6 +315,8 @@ try {
     $sources += Generated 'FreezeDevolver.cs' $devolver
     $sources += Generated 'StunProduct.cs' $stun
     if ($Suite -eq 'ExplosionFreeze') {
+        $installCall = @($modRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and $_.ToString() -ceq 'InstallPlayerExplosionDamageHooks(h);' })
+        if ($installCall.Count -ne 1) { throw 'Missing unique actual Mod explosion installer call.' }
         $sources += Generated 'ExplosionProduct.cs' $explosion
         $sources += Join-Path $sourceRoot 'EtgMultiplayerScopedNativeIterator.cs'
         $markerRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Product 'EtgMultiplayerEnemyReplicaLifecycle.cs')).GetRoot()
@@ -292,7 +338,8 @@ try {
         $environment = @($oldBoundaryRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
             $_.Identifier.ValueText -in @('FixtureScheduler','ExplosionManager','SharedSettings','Dungeon','CameraController','DeadlyDeadlyGoopManager',
                 'MajorBreakable','RatTrapdoor','StickyFrictionManager','HelmetItem','GameStatsManager','ExplosionDebrisLauncher') } | ForEach-Object ToFullString)
-        $sources += Generated 'ExplosionEnvironmentBoundary.cs' ('using System; using System.Collections; using System.Collections.Generic; using UnityEngine; using Dungeonator;' + ($environment -join "`n"))
+        $environmentText = ($environment -join "`n").Replace('public static class FixtureScheduler', 'public static partial class FixtureScheduler')
+        $sources += Generated 'ExplosionEnvironmentBoundary.cs' ('using System; using System.Collections; using System.Collections.Generic; using UnityEngine; using Dungeonator;' + $environmentText)
         $result.boundary += ' Explosion suite executes complete native ExplosiveModifier/ExplosionData and verbatim Exploder factories plus complete HandleExplosion iterator; real production source/factory/MoveNext transpiler and finalizer with ScopedNativeIterator. Native rectangle distance methods execute on configured hitboxes. Existing freeze health/Combat/room model is reused. CLR coroutine clock and Unity destruction truthiness are boundaries; graphics, force, goop, unrelated explosion notifications and bullet deletion are sinks. CerebralBore and MatterAntimatter call sites are installed but not claimed as this suite coverage. Configured freeze resource addresses are injected; resource discovery is tested separately.'
     }
     $sources += Join-Path $sourceRoot 'EtgMultiplayerProjectileWire.cs'

@@ -74,6 +74,14 @@ namespace UnityEngine
 public sealed class CollisionData { public Vector2 Contact; }
 public sealed class ScreenShakeSettings { }
 public sealed class ExplosionRadiusDefiner : Component { public float Radius; }
+public static partial class FixtureScheduler
+{
+    public static void ResumeNewest()
+    {
+        Job job = jobs[jobs.Count - 1];
+        if (!Resume(job)) jobs.Remove(job);
+    }
+}
 public enum TrackedStats { ENEMIES_KILLED_WITH_CHANDELIERS }
 public class GameActorHealthEffect : GameActorEffect { }
 public static class ExplosionVectors
@@ -175,10 +183,18 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private Guid wireSessionId = new Guid("12345678-1234-1234-1234-123456789abc");
+        private static readonly Dictionary<GameActor, float> healthAtFreeze = new Dictionary<GameActor, float>();
+        private static HealthHaver throwOnDamage;
+        public static void ObserveExplosionFreeze(GameActor actor) { healthAtFreeze[actor] = actor.healthHaver.GetCurrentHealth(); }
+        public static void ExplosionDamageException(HealthHaver __instance)
+        {
+            if (ReferenceEquals(__instance, throwOnDamage)) throw new InvalidOperationException("fixture native damage boundary exception");
+        }
         private static Pair ExplosionPair(float distance = 1)
         {
             FixtureScheduler.Clear(); StaticReferenceManager.AllHealthHavers.Clear();
             Exploder.OnExplosionTriggered = null; Exploder.afterTargets = null; ExplosionManager.Instance = new ExplosionManager();
+            healthAtFreeze.Clear(); throwOnDamage = null;
             Pair pair = FreezePair(0);
             pair.projectile.AppliesFreeze = false;
             GameManager.Instance.PrimaryPlayer.gameObject = new GameObject();
@@ -190,6 +206,9 @@ namespace EtgMultiplayer
         }
         private static void PlaceExplosionTarget(AIActor actor, float distance)
         {
+            actor.sprite = actor.gameObject.AddComponent<tk2dSprite>();
+            actor.spriteAnimator = actor.gameObject.AddComponent<tk2dSpriteAnimator>();
+            actor.healthHaver.spriteAnimator = actor.spriteAnimator;
             actor.transform.position = new Vector3(distance + 0.25f, 0, 0);
             actor.specRigidbody.UnitCenter = new Vector2(distance + 0.25f, 0);
             PixelCollider hitbox = actor.specRigidbody.PixelColliders[0];
@@ -199,11 +218,26 @@ namespace EtgMultiplayer
         private static ExplosionData ExplosionConfig(bool pure = false, float amount = 30)
         {
             return new ExplosionData {
-                doDamage = !pure, doForce = true, damage = 12, damageRadius = 2, freezeRadius = 3,
+                doDamage = !pure, doForce = true, damage = 12, damageRadius = 3, freezeRadius = 3,
                 isFreezeExplosion = true, freezeEffect = Configured(amount), explosionDelay = 0.1f,
                 ignoreList = new List<SpeculativeRigidbody>(), doDestroyProjectiles = false,
                 doScreenShake = false, doStickyFriction = false
             };
+        }
+        private static ExplosionData ResourceExplosion(ushort pickup)
+        {
+            bool lawgiver = pickup == 184;
+            ExplosionData data = ExplosionConfig(lawgiver, lawgiver ? 101 : pickup == 130 ? 55 : 70);
+            data.damage = lawgiver ? 25 : 6; data.damageRadius = lawgiver ? 4.5f : 2;
+            data.pushRadius = 3; data.force = lawgiver ? 10 : 8;
+            data.freezeEffect.duration = lawgiver ? 12 : 10; data.freezeEffect.UnfreezeDamagePercent = 0.3333f;
+            data.freezeEffect.AffectsPlayers = false;
+            data.effect = new GameObject("VFX_Frost_Explosion_Small boundary");
+            data.effect.AddComponent<ExplosionRadiusDefiner>().Radius = 3;
+            FreezeEffectSource source = new FreezeEffectSource { pickup = pickup, kind = 6, projectileKind = 1,
+                module = lawgiver ? (byte)1 : (byte)0, variant = lawgiver ? (byte)2 : (byte)0, component = 0 };
+            configuredSources[data.freezeEffect] = source; configuredTemplates[SourceKey(source)] = data.freezeEffect;
+            return data;
         }
         private static ExplosiveModifier ExplosionModifier(Pair pair, ExplosionData data)
         {
@@ -239,9 +273,263 @@ namespace EtgMultiplayer
                 deferred ? "deferred explosion retains native freeze" : "inline explosion applies native freeze");
             Check(DirectCalls(pair.authority.healthHaver) == (pure ? 0 : 1), "pure explosion freeze never fabricates damage call");
             Check(pair.authority.healthHaver.currentHealth == (pure ? 100 : 88), "explosion actual damage precedes freeze");
+            Check(healthAtFreeze[pair.authority] == (pure ? 100 : 88), "native OnEffectApplied observes post-hit health");
             pair.host.HandleEnemyHit(packet, new PeerHandle(), pair.peer);
             Check(pair.authority.applied == 1 && pair.authority.accumulated == 0, "explosion duplicate cannot apply freeze twice");
             Ack(pair, pure ? 0 : 12, pure ? 100 : 88);
+        }
+        private static void ExplosionResourceRadii()
+        {
+            foreach (ushort pickup in new ushort[] { 130, 184, 659 })
+            {
+                Pair pair = ExplosionPair(2.5f); ExplosionData data = ResourceExplosion(pickup);
+                Check(data.GetDefinedDamageRadius() == 3 && !data.forceUseThisRadius,
+                    "native ExplosionData uses actual Frost VFX definer radius3 " + pickup);
+                byte[] packet = ExplosionShoot(pair, data); Receive(pair, packet, true);
+                Check(pair.authority.healthHaver.currentHealth == (pickup == 184 ? 100 : 94),
+                    "resource blast radius3 includes distance2.5 target " + pickup);
+                Check(pair.authority.FreezeAmount == (pickup == 184 ? 101 : pickup == 130 ? 55 : 70),
+                    "actual configured resource amount reaches native accumulation " + pickup);
+                FreezeHitAction action = ReadFreezeHitActions(packet)[0];
+                Check(action.source.pickup == pickup && action.source.kind == 6 && action.source.module == (pickup == 184 ? 1 : 0) &&
+                    action.source.variant == (pickup == 184 ? 2 : 0) && resolvedAmount == data.freezeEffect.FreezeAmount,
+                    "production receiver decodes configured explosive source address " + pickup);
+                Check(pair.authority.ActiveEffect.duration == (pickup == 184 ? 12 : 10), "resource effect duration survives resolution boundary " + pickup);
+            }
+            Pair edge = ExplosionPair(3); ExplosionData strict = ResourceExplosion(130);
+            ExplosionModifier(edge, strict).Explode(Vector2.up); FinishExplosion();
+            Check(edge.client.sent.Count == 0 && edge.replica.applied == 0, "native explosion strict radius excludes distance3 boundary");
+            Pair synthetic = ExplosionPair(2.5f); ExplosionData widerFreeze = ExplosionConfig(); widerFreeze.damageRadius = 2;
+            byte[] outer = ExplosionShoot(synthetic, widerFreeze); Receive(synthetic, outer, false);
+            Check(BitConverter.ToSingle(outer, 16) == 0 && DirectCalls(synthetic.authority.healthHaver) == 0 && synthetic.authority.FreezeAmount == 30,
+                "synthetic wider-freeze branch sends effect only outside damage radius");
+            Pair forced = ExplosionPair(2.5f); ExplosionData forcedRadius = ResourceExplosion(130); forcedRadius.forceUseThisRadius = true;
+            byte[] forcedPacket = ExplosionShoot(forced, forcedRadius); Receive(forced, forcedPacket, false);
+            Check(forcedRadius.GetDefinedDamageRadius() == 2 && forced.authority.healthHaver.currentHealth == 100,
+                "synthetic forceUseThisRadius overrides effect definer through native method");
+        }
+        private static void ExplosionDefaultIce()
+        {
+            foreach (bool statusList in new[] { false, true }) foreach (float distance in new[] { 1f, 2.5f })
+            {
+                Pair pair = ExplosionPair(distance); ExplosionData data = ResourceExplosion(130);
+                data.isFreezeExplosion = false; data.freezeEffect = null;
+                GameActorFreezeEffect defaultEffect = Configured(120); defaultEffect.UnfreezeDamagePercent = 0.3333f;
+                GameManager.Instance.Dungeon.sharedSettingsPrefab.DefaultFreezeExplosionEffect = defaultEffect;
+                if (statusList) pair.projectile.statusEffectsToApply.Add(Configured(33)); else pair.projectile.AppliesFreeze = true;
+                byte[] packet = ExplosionShoot(pair, data); Receive(pair, packet, false);
+                Check((int)CoreDamageTypes.Ice == 8 && data.freezeRadius == 2 && ReferenceEquals(data.freezeEffect, defaultEffect),
+                    "native modifier Ice conversion selects default effect and raw radius2");
+                Check(data.GetDefinedDamageRadius() == 3 && pair.authority.healthHaver.currentHealth == 94 &&
+                    pair.authority.FreezeAmount == (distance < 2 ? 120 : 0) && packet.Length == (distance < 2 ? 52 : 32),
+                    "default Ice keeps damage radius3 distinct from freeze radius2");
+            }
+            Pair defaults = ExplosionPair(); ExplosionData caller = ExplosionConfig(); caller.useDefaultExplosion = true;
+            GameManager.Instance.Dungeon.sharedSettingsPrefab.DefaultExplosionData = ResourceExplosion(130);
+            byte[] packetDefault = ExplosionShoot(defaults, caller); Receive(defaults, packetDefault, true);
+            Check(defaults.authority.FreezeAmount == 55 && defaults.authority.healthHaver.currentHealth == 94,
+                "native default explosion factory retains captured player source");
+        }
+        private static void ExplosionDelayedSource()
+        {
+            Pair pair = ExplosionPair(); ExplosionData data = ResourceExplosion(184); data.usesComprehensiveDelay = true; data.comprehensiveDelay = 0.5f;
+            ExplosionModifier(pair, data).Explode(Vector2.up);
+            Check(pair.client.sent.Count == 0 && activePlayerExplosionSource == null && pendingPlayerExplosionSource == null,
+                "comprehensive delay yields with no leaked source or early packet");
+            pair.projectile.DieInAir();
+            Check(!pair.projectile && pair.projectile == null, "destroyed source obeys Unity object truthiness boundary");
+            FixtureScheduler.Step(0.25f); Check(pair.client.sent.Count == 0, "native comprehensive delay remains pending before deadline");
+            ExplosionManager.Instance.ready = false; FixtureScheduler.Step(0.25f);
+            Check(pair.client.sent.Count == 0 && ExplosionManager.Instance.QueueCount == 1, "native explosion queue preserves source while waiting");
+            ExplosionManager.Instance.ready = true; FixtureScheduler.Step(0.25f);
+            Check(pair.client.sent.Count == 0, "native explosionDelay is a second independent yield");
+            FinishExplosion();
+            Check(pair.client.sent.Count == 1 && activePlayerExplosionSource == null, "destroyed projectile retains source across all native yields");
+            byte[] packet = pair.client.sent[0]; Receive(pair, packet, true);
+            Check(pair.authority.FreezeAmount == 101, "delayed destroyed-source pure freeze applies on authority");
+            Instance = pair.client; Time.unscaledTime += 0.2f; pair.client.TickCombat(0.2f);
+            Check(pair.client.sent.Count == 2 && pair.client.sent[1].Length == 52 && BitConverter.ToUInt32(pair.client.sent[1], 12) == 1,
+                "actual explosion retry retains combined packet and sequence");
+            Instance = pair.host; pair.host.HandleEnemyHit(pair.client.sent[1], new PeerHandle(), pair.peer);
+            Check(pair.authority.applied == 1 && pair.authority.accumulated == 0, "delayed explosion retry has one native application"); Ack(pair, 0, 100);
+        }
+        private static void ExplosionEligibility()
+        {
+            foreach (string gate in new[] { "unengaged", "ignore", "other-room", "no-damage-no-force" })
+            {
+                Pair pair = ExplosionPair(); ExplosionData data = ResourceExplosion(184);
+                if (gate == "unengaged") pair.replica.GetComponent<NetworkEnemyReplica>().engaged = false;
+                if (gate == "ignore") data.ignoreList.Add(pair.replica.specRigidbody);
+                if (gate == "other-room") pair.replica.transform.position = new Vector3(60, 0, 0);
+                if (gate == "no-damage-no-force") data.doForce = false;
+                ExplosionModifier(pair, data).Explode(Vector2.up); FinishExplosion();
+                Check(pair.client.sent.Count == 0 && pair.replica.applied == 0, "native selection rejects " + gate);
+            }
+            foreach (bool deferred in new[] { false, true }) foreach (string gate in new[] { "gone", "unengaged", "lethal", "disabled-body", "immune" })
+            {
+                Pair pair = ExplosionPair(); byte[] packet = ExplosionShoot(pair, ResourceExplosion(130));
+                if (gate == "gone") pair.authority.IsGone = true;
+                if (gate == "unengaged") pair.authority.HasBeenEngaged = false;
+                if (gate == "lethal") pair.authority.healthHaver.currentHealth = 5;
+                if (gate == "disabled-body") { pair.authority.specRigidbody.enabled = false; pair.authority.specRigidbody.CollideWithOthers = false; }
+                if (gate == "immune") pair.authority.ImmuneToAllEffects = true;
+                Instance = pair.host; pair.host.hostHitBudget = deferred ? 0 : 8; pair.host.HandleEnemyHit(packet, new PeerHandle(), pair.peer);
+                if (deferred) pair.host.DrainDeferredHostHits(1);
+                if (gate == "gone") Check(pair.authority.healthHaver.currentHealth == 94 && pair.authority.applied == 0,
+                    "explosion damages gone target but rejects freeze");
+                if (gate == "unengaged") Check(pair.authority.healthHaver.currentHealth == 100 && pair.authority.applied == 0, "host explosion requires engaged target");
+                if (gate == "lethal") Check(pair.authority.healthHaver.IsDead && pair.authority.applied == 0, "lethal explosion never invokes native freeze");
+                if (gate == "disabled-body") Check(pair.authority.healthHaver.currentHealth == 94 && pair.authority.applied == 1,
+                    "explosion receiver retains native eligibility with disabled collider");
+                if (gate == "immune") Check(pair.authority.healthHaver.currentHealth == 94 && pair.authority.applied == 0, "native ApplyEffect retains all-effect immunity");
+            }
+            Pair later = ExplosionPair(); byte[] queued = ExplosionShoot(later, ResourceExplosion(130)); Instance = later.host;
+            later.host.hostHitBudget = 0; later.host.HandleEnemyHit(queued, new PeerHandle(), later.peer); later.authority.HasBeenEngaged = false;
+            later.host.DrainDeferredHostHits(1);
+            Check(later.authority.healthHaver.currentHealth == 100 && later.authority.applied == 0, "deferred explosion rechecks current engagement");
+            Pair nativeGone = ExplosionPair(); nativeGone.replica.IsGone = true; byte[] damageOnly = ExplosionShoot(nativeGone, ResourceExplosion(130));
+            Check(damageOnly.Length == 32, "native gone branch preserves damage-only packet");
+        }
+        private static void ExplosionNestedAndException()
+        {
+            Pair pair = ExplosionPair(); ExplosionData outerData = ResourceExplosion(130), innerData = ResourceExplosion(659);
+            bool restored = false, sendsInsideSource = true;
+            pair.client.onSend = delegate { sendsInsideSource &= activePlayerExplosionSource != null; };
+            Exploder.afterTargets = delegate {
+                PlayerExplosionSource outer = activePlayerExplosionSource; Exploder.afterTargets = null;
+                ExplosionModifier(pair, innerData).Explode(Vector2.up); FixtureScheduler.ResumeNewest();
+                restored = ReferenceEquals(activePlayerExplosionSource, outer);
+            };
+            ExplosionModifier(pair, outerData).Explode(Vector2.up); FinishExplosion();
+            Check(restored && sendsInsideSource && activePlayerExplosionSource == null && pair.client.sent.Count == 2,
+                "nested native explosions flush inside finalizer before wrapper restores outer scope");
+            Check(BitConverter.ToSingle(pair.client.sent[0], 40) == 70 && BitConverter.ToSingle(pair.client.sent[1], 40) == 55 &&
+                BitConverter.ToUInt32(pair.client.sent[0], 12) != BitConverter.ToUInt32(pair.client.sent[1], 12),
+                "nested same-target requests keep separate amount and sequence");
+            foreach (byte[] packet in pair.client.sent) Receive(pair, packet, false);
+            Check(pair.authority.FreezeAmount == 125 && pair.authority.applied == 1 && pair.authority.accumulated == 1,
+                "nested explosions stack exactly once each on authority");
+            Pair unrelated = ExplosionPair(); bool cleared = false, resumed = false;
+            Exploder.afterTargets = delegate {
+                PlayerExplosionSource outer = activePlayerExplosionSource; Exploder.afterTargets = null;
+                Exploder.OnExplosionTriggered = delegate { cleared = activePlayerExplosionSource == null; };
+                ExplosionData empty = ExplosionConfig(); empty.doDamage = empty.doForce = false;
+                Exploder.Explode(Vector3.zero, empty, Vector2.zero); FixtureScheduler.ResumeNewest();
+                resumed = ReferenceEquals(activePlayerExplosionSource, outer);
+            };
+            ExplosionShoot(unrelated, ResourceExplosion(130));
+            Check(cleared && resumed && unrelated.client.sent.Count == 1, "unowned nested explosion temporarily clears inherited source");
+            Pair failure = ExplosionPair(); bool threw = false, sentInScope = false;
+            failure.client.onSend = delegate { sentInScope = activePlayerExplosionSource != null; };
+            Exploder.afterTargets = delegate { throw new InvalidOperationException("native tail boundary exception"); };
+            ExplosionModifier(failure, ResourceExplosion(130)).Explode(Vector2.up);
+            try { FixtureScheduler.Step(0.25f); } catch (InvalidOperationException) { threw = true; }
+            Check(threw && failure.client.sent.Count == 1 && sentInScope && activePlayerExplosionSource == null,
+                "exception MoveNext finalizer flushes completed target before scope restoration");
+            FixtureScheduler.Clear(); Exploder.afterTargets = null;
+            Receive(failure, failure.client.sent[0], false);
+            Check(failure.authority.FreezeAmount == 55, "exception flush retains complete freeze action");
+        }
+        private static void ExplosionMultipleTargets()
+        {
+            Pair pair = ExplosionPair(); AIActor replicaSecond = AIActor.Create(High, 100, false), hostSecond = AIActor.Create(High, 100, true);
+            PlaceExplosionTarget(replicaSecond, 2.5f); PlaceExplosionTarget(hostSecond, 2.5f);
+            replicaSecond.nativeEngaged = false; replicaSecond.gameObject.AddComponent<NetworkEnemyReplica>().engaged = true;
+            pair.client.enemyStates.Add(7, new EnemyState { actor = replicaSecond }); pair.host.enemyStates.Add(7, new EnemyState { actor = hostSecond });
+            StaticReferenceManager.AllHealthHavers.Add(replicaSecond.healthHaver); pair.authority.healthHaver.currentHealth = 5;
+            bool completed = false, late = true; Exploder.afterTargets = delegate { completed = true; };
+            pair.client.onSend = delegate { late &= completed; };
+            ExplosionModifier(pair, ResourceExplosion(130)).Explode(Vector2.up); FinishExplosion();
+            Check(late && pair.client.sent.Count == 2 && BitConverter.ToUInt16(pair.client.sent[0], 8) == 0 && BitConverter.ToUInt16(pair.client.sent[1], 8) == 7,
+                "native health-list order preserves separate targets and sends after full iterator tail");
+            Instance = pair.host; pair.host.hostHitBudget = 0;
+            foreach (byte[] packet in pair.client.sent) pair.host.HandleEnemyHit(packet, new PeerHandle(), pair.peer);
+            Check(pair.host.deferredHostHitCount == 2 && pair.authority.healthHaver.currentHealth == 5 && hostSecond.applied == 0,
+                "two explosion targets remain distinct in deferred queue");
+            pair.host.DrainDeferredHostHits(2);
+            Check(pair.authority.healthHaver.IsDead && pair.authority.applied == 0 && hostSecond.healthHaver.currentHealth == 94 && hostSecond.FreezeAmount == 55,
+                "same explosion lethal A does not suppress nonlethal B freeze");
+            Check(pair.host.acks.Count == 2 && BitConverter.ToSingle(pair.host.acks[0], 12) == 5 && BitConverter.ToSingle(pair.host.acks[1], 12) == 6,
+                "per-target ACK retains actual capped damage");
+            Check(pair.replica.applied == 0 && replicaSecond.applied == 0 && pair.host.GetRunStats(1).damageDealt == 11 && pair.host.GetRunStats(1).kills == 1,
+                "multi-target explosion credits direct damage and kill once");
+            foreach (byte[] packet in pair.client.sent) pair.host.HandleEnemyHit(packet, new PeerHandle(), pair.peer);
+            Check(hostSecond.applied == 1 && hostSecond.accumulated == 0 && pair.host.GetRunStats(1).kills == 1,
+                "multi-target retries do not repeat effect or kill credit");
+        }
+        private static void ExplosionThawAndHost()
+        {
+            foreach (string mode in new[] { "inline", "deferred", "host" })
+            {
+                Pair pair = ExplosionPair(); ExplosionData data = ResourceExplosion(130);
+                int slot = mode == "host" ? 0 : 1;
+                if (mode == "host") { Instance = pair.host; StaticReferenceManager.AllHealthHavers.Clear(); StaticReferenceManager.AllHealthHavers.Add(pair.authority.healthHaver); }
+                for (int hit = 0; hit < 2; hit++)
+                {
+                    if (mode == "host") { ExplosionModifier(pair, data).Explode(Vector2.up); FinishExplosion(); }
+                    else if (mode == "deferred")
+                    {
+                        byte[] packet = ExplosionShoot(pair, data); Instance = pair.host;
+                        int damageBefore = pair.authority.healthHaver.calls.Count, ackBefore = pair.host.acks.Count;
+                        int effectBefore = pair.authority.applied + pair.authority.accumulated;
+                        pair.host.hostHitBudget = 0; pair.host.HandleEnemyHit(packet, new PeerHandle(), pair.peer);
+                        pair.host.HandleEnemyHit(packet, new PeerHandle(), pair.peer);
+                        Check(pair.host.deferredHostHitCount == 1 && pair.host.acks.Count == ackBefore &&
+                            pair.authority.healthHaver.calls.Count == damageBefore && pair.authority.applied + pair.authority.accumulated == effectBefore,
+                            "repeated deferred explosion has no new damage effect or ACK before drain");
+                        pair.host.DrainDeferredHostHits(1);
+                        Check(pair.authority.healthHaver.calls.Count == damageBefore + 1 && pair.host.acks.Count == ackBefore + 1 &&
+                            pair.authority.applied + pair.authority.accumulated == effectBefore + 1,
+                            "deferred drain adds exactly one damage effect and ACK for this request");
+                    }
+                    else Receive(pair, ExplosionShoot(pair, data), false);
+                }
+                Instance = pair.host; pair.authority.TickNativeEffects();
+                Check(pair.authority.IsFrozen && pair.authority.FreezeAmount == 100, "actual native explosion accumulation reaches frozen state " + mode);
+                Check(pair.host.freezeHitOwners.Count == 1 && pair.host.freezeHitOwners[pair.authority.ActiveData].slot == slot,
+                    "explosion runtime freeze records actual requester " + mode);
+                BraveTime.DeltaTime = 6; pair.authority.TickNativeEffects();
+                Check(!pair.authority.IsFrozen && pair.authority.ActiveEffects == 0 && pair.host.freezeHitOwners.Count == 0,
+                    "natural explosion thaw removes runtime and attribution entry " + mode);
+                Check(Math.Abs(pair.host.GetRunStats(slot).damageDealt - 45.33) < 0.001 &&
+                    Math.Abs(pair.host.RoomLedgerFor("fixture-room").damage - 45.33) < 0.001 && pair.host.worldUnknownDamage == 0,
+                    "direct explosion and natural thaw credit requester and room");
+                Check(pair.host.applyingEffectAttributionSlot == -1 && pair.host.applyingFreezeHitSlot == -1 && pair.replica.applied == 0,
+                    "explosion thaw restores scope and replica has no effects");
+                if (mode == "host") Check(pair.host.sent.Count == 0 && activePlayerExplosionSource == null, "host local explosion stays native without request");
+            }
+            Pair callback = ExplosionPair(); Instance = callback.host; StaticReferenceManager.AllHealthHavers.Clear(); StaticReferenceManager.AllHealthHavers.Add(callback.authority.healthHaver);
+            Exploder.OnExplosionTriggered = delegate { callback.authority.healthHaver.ApplyDamage(2, Vector2.zero, "unrelated callback"); };
+            ExplosionModifier(callback, ResourceExplosion(130)).Explode(Vector2.up); FinishExplosion();
+            Check(callback.host.GetRunStats(0).damageDealt == 6 && callback.host.worldUnknownDamage == 2 && callback.host.RoomLedgerFor("fixture-room").damage == 8,
+                "host explosion direct-call attribution does not claim unrelated callback damage");
+            Pair error = ExplosionPair(); Instance = error.host; StaticReferenceManager.AllHealthHavers.Clear(); StaticReferenceManager.AllHealthHavers.Add(error.authority.healthHaver);
+            error.host.applyingEffectAttributionSlot = 2; throwOnDamage = error.authority.healthHaver;
+            ExplosionModifier(error, ResourceExplosion(130)).Explode(Vector2.up); bool threw = false;
+            try { FixtureScheduler.Step(0.25f); } catch (InvalidOperationException) { threw = true; }
+            Check(threw && error.host.applyingEffectAttributionSlot == 2 && activePlayerExplosionSource == null,
+                "host native damage exception restores prior attribution and iterator scope");
+            throwOnDamage = null; FixtureScheduler.Clear();
+        }
+        private static void ExplosionWire()
+        {
+            Check(WireProtocol.CompatibilityRevision == 341 && new Version(PluginVersion).Minor == 341 && WireProtocol.Revision == 255,
+                "explosion freeze candidate compat341 wire255");
+            Pair pair = ExplosionPair(); byte[] valid = ExplosionShoot(pair, ResourceExplosion(184));
+            Check(IsCompletePacket(valid) && ReadFreezeHitActions(valid)[0].source.kind == 6, "actual Mod accepts one kind1 explosive source record");
+            foreach (int size in new[] { 31, 33, 48, 51, 53, 72 }) Check(!IsCompletePacket(Shape(size, 4)), "actual explosion packet rejects size " + size);
+            foreach (int offset in new[] { 40, 44 }) foreach (float invalid in new[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity })
+            {
+                byte[] bad = (byte[])valid.Clone(); Array.Copy(BitConverter.GetBytes(invalid), 0, bad, offset, 4);
+                Check(!IsCompletePacket(bad), "explosion action rejects nonfinite field " + offset + "/" + invalid);
+            }
+            foreach (byte kind in new byte[] { 0, 2, 3, 4 }) { byte[] bad = (byte[])valid.Clone(); bad[32] = kind; Check(!IsCompletePacket(bad), "explosion permits only action kind1 " + kind); }
+            foreach (int offset in new[] { 35, 48, 49, 50, 51 }) { byte[] bad = (byte[])valid.Clone(); bad[offset] = 7; Check(!IsCompletePacket(bad), "explosion rejects invalid source or reserved byte " + offset); }
+            byte[] legacyZero = new byte[32]; Array.Copy(valid, legacyZero, 32); Instance = pair.host;
+            Check(IsCompletePacket(legacyZero), "old32 explosion still passes shape admission");
+            pair.host.HandleEnemyHit(legacyZero, new PeerHandle(), pair.peer);
+            Check(pair.host.acks.Count == 0 && pair.authority.healthHaver.calls.Count == 0 && pair.authority.applied == 0,
+                "legacy32 zero damage cannot impersonate pure freeze request");
         }
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static int RunExplosionFreezeTests()
@@ -250,11 +538,21 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin(); plugin.InstallCombatHooks(harmony); plugin.InstallPlayerExplosionDamageHooks(harmony);
             harmony.Patch(AccessTools.Method(typeof(GameActorFreezeEffect), "OnEffectApplied"), prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveFreezeApplied"));
             harmony.Patch(AccessTools.Method(typeof(GameActorFreezeEffect), "OnDarkSoulsAccumulate"), prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveFreezeAccumulate"));
+            harmony.Patch(AccessTools.Method(typeof(GameActorFreezeEffect), "OnEffectApplied"), prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveExplosionFreeze"));
+            harmony.Patch(AccessTools.Method(typeof(HealthHaver), "ApplyDamage"), prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ExplosionDamageException"));
             foreach (bool pure in new[] { false, true }) foreach (bool deferred in new[] { false, true })
             {
                 bool currentPure = pure, currentDeferred = deferred;
                 Case("explosion " + pure + "/" + deferred, delegate { ExplosionSingle(currentPure, currentDeferred); });
             }
+            Case("actual resource radius and synthetic branches", ExplosionResourceRadii);
+            Case("default Ice conversion", ExplosionDefaultIce);
+            Case("destroyed source across native yields", ExplosionDelayedSource);
+            Case("native and receiver eligibility", ExplosionEligibility);
+            Case("nested and exception finalizers", ExplosionNestedAndException);
+            Case("native multi-target order", ExplosionMultipleTargets);
+            Case("host and thaw attribution", ExplosionThawAndHost);
+            Case("explosion actual wire admission", ExplosionWire);
             Console.WriteLine("EXPLOSIONFREEZE checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }

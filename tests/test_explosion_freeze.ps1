@@ -4,7 +4,8 @@ param(
     [string]$DevolverFixturePath = (Join-Path $PSScriptRoot 'DevolverTests.cs'),
     [string]$GameDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('none','missing-freeze-transpiler','missing-finalizer')]
+    [ValidateSet('none','missing-freeze-transpiler','missing-finalizer','early-send','missing-deferred',
+        'wrong-radius','lost-amount','wrong-gone','wrong-lethal','lost-thaw-owner','after-only','lost-host-owner','zero-apply')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
