@@ -150,6 +150,7 @@ namespace EtgMultiplayer
         private void ProtectForRecovery() { protectedCalls++; reconnectServices.Add("protect"); }
         private object gunSoulReset;
         private void BeginGunSoulWorldRecovery() { throw new NotSupportedException("Gun Soul recovery is outside the broadcast stream fixture."); }
+        private void ResetRatMazeRecoveryBaseline() { reconnectServices.Add("rat-maze-baseline"); }
         private void ClearBossRevival() { reconnectServices.Add("boss"); }
         private void ClearChestRevival() { reconnectServices.Add("chest"); }
         private void SetCoopChestMode(bool enabled) { reconnectServices.Add("chest-mode"); }

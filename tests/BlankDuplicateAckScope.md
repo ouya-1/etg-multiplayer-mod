@@ -2,6 +2,10 @@
 
 产品基线 `0ae2e2b1`，Issue1122 / PR1123。作者树 `C:/Users/admin/AppData/Local/Temp/etgm-flow-blank-ack-tests-20261115`，分支 `test/flow-blank-duplicate-ack-20261115`。只编辑测试及必要 runner；作者未编译、执行 runner、启动游戏或部署，以下是设计范围，运行结论由独立执行者提供。
 
+#1432 相邻维护基线 `8eddd856`（含 `904d143f`，compat342）：ACK runner 抽取真实 `BlankCapabilitySlots`（255）、`applyingEffectAttributionSlot` 和 `applyingFreezeHitSlot` 字段；效果端点跟随 `ExecuteBlankEffect(..., BlankEffectSpec capability = null)` 签名，非空能力明确抛范围外异常。能力查询仍为空，既有请求与无能力 relay 仍为52字节。没有提取 `InstallBlankHooks`、`blankAdditionalEffects`、`ApplyBlankStatusEffect` 或 `IsCompletePacket`，不证明原生道具、force乘法、重复能力、状态归属或变长包准入。旧 identity caller 使用的52字节空能力包仍合法；其 caller/lifecycle 通过已有 `legacy-callers` 模式验证，历史 `test_reliable_identity.ps1` 的 local/hash 入口仍不运行。reconnect 使用真实可选参数的 builder，client effect 调用仍为七参，无新增编译接线要求。
+
+本轮定向执行：ACK 首跑11/0/0，legacy-callers 首跑97/0/0；均编译成功，无初次失败。TEMP 独占目录分别为 `etgm-1432-blank-ack-20261123-a1`、`etgm-1432-blank-legacy-20261123-a1`，生成源码/EXE已清理，compile.log/tests.log/result.json保留。未运行原生、全套 reliable identity、payload 套或本轮负控，未用 WINDOW。
+
 ## 真实产品链与端点
 
 新 `ack` 套完整抽取 `BeginBlankRequest`、`BuildBlankDatagram`、`WriteBlankCapability` → 主机 `HandleBlankUsed` → `SendBlankAck` 实际16字节 → 客机 `HandleBlankAck`。客机 pending、计数、`TickBlankRequests` 重试间隔/原截止失败均为产品代码，ACK 不由 fixture 手造或翻译。`IsClient`、`SetManualPeer`、`ClearManualPeer` 为真实产品；主机 slot0/无 manual peer，客机 slot1/有目标。原 `EtgMultiplayerProtocol.cs`、`EtgMultiplayerReliableStream.cs` 完整参与编译。

@@ -115,7 +115,7 @@ namespace EtgMultiplayer
         // 0.278.0 = 未部署：十一Past/Super原进度账，保Day kind1；wire255不变。
         // 0.281.0 = **未部署**：#940碎片/死亡附属记录携实际垂直力、高度及有符号launcher补偿；wire byte仍255。
         // 0.336.0 = **未部署**：#1406 以0xD4逐实体同步Displacer shader fade、影子alpha与轮廓；wire byte仍255。
-        public const string PluginVersion = "0.341.0";
+        public const string PluginVersion = "0.342.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -7985,11 +7985,9 @@ namespace EtgMultiplayer
                 case MsgRestartFoyer:
                     return data.Length >= PacketSize;
                 case MsgBlankUsed:
-                    // Exact self-contained transaction datagram (review action 2).  Protocol 29
-                    // widened it: the request now carries the initiator's blank capabilities after
-                    // the transaction id, so the size comes from the layout constant instead of a
-                    // literal that would silently drop every request.
-                    return data.Length == BlankDatagramSize && data[7] == ProtocolRevision;
+                    // Capability count determines the complete datagram length beyond the original minimum.
+                    return data.Length >= BlankDatagramSize && data[7] == ProtocolRevision
+                        && data.Length == Math.Max(BlankDatagramSize, BlankCapabilityIdsOffset + data[BlankCapabilityCountOffset] * 4);
                 case MsgBlankAck:
                     return data.Length == 16 && data[7] == ProtocolRevision
                         && data[6] <= 2;

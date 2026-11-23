@@ -55,7 +55,6 @@ namespace EtgMultiplayer
         private const uint Magic = WireProtocol.Magic;
         private const byte ProtocolRevision = WireProtocol.Revision;
         private const float PeerTimeout = 8f;
-        private const int BlankCapabilitySlots = 4;
         private bool HasManualPeer, hosting, sessionStarted = true;
         private byte mySlot;
         private int myFloor = 2, hostFloorCounter = 2;
@@ -85,8 +84,10 @@ namespace EtgMultiplayer
         private int ApplyBlankCapabilityGameplay(BlankEffectSpec spec, Vector2 center, out string detail)
         { throw new InvalidOperationException("Capability gameplay is outside this fixture."); }
         private static void ExecuteBlankEffect(Vector2 center, float radius, float duration,
-            bool silent, bool walls, bool objects, bool authoritative)
+            bool silent, bool walls, bool objects, bool authoritative, BlankEffectSpec capability = null)
         {
+            if (capability != null)
+                throw new InvalidOperationException("Native blank capabilities are outside this fixture.");
             if (effectOwner == null || !authoritative || !effectOwner.replayingBlank)
                 throw new InvalidOperationException("Unexpected native effect endpoint mode.");
             effectOwner.effectCalls++;

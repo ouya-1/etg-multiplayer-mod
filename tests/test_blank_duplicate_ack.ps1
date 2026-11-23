@@ -56,6 +56,9 @@ $blankCommon = @('BlankDatagramSize', 'BlankCapabilityRevisionOffset', 'BlankCap
 $specifications = [ordered]@{ 'EtgMultiplayerBlanks.cs' = $blankCommon }
 if ($Suite -eq 'ack') {
     $specifications['EtgMultiplayerMod.cs'] = @('IsClient', 'SetManualPeer', 'ClearManualPeer')
+    $specifications['EtgMultiplayerEffectProfiles.cs'] = @('BlankCapabilitySlots')
+    $specifications['EtgMultiplayerCombat.cs'] = @('applyingEffectAttributionSlot')
+    $specifications['EtgMultiplayerFreezeHits.cs'] = @('applyingFreezeHitSlot')
     $specifications['EtgMultiplayerBlanks.cs'] += @('MsgBlankUsed', 'MsgBlankAck', 'BlankAckDatagramSize',
         'BlankRequestRetryInterval', 'BlankRequestDeadline', 'BlankReplayExpiry', 'BlankRelayRetransmits', 'BlankRelayRetransmitInterval',
         'environmentActorSlot', 'environmentActorExpiresAt', 'blankRequestsBySlot', 'blankReplays', 'replayingBlank',
@@ -85,6 +88,7 @@ $result = [ordered]@{
     nativeUnityExecution = $false; networkExecution = $false; members = @()
     boundary = 'ACK suite extracts complete BeginBlankRequest, HandleBlankUsed, SendBlankAck, HandleBlankAck, TickBlankRequests, queue tick, expiry/abort, ExecuteHostBlank and broadcast helpers; actual protocol registry and reliable receiver compile unchanged. Executing is explicitly supplied via the real receiver MarkExecuting API because the Blank executor does not set it. Effect execution, empty capability lookup, transport send, control budget and performance hooks are endpoints. Legacy-callers runs unchanged complete identity caller and lifecycle case bodies with three corrected wire-ACK assertions and retained internal-state assertions; its original ACK endpoint remains. Neither suite runs Unity/network, reconnect tests, full reliable identity Main, payload cases, R2 contracts or historical hash/local runners.'
 }
+$result.boundary += ' ACK extracts the production capability slot limit and attribution fields. Requests have no capabilities and retain the 52-byte minimum. ExecuteBlankEffect accepts the optional capability argument but rejects non-null capabilities. Native modifiers, AdditionalEffects hooks, status authority and variable-length packet admission are outside this fixture.'
 try {
     foreach ($assembly in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
         $null = [Reflection.Assembly]::LoadFrom((Join-Path $PSHOME $assembly))

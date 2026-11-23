@@ -6,14 +6,16 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateSet('none','missing-hook','lost-amount','lost-partial','missing-deferred','local-apply','reverse-order','probability','beam-lethal','lost-thaw-owner','missing-destroy-cleanup','missing-derived-hook')]
     [string]$NegativeControl = 'none',
-    [ValidateSet('Freeze','Stun','ExplosionFreeze')][string]$Suite = 'Freeze',
+    [ValidateSet('Freeze','Stun','ExplosionFreeze','Blank')][string]$Suite = 'Freeze',
     [ValidateSet('none','missing-projectile-transpiler','missing-beam-transpiler','missing-deferred',
         'lost-vfx','wrong-lethal','reverse-order','probability','accumulate-timer','skip-uninterruptible',
         'missing-stun-owner','missing-beam-decay','recheck-status-death')]
     [string]$StunNegativeControl = 'none',
     [ValidateSet('none','missing-freeze-transpiler','missing-finalizer','early-send','missing-deferred',
         'wrong-radius','lost-amount','wrong-gone','wrong-lethal','lost-thaw-owner','after-only','lost-host-owner','zero-apply')]
-    [string]$ExplosionNegativeControl = 'none'
+    [string]$ExplosionNegativeControl = 'none',
+    [ValidateSet('none','missing-additional','missing-force','lost-owner','missing-owner-scope','duplicate-effects')]
+    [string]$BlankNegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
 $sourceRoot = [IO.Path]::GetFullPath($SourceDirectory)
@@ -42,7 +44,7 @@ $executable = Join-Path $output ($Suite + 'HitTests.exe')
 $scratch = [Collections.Generic.List[string]]::new()
 $scratch.Add($executable)
 $result = [ordered]@{
-    status = 'INCOMPLETE'; suite = $Suite; negativeControl = $(if ($Suite -eq 'Stun') { $StunNegativeControl } elseif ($Suite -eq 'ExplosionFreeze') { $ExplosionNegativeControl } else { $NegativeControl }); compileExit = $null; testExit = $null
+    status = 'INCOMPLETE'; suite = $Suite; negativeControl = $(if ($Suite -eq 'Stun') { $StunNegativeControl } elseif ($Suite -eq 'ExplosionFreeze') { $ExplosionNegativeControl } elseif ($Suite -eq 'Blank') { $BlankNegativeControl } else { $NegativeControl }); compileExit = $null; testExit = $null
     cleanup = 'NOT_RUN'; nativeUnityExecution = $false; window = 'NOT_USED'
     sourceDirectory = $sourceRoot; devolverFixture = $devolverFixture
     boundary = 'Complete native GameActorFreezeEffect/GameActorEffect/RuntimeGameActorEffectData and DevolverModifier; verbatim GameActor.ApplyEffect/resistance/removal and effect-update block, Projectile.HandleDamage/delayed iterator, AIActor.Transmogrify/EraseFromExistence/OnDestroy, HealthHaver.IsVulnerable and passive beam callbacks. Real Harmony installers, production FreezeHits/Devolver/Combat immediate/deferred/retry/ACK and Mod 0x20 validation. Destruction invokes the native AIActor override that bypasses GameActor.OnDestroy; gun VFX, room registry and callback deregistration are observed sinks, Unity destruction scheduling is not executed. Beam traversal wraps native damage/callback/freeze statements. Source description/resolution is an injected configured-address boundary; actual resource discovery is tested separately. CLR health/lifecycle, graphics, random inputs, clock, spawn/reward and transport sinks; no Unity/Steam/game execution.'
@@ -89,6 +91,10 @@ try {
     $explosion = Product 'EtgMultiplayerPlayerExplosionDamage.cs'
     $exploder = Native 'Exploder'
     $expected = ''
+    if ($BlankNegativeControl -eq 'lost-owner') {
+        $freeze = Mutate $freeze 'plugin.applyingEffectAttributionSlot = owner.slot;' ''
+        $expected = 'FAIL blank direct and natural thaw retain owner and room False'
+    }
     switch ($NegativeControl) {
         'missing-hook' {
             $devolver = Mutate $devolver 'InstallFreezeHitHooks(harmony);' ''
@@ -307,8 +313,9 @@ try {
     $packetSwitch = @($packetMethod.Body.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchStatementSyntax] })[0]
     $hitSection = @($packetSwitch.Sections | Where-Object { $_.Labels.ToString() -ceq 'case MsgEnemyHit:' })
     if ($hitSection.Count -ne 1) { throw 'Missing unique actual MsgEnemyHit shape section.' }
+    $blankSection = if ($Suite -eq 'Blank') { ($packetSwitch.Sections | Where-Object { $_.Labels.ToString().Contains('case MsgBlankUsed:') } | ForEach-Object ToFullString) -join "`n" } else { '' }
     $pieces += 'private static bool IsCompletePacket(byte[] data) {' + $packetMethod.Body.Statements[0].ToFullString() +
-        'switch (data[4]) {' + $hitSection[0].ToFullString() + ' default: return false; }}'
+        'switch (data[4]) {' + $hitSection[0].ToFullString() + $blankSection + ' default: return false; }}'
     $sources = @()
     $sources += Generated 'FreezeCombat.cs' ('using System; using System.Collections.Generic; using System.Globalization; using System.Reflection; using UnityEngine; using HarmonyLib; using Dungeonator; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($pieces -join "`n") + '}}')
     $sources += Generated 'FreezeProduct.cs' $freeze
@@ -344,7 +351,7 @@ try {
     }
     $sources += Join-Path $sourceRoot 'EtgMultiplayerProjectileWire.cs'
     $wire = Members (Product 'EtgMultiplayerProtocol.cs') 'WireProtocol' @('Revision','CompatibilityRevision','MaxInnerPayload','DatagramBudget','EnvelopeSize')
-    $sources += Generated 'FreezeWire.cs' ('namespace EtgMultiplayer { public static class WireProtocol {' + ($wire -join "`n") + '}}')
+    if ($Suite -ne 'Blank') { $sources += Generated 'FreezeWire.cs' ('namespace EtgMultiplayer { public static class WireProtocol {' + ($wire -join "`n") + '}}') }
     foreach ($selection in @(
         @('Projectile','HandleDamageResult','HandleDamage','HandleDelayedDamage'),
         @('AIActor','Transmogrify','EraseFromExistence','OnDestroy'), @('HealthHaver','IsVulnerable'),
@@ -366,7 +373,7 @@ try {
         }
         $sources += Generated ("FreezeNative$class.cs") ('using System; using System.Collections; using System.Collections.Generic; using UnityEngine; using Random = UnityEngine.Random; public partial class ' + $class + ' {' + ($members -join "`n") + '}')
     }
-    if ($Suite -eq 'Stun') {
+    if ($Suite -in @('Stun','Blank')) {
         $members = @(Members $behavior 'BehaviorSpeculator' @('Stun','IsStunned','ImmuneToStun','IsInterruptable',
             'Interrupt','InterruptAndDisable','EndContinuousBehavior','EndClassSpecificContinuousBehavior',
             'UpdateStunVFX','UpdateStun','EndStun','OnPreDeath','m_stunTimer','m_extantStunVFX',
@@ -379,7 +386,17 @@ try {
         $sources += Generated 'StunNativeBehavior.cs' ('using System; using System.Collections; using System.Collections.Generic; using UnityEngine; public partial class BehaviorSpeculator {' + ($members -join "`n") + '}')
         $explosion = Members (Native 'ExplodeInRadius') 'ExplodeInRadius' @('EndContinuousUpdate')
         $sources += Generated 'StunNativeExplodeInRadius.cs' ('using UnityEngine; public partial class ExplodeInRadius {' + $explosion + '}')
-        $sources += Join-Path $PSScriptRoot 'StunHitTests.cs'
+        if ($Suite -eq 'Stun') { $sources += Join-Path $PSScriptRoot 'StunHitTests.cs' }
+        else {
+            $stunFixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'StunHitTests.cs'))
+            $stunRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($stunFixture).GetRoot()
+            $stunBoundary = $stunRoot.Members | Where-Object {
+                ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -and $_.Name.ToString() -ceq 'UnityEngine') -or
+                ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -cne 'StunEntry')
+            } | ForEach-Object ToFullString
+            $stunObserver = Members $stunFixture 'EtgMultiplayerPlugin' @('ObserveStun')
+            $sources += Generated 'BlankStunBoundary.cs' ('using System; using System.Collections; using System.Collections.Generic; using UnityEngine;' + ($stunBoundary -join "`n") + 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + $stunObserver + '}}')
+        }
         $result.boundary += ' Stun suite additionally executes verbatim BehaviorSpeculator.Stun/IsInterruptable/Interrupt/EndContinuousBehavior/EndClassSpecificContinuousBehavior/OnPreDeath/UpdateStunVFX/EndStun and the native timer decrement. Full AI scheduler and Unity VFX implementation are not executed; VFX and generic behavior termination are observed sinks. ExplodeInRadius.EndContinuousUpdate is verbatim and its self-immolation calls the shared health boundary through actual NetworkDamagePrefix/Postfix and room/death credit. Native beam Stun stays inline in FrameUpdate for the production transpiler, with native firing, charge-time, accumulated status and SliceProbability gates; target traversal and charge render/bone work are bounded drivers. Replica decay executes the production foreach prefix with statically checked actual client call guards; comparison executes the native GameActor.Update first statement. Gun331 values come from the independent resource report, not runtime resource loading; no Unity frame scheduling claim.'
     }
     $beamNative = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($beamSource).GetRoot()
@@ -417,8 +434,16 @@ try {
         ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Parent.Identifier.ValueText -ceq 'PlayerController' -and
             $_.Declaration.Variables.Identifier.ValueText -ccontains 'passiveItems')
     } | Sort-Object { $_.Span.Start } -Descending)
-    if ($Suite -eq 'ExplosionFreeze') {
+    if ($Suite -in @('ExplosionFreeze','Blank')) {
         $remove += @($boundaryRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.EnumDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'CoreDamageTypes' })
+        $remove = $remove | Sort-Object { $_.Span.Start } -Descending
+    }
+    if ($Suite -eq 'Blank') {
+        $remove += @($boundaryRoot.DescendantNodes() | Where-Object {
+            ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'KnockbackDoer') -or
+            ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.StructDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'PeerHandle') -or
+            ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EnvironmentAttributionSlot')
+        })
         $remove = $remove | Sort-Object { $_.Span.Start } -Descending
     }
     foreach ($node in $remove) { $boundary = $boundary.Remove($node.Span.Start, $node.Span.Length) }
@@ -439,14 +464,95 @@ try {
         $boundary = Mutate $boundary 'actor.healthHaver.currentHealth = health;' 'actor.healthHaver.currentHealth = health; actor.healthHaver.healthHaver = actor.healthHaver;'
         $boundary = Mutate $boundary 'actor.specRigidbody.PixelColliders.Add(new PixelCollider());' 'actor.specRigidbody.PixelColliders.Add(new PixelCollider()); actor.healthHaver.specRigidbody = actor.specRigidbody;'
     }
+    if ($Suite -eq 'Blank') {
+        $boundary = $boundary.Replace('public class MonoBehaviour', 'public partial class MonoBehaviour')
+        $boundary = $boundary.Replace('private sealed class Peer', 'private sealed partial class Peer')
+        $boundary = Mutate $boundary 'private void LogBoth(string text) { }' 'private void LogBoth(string text) { blankLogs.Add(text); }'
+        $boundary = Mutate $boundary 'public IntVector2 ToIntVector2(VectorConversions conversion) { return new IntVector2(); }' ''
+        $boundary = Mutate $boundary 'public struct IntVector2 { }' 'public partial struct IntVector2 { }'
+        $boundary = Mutate $boundary 'public enum VectorConversions { Floor }' ''
+        $boundary = $boundary.Replace('return new Vector2(2, 3);', 'return specRigidbody == null ? Vector2.zero : specRigidbody.UnitCenter;')
+        $boundary = $boundary.Replace('public static float value { get { draws++; return sample; } }', 'public static float value { get { draws++; return samples.Count > 0 ? samples.Dequeue() : sample; } }')
+        $boundary = $boundary.Replace('actor.healthHaver.currentHealth = health;', 'actor.healthHaver.currentHealth = health; actor.healthHaver.healthHaver = actor.healthHaver;')
+        $boundary = $boundary.Replace('actor.specRigidbody.PixelColliders.Add(new PixelCollider());', 'actor.specRigidbody.PixelColliders.Add(new PixelCollider()); actor.healthHaver.specRigidbody = actor.specRigidbody;')
+    }
     $sources += Generated 'FreezeSharedBoundary.cs' $boundary
     $sources += Join-Path $PSScriptRoot 'FreezeHitTests.cs'
+    if ($Suite -eq 'Blank') {
+        $blank = Product 'EtgMultiplayerBlanks.cs'
+        switch ($BlankNegativeControl) {
+            'missing-additional' {
+                $blank = Mutate $blank 'blankAdditionalEffects(silencer, item, center, null);' ';'
+                $expected = 'FAIL native additional delegate executes configured stun 322'
+            }
+            'missing-force' {
+                $blank = Mutate $blank '140f * (capability != null ? capability.forceMultiplier : 1f)' '140f'
+                $expected = 'FAIL duplicate 322 force25 follows native distance attenuation once'
+            }
+            'missing-owner-scope' {
+                $blank = Mutate $blank 'applyingFreezeHitSlot = pending.slot;' ''
+                $blank = Mutate $blank 'plugin.applyingFreezeHitSlot = 0;' ''
+                $expected = 'FAIL blank direct and natural thaw retain owner and room False'
+            }
+            'duplicate-effects' {
+                $request = (Members $blank 'EtgMultiplayerPlugin' @('HandleBlankUsed')) -join "`n"
+                $mutatedRequest = Mutate $request 'blankRequestsDuplicate++;' @'
+blankRequestsDuplicate++;
+if (decision.State == TxnState.Executed)
+    ExecuteBlankEffect(new Vector2(x, y), radius, timeAtMaxRadius,
+        (packet[6] & BlankFlagSilent) != 0, (packet[6] & BlankFlagBreaksWalls) != 0,
+        (packet[6] & BlankFlagBreaksObjects) != 0, true, ReadBlankCapability(packet, connection.assignedSlot));
+'@
+                $blank = Mutate $blank $request $mutatedRequest
+                $expected = 'FAIL completed retry never rerolls freeze 0.49'
+            }
+        }
+        $blankRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($blank).GetRoot()
+        $blankClass = @($blankRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })[0]
+        $blankPieces = @($blankClass.Members | Where-Object {
+            $_ -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -or $_.Identifier.ValueText -notin @(
+                'CurrentBranchId','BeginBlankFloorNamespace','FlushSlowHandlerSamples')
+        } | ForEach-Object ToFullString)
+        $blankPieces += Members (Product 'EtgMultiplayerEnemyStatus.cs') 'EtgMultiplayerPlugin' @('EnemyStunPrefix')
+        $blankPieces += Members (Product 'EtgMultiplayerIdentity.cs') 'EtgMultiplayerPlugin' @('ProtocolRevision')
+        $blankPieces += Members $mod 'EtgMultiplayerPlugin' @('EnemyIdForActor')
+        $sources += Generated 'BlankProduct.cs' ('using System; using System.Collections.Generic; using System.Net; using System.Reflection; using HarmonyLib; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($blankPieces -join "`n") + '}}')
+        foreach ($file in @('EtgMultiplayerEffectProfiles.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs')) { $sources += Join-Path $sourceRoot $file }
+        $sources += Join-Path $nativeRoot 'CoreDamageTypes.cs'
+        $sources += Join-Path $nativeRoot 'VectorConversions.cs'
+        $vectorConversion = Members (Native 'Vector2Extensions') 'Vector2Extensions' @('ToIntVector2')
+        $sources += Generated 'BlankNativeVectorConversion.cs' ('using UnityEngine; public static class Vector2Extensions {' + $vectorConversion + '}')
+        foreach ($selection in @(
+            @('SilencerInstance','TriggerSilencer','ProcessBlankModificationItemAdditionalEffects','s_MaxRadiusLimiter','m_camera','m_distortionMaterial','dIntensity','dRadius','ForceNoDamage','UsesCustomProjectileCallback','OnCustomBlankedProjectile','GetCenterPointInScreenUV'),
+            @('PlayerController','ForceBlank'), @('Exploder','DoRadialDamage','DoRadialKnockback'),
+            @('BraveMathCollege','ClosestPointOnLineSegment','ClosestPointOnRectangle','DistToRectangle'))) {
+            $class = $selection[0]
+            $nativePieces = Members (Native $class) $class $selection[1..($selection.Length - 1)]
+            $sources += Generated ("BlankNative$class.cs") ('using System; using System.Collections; using System.Collections.Generic; using System.Collections.ObjectModel; using UnityEngine; using Dungeonator; public partial class ' + $class + ' {' + ($nativePieces -join "`n") + '}')
+        }
+        $blankItemRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Native 'BlankModificationItem')).GetRoot()
+        $itemFields = $blankItemRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Parent.Identifier.ValueText -ceq 'BlankModificationItem' } | ForEach-Object ToFullString
+        $sources += Generated 'BlankNativeItemFields.cs' ('public class BlankModificationItem : PassiveItem {' + ($itemFields -join "`n") + '}')
+        $explosionBoundaryRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ExplosionFreezeTests.cs'))).GetRoot()
+        $reused = @($explosionBoundaryRoot.DescendantNodes() | Where-Object {
+            ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -or $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.StructDeclarationSyntax]) -and
+            $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -and $_.Parent.Name.ToString() -ceq 'UnityEngine' -and $_.Identifier.ValueText -notin @('Object','MonoBehaviour')
+        } | ForEach-Object ToFullString)
+        $sources += Generated 'BlankUnityBoundary.cs' ('using System; using System.Collections; using System.Collections.Generic; using UnityEngine; namespace UnityEngine {' + ($reused -join "`n") + '}')
+        $outside = @($explosionBoundaryRoot.ChildNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -in @(
+                'PixelCollider','SpeculativeRigidbody','HealthHaver','PassiveItem','MinorBreakable','StaticReferenceManager','GameActorHealthEffect')
+        } | ForEach-Object ToFullString)
+        $sources += Generated 'BlankActorBoundary.cs' ('using System; using System.Collections.Generic; using UnityEngine;' + ($outside -join "`n"))
+        $sources += Join-Path $PSScriptRoot 'BlankCapabilityTests.cs'
+        $result.boundary = 'Complete native SilencerInstance.TriggerSilencer/ProcessBlankModificationItemAdditionalEffects, PlayerController.ForceBlank, Exploder.DoRadialDamage/DoRadialKnockback, geometry and Vector2.ToIntVector2; real Harmony Blank installer/private delegate, production Emit/HandleBlankUsed/TickDeferredBlanks/ExecuteHostBlank/profile/ACK and reliable ledger. Shared native Freeze application/EffectTick/IsFinished/OnEffectRemoved, BehaviorSpeculator.Stun/Interrupt/EndContinuousBehavior, ExplodeInRadius.EndContinuousUpdate and production Combat damage/room attribution. Pickup DB values are configured resource boundaries; 325 fire/poison internals are sinks and their DOT attribution is not tested. Coordinate-to-room registry, health arithmetic, physical knockback, empty FreezeCrystals, VFX and HandleSilence display coroutines are boundaries. Health death does not deregister active-room/global lists, so live-list removal and skipped-enemy iteration are not validated. Native client room excludes network replicas but includes legitimate local actors. No Unity/Steam/game execution; no visual or scheduler acceptance.'
+    }
     $references = [Collections.Generic.List[Microsoft.CodeAnalysis.MetadataReference]]::new()
     foreach ($name in @('mscorlib.dll','System.dll','System.Core.dll')) { $references.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile((Join-Path $framework $name))) }
     $references.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile((Join-Path $core '0Harmony.dll')))
     $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
     $parseOptions = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default
-    if ($Suite -eq 'Stun') { $parseOptions = $parseOptions.WithPreprocessorSymbols([string[]]@('STUN_TESTS')) }
+    if ($Suite -in @('Stun','Blank')) { $parseOptions = $parseOptions.WithPreprocessorSymbols([string[]]@('STUN_TESTS')) }
     if ($Suite -eq 'ExplosionFreeze') { $parseOptions = $parseOptions.WithPreprocessorSymbols([string[]]@('EXPLOSION_TESTS')) }
     foreach ($path in $sources) {
         $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path), $parseOptions, $path))

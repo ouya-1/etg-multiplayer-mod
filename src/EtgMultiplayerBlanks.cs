@@ -18,7 +18,7 @@ namespace EtgMultiplayer
     //   [24..27] uint transaction id (client request) / uint relay sequence (host)
     //   [28..31] uint capability revision (digest of the named ids; 0 = none)
     //   [32] capability id count  [33..35] reserved
-    //   [36..51] up to four int32 capability item ids
+    //   [36..] int32 capability item ids in inventory order; minimum packet size is 52 bytes
     // Flags: bit0 silent, bit1 breaksWalls, bit2 breaksObjects,
     //        bit3 host-authored relay, bit4 this is the host's own blank.
     //
@@ -54,7 +54,7 @@ namespace EtgMultiplayer
     {
         private const byte MsgBlankUsed = 0x80;
         private const byte MsgBlankAck = 0x84;
-        // 28 (base) + 4 (capability revision) + 4 (count/reserved) + 16 (four ids)
+        // Minimum layout retains the original four ID slots; longer requests carry the full count.
         private const int BlankDatagramSize = 52;
         private const int BlankCapabilityRevisionOffset = 28;
         private const int BlankCapabilityCountOffset = 32;
@@ -71,6 +71,7 @@ namespace EtgMultiplayer
         private const byte BlankReasonBusy = 1;
         private const byte BlankReasonStale = 2;
         private const byte BlankReasonInvalid = 3;
+        private static Action<SilencerInstance, BlankModificationItem, Vector2, PlayerController> blankAdditionalEffects;
 
         private const int PendingBlankCapacity = 32;         // total queued replays
         private const int BlankRequestsPerConnection = 8;    // accepted, not yet executed
@@ -361,7 +362,7 @@ namespace EtgMultiplayer
                 for (int i = BlankCapabilityRevisionOffset; i <= BlankCapabilityCountOffset; i++)
                     hash = (hash ^ packet[i]) * 16777619u;
                 int count = Math.Min((int)packet[BlankCapabilityCountOffset],
-                    (BlankDatagramSize - BlankCapabilityIdsOffset) / 4);
+                    (packet.Length - BlankCapabilityIdsOffset) / 4);
                 // Reserved bytes and unused ID slots have no payload meaning.
                 for (int i = BlankCapabilityIdsOffset; i < BlankCapabilityIdsOffset + count * 4; i++)
                     hash = (hash ^ packet[i]) * 16777619u;
@@ -380,6 +381,12 @@ namespace EtgMultiplayer
 
         private void InstallBlankHooks(Harmony harmony)
         {
+            MethodInfo additional = AccessTools.Method(typeof(SilencerInstance), "ProcessBlankModificationItemAdditionalEffects");
+            blankAdditionalEffects = (Action<SilencerInstance, BlankModificationItem, Vector2, PlayerController>)Delegate.CreateDelegate(
+                typeof(Action<SilencerInstance, BlankModificationItem, Vector2, PlayerController>), additional);
+            harmony.Patch(AccessTools.Method(typeof(SilencerInstance), "TriggerSilencer"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankNativeAttributionPrefix"),
+                finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BlankNativeAttributionFinalizer"));
             // ForceBlank is the entry for the consumable blank, the lost-armor
             // blank, the reusable blank and autoblank vest items, blank
             // personality and companion/synergy blanks.
@@ -396,6 +403,24 @@ namespace EtgMultiplayer
                     typeof(EtgMultiplayerPlugin).GetMethod("TableBlankPostfix")));
             LogBoth("Blank synchronization hooks applied (ForceBlank"
                 + (tableBlank != null ? " + TableFlipItem.InternalForceBlank" : "") + ").");
+        }
+
+        public static void BlankNativeAttributionPrefix(PlayerController user, ref object __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.hosting || !plugin.sessionStarted || user == null
+                || user != GameManager.Instance.PrimaryPlayer) return;
+            __state = new int[] { plugin.applyingEffectAttributionSlot, plugin.applyingFreezeHitSlot };
+            plugin.applyingEffectAttributionSlot = 0;
+            plugin.applyingFreezeHitSlot = 0;
+        }
+
+        public static void BlankNativeAttributionFinalizer(object __state)
+        {
+            if (__state == null) return;
+            int[] previous = (int[])__state;
+            Instance.applyingEffectAttributionSlot = previous[0];
+            Instance.applyingFreezeHitSlot = previous[1];
         }
 
         // Both postfixes take the original arguments through __args instead of
@@ -492,8 +517,6 @@ namespace EtgMultiplayer
         {
             uint txn = ++blankTransactionCounter;
             if (txn == 0) txn = ++blankTransactionCounter;
-            byte[] packet = BuildBlankDatagram(center, radius, timeAtMaxRadius, silent, breaksWalls,
-                breaksObjects, txn, false);
             // What this player's own blank-modification items are: ids and a digest, never numbers.
             // The host recomputes the strength from its own tables, so naming an item it does not
             // have in this build simply contributes nothing.
@@ -501,6 +524,8 @@ namespace EtgMultiplayer
             GameManager capabilityGame = GameManager.HasInstance ? GameManager.Instance : null;
             int[] capabilityIds = CollectBlankCapabilityIds(
                 capabilityGame != null ? capabilityGame.PrimaryPlayer : null, out capabilityRevision);
+            byte[] packet = BuildBlankDatagram(center, radius, timeAtMaxRadius, silent, breaksWalls,
+                breaksObjects, txn, false, capabilityIds == null ? 0 : capabilityIds.Length);
             WriteBlankCapability(packet, capabilityRevision, capabilityIds);
             if (capabilityIds != null && capabilityIds.Length > 0)
             {
@@ -857,9 +882,9 @@ namespace EtgMultiplayer
         }
 
         private byte[] BuildBlankDatagram(Vector2 center, float radius, float timeAtMaxRadius, bool silent,
-            bool breaksWalls, bool breaksObjects, uint txn, bool relay)
+            bool breaksWalls, bool breaksObjects, uint txn, bool relay, int capabilityCount = 0)
         {
-            byte[] packet = new byte[BlankDatagramSize];
+            byte[] packet = new byte[Math.Max(BlankDatagramSize, BlankCapabilityIdsOffset + capabilityCount * 4)];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = MsgBlankUsed;
             packet[5] = IsClient ? mySlot : (byte)0;
@@ -879,7 +904,7 @@ namespace EtgMultiplayer
         }
 
         // A client's own blank names its blank-modification capabilities by id; the host resolves them.
-        // A host-authored relay carries the same block so a receiver can log what the blank was, but a
+        // A host-authored relay carries an empty block; a
         // receiver never applies gameplay from it - the host already did that authoritatively.
         private void WriteBlankCapability(byte[] packet, uint revision, int[] ids)
         {
@@ -1058,25 +1083,30 @@ namespace EtgMultiplayer
             LogBoth("Host replaying slot " + pending.slot + " blank txn=" + pending.txn + " at " + pending.center
                 + " (" + DescribeBlank(pending.silent, pending.breaksWalls, pending.breaksObjects) + ")");
             bool previousReplay = replayingBlank;
+            int previousAttribution = applyingEffectAttributionSlot;
+            int previousFreeze = applyingFreezeHitSlot;
             replayingBlank = true;
+            applyingEffectAttributionSlot = pending.slot;
+            applyingFreezeHitSlot = pending.slot;
             try
             {
                 ExecuteBlankEffect(pending.center, pending.radius, pending.timeAtMaxRadius, pending.silent,
-                    pending.breaksWalls, pending.breaksObjects, true);
+                    pending.breaksWalls, pending.breaksObjects, true, pending.capability);
+                replayingBlank = previousReplay;
+                if (pending.capability != null)
+                {
+                    string capabilityDetail;
+                    int hits = ApplyBlankCapabilityGameplay(pending.capability, pending.center, out capabilityDetail);
+                    LogBoth("Host applied slot " + pending.slot + " blank capability "
+                        + pending.capability.Describe() + " -> " + capabilityDetail);
+                    blankCapabilityHits += hits;
+                }
             }
-            finally { replayingBlank = previousReplay; }
-            // R9 (plan 12.4): the initiator's own capabilities decide what this blank really does.
-            // The base silencer above is everyone's; this is the part that used to be missing - the
-            // host's own passives are never consulted for a remote blank, and the strength comes from
-            // the initiator's named items resolved against this build's tables.  It runs here, inside
-            // the transaction's execution, so a retransmission cannot apply it twice.
-            if (pending.capability != null)
+            finally
             {
-                string capabilityDetail;
-                int hits = ApplyBlankCapabilityGameplay(pending.capability, pending.center, out capabilityDetail);
-                LogBoth("Host applied slot " + pending.slot + " blank capability "
-                    + pending.capability.Describe() + " -> " + capabilityDetail);
-                blankCapabilityHits += hits;
+                replayingBlank = previousReplay;
+                applyingEffectAttributionSlot = previousAttribution;
+                applyingFreezeHitSlot = previousFreeze;
             }
             Peer peer = FindPeerBySlot(pending.slot);
             if (peer != null)
@@ -1125,7 +1155,7 @@ namespace EtgMultiplayer
         // no wall breaks - the host owns those - but enemy-projectile replicas
         // in range are destroyed so every screen really clears.
         internal static void ExecuteBlankEffect(Vector2 center, float radius, float timeAtMaxRadius,
-            bool silent, bool breaksWalls, bool breaksObjects, bool authoritative)
+            bool silent, bool breaksWalls, bool breaksObjects, bool authoritative, BlankEffectSpec capability = null)
         {
             try
             {
@@ -1145,9 +1175,12 @@ namespace EtgMultiplayer
                 bool breakProps = authoritative && breaksObjects;
                 bool breakWalls = authoritative && breaksWalls;
                 if (!authoritative) silencer.ForceNoDamage = true;
+                if (authoritative && capability != null)
+                    foreach (BlankModificationItem item in capability.items)
+                        blankAdditionalEffects(silencer, item, center, null);
                 silencer.TriggerSilencer(center, 50f, radius, vfx, silent ? 0f : 0.15f,
                     silent ? 0f : 0.2f, silent ? 0f : 50f, silent ? 0f : 10f,
-                    silent ? 0f : 140f,
+                    silent ? 0f : 140f * (capability != null ? capability.forceMultiplier : 1f),
                     breakProps ? (silent ? 5f : 15f) : 0f,
                     timeAtMaxRadius, null, breakWalls, !authoritative);
             }
