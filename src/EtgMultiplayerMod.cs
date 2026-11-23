@@ -4789,6 +4789,7 @@ namespace EtgMultiplayer
             {
                 EnemyState st = kv.Value;
                 if (st.actor == null || st.actor.gameObject == null) { gone.Add(kv.Key); continue; }
+                st.actor.BeamStatusAmount = Mathf.Max(0f, st.actor.BeamStatusAmount - BraveTime.DeltaTime / 2f);
                 float lastSeen = st.lastPacket < -50f ? st.createdAt : st.lastPacket;
                 if (Time.unscaledTime - lastSeen >= EnemySnapshotTimeout)
                 {
