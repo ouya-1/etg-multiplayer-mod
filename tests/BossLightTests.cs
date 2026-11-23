@@ -157,6 +157,7 @@ namespace EtgMultiplayer
         private sealed class EnemyState { public AIActor actor; public int floor; }
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private void LogBoth(string message) { }
+        private void InstallHelicopterSnowHooks(Harmony harmony) { }
         public void Install(Harmony harmony) { InstallNativeEnemyPlacementHooks(harmony); }
         public void AddBoss(int identity, AIActor actor, int floor)
         { enemyStates[identity] = new EnemyState { actor = actor, floor = floor }; }
