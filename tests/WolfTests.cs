@@ -8,6 +8,15 @@ using UnityEngine;
 
 public class LongNumericEnumAttribute : Attribute { }
 public enum CustomSynergyType { WolfDebuff }
+public static class WolfVfxBoundary
+{
+    public static T Instantiate<T>(T original) where T : UnityEngine.Object
+    {
+        GameObject root = new GameObject();
+        root.AddComponent<tk2dSprite>();
+        return (T)(UnityEngine.Object)root;
+    }
+}
 public partial class AIAnimator
 {
     public bool LockFacingDirection, charging;
@@ -100,11 +109,16 @@ namespace EtgMultiplayer
             wolf.aiAnimator = wolf.gameObject.AddComponent<AIAnimator>();
             wolf.CompanionOwner = GameManager.Instance.PrimaryPlayer;
             wolf.TargetRigidbody = (host ? pair.authority : pair.replica).specRigidbody;
+            GameObject overhead = new GameObject();
+            overhead.AddComponent<tk2dSprite>();
             AIActorDebuffEffect effect = new AIActorDebuffEffect {
                 effectIdentifier = "effect", HealthMultiplier = 0.5f, KeepHealthPercentage = true,
-                SpeedMultiplier = 0.5f, duration = 5, AffectsEnemies = true
+                SpeedMultiplier = 0.5f, duration = 5, AffectsEnemies = true, AffectsPlayers = false,
+                OverheadVFX = overhead
             };
-            WolfCompanionAttackBehavior attack = new WolfCompanionAttackBehavior { EnemyDebuff = effect };
+            WolfCompanionAttackBehavior attack = new WolfCompanionAttackBehavior {
+                EnemyDebuff = effect, leapDistance = 2f, leapTime = 0.3f, leadAmount = 1f
+            };
             attack.Init(wolf.gameObject, wolf, null);
             EnemyDatabase.prefabs[Low].behaviorSpeculator = new BehaviorSpeculator();
             EnemyDatabase.prefabs[Low].behaviorSpeculator.AttackBehaviors.Add(attack);
@@ -134,6 +148,11 @@ namespace EtgMultiplayer
         {
             Pair pair = Fresh(false);
             WolfCompanionAttackBehavior attack = WolfAttack(pair);
+            Check(attack.leapDistance == 2f && attack.leapTime == 0.3f && attack.leadAmount == 1f
+                && attack.EnemyDebuff.effectIdentifier == "effect" && attack.EnemyDebuff.duration == 5f
+                && attack.EnemyDebuff.HealthMultiplier == 0.5f && attack.EnemyDebuff.SpeedMultiplier == 0.5f
+                && !attack.EnemyDebuff.AffectsPlayers && attack.EnemyDebuff.OverheadVFX != null,
+                "native Wolf resource parameters and nonempty VFX boundary");
             Instance = pair.client;
             attack.EndContinuousUpdate();
             Check(pair.client.sent.Count == 1, "native Wolf End sends one combined request");
@@ -231,7 +250,8 @@ namespace EtgMultiplayer
             Pair pair = Fresh(false);
             WolfCompanionAttackBehavior attack = WolfAttack(pair);
             AIActor wolf = (AIActor)AccessTools.Field(typeof(BehaviorBase), "m_aiActor").GetValue(attack);
-            wolf.TargetRigidbody.UnitCenter = new Vector2(2, 0);
+            wolf.TargetRigidbody.UnitCenter = new Vector2(1.5f, 0);
+            wolf.TargetRigidbody.Velocity = Vector2.zero;
             BehaviorSpeculator scheduler = wolf.gameObject.AddComponent<BehaviorSpeculator>();
             scheduler.aiActor = wolf;
             wolf.behaviorSpeculator = scheduler;
@@ -256,6 +276,7 @@ namespace EtgMultiplayer
             Receive(pair, pair.client.sent[0], false);
             Check(pair.authority.healthHaver.currentHealth == 47.5f && pair.authority.ActiveEffects == 1,
                 "scheduled Wolf transaction applies native damage and debuff");
+            Instance = pair.client;
             scheduler.Interrupt();
             Check(pair.client.sent.Count == 1, "native ended behavior cannot be interrupted twice");
         }
@@ -280,9 +301,9 @@ namespace EtgMultiplayer
                 "actual health receiver writes 47.5 of 50 without damage or effect replay");
             Instance = pair.host;
             SpeculativeRigidbody body = pair.authority.specRigidbody;
-            body.Velocity = new Vector2(8, 0);
+            body.Velocity = new Vector2(6, 0);
             body.OnPreMovement(body);
-            Check(body.Velocity.x == 4, "native debuff installs half speed modifier");
+            Check(body.Velocity.x == 3, "native debuff installs half speed modifier");
             BraveTime.DeltaTime = 4.9f;
             pair.authority.TickNativeEffects();
             Check(pair.authority.ActiveEffects == 1, "native five second debuff remains before expiry");
@@ -330,7 +351,7 @@ namespace EtgMultiplayer
             Receive(pair, pair.client.sent[1], false);
             RuntimeGameActorEffectData runtime = pair.authority.ActiveData;
             Instance = pair.host;
-            BraveTime.DeltaTime = 2; pair.authority.TickNativeEffects();
+            BraveTime.DeltaTime = 3; pair.authority.TickNativeEffects();
             Instance = pair.client; attack.EndContinuousUpdate();
             byte[] second = pair.client.sent[2];
             Instance = pair.host;
@@ -340,10 +361,47 @@ namespace EtgMultiplayer
                 "second Wolf hit refreshes native runtime without halving maximum again");
             Check(pair.authority.specRigidbody.OnPreMovement.GetInvocationList().Length == 1,
                 "native refresh does not duplicate speed callback");
+            GameObject vfx = pair.authority.ActiveData.instanceOverheadVFX.gameObject;
+            Check(!ReferenceEquals(vfx, attack.EnemyDebuff.OverheadVFX) && !vfx.destroyRequested && !attack.EnemyDebuff.AffectsPlayers,
+                "native debuff runtime owns distinct VFX boundary and excludes players");
             pair.host.HandleEnemyHit(first, new PeerHandle(), pair.peer);
             pair.host.HandleEnemyHit(second, new PeerHandle(), pair.peer);
             Check(pair.authority.healthHaver.calls.Count == 2 && pair.authority.healthHaver.currentHealth == 42.5f,
                 "completed first and second Wolf retries never reapply either transaction");
+            pair.host.TickEnemyHealth(0.1f);
+            Instance = pair.client;
+            pair.client.HandleEnemyHealth(pair.host.healthPackets[0]);
+            Check(pair.replica.healthHaver.currentHealth == 42.5f && pair.replica.healthHaver.maximumHealth == 50,
+                "second Wolf hit publishes refreshed current and maximum before expiry");
+            Instance = pair.host;
+            SpeculativeRigidbody body = pair.authority.specRigidbody;
+            body.Velocity = new Vector2(6, 0);
+            body.OnPreMovement(body);
+            Check(body.Velocity.x == 3, "refreshed Wolf debuff halves fresh movement speed once");
+            BraveTime.DeltaTime = 4.9f;
+            pair.authority.TickNativeEffects();
+            Check(pair.authority.ActiveEffects == 1 && pair.authority.healthHaver.currentHealth == 42.5f,
+                "native refresh extends the existing runtime for five more seconds");
+            BraveTime.DeltaTime = 0.1f;
+            pair.authority.TickNativeEffects();
+            body.Velocity = new Vector2(6, 0);
+            if (body.OnPreMovement != null) body.OnPreMovement(body);
+            Check(pair.authority.ActiveEffects == 0 && pair.authority.healthHaver.currentHealth == 85 && pair.authority.healthHaver.maximumHealth == 100 && body.Velocity.x == 6 && body.OnPreMovement == null,
+                "native refreshed expiry restores 85 of 100 and fresh speed six");
+            Check(vfx.destroyRequested && !attack.EnemyDebuff.OverheadVFX.destroyRequested,
+                "native removal destroys only runtime VFX boundary");
+            Instance = pair.host;
+            int healthPacketsBeforeExpiry = pair.host.healthPackets.Count;
+            pair.host.TickEnemyHealth(0.1f);
+            Check(pair.host.healthPackets.Count == healthPacketsBeforeExpiry + 1,
+                "production health channel emits second-attack expiry delta");
+            byte[] expiryPacket = pair.host.healthPackets[pair.host.healthPackets.Count - 1];
+            Check(IsCompletePacket(expiryPacket) && expiryPacket[5] == EnemyHealthWire.ModeDelta,
+                "actual Mod admits refreshed expiry health delta");
+            Instance = pair.client;
+            pair.client.HandleEnemyHealth(expiryPacket);
+            Check(pair.replica.healthHaver.currentHealth == 85 && pair.replica.healthHaver.maximumHealth == 100 && pair.replica.ActiveEffects == 0 && pair.replica.healthHaver.calls.Count == 0,
+                "second Wolf attack expiry health channel publishes 85 of 100 without replay");
             WolfStats(pair.host, 1, 10);
         }
         private static void WolfFinalizer()
@@ -366,6 +424,26 @@ namespace EtgMultiplayer
             attack.EndContinuousUpdate();
             Check(pair.client.sent.Count == 2 && pair.client.sent[1].Length == 52 && pair.client.wolfHitScope == null,
                 "Wolf capture remains reusable after exception");
+        }
+        private static void WolfOwnerReread()
+        {
+            Pair pair = Fresh(false);
+            WolfCompanionAttackBehavior attack = WolfAttack(pair);
+            AIActor wolf = (AIActor)AccessTools.Field(typeof(BehaviorBase), "m_aiActor").GetValue(attack);
+            AIActor localTarget = AIActor.Create(Other, 100, true);
+            GameManager.Instance.PrimaryPlayer.synergyQuery = delegate {
+                wolf.CompanionOwner = new PlayerController();
+                wolf.TargetRigidbody = localTarget.specRigidbody;
+            };
+            Instance = pair.client;
+            attack.EndContinuousUpdate();
+            Check(pair.client.sent.Count == 1 && pair.client.sent[0].Length == 32,
+                "Wolf call edge rereads owner before appending debuff to earlier scope");
+            Check(localTarget.ActiveEffects == 1 && localTarget.healthHaver.currentHealth == 50 && pair.replica.ActiveEffects == 0,
+                "changed owner and local target preserve original native debuff fallback");
+            Receive(pair, pair.client.sent[0], false);
+            Check(pair.authority.healthHaver.currentHealth == 95 && pair.authority.ActiveEffects == 0,
+                "owner-change driver forwards only the captured direct hit");
         }
         private static void WolfEndTargetAndWire()
         {
@@ -419,6 +497,7 @@ namespace EtgMultiplayer
                 Case("Wolf lethal or zero " + deferred + "/" + immune, delegate { WolfLethalAndZero(deferred, immune); });
             Case("Wolf native refresh and reliable retries", WolfRefreshAndRetry);
             Case("Wolf exception finalizer", WolfFinalizer);
+            Case("Wolf synthetic owner reread", WolfOwnerReread);
             Case("Wolf native no synergy and wire", WolfEndTargetAndWire);
             Console.WriteLine("WOLF checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
