@@ -2,7 +2,9 @@
 param(
     [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'),
     [string]$GameDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
-    [Parameter(Mandatory)][string]$OutputDirectory
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [ValidateSet('none','missing-hook','wrong-owner','wrong-room','shared-scratch','missing-room-sync','extra-radius')]
+    [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
 $output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
@@ -24,11 +26,15 @@ $scratch.Add($exe)
 $sourceRoot = [IO.Path]::GetFullPath($SourceDirectory)
 $nativeRoot = Join-Path $GameDirectory 'multiplayer_mod/decompiled'
 $core = Join-Path $GameDirectory 'BepInEx/core'
-$result = [ordered]@{ status='INCOMPLETE'; compileExit=$null; testExit=$null; cleanup='NOT_RUN'; sourceDirectory=$sourceRoot; nativeUnityExecution=$false; window='NOT_USED'; boundary='Complete native TargetPlayerBehavior Init/Start/Upkeep/Update with actual BehaviorBase and TargetBehaviorBase. Real Harmony product installer, query transpiler, replica room selection/marker and existing HasActiveEnemies prefix. Native RoomHandler list/action/has methods and position-based parent room query. Unity objects, dungeon geometry, player inventory/owner and health eligibility flags are configured boundaries; no damage, pathfinder, AI scheduler, Unity or pixels acceptance.' }
+$result = [ordered]@{ status='INCOMPLETE'; negativeControl=$NegativeControl; compileExit=$null; testExit=$null; cleanup='NOT_RUN'; sourceDirectory=$sourceRoot; nativeUnityExecution=$false; window='NOT_USED'; boundary='Complete native TargetPlayerBehavior, BehaviorBase/TargetBehaviorBase, MovementBehaviorBase/RangedMovementBehavior, CompanionFollowPlayerBehavior and SeekTargetBehavior. Verbatim BehaviorSpeculator Start/Upkeep/UpdateBehaviors/UpdateBehaviorClass/EndContinuous and native target/distance/range properties execute with a bounded tick driver; complete Unity Update scheduling is not executed. Real Harmony product installer, query transpiler, original protected actor field, replica room selection/marker and existing ClientHasNoActiveEnemies prefix execute. Native RoomHandler list/has queries and position-based absolute-parent lookup execute; nearby-action method and six old projectile/melee hook targets are installation dependencies, not suite coverage. Dungeon cells/LOS, owner/configuration, health flags, animation/VFX are boundaries. PathfindToPosition records requests only: no route solving, physical movement, attack, damage, full AI/23-prefab execution, Unity or pixels acceptance. The missing-room-sync negative mutates the existing room prefix installation as adjacent regression evidence, not a new Follow hook.' }
 Write-Output "COMPANION_OUTPUT=$output"
 function Product([string]$name) { [IO.File]::ReadAllText((Join-Path $sourceRoot $name)) }
 function Native([string]$name) { [IO.File]::ReadAllText((Join-Path $nativeRoot ($name + '.cs'))) }
 function Generated([string]$name, [string]$text) { $path=Join-Path $output $name; $scratch.Add($path); [IO.File]::WriteAllText($path,$text); $path }
+function Mutate([string]$text,[string]$anchor,[string]$replacement) {
+    if ([regex]::Matches($text,[regex]::Escape($anchor)).Count -ne 1) { throw "Mutation anchor missing or ambiguous: $anchor" }
+    $text.Replace($anchor,$replacement)
+}
 function Members([string]$text,[string]$class,[string[]]$names) {
     $root=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
     $type=@($root.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $class })[0]
@@ -44,22 +50,55 @@ function Members([string]$text,[string]$class,[string[]]$names) {
 try {
     Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
     Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
-    $sources=@((Join-Path $sourceRoot 'EtgMultiplayerCompanionTargets.cs'),(Join-Path $sourceRoot 'EtgMultiplayerPlayerProjectileTargets.cs'),(Join-Path $PSScriptRoot 'CompanionTargetTests.cs'))
-    foreach ($name in @('TargetPlayerBehavior','TargetBehaviorBase','BehaviorBase','BehaviorResult','ContinuousBehaviorResult')) { $sources+=Join-Path $nativeRoot ($name+'.cs') }
+    $companion=Product 'EtgMultiplayerCompanionTargets.cs'
+    $projectile=Product 'EtgMultiplayerPlayerProjectileTargets.cs'
+    $expected=''
+    switch ($NegativeControl) {
+        'missing-hook' {
+            $productRoot=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($projectile).GetRoot()
+            $hook=@($productRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and $_.ToString().Contains('harmony.Patch(AccessTools.Method(typeof(TargetPlayerBehavior), "Update")') })
+            if ($hook.Count -ne 1) { throw 'Missing unique Target installation.' }
+            $projectile=Mutate $projectile $hook[0].ToString() ''
+            $expected='FAIL native Target Init Update selects nearest remote body beyond Radius'
+        }
+        'wrong-owner' {
+            $companion=Mutate $companion ' || companion.CompanionOwner != GameManager.Instance.PrimaryPlayer' ''
+            $expected='FAIL actual query preserves owner and mode gate foreign'
+        }
+        'wrong-room' {
+            $companion=Mutate $companion 'plugin.PlayerReplicaRoomTargets(room, plugin.companionTargets)' 'plugin.PlayerReplicaRoomTargets(companion.CompanionOwner.CurrentRoom, plugin.companionTargets)'
+            $expected='FAIL actual selector uses companion room floor and replica marker False'
+        }
+        'shared-scratch' {
+            $companion=Mutate $companion 'plugin.PlayerReplicaRoomTargets(room, plugin.companionTargets)' 'plugin.PlayerReplicaRoomTargets(room, plugin.playerProjectileTargets)'
+            $expected='FAIL companion scratch survives projectile and melee room queries'
+        }
+        'missing-room-sync' { $expected='FAIL native Follow yields to Seek only with synchronized enemy flag True' }
+        'extra-radius' {
+            $companion=Mutate $companion 'return plugin.PlayerReplicaRoomTargets(room, plugin.companionTargets);' 'return plugin.PlayerReplicaRoomTargets(room, plugin.companionTargets).FindAll(actor => UnityEngine.Vector2.Distance(actor.CenterPosition, companion.CenterPosition) < 10f);'
+            $expected='FAIL native Target Init Update selects nearest remote body beyond Radius'
+        }
+    }
+    $sources=@((Generated 'CompanionProduct.cs' $companion),(Generated 'TargetsProduct.cs' $projectile),(Join-Path $PSScriptRoot 'CompanionTargetTests.cs'))
+    foreach ($name in @('TargetPlayerBehavior','TargetBehaviorBase','BehaviorBase','BehaviorResult','ContinuousBehaviorResult',
+        'MovementBehaviorBase','RangedMovementBehavior','CompanionFollowPlayerBehavior','SeekTargetBehavior','AttackBehaviorBase','FleePlayerData')) { $sources+=Join-Path $nativeRoot ($name+'.cs') }
     $shared=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'MeleeTargetsFixture.cs'))).GetRoot()
     $unity=@($shared.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -and $_.Name.ToString() -ceq 'UnityEngine' })[0].ToFullString()
     foreach ($name in @('Component','Transform')) { $unity=$unity.Replace("class $name", "partial class $name") }
     $unity=$unity.Replace('static class Mathf','static partial class Mathf')
+    $unity=$unity.Replace('struct Vector2','partial struct Vector2')
     $types=@($shared.Members | Where-Object { $_.Identifier.ValueText -in @('IntVector2','HomingModifier','CerebralBoreProjectile','SpawnProjModifier','ChainBulletsModifier','InstantlyDamageAllProjectile') } | ForEach-Object ToFullString)
-    $sources+=Generated 'SharedTargetsBoundary.cs' ('using System; using UnityEngine;'+$unity+($types -join "`n"))
+    $sources+=Generated 'SharedTargetsBoundary.cs' ('using System; using UnityEngine;'+$unity+(($types -join "`n").Replace('struct IntVector2','partial struct IntVector2')))
     $room=Members (Native 'Dungeonator/RoomHandler') 'RoomHandler' @('activeEnemies','ActiveEnemyType','GetActiveEnemies','ApplyActionToNearbyEnemies','HasActiveEnemies')
     $sources+=Generated 'NativeRoom.cs' ('using System; using System.Collections.Generic; using System.Linq; using UnityEngine; namespace Dungeonator { public partial class RoomHandler {'+($room -join "`n")+'}}')
-    $actor=Members (Native 'AIActor') 'AIActor' @('TargetRigidbody')
+    $actor=Members (Native 'AIActor') 'AIActor' @('TargetRigidbody','DistanceToTarget','DesiredCombatDistance')
     $sources+=Generated 'NativeActor.cs' ('using UnityEngine; public partial class AIActor {'+($actor -join "`n")+'}')
     $parent=Members (Native 'DungeonPlaceableBehaviour') 'DungeonPlaceableBehaviour' @('GetAbsoluteParentRoom')
     $sources+=Generated 'NativeParentRoom.cs' ('using Dungeonator; public partial class GameActor {'+$parent+'}')
-    $behavior=Members (Native 'BehaviorSpeculator') 'BehaviorSpeculator' @('PlayerTarget','TargetRigidbody')
-    $sources+=Generated 'NativeSpeculator.cs' ('public partial class BehaviorSpeculator {'+($behavior -join "`n")+'}')
+    $behavior=Members (Native 'BehaviorSpeculator') 'BehaviorSpeculator' @('PlayerTarget','TargetRigidbody',
+        'StartBehaviors','UpkeepBehaviors','UpdateBehaviors','UpdateBehaviorClass','EndContinuousBehavior','EndClassSpecificContinuousBehavior',
+        'GetDesiredCombatDistance','m_behaviors','m_activeContinuousBehavior','m_classSpecificContinuousBehavior','m_tickTimer','m_attackCooldownTimer')
+    $sources+=Generated 'NativeSpeculator.cs' ('using System; using System.Collections; using System.Collections.Generic; using System.Linq; using UnityEngine; public partial class BehaviorSpeculator {'+($behavior -join "`n")+'}')
     $mod=Product 'EtgMultiplayerMod.cs'
     $modRoot=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($mod).GetRoot()
     $install=@($modRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and $_.ToString() -ceq 'InstallPlayerProjectileTargetHooks(h);' })
@@ -67,7 +106,8 @@ try {
     if ($install.Count -ne 1 -or $roomHook.Count -ne 1) { throw 'Actual Mod installer call not found.' }
     $pieces=@(Members $mod 'EtgMultiplayerPlugin' @('ClientHasNoActiveEnemies'))
     $pieces+=Members (Product 'EtgMultiplayerRooms.cs') 'EtgMultiplayerPlugin' @('NetworkRoom','networkRooms','NetworkRoomKey')
-    $pieces+='private static void InstallFixtureRoomHook(Harmony h) {'+$roomHook[0].ToFullString()+'}'
+    $roomInstall=if ($NegativeControl -eq 'missing-room-sync') { '' } else { $roomHook[0].ToFullString() }
+    $pieces+='private static void InstallFixtureRoomHook(Harmony h) {'+$roomInstall+'}'
     $lifecycle=Product 'EtgMultiplayerEnemyReplicaLifecycle.cs'
     $pieces+=Members $lifecycle 'EtgMultiplayerPlugin' @('IsNetworkEnemyReplica')
     $sources+=Generated 'SharedProduct.cs' ('using System; using System.Collections.Generic; using UnityEngine; using HarmonyLib; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {'+($pieces -join "`n")+'}}')
@@ -89,8 +129,14 @@ try {
     $log=@(& $exe $core 2>&1); $result.testExit=$LASTEXITCODE
     $log | Set-Content -LiteralPath (Join-Path $output 'test.log') -Encoding utf8
     $log | Write-Output
-    if ($result.testExit -ne 0 -or -not ($log -match '^COMPANION checks=')) { throw 'Fixture failed; see test.log.' }
-    $result.status='PASS_OFFLINE_ONLY'
+    if (-not ($log -match '^COMPANION checks=') -or ($log -match '^FIXTURE-ERROR')) { throw 'Fixture did not complete; not negative-control evidence.' }
+    if ($NegativeControl -ne 'none') {
+        if ($result.testExit -ne 1 -or -not ($log -contains $expected)) { throw 'Negative control escaped its intended assertion.' }
+        $result.status='NEGATIVE_CONTROL_REFUTED'
+    } else {
+        if ($result.testExit -ne 0) { throw 'Fixture failed; see test.log.' }
+        $result.status='PASS_OFFLINE_ONLY'
+    }
 }
 catch { $result.status='FAILED'; $result.failure=$_.Exception.Message; throw }
 finally {
