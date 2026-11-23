@@ -1184,6 +1184,43 @@ namespace EtgMultiplayer
                 netId = valid ? nextPickupNetId++ : 0;
                 NetPickup created = netId > 0 ? CreateOwnedSharedPickup(netId, state, position, connection.participantId) : null;
                 if (created == null) netId = 0;
+                const int seenDropKeysCap = 512;
+                if (seenDropKeys.Count >= seenDropKeysCap)
+                {
+                    // operation (nextDropId) is run-scoped rather than per-floor, so seenDropKeys must survive
+                    // floor changes to preserve cross-floor drop idempotency; bound growth by evicting the oldest entry.
+                    string oldestPositiveKey = null;
+                    int oldestNetId = int.MaxValue;
+                    string oldestZeroKey = null;
+                    int oldestZeroOp = int.MaxValue;
+                    int zeroCount = 0;
+                    foreach (KeyValuePair<string, int> entry in seenDropKeys)
+                    {
+                        if (entry.Value > 0)
+                        {
+                            if (oldestPositiveKey == null || entry.Value < oldestNetId)
+                            {
+                                oldestPositiveKey = entry.Key;
+                                oldestNetId = entry.Value;
+                            }
+                        }
+                        else
+                        {
+                            zeroCount++;
+                            int sep = entry.Key.LastIndexOf(':');
+                            int op;
+                            if (sep < 0 || !int.TryParse(entry.Key.Substring(sep + 1), out op)) op = int.MaxValue;
+                            if (oldestZeroKey == null || op < oldestZeroOp)
+                            {
+                                oldestZeroKey = entry.Key;
+                                oldestZeroOp = op;
+                            }
+                        }
+                    }
+                    string evictKey = (oldestPositiveKey == null || (oldestZeroKey != null && zeroCount >= seenDropKeysCap / 2))
+                        ? oldestZeroKey : oldestPositiveKey;
+                    if (evictKey != null) seenDropKeys.Remove(evictKey);
+                }
                 seenDropKeys[key] = netId;
                 if (created != null)
                 {
@@ -1431,6 +1468,8 @@ namespace EtgMultiplayer
             publishedPickupIds.Clear();
             shareKeyConsumed = false;
             pickupSnapshotTimer = 0f;
+            // seenDropKeys is intentionally retained across floors because drop operation ids (nextDropId)
+            // are run-scoped; growth is bounded to 512 entries in HandlePickupDrop and cleared in ResetPickupSession.
             ClearWorldLootState();
             ResetNpcRewardOrigins();
         }

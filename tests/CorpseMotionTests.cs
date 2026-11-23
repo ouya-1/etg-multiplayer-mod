@@ -399,6 +399,66 @@ namespace EtgMultiplayer
             Check(host.corpseLastSample.Count == 0 && host.corpseDyingLastSample.Count == 0,
                 "reset releases motion emission positions dying=" + dyingBody);
         }
+        private static bool ValidReceiverCorpsePacket(byte[] data)
+        {
+            if (data == null || data.Length < 8 || data[7] != ProtocolRevision) return false;
+            if (data[4] == MsgCorpseState)
+                return data[6] <= CorpseMaxRecordsPerPacket && data.Length == 8 + data[6] * CorpseRecordSize;
+            if (data[4] == MsgCorpseRemove)
+                return data[6] <= CorpseRemovalMaxPerPacket && data.Length == 8 + data[6] * 2;
+            return false;
+        }
+        private static void PacketRecordCaps()
+        {
+            StaticReferenceManager.AllCorpses.Clear();
+            var host = new EtgMultiplayerPlugin();
+            var client = new EtgMultiplayerPlugin { hosting = false };
+            for (ushort entity = 1; entity <= 61; entity++)
+            {
+                GameObject src = Corpse(0f, true, false, false);
+                src.transform.position = new Vector3(entity * 0.5f, 2f, 9f);
+                StaticReferenceManager.AllCorpses.Add(src);
+                host.Bind(entity, src);
+                GameObject dst = Corpse(0f, true, false, false);
+                dst.transform.position = new Vector3(0f, 0f, 9f);
+                client.RegisterCorpseFollower(entity, dst);
+            }
+            host.TickCorpseSync(CorpseSendInterval);
+            Check(host.packets.Count == 1 && host.packets[0][4] == MsgCorpseState
+                && host.packets[0][6] == 60 && ValidReceiverCorpsePacket(host.packets[0]),
+                "61 moving corpses cap first MsgCorpseState packet at 60 and pass receiver check");
+            host.TickCorpseSync(CorpseSendInterval);
+            Check(host.packets.Count == 2 && host.packets[1][4] == MsgCorpseState
+                && host.packets[1][6] == 1 && ValidReceiverCorpsePacket(host.packets[1]),
+                "remaining 61st corpse emits in follow-up valid packet");
+            foreach (byte[] pkt in host.packets) client.HandleCorpseState(pkt);
+            Check(client.corpseRecordsReceived == 61 && client.corpseFollowersMoved == 61,
+                "all 61 corpses accepted and applied by receiver");
+
+            var dyingHost = new EtgMultiplayerPlugin();
+            for (ushort entity = 1; entity <= 61; entity++)
+            {
+                var actor = new AIActor();
+                actor.transform.position = new Vector3(entity * 0.5f, 3f, 7f);
+                dyingHost.enemyVfxDying[entity] = new EnemyVfxDyingBody { actor = actor };
+            }
+            dyingHost.TickCorpseSync(0f);
+            Check(dyingHost.packets.Count == 2 && dyingHost.packets[0][6] == 60 && dyingHost.packets[1][6] == 1
+                && ValidReceiverCorpsePacket(dyingHost.packets[0]) && ValidReceiverCorpsePacket(dyingHost.packets[1]),
+                "61 moving dying bodies split into 60+1 valid packets");
+
+            var removeHost = new EtgMultiplayerPlugin();
+            var ids = new List<ushort>();
+            for (ushort entity = 1; entity <= 300; entity++) ids.Add(entity);
+            int sent = removeHost.SendCorpseRemovalIds(ids);
+            Check(sent == 300 && removeHost.packets.Count == 3
+                && removeHost.packets[0][6] == 120 && removeHost.packets[1][6] == 120 && removeHost.packets[2][6] == 60
+                && ValidReceiverCorpsePacket(removeHost.packets[0])
+                && ValidReceiverCorpsePacket(removeHost.packets[1])
+                && ValidReceiverCorpsePacket(removeHost.packets[2]),
+                "300 corpse removals split into 120+120+60 valid packets without byte truncation");
+            Console.WriteLine("CORPSE_CAPS stateMax=" + CorpseMaxRecordsPerPacket + " removeMax=" + CorpseRemovalMaxPerPacket);
+        }
         private static void Run(string name, Action action)
         {
             cases++;
@@ -423,6 +483,7 @@ namespace EtgMultiplayer
             Run("claim and immediate removal", ClaimAndImmediateRemoval);
             Run("slow dying body position stream", delegate { AccumulateSmallMotion(true); });
             Run("slow corpse position stream", delegate { AccumulateSmallMotion(false); });
+            Run("packet record caps", PacketRecordCaps);
             Console.WriteLine("CORPSE_MOTION checks=" + checks + " failures=" + failures + " cases=" + cases);
             return failures == 0 ? 0 : 1;
         }

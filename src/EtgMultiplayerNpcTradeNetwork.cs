@@ -338,6 +338,21 @@ namespace EtgMultiplayer
                         // Capacity is monotone within this branch (no journal eviction). The
                         // host cannot accept a delayed reserve for this unentered nonce later.
                         refused.stage = NpcTradePaymentStage.Cancelled; npcTradeGeneration++;
+                        if (npcTradeNextSend.Count > 0 && local.result == null && local.proposedResult == null)
+                        {
+                            bool cancelled = true;
+                            foreach (NpcTradePayment item in local.payments)
+                                if (item.stage != NpcTradePaymentStage.Cancelled) { cancelled = false; break; }
+                            if (cancelled)
+                            {
+                                string prefix = reply.id.ToString("N") + ":";
+                                List<string> stale = null;
+                                foreach (string key in npcTradeNextSend.Keys)
+                                    if (key.StartsWith(prefix, StringComparison.Ordinal))
+                                        (stale ?? (stale = new List<string>())).Add(key);
+                                if (stale != null) foreach (string key in stale) npcTradeNextSend.Remove(key);
+                            }
+                        }
                     }
                     return;
                 }
@@ -374,6 +389,25 @@ namespace EtgMultiplayer
                         && !pending.rejected && (command == NpcTradeCommand.Reserve || command == NpcTradeCommand.Query))
                         SetNpcTradeAdmission(pending, merged);
                 PersistLocalNpcTrades();
+                if (npcTradeNextSend.Count > 0)
+                {
+                    bool terminal = merged.localClaim == NpcTradeLocalClaim.Applied && merged.claim == NpcTradeClaim.Acknowledged;
+                    if (!terminal && merged.result == null && merged.proposedResult == null)
+                    {
+                        terminal = true;
+                        foreach (NpcTradePayment item in merged.payments)
+                            if (item.stage != NpcTradePaymentStage.Cancelled) { terminal = false; break; }
+                    }
+                    if (terminal)
+                    {
+                        string prefix = merged.id.ToString("N") + ":";
+                        List<string> stale = null;
+                        foreach (string key in npcTradeNextSend.Keys)
+                            if (key.StartsWith(prefix, StringComparison.Ordinal))
+                                (stale ?? (stale = new List<string>())).Add(key);
+                        if (stale != null) foreach (string key in stale) npcTradeNextSend.Remove(key);
+                    }
+                }
             }
             catch (Exception error) { ReportNpcInteractionError(error); }
         }

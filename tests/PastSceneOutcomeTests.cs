@@ -15,7 +15,11 @@ namespace EtgMultiplayer
 {
     public struct Vector2 { public Vector2(float horizontal, float vertical) { } }
     public struct Vector3 { public Vector3(float horizontal, float vertical, float depth) { } }
-    public struct IntVector2 { public IntVector2(int horizontal, int vertical) { } }
+    public struct IntVector2
+    {
+        public int x, y;
+        public IntVector2(int horizontal, int vertical) { x = horizontal; y = vertical; }
+    }
     public class Transform { public Vector3 position; public Transform root; }
     public class Component { public Transform transform = new Transform(); }
     public class Renderer : Component { public T GetComponent<T>() { throw new InvalidOperationException(); } }
@@ -27,9 +31,24 @@ namespace EtgMultiplayer
         public Exit Result;
     }
     public class EndTimesNebulaController { public void BecomeActive() { } public void BecomeInactive(bool value) { } }
-    public enum CellType { PIT }
+    public enum CellType { FLOOR, PIT }
     public class CellData { public CellType type; public bool IsPlayerInaccessible, fallingPrevented; }
-    public class DungeonData { public CellData this[IntVector2 position] { get { throw new InvalidOperationException(); } } }
+    public class DungeonData
+    {
+        public CellData[,] grid;
+        public bool CheckInBoundsAndValid(int x, int y)
+        {
+            return grid != null && x >= 0 && y >= 0 && x < grid.GetLength(0) && y < grid.GetLength(1) && grid[x, y] != null;
+        }
+        public CellData this[IntVector2 position]
+        {
+            get
+            {
+                if (grid == null) throw new InvalidOperationException();
+                return grid[position.x, position.y];
+            }
+        }
+    }
     public class Dungeon { public DungeonData data = new DungeonData(); }
     public class DungeonDoorController : Component
     {
@@ -296,6 +315,35 @@ namespace EtgMultiplayer
                 "discarded Warp during loading never teleports the local player");
             Check(!CoopVictoryPagePrefix(true, true) && remote.published.Count == 0,
                 "discarded Warp cannot admit a later local victory");
+            // P5 (#1468): PitTiles bounds validation (out-of-bounds, negative/zero, huge dims, valid frame).
+            remote = Fresh(true);
+            CellData[,] grid = new CellData[8, 8];
+            for (int gx = 0; gx < 8; gx++)
+                for (int gy = 0; gy < 8; gy++)
+                    grid[gx, gy] = new CellData { type = (gx == 3 && gy == 3) || (gx == 7 && gy == 7) ? CellType.PIT : CellType.FLOOR };
+            GameManager.Instance.Dungeon.data.grid = grid;
+            remote.Receive(PastSceneWire.Encode(new PastSceneWire.Frame { Kind = PastSceneWire.PitTiles,
+                Id = 9, Sequence = 1, Floor = 6, Values = new[] { 500f, 500f, 4f, 4f, 1f } }, WireProtocol.Revision));
+            remote.Receive(PastSceneWire.Encode(new PastSceneWire.Frame { Kind = PastSceneWire.PitTiles,
+                Id = 9, Sequence = 2, Floor = 6, Values = new[] { 1e20f, 1e20f, 4f, 4f, 1f } }, WireProtocol.Revision));
+            remote.Receive(PastSceneWire.Encode(new PastSceneWire.Frame { Kind = PastSceneWire.PitTiles,
+                Id = 9, Sequence = 3, Floor = 6, Values = new[] { 0f, 0f, -4f, 4f, 1f } }, WireProtocol.Revision));
+            remote.Receive(PastSceneWire.Encode(new PastSceneWire.Frame { Kind = PastSceneWire.PitTiles,
+                Id = 9, Sequence = 4, Floor = 6, Values = new[] { 0f, 0f, 0f, 0f, 1f } }, WireProtocol.Revision));
+            remote.Receive(PastSceneWire.Encode(new PastSceneWire.Frame { Kind = PastSceneWire.PitTiles,
+                Id = 9, Sequence = 5, Floor = 6, Values = new[] { 0f, 0f, 1000000f, 1000000f, 1f } }, WireProtocol.Revision));
+            remote.Receive(PastSceneWire.Encode(new PastSceneWire.Frame { Kind = PastSceneWire.PitTiles,
+                Id = 9, Sequence = 6, Floor = 6, Values = new[] { 0f, 0f, 257f, 2f, 1f } }, WireProtocol.Revision));
+            Check(!grid[3, 3].IsPlayerInaccessible && !grid[7, 7].IsPlayerInaccessible,
+                "invalid PitTiles frames (OOB, negative/zero, huge dims) do not throw, hang, or mutate cells");
+            remote.Receive(PastSceneWire.Encode(new PastSceneWire.Frame { Kind = PastSceneWire.PitTiles,
+                Id = 9, Sequence = 7, Floor = 6, Values = new[] { -2f, -2f, 6f, 6f, 1f } }, WireProtocol.Revision));
+            Check(grid[3, 3].IsPlayerInaccessible && !grid[2, 2].IsPlayerInaccessible && !grid[7, 7].IsPlayerInaccessible,
+                "partial-OOB PitTiles frame skips OOB cells and updates in-bounds PIT only");
+            remote.Receive(PastSceneWire.Encode(new PastSceneWire.Frame { Kind = PastSceneWire.PitTiles,
+                Id = 9, Sequence = 8, Floor = 6, Values = new[] { 2f, 2f, 3f, 3f, 0f } }, WireProtocol.Revision));
+            Check(!grid[3, 3].IsPlayerInaccessible, "valid PitTiles frame clears IsPlayerInaccessible");
+            GameManager.Instance.Dungeon.data.grid = null;
             Console.WriteLine("PAST_OUTCOME checks=" + checks + " failures=" + failures + " native=false");
             return failures == 0 ? 0 : 1;
         }

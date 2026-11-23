@@ -36,6 +36,7 @@ namespace EtgMultiplayer
         }
 
         private readonly NpcTradeInbox npcTradeInbox = new NpcTradeInbox();
+        private readonly Dictionary<string, float> npcTradeNextSend = new Dictionary<string, float>();
         private readonly Dictionary<NpcGunAction, NpcTradeAction> npcTradeActions = new Dictionary<NpcGunAction, NpcTradeAction>();
         private readonly List<NpcContribution> npcContributions = new List<NpcContribution>();
         private readonly Dictionary<int, object> pendingLocalDrops = new Dictionary<int, object>();

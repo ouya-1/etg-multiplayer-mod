@@ -51,6 +51,7 @@ namespace EtgMultiplayer
         private readonly List<ulong> retiredRemoteBigShotgunVisuals = new List<ulong>();
         private readonly List<ulong> retiredBigShotgunVisualSends = new List<ulong>();
         private uint nextBigShotgunVisualId;
+        private long bigShotgunInvalidSpriteId;
 
         private void InstallBigShotgunPresentationHooks(Harmony harmony)
         {
@@ -252,8 +253,16 @@ namespace EtgMultiplayer
             if (remote.Root == null)
             {
                 AIActor template = EnemyDatabase.GetOrLoadByGuid(remote.Enemy);
-                if (template == null || template.sprite == null || template.sprite.Collection == null)
+                tk2dSpriteCollectionData collection = template == null || template.sprite == null ? null : template.sprite.Collection;
+                if (collection == null)
                 {
+                    remoteBigShotgunCopies.Remove(key);
+                    return false;
+                }
+                if (collection.spriteDefinitions == null || frame.SpriteId < 0
+                    || frame.SpriteId >= collection.spriteDefinitions.Length)
+                {
+                    ++bigShotgunInvalidSpriteId;
                     remoteBigShotgunCopies.Remove(key);
                     return false;
                 }
@@ -262,11 +271,21 @@ namespace EtgMultiplayer
                 image.transform.parent = remote.Root.transform;
                 remote.Sprite = image.AddComponent<tk2dSprite>();
                 remote.Sprite.automaticallyManagesDepth = false;
-                remote.Sprite.SetSprite(template.sprite.Collection, frame.SpriteId);
+                remote.Sprite.SetSprite(collection, frame.SpriteId);
                 if (template.optionalPalette != null)
                 {
                     remote.Palette = remote.Sprite.renderer.material;
                     remote.Palette.SetTexture("_PaletteTex", template.optionalPalette);
+                }
+            }
+            else
+            {
+                tk2dSpriteCollectionData collection = remote.Sprite == null ? null : remote.Sprite.Collection;
+                if (collection == null || collection.spriteDefinitions == null
+                    || frame.SpriteId < 0 || frame.SpriteId >= collection.spriteDefinitions.Length)
+                {
+                    ++bigShotgunInvalidSpriteId;
+                    return false;
                 }
             }
             remote.Sequence = frame.Sequence;

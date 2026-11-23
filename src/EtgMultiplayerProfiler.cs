@@ -390,7 +390,13 @@ namespace EtgMultiplayer
                 // 每跑必看卡顿（用户重申 2026-09-20）：同时落一份**带角色标签**的文件，
                 // runner 才能稳定地按角色取数做 p95/max 统计（pid 文件名无法直接对到角色）。
                 string tag = Instance != null && !string.IsNullOrEmpty(Instance.tag) ? Instance.tag : "";
-                string suffix = tag.Length > 0 ? tag + "-" : ("" + Process.GetCurrentProcess().Id + "-");
+                string suffix;
+                if (tag.Length > 0) suffix = tag + "-";
+                else
+                {
+                    using (Process current = Process.GetCurrentProcess())
+                        suffix = current.Id + "-";
+                }
                 string path = Path.Combine(dir, "frame-series-" + suffix + frameSeriesDumps + ".csv");
                 using (StreamWriter writer = new StreamWriter(path, false, Encoding.UTF8))
                 {

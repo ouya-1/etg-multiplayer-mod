@@ -8,6 +8,7 @@ public partial class GameActor
     public float GetResistanceForEffectType(EffectResistanceType type) { return 0f; }
     public RuntimeGameActorEffectData RuntimeAt(int index) { return m_activeEffectData[index]; }
     public int ActiveCount { get { return m_activeEffects.Count; } }
+    public void TruncateEffectData() { m_activeEffectData.Clear(); }
 }
 public sealed partial class AIActor { public void ClearOverrideOutlineColor() { } }
 public sealed partial class HealthHaver
@@ -49,12 +50,20 @@ public sealed partial class BehaviorSpeculator
 public static partial class PickupObjectDatabase
 {
     public static readonly Dictionary<int, object> Entries = new Dictionary<int, object>();
-    public static object GetById(int id) { return Entries[id]; }
+    public static object GetById(int id)
+    {
+        object value;
+        return Entries.TryGetValue(id, out value) ? value : null;
+    }
 }
 public static class EnemyDatabase
 {
     public static readonly Dictionary<string, AIActor> Entries = new Dictionary<string, AIActor>();
-    public static AIActor GetOrLoadByGuid(string guid) { return Entries[guid]; }
+    public static AIActor GetOrLoadByGuid(string guid)
+    {
+        AIActor value;
+        return Entries.TryGetValue(guid, out value) ? value : null;
+    }
 }
 
 namespace EtgMultiplayer
@@ -122,6 +131,42 @@ namespace EtgMultiplayer
             actor.ApplyEffect(wolfEffect);
             actor.RuntimeAt(0).instanceOverheadVFX = null;
             Check((Sample(actor) & 128) == 0, "effect-without-runtime-icon-is-not-visible");
+            actor = new AIActor();
+            actor.ApplyEffect(wolfEffect);
+            actor.TruncateEffectData();
+            Check((Sample(actor) & 128) == 0, "shorter-effect-data-skips-without-throwing");
+            actor = new AIActor();
+            actor.ApplyEffect(wolfEffect);
+            WolfStatusDataField.SetValue(actor, null);
+            Check((Sample(actor) & 128) == 0, "null-effect-data-skips-without-throwing");
+        }
+        private static void MissingWolfAssetCases()
+        {
+            object savedItem = PickupObjectDatabase.Entries[492];
+            AIActorDebuffEffect savedCache = wolfDebuffVisualEffect;
+            try
+            {
+                wolfDebuffVisualEffect = null;
+                PickupObjectDatabase.Entries.Remove(492);
+                Check(WolfDebuffVisualEffect() == null, "missing-492-returns-null-without-nre");
+                AIActor source = new AIActor();
+                source.ApplyEffect(wolfEffect);
+                Check((Sample(source) & 128) == 0, "missing-492-read-status-skips-without-nre");
+                AIActor replica = new AIActor();
+                EtgMultiplayerPlugin client = Client(0, replica);
+                client.SyncEnemyStatusVfx(0, replica, StatusWolfDebuffBit);
+                Check(Icon(client, 0) == null, "missing-492-sync-vfx-skips-without-nre");
+                PickupObjectDatabase.Entries[492] = savedItem;
+                Check(ReferenceEquals(WolfDebuffVisualEffect(), wolfEffect), "null-cache-retries-once-492-available");
+                client.SyncEnemyStatusVfx(0, replica, StatusWolfDebuffBit);
+                Check(Icon(client, 0) != null, "retry-sync-vfx-creates-icon-once-available");
+                client.ResetEnemyStatusState();
+            }
+            finally
+            {
+                PickupObjectDatabase.Entries[492] = savedItem;
+                wolfDebuffVisualEffect = savedCache;
+            }
         }
         private static void PlacementCases()
         {
@@ -260,7 +305,7 @@ namespace EtgMultiplayer
             PickupObjectDatabase.Entries[492] = new CompanionItem { CompanionGuid = guid };
             Time.unscaledTime = 10f;
             Check(ReferenceEquals(WolfDebuffVisualEffect(), wolfEffect), "actual-492-guid-enemydb-attack-list-resolver");
-            SamplingCases(); PlacementCases(); PacketCases(); CoexistenceAndTerminalCases();
+            SamplingCases(); MissingWolfAssetCases(); PlacementCases(); PacketCases(); CoexistenceAndTerminalCases();
             Console.WriteLine("WOLF_STATUS checks=" + checks + " failures=" + failures + " nativeEngine=false");
             return failures == 0 ? 0 : 1;
         }

@@ -7827,10 +7827,10 @@ namespace EtgMultiplayer
                     // off by the generic length floor above.
                     return GoopWire.ValidateShape(data, ProtocolRevision);
                 case MsgCorpseRemove:
-                    return data.Length >= 8 && data[6] <= 120 && data[7] == ProtocolRevision
+                    return data.Length >= 8 && data[6] <= CorpseRemovalMaxPerPacket && data[7] == ProtocolRevision
                         && data.Length == 8 + data[6] * 2;
                 case MsgCorpseState:
-                    return data.Length >= 8 && data[6] <= 60 && data[7] == ProtocolRevision
+                    return data.Length >= 8 && data[6] <= CorpseMaxRecordsPerPacket && data[7] == ProtocolRevision
                         && data.Length == 8 + data[6] * CorpseRecordSize;
                 case MsgCorpseKick:
                     return data.Length >= 8 && data[6] <= 30 && data[7] == ProtocolRevision
