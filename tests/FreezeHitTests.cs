@@ -196,7 +196,7 @@ public partial class AIActor
     public void SetOverrideOutlineColor(Color color) { }
     public void ClearOverrideOutlineColor() { }
 }
-public sealed class Gun
+public sealed partial class Gun
 {
     public int vfxDespawns;
     public void DespawnVFX() { vfxDespawns++; }
