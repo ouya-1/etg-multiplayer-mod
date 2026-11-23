@@ -22,7 +22,7 @@
 
 当前进度：已勾 2/2（本轮 +2），PR #1417已合、功能票关闭；仅codec分配证据，不代表Unity GC或Steam帧率。未实机、未用WINDOW、未部署发行，#513保7/9、#884保1/3及旧失败。所有本轮codec输出位于TEMP `etgm-reinforcement-wire-*`，入口已删除源码副本/exe，保留compile/test/result；构建仅留结果，旧清理BLOCKED不重试。
 
-环境消费者审查：Meduzi正常房间的隔离actor仍由原生PlaceObjects挂在room层级，递归水面扫描足以覆盖，未当缺陷修；独立屋顶雪景见#1416。Devolver客机命中变形仍需对照权限/回调取证，未实现，不以Health/Status/Form存在当覆盖。
+环境消费者审查：Meduzi正常房间的隔离actor仍由原生PlaceObjects挂在room层级，递归水面扫描足以覆盖，未当缺陷修；独立屋顶雪景见#1416。Devolver客机命中变形的权威缺口已独立确认，修复设计未定，见后续审查；不以Health/Status/Form存在当覆盖。
 
 ## #1416 屋顶雪景网络Boss绑定
 
@@ -30,7 +30,7 @@
 
 客户端OnEnable改为等待同楼层、同房、GUID `41ee1c8538e8474a82a74c4aff99c712` 的网络actor，绑定后退出等待；原生Start/Update/ProcessParticles继续执行。每次重启取消旧等待并清旧绑定，禁用、销毁、换层或退出client结束等待；原生死亡body仍保留涡旋到对象销毁。0.1秒实时等待每次新建，遵循本游戏Unity中构造时固定截止时间的语义；不恢复原生活动表、不传粒子、不改协议。主机保持原生入口。
 
-`tests/test_helicopter_snow.ps1` 编译完整原生控制器、真实Harmony安装入口与生产绑定方法，Unity生命周期/调度/粒子为夹具。实现者与主线程各42/0；禁用安装反例均42项15失败。其余6个变异：错楼层8失败、错GUID7、错房间8、重复等待1、旧绑定1、复用等待1，均被指定断言检出。BossLight相邻入口两方24/0；placement实现者直接编译20/0。主线程整合554源、63PNG、18引用编译0错101警告。独立静核接受：带位置Instantiate在OnEnable前定位、跨字典移除不破坏枚举、同步完成可清登记、重启取消旧协程且死亡引用寿命成立。当前进度：已勾 2/2（本轮 +2），修复PR #1418；交付仅限源码与离线判据。
+`tests/test_helicopter_snow.ps1` 编译完整原生控制器、真实Harmony安装入口与生产绑定方法，Unity生命周期/调度/粒子为夹具。实现者与主线程各42/0；禁用安装反例均42项15失败。其余6个变异：错楼层8失败、错GUID7、错房间8、重复等待1、旧绑定1、复用等待1，均被指定断言检出。BossLight相邻入口两方24/0；placement实现者直接编译20/0。主线程整合554源、63PNG、18引用编译0错101警告。独立静核接受：带位置Instantiate在OnEnable前定位、跨字典移除不破坏枚举、同步完成可清登记、重启取消旧协程且死亡引用寿命成立。当前进度：已勾 2/2（本轮 +2），PR #1418已合，功能票已按源码口径关闭；交付仅限源码与离线判据。
 
 开发失败保留：首轮执行异常缺汇总，查明Harmony桩参数名不符；修后41项7失败为销毁桩漏处理组件，修桩41/0；随后真实Unity IL揭示等待对象不可复用，改产品并增加负控后42/0。placement首次相对路径被旧csc误解析，三条CS1504，绝对路径重跑20/0；这些不是产品基线行为反例。
 
@@ -74,6 +74,8 @@ Wiki 分类目录克隆于 `%TEMP%\etg-enemy-wiki-audit-20261122`，本地核到
 
 ## 后续审查
 
+- `DevolverModifier.HandleHitEnemy` 权威缺口已在 `967445bc` 独立定因：客机伤害被转发，随后OnHitEnemy仍正常执行、概率及层级可通过；但复制体裸Instantiate且未ConfigureOnPlacement，`AIActor.Transmogrify` 的parentRoom门使换体不发生。主机立即/延期伤害处理只调用ApplyDamage，没有该回调；队友弹只有表现也不会补跑。主机主动Transmogrify的旧#213验收不能证明客机请求已覆盖。尚未实现或创建独立Issue，后续须带修复PR交付。
+- 该修复须保留实际modifier配置（枪、Devolver子弹及协同有不同安装/命中概率），并将每次目标命中与真实非致死结果关联；不能在OnHitEnemy阶段升级已经首次发送的同序号伤害包，否则ACK去重/延期队列会忽略新字段。不能给客机补ParentRoom而本地换体。还需处理原生无直接伤害但有回调的路径：动画无敌帧返回HEALTH、零伤害、爆炸怪延迟伤害，以及BasicBeamController的三个OnHitEnemy调用点。仅把变化绑定到一个现有damage pending不足以覆盖这些语义；无实机证据，不把待设计当完成。
 - Boss音乐 `0xCF` 把 owner 0 用作全局语义，但敌人ID 0也合法；客机按 `owner != 0` 才查敌人。该身份歧义影响 emitter 选择；原生方法确实把参数对象交给 Wwise，但现有代码称Boss曲为2D，且 `MaxAttenuation=0` 不能证明空间/总线后果。没有听觉或绑定证据证明可见产品偏差，不新建修复Issue。玩家枪龙消失 #924 仍为独立UNVERIFIABLE问题，勿把它归因于此。
 - `SpawnEnemyOnDeath` 初审仅发现先Spawn再移动的顺序疑点；后续#1390已对照原生延迟物理消费定位并实现，PR1411补齐跨通道预测时钟。限定源码/离线成立，仍无实机首帧呈现证据。
 - 全源码敌人ID零值门扫描确认 #1385 两处误拒已修；`TryFindEnemyActor` 使用 `-1` 表示未找到，其余本次命中的正值条件多属环境/独立对象身份，不直接套用 ushort 敌人ID口径。继续逐Wiki入口检查消息生产、接收、状态及终态闭环。
