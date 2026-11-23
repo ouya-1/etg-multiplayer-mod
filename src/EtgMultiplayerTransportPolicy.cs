@@ -412,6 +412,7 @@ namespace EtgMultiplayer
             Row(0x6D, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "NpcTutorialWire.Message"),
             Row(0x6E, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "BigShotgunWire.Message"),
             Row(0x1E, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "ConsumablePickupVfxWire.Message"),
+            Row(0x1F, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgEnemyTransmogrify"),
             Row(0xCA, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgMeduziVisual"),
             Row(0xCB, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgMeduziEvent"),
             Row(0xCC, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgMeduziProjectileVisual"),

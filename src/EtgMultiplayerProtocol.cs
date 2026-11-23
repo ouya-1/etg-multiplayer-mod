@@ -676,6 +676,8 @@ namespace EtgMultiplayer
         // existing hunt/map/audio contracts and gameplay wire byte255 stay unchanged.
         // #504: compatibility 272 adds run-scoped native boss flags and ACK as 0xE9/0xEA;
         // existing hunt/kill/map/audio contracts and gameplay wire byte255 stay unchanged.
+        // #1459: additive floor-scoped enemy transmogrify event 0x1F (Event/ReliableNoNagle,
+        // 25+guidLen+vfxLen exact length; gameplay wire byte 255 unchanged).
         public const byte Revision = 255;
         // #505: compatibility 273 adds own-character flags to qualified Dragun E9 consumption.
         // #508/#515/#543/#547: compatibility 274 extends E7 to 20B with finite stats and own Master run.
@@ -704,6 +706,7 @@ namespace EtgMultiplayer
         public const uint Magic = 0x4D475445; // "ETGM" LE
         public const ushort ReservedMustBeZero = 0;
         public const byte MsgWorldEnvelope = 0x0F;
+        public const byte MsgEnemyTransmogrify = 0x1F;
         public const int OffsetMagic = 0;
         public const int OffsetEnvelopeType = 4;
         public const int OffsetScope = 5;

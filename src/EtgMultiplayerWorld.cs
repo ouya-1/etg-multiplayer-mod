@@ -427,6 +427,8 @@ namespace EtgMultiplayer
                 // #205：Mouser 死亡碎片簇事实包（主机 → 全体）也是楼层状态；少了这一行，
                 // 包会在 IsCompleteWorldEnvelope 这一关被静默丢掉（旧端本来就不认识它）。
                 || type == MsgEnemyShardBurst
+                // #1459：敌人变形一次性事件（主机 → 全体，floor 作用域）。
+                || type == EnemyTransmogrifyWire.Message
                 // #370：死亡附属物事实（头盔/debris launcher）同样是楼层状态；少了这一行，
                 // 包会在 IsCompleteWorldEnvelope 这一关被静默丢掉。
                 || type == EnemyDeathDropWire.Message
