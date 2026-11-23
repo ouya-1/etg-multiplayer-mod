@@ -1,5 +1,27 @@
 # 敌人同步全量复审（2026-11-22）
 
+## #1423 冻结命中权威
+
+基线 `9312bafc`，源码候选compat339/wire255，修复PR #1424。开放Issue40张、PR0张已核，独立发现的寒45命中缺口见后续审查。本项把实际GameActorFreezeEffect调用及原生配置来源、FreezeAmount、partialAmount附入现有命中事务；不重掷概率，不把冻结抗性/积累规则改写成手工公式。普通Projectile伤害路径只在非致死时施加；BasicBeamController原生在伤害/OnHitEnemy之后施加冻结，即使本次致死也会调用，按独立action保留其语义。冻结与Devolver共同出现时保存实际调用顺序。
+
+普通碰撞、无外层碰撞的Projectile.HandleDamage（如钻头路径）及有冻结配置/被动来源的beam建立作用域；无此能力的beam不额外分配等待列表。0x2C类型沿32B命中头，后接20B动作（退化或冻结，来源地址及实际积冻参数）；即时/延期、重试与ACK继续既有0x20机制。来源表按PickupObjectDatabase及现有gun module/variant助手解析普通/蓄力/最终弹、alternate/final volley、弹丸/beam协同、BulletStatusEffectItem、ChaosBulletsItem和Clear IounStone。接收时复制真实配置并仅改FreezeAmount，保留晶体、爆裂和头顶资源引用，不修改共享模板或先前活动效果。
+
+独立静核发现自然解冻的Freezer Burn发生在命中作用域外，原初稿会失去玩家归属。已在真实OnEffectApplied记录该运行实例的来源slot，OnEffectRemoved执行自然伤害时恢复归属；同identifier后续积累不抢走原实例归属，原生OnDestroy清理登记。主机本地同样记录slot0；不手工制造解冻伤害。游戏所用mscorlib无ConditionalWeakTable，使用实例表与原生生命周期清理。后续静核又发现AIActor覆盖OnDestroy且不调用基类，原217项中的直接基类调用不足以证明实际敌人销毁；产品已补挂真实AIActor入口，真实派生OnDestroy片段及缺派生钩子负控已补验，保留这一缺陷及旧夹具边界。AIActorDummy继承该入口，原生继承链未见其它覆盖；独立最终静核接受。
+
+生产行为入口 `tests/test_freeze_hits.ps1` 编译完整原生GameActorFreezeEffect、GameActorEffect及RuntimeData，配合原生ApplyEffect/抗性/移除/更新、Projectile伤害/延迟、变形/擦除和实际被动beam回调；真实Harmony及生产安装、包、即时/延期、重试/ACK、伤害Postfix和房间账参与。最终主线产品与完整Devolver夹具整合后，实现者与主线程各219项0失败，缺派生钩子负控各219项2失败。真实AIActor.OnDestroy通过反射调用其DeclaredOnly入口；确认原生房间/枪VFX/回调注销路径，Unity销毁调度仍未执行。
+
+此前版本两方217/0保留，主线程缺安装97项44失败、丢解冻归属217项3失败；实现者缺销毁清理217项2失败，均为预期反例。更早候选8项负控按当时版本记，不追认新版重跑：缺安装91/40、丢积冻量188/22、丢partial188/4、漏延期188/9、客机本地施加188/38、反序188/2、改概率188/2、beam致死门188/5。首轮夹具Object漏partial的CS0260编译失败保留，不当行为反例；后续派生入口与完整相邻夹具整合首次编译/执行均成功。
+
+上述夹具FreezeCrystals为空，图形分支仅编译；来源地址注入、beam遍历为有限driver，Unity、时钟、生命扣减、生成/奖励和传输仍有桩边界。独立资源入口 `tests/test_freeze_resources.ps1` 执行生产解析器、现有gun助手与原生字段声明，六类配置和资源对象为人工数据库；实现者与主线程各85/0，主线程共享模板变异85项4失败。实现者另执行全部六负控，每项85检查：共享模板4失败、丢爆裂资源1、错误比较积冻量2、错component2、漏beam4、忽略资源1；均命中指定反例。它证明解析/复制语义，不代真实资源加载或Unity画面。
+
+另一子代理用UnityPy只读真实序列化资产，核到六类41个来源地址，以下元组依次为pickup/sourceKind/projectileKind/module/variant/component。Cold45 `223/0/1/0/0/0`积冻30、Ice Breaker `225/0/2/0/0/0`积冻30、Ice Giant `387/0/1/1/0/0`积冻80、Tachyon协同 `562/1/1/0/0/1`积冻30、Super Soaker光束协同 `10/2/1/0/0/0`积冻200、Condenser `278/3/0/0/0/0`积冻33、Chaos `569/4/0/0/0/0`积冻150、LightBlue Ioun `264/5/0/0/0/0`积冻30（Identifier=1=CLEAR）。Tachyon同类型组件0不开冻结、组件1才开启，产品component索引成立。各配置三种有序晶体及跨bundle爆裂资源指向一致，头顶资源为null；未把运行时克隆引用或非序列化crystalNum当资源实测。
+
+该只读核验还找到Lawgiver184最终volley的模块1/普通variant2冰爆炸：ExplosiveModifier的FreezeAmount101、duration12，六类表未登记且无法按配置匹配。它属于票面排除的独立爆炸来源；另一子代理核到Exploder协程等待后才施加，普通冰爆炸无命中scope且延迟时外层scope已退，因此是既有爆炸上行缺口，不是本修复吞掉效果，不计入已覆盖。原始轻量交接保留在TEMP `issue1423-freeze-resources-agent5-4f0067a90fa94adbbaadafbc3bb24755`，不拷贝游戏资源；爆炸链另行审查。
+
+资源整合后与派生销毁补修后均完整557源、63PNG、18引用编译0错误101警告，准入30/0、角标42/0、opcode219/219及策略reasons=0。相邻Devolver152/0、Punchout25/0、Sword31/0均由实现者与主线程各运行一次；实现者fake-zero-damage负控152项4失败。旧命中夹具明确排除新冻结分支并由定向suite负责；其余旧runner只补依赖，未重跑则不记通过。当前进度：已勾 3/3（本轮 +3），仅源码/离线判据；PR #1424待合入，实机未验。
+
+本轮行为/资源/产品及相邻输出在独占TEMP目录，生成源码/exe/DLL已清、仅留结果。最初资源目录`etgm-freeze-resources-20261123`的Git链接所指工作区配置实际指向`8781/multiplayer_mod`，停止使用并保留原稿，不改旧Git配置；合法v2工作区的提交才被整合。旧API临时目录及freeze-native-rg.txt先前清理受策略拒绝，保持BLOCKED、不换方式重删。其它旧失败/清理BLOCKED保留。不运行实机、不用WINDOW，N/T不适用，未部署发行。
+
 ## #1420 Devolver命中权威
 
 交付状态：PR #1421已合入main，#1420按源码口径关闭，实机未验。
@@ -94,8 +116,8 @@ Wiki 分类目录克隆于 `%TEMP%\etg-enemy-wiki-audit-20261122`，本地核到
 
 ## 后续审查
 
-- 客机投射物状态命中的上行缺口已由源码与实际资源独立确认：Gun223「寒45」普通弹伤害6、AppliesFreeze=1/概率1、FreezeAmount=30积累，命中100HP且无效果抗性的GunNut后，客机原生ApplyEffect只作用于副本，0x20未携效果；主机仅扣血、不增加冻结积累。副本AIActor被禁用又不推进EffectTick。0x8B及#434/#432/#537/#456均为下行表现，#456票面明确不含玩法命中传输。尚未实现/开独立Issue；下一步确定真实效果来源和参数编码，不能以七个位套模板替代原生配置。
-- 冻结配置是内嵌普通C# class，ResourceCache不能按对象查询；既有弹丸kind/gunId/module/variant能还原基础prefab，但协同、被动及statusEffectsToApply会替换或改值。实际寒45/Condenser/Chaos的FreezeAmount分别30/33/150，排除固定模板。后续须捕获真正传入ApplyEffect的配置来源及effectIdentifier、AffectsEnemies、resistanceType、stackMode、FreezeAmount、UnfreezeDamagePercent等实际参数；crystals/vfx资源仍取真实来源，不发送Unity实例ID或新增manifest哈希。
+- 客机投射物状态命中的上行缺口已由源码与实际资源独立确认：Gun223「寒45」普通弹伤害6、AppliesFreeze=1/概率1、FreezeAmount=30积累，命中100HP且无效果抗性的GunNut后，客机原生ApplyEffect只作用于副本，0x20未携效果；主机仅扣血、不增加冻结积累。副本AIActor被禁用又不推进EffectTick。0x8B及#434/#432/#537/#456均为下行表现，#456票面明确不含玩法命中传输。冻结枪弹/beam修复见#1423首节；毒/火/魅惑/奶酪/眩晕和爆炸/blank/同伴等独立入口继续审查，不以冻结一票代全量。
+- 冻结配置是内嵌普通C# class，ResourceCache不能按对象查询；实际寒45/Condenser/Chaos的FreezeAmount分别30/33/150，排除固定模板。#1423已按真实来源和动态积冻量编码，不发送Unity实例ID；实际资源地址的独立核验结果与执行边界见首节。
 - `DevolverModifier.HandleHitEnemy` 权威缺口曾在 `967445bc` 独立定因，现已#1420/PR1421合入；主机主动Transmogrify的旧#213验收不能证明当时客机请求已覆盖。其它变形来源与独立表现仍在范围内，当前状态见本专题首节。
 - 该修复须保留实际modifier配置（枪、Devolver子弹及协同有不同安装/命中概率），并将每次目标命中与真实非致死结果关联；不能在OnHitEnemy阶段升级已经首次发送的同序号伤害包，否则ACK去重/延期队列会忽略新字段。不能给客机补ParentRoom而本地换体。还需处理原生无直接伤害但有回调的路径：动画无敌帧返回HEALTH、零伤害、爆炸怪延迟伤害，以及BasicBeamController的三个OnHitEnemy调用点。仅把变化绑定到一个现有damage pending不足以覆盖这些语义；无实机证据，不把待设计当完成。
 - Boss音乐 `0xCF` 把 owner 0 用作全局语义，但敌人ID 0也合法；客机按 `owner != 0` 才查敌人。该身份歧义影响 emitter 选择；原生方法确实把参数对象交给 Wwise，但现有代码称Boss曲为2D，且 `MaxAttenuation=0` 不能证明空间/总线后果。没有听觉或绑定证据证明可见产品偏差，不新建修复Issue。玩家枪龙消失 #924 仍为独立UNVERIFIABLE问题，勿把它归因于此。

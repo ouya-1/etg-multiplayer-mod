@@ -1,0 +1,229 @@
+using System;
+using System.Collections.Generic;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte EnemyHitFreeze = 0x2C;
+        private int applyingFreezeHitSlot = -1;
+        private readonly Dictionary<RuntimeGameActorEffectData, FreezeHitOwner> freezeHitOwners =
+            new Dictionary<RuntimeGameActorEffectData, FreezeHitOwner>();
+
+        private sealed class FreezeHitOwner
+        {
+            public int slot;
+        }
+
+        private sealed class FreezeHitAction
+        {
+            public byte kind;
+            public Guid target;
+            public FreezeEffectSource source;
+            public float amount, partial;
+        }
+
+        private void InstallFreezeHitHooks(Harmony harmony)
+        {
+            harmony.Patch(AccessTools.Method(typeof(GameActor), "ApplyEffect"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FreezeHitEffectPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(Projectile), "HandleDamage"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FreezeHitDamagePrefix"),
+                finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DevolverScopeFinalizer"));
+            harmony.Patch(AccessTools.Method(typeof(GameActorFreezeEffect), "OnEffectApplied"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FreezeHitAppliedPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(GameActorFreezeEffect), "OnEffectRemoved"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FreezeHitRemovedPrefix"),
+                finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FreezeHitRemovedFinalizer"));
+            harmony.Patch(AccessTools.Method(typeof(GameActor), "OnDestroy"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FreezeHitActorDestroyedPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(AIActor), "OnDestroy"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "FreezeHitActorDestroyedPrefix"));
+        }
+
+        public static void FreezeHitActorDestroyedPrefix(GameActor __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.freezeHitOwners.Count == 0) return;
+            List<RuntimeGameActorEffectData> remove = new List<RuntimeGameActorEffectData>();
+            foreach (RuntimeGameActorEffectData effect in plugin.freezeHitOwners.Keys)
+                if (effect.actor == __instance) remove.Add(effect);
+            foreach (RuntimeGameActorEffectData effect in remove) plugin.freezeHitOwners.Remove(effect);
+        }
+
+        public static void FreezeHitAppliedPostfix(RuntimeGameActorEffectData effectData)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.hosting || !plugin.sessionStarted) return;
+            int slot = plugin.applyingFreezeHitSlot >= 0 ? plugin.applyingFreezeHitSlot
+                : plugin.devolverScope != null ? 0 : -1;
+            if (slot >= 0) plugin.freezeHitOwners.Add(effectData, new FreezeHitOwner { slot = slot });
+        }
+
+        public static void FreezeHitRemovedPrefix(RuntimeGameActorEffectData effectData, ref object __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            FreezeHitOwner owner;
+            if (plugin == null || !plugin.freezeHitOwners.TryGetValue(effectData, out owner)) return;
+            __state = plugin.applyingEffectAttributionSlot;
+            plugin.applyingEffectAttributionSlot = owner.slot;
+            plugin.freezeHitOwners.Remove(effectData);
+        }
+
+        public static void FreezeHitRemovedFinalizer(object __state)
+        {
+            if (__state != null) Instance.applyingEffectAttributionSlot = (int)__state;
+        }
+
+        public static void FreezeHitDamagePrefix(Projectile __instance, ref object __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && (plugin.devolverScope == null || plugin.devolverScope.projectile != __instance))
+                __state = plugin.BeginDevolverScope(__instance);
+        }
+
+        public static bool FreezeHitEffectPrefix(GameActor __instance, GameActorEffect effect, float sourcePartialAmount)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            GameActorFreezeEffect freeze = effect as GameActorFreezeEffect;
+            AIActor actor = __instance as AIActor;
+            if (plugin == null || !plugin.IsClient || plugin.devolverScope == null || freeze == null || actor == null) return true;
+            int id;
+            EnemyState enemy;
+            if (!plugin.TryFindEnemy(actor.healthHaver, out id, out enemy) || enemy.floor != plugin.myFloor) return true;
+            FreezeEffectSource source;
+            if (!TryDescribeFreezeEffect(freeze, out source))
+            {
+                plugin.LogBoth("Freeze hit source unresolved: " + freeze.effectIdentifier);
+                return false;
+            }
+            DevolverHit hit = null;
+            for (int index = plugin.devolverScope.hits.Count - 1; index >= 0; index--)
+                if (plugin.devolverScope.hits[index].id == id)
+                {
+                    hit = plugin.devolverScope.hits[index];
+                    break;
+                }
+            if (hit == null)
+            {
+                int before = plugin.devolverScope.hits.Count;
+                plugin.QueueEnemyHit(id, enemy, 0f, Vector2.zero, CoreDamageTypes.None,
+                    DamageCategory.Normal, false, null, false, EnemyHitFreeze);
+                if (plugin.devolverScope.hits.Count == before) return false;
+                hit = plugin.devolverScope.hits[before];
+            }
+            if (hit.effects == null)
+            {
+                hit.effects = new List<FreezeHitAction>();
+                if (hit.targets != null)
+                {
+                    foreach (Guid target in hit.targets) hit.effects.Add(new FreezeHitAction { target = target });
+                    hit.targets = null;
+                }
+            }
+            hit.effects.Add(new FreezeHitAction { kind = plugin.devolverScope.beam ? (byte)2 : (byte)1,
+                source = source, amount = freeze.FreezeAmount, partial = sourcePartialAmount });
+            return false;
+        }
+
+        private static byte[] BuildFreezeHitPacket(DevolverHit hit)
+        {
+            byte[] packet = new byte[32 + hit.effects.Count * 20];
+            Array.Copy(hit.packet, packet, 32);
+            packet[6] = (byte)((packet[6] & 3) | EnemyHitFreeze);
+            for (int index = 0; index < hit.effects.Count; index++)
+            {
+                FreezeHitAction action = hit.effects[index];
+                int offset = 32 + index * 20;
+                packet[offset] = action.kind;
+                if (action.kind == 0) Array.Copy(action.target.ToByteArray(), 0, packet, offset + 4, 16);
+                else
+                {
+                    ProjectileWire.WriteUInt16(packet, offset + 1, action.source.pickup);
+                    packet[offset + 3] = action.source.kind;
+                    packet[offset + 4] = action.source.projectileKind;
+                    packet[offset + 5] = action.source.module;
+                    packet[offset + 6] = action.source.variant;
+                    packet[offset + 7] = action.source.component;
+                    ProjectileWire.WriteSingle(packet, offset + 8, action.amount);
+                    ProjectileWire.WriteSingle(packet, offset + 12, action.partial);
+                }
+            }
+            return packet;
+        }
+
+        private static bool FreezeHitPacketValid(byte[] packet)
+        {
+            if (packet.Length < 52 || packet.Length > WireProtocol.MaxInnerPayload || (packet.Length - 32) % 20 != 0)
+                return false;
+            for (int offset = 32; offset < packet.Length; offset += 20)
+            {
+                if (packet[offset] > 2) return false;
+                if (packet[offset] == 0)
+                {
+                    if (packet[offset + 1] != 0 || packet[offset + 2] != 0 || packet[offset + 3] != 0) return false;
+                }
+                else if (packet[offset + 3] > 5 || !IsFinite(BitConverter.ToSingle(packet, offset + 8))
+                    || !IsFinite(BitConverter.ToSingle(packet, offset + 12))
+                    || BitConverter.ToUInt32(packet, offset + 16) != 0) return false;
+            }
+            return true;
+        }
+
+        private static FreezeHitAction[] ReadFreezeHitActions(byte[] packet)
+        {
+            if ((packet[6] & 0xFC) != EnemyHitFreeze) return null;
+            FreezeHitAction[] actions = new FreezeHitAction[(packet.Length - 32) / 20];
+            for (int index = 0; index < actions.Length; index++)
+            {
+                int offset = 32 + index * 20;
+                FreezeHitAction action = new FreezeHitAction { kind = packet[offset] };
+                if (action.kind == 0)
+                {
+                    byte[] guid = new byte[16];
+                    Array.Copy(packet, offset + 4, guid, 0, 16);
+                    action.target = new Guid(guid);
+                }
+                else
+                {
+                    action.source = new FreezeEffectSource { pickup = BitConverter.ToUInt16(packet, offset + 1),
+                        kind = packet[offset + 3], projectileKind = packet[offset + 4], module = packet[offset + 5],
+                        variant = packet[offset + 6], component = packet[offset + 7] };
+                    action.amount = BitConverter.ToSingle(packet, offset + 8);
+                    action.partial = BitConverter.ToSingle(packet, offset + 12);
+                }
+                actions[index] = action;
+            }
+            return actions;
+        }
+
+        private void ApplyRemoteFreezeHits(AIActor actor, FreezeHitAction[] actions, int slot)
+        {
+            if (actions == null) return;
+            foreach (FreezeHitAction action in actions)
+            {
+                if (action.kind == 0)
+                {
+                    if (actor.healthHaver.IsDead) continue;
+                    AIActor target = EnemyDatabase.GetOrLoadByGuid(action.target.ToString("N"));
+                    if (target != null) TransformDevolverEnemy(actor, target,
+                        (GameObject)ResourceCache.Acquire("Global VFX/VFX_Item_Spawn_Poof"), slot);
+                }
+                else if (action.kind == 2 || !actor.healthHaver.IsDead)
+                {
+                    GameActorFreezeEffect effect = ResolveFreezeEffect(action.source, action.amount);
+                    if (effect != null)
+                    {
+                        int previous = applyingFreezeHitSlot;
+                        applyingFreezeHitSlot = slot;
+                        try { actor.ApplyEffect(effect, action.partial); }
+                        finally { applyingFreezeHitSlot = previous; }
+                    }
+                    else LogBoth("Freeze hit resource unresolved: " + action.source.pickup + "/" + action.source.kind);
+                }
+            }
+        }
+    }
+}

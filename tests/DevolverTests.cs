@@ -96,6 +96,10 @@ public class GameActor : BraveBehaviour
     public KnockbackDoer knockbackDoer;
     public void ApplyEffect(object effect, float duration = -1f, Projectile source = null) { }
 }
+public sealed class GameActorFreezeEffect { }
+public class PassiveItem { }
+public sealed class BulletStatusEffectItem : PassiveItem { public bool AppliesFreeze; }
+public sealed class ChaosBulletsItem : PassiveItem { public float FreezeModifierWeight; }
 public partial class AIActor : GameActor
 {
     public bool IsNormalEnemy = true, IsHarmlessEnemy, IsMimicEnemy, IsGone, HasBeenEngaged = true;
@@ -128,6 +132,7 @@ public partial class AIActor : GameActor
 }
 public sealed class PlayerController : GameActor
 {
+    public readonly List<PassiveItem> passiveItems = new List<PassiveItem>();
     public PlayerStats stats = new PlayerStats();
     public RollStats rollStats = new RollStats();
     public Action<Projectile, PlayerController> OnHitByProjectile;
@@ -594,7 +599,7 @@ namespace EtgMultiplayer
             Pair pair = Fresh(true); Instance = pair.host;
             pair.projectile.OnRigidbodyCollision(pair.authority.specRigidbody);
             Check(pair.host.sent.Count == 0 && pair.host.devolverScope == null && AIActor.spawned.Count == 1 && pair.authority.rewards == 1,
-                "host native callback transforms locally without network scope");
+                "host local transform clears scope after callback and sends no packet");
             Stats(pair.host, 0, 6, 1);
             Check(pair.authority.healthHaver.calls.Count == 2 && pair.host.devolvingHealth == null && pair.host.applyingEffectAttributionSlot == -1,
                 "host local erasure restores precise attribution context");
@@ -614,7 +619,8 @@ namespace EtgMultiplayer
         }
         private static void PacketShapes()
         {
-            Check(WireProtocol.CompatibilityRevision == 338 && WireProtocol.Revision == 255, "compat338 and wire255 retained");
+            Check(new Version(PluginVersion).Minor == WireProtocol.CompatibilityRevision && WireProtocol.Revision == 255,
+                "plugin version matches compatibility and wire255 retained");
             Check(!IsCompletePacket(null) && !IsCompletePacket(new byte[7]), "actual Mod initial packet boundary rejects truncation");
             byte[] badMagic = Shape(48, 0x28); badMagic[0] = 0;
             Check(!IsCompletePacket(badMagic), "actual Mod initial packet boundary rejects wrong magic");

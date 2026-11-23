@@ -113,7 +113,8 @@ try {
     $sources = [Collections.Generic.List[string]]::new()
     if ($Control -eq 'Current') {
         $sources.Add((Join-Path $PSScriptRoot 'NonDevolverCombatStubs.cs'))
-        $result.boundary += ' Devolver dependencies are non-applicable stubs; no Devolver coverage.'
+        $sources.Add((Join-Path $PSScriptRoot 'NonFreezeHitStubs.cs'))
+        $result.boundary += ' Devolver and freeze hit dependencies are non-applicable stubs; no Devolver or freeze authority coverage.'
     }
     foreach ($file in $selections.Keys) {
         $null = Generated $file (Product $file)
