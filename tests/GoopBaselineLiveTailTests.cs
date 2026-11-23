@@ -3,6 +3,10 @@ using System.Collections.Generic;
 
 namespace EtgMultiplayer
 {
+    internal static class BraveTime
+    {
+        internal static float ScaledTimeSinceStartup { get { return Time.unscaledTime; } }
+    }
     internal struct Vector2
     {
         internal float x, y;

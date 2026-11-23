@@ -20,6 +20,10 @@ namespace UnityEngine
     }
     public static class Time { public static float unscaledTime; public static int frameCount; }
 }
+public static class BraveTime
+{
+    public static float ScaledTimeSinceStartup { get { return UnityEngine.Time.unscaledTime; } }
+}
 public class GameManager
 {
     public static GameManager Instance = new GameManager();
