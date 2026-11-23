@@ -2,7 +2,7 @@
 
 ## #1444 狼扑击与RED_RIDING减益
 
-基线`5d67b015`（compat345），候选346/wire255，PR #1445进行中。40开放Issue/0PR/3里程碑及#13等既有同伴票去重，无具名狼玩法已完成项；Wiki狼页与原生代码/资产交叉核。正常492默认Dog_Past（GUID `ededff1deaf3430eaf8321d0c6b2bd80`）唯一Wolf Attack[0]：起扑严格1<距离<2、预测0.75×目标速度、蓄力0.25、leapTime约0.3、最长5；End实际调用5/Wolf/狼SRB当前速度，不叠BattleStandard/Lute射弹倍率。m_elapsed原生未重置，不改计时或声称每扑固定0.3秒。
+基线`5d67b015`（compat345），候选346/wire255；PR #1445已合，#1444已关闭，保留源码/离线3/3、实机未验。正常492默认Dog_Past（GUID `ededff1deaf3430eaf8321d0c6b2bd80`）唯一Wolf Attack[0]：起扑严格1<距离<2、预测0.75×目标速度、蓄力0.25、leapTime约0.3、最长5；End实际调用5/Wolf/狼SRB当前速度，不叠BattleStandard/Lute射弹倍率。m_elapsed原生未重置，不改计时或声称每扑固定0.3秒。
 
 346+492 RED_RIDING为ACTIVE且需装备346；另一DOG_AND_WOLF为INACTIVE，Puppy_Wolf空攻击表不计第二来源。减益speed0.5/cooldown1/health0.5/保持比例、Refresh5秒、identifier effect/无Tint，Overhead实引用VFX_Debuff_Status（sprite148 buff_down_icon_001），引用表索引0非空。SackKnight为另一poison4DPS/3.5秒/独立毒图标，不冒称相同Debuff族。
 
@@ -12,7 +12,7 @@
 
 源码/离线最终证据：候选346已合最新main至`fc0550e5`；完整构建563源/63 PNG/18 refs，0错50警。原生资源参数（距离2/蓄力0.25/飞跃0.3/lead1/bark/attack，减益5秒、速度/生命0.5、AffectsPlayers=false）进入提取原生路径；BehaviorSpeculator自然完成/Interrupt→End、目标/Owner重读、直接/延期/重复/致死/无敌/无协同，**153/0**。ACK仍为直接5/95，最终47.5/50、二次扑击42.5/50、刷新到期85/100及速度回调撤销由原生命通道验证。
 
-状态图标独立采样/收发/延期/退休/跟随/隐藏/销毁及原生Apply/Remove片段**54/0**；真实资源解析按既有492/GUID和本地资源模型，Unity运行时/资产/像素仍未验。LifeOrb ACK31/0；Freeze219/0、Stun272/0、ExplosionFreeze268/0、Blank218/0、HealthFire339/0；状态序列600/0、快照36/0、颜色24/0、状态回归57/0、位置38/0、配对38/0、Stun VFX48/0、Green Fire32/0。独核接受三项验收；候选PR待合，源码/离线、不部署不发行。
+状态图标独立采样/收发/延期/退休/跟随/隐藏/销毁及原生Apply/Remove片段**54/0**；真实资源解析按既有492/GUID和本地资源模型，Unity运行时/资产/像素仍未验。LifeOrb ACK31/0；Freeze219/0、Stun272/0、ExplosionFreeze268/0、Blank218/0、HealthFire339/0；状态序列600/0、快照36/0、颜色24/0、状态回归57/0、位置38/0、配对38/0、Stun VFX48/0、Green Fire32/0。独核接受三项源码验收；PR #1445已合入，实机未验、不部署不发行。
 
 共8项Wolf负控在完整runner版本逐一触发指定失败；Status定向变异含效应列表错配、Unity-null、遗漏pending/sequence/terminal Drop均触发失败。早期失败保留：最初编译10错（桩重复成员/缺动画成员），最小跑0/1（测试prefab未建AttackBehaviors），split首跑55/4（ACK偏移读错及延期只drain一项）；相邻status首编译缺debuffVfx/transform等桩和依赖，现已修复并复跑。真实死亡回调、HealthHaver伤害数值实现、完整Unity特效生命周期/物理/像素仍是边界；不将窗口配对用于此票，N/T不适用。当前进度：已勾3/3（本轮 +3），实机未验；保留旧失败/清理BLOCKED。
 
