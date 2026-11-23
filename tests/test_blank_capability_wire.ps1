@@ -59,7 +59,7 @@ $result = [ordered]@{
     compileExit = $null; testExit = $null; mutations = @()
     cases = 0; failures = @(); executionErrors = @(); cleanup = 'NOT_RUN'; nativeUnityExecution = $false
     networkExecution = $false; window = 'NOT_USED'; members = @()
-    boundary = 'Real Collect/Resolve/BlankEffectSpec, Build/Write/Read, Begin/Tick requests, BlankPayloadHash, request/relay handlers, queue, host/client execution orchestration and ACK byte consumers. Complete protocol and reliable receiver compile unchanged. IsCompletePacket projects the actual initial guard and MsgBlankUsed/MsgBlankAck switch sections. Existing ACK scaffolding supplies peer/time/budget/log endpoints; its fake inventory, capability and effect members are excluded. Synthetic inventory/database retain IDs and object references. Native effect/gameplay endpoints only record calls and capability references; no native modifiers, statuses, Harmony, Unity, transport dispatcher or game execution. No hash/manifest identity receipts.'
+    boundary = 'Real Collect/Resolve/BlankEffectSpec, Build/Write/Read, Begin/Tick requests, BlankPayloadHash, request/relay handlers, queue, host/client execution orchestration and ACK byte consumers. Complete protocol and reliable receiver compile unchanged. IsCompletePacket projects the actual initial guard and MsgBlankUsed/MsgBlankAck switch sections. Existing ACK scaffolding supplies peer/time/budget/log endpoints; its fake inventory, capability and effect members are excluded. Synthetic inventory/database retain IDs and object references. ExecuteBlankEffect only records calls and capability references. No native Gold basic/bonus damage, radial wrapper/context, modifiers, statuses, Harmony, Unity, transport dispatcher or game execution. No hash/manifest identity receipts.'
 }
 Write-Output "BLANK_WIRE_OUTPUT=$output"
 try {
@@ -133,7 +133,7 @@ try {
     $scaffold = [IO.File]::ReadAllText($scaffoldPath)
     $scaffoldRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($scaffold).GetRoot()
     $excludedTypes = @('PlayerController', 'GameManager', 'Mathf', 'BlankEffectSpec')
-    $excludedMethods = @('CollectBlankCapabilityIds', 'ReadBlankCapability', 'ApplyBlankCapabilityGameplay', 'ExecuteBlankEffect', 'SendWorldPacket')
+    $excludedMethods = @('CollectBlankCapabilityIds', 'ReadBlankCapability', 'ExecuteBlankEffect', 'SendWorldPacket')
     $excluded = @($scaffoldRoot.DescendantNodes() | Where-Object {
         ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -cin $excludedTypes) -or
         ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -cin $excludedMethods)

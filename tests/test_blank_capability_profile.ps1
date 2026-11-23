@@ -2,7 +2,7 @@
 param(
     [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'),
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('none', 'max-four', 'force-max', 'deduplicate', 'resolve-first-only')]
+    [ValidateSet('none', 'max-four', 'force-max', 'deduplicate', 'resolve-first-only', 'damage-positive-only')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -32,21 +32,10 @@ $scratch = @($profilePath, $executable)
 $result = [ordered]@{
     status = 'INCOMPLETE'; negativeControl = $NegativeControl; compileExit = $null
     testExit = $null; checks = 0; failures = $null; cleanup = 'NOT_RUN'; gameExecution = $false
-    boundary = 'Production BlankEffectSpec, ResolveBlankCapability and CollectBlankCapabilityIds with synthetic database and inventory objects; no Unity or network execution.'
+    boundary = 'Complete production profile source with synthetic database and inventory objects; no Unity or network execution.'
 }
 try {
-    $source = Get-Content -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerEffectProfiles.cs') -Raw
-    $slots = [regex]::Match($source, '        internal const int BlankCapabilitySlots = [^;]+;')
-    $spec = [regex]::Match($source, '(?s)        internal sealed class BlankEffectSpec\s*\{.*?(?=        internal static BlankEffectSpec ResolveBlankCapability\()')
-    $methods = [regex]::Match($source, '(?s)        internal static BlankEffectSpec ResolveBlankCapability\(.*?(?=        // Host side:)')
-    if (-not $slots.Success -or -not $spec.Success -or -not $methods.Success) { throw 'Production profile member boundaries not found.' }
-    $profile = @'
-using System;
-using System.Collections.Generic;
-using UnityEngine;
-namespace UnityEngine { public static class Mathf { public static float Max(float left, float right) { return left > right ? left : right; } } }
-namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
-'@ + "`n" + $slots.Value + "`n" + $spec.Value + $methods.Value + "`n} }"
+    $profile = Get-Content -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerEffectProfiles.cs') -Raw
     $target = ''; $replacement = ''; $expected = ''
     switch ($NegativeControl) {
         'max-four' {
@@ -68,6 +57,11 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
             $target = 'i < ids.Length && i < BlankCapabilitySlots'
             $replacement = 'i < ids.Length && i < 1'
             $expected = 'FAIL resolve preserves each repeated item entry'
+        }
+        'damage-positive-only' {
+            $target = 'if (item.MakeBlankDealDamage)'
+            $replacement = 'if (item.MakeBlankDealDamage && item.BlankDamage > 0f)'
+            $expected = 'FAIL blank damage flag contributes radius even when authored damage is zero'
         }
     }
     if ($target) {

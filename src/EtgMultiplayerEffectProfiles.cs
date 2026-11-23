@@ -20,8 +20,6 @@ namespace EtgMultiplayer
             public float stunTime;
             public string itemNames = "none";
 
-            public bool HasGameplay { get { return items.Count > 0; } }
-
             public string Describe()
             {
                 return "slot=" + sourceSlot + " rev=" + capabilityRevision + " items=" + itemCount
@@ -49,7 +47,7 @@ namespace EtgMultiplayer
                 if (item == null) { rejected++; continue; }
                 spec.itemCount++;
                 spec.items.Add(item);
-                if (item.MakeBlankDealDamage && item.BlankDamage > 0f)
+                if (item.MakeBlankDealDamage)
                 {
                     spec.damage += item.BlankDamage;
                     radius = Mathf.Max(radius, item.BlankDamageRadius);
@@ -87,37 +85,5 @@ namespace EtgMultiplayer
             return ids.ToArray();
         }
 
-        // Host side: applies the initiator's capability to the authoritative world, exactly once per
-        // admitted activation (the caller runs inside the blank transaction's execution).
-        internal int ApplyBlankCapabilityGameplay(BlankEffectSpec spec, Vector2 center, out string detail)
-        {
-            detail = "none";
-            if (spec == null || !(spec.damage > 0f)) return 0;
-            float radius = spec.damageRadius > 0f ? spec.damageRadius : 25f;
-            float sqrRadius = radius * radius;
-            int hits = 0;
-            float dealt = 0f;
-            List<AIActor> enemies = StaticReferenceManager.AllEnemies;
-            if (enemies == null) return 0;
-            // Backwards: a killed actor leaves the list while we are walking it.
-            for (int i = enemies.Count - 1; i >= 0; i--)
-            {
-                AIActor actor = enemies[i];
-                if (actor == null || actor.healthHaver == null || actor.healthHaver.IsDead) continue;
-                Vector2 point = actor.CenterPosition;
-                if (!IsFinite(point.x) || !IsFinite(point.y)) continue;
-                if ((point - center).sqrMagnitude > sqrRadius) continue;
-                float before = actor.healthHaver.GetCurrentHealth();
-                actor.healthHaver.ApplyDamage(spec.damage, Vector2.zero, "coop-blank-capability",
-                    CoreDamageTypes.None, DamageCategory.Normal, true);
-                float after = actor.healthHaver.GetCurrentHealth();
-                hits++;
-                dealt += Mathf.Max(0f, before - after);
-                blankCapabilityDamageEvents++;
-            }
-            blankCapabilityExtraDamage += dealt;
-            detail = "hits=" + hits + " dealt=" + dealt + " radius=" + radius;
-            return hits;
-        }
     }
 }

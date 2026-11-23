@@ -1,5 +1,21 @@
 # 敌人同步全量复审（2026-11-22）
 
+## #1435 Gold空响单次原生伤害
+
+基线`f300b4a2`（compat342），候选compat343/wire255，修复PR #1436进行中。Gold321真实配置50伤害/25半径，旧remote原生10/7后手工50/25，导致外圈少10、内圈两次命中，以及中心距离、含边界、ignoreFrames与原生资格差异。新transpiler仅替换TriggerSilencer内真正DoRadialDamage调用边，接收原生基础值后合并capability伤害/最大半径，调用一次原生径向逻辑。作用域绑定实际silencer实例，保嵌套host值、ForceNoDamage门、原生hitbox严格距离和其它参数；finally恢复。删除旧manual loop、HasGameplay与三个无消费者计数；MakeBlankDealDamage独立控制加成，不额外要求正伤害。
+
+完整558源/63PNG/18引用编译0错误101警告；profile26/0两方通过，新正伤害过滤负控26项2失败，另四负控分别12/1/7/13失败。ACK11/0、旧caller97/0、reconnect19/0、wire22/0两方过，准入30/0、角标42/0、opcode219/219，最终共享runner冻结219/0、眩晕272/0。产品和有限测试独立静核无阻断，静核不代动态执行。当前进度：已勾 3/3（本轮 +3），仅源码/离线判据，PR待合。
+
+原生suite最终218/0两方通过：host/remote近处和7外25内均一次60，双份一次110；无Gold10、小半径/静音、严格边界/矩形几何、Gone/非正常/失活过滤，ForceNoDamage门与两个ignore参数均保原生。提取真实HealthHaver invulnerability及per-hit/boss-DPS cap分支，110按单次cap40落血，统计记实际损失；排队/已完成重试无新增伤害。原生AdditionalEffects→击退→一次伤害顺序、host/remote来源及既有冻结自然移除保持。五负控每项218检查：缺安装38失败、丢半径18、丢实例隔离3、绕cap12、丢恢复4；主线程独立复现安装/实例/cap三项。它们是定向变异，不是旧manual整链重建。
+
+失败保留：旧基线真实最小对照104/7揭示remote中心两次、外圈50；产品中间态profile仍引用已删counter导致2条编译错误、未执行。完整产品正例208/0后扩展218/0。半径负控中间216/17含一次夹具ArgumentOutOfRangeException，不计有效负控；修正缺调用时的索引后218/18，runner也拒用例异常。早期208版五负控37/17/3/8/4失败保留，不替代最终表。首轮完整编译因worktree相对引用缺失在inputs退出，实际游戏根入口后通过；opcode默认Roslyn缺失后显式PSHOME通过，均不改写。
+
+边界：真实Harmony及原生Trigger/径向伤害/几何、生产事务执行；Health扣血及未提取修饰/死亡流程仍为模型，每目标只有一刚体，未验证多体遍历或死亡活动表移除。ForceNoDamage在原生入口设置；嵌套/异常由测试driver注入，仅证明实例隔离/恢复，不称真实自然触发。火毒仍为调用端点，不证后续DOT。实际资源加载、Unity/Steam、显示、物理运动与调度未验。测试与编译生成物已清，留独占TEMP日志结果（主线程最终`etgm-gold-native-final-main`前缀）；既有清理BLOCKED不重试。未用WINDOW，N/T不适用，未发行部署。
+
+实际资源独核：GunNut GUID `ec8ea75b557d4e7b8ceeaacdf6f8238c`，正常敌人基础HP100，Hitbox[1]为28×40px（1.75×2.5单位）；中心(25.5,0)、左下角(24.625,-1.25)时，中心在25外但原生矩形距离24.625在内。序列化currentHealth18由Awake覆盖，不当基础生命。Blue Wizard实际TeleportBehavior的GoneTime1秒使其暂时被径向伤害排除；物品442的Cop真实IsNormalEnemy0/HP600也被blank的damagePlayers=false排除。均为真实资源/源码证据，不冒称实机触发。
+
+重复321存在有条件的普通获取路径：Blank商店表收录321，候选不足时第二遍忽略Encounter筛选，普通奖励池也有包含已遇见项的回退；拾取只拒同实例重复，不拒另一个同ID。商店仍去除本批已选商品，321未开forceDuplicatesPossible；不能描述成无条件重复抽取，未构造seed/实机。实际同栈新blank可由MinorBreakable.HandleSynergies的MINOR_BLANKABLES进入BestActivePlayer.ForceBlank；当前嵌套测试驱动的边界另记，不能把Knockback注入点称真实原生回调。
+
 ## #1432 空响护符附加效果与能力列表
 
 PR #1433已合入main（`bb904f70`），#1432按源码口径关闭；实机未验，父总表保持开放。

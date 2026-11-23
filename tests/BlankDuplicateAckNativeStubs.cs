@@ -81,8 +81,6 @@ namespace EtgMultiplayer
         private static int[] CollectBlankCapabilityIds(PlayerController player, out uint revision)
         { revision = 0; return new int[0]; }
         private BlankEffectSpec ReadBlankCapability(byte[] packet, int slot) { return null; }
-        private int ApplyBlankCapabilityGameplay(BlankEffectSpec spec, Vector2 center, out string detail)
-        { throw new InvalidOperationException("Capability gameplay is outside this fixture."); }
         private static void ExecuteBlankEffect(Vector2 center, float radius, float duration,
             bool silent, bool walls, bool objects, bool authoritative, BlankEffectSpec capability = null)
         {
