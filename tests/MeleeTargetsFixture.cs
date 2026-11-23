@@ -80,6 +80,7 @@ public class GameActor : Component
 public class PlayerController : GameActor { public RoomHandler CurrentRoom; }
 public class AIActor : GameActor
 {
+    public PlayerController CompanionOwner;
     public RoomHandler ParentRoom;
     public bool IsNormalEnemy = true, IsGone, IgnoreForRoomClear, IsHarmlessEnemy;
     public bool IsWorthShootingAt = true;
@@ -158,6 +159,8 @@ public class HomingModifier
     private void ModifyVelocity() { }
 }
 public class CerebralBoreProjectile : Projectile { private void AcquireTarget() { } }
+public class BehaviorBase { protected AIActor m_aiActor; }
+public class TargetPlayerBehavior : BehaviorBase { public void Update() { } }
 public class SpawnProjModifier { private Projectile p; private void Update() { } }
 public class ChainBulletsModifier { private void DoChain(Projectile projectile, SpeculativeRigidbody hit) { } }
 public class InstantlyDamageAllProjectile : Projectile { private void Move() { } }

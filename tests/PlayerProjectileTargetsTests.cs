@@ -138,6 +138,7 @@ public partial class PlayerController : Component
 }
 public class AIActor : BraveBehaviour
 {
+    public PlayerController CompanionOwner;
     public Vector2 CenterPosition;
     public bool IsWorthShootingAt = true;
     public bool IsGone, IgnoreForRoomClear, dead;
@@ -163,6 +164,11 @@ public class HelixProjectile : Projectile
 public class CerebralBoreProjectile : Projectile
 {
     protected void AcquireTarget() { }
+}
+public class BehaviorBase { protected AIActor m_aiActor; }
+public class TargetPlayerBehavior : BehaviorBase
+{
+    public void Update() { }
 }
 public class SpawnProjModifier : Component
 {

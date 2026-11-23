@@ -136,6 +136,7 @@ public class BraveBehaviour : MonoBehaviour { public SpeculativeRigidbody specRi
 public class GameActor : BraveBehaviour { public HealthHaver healthHaver; }
 public class AIActor : GameActor
 {
+    public PlayerController CompanionOwner;
     public Vector2 CenterPosition;
     public RoomHandler ParentRoom;
     public bool IsNormalEnemy = true, IsGone, IsHarmlessEnemy, IgnoreForRoomClear, IsWorthShootingAt = true;
@@ -194,6 +195,11 @@ public class HomingModifier : Component
     [MethodImpl(MethodImplOptions.NoInlining)] private void ModifyVelocity() { }
 }
 public class CerebralBoreProjectile : Projectile { [MethodImpl(MethodImplOptions.NoInlining)] private void AcquireTarget() { } }
+public class BehaviorBase { protected AIActor m_aiActor; }
+public class TargetPlayerBehavior : BehaviorBase
+{
+    [MethodImpl(MethodImplOptions.NoInlining)] public void Update() { }
+}
 public class SpawnProjModifier : Component
 {
     private Projectile p;
@@ -243,6 +249,7 @@ public static class SpawnManager
 
 namespace EtgMultiplayer
 {
+    public class ReplicaRootPlayback { public void Restore() { } }
     public struct PeerHandle { }
     public partial class EtgMultiplayerPlugin
     {

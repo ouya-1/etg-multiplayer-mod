@@ -117,12 +117,23 @@ try {
         $result.boundary += ' Devolver and freeze hit dependencies are non-applicable stubs; no Devolver or freeze authority coverage.'
     }
     $sources += Generated 'TargetsProduct.cs' (Product 'EtgMultiplayerPlayerProjectileTargets.cs')
+    if ($Control -eq 'Current') {
+        $sources += Generated 'CompanionTargetsProduct.cs' (Product 'EtgMultiplayerCompanionTargets.cs')
+        $result.boundary += ' Companion target product is compiled for the shared installer; TargetPlayerBehavior.Update is an empty installation dependency, not companion behavior coverage.'
+    }
     $sources += Generated 'InstantAreaTargetsFixture.cs' ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'InstantAreaTargetsFixture.cs')))
     $combat = Product 'EtgMultiplayerCombat.cs'
     $combatNames = @('MsgEnemyHit', 'pendingEnemyHits', 'pendingEnemyHitsDroppedNoSession', 'PendingEnemyHit',
         'nextHitSequence', 'applyingHitSlot', 'applyingEffectSlot', 'effectCauseSlot', 'effectCauseUntil',
         'DamageObservation', 'enemyHitsReported', 'NetworkDamagePrefix', 'BeforeEnemyDamage', 'TryFindEnemy', 'QueueEnemyHit')
+    if ($combat.Contains('private int applyingEffectAttributionSlot')) {
+        $combatNames += 'applyingEffectAttributionSlot'
+    }
     $pieces = @(Members $combat 'src/EtgMultiplayerCombat.cs' 'EtgMultiplayerPlugin' $combatNames)
+    if ($combat.Contains('EnemyHitNativePlayerRoll')) {
+        $pieces += Members (Product 'EtgMultiplayerRollDamage.cs') 'src/EtgMultiplayerRollDamage.cs' `
+            'EtgMultiplayerPlugin' @('EnemyHitNativePlayerRoll', 'EnemyHitNativePlayerFrozenRoll')
+    }
     if ($combat.Contains('EnemyHitNativePlayerSword')) {
         $pieces += Members (Product 'EtgMultiplayerSwordDamage.cs') 'src/EtgMultiplayerSwordDamage.cs' `
             'EtgMultiplayerPlugin' @('EnemyHitNativePlayerSword')
@@ -139,6 +150,7 @@ try {
     $marker = ClassNode (Root $lifecycle 'src/EtgMultiplayerEnemyReplicaLifecycle.cs') 'NetworkEnemyReplica'
     $sources += Generated 'ReplicaMarker.cs' ('using UnityEngine; namespace EtgMultiplayer {' +
         (Span $lifecycle 'src/EtgMultiplayerEnemyReplicaLifecycle.cs' $marker 'NetworkEnemyReplica') + '}')
+    $result.boundary += ' ReplicaRootPlayback.Restore is an empty marker cleanup dependency; animation playback and roll damage behavior are outside this fixture.'
 
     $nativePath = Join-Path $NativeRoot 'InstantlyDamageAllProjectile.cs'
     $native = [IO.File]::ReadAllText($nativePath)

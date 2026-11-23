@@ -102,6 +102,11 @@ try {
         throw 'Expected one product hook installation call in Mod.'
     }
     $product = Generated-Source 'PlayerProjectileTargetsProduct.cs' (Read-Product 'EtgMultiplayerPlayerProjectileTargets.cs')
+    $companionSources = @()
+    if ($Control -eq 'Current') {
+        $companionSources += Generated-Source 'CompanionTargetsProduct.cs' (Read-Product 'EtgMultiplayerCompanionTargets.cs')
+        $result.boundary += ' Companion target product is compiled for the shared installer; TargetPlayerBehavior.Update is an empty installation dependency, not companion behavior coverage.'
+    }
     foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
         Add-Type -Path (Join-Path $ParserDirectory $name)
     }
@@ -183,7 +188,7 @@ try {
         '/define:PLAYER_PROJECTILE_TARGETS_CHAIN',
         "/out:$exe", '/main:ChainProjectileTargetsTests', "/reference:$(Join-Path $Out '0Harmony.dll')",
         "/reference:$(Join-Path $framework 'System.dll')", "/reference:$(Join-Path $framework 'System.Core.dll')",
-        $product, $fixture, $extra, $nativeChain, $nativeClosest, $nativeRoom, (Join-Path $Out 'HomingModifier.cs'))
+        $product, $fixture, $extra, $nativeChain, $nativeClosest, $nativeRoom, (Join-Path $Out 'HomingModifier.cs')) + $companionSources
     & (Join-Path $framework 'csc.exe') @arguments 2>&1 | Set-Content -LiteralPath (Join-Path $Out 'compile.log') -Encoding utf8NoBOM
     $result.compileExit = $LASTEXITCODE
     if ($result.compileExit -ne 0) { throw 'Fixture compilation failed; not a product negative control.' }
