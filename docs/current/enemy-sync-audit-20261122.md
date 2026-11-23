@@ -1,5 +1,19 @@
 # 敌人同步全量复审（2026-11-22）
 
+## #1444 狼扑击与RED_RIDING减益
+
+基线`5d67b015`（compat345），候选346/wire255，PR #1445进行中。40开放Issue/0PR/3里程碑及#13等既有同伴票去重，无具名狼玩法已完成项；Wiki狼页与原生代码/资产交叉核。正常492默认Dog_Past（GUID `ededff1deaf3430eaf8321d0c6b2bd80`）唯一Wolf Attack[0]：起扑严格1<距离<2、预测0.75×目标速度、蓄力0.25、leapTime约0.3、最长5；End实际调用5/Wolf/狼SRB当前速度，不叠BattleStandard/Lute射弹倍率。m_elapsed原生未重置，不改计时或声称每扑固定0.3秒。
+
+346+492 RED_RIDING为ACTIVE且需装备346；另一DOG_AND_WOLF为INACTIVE，Puppy_Wolf空攻击表不计第二来源。减益speed0.5/cooldown1/health0.5/保持比例、Refresh5秒、identifier effect/无Tint，Overhead实引用VFX_Debuff_Status（sprite148 buff_down_icon_001），引用表索引0非空。SackKnight为另一poison4DPS/3.5秒/独立毒图标，不冒称相同Debuff族。
+
+当前核心独立Wolf scope在真实End两调用边捕获，0x30沿既有命中事务，32B伤害或52B含action8真实源GUID；保原目标/Owner重读，目标变为另一敌人则0伤+effect请求，不造Projectile。原资格仅actor/health/本层，不新增dead/Gone/normal/engaged门，host/remote直接伤害归实际slot。直接ACK/统计先于减益，最终current/max走生命通道，避免把100→95→47.5/50中的缩上限计作52.5伤害。初版即时effect-only多造ApplyDamage0，独核纠正后`cf074414`补!nativeWolf，与延期一致；初版接受不能代修后行为验证。
+
+图标以0x80采样实际effect/runtime成对条目及仍存活的Overhead实例，不按通用identifier猜测；客机取真实狼资源，初始按原生Boss/普通布局，后续按hitbox顶点量化或transform跟随，IsGone只隐藏，清位/退休销毁，不ApplyEffect。原生死亡可留下effect条目但销毁图标，正常死亡由既有终态Drop清客户端对象，不能声称死体必发一次零位。
+
+原生End/AIActorDebuffEffect及SetHealthMaximum最小13/0，扩展目标重读、即时/延期重复事务、主机归属59/0，主树独跑通过。目标切换由合成协同回调驱动，证明End重读而非真实死亡回调；血量基础算术、无修饰最大值、动画与行为基类仍为模型，自然Speculator结束/中断及生命下行未验。首最小运行0/1空引用、首扩展55/4异常保留，修后另记；不拿异常当负控。LifeOrb实际ACK链31/0含8个Wolf标志/致死组合，保0x10抑制，不代Wolf生产端验收。
+
+相邻Devolver152/旧爆炸24/Sword31通过，early-send负控120/44；首Devolver缺Wolf常量/Install/Hold的7条CS0103编译失败未执行，补依赖后另记。另一T3code会话#1446/PR1448清理已正常合入候选，集成561源/63PNG/18引用0错59警；其#1447诊断计数器独立进行，后续合并前重新fetch查冲突。独立核心/资源静核接受，完整生命周期与图标suite仍在实现。当前进度：已勾 0/3（本轮 +0），未实机、未用WINDOW，N/T不适用，未部署发行；旧失败/清理BLOCKED保留。
+
 ## #1441 同伴共同选敌输入
 
 基线`a238b8ad`（compat344），当前345/wire255；修复PR #1442已合（`73ddfe75`），#1441按源码口径关闭，实机未验，父总表开放。41开放Issue/1PR/3里程碑、#13正文59评论与#1382正文3评论已核，无重复修复。真实创建链核到24不同prefab，23装TargetPlayerBehavior：普通/协同同伴、四创建入口及Payday处理器归属成立；SimpleTurtle没有该Target，不强造攻击。客机网络敌人不入原生活动表，Target.Update唯一GetActiveEnemies未接副本列表。现只替换该调用边并追加真实BehaviorBase.m_aiActor，本端玩家所属客机同伴复用PlayerReplicaRoomTargets，host/其它owner仍原查询；不硬编码23GUID、不把副本登记回房间。

@@ -4,11 +4,11 @@
 
 [流程复审](level-flow-review-20261121.md)：PR1371/1373/1375已合；鼠锁/Coop/教程缺证，旧FAIL/BLOCKED保，实机未验。
 
-当前[敌人同步复审](enemy-sync-audit-20261122.md)：毒火 #1438及同伴目标 #1441/PR1442已合关，compat345。原生71/0及六负控、相邻97/0、准入312/0与560源编译过，3/3仅离线选敌至寻路请求。接续狼伤害/减益图标、Blue反击；全量未完、实机未验。
+当前[敌人同步复审](enemy-sync-audit-20261122.md)：毒火 #1438/同伴目标 #1441已合关，main345。狼 #1444/PR1445候选346已接入另一会话#1448清理，561源编译过；End事务离线59/0，完整生命周期/图标验证进行中0/3。另一会话负责#1447诊断，避免重叠。Blue反击等仍缺，全量未完、实机未验。
 
 [玩家反馈](player-eight-feedback-audit-20261121.md)八票已PR1356及此前PR合关，compat332；协同箱2/3，549源/836项离线过。丢弃未定因，旧失败/清理BLOCKED保，实机未验。
 
-**v0.336.0已发**：#1408/PR1409，Release15/tag`v0.336.0`；[说明](RELEASE-v0.336.0.md)、[证据](evidence-release336-20261123/verification.md)。实机未验，正式271不变，旧失败/清理BLOCKED保。当前源码compat345，未发行部署。
+**v0.336.0已发**：#1408/PR1409，Release15/tag`v0.336.0`；[说明](RELEASE-v0.336.0.md)、[证据](evidence-release336-20261123/verification.md)。实机未验，正式271不变，旧失败/清理BLOCKED保。候选源码compat346，未发行部署。
 
 接续：[近战复审](melee-audit-20261120.md)两批八票已合关，真实ActorName的Boss倍率反例已PR1338补修再关#1329；65刀圈、539尸体弹、Owner/Agunim仍缺，旧FAIL/清理BLOCKED保。PR1328保。[敌怪三轮](enemy-animation-review-r3-20261120.md)PR1321已合，#1312保2/3；#21/#389暂缓。[敌人同步总审](issue-displacer-image-fade-20261123.md)：#1406淡化已PR1407合、随336发；无实机、清理BLOCKED，全量审查续。
 
