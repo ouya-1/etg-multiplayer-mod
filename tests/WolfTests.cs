@@ -139,6 +139,7 @@ namespace EtgMultiplayer
             Check(pair.client.sent.Count == 1, "native Wolf End sends one combined request");
             Check(pair.replica.healthHaver.calls.Count == 0 && pair.replica.ActiveEffects == 0,
                 "Wolf replica applies neither damage nor debuff");
+            if (pair.client.sent.Count != 1) return;
             byte[] packet = pair.client.sent[0];
             Check(packet.Length == 52 && (packet[6] & 0xFC) == 0x30 && packet[32] == 8,
                 "Wolf packet carries native companion GUID action");
@@ -171,6 +172,7 @@ namespace EtgMultiplayer
             Instance = pair.client;
             attack.EndContinuousUpdate();
             Check(pair.client.sent.Count == 2 && completeBeforeSend, "Wolf split targets flush only after native End resets state");
+            if (pair.client.sent.Count != 2) return;
             byte[] first = pair.client.sent[0], second = pair.client.sent[1];
             Check(first.Length == 32 && BitConverter.ToSingle(first, 16) == 5 && second.Length == 52 && BitConverter.ToSingle(second, 16) == 0,
                 "Wolf target reread emits damage A and effect-only B");
@@ -296,11 +298,116 @@ namespace EtgMultiplayer
             Check(pair.replica.healthHaver.currentHealth == 95 && pair.replica.healthHaver.maximumHealth == 100 && pair.client.enemyHealthStale == 1,
                 "production health delta restores expiry state and rejects stale debuffed snapshot");
         }
-        public static int RunWolfTests()
+        private static void WolfLethalAndZero(bool deferred, bool immune)
+        {
+            Pair pair = Fresh(false);
+            WolfCompanionAttackBehavior attack = WolfAttack(pair);
+            pair.authority.healthHaver.currentHealth = immune ? 100 : 3;
+            pair.authority.healthHaver.spriteAnimator.invulnerable = immune;
+            Instance = pair.client;
+            attack.EndContinuousUpdate();
+            Receive(pair, pair.client.sent[0], deferred);
+            Check(pair.authority.healthHaver.calls.Count == 1 && pair.authority.healthHaver.calls[0].damage == 5,
+                "Wolf native request remains five for zero actual or lethal damage");
+            Check(pair.authority.ActiveEffects == 1 && pair.authority.healthHaver.maximumHealth == 50,
+                "Wolf native debuff call remains eligible after lethal direct damage");
+            Check(pair.authority.healthHaver.currentHealth == (immune ? 50 : 0),
+                "Wolf percentage mutation is distinct from actual direct damage");
+            WolfAck(pair, 0, immune ? 0 : 3, immune ? 100 : 0, 0);
+            if (immune) Check(pair.host.GetRunStats(1).damageDealt == 0 && pair.host.worldUnknownDamage == 0,
+                "Wolf iframe zero damage never credits max-health reduction");
+            else WolfStats(pair.host, 1, 3, 1);
+        }
+        private static void WolfRefreshAndRetry()
+        {
+            Pair pair = Fresh(false);
+            WolfCompanionAttackBehavior attack = WolfAttack(pair);
+            Instance = pair.client; attack.EndContinuousUpdate();
+            byte[] first = pair.client.sent[0];
+            Time.unscaledTime = 0.2f; pair.client.TickCombat(0.2f);
+            Check(pair.client.sent.Count == 2 && pair.client.sent[1].Length == 52 && ReadFreezeHitActions(pair.client.sent[1])[0].target == new Guid(Low),
+                "Wolf reliable timer resends complete debuff action");
+            Receive(pair, pair.client.sent[1], false);
+            RuntimeGameActorEffectData runtime = pair.authority.ActiveData;
+            Instance = pair.host;
+            BraveTime.DeltaTime = 2; pair.authority.TickNativeEffects();
+            Instance = pair.client; attack.EndContinuousUpdate();
+            byte[] second = pair.client.sent[2];
+            Instance = pair.host;
+            pair.host.hostHitBudget = 8;
+            pair.host.HandleEnemyHit(second, new PeerHandle(), pair.peer);
+            Check(ReferenceEquals(runtime, pair.authority.ActiveData) && pair.authority.ActiveData.elapsed == 0 && pair.authority.healthHaver.maximumHealth == 50 && pair.authority.healthHaver.currentHealth == 42.5f,
+                "second Wolf hit refreshes native runtime without halving maximum again");
+            Check(pair.authority.specRigidbody.OnPreMovement.GetInvocationList().Length == 1,
+                "native refresh does not duplicate speed callback");
+            pair.host.HandleEnemyHit(first, new PeerHandle(), pair.peer);
+            pair.host.HandleEnemyHit(second, new PeerHandle(), pair.peer);
+            Check(pair.authority.healthHaver.calls.Count == 2 && pair.authority.healthHaver.currentHealth == 42.5f,
+                "completed first and second Wolf retries never reapply either transaction");
+            WolfStats(pair.host, 1, 10);
+        }
+        private static void WolfFinalizer()
+        {
+            Pair pair = Fresh(false);
+            WolfCompanionAttackBehavior attack = WolfAttack(pair);
+            GameManager.Instance.PrimaryPlayer.synergyQuery = delegate { throw new InvalidOperationException("synthetic synergy failure"); };
+            Instance = pair.client;
+            bool threw = false;
+            try { attack.EndContinuousUpdate(); }
+            catch (InvalidOperationException error) { threw = error.Message == "synthetic synergy failure"; }
+            Check(threw && pair.client.sent.Count == 1 && pair.client.sent[0].Length == 32,
+                "Wolf finalizer flushes captured damage when native End throws before debuff");
+            Check(pair.client.wolfHitScope == null, "Wolf exception finalizer restores previous capture scope");
+            GameManager.Instance.PrimaryPlayer.synergyQuery = null;
+            Receive(pair, pair.client.sent[0], false);
+            Check(pair.authority.healthHaver.currentHealth == 95 && pair.authority.ActiveEffects == 0,
+                "exception transaction contains no invented debuff");
+            Instance = pair.client;
+            attack.EndContinuousUpdate();
+            Check(pair.client.sent.Count == 2 && pair.client.sent[1].Length == 52 && pair.client.wolfHitScope == null,
+                "Wolf capture remains reusable after exception");
+        }
+        private static void WolfEndTargetAndWire()
+        {
+            Pair pair = Fresh(false);
+            WolfCompanionAttackBehavior attack = WolfAttack(pair);
+            GameManager.Instance.PrimaryPlayer.wolfSynergy = false;
+            Instance = pair.client; attack.EndContinuousUpdate();
+            Check(pair.client.sent.Count == 1 && pair.client.sent[0].Length == 32 && IsCompletePacket(pair.client.sent[0]),
+                "Wolf without synergy emits ordinary native five request");
+            Receive(pair, pair.client.sent[0], false);
+            Check(pair.authority.healthHaver.currentHealth == 95 && pair.authority.ActiveEffects == 0,
+                "Wolf without synergy applies no debuff");
+            GameManager.Instance.PrimaryPlayer.wolfSynergy = true;
+            Instance = pair.client; attack.EndContinuousUpdate();
+            byte[] packet = pair.client.sent[1];
+            Check(ReadFreezeHitActions(packet)[0].target == new Guid(Low),
+                "Wolf wire carries actual configured companion GUID");
+            foreach (int size in new[] { 31, 33, 51, 53, 72 })
+            {
+                byte[] malformed = new byte[size]; Array.Copy(packet, malformed, Math.Min(size, packet.Length));
+                Check(!IsCompletePacket(malformed), "Wolf rejects invalid action packet length " + size);
+            }
+            foreach (int offset in new[] { 32, 33, 34, 35 })
+            {
+                byte[] malformed = (byte[])packet.Clone(); malformed[offset] = offset == 32 ? (byte)7 : (byte)1;
+                Check(!IsCompletePacket(malformed), "Wolf rejects foreign action or reserved byte " + offset);
+            }
+            byte[] freezeKind = (byte[])packet.Clone(); freezeKind[6] = 0x2C;
+            Check(!IsCompletePacket(freezeKind), "ordinary status wire rejects Wolf-only action eight");
+            Check(new Version(PluginVersion).Minor == WireProtocol.CompatibilityRevision && WireProtocol.Revision == 255,
+                "Wolf suite uses current plugin compatibility and wire255");
+        }
+        public static int RunWolfTests(string control)
         {
             Harmony harmony = new Harmony("etgm.wolf.native.offline");
             new EtgMultiplayerPlugin().InstallCombatHooks(harmony);
             Case("native Wolf End damage and percent debuff", WolfMinimum);
+            if (control == "missing-hook" || control == "missing-damage-transpiler" || control == "early-send")
+            {
+                Console.WriteLine("WOLF checks=" + checks + " failures=" + failures);
+                return failures == 0 ? 0 : 1;
+            }
             foreach (bool deferred in new[] { false, true })
                 Case("native Wolf target reread " + deferred, delegate { WolfSwitch(deferred); });
             Case("Wolf deferred", delegate { WolfDeferredAndHost(false); });
@@ -308,6 +415,11 @@ namespace EtgMultiplayer
             Case("Wolf native natural completion", delegate { WolfNatural(false); });
             Case("Wolf native interruption", delegate { WolfNatural(true); });
             Case("Wolf lifecycle and health channel", WolfLifecycleAndHealth);
+            foreach (bool deferred in new[] { false, true }) foreach (bool immune in new[] { false, true })
+                Case("Wolf lethal or zero " + deferred + "/" + immune, delegate { WolfLethalAndZero(deferred, immune); });
+            Case("Wolf native refresh and reliable retries", WolfRefreshAndRetry);
+            Case("Wolf exception finalizer", WolfFinalizer);
+            Case("Wolf native no synergy and wire", WolfEndTargetAndWire);
             Console.WriteLine("WOLF checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }
@@ -321,7 +433,7 @@ public static class WolfEntry
             string dependency = Path.Combine(arguments[0], new AssemblyName(request.Name).Name + ".dll");
             return File.Exists(dependency) ? Assembly.LoadFrom(dependency) : null;
         };
-        try { return EtgMultiplayer.EtgMultiplayerPlugin.RunWolfTests(); }
+        try { return EtgMultiplayer.EtgMultiplayerPlugin.RunWolfTests(arguments.Length > 1 ? arguments[1] : "none"); }
         catch (Exception error) { Console.WriteLine("FIXTURE-ERROR " + error); return 2; }
     }
 }
