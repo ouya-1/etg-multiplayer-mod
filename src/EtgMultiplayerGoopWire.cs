@@ -272,11 +272,13 @@ namespace EtgMultiplayer
                     }
                 case MsgGoopChunk:
                     {
+                        if (data.Length < ChunkHeaderSize + ChunkHashSize) return false;
                         GoopChunkWire chunk;
                         List<GoopCellRecord> cells;
                         return ValidateChunk(data, revision, ReadUInt32(data, 6), 0, out chunk, out cells, out error);
                     }
                 case MsgGoopBaselineEnd:
+                    if (data.Length != BaselineEndSize) return false;
                     return ValidateBaselineEnd(data, revision, ReadUInt32(data, 6), ReadUInt32(data, 10), out error);
                 case MsgGoopBaselineApplied:
                     {

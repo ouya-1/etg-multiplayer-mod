@@ -3924,6 +3924,7 @@ namespace EtgMultiplayer
             scratchBossDeathIds.Clear();
             List<int> removeBossDeathIds = scratchBossDeathIds;
             scratchDisplacerImageIds.Clear();
+            scratchPrunedDeadIds.Clear();
             scratchDeaths.Clear();
             List<EnemyDeathDescriptor> deaths = scratchDeaths;
             foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
