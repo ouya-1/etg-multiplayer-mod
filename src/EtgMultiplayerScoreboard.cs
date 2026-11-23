@@ -208,7 +208,6 @@ namespace EtgMultiplayer
         private bool settlementSortDescending;
         private int settlementSelectedSlot = -1;
         private float runStartUnscaled = -1f;
-        private string settlementNamesVersion = "";
         private const int SettlementSortCount = 6;   // slot/伤害/击杀/承伤/倒地/救援
         private readonly string[] settlementTabNames = new string[] { "总览", "首领", "房间", "联机" };
 
@@ -230,7 +229,6 @@ namespace EtgMultiplayer
         //     `DrawTextureWithTexCoords` 画成卡片底、名条底、按钮底，边框与配色随游戏走。
         // 取不到就退回纯色（老布局仍然可用）——绝不因为资源缺失把面板画没了。
         private bool nativeSkinResolved;
-        private GUIStyle nativeTitleStyle, nativeValueStyle, nativeLabelStyle;
         // ---- 原版结算页自己的素材（用户 2026-09-18：自绘面板要"利用原版结算 UI 的素材"）----
         //
         // 之前卡面借的是 `GameUIAtlas` 里的**通用**框（`GenericSlicedFrame` / `item_box_bg_01`），
@@ -386,8 +384,6 @@ namespace EtgMultiplayer
 
         private Texture nativePanelTexture;
         private Rect nativePanelUv = new Rect(0f, 0f, 1f, 1f);
-        private Texture nativeBarTexture;
-        private Rect nativeBarUv = new Rect(0f, 0f, 1f, 1f);
         private Texture nativeItemTexture;
         private Rect nativeItemUv = new Rect(0f, 0f, 1f, 1f);
         private string nativePanelName = "", nativeItemName = "";
@@ -659,7 +655,6 @@ namespace EtgMultiplayer
                 nativeFont = font as dfFont;
                 if (font != null && font.Material != null && font.Material.mainTexture != null)
                 {
-                    nativePanelTexture = nativePanelTexture;   // 字模贴图另行持有
                     nativeFontTexture = font.Material.mainTexture;
                     nativeFontSize = font.FontSize > 0 ? font.FontSize : 16;
                     report += "font=" + font.name + "(" + nativeFontSize + ")";
@@ -852,23 +847,6 @@ namespace EtgMultiplayer
             float drawn = x - area.x;
             if (drawn > 0f) nativeTextDrawn++; else nativeTextFallbacks++;
             return drawn;
-        }
-
-        private static float NativeTextWidth(dfFont font, string text, float scale)
-        {
-            if (font == null || string.IsNullOrEmpty(text)) return 0f;
-            float total = 0f;
-            float lineHeight = font.LineHeight > 0 ? font.LineHeight : font.FontSize;
-            for (int i = 0; i < text.Length; i++)
-            {
-                char c = text[i];
-                if (c == '　') { total += lineHeight * scale * 0.5f; continue; }
-                if (c == ' ') { total += lineHeight * scale * 0.28f; continue; }
-                dfFont.GlyphDefinition glyph = font.GetGlyph(c);
-                if (glyph == null) continue;
-                total += glyph.xadvance * scale;
-            }
-            return total;
         }
 
         private GUIStyle settlementTitleStyle;
@@ -2199,11 +2177,6 @@ namespace EtgMultiplayer
             settlementSortDescending = settlementSort != 0;
         }
 
-        private void SettlementToggleSortDirection()
-        {
-            settlementSortDescending = !settlementSortDescending;
-        }
-
         private void SettlementRestoreSlotOrder()
         {
             settlementSort = 0;
@@ -2232,10 +2205,6 @@ namespace EtgMultiplayer
                 : value.ToString("0.##e+0", CultureInfo.InvariantCulture);
         }
 
-        // 参考图那种"每人一张卡片"的排版（用户 2026-09-18 的需求）。一张卡片里从上到下：
-        // 名条（名字 + 徽章）、六个统计格（两列三行）、道具图标网格、底部资源条。
-        // 没有真实来源的格子留空（不显示 0，也不编数字）。
-        private const float CardWidth = 190f, CardHeight = 336f, CardGap = 10f;
         private long settlementCardsDrawn;
         private string settlementCardReport = "never";
 
@@ -2264,7 +2233,6 @@ namespace EtgMultiplayer
         private long settlementIconNativeRenders;
         private long settlementIconNativeRenderFailures;
         private long settlementIconMaterialNormalizations;
-        private long settlementIconsDrawn, settlementIconsMissing;
 
         private static void DestroySettlementTexture(SettlementIcon icon)
         {
@@ -2289,108 +2257,6 @@ namespace EtgMultiplayer
             settlementIconStage = null;
             settlementIconCamera = null;
             settlementIconDisplayMaterial = null;
-        }
-
-        private string PickupDisplayName(int pickupId)
-        {
-            try
-            {
-                PickupObject source = PickupObjectDatabase.GetById(pickupId);
-                if (source != null)
-                {
-                    string name = source.name;
-                    if (!string.IsNullOrEmpty(name))
-                    {
-                        int clone = name.IndexOf("(Clone)", StringComparison.OrdinalIgnoreCase);
-                        if (clone > 0) name = name.Substring(0, clone);
-                        return name.Length > 7 ? name.Substring(0, 7) : name;
-                    }
-                }
-            }
-            catch (Exception) { }
-            return "ID" + pickupId.ToString(CultureInfo.InvariantCulture);
-        }
-
-        private Rect FitSettlementIcon(Rect cell, SettlementIcon icon)
-        {
-            if (icon == null || icon.aspect <= 0.01f) return cell;
-            float availableWidth = cell.width - 4f;
-            float availableHeight = cell.height - 13f;
-            float width = availableWidth;
-            float height = width / icon.aspect;
-            if (height > availableHeight)
-            {
-                height = availableHeight;
-                width = height * icon.aspect;
-            }
-            return new Rect(cell.x + (cell.width - width) * 0.5f,
-                cell.y + 1f + (availableHeight - height) * 0.5f, width, height);
-        }
-
-        private void DrawPickupIcon(int pickupId, Rect cell)
-        {
-            SettlementIcon icon;
-            // 运行时 Gun/远端 descriptor 是武器的最高优先级；数据库模板只作为被动/主动
-            // 图标或运行时资源缺失时的回退。否则武器会被错误地解析成通用 pistol_small。
-            if (settlementRuntimeWeaponIcons.TryGetValue(pickupId, out icon)
-                && icon != null && icon.texture != null)
-            {
-                // use the captured native gun resource
-            }
-            else if (!settlementIconMissing.Contains(pickupId)
-                && !settlementIcons.TryGetValue(pickupId, out icon))
-            {
-                icon = ResolvePickupIcon(pickupId);
-                settlementIcons[pickupId] = icon;
-                if (icon == null) settlementIconMissing.Add(pickupId);
-            }
-            else settlementIcons.TryGetValue(pickupId, out icon);
-            Color before = GUI.color;
-            // 原版 InitializeDeathPageRight 给每个 tk2dClippedSprite 放进 ScrollItemsPanel；
-            // 格子底对应 GameUIAtlas 的 item_box_bg_01。自绘页直接复用这一张原版底图，
-            // 而不是再造一个黑色矩形。
-            if (nativeItemTexture != null)
-            {
-                GUI.color = Color.white;
-                GUI.DrawTextureWithTexCoords(cell, nativeItemTexture, nativeItemUv, true);
-            }
-            else
-            {
-                GUI.color = icon != null && icon.texture != null
-                    ? new Color(0.16f, 0.13f, 0.14f, 0.96f)
-                    : new Color(0.31f, 0.24f, 0.20f, 0.96f);
-                GUI.DrawTexture(cell, Texture2D.whiteTexture);
-            }
-            GUI.color = before;
-            if (icon == null || icon.texture == null)
-            {
-                settlementIconsMissing++;
-                GUI.Label(cell, PickupDisplayName(pickupId), CardCellStyle(0.72f, new Color(1f, 0.88f, 0.62f)));
-                return;
-            }
-            try
-            {
-                Rect iconRect = FitSettlementIcon(cell, icon);
-                Matrix4x4 oldMatrix = GUI.matrix;
-                Color iconColor = GUI.color;
-                GUI.color = Color.white;
-                if (icon.rotateClockwise) GUIUtility.RotateAroundPivot(-90f, iconRect.center);
-                GUI.DrawTextureWithTexCoords(iconRect, icon.texture, icon.uv, true);
-                GUI.matrix = oldMatrix;
-                GUI.color = iconColor;
-                settlementIconsDrawn++;
-                // 即使图标本身是深色/低对比度，也在底部给出真实装备名；不会再出现“有格子但看不出内容”。
-                GUI.color = new Color(0.04f, 0.03f, 0.04f, 0.78f);
-                GUI.DrawTexture(new Rect(cell.x, cell.y + cell.height - 11f, cell.width, 11f), Texture2D.whiteTexture);
-                GUI.color = before;
-                GUI.Label(new Rect(cell.x + 1f, cell.y + cell.height - 14f,
-                    cell.width - 2f, 14f), PickupDisplayName(pickupId), PickupNameStyle());
-            }
-            catch (Exception)
-            {
-                settlementIconsMissing++;
-                GUI.Label(cell, PickupDisplayName(pickupId), CardCellStyle(0.72f, Color.white));
-            }
         }
 
         private SettlementIcon ResolveRuntimeGunIcon(Gun gun)
@@ -2838,281 +2704,7 @@ namespace EtgMultiplayer
             return table.TryGetValue(row.slot, out stats) ? stats : null;
         }
 
-        // `zoom` 把卡片坐标系（未缩放像素）映射到屏幕：**不使用 `GUI.matrix`**。
-        // 实测 `20260918-154419-467`：矩阵方案下 `DrawTextureWithTexCoords`（逐字画字形用的就是它）
-        // 与矩阵变换叠加后矩形算错——几何（格子、描边、图标，走 `DrawTexture`）缩放正常、
-        // 字形却整个消失：`nativeTextDrawn` 还在涨，屏幕上一个字都没有。
-        // 所以缩放改成显式参数，每个矩形自己乘，两条绘制路径用同一套算术。
-        private void DrawSettlementCard(SettlementViewRow row, float x, float y, float width, float zoom)
-        {
-            // `x`/`y` 是**屏幕绝对坐标**（调用方已经把 origin 算好了），不能再乘 zoom——
-            // 早先这里对 y 也乘了一次，卡片就被整体挪到视口上方去了（实测 `20260918-161039-572`：
-            // 诊断里 `at=273,228 fit=413x176` 明明在框内，截图上卡片却只在顶部一条）。
-            // 乘 zoom 的只有**卡片内部的相对尺寸**。
-            float cardH = CardHeight * zoom;
-            width = width * zoom;
-            Color before = GUI.color;
-            // 卡面：原版结算页的纸张比例与深色边线，底图取不到时也必须保持可读，
-            // 不能退化成黑色方块。原版书页素材仍用于可用时的装饰条，纸面本身用 EtG
-            // 的灰米色与深棕描边重建，保证书没有被打开时四张卡仍然完整可见。
-            GUI.color = new Color(0f, 0f, 0f, 0.55f);
-            GUI.DrawTexture(new Rect(x + 4f * zoom, y + 5f * zoom, width, cardH), Texture2D.whiteTexture);
-            GUI.color = row.slot == mySlot ? new Color(0.93f, 0.86f, 0.66f, 1f)
-                : new Color(0.84f, 0.80f, 0.68f, 1f);
-            GUI.DrawTexture(new Rect(x, y, width, cardH), Texture2D.whiteTexture);
-            // 原版 Ammonomicon 页面作为低透明度纸纹叠层；底色和边框仍由本卡控制，
-            // 这样既能保留 EtG 的书页纹理，又不会像直接拉伸整张页面那样压暗文字和装备。
-            SettlementChromeSprite pageTexture;
-            if (TryChrome(ChromeCardBackground, out pageTexture))
-            {
-                GUI.color = row.slot == mySlot ? new Color(1f, 0.94f, 0.70f, 0.18f)
-                    : new Color(1f, 0.98f, 0.82f, 0.13f);
-                GUI.DrawTextureWithTexCoords(new Rect(x + 2f * zoom, y + 2f * zoom,
-                    width - 4f * zoom, cardH - 4f * zoom), pageTexture.texture, pageTexture.uv, true);
-            }
-            GUI.color = new Color(0.16f, 0.12f, 0.12f, 1f);
-            GUI.DrawTexture(new Rect(x, y, width, 2f * zoom), Texture2D.whiteTexture);
-            GUI.DrawTexture(new Rect(x, y + cardH - 2f * zoom, width, 2f * zoom), Texture2D.whiteTexture);
-            GUI.DrawTexture(new Rect(x, y, 2f * zoom, cardH), Texture2D.whiteTexture);
-            GUI.DrawTexture(new Rect(x + width - 2f * zoom, y, 2f * zoom, cardH), Texture2D.whiteTexture);
-            GUI.color = row.slot == mySlot ? new Color(0.76f, 0.55f, 0.20f, 1f)
-                : new Color(0.32f, 0.30f, 0.28f, 1f);
-            GUI.DrawTexture(new Rect(x + 5f * zoom, y + 5f * zoom, 22f * zoom, 2f * zoom), Texture2D.whiteTexture);
-            GUI.DrawTexture(new Rect(x + 5f * zoom, y + 5f * zoom, 2f * zoom, 22f * zoom), Texture2D.whiteTexture);
-            GUI.DrawTexture(new Rect(x + width - 27f * zoom, y + 5f * zoom, 22f * zoom, 2f * zoom), Texture2D.whiteTexture);
-            GUI.DrawTexture(new Rect(x + width - 7f * zoom, y + 5f * zoom, 2f * zoom, 22f * zoom), Texture2D.whiteTexture);
-            GUI.color = before;
-            // 名条：完整名字在 tooltip 里（长中文名截断的规矩不变）。有原生字模就用原生字形画，
-            // 没有就退回 GUIStyle（老路径仍然可用）。
-            // 角色图（游戏自己的角色 sprite）：画在名条右侧，与参考图的"右上角立绘"同一个位置。
-            // 名条底：原版那两条仿纸带（`Tape Line One/Two`）就是干这个用的。
-            // 名条：黑色纸带是原版角色选择/结算画面的共同语汇；有原版纸带就贴原版，
-            // 取不到时用同样比例的深色丝带，不让名字漂在背景上。
-            SettlementChromeSprite banner;
-            if (TryChrome(ChromeBanner, out banner))
-            {
-                GUI.color = new Color(0.18f, 0.13f, 0.13f, 0.96f);
-                GUI.DrawTextureWithTexCoords(new Rect(x + 6f * zoom, y + 56f * zoom,
-                    width - 12f * zoom, 22f * zoom), banner.texture, banner.uv);
-            }
-            else
-            {
-                GUI.color = new Color(0.10f, 0.075f, 0.09f, 0.98f);
-                GUI.DrawTexture(new Rect(x + 6f * zoom, y + 56f * zoom,
-                    width - 12f * zoom, 22f * zoom), Texture2D.whiteTexture);
-                GUI.color = new Color(0.76f, 0.55f, 0.22f, 0.95f);
-                GUI.DrawTexture(new Rect(x + 12f * zoom, y + 56f * zoom,
-                    width - 24f * zoom, 1f * zoom), Texture2D.whiteTexture);
-            }
-            GUI.color = before;
-            float portraitSize = 78f * zoom;
-            DrawCardPortrait(row, new Rect(x + (width - portraitSize) * 0.5f, y + 3f * zoom,
-                portraitSize, 72f * zoom));
-            Color nameColor = row.slot == mySlot ? new Color(1f, 0.78f, 0.30f) : new Color(0.94f, 0.92f, 0.98f);
-            GUI.Label(new Rect(x + (10f * zoom), y + (77f * zoom), width - (20f * zoom), (18f * zoom)),
-                new GUIContent(row.label, row.tooltip + "（槽 " + row.slot + "）"),
-                CardCellStyle(zoom, nameColor));
-            Color stateColor = new Color(0.26f, 0.22f, 0.22f);
-            PlayerRunStats portraitStats = RowStatsOf(row);
-            string roleLine = portraitStats == null || portraitStats.character == 255
-                ? row.badge
-                : ShortNameOf((byte)portraitStats.character) + "　·　" + row.badge;
-            GUI.Label(new Rect(x + (10f * zoom), y + (97f * zoom), width - (20f * zoom), (18f * zoom)),
-                roleLine, CardCellStyle(zoom, stateColor));
-            // 六个统计项改成 EtG 纸卡里的双列信息栏：只保留细分隔线和文字，不再画六个
-            // 大块深色矩形。这样信息仍然清楚，但卡片不再像一组空方块。
-            float gridTop = y + (116f * zoom);
-            float cellW = (width - 24f * zoom) / 2f;
-            for (int i = 0; i < row.statLabels.Count && i < 6; i++)
-            {
-                float cx = x + (8f * zoom) + (i % 2) * (cellW + (8f * zoom));
-                float cy = gridTop + (i / 2) * (38f * zoom);
-                GUI.color = new Color(0.32f, 0.24f, 0.17f, 0.55f);
-                GUI.DrawTexture(new Rect(cx, cy + 34f * zoom, cellW, 1f * zoom), Texture2D.whiteTexture);
-                GUI.color = before;
-                GUI.Label(new Rect(cx, cy, cellW, 19f * zoom), row.statValues[i],
-                    CardCellStyle(zoom, new Color(0.20f, 0.13f, 0.08f)));
-                GUI.Label(new Rect(cx, cy + 17f * zoom, cellW, 17f * zoom), row.statLabels[i],
-                    CardCellStyle(zoom, new Color(0.40f, 0.30f, 0.20f)));
-            }
-            // 本局装备数据仍保留在冻结记录和协议中，但暂不在卡片上显示；装备图标渲染
-            // 先下线，避免未解决的 atlas/shader 颜色问题影响整张结算卡。
-            // 底部资源条：只有真的有那一份数据时才画（`hasResources` 为假就整条留空）。
-            float footTop = y + cardH - 26f * zoom;
-            if (row.hasResources)
-            {
-                StringBuilder foot = new StringBuilder();
-                if (row.healthLine.Length > 0) foot.Append("生命 ").Append(row.healthLine).Append("　");
-                if (row.armorLine.Length > 0) foot.Append("护甲 ").Append(row.armorLine).Append("　");
-                if (row.keysLine.Length > 0) foot.Append("钥匙 ").Append(row.keysLine).Append("　");
-                if (row.currencyLine.Length > 0) foot.Append("金币 ").Append(row.currencyLine).Append("　");
-                if (row.blanksLine.Length > 0) foot.Append("Blank ").Append(row.blanksLine);
-                string footText = foot.ToString();
-                GUI.Label(new Rect(x + (8f * zoom), footTop, width - (16f * zoom), (20f * zoom)),
-                    footText, CardCellStyle(zoom, new Color(0.86f, 0.84f, 0.74f)));
-            }
-            else
-            {
-                string footText = "参战 " + row.participation;
-                GUI.Label(new Rect(x + (8f * zoom), footTop, width - (16f * zoom), (20f * zoom)),
-                    footText, CardCellStyle(zoom, new Color(0.86f, 0.84f, 0.74f)));
-            }
-        }
-
-        // 卡片排版：四张一排，按比例缩到取景框里（参考图那种"一屏看全"）。
-        // **不渲染到贴图**：这一段跑在 `OnGUI` 里面，中途 `SetRenderTarget` 会打断 IMGUI 自己的
-        // 批处理，这期间所有 `GUI.*` 调用都被丢掉——实测就是"卡片全是空框"（`20260918-142257-639`
-        // 的 960 截图与 `probe=[0/576]` 同时出现，而 `nativeTextDrawn` 还在涨：字形调用发生了、
-        // 像素没落下来）。所以直接画在屏幕上，只是把整体位置与缩放算好。
-        private void DrawSettlementCards(Rect viewport, SettlementViewModel view)
-        {
-            int cards = view.rows.Count;
-            if (cards <= 0) return;
-            float contentW = cards * CardWidth + (cards - 1) * CardGap;
-            float contentH = CardHeight;
-            float scale = Mathf.Min(1f, (viewport.width - 4f) / contentW, (viewport.height - 4f) / contentH);
-            float fitW = contentW * scale, fitH = contentH * scale;
-            float originX = viewport.x + (viewport.width - fitW) * 0.5f;
-            float originY = viewport.y + (viewport.height - fitH) * 0.5f;
-            // **不用 `GUI.matrix`**：改矩阵会让逐字画字形的 `DrawTextureWithTexCoords` 算错矩形，
-            // 几何缩放正常而字整个不见（实测 `20260918-154419-467` 的截图：格子、描边、真实道具
-            // 图标都在，一个汉字都没有）。缩放改成一个显式系数，卡片内部每个矩形自己乘，
-            // 两条绘制路径（`DrawTexture` 与 `DrawTextureWithTexCoords`）用同一套算术。
-            for (int i = 0; i < cards; i++)
-                DrawSettlementCard(view.rows[i], originX + i * (CardWidth + CardGap) * scale,
-                    originY, CardWidth, scale);
-            // 卡片内文字的观感用屏幕像素探针量：名条那一带本应被文字覆盖。
-            // （卡片内不再用逐字字形，所以数 `NativeText` 调用已经没有意义。）
-            cardTextProbe = ProbeScreen(new Rect(originX + 6f * scale, originY + 6f * scale,
-                120f * scale, 24f * scale));
-            // 逐槽位的装备件数：断言读的是某一槽，所以"谁有装备、谁没有"必须一眼看出来。
-            StringBuilder perSlot = new StringBuilder();
-            for (int i = 0; i < view.rows.Count; i++)
-            {
-                if (i > 0) perSlot.Append(',');
-                perSlot.Append(view.rows[i].slot).Append(':').Append(view.rows[i].items.Count);
-            }
-            settlementCardReport = "cards=" + cards + " cw=" + (int)contentW + " vp=" + (int)viewport.width
-                + " box=" + (int)viewport.x + "," + (int)viewport.y + " " + (int)viewport.width + "x"
-                + (int)viewport.height + " at=" + (int)originX + "," + (int)originY
-                + " fit=" + (int)fitW + "x" + (int)fitH
-                + " scale=" + scale.ToString("0.00", CultureInfo.InvariantCulture)
-                + " items=" + view.rows[0].items.Count + " per=[" + perSlot + "] probe=["
-                + ProbeScreen(new Rect(originX + fitW * 0.5f - 14f, originY + 2f, 28f, 28f)) + "]";
-        }
-
-        // 屏幕上"卡片名条"那一带本应被字形覆盖，返回那一小块里非底色的像素数与色值，
-        // 用来分辨"真的画上去了"和"还是一片空"。屏幕像素之后要翻 y（`ReadPixels` 原点在左下）。
-        private static string ProbeScreen(Rect area)
-        {
-            int x = Mathf.Clamp(Mathf.RoundToInt(area.x), 0, Mathf.Max(0, Screen.width - 1));
-            int y = Mathf.Clamp(Mathf.RoundToInt(area.y), 0, Mathf.Max(0, Screen.height - 1));
-            int w = Mathf.Clamp(Mathf.RoundToInt(area.width), 1, Screen.width - x);
-            int h = Mathf.Clamp(Mathf.RoundToInt(area.height), 1, Screen.height - y);
-            Texture2D shot = null;
-            RenderTexture previous = RenderTexture.active;
-            try
-            {
-                shot = new Texture2D(w, h, TextureFormat.RGBA32, false);
-                shot.ReadPixels(new Rect(x, Screen.height - y - h, w, h), 0, 0);
-                shot.Apply(false);
-                int painted = 0, total = 0;
-                Color first = Color.clear;
-                for (int py = 0; py < h; py++)
-                {
-                    for (int px = 0; px < w; px++)
-                    {
-                        Color c = shot.GetPixel(px, py);
-                        total++;
-                        if (c.a > 0.25f && (c.r > 0.45f || c.g > 0.45f || c.b > 0.45f))
-                        {
-                            painted++;
-                            if (painted == 1) first = c;
-                        }
-                    }
-                }
-                return painted + "/" + total + " " + first.r.ToString("0.00", CultureInfo.InvariantCulture)
-                    + "," + first.g.ToString("0.00", CultureInfo.InvariantCulture)
-                    + "," + first.b.ToString("0.00", CultureInfo.InvariantCulture);
-            }
-            catch (Exception) { return "probe-failed"; }
-            finally
-            {
-                RenderTexture.active = previous;
-                if (shot != null) UnityEngine.Object.Destroy(shot);
-            }
-        }
-
-        // 【已停用】用户 2026-09-18 决定：**结算只看游戏自己那本原生结算页**，这张自绘面板不再显示。
-        // 面板的实现（卡片、页签、明细、装备图标）原样保留在这里备查，但绘制入口直接返回——
-        // 保留的原因是两个页面解决的不是同一件事：原生页是全灭时的正式结算（原版字体/底板/
-        // 装备网格/队友切换），这张面板是"作战中随时可查的联机统计"，将来若要恢复成"按一个键
-        // 叫出来的统计页"，改的就是这一个返回。
-        // 注意只停**显示**：结算协议（`Begin/Freeze` 的身份、校验和、逐端确认、冻结表）照旧跑，
-        // 那些事实仍被夹具逐条断言。
-        private void DrawCustomDeathSettlement(SettlementViewModel view)
-        {
-            if (view == null || view.rows.Count == 0) return;
-            float sw = Screen.width;
-            float sh = Screen.height;
-            Color before = GUI.color;
-            // EtG 风格的深色地牢底：不显示暂停前的战斗、准星或弹道，只留下纸牌层。
-            GUI.color = new Color(0.018f, 0.012f, 0.045f, 0.96f);
-            GUI.DrawTexture(new Rect(0f, 0f, sw, sh), Texture2D.whiteTexture);
-            GUI.color = new Color(0.08f, 0.025f, 0.16f, 0.42f);
-            GUI.DrawTexture(new Rect(0f, 0f, sw, sh * 0.20f), Texture2D.whiteTexture);
-            GUI.color = new Color(0.03f, 0.01f, 0.08f, 0.58f);
-            GUI.DrawTexture(new Rect(0f, sh * 0.80f, sw, sh * 0.20f), Texture2D.whiteTexture);
-            GUI.color = before;
-
-            GUI.Label(new Rect(28f, 14f, sw - 56f, 28f), "全员倒地", settlementTitleStyle);
-            GUI.Label(new Rect(30f, 41f, sw - 60f, 18f),
-                "RUN OVER  ·  本局战斗记录", CardCellStyle(1f, new Color(0.66f, 0.59f, 0.74f)));
-            GUI.Label(new Rect(sw - 330f, 18f, 300f, 22f),
-                view.detailLine, CardCellStyle(1f, new Color(0.72f, 0.68f, 0.78f)));
-
-            SettlementChromeSprite banner;
-            if (TryChrome(ChromeBanner, out banner))
-            {
-                GUI.color = new Color(0.72f, 0.54f, 0.23f, 0.70f);
-                GUI.DrawTextureWithTexCoords(new Rect(28f, 61f, sw - 56f, 3f), banner.texture, banner.uv);
-                GUI.color = before;
-            }
-
-            float left = 30f;
-            float top = 72f;
-            float bottom = sh - 52f;
-            float gap = Mathf.Clamp(sw * 0.012f, 7f, 14f);
-            float cardWidth = (sw - 60f - gap * (view.rows.Count - 1)) / view.rows.Count;
-            float cardHeight = Mathf.Max(250f, bottom - top);
-            float zoom = cardHeight / CardHeight;
-            for (int i = 0; i < view.rows.Count; i++)
-            {
-                SettlementViewRow row = view.rows[i];
-                float x = left + i * (cardWidth + gap);
-                DrawSettlementCard(row, x, top, cardWidth / Mathf.Max(0.01f, zoom), zoom);
-                settlementCardsDrawn++;
-                if (row.slot == settlementSelectedSlot)
-                {
-                    GUI.color = new Color(1f, 0.80f, 0.30f, 0.95f);
-                    GUI.DrawTexture(new Rect(x - 2f, top - 2f, cardWidth + 4f, 2f), Texture2D.whiteTexture);
-                    GUI.DrawTexture(new Rect(x - 2f, bottom, cardWidth + 4f, 2f), Texture2D.whiteTexture);
-                    GUI.color = before;
-                }
-            }
-            settlementCardReport = "cards=" + view.rows.Count + " style=etg-paper full-screen"
-                + " size=" + (int)sw + "x" + (int)sh;
-
-            // 主机不显示操作提示；非主机保留结算结束后的状态提示，告诉客户端需要等待房主继续。
-            if (IsClient)
-                GUI.Label(new Rect(30f, sh - 36f, sw - 60f, 22f),
-                    "等待房主继续", CardCellStyle(1f, new Color(0.70f, 0.66f, 0.76f)));
-            if (settlementFinalized && !IsClient
-                && GUI.Button(new Rect(sw - 164f, sh - 40f, 134f, 28f), "重新开局"))
-                RestartToFoyer();
-            GUI.color = before;
-        }
-
+        // 自绘面板已退役，绘制只走 DrawTeamSettlement；数据层仍被夹具断言。
         private void DrawSettlement()
         {
             // 不能只依赖 deathSummaryPage：原生页是异步生成的，而 settlementVisible 可能早一帧

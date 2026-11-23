@@ -2341,10 +2341,6 @@ namespace EtgMultiplayer
             catch (Exception) { }
         }
 
-        private void TickGodModePlaceholder()
-        {
-        }
-
         // ---------- enemy sync methods ----------
 
         // static Harmony hooks (patch targets are static methods)
@@ -7567,7 +7563,7 @@ namespace EtgMultiplayer
                 case ProjectileDescriptorCatalog.MsgTemplateCatalog:
                     {
                         ushort floor;
-                        int part, parts, total, count;
+                        int part, parts, total;
                         uint fingerprint;
                         List<ProjectileDescriptorWire2> entries;
                         ProjectileDescriptorCatalog.CatalogError error;

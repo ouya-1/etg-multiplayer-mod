@@ -50,15 +50,9 @@ namespace EtgMultiplayer
         private long allocProbeNs;
         private static readonly float allocReportIntervalSeconds = ReadAllocReportInterval();
 
-        private long allocSpikeCount, allocSpikeOmitted;
-        private float allocSummaryAt = -100f;
         // 分段毫秒：每次探针记一次时间，用来回答“671 ms 里有多少被探针盖住”。
         private float allocT0, allocTB, allocTC, allocTD, allocTLate, allocTPre, allocTPost, allocTDprev;
         private float allocTPostFirst = -1f, allocTPostLast = -1f;
-        private float allocMaxMs, allocMaxAllocMB;
-        private long allocMaxAlloc;
-        private bool allocUsedProbeOk, allocUsedProbeTried;
-        private long allocUsedA;
 
         private static float ReadAllocReportInterval()
         {
@@ -253,32 +247,6 @@ namespace EtgMultiplayer
             aaWinWorstFrameMs = 0f;
             aaWinWorstHookMs = 0f;
             aaWinWorstCalls = 0;
-        }
-
-        private static string MsOrNa(float ms)
-        {
-            return ms < 0f ? "n/a" : ms.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "ms";
-        }
-
-        // Profiler.GetMonoUsedSizeLong 只在开发版可用；不可用就永久记 n/a，不影响其它路径。
-        private long AllocUsedBytes()
-        {
-            if (allocUsedProbeTried && !allocUsedProbeOk) return -1;
-            allocUsedProbeTried = true;
-            try
-            {
-                long used = (long)UnityEngine.Profiling.Profiler.GetMonoUsedSizeLong();
-                if (used <= 0) { allocUsedProbeOk = false; return -1; }
-                allocUsedProbeOk = true;
-                return used;
-            }
-            catch (Exception) { allocUsedProbeOk = false; return -1; }
-        }
-
-        private static string BucketKb(long bytes)
-        {
-            if (bytes < 0) return "na";
-            return (bytes / 1024.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
         }
 
         private void AllocReport(float now)

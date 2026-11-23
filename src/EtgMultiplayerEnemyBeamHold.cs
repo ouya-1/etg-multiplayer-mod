@@ -47,7 +47,6 @@ namespace EtgMultiplayer
             return (float)Math.Max(0.0, pad);
         }
         // [BEAMHOLD-TAILPAD-END]
-        private const float EnemyBeamHoldHardCapSeconds = 1f;
         private const float EnemyBeamHoldEnrollSeconds = 0.5f;
 
         // Fail-closed escape hatch: unset (default) = module on; "1" = module off.
