@@ -1,0 +1,464 @@
+namespace UnityEngine
+{
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+    }
+
+    public struct IntVector2
+    {
+        public int x, y;
+        public IntVector2(int x, int y) { this.x = x; this.y = y; }
+        public static readonly IntVector2 Zero = new IntVector2(0, 0);
+        public static bool operator ==(IntVector2 left, IntVector2 right) { return left.x == right.x && left.y == right.y; }
+        public static bool operator !=(IntVector2 left, IntVector2 right) { return !(left == right); }
+        public override bool Equals(object value) { return value is IntVector2 && this == (IntVector2)value; }
+        public override int GetHashCode() { return x * 397 ^ y; }
+    }
+
+    public class Transform { public Vector3 position; }
+    public class GameObject { public Transform transform = new Transform(); }
+    public class SpeculativeRigidbody
+    {
+        public IntVector2 ImpartedPixelsToMove;
+        public bool isActiveAndEnabled = true;
+    }
+    public static class Time { public static float unscaledTime; }
+}
+
+namespace EtgMultiplayer
+{
+    public class AIActor
+    {
+        public GameObject gameObject = new GameObject();
+        public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
+        public Transform transform { get { return gameObject.transform; } }
+    }
+
+    public class AIActorDummy : AIActor { }
+    public sealed class EnemyReplica { public bool engaged; }
+
+    public partial class EtgMultiplayerPlugin
+    {
+        private const uint Magic = 0x4D475445;
+        private const byte MsgEnemySpawn = 0x13;
+        private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
+        private readonly Dictionary<int, PendingEnemyPose> pendingEnemyPoses = new Dictionary<int, PendingEnemyPose>();
+        private readonly List<AIActor> pendingEnemySpawnPositions = new List<AIActor>();
+        private readonly List<byte[]> sentPackets = new List<byte[]>();
+        private bool sessionStarted = true;
+        private int hostFloorCounter = 4;
+        private sealed class EnemyState
+        {
+            public string guid;
+            public AIActor actor;
+            public Vector3 prev, net;
+            public uint sampleSeq, positionSeq;
+            public bool hasSampleSeq, hasPositionSeq;
+            public Vector3 publishedPosition;
+            public bool hasPublishedPosition;
+            public int floor;
+            public float lastPacket, lastPoseAt;
+            public long poses;
+            public PositionSampleHistory history = new PositionSampleHistory(0.1f);
+            public bool flip, hittable, visible, gone, inactive, engaged, bodyFrameRewound;
+            public byte clipIndex, frameIndex, shadowSprite;
+            public float clipFps, rootTimeScale = 1f, bodyHeight;
+            public EnemyGunPose gunPose;
+            public bool beamHoldActive, gunHidden, handHidden;
+            public EnemyReplica replica = new EnemyReplica();
+        }
+        private sealed class PendingEnemyPose
+        {
+            public bool beamHoldActive;
+            public Vector3 position;
+            public float receivedAt;
+            public bool flip;
+            public byte clip, frame;
+            public bool hittable, visible, gone, inactive, engaged;
+            public byte shadowSprite = 255;
+            public float height, clipFps, rootTimeScale = 1f;
+            public EnemyGunPose gunPose;
+            public bool gunHidden, handHidden;
+            public uint seq;
+        }
+        private sealed class EnemyGunPose { }
+        private sealed class EnemySample
+        {
+            public uint seq;
+            public float x, y, clipFps, rootTimeScale, height;
+            public bool flip, hittable, visible, gone, inactive, engaged, gunHidden, handHidden, beamHoldActive;
+            public byte clip, frame, shadowSprite;
+            public EnemyGunPose gunPose;
+        }
+
+        private static readonly List<string> failures = new List<string>();
+        private static int checks;
+
+        private void AddCatalogGuid(string guid) { }
+        private AIActor ResolveEnemyResourcePrefab(string guid) { return null; }
+        private string EnemyResourceIdentity(AIActor actor) { return "fixture"; }
+        private float SampleArrivalTime() { return Time.unscaledTime; }
+        private bool BroadcastWorldPacket(byte[] packet) { sentPackets.Add(packet); return true; }
+        private void ApplyEnemyPresence(EnemyState state) { }
+        private void ApplyEnemyVisibility(EnemyState state) { }
+
+        private static void Check(bool condition, string name)
+        {
+            checks++;
+            if (!condition) failures.Add(name);
+        }
+
+        public static int Run()
+        {
+            EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+            string guid = "fixture-enemy";
+            EnemyState state = new EnemyState
+            {
+                guid = guid,
+                actor = new AIActor(),
+                sampleSeq = 17
+            };
+            state.actor.transform.position = new Vector3(3f, 4f, 4f);
+            byte[] definition = plugin.BuildEnemyDefinition(23, state);
+            int positionOffset = 9 + guid.Length;
+            Check(definition.Length == 26 + guid.Length, "spawn definition reserves the optional sequence tail");
+            Check(BitConverter.ToUInt16(definition, 6) == 23, "spawn definition preserves the entity id");
+            Check(BitConverter.ToUInt32(definition, positionOffset + 13) == 17,
+                "spawn definition carries its current entity sample sequence");
+            Check(BitConverter.ToSingle(definition, positionOffset) == 3f
+                && BitConverter.ToSingle(definition, positionOffset + 4) == 4f,
+                "spawn definition retains the native position fields");
+            Check(EtgMultiplayerPlugin.TryReadEnemyDefinitionSampleSequence(definition, positionOffset,
+                out uint sequence) && sequence == 17,
+                "receiver reads the appended sequence");
+            byte[] legacyDefinition = new byte[definition.Length - 4];
+            Array.Copy(definition, legacyDefinition, legacyDefinition.Length);
+            Check(!EtgMultiplayerPlugin.TryReadEnemyDefinitionSampleSequence(legacyDefinition, positionOffset,
+                out sequence),
+                "legacy spawn definition remains valid without the optional sequence");
+
+            AIActor splitChild = new AIActor();
+            splitChild.transform.position = new Vector3(2f, 3f, 3f);
+            EnemyState hostState = new EnemyState
+            {
+                actor = splitChild,
+                guid = guid,
+                floor = 4,
+                net = splitChild.transform.position
+            };
+            plugin.enemyStates.Add(31, hostState);
+            plugin.BuildEnemyDefinition(31, hostState);
+            splitChild.specRigidbody.ImpartedPixelsToMove = new IntVector2(16, 32);
+            plugin.TrackEnemySpawnPosition(splitChild);
+            Check(plugin.sentPackets.Count == 0 && plugin.pendingEnemySpawnPositions.Count == 1,
+                "pending native physics movement defers the correction");
+            plugin.CompletePendingEnemySpawnPositions();
+            Check(plugin.sentPackets.Count == 0 && plugin.pendingEnemySpawnPositions.Count == 1,
+                "unfinished imparted movement remains pending");
+            splitChild.transform.position = new Vector3(44f, 55f, 55f);
+            splitChild.specRigidbody.ImpartedPixelsToMove = IntVector2.Zero;
+            plugin.CompletePendingEnemySpawnPositions();
+            Check(plugin.sentPackets.Count == 1 && plugin.pendingEnemySpawnPositions.Count == 0
+                && hostState.sampleSeq == 1
+                && hostState.net.x == 44f && hostState.net.y == 55f,
+                "physics-completed final position publishes one newer spawn definition");
+            if (plugin.sentPackets.Count == 1)
+            {
+                byte[] correction = plugin.sentPackets[0];
+                int correctionPositionOffset = 9 + correction[8];
+                Check(BitConverter.ToUInt32(correction, correctionPositionOffset + 13) == 1
+                    && BitConverter.ToSingle(correction, correctionPositionOffset) == 44f
+                    && correction.Length == correctionPositionOffset + 17,
+                    "final-position definition carries its incremented position sequence");
+            }
+            plugin.CompletePendingEnemySpawnPositions();
+            plugin.TrackEnemySpawnPosition(splitChild);
+            Check(plugin.sentPackets.Count == 1 && hostState.sampleSeq == 1,
+                "completed and unchanged placement does not send another correction");
+
+            AIActor resendActor = new AIActor();
+            resendActor.transform.position = new Vector3(5f, 6f, 6f);
+            EnemyState resendState = new EnemyState
+            {
+                actor = resendActor,
+                guid = guid,
+                sampleSeq = 49,
+                publishedPosition = new Vector3(1f, 2f, 2f),
+                hasPublishedPosition = true
+            };
+            byte[] movedResend = plugin.BuildEnemyDefinition(50, resendState);
+            byte[] samePositionResend = plugin.BuildEnemyDefinition(50, resendState);
+            int resendPositionOffset = 9 + movedResend[8];
+            Check(BitConverter.ToUInt32(movedResend, resendPositionOffset + 13) == 50
+                && BitConverter.ToUInt32(samePositionResend, resendPositionOffset + 13) == 50,
+                "ordinary definition resends advance only when their position changes");
+
+            Time.unscaledTime = 12f;
+            EnemyState replica = new EnemyState
+            {
+                sampleSeq = 17,
+                hasSampleSeq = true,
+                positionSeq = 17,
+                hasPositionSeq = true,
+                prev = new Vector3(3f, 4f, 4f),
+                net = new Vector3(3f, 4f, 4f)
+            };
+            plugin.ApplyEnemySpawnDefinitionPosition(replica, new Vector3(40f, 50f, 50f), 18);
+            Check(replica.sampleSeq == 17 && replica.positionSeq == 18
+                && replica.net.x == 40f && replica.net.y == 50f,
+                "position correction advances only the replica position watermark");
+            float historyX, historyY, historyVx, historyVy;
+            Check(replica.history.Count == 1
+                && replica.history.TrySampleFromAge(0f, out historyX, out historyY, out historyVx, out historyVy)
+                && historyX == 40f && historyY == 50f,
+                "corrected position enters the real sequence-ordered interpolation history");
+            plugin.ApplyEnemySpawnDefinitionPosition(replica, new Vector3(5f, 6f, 6f), 17);
+            Check(replica.sampleSeq == 17 && replica.positionSeq == 18
+                && replica.net.x == 40f && replica.history.Count == 1,
+                "older duplicate spawn definition cannot roll the replica back");
+            plugin.ApplyEnemySpawnDefinitionPosition(replica, new Vector3(8f, 9f, 9f), 18);
+            Check(replica.net.x == 40f && replica.history.Count == 1,
+                "same-sequence spawn definition is ignored");
+            replica.positionSeq = uint.MaxValue;
+            plugin.ApplyEnemySpawnDefinitionPosition(replica, new Vector3(60f, 70f, 70f), 0);
+            Check(replica.sampleSeq == 17 && replica.positionSeq == 0 && replica.net.x == 60f,
+                "newer spawn position remains ordered across sequence wrap");
+
+            EnemyState crossChannelReplica = new EnemyState
+            {
+                positionSeq = 2,
+                hasPositionSeq = true,
+                prev = new Vector3(20f, 20f, 20f),
+                net = new Vector3(20f, 20f, 20f),
+                lastPacket = 21f
+            };
+            crossChannelReplica.history.Add(20f, 20f, 21f, 2);
+            EnemySample olderPositionSnapshot = new EnemySample
+            {
+                seq = 1,
+                x = 10f,
+                y = 11f,
+                visible = true,
+                hittable = true,
+                flip = true,
+                gone = false,
+                inactive = false,
+                engaged = true,
+                gunHidden = false,
+                handHidden = false,
+                beamHoldActive = false,
+                clip = 2,
+                frame = 3,
+                shadowSprite = 255,
+                clipFps = 12f,
+                rootTimeScale = 1f,
+                height = 0f,
+                gunPose = null
+            };
+            Check(plugin.ApplyEnemySnapSample(crossChannelReplica, olderPositionSnapshot, 22f)
+                && crossChannelReplica.sampleSeq == 1 && crossChannelReplica.positionSeq == 2
+                && crossChannelReplica.net.x == 20f && crossChannelReplica.prev.x == 20f
+                && crossChannelReplica.history.Count == 1 && crossChannelReplica.visible
+                && crossChannelReplica.hittable && crossChannelReplica.flip && crossChannelReplica.engaged,
+                "older cross-channel snapshot updates full state without rolling back corrected position");
+            EnemySample latestSnapshot = new EnemySample
+            {
+                seq = 3,
+                x = 30f,
+                y = 31f,
+                visible = false,
+                hittable = true,
+                flip = false,
+                gone = false,
+                inactive = false,
+                engaged = false,
+                gunHidden = false,
+                handHidden = false,
+                beamHoldActive = false,
+                clip = 2,
+                frame = 4,
+                shadowSprite = 255,
+                clipFps = 12f,
+                rootTimeScale = 1f,
+                height = 0f,
+                gunPose = null
+            };
+            Check(plugin.ApplyEnemySnapSample(crossChannelReplica, latestSnapshot, 23f)
+                && crossChannelReplica.sampleSeq == 3 && crossChannelReplica.positionSeq == 3
+                && crossChannelReplica.net.x == 30f && crossChannelReplica.history.Count == 2
+                && !crossChannelReplica.visible && !crossChannelReplica.engaged,
+                "next newer snapshot advances both state and position watermarks");
+
+            EnemyState resentDefinitionReplica = new EnemyState
+            {
+                sampleSeq = 49,
+                hasSampleSeq = true,
+                positionSeq = 49,
+                hasPositionSeq = true,
+                prev = new Vector3(50f, 51f, 51f),
+                net = new Vector3(50f, 51f, 51f)
+            };
+            plugin.ApplyEnemySpawnDefinitionPosition(resentDefinitionReplica,
+                new Vector3(60f, 61f, 61f), 50);
+            EnemySample sameSequenceSnapshot = new EnemySample
+            {
+                seq = 50,
+                x = 52f,
+                y = 53f,
+                visible = true,
+                hittable = true,
+                flip = false,
+                gone = false,
+                inactive = false,
+                engaged = false,
+                gunHidden = false,
+                handHidden = false,
+                beamHoldActive = false,
+                clip = 1,
+                frame = 2,
+                shadowSprite = 255,
+                clipFps = 10f,
+                rootTimeScale = 1f,
+                height = 0f,
+                gunPose = null
+            };
+            Check(resentDefinitionReplica.sampleSeq == 49
+                && plugin.ApplyEnemySnapSample(resentDefinitionReplica, sameSequenceSnapshot, 24f)
+                && resentDefinitionReplica.sampleSeq == 50 && resentDefinitionReplica.positionSeq == 50
+                && resentDefinitionReplica.net.x == 60f && resentDefinitionReplica.visible,
+                "ordinary definition resend does not suppress its same-sequence full snapshot");
+
+            AIActor snapshotFirstActor = new AIActor();
+            snapshotFirstActor.transform.position = new Vector3(60f, 61f, 61f);
+            EnemyState snapshotFirstHost = new EnemyState
+            {
+                actor = snapshotFirstActor,
+                guid = guid,
+                sampleSeq = 50,
+                publishedPosition = new Vector3(52f, 53f, 53f),
+                hasPublishedPosition = true
+            };
+            byte[] snapshotFirstDefinition = plugin.BuildEnemyDefinition(51, snapshotFirstHost);
+            EnemyState snapshotFirstReplica = new EnemyState
+            {
+                sampleSeq = 49,
+                hasSampleSeq = true,
+                positionSeq = 49,
+                hasPositionSeq = true,
+                net = new Vector3(50f, 51f, 51f)
+            };
+            bool snapshotApplied = plugin.ApplyEnemySnapSample(snapshotFirstReplica, sameSequenceSnapshot, 24f);
+            plugin.ApplyEnemySpawnDefinitionPosition(snapshotFirstReplica,
+                new Vector3(60f, 61f, 61f), 51);
+            int snapshotFirstOffset = 9 + snapshotFirstDefinition[8];
+            Check(BitConverter.ToUInt32(snapshotFirstDefinition, snapshotFirstOffset + 13) == 51
+                && snapshotApplied && snapshotFirstReplica.sampleSeq == 50
+                && snapshotFirstReplica.positionSeq == 51 && snapshotFirstReplica.net.x == 60f,
+                "snapshot-first ordering still finishes at the newer ordinary definition position");
+
+            AIActor pendingActor = new AIActor();
+            pendingActor.transform.position = new Vector3(20f, 20f, 20f);
+            EnemyState pendingReplica = new EnemyState
+            {
+                actor = pendingActor,
+                sampleSeq = 20,
+                hasSampleSeq = true,
+                positionSeq = 20,
+                hasPositionSeq = true,
+                prev = new Vector3(20f, 20f, 20f),
+                net = new Vector3(20f, 20f, 20f)
+            };
+            plugin.pendingEnemyPoses.Add(42, new PendingEnemyPose
+            {
+                beamHoldActive = false,
+                position = new Vector3(19f, 19f, 19f),
+                receivedAt = 13f,
+                flip = false,
+                clip = 0,
+                frame = 0,
+                hittable = false,
+                visible = true,
+                gone = false,
+                inactive = false,
+                engaged = false,
+                shadowSprite = 255,
+                height = 0f,
+                clipFps = 0f,
+                rootTimeScale = 1f,
+                gunPose = null,
+                gunHidden = false,
+                handHidden = false,
+                seq = 19
+            });
+            bool appliedOldPose = plugin.ApplyPendingEnemyPoseAfterSpawn(42, pendingReplica,
+                pendingReplica.actor.gameObject);
+            Check(!appliedOldPose && pendingReplica.sampleSeq == 20 && pendingReplica.net.x == 20f
+                && pendingReplica.actor.transform.position.x == 20f && !plugin.pendingEnemyPoses.ContainsKey(42),
+                "older pending pose cannot override a newer spawn definition");
+
+            plugin.pendingEnemyPoses.Add(42, new PendingEnemyPose
+            {
+                position = new Vector3(21f, 22f, 22f),
+                receivedAt = 14f,
+                seq = 21
+            });
+            bool appliedNewPose = plugin.ApplyPendingEnemyPoseAfterSpawn(42, pendingReplica,
+                pendingReplica.actor.gameObject);
+            Check(appliedNewPose && pendingReplica.sampleSeq == 21 && pendingReplica.positionSeq == 21
+                && pendingReplica.net.x == 21f
+                && pendingReplica.actor.transform.position.x == 21f,
+                "newer pending pose applies after the spawn definition");
+
+            AIActor correctedPendingActor = new AIActor();
+            correctedPendingActor.transform.position = new Vector3(80f, 81f, 81f);
+            EnemyState correctedPendingReplica = new EnemyState
+            {
+                actor = correctedPendingActor,
+                positionSeq = 22,
+                hasPositionSeq = true,
+                prev = correctedPendingActor.transform.position,
+                net = correctedPendingActor.transform.position
+            };
+            correctedPendingReplica.history.Add(80f, 81f, 16f, 22);
+            plugin.pendingEnemyPoses.Add(44, new PendingEnemyPose
+            {
+                position = new Vector3(19f, 20f, 20f),
+                receivedAt = 15f,
+                visible = true,
+                hittable = true,
+                seq = 21
+            });
+            bool appliedOldFields = plugin.ApplyPendingEnemyPoseAfterSpawn(44, correctedPendingReplica,
+                correctedPendingReplica.actor.gameObject);
+            Check(appliedOldFields && correctedPendingReplica.sampleSeq == 21
+                && correctedPendingReplica.positionSeq == 22 && correctedPendingReplica.net.x == 80f
+                && correctedPendingReplica.actor.transform.position.x == 80f
+                && correctedPendingReplica.visible && correctedPendingReplica.hittable
+                && correctedPendingReplica.history.Count == 1,
+                "older pending snapshot fields apply without undoing a newer correction position");
+
+            EnemyState legacyReplica = new EnemyState { actor = new AIActor() };
+            plugin.pendingEnemyPoses.Add(43, new PendingEnemyPose
+            {
+                position = new Vector3(17f, 18f, 18f),
+                receivedAt = 15f,
+                seq = 17
+            });
+            bool appliedLegacyPendingPose = plugin.ApplyPendingEnemyPoseAfterSpawn(43, legacyReplica,
+                legacyReplica.actor.gameObject);
+            Check(appliedLegacyPendingPose && legacyReplica.sampleSeq == 17
+                && legacyReplica.actor.transform.position.x == 17f,
+                "legacy spawn definitions without sequence retain pending-pose behavior");
+
+            if (failures.Count != 0)
+            {
+                Console.Error.WriteLine("FAIL " + string.Join("; ", failures.ToArray()));
+                return 1;
+            }
+            Console.WriteLine("PASS enemy spawn position: " + checks + " checks");
+            return 0;
+        }
+    }
+}
