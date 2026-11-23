@@ -1,18 +1,44 @@
+#requires -Version 7.0
+param(
+    [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'),
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [switch]$PositiveOnly
+)
 $ErrorActionPreference = 'Stop'
-if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
-$project = Split-Path -Parent $PSScriptRoot
-$run = Join-Path $project ('build\companion-admission-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
-$inputs = Join-Path $run 'inputs'
-$null = New-Item -ItemType Directory -Path $inputs -Force
-$paths = @('src\EtgMultiplayerCompanionAdmission.cs', 'src\EtgMultiplayerTombstoneLedger.cs',
-    'src\EtgMultiplayerMod.cs', 'src\EtgMultiplayerWorld.cs', 'tests\NativeCompanionAdmissionTests.cs',
-    'tests\test_companion_admission.ps1') | ForEach-Object { Join-Path $project $_ }
-$manifest = foreach ($path in $paths) {
-    $snapshot = Join-Path $inputs (Split-Path -Leaf $path)
-    Copy-Item -LiteralPath $path -Destination $snapshot
-    [pscustomobject]@{ source=$path; snapshot=$snapshot; sha256=(Get-FileHash -LiteralPath $snapshot).Hash }
+$PSNativeCommandUseErrorActionPreference = $false
+$sourceRoot = (Resolve-Path -LiteralPath $SourceDirectory).Path
+$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+if (-not [IO.Path]::IsPathFullyQualified($OutputDirectory)) { throw 'OutputDirectory must be absolute.' }
+$run = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
+if ([IO.Path]::GetDirectoryName($run) -ine $tempRoot -or (Test-Path -LiteralPath $run)) {
+    throw 'OutputDirectory must be a fresh direct TEMP child.'
 }
-$manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'source-manifest.json') -Encoding utf8
+function Assert-PlainAncestors {
+    $ancestor = [IO.DirectoryInfo]::new($run)
+    while ($null -ne $ancestor) {
+        if ($ancestor.Exists -and ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Reparse output ancestor: $($ancestor.FullName)"
+        }
+        $ancestor = $ancestor.Parent
+    }
+}
+Assert-PlainAncestors
+$null = New-Item -ItemType Directory -Path $run
+$owner = (Get-Acl -LiteralPath $run).GetOwner([Security.Principal.SecurityIdentifier]).Value
+$owned = [Collections.Generic.List[string]]::new()
+$result = [ordered]@{
+    status = 'INCOMPLETE'; sourceDirectory = $sourceRoot; outputDirectory = $run
+    positiveOnly = [bool]$PositiveOnly; nativeUnityExecution = $false; window = 'NOT_USED'
+    boundary = 'Actual CompanionAdmission and TombstoneLedger plus extracted product removal, repair and admission wiring, using existing NativeCompanionAdmissionTests assertions. Unity objects, Instantiate/OnEnable scheduling, Harmony installation/IL inputs and presentation dependencies are CLR models. No installed game assembly, native creation method execution, companion targeting or pixels.'
+    runs = @(); mutations = @(); wiringChecks = 0; cleanup = 'NOT_RUN'
+}
+Write-Output "COMPANION_ADMISSION_OUTPUT=$run"
+function Generated([string]$name, [string]$text) {
+    $path = Join-Path $run $name
+    $owned.Add($path)
+    [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false))
+    return $path
+}
 function Read-Method([string]$text, [string]$signature) {
     $start = $text.IndexOf($signature, [StringComparison]::Ordinal)
     if ($start -lt 0 -or $text.IndexOf($signature, $start + 1, [StringComparison]::Ordinal) -ge 0) { throw "Missing or ambiguous method: $signature" }
@@ -26,9 +52,12 @@ function Read-Method([string]$text, [string]$signature) {
     if ($depth -ne 0) { throw "Unbalanced method: $signature" }
     $text.Substring($start, $end - $start)
 }
-$main = [IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerMod.cs'))
-$world = [IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerWorld.cs'))
-$source = [IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerCompanionAdmission.cs'))
+$failed = $false
+try {
+$main = [IO.File]::ReadAllText((Join-Path $sourceRoot 'EtgMultiplayerMod.cs'))
+$world = [IO.File]::ReadAllText((Join-Path $sourceRoot 'EtgMultiplayerWorld.cs'))
+$productPath = Join-Path $sourceRoot 'EtgMultiplayerCompanionAdmission.cs'
+$source = [IO.File]::ReadAllText($productPath)
 $methods = @(
     (Read-Method $main 'private void HandleEnemyRemove(byte[] data)'),
     (Read-Method $main 'private void SilentRetireCompanionReplica(int id, EnemyState st, bool hadState)'),
@@ -50,22 +79,31 @@ private void AdmissionGuard(AIActor actor) { $($guard.Value) admitted.Add(actor)
 private void ResetAdmission() { $($reset.Value) }
 } }
 "@
-[IO.File]::WriteAllText((Join-Path $inputs 'Wiring.generated.cs'), $generated)
+$wiringPath = Generated 'Wiring.generated.cs' $generated
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 function Invoke-Suite([string]$name, [string]$product, [string]$wiring) {
     $exe = Join-Path $run "$name.exe"
-    & $compiler -nologo -utf8output -codepage:65001 -langversion:5 "-out:$exe" $product $wiring `
-        (Join-Path $inputs 'EtgMultiplayerTombstoneLedger.cs') (Join-Path $inputs 'NativeCompanionAdmissionTests.cs') 2>&1 |
+    $owned.Add($exe)
+    $record = [ordered]@{ name=$name; compileExit=$null; testExit=$null; checks=0; failures=0; completed=$false }
+    $result.runs += $record
+    & $compiler -nologo -noconfig -r:System.dll -r:System.Core.dll -utf8output -codepage:65001 -langversion:5 "-out:$exe" $product $wiring `
+        (Join-Path $sourceRoot 'EtgMultiplayerTombstoneLedger.cs') (Join-Path $PSScriptRoot 'NativeCompanionAdmissionTests.cs') 2>&1 |
         Set-Content -LiteralPath (Join-Path $run "$name-compile.log") -Encoding utf8
-    if ($LASTEXITCODE -ne 0) { throw "Compilation failed, not a caught mutation: $name ($run)" }
+    $record.compileExit = $LASTEXITCODE
+    if ($record.compileExit -ne 0) { throw "Compilation failed, not a caught mutation: $name ($run)" }
     $output = @(& $exe 2>&1 | ForEach-Object { "$_" })
     $exit = $LASTEXITCODE
+    $record.testExit = $exit
     $output | Set-Content -LiteralPath (Join-Path $run "$name.log") -Encoding utf8
-    if (@($output | Where-Object { $_ -match '^Native companion admission: \d+ checks, \d+ failures\.$' }).Count -ne 1 `
+    $summary = @($output | Where-Object { $_ -match '^Native companion admission: \d+ checks, \d+ failures\.$' })
+    if ($summary.Count -ne 1 `
         -or @($output | Where-Object { $_ -match '^UNEXPECTED ' }).Count -gt 0) { throw "Suite did not complete normally: $name ($run)" }
+    $null = $summary[0] -match 'admission: (\d+) checks, (\d+) failures'
+    $record.checks = [int]$Matches[1]; $record.failures = [int]$Matches[2]; $record.completed = $true
+    Write-Host "$name checks=$($record.checks) failures=$($record.failures)"
     [pscustomobject]@{exit=$exit; output=$output}
 }
-$baseline = Invoke-Suite baseline (Join-Path $inputs 'EtgMultiplayerCompanionAdmission.cs') (Join-Path $inputs 'Wiring.generated.cs')
+$baseline = Invoke-Suite baseline $productPath $wiringPath
 $baseline.output | Write-Output
 if ($baseline.exit -ne 0) { throw "Companion baseline failed: $run" }
 $mutations = @(
@@ -92,17 +130,19 @@ $mutations = @(
     @{Name='receiver-no-burial'; Wiring=$true; Before='BuryEnemyId(id);'; After=''; Expected='receiver buries id and clears rebuild queues'},
     @{Name='reset-retains-ids'; Wiring=$true; Before='silentRetiredEnemyIds.Clear();'; After=''; Expected='floor reset clears silent ledger'}
 )
+if (!$PositiveOnly) {
 $negative = foreach ($mutation in $mutations) {
     $text = if ($mutation.Wiring) { $generated } else { $source }
     if ([regex]::Matches($text, [regex]::Escape($mutation.Before)).Count -ne 1) { throw "Mutation anchor: $($mutation.Name)" }
-    $path = Join-Path $run "$($mutation.Name).cs"
-    [IO.File]::WriteAllText($path, $text.Replace($mutation.Before, $mutation.After))
-    $product = if ($mutation.Wiring) { Join-Path $inputs 'EtgMultiplayerCompanionAdmission.cs' } else { $path }
-    $wiring = if ($mutation.Wiring) { $path } else { Join-Path $inputs 'Wiring.generated.cs' }
-    $result = Invoke-Suite $mutation.Name $product $wiring
-    if ($result.exit -eq 0 -or -not ($result.output -contains "FAIL $($mutation.Expected)")) { throw "Mutation not caught: $($mutation.Name)" }
+    $path = Generated "$($mutation.Name).cs" ($text.Replace($mutation.Before, $mutation.After))
+    $product = if ($mutation.Wiring) { $productPath } else { $path }
+    $wiring = if ($mutation.Wiring) { $path } else { $wiringPath }
+    $suiteResult = Invoke-Suite $mutation.Name $product $wiring
+    if ($suiteResult.exit -eq 0 -or -not ($suiteResult.output -contains "FAIL $($mutation.Expected)")) { throw "Mutation not caught: $($mutation.Name)" }
     Write-Host "MUTATION-REJECTED $($mutation.Name)"
     [pscustomobject]@{name=$mutation.Name; compiled=$true; completed=$true; expected=$mutation.Expected; caught=$true}
+}
+    $result.mutations = @($negative)
 }
 $snap = Read-Method $main 'private void BroadcastEnemySnap()'
 $enable = Read-Method $main 'internal void OnEnemyEnabled(AIActor actor)'
@@ -115,8 +155,40 @@ $wiringChecks = @(
     $snap.Contains('BuildEnemyRemovalPacket(removeIds, start, count, removeBossDeathIds,')
 )
 if ($wiringChecks -contains $false) { throw "Companion wiring failure: $run [$wiringChecks]" }
-[pscustomobject]@{result='PASS'; nativeUnityExecution=$false;
-    checks=[int]([regex]::Match(($baseline.output -join "`n"), 'admission: (\d+) checks').Groups[1].Value);
-    mutations=@($negative); wiringChecks=$wiringChecks.Count; sourceManifest=(Join-Path $run 'source-manifest.json')} |
-    ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8
-Write-Output "COMPANION-ADMISSION-PASS $run"
+$result.wiringChecks = $wiringChecks.Count
+$result.status = if ($PositiveOnly) { 'PASS_POSITIVE_ONLY' } else { 'PASS_OFFLINE_ONLY' }
+} catch {
+    $failed = $true; $result.status = 'FAILED'; $result.error = $_.Exception.Message
+} finally {
+    $canWrite = $false
+    try {
+        if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($run)) -ine $tempRoot) { throw 'Cleanup escaped TEMP child.' }
+        Assert-PlainAncestors
+        if ((Get-Acl -LiteralPath $run).GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $owner) { throw 'Output owner changed.' }
+        $canWrite = $true
+        $live = @(Get-CimInstance Win32_Process | Where-Object {
+            $process = $_
+            $uses = $process.ExecutablePath -and $process.ExecutablePath.StartsWith($run + '\', [StringComparison]::OrdinalIgnoreCase)
+            if (!$uses -and $process.CommandLine) {
+                foreach ($path in $owned) { if ($process.CommandLine.IndexOf($path, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $uses = $true; break } }
+            }
+            $process.ProcessId -ne $PID -and $uses
+        })
+        if ($live.Count) { throw 'Live process consumes generated inputs.' }
+        foreach ($path in $owned) {
+            $absolute = [IO.Path]::GetFullPath($path)
+            if ([IO.Path]::GetDirectoryName($absolute) -ine $run) { throw 'Scratch outside output.' }
+            if (!(Test-Path -LiteralPath $absolute)) { continue }
+            $item = Get-Item -LiteralPath $absolute -Force
+            if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Scratch changed kind.' }
+            if ((Get-Acl -LiteralPath $absolute).GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $owner) { throw 'Scratch owner changed.' }
+        }
+        foreach ($path in $owned) {
+            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
+        }
+        $result.cleanup = 'REMOVED_OWNED_SOURCES_AND_EXECUTABLES; RETAINED_LOGS_RESULT'
+    } catch { $failed = $true; $result.cleanup = 'BLOCKED: ' + $_.Exception.Message }
+    if ($canWrite) { $result | ConvertTo-Json -Depth 7 | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8 }
+    $result | ConvertTo-Json -Depth 7
+}
+if ($failed) { throw 'Companion admission execution or cleanup failed; inspect retained result/logs.' }
