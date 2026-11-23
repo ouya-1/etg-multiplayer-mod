@@ -287,6 +287,25 @@ namespace EtgMultiplayer
                 "valid teammate samples remain accepted while the local presentation clock is paused");
             Check(shot.clock.DisplayTime == pausedDisplayTime,
                 "receiving teammate samples does not advance the paused presentation clock");
+            p.TickTeammateShots(0f);
+            Vector3 frozenPosition = shot.visual.transform.position;
+            bool stayedFrozen = true;
+            for (uint sequence = 3; sequence <= 18; sequence++)
+            {
+                Time.unscaledTime = 10.4f + (sequence - 2) * .05f;
+                accepted &= p.Receive(sequence, 10350 + (sequence - 2) * 50, sequence * .5f);
+                p.TickTeammateShots(0f);
+                Vector3 position = shot.visual.transform.position;
+                stayedFrozen &= Near(position.x, frozenPosition.x)
+                    && Near(position.y, frozenPosition.y) && Near(position.z, frozenPosition.z);
+            }
+            Check(accepted && shot.frame.sequence == 18 && shot.motion.Count == 8,
+                "paused receive continues through a full history rollover");
+            Check(stayedFrozen && shot.clock.DisplayTime == pausedDisplayTime,
+                "paused rendering stays at the displayed point after history eviction");
+            p.Render(Time.unscaledTime + Dt);
+            Check(shot.visual.transform.position.x > frozenPosition.x,
+                "teammate motion resumes after local hit-stop");
         }
 
         private static void StreamEndChecks(EtgMultiplayerPlugin p, EtgMultiplayerPlugin ended)

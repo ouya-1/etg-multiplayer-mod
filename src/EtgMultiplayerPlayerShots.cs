@@ -1188,7 +1188,11 @@ namespace EtgMultiplayer
             tk2dSprite sprite = shot.visual;
             float x, y, z;
             Vector3 displayed;
-            if (!SourceClock.Legacy && shot.motion.Count > 0)
+            if (!SourceClock.Legacy && BraveTime.DeltaTime <= 0f)
+            {
+                displayed = sprite.transform.position;
+            }
+            else if (!SourceClock.Legacy && shot.motion.Count > 0)
             {
                 // #246 共享取样合同（与 0x30 同一套）：表现钟按 BraveTime.DeltaTime 推进（本地 hit-stop
                 // 停钟）；历史内插值、≤120ms 有界外推、超限 HOLD；最后走单帧回正限速（0x77 无重定位位）。
