@@ -114,6 +114,12 @@ namespace EtgMultiplayer
         private long masteryTokensCounted;   // V-3b：个人 Master Round 记入 run 记录的次数
         private float pickupDiagAt;
         private readonly Dictionary<int, PickupOutcome> pickupOutcomes = new Dictionary<int, PickupOutcome>();
+        // `pickupOutcomes` 每局只增不减（判重 + ACK 记账），而重发循环原先每帧遍历全表；
+        // 深局里拾取数直接变成每帧固定开销。改成游标轮转：每帧只扫一段（上限
+        // `PickupOutcomeSweepPerTick`），下一个 `nextSend` 到点的条目最多晚
+        // `count/上限` 帧 ≈ 数十毫秒被扫到，远小于 0.35 s 的重发间隔。
+        private const int PickupOutcomeSweepPerTick = 64;
+        private int pickupOutcomeCursor;
         // `TickSharedPickups` retires entries of both drop maps on every frame, so
         // the two snapshots are reused instead of copying the maps each tick.
         private readonly List<KeyValuePair<int, LocalDrop>> scratchLocalDropSnapshot =
@@ -1413,14 +1419,25 @@ namespace EtgMultiplayer
                     PublishPickupDefinition(entry);
                 }
             }
-            foreach (PickupOutcome outcome in pickupOutcomes.Values)
+            if (pickupOutcomes.Count > 0)
             {
-                if (Time.unscaledTime < outcome.nextSend) continue;
-                outcome.nextSend = Time.unscaledTime + PickupRetryInterval;
-                foreach (Peer peer in peers.Values)
-                    if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout
-                        && !outcome.acknowledged.Contains(peer.participantId))
-                        SendPickupOutcomePacket(outcome.packet, peer);
+                // 轮转而不是每次全表：游标每帧前进一段，`nextSend` 到点的条目仍会被扫到。
+                int count = pickupOutcomes.Count;
+                int start = pickupOutcomeCursor % count;
+                int end = Math.Min(count, start + PickupOutcomeSweepPerTick);
+                int index = 0;
+                foreach (PickupOutcome outcome in pickupOutcomes.Values)
+                {
+                    if (index >= end) break;
+                    if (index++ < start) continue;
+                    if (Time.unscaledTime < outcome.nextSend) continue;
+                    outcome.nextSend = Time.unscaledTime + PickupRetryInterval;
+                    foreach (Peer peer in peers.Values)
+                        if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout
+                            && !outcome.acknowledged.Contains(peer.participantId))
+                            SendPickupOutcomePacket(outcome.packet, peer);
+                }
+                pickupOutcomeCursor = end % count;
             }
         }
 
@@ -1478,6 +1495,7 @@ namespace EtgMultiplayer
             pickupDefinitionsLogged.Clear();
             pickupSpawnFailuresLogged.Clear();
             pickupSpawnCursor = 0;
+            pickupOutcomeCursor = 0;
             publishedPickupIds.Clear();
             shareKeyConsumed = false;
             pickupSnapshotTimer = 0f;
