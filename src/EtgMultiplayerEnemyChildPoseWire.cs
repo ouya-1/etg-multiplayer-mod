@@ -30,7 +30,7 @@ namespace EtgMultiplayer
     //   记录 24 字节（按字段表逐项相加）：
     //     id u16 @0..1 | childHash u32 @2..5 | clipHash u32 @6..9
     //     | frame u16 @10..11 | localX i16 @12..13 | localY i16 @14..15
-    //     | seq u32 @16..19 | flags u8 @20（bit0 visible、bit1 enabled）| pad u8 @21 | clipFps u16 @22..23（×100，0=未提供）
+    //     | seq u32 @16..19 | flags u8 @20（bit0 visible、bit1 enabled）| pad u8 @21 | clipFps u16 @22..23（×1000，0=未提供）
     //
     // 键是**实例级的线上 id**（客机复制体 `EtgmEnemy_<id>` 名字里的数字），不是 guid：
     // guid 是 prefab/类型级共享值，一具敌人一条记录。childHash 是子名 "vfx"/"spark" 的
@@ -63,10 +63,11 @@ namespace EtgMultiplayer
         public const int SeqOffset = 16;
         public const int FlagsOffset = 20;
         public const int PadOffset = 21;
-        // 记录原来的 2 字节保留位改为 **ClipFps ×100 的 u16**（0 = 未提供，接收端保持 clip 自带 fps）。
+        // 记录原来的 2 字节保留位改为 **ClipFps ×1000 的 u16**（0 = 未提供，接收端保持 clip 自带 fps；
+        // 最小非零刻度 0.001 fps 精确覆盖原生冻结速率，上限 65.535 fps 覆盖敌人子动画正常与 Turbo 唤醒倍率）。
         // 长度与偏移表不变（仍是 24B），只是这 2 字节从"必须为 0"变成有值。
         public const int ClipFpsOffset = 22;
-        public const float ClipFpsUnits = 100f;
+        public const float ClipFpsUnits = 1000f;
 
         // 本类不引用 UnityEngine：量化用纯数学，NaN/Inf/负值一律当作"不提供"。
         private static ushort QuantizeClipFps(float value)

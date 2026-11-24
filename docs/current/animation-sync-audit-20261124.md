@@ -23,7 +23,7 @@
 | 8 | `EtgMultiplayerBossActorVisuals.cs` `TickBossActorVisuals` | 宿主每帧遍历全部 `enemyStates`，每具都做 `GetComponent<BroController>()`，且发生在 `nextSendAt` 早退之前；绝大多数实体不是 Bro 一族。改为按 actor 引用缓存 | 低效 |
 | 9 | `EtgMultiplayerDragunIntroVisual.cs` `Apply` | 每次收到一帧就新建两个长度 `MaxParts(255)` 的数组与一个 `HashSet`。改为按帧长增长一次复用、进入时整段重置 | 低效 |
 | 10 | `EtgMultiplayerGunChildPresentation.cs` `TickRemoteGunChildPresentation` | 每绘制帧都 `GunTemplateFor`（`GetById` + `GetSprite`）加 `RemoteGunChildKindFor` 三次 `GetComponent`；模板来自静态数据库、种类不随帧变化。改为按 `gunId` 缓存 | 低效 |
-| 11 | `EtgMultiplayerEnemyChildPose(.Wire).cs` 0xC6 | 原生 `AIAnimator` 按 `m_fpsScale` 把冻结/奶酪减速乘进 `spriteAnimator.ClipFps`（`decompiled/AIAnimator.cs:284-289`、`GameActorFreezeEffect.cs:196-204`、`GameActorCheeseEffect.cs:212-219`），而记录只有 clip/frame ⇒ 客机永远按 clip 自带 fps 播。把 @22..23 的"必须为 0"保留 u16 改为 `clipFps×100`（0=未提供），长度/偏移/opcode 不变 | 坏掉（冻结下动画速率不同步） |
+| 11 | `EtgMultiplayerEnemyChildPose(.Wire).cs` 0xC6 | 原生 `AIAnimator` 按 `m_fpsScale` 把冻结/奶酪减速乘进 `spriteAnimator.ClipFps`（`decompiled/AIAnimator.cs:284-289`、`GameActorFreezeEffect.cs:196-204`、`GameActorCheeseEffect.cs:212-219`），而记录只有 clip/frame ⇒ 客机永远按 clip 自带 fps 播。把 @22..23 的"必须为 0"保留 u16 改为 `clipFps×1000`（0=未提供，最小非零刻度 0.001 fps 精确覆盖冻结速率，上限 65.535 fps），长度/偏移/opcode 不变 | 坏掉（冻结下动画速率不同步） |
 | 12 | `EtgMultiplayerPickups.cs` 撤回遍历 | `RemovePendingRetract`（每条 0x53 移除广播）与 `TickPendingDropRetracts`（每帧）每次新建整表 List 拷贝 | 低效 |
 | 13 | `EtgMultiplayerPickups.cs:1406` `pickupOutcomes` 重发 | 该表每局只增不减（判重 + ACK 记账），重发循环却每帧整表遍历，并逐条再扫 `peers` ⇒ 深局里拾取数直接变成每帧固定开销。改为游标轮转（每帧最多 64 条） | 低效 |
 

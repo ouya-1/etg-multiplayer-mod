@@ -339,13 +339,14 @@ namespace EtgMultiplayer
             actor.transform.children[EnemyChildPoseWire.SparkPath] = new UnityEngine.Transform { component = new UnityEngine.MonoBehaviour() };
             return actor;
         }
-        private static void ReceivePose(EtgMultiplayerPlugin p, ushort id, uint seq, ushort frame, string clip)
+        private static void ReceivePose(EtgMultiplayerPlugin p, ushort id, uint seq, ushort frame, string clip, float clipFps = 0f)
         {
             EnemyChildPoseWire.Record record = new EnemyChildPoseWire.Record();
             record.id = id; record.seq = seq; record.frame = frame;
             record.childHash = EnemyChildPoseWire.HashText(EnemyChildPoseWire.VfxPath);
             record.clipHash = EnemyChildPoseWire.HashText(clip);
             record.flags = EnemyChildPoseWire.FlagVisible | EnemyChildPoseWire.FlagEnabled;
+            record.clipFps = clipFps;
             byte[] packet = EnemyChildPoseWire.Build(ProtocolRevision, new[] { record }, 0, 1);
             Check(packet != null, "pose fixture wire build");
             p.HandleEnemyChildPose(packet);
@@ -412,6 +413,9 @@ namespace EtgMultiplayer
             animator.ClipFps = -1f;
             Check(fallbackZero == animator.CurrentClip.fps && animator.ClipFps == animator.CurrentClip.fps,
                 "Dynamite ClipFps falls back to clip.fps when <= 0");
+            ReceivePose(p, 82, 5, 8, "loop", 0.001f);
+            Check(Math.Abs(animator.ClipFps - 0.001f) < 0.00001f,
+                "Dynamite 0xC6 freeze clipFps 0.001 reaches replica animator accurately");
         }
         private static void AppliedDiagnostics()
         {

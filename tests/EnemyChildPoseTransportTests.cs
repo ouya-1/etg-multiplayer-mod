@@ -136,14 +136,13 @@ public static class EnemyChildPoseTransportTests
         }
         byte[] badPad = (byte[])packet.Clone(); badPad[8 + EnemyChildPoseWire.PadOffset] = 1;
         Check(!EnemyChildPoseWire.Validate(badPad, Revision), "record pad rejected");
-        // @22..23 不再是"必须为 0"的保留位，而是量化后的 clipFps（0 = 未提供）。
+        // @22..23 不再是"必须为 0"的保留位，而是量化后的 clipFps（×1000，0 = 未提供）。
         byte[] fpsPacket = (byte[])packet.Clone();
-        fpsPacket[8 + EnemyChildPoseWire.ClipFpsOffset] = 100;
-        fpsPacket[8 + EnemyChildPoseWire.ClipFpsOffset + 1] = 0;
+        Array.Copy(BitConverter.GetBytes((ushort)1000), 0, fpsPacket, 8 + EnemyChildPoseWire.ClipFpsOffset, 2);
         EnemyChildPoseWire.Record fpsRead = new EnemyChildPoseWire.Record();
         Check(EnemyChildPoseWire.Validate(fpsPacket, Revision)
             && EnemyChildPoseWire.ReadRecord(fpsPacket, 0, fpsRead)
-            && Math.Abs(fpsRead.clipFps - 1f) < 0.001f,
+            && Math.Abs(fpsRead.clipFps - 1f) < 0.0001f,
             "clip fps field round-trips and is no longer rejected as reserved");
         float[] zeroFpsInputs = { 0f, -1f, Single.NaN, Single.PositiveInfinity, Single.NegativeInfinity };
         foreach (float badFps in zeroFpsInputs)
@@ -158,14 +157,20 @@ public static class EnemyChildPoseTransportTests
         byte[] freezeFps = EnemyChildPoseWire.Build(Revision, records, 0, 1);
         Check(EnemyChildPoseWire.Validate(freezeFps, Revision)
             && EnemyChildPoseWire.ReadRecord(freezeFps, 0, fpsRead)
-            && Math.Abs(fpsRead.clipFps - 0.01f) < 0.0001f,
-            "tiny positive freeze clipFps clamps to minimum non-zero unit 0.01");
+            && Math.Abs(fpsRead.clipFps - 0.001f) < 0.00001f,
+            "native freeze clipFps 0.001 round-trips without 10x inflation");
+        records[0].clipFps = 1e-5f;
+        byte[] subUnitFps = EnemyChildPoseWire.Build(Revision, records, 0, 1);
+        Check(EnemyChildPoseWire.Validate(subUnitFps, Revision)
+            && EnemyChildPoseWire.ReadRecord(subUnitFps, 0, fpsRead)
+            && Math.Abs(fpsRead.clipFps - 0.001f) < 0.00001f,
+            "sub-millifps positive clipFps clamps to minimum non-zero unit 0.001");
         records[0].clipFps = 1000f;
         byte[] maxFps = EnemyChildPoseWire.Build(Revision, records, 0, 1);
         Check(EnemyChildPoseWire.Validate(maxFps, Revision)
             && EnemyChildPoseWire.ReadRecord(maxFps, 0, fpsRead)
-            && Math.Abs(fpsRead.clipFps - 655.35f) < 0.001f,
-            "oversized clipFps clamps to ushort max");
+            && Math.Abs(fpsRead.clipFps - 65.535f) < 0.0005f,
+            "oversized clipFps clamps to ushort max 65.535");
         records[0].clipFps = 0f;
         byte[] zeroChild = (byte[])packet.Clone();
         Array.Clear(zeroChild, 8 + EnemyChildPoseWire.ChildHashOffset, 4);
