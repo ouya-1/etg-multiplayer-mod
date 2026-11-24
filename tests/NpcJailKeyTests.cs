@@ -303,6 +303,8 @@ public class PlayerItem : PickupObject
     public int CurrentRoomCooldown, numberOfUses;
 }
 public class SpecialKeyItem : PassiveItem { public enum SpecialKeyType { RESOURCEFUL_RAT_LAIR } public SpecialKeyType keyType; }
+public class CathedralCrestItem : PassiveItem { }
+public class CrestDoorController : BraveBehaviour { }
 public class HealthPickup : PickupObject { public float healAmount; public int armorAmount; public void OnTrigger(SpeculativeRigidbody first, SpeculativeRigidbody second, object collision) { } }
 public class AmmoPickup : PickupObject { public enum AmmoPickupMode { ONE_CLIP, FULL_AMMO, SPREAD_AMMO } public AmmoPickupMode mode; public bool pickedUp; }
 public class KeyBulletPickup : PickupObject { public int numberKeyBullets; public bool IsRatKey; }
