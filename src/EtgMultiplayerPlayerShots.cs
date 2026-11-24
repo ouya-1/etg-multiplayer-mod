@@ -969,6 +969,12 @@ namespace EtgMultiplayer
                 position = root.position + root.rotation * local;
                 return true;
             }
+            if (remoteSecondaryGunVisuals.TryGetValue(slot, out visual) && visual.go != null && visual.gunId == gunId)
+            {
+                Transform root = visual.go.transform;
+                position = root.position + root.rotation * local;
+                return true;
+            }
             GameObject ghost;
             if (ghosts.TryGetValue(slot, out ghost) && ghost != null)
             {
