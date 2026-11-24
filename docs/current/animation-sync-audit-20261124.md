@@ -25,6 +25,7 @@
 | 10 | `EtgMultiplayerGunChildPresentation.cs` `TickRemoteGunChildPresentation` | 每绘制帧都 `GunTemplateFor`（`GetById` + `GetSprite`）加 `RemoteGunChildKindFor` 三次 `GetComponent`；模板来自静态数据库、种类不随帧变化。改为按 `gunId` 缓存 | 低效 |
 | 11 | `EtgMultiplayerEnemyChildPose(.Wire).cs` 0xC6 | 原生 `AIAnimator` 按 `m_fpsScale` 把冻结/奶酪减速乘进 `spriteAnimator.ClipFps`（`decompiled/AIAnimator.cs:284-289`、`GameActorFreezeEffect.cs:196-204`、`GameActorCheeseEffect.cs:212-219`），而记录只有 clip/frame ⇒ 客机永远按 clip 自带 fps 播。把 @22..23 的"必须为 0"保留 u16 改为 `clipFps×100`（0=未提供），长度/偏移/opcode 不变 | 坏掉（冻结下动画速率不同步） |
 | 12 | `EtgMultiplayerPickups.cs` 撤回遍历 | `RemovePendingRetract`（每条 0x53 移除广播）与 `TickPendingDropRetracts`（每帧）每次新建整表 List 拷贝 | 低效 |
+| 13 | `EtgMultiplayerPickups.cs:1406` `pickupOutcomes` 重发 | 该表每局只增不减（判重 + ACK 记账），重发循环却每帧整表遍历，并逐条再扫 `peers` ⇒ 深局里拾取数直接变成每帧固定开销。改为游标轮转（每帧最多 64 条） | 低效 |
 
 ## 复核后判定为误报（未修）
 
@@ -39,6 +40,8 @@
 | 远程枪 `PhaseReload` 期间 fire 去重按 pose seq 会重复触发 | `PoseSeq` 只在 `Ingest` 推进（不是每帧）；`tests/GunVfxBatchTests.ReloadSameFlags` 断言两次同 flags 的 reload 批各只触发 1 次 |
 
 ## 已登记未修（边界，不擅自加协议）
+
+- **Treadnaught 的 `guy`/`hatch` 子动画无通道**（已开 [#1505](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1505)）：0x10 只采根、0xD2 对 `HasHealthBar` 整具 `excluded="boss"`、0xAD 对该 GUID 只同步两只眼睛（`EtgMultiplayerBossChildren.cs:195-216`）、0xD5 的 Sprite 记录只有 `Frame` 没有 clip ⇒ 客机 `hatch_open`/`guy_*` 无人驱动。修它需要新通道设计，单独立票。
 
 - **副枪不跟 playout 帧**（`EtgMultiplayerWeapons.cs:2017`）：主枪用 `peer.presGunAngle/presGunOffset` 与身体同拍，副枪恒取最新 footer 的 `sample.angle/offset`。开启播放缓冲时副枪比身体和主枪超前一个延迟。修它需要给副枪样本加 seq/时刻字段（协议改动），且 `#225` 明确要求副枪独立采样，是否肉眼可见需实机 → **不加字段，登记为已知边界**。
 - **`TryGunVfxOverrideAddress` 每次开火重扫**（`EtgMultiplayerWeapons.cs:3352`）：`TryGunShotModule` 在第一个失败处 `break`，单次扫描是 O(实际模块数) 而非 256，但确实每次开火都重跑。可缓存，但该函数跨 `PickupObjectDatabase` 与合并枪表，缓存键与失效条件需要实机样例才敢定 → **本轮不动**。
