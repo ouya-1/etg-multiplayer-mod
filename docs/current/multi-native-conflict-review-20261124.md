@@ -240,7 +240,9 @@ bucket 9 报 `ApplyRatTrapdoorRequest` 缺 Goop 分支。**实际存在**（`Etg
 
 ## R2 记入待决策（低概率边界，未擅自改）
 
-- **鼠锁** `RESOURCEFUL_RAT` / `RAT_REWARD` 各端各付（`DoorLock.cs:203-205` 注释写明是刻意设计）
+- ~~**鼠锁** `RESOURCEFUL_RAT` / `RAT_REWARD` 各端各付~~ —— **2026-11-24 用户裁定改为「任何人付、
+  全队通行」**，见 Issue #1493。原文引用的 `DoorLock.cs:203-205` 是笔误（仓库中无此文件），
+  实际出处是 `src/EtgMultiplayerDoorLock.cs:205-207`。
 - **`NpcWinchesterChestRecovery.cs:366`** 的 `GetById(...).gameObject` 未判空
   （仅在「存 journal 后换游戏版本 / 删 mod」时触发；同文件 `:303` 是 null 容忍写法，不一致）
 - **`PlayerExplosionMoveNextFinalizer:209`** 的 `plugin` 未判空
