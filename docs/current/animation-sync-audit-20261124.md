@@ -21,6 +21,8 @@
 | 6 | `EtgMultiplayerLobbyPresentation.cs:527` | `LobbyQuietButton(networkBackButton)` 与上一帧已刷过的 `LobbyKindFor → Quiet` 分支重复写同一组值 | 已不需要 |
 | 7 | `EtgMultiplayerBulletKingPresentation.cs` | `toadieEventsSent`（主机）/ `toadieEventsReplayed`（客机）按线上 enemy id 记「已发/已回放过哪些 kind」，而 `nextEnemyId` 换层/新局归零（`EtgMultiplayerMod.cs:5661`）后 id 复用 ⇒ 两层都有侍从的局里，下一层的落杖/掉帽被当成重复静默丢弃。补 `ResetBulletKingToadieState` | 坏掉（跨层状态残留） |
 | 8 | `EtgMultiplayerBossActorVisuals.cs` `TickBossActorVisuals` | 宿主每帧遍历全部 `enemyStates`，每具都做 `GetComponent<BroController>()`，且发生在 `nextSendAt` 早退之前；绝大多数实体不是 Bro 一族。改为按 actor 引用缓存 | 低效 |
+| 9 | `EtgMultiplayerDragunIntroVisual.cs` `Apply` | 每次收到一帧就新建两个长度 `MaxParts(255)` 的数组与一个 `HashSet`。改为按帧长增长一次复用、进入时整段重置 | 低效 |
+| 10 | `EtgMultiplayerGunChildPresentation.cs` `TickRemoteGunChildPresentation` | 每绘制帧都 `GunTemplateFor`（`GetById` + `GetSprite`）加 `RemoteGunChildKindFor` 三次 `GetComponent`；模板来自静态数据库、种类不随帧变化。改为按 `gunId` 缓存 | 低效 |
 
 ## 复核后判定为误报（未修）
 
@@ -39,7 +41,7 @@
 - **副枪不跟 playout 帧**（`EtgMultiplayerWeapons.cs:2017`）：主枪用 `peer.presGunAngle/presGunOffset` 与身体同拍，副枪恒取最新 footer 的 `sample.angle/offset`。开启播放缓冲时副枪比身体和主枪超前一个延迟。修它需要给副枪样本加 seq/时刻字段（协议改动），且 `#225` 明确要求副枪独立采样，是否肉眼可见需实机 → **不加字段，登记为已知边界**。
 - **`TryGunVfxOverrideAddress` 每次开火重扫**（`EtgMultiplayerWeapons.cs:3352`）：`TryGunShotModule` 在第一个失败处 `break`，单次扫描是 O(实际模块数) 而非 256，但确实每次开火都重跑。可缓存，但该函数跨 `PickupObjectDatabase` 与合并枪表，缓存键与失效条件需要实机样例才敢定 → **本轮不动**。
 - **Dragun bridge 失败重试的全场景扫描**（`EtgMultiplayerDragunBridge.cs:47`）：0.75s 节流、失败才重试，属低频；`FindObjectsOfType` 在场景未加载完时会持续到本层结束，但那是异常恢复路径 → **本轮不动**。
-- **`SampleAuthorityWeaponRenderBits` 每帧 `GetComponentsInChildren`**（`EtgMultiplayerEnemyVisuals.cs:710/757`）：拟态一族专用，每帧两处。可缓存，但枪/手节点由 `GunHandController.Start` 现造，缓存失效条件与 `PrepareReplicaGunHands` 的既有判据耦合 → **本轮不动**。
+- **`SampleAuthorityWeaponRenderBits` 10Hz 全子树扫描**（`EtgMultiplayerEnemyVisuals.cs:710/757`）：宿主每 10Hz 对每个敌人做 `GetComponentsInChildren<GunHandController>(true)`，拟态一族再对每个 controller 扫 `PlayerHandController`。**不缓存**：拟态一族的枪/手由 `GunHandController.Start()` 现造（`decompiled/GunHandController.cs:164-211`），结果随时间变化，缓存必须精确复刻"造枪前必须报 false"的语义（`-370af` 实机证据），风险高于收益 → 登记为已知开销。
 - **外推上限不一致**（`SourceSampleClock.ExtrapolationLimit = 0.120f` vs `PlayerShotModelExtrapolationLimit = 0.35f`）：后者是 #247 线性模型的明确设计（`:1201-1203` 注释），不是同一合同的两处笔误 → **不合并**。
 
 ## 验证
