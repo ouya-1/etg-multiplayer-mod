@@ -4,12 +4,12 @@
 
 ## 最新下载
 
-[v0.336.0测试版 / wire255、兼容代336](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.336.0)（2026-11-23）：
+[v0.348.0测试版 / wire255、兼容代348](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.348.0)（2026-11-24）：
 
-- [EtG-Multiplayer-v0.336.0-full-20261123.zip 整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.336.0/EtG-Multiplayer-v0.336.0-full-20261123.zip)：第一次安装用，解压到游戏根目录；会覆盖同名Doorstop配置，自定义过请先备份。
-- [插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.336.0/EtG-Multiplayer-v0.336.0.zip)：已有BepInEx环境，将根DLL和 `etgm_native` 目录一起复制到 `BepInEx/plugins/`，两样都要换。
+- [EtG-Multiplayer-v0.348.0-full-20261124.zip 整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.348.0/EtG-Multiplayer-v0.348.0-full-20261124.zip)：第一次安装用，解压到游戏根目录；会覆盖同名Doorstop配置，自定义过请先备份。
+- [插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.348.0/EtG-Multiplayer-v0.348.0.zip)：已有BepInEx环境，将根DLL和 `etgm_native` 目录一起复制到 `BepInEx/plugins/`，两样都要换。
 
-简单说：这版包含五项审查修复与另两项表现同步（特殊弹药/枪械表现、双持副枪动画、枪口VFX、主动道具回执与伤害充能、Superhot除零、同伴跟随、环绕体与网格分片、着火粒子装箱、胶带魔灯、投枪撤回与DropInfo缩放，以及DisplacerBeast真身与镜像受击淡化）。所有端必须同为0.336.0，不能只凭内包byte255判兼容。[累计说明](docs/current/RELEASE-v0.336.0.md)用大白话覆盖335到336的全部合入和没修完的部分。551源和上一版桥编译/检查、双包实际下载及独立复验通过；源码已合入，真实Steam/Unity/全流程实机未验，旧失败保留。本版沿用HCP16/CJ17/NPC2，HCP15旧检查点不能直接续局；降级须全员恢复旧插件、桥及升级前资料。本机正式安装仍271。
+简单说：这版主体是敌人命中与状态权威（Devolver 退化、冻结、眩晕、爆炸冻结、空响、毒火、狼、Blue Guon 由主机按原生语义执行），加同伴选敌、变形表现、雪景涡旋、传输/性能修复，以及按用户裁定改为「任何人付、全队通行」的鼠锁。所有端必须同为0.348.0，不能只凭内包byte255判兼容。[累计说明](docs/current/RELEASE-v0.348.0.md)用大白话覆盖336到348的全部合入和没修完的部分。564源编译/检查、双包实际下载及独立复验通过；源码已合入，真实Steam/Unity/全流程实机未验，旧失败保留。本版沿用HCP16/CJ17/NPC2，336与348不能混用；降级须全员恢复旧插件、桥及升级前资料。本机正式安装仍271。
 
 ## 新会话入口
 
