@@ -188,6 +188,21 @@ namespace EtgMultiplayer
             CheckValues(Observed(),updated,"all active fields change");
             Check(!GameManager.Instance.Dungeon.PlayerIsLight
                 && !GameManager.Instance.PrimaryPlayer.CurrentRoom.IsDarkAndTerrifying,"new active flags apply");
+            RoomLightingStream currentStream = p.roomLightingStreams[NetworkRoomKey(
+                GameManager.Instance.PrimaryPlayer.CurrentRoom.area.basePosition)];
+            byte[] snapA, snapB;
+            Check(currentStream.TryGet(Time.unscaledTime, out snapA), "stream snapshot readable on frame 1");
+            Time.unscaledTime = 0.016f;
+            p.TickRoomLightingVisual();
+            Check(currentStream.TryGet(Time.unscaledTime, out snapB)
+                && object.ReferenceEquals(snapA, snapB),
+                "consecutive visual ticks reuse stream snapshot without allocating");
+            Time.unscaledTime = 0.032f;
+            p.TickRoomLightingVisual();
+            CheckValues(Observed(), updated, "repeated ticks on borrowed snapshot keep all lighting values");
+            Check(!GameManager.Instance.Dungeon.PlayerIsLight
+                && !GameManager.Instance.PrimaryPlayer.CurrentRoom.IsDarkAndTerrifying,
+                "repeated ticks on borrowed snapshot keep flags");
             float[] previous=updated;
             for (int step=1;step<=3;step++)
             {
