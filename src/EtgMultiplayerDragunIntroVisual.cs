@@ -60,6 +60,13 @@ namespace EtgMultiplayer
         // lane must not write the fade at all (it only keeps its saved value for restore).
         public Func<bool> YieldToDeathView;
 
+        // Apply 每次收到一帧就整份重解析（`PerPacket` 17、`MaxParts` 255），原来每帧新建
+        // 两个长度 255 的数组和一个 HashSet。这里按帧长增长一次复用，语义不变：每次进入
+        // Apply 都会先把用到的区间整段重置。
+        private DragunIntroResources.Resource[] resolvedScratch = new DragunIntroResources.Resource[0];
+        private bool[] visibleScratch = new bool[0];
+        private readonly HashSet<ushort> seenScratch = new HashSet<ushort>();
+
         public DragunIntroVisual(ushort enemy, DragunIntroResources resources)
         {
             this.enemy = enemy;
@@ -91,9 +98,20 @@ namespace EtgMultiplayer
             // all (`DragunIntroResources` refused the prefab). Sprite/particle parts have nothing
             // to draw then, but Ambient/Fade are plain host-state snapshots and still apply —
             // otherwise one unrepresented sprite throws away the whole near-death screen state.
-            DragunIntroResources.Resource[] resolved = new DragunIntroResources.Resource[frame.Parts.Length];
-            bool[] visible = new bool[frame.Parts.Length];
-            for (int i = 0; i < frame.Parts.Length; i++)
+            int parts = frame.Parts.Length;
+            if (resolvedScratch.Length < parts)
+            {
+                resolvedScratch = new DragunIntroResources.Resource[parts];
+                visibleScratch = new bool[parts];
+            }
+            else
+            {
+                Array.Clear(resolvedScratch, 0, parts);
+                Array.Clear(visibleScratch, 0, parts);
+            }
+            DragunIntroResources.Resource[] resolved = resolvedScratch;
+            bool[] visible = visibleScratch;
+            for (int i = 0; i < parts; i++)
             {
                 DragunIntroWire.Part part = frame.Parts[i];
                 if (part.Kind == DragunIntroWire.KindAmbient || part.Kind == DragunIntroWire.KindFade) continue;
@@ -102,9 +120,10 @@ namespace EtgMultiplayer
                 visible[i] = (part.Flags & 1) != 0;
             }
 
-            HashSet<ushort> seen = new HashSet<ushort>();
+            HashSet<ushort> seen = seenScratch;
+            seen.Clear();
             bool sawAmbient = false, sawFade = false;
-            for (int i = 0; i < frame.Parts.Length; i++)
+            for (int i = 0; i < parts; i++)
             {
                 DragunIntroWire.Part part = frame.Parts[i];
                 seen.Add(part.Id);
