@@ -1,0 +1,46 @@
+# v0.348.0 发行验证
+
+2026-11-24，关联 #1516。基线 `e5b97f9d42f35857e2da8e21a3602c762f758d29`，上一实际发行 v0.336.0（Release15，tag `64575cb0`）。本轮以实际下载的 Release15 整包作为上一输入，不替换正式插件、不启动游戏，不把包检查或离线结果当实机验收。
+
+## 输入与范围
+
+- 版本源已在基线中为 `PluginVersion=0.348.0`、`CompatibilityRevision=348`、wire `Revision=255`。
+- 累计范围为 `64575cb0..e5b97f9d`：47 个 first-parent 合并（含 PR #1411 整合批次），76 个 `src` 文件 +3,923/−1,052 行。产品票范围见 [RELEASE-v0.348.0.md](../RELEASE-v0.348.0.md)。
+- 上一整包从 Gitea 实际下载为 `EtG-Multiplayer-v0.336.0-full-20261123.zip`，3,133,750 字节，与 Release15 asset41 元数据一致。包内桥 260,096 字节，stamp 为 ABI4/buildId `2026112001`。
+- `64575cb0..HEAD` 的 `native/` 变化集为空，所以本版沿用上一整包桥，不宣称重新编译原生桥。
+
+## 托管编译
+
+使用现役入口 `tools/build_review_candidate.ps1 -RetainCandidate`，输出到本轮独占 TEMP 目录（工作树位于游戏根下，引用直接解析到 `EtG_Data/Managed` 与 `BepInEx/core`，无需上版的薄包装）：
+
+- 输入：564 个 C# 源、63 个 PNG、18 个程序集引用。
+- 结果：`PASS stage=compiled`，0 错误、50 条既有警告；候选 `EtgMultiplayerMod.dll` 5,837,824 字节保留。
+- 编译不写 `build/`、`BepInEx/plugins`、存档或配置；结果见 [managed-build.json](managed-build.json)。
+
+## 双包检查
+
+使用 `tools/release_packages.ps1 -Mode Build`，显式传根 DLL、实际 336 整包提取的桥/stamp、`RequireBridgeBuildId 2026112001`、包内说明和游戏 `BepInEx/core/Mono.Cecil.dll`。生成：
+
+- `EtG-Multiplayer-v0.348.0.zip`：根 DLL + `etgm_native` + 包内说明，2,563,324 字节。
+- `EtG-Multiplayer-v0.348.0-full-20261124.zip`：继承实际 336 整包的 core/加载器/Doorstop/stamp/许可，替换本版插件、加入同源桥，附同样说明，3,159,098 字节。
+
+Build 452 项通过（[package-build.json](package-build.json)）。在另一独立输出目录以 `-Mode Verify` 读取两个包：检查 ZIP 路径/流、重复项、符号链接、安装布局、BepInPlugin 元数据、wire/compat、63 个嵌入 sprites、12 个 core 程序集版本、Doorstop、winhttp 导出、第三方许可、桥 DLL/stamp 成对存在、ABI4/buildId 及可调用导出。Verify 443 项通过（[package-verify.json](package-verify.json)）。
+
+独立只读检查（不经过上面两个入口，直接读 ZIP）：两包 DLL 相同且等于编译候选、桥相同；插件包 7 个条目、整包 22 个条目；产品 DLL 5,837,824 字节、桥 260,096 字节；四个中文说明与版本/兼容代/wire/桥 buildId 字段通过，见 [independent.json](independent.json)。
+
+这些是包检查，不是运行测试。
+
+## 发布顺序与回读
+
+（本节在实际上传、下载与公开后补记。）
+
+## 边界
+
+- 336 与 348 的 wire byte 都是 255，但兼容代不同，不能混用。HCP16/CJ17/NPC2 格式号与 336 相同；旧读取器拒绝带新尾段的恢复资料，降级须恢复旧插件、旧桥和升级前资料。
+- 包检查不代安装、启动、Steam、LAN、异地四人、正常难度全流程、Unity 输入/渲染、Wwise 听觉或像素验收。本版未启动游戏，正式安装仍为 271。
+- 本版包含的功能票全部为源码合入、离线通过、实机未验；#332 仍 8/33，#23 仍 0/0。总表 #4/#15/#17/#374/#916 不因发行关闭。
+- 未用 WINDOW，N/T 不适用。
+
+## 清理
+
+（本节在收尾时补记。）

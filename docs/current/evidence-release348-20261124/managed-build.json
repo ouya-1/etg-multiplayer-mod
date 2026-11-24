@@ -1,0 +1,105 @@
+{
+  "task": "issue414-private-candidate-build",
+  "command": "pwsh -NoProfile -File tools/build_review_candidate.ps1",
+  "mode": "PrivateCompile",
+  "target": "Product",
+  "baseline": {
+    "toolHead": "e5b97f9d42f35857e2da8e21a3602c762f758d29",
+    "sourceHead": "e5b97f9d42f35857e2da8e21a3602c762f758d29"
+  },
+  "inputs": {
+    "sourceDirectory": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Enter the Gungeon\\multiplayer_mod\\src",
+    "sources": 564,
+    "resources": 63,
+    "references": 18,
+    "productPath": "",
+    "probeSources": null,
+    "extractedSource": null
+  },
+  "authority": {
+    "entry": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Enter the Gungeon\\multiplayer_mod\\build_and_run.ps1",
+    "resolvedBy": "PowerShell AST: $csc / $compileArgs / $references / $spriteResources assignments plus the single $csc invocation",
+    "flags": [
+      "-nologo",
+      "-utf8output",
+      "-codepage:65001",
+      "-nostdlib+",
+      "-target:library",
+      "-langversion:5",
+      "-optimize+"
+    ],
+    "commandLineFlags": [
+      "-noconfig"
+    ],
+    "outTemplate": "-out:$out",
+    "referenceKeys": [
+      "managed:mscorlib.dll",
+      "managed:System.dll",
+      "managed:System.Core.dll",
+      "bepinex:BepInEx.dll",
+      "bepinex:0Harmony.dll",
+      "managed:Assembly-CSharp.dll",
+      "managed:Assembly-CSharp-firstpass.dll",
+      "managed:PlayMaker.dll",
+      "managed:UnityEngine.dll",
+      "managed:UnityEngine.CoreModule.dll",
+      "managed:UnityEngine.ImageConversionModule.dll",
+      "managed:UnityEngine.PhysicsModule.dll",
+      "managed:UnityEngine.Physics2DModule.dll",
+      "managed:UnityEngine.AnimationModule.dll",
+      "managed:UnityEngine.IMGUIModule.dll",
+      "managed:UnityEngine.ParticleSystemModule.dll",
+      "managed:UnityEngine.TextRenderingModule.dll",
+      "managed:UnityEngine.JSONSerializeModule.dll"
+    ],
+    "spriteFolders": [
+      "sprites",
+      "browser-sprites"
+    ],
+    "invocation": "& $csc -noconfig \"@$response\"",
+    "neverWritten": [
+      "local",
+      "build/EtgMultiplayerMod.dll",
+      "build/product-compile.rsp",
+      "BepInEx/plugins",
+      "saves",
+      "configuration"
+    ]
+  },
+  "cases": [
+    {
+      "name": "full-product-compile",
+      "ran": true,
+      "pid": 21880,
+      "started": "2026-11-24T20:54:53.9665089+08:00",
+      "waited": true,
+      "terminal": "EXITED",
+      "exit": 0,
+      "drained": true,
+      "diagnostics": 0
+    }
+  ],
+  "retained": {
+    "state": "RETAINED",
+    "path": "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-release348-20261124\\build\\EtgMultiplayerMod.dll"
+  },
+  "diagnostics": [],
+  "warnings": 50,
+  "fixture": {
+    "root": "C:\\Users\\admin\\AppData\\Local\\Temp\\etgm-release348-20261124\\build",
+    "cleanup": {
+      "residual": [],
+      "state": "DELETED",
+      "scanned": true,
+      "childTerminal": "EXITED",
+      "confirmed": true
+    }
+  },
+  "stage": "compiled",
+  "ok": true,
+  "failure": null,
+  "evidenceLimits": [
+    "A successful compile qualifies only the reported target and source set. It is not native acceptance, a runtime test or a deployment.",
+    "No Unity native method body, no EtG process and no game assembly execution happens here; the compiler reads the game assemblies as references."
+  ]
+}

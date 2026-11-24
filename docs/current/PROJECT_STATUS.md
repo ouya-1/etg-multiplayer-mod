@@ -4,6 +4,8 @@
 
 ## 检查点与发行
 
+- **v0.348.0测试发行（进行中）**：#1516，compat348/wire255，上一发行v0.336.0/tag`64575cb0`。564源0错50警、双包Build452/Verify443与独立只读过；含336以来敌人权威十票、表现/传输/鼠锁变更，实机未验；正式271不变，桥沿ABI4未重编。[说明](RELEASE-v0.348.0.md)、[证据](evidence-release348-20261124/verification.md)。
+
 - **动画同步专项（已合入）**：#1503/1506/1507/1508/1512/1514 随 PR1504/1509/1510/1511/1513/1515 入 `cab8fb37`（0xC6冻结速率、Meduzi BodyEnd、出生组封口等16项），564源0错50警、离线全过、实机未验。[记录](animation-sync-audit-20261124.md)
 
 - **全量静态复审（2026-11-24）**：1303 wiki主题/1543 Harmony挂点已对照；#1446/#1447/#1449/#1451/#1453/#1408 六项合 PR1448/1450/1455/1454/1456/1452。563源0错50警、离线、实机未验。[记录](wiki-map-audit-20261124.md)
@@ -14,16 +16,16 @@
 - [玩家反馈](player-eight-feedback-audit-20261121.md)：#1355/PR1356已合关2/3，compat332，549源编译/836项过；七旧票已合关。丢弃未定因，实机未验，旧失败/清理BLOCKED保。
 - [近战复审](melee-audit-20261120.md)：八票已合关，真实ActorName倍率已补修#1329；仅源码/离线。65刀圈、539尸体弹、Owner/Agunim/旧FAIL保留。
 - [敌怪三轮](enemy-animation-review-r3-20261120.md)：PR1321合关；#1312保2/3、#332仍8/33；PR1379的ID0终态由PR1411整合，实机未验，旧FAIL/清理BLOCKED保。
-- [敌人同步复审](issue-displacer-image-fade-20261123.md)：#1406/PR1407已合。**v0.336.0已发**：#1408/PR1409、Release15/tag`v0.336.0`@`64575cb0`；[说明](RELEASE-v0.336.0.md)、[证据](evidence-release336-20261123/verification.md)。551源0错101警，Build452/Verify443、下载443过；实机未验、清理BLOCKED，全量审查续。
+- [敌人同步复审](issue-displacer-image-fade-20261123.md)：#1406/PR1407已合。v0.336.0发行：[说明](RELEASE-v0.336.0.md)、[证据](evidence-release336-20261123/verification.md)。全量审查续。
 - [Steam卡顿审查](steam-stutter-audit-20261120.md)：PR1284已合、#1273–#1283按源码口径关票，随325发行。实机未验、未部署，#377/#8及旧FAIL保留；不宣称卡顿全部定因。
-- [开放票复核](open-issue-review-20261120.md)：50票/1041评论核完，PR1272合、11关/39开。compat324修#491/#509/#640/#642/#647/#916，补#1159；#928/#942/#598收尾。#491/#509各2/4(+2)，#916为0/8，其它勾选保原。544源0错102警，独核/离线完成；壁链runner清理失败、旧FAIL保留，未实机/部署/发行。
+- [开放票复核](open-issue-review-20261120.md)：50票/1041评论核完，PR1272合、11关/39开。compat324修#491/#509/#640/#642/#647/#916，补#1159；#928/#942/#598收尾。#491/#509各2/4，旧FAIL保留，未实机/发行。
 - [弹幕暂停时钟](issue23-projectile-motion-20261015.md)：PR1403由PR1411整合，34/0；#23仍0/0(+0)，#33几何/压力及实机未验。分裂出生、传送、目标集合及无Owner敌弹见敌人复审。
 - 正式安装仍**271**；发行不替换插件。[台账](RELEASES-LEDGER.md)。
 - 会话/大厅/救援/重连/HUD结算已有，非全量终验。默认`LegacyP2P`，Sockets显式选；主机仅楼层边界恢复，Boss身体不代附属/特殊路线。
 - [丢弃共享](player-drop-sharing-audit-20261117.md)12票PR合关；1208离线3/3、1209退役2/2；存心2/3及清理BLOCKED保，实机未验。
 - [死亡与救援](player-death-audit-20261117.md)：#1212–#1219及#413已PR1220合关；#413保3/6、旧失败及实机缺证保留。救援3秒/范围2.5；死亡重连不免费复活。
-- compat322，532源编译过；#1259/1260/1258已PR1261–1264关：鼠层65+重连51、纹章147、暂停233/0离线过，双端未验。[#1159](issue1159-matter-antimatter-20261119.md)离线24/24与基线负控过，双端未验。
-- [五项反馈](player-five-sync-audit-20261119.md)：#1265/#19合于PR1269；#1266/#1267/#1268/#1270合PR1271，compat323。542源编译、协议/离线独核有限接受；旧FAIL/INFRA与清理BLOCKED保，实机未验、未部署。
+- compat322，#1259/1260/1258已PR1261–1264关，双端未验。[#1159](issue1159-matter-antimatter-20261119.md)离线24/24，双端未验。
+- [五项反馈](player-five-sync-audit-20261119.md)：#1265/#19合PR1269；#1266–#1270合PR1271，compat323。旧FAIL/清理BLOCKED保，实机未验。
 
 ## 当前优先项
 
@@ -33,7 +35,7 @@
 | [#370 死亡附属物](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/370) | **11/11 整票收口**。四色clip/帧差与碎片簇达标；失败条款保留 | [窗口](issue135-clean-window-20261102.md) |
 | [#371 形态与材质](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/371) | **10/10，已关闭（用户确认）**。`native-371n`9项迁移15–109ms、0xD4配对39/39 max78ms；末项**#213**判据1成立 | 仅本票判据，不代各族战斗。[记录](issue213-no-form-controller-20261102.md)、[覆盖](issue371-named-coverage-20261102.md) |
 | [#318 Boss剩余通道](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/318) | **6/6，已关闭**。原版黑化血条N/A；音频/骨屑/ambient、两族phantom部件与舱盖/pop/可见排气按原票收口 | 旧204条emission统计差、FAIL及像素/枪精灵边界保。[排气](issue318-exhaust-visible-recompute-20261106.md)、[黑化](issue318-jammed-replica-parts-20261103.md) |
-| [#623 高级龙死亡材质](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/623) | **3/3，已关闭**。第1项A同sprite454/material-633108、alpha0.036→0.259，verifier confirmed；第3项w3双端RoarDummy alpha0→1（同entity/partKey/sprite），root退役`retired=1/material=0` | 修复工作分支**未进PR641 head、未部署**；w4已并main复验，跨端同刻/异地四人未验。[w4](evidence-623-w4-20261110/summary.json) |
+| [#623 高级龙死亡材质](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/623) | **3/3，已关闭**。第1项A同sprite454/material-633108、alpha0.036→0.259；第3项w3双端RoarDummy alpha0→1 | 修复分支**未进PR641 head、未部署**；w4已并main复验，跨端同刻/异地四人未验。[w4](evidence-623-w4-20261110/summary.json) |
 | [#332 Boss表现总表](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/332) | **8/33（本轮+0）**；PR1380由PR1411整合、未部署。#613–#616/#620为2/3，#623/#612为3/3关 | #93四名震屏转发、18秒归属；离线32/0，未实机。[R3专题](enemy-animation-review-r3-20261120.md)；旧FAIL/缺证保留 |
 
 未重核按实时票面，小怪/Boss优先，#21/#389暂缓。#368收口不含重开#182/#194；#194为1/2，#182**2/2已关**。UNCOVERED(particle-offset-residual-80.6%)：客机粒子散布约主机2.7倍，仅解释19.4%，余未归因；未见画错。`707be705`（协议155/0.155.0未部署）：#643围巾**2/4（+2）**；#642/#646窄修独核仍**0/4**。[候选](player-feedback-candidates-20261107.md)。
