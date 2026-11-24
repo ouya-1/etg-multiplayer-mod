@@ -1974,6 +1974,7 @@ namespace EtgMultiplayer
             {
                 chest.pickedUp = true;
                 chest.IsOpen = true;
+                ClearReplayChestLock(chest);
                 RoomHandler room = chest.transform.position.GetAbsoluteRoom();
                 if (room != null && room.IsRegistered(chest)) room.DeregisterInteractable(chest);
                 MajorBreakable major = chest.GetComponent<MajorBreakable>();
@@ -1990,6 +1991,13 @@ namespace EtgMultiplayer
                 return chest.IsOpen;
             }
             catch (Exception e) { LogBoth("Chest replay failed: " + e.Message); return false; }
+        }
+
+        private static void ClearReplayChestLock(Chest chest)
+        {
+            if (chest == null) return;
+            if (chest.IsLocked) chest.IsLocked = false;
+            if (chest.LockAnimator != null) chest.LockAnimator.PlayAndDestroyObject(chest.LockOpenAnim);
         }
 
         private bool TryReplayMajorHitPoints(int id, Vector2 position, float hitPoints)

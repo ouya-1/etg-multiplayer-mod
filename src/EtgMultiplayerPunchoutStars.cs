@@ -114,12 +114,27 @@ namespace EtgMultiplayer
             PunchoutGunController previous = plugin.punchoutDamageController;
             plugin.punchoutDamageController = null;
             if (projectile.OnHitEnemy != null)
-                foreach (Delegate callback in projectile.OnHitEnemy.GetInvocationList())
-                    if (callback.Target is PunchoutGunController && callback.Method == plugin.punchoutHandleEnemyHit)
+            {
+                Action<Projectile, SpeculativeRigidbody, bool> onHit = projectile.OnHitEnemy;
+                if (onHit.Target is PunchoutGunController)
+                {
+                    if (onHit.Method == plugin.punchoutHandleEnemyHit)
+                        plugin.punchoutDamageController = (PunchoutGunController)onHit.Target;
+                }
+                else
+                {
+                    PlayerController owner = projectile.Owner as PlayerController;
+                    if (owner == null || owner.CurrentGun == null || owner.CurrentGun.PickupObjectId == PunchoutGunId)
                     {
-                        plugin.punchoutDamageController = (PunchoutGunController)callback.Target;
-                        break;
+                        foreach (Delegate callback in onHit.GetInvocationList())
+                            if (callback.Target is PunchoutGunController && callback.Method == plugin.punchoutHandleEnemyHit)
+                            {
+                                plugin.punchoutDamageController = (PunchoutGunController)callback.Target;
+                                break;
+                            }
                     }
+                }
+            }
             try
             {
                 health.ApplyDamage(damage, direction, sourceName, damageTypes, category, ignoreFrames, collider, ignoreCaps);
