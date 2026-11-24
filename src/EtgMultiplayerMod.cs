@@ -5651,6 +5651,8 @@ namespace EtgMultiplayer
             ResetEnemyChildAnimState();
             // #196：eyes 子相位通道的逐实体表/待定读数/限流时间同样是楼层级。
             ResetEnemyChildAnimationState();
+            // #77：侍从落杖/掉帽的去重表也按线上 id 记，必须与 `nextEnemyId` 归零同处清空。
+            ResetBulletKingToadieState();
             // P5-26：Jammed 的镜像表/判定上下文/重发环也是楼层级（`nextEnemyId` 在同一处归零）。
             ResetJammedState("floor or session reset");
             // P5-5：LotJ 的 present/镜像/上报重发环同样是楼层级（原生 `Dungeon.CurseReaperActive`
