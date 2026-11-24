@@ -35,7 +35,8 @@ $methods = @(
     'private bool ChargeDoorKey(', 'private void TickDoorLock(', 'private void TickDoorLockRequests('
 ) | ForEach-Object { Method $_ }
 foreach ($signature in @('private bool DoorLockSceneReady(', 'private bool TryApplyDoorState(',
-    'private void DrainDoorStates(', 'private void ClearDoorLockState(')) {
+    'private void DrainDoorStates(', 'private void ClearDoorLockState(',
+    'private void ApplyDoorLockRequest(', 'private void CollectDoorSnapshotTargets(')) {
     if ($source.Contains($signature)) { $methods += Method $signature }
 }
 $template = [IO.File]::ReadAllText((Join-Path $out 'DoorStateReplayTests.cs'))
@@ -58,7 +59,7 @@ function Invoke-Case([string]$Name, [string]$Code, [string]$ExpectedFailure = ''
 try {
     Invoke-Case 'baseline' $harness
     $environment = [IO.File]::ReadAllText((Join-Path $out 'EtgMultiplayerEnvironment.cs'))
-    if ($environment -notmatch 'private void ClearEnvironmentState\(\)\s*\{\s*(?:mirrorShatters\.Clear\(\);\s*)?ClearDoorLockState\(\);') {
+    if ($environment -notmatch '(?ms)private void ClearEnvironmentState\(\)\s*\{[^}]*?\bClearDoorLockState\(\);') {
         throw 'Door state is not connected to world cleanup'
     }
     if ((Method 'private bool TryResolveDoorObject(') -notmatch 'target = null;\s*if \(!DoorLockSceneReady\(\)\) return false;') {

@@ -202,8 +202,9 @@ namespace EtgMultiplayer
                 InteractableLock interactableLock = __instance as InteractableLock;
                 if (interactableLock == null) return true;
                 if (interactableLock.Suppress || interactableLock.IsBusted || !interactableLock.IsLocked) return true;
-                // 只有 NORMAL（钥匙门）走本裁定；Rat 奖励门/监狱门/ Rat 巢穴门消耗的是**独有的个人道具**
-                // （`decompiled/InteractableLock.cs:185-215`），语义不同，保持各端各付。
+                // 只有 NORMAL（钥匙门）拦截原生改走 `WantKey`；Rat 锁（RESOURCEFUL_RAT / RAT_REWARD）
+                // 放行原生完成个人扣费与解锁，再由 `NativeLockInteractPostfix` 事后上行 `WantUnlocked`；
+                // NPC_JAIL 走独立通道。
                 if (interactableLock.lockMode != InteractableLock.InteractableLockMode.NORMAL) return true;
                 doorClass = DoorLockWire.ClassInteractableLock;
                 lockMode = DoorLockWire.LockModeNormal;
@@ -217,10 +218,13 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-            __state = plugin != null && plugin.sessionStarted && !plugin.IsClient
+            bool ratLock = __instance != null
+                && (__instance.lockMode == InteractableLock.InteractableLockMode.RESOURCEFUL_RAT
+                    || __instance.lockMode == InteractableLock.InteractableLockMode.RAT_REWARD);
+            __state = plugin != null && plugin.sessionStarted && (!plugin.IsClient || ratLock)
                 && !plugin.applyingDoorState && doorLockSyncEnabled
                 && __instance != null && __instance.IsLocked && !__instance.IsBusted && !__instance.Suppress
-                && __instance.lockMode == InteractableLock.InteractableLockMode.NORMAL
+                && (__instance.lockMode == InteractableLock.InteractableLockMode.NORMAL || ratLock)
                 && __0 != null && gm != null && __0 == gm.PrimaryPlayer;
             return DoorLockInteractPrefix(__instance, __0);
         }
@@ -230,7 +234,9 @@ namespace EtgMultiplayer
             // Native Interact spends the key and clears IsLocked without calling ForceUnlock.
             if (!__state || __instance == null || __instance.IsLocked || __instance.IsBusted) return;
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.IsClient) return;
+            bool ratLock = __instance.lockMode == InteractableLock.InteractableLockMode.RESOURCEFUL_RAT
+                || __instance.lockMode == InteractableLock.InteractableLockMode.RAT_REWARD;
+            if (plugin == null || (plugin.IsClient && !ratLock)) return;
             DoorLockUnlockedPostfix(__instance);
         }
 
@@ -883,7 +889,7 @@ namespace EtgMultiplayer
                     {
                         InteractableLock candidate = locks[i];
                         if (candidate == null) continue;
-                        if (candidate.lockMode != InteractableLock.InteractableLockMode.NORMAL) continue;
+                        if (!DoorLockWire.IsSyncedLockMode((byte)candidate.lockMode)) continue;
                         doorSnapshotTargets.Add(candidate);
                     }
                 }

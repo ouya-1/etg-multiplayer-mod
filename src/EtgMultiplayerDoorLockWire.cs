@@ -81,10 +81,20 @@ namespace EtgMultiplayer
         public const byte WantUnlocked = 1;
         public const byte WantBusted = 2;
 
-        // `InteractableLock.InteractableLockMode`（`decompiled/InteractableLock.cs:9-15`）：只有 NORMAL
-        // 是"钥匙门"；其余三个模式消耗的是**独有的个人道具/计数**（Rat 奖励钥匙、Cell Key 物品），
-        // 本裁定只覆盖钥匙门，所以形状校验只接受 NORMAL（0），别的一律拒绝而不是半懂地放进去。
+        // `InteractableLock.InteractableLockMode`（`decompiled/InteractableLock.cs:9-15`）：
+        // NORMAL（0）由客户端拦截上行 `WantKey`；RESOURCEFUL_RAT（1，鼠巢穴入口）与 RAT_REWARD（3，鼠奖励门）
+        // 走原生付款 + 事后上行 `WantUnlocked`（#1493 恢复同机合作"任一人付、全队通行"语义）；
+        // NPC_JAIL（2）由独立的 `EtgMultiplayerNpcJailKey`/`Recovery` 通道接管，其余值一律拒绝。
         public const byte LockModeNormal = 0;
+        public const byte LockModeResourcefulRat = 1;
+        public const byte LockModeRatReward = 3;
+
+        public static bool IsSyncedLockMode(byte lockMode)
+        {
+            return lockMode == LockModeNormal
+                || lockMode == LockModeResourcefulRat
+                || lockMode == LockModeRatReward;
+        }
 
         // `doorRevision` 的 wrap-safe 比较（与 `HandleEnvironmentState` 同一口径）。
         public static bool IsNewerRevision(byte incoming, byte current)
@@ -163,7 +173,7 @@ namespace EtgMultiplayer
             y = BitConverter.ToSingle(data, XYOffset + 4);
             if (!IsFinite(x) || !IsFinite(y)) return false;
             lockMode = data[RequestLockModeOffset];
-            if (doorClass == ClassInteractableLock && lockMode != LockModeNormal) return false;
+            if (doorClass == ClassInteractableLock && !IsSyncedLockMode(lockMode)) return false;
             if (data[WantOffset] > WantBusted) return false;
             return true;
         }
@@ -224,11 +234,11 @@ namespace EtgMultiplayer
             unlockedBy = data[StateUnlockedByOffset];
             if (state == StateUnlocked)
             {
-                if (unlockedBy > MaxSlots) return false;
+                if (unlockedBy > MaxSlots && unlockedBy != NoUnlocker) return false;
             }
             else if (unlockedBy != NoUnlocker) return false;
             lockMode = data[StateLockModeOffset];
-            if (doorClass == ClassInteractableLock && lockMode != LockModeNormal) return false;
+            if (doorClass == ClassInteractableLock && !IsSyncedLockMode(lockMode)) return false;
             doorRevision = data[StateDoorRevisionOffset];
             if (doorRevision == 0) return false;
             return true;

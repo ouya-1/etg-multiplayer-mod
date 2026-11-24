@@ -2,6 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 
+namespace UnityEngine
+{
+    internal static class Object
+    {
+        public static T[] FindObjectsOfType<T>() { return new T[0]; }
+    }
+}
+
 namespace EtgMultiplayer
 {
     internal static class WireProtocol
@@ -13,6 +21,8 @@ namespace EtgMultiplayer
     {
         public float x, y;
         public Vector2(float x, float y) { this.x = x; this.y = y; }
+        public float sqrMagnitude { get { return x * x + y * y; } }
+        public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x - b.x, a.y - b.y); }
     }
     internal static class Time { public static float unscaledTime; }
     internal static class Mathf
@@ -22,8 +32,17 @@ namespace EtgMultiplayer
     }
     internal class PeerHandle { }
     internal class DoorModel { public bool locked = true, busted; }
-    internal class InteractableLock : DoorModel { }
-    internal class Consumables { public int KeyBullets = 5; public bool InfiniteKeys; }
+    internal class DungeonDoorController : DoorModel { public bool isLocked = true, lockIsBusted; }
+    internal class InteractableLock : DoorModel
+    {
+        public enum InteractableLockMode { NORMAL, RESOURCEFUL_RAT, NPC_JAIL, RAT_REWARD }
+        public InteractableLockMode lockMode;
+    }
+    internal static class StaticReferenceManager
+    {
+        public static List<InteractableLock> AllLocks = new List<InteractableLock>();
+    }
+    internal class Consumables { public int KeyBullets = 5, ResourcefulRatKeys = 2; public bool InfiniteKeys; }
     internal class PlayerController
     {
         public Consumables carriedConsumables = new Consumables();
@@ -69,9 +88,35 @@ namespace EtgMultiplayer
         private FloorDescriptor currentFloorDescriptor = new FloorDescriptor();
         private PeerHandle manualPeer;
         private int lookups, writes, sends, fallbacks, hostTicks, throwWrites;
+        private byte[] lastPublishedState, lastDirectState;
         private readonly Dictionary<int, DoorModel> targets = new Dictionary<int, DoorModel>();
         private int LocalDoorSlot { get { return IsClient ? mySlot : 0; } }
         private bool IsHostOrClientLoading() { return !sceneReady; }
+        private bool TryCoopPosition(int slot, out Vector2 position) { position = new Vector2(12f, 14f); return true; }
+        private Vector2 DoorCentre(object target, Vector2 fallback) { return fallback; }
+        private void PublishDoorState(byte doorClass, byte lockMode, byte state, int id, Vector2 position,
+            byte unlockedBy, uint txn, int actorSlot)
+        {
+            byte rev;
+            if (doorRevisionById.TryGetValue(id, out rev)) rev = (byte)(rev + 1);
+            else rev = 1;
+            if (rev == 0) rev = 1;
+            doorRevisionById[id] = rev;
+            doorStateById[id] = state;
+            doorUnlockerById[id] = unlockedBy;
+            lastPublishedState = DoorLockWire.BuildState(doorClass, state, id, txn, position.x, position.y,
+                unlockedBy, lockMode, rev);
+        }
+        private void SendDoorStateTo(PeerHandle target, byte doorClass, byte lockMode, int id, Vector2 position,
+            uint txn)
+        {
+            byte state, unlockedBy, rev;
+            if (!doorStateById.TryGetValue(id, out state)) state = DoorLockWire.StateLocked;
+            if (!doorUnlockerById.TryGetValue(id, out unlockedBy)) unlockedBy = DoorLockWire.NoUnlocker;
+            if (!doorRevisionById.TryGetValue(id, out rev)) rev = 1;
+            lastDirectState = DoorLockWire.BuildState(doorClass, state, id, txn, position.x, position.y,
+                unlockedBy, lockMode, rev);
+        }
         private bool TryResolveDoorObject(byte kind, byte mode, int id, Vector2 position, out object target)
         {
             lookups++;
@@ -278,6 +323,121 @@ namespace EtgMultiplayer
             p.HandleDoorLockState(packet); packet[6] = 0;
             p.targets[1] = new DoorModel(); p.sceneReady = true; p.Tick();
             Check(!p.targets[1].locked, "queued state owns decoded payload");
+
+            RatLockWireAndReplayTests();
+        }
+
+        private static void RatLockWireAndReplayTests()
+        {
+            // 1. Wire shape validation: ClassInteractableLock allows NORMAL(0), RESOURCEFUL_RAT(1), RAT_REWARD(3)
+            //    and rejects NPC_JAIL(2) and unknown modes in both Request and State.
+            foreach (byte validMode in new byte[] {
+                DoorLockWire.LockModeNormal, DoorLockWire.LockModeResourcefulRat, DoorLockWire.LockModeRatReward })
+            {
+                byte[] req = DoorLockWire.BuildRequest(7u, 1, DoorLockWire.ClassInteractableLock, 42, 12f, 14f, validMode);
+                req[DoorLockWire.WantOffset] = DoorLockWire.WantUnlocked;
+                Check(DoorLockWire.ValidateRequest(req), "rat wire accepts request lockMode=" + validMode);
+                byte[] stNoUnlocker = DoorLockWire.BuildState(DoorLockWire.ClassInteractableLock,
+                    DoorLockWire.StateUnlocked, 42, 7u, 12f, 14f, DoorLockWire.NoUnlocker, validMode, 1);
+                Check(DoorLockWire.ValidateState(stNoUnlocker), "rat wire accepts StateUnlocked with NoUnlocker lockMode=" + validMode);
+                byte[] stHost = DoorLockWire.BuildState(DoorLockWire.ClassInteractableLock,
+                    DoorLockWire.StateUnlocked, 42, 0u, 12f, 14f, 0, validMode, 1);
+                Check(DoorLockWire.ValidateState(stHost), "rat wire accepts StateUnlocked with host slot lockMode=" + validMode);
+            }
+            foreach (byte badMode in new byte[] { 2, 4, 255 })
+            {
+                byte[] req = DoorLockWire.BuildRequest(7u, 1, DoorLockWire.ClassInteractableLock, 42, 12f, 14f, badMode);
+                req[DoorLockWire.WantOffset] = DoorLockWire.WantUnlocked;
+                Check(!DoorLockWire.ValidateRequest(req), "rat wire rejects request lockMode=" + badMode);
+                byte[] st = DoorLockWire.BuildState(DoorLockWire.ClassInteractableLock,
+                    DoorLockWire.StateUnlocked, 42, 7u, 12f, 14f, DoorLockWire.NoUnlocker, badMode, 1);
+                Check(!DoorLockWire.ValidateState(st), "rat wire rejects state lockMode=" + badMode);
+            }
+            byte[] badUnlocker = DoorLockWire.BuildState(DoorLockWire.ClassInteractableLock,
+                DoorLockWire.StateUnlocked, 42, 7u, 12f, 14f, 4, DoorLockWire.LockModeResourcefulRat, 1);
+            Check(!DoorLockWire.ValidateState(badUnlocker), "rat wire rejects out-of-range unlockedBy slot");
+            byte[] badLockedUnlocker = DoorLockWire.BuildState(DoorLockWire.ClassInteractableLock,
+                DoorLockWire.StateLocked, 42, 0u, 12f, 14f, 0, DoorLockWire.LockModeResourcefulRat, 1);
+            Check(!DoorLockWire.ValidateState(badLockedUnlocker), "rat wire rejects locked state with non-NoUnlocker");
+
+            // 2. End-to-end WantUnlocked for both rat modes: host unlocks without charging, broadcasts unlockedBy=NoUnlocker;
+            //    payer client clears pending request without double-unlock or extra debit; peer client opens without debit.
+            foreach (byte ratMode in new byte[] { DoorLockWire.LockModeResourcefulRat, DoorLockWire.LockModeRatReward })
+            {
+                EtgMultiplayerPlugin host = Fresh();
+                host.IsClient = false;
+                InteractableLock hostLock = new InteractableLock { lockMode = (InteractableLock.InteractableLockMode)ratMode };
+                host.targets[55] = hostLock;
+                PendingDoorLockApply apply = new PendingDoorLockApply
+                {
+                    txn = 91u, id = 55, doorClass = DoorLockWire.ClassInteractableLock, lockMode = ratMode,
+                    want = DoorLockWire.WantUnlocked, slot = 1, position = new Vector2(12f, 14f),
+                    source = new PeerHandle(), epoch = host.sessionEpoch, floor = host.hostFloorCounter
+                };
+                host.ApplyDoorLockRequest(apply);
+                Check(!hostLock.locked && host.writes == 1 && host.lastPublishedState != null,
+                    "host ApplyDoorLockRequest unlocks rat lock mode=" + ratMode);
+                Check(host.lastPublishedState[DoorLockWire.StateUnlockedByOffset] == DoorLockWire.NoUnlocker
+                    && DoorLockWire.ValidateState(host.lastPublishedState),
+                    "host broadcasts valid StateUnlocked with NoUnlocker for WantUnlocked mode=" + ratMode);
+
+                // Payer client A (slot 1): already unlocked locally, has pending WantUnlocked request.
+                EtgMultiplayerPlugin payer = Fresh();
+                payer.mySlot = 1;
+                InteractableLock payerLock = new InteractableLock { lockMode = (InteractableLock.InteractableLockMode)ratMode, locked = false };
+                payer.targets[55] = payerLock;
+                payer.Request(55, DoorLockWire.WantUnlocked);
+                payer.HandleDoorLockState(host.lastPublishedState);
+                Check(!payerLock.locked && payer.writes == 0 && payer.pendingDoorRequests.Count == 0
+                    && GameManager.Instance.PrimaryPlayer.carriedConsumables.KeyBullets == 5
+                    && GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys == 2,
+                    "payer client absorbs host state without re-unlocking or recharging mode=" + ratMode);
+
+                // Non-payer peer client B (slot 2): still locked, receives same broadcast and opens with zero debit.
+                EtgMultiplayerPlugin peer = Fresh();
+                peer.mySlot = 2;
+                InteractableLock peerLock = new InteractableLock { lockMode = (InteractableLock.InteractableLockMode)ratMode, locked = true };
+                peer.targets[55] = peerLock;
+                peer.HandleDoorLockState(host.lastPublishedState);
+                Check(!peerLock.locked && peer.writes == 1
+                    && GameManager.Instance.PrimaryPlayer.carriedConsumables.KeyBullets == 5
+                    && GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys == 2,
+                    "non-payer peer client unlocks rat lock with zero debit mode=" + ratMode);
+
+                // Late-joining client receives snapshot (txn=0, unlockedBy=NoUnlocker) and converges to unlocked.
+                EtgMultiplayerPlugin late = Fresh();
+                late.mySlot = 3;
+                InteractableLock lateLock = new InteractableLock { lockMode = (InteractableLock.InteractableLockMode)ratMode, locked = true };
+                late.targets[55] = lateLock;
+                byte[] snapshot = DoorLockWire.BuildState(DoorLockWire.ClassInteractableLock,
+                    DoorLockWire.StateUnlocked, 55, 0u, 12f, 14f, DoorLockWire.NoUnlocker, ratMode, 2);
+                late.HandleDoorLockState(snapshot);
+                Check(!lateLock.locked && late.writes == 1
+                    && GameManager.Instance.PrimaryPlayer.carriedConsumables.KeyBullets == 5
+                    && GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys == 2,
+                    "late client converges rat lock from snapshot without charging mode=" + ratMode);
+            }
+
+            // 3. CollectDoorSnapshotTargets includes NORMAL, RESOURCEFUL_RAT, RAT_REWARD and excludes NPC_JAIL.
+            EtgMultiplayerPlugin snapHost = Fresh();
+            snapHost.IsClient = false;
+            StaticReferenceManager.AllLocks.Clear();
+            InteractableLock normalLock = new InteractableLock { lockMode = InteractableLock.InteractableLockMode.NORMAL };
+            InteractableLock ratLairLock = new InteractableLock { lockMode = InteractableLock.InteractableLockMode.RESOURCEFUL_RAT };
+            InteractableLock jailLock = new InteractableLock { lockMode = InteractableLock.InteractableLockMode.NPC_JAIL };
+            InteractableLock ratRewardLock = new InteractableLock { lockMode = InteractableLock.InteractableLockMode.RAT_REWARD };
+            StaticReferenceManager.AllLocks.Add(normalLock);
+            StaticReferenceManager.AllLocks.Add(ratLairLock);
+            StaticReferenceManager.AllLocks.Add(jailLock);
+            StaticReferenceManager.AllLocks.Add(ratRewardLock);
+            snapHost.CollectDoorSnapshotTargets();
+            Check(snapHost.doorSnapshotTargets.Count == 3
+                && snapHost.doorSnapshotTargets.Contains(normalLock)
+                && snapHost.doorSnapshotTargets.Contains(ratLairLock)
+                && snapHost.doorSnapshotTargets.Contains(ratRewardLock)
+                && !snapHost.doorSnapshotTargets.Contains(jailLock),
+                "snapshot collector includes NORMAL and both rat lock modes and excludes NPC_JAIL");
+            StaticReferenceManager.AllLocks.Clear();
         }
         public static int Main()
         {
