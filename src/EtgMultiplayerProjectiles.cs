@@ -1788,6 +1788,10 @@ namespace EtgMultiplayer
         private const int EnemyBulletTemplateCapacity = ProjectileTemplateCachePolicy.ResourceCapacity;
         private long deadOwnerBulletSpawns;
         private long enemyBulletTemplateEvictions, enemyBulletTemplatePinned;
+        // Resource-keyed telemetry, derived from the authoritative live/pending
+        // maps (never a separately maintained count that can drift or go negative).
+        private long enemyBulletTemplateResources, enemyBulletTemplateLiveRefs, enemyBulletTemplatePendingRefs;
+        private long ownerResourceIndexSize;
         private readonly Dictionary<int, ProjectileResourceKey> ownerResourceKeys =
             new Dictionary<int, ProjectileResourceKey>();
         private const int OwnerResourceIndexCapacity = 2048;
@@ -1838,6 +1842,7 @@ namespace EtgMultiplayer
                 foreach (int owner in drop) ownerResourceKeys.Remove(owner);
             }
             ownerResourceKeys[state.owner] = candidate;
+            ownerResourceIndexSize = ownerResourceKeys.Count;
             key = candidate;
             return true;
         }
@@ -2528,6 +2533,20 @@ namespace EtgMultiplayer
             // The per-tick refresh after TickProjectileSync sees the settled maps.
         }
 
+        // Derived from the authoritative maps: distinct cached resources, the live
+        // and pending references that pin them, and how many owners share them.
+        // Not called per frame in Update (#1507); observation fixtures invoke it
+        // reflectively on demand before asserting these counters.
+        private void RefreshResourceTelemetry()
+        {
+            int liveRefs, pendingRefs;
+            ReferencedResourceKeys(out liveRefs, out pendingRefs);
+            enemyBulletTemplateResources = enemyBulletTemplates.Count;
+            enemyBulletTemplateLiveRefs = liveRefs;
+            enemyBulletTemplatePendingRefs = pendingRefs;
+            ownerResourceIndexSize = ownerResourceKeys.Count;
+        }
+
         private readonly HashSet<ProjectileResourceKey> scratchReferencedResources =
             new HashSet<ProjectileResourceKey>();
         private readonly List<ProjectileResourceKey> Enumerable_cachedKeys =
@@ -2618,6 +2637,7 @@ namespace EtgMultiplayer
             descriptorCatalogFingerprint = 0u;
             catalogAssembly = null;
             ownerResourceKeys.Clear();
+            ownerResourceIndexSize = 0;
             trapBulletTemplates.Clear();
             trapBulletKinds.Clear();
             trapBulletIndexEntries = 0;
@@ -2631,6 +2651,9 @@ namespace EtgMultiplayer
             trapAuthorityLogLast.Clear();
             trapAuthorityLogSuppressed = 0;
             cartTurretAimLogAt.Clear();
+            enemyBulletTemplateResources = 0;
+            enemyBulletTemplateLiveRefs = 0;
+            enemyBulletTemplatePendingRefs = 0;
             projectileSendTimer = 0f;
             // 2026-10-27（长局卡顿）：客机弹丸反射身份记忆只摘已销毁的实例（见 PruneClientReflectionSeenProjects）。
             PruneClientReflectionSeenProjects();
