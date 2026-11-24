@@ -169,3 +169,91 @@ Coop Past Duel 关系、BossRush 路线、结局结算 4 条记录、重开清�
 - 已合：**#1467** / PR **#1480**
 - 待实现：**#1479**
 - 已按误报关闭：**#1475**、**#1476**、**#1477**、**#1478**
+
+---
+
+# R2 轮：全量重跑（同一套检查，带三问与排除清单）
+
+基线 `origin/main = 86904de7`（R1 四个修复已合入）。564 个 `src/*.cs` 切成 10 块，
+每块派一个 deepseek 代理读完全部文件。与 R1 相比，提示里多了三样：
+
+1. **类型 A/B 分类**：类型 B（"客机没做 X"）必须答完证伪三问才能上报
+2. **13 项已排除清单**：避免重复排查已确认的设计意图
+3. **明确允许空报告**："宁可漏报也不要报未经验证的猜测"
+
+## 结果
+
+| bucket | 结果 | 核实 |
+|---|---|---|
+| 1、2、3、4、5、7/8 | 空报告 | 全部抽查通过 |
+| 6 | 确证 → **#1489** | 已合并 PR #1490 |
+| 10 | 确证 → **#1488** | 已合并 PR #1491 |
+| 9 | **误报** | 见下 |
+
+**9 份有结论的报告：2 确证、1 误报、6 空。**
+
+## R2 的两条真实缺陷（都是「演进遗留」型）
+
+### #1489：`TickSend` / `BroadcastEnemySnap` 无条件查 UDP 的 `listenFailed`
+
+`TransportReady`（`Mod.cs:698-708`）在 R13.3 改成按本局选定 transport 判定，注释也写明
+「它问的是本局选定的 transport，而不是写死的 UDP」，但这两条上行路径仍写死 `udpTransport == null || listenFailed`。
+
+触发链：`StartListen()` 在插件初始化时**无条件执行** → UDP 端口被占则 `listenFailed = true`（`udpTransport` 仍非空）
+→ 用户走 Steam 房间，`UseSteamTransport` / `BeginSteamHostSession` / `BeginSteamClientSession` **都不重置该位**
+→ 姿态、心跳、敌人快照与 0x11 移除包全部停发。界面显示连接正常，实际上行全停。
+
+### #1488：`BuildCatalogChunk` 的 null 返回被直接解引用
+
+`ProjectileDescriptor.cs:131-143` 有三条 `return null`（越界、count 超限、`guid.Length > 64`），
+而 `World.cs:1401` 直接传给 `BroadcastWorldPacket`（`:587` 首句就是 `packet[4]`）。
+`CatalogIdFor` 原只校验 `MaxCatalogEntries`、**不校验 GUID 长度**，而 GUID 来自第三方 mod 的外部数据。
+异常在 `catalogBroadcastCursor +=` 之前抛出 ⇒ 游标不推进 ⇒ **每个 host tick 重复抛同一异常**。
+
+修复同时做了两件事：源头拒绝超长 GUID，以及广播侧判空后**照常推进游标**（否则任何 null 路径都会变成死循环）。
+
+## R2 的 1 条误报（抽查发现）
+
+bucket 9 报 `ApplyRatTrapdoorRequest` 缺 Goop 分支。**实际存在**（`EtgMultiplayerRatTrapdoor.cs:207-216`），
+且与 `RatTrapdoorWire.Goop` 的 32 字节位图布局完全对应。代理自己看漏了 else-if 链中间的一段。
+
+## 我自己的两次「差点误报」（抽查时的自我纠正）
+
+抽查排除项不只是「看它有没有道理」，还要**主动构造反例**：
+
+1. `EnemyForm.cs:385 if (delta < 0) delta += 255` —— 我以为 byte 回绕该是 `+256`，
+   查到发送端 `:307` 的 `seq == 255 ? (byte)1 : (byte)(seq + 1)` 才知道序列号**跳过 0、周期 255**，
+   `+255` 是对的（写 `+256` 反而错成 2）。
+2. `Bosses.cs:1100 if (frame.gunSprite < Collection.spriteDefinitions.Length)` 只判上界 ——
+   我以为 `-1` 可达，查到 `:243` 注释说明 `accessoryConfirmed` 在当前版本**恒为 false**
+   ⇒ gun 分支永不执行 ⇒ 不可达。
+
+## 误报率对比
+
+| 轮次 | 判断者 | 有结论的项 | 误报 | 误报率 |
+|---|---|---|---|---|
+| R1 | 我 | 5 | 4 | 80% |
+| R2 | 10 路复核代理 | 9 | 1 | 11% |
+
+空报告占 2/3，但真问题仍被找出（2 条都是跨文件、单看一个文件看不出来的类型）——
+说明带了三问约束后**没有变得过于宽松**。
+
+## R2 记入待决策（低概率边界，未擅自改）
+
+- **鼠锁** `RESOURCEFUL_RAT` / `RAT_REWARD` 各端各付（`DoorLock.cs:203-205` 注释写明是刻意设计）
+- **`NpcWinchesterChestRecovery.cs:366`** 的 `GetById(...).gameObject` 未判空
+  （仅在「存 journal 后换游戏版本 / 删 mod」时触发；同文件 `:303` 是 null 容忍写法，不一致）
+- **`PlayerExplosionMoveNextFinalizer:209`** 的 `plugin` 未判空
+  （仅在 BepInEx 热重载导致静态字段残留时触发；同文件 `:157`/`:172` 都有守卫，不一致）
+
+## R2 证据边界
+
+- 全部为静态源码核查 + 离线测试，**未做实机测试**。
+- 无 `WINDOW` 配对（未运行游戏）。
+- bucket 8 的审查因 `max_output_tokens` 失败，它留下的 `GetById` 线索由我独立核实并归入待决策。
+- 各代理的 `files_read` 均为 57/57（bucket 10 为 51），已交叉确认清单行数。
+
+## R2 相关票
+
+- 已合：**#1488** / PR **#1491**、**#1489** / PR **#1490**
+- 已按误报关闭：无（bucket 9 的误报在开票前被抽查否证）
