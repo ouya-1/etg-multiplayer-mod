@@ -74,7 +74,13 @@ public sealed class tk2dSpriteAnimator
     public float ClipFps
     {
         get { return clipFps; }
-        set { if (CurrentClip != null) clipFps = value > 0f ? value : CurrentClip.fps; }
+        // 与原生 decompiled/tk2dSpriteAnimator.cs:175-188 逐字同义：
+        // 当前没有 clip 时不写；传入 <= 0 时回落成当前 clip 自带的 fps。
+        set
+        {
+            if (CurrentClip != null)
+                clipFps = ((!(value > 0f)) ? CurrentClip.fps : value);
+        }
     }
     public bool enabled, Playing, Paused, playAutomatically, deferNextStartClip, MuteAudio, alwaysUpdateOffscreen;
     public Action OnPlayAnimationCalled, AnimationCompleted, AnimationEventTriggered;
@@ -398,6 +404,14 @@ namespace EtgMultiplayer
             Check(animator.CurrentFrame == 8 && animator.lastSetFrame == 8, "Dynamite next Update advances from corrected head");
             ReceivePose(p, 82, 4, 0, "loop");
             Check(animator.CurrentFrame == 8, "Dynamite nudge remains rate limited");
+            animator.ClipFps = 2.5f;
+            Check(animator.ClipFps == 2.5f, "Dynamite ClipFps adopts positive value");
+            animator.ClipFps = 0f;
+            float fallbackZero = animator.ClipFps;
+            animator.ClipFps = 2.5f;
+            animator.ClipFps = -1f;
+            Check(fallbackZero == animator.CurrentClip.fps && animator.ClipFps == animator.CurrentClip.fps,
+                "Dynamite ClipFps falls back to clip.fps when <= 0");
         }
         private static void AppliedDiagnostics()
         {

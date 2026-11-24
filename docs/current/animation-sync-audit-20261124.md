@@ -39,9 +39,24 @@
 | `BossActorVisuals.cs:243` 把秒乘 fps 写进 `clipTime` | `overheadClipTime` 在主机（`ClipTimeSeconds`）与本地（`+= DeltaTime`）都是**秒**，乘 `clip.fps` 换算成帧单位是对的 |
 | 远程枪 `PhaseReload` 期间 fire 去重按 pose seq 会重复触发 | `PoseSeq` 只在 `Ingest` 推进（不是每帧）；`tests/GunVfxBatchTests.ReloadSameFlags` 断言两次同 flags 的 reload 批各只触发 1 次 |
 
-## 已登记未修（边界，不擅自加协议）
+## 我自己开错并撤回的票（#1505）
 
-- **Treadnaught 的 `guy`/`hatch` 子动画无通道**（已开 [#1505](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/1505)）：0x10 只采根、0xD2 对 `HasHealthBar` 整具 `excluded="boss"`、0xAD 对该 GUID 只同步两只眼睛（`EtgMultiplayerBossChildren.cs:195-216`）、0xD5 的 Sprite 记录只有 `Frame` 没有 clip ⇒ 客机 `hatch_open`/`guy_*` 无人驱动。修它需要新通道设计，单独立票。
+**#1505「Treadnaught 的 guy/hatch 子动画无通道」是误报，已撤回并关闭。**
+
+我误把 **Cannonbalrog 的 GUID `5e0af7f7d9de4755a68d2fd3bbc15df4`** 当成 Treadnaught：
+
+| Boss | 正确 GUID |
+|---|---|
+| Cannonbalrog (`GiantPowderskull`) | `5e0af7f7d9de4755a68d2fd3bbc15df4`（`EtgMultiplayerCannonbalrogEyes.cs:9`） |
+| **Treadnaught (`TankTreader`)** | **`fa76c8cfdf1c4a88b55173666b4bc7fb`**（`docs/current/boss-asset-table-20261025.md:79`、`enemy-native-presence-inventory-20261019.md:141`） |
+
+我引用的"0xAD 只同步两只眼睛"那段是 **Cannonbalrog 专用分支**。Treadnaught 实际走 `HasMirroredBossChildren` 里的 `TankTreaderController` 准入（`EtgMultiplayerBossChildren.cs:89`）+ 通用 `GetComponentsInChildren<tk2dBaseSprite>(true)`（`:257-258`），`hatch`/`guy` 已被 0xAD 完整镜像（含 `:503-505` 黑化材质、`:745-747` 描边、`:780` 受击闪光），既有实机日志记录 `boss children mapped id=0 guid=fa76c8... count=12 valid=True`。
+
+**教训**：GUID 是 32 位十六进制串，肉眼不可辨。开票涉及具体 Boss 时必须先查 `docs/current/boss-asset-table-*.md` 或源码里已有的具名常量，不能凭"某段代码看起来像"推断。
+
+本次由 Antigravity neon 在实现前三问自证时拦下。
+
+## 已登记未修（边界，不擅自加协议）
 
 - **副枪不跟 playout 帧**（`EtgMultiplayerWeapons.cs:2017`）：主枪用 `peer.presGunAngle/presGunOffset` 与身体同拍，副枪恒取最新 footer 的 `sample.angle/offset`。开启播放缓冲时副枪比身体和主枪超前一个延迟。修它需要给副枪样本加 seq/时刻字段（协议改动），且 `#225` 明确要求副枪独立采样，是否肉眼可见需实机 → **不加字段，登记为已知边界**。
 - **`TryGunVfxOverrideAddress` 每次开火重扫**（`EtgMultiplayerWeapons.cs:3352`）：`TryGunShotModule` 在第一个失败处 `break`，单次扫描是 O(实际模块数) 而非 256，但确实每次开火都重跑。可缓存，但该函数跨 `PickupObjectDatabase` 与合并枪表，缓存键与失效条件需要实机样例才敢定 → **本轮不动**。
