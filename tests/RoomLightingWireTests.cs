@@ -66,14 +66,22 @@ public static class RoomLightingWireTests
         p[20] ^= 0x80;
         Check(stream.TryGet(1f, out output) && BitConverter.ToSingle(output, 20) == 0.10f,
             "ingress buffer cannot mutate state");
-        output[20] ^= 0x80;
-        Check(stream.TryGet(1f, out output) && BitConverter.ToSingle(output, 20) == 0.10f,
-            "consumer cannot mutate state");
+        byte[] second;
+        Check(stream.TryGet(1.5f, out second)
+            && object.ReferenceEquals(output, second)
+            && BitConverter.ToSingle(second, 20) == 0.10f
+            && second[5] == 7,
+            "repeated TryGet borrows same snapshot without reallocating");
         Check(!stream.Accept(Packet(1, 7), rev, 2f), "duplicate cannot extend lease");
-        Check(!stream.TryGet(3f, out output), "expired snapshot unavailable");
+        byte[] expired;
+        Check(!stream.TryGet(3f, out expired) && expired == null, "expired snapshot unavailable");
         Check(!stream.Accept(Packet(1, 7), rev, 4f), "expired high water retained");
         Check(stream.Accept(Packet(3, 4), rev, 4f), "release repairs lost brightening");
-        Check(stream.TryGet(4f, out output) && output[5] == 4, "terminal values retained");
+        byte[] replaced;
+        Check(stream.TryGet(4f, out replaced) && replaced[5] == 4
+            && !object.ReferenceEquals(output, replaced)
+            && output[5] == 7,
+            "terminal values retained and new accept replaces buffer");
         Check(!stream.Accept(Packet(2, 7), rev, 5f), "reordered dark cannot undo release");
         Check(!stream.Accept(Packet(4, 7), rev, 3f), "clock rollback rejected");
         Check(stream.Accept(Packet(4, 7), rev, 5f), "new attack after release");

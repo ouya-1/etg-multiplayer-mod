@@ -79,13 +79,15 @@ namespace EtgMultiplayer
             return true;
         }
 
+        // Returns a read-only borrowed reference to the latest snapshot; callers must not mutate it.
+        // frame is only replaced with a fresh clone in Accept and is never modified in place.
         public bool TryGet(float now, out byte[] snapshot)
         {
             snapshot = null;
             if (frame == null || float.IsNaN(now) || float.IsInfinity(now)
                 || now < receivedAt || now - receivedAt >= RoomLightingWire.LeaseSeconds) return false;
             // A terminal snapshot carries the actual recovered values as well as Active=0.
-            snapshot = (byte[])frame.Clone();
+            snapshot = frame;
             return true;
         }
     }

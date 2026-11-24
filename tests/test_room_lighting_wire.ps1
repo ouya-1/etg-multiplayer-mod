@@ -26,7 +26,7 @@ $mutations = @(
     @{ Name='room-y'; From='BitConverter.ToInt32(data, 16) != RoomY'; To='false' },
     @{ Name='lease'; From='now - receivedAt >= RoomLightingWire.LeaseSeconds'; To='false' },
     @{ Name='ingress-alias'; From='frame = (byte[])data.Clone();'; To='frame = data;' },
-    @{ Name='egress-alias'; From='snapshot = (byte[])frame.Clone();'; To='snapshot = frame;' },
+    @{ Name='egress-clone'; From='snapshot = frame;'; To='snapshot = (byte[])frame.Clone();' },
     @{ Name='nan'; From='float.IsNaN(value) || '; To='' },
     @{ Name='clock'; From=' || now < receivedAt'; To='' }
 )
