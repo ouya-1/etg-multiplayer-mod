@@ -56,6 +56,10 @@
 
 本次由 Antigravity neon 在实现前三问自证时拦下。
 
+## 已合入之后的新发现（slice1b 重写版，#1514）
+
+- **客机每帧对灯光快照 Clone 52 字节**（`EtgMultiplayerRoomLightingWire.cs:82-90`）：`RoomLightingStream.TryGet` 每次调用都 `(byte[])frame.Clone()`，而它由 `TickRoomLighting()`（`EtgMultiplayerMod.cs:2112`，每帧）→ `TickRoomLightingVisual` 的客机分支调用。`RoomLightingWire.Size = 52`，60fps 下约 3.1 KB/s。`Accept` 时（`:78`）已经克隆过一次，`TickRoomLightingVisual` 拿到后只做只读解析。已开 #1514 派修。
+
 ## 已登记未修（边界，不擅自加协议）
 
 - **副枪不跟 playout 帧**（`EtgMultiplayerWeapons.cs:2017`）：主枪用 `peer.presGunAngle/presGunOffset` 与身体同拍，副枪恒取最新 footer 的 `sample.angle/offset`。开启播放缓冲时副枪比身体和主枪超前一个延迟。修它需要给副枪样本加 seq/时刻字段（协议改动），且 `#225` 明确要求副枪独立采样，是否肉眼可见需实机 → **不加字段，登记为已知边界**。
