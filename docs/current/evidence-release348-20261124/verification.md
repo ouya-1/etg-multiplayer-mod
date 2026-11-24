@@ -32,7 +32,11 @@ Build 452 项通过（[package-build.json](package-build.json)）。在另一独
 
 ## 发布顺序与回读
 
-（本节在实际上传、下载与公开后补记。）
+发行文档先合入 main（`c00106b5`、`a484cf23`、`fb8b8d34`、`700e53bc`、`d1aa85f8`），tag `v0.348.0` 固定 `d1aa85f8c5a2c7ba4ffdfc16b7130722470c490a`。Release16 创建时显式传 `draft=true`、`prerelease=true`；创建后回读到草稿，上传两个附件（asset42 插件包 2,563,324 字节、asset43 整包 3,159,098 字节）后再回读，仍是草稿。
+
+随后从 Gitea 重新下载两个实际附件到新目录：本地 Verify 443 通过（[download-verify.json](download-verify.json)），独立只读检查确认下载件与构建件 DLL 相同、两包 DLL/桥同源、说明字段一致（[download-independent.json](download-independent.json)）。全部通过后才 PATCH 为 `draft=false`、`prerelease=true`；最终回读 tag 指向 `d1aa85f8`、Release16 为 `draft=false/prerelease=true`、两个附件名称与大小成立。
+
+本轮操作失败如实保留：`build_review_candidate.ps1` 与 `release_packages.ps1` 都要求全新输出目录，首次调用因预先建好目录被 `FIXTURE_ROOT_NOT_FRESH` / `New-Item` 拒绝，未产生输出；删除该空目录后重跑通过。上传按上版经验直接使用 PowerShell `Invoke-WebRequest -Form` 与同一安全凭据，两个附件均返回 HTTP 201，未再走会失败的 token 认证头。
 
 ## 边界
 
@@ -43,4 +47,4 @@ Build 452 项通过（[package-build.json](package-build.json)）。在另一独
 
 ## 清理
 
-（本节在收尾时补记。）
+本轮输出集中在独占目录 `%TEMP%\etgm-release348-20261124`：实际下载的 336 整包、提取的桥/stamp、编译候选、双包、上传后下载件与各次 Verify/独立检查结果。检查结束时未发现本轮活跃的构建/验证进程；这些副本在收尾时删除，只保留本页提交的轻量 JSON 与说明。Git 侧未提交 ZIP、DLL 或游戏资源。

@@ -41,7 +41,6 @@
   "productBytes": 5837824,
   "productPluginEqualsFull": true,
   "productEqualsCandidate": true,
-  "productSha256": "e9a5a0999d38a3f808a86845aaa06eb477f9d8873394f328977750fbb867b1a8",
   "bridgeBytes": 260096,
   "bridgePluginEqualsFull": true,
   "bridgeStamp": "buildId=2026112001\r\nabiVersion=4\r\nmoduleBytes=260096\r\nmoduleSha256=033396b3ef97ab6ab951abdd6ce360ac625f5bca3720df5dd179cda391f1367e\r\nsdkHeaderId=SteamworksSDK165:013/004\r\n",

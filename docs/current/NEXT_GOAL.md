@@ -10,7 +10,7 @@
 
 [玩家反馈](player-eight-feedback-audit-20261121.md)八票已PR合关，compat332；协同箱2/3，549源离线过。丢弃未定因，旧失败/清理BLOCKED保，实机未验。
 
-**v0.348.0测试发行中**：#1516，tag/Release随后创建并回读；[说明](RELEASE-v0.348.0.md)、[证据](evidence-release348-20261124/verification.md)。覆盖336以来敌人权威十票、表现/传输与鼠锁变更，实机未验；正式271不变。上一版v0.336.0/tag`64575cb0`保留。
+**v0.348.0已发**：#1516，Release16/tag`d1aa85f8`；[说明](RELEASE-v0.348.0.md)、[证据](evidence-release348-20261124/verification.md)。覆盖336以来敌人权威十票、表现/传输与鼠锁变更，实机未验；正式271不变。上一版v0.336.0/tag`64575cb0`保留。
 
 接续：[近战复审](melee-audit-20261120.md)两批八票已合关，真实ActorName的Boss倍率反例已PR1338补修再关#1329；65刀圈、539尸体弹、Owner/Agunim仍缺，旧FAIL/清理BLOCKED保。[敌怪三轮](enemy-animation-review-r3-20261120.md)PR1321已合，#1312保2/3；#21/#389暂缓。[敌人同步总审](issue-displacer-image-fade-20261123.md)：#1406淡化已PR1407合、随336发；全量审查续。
 
