@@ -18,6 +18,8 @@ namespace EtgMultiplayer
             internal byte[] ReportedGoop = new byte[32], PendingGoop = new byte[32];
             internal readonly Dictionary<int, float> Digs = new Dictionary<int, float>();
             internal bool GoopPending, MaskChanged = true;
+            internal readonly bool[] ChangedChunks = new bool[RatTrapdoorWire.Chunks];
+            internal uint AppliedSequence;
             internal float SendAt, SnapshotAt;
             internal int SnapshotCursor = -1;
             internal RatTrapdoorMessage State;
@@ -84,6 +86,7 @@ namespace EtgMultiplayer
             if (!plugin.EnvironmentSceneReady()) return false;
             RatTrapdoorBinding binding = plugin.BindRatTrapdoor(__instance);
             if (!plugin.IsClient) return true;
+            if (__instance.RevealPercentage >= 1f || binding.State.Reveal >= 1f) return false;
             Color[] authoritative = (Color[])RatBlendColors.GetValue(__instance);
             RatBlendColors.SetValue(__instance, binding.LocalGoopColors);
             try { RatUpdateGoop.Invoke(__instance, null); }

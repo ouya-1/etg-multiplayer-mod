@@ -72,7 +72,12 @@ namespace EtgMultiplayer
         public static List<InteractableLock> AllLocks = new List<InteractableLock>();
     }
     internal class Consumables { public int KeyBullets = 5, ResourcefulRatKeys = 2; public bool InfiniteKeys; }
-    internal class PickupObject { public int PickupObjectId; public GameObject gameObject; }
+    internal class PickupObject
+    {
+        public int PickupObjectId;
+        public GameObject gameObject;
+        public T GetComponent<T>() where T : class { return this as T; }
+    }
     internal class PassiveItem : PickupObject
     {
         protected bool m_pickedUp;
@@ -83,12 +88,20 @@ namespace EtgMultiplayer
         public enum SpecialKeyType { RESOURCEFUL_RAT_LAIR }
         public SpecialKeyType keyType;
     }
+    internal sealed class PickupObjectDatabaseInstance
+    {
+        public List<PickupObject> Objects = new List<PickupObject>();
+    }
     internal static class PickupObjectDatabase
     {
         public static readonly Dictionary<int, PickupObject> Entries = new Dictionary<int, PickupObject>();
+        public static bool HasInstance;
+        public static PickupObjectDatabaseInstance Instance = new PickupObjectDatabaseInstance();
         public static void ResetDefault()
         {
             Entries.Clear();
+            HasInstance = false;
+            Instance = new PickupObjectDatabaseInstance();
             SpecialKeyItem ratKey = new SpecialKeyItem
             {
                 PickupObjectId = 727,
@@ -214,6 +227,7 @@ namespace EtgMultiplayer
             return false;
         }
         private int DoorIdFor(byte doorClass, byte lockMode, Vector2 position) { return (int)position.x; }
+        private static bool IsDoorObjectLive(object target) { return target != null; }
         private bool DoorIsLocked(object target) { return ((DoorModel)target).locked; }
         private bool DoorIsBusted(object target) { return ((DoorModel)target).busted; }
         private void BeforeWrite()
@@ -1054,6 +1068,57 @@ namespace EtgMultiplayer
                     && DoorLockWire.ValidateState(host.lastDirectState)
                     && host.lastDirectState[DoorLockWire.StateFlagsOffset] == 0,
                     "rat_refund_ledger_dedup_refused_request_no_flag");
+            }
+
+            // 11. Real Gnawed Key vs KeyBulletPickup 727 + ReplayDoorLockSnapshotsTo runtime rat locks.
+            {
+                EtgMultiplayerPlugin clientDb = Fresh();
+                clientDb.mySlot = 2;
+                PickupObject wrongKey = new PickupObject { PickupObjectId = 727 };
+                wrongKey.gameObject = new GameObject { component = wrongKey };
+                PickupObjectDatabase.Entries[727] = wrongKey;
+                SpecialKeyItem realGnawedKey = new SpecialKeyItem
+                {
+                    PickupObjectId = 316,
+                    keyType = SpecialKeyItem.SpecialKeyType.RESOURCEFUL_RAT_LAIR
+                };
+                realGnawedKey.gameObject = new GameObject { component = realGnawedKey };
+                PickupObjectDatabase.Entries[316] = realGnawedKey;
+                PickupObjectDatabase.HasInstance = true;
+                PickupObjectDatabase.Instance.Objects.Add(wrongKey);
+                PickupObjectDatabase.Instance.Objects.Add(realGnawedKey);
+                PlayerController player = GameManager.Instance.PrimaryPlayer;
+                clientDb.targets[55] = new InteractableLock { id = 55, lockMode = InteractableLock.InteractableLockMode.RESOURCEFUL_RAT, locked = false };
+                clientDb.Request(55, DoorLockWire.WantUnlocked, 301u, DoorLockWire.ClassInteractableLock, DoorLockWire.LockModeResourcefulRat);
+                byte[] refundDbPkt = DoorLockWire.BuildState(DoorLockWire.ClassInteractableLock, DoorLockWire.StateUnlocked,
+                    55, 301u, 12f, 14f, DoorLockWire.NoUnlocker, DoorLockWire.LockModeResourcefulRat, 1, DoorLockWire.StateFlagRefund);
+                clientDb.Receive(refundDbPkt);
+                Check(player.passiveItems.Count == 1
+                    && player.passiveItems[0] is SpecialKeyItem
+                    && player.passiveItems[0].PickupObjectId == 316
+                    && clientDb.ratLairSpecialKeyItemId == 316
+                    && clientDb.doorLockRatRefunds == 1,
+                    "rat_refund_resolves_real_special_key_when_727_is_not_special_key");
+            }
+            {
+                EtgMultiplayerPlugin host = Fresh();
+                host.IsClient = false;
+                StaticReferenceManager.AllLocks.Clear();
+                InteractableLock unlockedRatLock = new InteractableLock
+                {
+                    id = 64,
+                    lockMode = InteractableLock.InteractableLockMode.RESOURCEFUL_RAT,
+                    locked = false
+                };
+                StaticReferenceManager.AllLocks.Add(unlockedRatLock);
+                host.ReplayDoorLockSnapshotsTo(new PeerHandle());
+                StaticReferenceManager.AllLocks.Clear();
+                Check(host.doorLockSnapshots == 1
+                    && host.lastDirectState != null
+                    && DoorLockWire.ValidateState(host.lastDirectState)
+                    && host.lastDirectState[DoorLockWire.StateOffset] == DoorLockWire.StateUnlocked
+                    && host.lastDirectState[DoorLockWire.StateLockModeOffset] == DoorLockWire.LockModeResourcefulRat,
+                    "replay_door_lock_snapshots_replays_unlocked_rat_lock");
             }
         }
 
