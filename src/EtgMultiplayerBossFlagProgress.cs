@@ -22,6 +22,7 @@ namespace EtgMultiplayer
             GungeonFlags.BOSSKILLED_STATUES, GungeonFlags.BOSSKILLED_DEMONWALL,
             GungeonFlags.BOSSKILLED_OLDKING, GungeonFlags.BOSSKILLED_BLOBULORD,
             GungeonFlags.BOSSKILLED_BUNKER_BOSS, GungeonFlags.BOSSKILLED_RESOURCEFULRAT,
+            GungeonFlags.RESOURCEFUL_RAT_PUNCHOUT_BEATEN,
             GungeonFlags.BOSSKILLED_BEHOLSTER, GungeonFlags.BOSSKILLED_HIGH_PRIEST,
             GungeonFlags.BOSSKILLED_DRAGUN, GungeonFlags.BOSSKILLED_HELICOPTER,
             GungeonFlags.BOSSKILLED_MINEFLAYER, GungeonFlags.BOSSKILLED_MINI_PHANTOM_BLOCKNER,

@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Reflection;
 using Dungeonator;
 using HarmonyLib;
@@ -33,6 +34,15 @@ namespace EtgMultiplayer
         private RoomHandler clientMechRoom;
         private RoomHandler clientRewardRoom;
 
+        private const string ResourcefulRatBossGuid = "6868795625bd46f3ae3e4377adce288b";
+        private const int MaxSyncedMouseTraps = 64;
+        private ResourcefulRatController hostRatControllerCache;
+        private readonly List<RatBossRoomFrame> hostRatMouseTraps = new List<RatBossRoomFrame>();
+        private ResourcefulRatController clientRatControllerCache;
+        private readonly HashSet<uint> clientRatMouseTrapSequences = new HashSet<uint>();
+        private readonly List<RatBossRoomFrame> clientPendingRatMouseTraps = new List<RatBossRoomFrame>();
+        private readonly List<GameObject> clientRatMouseTraps = new List<GameObject>();
+
         private void InstallRatBossRoomHooks(Harmony harmony)
         {
             Type hooks = typeof(EtgMultiplayerPlugin);
@@ -52,6 +62,9 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(hooks, "HostMechRoomDestroyedPostfix"));
             harmony.Patch(AccessTools.Method(typeof(MetalGearRatIntroDoer), "ModifyCamera"),
                 postfix: new HarmonyMethod(hooks, "HostMechModifyCameraPostfix"));
+            MethodInfo trapAwake = AccessTools.Method(typeof(BasicTrapController), "Awake", Type.EmptyTypes);
+            if (trapAwake != null)
+                harmony.Patch(trapAwake, postfix: new HarmonyMethod(hooks, "HostRatMouseTrapAwakePostfix"));
         }
 
         public static bool ClientMechRoomEnablePitfallsPrefix(bool __0)
@@ -285,9 +298,87 @@ namespace EtgMultiplayer
 
         private void ReplayRatBossRoomStateTo(PeerHandle target)
         {
-            if (IsClient || !hosting || !sessionStarted || ratBossRoomSequence == 0) return;
-            byte[] packet = RatBossRoomWire.WriteState(ratBossRoomKey, ratBossRoomSequence, ratBossRoomFlags, Magic, ProtocolRevision);
-            SendWorldPacket(packet, target);
+            if (IsClient || !hosting || !sessionStarted) return;
+            if (ratBossRoomSequence != 0)
+            {
+                byte[] packet = RatBossRoomWire.WriteState(ratBossRoomKey, ratBossRoomSequence, ratBossRoomFlags, Magic, ProtocolRevision);
+                SendWorldPacket(packet, target);
+            }
+            for (int i = 0; i < hostRatMouseTraps.Count; i++)
+            {
+                RatBossRoomFrame trap = hostRatMouseTraps[i];
+                SendWorldPacket(RatBossRoomWire.WriteMouseTrap(trap.RoomKey, trap.Sequence, trap.FlagsOrVariant,
+                    trap.X, trap.Y, Magic, ProtocolRevision), target);
+            }
+        }
+
+        public static void HostRatMouseTrapAwakePostfix(BasicTrapController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient || !plugin.hosting
+                || plugin.applicationQuitting || Dungeon.IsGenerating || __instance == null || __instance.gameObject == null) return;
+            if (plugin.currentFloorDescriptor == null || plugin.currentFloorDescriptor.scene != ResourcefulRatScene) return;
+            if (plugin.hostRatMouseTraps.Count >= MaxSyncedMouseTraps) return;
+            if (plugin.hostRatControllerCache == null)
+                plugin.hostRatControllerCache = UnityEngine.Object.FindObjectOfType<ResourcefulRatController>();
+            ResourcefulRatController ratCtrl = plugin.hostRatControllerCache;
+            if (ratCtrl == null || ratCtrl.MouseTraps == null) return;
+            string instanceName = __instance.gameObject.name;
+            int foundVariant = -1;
+            int limit = Math.Min(ratCtrl.MouseTraps.Length, RatBossRoomWire.MaxMouseTrapVariant + 1);
+            for (int v = 0; v < limit; v++)
+            {
+                GameObject prefab = ratCtrl.MouseTraps[v];
+                if (prefab != null && instanceName.StartsWith(prefab.name, StringComparison.Ordinal))
+                {
+                    foundVariant = v;
+                    break;
+                }
+            }
+            if (foundVariant < 0) return;
+            if (plugin.ratBossRoomKey == 0)
+            {
+                RoomHandler room = __instance.transform.position.GetAbsoluteRoom();
+                if (room != null && room.area != null) plugin.ratBossRoomKey = NetworkRoomKey(room.area.basePosition);
+            }
+            if (++plugin.ratBossRoomSequence == 0) plugin.ratBossRoomSequence++;
+            Vector3 pos = __instance.transform.position;
+            RatBossRoomFrame frame = new RatBossRoomFrame
+            {
+                RoomKey = plugin.ratBossRoomKey,
+                Sequence = plugin.ratBossRoomSequence,
+                Operation = RatBossRoomWire.OperationMouseTrap,
+                FlagsOrVariant = (byte)foundVariant,
+                X = pos.x,
+                Y = pos.y
+            };
+            plugin.hostRatMouseTraps.Add(frame);
+            plugin.BroadcastWorldPacket(RatBossRoomWire.WriteMouseTrap(frame.RoomKey, frame.Sequence,
+                frame.FlagsOrVariant, frame.X, frame.Y, Magic, ProtocolRevision));
+        }
+
+        private bool TrySpawnClientRatMouseTrap(RatBossRoomFrame frame)
+        {
+            if (clientRatControllerCache == null)
+            {
+                clientRatControllerCache = UnityEngine.Object.FindObjectOfType<ResourcefulRatController>();
+                if (clientRatControllerCache == null)
+                {
+                    AIActor prefab = EnemyDatabase.GetOrLoadByGuid(ResourcefulRatBossGuid);
+                    if (prefab != null) clientRatControllerCache = prefab.GetComponent<ResourcefulRatController>();
+                }
+            }
+            ResourcefulRatController ratCtrl = clientRatControllerCache;
+            if (ratCtrl == null || ratCtrl.MouseTraps == null || frame.FlagsOrVariant >= ratCtrl.MouseTraps.Length)
+                return false;
+            GameObject trapPrefab = ratCtrl.MouseTraps[frame.FlagsOrVariant];
+            if (trapPrefab == null) return false;
+            GameObject go = UnityEngine.Object.Instantiate(trapPrefab, new Vector3(frame.X, frame.Y, 0f), Quaternion.identity);
+            if (go == null) return true;
+            SpeculativeRigidbody rb = go.GetComponent<SpeculativeRigidbody>();
+            if (rb != null) rb.Initialize();
+            clientRatMouseTraps.Add(go);
+            return true;
         }
 
         private void HandleRatBossRoomPacket(byte[] packet)
@@ -300,6 +391,13 @@ namespace EtgMultiplayer
                     return;
                 clientRatBossRoomReceivedSequence = frame.Sequence;
                 clientRatBossRoomFlags = frame.FlagsOrVariant;
+            }
+            else if (frame.Operation == RatBossRoomWire.OperationMouseTrap)
+            {
+                if (clientRatMouseTrapSequences.Count >= MaxSyncedMouseTraps
+                    || !clientRatMouseTrapSequences.Add(frame.Sequence)) return;
+                if (!EnvironmentSceneReady() || !TrySpawnClientRatMouseTrap(frame))
+                    clientPendingRatMouseTraps.Add(frame);
             }
         }
 
@@ -423,6 +521,11 @@ namespace EtgMultiplayer
             if (IsClient)
             {
                 ApplyClientRatBossRoomState();
+                for (int i = clientPendingRatMouseTraps.Count - 1; i >= 0; i--)
+                {
+                    if (TrySpawnClientRatMouseTrap(clientPendingRatMouseTraps[i]))
+                        clientPendingRatMouseTraps.RemoveAt(i);
+                }
                 UpdateClientMechCamera();
                 return;
             }
@@ -449,6 +552,14 @@ namespace EtgMultiplayer
             clientMechRoomController = null;
             clientMechRoom = null;
             clientRewardRoom = null;
+            hostRatControllerCache = null;
+            hostRatMouseTraps.Clear();
+            clientRatControllerCache = null;
+            clientRatMouseTrapSequences.Clear();
+            clientPendingRatMouseTraps.Clear();
+            for (int i = 0; i < clientRatMouseTraps.Count; i++)
+                if (clientRatMouseTraps[i] != null) UnityEngine.Object.Destroy(clientRatMouseTraps[i]);
+            clientRatMouseTraps.Clear();
         }
     }
 }

@@ -212,6 +212,8 @@ public class AIBeamShooter : Component
 {
     public AIActor aiActor { get { return gameObject.GetComponent<AIActor>(); } }
     private BeamController m_beam;
+    public Projectile beamProjectile;
+    public ProjectileModule beamModule;
     public bool IsFiringLaser;
     public void SetBeam(BeamController beam) { m_beam = beam; }
     public BeamController LaserBeam { get { return m_beam; } }
@@ -654,6 +656,7 @@ namespace EtgMultiplayer
             ConflictChecks(key);
             DiagnosticChecks(collection, key);
             BeholsterChecks();
+            MetalGearRatFastBeamChecks();
             Console.WriteLine("Mimic beam runtime: " + checks + " checks, " + failures + " failures.");
             return failures == 0 ? 0 : 1;
         }
@@ -1315,6 +1318,41 @@ namespace EtgMultiplayer
             Check(client.beholsterBeamTemplate == null && !prefab.gameObject.destroyed && !projectile.gameObject.destroyed,
                 "beholster reset releases cache not authored assets");
             host.ClearMimicBeams(); EnemyDatabase.Prefabs.Clear();
+        }
+        private static void MetalGearRatFastBeamChecks()
+        {
+            var collection = Collection("MGR_FastBeam_Collection");
+            var host = new EtgMultiplayerPlugin { hosting = true };
+            var actor = host.AddEnemy(21, 10, 20); actor.EnemyGuid = MetalGearRatBeamGuid;
+            Component beam;
+            var primaryShooter = host.AddBeamShooter(actor, collection, out beam);
+            var secondaryGo = new GameObject("mgr-beam-hold");
+            var secondaryShooter = secondaryGo.AddComponent<AIBeamShooter>();
+            Component secondaryBeam;
+            host.AddBeamShooter(new GameObject("temp-actor").AddComponent<AIActor>(), collection, out secondaryBeam);
+            secondaryShooter.SetBeam(secondaryBeam.GetComponent<BeamController>());
+            var prefab = new GameObject("authored-mgr").AddComponent<AIActor>();
+            var prefabShooter = prefab.gameObject.AddComponent<AIBeamShooter>();
+            var projectile = new GameObject("authored-mgr-fastbeam").AddComponent<Projectile>();
+            projectile.gameObject.AddComponent<tk2dBaseSprite>().Collection = collection;
+            prefabShooter.beamProjectile = projectile;
+            EnemyDatabase.Prefabs[MetalGearRatBeamGuid] = prefab;
+            Time.unscaledTime = 40; Instance = host;
+            MimicBeamShooterPostfix(primaryShooter);
+            var captured = host.sent.Count == 0 ? null : Last(host);
+            Check(captured != null && captured.Collection == BossChildrenWire.Key(collection.name),
+                "metal gear rat primary fast beam captured");
+            int countBeforeSecondary = host.sent.Count;
+            Time.unscaledTime += .06f;
+            MimicBeamShooterPostfix(secondaryShooter);
+            Check(host.sent.Count == countBeforeSecondary, "secondary shooter without actor link does not capture");
+            var client = new EtgMultiplayerPlugin { IsClient = true };
+            client.AddEnemy(21, -10, -20).EnemyGuid = MetalGearRatBeamGuid;
+            if (captured != null) Deliver(client, host, 21, captured.Sequence, true);
+            client.TickMimicBeams(.05f);
+            Check(client.Visible(21) && client.mimicBeamViews[21].authoredMaterial == collection.spriteDefinitions[1].material,
+                "metal gear rat fast beam uses authored beam material");
+            client.ClearMimicBeams(); host.ClearMimicBeams(); EnemyDatabase.Prefabs.Clear();
         }
         // Deliver a packet into an isolated host so its reassembler can read it back.
         private static EtgMultiplayerPlugin Injected(byte[] packet)

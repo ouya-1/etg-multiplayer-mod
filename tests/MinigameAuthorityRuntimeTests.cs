@@ -319,6 +319,12 @@ public class ActionState
 public enum GungeonFlags
 {
     ITEMSPECIFIC_BOXING_GLOVE = 171003,
+    RESOURCEFUL_RAT_PUNCHOUT_BEATEN = 20121,
+}
+
+public static class PickupObject
+{
+    public static bool RatBeatenAtPunchout;
 }
 
 public class GameStatsManager

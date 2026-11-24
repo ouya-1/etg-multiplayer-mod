@@ -36,6 +36,7 @@ namespace EtgMultiplayer
         private long bossDialogueSent, bossDialogueRx, bossDialogueApplied, bossDialogueCleared;
         // 客机侧：本端最后一次画上去的文本，用来避免每 0.2s 重建一次框（会闪）。
         private readonly Dictionary<int, string> bossDialogueShown = new Dictionary<int, string>();
+        private bool bossDialogueTimeInvariant;
 
         private void InstallBossDialogueHook(Harmony harmony)
         {
@@ -60,6 +61,7 @@ namespace EtgMultiplayer
             AIActor actor = parent.GetComponentInParent<AIActor>();
             if (actor == null) return;
             int id = BossDialogueWireId(actor);
+            if (id < 0 || id > ushort.MaxValue) return;
             BossDialogueState state;
             if (!bossDialogues.TryGetValue(id, out state))
             {
@@ -85,6 +87,11 @@ namespace EtgMultiplayer
         private float bossDialogueDiagAt;
         private void TickBossDialogue()
         {
+            if (bossDialogueTimeInvariant && !clientBossIntro)
+            {
+                TextBoxManager.TIME_INVARIANT = false;
+                bossDialogueTimeInvariant = false;
+            }
             if (Time.unscaledTime >= bossDialogueDiagAt
                 && (bossDialogues.Count > 0 || bossDialogueSent > 0 || bossDialogueRx > 0 || bossDialogueApplied > 0))
             {
@@ -109,7 +116,7 @@ namespace EtgMultiplayer
                     || Time.unscaledTime - state.showAt < BossDialogueLingerSeconds;
                 if (showing)
                 {
-                    if (Time.unscaledTime >= state.nextSend && state.text != state.lastSent)
+                    if (Time.unscaledTime >= state.nextSend)
                     {
                         state.nextSend = Time.unscaledTime + BossDialogueWire.RefreshSeconds;
                         if (BroadcastBossDialogue(entry.Key, state, state.text, true)) state.lastSent = state.text;
@@ -158,7 +165,17 @@ namespace EtgMultiplayer
                 TextBoxManager.ClearTextBox(actor.transform);
                 bossDialogueShown.Remove(frame.Enemy);
                 bossDialogueCleared++;
+                if (bossDialogueTimeInvariant && bossDialogueShown.Count == 0)
+                {
+                    TextBoxManager.TIME_INVARIANT = false;
+                    bossDialogueTimeInvariant = false;
+                }
                 return;
+            }
+            if (clientBossIntro && !bossDialogueTimeInvariant)
+            {
+                TextBoxManager.TIME_INVARIANT = true;
+                bossDialogueTimeInvariant = true;
             }
             string shown;
             if (bossDialogueShown.TryGetValue(frame.Enemy, out shown) && shown == frame.Text
@@ -172,6 +189,11 @@ namespace EtgMultiplayer
 
         private void ClearBossDialogues()
         {
+            if (bossDialogueTimeInvariant)
+            {
+                TextBoxManager.TIME_INVARIANT = false;
+                bossDialogueTimeInvariant = false;
+            }
             bossDialogues.Clear();
             bossDialogueShown.Clear();
             bossDialogueSequence = 0;

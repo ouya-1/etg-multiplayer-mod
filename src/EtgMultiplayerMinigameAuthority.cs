@@ -398,9 +398,17 @@ namespace EtgMultiplayer
                     + " rewards=" + (minigameTerminalRewards == null ? 0 : minigameTerminalRewards.Length));
                 if (data[12] == (byte)MinigameKind.Punchout
                     && minigameTerminalOutcome != (byte)MinigameOutcome.Aborted
-                    && minigameTerminalOutcome != (byte)MinigameOutcome.None
-                    && GameStatsManager.HasInstance)
-                    GameStatsManager.Instance.SetFlag(GungeonFlags.ITEMSPECIFIC_BOXING_GLOVE, true);
+                    && minigameTerminalOutcome != (byte)MinigameOutcome.None)
+                {
+                    if (GameStatsManager.HasInstance)
+                    {
+                        GameStatsManager.Instance.SetFlag(GungeonFlags.ITEMSPECIFIC_BOXING_GLOVE, true);
+                        if (minigameTerminalOutcome == (byte)MinigameOutcome.PunchoutWin)
+                            GameStatsManager.Instance.SetFlag(GungeonFlags.RESOURCEFUL_RAT_PUNCHOUT_BEATEN, true);
+                    }
+                    if (minigameTerminalOutcome == (byte)MinigameOutcome.PunchoutWin)
+                        PickupObject.RatBeatenAtPunchout = true;
+                }
                 ClearMinigameAuthority(false);
                 ShowMinigameResult();
             }
