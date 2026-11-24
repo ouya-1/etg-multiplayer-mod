@@ -29,7 +29,7 @@ $fixtureName = "BirthGroupPolicyTests.cs"
 $inputs = @($sources + @("tests/$fixtureName", "tests/test_birth_group_policy.ps1"))
 $inputs | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Out "inputs.json") -Encoding utf8NoBOM
 
-$caseIds = @("B1","B2","B3","B4","B5","B6","B7","B8","B9","B10","B11","B12","B13","B14","B15","B16","B17","B18","B19","B20","B21","B28","B29","B30","B31","B32","B34a","B34b","B34c")
+$caseIds = @("B1","B2","B3","B4","B5","B6","B7","B8","B9","B10","B11","B12","B13","B14","B15","B16","B17","B18","B19","B20","B21","B28","B29","B30","B31","B32","B34a","B34b","B34c","B35")
 $result = [ordered]@{
     schema = 1; status = "INCOMPLETE"; offline = "FAIL"; checks = 0; failures = @();
     nativeUnityExecution = $false; harmonyExecution = $false;

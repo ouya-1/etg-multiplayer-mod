@@ -152,10 +152,10 @@ namespace EtgMultiplayer
             return remain > BirthGroupPolicy.RecordsPerPacket ? BirthGroupPolicy.RecordsPerPacket : remain;
         }
 
-        internal int WriteSealPacket(byte[] packet, byte protocolRevision)
+        internal int WriteSealPacket(byte[] packet, byte protocolRevision, int totalMembers)
         {
-            if (count <= 0) return 0;
-            return BirthGroupPolicy.WriteSealPacket(packet, protocolRevision, batchKey, count);
+            if (count <= 0 || totalMembers > count) return 0;
+            return BirthGroupPolicy.WriteSealPacket(packet, protocolRevision, batchKey, totalMembers);
         }
     }
 

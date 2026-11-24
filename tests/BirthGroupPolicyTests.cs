@@ -80,7 +80,7 @@ namespace EtgMultiplayer
                 if (!plan.TryAdd(2u, 1004u, true)) return false;
                 if (plan.BatchKey != 1000u) return false;
                 byte[] seal = new byte[16];
-                if (plan.WriteSealPacket(seal, Revision) != 16) return false;
+                if (plan.WriteSealPacket(seal, Revision, plan.Count) != 16) return false;
                 if (BirthGroupPolicy.ReadU32(seal, 0) != BirthGroupPolicy.SealMagic) return false;
                 if (seal[4] != 0x30 || seal[5] != Revision || seal[6] != 0 || seal[7] != 0) return false;
                 if (BirthGroupPolicy.ReadU32(seal, 8) != 2u) return false;
@@ -662,6 +662,39 @@ namespace EtgMultiplayer
                 if (ledger.TakeEvictedGroupKey() != 0u) return false;
                 if (ledger.OpenGroupCount != 0) return false;
                 if (ledger.HeldInPendingCount != 0) return false;
+                return true;
+            });
+
+            // #1506 B35：过滤后封口写入实际发送数（< plan.Count），保留 plan.Count/ChunkCount 语义，
+            // 拒绝 totalMembers<=0 或 >plan.Count；接收端同帧 CommitSameFrame 且 MissingMembers==0。
+            Case("B35", delegate
+            {
+                BirthBatchPlan plan = new BirthBatchPlan();
+                plan.Reset();
+                if (!plan.TryAdd(10u, 2000u, true)) return false;
+                if (!plan.TryAdd(11u, 2001u, true)) return false;
+                if (!plan.TryAdd(12u, 2002u, true)) return false;
+                byte[] seal = new byte[16];
+                if (plan.WriteSealPacket(seal, Revision, 0) != 0) return false;
+                if (plan.WriteSealPacket(seal, Revision, 4) != 0) return false;
+                if (plan.WriteSealPacket(seal, Revision, 2) != 16) return false;
+                // plan.Count / IsEmpty / ChunkCount 仍保持过滤前语义
+                if (plan.Count != 3 || plan.IsEmpty || plan.ChunkCount != 1) return false;
+                uint key;
+                int total;
+                if (!BirthGroupPolicy.TryDecodeSeal(seal, Revision, out key, out total)) return false;
+                if (key != 2000u || total != 2) return false;
+                BirthGroupLedger ledger = new BirthGroupLedger();
+                if (ledger.NoteSeal(key, total, 0f) != BirthGroupLedger.SealAction.Accepted) return false;
+                if (ledger.NoteMember(key, 10u, 0f) != BirthGroupLedger.MemberAction.Claim) return false;
+                if (ledger.NoteMember(key, 11u, 0f) != BirthGroupLedger.MemberAction.Claim) return false;
+                ledger.NotePrepared(key, 10u, 0f);
+                ledger.NotePrepared(key, 11u, 0f);
+                if (ledger.DecideGroup(key, 0.016f) != BirthGroupLedger.GroupDecision.CommitSameFrame) return false;
+                ledger.NoteCommitted(key, 10u, 0.016f);
+                ledger.NoteCommitted(key, 11u, 0.016f);
+                ledger.NoteGroupFinished(key);
+                if (ledger.CommittedGroups != 1 || ledger.CommittedMembers != 2 || ledger.MissingMembers != 0) return false;
                 return true;
             });
             Emit("UNCOVERED B22 wiring: count=0 only seal branch (no record loop/Observe/Classify/pending) — F18 hunk");
