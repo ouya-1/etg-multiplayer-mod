@@ -71,6 +71,11 @@ public sealed class tk2dSpriteAnimator
     public int playCalls, setFrameCalls, lastSetFrame;
     public float lastStartTime, clipTime;
     private float clipFps;
+    public float ClipFps
+    {
+        get { return clipFps; }
+        set { if (CurrentClip != null) clipFps = value > 0f ? value : CurrentClip.fps; }
+    }
     public bool enabled, Playing, Paused, playAutomatically, deferNextStartClip, MuteAudio, alwaysUpdateOffscreen;
     public Action OnPlayAnimationCalled, AnimationCompleted, AnimationEventTriggered;
     public void Stop() { Playing = false; }

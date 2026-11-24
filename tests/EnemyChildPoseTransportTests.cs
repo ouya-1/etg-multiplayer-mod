@@ -145,6 +145,28 @@ public static class EnemyChildPoseTransportTests
             && EnemyChildPoseWire.ReadRecord(fpsPacket, 0, fpsRead)
             && Math.Abs(fpsRead.clipFps - 1f) < 0.001f,
             "clip fps field round-trips and is no longer rejected as reserved");
+        float[] zeroFpsInputs = { 0f, -1f, Single.NaN, Single.PositiveInfinity, Single.NegativeInfinity };
+        foreach (float badFps in zeroFpsInputs)
+        {
+            records[0].clipFps = badFps;
+            byte[] zeroed = EnemyChildPoseWire.Build(Revision, records, 0, 1);
+            Check(EnemyChildPoseWire.Validate(zeroed, Revision)
+                && EnemyChildPoseWire.ReadRecord(zeroed, 0, fpsRead) && fpsRead.clipFps == 0f,
+                "non-positive or non-finite clipFps encodes as 0: " + badFps);
+        }
+        records[0].clipFps = 0.001f;
+        byte[] freezeFps = EnemyChildPoseWire.Build(Revision, records, 0, 1);
+        Check(EnemyChildPoseWire.Validate(freezeFps, Revision)
+            && EnemyChildPoseWire.ReadRecord(freezeFps, 0, fpsRead)
+            && Math.Abs(fpsRead.clipFps - 0.01f) < 0.0001f,
+            "tiny positive freeze clipFps clamps to minimum non-zero unit 0.01");
+        records[0].clipFps = 1000f;
+        byte[] maxFps = EnemyChildPoseWire.Build(Revision, records, 0, 1);
+        Check(EnemyChildPoseWire.Validate(maxFps, Revision)
+            && EnemyChildPoseWire.ReadRecord(maxFps, 0, fpsRead)
+            && Math.Abs(fpsRead.clipFps - 655.35f) < 0.001f,
+            "oversized clipFps clamps to ushort max");
+        records[0].clipFps = 0f;
         byte[] zeroChild = (byte[])packet.Clone();
         Array.Clear(zeroChild, 8 + EnemyChildPoseWire.ChildHashOffset, 4);
         Check(!EnemyChildPoseWire.Validate(zeroChild, Revision), "zero child hash rejected");
