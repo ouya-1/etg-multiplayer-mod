@@ -1,0 +1,454 @@
+using System;
+using System.Collections;
+using System.Reflection;
+using Dungeonator;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private static readonly FieldInfo RatBossRoomField = AccessTools.Field(typeof(ResourcefulRatBossRoomController), "m_ratRoom");
+        private static readonly MethodInfo RatBossRoomPitfallMethod = AccessTools.Method(typeof(ResourcefulRatBossRoomController), "PitfallIntoMetalGearRatRoom");
+        private static readonly MethodInfo RatBossRoomResetMethod = AccessTools.Method(typeof(ResourcefulRatBossRoomController), "OnDarkSoulsReset");
+        private static readonly MethodInfo RatBossRoomSpecialSealMethod = AccessTools.Method(typeof(ResourcefulRatBossRoomController), "SpecialSealRoom");
+
+        private int ratBossRoomKey;
+        private byte ratBossRoomFlags;
+        private uint ratBossRoomSequence;
+        private float ratBossRoomPublishTimer;
+
+        private byte clientRatBossRoomFlags;
+        private uint clientRatBossRoomReceivedSequence;
+        private uint clientRatBossRoomAppliedSequence;
+        private bool clientRatGrateOpenedApplied;
+        private bool clientRatPitfallsApplied;
+        private bool clientMechDestroyedApplied;
+        private bool clientMechCameraApplied;
+
+        private ResourcefulRatBossRoomController clientRatRoomController;
+        private RoomHandler clientRatRoom;
+        private MetalGearRatRoomController clientMechRoomController;
+        private RoomHandler clientMechRoom;
+        private RoomHandler clientRewardRoom;
+
+        private void InstallRatBossRoomHooks(Harmony harmony)
+        {
+            Type hooks = typeof(EtgMultiplayerPlugin);
+            harmony.Patch(AccessTools.Method(typeof(ResourcefulRatBossRoomController), "LateStart"),
+                prefix: new HarmonyMethod(hooks, "ClientRatBossRoomLateStartPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(ResourcefulRatBossRoomController), "OpenGrate"),
+                postfix: new HarmonyMethod(hooks, "HostRatBossRoomOpenGratePostfix"));
+            harmony.Patch(AccessTools.Method(typeof(ResourcefulRatBossRoomController), "EnablePitfalls"),
+                postfix: new HarmonyMethod(hooks, "HostRatBossRoomEnablePitfallsPostfix"));
+            harmony.Patch(RatBossRoomResetMethod,
+                postfix: new HarmonyMethod(hooks, "HostRatBossRoomResetPostfix"));
+            harmony.Patch(RatBossRoomPitfallMethod,
+                prefix: new HarmonyMethod(hooks, "ClientRatBossRoomPitfallPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(MetalGearRatRoomController), "EnablePitfalls"),
+                prefix: new HarmonyMethod(hooks, "ClientMechRoomEnablePitfallsPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(MetalGearRatRoomController), "TransformToDestroyedRoom"),
+                postfix: new HarmonyMethod(hooks, "HostMechRoomDestroyedPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(MetalGearRatIntroDoer), "ModifyCamera"),
+                postfix: new HarmonyMethod(hooks, "HostMechModifyCameraPostfix"));
+        }
+
+        public static bool ClientMechRoomEnablePitfallsPrefix(bool __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient) return true;
+            return __0 || (plugin.clientRatBossRoomFlags & RatBossRoomWire.FlagMechDestroyed) == 0;
+        }
+
+        public static bool ClientRatBossRoomLateStartPrefix(ResourcefulRatBossRoomController __instance, ref IEnumerator __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient) return true;
+            __result = plugin.ClientRatBossRoomLateStart(__instance);
+            return false;
+        }
+
+        private IEnumerator ClientRatBossRoomLateStart(ResourcefulRatBossRoomController controller)
+        {
+            yield return null;
+            while (Dungeon.IsGenerating) yield return null;
+            if (controller == null || !GameManager.HasInstance || GameManager.Instance.Dungeon == null
+                || GameManager.Instance.Dungeon.data == null) yield break;
+            clientRatRoomController = controller;
+            ResolveClientRatBossRooms();
+            EnsureClientRatBossRoomLinks(controller);
+            bool pitfalls = (clientRatBossRoomFlags & RatBossRoomWire.FlagGratePitfallsEnabled) != 0;
+            controller.EnablePitfalls(pitfalls);
+            clientRatPitfallsApplied = pitfalls;
+            if ((clientRatBossRoomFlags & RatBossRoomWire.FlagGrateOpened) != 0 && !clientRatGrateOpenedApplied)
+            {
+                PlayClientRatGrate(controller);
+                clientRatGrateOpenedApplied = true;
+            }
+        }
+
+        private void ResolveClientRatBossRooms()
+        {
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null || gm.Dungeon.data.rooms == null) return;
+            if (clientRatRoomController != null && clientMechRoomController != null && clientRewardRoom != null) return;
+            System.Collections.Generic.List<RoomHandler> rooms = gm.Dungeon.data.rooms;
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                RoomHandler room = rooms[i];
+                if (room == null || room.hierarchyParent == null) continue;
+                if (clientRatRoomController == null)
+                {
+                    ResourcefulRatBossRoomController ratCtrl = room.hierarchyParent.GetComponentInChildren<ResourcefulRatBossRoomController>(true);
+                    if (ratCtrl != null)
+                    {
+                        clientRatRoomController = ratCtrl;
+                        clientRatRoom = room;
+                    }
+                }
+                if (clientMechRoomController == null)
+                {
+                    MetalGearRatRoomController mechCtrl = room.hierarchyParent.GetComponentInChildren<MetalGearRatRoomController>(true);
+                    if (mechCtrl != null)
+                    {
+                        clientMechRoomController = mechCtrl;
+                        clientMechRoom = room;
+                    }
+                }
+                if (clientRewardRoom == null
+                    && room.hierarchyParent.GetComponentInChildren<ResourcefulRatRewardRoomController>(true) != null)
+                {
+                    clientRewardRoom = room;
+                }
+            }
+        }
+
+        private static bool HasDelegateTarget(Action action, object target, MethodInfo method)
+        {
+            if (action == null) return false;
+            Delegate[] list = action.GetInvocationList();
+            for (int i = 0; i < list.Length; i++)
+                if (ReferenceEquals(list[i].Target, target) && list[i].Method == method) return true;
+            return false;
+        }
+
+        private bool EnsureClientRatBossRoomLinks(ResourcefulRatBossRoomController controller)
+        {
+            if (controller == null) return false;
+            RoomHandler ratRoom = RatBossRoomField != null ? RatBossRoomField.GetValue(controller) as RoomHandler : null;
+            if (ratRoom == null) ratRoom = controller.transform.position.GetAbsoluteRoom();
+            if (ratRoom == null) return false;
+            if (RatBossRoomField != null) RatBossRoomField.SetValue(controller, ratRoom);
+            clientRatRoom = ratRoom;
+            if (clientMechRoom != null)
+            {
+                ratRoom.TargetPitfallRoom = clientMechRoom;
+                ratRoom.ForcePitfallForFliers = true;
+                if (RatBossRoomPitfallMethod != null && !HasDelegateTarget(ratRoom.OnTargetPitfallRoom, controller, RatBossRoomPitfallMethod))
+                {
+                    Action pitfallAction = (Action)Delegate.CreateDelegate(typeof(Action), controller, RatBossRoomPitfallMethod);
+                    ratRoom.OnTargetPitfallRoom = (Action)Delegate.Combine(ratRoom.OnTargetPitfallRoom, pitfallAction);
+                }
+                if (RatBossRoomResetMethod != null && !HasDelegateTarget(ratRoom.OnDarkSoulsReset, controller, RatBossRoomResetMethod))
+                {
+                    Action resetAction = (Action)Delegate.CreateDelegate(typeof(Action), controller, RatBossRoomResetMethod);
+                    ratRoom.OnDarkSoulsReset = (Action)Delegate.Combine(ratRoom.OnDarkSoulsReset, resetAction);
+                }
+                clientMechRoom.AddDarkSoulsRoomResetDependency(ratRoom);
+            }
+            return true;
+        }
+
+        public static bool ClientRatBossRoomPitfallPrefix(ResourcefulRatBossRoomController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient) return true;
+            plugin.ClientPitfallIntoMetalGearRatRoom(__instance);
+            return false;
+        }
+
+        private void ClientPitfallIntoMetalGearRatRoom(ResourcefulRatBossRoomController controller)
+        {
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null) return;
+            PlayerController[] allPlayers = gm.AllPlayers;
+            for (int i = 0; allPlayers != null && i < allPlayers.Length; i++)
+            {
+                PlayerController p = allPlayers[i];
+                if (p == null) continue;
+                p.IsOnFire = false;
+                p.CurrentFireMeterValue = 0f;
+                p.CurrentPoisonMeterValue = 0f;
+            }
+            if (controller != null && EnsureClientRatBossRoomLinks(controller) && RatBossRoomSpecialSealMethod != null)
+                RatBossRoomSpecialSealMethod.Invoke(controller, new object[] { false });
+            StartCoroutine(DoClientMetalGearPitfallCR());
+        }
+
+        private IEnumerator DoClientMetalGearPitfallCR()
+        {
+            BossKillCam extantCam = UnityEngine.Object.FindObjectOfType<BossKillCam>();
+            if (extantCam != null) extantCam.ForceCancelSequence();
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController player = gm != null ? gm.PrimaryPlayer : null;
+            if (player == null) yield break;
+            int entryFloor = myFloor;
+            uint entryEpoch = sessionEpoch;
+            player.SetInputOverride("lich transition");
+            try
+            {
+                if (!clientBossIntro && Pixelator.HasInstance)
+                    Pixelator.Instance.FadeToBlack(0.5f, true);
+                player.DoSpinfallSpawn(3f);
+                player.WarpFollowersToPlayer();
+                float timer = 0f;
+                float duration = 3f;
+                while (timer < duration && sessionStarted && IsClient && !applicationQuitting
+                    && myFloor == entryFloor && sessionEpoch == entryEpoch && !IsHostOrClientLoading())
+                {
+                    yield return null;
+                    timer += BraveTime.DeltaTime;
+                }
+            }
+            finally
+            {
+                GameManager activeGm = !applicationQuitting && GameManager.HasInstance ? GameManager.Instance : null;
+                PlayerController activePlayer = activeGm != null ? activeGm.PrimaryPlayer : null;
+                if (activePlayer != null) activePlayer.ClearInputOverride("lich transition");
+                if (player != null && player != activePlayer) player.ClearInputOverride("lich transition");
+            }
+        }
+
+        private void SetHostRatBossRoomFlag(byte flag, bool set, Component context)
+        {
+            if (!sessionStarted || IsClient || !hosting || applicationQuitting) return;
+            if (GameManager.HasInstance && GameManager.Instance.IsLoadingLevel) return;
+            byte next = set ? (byte)(ratBossRoomFlags | flag) : (byte)(ratBossRoomFlags & ~flag);
+            if (ratBossRoomKey == 0 && context != null)
+            {
+                RoomHandler room = null;
+                if (context is ResourcefulRatBossRoomController && RatBossRoomField != null)
+                    room = RatBossRoomField.GetValue(context) as RoomHandler;
+                if (room == null) room = context.transform.position.GetAbsoluteRoom();
+                if (room != null && room.area != null) ratBossRoomKey = NetworkRoomKey(room.area.basePosition);
+            }
+            if (next == ratBossRoomFlags && ratBossRoomSequence != 0) return;
+            if (next == 0 && ratBossRoomSequence == 0) return;
+            ratBossRoomFlags = next;
+            if (++ratBossRoomSequence == 0) ratBossRoomSequence++;
+            PublishRatBossRoomState();
+        }
+
+        public static void HostRatBossRoomOpenGratePostfix(ResourcefulRatBossRoomController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null) plugin.SetHostRatBossRoomFlag(RatBossRoomWire.FlagGrateOpened, true, __instance);
+        }
+
+        public static void HostRatBossRoomEnablePitfallsPostfix(ResourcefulRatBossRoomController __instance, bool __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null) plugin.SetHostRatBossRoomFlag(RatBossRoomWire.FlagGratePitfallsEnabled, __0, __instance);
+        }
+
+        public static void HostRatBossRoomResetPostfix(ResourcefulRatBossRoomController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient || !plugin.hosting) return;
+            byte next = (byte)(plugin.ratBossRoomFlags & ~(RatBossRoomWire.FlagGrateOpened | RatBossRoomWire.FlagGratePitfallsEnabled));
+            if (next == plugin.ratBossRoomFlags) return;
+            plugin.ratBossRoomFlags = next;
+            if (++plugin.ratBossRoomSequence == 0) plugin.ratBossRoomSequence++;
+            plugin.PublishRatBossRoomState();
+        }
+
+        public static void HostMechRoomDestroyedPostfix(MetalGearRatRoomController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null) plugin.SetHostRatBossRoomFlag(RatBossRoomWire.FlagMechDestroyed, true, __instance);
+        }
+
+        public static void HostMechModifyCameraPostfix(MetalGearRatIntroDoer __instance, bool __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null) plugin.SetHostRatBossRoomFlag(RatBossRoomWire.FlagMechCameraActive, __0, __instance);
+        }
+
+        private void PublishRatBossRoomState()
+        {
+            if (IsClient || !hosting || !sessionStarted || ratBossRoomSequence == 0) return;
+            byte[] packet = RatBossRoomWire.WriteState(ratBossRoomKey, ratBossRoomSequence, ratBossRoomFlags, Magic, ProtocolRevision);
+            BroadcastWorldPacket(packet);
+            ratBossRoomPublishTimer = 1f;
+        }
+
+        private void ReplayRatBossRoomStateTo(PeerHandle target)
+        {
+            if (IsClient || !hosting || !sessionStarted || ratBossRoomSequence == 0) return;
+            byte[] packet = RatBossRoomWire.WriteState(ratBossRoomKey, ratBossRoomSequence, ratBossRoomFlags, Magic, ProtocolRevision);
+            SendWorldPacket(packet, target);
+        }
+
+        private void HandleRatBossRoomPacket(byte[] packet)
+        {
+            RatBossRoomFrame frame;
+            if (!IsClient || !sessionStarted || !RatBossRoomWire.TryRead(packet, Magic, ProtocolRevision, out frame)) return;
+            if (frame.Operation == RatBossRoomWire.OperationState)
+            {
+                if (clientRatBossRoomReceivedSequence != 0 && unchecked((int)(frame.Sequence - clientRatBossRoomReceivedSequence)) <= 0)
+                    return;
+                clientRatBossRoomReceivedSequence = frame.Sequence;
+                clientRatBossRoomFlags = frame.FlagsOrVariant;
+            }
+        }
+
+        private static void PlayClientRatGrate(ResourcefulRatBossRoomController controller)
+        {
+            if (controller == null || controller.grateAnimator == null) return;
+            if (controller.grateAnimator.CurrentClip != null && controller.grateAnimator.CurrentClip.name == "rat_grate") return;
+            tk2dSpriteAnimationClip opening = controller.grateAnimator.GetClipByName("rat_grate");
+            if (opening != null) controller.grateAnimator.Play(opening);
+        }
+
+        private void ApplyClientRatBossRoomState()
+        {
+            if (clientRatBossRoomReceivedSequence == 0 || clientRatBossRoomAppliedSequence == clientRatBossRoomReceivedSequence)
+                return;
+            ResolveClientRatBossRooms();
+            bool grateOpened = (clientRatBossRoomFlags & RatBossRoomWire.FlagGrateOpened) != 0;
+            bool pitfallsEnabled = (clientRatBossRoomFlags & RatBossRoomWire.FlagGratePitfallsEnabled) != 0;
+            bool mechDestroyed = (clientRatBossRoomFlags & RatBossRoomWire.FlagMechDestroyed) != 0;
+
+            bool ready = true;
+            if (grateOpened || pitfallsEnabled || clientRatGrateOpenedApplied || clientRatPitfallsApplied)
+            {
+                if (clientRatRoomController == null) ready = false;
+                else
+                {
+                    EnsureClientRatBossRoomLinks(clientRatRoomController);
+                    if (grateOpened && !clientRatGrateOpenedApplied)
+                    {
+                        PlayClientRatGrate(clientRatRoomController);
+                        clientRatGrateOpenedApplied = true;
+                    }
+                    else if (!grateOpened && clientRatGrateOpenedApplied)
+                    {
+                        if (clientRatRoomController.grateAnimator != null)
+                            clientRatRoomController.grateAnimator.StopAndResetFrameToDefault();
+                        clientRatGrateOpenedApplied = false;
+                    }
+                    if (pitfallsEnabled && !clientRatPitfallsApplied)
+                    {
+                        clientRatRoomController.EnablePitfalls(true);
+                        clientRatPitfallsApplied = true;
+                    }
+                    else if (!pitfallsEnabled && clientRatPitfallsApplied)
+                    {
+                        clientRatRoomController.EnablePitfalls(false);
+                        clientRatPitfallsApplied = false;
+                    }
+                }
+            }
+            if (mechDestroyed && !clientMechDestroyedApplied)
+            {
+                if (clientMechRoomController == null) ready = false;
+                else
+                {
+                    if (clientMechRoom != null && clientRewardRoom != null && clientMechRoom.TargetPitfallRoom == null)
+                    {
+                        clientMechRoom.TargetPitfallRoom = clientRewardRoom;
+                        clientMechRoom.ForcePitfallForFliers = true;
+                    }
+                    clientMechRoomController.TransformToDestroyedRoom();
+                    clientMechDestroyedApplied = true;
+                }
+            }
+            if (ready) clientRatBossRoomAppliedSequence = clientRatBossRoomReceivedSequence;
+        }
+
+        private bool ShouldHoldClientMechCamera()
+        {
+            if (!IsClient || !sessionStarted || applicationQuitting || !EnvironmentSceneReady()) return false;
+            if ((clientRatBossRoomFlags & RatBossRoomWire.FlagMechCameraActive) == 0) return false;
+            if (clientBossIntro || minigameAuthority.IsActive) return false;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.PrimaryPlayer == null || gm.MainCameraController == null) return false;
+            ResolveClientRatBossRooms();
+            return clientMechRoom != null && gm.PrimaryPlayer.CurrentRoom == clientMechRoom;
+        }
+
+        private void UpdateClientMechCamera()
+        {
+            bool want = ShouldHoldClientMechCamera();
+            if (want)
+            {
+                CameraController camera = GameManager.Instance.MainCameraController;
+                if (!clientMechCameraApplied)
+                {
+                    clientMechCameraApplied = true;
+                    camera.SetZoomScaleImmediate(0.66f);
+                    camera.LockToRoom = true;
+                    Projectile.SetGlobalProjectileDepth(4f);
+                    BasicBeamController.SetGlobalBeamHeight(4f);
+                }
+                else
+                {
+                    if (camera.OverrideZoomScale != 0.66f) camera.SetZoomScaleImmediate(0.66f);
+                    if (!camera.LockToRoom) camera.LockToRoom = true;
+                }
+                return;
+            }
+            if (clientMechCameraApplied) ReleaseClientMechCamera();
+        }
+
+        private void ReleaseClientMechCamera()
+        {
+            if (!clientMechCameraApplied) return;
+            clientMechCameraApplied = false;
+            if (applicationQuitting) return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm != null && !gm.IsLoadingLevel && gm.MainCameraController != null && !clientBossIntro && !minigameAuthority.IsActive)
+            {
+                gm.MainCameraController.SetZoomScaleImmediate(1f);
+                gm.MainCameraController.LockToRoom = false;
+            }
+            Projectile.ResetGlobalProjectileDepth();
+            BasicBeamController.ResetGlobalBeamHeight();
+        }
+
+        private void TickRatBossRooms(float dt)
+        {
+            if (!sessionStarted || !EnvironmentSceneReady()) return;
+            if (IsClient)
+            {
+                ApplyClientRatBossRoomState();
+                UpdateClientMechCamera();
+                return;
+            }
+            if (!hosting || ratBossRoomSequence == 0 || ratBossRoomFlags == 0) return;
+            ratBossRoomPublishTimer -= dt;
+            if (ratBossRoomPublishTimer <= 0f) PublishRatBossRoomState();
+        }
+
+        private void ClearRatBossRooms()
+        {
+            ReleaseClientMechCamera();
+            ratBossRoomKey = 0;
+            ratBossRoomFlags = 0;
+            ratBossRoomSequence = 0;
+            ratBossRoomPublishTimer = 0f;
+            clientRatBossRoomFlags = 0;
+            clientRatBossRoomReceivedSequence = 0;
+            clientRatBossRoomAppliedSequence = 0;
+            clientRatGrateOpenedApplied = false;
+            clientRatPitfallsApplied = false;
+            clientMechDestroyedApplied = false;
+            clientRatRoomController = null;
+            clientRatRoom = null;
+            clientMechRoomController = null;
+            clientMechRoom = null;
+            clientRewardRoom = null;
+        }
+    }
+}

@@ -1531,6 +1531,8 @@ namespace EtgMultiplayer
                 try { InstallEnvironmentHooks(h); }
                 catch (Exception e) { LogBoth("Environment hooks failed: " + e); }
                 InstallRatTrapdoorHooks(h);
+                try { InstallRatBossRoomHooks(h); }
+                catch (Exception e) { LogBoth("Rat boss room hooks failed: " + e); }
                 try { InstallNativeEnemyObstacleHooks(h); }
                 catch (Exception e) { LogBoth("Native quarantine obstacle hooks failed: " + e); }
                 try { InstallNativeEnemyPlacementHooks(h); }
@@ -7982,6 +7984,8 @@ namespace EtgMultiplayer
                 case MsgEnvironmentState:
                     if (data.Length >= RatTrapdoorWire.Header && data[25] == RatTrapdoorWire.EnvironmentKind)
                         return RatTrapdoorWire.Valid(data, ProtocolRevision);
+                    if (data.Length == RatBossRoomWire.Size && data[25] == RatBossRoomWire.EnvironmentKind)
+                        return RatBossRoomWire.Valid(data, Magic, ProtocolRevision);
                     return IsNpcPersonalVariantPacket(data) ? ValidNpcPersonalVariantPacket(data)
                         : (data.Length == 40 || data.Length == BossRewardChestPacketSize
                             && data[25] == EnvironmentChest && (data[27] & 8) != 0) && data[7] == ProtocolRevision

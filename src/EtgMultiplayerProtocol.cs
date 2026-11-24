@@ -701,7 +701,8 @@ namespace EtgMultiplayer
         // and gameplay wire byte255 stays unchanged.
         // #1472: compatibility 347 adds the native Blue Guon orbital hit flag; wire255 remains unchanged.
         // #1503: compatibility 348 repurposes 0xC6 record @22..23 from reserved 0 to quantized clipFps; wire255 remains unchanged.
-        public const int CompatibilityRevision = 348;
+        // #1517: compatibility 349 adds 0x7D kind=21 for Resourceful Rat boss room transitions and camera/trap sync; wire255 remains unchanged.
+        public const int CompatibilityRevision = 349;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

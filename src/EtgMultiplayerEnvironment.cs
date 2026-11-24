@@ -2809,6 +2809,11 @@ namespace EtgMultiplayer
                 HandleRatMazeState(packet);
                 return;
             }
+            if (packet[25] == RatBossRoomWire.EnvironmentKind)
+            {
+                HandleRatBossRoomPacket(packet);
+                return;
+            }
             if (packet[25] == NpcBlocknerWire.EnvironmentKind)
             {
                 HandleNpcBlocknerState(packet);
@@ -3799,6 +3804,7 @@ namespace EtgMultiplayer
             TickNpcTutorial();
             if (!sessionStarted || !EnvironmentSceneReady()) return;
             TickRatMaze(dt);
+            TickRatBossRooms(dt);
             TickRatTrapdoors(dt);
             TickSellPresentation();
             TickCursePotStates();
@@ -3940,6 +3946,7 @@ namespace EtgMultiplayer
         private void ClearEnvironmentState()
         {
             ClearRatMaze();
+            ClearRatBossRooms();
             ClearRatTrapdoors();
             ClearBigShotgun();
             ClearNpcBlockner();
