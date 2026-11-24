@@ -23,6 +23,8 @@
 | 8 | `EtgMultiplayerBossActorVisuals.cs` `TickBossActorVisuals` | 宿主每帧遍历全部 `enemyStates`，每具都做 `GetComponent<BroController>()`，且发生在 `nextSendAt` 早退之前；绝大多数实体不是 Bro 一族。改为按 actor 引用缓存 | 低效 |
 | 9 | `EtgMultiplayerDragunIntroVisual.cs` `Apply` | 每次收到一帧就新建两个长度 `MaxParts(255)` 的数组与一个 `HashSet`。改为按帧长增长一次复用、进入时整段重置 | 低效 |
 | 10 | `EtgMultiplayerGunChildPresentation.cs` `TickRemoteGunChildPresentation` | 每绘制帧都 `GunTemplateFor`（`GetById` + `GetSprite`）加 `RemoteGunChildKindFor` 三次 `GetComponent`；模板来自静态数据库、种类不随帧变化。改为按 `gunId` 缓存 | 低效 |
+| 11 | `EtgMultiplayerEnemyChildPose(.Wire).cs` 0xC6 | 原生 `AIAnimator` 按 `m_fpsScale` 把冻结/奶酪减速乘进 `spriteAnimator.ClipFps`（`decompiled/AIAnimator.cs:284-289`、`GameActorFreezeEffect.cs:196-204`、`GameActorCheeseEffect.cs:212-219`），而记录只有 clip/frame ⇒ 客机永远按 clip 自带 fps 播。把 @22..23 的"必须为 0"保留 u16 改为 `clipFps×100`（0=未提供），长度/偏移/opcode 不变 | 坏掉（冻结下动画速率不同步） |
+| 12 | `EtgMultiplayerPickups.cs` 撤回遍历 | `RemovePendingRetract`（每条 0x53 移除广播）与 `TickPendingDropRetracts`（每帧）每次新建整表 List 拷贝 | 低效 |
 
 ## 复核后判定为误报（未修）
 
@@ -42,7 +44,10 @@
 - **`TryGunVfxOverrideAddress` 每次开火重扫**（`EtgMultiplayerWeapons.cs:3352`）：`TryGunShotModule` 在第一个失败处 `break`，单次扫描是 O(实际模块数) 而非 256，但确实每次开火都重跑。可缓存，但该函数跨 `PickupObjectDatabase` 与合并枪表，缓存键与失效条件需要实机样例才敢定 → **本轮不动**。
 - **Dragun bridge 失败重试的全场景扫描**（`EtgMultiplayerDragunBridge.cs:47`）：0.75s 节流、失败才重试，属低频；`FindObjectsOfType` 在场景未加载完时会持续到本层结束，但那是异常恢复路径 → **本轮不动**。
 - **`SampleAuthorityWeaponRenderBits` 10Hz 全子树扫描**（`EtgMultiplayerEnemyVisuals.cs:710/757`）：宿主每 10Hz 对每个敌人做 `GetComponentsInChildren<GunHandController>(true)`，拟态一族再对每个 controller 扫 `PlayerHandController`。**不缓存**：拟态一族的枪/手由 `GunHandController.Start()` 现造（`decompiled/GunHandController.cs:164-211`），结果随时间变化，缓存必须精确复刻"造枪前必须报 false"的语义（`-370af` 实机证据），风险高于收益 → 登记为已知开销。
-- **外推上限不一致**（`SourceSampleClock.ExtrapolationLimit = 0.120f` vs `PlayerShotModelExtrapolationLimit = 0.35f`）：后者是 #247 线性模型的明确设计（`:1201-1203` 注释），不是同一合同的两处笔误 → **不合并**。
+- **Treadnaught 资源映射失败时关整个 actor 的粒子**（`EtgMultiplayerTreadnaughtPresentation.cs:545`）：报告为"会永久熄灭不在快照里的粒子"。**已核实为刻意设计**：`tests/TreadnaughtPresentationTests.cs:336-357` 明确断言"拒绝第一次资源映射必须中止 prefab 默认发射，不只是此前已登记的系统"，改动被夹具当场拦下，已回退。
+- **`seenDropKeys` 满 512 后整表扫**（`EtgMultiplayerPickups.cs:1200-1227`）：表满才发生、有界 512，淘汰需要"最老的零值/正值"语义，改索引结构得不偿失 → 不改。
+- **主机 0.75 秒一次的 `netPickupsById` 快照拷贝**（`EtgMultiplayerPickups.cs:1406/1471`）：约 1.3 次/秒、上限 512，不是热路径 → 不改。
+- **`DescribeThrowPath` / `masteryTokensCounted` 等诊断字段**：仍有诊断价值且是产品日志的一部分，不是动画同步缺陷 → 不改。
 
 ## 验证
 
