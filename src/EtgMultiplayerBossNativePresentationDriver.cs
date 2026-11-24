@@ -133,18 +133,21 @@ namespace EtgMultiplayer
             if (!allowAdvance) return true;
             try
             {
+                int advancesBefore = scheduler.AdvanceCalls;
                 bool running;
-                if (!scheduler.Tick(allowAdvance, out running))
+                if (!scheduler.Tick(true, out running))
                 {
                     current = null;
                     return Finish(Exit.Failed);
                 }
                 if (!running) return Finish(Exit.Completed);
-                if (!allowAdvance) return true;
-                current = scheduler.Current;
-                steps++;
-                lastProgressAt = now; // PROGRESS_MARK: only successful MoveNext refreshes liveness.
-                lastProgressElapsed = 0f;
+                if (scheduler.AdvanceCalls != advancesBefore)
+                {
+                    current = scheduler.Current;
+                    steps++;
+                    lastProgressAt = now; // PROGRESS_MARK: only successful MoveNext refreshes liveness.
+                    lastProgressElapsed = 0f;
+                }
                 return true;
             }
             catch (Exception error)

@@ -255,6 +255,58 @@ public static class GunonReplayIntegrationTests
         Check(plugin.TestActive == 1 && plugin.TestDisposed == 0, "Gunon survives old six-second cutoff");
     }
 
+    private static void StepsThresholdsHoldWithoutInflation()
+    {
+        EtgMultiplayerPlugin plugin = MakePlugin();
+        plugin.TestReplay(14);
+        object lease = plugin.TestLease;
+        Check(lease != null, "steps-threshold test has active lease");
+        Type leaseType = lease.GetType();
+        BossNativePresentationDriver driver = (BossNativePresentationDriver)leaseType.GetField("Driver").GetValue(lease);
+        FieldInfo shakeOwned = leaseType.GetField("ShakeOwned");
+        FieldInfo shakeStopped = leaseType.GetField("ShakeStopped");
+        FieldInfo cameraOwned = leaseType.GetField("CameraOwned");
+
+        Check(driver.Steps == 1 && (bool)shakeOwned.GetValue(lease),
+            "step 1 owns Gunon screen shake");
+        Check(!(bool)cameraOwned.GetValue(lease) && !(bool)shakeStopped.GetValue(lease),
+            "step 1 does not yet own Gunon manual camera or stop shake");
+
+        // Tick(true) while UnityResumed is false (pending wait not resumed) must neither inflate
+        // Driver.Steps nor trigger the Steps >= 11 camera/shake transition prematurely.
+        for (int i = 0; i < 15; i++)
+        {
+            Time.unscaledTime += 0.5f;
+            Check(driver.Tick(true), "unresumed tick stays running below stall threshold " + i);
+            plugin.TestTickMonitor();
+        }
+        Check(driver.Steps == 1 && plugin.TestNativeSteps == 1,
+            "unresumed ticks do not inflate Gunon driver steps");
+        Check(driver.LastProgressElapsed > 0f,
+            "unresumed ticks accumulate stall elapsed");
+        Check(!(bool)cameraOwned.GetValue(lease) && !(bool)shakeStopped.GetValue(lease),
+            "unresumed ticks cannot trigger Steps >= 11 transition prematurely");
+
+        // Advance through the remaining 9 explosion yields (real steps 2..10): still before step 11.
+        RunFrames(plugin, 9, true);
+        Check(driver.Steps == 10 && plugin.TestNativeSteps == 10,
+            "ten explosion yields reach real step 10");
+        Check(!(bool)cameraOwned.GetValue(lease) && !(bool)shakeStopped.GetValue(lease),
+            "step 10 has not yet taken manual camera or stopped shake");
+
+        // Real step 11 runs StopContinuousScreenShake + SetManualControl(true) before the 7.3s wait.
+        RunFrames(plugin, 1, true);
+        Check(driver.Steps == 11 && plugin.TestNativeSteps == 11,
+            "eleventh MoveNext reaches real step 11");
+        Check((bool)cameraOwned.GetValue(lease) && (bool)shakeStopped.GetValue(lease),
+            "real step 11 triggers Steps >= 11 manual camera ownership and shake stop");
+
+        // Remaining 4 post-explosion yields + final MoveNext(false) complete cleanly.
+        RunFrames(plugin, 5, true);
+        Check(plugin.TestActive == 0 && plugin.TestDisposed == 1 && plugin.TestMismatches == 0,
+            "steps-threshold replay completes cleanly");
+    }
+
     public static int Main(string[] args)
     {
         try
@@ -262,7 +314,7 @@ public static class GunonReplayIntegrationTests
             Console.WriteLine("TEST-MODE " + string.Join(",", args));
             if (args.Length == 1 && args[0] == "old-six-second") OldSixSecondControl();
             else if (args.Length == 1 && args[0] == "pending-only") FrozenPendingWatchdog();
-            else { NormalCompletion(); FrozenPendingWatchdog(); ZeroScalePause(); AbortAndOwnership(); LaterCameraOwner(); LaterCameraOwnerInsideAdoptionWindow(); ReplayPinsAuthoredFacing(); EndingStartFailure(); EndingWaitsAreUnscaled(); AuthorityGuard(); }
+            else { NormalCompletion(); FrozenPendingWatchdog(); ZeroScalePause(); AbortAndOwnership(); LaterCameraOwner(); LaterCameraOwnerInsideAdoptionWindow(); ReplayPinsAuthoredFacing(); EndingStartFailure(); EndingWaitsAreUnscaled(); AuthorityGuard(); StepsThresholdsHoldWithoutInflation(); }
             Console.WriteLine("GUNON_REPLAY_INTEGRATION PASS checks=" + checks);
             return 0;
         }

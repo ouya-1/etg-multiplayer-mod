@@ -98,9 +98,9 @@ public static class BossNativePresentationDriverTests
         for (int i = 0; i < 100; i++)
         {
             now += 10f;
-            Check(driver.Tick(false) && driver.Result == BossNativePresentationDriver.Exit.Running
-                && script.Calls == 1,
+            Check(driver.Tick(false) && driver.Result == BossNativePresentationDriver.Exit.Running,
                 "independent monitor permits frozen scaled wait " + i);
+            Check(script.Calls == 1, "monitor never advances a pending native wait");
         }
         Check(script.Calls == 1 && driver.Elapsed == 0f && driver.Steps == 1,
             "monitor never advances a pending native wait");
@@ -195,7 +195,8 @@ public static class BossNativePresentationDriverTests
             value => ReferenceEquals(value, credits));
         owned.Tick();
         for (int i = 0; i < 60; i++) { now += 1f; owned.Tick(); }
-        Check(owned.Result == BossNativePresentationDriver.Exit.Running, "owned wait released early");
+        Check(owned.Result == BossNativePresentationDriver.Exit.Running && owned.Steps == 1,
+            "owned wait released early or inflated steps");
 
         // Control: the same script class the existing stall test uses. Without the predicate this
         // exact shape is Stalled, so the predicate is what frees the owned wait and nothing else.
@@ -221,13 +222,40 @@ public static class BossNativePresentationDriverTests
             cap.Tick();
             timedOut = cap.Result == BossNativePresentationDriver.Exit.TimedOut;
         }
-        Check(timedOut, "owned wait escapes the overall budget");
+        Check(timedOut && cap.Steps == 1, "owned wait escapes the overall budget");
         timeScale = 1f;
+    }
+
+    // When `resumed(Current)` stays false, `scheduler.Tick` returns true without advancing MoveNext.
+    // The driver must neither inflate Steps nor clear LastProgressElapsed; otherwise the stall
+    // watchdog is defeated whenever a pending wait never resumes.
+    private static void UnadvancedTickDoesNotRefreshProgressOrInflateSteps()
+    {
+        now = 0f; timeScale = 1f;
+        Script script = new Script(new WaitForSeconds(1f), new WaitForSeconds(1f));
+        BossNativePresentationDriver driver = new BossNativePresentationDriver(script, () => true,
+            () => now, () => timeScale, value => false, 5f, 20f);
+        Check(driver.Tick() && driver.Steps == 1 && driver.LastProgressElapsed == 0f,
+            "unadvanced-tick test starts on first MoveNext");
+        for (int i = 1; i < 5; i++)
+        {
+            now = i;
+            Check(driver.Tick() && driver.Result == BossNativePresentationDriver.Exit.Running,
+                "unadvanced tick stays running before stall " + i);
+            Check(driver.Steps == 1 && script.Calls == 1,
+                "unadvanced tick does not inflate steps " + i);
+            Check(Math.Abs(driver.LastProgressElapsed - i) < 0.001f,
+                "unadvanced tick preserves stall elapsed " + i);
+        }
+        now = 5f;
+        Check(!driver.Tick() && driver.Result == BossNativePresentationDriver.Exit.Stalled
+            && driver.Steps == 1 && script.Calls == 1,
+            "unadvanced pending wait reaches stall watchdog");
     }
 
     public static int Main()
     {
-        try { GunonWaits(); StallAndClock(); PausedScaledWait(); InvalidScaleIsTerminalInSameTick(); FailureAndLifetime(); UnityOwnedWaitIsNotAStall(); }
+        try { GunonWaits(); StallAndClock(); PausedScaledWait(); InvalidScaleIsTerminalInSameTick(); FailureAndLifetime(); UnityOwnedWaitIsNotAStall(); UnadvancedTickDoesNotRefreshProgressOrInflateSteps(); }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         Console.WriteLine("BOSS_NATIVE_PRESENTATION_DRIVER PASS checks=" + checks);
         return 0;
