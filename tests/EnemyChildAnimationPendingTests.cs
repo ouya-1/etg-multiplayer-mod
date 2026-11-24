@@ -71,6 +71,15 @@ public sealed class tk2dSpriteAnimator
     public int playCalls, setFrameCalls, lastSetFrame;
     public float lastStartTime, clipTime;
     private float clipFps;
+    public float ClipFps
+    {
+        get { return clipFps; }
+        set
+        {
+            if (CurrentClip != null)
+                clipFps = ((!(value > 0f)) ? CurrentClip.fps : value);
+        }
+    }
     public bool enabled, Playing, Paused, playAutomatically, deferNextStartClip, MuteAudio, alwaysUpdateOffscreen;
     public Action OnPlayAnimationCalled, AnimationCompleted, AnimationEventTriggered;
     public void Stop() { Playing = false; }
@@ -393,6 +402,14 @@ namespace EtgMultiplayer
             Check(animator.CurrentFrame == 8 && animator.lastSetFrame == 8, "Dynamite next Update advances from corrected head");
             ReceivePose(p, 82, 4, 0, "loop");
             Check(animator.CurrentFrame == 8, "Dynamite nudge remains rate limited");
+            animator.ClipFps = 2.5f;
+            Check(animator.ClipFps == 2.5f, "Dynamite ClipFps adopts positive value");
+            animator.ClipFps = 0f;
+            float fallbackZero = animator.ClipFps;
+            animator.ClipFps = 2.5f;
+            animator.ClipFps = -1f;
+            Check(fallbackZero == animator.CurrentClip.fps && animator.ClipFps == animator.CurrentClip.fps,
+                "Dynamite ClipFps falls back to clip.fps when <= 0");
         }
         private static void AppliedDiagnostics()
         {
