@@ -36,7 +36,8 @@ $methods = @(
 ) | ForEach-Object { Method $_ }
 foreach ($signature in @('private bool DoorLockSceneReady(', 'private bool TryApplyDoorState(',
     'private void DrainDoorStates(', 'private void ClearDoorLockState(',
-    'private void ApplyDoorLockRequest(', 'private void CollectDoorSnapshotTargets(')) {
+    'private void ApplyDoorLockRequest(', 'private void CollectDoorSnapshotTargets(',
+    'private void PublishSnapshotFor(')) {
     if ($source.Contains($signature)) { $methods += Method $signature }
 }
 $template = [IO.File]::ReadAllText((Join-Path $out 'DoorStateReplayTests.cs'))
@@ -84,7 +85,9 @@ try {
             @('revision-clear', 'doorRevisionById.Clear();', '', 'world clear drops state revisions'),
             @('queue-limit', 'pendingDoorStates.Count >= DoorLockQueueLimit', 'false', 'queue cap does not consume rejected revision'),
             @('drain-budget', 'Math.Min(DoorLockAppliesPerFrame, doorStateOrder.Count)', 'doorStateOrder.Count', 'drain native work bounded per frame'),
-            @('request-wait', 'if (pendingDoorStates.ContainsKey(pending.id)) continue;', '', 'accepted state suppresses request timeout fallback')
+            @('request-wait', 'if (pendingDoorStates.ContainsKey(pending.id)) continue;', '', 'accepted state suppresses request timeout fallback'),
+            @('rat-locked-ignore', '&& DoorLockWire.IsRatLockMode(lockMode)) return;', '&& false) return;', 'rat lock ignores authoritative LOCKED without relocking mode=1'),
+            @('rat-snapshot-locked-skip', '&& state == DoorLockWire.StateLocked) return;', '&& false) return;', 'snapshot skips LOCKED for rat lock mode=1')
         )
         foreach ($case in $cases) {
             if (!$harness.Contains($case[1])) { throw "Missing mutation target: $($case[0])" }

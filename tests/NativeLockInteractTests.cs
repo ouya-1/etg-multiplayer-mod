@@ -107,9 +107,12 @@ namespace HarmonyLib
 }
 public static class DoorLockWire
 {
-    public const byte ClassDoorController = 0, ClassInteractableLock = 1, LockModeNormal = 0;
+    public const byte ClassDoorController = 0, ClassInteractableLock = 1;
+    public const byte LockModeNormal = 0, LockModeResourcefulRat = 1, LockModeRatReward = 3;
     public const byte StateLocked = 0, StateUnlocked = 1, StateBusted = 2;
     public const byte WantKey = 0, WantUnlocked = 1, WantBusted = 2, NoUnlocker = 255;
+    public static bool IsRatLockMode(byte lockMode)
+    { return lockMode == LockModeResourcefulRat || lockMode == LockModeRatReward; }
 }
 public partial class EtgMultiplayerPlugin
 {
@@ -118,8 +121,8 @@ public partial class EtgMultiplayerPlugin
     public static bool doorLockSyncEnabled = true;
     public int mySlot = 1;
     private int LocalDoorSlot { get { return IsClient ? mySlot : 0; } }
-    private readonly Dictionary<int, byte> doorStateById = new Dictionary<int, byte>();
-    private long doorLockStateDuplicates, doorLockBustedApplied, doorLockUnlocksApplied;
+    public readonly Dictionary<int, byte> doorStateById = new Dictionary<int, byte>();
+    public long doorLockStateDuplicates, doorLockBustedApplied, doorLockUnlocksApplied;
     public int requests, publications;
     public byte lastState, lastUnlocker, lastWant, lastDoorClass, lastLockMode;
     public uint lastTxn;
@@ -301,6 +304,42 @@ public static class NativeLockInteractTests
         Check(target.IsLocked && target.spriteAnimator.noKeyAnimations == 1
             && plugin.requests == 0 && plugin.publications == 0,
             "client rat reward without rat key keeps native feedback without sending");
+
+        // Known-open rat locks in doorStateById skip native Interact so a second player does not waste a rare key.
+        foreach (InteractableLock.InteractableLockMode ratMode in new[] {
+            InteractableLock.InteractableLockMode.RESOURCEFUL_RAT,
+            InteractableLock.InteractableLockMode.RAT_REWARD })
+        {
+            plugin = Reset();
+            plugin.IsClient = true;
+            player = GameManager.Instance.PrimaryPlayer;
+            player.passiveItems.Add(new SpecialKeyItem { PickupObjectId = 727, keyType = SpecialKeyItem.SpecialKeyType.RESOURCEFUL_RAT_LAIR });
+            target = new InteractableLock { lockMode = ratMode };
+            plugin.doorStateById[target.transform.position.id] = DoorLockWire.StateUnlocked;
+            bool knownOpenCaptured;
+            bool allowNative = EtgMultiplayerPlugin.NativeLockInteractPrefix(target, player, out knownOpenCaptured);
+            Check(!allowNative && !knownOpenCaptured && plugin.doorLockStateDuplicates == 1,
+                "known-open rat lock prefix blocks native and clears postfix state " + ratMode);
+            Interact(target, player);
+            Check(target.IsLocked && player.passiveItems.Count == 1
+                && player.carriedConsumables.ResourcefulRatKeys == 1
+                && player.carriedConsumables.KeyBullets == 2
+                && target.spriteAnimator.unlockAnimations == 0 && target.spriteAnimator.noKeyAnimations == 0
+                && plugin.requests == 0 && plugin.publications == 0 && plugin.doorLockStateDuplicates == 2,
+                "known-open rat lock skips native debit and request " + ratMode);
+
+            // StateLocked in doorStateById still allows native unlock and WantUnlocked.
+            plugin = Reset();
+            plugin.IsClient = true;
+            player = GameManager.Instance.PrimaryPlayer;
+            player.passiveItems.Add(new SpecialKeyItem { PickupObjectId = 727, keyType = SpecialKeyItem.SpecialKeyType.RESOURCEFUL_RAT_LAIR });
+            target = new InteractableLock { lockMode = ratMode };
+            plugin.doorStateById[target.transform.position.id] = DoorLockWire.StateLocked;
+            Interact(target, player);
+            Check(!target.IsLocked && plugin.requests == 1 && plugin.lastWant == DoorLockWire.WantUnlocked
+                && plugin.doorLockStateDuplicates == 0,
+                "locked rat lock entry in doorStateById still allows native unlock " + ratMode);
+        }
 
         // Non-paying peer replay via ForceUnlock opens both rat locks with unlock animation and zero debit.
         foreach (InteractableLock.InteractableLockMode ratMode in new[] {

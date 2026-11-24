@@ -87,7 +87,8 @@ if (!$Original -and !$SkipMutations) {
         @('client-request-removed', $prefix, 'return DoorLockInteractPrefix(__instance, __0);', 'return true;', 'client still requests before native unlock and debit'),
         @('postfix-client-removed', $postfix, ' || (plugin.IsClient && !ratLock)', '', 'role change before postfix does not publish'),
         @('client-rat-prefix-removed', $prefix, '(!plugin.IsClient || ratLock)', '!plugin.IsClient', 'client rat lair native unlock sends WantUnlocked without charging normal key'),
-        @('client-rat-postfix-removed', $postfix, '(plugin.IsClient && !ratLock)', 'plugin.IsClient', 'client rat lair native unlock sends WantUnlocked without charging normal key')
+        @('client-rat-postfix-removed', $postfix, '(plugin.IsClient && !ratLock)', 'plugin.IsClient', 'client rat lair native unlock sends WantUnlocked without charging normal key'),
+        @('rat-known-open-guard-removed', $prefix, 'if (id > 0 && plugin.doorStateById.TryGetValue(id, out known) && known != DoorLockWire.StateLocked)', 'if (false)', 'known-open rat lock prefix blocks native and clears postfix state RESOURCEFUL_RAT')
     )
     foreach ($mutation in $mutations) {
         $method = $methods[$mutation[1]]

@@ -31,7 +31,7 @@ namespace EtgMultiplayer
         public static float Pow(float a, float b) { return (float)Math.Pow(a, b); }
     }
     internal class PeerHandle { }
-    internal class DoorModel { public bool locked = true, busted; }
+    internal class DoorModel { public int id = 1; public bool locked = true, busted; }
     internal class DungeonDoorController : DoorModel { public bool isLocked = true, lockIsBusted; }
     internal class InteractableLock : DoorModel
     {
@@ -125,6 +125,22 @@ namespace EtgMultiplayer
             target = found;
             return exists;
         }
+        private bool DescribeDoor(object target, out byte doorClass, out byte lockMode, out Vector2 position)
+        {
+            doorClass = 0; lockMode = 0; position = new Vector2(12f, 14f);
+            DungeonDoorController door = target as DungeonDoorController;
+            if (door != null) { doorClass = DoorLockWire.ClassDoorController; position = new Vector2(door.id, 14f); return true; }
+            InteractableLock interactableLock = target as InteractableLock;
+            if (interactableLock != null)
+            {
+                doorClass = DoorLockWire.ClassInteractableLock;
+                lockMode = (byte)interactableLock.lockMode;
+                position = new Vector2(interactableLock.id, 14f);
+                return true;
+            }
+            return false;
+        }
+        private int DoorIdFor(byte doorClass, byte lockMode, Vector2 position) { return (int)position.x; }
         private bool DoorIsLocked(object target) { return ((DoorModel)target).locked; }
         private bool DoorIsBusted(object target) { return ((DoorModel)target).busted; }
         private void BeforeWrite()
@@ -416,7 +432,61 @@ namespace EtgMultiplayer
                     && GameManager.Instance.PrimaryPlayer.carriedConsumables.KeyBullets == 5
                     && GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys == 2,
                     "late client converges rat lock from snapshot without charging mode=" + ratMode);
+
+                // Authoritative LOCKED does not relock an unlocked rat lock, cancel in-flight WantUnlocked, or poison revision.
+                EtgMultiplayerPlugin raceClient = Fresh();
+                raceClient.mySlot = 1;
+                InteractableLock raceLock = new InteractableLock { id = 55, lockMode = (InteractableLock.InteractableLockMode)ratMode, locked = false };
+                raceClient.targets[55] = raceLock;
+                raceClient.Request(55, DoorLockWire.WantUnlocked);
+                byte[] lockedSnap = DoorLockWire.BuildState(DoorLockWire.ClassInteractableLock,
+                    DoorLockWire.StateLocked, 55, 0u, 12f, 14f, DoorLockWire.NoUnlocker, ratMode, 1);
+                raceClient.HandleDoorLockState(lockedSnap);
+                raceClient.Tick();
+                Check(!raceLock.locked && raceClient.writes == 0 && raceClient.doorLockRelocks == 0
+                    && raceClient.pendingDoorRequests.Count == 1 && !raceClient.doorRevisionById.ContainsKey(55),
+                    "rat lock ignores authoritative LOCKED without relocking mode=" + ratMode);
+                // Subsequent StateUnlocked at revision 1 still admits and clears pending WantUnlocked.
+                byte[] unlockRev1 = DoorLockWire.BuildState(DoorLockWire.ClassInteractableLock,
+                    DoorLockWire.StateUnlocked, 55, 91u, 12f, 14f, DoorLockWire.NoUnlocker, ratMode, 1);
+                raceClient.HandleDoorLockState(unlockRev1);
+                Check(!raceLock.locked && raceClient.pendingDoorRequests.Count == 0
+                    && raceClient.doorStateById[55] == DoorLockWire.StateUnlocked,
+                    "rat lock accepts StateUnlocked after ignored LOCKED mode=" + ratMode);
+
+                // PublishSnapshotFor skips LOCKED for rat locks but still publishes UNLOCKED for late joiners.
+                EtgMultiplayerPlugin snapPub = Fresh();
+                snapPub.IsClient = false;
+                InteractableLock lockedRat = new InteractableLock { id = 61, lockMode = (InteractableLock.InteractableLockMode)ratMode, locked = true };
+                snapPub.PublishSnapshotFor(lockedRat);
+                Check(snapPub.lastPublishedState == null && snapPub.doorLockSnapshots == 0,
+                    "snapshot skips LOCKED for rat lock mode=" + ratMode);
+                InteractableLock unlockedRat = new InteractableLock { id = 62, lockMode = (InteractableLock.InteractableLockMode)ratMode, locked = false };
+                snapPub.PublishSnapshotFor(unlockedRat);
+                Check(snapPub.lastPublishedState != null && snapPub.doorLockSnapshots == 1
+                    && snapPub.lastPublishedState[DoorLockWire.StateOffset] == DoorLockWire.StateUnlocked
+                    && DoorLockWire.ValidateState(snapPub.lastPublishedState),
+                    "snapshot publishes UNLOCKED for rat lock mode=" + ratMode);
             }
+
+            // Regression: NORMAL InteractableLock still relocks on authoritative LOCKED and publishes LOCKED snapshots.
+            EtgMultiplayerPlugin normalClient = Fresh();
+            InteractableLock normalClientLock = new InteractableLock { id = 70, lockMode = InteractableLock.InteractableLockMode.NORMAL, locked = false };
+            normalClient.targets[70] = normalClientLock;
+            byte[] normalLocked = DoorLockWire.BuildState(DoorLockWire.ClassInteractableLock,
+                DoorLockWire.StateLocked, 70, 0u, 12f, 14f, DoorLockWire.NoUnlocker, DoorLockWire.LockModeNormal, 1);
+            normalClient.HandleDoorLockState(normalLocked);
+            Check(normalClientLock.locked && !normalClientLock.busted
+                && normalClient.writes == 1 && normalClient.doorLockRelocks == 1,
+                "normal InteractableLock still relocks on authoritative LOCKED");
+
+            EtgMultiplayerPlugin normalSnapHost = Fresh();
+            normalSnapHost.IsClient = false;
+            InteractableLock normalLockedTarget = new InteractableLock { id = 71, lockMode = InteractableLock.InteractableLockMode.NORMAL, locked = true };
+            normalSnapHost.PublishSnapshotFor(normalLockedTarget);
+            Check(normalSnapHost.lastPublishedState != null && normalSnapHost.doorLockSnapshots == 1
+                && normalSnapHost.lastPublishedState[DoorLockWire.StateOffset] == DoorLockWire.StateLocked,
+                "snapshot still publishes LOCKED for normal InteractableLock");
 
             // 3. CollectDoorSnapshotTargets includes NORMAL, RESOURCEFUL_RAT, RAT_REWARD and excludes NPC_JAIL.
             EtgMultiplayerPlugin snapHost = Fresh();

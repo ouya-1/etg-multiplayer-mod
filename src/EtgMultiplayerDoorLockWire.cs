@@ -96,6 +96,12 @@ namespace EtgMultiplayer
                 || lockMode == LockModeRatReward;
         }
 
+        public static bool IsRatLockMode(byte lockMode)
+        {
+            return lockMode == LockModeResourcefulRat
+                || lockMode == LockModeRatReward;
+        }
+
         // `doorRevision` 的 wrap-safe 比较（与 `HandleEnvironmentState` 同一口径）。
         public static bool IsNewerRevision(byte incoming, byte current)
         {
