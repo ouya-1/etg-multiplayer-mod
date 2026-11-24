@@ -2759,7 +2759,7 @@ namespace EtgMultiplayer
                 }
                 if (ok)
                 {
-                    if (birthBatchPlan.WriteSealPacket(birthGroupSealScratch, ProtocolRevision)
+                    if (birthBatchPlan.WriteSealPacket(birthGroupSealScratch, ProtocolRevision, total)
                         == BirthGroupPolicy.SealPacketSize && BroadcastWorldPacket(birthGroupSealScratch))
                     {
                         birthGroupSealsSent++;
