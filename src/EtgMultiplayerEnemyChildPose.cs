@@ -340,14 +340,20 @@ namespace EtgMultiplayer
                         try
                         {
                             // 播放速率跟主机走（0 = 老发送端没带，保持 clip 自带的 fps）。
-                            if (record.clipFps > 0f && animator.ClipFps != record.clipFps)
-                                animator.ClipFps = record.clipFps;
+                            // 换 clip 时必须是**同一句 `Play` 的第三参**：`Play(clip, 秒, 0f)`
+                            // 会无条件把 `clipFps` 写成 `clip.fps`（decompiled/tk2dSpriteAnimator.cs:625），
+                            // 先赋值再 Play 等于被清掉。
+                            bool fpsKnown = record.clipFps > 0f;
                             if (animator.CurrentClip != clip)
                             {
                                 float startTime = (clip.fps > 0f && frame > 0)
                                     ? Mathf.Min(frame / clip.fps, (clip.frames.Length - 0.01f) / clip.fps)
                                     : 0f;
-                                animator.Play(clip, startTime, 0f);
+                                animator.Play(clip, startTime, fpsKnown ? record.clipFps : 0f);
+                            }
+                            else if (fpsKnown && animator.ClipFps != record.clipFps)
+                            {
+                                animator.ClipFps = record.clipFps;
                             }
                             else if (EnemyChildPlayback.Drift(animator.CurrentFrame, frame, clip) > EnemyChildPoseFrameDriftMax)
                             {
