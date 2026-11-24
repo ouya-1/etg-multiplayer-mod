@@ -30,7 +30,7 @@ namespace EtgMultiplayer
     //   MsgDoorLockState   0xA1  host -> all     floor  定长 32
     //     [5] doorClass u8 | [6] state u8 | [8..11] doorId u32 | [12..15] txn u32 (0 = 快照)
     //     [16..19] x f32 | [20..23] y f32 | [24] unlockedBy u8 (255 = 无) | [25] lockMode u8
-    //     [26] doorRevision u8 | [27..31] reserved 0
+    //     [26] doorRevision u8 | [27] flags u8 (bit 0 = StateFlagRefund) | [28..31] reserved 0
     //
     // 身份（`doorId`）：与 `EnvironmentId` 同一套 FNV-1a 形状，但用**门类 + 锁模式 + 房间基准格 + 位置*2**
     // 混入 —— 位置在四端是同一份层生成数据（`V-2` 结论），所以门 id 四端一致；用类别而不是环境 kind 字节，
@@ -57,6 +57,9 @@ namespace EtgMultiplayer
         public const int StateUnlockedByOffset = 24;
         public const int StateLockModeOffset = 25;
         public const int StateDoorRevisionOffset = 26;
+        // [27] = 状态标志位（保留位扩展，默认 0 兼容旧包）；[28..31] 保留 0。
+        public const int StateFlagsOffset = 27;
+        public const byte StateFlagRefund = 1;
 
         // 门类：两条原生路径各一个值（形状校验只认这两个）。
         public const byte ClassDoorController = 0;
@@ -187,6 +190,12 @@ namespace EtgMultiplayer
         public static byte[] BuildState(byte doorClass, byte state, int doorId, uint txn, float x, float y,
             byte unlockedBy, byte lockMode, byte doorRevision)
         {
+            return BuildState(doorClass, state, doorId, txn, x, y, unlockedBy, lockMode, doorRevision, 0);
+        }
+
+        public static byte[] BuildState(byte doorClass, byte state, int doorId, uint txn, float x, float y,
+            byte unlockedBy, byte lockMode, byte doorRevision, byte flags)
+        {
             byte[] packet = new byte[StateSize];
             Array.Copy(BitConverter.GetBytes(WireProtocol.Magic), packet, 4);
             packet[4] = MsgDoorLockState;
@@ -200,6 +209,7 @@ namespace EtgMultiplayer
             packet[StateUnlockedByOffset] = unlockedBy;
             packet[StateLockModeOffset] = lockMode;
             packet[StateDoorRevisionOffset] = doorRevision;
+            packet[StateFlagsOffset] = flags;
             return packet;
         }
 
@@ -216,6 +226,14 @@ namespace EtgMultiplayer
         public static bool ReadState(byte[] data, out byte doorClass, out byte state, out int doorId, out uint txn,
             out float x, out float y, out byte unlockedBy, out byte lockMode, out byte doorRevision)
         {
+            byte flags;
+            return ReadState(data, out doorClass, out state, out doorId, out txn, out x, out y, out unlockedBy,
+                out lockMode, out doorRevision, out flags);
+        }
+
+        public static bool ReadState(byte[] data, out byte doorClass, out byte state, out int doorId, out uint txn,
+            out float x, out float y, out byte unlockedBy, out byte lockMode, out byte doorRevision, out byte flags)
+        {
             doorClass = 0;
             state = 0;
             doorId = 0;
@@ -225,6 +243,7 @@ namespace EtgMultiplayer
             unlockedBy = NoUnlocker;
             lockMode = 0;
             doorRevision = 0;
+            flags = 0;
             if (data == null || data.Length != StateSize) return false;
             if (data[RevisionOffset] != WireProtocol.Revision) return false;
             doorClass = data[StateDoorClassOffset];
@@ -247,6 +266,7 @@ namespace EtgMultiplayer
             if (doorClass == ClassInteractableLock && !IsSyncedLockMode(lockMode)) return false;
             doorRevision = data[StateDoorRevisionOffset];
             if (doorRevision == 0) return false;
+            flags = data[StateFlagsOffset];
             return true;
         }
 

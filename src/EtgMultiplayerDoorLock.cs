@@ -50,6 +50,7 @@ namespace EtgMultiplayer
         private const int DoorLockAppliesPerFrame = 2;
         private const int DoorLockQueueLimit = 64;
         private const int DoorLockIndexLimit = 64;
+        private const int RatLairKeyItemId = 727; // GlobalItemIds.RatKey (SpecialKeyItem / RESOURCEFUL_RAT_LAIR)
 
         // 客户端：未确认的请求（丢了就重发，直到权威状态或超时）。
         private sealed class PendingDoorLockRequest
@@ -68,6 +69,8 @@ namespace EtgMultiplayer
         private readonly List<PendingDoorLockRequest> pendingDoorRequests = new List<PendingDoorLockRequest>();
         private readonly Dictionary<uint, PendingDoorLockRequest> pendingDoorRequestsByTxn =
             new Dictionary<uint, PendingDoorLockRequest>();
+        // 已先收到他人 UNLOCKED 广播、但仍可能收到主机针对本机迟到 WantUnlocked 单播退款的鼠锁事务（doorId -> txn）。
+        private readonly Dictionary<int, uint> ratRefundPendingById = new Dictionary<int, uint>();
         // 本层每个门 id 的**权威状态**镜像（客户端）/权威账（主机）：state + unlockedBy + revision。
         private readonly Dictionary<int, byte> doorStateById = new Dictionary<int, byte>();
         private readonly Dictionary<int, byte> doorUnlockerById = new Dictionary<int, byte>();
@@ -116,7 +119,7 @@ namespace EtgMultiplayer
         private long doorLockRequests, doorLockRequestRetries, doorLockRequestExpired, doorLockRejects;
         private long doorLockUnlocksApplied, doorLockBustedApplied, doorLockRelocks, doorLockStatesSent;
         private long doorLockStatesReceived, doorLockStateDuplicates, doorLockSnapshots, doorLockLookupMisses;
-        private long doorLockDuplicates, doorLockKeysCharged, doorLockFallbacks, doorLockQueueDrops;
+        private long doorLockDuplicates, doorLockKeysCharged, doorLockRatRefunds, doorLockFallbacks, doorLockQueueDrops;
         private readonly Dictionary<string, float> doorLockLogLast = new Dictionary<string, float>();
         private long doorLockLogSuppressed;
 
@@ -592,10 +595,23 @@ namespace EtgMultiplayer
             }
             // WantKey / WantUnlocked：都要把门打开。已经开着时只回状态（**不扣任何人的钥匙** ——
             // "其余端只开不扣"同样适用于"请求者来晚了"这一种：门已经被别人开了）。
+            // 鼠锁由客机先走原生扣费再上行 WantUnlocked，若门已开则单播带 StateFlagRefund 通知其退款。
             if (!locked && !DoorIsBusted(target))
             {
                 doorLockStateDuplicates++;
-                SendDoorStateTo(pending.source, pending.doorClass, pending.lockMode, pending.id, centre, pending.txn);
+                byte flags = pending.want == DoorLockWire.WantUnlocked
+                    && pending.slot != 0
+                    && pending.doorClass == DoorLockWire.ClassInteractableLock
+                    && DoorLockWire.IsRatLockMode(pending.lockMode)
+                    ? DoorLockWire.StateFlagRefund : (byte)0;
+                byte knownState;
+                if (flags != 0 && (!doorStateById.TryGetValue(pending.id, out knownState)
+                    || knownState == DoorLockWire.StateLocked))
+                {
+                    doorStateById[pending.id] = DoorLockWire.StateUnlocked;
+                }
+                SendDoorStateTo(pending.source, pending.doorClass, pending.lockMode, pending.id, centre, pending.txn,
+                    flags);
                 return;
             }
             applyingDoorState = true;
@@ -631,7 +647,7 @@ namespace EtgMultiplayer
         }
 
         private void SendDoorStateTo(PeerHandle target, byte doorClass, byte lockMode, int id, Vector2 position,
-            uint txn)
+            uint txn, byte flags = 0)
         {
             byte state, unlockedBy, revision;
             if (!doorStateById.TryGetValue(id, out state)) state = DoorLockWire.StateLocked;
@@ -639,26 +655,36 @@ namespace EtgMultiplayer
             if (!doorRevisionById.TryGetValue(id, out revision)) revision = 1;
             if (revision == 0) revision = 1;
             byte[] packet = DoorLockWire.BuildState(doorClass, state, id, txn, position.x, position.y, unlockedBy,
-                lockMode, revision);
+                lockMode, revision, flags);
             doorLockStatesSent++;
             LogBoth(DoorLockWire.Describe(id, state, unlockedBy, 2, doorClass, lockMode,
-                "txn=" + txn + " direct=1 rev=" + revision));
+                "txn=" + txn + " direct=1 rev=" + revision + (flags != 0 ? " flags=" + flags : "")));
             SendWorldPacket(packet, target);
         }
 
         private void HandleDoorLockState(byte[] packet)
         {
             if (!IsClient || !sessionStarted || !doorLockSyncEnabled) return;
-            byte doorClass, state, unlockedBy, lockMode, revision;
+            byte doorClass, state, unlockedBy, lockMode, revision, flags;
             int id;
             uint txn;
             float x, y;
             if (!DoorLockWire.ReadState(packet, out doorClass, out state, out id, out txn, out x, out y,
-                out unlockedBy, out lockMode, out revision)) return;
+                out unlockedBy, out lockMode, out revision, out flags)) return;
             // 鼠锁原生单向不可回锁：忽略权威 LOCKED，避免回锁刚付款的客机、取消在途 WantUnlocked 或污染 revision。
             if (state == DoorLockWire.StateLocked
                 && doorClass == DoorLockWire.ClassInteractableLock
                 && DoorLockWire.IsRatLockMode(lockMode)) return;
+            // 白付退款：即使本端已先收到开门广播（revision 已等于或高于此包），针对本机在途 WantUnlocked
+            // 的单播退款标记仍须消费一次并退款。
+            if (state == DoorLockWire.StateUnlocked
+                && (flags & DoorLockWire.StateFlagRefund) != 0
+                && unlockedBy != (byte)LocalDoorSlot
+                && doorClass == DoorLockWire.ClassInteractableLock
+                && DoorLockWire.IsRatLockMode(lockMode))
+            {
+                TryRefundRatKey(id, txn, lockMode);
+            }
             byte known;
             bool seen = doorRevisionById.TryGetValue(id, out known);
             if (seen && !DoorLockWire.IsNewerRevision(revision, known)) return;   // 陈旧/重复的状态包
@@ -740,7 +766,15 @@ namespace EtgMultiplayer
             else
             {
                 // 权威状态已到 ⇒ 这条门的未确认请求都作废（别人的解锁也是对本次交互的权威回答）。
-                TakePendingDoorRequest(id);
+                // 鼠锁客机先付再发 WantUnlocked：他人广播常先于主机单播退款到达，记住本机事务以便退款包到达时核对。
+                PendingDoorLockRequest request = TakePendingDoorRequest(id);
+                if (request != null && state == DoorLockWire.StateUnlocked
+                    && request.want == DoorLockWire.WantUnlocked
+                    && doorClass == DoorLockWire.ClassInteractableLock
+                    && DoorLockWire.IsRatLockMode(lockMode))
+                {
+                    ratRefundPendingById[id] = request.txn;
+                }
             }
             applyingDoorState = true;
             try
@@ -797,6 +831,7 @@ namespace EtgMultiplayer
         {
             pendingDoorRequests.Clear();
             pendingDoorRequestsByTxn.Clear();
+            ratRefundPendingById.Clear();
             pendingDoorApplies.Clear();
             pendingDoorStates.Clear();
             doorStateOrder.Clear();
@@ -842,6 +877,63 @@ namespace EtgMultiplayer
                 try { GameUIRoot.Instance.UpdatePlayerConsumables(player.carriedConsumables); }
                 catch (Exception) { }
             }
+            return true;
+        }
+
+        private bool TryRefundRatKey(int id, uint txn, byte lockMode)
+        {
+            if (txn == 0u) return false;
+            PendingDoorLockRequest pending;
+            bool matched = false;
+            if (pendingDoorRequestsByTxn.TryGetValue(txn, out pending)
+                && pending.id == id && pending.want == DoorLockWire.WantUnlocked)
+            {
+                pendingDoorRequests.Remove(pending);
+                pendingDoorRequestsByTxn.Remove(txn);
+                ratRefundPendingById.Remove(id);
+                matched = true;
+            }
+            else
+            {
+                uint awaitedTxn;
+                if (ratRefundPendingById.TryGetValue(id, out awaitedTxn) && awaitedTxn == txn)
+                {
+                    ratRefundPendingById.Remove(id);
+                    matched = true;
+                }
+            }
+            if (!matched) return false;
+            PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (player == null) return false;
+            if (lockMode == DoorLockWire.LockModeRatReward)
+            {
+                if (player.carriedConsumables == null) return false;
+                // 原生 setter（decompiled/PlayerConsumables.cs:72-76）已自动调用 UpdatePlayerConsumables。
+                player.carriedConsumables.ResourcefulRatKeys++;
+            }
+            else if (lockMode == DoorLockWire.LockModeResourcefulRat)
+            {
+                PickupObject prefab = PickupObjectDatabase.GetById(RatLairKeyItemId);
+                if (prefab == null || prefab.gameObject == null) return false;
+                GameObject instance = UnityEngine.Object.Instantiate(prefab.gameObject);
+                if (instance == null) return false;
+                SpecialKeyItem keyItem = instance.GetComponent<SpecialKeyItem>();
+                if (keyItem == null)
+                {
+                    UnityEngine.Object.Destroy(instance);
+                    return false;
+                }
+                player.AcquirePassiveItem(keyItem);
+                if (GameUIRoot.Instance != null)
+                {
+                    try { GameUIRoot.Instance.UpdatePlayerConsumables(player.carriedConsumables); }
+                    catch (Exception) { }
+                }
+            }
+            else return false;
+            doorLockRatRefunds++;
+            DoorLog("refund", "DOOR: rat key refunded key=" + id + " txn=" + txn + " lockMode=" + lockMode
+                + " total=" + doorLockRatRefunds);
             return true;
         }
 
@@ -1106,7 +1198,8 @@ namespace EtgMultiplayer
                 + " relocks=" + doorLockRelocks + " statesSent=" + doorLockStatesSent
                 + " statesRecv=" + doorLockStatesReceived + " dup=" + doorLockStateDuplicates
                 + " snapshots=" + doorLockSnapshots + " lookupMiss=" + doorLockLookupMisses
-                + " keysCharged=" + doorLockKeysCharged + " fallbacks=" + doorLockFallbacks
+                + " keysCharged=" + doorLockKeysCharged + " ratRefunds=" + doorLockRatRefunds
+                + " fallbacks=" + doorLockFallbacks
                 + " queueDrops=" + doorLockQueueDrops + " pendingStates=" + pendingDoorStates.Count;
         }
     }

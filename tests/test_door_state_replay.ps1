@@ -37,7 +37,7 @@ $methods = @(
 foreach ($signature in @('private bool DoorLockSceneReady(', 'private bool TryApplyDoorState(',
     'private void DrainDoorStates(', 'private void ClearDoorLockState(',
     'private void ApplyDoorLockRequest(', 'private void CollectDoorSnapshotTargets(',
-    'private void PublishSnapshotFor(')) {
+    'private void PublishSnapshotFor(', 'private bool TryRefundRatKey(')) {
     if ($source.Contains($signature)) { $methods += Method $signature }
 }
 $template = [IO.File]::ReadAllText((Join-Path $out 'DoorStateReplayTests.cs'))
@@ -88,7 +88,11 @@ try {
             @('request-wait', 'if (pendingDoorStates.ContainsKey(pending.id)) continue;', '', 'accepted state suppresses request timeout fallback'),
             @('rat-locked-ignore', '&& DoorLockWire.IsRatLockMode(lockMode)) return;', '&& false) return;', 'rat lock ignores authoritative LOCKED without relocking mode=1'),
             @('rat-snapshot-locked-skip', '&& state == DoorLockWire.StateLocked) return;', '&& false) return;', 'snapshot skips LOCKED for rat lock mode=1'),
-            @('validate-state-gate', 'if (!DoorLockWire.ValidateState(packet))', 'if (false)', 'ValidateState gate drops illegal unlockedBy=4 without mutating state')
+            @('validate-state-gate', 'if (!DoorLockWire.ValidateState(packet))', 'if (false)', 'ValidateState gate drops illegal unlockedBy=4 without mutating state'),
+            @('rat-refund-host-flag', '? DoorLockWire.StateFlagRefund : (byte)0;', '? (byte)0 : (byte)0;', 'rat_refund_host_marks_late_client_want_unlocked mode=1'),
+            @('rat-refund-local-unlocker-guard', '&& unlockedBy != (byte)LocalDoorSlot', '&& true', 'rat_refund_skipped_when_unlocked_by_local_slot mode=1'),
+            @('rat-refund-acquire-passive', 'player.AcquirePassiveItem(keyItem);', '', 'rat_refund_special_key_item_via_acquire_passive'),
+            @('rat-refund-clear', 'ratRefundPendingById.Clear();', '', 'rat_refund_world_clear_drops_pending_refund')
         )
         foreach ($case in $cases) {
             if (!$harness.Contains($case[1])) { throw "Missing mutation target: $($case[0])" }
