@@ -133,6 +133,12 @@ try {
         'EtgMultiplayerRecoveryCommit.cs' = @('RestoreClientJournalTransaction','CleanupClientRecoveryStage')
         'EtgMultiplayerGunSoulRecovery.cs' = @('GunSoulRecovery','GunSoulPileRecovery','GunSoulBonfireRecovery',
             'WriteGunSoulRecovery','ReadGunSoulRecovery')
+        'EtgMultiplayerCrestRecovery.cs' = @('CrestRecoverySnapshot','CaptureCrestRecoveryInventory',
+            'ValidateCrestRecovery','CaptureCrestRecovery','WriteCrestRecovery','ReadCrestRecovery',
+            'RestoreCrestTransactions','RestoreCrestRecovery','RetainMountedCrestBindings')
+        'EtgMultiplayerCrestOffering.cs' = @('CrestOfferingTransaction','crestOfferings','crestOfferingItems',
+            'crestOfferingEpoch','CrestItemToken')
+        'EtgMultiplayerCrestState.cs' = @('CrestDoorBinding','CrestDoorOffering')
         'EtgMultiplayerHostCheckpointState.cs' = @('ReadCheckpointBool')
         'EtgMultiplayerDoorLock.cs' = @('DoorIdFor')
     }
@@ -157,7 +163,8 @@ try {
         elseif ($Mutation -eq 'WorldRestore') { 'gunSoulWorldOnlineStartSequence = restore.snapshot.gunSoulWorldSequence ?? 0u;' } else { '' }
     if ($statement) {
         if ([regex]::Matches($productText, [regex]::Escape($statement)).Count -ne 1) { throw 'Mutation statement is not unique.' }
-        $replacement = if ($Mutation -eq 'Reach') { 'return true;' } else { '' }
+        $replacement = if ($Mutation -eq 'Reach') { 'return true;' }
+            elseif ($Mutation -eq 'WorldCapture') { 'journal.gunSoulWorldSequence = 0u;' } else { '' }
         $productText = $productText.Replace($statement, $replacement)
     }
     [IO.File]::WriteAllText((Join-Path $scratch 'ProductMembers.cs'), $productText)
@@ -174,6 +181,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NpcEmptyRecoveryDependencies.cs') -Destination $scratch
     Copy-Item -LiteralPath (Join-Path $source 'src/NpcTradeLedger.cs') -Destination $scratch
     Copy-Item -LiteralPath (Join-Path $source 'src/EtgMultiplayerProjectileWire.cs') -Destination $scratch
+    Copy-Item -LiteralPath (Join-Path $source 'src/EtgMultiplayerCrestOfferingWire.cs') -Destination $scratch
     Copy-Item -LiteralPath (Join-Path $decompiled 'NPCCellKeyItem.cs') -Destination $scratch
     Copy-Item -LiteralPath (Join-Path $decompiled 'GungeonFlags.cs') -Destination $scratch
     $nativeMembers = [ordered]@{
