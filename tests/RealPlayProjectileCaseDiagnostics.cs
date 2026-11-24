@@ -77,7 +77,7 @@ public sealed partial class RealPlayProbe
         caseHeapEnabled = Arg("-etgm-projectile-allocation") == "true";
         if (!caseHeapEnabled) return;
         foreach (string name in new string[] { "Update", "PumpReceive", "TickProjectileSync",
-            "HandleProjectileSnapshot", "CreateRemoteProjectile", "TickTeammateShots", "RefreshResourceTelemetry",
+            "HandleProjectileSnapshot", "CreateRemoteProjectile", "TickTeammateShots",
             "RegisterHostProjectile", "OnNetworkProjectileDestroyed", "RemoveHostProjectile",
             "TickRemoteProjectiles", "HandleProjectileRemove", "DestroyRemoteProjectile",
             "TickEnemyLaserSights", "TickMimicBeams", "TickDaggerReticles", "TickBeholsterCharge",
@@ -118,8 +118,8 @@ public sealed partial class RealPlayProbe
         ObserveCaseHeapMethod(observation, DeclaredMethod(typeof(PathologicalGames.PrefabPool), "SpawnNew",
             new Type[] { typeof(UnityEngine.Vector3), typeof(UnityEngine.Quaternion) }),
             "PrefabPool.SpawnNew", false, "CaseHeapBefore");
-        // The reflection transport that really runs between the end of TickProjectileSync and
-        // the start of RefreshResourceTelemetry. Both are private exact declared members
+        // The reflection transport that really runs immediately after TickProjectileSync.
+        // Both are private exact declared members
         // resolved by signature: a missing or ambiguous one fails loudly instead of being
         // guessed. They are timing and GC-boundary recorders only (heapSampled=false, delta
         // NA) and read no live-heap number, so this names the interval without claiming a

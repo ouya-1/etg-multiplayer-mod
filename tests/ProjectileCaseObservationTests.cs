@@ -453,8 +453,6 @@ namespace EtgMultiplayer
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void TickTeammateShots(float dt) { }
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private void RefreshResourceTelemetry() { }
-        [MethodImpl(MethodImplOptions.NoInlining)]
         private void RegisterHostProjectile(Projectile projectile, int owner, byte kind, ushort template,
             byte module, byte variant) { }
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -483,8 +481,8 @@ namespace EtgMultiplayer
         private void TickStatueEyeGlow() { }
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void TickGullOutro() { }
-        // The real reflection transport the product runs between TickProjectileSync and
-        // RefreshResourceTelemetry. Both members are private, exactly as the product declares
+        // The real reflection transport the product runs immediately after TickProjectileSync.
+        // Both members are private, exactly as the product declares
         // them, and the send entry takes a typed peer plus its packet. These are explicit
         // test stand-ins, not a native business acceptance of the #17 reflection protocol:
         // they exist so the observer's installation and its call records can be executed.
@@ -524,7 +522,6 @@ namespace EtgMultiplayer
         public void RunHandleProjectileSnapshot(byte[] packet) { HandleProjectileSnapshot(packet); }
         public bool RunCreateRemoteProjectile(NetworkProjectile state) { return CreateRemoteProjectile(state); }
         public void RunTickTeammateShots() { TickTeammateShots(1f / 60f); }
-        public void RunRefreshResourceTelemetry() { RefreshResourceTelemetry(); }
         public void RunRegisterHostProjectile(Projectile projectile)
         { RegisterHostProjectile(projectile, 1, 0, 1, 0, 0); }
         public void RunOnNetworkProjectileDestroyed(Projectile projectile) { OnNetworkProjectileDestroyed(projectile); }
@@ -565,7 +562,7 @@ public sealed partial class RealPlayProbe
     private static EtgMultiplayer.EtgMultiplayerPlugin plugin;
     private static readonly string[] ObservedNames = {
         "Update", "PumpReceive", "TickProjectileSync", "HandleProjectileSnapshot",
-        "CreateRemoteProjectile", "TickTeammateShots", "RefreshResourceTelemetry",
+        "CreateRemoteProjectile", "TickTeammateShots",
         "RegisterHostProjectile", "OnNetworkProjectileDestroyed", "RemoveHostProjectile",
         "TickRemoteProjectiles", "HandleProjectileRemove", "DestroyRemoteProjectile",
         "TickEnemyLaserSights", "TickMimicBeams", "TickDaggerReticles", "TickBeholsterCharge",
@@ -579,8 +576,8 @@ public sealed partial class RealPlayProbe
     private static readonly string[] LowLevelNames = {
         "SpawnManager.Spawn", "PrefabPool.SpawnInstance", "PrefabPool.SpawnNew"
     };
-    // The reflection transport the product really runs inside the window between the end of
-    // TickProjectileSync and the start of RefreshResourceTelemetry. It is registered after
+    // The reflection transport the product really runs immediately after TickProjectileSync.
+    // It is registered after
     // the low-level creation points and is timing/GC only (heapSampled=false, delta NA):
     // naming that interval never claims a cost-free call, a thread allocation or a GC pause.
     private static readonly string[] TransportNames = {
@@ -975,7 +972,6 @@ public sealed partial class RealPlayProbe
         plugin.RunHandleProjectileSnapshot(Packet(0));
         plugin.RunCreateRemoteProjectile(new EtgMultiplayer.NetworkProjectile());
         plugin.RunTickTeammateShots();
-        plugin.RunRefreshResourceTelemetry();
         plugin.RunRegisterHostProjectile(new Projectile());
         plugin.RunOnNetworkProjectileDestroyed(new Projectile());
         plugin.RunRemoveHostProjectile(7);
@@ -1643,7 +1639,6 @@ public sealed partial class RealPlayProbe
         probe.projectileCasePhase = 2;
         plugin.RunUpdate();
         plugin.RunTickRemoteProjectiles();
-        plugin.RunRefreshResourceTelemetry();
         plugin.RunTelegraphs();
         plugin.RunHandleProjectileSnapshot(Packet(1));
         new AIBulletBank().BulletSpawnedHandler(new Brave.BulletScript.Bullet());
@@ -2158,7 +2153,7 @@ public sealed partial class RealPlayProbe
         plugin.RunUpdate();
         plugin.RunPumpReceive();
         plugin.RunTickProjectileSync();
-        plugin.RunRefreshResourceTelemetry();
+        plugin.RunTickTeammateShots();
         plugin.RunTickRemoteProjectiles();
         Require(probe.caseHeapSamples.Count == 2 && probe.caseHeapDrops == 3,
             "the bounded sample list keeps two intervals and counts three drops");
@@ -2418,8 +2413,8 @@ public sealed partial class RealPlayProbe
         Require(evidence.Contains("\"framesOver50\":0"), "short offline intervals are not reported as long frames");
     }
 
-    // The reflection transport the product really runs between the end of TickProjectileSync
-    // and the start of RefreshResourceTelemetry: one private zero-parameter tick and one
+    // The reflection transport the product really runs immediately after TickProjectileSync:
+    // one private zero-parameter tick and one
     // shared send entry whose first parameter is the private nested peer type. Both are
     // resolved by their exact declared signature, installed once each with the single shared
     // finalizer, and registered as timing/GC-only rows. This is an explicit offline stand-in:

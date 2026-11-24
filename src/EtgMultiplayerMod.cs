@@ -2073,12 +2073,6 @@ namespace EtgMultiplayer
             ProfileCombatMark(CombatProfilePart.DeathSummary);
             TickProjectileSync(dt);
             TickProjectileReflectionTransport();
-            // R5 (8.2.4/8.2.5): the resource-key telemetry is derived from the
-            // settled live/pending maps once per tick.  Refreshing it inside the
-            // create path published a half-registered view instead (the state was
-            // not yet live and still pending), which a live run measured and the
-            // R5-P02/T03-02 assertions caught.
-            RefreshResourceTelemetry();
             ProfileCombatMark(CombatProfilePart.Projectiles);
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
