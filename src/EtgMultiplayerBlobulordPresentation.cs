@@ -22,6 +22,9 @@ namespace EtgMultiplayer
         private const string BlobulordGuid = "1b5810fafbec445d89921a4efb4e42b7";
         private const string BlobulordCrawlerGuid = "d1c9781fdac54d9e8498ed89210a0238";
         // BlobulordIntroDoer.DoIntro: 0.33s hold at alpha 0, then 0.66s fade to 1.
+        // GenericIntroDoer.Phase.PreIntroAnim == 2 (decompiled/GenericIntroDoer.cs:16-24, 315-322):
+        // DoIntro only begins at PreIntroAnim, after CameraIntro (0) and InitialDelay (1).
+        private const byte BlobulordIntroPhasePreIntroAnim = 2;
         private const float BlobulordShadowHoldSeconds = 0.33f;
         private const float BlobulordShadowFadeSeconds = 0.66f;
 
@@ -34,6 +37,10 @@ namespace EtgMultiplayer
         private float blobulordShadowStartedAt;
         private Color blobulordShadowBaseColor;
         private AIActor blobulordShadowActor;
+        private AIActor blobulordCachedActor;
+        private BlobulordIntroDoer blobulordCachedIntroDoer;
+        private GameObject blobulordCachedShadowObject;
+        private tk2dSprite blobulordCachedShadowSprite;
         private long blobulordShadowStarts;
         private long blobulordShadowFailures;
         private long blobulordCrawlerSpawnsSkipped;
@@ -114,12 +121,9 @@ namespace EtgMultiplayer
             if (__instance != null) __instance.FinishBlobulordShadowReplay();
         }
 
-        private static void BlobulordDrawBossIntroPostfix(EtgMultiplayerPlugin __instance, object[] __args)
+        private static void BlobulordDrawBossIntroPostfix(EtgMultiplayerPlugin __instance, BossFrame frame, AIActor actor)
         {
-            if (__instance == null || __args == null || __args.Length < 2) return;
-            BossFrame frame = __args[0] as BossFrame;
-            AIActor actor = __args[1] as AIActor;
-            if (frame == null || actor == null) return;
+            if (__instance == null || frame == null || actor == null) return;
             __instance.ApplyBlobulordIntroShadow(frame, actor);
         }
 
@@ -142,6 +146,14 @@ namespace EtgMultiplayer
             return false;
         }
 
+        private void ClearBlobulordShadowCache()
+        {
+            blobulordCachedActor = null;
+            blobulordCachedIntroDoer = null;
+            blobulordCachedShadowObject = null;
+            blobulordCachedShadowSprite = null;
+        }
+
         private void ApplyBlobulordIntroShadow(BossFrame frame, AIActor actor)
         {
             if (actor == null) return;
@@ -150,7 +162,11 @@ namespace EtgMultiplayer
                 // BeginClientBossIntro is called every frame while a boss is running, so it
                 // cannot be used as a one-shot reset hook (it early-returns after the first
                 // frame).  Track the transition here instead.
-                blobulordShadowIntroSeen = false;
+                if (blobulordShadowIntroSeen)
+                {
+                    blobulordShadowIntroSeen = false;
+                    ClearBlobulordShadowCache();
+                }
                 return;
             }
             if (!blobulordShadowIntroSeen)
@@ -159,12 +175,27 @@ namespace EtgMultiplayer
                 blobulordShadowStarted = false;
                 blobulordShadowStartedAt = 0f;
                 blobulordShadowActor = null;
+                ClearBlobulordShadowCache();
             }
             if ((frame.flags & 1) == 0) return;
+            if (!blobulordShadowStarted && frame.phase != BlobulordIntroPhasePreIntroAnim) return;
             try
             {
-                if (actor.GetComponent<BlobulordIntroDoer>() == null) return;
-                tk2dSprite shadow = actor.ShadowObject != null ? actor.ShadowObject.GetComponent<tk2dSprite>() : null;
+                if (!ReferenceEquals(blobulordCachedActor, actor))
+                {
+                    blobulordCachedActor = actor;
+                    blobulordCachedIntroDoer = actor.GetComponent<BlobulordIntroDoer>();
+                    blobulordCachedShadowObject = null;
+                    blobulordCachedShadowSprite = null;
+                }
+                if (blobulordCachedIntroDoer == null) return;
+                GameObject shadowObject = actor.ShadowObject;
+                if (!ReferenceEquals(blobulordCachedShadowObject, shadowObject))
+                {
+                    blobulordCachedShadowObject = shadowObject;
+                    blobulordCachedShadowSprite = shadowObject != null ? shadowObject.GetComponent<tk2dSprite>() : null;
+                }
+                tk2dSprite shadow = blobulordCachedShadowSprite;
                 if (shadow == null) return;
                 if (!blobulordShadowStarted)
                 {
@@ -194,12 +225,18 @@ namespace EtgMultiplayer
 
         private void FinishBlobulordShadowReplay()
         {
-            if (!blobulordShadowStarted) return;
+            if (!blobulordShadowStarted)
+            {
+                ClearBlobulordShadowCache();
+                return;
+            }
             blobulordShadowStarted = false;
             try
             {
                 AIActor actor = blobulordShadowActor;
-                tk2dSprite shadow = actor != null && actor.ShadowObject != null ? actor.ShadowObject.GetComponent<tk2dSprite>() : null;
+                tk2dSprite shadow = ReferenceEquals(blobulordCachedActor, actor) && blobulordCachedShadowSprite != null
+                    ? blobulordCachedShadowSprite
+                    : (actor != null && actor.ShadowObject != null ? actor.ShadowObject.GetComponent<tk2dSprite>() : null);
                 if (shadow != null)
                 {
                     Color color = shadow.color;
@@ -213,6 +250,7 @@ namespace EtgMultiplayer
                 LogBoth("BLOBULORD-SHADOW end-failed: " + error.Message);
             }
             blobulordShadowActor = null;
+            ClearBlobulordShadowCache();
         }
     }
 }

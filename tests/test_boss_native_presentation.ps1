@@ -29,7 +29,8 @@ $mutations = @(
     @{Name='abort-not-terminal'; Before='if (!finished) Finish(Exit.Aborted);'; After=''; Expected='FAIL abort is idempotent'},
     # Reviewer finding: ScaledWaitSuspended() performs the Finish itself, so without an explicit
     # finished check the enclosing Tick answered "still running" for one frame after the failure.
-    @{Name='failed-scale-reports-running'; Before='if (finished) return false;'; After=''; Expected='FAIL NaN time scale fails in the same tick it is observed'}
+    @{Name='failed-scale-reports-running'; Before='if (finished) return false;'; After=''; Expected='FAIL NaN time scale fails in the same tick it is observed'},
+    @{Name='unadvanced-tick-counts-as-progress'; Before='if (scheduler.AdvanceCalls != advancesBefore)'; After='if (true)'; Expected='FAIL '}
 )
 foreach ($mutation in $mutations) {
     $original = [IO.File]::ReadAllText($driver)
