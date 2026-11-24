@@ -111,7 +111,7 @@ namespace EtgMultiplayer
         private float trapBulletIndexNextScanAt;
         private float trapAuthoritySeenAt;
         private long trapBulletIndexScans, trapBulletIndexEntries, trapBulletIndexMisses;
-        private long hostTrapShots, clientTrapSuppressed, clientTrapAuthorityActives, clientTrapReplicas;
+        private long hostTrapShots, clientTrapSuppressed, clientTrapReplicas;
         // 逐发 fail-open：窗口开着但本端解析不出这一发 ⇒ 不抑制（宁可多一发，不要炮塔空转）。
         private long clientTrapSuppressSkipped;
         private float trapAuthorityLogAt;
@@ -477,7 +477,6 @@ namespace EtgMultiplayer
                     return;
                 }
                 clientTrapSuppressed++;
-                clientTrapAuthorityActives++;
                 // 直接销毁刚生成的那一份：`CreateProjectileFromBank` 里已经放过的枪口火花与音效
                 // （`decompiled/AIBulletBank.cs:353-395`）留着，被拿掉的只有"实体"本身 —— 这正是
                 // 权威端与旁观端的差别所在。先关掉刚体（同一帧内不可能再参与碰撞），再 `Destroy`；
@@ -1845,11 +1844,6 @@ namespace EtgMultiplayer
             ownerResourceIndexSize = ownerResourceKeys.Count;
             key = candidate;
             return true;
-        }
-
-        private static ProjectileTemplateKey LegacyTemplateKey(NetworkProjectile state)
-        {
-            return new ProjectileTemplateKey(state.owner, state.template, state.kind, state.module, state.variant);
         }
 
         private Projectile ResolveProjectilePrefab(NetworkProjectile state, EnemyState owner)

@@ -135,17 +135,6 @@ namespace EtgMultiplayer
             public int mapped;
         }
 
-        // Stage B（验收 4 清理提交）随 `decompiled/Pixelator.cs` 两处注入一起移除。
-        // 产品构建不编 decompiled/，这两个入口在构建内没有调用点；保留签名只为本地
-        // 参考副本仍能与产品源码对上，真实采样已改到 TickOcclusionDiagnostic。
-        public static void DebugOcclusionApply(CellData cell, float targetOcclusion)
-        {
-        }
-
-        public static void DebugOcclusionSample(CellData cell, CellData source, RoomHandler parentRoom, float preset)
-        {
-        }
-
         private readonly Dictionary<int, RoomWater> roomWaterHelpers = new Dictionary<int, RoomWater>();
         private readonly HashSet<string> roomEventsLogged = new HashSet<string>();
         private float roomPresentationTimer;

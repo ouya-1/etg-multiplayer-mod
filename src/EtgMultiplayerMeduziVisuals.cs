@@ -281,6 +281,36 @@ namespace EtgMultiplayer
             return true;
         }
 
+        // 描边只在**值变化**时写：`SpriteOutlineManager.ToggleOutlineRenderers` 内部是
+        // `GetComponentsInChildren<tk2dBaseSprite>(includeInactive: true)` + `IsOutlineSprite` 过滤
+        // （`decompiled/SpriteOutlineManager.cs:399-408`），每帧每具 Meduzi 调一次就是每帧一次数组分配
+        // 加整棵身体子树遍历。原生自己也不是逐帧调：`MeduziUnderwaterBehavior` 只在状态迁移那几处
+        // 调（`decompiled/MeduziUnderwaterBehavior.cs:231/386/397`）。这里按 (实体, sprite) 记住上一次
+        // 写入值，只在值变了才落笔；换 sprite 会作废记忆，保证新实例第一次一定写。
+        private sealed class MeduziOutlineState
+        {
+            public tk2dBaseSprite sprite;
+            public bool applied;
+            public bool value;
+        }
+        private readonly Dictionary<int, MeduziOutlineState> meduziOutlineStates = new Dictionary<int, MeduziOutlineState>();
+
+        private void ApplyMeduziOutline(int id, AIActor actor, bool value)
+        {
+            if (actor == null || actor.sprite == null) return;
+            MeduziOutlineState state;
+            if (!meduziOutlineStates.TryGetValue(id, out state) || state == null
+                || !ReferenceEquals(state.sprite, actor.sprite))
+            {
+                state = new MeduziOutlineState { sprite = actor.sprite };
+                meduziOutlineStates[id] = state;
+            }
+            if (state.applied && state.value == value) return;
+            state.applied = true;
+            state.value = value;
+            SpriteOutlineManager.ToggleOutlineRenderers(actor.sprite, value);
+        }
+
         private void TickMeduziVisuals()
         {
             TickMeduziAnimations();
@@ -294,7 +324,7 @@ namespace EtgMultiplayer
                 AIActor actor;
                 if (!TryGetBossChildrenActor(entry.Key, out actor) || actor == null) continue;
                 bool body = actor.sprite != null && actor.sprite.renderer != null && actor.sprite.renderer.enabled;
-                SpriteOutlineManager.ToggleOutlineRenderers(actor.sprite, body && (entry.Value & MedOutline) != 0);
+                ApplyMeduziOutline(entry.Key, actor, body && (entry.Value & MedOutline) != 0);
                 TraceMeduziVisualBody(entry.Key, actor);
                 float alpha;
                 tk2dSprite shadowSprite = actor.ShadowObject != null ? actor.ShadowObject.GetComponent<tk2dSprite>() : null;
@@ -328,7 +358,7 @@ namespace EtgMultiplayer
             if (changed)
             {
                 bool body = actor.sprite != null && actor.sprite.renderer != null && actor.sprite.renderer.enabled;
-                SpriteOutlineManager.ToggleOutlineRenderers(actor.sprite, body && (flags & MedOutline) != 0);
+                ApplyMeduziOutline(id, actor, body && (flags & MedOutline) != 0);
                 ApplyMeduziTransparency(actor, (flags & MedTransparency) != 0);
             }
             BossChildren parts;
@@ -454,6 +484,7 @@ namespace EtgMultiplayer
             meduziVisualSequences.Clear(); meduziVisualFrames.Clear(); meduziShadowFrames.Clear();
             meduziGunApplied.Clear(); meduziLastCapturedFlags.Clear(); meduziProbeLogged.Clear();
             meduziNormalMaterials.Clear(); meduziTransparentApplied.Clear(); meduziPendingVisuals.Clear();
+            meduziOutlineStates.Clear();
             meduziPendingExpired.Clear(); meduziEventSeen.Clear(); meduziPendingEvents.Clear(); meduziBodyTraceAt.Clear();
             ClearMeduziProjectileVisuals(); ClearMeduziAnimations();
         }
