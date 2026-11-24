@@ -48,6 +48,12 @@ namespace EtgMultiplayer
             internal GameObject anchor;
             internal ushort gunId;
             internal byte kind;
+            // 模板与种类只在枪 id 变化时解析一次。`GunTemplateFor` 每次都要
+            // `PickupObjectDatabase.GetById` + `GetSprite`，`RemoteGunChildKindFor` 还要三次
+            // `GetComponent`；本函数是每绘制帧调用，缓存在这里就等于把整段挪到换枪时。
+            internal ushort templateGunId;
+            internal bool templateKnown;
+            internal Gun template;
             internal GameObject root;
             internal bool stageActivated;
             internal int attachFrame;
@@ -120,23 +126,33 @@ namespace EtgMultiplayer
                     RetireRemoteGunChildPresentation(slot);
                     return;
                 }
-                Gun template = GunTemplateFor(peer);
-                if (template == null)
-                {
-                    remoteGunChildIneligible++;
-                    RetireRemoteGunChildPresentation(slot);
-                    return;
-                }
-                byte kind = RemoteGunChildKindFor(template);
-                if (kind == RemoteGunChildKindNone)
-                {
-                    remoteGunChildIneligible++;
-                    RetireRemoteGunChildPresentation(slot);
-                    return;
-                }
                 RemoteGunChildPresentation record;
-                bool rebuild = !remoteGunChildPresentations.TryGetValue(slot, out record)
-                    || record == null || record.anchor != visual.go
+                remoteGunChildPresentations.TryGetValue(slot, out record);
+                Gun template;
+                byte kind;
+                if (record != null && record.templateKnown && record.templateGunId == peer.remoteGunId)
+                {
+                    template = record.template;
+                    kind = record.kind;
+                }
+                else
+                {
+                    template = GunTemplateFor(peer);
+                    if (template == null)
+                    {
+                        remoteGunChildIneligible++;
+                        RetireRemoteGunChildPresentation(slot);
+                        return;
+                    }
+                    kind = RemoteGunChildKindFor(template);
+                    if (kind == RemoteGunChildKindNone)
+                    {
+                        remoteGunChildIneligible++;
+                        RetireRemoteGunChildPresentation(slot);
+                        return;
+                    }
+                }
+                bool rebuild = record == null || record.anchor != visual.go
                     || record.gunId != peer.remoteGunId || record.kind != kind;
                 if (rebuild)
                 {
@@ -146,6 +162,9 @@ namespace EtgMultiplayer
                     record.anchor = visual.go;
                     record.gunId = peer.remoteGunId;
                     record.kind = kind;
+                    record.templateGunId = peer.remoteGunId;
+                    record.templateKnown = true;
+                    record.template = template;
                     AttachRemoteGunChild(peer, visual, template, record);
                 }
                 if (record == null || record.root == null) return;

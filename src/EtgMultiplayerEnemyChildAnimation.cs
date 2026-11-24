@@ -24,6 +24,9 @@ namespace EtgMultiplayer
         private const float EnemyChildAnimationLogSeconds = 10f;
         private const int EnemyChildAnimationLogCap = 24;
         private const float EnemyChildAnimationPendingTtl = 6f;
+        // 与同族 0xD2 的 `EnemyChildPendingMax` 同口径：TTL 之外还得有容量拒绝，
+        // 否则「复制体一直不来」时每个新 id 都能占一条待重放记录。
+        private const int EnemyChildAnimationPendingMax = 256;
 
         private sealed class ChildAnimationView
         {
@@ -70,6 +73,7 @@ namespace EtgMultiplayer
         private float enemyChildAnimationLogTimer;
         private int enemyChildAnimationQueued;
         private long childAnimationSent, childAnimationReceived, childAnimationDrops, childAnimationStale;
+        private long childAnimationPendingOverflow;
         private long childAnimationInvalid, childAnimationMissing, childAnimationApplied;
         private long childAnimationClipResolved, childAnimationClipUnresolved, childAnimationAnimatorEnabled;
         private long childAnimationLogLines;
@@ -295,8 +299,14 @@ namespace EtgMultiplayer
         {
             if (record == null) return;
             PendingChildAnimation existing;
-            if (enemyChildAnimationPending.TryGetValue(record.id, out existing)
-                && !IsEnemySampleNewer(record.seq, existing.record.seq)) return;
+            bool known = enemyChildAnimationPending.TryGetValue(record.id, out existing);
+            if (known && !IsEnemySampleNewer(record.seq, existing.record.seq)) return;
+            // 刷新已知 id 不增长表；只有新 id 会占位，所以上限只拦新 id（与 0xD2 同口径）。
+            if (!known && enemyChildAnimationPending.Count >= EnemyChildAnimationPendingMax)
+            {
+                childAnimationPendingOverflow++;
+                return;
+            }
             PendingChildAnimation pending = new PendingChildAnimation();
             pending.record = new EnemyChildAnimationWire.Record();
             pending.record.id = record.id;
@@ -516,6 +526,7 @@ namespace EtgMultiplayer
             enemyChildAnimationAppliedSeq.Clear();
             enemyChildAnimationNudgeAt.Clear();
             enemyChildAnimationPending.Clear();
+            childAnimationPendingOverflow = 0;
         }
 
         // TickEnemySync(hosting) 的同一节点：按 10 Hz 节拍采样并分片广播。
@@ -553,6 +564,7 @@ namespace EtgMultiplayer
                 + " invalid=" + childAnimationInvalid
                 + " stale=" + childAnimationStale
                 + " drops=" + childAnimationDrops
+                + " pendingOverflow=" + childAnimationPendingOverflow
                 + " missing=" + childAnimationMissing
                 + " clipResolved=" + childAnimationClipResolved
                 + " clipUnresolved=" + childAnimationClipUnresolved

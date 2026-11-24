@@ -116,7 +116,8 @@ namespace EtgMultiplayer
         // 0.281.0 = **未部署**：#940碎片/死亡附属记录携实际垂直力、高度及有符号launcher补偿；wire byte仍255。
         // 0.336.0 = **未部署**：#1406 以0xD4逐实体同步Displacer shader fade、影子alpha与轮廓；wire byte仍255。
         // 0.347.0 = **未部署**：#1472 Blue Guon升级270反击15/3秒由客机生成请求、主机空来源落地；wire byte仍255。
-        public const string PluginVersion = "0.347.0";
+        // 0.348.0 = **未部署**：#1503 0xC6记录@22..23改为量化clipFps（旧接收端按保留0拒包，需升接纳兼容号）；wire byte仍255。
+        public const string PluginVersion = "0.348.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -5651,6 +5652,8 @@ namespace EtgMultiplayer
             ResetEnemyChildAnimState();
             // #196：eyes 子相位通道的逐实体表/待定读数/限流时间同样是楼层级。
             ResetEnemyChildAnimationState();
+            // #77：侍从落杖/掉帽的去重表也按线上 id 记，必须与 `nextEnemyId` 归零同处清空。
+            ResetBulletKingToadieState();
             // P5-26：Jammed 的镜像表/判定上下文/重发环也是楼层级（`nextEnemyId` 在同一处归零）。
             ResetJammedState("floor or session reset");
             // P5-5：LotJ 的 present/镜像/上报重发环同样是楼层级（原生 `Dungeon.CurseReaperActive`

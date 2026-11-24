@@ -200,6 +200,10 @@ namespace EtgMultiplayer
                     | (animator != null && animator.enabled ? EnemyChildPoseWire.FlagEnabled : 0));
                 record.clipHash = clipPresent ? EnemyChildPoseWire.HashText(clip.name) : 0u;
                 record.frame = (ushort)frame;
+                // 主机当前的**实际**播放速率（冻结/奶酪等会把快照里的原生 `FpsScale` 乘进去，
+                // 见 `decompiled/AIAnimator.cs:284-289`）。不带它，客机只会按 clip 自带 fps 走，
+                // 被冻住的敌人子特效在客机上照常全速播。
+                record.clipFps = clipPresent && animator != null ? animator.ClipFps : 0f;
                 if (child != null) FillEnemyChildPoseTransform(record, child);
                 else { record.x = 0; record.y = 0; }
                 record.seq = view.vfxSeq + 1u;
@@ -213,6 +217,7 @@ namespace EtgMultiplayer
                     | (enabled ? EnemyChildPoseWire.FlagEnabled : 0));
                 record.clipHash = 0u;
                 record.frame = 0;
+                record.clipFps = 0f;
                 if (child != null) FillEnemyChildPoseTransform(record, child);
                 else { record.x = 0; record.y = 0; }
                 record.seq = view.sparkSeq + 1u;
@@ -335,24 +340,35 @@ namespace EtgMultiplayer
                         int frame = Mathf.Clamp((int)record.frame, 0, clip.frames.Length - 1);
                         try
                         {
+                            // 播放速率跟主机走（0 = 老发送端没带，保持 clip 自带的 fps）。
+                            // 换 clip 时必须是**同一句 `Play` 的第三参**：`Play(clip, 秒, 0f)`
+                            // 会无条件把 `clipFps` 写成 `clip.fps`（decompiled/tk2dSpriteAnimator.cs:625），
+                            // 先赋值再 Play 等于被清掉。
+                            bool fpsKnown = record.clipFps > 0f;
                             if (animator.CurrentClip != clip)
                             {
-                                float startTime = (clip.fps > 0f && frame > 0)
-                                    ? Mathf.Min(frame / clip.fps, (clip.frames.Length - 0.01f) / clip.fps)
+                                float effectiveFps = fpsKnown ? record.clipFps : clip.fps;
+                                float startTime = (effectiveFps > 0f && frame > 0)
+                                    ? Mathf.Min(frame / effectiveFps, (clip.frames.Length - 0.01f) / effectiveFps)
                                     : 0f;
-                                animator.Play(clip, startTime, 0f);
+                                animator.Play(clip, startTime, fpsKnown ? record.clipFps : 0f);
                             }
-                            else if (EnemyChildPlayback.Drift(animator.CurrentFrame, frame, clip) > EnemyChildPoseFrameDriftMax)
+                            else
                             {
-                                long key = ((long)record.id << 32) | record.childHash;
-                                float lastNudge;
-                                if (!enemyChildPoseNudgeAt.TryGetValue(key, out lastNudge)
-                                    || Time.unscaledTime - lastNudge >= EnemyChildPoseNudgeSeconds)
+                                if (fpsKnown && animator.ClipFps != record.clipFps)
+                                    animator.ClipFps = record.clipFps;
+                                if (EnemyChildPlayback.Drift(animator.CurrentFrame, frame, clip) > EnemyChildPoseFrameDriftMax)
                                 {
-                                    enemyChildPoseNudgeAt[key] = Time.unscaledTime;
-                                    // SetFrame不移动播放头，必须同步clipTime才能保留纠偏。
-                                    animator.clipTime = frame;
-                                    animator.SetFrame(frame, false);
+                                    long key = ((long)record.id << 32) | record.childHash;
+                                    float lastNudge;
+                                    if (!enemyChildPoseNudgeAt.TryGetValue(key, out lastNudge)
+                                        || Time.unscaledTime - lastNudge >= EnemyChildPoseNudgeSeconds)
+                                    {
+                                        enemyChildPoseNudgeAt[key] = Time.unscaledTime;
+                                        // SetFrame不移动播放头，必须同步clipTime才能保留纠偏。
+                                        animator.clipTime = frame;
+                                        animator.SetFrame(frame, false);
+                                    }
                                 }
                             }
                         }

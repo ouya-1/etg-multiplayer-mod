@@ -89,6 +89,16 @@ namespace EtgMultiplayer
         private int toadieEventsPublished, toadieEventsApplied, toadieEventsMissed, toadieEventErrors;
         private int bulletKingTakeovers, bulletKingShowResults, bulletKingShowErrors;
 
+        // 楼层/会话级清理：`nextEnemyId` 在同一处归零（`EtgMultiplayerMod.cs:5661`），所以线上 id
+        // 在换层/新局后会被复用。这两张表按 id 记「已发过/已回放过哪些 kind」，不随 id 空间一起清
+        // 就会把下一层同一 id 的落杖/掉帽当成重复而静默吞掉（两层都有侍从的局里必然命中）。
+        // 与同处调用的 `ResetEnemyChildAnimState` / `ResetEnemyHealthState` 同口径。
+        private void ResetBulletKingToadieState()
+        {
+            toadieEventsSent.Clear();
+            toadieEventsReplayed.Clear();
+        }
+
         private void InstallBulletKingHooks(Harmony harmony)
         {
             if (ToadieDropScepterMethod == null || ToadieLoseHatMethod == null)

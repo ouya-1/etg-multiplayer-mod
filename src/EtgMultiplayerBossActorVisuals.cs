@@ -32,6 +32,11 @@ namespace EtgMultiplayer
             public bool overheadDirty, overheadOut;
             public bool actorBound;
             public GameObject sampledOverhead;
+            // 这台实体上一次解析到的 `BroController`（没有就是 null）。宿主每帧要遍历全部
+            // `enemyStates`，而其中绝大多数不是 Bro 一族；不缓存就等于每帧每具小怪都做一次
+            // `GetComponent<BroController>()`。判据带 actor 引用，换实例会重新解析。
+            public AIActor broActor;
+            public BroController bro;
         }
 
         private readonly Dictionary<int, BossActorVisualState> bossActorVisuals =
@@ -46,7 +51,24 @@ namespace EtgMultiplayer
             {
                 AIActor actor = pair.Value == null ? null : pair.Value.actor;
                 if (actor == null) continue;
-                BroController bro = actor.GetComponent<BroController>();
+                BossActorVisualState state;
+                if (!bossActorVisuals.TryGetValue(pair.Key, out state))
+                {
+                    state = new BossActorVisualState();
+                    bossActorVisuals[pair.Key] = state;
+                    state.nextSendAt = 0f;
+                }
+                BroController bro;
+                if (ReferenceEquals(state.broActor, actor))
+                {
+                    bro = state.bro;
+                }
+                else
+                {
+                    bro = actor.GetComponent<BroController>();
+                    state.broActor = actor;
+                    state.bro = bro;
+                }
                 if (bro == null) continue;
                 bool active = false;
                 GameObject overhead = null;
@@ -58,13 +80,6 @@ namespace EtgMultiplayer
                     elapsed = (float)BroOverheadTimerField.GetValue(bro);
                 }
                 catch (Exception) { }
-                BossActorVisualState state;
-                if (!bossActorVisuals.TryGetValue(pair.Key, out state))
-                {
-                    state = new BossActorVisualState();
-                    bossActorVisuals[pair.Key] = state;
-                    state.nextSendAt = 0f;
-                }
                 if (overhead != null) state.sampledOverhead = overhead;
                 if (!active) state.sampledOverhead = null;
                 byte phase = BossActorVisualWire.FaceNone;

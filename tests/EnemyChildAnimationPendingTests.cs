@@ -71,6 +71,17 @@ public sealed class tk2dSpriteAnimator
     public int playCalls, setFrameCalls, lastSetFrame;
     public float lastStartTime, clipTime;
     private float clipFps;
+    public float ClipFps
+    {
+        get { return clipFps; }
+        // 与原生 decompiled/tk2dSpriteAnimator.cs:175-188 逐字同义：
+        // 当前没有 clip 时不写；传入 <= 0 时回落成当前 clip 自带的 fps。
+        set
+        {
+            if (CurrentClip != null)
+                clipFps = ((!(value > 0f)) ? CurrentClip.fps : value);
+        }
+    }
     public bool enabled, Playing, Paused, playAutomatically, deferNextStartClip, MuteAudio, alwaysUpdateOffscreen;
     public Action OnPlayAnimationCalled, AnimationCompleted, AnimationEventTriggered;
     public void Stop() { Playing = false; }
@@ -328,13 +339,14 @@ namespace EtgMultiplayer
             actor.transform.children[EnemyChildPoseWire.SparkPath] = new UnityEngine.Transform { component = new UnityEngine.MonoBehaviour() };
             return actor;
         }
-        private static void ReceivePose(EtgMultiplayerPlugin p, ushort id, uint seq, ushort frame, string clip)
+        private static void ReceivePose(EtgMultiplayerPlugin p, ushort id, uint seq, ushort frame, string clip, float clipFps = 0f)
         {
             EnemyChildPoseWire.Record record = new EnemyChildPoseWire.Record();
             record.id = id; record.seq = seq; record.frame = frame;
             record.childHash = EnemyChildPoseWire.HashText(EnemyChildPoseWire.VfxPath);
             record.clipHash = EnemyChildPoseWire.HashText(clip);
             record.flags = EnemyChildPoseWire.FlagVisible | EnemyChildPoseWire.FlagEnabled;
+            record.clipFps = clipFps;
             byte[] packet = EnemyChildPoseWire.Build(ProtocolRevision, new[] { record }, 0, 1);
             Check(packet != null, "pose fixture wire build");
             p.HandleEnemyChildPose(packet);
@@ -393,6 +405,17 @@ namespace EtgMultiplayer
             Check(animator.CurrentFrame == 8 && animator.lastSetFrame == 8, "Dynamite next Update advances from corrected head");
             ReceivePose(p, 82, 4, 0, "loop");
             Check(animator.CurrentFrame == 8, "Dynamite nudge remains rate limited");
+            animator.ClipFps = 2.5f;
+            Check(animator.ClipFps == 2.5f, "Dynamite ClipFps adopts positive value");
+            animator.ClipFps = 0f;
+            float fallbackZero = animator.ClipFps;
+            animator.ClipFps = 2.5f;
+            animator.ClipFps = -1f;
+            Check(fallbackZero == animator.CurrentClip.fps && animator.ClipFps == animator.CurrentClip.fps,
+                "Dynamite ClipFps falls back to clip.fps when <= 0");
+            ReceivePose(p, 82, 5, 8, "loop", 0.001f);
+            Check(Math.Abs(animator.ClipFps - 0.001f) < 0.00001f,
+                "Dynamite 0xC6 freeze clipFps 0.001 reaches replica animator accurately");
         }
         private static void AppliedDiagnostics()
         {

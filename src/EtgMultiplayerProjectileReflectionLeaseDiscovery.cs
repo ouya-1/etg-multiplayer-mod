@@ -68,25 +68,39 @@ namespace EtgMultiplayer
             return true;
         }
 
+        // Reused across ticks: this runs once per frame on the client, and a fresh list here made
+        // an idle reflection channel cost one dictionary-sized allocation plus one queue-sized one
+        // every frame (the transport tick was already converted for the same reason).
+        private readonly List<uint> reflectionLeaseQueryScratchKeys = new List<uint>();
+        private readonly List<NetworkProjectile> reflectionLeaseQueryScratchWorlds = new List<NetworkProjectile>();
+
         private void QueueProjectileReflectionLeaseQueries(ReflectionTransportPeer peer, float now)
         {
             if (!IsClient || !ReflectionTransportPeerCurrent(peer) || !peer.ready || peer.delivery == null
                 || peer.delivery.Closed || !IsFinite(now)) return;
-            foreach (KeyValuePair<uint, PendingReflectionLeaseQuery> pair in
-                new List<KeyValuePair<uint, PendingReflectionLeaseQuery>>(peer.leaseQueries))
+            if (peer.leaseQueries.Count > 0)
             {
-                PendingReflectionLeaseQuery pending = pair.Value;
-                if (!ReferenceEquals(pending.channel, peer.delivery)
-                    || !ReflectionLeaseObjectCurrent(pending.world, pending.projectile)
-                    || now < pending.queuedAt || now - pending.queuedAt >= ReflectionLeaseQueryTimeout)
+                reflectionLeaseQueryScratchKeys.Clear();
+                foreach (KeyValuePair<uint, PendingReflectionLeaseQuery> pair in peer.leaseQueries)
+                    reflectionLeaseQueryScratchKeys.Add(pair.Key);
+                for (int i = 0; i < reflectionLeaseQueryScratchKeys.Count; i++)
                 {
-                    peer.leaseQueries.Remove(pair.Key);
-                    reflectionLeaseExpired++;
+                    PendingReflectionLeaseQuery pending;
+                    if (!peer.leaseQueries.TryGetValue(reflectionLeaseQueryScratchKeys[i], out pending)) continue;
+                    if (!ReferenceEquals(pending.channel, peer.delivery)
+                        || !ReflectionLeaseObjectCurrent(pending.world, pending.projectile)
+                        || now < pending.queuedAt || now - pending.queuedAt >= ReflectionLeaseQueryTimeout)
+                    {
+                        peer.leaseQueries.Remove(reflectionLeaseQueryScratchKeys[i]);
+                        reflectionLeaseExpired++;
+                    }
                 }
             }
             bool retryDue = ReflectionTransportDue(now, peer.lastLeaseQuery, ReflectionLeaseQueryInterval);
             if (retryDue) peer.lastLeaseQuery = now;
-            List<NetworkProjectile> worlds = new List<NetworkProjectile>(remoteProjectiles.Values);
+            List<NetworkProjectile> worlds = reflectionLeaseQueryScratchWorlds;
+            worlds.Clear();
+            foreach (NetworkProjectile world in remoteProjectiles.Values) worlds.Add(world);
             if (worlds.Count == 0) { peer.leaseQueryCursor = 0; return; }
             int start = peer.leaseQueryCursor % worlds.Count;
             int queued = 0;

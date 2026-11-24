@@ -40,6 +40,9 @@ $members = Members $visual 'EtgMultiplayerPlugin' @(
     'MeduziPendingEvent','meduziPendingEvents','meduziEventSeen',
     'HandleMeduziVisual','TryApplyMeduziVisual','TickMeduziVisuals','ApplyMeduziVisual',
     'ApplyMeduziTransparency','EnsureMeduziShooterVisual','idForLog','actorForTrace','ClearMeduziVisuals')
+$members += Members (Product 'EtgMultiplayerMeduziMuzzle.cs') 'EtgMultiplayerPlugin' @('MeduziMuzzleGuid')
+$members += Members (Product 'EtgMultiplayerMeduziBodyAnimation.cs') 'EtgMultiplayerPlugin' @(
+    'MeduziBodyCommand','meduziPendingBody','MeduziPendingBodyMax','HandleMeduziBodyAnimation')
 $generated = 'using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($members -join "`n") + '} }'
 $generated += 'namespace EtgMultiplayer { public static class BossChildrenWire {' + ((Members (Product 'EtgMultiplayerBossChildrenWire.cs') 'BossChildrenWire' @('IsNewer')) -join "`n") + '} }'
 $paths = @()

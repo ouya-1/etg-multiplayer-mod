@@ -524,7 +524,6 @@ namespace EtgMultiplayer
             }
             networkBackButton.Tooltip = networkMenuView == NetworkMenuView.Connecting ? "取消连接" : "返回";
             LobbyButtonIcon(networkBackButton, "browser_back", true, true);
-            LobbyQuietButton(networkBackButton);
             LobbyPlace(menuIpTab, 340, 104, 138, 42, s);
             LobbyPlace(menuRoomIdButton, 36, h - 66, 240, 48, s);
             if (choose || browser)
