@@ -1543,21 +1543,29 @@ namespace EtgMultiplayer
         // Momus #4: the same reload phase can carry a second operation (an interrupt that
         // starts a new reload without an idle sample in between), so a routine locked to the
         // previous operation id has to retire instead of racing the new one.
-        private bool RemoteReloadRoutineCurrent(int slot, Peer peer, ushort gunId, ushort operation)
+        private bool RemoteReloadRoutineCurrent(int slot, Peer peer, ushort gunId, ushort operation,
+            bool secondary = false)
         {
-            if (peer == null || slot < 0 || slot > MaxPeers
-                || !object.ReferenceEquals(remoteReloadPeer[slot], peer)) return false;
+            if (peer == null || slot < 0 || slot > MaxPeers) return false;
             Peer live;
-            return remotePlayers.TryGetValue(slot, out live) && object.ReferenceEquals(live, peer)
+            if (!remotePlayers.TryGetValue(slot, out live) || !object.ReferenceEquals(live, peer)) return false;
+            if (secondary)
+            {
+                RemoteSecondarySample sample;
+                return remoteSecondarySamples.TryGetValue(slot, out sample) && sample.present
+                    && sample.phase == PhaseReload && sample.operationId == operation;
+            }
+            return object.ReferenceEquals(remoteReloadPeer[slot], peer)
                 && peer.remotePhase == PhaseReload && peer.remoteGunId == gunId
                 && peer.remoteOperationId == operation;
         }
 
-        private void StartRemoteReloadCasings(int slot, Peer peer)
+        private void StartRemoteReloadCasings(int slot, Peer peer, bool secondary = false,
+            ushort overrideGunId = NoRemoteGun, ushort overrideOperation = 0)
         {
             if (peer == null || slot < 0 || slot > MaxPeers) return;
-            ushort gunId = peer.remoteGunId;
-            ushort operation = peer.remoteOperationId;
+            ushort gunId = secondary ? overrideGunId : peer.remoteGunId;
+            ushort operation = secondary ? overrideOperation : peer.remoteOperationId;
             Gun gun = gunId != NoRemoteGun ? PickupObjectDatabase.GetById(gunId) as Gun : null;
             GameObject shellPrefab = gun != null ? gun.shellCasing : null;
             GameObject clipPrefab = gun != null ? gun.clipObject : null;
@@ -1600,12 +1608,12 @@ namespace EtgMultiplayer
                 + " fpsFallback=" + (fpsFallback ? "true" : "false"));
             StartCoroutine(RemoteReloadCasingRoutine(slot, peer, gunId, operation,
                 shellPrefab, wantShell ? shellCount : 0, shellFrame, shellDelay,
-                clipPrefab, wantClip ? clipCount : 0, clipFrame, clipDelay));
+                clipPrefab, wantClip ? clipCount : 0, clipFrame, clipDelay, secondary));
         }
 
         private IEnumerator RemoteReloadCasingRoutine(int slot, Peer peer, ushort gunId, ushort operation,
             GameObject shellPrefab, int shellCount, int shellFrame, float shellDelay,
-            GameObject clipPrefab, int clipCount, int clipFrame, float clipDelay)
+            GameObject clipPrefab, int clipCount, int clipFrame, float clipDelay, bool secondary = false)
         {
             bool shellDone = shellPrefab == null || shellCount <= 0;
             bool clipDone = clipPrefab == null || clipCount <= 0;
@@ -1617,14 +1625,16 @@ namespace EtgMultiplayer
             float elapsed = 0f;
             while (!shellDone || !clipDone)
             {
-                if (!RemoteReloadRoutineCurrent(slot, peer, gunId, operation))
+                RemoteSecondarySample secSample = default(RemoteSecondarySample);
+                if (secondary) remoteSecondarySamples.TryGetValue(slot, out secSample);
+                if (!RemoteReloadRoutineCurrent(slot, peer, gunId, operation, secondary))
                 {
                     remoteReloadCancelSkips++;
                     RemoteReloadLog("reload cancel" + config + " cancel=" + remoteReloadCancelSkips
-                        + " phase=" + peer.remotePhase);
+                        + " phase=" + (secondary ? secSample.phase : peer.remotePhase));
                     yield break;
                 }
-                float aimAngle = peer.remoteGunAngle * 360f / 65535f;
+                float aimAngle = (secondary ? secSample.angle : peer.remoteGunAngle) * 360f / 65535f;
                 if (!shellDone && elapsed >= shellDelay)
                 {
                     Vector3 position;
@@ -2046,6 +2056,9 @@ namespace EtgMultiplayer
             visual.lastPhase = sample.phase;
             visual.drawReady = true;
             remoteSecondaryGunVisuals[slot] = visual;
+            // #1512: replay the secondary gun's own fire/reload VFX and reload casings using its
+            // own negative lease key (~slot), separate from the primary hand's slot lease.
+            if (remoteGunVfxReplay != null) { try { remoteGunVfxReplay(~slot); } catch (Exception) { } }
         }
 
         private RemoteGunVisual CreateRemoteSecondaryGunVisual(int slot, GameObject body,
@@ -2106,6 +2119,7 @@ namespace EtgMultiplayer
         {
             RemoteGunVisual visual;
             if (!remoteSecondaryGunVisuals.TryGetValue(slot, out visual)) return;
+            if (remoteGunVfxRetire != null) { try { remoteGunVfxRetire(~slot); } catch (Exception) { } }
             if (visual.go != null)
             {
                 if (visual.sprite != null && visual.sprite.renderer != null) visual.sprite.renderer.enabled = false;
@@ -3692,17 +3706,88 @@ namespace EtgMultiplayer
             catch (Exception e) { LogGunVfxFailure("replay", e); }
         }
 
-        private void ReplayRemoteGunFire(Peer peer, RemoteGunVfxLease lease, int slot, float angle,
-            bool mirrored, byte flags)
+        private void ReplayRemoteHandGunVfx(int slot)
         {
-            Gun template = GunTemplateFor(peer);
+            if (slot < 0) ReplayRemoteSecondaryGunVfx(~slot);
+            else ReplayRemoteGunVfx(slot);
+        }
+
+        // #1512: consumer for the secondary gun's wire phase/operationId/operationFlags.  Uses its
+        // own lease key (~slot) and template (visual.gunId) so primary and secondary dedupe and
+        // pool ownership never collide.
+        private void ReplayRemoteSecondaryGunVfx(int slot)
+        {
+            try
+            {
+                if (!sessionStarted) return;
+                Peer peer = WeaponOwnerForSlot(slot);
+                if (peer == null) return;
+                RemoteGunVisual visual;
+                if (!remoteSecondaryGunVisuals.TryGetValue(slot, out visual) || visual.go == null || visual.body == null) return;
+                RemoteSecondarySample sample;
+                if (!remoteSecondarySamples.TryGetValue(slot, out sample) || !sample.present) return;
+                int leaseKey = ~slot;
+                RemoteGunVfxLease lease = RemoteGunVfxLeaseFor(leaseKey, visual.go);
+                if (lease == null) return;
+                float angle = visual.aimAngle * 360f / 65535f;
+                GunVisualResource resource = visual.gunId != NoRemoteGun ? ResolveGunVisual(visual.gunId) : null;
+                Gun template = resource != null ? resource.nativeGun : null;
+                if (sample.phase != PhaseFire && lease.lastFireFlags != 0)
+                {
+                    lease.lastFireFlags = 0;
+                    for (int i = lease.spawned.Count - 1; i >= 0; i--)
+                    {
+                        GameObject fx = lease.spawned[i];
+                        lease.spawned.RemoveAt(i);
+                        remoteGunVfxOwners.Remove(fx);
+                        if (fx != null && fx.activeInHierarchy) DespawnGunVfx(fx);
+                    }
+                }
+                if ((sample.phase == PhaseFire || (sample.operationFlags & FlagFireCaptured) != 0)
+                    && sample.operationId != 0
+                    && (lease.lastFireOperationId == 0
+                        || unchecked((short)(sample.operationId - lease.lastFireOperationId)) > 0))
+                {
+                    lease.lastFireOperationId = sample.operationId;
+                    if (template != null)
+                    {
+                        if (template.usesContinuousMuzzleFlash) lease.lastFireFlags = 1;
+                        ReplayRemoteGunFire(peer, lease, leaseKey, angle, visual.mirrored, sample.operationFlags, template);
+                    }
+                    else gunVfxDropped++;
+                }
+                if (sample.phase == PhaseReload && sample.operationId != 0
+                    && (lease.lastReloadOperationId == 0
+                        || unchecked((short)(sample.operationId - lease.lastReloadOperationId)) > 0))
+                {
+                    lease.lastReloadOperationId = sample.operationId;
+                    if (template != null)
+                        ReplayRemoteGunReload(peer, lease, leaseKey, angle, visual.mirrored, sample.operationFlags, template);
+                    else gunVfxDropped++;
+                    try { StartRemoteReloadCasings(slot, peer, true, visual.gunId, sample.operationId); }
+                    catch (Exception error)
+                    {
+                        remoteReloadCancelSkips++;
+                        RemoteReloadLog("reload cancel slot=" + slot + " op=" + sample.operationId
+                            + " gun=" + visual.gunId + " cancel=" + remoteReloadCancelSkips
+                            + " cause=exception " + error.Message);
+                    }
+                }
+            }
+            catch (Exception e) { LogGunVfxFailure("secondary-replay", e); }
+        }
+
+        private void ReplayRemoteGunFire(Peer peer, RemoteGunVfxLease lease, int slot, float angle,
+            bool mirrored, byte flags, Gun templateOverride = null)
+        {
+            Gun template = templateOverride != null ? templateOverride : GunTemplateFor(peer);
             if (template == null) { gunVfxDropped++; return; }
             bool final = (flags & FlagFinalPool) != 0;
             bool critical = (flags & FlagCriticalPool) != 0;
             VFXPool pool = template.muzzleFlashEffects;
             // The native selection gates (:3297/:3301) only pick a non-None pool; the receiver
             // repeats the same condition against the template's pools.
-            if (final && critical)
+            if (final && critical && templateOverride == null)
             {
                 uint address = peer.remoteMuzzleOverrideAddress;
                 Gun source = PickupObjectDatabase.GetById((ushort)address) as Gun;
@@ -3753,9 +3838,9 @@ namespace EtgMultiplayer
         }
 
         private void ReplayRemoteGunReload(Peer peer, RemoteGunVfxLease lease, int slot, float angle,
-            bool mirrored, byte flags)
+            bool mirrored, byte flags, Gun templateOverride = null)
         {
-            Gun template = GunTemplateFor(peer);
+            Gun template = templateOverride != null ? templateOverride : GunTemplateFor(peer);
             if (template == null) { gunVfxDropped++; return; }
             bool empty = (flags & FlagEmptyReload) != 0;
             // decompiled/Gun.cs:4980: emptyReloadEffects only when the clip is empty *and* the pool
@@ -4632,7 +4717,7 @@ namespace EtgMultiplayer
             {
                 foreach (KeyValuePair<int, RemoteGunVfxLease> kv in remoteGunVfxLeases)
                 {
-                    RetireRemoteReloadSceneTransient(kv.Key);
+                    if (kv.Key >= 0) RetireRemoteReloadSceneTransient(kv.Key);
                     RetireGunVfxLease(kv.Value);
                 }
                 remoteGunVfxLeases.Clear();
@@ -4644,16 +4729,19 @@ namespace EtgMultiplayer
 
         private void RetireRemoteGunVfx(int slot)
         {
-            // #227: the rebuilt native child presentation (idle VFX/particle system) belongs to
-            // this gun visual lease; every teardown path reaches this funnel.
-            RetireRemoteGunChildPresentation(slot);
-            // #228 RF-9: transient reload-scene copies (flame jet/hole VFX) belong to the gun
-            // visual lease and are retired with it.  A scheduled interrupt spawn is NOT cancelled
-            // here (native keeps spawning after the gun left the hand); only a session/epoch
-            // change discards it, and the new visual's own lease retires later copies.
-            RetireRemoteReloadSceneTransient(slot);
-            // lane #229: the LifeOrb overhead lease is retired with the gun visual it belongs to.
-            RetireRemoteLifeOrb(slot);
+            if (slot >= 0)
+            {
+                // #227: the rebuilt native child presentation (idle VFX/particle system) belongs to
+                // this gun visual lease; every teardown path reaches this funnel.
+                RetireRemoteGunChildPresentation(slot);
+                // #228 RF-9: transient reload-scene copies (flame jet/hole VFX) belong to the gun
+                // visual lease and are retired with it.  A scheduled interrupt spawn is NOT cancelled
+                // here (native keeps spawning after the gun left the hand); only a session/epoch
+                // change discards it, and the new visual's own lease retires later copies.
+                RetireRemoteReloadSceneTransient(slot);
+                // lane #229: the LifeOrb overhead lease is retired with the gun visual it belongs to.
+                RetireRemoteLifeOrb(slot);
+            }
             RemoteGunVfxLease lease;
             if (!remoteGunVfxLeases.TryGetValue(slot, out lease)) return;
             remoteGunVfxLeases.Remove(slot);

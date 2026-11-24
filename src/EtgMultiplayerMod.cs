@@ -1460,7 +1460,7 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Player shot hooks failed: " + e); }
                 try { InstallPlayerMeshHooks(h); }
                 catch (Exception e) { LogBoth("Player mesh hooks failed: " + e); }
-                try { InstallGunPresentationHooks(h); }
+                try { InstallGunPresentationHooks(h); remoteGunVfxReplay = ReplayRemoteHandGunVfx; }
                 catch (Exception e) { LogBoth("Gun presentation hooks failed: " + e); }
                 try { InstallBigShotgunPresentationHooks(h); }
                 catch (Exception e) { LogBoth("Big Shotgun presentation hooks failed: " + e); }
