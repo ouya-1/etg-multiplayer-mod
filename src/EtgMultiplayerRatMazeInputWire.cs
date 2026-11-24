@@ -16,16 +16,16 @@ namespace EtgMultiplayer
         internal static byte[] Write(RatMazeInputFrame frame, uint magic, byte revision)
         {
             byte[] packet = new byte[RatMazeWire.Size];
-            BitConverter.GetBytes(magic).CopyTo(packet, 0);
+            RatMazeWire.WriteUInt32(packet, 0, magic);
             packet[4] = 0x7D; packet[5] = frame.Slot; packet[7] = revision;
-            BitConverter.GetBytes(frame.Room).CopyTo(packet, 8);
-            BitConverter.GetBytes(frame.Sequence).CopyTo(packet, 12);
-            BitConverter.GetBytes(frame.X).CopyTo(packet, 16);
-            BitConverter.GetBytes(frame.Y).CopyTo(packet, 20);
+            RatMazeWire.WriteInt32(packet, 8, frame.Room);
+            RatMazeWire.WriteUInt32(packet, 12, frame.Sequence);
+            RatMazeWire.WriteSingle(packet, 16, frame.X);
+            RatMazeWire.WriteSingle(packet, 20, frame.Y);
             packet[24] = 6; packet[25] = RatMazeWire.EnvironmentKind;
             packet[26] = frame.InExit ? (byte)1 : (byte)0;
-            BitConverter.GetBytes(frame.FootOffsetX).CopyTo(packet, 28);
-            BitConverter.GetBytes(frame.FootOffsetY).CopyTo(packet, 32);
+            RatMazeWire.WriteSingle(packet, 28, frame.FootOffsetX);
+            RatMazeWire.WriteSingle(packet, 32, frame.FootOffsetY);
             return packet;
         }
 

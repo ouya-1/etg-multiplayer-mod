@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace EtgMultiplayer
 {
@@ -22,16 +23,43 @@ namespace EtgMultiplayer
         internal const byte EnvironmentKind = 20;
         internal const int Size = 40;
 
+        [StructLayout(LayoutKind.Explicit)]
+        private struct FloatIntUnion
+        {
+            [FieldOffset(0)] internal float FloatValue;
+            [FieldOffset(0)] internal uint UIntValue;
+        }
+
+        internal static void WriteInt32(byte[] packet, int offset, int value)
+        {
+            WriteUInt32(packet, offset, unchecked((uint)value));
+        }
+
+        internal static void WriteUInt32(byte[] packet, int offset, uint value)
+        {
+            packet[offset] = (byte)value;
+            packet[offset + 1] = (byte)(value >> 8);
+            packet[offset + 2] = (byte)(value >> 16);
+            packet[offset + 3] = (byte)(value >> 24);
+        }
+
+        internal static void WriteSingle(byte[] packet, int offset, float value)
+        {
+            FloatIntUnion union = new FloatIntUnion();
+            union.FloatValue = value;
+            WriteUInt32(packet, offset, union.UIntValue);
+        }
+
         internal static byte[] Write(RatMazeFrame frame, uint magic, byte revision)
         {
             byte[] packet = new byte[Size];
-            BitConverter.GetBytes(magic).CopyTo(packet, 0);
+            WriteUInt32(packet, 0, magic);
             packet[4] = 0x7D;
             packet[7] = revision;
-            BitConverter.GetBytes(frame.Room).CopyTo(packet, 8);
-            BitConverter.GetBytes(frame.Sequence).CopyTo(packet, 12);
-            BitConverter.GetBytes(frame.X).CopyTo(packet, 16);
-            BitConverter.GetBytes(frame.Y).CopyTo(packet, 20);
+            WriteInt32(packet, 8, frame.Room);
+            WriteUInt32(packet, 12, frame.Sequence);
+            WriteSingle(packet, 16, frame.X);
+            WriteSingle(packet, 20, frame.Y);
             packet[24] = 5;
             packet[25] = EnvironmentKind;
             packet[26] = frame.Step;
@@ -39,8 +67,8 @@ namespace EtgMultiplayer
             packet[28] = frame.Errors;
             packet[29] = (byte)((frame.Entered ? 1 : 0) | (frame.Active ? 2 : 0)
                 | (frame.Move ? 4 : 0) | (frame.Occlusion ? 8 : 0));
-            BitConverter.GetBytes(frame.FootOffsetX).CopyTo(packet, 32);
-            BitConverter.GetBytes(frame.FootOffsetY).CopyTo(packet, 36);
+            WriteSingle(packet, 32, frame.FootOffsetX);
+            WriteSingle(packet, 36, frame.FootOffsetY);
             return packet;
         }
 
