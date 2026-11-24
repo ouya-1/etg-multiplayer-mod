@@ -87,7 +87,8 @@ try {
             @('drain-budget', 'Math.Min(DoorLockAppliesPerFrame, doorStateOrder.Count)', 'doorStateOrder.Count', 'drain native work bounded per frame'),
             @('request-wait', 'if (pendingDoorStates.ContainsKey(pending.id)) continue;', '', 'accepted state suppresses request timeout fallback'),
             @('rat-locked-ignore', '&& DoorLockWire.IsRatLockMode(lockMode)) return;', '&& false) return;', 'rat lock ignores authoritative LOCKED without relocking mode=1'),
-            @('rat-snapshot-locked-skip', '&& state == DoorLockWire.StateLocked) return;', '&& false) return;', 'snapshot skips LOCKED for rat lock mode=1')
+            @('rat-snapshot-locked-skip', '&& state == DoorLockWire.StateLocked) return;', '&& false) return;', 'snapshot skips LOCKED for rat lock mode=1'),
+            @('validate-state-gate', 'if (!DoorLockWire.ValidateState(packet))', 'if (false)', 'ValidateState gate drops illegal unlockedBy=4 without mutating state')
         )
         foreach ($case in $cases) {
             if (!$harness.Contains($case[1])) { throw "Missing mutation target: $($case[0])" }
