@@ -2529,6 +2529,8 @@ namespace EtgMultiplayer
 
         // Derived from the authoritative maps: distinct cached resources, the live
         // and pending references that pin them, and how many owners share them.
+        // Not called per frame in Update (#1507); observation fixtures invoke it
+        // reflectively on demand before asserting these counters.
         private void RefreshResourceTelemetry()
         {
             int liveRefs, pendingRefs;

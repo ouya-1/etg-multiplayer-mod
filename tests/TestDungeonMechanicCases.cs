@@ -616,6 +616,7 @@ public sealed partial class FourPlayerScenario
         // role-aware: an empty cache with zero evictions on A, one shared
         // resource with three live references on the replicating clients.
         {
+            RefreshProductResourceTelemetry();
             long resources = ProductCounter("enemyBulletTemplateResources");
             long liveRefs = ProductCounter("enemyBulletTemplateLiveRefs");
             long pendingRefs = ProductCounter("enemyBulletTemplatePendingRefs");
@@ -734,6 +735,7 @@ public sealed partial class FourPlayerScenario
             }
             else
             {
+                RefreshProductResourceTelemetry();
                 long resourcesBefore = ProductCounter("enemyBulletTemplateResources");
                 long liveRefsBefore = ProductCounter("enemyBulletTemplateLiveRefs");
                 long evictionsBefore = ProductCounter("enemyBulletTemplateEvictions");
@@ -779,6 +781,7 @@ public sealed partial class FourPlayerScenario
                 }
                 catch (Exception e) { stressError = e.Message; }
                 yield return null;
+                RefreshProductResourceTelemetry();
                 long resources = ProductCounter("enemyBulletTemplateResources");
                 long liveRefs = ProductCounter("enemyBulletTemplateLiveRefs");
                 long evictions = ProductCounter("enemyBulletTemplateEvictions");
@@ -841,6 +844,7 @@ public sealed partial class FourPlayerScenario
                 CheckProduct(afterEvictions == evictions,
                     "the clear drops entries without inventing evictions on " + role);
                 yield return null;
+                RefreshProductResourceTelemetry();
                 observations.Observe(currentCaseKey, "capacity-reengage", role,
                     "resources=" + ProductCounter("enemyBulletTemplateResources")
                     + " liveRefs=" + ProductCounter("enemyBulletTemplateLiveRefs")
@@ -1371,6 +1375,7 @@ public sealed partial class FourPlayerScenario
                     + " dangerous=" + (projectile != null && ScenarioOracle.ProjectileBody(projectile).Dangerous),
                     Time.realtimeSinceStartup);
             }
+            RefreshProductResourceTelemetry();
             long liveRefs = ProductCounter("enemyBulletTemplateLiveRefs");
             long pendingRefs = ProductCounter("enemyBulletTemplatePendingRefs");
             int meshCount = Map("localPlayerMeshes") == null ? -1 : Map("localPlayerMeshes").Count;
@@ -2093,6 +2098,16 @@ public sealed partial class FourPlayerScenario
         object map = field.GetValue(mod);
         IDictionary dictionary = map as IDictionary;
         return dictionary == null ? -1 : dictionary.Count;
+    }
+
+    // #1507: RefreshResourceTelemetry is no longer run per frame in Update;
+    // invoke it on demand before reading the derived resource counters so
+    // every role (including A's all-zero authority check) reads freshly
+    // derived map counts rather than stale initial zeros.
+    private void RefreshProductResourceTelemetry()
+    {
+        MethodInfo refresh = typeof(EtgMultiplayer.EtgMultiplayerPlugin).GetMethod("RefreshResourceTelemetry", Hidden);
+        if (refresh != null) refresh.Invoke(mod, null);
     }
 
     // Every replica state with the resource key the product resolves for it: the
