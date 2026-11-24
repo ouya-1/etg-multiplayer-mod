@@ -17,6 +17,7 @@ namespace EtgMultiplayer
         private PunchoutController minigamePunchout;
         private PunchoutAIActor minigameOpponent;
         private dfLabel minigameResultLabel;
+        private float minigameResultTimer;
         private byte minigameOpponentPhase;
         private int minigameObservedPhase;
         private byte minigameActionSlot;
@@ -41,6 +42,12 @@ namespace EtgMultiplayer
         {
             public PunchoutPart player = new PunchoutPart();
             public PunchoutPart opponent = new PunchoutPart();
+            public GameObject arena;
+            public bool hasAnchor;
+            public Vector3 arenaAnchor;
+            public Vector3 cameraCenter;
+            public bool cameraOwned;
+            public bool uiHidden;
             public dfPanel hud;
             public dfSprite playerHealth;
             public dfSprite ratHealth;
@@ -48,12 +55,17 @@ namespace EtgMultiplayer
             public dfSprite ratPortrait;
             public dfLabel timer;
             public dfLabel phase;
+            public dfLabel stars;
+            public dfLabel role;
         }
 
         private PunchoutView minigameView;
         private readonly List<tk2dSpriteCollectionData> minigameCollections =
             new List<tk2dSpriteCollectionData>();
+        private readonly Dictionary<uint, tk2dSpriteCollectionData> minigameCollectionMap =
+            new Dictionary<uint, tk2dSpriteCollectionData>();
         private float minigameCollectionRefresh;
+        private bool minigameSourceCollected;
         private GameObject minigameSourcePrefab;
 
         private void InstallMinigameAuthorityHooks(Harmony harmony)
@@ -112,7 +124,7 @@ namespace EtgMultiplayer
             minigameTerminalSent = false;
             minigamePendingOutcome = MinigameOutcome.None;
             minigameStateTimer = 0f;
-            BroadcastMinigameState();
+            BroadcastMinigameState(true);
         }
 
         public static void MinigamePunchoutInputPostfix(PunchoutPlayerController __instance,
@@ -148,7 +160,7 @@ namespace EtgMultiplayer
             minigameOpponentPhase = minigameAuthority.Phase;
             ClearMinigamePressed();
             minigameActionRound = minigameAuthority.Round;
-            BroadcastMinigameState();
+            BroadcastMinigameState(true);
         }
 
         public static void MinigamePunchoutWinPostfix(PunchoutController __instance)
@@ -249,6 +261,11 @@ namespace EtgMultiplayer
 
         public void TickMinigameAuthority(float dt)
         {
+            if (minigameResultLabel != null)
+            {
+                minigameResultTimer -= dt;
+                if (minigameResultTimer <= 0f) ClearMinigameResult();
+            }
             if (!sessionStarted || !minigameAuthority.IsActive) return;
             SendMinigameActions();
             if (IsClient) return;
@@ -281,19 +298,25 @@ namespace EtgMultiplayer
                     minigameAuthority.AdvanceTo(connected[0]);
                     minigameActionRound = minigameAuthority.Round;
                     RebuildMinigameSpectatorMask(connected);
-                    BroadcastMinigameState();
+                    BroadcastMinigameState(true);
                 }
             }
             minigameStateTimer -= dt;
             if (minigameStateTimer > 0f) return;
-            minigameStateTimer = 0.1f;
-            BroadcastMinigameState();
+            minigameStateTimer = 0.033f;
+            BroadcastMinigameState(false);
         }
 
         private void BroadcastMinigameState()
         {
+            BroadcastMinigameState(false);
+        }
+
+        private void BroadcastMinigameState(bool force)
+        {
             if (!sessionStarted || !minigameAuthority.IsActive) return;
             MinigamePunchoutSnapshot snapshot = SamplePunchoutSnapshot();
+            if (!force && (snapshot.Player.Collection == 0 || snapshot.Opponent.Collection == 0)) return;
             float playerHealth = snapshot.PlayerHealth;
             float opponentHealth = snapshot.OpponentHealth;
             float timer = snapshot.Timer;
@@ -446,6 +469,8 @@ namespace EtgMultiplayer
                     minigameView.player.sprite.renderer.enabled = false;
                 if (minigameView.opponent.sprite != null)
                     minigameView.opponent.sprite.renderer.enabled = false;
+                if (minigameView.arena != null)
+                    minigameView.arena.SetActive(false);
                 HideMinigameHud();
                 return;
             }
@@ -469,7 +494,131 @@ namespace EtgMultiplayer
             }
             ResolveMinigamePart(ref minigameView.player, snapshot.Player, "EtgmPunchoutPlayer");
             ResolveMinigamePart(ref minigameView.opponent, snapshot.Opponent, "EtgmPunchoutOpponent");
+            ApplyPunchoutArenaAndCamera(snapshot);
             ApplyPunchoutHud(snapshot);
+        }
+
+        private void ApplyPunchoutArenaAndCamera(MinigamePunchoutSnapshot snapshot)
+        {
+            if (minigameView == null) return;
+            PunchoutController source = PunchoutSource();
+            Vector3 oppPos = new Vector3(snapshot.Opponent.X, snapshot.Opponent.Y, snapshot.Opponent.Z);
+            Vector3 playerPos = new Vector3(snapshot.Player.X, snapshot.Player.Y, snapshot.Player.Z);
+            Vector3 spriteAnchor = snapshot.OpponentVisible != 0 ? oppPos : playerPos;
+            Vector3 estimatedRoot = spriteAnchor - new Vector3(15f, 8.125f, 0f);
+            Vector3 arenaCenter = (snapshot.PlayerVisible != 0 && snapshot.OpponentVisible != 0)
+                ? new Vector3((playerPos.x + oppPos.x) * 0.5f, (playerPos.y + oppPos.y) * 0.5f, 0f)
+                : spriteAnchor;
+            Transform arenaSource = null;
+            if (source != null)
+            {
+                Transform oppSource = source.Opponent == null ? null
+                    : (source.Opponent.sprite != null ? source.Opponent.sprite.transform : source.Opponent.transform);
+                Transform playerSource = source.Player == null ? null
+                    : (source.Player.sprite != null ? source.Player.sprite.transform : source.Player.transform);
+                Transform anchorSource = snapshot.OpponentVisible != 0
+                    ? (oppSource ?? playerSource) : (playerSource ?? oppSource);
+                if (anchorSource != null)
+                    estimatedRoot = spriteAnchor - (anchorSource.position - source.transform.position);
+                arenaCenter = estimatedRoot + new Vector3(15f, 8.125f, 0f);
+                arenaSource = source.transform.Find("arena");
+            }
+            if (arenaSource != null && minigameView.arena == null)
+            {
+                GameObject arena = UnityEngine.Object.Instantiate(arenaSource.gameObject);
+                arena.name = "EtgmPunchoutArena";
+                arena.SetActive(true);
+                StripNonVisualArenaComponents(arena);
+                tk2dBaseSprite[] arenaSprites = arena.GetComponentsInChildren<tk2dBaseSprite>(true);
+                for (int index = 0; index < arenaSprites.Length; index++)
+                    if (arenaSprites[index] != null) arenaSprites[index].UpdateZDepth();
+                minigameView.arena = arena;
+                minigameView.hasAnchor = false;
+            }
+            if (!minigameView.hasAnchor || (spriteAnchor - minigameView.arenaAnchor).sqrMagnitude > 25f
+                || (source == null && minigameView.arena == null))
+            {
+                minigameView.hasAnchor = true;
+                minigameView.arenaAnchor = spriteAnchor;
+                minigameView.cameraCenter = arenaCenter;
+                if (minigameView.arena != null && arenaSource != null)
+                    minigameView.arena.transform.position = estimatedRoot
+                        + (arenaSource.position - source.transform.position);
+            }
+            if (minigameView.arena != null) minigameView.arena.SetActive(true);
+            SetPunchoutClientUiHidden(true);
+            CameraController camera = GameManager.HasInstance && GameManager.Instance != null
+                ? GameManager.Instance.MainCameraController : null;
+            if (camera != null)
+            {
+                camera.OverridePosition = minigameView.cameraCenter;
+                if (!minigameView.cameraOwned)
+                {
+                    camera.SetManualControl(true, false);
+                    camera.LockToRoom = true;
+                    camera.SetZoomScaleImmediate(1.6f);
+                    minigameView.cameraOwned = true;
+                }
+            }
+        }
+
+        private static void StripNonVisualArenaComponents(GameObject arena)
+        {
+            if (arena == null) return;
+            Component[] components = arena.GetComponentsInChildren<Component>(true);
+            for (int index = 0; index < components.Length; index++)
+            {
+                Component component = components[index];
+                if (component == null || component is Transform || component is Renderer
+                    || component is tk2dBaseSprite || component is tk2dSpriteAnimator) continue;
+                string typeName = component.GetType().Name;
+                if (component is PunchoutController || component is PunchoutGameActor
+                    || typeName.Contains("Collider") || typeName.Contains("Rigidbody")
+                    || typeName.Contains("SpeculativeRigidbody") || typeName.Contains("Audio")
+                    || typeName.Contains("Punchout") || typeName.Contains("AIActor")
+                    || typeName.Contains("AIAnimator"))
+                    UnityEngine.Object.Destroy(component);
+            }
+        }
+
+        private void SetPunchoutClientUiHidden(bool hidden)
+        {
+            if (minigameView == null) return;
+            if (hidden)
+            {
+                if (minigameView.uiHidden) return;
+                if (Minimap.HasInstance && Minimap.Instance != null)
+                    Minimap.Instance.TemporarilyPreventMinimap = true;
+                if (GameUIRoot.HasInstance && GameUIRoot.Instance != null)
+                {
+                    GameUIRoot.Instance.HideCoreUI("etgm-punchout");
+                    GameUIRoot.Instance.ToggleLowerPanels(false, false, string.Empty);
+                }
+                minigameView.uiHidden = true;
+                return;
+            }
+            if (!minigameView.uiHidden) return;
+            minigameView.uiHidden = false;
+            if (Minimap.HasInstance && Minimap.Instance != null)
+                Minimap.Instance.TemporarilyPreventMinimap = false;
+            if (GameUIRoot.HasInstance && GameUIRoot.Instance != null)
+            {
+                GameUIRoot.Instance.ShowCoreUI("etgm-punchout");
+                GameUIRoot.Instance.ShowCoreUI(string.Empty);
+                GameUIRoot.Instance.ToggleLowerPanels(true, false, string.Empty);
+            }
+        }
+
+        private void ReleasePunchoutCamera()
+        {
+            if (minigameView == null || !minigameView.cameraOwned) return;
+            minigameView.cameraOwned = false;
+            CameraController camera = GameManager.HasInstance && GameManager.Instance != null
+                ? GameManager.Instance.MainCameraController : null;
+            if (camera == null) return;
+            camera.SetManualControl(false, false);
+            camera.LockToRoom = false;
+            camera.SetZoomScaleImmediate(1f);
         }
 
         private void ResolveMinigamePart(ref PunchoutPart view, MinigamePunchoutPart part, string name)
@@ -508,34 +657,57 @@ namespace EtgMultiplayer
                 view.spriteAnimator.clipTime = Math.Max(0f, part.ClipTime);
         }
 
+        private tk2dSpriteCollectionData LookupCachedMinigameCollection(uint key)
+        {
+            tk2dSpriteCollectionData cached;
+            if (minigameCollectionMap.TryGetValue(key, out cached) && cached != null)
+                return cached;
+            for (int index = 0; index < minigameCollections.Count; index++)
+            {
+                tk2dSpriteCollectionData candidate = minigameCollections[index];
+                if (candidate == null || string.IsNullOrEmpty(candidate.name)) continue;
+                uint candidateKey = BossChildrenWire.Key(candidate.name);
+                if (!minigameCollectionMap.ContainsKey(candidateKey))
+                    minigameCollectionMap[candidateKey] = candidate;
+                if (candidateKey == key) return candidate;
+            }
+            return null;
+        }
+
+        private void CacheMinigameCollection(tk2dSpriteCollectionData collection)
+        {
+            if (collection == null || string.IsNullOrEmpty(collection.name)) return;
+            uint key = BossChildrenWire.Key(collection.name);
+            if (minigameCollectionMap.ContainsKey(key) && minigameCollectionMap[key] != null) return;
+            minigameCollectionMap[key] = collection;
+            minigameCollections.Add(collection);
+        }
+
         private tk2dSpriteCollectionData ResolveMinigameCollection(uint key)
         {
-            for (int index = 0; index < minigameCollections.Count; index++)
-                if (minigameCollections[index] != null
-                    && BossChildrenWire.Key(minigameCollections[index].name) == key)
-                    return minigameCollections[index];
+            if (key == 0) return null;
+            tk2dSpriteCollectionData found = LookupCachedMinigameCollection(key);
+            if (found != null) return found;
+            CollectMinigameSourceCollections();
+            found = LookupCachedMinigameCollection(key);
+            if (found != null) return found;
             if (Time.unscaledTime < minigameCollectionRefresh) return null;
             minigameCollectionRefresh = Time.unscaledTime + 1f;
-            minigameCollections.Clear();
             UnityEngine.Object[] loaded = Resources.FindObjectsOfTypeAll(typeof(tk2dSpriteCollectionData));
             for (int index = 0; index < loaded.Length; index++)
             {
                 tk2dSpriteCollectionData collection = loaded[index] as tk2dSpriteCollectionData;
                 if (collection != null && collection.spriteDefinitions != null
-                    && BossChildrenWire.Key(collection.name) == key) return collection;
+                    && !string.IsNullOrEmpty(collection.name))
+                    CacheMinigameCollection(collection);
             }
-            CollectMinigameSourceCollections();
-            for (int index = 0; index < minigameCollections.Count; index++)
-                if (minigameCollections[index] != null
-                    && BossChildrenWire.Key(minigameCollections[index].name) == key)
-                    return minigameCollections[index];
-            return null;
+            return LookupCachedMinigameCollection(key);
         }
 
         private void CollectMinigameSourceCollections()
         {
             GameObject prefab = minigameSourcePrefab;
-            if (minigameSourcePrefab == null)
+            if (prefab == null)
             {
                 AIActor rat = EnemyDatabase.GetOrLoadByGuid("4d164ba3f62648809a4a82c90fc22cae");
                 MetalGearRatDeathController death = rat == null
@@ -544,19 +716,15 @@ namespace EtgMultiplayer
                 prefab = minigameSourcePrefab;
             }
             if (prefab == null) return;
+            if (minigameSourceCollected && minigameCollections.Count > 0) return;
             tk2dBaseSprite[] sprites = prefab.GetComponentsInChildren<tk2dBaseSprite>(true);
             for (int index = 0; index < sprites.Length; index++)
             {
                 tk2dBaseSprite sprite = sprites[index];
-                if (sprite == null || sprite.Collection == null) continue;
-                uint key = BossChildrenWire.Key(sprite.Collection.name);
-                bool known = false;
-                for (int knownIndex = 0; knownIndex < minigameCollections.Count; knownIndex++)
-                    if (minigameCollections[knownIndex] != null
-                        && BossChildrenWire.Key(minigameCollections[knownIndex].name) == key)
-                        known = true;
-                if (!known) minigameCollections.Add(sprite.Collection);
+                if (sprite != null && sprite.Collection != null)
+                    CacheMinigameCollection(sprite.Collection);
             }
+            minigameSourceCollected = true;
         }
 
         private void ApplyPunchoutHud(MinigamePunchoutSnapshot snapshot)
@@ -573,6 +741,8 @@ namespace EtgMultiplayer
                 if (manager != null)
                 {
                     PunchoutController source = PunchoutSource();
+                    Transform uiRoot = source == null || source.UiPanel == null
+                        ? null : source.UiPanel.transform;
                     minigameView.hud = source != null && source.UiPanel != null
                         ? UnityEngine.Object.Instantiate(source.UiPanel.gameObject).GetComponent<dfPanel>()
                         : manager.AddControl<dfPanel>();
@@ -581,21 +751,21 @@ namespace EtgMultiplayer
                     minigameView.hud.name = "EtgmPunchoutHud";
                     minigameView.hud.gameObject.SetActive(true);
                     minigameView.hud.IsVisible = false;
-                    minigameView.playerHealth = source == null || source.Player == null ? null
-                        : FindPunchoutHudSprite(minigameView.hud, source.Player.transform,
-                            source.Player.HealthBarUI, source.PlayerHealthBarBase);
-                    minigameView.ratHealth = source == null || source.Opponent == null ? null
-                        : FindPunchoutHudSprite(minigameView.hud, source.Opponent.transform,
-                            source.Opponent.HealthBarUI, source.RatHealthBarBase);
-                    minigameView.playerPortrait = source == null || source.Player == null ? null
-                        : FindPunchoutHudSprite(minigameView.hud, source.Player.transform,
-                            source.Player.PlayerUiSprite);
-                    minigameView.ratPortrait = source == null || source.Opponent == null ? null
-                        : FindPunchoutHudSprite(minigameView.hud, source.Opponent.transform,
-                            source.Opponent.RatUiSprite);
+                    minigameView.playerHealth = FindPunchoutHudSprite(minigameView.hud, uiRoot,
+                        source == null || source.Player == null ? null : source.Player.HealthBarUI,
+                        source == null ? null : source.PlayerHealthBarBase);
+                    minigameView.ratHealth = FindPunchoutHudSprite(minigameView.hud, uiRoot,
+                        source == null || source.Opponent == null ? null : source.Opponent.HealthBarUI,
+                        source == null ? null : source.RatHealthBarBase);
+                    minigameView.playerPortrait = FindPunchoutHudSprite(minigameView.hud, uiRoot,
+                        source == null || source.Player == null ? null : source.Player.PlayerUiSprite);
+                    minigameView.ratPortrait = FindPunchoutHudSprite(minigameView.hud, uiRoot,
+                        source == null || source.Opponent == null ? null : source.Opponent.RatUiSprite);
                     HidePunchoutHudExtras(minigameView.hud);
                     minigameView.timer = FindPunchoutHudLabel(minigameView.hud, "Timer");
                     minigameView.phase = FindPunchoutHudLabel(minigameView.hud, "Phase");
+                    minigameView.stars = CreatePunchoutHudLabel(minigameView.hud, manager, "EtgmPunchoutStars", 32f);
+                    minigameView.role = CreatePunchoutHudLabel(minigameView.hud, manager, "EtgmPunchoutRole", 52f);
                     if (manager.DefaultFont != null && manager.DefaultFont.IsValid)
                     {
                         if (minigameView.timer != null) minigameView.timer.Font = manager.DefaultFont;
@@ -604,10 +774,15 @@ namespace EtgMultiplayer
                 }
             }
             if (minigameView.hud == null) return;
+            dfGUIManager uiManager = GameUIRoot.HasInstance ? GameUIRoot.Instance.Manager : null;
             if (minigameView.timer == null)
                 minigameView.timer = minigameView.hud.AddControl<dfLabel>();
             if (minigameView.phase == null)
                 minigameView.phase = minigameView.hud.AddControl<dfLabel>();
+            if (minigameView.stars == null)
+                minigameView.stars = CreatePunchoutHudLabel(minigameView.hud, uiManager, "EtgmPunchoutStars", 32f);
+            if (minigameView.role == null)
+                minigameView.role = CreatePunchoutHudLabel(minigameView.hud, uiManager, "EtgmPunchoutRole", 52f);
             minigameView.hud.IsVisible = true;
             float hide = Math.Max(0f, Math.Min(1f, snapshot.HideUi));
             if (minigameView.playerHealth != null)
@@ -641,7 +816,33 @@ namespace EtgMultiplayer
                     + snapshot.TimerSecondTens.ToString() + snapshot.TimerSecondOnes.ToString();
             if (minigameView.phase != null)
                 minigameView.phase.Text = "PHASE " + snapshot.OpponentPhase;
+            if (minigameView.stars != null)
+            {
+                minigameView.stars.IsVisible = true;
+                minigameView.stars.Text = "STARS " + snapshot.PlayerStars + "/3";
+            }
+            if (minigameView.role != null)
+            {
+                minigameView.role.IsVisible = true;
+                int displaySlot = minigameAuthority.ControllerSlot + 1;
+                minigameView.role.Text = minigameAuthority.IsController(mySlot)
+                    ? "YOUR TURN (P" + displaySlot + ")"
+                    : "SPECTATING P" + displaySlot;
+            }
             minigameView.hud.RelativePosition = new Vector3(0f, 60f * hide, 0f);
+        }
+
+        private static dfLabel CreatePunchoutHudLabel(dfPanel hud, dfGUIManager manager,
+            string name, float yOffset)
+        {
+            dfLabel label = hud.AddControl<dfLabel>();
+            label.name = name;
+            label.AutoSize = true;
+            label.RelativePosition = new Vector3(16f, yOffset, 0f);
+            label.IsVisible = true;
+            if (manager != null && manager.DefaultFont != null && manager.DefaultFont.IsValid)
+                label.Font = manager.DefaultFont;
+            return label;
         }
 
         private PunchoutController PunchoutSource()
@@ -653,18 +854,29 @@ namespace EtgMultiplayer
             return source;
         }
 
-        private static dfSprite FindPunchoutHudSprite(dfPanel parent, Transform source,
+        private static dfSprite FindPunchoutHudSprite(dfPanel parent, Transform sourceRoot,
             dfSprite sourceSprite, params dfSprite[] alternatives)
         {
             if (parent == null) return null;
             if (sourceSprite == null && (alternatives == null || alternatives.Length == 0)) return null;
             dfSprite[] sprites = parent.GetComponentsInChildren<dfSprite>(true);
-            if (sourceSprite != null && source != null)
+            if (sourceSprite != null && sourceRoot != null)
             {
-                string path = PathFrom(source, sourceSprite.transform);
+                string path = PathFrom(sourceRoot, sourceSprite.transform);
+                if (path != null)
+                {
+                    for (int index = 0; index < sprites.Length; index++)
+                        if (sprites[index] != null
+                            && PathFrom(parent.transform, sprites[index].transform) == path)
+                            return sprites[index];
+                }
+            }
+            if (sourceSprite != null)
+            {
+                string sourceName = sourceSprite.transform.name;
                 for (int index = 0; index < sprites.Length; index++)
-                    if (sprites[index] != null && sprites[index].transform.name == sourceSprite.transform.name
-                        && PathFrom(source, sprites[index].transform) == path) return sprites[index];
+                    if (sprites[index] != null && sprites[index].transform.name == sourceName)
+                        return sprites[index];
             }
             for (int index = 0; alternatives != null && index < alternatives.Length; index++)
                 if (alternatives[index] != null)
@@ -679,14 +891,16 @@ namespace EtgMultiplayer
 
         private static string PathFrom(Transform root, Transform child)
         {
+            if (root == null || child == null) return null;
+            if (child == root) return string.Empty;
             string path = child.name;
-            Transform current = child;
+            Transform current = child.parent;
             while (current != null && current != root)
             {
+                path = current.name + "/" + path;
                 current = current.parent;
-                if (current != null) path = current.name + "/" + path;
             }
-            return path;
+            return current == root ? path : null;
         }
 
         private static dfLabel FindPunchoutHudLabel(dfPanel parent, string name)
@@ -726,6 +940,7 @@ namespace EtgMultiplayer
             label.Text = MinigameResultText();
             label.IsVisible = true;
             minigameResultLabel = label;
+            minigameResultTimer = 5f;
         }
 
         private string MinigameResultText()
@@ -745,6 +960,7 @@ namespace EtgMultiplayer
 
         private void ClearMinigameResult()
         {
+            minigameResultTimer = 0f;
             if (minigameResultLabel != null)
                 UnityEngine.Object.Destroy(minigameResultLabel.gameObject);
             minigameResultLabel = null;
@@ -753,12 +969,17 @@ namespace EtgMultiplayer
         private void DestroyPunchoutView()
         {
             if (minigameView == null) return;
+            ReleasePunchoutCamera();
+            SetPunchoutClientUiHidden(false);
+            if (minigameView.arena != null) UnityEngine.Object.Destroy(minigameView.arena);
             if (minigameView.player.sprite != null) UnityEngine.Object.Destroy(minigameView.player.sprite.gameObject);
             if (minigameView.opponent.sprite != null) UnityEngine.Object.Destroy(minigameView.opponent.sprite.gameObject);
             if (minigameView.hud != null) UnityEngine.Object.Destroy(minigameView.hud.gameObject);
             minigameView = null;
             minigameCollections.Clear();
+            minigameCollectionMap.Clear();
             minigameCollectionRefresh = 0f;
+            minigameSourceCollected = false;
             minigameSourcePrefab = null;
         }
 

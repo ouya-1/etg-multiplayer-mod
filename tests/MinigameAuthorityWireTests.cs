@@ -58,7 +58,7 @@ public static class MinigameAuthorityWireTests
 
     public static void Main()
     {
-        Check(WireProtocol.Revision == 231 && MinigameAuthorityWire.Message == 0xF9,
+        Check(WireProtocol.Revision == 255 && MinigameAuthorityWire.Message == 0xF9,
             "punchout revision and opcode");
         Check(WireProtocol.ScopeOf(MinigameAuthorityWire.Message) == WireProtocol.ScopeFloor,
             "punchout uses the actual same-floor envelope scope");

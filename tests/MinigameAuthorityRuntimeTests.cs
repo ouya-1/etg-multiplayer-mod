@@ -45,6 +45,7 @@ namespace UnityEngine
     public class Transform : Component
     {
         public Transform parent;
+        public readonly List<Transform> children = new List<Transform>();
         public Vector3 position, eulerAngles;
         public Quaternion rotation;
         public Vector3 localScale = new Vector3(1, 1, 1);
@@ -55,7 +56,18 @@ namespace UnityEngine
                 if (current == ancestor) return true;
             return false;
         }
-        public void SetParent(Transform ancestor, bool worldPositionStays) { parent = ancestor; }
+        public void SetParent(Transform ancestor, bool worldPositionStays)
+        {
+            if (parent != null) parent.children.Remove(this);
+            parent = ancestor;
+            if (parent != null && !parent.children.Contains(this)) parent.children.Add(this);
+        }
+        public Transform Find(string childName)
+        {
+            for (int i = 0; i < children.Count; i++)
+                if (children[i] != null && children[i].name == childName) return children[i];
+            return null;
+        }
     }
 
     public struct Vector2
@@ -68,6 +80,9 @@ namespace UnityEngine
     {
         public float x, y, z;
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public float sqrMagnitude { get { return x * x + y * y + z * z; } }
+        public static Vector3 operator +(Vector3 a, Vector3 b) { return new Vector3(a.x + b.x, a.y + b.y, a.z + b.z); }
+        public static Vector3 operator -(Vector3 a, Vector3 b) { return new Vector3(a.x - b.x, a.y - b.y, a.z - b.z); }
     }
 
     public struct Quaternion
@@ -87,12 +102,16 @@ namespace UnityEngine
         private readonly List<Component> components = new List<Component>();
         public readonly Transform transform;
         public bool activeInHierarchy;
-        public GameObject(string goName) { name = goName; transform = new Transform { gameObject = this }; }
+        public GameObject(string goName)
+        {
+            name = goName;
+            transform = new Transform { gameObject = this, name = goName };
+        }
         public bool activeSelf { get { return activeInHierarchy; } }
         public void SetActive(bool value) { activeInHierarchy = value; }
         public T AddComponent<T>() where T : Component, new()
         {
-            T value = new T { gameObject = this };
+            T value = new T { gameObject = this, name = name };
             components.Add(value);
             return value;
         }
@@ -100,6 +119,7 @@ namespace UnityEngine
         {
             Component value = (Component)Activator.CreateInstance(type);
             value.gameObject = this;
+            value.name = name;
             components.Add(value);
             return value;
         }
@@ -116,21 +136,40 @@ namespace UnityEngine
         public T[] GetComponentsInChildren<T>(bool includeInactive) where T : class
         {
             List<T> result = new List<T>();
-            for (int i = 0; i < components.Count; i++) if (components[i] is T) result.Add(components[i] as T);
+            CollectComponentsInChildren(result);
             return result.ToArray();
+        }
+        private void CollectComponentsInChildren<T>(List<T> result) where T : class
+        {
+            for (int i = 0; i < components.Count; i++)
+                if (components[i] is T) result.Add(components[i] as T);
+            for (int i = 0; i < transform.children.Count; i++)
+                if (transform.children[i] != null && transform.children[i].gameObject != null)
+                    transform.children[i].gameObject.CollectComponentsInChildren(result);
         }
         public GameObject Clone(string cloneName)
         {
             GameObject clone = new GameObject(cloneName);
             clone.activeInHierarchy = activeInHierarchy;
+            clone.transform.position = transform.position;
+            clone.transform.localScale = transform.localScale;
+            clone.transform.name = cloneName;
             for (int i = 0; i < components.Count; i++)
             {
                 Component source = components[i];
                 Component copy = clone.AddComponent(source.GetType()) as Component;
+                copy.name = cloneName;
                 FieldInfo[] fields = source.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance);
                 for (int fieldIndex = 0; fieldIndex < fields.Length; fieldIndex++)
                     if (fields[fieldIndex].Name != "gameObject")
                         fields[fieldIndex].SetValue(copy, fields[fieldIndex].GetValue(source));
+            }
+            for (int i = 0; i < transform.children.Count; i++)
+            {
+                Transform child = transform.children[i];
+                if (child == null || child.gameObject == null) continue;
+                GameObject childClone = child.gameObject.Clone(child.gameObject.name);
+                childClone.transform.SetParent(clone.transform, false);
             }
             return clone;
         }
@@ -139,9 +178,20 @@ namespace UnityEngine
     public sealed class Material : Object { }
     public sealed class Texture2D : Object { }
     public sealed class Renderer : Component { public bool enabled = true; }
+    public class BoxCollider2D : Component { }
     public sealed class Resources
     {
-        public static Object[] FindObjectsOfTypeAll(Type type) { return new Object[0]; }
+        public static Object[] LoadedObjects = new Object[0];
+        public static int FindAllCalls;
+        public static Object[] FindObjectsOfTypeAll(Type type)
+        {
+            FindAllCalls++;
+            List<Object> matched = new List<Object>();
+            for (int i = 0; i < LoadedObjects.Length; i++)
+                if (LoadedObjects[i] != null && type.IsInstanceOfType(LoadedObjects[i]))
+                    matched.Add(LoadedObjects[i]);
+            return matched.ToArray();
+        }
     }
 }
 
@@ -246,7 +296,9 @@ public class dfControl : Component
     public Vector3 RelativePosition;
     public T AddControl<T>() where T : dfControl, new()
     {
-            return new T { gameObject = gameObject };
+        GameObject child = new GameObject(typeof(T).Name);
+        if (transform != null) child.transform.SetParent(transform, false);
+        return child.AddComponent<T>();
     }
 }
 
@@ -280,8 +332,8 @@ public class dfGUIManager : Component
     public dfAtlas DefaultAtlas;
     public T AddControl<T>() where T : dfControl, new()
     {
-        T value = new T { gameObject = new GameObject(typeof(T).Name) };
-        return value;
+        GameObject child = new GameObject(typeof(T).Name);
+        return child.AddComponent<T>();
     }
 }
 
@@ -290,6 +342,31 @@ public class GameUIRoot : Component
     public static bool HasInstance = true;
     public static GameUIRoot Instance = new GameUIRoot();
     public dfGUIManager Manager = new dfGUIManager();
+    public readonly HashSet<string> hiddenCoreReasons = new HashSet<string>();
+    public bool lowerPanelsVisible = true;
+    public void HideCoreUI(string reason = "") { hiddenCoreReasons.Add(reason ?? string.Empty); }
+    public void ShowCoreUI(string reason = "") { hiddenCoreReasons.Remove(reason ?? string.Empty); }
+    public void ToggleLowerPanels(bool targetVisible, bool permanent = false, string reason = "")
+    {
+        lowerPanelsVisible = targetVisible;
+    }
+}
+
+public class Minimap : Component
+{
+    public static bool HasInstance = true;
+    public static Minimap Instance = new Minimap();
+    public bool TemporarilyPreventMinimap;
+}
+
+public class CameraController : Component
+{
+    public Vector3 OverridePosition;
+    public bool LockToRoom;
+    public bool manualControl;
+    public float zoomScale = 1f;
+    public void SetManualControl(bool manual, bool shouldLerp = true) { manualControl = manual; }
+    public void SetZoomScaleImmediate(float zoom) { zoomScale = zoom; }
 }
 
 public class BraveInput : Component
@@ -343,6 +420,7 @@ public class GameManager : Component
     public static bool HasInstance { get { return Instance != null; } }
     public PlayerController PrimaryPlayer;
     public PlayerController[] AllPlayers = new PlayerController[0];
+    public CameraController MainCameraController = new CameraController();
 }
 
 public class PlayerController : Component
@@ -494,9 +572,15 @@ public static class MinigameAuthorityRuntimeTests
         };
         GameStatsManager.Instance = new GameStatsManager();
         GameManager.Instance.AllPlayers = new[] { GameManager.Instance.PrimaryPlayer };
+        GameUIRoot.HasInstance = true;
         GameUIRoot.Instance = new GameUIRoot {
             Manager = new GameObject("ui-manager").AddComponent<dfGUIManager>()
         };
+        Minimap.HasInstance = true;
+        Minimap.Instance = new Minimap();
+        EnemyDatabase.Prefabs.Clear();
+        Resources.LoadedObjects = new UnityEngine.Object[0];
+        Resources.FindAllCalls = 0;
         Time.unscaledTime = 0f;
         return plugin;
     }
@@ -732,6 +816,172 @@ public static class MinigameAuthorityRuntimeTests
             "reading the native source never activates its serialized UI prefab");
     }
 
+    private static void CollectionCacheRetainsAndSkipsRescan()
+    {
+        EtgMultiplayerPlugin client = Plugin();
+        client.IsClient = true;
+        client.hosting = false;
+        tk2dSpriteCollectionData alpha = Collection("punch-cache-alpha", 2);
+        tk2dSpriteCollectionData beta = Collection("punch-cache-beta", 2);
+        tk2dSpriteCollectionData gamma = Collection("punch-cache-gamma", 2);
+        Resources.LoadedObjects = new UnityEngine.Object[] { alpha, beta, gamma };
+        Resources.FindAllCalls = 0;
+        Time.unscaledTime = 1f;
+        object resolvedAlpha = Invoke(client, "ResolveMinigameCollection", BossChildrenWire.Key(alpha.name));
+        Check(object.ReferenceEquals(resolvedAlpha, alpha) && Resources.FindAllCalls == 1,
+            "first cache miss scans loaded sprite collections once");
+        Time.unscaledTime = 2.5f;
+        object resolvedBeta = Invoke(client, "ResolveMinigameCollection", BossChildrenWire.Key(beta.name));
+        object resolvedAlphaAgain = Invoke(client, "ResolveMinigameCollection", BossChildrenWire.Key(alpha.name));
+        Check(object.ReferenceEquals(resolvedBeta, beta)
+            && object.ReferenceEquals(resolvedAlphaAgain, alpha)
+            && Resources.FindAllCalls == 1,
+            "loaded collections are retained in cache without clearing or rescanning");
+    }
+
+    private static PunchoutController RealisticPunchoutPrefab(tk2dSpriteCollectionData playerCollection,
+        tk2dSpriteCollectionData ratCollection, tk2dSpriteCollectionData arenaCollection)
+    {
+        PunchoutController prefab = Punchout(0, playerCollection, ratCollection);
+        prefab.transform.position = new Vector3(0f, 0f, 0f);
+        prefab.Opponent.sprite.transform.position = new Vector3(15f, 10f, 0f);
+        prefab.Player.sprite.transform.position = new Vector3(15f, 6f, 0f);
+        GameObject uiRoot = prefab.UiPanel.gameObject;
+        uiRoot.SetActive(false);
+        GameObject playerGroup = new GameObject("PlayerGroup");
+        playerGroup.transform.SetParent(uiRoot.transform, false);
+        GameObject playerFillGo = new GameObject("FillBar");
+        playerFillGo.transform.SetParent(playerGroup.transform, false);
+        dfSprite playerFill = playerFillGo.AddComponent<dfSprite>();
+        GameObject playerPortraitGo = new GameObject("Portrait");
+        playerPortraitGo.transform.SetParent(playerGroup.transform, false);
+        dfSprite playerPortrait = playerPortraitGo.AddComponent<dfSprite>();
+        GameObject ratGroup = new GameObject("RatGroup");
+        ratGroup.transform.SetParent(uiRoot.transform, false);
+        GameObject ratFillGo = new GameObject("FillBar");
+        ratFillGo.transform.SetParent(ratGroup.transform, false);
+        dfSprite ratFill = ratFillGo.AddComponent<dfSprite>();
+        GameObject ratPortraitGo = new GameObject("Portrait");
+        ratPortraitGo.transform.SetParent(ratGroup.transform, false);
+        dfSprite ratPortrait = ratPortraitGo.AddComponent<dfSprite>();
+        prefab.Player.HealthBarUI = playerFill;
+        prefab.Player.PlayerUiSprite = playerPortrait;
+        prefab.Opponent.HealthBarUI = ratFill;
+        prefab.Opponent.RatUiSprite = ratPortrait;
+        GameObject arenaGo = new GameObject("arena");
+        arenaGo.transform.SetParent(prefab.transform, false);
+        arenaGo.transform.position = new Vector3(0f, 0f, 0f);
+        tk2dSprite.AddComponent(arenaGo, arenaCollection, 0);
+        arenaGo.AddComponent<BoxCollider2D>();
+        return prefab;
+    }
+
+    private static void HudBindingArenaCameraAndResultAutoDismiss()
+    {
+        EtgMultiplayerPlugin host = Plugin();
+        tk2dSpriteCollectionData playerCollection = Collection("realistic-player", 2);
+        tk2dSpriteCollectionData ratCollection = Collection("realistic-rat", 2);
+        tk2dSpriteCollectionData arenaCollection = Collection("realistic-arena", 2);
+        PunchoutController sourcePrefab = RealisticPunchoutPrefab(playerCollection, ratCollection, arenaCollection);
+        PunchoutController active = RealisticPunchoutPrefab(playerCollection, ratCollection, arenaCollection);
+        active.Player.PlayerID = 1;
+        active.Player.Stars = 2;
+        active.Player.Health = 50f;
+        active.Opponent.Health = 25f;
+        active.HideUiAmount = 0f;
+        active.Player.sprite.transform.position = new Vector3(115f, 106f, 0f);
+        active.Opponent.sprite.transform.position = new Vector3(115f, 110f, 0f);
+        Invoke(host, "HandlePunchoutInit", active);
+        byte[] initial = host.packets[0];
+
+        EtgMultiplayerPlugin client = Plugin();
+        client.IsClient = true;
+        client.hosting = false;
+        client.mySlot = 3;
+        AIActor ratPrefab = new GameObject("rat-prefab").AddComponent<AIActor>();
+        ratPrefab.gameObject.AddComponent<MetalGearRatDeathController>().PunchoutMinigamePrefab = sourcePrefab.gameObject;
+        EnemyDatabase.Prefabs["4d164ba3f62648809a4a82c90fc22cae"] = ratPrefab;
+
+        client.HandleMinigameAuthority(initial);
+        object view = Field<object>(client, "minigameView");
+        dfSprite playerHealth = Field<dfSprite>(view, "playerHealth");
+        dfSprite ratHealth = Field<dfSprite>(view, "ratHealth");
+        dfSprite playerPortrait = Field<dfSprite>(view, "playerPortrait");
+        dfSprite ratPortrait = Field<dfSprite>(view, "ratPortrait");
+        dfLabel stars = Field<dfLabel>(view, "stars");
+        dfLabel role = Field<dfLabel>(view, "role");
+        Check(playerHealth != null && ratHealth != null && playerPortrait != null && ratPortrait != null
+            && !object.ReferenceEquals(playerHealth, ratHealth)
+            && !object.ReferenceEquals(playerPortrait, ratPortrait),
+            "UiPanel relative paths disambiguate colliding child sprite names");
+        Check(Math.Abs(playerHealth.FillAmount - 0.5f) < 0.01f
+            && Math.Abs(ratHealth.FillAmount - 0.25f) < 0.01f
+            && playerPortrait.SpriteName == "punch_player_health_hunter_002"
+            && ratPortrait.SpriteName == "punch_boss_health_rat_001",
+            "bound HUD health bars and portraits reflect live snapshot values");
+        Check(stars != null && stars.Text == "STARS 2/3" && role != null && role.Text == "SPECTATING P1",
+            "HUD displays player star count and current spectator/turn status");
+
+        GameObject arena = Field<GameObject>(view, "arena");
+        Check(arena != null && arena.activeSelf && Math.Abs(arena.transform.position.x - 100f) < 0.01f
+            && Math.Abs(arena.transform.position.y - 100f) < 0.01f,
+            "client clones arena background and aligns it to live sprite world anchor");
+        Check(arena.GetComponent<BoxCollider2D>() == null || arena.GetComponent<BoxCollider2D>().destroyed,
+            "arena clone strips collider scripts while keeping visual sprites");
+        Check(Minimap.Instance.TemporarilyPreventMinimap
+            && GameUIRoot.Instance.hiddenCoreReasons.Contains("etgm-punchout")
+            && !GameUIRoot.Instance.lowerPanelsVisible
+            && GameManager.Instance.MainCameraController.manualControl
+            && GameManager.Instance.MainCameraController.LockToRoom
+            && Math.Abs(GameManager.Instance.MainCameraController.zoomScale - 1.6f) < 0.01f,
+            "client punchout locks zoomed camera and hides CoreUI and minimap");
+
+        active.Opponent.sprite.transform.position = new Vector3(115f, 85f, 0f);
+        active.Player.sprite.transform.position = new Vector3(115f, 81f, 0f);
+        host.TickMinigameAuthority(0.05f);
+        client.HandleMinigameAuthority(host.packets[host.packets.Count - 1]);
+        Check(Math.Abs(arena.transform.position.y - 75f) < 0.01f,
+            "arena and camera follow InitPunchout -25f relocation");
+
+        byte[] turnPacket = MinigameAuthorityWire.BuildState(55, 216, MinigameKind.Punchout,
+            1, 3, 7, 2, 15, 0, 0, 1, 1, 50f, 25f, 100f, MinigameAuthorityWire.ReadSnapshot(initial));
+        client.HandleMinigameAuthority(turnPacket);
+        Check(role.Text == "YOUR TURN (P4)", "role HUD label updates when local slot gains control");
+
+        client.HandleMinigameAuthority(MinigameAuthorityWire.BuildTerminal(56, 216, MinigameKind.Punchout,
+            MinigameOutcome.PunchoutWin, 3, 3, 7, 6, new[] { 17 }));
+        Check(!Minimap.Instance.TemporarilyPreventMinimap
+            && GameUIRoot.Instance.hiddenCoreReasons.Count == 0
+            && GameUIRoot.Instance.lowerPanelsVisible
+            && !GameManager.Instance.MainCameraController.manualControl
+            && !GameManager.Instance.MainCameraController.LockToRoom
+            && Math.Abs(GameManager.Instance.MainCameraController.zoomScale - 1f) < 0.01f,
+            "terminal restores client camera, CoreUI and minimap");
+
+        dfLabel resultLabel = Field<dfLabel>(client, "minigameResultLabel");
+        Check(resultLabel != null && resultLabel.IsVisible, "terminal creates visible result label");
+        client.TickMinigameAuthority(2.5f);
+        Check(Field<dfLabel>(client, "minigameResultLabel") != null && !resultLabel.gameObject.destroyed,
+            "result label stays visible before 5 second timeout");
+        client.TickMinigameAuthority(2.6f);
+        Check(Field<dfLabel>(client, "minigameResultLabel") == null && resultLabel.gameObject.destroyed,
+            "result label auto-dismisses after 5 seconds even after minigame becomes inactive");
+    }
+
+    private static void HostSkipsZeroCollectionTicksAndBroadcasts30Hz()
+    {
+        EtgMultiplayerPlugin host = Plugin();
+        PunchoutController controller = Punchout(0, Collection("p-host", 1), Collection("r-host", 1));
+        Invoke(host, "HandlePunchoutInit", controller);
+        int count = host.packets.Count;
+        controller.Player.sprite.Collection = null;
+        host.TickMinigameAuthority(0.04f);
+        Check(host.packets.Count == count, "periodic host tick skips uninitialized Collection == 0 frames");
+        controller.Player.sprite.Collection = Collection("p-host-ready", 1);
+        host.TickMinigameAuthority(0.035f);
+        Check(host.packets.Count == count + 1, "periodic host tick resumes at ~30Hz once collections are valid");
+    }
+
     public static int Main()
     {
         try
@@ -742,6 +992,9 @@ public static class MinigameAuthorityRuntimeTests
             DisconnectRebuildsOnlyActualRoster();
             ClientUsesPureSpritesAndPreservesOutcome();
             SourceCollectionsAreReferencesOnly();
+            CollectionCacheRetainsAndSkipsRescan();
+            HudBindingArenaCameraAndResultAutoDismiss();
+            HostSkipsZeroCollectionTicksAndBroadcasts30Hz();
             Console.WriteLine("MINIGAME_AUTHORITY_RUNTIME PASS checks=" + checks);
             return 0;
         }
