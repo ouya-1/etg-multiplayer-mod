@@ -119,7 +119,7 @@ public partial class EtgMultiplayerPlugin
     public static EtgMultiplayerPlugin Instance;
     public bool sessionStarted = true, IsClient, applyingDoorState;
     public static bool doorLockSyncEnabled = true;
-    public int mySlot = 1;
+    public int mySlot = 1, ratLairSpecialKeyItemId = -1;
     private int LocalDoorSlot { get { return IsClient ? mySlot : 0; } }
     public readonly Dictionary<int, byte> doorStateById = new Dictionary<int, byte>();
     public long doorLockStateDuplicates, doorLockBustedApplied, doorLockUnlocksApplied;

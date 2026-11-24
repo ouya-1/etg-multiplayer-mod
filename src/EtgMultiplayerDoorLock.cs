@@ -50,11 +50,12 @@ namespace EtgMultiplayer
         private const int DoorLockAppliesPerFrame = 2;
         private const int DoorLockQueueLimit = 64;
         private const int DoorLockIndexLimit = 64;
-        private const int RatLairKeyItemId = 727; // GlobalItemIds.RatKey (SpecialKeyItem / RESOURCEFUL_RAT_LAIR)
+        private const int RatLairKeyFallbackItemId = 727;
         private const byte DoorLockLedgerRefund = 3;
         private const byte DoorLockLedgerRejected = 4;
         private static readonly FieldInfo PassiveItemPickedUp = typeof(PassiveItem).GetField(
             "m_pickedUp", BindingFlags.Instance | BindingFlags.NonPublic);
+        private int ratLairSpecialKeyItemId = -1;
 
         // 客户端：未确认的请求（丢了就重发，直到权威状态或超时）。
         private sealed class PendingDoorLockRequest
@@ -234,6 +235,20 @@ namespace EtgMultiplayer
                 && __0 != null && gm != null && __0 == gm.PrimaryPlayer;
             if (__state && ratLock)
             {
+                if (__instance.lockMode == InteractableLock.InteractableLockMode.RESOURCEFUL_RAT
+                    && __0.passiveItems != null)
+                {
+                    for (int i = 0; i < __0.passiveItems.Count; i++)
+                    {
+                        SpecialKeyItem specialKey = __0.passiveItems[i] as SpecialKeyItem;
+                        if (specialKey != null
+                            && specialKey.keyType == SpecialKeyItem.SpecialKeyType.RESOURCEFUL_RAT_LAIR)
+                        {
+                            plugin.ratLairSpecialKeyItemId = specialKey.PickupObjectId;
+                            break;
+                        }
+                    }
+                }
                 int id = plugin.DoorIdFor(DoorLockWire.ClassInteractableLock, (byte)__instance.lockMode,
                     __instance.transform.position);
                 byte known;
@@ -974,7 +989,36 @@ namespace EtgMultiplayer
             }
             else if (lockMode == DoorLockWire.LockModeResourcefulRat)
             {
-                PickupObject prefab = PickupObjectDatabase.GetById(RatLairKeyItemId);
+                PickupObject prefab = ratLairSpecialKeyItemId > 0
+                    ? PickupObjectDatabase.GetById(ratLairSpecialKeyItemId) : null;
+                if (prefab == null || prefab.GetComponent<SpecialKeyItem>() == null)
+                {
+                    prefab = null;
+                    if (PickupObjectDatabase.HasInstance && PickupObjectDatabase.Instance != null
+                        && PickupObjectDatabase.Instance.Objects != null)
+                    {
+                        List<PickupObject> dbObjects = PickupObjectDatabase.Instance.Objects;
+                        for (int i = 0; i < dbObjects.Count; i++)
+                        {
+                            PickupObject candidate = dbObjects[i];
+                            if (candidate == null) continue;
+                            SpecialKeyItem candidateKey = candidate.GetComponent<SpecialKeyItem>();
+                            if (candidateKey != null
+                                && candidateKey.keyType == SpecialKeyItem.SpecialKeyType.RESOURCEFUL_RAT_LAIR)
+                            {
+                                ratLairSpecialKeyItemId = candidate.PickupObjectId;
+                                prefab = candidate;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (prefab == null)
+                {
+                    PickupObject legacyCandidate = PickupObjectDatabase.GetById(RatLairKeyFallbackItemId);
+                    if (legacyCandidate != null && legacyCandidate.GetComponent<SpecialKeyItem>() != null)
+                        prefab = legacyCandidate;
+                }
                 if (prefab == null || prefab.gameObject == null) return false;
                 GameObject instance = UnityEngine.Object.Instantiate(prefab.gameObject);
                 if (instance == null) return false;
@@ -1079,6 +1123,11 @@ namespace EtgMultiplayer
 
         private void CollectDoorSnapshotTargets()
         {
+            CollectDoorSnapshotTargetsInto(doorSnapshotTargets);
+        }
+
+        private void CollectDoorSnapshotTargetsInto(List<object> outputTargets)
+        {
             try
             {
                 // 只收"有锁可言"的门：普通门（`isLocked == false` 且未 busted）没有需要收敛的状态，
@@ -1089,7 +1138,7 @@ namespace EtgMultiplayer
                     DungeonDoorController door = doors[i];
                     if (door == null) continue;
                     if (!door.isLocked && !door.lockIsBusted) continue;
-                    doorSnapshotTargets.Add(door);
+                    outputTargets.Add(door);
                 }
                 List<InteractableLock> locks = StaticReferenceManager.AllLocks;
                 if (locks != null)
@@ -1099,11 +1148,43 @@ namespace EtgMultiplayer
                         InteractableLock candidate = locks[i];
                         if (candidate == null) continue;
                         if (!DoorLockWire.IsSyncedLockMode((byte)candidate.lockMode)) continue;
-                        doorSnapshotTargets.Add(candidate);
+                        outputTargets.Add(candidate);
                     }
                 }
             }
             catch (Exception error) { LogBoth("Door snapshot collect failed: " + error.Message); }
+        }
+
+        private void ReplayDoorLockSnapshotsTo(PeerHandle target)
+        {
+            if (IsClient || !sessionStarted || !doorLockSyncEnabled) return;
+            if (!DoorLockSceneReady()) return;
+            List<object> snapshotTargets = new List<object>();
+            CollectDoorSnapshotTargetsInto(snapshotTargets);
+            for (int i = 0; i < snapshotTargets.Count; i++)
+            {
+                object item = snapshotTargets[i];
+                if (!IsDoorObjectLive(item)) continue;
+                byte doorClass, lockMode;
+                Vector2 position;
+                if (!DescribeDoor(item, out doorClass, out lockMode, out position)) continue;
+                int id = DoorIdFor(doorClass, lockMode, position);
+                if (id <= 0) continue;
+                byte state = DoorIsBusted(item) ? DoorLockWire.StateBusted
+                    : (DoorIsLocked(item) ? DoorLockWire.StateLocked : DoorLockWire.StateUnlocked);
+                if (doorClass == DoorLockWire.ClassInteractableLock
+                    && DoorLockWire.IsRatLockMode(lockMode)
+                    && state == DoorLockWire.StateLocked) continue;
+                if (!doorStateById.ContainsKey(id))
+                {
+                    doorStateById[id] = state;
+                    doorUnlockerById[id] = DoorLockWire.NoUnlocker;
+                }
+                if (!doorRevisionById.ContainsKey(id))
+                    doorRevisionById[id] = 1;
+                SendDoorStateTo(target, doorClass, lockMode, id, position, 0u);
+                doorLockSnapshots++;
+            }
         }
 
         private void PublishSnapshotFor(object target)

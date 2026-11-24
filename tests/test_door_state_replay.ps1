@@ -38,7 +38,8 @@ $methods = @(
 foreach ($signature in @('private bool DoorLockSceneReady(', 'private bool TryApplyDoorState(',
     'private void DrainDoorStates(', 'private void ClearDoorLockState(',
     'private void HandleDoorLockRequest(', 'private void ApplyDoorLockRequest(',
-    'private void CollectDoorSnapshotTargets(', 'private void PublishSnapshotFor(',
+    'private void CollectDoorSnapshotTargets(', 'private void CollectDoorSnapshotTargetsInto(',
+    'private void ReplayDoorLockSnapshotsTo(', 'private void PublishSnapshotFor(',
     'private bool TryRefundRatKey(', 'private byte RatRejectRefundFlags(',
     'private bool TryRelockRatDoor(')) {
     if ($source.Contains($signature)) { $methods += Method $signature }

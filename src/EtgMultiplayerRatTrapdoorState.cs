@@ -54,7 +54,8 @@ namespace EtgMultiplayer
         {
             ResourcefulRatMinesHiddenTrapdoor door = binding.Door;
             RatTrapdoorMessage state = binding.State;
-            bool[] changed = new bool[RatTrapdoorWire.Chunks];
+            bool[] changed = binding.ChangedChunks;
+            Array.Clear(changed, 0, changed.Length);
             bool dirty = state.Sequence == 0;
             if (binding.MaskChanged)
             {
@@ -62,7 +63,7 @@ namespace EtgMultiplayer
                 for (int pixel = 0; pixel < colors.Length; pixel++)
                 {
                     byte amount = (byte)Mathf.RoundToInt(Mathf.Clamp01(colors[pixel].r) * 255f);
-                    byte goop = (byte)Mathf.RoundToInt(colors[pixel].g * 255f);
+                    byte goop = (byte)Mathf.RoundToInt(Mathf.Clamp01(colors[pixel].g) * 255f);
                     if (state.Pixels[pixel * 2] == amount && state.Pixels[pixel * 2 + 1] == goop) continue;
                     state.Pixels[pixel * 2] = amount;
                     state.Pixels[pixel * 2 + 1] = goop;
@@ -94,10 +95,26 @@ namespace EtgMultiplayer
                     }
             }
             if (binding.SnapshotCursor < 0 && Time.unscaledTime >= binding.SnapshotAt) binding.SnapshotCursor = 0;
-            for (int sent = 0; sent < 2 && binding.SnapshotCursor >= 0; sent++)
+            if (binding.SnapshotCursor >= 0 && state.Reveal >= 1f)
             {
-                state.Chunk = (byte)binding.SnapshotCursor++;
-                BroadcastWorldPacket(RatTrapdoorWire.Build(state, ProtocolRevision));
+                if (!dirty || !changed[0])
+                {
+                    state.Chunk = 0;
+                    BroadcastWorldPacket(RatTrapdoorWire.Build(state, ProtocolRevision));
+                }
+                binding.SnapshotCursor = -1;
+                binding.SnapshotAt = Time.unscaledTime + 3f;
+                return;
+            }
+            for (int sent = 0; sent < 2 && binding.SnapshotCursor >= 0;)
+            {
+                int chunk = binding.SnapshotCursor++;
+                if (!dirty || !changed[chunk])
+                {
+                    state.Chunk = (byte)chunk;
+                    BroadcastWorldPacket(RatTrapdoorWire.Build(state, ProtocolRevision));
+                    sent++;
+                }
                 if (binding.SnapshotCursor == RatTrapdoorWire.Chunks)
                 {
                     binding.SnapshotCursor = -1;
@@ -132,6 +149,8 @@ namespace EtgMultiplayer
         {
             ResourcefulRatMinesHiddenTrapdoor door = binding.Door;
             RatTrapdoorMessage state = mirror.State;
+            if (state == null) return;
+            if (!mirror.MaskChanged && binding.AppliedSequence == state.Sequence) return;
             if (mirror.MaskChanged)
             {
                 Color[] colors = (Color[])RatBlendColors.GetValue(door);
@@ -163,6 +182,7 @@ namespace EtgMultiplayer
                 try { door.Open(); }
                 finally { ratTrapdoorReplay = null; }
             }
+            binding.AppliedSequence = state.Sequence;
         }
 
         private void ClearRatTrapdoors()
