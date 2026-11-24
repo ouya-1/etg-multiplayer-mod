@@ -52,7 +52,8 @@ namespace EtgMultiplayer
         // 一具 Meduzi 的待重放命令队列上限。命令是 10 Hz 级的离散事件（动作结束/朝向/覆盖），
         // 正常路径下复制体在几十毫秒内就位、队列随即清空；复制体长时间不出现时（配额拒绝、
         // 换层途中）原来会按每次事件无限追加，且只在 `DropMeduziRoot` 才清 ⇒ 与 0x1D 的
-        // `EnemyChildAnimationPendingMax` 同一类无界增长。满时丢最旧的一条，保住最近的终态。
+        // `EnemyChildAnimationPendingMax` 同一类无界增长。满时优先丢最旧的非 BodyEnd，
+        // 避免动作终止命令被挤掉导致旧动作残留；全为 BodyEnd 时才丢最旧。
         private const int MeduziPendingBodyMax = 32;
         private readonly HashSet<int> meduziBodyErrors = new HashSet<int>();
 
@@ -298,7 +299,15 @@ namespace EtgMultiplayer
                 || !TryGetBossChildrenActor(id, out actor) || actor == null || actor.EnemyGuid != MeduziMuzzleGuid)
             {
                 if (pending == null) meduziPendingBody[id] = pending = new List<MeduziBodyCommand>();
-                if (pending.Count >= MeduziPendingBodyMax) pending.RemoveAt(0);
+                if (pending.Count >= MeduziPendingBodyMax)
+                {
+                    int drop = 0;
+                    for (int i = 0; i < pending.Count; i++)
+                    {
+                        if (pending[i].kind != MeduziPresentationWire.BodyEnd) { drop = i; break; }
+                    }
+                    pending.RemoveAt(drop);
+                }
                 pending.Add(new MeduziBodyCommand { kind = kind, flags = flags, value = value, key = key });
                 return;
             }

@@ -76,6 +76,7 @@ namespace EtgMultiplayer
         private void HandleMeduziEvent(byte[] packet) { }
         private void ClearMeduziProjectileVisuals() { }
         private void ClearMeduziAnimations() { }
+        private void ApplyMeduziBodyCommand(int id, AIActor actor, int kind, int flags, float value, uint key) { }
 
         private static int checks, failures;
         private static void Check(bool condition, string name)
@@ -210,6 +211,67 @@ namespace EtgMultiplayer
             plugin.TickMeduziVisuals();
             plugin.CheckVisual(7, true, "new world low sequence");
         }
+        private static void BodyPendingPreservesBodyEnd()
+        {
+            EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+            plugin.HandleMeduziBodyAnimation(7, MeduziPresentationWire.BodyEnd, 0, 0f, 100u);
+            for (uint key = 1u; key <= 31u; key++)
+                plugin.HandleMeduziBodyAnimation(7, MeduziPresentationWire.BodyFinished, 0, 0f, key);
+            List<MeduziBodyCommand> pending = plugin.meduziPendingBody[7];
+            Check(pending.Count == MeduziPendingBodyMax, "body pending filled to max");
+            plugin.HandleMeduziBodyAnimation(7, MeduziPresentationWire.BodyFinished, 0, 0f, 32u);
+            Check(pending.Count == MeduziPendingBodyMax, "body pending bounded after overflow");
+            Check(pending[0].kind == MeduziPresentationWire.BodyEnd && pending[0].key == 100u,
+                "oldest BodyEnd retained when queue overflows");
+            Check(pending[1].kind == MeduziPresentationWire.BodyFinished && pending[1].key == 2u,
+                "oldest non-BodyEnd dropped on overflow");
+            Check(pending[pending.Count - 1].kind == MeduziPresentationWire.BodyFinished
+                && pending[pending.Count - 1].key == 32u,
+                "new command appended after eviction");
+            bool droppedPresent = false;
+            bool bodyEndPresent = false;
+            for (int i = 0; i < pending.Count; i++)
+            {
+                if (pending[i].kind == MeduziPresentationWire.BodyFinished && pending[i].key == 1u) droppedPresent = true;
+                if (pending[i].kind == MeduziPresentationWire.BodyEnd && pending[i].key == 100u) bodyEndPresent = true;
+            }
+            Check(!droppedPresent && bodyEndPresent, "evicted slot is non-BodyEnd and BodyEnd remains");
+
+            plugin.HandleMeduziBodyAnimation(8, MeduziPresentationWire.BodyFacing, 1, 90f, 0u);
+            plugin.HandleMeduziBodyAnimation(8, MeduziPresentationWire.BodyEnd, 0, 0f, 200u);
+            for (uint key = 10u; key < 40u; key++)
+                plugin.HandleMeduziBodyAnimation(8, MeduziPresentationWire.BodyCancelled, 0, 0f, key);
+            List<MeduziBodyCommand> mid = plugin.meduziPendingBody[8];
+            plugin.HandleMeduziBodyAnimation(8, MeduziPresentationWire.BodyFinished, 0, 0f, 40u);
+            plugin.HandleMeduziBodyAnimation(8, MeduziPresentationWire.BodyFinished, 0, 0f, 41u);
+            Check(mid.Count == MeduziPendingBodyMax, "mid BodyEnd queue bounded");
+            Check(mid[0].kind == MeduziPresentationWire.BodyEnd && mid[0].key == 200u,
+                "BodyEnd survives after preceding non-BodyEnd evicted");
+            Check(mid[1].kind == MeduziPresentationWire.BodyCancelled && mid[1].key == 11u,
+                "subsequent overflow skips BodyEnd and drops next non-BodyEnd");
+            Check(mid[mid.Count - 1].kind == MeduziPresentationWire.BodyFinished && mid[mid.Count - 1].key == 41u,
+                "latest command appended in mid BodyEnd case");
+        }
+        private static void BodyPendingAllBodyEndDropsOldest()
+        {
+            EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+            for (uint key = 1u; key <= 32u; key++)
+                plugin.HandleMeduziBodyAnimation(9, MeduziPresentationWire.BodyEnd, 0, 0f, key);
+            List<MeduziBodyCommand> pending = plugin.meduziPendingBody[9];
+            Check(pending.Count == MeduziPendingBodyMax, "all BodyEnd queue filled to max");
+            plugin.HandleMeduziBodyAnimation(9, MeduziPresentationWire.BodyEnd, 0, 0f, 33u);
+            Check(pending.Count == MeduziPendingBodyMax, "all BodyEnd queue bounded after BodyEnd push");
+            Check(pending[0].kind == MeduziPresentationWire.BodyEnd && pending[0].key == 2u,
+                "all BodyEnd drops oldest BodyEnd");
+            Check(pending[pending.Count - 1].kind == MeduziPresentationWire.BodyEnd && pending[pending.Count - 1].key == 33u,
+                "all BodyEnd appends newest BodyEnd");
+            plugin.HandleMeduziBodyAnimation(9, MeduziPresentationWire.BodyFinished, 0, 0f, 34u);
+            Check(pending.Count == MeduziPendingBodyMax, "all BodyEnd queue bounded after non-BodyEnd push");
+            Check(pending[0].kind == MeduziPresentationWire.BodyEnd && pending[0].key == 3u,
+                "all BodyEnd falls back to oldest when pushing non-BodyEnd");
+            Check(pending[pending.Count - 1].kind == MeduziPresentationWire.BodyFinished && pending[pending.Count - 1].key == 34u,
+                "non-BodyEnd appended after all-BodyEnd fallback eviction");
+        }
         public static int Main()
         {
             LiveSupersedesPending(true, 10, 11);
@@ -219,6 +281,8 @@ namespace EtgMultiplayer
             DifferentEntities();
             InvalidStateDoesNotConsume();
             PendingExpiryAndReset();
+            BodyPendingPreservesBodyEnd();
+            BodyPendingAllBodyEndDropsOldest();
             Console.WriteLine("Meduzi visual pending: " + checks + " checks, " + failures + " failures");
             return failures == 0 ? 0 : 1;
         }
