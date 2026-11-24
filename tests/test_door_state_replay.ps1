@@ -39,7 +39,8 @@ foreach ($signature in @('private bool DoorLockSceneReady(', 'private bool TryAp
     'private void DrainDoorStates(', 'private void ClearDoorLockState(',
     'private void HandleDoorLockRequest(', 'private void ApplyDoorLockRequest(',
     'private void CollectDoorSnapshotTargets(', 'private void PublishSnapshotFor(',
-    'private bool TryRefundRatKey(')) {
+    'private bool TryRefundRatKey(', 'private byte RatRejectRefundFlags(',
+    'private bool TryRelockRatDoor(')) {
     if ($source.Contains($signature)) { $methods += Method $signature }
 }
 $template = [IO.File]::ReadAllText((Join-Path $out 'DoorStateReplayTests.cs'))
@@ -88,7 +89,7 @@ try {
             @('queue-limit', 'pendingDoorStates.Count >= DoorLockQueueLimit', 'false', 'queue cap does not consume rejected revision'),
             @('drain-budget', 'Math.Min(DoorLockAppliesPerFrame, doorStateOrder.Count)', 'doorStateOrder.Count', 'drain native work bounded per frame'),
             @('request-wait', 'if (pendingDoorStates.ContainsKey(pending.id)) continue;', '', 'accepted state suppresses request timeout fallback'),
-            @('rat-locked-ignore', '&& DoorLockWire.IsRatLockMode(lockMode)) return;', '&& false) return;', 'rat lock ignores authoritative LOCKED without relocking mode=1'),
+            @('rat-locked-ignore', 'if (state == DoorLockWire.StateLocked', 'if (false', 'rat lock ignores authoritative LOCKED without relocking mode=1'),
             @('rat-snapshot-locked-skip', '&& state == DoorLockWire.StateLocked) return;', '&& false) return;', 'snapshot skips LOCKED for rat lock mode=1'),
             @('validate-state-gate', 'if (!DoorLockWire.ValidateState(packet))', 'if (false)', 'ValidateState gate drops illegal unlockedBy=4 without mutating state'),
             @('rat-refund-host-flag', '? DoorLockWire.StateFlagRefund : (byte)0;', '? (byte)0 : (byte)0;', 'rat_refund_host_marks_late_client_want_unlocked mode=1'),
@@ -96,7 +97,10 @@ try {
             @('rat-refund-acquire-passive', 'player.AcquirePassiveItem(keyItem);', '', 'rat_refund_special_key_item_via_acquire_passive'),
             @('rat-refund-picked-up', 'PassiveItemPickedUp.SetValue(keyItem, true);', '', 'rat_refund_special_key_item_sets_picked_up_before_acquire'),
             @('rat-refund-ledger-dedup', 'known == DoorLockLedgerRefund', 'false', 'rat_refund_ledger_dedup_resends_flag_and_refunds_once mode=1'),
-            @('rat-refund-clear', 'ratRefundPendingById.Clear();', '', 'rat_refund_world_clear_drops_pending_refund')
+            @('rat-refund-clear', 'ratRefundPendingById.Clear();', '', 'rat_refund_world_clear_drops_pending_refund'),
+            @('rat-reject-relock', 'TryRelockRatDoor(id, doorClass, lockMode, new Vector2(x, y), txn, revision);', '', 'rat_reject_out_of_range_relocks_and_refunds mode=1'),
+            @('rat-reject-refund-ledger', 'if (ledger != null) ledger.Update(txn, DoorLockLedgerRejected);', '', 'rat_reject_lookup_miss_ledger_dedup_resends_refund mode=1'),
+            @('rat-reject-timeout-relock', 'TryRelockRatDoor(pending.id, pending.doorClass, pending.lockMode, pending.position,', 'if (false) TryRelockRatDoor(pending.id, pending.doorClass, pending.lockMode, pending.position,', 'rat_reject_timeout_after_epoch_floor_drop_relocks mode=1')
         )
         foreach ($case in $cases) {
             if (!$harness.Contains($case[1])) { throw "Missing mutation target: $($case[0])" }

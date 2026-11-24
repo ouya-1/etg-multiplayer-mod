@@ -52,6 +52,7 @@ namespace EtgMultiplayer
         private const int DoorLockIndexLimit = 64;
         private const int RatLairKeyItemId = 727; // GlobalItemIds.RatKey (SpecialKeyItem / RESOURCEFUL_RAT_LAIR)
         private const byte DoorLockLedgerRefund = 3;
+        private const byte DoorLockLedgerRejected = 4;
         private static readonly FieldInfo PassiveItemPickedUp = typeof(PassiveItem).GetField(
             "m_pickedUp", BindingFlags.Instance | BindingFlags.NonPublic);
 
@@ -434,6 +435,15 @@ namespace EtgMultiplayer
                             + " -> falling back to the local unlock (opener pays)");
                         ApplyLocalDoorFallback(pending);
                     }
+                    else if (pending.want == DoorLockWire.WantUnlocked
+                        && pending.doorClass == DoorLockWire.ClassInteractableLock
+                        && DoorLockWire.IsRatLockMode(pending.lockMode))
+                    {
+                        DoorLog("expired", "DOOR: rat lock request expired key=" + pending.id + " txn=" + pending.txn
+                            + " -> relocking locally");
+                        TryRelockRatDoor(pending.id, pending.doorClass, pending.lockMode, pending.position,
+                            pending.txn, 0);
+                    }
                     else
                     {
                         DoorLog("expired", "DOOR: state request expired key=" + pending.id + " want="
@@ -506,15 +516,17 @@ namespace EtgMultiplayer
                 {
                     doorLockDuplicates++;
                     // 重发的请求：把**当前**权威状态再回一条给这个请求者（那正是它的重发在等的东西）。
-                    // 仅对先前已判定为鼠锁白付退款的事务补带 StateFlagRefund，避免首开者或被拒请求的重发
-                    // 误触退款，同时让丢包的退款单播可随重发补发。
+                    // 仅对先前已判定为鼠锁白付退款（门已开）或鼠锁被拒退款（门仍锁）的事务补带 StateFlagRefund，
+                    // 避免首开者或状态已转开后的被拒请求重发误触退款，同时让丢包的退款单播可随重发补发。
                     byte doorState;
-                    byte flags = known == DoorLockLedgerRefund
-                        && want == DoorLockWire.WantUnlocked
+                    bool hasDoorState = doorStateById.TryGetValue(id, out doorState);
+                    bool ratWantUnlocked = want == DoorLockWire.WantUnlocked
                         && doorClass == DoorLockWire.ClassInteractableLock
-                        && DoorLockWire.IsRatLockMode(lockMode)
-                        && doorStateById.TryGetValue(id, out doorState)
-                        && doorState == DoorLockWire.StateUnlocked
+                        && DoorLockWire.IsRatLockMode(lockMode);
+                    byte flags = ratWantUnlocked
+                        && ((known == DoorLockLedgerRefund && hasDoorState && doorState == DoorLockWire.StateUnlocked)
+                            || (known == DoorLockLedgerRejected
+                                && (!hasDoorState || doorState == DoorLockWire.StateLocked)))
                         ? DoorLockWire.StateFlagRefund : (byte)0;
                     SendDoorStateTo(connection.handle, doorClass, lockMode, id, position, txn, flags);
                     return;
@@ -524,7 +536,8 @@ namespace EtgMultiplayer
             if (pendingDoorApplies.Count >= DoorLockQueueLimit)
             {
                 doorLockQueueDrops++;
-                SendDoorStateTo(connection.handle, doorClass, lockMode, id, position, txn);
+                byte rejectFlags = RatRejectRefundFlags(want, doorClass, lockMode, id, txn, ledger);
+                SendDoorStateTo(connection.handle, doorClass, lockMode, id, position, txn, rejectFlags);
                 return;
             }
             PendingDoorLockApply pending = new PendingDoorLockApply();
@@ -568,8 +581,10 @@ namespace EtgMultiplayer
             if (!TryResolveDoorObject(pending.doorClass, pending.lockMode, pending.id, pending.position, out target))
             {
                 doorLockLookupMisses++;
+                byte rejectFlags = RatRejectRefundFlags(pending.want, pending.doorClass, pending.lockMode,
+                    pending.id, pending.txn, pending.ledger);
                 SendDoorStateTo(pending.source, pending.doorClass, pending.lockMode, pending.id, pending.position,
-                    pending.txn);
+                    pending.txn, rejectFlags);
                 return;
             }
             // 请求者必须真的在门旁（与翻桌请求同一口径：主机没有远端玩家的碰撞体，只能查距离）。
@@ -579,8 +594,10 @@ namespace EtgMultiplayer
                 doorLockRejects++;
                 DoorLog("range", "DOOR: request refused, requester slot=" + pending.slot + " has no position key="
                     + pending.id);
+                byte rejectFlags = RatRejectRefundFlags(pending.want, pending.doorClass, pending.lockMode,
+                    pending.id, pending.txn, pending.ledger);
                 SendDoorStateTo(pending.source, pending.doorClass, pending.lockMode, pending.id, pending.position,
-                    pending.txn);
+                    pending.txn, rejectFlags);
                 return;
             }
             Vector2 centre = DoorCentre(target, pending.position);
@@ -589,8 +606,10 @@ namespace EtgMultiplayer
                 doorLockRejects++;
                 DoorLog("range", "DOOR: request refused, requester out of range key=" + pending.id + " slot="
                     + pending.slot + " d2=" + (requester - centre).sqrMagnitude);
+                byte rejectFlags = RatRejectRefundFlags(pending.want, pending.doorClass, pending.lockMode,
+                    pending.id, pending.txn, pending.ledger);
                 SendDoorStateTo(pending.source, pending.doorClass, pending.lockMode, pending.id, pending.position,
-                    pending.txn);
+                    pending.txn, rejectFlags);
                 return;
             }
             bool locked = DoorIsLocked(target);
@@ -688,10 +707,35 @@ namespace EtgMultiplayer
             float x, y;
             if (!DoorLockWire.ReadState(packet, out doorClass, out state, out id, out txn, out x, out y,
                 out unlockedBy, out lockMode, out revision, out flags)) return;
-            // 鼠锁原生单向不可回锁：忽略权威 LOCKED，避免回锁刚付款的客机、取消在途 WantUnlocked 或污染 revision。
+            // 鼠锁 LOCKED：txn == 0 为周期性快照，维持 #1495 忽略策略；txn != 0 且匹配本机在途
+            // WantUnlocked 请求时为主机明确拒绝，回锁并按退款标记退回钥匙，不污染 revision。
             if (state == DoorLockWire.StateLocked
                 && doorClass == DoorLockWire.ClassInteractableLock
-                && DoorLockWire.IsRatLockMode(lockMode)) return;
+                && DoorLockWire.IsRatLockMode(lockMode))
+            {
+                if (txn == 0u) return;
+                PendingDoorLockRequest matchedPending;
+                if (pendingDoorRequestsByTxn.TryGetValue(txn, out matchedPending)
+                    && matchedPending.id == id && matchedPending.want == DoorLockWire.WantUnlocked)
+                {
+                    if ((flags & DoorLockWire.StateFlagRefund) != 0)
+                        TryRefundRatKey(id, txn, lockMode);
+                    else
+                    {
+                        pendingDoorRequests.Remove(matchedPending);
+                        pendingDoorRequestsByTxn.Remove(txn);
+                        ratRefundPendingById.Remove(id);
+                    }
+                    doorLockStatesReceived++;
+                    byte currentState;
+                    if (!doorStateById.TryGetValue(id, out currentState) || currentState == DoorLockWire.StateLocked)
+                        TryRelockRatDoor(id, doorClass, lockMode, new Vector2(x, y), txn, revision);
+                    return;
+                }
+                if ((flags & DoorLockWire.StateFlagRefund) != 0)
+                    TryRefundRatKey(id, txn, lockMode);
+                return;
+            }
             // 白付退款：即使本端已先收到开门广播（revision 已等于或高于此包），针对本机在途 WantUnlocked
             // 的单播退款标记仍须消费一次并退款。
             if (state == DoorLockWire.StateUnlocked
@@ -955,6 +999,48 @@ namespace EtgMultiplayer
             return true;
         }
 
+        private byte RatRejectRefundFlags(byte want, byte doorClass, byte lockMode, int id, uint txn,
+            EnvironmentTransactionLedger ledger)
+        {
+            if (want != DoorLockWire.WantUnlocked || doorClass != DoorLockWire.ClassInteractableLock
+                || !DoorLockWire.IsRatLockMode(lockMode)) return 0;
+            byte knownState;
+            if (doorStateById.TryGetValue(id, out knownState) && knownState != DoorLockWire.StateLocked)
+                return 0;
+            if (ledger != null) ledger.Update(txn, DoorLockLedgerRejected);
+            return DoorLockWire.StateFlagRefund;
+        }
+
+        private bool TryRelockRatDoor(int id, byte doorClass, byte lockMode, Vector2 position, uint txn,
+            byte revision)
+        {
+            if (!DoorLockSceneReady()) return false;
+            object target;
+            if (!TryResolveDoorObject(doorClass, lockMode, id, position, out target))
+            {
+                doorLockLookupMisses++;
+                return false;
+            }
+            applyingDoorState = true;
+            try
+            {
+                if (!DoorIsLocked(target) || DoorIsBusted(target))
+                {
+                    RelockDoor(target);
+                    doorLockRelocks++;
+                    DoorLog("relock", "DOOR: relock rat lock by authority key=" + id + " txn=" + txn
+                        + " lockMode=" + lockMode + " rev=" + revision);
+                }
+            }
+            catch (Exception error)
+            {
+                DoorLog("state-failed", "Door rat relock failed: " + error.Message);
+                return false;
+            }
+            finally { applyingDoorState = false; }
+            return true;
+        }
+
         // ------------------------------------------------------------------
         // 权威快照（换层 + 迟到加入的收敛）
         // ------------------------------------------------------------------
@@ -1173,6 +1259,15 @@ namespace EtgMultiplayer
             {
                 interactableLock.IsBusted = false;
                 interactableLock.IsLocked = true;
+                // 原生 Interact/ForceUnlock 会 PlayAndDisableObject(UnlockAnimName)，动画结束后会失活对象；
+                // 恢复激活状态并用原生 StopAndResetFrameToDefault() 回到默认锁帧，避免残余回调再次失活。
+                if (interactableLock.gameObject != null && !interactableLock.gameObject.activeSelf)
+                    interactableLock.gameObject.SetActive(true);
+                if (interactableLock.spriteAnimator != null)
+                {
+                    interactableLock.spriteAnimator.AnimationCompleted = null;
+                    interactableLock.spriteAnimator.StopAndResetFrameToDefault();
+                }
             }
         }
 

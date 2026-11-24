@@ -163,7 +163,9 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, DoorModel> targets = new Dictionary<int, DoorModel>();
         private int LocalDoorSlot { get { return IsClient ? mySlot : 0; } }
         private bool IsHostOrClientLoading() { return !sceneReady; }
-        private bool TryCoopPosition(int slot, out Vector2 position) { position = new Vector2(12f, 14f); return true; }
+        private bool hasCoopPosition = true;
+        private Vector2 coopPosition = new Vector2(12f, 14f);
+        private bool TryCoopPosition(int slot, out Vector2 position) { position = coopPosition; return hasCoopPosition; }
         private Vector2 DoorCentre(object target, Vector2 fallback) { return fallback; }
         private void PublishDoorState(byte doorClass, byte lockMode, byte state, int id, Vector2 position,
             byte unlockedBy, uint txn, int actorSlot)
@@ -267,10 +269,13 @@ namespace EtgMultiplayer
         private void Receive(int id, byte revision, byte state, byte opener)
         { Receive(Packet(id, revision, state, opener)); }
         private void Request(int id, byte want) { Request(id, want, 91u); }
-        private void Request(int id, byte want, uint txn)
+        private void Request(int id, byte want, uint txn) { Request(id, want, txn, 0, 0); }
+        private void Request(int id, byte want, uint txn, byte doorClass, byte lockMode)
         {
             PendingDoorLockRequest request = new PendingDoorLockRequest();
             request.id = id; request.txn = txn; request.want = want;
+            request.doorClass = doorClass; request.lockMode = lockMode;
+            request.position = new Vector2(12f, 14f);
             request.firstSentAt = Time.unscaledTime;
             pendingDoorRequests.Add(request); pendingDoorRequestsByTxn[request.txn] = request;
         }
@@ -428,6 +433,7 @@ namespace EtgMultiplayer
             RatLockWireAndReplayTests();
             ValidateStateGateAndNoUnlockerRegressionTests();
             RatLockRefundTests();
+            RatLockRejectRelockTests();
         }
 
         private static void RatLockWireAndReplayTests()
@@ -1048,6 +1054,260 @@ namespace EtgMultiplayer
                     && DoorLockWire.ValidateState(host.lastDirectState)
                     && host.lastDirectState[DoorLockWire.StateFlagsOffset] == 0,
                     "rat_refund_ledger_dedup_refused_request_no_flag");
+            }
+        }
+
+        private static void RatLockRejectRelockTests()
+        {
+            byte dc, st, ub, lm, rev, fl;
+            int did;
+            uint rtxn;
+            float rx, ry;
+
+            // 1. Out-of-range rejection on host -> client relocks, refunds key once, clears pending,
+            //    does not poison revision, and accepts a later in-range unlock at rev=1.
+            foreach (byte ratMode in new byte[] { DoorLockWire.LockModeResourcefulRat, DoorLockWire.LockModeRatReward })
+            {
+                EtgMultiplayerPlugin host = Fresh();
+                host.IsClient = false;
+                host.coopPosition = new Vector2(100f, 100f);
+                InteractableLock hostLock = new InteractableLock { id = 55, lockMode = (InteractableLock.InteractableLockMode)ratMode, locked = true };
+                host.targets[55] = hostLock;
+                Peer peerA = new Peer { assignedSlot = 1 };
+
+                byte[] reqFar = DoorLockWire.BuildRequest(201u, 1, DoorLockWire.ClassInteractableLock, 55, 12f, 14f, ratMode);
+                reqFar[DoorLockWire.WantOffset] = DoorLockWire.WantUnlocked;
+                host.HandleDoorLockRequest(reqFar, peerA);
+                PendingDoorLockApply applyFar = host.pendingDoorApplies[0];
+                host.pendingDoorApplies.RemoveAt(0);
+                host.ApplyDoorLockRequest(applyFar);
+                Check(hostLock.locked && host.doorLockRejects == 1 && host.lastDirectState != null
+                    && DoorLockWire.ValidateState(host.lastDirectState)
+                    && DoorLockWire.ReadState(host.lastDirectState, out dc, out st, out did, out rtxn, out rx, out ry,
+                        out ub, out lm, out rev, out fl)
+                    && st == DoorLockWire.StateLocked && did == 55 && rtxn == 201u
+                    && fl == DoorLockWire.StateFlagRefund,
+                    "rat_reject_out_of_range_host_sends_locked_refund mode=" + ratMode);
+
+                EtgMultiplayerPlugin clientA = Fresh();
+                clientA.mySlot = 1;
+                GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys = 1;
+                InteractableLock clientLock = new InteractableLock { id = 55, lockMode = (InteractableLock.InteractableLockMode)ratMode, locked = false };
+                clientA.targets[55] = clientLock;
+                clientA.Request(55, DoorLockWire.WantUnlocked, 201u, DoorLockWire.ClassInteractableLock, ratMode);
+                clientA.Receive(host.lastDirectState);
+                bool refunded = ratMode == DoorLockWire.LockModeRatReward
+                    ? GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys == 2
+                    : (GameManager.Instance.PrimaryPlayer.passiveItems.Count == 1
+                        && GameManager.Instance.PrimaryPlayer.acquirePassiveCalls == 1
+                        && GameManager.Instance.PrimaryPlayer.passiveItems[0].PickedUp
+                        && GameManager.Instance.PrimaryPlayer.lastAcquiredPickedUp);
+                Check(clientLock.locked && clientA.doorLockRelocks == 1 && clientA.writes == 1
+                    && clientA.pendingDoorRequests.Count == 0 && clientA.pendingDoorRequestsByTxn.Count == 0
+                    && !clientA.doorRevisionById.ContainsKey(55)
+                    && refunded && clientA.doorLockRatRefunds == 1,
+                    "rat_reject_out_of_range_relocks_and_refunds mode=" + ratMode);
+
+                // Duplicate rejection packet is ignored (no second relock or second refund).
+                clientA.Receive(host.lastDirectState);
+                Check(clientA.doorLockRelocks == 1 && clientA.writes == 1 && clientA.doorLockRatRefunds == 1
+                    && (ratMode == DoorLockWire.LockModeRatReward
+                        ? GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys == 2
+                        : GameManager.Instance.PrimaryPlayer.passiveItems.Count == 1),
+                    "rat_reject_out_of_range_duplicate_ignored mode=" + ratMode);
+
+                // Client moves into range and retries with new txn -> host unlocks at rev=1, client admits cleanly.
+                host.coopPosition = new Vector2(12f, 14f);
+                byte[] reqNear = DoorLockWire.BuildRequest(202u, 1, DoorLockWire.ClassInteractableLock, 55, 12f, 14f, ratMode);
+                reqNear[DoorLockWire.WantOffset] = DoorLockWire.WantUnlocked;
+                host.HandleDoorLockRequest(reqNear, peerA);
+                PendingDoorLockApply applyNear = host.pendingDoorApplies[0];
+                host.pendingDoorApplies.RemoveAt(0);
+                host.ApplyDoorLockRequest(applyNear);
+                Check(!hostLock.locked && host.lastPublishedState != null,
+                    "rat_reject_retry_in_range_host_unlocks mode=" + ratMode);
+
+                clientLock.locked = false;
+                clientA.Request(55, DoorLockWire.WantUnlocked, 202u, DoorLockWire.ClassInteractableLock, ratMode);
+                clientA.Receive(host.lastPublishedState);
+                Check(!clientLock.locked && clientA.pendingDoorRequests.Count == 0
+                    && clientA.doorStateById[55] == DoorLockWire.StateUnlocked
+                    && clientA.doorRevisionById[55] == 1
+                    && clientA.doorLockRatRefunds == 1,
+                    "rat_reject_follow_up_unlock_rev1_admitted mode=" + ratMode);
+            }
+
+            // 2. Lookup miss rejection on host -> client relocks and refunds; ledger dedup retry resends refund while still locked.
+            foreach (byte ratMode in new byte[] { DoorLockWire.LockModeResourcefulRat, DoorLockWire.LockModeRatReward })
+            {
+                EtgMultiplayerPlugin host = Fresh();
+                host.IsClient = false;
+                Peer peerA = new Peer { assignedSlot = 1 };
+                byte[] reqMiss = DoorLockWire.BuildRequest(203u, 1, DoorLockWire.ClassInteractableLock, 58, 12f, 14f, ratMode);
+                reqMiss[DoorLockWire.WantOffset] = DoorLockWire.WantUnlocked;
+                host.HandleDoorLockRequest(reqMiss, peerA);
+                PendingDoorLockApply applyMiss = host.pendingDoorApplies[0];
+                host.pendingDoorApplies.RemoveAt(0);
+                host.ApplyDoorLockRequest(applyMiss);
+                Check(host.doorLockLookupMisses == 1 && host.lastDirectState != null
+                    && DoorLockWire.ValidateState(host.lastDirectState)
+                    && DoorLockWire.ReadState(host.lastDirectState, out dc, out st, out did, out rtxn, out rx, out ry,
+                        out ub, out lm, out rev, out fl)
+                    && st == DoorLockWire.StateLocked && did == 58 && rtxn == 203u
+                    && fl == DoorLockWire.StateFlagRefund,
+                    "rat_reject_lookup_miss_host_sends_locked_refund mode=" + ratMode);
+
+                // Initial rejection lost -> client retries and host ledger dedup resends StateLocked + StateFlagRefund.
+                host.lastDirectState = null;
+                host.HandleDoorLockRequest(reqMiss, peerA);
+                Check(host.lastDirectState != null
+                    && DoorLockWire.ValidateState(host.lastDirectState)
+                    && host.lastDirectState[DoorLockWire.StateOffset] == DoorLockWire.StateLocked
+                    && host.lastDirectState[DoorLockWire.StateFlagsOffset] == DoorLockWire.StateFlagRefund,
+                    "rat_reject_lookup_miss_ledger_dedup_resends_refund mode=" + ratMode);
+
+                EtgMultiplayerPlugin clientA = Fresh();
+                clientA.mySlot = 1;
+                GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys = 1;
+                InteractableLock clientLock = new InteractableLock { id = 58, lockMode = (InteractableLock.InteractableLockMode)ratMode, locked = false };
+                clientA.targets[58] = clientLock;
+                clientA.Request(58, DoorLockWire.WantUnlocked, 203u, DoorLockWire.ClassInteractableLock, ratMode);
+                clientA.Receive(host.lastDirectState);
+                bool refunded = ratMode == DoorLockWire.LockModeRatReward
+                    ? GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys == 2
+                    : (GameManager.Instance.PrimaryPlayer.passiveItems.Count == 1
+                        && GameManager.Instance.PrimaryPlayer.acquirePassiveCalls == 1);
+                Check(clientLock.locked && clientA.doorLockRelocks == 1 && clientA.pendingDoorRequests.Count == 0
+                    && refunded && clientA.doorLockRatRefunds == 1,
+                    "rat_reject_lookup_miss_relocks_and_refunds mode=" + ratMode);
+            }
+
+            // 3. Missing requester position rejection on host -> client relocks and refunds.
+            foreach (byte ratMode in new byte[] { DoorLockWire.LockModeResourcefulRat, DoorLockWire.LockModeRatReward })
+            {
+                EtgMultiplayerPlugin host = Fresh();
+                host.IsClient = false;
+                host.hasCoopPosition = false;
+                host.targets[57] = new InteractableLock { id = 57, lockMode = (InteractableLock.InteractableLockMode)ratMode, locked = true };
+                Peer peerA = new Peer { assignedSlot = 1 };
+                byte[] reqNoPos = DoorLockWire.BuildRequest(204u, 1, DoorLockWire.ClassInteractableLock, 57, 12f, 14f, ratMode);
+                reqNoPos[DoorLockWire.WantOffset] = DoorLockWire.WantUnlocked;
+                host.HandleDoorLockRequest(reqNoPos, peerA);
+                PendingDoorLockApply applyNoPos = host.pendingDoorApplies[0];
+                host.pendingDoorApplies.RemoveAt(0);
+                host.ApplyDoorLockRequest(applyNoPos);
+                Check(host.doorLockRejects == 1 && host.lastDirectState != null
+                    && host.lastDirectState[DoorLockWire.StateOffset] == DoorLockWire.StateLocked
+                    && host.lastDirectState[DoorLockWire.StateFlagsOffset] == DoorLockWire.StateFlagRefund,
+                    "rat_reject_no_coop_position_host_sends_locked_refund mode=" + ratMode);
+
+                EtgMultiplayerPlugin clientA = Fresh();
+                clientA.mySlot = 1;
+                GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys = 1;
+                InteractableLock clientLock = new InteractableLock { id = 57, lockMode = (InteractableLock.InteractableLockMode)ratMode, locked = false };
+                clientA.targets[57] = clientLock;
+                clientA.Request(57, DoorLockWire.WantUnlocked, 204u, DoorLockWire.ClassInteractableLock, ratMode);
+                clientA.Receive(host.lastDirectState);
+                Check(clientLock.locked && clientA.doorLockRelocks == 1 && clientA.doorLockRatRefunds == 1,
+                    "rat_reject_no_coop_position_relocks_and_refunds mode=" + ratMode);
+            }
+
+            // 4. Snapshot LOCKED (txn == 0) still ignored (#1495 regression protection) & foreign non-zero txn ignored.
+            foreach (byte ratMode in new byte[] { DoorLockWire.LockModeResourcefulRat, DoorLockWire.LockModeRatReward })
+            {
+                EtgMultiplayerPlugin clientA = Fresh();
+                clientA.mySlot = 1;
+                GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys = 1;
+                InteractableLock clientLock = new InteractableLock { id = 55, lockMode = (InteractableLock.InteractableLockMode)ratMode, locked = false };
+                clientA.targets[55] = clientLock;
+                clientA.Request(55, DoorLockWire.WantUnlocked, 205u, DoorLockWire.ClassInteractableLock, ratMode);
+
+                byte[] snapLocked = DoorLockWire.BuildState(DoorLockWire.ClassInteractableLock, DoorLockWire.StateLocked,
+                    55, 0u, 12f, 14f, DoorLockWire.NoUnlocker, ratMode, 1, DoorLockWire.StateFlagRefund);
+                clientA.Receive(snapLocked);
+                Check(!clientLock.locked && clientA.doorLockRelocks == 0 && clientA.doorLockRatRefunds == 0
+                    && clientA.pendingDoorRequests.Count == 1 && !clientA.doorRevisionById.ContainsKey(55),
+                    "rat_reject_snapshot_txn_zero_still_ignored mode=" + ratMode);
+
+                byte[] foreignReject = DoorLockWire.BuildState(DoorLockWire.ClassInteractableLock, DoorLockWire.StateLocked,
+                    55, 999u, 12f, 14f, DoorLockWire.NoUnlocker, ratMode, 1, DoorLockWire.StateFlagRefund);
+                clientA.Receive(foreignReject);
+                Check(!clientLock.locked && clientA.doorLockRelocks == 0 && clientA.doorLockRatRefunds == 0
+                    && clientA.pendingDoorRequests.Count == 1,
+                    "rat_reject_other_client_txn_ignored mode=" + ratMode);
+            }
+
+            // 5. Epoch/floor mismatch silently dropped on host -> client relocks on WantUnlocked timeout (without key refund);
+            //    NORMAL WantUnlocked (lockpick) does not relock on timeout.
+            foreach (byte ratMode in new byte[] { DoorLockWire.LockModeResourcefulRat, DoorLockWire.LockModeRatReward })
+            {
+                EtgMultiplayerPlugin host = Fresh();
+                host.IsClient = false;
+                host.targets[55] = new InteractableLock { id = 55, lockMode = (InteractableLock.InteractableLockMode)ratMode, locked = true };
+                host.ApplyDoorLockRequest(new PendingDoorLockApply
+                {
+                    txn = 207u, id = 55, doorClass = DoorLockWire.ClassInteractableLock, lockMode = ratMode,
+                    want = DoorLockWire.WantUnlocked, slot = 1, position = new Vector2(12f, 14f),
+                    source = new PeerHandle(), epoch = host.sessionEpoch, floor = host.hostFloorCounter - 1
+                });
+                Check(host.doorLockRejects == 1 && host.lastDirectState == null && host.lastPublishedState == null,
+                    "rat_reject_floor_mismatch_host_drops_silently mode=" + ratMode);
+
+                EtgMultiplayerPlugin clientA = Fresh();
+                clientA.mySlot = 1;
+                GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys = 1;
+                InteractableLock clientLock = new InteractableLock { id = 55, lockMode = (InteractableLock.InteractableLockMode)ratMode, locked = false };
+                clientA.targets[55] = clientLock;
+                clientA.Request(55, DoorLockWire.WantUnlocked, 207u, DoorLockWire.ClassInteractableLock, ratMode);
+                Time.unscaledTime += 6f;
+                clientA.Tick();
+                Check(clientLock.locked && clientA.doorLockRelocks == 1 && clientA.doorLockRequestExpired == 1
+                    && clientA.pendingDoorRequests.Count == 0 && clientA.doorLockRatRefunds == 0
+                    && GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys == 1
+                    && GameManager.Instance.PrimaryPlayer.passiveItems.Count == 0,
+                    "rat_reject_timeout_after_epoch_floor_drop_relocks mode=" + ratMode);
+            }
+            {
+                EtgMultiplayerPlugin normalClient = Fresh();
+                InteractableLock normalLock = new InteractableLock { id = 75, lockMode = InteractableLock.InteractableLockMode.NORMAL, locked = false };
+                normalClient.targets[75] = normalLock;
+                normalClient.Request(75, DoorLockWire.WantUnlocked, 208u, DoorLockWire.ClassInteractableLock, DoorLockWire.LockModeNormal);
+                Time.unscaledTime += 6f;
+                normalClient.Tick();
+                Check(!normalLock.locked && normalClient.doorLockRelocks == 0 && normalClient.doorLockRequestExpired == 1,
+                    "normal_want_unlocked_timeout_does_not_relock");
+            }
+
+            // 6. Out-of-order race: peer UNLOCKED broadcast arrives before delayed host rejection LOCKED ->
+            //    door stays unlocked, delayed rejection still refunds once via ratRefundPendingById.
+            foreach (byte ratMode in new byte[] { DoorLockWire.LockModeResourcefulRat, DoorLockWire.LockModeRatReward })
+            {
+                EtgMultiplayerPlugin clientA = Fresh();
+                clientA.mySlot = 1;
+                GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys = 1;
+                InteractableLock clientLock = new InteractableLock { id = 55, lockMode = (InteractableLock.InteractableLockMode)ratMode, locked = false };
+                clientA.targets[55] = clientLock;
+                clientA.Request(55, DoorLockWire.WantUnlocked, 209u, DoorLockWire.ClassInteractableLock, ratMode);
+
+                byte[] peerBroadcast = DoorLockWire.BuildState(DoorLockWire.ClassInteractableLock, DoorLockWire.StateUnlocked,
+                    55, 100u, 12f, 14f, DoorLockWire.NoUnlocker, ratMode, 1);
+                clientA.Receive(peerBroadcast);
+                Check(!clientLock.locked && clientA.doorStateById[55] == DoorLockWire.StateUnlocked
+                    && clientA.pendingDoorRequests.Count == 0 && clientA.doorLockRatRefunds == 0,
+                    "rat_reject_delayed_after_unlock_broadcast_first mode=" + ratMode);
+
+                byte[] delayedReject = DoorLockWire.BuildState(DoorLockWire.ClassInteractableLock, DoorLockWire.StateLocked,
+                    55, 209u, 12f, 14f, DoorLockWire.NoUnlocker, ratMode, 1, DoorLockWire.StateFlagRefund);
+                clientA.Receive(delayedReject);
+                bool refunded = ratMode == DoorLockWire.LockModeRatReward
+                    ? GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys == 2
+                    : GameManager.Instance.PrimaryPlayer.passiveItems.Count == 1;
+                Check(!clientLock.locked && clientA.doorLockRelocks == 0 && refunded && clientA.doorLockRatRefunds == 1,
+                    "rat_reject_delayed_locked_after_unlock_no_relock_still_refunds mode=" + ratMode);
+
+                clientA.Receive(delayedReject);
+                Check(!clientLock.locked && clientA.doorLockRelocks == 0 && clientA.doorLockRatRefunds == 1,
+                    "rat_reject_delayed_locked_duplicate_ignored mode=" + ratMode);
             }
         }
         public static int Main()
