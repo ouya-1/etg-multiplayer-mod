@@ -51,6 +51,9 @@ namespace EtgMultiplayer
         private const int DoorLockQueueLimit = 64;
         private const int DoorLockIndexLimit = 64;
         private const int RatLairKeyItemId = 727; // GlobalItemIds.RatKey (SpecialKeyItem / RESOURCEFUL_RAT_LAIR)
+        private const byte DoorLockLedgerRefund = 3;
+        private static readonly FieldInfo PassiveItemPickedUp = typeof(PassiveItem).GetField(
+            "m_pickedUp", BindingFlags.Instance | BindingFlags.NonPublic);
 
         // 客户端：未确认的请求（丢了就重发，直到权威状态或超时）。
         private sealed class PendingDoorLockRequest
@@ -102,6 +105,7 @@ namespace EtgMultiplayer
             public int slot;
             public Vector2 position;
             public PeerHandle source;
+            public EnvironmentTransactionLedger ledger;
             public uint epoch;
             public int floor;
             public float receivedAt;
@@ -502,7 +506,17 @@ namespace EtgMultiplayer
                 {
                     doorLockDuplicates++;
                     // 重发的请求：把**当前**权威状态再回一条给这个请求者（那正是它的重发在等的东西）。
-                    SendDoorStateTo(connection.handle, doorClass, lockMode, id, position, txn);
+                    // 仅对先前已判定为鼠锁白付退款的事务补带 StateFlagRefund，避免首开者或被拒请求的重发
+                    // 误触退款，同时让丢包的退款单播可随重发补发。
+                    byte doorState;
+                    byte flags = known == DoorLockLedgerRefund
+                        && want == DoorLockWire.WantUnlocked
+                        && doorClass == DoorLockWire.ClassInteractableLock
+                        && DoorLockWire.IsRatLockMode(lockMode)
+                        && doorStateById.TryGetValue(id, out doorState)
+                        && doorState == DoorLockWire.StateUnlocked
+                        ? DoorLockWire.StateFlagRefund : (byte)0;
+                    SendDoorStateTo(connection.handle, doorClass, lockMode, id, position, txn, flags);
                     return;
                 }
             }
@@ -522,6 +536,7 @@ namespace EtgMultiplayer
             pending.slot = slot;
             pending.position = position;
             pending.source = connection.handle;
+            pending.ledger = ledger;
             pending.epoch = sessionEpoch;
             pending.floor = hostFloorCounter;
             pending.receivedAt = Time.unscaledTime;
@@ -604,6 +619,8 @@ namespace EtgMultiplayer
                     && pending.doorClass == DoorLockWire.ClassInteractableLock
                     && DoorLockWire.IsRatLockMode(pending.lockMode)
                     ? DoorLockWire.StateFlagRefund : (byte)0;
+                if (flags != 0 && pending.ledger != null)
+                    pending.ledger.Update(pending.txn, DoorLockLedgerRefund);
                 byte knownState;
                 if (flags != 0 && (!doorStateById.TryGetValue(pending.id, out knownState)
                     || knownState == DoorLockWire.StateLocked))
@@ -923,6 +940,7 @@ namespace EtgMultiplayer
                     UnityEngine.Object.Destroy(instance);
                     return false;
                 }
+                PassiveItemPickedUp.SetValue(keyItem, true);
                 player.AcquirePassiveItem(keyItem);
                 if (GameUIRoot.Instance != null)
                 {

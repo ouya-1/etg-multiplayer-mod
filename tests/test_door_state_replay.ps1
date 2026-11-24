@@ -6,7 +6,8 @@ $out = Join-Path $root ('build/door-state-replay-' + (Get-Date -Format 'yyyyMMdd
 if (Test-Path -LiteralPath $out) { throw 'Preserving existing evidence' }
 $null = New-Item -ItemType Directory -Path $out
 foreach ($relative in @('src/EtgMultiplayerDoorLock.cs', 'src/EtgMultiplayerDoorLockWire.cs',
-    'src/EtgMultiplayerEnvironment.cs', 'tests/DoorStateReplayTests.cs', 'tests/test_door_state_replay.ps1')) {
+    'src/EtgMultiplayerTransactionLedger.cs', 'src/EtgMultiplayerEnvironment.cs',
+    'tests/DoorStateReplayTests.cs', 'tests/test_door_state_replay.ps1')) {
     $path = Join-Path $root $relative
     $snapshot = Join-Path $out ([IO.Path]::GetFileName($path))
     Copy-Item -LiteralPath $path -Destination $snapshot
@@ -36,8 +37,9 @@ $methods = @(
 ) | ForEach-Object { Method $_ }
 foreach ($signature in @('private bool DoorLockSceneReady(', 'private bool TryApplyDoorState(',
     'private void DrainDoorStates(', 'private void ClearDoorLockState(',
-    'private void ApplyDoorLockRequest(', 'private void CollectDoorSnapshotTargets(',
-    'private void PublishSnapshotFor(', 'private bool TryRefundRatKey(')) {
+    'private void HandleDoorLockRequest(', 'private void ApplyDoorLockRequest(',
+    'private void CollectDoorSnapshotTargets(', 'private void PublishSnapshotFor(',
+    'private bool TryRefundRatKey(')) {
     if ($source.Contains($signature)) { $methods += Method $signature }
 }
 $template = [IO.File]::ReadAllText((Join-Path $out 'DoorStateReplayTests.cs'))
@@ -47,7 +49,7 @@ function Invoke-Case([string]$Name, [string]$Code, [string]$ExpectedFailure = ''
     $cs = Join-Path $out ($Name + '.cs')
     $exe = Join-Path $out ($Name + '.exe')
     [IO.File]::WriteAllText($cs, $Code)
-    $compiler = @(& "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" -nologo -utf8output -langversion:5 "-out:$exe" $cs (Join-Path $out 'EtgMultiplayerDoorLockWire.cs'))
+    $compiler = @(& "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" -nologo -utf8output -langversion:5 "-out:$exe" $cs (Join-Path $out 'EtgMultiplayerDoorLockWire.cs') (Join-Path $out 'EtgMultiplayerTransactionLedger.cs'))
     $compiler | Set-Content -LiteralPath (Join-Path $out ($Name + '-compile.txt')) -Encoding utf8
     if ($LASTEXITCODE -ne 0) { throw "Compilation failed: $Name ($out)" }
     $lines = @(& $exe)
@@ -92,6 +94,8 @@ try {
             @('rat-refund-host-flag', '? DoorLockWire.StateFlagRefund : (byte)0;', '? (byte)0 : (byte)0;', 'rat_refund_host_marks_late_client_want_unlocked mode=1'),
             @('rat-refund-local-unlocker-guard', '&& unlockedBy != (byte)LocalDoorSlot', '&& true', 'rat_refund_skipped_when_unlocked_by_local_slot mode=1'),
             @('rat-refund-acquire-passive', 'player.AcquirePassiveItem(keyItem);', '', 'rat_refund_special_key_item_via_acquire_passive'),
+            @('rat-refund-picked-up', 'PassiveItemPickedUp.SetValue(keyItem, true);', '', 'rat_refund_special_key_item_sets_picked_up_before_acquire'),
+            @('rat-refund-ledger-dedup', 'known == DoorLockLedgerRefund', 'false', 'rat_refund_ledger_dedup_resends_flag_and_refunds_once mode=1'),
             @('rat-refund-clear', 'ratRefundPendingById.Clear();', '', 'rat_refund_world_clear_drops_pending_refund')
         )
         foreach ($case in $cases) {
