@@ -1,12 +1,35 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using UnityEngine;
 
 namespace UnityEngine
 {
+    internal class GameObject
+    {
+        public object component;
+        public T GetComponent<T>() where T : class { return component as T; }
+    }
     internal static class Object
     {
+        public static int instantiateCount, destroyCount;
         public static T[] FindObjectsOfType<T>() { return new T[0]; }
+        public static GameObject Instantiate(GameObject original)
+        {
+            instantiateCount++;
+            if (original == null) return null;
+            EtgMultiplayer.SpecialKeyItem template = original.component as EtgMultiplayer.SpecialKeyItem;
+            if (template == null) return new GameObject { component = original.component };
+            EtgMultiplayer.SpecialKeyItem clone = new EtgMultiplayer.SpecialKeyItem
+            {
+                PickupObjectId = template.PickupObjectId,
+                keyType = template.keyType
+            };
+            GameObject go = new GameObject { component = clone };
+            clone.gameObject = go;
+            return go;
+        }
+        public static void Destroy(object value) { destroyCount++; }
     }
 }
 
@@ -31,6 +54,12 @@ namespace EtgMultiplayer
         public static float Pow(float a, float b) { return (float)Math.Pow(a, b); }
     }
     internal class PeerHandle { }
+    internal class Peer
+    {
+        public int assignedSlot;
+        public PeerHandle handle = new PeerHandle();
+        public EnvironmentTransactionLedger environmentLedger = new EnvironmentTransactionLedger();
+    }
     internal class DoorModel { public int id = 1; public bool locked = true, busted; }
     internal class DungeonDoorController : DoorModel { public bool isLocked = true, lockIsBusted; }
     internal class InteractableLock : DoorModel
@@ -43,11 +72,51 @@ namespace EtgMultiplayer
         public static List<InteractableLock> AllLocks = new List<InteractableLock>();
     }
     internal class Consumables { public int KeyBullets = 5, ResourcefulRatKeys = 2; public bool InfiniteKeys; }
+    internal class PickupObject { public int PickupObjectId; public GameObject gameObject; }
+    internal class PassiveItem : PickupObject
+    {
+        protected bool m_pickedUp;
+        public bool PickedUp { get { return m_pickedUp; } }
+    }
+    internal class SpecialKeyItem : PassiveItem
+    {
+        public enum SpecialKeyType { RESOURCEFUL_RAT_LAIR }
+        public SpecialKeyType keyType;
+    }
+    internal static class PickupObjectDatabase
+    {
+        public static readonly Dictionary<int, PickupObject> Entries = new Dictionary<int, PickupObject>();
+        public static void ResetDefault()
+        {
+            Entries.Clear();
+            SpecialKeyItem ratKey = new SpecialKeyItem
+            {
+                PickupObjectId = 727,
+                keyType = SpecialKeyItem.SpecialKeyType.RESOURCEFUL_RAT_LAIR
+            };
+            ratKey.gameObject = new GameObject { component = ratKey };
+            Entries[727] = ratKey;
+        }
+        public static PickupObject GetById(int id)
+        {
+            PickupObject found;
+            return Entries.TryGetValue(id, out found) ? found : null;
+        }
+    }
     internal class PlayerController
     {
         public Consumables carriedConsumables = new Consumables();
+        public List<PassiveItem> passiveItems = new List<PassiveItem>();
+        public int acquirePassiveCalls;
+        public bool lastAcquiredPickedUp;
         public object specRigidbody = new object(), CurrentRoom = "room";
         public bool inputReady = true;
+        public void AcquirePassiveItem(PassiveItem item)
+        {
+            acquirePassiveCalls++;
+            lastAcquiredPickedUp = item != null && item.PickedUp;
+            passiveItems.Add(item);
+        }
     }
     internal class GameLevelDefinition { public string dungeonSceneName = "tt_mines"; }
     internal class FloorDescriptor { public uint epoch = 42; public int generation = 3; public string scene = "tt_mines"; }
@@ -70,7 +139,8 @@ namespace EtgMultiplayer
     internal class GameUIRoot
     {
         public static GameUIRoot Instance;
-        public void UpdatePlayerConsumables(Consumables value) { }
+        public int updateConsumablesCalls;
+        public void UpdatePlayerConsumables(Consumables value) { updateConsumablesCalls++; }
     }
 
     internal class EtgMultiplayerPlugin
@@ -78,7 +148,8 @@ namespace EtgMultiplayer
         // SOURCE_DECLARATIONS
         // SOURCE_METHODS
 
-        private bool IsClient = true, sessionStarted = true, sceneReady = true, pendingStartSeen;
+        private const int MaxPeers = 3;
+        private bool IsClient = true, hosting = true, sessionStarted = true, sceneReady = true, pendingStartSeen;
         private byte mySlot = 1;
         private int myFloor = 3, hostFloorCounter = 3, lastFollowedFloor = 3;
         private uint sessionEpoch = 42;
@@ -108,14 +179,14 @@ namespace EtgMultiplayer
                 unlockedBy, lockMode, rev);
         }
         private void SendDoorStateTo(PeerHandle target, byte doorClass, byte lockMode, int id, Vector2 position,
-            uint txn)
+            uint txn, byte flags = 0)
         {
             byte state, unlockedBy, rev;
             if (!doorStateById.TryGetValue(id, out state)) state = DoorLockWire.StateLocked;
             if (!doorUnlockerById.TryGetValue(id, out unlockedBy)) unlockedBy = DoorLockWire.NoUnlocker;
             if (!doorRevisionById.TryGetValue(id, out rev)) rev = 1;
             lastDirectState = DoorLockWire.BuildState(doorClass, state, id, txn, position.x, position.y,
-                unlockedBy, lockMode, rev);
+                unlockedBy, lockMode, rev, flags);
         }
         private bool TryResolveDoorObject(byte kind, byte mode, int id, Vector2 position, out object target)
         {
@@ -173,6 +244,10 @@ namespace EtgMultiplayer
             Time.unscaledTime = 10f;
             GameManager.Instance = new GameManager();
             GameManager.HasInstance = true; Dungeon.IsGenerating = false;
+            GameUIRoot.Instance = new GameUIRoot();
+            PickupObjectDatabase.ResetDefault();
+            UnityEngine.Object.instantiateCount = 0;
+            UnityEngine.Object.destroyCount = 0;
             doorLockSyncEnabled = true;
             return new EtgMultiplayerPlugin();
         }
@@ -191,10 +266,11 @@ namespace EtgMultiplayer
         }
         private void Receive(int id, byte revision, byte state, byte opener)
         { Receive(Packet(id, revision, state, opener)); }
-        private void Request(int id, byte want)
+        private void Request(int id, byte want) { Request(id, want, 91u); }
+        private void Request(int id, byte want, uint txn)
         {
             PendingDoorLockRequest request = new PendingDoorLockRequest();
-            request.id = id; request.txn = 91; request.want = want;
+            request.id = id; request.txn = txn; request.want = want;
             request.firstSentAt = Time.unscaledTime;
             pendingDoorRequests.Add(request); pendingDoorRequestsByTxn[request.txn] = request;
         }
@@ -351,6 +427,7 @@ namespace EtgMultiplayer
 
             RatLockWireAndReplayTests();
             ValidateStateGateAndNoUnlockerRegressionTests();
+            RatLockRefundTests();
         }
 
         private static void RatLockWireAndReplayTests()
@@ -609,6 +686,369 @@ namespace EtgMultiplayer
                 && lockpickNormalLock.writes == 1
                 && GameManager.Instance.PrimaryPlayer.carriedConsumables.KeyBullets == 5,
                 "regression #1496: normal InteractableLock StateUnlocked + NoUnlocker(255) passes ValidateState");
+        }
+
+        private static void RatLockRefundTests()
+        {
+            // 1. Wire flag roundtrip and backward-compatible ValidateState.
+            byte[] flagged = DoorLockWire.BuildState(DoorLockWire.ClassInteractableLock, DoorLockWire.StateUnlocked,
+                55, 92u, 12f, 14f, DoorLockWire.NoUnlocker, DoorLockWire.LockModeRatReward, 1,
+                DoorLockWire.StateFlagRefund);
+            byte dc, st, ub, lm, rev, fl;
+            int did;
+            uint rtxn;
+            float rx, ry;
+            Check(DoorLockWire.ValidateState(flagged)
+                && DoorLockWire.ReadState(flagged, out dc, out st, out did, out rtxn, out rx, out ry,
+                    out ub, out lm, out rev, out fl)
+                && fl == DoorLockWire.StateFlagRefund
+                && flagged[DoorLockWire.StateFlagsOffset] == DoorLockWire.StateFlagRefund,
+                "rat_refund_wire_flags_roundtrip");
+
+            // 2. Host marks late client WantUnlocked on already-unlocked rat lock with StateFlagRefund;
+            //    normal lockpick / WantKey / host slot do not get StateFlagRefund.
+            foreach (byte ratMode in new byte[] { DoorLockWire.LockModeResourcefulRat, DoorLockWire.LockModeRatReward })
+            {
+                EtgMultiplayerPlugin host = Fresh();
+                host.IsClient = false;
+                InteractableLock hostLock = new InteractableLock { lockMode = (InteractableLock.InteractableLockMode)ratMode };
+                host.targets[55] = hostLock;
+                // Client A opens first
+                host.ApplyDoorLockRequest(new PendingDoorLockApply
+                {
+                    txn = 91u, id = 55, doorClass = DoorLockWire.ClassInteractableLock, lockMode = ratMode,
+                    want = DoorLockWire.WantUnlocked, slot = 1, position = new Vector2(12f, 14f),
+                    source = new PeerHandle(), epoch = host.sessionEpoch, floor = host.hostFloorCounter
+                });
+                Check(host.lastPublishedState != null
+                    && host.lastPublishedState[DoorLockWire.StateFlagsOffset] == 0,
+                    "rat_refund_host_normal_open_no_flag mode=" + ratMode);
+                // Client B arrives late on already-open rat lock
+                host.lastDirectState = null;
+                host.ApplyDoorLockRequest(new PendingDoorLockApply
+                {
+                    txn = 92u, id = 55, doorClass = DoorLockWire.ClassInteractableLock, lockMode = ratMode,
+                    want = DoorLockWire.WantUnlocked, slot = 2, position = new Vector2(12f, 14f),
+                    source = new PeerHandle(), epoch = host.sessionEpoch, floor = host.hostFloorCounter
+                });
+                Check(host.lastDirectState != null
+                    && DoorLockWire.ReadState(host.lastDirectState, out dc, out st, out did, out rtxn, out rx, out ry,
+                        out ub, out lm, out rev, out fl)
+                    && st == DoorLockWire.StateUnlocked && did == 55 && rtxn == 92u
+                    && fl == DoorLockWire.StateFlagRefund,
+                    "rat_refund_host_marks_late_client_want_unlocked mode=" + ratMode);
+            }
+            // Normal lockpick late WantUnlocked does not get StateFlagRefund.
+            {
+                EtgMultiplayerPlugin host = Fresh();
+                host.IsClient = false;
+                InteractableLock normalLock = new InteractableLock { lockMode = InteractableLock.InteractableLockMode.NORMAL, locked = false };
+                host.targets[56] = normalLock;
+                host.doorStateById[56] = DoorLockWire.StateUnlocked;
+                host.ApplyDoorLockRequest(new PendingDoorLockApply
+                {
+                    txn = 93u, id = 56, doorClass = DoorLockWire.ClassInteractableLock, lockMode = DoorLockWire.LockModeNormal,
+                    want = DoorLockWire.WantUnlocked, slot = 2, position = new Vector2(12f, 14f),
+                    source = new PeerHandle(), epoch = host.sessionEpoch, floor = host.hostFloorCounter
+                });
+                Check(host.lastDirectState != null && host.lastDirectState[DoorLockWire.StateFlagsOffset] == 0,
+                    "rat_refund_host_normal_lock_no_flag");
+            }
+
+            // 3. RAT_REWARD refund: increments ResourcefulRatKeys once, clears pending, duplicate refund ignored.
+            {
+                EtgMultiplayerPlugin client = Fresh();
+                client.mySlot = 2;
+                GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys = 1;
+                client.targets[55] = new InteractableLock { lockMode = InteractableLock.InteractableLockMode.RAT_REWARD, locked = false };
+                client.Request(55, DoorLockWire.WantUnlocked, 92u);
+                byte[] refundPkt = DoorLockWire.BuildState(DoorLockWire.ClassInteractableLock, DoorLockWire.StateUnlocked,
+                    55, 92u, 12f, 14f, DoorLockWire.NoUnlocker, DoorLockWire.LockModeRatReward, 1,
+                    DoorLockWire.StateFlagRefund);
+                client.Receive(refundPkt);
+                Check(GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys == 2
+                    && client.doorLockRatRefunds == 1
+                    && client.pendingDoorRequests.Count == 0
+                    && client.pendingDoorRequestsByTxn.Count == 0,
+                    "rat_refund_rat_reward_key_once");
+                // Duplicate refund packet (same rev and newer rev) does not refund a second time.
+                client.Receive(refundPkt);
+                byte[] refundRev2 = DoorLockWire.BuildState(DoorLockWire.ClassInteractableLock, DoorLockWire.StateUnlocked,
+                    55, 92u, 12f, 14f, DoorLockWire.NoUnlocker, DoorLockWire.LockModeRatReward, 2,
+                    DoorLockWire.StateFlagRefund);
+                client.Receive(refundRev2);
+                Check(GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys == 2
+                    && client.doorLockRatRefunds == 1,
+                    "rat_refund_rat_reward_duplicate_ignored");
+            }
+
+            // 4. RESOURCEFUL_RAT refund: instantiates SpecialKeyItem(727) and calls AcquirePassiveItem once.
+            {
+                EtgMultiplayerPlugin client = Fresh();
+                client.mySlot = 2;
+                PlayerController player = GameManager.Instance.PrimaryPlayer;
+                PickupObject prefab = PickupObjectDatabase.GetById(727);
+                client.targets[55] = new InteractableLock { lockMode = InteractableLock.InteractableLockMode.RESOURCEFUL_RAT, locked = false };
+                client.Request(55, DoorLockWire.WantUnlocked, 95u);
+                byte[] refundPkt = DoorLockWire.BuildState(DoorLockWire.ClassInteractableLock, DoorLockWire.StateUnlocked,
+                    55, 95u, 12f, 14f, DoorLockWire.NoUnlocker, DoorLockWire.LockModeResourcefulRat, 1,
+                    DoorLockWire.StateFlagRefund);
+                client.Receive(refundPkt);
+                Check(player.acquirePassiveCalls == 1
+                    && player.passiveItems.Count == 1
+                    && player.passiveItems[0] is SpecialKeyItem
+                    && player.passiveItems[0] != prefab
+                    && player.passiveItems[0].PickupObjectId == 727
+                    && ((SpecialKeyItem)player.passiveItems[0]).keyType == SpecialKeyItem.SpecialKeyType.RESOURCEFUL_RAT_LAIR
+                    && GameUIRoot.Instance.updateConsumablesCalls == 1
+                    && client.doorLockRatRefunds == 1
+                    && client.pendingDoorRequests.Count == 0,
+                    "rat_refund_special_key_item_via_acquire_passive");
+                FieldInfo pickedUpField = typeof(PassiveItem).GetField(
+                    "m_pickedUp", BindingFlags.Instance | BindingFlags.NonPublic);
+                Check(pickedUpField != null
+                    && (bool)pickedUpField.GetValue(player.passiveItems[0])
+                    && player.passiveItems[0].PickedUp
+                    && player.lastAcquiredPickedUp
+                    && !((PassiveItem)prefab).PickedUp,
+                    "rat_refund_special_key_item_sets_picked_up_before_acquire");
+                // Duplicate refund does not add a second SpecialKeyItem.
+                client.Receive(refundPkt);
+                Check(player.acquirePassiveCalls == 1 && player.passiveItems.Count == 1
+                    && client.doorLockRatRefunds == 1,
+                    "rat_refund_special_key_item_duplicate_ignored");
+            }
+
+            // 5. Real-world race ordering (ORDER 2): opener broadcast arrives BEFORE unicast refund (even with same txn & same rev).
+            foreach (byte ratMode in new byte[] { DoorLockWire.LockModeResourcefulRat, DoorLockWire.LockModeRatReward })
+            {
+                EtgMultiplayerPlugin host = Fresh();
+                host.IsClient = false;
+                InteractableLock hostLock = new InteractableLock { lockMode = (InteractableLock.InteractableLockMode)ratMode };
+                host.targets[55] = hostLock;
+                host.ApplyDoorLockRequest(new PendingDoorLockApply
+                {
+                    txn = 1u, id = 55, doorClass = DoorLockWire.ClassInteractableLock, lockMode = ratMode,
+                    want = DoorLockWire.WantUnlocked, slot = 1, position = new Vector2(12f, 14f),
+                    source = new PeerHandle(), epoch = host.sessionEpoch, floor = host.hostFloorCounter
+                });
+                byte[] broadcastA = host.lastPublishedState;
+                host.ApplyDoorLockRequest(new PendingDoorLockApply
+                {
+                    txn = 1u, id = 55, doorClass = DoorLockWire.ClassInteractableLock, lockMode = ratMode,
+                    want = DoorLockWire.WantUnlocked, slot = 2, position = new Vector2(12f, 14f),
+                    source = new PeerHandle(), epoch = host.sessionEpoch, floor = host.hostFloorCounter
+                });
+                byte[] directRefundB = host.lastDirectState;
+
+                EtgMultiplayerPlugin clientB = Fresh();
+                clientB.mySlot = 2;
+                GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys = 1;
+                clientB.targets[55] = new InteractableLock { lockMode = (InteractableLock.InteractableLockMode)ratMode, locked = false };
+                clientB.Request(55, DoorLockWire.WantUnlocked, 1u);
+                // Broadcast from A arrives FIRST -> no refund yet, pending request cleared.
+                clientB.Receive(broadcastA);
+                Check(clientB.pendingDoorRequests.Count == 0
+                    && clientB.doorLockRatRefunds == 0
+                    && GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys == 1
+                    && GameManager.Instance.PrimaryPlayer.passiveItems.Count == 0,
+                    "rat_refund_order2_broadcast_first_no_early_refund mode=" + ratMode);
+                // Direct refund for B arrives SECOND at same rev=1 -> refunds once.
+                clientB.Receive(directRefundB);
+                bool refunded = ratMode == DoorLockWire.LockModeRatReward
+                    ? GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys == 2
+                    : (GameManager.Instance.PrimaryPlayer.passiveItems.Count == 1
+                        && GameManager.Instance.PrimaryPlayer.acquirePassiveCalls == 1);
+                Check(refunded && clientB.doorLockRatRefunds == 1,
+                    "rat_refund_order2_direct_after_broadcast_refunds_once mode=" + ratMode);
+                // Repeated direct refund is ignored.
+                clientB.Receive(directRefundB);
+                Check(clientB.doorLockRatRefunds == 1
+                    && (ratMode == DoorLockWire.LockModeRatReward
+                        ? GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys == 2
+                        : GameManager.Instance.PrimaryPlayer.passiveItems.Count == 1),
+                    "rat_refund_order2_duplicate_ignored mode=" + ratMode);
+            }
+
+            // 6. Normal unlock receipt where unlockedBy == LocalDoorSlot does NOT refund.
+            foreach (byte ratMode in new byte[] { DoorLockWire.LockModeResourcefulRat, DoorLockWire.LockModeRatReward })
+            {
+                EtgMultiplayerPlugin client = Fresh();
+                client.mySlot = 2;
+                GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys = 1;
+                client.targets[55] = new InteractableLock { lockMode = (InteractableLock.InteractableLockMode)ratMode, locked = false };
+                client.Request(55, DoorLockWire.WantUnlocked, 96u);
+                byte[] ownReceipt = DoorLockWire.BuildState(DoorLockWire.ClassInteractableLock, DoorLockWire.StateUnlocked,
+                    55, 96u, 12f, 14f, 2, ratMode, 1, DoorLockWire.StateFlagRefund);
+                client.Receive(ownReceipt);
+                Check(GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys == 1
+                    && GameManager.Instance.PrimaryPlayer.passiveItems.Count == 0
+                    && GameManager.Instance.PrimaryPlayer.acquirePassiveCalls == 0
+                    && client.doorLockRatRefunds == 0
+                    && client.pendingDoorRequests.Count == 0,
+                    "rat_refund_skipped_when_unlocked_by_local_slot mode=" + ratMode);
+            }
+
+            // 7. Refund packet without matching pending request (none / wrong txn / wrong id / WantKey) does NOT refund.
+            foreach (byte ratMode in new byte[] { DoorLockWire.LockModeResourcefulRat, DoorLockWire.LockModeRatReward })
+            {
+                EtgMultiplayerPlugin observer = Fresh();
+                observer.mySlot = 3;
+                GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys = 1;
+                observer.targets[55] = new InteractableLock { lockMode = (InteractableLock.InteractableLockMode)ratMode, locked = true };
+                byte[] strayRefund = DoorLockWire.BuildState(DoorLockWire.ClassInteractableLock, DoorLockWire.StateUnlocked,
+                    55, 97u, 12f, 14f, DoorLockWire.NoUnlocker, ratMode, 1, DoorLockWire.StateFlagRefund);
+                observer.Receive(strayRefund);
+                Check(GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys == 1
+                    && GameManager.Instance.PrimaryPlayer.passiveItems.Count == 0
+                    && observer.doorLockRatRefunds == 0
+                    && !((InteractableLock)observer.targets[55]).locked,
+                    "rat_refund_skipped_without_pending_request mode=" + ratMode);
+
+                // Wrong txn / WantKey pending request does not match refund.
+                EtgMultiplayerPlugin mismatch = Fresh();
+                mismatch.mySlot = 2;
+                GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys = 1;
+                mismatch.targets[55] = new InteractableLock { lockMode = (InteractableLock.InteractableLockMode)ratMode, locked = false };
+                mismatch.Request(55, DoorLockWire.WantUnlocked, 100u);
+                mismatch.Receive(strayRefund);
+                Check(GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys == 1
+                    && GameManager.Instance.PrimaryPlayer.passiveItems.Count == 0
+                    && mismatch.doorLockRatRefunds == 0,
+                    "rat_refund_skipped_on_txn_mismatch mode=" + ratMode);
+            }
+
+            // 8. ClearDoorLockState clears ratRefundPendingById so stale refund after floor reset is ignored.
+            {
+                EtgMultiplayerPlugin client = Fresh();
+                client.mySlot = 2;
+                GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys = 1;
+                client.targets[55] = new InteractableLock { lockMode = InteractableLock.InteractableLockMode.RAT_REWARD, locked = false };
+                client.Request(55, DoorLockWire.WantUnlocked, 98u);
+                byte[] broadcast = DoorLockWire.BuildState(DoorLockWire.ClassInteractableLock, DoorLockWire.StateUnlocked,
+                    55, 91u, 12f, 14f, DoorLockWire.NoUnlocker, DoorLockWire.LockModeRatReward, 1);
+                client.Receive(broadcast);
+                client.Clear();
+                byte[] lateRefund = DoorLockWire.BuildState(DoorLockWire.ClassInteractableLock, DoorLockWire.StateUnlocked,
+                    55, 98u, 12f, 14f, DoorLockWire.NoUnlocker, DoorLockWire.LockModeRatReward, 1,
+                    DoorLockWire.StateFlagRefund);
+                client.Receive(lateRefund);
+                Check(GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys == 1
+                    && client.doorLockRatRefunds == 0,
+                    "rat_refund_world_clear_drops_pending_refund");
+            }
+
+            // 9. Ledger dedup branch resends StateFlagRefund on dropped refund retry and refunds once (idempotent via ratRefundPendingById).
+            foreach (byte ratMode in new byte[] { DoorLockWire.LockModeResourcefulRat, DoorLockWire.LockModeRatReward })
+            {
+                EtgMultiplayerPlugin host = Fresh();
+                host.IsClient = false;
+                InteractableLock hostLock = new InteractableLock { id = 55, lockMode = (InteractableLock.InteractableLockMode)ratMode, locked = true };
+                host.targets[55] = hostLock;
+                Peer peerA = new Peer { assignedSlot = 1 };
+                Peer peerB = new Peer { assignedSlot = 2 };
+
+                // Client A opens first via HandleDoorLockRequest -> ApplyDoorLockRequest.
+                byte[] reqA = DoorLockWire.BuildRequest(91u, 1, DoorLockWire.ClassInteractableLock, 55, 12f, 14f, ratMode);
+                reqA[DoorLockWire.WantOffset] = DoorLockWire.WantUnlocked;
+                host.HandleDoorLockRequest(reqA, peerA);
+                Check(host.pendingDoorApplies.Count == 1, "rat_refund_ledger_dedup_enqueues_first_opener mode=" + ratMode);
+                PendingDoorLockApply applyA = host.pendingDoorApplies[0];
+                host.pendingDoorApplies.RemoveAt(0);
+                host.ApplyDoorLockRequest(applyA);
+                byte[] broadcastA = host.lastPublishedState;
+
+                // First opener retry hitting ledger dedup must NOT carry StateFlagRefund.
+                host.lastDirectState = null;
+                host.HandleDoorLockRequest(reqA, peerA);
+                Check(host.lastDirectState != null
+                    && DoorLockWire.ValidateState(host.lastDirectState)
+                    && host.lastDirectState[DoorLockWire.StateFlagsOffset] == 0
+                    && host.pendingDoorApplies.Count == 0,
+                    "rat_refund_ledger_dedup_first_opener_no_flag mode=" + ratMode);
+
+                // Client B arrives late on already-unlocked rat lock; initial refund unicast is dropped.
+                byte[] reqB = DoorLockWire.BuildRequest(92u, 2, DoorLockWire.ClassInteractableLock, 55, 12f, 14f, ratMode);
+                reqB[DoorLockWire.WantOffset] = DoorLockWire.WantUnlocked;
+                host.HandleDoorLockRequest(reqB, peerB);
+                Check(host.pendingDoorApplies.Count == 1, "rat_refund_ledger_dedup_enqueues_late_client mode=" + ratMode);
+                PendingDoorLockApply applyB = host.pendingDoorApplies[0];
+                host.pendingDoorApplies.RemoveAt(0);
+                host.ApplyDoorLockRequest(applyB);
+                Check(host.lastDirectState != null
+                    && host.lastDirectState[DoorLockWire.StateFlagsOffset] == DoorLockWire.StateFlagRefund,
+                    "rat_refund_ledger_dedup_initial_refund_sent mode=" + ratMode);
+                // Simulate initial unicast refund dropped on network.
+                host.lastDirectState = null;
+
+                // Client B already absorbed A's broadcast -> pending cleared, ratRefundPendingById[55] = 92u.
+                EtgMultiplayerPlugin clientB = Fresh();
+                clientB.mySlot = 2;
+                GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys = 1;
+                clientB.targets[55] = new InteractableLock { id = 55, lockMode = (InteractableLock.InteractableLockMode)ratMode, locked = false };
+                clientB.Request(55, DoorLockWire.WantUnlocked, 92u);
+                clientB.Receive(broadcastA);
+                Check(clientB.pendingDoorRequests.Count == 0 && clientB.doorLockRatRefunds == 0,
+                    "rat_refund_ledger_dedup_client_waiting_for_refund mode=" + ratMode);
+
+                // Client B retries reqB -> host hits connection.environmentLedger dedup and resends StateFlagRefund.
+                long dupBefore = host.doorLockDuplicates;
+                host.HandleDoorLockRequest(reqB, peerB);
+                Check(host.doorLockDuplicates == dupBefore + 1
+                    && host.pendingDoorApplies.Count == 0
+                    && host.lastDirectState != null
+                    && DoorLockWire.ValidateState(host.lastDirectState)
+                    && DoorLockWire.ReadState(host.lastDirectState, out dc, out st, out did, out rtxn, out rx, out ry,
+                        out ub, out lm, out rev, out fl)
+                    && st == DoorLockWire.StateUnlocked && did == 55 && rtxn == 92u
+                    && fl == DoorLockWire.StateFlagRefund,
+                    "rat_refund_ledger_dedup_resends_flag_and_refunds_once mode=" + ratMode);
+
+                // Deliver retried refund through ValidateState -> refunds once.
+                clientB.Receive(host.lastDirectState);
+                bool refundedOnce = ratMode == DoorLockWire.LockModeRatReward
+                    ? GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys == 2
+                    : (GameManager.Instance.PrimaryPlayer.passiveItems.Count == 1
+                        && GameManager.Instance.PrimaryPlayer.acquirePassiveCalls == 1
+                        && GameManager.Instance.PrimaryPlayer.passiveItems[0].PickedUp
+                        && GameManager.Instance.PrimaryPlayer.lastAcquiredPickedUp);
+                Check(clientB.validateRejects == 0 && refundedOnce && clientB.doorLockRatRefunds == 1,
+                    "rat_refund_ledger_dedup_retry_refunds_client_once mode=" + ratMode);
+
+                // Another retry hitting ledger dedup still carries flag, but ratRefundPendingById prevents second refund.
+                host.lastDirectState = null;
+                host.HandleDoorLockRequest(reqB, peerB);
+                Check(host.lastDirectState != null
+                    && host.lastDirectState[DoorLockWire.StateFlagsOffset] == DoorLockWire.StateFlagRefund,
+                    "rat_refund_ledger_dedup_second_retry_has_flag mode=" + ratMode);
+                clientB.Receive(host.lastDirectState);
+                Check(clientB.doorLockRatRefunds == 1
+                    && (ratMode == DoorLockWire.LockModeRatReward
+                        ? GameManager.Instance.PrimaryPlayer.carriedConsumables.ResourcefulRatKeys == 2
+                        : GameManager.Instance.PrimaryPlayer.passiveItems.Count == 1),
+                    "rat_refund_ledger_dedup_duplicate_retry_ignored mode=" + ratMode);
+            }
+
+            // 10. Refused request (lookup miss) does not gain StateFlagRefund on later ledger dedup retry.
+            {
+                EtgMultiplayerPlugin host = Fresh();
+                host.IsClient = false;
+                Peer peerC = new Peer { assignedSlot = 3 };
+                byte[] reqMissing = DoorLockWire.BuildRequest(99u, 3, DoorLockWire.ClassInteractableLock, 59, 12f, 14f,
+                    DoorLockWire.LockModeResourcefulRat);
+                reqMissing[DoorLockWire.WantOffset] = DoorLockWire.WantUnlocked;
+                host.HandleDoorLockRequest(reqMissing, peerC);
+                PendingDoorLockApply applyMissing = host.pendingDoorApplies[0];
+                host.pendingDoorApplies.RemoveAt(0);
+                host.ApplyDoorLockRequest(applyMissing);
+                host.doorStateById[59] = DoorLockWire.StateUnlocked;
+                host.lastDirectState = null;
+                host.HandleDoorLockRequest(reqMissing, peerC);
+                Check(host.lastDirectState != null
+                    && DoorLockWire.ValidateState(host.lastDirectState)
+                    && host.lastDirectState[DoorLockWire.StateFlagsOffset] == 0,
+                    "rat_refund_ledger_dedup_refused_request_no_flag");
+            }
         }
         public static int Main()
         {
