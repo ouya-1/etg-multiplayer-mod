@@ -77,7 +77,11 @@ namespace EtgMultiplayer
         private AIActor ResolveEnemyResourcePrefab(string guid) { AIActor prefab; return assets.TryGetValue(guid, out prefab) ? prefab : null; }
         private static double ProfileSeconds(long ticks) { return (double)ticks / Stopwatch.Frequency; }
         private void SendWorldPacket(byte[] packet, PeerHandle destination) { sent.Add(packet); }
-        private void BroadcastWorldPacket(byte[] packet) { sent.Add(packet); }
+        private void BroadcastWorldPacket(byte[] packet)
+        {
+            if (packet == null) throw new NullReferenceException("BroadcastWorldPacket received null");
+            sent.Add(packet);
+        }
         private static byte[] BuildEnemyRemovalPacket(List<int> gone, int start, int count,
             ICollection<int> bossDeathIds, ICollection<int> displacerImageIds = null)
         {
@@ -281,6 +285,46 @@ namespace EtgMultiplayer
                 Require(host.CatalogIdFor(7.ToString("x32"), 0, 0, 0, 0) == 8, "full table lost existing ID");
                 Require(host.CatalogIdFor(new string('f', 32), 0, 0, 0, 0) == 0, "catalog capacity was bypassed");
                 Require(host.sent.Count == 0, "rejected addition published a table");
+            });
+            Run("overlong-guid-rejected-at-catalog-source", delegate {
+                string maxGuid = new string('a', ProjectileDescriptorCatalog.MaxGuidLength);
+                string overlongGuid = new string('x', ProjectileDescriptorCatalog.MaxGuidLength + 1);
+                Dictionary<string, AIActor> resources = Resources(maxGuid, overlongGuid);
+                EtgMultiplayerPlugin host = new EtgMultiplayerPlugin(true, resources);
+                Require(host.CatalogIdFor(maxGuid, 0, 0, 0, 0) == 1u, "max-length GUID was rejected");
+                Require(host.descriptorCatalog.Count == 1 && host.sent.Count == 1, "max-length GUID did not publish");
+                host.sent.Clear();
+                Require(host.CatalogIdFor(overlongGuid, 0, 0, 0, 0) == 0u, "overlong GUID entered catalog");
+                Require(host.descriptorCatalog.Count == 1 && host.sent.Count == 0, "overlong GUID mutated or published catalog");
+                host.DefineThenRetire(42, overlongGuid);
+                Require(host.descriptorCatalog.Count == 1 && host.sent.Count == 0, "BuildEnemyDefinition entered overlong GUID into catalog");
+                host.RequestTerminal(42);
+                Require(host.descriptorCatalog.Count == 1 && host.sent.Count == 1 && host.sent[0][4] == 0x11,
+                    "overlong dead GUID did not skip terminal descriptor safely");
+            });
+            Run("null-catalog-chunk-advances-cursor", delegate {
+                EtgMultiplayerPlugin host = new EtgMultiplayerPlugin(true, Resources());
+                host.descriptorCatalog.Add(new ProjectileDescriptorWire2 { guid = new string('z', ProjectileDescriptorCatalog.MaxGuidLength + 1) });
+                for (int index = 1; index <= ProjectileDescriptorCatalog.MaxEntriesPerChunk; index++)
+                    host.descriptorCatalog.Add(new ProjectileDescriptorWire2 { guid = index.ToString("x32") });
+                host.PublishDescriptorCatalog();
+                Require(!host.catalogBroadcastPending && host.catalogBroadcastCursor == 0,
+                    "null catalog chunk left broadcast stuck");
+                Require(host.catalogBroadcastChunks == 1 && host.sent.Count == 1,
+                    "valid chunk after null chunk was not broadcast");
+                host.descriptorCatalog.Clear();
+                host.descriptorCatalog.Add(new ProjectileDescriptorWire2 { guid = first });
+                host.sent.Clear();
+                host.catalogBroadcastPending = true;
+                host.catalogBroadcastCursor = -1;
+                host.ServiceCatalogBroadcast();
+                Require(!host.catalogBroadcastPending && host.catalogBroadcastCursor == 0 && host.sent.Count == 0,
+                    "out-of-range cursor did not advance past null chunk");
+                System.Reflection.FieldInfo skippedField = typeof(EtgMultiplayerPlugin).GetField(
+                    "catalogBroadcastSkipped",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                Require(skippedField != null && (long)skippedField.GetValue(host) == 2L,
+                    "null catalog chunks were not counted");
             });
             Console.WriteLine("PROJECTILE-CATALOG cases=" + cases + " failures=" + failures);
             return failures == 0 ? 0 : 1;
