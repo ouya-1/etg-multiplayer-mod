@@ -145,16 +145,12 @@ namespace EtgMultiplayer
         private sealed class DeferredFloorRequest
         {
             public byte kind;
-            public float delay;
-            public string custom;
             public uint epoch;
             public int floor;
-            public long sequence;
-            public float at;
         }
 
         private readonly DeferredFloorRequest[] deferredFloorRequest = new DeferredFloorRequest[DeferredFloorSlots];
-        private long deferredFloorSequence, deferredFloorEnqueued, deferredFloorSuperseded;
+        private long deferredFloorEnqueued, deferredFloorSuperseded;
         private long deferredFloorConsumed, deferredFloorRearm, deferredFloorCleared, deferredFloorLogs;
 
         private string DeferredFloorKindName(byte kind)
@@ -184,12 +180,8 @@ namespace EtgMultiplayer
             }
             else deferredFloorSuperseded++;
             slot.kind = kind;
-            slot.delay = delay;
-            slot.custom = custom;
             slot.epoch = sessionEpoch;
             slot.floor = myFloor;
-            slot.sequence = ++deferredFloorSequence;
-            slot.at = Time.unscaledTime;
             deferredFloorEnqueued++;
             if (deferredFloorLogs >= DeferredFloorLogLimit) return;
             deferredFloorLogs++;

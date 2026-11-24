@@ -29,7 +29,10 @@ namespace EtgMultiplayer
         // #324: a veto that persists across 2s scans is logged once (verdict change only), while
         // every real DoDeparture attempt (prefix) is logged every time; see LogExitGateDecision.
         private readonly Dictionary<int, string> exitGateLastVerdict = new Dictionary<int, string>();
+        private readonly Dictionary<int, int> exitGateLastTickSig = new Dictionary<int, int>();
         private readonly Dictionary<int, bool> exitGateClientSkipLogged = new Dictionary<int, bool>();
+        private readonly Vector2[] exitObservedScratch = new Vector2[MaxPeers + 1];
+        private readonly bool[] exitBlockingScratch = new bool[MaxPeers + 1];
 
         private void InstallExitGateHooks(Harmony harmony)
         {
@@ -108,8 +111,8 @@ namespace EtgMultiplayer
             Vector2 platform = elevator.spawnTransform != null
                 ? (Vector2)elevator.spawnTransform.position
                 : (Vector2)elevator.transform.position;
-            Vector2[] observed = new Vector2[MaxPeers + 1];
-            bool[] blocking = new bool[MaxPeers + 1];
+            Vector2[] observed = exitObservedScratch;
+            bool[] blocking = exitBlockingScratch;
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 bool connected;
@@ -288,9 +291,50 @@ namespace EtgMultiplayer
 
         private static bool ElevatorReady(ElevatorDepartureController elevator)
         {
+            if (elevator == null || elevator.elevatorFloor != null && !elevator.elevatorFloor.activeSelf)
+                return false;
             if (ElevatorArrivalState == null) return true;
             Tribool state = (Tribool)ElevatorArrivalState.GetValue(elevator);
             return state.value == 1;
+        }
+
+        private int ComputeExitTickSignature(ElevatorDepartureController elevator, bool gateOpen)
+        {
+            int sig = gateOpen ? 1 : 0;
+            GameManager gm = GameManager.Instance;
+            if (gm == null) return sig | (1 << 1);
+            if (gm.IsLoadingLevel) sig |= (1 << 2);
+            if (gm.IsFoyer) sig |= (1 << 3);
+            if (gm.PrimaryPlayer == null) sig |= (1 << 4);
+            if (settlementPending) sig |= (1 << 5);
+            if (settlementFinalized) sig |= (1 << 6);
+            if (HostResumeRosterPending) sig |= (1 << 7);
+            Vector2 platform = elevator.spawnTransform != null
+                ? (Vector2)elevator.spawnTransform.position
+                : (Vector2)elevator.transform.position;
+            float hintSq = ExitHintDistance * ExitHintDistance;
+            float gateSq = ExitGateRadius * ExitGateRadius;
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                Vector2 point;
+                bool blocking, connected;
+                ExitObserveSlot(slot, out point, out blocking, out connected);
+                int bits = connected ? 1 : 0;
+                if (blocking)
+                {
+                    bits |= 2;
+                    bool finite = IsFinite(point.x) && IsFinite(point.y);
+                    if (!finite) bits |= 4;
+                    else
+                    {
+                        float dSq = (point - platform).sqrMagnitude;
+                        if (dSq > gateSq) bits |= 8;
+                        if (slot == 0 && dSq > hintSq) sig |= (1 << 8);
+                    }
+                }
+                sig |= bits << (9 + slot * 4);
+            }
+            return sig;
         }
 
         // Host side: as soon as the roster gathers on an arrived platform,
@@ -345,9 +389,28 @@ namespace EtgMultiplayer
                         WakeElevatorRoom(elevator);
                     continue;
                 }
+                if (ElevatorArrivalState != null)
+                {
+                    Tribool arrived = (Tribool)ElevatorArrivalState.GetValue(elevator);
+                    if (arrived.value == 0)
+                    {
+                        Vector2 arrivalPoint = elevator.spawnTransform != null
+                            ? (Vector2)elevator.spawnTransform.position
+                            : (Vector2)elevator.transform.position;
+                        if (AnyBlockingPlayerNear(arrivalPoint, 8f))
+                            elevator.DoArrival();
+                    }
+                }
                 if (!ElevatorReady(elevator)) continue;
                 bool gateOpen = EvaluateExitGate(elevator);
-                LogExitGateDecision(elevator, gateOpen, "tick");
+                int id = elevator.GetInstanceID();
+                int sig = ComputeExitTickSignature(elevator, gateOpen);
+                int prevSig;
+                if (!exitGateLastTickSig.TryGetValue(id, out prevSig) || prevSig != sig)
+                {
+                    exitGateLastTickSig[id] = sig;
+                    LogExitGateDecision(elevator, gateOpen, "tick");
+                }
                 if (gateOpen)
                 {
                     LogBoth("Exit gate open: every player is on the platform at "
@@ -442,6 +505,7 @@ namespace EtgMultiplayer
             exitScanTimer = 0f;
             exitScanDiagnosed = false;
             exitGateLastVerdict.Clear();
+            exitGateLastTickSig.Clear();
             exitGateClientSkipLogged.Clear();
         }
     }

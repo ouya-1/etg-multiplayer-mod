@@ -115,11 +115,25 @@ namespace EtgMultiplayer
             int terminalWarps = client.Game.PrimaryPlayer.warps;
             client.Receive(host.Plugin.sent);
             Check(client.Game.PrimaryPlayer.warps == terminalWarps, "repeated victory snapshot does not repeat terminal movement");
+            host.Use();
+            host.Game.PrimaryPlayer.CurrentRoom = host.Game.Dungeon.data.rooms[host.Game.Dungeon.data.rooms.Count - 1];
+            host.Plugin.TickRatMaze(1f);
+            Check(!host.Plugin.ratMazeFrame.Value.Move && !host.Plugin.ratMazeFrame.Value.Occlusion
+                && host.Plugin.ratMazeFrame.Value.Room == NetworkRoomKey(host.Waiting.area.basePosition),
+                "post-maze boss room heartbeat clears Move and Occlusion without pulling peers into boss room");
             host.Game.PrimaryPlayer.CurrentRoom = host.Game.Dungeon.data.Entrance;
             host.Game.PrimaryPlayer.transform.position = host.Game.PrimaryPlayer.CurrentRoom.Epicenter.ToVector2();
             host.Update(); client.Receive(host.Plugin.sent);
             Check(!(bool)RatMazeEntered.GetValue(client.Controller) && (bool)RatMazeActive.GetValue(client.Controller)
                 && (int)RatMazeStep.GetValue(client.Controller) == 0, "native entrance reset is shared after terminal");
+            MazeWorld uninitClient = Create(true);
+            uninitClient.Plugin.ratMazeController = null;
+            ResourcefulRatMazeSystemController freshController = new ResourcefulRatMazeSystemController();
+            uninitClient.Controller = freshController;
+            uninitClient.Update();
+            Check(ReferenceEquals(uninitClient.Plugin.ratMazeController, freshController)
+                && (bool)RatMazeInitialized.GetValue(freshController),
+                "client update binds and initializes maze controller when returning false");
         }
 
         private static void Failure()
@@ -175,6 +189,12 @@ namespace EtgMultiplayer
             Check(!late.Plugin.RatMazeBaselineReady, "new floor clears the applied rat baseline");
         }
 
+        private sealed class ValueEqualNote : JournalEntry
+        {
+            public override bool Equals(object obj) { return obj is JournalEntry; }
+            public override int GetHashCode() { return 101; }
+        }
+
         private static void Notes()
         {
             MazeWorld client = Create(true); client.Use();
@@ -188,6 +208,14 @@ namespace EtgMultiplayer
             string sharedText = note.GetAmmonomiconFullEntry(false, false);
             Check(sharedText != localText && sharedText.EndsWith(((DungeonData.Direction)shared).ToString()),
                 "cached pre-floor note changes to shared answer");
+            ValueEqualNote firstNote = new ValueEqualNote { SpecialIdentifier = JournalEntry.CustomJournalEntryType.RAT_NOTE_01 };
+            ValueEqualNote clonedNote = new ValueEqualNote { SpecialIdentifier = JournalEntry.CustomJournalEntryType.RAT_NOTE_01 };
+            client.Plugin.currentFloorDescriptor = new FloorDescriptor { scene = "tt_mines" };
+            string firstLocal = firstNote.GetAmmonomiconFullEntry(false, false);
+            string clonedLocal = clonedNote.GetAmmonomiconFullEntry(false, false);
+            client.Plugin.currentFloorDescriptor = new FloorDescriptor { ratSolution = new byte[] { shared, 0, 0, 0, 0, 0 } };
+            Check(clonedLocal == firstLocal && clonedNote.GetAmmonomiconFullEntry(false, false) == sharedText,
+                "cloned value-equal JournalEntry keeps independent cache invalidation context");
             client.Plugin.currentFloorDescriptor = null;
             Check(note.GetAmmonomiconFullEntry(false, false) == localText, "leaving rat floor restores the local note");
         }

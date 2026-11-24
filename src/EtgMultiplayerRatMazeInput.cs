@@ -20,6 +20,7 @@ namespace EtgMultiplayer
 
         private static readonly FieldInfo RatMazeRooms = AccessTools.Field(typeof(ResourcefulRatMazeSystemController), "m_centralRoomSeries");
         private readonly Dictionary<int, RatMazeInput> ratMazeInputs = new Dictionary<int, RatMazeInput>();
+        private readonly RatMazeInput hostRatMazeInput = new RatMazeInput();
         private RatMazeInput ratMazeDecision;
         private int ratMazeDriver = -1;
         private bool ratMazeNativeWarped;
@@ -44,9 +45,11 @@ namespace EtgMultiplayer
                 if (player.IsGhost || player.healthHaver.IsDead || player.CurrentRoom == null) return false;
                 Vector2 point = player.transform.position.XY();
                 Vector2 foot = player.specRigidbody.UnitBottomLeft - point;
-                input = new RatMazeInput { Room = player.CurrentRoom, Center = player.CenterPosition,
-                    Frame = new RatMazeInputFrame { X = point.x, Y = point.y,
-                        FootOffsetX = foot.x, FootOffsetY = foot.y, InExit = player.InExitCell } };
+                hostRatMazeInput.Room = player.CurrentRoom;
+                hostRatMazeInput.Center = player.CenterPosition;
+                hostRatMazeInput.Frame = new RatMazeInputFrame { X = point.x, Y = point.y,
+                    FootOffsetX = foot.x, FootOffsetY = foot.y, InExit = player.InExitCell };
+                input = hostRatMazeInput;
                 return true;
             }
             return ratMazeInputs.TryGetValue(slot, out input) && ratMazeFrame.HasValue
@@ -79,6 +82,7 @@ namespace EtgMultiplayer
         private void SendRatMazeInput(float dt)
         {
             if (!RatMazeBaselineReady || ClientRecoveryBlocked || IsCoopDown(mySlot) || !HasManualPeer) return;
+            if (ratMazeFrame.HasValue && !ratMazeFrame.Value.Active) return;
             ratMazeInputTimer -= dt;
             if (ratMazeInputTimer > 0f) return;
             ratMazeInputTimer = 0.1f;
@@ -96,16 +100,23 @@ namespace EtgMultiplayer
         private void HandleRatMazeInput(byte[] packet, Peer connection)
         {
             RatMazeInputFrame frame;
-            if (!RatMazeFloor || IsClient
+            if (!RatMazeFloor || IsClient || !EnvironmentSceneReady()
                 || !RatMazeInputWire.TryRead(packet, Magic, ProtocolRevision, out frame)
                 || frame.Slot != connection.assignedSlot || !CoopSlotConnected(frame.Slot)
                 || IsCoopDown(frame.Slot)) return;
-            RoomHandler room = GameManager.Instance.Dungeon.data.rooms.Find(
-                candidate => NetworkRoomKey(candidate.area.basePosition) == frame.Room);
+            RoomHandler room = FindRoomByKey(GameManager.Instance.Dungeon.data.rooms, frame.Room);
             PlayerVitals vitals;
             if (room == null || !playerVitals.TryGetValue(frame.Slot, out vitals)) return;
-            ratMazeInputs[frame.Slot] = new RatMazeInput { Frame = frame, Room = room,
-                Center = new Vector2(frame.X, frame.Y) + vitals.hitboxOffset, ReceivedAt = Time.unscaledTime };
+            RatMazeInput entry;
+            if (!ratMazeInputs.TryGetValue(frame.Slot, out entry))
+            {
+                entry = new RatMazeInput();
+                ratMazeInputs[frame.Slot] = entry;
+            }
+            entry.Frame = frame;
+            entry.Room = room;
+            entry.Center = new Vector2(frame.X, frame.Y) + vitals.hitboxOffset;
+            entry.ReceivedAt = Time.unscaledTime;
         }
 
         public static IEnumerable<CodeInstruction> RatMazeInputTranspiler(IEnumerable<CodeInstruction> instructions)
