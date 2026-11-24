@@ -200,6 +200,10 @@ namespace EtgMultiplayer
                     | (animator != null && animator.enabled ? EnemyChildPoseWire.FlagEnabled : 0));
                 record.clipHash = clipPresent ? EnemyChildPoseWire.HashText(clip.name) : 0u;
                 record.frame = (ushort)frame;
+                // 主机当前的**实际**播放速率（冻结/奶酪等会把快照里的原生 `FpsScale` 乘进去，
+                // 见 `decompiled/AIAnimator.cs:284-289`）。不带它，客机只会按 clip 自带 fps 走，
+                // 被冻住的敌人子特效在客机上照常全速播。
+                record.clipFps = clipPresent && animator != null ? animator.ClipFps : 0f;
                 if (child != null) FillEnemyChildPoseTransform(record, child);
                 else { record.x = 0; record.y = 0; }
                 record.seq = view.vfxSeq + 1u;
@@ -335,6 +339,9 @@ namespace EtgMultiplayer
                         int frame = Mathf.Clamp((int)record.frame, 0, clip.frames.Length - 1);
                         try
                         {
+                            // 播放速率跟主机走（0 = 老发送端没带，保持 clip 自带的 fps）。
+                            if (record.clipFps > 0f && animator.ClipFps != record.clipFps)
+                                animator.ClipFps = record.clipFps;
                             if (animator.CurrentClip != clip)
                             {
                                 float startTime = (clip.fps > 0f && frame > 0)

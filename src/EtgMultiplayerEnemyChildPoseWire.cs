@@ -30,7 +30,7 @@ namespace EtgMultiplayer
     //   记录 24 字节（按字段表逐项相加）：
     //     id u16 @0..1 | childHash u32 @2..5 | clipHash u32 @6..9
     //     | frame u16 @10..11 | localX i16 @12..13 | localY i16 @14..15
-    //     | seq u32 @16..19 | flags u8 @20（bit0 visible、bit1 enabled）| pad u8 @21 | reserved u16 @22..23
+    //     | seq u32 @16..19 | flags u8 @20（bit0 visible、bit1 enabled）| pad u8 @21 | clipFps u16 @22..23（×100，0=未提供）
     //
     // 键是**实例级的线上 id**（客机复制体 `EtgmEnemy_<id>` 名字里的数字），不是 guid：
     // guid 是 prefab/类型级共享值，一具敌人一条记录。childHash 是子名 "vfx"/"spark" 的
@@ -63,7 +63,20 @@ namespace EtgMultiplayer
         public const int SeqOffset = 16;
         public const int FlagsOffset = 20;
         public const int PadOffset = 21;
-        public const int RecordReservedOffset = 22;
+        // 记录原来的 2 字节保留位改为 **ClipFps ×100 的 u16**（0 = 未提供，接收端保持 clip 自带 fps）。
+        // 长度与偏移表不变（仍是 24B），只是这 2 字节从"必须为 0"变成有值。
+        public const int ClipFpsOffset = 22;
+        public const float ClipFpsUnits = 100f;
+
+        // 本类不引用 UnityEngine：量化用纯数学，NaN/Inf/负值一律当作"不提供"。
+        private static ushort QuantizeClipFps(float value)
+        {
+            if (!(value > 0f) || Single.IsNaN(value) || Single.IsInfinity(value)) return 0;
+            double scaled = Math.Round((double)value * ClipFpsUnits);
+            if (scaled < 1.0) scaled = 1.0;
+            if (scaled > 65535.0) scaled = 65535.0;
+            return (ushort)scaled;
+        }
         public const float PositionUnits = 16f;
         // 本票注册项：炸药族两具皮肤共用同一套子物体（`vfx` 动画 + `spark` 火星发射器），
         // prefab 层级逐节点相同。DynaM80_Guy 此前只有 0xD2 通用通道驱动它的 `vfx`，
@@ -86,6 +99,9 @@ namespace EtgMultiplayer
             public short y;
             public uint seq;
             public byte flags;
+            // 主机当前该动画器的实际 `ClipFps`（原生 `AIAnimator.FpsScale` 会把冻结/奶酪等减速乘进
+            // 这里，见 `decompiled/AIAnimator.cs:284-289`）。0 = 不提供。
+            public float clipFps;
         }
 
         // 文本（子名/clip 名）的 FNV-1a 32 位哈希：两端同一个函数。空文本 = 0。
@@ -153,8 +169,7 @@ namespace EtgMultiplayer
                 ProjectileWire.WriteUInt32(packet, off + SeqOffset, record.seq);
                 packet[off + FlagsOffset] = (byte)(record.flags & KnownFlags);
                 packet[off + PadOffset] = 0;
-                packet[off + RecordReservedOffset] = 0;
-                packet[off + RecordReservedOffset + 1] = 0;
+                ProjectileWire.WriteUInt16(packet, off + ClipFpsOffset, QuantizeClipFps(record.clipFps));
             }
             return packet;
         }
@@ -173,6 +188,7 @@ namespace EtgMultiplayer
             target.y = BitConverter.ToInt16(data, off + PosYOffset);
             target.seq = BitConverter.ToUInt32(data, off + SeqOffset);
             target.flags = data[off + FlagsOffset];
+            target.clipFps = BitConverter.ToUInt16(data, off + ClipFpsOffset) / ClipFpsUnits;
             return (target.flags & ~KnownFlags) == 0
                 && TryGetChildNameExists(target.childHash)
                 && target.seq != 0;
@@ -202,7 +218,7 @@ namespace EtgMultiplayer
                 // visible/enabled 均为 false 是正常入场的关闭状态，不是空记录。
                 if ((data[off + FlagsOffset] & ~KnownFlags) != 0) return false;
                 if (data[off + PadOffset] != 0) return false;
-                if (BitConverter.ToUInt16(data, off + RecordReservedOffset) != 0) return false;
+                // ClipFps 是 0..65535 的任意量化值，不再要求为 0（见 `ClipFpsOffset`）。
                 if (BitConverter.ToUInt32(data, off + ChildHashOffset) == 0) return false;
                 if (BitConverter.ToUInt32(data, off + SeqOffset) == 0) return false;
                 string ignored;

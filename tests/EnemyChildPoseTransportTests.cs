@@ -136,9 +136,15 @@ public static class EnemyChildPoseTransportTests
         }
         byte[] badPad = (byte[])packet.Clone(); badPad[8 + EnemyChildPoseWire.PadOffset] = 1;
         Check(!EnemyChildPoseWire.Validate(badPad, Revision), "record pad rejected");
-        byte[] badRecordReserved = (byte[])packet.Clone();
-        badRecordReserved[8 + EnemyChildPoseWire.RecordReservedOffset] = 1;
-        Check(!EnemyChildPoseWire.Validate(badRecordReserved, Revision), "record reserved rejected");
+        // @22..23 不再是"必须为 0"的保留位，而是量化后的 clipFps（0 = 未提供）。
+        byte[] fpsPacket = (byte[])packet.Clone();
+        fpsPacket[8 + EnemyChildPoseWire.ClipFpsOffset] = 100;
+        fpsPacket[8 + EnemyChildPoseWire.ClipFpsOffset + 1] = 0;
+        EnemyChildPoseWire.Record fpsRead = new EnemyChildPoseWire.Record();
+        Check(EnemyChildPoseWire.Validate(fpsPacket, Revision)
+            && EnemyChildPoseWire.ReadRecord(fpsPacket, 0, fpsRead)
+            && Math.Abs(fpsRead.clipFps - 1f) < 0.001f,
+            "clip fps field round-trips and is no longer rejected as reserved");
         byte[] zeroChild = (byte[])packet.Clone();
         Array.Clear(zeroChild, 8 + EnemyChildPoseWire.ChildHashOffset, 4);
         Check(!EnemyChildPoseWire.Validate(zeroChild, Revision), "zero child hash rejected");
