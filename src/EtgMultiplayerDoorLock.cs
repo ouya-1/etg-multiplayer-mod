@@ -202,8 +202,9 @@ namespace EtgMultiplayer
                 InteractableLock interactableLock = __instance as InteractableLock;
                 if (interactableLock == null) return true;
                 if (interactableLock.Suppress || interactableLock.IsBusted || !interactableLock.IsLocked) return true;
-                // 只有 NORMAL（钥匙门）走本裁定；Rat 奖励门/监狱门/ Rat 巢穴门消耗的是**独有的个人道具**
-                // （`decompiled/InteractableLock.cs:185-215`），语义不同，保持各端各付。
+                // 只有 NORMAL（钥匙门）拦截原生改走 `WantKey`；Rat 锁（RESOURCEFUL_RAT / RAT_REWARD）
+                // 若本地已知已开则由 `NativeLockInteractPrefix` 拦截避免二次扣费，其余放行原生完成个人扣费与解锁，
+                // 再由 `NativeLockInteractPostfix` 事后上行 `WantUnlocked`；NPC_JAIL 走独立通道。
                 if (interactableLock.lockMode != InteractableLock.InteractableLockMode.NORMAL) return true;
                 doorClass = DoorLockWire.ClassInteractableLock;
                 lockMode = DoorLockWire.LockModeNormal;
@@ -217,11 +218,24 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-            __state = plugin != null && plugin.sessionStarted && !plugin.IsClient
+            bool ratLock = __instance != null && DoorLockWire.IsRatLockMode((byte)__instance.lockMode);
+            __state = plugin != null && plugin.sessionStarted && (!plugin.IsClient || ratLock)
                 && !plugin.applyingDoorState && doorLockSyncEnabled
                 && __instance != null && __instance.IsLocked && !__instance.IsBusted && !__instance.Suppress
-                && __instance.lockMode == InteractableLock.InteractableLockMode.NORMAL
+                && (__instance.lockMode == InteractableLock.InteractableLockMode.NORMAL || ratLock)
                 && __0 != null && gm != null && __0 == gm.PrimaryPlayer;
+            if (__state && ratLock)
+            {
+                int id = plugin.DoorIdFor(DoorLockWire.ClassInteractableLock, (byte)__instance.lockMode,
+                    __instance.transform.position);
+                byte known;
+                if (id > 0 && plugin.doorStateById.TryGetValue(id, out known) && known != DoorLockWire.StateLocked)
+                {
+                    plugin.doorLockStateDuplicates++;
+                    __state = false;
+                    return false;
+                }
+            }
             return DoorLockInteractPrefix(__instance, __0);
         }
 
@@ -230,7 +244,8 @@ namespace EtgMultiplayer
             // Native Interact spends the key and clears IsLocked without calling ForceUnlock.
             if (!__state || __instance == null || __instance.IsLocked || __instance.IsBusted) return;
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.IsClient) return;
+            bool ratLock = DoorLockWire.IsRatLockMode((byte)__instance.lockMode);
+            if (plugin == null || (plugin.IsClient && !ratLock)) return;
             DoorLockUnlockedPostfix(__instance);
         }
 
@@ -640,6 +655,10 @@ namespace EtgMultiplayer
             float x, y;
             if (!DoorLockWire.ReadState(packet, out doorClass, out state, out id, out txn, out x, out y,
                 out unlockedBy, out lockMode, out revision)) return;
+            // 鼠锁原生单向不可回锁：忽略权威 LOCKED，避免回锁刚付款的客机、取消在途 WantUnlocked 或污染 revision。
+            if (state == DoorLockWire.StateLocked
+                && doorClass == DoorLockWire.ClassInteractableLock
+                && DoorLockWire.IsRatLockMode(lockMode)) return;
             byte known;
             bool seen = doorRevisionById.TryGetValue(id, out known);
             if (seen && !DoorLockWire.IsNewerRevision(revision, known)) return;   // 陈旧/重复的状态包
@@ -883,7 +902,7 @@ namespace EtgMultiplayer
                     {
                         InteractableLock candidate = locks[i];
                         if (candidate == null) continue;
-                        if (candidate.lockMode != InteractableLock.InteractableLockMode.NORMAL) continue;
+                        if (!DoorLockWire.IsSyncedLockMode((byte)candidate.lockMode)) continue;
                         doorSnapshotTargets.Add(candidate);
                     }
                 }
@@ -900,6 +919,10 @@ namespace EtgMultiplayer
             if (id <= 0) return;
             byte state = DoorIsBusted(target) ? DoorLockWire.StateBusted
                 : (DoorIsLocked(target) ? DoorLockWire.StateLocked : DoorLockWire.StateUnlocked);
+            // 鼠锁原生单向不可回锁：跳过 LOCKED 快照避免与客机付款解锁竞态，保留 UNLOCKED 供迟到客机收敛。
+            if (doorClass == DoorLockWire.ClassInteractableLock
+                && DoorLockWire.IsRatLockMode(lockMode)
+                && state == DoorLockWire.StateLocked) return;
             byte unlockedBy = state == DoorLockWire.StateUnlocked
                 ? (doorUnlockerById.ContainsKey(id) ? doorUnlockerById[id] : DoorLockWire.NoUnlocker)
                 : DoorLockWire.NoUnlocker;

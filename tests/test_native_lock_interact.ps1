@@ -1,9 +1,9 @@
-param([switch]$Original, [switch]$SkipMutations)
+param([switch]$Original, [switch]$SkipMutations, [string]$DecompiledRoot)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $root = Split-Path $PSScriptRoot -Parent
 $sourcePath = Join-Path $root 'src/EtgMultiplayerDoorLock.cs'
-$nativePath = Join-Path $root 'decompiled/InteractableLock.cs'
+$nativePath = if ($DecompiledRoot) { Join-Path $DecompiledRoot 'InteractableLock.cs' } else { Join-Path $root 'decompiled/InteractableLock.cs' }
 $harnessPath = Join-Path $PSScriptRoot 'NativeLockInteractTests.cs'
 $out = Join-Path $root ('build/native-lock-interact-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $null = New-Item -ItemType Directory -Path (Join-Path $out 'inputs')
@@ -81,11 +81,14 @@ if (!$Original -and !$SkipMutations) {
         @('before-state-removed', $postfix, '!__state || ', '', 'already unlocked interaction neither republishes nor pays'),
         @('after-state-removed', $postfix, '__instance.IsLocked || ', '', 'no key retains native feedback without publishing'),
         @('busted-outcome-removed', $postfix, ' || __instance.IsBusted', '', 'busted outcome not reported as unlock'),
-        @('normal-mode-removed', $prefix, '&& __instance.lockMode == InteractableLock.InteractableLockMode.NORMAL', '', 'special native key mode not published as normal 1'),
+        @('normal-mode-removed', $prefix, '&& (__instance.lockMode == InteractableLock.InteractableLockMode.NORMAL || ratLock)', '', 'npc jail mode not published or requested on host'),
         @('primary-player-removed', $prefix, '&& __0 == gm.PrimaryPlayer', '', 'ineligible host interaction not published 4'),
         @('suppress-removed', $prefix, ' && !__instance.Suppress', '', 'ineligible host interaction not published 6'),
         @('client-request-removed', $prefix, 'return DoorLockInteractPrefix(__instance, __0);', 'return true;', 'client still requests before native unlock and debit'),
-        @('postfix-client-removed', $postfix, ' || plugin.IsClient', '', 'role change before postfix does not publish')
+        @('postfix-client-removed', $postfix, ' || (plugin.IsClient && !ratLock)', '', 'role change before postfix does not publish'),
+        @('client-rat-prefix-removed', $prefix, '(!plugin.IsClient || ratLock)', '!plugin.IsClient', 'client rat lair native unlock sends WantUnlocked without charging normal key'),
+        @('client-rat-postfix-removed', $postfix, '(plugin.IsClient && !ratLock)', 'plugin.IsClient', 'client rat lair native unlock sends WantUnlocked without charging normal key'),
+        @('rat-known-open-guard-removed', $prefix, 'if (id > 0 && plugin.doorStateById.TryGetValue(id, out known) && known != DoorLockWire.StateLocked)', 'if (false)', 'known-open rat lock prefix blocks native and clears postfix state RESOURCEFUL_RAT')
     )
     foreach ($mutation in $mutations) {
         $method = $methods[$mutation[1]]

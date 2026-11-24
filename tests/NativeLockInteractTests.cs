@@ -107,9 +107,12 @@ namespace HarmonyLib
 }
 public static class DoorLockWire
 {
-    public const byte ClassDoorController = 0, ClassInteractableLock = 1, LockModeNormal = 0;
+    public const byte ClassDoorController = 0, ClassInteractableLock = 1;
+    public const byte LockModeNormal = 0, LockModeResourcefulRat = 1, LockModeRatReward = 3;
     public const byte StateLocked = 0, StateUnlocked = 1, StateBusted = 2;
     public const byte WantKey = 0, WantUnlocked = 1, WantBusted = 2, NoUnlocker = 255;
+    public static bool IsRatLockMode(byte lockMode)
+    { return lockMode == LockModeResourcefulRat || lockMode == LockModeRatReward; }
 }
 public partial class EtgMultiplayerPlugin
 {
@@ -118,10 +121,10 @@ public partial class EtgMultiplayerPlugin
     public static bool doorLockSyncEnabled = true;
     public int mySlot = 1;
     private int LocalDoorSlot { get { return IsClient ? mySlot : 0; } }
-    private readonly Dictionary<int, byte> doorStateById = new Dictionary<int, byte>();
-    private long doorLockStateDuplicates, doorLockBustedApplied, doorLockUnlocksApplied;
+    public readonly Dictionary<int, byte> doorStateById = new Dictionary<int, byte>();
+    public long doorLockStateDuplicates, doorLockBustedApplied, doorLockUnlocksApplied;
     public int requests, publications;
-    public byte lastState, lastUnlocker, lastWant;
+    public byte lastState, lastUnlocker, lastWant, lastDoorClass, lastLockMode;
     public uint lastTxn;
     public readonly List<int> publishedIds = new List<int>();
     private void InstallPressureDoorBindingHooks(Harmony harmony) { }
@@ -129,12 +132,14 @@ public partial class EtgMultiplayerPlugin
     private void LogBoth(string text) { }
     private int DoorIdFor(byte doorClass, byte lockMode, Vector2 position) { return position.id; }
     private void SendDoorLockRequest(byte doorClass, byte lockMode, byte want, int id, Vector2 position)
-    { requests++; lastWant = want; }
+    { requests++; lastDoorClass = doorClass; lastLockMode = lockMode; lastWant = want; }
     private void PublishDoorState(byte doorClass, byte lockMode, byte state, int id, Vector2 position,
         byte unlockedBy, uint txn, int target)
     {
         publications++;
         publishedIds.Add(id);
+        lastDoorClass = doorClass;
+        lastLockMode = lockMode;
         lastState = state;
         lastUnlocker = unlockedBy;
         lastTxn = txn;
@@ -214,16 +219,146 @@ public static class NativeLockInteractTests
         Interact(target, player);
         Check(!target.IsLocked && player.carriedConsumables.KeyBullets == 0 && plugin.publications == 1,
             "infinite key native unlock publishes without debit");
-        foreach (int mode in new[] { 1, 2, 3 })
+        // NPC_JAIL stays isolated from DoorLock on both host and client.
+        foreach (bool asClient in new[] { false, true })
         {
             plugin = Reset();
+            plugin.IsClient = asClient;
             player = GameManager.Instance.PrimaryPlayer;
-            player.passiveItems.Add(new SpecialKeyItem());
             player.additionalItems.Add(new NPCCellKeyItem());
-            target = new InteractableLock { lockMode = (InteractableLock.InteractableLockMode)mode };
+            target = new InteractableLock { lockMode = InteractableLock.InteractableLockMode.NPC_JAIL };
             Interact(target, player);
             Check(!target.IsLocked && plugin.publications == 0 && plugin.requests == 0
-                && player.carriedConsumables.KeyBullets == 2, "special native key mode not published as normal " + mode);
+                && player.carriedConsumables.KeyBullets == 2,
+                asClient ? "npc jail mode not published or requested on client"
+                         : "npc jail mode not published or requested on host");
+        }
+        // RESOURCEFUL_RAT: host pays its own SpecialKeyItem and publishes lockMode=1; client pays locally and sends WantUnlocked.
+        plugin = Reset();
+        player = GameManager.Instance.PrimaryPlayer;
+        player.passiveItems.Add(new SpecialKeyItem { PickupObjectId = 727, keyType = SpecialKeyItem.SpecialKeyType.RESOURCEFUL_RAT_LAIR });
+        target = new InteractableLock { lockMode = InteractableLock.InteractableLockMode.RESOURCEFUL_RAT };
+        Interact(target, player);
+        Check(!target.IsLocked && player.passiveItems.Count == 0 && player.carriedConsumables.KeyBullets == 2
+            && plugin.publications == 1 && plugin.requests == 0
+            && plugin.lastDoorClass == DoorLockWire.ClassInteractableLock
+            && plugin.lastLockMode == (byte)InteractableLock.InteractableLockMode.RESOURCEFUL_RAT
+            && plugin.lastState == DoorLockWire.StateUnlocked && plugin.lastUnlocker == 0,
+            "host rat lair native unlock consumes gnawed key once and publishes");
+        Interact(target, player);
+        Check(plugin.publications == 1 && plugin.requests == 0,
+            "already unlocked rat lair lock does not republish");
+
+        plugin = Reset();
+        plugin.IsClient = true;
+        player = GameManager.Instance.PrimaryPlayer;
+        player.passiveItems.Add(new SpecialKeyItem { PickupObjectId = 727, keyType = SpecialKeyItem.SpecialKeyType.RESOURCEFUL_RAT_LAIR });
+        target = new InteractableLock { lockMode = InteractableLock.InteractableLockMode.RESOURCEFUL_RAT };
+        Interact(target, player);
+        Check(!target.IsLocked && player.passiveItems.Count == 0 && player.carriedConsumables.KeyBullets == 2
+            && plugin.requests == 1 && plugin.publications == 0
+            && plugin.lastDoorClass == DoorLockWire.ClassInteractableLock
+            && plugin.lastLockMode == (byte)InteractableLock.InteractableLockMode.RESOURCEFUL_RAT
+            && plugin.lastWant == DoorLockWire.WantUnlocked,
+            "client rat lair native unlock sends WantUnlocked without charging normal key");
+
+        plugin = Reset();
+        plugin.IsClient = true;
+        player = GameManager.Instance.PrimaryPlayer;
+        target = new InteractableLock { lockMode = InteractableLock.InteractableLockMode.RESOURCEFUL_RAT };
+        Interact(target, player);
+        Check(target.IsLocked && target.spriteAnimator.noKeyAnimations == 1
+            && plugin.requests == 0 && plugin.publications == 0,
+            "client rat lair without gnawed key keeps native feedback without sending");
+
+        // RAT_REWARD: host pays 1 ResourcefulRatKeys and publishes lockMode=3; client pays locally and sends WantUnlocked.
+        plugin = Reset();
+        player = GameManager.Instance.PrimaryPlayer;
+        target = new InteractableLock { lockMode = InteractableLock.InteractableLockMode.RAT_REWARD };
+        Interact(target, player);
+        Check(!target.IsLocked && player.carriedConsumables.ResourcefulRatKeys == 0
+            && player.carriedConsumables.KeyBullets == 2
+            && plugin.publications == 1 && plugin.requests == 0
+            && plugin.lastLockMode == (byte)InteractableLock.InteractableLockMode.RAT_REWARD
+            && plugin.lastState == DoorLockWire.StateUnlocked && plugin.lastUnlocker == 0,
+            "host rat reward native unlock spends one rat key and publishes");
+
+        plugin = Reset();
+        plugin.IsClient = true;
+        player = GameManager.Instance.PrimaryPlayer;
+        target = new InteractableLock { lockMode = InteractableLock.InteractableLockMode.RAT_REWARD };
+        Interact(target, player);
+        Check(!target.IsLocked && player.carriedConsumables.ResourcefulRatKeys == 0
+            && player.carriedConsumables.KeyBullets == 2
+            && plugin.requests == 1 && plugin.publications == 0
+            && plugin.lastLockMode == (byte)InteractableLock.InteractableLockMode.RAT_REWARD
+            && plugin.lastWant == DoorLockWire.WantUnlocked,
+            "client rat reward native unlock spends one rat key and sends WantUnlocked");
+
+        plugin = Reset();
+        plugin.IsClient = true;
+        player = GameManager.Instance.PrimaryPlayer;
+        player.carriedConsumables.ResourcefulRatKeys = 0;
+        target = new InteractableLock { lockMode = InteractableLock.InteractableLockMode.RAT_REWARD };
+        Interact(target, player);
+        Check(target.IsLocked && target.spriteAnimator.noKeyAnimations == 1
+            && plugin.requests == 0 && plugin.publications == 0,
+            "client rat reward without rat key keeps native feedback without sending");
+
+        // Known-open rat locks in doorStateById skip native Interact so a second player does not waste a rare key.
+        foreach (InteractableLock.InteractableLockMode ratMode in new[] {
+            InteractableLock.InteractableLockMode.RESOURCEFUL_RAT,
+            InteractableLock.InteractableLockMode.RAT_REWARD })
+        {
+            plugin = Reset();
+            plugin.IsClient = true;
+            player = GameManager.Instance.PrimaryPlayer;
+            player.passiveItems.Add(new SpecialKeyItem { PickupObjectId = 727, keyType = SpecialKeyItem.SpecialKeyType.RESOURCEFUL_RAT_LAIR });
+            target = new InteractableLock { lockMode = ratMode };
+            plugin.doorStateById[target.transform.position.id] = DoorLockWire.StateUnlocked;
+            bool knownOpenCaptured;
+            bool allowNative = EtgMultiplayerPlugin.NativeLockInteractPrefix(target, player, out knownOpenCaptured);
+            Check(!allowNative && !knownOpenCaptured && plugin.doorLockStateDuplicates == 1,
+                "known-open rat lock prefix blocks native and clears postfix state " + ratMode);
+            Interact(target, player);
+            Check(target.IsLocked && player.passiveItems.Count == 1
+                && player.carriedConsumables.ResourcefulRatKeys == 1
+                && player.carriedConsumables.KeyBullets == 2
+                && target.spriteAnimator.unlockAnimations == 0 && target.spriteAnimator.noKeyAnimations == 0
+                && plugin.requests == 0 && plugin.publications == 0 && plugin.doorLockStateDuplicates == 2,
+                "known-open rat lock skips native debit and request " + ratMode);
+
+            // StateLocked in doorStateById still allows native unlock and WantUnlocked.
+            plugin = Reset();
+            plugin.IsClient = true;
+            player = GameManager.Instance.PrimaryPlayer;
+            player.passiveItems.Add(new SpecialKeyItem { PickupObjectId = 727, keyType = SpecialKeyItem.SpecialKeyType.RESOURCEFUL_RAT_LAIR });
+            target = new InteractableLock { lockMode = ratMode };
+            plugin.doorStateById[target.transform.position.id] = DoorLockWire.StateLocked;
+            Interact(target, player);
+            Check(!target.IsLocked && plugin.requests == 1 && plugin.lastWant == DoorLockWire.WantUnlocked
+                && plugin.doorLockStateDuplicates == 0,
+                "locked rat lock entry in doorStateById still allows native unlock " + ratMode);
+        }
+
+        // Non-paying peer replay via ForceUnlock opens both rat locks with unlock animation and zero debit.
+        foreach (InteractableLock.InteractableLockMode ratMode in new[] {
+            InteractableLock.InteractableLockMode.RESOURCEFUL_RAT,
+            InteractableLock.InteractableLockMode.RAT_REWARD })
+        {
+            plugin = Reset();
+            plugin.IsClient = true;
+            player = GameManager.Instance.PrimaryPlayer;
+            player.passiveItems.Add(new SpecialKeyItem { PickupObjectId = 727, keyType = SpecialKeyItem.SpecialKeyType.RESOURCEFUL_RAT_LAIR });
+            target = new InteractableLock { lockMode = ratMode };
+            plugin.applyingDoorState = true;
+            target.ForceUnlock();
+            EtgMultiplayerPlugin.DoorLockUnlockedPostfix(target);
+            Check(!target.IsLocked && target.spriteAnimator.unlockAnimations == 1
+                && player.passiveItems.Count == 1 && player.carriedConsumables.ResourcefulRatKeys == 1
+                && player.carriedConsumables.KeyBullets == 2
+                && plugin.requests == 0 && plugin.publications == 0,
+                "rat replay ForceUnlock opens with animation without charging peer " + ratMode);
         }
         foreach (int mode in new[] { 0, 1, 2, 3, 4, 5, 6, 7 })
         {
