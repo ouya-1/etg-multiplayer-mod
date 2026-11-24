@@ -1322,7 +1322,7 @@ namespace EtgMultiplayer
         private bool catalogBroadcastPending;
         private int catalogBroadcastCursor;
         private long catalogBroadcastChunks;
-        private long catalogBroadcastDeferred;
+        private long catalogBroadcastDeferred, catalogBroadcastSkipped;
         // R6-P10: completed per-peer catalog streams - the fairness ledger's
         // counterpart to catalogSendDeferred (a stream that keeps deferring and
         // never completes is the shape the aging rule exists to prevent).
@@ -1338,6 +1338,7 @@ namespace EtgMultiplayer
         {
             ProjectileDescriptorWire2 entry = new ProjectileDescriptorWire2();
             entry.guid = guid ?? string.Empty;
+            if (entry.guid.Length > ProjectileDescriptorCatalog.MaxGuidLength) return 0u;
             entry.template = template;
             entry.kind = kind;
             entry.module = module;
@@ -1398,13 +1399,18 @@ namespace EtgMultiplayer
                     break;
                 }
                 long started = profileClock.ElapsedTicks;
-                BroadcastWorldPacket(BuildCatalogChunk(catalogBroadcastCursor,
+                byte[] chunk = BuildCatalogChunk(catalogBroadcastCursor,
                     Math.Min(ProjectileDescriptorCatalog.MaxEntriesPerChunk,
-                        descriptorCatalog.Count - catalogBroadcastCursor)));
+                        descriptorCatalog.Count - catalogBroadcastCursor));
+                if (chunk != null)
+                {
+                    BroadcastWorldPacket(chunk);
+                    catalogChunksSent++;
+                    catalogBroadcastChunks++;
+                }
+                else catalogBroadcastSkipped++;
                 workGovernor.SettleWork(FrameWorkGovernor.WorkClassBulk, estimate,
                     ProfileSeconds(profileClock.ElapsedTicks - started) * 1000.0);
-                catalogChunksSent++;
-                catalogBroadcastChunks++;
                 catalogBroadcastCursor += ProjectileDescriptorCatalog.MaxEntriesPerChunk;
             }
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
