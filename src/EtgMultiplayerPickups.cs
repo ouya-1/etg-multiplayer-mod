@@ -120,6 +120,10 @@ namespace EtgMultiplayer
             new List<KeyValuePair<int, LocalDrop>>();
         private readonly List<KeyValuePair<int, PendingDrop>> scratchPendingDropSnapshot =
             new List<KeyValuePair<int, PendingDrop>>();
+        // 撤回路径（收包 `RemovePendingRetract` 与每帧 `TickPendingDropRetracts`）各自复用这一份，
+        // 不与上面 `TickSharedPickups` 迭代中的 `scratchPendingDropSnapshot` 共用，避免互相清空。
+        private readonly List<KeyValuePair<int, PendingDrop>> scratchPendingRetracts =
+            new List<KeyValuePair<int, PendingDrop>>();
         // P1-2: pickup removals arrive in floods when a room is cleared (measured: 0x53
         // MsgPickupRemove was 537 of the RECV-SLOW samples, with one frame queueing several
         // and spiking 40-50ms).  The expensive part - the winner's native Pickup() and the
@@ -1024,7 +1028,11 @@ namespace EtgMultiplayer
         {
             if (netId <= 0 || pendingDrops.Count == 0) return;
             int found = 0;
-            foreach (KeyValuePair<int, PendingDrop> pair in new List<KeyValuePair<int, PendingDrop>>(pendingDrops))
+            // 复用快照而不是每次新建整表：0x53 移除广播在清房时会成串到达（见 `:122-126`
+            // 的 P1-2 注释），这里原来每条广播都分配一份随 `pendingDrops` 增长的 List。
+            scratchPendingRetracts.Clear();
+            foreach (KeyValuePair<int, PendingDrop> entry in pendingDrops) scratchPendingRetracts.Add(entry);
+            foreach (KeyValuePair<int, PendingDrop> pair in scratchPendingRetracts)
             {
                 if (pair.Value.retractNetId != netId) continue;
                 pendingDrops.Remove(pair.Key);
@@ -1038,7 +1046,9 @@ namespace EtgMultiplayer
         private void TickPendingDropRetracts()
         {
             if (pendingDrops.Count == 0) return;
-            foreach (KeyValuePair<int, PendingDrop> pair in new List<KeyValuePair<int, PendingDrop>>(pendingDrops))
+            scratchPendingRetracts.Clear();
+            foreach (KeyValuePair<int, PendingDrop> entry in pendingDrops) scratchPendingRetracts.Add(entry);
+            foreach (KeyValuePair<int, PendingDrop> pair in scratchPendingRetracts)
             {
                 PendingDrop drop = pair.Value;
                 if (drop.retractNetId <= 0) continue;
