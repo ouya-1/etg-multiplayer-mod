@@ -32,15 +32,25 @@ def inspect(assets):
         "pickup315_is_downwell": boots.read().m_Script.read().m_ClassName == "DownwellBootsItem"
         and boots_fields["PickupObjectId"] == 315,
     }
+    overrides = []
+    for item_id, script, field in ((160, "BulletArmorItem", "knightLibrary"), (607, "BankMaskItem", "OverrideAnimLib")):
+        item = reference(database, database.read_typetree()["Objects"][item_id])
+        fields = item.read_typetree()
+        checks["override_item_" + str(item_id)] = item.read().m_Script.read().m_ClassName == script
+        overrides.append(("item" + str(item_id), reference(item, fields[field])))
     players = []
     for name in ("PlayerBullet", "PlayerConvict", "PlayerGuide", "PlayerRogue", "PlayerRobot",
-                 "PlayerMarine", "PlayerEevee", "PlayerGunslinger", "PlayerCoopCultist"):
+                 "PlayerMarine", "PlayerEevee", "PlayerGunslinger", "PlayerCoopCultist",
+                 "PlayerRogueShip", "PlayerCoopShip"):
         prefab = environment.container["assets/resourcesbundle/" + name.lower() + ".prefab"].deref()
         body = None
         player = None
+        randomizer = None
         for script, reader in components(prefab):
-            if script == "PlayerController":
+            if script in ("PlayerController", "PlayerSpaceshipController"):
                 player = reader
+            if script == "CharacterAnimationRandomizer":
+                randomizer = reader
             if script == "tk2dSpriteAnimator":
                 owner = reference(reader, reader.read_typetree()["m_GameObject"])
                 if owner.read().m_Name == "PlayerSprite":
@@ -52,6 +62,15 @@ def inspect(assets):
         alternate = player.read_typetree()["AlternateCostumeLibrary"]
         if alternate["m_PathID"]:
             libraries.append(("alternate", reference(player, alternate)))
+        corpse = player.read_typetree().get("TimefallCorpseLibrary")
+        if corpse and corpse["m_PathID"]:
+            libraries.append(("shipCorpse", reference(player, corpse)))
+        if randomizer is not None:
+            for index, pointer in enumerate(randomizer.read_typetree()["AnimationLibraries"]):
+                libraries.append(("random" + str(index), reference(randomizer, pointer)))
+        if name == "PlayerEevee":
+            checks["eevee_real_randomizer"] = randomizer is not None
+        libraries.extend(overrides)
         collections = {}
         for kind, library in libraries:
             frame_count = 0
