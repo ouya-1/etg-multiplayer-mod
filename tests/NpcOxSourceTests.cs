@@ -593,6 +593,7 @@ public class StatModifier
     public ModifyMethod modifyType;
     public float amount;
     public bool ignoredForSaveData;
+    public bool isMeatBunBuff;
 }
 public partial class PlayerController : GameActor
 {

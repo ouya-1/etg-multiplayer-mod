@@ -159,7 +159,8 @@ namespace EtgMultiplayer
                 foreach (StatModifier modifier in player.ownerlessStatModifiers)
                     if (!modifier.ignoredForSaveData)
                         result.modifiers.Add(new StatModifier {
-                            statToBoost = modifier.statToBoost, modifyType = modifier.modifyType, amount = modifier.amount });
+                            statToBoost = modifier.statToBoost, modifyType = modifier.modifyType, amount = modifier.amount,
+                            isMeatBunBuff = modifier.isMeatBunBuff });
             EncodeRecoveryInventory(result);
             return result;
         }
@@ -257,6 +258,11 @@ namespace EtgMultiplayer
                     writer.Write((byte)modifier.modifyType);
                     writer.Write(modifier.amount);
                 }
+                if (inventory.modifiers.Exists(modifier => modifier.isMeatBunBuff))
+                {
+                    writer.Write(0x3146424Du);
+                    foreach (StatModifier modifier in inventory.modifiers) writer.Write(modifier.isMeatBunBuff);
+                }
                 RequireRecovery(stream.Length <= MaxRecoveryBytes, "Recovery inventory is too large.");
                 return stream.ToArray();
             }
@@ -285,6 +291,11 @@ namespace EtgMultiplayer
                         result.modifiers.Add(new StatModifier {
                             statToBoost = (PlayerStats.StatType)reader.ReadInt32(),
                             modifyType = (StatModifier.ModifyMethod)reader.ReadByte(), amount = reader.ReadSingle() });
+                    if (stream.Position < stream.Length)
+                    {
+                        RequireRecovery(reader.ReadUInt32() == 0x3146424Du, "Invalid recovery modifier flags.");
+                        foreach (StatModifier modifier in result.modifiers) modifier.isMeatBunBuff = reader.ReadBoolean();
+                    }
                     RequireRecovery(stream.Position == stream.Length, "Unexpected recovery inventory suffix.");
                     ValidateRecoveryInventory(result);
                     return result;
@@ -455,7 +466,8 @@ namespace EtgMultiplayer
                     typeof(PlayerController).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(player, null);
                 foreach (StatModifier modifier in inventory.modifiers)
                     player.ownerlessStatModifiers.Add(new StatModifier {
-                        statToBoost = modifier.statToBoost, modifyType = modifier.modifyType, amount = modifier.amount });
+                        statToBoost = modifier.statToBoost, modifyType = modifier.modifyType, amount = modifier.amount,
+                        isMeatBunBuff = modifier.isMeatBunBuff });
                 player.CharacterUsesRandomGuns = (inventory.flags & 2) != 0;
                 player.IsTemporaryEeveeForUnlock = (inventory.flags & 32) != 0;
                 ChallengeManager.ChallengeModeType = (ChallengeModeType)inventory.challenge;
