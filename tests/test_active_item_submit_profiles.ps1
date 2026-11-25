@@ -695,11 +695,12 @@ $memberMap = [ordered]@{
         'activeItemUseLast', 'activeItemUseOrdinal', 'activeItemHealAppliedKeys', 'activeItemPending',
         'lastActiveItemRequestPacket', 'lastActiveItemRequestByProfile', 'PendingActiveItemRequest',
         'ActiveItemStrikePrefix', 'ActiveItemGoopCirclePrefix', 'ActiveItemGoopLinePrefix',
-        'ActiveItemRadialControlPrefix', 'ActiveItemShieldPrefix', 'ActiveItemHealPrefix',
+        'ActiveItemRadialControlPrefix', 'ActiveItemShieldPostfix', 'ActiveItemHealPrefix',
         'ActiveItemEscapePrefix', 'ActiveItemSummonPrefix', 'ActiveItemCorpseBlastPrefix',
         'ActiveItemRoomObjectPrefix', 'RoomObjectPlacementPoint', 'ActiveItemEscapeRopePrefix',
         'LocalOwnerForActiveItem', 'IsManagedActiveProfile', 'SummonEntityPrefab', 'AnyCorpseInUserRoom',
         'ActiveItemHealKey', 'MarkActiveItemHealApplied', 'SendActiveItemRequest', 'BuildActiveItemRequest')
+    'EtgMultiplayerActiveShield.cs' = @('activeItemLocalShields')
     'EtgMultiplayerFriendshipCookie.cs' = @('ActiveProfileRevive')
     'EtgMultiplayerTeleporterPrototype.cs' = @('TeleporterSynergy', 'TeleporterInCombat', 'TeleporterUse', 'teleporterUses')
     'EtgMultiplayerMod.cs' = @('Magic')
@@ -821,6 +822,7 @@ try {
         $frozen = [ordered]@{ dir = $frozenDir; src = $frozenSrc; files = @() }
         $freezeSet = @(
             @{ source = (Join-Path $project 'src\EtgMultiplayerActiveEffects.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerActiveEffects.cs') },
+            @{ source = (Join-Path $project 'src\EtgMultiplayerActiveShield.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerActiveShield.cs') },
             @{ source = (Join-Path $project 'src\EtgMultiplayerFriendshipCookie.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerFriendshipCookie.cs') },
             @{ source = (Join-Path $project 'src\EtgMultiplayerTeleporterPrototype.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerTeleporterPrototype.cs') },
             @{ source = (Join-Path $project 'src\EtgMultiplayerMod.cs'); target = (Join-Path $frozenSrc 'EtgMultiplayerMod.cs') },

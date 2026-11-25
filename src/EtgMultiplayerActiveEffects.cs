@@ -340,7 +340,8 @@ namespace EtgMultiplayer
         private float activeItemShieldRemainingForTest;
         // slot -> the moment the authoritative shield window ends.  The owner's own shield runs
         // natively; this is the part the host needs in order to stop *its* projectiles at that body.
-        private readonly Dictionary<int, float> activeItemShieldUntil = new Dictionary<int, float>();
+        private readonly Dictionary<int, ActiveItemShieldWindow> activeItemShieldUntil =
+            new Dictionary<int, ActiveItemShieldWindow>();
         private readonly List<uint> activeItemShieldRemovals = new List<uint>();
         private string activeItemUseLast = "none", activeItemUseLastReject = "none";
         // The host's accepted point, kept on every peer so the fixtures can read where the effect was
@@ -438,6 +439,7 @@ namespace EtgMultiplayer
                 // activation instead of being executed.
                 activeItemWatermarks.Remove(slot);
                 activeItemRetiredBits.Remove(slot);
+                activeItemShieldUntil.Remove(slot);
                 activeItemAnswerSlotRebinds++;
                 LogBoth("Active-item answer cache rebound: slot " + slot
                     + " changed connection, the previous incarnation's answers and watermark are dropped");
@@ -782,13 +784,16 @@ namespace EtgMultiplayer
             // owner's shield is its own native behaviour (an attached object, a pose lock and the
             // collision rule that destroys incoming projectiles on this process), and the missing part
             // is the authoritative world's knowledge of the window - the host's own projectile is what
-            // has to stop at that body.  So the prefix reports and lets the original run.
+            // has to stop at that body.
             MethodInfo shield = AccessTools.Method(typeof(ActiveShieldItem), "DoEffect",
                 new Type[] { typeof(PlayerController) });
             if (shield != null)
             {
-                harmony.Patch(shield, prefix: new HarmonyMethod(
-                    typeof(EtgMultiplayerPlugin).GetMethod("ActiveItemShieldPrefix")));
+                harmony.Patch(shield, postfix: new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin).GetMethod("ActiveItemShieldPostfix")));
+                harmony.Patch(AccessTools.Method(typeof(ActiveShieldItem), "DoActiveEffect",
+                    new Type[] { typeof(PlayerController) }), postfix: new HarmonyMethod(
+                    typeof(EtgMultiplayerPlugin).GetMethod("ActiveItemShieldEndPostfix")));
                 installed++;
             }
             // Profile 6 (heal/supply).  Also additive: the heal's own DoEffect heals its user (and, when
@@ -1005,13 +1010,14 @@ namespace EtgMultiplayer
         // Profile 5: the shield.  The report is additive - the owner keeps its native shield (its own
         // object, pose lock and local collision rule), and the host learns the window so its own
         // projectiles stop at that body instead of passing through a player the host has no collider for.
-        public static bool ActiveItemShieldPrefix(ActiveShieldItem __instance, PlayerController user)
+        public static void ActiveItemShieldPostfix(ActiveShieldItem __instance, PlayerController user)
         {
             EtgMultiplayerPlugin plugin = Instance;
             PlayerController owner = plugin == null ? null : plugin.LocalOwnerForActiveItem(__instance);
-            if (owner != null && plugin.IsManagedActiveProfile(__instance, ActiveProfileShield))
-                plugin.SubmitActiveProfile(__instance, ActiveProfileShield, owner.CenterPosition, false);
-            return true;
+            if (owner == null || !__instance.IsCurrentlyActive
+                || !plugin.IsManagedActiveProfile(__instance, ActiveProfileShield)) return;
+            uint ordinal = plugin.SubmitActiveProfile(__instance, ActiveProfileShield, owner.CenterPosition, false);
+            if (ordinal != 0) plugin.activeItemLocalShields[__instance] = ordinal;
         }
 
         // Profile 6: the heal's own "every player" rule.  The prefix reports and lets the original run:
@@ -1782,6 +1788,8 @@ namespace EtgMultiplayer
             // request is answered with nothing rather than with a claim the authority cannot support.
             Dictionary<uint, ActiveItemAnswer> answers = ActiveItemAnswerTable(connection.assignedSlot,
                 connection.incarnationId);
+            if (HandleActiveItemShieldEndRequest(connection.assignedSlot, source, itemId, ordinal,
+                profile, requestFlags, point)) return;
             ActiveItemAnswer recorded;
             if (answers.TryGetValue(ordinal, out recorded) && recorded.generation != activeItemAnswerGeneration)
             {
@@ -2530,7 +2538,7 @@ namespace EtgMultiplayer
             if (profile == ActiveProfileShield)
             {
                 ActiveShieldItem shield = (ActiveShieldItem)item;
-                activeItemShieldUntil[slot] = Time.unscaledTime + shield.MaxShieldTime;
+                ApplyActiveItemShieldWindow(slot, ordinal, Time.unscaledTime + shield.MaxShieldTime);
                 activeItemShieldAccepted++;
                 LogBoth("Authoritative shield window for " + itemId + " on slot " + slot + " until +"
                     + shield.MaxShieldTime + "s at " + origin);
@@ -3256,6 +3264,7 @@ namespace EtgMultiplayer
             int itemId = BitConverter.ToInt32(packet, 8);
             uint ordinal = BitConverter.ToUInt32(packet, 12);
             byte profile = packet[ActiveItemProfileOffset];
+            if (HandleActiveItemShieldEndResult(packet, itemId, ordinal, profile)) return;
             if (profile == ActiveProfileEscape && packet[27] == TeleporterFlash)
             {
                 if (!IsClient || packet[25] != mySlot || packet[5] != ActiveItemResultExecuted) return;
@@ -3332,6 +3341,8 @@ namespace EtgMultiplayer
                 {
                     PendingActiveItemRequest pending = activeItemPending[i];
                     if (pending.itemId != itemId || pending.ordinal != ordinal) continue;
+                    if (pending.profile == ActiveProfileShield
+                        && pending.flags == ActiveItemRequestFlagsShieldEnded) continue;
                     if (packet[25] != (byte)mySlot) continue;
                     // The result contract: `Deferred` is not an outcome - the authority has not admitted
                     // the activation yet - so the pending stays and keeps retrying (the authority answers
@@ -3611,6 +3622,7 @@ namespace EtgMultiplayer
             activeItemUseLastReject = "none";
             activeItemUseLastAccepted = "none";
             activeItemShieldUntil.Clear();
+            activeItemLocalShields.Clear();
             activeItemShieldRemovals.Clear();
             activeItemHealAppliedKeys.Clear();
             activeItemEscapeAppliedKeys.Clear();
@@ -3691,27 +3703,11 @@ namespace EtgMultiplayer
             float now = Time.unscaledTime;
             activeItemShieldRemainingForTest = 0f;
             if (!hosting || activeItemShieldUntil.Count == 0) return;
-            List<int> expired = null;
-            foreach (KeyValuePair<int, float> pair in activeItemShieldUntil)
-                if (now >= pair.Value)
-                {
-                    if (expired == null) expired = new List<int>();
-                    expired.Add(pair.Key);
-                }
-            if (expired != null)
-                for (int i = 0; i < expired.Count; i++)
-                {
-                    activeItemShieldUntil.Remove(expired[i]);
-                    LogBoth("Authoritative shield window for slot " + expired[i] + " ended");
-                }
-            if (activeItemShieldUntil.Count == 0) return;
-            foreach (KeyValuePair<int, float> pair in activeItemShieldUntil)
+            foreach (KeyValuePair<int, ActiveItemShieldWindow> pair in activeItemShieldUntil)
             {
-                float remaining = pair.Value - now;
+                float remaining = pair.Value.until - now;
+                if (remaining <= 0f) continue;
                 if (remaining > activeItemShieldRemainingForTest) activeItemShieldRemainingForTest = remaining;
-            }
-            foreach (KeyValuePair<int, float> pair in activeItemShieldUntil)
-            {
                 Vector2 origin;
                 if (!TryCoopPosition(pair.Key, out origin)) continue;
                 activeItemShieldRemovals.Clear();
