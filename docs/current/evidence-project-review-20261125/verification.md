@@ -280,6 +280,20 @@ Goop修订产品`f3d73f12`基于650ff209，集成到第一批主线后为`c8842a
 
 实际CLI以七个嵌套同名/空合成日志分别生成root/index与root/second-index再汇总，四条命令exit0，逐项回读源路径、rows/errors、窗口与diag/card/lost匹配；输出中的.log目录不混入新输入。仅空日志另跑两条命令exit0；旧inventory明确要求重建/exit2，不猜读旧输出。另一独立静核接受路径与缺值处理，未执行测试，不冒称测试证据。结果`%TEMP%/etgm1662-independent-1f438258ba9f43bbb2cdbd0415050eb4`保report、命令/退出码、原始输出和最小JSON回读，合成输入与派生索引经绝对路径/祖先/重解析点/owner/消费者核后清理。未运行游戏或读取私人日志；未用WINDOW，N/T不适用。
 
+#1664独立`test_settlement_portrait_uv.ps1`16/0、编译/执行/总入口均exit0，输出`%TEMP%/etgm-settlement-portrait-uv-8c5038f9ff604ff88fabb25bf743dd85`。Styles首次因旧Get-FileHash生成manifest被判BLOCKED/NOTRUN；当前checker仅删除该行后，独立`test_settlement_styles.ps1`18项/exit0，编译0错2条CS0649。实际目录`etgm-r9-integration-20261126/build/settlement-styles-20261126-013751-689`仅留result.log，原始输出另保外部`etgm1664-styles-execution-8694feb780314efea5c0cf857e5930ac`，无需为工作树保留生成物。Portrait报告`etgm1664-settlement-run-ee006b048b78446c8629d2e9803d9a4b`；两入口只验证边界桩，Unity像素未验。独立静核证实Chrome无具名/反射入口，通用CacheCensus会少计一个空字典；现役字体/头像/UiSkin保留。
+
+#1665/#1666在session树用PS7禁profile分别执行`r9-session-steam-failure.ps1`、`r9-session-maintenance.ps1`及各自`-SourceRevision 86e28ad4`。独立当前47/0与20/0、exit0；旧47/28与20/2、exit1。Steam抽实际lobby enter/open/failure/timeout/reconnect/leave/close与完整状态机、Legacy adapter，SDK/Sockets/game binding等为桩；只静态确认菜单返回后可重试，不称UI实测。Maintenance抽实际方法与transport值类型，保席/断线发送为桩；空节点与健康节点各1024次托管分配0，旧两个分配断言失败，不称Unity帧耗/GC改善。
+
+上述独立输出`%TEMP%/etgm1665-session-independent-8f556991bba24273834d5a2d0017a0b8`保完整命令/退出/失败标签。四条Add-Type测试只在内存编译，无磁盘DLL/EXE。随后从主仓调用`tools/build_review_candidate.ps1 -SourceDirectory <integration>/src -OutputDirectory <新TEMP>`编译`6abb2c36`（#1664–1666）：591源/63资源/18引用，0错49警、exit0，默认未保DLL、compile已清。#1667和#651尚不在这次构建中。
+
+#1667独立输出`%TEMP%/etgm1667-economy-independent-8525d976d87f4040b3135be86e857497`。`r9-economy-claim-incarnation.ps1`当前84/0、脚本/行为exit0；`-SourceRevision 86e28ad4 -ExpectFailures`旧84/39、行为exit1而脚本按预期exit0；`-DropBindingGate`首修84/2、脚本/行为exit1。首修两条真实失败分别是旧A/C2包重裁决及B/C2被占；不是以旧版失败抵消回归。相邻`test_coin_claim_recovery.ps1`93/0、exit0，未启用Mutations。四次编译均0错误，各26条边界桩字段警告。
+
+该夹具使用真实EnvelopeCodec及提取的Currency认领/回执/收入方法、完整income domain；外层transport dispatcher/接收分派、Unity实体及wallet应用为明确边界。独立静核跟读World设置binding、真实slot assignment分配非零origin、重连退休及同代/其它slot保留后接受；静核不当执行通过。测试生成C#/EXE均由各次finally清理，保编译/结果/清理日志与JSON；旧/首修失败保留。
+
+最后对四产品组合`5d5df68f`独立完整构建：`%TEMP%/etgm-r9-final-economy-build-68628d59dddb40cfb0d929483eea48b0/result.json`，591源/63资源/18引用、0错49警，compiler/tool exit0，candidate/compile已清、residual空。前一三产品构建在`etgm-r9-batch-build-5c8a3583fcb34c80aeae19dac7258de8`。均未包含#651，未实机/WINDOW。
+
+本轮经济作者三份重复控制台日志`etgm-r9-economy-claims-current-r2-console.log`、`etgm-r9-economy-claims-base-r2-console.log`、`etgm-r9-economy-claims-regression-console.log`位于TEMP根，其清理被自动审批以`blocked by policy`拒绝；未重试/换方式，保留并记BLOCKED。其余最终定向输出和构建按各入口实际清理，不因此声称整轮全清。
+
 ## 曾失败或不构成通过的运行
 
 - 旧拳套夹具缺当前爆炸/蓝色石弹源常量，先记编译失败，再补实际常量提取。ResetBaseline曾漏登记新增用例名，测试体通过而核对失败；修正名称列表后保留原六项失败。
