@@ -27,7 +27,7 @@ $result = [ordered]@{
     issue = 1610; sourceCommit = $SourceCommit; sourceRoot = $SourceRoot; status = 'incomplete'
     compilerExit = $null; testExit = $null; stage = 'prepare'; checks = 0; failures = 0
     nativeUnity = $false; window = 'NOT_USED'; cleanup = 'pending'
-    boundary = 'Real heal prefix, managed-heal admission, complete active request/result/receipt and answer-cache methods. Native plain-healing statements after GetHealingAmount execute against existing CLR authority boundaries. Inventory resource flags, native consumption/cooldown, orange/revive/buff side effects, VFX/audio, Harmony, Unity health clamping, Steam and live play are not validated.'
+    boundary = 'Real heal prefix, managed-heal admission, complete active request/result/receipt and answer-cache methods. Native orange branch and healing statements after GetHealingAmount execute against CLR authority boundaries. Resource flags are setup matching read-only id485 findings. Native consumption/cooldown, revive/buff side effects, VFX/audio, Harmony, Unity health/stat implementation, Steam and live play are not validated.'
 }
 try {
 foreach ($name in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
@@ -96,10 +96,17 @@ $fixtureRoot = Syntax-Root $fixture
 $oldManaged = @(Source-Members $fixtureRoot 'EtgMultiplayerPlugin' 'IsManagedActiveProfile')[0]
 $fixture = $fixture.Replace($oldManaged.ToString(),
     'private bool IsManagedActiveProfile(PlayerItem item, byte profile) {' + $healBranch[0].ToString() + 'return false;}')
-foreach ($name in @('PlayerItem', 'HealPlayerItem', 'PlayerController', 'GameManager')) {
+foreach ($name in @('PlayerItem', 'HealPlayerItem', 'PlayerController', 'GameManager', 'HealthHaver')) {
     $fixture = [regex]::Replace($fixture, "\bpublic class $name\b", "public partial class $name")
 }
 $fixture = $fixture.Replace('public struct Vector3', 'public partial struct Vector3')
+$fixtureRoot = Syntax-Root $fixture
+$oldHealing = @(Source-Members $fixtureRoot 'HealthHaver' 'ApplyHealing')[0]
+$fixture = $fixture.Replace($oldHealing.ToString(),
+    'public void ApplyHealing(float amount) { healed += amount; Health = Math.Min(maximum, Health + amount); }')
+$oldRecalculate = @(Source-Members $fixtureRoot 'PlayerStatsComponent' 'RecalculateStats')[0]
+$fixture = $fixture.Replace($oldRecalculate.ToString(),
+    'public void RecalculateStats(PlayerController player) { recalculations++; player.healthHaver.maximum = 3f; foreach (StatModifier modifier in player.ownerlessStatModifiers) if (modifier.statToBoost == PlayerStats.StatType.Health) player.healthHaver.maximum += modifier.amount; }')
 $revision = [regex]::Match((Read-Source 'src/EtgMultiplayerProtocol.cs'), 'const byte Revision\s*=\s*(\d+)')
 if (-not $revision.Success) { throw 'Wire revision unavailable.' }
 $fixture = [regex]::Replace($fixture, '/\*REVISION\*/\d+', $revision.Groups[1].Value)
@@ -112,6 +119,8 @@ $nativeAmount = @(Source-Members $nativeSyntax 'HealPlayerItem' 'GetHealingAmoun
 $healingStatements = [Collections.Generic.List[string]]::new()
 $include = $false
 foreach ($statement in $nativeEffect.Body.Statements) {
+    if ($statement -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+        $statement.Condition.ToString() -ceq 'IsOrange') { $healingStatements.Add($statement.ToString()) }
     if ($statement -is [Microsoft.CodeAnalysis.CSharp.Syntax.LocalDeclarationStatementSyntax] -and
         $statement.Declaration.Variables.Identifier.ValueText -ccontains 'num') { $include = $true }
     if ($include) { $healingStatements.Add($statement.ToString()) }
@@ -146,8 +155,14 @@ if ($summary.Count -ne 1) { throw 'Fixture did not finish.' }
 $result.checks = [int]$summary[0].Groups[1].Value
 $result.failures = [int]$summary[0].Groups[2].Value
 if ($ExpectBaselineFailure) {
-    if ($process.ExitCode -ne 1 -or $stdout -notmatch '(?m)^FAIL host-use-notifies-both-clients\r?$' -or
-        $stdout -notmatch '(?m)^FAIL host-result-receipted\r?$') { throw 'Baseline did not fail both named controls.' }
+    $missingHostResult = $stdout -match '(?m)^FAIL host-use-notifies-both-clients\r?$' -and
+        $stdout -match '(?m)^FAIL host-result-receipted\r?$'
+    $wrongOrangeOwner = $stdout -match '(?m)^PASS host-use-notifies-both-clients\r?$' -and
+        $stdout -match '(?m)^PASS host-result-receipted\r?$' -and
+        $stdout -match '(?m)^FAIL orange-maximum-only-user-owner-0-body-1\r?$'
+    if ($process.ExitCode -ne 1 -or -not ($missingHostResult -or $wrongOrangeOwner)) {
+        throw 'Baseline did not fail the host-delivery or orange-ownership controls.'
+    }
     $result.status = 'baseline-detected'
 } else {
     if ($process.ExitCode -ne 0 -or $result.failures -ne 0) { throw 'Host shared-heal regression failed.' }

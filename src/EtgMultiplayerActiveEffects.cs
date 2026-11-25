@@ -1431,12 +1431,8 @@ namespace EtgMultiplayer
                 MarkActiveItemHealApplied(initiatorSlot, ordinal);
                 return true;
             }
-            if (heal.IsOrange)
+            if (heal.IsOrange && initiatorSlot == (IsClient ? mySlot : 0))
             {
-                // The item's own "+1 maximum health" half, exactly as the native DoEffect applies it
-                // (an ownerless additive Health modifier, then a recalculation) and *before* the heal,
-                // so the heal's own clamp then uses the wider maximum - which is what makes the item's
-                // 1000-point healing amount land on the same value on every body.
                 StatModifier orange = new StatModifier();
                 orange.amount = 1f;
                 orange.modifyType = StatModifier.ModifyMethod.ADDITIVE;

@@ -37,6 +37,11 @@ public partial class GameManager
     public PlayerController[] AllPlayers { get { return new PlayerController[] { PrimaryPlayer }; } }
 }
 
+public partial class HealthHaver
+{
+    public float maximum = 3f;
+}
+
 namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
@@ -86,13 +91,14 @@ namespace EtgMultiplayer
             coopPositions[slot] = new Vector2(3f, 4f);
         }
 
-        private HealPlayerItem ReviewUse(bool both)
+        private HealPlayerItem ReviewUse(bool both, bool orange = false)
         {
             ReviewContext();
             HealPlayerItem item = new HealPlayerItem {
-                PickupObjectId = 447, healingAmount = 1f, HealsBothPlayers = both, LastOwner = reviewBody
+                PickupObjectId = orange ? 485 : 447, healingAmount = orange ? 1000f : 1f,
+                HealsBothPlayers = both, IsOrange = orange, LastOwner = reviewBody
             };
-            PickupObjectDatabase.Items[447] = item;
+            PickupObjectDatabase.Items[item.PickupObjectId] = item;
             bool native = ActiveItemHealPrefix(item, reviewBody);
             ReviewCheck("native-healing-preserved-" + mySlot, native);
             if (native) item.ReviewNativeHeal(reviewBody);
@@ -263,6 +269,48 @@ namespace EtgMultiplayer
             ReviewCheck("owner-zero-non-heal-does-not-gain-consumer-ack", client.sentReceipts.Count == 0);
         }
 
+        private static void ReviewOrange(byte ownerSlot)
+        {
+            Time.unscaledTime = 0f;
+            EtgMultiplayerPlugin host = ReviewPlayer(0);
+            EtgMultiplayerPlugin first = ReviewPlayer(1);
+            EtgMultiplayerPlugin second = ReviewPlayer(2);
+            host.ReviewPeer(1);
+            host.ReviewPeer(2);
+            EtgMultiplayerPlugin user = ownerSlot == 0 ? host : first;
+            user.ReviewUse(true, true);
+            if (ownerSlot != 0 && first.sentWorldPackets.Count > 0)
+            {
+                host.ReviewContext();
+                host.HandleActiveItemUse(first.sentWorldPackets[0], new PeerHandle(11));
+            }
+            ReviewCheck("orange-sends-result-owner-" + ownerSlot, host.broadcastAnswers.Count == 2);
+            byte[] packet = host.broadcastAnswers.Count > 0 ? host.broadcastAnswers[0]
+                : host.BuildActiveItemUsedPacket(ownerSlot, 485, 1, ActiveProfileHeal, new Vector2(3f, 4f),
+                    ActiveItemResultExecuted, ActiveItemReasonNone);
+            first.ReviewReceive(packet);
+            second.ReviewReceive(packet);
+            first.ReviewReceive(packet);
+            second.ReviewReceive(packet);
+            foreach (EtgMultiplayerPlugin participant in new EtgMultiplayerPlugin[] { host, first, second })
+            {
+                bool initiator = participant.mySlot == ownerSlot;
+                string suffix = "-owner-" + ownerSlot + "-body-" + participant.mySlot;
+                ReviewCheck("orange-current-health-restored" + suffix,
+                    participant.reviewBody.healthHaver.Health == (initiator ? 4f : 3f));
+                ReviewCheck("orange-maximum-only-user" + suffix,
+                    participant.reviewBody.healthHaver.maximum == (initiator ? 4f : 3f));
+                ReviewCheck("orange-modifier-only-once-for-user" + suffix,
+                    participant.reviewBody.ownerlessStatModifiers.Count == (initiator ? 1 : 0));
+                ReviewCheck("orange-recalculation-only-user" + suffix,
+                    participant.reviewBody.stats.recalculations == (initiator ? 1 : 0));
+            }
+            host.ReviewReceipt(first);
+            host.ReviewReceipt(second);
+            ReviewCheck("orange-result-acknowledged-owner-" + ownerSlot,
+                host.activeItemAnswerAcknowledgements == 2 && host.activeItemAnswerConfirmed == 1);
+        }
+
         public static int RunHostSharedHealReview()
         {
             PickupObjectDatabase.Items.Clear();
@@ -270,6 +318,8 @@ namespace EtgMultiplayer
             ReviewDelayedDelivery();
             ReviewClientUse();
             ReviewControls();
+            ReviewOrange(0);
+            ReviewOrange(1);
             Console.WriteLine("RESULT checks=" + reviewChecks + " failures=" + reviewFailures);
             return reviewFailures == 0 ? 0 : 1;
         }
