@@ -1469,14 +1469,16 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Combat hooks failed: " + e); }
                 try { InstallProjectileHooks(h); }
                 catch (Exception e) { LogBoth("Projectile hooks failed: " + e); }
+                try { InstallMovingHazardPhysics(h); }
+                catch (Exception e) { LogBoth("Moving hazard physics hooks failed: " + e); }
                 try { InstallPlayerShotHooks(h); }
                 catch (Exception e) { LogBoth("Player shot hooks failed: " + e); }
                 try { InstallPlayerMeshHooks(h); }
                 catch (Exception e) { LogBoth("Player mesh hooks failed: " + e); }
                 try { InstallPlayerCheeseHooks(h); }
                 catch (Exception e) { LogBoth("Player cheese hooks failed: " + e); }
-                try { InstallMovingHazardPhysics(h); }
-                catch (Exception e) { LogBoth("Moving hazard physics hooks failed: " + e); }
+                try { InstallPlayerCardboardHooks(h); }
+                catch (Exception e) { LogBoth("Player cardboard hooks failed: " + e); }
                 try { InstallGunPresentationHooks(h); remoteGunVfxReplay = ReplayRemoteHandGunVfx; }
                 catch (Exception e) { LogBoth("Gun presentation hooks failed: " + e); }
                 try { InstallBigShotgunPresentationHooks(h); }
@@ -2057,6 +2059,7 @@ namespace EtgMultiplayer
             workGovernor.Enter(FrameWorkGovernor.PhaseState, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             TickGhosts(dt);
             TickPlayerCheese();
+            TickPlayerCardboard();
             // P5-12/P5-13：同伴/Guon 的全量表每拍推进（持有端上报；其余端本地重建表现体）。
             TickCompanions(dt);
             TickBabyDragun();
@@ -5751,6 +5754,7 @@ namespace EtgMultiplayer
                         // owns) is released while the body still exists, not after a destroy.
                         ReleasePresentation(p.assignedSlot);
                         RetirePlayerCheeseGhost(p.assignedSlot);
+                        RetirePlayerCardboardGhost(p.assignedSlot);
                         ghostBodies.Remove(kv.Key);
                         UnityEngine.Object.Destroy(go);
                         ghosts.Remove(kv.Key);
@@ -5863,6 +5867,7 @@ namespace EtgMultiplayer
                 // The outline and the material this mod created for that body go with it.
                 ReleasePresentation(PeerSlotForKey(dead[i]));
                 RetirePlayerCheeseGhost(PeerSlotForKey(dead[i]));
+                RetirePlayerCardboardGhost(PeerSlotForKey(dead[i]));
                 ghostBodies.Remove(dead[i]);
                 ghostCostumes.Remove(dead[i]);
                 LogBoth("Ghost removed for " + dead[i]);
@@ -6599,6 +6604,7 @@ namespace EtgMultiplayer
             // #643：围巾的表现副本与逐槽位 seq 记忆随身体一起退役。
             ReleaseAllScarfMesh();
             ClearPlayerCheeseGhosts();
+            ClearPlayerCardboardGhosts();
         }
 
         private void EnforceWindowArrangement()
@@ -7405,6 +7411,7 @@ namespace EtgMultiplayer
             // #643：玩家围巾的持续网格（主机 → 全体；客机按槽位重建自己那份表现）。
             else if (type == ScarfMeshWire.Message) { if (IsClient) HandleScarfMesh(data); }
             else if (type == PlayerCheeseWire.Message) { if (IsClient) AcceptPlayerCheese(PlayerCheeseWire.ReadValidated(data)); }
+            else if (type == PlayerCardboardWire.Message) { if (IsClient) AcceptPlayerCardboard(PlayerCardboardWire.ReadValidated(data)); }
             else if (type == MsgPlayerArmorDrop) { if (IsClient) HandlePlayerArmorDrop(data); }
             else if (type == MovingHazardWire.Message) { if (IsClient) HandleMovingHazards(data); }
             // #220：主机对客机上行帧的接收 ACK（客机只用于停止自己的重发窗口）。
@@ -7805,6 +7812,8 @@ namespace EtgMultiplayer
                     return ScarfMeshWire.Validate(data, ProtocolRevision);
                 case PlayerCheeseWire.Message:
                     return PlayerCheeseWire.Valid(data, ProtocolRevision);
+                case PlayerCardboardWire.Message:
+                    return PlayerCardboardWire.Valid(data, ProtocolRevision);
                 case MsgPlayerArmorDrop:
                     return PlayerArmorDropWire.Valid(data, ProtocolRevision);
                 case ProjectileReflectionTransportWire.Message:

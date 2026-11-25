@@ -378,6 +378,7 @@ namespace EtgMultiplayer
                 // #643：玩家围巾的持续网格（楼层作用域的表现状态）。
                 || type == ScarfMeshWire.Message
                 || type == PlayerCheeseWire.Message
+                || type == PlayerCardboardWire.Message
                 || type == MsgPlayerArmorDrop
                 || type == ProjectileReflectionTransportWire.Message
                 || type == MsgRocketState || type == MsgRocketEnd || type == MsgRocketAck
@@ -802,6 +803,8 @@ namespace EtgMultiplayer
             { HandleScarfMeshUplink(packet, connection); return; }
             if (packet[4] == PlayerCheeseWire.Message)
             { HandlePlayerCheeseUplink(packet, connection); return; }
+            if (packet[4] == PlayerCardboardWire.Message)
+            { HandlePlayerCardboardUplink(packet, connection); return; }
             if (packet[4] == PlayerDustWire.Message)
             { HandlePlayerDustUplink(packet, connection); return; }
             if (packet[4] == MsgPlayerArmorDrop)
