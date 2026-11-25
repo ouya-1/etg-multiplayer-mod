@@ -19,6 +19,9 @@ namespace EtgMultiplayer
             public Gun glove;
             public PunchoutGunController controller;
             public SpeculativeRigidbody target;
+            public int additionalHitCalls;
+            public void AdditionalHit(Projectile projectile, SpeculativeRigidbody hit, bool fatal)
+            { additionalHitCalls++; }
         }
         private static void Require(bool value, string message) { if (!value) throw new Assertion(message); }
         private static void Case(string name, Action test)
@@ -125,6 +128,14 @@ namespace EtgMultiplayer
                 context.controller.OnDisable(); context.player.CurrentGun = new Gun { PickupObjectId = 19 };
                 uint sequence = Hit(context, projectile); Receive(context, Ack(sequence));
                 Require(Stars(context.controller) == 1, "switch before hit lost original controller");
+            });
+            Case("switch-before-hit-multicast", delegate {
+                Context context = Setup(); Projectile projectile = Fire(context, context.glove);
+                projectile.OnHitEnemy += context.AdditionalHit;
+                context.controller.OnDisable(); context.player.CurrentGun = new Gun { PickupObjectId = 19 };
+                uint sequence = Hit(context, projectile); Receive(context, Ack(sequence));
+                Require(Stars(context.controller) == 1 && context.additionalHitCalls == 1,
+                    "multicast hit after gun switch lost subscribed controller or additional callback");
             });
             Case("switch-before-ack", delegate {
                 Context context = Setup(); uint sequence = Hit(context, Fire(context, context.glove));

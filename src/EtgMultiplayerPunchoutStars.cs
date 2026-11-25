@@ -123,15 +123,13 @@ namespace EtgMultiplayer
                 }
                 else
                 {
-                    PlayerController owner = projectile.Owner as PlayerController;
-                    if (owner == null || owner.CurrentGun == null || owner.CurrentGun.PickupObjectId == PunchoutGunId)
+                    foreach (Delegate callback in onHit.GetInvocationList())
                     {
-                        foreach (Delegate callback in onHit.GetInvocationList())
-                            if (callback.Target is PunchoutGunController && callback.Method == plugin.punchoutHandleEnemyHit)
-                            {
-                                plugin.punchoutDamageController = (PunchoutGunController)callback.Target;
-                                break;
-                            }
+                        if (callback.Target is PunchoutGunController && callback.Method == plugin.punchoutHandleEnemyHit)
+                        {
+                            plugin.punchoutDamageController = (PunchoutGunController)callback.Target;
+                            break;
+                        }
                     }
                 }
             }

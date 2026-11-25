@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Out,
-    [ValidateSet('Current', 'Baseline', 'ResetBaseline')][string]$Control = 'Current',
+    [ValidateSet('Current', 'Baseline', 'ResetBaseline', 'ReviewBaseline')][string]$Control = 'Current',
     [switch]$CompileOnly,
     [string]$NativeRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled',
     [string]$CoreDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/BepInEx/core',
@@ -12,7 +12,10 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $project = Split-Path -Parent $PSScriptRoot
 $resetBaseline = '94188764b72726a9d4df7cff355286a4b2a16c35'
-$baseline = if ($Control -eq 'Baseline') { '1096cf83793d6df10c166e3690106857c580abe6' } else { $resetBaseline }
+$reviewBaseline = 'b245760cb5c4e2a48d1832547f32e4a3a26c0283'
+$baseline = if ($Control -eq 'Baseline') { '1096cf83793d6df10c166e3690106857c580abe6' }
+    elseif ($Control -eq 'ReviewBaseline') { $reviewBaseline }
+    else { $resetBaseline }
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 if (-not [IO.Path]::IsPathFullyQualified($Out)) { throw 'Out must be absolute.' }
 $Out = [IO.Path]::GetFullPath($Out).TrimEnd('\')
@@ -74,7 +77,7 @@ try {
         Add-Type -Path (Join-Path $ParserDirectory $name)
     }
     $sources = [Collections.Generic.List[string]]::new()
-    if ($Control -eq 'Current') {
+    if ($Control -eq 'Current' -or $Control -eq 'ReviewBaseline') {
         $sources.Add((Join-Path $PSScriptRoot 'NonDevolverCombatStubs.cs'))
         $sources.Add((Join-Path $PSScriptRoot 'NonFreezeHitStubs.cs'))
         $sources.Add((Join-Path $PSScriptRoot 'NonExplosionFreezeStubs.cs'))
@@ -86,10 +89,16 @@ try {
         'BeforeEnemyDamage', 'TryFindEnemy', 'QueueEnemyHit', 'HandleEnemyHitAck')) {
         Extract $combat 'src/EtgMultiplayerCombat.cs' 'EtgMultiplayerPlugin' $name
     }
+    if ($combat.Contains('EnemyHitNativePlayerExplosion')) {
+        $members += Extract (Product 'src/EtgMultiplayerPlayerExplosionDamage.cs') 'src/EtgMultiplayerPlayerExplosionDamage.cs' 'EtgMultiplayerPlugin' 'EnemyHitNativePlayerExplosion'
+    }
+    if ($combat.Contains('EnemyHitNativeBlueGuon')) {
+        $members += Extract (Product 'src/EtgMultiplayerPlayerOrbitalDamage.cs') 'src/EtgMultiplayerPlayerOrbitalDamage.cs' 'EtgMultiplayerPlugin' 'EnemyHitNativeBlueGuon'
+    }
     if ($combat.Contains('EnemyHitNativePlayerSword')) {
         $members += Extract (Product 'src/EtgMultiplayerSwordDamage.cs') 'src/EtgMultiplayerSwordDamage.cs' 'EtgMultiplayerPlugin' 'EnemyHitNativePlayerSword'
     }
-    if ($Control -eq 'Current' -and $combat.Contains('EnemyHitNativePlayerRoll')) {
+    if (($Control -eq 'Current' -or $Control -eq 'ReviewBaseline') -and $combat.Contains('EnemyHitNativePlayerRoll')) {
         $roll = Product 'src/EtgMultiplayerRollDamage.cs'
         $members += Extract $roll 'src/EtgMultiplayerRollDamage.cs' 'EtgMultiplayerPlugin' 'EnemyHitNativePlayerRoll'
         $members += Extract $roll 'src/EtgMultiplayerRollDamage.cs' 'EtgMultiplayerPlugin' 'EnemyHitNativePlayerFrozenRoll'
@@ -171,8 +180,13 @@ try {
         $cases = @('installer', 'glove-fatal', 'roll', 'other-inflight', 'unsubscribed-539', 'nonfatal',
             'zero-damage', 'duplicate-ack', 'switch-before-hit', 'switch-before-ack', 'same-id-before-hit',
             'same-id-before-ack', 'projectile-gone-before-ack', 'dropped-before-ack', 'roll-after-glove', 'star-cap')
-        if ($Control -ne 'Baseline') {
-            $cases += @('damage-before-ack', 'ack-before-damage', 'damage-before-hit', 'disabled-damage-before-ack',
+        if ($Control -eq 'Current' -or $Control -eq 'ReviewBaseline') {
+            $cases += @('switch-before-hit-multicast', 'damage-before-ack', 'ack-before-damage', 'damage-before-hit', 'disabled-damage-before-ack',
+                'reset-one-controller', 'damage-new-hit-before-old-ack', 'drop-repickup-before-ack',
+                'consume-before-ack', 'prefire-without-stars')
+        }
+        elseif ($Control -eq 'ResetBaseline') {
+            $cases += @('switch-before-hit-multicast', 'damage-before-ack', 'ack-before-damage', 'damage-before-hit', 'disabled-damage-before-ack',
                 'reset-one-controller', 'damage-new-hit-before-old-ack', 'drop-repickup-before-ack',
                 'consume-before-ack', 'prefire-without-stars')
         }
@@ -191,12 +205,13 @@ try {
                 'FAIL same-id-before-hit | same id hit reassigned controller',
                 'FAIL same-id-before-ack | same id ack reassigned controller',
                 'FAIL roll-after-glove | projectile context leaked to roll')
-            } else { @('FAIL switch-before-ack | switch reset restored old star',
+            } elseif ($Control -eq 'ResetBaseline') { @('FAIL switch-before-ack | switch reset restored old star',
                 'FAIL damage-before-ack | damage reset restored old stars',
                 'FAIL reset-one-controller | controller reset retained own pending star',
                 'FAIL damage-new-hit-before-old-ack | old ACK contaminated new stars',
                 'FAIL drop-repickup-before-ack | repickup restored pre-drop star',
-                'FAIL consume-before-ack | consumption restored pre-consume star') }
+                'FAIL consume-before-ack | consumption restored pre-consume star')
+            } else { @('FAIL switch-before-hit-multicast | multicast hit after gun switch lost subscribed controller or additional callback') }
             if ($result.testExit -ne 1 -or @(Compare-Object ($expected | Sort-Object) ($result.failures | Sort-Object)).Count) {
                 throw 'True baseline did not produce exact expected failures.'
             }
