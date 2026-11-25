@@ -609,6 +609,9 @@ namespace EtgMultiplayer
                 bool active = phase != NpcWinchesterPhase.Paid && !broken;
                 target.IsBroken = broken;
                 target.specRigidbody.enabled = active;
+                if (active && PhysicsEngine.Instance != null)
+                    PhysicsEngine.Instance.RegisterOverlappingGhostCollisionExceptions(target.specRigidbody,
+                        CollisionMask.LayerToMask(CollisionLayer.PlayerCollider));
                 target.sprite.renderer.enabled = active;
                 target.ShadowRenderer.enabled = active;
                 target.Sparkles.SetActive(active);

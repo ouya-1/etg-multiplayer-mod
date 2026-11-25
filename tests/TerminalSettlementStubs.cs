@@ -231,6 +231,7 @@ namespace EtgMultiplayer
     public struct PeerHandle { public int id; }
     public partial class EtgMultiplayerPlugin
     {
+        static partial void OnPastSceneObstacleReinitialized(object obstacle);
         public static EtgMultiplayerPlugin Instance;
         private const int MaxPeers = 3, PacketSize = 24;
         private const uint Magic = WireProtocol.Magic;

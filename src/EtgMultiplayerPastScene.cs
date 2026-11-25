@@ -1287,6 +1287,7 @@ namespace EtgMultiplayer
                     body.CollideWithOthers = frame.Values[4] != 0f;
                     body.CollideWithTileMap = frame.Values[5] != 0f;
                     body.Reinitialize();
+                    if (body.enabled && body.CollideWithOthers) OnPastSceneObstacleReinitialized(body);
                 }
                 return;
             }
@@ -1906,5 +1907,7 @@ namespace EtgMultiplayer
             pastSceneNextId = 32; pastSceneSequence = 0; pastSceneSampleAt = 0f; pastSceneControlAt = 0f; pastSceneDiscoverAt = 0f;
             pastSceneDiagAt = 0f;
         }
+
+        static partial void OnPastSceneObstacleReinitialized(object obstacle);
     }
 }

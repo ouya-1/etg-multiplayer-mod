@@ -799,7 +799,10 @@ namespace EtgMultiplayer
                     if (player.healthHaver != null)
                         player.healthHaver.PreventAllDamage = coopPastDuelSavedPreventDamage;
                     if (player.specRigidbody != null)
+                    {
                         player.specRigidbody.CollideWithOthers = coopPastDuelSavedCollisions;
+                        if (coopPastDuelSavedCollisions) OnCoopPastDuelPlayerRestored(player.specRigidbody);
+                    }
                     coopPastDuelRoleSaved = false;
                 }
             }
@@ -901,7 +904,10 @@ namespace EtgMultiplayer
                     if (player.healthHaver != null)
                         player.healthHaver.PreventAllDamage = coopPastDuelSavedPreventDamage;
                     if (player.specRigidbody != null)
+                    {
                         player.specRigidbody.CollideWithOthers = coopPastDuelSavedCollisions;
+                        if (coopPastDuelSavedCollisions) OnCoopPastDuelPlayerRestored(player.specRigidbody);
+                    }
                 }
             }
             coopPastDuelActive = false;
@@ -938,5 +944,7 @@ namespace EtgMultiplayer
                 coopPastDuelMatches[slot] = 0;
             }
         }
+
+        static partial void OnCoopPastDuelPlayerRestored(object playerBody);
     }
 }

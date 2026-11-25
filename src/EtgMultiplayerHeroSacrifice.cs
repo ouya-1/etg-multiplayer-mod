@@ -134,6 +134,7 @@ namespace EtgMultiplayer
                 health.PreventAllDamage = plugin.coopSavedPreventDamage
                     || plugin.recoveryProtectedPlayer == plugin.heroSacrificePlayer;
                 plugin.heroSacrificePlayer.specRigidbody.CollideWithOthers = plugin.coopSavedCollisions;
+                if (plugin.coopSavedCollisions) OnHeroSacrificePlayerRestored(plugin.heroSacrificePlayer.specRigidbody);
             }
         }
 
@@ -251,5 +252,7 @@ namespace EtgMultiplayer
             localHeroEligible = localHeroFinished = false;
             lastDownSlot = -1;
         }
+
+        static partial void OnHeroSacrificePlayerRestored(object playerBody);
     }
 }

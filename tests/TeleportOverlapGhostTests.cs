@@ -136,6 +136,12 @@ namespace EtgMultiplayer
         static partial void OnChallengeObstacleReinitialized(SpeculativeRigidbody obstacle);
         static partial void OnNpcBlocknerObstacleReinitialized(object obstacle);
         static partial void OnForgeHammerObstacleReinitialized(SpeculativeRigidbody obstacle);
+        static partial void OnChallengeZoneBoxReinitialized(object obstacle);
+        static partial void OnGunSoulWorldObstacleReinitialized(object obstacle);
+        static partial void OnPastSceneObstacleReinitialized(object obstacle);
+        static partial void OnNpcShopKeeperReenabled(object obstacle);
+        static partial void OnHeroSacrificePlayerRestored(object playerBody);
+        static partial void OnCoopPastDuelPlayerRestored(object playerBody);
         static partial void OnTeleportedPlayerReinitialized(SpeculativeRigidbody playerBody);
 
         private static void Require(bool condition, string message)
@@ -305,10 +311,39 @@ namespace EtgMultiplayer
                 && triggerObs.GhostCollisionExceptions.Count == 0 && farObs.GhostCollisionExceptions.Count == 0,
                 "Non-player-blocking, trigger, and non-overlapping obstacles must stay untouched");
 
-            // Idempotent when called again on same player body
+            // Repeated player-side overlap registration must remain idempotent
             OnTeleportedPlayerReinitialized(p1.specRigidbody);
             Require(p1.specRigidbody.GhostCollisionExceptions.Count == 3,
                 "Repeated player-side overlap registration must remain idempotent");
+
+            // 7. Batch-3 obstacle and player restore partial hooks all dispatch properly
+            SpeculativeRigidbody zoneBox = MakeBody(CollisionLayer.LowObstacle);
+            SpeculativeRigidbody gunSoulObj = MakeBody(CollisionLayer.HighObstacle);
+            SpeculativeRigidbody pastObj = MakeBody(CollisionLayer.PlayerBlocker);
+            SpeculativeRigidbody shopKeeper = MakeBody(CollisionLayer.HighObstacle);
+            OnChallengeZoneBoxReinitialized(zoneBox);
+            OnGunSoulWorldObstacleReinitialized(gunSoulObj);
+            OnPastSceneObstacleReinitialized(pastObj);
+            OnNpcShopKeeperReenabled(shopKeeper);
+            Require(zoneBox.GhostCollisionExceptions.Count == 1
+                && gunSoulObj.GhostCollisionExceptions.Count == 1
+                && pastObj.GhostCollisionExceptions.Count == 1
+                && shopKeeper.GhostCollisionExceptions.Count == 1,
+                "Batch-3 obstacle partial hooks must register mutual ghost exceptions");
+
+            p1.specRigidbody.GhostCollisionExceptions.Clear();
+            OnHeroSacrificePlayerRestored(p1.specRigidbody);
+            Require(p1.specRigidbody.GhostCollisionExceptions.Count == 3
+                && enemy.GhostCollisionExceptions.Count == 0
+                && projectile.GhostCollisionExceptions.Count == 0,
+                "HeroSacrifice restore hook must register obstacle-only ghost exceptions");
+
+            p1.specRigidbody.GhostCollisionExceptions.Clear();
+            OnCoopPastDuelPlayerRestored(p1.specRigidbody);
+            Require(p1.specRigidbody.GhostCollisionExceptions.Count == 3
+                && enemy.GhostCollisionExceptions.Count == 0
+                && projectile.GhostCollisionExceptions.Count == 0,
+                "CoopPastDuel restore hook must register obstacle-only ghost exceptions");
             Console.WriteLine("PASS player-side-obstacle-only-filtering");
 
             Console.WriteLine("SUMMARY PASS");

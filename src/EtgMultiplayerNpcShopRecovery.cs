@@ -761,6 +761,7 @@ namespace EtgMultiplayer
             keeper.IsInteractable = saved.interactable;
             keeper.SuppressRoomEnterExitEvents = saved.suppressEvents;
             keeper.specRigidbody.enabled = saved.bodyEnabled;
+            if (saved.bodyEnabled) OnNpcShopKeeperReenabled(keeper.specRigidbody);
             if (keeper.behaviorSpeculator != null) keeper.behaviorSpeculator.enabled = saved.behavior;
             keeper.aiAnimator.enabled = saved.animator;
             keeper.spriteAnimator.enabled = saved.spriteAnimator;
@@ -1006,6 +1007,8 @@ namespace EtgMultiplayer
             for (int index = 0; index < indices.Count; index++) RequireRecovery(indices.Contains(index), "Invalid shop shelf order.");
             return shop;
         }
+
+        static partial void OnNpcShopKeeperReenabled(object obstacle);
     }
 
     internal sealed class NpcShopBelloState

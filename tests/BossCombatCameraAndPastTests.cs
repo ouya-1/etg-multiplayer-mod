@@ -324,6 +324,7 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        static partial void OnPastSceneObstacleReinitialized(object obstacle);
         private static readonly FieldInfo ArkNebulaActiveField = AccessTools.Field(typeof(EndTimesNebulaController), "m_isActive");
         private static readonly FieldInfo ArkNebulaPartialTargetField = AccessTools.Field(typeof(EndTimesNebulaController), "m_partiallyActiveRenderTarget");
         private static readonly FieldInfo ArkNebulaPortalMaterialField = AccessTools.Field(typeof(EndTimesNebulaController), "m_portalMaterial");
