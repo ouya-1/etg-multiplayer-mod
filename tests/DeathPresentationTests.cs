@@ -52,6 +52,7 @@ namespace EtgMultiplayer
         private static void SetRemoteOutlineVisible(int slot, bool visible) { }
         private static void ApplyScarfVisibility(int slot, bool visible) { }
         private static bool SetRemoteGunVisible(Peer peer, GameObject ghost, bool visible) { return false; }
+        private void ReleasePlayerCosmicBody(int slot) { }
         private static void ReleaseScarfMesh(int slot) { }
         private static void ReleaseRemoteOutline(int slot, string reason, bool destroy) { }
 

@@ -1,0 +1,154 @@
+using System;
+using System.Reflection;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private static readonly FieldInfo battleStandardRootField = AccessTools.Field(typeof(BattleStandardItem), "m_instanceOverhead");
+        private static readonly FieldInfo battleStandardSpriteField = AccessTools.Field(typeof(BattleStandardItem), "m_instanceOverheadSprite");
+        private const byte MsgPlayerBattleStandardState = PlayerBattleStandardWire.Message;
+        private uint battleStandardSequence;
+        private float battleStandardNextSample;
+        private bool battleStandardWasPresent, battleStandardSent;
+        private tk2dSprite battleStandardTemplate;
+
+        private sealed class BattleStandardView
+        {
+            internal uint Binding;
+            internal PlayerBattleStandardWire.Frame Frame;
+            internal readonly PlayerBattleStandardVisual Visual = new PlayerBattleStandardVisual();
+        }
+
+        private readonly BattleStandardView[] battleStandardViews = new BattleStandardView[MaxPeers + 1];
+
+        private void InstallPlayerBattleStandardHooks(Harmony harmony)
+        {
+            harmony.Patch(AccessTools.Method(typeof(PlayerController), "LateUpdate"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerBattleStandardLateUpdatePostfix"));
+        }
+
+        public static void PlayerBattleStandardLateUpdatePostfix(PlayerController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance != GameManager.Instance.PrimaryPlayer
+                || !plugin.LocalVitalsReady()) return;
+            PlayerBattleStandardWire.Frame frame = CapturePlayerBattleStandard(__instance);
+            bool present = (frame.Flags & PlayerBattleStandardWire.Present) != 0;
+            if (!present && !plugin.battleStandardSent) return;
+            if (present == plugin.battleStandardWasPresent && Time.unscaledTime < plugin.battleStandardNextSample) return;
+            plugin.battleStandardWasPresent = present;
+            plugin.battleStandardSent = true;
+            plugin.battleStandardNextSample = Time.unscaledTime + (present ? ProjectileSnapshotInterval : GameplayHeartbeatInterval);
+            frame.Slot = plugin.IsClient ? plugin.mySlot : (byte)0;
+            frame.Sequence = ++plugin.battleStandardSequence;
+            frame.SourceTick = unchecked((uint)Environment.TickCount);
+            byte[] packet = PlayerBattleStandardWire.Encode(frame, ProtocolRevision);
+            if (plugin.IsClient) plugin.SendWorldPacket(packet, plugin.manualPeer); else plugin.BroadcastWorldPacket(packet);
+        }
+
+        private static PlayerBattleStandardWire.Frame CapturePlayerBattleStandard(PlayerController owner)
+        {
+            foreach (PassiveItem passive in owner.passiveItems)
+            {
+                BattleStandardItem item = passive as BattleStandardItem;
+                if (item == null || item.PickupObjectId != PlayerBattleStandardWire.ItemId) continue;
+                GameObject root = (GameObject)battleStandardRootField.GetValue(item);
+                tk2dSprite sprite = (tk2dSprite)battleStandardSpriteField.GetValue(item);
+                if (root == null || sprite == null) continue;
+                Transform parent = root.transform.parent;
+                Vector3 scale = sprite.transform.lossyScale, parentScale = parent == null ? Vector3.one : parent.lossyScale;
+                Vector3 bodyDelta = sprite.transform.position - owner.sprite.transform.position;
+                return new PlayerBattleStandardWire.Frame {
+                    Instance = unchecked((uint)root.GetInstanceID()),
+                    Flags = (byte)(PlayerBattleStandardWire.Present
+                        | (sprite.gameObject.activeInHierarchy && sprite.renderer.enabled ? PlayerBattleStandardWire.Visible : 0)
+                        | (sprite.FlipX ? PlayerBattleStandardWire.FlipX : 0) | (sprite.FlipY ? PlayerBattleStandardWire.FlipY : 0)
+                        | (sprite.IsPerpendicular ? PlayerBattleStandardWire.Perpendicular : 0) | (parent != null ? PlayerBattleStandardWire.Attached : 0)),
+                    Sprite = (ushort)sprite.spriteId,
+                    Position = parent == null ? sprite.transform.position : parent.InverseTransformPoint(sprite.transform.position),
+                    Euler = (parent == null ? sprite.transform.rotation : Quaternion.Inverse(parent.rotation) * sprite.transform.rotation).eulerAngles,
+                    Scale = new Vector3(scale.x / parentScale.x, scale.y / parentScale.y, scale.z / parentScale.z),
+                    SpriteScale = sprite.scale, Height = sprite.HeightOffGround, Color = sprite.color,
+                    Depth = bodyDelta.z + (owner.sprite.IsPerpendicular ? bodyDelta.y : -bodyDelta.y),
+                    Layer = (byte)sprite.gameObject.layer, SortingLayer = sprite.renderer.sortingLayerID,
+                    SortingOrder = sprite.renderer.sortingOrder
+                };
+            }
+            return new PlayerBattleStandardWire.Frame();
+        }
+
+        private void HandlePlayerBattleStandardUplink(byte[] packet, Peer connection)
+        {
+            if (packet[5] != connection.assignedSlot || currentEnvelopeBinding != connection.originBinding
+                || !ReceivePlayerBattleStandard(packet)) return;
+            byte[] wrapped = WrapPoseForOrigin(packet, (ushort)hostFloorCounter, connection.originBinding);
+            foreach (Peer recipient in peers.Values)
+                if (recipient != connection && recipient.assignedSlot > 0) SendTo(wrapped, recipient.handle);
+        }
+
+        private bool ReceivePlayerBattleStandard(byte[] packet)
+        {
+            PlayerBattleStandardWire.Frame frame = PlayerBattleStandardWire.ReadValidated(packet);
+            Peer owner = PlayerShotPeer(frame.Slot);
+            if (frame.Slot == (IsClient ? mySlot : 0) || owner == null || owner.originBinding != currentEnvelopeBinding) return false;
+            BattleStandardView view = battleStandardViews[frame.Slot];
+            if (view == null || view.Binding != currentEnvelopeBinding)
+            {
+                ClearPlayerBattleStandardSlot(frame.Slot);
+                view = battleStandardViews[frame.Slot] = new BattleStandardView { Binding = currentEnvelopeBinding };
+            }
+            else if (unchecked((int)(frame.Sequence - view.Frame.Sequence)) <= 0) return false;
+            view.Frame = frame;
+            if ((frame.Flags & PlayerBattleStandardWire.Present) == 0) view.Visual.Clear();
+            return true;
+        }
+
+        private void TickPlayerBattleStandard()
+        {
+            if (!sessionStarted || ClientRecoveryBlocked || GameManager.Instance.IsLoadingLevel)
+            {
+                ClearPlayerBattleStandard();
+                return;
+            }
+            for (int slot = 0; slot < battleStandardViews.Length; slot++)
+            {
+                BattleStandardView view = battleStandardViews[slot];
+                if (view == null) continue;
+                Peer owner = PlayerShotPeer(slot);
+                GameObject ghost;
+                if (owner == null || owner.originBinding != view.Binding || owner.floor != (IsClient ? myFloor : hostFloorCounter))
+                {
+                    ClearPlayerBattleStandardSlot(slot);
+                    continue;
+                }
+                if (!ghosts.TryGetValue(slot, out ghost) || ghost == null) { view.Visual.Clear(); continue; }
+                tk2dBaseSprite body = BodySpriteFor(slot, ghost);
+                if (body == null) { view.Visual.Clear(); continue; }
+                if ((view.Frame.Flags & PlayerBattleStandardWire.Present) == 0) continue;
+                if (battleStandardTemplate == null)
+                {
+                    BattleStandardItem item = PickupObjectDatabase.GetById(PlayerBattleStandardWire.ItemId) as BattleStandardItem;
+                    battleStandardTemplate = item.OverheadVFXSprite.GetComponentInChildren<tk2dSprite>();
+                }
+                view.Visual.Apply(view.Frame, body, battleStandardTemplate);
+            }
+        }
+
+        private void ClearPlayerBattleStandardSlot(int slot)
+        {
+            BattleStandardView view = battleStandardViews[slot];
+            if (view != null) view.Visual.Clear();
+            battleStandardViews[slot] = null;
+        }
+
+        private void ClearPlayerBattleStandard()
+        {
+            for (int slot = 0; slot < battleStandardViews.Length; slot++) ClearPlayerBattleStandardSlot(slot);
+            battleStandardNextSample = 0f;
+            battleStandardWasPresent = false; battleStandardSent = false;
+        }
+    }
+}

@@ -431,6 +431,8 @@ namespace EtgMultiplayer
         // ── 接收端（其它槽位）的表现副本 ───────────────────────────────────
         private sealed class CompanionProxy
         {
+            public bool canBePet;
+            public Vector2 petBodyOffset, petHitboxOffset;
             public int slot;
             public uint key;
             public byte kind;
@@ -1995,7 +1997,20 @@ namespace EtgMultiplayer
 
         private void ReadCompanionProxySettings(CompanionProxy proxy, GameObject go)
         {
-            if (proxy.kind == CompanionKindActor) return;
+            if (proxy.kind == CompanionKindActor)
+            {
+                CompanionController companion = go.GetComponent<CompanionController>();
+                proxy.canBePet = companion != null && companion.CanBePet;
+                if (proxy.canBePet)
+                {
+                    SpeculativeRigidbody body = companion.specRigidbody;
+                    body.PrimaryPixelCollider.Regenerate(body.transform, body.UpdateCollidersOnRotation, body.UpdateCollidersOnScale);
+                    body.HitboxPixelCollider.Regenerate(body.transform, body.UpdateCollidersOnRotation, body.UpdateCollidersOnScale);
+                    proxy.petBodyOffset = body.UnitCenter - (Vector2)go.transform.position;
+                    proxy.petHitboxOffset = body.GetUnitCenter(ColliderType.HitBox) - (Vector2)go.transform.position;
+                }
+                return;
+            }
             PlayerOrbital orbital = go.GetComponent<PlayerOrbital>();
             if (orbital != null)
             {
@@ -2044,6 +2059,7 @@ namespace EtgMultiplayer
 
         private void ClearCompanionProxies(string reason)
         {
+            ClearCompanionPetting();
             companionCursors.Clear();
             companionPrefabs.Clear();
             companionPrefabMissing.Clear();

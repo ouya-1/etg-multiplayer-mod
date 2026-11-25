@@ -395,9 +395,7 @@ namespace EtgMultiplayer
             // 发送边界会按 "unknownOpcodes" 显式拒发，修复等于没接上。opcode 0xC6 是 2026-10-20 统一裁定给本票的号段。
             Row(0xC6, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgEnemyChildPose"),
             Row(0xC9, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgPlayerImpactAudio"),   // PlayerImpactAudioWire.Message
-            // #639：玩家着火跨阈值的一次性红径向爆点。State/UnreliableNoDelay —— 与 0xC9 同例：
-            // 它是玩家自己拥有的画面事件，没有周期重发能修丢包，也不是可重放的事务。
-            Row(0xD7, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "PlayerBurnBurstWire.Message"),
+            Row(0xD7, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "PlayerBurnBurstWire.Message"),
             // #640/#647：玩家道具的一次性 poof。Event/ReliableNoNagle —— 与 0xD1 同例：一次性表现事件，
             // 没有周期重发能修丢包，也不是可替换状态。
             Row(0xD8, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "PlayerItemPoofWire.Message"),
@@ -412,6 +410,9 @@ namespace EtgMultiplayer
             Row(0x69, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPlayerCigaretteEvent"),
             Row(0xC8, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgPlayerDownwellAfterImageState"),
             Row(0x24, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPlayerDownwellAfterImageEvent"),
+            Row(0x25, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "CompanionPetWire.Message"),
+            Row(0x26, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgPlayerBattleStandardState"),
+            Row(0x27, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgPlayerCosmic"),
             Row(0x67, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "ProjectileDestroyAudioWire.Message"),
             Row(0xDC, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "PlayerDustWire.Message"),
             Row(0x6A, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "NpcOxSourceWire.Message"),

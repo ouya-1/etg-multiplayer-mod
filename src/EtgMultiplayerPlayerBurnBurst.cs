@@ -8,6 +8,7 @@
 // 重放——原生改了形状就该在这里看得见，而不是让客机继续播一份猜出来的东西。
 //
 // 客机侧**只调** `DoRadialParticleBurst`，不碰 ApplyDamage/IncreaseFire，也不改免疫/翻滚/falling 分支。
+// 每个接收端使用(ownerSlot,binding,eventId)高水位只消费一次；待发记录保留到每个目标传输接受或连接退休。
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -27,13 +28,24 @@ namespace EtgMultiplayer
         private const float PlayerBurnBurstBaseMagnitude = 2.25f;
         private const float PlayerBurnBurstMagnitudeVariance = 1f;
 
-        private readonly Queue<PlayerBurnBurstWire.Record> playerBurnBurstQueue
-            = new Queue<PlayerBurnBurstWire.Record>();
+        private sealed class PlayerBurnBurstPending
+        {
+            public byte ownerSlot;
+            public uint binding;
+            public byte[] packet;
+            public readonly List<KeyValuePair<PeerHandle, Peer>> targets = new List<KeyValuePair<PeerHandle, Peer>>();
+        }
+
+        private readonly Queue<PlayerBurnBurstPending> playerBurnBurstQueue
+            = new Queue<PlayerBurnBurstPending>();
+        private readonly Dictionary<int, KeyValuePair<uint, uint>> playerBurnBurstSeen
+            = new Dictionary<int, KeyValuePair<uint, uint>>();
         private uint playerBurnBurstNextEventId;
         private long playerBurnBurstCaptured, playerBurnBurstMismatch, playerBurnBurstQueueFull;
         private long playerBurnBurstSent, playerBurnBurstSendFailed, playerBurnBurstSendNotConnected;
         private long playerBurnBurstReceived, playerBurnBurstReplayed, playerBurnBurstRejected;
         private long playerBurnBurstOwnSlot, playerBurnBurstReplayFailures, playerBurnBurstLogLines;
+        private long playerBurnBurstDuplicate;
         private static bool playerBurnBurstHooksReady;
         // `LateUpdate` 的 prefix 写入、`DoRadialParticleBurst` 的 prefix 读走后立刻清空。
         [ThreadStatic] private static PlayerController playerBurnBurstScope;
@@ -84,6 +96,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !playerBurnBurstHooksReady) return;
             if (!plugin.sessionStarted || (!plugin.hosting && !plugin.IsClient)) return;
+            if (GameManager.Instance == null || !ReferenceEquals(GameManager.Instance.PrimaryPlayer, player)) return;
             try
             {
                 plugin.CapturePlayerBurnBurst(num, minPosition, maxPosition, angleVariance,
@@ -111,12 +124,7 @@ namespace EtgMultiplayer
             record.minX = min.x; record.minY = min.y; record.minZ = min.z;
             record.maxX = max.x; record.maxY = max.y; record.maxZ = max.z;
             if (!PlayerBurnBurstWire.ValidRecord(record)) { playerBurnBurstMismatch++; return; }
-            if (playerBurnBurstQueue.Count >= PlayerBurnBurstQueueLimit)
-            {
-                playerBurnBurstQueue.Dequeue();
-                playerBurnBurstQueueFull++;
-            }
-            playerBurnBurstQueue.Enqueue(record);
+            EnqueuePlayerBurnBurst((byte)LocalPlayerBurnBurstSlot(), LocalOriginBinding(), record);
             playerBurnBurstCaptured++;
             PlayerBurnBurstLog("capture slot=" + LocalPlayerBurnBurstSlot() + " id=" + record.eventId
                 + " min=" + record.minX.ToString("0.000") + "," + record.minY.ToString("0.000")
@@ -128,47 +136,123 @@ namespace EtgMultiplayer
             return IsClient ? mySlot : 0;
         }
 
-        // 每帧：有队列就发一包（≤MaxRecords 条）。无 ACK、不重传，失败如实计数。
+        private void EnqueuePlayerBurnBurst(byte ownerSlot, uint binding, PlayerBurnBurstWire.Record record)
+        {
+            PlayerBurnBurstPending pending = new PlayerBurnBurstPending {
+                ownerSlot = ownerSlot,
+                binding = binding,
+                packet = PlayerBurnBurstWire.Build(ownerSlot, new[] { record }, 0, 1, ProtocolRevision)
+            };
+            if (pending.packet == null)
+            {
+                playerBurnBurstSendFailed++;
+                return;
+            }
+            if (IsClient)
+            {
+                Peer host;
+                if (HasManualPeer && peers.TryGetValue(manualPeer, out host))
+                    pending.targets.Add(new KeyValuePair<PeerHandle, Peer>(manualPeer, host));
+            }
+            else
+                foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
+                    if (pair.Value.assignedSlot > 0 && pair.Value.assignedSlot != ownerSlot
+                        && pair.Value.lastRx < PeerTimeout)
+                        pending.targets.Add(pair);
+            if (pending.targets.Count == 0)
+            {
+                playerBurnBurstSendNotConnected++;
+                return;
+            }
+            if (playerBurnBurstQueue.Count >= PlayerBurnBurstQueueLimit)
+            {
+                playerBurnBurstQueue.Dequeue();
+                playerBurnBurstQueueFull++;
+            }
+            playerBurnBurstQueue.Enqueue(pending);
+        }
+
         private void TickPlayerBurnBurst()
         {
             if (playerBurnBurstQueue.Count == 0) return;
             if (!sessionStarted || sessionEpoch == 0 || wireSessionId == Guid.Empty
                 || (IsClient && (mySlot <= 0 || !HasManualPeer)))
             {
-                int dropped = playerBurnBurstQueue.Count;
+                playerBurnBurstSendNotConnected += playerBurnBurstQueue.Count;
                 playerBurnBurstQueue.Clear();
-                playerBurnBurstSendNotConnected += dropped;
                 return;
             }
-            int count = playerBurnBurstQueue.Count < PlayerBurnBurstWire.MaxRecords
-                ? playerBurnBurstQueue.Count : PlayerBurnBurstWire.MaxRecords;
-            PlayerBurnBurstWire.Record[] records = new PlayerBurnBurstWire.Record[count];
-            for (int i = 0; i < count; i++) records[i] = playerBurnBurstQueue.Dequeue();
-            byte[] packet = PlayerBurnBurstWire.Build((byte)LocalPlayerBurnBurstSlot(), records, 0, count,
-                ProtocolRevision);
-            if (packet == null)
+            if (!IsClient && gunSoulReset != null && gunSoulReset.worldStarted
+                && gunSoulReset.frame.phase < 3) return;
+            int count = playerBurnBurstQueue.Count;
+            HashSet<PeerHandle> blockedTargets = new HashSet<PeerHandle>();
+            for (int queued = 0; queued < count; queued++)
             {
-                playerBurnBurstSendFailed += count;
-                return;
-            }
-            if (IsClient)
-            {
-                SendResult result = TrySendWorldPacketToPeer(packet, manualPeer);
-                if (result != SendResult.Sent && result != SendResult.BufferConsumed)
+                PlayerBurnBurstPending pending = playerBurnBurstQueue.Dequeue();
+                for (int index = pending.targets.Count - 1; index >= 0; index--)
                 {
-                    playerBurnBurstSendFailed += count;
-                    return;
+                    PeerHandle target = pending.targets[index].Key;
+                    Peer peer;
+                    if (!peers.TryGetValue(target, out peer) || !ReferenceEquals(peer, pending.targets[index].Value)
+                        || (!IsClient && (peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout)))
+                    {
+                        playerBurnBurstSendNotConnected++;
+                        pending.targets.RemoveAt(index);
+                        continue;
+                    }
+                    if (blockedTargets.Contains(target)) continue;
+                    if (!TransportReady || !PeerSendable(target))
+                    {
+                        blockedTargets.Add(target);
+                        continue;
+                    }
+                    byte[] packet = WrapPoseForOrigin(pending.packet,
+                        (ushort)(IsClient ? myFloor : hostFloorCounter), pending.binding);
+                    SendResult result = TrySendTo(packet, target);
+                    if (result == SendResult.Sent || result == SendResult.BufferConsumed)
+                    {
+                        playerBurnBurstSent++;
+                        pending.targets.RemoveAt(index);
+                    }
+                    else
+                    {
+                        playerBurnBurstSendFailed++;
+                        blockedTargets.Add(target);
+                    }
                 }
+                if (pending.targets.Count > 0) playerBurnBurstQueue.Enqueue(pending);
             }
-            else if (!BroadcastWorldPacket(packet))
-            {
-                playerBurnBurstSendNotConnected += count;
-                return;
-            }
-            playerBurnBurstSent += count;
         }
 
-        // 客机收主机广播。
+        private void ClearPlayerBurnBurst()
+        {
+            playerBurnBurstSendNotConnected += playerBurnBurstQueue.Count;
+            playerBurnBurstQueue.Clear();
+            playerBurnBurstSeen.Clear();
+            playerBurnBurstScope = null;
+        }
+
+        private void ClearPlayerBurnBurstSlot(int slot)
+        {
+            playerBurnBurstSeen.Remove(slot);
+            int count = playerBurnBurstQueue.Count;
+            for (int index = 0; index < count; index++)
+            {
+                PlayerBurnBurstPending pending = playerBurnBurstQueue.Dequeue();
+                bool retired = pending.ownerSlot == slot;
+                for (int target = pending.targets.Count - 1; target >= 0; target--)
+                    if (pending.targets[target].Value.assignedSlot == slot)
+                    {
+                        pending.targets.RemoveAt(target);
+                        retired = true;
+                    }
+                if (retired) playerBurnBurstSendNotConnected++;
+                if (pending.ownerSlot != slot && pending.targets.Count > 0)
+                    playerBurnBurstQueue.Enqueue(pending);
+            }
+        }
+
+        // 客机收主机对本目标发送的事件。
         private void HandlePlayerBurnBurst(byte[] data)
         {
             if (!IsClient) return;
@@ -184,7 +268,13 @@ namespace EtgMultiplayer
                 playerBurnBurstOwnSlot += records.Length;
                 return;
             }
-            PlayerBurnBurstReplay(records);
+            Peer player;
+            if (!remotePlayers.TryGetValue(ownerSlot, out player) || player.originBinding != currentEnvelopeBinding)
+            {
+                playerBurnBurstRejected++;
+                return;
+            }
+            PlayerBurnBurstReplay(records, ownerSlot, currentEnvelopeBinding);
         }
 
         // 主机收客机上行：本机先播，再广播给其余客机（保留源槽位）。
@@ -198,22 +288,30 @@ namespace EtgMultiplayer
                 playerBurnBurstRejected++;
                 return;
             }
-            if (ownerSlot != connection.assignedSlot)
+            if (ownerSlot != connection.assignedSlot || currentEnvelopeBinding != connection.originBinding)
             {
                 playerBurnBurstRejected++;
                 return;
             }
-            PlayerBurnBurstReplay(records);
-            if (!BroadcastWorldPacket(data)) playerBurnBurstSendNotConnected += records.Length;
+            PlayerBurnBurstReplay(records, ownerSlot, currentEnvelopeBinding);
         }
 
-        private void PlayerBurnBurstReplay(PlayerBurnBurstWire.Record[] records)
+        private void PlayerBurnBurstReplay(PlayerBurnBurstWire.Record[] records, byte ownerSlot, uint binding)
         {
             if (records == null) return;
-            for (int i = 0; i < records.Length; i++)
+            for (int index = 0; index < records.Length; index++)
             {
-                PlayerBurnBurstWire.Record record = records[i];
+                PlayerBurnBurstWire.Record record = records[index];
                 playerBurnBurstReceived++;
+                KeyValuePair<uint, uint> seen;
+                if (playerBurnBurstSeen.TryGetValue(ownerSlot, out seen) && seen.Key == binding
+                    && unchecked((int)(record.eventId - seen.Value)) <= 0)
+                {
+                    playerBurnBurstDuplicate++;
+                    continue;
+                }
+                playerBurnBurstSeen[ownerSlot] = new KeyValuePair<uint, uint>(binding, record.eventId);
+                if (hosting && !IsClient) EnqueuePlayerBurnBurst(ownerSlot, binding, record);
                 try
                 {
                     playerBurnBurstReplayDepth++;

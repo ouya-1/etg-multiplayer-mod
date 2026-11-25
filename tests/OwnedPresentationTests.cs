@@ -203,6 +203,7 @@ namespace EtgMultiplayer
         private void DestroyCompanionProxy(Dictionary<uint,CompanionProxy> map,uint key,CompanionProxy p,string why)
         { p.go=null; if(map!=null)map.Remove(key); }
         private void ClearCompanionSlot(int slot,string why) { companionProxies.Remove(slot); }
+        private void ReleasePlayerCosmicBody(int slot) { }
         private static int checks,failures;
         private static void Check(bool okay,string name) { checks++;if(!okay)failures++;Console.WriteLine((okay?"PASS ":"FAIL ")+name); }
         private static void Case(string name,Action body) { try{body();}catch(Exception e){Check(false,name+" "+e.GetType().Name+": "+e.Message);} }

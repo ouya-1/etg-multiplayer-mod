@@ -721,8 +721,8 @@ function Invoke-TransportPolicyCheck {
         0xD5 = 'State'
         # #94: BossDialogue's existing State-lane row needs its deliberate legacy delta.
         0xD6 = 'State'
-        # #639: the player's one-shot burn-threshold burst uses the State lane.
-        0xD7 = 'State'
+        0x26 = 'State'
+        0x27 = 'State'
         # #643: periodic scarf meshes repair a lost state sample.
         0xDB = 'State'
         0x65 = 'State'

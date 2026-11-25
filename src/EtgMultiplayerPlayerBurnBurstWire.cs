@@ -24,8 +24,6 @@ namespace EtgMultiplayer
 {
     public static class PlayerBurnBurstWire
     {
-        // 0xD7（State/UnreliableNoDelay）：玩家自己拥有的一次性画面事件，丢了就丢了，
-        // 不做 ACK/重传——与 #250 的 0xC9 同类（同样的"无 ACK、不重传、如实计数"）。
         public const byte Message = 0xD7;
         public const int HeaderSize = 8;
         public const int RecordSize = 28;

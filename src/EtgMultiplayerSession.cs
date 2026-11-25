@@ -398,6 +398,10 @@ namespace EtgMultiplayer
         private void ResetRemotePoseState(string reason)
         {
             ClearSuperhotClock();
+            ClearCompanionPetting();
+            ClearPlayerBurnBurst();
+            ClearPlayerCosmic();
+            ClearPlayerBattleStandard();
             if (reason != "slot-assignment")
             {
                 playerItemPoofSeen.Clear();
@@ -587,6 +591,7 @@ namespace EtgMultiplayer
                 player.remoteStealthed = (data[6] & FlagStealthed) != 0;
                 player.remoteAltCostume = (data[6] & FlagAltCostume) != 0;
                 player.remoteMetalSkin = (data[6] & FlagMetalSkin) != 0;
+                player.remotePetting = (data[6] & FlagPetting) != 0;
                 player.clipIndex = data[7];
                 player.clipFrame = data[20];
                 player.sprLocalX = (data[21] - 128) / 8f;
@@ -624,6 +629,7 @@ namespace EtgMultiplayer
             player.remoteStealthed = (data[6] & FlagStealthed) != 0;
             player.remoteAltCostume = (data[6] & FlagAltCostume) != 0;
             player.remoteMetalSkin = (data[6] & FlagMetalSkin) != 0;
+            player.remotePetting = (data[6] & FlagPetting) != 0;
             player.clipIndex = data[7];
             player.clipFrame = data[20];
             player.sprLocalX = (data[21] - 128) / 8f;
@@ -779,6 +785,7 @@ namespace EtgMultiplayer
             player.remoteStealthed = (data[6] & FlagStealthed) != 0;
             player.remoteAltCostume = (data[6] & FlagAltCostume) != 0;
             player.remoteMetalSkin = (data[6] & FlagMetalSkin) != 0;
+            player.remotePetting = (data[6] & FlagPetting) != 0;
             player.clipIndex = data[7];
             player.clipFrame = data[20];
             player.sprLocalX = (data[21] - 128) / 8f;
@@ -905,6 +912,10 @@ namespace EtgMultiplayer
             // W-1：该槽位的死亡流水位与补发节流随连接一起作废 —— 重连后从 0 重新报，
             // 主机因此会把环内缺口重新推给它（Death 域是广播域，不按连接 DropWhere）。
             ForgetDeathAckForSlot(connection.assignedSlot);
+            ClearCompanionPetSlot(connection.assignedSlot);
+            ClearPlayerBurnBurstSlot(connection.assignedSlot);
+            ClearPlayerCosmicSlot(connection.assignedSlot);
+            ClearPlayerBattleStandardSlot(connection.assignedSlot);
             ReleasePeerOrigin(connection);
             ReleasePeerPoseNamespace(connection);
         }
@@ -913,6 +924,10 @@ namespace EtgMultiplayer
         {
             ClearPlayerCigaretteSlot(slot);
             ClearPlayerDownwellAfterImageSlot(slot);
+            ClearPlayerBurnBurstSlot(slot);
+            ClearPlayerCosmicSlot(slot);
+            ClearPlayerBattleStandardSlot(slot);
+            ClearCompanionPetSlot(slot);
             if (IsClient)
             {
                 playerVitals.Remove(slot);
@@ -976,6 +991,10 @@ namespace EtgMultiplayer
         {
             foreach (int slot in remotePlayers.Keys) ClearPlayerCigaretteSlot(slot);
             foreach (int slot in remotePlayers.Keys) ClearPlayerDownwellAfterImageSlot(slot);
+            ClearCompanionPetting();
+            ClearPlayerBurnBurst();
+            ClearPlayerCosmic();
+            ClearPlayerBattleStandard();
             remotePlayers.Clear();
             playerItemPoofSeen.Clear();
             kickableKickAudioSeen.Clear();

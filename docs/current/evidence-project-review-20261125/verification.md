@@ -1,54 +1,58 @@
-# 当前联机审查验证记录
+# 联机项目审查验证
 
-2026-11-26，第十二轮已交付；基线`ad2bced5`，实际修复PR1681合入`8b91fa18`。compat369/plugin0.369.0、wire255。PowerShell7禁profile，独占TEMP输出；实现、独立静核与命令执行分开。未游戏/Unity/Wwise/Steam执行、未部署/发行，未用WINDOW，N/T不适用。源码或离线绿测不代像素、真实网络和全流程。
+2026-11-26，第十三轮。基线`5013d2a6`；实际[PR1684](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1684)，产品组合`ccad5b8e`、夹具整合`54c8fed0`，compat370/plugin0.370.0、wire255。离线验证已完成，源码准备合入；全项目审查未完成。
 
-第十一轮已接受结果、首失败及八DLL清理拒绝保留在[不可变ad2bced5记录](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/ad2bced576abf7c11553610a07b7b06d2d1f4321/docs/current/evidence-project-review-20261125/verification.md)，该文继续链接前十轮。历史结果不改写、不续删被拒目录。
+PowerShell7/NoProfile，所有执行限离线编译、托管替身及被动程序集/资源读取。不运行游戏、Unity、Wwise或Steam，不部署、不发行。静态审查、作者编译与独立行为执行分别记；未用WINDOW，N/T不适用。前十二轮结果固定在[5013d2a6原验证](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/5013d2a67b07dc53affbe494e97bf38e80d989d5/docs/current/evidence-project-review-20261125/verification.md)，旧失败和清理拒绝不改写。
 
-## 当前独立执行
+## 实际结果
 
-执行者Ramanujan；输入为集成工作树实际源码，测试脚本也取本轮候选。原生反编译仅作只读提取输入，生成编译片段不入Git。
-
-| 范围 | 结果 | 实际边界 |
+| 子范围 | 独立执行 | 限制与静核 |
 |---|---|---|
-| #502 TableSync | 307/0；3负控拒绝 | 实际翻桌/推桌产收，模型物理/传输；负控以未处理CLR断言异常退出，不是正常exit1 |
-| #502 MicroBlank | 54/0；混合基线及5突变拒绝 | 实际请求/ACK/重试/队列消费者，ForceBlank为调用桩；不代Rage核心 |
-| #502 Rage核心 | 51/0；不门控负控51/4、推桌者冒首来源51/6 | 原生Flip两重载、TableFlipItem方法与实际生产/消费；物理、协程调度、资源为模型，六程序集签名被动核对 |
-| #1682音乐 | 当前11/0；旧ad2bced5为11/3失败 | 完整BossMusic/Wire、实际GunSoulRoomShouldReset及原生EndBossState；房间复位、controller和传输模型，未跑原生协程/Wwise |
-| #1683 Goop | 最终168/0、漏首次清零168/2；旧155/21失败、无条件清0 155/11失败保留 | 实际capture→codec→conversion→RestoreBatch/write及原生电粒子分支，含到期残正冷却再电化；模型新格/随机，不代实际基线调度 |
-| #637资源/codec | 资源54/0→140/0→163/0，codec12/0 | 9常规角色、2飞船、Eevee随机库及160/607/667三覆盖库，按实际GUID精确绑定；无GUID prefab注册；只读资源与codec不代生命周期 |
-| #637来源/生命周期 | 当前30/0；深度重算30/1、inactive误销毁30/2 | 提取完整原生DownwellBoots/AfterImage方法，执行实际产品capture/codec/receive/visual；Unity对象/渲染/调度/资源及传输为明确模型边界 |
-| 首完整编译 | 608源0错50警 | 仅#502首源码；后续两处object比较改ReferenceEquals，不能沿用首结果 |
-| 最终四产品组合 | 611源/63PNG/18引用，0错48警 | `89f009f2`现役入口独立编译exit0；无保留DLL，scratch已清，编译不代残影行为 |
-| 协议/握手 | opcode230/230、policy reasons0、20负控命中；Hello30/0 | 首检查因C8未加audit delta失败，补登记后独立重跑，原失败保留；227政策行排除外层0F及退休接收only04/05 |
+| #251 同伴抚摸 | Curie实际产品44/0，三个有效负控44/1、44/3、44/1；被动IL3项成立，最终组合构建过 | 整文件产品经三端队列替身执行Request/Started/Stop/Ended及真实relay方法，Unity/Harmony为桩；不是原生输入或像素通过。Chandrasekhar静核曾发现延迟Started覆盖商店动画，已修；Curie最终只读核owner/跟随/退休/观察双枪未发现普通流程阻断 |
+| #639 燃烧爆点 | Curie候选18/0，旧源12个预期缺口，8个有效负控分别4/1/1/1/1/1/1/1失败；wire39/0，所有负控先成功编译 | 真实LateUpdate火分支、产品capture/队列/codec/receive/replay及World包装执行；Harmony调度、SDK和粒子出口为桩。Nietzsche有限接受已具身份端点的退休与去重；recovery身份公告抑制而D7先到的丢失窗口保留，不宣称端到端永不丢 |
+| #638 临时Cosmic | Curie129/0，7个有效负控均命中指定失败 | 实际portal Interact/temporary setter/LocalShaderName/ClearOverrideShader及产品材质链，含真实ApplyRemoteMetalSkin两种退出顺序、base shader改变和body/material替换。Kepler独立静核有限接受；GPU/真实纹理加载和像素未验 |
+| #527 529旗帜 | Curie独立609/0，四负控StaleAnchor26、DoubleDepth16、NoRestatement4、NoCapture4失败均为预期；作者12负控成立；被动资源10项成立 | 真实BattleStandardItem及附着/深度方法提取至CLR，产品采集→wire→visual执行。Boyle静核接受最终body挂点、源局部姿态/深度残差和生命周期；真实引擎调度/像素未验 |
+| 组合构建 | Curie现役PlanOnly通过；full619源/63PNG/18引用、0错48警，compiler0、cleanup DELETED，无保留DLL | `ccad5b8e`实际源，主仓现役build_review_candidate的AST规则。仅构建资格 |
+| 协议 | opcode233/233可达，policy230行/reasons0，20个解析/路由/policy负控成立；Hello30/0 | 首次opcode默认Roslyn路径不存在未启动，指定现存parser后通过，原入口失败保留 |
+| 相邻回归 | Poincare：Event Retirement41/0及原基线负控、Reconnect Identity45/0、Death Presentation43/0 | 新模块只补范围外stub，不改原断言。这些结果不验证新模块本身；Death不是像素验收 |
 
-### 最小输出路径
+LifeOrb、FirstFloor、PlayerShotLease、OwnedPresentation现役旧runner含已取消身份门，未运行；WeaponPresentation另写local，未运行。MetalSkin旧fixture适配前除新增缺桩外还有既有接口缺失，编译失败保留；本轮Cosmic专用夹具已执行真实MetalSkin方法，不能把它替换为旧fixture全过。
 
-以下均在`%TEMP%`，保`result.json`及必要日志；scratch/生成源码/EXE已由各入口清理。
+## 有效负控与更正
 
-- `etgm-table-sync-r12-independent-926ddbd2ceeb4523901dfacca3a78bdc`
-- `etgm-table-microblank-r12-independent-208ab7c059e54f98ae737f15ee411858`
-- `etgm-table-rage-r12-independent-f4a7109b2a4443379378dd5c312c5075`
-- 音乐绿：`etgm-boss-music-lifecycle-r12-independent-green-36becd32b0544657b67bff9f5f992aec`；旧红：`etgm-boss-music-lifecycle-r12-independent-red-0d372a3012cc480bb13aefccc89e58bf`
-- Goop绿：`etgm-goop-electrified-r12-independent-green-c06a826b5f434705911d127fa3ee73dd`；旧红：`etgm-goop-electrified-r12-independent-red-5839b36368904e77aad61eac59bfc566`；负控：`etgm-goop-electrified-r12-independent-mutant-557693b8872b4a0f990a73b3da42ae44`
-- 资源扩展：`etgm-r12-downwell-resources-independent-dbb8ea3e90774af8b6260e9a96b7eaa6`；初范围：`etgm-r12-downwell-resources-independent-0450b35109834f33980e9f029ad8835b`
-- 首编译：`etgm-r12-independent-build-20261126-b78ee8b9574747f7971f4b4df4e5fc25`，未保留DLL。
-- 四产品组合：`etgm-r12-integrated-build-f77f8e5c505c4e8e8c8412d0d3252bae`，未保留DLL，cleanup=DELETED。
-- Goop补例绿：`etgm-goop-electrified-r12-reentry-independent-green-8a97d306c9e94332bcf28e252420e0e0`；漏首次清冷却负控：`etgm-goop-electrified-r12-reentry-independent-keep-cooldown-ac5d1ee612ad4c1086b991cf6b82272b`，168/0与168/2，scratch已清。
-- 最终资源163：`etgm-r12-downwell-resources-independent-562f59fb24084a70a9f217182d2890f8`；wire12：`etgm-r12-afterimage-wire-independent-fc59dc748c1d42e0b33ff117b0562071`。
-- 完整编译/codec/协议/握手命令与退出码：`etgm-r12-independent-command-summary-21a512374ebb47a7b4645db74610315e/summary.json`；Hello结果在`etgm-r12-admission-compatibility-independent-ca93ce4e6ef143299e2906d0b085651b`，生成物已清。
-- 残影行为：`etgm-r12-downwell-native-independent-845cec2425e04ce08a3f74cac29fb81f`，三变体均编译exit0，候选exit0、两负控exit1，cleanup=REMOVED_SCRATCH。
+- #639：旧State/发送前出队无去重不能代当前可靠事件。新测试覆盖逐目标拒收、两事件中健康目标继续、受阻目标不越序、同handle新Peer及正常returning复用同Peer；后者由主线程追实际Hello链发现，已补ClearSlot同时退休来源与目标。原32条上限仍在，超限不承诺无损。
+- #638：普通玩家从未激活时不发空状态；恢复所有权不能一直保留最初base shader，也不能清Cosmic后让MetalSkin缓存还原旧Eevee。7负控分别去除普通空包门、采集、最终consumer、纹理、NoStencil分支、更新基础shader恢复、修正metal缓存。
+- #527：早稿按source身体相对姿态不能满足当前最终帧jetpack挂点；改采真实root.parent相对姿态，消费每帧读当前body attach point。已计算过的Height不再二次进深度。never-active不发空包，真正终点立即发并按已有心跳重述。
+- #251：初稿把AllEnemies当属性、等待Started未复查queuedAnimation、Stop发送一次即丢pending，均已修；Started又复查原ghost/inputstate。测试作者首版提取/依赖编译失败，后由主线接手整文件产品与排队替身；错误int→byte来自fixture的mySlot类型，产品组合已成功编译，不登记为产品编译缺陷。独立44/0覆盖主客互换及client→host→另一client、精确key、两中心距离、拒收Stop补发、迟到Started、queued/ghost/input/combat/roll、重复旧请求和退休。三个负控仅分别去输入transpiler、Stop心跳、queued门；编译失败不算负控。
+- 共享接线初稿在EnsurePoseNamespace首次绑定清四模块，会误删先到合法事件/状态；已移除。实际身份退休沿AcceptIdentityAnnouncement→RemoveRemotePlayer，主机连接退休沿DiscardConnectionWork，再加会话/楼层全清。
 
-## 已见反例与当前限制
+## 可追溯输出
 
-- 音乐最初金化NoVictory因果撤回。高级体先注册且存活，原EndBossState会提前return。正控改为现役主机枪魂同层复位单Boss房，再挑战后胜利。最终旧源仅dropped/same-pump/loading三种漏中间播放失败；手置状态6/0及早期房型/端切换模型错误不充当完整证据，详见[来源记录](../boss-music-victory-review-20261126.md)。
-- Goop无条件清0首候选局部72/0仍被退回：0.5秒重复写入负控发射4对2，最终保冷却为2对2；1秒组负控冷却仍被重置，发射次数恰同4对4。0.5/1秒为压力用例，**不是实测安装间隔**；fresh-cut节流2秒不等安装周期。独立静核Leibniz接受产品最小修法，指出已过期正冷却再电化的测试盲点，正在补该用例。详见[来源记录](../issue1683-goop-electric-cooldown.md)。
-- #502核心夹具独立执行51/0及两目标负控，Ohm独立静核确认请求来源不会被替身flipper覆盖，Flocking/DoEffect嵌套作用域正常恢复，漏首包后push保首来源。无动画FlipCompleted先于IsFlipped赋值，原null animator异常照实保留，不为夹具改正常顺序或修原生代码。
-- #637最初LoadResourceByGUID无实际注册，改从真实角色library、随机库和三覆盖库按GUID解析。普通controller禁用不丢绑定，角色替换不改旧shadow资源，Drop只销毁controller不意味着影子已销毁。最终30/0及两负控独立成立；首编译缺Rat桩已修。首行为因PS第101行-or续行解析失败，编译/行为NOT_RUN且未创建输出；修语法后新目录完整执行，原错误命令日志保留。
+以下均在`C:/Users/admin/AppData/Local/Temp/`，保轻量result/日志，不提交游戏程序集、反编译文本或生成二进制：
 
-## 交付与清理
+- `etgm-r13-cosmic-independent-12d59f5986104fdf9c61746a4b0bc7be/result.json`：129项与7负控，scratch已清。
+- 抚摸green `etgm-r13-pet-independent-1a825d36b1d54f88a4e4937c1a427a79`、input负控`etgm-r13-pet-independent-81d789b4c3f04c1ea5473d401049bdc3`、retry负控`etgm-r13-pet-independent-858d3227158544099ea66538e1b3c99c`、queued负控`etgm-r13-pet-independent-aee32bb02d854baaa0efd841a750ad98`，各有result/日志，scratch全清。
+- `etgm-burn-pipeline-5ba6520907a34e44895794f203321e12/result.json`：18用例、旧源、8负控与wire39，scratch已清。此前一次错误输出前缀在建目录前被runner拒绝，没有编译/行为结果，不重试该路径。
+- `issue4-candidate-build-5174dea2bb6c46e5858aa6bcde5ceff3/result.json`：PlanOnly；`issue4-candidate-build-ae379d1aeeae4e4abbbfa0531f7dd48c/result.json`：最终full。源码HEAD在报告为ccad5b8e。
+- `etgm-r13-hello-independent-585369e577db4f9593ddff4ff501910d/result.json`：Hello30。
+- 旗四独立负控结果根：`etgm-r13-banner-b5cc1fbcc7704fb38e1e9fdfd189c722`、`etgm-r13-banner-6aa26cfbe62943f495859fca1693e9f3`、`etgm-r13-banner-533a0b10614249878a4072da96f77159`、`etgm-r13-banner-6746c4cea755418b943f2f9671fce05c`。
+- 旗独立正向`etgm-r13-banner-2497d8afadcb4634bf989b447aae238b/result.json`：609/0、cleanup passed。
+- 相邻三套结果分别在下节event-after、reconnect-after、death-after根的`result.json`。
 
-实际PR1681已合入四产品及共享入口。各待推提交分别安全检查，明确路径暂存；没有整库暂存、强推或后台同步。四票正文更新并按“源码已合入、实机未验”关闭：#502/#637各2/4，#1682/#1683各2/3，本轮均+2，原生项不补勾。结论评论分别150/162/130/132字；父票回读保持开放。
+来源说明：[抚摸](../issue251-companion-petting-r13-source.md)、[爆点](../issue639-burn-burst-r13-source.md)、[Cosmic](../../../tests/PlayerCosmicSources.md)、[旗](../../../tests/PlayerBattleStandardSources.md)。作者结果和独立结果不混记。
 
-本轮五工作树均已在clean、提交已集成、worker关闭后核绝对路径/owner/无reparse/无消费者移除。Goop20个作者输出仅留结果日志；音乐最早手写fixture及audio副本已清生成C#/EXE/DLL，保原日志/轻量IL。Downwell四作者输出也只留日志，均无新增拒绝。unitypy_site13为现役只读依赖。
+## 清理拒绝与交付状态
 
-桌技作者清理另有策略拒绝：`C:/Users/admin/AppData/Local/Temp/etgm-table-rage-r12-check-20261126-{a,b,c,e,f,g,h,i,j,k}`中每个`TableRageTests.cs`，以及仅c/h/j/k中的`TableRageTests.exe`，共10源/4EXE。worker回报删除被自动执行策略以`blocked by policy`拒绝，主线只登记，不重试、不改方式；不含d、日志、目录整体或已移除工作树。第十一轮八DLL及更早拒绝也不续删，清理不改变功能判定，不触local、正式插件、资源、存档配置或.codegraph。
+本轮夹具适配worker清理以下七个TEMP直属根的请求被工具策略拒绝，shell没有启动；Remove-Item循环及其后复核均未执行。**整个七根列为拒绝范围，不重试、拆项或换工具删除：**
+
+- `C:/Users/admin/AppData/Local/Temp/etgm-r13-fixture-adapters-event-before-20261126`
+- `C:/Users/admin/AppData/Local/Temp/etgm-r13-fixture-adapters-event-after-20261126`
+- `C:/Users/admin/AppData/Local/Temp/etgm-r13-fixture-adapters-reconnect-before-20261126`
+- `C:/Users/admin/AppData/Local/Temp/etgm-r13-fixture-adapters-reconnect-after-20261126`
+- `C:/Users/admin/AppData/Local/Temp/etgm-r13-fixture-adapters-death-before-20261126`
+- `C:/Users/admin/AppData/Local/Temp/etgm-r13-fixture-adapters-death-after-20261126`
+- `C:/Users/admin/AppData/Local/Temp/etgm-r13-fixture-adapters-metal-before-20261126`
+
+event-after/reconnect-after仍有可再生源码副本、生成C#及EXE；death-after的runner此前已自清生成物，只留结果日志。其余失败/编译未完成根保其日志或副本。拒绝不是产品失败也不是证据需要永久保整套输出，当前仅因保护拒绝保留。第十二轮14份桌技文件、第十一轮八DLL及更早拒绝均未触碰；unitypy_site13仍为只读依赖。当前工作树/源码仍是活跃候选，不提前删除；不触local、正式插件、资源、存档配置或.codegraph。
+
+当前#638/#527/#639正文各2/4（+2），#251原文字判据仍0/0（+0）。PR合入后按“源码已合入、实机未验”关闭对应功能票，R项不补勾；父总表仍开放。明确路径提交、逐待推提交安全检查与正常同步，本轮无任何原生验收，整体Goal保持active。

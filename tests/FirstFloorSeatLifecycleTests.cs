@@ -214,6 +214,10 @@ namespace EtgMultiplayer
         private void ReleaseClientCheckpoint() { }
         private void ResetClientRecoveryForEpoch(uint epoch) { clientHostResumeRequired = clientHostResumePrepared = clientRecoveryRequired = false; }
         private void ResetRemotePoseState(string cause) { }
+        private void ClearCompanionPetSlot(int slot) { }
+        private void ClearPlayerBurnBurstSlot(int slot) { }
+        private void ClearPlayerCosmicSlot(int slot) { }
+        private void ClearPlayerBattleStandardSlot(int slot) { }
         private void ResetCombatSession() { }
         private void InvalidateRemoteFloorPosition() { }
         private void ClearNativeGenerationTrace() { }

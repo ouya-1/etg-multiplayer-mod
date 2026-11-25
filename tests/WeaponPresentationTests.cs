@@ -392,7 +392,7 @@ namespace EtgMultiplayer
         private void SendWorldPacket(byte[] data, PeerHandle target) { relays.Add(data); }
         private sealed partial class Peer
         {
-            public bool remoteHollow;
+            public bool remoteHollow, remotePetting;
             public int assignedSlot = 1;
             public uint originBinding = 77;
             public float lastRx;
@@ -412,6 +412,7 @@ namespace EtgMultiplayer
             public bool hasRemoteOverrideColor, hasRemoteFlatColor, remoteGunGated;
             public float lastDescriptorRequestAt = -1000;
         }
+        private void ReleasePlayerCosmicBody(int slot) { }
         private void LogBoth(string text) { logs.Add(text); }
         private bool BroadcastWorldPacket(byte[] data) { sends++; outbound.Add((byte[])data.Clone()); return true; }
         private static tk2dSpriteCollectionData Atlas(string name)

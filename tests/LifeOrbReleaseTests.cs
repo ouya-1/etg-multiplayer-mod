@@ -135,6 +135,14 @@ namespace EtgMultiplayer
         private void LogBoth(string text) { }
         private void LogLifeOrb(string text, int slot, RemoteLifeOrbState state) { }
         private void ClearSuperhotClock() { }
+        private void ClearCompanionPetting() { }
+        private void ClearPlayerBurnBurst() { }
+        private void ClearPlayerCosmic() { }
+        private void ClearPlayerBattleStandard() { }
+        private void ClearCompanionPetSlot(int slot) { }
+        private void ClearPlayerBurnBurstSlot(int slot) { }
+        private void ClearPlayerCosmicSlot(int slot) { }
+        private void ClearPlayerBattleStandardSlot(int slot) { }
         private void ResetRemoteRoomState(Peer peer) { }
         private void LogPoseAvailability(Peer peer, bool available, string reason, uint sequence) { }
         private void ShowRemoteLifeOrb(int slot, Peer peer, RemoteGunVisual visual, RemoteLifeOrbState state)

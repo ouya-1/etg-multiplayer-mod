@@ -17,6 +17,7 @@ namespace UnityEngine
         public string name;
         public Transform transform = new Transform();
         public GameObject(string value) { name = value; }
+        public T AddComponent<T>() where T : new() { return new T(); }
     }
     public static class Object { public static void Destroy(GameObject target) { } }
 }
@@ -41,6 +42,7 @@ public class PlayerController : GameActor
     public List<PlayerItem> activeItems = new List<PlayerItem>();
 }
 public class PickupObject { public int PickupObjectId; }
+public class OwnedAudioEmitter { }
 public class PassiveItem : PickupObject { }
 public class PlayerItem : PickupObject { }
 public class BlinkPassiveItem : PassiveItem { public GameObject BlinkpoofVfx; }
@@ -122,6 +124,8 @@ namespace EtgMultiplayer
             public PoseGate poseGate = new PoseGate();
         }
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        private readonly HashSet<int> playerVitals = new HashSet<int>();
+        private readonly HashSet<int> vitalsEquipment = new HashSet<int>();
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
         private readonly Dictionary<Guid, object> participants = new Dictionary<Guid, object>();
         private readonly Dictionary<Peer, object> hitHistories = new Dictionary<Peer, object>();
@@ -158,6 +162,18 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, object> metalSkinOriginalShader = new Dictionary<int, object>();
         private readonly Dictionary<int, object> metalSkinLast = new Dictionary<int, object>();
         private void ClearSuperhotClock() { }
+        private void ClearCompanionPetting() { }
+        private void ClearPlayerBurnBurst() { }
+        private void ClearPlayerCosmic() { }
+        private void ClearPlayerBattleStandard() { }
+        private void ClearPlayerCigaretteSlot(int slot) { }
+        private void ClearPlayerDownwellAfterImageSlot(int slot) { }
+        private void ClearPlayerBurnBurstSlot(int slot) { }
+        private void ClearPlayerCosmicSlot(int slot) { }
+        private void ClearPlayerBattleStandardSlot(int slot) { }
+        private void ClearCompanionPetSlot(int slot) { }
+        private void ClearPlayerCheeseGhosts() { }
+        private void ClearPlayerCardboardGhosts() { }
         private void ResetRemotePoseSpatialState(Peer player) { }
         private void RemoveBelloParticipant(int slot) { }
         private void RemoveDoctorParticipant(int slot) { }

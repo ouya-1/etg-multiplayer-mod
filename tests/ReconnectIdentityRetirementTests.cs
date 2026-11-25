@@ -99,6 +99,12 @@ namespace EtgMultiplayer
         private void RemoveBelloParticipant(int slot) { }
         private void RemoveDoctorParticipant(int slot) { }
         private void ClearGhostShots(int slot) { }
+        private void ClearPlayerCigaretteSlot(int slot) { }
+        private void ClearPlayerDownwellAfterImageSlot(int slot) { }
+        private void ClearPlayerBurnBurstSlot(int slot) { }
+        private void ClearPlayerCosmicSlot(int slot) { }
+        private void ClearPlayerBattleStandardSlot(int slot) { }
+        private void ClearCompanionPetSlot(int slot) { }
         private void ReleaseGhostCorpse(int slot) { }
         private void ReleaseMinimapMarker(int slot) { }
         private void CancelRescueChannel(int slot, byte reason) { }

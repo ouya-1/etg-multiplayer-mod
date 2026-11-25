@@ -59,6 +59,7 @@ namespace EtgMultiplayer
         private void ReleaseRemoteOutline(int slot, string reason, bool force) { }
         private void ApplyScarfVisibility(int slot, bool visible) { }
         private void ReleaseScarfMesh(int slot) { }
+        private void ReleasePlayerCosmicBody(int slot) { }
         private void ReleaseAllScarfMesh() { }
         private void DisposeAllRemoteGunVisuals(string reason) { }
         private void ReleaseMinimapMarkers() { }
