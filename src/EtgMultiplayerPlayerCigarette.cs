@@ -1,0 +1,174 @@
+using System;
+using System.Collections.Generic;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        internal sealed class CigaretteSource
+        {
+            internal uint Instance;
+            internal GameObject Root;
+            internal ParticleSystem Smoke;
+            internal ushort Previous;
+            internal bool Sent;
+        }
+
+        private sealed class CigaretteView
+        {
+            internal readonly PlayerCigaretteWire.Assembly State = new PlayerCigaretteWire.Assembly();
+            internal readonly PlayerCigaretteWire.Assembly Events = new PlayerCigaretteWire.Assembly();
+            internal PlayerCigaretteVisual Visual;
+            internal uint Binding, Applied;
+        }
+
+        private readonly List<CigaretteSource> cigaretteSources = new List<CigaretteSource>();
+        private readonly Dictionary<ulong, CigaretteView> cigaretteViews = new Dictionary<ulong, CigaretteView>();
+        private uint cigaretteInstance, cigaretteSequence;
+        private float cigaretteNextSample;
+
+        private void InstallPlayerCigaretteHooks(Harmony harmony)
+        {
+            harmony.Patch(AccessTools.Method(typeof(SpawnObjectPlayerItem), "DoSpawn"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerCigaretteSpawnPostfix"));
+        }
+
+        public static void PlayerCigaretteSpawnPostfix(SpawnObjectPlayerItem __instance, PlayerController user)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || user != GameManager.Instance.PrimaryPlayer
+                || __instance.PickupObjectId != PlayerCigaretteWire.ItemId || !__instance.IsCigarettes) return;
+            GameObject root = __instance.spawnedPlayerObject;
+            if (root == null) return;
+            CigaretteItem cigarette = root.GetComponent<CigaretteItem>();
+            if (cigarette == null || cigarette.smokeSystem == null) return;
+            ParticleSystem smoke = cigarette.smokeSystem.GetComponent<ParticleSystem>();
+            if (smoke == null) return;
+            var source = new CigaretteSource { Instance = ++plugin.cigaretteInstance, Root = root, Smoke = smoke };
+            PlayerCigarettePoolReference reference = smoke.GetComponent<PlayerCigarettePoolReference>();
+            if (reference == null) reference = smoke.gameObject.AddComponent<PlayerCigarettePoolReference>();
+            reference.Source = source;
+            plugin.cigaretteSources.Add(source);
+            plugin.cigaretteNextSample = 0f;
+        }
+
+        private PlayerCigaretteWire.Frame CapturePlayerCigarette(CigaretteSource source)
+        {
+            var frame = new PlayerCigaretteWire.Frame { Slot = IsClient ? mySlot : (byte)0, Instance = source.Instance,
+                Sequence = ++cigaretteSequence, SourceTick = unchecked((uint)Environment.TickCount) };
+            if (source.Root != null)
+            {
+                tk2dSprite sprite = source.Root.GetComponent<tk2dSprite>();
+                tk2dSpriteAnimator animator = source.Root.GetComponent<tk2dSpriteAnimator>();
+                tk2dSpriteAnimationClip clip = animator.CurrentClip;
+                frame.Flags = (ushort)(PlayerCigaretteWire.RootAlive
+                    | (source.Root.activeInHierarchy && sprite.renderer.enabled ? PlayerCigaretteWire.RootVisible : 0)
+                    | (animator.Playing ? PlayerCigaretteWire.Playing : 0)
+                    | (sprite.FlipX ? PlayerCigaretteWire.FlipX : 0) | (sprite.FlipY ? PlayerCigaretteWire.FlipY : 0)
+                    | (sprite.IsPerpendicular ? PlayerCigaretteWire.Perpendicular : 0));
+                frame.Root = CaptureCigarettePose(source.Root.transform);
+                frame.RootLayer = (byte)source.Root.layer;
+                frame.RootSortingLayer = sprite.renderer.sortingLayerID; frame.RootSortingOrder = sprite.renderer.sortingOrder;
+                frame.Sprite = (ushort)sprite.spriteId; frame.SpriteScale = sprite.scale;
+                frame.Color = sprite.color; frame.Height = sprite.HeightOffGround;
+                frame.Clip = clip == null ? ushort.MaxValue : (ushort)animator.GetClipIdByName(clip.name);
+                frame.AnimationFrame = clip == null ? (ushort)0 : (ushort)animator.CurrentFrame;
+                frame.Material = (ushort)Array.IndexOf(sprite.Collection.inst.materialInsts, sprite.renderer.sharedMaterial);
+            }
+            ParticleSystem smoke = source.Smoke;
+            if (smoke != null)
+            {
+                ParticleSystemRenderer renderer = smoke.GetComponent<ParticleSystemRenderer>();
+                frame.Flags |= (ushort)(PlayerCigaretteWire.SmokeAlive
+                    | (smoke.gameObject.activeInHierarchy && renderer.enabled ? PlayerCigaretteWire.SmokeVisible : 0)
+                    | (smoke.emission.enabled ? PlayerCigaretteWire.Emitting : 0));
+                frame.Smoke = CaptureCigarettePose(smoke.transform);
+                frame.SmokeLayer = (byte)smoke.gameObject.layer;
+                frame.SmokeSortingLayer = renderer.sortingLayerID; frame.SmokeSortingOrder = renderer.sortingOrder;
+                frame.SimulationSpace = (byte)smoke.main.simulationSpace;
+                ParticleSystem.Particle[] particles = new ParticleSystem.Particle[smoke.main.maxParticles];
+                int count = smoke.GetParticles(particles);
+                frame.Particles = new PlayerCigaretteWire.Particle[count];
+                for (int index = 0; index < count; index++)
+                {
+                    ParticleSystem.Particle particle = particles[index];
+                    frame.Particles[index] = new PlayerCigaretteWire.Particle { Position = particle.position,
+                        Size = particle.GetCurrentSize(smoke), Rotation = particle.rotation,
+                        StartLifetime = particle.startLifetime, RemainingLifetime = particle.remainingLifetime,
+                        Color = particle.GetCurrentColor(smoke), Seed = particle.randomSeed };
+                }
+            }
+            return frame;
+        }
+
+        private static PlayerCigaretteWire.Pose CaptureCigarettePose(Transform transform)
+        { return new PlayerCigaretteWire.Pose { Position = transform.position, Euler = transform.eulerAngles, Scale = transform.lossyScale }; }
+
+        private void TickPlayerCigarette()
+        {
+            if (!sessionStarted || GameManager.Instance.IsLoadingLevel) { ClearPlayerCigarette(); return; }
+            if (!LocalVitalsReady() || Time.unscaledTime < cigaretteNextSample) return;
+            cigaretteNextSample = Time.unscaledTime + ProjectileSnapshotInterval;
+            for (int index = cigaretteSources.Count - 1; index >= 0; index--)
+            {
+                CigaretteSource source = cigaretteSources[index];
+                PlayerCigaretteWire.Frame frame = CapturePlayerCigarette(source);
+                ushort lifecycle = (ushort)(frame.Flags & PlayerCigaretteWire.Lifecycle);
+                bool changed = !source.Sent || source.Previous != lifecycle;
+                foreach (byte[] packet in PlayerCigaretteWire.Encode(frame, ProtocolRevision, changed))
+                    if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
+                source.Previous = lifecycle; source.Sent = true;
+                if ((lifecycle & (PlayerCigaretteWire.RootAlive | PlayerCigaretteWire.SmokeAlive)) == 0) cigaretteSources.RemoveAt(index);
+            }
+        }
+
+        private void HandlePlayerCigaretteUplink(byte[] packet, Peer connection)
+        {
+            if (packet[5] != connection.assignedSlot || currentEnvelopeBinding != connection.originBinding) return;
+            ReceivePlayerCigarette(packet);
+            byte[] wrapped = WrapPoseForOrigin(packet, (ushort)hostFloorCounter, connection.originBinding);
+            foreach (Peer recipient in peers.Values)
+                if (recipient != connection && recipient.assignedSlot > 0) SendTo(wrapped, recipient.handle);
+        }
+
+        private void ReceivePlayerCigarette(byte[] packet)
+        {
+            int slot = packet[5];
+            Peer owner = PlayerShotPeer(slot);
+            if (slot == (IsClient ? mySlot : 0) || owner == null || owner.originBinding != currentEnvelopeBinding) return;
+            ulong key = ((ulong)slot << 32) | BitConverter.ToUInt32(packet, 8);
+            CigaretteView view;
+            if (!cigaretteViews.TryGetValue(key, out view) || view.Binding != currentEnvelopeBinding)
+            {
+                SpawnObjectPlayerItem item = PickupObjectDatabase.GetById(PlayerCigaretteWire.ItemId) as SpawnObjectPlayerItem;
+                if (item == null || !item.IsCigarettes || item.objectToSpawn == null
+                    || item.objectToSpawn.GetComponent<CigaretteItem>() == null) return;
+                if (view != null) view.Visual.Clear();
+                view = new CigaretteView { Visual = new PlayerCigaretteVisual(item.objectToSpawn), Binding = currentEnvelopeBinding };
+                cigaretteViews[key] = view;
+            }
+            PlayerCigaretteWire.Frame frame = (packet[4] == PlayerCigaretteWire.EventMessage ? view.Events : view.State).Add(packet);
+            if (frame != null && (view.Applied == 0 || unchecked((int)(frame.Sequence - view.Applied)) > 0))
+            {
+                if (view.Visual.Apply(frame)) view.Applied = frame.Sequence;
+            }
+        }
+
+        private void ClearPlayerCigaretteSlot(int slot)
+        {
+            var remove = new List<ulong>();
+            foreach (var pair in cigaretteViews)
+                if ((int)(pair.Key >> 32) == slot) { pair.Value.Visual.Clear(); remove.Add(pair.Key); }
+            foreach (ulong key in remove) cigaretteViews.Remove(key);
+        }
+
+        private void ClearPlayerCigarette()
+        {
+            foreach (CigaretteView view in cigaretteViews.Values) view.Visual.Clear();
+            cigaretteViews.Clear(); cigaretteSources.Clear();
+            cigaretteNextSample = 0f;
+        }
+    }
+}
