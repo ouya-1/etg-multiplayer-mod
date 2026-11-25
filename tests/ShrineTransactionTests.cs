@@ -585,10 +585,12 @@ namespace EtgMultiplayer
 #else
         private tk2dBaseSprite BodySpriteFor(int slot, GameObject ghost) { return ghost == null ? null : ghost.sprite; }
 #endif
+        private int shrineIdentityAdmissionReads;
 #if !SHRINE_IDENTITY_PROBE
         private readonly Dictionary<int, GameObject> ghosts = new Dictionary<int, GameObject>();
         private bool RemoteIdentityAdmitted(int slot, uint origin, Peer peer)
         {
+            shrineIdentityAdmissionReads++;
             Peer current;
             return peer != null && remotePlayers.TryGetValue(slot, out current)
                 && ReferenceEquals(current, peer) && current.originBinding == origin;

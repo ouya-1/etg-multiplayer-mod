@@ -147,7 +147,7 @@ namespace EtgMultiplayer
 
         private void RefreshShrineChestDeliveries()
         {
-            if (!TransportReady) return;
+            if (!TransportReady || replayedShrineOutcomes.Count == 0) return;
             List<ShrineDeliveryTarget> audience = CaptureShrineAudience();
             foreach (KeyValuePair<ShrineTransactionKey, ShrineReplayEntry> pair in replayedShrineOutcomes)
             {

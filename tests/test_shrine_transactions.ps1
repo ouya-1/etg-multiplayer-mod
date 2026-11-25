@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)][string]$BepInExCore,
     [switch]$ExpectFailure,
     [switch]$ChestSenderOnly,
+    [string]$SourceRevision = '',
     [ValidateSet('None', 'NoGlassHide', 'NoGlassPlay', 'WrongGlassVerdict', 'EarlySpentReturn', 'NoGlassActiveGate',
         'NoMirror', 'NoCrystal', 'NoAccept', 'WrongOrder', 'WrongEmitter', 'WrongPrayerPrefab', 'WrongOffset', 'WrongAnchor',
         'NoParent', 'NoHeight', 'NoAttach', 'NoQuantize', 'NoFeedbackGate', 'AlwaysConsume', 'GhostNoRetry', 'PrematureAttempt',
@@ -37,7 +38,7 @@ $ownedSid = (Get-Acl -LiteralPath $Out).GetOwner([Security.Principal.SecurityIde
 $registered = @()
 $expectedCase = ''
 $result = [ordered]@{
-    mutation=$Mutation; expectedCase=''; status='INCOMPLETE'; source=$Source; out=$Out; bepInExCore=$BepInExCore
+    mutation=$Mutation; expectedCase=''; status='INCOMPLETE'; source=$Source; sourceRevision=$SourceRevision; out=$Out; bepInExCore=$BepInExCore
     expectedFailure=[bool]$ExpectFailure; compilerInvoked=$false; compileExit=$null; clrProductExecuted=$false; testExit=$null
     nativeUnityExecution=$false; harmonyExecution=$false; projection='complete five shrine product files plus actual GhostBody/cache/BodySpriteFor AST; component discovery and native chest are fixture boundaries'
     boundary='fixture Unity objects/component discovery, native costs/effects/conversations, clock, identity registry and transport; actual body cache executes but does not establish a native late-component lifecycle; no Unity/Wwise/native or dual-end acceptance'
@@ -53,8 +54,15 @@ $result = [ordered]@{
 try {
     foreach ($path in $inputs) {
         $snapshot = Join-Path $Out (Split-Path -Leaf $path)
-        Copy-Item -LiteralPath $path -Destination $snapshot
         $registered += $snapshot
+        if ($SourceRevision -and [IO.Path]::GetDirectoryName($path) -ieq $Source) {
+            $file = [IO.Path]::GetFileName($path)
+            $lines = @(& git -C (Split-Path -Parent $Source) show "${SourceRevision}:src/$file")
+            if ($LASTEXITCODE -ne 0) { throw "Cannot read ${SourceRevision}:src/$file" }
+            [IO.File]::WriteAllText($snapshot, ($lines -join [Environment]::NewLine))
+        } else {
+            Copy-Item -LiteralPath $path -Destination $snapshot
+        }
     }
     if ($Mutation -ne 'None') {
         $mutationFile = switch ($Mutation) {
