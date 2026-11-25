@@ -47,8 +47,10 @@ try {
             }
         }
         $exe = Join-Path $run.Scratch ($label + '.exe')
-        $arguments = @('-nologo', '-noconfig', '-codepage:65001', '-langversion:5', '-target:exe',
-            '-reference:System.dll', ('-out:' + $exe)) + $sources + @($fixture)
+        $arguments = @('-nologo', '-noconfig', '-codepage:65001', '-utf8output', '-langversion:5', '-target:exe',
+            ('-reference:' + (Join-Path (Split-Path -Parent $compiler) 'System.dll')),
+            ('-reference:' + (Join-Path (Split-Path -Parent $compiler) 'System.Core.dll')),
+            ('-out:' + $exe)) + $sources + @($fixture)
         $compile = Invoke-OfflineFixtureProcess $run $compiler $arguments ($label + '-compile')
         $record.compileExit = $compile.ExitCode
         if ($compile.ExitCode -ne 0) { throw "$label compilation failed; see $label-compile.log." }
