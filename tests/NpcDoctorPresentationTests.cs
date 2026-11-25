@@ -568,6 +568,7 @@ public static partial class Fixture
             SmashTentController unused;
             Reset(false, 0, out unused).Install();
             if (arguments.Length == 1 && arguments[0] == "reconnect") ReconnectPresentation();
+            else if (arguments.Length == 1 && arguments[0] == "economy") DoctorEconomyCases();
             else
             {
                 byte[] packet = NativeShow();

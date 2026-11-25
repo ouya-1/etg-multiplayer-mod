@@ -4,7 +4,7 @@ param(
     [string]$SourceRoot = (Split-Path -Parent $PSScriptRoot),
     [string]$NativeRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled',
     [string]$CoreDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/BepInEx/core',
-    [ValidateSet('None', 'IgnoreEnd', 'IgnoreOrdinal')][string]$Mutation = 'None'
+    [ValidateSet('None', 'IgnoreEnd', 'IgnoreOrdinal', 'UnscaledClock')][string]$Mutation = 'None'
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -122,7 +122,9 @@ $shield = [IO.File]::ReadAllText($shieldPath)
 if ($Mutation -eq 'IgnoreEnd') { $shield = $shield.Replace('ApplyActiveItemShieldWindow(slot, ordinal, 0f);', '') }
 if ($Mutation -eq 'IgnoreOrdinal') { $shield = $shield.Replace('ordinal > window.ordinal', 'ordinal != window.ordinal') }
 $sources = @(Generated 'Shield.cs' $shield)
-$sources += Generated 'Product.cs' ('using System; using System.Collections.Generic; using System.Reflection; using HarmonyLib; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($pieces -join "`n") + '}}')
+$product = 'using System; using System.Collections.Generic; using System.Reflection; using HarmonyLib; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($pieces -join "`n") + '}}'
+if ($Mutation -eq 'UnscaledClock') { $product = $product.Replace('BraveTime.ScaledTimeSinceStartup', 'Time.unscaledTime') }
+$sources += Generated 'Product.cs' $product
 $nativePath = Join-Path $NativeRoot 'ActiveShieldItem.cs'
 $native = [IO.File]::ReadAllText($nativePath)
 $sources += Generated 'NativeShield.cs' $native

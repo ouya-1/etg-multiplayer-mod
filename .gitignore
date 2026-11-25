@@ -73,5 +73,6 @@ id_rsa*
 id_ed25519*
 nas.json
 /native/steamnet_bridge/include/steam/
+/native/_sdk_probe/
 /native/steamnet_bridge/testhost480/
 /tools/steam-nas/relay-package/

@@ -50,6 +50,11 @@ namespace EtgMultiplayer
         private void RotateLocalIncarnation(string reason) { }
         private void ClearStatusCrystals() { }
         private void ResetRemotePoseState(string reason) { }
+        private void ResetRatMazeRecoveryBaseline() { }
+        private bool RatMazeBaselineReady { get { return true; } }
+        private void ReplayRatBossRoomStateTo(int peer) { }
+        private void ReplayDoorLockSnapshotsTo(int peer) { }
+        private void ReplayParallelPunchoutTo(int peer) { }
         private void BeginRecoveryBarrier(string reason, int stage) { }
         private void RemoveRemotePlayer(int slot) { Remove(slot); }
         private void LogBoth(string message) { }

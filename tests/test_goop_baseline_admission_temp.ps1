@@ -6,7 +6,8 @@ param(
     [string]$OriginalRef = '0cfc4810eb13767517f1eaf758ef2175a21a6002',
     [switch]$BaselineS3Only,
     [switch]$LiveTailOnly,
-    [switch]$LiveTailOrdinaryOnly
+    [switch]$LiveTailOrdinaryOnly,
+    [switch]$ReplayQueueOnly
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -17,6 +18,7 @@ Set-StrictMode -Version Latest
 # Only the existing S3 SOURCE EXTRACTION block is reused. Its freeze/hash/manifest,
 # mutation, compiler, execution and summary wrapper are never evaluated.
 $SourceRoot = [IO.Path]::GetFullPath($SourceRoot)
+if ($ReplayQueueOnly) { $LiveTailOnly = $true }
 if ($BaselineS3Only -and $LiveTailOnly) { throw 'BaselineS3Only and LiveTailOnly are separate execution modes' }
 if ($LiveTailOrdinaryOnly -and -not $LiveTailOnly) { throw 'LiveTailOrdinaryOnly requires LiveTailOnly' }
 $output = [IO.Path]::GetFullPath($OutputDirectory)
@@ -34,6 +36,7 @@ while ($null -ne $cursor) {
     $cursor = $cursor.Parent
 }
 [void][IO.Directory]::CreateDirectory($output)
+$outputOwner = (Get-Acl -LiteralPath $output).Owner
 Write-Output "OUTPUT=$output"
 $utf8 = [Text.UTF8Encoding]::new($false)
 $generated = [Collections.Generic.List[string]]::new()
@@ -116,6 +119,7 @@ try {
     $extraction = [scriptblock]::Create($runnerText.Substring($start, $end - $start))
     $fixtureNames = @('S3BaselineWitnesses.cs', 'S3GoopSenderTests.cs', 'GoopBaselineAdmissionTests.cs')
     if ($LiveTailOnly) { $fixtureNames += 'GoopBaselineLiveTailTests.cs' }
+    if ($ReplayQueueOnly) { $fixtureNames += 'GoopReplayQueueTests.cs' }
     $fixturePaths = @()
     $liveFixtureText = ''
     foreach ($name in $fixtureNames) {
@@ -198,7 +202,7 @@ try {
                 'private bool GoopResendJobSlotOwned(int slot, Peer peer, Guid incarnation)',
                 'private void TickGoopResend()', 'private void NoteGoopDefinitionNeed()',
                 'private byte GoopDefinitionWant()', 'private bool GoopBaselineWantAllowed(float now)',
-                'private void TickGoopRepair()', 'private uint GoopCut()')) {
+                'private void TickGoopRepair()', 'private void TickGoopRequest()', 'private uint GoopCut()')) {
                 $liveMembers.Add((Get-Member $goop $signature))
             }
             # The S3 extraction's simple GoopOp/journal/FindPeer stubs are replaced only
@@ -253,6 +257,7 @@ try {
         $compileInputs[$mode] = $sources
         $exeName = if ($BaselineS3Only) { 'original.S3Regression.exe' } elseif ($LiveTailOnly) { $mode + '.LiveTail.exe' } else { $mode + '.Admission.exe' }
         $entryPoint = if ($BaselineS3Only) { '/main:EtgMultiplayer.S3BaselineMain' } elseif ($LiveTailOnly) { '/main:EtgMultiplayer.GoopBaselineLiveTailMain' } else { '/main:EtgMultiplayer.GoopBaselineAdmissionMain' }
+        if ($ReplayQueueOnly) { $entryPoint = '/main:EtgMultiplayer.GoopReplayQueueMain' }
         $commandName = if ($BaselineS3Only) { 'original.S3' } else { $mode }
         $exe = Join-Path $output $exeName
         $generated.Add($exe)
@@ -292,6 +297,7 @@ try {
         $originalRun[0].exitCode -eq 1
     if ($originalFailed) {
         $targetFailure = if ($LiveTailOnly) { 'TARGET live-tail-obsolete-highest-gate-rejected-P<=N<M' } else { 'TARGET obsolete-highest-gate-rejected-P<=N<M' }
+        if ($ReplayQueueOnly) { $targetFailure = 'TARGET installed-tail-request-must-not-be-coalesced-away' }
         $originalFailed = [IO.File]::ReadAllText($originalRun[0].stdout).Contains($targetFailure)
     }
     # Same complete existing S3 fixture, no removed assertions or source mutations.
@@ -340,9 +346,8 @@ try {
             -not [IO.Path]::GetFileName($output).StartsWith('etgm-goop853-')) {
             throw 'Cleanup output ownership/path mismatch'
         }
-        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
         $owner = (Get-Acl -LiteralPath $output).Owner
-        if ($owner -ne $identity.Name -and $owner -ne $identity.User.Value) {
+        if ($owner -ne $outputOwner) {
             throw 'Cleanup output ACL owner mismatch'
         }
         $users = @(Get-CimInstance Win32_Process | Where-Object {
@@ -369,8 +374,8 @@ try {
         $exitCode = 1
     }
     $record = [ordered]@{ sourceRoot = $SourceRoot; candidateBase = $head;
-        mode = $(if ($BaselineS3Only) { 'baseline-s3-only' } elseif ($LiveTailOrdinaryOnly) { 'live-tail-ordinary-current-original' } elseif ($LiveTailOnly) { 'live-tail-current-original' } else { 'admission-current-original-current-s3' });
-        assumptions = $(if ($LiveTailOrdinaryOnly) { 'ordinary chain has no pre-existing higher-cut host slot; pending-higher-cut NOTRUN because its normal client precondition is unverified; previous whole-fixture FAIL remains, not refuted or passed by this selection' } else { 'execution scope unchanged; previous results remain' });
+        mode = $(if ($ReplayQueueOnly) { 'replay-queue-current-original' } elseif ($BaselineS3Only) { 'baseline-s3-only' } elseif ($LiveTailOrdinaryOnly) { 'live-tail-ordinary-current-original' } elseif ($LiveTailOnly) { 'live-tail-current-original' } else { 'admission-current-original-current-s3' });
+        assumptions = $(if ($ReplayQueueOnly) { 'actual initial-floor replay cut21 and assembly-watchdog baseline-only cut21 during accepted snapshot assembly; actual other-peer settle broadcast closes prefix; install publishes cut20 and actual repair requests tail; both requests arrive before host replay service, including baseline-only last; not an active-job arrival test' } elseif ($LiveTailOrdinaryOnly) { 'ordinary chain has no pre-existing higher-cut host slot; pending-higher-cut NOTRUN because its normal client precondition is unverified; previous whole-fixture FAIL remains, not refuted or passed by this selection' } else { 'execution scope unchanged; previous results remain' });
         base = $resolvedOriginal; oldSameFixture = [bool]$BaselineS3Only;
         noAdmission = [bool]$BaselineS3Only; full853NOTRUN = $true;
         currentInput = $(if ($BaselineS3Only) { 'NOTRUN' } else { 'SourceRoot/src actual on-disk candidate' });
@@ -379,8 +384,8 @@ try {
         status = $status; issue853Status = 'partial; full Session/native acceptance NOTRUN';
         commands = @($results); cleanup = $cleanup;
         extraction = 'existing S3 extraction only plus unchanged required Goop methods/constants';
-        fixtures = $(if ($LiveTailOnly) { @('S3BaselineWitnesses.cs whole assertions; generated native type extensions only', 'S3GoopSenderTests.cs whole', 'GoopBaselineAdmissionTests.cs whole', 'GoopBaselineLiveTailTests.cs whole') } else { @('S3BaselineWitnesses.cs whole', 'S3GoopSenderTests.cs whole', 'GoopBaselineAdmissionTests.cs whole') });
-        boundary = $(if ($LiveTailOnly) { 'actual Prepare/Encode/Finalize, TickGoop/BuildOps, HandleOps/Apply, Install/Sweep/Publish, TickRepair, host Request/Start/Build/Resend and client replay slices; captured-record batch/journal input, native AddCell/age/maps, clock/catalog and World/SDK queues are models; capture hooks, evicted/settled-marker terrain, whole Session, Unity/VFX/pixels/Steam NOTRUN; authored chain is not compile/runtime evidence' } else { 'clock/maps/native writes/catalog/allocation/sender admission are doubles; no live Flush/ApplyGoopOp or real host tail; settled/evicted-marker terrain NOTRUN; no Unity/VFX/pixels/Steam' });
+        fixtures = $(if ($ReplayQueueOnly) { @('GoopReplayQueueTests.cs Main and controls', 'GoopBaselineLiveTailTests.cs three LiveTailChain variants', 'S3BaselineWitnesses.cs/S3GoopSenderTests.cs/GoopBaselineAdmissionTests.cs dependencies only; their Main methods NOTRUN') } elseif ($LiveTailOnly) { @('S3BaselineWitnesses.cs whole assertions; generated native type extensions only', 'S3GoopSenderTests.cs whole', 'GoopBaselineAdmissionTests.cs whole', 'GoopBaselineLiveTailTests.cs whole') } else { @('S3BaselineWitnesses.cs whole', 'S3GoopSenderTests.cs whole', 'GoopBaselineAdmissionTests.cs whole') });
+        boundary = $(if ($LiveTailOnly) { 'actual Prepare/Encode/Finalize, TickGoop/BuildOps, HandleOps/Apply, Install/Sweep/Publish, TickRequest/TickRepair, host Request/Start/Build/Resend/Settle and client replay slices; captured-record batch/journal input, native AddCell/age/maps, clock/catalog and World/SDK queues are models; capture hooks, evicted/settled-marker terrain, whole Session, Unity/VFX/pixels/Steam NOTRUN; authored chain is not compile/runtime evidence' } else { 'clock/maps/native writes/catalog/allocation/sender admission are doubles; no live Flush/ApplyGoopOp or real host tail; settled/evicted-marker terrain NOTRUN; no Unity/VFX/pixels/Steam' });
         legacyWrapper = 'NOTRUN: legacy S3 freeze/hash/static/mutation wrapper' }
     [IO.File]::WriteAllText((Join-Path $output 'result.json'), ($record | ConvertTo-Json -Depth 7), $utf8)
     Write-Output ($record | ConvertTo-Json -Depth 7)

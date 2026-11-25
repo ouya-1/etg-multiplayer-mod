@@ -1,14 +1,16 @@
 param(
     [Parameter(Mandatory)][string]$GameDirectory,
     [Parameter(Mandatory)][string]$DecompiledRoot,
-    [ValidateSet('presentation', 'reconnect')][string]$Case = 'presentation',
+    [ValidateSet('presentation', 'reconnect', 'economy')][string]$Case = 'presentation',
     [ValidateSet('None', 'Capture', 'LocalPriority', 'Fairy', 'NativeSideEffect', 'Reconnect')][string]$Mutation = 'None',
+    [string]$SourceRevision = '',
     [string]$OutputDirectory = (Join-Path ([IO.Path]::GetTempPath()) ('etgm-npc-doctor-' + [guid]::NewGuid().ToString('N')))
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required; invoke with -NoProfile' }
 if (($Mutation -eq 'Reconnect' -and $Case -ne 'reconnect') -or
-    ($Case -eq 'reconnect' -and $Mutation -notin @('None', 'Reconnect'))) { throw 'MUTATION_CASE_MISMATCH' }
+    ($Case -eq 'reconnect' -and $Mutation -notin @('None', 'Reconnect')) -or
+    ($Case -eq 'economy' -and $Mutation -ne 'None')) { throw 'MUTATION_CASE_MISMATCH' }
 $project = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $game = (Resolve-Path -LiteralPath $GameDirectory).Path
 $decompiled = (Resolve-Path -LiteralPath $DecompiledRoot).Path
@@ -46,6 +48,14 @@ function Extract([string]$Text, [string]$Signature) {
 Assert-NoReparse $output
 $presentation = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerNpcDoctorPresentation.cs'))
 $wire = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerNpcDoctorWire.cs'))
+if ($SourceRevision) {
+    $presentation = & git -C $project show ($SourceRevision + ':src/EtgMultiplayerNpcDoctorPresentation.cs')
+    if ($LASTEXITCODE -ne 0) { throw 'PRESENTATION_SOURCE_REVISION_MISSING' }
+    $presentation = $presentation -join "`n"
+    $wire = & git -C $project show ($SourceRevision + ':src/EtgMultiplayerNpcDoctorWire.cs')
+    if ($LASTEXITCODE -ne 0) { throw 'WIRE_SOURCE_REVISION_MISSING' }
+    $wire = $wire -join "`n"
+}
 $floors = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerFloors.cs'))
 $session = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerSession.cs'))
 $world = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerWorld.cs'))
@@ -106,11 +116,13 @@ if ($Mutation -ne 'None') {
     }
 }
 $scratchNames = @('Presentation.cs', 'Wire.cs', 'SmashTentController.cs', 'Fairy.cs', 'Routing.cs',
-    'NpcDoctorPresentationTests.cs', 'NpcDoctorReconnectTests.cs',
+    'NpcDoctorPresentationTests.cs', 'NpcDoctorReconnectTests.cs', 'NpcDoctorEconomyTests.cs',
     'NpcDoctorPresentationTests.exe', '0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll', 'HarmonyXInterop.dll')
 $processes = [Collections.Generic.List[System.Diagnostics.Process]]::new()
 $report = [ordered]@{
-    issue = 1100; status = 'NOT_RUN'; sourceDirectory = $project; case = $Case; mutation = $Mutation
+    issue = $(if ($Case -eq 'economy') { 1593 } else { 1100 })
+    status = 'NOT_RUN'; sourceDirectory = $project; case = $Case; mutation = $Mutation
+    sourceRevision = $SourceRevision
     outputDirectory = $output; compileExit = $null; testExit = $null; checks = $null; failures = $null; errors = $null
     mutationDetected = $false; cleanup = 'NOT_RUN'; nativeUnity = $false; nativeGame = $false
     boundaries = @(
@@ -124,6 +136,7 @@ $report = [ordered]@{
         'Reconnect case drives native completion while transport is disconnected, then actual seat/ready branches and doctor uplink. Default presentation case retains the original suite; no automatic negative-control batch.'
         'Mutations require compile0/test1/errors0 plus named assertion. Exceptions do not count as successful regression detection.'
         'No game process, deployment, hashes, WINDOW pairing or measured performance benefit.'
+        'Economy case executes the real wire codec and multiple-patient departure/clear consumers. Cecil assertions only confirm absence of the three removed temporary allocations, not GC or frame-time improvement.'
     )
 }
 $failure = $null
@@ -138,13 +151,15 @@ try {
     [IO.File]::WriteAllText((Join-Path $output 'Routing.cs'), $routing)
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NpcDoctorPresentationTests.cs') -Destination $output
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NpcDoctorReconnectTests.cs') -Destination $output
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NpcDoctorEconomyTests.cs') -Destination $output
     foreach ($library in $scratchNames | Where-Object { $_.EndsWith('.dll') }) {
         Copy-Item -LiteralPath (Join-Path $game ('BepInEx/core/' + $library)) -Destination $output
     }
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $exe = Join-Path $output 'NpcDoctorPresentationTests.exe'
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-',
-        '/r:System.dll', '/r:System.Core.dll', ('/r:"{0}"' -f (Join-Path $output '0Harmony.dll')), ('/out:"{0}"' -f $exe)) +
+        '/r:System.dll', '/r:System.Core.dll', ('/r:"{0}"' -f (Join-Path $output '0Harmony.dll')),
+        ('/r:"{0}"' -f (Join-Path $output 'Mono.Cecil.dll')), ('/out:"{0}"' -f $exe)) +
         @($scratchNames | Where-Object { $_.EndsWith('.cs') } | ForEach-Object { '"{0}"' -f (Join-Path $output $_) })
     $compile = Start-Process -FilePath $compiler -ArgumentList $arguments -WorkingDirectory $output -WindowStyle Hidden -Wait -PassThru `
         -RedirectStandardOutput (Join-Path $output 'compile.log') -RedirectStandardError (Join-Path $output 'compile.err.log')

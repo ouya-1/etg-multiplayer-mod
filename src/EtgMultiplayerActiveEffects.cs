@@ -2538,7 +2538,7 @@ namespace EtgMultiplayer
             if (profile == ActiveProfileShield)
             {
                 ActiveShieldItem shield = (ActiveShieldItem)item;
-                ApplyActiveItemShieldWindow(slot, ordinal, Time.unscaledTime + shield.MaxShieldTime);
+                ApplyActiveItemShieldWindow(slot, ordinal, BraveTime.ScaledTimeSinceStartup + shield.MaxShieldTime);
                 activeItemShieldAccepted++;
                 LogBoth("Authoritative shield window for " + itemId + " on slot " + slot + " until +"
                     + shield.MaxShieldTime + "s at " + origin);
@@ -3700,7 +3700,7 @@ namespace EtgMultiplayer
         // candidate measured.
         private void TickActiveItemShieldBlock()
         {
-            float now = Time.unscaledTime;
+            float now = BraveTime.ScaledTimeSinceStartup;
             activeItemShieldRemainingForTest = 0f;
             if (!hosting || activeItemShieldUntil.Count == 0) return;
             foreach (KeyValuePair<int, ActiveItemShieldWindow> pair in activeItemShieldUntil)

@@ -49,6 +49,8 @@ namespace EtgMultiplayer
         {
             if (string.IsNullOrEmpty(name)) return name;
             if (name.Length <= maxChars) return name;
+            if (maxChars > 0 && char.IsHighSurrogate(name[maxChars - 1])
+                && char.IsLowSurrogate(name[maxChars])) maxChars--;
             return name.Substring(0, maxChars) + "…";
         }
 

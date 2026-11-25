@@ -239,6 +239,39 @@ namespace EtgMultiplayer
             host.AcceptPlayerStats(2, host.BuildPlayerStatsPacket(2, Values(4)));
             Check(host.statsAccepted == 1, "identical host report preserves value deduplication");
         }
+        private static void MissingSelfRowRecovery()
+        {
+            EtgMultiplayerPlugin client = New(true, 5);
+            EtgMultiplayerPlugin host = New(false, 10);
+            client.Tick(0);
+            host.Tick(0);
+            client.HandlePlayerStatsSnapshot(host.snapshots[0]);
+            Check(client.statsDirty && !client.statsBaselineSent && client.statsTable.ValuesFor(1)[0] == 5,
+                "missing self row preserves local mirror and queues baseline after lost initial report");
+            client.Tick(0.1f);
+            Check(client.accepted.Count == 1, "missing self row preserves minimum send interval");
+            client.Tick(0.16f);
+            Check(client.accepted.Count == 2, "missing self row resends unchanged native stats");
+            host.Tick(0.21f);
+            client.HandlePlayerStatsSnapshot(host.snapshots[host.snapshots.Count - 1]);
+            client.Tick(0.26f);
+            Check(client.accepted.Count == 3 && client.statsSnapshotsApplied == 1,
+                "same revision snapshot retries when both initial and corrective reports were lost");
+            host.AcceptPlayerStats(1, client.accepted[client.accepted.Count - 1]);
+            host.Tick(0.21f);
+            client.HandlePlayerStatsSnapshot(host.snapshots[host.snapshots.Count - 1]);
+            client.Tick(0.26f);
+            Check(client.accepted.Count == 3 && SameStatistics(host.statsTable.ValuesFor(1), client.statsTable.ValuesFor(1)),
+                "self row acknowledgement ends resends with converged host values");
+            client.HandlePlayerStatsSnapshot(host.snapshots[0]);
+            client.Tick(0.26f);
+            Check(client.accepted.Count == 3 && !client.statsDirty && client.statsBaselineSent,
+                "older missing self snapshot cannot restart resends");
+            client.HandlePlayerStatsSnapshot(Snapshot(100, new int[0], new float[0][]));
+            client.Tick(0.26f);
+            Check(client.accepted.Count == 4 && client.nativeStats.values[0] == 5 && client.nativeStats.recalculations == 0,
+                "empty current snapshot requests real local values without native mutation");
+        }
         private static void EnemySpeedConvergence()
         {
             EtgMultiplayerPlugin client = New(true, 1);
@@ -280,6 +313,7 @@ namespace EtgMultiplayer
         {
             SteadySnapshotLoss(); RejectedUplink(); SelfDriftRecovery(); GatesDedupReset();
             EnemySpeedConvergence();
+            MissingSelfRowRecovery();
             Console.WriteLine("STATS_CONVERGENCE checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }

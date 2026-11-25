@@ -16,6 +16,7 @@ namespace EtgMultiplayer
         public byte HealthPct;
         public byte KeysDropped;
         public int[] Rewards;
+        public float ReportSilenceSeconds;
     }
 
     public sealed class ParallelPunchoutState
@@ -64,6 +65,7 @@ namespace EtgMultiplayer
                 record.HealthPct = 0;
                 record.KeysDropped = 0;
                 record.Rewards = null;
+                record.ReportSilenceSeconds = 0f;
             }
         }
 
@@ -128,6 +130,7 @@ namespace EtgMultiplayer
             if (!record.Present) return false;
             if (record.Finished) return true;
             record.Reported = true;
+            record.ReportSilenceSeconds = 0f;
             byte clampedPhase = phase > 2 ? (byte)2 : phase;
             byte clampedHealth = healthPct > 100 ? (byte)100 : healthPct;
             byte clampedKeys = keys > MinigameAuthorityWire.MaxParallelKeys
@@ -183,15 +186,17 @@ namespace EtgMultiplayer
                 elapsedSeconds += dt;
                 if (anyFinishedSeen) sinceFirstFinishSeconds += dt;
             }
-            bool expiredTotal = maxTotalSeconds > 0f && elapsedSeconds >= maxTotalSeconds;
-            bool expiredAfterFirst = anyFinishedSeen && maxWaitAfterFirstDoneSeconds > 0f
-                && sinceFirstFinishSeconds >= maxWaitAfterFirstDoneSeconds;
-            if (!expiredTotal && !expiredAfterFirst) return false;
             bool changed = false;
             for (int index = 0; index < slots.Length; index++)
             {
                 ParallelPunchoutSlotRecord record = slots[index];
                 if (!record.Present || record.Finished) continue;
+                if (dt > 0f) record.ReportSilenceSeconds += dt;
+                bool expiredTotal = maxTotalSeconds > 0f && record.ReportSilenceSeconds >= maxTotalSeconds;
+                bool expiredAfterFirst = anyFinishedSeen && maxWaitAfterFirstDoneSeconds > 0f
+                    && record.ReportSilenceSeconds >= maxWaitAfterFirstDoneSeconds
+                    && sinceFirstFinishSeconds >= maxWaitAfterFirstDoneSeconds;
+                if (!expiredTotal && !expiredAfterFirst) continue;
                 record.Finished = true;
                 record.Skipped = true;
                 record.Outcome = MinigameOutcome.Aborted;

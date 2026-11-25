@@ -45,6 +45,8 @@ namespace EtgMultiplayer
         private readonly Queue<SendResult> liveTailSendResults = new Queue<SendResult>();
         private readonly List<string> liveTailNativeWrites = new List<string>();
         private int liveTailSendAttempts;
+        private object currentFloorDescriptor = new object();
+        private float followLoadTimer = -1f;
         private sealed class GoopNativeLens { internal bool supported = true; }
         private GoopNativeLens goopLens = new GoopNativeLens();
         private Peer FindPeerBySlot(int slot)
@@ -90,7 +92,8 @@ namespace EtgMultiplayer
             return 1;
         }
 
-        internal static void LiveTailChain(bool pendingHigherCut)
+        internal static void LiveTailChain(bool pendingHigherCut, bool pendingBaselineOnly = false,
+            bool higherRequestLast = false)
         {
             EtgMultiplayerPlugin host = Client(true);
             host.hosting = true;
@@ -154,6 +157,46 @@ namespace EtgMultiplayer
                 client.goopUnresolvedOpIds.Count, client.clientGoopBaselineId != 0);
             if (client.clientGoopBaselineId == 0)
                 throw new Exception("TARGET live-tail-obsolete-highest-gate-rejected-P<=N<M");
+            byte[] pendingRequest = null;
+            if (pendingHigherCut)
+            {
+                Peer other = new Peer { assignedSlot = 2, incarnationId = Guid.NewGuid() };
+                host.peers[new PeerHandle { id = 2 }] = other;
+                host.liveTailBroadcasts.Clear();
+                host.HandleGoopRequest(GoopWire.BuildRequest(1, 0,
+                    GoopWire.RequestWantReplay, ProtocolRevision), other);
+                host.TickGoopResend();
+                host.TickGoopResend();
+                Check(host.goopSettleMarkersBuilt == 20 && host.liveTailBroadcasts.Count == 2,
+                    "actual other-peer request produced broadcast settle band1..20");
+                foreach (byte[] markers in host.liveTailBroadcasts) client.HandleGoopOps(markers);
+                Check(client.appliedGoopOpPrefix == 21 && client.GoopCut() == 21,
+                    "host evicted-id markers complete prefix while older snapshot is assembling");
+                client.TickGoopRequest();
+                Check(client.sent.Count == 1, "actual initial-floor request emitted during assembly");
+                pendingRequest = client.sent[0];
+                ushort pendingFloor;
+                uint pendingCut;
+                byte pendingWant;
+                GoopWireError pendingError;
+                Check(GoopWire.TryReadRequest(pendingRequest, ProtocolRevision, out pendingFloor,
+                    out pendingCut, out pendingWant, out pendingError) && pendingCut == 21
+                    && (pendingWant & GoopWire.RequestWantReplay) != 0,
+                    "actual client request owns pre-install cut21");
+                if (pendingBaselineOnly)
+                {
+                    Time.unscaledTime = Time.realtimeSinceStartup = 3.1f;
+                    client.TickGoopRepair();
+                    Check(client.goopBaselineAssemblyTimeouts == 1 && client.sent.Count == 2,
+                        "actual assembly watchdog sent baseline-only request before old snapshot completes");
+                    pendingRequest = client.sent[1];
+                    Check(GoopWire.TryReadRequest(pendingRequest, ProtocolRevision, out pendingFloor,
+                        out pendingCut, out pendingWant, out pendingError) && pendingCut == 21
+                        && (pendingWant & GoopWire.RequestWantBaseline) != 0
+                        && (pendingWant & GoopWire.RequestWantReplay) == 0,
+                        "actual watchdog repair owns higher baseline-only cut21");
+                }
+            }
             // A removal delivered during assembly must take the actual busy refusal.
             bool repairable;
             bool acceptedRemoval = client.ApplyGoopOp(new GoopOpWire { opId = 22,
@@ -179,11 +222,13 @@ namespace EtgMultiplayer
             client.sent.Clear();
             client.liveTailSendResults.Enqueue(SendResult.WouldBlock);
             client.liveTailSendResults.Enqueue(SendResult.Sent);
-            Time.unscaledTime = Time.realtimeSinceStartup = 1;
+            Time.unscaledTime += 1;
+            Time.realtimeSinceStartup = Time.unscaledTime;
             client.TickGoopRepair();
             Check(client.liveTailSendAttempts == 1 && client.sent.Count == 0 && client.goopRepairPending,
                 "actual #851 repair path keeps pending on WouldBlock");
-            Time.unscaledTime = Time.realtimeSinceStartup = 1.51f;
+            Time.unscaledTime += 0.51f;
+            Time.realtimeSinceStartup = Time.unscaledTime;
             client.TickGoopRepair();
             Check(client.liveTailSendAttempts == 2 && client.sent.Count == 1 && !client.goopRepairPending,
                 "actual cadence retries and accepted boundary queues one request");
@@ -202,11 +247,16 @@ namespace EtgMultiplayer
             for (int i = 0; i < hostManagers.Length; i++)
                 DeadlyDeadlyGoopManager.Managers[host.goopDefinitions[i]] = hostManagers[i];
             host.liveTailBroadcasts.Clear();
-            if (pendingHigherCut)
-                host.HandleGoopRequest(GoopWire.BuildRequest(1, 21, GoopWire.RequestWantReplay, ProtocolRevision), connection);
+            if (pendingHigherCut && !higherRequestLast)
+                host.HandleGoopRequest(pendingRequest, connection);
             host.HandleGoopRequest(request, connection);
+            if (pendingHigherCut && higherRequestLast)
+                host.HandleGoopRequest(pendingRequest, connection);
             Check(host.goopHostRequests[1].peer == connection && host.goopHostRequests[1].hasReplay,
                 "actual host handler queued replay slot");
+            if (pendingBaselineOnly)
+                Check(host.goopHostRequests[1].hasBaseline,
+                    "actual handler admitted higher baseline-only request alongside lower replay cut");
             Console.WriteLine("HOST_SLOT requested=20 coalesced={0} arrivals={1} higherPending={2}",
                 host.goopHostRequests[1].cut, host.goopHostRequests[1].arrivals, pendingHigherCut);
             host.TickGoopResend();
@@ -217,8 +267,8 @@ namespace EtgMultiplayer
             DeadlyDeadlyGoopManager.Managers.Clear();
             for (int i = 0; i < clientManagers.Length; i++)
                 DeadlyDeadlyGoopManager.Managers[client.goopDefinitions[i]] = clientManagers[i];
-            Check(host.liveTailBroadcasts.Count > 0,
-                "ordinary pending-slot coalesce must not lose requested post-cut terrain");
+            if (host.liveTailBroadcasts.Count == 0)
+                throw new Exception("TARGET installed-tail-request-must-not-be-coalesced-away");
             byte[] replay = host.liveTailBroadcasts[0];
             uint replaySequence;
             List<GoopOpWire> replayOps;
@@ -233,7 +283,7 @@ namespace EtgMultiplayer
                 && client.goopNextExpectedOpId == 22 && client.goopUnresolvedOpIds.Count == 0,
                 "actual replay restored swept post-cut terrain and contiguous metadata");
             GoopNativeCell recovered = (GoopNativeCell)clientManagers[0].Cells[new IntVector2(88, 88)];
-            Check(recovered.remainingLifespan < 10 && recovered.remainingLifespan > 8
+            Check(Math.Abs(recovered.remainingLifespan - (10 - Time.unscaledTime)) < 0.1f
                 && client.goopReplayAgedOps == 1, "actual replay age calculation reaches modeled native-age boundary");
             int writes = client.liveTailNativeWrites.Count;
             long duplicates = client.goopReplayDuplicates;
@@ -242,8 +292,11 @@ namespace EtgMultiplayer
             Check(client.liveTailNativeWrites.Count == writes && client.goopReplayDuplicates == duplicates + 1
                 && duplicate.remainingLifespan == recovered.remainingLifespan && clientManagers[0].Cells.Count == 3,
                 "duplicate actual replay neither writes nor refreshes modeled lifespan");
-            Check(!host.goopReplayJobActive && host.goopHostRequests[1].peer == null,
-                "actual replay job finished and consumed owned host request");
+            Check(!host.goopReplayJobActive && (pendingBaselineOnly
+                ? host.goopHostRequests[1].peer == connection && host.goopHostRequests[1].hasBaseline
+                    && !host.goopHostRequests[1].hasReplay
+                : host.goopHostRequests[1].peer == null),
+                "actual replay job consumes only replay and retains any pending baseline work");
             Console.WriteLine("RECOVERED occupancy={0} P={1} holes={2} life={3} writes={4} dup={5} ids=21/21",
                 clientManagers[0].Cells.Count, client.appliedGoopOpPrefix, client.goopUnresolvedOpIds.Count,
                 duplicate.remainingLifespan, writes, client.goopReplayDuplicates);

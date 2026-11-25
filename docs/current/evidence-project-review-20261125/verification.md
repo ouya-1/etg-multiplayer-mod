@@ -50,6 +50,33 @@ Vitals独核还发现留场客机槽位复用、完整空清单、退休克隆�
 
 最终集成构建及恢复容器的scratch由入口成功清理。另一次对本轮自有Vitals/Wizard生成源码、EXE、DLL、rsp的清理在执行前被自动策略拒绝，仍为BLOCKED，未换方式重试。范围为`etgm-audit2-vitals-current-r1..r4`、`etgm-audit2-vitals-baseline-r1..r2`、`etgm-audit2-vitals-equipment-r1..r3`、`etgm-audit2-integration-vitals-r1`及`etgm-audit2-wizard-{wire,receive,refresh}-r1..r2`，均在TEMP；日志/结果与生成物一并保留。已拒绝的beam/盾目录未包含在本次命令内。隔离worktree保留供PR审阅定位。
 
+## 第三轮（基线ecc041e9）
+
+仅PowerShell7禁profile、独占TEMP输出；未运行游戏、Unity或真实Steam。以下是独立执行结果；完整插件最终组合另记，不把各分支编译拼成最终组合编译。
+
+| 范围 | 命令/结果 | 边界 |
+|---|---|---|
+| #1589 | `python -I -B -X utf8 tests/test_gitea_sync.py`：15/0，exit0 | TEMP本地裸仓库，不向NAS测试推送；现有同步安全回归保留 |
+| #1591 | `test_stats_convergence.ps1 -SourceDirectory <candidate>/src`：77/0；同新增夹具配旧ecc041e9源：77/6，exit1 | 原有70项通过，新增7项构成一段恢复序列；6失败不是6个独立根因 |
+| #1592 | `test_player_name_utf8.ps1 -SourceDirectory <candidate>/src`：72/0；同夹具旧源72/17，exit1 | 两侧编译成功；严格UTF-8接收验证完整名字，不含Steam persona或GUI |
+| #1590 | `test_active_shield_lifecycle.ps1 -SourceRoot <candidate> -Out <new>`：75/0；`-Mutation UnscaledClock`75/5，exit1 | 真正原生盾方法+Harmony边界，计时静态模型；旧#1580终态72项保留 |
+| #1595 | `test_reload_scene_intro.ps1 -SourceRoot <candidate> -Out <new>`：18/0；`-Revision ecc041e9`18/7，exit1 | 真正产品IEnumerator，Unity animator完成端点为替身；旧时钟提前切idle具名失败 |
+| #1594 | `test_minigame_authority.ps1 -OutputDirectory <new>`：wire61/runtime81，exit0 | 同新增夹具仅换旧ParallelPunchoutState：runtime compile0/run1，具名教程300秒误中止；wire compile0/CLR -532462766且Exception.ToString失败，不能当具名反例 |
+| #1593 | `test_npc_doctor_presentation.ps1 -Case economy/presentation/reconnect`：89/0、77/0、24/0；economy配`-SourceRevision ecc041e9`89/3，exit1 | 旧负控86行为项仍过，仅三处分配IL失败；真Harmony/原生方法切片，资源/渲染/网络为替身 |
+| #1596 | `test_settlement_portrait_uv.ps1`16/0；`-ScoreboardRevision ecc041e9`16/9，exit1 | 实际UV解析、body/cache/atlas与DrawCardPortrait；GUI为边界，非像素验收 |
+| #1597 | `test_ui_nickname_clip.ps1`89/0；`-SourceRevision 61ce5536`89/17，exit1 | 实际UTF-16代理对裁切与label/tooltip赋值，不是字素簇排版或真实字体像素 |
+| #1598 | `test_goop_baseline_admission_temp.ps1 -ReplayQueueOnly -OriginalRef ecc041e9` current compile0/run0；old compile0/run1、三TARGET+controls共4失败，外层exit0表示正反例符合预期 | 三链覆盖replay21→replay20、baseline21→replay20、replay20→baseline21。实际TickRequest/Watchdog/Repair、host Start/Build/Resend及client Apply恢复模型cells与寿命；transfer admission和transport为模型，active-job与#860缺证保留 |
+
+第三轮早期完整编译575源/63PNG/18引用、0错49警，实际源码含尚未提交的Stats修改；报告sourceHead仍ecc041e9，不能称该旧提交原树编译。后来的Names等改动不在该轮构建里。源候选用Git提交/PR定位，不生成哈希或逐字节身份回执。
+
+交叉静核发现 `test_active_item_authority.ps1` 抽取完整执行方法后缺新的BraveTime依赖；补夹具时钟及真实执行/重复请求/新序号三项后，集成树执行 `-NoMutation -Label audit3-authority1590` 得345/0、exit0、cleanup=CLEANED，不沿用上轮342/0冒称新轮通过。Goop整项拒绝旧删除候选被退回，不进入集成，不改旧48/3失败。
+
+九票集成产品（含0.362.0/compat362/wire255）由现役构建入口从候选src执行，`etgm-audit3-integration-build-r1`：575源、63PNG、18引用，0错49警、exit0，candidate/compile已删除。构建时版本两常量已写入但尚未提交，随后提交e037d435；未为仅提交重复构建。这轮不包含后续Goop请求归并候选。
+
+十票最终产品冻结`8bb283e7`，独立执行者从主仓现役构建入口传入集成src，输出`etgm-audit3-integration-build-final`：575源、63PNG、18引用，编译器和外层均exit0，0错49警。源码无WIP，只有四份文档待提交；候选DLL/compile均由入口清理，仅保result。静核确认医生直接遍历只改字段、尾删每次真实移除，六标量偏移未变；短名切点退一UTF-16单元不超宽、tooltip保持；拳击每席报告仅给本席续期，其他失联席仍按原无报告门限退休。以上不代实际内存、像素、原生四端或完整流程验收。
+
+清理：同步临时Git仓库、Stats生成源/EXE、Names/UV/UI短名的scratch、医生四轮生成物及Goop新轮生成源/EXE由各现役入口清理。医生开发首轮依赖未齐编译失败，且OUTPUT_HAS_LIVE_CONSUMER拒绝清理的旧输出保留，未续删。Goop被中断开发诊断不重启、不计本次独立验收。主控对第三轮shield两目录、intro两目录及punchout两目录的生成源码/EXE/DLL删除请求在CreateProcess前被自动策略 `blocked by policy` 拒绝；该次路径/所有权/消费者检查正文也未执行，不能称已核完或清理成功。六目录均为 `%TEMP%/etgm-audit3-{shield1590-current,shield1590-unscaled,intro1595-current,intro1595-baseline,punchout1594-current,punchout1594-baseline}`，保留产物，未换方式重试。旧拒绝目录/local/正式插件/资源/存档配置和.codegraph不动；工作树保留作PR输入和审阅定位。未用WINDOW，N/T不适用。
+
 ## 曾失败或不构成通过的运行
 
 - 旧拳套夹具缺当前爆炸/蓝色石弹源常量，先记编译失败，再补实际常量提取。ResetBaseline曾漏登记新增用例名，测试体通过而核对失败；修正名称列表后保留原六项失败。

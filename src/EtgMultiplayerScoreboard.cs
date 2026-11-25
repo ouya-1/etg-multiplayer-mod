@@ -494,10 +494,15 @@ namespace EtgMultiplayer
                 if (material == null && body.renderer != null) material = body.renderer.sharedMaterial;
                 if (material == null || material.mainTexture == null) return false;
                 texture = material.mainTexture;
-                Vector2 a = definition.uvs[0], b = definition.uvs[2];
-                float uMin = Mathf.Min(a.x, b.x), uMax = Mathf.Max(a.x, b.x);
-                float vMin = Mathf.Min(a.y, b.y), vMax = Mathf.Max(a.y, b.y);
-                uv = new Rect(uMin, 1f - vMax, Mathf.Max(0.0001f, uMax - uMin),
+                float uMin = 1f, uMax = 0f, vMin = 1f, vMax = 0f;
+                for (int index = 0; index < 4; index++)
+                {
+                    uMin = Mathf.Min(uMin, definition.uvs[index].x);
+                    uMax = Mathf.Max(uMax, definition.uvs[index].x);
+                    vMin = Mathf.Min(vMin, definition.uvs[index].y);
+                    vMax = Mathf.Max(vMax, definition.uvs[index].y);
+                }
+                uv = new Rect(uMin, vMin, Mathf.Max(0.0001f, uMax - uMin),
                     Mathf.Max(0.0001f, vMax - vMin));
                 return true;
             }
@@ -555,20 +560,7 @@ namespace EtgMultiplayer
                     if (ghosts.TryGetValue(slot, out ghost) && ghost != null)
                         body = BodySpriteFor(slot, ghost);
                 }
-                if (body == null || body.Collection == null
-                    || body.spriteId < 0 || body.spriteId >= body.Collection.spriteDefinitions.Length)
-                    return false;
-                tk2dSpriteDefinition definition = body.Collection.spriteDefinitions[body.spriteId];
-                if (definition == null || definition.material == null
-                    || definition.material.mainTexture == null || definition.uvs == null
-                    || definition.uvs.Length < 4) return false;
-                texture = definition.material.mainTexture;
-                Vector2 a = definition.uvs[0], b = definition.uvs[2];
-                float uMin = Mathf.Min(a.x, b.x), uMax = Mathf.Max(a.x, b.x);
-                float vMin = Mathf.Min(a.y, b.y), vMax = Mathf.Max(a.y, b.y);
-                uv = new Rect(uMin, 1f - vMax, Mathf.Max(0.0001f, uMax - uMin),
-                    Mathf.Max(0.0001f, vMax - vMin));
-                return true;
+                return TryMakePortrait(body, out texture, out uv);
             }
             catch (Exception) { return false; }
         }
@@ -721,25 +713,20 @@ namespace EtgMultiplayer
         private Texture nativeFontTexture;
         private int nativeFontSize = 16;
 
-        // 图集里按名字找一格：拿到 region（在图集贴图上的像素矩形）与贴图本体。
         private static bool TryResolveAtlasSprite(dfAtlas atlas, string name, ref Texture texture, ref Rect uv)
         {
             try
             {
                 dfAtlas.ItemInfo item = atlas[name];
                 if (item == null) return false;
-                // 贴图有两个来源：`ItemInfo.texture`（独立图）与图集自己的 `Atlas.Texture`。
-                // 只认前一个的话，图集内的大多数格子都会被判成"没有"——实测 `panel=none`
-                // 就是这么来的（名字明明在清单里）。
-                Texture source = item.texture != null ? (Texture)item.texture
-                    : (atlas.Texture != null ? atlas.Texture : null);
+                Material material = atlas.Material;
+                Texture source = material == null ? null : material.mainTexture;
                 if (source == null) return false;
                 float width = source.width, height = source.height;
                 if (width <= 0f || height <= 0f) return false;
                 Rect region = item.region;
                 if (region.width <= 0f || region.height <= 0f) return false;
-                uv = new Rect(region.x / width, 1f - (region.y + region.height) / height,
-                    region.width / width, region.height / height);
+                uv = region;
                 texture = source;
                 return true;
             }
@@ -1590,7 +1577,10 @@ namespace EtgMultiplayer
             // 一条名字最多 24 个 UTF-8 字节（8 个汉字），但表格列更窄：显示用 6 个字符，
             // 完整名字走 tooltip（计划 14.4 的"中文长名截断并保留完整 tooltip"）。
             if (string.IsNullOrEmpty(name)) return "";
-            return name.Length <= 6 ? name : name.Substring(0, 6) + "…";
+            if (name.Length <= 6) return name;
+            int length = 6;
+            if (char.IsHighSurrogate(name[length - 1]) && char.IsLowSurrogate(name[length])) length--;
+            return name.Substring(0, length) + "…";
         }
 
         // 计划 14.3.7 的"参战时长"：权威端按参与者累计的在场秒数（见 `AccumulateParticipation`），

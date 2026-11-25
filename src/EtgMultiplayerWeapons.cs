@@ -3933,7 +3933,6 @@ namespace EtgMultiplayer
             public int floor;
             public string introClip;
             public string idleClip;
-            public float introEndsAt;
         }
 
         private static Vector3 ReloadSceneQuantize(Vector3 value, float grid)
@@ -4431,18 +4430,16 @@ namespace EtgMultiplayer
                 RetireRemoteReloadSceneEntry(entry.slot, entry);
                 yield break;
             }
+            tk2dSpriteAnimator animator = null;
+            bool introPending = false;
             try
             {
                 entry.holder.SetActive(true);
-                tk2dSpriteAnimator animator = entry.holder.GetComponentInChildren<tk2dSpriteAnimator>(true);
+                animator = entry.holder.GetComponentInChildren<tk2dSpriteAnimator>(true);
                 if (animator != null && !string.IsNullOrEmpty(entry.introClip))
                 {
                     animator.Play(entry.introClip);
-                    float duration = 0.25f;
-                    tk2dSpriteAnimationClip clip = animator.Library != null
-                        ? animator.Library.GetClipByName(entry.introClip) : null;
-                    if (clip != null && clip.BaseClipLength > 0f) duration = clip.BaseClipLength;
-                    entry.introEndsAt = Time.unscaledTime + Mathf.Max(0.05f, duration);
+                    introPending = true;
                 }
                 else if (animator != null && !string.IsNullOrEmpty(entry.idleClip))
                 {
@@ -4457,14 +4454,12 @@ namespace EtgMultiplayer
                     RetireRemoteReloadSceneEntry(entry.slot, entry);
                     yield break;
                 }
-                if (entry.introEndsAt > 0f && Time.unscaledTime >= entry.introEndsAt)
+                if (introPending && animator != null && !animator.IsPlaying(entry.introClip))
                 {
-                    entry.introEndsAt = 0f;
+                    introPending = false;
                     try
                     {
-                        tk2dSpriteAnimator animator =
-                            entry.holder.GetComponentInChildren<tk2dSpriteAnimator>(true);
-                        if (animator != null && !string.IsNullOrEmpty(entry.idleClip))
+                        if (!string.IsNullOrEmpty(entry.idleClip))
                             animator.Play(entry.idleClip);
                     }
                     catch (Exception) { }
