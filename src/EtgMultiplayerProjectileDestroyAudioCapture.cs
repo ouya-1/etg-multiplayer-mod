@@ -70,6 +70,7 @@ namespace EtgMultiplayer
         {
             Vector3 position = capture.projectile == null ? Vector3.zero : emitter.transform.position;
             uint playingId = AkSoundEngine.PostEvent(eventName, emitter);
+            if (playingId == 0) return playingId;
             if (capture.projectile == null || eventName != ProjectileDestroyAudioWire.EventName
                 || capture.projectile.destroyAudioPosted) return playingId;
             EtgMultiplayerPlugin plugin = capture.plugin;

@@ -179,11 +179,13 @@ namespace EtgMultiplayer
         internal int ActiveEmitters { get { return projectileDestroyAudioEmitters.Count; } }
 
         internal EtgMultiplayerPlugin(bool host) { hosting = host; Instance = this; }
-        internal void FixtureWatch(Projectile projectile, uint id)
+        internal Func<bool> FixtureWatch(Projectile projectile, uint id)
         {
             hostProjectileIds.Add(projectile, id);
-            hostProjectiles.Add(id, new NetworkProjectile { id = id, projectile = projectile });
+            NetworkProjectile state = new NetworkProjectile { id = id, projectile = projectile };
+            hostProjectiles.Add(id, state);
             projectile.OnDestruction = delegate { FixtureRemove(projectile); };
+            return delegate { return state.destroyAudioPosted; };
         }
         internal void FixtureRemove(Projectile projectile)
         {
@@ -398,6 +400,34 @@ public static class ProjectileDestroyAudioTests
                 "failed post does not blindly retry on duplicate");
             UnityEngine.Object.FlushDestroy();
             Require(AkSoundEngine.registered.Count == 0 && observer.ActiveEmitters == 0, "failed voice is released");
+        });
+        Test("host-invalid-playing-id-has-no-fact-and-reborrow-can-post", delegate {
+            var host = new EtgMultiplayerPlugin(true);
+            var parent = Parent("host-post-zero");
+            Func<bool> failedPosted = host.FixtureWatch(parent, 50);
+            AkSoundEngine.refusePost = true;
+            parent.NativeDestroy();
+            Require(AkSoundEngine.calls.Count == 1 && parent.nativeDestroyCalls == 1,
+                "failed native Post is entered once through real destruction");
+            Require(host.packets.Count == 0 && host.Captured == 0 && host.SendFailed == 0,
+                "failed host Post publishes zero packets and no capture");
+            Require(!failedPosted(), "failed host Post leaves the one-shot flag unconsumed");
+            AkSoundEngine.refusePost = false;
+            parent.gameObject.SetActive(true);
+            parent.Owner = new object();
+            parent.transform.position = new Vector3(17f, 29f, -3f);
+            Func<bool> nextPosted = host.FixtureWatch(parent, 51);
+            parent.NativeDestroy();
+            Require(host.packets.Count == 1 && host.Captured == 1 && nextPosted() && !failedPosted(),
+                "same pooled source with a new id publishes one successful capture");
+            byte[] packet = host.packets[0];
+            Require(BitConverter.ToUInt32(packet, WireProtocol.EnvelopeSize + 8) == 51,
+                "successful reborrow keeps the new id rather than the failed lifetime");
+            var observer = new EtgMultiplayerPlugin(false);
+            Require(observer.FixtureReceive(packet) && observer.Played == 1 && AkSoundEngine.calls.Count == 3,
+                "only the successful source Post reaches observer playback");
+            Require(observer.FixtureReceive(packet) && observer.Played == 1 && AkSoundEngine.calls.Count == 3,
+                "successful reborrow duplicate remains consumed once");
         });
         Test("send-rejection-is-not-counted-as-observer-playback", delegate {
             var host = new EtgMultiplayerPlugin(true); host.rejectSend = true;

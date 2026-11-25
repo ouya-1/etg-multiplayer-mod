@@ -72,7 +72,7 @@ public class Projectile : MonoBehaviour
     $harness = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ProjectileDestroyAudioTests.cs'))
     $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
     $core = Join-Path $GameRoot 'BepInEx/core'
-    foreach ($variant in @('normal', 'original-native-no-hook', 'missing-capture', 'wrong-sound', 'duplicate', 'fake-terminal', 'retained-emitter-reference')) {
+    foreach ($variant in @('normal', 'original-native-no-hook', 'missing-capture', 'wrong-sound', 'duplicate', 'fake-terminal', 'retained-emitter-reference', 'invalid-host-post')) {
         $variantCapture = $capture
         $variantRuntime = $runtime
         $variantHarness = $harness
@@ -95,6 +95,9 @@ public class Projectile : MonoBehaviour
             }
             'retained-emitter-reference' {
                 $variantRuntime = Replace-Once $runtime 'activeEmitters.Remove(gameObject);' 'activeEmitters.Contains(gameObject);'
+            }
+            'invalid-host-post' {
+                $variantCapture = Replace-Once $capture 'if (playingId == 0) return playingId;' ''
             }
         }
         $variantDirectory = Join-Path $run.Scratch $variant
@@ -124,6 +127,10 @@ public class Projectile : MonoBehaviour
         $failures = [int]$Matches[2]
         $accepted = if ($variant -eq 'normal') { $test.ExitCode -eq 0 -and $failures -eq 0 } else {
             $test.ExitCode -eq 1 -and $failures -gt 0 -and $test.Text -notmatch 'HARNESS_ERROR|TypeLoadException|MissingMethodException'
+        }
+        if ($variant -eq 'invalid-host-post' -and
+            -not $test.Text.Contains('FAIL host-invalid-playing-id-has-no-fact-and-reborrow-can-post ASSERT failed host Post publishes zero packets and no capture')) {
+            $accepted = $false
         }
         $result.variants += [ordered]@{ name = $variant; compileExit = $compile.ExitCode; runExit = $test.ExitCode
             checks = $checks; failures = $failures; expectedOutcome = $accepted }
