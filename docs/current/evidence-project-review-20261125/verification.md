@@ -256,6 +256,24 @@ PR1653已合`f3c9cf7f`，九票正文/关闭状态API回读：两工具票2/2、
 
 #1658旧#860诊断作者曾实际再跑48/3 FAILED，未改旧结论；主控不再重复该固定失败运行。作者重复TEMP输出清理被自动策略以`blocked by policy`拒绝，未绕过，保留用途为首修失败分析；最终窄测入口已清生成C#/exe，仅留日志/result。继续修复与独立核验结果未到，不先记接受。
 
+Goop修订产品`f3d73f12`基于650ff209，集成到第一批主线后为`c8842a20`。独核接受逐格manager/data/opId方案，首修反例已由代码因果处理；静核不改旧48/3失败。独立完整候选591源/63PNG/18引用0错49警，输出`%TEMP%/etgm-r8-goop-retained-build-0c95edba563640ebb704660c381dedab/candidate/result.json`。保留DLL供`tests/r8-transport-goop-native-il.ps1 -ProductPath ... -OutputDirectory <fresh>`读取，正式游戏AddGoopedPosition IL和产品transpiler/挂点/清域426项通过，输出`etgm-r8-goop-il-26b6a3073db34014872543830fd1c4ec/result.json`。这是程序集元数据及IL检查，不执行游戏方法；随后私有DLL核路径、所有权、重解析点和消费者后清理。第一次IL调用预建输出目录被入口拒绝，exit1且未编译，改用全新输出后exit0，原拒绝记录保留。
+
+最终几何夹具使用真实产品方法、反编译原生Add/Remove/Circle/ForceClear/SetDirty及数据邻接方法的切片，C#5仅提升out-var声明；Unity、地格资源、时钟/transport和部分原生端点为边界模型。实际Harmony安装旧capture/authority/depth及新因果hooks，覆盖Remove2→Add3→replay1/2、未过期Add1、部分重叠、三kind×跨manager、失败创建不记来源、同格刷新、自然删除、baseline发布和深度平衡。作者128/0、首修负控128/43仅开发自检，独立结果另记；旧入口仅补实际字段/helper闭包，不用模型无因果hooks跑绿替代新验证。
+
+独立最终执行根`%TEMP%/etgm-goop-final-execution-214c9806643e4e80a9c779991c0e0a50`：`tests/r8-transport-goop-remove-lifetime.ps1 -NativeGeometry -OutputRoot <new>`当前128/0、exit0；加`-BaselineRef 650ff209`为128/42、exit1；再加`-FirstFix`为128/43、exit1。旧/首修负控均真实失败。三种删除×同跨manager均先投Remove2，断言Add1仍未过期及Remove2等待，再Add3与补重放；新增精确圆形时序还核保A清B/globalmap/dirty。未调用旧固定InterleavedRemoveCases，不改其历史48/3。三组生成C#/exe由入口清理，核无活跃消费者，保命令/原输出/result。
+
+最终组合`b1a36df0`包含第一批和Goop产品，独立从主仓用相同构建入口编译：591源/63PNG/18引用、0错49警，compiler/tool exit0；输出`%TEMP%/etgm-r8-final-integration-build-00b13367f67e40dbbf4055522aeec8fd/result.json`。无RetainCandidate，DLL/compile目录已清、residual空；之后仅测试/文档变化不重复全编译。
+
+相邻回归只证明各自范围：默认`test_goop_remove_order.ps1`110/0（`goop-remove-848-b2ad0c6c232a4a179f713278239e16b8`）、`test_goop_cell_capture.ps1 -CaptureOnly`42/0（`etgm-goop-cell-independent-20261126-303d6de1`）、`test_goop_native_dirty.ps1`当前47/0和3956旧源47/10（`etgm-goop-native-dirty-r8-independent-{current-20261126-7514dfac,old-20261126-84d3db15}`）、`test_goop_hotpath.ps1`49/0（`etgm-r8-independent-hotpath-20261126-a569ce2f`）。这些旧边界未安装新因果hooks，不冒充新几何验收。
+
+`test_goop_refused_install.ps1`当前38/0、旧38/7，编译均0且run分别0/1；总入口因旧owner清理检查BLOCKED，`etgm-goop852-7e578619638d46c68c654b620e1e85a3`保留，未绕过或称整个入口通过。`test_goop_baseline_admission_temp.ps1 -LiveTailOnly -LiveTailOrdinaryOnly`普通链failures0，`etgm-goop853-independent-20261126-303d6de1`；未跑全853/更高cut旧失败分支，未改旧结论。旧source-cause/S3完整入口仍含已取消哈希流程，未运行。
+
+补包夹具依赖更新曾两次失败：首次字段提取不支持字典多行初始化，第二次缺字典key/manager边界类型。仅修测试提取与空类型声明，没改产品去适配测试；失败原文保留。修订`04a81a01`后独立`test_goop_tail_retry.ps1 -SourceRoot <transport> -OriginalRef dc0e3b42...`当前58/0、旧36/12，编译都0、run分别0/1、外层0；旧具名wouldblock失败成立。输出`%TEMP%/etgm-goop851-e3aac80941f744e996c2b92f680683bf/result.json`，生成源码/EXE已清。
+
+本轮新清理阻断：cell-capture与hotpath的自有TEMP生成物被自动审批以`blocked by policy`拒绝，分别保留在`etgm-goop-cell-independent-20261126-303d6de1`与`etgm-r8-independent-hotpath-20261126-a569ce2f`，未绕过。Refused-install保持其旧owner规则BLOCKED。作者`etgm-r8-causal-product-r3-20261126/EtgMultiplayerMod.dll`及先前拒绝的五个goop-remove目录不续删；失败开发轮`causal-current-r1/r2/r3/r5`、`causal-firstfix-r1`、`causal-original-r1`、`causal-exact-order-final/firstfix-final`的生成物本轮也被审批拒绝，保留为失败审阅输入。作者其余多轮冗余日志清理同样被拒绝，未声称全清；独立最终三组生成物和两次构建候选均已由其现役入口成功清理。只读敌人工作树无候选/消费者，三草稿移除后核clean、绝对TEMP路径、owner/reparse及进程并移除工作树；无操作local/、游戏资源、正式插件或.codegraph。
+
+作者早期失败包括旧run解析器路径缺失、从隔离树调用构建找不到游戏引用、夹具接线/KeyNotFound及追加测试变量名错误，均以新输出修正重验，不能算旧产品行为负控。有效负控只引用最终128/42与128/43；首修138/0仍不覆盖交错，不被改写成接受。
+
 ## 曾失败或不构成通过的运行
 
 - 旧拳套夹具缺当前爆炸/蓝色石弹源常量，先记编译失败，再补实际常量提取。ResetBaseline曾漏登记新增用例名，测试体通过而核对失败；修正名称列表后保留原六项失败。
