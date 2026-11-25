@@ -2016,7 +2016,9 @@ namespace EtgMultiplayer
             work.arrivals++;
             work.floor = floor;
             work.bandFirst = connection.goopBandFirst;
-            if (cut > work.cut) work.cut = cut;
+            if (hasReplay)
+                work.cut = work.hasReplay ? Math.Min(work.cut, cut) : cut;
+            else if (!work.hasReplay && cut > work.cut) work.cut = cut;
             work.want |= want;
             work.hasBaseline |= hasBaseline;
             work.freshCut |= freshCut;
