@@ -108,6 +108,8 @@ $($fireBranch[0].ToFullString())
                 failures = @('slot-reuse') }
             'target-identity' = @{ from = ' || !ReferenceEquals(peer, pending.targets[index].Value)'; to = '';
                 failures = @('target-reconnect') }
+            'same-peer-retire' = @{ from = 'if (pending.targets[target].Value.assignedSlot == slot)';
+                to = 'if (false)'; failures = @('same-peer-binding-retire') }
             'target-order' = @{ from = 'if (blockedTargets.Contains(target)) continue;'; to = '';
                 failures = @('ordered-events') }
         }

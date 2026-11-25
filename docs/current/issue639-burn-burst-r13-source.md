@@ -8,7 +8,7 @@
 
 旧链已完整，实际缺陷是 D7 不可靠 State、发送前出队、eventId 未用于去重。当前实现每个事件保存原 ownerSlot/binding 与目标 Peer 引用；SDK Sent/BufferConsumed 后只移除已接受目标，拒绝则保留。本 tick 只遍历开始时的队列长度，用 blockedTargets 阻止同一目标的新事件越过未接受旧事件，健康目标仍继续接收后续事件。相同 handle 的新 Peer 不继承旧目标。保留原 32 条上限及溢出计数，不增加 ACK、持久日志或恢复框架。
 
-主机转发保留原 envelope binding（复用 `WrapPoseForOrigin`）；收端在已有入口按连接/remotePlayers 当前 binding 判定来源，按 `(ownerSlot,binding,eventId)` 高水位消费一次。换 binding 后 eventId 从 1 开始可接受，旧 binding 包被拒。原 D7 内层布局不变。原 GunSoul reset barrier 内暂不发送，phase3 后从本队列继续。
+主机转发保留原 envelope binding（复用 `WrapPoseForOrigin`）；收端在已有入口按连接/remotePlayers 当前 binding 判定来源，按 `(ownerSlot,binding,eventId)` 高水位消费一次。换 binding 后 eventId 从 1 开始可接受，旧 binding 包被拒。正常 reconnect 可复用同一个 `Peer` 实例；`ClearPlayerBurnBurstSlot(slot)` 因而同时删除 pending 的该槽目标，即便 handle 和对象未换，避免旧 incarnation 包被新 binding 接收。目标退休不删除 source 属于别的槽位、仍发往其他 peer 的事件。原 D7 内层布局不变。原 GunSoul reset barrier 内暂不发送，phase3 后从本队列继续。
 
 ## 主线必须完成的共享接线
 
@@ -28,7 +28,7 @@
 
 新入口 `tests/test_player_burn_burst_pipeline.ps1` 使用 `tests/steam-evidence/OfflineFixture.ps1`，仅 fresh TEMP。Cecil 定位现役 producer，Roslyn 从本地反编译文本取该方法的完整火分支到临时文件；不把反编译代码入库。实际产品 BurnBurst/codec、TransportPolicy、EnvelopeCodec 与 World 发送包装方法参与编译执行；Harmony 调度、Unity 粒子出口与 SDK 结果为桩，顶层 envelope 分发是夹具模型，真实 Harmony/Steam/像素与共享生命周期调用点由主线另核。
 
-17 个行为用例覆盖原阈值参数/区域、falling 有爆点无伤害、原免疫等排除、本机归属、持续火苗不能替代、主客互换、SDK 拒收/BufferConsumed、部分目标成功、连续两事件健康目标不停、拒收目标顺序、同 handle 换 Peer、重复上/下行、slot reuse/reset eventId、旧 binding、无效包、会话/来源退休与原 reset barrier。有效旧源码 baseline、丢拒收队列/关闭去重/仅按槽位/接收旧 binding/忽略目标 Peer/取消 per-target 顺序/旧 policy 共七个缺陷负控，每个都须编译成功再运行，并匹配指定失败用例；编译失败不算负控命中。
+18 个行为用例覆盖原阈值参数/区域、falling 有爆点无伤害、原免疫等排除、本机归属、持续火苗不能替代、主客互换、SDK 拒收/BufferConsumed、部分目标成功、连续两事件健康目标不停、拒收目标顺序、同 handle 换 Peer、原 Peer 对象 reconnect 换 binding 时退休目标且 source 仍向其他人转发、重复上/下行、slot reuse/reset eventId、旧 binding、无效包、会话/来源退休与原 reset barrier。有效旧源码 baseline、丢拒收队列/关闭去重/仅按槽位/接收旧 binding/忽略 Peer 引用/忽略同对象 slot 退休/取消 per-target 顺序/旧 policy 共八个缺陷负控，每个都须编译成功再运行，并匹配指定失败用例；编译失败不算负控命中。
 
 主线整合政策后独立执行（仍在编辑树时可指向主线 policy）：
 
@@ -36,7 +36,7 @@
 pwsh -NoProfile -File tests/test_player_burn_burst_pipeline.ps1 -SelfTest -PolicySourceDirectory 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/src'
 ```
 
-作者只运行 `-CompileOnly -SelfTest`：候选、原基线、七个变异和原 wire 测试共 10 个编译退出码均为 0，**没有运行测试、没有自验收**。证据 `%TEMP%/etgm-burn-pipeline-54b054dd2b3b4e66a6bac0513e2b7b05/result.json` 为 `compiled-not-run`。此前三次编译未过（输出参数、ReliableStream 引用、GunSoulResetWire 引用）已修正，旧失败保留。
+作者只运行 `-CompileOnly -SelfTest`：候选、原基线、八个变异和原 wire 测试共 11 个编译退出码均为 0，**没有运行测试、没有自验收**。最近新增 same-Peer reconnect 回归的编译记录 `%TEMP%/etgm-burn-pipeline-4da9093f167042a29ddb00b1639854a8/result.json` 为 `compiled-not-run`。首轮记录 `%TEMP%/etgm-burn-pipeline-54b054dd2b3b4e66a6bac0513e2b7b05/result.json` 是早先的 17 用例/七负控夹具，同样只编译未运行。此前三次编译未过（输出参数、ReliableStream 引用、GunSoulResetWire 引用）已修正，旧失败保留。
 
 主 main `tools/build_review_candidate.ps1 -SourceDirectory <本树>/src` 的 PlanOnly 与一次 full 均通过：611 源、0 错误、48 警告。报告分别为 `%TEMP%/issue4-candidate-build-9c7f031882c34f2186e7c7034192d670/result.json` 和 `%TEMP%/issue4-candidate-build-b99300418ca94141b276f0d8aefc6c1a/result.json`；不是产品或原生验收。
 

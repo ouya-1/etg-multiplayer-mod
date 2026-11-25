@@ -390,6 +390,18 @@ public static class PlayerBurnBurstPipelineTests
             Guest.Tick();
             Check(Guest.Attempts.Count == 1, "same host handle replacement retires refused uplink target");
         });
+        Case("same-peer-binding-retire", delegate {
+            Host.Results[102] = new Queue<SendResult>(new[] { SendResult.WouldBlock });
+            Host.Receive(Event(1, 11, 1), 101); Host.Tick(); BurnNetwork.Drain();
+            EtgMultiplayerPlugin.Peer returning = Host.peers[new PeerHandle { id = 102 }];
+            returning.originBinding = 92;
+            Host.Reset("ClearPlayerBurnBurstSlot", 2);
+            Host.Tick(); BurnNetwork.Drain();
+            Check(AttemptsTo(Host, 102) == 1 && BurnNetwork.Players[2].Emissions.Count == 0,
+                "same Peer object rebinding does not inherit the retired target event");
+            Check(BurnNetwork.Players[3].Emissions.Count == 1 && Host.Emissions.Count == 1,
+                "retiring target does not discard another slot's source event");
+        });
         Case("dedupe", delegate {
             byte[] packet = Original(Guest); BurnNetwork.Pump();
             Host.Receive(packet, 101); Host.Receive(packet, 101); BurnNetwork.Pump();

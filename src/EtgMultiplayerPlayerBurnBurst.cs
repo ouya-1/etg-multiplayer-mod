@@ -239,8 +239,16 @@ namespace EtgMultiplayer
             for (int index = 0; index < count; index++)
             {
                 PlayerBurnBurstPending pending = playerBurnBurstQueue.Dequeue();
-                if (pending.ownerSlot == slot) playerBurnBurstSendNotConnected++;
-                else playerBurnBurstQueue.Enqueue(pending);
+                bool retired = pending.ownerSlot == slot;
+                for (int target = pending.targets.Count - 1; target >= 0; target--)
+                    if (pending.targets[target].Value.assignedSlot == slot)
+                    {
+                        pending.targets.RemoveAt(target);
+                        retired = true;
+                    }
+                if (retired) playerBurnBurstSendNotConnected++;
+                if (pending.ownerSlot != slot && pending.targets.Count > 0)
+                    playerBurnBurstQueue.Enqueue(pending);
             }
         }
 
