@@ -188,6 +188,8 @@ PR1614已合，四功能票按2/3（本轮+2）关闭并各写≤300字结论，
 
 最终全编译：正常merge保留#1638/PR1639至`7c98952f`，主仓现役入口对integration/src，588源/63PNG/18引用0错49警，compiler/outer0、EXITED/drained、cleanup DELETED，无保留DLL。输出`etgm-review6-final-588-build-20261125-2f5cd033078c4f439513c21cd3070062-product/result.json`。八项产品均获独立静核接受，最后同伴geometry/fixture修正与当前集成一致；文档、静态复核和编译不代实机。
 
+PR1635已合入`c62db304`，八票正文进度、行政关闭及短评论均已API回读；两工具票2/2、六产品票2/3，实机项未补勾。全部待推提交含中间合并逐一仓库安全检查；正常推送，无强推/重置/变基。主工作树同期#1640分支仅有原未跟踪`tools/_review_ildump.ps1`，正常快进接收已合主线，保分支与未跟踪文件。
+
 清理：现役离线入口自行清理或执行者在核TEMP绝对边界、祖先/子项重解析、所有权及无活跃消费者后删除本轮生成源码、EXE和依赖副本；保轻量日志/result与原生查询最小输入。世界旧源首断言失败也已清生成API和git-show源码，保外部失败日志。工作树及API票面缓存留作当前PR审阅输入。集成树`tests/__pycache__`和`tools/__pycache__`有本轮早期执行生成的6个pyc；删除命令启动前被自动审批以`blocked by policy`拒绝，残留BLOCKED，未删除、未换方式重试。未触碰local、正式插件、存档配置、资源或.codegraph，未续删旧BLOCKED目录。未使用WINDOW，N/T不适用；没有实机、部署或发行。
 
 ## 曾失败或不构成通过的运行
