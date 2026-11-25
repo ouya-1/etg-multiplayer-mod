@@ -1,12 +1,12 @@
 # 联机项目审查
 
-2026-11-26，第十三轮离线核验完成、准备合入。用户要求审查整个项目的损坏、不一致、低效和退役内容，对有把握的修法交付Issue与实际修复PR；整体Goal仍active，不能将本批、断言数或行政关票当全产品完成率。
+2026-11-26，第十三轮已交付。用户要求审查整个项目的损坏、不一致、低效和退役内容，对有把握的修法交付Issue与实际修复PR；整体Goal仍active，不能将本批、断言数或行政关票当全产品完成率。
 
 ## 当前基线与候选
 
 开场`5013d2a6`已fetch并核HEAD=origin/main，32开放Issue正文/1034条去重完整评论、3里程碑、0开放PR及最近8提交已读。保主仓原未跟踪`tools/_review_ildump.ps1`。父游戏目录AGENTS不存在；PowerShell7禁profile，CodeGraph只导航，回实际源/反编译核实，不改索引。
 
-实际[PR1684](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1684)包含四票产品，组合`ccad5b8e`、compat370/plugin0.370.0、wire255。产品作者、独立静核与命令执行分开，主线集中共享接线。当前不实机/部署/发行，未用WINDOW，N/T不适用。
+实际[PR1684](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1684)已合`3cf64e3f`，包含四票产品，组合`ccad5b8e`、compat370/plugin0.370.0、wire255。产品作者、独立静核与命令执行分开，主线集中共享接线。当前不实机/部署/发行，未用WINDOW，N/T不适用。
 
 ## 修复与当前验收
 
@@ -17,7 +17,7 @@
 | #638 临时Cosmic | 真实temporary/portal根与canonical纹理采集，应用最终ghost body，保MetalSkin优先、退出恢复及body/material替换 | 独立129/0和7负控，Kepler静核接受，2/4（+2），R1/R2未实机 |
 | #527 529旗帜 | 采真实附着实例与正反sprite，绑定当前最终body帧jetpack点、源局部姿态和一次深度残差，保fall/END_TIMES/终点 | 独立609/0、4关键负控；作者12负控、被动资源10项成立，Boyle静核接受，2/4（+2），R1/R2未实机 |
 
-独立组合构建619源/63PNG/18引用、0错48警，候选DLL已清；opcode233/233、policy230行/reasons0、20负控，Hello30/0。相邻Event Retirement41/0、Reconnect Identity45/0、Death Presentation43/0；新模块在这些旧夹具中仅为范围外stub。详情、原失败和输出目录见[验证记录](evidence-project-review-20261125/verification.md)。PR准备合入，功能票按实机未验口径随后行政关闭。
+独立组合构建619源/63PNG/18引用、0错48警，候选DLL已清；opcode233/233、policy230行/reasons0、20负控，Hello30/0。相邻Event Retirement41/0、Reconnect Identity45/0、Death Presentation43/0；新模块在这些旧夹具中仅为范围外stub。详情、原失败和输出目录见[验证记录](evidence-project-review-20261125/verification.md)。四票已更新正文/短评论并行政关闭，明确源码已合入、实机未验，未补原生勾。
 
 ## 更正与限制
 
@@ -43,6 +43,6 @@
 
 前十二轮完整结果固定在[5013d2a6台账](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/5013d2a67b07dc53affbe494e97bf38e80d989d5/docs/current/project-review-20261125.md)及[验证](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/5013d2a67b07dc53affbe494e97bf38e80d989d5/docs/current/evidence-project-review-20261125/verification.md)，保留PR1681四项已验、旧失败和更早链接，不复制第二套旧计划。
 
-本轮fire/banner/fixture-adapters/cosmic四个工作树在集成、clean、worker关闭及绝对路径/全祖先与后代无reparse、owner/消费者核后已移除。其余仍为本轮交付输入。新七个fixture-adapters输出根清理被工具策略拒绝，未执行shell、原样保留不重试；精确名单见验证记录。前十二轮14份文件、前十一轮八DLL及更早拒绝均未动。现役unitypy_site13保留。不触local、正式插件、资源、存档配置或.codegraph，不统计回收量。
+本轮fire/banner/fixture-adapters/cosmic/pet-tests/integration六工作树在集成、clean、worker关闭及绝对路径/全祖先与后代无reparse、owner/消费者核后已移除。新七个fixture-adapters输出根清理被工具策略拒绝，未执行shell、原样保留不重试；精确名单见验证记录。前十二轮14份文件、前十一轮八DLL及更早拒绝均未动。现役unitypy_site13保留。不触local、正式插件、资源、存档配置或.codegraph，不统计回收量。
 
-原票真实进度与≤300字结论随交付更新；PR合入才按“源码已合入、实机未验”行政关对应功能票，原未勾/失败保留，父总表不随子票关闭。逐提交安全检查、明确路径暂存与正常同步，核主HEAD=origin/main，整体目标继续。
+四票各发≤300字结论，按“源码已合入、实机未验”行政关闭，原未勾/失败保留；父#6/#9/#10/#13/#14/#15/#332回读open。逐提交安全检查、明确路径暂存与正常同步，主仓合法快进后核HEAD=origin/main，保原未跟踪工具，整体目标继续。

@@ -1,6 +1,6 @@
 # 联机项目审查验证
 
-2026-11-26，第十三轮。基线`5013d2a6`；实际[PR1684](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1684)，产品组合`ccad5b8e`、夹具整合`54c8fed0`，compat370/plugin0.370.0、wire255。离线验证已完成，源码准备合入；全项目审查未完成。
+2026-11-26，第十三轮。基线`5013d2a6`；实际[PR1684](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1684)已合`3cf64e3f`，产品组合`ccad5b8e`、夹具整合`54c8fed0`，compat370/plugin0.370.0、wire255。本轮离线交付完成，全项目审查未完成。
 
 PowerShell7/NoProfile，所有执行限离线编译、托管替身及被动程序集/资源读取。不运行游戏、Unity、Wwise或Steam，不部署、不发行。静态审查、作者编译与独立行为执行分别记；未用WINDOW，N/T不适用。前十二轮结果固定在[5013d2a6原验证](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/5013d2a67b07dc53affbe494e97bf38e80d989d5/docs/current/evidence-project-review-20261125/verification.md)，旧失败和清理拒绝不改写。
 
@@ -53,6 +53,6 @@ LifeOrb、FirstFloor、PlayerShotLease、OwnedPresentation现役旧runner含已�
 - `C:/Users/admin/AppData/Local/Temp/etgm-r13-fixture-adapters-death-after-20261126`
 - `C:/Users/admin/AppData/Local/Temp/etgm-r13-fixture-adapters-metal-before-20261126`
 
-event-after/reconnect-after仍有可再生源码副本、生成C#及EXE；death-after的runner此前已自清生成物，只留结果日志。其余失败/编译未完成根保其日志或副本。拒绝不是产品失败也不是证据需要永久保整套输出，当前仅因保护拒绝保留。第十二轮14份桌技文件、第十一轮八DLL及更早拒绝均未触碰；unitypy_site13仍为只读依赖。当前工作树/源码仍是活跃候选，不提前删除；不触local、正式插件、资源、存档配置或.codegraph。
+event-after/reconnect-after仍有可再生源码副本、生成C#及EXE；death-after的runner此前已自清生成物，只留结果日志。其余失败/编译未完成根保其日志或副本。拒绝不是产品失败也不是证据需要永久保整套输出，当前仅因保护拒绝保留。第十二轮14份桌技文件、第十一轮八DLL及更早拒绝均未触碰；unitypy_site13仍为只读依赖。本轮六工作树已在源码集成、clean、worker终态、绝对路径/全祖先后代无reparse/owner/无消费者核后移除；不触local、正式插件、资源、存档配置或.codegraph。
 
-当前#638/#527/#639正文各2/4（+2），#251原文字判据仍0/0（+0）。PR合入后按“源码已合入、实机未验”关闭对应功能票，R项不补勾；父总表仍开放。明确路径提交、逐待推提交安全检查与正常同步，本轮无任何原生验收，整体Goal保持active。
+当前#638/#527/#639正文各2/4（+2），#251原文字判据仍0/0（+0）。PR合入后四票均按“源码已合入、实机未验”行政关闭，各一条≤300字结论，R项不补勾；父#6/#9/#10/#13/#14/#15/#332仍open。明确路径提交、逐待推提交安全检查与正常同步，本轮无任何原生验收，整体Goal保持active。
