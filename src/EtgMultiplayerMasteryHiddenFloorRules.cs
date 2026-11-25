@@ -143,5 +143,51 @@ namespace EtgMultiplayer
                 && sqrDistance >= 0f
                 && sqrDistance <= maxSqrDistance;
         }
+
+        public static bool ShouldWakeSleepingTargetOnHost(
+            bool isHost,
+            bool sessionActive,
+            bool targetAlreadyResolved)
+        {
+            return isHost && sessionActive && !targetAlreadyResolved;
+        }
+
+        public static bool ShouldWakeSecretWallsForHostBlank(
+            bool isHost,
+            bool sessionActive,
+            bool breaksWalls)
+        {
+            return isHost && sessionActive && breaksWalls;
+        }
+
+        public static bool ShouldAwardClientStartingGunFlag(
+            bool isClient,
+            bool sessionActive,
+            bool isDragunKillFlag,
+            bool hasFiredNonStartingGun,
+            bool alreadyCreditedOnFloor)
+        {
+            return isClient && sessionActive && isDragunKillFlag && !hasFiredNonStartingGun && !alreadyCreditedOnFloor;
+        }
+
+        public static bool ShouldAwardClientEnchantedGunAchievement(
+            bool isClient,
+            bool sessionActive,
+            bool isDragunKillFlag,
+            bool characterUsesRandomGuns,
+            bool alreadyCreditedOnFloor)
+        {
+            return isClient && sessionActive && isDragunKillFlag && characterUsesRandomGuns && !alreadyCreditedOnFloor;
+        }
+
+        public static bool ShouldAwardClientChallengeModeAchievement(
+            bool isClient,
+            bool sessionActive,
+            bool isDragunKillFlag,
+            bool challengeModeActive,
+            bool alreadyCreditedOnFloor)
+        {
+            return isClient && sessionActive && isDragunKillFlag && challengeModeActive && !alreadyCreditedOnFloor;
+        }
     }
 }
