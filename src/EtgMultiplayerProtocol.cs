@@ -707,7 +707,8 @@ namespace EtgMultiplayer
         // #1535: compatibility 352 adds MsgBossState (0x70) header flag HostSpotlight (bit3) carrying DraGun SpotlightPos/SpotlightShrink in idle introPosition; wire255 and BossRecordSize remain unchanged.
         // #1537: compatibility 353 adds MimicBeamWire.Damaging (bit4) + BossFinalRobot 360-beam capture and client beam damage tick for Beholster/Mimic/Rat/RobotPast; wire255 unchanged.
         // #1541: compatibility 354 adds MsgBossState (0x70) header flag HostBlankLimited (bit4) plus client Marine fog particles, DraGun/Agunim/HighPriest bounds and Agunim torches/focus; wire255 unchanged.
-        public const int CompatibilityRevision = 354;
+        // #1545: compatibility 355 adds MsgMovingHazard (0x7F) room-scoped phase sync for PathingTrapController, MovingPlatform and SpinningTrapController; wire255 unchanged.
+        public const int CompatibilityRevision = 355;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

@@ -371,6 +371,7 @@ namespace EtgMultiplayer
                 || type == CannonbalrogSmokeWire.Message
                 || type == DemonWallDeathWire.Message
                 || type == HelicopterDeathWire.Message
+                || type == MovingHazardWire.Message
                 || type == AuthoredAudioDeliveryWire.Message || type == AuthoredAudioDeliveryWire.AckMessage
                 || type == PlayerImpactAudioWire.Message
                 || type == ConsumablePickupVfxWire.Message
