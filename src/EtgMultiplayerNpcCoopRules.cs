@@ -57,5 +57,56 @@ namespace EtgMultiplayer
         {
             return !sessionStarted || canUseLocalNpc;
         }
+
+        /// <summary>
+        /// Returns true when ArtfulDodgerCameraManipulator.OnDestroy must clear leaked minimap and camera overrides.
+        /// </summary>
+        internal static bool ShouldReleaseWinchesterCameraOnDestroy(bool sessionStarted, bool triggered)
+        {
+            return sessionStarted && triggered;
+        }
+
+        /// <summary>
+        /// Returns true when a client talking directly to Sherpa in the Foyer must be blocked from paying MetaCurrency for Boss Rush.
+        /// </summary>
+        internal static bool ShouldBlockClientBossRushPayment(
+            bool isClient, bool isFoyer, bool isMetaCurrency, bool leadsToBossRushActivation)
+        {
+            return isClient && isFoyer && isMetaCurrency && leadsToBossRushActivation;
+        }
+
+        /// <summary>
+        /// Returns true when a client must be prevented from locally activating the Boss Rush elevator in the Foyer.
+        /// </summary>
+        internal static bool ShouldBlockClientActivateBossRush(bool isClient, bool isFoyer)
+        {
+            return isClient && isFoyer;
+        }
+
+        /// <summary>
+        /// Returns true when an active SmashTentController heal sequence must abort and release input/FSM locks.
+        /// </summary>
+        internal static bool ShouldAbortDoctorSmash(
+            bool sessionStarted, bool canUseLocalNpc, bool bossBoardingActive, bool tentAlive, bool hasSmashed)
+        {
+            return sessionStarted && (!tentAlive || (!hasSmashed && (!canUseLocalNpc || bossBoardingActive)));
+        }
+
+        /// <summary>
+        /// Returns true when local Shrine/HeartDispenser/LedgeHelmet Interact is allowed for the player.
+        /// </summary>
+        internal static bool ShouldAllowLocalNpcInteract(bool sessionStarted, bool canUseLocalNpc)
+        {
+            return !sessionStarted || canUseLocalNpc;
+        }
+
+        /// <summary>
+        /// Returns true when an active shrine conversation coroutine must abort and clean up input/UI/use-count state.
+        /// </summary>
+        internal static bool ShouldAbortShrineConversation(
+            bool sessionStarted, bool canUseLocalNpc, bool bossBoardingActive, bool shrineAlive)
+        {
+            return sessionStarted && (!shrineAlive || !canUseLocalNpc || bossBoardingActive);
+        }
     }
 }

@@ -72,6 +72,69 @@ public static class NpcCoopRulesTests
             "Offline solo preserves native ForceSteal");
         Console.WriteLine("PASS synthetic-room-and-shop-forcesteal-rules");
 
+        // 5. Winchester camera manipulator leak cleanup on destroy
+        Require(NpcCoopRules.ShouldReleaseWinchesterCameraOnDestroy(true, true),
+            "Active session with triggered Winchester camera zone must release overrides on destroy");
+        Require(!NpcCoopRules.ShouldReleaseWinchesterCameraOnDestroy(true, false),
+            "Untriggered camera zone must not overwrite minimap or camera overrides");
+        Require(!NpcCoopRules.ShouldReleaseWinchesterCameraOnDestroy(false, true),
+            "Offline solo leaves native OnDestroy unchanged");
+        Console.WriteLine("PASS winchester-camera-destroy-rules");
+
+        // 6. Client Sherpa Boss Rush MetaCurrency payment & activation block
+        Require(NpcCoopRules.ShouldBlockClientBossRushPayment(true, true, true, true),
+            "Client paying MetaCurrency to Sherpa Boss Rush state must be blocked");
+        Require(!NpcCoopRules.ShouldBlockClientBossRushPayment(false, true, true, true),
+            "Host paying MetaCurrency for Boss Rush must remain allowed");
+        Require(!NpcCoopRules.ShouldBlockClientBossRushPayment(true, true, true, false),
+            "Client paying MetaCurrency for Chamber 2-5 shortcut unlock (not ActivateBossRushElevator) stays allowed");
+        Require(!NpcCoopRules.ShouldBlockClientBossRushPayment(true, false, true, true),
+            "Dungeon MetaCurrency actions outside Foyer stay unaffected");
+        Require(!NpcCoopRules.ShouldBlockClientBossRushPayment(true, true, false, true),
+            "Non-MetaCurrency TakeConsumable actions stay unaffected");
+        Require(NpcCoopRules.ShouldBlockClientActivateBossRush(true, true),
+            "Client ActivateBossRushElevator in Foyer must be blocked");
+        Require(!NpcCoopRules.ShouldBlockClientActivateBossRush(false, true),
+            "Host ActivateBossRushElevator stays allowed");
+        Require(!NpcCoopRules.ShouldBlockClientActivateBossRush(true, false),
+            "ActivateBossRushElevator outside Foyer stays unaffected");
+        Console.WriteLine("PASS sherpa-bossrush-client-rules");
+
+        // 7. Doctor SmashTentController abort & cleanup rules
+        Require(NpcCoopRules.ShouldAbortDoctorSmash(true, false, false, true, false),
+            "Doctor smash must abort and unlock input if player can no longer use local NPC before bottle smash");
+        Require(NpcCoopRules.ShouldAbortDoctorSmash(true, true, true, true, false),
+            "Doctor smash must abort before BossAssembly warp takes player away");
+        Require(NpcCoopRules.ShouldAbortDoctorSmash(true, true, false, false, false),
+            "Doctor smash must abort if SmashTentController becomes inactive or destroyed even after smash");
+        Require(!NpcCoopRules.ShouldAbortDoctorSmash(true, true, false, true, false),
+            "Healthy local player with active tent continues normally");
+        Require(!NpcCoopRules.ShouldAbortDoctorSmash(true, false, true, true, true),
+            "Once HasSmashed fired and tent stays alive, let finishing clap clear naturally while alive");
+        Require(!NpcCoopRules.ShouldAbortDoctorSmash(false, false, true, false, false),
+            "Offline solo preserves native HandleSmash");
+        Console.WriteLine("PASS doctor-smash-safety-rules");
+
+        // 8. Local Interact gate & Shrine conversation abort rules
+        Require(NpcCoopRules.ShouldAllowLocalNpcInteract(true, true),
+            "Healthy local player may interact with Shrine/HeartDispenser/LedgeHelmet");
+        Require(!NpcCoopRules.ShouldAllowLocalNpcInteract(true, false),
+            "Downed/dead/ghost/settled/recovery-blocked player cannot interact with Shrine/HeartDispenser/LedgeHelmet");
+        Require(NpcCoopRules.ShouldAllowLocalNpcInteract(false, false),
+            "Offline solo keeps native Interact");
+
+        Require(NpcCoopRules.ShouldAbortShrineConversation(true, false, false, true),
+            "Shrine conversation must abort if player dies/downs/settles/disconnects mid-dialog");
+        Require(NpcCoopRules.ShouldAbortShrineConversation(true, true, true, true),
+            "Shrine conversation must abort on BossAssembly warp");
+        Require(NpcCoopRules.ShouldAbortShrineConversation(true, true, false, false),
+            "Shrine conversation must abort if shrine object is deactivated/destroyed");
+        Require(!NpcCoopRules.ShouldAbortShrineConversation(true, true, false, true),
+            "Healthy local player conversing with live shrine continues");
+        Require(!NpcCoopRules.ShouldAbortShrineConversation(false, false, true, false),
+            "Offline solo preserves native shrine conversation");
+        Console.WriteLine("PASS shrine-heart-ledge-safety-rules");
+
         Console.WriteLine("SUMMARY PASS");
         return 0;
     }
