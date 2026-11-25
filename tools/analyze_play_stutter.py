@@ -14,6 +14,7 @@ STAMP = re.compile(r"^(\d{2}:\d{2}:\d{2}\.\d{3}) (.*)")
 NUMBER = re.compile(r"(?:^|[ ,])([A-Za-z][\w/]*)=(-?\d+(?:\.\d+)?)")
 ALLOC_FIELDS = ("modKB/f", "otherKB/f", "preKB/f", "midKB/f", "tailKB/f",
                 "postUpdKB/f", "renderKB/f", "preRenderKB/f", "inRenderKB/f", "postRenderKB/f")
+ALLOC_TOTAL_FIELDS = ("modKB/f", "otherKB/f")
 
 
 def numbers(text):
@@ -137,13 +138,14 @@ def alloc_window_summary(rows):
     frames = sum(row["frames"] for row in valid)
     gc_total = sum(row["gc"] for row in valid)
     rates = [row["frames"] / row["win"] for row in valid]
-    positive_net = [sum(max(0.0, row.get(key, 0.0)) for key in ALLOC_FIELDS) for row in valid]
-    positive_gc = [sum(max(0.0, row.get(key, 0.0)) for key in ALLOC_FIELDS) for row in gc_positive]
-    positive_zero = [sum(max(0.0, row.get(key, 0.0)) for key in ALLOC_FIELDS) for row in gc_zero]
+    total_rows = [row for row in valid if all(key in row for key in ALLOC_TOTAL_FIELDS)]
+    positive_net = [sum(max(0.0, row[key]) for key in ALLOC_TOTAL_FIELDS) for row in total_rows]
+    positive_gc = [value for row, value in zip(total_rows, positive_net) if row["gc"] > 0]
+    positive_zero = [value for row, value in zip(total_rows, positive_net) if row["gc"] == 0]
     correlation = None
-    if len(valid) >= 3:
+    if len(total_rows) >= 3:
         xs = positive_net
-        ys = [row["gc"] for row in valid]
+        ys = [row["gc"] for row in total_rows]
         mean_x = sum(xs) / len(xs)
         mean_y = sum(ys) / len(ys)
         covariance = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys))
@@ -162,12 +164,16 @@ def alloc_window_summary(rows):
         "gcZeroWindows": len(gc_zero),
         "framesPerSecond": spread(rates),
         "gcPerMinute": round(gc_total * 60.0 / sum(row["win"] for row in valid), 4) if valid else None,
+        "positiveNetTotalFields": list(ALLOC_TOTAL_FIELDS),
+        "positiveNetCompleteWindows": len(total_rows),
+        "positiveNetMissingWindows": len(valid) - len(total_rows),
         "positiveNetKBPerFrame": spread(positive_net),
+        "positiveNetByFieldKBPerFrame": {key: spread([row[key] for row in valid if key in row]) for key in ALLOC_FIELDS},
         "gcPositivePositiveNetKBPerFrame": spread(positive_gc),
         "gcZeroPositiveNetKBPerFrame": spread(positive_zero),
         "positiveNetVsGcPearson": correlation,
         "gcCountsByWindow": dict(sorted(Counter(row["gc"] for row in valid).items())),
-        "scope": "Positive net used-heap change at 4KB page granularity; truncated negative frames are separate. It is not actual allocated bytes, live-set size, allocator free space or causal GC attribution. GC is a 10s CollectionCount delta, not a pause measurement.",
+        "scope": "Positive net used-heap change at 4KB page granularity; truncated negative frames are separate. Total uses only mod + other; child intervals are reported separately and never added to their parents. Missing total fields exclude that window only from total and correlation statistics. It is not actual allocated bytes, live-set size, allocator free space or causal GC attribution. GC is a 10s CollectionCount delta, not a pause measurement.",
     }
 
 
@@ -459,7 +465,8 @@ def summarize(data):
             "selected_top_wall_heap_relationship": spike_wall_heap,
             "positive_net_heap_windows_not_allocation_bytes": {"windows": len(allocations), "frames": int(frames_alloc),
                 "gc0_delta_sum": int(sum(row["gc"] for row in allocations)),
-                "weighted_kib_per_frame": {key: round(sum(row[key] * row["frames"] for row in allocations) / frames_alloc, 4) if frames_alloc else None for key in heap_keys},
+                "weighted_kib_per_frame": {key: round(sum(row[key] * row["frames"] for row in allocations) / frames_alloc, 4)
+                    if frames_alloc and all(key in row for row in allocations) else None for key in heap_keys},
                 "gc1": None, "gc2": None, "closed_frame_ledger": False,
                 "allocWindowRateGc": alloc_window_summary(allocations)},
             "sampled_plugin_events": {"count": len(bursts), "plugin_ms": spread([row["plugin"] for row in bursts]),
