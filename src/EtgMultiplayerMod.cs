@@ -120,7 +120,8 @@ namespace EtgMultiplayer
         // 0.351.0 = **未部署**：#1531 复用 0x70 包头标志位同步大 Boss 战斗镜头缩放/锁房与枪龙封坑；wire byte仍255。
         // 0.352.0 = **未部署**：#1535 同步美杜莎客机石眼石化判定与枪龙黑房探照灯；wire byte仍255。
         // 0.353.0 = **未部署**：#1537 补齐多眼/宝箱怪/机械鼠/机器人过去光束客机伤害与机器人过去360度毒光束同步；wire byte仍255。
-        public const string PluginVersion = "0.353.0";
+        // 0.354.0 = **未部署**：#1541 修复陆战队员次元毒雾隐形、枪龙/阿古尼姆/大祭司客机边界与火炬碰撞及枪龙二阶段空响弹限幅；wire byte仍255。
+        public const string PluginVersion = "0.354.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;

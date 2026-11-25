@@ -15,6 +15,12 @@ namespace EtgMultiplayer
         private RoomHandler clientDemonWallRoom;
         private int clientDemonWallCachedCameraMinY;
         private float clientDemonWallNextKnockbackAt;
+        private SpeculativeRigidbody clientBossArenaBoundBody;
+        private bool clientBossArenaHasMinY, clientBossArenaHasMaxY;
+        private int clientBossArenaMinY, clientBossArenaMaxY;
+        private bool clientAgunimCameraApplied, clientAgunimSavedPreventAimLook;
+        private GameObject clientAgunimFocusPoint;
+        private RoomHandler clientAgunimTorchesClearedRoom;
 
         internal static bool ShouldMeduziStoneWaveHit(Vector2 playerCenter, float facingDegrees,
             Vector2 waveCenter, float prevWaveDist, float currentRadius)
@@ -355,6 +361,179 @@ namespace EtgMultiplayer
             clientDemonWallRoom = null;
             clientDemonWallCachedCameraMinY = 0;
             clientDemonWallNextKnockbackAt = 0f;
+        }
+
+        internal static bool IsBossArenaMoveBlocked(int prevOffsetY, int offsetY,
+            int colliderMinY, int colliderMaxY, bool hasMinY, int minLimitY, bool hasMaxY, int maxLimitY)
+        {
+            if (hasMinY && offsetY < prevOffsetY && colliderMinY + offsetY < minLimitY) return true;
+            if (hasMaxY && offsetY > prevOffsetY && colliderMaxY + offsetY >= maxLimitY) return true;
+            return false;
+        }
+
+        private void ClientBossArenaMovementRestrictor(SpeculativeRigidbody playerSpecRigidbody,
+            IntVector2 prevPixelOffset, IntVector2 pixelOffset, ref bool validLocation)
+        {
+            if (!validLocation || playerSpecRigidbody == null || playerSpecRigidbody.PixelColliders == null
+                || playerSpecRigidbody.PixelColliders.Count == 0)
+                return;
+            PixelCollider baseCol = playerSpecRigidbody.PixelColliders[0];
+            if (IsBossArenaMoveBlocked(prevPixelOffset.y, pixelOffset.y, baseCol.MinY, baseCol.MaxY,
+                clientBossArenaHasMinY, clientBossArenaMinY, clientBossArenaHasMaxY, clientBossArenaMaxY))
+                validLocation = false;
+        }
+
+        private void ReleaseClientAgunimCameraFocus()
+        {
+            if (!clientAgunimCameraApplied) return;
+            clientAgunimCameraApplied = false;
+            if (GameManager.HasInstance && GameManager.Instance.MainCameraController != null)
+            {
+                CameraController cam = GameManager.Instance.MainCameraController;
+                cam.PreventAimLook = clientAgunimSavedPreventAimLook;
+                if (clientAgunimFocusPoint != null) cam.RemoveFocusPoint(clientAgunimFocusPoint);
+            }
+            clientAgunimFocusPoint = null;
+        }
+
+        private void TickClientBossArenaPlay(GameManager gm)
+        {
+            if (!IsClient || !sessionStarted || gm == null || gm.IsLoadingLevel || gm.IsPaused || clientBossIntro)
+            {
+                ClearClientBossArenaPlay();
+                return;
+            }
+            PlayerController player = gm.PrimaryPlayer;
+            if (player == null || IsNetworkGhost(player) || player.healthHaver == null || !player.healthHaver.IsAlive
+                || player.specRigidbody == null || player.CurrentRoom == null || player.CurrentRoom.area == null)
+            {
+                ClearClientBossArenaPlay();
+                return;
+            }
+
+            RoomHandler room = player.CurrentRoom;
+            bool hasBossFrame = HasActiveBossFrameInRoom(room);
+            bool hasBossBar = HasActiveBossHealthBarInRoom(room);
+            bool hasMinY = false, hasMaxY = false, matchedAgunim = false;
+            int minY = 0, maxY = 0;
+
+            foreach (EnemyState st in enemyStates.Values)
+            {
+                if (st == null || st.actor == null || st.floor != myFloor || !st.actor.gameObject.activeInHierarchy
+                    || st.actor.healthHaver == null || st.actor.healthHaver.IsDead || st.actor.IsGone)
+                    continue;
+                AIActor actor = st.actor;
+                if (actor.ParentRoom != room && !hasBossFrame) continue;
+
+                if (actor.GetComponent<DraGunController>() != null)
+                {
+                    if (!hasBossBar) continue;
+                    hasMinY = true;
+                    minY = (room.area.basePosition.y + DraGunRoomPlaceable.HallHeight) * 16 + 8;
+                    hasMaxY = true;
+                    maxY = (room.area.basePosition.y + room.area.dimensions.y - 1) * 16;
+                    break;
+                }
+
+                AgunimIntroDoer agunim = actor.GetComponent<AgunimIntroDoer>();
+                if (agunim != null && hasBossFrame)
+                {
+                    matchedAgunim = true;
+                    if (gm.MainCameraController != null && gm.MainCameraController.Camera != null)
+                    {
+                        hasMinY = true;
+                        minY = PhysicsEngine.UnitToPixel(
+                            BraveUtility.ViewportToWorldpoint(new Vector2(0.5f, 0f), ViewportType.Camera).y) + 20;
+                    }
+                    if (!ReferenceEquals(clientAgunimTorchesClearedRoom, room))
+                    {
+                        clientAgunimTorchesClearedRoom = room;
+                        List<TorchController> torches = room.GetComponentsInRoom<TorchController>();
+                        if (torches != null)
+                            for (int i = 0; i < torches.Count; i++)
+                                if (torches[i] != null && torches[i].specRigidbody != null)
+                                    torches[i].specRigidbody.CollideWithOthers = false;
+                    }
+                    if (agunim.cameraPoint != null && gm.MainCameraController != null && !clientAgunimCameraApplied)
+                    {
+                        clientAgunimSavedPreventAimLook = gm.MainCameraController.PreventAimLook;
+                        gm.MainCameraController.PreventAimLook = true;
+                        gm.MainCameraController.AddFocusPoint(agunim.cameraPoint);
+                        clientAgunimFocusPoint = agunim.cameraPoint;
+                        clientAgunimCameraApplied = true;
+                    }
+                    break;
+                }
+
+                if (actor.GetComponent<HighPriestIntroDoer>() != null && hasBossFrame)
+                {
+                    hasMinY = true;
+                    minY = room.area.basePosition.y * 16 + 8;
+                    break;
+                }
+            }
+
+            if (!matchedAgunim) ReleaseClientAgunimCameraFocus();
+            if (!hasMinY && !hasMaxY)
+            {
+                ClearClientBossArenaPlay();
+                return;
+            }
+
+            clientBossArenaHasMinY = hasMinY;
+            clientBossArenaMinY = minY;
+            clientBossArenaHasMaxY = hasMaxY;
+            clientBossArenaMaxY = maxY;
+            if (!ReferenceEquals(clientBossArenaBoundBody, player.specRigidbody))
+            {
+                if (clientBossArenaBoundBody != null)
+                {
+                    clientBossArenaBoundBody.MovementRestrictor = (SpeculativeRigidbody.MovementRestrictorDelegate)Delegate.Remove(
+                        clientBossArenaBoundBody.MovementRestrictor,
+                        new SpeculativeRigidbody.MovementRestrictorDelegate(ClientBossArenaMovementRestrictor));
+                }
+                clientBossArenaBoundBody = player.specRigidbody;
+                clientBossArenaBoundBody.MovementRestrictor = (SpeculativeRigidbody.MovementRestrictorDelegate)Delegate.Combine(
+                    clientBossArenaBoundBody.MovementRestrictor,
+                    new SpeculativeRigidbody.MovementRestrictorDelegate(ClientBossArenaMovementRestrictor));
+            }
+        }
+
+        private void ClearClientBossArenaPlay()
+        {
+            if (clientBossArenaBoundBody != null)
+            {
+                clientBossArenaBoundBody.MovementRestrictor = (SpeculativeRigidbody.MovementRestrictorDelegate)Delegate.Remove(
+                    clientBossArenaBoundBody.MovementRestrictor,
+                    new SpeculativeRigidbody.MovementRestrictorDelegate(ClientBossArenaMovementRestrictor));
+                clientBossArenaBoundBody = null;
+            }
+            clientBossArenaHasMinY = false;
+            clientBossArenaHasMaxY = false;
+            clientBossArenaMinY = 0;
+            clientBossArenaMaxY = 0;
+            clientAgunimTorchesClearedRoom = null;
+            ReleaseClientAgunimCameraFocus();
+        }
+
+        private void TickClientBossBlankLimiter(GameManager gm)
+        {
+            bool want = IsClient && sessionStarted && gm != null && !gm.IsLoadingLevel && !gm.IsPaused
+                && bossHostBlankLimited && Time.unscaledTime - bossReceivedAt <= 3f
+                && gm.PrimaryPlayer != null && HasActiveBossFrameInRoom(gm.PrimaryPlayer.CurrentRoom);
+            if (want)
+            {
+                SilencerInstance.s_MaxRadiusLimiter = 8f;
+                clientBossBlankLimitApplied = true;
+            }
+            else if (clientBossBlankLimitApplied) ClearClientBossBlankLimiter();
+        }
+
+        private void ClearClientBossBlankLimiter()
+        {
+            if (!clientBossBlankLimitApplied) return;
+            clientBossBlankLimitApplied = false;
+            SilencerInstance.s_MaxRadiusLimiter = null;
         }
     }
 }

@@ -58,7 +58,7 @@ Assert-Source $bossesText.Contains('BossPacketFlagHostSpotlight = 8') 'Bosses de
 Assert-Source $bossesText.Contains('TickClientDragunSpotlight') 'Bosses ticks client DraGun spotlight'
 Assert-Source $assemblyText.Contains('ClientDraGunRoomUpdatePrefix') 'BossAssembly hooks DraGunRoomPlaceable.Update'
 Assert-Source $replicaText.Contains('HostDragunPitTilesPostfix') 'ReplicaLifecycle hooks DraGunController.BlockPitTiles postfix'
-Assert-Source ($protocolText -match 'CompatibilityRevision = 35[34];') 'CompatibilityRevision >= 353'
+Assert-Source ($protocolText -match 'CompatibilityRevision = 354;') 'CompatibilityRevision == 354'
 Assert-Source $pastText.Contains('if (type != typeof(PilotPastController))') 'PastScene keeps PilotPastController.Update unblocked on client'
 Assert-Source $pastText.Contains('StampRogueBeamDamageFlag') 'PastScene stamps rogue beam firing state on host'
 Assert-Source $visualText.Contains('RogueBeamDamaging') 'PastSceneVisual exposes RogueBeamDamaging'
@@ -76,6 +76,14 @@ Assert-Source $bossesText.Contains('TickClientDemonWallPlay') 'Bosses ticks clie
 Assert-Source $bossesText.Contains('ClearClientDemonWallPlay') 'Bosses clears client DemonWall state'
 Assert-Source $specialText.Contains('ClientDemonWallMovementRestrictor') 'SpecialBosses implements client DemonWall movement restrictor'
 Assert-Source $specialText.Contains('ShouldDemonWallCrushHit') 'SpecialBosses implements ShouldDemonWallCrushHit'
+Assert-Source $pastText.Contains('FogUpdateParticleSystem') 'PastScene caches DimensionFog UpdateParticleSystem'
+Assert-Source $pastText.Contains('fog.enabled = true;') 'PastScene keeps client DimensionFog enabled for particle emission'
+Assert-Source $bossesText.Contains('BossPacketFlagHostBlankLimited = 16') 'Bosses defines HostBlankLimited bit4'
+Assert-Source $bossesText.Contains('TickClientBossArenaPlay') 'Bosses ticks client DraGun/Agunim/HighPriest arena bounds'
+Assert-Source $bossesText.Contains('TickClientBossBlankLimiter') 'Bosses ticks client DraGun blank radius limiter'
+Assert-Source $specialText.Contains('ClientBossArenaMovementRestrictor') 'SpecialBosses implements ClientBossArenaMovementRestrictor'
+Assert-Source $specialText.Contains('IsBossArenaMoveBlocked') 'SpecialBosses implements IsBossArenaMoveBlocked'
+Assert-Source $specialText.Contains('TickClientBossBlankLimiter') 'SpecialBosses implements TickClientBossBlankLimiter'
 
 $pastMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerPastScene.cs') @(
     'PastSceneBulletRoomBClearedPostfix', 'PastSceneBulletGunonPitfallPrefix',
@@ -91,7 +99,7 @@ $pilotMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerPilotPast.cs') @(
     'RogueBeamMeshOverlapsLocalQuad', 'TriangleEdgesOverlapQuad', 'SegmentIntersectsQuad2D',
     'Cross2D', 'PointInTriangle2D', 'PointInConvexQuad2D', 'SegmentsIntersect2D', 'ComputeShipRotatePointZ'
 )
-$specialMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerSpecialBosses.cs') @('ShouldMeduziStoneWaveHit', 'ShouldDemonWallCrushHit')
+$specialMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerSpecialBosses.cs') @('ShouldMeduziStoneWaveHit', 'ShouldDemonWallCrushHit', 'IsBossArenaMoveBlocked')
 
 $extractedPath = Join-Path $run 'ExtractedMethods.cs'
 $extractedBody = @"

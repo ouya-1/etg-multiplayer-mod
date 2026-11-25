@@ -20,6 +20,7 @@ namespace EtgMultiplayer
         private const byte BossPacketFlagHostLockToRoom = 2;
         private const byte BossPacketFlagHostPitTilesBlocked = 4;
         private const byte BossPacketFlagHostSpotlight = 8;
+        private const byte BossPacketFlagHostBlankLimited = 16;
         // #93：本帧入场素材取自**替身**那一具（Dragun 族把本体 renderer 关掉、让 IntroDummy 播 intro）。
         // 替身与本体不一定同 collection（AdvancedDraGun 本体 491 帧、IntroDummy 135 帧），
         // 帧号跨 collection 没有意义 ⇒ 接收端必须知道去哪一具上取 collection。
@@ -78,6 +79,8 @@ namespace EtgMultiplayer
         private bool bossHostLockToRoom;
         private bool bossHostPitTilesBlocked;
         private bool bossHostSpotlight;
+        private bool bossHostBlankLimited;
+        private bool clientBossBlankLimitApplied;
         private bool hostBossPitTilesBlocked;
         private IntVector2 hostBossPitTilesRoom;
         private bool bossCombatViewLeaseApplied;
@@ -665,6 +668,8 @@ namespace EtgMultiplayer
                 if (cam.LockToRoom) packet[5] |= BossPacketFlagHostLockToRoom;
             }
             if (anyHostSpotlight) packet[5] |= BossPacketFlagHostSpotlight;
+            if (SilencerInstance.s_MaxRadiusLimiter.HasValue && SilencerInstance.s_MaxRadiusLimiter.Value > 0f)
+                packet[5] |= BossPacketFlagHostBlankLimited;
             if (hostBossPitTilesBlocked)
             {
                 for (int i = 0; i < frames.Count; i++)
@@ -724,6 +729,7 @@ namespace EtgMultiplayer
             bool hostLockToRoom = (packet[5] & BossPacketFlagHostLockToRoom) != 0;
             bool hostPitTilesBlocked = (packet[5] & BossPacketFlagHostPitTilesBlocked) != 0;
             bool hostSpotlight = (packet[5] & BossPacketFlagHostSpotlight) != 0;
+            bool hostBlankLimited = (packet[5] & BossPacketFlagHostBlankLimited) != 0;
             Dictionary<int, BossFrame> incoming = new Dictionary<int, BossFrame>();
             for (int i = 0; i < packet[6]; i++)
             {
@@ -815,6 +821,7 @@ namespace EtgMultiplayer
             bossHostLockToRoom = hostLockToRoom;
             bossHostPitTilesBlocked = hostPitTilesBlocked;
             bossHostSpotlight = hostSpotlight;
+            bossHostBlankLimited = hostBlankLimited;
         }
 
         private void TickBossSync(float dt)
@@ -1029,6 +1036,8 @@ namespace EtgMultiplayer
             // （`BeginClientBossIntro`），若租约的释放跑在它后面，就会把入场刚拿到的锁还回去。
             TickBossCameraLease(gm);
             TickClientDemonWallPlay(gm);
+            TickClientBossArenaPlay(gm);
+            TickClientBossBlankLimiter(gm);
             if (running != null)
             {
                 BeginClientBossIntro();
@@ -2211,8 +2220,11 @@ namespace EtgMultiplayer
             bossHostLockToRoom = false;
             bossHostPitTilesBlocked = false;
             bossHostSpotlight = false;
+            bossHostBlankLimited = false;
             ClearClientDragunSpotlight();
             ClearClientDemonWallPlay();
+            ClearClientBossArenaPlay();
+            ClearClientBossBlankLimiter();
             hostBossPitTilesBlocked = false;
             hostBossPitTilesRoom = IntVector2.Zero;
         }
@@ -2222,6 +2234,14 @@ namespace EtgMultiplayer
             if (room == null || room.area == null || Time.unscaledTime - bossReceivedAt > 3f) return false;
             foreach (BossFrame candidate in bossFrames.Values)
                 if (candidate.room == room.area.basePosition) return true;
+            return false;
+        }
+
+        internal bool HasActiveBossHealthBarInRoom(RoomHandler room)
+        {
+            if (room == null || room.area == null || Time.unscaledTime - bossReceivedAt > 3f) return false;
+            foreach (BossFrame candidate in bossFrames.Values)
+                if (candidate.room == room.area.basePosition && (candidate.flags & 2) != 0) return true;
             return false;
         }
 

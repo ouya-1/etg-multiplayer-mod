@@ -409,8 +409,25 @@ namespace EtgMultiplayer
             TestMeduziStoneWaveAngleAndRadius();
             TestMimicBeamDamagingFlagRoundTrip();
             TestDemonWallCrushOverlap();
+            TestBossArenaMoveBlocked();
             Console.WriteLine("BOSS_CAMERA_AND_PAST checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
+        }
+
+        private static void TestBossArenaMoveBlocked()
+        {
+            // DraGun: arena floor starts above HallHeight (minLimitY=500), top capped at maxLimitY=800
+            Check(IsBossArenaMoveBlocked(0, -4, 502, 520, true, 500, true, 800),
+                "DraGun arena blocks walking south back into hallway");
+            Check(!IsBossArenaMoveBlocked(0, 4, 480, 498, true, 500, true, 800),
+                "DraGun arena allows walking north out of hallway when below minLimitY");
+            Check(IsBossArenaMoveBlocked(0, 4, 780, 798, true, 500, true, 800),
+                "DraGun arena blocks walking past north edge");
+            // HighPriest / Agunim: south floor/camera bound only
+            Check(IsBossArenaMoveBlocked(0, -2, 300, 316, true, 300, false, 0),
+                "HighPriest/Agunim south bound blocks walking below minLimitY");
+            Check(!IsBossArenaMoveBlocked(0, 4, 300, 316, true, 300, false, 0),
+                "HighPriest/Agunim allows moving north when at south bound");
         }
 
         private static void TestDemonWallCrushOverlap()
