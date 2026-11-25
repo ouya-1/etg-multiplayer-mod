@@ -1736,6 +1736,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Native network menu hooks failed: " + e); }
                 try { InstallResultExitHooks(h); }
                 catch (Exception e) { LogBoth("Result exit hooks failed: " + e); }
+                try { InstallNpcCoopFixesHooks(h); }
+                catch (Exception e) { LogBoth("NPC coop fixes hooks failed: " + e); }
                 InstallSuperhotHooks(h);
                 Log.LogInfo("Harmony patches applied (focus-loss auto-pause disabled).");
             }

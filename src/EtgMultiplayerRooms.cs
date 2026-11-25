@@ -514,8 +514,16 @@ namespace EtgMultiplayer
             foreach (RoomHandler previous in observedPlayerRooms.Values)
                 if (!occupiedNetworkRooms.Contains(previous) && !scratchRoomList.Contains(previous))
                     scratchRoomList.Add(previous);
-            for (int i = 0; i < scratchRoomList.Count; i++)
-                NativeRoomExited.Invoke(scratchRoomList[i], new object[] { gm.PrimaryPlayer });
+            if (scratchRoomList.Count > 0)
+            {
+                remoteRoomEntryDepth++;
+                try
+                {
+                    for (int i = 0; i < scratchRoomList.Count; i++)
+                        NativeRoomExited.Invoke(scratchRoomList[i], new object[] { gm.PrimaryPlayer });
+                }
+                finally { remoteRoomEntryDepth--; }
+            }
             HashSet<RoomHandler> entered = scratchEnteredRooms;
             entered.Clear();
             foreach (KeyValuePair<int, RoomHandler> pair in current)

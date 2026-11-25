@@ -28,8 +28,11 @@ namespace EtgMultiplayer
                 RoomHandler source = npc.GetAbsoluteParentRoom();
                 RoomHandler original = source.injectionTarget;
                 bool matches = original == target;
-                if (!matches && original != null && original.visibility != RoomHandler.VisibilityStatus.OBSCURED
-                    && original.visibility != RoomHandler.VisibilityStatus.REOBSCURED
+                bool originalExplored = original != null
+                    && original.visibility != RoomHandler.VisibilityStatus.OBSCURED
+                    && original.visibility != RoomHandler.VisibilityStatus.REOBSCURED;
+                CheckNpcRoomExplored(original, ref originalExplored);
+                if (!matches && original != null && originalExplored
                     && !original.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear)
                     && source.distanceFromEntrance > original.distanceFromEntrance)
                     foreach (RoomHandler connected in source.connectedRooms)
@@ -47,5 +50,7 @@ namespace EtgMultiplayer
                 return;
             }
         }
+
+        partial void CheckNpcRoomExplored(RoomHandler room, ref bool explored);
     }
 }
