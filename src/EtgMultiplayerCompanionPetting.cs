@@ -233,6 +233,7 @@ namespace EtgMultiplayer
                 if (local == null || local.Frame.Sequence != frame.Sequence || local.Frame.OwnerBinding != frame.OwnerBinding
                     || local.Frame.Companion != frame.Companion || local.Frame.Owner != frame.Owner) return;
                 if (frame.Kind == CompanionPetWire.Ended) { StopLocalCompanionPet(false); return; }
+                if (local.Frame.Kind == CompanionPetWire.Stop) { SendCompanionPet(local.Frame); return; }
                 if (local.Started) return;
                 if (local.Target.go == null || local.Player == null || local.Player.IsInCombat || local.Player.IsDodgeRolling
                     || local.Player.m_pettingTarget != null || (bool)CompanionPetQueuedAnimation.GetValue(local.Player))
@@ -305,7 +306,9 @@ namespace EtgMultiplayer
         {
             LocalCompanionPet state = localCompanionPet;
             if (state == null) return;
-            localCompanionPet = null;
+            if (notifyOwner && state.Frame.Kind == CompanionPetWire.Stop) return;
+            state.Started = false;
+            if (!notifyOwner) localCompanionPet = null;
             if (state.Player != null && state.Player.m_pettingTarget == null)
             {
                 state.Player.ToggleGunRenderers(true, "petting");
@@ -325,12 +328,14 @@ namespace EtgMultiplayer
             if (local != null)
             {
                 Peer owner;
-                if (local.Player != GameManager.Instance.PrimaryPlayer || local.Target.go == null
-                    || !remotePlayers.TryGetValue(local.Frame.Owner, out owner) || owner.originBinding != local.Frame.OwnerBinding
+                if (local.Player != GameManager.Instance.PrimaryPlayer
+                    || !remotePlayers.TryGetValue(local.Frame.Owner, out owner) || owner.originBinding != local.Frame.OwnerBinding)
+                    StopLocalCompanionPet(false);
+                else if (local.Frame.Kind != CompanionPetWire.Stop && (local.Target.go == null
                     || local.Player.IsDodgeRolling || local.Player.m_pettingTarget != null
                     || (local.Started && (!local.Player.spriteAnimator.IsPlaying("pet")
                         || Vector2.Distance(local.Player.specRigidbody.UnitCenter,
-                            (Vector2)local.Target.go.transform.position + local.Target.petBodyOffset) > 3f)))
+                            (Vector2)local.Target.go.transform.position + local.Target.petBodyOffset) > 3f))))
                     StopLocalCompanionPet(true);
                 else if (Time.unscaledTime >= local.NextSend)
                 {
@@ -353,7 +358,7 @@ namespace EtgMultiplayer
 
         private void ClearCompanionPetting()
         {
-            StopLocalCompanionPet(true);
+            StopLocalCompanionPet(false);
             foreach (OwnedCompanionPet state in ownedCompanionPets.Values)
                 if (state.Frame.Kind == CompanionPetWire.Started) EndOwnedCompanionPet(state);
             ownedCompanionPets.Clear();
