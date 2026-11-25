@@ -138,6 +138,81 @@ public static class MinigameAuthorityWireTests
         Check(authority.AdvanceController(slots, slots.Length, 3), "raw phase two advances controller");
         Check(authority.ControllerSlot == 2 && authority.Phase == 3 && authority.ConnectedMask == 15,
             "raw phase two maps to wire phase three");
+
+        Check(WireProtocol.CompatibilityRevision >= 350, "compatibility revision includes parallel punchout");
+        byte[] pStart = MinigameAuthorityWire.BuildParallelStart(14, WireProtocol.Revision, 7, 15,
+            MinigameAuthorityWire.StartFlagCoopCultist);
+        Check(MinigameAuthorityWire.Valid(pStart, WireProtocol.Revision) && pStart.Length == 24,
+            "parallel start packet size and validation");
+        byte readSid, readMask, readFlags;
+        MinigameAuthorityWire.ReadParallelStart(pStart, out readSid, out readMask, out readFlags);
+        Check(readSid == 7 && readMask == 15 && readFlags == MinigameAuthorityWire.StartFlagCoopCultist,
+            "parallel start roundtrip");
+        byte[] badStart = (byte[])pStart.Clone();
+        badStart[16] = 0;
+        Check(!MinigameAuthorityWire.Valid(badStart, WireProtocol.Revision), "session id zero rejected");
+
+        ParallelPunchoutReport report = new ParallelPunchoutReport
+        {
+            SessionId = 7,
+            Slot = 2,
+            Flags = MinigameAuthorityWire.ReportFlagFinished,
+            Outcome = MinigameOutcome.PunchoutWin,
+            Phase = 2,
+            HealthPct = 75,
+            KeysDropped = 6,
+            Rewards = new[] { 101, 565, 202 },
+        };
+        byte[] pReport = MinigameAuthorityWire.BuildParallelReport(15, WireProtocol.Revision, report);
+        Check(MinigameAuthorityWire.Valid(pReport, WireProtocol.Revision) && pReport.Length == 56,
+            "parallel report packet valid");
+        ParallelPunchoutReport readReport = MinigameAuthorityWire.ReadParallelReport(pReport);
+        Check(readReport.SessionId == 7 && readReport.Slot == 2 && readReport.KeysDropped == 6
+            && readReport.Rewards.Length == 3 && readReport.Rewards[1] == 565,
+            "parallel report roundtrip");
+        byte[] badKeysReport = (byte[])pReport.Clone();
+        badKeysReport[22] = 7;
+        Check(!MinigameAuthorityWire.Valid(badKeysReport, WireProtocol.Revision), "keys > 6 rejected");
+
+        ParallelPunchoutState pState = new ParallelPunchoutState();
+        byte[] pSlots = { 0, 1, 2 };
+        Check(pState.Begin(7, pSlots, 3) && !pState.AllDone, "parallel state begins with 3 players");
+        pState.ApplyReport(0, 7, true, false, MinigameOutcome.PunchoutLose, 1, 0, 2, new[] { 565, 565, 11 });
+        Check(!pState.AllDone, "host finished alone still waits for clients");
+        pState.ApplyReport(1, 7, true, false, MinigameOutcome.PunchoutWin, 2, 80, 6,
+            new[] { 565, 565, 565, 565, 99 });
+        pState.ApplyReport(1, 7, true, false, MinigameOutcome.PunchoutLose, 0, 0, 0, null);
+        pState.PruneDisconnected(3);
+        Check(pState.AllDone, "disconnecting slot 2 marks absent slot finished");
+        ParallelPunchoutTerminal team = pState.ComputeTerminal();
+        Check(team.TeamOutcome == MinigameOutcome.PunchoutWin && team.WinnerSlot == 1
+            && team.TeamKeys == 6 && team.DoneMask == 7 && team.WinMask == 2
+            && (team.Flags & MinigameAuthorityWire.TerminalFlagPlaceWonNpc) != 0,
+            "parallel team aggregation takes winning slot and max 6 keys");
+        int glassCount = 0;
+        for (int r = 0; team.Rewards != null && r < team.Rewards.Length; r++)
+            if (team.Rewards[r] == MinigameAuthorityWire.GlassGuonStoneId) glassCount++;
+        Check(glassCount <= MinigameAuthorityWire.ParallelGlassGuonCap,
+            "pooled rewards enforce max 3 glass guon stones");
+
+        byte[] pStatus = MinigameAuthorityWire.BuildParallelStatus(16, WireProtocol.Revision, pState.BuildStatus());
+        Check(MinigameAuthorityWire.Valid(pStatus, WireProtocol.Revision) && pStatus.Length == 40,
+            "parallel status roundtrip");
+        byte[] pTerm = MinigameAuthorityWire.BuildParallelTerminal(17, WireProtocol.Revision, team);
+        Check(MinigameAuthorityWire.Valid(pTerm, WireProtocol.Revision) && pTerm.Length == 56,
+            "parallel terminal packet valid");
+        ParallelPunchoutTerminal readTerm = MinigameAuthorityWire.ReadParallelTerminal(pTerm);
+        Check(readTerm.TeamKeys == 6 && readTerm.WinnerSlot == 1
+            && readTerm.Rewards.Length == team.Rewards.Length, "parallel terminal roundtrip");
+
+        ParallelPunchoutState timeoutState = new ParallelPunchoutState();
+        timeoutState.Begin(8, new byte[] { 0, 1 }, 2);
+        timeoutState.ApplyReport(0, 8, true, false, MinigameOutcome.PunchoutWin, 2, 100, 4, null);
+        Check(!timeoutState.ExpireTimedOut(100f, 180f, 135f) && !timeoutState.AllDone,
+            "does not prematurely timeout before limit");
+        Check(timeoutState.ExpireTimedOut(40f, 180f, 135f) && timeoutState.AllDone,
+            "timeout expires stuck peer so party never softlocks");
+
         Console.WriteLine("MINIGAME_AUTHORITY_WIRE PASS checks=" + checks);
     }
 }

@@ -18,7 +18,8 @@ $sources = @(
     'src\EtgMultiplayerReliableStream.cs',
     'src\EtgMultiplayerBossChildrenWire.cs',
     'src\EtgMultiplayerMinigameAuthorityWire.cs',
-    'src\EtgMultiplayerMinigameAuthorityState.cs'
+    'src\EtgMultiplayerMinigameAuthorityState.cs',
+    'src\EtgMultiplayerParallelPunchoutState.cs'
 ) | ForEach-Object { Join-Path $project $_ }
 $fixture = Join-Path $PSScriptRoot 'MinigameAuthorityWireTests.cs'
 $exe = Join-Path $run 'MinigameAuthorityWireTests.exe'
@@ -34,6 +35,7 @@ $runtimeSources = @(
     'src\EtgMultiplayerBossChildrenWire.cs',
     'src\EtgMultiplayerMinigameAuthorityWire.cs',
     'src\EtgMultiplayerMinigameAuthorityState.cs',
+    'src\EtgMultiplayerParallelPunchoutState.cs',
     'src\EtgMultiplayerMinigameAuthority.cs'
 ) | ForEach-Object { Join-Path $project $_ }
 $runtimeFixture = Join-Path $PSScriptRoot 'MinigameAuthorityRuntimeTests.cs'

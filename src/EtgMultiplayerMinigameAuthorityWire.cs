@@ -14,6 +14,10 @@ namespace EtgMultiplayer
         State = 1,
         Action = 2,
         Terminal = 3,
+        ParallelStart = 4,
+        ParallelReport = 5,
+        ParallelStatus = 6,
+        ParallelTerminal = 7,
     }
 
     public enum MinigameOutcome : byte
@@ -54,6 +58,49 @@ namespace EtgMultiplayer
         public float HideControls;
     }
 
+    public struct ParallelPunchoutReport
+    {
+        public byte SessionId;
+        public byte Slot;
+        public byte Flags;
+        public MinigameOutcome Outcome;
+        public byte Phase;
+        public byte HealthPct;
+        public byte KeysDropped;
+        public int[] Rewards;
+    }
+
+    public struct ParallelPunchoutSlotStatus
+    {
+        public byte State;
+        public byte Phase;
+        public byte HealthPct;
+        public byte Keys;
+    }
+
+    public struct ParallelPunchoutStatus
+    {
+        public byte SessionId;
+        public byte ParticipantsMask;
+        public byte DoneMask;
+        public byte BestKeys;
+        public byte BestSlot;
+        public ParallelPunchoutSlotStatus[] Slots;
+    }
+
+    public struct ParallelPunchoutTerminal
+    {
+        public byte SessionId;
+        public byte ParticipantsMask;
+        public MinigameOutcome TeamOutcome;
+        public byte WinnerSlot;
+        public byte TeamKeys;
+        public byte DoneMask;
+        public byte WinMask;
+        public byte Flags;
+        public int[] Rewards;
+    }
+
     public static class MinigameAuthorityWire
     {
         public const byte Message = 0xF9;
@@ -65,6 +112,21 @@ namespace EtgMultiplayer
         public const int PartSize = 40;
         public const int SnapshotSize = 112;
         public const int StateSize = 32;
+        public const byte MaxParallelKeys = 6;
+        public const int MaxParallelRewards = 8;
+        public const int ParallelGlassGuonCap = 3;
+        public const int GlassGuonStoneId = 565;
+        public const byte StartFlagCoopCultist = 1;
+        public const byte ReportFlagFinished = 1;
+        public const byte ReportFlagSkipped = 2;
+        public const byte ParallelSlotAbsent = 0;
+        public const byte ParallelSlotFighting = 1;
+        public const byte ParallelSlotWin = 2;
+        public const byte ParallelSlotLose = 3;
+        public const byte ParallelSlotEscape = 4;
+        public const byte ParallelSlotAborted = 5;
+        public const byte TerminalFlagPlaceWonNpc = 1;
+        public const byte TerminalFlagPlaceLostNote = 2;
 
         public static bool Valid(byte[] data, byte revision)
         {
@@ -72,9 +134,9 @@ namespace EtgMultiplayer
                 || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
                 || data[4] != Message || data[5] != 0
                 || data[7] != revision || BitConverter.ToUInt32(data, 8) == 0
-                || data[6] == 0
+                || data[6] == 0 || (data[6] & ~MaxSpectatorMask) != 0
                 || data[12] > (byte)MinigameKind.CoopPast
-                || data[13] < (byte)MinigameFrame.State || data[13] > (byte)MinigameFrame.Terminal
+                || data[13] < (byte)MinigameFrame.State || data[13] > (byte)MinigameFrame.ParallelTerminal
                 || data[14] != 0 || data[15] != Reliable)
                 return false;
             byte frame = data[13];
@@ -107,7 +169,55 @@ namespace EtgMultiplayer
                 && (data[18] == 0 || data[16] >= MaxSlots || data[17] == 0
                     || data[17] >= (1 << ActionCount))) return false;
             if (frame == (byte)MinigameFrame.Terminal && data[21] > 4) return false;
+            if (frame >= (byte)MinigameFrame.ParallelStart)
+            {
+                if (data[12] != (byte)MinigameKind.Punchout || data[16] == 0) return false;
+                if (frame == (byte)MinigameFrame.ParallelStart && (data[17] & ~StartFlagCoopCultist) != 0)
+                    return false;
+                if (frame == (byte)MinigameFrame.ParallelReport)
+                {
+                    if (data[17] >= MaxSlots || (data[6] & (1 << data[17])) == 0
+                        || (data[18] & ~(ReportFlagFinished | ReportFlagSkipped)) != 0
+                        || !ValidOutcome(data[19], (data[18] & ReportFlagFinished) == 0)
+                        || data[20] > 2 || data[21] > 100
+                        || data[22] > MaxParallelKeys || data[23] > MaxParallelRewards)
+                        return false;
+                }
+                if (frame == (byte)MinigameFrame.ParallelStatus)
+                {
+                    if ((data[17] & ~MaxSpectatorMask) != 0 || data[18] > MaxParallelKeys
+                        || (data[19] >= MaxSlots && data[19] != 255))
+                        return false;
+                    for (int slot = 0; slot < MaxSlots; slot++)
+                    {
+                        int at = 20 + slot * 5;
+                        if (data[at] > ParallelSlotAborted || data[at + 1] > 2
+                            || data[at + 2] > 100 || data[at + 3] > MaxParallelKeys)
+                            return false;
+                    }
+                }
+                if (frame == (byte)MinigameFrame.ParallelTerminal)
+                {
+                    if (!ValidOutcome(data[17], false)
+                        || (data[18] >= MaxSlots && data[18] != 255)
+                        || data[19] > MaxParallelKeys
+                        || (data[20] & ~MaxSpectatorMask) != 0
+                        || (data[21] & ~MaxSpectatorMask) != 0
+                        || data[22] > MaxParallelRewards
+                        || (data[23] & ~(TerminalFlagPlaceWonNpc | TerminalFlagPlaceLostNote)) != 0)
+                        return false;
+                }
+            }
             return true;
+        }
+
+        private static bool ValidOutcome(byte value, bool allowNone)
+        {
+            if (value == (byte)MinigameOutcome.None) return allowNone;
+            return value == (byte)MinigameOutcome.PunchoutWin
+                || value == (byte)MinigameOutcome.PunchoutLose
+                || value == (byte)MinigameOutcome.PunchoutEscape
+                || value == (byte)MinigameOutcome.Aborted;
         }
 
         private static bool Finite(byte[] data, int at)
@@ -133,6 +243,10 @@ namespace EtgMultiplayer
                 case (byte)MinigameFrame.State: return StateSize + SnapshotSize;
                 case (byte)MinigameFrame.Action: return 16;
                 case (byte)MinigameFrame.Terminal: return 24;
+                case (byte)MinigameFrame.ParallelStart: return 8;
+                case (byte)MinigameFrame.ParallelReport: return 40;
+                case (byte)MinigameFrame.ParallelStatus: return 24;
+                case (byte)MinigameFrame.ParallelTerminal: return 40;
                 default: return -1;
             }
         }
@@ -233,6 +347,146 @@ namespace EtgMultiplayer
             for (int index = 0; index < count; index++)
                 BitConverter.GetBytes(rewards[index]).CopyTo(data, 24 + index * 4);
             return data;
+        }
+
+        public static byte[] BuildParallelStart(uint sequence, byte revision, byte sessionId,
+            byte participantsMask, byte flags)
+        {
+            byte mask = (byte)(participantsMask & MaxSpectatorMask);
+            byte[] data = Header(sequence, revision, MinigameKind.Punchout,
+                MinigameFrame.ParallelStart, mask == 0 ? (byte)1 : mask);
+            data[16] = sessionId == 0 ? (byte)1 : sessionId;
+            data[17] = (byte)(flags & StartFlagCoopCultist);
+            return data;
+        }
+
+        public static void ReadParallelStart(byte[] data, out byte sessionId,
+            out byte participantsMask, out byte flags)
+        {
+            participantsMask = (byte)(data[6] & MaxSpectatorMask);
+            sessionId = data[16];
+            flags = (byte)(data[17] & StartFlagCoopCultist);
+        }
+
+        public static byte[] BuildParallelReport(uint sequence, byte revision,
+            ParallelPunchoutReport report)
+        {
+            byte slot = report.Slot < MaxSlots ? report.Slot : (byte)0;
+            byte[] data = Header(sequence, revision, MinigameKind.Punchout,
+                MinigameFrame.ParallelReport, (byte)(1 << slot));
+            data[16] = report.SessionId == 0 ? (byte)1 : report.SessionId;
+            data[17] = slot;
+            data[18] = (byte)(report.Flags & (ReportFlagFinished | ReportFlagSkipped));
+            data[19] = (byte)report.Outcome;
+            data[20] = report.Phase > 2 ? (byte)2 : report.Phase;
+            data[21] = report.HealthPct > 100 ? (byte)100 : report.HealthPct;
+            data[22] = report.KeysDropped > MaxParallelKeys ? MaxParallelKeys : report.KeysDropped;
+            int count = report.Rewards == null ? 0 : Math.Min(MaxParallelRewards, report.Rewards.Length);
+            data[23] = (byte)count;
+            for (int index = 0; index < count; index++)
+                BitConverter.GetBytes(report.Rewards[index]).CopyTo(data, 24 + index * 4);
+            return data;
+        }
+
+        public static ParallelPunchoutReport ReadParallelReport(byte[] data)
+        {
+            ParallelPunchoutReport report = new ParallelPunchoutReport();
+            report.SessionId = data[16];
+            report.Slot = data[17];
+            report.Flags = (byte)(data[18] & (ReportFlagFinished | ReportFlagSkipped));
+            report.Outcome = (MinigameOutcome)data[19];
+            report.Phase = data[20];
+            report.HealthPct = data[21];
+            report.KeysDropped = data[22];
+            int count = Math.Min(MaxParallelRewards, (int)data[23]);
+            report.Rewards = count == 0 ? null : new int[count];
+            for (int index = 0; index < count; index++)
+                report.Rewards[index] = BitConverter.ToInt32(data, 24 + index * 4);
+            return report;
+        }
+
+        public static byte[] BuildParallelStatus(uint sequence, byte revision,
+            ParallelPunchoutStatus status)
+        {
+            byte mask = (byte)(status.ParticipantsMask & MaxSpectatorMask);
+            byte[] data = Header(sequence, revision, MinigameKind.Punchout,
+                MinigameFrame.ParallelStatus, mask == 0 ? (byte)1 : mask);
+            data[16] = status.SessionId == 0 ? (byte)1 : status.SessionId;
+            data[17] = (byte)(status.DoneMask & MaxSpectatorMask);
+            data[18] = status.BestKeys > MaxParallelKeys ? MaxParallelKeys : status.BestKeys;
+            data[19] = status.BestSlot < MaxSlots ? status.BestSlot : (byte)255;
+            for (int slot = 0; slot < MaxSlots; slot++)
+            {
+                ParallelPunchoutSlotStatus slotStatus = status.Slots != null && slot < status.Slots.Length
+                    ? status.Slots[slot] : new ParallelPunchoutSlotStatus();
+                int at = 20 + slot * 5;
+                data[at] = slotStatus.State;
+                data[at + 1] = slotStatus.Phase > 2 ? (byte)2 : slotStatus.Phase;
+                data[at + 2] = slotStatus.HealthPct > 100 ? (byte)100 : slotStatus.HealthPct;
+                data[at + 3] = slotStatus.Keys > MaxParallelKeys ? MaxParallelKeys : slotStatus.Keys;
+            }
+            return data;
+        }
+
+        public static ParallelPunchoutStatus ReadParallelStatus(byte[] data)
+        {
+            ParallelPunchoutStatus status = new ParallelPunchoutStatus();
+            status.ParticipantsMask = (byte)(data[6] & MaxSpectatorMask);
+            status.SessionId = data[16];
+            status.DoneMask = (byte)(data[17] & MaxSpectatorMask);
+            status.BestKeys = data[18];
+            status.BestSlot = data[19];
+            status.Slots = new ParallelPunchoutSlotStatus[MaxSlots];
+            for (int slot = 0; slot < MaxSlots; slot++)
+            {
+                int at = 20 + slot * 5;
+                status.Slots[slot] = new ParallelPunchoutSlotStatus
+                {
+                    State = data[at],
+                    Phase = data[at + 1],
+                    HealthPct = data[at + 2],
+                    Keys = data[at + 3],
+                };
+            }
+            return status;
+        }
+
+        public static byte[] BuildParallelTerminal(uint sequence, byte revision,
+            ParallelPunchoutTerminal terminal)
+        {
+            byte mask = (byte)(terminal.ParticipantsMask & MaxSpectatorMask);
+            byte[] data = Header(sequence, revision, MinigameKind.Punchout,
+                MinigameFrame.ParallelTerminal, mask == 0 ? (byte)1 : mask);
+            data[16] = terminal.SessionId == 0 ? (byte)1 : terminal.SessionId;
+            data[17] = (byte)terminal.TeamOutcome;
+            data[18] = terminal.WinnerSlot < MaxSlots ? terminal.WinnerSlot : (byte)255;
+            data[19] = terminal.TeamKeys > MaxParallelKeys ? MaxParallelKeys : terminal.TeamKeys;
+            data[20] = (byte)(terminal.DoneMask & MaxSpectatorMask);
+            data[21] = (byte)(terminal.WinMask & MaxSpectatorMask);
+            int count = terminal.Rewards == null ? 0 : Math.Min(MaxParallelRewards, terminal.Rewards.Length);
+            data[22] = (byte)count;
+            data[23] = (byte)(terminal.Flags & (TerminalFlagPlaceWonNpc | TerminalFlagPlaceLostNote));
+            for (int index = 0; index < count; index++)
+                BitConverter.GetBytes(terminal.Rewards[index]).CopyTo(data, 24 + index * 4);
+            return data;
+        }
+
+        public static ParallelPunchoutTerminal ReadParallelTerminal(byte[] data)
+        {
+            ParallelPunchoutTerminal terminal = new ParallelPunchoutTerminal();
+            terminal.ParticipantsMask = (byte)(data[6] & MaxSpectatorMask);
+            terminal.SessionId = data[16];
+            terminal.TeamOutcome = (MinigameOutcome)data[17];
+            terminal.WinnerSlot = data[18];
+            terminal.TeamKeys = data[19];
+            terminal.DoneMask = (byte)(data[20] & MaxSpectatorMask);
+            terminal.WinMask = (byte)(data[21] & MaxSpectatorMask);
+            int count = Math.Min(MaxParallelRewards, (int)data[22]);
+            terminal.Rewards = count == 0 ? null : new int[count];
+            terminal.Flags = (byte)(data[23] & (TerminalFlagPlaceWonNpc | TerminalFlagPlaceLostNote));
+            for (int index = 0; index < count; index++)
+                terminal.Rewards[index] = BitConverter.ToInt32(data, 24 + index * 4);
+            return terminal;
         }
 
         private static byte[] Header(uint sequence, byte revision, MinigameKind kind,
