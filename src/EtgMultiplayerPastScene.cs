@@ -157,6 +157,10 @@ namespace EtgMultiplayer
             }
             harmony.Patch(AccessTools.Method(typeof(BulletPastRoomController), "Start"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneBulletStartPrefix"));
+            harmony.Patch(AccessTools.Method(typeof(BulletPastRoomController), "HandleRoomBCleared"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneBulletRoomBClearedPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(BulletPastRoomController), "PitfallIntoGunonRoom"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneBulletGunonPitfallPrefix"));
             foreach (string name in new[] { "HandleAgunimDeath", "TriggerBulletmanEnding", "EnteredThroneDoorTrigger" })
                 harmony.Patch(AccessTools.Method(typeof(BulletPastRoomController), name),
                     prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneClientDirectorPrefix"));
@@ -539,6 +543,24 @@ namespace EtgMultiplayer
             IntVector2 cell = (IntVector2)AccessTools.Field(typeof(BulletPastRoomController), "m_agunimFloorBasePosition").GetValue(__instance);
             plugin.PublishPastScene(new PastSceneWire.Frame { Kind = PastSceneWire.FloorBreak, Id = 6,
                 Source = "BulletPastRoomController/" + __instance.RoomIdentifier, Values = new[] { (float)cell.x, cell.y } }, true);
+        }
+
+        public static void PastSceneBulletRoomBClearedPostfix(BulletPastRoomController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.hosting || !plugin.sessionStarted || __instance == null) return;
+            plugin.PublishPastScene(new PastSceneWire.Frame { Kind = PastSceneWire.Door, Id = 11,
+                Source = "BulletPastRoomController/" + __instance.RoomIdentifier, Values = new[] { 1f, 0f } }, true);
+        }
+
+        public static bool PastSceneBulletGunonPitfallPrefix(BulletPastRoomController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient) return true;
+            // Client does not spawn a native GunonIntroDoer during pitfall transition; running vanilla
+            // DoGunonPitfall() dereferences gunonIntroDoer.GetComponent<GenericIntroDoer>() and throws NRE.
+            if (Pixelator.HasInstance) Pixelator.Instance.FadeToBlack(1.5f, true);
+            return false;
         }
 
         public static void PastSceneTextPrefix(Vector3 worldPosition, Transform parent, float duration, string text, string audioTag)
@@ -935,10 +957,16 @@ namespace EtgMultiplayer
                     if (participant.healthHaver.IsAlive && participant.LastFollowerVisibilityState) { followersHidden = false; break; }
                 if (followersHidden) pastSceneViewFlags |= PastSceneWire.ViewFlags.FollowersHidden;
             }
+            // Isolate Lich Phase 2/3 live co-op combat: if the host dies while pastSceneActive is still set,
+            // do not push dead-host lock/camera/invisibility onto surviving clients.
+            bool hostDeadNonArk = pastSceneArk == null && player.healthHaver != null && !player.healthHaver.IsAlive;
+            bool publishManual = !hostDeadNonArk && camera.ManualControl;
+            bool publishLocked = !hostDeadNonArk && player.CurrentInputState == PlayerInputState.NoInput;
+            bool publishVisible = hostDeadNonArk || player.IsVisible;
             PublishPastScene(new PastSceneWire.Frame { Kind = PastSceneWire.View, Id = 1, Visible = true,
                 Values = new[] { position.x, position.y, position.z, camera.OverrideZoomScale, camera.CurrentZoomScale,
-                    pixelator.fade, color.r, color.g, color.b, color.a, camera.ManualControl ? 1f : 0f,
-                    player.CurrentInputState == PlayerInputState.NoInput ? 1f : 0f, player.IsVisible ? 1f : 0f,
+                    pixelator.fade, color.r, color.g, color.b, color.a, publishManual ? 1f : 0f,
+                    publishLocked ? 1f : 0f, publishVisible ? 1f : 0f,
                     manager.PreventPausing ? 1f : 0f, pixelator.DoRenderGBuffer ? 1f : 0f,
                     pixelator.DoFinalNonFadedLayer ? 1f : 0f, pixelator.DoOcclusionLayer ? 1f : 0f,
                     Shader.GetGlobalFloat("_Tubiness"), pixelator.DoMinimap ? 1f : 0f,
@@ -989,6 +1017,7 @@ namespace EtgMultiplayer
         {
             PlayerController player = manager.PrimaryPlayer;
             if (player == null || player.CurrentInputState != PlayerInputState.NoInput || player.IsFalling) return;
+            if (pastSceneArk == null && player.healthHaver != null && !player.healthHaver.IsAlive) return;
             tk2dSpriteAnimator animator = player.spriteAnimator;
             Vector3 position = player.transform.position;
             PublishPastScene(new PastSceneWire.Frame { Kind = PastSceneWire.Player, Id = 10,
@@ -1217,6 +1246,21 @@ namespace EtgMultiplayer
                 {
                     door.SetSealedSilently(frame.Values[1] != 0f);
                     if (door.IsOpen != (frame.Values[0] != 0f)) { if (frame.Values[0] != 0f) door.Open(); else door.Close(); }
+                }
+                BulletPastRoomController bulletRoom = target as BulletPastRoomController;
+                if (bulletRoom != null)
+                {
+                    bool unlocked = frame.Values[0] != 0f;
+                    FieldInfo triggerField = AccessTools.Field(typeof(BulletPastRoomController), "ThroneRoomDoorTrigger");
+                    SpeculativeRigidbody trigger = triggerField != null ? triggerField.GetValue(bulletRoom) as SpeculativeRigidbody : null;
+                    if (trigger != null) trigger.enabled = unlocked;
+                    FieldInfo warpField = AccessTools.Field(typeof(BulletPastRoomController), "ExitWarp");
+                    object exitWarp = warpField != null ? warpField.GetValue(bulletRoom) : null;
+                    if (exitWarp != null)
+                    {
+                        FieldInfo disabledField = AccessTools.Field(exitWarp.GetType(), "DISABLED_TEMPORARILY");
+                        if (disabledField != null) disabledField.SetValue(exitWarp, !unlocked);
+                    }
                 }
                 return;
             }
@@ -1480,7 +1524,12 @@ namespace EtgMultiplayer
                 pastSceneLocked = locked;
                 if (!arkScene)
                 {
-                    if (locked) player.SetInputOverride(PastSceneInput); else player.ClearInputOverride(PastSceneInput);
+                    if (locked) player.SetInputOverride(PastSceneInput);
+                    else
+                    {
+                        player.ClearInputOverride(PastSceneInput);
+                        if (player.healthHaver == null || player.healthHaver.IsAlive) player.IsVisible = true;
+                    }
                 }
                 GameUIRoot.Instance.ToggleLowerPanels(!locked, false, PastSceneInput);
                 if (locked) GameUIRoot.Instance.HideCoreUI(PastSceneInput); else GameUIRoot.Instance.ShowCoreUI(PastSceneInput);
@@ -1517,7 +1566,7 @@ namespace EtgMultiplayer
                 }
                 ApplyArkSceneFollowers((pastSceneViewFlags & PastSceneWire.ViewFlags.FollowersHidden) != 0);
             }
-            else player.IsVisible = frame.Values[12] != 0f;
+            else if (locked) player.IsVisible = frame.Values[12] != 0f;
             manager.PreventPausing = frame.Values[13] != 0f;
             pixelator.DoRenderGBuffer = frame.Values[14] != 0f;
             pixelator.DoFinalNonFadedLayer = frame.Values[15] != 0f;
