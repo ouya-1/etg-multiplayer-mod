@@ -631,7 +631,19 @@ namespace EtgMultiplayer
                     {
                         previous.lastPacket = incoming.lastPacket;
                         if (!string.IsNullOrEmpty(incoming.equipText))
+                        {
                             previous.equipText = incoming.equipText;
+                            PlayerRunStats equipmentStats = GetRunStats(slot);
+                            if (equipmentStats.cardItemsText != incoming.equipText)
+                            {
+                                ApplyCardItemsText(equipmentStats, incoming.equipText);
+                                equipmentStats.revision++;
+                                statsRevision++;
+                                statsTimer = 0f;
+                                vitalsRevision++;
+                                vitalsBroadcastTimer = 0f;
+                            }
+                        }
                         if (downAnchor.HasValue)
                             ObserveCoopVitals(slot, incoming.deaths, (incoming.flags & 1) != 0, downAnchor, ghostSpeed);
                     }
