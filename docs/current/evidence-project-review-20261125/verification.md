@@ -202,12 +202,21 @@ PR1635已合入`c62db304`，八票正文进度、行政关闭及短评论均已A
 | #1642 | `test_play_stutter_analysis.py`修订26/0；新模块在内存加载3956旧工具，22过/2数值失败/2异常 | 上述根下`revised-23ca49a89c7a478dbdc858b3bca4b957` |
 | #1643 | `test_frame_timing_pair_analysis.py`29/0；旧源原28过，新方法A/B各一数值失败 | 上述根下`issue1643-02adecc3ee9445018063becc56358fe1` |
 | #1644 | `review7-boss-dialogue-order.ps1 -OutputDirectory <fresh>`，旧加`-SourceRevision 3956d2de`；compile均0，当前59/0、旧59/9，exit0/1 | 上述revised根下完整命令及当前/旧输出引用 |
+| #1645 | `test_goop_native_dirty.ps1 -NativeDirectory <主仓>/decompiled`，旧加`-SourceRevision 3956d2de`；补真实常量闭包后当前47/0、旧47/10，compile均0/test0与1 | 工具执行根下`issue1645-closure-a18cbc9991be4cd98c4e2b9dce6ea7c2/summary.json`；当前/旧为`etgm-goop-native-dirty-b3e48e6411c045d8a3f6f2a2d10eb757`、`etgm-goop-native-dirty-9aa4e4fbe0164f51bec9155b0f9f893e` |
 | #1647/#1648 | `test_audio_position_projection.ps1`、`test_rage_face_retirement.ps1`当前51/0、19/0；编码修订后旧源51/6、19/10，compile均0/test1 | `etgm-review7-presentation-exec-286b8442a75148c0854e27a5bcfe9cab/result.json`及`etgm-review7-independent-rerun-b14c9388244b4ce588520de6e212d212/result.json` |
 | #1649 | `test_review7_door_snapshots.ps1 -OutputDirectory <fresh>`当前208/0；旧源compile0，首个`locked snapshot retains pending key request class=0 deferred=False`断言失败 | `etgm-review7-door-current-625ba001af46417e902a826f77a097ba/executor-summary.json`含全部输出/命令 |
 | #1650 | `test_shrine_transactions.ps1 -Source <world>/src -BepInExCore <game>/BepInEx/core -ChestSenderOnly -Out <fresh>`当前4/0；旧加`-SourceRevision 3956d2de -ExpectFailure`得4/1 | 同上；旧UTF8轮为`etgm-review7-shrine-old3956-utf8-3ccf7c4b59d2493fb24940c670c4d622` |
 | #1651 | `test_review7_vitals_ordering.ps1`及旧加`-SourceRevision 3956d2de`，Add-Type内存编译完成，43/0与43/20、exit0/1 | `etgm-review7-independent-rerun-b14c9388244b4ce588520de6e212d212/result.json`及逐组日志 |
 
 首次失败不改写：#1642初版25项通过但独核发现上层summarize缺字段会KeyError，补端到端后新26项；另执行者数值探针首轮漏gc字段抛错，修输入后单独重跑，不算产品反例。#1645首四次运行均缺`GoopWire.EternalRemainingTicks`夹具闭包、编译未过，随后仅补真实常量提取。音频/脸谱/门/神龛的首次旧源受重定向pwsh子进程CP936影响，旧源码乱码导致提取或编译失败；新轮明确UTF8得到具名行为失败，首错保留。神龛旧负控runner接受预期失败，外层转发fixture的LASTEXITCODE=1，不写成outer0或未执行。
+
+九候选阶段编译：主仓现役`tools/build_review_candidate.ps1 -SourceDirectory <integration>/src -OutputDirectory <freshTEMP>`对`a2b02944`，588源/63PNG/18引用、0错49警、csc/outer0、EXITED/drained；cleanup DELETED，candidate/compile已清，只剩result。输出`etgm-review7-final-product-4d15410f0b9048ee856d4c735f95bfd9/result.json`，外层记录在工具执行根`final-build-f5f42e44cf3e4e2db0ec89f8228a6e9b/summary.json`。主仓工具来自同期d1ae0d02，但SourceDirectory仍是588源候选，不混成已验新主线。
+
+保留#1646/PR1652后最终`65e0d0d1`再次完整编译：590源/63PNG/18引用、0错49警、csc/outer0、drained；cleanup DELETED。输出`etgm-review7-final590-product-b7d0ce9466a747c08832cc33b54fdc6b/result.json`，外层记录在工具执行根`post1652-4aa9cca720354621b5f5f0a858fb506f`。未改动产品后不再重复构建。
+
+同期Mastery规则通过现役OfflineFixture直接编译真实Rules与原夹具，49/0；原`test_mastery_hidden_floor.ps1`因清理前未核owner/祖先/消费者未运行，其source-wiring-contracts也未执行，不冒称整入口通过。输出`etgm-review7-mastery-rules-9566aceabe1e4f11ab935e5aaa5cd20e`。这是主控选择的离线规则路径，非绕过已发生的哈希或策略拒绝。
+
+Vitals新交叉：runner可选抽真实`ObserveBossFlawlessVitals` partial声明，当前含声明但不执行实现，旧3956无声明仍可编译；当前43/0、旧43/20，exit0/1。新输出`etgm-review7-vitals-final-81cf94152b534008890afa1281884219/result.json`。保留原有效43/20，不作为Mastery/Harmony验收。
 
 边界：均是实际方法/编码与CLR替身或合成分析输入；Goop另抽原生SetDirty源码并读真实常数，但不是游戏执行。门物理/真实扣钥匙、Wwise听感、Unity文本/VFX/GPU、真实Steam及正常难度全流程未验。旧Goop baseline-budget和archived hash checker仍BLOCKED/NOTRUN，不另造替代入口绕过。未用WINDOW，N/T不适用。
 
