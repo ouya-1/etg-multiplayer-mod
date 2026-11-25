@@ -412,6 +412,7 @@ namespace EtgMultiplayer
             TestBossArenaMoveBlocked();
             TestGunjurerCatchRadius();
             TestMovingHazardWireAndCorrection();
+            TestRegularTrapChestFuseAndMineCartSwitch();
             Console.WriteLine("BOSS_CAMERA_AND_PAST checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }
@@ -460,6 +461,29 @@ namespace EtgMultiplayer
 
             Check(!ShouldCorrectSpinningTrapAngle(359f, 2f), "SpinningTrap wraparound 359->2 deg stays within 5 deg");
             Check(ShouldCorrectSpinningTrapAngle(10f, 25f), "SpinningTrap corrects 15 deg drift");
+        }
+
+        private static void TestRegularTrapChestFuseAndMineCartSwitch()
+        {
+            Check(ClassifyBasicTrapReplayState(0, false) == 1, "Ready non-timer trap triggers directly");
+            Check(ClassifyBasicTrapReplayState(3, false) == 0, "Resetting non-timer trap is ignored");
+            Check(ClassifyBasicTrapReplayState(3, true) == 2, "Resetting timer trap snaps Resetting->Ready before trigger");
+            Check(ClassifyBasicTrapReplayState(2, true) == 0, "Active timer trap is not double-triggered");
+
+            Check(ShouldApplyChestFuseTransition(false, false, 0, 9), "Fresh chest accepts fuse lit");
+            Check(!ShouldApplyChestFuseTransition(false, false, 9, 9), "Already lit chest deduplicates repeated lit");
+            Check(ShouldApplyChestFuseTransition(false, false, 9, 10), "Lit chest accepts fuse extinguish");
+            Check(!ShouldApplyChestFuseTransition(false, true, 9, 9), "Open chest rejects fuse lit");
+            Check(ShouldApplyChestFuseTransition(false, false, 9, 11), "Lit chest accepts ExplodeInSadness");
+            Check(!ShouldApplyChestFuseTransition(true, false, 11, 11), "Already broken chest rejects duplicate ExplodeInSadness");
+
+            Check(EncodeMineCartSwitchDirection(false) == 1, "MineCartSwitch primary path encodes as 1");
+            Check(EncodeMineCartSwitchDirection(true) == 2, "MineCartSwitch alternate path encodes as 2");
+            bool alt;
+            Check(TryDecodeMineCartSwitchDirection(1, out alt) && !alt, "MineCartSwitch decodes 1 -> false");
+            Check(TryDecodeMineCartSwitchDirection(2, out alt) && alt, "MineCartSwitch decodes 2 -> true");
+            Check(!TryDecodeMineCartSwitchDirection(0, out alt), "MineCartSwitch rejects 0");
+            Check(!TryDecodeMineCartSwitchDirection(3, out alt), "MineCartSwitch rejects out-of-range 3");
         }
 
         private static void TestGunjurerCatchRadius()

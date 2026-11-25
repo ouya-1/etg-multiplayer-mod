@@ -75,6 +75,9 @@ namespace EtgMultiplayer
             public ShrineChestResult bossRewardChest;
             public bool bossRewardChestSpawned;
             public Chest bossRewardChestInstance;
+            public Chest fuseChest;
+            public float fuseKillRepublishUntil;
+            public byte switchDirection;
         }
 
         private readonly Dictionary<int, uint> tableRevisions = new Dictionary<int, uint>();
@@ -758,6 +761,12 @@ namespace EtgMultiplayer
         private static readonly FieldInfo NativeHangingHasFallen = AccessTools.Field(typeof(HangingObjectController), "m_hasFallen");
         private static readonly FieldInfo CrushDoorIsCrushingField = AccessTools.Field(typeof(ForgeCrushDoorController), "m_isCrushing");
         private static readonly MethodInfo CrushDoorHandleCrushMethod = AccessTools.Method(typeof(ForgeCrushDoorController), "HandleCrush");
+        private static readonly FieldInfo ChestHasCheckedFusesField = AccessTools.Field(typeof(Chest), "m_hasBeenCheckedForFuses");
+        private static readonly FieldInfo ChestExtantFuseField = AccessTools.Field(typeof(Chest), "extantFuse");
+        private static readonly MethodInfo ChestTriggerCountdownMethod = AccessTools.Method(typeof(Chest), "TriggerCountdownTimer");
+        private static readonly MethodInfo ChestExplodeInSadnessMethod = AccessTools.Method(typeof(Chest), "ExplodeInSadness");
+        private readonly Dictionary<int, float> mineCartSwitchRequestAt = new Dictionary<int, float>();
+        private bool replayingChestFuse;
         private float environmentSnapshotTimer;
 
         // B-1（第 22 轮裁定）：`PathingTrapController` 读数 —— 本端每 2s 一行（口径同 `[env-vis trap]`，
@@ -833,11 +842,19 @@ namespace EtgMultiplayer
                 catch (Exception error) { LogBoth("Hanging fall hook failed: " + name + ": " + error.Message); }
             }
 
-            MethodInfo trapTrigger = AccessTools.Method(typeof(BasicTrapController), "Trigger", Type.EmptyTypes);
+            MethodInfo trapTrigger = AccessTools.Method(typeof(BasicTrapController), "TriggerTrap",
+                new Type[] { typeof(SpeculativeRigidbody) });
             if (trapTrigger != null)
                 harmony.Patch(trapTrigger,
-                    prefix: new HarmonyMethod(hooks.GetMethod("TrapTriggerPrefix")),
-                    postfix: new HarmonyMethod(hooks.GetMethod("TrapTriggerPostfix")));
+                    prefix: new HarmonyMethod(hooks.GetMethod("BasicTrapTriggerTrapPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("BasicTrapTriggerTrapPostfix")));
+
+            MethodInfo mineCartSwitchCollision = AccessTools.Method(typeof(MineCartSwitch), "HandleRigidbodyCollision",
+                new Type[] { typeof(CollisionData) });
+            if (mineCartSwitchCollision != null)
+                harmony.Patch(mineCartSwitchCollision,
+                    prefix: new HarmonyMethod(hooks.GetMethod("MineCartSwitchCollisionPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("MineCartSwitchCollisionPostfix")));
 
             MethodInfo crushTrigger = AccessTools.Method(typeof(ForgeCrushDoorController), "HandleTrigger");
             if (crushTrigger != null)
@@ -910,6 +927,25 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(hooks, "CoopChestGivePrefix"));
             harmony.Patch(NativeChestResurrection,
                 transpiler: new HarmonyMethod(hooks, "ChestResurrectionTranspiler"));
+            MethodInfo chestRoomEntered = AccessTools.Method(typeof(Chest), "RoomEntered",
+                new Type[] { typeof(PlayerController) });
+            if (chestRoomEntered != null)
+                harmony.Patch(chestRoomEntered, prefix: new HarmonyMethod(hooks.GetMethod("ChestRoomEnteredPrefix")));
+            if (ChestTriggerCountdownMethod != null)
+                harmony.Patch(ChestTriggerCountdownMethod, postfix: new HarmonyMethod(hooks.GetMethod("ChestTriggerCountdownPostfix")));
+            MethodInfo chestCountdown = AccessTools.Method(typeof(Chest), "HandleExplosionCountdown",
+                new Type[] { typeof(ChestFuseController) });
+            if (chestCountdown != null)
+                harmony.Patch(chestCountdown, postfix: new HarmonyMethod(hooks.GetMethod("ChestFuseCountdownPostfix")));
+            MethodInfo chestForceKillFuse = AccessTools.Method(typeof(Chest), "ForceKillFuse", Type.EmptyTypes);
+            if (chestForceKillFuse != null)
+                harmony.Patch(chestForceKillFuse,
+                    prefix: new HarmonyMethod(hooks.GetMethod("ChestForceKillFusePrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("ChestForceKillFusePostfix")));
+            if (ChestExplodeInSadnessMethod != null)
+                harmony.Patch(ChestExplodeInSadnessMethod,
+                    prefix: new HarmonyMethod(hooks.GetMethod("ChestExplodeInSadnessPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("ChestExplodeInSadnessPostfix")));
             // R87：TankTreader 石柱。原生 `OnPreRigidbodyCollision` 是唯一入口，且是**纯本地**
             // 状态机（Default/Damaged/Destroyed，Destroyed 时 `Exploder.Explode` 造成伤害）。
             // 主机 postfix 读 `m_state` 发布权威态；客户端 prefix 在远程 TankTreader 弹跳物命中时
@@ -958,22 +994,155 @@ namespace EtgMultiplayer
         //  * 客户端**同时**发一条上行，让主机把"这台陷阱已触发"广播出去，其它端据此回放；
         //  * 回放侧自带幂等：原生 `Trigger()` 只在 `m_state == State.Ready` 时生效
         //    （`decompiled/BasicTrapController.cs:243`），所以"本端已触发 + 收到广播"不会二次触发。
-        public static bool TrapTriggerPrefix(BasicTrapController __instance)
+        private bool IsRegularBasicTrap(BasicTrapController trap)
         {
+            return trap != null && !(trap is ProjectileTrapController) && !challengeFlameTraps.ContainsKey(trap);
+        }
+
+        public static bool BasicTrapTriggerTrapPrefix(BasicTrapController __instance, SpeculativeRigidbody __0, out bool __state)
+        {
+            int state = (__instance != null && ChallengeTrapPhase != null)
+                ? Convert.ToInt32(ChallengeTrapPhase.GetValue(__instance)) : -1;
+            float disabled = (__instance != null && ChallengeTrapDisabledTimer != null)
+                ? (float)ChallengeTrapDisabledTimer.GetValue(__instance) : 0f;
+            __state = state == 0 && disabled <= 0f;
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.replayingTrap) return true;
-            if (!plugin.IsClient) return true;
-            if (__instance == null) return true;
-            plugin.SendEnvironmentTrapRequest(__instance);
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsRegularBasicTrap(__instance)) return true;
+            if (plugin.replayingTrap) return true;
+            if (__0 != null)
+            {
+                PlayerController actor = __0.gameActor as PlayerController;
+                if (actor != null && IsNetworkGhost(actor)) return false;
+            }
+            if (plugin.IsClient)
+            {
+                if (__instance.triggerMethod == BasicTrapController.TriggerMethod.Timer) return false;
+                if (__state) plugin.SendEnvironmentTrapRequest(__instance);
+                return true;
+            }
             return true;
         }
 
-        public static void TrapTriggerPostfix(BasicTrapController __instance)
+        public static void BasicTrapTriggerTrapPostfix(BasicTrapController __instance, bool __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap) return;
-            if (__instance == null) return;
-            plugin.PublishTrapTriggered(__instance);
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap
+                || !__state || !plugin.IsRegularBasicTrap(__instance)) return;
+            if (ChallengeTrapPhase != null && Convert.ToInt32(ChallengeTrapPhase.GetValue(__instance)) != 0)
+                plugin.PublishTrapTriggered(__instance);
+        }
+
+        public static bool MineCartSwitchCollisionPrefix(MineCartSwitch __instance, CollisionData __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null || __0 == null
+                || __0.OtherRigidbody == null || __0.OtherRigidbody.projectile == null) return true;
+            Projectile proj = __0.OtherRigidbody.projectile;
+            if (plugin.remoteProjectileIds.ContainsKey(proj)) return false;
+            if (plugin.IsClient)
+            {
+                PlayerController owner = proj.Owner as PlayerController;
+                if (owner != null && !IsNetworkGhost(owner))
+                {
+                    int key = __instance.GetInstanceID();
+                    float lastAt;
+                    float now = Time.unscaledTime;
+                    if (!plugin.mineCartSwitchRequestAt.TryGetValue(key, out lastAt) || now - lastAt >= 0.15f)
+                    {
+                        plugin.mineCartSwitchRequestAt[key] = now;
+                        plugin.SendEnvironmentTrapRequest(__instance);
+                    }
+                }
+                return false;
+            }
+            return true;
+        }
+
+        public static void MineCartSwitchCollisionPostfix(MineCartSwitch __instance, CollisionData __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null || __0 == null
+                || __0.OtherRigidbody == null || __0.OtherRigidbody.projectile == null) return;
+            if (plugin.remoteProjectileIds.ContainsKey(__0.OtherRigidbody.projectile)) return;
+            RoomHandler room = __instance.GetAbsoluteParentRoom();
+            if (room == null) return;
+            List<PathMover> movers = room.GetComponentsInRoom<PathMover>();
+            if (movers == null || movers.Count == 0 || movers[0] == null) return;
+            plugin.PublishMineCartSwitchState(__instance, movers[0].IsUsingAlternateTargets);
+        }
+
+        public static void ChestRoomEnteredPrefix(Chest __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || __instance == null
+                || IsNpcPersonalReward(__instance)) return;
+            if (ChestHasCheckedFusesField != null) ChestHasCheckedFusesField.SetValue(__instance, true);
+        }
+
+        public static void ChestTriggerCountdownPostfix(Chest __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null
+                || IsNpcPersonalReward(__instance)) return;
+            if (ChestExtantFuseField != null && ChestExtantFuseField.GetValue(__instance) != null)
+                plugin.PublishChestFuseState(__instance, EnvironmentChestFuseLit);
+        }
+
+        public static void ChestFuseCountdownPostfix(Chest __instance, ref System.Collections.IEnumerator __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null
+                || __result == null || IsNpcPersonalReward(__instance)) return;
+            __result = plugin.ObserveHostChestFuse(__instance, __result);
+        }
+
+        private System.Collections.IEnumerator ObserveHostChestFuse(Chest chest, System.Collections.IEnumerator inner)
+        {
+            while (inner != null && inner.MoveNext())
+                yield return inner.Current;
+            if (chest == null || !sessionStarted || IsClient) yield break;
+            if (!chest.IsBroken && !chest.IsOpen)
+                PublishChestFuseState(chest, EnvironmentChestFuseKilled);
+            else
+            {
+                int id = EnvironmentId(EnvironmentChest, chest);
+                EnvironmentState state;
+                if (id > 0 && environmentStates.TryGetValue(id, out state)
+                    && state.lastStatus == EnvironmentChestFuseLit)
+                {
+                    if (chest.IsBroken) { state.destroyed = true; state.lastStatus = EnvironmentBroken; }
+                    else state.lastStatus = EnvironmentOpened;
+                }
+            }
+        }
+
+        public static void ChestForceKillFusePrefix(Chest __instance, out bool __state)
+        {
+            __state = __instance != null && ChestExtantFuseField != null && ChestExtantFuseField.GetValue(__instance) != null;
+        }
+
+        public static void ChestForceKillFusePostfix(Chest __instance, bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (!__state || plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null
+                || __instance.IsBroken || __instance.IsOpen || IsNpcPersonalReward(__instance)) return;
+            plugin.PublishChestFuseState(__instance, EnvironmentChestFuseKilled);
+        }
+
+        public static bool ChestExplodeInSadnessPrefix(Chest __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.replayingChestFuse
+                || __instance == null || IsNpcPersonalReward(__instance)) return true;
+            return false;
+        }
+
+        public static void ChestExplodeInSadnessPostfix(Chest __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null
+                || !__instance.IsBroken || IsNpcPersonalReward(__instance)) return;
+            plugin.PublishChestFuseState(__instance, EnvironmentChestFuseExploded);
         }
 
         public static bool CrushDoorTriggerPrefix(ForgeCrushDoorController __instance, SpeculativeRigidbody __0, out bool __state)
@@ -1633,7 +1802,8 @@ namespace EtgMultiplayer
         {
             BasicTrapController trap = FindTrap(id, position);
             ForgeCrushDoorController crushDoor = trap == null ? FindCrushDoor(id, position) : null;
-            Component target = (Component)trap ?? crushDoor;
+            MineCartSwitch mineSwitch = (trap == null && crushDoor == null) ? FindMineCartSwitch(id, position) : null;
+            Component target = (Component)trap ?? (Component)crushDoor ?? mineSwitch;
             if (target == null)
             {
                 // Not in this world (wrong room, or already gone): answer terminally so the
@@ -1642,8 +1812,9 @@ namespace EtgMultiplayer
                 return;
             }
             Peer remote;
+            float maxDistSq = mineSwitch != null ? 1600f : 64f;
             if (!remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos
-                || ((Vector2)remote.netPos - (Vector2)target.transform.position).sqrMagnitude > 64f)
+                || ((Vector2)remote.netPos - (Vector2)target.transform.position).sqrMagnitude > maxDistSq)
             {
                 SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return;
@@ -1652,12 +1823,50 @@ namespace EtgMultiplayer
             {
                 // The native Ready guard makes a duplicate harmless, so no extra dedup is needed.
                 if (trap != null) trap.Trigger();
-                else if (TryStartCrushDoor(crushDoor)) PublishTrapTriggered(crushDoor);
+                else if (crushDoor != null && TryStartCrushDoor(crushDoor)) PublishTrapTriggered(crushDoor);
+                else if (mineSwitch != null)
+                {
+                    RoomHandler room = mineSwitch.GetAbsoluteParentRoom();
+                    if (room != null)
+                    {
+                        List<PathMover> movers = room.GetComponentsInRoom<PathMover>();
+                        bool hasAny = false;
+                        bool altState = false;
+                        for (int i = 0; i < movers.Count; i++)
+                        {
+                            if (movers[i] == null) continue;
+                            movers[i].IsUsingAlternateTargets = !movers[i].IsUsingAlternateTargets;
+                            if (!hasAny) { altState = movers[i].IsUsingAlternateTargets; hasAny = true; }
+                        }
+                        if (hasAny) PublishMineCartSwitchState(mineSwitch, altState);
+                    }
+                }
                 LogBoth("Environment trap request applied: id=" + id + " slot=" + slot
                     + " at " + target.transform.position);
             }
             catch (Exception error) { LogBoth("Environment trap request failed: " + error.Message); }
             SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+        }
+
+        private void PublishMineCartSwitchState(MineCartSwitch sw, bool useAlternate)
+        {
+            if (sw == null || !sessionStarted || IsClient) return;
+            int id = EnvironmentId(EnvironmentTrap, sw);
+            if (id <= 0) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = sw.transform.position };
+                environmentStates[id] = state;
+            }
+            state.kind = EnvironmentTrap;
+            state.position = sw.transform.position;
+            state.switchDirection = EncodeMineCartSwitchDirection(useAlternate);
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " mineSwitch alt="
+                + (useAlternate ? 1 : 0) + " revision=" + state.revision);
+            PublishEnvironmentState(state, EnvironmentTriggered, state.switchDirection);
         }
 
         private void PublishTrapTriggered(Component trap)
@@ -1770,6 +1979,105 @@ namespace EtgMultiplayer
                 if (sq <= best) { best = sq; nearest = door; }
             }
             return nearest;
+        }
+
+        private static MineCartSwitch FindMineCartSwitch(int id, Vector2 position)
+        {
+            MineCartSwitch nearest = null;
+            float best = 4f;
+            foreach (MineCartSwitch sw in UnityEngine.Object.FindObjectsOfType<MineCartSwitch>())
+            {
+                if (sw == null || sw.transform == null) continue;
+                if (EnvironmentId(EnvironmentTrap, sw) == id) return sw;
+                float sq = ((Vector2)sw.transform.position - position).sqrMagnitude;
+                if (sq <= best) { best = sq; nearest = sw; }
+            }
+            return nearest;
+        }
+
+        private static bool ApplyMineCartSwitchRoomState(MineCartSwitch sw, bool useAlternate)
+        {
+            if (sw == null) return false;
+            RoomHandler room = sw.GetAbsoluteParentRoom();
+            if (room == null) return false;
+            List<PathMover> movers = room.GetComponentsInRoom<PathMover>();
+            for (int i = 0; i < movers.Count; i++)
+                if (movers[i] != null) movers[i].IsUsingAlternateTargets = useAlternate;
+            return true;
+        }
+
+        private void PublishChestFuseState(Chest chest, byte status)
+        {
+            if (chest == null || !sessionStarted || IsClient || !IsChestFuseStatus(status)) return;
+            if (IsNpcPersonalReward(chest)) return;
+            int id = EnvironmentId(EnvironmentChest, chest);
+            if (id <= 0 || IsChestCarrySourceTerminal(id)) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentChest, position = chest.transform.position };
+                environmentStates[id] = state;
+            }
+            if (state.lastStatus == status) return;
+            if (!ShouldApplyChestFuseTransition(chest.IsBroken && status != EnvironmentChestFuseExploded,
+                chest.IsOpen, state.lastStatus, status)) return;
+            state.kind = EnvironmentChest;
+            state.position = chest.transform.position;
+            state.fuseChest = chest;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            if (status == EnvironmentChestFuseExploded) state.destroyed = true;
+            else if (status == EnvironmentChestFuseKilled) state.fuseKillRepublishUntil = Time.unscaledTime + 3f;
+            LogBoth("Environment publish id=" + id + " kind=" + EnvironmentChest + " fuseStatus=" + status
+                + " revision=" + state.revision);
+            PublishEnvironmentState(state, status);
+        }
+
+        private bool TryReplayChestFuse(int id, Vector2 position, byte status)
+        {
+            if (!IsChestFuseStatus(status) || IsChestCarrySourceTerminal(id)) return true;
+            Chest chest = FindTruthChest(id) ?? FindChestCarrySource(id, position);
+            if (chest == null)
+            {
+                foreach (Chest candidate in StaticReferenceManager.AllChests)
+                {
+                    if (candidate != null && EnvironmentId(EnvironmentChest, candidate) == id)
+                    {
+                        chest = candidate;
+                        break;
+                    }
+                }
+            }
+            if (chest == null) return false;
+            if (status == EnvironmentChestFuseLit)
+            {
+                if (chest.IsBroken || chest.IsOpen || chest.pickedUp) return true;
+                if (ChestHasCheckedFusesField != null) ChestHasCheckedFusesField.SetValue(chest, true);
+                if (ChestExtantFuseField != null && ChestExtantFuseField.GetValue(chest) != null) return true;
+                if (ChestTriggerCountdownMethod != null)
+                {
+                    ChestTriggerCountdownMethod.Invoke(chest, null);
+                    AkSoundEngine.PostEvent("Play_OBJ_fuse_loop_01", chest.gameObject);
+                }
+                return true;
+            }
+            if (status == EnvironmentChestFuseKilled)
+            {
+                chest.ForceKillFuse();
+                AkSoundEngine.PostEvent("stop_obj_fuse_loop_01", chest.gameObject);
+                return true;
+            }
+            if (chest.IsBroken) return true;
+            chest.ForceKillFuse();
+            if (ChestExplodeInSadnessMethod == null) return false;
+            try
+            {
+                replayingChestFuse = true;
+                ChestExplodeInSadnessMethod.Invoke(chest, null);
+                return chest.IsBroken;
+            }
+            catch (Exception e) { LogBoth("Chest fuse explode replay failed: " + e.Message); return false; }
+            finally { replayingChestFuse = false; }
         }
 
         private static bool TryStartCrushDoor(ForgeCrushDoorController door)
@@ -2983,7 +3291,8 @@ namespace EtgMultiplayer
             // status for that kind is rejected here and again at replay.
             if (id <= 0 || revision == 0 || packet[27] > (kind == EnvironmentChest ? 15 : 3)
                 || (status > EnvironmentTriggered && !(kind == EnvironmentColumn && status == EnvironmentColumnCracked)
-                    && !(kind == EnvironmentChest && (status == EnvironmentChestCarried || status == EnvironmentTruthChestUnsealed)))
+                    && !(kind == EnvironmentChest && (status == EnvironmentChestCarried
+                        || status == EnvironmentTruthChestUnsealed || IsChestFuseStatus(status))))
                 || kind < EnvironmentMinor || kind > EnvironmentColumn
                 || (kind == EnvironmentColumn && status != EnvironmentColumnCracked && status != EnvironmentBroken)
                 || (kind == EnvironmentDragunBridge && status != EnvironmentTriggered)) return;
@@ -3004,13 +3313,15 @@ namespace EtgMultiplayer
                     || kind == EnvironmentColumn
                     || kind == EnvironmentChest && (hasBirth || status == EnvironmentOpened
                         || status == EnvironmentChestCarried || (packet[27] & 4) != 0
-                        || status == EnvironmentBroken);
+                        || status == EnvironmentBroken || status == EnvironmentChestFuseExploded);
                 if (!affected) return;
                 if (old != null && (old.kind != kind || unchecked((int)(revision - old.revision)) <= 0)) return;
                 DeferEnvironmentReplay(id, packet);
                 environmentStates[id] = new EnvironmentState {
                     id = id, kind = kind, revision = revision, position = position,
-                    hitPoints = hitPoints, destroyed = status == EnvironmentBroken, lastStatus = status,
+                    hitPoints = hitPoints,
+                    destroyed = status == EnvironmentBroken || (kind == EnvironmentChest && status == EnvironmentChestFuseExploded),
+                    lastStatus = status,
                     terminalTrigger = kind == EnvironmentDragunBridge && old != null && old.terminalTrigger,
                     coopChest = (packet[27] & 1) != 0, chestRevival = (packet[27] & 2) != 0,
                     truthChest = (packet[27] & 4) != 0,
@@ -3059,7 +3370,9 @@ namespace EtgMultiplayer
             }
             LogBoth("Environment state id=" + id + " kind=" + kind + " status=" + status + " revision=" + revision + " pos=" + position);
             EnvironmentState state = new EnvironmentState { id = id, kind = kind, revision = revision,
-                position = position, hitPoints = hitPoints, destroyed = status == EnvironmentBroken, lastStatus = status,
+                position = position, hitPoints = hitPoints,
+                destroyed = status == EnvironmentBroken || (kind == EnvironmentChest && status == EnvironmentChestFuseExploded),
+                lastStatus = status,
                 terminalTrigger = kind == EnvironmentDragunBridge && old != null && old.terminalTrigger,
                 coopChest = (packet[27] & 1) != 0, chestRevival = (packet[27] & 2) != 0, truthChest = (packet[27] & 4) != 0,
                 bossRewardChest = birth, bossRewardChestSpawned = old != null && old.bossRewardChestSpawned,
@@ -3112,6 +3425,12 @@ namespace EtgMultiplayer
                 else pendingEnvironmentStates.Remove(id);
                 return;
             }
+            if (kind == EnvironmentChest && IsChestFuseStatus(status))
+            {
+                if (!TryReplayChestFuse(id, position, status)) DeferEnvironmentReplay(id, packet);
+                else pendingEnvironmentStates.Remove(id);
+                return;
+            }
             if (status == EnvironmentTriggered && kind == EnvironmentTrap)
             {
                 if (!TryReplayEnvironmentState(packet)) DeferEnvironmentReplay(id, packet);
@@ -3136,15 +3455,23 @@ namespace EtgMultiplayer
                 return TryReplayChestCarrySource(id, position);
             if (kind == EnvironmentChest && packet[24] == EnvironmentTruthChestUnsealed)
                 return TryReplayTruthChestUnseal(id);
+            if (kind == EnvironmentChest && IsChestFuseStatus(packet[24]))
+                return TryReplayChestFuse(id, position, packet[24]);
             if (kind == EnvironmentChest && packet[24] == EnvironmentBroken && (packet[27] & 4) != 0) return true;
             if (kind == EnvironmentTrap)
             {
                 BasicTrapController trap = FindTrap(id, position);
                 if (trap != null)
                 {
+                    int curState = ChallengeTrapPhase != null ? Convert.ToInt32(ChallengeTrapPhase.GetValue(trap)) : 0;
+                    int action = ClassifyBasicTrapReplayState(curState,
+                        trap.triggerMethod == BasicTrapController.TriggerMethod.Timer);
+                    if (action == 0) return true;
                     try
                     {
                         replayingTrap = true;
+                        if (action == 2 && ChallengeTrapSetState != null && ChallengeTrapPhase != null)
+                            ChallengeTrapSetState.Invoke(trap, new object[] { Enum.ToObject(ChallengeTrapPhase.FieldType, 0) });
                         trap.Trigger();
                         return true;
                     }
@@ -3163,6 +3490,10 @@ namespace EtgMultiplayer
                     try { replayingTrap = true; return TryStartCrushDoor(crushDoor); }
                     finally { replayingTrap = false; }
                 }
+                MineCartSwitch mineSwitch = FindMineCartSwitch(id, position);
+                bool altState;
+                if (mineSwitch != null && TryDecodeMineCartSwitchDirection(packet[EnvironmentFlipDirectionOffset], out altState))
+                    return ApplyMineCartSwitchRoomState(mineSwitch, altState);
                 return false;
             }
             if (kind == EnvironmentColumn)
@@ -4056,12 +4387,24 @@ namespace EtgMultiplayer
             // chest closed on one client forever, so republish until every
             // client has converged (receivers dedupe by revision).
             foreach (EnvironmentState state in environmentStates.Values)
+            {
+                if (state.lastStatus == EnvironmentChestFuseLit && (state.fuseChest == null || state.fuseChest.IsBroken || state.fuseChest.IsOpen))
+                {
+                    if (state.fuseChest != null && state.fuseChest.IsBroken) { state.destroyed = true; state.lastStatus = EnvironmentBroken; }
+                    else state.lastStatus = EnvironmentOpened;
+                    continue;
+                }
+                bool activeFuseRepublish = state.lastStatus == EnvironmentChestFuseLit
+                    || (state.lastStatus == EnvironmentChestFuseKilled && Time.unscaledTime < state.fuseKillRepublishUntil);
                 if ((state.bossRewardChest != null || state.destroyed || state.lastStatus == EnvironmentOpened
                         || state.lastStatus == EnvironmentChestCarried
                         || state.lastStatus == EnvironmentTruthChestUnsealed
-                        || (state.terminalTrigger && state.lastStatus == EnvironmentTriggered))
+                        || activeFuseRepublish
+                        || (state.terminalTrigger && state.lastStatus == EnvironmentTriggered)
+                        || (state.kind == EnvironmentTrap && state.lastStatus == EnvironmentTriggered && state.switchDirection != 0))
                     && Time.unscaledTime - state.lastPublished > 0.75f)
-                    PublishEnvironmentState(state, state.lastStatus);
+                    PublishEnvironmentState(state, state.lastStatus, state.switchDirection);
+            }
         }
 
         private void ClearEnvironmentState()
@@ -4171,6 +4514,8 @@ namespace EtgMultiplayer
             pendingTableFlips.Clear();
             replayingTableFlip = false;
             replayingEnvironment = false;
+            replayingChestFuse = false;
+            mineCartSwitchRequestAt.Clear();
             environmentSnapshotTimer = 0f;
         }
     }

@@ -164,7 +164,10 @@ namespace EtgMultiplayer
         {
             if (manager.PlayerIsNearRoom(room)) return true;
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.IsClient || !plugin.challengeFlameTraps.ContainsKey(trap))
+            bool trackedTimer = trap != null && !(trap is ProjectileTrapController)
+                && trap.triggerMethod == BasicTrapController.TriggerMethod.Timer;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient
+                || (!plugin.challengeFlameTraps.ContainsKey(trap) && !trackedTimer))
                 return false;
             foreach (Peer peer in plugin.remotePlayers.Values)
             {
