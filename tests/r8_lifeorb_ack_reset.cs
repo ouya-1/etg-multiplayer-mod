@@ -237,6 +237,19 @@ namespace EtgMultiplayer
                 plugin.Ack(11, 6f, true);
                 Check(plugin.CurrentModifier.StoredSoul == 6f, "Normal floor sequence continuation changed");
             });
+            Case("new-session-zero-applied-ack1-then-ack2-stores-soul", delegate {
+                EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
+                plugin.Ack(2, 5f, true);
+                plugin.NewWorld();
+                long before = plugin.lifeOrbConfirmDelivered;
+                plugin.Ack(1, 0f, false);
+                Check(plugin.CurrentModifier.StoredSoul == 0f, "Zero-applied ACK1 stored a soul");
+                Check(plugin.lifeOrbConfirmDelivered == before, "Zero-applied ACK1 reached native handler");
+                Check(!plugin.pendingEnemyHits.ContainsKey(1), "Zero-applied ACK1 did not retire pending");
+                plugin.Ack(2, 8f, true);
+                Check(plugin.CurrentModifier.StoredSoul == 8f, "Zero-applied ACK1 left old ACK2 in ring");
+                Check(plugin.lifeOrbConfirmDelivered == before + 1, "New-session fatal ACK2 not delivered once");
+            });
             Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures);
             if (failures != 0) throw new Exception("Life Orb ACK reset failures=" + failures);
         }
