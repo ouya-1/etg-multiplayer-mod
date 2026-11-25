@@ -127,7 +127,7 @@ namespace EtgMultiplayer
         // 0.358.0 = **未部署**：#1556 同步 AlarmMushroom/BabyDragun 笼/开关秘密门并补 WarpPoint/PortalGun/SlideSurface 护栏；wire byte仍255。
         // 0.359.0 = **未部署**：#1564 同步 Chamber4 InvisibleBridgeMaker 隐形桥、TrapEnemyConfigurator 与 GungeonEggItem；wire byte仍255。
         // 0.360.0 = **未部署**：#1570 霸权币掉落改为每人独立拾取并拦截幽灵误触与跨端磁吸；wire byte仍255。
-        public const string PluginVersion = "0.368.0";
+        public const string PluginVersion = "0.369.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -8036,7 +8036,10 @@ namespace EtgMultiplayer
                         && data[7] == ProtocolRevision
                         && data.Length == CorpseBlastFxHeader + data[6] * CorpseBlastFxPointSize;
                 case MsgTableFlip:
-                    return data.Length == 32 && data[7] == ProtocolRevision;
+                    return data.Length == 32 && data[7] == ProtocolRevision && data[6] <= 1
+                        && (data[6] == 1 || (data[27] == 255
+                            ? BitConverter.ToUInt32(data, 28) == 0
+                            : data[27] <= MaxPeers && BitConverter.ToUInt32(data, 28) != 0));
                 case MsgEnvironmentState:
                     if (data.Length >= RatTrapdoorWire.Header && data[25] == RatTrapdoorWire.EnvironmentKind)
                         return RatTrapdoorWire.Valid(data, ProtocolRevision);

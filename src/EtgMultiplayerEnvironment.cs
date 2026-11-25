@@ -1037,7 +1037,9 @@ namespace EtgMultiplayer
                     postfix: new HarmonyMethod(hooks.GetMethod("FoldingTablePostfix")));
             MethodInfo tableFlocking = AccessTools.Method(typeof(TableFlipItem), "HandleTableFlocking");
             if (tableFlocking != null)
-                harmony.Patch(tableFlocking, prefix: new HarmonyMethod(hooks.GetMethod("TableFlockingPrefix")));
+                harmony.Patch(tableFlocking, prefix: new HarmonyMethod(hooks.GetMethod("TableFlockingPrefix")),
+                    finalizer: new HarmonyMethod(hooks.GetMethod("TableFlockingFinalizer")));
+            InstallTableRageHooks(harmony);
             MethodInfo chestOpen = AccessTools.Method(typeof(Chest), "Open",
                 new Type[] { typeof(PlayerController) });
             if (chestOpen != null)
@@ -1095,14 +1097,6 @@ namespace EtgMultiplayer
             LogBoth("Environment hooks applied: breakables, tables and chests are host-authoritative.");
         }
 
-        // Clients never run their own table-chain RNG: every chained flip is
-        // decided on the host and arrives as its own flip event.
-        public static bool TableFlockingPrefix()
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            return plugin == null || !plugin.sessionStarted || !plugin.IsClient;
-        }
-
         public static void TablePlayerFlipPrefix(FlippableCover __instance, SpeculativeRigidbody flipperRigidbody, out FlippableCover __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -1129,7 +1123,11 @@ namespace EtgMultiplayer
             TableId(__instance);
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.replayingTableFlip) return true;
-            if (!plugin.IsClient) return true;
+            if (!plugin.IsClient)
+            {
+                plugin.CaptureTableFlipOrigin(__instance);
+                return true;
+            }
             if (__instance == null || __instance.IsFlipped) return true;
             plugin.SendEnvironmentFlipRequest(__instance, (byte)flipDirection, plugin.playerTableFlipSource == __instance);
             return false;
@@ -1946,6 +1944,7 @@ namespace EtgMultiplayer
             packet[24] = direction;
             packet[25] = cover.IsFlipped ? (byte)1 : (byte)0;
             packet[26] = pushingSlot;
+            WriteTableFlipOrigin(packet, id);
             BroadcastWorldPacket(packet);
             // R6-P14: the pose just changed, so the table's index entry is dirty.
             ReindexTableAfterMove(cover);
@@ -1981,6 +1980,7 @@ namespace EtgMultiplayer
             // compares against it, and without this entry that reporter bailed
             // out immediately (the map was only ever written on the host).
             tableFlipPositions[id] = position;
+            tableFlipOrigins[id] = new TableFlipOrigin { slot = packet[27], binding = BitConverter.ToUInt32(packet, 28) };
             if (target == null || (!ownPushAck && !TryApplyTableFlip(target, position, direction)))
             {
                 pendingTableFlips[id] = (byte[])packet.Clone();
@@ -2177,7 +2177,8 @@ namespace EtgMultiplayer
                 // A flip names its object kind and the direction its own trigger resolved; anything else
                 // in this status is not a flip and is refused rather than half-applied.
                 if (kind != EnvironmentTableSpawn
-                    || !IsEnvironmentDirection(packet[EnvironmentFlipDirectionOffset]) || packet[27] > 1) return;
+                    || !IsEnvironmentDirection(packet[EnvironmentFlipDirectionOffset]) || packet[27] > 1
+                    || packet[28] > 1) return;
             }
             // Trap/flip actions carry no damage. Only damage requests require a positive amount.
             else if (status == EnvironmentDamaged
@@ -2336,6 +2337,9 @@ namespace EtgMultiplayer
             try
             {
                 GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+                tableFlipOrigins[id] = packet[28] != 0
+                    ? new TableFlipOrigin { slot = (byte)slot, binding = remote.originBinding }
+                    : new TableFlipOrigin { slot = 255 };
                 table.ForceSetFlipper(gm != null ? gm.PrimaryPlayer : null);
                 if (packet[27] != 0) table.ForceBlank(2f);
                 table.Flip((DungeonData.Direction)direction);
@@ -3526,6 +3530,7 @@ namespace EtgMultiplayer
             uint txn = ++environmentRequestCounter;
             if (txn == 0) txn = ++environmentRequestCounter;
             byte[] packet = BuildEnvironmentFlipRequestPacket(id, direction, position, txn, playerMicroBlank);
+            packet[28] = ReferenceEquals(TableNativeFlipper.GetValue(cover), GameManager.Instance.PrimaryPlayer) ? (byte)1 : (byte)0;
             environmentFlipRequests++;
             DispatchEnvironmentRequest(packet, id, txn);
         }
@@ -5442,6 +5447,7 @@ namespace EtgMultiplayer
                 packet[25] = 1;
                 byte pushingSlot;
                 if (tablePushAuthors.TryGetValue(flip.Key, out pushingSlot)) packet[26] = pushingSlot;
+                WriteTableFlipOrigin(packet, flip.Key);
                 BroadcastWorldPacket(packet);
             }
             // Terminal states are lossy-UDP critical, exactly like flips: a
@@ -5494,6 +5500,9 @@ namespace EtgMultiplayer
             tableDirections.Clear();
             tableFlipPositions.Clear();
             tablePushAuthors.Clear();
+            tableFlipOrigins.Clear();
+            tableChainOrigin = null;
+            tableRageSource = null;
             tablePendingPushRevisions.Clear();
             tableFlipSentAt.Clear();
             ClearColumnState();
