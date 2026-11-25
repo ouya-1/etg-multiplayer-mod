@@ -192,6 +192,27 @@ PR1635已合入`c62db304`，八票正文进度、行政关闭及短评论均已A
 
 清理：现役离线入口自行清理或执行者在核TEMP绝对边界、祖先/子项重解析、所有权及无活跃消费者后删除本轮生成源码、EXE和依赖副本；保轻量日志/result与原生查询最小输入。世界旧源首断言失败也已清生成API和git-show源码，保外部失败日志。工作树及API票面缓存留作当前PR审阅输入。集成树`tests/__pycache__`和`tools/__pycache__`有本轮早期执行生成的6个pyc；删除命令启动前被自动审批以`blocked by policy`拒绝，残留BLOCKED，未删除、未换方式重试。未触碰local、正式插件、存档配置、资源或.codegraph，未续删旧BLOCKED目录。未使用WINDOW，N/T不适用；没有实机、部署或发行。
 
+## 第七轮（基线3956d2de，候选a2b02944）
+
+各命令由独立执行者在PowerShell7禁profile环境执行，Python为`-I -B -X utf8`。输出均为全新TEMP；以下目录相对`%TEMP%`，完整工具日志在本机保留，不将游戏源码/程序集/原始日志入库。
+
+| 范围 | 现役入口与实际结果 | 证据位置 |
+|---|---|---|
+| 工具基线 | 16文件、272项通过；一个archived原始SHA扫描用例未跑 | `etgm-review7-tools-exec-792e7a1d53a64b07b04244491008a30b/EXECUTION_REPORT.md`、`commands.jsonl`、`results.jsonl` |
+| #1642 | `test_play_stutter_analysis.py`修订26/0；新模块在内存加载3956旧工具，22过/2数值失败/2异常 | 上述根下`revised-23ca49a89c7a478dbdc858b3bca4b957` |
+| #1643 | `test_frame_timing_pair_analysis.py`29/0；旧源原28过，新方法A/B各一数值失败 | 上述根下`issue1643-02adecc3ee9445018063becc56358fe1` |
+| #1644 | `review7-boss-dialogue-order.ps1 -OutputDirectory <fresh>`，旧加`-SourceRevision 3956d2de`；compile均0，当前59/0、旧59/9，exit0/1 | 上述revised根下完整命令及当前/旧输出引用 |
+| #1647/#1648 | `test_audio_position_projection.ps1`、`test_rage_face_retirement.ps1`当前51/0、19/0；编码修订后旧源51/6、19/10，compile均0/test1 | `etgm-review7-presentation-exec-286b8442a75148c0854e27a5bcfe9cab/result.json`及`etgm-review7-independent-rerun-b14c9388244b4ce588520de6e212d212/result.json` |
+| #1649 | `test_review7_door_snapshots.ps1 -OutputDirectory <fresh>`当前208/0；旧源compile0，首个`locked snapshot retains pending key request class=0 deferred=False`断言失败 | `etgm-review7-door-current-625ba001af46417e902a826f77a097ba/executor-summary.json`含全部输出/命令 |
+| #1650 | `test_shrine_transactions.ps1 -Source <world>/src -BepInExCore <game>/BepInEx/core -ChestSenderOnly -Out <fresh>`当前4/0；旧加`-SourceRevision 3956d2de -ExpectFailure`得4/1 | 同上；旧UTF8轮为`etgm-review7-shrine-old3956-utf8-3ccf7c4b59d2493fb24940c670c4d622` |
+| #1651 | `test_review7_vitals_ordering.ps1`及旧加`-SourceRevision 3956d2de`，Add-Type内存编译完成，43/0与43/20、exit0/1 | `etgm-review7-independent-rerun-b14c9388244b4ce588520de6e212d212/result.json`及逐组日志 |
+
+首次失败不改写：#1642初版25项通过但独核发现上层summarize缺字段会KeyError，补端到端后新26项；另执行者数值探针首轮漏gc字段抛错，修输入后单独重跑，不算产品反例。#1645首四次运行均缺`GoopWire.EternalRemainingTicks`夹具闭包、编译未过，随后仅补真实常量提取。音频/脸谱/门/神龛的首次旧源受重定向pwsh子进程CP936影响，旧源码乱码导致提取或编译失败；新轮明确UTF8得到具名行为失败，首错保留。神龛旧负控runner接受预期失败，外层转发fixture的LASTEXITCODE=1，不写成outer0或未执行。
+
+边界：均是实际方法/编码与CLR替身或合成分析输入；Goop另抽原生SetDirty源码并读真实常数，但不是游戏执行。门物理/真实扣钥匙、Wwise听感、Unity文本/VFX/GPU、真实Steam及正常难度全流程未验。旧Goop baseline-budget和archived hash checker仍BLOCKED/NOTRUN，不另造替代入口绕过。未用WINDOW，N/T不适用。
+
+清理：现役OfflineFixture及对白runner已清本轮生成源/EXE/DLL和scratch，保日志/result；Vitals采用内存Add-Type。世界六个目录回读无生成程序集/源码、无重解析或活跃消费者。工具执行者三处空scratch删除被自动策略`blocked by policy`拒绝，原目录保留BLOCKED未换方式。工作树及API票面输入仍供本轮PR审核，不触local、正式插件、资源、存档配置或.codegraph，不续删旧拒绝目录。
+
 ## 曾失败或不构成通过的运行
 
 - 旧拳套夹具缺当前爆炸/蓝色石弹源常量，先记编译失败，再补实际常量提取。ResetBaseline曾漏登记新增用例名，测试体通过而核对失败；修正名称列表后保留原六项失败。
