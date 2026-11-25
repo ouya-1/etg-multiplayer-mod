@@ -76,6 +76,7 @@ namespace EtgMultiplayer
         public float poseUpdatedAt;
         public PeerHandle handle;
         public Guid incarnationId;
+        public uint originBinding = 17;
     }
     public class RecoveryReadinessStub
     {
@@ -85,6 +86,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private bool IsClient, hosting, down;
+        private uint currentEnvelopeBinding = 17;
         private bool sessionStarted = true, incomeBaselineInstalled = true, liveCoinsInstalled = true;
         private readonly RecoveryReadinessStub recoveryReadiness = new RecoveryReadinessStub();
         private float coinBaselineRequestAt, coinSnapshotAt, coinExpiryScanAt, coinSpawnResendAt;
