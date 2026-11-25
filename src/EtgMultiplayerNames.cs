@@ -38,7 +38,11 @@ namespace EtgMultiplayer
             string cleaned = name.Replace("\r", "").Replace("\n", "").Replace("\t", "").Trim();
             byte[] bytes = Encoding.UTF8.GetBytes(cleaned);
             if (bytes.Length > PlayerNameMaxBytes)
-                cleaned = Encoding.UTF8.GetString(bytes, 0, PlayerNameMaxBytes);
+            {
+                int length = PlayerNameMaxBytes;
+                while ((bytes[length] & 0xC0) == 0x80) length--;
+                cleaned = Encoding.UTF8.GetString(bytes, 0, length);
+            }
             return cleaned;
         }
 
