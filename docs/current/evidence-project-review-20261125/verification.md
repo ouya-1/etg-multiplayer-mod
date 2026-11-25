@@ -226,7 +226,7 @@ PR1653已合`f3c9cf7f`，九票正文/关闭状态API回读：两工具票2/2、
 
 收尾已回读九票全部评论与#519的7条评论，确认短结论和状态；本地主线、origin/main与API main一致。六个本轮隔离工作树network/player/enemy/world/presentation/integration已在核绝对TEMP边界、祖先/子项无重解析、所有权、干净状态、提交留存及无活跃消费者后正常`git worktree remove`，源提交和轻量证据保留。记录为`etgm-review7-api/worktree-cleanup.json`；三处此前被策略拒绝的空scratch仍BLOCKED不动，未碰其他会话工作树/旧产物。
 
-最后清理记录同步时主仓被同期会话切到#1654分支并写入其产品修改，main专用sync入口按规则拒绝，未暂存/覆盖同期文件；仅本轮记录转独立main工作树正常提交同步，再快进共享分支而不切换对方分支。该临时收尾树仅作本轮同步用途，完成后按相同路径/owner/消费者规则清理。
+最后清理记录同步时主仓被同期会话切到#1654分支并写入其产品修改，main专用sync入口按规则拒绝，未暂存/覆盖同期文件；仅本轮记录转独立main工作树正常提交同步。共享分支随后已提交，ff-only拒绝分叉且未改其分支；因此收尾核本地main=origin/main=API main，共享工作树HEAD属于同期#1654，不冒称等于main。该临时收尾树仅作本轮同步用途，完成后按相同路径/owner/消费者规则清理。
 
 边界：均是实际方法/编码与CLR替身或合成分析输入；Goop另抽原生SetDirty源码并读真实常数，但不是游戏执行。门物理/真实扣钥匙、Wwise听感、Unity文本/VFX/GPU、真实Steam及正常难度全流程未验。旧Goop baseline-budget和archived hash checker仍BLOCKED/NOTRUN，不另造替代入口绕过。未用WINDOW，N/T不适用。
 
