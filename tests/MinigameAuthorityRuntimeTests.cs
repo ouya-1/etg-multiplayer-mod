@@ -380,7 +380,13 @@ public class PunchoutController : Component
     public void DoWinFade(bool skipDelay) { }
     public void DoLoseFade(bool skipDelay) { }
     public void DoBombFade() { }
-    public void TeardownPunchout() { }
+    public int teardownCalls;
+    public void TeardownPunchout()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin.MinigamePunchoutTeardownPrefix(this);
+        teardownCalls++;
+        EtgMultiplayer.EtgMultiplayerPlugin.MinigamePunchoutTeardownPostfix(this);
+    }
     private void PlaceNPC() { }
     private void PlaceNote(GameObject notePrefab) { }
 }
@@ -1225,6 +1231,38 @@ public static class MinigameAuthorityRuntimeTests
             "team result banner auto-dismisses after 5 seconds");
     }
 
+    private static void ParallelHostFinishesLastTeardownOnce()
+    {
+        foreach (byte mask in new byte[] { 1, 3 })
+        {
+            EtgMultiplayerPlugin host = Plugin();
+            host.connectedMask = mask;
+            MetalGearRatRoomController room = new GameObject("last-host-room").AddComponent<MetalGearRatRoomController>();
+            AIActor rat;
+            PunchoutController prefab = SetupParallelEnvironment(host, room, out rat);
+            PunchoutController local = Punchout(0, Collection("last-host-player", 1), Collection("last-host-rat", 1));
+            local.CoopCultist = tk2dSprite.AddComponent(new GameObject("last-host-cultist"), Collection("cultist", 1), 0);
+            local.PlayerWonRatNPC = prefab.PlayerWonRatNPC;
+            local.PlayerLostNotePrefab = prefab.PlayerLostNotePrefab;
+            Invoke(host, "HandlePunchoutInit", local);
+            byte session = Field<byte>(host, "parallelPunchoutActiveSessionId");
+            if (mask == 3)
+            {
+                byte[] report = MinigameAuthorityWire.BuildParallelReport(20, 216, new ParallelPunchoutReport {
+                    SessionId = session, Slot = 1, Flags = MinigameAuthorityWire.ReportFlagFinished,
+                    Outcome = MinigameOutcome.PunchoutLose, HealthPct = 0, KeysDropped = 1
+                });
+                host.HandleMinigameAction(report, 1);
+            }
+            EtgMultiplayerPlugin.MinigamePunchoutLosePostfix(local);
+            local.Opponent.NumKeysDropped = 2;
+            local.TeardownPunchout();
+            Check(local.teardownCalls == 1, "host last teardown executes once mask=" + mask);
+            Check(!host.IsParallelPunchoutActive() && room.pitfallsEnabled && LootEngine.Spawned.Count == 2,
+                "host last teardown settles after native completion mask=" + mask);
+        }
+    }
+
     private static void ParallelLocalInputIsZeroLatencyPassthrough()
     {
         EtgMultiplayerPlugin client = Plugin();
@@ -1313,6 +1351,7 @@ public static class MinigameAuthorityRuntimeTests
             HudBindingArenaCameraAndResultAutoDismiss();
             HostSkipsZeroCollectionTicksAndBroadcasts30Hz();
             ParallelTwoPlayerBestKeyWinsAndSpawnsOnce();
+            ParallelHostFinishesLastTeardownOnce();
             ParallelLocalInputIsZeroLatencyPassthrough();
             ParallelDeadClientSkipsAndNeverBlocksTeam();
             ParallelDisconnectAndTimeoutAndSpoofProtection();

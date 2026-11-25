@@ -282,6 +282,8 @@ namespace EtgMultiplayer
                 && ReferenceEquals(plugin.parallelPunchoutLocal, __instance))
             {
                 plugin.parallelPunchoutLocal = null;
+                if (!plugin.IsClient && plugin.hosting && plugin.parallelPunchoutState.AllDone)
+                    plugin.SettleHostParallelPunchout();
                 return;
             }
             MinigameTerminal(__instance);
@@ -1339,11 +1341,7 @@ namespace EtgMultiplayer
             {
                 parallelPunchoutState.ApplyReport(0, parallelPunchoutActiveSessionId,
                     true, false, outcome, phase, healthPct, keys, rewards);
-                if (parallelPunchoutState.AllDone)
-                {
-                    SettleHostParallelPunchout();
-                    return;
-                }
+                if (parallelPunchoutState.AllDone) return;
                 BroadcastParallelPunchoutStatus();
                 UpdateParallelPunchoutWaitingHud(parallelPunchoutLastStatus);
                 return;
