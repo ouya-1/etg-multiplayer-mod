@@ -10,39 +10,86 @@ namespace EtgMultiplayer
     {
         private bool personalLootDedupHooksInstalled;
 
-        private void InstallPersonalLootDedupHooks(Harmony harmony)
+        private void InstallDedupPrefix(Harmony harmony, string label, MethodInfo target, string prefixName)
         {
-            if (personalLootDedupHooksInstalled || harmony == null) return;
             try
             {
-                MethodInfo getItem = AccessTools.Method(typeof(LootData), "GetItemForPlayer",
-                    new Type[]
-                    {
-                        typeof(PlayerController),
-                        typeof(GenericLootTable),
-                        typeof(List<GameObject>),
-                        typeof(int),
-                        typeof(bool),
-                        typeof(PickupObject.ItemQuality?),
-                        typeof(System.Random)
-                    });
-                if (getItem == null) getItem = AccessTools.Method(typeof(LootData), "GetItemForPlayer");
-                if (getItem != null)
+                if (target == null)
                 {
-                    harmony.Patch(getItem, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod(
-                        "LootDataGetItemForPlayerPrefix",
-                        BindingFlags.Public | BindingFlags.Static)));
-                    LogBoth("Personal loot dedup hook installed: LootData.GetItemForPlayer");
+                    LogBoth("Personal loot dedup hook skipped: " + label + " not found.");
+                    return;
                 }
-                else
+                MethodInfo prefix = typeof(EtgMultiplayerPlugin).GetMethod(prefixName,
+                    BindingFlags.Public | BindingFlags.Static);
+                if (prefix == null)
                 {
-                    LogBoth("Personal loot dedup hook skipped: LootData.GetItemForPlayer not found.");
+                    LogBoth("Personal loot dedup hook skipped: " + prefixName + " not found.");
+                    return;
                 }
+                harmony.Patch(target, prefix: new HarmonyMethod(prefix));
+                LogBoth("Personal loot dedup hook installed: " + label);
             }
             catch (Exception e)
             {
-                LogBoth("Personal loot dedup hook failed: " + e.Message);
+                LogBoth("Personal loot dedup hook failed (" + label + "): " + e.Message);
             }
+        }
+
+        private void InstallPersonalLootDedupHooks(Harmony harmony)
+        {
+            if (personalLootDedupHooksInstalled || harmony == null) return;
+            MethodInfo lootDataGetItem = AccessTools.Method(typeof(LootData), "GetItemForPlayer",
+                new Type[]
+                {
+                    typeof(PlayerController),
+                    typeof(GenericLootTable),
+                    typeof(List<GameObject>),
+                    typeof(int),
+                    typeof(bool),
+                    typeof(PickupObject.ItemQuality?),
+                    typeof(System.Random)
+                }) ?? AccessTools.Method(typeof(LootData), "GetItemForPlayer");
+            InstallDedupPrefix(harmony, "LootData.GetItemForPlayer", lootDataGetItem, "LootDataGetItemForPlayerPrefix");
+
+            MethodInfo rewardManagerGetItem = AccessTools.Method(typeof(RewardManager), "GetItemForPlayer",
+                new Type[]
+                {
+                    typeof(PlayerController),
+                    typeof(GenericLootTable),
+                    typeof(PickupObject.ItemQuality),
+                    typeof(List<GameObject>),
+                    typeof(bool),
+                    typeof(System.Random),
+                    typeof(bool),
+                    typeof(List<GameObject>),
+                    typeof(bool),
+                    typeof(RewardManager.RewardSource)
+                }) ?? AccessTools.Method(typeof(RewardManager), "GetItemForPlayer");
+            InstallDedupPrefix(harmony, "RewardManager.GetItemForPlayer", rewardManagerGetItem,
+                "RewardManagerGetItemForPlayerPrefix");
+
+            MethodInfo weightedSelect = AccessTools.Method(typeof(WeightedGameObjectCollection),
+                "SelectByWeightWithoutDuplicatesFullPrereqs",
+                new Type[] { typeof(List<GameObject>), typeof(Func<GameObject, float, float>), typeof(bool) });
+            InstallDedupPrefix(harmony, "WeightedGameObjectCollection.SelectByWeightWithoutDuplicatesFullPrereqs",
+                weightedSelect, "WeightedCollectionSelectPrefix");
+
+            MethodInfo weightedSubshop = AccessTools.Method(typeof(WeightedGameObjectCollection),
+                "SubshopStyleSelectByWeightWithoutDuplicatesFullPrereqs",
+                new Type[] { typeof(List<GameObject>), typeof(Func<GameObject, float, float>), typeof(int), typeof(bool) });
+            InstallDedupPrefix(harmony, "WeightedGameObjectCollection.SubshopStyleSelectByWeightWithoutDuplicatesFullPrereqs",
+                weightedSubshop, "WeightedCollectionSelectPrefix");
+
+            MethodInfo muncherGetItem = AccessTools.Method(typeof(GunberMuncherController), "GetItemForPlayer",
+                new Type[] { typeof(PlayerController) });
+            InstallDedupPrefix(harmony, "GunberMuncherController.GetItemForPlayer", muncherGetItem,
+                "MuncherGetItemForPlayerPrefix");
+
+            MethodInfo pedestalContents = AccessTools.Method(typeof(RewardPedestal), "DetermineContents",
+                new Type[] { typeof(PlayerController) });
+            InstallDedupPrefix(harmony, "RewardPedestal.DetermineContents", pedestalContents,
+                "RewardPedestalDetermineContentsPrefix");
+
             personalLootDedupHooksInstalled = true;
         }
 
@@ -117,12 +164,13 @@ namespace EtgMultiplayer
             bool isMastery = GameManager.HasInstance && GameManager.Instance != null
                 && GameManager.Instance.Dungeon != null
                 && pickup.PickupObjectId == GameManager.Instance.Dungeon.BossMasteryTokenItemId;
+            bool isStackable = PersonalLootDedupRules.IsStackableExactCopyPassive(pickup.PickupObjectId);
             EncounterTrackable trackable = pickup.encounterTrackable;
             if (trackable == null) trackable = pickup.GetComponent<EncounterTrackable>();
             if (trackable == null || string.IsNullOrEmpty(trackable.EncounterGuid)) return;
             int diff = GameStatsManager.Instance.QueryEncounterableDifferentiator(trackable);
             if (PersonalLootDedupRules.ShouldRecordEncounterDifferentiator(
-                true, isSpice, isMastery, trackable.IgnoreDifferentiator, diff))
+                true, isSpice, isMastery, isStackable, trackable.IgnoreDifferentiator, diff))
             {
                 GameStatsManager.Instance.SingleIncrementDifferentiator(trackable);
             }
@@ -148,15 +196,44 @@ namespace EtgMultiplayer
             }
         }
 
-        public static void LootDataGetItemForPlayerPrefix(PlayerController player)
+        private static void SyncHostLootPlayerDifferentiators(PlayerController player)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.IsClient || player == null) return;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
+            PlayerController target = player;
+            if (target == null && GameManager.HasInstance && GameManager.Instance != null)
+                target = GameManager.Instance.PrimaryPlayer;
+            if (target == null) return;
             try
             {
-                SyncPlayerOwnedEncounterDifferentiators(player);
+                SyncPlayerOwnedEncounterDifferentiators(target);
             }
             catch (Exception) { }
+        }
+
+        public static void LootDataGetItemForPlayerPrefix(PlayerController player)
+        {
+            SyncHostLootPlayerDifferentiators(player);
+        }
+
+        public static void RewardManagerGetItemForPlayerPrefix(PlayerController player)
+        {
+            SyncHostLootPlayerDifferentiators(player);
+        }
+
+        public static void WeightedCollectionSelectPrefix()
+        {
+            SyncHostLootPlayerDifferentiators(null);
+        }
+
+        public static void MuncherGetItemForPlayerPrefix(PlayerController player)
+        {
+            SyncHostLootPlayerDifferentiators(player);
+        }
+
+        public static void RewardPedestalDetermineContentsPrefix(PlayerController player)
+        {
+            SyncHostLootPlayerDifferentiators(player);
         }
     }
 }

@@ -21,6 +21,10 @@ $dropInfoText = [IO.File]::ReadAllText($dropInfoPath)
 if ($mapTeleportText -notmatch 'InstallMinimapDockDropHooks\(harmony\)') { throw 'MISSING_MINIMAP_HOOK_INSTALL' }
 if ($mapTeleportText -notmatch 'ConsumeMinimapDockTeleportSuppression\(\)') { throw 'MISSING_TELEPORT_SUPPRESSION' }
 if ($dropInfoText -notmatch 'Minimap\.Instance\.IsFullscreen') { throw 'MISSING_DROPINFO_FULLSCREEN_GATE' }
+if ($dropInfoText -notmatch 'personalPauseActive') { throw 'MISSING_DROPINFO_PERSONAL_PAUSE_GATE' }
+if ($dropInfoText -notmatch 'AmmonomiconController') { throw 'MISSING_DROPINFO_AMMONOMICON_GATE' }
+if ($hookText -notmatch 'minimapDockDragOriginLocal' -or $hookText -notmatch '\.localPosition') { throw 'MISSING_LOCAL_POSITION_RESTORE' }
+if ($hookText -notmatch 'items\.Count == 0') { throw 'MISSING_EMPTY_DOCK_GUARD' }
 foreach ($methodName in @('HandlePanelVisibility', 'SelectDockItem', 'Update', 'Deactivate', 'DropSelectedItem')) {
     if ($hookText -notmatch ('"' + $methodName + '"')) { throw "MISSING_MINIMAP_PATCH_$methodName" }
 }

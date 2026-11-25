@@ -48,6 +48,11 @@ if ($acqText -notmatch 'MarkAcquiredEquipmentEncountered\(') { throw 'MISSING_AC
 if ($vitalsText -notmatch 'RecordPersonalSlotEquipmentText\(') { throw 'MISSING_VITALS_SEEN_SYNC' }
 if ($pickupsText -notmatch 'ResetPersonalLootRunHistory\(\)') { throw 'MISSING_RUN_RESET_CLEAR' }
 if ($dedupText -notmatch 'typeof\(LootData\), "GetItemForPlayer"') { throw 'MISSING_LOOTDATA_PREFIX' }
+if ($dedupText -notmatch 'typeof\(RewardManager\), "GetItemForPlayer"') { throw 'MISSING_REWARDMANAGER_PREFIX' }
+if ($dedupText -notmatch 'SelectByWeightWithoutDuplicatesFullPrereqs') { throw 'MISSING_WEIGHTED_COLLECTION_PREFIX' }
+if ($dedupText -notmatch 'SubshopStyleSelectByWeightWithoutDuplicatesFullPrereqs') { throw 'MISSING_WEIGHTED_SUBSHOP_PREFIX' }
+if ($dedupText -notmatch 'typeof\(GunberMuncherController\), "GetItemForPlayer"') { throw 'MISSING_MUNCHER_PREFIX' }
+if ($dedupText -notmatch 'typeof\(RewardPedestal\), "DetermineContents"') { throw 'MISSING_PEDESTAL_PREFIX' }
 Write-Output 'PASS source-wiring-contracts'
 
 $tempOut = Join-Path ([IO.Path]::GetTempPath()) ('etgm-dedup-' + [guid]::NewGuid().ToString('N'))

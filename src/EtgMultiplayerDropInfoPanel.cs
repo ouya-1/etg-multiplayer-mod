@@ -219,6 +219,9 @@ namespace EtgMultiplayer
             if (gm == null || gm.IsLoadingLevel || gm.IsPaused) return false;
             // 调试窗口固定在 (12,12)，与卡片同角 ⇒ 打开时整块跳过；结算页是全屏遮罩 ⇒ 也跳过。
             if (Minimap.HasInstance && Minimap.Instance != null && Minimap.Instance.IsFullscreen) return false;
+            if (personalPauseActive) return false;
+            if (AmmonomiconController.HasInstance && AmmonomiconController.Instance != null
+                && (AmmonomiconController.Instance.IsOpen || AmmonomiconController.Instance.IsOpening)) return false;
             return !panelOpen && !settlementPending && !settlementFinalized;
         }
 

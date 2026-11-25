@@ -23,7 +23,8 @@ namespace EtgMultiplayer
         private static PassiveItem minimapDockDraggedItem;
         private static tk2dSprite minimapDockDraggedSprite;
         private static Vector2 minimapDockDragStartMouse;
-        private static Vector3 minimapDockDragOriginWorld;
+        private static Vector3 minimapDockDragOriginLocal;
+        private static float minimapDockDragWorldZ;
         private static MinimapUIController minimapDockDragController;
 
         private void InstallMinimapDockDropHooks(Harmony harmony)
@@ -98,7 +99,7 @@ namespace EtgMultiplayer
         private static void ClearMinimapDockDragState(bool restoreSpritePosition)
         {
             if (restoreSpritePosition && minimapDockDraggedSprite != null)
-                minimapDockDraggedSprite.transform.position = minimapDockDragOriginWorld;
+                minimapDockDraggedSprite.transform.localPosition = minimapDockDragOriginLocal;
             minimapDockDragging = false;
             minimapDockDragMoved = false;
             minimapDockDraggedItem = null;
@@ -144,6 +145,13 @@ namespace EtgMultiplayer
             List<Tuple<tk2dSprite, PassiveItem>> items = minimapUiDockItemsField.GetValue(controller)
                 as List<Tuple<tk2dSprite, PassiveItem>>;
             if (items == null) return;
+            if (items.Count == 0)
+            {
+                SetControlGroupVisibility(controller.DockPanel, false);
+                SetControlGroupVisibility(controller.ItemPanel_PC, false);
+                SetControlGroupVisibility(controller.ItemPanel_PC_Foreign, false);
+                return;
+            }
             minimapUiArrangeMethod.Invoke(controller, new object[] { items, controller.DockSprite, 0 });
         }
 
@@ -263,7 +271,8 @@ namespace EtgMultiplayer
                         minimapDockDraggedItem = entry.Second;
                         minimapDockDraggedSprite = entry.First;
                         minimapDockDragStartMouse = Input.mousePosition;
-                        minimapDockDragOriginWorld = entry.First.transform.position;
+                        minimapDockDragOriginLocal = entry.First.transform.localPosition;
+                        minimapDockDragWorldZ = entry.First.transform.position.z;
                         minimapDockDragController = __instance;
                         break;
                     }
@@ -292,7 +301,7 @@ namespace EtgMultiplayer
                 if (minimapDockDragMoved && __instance.minimapCamera != null)
                 {
                     Vector3 world = __instance.minimapCamera.ScreenToWorldPoint(new Vector3(mousePos.x, mousePos.y, 0f));
-                    minimapDockDraggedSprite.transform.position = new Vector3(world.x, world.y, minimapDockDragOriginWorld.z);
+                    minimapDockDraggedSprite.transform.position = new Vector3(world.x, world.y, minimapDockDragWorldZ);
                 }
                 return;
             }

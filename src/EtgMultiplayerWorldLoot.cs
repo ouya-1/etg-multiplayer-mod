@@ -53,6 +53,7 @@ namespace EtgMultiplayer
             // shares; only equipment kinds get an independent per-player draw.
             if (original.kind == 4) return original;
             if (original.pickupId == GlobalItemIds.Spice) return original;
+            if (PersonalLootDedupRules.IsStackableExactCopyPassive(original.pickupId)) return original;
             // 老板房的 **Master Round**（`Dungeon.BossMasteryTokenItemId`）不走个人重掷：
             // 原生 `RoomHandler.HandleBossClearReward`（`decompiled/Dungeonator/RoomHandler.cs:1431-1436`）
             // **只生成一个**共享基座、把 Master Round 作为其内容，而无伤判定是**房间级共享**的
@@ -170,9 +171,10 @@ namespace EtgMultiplayer
                                 }
                         if (!prerequisitesMet) continue;
                         int candidateId = candidate.PickupObjectId;
+                        bool stackable = PersonalLootDedupRules.IsStackableExactCopyPassive(candidateId);
                         bool isFresh = !RolledForAnySlot(rolled, candidateId);
-                        bool isUnowned = !owned.Contains(candidateId);
-                        bool isUnseen = seenBySlot == null || !seenBySlot.Contains(candidateId);
+                        bool isUnowned = stackable || !owned.Contains(candidateId);
+                        bool isUnseen = stackable || seenBySlot == null || !seenBySlot.Contains(candidateId);
                         pool.Add(candidateId);
                         if (isFresh) freshPool.Add(candidateId);
                         if (isUnowned)
