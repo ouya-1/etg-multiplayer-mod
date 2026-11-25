@@ -10,6 +10,7 @@ $project = Split-Path -Parent $PSScriptRoot
 if (-not $CurrencySource) { $CurrencySource = Join-Path $project 'src/EtgMultiplayerCurrency.cs' }
 $CurrencySource = [IO.Path]::GetFullPath($CurrencySource)
 $income = Join-Path $project 'src/EtgMultiplayerIncome.cs'
+$metaRules = Join-Path $project 'src/EtgMultiplayerMetaCoinRules.cs'
 $run = Join-Path $project ('build/coin-baseline-pose-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $null = New-Item -ItemType Directory -Path $run
 $body = [IO.File]::ReadAllText($CurrencySource)
@@ -61,7 +62,7 @@ $fixture = Join-Path $PSScriptRoot 'CoinBaselinePoseTests.cs'
 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'inputs.json') -Encoding utf8
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $exe = Join-Path $run 'CoinBaselinePoseTests.exe'
-& $compiler -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted $income $fixture 2>&1 |
+& $compiler -nologo -codepage:65001 -langversion:5 "-out:$exe" $extracted $income $metaRules $fixture 2>&1 |
     Tee-Object -FilePath (Join-Path $run 'compile.log')
 if ($LASTEXITCODE -ne 0) { throw ('Coin baseline pose test compilation failed: ' + $run) }
 $log = @(& $exe 2>&1)
@@ -86,7 +87,7 @@ if ($Mutations) {
         $mutant = Join-Path $run ($m[0] + '.cs')
         [IO.File]::WriteAllText($mutant, $text.Replace($m[1], $m[2]))
         $mutantExe = Join-Path $run ($m[0] + '.exe')
-        & $compiler -nologo -codepage:65001 -langversion:5 "-out:$mutantExe" $mutant $income $fixture 2>&1 | Out-Null
+        & $compiler -nologo -codepage:65001 -langversion:5 "-out:$mutantExe" $mutant $income $metaRules $fixture 2>&1 | Out-Null
         if ($LASTEXITCODE -ne 0) { throw ('Mutation did not compile: ' + $m[0]) }
         $mutantLog = @(& $mutantExe 2>&1)
         if ($LASTEXITCODE -eq 0) { throw ('Mutation survived: ' + $m[0]) }

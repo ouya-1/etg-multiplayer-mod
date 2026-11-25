@@ -95,6 +95,7 @@ namespace EtgMultiplayer
             coinAnnounceRetries, coinSpawnResends, coinTerminalStaleRejects;
         private readonly Dictionary<int, uint> coinIdByObject = new Dictionary<int, uint>();
         private readonly Dictionary<uint, MetaClaimResend> metaClaimResends = new Dictionary<uint, MetaClaimResend>();
+        private readonly HashSet<uint> localCollectedMetaCoins = new HashSet<uint>();
         private readonly Dictionary<uint, CoinRemoveResend> coinRemoveResends = new Dictionary<uint, CoinRemoveResend>();
         private readonly Dictionary<ulong, PendingIncomeCommit> pendingIncomeCommits = new Dictionary<ulong, PendingIncomeCommit>();
         private readonly Dictionary<uint, AnnouncedCoin> announcedCoins = new Dictionary<uint, AnnouncedCoin>();
@@ -162,8 +163,16 @@ namespace EtgMultiplayer
         }
         private Peer FindPeerBySlot(int slot) { Peer peer; return remotePlayers.TryGetValue(slot, out peer) ? peer : null; }
         private void SendRunPacket(byte[] packet, PeerHandle peer) { sent.Add(packet); }
+        private const int CoinSpawnPacketSize = 42;
+        private const byte MsgCoinSpawn = 0x40;
         private byte[] BuildCoinAnnounce(AnnouncedCoin coin, CurrencyPickup pickup) { throw new Exception("Unexpected announce"); }
-        private byte[] BuildCoinSpawn(WorldCoin coin) { throw new Exception("Unexpected spawn resend"); }
+        private byte[] BuildCoinSpawn(WorldCoin coin)
+        {
+            byte[] packet = new byte[CoinSpawnPacketSize];
+            packet[4] = MsgCoinSpawn;
+            Array.Copy(BitConverter.GetBytes(coin.coinId), 0, packet, 6, 4);
+            return packet;
+        }
         private byte[] BuildCoinLedger(IncomeCommit commit) { return new byte[] { 0, 0, 0, 0, 0x45, 0 }; }
         private bool TryExpireWorldCoin(WorldCoin coin, bool announce) { throw new Exception("Unexpected native expiry"); }
         private void RetireCoinView(WorldCoin coin) { throw new Exception("Unexpected flight retirement"); }
@@ -214,97 +223,66 @@ namespace EtgMultiplayer
             HandleCoinResult(BuildCoinResult(new CoinClaimResult { ClaimId = txn.ClaimId, CoinId = coinId,
                 Outcome = outcome, ResultRevision = 1, CommitSeq = seq }));
         }
-        private static void MetaClaimRemovalRecovery(bool loseWindow)
+        private static void MetaPersonalMultiPlayerPickup()
         {
-            string label = loseWindow ? "meta lost-window" : "meta immediate";
+            string label = "meta personal-pickup";
             EtgMultiplayerPlugin authority = New(false);
             EtgMultiplayerPlugin claimant = New(true);
             EtgMultiplayerPlugin observer = New(true);
             WorldCoin hostCoin = authority.Coin(30), localCoin = claimant.Coin(30), shownCoin = observer.Coin(30);
             hostCoin.isMeta = localCoin.isMeta = shownCoin.isMeta = true;
-            Peer peer = new Peer { assignedSlot = 1, floor = 1, handle = new PeerHandle { IsValid = true } };
-            claimant.OnNativeMetaPickup(localCoin.pickup, GameManager.Instance.PrimaryPlayer);
-            // Native collection already happened at this boundary; do not model its wallet logic.
-            UnityEngine.Object.Destroy(localCoin.pickup.gameObject);
-            localCoin.pickup = null;
-            byte[] request = claimant.sent[0];
-            uint claimId = BitConverter.ToUInt32(request, 10);
-            claimant.sent.Clear();
-            authority.HandleCoinClaim(request, peer);
-            CoinClaimResult accepted;
-            Check(authority.coinClaims.TryGet(claimId, out accepted) && accepted.Outcome == CoinClaimOutcome.Accepted,
-                label + ": initial claim accepted");
-            uint terminalRevision = authority.coinTerminals.RevisionOf(30);
-            Check(authority.coinTerminals.IsTerminal(30) && !authority.worldCoins.ContainsKey(30)
-                && authority.incomeLedger.TotalCommitted == 0, label + ": host collected once");
-            Check(accepted.ResultRevision < terminalRevision, label + ": cached meta receipt precedes terminal revision");
-            claimant.HandleCoinResult(authority.BuildCoinResult(accepted));
-            Check(claimant.metaClaimResends.Count == 1 && claimant.clientClaims.Count == 0,
-                label + ": receipt does not settle native-meta removal pending");
-            int droppedRemovals = 0;
-            if (loseWindow)
-            {
-                foreach (byte[] packet in authority.sent)
-                    if (packet.Length == CoinRemovePacketSize && packet[4] == MsgCoinRemove) droppedRemovals++;
-                authority.sent.Clear();
-                for (int tick = 1; tick <= 8; tick++)
-                {
-                    Time.unscaledTime = 100f + tick * 0.4f;
-                    authority.TickCurrency(0.4f);
-                    foreach (byte[] packet in authority.sent)
-                        if (packet.Length == CoinRemovePacketSize && packet[4] == MsgCoinRemove) droppedRemovals++;
-                    authority.sent.Clear();
-                    claimant.TickCurrency(0.4f);
-                    Check(claimant.sent.Count == 1 && claimant.sent[0][4] == MsgCoinClaim
-                        && BitConverter.ToUInt32(claimant.sent[0], 10) == claimId,
-                        label + ": blackout drops real same-id retry tick " + tick);
-                    claimant.sent.Clear();
-                }
-                Check(Time.unscaledTime > 100f + CoinRemoveResendSeconds && authority.coinRemoveResends.Count == 0
-                    && droppedRemovals >= 3, label + ": all removes dropped beyond the bounded window");
-                Check(!claimant.coinTerminals.IsTerminal(30) && claimant.worldCoins.ContainsKey(30)
-                    && observer.worldCoins.ContainsKey(30) && !shownCoin.pickup.gameObject.destroyed
-                    && claimant.metaClaimResends.Count == 1,
-                    label + ": pending and observer replica remain during blackout");
-                Time.unscaledTime = 104f;
-                claimant.TickCurrency(0.8f);
-                Check(claimant.sent.Count == 1 && claimant.sent[0][4] == MsgCoinClaim
-                    && BitConverter.ToUInt32(claimant.sent[0], 10) == claimId, label + ": restored retry uses same claim");
-                authority.HandleCoinClaim(claimant.sent[0], peer);
-                claimant.sent.Clear();
-            }
-            byte[] removal = null;
+            hostCoin.spawnedAt = Time.unscaledTime;
+
+            // Ghost touch on native meta pickup does not collect and resets latch.
+            localCoin.pickup.Touch();
+            claimant.OnNativeMetaPickup(localCoin.pickup, new PlayerController());
+            Check(claimant.metaGhostTouches == 1 && !localCoin.pickup.Latched
+                && claimant.metaCoinsCollectedNative == 0 && !claimant.localCollectedMetaCoins.Contains(30),
+                label + ": ghost touch resets latch without collecting");
+
+            // Host collects natively: host copy is detached, peer copies are NOT deleted,
+            // expiry scan skips host's collected meta coin, and spawn resend keeps firing.
+            authority.coinExpiryScanAt = Time.unscaledTime;
+            authority.coinSpawnResendAt = Time.unscaledTime;
+            CurrencyPickup hostPickup = hostCoin.pickup;
+            authority.OnNativeMetaPickup(hostPickup, GameManager.Instance.PrimaryPlayer);
+            UnityEngine.Object.Destroy(hostPickup.gameObject);
+            Check(authority.worldCoins.ContainsKey(30) && hostCoin.localCollectedMeta && hostCoin.pickup == null
+                && authority.localCollectedMetaCoins.Contains(30) && !authority.coinTerminals.IsTerminal(30)
+                && authority.finishes == 0 && authority.removals == 0 && authority.incomeLedger.TotalCommitted == 0,
+                label + ": host collection preserves peer coin record without terminal removal");
+
+            Time.unscaledTime = 100f + CoinSpawnResendSeconds + CoinExpiryScanSeconds + 0.1f;
+            authority.TickCurrency(1f);
+            bool resentSpawn = false;
             foreach (byte[] packet in authority.sent)
-            {
-                if (packet.Length == CoinResultPacketSize && packet[4] == MsgCoinResult) claimant.HandleCoinResult(packet);
-                if (packet.Length == CoinRemovePacketSize && packet[4] == MsgCoinRemove) removal = packet;
-            }
-            Check(removal != null && BitConverter.ToUInt32(removal, 6) == 30
-                && BitConverter.ToUInt32(removal, 11) == terminalRevision
-                && authority.coinRemoveResends.ContainsKey(30), label + ": current authoritative removal published");
-            claimant.HandleCoinRemove(authority.BuildCoinRemove(30, accepted.ResultRevision, CoinTerminalState.Collected));
-            Check(claimant.coinTerminalStaleRejects == 1 && !claimant.coinTerminals.IsTerminal(30)
-                && claimant.metaClaimResends.Count == 1, label + ": cached pre-terminal revision cannot retire replica");
-            claimant.HandleCoinRemove(removal);
-            observer.HandleCoinRemove(removal);
-            claimant.TickCurrency(0f);
-            Check(!claimant.worldCoins.ContainsKey(30) && !observer.worldCoins.ContainsKey(30)
-                && shownCoin.pickup.gameObject.destroyed && !observer.coinIdByObject.ContainsKey(shownCoin.pickup.GetInstanceID())
-                && claimant.coinTerminals.RevisionOf(30) == terminalRevision && claimant.coinTerminals.IsTerminal(30)
-                && claimant.metaClaimResends.Count == 0 && claimant.clientClaims.Count == 0,
-                label + ": removal retires observer view and settles claimant pending");
-            claimant.HandleCoinRemove(removal);
-            observer.HandleCoinRemove(removal);
-            Time.unscaledTime += 10f;
-            claimant.TickCurrency(10f);
-            Check(claimant.sent.Count == 0 && claimant.metaClaimsSettled == 1 && claimant.metaCoinClaimsSent == 1
-                && authority.finishes == 1 && authority.metaCoinClaimsServed == 1
-                && authority.applies == 0 && authority.incomeLedger.CommitSeq == 0UL
-                && authority.incomeLedger.TotalCommitted == 0 && claimant.applies == 0 && observer.applies == 0,
-                label + ": repeated terminal has no new collection, commit, credit or pending retry");
-            Check(claimant.baselineRequests == 0 && observer.baselineRequests == 0
-                && claimant.incomeBaselineInstalled && observer.incomeBaselineInstalled,
-                label + ": recovery uses no baseline or floor transition");
+                if (packet.Length == CoinSpawnPacketSize && packet[4] == MsgCoinSpawn
+                    && BitConverter.ToUInt32(packet, 6) == 30u) resentSpawn = true;
+            Check(authority.worldCoins.ContainsKey(30) && !authority.coinTerminals.IsTerminal(30)
+                && authority.removals == 0 && resentSpawn,
+                label + ": host neither expires collected meta coin nor halts spawn resend");
+            authority.sent.Clear();
+
+            // Client 1 collects its own copy natively: no MsgCoinClaim/metaClaimResends,
+            // and Observer (Client 2) still keeps its live copy.
+            CurrencyPickup localPickup = localCoin.pickup;
+            claimant.OnNativeMetaPickup(localPickup, GameManager.Instance.PrimaryPlayer);
+            UnityEngine.Object.Destroy(localPickup.gameObject);
+            Check(claimant.sent.Count == 0 && claimant.metaClaimResends.Count == 0 && localCoin.pickup == null
+                && claimant.localCollectedMetaCoins.Contains(30) && !claimant.worldCoins.ContainsKey(30)
+                && claimant.metaCoinsCollectedNative == 1,
+                label + ": client 1 collects natively without claim or removal broadcast");
+            Check(observer.worldCoins.ContainsKey(30) && !shownCoin.pickup.gameObject.destroyed,
+                label + ": client 2 copy survives host and client 1 pickups");
+
+            // Client 2 independently collects the exact same meta coin.
+            CurrencyPickup shownPickup = shownCoin.pickup;
+            observer.OnNativeMetaPickup(shownPickup, GameManager.Instance.PrimaryPlayer);
+            UnityEngine.Object.Destroy(shownPickup.gameObject);
+            Check(observer.sent.Count == 0 && observer.localCollectedMetaCoins.Contains(30)
+                && shownCoin.pickup == null && !observer.worldCoins.ContainsKey(30)
+                && observer.metaCoinsCollectedNative == 1 && observer.applies == 0 && claimant.applies == 0,
+                label + ": client 2 independently collects same meta coin without income commit");
         }
 
         private static void ClaimRemovalControls()
@@ -372,11 +350,10 @@ namespace EtgMultiplayer
             authority.HandleCoinClaim(authority.BuildCoinClaim(45, claimId, live.position), peer);
             other = authority.Coin(46);
             authority.HandleCoinClaim(authority.BuildCoinClaim(46, claimId, other.position), peer);
-            byte[] removal = authority.sent[authority.sent.Count - 1];
-            Check(removal[4] == MsgCoinRemove && BitConverter.ToUInt32(removal, 6) == 45
+            Check(authority.removals == 0 && authority.worldCoins.ContainsKey(45) && !authority.coinTerminals.IsTerminal(45)
                 && authority.worldCoins.ContainsKey(46) && !authority.coinTerminals.IsTerminal(46)
-                && authority.incomeLedger.TotalCommitted == 0 && authority.finishes == 1,
-                "conflicting meta request replays recorded coin terminal, not the requested live coin");
+                && authority.incomeLedger.TotalCommitted == 0 && authority.finishes == 0,
+                "legacy meta claim acknowledges without retiring meta or other live coins");
             authority = New(false); live = authority.Coin(47); live.isMeta = true;
             authority.RecordAndSendClaimAnswer(new CoinClaimResult { ClaimId = claimId, CoinId = 47,
                 Outcome = CoinClaimOutcome.Accepted, ResultRevision = live.revision }, peer.handle);
@@ -438,8 +415,7 @@ namespace EtgMultiplayer
         public static int Main()
         {
             ClaimTerminalBaselineRegression();
-            MetaClaimRemovalRecovery(false);
-            MetaClaimRemovalRecovery(true);
+            MetaPersonalMultiPlayerPickup();
             ClaimRemovalControls();
             EtgMultiplayerPlugin p = New(true);
             WorldCoin coin = p.Coin(7);
@@ -607,11 +583,12 @@ namespace EtgMultiplayer
             p.HandleCoinClaim(p.BuildCoinClaim(19, metaClaim, coin.position), farMeta);
             CoinClaimResult metaAnswer;
             Check(p.coinClaims.TryGet(metaClaim, out metaAnswer) && metaAnswer.Outcome == CoinClaimOutcome.Accepted
-                && p.finishes == 1 && p.removals == 1 && p.applies == 0 && p.incomeLedger.TotalCommitted == 0,
-                "far meta auto-collection retires once without team income");
+                && p.finishes == 0 && p.removals == 0 && p.worldCoins.ContainsKey(19) && p.applies == 0
+                && p.incomeLedger.TotalCommitted == 0,
+                "far meta claim is accepted cleanly without global removal or team income");
             p.HandleCoinClaim(p.BuildCoinClaim(19, metaClaim, coin.position), farMeta);
-            Check(p.finishes == 1 && p.removals == 2 && p.coinClaimDuplicatesAnswered == 1,
-                "meta retransmission replays receipt and removal without duplicate collection");
+            Check(p.finishes == 0 && p.removals == 0 && p.coinClaimDuplicatesAnswered == 1,
+                "meta retransmission replays receipt without global removal");
             foreach (bool wrongFloor in new[] { false, true })
             {
                 p = New(false); coin = p.Coin(20); coin.isMeta = true;

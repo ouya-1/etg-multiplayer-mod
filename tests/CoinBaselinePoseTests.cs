@@ -44,6 +44,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private readonly List<CoinFlight> coinFlights = new List<CoinFlight>();
+        private readonly HashSet<uint> localCollectedMetaCoins = new HashSet<uint>();
         private const uint Magic = 0x4D475445;
         private const byte ProtocolRevision = 143;
         private bool fixtureClient = true;

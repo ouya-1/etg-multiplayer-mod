@@ -158,6 +158,8 @@ namespace EtgMultiplayer
             public uint ordinal;
             // 局外货币（元货币/Hege 点数币）标记：世界实体照常共享，收入账本一律跳过。
             public bool isMeta;
+            // Per-player personal meta coin: true once THIS process has collected its own local copy.
+            public bool localCollectedMeta;
             public CurrencyPickup pickup; // this process's display copy
             public bool announced;      // this process asked the host to mint it
             public Guid announcedBy;    // host: which participant announced it
@@ -244,8 +246,8 @@ namespace EtgMultiplayer
         // 不能用 `pickup == null` —— 客户端本地实体在拾取瞬间就消失了。
         private sealed class MetaClaimResend
         {
-            public uint claimId;
-            public Vector2 at;
+            public uint claimId = 0u;
+            public Vector2 at = default(Vector2);
             public float nextAttemptAt;
             public int attempts;
             public bool starved;
@@ -253,6 +255,8 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<uint, MetaClaimResend> metaClaimResends =
             new Dictionary<uint, MetaClaimResend>();
+        // 客户端（含主机本端）当前层已独立拾取过的元货币 ID：防止重发或基线重放重新刷出副本。
+        private readonly HashSet<uint> localCollectedMetaCoins = new HashSet<uint>();
         // V-4②（后半）：主机的 remove **广播本身**也是单发的 —— claim 到了、主机也撤了实体，
         // 但丢包时没收到的那一端会永久保留实体（20% 实测：四端各自仍超时）。这里给主机的
         // remove 一条**有界重发**：登记后按 0.6s 节奏重播 2.4s（≈4 次），随后撤登记。
@@ -716,36 +720,27 @@ namespace EtgMultiplayer
             if (!coinIdByObject.TryGetValue(coin.GetInstanceID(), out coinId)) return;
             WorldCoin world;
             if (!worldCoins.TryGetValue(coinId, out world) || coinTerminals.IsTerminal(coinId)) return;
-            if (player != GameManager.Instance.PrimaryPlayer)
+            if (GameManager.Instance == null || player != GameManager.Instance.PrimaryPlayer)
             {
                 // 远端玩家的显示幽灵碰到它：不消费，只把拾取闩恢复，免得真玩家拿不到。
                 ResetCoinPickupLatch(coin);
                 metaGhostTouches++;
                 return;
             }
+            Vector2 livePos = coin.transform.position;
+            if (IsFinite(livePos.x) && IsFinite(livePos.y)) world.position = livePos;
+            world.localCollectedMeta = true;
+            localCollectedMetaCoins.Add(coinId);
+            coinIdByObject.Remove(coin.GetInstanceID());
+            world.pickup = null;
+            metaCoinsCollectedNative++;
             if (IsClient)
             {
-                // 客户端：本机档案已由原生拾取结算；请主机撤掉世界实体。
-                // V-4②：改走**可重发**通道 —— 单发在丢包下会让那枚币在其它三端永久残留
-                // （主机侧扫描看不见客户端拾取，实测 20% 丢包三方超时）。
-                uint claimId = NextCoinClaimId();
-                MetaClaimResend pending = new MetaClaimResend();
-                pending.claimId = claimId;
-                pending.at = (Vector2)coin.transform.position;
-                pending.attempts = 1;
-                pending.nextAttemptAt = Time.unscaledTime + CoinClaimRetrySeconds;
-                metaClaimResends[coinId] = pending;
-                SendWorldPacket(BuildCoinClaim(coinId, claimId, pending.at), manualPeer);
-                metaCoinClaimsSent++;
-                // V-4②：可观测 —— 这条与下面的 settled 行构成"claim 是否重发、何时收敛"的直接证据
-                // （诊断行的计数只在特定时刻打印，拾取之后可能一条都不再打，光看计数会误判为"没走这条路"）。
-                LogBoth("Meta coin claim " + claimId + " sent for coin " + coinId + " (retry armed).");
+                worldCoins.Remove(coinId);
+                LogBoth("Meta coin " + coinId + " collected natively on client; peer copies preserved.");
                 return;
             }
-            FinishCoin(world, 0, 0UL);
-            HostAnnounceCoinRemoval(coinId);
-            metaCoinsCollectedNative++;
-            LogBoth("Meta coin " + coinId + " collected natively by the host; entity removed, no income commit.");
+            LogBoth("Meta coin " + coinId + " collected natively on host; peer copies preserved.");
         }
 
         private long metaCoinsRegistered;
@@ -1014,21 +1009,16 @@ namespace EtgMultiplayer
             }
             if (coin.isMeta)
             {
-                // 元货币：收集方本机档案由原生拾取结算（本地效果），世界实体按收集终态撤除，
-                // 但**不进**本局收入账本（plan 6.3：局外货币不并入普通金币账本）。
+                // 元货币为每人独立拾取：对兼容旧协议的 claim 只回复 Accepted、不进本局账本、
+                // 也不全局终态移除，防止删除主机与其余客机的同类霸权币。
                 RecordAndSendClaimAnswer(new CoinClaimResult {
                     ClaimId = claimId, CoinId = coinId, Outcome = CoinClaimOutcome.Accepted,
                     ResultRevision = coin.revision, Amount = 0, CommitSeq = 0UL,
                     CumulativeEarned = 0L, SourceEventId = coin.sourceEventId, Ordinal = coin.ordinal },
                     connection.handle);
-                // 用正常的收集终态路径：它会起"飞向收集者"的表演、把币标终态并从 worldCoins
-                // 移除、随表演销毁这枚显示副本。手写那三步会漏掉对象销毁，币会一直躺在地上
-                // （实测：主机端 done coins=2）。收入账本仍然不碰——提交在 GrantTeamIncome 里。
-                FinishCoin(coin, (byte)slot, 0UL);
-                HostAnnounceCoinRemoval(coinId);
                 metaCoinClaimsServed++;
-                LogBoth("Meta coin " + coinId + " collected by slot=" + slot
-                    + " claim=" + claimId + ": entity removed, no income commit.");
+                LogBoth("Meta coin " + coinId + " claim acknowledged for slot=" + slot
+                    + " claim=" + claimId + " without global removal.");
                 return;
             }
             GrantTeamIncome(coin, (byte)slot, claimId, connection.handle);
@@ -1895,6 +1885,11 @@ namespace EtgMultiplayer
                     RequestIncomeBaseline("live-coin-ledger");
                     continue;
                 }
+                if (MetaCoinRules.ShouldSuppressClientMetaReplica(localCollectedMetaCoins.Contains(coinId)))
+                {
+                    if (existing != null) DestroyCoinReplica(coinId);
+                    continue;
+                }
                 if (existing != null)
                 {
                     if (replacingCoinNamespace) existing.revision = revision;
@@ -2038,6 +2033,8 @@ namespace EtgMultiplayer
                 coinTerminalStaleRejects++;
                 return;
             }
+            if (MetaCoinRules.ShouldSuppressClientMetaReplica(localCollectedMetaCoins.Contains(coinId)))
+                return;
             WorldCoin known;
             if (worldCoins.TryGetValue(coinId, out known))
             {
@@ -2290,6 +2287,8 @@ namespace EtgMultiplayer
             world.position = position;
             world.floor = hostFloorCounter;
             world.phase = CoinPhaseGrounded;
+            world.isMeta = template.IsMetaCurrency;
+            if (world.isMeta) metaCoinsRegistered++;
             world.announced = true;
             world.announcedBy = connection.participantId;
             world.announceToken = token;
@@ -2377,6 +2376,7 @@ namespace EtgMultiplayer
             uint registeredId, groundedRevision;
             byte state;
             bool terminal = coinTerminals.IsTerminal(coinId)
+                || localCollectedMetaCoins.Contains(coinId)
                 || (revision <= coinTerminals.CutRevision && replica == null && liveCoinsInstalled && incomeBaselineInstalled);
             bool installed = replica != null && replica.floor == myFloor
                 && replica.pickupObjectId == announced.pickupObjectId && replica.revision >= revision
@@ -2811,6 +2811,7 @@ namespace EtgMultiplayer
                 foreach (KeyValuePair<uint, WorldCoin> pair in worldCoins)
                 {
                     WorldCoin coin = pair.Value;
+                    if (MetaCoinRules.ShouldSkipHostExpiryScan(coin.isMeta, coin.localCollectedMeta)) continue;
                     if (ReferenceEquals(coin.pickup, null) || coin.pickup == null)
                     {
                         // Unity-lifetime null: the native world destroyed it.
@@ -2842,7 +2843,8 @@ namespace EtgMultiplayer
                     WorldCoin coin = pair.Value;
                     if (coin.phase != CoinPhaseGrounded || coinTerminals.IsTerminal(coin.coinId)) continue;
                     if (now - coin.spawnedAt > CoinSpawnResendWindowSeconds) continue;
-                    if (ReferenceEquals(coin.pickup, null) || coin.pickup == null) continue;
+                    if (!MetaCoinRules.ShouldAllowHostSpawnResend(
+                        coin.isMeta, !ReferenceEquals(coin.pickup, null) && coin.pickup != null)) continue;
                     BroadcastWorldPacket(BuildCoinSpawn(coin));
                     coinSpawnResends++;
                     budget--;
@@ -3018,6 +3020,8 @@ namespace EtgMultiplayer
             coinFlights.Clear();
             pendingCoinExpirations.Clear();
             coinRemoveResends.Clear();
+            localCollectedMetaCoins.Clear();
+            metaCoinClaimsSent = 0L;
         }
 
         private void ClearWorldCoins()
@@ -3041,6 +3045,7 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<uint, AnnouncedCoin> pair in announcedCoins)
                 if (pair.Value.pickup != null) pair.Value.pickup.PreventPickup = false;
             announcedCoins.Clear();
+            localCollectedMetaCoins.Clear();
             if (hosting)
             {
                 int compacted = incomeLedger.CompactSourceHistory(incomeLedger.CommitSeq);
@@ -3166,7 +3171,7 @@ namespace EtgMultiplayer
                 + ":rl" + incomeBaselineRelabels + ":jl" + incomeJournalLagging
                 + "/pw" + incomePersistWrites + ":pf" + incomePersistFailures
                 + "/cl" + coinClaimRetries + ":dup" + coinClaimDuplicatesAnswered + ":rj" + coinClaimRejects
-                + ":st" + coinClaimStarved + ":mr" + metaClaimResendsSent + ":ms" + metaClaimsSettled + ":cr" + coinRemoveResendsSent
+                + ":st" + coinClaimStarved + ":mr" + metaClaimResendsSent + ":ms" + metaClaimsSettled + ":mc" + metaCoinClaimsSent + ":cr" + coinRemoveResendsSent
                 + "/an" + coinAnnounceDuplicates + ":cf" + coinAnnounceConflicts + ":miss" + coinAnnounceAssetMisses
                 + ":val" + coinAnnounceValueMismatches + ":rj" + coinAnnounceRejects + ":st" + coinAnnounceStarved
                 + ":rt" + coinAnnounceRetries

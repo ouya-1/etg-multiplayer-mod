@@ -121,6 +121,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private bool spawningSharedPickup;
+        private readonly HashSet<uint> localCollectedMetaCoins = new HashSet<uint>();
         private static void SweepTrace(string value) { }
         private static EtgMultiplayerPlugin CoinClient()
         {

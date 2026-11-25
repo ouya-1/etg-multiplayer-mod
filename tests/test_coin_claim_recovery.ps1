@@ -24,7 +24,8 @@ try {
 $source = Join-Path $SourceDirectory 'EtgMultiplayerCurrency.cs'
 $income = Join-Path $SourceDirectory 'EtgMultiplayerIncome.cs'
 $dependencies = @($income, (Join-Path $SourceDirectory 'EtgMultiplayerProtocol.cs'),
-    (Join-Path $SourceDirectory 'EtgMultiplayerReliableStream.cs'))
+    (Join-Path $SourceDirectory 'EtgMultiplayerReliableStream.cs'),
+    (Join-Path $SourceDirectory 'EtgMultiplayerMetaCoinRules.cs'))
 $fixture = Join-Path $PSScriptRoot 'CoinClaimRecoveryTests.cs'
 # #239 A: the shared global-nearest attract strategy lives in its own product file. The extraction is
 # optional on disk so a missing implementation surfaces as the fixture's compile error (the red step),
