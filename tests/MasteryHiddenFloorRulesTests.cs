@@ -138,6 +138,34 @@ public static class MasteryHiddenFloorRulesTests
         Check("hell_entry_rejects_out_of_range",
             !MasteryHiddenFloorRules.ShouldTriggerRemoteHellEntry(true, true, true, 7.0f, 6.25f));
 
+        // 11. Host sleeping target wake & secret-wall blank wake
+        Check("wake_sleeping_target_when_missing_on_host",
+            MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(true, true, false));
+        Check("wake_sleeping_target_skips_when_already_resolved",
+            !MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(true, true, true));
+        Check("wake_sleeping_target_skips_client",
+            !MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(false, true, false));
+        Check("wake_secret_walls_when_host_blank_breaks_walls",
+            MasteryHiddenFloorRules.ShouldWakeSecretWallsForHostBlank(true, true, true));
+        Check("wake_secret_walls_skips_when_not_breaking_walls",
+            !MasteryHiddenFloorRules.ShouldWakeSecretWallsForHostBlank(true, true, false));
+
+        // 12. Client Forge-clear achievements (starting gun / blessed / challenge)
+        Check("client_starting_gun_awarded_when_clean",
+            MasteryHiddenFloorRules.ShouldAwardClientStartingGunFlag(true, true, true, false, false));
+        Check("client_starting_gun_denied_if_fired_other_gun",
+            !MasteryHiddenFloorRules.ShouldAwardClientStartingGunFlag(true, true, true, true, false));
+        Check("client_starting_gun_denied_if_already_credited",
+            !MasteryHiddenFloorRules.ShouldAwardClientStartingGunFlag(true, true, true, false, true));
+        Check("client_enchanted_gun_awarded",
+            MasteryHiddenFloorRules.ShouldAwardClientEnchantedGunAchievement(true, true, true, true, false));
+        Check("client_enchanted_gun_denied_for_host",
+            !MasteryHiddenFloorRules.ShouldAwardClientEnchantedGunAchievement(false, true, true, true, false));
+        Check("client_challenge_mode_awarded",
+            MasteryHiddenFloorRules.ShouldAwardClientChallengeModeAchievement(true, true, true, true, false));
+        Check("client_challenge_mode_denied_when_inactive",
+            !MasteryHiddenFloorRules.ShouldAwardClientChallengeModeAchievement(true, true, true, false, false));
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

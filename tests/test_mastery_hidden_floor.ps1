@@ -59,7 +59,20 @@ foreach ($needle in @(
     'SellCellController',
     'HellDragZoneController',
     'DelayedLoadCustomLevel',
-    'DelayedLoadNextLevel'
+    'DelayedLoadNextLevel',
+    'ApplyRatTrapdoorRequest',
+    'HandlePickupDrop',
+    'TryResolveDoorObject',
+    'ExecuteHostBlank',
+    'ApplyFireplaceRequest',
+    'FindSimpleSecretSwitch',
+    'FindBabyDragunJail',
+    'HandleBossFlagProgress',
+    'ACHIEVEMENT_STARTING_GUN',
+    'COMPLETE_GAME_WITH_ENCHANTED_GUN',
+    'COMPLETE_GAME_WITH_CHALLENGE_MODE',
+    'ResourcefulRatMinesHiddenTrapdoor',
+    'MajorBreakable'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"
