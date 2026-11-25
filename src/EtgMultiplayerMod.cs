@@ -1734,6 +1734,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Gunon replay hooks failed: " + e); }
                 try { InstallNetworkMenuHooks(h); }
                 catch (Exception e) { LogBoth("Native network menu hooks failed: " + e); }
+                try { InstallResultExitHooks(h); }
+                catch (Exception e) { LogBoth("Result exit hooks failed: " + e); }
                 InstallSuperhotHooks(h);
                 Log.LogInfo("Harmony patches applied (focus-loss auto-pause disabled).");
             }
