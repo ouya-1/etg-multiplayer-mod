@@ -9505,9 +9505,7 @@ namespace EtgMultiplayer
                 .Append(":res").Append(deathDescriptorResendsSent)
                 // W-1：死亡可靠流（消费/挂起/去重/拒收/补发/越过 + ACK 三计数），定长无界风险。
                 .Append(' ').Append(DescribeDeathStream());
-            sb.Append(" glyph[").Append(nativeTextGlyphProbe).Append("]")
-                .Append(" ctext[").Append(cardTextProbe).Append("]")
-                .Append(", card=").Append(cardRefreshDiag)
+            sb.Append(", card=").Append(cardRefreshDiag)
                 .Append(", wipe=").Append(coopWipeReleases).Append("[").Append(coopDeathVerdict).Append("]")
                 .Append(", dsum=").Append(deathSummaryReport).Append(" open=").Append(deathSummaryOpenReport)
                 .Append(" seen=").Append(deathSummaryPagesSeenMax).Append("/").Append(deathSummaryPagesSeen).Append(" sw=").Append(deathSummarySwitches)
