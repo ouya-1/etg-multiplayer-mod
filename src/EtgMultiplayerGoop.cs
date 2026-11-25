@@ -3023,7 +3023,7 @@ namespace EtgMultiplayer
                 {
                     goopRepairSnapshotWait = 0;
                     goopRepairNoProgress = 0;
-                    goopBaselineRequested = false;
+                    goopBaselineRequested = goopSnapshotRequired;
                     goopRepairPending = true;
                     return;
                 }
@@ -3042,6 +3042,7 @@ namespace EtgMultiplayer
                     return;
                 }
                 SendWorldPacket(GoopWire.BuildRequest((ushort)myFloor, GoopCut(), wantBusy, ProtocolRevision), manualPeer);
+                goopRepairPending = goopSnapshotRequired;
                 return;
             }
             // S0 (D1): the replay path.  Progress is measured on (lowest unresolved id, cut,

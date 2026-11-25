@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$SourceRoot,
-    [string]$OriginalRef = 'dc0e3b42e93ef1c5b3aea918a5dc8d31969c9422'
+    [string]$OriginalRef = 'dc0e3b42e93ef1c5b3aea918a5dc8d31969c9422',
+    [string]$OriginalFailure = 'tail-wouldblock-preserves-pending-and-reason'
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -20,6 +21,7 @@ $resolvedOriginal = ($resolvedOriginal -join '').Trim()
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $output = Join-Path $tempRoot ('etgm-goop851-' + [Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($output)
+$outputOwner = (Get-Acl -LiteralPath $output).Owner
 Write-Output "OUTPUT=$output"
 $generated = [Collections.Generic.List[string]]::new()
 $children = [Collections.Generic.List[Diagnostics.Process]]::new()
@@ -63,7 +65,7 @@ function Run-Child([string]$File, [string[]]$Arguments, [string]$Name) {
     $stdout = Join-Path $output ($Name + '.stdout.log')
     $stderr = Join-Path $output ($Name + '.stderr.log')
     $options = @{ FilePath = $File; PassThru = $true; WorkingDirectory = $output;
-        RedirectStandardOutput = $stdout; RedirectStandardError = $stderr }
+        RedirectStandardOutput = $stdout; RedirectStandardError = $stderr; WindowStyle = 'Hidden' }
     if ($Arguments.Count -gt 0) { $options.ArgumentList = $Arguments }
     $process = Start-Process @options
     $children.Add($process)
@@ -162,7 +164,7 @@ try {
         $originalRun.Count -eq 1 -and $originalRun[0].exitCode -eq 1
     if ($originalFailed) {
         $originalFailed = [IO.File]::ReadAllText($originalRun[0].stdout).Contains(
-            'FAIL tail-wouldblock-preserves-pending-and-reason')
+            'FAIL ' + $OriginalFailure)
     }
     if ($currentPassed -and $originalFailed) { $exitCode = 0 }
 } catch {
@@ -188,9 +190,8 @@ try {
             -not [IO.Path]::GetFileName($output).StartsWith('etgm-goop851-')) {
             throw 'Cleanup output ownership/path mismatch'
         }
-        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
         $owner = (Get-Acl -LiteralPath $output).Owner
-        if ($owner -ne $identity.Name -and $owner -ne $identity.User.Value) {
+        if ($owner -ne $outputOwner) {
             throw 'Cleanup blocked by output ACL owner mismatch'
         }
         $users = @(Get-CimInstance Win32_Process | Where-Object {
