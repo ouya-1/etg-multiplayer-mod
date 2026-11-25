@@ -216,7 +216,8 @@ namespace EtgMultiplayer
                 WriteNpcContributions(writer, player.npcContributions);
                 NpcTradeCodec.WriteJournal(writer, player.npcTransactions);
                 WriteNpcShopPersonal(writer, player.shop);
-                if (player.crest != null) WriteCrestRecovery(writer, player.crest);
+                WriteCrestRecovery(writer, player.crest);
+                writer.Write(player.vitals.equipText ?? "");
                 RequireRecovery(stream.Length <= MaxCheckpointPlayerBytes, "Checkpoint player is too large.");
                 return stream.ToArray();
             }
@@ -237,6 +238,7 @@ namespace EtgMultiplayer
                     byte[] vitals = ReadCheckpointBytes(reader, VitalsRecordSize);
                     RequireRecovery(vitals[0] == player.slot, "Checkpoint life record has the wrong owner.");
                     player.vitals = ReadVitalsRecord(vitals, 0);
+                    RequireRecovery(player.vitals != null, "Invalid checkpoint life counters.");
                     player.gunSoul = ReadGunSoulRecovery(reader);
                     player.sessionStats = ReadCheckpointStats(reader); player.savedStats = ReadCheckpointStats(reader);
                     int count = reader.ReadUInt16();
@@ -247,6 +249,7 @@ namespace EtgMultiplayer
                     player.npcTransactions = NpcTradeCodec.ReadJournal(reader);
                     if (stream.Position < stream.Length) player.shop = ReadNpcShopPersonal(reader);
                     player.crest = ReadCrestRecovery(reader);
+                    player.vitals.equipText = ReadRecoveryEquipmentText(reader, player.inventory);
                     RequireRecovery(stream.Position == stream.Length, "Unexpected checkpoint player suffix.");
                     EncodeCheckpointPlayer(player);
                     return player;
@@ -466,6 +469,12 @@ namespace EtgMultiplayer
                     writer.Write(life.downed);
                 }
                 NpcTradeCodec.WriteJournal(writer, checkpoint.npcTransactions);
+                writer.Write((byte)checkpoint.stats.Count);
+                foreach (var entry in checkpoint.stats)
+                {
+                    writer.Write((byte)entry.Key);
+                    writer.Write(entry.Value.cardItemsText ?? "");
+                }
                 RequireRecovery(stream.Length <= MaxRecoveryBytes, "Host checkpoint is too large.");
                 return stream.ToArray();
             }
@@ -522,6 +531,22 @@ namespace EtgMultiplayer
                         });
                     }
                     checkpoint.npcTransactions = NpcTradeCodec.ReadJournal(reader);
+                    if (stream.Position < stream.Length)
+                    {
+                        int equipmentCount = reader.ReadByte();
+                        RequireRecovery(equipmentCount == checkpoint.stats.Count, "Invalid checkpoint equipment count.");
+                        var slots = new HashSet<int>();
+                        for (int index = 0; index < equipmentCount; index++)
+                        {
+                            int slot = reader.ReadByte();
+                            RequireRecovery(checkpoint.stats.ContainsKey(slot) && slots.Add(slot),
+                                "Invalid checkpoint equipment owner.");
+                            ApplyCardItemsText(checkpoint.stats[slot], reader.ReadString());
+                        }
+                    }
+                    else
+                        foreach (var entry in checkpoint.stats)
+                            ApplyCardItemsText(entry.Value, checkpoint.players[entry.Key].vitals.equipText);
                     RequireRecovery(stream.Position == stream.Length, "Unexpected host checkpoint suffix.");
                     EncodeHostCheckpoint(checkpoint);
                     return checkpoint;

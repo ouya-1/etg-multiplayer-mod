@@ -61,7 +61,7 @@ namespace EtgMultiplayer
         // （实测 `20260918-142123-003`：客户端 `rs=pkt6:hwp6:disp6` 而 `app=try0`）。
         private const int StatsSharesOffset = 56;
         private const int StatsCardOffset = StatsSharesOffset + StatsSharesSize;
-        private const int StatsMaxRecordsPerPacket = 12;
+        private const int StatsMaxRecordsPerPacket = (WireProtocol.MaxInnerPayload - 12) / StatsRecordSize;
         private const byte StatsFlagFull = 1;
         private const byte StatsFlagDeparted = 1;
         private const byte StatsFlagRetired = 2;
@@ -292,6 +292,7 @@ namespace EtgMultiplayer
             // 装备 id 列表的字符串形态。**两边都要**：权威端据此判断"变没变"，接收端读到的就是
             // 它，客户端不该自己再拼（id 的权威在主机，客户端只有本机那一份）。
             public string cardItemsText = "";
+            public uint equipmentRevision;
             // R11（计划 14.3.7）：这一局里这个人**真的在场上**的累计秒数（权威端每秒加一次，
             // 离场的那几拍不加）。0 表示"没有这一项数据"，显示端要跟 0 秒分开。
             public float participation;
@@ -990,6 +991,10 @@ namespace EtgMultiplayer
         private void RetireParticipantStats(int slot, PlayerRunStats stats)
         {
             if (stats == null || stats.participantId == Guid.Empty) return;
+            PlayerRunStats known;
+            if (participantHistory.TryGetValue(stats.participantId, out known) && known != null
+                && unchecked((int)(known.revision - stats.revision)) > 0)
+                stats = known;
             PlayerRunStats retired = CloneRunStats(stats);
             retired.slot = slot;
             retired.departed = true;
@@ -1321,6 +1326,11 @@ namespace EtgMultiplayer
             List<PlayerRunStats> retired = full || statsRetiredDirty ? retiredRecords : null;
             if (retired != null && retired.Count > StatsMaxHistoryRecords)
                 retired = retired.GetRange(retired.Count - StatsMaxHistoryRecords, StatsMaxHistoryRecords);
+            foreach (PlayerRunStats stats in runStats.Values)
+                SendStatsEquipment(stats, Guid.Empty, stats.equipmentRevision, value => BroadcastWorldPacket(value));
+            if (retired != null)
+                foreach (PlayerRunStats stats in retired)
+                    SendStatsEquipment(stats, Guid.Empty, stats.equipmentRevision, value => BroadcastWorldPacket(value));
             if (slots.Count == 0 && (retired == null || retired.Count == 0)) return;
             // 现役记录先发、退场记录跟在同一包后面：接收端按标志位分流，包内的顺序只是一种约定。
             List<PlayerRunStats> records = statsRecordScratch;
@@ -1344,7 +1354,7 @@ namespace EtgMultiplayer
                 for (int i = 0; i < count; i++)
                 {
                     PlayerRunStats record = records[start + i];
-                    WriteRunStatsRecord(packet, 12 + i * StatsRecordSize, record.slot, record);
+                    WriteRunStatsNetworkRecord(packet, 12 + i * StatsRecordSize, record.slot, record);
                     if (record.participantId == Guid.Empty) continue;
                     statsLastSentRevision[record.participantId] = record.revision;
                     if (record.retired) statsRetiredRecordsSent++;
@@ -1370,10 +1380,14 @@ namespace EtgMultiplayer
 
         private void HandleRunStats(byte[] packet)
         {
+            if (packet[5] == StatsEquipmentFlag)
+            {
+                HandleStatsEquipment(packet);
+                return;
+            }
             runStatsPacketsReceived++;
             if (settlementFinalized) { runStatsPacketsAfterFinal++; return; }
             uint revision = BitConverter.ToUInt32(packet, 8);
-            bool fullPacket = (packet[5] & StatsFlagFull) != 0;
             // 包级闸门。R12（重启之后那条夹具断言暴露的缺陷）：原来只判"版本有没有前进"，
             // 于是**全量刷新**在接收端重置之后（新一局、重连、晚加入）也进不来——接收端的表会
             // 停在"只有后来变化过的那几条记录"这种半张表上，直到主机那边碰巧有人掉血
@@ -1384,7 +1398,6 @@ namespace EtgMultiplayer
             {
                 int delta = unchecked((int)(revision - receivedStatsRevision));
                 if (delta < 0) return;
-                if (delta == 0 && !fullPacket) return;
             }
             Dictionary<int, PlayerRunStats> incoming = new Dictionary<int, PlayerRunStats>();
             Dictionary<Guid, PlayerRunStats> retiredIncoming = new Dictionary<Guid, PlayerRunStats>();
@@ -1392,10 +1405,11 @@ namespace EtgMultiplayer
             {
                 int offset = 12 + i * StatsRecordSize;
                 int slot = packet[offset];
-                PlayerRunStats stats = ReadRunStatsRecord(packet, offset);
+                PlayerRunStats stats = ReadRunStatsNetworkRecord(packet, offset);
                 // R12（计划 14.3.2）：退场记录按**身份**去重（它的槽位可能已经被别人坐了，
                 // 按槽位判重会把现役的那一条顶掉）；现役记录仍然一槽一条。
                 if (slot > MaxPeers || stats == null) return;
+                PreservePendingStatsEquipment(stats);
                 if (stats.retired)
                 {
                     if (stats.participantId == Guid.Empty) return;
@@ -1414,6 +1428,7 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<int, PlayerRunStats> pair in incoming)
             {
                 ApplyRunStatsRecord(pair.Value);
+                ApplyReceivedStatsEquipment(pair.Value.participantId);
                 statsRecordsApplied++;
             }
             foreach (KeyValuePair<Guid, PlayerRunStats> pair in retiredIncoming)
@@ -1422,6 +1437,7 @@ namespace EtgMultiplayer
                 if (participantHistory.TryGetValue(pair.Key, out known) && known != null
                     && unchecked((int)(pair.Value.revision - known.revision)) <= 0) continue;
                 participantHistory[pair.Key] = pair.Value;
+                ApplyReceivedStatsEquipment(pair.Key);
                 statsRetiredRecordsApplied++;
             }
         }
@@ -1525,8 +1541,13 @@ namespace EtgMultiplayer
                 int id = i < stats.cardItems.Count ? stats.cardItems[i] : 0;
                 Array.Copy(BitConverter.GetBytes((ushort)(id & 0xFFFF)), 0, packet, offset + i * 2, 2);
             }
-            WriteCardText(packet, offset + StatsCardItemsSize, StatsCardItemsTextBytes,
-                stats.cardItemsText);
+            string items = stats.cardItemsText ?? "";
+            if (items.Length >= StatsCardItemsTextBytes)
+            {
+                int end = items.LastIndexOf(',', StatsCardItemsTextBytes - 1);
+                items = end < 0 ? "" : items.Substring(0, end);
+            }
+            WriteCardText(packet, offset + StatsCardItemsSize, StatsCardItemsTextBytes, items);
             WriteCardText(packet, offset + StatsCardItemsSize + StatsCardItemsTextBytes,
                 StatsCardResourceBytes, stats.cardResources);
         }
@@ -1684,11 +1705,13 @@ namespace EtgMultiplayer
         {
             PlayerRunStats result = new PlayerRunStats {
                 character = source.character, damageDealt = source.damageDealt,
+                revision = source.revision,
                 kills = source.kills, damageTaken = source.damageTaken,
                 deaths = source.deaths, revives = source.revives,
                 // 参战时长也要跟着克隆走：冻结表、历史表拿到的都必须是当时的那一刻的值，
                 // 漏掉这一项就会看到"离队的人参战 0 秒"。
                 participation = source.participation,
+                equipmentRevision = source.equipmentRevision,
                 bosses = source.bosses,
                 participantId = source.participantId, departed = source.departed, slot = source.slot
             };
@@ -1750,6 +1773,10 @@ namespace EtgMultiplayer
             frozenRoomOrder = null;
             roomLedgerEvents = 0;
             participantHistory.Clear();
+            statsEquipment.Clear();
+            settlementEquipment.Clear();
+            statsEquipmentPages.Clear();
+            settlementEquipmentPages.Clear();
             statsSlotOwners.Clear();
             statsLastSentRevision.Clear();
             nextHitSequence = 0;

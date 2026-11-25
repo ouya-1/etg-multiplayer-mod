@@ -911,6 +911,11 @@ namespace EtgMultiplayer
 
         private void RemoveRemotePlayer(int slot)
         {
+            if (IsClient)
+            {
+                playerVitals.Remove(slot);
+                vitalsEquipment.Remove(slot);
+            }
             Peer removed;
             remotePlayers.TryGetValue(slot, out removed);
             remotePlayers.Remove(slot);
@@ -1195,6 +1200,7 @@ namespace EtgMultiplayer
                 statsSlotOwners.Remove(slot);
                 statsLastSentRevision.Remove(identity);
                 playerVitals.Remove(slot);
+                vitalsEquipment.Remove(slot);
                 statsTable.Remove(slot);
                 curseBySlot.Remove(slot);
                 coopLives[slot] = new CoopLife { lifeRevision = GetCoopLife(slot).lifeRevision + 1u };

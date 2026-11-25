@@ -996,6 +996,7 @@ namespace EtgMultiplayer
                 byte[] row = new byte[StatsRecordSize];
                 WriteRunStatsRecord(row, 0, slot, GetRunStats(slot));
                 PlayerRunStats frozen = ReadRunStatsRecord(row, 0);
+                if (frozen != null) ApplyCardItemsText(frozen, GetRunStats(slot).cardItemsText);
                 if (frozen != null) frozen.slot = slot;
                 settlementStats[slot] = frozen;
                 settlementIdentities[slot] = ParticipantForSlot(slot);
@@ -1015,7 +1016,7 @@ namespace EtgMultiplayer
             finalSettlementPacket = BuildSettlementPacket();
             settlementChecksum = SettlementChecksum(finalSettlementPacket);
             EndHostCheckpoint();
-            BroadcastRunPacket(finalSettlementPacket);
+            SendSettlementWithEquipment(BroadcastRunPacket);
             BroadcastCoopLife();
             LogBoth("Final settlement frozen id=" + settlementId.ToString("N") + " revision="
                 + settlementRevision + " players=" + settlementStats.Count + " freezeTick="
@@ -1132,6 +1133,7 @@ namespace EtgMultiplayer
                 int slot = packet[offset];
                 PlayerRunStats stats = ReadRunStatsRecord(packet, offset);
                 if (slot > MaxPeers || stats == null || incoming.ContainsKey(slot)) return;
+                if (!ApplySettlementEquipment(ReadParticipantId(packet, SettlementIdOffset), revision, slot, stats)) return;
                 incoming[slot] = stats;
                 identities[slot] = ReadParticipantId(packet, offset + SettlementIdentityOffset);
             }
@@ -1274,6 +1276,7 @@ namespace EtgMultiplayer
                 byte[] row = new byte[StatsRecordSize];
                 WriteRunStatsRecord(row, 0, slot, GetRunStats(slot));
                 PlayerRunStats frozen = ReadRunStatsRecord(row, 0);
+                if (frozen != null) ApplyCardItemsText(frozen, GetRunStats(slot).cardItemsText);
                 if (frozen != null) frozen.slot = slot;
                 settlementStats[slot] = frozen;
                 settlementIdentities[slot] = ParticipantForSlot(slot);
@@ -1414,6 +1417,7 @@ namespace EtgMultiplayer
                 settlementSendTimer -= dt;
                 if (settlementSendTimer > 0f) return;
                 settlementSendTimer = 0.35f;
+                List<byte[]> settlementPackets = null;
                 // 补正之后要把**新表**送到每一端：`settlementAcknowledged` 记的是"这一端回过 ACK"，
                 // 但它回的是**旧表**的 ACK——所以补正时这张集合必须清掉（`RepublishSettlement` 里做了），
                 // 否则补正表只会发给"还没回过 ACK"的人，四个端手里永远停在被作废的那一版
@@ -1426,7 +1430,12 @@ namespace EtgMultiplayer
                     bool resend = settlementCorrectionResendUntil > Time.unscaledTime;
                     if (resend || !settlementAcknowledged.Contains(peer.participantId))
                     {
-                        SendRunPacket(finalSettlementPacket, peer.handle);
+                        if (settlementPackets == null)
+                        {
+                            settlementPackets = new List<byte[]>();
+                            SendSettlementWithEquipment(settlementPackets.Add);
+                        }
+                        foreach (byte[] packet in settlementPackets) SendRunPacket(packet, peer.handle);
                         if (hostVictoryOutcomePackets != null)
                             foreach (byte[] outcome in hostVictoryOutcomePackets) SendWorldPacket(outcome, peer.handle);
                         if (resend) settlementCorrectionResends++;
@@ -1878,11 +1887,12 @@ namespace EtgMultiplayer
         {
             if (stats == null) return;
             if (items == null) items = "";
+            if (stats.cardItemsText != items) stats.equipmentRevision++;
             stats.cardItemsText = items;
             stats.cardItems.Clear();
             if (items.Length == 0) return;
             string[] parts = items.Split(',');
-            for (int i = 0; i < parts.Length && i < StatsMaxCardItems; i++)
+            for (int i = 0; i < parts.Length; i++)
             {
                 int id;
                 if (int.TryParse(parts[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out id)
