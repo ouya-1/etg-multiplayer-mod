@@ -14,7 +14,7 @@ $sourceRoot = (Resolve-Path -LiteralPath $SourceDirectory).Path
 $run = New-OfflineFixture $OutputDirectory 'etgm-orbital-lute-'
 $result = [ordered]@{
     issue = 1637; status = 'blocked'; sourceDirectory = $sourceRoot; sourceRevision = $SourceRevision
-    runs = $run.Runs; native = $false; window = 'NOT_USED'; independentExecution = $false
+    runs = $run.Runs; native = $false; window = 'NOT_USED'
     boundary = 'Actual product sample/send/parse/apply/settings/draw/retire methods; original native UnitCenter getter, movement callback and vector helpers. Unity objects, collider regeneration endpoint, packet delivery and destruction scheduling are CLR boundaries. No Unity/GPU, real network, pixels or original native Update execution.'
 }
 $failure = $null

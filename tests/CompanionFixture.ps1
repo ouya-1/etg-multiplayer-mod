@@ -56,7 +56,7 @@ function Invoke-CompanionFixture([string]$OutputDirectory, [string]$SourceDirect
     $run = New-OfflineFixture $OutputDirectory 'etgm-'
     $result = [ordered]@{
         issue = $Issue; status = 'blocked'; sourceDirectory = $SourceDirectory; sourceRevision = $SourceRevision
-        native = $false; window = 'NOT_USED'; independentExecution = $false
+        native = $false; window = 'NOT_USED'
         scope = $Scope
         methods = $Methods; runs = $run.Runs; expectedRegression = [bool]$ExpectRegression
         compileExit = -1; testExit = $null; checks = 0; failures = $null; failedCases = @()
