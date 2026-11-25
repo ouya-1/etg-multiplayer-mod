@@ -1592,6 +1592,11 @@ namespace EtgMultiplayer
                 return;
             }
             BaselineTransferTracker tracker = BaselineTransfers();
+            if (tracker.ActiveCount == 0)
+            {
+                goopBaselineOutboxBytes = 0L;
+                return;
+            }
             double now = (System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency);
             // A receiver that never confirms (its BaselineApplied was lost, or it left) must not hold
             // a peer's window forever: the retire window is the same 30s the reserve cache uses.
