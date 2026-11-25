@@ -279,8 +279,9 @@ namespace EtgMultiplayer
             if (journal.gunSoul.waiting) journal.vitals.flags |= 32;
             foreach (int id in completedPickupGrants) journal.grants.Add(id);
             foreach (KeyValuePair<int, PendingDrop> pair in pendingDrops)
-                journal.drops.Add(new RecoveryDrop {
-                    operation = pair.Key, packet = (byte[])pair.Value.packet.Clone(), rejected = pair.Value.rejected });
+                if (!IsHeartStorageDrop(pair.Value.state))
+                    journal.drops.Add(new RecoveryDrop {
+                        operation = pair.Key, packet = (byte[])pair.Value.packet.Clone(), rejected = pair.Value.rejected });
             // Native inventory serialization can call back into the plugin.
             // Reject a mixed vintage; the periodic writer can retry a fresh cut.
             RequireRecovery(ReferenceEquals(Instance, this) && IsClient && sessionStarted

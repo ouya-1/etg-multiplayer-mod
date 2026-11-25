@@ -387,6 +387,7 @@ namespace EtgMultiplayer
 
         private void InstallMeduziPresentationHooks(Harmony harmony)
         {
+            InstallMeduziCorpseHooks(harmony);
             harmony.Patch(AccessTools.Method(typeof(MeduziStoneEyesBehavior), "AnimationEventTriggered",
                 new Type[] { typeof(tk2dSpriteAnimator), typeof(tk2dSpriteAnimationClip), typeof(int) }),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "MeduziStoneEyeEventPostfix"));
@@ -475,6 +476,7 @@ namespace EtgMultiplayer
 
         private void ClearMeduziVisuals()
         {
+            ClearMeduziCorpses();
             clientMeduziStoneWaves.Clear();
             meduziVisualSequences.Clear(); meduziVisualFrames.Clear(); meduziShadowFrames.Clear();
             meduziGunApplied.Clear(); meduziLastCapturedFlags.Clear(); meduziProbeLogged.Clear();

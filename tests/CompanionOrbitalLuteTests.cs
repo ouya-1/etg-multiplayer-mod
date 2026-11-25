@@ -32,6 +32,25 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private static bool LegacyLuteShape(byte[] packet)
+        {
+            var projected = new byte[LegacyCompanionsWire.StateHeader + packet.Length - CompanionsWire.StateHeader
+                - packet[6] * (CompanionsWire.RecordHeaderSize - LegacyCompanionsWire.RecordHeaderSize)];
+            Array.Copy(packet, projected, LegacyCompanionsWire.StateHeader);
+            int sourceAt = CompanionsWire.StateHeader;
+            int targetAt = LegacyCompanionsWire.StateHeader;
+            for (int index = 0; index < packet[6]; index++)
+            {
+                int length = packet[sourceAt + 9];
+                Array.Copy(packet, sourceAt, projected, targetAt, LegacyCompanionsWire.RecordHeaderSize);
+                Array.Copy(packet, sourceAt + CompanionsWire.RecordHeaderSize, projected,
+                    targetAt + LegacyCompanionsWire.RecordHeaderSize, length);
+                sourceAt += CompanionsWire.RecordHeaderSize + length;
+                targetAt += LegacyCompanionsWire.RecordHeaderSize + length;
+            }
+            return LegacyCompanionsWire.IsStateShape(projected, ProtocolRevision);
+        }
+
         private static Vector2 ResourceCenter(int offsetX, int offsetY, int width, int height)
         {
             var native = new NativeRigidbodyGeometry {
@@ -76,8 +95,8 @@ namespace EtgMultiplayer
             if (plugin.sent.Count != 0)
             {
                 Check(CompanionsWire.IsStateShape(plugin.sent[0], ProtocolRevision), label + " current packet accepted");
-                Check(!LegacyCompanionsWire.IsStateShape(plugin.sent[0], ProtocolRevision),
-                    label + " old wire rejects complete buff packet");
+                Check(!LegacyLuteShape(plugin.sent[0]),
+                    label + " old flag schema rejects orbital buff after envelope projection");
             }
             CompanionProxy proxy = plugin.Deliver(local, true);
             GameObject root = proxy.go;
@@ -95,15 +114,14 @@ namespace EtgMultiplayer
                 && Near(((Vector2)offset.GetValue(proxy)).y, resourceCenter.y), label + " actual body center cached");
             root.orbital.specRigidbody = null;
             root.orbital = null;
-            proxy.orbitRadius = 0f;
-            proxy.orbitSpeed = 0f;
             proxy.shouldRotate = true;
-            proxy.perfectOrbitalFactor = 1f;
+            proxy.orbitSpeed = 0f;
             proxy.orbitPhaseSet = true;
             proxy.orbitSamplePending = false;
             proxy.orbitPhase = 90f;
             proxy.sprite.centerOffset = new Vector2(5f, 7f);
             proxy.sprite.depthShift = 3f;
+            plugin.DriveCompanionProxy(proxy, Vector2.zero, 0.001f);
             var oracle = new NativeOrbital { specRigidbody = new NativeRigidbodyGeometry {
                 PrimaryPixelCollider = new PixelCollider { Width = width, Height = height }
             } };
@@ -114,7 +132,6 @@ namespace EtgMultiplayer
             })
             {
                 proxy.pos = position;
-                proxy.orbitAverage = position;
                 if (proxy.luteVfx != null) proxy.luteVfx.transform.rotation = Quaternion.Euler(0f, 0f, 75f);
                 plugin.DriveCompanionProxy(proxy, position, 0f);
                 Check(proxy.luteVfx != null, label + " visible buff built");
@@ -140,8 +157,8 @@ namespace EtgMultiplayer
             plugin.ReadLocalCompanionState(local, kind);
             Check((local.flags & CompanionsWire.FlagLuteBuff) == 0, label + " Unity destroyed effect clears sampled bit");
             plugin.SendCompanionChannel(0.001f, true);
-            Check(plugin.sent.Count == 2 && LegacyCompanionsWire.IsStateShape(plugin.sent[1], ProtocolRevision),
-                label + " disappearance sends legacy-compatible clear state");
+            Check(plugin.sent.Count == 2 && CompanionsWire.IsStateShape(plugin.sent[1], ProtocolRevision)
+                && LegacyLuteShape(plugin.sent[1]), label + " disappearance retains legacy clear flags");
             plugin.Deliver(local, false);
             plugin.DriveCompanionProxy(proxy, proxy.pos, 0f);
             Check(!ReferenceEquals(first, null) && first.destroyed, label + " native end destroys displayed buff");
@@ -179,8 +196,8 @@ namespace EtgMultiplayer
                 plugin.DriveCompanionProxy(proxy, Vector2.zero, 0f);
                 Check(proxy.luteVfx == null && SpawnManager.created.Count == 0, "no-effect state never spawns icon");
                 plugin.SendCompanionState();
-                Check(plugin.sent.Count == 1 && LegacyCompanionsWire.IsStateShape(plugin.sent[0], ProtocolRevision),
-                    "no-effect orbital remains legal on old wire");
+                Check(plugin.sent.Count == 1 && CompanionsWire.IsStateShape(plugin.sent[0], ProtocolRevision)
+                    && LegacyLuteShape(plugin.sent[0]), "no-effect orbital retains legal old flags");
             }
         }
 

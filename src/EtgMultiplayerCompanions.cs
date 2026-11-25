@@ -12,7 +12,7 @@ namespace EtgMultiplayer
     //
     // ── 用户裁定（2026-09-20）────────────────────────────────────────────
     // 不做主机权威模拟、不造远端 `PlayerController` 代理主体；只保证"别人的屏幕上能看到、
-    // 行为与动画表现正确"。于是本文件只做一件事：**持有端上报身份 + 动画格 + 相位，其余各端用
+    // 行为与动画表现正确"。于是本文件只做一件事：**持有端上报身份 + 真实位置 + 动画格 + 相位，其余各端用
     // 同一个原生预制体在本地重建一份纯表现副本**。
     //
     // ── 为什么必须走这条路（源码判据）────────────────────────────────────
@@ -37,7 +37,7 @@ namespace EtgMultiplayer
     //     两次上报之间按 clip 自己的 `fps`/`wrapMode` 本地推进（`decompiled/tk2dSpriteAnimationClip.cs:5-27`），
     //     于是动画观感不取决于采样率。
     //   · 跟随目标的**回退坑**在这里被彻底绕开：副本没有 `CompanionController`、没有行为树，
-    //     位置由本模块朝"那名远端玩家的锚点"驱动。
+    //     位置按持有端sourceTick插值真实世界XY，锚点只维持既有玩家就绪/租约判据。
     //
     // ── Guon 石（P5-13）与"挡弹"的判断 ──────────────────────────────────
     // Guon 的代码族是 `IounStoneOrbitalItem : PlayerOrbitalItem`（`decompiled/IounStoneOrbitalItem.cs:5`），
@@ -45,7 +45,7 @@ namespace EtgMultiplayer
     // `PlayerOrbitalItem.CreateOrbital` 实例化并 `Initialize(owner)`（`PlayerOrbitalItem.cs:36-54,164-173`、
     // `PlayerOrbital.cs:127-152`）。"转速 2 倍/距离更远"（Blue）与分层全部是**预制体字段**
     // （`PlayerOrbital.orbitRadius:31`、`orbitDegreesPerSecond:33`；分层判据
-    // `CalculateTargetTier:106-124`）⇒ 本模块一律**从预制体读值 / 从持有端上报读相位**，
+    // `CalculateTargetTier:106-124`）⇒ 本模块从持有端读真实位置、相位，从预制体读旋转与表现参数，
     // 不硬编码任何一种 Guon。
     //
     // **挡弹属玩法判定，不是表现**：敌方子弹在与 `PlayerHitBox` 层相撞时命中环绕体的
@@ -362,7 +362,7 @@ namespace EtgMultiplayer
         }
         private readonly Dictionary<int, CompanionCursor> companionCursors = new Dictionary<int, CompanionCursor>();
 
-        // 一拍全量表的节拍。条目少（≤ 20）且稳态每条 10 字节 ⇒ ~8 Hz 的最坏带宽远低于姿态通道；
+        // 一拍全量表的节拍。条目≤20，稳态每条18字节，定义补发按包预算拆分；
         // 变化（新增/消失）时立即补发，所以"拿到同伴"是当拍可见的。
         private const float CompanionStateInterval = 0.12f;
         // 身份定义在条目出现后的这段时间里随每一拍重发（丢掉一拍不至于让对端永远认不出它）。
@@ -374,12 +374,10 @@ namespace EtgMultiplayer
         // 持有端这一拍没上报（链路断了）就整槽清掉，与 ghost 的 3s 判据一致。
         private const float CompanionPeerGoneSeconds = 3f;
         private const float CompanionDiagnosticInterval = 2f;
-        // 每收到一拍，环绕相位朝持有端的方位角挪这么多（其余时间本地推进）⇒ 滞后的一拍不会让石头跳。
         private const float CompanionPhaseBlend = 0.3f;
         // `PlayerController.CenterPosition` 相对 `transform.position` 的竖直偏移缺省值；正常情况下用
         // 生命体征通道里那具身体的真实 `hitboxOffset`（`src/EtgMultiplayerVitals.cs:246`）。
         private const float CompanionAnchorFallbackY = 0.5f;
-        private const float CompanionMinSpeed = 1f;
         private const float CompanionOrbitQuantum = 0.0625f;
         // 创建入口 Harmony 钩子万一没装上（私有方法签名变化）时的兜底扫描间隔：只自愈，不替代钩子。
         private const float CompanionHoverScanInterval = 2f;
@@ -398,6 +396,7 @@ namespace EtgMultiplayer
             public byte frame;
             public byte angle;
             public byte flags;
+            public Vector2 position;
             // 身份定义的字节（每个 key 只算一次：guid/itemId 在这个 key 的寿命里不变）——
             // 发送路径每 0.12s 走两遍（算长度 / 写），不缓存就是每拍两次小数组分配。
             public byte[] definition;
@@ -453,11 +452,12 @@ namespace EtgMultiplayer
             public int pingPongPosition;
             public int appliedFrame = -1;
             public Vector2 pos;
-            public Vector2 orbitAverage;
-            public float orbitPhase;
-            public bool orbitPhaseSet;
-            public bool orbitSamplePending;
-            public float orbitSampleTime;
+            public readonly PlayoutClock positionClock = new PlayoutClock();
+            public readonly PlayoutHistory positionHistory = new PlayoutHistory();
+            public float latestPositionTime;
+            public float orbitPhase, orbitSampleTime;
+            public bool orbitPhaseSet, orbitSamplePending;
+            public float orbitSpeed = 90f;
             public byte wireAngle;
             public bool flip;
             public bool luteBuff;
@@ -465,25 +465,10 @@ namespace EtgMultiplayer
             public Vector2 orbitalCenterOffset;
             public bool visible = true;
             public float lastStateAt;
-            public float catchUpTime;
             public byte wireClip;
             public byte wireFrame;
-            public float spreadAngle;
-            public float lastFacingX;
             public long framesApplied;
-            // 预制体上读来的原生参数（kind=1 跟随参数 / kind=2 环绕参数）
-            public float idealRadius = 3f;
-            public float catchUpRadius = 7f;
-            public float walkSpeed = 6f;
-            public float catchUpSpeed = 7f;
-            public float catchUpMaxSpeed = 10f;
-            public float catchUpAccelTime = 5f;
-            public float orbitRadius = 3f;
-            public float orbitSpeed = 90f;
             public bool shouldRotate = true;
-            public float perfectOrbitalFactor;
-            public float sinWavelength = 3f;
-            public float sinAmplitude = 1f;
             public bool sineMotion;
             // kind=4（悬浮召唤枪）：目标枪资源 + 每拍姿态。接收端**直接覆盖**这些值，不本地推演轨道；
             // 重建条件只看身份切片（gunId/spriteId/creatorIndex/creatorKind），姿态变化不重建。
@@ -761,8 +746,6 @@ namespace EtgMultiplayer
             }
         }
 
-        // 上报的状态只有"身份 + 这一帧的动画格 + 方向 + 可见性 + 环绕方位角"。
-        // 位置**不上线**：跟随/环绕由接收端按同一个原生预制体的参数自己驱动 —— 这正是"本地重建"。
         private void ReadLocalCompanionState(LocalCompanion entry, byte kind)
         {
             if (kind == CompanionKindHover)
@@ -779,6 +762,7 @@ namespace EtgMultiplayer
                 AIActor actor = entry.target as AIActor;
                 if (actor != null)
                 {
+                    entry.position = actor.transform.position;
                     sprite = actor.sprite;
                     animator = actor.spriteAnimator;
                     if (actor.specRigidbody != null) moving = actor.specRigidbody.Velocity.sqrMagnitude > 0.01f;
@@ -792,6 +776,7 @@ namespace EtgMultiplayer
                 PlayerOrbital orbital = entry.target as PlayerOrbital;
                 if (orbital != null)
                 {
+                    entry.position = orbital.transform.position;
                     sprite = orbital.sprite;
                     animator = orbital.spriteAnimator;
                     luteBuff = companionOrbitalLuteVfxField.GetValue(orbital) as GameObject != null;
@@ -1326,52 +1311,55 @@ namespace EtgMultiplayer
                 if (companionPublishable.Count >= CompanionsWire.MaxRecords) { companionEntryOverflow++; break; }
                 companionPublishable.Add(candidate);
             }
-            int count = companionPublishable.Count;
-            // 首两秒密集定义，此后每两秒补一份，允许迟加入/丢定义/身份过期后恢复。
-            bool refreshDefinitions = Time.unscaledTime >= companionNextDefinitionAt;
-            int size = CompanionsWire.StateHeader;
-            for (int i = 0; i < count; i++)
+            float sampledAt = Time.unscaledTime;
+            uint sourceTick = unchecked((uint)Environment.TickCount);
+            bool refreshDefinitions = sampledAt >= companionNextDefinitionAt;
+            int first = 0;
+            do
             {
-                LocalCompanion entry = companionPublishable[i];
-                // kind=4 的姿态就装在 definition 里 ⇒ 每拍都必须带定义；kind=1..3 保持
-                // 首两秒密集 + 之后每两秒补一份的既有语义（STONE-1：旧 kind 行为不变）。
-                bool wantDefinition = entry.definitionLength > 0
-                    && (entry.kind == CompanionKindHover || refreshDefinitions
-                        || Time.unscaledTime - entry.spawnedAt < CompanionDefinitionResendSeconds);
-                size += CompanionsWire.RecordHeaderSize + (wantDefinition ? entry.definitionLength : 0);
-            }
-            byte[] packet = new byte[size];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
-            packet[4] = MsgCompanionState;
-            packet[5] = IsClient ? mySlot : (byte)0;   // 主机自己的玩家 = 槽位 0（与 MsgPlayerShots 同约定）
-            packet[6] = (byte)count;
-            packet[7] = ProtocolRevision;
-            Array.Copy(BitConverter.GetBytes(++companionSequence), 0, packet, 8, 4);
-            BitConverter.GetBytes(IsClient ? myFloor : hostFloorCounter).CopyTo(packet, 12);
-            // R2 身份：必须走 LocalOriginBinding()。裸字段 `localOriginBinding` 只在客机槽位分配
-            // 时写入（`EtgMultiplayerSession.cs:186`，`EtgMultiplayerWeapons.cs:916` 同注），主机侧
-            // 恒为 0；主机自持同伴时包头 binding=0，被对端 IsStateShape 的 binding==0 闸门整包拒收
-            // → host→client 方向同伴/悬浮枪永远不可见（2026-10-21 native226b 不对称实测）。
-            BitConverter.GetBytes(LocalOriginBinding()).CopyTo(packet, 16);
-            int at = CompanionsWire.StateHeader;
-            for (int i = 0; i < count; i++)
-            {
-                LocalCompanion entry = companionPublishable[i];
-                // kind=4 的姿态就装在 definition 里 ⇒ 每拍都必须带定义；kind=1..3 保持
-                // 首两秒密集 + 之后每两秒补一份的既有语义（STONE-1：旧 kind 行为不变）。
-                bool wantDefinition = entry.definitionLength > 0
-                    && (entry.kind == CompanionKindHover || refreshDefinitions
-                        || Time.unscaledTime - entry.spawnedAt < CompanionDefinitionResendSeconds);
-                byte flags = entry.flags;
-                if (wantDefinition) flags |= CompanionsWire.FlagDefinition;
-                at = CompanionsWire.WriteRecord(packet, at, entry.key, flags, entry.kind, entry.clip, entry.frame,
-                    entry.angle, entry.definition, wantDefinition ? entry.definitionLength : 0);
-                companionEntriesSent++;
-            }
-            if (IsClient) SendWorldPacket(packet, manualPeer);
-            else BroadcastWorldPacket(packet);
-            if (refreshDefinitions) companionNextDefinitionAt = Time.unscaledTime + CompanionDefinitionResendSeconds;
-            companionStatesSent++;
+                int end = first;
+                int size = CompanionsWire.StateHeader;
+                while (end < companionPublishable.Count)
+                {
+                    LocalCompanion entry = companionPublishable[end];
+                    bool wantDefinition = entry.definitionLength > 0
+                        && (entry.kind == CompanionKindHover || refreshDefinitions
+                            || sampledAt - entry.spawnedAt < CompanionDefinitionResendSeconds);
+                    int recordSize = CompanionsWire.RecordHeaderSize + (wantDefinition ? entry.definitionLength : 0);
+                    if (size + recordSize > CompanionsWire.MaxStateBytes) break;
+                    size += recordSize;
+                    end++;
+                }
+                byte[] packet = new byte[size];
+                BitConverter.GetBytes(Magic).CopyTo(packet, 0);
+                packet[4] = MsgCompanionState;
+                packet[5] = IsClient ? mySlot : (byte)0;
+                packet[6] = (byte)(end - first);
+                packet[7] = ProtocolRevision;
+                BitConverter.GetBytes(++companionSequence).CopyTo(packet, 8);
+                BitConverter.GetBytes(IsClient ? myFloor : hostFloorCounter).CopyTo(packet, 12);
+                BitConverter.GetBytes(LocalOriginBinding()).CopyTo(packet, 16);
+                BitConverter.GetBytes(sourceTick).CopyTo(packet, 22);
+                int at = CompanionsWire.StateHeader;
+                for (int index = first; index < end; index++)
+                {
+                    LocalCompanion entry = companionPublishable[index];
+                    bool wantDefinition = entry.definitionLength > 0
+                        && (entry.kind == CompanionKindHover || refreshDefinitions
+                            || sampledAt - entry.spawnedAt < CompanionDefinitionResendSeconds);
+                    byte flags = entry.flags;
+                    if (wantDefinition) flags |= CompanionsWire.FlagDefinition;
+                    at = CompanionsWire.WriteRecord(packet, at, entry.key, flags, entry.kind, entry.clip, entry.frame,
+                        entry.angle, entry.definition, wantDefinition ? entry.definitionLength : 0,
+                        entry.position.x, entry.position.y);
+                    companionEntriesSent++;
+                }
+                if (IsClient) SendWorldPacket(packet, manualPeer);
+                else BroadcastWorldPacket(packet);
+                companionStatesSent++;
+                first = end;
+            } while (first < companionPublishable.Count);
+            if (refreshDefinitions) companionNextDefinitionAt = sampledAt + CompanionDefinitionResendSeconds;
         }
 
         private void SendCompanionEnds()
@@ -1541,8 +1529,6 @@ namespace EtgMultiplayer
                 proxy.slot = slot;
                 proxy.key = key;
                 proxy.kind = kind;
-                // 每具副本的驻留点按 key 散开（互不重叠），同 key 稳定 ⇒ 不抖。
-                proxy.spreadAngle = (key % 8u) * (Mathf.PI * 2f / 8f);
                 map[key] = proxy;
             }
             else if (proxy.kind != kind)
@@ -1555,6 +1541,8 @@ namespace EtgMultiplayer
                 proxy.itemId = 0;
                 proxy.variant = "";
                 proxy.nextBuildAt = 0f;
+                proxy.positionClock.Reset();
+                proxy.positionHistory.Clear();
             }
             // M2：kind=4 在定义块**之前**独立分派 —— 它的 12B definition 是姿态载荷，
             // 不是 Actor GUID / Orbital 物品 id，绝不能落入下面的分支（也不能计 rejected）。
@@ -1590,6 +1578,12 @@ namespace EtgMultiplayer
                 proxy.variant = variant;
                 proxy.hasDefinition = true;
             }
+            float worldX = BitConverter.ToSingle(data, defOffset - CompanionsWire.RecordHeaderSize + 10);
+            float worldY = BitConverter.ToSingle(data, defOffset - CompanionsWire.RecordHeaderSize + 14);
+            proxy.latestPositionTime = proxy.positionClock.Observe(BitConverter.ToUInt32(data, 22), Time.unscaledTime);
+            proxy.positionHistory.Add(proxy.latestPositionTime, BitConverter.ToUInt32(data, 8),
+                new PlayoutFrame { x = worldX, y = worldY });
+            if (proxy.go == null) proxy.pos = new Vector2(worldX, worldY);
             Vector2 anchor;
             if (proxy.go == null && proxy.hasDefinition && Time.unscaledTime >= proxy.nextBuildAt
                 && TryCompanionAnchor(slot, out anchor))
@@ -1983,19 +1977,6 @@ namespace EtgMultiplayer
             proxy.clip = null;
             proxy.appliedFrame = -1;
             proxy.lastStateAt = Time.unscaledTime;
-            Vector2 anchor;
-            if (TryCompanionAnchor(proxy.slot, out anchor))
-            {
-                proxy.pos = anchor;
-                proxy.orbitAverage = anchor;
-            }
-            else
-            {
-                proxy.pos = Vector2.zero;
-                proxy.orbitAverage = Vector2.zero;
-            }
-            proxy.lastFacingX = proxy.pos.x;
-            proxy.orbitPhaseSet = false;
             proxy.framesApplied = 0;
             go.transform.position = new Vector3(proxy.pos.x, proxy.pos.y, 0f);
             SetCompanionProxyVisible(proxy, proxy.visible);
@@ -2014,32 +1995,7 @@ namespace EtgMultiplayer
 
         private void ReadCompanionProxySettings(CompanionProxy proxy, GameObject go)
         {
-            if (proxy.kind == CompanionKindActor)
-            {
-                CompanionFollowPlayerBehavior follow = null;
-                BehaviorSpeculator speculator = go.GetComponent<BehaviorSpeculator>();
-                if (speculator != null && speculator.MovementBehaviors != null)
-                {
-                    for (int i = 0; i < speculator.MovementBehaviors.Count; i++)
-                    {
-                        follow = speculator.MovementBehaviors[i] as CompanionFollowPlayerBehavior;
-                        if (follow != null) break;
-                    }
-                }
-                if (follow != null)
-                {
-                    if (follow.IdealRadius > 0f) proxy.idealRadius = follow.IdealRadius;
-                    if (follow.CatchUpRadius > 0f) proxy.catchUpRadius = follow.CatchUpRadius;
-                    if (follow.CatchUpSpeed > 0f) proxy.catchUpSpeed = follow.CatchUpSpeed;
-                    if (follow.CatchUpMaxSpeed > 0f) proxy.catchUpMaxSpeed = follow.CatchUpMaxSpeed;
-                    if (follow.CatchUpAccelTime > 0f) proxy.catchUpAccelTime = follow.CatchUpAccelTime;
-                }
-                AIActor actor = go.GetComponent<AIActor>();
-                if (actor != null && actor.MovementSpeed > CompanionMinSpeed) proxy.walkSpeed = actor.MovementSpeed;
-                if (proxy.catchUpMaxSpeed < proxy.walkSpeed) proxy.catchUpMaxSpeed = proxy.walkSpeed;
-                if (proxy.catchUpSpeed < proxy.walkSpeed) proxy.catchUpSpeed = proxy.walkSpeed;
-                return;
-            }
+            if (proxy.kind == CompanionKindActor) return;
             PlayerOrbital orbital = go.GetComponent<PlayerOrbital>();
             if (orbital != null)
             {
@@ -2050,12 +2006,8 @@ namespace EtgMultiplayer
                         body.UpdateCollidersOnRotation, body.UpdateCollidersOnScale);
                     proxy.orbitalCenterOffset = body.UnitCenter - (Vector2)go.transform.position;
                 }
-                if (orbital.orbitRadius > 0f) proxy.orbitRadius = orbital.orbitRadius;
-                if (orbital.orbitDegreesPerSecond > 0f) proxy.orbitSpeed = orbital.orbitDegreesPerSecond;
                 proxy.shouldRotate = orbital.shouldRotate;
-                proxy.perfectOrbitalFactor = orbital.perfectOrbitalFactor;
-                proxy.sinWavelength = orbital.SinWavelength;
-                proxy.sinAmplitude = orbital.SinAmplitude;
+                if (orbital.orbitDegreesPerSecond > 0f) proxy.orbitSpeed = orbital.orbitDegreesPerSecond;
                 proxy.sineMotion = orbital.SpecialID == PlayerOrbital.SpecialOrbitalIdentifier.BABY_DRAGUN;
             }
         }
@@ -2116,7 +2068,7 @@ namespace EtgMultiplayer
         }
 
         // ═══════════════════════════════════════════════════════════════════
-        // 接收端：每帧驱动（跟随 / 环绕 / 逐帧贴图 / 深度）
+        // 接收端：每帧驱动（源位置插值 / 朝向 / 逐帧贴图 / 深度）
         // ═══════════════════════════════════════════════════════════════════
         private void TickCompanionProxies(float dt)
         {
@@ -2214,8 +2166,29 @@ namespace EtgMultiplayer
         {
             if (proxy.go == null) return;
             bool orbital = IsCompanionOrbital(proxy.kind);
-            if (orbital) DriveCompanionOrbital(proxy, center, dt);
-            else DriveCompanionFollower(proxy, center, dt);
+            if (dt > 0f)
+            {
+                float positionX, positionY;
+                PlayoutFrame state;
+                bool extrapolated;
+                if (proxy.positionHistory.Sample(Math.Min(proxy.positionClock.RenderTime(Time.unscaledTime),
+                    proxy.latestPositionTime), out positionX, out positionY, out state, out extrapolated))
+                    proxy.pos = new Vector2(positionX, positionY);
+                if (orbital && proxy.shouldRotate)
+                {
+                    float targetPhase = CompanionsWire.AngleFromByte(proxy.wireAngle) - proxy.orbitSampleTime * proxy.orbitSpeed;
+                    if (!proxy.orbitPhaseSet)
+                    {
+                        proxy.orbitPhase = targetPhase;
+                        proxy.orbitPhaseSet = true;
+                    }
+                    else if (proxy.orbitSamplePending)
+                        proxy.orbitPhase += CompanionsWire.ShortestAngleDelta(proxy.orbitPhase, targetPhase) * CompanionPhaseBlend;
+                    proxy.orbitSamplePending = false;
+                    proxy.go.transform.localRotation = Quaternion.Euler(0f, 0f,
+                        proxy.orbitPhase + BraveTime.ScaledTimeSinceStartup * proxy.orbitSpeed);
+                }
+            }
             AdvanceCompanionFrame(proxy, dt);
             ApplyCompanionFrame(proxy);
             proxy.go.transform.position = new Vector3(proxy.pos.x, proxy.pos.y, 0f);
@@ -2256,91 +2229,6 @@ namespace EtgMultiplayer
                     proxy.luteVfx.transform.rotation = Quaternion.identity;
                 }
             }
-        }
-
-        // 跟随：与 `CompanionFollowPlayerBehavior` 同一套判据（理想半径内停、超追半径加速追、
-        // 超 30 单位直接瞬移，`decompiled/CompanionFollowPlayerBehavior.cs:11-17,204-232,218`），
-        // 只是把"寻路"换成"朝目标点直线走"——纯表现副本没有寻路网格，而远端身体的位置本来就是插值出来的。
-        private void DriveCompanionFollower(CompanionProxy proxy, Vector2 center, float dt)
-        {
-            Vector2 toOwner = center - proxy.pos;
-            float ownerDistance = toOwner.magnitude;
-            if (CompanionMotion.ShouldWarp(ownerDistance))
-            {
-                proxy.pos = center;
-                proxy.catchUpTime = 0f;
-                proxy.lastFacingX = proxy.pos.x;
-                return;
-            }
-            bool far = CompanionMotion.InCatchUp(ownerDistance, proxy.catchUpRadius);
-            if (far) proxy.catchUpTime += dt;
-            else proxy.catchUpTime = 0f;
-            // 驻留点：绕主人一圈里属于这具副本的那一格（key 决定），远处时目标就是主人本人。
-            Vector2 rest = far
-                ? center
-                : center + new Vector2(Mathf.Cos(proxy.spreadAngle), Mathf.Sin(proxy.spreadAngle))
-                    * proxy.idealRadius;
-            Vector2 toRest = rest - proxy.pos;
-            float restDistance = toRest.magnitude;
-            bool catchUp;
-            float step = CompanionMotion.FollowStep(restDistance, 0.0001f, far ? 0f : proxy.catchUpRadius,
-                proxy.walkSpeed, proxy.catchUpSpeed, proxy.catchUpMaxSpeed, proxy.catchUpAccelTime,
-                proxy.catchUpTime, dt, out catchUp);
-            if (step <= 0f || restDistance <= 0.0001f) return;
-            Vector2 direction = toRest / restDistance;
-            proxy.pos += direction * step;
-        }
-
-        // 环绕：照 `PlayerOrbital.HandleMotion`（`decompiled/PlayerOrbital.cs:351-384`）——
-        // 主人中心先按 `Mathf.Lerp(0.1,15,|Δ|/4)` 平滑（石头因此不会硬跟瞬移），
-        // 再按"相位 + 本地时间 × 转速"取角度、半径来自预制体，超 20 单位瞬移。
-        // 相位来自持有端上报的实际方位角，所以分层/序号/同层均分与持有端一致，
-        // 而 `ScaledTimeSinceStartup`（`decompiled/PlayerOrbital.cs:366`）各端不同这件事不再影响观感。
-        private void DriveCompanionOrbital(CompanionProxy proxy, Vector2 center, float dt)
-        {
-            Vector2 fromAverage = center - proxy.orbitAverage;
-            float rate = Mathf.Lerp(0.1f, 15f, fromAverage.magnitude / 4f);
-            float travel = Mathf.Min(rate * dt, fromAverage.magnitude);
-            Vector2 direction = fromAverage.sqrMagnitude > 0.000001f ? fromAverage.normalized : Vector2.zero;
-            Vector2 average = proxy.orbitAverage + direction * travel;
-            average = Vector2.Lerp(average, center, proxy.perfectOrbitalFactor);
-            proxy.orbitAverage = average;
-            if (CompanionMotion.ShouldSnapOrbital(Vector2.Distance(center, proxy.pos)))
-            {
-                average = center;
-                proxy.orbitAverage = center;
-                proxy.pos = center;
-                proxy.orbitPhaseSet = false;
-            }
-            float localTime = BraveTime.ScaledTimeSinceStartup;
-            float targetPhase = CompanionMotion.PhaseOffset(CompanionsWire.AngleFromByte(proxy.wireAngle),
-                proxy.orbitSampleTime, proxy.orbitSpeed);
-            if (!proxy.orbitPhaseSet)
-            {
-                proxy.orbitPhase = targetPhase;
-                proxy.orbitPhaseSet = true;
-            }
-            else if (proxy.orbitSamplePending)
-            {
-                proxy.orbitPhase = CompanionMotion.BlendPhase(proxy.orbitPhase, targetPhase, CompanionPhaseBlend);
-            }
-            proxy.orbitSamplePending = false;
-            float angle = CompanionMotion.AngleAt(proxy.orbitPhase, localTime, proxy.orbitSpeed);
-            // 原生是 `Quaternion.Euler(0,0,num3) * Vector3.right * orbitRadius`（绕 z 轴转 270° 的
-            // 单位向量），等价于 (cos, sin) —— 直接算，省掉一次四元数乘法与 Vector2/Vector3 混算。
-            float radians = angle * Mathf.Deg2Rad;
-            Vector2 unit = new Vector2(Mathf.Cos(radians), Mathf.Sin(radians));
-            Vector2 offset = unit * proxy.orbitRadius;
-            if (proxy.sineMotion)
-                offset += unit * (Mathf.Sin(Time.time * proxy.sinWavelength) * proxy.sinAmplitude);
-            Vector2 target = average + offset;
-            // 与原生同一步：按 1/16 格量化（`PlayerOrbital.cs:376`）。
-            proxy.pos = new Vector2(Mathf.Round(target.x / CompanionOrbitQuantum) * CompanionOrbitQuantum,
-                Mathf.Round(target.y / CompanionOrbitQuantum) * CompanionOrbitQuantum);
-            // 原生旋转的是环绕体自身的 transform（`base.transform.localRotation`，`PlayerOrbital.cs:379-382`），
-            // 精灵通常是它的子物体 —— 副本照此只转根节点。
-            if (proxy.shouldRotate && proxy.go != null)
-                proxy.go.transform.localRotation = Quaternion.Euler(0f, 0f, angle);
         }
 
         // 两次上报之间按 clip 自己的 `fps`/`wrapMode` 本地推进，所以动画观感与上报频率无关；
@@ -2456,7 +2344,6 @@ namespace EtgMultiplayer
                 + " wireFrame=" + proxy.wireFrame + " angle=" + proxy.wireAngle
                 + " clipName=" + (proxy.clip != null && !string.IsNullOrEmpty(proxy.clip.name)
                     ? proxy.clip.name : "none")
-                + " radius=" + proxy.orbitRadius.ToString("F2") + " dps=" + proxy.orbitSpeed.ToString("F1")
                 + " physicsBodies=" + (proxy.go != null
                     ? proxy.go.GetComponentsInChildren<SpeculativeRigidbody>(true).Length : 0)
                 + " colliders=" + (proxy.go != null ? proxy.go.GetComponentsInChildren<Collider>(true).Length : 0)

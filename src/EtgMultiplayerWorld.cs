@@ -379,6 +379,8 @@ namespace EtgMultiplayer
                 || type == ScarfMeshWire.Message
                 || type == PlayerCheeseWire.Message
                 || type == PlayerCardboardWire.Message
+                || type == MsgPlayerCigaretteState || type == MsgPlayerCigaretteEvent
+                || type == MeduziCorpseWire.Message
                 || type == MsgPlayerArmorDrop
                 || type == ProjectileReflectionTransportWire.Message
                 || type == MsgRocketState || type == MsgRocketEnd || type == MsgRocketAck
@@ -805,6 +807,8 @@ namespace EtgMultiplayer
             { HandlePlayerCheeseUplink(packet, connection); return; }
             if (packet[4] == PlayerCardboardWire.Message)
             { HandlePlayerCardboardUplink(packet, connection); return; }
+            if (packet[4] == MsgPlayerCigaretteState || packet[4] == MsgPlayerCigaretteEvent)
+            { HandlePlayerCigaretteUplink(packet, connection); return; }
             if (packet[4] == PlayerDustWire.Message)
             { HandlePlayerDustUplink(packet, connection); return; }
             if (packet[4] == MsgPlayerArmorDrop)

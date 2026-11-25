@@ -326,6 +326,7 @@ namespace EtgMultiplayer
                 hosting = sessionStarted = true;
                 hostFloorCounter = checkpoint.floor.generation - 1;
                 myFloor = 0; startLoadTimer = followLoadTimer = -1f; pendingStartSeen = false;
+                ResetHeartStorageSession();
                 // C3/C-T7: the continuation rewinds the world to the checkpoint
                 // vintage, so the income generation advances: grants older than
                 // this generation are dead, and the checkpoint's own cumulative

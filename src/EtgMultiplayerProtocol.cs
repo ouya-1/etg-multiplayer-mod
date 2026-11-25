@@ -334,14 +334,14 @@ namespace EtgMultiplayer
         //
         // P5-12/P5-13 同伴与 Guon（各端本地重建）：`MsgCompanionState`（0x9E）／`MsgCompanionEnds`（0x9F），
         //   两者都归 **run 作用域**（"这一局里的东西"，`RunScopedTypes` 已列；会话闸门要求 run）。
-        //   0x9E（持有端→主机→全体，**变长**）`total = 14 + Σ(10 + defLen)`，`count ≤ 20`，
+        //   0x9E（持有端→主机→全体，**变长**）`total = 26 + Σ(18 + defLen)`，每轮实体≤20，按1164字节分包，
         //   `defLen ∈ {0} ∪ [1..40]`（kind=1 是 AIActor guid 的 ASCII 长度；kind=2/3 的环绕体基数是
         //   4 = LE int32 物品 id，Revision 132 起可带 creator-slot ASCII 后缀；**kind=4 = 悬浮召唤枪**
         //   的 12B 姿态载荷 `gunId u16 | spriteId u16 | aim u16 | relX/relY i16 | creatorIndex u8 |
-        //   creatorKind u8`，见 Revision 136）；表头 `[8..11] sequence u32、[12..13] 保留(0)`，记录从
-        //   `[14]` 起 `key u32 | flags u8（bit0 带定义、bit1 FlipX、bit2 moving、bit3 visible、
+        //   creatorKind u8`，见 Revision 136）；表头含sequence、floor、binding、2字节保留和sourceTick，记录从
+        //   `[26]` 起 `key u32 | flags u8（bit0 带定义、bit1 FlipX、bit2 moving、bit3 visible、
         //   **bit4 = kind4 专用垂直 FlipY**；kind=1..3 仍逐字拒该位）| kind u8 | clip u8 | frame u8 |
-        //   angle u8 | defLen u8 | def`。最大总长 `14 + 20×50 = 1014` ≤ 内层上限。
+        //   angle u8 | defLen u8 | worldX f32 | worldY f32 | def`。20个最大定义分19+1条发送。
         //   0x9F（定长形态、变条数）`total = 12 + 4×count`，`[8..11] sequence u32`，`[12..]` 每 4 字节一个
         //   `key u32`。挡弹是玩法级物理碰撞（`PlayerOrbital` 必须真的进 `owner.orbitals` 并带 rigidbody），
         //   而接收端没有 `PlayerController`，**绝不**调用 `PlayerOrbitalItem.CreateOrbital` /
@@ -713,7 +713,7 @@ namespace EtgMultiplayer
         // #1556: compatibility 358 adds AlarmMushroom, BabyDragunJailController, SimpleSecretRoomTrigger sync plus WarpPointHandler/PortalGun/SlideSurface guards; wire255 unchanged.
         // #1564: compatibility 359 adds deterministic InvisibleBridgeMaker seeding/regen sync, TrapEnemyConfigurator remote-room authority and GungeonEggItem sync; wire255 unchanged.
         // #1570: compatibility 360 converts dropped meta currency (Hegemony Credits) to per-player personal pickups without global removal and blocks ghost/remote-attract interference; wire255 unchanged.
-        public const int CompatibilityRevision = 367;
+        public const int CompatibilityRevision = 368;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

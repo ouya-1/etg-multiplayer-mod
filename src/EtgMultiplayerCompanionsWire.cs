@@ -2,7 +2,7 @@ using System;
 
 namespace EtgMultiplayer
 {
-    // P5-12 / P5-13（同伴 / 宠物 / 随从 + Guon 石）的**线格式真源**与**纯动作函数**。
+    // P5-12 / P5-13（同伴 / 宠物 / 随从 + Guon 石）的线格式。
     //
     // 本文件 **Unity-free**（只依赖 System），因此可以被离线夹具直接编译并断言，
     // 与 `JammedRules`（`EtgMultiplayerJammed.cs:15`）、`LordOfTheJammedRules`、
@@ -15,14 +15,13 @@ namespace EtgMultiplayer
     //   （`decompiled/CompanionItem.cs:46-84`、`decompiled/MulticompanionItem.cs:30-45`、
     //   `decompiled/CompanionSynergyProcessor.cs:32-46`、`decompiled/ActiveSummonItem.cs:48-60`），
     //   句柄里那个 `PlayerController` 只有**主人自己那一端**有（主机对远端玩家只有 ghost）。
-    //   所以持有端上报"我身上有哪些同伴/环绕体（身份 + 动画相位）"，其余各端用同一个原生预制体
+    //   所以持有端上报同伴/环绕体的身份、位置与动画相位，其余各端用同一个原生预制体
     //   在本地重建一份**纯表现**副本：不跑 AI、不带碰撞、不产生伤害/掉落。
     //
     // Revision 120 adds the floor/binding namespace and upgraded-orbital identity.
     // Older peers are explicitly incompatible; these are not optional tail fields.
-    //   MsgState (0x9E, 持有端 -> 主机 -> 全体)：一份**全量**表 —— 该槽位当前活着的同伴/环绕体。
-    //     每拍都发全量，于是"丢了某一拍"只会晚一点收敛，不需要 ACK；某个 key 不再出现 =
-    //     它在持有端已经不存在（死亡/掉落/换层/换同伴），接收端在宽限期后清掉。
+    //   MsgState (0x9E, 持有端 -> 主机 -> 全体)：每轮发送该槽位当前活着的同伴/环绕体。
+    //     按1164字节预算分包，每包独立sequence、同轮sourceTick相同；缺条只按原租约超时清理。
     //   MsgEnds  (0x9F, 持有端 -> 主机 -> 全体)：显式移除，只做"立刻消失"的优化，
     //     丢了也无所谓（下一拍的全量表同样会让它消失）。
     //
@@ -30,7 +29,7 @@ namespace EtgMultiplayer
     //   HoveringGunController 只是 IPlayerOrbital 的一个实现，OVERHEAD 形态甚至不进 owner.orbitals，
     //   目标枪/创建者在自身也没有可读字段。它的姿态（sprite 世界位置/朝向/FlipY/可见）每拍变化，
     //   所以 kind=4 把姿态放进 definition 载荷（defLen 恒为 HoverPoseLength=12），随全量表每拍重发；
-    //   kind=1..3 的 10B 头、defLen∈[1..40]、长度公式 total=14+Σ(10+defLen)、count≤20 与既有校验逐字不变。
+    //   所有kind共用18B记录头；kind4沿用definition里的相对姿态，kind1..3使用世界XY。
     //   协议号随本批格式变更升版（实际值只看 EtgMultiplayerProtocol.cs；旧构建由会话准入 revision 全等拒绝）。
     public static class CompanionsWire
     {
@@ -39,13 +38,12 @@ namespace EtgMultiplayer
 
         // [0..3] magic, [4] type, [5] slot（0 = 主机的玩家，1..3 = 客户端）, [6] count,
         // [7] revision, [8..11] sequence, [12..15] floor, [16..19] origin binding,
-        // [20..21] reserved. Revision 120 rejects the previous unbound format.
-        public const int StateHeader = 22;
+        // [20..21] reserved, [22..25] sourceTick milliseconds.
+        public const int StateHeader = 26;
         // [0..3] uint key, [4] flags, [5] kind, [6] clip, [7] frame, [8] angle(0..255),
-        // [9] definition length, [10..] definition（仅当 flags 的 bit0 置位时存在）。
-        public const int RecordHeaderSize = 10;
-        // 一条记录最多 10 + 40 字节；上限保证一份包永远落在 `DatagramBudget`(1200) 之内：
-        //   22 + 20×(10+40) = 1022 ≤ 1164（内层上限 = DatagramBudget - EnvelopeSize）。
+        // [9] definition length, [10..13] worldX, [14..17] worldY, [18..] definition.
+        public const int RecordHeaderSize = 18;
+        public const int MaxStateBytes = 1164;
         // 实测 `AIActor.EnemyGuid` 是 32 位十六进制文本，40 是留了余量的硬上限。
         public const int MaxRecords = 20;
         public const int ActorGuidMax = 40;
@@ -121,6 +119,10 @@ namespace EtgMultiplayer
             frame = data[at + 7];
             angle = data[at + 8];
             defLength = data[at + 9];
+            float worldX = BitConverter.ToSingle(data, at + 10);
+            float worldY = BitConverter.ToSingle(data, at + 14);
+            if (float.IsNaN(worldX) || float.IsInfinity(worldX)
+                || float.IsNaN(worldY) || float.IsInfinity(worldY)) return false;
             if (kind != KindActor && kind != KindOrbital && kind != KindOrbitalUpgrade && kind != KindHover)
                 return false;
             // M1：先读 kind 再按 kind 选允许掩码。kind=1..3 仍拒 bit4；
@@ -180,7 +182,7 @@ namespace EtgMultiplayer
         // 唯一的记录写入器：产品侧的发送路径用它，离线夹具也用它造样本，
         // 于是"写出来的东西"与"校验器接受的东西"是同一份定义。
         public static int WriteRecord(byte[] data, int at, uint key, byte flags, byte kind, int clip, int frame,
-            int angle, byte[] definition, int definitionLength)
+            int angle, byte[] definition, int definitionLength, float worldX = 0f, float worldY = 0f)
         {
             BitConverter.GetBytes(unchecked((int)key)).CopyTo(data, at);
             data[at + 4] = flags;
@@ -189,6 +191,8 @@ namespace EtgMultiplayer
             data[at + 7] = (byte)frame;
             data[at + 8] = (byte)angle;
             data[at + 9] = (byte)definitionLength;
+            BitConverter.GetBytes(worldX).CopyTo(data, at + 10);
+            BitConverter.GetBytes(worldY).CopyTo(data, at + 14);
             if (definitionLength > 0 && definition != null)
                 Array.Copy(definition, 0, data, at + RecordHeaderSize, definitionLength);
             return at + RecordHeaderSize + definitionLength;
@@ -272,7 +276,7 @@ namespace EtgMultiplayer
 
         public static bool IsStateShape(byte[] data, byte revision)
         {
-            if (data == null || data.Length < StateHeader) return false;
+            if (data == null || data.Length < StateHeader || data.Length > MaxStateBytes) return false;
             if (data[4] != MsgState || data[7] != revision) return false;
             if (data[5] > MaxSlot) return false;
             if (data[6] > MaxRecords) return false;
@@ -333,99 +337,6 @@ namespace EtgMultiplayer
             if (delta > 180f) delta -= 360f;
             if (delta <= -180f) delta += 360f;
             return delta;
-        }
-    }
-
-    // 纯动作函数：原生那条链的判据搬过来，去掉一切 Unity 依赖，所以离线可断言。
-    //
-    // 跟随（`decompiled/CompanionFollowPlayerBehavior.cs`）：
-    //   · :204 `IdealRadius`（默认 3f）以内就停住；超过它才开始走向主人；
-    //   · :228-232 超过 `CatchUpRadius`（默认 7f）进入"追赶"，速度从 `CatchUpSpeed`(7)
-    //     线性升到 `CatchUpMaxSpeed`(10)，升满需 `CatchUpAccelTime`(5s)；
-    //   · :218/:256/:281 超过 30 单位、或路径不通，直接 `CompanionWarp` 瞬移到主人身上。
-    public static class CompanionMotion
-    {
-        public const float WarpDistance = 30f;
-
-        public static bool ShouldWarp(float distance)
-        {
-            return distance > WarpDistance;
-        }
-
-        public static bool InCatchUp(float distance, float catchUpRadius)
-        {
-            return distance > catchUpRadius;
-        }
-
-        public static float CatchUpSpeedAt(float catchUpSpeed, float catchUpMaxSpeed, float catchUpAccelTime,
-            float catchUpTime)
-        {
-            if (catchUpAccelTime <= 0f) return catchUpMaxSpeed;
-            float t = catchUpTime / catchUpAccelTime;
-            if (t < 0f) t = 0f;
-            if (t > 1f) t = 1f;
-            return catchUpSpeed + (catchUpMaxSpeed - catchUpSpeed) * t;
-        }
-
-        // 本帧应该朝目标走多远（0 = 已经在理想半径内，停住）。
-        // 钳到"目标点前 0.9 倍理想半径"是为了不越过主人来回抖（原生靠寻路，纯表现副本靠这条路）。
-        public static float FollowStep(float distance, float idealRadius, float catchUpRadius, float walkSpeed,
-            float catchUpSpeed, float catchUpMaxSpeed, float catchUpAccelTime, float catchUpTime, float dt,
-            out bool catchUp)
-        {
-            catchUp = false;
-            if (dt <= 0f) return 0f;
-            float stopDistance = idealRadius * 0.9f;
-            if (distance <= stopDistance) return 0f;
-            float speed = walkSpeed;
-            if (distance > catchUpRadius)
-            {
-                catchUp = true;
-                speed = CatchUpSpeedAt(catchUpSpeed, catchUpMaxSpeed, catchUpAccelTime, catchUpTime);
-            }
-            float step = speed * dt;
-            float room = distance - stopDistance;
-            if (step > room) step = room;
-            if (step < 0f) step = 0f;
-            return step;
-        }
-
-        // 环绕角度（`decompiled/PlayerOrbital.cs:366`）：
-        //   num3 = 360/同层数量*tierIndex + ScaledTimeSinceStartup * orbitDegreesPerSecond
-        // 每端的 `ScaledTimeSinceStartup` 不同（进程启动时刻不同），所以相位常量由持有端上报、
-        // 接收端自己推进；`wireDegrees` 是持有端那颗石头的**实际方位角**（含分层与序号项），
-        // 于是接收端不必自己复算 tier —— 分层布局原样跟着持有端。
-        public static float PhaseOffset(float wireDegrees, float localScaledTime, float degreesPerSecond)
-        {
-            return Normalize(wireDegrees - localScaledTime * degreesPerSecond);
-        }
-
-        public static float AngleAt(float phaseOffset, float localScaledTime, float degreesPerSecond)
-        {
-            return Normalize(phaseOffset + localScaledTime * degreesPerSecond);
-        }
-
-        // 纠偏率：每收到一拍就把相位常量朝持有端的方向挪一点点，于是滞后的一拍不会让石头跳一下。
-        public static float BlendPhase(float phaseOffset, float targetOffset, float rate)
-        {
-            if (rate <= 0f) return phaseOffset;
-            if (rate > 1f) rate = 1f;
-            return Normalize(phaseOffset + CompanionsWire.ShortestAngleDelta(phaseOffset, targetOffset) * rate);
-        }
-
-        public static float Normalize(float degrees)
-        {
-            float wrapped = degrees % 360f;
-            if (wrapped < 0f) wrapped += 360f;
-            return wrapped;
-        }
-
-        // 环绕体离主人中心超过 20 单位直接瞬移（`decompiled/PlayerOrbital.cs:353-358`）。
-        public const float OrbitalSnapDistance = 20f;
-
-        public static bool ShouldSnapOrbital(float distance)
-        {
-            return distance > OrbitalSnapDistance;
         }
     }
 

@@ -1,107 +1,19 @@
 param(
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
     [string]$BaselineRevision = '',
-    [switch]$ExpectRegression
+    [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'),
+    [switch]$ExpectRegression,
+    [switch]$CompileOnly
 )
 
-$ErrorActionPreference = 'Stop'
-if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
-$project = Split-Path -Parent $PSScriptRoot
-$temp = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
-$output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
-if (-not $output.StartsWith($temp + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Output must be under TEMP' }
-if (Test-Path -LiteralPath $output) { throw 'Fresh output required' }
-$ancestor = $output
-while ($ancestor) {
-    if ((Test-Path -LiteralPath $ancestor) -and
-        ((Get-Item -LiteralPath $ancestor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw "Reparse ancestor: $ancestor"
-    }
-    $parent = [IO.Path]::GetDirectoryName($ancestor)
-    if ($parent -eq $ancestor) { break }
-    $ancestor = $parent
-}
-$null = New-Item -ItemType Directory -Path $output
-$extracted = Join-Path $output 'CompanionSourceFlipProductMethods.cs'
-$wire = Join-Path $output 'CompanionsWire.cs'
-$executable = Join-Path $output 'CompanionSourceFlipTests.exe'
-$compileExit = -1
-$testExit = -1
-$testOutput = @()
+. (Join-Path $PSScriptRoot 'CompanionFixture.ps1')
 $members = @('IsCompanionOrbital', 'ReadLocalCompanionState', 'ApplyCompanionRecord',
-    'ApplyCompanionHoverRecord', 'DriveCompanionProxy', 'DriveCompanionFollower', 'DriveCompanionOrbital',
-    'DriveCompanionHoverProxy', 'AdvanceCompanionFrame', 'CompanionFrameDrift', 'ApplyCompanionFrame', 'ReadAscii')
-try {
-    $sources = @{}
-    foreach ($file in @('EtgMultiplayerCompanions.cs', 'EtgMultiplayerCompanionsWire.cs')) {
-        $sources[$file] = if ($BaselineRevision) {
-            $text = & git -C $project show ($BaselineRevision + ':src/' + $file)
-            if ($LASTEXITCODE -ne 0) { throw "Cannot read baseline source: $file" }
-            $text -join "`n"
-        } else { [IO.File]::ReadAllText((Join-Path $project ('src\' + $file))) }
-    }
-    $source = $sources['EtgMultiplayerCompanions.cs']
-    $pieces = [Collections.Generic.List[string]]::new()
-    $pieces.Add('using System; using System.Collections.Generic; using System.Reflection; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
-    foreach ($name in $members) {
-        $matches = [regex]::Matches($source, '(?ms)^        private [^\r\n]*\b' + $name + '\([^)]*\).*?^        \}')
-        if ($matches.Count -ne 1) { throw "Method extraction mismatch: $name" }
-        $pieces.Add($matches[0].Value)
-    }
-    foreach ($name in @('LocalCompanion', 'CompanionProxy')) {
-        $matches = [regex]::Matches($source, '(?ms)^        private sealed class ' + $name + '\b.*?^        \}')
-        if ($matches.Count -ne 1) { throw "Class extraction mismatch: $name" }
-        $pieces.Add($matches[0].Value)
-    }
-    foreach ($name in @('CompanionKindActor', 'CompanionKindOrbital', 'CompanionKindOrbitalUpgrade',
-        'CompanionKindHover', 'CompanionIdentityCapacity', 'CompanionPhaseBlend', 'CompanionOrbitQuantum')) {
-        $matches = [regex]::Matches($source, '(?m)^        private const [^;\r\n]*\b' + $name + '\b[^;]*;')
-        if ($matches.Count -ne 1) { throw "Constant extraction mismatch: $name" }
-        $pieces.Add($matches[0].Value)
-    }
-    $field = [regex]::Matches($source, '(?ms)^        private static readonly FieldInfo companionLuteVfxField\s*=.*?;')
-    if ($field.Count -gt 1 -or ($field.Count -eq 0 -and -not $BaselineRevision)) { throw 'Lute field extraction mismatch' }
-    if ($field.Count -eq 1) { $pieces.Add($field[0].Value) }
-    $orbitalField = [regex]::Matches($source, '(?ms)^        private static readonly FieldInfo companionOrbitalLuteVfxField\s*=.*?;')
-    if ($orbitalField.Count -gt 1) { throw 'Orbital lute field extraction mismatch' }
-    if ($orbitalField.Count -eq 1) { $pieces.Add($orbitalField[0].Value) }
-    $pieces.Add('} }')
-    [IO.File]::WriteAllText($extracted, ($pieces -join "`n"), [Text.UTF8Encoding]::new($false))
-    [IO.File]::WriteAllText($wire, $sources['EtgMultiplayerCompanionsWire.cs'], [Text.UTF8Encoding]::new($false))
-    $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-    $fixture = Join-Path $PSScriptRoot 'CompanionSourceFlipTests.cs'
-    $compilerOutput = @(& $compiler -nologo -codepage:65001 -langversion:5 "-out:$executable" $extracted $wire $fixture 2>&1)
-    $compileExit = $LASTEXITCODE
-    if ($compileExit -ne 0) { $compilerOutput | Write-Output; throw "Static CLR compilation failed: $compileExit" }
-    $testOutput = @(& $executable 2>&1)
-    $testExit = $LASTEXITCODE
-    $testOutput | Write-Output
-} finally {
-    foreach ($path in @($executable, $extracted, $wire)) {
-        $resolved = [IO.Path]::GetFullPath($path)
-        if (-not $resolved.StartsWith($output + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Cleanup escapes owned output' }
-        if (Test-Path -LiteralPath $resolved) { Remove-Item -LiteralPath $resolved -Force }
-    }
-    $summary = [regex]::Match(($testOutput -join "`n"), 'COMPANION_SOURCE_FLIP_STATIC_CLR checks=(\d+) failures=(\d+) native=false')
-    [ordered]@{
-        issue = 446
-        sourceHead = $(if ($BaselineRevision) { $BaselineRevision } else { (& git -C $project rev-parse HEAD) })
-        sourceMode = $(if ($BaselineRevision) { 'COMMITTED_BASELINE' } else { 'CURRENT_WORKTREE_FILES' })
-        scope = 'EXTRACTED_MOD_CAPTURE_RECORD_APPLY_DRIVE_RENDER_WITH_STUBBED_GAME_RESOURCES_BUILD_AND_ANCHORS'
-        native = $false
-        window = 'NOT_USED'
-        extractedMethods = $members
-        compileExit = $compileExit
-        testExit = $testExit
-        checks = $(if ($summary.Success) { [int]$summary.Groups[1].Value } else { 0 })
-        failures = $(if ($summary.Success) { [int]$summary.Groups[2].Value } else { $null })
-        failedCases = @($testOutput | Where-Object { $_ -like 'FAIL *' })
-        expectedRegression = [bool]$ExpectRegression
-        cleanup = 'REMOVED_TEST_EXECUTABLE_AND_EXTRACTED_SOURCES'
-    } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8NoBOM
-}
-if (-not $summary.Success) { throw 'Missing static CLR result' }
-Write-Output ('COMPANION_SOURCE_FLIP_RESULT ' + (Join-Path $output 'result.json'))
-if ($ExpectRegression) {
-    if ($testExit -eq 0 -or [int]$summary.Groups[2].Value -eq 0) { throw 'Expected baseline regression was not observed' }
-} elseif ($testExit -ne 0 -or [int]$summary.Groups[2].Value -ne 0) { throw 'Companion source flip static CLR regression failed' }
+    'ApplyCompanionHoverRecord', 'DriveCompanionProxy', 'DriveCompanionHoverProxy',
+    'AdvanceCompanionFrame', 'CompanionFrameDrift', 'ApplyCompanionFrame', 'ReadAscii')
+$constants = @('CompanionKindActor', 'CompanionKindOrbital', 'CompanionKindOrbitalUpgrade',
+    'CompanionKindHover', 'CompanionIdentityCapacity', 'CompanionOrbitQuantum')
+Invoke-CompanionFixture -OutputDirectory $OutputDirectory -SourceDirectory $SourceDirectory -SourceRevision $BaselineRevision `
+    -Methods $members -Classes @('LocalCompanion', 'CompanionProxy') -Constants $constants `
+    -Fields @('companionLuteVfxField', 'companionOrbitalLuteVfxField') `
+    -Fixtures @((Join-Path $PSScriptRoot 'CompanionSourceFlipTests.cs')) -Entry 'EtgMultiplayer.EtgMultiplayerPlugin' `
+    -Summary 'COMPANION_SOURCE_FLIP_STATIC_CLR' -Issue 446 -CompileOnly:$CompileOnly -ExpectRegression:$ExpectRegression
