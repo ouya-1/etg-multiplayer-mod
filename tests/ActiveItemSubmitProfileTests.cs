@@ -159,7 +159,7 @@ public class RadialSlowItem : AffectEnemiesInRadiusItem
     public float EffectRadius = 5f;
     public float EffectTime;
 }
-public class ActiveShieldItem : PlayerItem { public float MaxShieldTime = 5f; }
+public class ActiveShieldItem : PlayerItem { public float MaxShieldTime = 5f; public bool IsCurrentlyActive; }
 public class TeleporterPrototypeItem : PlayerItem { }
 public class PaydayDrillItem : PlayerItem { }
 public class HealPlayerItem : PlayerItem
@@ -376,9 +376,11 @@ public class ActiveItemSubmitProfileTest
         EtgMultiplayer.EtgMultiplayerPlugin plugin = NewPlugin();
         PlayerController owner = NewOwner(10f, 10f);
         ActiveShieldItem shield = Owned(new ActiveShieldItem(), owner);
-        Check("shield-prefix-lets-the-native-call-run",
-            EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemShieldPrefix(shield, owner));
-        Check("shield-prefix-still-reports-the-window",
+        EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemShieldPostfix(shield, owner);
+        Check("shield-postfix-does-not-report-an-inactive-native-call", plugin.TestPendingCount == 0);
+        shield.IsCurrentlyActive = true;
+        EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemShieldPostfix(shield, owner);
+        Check("shield-postfix-reports-the-native-window",
             plugin.TestPendingCount == 1 && plugin.TestPacketCount == 1
             && plugin.TestPacket(0)[24] == 5 && plugin.TestStrikeSuppressed == 0);
         HealPlayerItem heal = Owned(new HealPlayerItem(), owner);
@@ -392,9 +394,8 @@ public class ActiveItemSubmitProfileTest
         Check("heal-prefix-ignores-another-owner",
             EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemHealPrefix(heal, NewOwner(3f, 3f))
             && plugin.TestPendingCount == 0 && plugin.TestOrdinal == 0);
-        Check("shield-prefix-ignores-another-owner",
-            EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemShieldPrefix(shield, new PlayerController())
-            && plugin.TestPendingCount == 0);
+        EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemShieldPostfix(shield, new PlayerController());
+        Check("shield-postfix-ignores-another-owner", plugin.TestPendingCount == 0);
     }
 
     // ---- 3. the replacing profiles suppress the native call -----------------------------------
@@ -478,9 +479,9 @@ public class ActiveItemSubmitProfileTest
             && plugin.TestPendingCount == 0);
         ActiveShieldItem inertShield = new ActiveShieldItem();
         inertShield.MaxShieldTime = 0f;
-        Check("shield-shape-needs-a-window",
-            EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemShieldPrefix(Owned(inertShield, owner), owner)
-            && plugin.TestPendingCount == 0);
+        inertShield.IsCurrentlyActive = true;
+        EtgMultiplayer.EtgMultiplayerPlugin.ActiveItemShieldPostfix(Owned(inertShield, owner), owner);
+        Check("shield-shape-needs-a-window", plugin.TestPendingCount == 0);
         HealPlayerItem synergyHeal = new HealPlayerItem();
         synergyHeal.HasHealingSynergy = true;
         Check("heal-shape-excludes-the-synergy-form",
