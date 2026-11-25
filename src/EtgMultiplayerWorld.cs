@@ -1471,14 +1471,20 @@ namespace EtgMultiplayer
                 long chunkStarted = profileClock.ElapsedTicks;
                 byte[] chunk = BuildCatalogChunk(start,
                     Math.Min(ProjectileDescriptorCatalog.MaxEntriesPerChunk, descriptorCatalog.Count - start));
+                bool accepted = true;
                 if (chunk != null)
                 {
-                    SendWorldPacket(chunk, connection.handle);
-                    catalogChunksSent++;
-                    sentNow++;
+                    SendResult result = TrySendWorldPacketToPeer(chunk, connection.handle);
+                    accepted = result == SendResult.Sent || result == SendResult.BufferConsumed;
+                    if (accepted)
+                    {
+                        catalogChunksSent++;
+                        sentNow++;
+                    }
                 }
                 workGovernor.SettleWork(FrameWorkGovernor.WorkClassBulk, chunkEstimate,
                     ProfileSeconds(profileClock.ElapsedTicks - chunkStarted) * 1000.0);
+                if (!accepted) break;
                 start += ProjectileDescriptorCatalog.MaxEntriesPerChunk;
             }
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
