@@ -580,7 +580,7 @@ namespace EtgMultiplayer
             if (localReady) RefreshLocalCompanions();
             else ReleaseLocalCompanions("local player not in play");
             SendCompanionChannel(dt, localReady);
-            TickCompanionProxies(dt);
+            TickCompanionProxies(BraveTime.DeltaTime);
             ReportCompanionDiagnostics(dt, localReady);
         }
 
