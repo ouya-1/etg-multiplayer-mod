@@ -9,6 +9,15 @@ $SourceRoot = (Resolve-Path -LiteralPath $SourceRoot).Path
 $out = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $out) { throw 'Output directory already exists' }
 New-Item -ItemType Directory -Path $out | Out-Null
+$goopFixture = Join-Path $out 'GoopOperationTests.boundary.cs'
+$goopFixtureText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'GoopOperationTests.cs'))
+$managerDeclaration = 'public class DeadlyDeadlyGoopManager'
+if ([regex]::Matches($goopFixtureText, [regex]::Escape($managerDeclaration)).Count -ne 1) {
+    throw 'Expected exactly one manager declaration in GoopOperationTests.cs'
+}
+$goopFixtureText = $goopFixtureText.Replace($managerDeclaration,
+    'public partial class DeadlyDeadlyGoopManager')
+[IO.File]::WriteAllText($goopFixture, $goopFixtureText, [Text.UTF8Encoding]::new($false))
 $members = Join-Path $out 'ProductMembers.cs'
 & (Join-Path $project 'tools/extract_product_members.ps1') -Source $SourceRoot -Out $members `
     -Usings @('System.Reflection') -Members @{
@@ -21,7 +30,10 @@ $members = Join-Path $out 'ProductMembers.cs'
         'GoopReplayAgeFloorSeconds', 'GoopBaselineProactiveSeconds')
     'EtgMultiplayerGoopBaseline.cs' = @('clientGoopBaselinePhase', 'GoopBaselinePhaseIdle')
     'EtgMultiplayerGoopNativeAdapter.cs' = @('GoopNativeLens', 'goopLens', 'GoopNativeCells',
-        'GoopNativeAgeCells', 'GoopOpBox', 'GoopOpCoversCell', 'GoopNativeAgeBoxCap', 'goopNativeAgeBoxSkips')
+        'MarkGoopCellDirty', 'GoopNativeAgeCells', 'GoopOpBox', 'GoopOpCoversCell',
+        'GoopNativeAgeBoxCap', 'goopNativeAgeBoxSkips')
+    'EtgMultiplayerGoopCausality.cs' = @('goopApplyingOpId', 'goopApplyingCreation',
+        'goopCellCreations', 'GoopCellCreation', 'GoopHasNewerCellCreation')
 }
 $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
 $compiler = Join-Path $framework 'csc.exe'
@@ -29,7 +41,7 @@ $exe = Join-Path $out 'GoopHotpathTests.exe'
 $arguments = @('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '-langversion:5',
     '-define:GOOP_HOTPATH', '-optimize+', '-target:exe', "-out:$exe",
     "-r:$framework/System.dll", "-r:$framework/System.Core.dll", $members,
-    (Join-Path $PSScriptRoot 'GoopOperationTests.cs'), (Join-Path $PSScriptRoot 'GoopHotpathTests.cs')) +
+    $goopFixture, (Join-Path $PSScriptRoot 'GoopHotpathTests.cs')) +
     @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerRecoveryReadiness.cs',
         'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerGoopWire.cs' | ForEach-Object { Join-Path $SourceRoot $_ })
 $compile = @(& $compiler @arguments 2>&1 | ForEach-Object { "$_" })
