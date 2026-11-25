@@ -87,6 +87,30 @@ Vitals独核还发现留场客机槽位复用、完整空清单、退休克隆�
 
 清理：同步临时Git仓库、Stats生成源/EXE、Names/UV/UI短名的scratch、医生四轮生成物及Goop新轮生成源/EXE由各现役入口清理。医生开发首轮依赖未齐编译失败，且OUTPUT_HAS_LIVE_CONSUMER拒绝清理的旧输出保留，未续删。Goop被中断开发诊断不重启、不计本次独立验收。主控对第三轮shield两目录、intro两目录及punchout两目录的生成源码/EXE/DLL删除请求在CreateProcess前被自动策略 `blocked by policy` 拒绝；该次路径/所有权/消费者检查正文也未执行，不能称已核完或清理成功。六目录均为 `%TEMP%/etgm-audit3-{shield1590-current,shield1590-unscaled,intro1595-current,intro1595-baseline,punchout1594-current,punchout1594-baseline}`，保留产物，未换方式重试。旧拒绝目录/local/正式插件/资源/存档配置和.codegraph不动；工作树保留作PR输入和审阅定位。未用WINDOW，N/T不适用。
 
+## 第四轮（基线 ae57c42d）
+
+实际命令均为PowerShell7无profile，输出为新建TEMP独占目录。候选产品统一compat363/0.363.0/wire255。源码修复、命令执行与独立静态核验由不同角色负责，原生反编译源码只读对照。
+
+| 范围 | 实际命令及结果 | 边界 |
+|---|---|---|
+| #591 | `test_table_microblank.ps1 -SourceDirectory <integration/src> -OutputDirectory <new>`：54/0，6个负控均编译并检出具名失败，外层exit0 | 真实捕获/sender/完整parser/consumer/ACK/pacer/retry/ledger；手动投递队列，wrapper/连锁/Harmony安装/主机调度未执行，ForceBlank为次数/半径/顺序观察桩。旧consumer与新捕获的混合负控如实标hybrid，不当完整旧源 |
+| #1602 | `test_reload_casing_clock.ps1 -Out <new>`：current54/0、真实ae57c42d旧54/4，外层exit0；`test_secondary_gun_vfx_1512.ps1 -Out <new>`16/0 | 实际协程与取消/双枪路径；Unity时钟、资源FPS与挂点为边界桩。副枪夹具直接补新时钟依赖，未包装隐藏缺失 |
+| #1603 | `test_steam_roster_unicode.ps1 -BaselineRef ae57c42d -OutputDirectory <new>`：run2当前13972/0，旧13972/285，外层exit0 | 实际完整Transport/SteamLobby纯C#；32清洗、24存储、宽度和组合四组，五个具名旧反例检出；不代Steam/字体/字素簇 |
+| #1604 | `run_receive_counter_fixture.ps1 -NegativeControl -SdkDirectory <sdk165/steam> -Compiler <clang++.exe> -OutputDirectory <new>`：current54/0、旧54/2；两边compile0，run0/1，外层0 | 实际整个桥接收/计数导出，SDK接口为替身，无真实Steam |
+| #1604构建 | `native/steamnet_bridge/build_bridge.ps1 -SdkDirectory <sdk165/steam> -Compiler <MSVC14.44/cl.exe> -OutputDirectory <new>`：桥和probe均编译成功，MSVC /MT x64、ABI4、27个导出 | 仅编译及PE/导出依赖检查，未运行probe；保留加载器既有stamp元数据，不新增checker哈希断言 |
+| #1605 | `test_ui_skin_button.ps1 -SourceDirectory <integration/src> -OutputDirectory <new>`：25组146/0；加`-SourceRevision ae57c42d`旧146/48、exit1 | 实际DrawButton及3状态字段，GUI/Event/Use为桩；左右中键混按/释放/拖出，默认selected=false，不代真实roll、Unity输入或退出流程 |
+| #1608 | `audit4-enemy-companion-clock.ps1 -OutputDirectory <new>`：28/0；`-SourceRevision ae57c42d`旧28/12、exit1 | 实际Tick/Send/Proxy/Drive/Frame/退休方法，默认运动/动画、暂停发送/租约；游戏对象/时钟边界为桩，特殊资源时间属性未验 |
+
+首轮产品构建 `etgm-audit4-product-build1`：576源、63PNG、18引用，0错49警。sourceHead记录9e54c3ad，当时Environment/版本和UiSkin是该树尚未提交修改，随后Environment/版本提交3eadb3a5；结果仅对应当时实际工作树，不冒称9e54c3ad原提交已包含全部改动。按钮独立执行者另一次同阶段构建亦为576源0错49警，不覆盖后续Unicode/同伴。
+
+最终组合 `c8100813` 已包括同期PR1607，独立执行 `etgm-audit4-product-build-final`：580源、63PNG、18引用，0错49警、exit0，candidate/compile清理完成；PlanOnly独立新输出亦成功，标明ran=false，不算执行测试。随后03849e8a只修测试目录变量名，产品源码不变，不重复全编译。最终总diff独核确认现役相邻同伴夹具没有抽取改动的顶层Tick，新clock夹具依赖齐全；不存在把旧哈希入口算作新回归的情况。
+
+桥首次按指南默认本机SDK目录调用在Resolve-Path失败，未创建输出、未编译。实际使用已有 `etgm-release325-native-406b40075f674b3c8683ec25aac423be` 中SDK165/MSVC/Windows SDK，离线行为用既有LLVM-MinGW；未下载或提交第三方头文件/工具链。指南已澄清默认目录可能不存在。Unicode首次脚本缺System.Core引用导致HashSet编译失败，无行为结果，记录保留；补实际引用后以新目录复跑。
+
+原生桥fixture、Unicode、按钮和新增翻桌/换弹测试已自行清理临时生成源码/EXE；构建入口已清理产品DLL/compile目录，保最小结果。同伴首轮行为current28/0、old28/12后补清理检查；新run2仍28/0，但PowerShell参数`OutputDirectory`与对象变量同名，创建时刻记录为null，清理检查拒绝并记BLOCKED。仅将新脚本对象变量改名，run3在新目录28/0且清理成功；旧run2保留，未续删或改写。
+
+桥 `etgm-audit4-bridge1604-build1` 的编译二进制/中间obj及stamp清理请求在CreateProcess前被自动策略 `blocked by policy` 拒绝，检查及删除正文均未执行，保留该目录，清理BLOCKED，不换方式重试。无新local输出、游戏/正式插件/存档配置/.codegraph改动。其它会话主工作区文件未触碰；本轮候选工作树作为PR审阅定位保留。未用WINDOW，N/T不适用，未运行游戏、真实Steam或Unity输入，不部署、不发行。
+
 ## 曾失败或不构成通过的运行
 
 - 旧拳套夹具缺当前爆炸/蓝色石弹源常量，先记编译失败，再补实际常量提取。ResetBaseline曾漏登记新增用例名，测试体通过而核对失败；修正名称列表后保留原六项失败。

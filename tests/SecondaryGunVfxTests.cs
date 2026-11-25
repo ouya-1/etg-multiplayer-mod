@@ -88,6 +88,8 @@ namespace UnityEngine
     }
 }
 
+public static class BraveTime { public static float DeltaTime; }
+
 public class tk2dSpriteDefinition { public string name; }
 public class tk2dSpriteCollectionData : UnityEngine.Object
 {
@@ -265,6 +267,7 @@ namespace EtgMultiplayer
         private void Advance(float seconds)
         {
             Time.deltaTime = seconds;
+            BraveTime.DeltaTime = seconds;
             Time.unscaledTime += seconds;
             for (int i = scheduled.Count - 1; i >= 0; i--)
                 if (!scheduled[i].MoveNext()) scheduled.RemoveAt(i);
@@ -290,6 +293,7 @@ namespace EtgMultiplayer
                 Instance = plugin;
                 Time.unscaledTime = 10f;
                 Time.deltaTime = 0f;
+                BraveTime.DeltaTime = 0f;
                 SpawnManager.despawnCalls = 0;
                 PickupObjectDatabase.Guns.Clear();
                 plugin.remoteGunVfxReplay = plugin.ReplayRemoteHandGunVfx;

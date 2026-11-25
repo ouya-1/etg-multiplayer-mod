@@ -3292,6 +3292,7 @@ EGMT_API int32_t EGMT_CALL EgmNet_ReceiveMessages(const EgmNetReceiveRequest* re
             EgmCountBump(&g_messages.messagesReceived, (uint64_t)count);
             EgmCountBump(&g_messages.messagesReleasedAfterReceive, (uint64_t)outResult->messagesReleased);
             EgmCountBump(&g_messages.bytesReceived, (uint64_t)outResult->bytesCopied);
+            EgmCountBump(&g_messages.bytesTruncated, (uint64_t)outResult->bytesTruncated);
 
             _snprintf_s(outResult->detail, sizeof(outResult->detail), _TRUNCATE,
                         "received=%d released=%d bytes=%d truncated=%d source=%s",
