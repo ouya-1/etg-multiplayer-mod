@@ -234,6 +234,12 @@ namespace EtgMultiplayer
             statsSnapshotRevision = revision;
             if (newer) statsSnapshotsApplied++;
             int mine = LocalStatsSlot();
+            if (!statsSnapshotRows.ContainsKey(mine))
+            {
+                statsBaselineSent = false;
+                statsDirty = true;
+                statsResendsQueued++;
+            }
             statsMirrorScratch.Clear();
             foreach (KeyValuePair<int, float[]> pair in statsSnapshotRows) statsMirrorScratch.Add(pair.Key);
             statsMirrorScratch.Sort();
