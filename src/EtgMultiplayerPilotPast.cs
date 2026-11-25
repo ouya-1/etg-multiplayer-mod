@@ -95,34 +95,9 @@ namespace EtgMultiplayer
             foreach (PastSceneVisual visual in pastSceneViews.Values)
             {
                 if (visual == null || !visual.IsAlive() || !visual.RogueBeamDamaging
-                    || !visual.RendererEnabled || visual.CurrentMesh == null || visual.RootTransform == null) continue;
-                Mesh mesh = visual.CurrentMesh;
-                Vector3[] verts = mesh.vertices;
-                if (verts == null || verts.Length < 3 || mesh.subMeshCount <= 0) continue;
+                    || !visual.RendererEnabled || !BeamMeshOverlapsWorldBox(visual.CurrentMesh, visual.RootTransform, c0, c1, c2, c3))
+                    continue;
                 Transform tf = visual.RootTransform;
-                Vector3 p0 = tf.InverseTransformPoint(c0);
-                Vector3 p1 = tf.InverseTransformPoint(c1);
-                Vector3 p2 = tf.InverseTransformPoint(c2);
-                Vector3 p3 = tf.InverseTransformPoint(c3);
-                float minX = Mathf.Min(Mathf.Min(p0.x, p1.x), Mathf.Min(p2.x, p3.x));
-                float maxX = Mathf.Max(Mathf.Max(p0.x, p1.x), Mathf.Max(p2.x, p3.x));
-                float minY = Mathf.Min(Mathf.Min(p0.y, p1.y), Mathf.Min(p2.y, p3.y));
-                float maxY = Mathf.Max(Mathf.Max(p0.y, p1.y), Mathf.Max(p2.y, p3.y));
-                Bounds bounds = mesh.bounds;
-                if (maxX < bounds.min.x || minX > bounds.max.x || maxY < bounds.min.y || minY > bounds.max.y) continue;
-
-                Vector2 q0 = new Vector2(p0.x, p0.y);
-                Vector2 q1 = new Vector2(p1.x, p1.y);
-                Vector2 q2 = new Vector2(p2.x, p2.y);
-                Vector2 q3 = new Vector2(p3.x, p3.y);
-                bool hit = false;
-                for (int sub = 0; sub < mesh.subMeshCount && !hit; sub++)
-                {
-                    int[] tris = mesh.GetTriangles(sub);
-                    if (RogueBeamMeshOverlapsLocalQuad(verts, tris, q0, q1, q2, q3)) hit = true;
-                }
-                if (!hit) continue;
-
                 Vector2 dir = boxCenter - new Vector2(tf.position.x, tf.position.y);
                 if (dir.sqrMagnitude < 0.0001f) dir = Vector2.down;
                 else dir.Normalize();
@@ -130,6 +105,35 @@ namespace EtgMultiplayer
                     DamageCategory.Normal, false, hitbox, false);
                 return;
             }
+        }
+
+        private static bool BeamMeshOverlapsWorldBox(Mesh mesh, Transform tf,
+            Vector3 c0, Vector3 c1, Vector3 c2, Vector3 c3)
+        {
+            if (mesh == null || tf == null) return false;
+            Vector3[] verts = mesh.vertices;
+            if (verts == null || verts.Length < 3 || mesh.subMeshCount <= 0) return false;
+            Vector3 p0 = tf.InverseTransformPoint(c0);
+            Vector3 p1 = tf.InverseTransformPoint(c1);
+            Vector3 p2 = tf.InverseTransformPoint(c2);
+            Vector3 p3 = tf.InverseTransformPoint(c3);
+            float minX = Mathf.Min(Mathf.Min(p0.x, p1.x), Mathf.Min(p2.x, p3.x));
+            float maxX = Mathf.Max(Mathf.Max(p0.x, p1.x), Mathf.Max(p2.x, p3.x));
+            float minY = Mathf.Min(Mathf.Min(p0.y, p1.y), Mathf.Min(p2.y, p3.y));
+            float maxY = Mathf.Max(Mathf.Max(p0.y, p1.y), Mathf.Max(p2.y, p3.y));
+            Bounds bounds = mesh.bounds;
+            if (maxX < bounds.min.x || minX > bounds.max.x || maxY < bounds.min.y || minY > bounds.max.y) return false;
+
+            Vector2 q0 = new Vector2(p0.x, p0.y);
+            Vector2 q1 = new Vector2(p1.x, p1.y);
+            Vector2 q2 = new Vector2(p2.x, p2.y);
+            Vector2 q3 = new Vector2(p3.x, p3.y);
+            for (int sub = 0; sub < mesh.subMeshCount; sub++)
+            {
+                int[] tris = mesh.GetTriangles(sub);
+                if (RogueBeamMeshOverlapsLocalQuad(verts, tris, q0, q1, q2, q3)) return true;
+            }
+            return false;
         }
 
         internal static bool RogueBeamMeshOverlapsLocalQuad(Vector3[] verts, int[] tris,

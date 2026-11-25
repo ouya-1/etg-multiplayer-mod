@@ -119,7 +119,8 @@ namespace EtgMultiplayer
         // 0.348.0 = **未部署**：#1503 0xC6记录@22..23改为量化clipFps（旧接收端按保留0拒包，需升接纳兼容号）；wire byte仍255。
         // 0.351.0 = **未部署**：#1531 复用 0x70 包头标志位同步大 Boss 战斗镜头缩放/锁房与枪龙封坑；wire byte仍255。
         // 0.352.0 = **未部署**：#1535 同步美杜莎客机石眼石化判定与枪龙黑房探照灯；wire byte仍255。
-        public const string PluginVersion = "0.352.0";
+        // 0.353.0 = **未部署**：#1537 补齐多眼/宝箱怪/机械鼠/机器人过去光束客机伤害与机器人过去360度毒光束同步；wire byte仍255。
+        public const string PluginVersion = "0.353.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -2131,6 +2132,7 @@ namespace EtgMultiplayer
             TickEnemyLaserSights(dt);
             TickMimicBeams(dt);
             TickEnemyBeamHolds(dt);
+            TickClientEnemyBeamDamage();
             TickDaggerReticles(dt);
             TickTreadnaughtPresentation(dt);
             TickBeholsterCharge(dt);

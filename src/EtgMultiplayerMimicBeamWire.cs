@@ -71,6 +71,7 @@ namespace EtgMultiplayer
         public const byte FlipX = 2;
         public const byte FlipY = 4;
         public const byte Perpendicular = 8;
+        public const byte Damaging = 16;
         public const float SampleInterval = 0.05f;
         public const float StaleAfter = 0.35f;
         public const float EndReplayFor = 0.75f;
@@ -153,7 +154,7 @@ namespace EtgMultiplayer
 
         private static bool ValidHeader(Frame frame)
         {
-            if (frame == null || (frame.Flags & ~15) != 0) return false;
+            if (frame == null || (frame.Flags & ~31) != 0) return false;
             if ((frame.Flags & Visible) != 0 && frame.Collection == 0) return false;
             if (!Finite(frame.X, 4096f) || !Finite(frame.Y, 4096f) || !Finite(frame.Z, 4096f)) return false;
             if (!Finite(frame.Radius, 16384f) || frame.Radius < 0f) return false;

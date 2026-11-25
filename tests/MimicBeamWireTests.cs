@@ -251,7 +251,7 @@ public static class MimicBeamWireTests
         Check(!MimicBeamWire.Valid(changed, revision), "wrong message type rejected");
         changed = (byte[])packet.Clone(); changed[6] = 1;
         Check(!MimicBeamWire.Valid(changed, revision), "wrong revision rejected");
-        changed = (byte[])packet.Clone(); changed[5] |= 0x10;
+        changed = (byte[])packet.Clone(); changed[5] |= 0x20;
         Check(!MimicBeamWire.Valid(changed, revision), "unknown flags rejected");
         changed = (byte[])packet.Clone(); Array.Clear(changed, 8, 4);
         Check(!MimicBeamWire.Valid(changed, revision), "zero sequence rejected");

@@ -40,6 +40,8 @@ $weaponsText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerWeapons.cs'
 $modText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerMod.cs'))
 $meduziText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerMeduziVisuals.cs'))
 $specialText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerSpecialBosses.cs'))
+$mimicBeamText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerMimicBeam.cs'))
+$mimicWireText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerMimicBeamWire.cs'))
 
 # Source-level hook & protocol contract checks
 $checks = 0
@@ -56,7 +58,7 @@ Assert-Source $bossesText.Contains('BossPacketFlagHostSpotlight = 8') 'Bosses de
 Assert-Source $bossesText.Contains('TickClientDragunSpotlight') 'Bosses ticks client DraGun spotlight'
 Assert-Source $assemblyText.Contains('ClientDraGunRoomUpdatePrefix') 'BossAssembly hooks DraGunRoomPlaceable.Update'
 Assert-Source $replicaText.Contains('HostDragunPitTilesPostfix') 'ReplicaLifecycle hooks DraGunController.BlockPitTiles postfix'
-Assert-Source ($protocolText -match 'CompatibilityRevision = 35[23];') 'CompatibilityRevision >= 352'
+Assert-Source ($protocolText -match 'CompatibilityRevision = 35[34];') 'CompatibilityRevision >= 353'
 Assert-Source $pastText.Contains('if (type != typeof(PilotPastController))') 'PastScene keeps PilotPastController.Update unblocked on client'
 Assert-Source $pastText.Contains('StampRogueBeamDamageFlag') 'PastScene stamps rogue beam firing state on host'
 Assert-Source $visualText.Contains('RogueBeamDamaging') 'PastSceneVisual exposes RogueBeamDamaging'
@@ -66,6 +68,10 @@ Assert-Source $modText.Contains('TickClientPilotPastPlay') 'Mod ticks client Pil
 Assert-Source $pilotText.Contains('ClientPilotCameraBoundsRestrictor') 'PilotPast implements ClientPilotCameraBoundsRestrictor'
 Assert-Source $meduziText.Contains('TickClientMeduziStoneWaves') 'MeduziVisuals ticks client stone wave petrification'
 Assert-Source $specialText.Contains('TickClientDragunSpotlight') 'SpecialBosses implements client DraGun spotlight'
+Assert-Source $mimicWireText.Contains('Damaging = 16') 'MimicBeamWire defines Damaging bit4'
+Assert-Source $mimicBeamText.Contains('BossFinalRobotDeathController') 'MimicBeam captures BossFinalRobot 360 beam'
+Assert-Source $modText.Contains('TickClientEnemyBeamDamage') 'Mod ticks client enemy beam damage'
+Assert-Source $specialText.Contains('TickClientEnemyBeamDamage') 'SpecialBosses implements client enemy beam damage'
 
 $pastMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerPastScene.cs') @(
     'PastSceneBulletRoomBClearedPostfix', 'PastSceneBulletGunonPitfallPrefix',
@@ -119,6 +125,7 @@ try {
         (Join-Path $src 'EtgMultiplayerProtocol.cs') `
         (Join-Path $src 'EtgMultiplayerReliableStream.cs') `
         (Join-Path $src 'EtgMultiplayerPastSceneWire.cs') `
+        (Join-Path $src 'EtgMultiplayerMimicBeamWire.cs') `
         $extractedPath `
         (Join-Path $PSScriptRoot 'BossCombatCameraAndPastTests.cs')
     if ($LASTEXITCODE -ne 0) { throw "Compilation failed: $run" }

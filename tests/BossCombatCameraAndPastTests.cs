@@ -407,8 +407,38 @@ namespace EtgMultiplayer
             TestBossCombatCameraLeaseAndDragunPits();
             TestPilotPastShipRotationAndRogueBeamOverlap();
             TestMeduziStoneWaveAngleAndRadius();
+            TestMimicBeamDamagingFlagRoundTrip();
             Console.WriteLine("BOSS_CAMERA_AND_PAST checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
+        }
+
+        private static void TestMimicBeamDamagingFlagRoundTrip()
+        {
+            byte rev = WireProtocol.Revision;
+            MimicBeamWire.Frame frame = new MimicBeamWire.Frame {
+                EnemyId = 7, Sequence = 42, Flags = (byte)(MimicBeamWire.Visible | MimicBeamWire.Damaging),
+                Collection = 999u, SpriteId = 1,
+                X = 1f, Y = 2f, Z = 0f, Radius = 4f, ScaleX = 1f, ScaleY = 1f, ScaleZ = 1f,
+                Layer = 8, SortingLayerName = "Foreground", SortingOrder = 0,
+                ColorR = 255, ColorG = 255, ColorB = 255, ColorA = 255,
+                Vertices = new[] {
+                    new MimicBeamVertex { X = 0f, Y = 0f, U = 0f, V = 0f, R = 255, G = 255, B = 255, A = 255 },
+                    new MimicBeamVertex { X = 4f, Y = 0f, U = 1f, V = 0f, R = 255, G = 255, B = 255, A = 255 },
+                    new MimicBeamVertex { X = 4f, Y = 1f, U = 1f, V = 1f, R = 255, G = 255, B = 255, A = 255 },
+                    new MimicBeamVertex { X = 0f, Y = 1f, U = 0f, V = 1f, R = 255, G = 255, B = 255, A = 255 },
+                },
+                Indices = new ushort[] { 0, 1, 2, 2, 3, 0 },
+            };
+            Check(MimicBeamWire.ValidFrame(frame), "MimicBeamWire Damaging flag valid in frame");
+            byte[] encoded = MimicBeamWire.Encode(frame, rev, 0);
+            Check(encoded != null && MimicBeamWire.Valid(encoded, rev), "MimicBeamWire Damaging packet valid");
+            MimicBeamWire.Frame decoded;
+            Check(MimicBeamWire.TryRead(encoded, rev, out decoded)
+                && (decoded.Flags & MimicBeamWire.Damaging) != 0,
+                "MimicBeamWire Damaging flag survives encode/decode");
+            byte[] unknownBit = (byte[])encoded.Clone();
+            unknownBit[5] |= 0x20;
+            Check(!MimicBeamWire.Valid(unknownBit, rev), "MimicBeamWire rejects bit5 above Damaging");
         }
 
         private static void TestMeduziStoneWaveAngleAndRadius()
