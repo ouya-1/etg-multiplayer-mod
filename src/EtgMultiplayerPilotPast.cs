@@ -80,8 +80,7 @@ namespace EtgMultiplayer
 
         private void TickClientRogueBeamDamage(PlayerController player)
         {
-            if (player == null || player.IsDodgeRolling || player.healthHaver == null
-                || !player.healthHaver.IsAlive || !player.healthHaver.IsVulnerable
+            if (!CanClientBeHitByBeam(player)
                 || player.specRigidbody == null || player.specRigidbody.HitboxPixelCollider == null) return;
             PixelCollider hitbox = player.specRigidbody.HitboxPixelCollider;
             Vector2 boxMin = hitbox.UnitBottomLeft;
@@ -101,8 +100,7 @@ namespace EtgMultiplayer
                 Vector2 dir = boxCenter - new Vector2(tf.position.x, tf.position.y);
                 if (dir.sqrMagnitude < 0.0001f) dir = Vector2.down;
                 else dir.Normalize();
-                player.healthHaver.ApplyDamage(0.5f, dir, "H.M. Absolution", CoreDamageTypes.None,
-                    DamageCategory.Normal, false, hitbox, false);
+                ApplyClientBeamDamage(player, hitbox, dir, "H.M. Absolution", null);
                 return;
             }
         }

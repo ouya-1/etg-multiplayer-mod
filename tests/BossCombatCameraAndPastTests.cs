@@ -161,7 +161,22 @@ namespace HarmonyLib
 }
 
 public enum PlayerInputState { AllInput, NoInput }
-public sealed class HealthHaver { public bool IsAlive = true; }
+public enum CoreDamageTypes { None }
+public enum DamageCategory { Normal, BlackBullet }
+public sealed class HealthHaver
+{
+    public bool IsAlive = true;
+    public bool IsVulnerable = true;
+    public int DamageApplications;
+    public DamageCategory LastDamageCategory;
+    public void ApplyDamage(float damage, Vector2 direction, string sourceName, CoreDamageTypes damageTypes,
+        DamageCategory damageCategory, bool ignoreInvulnerabilityFrames, PixelCollider hitPixelCollider, bool ignoreDamageCaps)
+    {
+        DamageApplications++;
+        LastDamageCategory = damageCategory;
+    }
+}
+public sealed class PixelCollider { }
 public sealed class Gun : Component { }
 public sealed class PlayerHandController : Component { }
 public sealed class tk2dBaseSprite : Component { public float HeightOffGround; public void UpdateZDepth() { } }
@@ -170,6 +185,8 @@ public sealed class tk2dSpriteAnimator : Component
 {
     public tk2dSpriteAnimationClip CurrentClip = new tk2dSpriteAnimationClip();
     public int CurrentFrame;
+    public bool InvulnerabilityFrame;
+    public bool QueryInvulnerabilityFrame() { return InvulnerabilityFrame; }
 }
 public sealed class SpeculativeRigidbody : Component
 {
@@ -196,7 +213,7 @@ public sealed class BulletPastRoomController : Component
     public SpeculativeRigidbody AgunimFlightCollider;
     public void TriggerAgumimFloorBreak() { }
 }
-public sealed class AIActor : Component { public RoomHandler ParentRoom; }
+public sealed class AIActor : Component { public RoomHandler ParentRoom; public bool IsBlackPhantom; }
 public sealed class DraGunController : Component
 {
     public AIActor aiActor = new AIActor();
@@ -256,8 +273,7 @@ public sealed class PlayerController : Component
     public Gun CurrentGun, CurrentSecondaryGun;
     public PlayerHandController primaryHand, secondaryHand;
     public HealthHaver healthHaver = new HealthHaver();
-    public bool IsFalling;
-    public bool IsVisible = true;
+    public bool IsFalling, IsVisible = true, IsEthereal, IsDodgeRolling;
     public bool LastFollowerVisibilityState = true;
     public RoomHandler CurrentRoom;
     public tk2dBaseSprite sprite = new tk2dBaseSprite();
@@ -405,6 +421,7 @@ namespace EtgMultiplayer
             TestBulletPastRoomBUnlockAndPitfall();
             TestLichPastSceneDeadHostAndStealthIsolation();
             TestBossCombatCameraLeaseAndDragunPits();
+            TestClientBeamDamageRules();
             TestPilotPastShipRotationAndRogueBeamOverlap();
             TestMeduziStoneWaveAngleAndRadius();
             TestMimicBeamDamagingFlagRoundTrip();
@@ -602,6 +619,36 @@ namespace EtgMultiplayer
             Check(!RogueBeamMeshOverlapsLocalQuad(verts, tris,
                 new Vector2(0.5f, 8.5f), new Vector2(1.5f, 8.5f), new Vector2(1.5f, 9.5f), new Vector2(0.5f, 9.5f)),
                 "diagonal rogue beam does NOT false-hit AABB corner off beam");
+        }
+
+        private static void TestClientBeamDamageRules()
+        {
+            PlayerController player = new PlayerController();
+            Check(CanClientBeHitByBeam(player), "ordinary vulnerable player can be hit by a beam");
+
+            player.spriteAnimator.InvulnerabilityFrame = true;
+            Check(!CanClientBeHitByBeam(player), "animation invulnerability frame prevents beam damage");
+            player.spriteAnimator.InvulnerabilityFrame = false;
+
+            player.IsDodgeRolling = true;
+            Check(CanClientBeHitByBeam(player), "vulnerable dodge-roll recovery is not immune for the whole roll");
+            player.IsDodgeRolling = false;
+
+            player.IsEthereal = true;
+            Check(!CanClientBeHitByBeam(player), "ethereal player cannot be hit by a beam");
+            player.IsEthereal = false;
+            player.healthHaver.IsVulnerable = false;
+            Check(!CanClientBeHitByBeam(player), "health vulnerability state prevents beam damage");
+
+            ApplyClientBeamDamage(player, null, new Vector2(1f, 0f), "Enemy Beam", null);
+            Check(player.healthHaver.LastDamageCategory == DamageCategory.Normal,
+                "ordinary enemy beam uses normal damage category");
+            AIActor jammed = new AIActor { IsBlackPhantom = true };
+            ApplyClientBeamDamage(player, null, new Vector2(1f, 0f), "Jammed Beam", jammed);
+            Check(player.healthHaver.LastDamageCategory == DamageCategory.BlackBullet,
+                "jammed enemy beam uses black-bullet damage category");
+            Check(player.healthHaver.DamageApplications == 2,
+                "both damage categories reach the HealthHaver boundary stub");
         }
 
         private static void TestBulletPastRoomBUnlockAndPitfall()
