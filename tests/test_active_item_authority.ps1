@@ -958,7 +958,9 @@ try {
             $exe = Join-Path $buildRoot ($name + '.exe')
             $arguments = @('-nologo', '-noconfig', '-utf8output', '-langversion:5', '-optimize+',
                 "-out:$exe", "-r:$systemDll", "-r:$coreDll", $memberFile, $fixtureToCompile)
-            if ($hasRetiredBits) { $arguments += '-define:ACTIVE_ITEM_RETIREMENT_WINDOW' }
+            $defines = 'ACTIVE_ITEM_AUTHORITY_BOUNDARY'
+            if ($hasRetiredBits) { $defines += ';ACTIVE_ITEM_RETIREMENT_WINDOW' }
+            $arguments += "-define:$defines"
             $log = @(& $compiler @arguments 2>&1 | ForEach-Object { "$_" })
             $compileExit = $LASTEXITCODE
             Write-NewTextFile (Join-Path $out ($name + '.compile.log')) $log
