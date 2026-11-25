@@ -216,20 +216,7 @@ namespace EtgMultiplayer
             if (start < 0f && settlementDrainStarted > 0f) start = settlementDrainStarted;
             return start < 0f ? -1f : Mathf.Max(0f, Time.unscaledTime - start);
         }
-        // 原生画风（用户 2026-09-18：现在的界面太简陋，要和游戏画风一致）。
-        //
-        // 面板是 IMGUI 叠加层，做不到参考图那种整屏美术，但可以把**游戏自己的资源**用在上面：
-        //   * 字体：从本进程活着的 dfGUI 管理器拿 `DefaultFont`，把它的材质贴图与字号装进 GUIStyle，
-        //     于是数字与标题用的是游戏自己的字（含中文字形），而不是 Unity 默认的 Arial；
-        //   * 底板/名条：从游戏图集（`dfAtlas`）取具名 sprite 的 region + texture，用
-        //     `DrawTextureWithTexCoords` 画成卡片底、名条底、按钮底，边框与配色随游戏走。
-        // 取不到就退回纯色（老布局仍然可用）——绝不因为资源缺失把面板画没了。
         private bool nativeSkinResolved;
-        private Texture nativePanelTexture;
-        private Rect nativePanelUv = new Rect(0f, 0f, 1f, 1f);
-        private Texture nativeItemTexture;
-        private Rect nativeItemUv = new Rect(0f, 0f, 1f, 1f);
-        private string nativePanelName = "", nativeItemName = "";
         // 角色头像：游戏 UI 里每个角色都有一张 `talking_bar_character_window_<角色>_001`。
         // 卡片上那个位置就放这个（参考图里是角色立绘，我们没有立绘，用游戏自己的角色图）。
         private readonly Dictionary<int, Texture> nativePortraits = new Dictionary<int, Texture>();
@@ -467,10 +454,6 @@ namespace EtgMultiplayer
                 CardCellStyle(Mathf.Max(0.7f, area.width / 42f), Color.white));
             GUI.color = badgeBefore;
         }
-        private string nativeSkinReport = "unresolved";
-
-        // 游戏自己的字体：任何一个活着的 `dfLabel` 都能给出 DefaultFont（`GameUIRoot` 的那些标签
-        // 一定在），拿它的 Material.mainTexture 当字模。
         private void ResolveNativeSkin()
         {
             if (nativeSkinResolved) return;
@@ -487,77 +470,26 @@ namespace EtgMultiplayer
                         font = manager.DefaultFont;
                         if (font != null) break;
                     }
-                nativeFont = font as dfFont;
                 if (font != null && font.Material != null && font.Material.mainTexture != null)
                 {
-                    nativeFontTexture = font.Material.mainTexture;
                     nativeFontSize = font.FontSize > 0 ? font.FontSize : 16;
                     report += "font=" + font.name + "(" + nativeFontSize + ")";
                 }
                 else report += "font=none";
-                // 游戏图集里的具名底板 sprite。名字取不到就留空（退回纯色卡面）。
                 dfAtlas atlas = null;
                 if (ui != null && ui.p_playerCoinLabel != null && ui.p_playerCoinLabel.GUIManager != null)
                     atlas = ui.p_playerCoinLabel.GUIManager.DefaultAtlas;
                 if (atlas != null)
                 {
                     report += " atlas=" + atlas.name;
-                    // 游戏自己的具名底板（实测 `GameUIAtlas` 里存在这几个；名字来自反编译源码里
-                    // 游戏自己用的 `SpriteName`，不是我编的）。
-                    nativePanelName = "";
-                    // 名字来自运行时**读出来**的图集清单（`sample=[...]` 那一行诊断），不是我猜的：
-                    // `GenericSlicedFrame` 是游戏自己的通用框，`item_box_bg_01/fg_01` 是物品格底/面。
-                    string[] panelNames = new string[] { "GenericSlicedFrame", "DeathScreenFrame",
-                        "item_box_bg_01", "notification_box" };
-                    for (int i = 0; i < panelNames.Length; i++)
-                        if (TryResolveAtlasSprite(atlas, panelNames[i], ref nativePanelTexture, ref nativePanelUv))
-                        {
-                            nativePanelName = panelNames[i];
-                            break;
-                        }
-                    report += nativePanelName.Length > 0 ? " panel=" + nativePanelName : " panel=none";
-                    string[] iconNames = new string[] { "item_box_bg_01", "item_box_fg_01" };
-                    for (int i = 0; i < iconNames.Length; i++)
-                        if (TryResolveAtlasSprite(atlas, iconNames[i], ref nativeItemTexture, ref nativeItemUv))
-                        {
-                            nativeItemName = iconNames[i];
-                            break;
-                        }
-                    report += nativeItemName.Length > 0 ? " icon=" + nativeItemName : " icon=none";
-                    // 诊断：把图集里真实存在的名字列出前若干个（这样"该用哪个底板"这件事是读数，
-                    // 不是我猜的）。只在第一次解析时打一次。
-                    try
-                    {
-                        StringBuilder names = new StringBuilder();
-                        int listed = 0;
-                        List<dfAtlas.ItemInfo> items = atlas.Items;
-                        for (int i = 0; i < items.Count && listed < 40; i++)
-                        {
-                            string n = items[i] != null ? items[i].name : null;
-                            if (string.IsNullOrEmpty(n)) continue;
-                            string lower = n.ToLowerInvariant();
-                            bool interesting = lower.Contains("box") || lower.Contains("panel")
-                                || lower.Contains("window") || lower.Contains("bg")
-                                || lower.Contains("frame") || lower.Contains("portrait")
-                                || lower.Contains("charselect") || lower.Contains("plate");
-                            if (!interesting) continue;
-                            if (names.Length > 0) names.Append(",");
-                            names.Append(n);
-                            listed++;
-                        }
-                        report += " sample=[" + names.ToString() + "]";
-                    }
-                    catch (Exception) { }
                 }
                 else report += " atlas=none";
                 ResolveNativePortraits(atlas);
             }
             catch (Exception e) { report += " error=" + e.GetType().Name; }
-            nativeSkinReport = report;
             LogBoth("Settlement native skin: " + report);
         }
 
-        private Texture nativeFontTexture;
         private int nativeFontSize = 16;
 
         private static bool TryResolveAtlasSprite(dfAtlas atlas, string name, ref Texture texture, ref Rect uv)
@@ -578,105 +510,6 @@ namespace EtgMultiplayer
                 return true;
             }
             catch (Exception) { return false; }
-        }
-
-        // 原生字模文本：`dfFont.GetGlyph(char)` 给出每个字在图集里的矩形与度量，
-        // 于是可以按**游戏自己的字形**逐字画出来（中文由字体自己的 CJK 字形覆盖），
-        // 观感与游戏里的标签一致；拿不到字形就退回 GUIStyle 文本。
-        private dfFont nativeFont;
-
-        private long nativeTextDrawn, nativeTextFallbacks;
-        private bool nativeTextGlyphAsBlocks;
-        private string nativeTextGlyphProbe;
-        private string cardTextProbe = "n/a";
-
-        private float NativeText(Rect area, string text, float scale, Color color)
-        {
-            if (nativeFont == null || string.IsNullOrEmpty(text)) { nativeTextFallbacks++; return 0f; }
-            // 字形贴图用**解析时记下的那一张**（`dfFontBase.Material.mainTexture`），不是
-            // `nativeFont.Atlas.Texture`：两者在这次实测里不是同一张，用后者采样出来接近全透明，
-            // 屏幕上就是"方块位置对、字看不见"（诊断截图 `settlement-glyphblocks` 里洋红方块都在、
-            // 字只有淡淡的轮廓）。
-            Texture glyphTexture = nativeFontTexture;
-            if (glyphTexture == null)
-            {
-                dfAtlas fallbackAtlas = nativeFont.Atlas;
-                glyphTexture = fallbackAtlas == null ? null : fallbackAtlas.Texture;
-            }
-            if (glyphTexture == null) return 0f;
-            // 诊断：字体贴图的真实尺寸与第一个字形的原始坐标。UV 换算错（尺寸/翻转）时，
-            // 屏幕上表现为"位置对、字很淡或没有"——实测 `settlement-glyphblocks` 就是那样。
-            if (nativeTextGlyphProbe == null)
-            {
-                dfFont.GlyphDefinition probe = nativeFont.GetGlyph('A');
-                nativeTextGlyphProbe = "tex=" + glyphTexture.width + "x" + glyphTexture.height
-                    + " line=" + nativeFont.LineHeight + " size=" + nativeFont.FontSize
-                    + (probe == null ? " A=null" : (" A[x=" + probe.x + " y=" + probe.y
-                        + " w=" + probe.width + " h=" + probe.height + " xo=" + probe.xoffset
-                        + " yo=" + probe.yoffset + " adv=" + probe.xadvance + "]"));
-            }
-            float x = area.x;
-            float lineHeight = nativeFont.LineHeight > 0 ? nativeFont.LineHeight : nativeFont.FontSize;
-            Color before = GUI.color;
-            GUI.color = color;
-            try
-            {
-                for (int i = 0; i < text.Length; i++)
-                {
-                    char c = text[i];
-                    if (c == '　') { x += lineHeight * scale * 0.5f; continue; }
-                    if (c == ' ') { x += lineHeight * scale * 0.28f; continue; }
-                    dfFont.GlyphDefinition glyph = nativeFont.GetGlyph(c);
-                    if (glyph == null)
-                    {
-                        dfFont.GlyphDefinition fallback = nativeFont.GetGlyph('?');
-                        if (fallback == null) continue;
-                        glyph = fallback;
-                    }
-                    if (x + glyph.xadvance * scale > area.x + area.width) break;
-                    if (glyph.width > 0 && glyph.height > 0)
-                    {
-                        float texW = glyphTexture.width, texH = glyphTexture.height;
-                        Rect uv = new Rect(glyph.x / texW, 1f - (glyph.y + glyph.height) / texH,
-                            glyph.width / texW, glyph.height / texH);
-                        // 字形坐标**就是从格子顶起算的**：实测这个字体的
-                        // `A: x=12 y=30 w=5 h=14 yoffset=0`（`20260918-160547-911` 的 probe）——
-                        // `yoffset` 恒为 0，没有"基线"这回事。之前按"从基线起算"做了
-                        // `baseline - yoffset - height` 的修正，等于把每个字往上挪了一整行高，
-                        // 屏幕上就是"方块位置对、字几乎看不见"（诊断截图 `settlement-glyphblocks`
-                        // 里只在方块上缘露一点轮廓）。直接按格子顶摆即可。
-                        Rect at = new Rect(x + glyph.xoffset * scale,
-                            area.y + glyph.yoffset * scale,
-                            glyph.width * scale, glyph.height * scale);
-                        // 诊断开关：把字形画成纯色方块。用来分辨"位置算错"和"贴图采样错"——
-                        // 方块出现在格子里说明矩形是对的、问题在图集贴图；方块也不见说明矩形就是错的。
-                        if (nativeTextGlyphAsBlocks)
-                        {
-                            Color keep = GUI.color;
-                            GUI.color = Color.magenta;
-                            GUI.DrawTexture(at, Texture2D.whiteTexture);
-                            GUI.color = keep;
-                        }
-                        else
-                        {
-                            // 逐字画字形：**每次都把颜色重新设一遍**。同一个 `GUI` 批处理里
-                            // 用同一张贴图的不同 UV 区域时，IMGUI 会把这些矩形合并，
-                            // 合并后只有第一次的 tex coords 生效——表现就是"调用计数正常、
-                            // 屏幕上一个字都没有"（实测 `20260918-162330-588`：
-                            // `ctext[drawn=64 fb=0]` 而截图里卡片内无字）。
-                            // 重新赋值颜色会打断合并，让每个矩形保留自己的 UV。
-                            GUI.color = color;
-                            GUI.DrawTextureWithTexCoords(at, glyphTexture, uv);
-                        }
-                    }
-                    x += glyph.xadvance * scale;
-                }
-            }
-            catch (Exception) { }
-            GUI.color = before;
-            float drawn = x - area.x;
-            if (drawn > 0f) nativeTextDrawn++; else nativeTextFallbacks++;
-            return drawn;
         }
 
         private GUIStyle settlementTitleStyle;
@@ -2491,11 +2324,6 @@ namespace EtgMultiplayer
             }
         }
 
-        // 卡片内的文字样式：字号跟着卡片缩放走，但**下限 11**——再小就不可读。
-        // 卡片内不走逐字字形（`NativeText`）：那条路在这一处调用栈位置拿不到可用的
-        // GUI 绘制状态，64 次调用全部"成功"却一个像素都没落地（实测 `20260918-162605-928`，
-        // 截图里卡片内无字）。面板其余部分的逐字字形是好的，所以只在这里换成标签。
-
         // P5-27（用户要求 2026-09-20）：结算页的字号也必须随分辨率走。
         // 原先 `title=20 / head=13 / cell=14 / pickupName=9` 是**写死**的，而且标题那行还把刚取到的
         // 原生字号立刻覆盖掉（旧 :3051-3052 相邻两行自相矛盾）。这里统一按屏幕高度缩放，并缓存上次的
@@ -2575,8 +2403,6 @@ namespace EtgMultiplayer
             {
                 ResolveNativeSkin();
                 settlementTitleStyle = new GUIStyle(GUI.skin.label);
-                // 游戏自己的字模：拿得到就用它当字体贴图（配 `GUIStyle.font` 需要 Font 对象，
-                // 这里退一步用原生材质画文字底、字号沿用原生读数——见 `NativeFontLabel`）。
                 // 有原生字号就用它（+4 是标题的加大），否则按分辨率回退到 20×缩放。
                 settlementTitleStyle.fontSize = nativeFontSize > 0
                     ? nativeFontSize + 4 : Mathf.RoundToInt(20f * panelScale);
