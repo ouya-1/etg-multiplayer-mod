@@ -274,6 +274,12 @@ Goop修订产品`f3d73f12`基于650ff209，集成到第一批主线后为`c8842a
 
 作者早期失败包括旧run解析器路径缺失、从隔离树调用构建找不到游戏引用、夹具接线/KeyNotFound及追加测试变量名错误，均以新输出修正重验，不能算旧产品行为负控。有效负控只引用最终128/42与128/43；首修138/0仍不覆盖交错，不被改写成接受。
 
+## 第九轮独立证据（2026-11-26）
+
+基线`86e28ad4`，集成树`%TEMP%/etgm-r9-integration-20261126`。#1662独立执行`python -I -B -X utf8 tests/test_archived_log_analysis.py -v`五项通过/exit0；将两个工具换成内存旧源码后五项中2FAIL、1ERROR、2PASS/exit1。两个真实行为反例分别是同名日志median串用及未观测pumpOverflow误补0；KeyError(rowsFile)仅为新格式差异，不当旧字节记账缺陷。旧版同名方法在首次数值断言终止，不声称跑到了其二次索引断言。
+
+实际CLI以七个嵌套同名/空合成日志分别生成root/index与root/second-index再汇总，四条命令exit0，逐项回读源路径、rows/errors、窗口与diag/card/lost匹配；输出中的.log目录不混入新输入。仅空日志另跑两条命令exit0；旧inventory明确要求重建/exit2，不猜读旧输出。另一独立静核接受路径与缺值处理，未执行测试，不冒称测试证据。结果`%TEMP%/etgm1662-independent-1f438258ba9f43bbb2cdbd0415050eb4`保report、命令/退出码、原始输出和最小JSON回读，合成输入与派生索引经绝对路径/祖先/重解析点/owner/消费者核后清理。未运行游戏或读取私人日志；未用WINDOW，N/T不适用。
+
 ## 曾失败或不构成通过的运行
 
 - 旧拳套夹具缺当前爆炸/蓝色石弹源常量，先记编译失败，再补实际常量提取。ResetBaseline曾漏登记新增用例名，测试体通过而核对失败；修正名称列表后保留原六项失败。
