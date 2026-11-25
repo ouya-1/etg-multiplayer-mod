@@ -1,6 +1,14 @@
 using System;
 using UnityEngine;
 
+namespace UnityEngine
+{
+    public partial struct Vector3
+    {
+        public static Vector3 zero { get { return new Vector3(0f, 0f, 0f); } }
+    }
+}
+
 public partial class PlayerItem
 {
     public PlayerController LastOwner;
