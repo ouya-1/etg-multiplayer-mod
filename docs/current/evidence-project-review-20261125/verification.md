@@ -14,10 +14,12 @@
 | #502 MicroBlank | 54/0；混合基线及5突变拒绝 | 实际请求/ACK/重试/队列消费者，ForceBlank为调用桩；不代Rage核心 |
 | #502 Rage核心 | 51/0；不门控负控51/4、推桌者冒首来源51/6 | 原生Flip两重载、TableFlipItem方法与实际生产/消费；物理、协程调度、资源为模型，六程序集签名被动核对 |
 | #1682音乐 | 当前11/0；旧ad2bced5为11/3失败 | 完整BossMusic/Wire、实际GunSoulRoomShouldReset及原生EndBossState；房间复位、controller和传输模型，未跑原生协程/Wwise |
-| #1683 Goop | 当前155/0；旧155/21失败；无条件清0负控155/11失败 | 实际capture→codec→conversion→RestoreBatch/write；原生同manager既存格更新、电粒子分支，模型新格/粒子随机；未跑完整LateUpdate或真实基线调度 |
-| #637资源 | 初54/0；扩140/0 | 9常规角色、2飞船、Eevee随机库及160/607覆盖库；57角色–集合绑定、19 GUID，均无GUID prefab注册；只读资源不代产品 |
-| 首完整编译 | 608源0错50警 | 仅#502首源码；后续两处object比较改ReferenceEquals，最终组合尚待编译，不能沿用首结果 |
+| #1683 Goop | 最终168/0、漏首次清零168/2；旧155/21失败、无条件清0 155/11失败保留 | 实际capture→codec→conversion→RestoreBatch/write及原生电粒子分支，含到期残正冷却再电化；模型新格/随机，不代实际基线调度 |
+| #637资源/codec | 资源54/0→140/0→163/0，codec12/0 | 9常规角色、2飞船、Eevee随机库及160/607/667三覆盖库，按实际GUID精确绑定；无GUID prefab注册；只读资源与codec不代生命周期 |
+| #637来源/生命周期 | 当前30/0；深度重算30/1、inactive误销毁30/2 | 提取完整原生DownwellBoots/AfterImage方法，执行实际产品capture/codec/receive/visual；Unity对象/渲染/调度/资源及传输为明确模型边界 |
+| 首完整编译 | 608源0错50警 | 仅#502首源码；后续两处object比较改ReferenceEquals，不能沿用首结果 |
 | 最终四产品组合 | 611源/63PNG/18引用，0错48警 | `89f009f2`现役入口独立编译exit0；无保留DLL，scratch已清，编译不代残影行为 |
+| 协议/握手 | opcode230/230、policy reasons0、20负控命中；Hello30/0 | 首检查因C8未加audit delta失败，补登记后独立重跑，原失败保留；227政策行排除外层0F及退休接收only04/05 |
 
 ### 最小输出路径
 
@@ -32,16 +34,19 @@
 - 首编译：`etgm-r12-independent-build-20261126-b78ee8b9574747f7971f4b4df4e5fc25`，未保留DLL。
 - 四产品组合：`etgm-r12-integrated-build-f77f8e5c505c4e8e8c8412d0d3252bae`，未保留DLL，cleanup=DELETED。
 - Goop补例绿：`etgm-goop-electrified-r12-reentry-independent-green-8a97d306c9e94332bcf28e252420e0e0`；漏首次清冷却负控：`etgm-goop-electrified-r12-reentry-independent-keep-cooldown-ac5d1ee612ad4c1086b991cf6b82272b`，168/0与168/2，scratch已清。
+- 最终资源163：`etgm-r12-downwell-resources-independent-562f59fb24084a70a9f217182d2890f8`；wire12：`etgm-r12-afterimage-wire-independent-fc59dc748c1d42e0b33ff117b0562071`。
+- 完整编译/codec/协议/握手命令与退出码：`etgm-r12-independent-command-summary-21a512374ebb47a7b4645db74610315e/summary.json`；Hello结果在`etgm-r12-admission-compatibility-independent-ca93ce4e6ef143299e2906d0b085651b`，生成物已清。
+- 残影行为：`etgm-r12-downwell-native-independent-845cec2425e04ce08a3f74cac29fb81f`，三变体均编译exit0，候选exit0、两负控exit1，cleanup=REMOVED_SCRATCH。
 
 ## 已见反例与当前限制
 
 - 音乐最初金化NoVictory因果撤回。高级体先注册且存活，原EndBossState会提前return。正控改为现役主机枪魂同层复位单Boss房，再挑战后胜利。最终旧源仅dropped/same-pump/loading三种漏中间播放失败；手置状态6/0及早期房型/端切换模型错误不充当完整证据，详见[来源记录](../boss-music-victory-review-20261126.md)。
 - Goop无条件清0首候选局部72/0仍被退回：0.5秒重复写入负控发射4对2，最终保冷却为2对2；1秒组负控冷却仍被重置，发射次数恰同4对4。0.5/1秒为压力用例，**不是实测安装间隔**；fresh-cut节流2秒不等安装周期。独立静核Leibniz接受产品最小修法，指出已过期正冷却再电化的测试盲点，正在补该用例。详见[来源记录](../issue1683-goop-electric-cooldown.md)。
 - #502核心夹具独立执行51/0及两目标负控，Ohm独立静核确认请求来源不会被替身flipper覆盖，Flocking/DoEffect嵌套作用域正常恢复，漏首包后push保首来源。无动画FlipCompleted先于IsFlipped赋值，原null animator异常照实保留，不为夹具改正常顺序或修原生代码。
-- #637最初LoadResourceByGUID无实际注册，改从真实角色library、随机库和覆盖库按GUID解析。普通controller禁用不应丢绑定，角色替换不应改旧shadow资源，Drop只销毁controller不意味着影子已销毁。产品及行为夹具仍进行中，资源140/0不可勾产品S1/S2。
+- #637最初LoadResourceByGUID无实际注册，改从真实角色library、随机库和三覆盖库按GUID解析。普通controller禁用不丢绑定，角色替换不改旧shadow资源，Drop只销毁controller不意味着影子已销毁。最终30/0及两负控独立成立；首编译缺Rat桩已修。首行为因PS第101行-or续行解析失败，编译/行为NOT_RUN且未创建输出；修语法后新目录完整执行，原错误命令日志保留。
 
 ## 交付与清理
 
-当前实际PR已含四产品及共享入口。各待推提交分别安全检查，明确路径暂存；没有整库暂存、强推或后台同步。功能票尚未合入关闭，协议检查及#637行为待完成。#502为2/4，#1682/#1683各2/3；#637鼠库阻断已独立解除、S1接受1/4。父票保持开放。
+当前实际PR已含四产品及共享入口。各待推提交分别安全检查，明确路径暂存；没有整库暂存、强推或后台同步。四票源码/离线已接受，待PR正式合入及行政关闭：#502/#637各2/4，#1682/#1683各2/3，原生均未验。父票保持开放。
 
-本轮在途五工作树及活跃输入保留。既有`unitypy_site13`为现役只读资源依赖，不删除。第十一轮八DLL及更早清理拒绝不重试；本轮旧模型输出待按所有权/绝对路径/祖先/活跃消费者核实后清无用途生成物，保原失败日志。清理不改变功能判定，不触local、正式插件、资源、存档配置或.codegraph。
+本轮Goop/music工作树已在clean、提交已集成、worker关闭后核绝对路径/owner/无reparse/无消费者移除。Goop20个作者输出仅留结果日志；音乐最早手写fixture及audio副本已清生成C#/EXE/DLL，保原日志/轻量IL。Downwell四作者输出也只留日志，均无新增拒绝。integration/table-check/afterimage活跃输入保留；unitypy_site13为现役只读依赖。第十一轮八DLL及更早拒绝不重试，清理不改变功能判定，不触local、正式插件、资源、存档配置或.codegraph。
