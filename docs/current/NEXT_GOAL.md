@@ -2,7 +2,7 @@
 
 ## 当前目标
 
-当前**特殊机制 Boss 修复**（#1535/PR #1536、#1537/PR #1538、#1539/PR #1540、#1541/PR #1542 入 `28707590`，`compat354/0.354.0/wire255`）、**多阶段/大 Boss/飞行员过去**（#1529–#1533/PR #1530–#1534）与**老鼠及并行拳击方案一**（#1517–#1527/PR #1518–#1528）均已完成离线构建与回归，**实机未验**；下一步待真机双人联机验收上述关卡（含陆战队员毒雾/美杜莎/枪龙/阿古尼姆/大祭司/激光 Boss/恶魔墙），并继续 #651 奶酪轮与全量同步。
+当前**非 Boss 与特殊 Boss 修复**（#1535–#1545 / PR #1536–#1546 最新入 `8372e928`，`compat355/0.355.0/wire255`）、**多阶段/大 Boss/飞行员过去**（#1529–#1533/PR #1530–#1534）与**老鼠及并行拳击方案一**（#1517–#1527/PR #1518–#1528）均已完成离线构建与回归，**实机未验**；下一步待真机双人联机验收上述关卡（含非 Boss 激光怪/挤压门/枪法师/周期机关与全特殊 Boss），并继续 #651 奶酪轮与全量同步。
 
 前序基础（均仅源码/离线过，**实机未验**，旧 FAIL/BLOCKED 保）：[动画同步](animation-sync-audit-20261124.md)六票入`cab8fb37`（含副枪playout边界）；[流程](level-flow-review-20261121.md)PR1371/1373/1375；[敌人](enemy-sync-audit-20261122.md)#1472 6/7；[玩家八反馈](player-eight-feedback-audit-20261121.md)compat332；**v0.348.0**（Release16/`d1aa85f8`，前版v0.336.0/`64575cb0`，安装仍271）。[近战](melee-audit-20261120.md)#1329；[敌怪三轮](enemy-animation-review-r3-20261120.md)/[总审](issue-displacer-image-fade-20261123.md)#1406；[开放票](open-issue-review-20261120.md)/[五反馈](player-five-sync-audit-20261119.md)/[丢弃](player-drop-sharing-audit-20261117.md)；[武器](weapon-special-projectile-audit-20261115.md)/[NPC](npc-interaction-audit-20261115.md)/[旧流程](multiplayer-flow-audit-20261115.md)旧缺口保留。
 
