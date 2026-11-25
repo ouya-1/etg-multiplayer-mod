@@ -1577,7 +1577,10 @@ namespace EtgMultiplayer
             // 一条名字最多 24 个 UTF-8 字节（8 个汉字），但表格列更窄：显示用 6 个字符，
             // 完整名字走 tooltip（计划 14.4 的"中文长名截断并保留完整 tooltip"）。
             if (string.IsNullOrEmpty(name)) return "";
-            return name.Length <= 6 ? name : name.Substring(0, 6) + "…";
+            if (name.Length <= 6) return name;
+            int length = 6;
+            if (char.IsHighSurrogate(name[length - 1]) && char.IsLowSurrogate(name[length])) length--;
+            return name.Substring(0, length) + "…";
         }
 
         // 计划 14.3.7 的"参战时长"：权威端按参与者累计的在场秒数（见 `AccumulateParticipation`），
