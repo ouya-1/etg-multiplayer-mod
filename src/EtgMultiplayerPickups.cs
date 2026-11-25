@@ -71,6 +71,7 @@ namespace EtgMultiplayer
             public DebrisObject debris;
             public uint epoch;
             public int floor;
+            public uint heartStorageTransaction;
         }
 
         private sealed class PendingDrop
@@ -356,6 +357,14 @@ namespace EtgMultiplayer
             drop.debris = debris;
             drop.epoch = sessionEpoch;
             drop.floor = IsClient ? myFloor : hostFloorCounter;
+            HeartStorageDropOrigin heartOrigin;
+            if (heartStorageDropSources.TryGetValue(instanceId, out heartOrigin))
+            {
+                heartStorageDropSources.Remove(instanceId);
+                drop.heartStorageTransaction = heartOrigin.transaction;
+                drop.epoch = heartOrigin.epoch;
+                drop.floor = heartOrigin.floor;
+            }
             pendingLocalDrops[instanceId] = drop;
             TraceNpcRewardOrigin(pickup, "drop-observed", debris);
             localDropsObserved++;
@@ -400,18 +409,23 @@ namespace EtgMultiplayer
                 FlushNpcRewardReceipt(drop.pickup);
                 if (!IsClient)
                 {
-                    if ((state.flags & 1) == 0)
+                    if ((state.flags & 1) == 0 && drop.heartStorageTransaction == 0)
                         RegisterPersonalWorldLoot(drop.pickup, state, IsPersonalBossDrop(drop.pickup, state));
                     else RegisterOwnedHostPickup(state.pickupId, drop.pickup, participantId);
                     return;
                 }
-                if ((state.flags & 1) == 0)
+                if ((state.flags & 1) == 0 && drop.heartStorageTransaction == 0)
                 {
                     DestroyGroundPickup(drop.pickup, "drop-escrow");
                     return;
                 }
                 int id = nextDropId++;
                 if (id <= 0) throw new InvalidOperationException("Drop sequence exhausted.");
+                if (drop.heartStorageTransaction != 0)
+                {
+                    state.extra.Add(HeartStorageDropSource);
+                    state.extra.Add(unchecked((int)drop.heartStorageTransaction));
+                }
                 PendingDrop pending = new PendingDrop();
                 pending.state = state;
                 pending.escrow = drop;
@@ -430,7 +444,7 @@ namespace EtgMultiplayer
         private void SendPendingDrop(PendingDrop drop)
         {
             drop.sentAt = Time.unscaledTime;
-            if (!drop.durable)
+            if (!drop.durable && !IsHeartStorageDrop(drop.state))
             {
                 if (!PersistClientRecovery()) return;
                 drop.durable = true;
@@ -1187,6 +1201,16 @@ namespace EtgMultiplayer
             Vector2 position;
             PickupState state = ReadPickupMessage(packet, out operation, out position);
             if (state == null) return;
+            bool heartDrop = IsHeartStorageDrop(state);
+            ulong heartSource = 0;
+            int heartNetId = -1;
+            if (heartDrop)
+            {
+                if (!HeartStorageOn()) return;
+                uint transaction = unchecked((uint)(int)state.extra[1]);
+                heartSource = ((ulong)(byte)connection.assignedSlot << 32) | transaction;
+                if (!heartStoragePaidDrops.TryGetValue(heartSource, out heartNetId)) return;
+            }
             connection.lastDropOperation = Math.Max(connection.lastDropOperation, operation);
             string key = connection.participantId.ToString("N") + ":" + operation;
             int netId;
@@ -1194,15 +1218,18 @@ namespace EtgMultiplayer
             {
                 if (!CanCreateEnemyDummies() && hostCheckpointBarrier == null) return;
                 PickupObject template = PickupObjectDatabase.GetById(state.pickupId);
-                bool valid = template != null && EquipmentKind(template) == state.kind && (state.flags & 1) != 0
+                bool valid = template != null && EquipmentKind(template) == state.kind
+                    && ((state.flags & 1) != 0 || (heartDrop && template is HealthPickup))
                     && netPickupsById.Count < 512 && BitConverter.ToUInt16(packet, 5) == hostFloorCounter;
                 DungeonData data = GameManager.Instance.Dungeon.data;
                 int x = Mathf.FloorToInt(position.x), y = Mathf.FloorToInt(position.y);
                 valid &= data.CheckInBoundsAndValid(x, y) && (data[x, y].type == CellType.FLOOR
                     || (data[x, y].type == CellType.PIT && data[x, y].fallingPrevented));
-                netId = valid ? nextPickupNetId++ : 0;
-                NetPickup created = netId > 0 ? CreateOwnedSharedPickup(netId, state, position, connection.participantId) : null;
-                if (created == null) netId = 0;
+                netId = heartDrop && heartNetId >= 0 ? heartNetId : valid ? nextPickupNetId++ : 0;
+                NetPickup created = netId > 0 && (!heartDrop || heartNetId < 0)
+                    ? CreateOwnedSharedPickup(netId, state, position, connection.participantId) : null;
+                if (created == null && (!heartDrop || heartNetId < 0)) netId = 0;
+                if (heartDrop) heartStoragePaidDrops[heartSource] = netId;
                 const int seenDropKeysCap = 512;
                 if (seenDropKeys.Count >= seenDropKeysCap)
                 {
