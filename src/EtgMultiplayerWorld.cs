@@ -376,6 +376,7 @@ namespace EtgMultiplayer
                 || type == KickableKickAudioWire.Message
                 // #643：玩家围巾的持续网格（楼层作用域的表现状态）。
                 || type == ScarfMeshWire.Message
+                || type == PlayerCheeseWire.Message
                 || type == MsgPlayerArmorDrop
                 || type == ProjectileReflectionTransportWire.Message
                 || type == MsgRocketState || type == MsgRocketEnd || type == MsgRocketAck
@@ -798,6 +799,8 @@ namespace EtgMultiplayer
             // #643：客机自己那份围巾的网格上行；主机本地应用 + 原样转发给其余客机。
             if (packet[4] == ScarfMeshWire.Message)
             { HandleScarfMeshUplink(packet, connection); return; }
+            if (packet[4] == PlayerCheeseWire.Message)
+            { HandlePlayerCheeseUplink(packet, connection); return; }
             if (packet[4] == PlayerDustWire.Message)
             { HandlePlayerDustUplink(packet, connection); return; }
             if (packet[4] == MsgPlayerArmorDrop)

@@ -210,10 +210,21 @@ Goop修订在原生成功写入/刷新后记录格子实际manager/data/opId，�
 | #1665 | 初次Steam建链失败仅置Idle，实际大厅成员及传输未收尾 | 接现有Leave链并保失败提示，避免metadata-ok覆盖后续事件；独立47/0、旧47/28，恢复/成功控制保留。真实SDK/UI未验 |
 | #1666 | 空房或健康连接每帧创建过期列表 | 首个过期节点才分配；独立20/0、旧20/2。两种稳态1024次托管测量均0分配，原计时/保席/广播保留；不代Unity帧耗/GC证据 |
 | #1667 | 旧连接已退休后，新客机进程同槽counter重启碰撞旧币回执 | 按incarnation清该槽回执；首修因旧binding迟到可重新执行已拒绝请求被独核退回，补入口现有binding归属比较。独立84/0、旧84/39、首修84/2，相邻93/0；新incarnation前提外的恢复路径未扩大验收 |
+| #651 | 662奶酪轮玩家真实替身缺少远端消费者 | 原生source实例采样与有序终点、纯sprite消费；独立145/0、四mutation真实失败、IL285/0、资源9项及compat30/0，最终593源0错49警。S1/S2静核接受；R1/R2未验，opcode完整gate因旧0x7f失败 |
 
 #1662经[PR1663](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1663)合入`9fef47eb`，按2/2关闭，正文/≤300字结论已回读。CLI参数保持，旧inventory缺rowsFile须从源日志重建到新目录；汇总仍读取原始diag/card/lost，跨阶段不再声称核对过文件身份。本轮不使用私人日志。
 
-#1664–1666组合`6abb2c36`及随后包含#1667的`5d5df68f`均独立完整编译591源/63资源/18引用，0错49警，候选已清；四票独立静核接受，待实际修复PR。Styles首次因旧摘要生成记BLOCKED/NOTRUN，按现行规则删除checker唯一Get-FileHash行后新运行通过，不改旧记录或行为断言。#1667测试执行真实包络编解码和认领入口，完整外层dispatcher仅静态跟读，不把该层说成执行通过；原版/首修失败保留。#651奶酪轮仍实现中。未实机、部署或发行，未用WINDOW，N/T不适用。
+#1664–1666组合`6abb2c36`及随后包含#1667的`5d5df68f`均独立完整编译591源/63资源/18引用，0错49警，候选已清；四票经[PR1668](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1668)合入`79de9652`。#1664按2/2、其余按2/3（本轮均+2）更新正文及≤300字结论回读后关闭；源码已合入、实机未验，未补实机项，父#7/#10/#14/#15仍open。Styles首次因旧摘要生成记BLOCKED/NOTRUN，按现行规则删除checker唯一Get-FileHash行后新运行通过，不改旧记录或行为断言。#1667测试执行真实包络编解码和认领入口，完整外层dispatcher仅静态跟读，不把该层说成执行通过；原版/首修失败保留。
+
+经济/session两个工作树在提交已归档、clean、无ignored产物/活跃消费者且绝对TEMP路径、祖先/内部重解析点及owner核实后移除。独立报告/原始最小输出保留，已被拒绝的三份TEMP日志不续删。#651奶酪轮产品`cdde5c0a`已独立完整构建、IL和静核；随后测试闭包修订独立145/0，NoCapture139/14、IgnoreDespawn145/2、RestartPhase145/3、LoseOrigin145/1均为实际行为失败。首次缺ReliableTransactionReceiver的五次编译失败保留，不算有效负控。compat366/wire255，S1/S2按源码/离线接受，待实际修复PR。未实机、部署或发行，未用WINDOW，N/T不适用。
+
+0x65通道审计表已补；含Cheese的223/223可达与无Cheese基线222/222可达均只剩既有0x7f policy登记失败，整入口exit1不记通过。两组11个parser边界、删路由、live漂移和7个policy mutation均抓到；本票不修改#1545既有checker遗漏。候选DLL后清理被个人SID前检误拒Administrators owner，保留为BLOCKED，不改原RETAINED构建结果/不绕过；详见证据。
+
+### #651 候选协议及表现边界
+
+`PlayerCheeseWire`使用0x65、楼层作用域、State/UnreliableNoDelay。20字节头为magic、消息号、slot、flags、wire版本、sequence、instance、SourceTick；instance=0表示源已缺席。存在时85字节载实际clip/frame/sprite、layer、RGBA、sortingLayer/order、localXYZ/rotation/scale、HeightOffGround、spriteScale及material索引。绑定、session/epoch/floor取既有封套和Peer；按序号拒旧。原生HandleDuration的真实PlayEffectOnActor返回对象被捕获，真实Despawn或源对象消失后发送缺席；不从active/bodyHidden猜阶段。缺席重发及远端租约均0.75秒，租约是网络表现回收策略，不当原生终点时限验收。
+
+观察端只创建GameObject/tk2dSprite所需渲染组件，按真实sprite/clip/frame对应资源呈现，不调用PlayerItem、无敌/飞行/碰撞吸入/奖励或动画音频事件。源localZ已包含原生AttachRenderer计算；接收端保采样值并禁止再次推导深度，沿ghost既有-0.5遮挡偏移。独核最初按附件结构不同提出阻断，随后实际源/IL推导未找到正常玩法深度反例而撤回；未为结构一致新增Attach覆盖采样。姿态流与替身流时间对齐、真实像素/全生命周期时限仍属R1/R2未验，不能由静态等价代替。
 
 ## 剩余缺口与此前发现的去向
 
