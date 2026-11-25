@@ -398,6 +398,10 @@ namespace EtgMultiplayer
         private void ResetRemotePoseState(string reason)
         {
             ClearSuperhotClock();
+            ClearCompanionPetting();
+            ClearPlayerBurnBurst();
+            ClearPlayerCosmic();
+            ClearPlayerBattleStandard();
             if (reason != "slot-assignment")
             {
                 playerItemPoofSeen.Clear();
@@ -437,6 +441,10 @@ namespace EtgMultiplayer
             if (player.poseGate.Watermark.Resets > 0UL
                 && player.poseGate.Watermark.Incarnation.Equals(originKey)
                 && player.poseGate.Watermark.Session.Equals(session)) return;
+            ClearCompanionPetSlot(player.assignedSlot);
+            ClearPlayerBurnBurstSlot(player.assignedSlot);
+            ClearPlayerCosmicSlot(player.assignedSlot);
+            ClearPlayerBattleStandardSlot(player.assignedSlot);
             player.poseGate.Watermark.Reset(player.poseGate.Watermark.Resets > 0UL ? "rebind" : "bind",
                 originKey, session);
             player.hasLifeOrbReleasePose = false;
@@ -908,6 +916,10 @@ namespace EtgMultiplayer
             // W-1：该槽位的死亡流水位与补发节流随连接一起作废 —— 重连后从 0 重新报，
             // 主机因此会把环内缺口重新推给它（Death 域是广播域，不按连接 DropWhere）。
             ForgetDeathAckForSlot(connection.assignedSlot);
+            ClearCompanionPetSlot(connection.assignedSlot);
+            ClearPlayerBurnBurstSlot(connection.assignedSlot);
+            ClearPlayerCosmicSlot(connection.assignedSlot);
+            ClearPlayerBattleStandardSlot(connection.assignedSlot);
             ReleasePeerOrigin(connection);
             ReleasePeerPoseNamespace(connection);
         }
@@ -916,6 +928,9 @@ namespace EtgMultiplayer
         {
             ClearPlayerCigaretteSlot(slot);
             ClearPlayerDownwellAfterImageSlot(slot);
+            ClearPlayerBurnBurstSlot(slot);
+            ClearPlayerCosmicSlot(slot);
+            ClearPlayerBattleStandardSlot(slot);
             ClearCompanionPetSlot(slot);
             if (IsClient)
             {
@@ -981,6 +996,9 @@ namespace EtgMultiplayer
             foreach (int slot in remotePlayers.Keys) ClearPlayerCigaretteSlot(slot);
             foreach (int slot in remotePlayers.Keys) ClearPlayerDownwellAfterImageSlot(slot);
             ClearCompanionPetting();
+            ClearPlayerBurnBurst();
+            ClearPlayerCosmic();
+            ClearPlayerBattleStandard();
             remotePlayers.Clear();
             playerItemPoofSeen.Clear();
             kickableKickAudioSeen.Clear();

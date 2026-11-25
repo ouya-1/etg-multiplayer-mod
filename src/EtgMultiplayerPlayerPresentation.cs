@@ -393,6 +393,7 @@ namespace EtgMultiplayer
         private void ReleasePresentation(int slot)
         {
             if (slot < 0) return;
+            ReleasePlayerCosmicBody(slot);
             RemotePresentation presentation;
             if (remotePresentations.TryGetValue(slot, out presentation))
             {

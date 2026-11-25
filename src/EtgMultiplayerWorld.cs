@@ -381,6 +381,7 @@ namespace EtgMultiplayer
                 || type == PlayerCardboardWire.Message
                 || type == MsgPlayerCigaretteState || type == MsgPlayerCigaretteEvent
                 || type == MsgPlayerDownwellAfterImageState || type == MsgPlayerDownwellAfterImageEvent
+                || type == MsgPlayerCosmic || type == MsgPlayerBattleStandardState
                 || type == MeduziCorpseWire.Message
                 || type == MsgPlayerArmorDrop
                 || type == ProjectileReflectionTransportWire.Message
@@ -813,6 +814,10 @@ namespace EtgMultiplayer
             { HandlePlayerCigaretteUplink(packet, connection); return; }
             if (packet[4] == MsgPlayerDownwellAfterImageState || packet[4] == MsgPlayerDownwellAfterImageEvent)
             { HandlePlayerDownwellAfterImageUplink(packet, connection); return; }
+            if (packet[4] == MsgPlayerCosmic)
+            { HandlePlayerCosmicUplink(packet, connection); return; }
+            if (packet[4] == MsgPlayerBattleStandardState)
+            { HandlePlayerBattleStandardUplink(packet, connection); return; }
             if (packet[4] == PlayerDustWire.Message)
             { HandlePlayerDustUplink(packet, connection); return; }
             if (packet[4] == MsgPlayerArmorDrop)
