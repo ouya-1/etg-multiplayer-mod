@@ -6,7 +6,7 @@
 
 开场基线`2a504029`，已fetch并核对origin/main；35张开放Issue、1042条去重完整评论、3个里程碑及0开放PR均已取得。父游戏目录AGENTS仍不存在；PowerShell7禁profile，CodeGraph只作导航，partial缺边和旧索引回当前源码及本机decompiled核实，不改索引。主仓原未跟踪`tools/_review_ildump.ps1`保留。
 
-四票对应实际修复[PR1680](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1680)，compat368/plugin0.368.0、wire255，当前仍为审查候选。实现、独立静态核验及命令执行分开；共享入口由集成者修改。当前不做游戏/Unity/Wwise/Steam执行，不部署、不发行。未用WINDOW，N/T不适用。
+四票对应实际修复[PR1680](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1680)，已合入`b30e9f80`，compat368/plugin0.368.0、wire255。实现、独立静态核验及命令执行分开；共享入口由集成者修改。当前不做游戏/Unity/Wwise/Steam执行，不部署、不发行。未用WINDOW，N/T不适用。
 
 ## 本轮修复与验收
 
@@ -56,4 +56,6 @@
 
 每个待推提交独立安全检查，明确路径提交，不整库暂存。PR合入后功能票按“源码已合入、实机未验”行政关闭，保留未验勾选及失败；父总表不自动关闭。NAS同步必须核HEAD与origin/main一致。
 
-四个作者/测试工作树已在clean、已归档、绝对TEMP路径/owner/无reparse/无消费者核实后移除，集成树待合入收尾。香烟build-a/b/c三过期DLL，以及随后original-a、build-d、return-build-a三退出用途输入均被自动审批以`blocked by policy`拒绝删除，命令未执行、不换方式重试。主线拒绝另记`etgm-review11-20261126/candidate-cleanup-blocked-20261126.json`；两组合DLL由独立执行者收尾。前十轮BLOCKED均不续删。保留最小结果和原失败，不统计回收量，不触local、正式插件、资源、存档配置或.codegraph。
+五个自建工作树均在clean、已归档、绝对TEMP路径/owner/无reparse/无消费者核实后移除。香烟build-a/b/c三过期DLL、original-a/build-d/return-build-a三退出用途输入及首/最终组合两DLL均被自动审批以`blocked by policy`拒绝删除，命令未执行、不换方式重试。主线拒绝另记`etgm-review11-20261126/candidate-cleanup-blocked-20261126.json`，组合清理记录见证据台账；本轮八DLL保留，前十轮BLOCKED均不续删。不统计回收量，不触local、正式插件、资源、存档配置或.codegraph。
+
+四功能票正文已更新本轮+2，结论评论各≤300字并关闭：前三票2/3、香烟2/4。关票注明源码已合入、实机未验；父#6/#7/#9/#10/#13/#14/#15/#251/#332均回读open。所有待推提交分别安全检查，主仓快进同步保原未跟踪工具。当前文档已收短，前十轮原文按固定提交查阅；全项目审查继续，不将本批四票交付当整体完成。

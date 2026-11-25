@@ -35,7 +35,7 @@ C7确认flush、只接合法主机终点、12B shape、楼层白名单、Event/R
 
 最终独立香烟正常All235/0；LegacyPitfall39/6、RootRejectBlocksSmoke39/1、PitfallTextureOff39/1、BulkClearOff19/2全部先编译成功再运行exit1并命中各自目标，入口均0、cleanup passed。输出为`%TEMP%/etgm-r11-cigarette-662-worker-None-All-20261126-040709-1560a23ec9f247019cf0daa124a162fd`及同前缀四mutation目录。原生FallIntoPit/渐黑和批量ClearRemotePlayers是提取的真实方法，Unity材质/协程/渲染/网络仍是边界替身，R1/R2不勾。未重跑无改动的同伴、存心、Meduzi及协议已过检查。
 
-最终源码`2b72f9bc`独立完整构建在`%TEMP%/etgm-r11-662-worker-build-20261126-040618-d70c4abe27524062b2bf9995aa8ebbdf/result.json`：607源/63PNG/18引用、0错48警、compiler/tool0、ok=true。原构建仍记RETAINED，后续退出用途清理单列，不覆写原结果。
+最终源码`2b72f9bc`独立完整构建在`%TEMP%/etgm-r11-662-worker-build-20261126-040618-d70c4abe27524062b2bf9995aa8ebbdf/result.json`：607源/63PNG/18引用、0错48警、compiler/tool0、ok=true；同目录`summary.json`汇总最终独立235/0和四新负控。原构建仍记RETAINED，退出用途清理单列，不覆写原结果。
 
 ## 原失败与作者证据
 
@@ -48,8 +48,12 @@ C7确认flush、只接合法主机终点、12B shape、楼层白名单、Event/R
 
 ## 清理
 
-生成物结束后核绝对路径、祖先/后代reparse、实际owner及活跃消费者；本机BUILTIN\Administrators是合法owner，不要求私人SID。存心、同伴测试、敌人、香烟四工作树已clean、提交归档且无活跃消费者，核后移除；Git提交与最小外部结果保留。
+生成物结束后核绝对路径、祖先/后代reparse、实际owner及活跃消费者；本机BUILTIN\Administrators是合法owner，不要求私人SID。存心、同伴测试、敌人、香烟及最终集成五工作树已clean、提交归档且无活跃消费者，核后移除；Git提交与最小外部结果保留。
 
-本轮拒绝路径：`%TEMP%/etgm-r11-cigarette-build-20261126-a`、`-b`、`-c`三过期DLL删除被自动审批以`blocked by policy`拒绝，命令未执行、不换方式续删。说明在`etgm-r11-cigarette-build-20261126-d/cleanup.json`。最终新组合核验后，主线尝试清理已退出用途的`etgm-r11-cigarette-original-20261126-a`、`etgm-r11-cigarette-build-20261126-d`、`etgm-r11-cigarette-return-build-20261126-a`中的DLL，同样整条前检/删除命令被策略拒绝、未执行；另记`etgm-review11-20261126/candidate-cleanup-blocked-20261126.json`，这三处亦不重试。两组合DLL由独立执行者另行记录收尾，不修改原RETAINED报告。
+本轮拒绝路径：`%TEMP%/etgm-r11-cigarette-build-20261126-a`、`-b`、`-c`三过期DLL删除被自动审批以`blocked by policy`拒绝，命令未执行、不换方式续删。说明在`etgm-r11-cigarette-build-20261126-d/cleanup.json`。最终新组合核验后，主线尝试清理已退出用途的`etgm-r11-cigarette-original-20261126-a`、`etgm-r11-cigarette-build-20261126-d`、`etgm-r11-cigarette-return-build-20261126-a`中的DLL，同样整条前检/删除命令被策略拒绝、未执行；另记`etgm-review11-20261126/candidate-cleanup-blocked-20261126.json`，这三处亦不重试。
+
+独立执行者清理首组合`etgm-r11-final-worker-build-20261126-034415-ce1a119d2db741748a1a402beb0a7139`及最终`etgm-r11-662-worker-build-20261126-040618-d70c4abe27524062b2bf9995aa8ebbdf`两DLL也被同一策略拒绝，命令未执行、不重试；最终目录`candidate-cleanup.json`记BLOCKED_POLICY_NOT_EXECUTED，原RETAINED不改。本轮合计八候选DLL保留，五个fixture scratch正常清理。
+
+PR1680已合入`b30e9f80`，四功能Issue分别2/3、2/3、2/3、2/4（本轮均+2）回读关闭，注明源码已合入、实机未验；父总表仍open。当前摘要及历史导航已更新，旧结果保留在不可变提交，不重复追加历史全文。
 
 前十轮被拒或锁定的TEMP路径保持原BLOCKED，完整范围见固定历史入口；没有因为旧pin/引用重新尝试删除。未触local、正式插件、游戏资源、存档配置或.codegraph，不统计回收字节。清理后未运行的检查不补记通过。
