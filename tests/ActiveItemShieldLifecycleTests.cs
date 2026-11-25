@@ -89,7 +89,11 @@ public static class PassiveReflectItem
     public static void ReflectBullet(Projectile projectile, bool retargetReflectedBullet, PlayerController owner, float speed) { }
 }
 public static class PhysicsEngine { public static bool SkipCollision; }
-public static class BraveTime { public static float DeltaTime = 0.1f; }
+public static class BraveTime
+{
+    public static float DeltaTime = 0.1f;
+    public static float ScaledTimeSinceStartup;
+}
 public static class AkSoundEngine { public static void PostEvent(string name, GameObject target) { } }
 public enum CustomSynergyType { MIRROR_SHIELD }
 public class PlayerItem : UnityEngine.Object
@@ -212,6 +216,7 @@ namespace EtgMultiplayer
         }
         public int LocalShields { get { return activeItemLocalShields.Count; } }
         public int Windows { get { return activeItemShieldUntil.Count; } }
+        public float RemainingShieldTime { get { return activeItemShieldRemainingForTest; } }
         public byte[] StartAnswer(byte[] packet)
         {
             return BuildActiveItemUsedPacket(2, BitConverter.ToInt32(packet, 8), BitConverter.ToUInt32(packet, 12), packet[24], Vector2.zero, ActiveItemResultExecuted, ActiveItemReasonNone);
@@ -237,6 +242,7 @@ public static class ActiveItemShieldLifecycleTests
     {
         Time.unscaledTime = 0f;
         BraveTime.DeltaTime = 0.1f;
+        BraveTime.ScaledTimeSinceStartup = 0f;
         PlayerController owner = new PlayerController();
         GameManager.Instance = new GameManager { PrimaryPlayer = owner };
         pair = new EtgMultiplayerPluginPair
@@ -354,9 +360,9 @@ public static class ActiveItemShieldLifecycleTests
         Native(shield, "DoEffect", pair.Owner);
         byte[] start = pair.Client.Take(0);
         pair.Host.Begin(start, shield);
-        Time.unscaledTime = 6f;
+        BraveTime.ScaledTimeSinceStartup = 6f;
         pair.Host.Begin(start, shield);
-        Time.unscaledTime = 7.1f;
+        BraveTime.ScaledTimeSinceStartup = 7.1f;
         pair.Host.AddProjectile(20);
         pair.Host.TickShield();
         Check("duplicate start does not extend MaxShieldTime", pair.Host.NativeDeaths == 0);
@@ -383,6 +389,35 @@ public static class ActiveItemShieldLifecycleTests
         pair.Owner.Attack();
         Check("host owner keeps native shield without remote requests", !shield.IsCurrentlyActive && pair.Host.Sent.Count == 0);
     }
+    private static void ShieldClockUsesGameTime()
+    {
+        EtgMultiplayerPluginPair pair;
+        ActiveShieldItem shield = NewShield(out pair);
+        shield.MaxShieldTime = 2f;
+        BraveTime.ScaledTimeSinceStartup = 10f;
+        pair.ClientActive();
+        Native(shield, "DoEffect", pair.Owner);
+        byte[] start = pair.Client.Take(0);
+        pair.Host.Begin(start, shield);
+        pair.Host.AddProjectile(30);
+        Time.unscaledTime = 60f;
+        pair.Host.TickShield();
+        Check("paused BraveTime keeps the host shield active as wall time advances",
+            pair.Host.NativeDeaths == 1 && pair.Host.RemainingShieldTime == 2f && shield.IsCurrentlyActive);
+        pair.Host.AddProjectile(31);
+        Time.unscaledTime = 600f;
+        BraveTime.ScaledTimeSinceStartup = 11.5f;
+        pair.Host.TickShield();
+        Check("slow BraveTime advances the host shield by game time only",
+            pair.Host.NativeDeaths == 2 && Math.Abs(pair.Host.RemainingShieldTime - 0.5f) < 0.001f);
+        pair.Host.AddProjectile(32);
+        Time.unscaledTime = 6000f;
+        BraveTime.ScaledTimeSinceStartup = 12f;
+        pair.Host.TickShield();
+        Check("host shield expires at MaxShieldTime in BraveTime despite later wall time",
+            pair.Host.NativeDeaths == 2 && pair.Host.LiveProjectiles == 1
+                && pair.Host.RemainingShieldTime == 0f);
+    }
     public static int Main()
     {
         Harmony harmony = new Harmony("etgm.tests.active-shield-1580");
@@ -393,6 +428,7 @@ public static class ActiveItemShieldLifecycleTests
             NativeEndings();
             DeliveryAndNextUse();
             ExpiryAndBoundaries();
+            ShieldClockUsesGameTime();
         }
         catch (Exception error) { failures++; Console.WriteLine("ERROR " + error); }
         finally { harmony.UnpatchSelf(); }
