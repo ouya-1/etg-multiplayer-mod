@@ -44,9 +44,12 @@ namespace EtgMultiplayer
                 int offset = Header + index * VisualSize;
                 Array.Copy(BitConverter.GetBytes(visual.Sprite), 0, packet, offset, 4);
                 packet[offset + 4] = visual.Flags;
-                float[] values = { visual.X, visual.Y, visual.Z, visual.Height, visual.ScaleX, visual.ScaleY };
-                for (int field = 0; field < values.Length; field++)
-                    Array.Copy(BitConverter.GetBytes(values[field]), 0, packet, offset + 5 + field * 4, 4);
+                Array.Copy(BitConverter.GetBytes(visual.X), 0, packet, offset + 5, 4);
+                Array.Copy(BitConverter.GetBytes(visual.Y), 0, packet, offset + 9, 4);
+                Array.Copy(BitConverter.GetBytes(visual.Z), 0, packet, offset + 13, 4);
+                Array.Copy(BitConverter.GetBytes(visual.Height), 0, packet, offset + 17, 4);
+                Array.Copy(BitConverter.GetBytes(visual.ScaleX), 0, packet, offset + 21, 4);
+                Array.Copy(BitConverter.GetBytes(visual.ScaleY), 0, packet, offset + 25, 4);
             }
             return packet;
         }

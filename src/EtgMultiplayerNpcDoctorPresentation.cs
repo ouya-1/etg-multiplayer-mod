@@ -458,7 +458,7 @@ namespace EtgMultiplayer
 
         private void RemoveDoctorParticipant(int slot)
         {
-            foreach (DoctorRemoteShow show in new List<DoctorRemoteShow>(doctorRemoteShows))
+            foreach (DoctorRemoteShow show in doctorRemoteShows)
             {
                 if (show.Frame.Slot != slot) continue;
                 if (show.Frame.Phase == NpcDoctorPhase.Active)
@@ -473,7 +473,7 @@ namespace EtgMultiplayer
 
         private void ClearDoctorPresentation()
         {
-            foreach (DoctorRemoteShow show in new List<DoctorRemoteShow>(doctorRemoteShows)) RemoveDoctorShow(show);
+            while (doctorRemoteShows.Count > 0) RemoveDoctorShow(doctorRemoteShows[doctorRemoteShows.Count - 1]);
             foreach (DoctorTent tent in doctorTents) ReleaseDoctorMask(tent);
             doctorTents.Clear(); doctorLocalShow = null; doctorDungeon = null;
             doctorSequence = 0;
