@@ -2135,6 +2135,7 @@ namespace EtgMultiplayer
         {
             ResetTerminalCoordination();
             ClearPastScene();
+            ClearClientPilotPastPlay();
             ClearBossDeathView();
             EndClientBossIntro();
             ClearBossChildren();

@@ -66,6 +66,8 @@ namespace UnityEngine
     {
         public float x, y;
         public Vector2(float px, float py) { x = px; y = py; }
+        public static Vector2 operator +(Vector2 a, Vector2 b) { return new Vector2(a.x + b.x, a.y + b.y); }
+        public static Vector2 operator *(Vector2 a, float s) { return new Vector2(a.x * s, a.y * s); }
     }
     public struct Vector3
     {
@@ -92,6 +94,9 @@ namespace UnityEngine
     public static class Mathf
     {
         public static float Abs(float v) { return v < 0f ? -v : v; }
+        public static float Min(float a, float b) { return a < b ? a : b; }
+        public static float Max(float a, float b) { return a > b ? a : b; }
+        public static float Round(float v) { return (float)Math.Round(v); }
     }
     public static class Time
     {
@@ -396,8 +401,46 @@ namespace EtgMultiplayer
             TestBulletPastRoomBUnlockAndPitfall();
             TestLichPastSceneDeadHostAndStealthIsolation();
             TestBossCombatCameraLeaseAndDragunPits();
+            TestPilotPastShipRotationAndRogueBeamOverlap();
             Console.WriteLine("BOSS_CAMERA_AND_PAST checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
+        }
+
+        private static void TestPilotPastShipRotationAndRogueBeamOverlap()
+        {
+            // At exact octant centers (0, 90, -90), delta=+90 => -90 + 90 = 0f rotation
+            Check(Mathf.Abs(ComputeShipRotatePointZ(0f) - 0f) < 0.01f, "ship rotation East center (0)");
+            // Off-center aim (+14 deg -> octant 2, base=-90, delta=104 -> quantized 100 -> -90+100=+10)
+            Check(Mathf.Abs(ComputeShipRotatePointZ(14f) - 10f) < 0.01f, "ship rotation 14 deg quantizes to +10");
+            float[] sampleAngles = new[] { 0f, 14f, 45f, 90f, 135f, 180f, -90f, -135f };
+            for (int i = 0; i < sampleAngles.Length; i++)
+            {
+                float aim = sampleAngles[i];
+                int expectedOct = (int)((472.5f - aim) / 45f) % 8;
+                float expectedDelta = (float)Math.Round((aim - expectedOct * -45f) / 10f) * 10f;
+                float expectedZ = -90f + expectedDelta;
+                Check(Mathf.Abs(ComputeShipRotatePointZ(aim) - expectedZ) < 0.01f, "ship rotation matches vanilla formula for " + aim);
+            }
+
+            // Diagonal ribbon from (0,0)-(10,10) with half-width ~1: two triangles forming narrow diagonal strip
+            Vector3[] verts = new[]
+            {
+                new Vector3(0f, -1f, 0f),
+                new Vector3(0f, 1f, 0f),
+                new Vector3(10f, 11f, 0f),
+                new Vector3(10f, 9f, 0f)
+            };
+            int[] tris = new[] { 0, 1, 2, 0, 2, 3 };
+
+            // Hit: player quad sits directly on middle of diagonal laser (5, 5)
+            Check(RogueBeamMeshOverlapsLocalQuad(verts, tris,
+                new Vector2(4.6f, 4.6f), new Vector2(5.4f, 4.6f), new Vector2(5.4f, 5.4f), new Vector2(4.6f, 5.4f)),
+                "diagonal rogue beam overlaps player hitbox on beam path");
+
+            // Non-hit: player quad is inside overall AABB [0..10 x -1..11] at top-left (1, 9), far off the diagonal strip
+            Check(!RogueBeamMeshOverlapsLocalQuad(verts, tris,
+                new Vector2(0.5f, 8.5f), new Vector2(1.5f, 8.5f), new Vector2(1.5f, 9.5f), new Vector2(0.5f, 9.5f)),
+                "diagonal rogue beam does NOT false-hit AABB corner off beam");
         }
 
         private static void TestBulletPastRoomBUnlockAndPitfall()

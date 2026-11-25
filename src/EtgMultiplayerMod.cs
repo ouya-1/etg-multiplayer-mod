@@ -2276,6 +2276,7 @@ namespace EtgMultiplayer
             TickDoctorPresentation();
             PrepareRemoteBabyDragun();
             TickPastScene();
+            TickClientPilotPastPlay();
             AllocLateProbe();
             // #248（GO 批准 +1 行）：帧尾 flush 出生批（Update 相位敌人生成之后、同帧末发送）。
             FlushBirthGroupBatch(false);
@@ -6335,6 +6336,8 @@ namespace EtgMultiplayer
                                 + " sharedIsSame=" + (sm != null && shipSpr.renderer != null && shipSpr.renderer.sharedMaterial == sm ? 1 : 0));
                         }
                         shipSpr.FlipX = p.presFlip;
+                        bool rolling = want != null && want.name != null && want.name.StartsWith("dodgeroll", StringComparison.Ordinal);
+                        ApplyGhostShipRotation(p, shipSpr, rolling);
                     }
                     if (Time.unscaledTime - ghostShipLogAt >= 5f)
                     {

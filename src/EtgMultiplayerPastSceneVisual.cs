@@ -167,6 +167,10 @@ namespace EtgMultiplayer
         // #619：主机那两道巨型激光在客机上没有。要分清「没发」「发了没建」「建了不可见」，
         // 先把这条 view 对应的 Source 留着，诊断时按前缀筛。
         public readonly string Source;
+        public bool RogueBeamDamaging { get; private set; }
+        public Mesh CurrentMesh { get { return mesh; } }
+        public Transform RootTransform { get { return root != null ? root.transform : null; } }
+        public bool RendererEnabled { get { return renderer != null && renderer.enabled; } }
         private readonly GameObject root;
         private readonly Mesh mesh;
         private readonly Renderer renderer;
@@ -349,6 +353,7 @@ namespace EtgMultiplayer
                 mesh.RecalculateBounds();
             }
             renderer.enabled = frame.Visible;
+            RogueBeamDamaging = frame.Visible && frame.Text == "rogue-beam-firing" && mesh != null;
         }
 
         // 诊断用：这条 view 当前的名字与可见/材质状态，一行读完。
