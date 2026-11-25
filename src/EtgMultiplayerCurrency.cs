@@ -876,6 +876,9 @@ namespace EtgMultiplayer
                 || CoinClaimIdNamespace.SlotOf(claimId) != connection.assignedSlot
                 || CoinClaimIdNamespace.CounterOf(claimId) == 0u || !IsFinite(at.x) || !IsFinite(at.y)) return;
 
+            if (currentEnvelopeBinding != connection.originBinding) return;
+            coinClaims.BindIncarnation((byte)connection.assignedSlot, connection.incarnationId);
+
             // A repeat of a claim id we already answered is answered from the
             // record: the coin is not granted twice and the claimant's latch
             // does get cleared (the frozen path returned nothing).

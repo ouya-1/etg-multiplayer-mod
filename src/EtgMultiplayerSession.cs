@@ -1051,14 +1051,18 @@ namespace EtgMultiplayer
             // packets were queued and were just pumped this very frame, so
             // only count time during which we were actually able to receive.
             if (dt > 1f) dt = 1f;
-            List<PeerHandle> expired = new List<PeerHandle>();
+            List<PeerHandle> expired = null;
             foreach (KeyValuePair<PeerHandle, Peer> connection in peers)
             {
                 connection.Value.lastRx += dt;
-                if (connection.Value.lastRx >= PeerTimeout) expired.Add(connection.Key);
+                if (connection.Value.lastRx >= PeerTimeout)
+                {
+                    if (expired == null) expired = new List<PeerHandle>();
+                    expired.Add(connection.Key);
+                }
             }
             foreach (KeyValuePair<int, Peer> player in remotePlayers) player.Value.lastRx += dt;
-            for (int i = 0; i < expired.Count; i++)
+            for (int i = 0; expired != null && i < expired.Count; i++)
             {
                 Peer old = peers[expired[i]];
                 peers.Remove(expired[i]);

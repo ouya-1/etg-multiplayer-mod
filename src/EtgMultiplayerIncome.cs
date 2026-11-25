@@ -982,6 +982,7 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<uint, CoinClaimResult> results =
             new Dictionary<uint, CoinClaimResult>();
+        private readonly Dictionary<byte, Guid> incarnations = new Dictionary<byte, Guid>();
         private readonly List<uint> order = new List<uint>();
         public uint CutRevision;
         public long DuplicatesAnswered;
@@ -991,6 +992,20 @@ namespace EtgMultiplayer
 
         public int Count { get { return results.Count; } }
         public bool AtCapacity { get { return results.Count >= Capacity; } }
+
+        public void BindIncarnation(byte slot, Guid incarnation)
+        {
+            Guid previous;
+            if (incarnations.TryGetValue(slot, out previous) && previous == incarnation) return;
+            for (int index = order.Count - 1; index >= 0; index--)
+            {
+                uint claimId = order[index];
+                if (CoinClaimIdNamespace.SlotOf(claimId) != slot) continue;
+                results.Remove(claimId);
+                order.RemoveAt(index);
+            }
+            incarnations[slot] = incarnation;
+        }
 
         public bool TryGet(uint claimId, out CoinClaimResult result)
         {
@@ -1056,6 +1071,7 @@ namespace EtgMultiplayer
         {
             results.Clear();
             order.Clear();
+            incarnations.Clear();
             CutRevision = 0u;
         }
 
