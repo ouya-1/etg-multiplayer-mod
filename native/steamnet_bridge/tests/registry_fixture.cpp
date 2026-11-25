@@ -296,7 +296,14 @@ struct StubSockets : public ISteamNetworkingSockets
     bool CreateSocketPair(HSteamNetConnection* pOutConnection1, HSteamNetConnection* pOutConnection2,
                           bool bUseNetworkLoopback, const SteamNetworkingIdentity* pPeerIdentity1,
                           const SteamNetworkingIdentity* pPeerIdentity2)
-    { (void)pOutConnection1; (void)pOutConnection2; (void)bUseNetworkLoopback; (void)pPeerIdentity1; (void)pPeerIdentity2; return false; }
+    {
+        (void)bUseNetworkLoopback; (void)pPeerIdentity1; (void)pPeerIdentity2;
+        *pOutConnection1 = 201;
+        *pOutConnection2 = 202;
+        add(201, 0, k_ESteamNetworkingConnectionState_Connected);
+        add(202, 0, k_ESteamNetworkingConnectionState_Connected);
+        return true;
+    }
 
     EResult ConfigureConnectionLanes(HSteamNetConnection hConn, int nNumLanes, const int* pLanePriorities,
                                      const uint16* pLaneWeights)
@@ -1169,6 +1176,11 @@ static void Case12(StubSockets* sockets)
     }
 }
 
+#ifdef PROBE_REQUEST_FIXTURE
+#include "probe_pair_fixture.h"
+#include "probe_pair_requests.h"
+#endif
+
 /* ------------------------------------------------------------------ main */
 
 int main(void)
@@ -1201,6 +1213,9 @@ int main(void)
     Case10(&sockets);
     Case11(&sockets);
     Case12(&sockets);
+#ifdef PROBE_REQUEST_FIXTURE
+    CaseProbeRequests(&sockets);
+#endif
 
     printf("S3-02 native fixture checks=%d failures=%d\n", (int)g_checks, (int)g_failures);
     return g_failures == 0 ? 0 : 1;

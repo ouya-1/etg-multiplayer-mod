@@ -1595,6 +1595,8 @@ static void DoContextChecks(const BridgeApi& api, Pfn_RegisterCallback registerC
         request2.structSize = (uint32_t)sizeof(request2);
         request2.abiVersion = EGMT_ABI_VERSION;
         request2.contextToken = token2;
+        request2.userData1 = 0x4e303352314eULL;
+        request2.userData2 = 0x4e303352324eULL;
 
         EgmNetSocketPairResult pair2;
         memset(&pair2, 0, sizeof(pair2));
@@ -1797,6 +1799,8 @@ static void StepN04(const BridgeApi& api, uint64_t token)
     request.contextToken = token;
     request.useNetworkLoopback = 0;   /* in-memory pair: this step is about ownership */
     request.laneCount = 0;            /* default single lane */
+    request.userData1 = 0x4e3034314eULL;
+    request.userData2 = 0x4e3034324eULL;
 
     EgmNetSocketPairResult pair;
     memset(&pair, 0, sizeof(pair));
@@ -1913,6 +1917,8 @@ static void StepN05(const BridgeApi& api, uint64_t token)
     request.contextToken = token;
     request.useNetworkLoopback = 0;
     request.laneCount = 4;
+    request.userData1 = 0x4e3035314eULL;
+    request.userData2 = 0x4e3035324eULL;
     request.lanePriorities[0] = 0;   /* smaller number = higher priority */
     request.lanePriorities[1] = 1;
     request.lanePriorities[2] = 2;
@@ -2151,6 +2157,8 @@ static void StepN06(const BridgeApi& api, uint64_t token)
         request.abiVersion = EGMT_ABI_VERSION;
         request.contextToken = token;
         memset(&pair, 0, sizeof(pair));
+        request.userData1 = 0x4e303653314eULL;
+        request.userData2 = 0x4e303653324eULL;
         pair.structSize = (uint32_t)sizeof(pair);
 
         int32_t rc = api.CreateSocketPair(&request, &pair);
@@ -2171,6 +2179,8 @@ static void StepN06(const BridgeApi& api, uint64_t token)
     request.abiVersion = EGMT_ABI_VERSION;
     request.contextToken = token;
     memset(&pair, 0, sizeof(pair));
+    request.userData1 = 0x4e30364c314eULL;
+    request.userData2 = 0x4e30364c324eULL;
     pair.structSize = (uint32_t)sizeof(pair);
 
     int32_t rc = api.CreateSocketPair(&request, &pair);
@@ -2330,6 +2340,8 @@ static void StepN07(const BridgeApi& api, uint64_t token)
     request.structSize = (uint32_t)sizeof(request);
     request.abiVersion = EGMT_ABI_VERSION;
     request.contextToken = token;
+    request.userData1 = 0x4e3037314eULL;
+    request.userData2 = 0x4e3037324eULL;
     memset(&pair, 0, sizeof(pair));
     pair.structSize = (uint32_t)sizeof(pair);
 
@@ -2486,6 +2498,8 @@ static void StepN08(const BridgeApi& api, Pfn_RunCallbacks runCallbacks, uint64_
         request.abiVersion = EGMT_ABI_VERSION;
         request.contextToken = token;
         request.useNetworkLoopback = 0;
+        request.userData1 = 0x4e303852314eULL + (uint64_t)round * 2;
+        request.userData2 = 0x4e303852324eULL + (uint64_t)round * 2;
         memset(&pair, 0, sizeof(pair));
         pair.structSize = (uint32_t)sizeof(pair);
 
@@ -2580,6 +2594,8 @@ static void StepN08(const BridgeApi& api, Pfn_RunCallbacks runCallbacks, uint64_
         request.abiVersion = EGMT_ABI_VERSION;
         request.contextToken = token;
         request.useNetworkLoopback = 0;
+        request.userData1 = 0x4e303842314eULL;
+        request.userData2 = 0x4e303842324eULL;
         memset(&pair, 0, sizeof(pair));
         pair.structSize = (uint32_t)sizeof(pair);
 
@@ -2799,6 +2815,8 @@ static void StepN09(const BridgeApi& api, Pfn_RunCallbacks runCallbacks,
     request.abiVersion = EGMT_ABI_VERSION;
     request.contextToken = token;
     request.useNetworkLoopback = 1;   /* real 127.0.0.1 traffic, encrypted, fake-network capable */
+    request.userData1 = 0x4e3039314eULL;
+    request.userData2 = 0x4e3039324eULL;
     memset(&pair, 0, sizeof(pair));
     pair.structSize = (uint32_t)sizeof(pair);
 
