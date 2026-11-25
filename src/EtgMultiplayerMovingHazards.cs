@@ -11,7 +11,6 @@ namespace EtgMultiplayer
     {
         private static readonly FieldInfo PathMoverIndexField = AccessTools.Field(typeof(PathMover), "m_currentIndex");
         private static readonly FieldInfo PathMoverDeltaField = AccessTools.Field(typeof(PathMover), "m_currentIndexDelta");
-        private static readonly MethodInfo PathMoverToNextMethod = AccessTools.Method(typeof(PathMover), "PathToNextNode");
         private static readonly FieldInfo SpinningTrapRotationField = AccessTools.Field(typeof(SpinningTrapController), "m_rotation");
 
         private sealed class MovingPathHazardEntry
@@ -187,8 +186,13 @@ namespace EtgMultiplayer
                 if (entry.mover == null || entry.body == null) continue;
                 if (!IsOccupiedMovingHazardRoom(entry.room, localRoom, data, remotePlayers)) continue;
                 int delta = PathMoverDeltaField != null ? (int)PathMoverDeltaField.GetValue(entry.mover) : 1;
+                MovingHazardNodeWait nodeWait = null;
+                bool nodeDelayed = !entry.body.PathMode && entry.mover.IsInvoking("PathToNextNode")
+                    && movingHazardNodeWaits.TryGetValue(entry.mover, out nodeWait);
                 byte flags = (byte)((entry.mover.Paused ? MovingHazardWire.FlagPaused : 0)
-                    | (delta < 0 ? MovingHazardWire.FlagDeltaNegative : 0));
+                    | (delta < 0 ? MovingHazardWire.FlagDeltaNegative : 0)
+                    | (entry.body.PathMode ? MovingHazardWire.FlagPathActive : 0)
+                    | (nodeDelayed ? MovingHazardWire.FlagNodeDelay : 0));
                 Vector3 pos = entry.mover.transform.position;
                 movingHazardScratch.Add(new MovingHazardWire.Record {
                     Id = entry.id,
@@ -198,6 +202,8 @@ namespace EtgMultiplayer
                     X = pos.x,
                     Y = pos.y,
                     Value = entry.mover.PathSpeed,
+                    WaitSeconds = nodeDelayed ? Mathf.Max(0f, nodeWait.deadline - Time.time) : 0f,
+                    WaitSequence = nodeDelayed ? nodeWait.sequence : 0u,
                 });
             }
 
@@ -264,29 +270,14 @@ namespace EtgMultiplayer
                     if (!movingPathById.TryGetValue(rec.Id, out pathEntry) || pathEntry.mover == null || pathEntry.body == null) continue;
                 }
                 PathMover mover = pathEntry.mover;
-                mover.Paused = (rec.Flags & MovingHazardWire.FlagPaused) != 0;
                 if (mover.Path == null || mover.Path.nodes == null || rec.CurrentIndex >= mover.Path.nodes.Count) continue;
-
-                int targetDelta = (rec.Flags & MovingHazardWire.FlagDeltaNegative) != 0 ? -1 : 1;
-                if (PathMoverDeltaField != null) PathMoverDeltaField.SetValue(mover, targetDelta);
-
-                Vector3 curPos = mover.transform.position;
-                float outX, outY;
-                int mode = ComputeMovingHazardCorrection(curPos.x, curPos.y, rec.X, rec.Y,
-                    mover.CurrentIndex, rec.CurrentIndex, out outX, out outY);
-                if (mode == 0) continue;
-
-                if (mover.CurrentIndex != rec.CurrentIndex && PathMoverIndexField != null)
-                    PathMoverIndexField.SetValue(mover, (int)rec.CurrentIndex);
-                mover.transform.position = new Vector3(outX, outY, curPos.z);
-                pathEntry.body.Reinitialize();
-                OnTeleportedObstacleReinitialized(pathEntry.body);
-                if (PathMoverToNextMethod != null) PathMoverToNextMethod.Invoke(mover, null);
+                QueueMovingHazardCorrection(pathEntry, rec);
             }
         }
 
         private void ClearMovingHazards()
         {
+            ClearMovingHazardCorrections();
             movingPathHazards.Clear();
             movingPathById.Clear();
             movingSpinHazards.Clear();

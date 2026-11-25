@@ -13,8 +13,10 @@ namespace EtgMultiplayer
         public const byte KindSpinningTrap = 3;
         public const byte FlagPaused = 1;
         public const byte FlagDeltaNegative = 2;
+        public const byte FlagPathActive = 4;
+        public const byte FlagNodeDelay = 8;
         public const int HeaderSize = 12;
-        public const int RecordSize = 24;
+        public const int RecordSize = 28;
         public const int MaxRecords = 32;
         public const float SampleInterval = 0.20f;
 
@@ -27,6 +29,8 @@ namespace EtgMultiplayer
             public float X;
             public float Y;
             public float Value;
+            public float WaitSeconds;
+            public uint WaitSequence;
         }
 
         private static bool Finite(float value, float limit)
@@ -38,9 +42,11 @@ namespace EtgMultiplayer
         {
             return record.Id > 0
                 && record.Kind >= KindPathingTrap && record.Kind <= KindSpinningTrap
-                && (record.Flags & ~3) == 0
+                && (record.Flags & ~15) == 0
                 && Finite(record.X, 8192f) && Finite(record.Y, 8192f)
-                && Finite(record.Value, 360000f);
+                && Finite(record.Value, 360000f)
+                && Finite(record.WaitSeconds, 360000f) && record.WaitSeconds >= 0f
+                && ((record.Flags & FlagNodeDelay) != 0 || (record.WaitSeconds == 0f && record.WaitSequence == 0u));
         }
 
         public static byte[] Encode(uint sequence, byte revision, IList<Record> records)
@@ -68,7 +74,8 @@ namespace EtgMultiplayer
                 WriteSingle(data, at + 8, rec.X);
                 WriteSingle(data, at + 12, rec.Y);
                 WriteSingle(data, at + 16, rec.Value);
-                WriteUInt32(data, at + 20, 0u);
+                WriteSingle(data, at + 20, rec.WaitSeconds);
+                WriteUInt32(data, at + 24, rec.WaitSequence);
             }
             return data;
         }
@@ -97,7 +104,6 @@ namespace EtgMultiplayer
             for (int i = 0; i < count; i++)
             {
                 int at = HeaderSize + i * RecordSize;
-                if (BitConverter.ToUInt32(data, at + 20) != 0u) return false;
                 Record rec = new Record {
                     Id = BitConverter.ToInt32(data, at),
                     Kind = data[at + 4],
@@ -106,6 +112,8 @@ namespace EtgMultiplayer
                     X = BitConverter.ToSingle(data, at + 8),
                     Y = BitConverter.ToSingle(data, at + 12),
                     Value = BitConverter.ToSingle(data, at + 16),
+                    WaitSeconds = BitConverter.ToSingle(data, at + 20),
+                    WaitSequence = BitConverter.ToUInt32(data, at + 24),
                 };
                 if (!ValidRecord(rec)) return false;
                 parsed[i] = rec;
