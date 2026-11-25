@@ -498,6 +498,19 @@ namespace EtgMultiplayer
             Check(TryDecodeBrazierAction(15, out isBreak, out dx, out dy) && isBreak, "Brazier decodes 15 -> Break");
             foreach (byte bad in new byte[] { 0, 1, 2, 10, 16 })
                 Check(!TryDecodeBrazierAction(bad, out isBreak, out dx, out dy), "Brazier rejects non-brazier action byte " + bad);
+
+            Check(EncodeBabyDragunJailAction(0, false) == 20, "BabyDragun 0 eaten -> 20");
+            Check(EncodeBabyDragunJailAction(2, false) == 22, "BabyDragun 2 eaten -> 22");
+            Check(EncodeBabyDragunJailAction(9, false) == 24, "BabyDragun clamps eaten above 4 -> 24");
+            Check(EncodeBabyDragunJailAction(-1, false) == 20, "BabyDragun clamps negative eaten -> 20");
+            Check(EncodeBabyDragunJailAction(2, true) == 25, "BabyDragun released -> 25");
+
+            int eaten; bool released;
+            Check(TryDecodeBabyDragunJailAction(20, out eaten, out released) && eaten == 0 && !released, "BabyDragun decodes 20");
+            Check(TryDecodeBabyDragunJailAction(22, out eaten, out released) && eaten == 2 && !released, "BabyDragun decodes 22");
+            Check(TryDecodeBabyDragunJailAction(25, out eaten, out released) && eaten == 4 && released, "BabyDragun decodes 25 released");
+            foreach (byte bad in new byte[] { 0, 1, 2, 11, 15, 19, 26 })
+                Check(!TryDecodeBabyDragunJailAction(bad, out eaten, out released), "BabyDragun rejects " + bad);
         }
 
         private static void TestGunjurerCatchRadius()

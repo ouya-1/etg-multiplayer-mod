@@ -12,6 +12,8 @@ namespace EtgMultiplayer
         internal const byte BrazierActionFlipSouth = 13;
         internal const byte BrazierActionFlipWest = 14;
         internal const byte BrazierActionBreak = 15;
+        internal const byte BabyDragunActionBase = 20;
+        internal const byte BabyDragunActionReleased = 25;
 
         internal static bool IsChestFuseStatus(byte status)
         {
@@ -68,6 +70,32 @@ namespace EtgMultiplayer
             isBreak = false;
             dirX = 0f;
             dirY = 0f;
+            return false;
+        }
+
+        internal static byte EncodeBabyDragunJailAction(int itemsEaten, bool released)
+        {
+            if (released) return BabyDragunActionReleased;
+            int clamped = itemsEaten < 0 ? 0 : (itemsEaten > 4 ? 4 : itemsEaten);
+            return (byte)(BabyDragunActionBase + clamped);
+        }
+
+        internal static bool TryDecodeBabyDragunJailAction(byte action, out int itemsEaten, out bool released)
+        {
+            if (action == BabyDragunActionReleased)
+            {
+                itemsEaten = 4;
+                released = true;
+                return true;
+            }
+            if (action >= BabyDragunActionBase && action <= BabyDragunActionBase + 4)
+            {
+                itemsEaten = action - BabyDragunActionBase;
+                released = false;
+                return true;
+            }
+            itemsEaten = 0;
+            released = false;
             return false;
         }
     }
