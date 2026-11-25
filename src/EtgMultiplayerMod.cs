@@ -1738,6 +1738,8 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Result exit hooks failed: " + e); }
                 try { InstallNpcCoopFixesHooks(h); }
                 catch (Exception e) { LogBoth("NPC coop fixes hooks failed: " + e); }
+                try { InstallMasteryAndHiddenFloorHooks(h); }
+                catch (Exception e) { LogBoth("Mastery and hidden floor hooks failed: " + e); }
                 InstallSuperhotHooks(h);
                 Log.LogInfo("Harmony patches applied (focus-loss auto-pause disabled).");
             }
@@ -2233,6 +2235,7 @@ namespace EtgMultiplayer
             // TICKS 汇总行的 residual 里，不会被任何 slot 吸收。
             ProfileMark("ui");
             tickMark = TickSectionBegin(); TickExitGate(dt); TickSectionEnd(TickSlotExitGate, tickMark);
+            TickMasteryAndHiddenFloor();
             tickMark = TickSectionBegin(); TickSharedPickups(dt); TickSectionEnd(TickSlotSharedPickups, tickMark);
             tickMark = TickSectionBegin(); TickCurrency(dt); TickSectionEnd(TickSlotCurrency, tickMark);
             tickMark = TickSectionBegin(); TickGoop(); TickSectionEnd(TickSlotGoop, tickMark);
@@ -5568,6 +5571,7 @@ namespace EtgMultiplayer
             ClearAuthoredAudioTransport();
             exiledActors.Clear();
             ClearExitState();
+            ClearMasteryAndHiddenFloorState();
             ClearRemoteTargets();
             ClearProjectileState();
             ClearEnemyLaserSights();

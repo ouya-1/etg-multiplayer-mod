@@ -1,0 +1,144 @@
+using System;
+using EtgMultiplayer;
+
+public static class MasteryHiddenFloorRulesTests
+{
+    private static int failures;
+
+    private static void Check(string name, bool condition)
+    {
+        if (condition)
+        {
+            Console.WriteLine("PASS " + name);
+        }
+        else
+        {
+            failures++;
+            Console.WriteLine("FAIL " + name);
+        }
+    }
+
+    public static int Main()
+    {
+        // 1. Per-slot boss damage detection
+        Check("boss_damage_clean_host",
+            !MasteryHiddenFloorRules.HasSlotTakenBossDamage(2d, 2d, 1d, 1d, 0, 0, false, true, false));
+        Check("boss_damage_hp_delta",
+            MasteryHiddenFloorRules.HasSlotTakenBossDamage(2.5d, 2d, 1d, 1d, 0, 0, false, false, false));
+        Check("boss_damage_armor_delta",
+            MasteryHiddenFloorRules.HasSlotTakenBossDamage(2d, 2d, 2d, 1d, 0, 0, false, false, false));
+        Check("boss_damage_death_delta",
+            MasteryHiddenFloorRules.HasSlotTakenBossDamage(2d, 2d, 1d, 1d, 1, 0, false, false, false));
+        Check("boss_damage_down_now",
+            MasteryHiddenFloorRules.HasSlotTakenBossDamage(2d, 2d, 1d, 1d, 0, 0, true, false, false));
+        Check("boss_damage_host_room_flag",
+            MasteryHiddenFloorRules.HasSlotTakenBossDamage(2d, 2d, 1d, 1d, 0, 0, false, true, true));
+        Check("boss_damage_host_flag_does_not_stain_client",
+            !MasteryHiddenFloorRules.HasSlotTakenBossDamage(2d, 2d, 1d, 1d, 0, 0, false, false, true));
+
+        // 2. Flawless eligibility per slot
+        Check("flawless_client_when_host_damaged",
+            MasteryHiddenFloorRules.IsSlotFlawlessForMastery(true, false, false, 0, false, true, false));
+        Check("flawless_false_for_damaged_host",
+            !MasteryHiddenFloorRules.IsSlotFlawlessForMastery(true, false, false, 0, false, true, true));
+        Check("flawless_false_when_non_participant",
+            !MasteryHiddenFloorRules.IsSlotFlawlessForMastery(false, false, false, 0, false, false, false));
+        Check("flawless_false_when_armor_lost",
+            !MasteryHiddenFloorRules.IsSlotFlawlessForMastery(true, false, true, 0, false, false, false));
+        Check("flawless_false_when_dead_delta",
+            !MasteryHiddenFloorRules.IsSlotFlawlessForMastery(true, false, false, 1, false, false, false));
+        Check("flawless_false_when_down_now",
+            !MasteryHiddenFloorRules.IsSlotFlawlessForMastery(true, false, false, 0, true, false, false));
+
+        // 3. Mastery stat broadcast suppression
+        Check("suppress_broadcast_mastery_online",
+            MasteryHiddenFloorRules.ShouldSuppressBroadcastMasteryStat(true));
+        Check("allow_broadcast_mastery_offline",
+            !MasteryHiddenFloorRules.ShouldSuppressBroadcastMasteryStat(false));
+
+        // 4. Personal Master Round copy filtering
+        Check("grant_non_mastery_even_when_damaged",
+            MasteryHiddenFloorRules.ShouldGrantPersonalMasteryCopy(false, true, true, false));
+        Check("grant_mastery_offline",
+            MasteryHiddenFloorRules.ShouldGrantPersonalMasteryCopy(true, false, true, false));
+        Check("grant_mastery_flawless_participant",
+            MasteryHiddenFloorRules.ShouldGrantPersonalMasteryCopy(true, true, true, true));
+        Check("deny_mastery_damaged_teammate",
+            !MasteryHiddenFloorRules.ShouldGrantPersonalMasteryCopy(true, true, true, false));
+        Check("deny_mastery_non_participant",
+            !MasteryHiddenFloorRules.ShouldGrantPersonalMasteryCopy(true, true, false, true));
+
+        // 5. Remote-only Master Round spawn when host took damage
+        Check("spawn_remote_mastery_when_host_hurt_client_flawless",
+            MasteryHiddenFloorRules.ShouldSpawnRemoteOnlyMasteryTemplate(true, false, true, false));
+        Check("no_remote_mastery_when_host_flawless",
+            !MasteryHiddenFloorRules.ShouldSpawnRemoteOnlyMasteryTemplate(true, true, true, false));
+        Check("no_remote_mastery_when_all_hurt",
+            !MasteryHiddenFloorRules.ShouldSpawnRemoteOnlyMasteryTemplate(true, false, false, false));
+        Check("no_remote_mastery_if_already_given",
+            !MasteryHiddenFloorRules.ShouldSpawnRemoteOnlyMasteryTemplate(true, false, true, true));
+        Check("no_remote_mastery_offline",
+            !MasteryHiddenFloorRules.ShouldSpawnRemoteOnlyMasteryTemplate(false, false, true, false));
+
+        // 6. 2F Old Crest offering range check (door vs altar vs native interact)
+        Check("crest_range_near_door",
+            MasteryHiddenFloorRules.ShouldAcceptCrestOfferingRange(15.5f, -1f, -1f));
+        Check("crest_range_far_from_door_near_altar",
+            MasteryHiddenFloorRules.ShouldAcceptCrestOfferingRange(30f, 12f, -1f));
+        Check("crest_range_native_interact_distance",
+            MasteryHiddenFloorRules.ShouldAcceptCrestOfferingRange(25f, 36f, 2.5f));
+        Check("crest_range_all_too_far",
+            !MasteryHiddenFloorRules.ShouldAcceptCrestOfferingRange(20f, 30f, 4.5f));
+        Check("crest_range_unavailable_negative",
+            !MasteryHiddenFloorRules.ShouldAcceptCrestOfferingRange(-1f, -1f, -1f));
+        Check("crest_range_nan_rejected",
+            !MasteryHiddenFloorRules.ShouldAcceptCrestOfferingRange(float.NaN, float.NaN, float.NaN));
+
+        // 7. Host hidden-floor transition gate
+        Check("hidden_gate_open",
+            MasteryHiddenFloorRules.CanHostTriggerHiddenFloorTransition(true, true, false, false, false));
+        Check("hidden_gate_blocks_client",
+            !MasteryHiddenFloorRules.CanHostTriggerHiddenFloorTransition(false, true, false, false, false));
+        Check("hidden_gate_blocks_cryo",
+            !MasteryHiddenFloorRules.CanHostTriggerHiddenFloorTransition(true, true, true, false, false));
+        Check("hidden_gate_blocks_loading",
+            !MasteryHiddenFloorRules.CanHostTriggerHiddenFloorTransition(true, true, false, true, false));
+        Check("hidden_gate_blocks_pending",
+            !MasteryHiddenFloorRules.CanHostTriggerHiddenFloorTransition(true, true, false, false, true));
+
+        // 8. Remote stairs / Oubliette / Rat / Abbey entry
+        Check("stairs_entry_valid_open_in_range",
+            MasteryHiddenFloorRules.ShouldTriggerRemoteStairsEntry(true, true, true, false, 1.5f, 2.56f));
+        Check("stairs_entry_rejects_unopened",
+            !MasteryHiddenFloorRules.ShouldTriggerRemoteStairsEntry(true, true, false, false, 1.5f, 2.56f));
+        Check("stairs_entry_rejects_locked",
+            !MasteryHiddenFloorRules.ShouldTriggerRemoteStairsEntry(true, false, true, false, 1.5f, 2.56f));
+        Check("stairs_entry_rejects_out_of_range",
+            !MasteryHiddenFloorRules.ShouldTriggerRemoteStairsEntry(true, true, true, false, 3.0f, 2.56f));
+
+        // 9. Remote R&G Dept pit entry
+        Check("pit_entry_valid",
+            MasteryHiddenFloorRules.ShouldTriggerRemotePitEntry(true, true, true, true, false, 12.5f, 20.5f, 11f, 13f, 20f, 23f));
+        Check("pit_entry_rejects_unexploded",
+            !MasteryHiddenFloorRules.ShouldTriggerRemotePitEntry(true, false, true, true, false, 12.5f, 20.5f, 11f, 13f, 20f, 23f));
+        Check("pit_entry_rejects_wrong_floor",
+            !MasteryHiddenFloorRules.ShouldTriggerRemotePitEntry(true, true, false, true, false, 12.5f, 20.5f, 11f, 13f, 20f, 23f));
+        Check("pit_entry_rejects_dead_player",
+            !MasteryHiddenFloorRules.ShouldTriggerRemotePitEntry(true, true, true, false, false, 12.5f, 20.5f, 11f, 13f, 20f, 23f));
+        Check("pit_entry_rejects_outside_x",
+            !MasteryHiddenFloorRules.ShouldTriggerRemotePitEntry(true, true, true, true, false, 10.9f, 20.5f, 11f, 13f, 20f, 23f));
+
+        // 10. Remote Bullet Hell entry
+        Check("hell_entry_active_hole",
+            MasteryHiddenFloorRules.ShouldTriggerRemoteHellEntry(true, true, true, 4.0f, 6.25f));
+        Check("hell_entry_first_time_eligible",
+            MasteryHiddenFloorRules.ShouldTriggerRemoteHellEntry(true, false, false, 4.0f, 6.25f));
+        Check("hell_entry_rejects_inactive_after_first",
+            !MasteryHiddenFloorRules.ShouldTriggerRemoteHellEntry(true, false, true, 4.0f, 6.25f));
+        Check("hell_entry_rejects_out_of_range",
+            !MasteryHiddenFloorRules.ShouldTriggerRemoteHellEntry(true, true, true, 7.0f, 6.25f));
+
+        Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
+        return failures == 0 ? 0 : 1;
+    }
+}
