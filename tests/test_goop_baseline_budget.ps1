@@ -191,7 +191,7 @@ Check $adapterBatch.Success 'adapter-batch-found'
 if ($adapterBatch.Success) {
     Check (([regex]::Matches($adapterBatch.Value, 'GoopNativeCells\(manager\)')).Count -eq 1) 'adapter-one-map-per-batch'
     Check ($adapterBatch.Value.Contains('sweepExtras &&')) 'adapter-sweep-guard'
-    Check ($adapterBatch.Value.Contains('dirty = goopLens.dirtyFlags.GetValue(manager)')) 'adapter-dirty-once'
+    Check ($adapterBatch.Value.Contains('MarkGoopCellDirty(manager, pair.Key)')) 'adapter-native-dirty'
 }
 Check (-not [regex]::IsMatch($adapterText, '\.definitionName\s*=')) 'adapter-no-dead-name'
 Check (-not [regex]::IsMatch($adapterText, '\.definitionFingerprint\s*=')) 'adapter-no-dead-fingerprint'

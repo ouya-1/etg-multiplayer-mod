@@ -761,6 +761,16 @@ namespace EtgMultiplayer
             {
                 TryRefundRatKey(id, txn, lockMode);
             }
+            if (state == DoorLockWire.StateLocked && lockMode == DoorLockWire.LockModeNormal && txn != 0u)
+            {
+                PendingDoorLockRequest refusedRequest;
+                if (pendingDoorRequestsByTxn.TryGetValue(txn, out refusedRequest)
+                    && refusedRequest.id == id && refusedRequest.doorClass == doorClass && refusedRequest.lockMode == lockMode)
+                {
+                    pendingDoorRequests.Remove(refusedRequest);
+                    pendingDoorRequestsByTxn.Remove(txn);
+                }
+            }
             byte known;
             bool seen = doorRevisionById.TryGetValue(id, out known);
             if (seen && !DoorLockWire.IsNewerRevision(revision, known)) return;   // 陈旧/重复的状态包
@@ -839,7 +849,7 @@ namespace EtgMultiplayer
                 PendingDoorLockRequest request = TakePendingDoorRequest(id);
                 if (request != null && request.want == DoorLockWire.WantKey) paid = ChargeDoorKey(target);
             }
-            else
+            else if (state != DoorLockWire.StateLocked)
             {
                 // 权威状态已到 ⇒ 这条门的未确认请求都作废（别人的解锁也是对本次交互的权威回答）。
                 // 鼠锁客机先付再发 WantUnlocked：他人广播常先于主机单播退款到达，记住本机事务以便退款包到达时核对。

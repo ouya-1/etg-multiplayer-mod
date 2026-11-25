@@ -76,8 +76,8 @@ namespace EtgMultiplayer
             // DeadlyDeadlyGoopManager
             public FieldInfo cells;          // Dictionary<IntVector2, GoopPositionData>
             public FieldInfo positions;      // HashSet<IntVector2>
-            public FieldInfo dirtyFlags;     // bool[,]
             public FieldInfo containedActors; // Dictionary<GameActor, ...>
+            public MethodInfo setDirty;
             public MethodInfo addPosition;   // AddGoopedPosition(IntVector2, float, bool, int, int)
             public MethodInfo removePosition; // RemoveGoopedPosition(IntVector2)
             public MethodInfo clearCell;     // ForceClearGoopsInCell(IntVector2) - static
@@ -152,8 +152,8 @@ namespace EtgMultiplayer
             }
             lens.cells = GoopField(manager, "m_goopedCells", missing);
             lens.positions = GoopField(manager, "m_goopedPositions", missing);
-            lens.dirtyFlags = GoopField(manager, "m_dirtyFlags", missing);
             lens.containedActors = GoopField(manager, "m_containedActors", missing);
+            lens.setDirty = GoopMethod(manager, "SetDirty", missing, typeof(IntVector2));
             lens.addPosition = GoopMethod(manager, "AddGoopedPosition", missing,
                 typeof(IntVector2), typeof(float), typeof(bool), typeof(int), typeof(int));
             lens.removePosition = GoopMethod(manager, "RemoveGoopedPosition", missing, typeof(IntVector2));
@@ -188,7 +188,7 @@ namespace EtgMultiplayer
             lens.neighborsNoDiag = GoopField(data, "NeighborsAsIntFuckDiagonals", missing);
 
             List<FieldInfo> all = new List<FieldInfo>();
-            all.AddRange(new FieldInfo[] { lens.cells, lens.positions, lens.dirtyFlags, lens.containedActors,
+            all.AddRange(new FieldInfo[] { lens.cells, lens.positions, lens.containedActors,
                 lens.baseIndex, lens.updateBin, lens.isOnFire, lens.isElectrified, lens.isFrozen, lens.eternal,
                 lens.selfIgnites, lens.lifespanOverridden, lens.fireIntro, lens.fireOutro, lens.unfroze,
                 lens.hasBeenFrozen, lens.remainingLifespan, lens.remainingFireTimer, lens.remainingFreezeTimer,
@@ -197,7 +197,7 @@ namespace EtgMultiplayer
                 lens.neighborsNoDiag });
             List<MethodInfo> methods = new List<MethodInfo>();
             methods.AddRange(new MethodInfo[] { lens.addPosition, lens.removePosition, lens.clearCell,
-                lens.igniteCell });
+                lens.igniteCell, lens.setDirty });
             lens.required = all.Count + methods.Count;
             for (int i = 0; i < all.Count; i++) if (all[i] != null) lens.resolved++;
             for (int i = 0; i < methods.Count; i++) if (methods[i] != null) lens.resolved++;
@@ -544,21 +544,12 @@ namespace EtgMultiplayer
                         goopNativeBlockExtras++;
                     }
                 }
-                // R2: the dirty-flag array is fetched once per batch instead of once per cell.
-                bool[,] dirty = null;
-                if (goopLens.dirtyFlags != null)
-                    dirty = goopLens.dirtyFlags.GetValue(manager) as bool[,];
                 foreach (KeyValuePair<IntVector2, GoopNativeCell> pair in wanted)
                 {
                     object data = map != null ? map[pair.Key] : null;
                     if (data == null) continue;
                     GoopNativeWrite(manager, data, pair.Value);
-                    if (dirty != null)
-                    {
-                        int x = pair.Key.x, y = pair.Key.y;
-                        if (x >= 0 && y >= 0 && x < dirty.GetLength(0) && y < dirty.GetLength(1))
-                            dirty[x, y] = true;
-                    }
+                    MarkGoopCellDirty(manager, pair.Key);
                     restored++;
                 }
                 goopNativeInstalls++;
@@ -675,11 +666,8 @@ namespace EtgMultiplayer
 
         private void MarkGoopCellDirty(DeadlyDeadlyGoopManager manager, IntVector2 cell)
         {
-            if (goopLens == null || goopLens.dirtyFlags == null) return;
-            bool[,] dirty = goopLens.dirtyFlags.GetValue(manager) as bool[,];
-            if (dirty == null) return;
-            int x = cell.x, y = cell.y;
-            if (x >= 0 && y >= 0 && x < dirty.GetLength(0) && y < dirty.GetLength(1)) dirty[x, y] = true;
+            if (goopLens == null || goopLens.setDirty == null) return;
+            goopLens.setDirty.Invoke(manager, new object[] { cell });
         }
 
         private void ClearGoopNativeCells(DeadlyDeadlyGoopManager manager)

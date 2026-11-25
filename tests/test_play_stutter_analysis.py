@@ -291,6 +291,53 @@ class PlayStutterTests(unittest.TestCase):
         self.assertIn("not actual allocated bytes", summary["scope"])
         self.assertIn("causal GC attribution", summary["scope"])
 
+    def test_alloc_total_does_not_add_child_intervals_again(self):
+        line = ("12:00:01.000 ALLOC-ATTR role=host t=10 win=10.0s frames=100 "
+                "modKB/f=6 otherKB/f=9 preKB/f=1 midKB/f=2 tailKB/f=3 "
+                "postUpdKB/f=4 renderKB/f=5 preRenderKB/f=1 inRenderKB/f=2 postRenderKB/f=2 gc=1")
+        result = ANALYSIS.alloc_window_summary(ANALYSIS.parse_log([line])["alloc"])
+        self.assertEqual(result["positiveNetKBPerFrame"], {"count": 1, "min": 15, "median": 15, "max": 15})
+        self.assertEqual(result["gcPositivePositiveNetKBPerFrame"]["max"], 15)
+        self.assertEqual(result["positiveNetByFieldKBPerFrame"]["renderKB/f"]["max"], 5)
+
+    def test_alloc_correlation_uses_parent_total_independent_of_child_clipping(self):
+        rows = [{"win": 10, "frames": 100, "gc": count, "modKB/f": count + 1,
+                 "otherKB/f": 1, "preKB/f": 100 if count == 0 else 0} for count in range(3)]
+        result = ANALYSIS.alloc_window_summary(rows)
+        self.assertEqual(result["positiveNetKBPerFrame"]["median"], 3)
+        self.assertEqual(result["positiveNetVsGcPearson"], 1)
+        self.assertEqual(result["gcZeroPositiveNetKBPerFrame"]["max"], 2)
+        without_children = ANALYSIS.alloc_window_summary([{key: value for key, value in row.items()
+            if key != "preKB/f"} for row in rows])
+        self.assertEqual(result["positiveNetKBPerFrame"], without_children["positiveNetKBPerFrame"])
+        self.assertEqual(result["positiveNetVsGcPearson"], without_children["positiveNetVsGcPearson"])
+
+    def test_alloc_missing_parent_is_not_zero_or_reconstructed_from_children(self):
+        rows = [{"win": 10, "frames": 100, "gc": 1, "modKB/f": 3, "preKB/f": 1},
+                {"win": 10, "frames": 100, "gc": 0, "otherKB/f": 7},
+                {"win": 10, "frames": 100, "gc": 2, "modKB/f": 5, "otherKB/f": 4}]
+        result = ANALYSIS.alloc_window_summary(rows)
+        self.assertEqual(result["validWindows"], 3)
+        self.assertEqual(result["gc0DeltaSum"], 3)
+        self.assertEqual(result["positiveNetCompleteWindows"], 1)
+        self.assertEqual(result["positiveNetMissingWindows"], 2)
+        self.assertEqual(result["positiveNetKBPerFrame"], {"count": 1, "min": 9, "median": 9, "max": 9})
+        self.assertIsNone(result["gcZeroPositiveNetKBPerFrame"])
+        self.assertIsNone(result["positiveNetVsGcPearson"])
+        self.assertEqual(result["positiveNetByFieldKBPerFrame"]["otherKB/f"]["count"], 2)
+        missing = ANALYSIS.alloc_window_summary(rows[:2])
+        self.assertIsNone(missing["positiveNetKBPerFrame"])
+
+    def test_alloc_missing_field_survives_full_log_summary_without_zero_fill(self):
+        lines = fixture()
+        lines[12] = lines[12].replace(" otherKB/f=4", "")
+        result = ANALYSIS.summarize(ANALYSIS.parse_log(lines))["positive_net_heap_windows_not_allocation_bytes"]
+        self.assertEqual(result["frames"], 200)
+        self.assertEqual(result["weighted_kib_per_frame"]["modKB/f"], 20)
+        self.assertIsNone(result["weighted_kib_per_frame"]["otherKB/f"])
+        self.assertIsNone(result["allocWindowRateGc"]["positiveNetKBPerFrame"])
+        self.assertEqual(result["allocWindowRateGc"]["positiveNetMissingWindows"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

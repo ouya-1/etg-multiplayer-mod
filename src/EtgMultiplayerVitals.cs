@@ -675,12 +675,6 @@ namespace EtgMultiplayer
         private void AcceptPlayerVitals(int slot, PlayerVitals incoming, Vector2? downAnchor = null, float ghostSpeed = 0f)
         {
             if (incoming == null || slot < 0 || slot > MaxPeers || settlementFinalized) return;
-            // P5-1：先记 Curse（它不参与下面的严格序/累计校验——一个只改了 Curse 的上报必须能被采纳，
-            // 否则"捡到诅咒物品"这件事会因为生命值没变而被丢掉）。
-            NotePlayerCurse(slot, incoming.curse);
-            // P5-25②：meter 位同理（只改了状态位、生命没变的上报也必须能落地，否则"队友着火"
-            // 会因为生命值没动而被丢掉）。表现级：这里只记位，不参与任何判定。
-            NotePlayerMeters(slot, incoming.statusBits);
             PlayerVitals previous;
             if (playerVitals.TryGetValue(slot, out previous))
             {
@@ -695,6 +689,8 @@ namespace EtgMultiplayer
                         && incoming.hitboxOffset.Equals(previous.hitboxOffset) && incoming.hitboxSize.Equals(previous.hitboxSize)
                         && incoming.lastPacket >= previous.lastPacket && incoming.lastPacket <= Time.unscaledTime)
                     {
+                        NotePlayerCurse(slot, incoming.curse);
+                        NotePlayerMeters(slot, incoming.statusBits);
                         previous.lastPacket = incoming.lastPacket;
                         if (incoming.equipmentComplete || !string.IsNullOrEmpty(incoming.equipText))
                         {
@@ -723,6 +719,8 @@ namespace EtgMultiplayer
                 if (incoming.damageTaken < previous.damageTaken || incoming.armorLost < previous.armorLost
                     || incoming.deaths < previous.deaths) return;
             }
+            NotePlayerCurse(slot, incoming.curse);
+            NotePlayerMeters(slot, incoming.statusBits);
             PlayerRunStats stats = GetRunStats(slot);
             stats.damageTaken += incoming.damageTaken - (previous != null ? previous.damageTaken : 0d);
             // 这一端报上来的装备直接进这个槽位的记录：**它自己的背包只有它自己读得到**

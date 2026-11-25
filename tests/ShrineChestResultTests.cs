@@ -175,6 +175,19 @@ namespace EtgMultiplayer
 
         private static void RunShrineChestSenderCases()
         {
+            Case("chest-sender-idle-skips-audience", delegate {
+                EtgMultiplayerPlugin host = Fresh(false);
+                Check(host.peers.Count > 0 && host.replayedShrineOutcomes.Count == 0,
+                    "idle source fixture requires a connected peer and no chest outcomes");
+                int reads = host.shrineIdentityAdmissionReads;
+                for (int tick = 0; tick < 4096; tick++) host.RefreshShrineChestDeliveries();
+                Check(host.shrineIdentityAdmissionReads == reads && host.sendAttempts.Count == 0,
+                    "idle chest sender scans audience despite no outcomes");
+                host.TransportReady = false;
+                host.RefreshShrineChestDeliveries();
+                Check(host.shrineIdentityAdmissionReads == reads && host.sendAttempts.Count == 0,
+                    "disconnected chest sender scans audience or sends");
+            });
             Case("chest-sender-before-materialization", delegate {
                 EtgMultiplayerPlugin host = Fresh(false);
                 AdvancedShrineController shrine = new AdvancedShrineController { IsRNGShrine = true, CanBeReused = true };
