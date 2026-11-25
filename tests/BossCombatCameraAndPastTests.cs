@@ -484,6 +484,20 @@ namespace EtgMultiplayer
             Check(TryDecodeMineCartSwitchDirection(2, out alt) && alt, "MineCartSwitch decodes 2 -> true");
             Check(!TryDecodeMineCartSwitchDirection(0, out alt), "MineCartSwitch rejects 0");
             Check(!TryDecodeMineCartSwitchDirection(3, out alt), "MineCartSwitch rejects out-of-range 3");
+
+            Check(EncodeBrazierFlipVector(0.1f, 0.9f) == BrazierActionFlipNorth, "Brazier North flip encodes as 11");
+            Check(EncodeBrazierFlipVector(0.8f, 0.2f) == BrazierActionFlipEast, "Brazier East flip encodes as 12");
+            Check(EncodeBrazierFlipVector(0.1f, -0.9f) == BrazierActionFlipSouth, "Brazier South flip encodes as 13");
+            Check(EncodeBrazierFlipVector(-0.8f, 0.2f) == BrazierActionFlipWest, "Brazier West flip encodes as 14");
+
+            bool isBreak; float dx, dy;
+            Check(TryDecodeBrazierAction(11, out isBreak, out dx, out dy) && !isBreak && dx == 0f && dy == 1f, "Brazier decodes 11 -> North");
+            Check(TryDecodeBrazierAction(12, out isBreak, out dx, out dy) && !isBreak && dx == 1f && dy == 0f, "Brazier decodes 12 -> East");
+            Check(TryDecodeBrazierAction(13, out isBreak, out dx, out dy) && !isBreak && dx == 0f && dy == -1f, "Brazier decodes 13 -> South");
+            Check(TryDecodeBrazierAction(14, out isBreak, out dx, out dy) && !isBreak && dx == -1f && dy == 0f, "Brazier decodes 14 -> West");
+            Check(TryDecodeBrazierAction(15, out isBreak, out dx, out dy) && isBreak, "Brazier decodes 15 -> Break");
+            foreach (byte bad in new byte[] { 0, 1, 2, 10, 16 })
+                Check(!TryDecodeBrazierAction(bad, out isBreak, out dx, out dy), "Brazier rejects non-brazier action byte " + bad);
         }
 
         private static void TestGunjurerCatchRadius()

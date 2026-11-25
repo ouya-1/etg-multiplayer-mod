@@ -7,6 +7,11 @@ namespace EtgMultiplayer
         private const byte EnvironmentChestFuseLit = 9;
         private const byte EnvironmentChestFuseKilled = 10;
         private const byte EnvironmentChestFuseExploded = 11;
+        internal const byte BrazierActionFlipNorth = 11;
+        internal const byte BrazierActionFlipEast = 12;
+        internal const byte BrazierActionFlipSouth = 13;
+        internal const byte BrazierActionFlipWest = 14;
+        internal const byte BrazierActionBreak = 15;
 
         internal static bool IsChestFuseStatus(byte status)
         {
@@ -43,6 +48,26 @@ namespace EtgMultiplayer
             if (direction == 1) { useAlternate = false; return true; }
             if (direction == 2) { useAlternate = true; return true; }
             useAlternate = false;
+            return false;
+        }
+
+        internal static byte EncodeBrazierFlipVector(float dx, float dy)
+        {
+            if (Math.Abs(dx) >= Math.Abs(dy))
+                return dx >= 0f ? BrazierActionFlipEast : BrazierActionFlipWest;
+            return dy >= 0f ? BrazierActionFlipNorth : BrazierActionFlipSouth;
+        }
+
+        internal static bool TryDecodeBrazierAction(byte action, out bool isBreak, out float dirX, out float dirY)
+        {
+            if (action == BrazierActionFlipNorth) { isBreak = false; dirX = 0f; dirY = 1f; return true; }
+            if (action == BrazierActionFlipEast) { isBreak = false; dirX = 1f; dirY = 0f; return true; }
+            if (action == BrazierActionFlipSouth) { isBreak = false; dirX = 0f; dirY = -1f; return true; }
+            if (action == BrazierActionFlipWest) { isBreak = false; dirX = -1f; dirY = 0f; return true; }
+            if (action == BrazierActionBreak) { isBreak = true; dirX = 0f; dirY = 0f; return true; }
+            isBreak = false;
+            dirX = 0f;
+            dirY = 0f;
             return false;
         }
     }
