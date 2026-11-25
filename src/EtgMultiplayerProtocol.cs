@@ -712,7 +712,8 @@ namespace EtgMultiplayer
         // #1550: compatibility 357 adds ForgeFlamePipeController & BrazierController sync plus WarpWingPortalController & BossFinalMarineLavaController ghost/null guards; wire255 unchanged.
         // #1556: compatibility 358 adds AlarmMushroom, BabyDragunJailController, SimpleSecretRoomTrigger sync plus WarpPointHandler/PortalGun/SlideSurface guards; wire255 unchanged.
         // #1564: compatibility 359 adds deterministic InvisibleBridgeMaker seeding/regen sync, TrapEnemyConfigurator remote-room authority and GungeonEggItem sync; wire255 unchanged.
-        public const int CompatibilityRevision = 359;
+        // #1570: compatibility 360 converts dropped meta currency (Hegemony Credits) to per-player personal pickups without global removal and blocks ghost/remote-attract interference; wire255 unchanged.
+        public const int CompatibilityRevision = 360;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

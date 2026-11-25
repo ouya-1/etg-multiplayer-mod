@@ -1031,8 +1031,26 @@ namespace EtgMultiplayer
         public static bool WorldConsumableCollisionPrefix(PickupObject __instance, SpeculativeRigidbody __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.applyingPickupGrant
-                || !plugin.IsNetworkGroundPickup(__instance)) return true;
+            if (plugin == null || !plugin.sessionStarted || plugin.applyingPickupGrant) return true;
+            CurrencyPickup metaCoin = __instance as CurrencyPickup;
+            if (metaCoin != null && metaCoin.IsMetaCurrency)
+            {
+                PlayerController toucher = __0 != null ? __0.GetComponent<PlayerController>() : null;
+                GameManager gm = GameManager.Instance;
+                if (MetaCoinRules.ShouldBlockMetaCollision(
+                    toucher != null,
+                    gm != null && toucher == gm.PrimaryPlayer,
+                    gm == null || gm.IsFoyer,
+                    gm == null || gm.IsLoadingLevel,
+                    plugin.IsClient && (plugin.pendingStartSeen || plugin.followLoadTimer >= 0f
+                        || plugin.clientLoadingFloor != null)))
+                {
+                    plugin.metaGhostTouches++;
+                    return false;
+                }
+                return true;
+            }
+            if (!plugin.IsNetworkGroundPickup(__instance)) return true;
             PlayerController player = __0 != null ? __0.GetComponent<PlayerController>() : null;
             if (player != null) EquipmentPickupPrefix(__instance, player);
             return false;

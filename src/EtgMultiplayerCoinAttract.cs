@@ -119,7 +119,8 @@ namespace EtgMultiplayer
             CurrencyPickup pickup = mover.GetComponent<CurrencyPickup>();
             if (pickup == null) { coinAttractMoverCoin[key] = 0; return false; }
             uint id;
-            if (!coinIdByObject.TryGetValue(pickup.GetInstanceID(), out id) || !worldCoins.TryGetValue(id, out known))
+            if (!coinIdByObject.TryGetValue(pickup.GetInstanceID(), out id) || !worldCoins.TryGetValue(id, out known)
+                || !MetaCoinRules.ShouldAttractMetaToRemote(known.isMeta))
             {
                 coinAttractMoverCoin[key] = 0;
                 return false;
@@ -153,6 +154,7 @@ namespace EtgMultiplayer
                 if (!plugin.CoinAttractCoinFor(__instance, out coinId)) return;
                 WorldCoin coin;
                 if (!plugin.worldCoins.TryGetValue(coinId, out coin)) return;
+                if (!MetaCoinRules.ShouldAttractMetaToRemote(coin.isMeta)) return;
                 if (coin.phase != CoinPhaseGrounded || coin.pickup == null) return;
                 Vector2 nativeVelocity = __instance.specRigidbody.Velocity;
                 // 原生本帧没在动（房未清/未落地/玩家不可用）⇒ 不新增任何战斗中行为。
