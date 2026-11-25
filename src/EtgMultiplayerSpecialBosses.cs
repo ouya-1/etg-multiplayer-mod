@@ -201,7 +201,7 @@ namespace EtgMultiplayer
                 MimicBeamView view = pair.Value;
                 if (view == null || !view.damaging || view.renderer == null || !view.renderer.enabled) continue;
                 EnemyState state;
-                AIActor attacker = enemyStates.TryGetValue(pair.Key, out state) ? state.actor : null;
+                AIActor attacker = enemyStates.TryGetValue(view.enemyId, out state) ? state.actor : null;
                 string sourceName = attacker != null ? attacker.GetActorName() : "Enemy Beam";
                 if (TryDamageClientFromBeamMesh(player, hitbox, boxCenter, c0, c1, c2, c3,
                     view.mesh, view.transform, attacker, sourceName))

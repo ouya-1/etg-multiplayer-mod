@@ -39,7 +39,7 @@ namespace EtgMultiplayer
         //  6      revision             74..75 sortingOrder (int16)
         //  7      chunks               76..79 colorRGBA (4 bytes)
         //  8..11  sequence             80     chunkIndex
-        //  12..13 enemyId              81     reserved
+        //  12..13 enemyId              81     emitterSlot
         //  14..15 spriteId             82..83 totalVertices
         //  16..19 collection           84..85 totalIndices
         //  20..23 x                    86..87 startVertex
@@ -61,7 +61,7 @@ namespace EtgMultiplayer
         public const int MaxVertices = 1024;
         public const int MaxIndices = 1536;
         public const int MaxPendingFrames = 384;
-        public const int MaxPendingFramesPerEnemy = 8;
+        public const int MaxPendingFramesPerEmitter = 8;
         public const int MaxPendingBytes = 4 * 1024 * 1024;
         public const float PendingReassemblySeconds = 0.25f;
 
@@ -81,6 +81,8 @@ namespace EtgMultiplayer
         {
             // The owning mimic's authority entity id.
             public ushort EnemyId;
+            public byte EmitterSlot;
+            public int BeamId { get { return EnemyId | (EmitterSlot << 16); } }
             public uint Sequence;
             public byte Flags;
             // The native authored tk2dTiledSprite asset identity. The client resolves
@@ -236,6 +238,7 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes((short)RoundToInt(frame.SortingOrder)), 0, data, 74, 2);
             data[76] = frame.ColorR; data[77] = frame.ColorG; data[78] = frame.ColorB; data[79] = frame.ColorA;
             data[80] = (byte)chunk;
+            data[81] = frame.EmitterSlot;
             int totalVertices = (frame.Flags & Visible) == 0 ? 0 : frame.Vertices.Length;
             int totalIndices = (frame.Flags & Visible) == 0 ? 0 : frame.Indices.Length;
             WriteShort(data, 82, totalVertices);
@@ -284,7 +287,8 @@ namespace EtgMultiplayer
             while (nameLength < SortingLayerNameSize && data[50 + nameLength] != 0) nameLength++;
             Frame value = new Frame {
                 Flags = data[5], Sequence = BitConverter.ToUInt32(data, 8),
-                EnemyId = BitConverter.ToUInt16(data, 12), SpriteId = BitConverter.ToUInt16(data, 14),
+                EnemyId = BitConverter.ToUInt16(data, 12), EmitterSlot = data[81],
+                SpriteId = BitConverter.ToUInt16(data, 14),
                 Collection = BitConverter.ToUInt32(data, 16),
                 X = BitConverter.ToSingle(data, 20), Y = BitConverter.ToSingle(data, 24),
                 Z = BitConverter.ToSingle(data, 28), Radius = BitConverter.ToSingle(data, 32),
@@ -396,7 +400,7 @@ namespace EtgMultiplayer
             int chunk, chunks, totalVertices, totalIndices; ushort enemyId; uint sequence;
             if (!TryReadFragment(data, revision, out enemyId, out sequence, out chunk, out chunks,
                 out totalVertices, out totalIndices)) return false;
-            if (!ValidHeader(HeaderOnly(data)) || data[81] != 0) return false;
+            if (!ValidHeader(HeaderOnly(data))) return false;
             for (int i = 94; i < HeaderSize; i++) if (data[i] != 0) return false;
             bool endedName = false;
             for (int i = 50; i < 74; i++)
@@ -470,7 +474,7 @@ namespace EtgMultiplayer
 
         private static bool SameHeader(Frame a, Frame b)
         {
-            return a.EnemyId == b.EnemyId && a.Sequence == b.Sequence && a.Flags == b.Flags
+            return a.BeamId == b.BeamId && a.Sequence == b.Sequence && a.Flags == b.Flags
                 && a.Collection == b.Collection && a.SpriteId == b.SpriteId
                 && a.X == b.X && a.Y == b.Y && a.Z == b.Z && a.Radius == b.Radius
                 && a.ScaleX == b.ScaleX && a.ScaleY == b.ScaleY && a.ScaleZ == b.ScaleZ
@@ -488,7 +492,8 @@ namespace EtgMultiplayer
             while (nameLength < SortingLayerNameSize && data[50 + nameLength] != 0) nameLength++;
             return new Frame {
                 Flags = data[5], Sequence = BitConverter.ToUInt32(data, 8),
-                EnemyId = BitConverter.ToUInt16(data, 12), SpriteId = BitConverter.ToUInt16(data, 14),
+                EnemyId = BitConverter.ToUInt16(data, 12), EmitterSlot = data[81],
+                SpriteId = BitConverter.ToUInt16(data, 14),
                 Collection = BitConverter.ToUInt32(data, 16),
                 X = BitConverter.ToSingle(data, 20), Y = BitConverter.ToSingle(data, 24),
                 Z = BitConverter.ToSingle(data, 28), Radius = BitConverter.ToSingle(data, 32),
@@ -519,15 +524,15 @@ namespace EtgMultiplayer
                 public float ReceivedAt;
             }
 
-            private readonly Dictionary<ushort, Entry> frames = new Dictionary<ushort, Entry>();
-            public IEnumerable<KeyValuePair<ushort, Entry>> Entries { get { return frames; } }
+            private readonly Dictionary<int, Entry> frames = new Dictionary<int, Entry>();
+            public IEnumerable<KeyValuePair<int, Entry>> Entries { get { return frames; } }
             public int Count { get { return frames.Count; } }
 
-            public bool CanAcceptSequence(ushort enemyId, uint sequence)
+            public bool CanAcceptSequence(int beamId, uint sequence)
             {
                 if (sequence == 0) return false;
                 Entry previous;
-                if (frames.TryGetValue(enemyId, out previous))
+                if (frames.TryGetValue(beamId, out previous))
                 {
                     if (unchecked((int)(sequence - previous.Sequence)) <= 0) return false;
                 }
@@ -538,22 +543,22 @@ namespace EtgMultiplayer
             public bool Accept(Frame frame, float now, bool tombstoned)
             {
                 if (!ValidFrame(frame) || tombstoned || float.IsNaN(now) || float.IsInfinity(now)
-                    || !CanAcceptSequence(frame.EnemyId, frame.Sequence)) return false;
-                frames[frame.EnemyId] = new Entry { Frame = frame, Sequence = frame.Sequence, ReceivedAt = now };
+                    || !CanAcceptSequence(frame.BeamId, frame.Sequence)) return false;
+                frames[frame.BeamId] = new Entry { Frame = frame, Sequence = frame.Sequence, ReceivedAt = now };
                 return true;
             }
 
             // Retain ordering without renewing or discarding the last complete view.
-            public void RejectThrough(ushort enemyId, uint sequence)
+            public void RejectThrough(int beamId, uint sequence)
             {
-                if (!CanAcceptSequence(enemyId, sequence)) return;
+                if (!CanAcceptSequence(beamId, sequence)) return;
                 Entry entry;
-                if (!frames.TryGetValue(enemyId, out entry))
-                    frames[enemyId] = entry = new Entry();
+                if (!frames.TryGetValue(beamId, out entry))
+                    frames[beamId] = entry = new Entry();
                 entry.Sequence = sequence;
             }
 
-            public void Remove(ushort id) { frames.Remove(id); }
+            public void Remove(int beamId) { frames.Remove(beamId); }
             public void Clear() { frames.Clear(); }
         }
     }
