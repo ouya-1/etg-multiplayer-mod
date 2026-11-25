@@ -729,6 +729,7 @@ namespace EtgMultiplayer
                     IntVector2 cell = new IntVector2(x, y);
                     object data = map[cell];
                     if (data == null) continue;
+                    if (GoopHasNewerCellCreation(cell, op.opId)) continue;
                     if ((uint)(int)goopLens.frameGooped.GetValue(data) != (uint)frame) continue;
                     if (!GoopOpCoversCell(op, cell, grid)) continue;
                     float remaining = (float)goopLens.remainingLifespan.GetValue(data);

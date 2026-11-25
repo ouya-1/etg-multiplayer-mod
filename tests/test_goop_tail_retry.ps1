@@ -52,7 +52,7 @@ function Get-Method([string]$Source, [string]$Signature) {
 }
 function Get-Field([string]$Source, [string]$Name) {
     $boundary = '(?m)^[ \t]*private[ \t]+(?:const[ \t]+|readonly[ \t]+)?(?:[\w.]+(?:<[^\r\n>]+>)?(?:\[\])?)[ \t]+[^\r\n]*\b' +
-        [regex]::Escape($Name) + '\b[^\r\n]*;[ \t]*\r?$'
+        [regex]::Escape($Name) + '\b[^;]*;[ \t]*\r?$'
     $matches = [regex]::Matches($Source, $boundary)
     if ($matches.Count -ne 1) { throw "Missing/ambiguous field: $Name ($($matches.Count))" }
     return $matches[0].Value
@@ -126,6 +126,11 @@ try {
         foreach ($field in $fields) {
             $declaration = Get-Field $source['EtgMultiplayerGoop.cs'] $field
             if (-not $members.Contains($declaration)) { $members.Add($declaration) }
+        }
+        if ($mode -eq 'current') {
+            $causality = [IO.File]::ReadAllText((Join-Path $SourceRoot 'src/EtgMultiplayerGoopCausality.cs'))
+            $members.Add((Get-Method $causality 'private struct GoopCellCreation'))
+            $members.Add((Get-Field $causality 'goopCellCreations'))
         }
         foreach ($signature in $goopMethods) { $members.Add((Get-Method $source['EtgMultiplayerGoop.cs'] $signature)) }
         foreach ($signature in $worldMethods) { $members.Add((Get-Method $source['EtgMultiplayerWorld.cs'] $signature)) }

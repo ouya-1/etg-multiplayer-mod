@@ -55,9 +55,17 @@ try {
     $null = $generated.AppendLine('namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
     foreach ($name in @('GoopNativeCell', 'GoopNativeLens', 'goopLens', 'GoopField', 'GoopMethod',
         'ProbeGoopNativeAdapter', 'GoopNativeCells', 'GoopNativeWrite', 'GoopNativeChunkKey',
-        'GoopNativeRestoreBatch', 'MarkGoopCellDirty', 'GoopNativeAgeCells', 'GoopOpBox',
+        'GoopNativeRestoreBatch', 'MarkGoopCellDirty', 'GoopOpBox',
         'GoopOpCoversCell', 'GoopNativeAgeBoxCap')) {
         $null = $generated.AppendLine((Read-Member $adapter $name))
+    }
+    $ageCells = Read-Member $adapter 'GoopNativeAgeCells'
+    $null = $generated.AppendLine($ageCells)
+    if ($ageCells -match '\bGoopHasNewerCellCreation\s*\(') {
+        $causality = Read-Declaration (Read-Product 'EtgMultiplayerGoopCausality.cs') 'EtgMultiplayerPlugin'
+        foreach ($name in @('GoopCellCreation', 'goopCellCreations', 'GoopHasNewerCellCreation')) {
+            $null = $generated.AppendLine((Read-Member $causality $name))
+        }
     }
     $wireText = Read-Product 'EtgMultiplayerGoopWire.cs'
     $null = $generated.AppendLine('} ')

@@ -134,8 +134,14 @@ try {
         $members = [Collections.Generic.List[string]]::new()
         foreach ($signature in $goopMethods) { $members.Add((Get-Member $source['EtgMultiplayerGoop.cs'] $signature)) }
         foreach ($signature in $baselineMembers) { $members.Add((Get-Member $source['EtgMultiplayerGoopBaseline.cs'] $signature)) }
+        $fieldSources = @($source['EtgMultiplayerGoop.cs'], $source['EtgMultiplayerGoopBaseline.cs'])
+        if ($mode -eq 'current' -and (Test-Path -LiteralPath (Join-Path $SourceRoot 'src/EtgMultiplayerGoopCausality.cs'))) {
+            $causality = [IO.File]::ReadAllText((Join-Path $SourceRoot 'src/EtgMultiplayerGoopCausality.cs'))
+            $members.Add((Get-Member $causality 'private struct GoopCellCreation'))
+            $fieldSources += $causality
+        }
         $usedBy = ($members -join "`n") + "`n" + $fixtureText
-        $fields = @(Get-Fields -Sources @($source['EtgMultiplayerGoop.cs'], $source['EtgMultiplayerGoopBaseline.cs']) -UsedBy $usedBy)
+        $fields = @(Get-Fields -Sources $fieldSources -UsedBy $usedBy)
         $slice = "using System; using System.Collections.Generic; using UnityEngine;`n" +
             "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
             ($fields -join "`n") + "`n" + ($members -join "`n") + "`n} }"

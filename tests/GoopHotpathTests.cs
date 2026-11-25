@@ -20,9 +20,6 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private int dirtyCells;
-        private void MarkGoopCellDirty(DeadlyDeadlyGoopManager manager, IntVector2 cell) { dirtyCells++; }
-
         private static void GoopHotpathCases()
         {
             foreach (int production in new[] { 40, 100 })
@@ -203,9 +200,11 @@ namespace EtgMultiplayer
             goopLens = new GoopNativeLens { supported = true,
                 cells = typeof(DeadlyDeadlyGoopManager).GetField("Cells"),
                 frameGooped = typeof(DeadlyDeadlyGoopManager.CellData).GetField("frameGooped"),
-                remainingLifespan = typeof(DeadlyDeadlyGoopManager.CellData).GetField("remainingLifespan") };
+                remainingLifespan = typeof(DeadlyDeadlyGoopManager.CellData).GetField("remainingLifespan"),
+                setDirty = typeof(DeadlyDeadlyGoopManager).GetMethod("SetDirty",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic) };
             int aged = client.GoopNativeAgeCells(cells, line, 2, 5);
-            Check(aged == 1 && client.dirtyCells == 1 && cells.Cells[new IntVector2(2, 2)].remainingLifespan == 3,
+            Check(aged == 1 && cells.DirtyCalls == 1 && cells.Cells[new IntVector2(2, 2)].remainingLifespan == 3,
                 "hotpath-age-only-current-frame-covered-cell");
             Check(cells.Cells[new IntVector2(4, 0)].remainingLifespan == 5,
                 "hotpath-old-line-preserves-same-frame-new-cell-outside-line");
@@ -276,4 +275,10 @@ namespace EtgMultiplayer
             }
         }
     }
+}
+
+public partial class DeadlyDeadlyGoopManager
+{
+    public int DirtyCalls;
+    private void SetDirty(IntVector2 cell) { DirtyCalls++; }
 }

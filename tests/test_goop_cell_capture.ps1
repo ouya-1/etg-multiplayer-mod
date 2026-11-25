@@ -31,7 +31,7 @@ $framework = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319"
 $productSource = Join-Path $source 'EtgMultiplayerGoop.cs'
 $adapterSource = Join-Path $source 'EtgMultiplayerGoopNativeAdapter.cs'
 
-& $extractor -Source $source -Out $members -Usings @('System.Reflection') -Members @{
+$memberSelection = @{
     'EtgMultiplayerGoop.cs' = @(
         'GoopPublishAllowed', 'GoopRecord', 'GoopAppend', 'GoopRecordCell',
         'GoopCellAuthorityHost', 'GoopCellCaptureGate',
@@ -44,6 +44,10 @@ $adapterSource = Join-Path $source 'EtgMultiplayerGoopNativeAdapter.cs'
         'GoopForceClearPrefix', 'GoopForceClearPostfix', 'GoopIgniteCellPrefix', 'GoopIgniteCellPostfix',
         'ApplyGoopOp', 'IsGoopOpApplied', 'MarkGoopOpApplied', 'GoopAgeReplayedOp')
 }
+if (Test-Path -LiteralPath (Join-Path $source 'EtgMultiplayerGoopCausality.cs')) {
+    $memberSelection['EtgMultiplayerGoopCausality.cs'] = @('goopApplyingOpId', 'goopApplyingCreation')
+}
+& $extractor -Source $source -Out $members -Usings @('System.Reflection') -Members $memberSelection
 $arguments = @('/nologo', '/noconfig', '/utf8output', '/langversion:5', '/optimize+', '/target:exe',
     "/out:$exe",
     "-r:$framework/System.dll", "-r:$framework/System.Core.dll",

@@ -722,11 +722,19 @@ namespace EtgMultiplayer
                 new Type[] { typeof(IntVector2), typeof(float), typeof(bool), typeof(int), typeof(int) });
             expected++;
             if (PatchGoopCellHook(harmony, addPosition, "GoopAddPositionPrefix", "GoopAddPositionPostfix")) installed++;
+            harmony.Patch(addPosition,
+                prefix: new HarmonyMethod(GetType().GetMethod("GoopCausalAddPrefix")),
+                transpiler: new HarmonyMethod(GetType().GetMethod("GoopCausalAddTranspiler")));
             MethodInfo removePosition = AccessTools.Method(manager, "RemoveGoopedPosition",
                 new Type[] { typeof(IntVector2) });
             expected++;
             if (PatchGoopCellHook(harmony, removePosition, "GoopRemovePositionPrefix", "GoopRemovePositionPostfix"))
                 installed++;
+            harmony.Patch(removePosition,
+                prefix: new HarmonyMethod(GetType().GetMethod("GoopCausalRemovePrefix")),
+                postfix: new HarmonyMethod(GetType().GetMethod("GoopCausalRemovePostfix")));
+            harmony.Patch(AccessTools.Method(manager, "ClearPerLevelData"),
+                postfix: new HarmonyMethod(GetType().GetMethod("GoopCausalClearPostfix")));
             MethodInfo forceClear = AccessTools.Method(manager, "ForceClearGoopsInCell",
                 new Type[] { typeof(IntVector2) });
             expected++;
@@ -905,7 +913,8 @@ namespace EtgMultiplayer
             if (plugin.nextGoopOpId == 0UL) plugin.nextGoopOpId = 1UL;
             record.tick = plugin.goopHostTick;
             record.recordedAt = BraveTime.ScaledTimeSinceStartup;
-            record.lifespanSeconds = def.usesLifespan ? def.lifespan + def.fadePeriod : float.MaxValue;
+            record.lifespanSeconds = op != GoopWire.OpRemoveCircle && def.usesLifespan
+                ? def.lifespan + def.fadePeriod : float.MaxValue;
             if (sourceCause == 0) plugin.goopSourceCauseZeroCaptured++;
             record.sourceCauseId = GoopWire.EncodeSourceCause(sourceCause);
             // Preserve the host's native suppressSplashes argument for area replay.
@@ -1670,7 +1679,9 @@ namespace EtgMultiplayer
                     return false;
                 }
                 bool previousForceClear = applyingNetworkGoop;
+                ulong previousForceClearOp = goopApplyingOpId;
                 applyingNetworkGoop = true;
+                goopApplyingOpId = op.opId;
                 try
                 {
                     if (!GoopReplayCellForceClear((int)op.ax, (int)op.ay))
@@ -1688,7 +1699,7 @@ namespace EtgMultiplayer
                     repairable = true;
                     return false;
                 }
-                finally { applyingNetworkGoop = previousForceClear; }
+                finally { applyingNetworkGoop = previousForceClear; goopApplyingOpId = previousForceClearOp; }
                 goopCellAppliedForceClear++;
                 goopCellInjectedForceClearApplied++;
                 MarkGoopOpApplied(op.opId);
@@ -1746,7 +1757,11 @@ namespace EtgMultiplayer
                 return false;
             }
             bool previous = applyingNetworkGoop;
+            ulong previousOp = goopApplyingOpId;
+            bool previousCreation = goopApplyingCreation;
             applyingNetworkGoop = true;
+            goopApplyingOpId = op.opId;
+            goopApplyingCreation = op.kind <= GoopWire.OpRect || op.kind == GoopWire.OpAddCell;
             try
             {
                 // Replay the host's own cause token and its own `suppressSplashes`, signed and
@@ -1799,7 +1814,12 @@ namespace EtgMultiplayer
                 }
                 else { goopUnknownOpKindRejects++; return false; }
             }
-            finally { applyingNetworkGoop = previous; }
+            finally
+            {
+                applyingNetworkGoop = previous;
+                goopApplyingOpId = previousOp;
+                goopApplyingCreation = previousCreation;
+            }
             MarkGoopOpApplied(op.opId);
             // #254: per-kind receive accounting, and the client-side effect check the run table uses
             // as its "the receiver really changed state" evidence for the per-cell classes.
@@ -2346,6 +2366,7 @@ namespace EtgMultiplayer
 
         private void ClearGoopState()
         {
+            goopCellCreations.Clear();
             // S8 (#253): a floor that ends with holes is *pending*, not failed - the switch happens
             // before the next floor's first tick, and a teardown (session end / lobby) is counted
             // separately so a disconnect is never reported as an unconverged floor.
@@ -2883,6 +2904,7 @@ namespace EtgMultiplayer
 
         private void PublishGoopBaselineCut(ulong opCut)
         {
+            goopCellCreations.Clear();
             // Installation replaces terrain, so pre-cut operations must never replay it.
             // Post-cut traffic is requested afresh after the install barrier releases.
             appliedGoopOpPrefix = opCut;
