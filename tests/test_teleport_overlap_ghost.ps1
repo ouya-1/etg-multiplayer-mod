@@ -10,24 +10,57 @@ $project = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $srcDir = Join-Path $project 'src'
 $rulesPath = Join-Path $srcDir 'EtgMultiplayerTeleportOverlapRules.cs'
 $ghostPath = Join-Path $srcDir 'EtgMultiplayerTeleportOverlapGhost.cs'
+$patchesPath = Join-Path $srcDir 'EtgMultiplayerTeleportOverlapPatches.cs'
+$modPath = Join-Path $srcDir 'EtgMultiplayerMod.cs'
 $kickablePath = Join-Path $srcDir 'EtgMultiplayerKickable.cs'
 $envPath = Join-Path $srcDir 'EtgMultiplayerEnvironment.cs'
 $minecartPath = Join-Path $srcDir 'EtgMultiplayerMineCart.cs'
 $hazardPath = Join-Path $srcDir 'EtgMultiplayerMovingHazards.cs'
+$drillPath = Join-Path $srcDir 'EtgMultiplayerDrillRooms.cs'
+$challengePath = Join-Path $srcDir 'EtgMultiplayerChallengePlaceables.cs'
+$blocknerPath = Join-Path $srcDir 'EtgMultiplayerNpcBlockner.cs'
+$hammerPath = Join-Path $srcDir 'EtgMultiplayerForgeHammer.cs'
+$lifecyclePath = Join-Path $srcDir 'EtgMultiplayerLifecycle.cs'
 $fixturePath = Join-Path $PSScriptRoot 'TeleportOverlapGhostTests.cs'
 
-foreach ($name in @('Kickable', 'Environment', 'MineCart', 'MovingHazards')) {
-    $filePath = switch ($name) {
-        'Kickable' { $kickablePath }
-        'Environment' { $envPath }
-        'MineCart' { $minecartPath }
-        'MovingHazards' { $hazardPath }
-    }
+foreach ($pair in @(
+    @('Kickable', $kickablePath, 'OnTeleportedObstacleReinitialized\(', 1),
+    @('Environment', $envPath, 'OnTeleportedObstacleReinitialized\(', 1),
+    @('MineCart', $minecartPath, 'OnTeleportedObstacleReinitialized\(', 2),
+    @('MovingHazards', $hazardPath, 'OnTeleportedObstacleReinitialized\(', 1),
+    @('DrillRooms', $drillPath, 'OnDrillObstacleReinitialized\(', 2),
+    @('ChallengePlaceables', $challengePath, 'OnChallengeObstacleReinitialized\(', 2),
+    @('NpcBlockner', $blocknerPath, 'OnNpcBlocknerObstacleReinitialized\(', 3),
+    @('ForgeHammer', $hammerPath, 'OnForgeHammerObstacleReinitialized\(', 2),
+    @('Lifecycle', $lifecyclePath, 'OnTeleportedPlayerReinitialized\(', 3)
+)) {
+    $name = $pair[0]
+    $filePath = $pair[1]
+    $pattern = $pair[2]
+    $minCount = [int]$pair[3]
     $text = [IO.File]::ReadAllText($filePath)
-    if ($text -notmatch 'OnTeleportedObstacleReinitialized\(') {
-        throw "MISSING_OVERLAP_HOOK_$name"
+    $count = ([regex]::Matches($text, $pattern)).Count
+    if ($count -lt $minCount) {
+        throw "MISSING_OVERLAP_HOOK_${name}_COUNT_${count}_EXPECTED_${minCount}"
     }
 }
+
+$hammerText = [IO.File]::ReadAllText($hammerPath)
+$impactIdx = $hammerText.IndexOf('RegisterOverlappingGhostCollisionExceptions(body);', [StringComparison]::Ordinal)
+$hammerHookIdx = $hammerText.IndexOf('OnForgeHammerObstacleReinitialized(body);', [StringComparison]::Ordinal)
+if ($impactIdx -lt 0 -or $hammerHookIdx -le $impactIdx) {
+    throw 'FORGE_HAMMER_HOOK_MUST_RUN_AFTER_GROUNDED_IMPACT'
+}
+
+$patchesText = [IO.File]::ReadAllText($patchesPath)
+if ($patchesText -notmatch '"WarpToPoint"' -or $patchesText -notmatch '"Reinitialize"') {
+    throw 'MISSING_PLAYER_WARP_OR_REINITIALIZE_PATCH'
+}
+$modText = [IO.File]::ReadAllText($modPath)
+if ($modText -notmatch 'InstallTeleportOverlapGhostPatches\(') {
+    throw 'MISSING_INSTALL_TELEPORT_OVERLAP_PATCHES_CALL'
+}
+
 $ghostText = [IO.File]::ReadAllText($ghostPath)
 if ($ghostText -notmatch 'obstacle\.RegisterGhostCollisionException\(playerBody\)' -or
     $ghostText -notmatch 'playerBody\.RegisterGhostCollisionException\(obstacle\)') {

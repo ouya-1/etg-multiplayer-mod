@@ -286,6 +286,7 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        static partial void OnTeleportedPlayerReinitialized(SpeculativeRigidbody playerBody);
         private void ReplayDoctorPresentation(Peer peer) { }
         private void RepublishLocalDoctorPresentation() { }
         private static EtgMultiplayerPlugin Instance;

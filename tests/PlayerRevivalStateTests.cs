@@ -235,6 +235,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        static partial void OnTeleportedPlayerReinitialized(SpeculativeRigidbody playerBody);
         private static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true;
         private const int MaxPeers = 3;

@@ -524,6 +524,7 @@ namespace EtgMultiplayer
                 if (sourceChest.specRigidbody != null)
                 {
                     sourceChest.specRigidbody.Reinitialize();
+                    OnDrillObstacleReinitialized(sourceChest.specRigidbody);
                     if (inTarget && !wasInTarget)
                         PathBlocker.BlockRigidbody(sourceChest.specRigidbody, false);
                 }
@@ -590,5 +591,7 @@ namespace EtgMultiplayer
             drillReplayCreation = null;
             drillRoomSentSequence = drillRoomAppliedSequence = 0;
         }
+
+        static partial void OnDrillObstacleReinitialized(SpeculativeRigidbody obstacle);
     }
 }

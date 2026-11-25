@@ -71,6 +71,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        static partial void OnTeleportedObstacleReinitialized(SpeculativeRigidbody obstacle);
         private bool sessionStarted = true, IsClient, localDowned, settlementPending, settlementFinalized;
         private int mySlot;
         private MineCartHandle fixtureHandle;
