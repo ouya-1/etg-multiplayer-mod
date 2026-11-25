@@ -155,6 +155,53 @@ namespace EtgMultiplayer
         }
         public static int Main()
         {
+            foreach (bool trackedHoles in new[] { true, false })
+            {
+                EtgMultiplayerPlugin required = Client();
+                required.goopSnapshotRequired = true;
+                required.RequestGoopBaseline("gap-capacity");
+                if (trackedHoles) required.NoteGoopUnresolved(5UL, true);
+                float lastRequestAt = -1000f;
+                bool throttled = true;
+                bool continued = false;
+                for (int tick = 0; tick < 40; tick++)
+                {
+                    Time.unscaledTime = 1f + tick * 0.5f;
+                    int before = required.sdk.Attempts.Count;
+                    required.TickGoopRepair();
+                    if (required.sdk.Attempts.Count == before) continue;
+                    throttled &= Time.unscaledTime - lastRequestAt >= GoopBaselineRepeatSeconds;
+                    lastRequestAt = Time.unscaledTime;
+                    continued |= Time.unscaledTime >= 15f;
+                    Check(required.RequestAt(before, trackedHoles ? 4u : 0u, GoopWire.RequestWantBaseline),
+                        "required-snapshot-request-keeps-cut-and-want-" + trackedHoles + "-" + tick);
+                }
+                Check(continued && required.goopSnapshotRequired && required.goopBaselineRequested,
+                    "required-snapshot-retries-after-wait-cap-" + trackedHoles);
+                Check(throttled, "required-snapshot-keeps-rate-limit-" + trackedHoles);
+                int beforeInstall = required.sdk.Attempts.Count;
+                required.clientGoopBaselineId = 42;
+                required.clientGoopBaselinePhase = GoopBaselinePhaseInstalling;
+                for (int tick = 0; tick < 20; tick++)
+                {
+                    Time.unscaledTime = 22f + tick * 0.5f;
+                    required.TickGoopRepair();
+                }
+                Check(required.sdk.Attempts.Count == beforeInstall,
+                    "required-snapshot-install-suppresses-retries-" + trackedHoles);
+                required.clientGoopBaselineId = 0;
+                required.clientGoopBaselinePhase = GoopBaselinePhaseIdle;
+                required.PublishGoopBaselineCut(42UL);
+                Time.unscaledTime = 33f;
+                required.TickGoopRepair();
+                Check(required.RequestAt(beforeInstall, 42u, GoopWire.RequestWantReplay)
+                    && !required.goopSnapshotRequired && !required.goopRepairPending,
+                    "required-snapshot-installed-releases-tail-" + trackedHoles);
+                Time.unscaledTime = 35f;
+                required.TickGoopRepair();
+                Check(required.sdk.Attempts.Count == beforeInstall + 1,
+                    "required-snapshot-installed-stops-retries-" + trackedHoles);
+            }
             EtgMultiplayerPlugin p = Client();
             p.TickGoopRequest(); // Ready, same floor already requested; no later floor wake-up.
             Check(p.goopRequestedFloor == 3 && p.sdk.Attempts.Count == 1, "floor-initial-request");
