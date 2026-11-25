@@ -42,6 +42,7 @@ $meduziText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerMeduziVisual
 $specialText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerSpecialBosses.cs'))
 $mimicBeamText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerMimicBeam.cs'))
 $mimicWireText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerMimicBeamWire.cs'))
+$envText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerEnvironment.cs'))
 
 # Source-level hook & protocol contract checks
 $checks = 0
@@ -84,6 +85,11 @@ Assert-Source $bossesText.Contains('TickClientBossBlankLimiter') 'Bosses ticks c
 Assert-Source $specialText.Contains('ClientBossArenaMovementRestrictor') 'SpecialBosses implements ClientBossArenaMovementRestrictor'
 Assert-Source $specialText.Contains('IsBossArenaMoveBlocked') 'SpecialBosses implements IsBossArenaMoveBlocked'
 Assert-Source $specialText.Contains('TickClientBossBlankLimiter') 'SpecialBosses implements TickClientBossBlankLimiter'
+Assert-Source $mimicBeamText.Contains('actor.GetComponent<AIBeamShooter>() != null') 'MimicBeam captures all non-boss AIBeamShooter actors'
+Assert-Source $envText.Contains('CrushDoorTriggerPrefix') 'Environment hooks ForgeCrushDoorController.HandleTrigger'
+Assert-Source $envText.Contains('CrushDoorImpactPrefix') 'Environment gates ForgeCrushDoorController.HandleAnimationEvent on client'
+Assert-Source $modText.Contains('TickClientGunjurerBulletAbsorb') 'Mod ticks client Gunjurer bullet absorb parity'
+Assert-Source $specialText.Contains('IsWithinGunjurerCatchRadius') 'SpecialBosses implements IsWithinGunjurerCatchRadius'
 
 $pastMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerPastScene.cs') @(
     'PastSceneBulletRoomBClearedPostfix', 'PastSceneBulletGunonPitfallPrefix',
@@ -99,7 +105,7 @@ $pilotMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerPilotPast.cs') @(
     'RogueBeamMeshOverlapsLocalQuad', 'TriangleEdgesOverlapQuad', 'SegmentIntersectsQuad2D',
     'Cross2D', 'PointInTriangle2D', 'PointInConvexQuad2D', 'SegmentsIntersect2D', 'ComputeShipRotatePointZ'
 )
-$specialMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerSpecialBosses.cs') @('ShouldMeduziStoneWaveHit', 'ShouldDemonWallCrushHit', 'IsBossArenaMoveBlocked')
+$specialMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerSpecialBosses.cs') @('ShouldMeduziStoneWaveHit', 'ShouldDemonWallCrushHit', 'IsBossArenaMoveBlocked', 'IsWithinGunjurerCatchRadius')
 
 $extractedPath = Join-Path $run 'ExtractedMethods.cs'
 $extractedBody = @"

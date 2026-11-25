@@ -756,6 +756,8 @@ namespace EtgMultiplayer
         private long hangingTriggerReplays;
         private static MethodInfo hangingFallInteracted;
         private static readonly FieldInfo NativeHangingHasFallen = AccessTools.Field(typeof(HangingObjectController), "m_hasFallen");
+        private static readonly FieldInfo CrushDoorIsCrushingField = AccessTools.Field(typeof(ForgeCrushDoorController), "m_isCrushing");
+        private static readonly MethodInfo CrushDoorHandleCrushMethod = AccessTools.Method(typeof(ForgeCrushDoorController), "HandleCrush");
         private float environmentSnapshotTimer;
 
         // B-1（第 22 轮裁定）：`PathingTrapController` 读数 —— 本端每 2s 一行（口径同 `[env-vis trap]`，
@@ -836,6 +838,16 @@ namespace EtgMultiplayer
                 harmony.Patch(trapTrigger,
                     prefix: new HarmonyMethod(hooks.GetMethod("TrapTriggerPrefix")),
                     postfix: new HarmonyMethod(hooks.GetMethod("TrapTriggerPostfix")));
+
+            MethodInfo crushTrigger = AccessTools.Method(typeof(ForgeCrushDoorController), "HandleTrigger");
+            if (crushTrigger != null)
+                harmony.Patch(crushTrigger,
+                    prefix: new HarmonyMethod(hooks.GetMethod("CrushDoorTriggerPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("CrushDoorTriggerPostfix")));
+            MethodInfo crushImpact = AccessTools.Method(typeof(ForgeCrushDoorController), "HandleAnimationEvent");
+            if (crushImpact != null)
+                harmony.Patch(crushImpact,
+                    prefix: new HarmonyMethod(hooks.GetMethod("CrushDoorImpactPrefix")));
 
             MethodInfo minorContact = AccessTools.Method(typeof(MinorBreakable), "OnPreCollision",
                 new Type[] { typeof(SpeculativeRigidbody), typeof(PixelCollider),
@@ -962,6 +974,72 @@ namespace EtgMultiplayer
             if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap) return;
             if (__instance == null) return;
             plugin.PublishTrapTriggered(__instance);
+        }
+
+        public static bool CrushDoorTriggerPrefix(ForgeCrushDoorController __instance, SpeculativeRigidbody __0, out bool __state)
+        {
+            __state = __instance != null && CrushDoorIsCrushingField != null
+                && !(bool)CrushDoorIsCrushingField.GetValue(__instance);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (__instance == null || plugin == null || !plugin.sessionStarted || plugin.replayingTrap)
+                return true;
+            if (plugin.IsClient)
+            {
+                PlayerController player = __0 != null ? __0.gameActor as PlayerController : null;
+                if (player == null || IsNetworkGhost(player) || !__state) return false;
+                plugin.SendEnvironmentTrapRequest(__instance);
+                return true;
+            }
+            return true;
+        }
+
+        public static void CrushDoorTriggerPostfix(ForgeCrushDoorController __instance, bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap) return;
+            if (__instance == null || !__state || CrushDoorIsCrushingField == null) return;
+            if ((bool)CrushDoorIsCrushingField.GetValue(__instance)) plugin.PublishTrapTriggered(__instance);
+        }
+
+        public static bool CrushDoorImpactPrefix(ForgeCrushDoorController __instance,
+            tk2dSpriteAnimationClip __1, int __2)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient) return true;
+            if (__instance == null || __1 == null || __2 < 0 || __2 >= __1.frames.Length
+                || __1.frames[__2].eventInfo != "impact")
+                return false;
+
+            if (__instance.DoScreenShake && GameManager.HasInstance
+                && GameManager.Instance.MainCameraController != null && __instance.specRigidbody != null)
+            {
+                GameManager.Instance.MainCameraController.DoScreenShake(
+                    __instance.ScreenShake, __instance.specRigidbody.UnitCenter);
+            }
+            if (__instance.specRigidbody != null)
+            {
+                if (__instance.specRigidbody.PixelColliders != null && __instance.specRigidbody.PixelColliders.Count > 1)
+                    __instance.specRigidbody.PixelColliders[1].Enabled = true;
+                __instance.specRigidbody.Reinitialize();
+                if (PhysicsEngine.HasInstance)
+                {
+                    List<SpeculativeRigidbody> overlapping = PhysicsEngine.Instance.GetOverlappingRigidbodies(__instance.specRigidbody);
+                    for (int i = 0; i < overlapping.Count; i++)
+                    {
+                        SpeculativeRigidbody other = overlapping[i];
+                        if (other == null) continue;
+                        PlayerController player = other.gameActor as PlayerController;
+                        if (player == null || IsNetworkGhost(player)) continue;
+                        Vector2 direction = other.UnitCenter - __instance.specRigidbody.UnitCenter;
+                        if (other.healthHaver != null)
+                            other.healthHaver.ApplyDamage(0.5f, direction, StringTableManager.GetEnemiesString("#TRAP"));
+                        if (other.knockbackDoer != null)
+                            other.knockbackDoer.ApplyKnockback(direction, __instance.KnockbackForcePlayers);
+                    }
+                    PhysicsEngine.Instance.RegisterOverlappingGhostCollisionExceptions(__instance.specRigidbody);
+                }
+            }
+            return false;
         }
 
         // 本次修复的入口：**冻结身份优先**。`EnvironmentId` 的哈希把**调用时刻的坐标**盖进去，所以一口
@@ -1554,7 +1632,9 @@ namespace EtgMultiplayer
         private void ApplyEnvironmentTrapRequest(int id, int slot, uint txn, PeerHandle source, Vector2 position)
         {
             BasicTrapController trap = FindTrap(id, position);
-            if (trap == null)
+            ForgeCrushDoorController crushDoor = trap == null ? FindCrushDoor(id, position) : null;
+            Component target = (Component)trap ?? crushDoor;
+            if (target == null)
             {
                 // Not in this world (wrong room, or already gone): answer terminally so the
                 // requester's retry loop stops instead of timing out.
@@ -1563,7 +1643,7 @@ namespace EtgMultiplayer
             }
             Peer remote;
             if (!remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos
-                || ((Vector2)remote.netPos - (Vector2)trap.transform.position).sqrMagnitude > 64f)
+                || ((Vector2)remote.netPos - (Vector2)target.transform.position).sqrMagnitude > 64f)
             {
                 SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return;
@@ -1571,15 +1651,16 @@ namespace EtgMultiplayer
             try
             {
                 // The native Ready guard makes a duplicate harmless, so no extra dedup is needed.
-                trap.Trigger();
+                if (trap != null) trap.Trigger();
+                else if (TryStartCrushDoor(crushDoor)) PublishTrapTriggered(crushDoor);
                 LogBoth("Environment trap request applied: id=" + id + " slot=" + slot
-                    + " at " + trap.transform.position);
+                    + " at " + target.transform.position);
             }
             catch (Exception error) { LogBoth("Environment trap request failed: " + error.Message); }
             SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
         }
 
-        private void PublishTrapTriggered(BasicTrapController trap)
+        private void PublishTrapTriggered(Component trap)
         {
             if (trap == null || !sessionStarted || IsClient) return;
             int id = EnvironmentId(EnvironmentTrap, trap);
@@ -1675,6 +1756,29 @@ namespace EtgMultiplayer
                 if (EnvironmentId(EnvironmentTrap, trap) == id) return trap;
             }
             return null;
+        }
+
+        private static ForgeCrushDoorController FindCrushDoor(int id, Vector2 position)
+        {
+            ForgeCrushDoorController nearest = null;
+            float best = 4f;
+            foreach (ForgeCrushDoorController door in UnityEngine.Object.FindObjectsOfType<ForgeCrushDoorController>())
+            {
+                if (door == null || door.transform == null) continue;
+                if (EnvironmentId(EnvironmentTrap, door) == id) return door;
+                float sq = ((Vector2)door.transform.position - position).sqrMagnitude;
+                if (sq <= best) { best = sq; nearest = door; }
+            }
+            return nearest;
+        }
+
+        private static bool TryStartCrushDoor(ForgeCrushDoorController door)
+        {
+            if (door == null || CrushDoorIsCrushingField == null || CrushDoorHandleCrushMethod == null) return false;
+            if ((bool)CrushDoorIsCrushingField.GetValue(door)) return true;
+            CrushDoorIsCrushingField.SetValue(door, true);
+            door.StartCoroutine((System.Collections.IEnumerator)CrushDoorHandleCrushMethod.Invoke(door, null));
+            return true;
         }
 
         // Host side: apply a client's environment damage/break/chest request
@@ -2051,7 +2155,7 @@ namespace EtgMultiplayer
         // pacing as the damage/break requests, so a lost datagram is retried until the host answers for
         // this transaction or the deadline expires - a flip the client's own world decided is a real
         // action and cannot be fire-and-forget.
-        private void SendEnvironmentTrapRequest(BasicTrapController trap)
+        private void SendEnvironmentTrapRequest(Component trap)
         {
             if (trap == null || !TransportReady || !HasManualPeer) return;
             int id = EnvironmentId(EnvironmentTrap, trap);
@@ -3047,10 +3151,19 @@ namespace EtgMultiplayer
                     finally { replayingTrap = false; }
                 }
                 HangingObjectController hanging = FindHanging(id, position);
-                if (!CallHangingFall(hanging)) return false;
-                EnvironmentLogThrottled("hanging-replay", "Environment replay id=" + id
-                    + " hanging fall index=" + packet[EnvironmentFlipDirectionOffset]);
-                return true;
+                if (CallHangingFall(hanging))
+                {
+                    EnvironmentLogThrottled("hanging-replay", "Environment replay id=" + id
+                        + " hanging fall index=" + packet[EnvironmentFlipDirectionOffset]);
+                    return true;
+                }
+                ForgeCrushDoorController crushDoor = FindCrushDoor(id, position);
+                if (crushDoor != null)
+                {
+                    try { replayingTrap = true; return TryStartCrushDoor(crushDoor); }
+                    finally { replayingTrap = false; }
+                }
+                return false;
             }
             if (kind == EnvironmentColumn)
             {
