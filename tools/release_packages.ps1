@@ -233,6 +233,16 @@ function Check-Package([string]$Path, [string]$Kind, [string[]]$Inherited) {
             }
             Require ($stampFields.abiVersion -ceq '4' -and $stampFields.buildId -match '^\d+$' -and
                 $stampFields.sdkHeaderId -match '^\S+$') "$Kind bridge build stamp metadata missing or wrong ABI"
+            foreach ($field in @('moduleBytes', 'moduleSha256')) {
+                $fieldMatches = [regex]::Matches($stamp, "(?m)^${field}=([^\r\n]*)\r?$")
+                Require ($fieldMatches.Count -eq 1) "$Kind bridge stamp requires one $field field"
+                $stampFields[$field] = $fieldMatches[0].Groups[1].Value.Trim()
+            }
+            [uint32]$parsedBuildId = 0
+            [long]$parsedModuleBytes = 0
+            Require ([uint32]::TryParse($stampFields.buildId, [ref]$parsedBuildId) -and $parsedBuildId -gt 0 -and
+                [long]::TryParse($stampFields.moduleBytes, [ref]$parsedModuleBytes) -and $parsedModuleBytes -gt 0 -and
+                $stampFields.moduleSha256.Length -gt 0) "$Kind bridge stamp runtime metadata is invalid"
             $bridgeBuildId = $stampFields.buildId
             if ($RequireBridgeBuildId) {
                 Require ($bridgeBuildId -ceq $RequireBridgeBuildId) "$Kind bridge build ID mismatch: expected $RequireBridgeBuildId, got $bridgeBuildId"

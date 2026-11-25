@@ -144,8 +144,8 @@ function Run-Case([string]$Name, [hashtable]$Arguments, [string]$Failure = '') {
     return $report
 }
 
-$oldStamp = $utf8.GetBytes("buildId=2026100101`nabiVersion=4`nsdkHeaderId=offline-fixture`n")
-$newStamp = $utf8.GetBytes("buildId=2026112001`r`nabiVersion=4`r`nsdkHeaderId=offline-fixture`r`n")
+$oldStamp = $utf8.GetBytes("buildId=2026100101`nabiVersion=4`nsdkHeaderId=offline-fixture`nmoduleBytes=5120`nmoduleSha256=offline-fixture`n")
+$newStamp = $utf8.GetBytes("buildId=2026112001`r`nabiVersion=4`r`nsdkHeaderId=offline-fixture`r`nmoduleBytes=5120`r`nmoduleSha256=offline-fixture`r`n")
 $oldBridge = New-PeFixture ($bridgeExports + 'OldFixtureExport')
 $newBridge = New-PeFixture ($bridgeExports + 'NewFixtureExport')
 $priorEntries = @{
@@ -208,6 +208,23 @@ $wrongBuild = $upgrade.Clone(); $wrongBuild.RequireBridgeBuildId = '2026112002'
 $null = Run-Case 'build-id-mismatch' $wrongBuild '*bridge build ID mismatch*'
 $verifyInputs = $verify.Clone(); $verifyInputs.NativeBridgeDll = $nativeDll; $verifyInputs.NativeBridgeStamp = $nativeStamp
 $null = Run-Case 'verify-inputs-rejected' $verifyInputs '*are Build inputs*'
+$runtimeStampCases = @(
+    @{ name = 'no-module-bytes'; text = "buildId=2026112001`nabiVersion=4`nsdkHeaderId=fixture`nmoduleSha256=offline-fixture`n"; failure = '*requires one moduleBytes field*' },
+    @{ name = 'no-module-sha'; text = "buildId=2026112001`nabiVersion=4`nsdkHeaderId=fixture`nmoduleBytes=5120`n"; failure = '*requires one moduleSha256 field*' }
+)
+foreach ($invalid in @('0', '-1', 'bytes', '9223372036854775808')) {
+    $runtimeStampCases += @{ name = "invalid-bytes-$invalid"; text = "buildId=2026112001`nabiVersion=4`nsdkHeaderId=fixture`nmoduleBytes=$invalid`nmoduleSha256=offline-fixture`n"; failure = '*runtime metadata is invalid*' }
+}
+foreach ($invalid in @('0', '4294967296')) {
+    $runtimeStampCases += @{ name = "invalid-build-$invalid"; text = "buildId=$invalid`nabiVersion=4`nsdkHeaderId=fixture`nmoduleBytes=5120`nmoduleSha256=offline-fixture`n"; failure = '*runtime metadata is invalid*' }
+}
+$runtimeStampCases += @{ name = 'empty-module-sha'; text = "buildId=2026112001`nabiVersion=4`nsdkHeaderId=fixture`nmoduleBytes=5120`nmoduleSha256=   `n"; failure = '*runtime metadata is invalid*' }
+foreach ($case in $runtimeStampCases) {
+    $invalidStamp = Join-Path $outputRoot ($case.name + '.build.txt')
+    [IO.File]::WriteAllText($invalidStamp, $case.text, $utf8)
+    $invalidBuild = $upgrade.Clone(); $invalidBuild.NativeBridgeStamp = $invalidStamp
+    $null = Run-Case ('build-' + $case.name) $invalidBuild $case.failure
+}
 foreach ($kind in @('plugin', 'full')) {
     $entries = if ($kind -eq 'plugin') { $pluginEntries } else { $fullEntries }
     $target = if ($kind -eq 'plugin') { $pluginBridgePath } else { $bridgePath }
@@ -220,6 +237,9 @@ foreach ($kind in @('plugin', 'full')) {
         @{ name = 'duplicate-id'; stamp = $utf8.GetBytes("buildId=2026112001`nbuildId=2026100101`nabiVersion=4`nsdkHeaderId=fixture`n"); failure = '*requires one buildId field*' },
         @{ name = 'missing-export'; dll = (New-PeFixture @($bridgeExports | Where-Object { $_ -cne 'EgmNet_GetLocalTimestamp' })); failure = '*missing callable bridge export: EgmNet_GetLocalTimestamp*' }
     )
+    foreach ($case in $runtimeStampCases) {
+        $cases += @{ name = $case.name; stamp = $utf8.GetBytes($case.text); failure = $case.failure }
+    }
     foreach ($case in $cases) {
         $changed = $entries.Clone()
         if ($case.remove) { $changed.Remove($case.remove) }
