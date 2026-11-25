@@ -218,6 +218,10 @@ PR1635已合入`c62db304`，八票正文进度、行政关闭及短评论均已A
 
 Vitals新交叉：runner可选抽真实`ObserveBossFlawlessVitals` partial声明，当前含声明但不执行实现，旧3956无声明仍可编译；当前43/0、旧43/20，exit0/1。新输出`etgm-review7-vitals-final-81cf94152b534008890afa1281884219/result.json`。保留原有效43/20，不作为Mastery/Harmony验收。
 
+门锁独核退回后的新轮：world`6e4e3139`通过368项、compile/test/outer均0；同一新夹具对532f0e11首修在`ordinary locked refusal class=0 order=same deferred=False`失败，旧3956在`refusal setup preserves pending request class=0 order=newer`先失败；两旧compile0/test1/outer1，后续断言未执行，不造旧固定分母。三轮完整命令、输出、退出码与清理回读在`etgm-review7-door-final-current6e4e3139-cff60d75ea3440f8999b3b97e284efcc/executor-summary.json`；三root均只留日志/result，生成源码/程序集/scratch已清。原208项通过保阶段，不能替代新拒绝顺序覆盖。
+
+最终门锁合入`b6f5c0de`后新完整编译仍590源/63PNG/18引用、0错49警，csc/outer0、EXITED/drained，cleanup DELETED。新输出`etgm-review7-final-gate-product-5e1bc5a9ece74848be61742882be3716/result.json`；工具执行根`final-gate-build-8e24d66799e24d6dbb678b3c75f21cca`保实际命令和外层日志。产品自此冻结，不无故重跑已结束检查。九项独立静核全部接受，门锁旧阻断保留为历史；PR1653统一提交实际修复。
+
 边界：均是实际方法/编码与CLR替身或合成分析输入；Goop另抽原生SetDirty源码并读真实常数，但不是游戏执行。门物理/真实扣钥匙、Wwise听感、Unity文本/VFX/GPU、真实Steam及正常难度全流程未验。旧Goop baseline-budget和archived hash checker仍BLOCKED/NOTRUN，不另造替代入口绕过。未用WINDOW，N/T不适用。
 
 清理：现役OfflineFixture及对白runner已清本轮生成源/EXE/DLL和scratch，保日志/result；Vitals采用内存Add-Type。世界六个目录回读无生成程序集/源码、无重解析或活跃消费者。工具执行者三处空scratch删除被自动策略`blocked by policy`拒绝，原目录保留BLOCKED未换方式。工作树及API票面输入仍供本轮PR审核，不触local、正式插件、资源、存档配置或.codegraph，不续删旧拒绝目录。
