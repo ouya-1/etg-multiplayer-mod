@@ -64,6 +64,6 @@ git show 32bbe9e3:docs/current/NEXT_GOAL.md
 git show 32bbe9e3:docs/current/PROJECT_STATUS.md
 ```
 
-这只是只读检索，不恢复旧任务、不覆盖当前文件。更早文档见[Git历史入口](history/INDEX.md)；该索引由工具生成，本轮不改生成器或历史映射。[旧兼容fixture](../tests/fixtures/legacy-goal-20261008/README.md)只服务旧测试，83项不是当前任务分母。
+这只是只读检索，不恢复旧任务、不覆盖当前文件。更早文档见[Git历史入口](history/INDEX.md)；该索引由 `tools/update_document_index.ps1` 生成，`-Check` 检查导航、Git 历史出处与必要输入存在性，历史 SHA256 与字节数字段仅作记录，不参与当前判定。[旧兼容fixture](../tests/fixtures/legacy-goal-20261008/README.md)只服务旧测试，83项不是当前任务分母。
 
 静态、离线、同机多进程、真实Steam、异地四端与全流程分别记账，文档/迁移/闭票不等于功能通过。专题证据、兼容输入与旧失败未改写；旧原始运行输出已退役时，不保证原样重放，也不保整套历史压缩副本。

@@ -1,17 +1,17 @@
 # Git 历史入口
 
-当前开发从 [V47 或后续合法检查点](../current/NEXT_GOAL.md)继续。
+当前开发从[当前 Goal](../current/NEXT_GOAL.md)指定的最新合法检查点继续。
 九月和十月初旧计划已退役，不恢复其待办，不在当前目录再存一套旧文档。
 
-本轮实际删除 332 份旧计划、重复进度和专题文档。
+历史迁移已删除 332 份旧计划、重复进度和专题文档。
 其中 21 份机器测试依赖仅保留为固定 fixture，不是当前任务。
 
-- [逐文件原路径、SHA256 与 Git blob](catalog.json)。
+- [逐文件原路径与 Git 历史映射](catalog.json)；历史 SHA256 与字节数字段仅作记录，不参与当前判定；保留 Git 历史出处核对。
 - [父目录及 local 另 14 份旧文的 Git 历史映射](parent-retirement.json)。
 - [删除前不可变提交](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/f57ff66de9e827a2a2ef5c0863ce9c5c8d4667fd)。
 - [必要旧审核输入](../../tests/fixtures/legacy-goal-20261008/README.md)。
 - [数周已有能力与当前缺口](../current/PROJECT_STATUS.md)。
-- [V47 当前检查点](../../local/sync-implementation-20261009-084000/checkpoint-v47.md)。
+- [V47 历史检查点](../../local/sync-implementation-20261009-084000/checkpoint-v47.md)，不是当前项目起点。
 
 只读查看旧文可用 `git show <archiveCommit>:<原路径>`，不检出覆盖当前工作区。
 源码注释中的旧文路径按该提交解释；旧“未完成”不等于今天仍未实现。
