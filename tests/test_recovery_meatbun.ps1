@@ -66,6 +66,12 @@ $fields = @{
         'recoveryInventoryQuarantine', 'recoveryChallengeNoneKnown', 'recoveryChallengeChangeDepth')
     'EtgMultiplayerHostCheckpointState.cs' = @('MaxCheckpointPlayerBytes')
 }
+$equipmentTextDependency = (Read-Source 'EtgMultiplayerRecoveryJournal.cs' $SourceRevision).Contains('ReadRecoveryEquipmentText(') `
+    -or (Read-Source 'EtgMultiplayerHostCheckpointState.cs' $SourceRevision).Contains('ReadRecoveryEquipmentText(')
+if ($equipmentTextDependency -or $RecoveryContainers) {
+    $members['EtgMultiplayerVitals.cs'] = @('ReadRecoveryEquipmentText')
+    $members['EtgMultiplayerScoreboard.cs'] = @('CardItemsText', 'RecoveryInventoryItems', 'AddRecoveryItem')
+}
 if ($RecoveryContainers) {
     $members['EtgMultiplayerHostCheckpointState.cs'] += @('WriteCheckpointString', 'ReadCheckpointString',
         'ReadCheckpointBool', 'EncodeHostCheckpoint', 'DecodeHostCheckpoint')
@@ -75,9 +81,8 @@ if ($RecoveryContainers) {
     $fields['EtgMultiplayerPickupState.cs'] = @('PickupStateMinimum', 'MaxPickupStateBytes')
     $members['EtgMultiplayerCrestRecovery.cs'] = @('WriteCrestRecovery', 'ReadCrestRecovery', 'ValidateCrestRecovery')
     $classes['EtgMultiplayerCrestRecovery.cs'] = @('CrestRecoverySnapshot')
-    $members['EtgMultiplayerVitals.cs'] = @('ReadRecoveryEquipmentText')
     $fields['EtgMultiplayerVitals.cs'] = @('VitalsEquipBytes', 'VitalsRecordSize', 'VitalsCoreSize')
-    $members['EtgMultiplayerScoreboard.cs'] = @('CardItemsText', 'RecoveryInventoryItems', 'AddRecoveryItem', 'ApplyCardItemsText')
+    $members['EtgMultiplayerScoreboard.cs'] += 'ApplyCardItemsText'
     $members['EtgMultiplayerCombat.cs'] = @()
     $fields['EtgMultiplayerCombat.cs'] = @('StatsRecordSize', 'StatsShareSize', 'StatsMaxShares', 'StatsSharesSize',
         'StatsMaxCardItems', 'StatsCardItemsSize', 'StatsCardItemsTextBytes', 'StatsCardResourceBytes', 'StatsCardSize')
@@ -186,6 +191,9 @@ $boundaries = if ($RecoveryContainers) {
         'SourceRevision permits the same behavioral tests against pre-fix product code. Expected reproduction remains FAIL, not PASS.'
     )
 }
+if (-not $RecoveryContainers -and $equipmentTextDependency) {
+    $boundaries += 'The selected container codecs reference equipment text; the actual ReadRecoveryEquipmentText/CardItemsText/RecoveryInventoryItems/AddRecoveryItem closure is extracted from that same source selection. Equipment remains empty; Crest supports only EOF or explicit null presence.'
+}
 $processes = [Collections.Generic.List[System.Diagnostics.Process]]::new()
 $report = [ordered]@{
     status = 'NOT_RUN'; sourceDirectory = $sourceDirectory; fixtureRoot = $project; suite = $suite
@@ -193,7 +201,7 @@ $report = [ordered]@{
     legacyRevision = 'd8dde9b8'; decompiledRoot = $decompiled; outputDirectory = $output
     compileExit = $null; testExit = $null; checks = $null; failures = $null; failedCases = @()
     cleanup = 'NOT_RUN'; nativeUnity = $false; window = 'NOT_USED'
-    productMembers = $members
+    productMembers = $members; equipmentTextDependency = [bool]$equipmentTextDependency
     boundaries = $boundaries
 }
 if ($RecoveryContainers) {
