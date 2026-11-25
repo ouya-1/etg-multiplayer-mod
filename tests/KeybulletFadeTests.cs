@@ -156,7 +156,7 @@ public static class SpriteOutlineManager
     { return sprite == null || !sprite.hasOutline || sprite.renderer == null ? null : sprite.renderer.sharedMaterial; }
 }
 
-public sealed class EnemyState { public AIActor actor; public string guid; public bool displacerImage; }
+public sealed class EnemyState { public AIActor actor; public string guid; public bool displacerImage; public byte wizardSpinPhase; public bool wizardSpinCharmed; }
 
 #if !ENEMY_FORM_RECEIVER
 public static class EnemyFormWire { public const byte AdapterKeybullet = 6; }

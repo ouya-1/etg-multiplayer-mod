@@ -70,6 +70,8 @@ namespace EtgMultiplayer
         private static readonly FieldInfo GripMasterIsEnemy = FieldOf(typeof(GripMasterController), "m_isEnemy");
         private static readonly FieldInfo TransformStateField = FieldOf(typeof(TransformBehavior), "m_state");
         private static readonly FieldInfo KeybulletState = FieldOf(typeof(KeybulletFleeBehavior), "m_state");
+        private static readonly FieldInfo WizardSpinState = FieldOf(typeof(WizardSpinShootBehavior), "m_state");
+        private static readonly FieldInfo WizardSpinCharmed = FieldOf(typeof(WizardSpinShootBehavior), "m_isCharmed");
 
         private static FieldInfo FieldOf(Type owner, string name)
         {
@@ -112,6 +114,16 @@ namespace EtgMultiplayer
             if (actor == null || actor.gameObject == null) return false;
             if (go_IsGone(actor)) flags |= EnemyFormWire.FlagHidden;
             if (!go_Collides(actor)) flags |= EnemyFormWire.FlagNoCollision;
+            BehaviorSpeculator speculator = null;
+            try { speculator = actor.behaviorSpeculator; } catch (Exception) { speculator = null; }
+            WizardSpinShootBehavior wizard = FindBehavior<WizardSpinShootBehavior>(speculator);
+            if (wizard != null && WizardSpinState != null)
+            {
+                adapter = EnemyFormWire.AdapterWizardSpin;
+                state = (byte)IntOf(WizardSpinState, wizard, 0);
+                if (BoolOf(WizardSpinCharmed, wizard)) flags |= EnemyFormWire.FlagWizardCharmed;
+                return true;
+            }
             GameObject go = actor.gameObject;
             BloodbulonController blood = go.GetComponent<BloodbulonController>();
             if (blood != null && BloodbulonState != null)
@@ -147,8 +159,6 @@ namespace EtgMultiplayer
             // 这两个是**行为**而不是组件：`TransformBehavior : BasicAttackBehavior`、
             // `KeybulletFleeBehavior : MovementBehaviorBase`，都挂在 `behaviorSpeculator` 的列表里，
             // 不在 GameObject 上。按组件找会永远找不到（第一版就是这么写错的），必须走列表。
-            BehaviorSpeculator speculator = null;
-            try { speculator = actor.behaviorSpeculator; } catch (Exception) { speculator = null; }
             TransformBehavior transform = FindBehavior<TransformBehavior>(speculator);
             if (transform != null && TransformStateField != null)
             {
@@ -385,12 +395,13 @@ namespace EtgMultiplayer
                     if (delta < 0) delta += 255;
                     if (delta > 127) continue;
                 }
-                ApplyEnemyForm(state.actor, record);
+                ApplyEnemyForm(state, record);
             }
         }
 
-        private void ApplyEnemyForm(AIActor actor, EnemyFormWire.Record record)
+        private void ApplyEnemyForm(EnemyState enemy, EnemyFormWire.Record record)
         {
+            AIActor actor = enemy.actor;
             if (actor == null || actor.gameObject == null) return;
             try
             {
@@ -409,6 +420,11 @@ namespace EtgMultiplayer
                     if (actor.specRigidbody != null && actor.specRigidbody.CollideWithOthers != collides)
                         actor.specRigidbody.CollideWithOthers = collides;
                     ApplyKeybulletFade(actor, record.adapter, record.state);
+                    if (record.adapter == EnemyFormWire.AdapterWizardSpin)
+                    {
+                        enemy.wizardSpinPhase = record.state;
+                        enemy.wizardSpinCharmed = (record.flags & EnemyFormWire.FlagWizardCharmed) != 0;
+                    }
                 }
                 enemyFormApplied++;
                 enemyFormSeqSeen[record.id] = record.seq;

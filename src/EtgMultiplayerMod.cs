@@ -947,6 +947,8 @@ namespace EtgMultiplayer
         private sealed class EnemyState
         {
             public bool beamHoldActive;
+            public byte wizardSpinPhase;
+            public bool wizardSpinCharmed;
             public AIBeamShooter[] hostBeamHoldShooters;
             public AIActor actor;
             public NetworkEnemyReplica replica;

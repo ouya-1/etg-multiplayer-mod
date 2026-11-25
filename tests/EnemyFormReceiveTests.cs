@@ -33,6 +33,12 @@ public sealed class ShelletonRespawnController { public int m_state; }
 public sealed class GripMasterController { public bool m_isEnemy; }
 public sealed class TransformBehavior { public int m_state; }
 public sealed class KeybulletFleeBehavior { public int m_state; }
+public sealed class WizardSpinShootBehavior
+{
+    private enum SpinShootState { None, Spawn, Prefire, Fire }
+    private SpinShootState m_state;
+    private bool m_isCharmed;
+}
 public sealed class SpecRigidbody { public bool CollideWithOthers = true; }
 public sealed class DisplacedImageController { }
 
