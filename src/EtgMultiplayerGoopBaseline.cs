@@ -21,7 +21,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const int GoopBaselineChunkCells = GoopWire.ChunkCells;      // 16 cells = 4 world units
-        private const int GoopBaselinePartPayload = 800;                     // bytes of RLE per datagram
+        private const int GoopBaselinePartPayload = 40 * (1 + GoopWire.CellRecordSize);
         private const int GoopBaselineInstallCellsPerFrame = 192;
         private const int GoopBaselineMaxCells = 20000;
         private const float GoopBaselineMaxChunkMilliseconds = 4f;

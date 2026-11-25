@@ -53,6 +53,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const byte ProtocolRevision = WireProtocol.Revision;
+        private readonly HashSet<int> goopCellCreations = new HashSet<int>();
         // H2 (#252b): the budgeted manifest sweep keeps the legacy authoritative batch's native
         // install-flag semantics (effects during removals attributed to the install); this is the
         // adapter boundary flag the extracted Baseline code now toggles around its removes.
