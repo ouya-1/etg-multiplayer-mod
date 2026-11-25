@@ -973,6 +973,7 @@ namespace EtgMultiplayer
 
         private void ClearRemotePlayers()
         {
+            foreach (int slot in remotePlayers.Keys) ClearPlayerCigaretteSlot(slot);
             remotePlayers.Clear();
             playerItemPoofSeen.Clear();
             kickableKickAudioSeen.Clear();

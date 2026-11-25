@@ -5,12 +5,13 @@ namespace EtgMultiplayer
     internal sealed class PlayerCigaretteVisual
     {
         private readonly GameObject prefab;
+        private Material rootMaterial;
         internal tk2dSprite Root;
         internal ParticleSystem Smoke;
 
         internal PlayerCigaretteVisual(GameObject prefab) { this.prefab = prefab; }
 
-        internal bool Apply(PlayerCigaretteWire.Frame frame)
+        private bool ApplyRoot(PlayerCigaretteWire.Frame frame)
         {
             tk2dSprite template = prefab.GetComponent<tk2dSprite>();
             tk2dSpriteAnimator animator = prefab.GetComponent<tk2dSpriteAnimator>();
@@ -38,7 +39,16 @@ namespace EtgMultiplayer
                 Root.IsPerpendicular = (frame.Flags & PlayerCigaretteWire.Perpendicular) != 0;
                 Root.color = frame.Color;
                 Root.OverrideMaterialMode = tk2dBaseSprite.SpriteMaterialOverrideMode.OVERRIDE_MATERIAL_COMPLEX;
-                Root.renderer.sharedMaterial = collection.materialInsts[frame.Material];
+                Material basis = collection.materialInsts[frame.Material];
+                if (rootMaterial == null) rootMaterial = new Material(basis);
+                rootMaterial.CopyPropertiesFromMaterial(basis);
+                rootMaterial.shader = (frame.Flags & PlayerCigaretteWire.Pitfall) != 0
+                    ? ShaderCache.Acquire(PlayerCigaretteWire.PitfallShader) : basis.shader;
+                rootMaterial.mainTexture = basis.mainTexture;
+                rootMaterial.mainTextureScale = frame.TextureScale; rootMaterial.mainTextureOffset = frame.TextureOffset;
+                rootMaterial.renderQueue = frame.RenderQueue;
+                if ((frame.Flags & PlayerCigaretteWire.Pitfall) != 0) rootMaterial.SetColor("_OverrideColor", frame.OverrideColor);
+                Root.renderer.sharedMaterial = rootMaterial;
                 Root.renderer.sortingLayerID = frame.RootSortingLayer;
                 Root.renderer.sortingOrder = frame.RootSortingOrder;
                 Root.gameObject.layer = frame.RootLayer;
@@ -51,8 +61,15 @@ namespace EtgMultiplayer
                 Root.renderer.enabled = false;
                 UnityEngine.Object.Destroy(Root.gameObject);
                 Root = null;
+                UnityEngine.Object.Destroy(rootMaterial);
+                rootMaterial = null;
             }
+            return true;
+        }
 
+        internal bool Apply(PlayerCigaretteWire.Frame frame)
+        {
+            bool rootApplied = ApplyRoot(frame);
             if ((frame.Flags & PlayerCigaretteWire.SmokeAlive) != 0)
             {
                 if (Smoke == null)
@@ -109,7 +126,7 @@ namespace EtgMultiplayer
                 UnityEngine.Object.Destroy(Smoke.gameObject);
                 Smoke = null;
             }
-            return true;
+            return rootApplied;
         }
 
         private static void ApplyPose(Transform transform, PlayerCigaretteWire.Pose pose)
@@ -122,6 +139,7 @@ namespace EtgMultiplayer
         internal void Clear()
         {
             if (Root != null) { Root.gameObject.SetActive(false); UnityEngine.Object.Destroy(Root.gameObject); Root = null; }
+            if (rootMaterial != null) { UnityEngine.Object.Destroy(rootMaterial); rootMaterial = null; }
             if (Smoke != null) { Smoke.gameObject.SetActive(false); UnityEngine.Object.Destroy(Smoke.gameObject); Smoke = null; }
         }
     }

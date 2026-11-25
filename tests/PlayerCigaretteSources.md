@@ -1,6 +1,29 @@
 # 第11轮 #662 香烟203：专属候选与接线
 
-基线 `2a504029`，分支 `review/r11-smoke-20261126`，指定 worktree `C:/Users/admin/AppData/Local/Temp/etgm-r11-smoke-20261126`。本轮只交专属源码和离线证据；没有修改共享接线、版本或票面，没有 commit/push，也没有游戏、Unity、Wwise、Steam执行。主线统一 compat368/wire255。#662 原 S1/S2/R1/R2 四项均保留，原0/4未改；主线已报告integration完成共享WIP接线，待带入这四个源码文件后独核，不称其已构建通过。R1/R2未实机。未用WINDOW，N/T及采样间隔不适用。
+基线 `2a504029`，初版提交 `09677706`，分支 `review/r11-smoke-20261126`，指定 worktree `C:/Users/admin/AppData/Local/Temp/etgm-r11-smoke-20261126`。本轮按用户授权修独立静核退回的正常落坑材质和批量断连两处阻断；Session只改ClearRemotePlayers方法的一行，其他共享接线由主线持有。主线冻结 `abb8a8e0`，PR1680仍WIP，统一compat368/wire255，本票不改版本、不push、不改票。#662原S1/S2/R1/R2四项均保留，原0/4未改，无游戏、Unity、Wwise、Steam执行，未用WINDOW，N/T不适用。初版197/0、主线既有607源构建及旧失败均保留，不代表覆盖本次两处反例。
+
+## 两处退回补修与独立执行入口
+
+已读独立 `enemy-static-review-20261126-a1/review.md` 和 `smoke-twofix-wip-review.md`；后者定点静核认为源码已闭合，未代替独立执行。真实烟头prefab及四帧basis均为material0；collection有五个同atlas材质，纹理相同不代表材质身份唯一。当前正常抛出至落坑链保持basis0，不另增理论guard。
+
+捕获实际运行材质的落坑shader位、renderQueue、浮点_OverrideColor、atlas绑定及texture scale/offset；以同纹理找回原basis，而非将未找到的实例一律改成0。观察端建独占材质，复制basis后应用这些实际字段。ApplyRoot拒绝只影响root，独立smoke和完整帧序列仍消费。ClearRemotePlayers在清表前遍历旧slot清view，保留本机cigaretteSources。
+
+新ProductPath：`%TEMP%/etgm-r11-cigarette-return-build-20261126-a/EtgMultiplayerMod.dll`。604源完整构建0错48警、18真实引用。607源主线组合复编译交Harvey，不以此604源结果替代。完整更新闭包235/0；具名Pitfall39/0、Disconnect19/0。四个新负控均编译成功后运行exit1：LegacyPitfall39/6、RootRejectBlocksSmoke39/1、PitfallTextureOff39/1、BulkClearOff19/2。旧九项mutation未重跑。
+
+结果目录均为TEMP直接子目录，`result.json`记录命令退出码、源码依赖、提取成员及cleanup：`etgm-r11-cigarette-return-build-20261126-a`、`return-all-20261126-a`、`return-pitfall-20261126-a`、`return-disconnect-20261126-a`，以及`return-<小写新mutation>-20261126-a`；所有缩写的return-*目录均带`etgm-r11-cigarette-`前缀。新资源输出为 `etgm-r11-cigarette-resources-15c7a99c8b6d4b12a9d5f1b797be4d00/resources.log`，确认原atlas PPtr与ST；16项原资源检查仍成立。
+
+```powershell
+$work = 'C:/Users/admin/AppData/Local/Temp/etgm-r11-smoke-20261126'
+$product = 'C:/Users/admin/AppData/Local/Temp/etgm-r11-cigarette-return-build-20261126-a/EtgMultiplayerMod.dll'
+& "$work/tests/PlayerCigaretteOffline.ps1" -ProductPath $product -Case Pitfall
+& "$work/tests/PlayerCigaretteOffline.ps1" -ProductPath $product -Case Disconnect
+& "$work/tests/PlayerCigaretteOffline.ps1" -ProductPath $product -Case Pitfall -Mutation LegacyPitfall
+& "$work/tests/PlayerCigaretteOffline.ps1" -ProductPath $product -Case Pitfall -Mutation RootRejectBlocksSmoke
+& "$work/tests/PlayerCigaretteOffline.ps1" -ProductPath $product -Case Pitfall -Mutation PitfallTextureOff
+& "$work/tests/PlayerCigaretteOffline.ps1" -ProductPath $product -Case Disconnect -Mutation BulkClearOff
+```
+
+夹具提取真实decompiled FallIntoPit、FadeToOverrideColor、HandleOverrideColorFade、PIT_DEPTH，在纯CLR材质克隆/渲染属性/地形/协程边界中产生普通非水坑输入，原材质实例确实不在collection数组，再经真实capture/wire/visual消费；非零atlas索引只是另一个离线绑定变体，不冒充本机203的basis。另提取实际ClearRemotePlayers运行，构造远端末终态丢失、源已退表、本机source仍在、恢复无旧源可重述的反例。Mono.Cecil被动核DropConnection→ClearRemotePlayers→ClearPlayerCigaretteSlot和真实FallIntoPit的材质调用链；没有执行游戏程序集或Unity。新scratch已按owner/reparse/consumer检查清理，没有新清理拒绝。原版和d继续作为已有独立输入保留。
 
 ## 实际来源、可见性与各自终点
 
@@ -36,6 +59,7 @@
 | Mod.HandlePacket的已验证世界下行派发 | `if (IsClient) ReceivePlayerCigarette(data)`；主机本地消费者已由上行处理 |
 | TransportPolicy正式表 | `Row(0x68, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "PlayerCigaretteWire.StateMessage")` 和对应0x69 Event/ReliableNoNagle行 |
 | 已有断连/同槽身份替换的RetirePlayerCardboardGhost位置 | `ClearPlayerCigaretteSlot(slot)` |
+| Session.ClearRemotePlayers批量断连 | 在remotePlayers.Clear前按旧Keys逐slot调用ClearPlayerCigaretteSlot；本补修只修改该方法这一行 |
 | ClearPlayerCardboardGhosts所在会话清理，以及真正的楼层清理入口 | `ClearPlayerCigarette()`；Tick在IsLoadingLevel也会清，显式清理确保两帧间完成的场景替换不留下旧floor状态 |
 | Protocol/Mod版本 | 由主线统一compat368/wire255及产品版本；本候选保基线常量 |
 
@@ -45,9 +69,9 @@
 
 header28：magic@0 u32、type@4 u8、slot@5 u8、wireRevision@6 u8、reserved@7、instance@8 u32、sequence@12 u32、sourceTick@16 u32、bodyLength@20 u32、chunk@24 u16、chunks@26 u16。
 
-body124：独立alive/visible/emitting/playing与flip等flags，root运行层/排序/实际sprite、clip与帧、材质索引、世界pose、spriteScale/Height/RGBA；smoke世界pose、运行层/排序、simulationSpace、实际粒子数。每粒子36B：position3f、当前size、rotation、startLifetime、remainingLifetime、当前RGBA、seed。每片最多1136B主体；28B头+36B现有信封后≤1200。实际1000上限下32片。新建/源开关变化/终点发送完整Event，其余完整State；不使用hash、固定生存钟或自动重发射。
+body160：初版body124的独立alive/visible/emitting/playing与flip等flags、root运行层/排序/实际sprite、clip与帧、basis纹理绑定索引、世界pose、spriteScale/Height/RGBA、smoke世界pose/运行层/排序/simulationSpace/粒子数保持原偏移；新增Pitfall位512、renderQueue@124、浮点OverrideColor RGBA@128、textureScale@144和textureOffset@152。粒子区改从160开始，每粒子仍36B：position3f、当前size、rotation、startLifetime、remainingLifetime、当前RGBA、seed。每片最多1136B主体；28B头+36B现有信封后≤1200。实际1000上限下仍32片。新建/源开关变化/终点发送完整Event，其余完整State；不使用hash、固定生存钟或自动重发射。
 
-## 命令与结果
+## 初版命令与结果（保留，不覆盖新反例）
 
 所有命令通过 `C:/Program Files/PowerShell/7/pwsh.exe`、login=false执行。测试只运行隔离的托管边界模型与Mono.Cecil被动元数据读取；不加载执行游戏/Unity程序集。
 
@@ -72,7 +96,7 @@ $candidate = 'C:/Users/admin/AppData/Local/Temp/etgm-r11-cigarette-build-2026112
 
 ## 边界与清理
 
-这些结果只证明实际源码可编译、隔离托管链路与被动IL/资源绑定。共享生产接线、真实发收/同tick出现、shader像素、Unity粒子自然耗尽、正常难度双端/Steam/异地四端和全流程均未验，不补勾S1/S2/R1/R2。主线静审指出的active误判与池复借已按上述具名回调修复，最终整合仍需主线复核。
+这些结果只证明实际源码可编译、隔离托管链路与被动IL/资源绑定。真实发收/同tick出现、shader像素、Unity粒子自然耗尽、正常难度双端/Steam/异地四端和全流程均未验，不补勾S1/S2/R1/R2。初版active/池复借修复及本次落坑/批量断连补修分别记录；最终提交静核和主线607源组合执行由独立工作者接续。
 
 新TEMP夹具scratch经绝对路径、祖先/后代reparse、owner与进程consumer检查后由现役OfflineFixture清理；owner为BUILTIN/Administrators合法。最终只读盘点确认build-a/b/c/d及original-a五个目录均为TEMP直接子目录、owner为BUILTIN\Administrators、无祖先/后代reparse、0活跃consumer，compile scratch均已移除。原版输入与最终d候选继续保留，轻量结果和失败日志保留。
 

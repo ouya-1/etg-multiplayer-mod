@@ -78,7 +78,18 @@ namespace EtgMultiplayer
                 frame.Color = sprite.color; frame.Height = sprite.HeightOffGround;
                 frame.Clip = clip == null ? ushort.MaxValue : (ushort)animator.GetClipIdByName(clip.name);
                 frame.AnimationFrame = clip == null ? (ushort)0 : (ushort)animator.CurrentFrame;
-                frame.Material = (ushort)Array.IndexOf(sprite.Collection.inst.materialInsts, sprite.renderer.sharedMaterial);
+                Material material = sprite.renderer.sharedMaterial;
+                Material[] materials = sprite.Collection.inst.materialInsts;
+                int materialIndex = Array.IndexOf(materials, material);
+                if (materialIndex < 0) materialIndex = Array.FindIndex(materials, candidate => candidate.mainTexture == material.mainTexture);
+                frame.Material = (ushort)materialIndex;
+                frame.RenderQueue = material.renderQueue;
+                frame.TextureScale = material.mainTextureScale; frame.TextureOffset = material.mainTextureOffset;
+                if (material.shader.name == PlayerCigaretteWire.PitfallShader)
+                {
+                    frame.Flags |= PlayerCigaretteWire.Pitfall;
+                    frame.OverrideColor = material.GetColor("_OverrideColor");
+                }
             }
             ParticleSystem smoke = source.Smoke;
             if (smoke != null)
@@ -155,7 +166,8 @@ namespace EtgMultiplayer
             PlayerCigaretteWire.Frame frame = (packet[4] == PlayerCigaretteWire.EventMessage ? view.Events : view.State).Add(packet);
             if (frame != null && (view.Applied == 0 || unchecked((int)(frame.Sequence - view.Applied)) > 0))
             {
-                if (view.Visual.Apply(frame)) view.Applied = frame.Sequence;
+                view.Visual.Apply(frame);
+                view.Applied = frame.Sequence;
             }
         }
 

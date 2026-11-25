@@ -48,6 +48,12 @@ def main():
     collection_reader = reference(root_components["tk2dSprite"], sprite["collection"])
     collection = collection_reader.read_typetree()
     definitions = [collection["spriteDefinitions"][frame["spriteId"]] for frame in clip["frames"]]
+    texture_bindings = []
+    for material_index in sorted({definition["materialId"] for definition in definitions}):
+        root_material = reference(collection_reader, collection["materials"][material_index])
+        texture_properties = root_material.read_typetree()["m_SavedProperties"]["m_TexEnvs"]
+        texture_bindings.append({"materialIndex": material_index,
+                                 "mainTexture": next(value for key, value in texture_properties if key == "_MainTex")})
     material_reader = reference(smoke_components["ParticleSystemRenderer"], renderer["m_Materials"][0])
     material = material_reader.read_typetree()
     shader = reference(material_reader, material["m_Shader"]).read_typetree()
@@ -76,6 +82,7 @@ def main():
                       "itemPathId": item_reader.path_id, "rootPathId": root.path_id,
                       "smokePathId": smoke.path_id, "particlePathId": smoke_components["ParticleSystem"].path_id,
                       "clip": clip["name"], "maxParticles": particle["InitialModule"]["maxNumParticles"],
+                      "rootTextureBindings": texture_bindings,
                       "simulationSpace": particle.get("moveWithTransform"),
                       "rendererMode": renderer.get("m_RenderMode"),
                       "checks": checks}, ensure_ascii=False, indent=2))

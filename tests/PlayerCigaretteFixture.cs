@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -11,6 +12,9 @@ namespace UnityEngine
     public class Object
     {
         internal bool destroyed;
+        internal float scheduledDestroy;
+        public static implicit operator bool(Object value) { return value != null; }
+        public static void Destroy(Object value, float delay) { value.scheduledDestroy = delay; }
         public static void Destroy(Object value)
         {
             value.destroyed = true;
@@ -45,6 +49,7 @@ namespace UnityEngine
         internal readonly List<Component> components = new List<Component>();
         public GameObject(string name) { this.name = name; }
         public void SetActive(bool active) { activeInHierarchy = active; }
+        public void SetLayerRecursively(int value) { layer = value; }
         public T AddComponent<T>() where T : Component, new()
         {
             T component = new T { gameObject = this };
@@ -68,6 +73,11 @@ namespace UnityEngine
         public float x, y, z;
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
     }
+    public struct Vector2
+    {
+        public float x, y;
+        public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
+    }
     public struct Quaternion
     {
         internal Vector3 value;
@@ -78,12 +88,58 @@ namespace UnityEngine
         public byte r, g, b, a;
         public Color32(byte red, byte green, byte blue, byte alpha) { r = red; g = green; b = blue; a = alpha; }
     }
-    public class Material { public string shader; }
+    public struct Color
+    {
+        public float r, g, b, a;
+        public Color(float red, float green, float blue, float alpha) { r = red; g = green; b = blue; a = alpha; }
+        public static Color black { get { return new Color(0f, 0f, 0f, 1f); } }
+        public static Color Lerp(Color a, Color b, float t)
+        { return new Color(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t); }
+    }
+    public static class Mathf
+    {
+        public static float Clamp01(float value) { return Math.Max(0f, Math.Min(1f, value)); }
+        public static float SmoothStep(float from, float to, float value)
+        { float fraction = Clamp01(value); return from + (to - from) * fraction * fraction * (3f - 2f * fraction); }
+    }
+    public class Texture : Object { public string name; }
+    public class Shader : Object
+    {
+        public string name;
+        public static implicit operator Shader(string name) { return new Shader { name = name }; }
+    }
+    public class Material : Object
+    {
+        public Shader shader;
+        public Texture mainTexture;
+        public Vector2 mainTextureScale = new Vector2(1f, 1f), mainTextureOffset;
+        public int renderQueue = 3000;
+        private Color overrideColor;
+        public Material() { }
+        public Material(Material basis) { CopyPropertiesFromMaterial(basis); }
+        public void CopyPropertiesFromMaterial(Material basis)
+        {
+            shader = basis.shader; mainTexture = basis.mainTexture; renderQueue = basis.renderQueue;
+            mainTextureScale = basis.mainTextureScale; mainTextureOffset = basis.mainTextureOffset;
+            overrideColor = basis.overrideColor;
+        }
+        public Color GetColor(string property) { return overrideColor; }
+        public void SetColor(string property, Color value) { overrideColor = value; }
+    }
     public class Renderer : Component
     {
         public bool enabled = true;
         public int sortingLayerID, sortingOrder;
         public Material sharedMaterial;
+        private bool ownsMaterial;
+        public Material material
+        {
+            get
+            {
+                if (!ownsMaterial) { sharedMaterial = new Material(sharedMaterial); ownsMaterial = true; }
+                return sharedMaterial;
+            }
+        }
     }
     public class ParticleSystemRenderer : Renderer
     {
@@ -125,11 +181,12 @@ namespace UnityEngine
         }
     }
     public static class Time { public static float unscaledTime; }
+    public static class LayerMask { public static int NameToLayer(string name) { return 12; } }
 }
 
 public class tk2dBaseSprite : Component
 {
-    public enum SpriteMaterialOverrideMode { NONE, OVERRIDE_MATERIAL_COMPLEX }
+    public enum SpriteMaterialOverrideMode { NONE, OVERRIDE_MATERIAL_SIMPLE, OVERRIDE_MATERIAL_COMPLEX }
 }
 public sealed class tk2dSprite : tk2dBaseSprite
 {
@@ -140,16 +197,20 @@ public sealed class tk2dSprite : tk2dBaseSprite
     public Vector3 scale = new Vector3(1f, 1f, 1f);
     public Color32 color = new Color32(255, 255, 255, 255);
     public SpriteMaterialOverrideMode OverrideMaterialMode;
+    public bool usesOverrideMaterial { set { OverrideMaterialMode = value ? SpriteMaterialOverrideMode.OVERRIDE_MATERIAL_SIMPLE : SpriteMaterialOverrideMode.NONE; } }
+    public Vector2 WorldCenter { get { return new Vector2(transform.position.x, transform.position.y); } }
     public Renderer renderer { get { return GetComponent<Renderer>(); } }
     public void SetSprite(tk2dSpriteCollectionData collection, int sprite)
     { Collection = collection; spriteId = sprite; renderer.sharedMaterial = collection.materialInsts[0]; }
     public void ForceRotationRebuild() { }
+    public void UpdateZDepth() { transform.position = new Vector3(transform.position.x, transform.position.y, transform.position.y - HeightOffGround); }
 }
 public sealed class tk2dSpriteCollectionData
 {
     public tk2dSpriteCollectionData inst { get { return this; } }
     public object[] spriteDefinitions = new object[500];
-    public Material[] materialInsts = { new Material { shader = "tk2d/CutoutVertexColorTintableTilted" } };
+    public Material[] materialInsts = { new Material { shader = "tk2d/CutoutVertexColorTintableTilted",
+        mainTexture = new Texture { name = "installed-cigarette-atlas--4685422255494667243" } } };
 }
 public sealed class tk2dSpriteAnimationFrame { public tk2dSpriteCollectionData spriteCollection; public int spriteId; }
 public sealed class tk2dSpriteAnimationClip { public string name; public tk2dSpriteAnimationFrame[] frames; }
@@ -190,11 +251,41 @@ public static class SpawnManager
         return true;
     }
 }
-public sealed class GameManager
+public sealed partial class GameManager
 {
     public static readonly GameManager Instance = new GameManager();
     public PlayerController PrimaryPlayer;
-    public bool IsLoadingLevel;
+    public bool IsLoadingLevel, IsFoyer;
+    public readonly CigaretteDungeonBoundary Dungeon = new CigaretteDungeonBoundary();
+}
+public sealed class CigaretteDungeonBoundary
+{
+    public bool IsEndTimes;
+    public readonly CigaretteTileBoundary tileIndices = new CigaretteTileBoundary();
+}
+public sealed class CigaretteTileBoundary { public bool PitAtPositionIsWater(Vector2 position) { return false; } }
+public static class ShaderCache { public static Shader Acquire(string name) { return new Shader { name = name }; } }
+public static class BraveTime { public static float DeltaTime = 0.0625f; }
+public static class DepthLookupManager
+{
+    public enum GungeonSortingLayer { BACKGROUND }
+    public static void AssignRendererToSortingLayer(Renderer renderer, GungeonSortingLayer layer) { renderer.sortingLayerID = 17; }
+}
+public sealed class PitFallPoint { }
+public sealed class NPCCellKeyItem : Component { public bool IsBeingDestroyed; }
+public class CigaretteDebrisBoundary : Component { public tk2dSprite sprite { get { return GetComponent<tk2dSprite>(); } } }
+public partial class DebrisObject : CigaretteDebrisBoundary
+{
+    public Renderer m_renderer;
+    public bool isFalling, animatePitFall;
+    public Vector2 m_velocity;
+    public float additionalHeightBoost;
+    public readonly List<IEnumerator> routines = new List<IEnumerator>();
+    private void StartCoroutine(IEnumerator routine) { routines.Add(routine); }
+    private void StartAnimatedPitFall(PitFallPoint[] cells, Vector2 velocity) { throw new InvalidOperationException("Animated pitfall is outside this cigarette input."); }
+    private void MaybeRespawnIfImportant() { }
+    private IEnumerator HandleSplashDeath() { yield break; }
+    public void EnterActualPitfall() { FallIntoPit(); }
 }
 
 namespace EtgMultiplayer
@@ -210,13 +301,18 @@ namespace EtgMultiplayer
         private int hostFloorCounter = 2, myFloor = 2;
         private uint currentEnvelopeBinding, localBinding = 51;
         private readonly Dictionary<int, Peer> peers = new Dictionary<int, Peer>();
-        private readonly Dictionary<int, Peer> owners = new Dictionary<int, Peer>();
+        private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        private readonly Dictionary<int, int> playerItemPoofSeen = new Dictionary<int, int>(), kickableKickAudioSeen = new Dictionary<int, int>();
+        private readonly Queue<int> playerItemPoofQueue = new Queue<int>(), kickableKickAudioQueue = new Queue<int>();
+        private long playerItemPoofSendNotConnected, kickableKickAudioSendNotConnected;
+        private sealed class KickablePending { internal int count; }
+        private KickablePending kickableKickAudioPending;
         private readonly List<byte[]> sent = new List<byte[]>();
         private readonly List<PeerHandle> targets = new List<PeerHandle>();
         private readonly Guid session = Guid.Parse("12345678-1234-1234-1234-123456789012");
         private PeerHandle manualPeer;
         private bool LocalVitalsReady() { return sessionStarted; }
-        private Peer PlayerShotPeer(int slot) { Peer owner; return owners.TryGetValue(slot, out owner) ? owner : null; }
+        private Peer PlayerShotPeer(int slot) { Peer owner; return remotePlayers.TryGetValue(slot, out owner) ? owner : null; }
         private void SendWorldPacket(byte[] packet, PeerHandle target)
         { sent.Add(EnvelopeCodec.Write(packet, WireProtocol.ScopeFloor, (ushort)myFloor, 1, session, localBinding)); targets.Add(target); }
         private bool BroadcastWorldPacket(byte[] packet) { SendWorldPacket(packet, new PeerHandle()); return true; }
@@ -276,21 +372,23 @@ namespace EtgMultiplayer
             sender.sent.Clear(); sender.targets.Clear();
         }
 
-        private static PlayerCigaretteVisual View(EtgMultiplayerPlugin plugin, uint instance)
-        { CigaretteView view; return plugin.cigaretteViews.TryGetValue(((ulong)1 << 32) | instance, out view) ? view.Visual : null; }
+        private static PlayerCigaretteVisual View(EtgMultiplayerPlugin plugin, uint instance, int slot = 1)
+        { CigaretteView view; return plugin.cigaretteViews.TryGetValue(((ulong)slot << 32) | instance, out view) ? view.Visual : null; }
 
         private static void Sample(EtgMultiplayerPlugin sender, EtgMultiplayerPlugin observer)
         { Time.unscaledTime += 1f; sender.TickPlayerCigarette(); Deliver(sender, observer, true); }
 
-        private static int Run(string mode, string gameRoot, string productPath)
+        private static int Run(string mode, string gameRoot, string productPath, string selectedCase)
         {
             CheckNativeIl(gameRoot, productPath, mode);
             Time.unscaledTime = 0f;
             var sender = new EtgMultiplayerPlugin { IsClient = true, mySlot = 1 };
             var observer = new EtgMultiplayerPlugin();
-            observer.owners[1] = new Peer { assignedSlot = 1, originBinding = 51 };
+            observer.remotePlayers[1] = new Peer { assignedSlot = 1, originBinding = 51 };
             GameManager.Instance.PrimaryPlayer = new GameObject("owner").AddComponent<PlayerController>();
             var collection = new tk2dSpriteCollectionData();
+            if (selectedCase == "Pitfall") { CheckActualPitfall(collection); return Summary(); }
+            if (selectedCase == "Disconnect") { CheckBatchDisconnect(collection); return Summary(); }
             GameObject first = Source(61, collection);
             GameObject second = Source(3, collection);
             var item = new SpawnObjectPlayerItem { objectToSpawn = Source(0, collection), spawnedPlayerObject = first };
@@ -315,7 +413,7 @@ namespace EtgMultiplayer
             Check(visual.Root.GetComponent<tk2dSpriteAnimator>() == null && visual.Root.GetComponent<CigaretteItem>() == null
                 && visual.Smoke.gameObject.components.Count == 2, "observer constructs visual components without native cigarette or debris controllers");
             Check(visual.Smoke.paused && !visual.Smoke.emission.enabled && !visual.Smoke.main.playOnAwake
-                && visual.Smoke.GetComponent<ParticleSystemRenderer>().sharedMaterial.shader == "Sprites/Default", "paused particle presentation uses actual smoke material without local emission");
+                && visual.Smoke.GetComponent<ParticleSystemRenderer>().sharedMaterial.shader.name == "Sprites/Default", "paused particle presentation uses actual smoke material without local emission");
             Check(visual.Smoke.particles[60].randomSeed == 160 && Math.Abs(visual.Smoke.particles[60].position.x - 1.2f) < 0.00001f
                 && visual.Smoke.particles[60].startColor.a == 41 && visual.Smoke.particles[60].startSize == 0.06f
                 && visual.Smoke.particles[60].remainingLifetime == 0.75f, "actual per-particle pose evaluated alpha size seed and life survive transport");
@@ -391,7 +489,130 @@ namespace EtgMultiplayer
             sender.TickPlayerCigarette(); observer.TickPlayerCigarette();
             Check(sender.cigaretteSources.Count == 0 && observer.cigaretteViews.Count == 0, "normal floor teardown clears sources and partial assemblies");
             GameManager.Instance.IsLoadingLevel = false;
+            CheckActualPitfall(collection);
+            CheckBatchDisconnect(collection);
             return Summary();
+        }
+
+        private static void CheckActualPitfall(tk2dSpriteCollectionData collection)
+        {
+            Time.unscaledTime += 1f;
+            var sender = new EtgMultiplayerPlugin { IsClient = true, mySlot = 1 };
+            var observer = new EtgMultiplayerPlugin();
+            observer.remotePlayers[1] = new Peer { assignedSlot = 1, originBinding = 51 };
+            GameObject source = Source(3, collection);
+            var item = new SpawnObjectPlayerItem { objectToSpawn = Source(0, collection), spawnedPlayerObject = source };
+            PickupObjectDatabase.item = item;
+            Instance = sender;
+            PlayerCigaretteSpawnPostfix(item, GameManager.Instance.PrimaryPlayer);
+            Sample(sender, observer);
+            PlayerCigaretteVisual visual = View(observer, 1);
+            Material basis = collection.materialInsts[0];
+            DebrisObject debris = source.AddComponent<DebrisObject>();
+            debris.m_renderer = source.GetComponent<tk2dSprite>().renderer;
+            debris.EnterActualPitfall();
+            Check(debris.isFalling && !ReferenceEquals(debris.m_renderer.sharedMaterial, basis)
+                && Array.IndexOf(collection.materialInsts, debris.m_renderer.sharedMaterial) == -1,
+                "actual extracted FallIntoPit creates the missing collection material instance");
+            Check(debris.m_renderer.sharedMaterial.shader.name == PlayerCigaretteWire.PitfallShader
+                && debris.m_renderer.sharedMaterial.renderQueue == 2450 && source.scheduledDestroy > 0f,
+                "actual native pitfall assigns shader queue and its own delayed destruction");
+            Check(debris.routines.Count == 1 && debris.routines[0].MoveNext(), "actual override fade coroutine provides first sampled color");
+            Material actual = debris.m_renderer.sharedMaterial;
+            float firstAlpha = actual.GetColor("_OverrideColor").a;
+            ParticleSystem smoke = source.GetComponent<CigaretteItem>().smokeSystem.GetComponent<ParticleSystem>();
+            smoke.particles[0].randomSeed = 901;
+            smoke.evaluatedColor = new Color32(160, 159, 158, 33);
+            Sample(sender, observer);
+            Check(visual.Root != null && visual.Root.renderer.sharedMaterial.shader.name == PlayerCigaretteWire.PitfallShader
+                && visual.Root.renderer.sharedMaterial.renderQueue == 2450,
+                "actual pitfall shader and queue survive source wire and root presentation");
+            Check(visual.Root.renderer.sharedMaterial.GetColor("_OverrideColor").a == firstAlpha
+                && firstAlpha > 0.5f && firstAlpha < 1f,
+                "actual override color is sampled without replacing its alpha by a fixed clock");
+            Check(ReferenceEquals(visual.Root.renderer.sharedMaterial.mainTexture, actual.mainTexture)
+                && visual.Root.renderer.sharedMaterial.mainTextureScale.x == actual.mainTextureScale.x
+                && visual.Root.renderer.sharedMaterial.mainTextureOffset.y == actual.mainTextureOffset.y,
+                "actual pitfall preserves original texture binding scale and offset");
+            Check(visual.Smoke.particles[0].randomSeed == 901 && visual.Smoke.particles[0].startColor.a == 33,
+                "actual pitfall frame advances independent smoke");
+            debris.routines[0].MoveNext();
+            smoke.particles[0].randomSeed = 902;
+            Sample(sender, observer);
+            Check(visual.Root.renderer.sharedMaterial.GetColor("_OverrideColor").a == actual.GetColor("_OverrideColor").a
+                && actual.GetColor("_OverrideColor").a > firstAlpha && visual.Smoke.particles[0].randomSeed == 902,
+                "actual native fade advances with independent smoke across later snapshots");
+            collection.materialInsts = new[] { new Material { shader = basis.shader, mainTexture = new Texture { name = "distinct-atlas-binding-variant" } }, basis };
+            actual.mainTextureScale = new Vector2(0.5f, 0.75f);
+            actual.mainTextureOffset = new Vector2(0.125f, 0.25f);
+            PlayerCigaretteWire.Frame captured = sender.CapturePlayerCigarette(sender.cigaretteSources[0]);
+            Sample(sender, observer);
+            Check(captured.Material == 1 && ReferenceEquals(visual.Root.renderer.sharedMaterial.mainTexture, basis.mainTexture)
+                && visual.Root.renderer.sharedMaterial.mainTextureOffset.x == 0.125f,
+                "instanced pitfall uses its actual atlas binding instead of material zero");
+            Check(basis.shader.name == "tk2d/CutoutVertexColorTintableTilted" && basis.renderQueue == 3000
+                && basis.GetColor("_OverrideColor").a == 0f, "root instance does not mutate installed collection material");
+            captured = sender.CapturePlayerCigarette(sender.cigaretteSources[0]);
+            captured.Material = ushort.MaxValue;
+            captured.Particles[0].Seed = 999;
+            observer.currentEnvelopeBinding = 51;
+            foreach (byte[] packet in PlayerCigaretteWire.Encode(captured, ProtocolRevision, false)) observer.ReceivePlayerCigarette(packet);
+            Check(visual.Smoke.particles[0].randomSeed == 999, "rejected root resource still consumes independent smoke");
+            Check(observer.cigaretteViews[((ulong)1 << 32) | 1].Applied == captured.Sequence,
+                "partial root presentation cannot leave the complete frame sequence unapplied");
+            UnityEngine.Object.Destroy(source);
+            Sample(sender, observer);
+            Check(visual.Root == null && visual.Smoke != null, "actual pitfall root end does not retire detached smoke");
+            observer.ClearPlayerCigarette(); sender.ClearPlayerCigarette();
+        }
+
+        private static void CheckBatchDisconnect(tk2dSpriteCollectionData collection)
+        {
+            var host = new EtgMultiplayerPlugin();
+            var client = new EtgMultiplayerPlugin { IsClient = true, mySlot = 1, localBinding = 82 };
+            client.remotePlayers[0] = new Peer { assignedSlot = 0, originBinding = 51 };
+            client.remotePlayers[2] = new Peer { assignedSlot = 2, originBinding = 72 };
+            GameObject hostSource = Source(3, collection);
+            var item = new SpawnObjectPlayerItem { objectToSpawn = Source(0, collection), spawnedPlayerObject = hostSource };
+            PickupObjectDatabase.item = item;
+            Instance = host;
+            PlayerCigaretteSpawnPostfix(item, GameManager.Instance.PrimaryPlayer);
+            Sample(host, client);
+            PlayerCigaretteVisual oldHostView = View(client, 1, 0);
+            PlayerCigaretteWire.Frame teammate = host.CapturePlayerCigarette(host.cigaretteSources[0]);
+            teammate.Slot = 2; teammate.Instance = 52;
+            client.currentEnvelopeBinding = 72;
+            foreach (byte[] packet in PlayerCigaretteWire.Encode(teammate, ProtocolRevision, true)) client.ReceivePlayerCigarette(packet);
+            GameObject localSource = Source(2, collection);
+            item.spawnedPlayerObject = localSource;
+            Instance = client;
+            PlayerCigaretteSpawnPostfix(item, GameManager.Instance.PrimaryPlayer);
+            ParticleSystem hostSmoke = hostSource.GetComponent<CigaretteItem>().smokeSystem.GetComponent<ParticleSystem>();
+            SpawnManager.Despawn(hostSmoke.gameObject);
+            UnityEngine.Object.Destroy(hostSource);
+            Time.unscaledTime += 1f; host.TickPlayerCigarette();
+            Check(host.cigaretteSources.Count == 0 && host.sent.Count != 0 && oldHostView.Smoke != null,
+                "disconnect input loses the final terminal after the actual source leaves its table");
+            host.sent.Clear();
+            client.playerItemPoofSeen[0] = 1; client.kickableKickAudioSeen[2] = 1;
+            client.playerItemPoofQueue.Enqueue(1); client.kickableKickAudioQueue.Enqueue(1);
+            client.kickableKickAudioPending = new KickablePending { count = 2 };
+            client.ClearRemotePlayers();
+            Check(client.remotePlayers.Count == 0 && client.cigaretteViews.Count == 0
+                && oldHostView.Root == null && oldHostView.Smoke == null,
+                "actual batch disconnect clears retired remote views");
+            Check(client.cigaretteSources.Count == 1 && ReferenceEquals(client.cigaretteSources[0].Root, localSource)
+                && client.cigaretteSources[0].Smoke != null && localSource.activeInHierarchy,
+                "actual batch disconnect preserves local cigarette source and native objects");
+            Check(client.playerItemPoofSeen.Count == 0 && client.kickableKickAudioSeen.Count == 0
+                && client.playerItemPoofQueue.Count == 0 && client.kickableKickAudioQueue.Count == 0
+                && client.playerItemPoofSendNotConnected == 1 && client.kickableKickAudioSendNotConnected == 3
+                && client.kickableKickAudioPending == null, "actual batch disconnect preserves existing queue cleanup behavior");
+            client.remotePlayers[0] = new Peer { assignedSlot = 0, originBinding = 99 };
+            Time.unscaledTime += 1f; client.TickPlayerCigarette();
+            Check(client.sessionStarted && client.cigaretteViews.Count == 0 && host.cigaretteSources.Count == 0,
+                "recovery without a surviving old source cannot leave paused remote particles");
+            client.ClearPlayerCigarette();
         }
 
         private static void CheckWireAndRelay(EtgMultiplayerPlugin sender, EtgMultiplayerPlugin observer,
@@ -423,10 +644,10 @@ namespace EtgMultiplayer
             assembly = new PlayerCigaretteWire.Assembly();
             for (int index = fragmented.Length - 1; index > 0; index--) Check(assembly.Add(fragmented[index]) == null, "incomplete particle frame never partially draws");
             Check(assembly.Add(fragmented[0]).Particles.Length == 1000, "out of order full particle frame reconstructs all particles");
-            observer.peers[1] = observer.owners[1];
+            observer.peers[1] = observer.remotePlayers[1];
             observer.peers[2] = new Peer { assignedSlot = 2, originBinding = 72 };
             observer.currentEnvelopeBinding = 51;
-            observer.HandlePlayerCigaretteUplink(valid, observer.owners[1]);
+            observer.HandlePlayerCigaretteUplink(valid, observer.remotePlayers[1]);
             Check(observer.sent.Count == 1, "host relay forwards only to other connected player");
             if (observer.sent.Count != 0) Inner(observer.sent[0]);
             observer.sent.Clear(); observer.targets.Clear();
@@ -464,6 +685,11 @@ namespace EtgMultiplayer
                 Check(Calls(ground, "BraveUtility", "EnableEmission") && Calls(ground, "tk2dSpriteAnimator", "Stop")
                     && ground.Body.Instructions.Any(instruction => instruction.Operand is FieldReference
                         && ((FieldReference)instruction.Operand).Name == "DestroyOnGrounded"), "shipping landing disables emission stops animation and conditions root destroy");
+                MethodDefinition fall = native.Types.Single(type => type.Name == "DebrisObject").Methods.Single(method => method.Name == "FallIntoPit");
+                Check(Calls(fall, "Renderer", "get_material") && Calls(fall, "Material", "set_renderQueue")
+                    && Calls(fall, "Material", "set_shader") && Calls(fall, "DebrisObject", "FadeToOverrideColor")
+                    && fall.Body.Instructions.Any(instruction => Equals(instruction.Operand, PlayerCigaretteWire.PitfallShader)),
+                    "shipping FallIntoPit metadata confirms instanced material queue shader and fade input");
                 TypeDefinition killer = native.Types.Single(type => type.Name == "ParticleKiller");
                 MethodDefinition update = killer.Methods.Single(method => method.Name == "Update");
                 Check(Calls(killer.Methods.Single(method => method.Name == "ForceInit"), "Transform", "set_parent")
@@ -482,6 +708,12 @@ namespace EtgMultiplayer
                     return;
                 }
                 MethodDefinition postfix = plugin.Methods.Single(method => method.Name == "PlayerCigaretteSpawnPostfix");
+                MethodDefinition drop = plugin.Methods.Single(method => method.Name == "DropConnection");
+                MethodDefinition bulk = plugin.Methods.Single(method => method.Name == "ClearRemotePlayers");
+                Check(Calls(drop, "EtgMultiplayerPlugin", "ClearRemotePlayers") && Calls(drop, "EtgMultiplayerPlugin", "ClearGhosts")
+                    && Calls(bulk, "EtgMultiplayerPlugin", "ClearPlayerCigaretteSlot")
+                    && !Calls(bulk, "EtgMultiplayerPlugin", "ClearPlayerCigarette"),
+                    "actual DropConnection bulk path reaches slot-only cigarette cleanup");
                 Check(postfix.Parameters.Select(parameter => parameter.ParameterType.Name).SequenceEqual(new[] { "SpawnObjectPlayerItem", "PlayerController" }),
                     "compiled postfix uses real item and player types");
                 MethodDefinition install = plugin.Methods.Single(method => method.Name == "InstallPlayerCigaretteHooks");
@@ -517,7 +749,7 @@ namespace EtgMultiplayer
 
         public static int Main(string[] arguments)
         {
-            try { return Run(arguments[0], arguments[1], arguments[2]); }
+            try { return Run(arguments[0], arguments[1], arguments[2], arguments[3]); }
             catch (Exception error) { Console.WriteLine(error); return 2; }
         }
     }
