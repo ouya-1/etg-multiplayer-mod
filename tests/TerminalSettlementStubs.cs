@@ -232,6 +232,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         static partial void OnPastSceneObstacleReinitialized(object obstacle);
+        private void ApplyClientCoopPastDuelSettlement() { }
         public static EtgMultiplayerPlugin Instance;
         private const int MaxPeers = 3, PacketSize = 24;
         private const uint Magic = WireProtocol.Magic;

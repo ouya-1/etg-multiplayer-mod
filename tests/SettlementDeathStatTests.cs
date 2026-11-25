@@ -31,6 +31,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private void ApplyClientCoopPastDuelSettlement() { }
         private const int MaxPeers = 3;
         private const uint Magic = 0x4554474d;
         private const byte ProtocolRevision = 255;
