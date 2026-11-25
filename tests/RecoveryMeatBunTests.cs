@@ -239,10 +239,10 @@ namespace EtgMultiplayer
             return new List<NpcWinchesterGame>();
         }
 #if !VITALS_RECOVERY_CONTAINERS
-        private static void WriteCrestRecovery(BinaryWriter writer, CrestRecoverySnapshot value) { throw Outside(); }
+        private static void WriteCrestRecovery(BinaryWriter writer, CrestRecoverySnapshot value) { WriteAbsent(writer, value); }
         private static CrestRecoverySnapshot ReadCrestRecovery(BinaryReader reader)
         {
-            if (reader.BaseStream.Position != reader.BaseStream.Length) throw Outside();
+            if (reader.BaseStream.Position < reader.BaseStream.Length) ReadAbsent(reader);
             return null;
         }
 #endif
