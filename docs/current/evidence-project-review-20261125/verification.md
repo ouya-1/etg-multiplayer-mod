@@ -2,6 +2,22 @@
 
 候选由 `b245760c` 隔离，最终以各修复 PR 为准。所有命令使用 PowerShell 7、禁 profile；输出为本轮独占 TEMP 子目录。下列是命令实际返回结果，不把静态检查、边界桩或源码数量计为功能完成率。反编译输入来自游戏根下 `multiplayer_mod/decompiled`，不纳入 Git。
 
+## 第十一轮当前证据（基线2a504029）
+
+实际修复PR1680：#1677/#1678/#1679/#662。实现、独立静态核验和命令执行分开；compat368/wire255，不实机、不部署、不发行，未用WINDOW。原失败、缺证与被拒清理不改写。
+
+同伴独立执行汇总：`%TEMP%/etgm-1677-worker-position-20261126-033354-0731883a4cff46ff9cde5990d72026de/batch-summary.json`。五入口均使用适配测试树与integration/src，编译/执行/入口均0：`test_companion_position.ps1`193/0、`test_companion_source_flip.ps1`147/0、`test_companion_lute_buff.ps1`50/0、`test_companion_orbital_lute.ps1`192/0、`audit4-enemy-companion-clock.ps1`28/0。orbital内嵌50项不重复计入专项192。全部scratch清理passed，报告与日志保留；Unity/资源构建/传输为明确边界。通用runner原independentExecution=false字段已移除，该属性由实际执行者报告说明，旧输出不改。
+
+同伴首独立构建`etgm-r11-1677-worker-fullbuild-20261126-031935-07bc4d574c0a47519e4a3ad62537b708`为600源、1错5警：BabyDragun消费sineMotion身份被误删。恢复实际SpecialID采集后，新输出`etgm-r11-1677-worker-rebuild-20261126-032201-a4631b0b092e4e75b79be6f70dad2cab`为600源0错48警，compiler/tool0、cleanup DELETED。该结果不代随后新增三产品的组合构建。
+
+首组合`abb8a8e0`独立报告：`%TEMP%/etgm-r11-final-worker-build-20261126-034415-ce1a119d2db741748a1a402beb0a7139/independent-verification.json`。完整607源/63PNG/18引用，0错48警；香烟197/0、Meduzi57/0、被动Meduzi IL6/0、存心50/0（旧36/26失败）、Hello30/0均compiler/tool0。opcode228/228可达、policy reasons0及20条selftest目标捕获；225政策行按既有规则排除外层0x0F与退休接收only0x04/05，不能把三条计数差说成新增缺登记。各专项scratch已清，组合DLL按要求暂留作后续必要输入。
+
+独立静核Carson确认存心shared namespace/ready/journal及真实drop链无新增阻断；Herschel报告`%TEMP%/etgm-r11-enemy-static-review-20261126-a1/review.md`确认C7共享接线无阻断，但退回香烟正常落坑材质及批量断连清理。被动实际DebrisObject.FallIntoPit IL明确实例化材质、切Brave/DebrisPitfallShader、_OverrideColor渐黑、延迟Destroy；当前Material65535使整帧拒收。批量ClearRemotePlayers未逐槽清view，源已退表后无法自愈。首197/0和607源编译没有覆盖这些缺陷，不作为最终接受证据；修复与新增反例继续在同PR。
+
+作者结果、原失败及实际输入见`tests/review_heart_storage_transaction_20261126.md`、`tests/MeduziCorpseReview.md`、`tests/PlayerCigaretteSources.md`。香烟过期build-a/b/c三DLL删除被自动策略拒绝，保`etgm-r11-cigarette-build-20261126-d/cleanup.json`，未改用其它入口。旧清理BLOCKED均不触碰。
+
+## 第一轮
+
 | 范围 | 入口与结果 | 判定边界 |
 |---|---|---|
 | #1549 Goop | `test_goop_tail_retry.ps1` 当前58/0；审查基线36/2，命中两项必须重试反例；旧#851负控保留 | 请求调度与传输桩，未验真实丢包和几何重放；#860旧48/3失败不变 |
