@@ -30,7 +30,6 @@ if($LASTEXITCODE -ne 0){throw 'Test compilation failed'}
 $output=(& $exe 2>&1|Out-String);$result=$LASTEXITCODE
 [IO.File]::WriteAllText((Join-Path $run 'result.log'),$output)
 Write-Output $output
-Get-ChildItem $run -File|Get-FileHash|ConvertTo-Json|Set-Content (Join-Path $run 'manifest.json')
 Write-Output "SETTLEMENT-STYLE-EVIDENCE $run"
 if($ExpectRegression){if($result -ne 1 -or !$output.Contains('FAIL first settlement style initialization')){throw 'Expected original NRE not reproduced'}}
 elseif($result -ne 0){throw 'Settlement style regression failed'}
