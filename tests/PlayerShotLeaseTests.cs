@@ -297,6 +297,12 @@ namespace EtgMultiplayer
         private void ViewportGateRejected(string gate, string detail) { }
         // Body presentation retirement is outside this shot/identity fixture.
         private void ReleasePresentation(int slot) { }
+        private void ClearPlayerCigaretteSlot(int slot) { }
+        private void ClearPlayerDownwellAfterImageSlot(int slot) { }
+        private void ClearPlayerBurnBurstSlot(int slot) { }
+        private void ClearPlayerCosmicSlot(int slot) { }
+        private void ClearPlayerBattleStandardSlot(int slot) { }
+        private void ClearCompanionPetSlot(int slot) { }
 #if !IDENTITY_ANNOUNCEMENT_PROBE
         private void RetireRemoteIdentity(int slot, Peer expected) { }
         private bool RemoteIdentityAdmitted(int slot, uint binding, Peer player)
