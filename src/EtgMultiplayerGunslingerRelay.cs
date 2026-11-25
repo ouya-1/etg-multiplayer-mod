@@ -57,7 +57,6 @@ namespace EtgMultiplayer
             gunslingerRelayPending = false;
             ReleaseRecoveryProtection();
             ClearEnemies();
-            ResetRoomCapacityState();
             ResetNpcContributions();
             StartSession(true);
             nextFloorRestartsRun = true;

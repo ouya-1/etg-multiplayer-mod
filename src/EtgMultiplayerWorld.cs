@@ -170,14 +170,7 @@ namespace EtgMultiplayer
         private long terminalReserveRefusals;
         private long missingOwnerDescriptorDrops;
         private long enemyRecoveryIdsSent;
-        // Tombstones that had to leave the fixed-size dictionary are remembered
-        // by a bounded Bloom filter instead of being silently forgotten: the
-        // plan (6.4) forbids resurrecting a removed entity, and the review
-        // (P1-08) found that evicting the oldest tombstone reopened exactly
-        // that path.  A filter hit without a dictionary hit is counted so the
-        // (rare) false positive is visible rather than silent.
-        private readonly TombstoneBloomFilter evictedEnemyTombstones =
-            TombstoneBloomFilter.ForTombstones(MaxEnemyTombstones);
+        private int evictedEnemyTombstoneCount;
         // F5: the authoritative dead-id memory is exact, not probabilistic.
         // Every buried id lands here and never leaves before the floor does,
         // so a >600s tombstone expiry only drops the timestamp, not the fact.
@@ -208,9 +201,6 @@ namespace EtgMultiplayer
         private bool IsEnemyTombstoned(int id)
         {
             if (removedEnemyIds.ContainsKey(id)) return true;
-            // The Bloom filter is no longer an authority (its 7 false
-            // positives on the plan's stress shape could bury a live enemy);
-            // it is kept for the eviction diagnostics only.
             return exactDeadEnemyIds.Contains(id);
         }
         private void BuryEnemyId(int id)
@@ -223,7 +213,7 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<int, float> pair in removedEnemyIds)
                 if (pair.Value < oldestAt) { oldestAt = pair.Value; oldest = pair.Key; }
             removedEnemyIds.Remove(oldest);
-            evictedEnemyTombstones.Add(oldest);
+            evictedEnemyTombstoneCount++;
             enemyTombstoneEvictions++;
         }
         // Expiry is the normal path; the caps are a backstop so a hostile or broken
@@ -287,7 +277,7 @@ namespace EtgMultiplayer
                     + " expiredPoses=" + enemyPoseExpiries + " rejectedPoses=" + enemyPoseRejects
                     + " evictedSpawns=" + enemySpawnEvictions
                     + " evictedTombstones=" + enemyTombstoneEvictions
-                    + " evictedRemembered=" + evictedEnemyTombstones.Count
+                    + " evictedRemembered=" + evictedEnemyTombstoneCount
                     + " exactDead=" + exactDeadEnemyIds.Count
                     + " missingClears=" + enemyMissingClears);
             }

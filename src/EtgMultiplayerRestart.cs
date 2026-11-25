@@ -214,7 +214,6 @@ namespace EtgMultiplayer
                 ResetCombatSession();
                 ClearEnemies();
                 ResetFloorDescriptors();
-                ResetRoomCapacityState();
             }
             catch (Exception e) { LogBoth("Foyer restart teardown failed: " + e); }
             RetireFoyerRecovery();

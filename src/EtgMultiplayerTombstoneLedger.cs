@@ -6,8 +6,7 @@ namespace EtgMultiplayer
     // the timestamped dictionary stays in this ledger, so "over 600 seconds
     // old" can never resurrect an enemy and no live id is ever rejected by a
     // probabilistic guess (the Bloom filter produced 7 such false rejections
-    // on the plan's stress shape).  The Bloom remains for the bounded-eviction
-    // diagnostics only; it no longer decides spawns.
+    // on the plan's stress shape).
     public sealed class TombstoneLedger
     {
         public const int IdSpace = 65536;

@@ -1501,18 +1501,6 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Target hooks failed: " + e); }
                 try { InstallNetworkRoomHooks(h); }
                 catch (Exception e) { LogBoth("Room hooks failed: " + e); }
-                // 2026-09-19（用户要求，实机报"同种子但两侧地图不同"）：**停用**房间容量偏置。
-                // 它是本 Mod 里唯一会改动地图生成的代码——通过 `GenericRoomTable.GetCompiledList`
-                // 的 postfix 改 `WeightedRoom.weight`，而该 postfix 只在 `sessionStarted` 为真时施加、
-                // 且在生成过程中惰性生效。实测两侧的下层时间点不同（主机在加载前置真、客户端在
-                // 收到描述符时置真），只要某一侧的生成器在偏置生效之前取了房间表，它就用原版权重
-                // 生成，于是"同种子、同场景、不同布局"（实机证据：两侧 `Elevator_Departure_Castle`
-                // 落点不同，主机 89.5/239.5 对队友 83.5/158.5）。在查清并修好时机之前，恢复成
-                // 原版生成是唯一能保证两端一致的形态。恢复方法：取消下面这行注释即可。
-                // try { InstallRoomCapacityHooks(h); }
-                // catch (Exception e) { LogBoth("Room capacity hooks failed: " + e); }
-                LogBoth("Room capacity bias DISABLED (vanilla room generation: the shared seed must "
-                    + "produce identical layouts on every end).");
                 try { InstallKeyOptionsHooks(h); }
                 catch (Exception e) { LogBoth("Key options hooks failed: " + e); }
                 try { InstallFloorHooks(h); }
@@ -5647,7 +5635,7 @@ namespace EtgMultiplayer
             // a new floor's ids start over, so keeping the filter would reject
             // legitimate new spawns.  F5: the exact dead-id ledger is floor
             // scoped the same way.
-            evictedEnemyTombstones.Clear();
+            evictedEnemyTombstoneCount = 0;
             exactDeadEnemyIds.Clear();
             silentRetiredEnemyIds.Clear();
             companionAdmissionGeneration++;
@@ -8526,7 +8514,6 @@ namespace EtgMultiplayer
             ResetNpcShopRecovery();
             ResetNpcWinchesterGames();
             ResetCombatSession();
-            ResetRoomCapacityState();
             ClearEnemies();
             ResetFloorDescriptors();
             ClearPeerState();
