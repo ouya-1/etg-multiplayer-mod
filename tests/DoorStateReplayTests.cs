@@ -308,6 +308,7 @@ namespace EtgMultiplayer
         }
         private static void MainTests()
         {
+            LockedSnapshotPendingRequestTests();
             EtgMultiplayerPlugin p = Fresh();
             p.targets[1] = new DoorModel(); p.sceneReady = false;
             p.Receive(1, 1, DoorLockWire.StateUnlocked, 0);
@@ -448,6 +449,68 @@ namespace EtgMultiplayer
             ValidateStateGateAndNoUnlockerRegressionTests();
             RatLockRefundTests();
             RatLockRejectRelockTests();
+        }
+
+        private static void LockedSnapshotPendingRequestTests()
+        {
+            foreach (byte doorClass in new byte[] { DoorLockWire.ClassDoorController, DoorLockWire.ClassInteractableLock })
+            {
+                foreach (bool deferred in new bool[] { false, true })
+                {
+                    EtgMultiplayerPlugin client = Fresh();
+                    client.targets[81] = new DoorModel { id = 81 };
+                    client.Request(81, DoorLockWire.WantKey, 401u, doorClass, DoorLockWire.LockModeNormal);
+                    client.sceneReady = !deferred;
+                    byte[] snapshot = DoorLockWire.BuildState(doorClass, DoorLockWire.StateLocked,
+                        81, 0u, 12f, 14f, DoorLockWire.NoUnlocker, DoorLockWire.LockModeNormal, 1);
+                    client.Receive(snapshot);
+                    client.sceneReady = true;
+                    if (deferred) client.Tick();
+                    Check(client.targets[81].locked && client.pendingDoorRequests.Count == 1
+                        && client.pendingDoorRequestsByTxn.ContainsKey(401u),
+                        "locked snapshot retains pending key request class=" + doorClass + " deferred=" + deferred);
+                    Check(GameManager.Instance.PrimaryPlayer.carriedConsumables.KeyBullets == 5
+                        && client.doorLockKeysCharged == 0,
+                        "locked snapshot does not charge before authorization class=" + doorClass + " deferred=" + deferred);
+                    client.Tick();
+                    Check(client.sends > 0 && client.pendingDoorRequests.Count == 1,
+                        "locked snapshot preserves key request retry class=" + doorClass + " deferred=" + deferred);
+                    byte[] granted = DoorLockWire.BuildState(doorClass, DoorLockWire.StateUnlocked,
+                        81, 401u, 12f, 14f, 1, DoorLockWire.LockModeNormal, 2);
+                    client.Receive(granted);
+                    Check(!client.targets[81].locked && client.pendingDoorRequests.Count == 0
+                        && !client.pendingDoorRequestsByTxn.ContainsKey(401u)
+                        && GameManager.Instance.PrimaryPlayer.carriedConsumables.KeyBullets == 4
+                        && client.doorLockKeysCharged == 1,
+                        "grant after locked snapshot charges opener exactly once class=" + doorClass + " deferred=" + deferred);
+                    client.Receive(granted);
+                    client.Receive(DoorLockWire.BuildState(doorClass, DoorLockWire.StateUnlocked,
+                        81, 0u, 12f, 14f, 1, DoorLockWire.LockModeNormal, 3));
+                    Check(GameManager.Instance.PrimaryPlayer.carriedConsumables.KeyBullets == 4
+                        && client.doorLockKeysCharged == 1,
+                        "duplicate grant and newer snapshot do not charge twice class=" + doorClass + " deferred=" + deferred);
+                }
+                EtgMultiplayerPlugin rejected = Fresh();
+                rejected.targets[82] = new DoorModel { id = 82 };
+                rejected.Request(82, DoorLockWire.WantKey, 402u, doorClass, DoorLockWire.LockModeNormal);
+                rejected.Receive(DoorLockWire.BuildState(doorClass, DoorLockWire.StateLocked,
+                    82, 402u, 12f, 14f, DoorLockWire.NoUnlocker, DoorLockWire.LockModeNormal, 1));
+                Check(rejected.targets[82].locked && rejected.pendingDoorRequests.Count == 0
+                    && !rejected.pendingDoorRequestsByTxn.ContainsKey(402u)
+                    && GameManager.Instance.PrimaryPlayer.carriedConsumables.KeyBullets == 5,
+                    "explicit locked reply still completes refusal class=" + doorClass);
+
+                EtgMultiplayerPlugin other = Fresh();
+                other.targets[83] = new DoorModel { id = 83 };
+                other.Request(83, DoorLockWire.WantKey, 403u, doorClass, DoorLockWire.LockModeNormal);
+                other.Receive(DoorLockWire.BuildState(doorClass, DoorLockWire.StateLocked,
+                    83, 0u, 12f, 14f, DoorLockWire.NoUnlocker, DoorLockWire.LockModeNormal, 1));
+                other.Receive(DoorLockWire.BuildState(doorClass, DoorLockWire.StateUnlocked,
+                    83, 404u, 12f, 14f, 2, DoorLockWire.LockModeNormal, 2));
+                Check(!other.targets[83].locked && other.pendingDoorRequests.Count == 0
+                    && GameManager.Instance.PrimaryPlayer.carriedConsumables.KeyBullets == 5,
+                    "other opener after locked snapshot cancels request without charging class=" + doorClass);
+            }
         }
 
         private static void RatLockWireAndReplayTests()

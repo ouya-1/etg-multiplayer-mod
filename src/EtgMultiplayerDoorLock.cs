@@ -839,7 +839,7 @@ namespace EtgMultiplayer
                 PendingDoorLockRequest request = TakePendingDoorRequest(id);
                 if (request != null && request.want == DoorLockWire.WantKey) paid = ChargeDoorKey(target);
             }
-            else
+            else if (state != DoorLockWire.StateLocked || txn != 0u)
             {
                 // 权威状态已到 ⇒ 这条门的未确认请求都作废（别人的解锁也是对本次交互的权威回答）。
                 // 鼠锁客机先付再发 WantUnlocked：他人广播常先于主机单播退款到达，记住本机事务以便退款包到达时核对。
