@@ -71,7 +71,7 @@ $carryNames = @('ChestCarryRecordLimit', 'ChestCarrySpawnsPerFrame', 'ChestCarry
     'chestCarryAnnounces', 'chestCarryDuplicates', 'chestCarryFailed', 'chestCarryLogLast', 'chestCarryLogSuppressed',
     'ChestCarryChestos', 'ChestCarrySetSpawning', 'ChestCarryMidGamePrefix', 'ChestCarryMidGamePostfix',
     'LocalHasDoubleTeleporters', 'HasLiveCarry', 'AnnounceChestCarry', 'RegisterHostLocalCarry',
-    'ProcessHostCarry', 'SpawnCarriedChest', 'ChestCarryFindCell', 'RemoveCachedChest',
+    'ProcessHostCarry', 'SendChestCarryAck', 'SpawnCarriedChest', 'ChestCarryFindCell', 'RemoveCachedChest',
     'MarkChestCarryOccupied', 'RememberHostCarryResolve', 'ChestCarryKey', 'ChestCarrryQualityName', 'ChestCarryLog')
 if ($carry.Contains('private void TakeOverChestCarry(')) { $carryNames += 'TakeOverChestCarry' }
 $product = 'using System; using System.IO; using System.Reflection; using System.Collections.Generic; using System.Runtime.CompilerServices; using UnityEngine; using Dungeonator; using HarmonyLib; using Pathfinding; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {'

@@ -164,6 +164,7 @@ namespace EtgMultiplayer
     public struct PeerHandle { }
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class Peer { public int assignedSlot; public PeerHandle handle; }
         public static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true;
         private bool IsClient;
@@ -171,7 +172,7 @@ namespace EtgMultiplayer
         private int myFloor = 5, hostFloorCounter = 5;
         private uint chestCarryRequestCounter;
         private const byte EnvironmentChest = 5;
-        private readonly Dictionary<int, object> peers = new Dictionary<int, object>();
+        private readonly Dictionary<int, Peer> peers = new Dictionary<int, Peer>();
         private readonly List<byte[]> sent = new List<byte[]>();
         private readonly PeerHandle manualPeer = new PeerHandle();
         private bool HasManualPeer { get { return true; } }
@@ -231,7 +232,13 @@ namespace EtgMultiplayer
 
         private void ProcessRegistered()
         {
-            foreach (HostChestCarry entry in hostChestCarries.Values) ProcessHostCarry(entry);
+            int budget = ChestCarrySpawnsPerFrame;
+            foreach (HostChestCarry entry in hostChestCarries.Values)
+            {
+                int used = ProcessHostCarry(entry, budget);
+                budget -= used;
+                if (budget == 0) break;
+            }
         }
 
         private static void TwoStageRecovery(bool client, int count)

@@ -42,7 +42,7 @@ def main():
         "EnvironmentState", "ComputeEnvironmentId", "PublishEnvironmentState", "BuildEnvironmentStatePacket", "HandleEnvironmentState",
         "TryReplayEnvironmentState", "EnvironmentReplayAllowed", "DeferEnvironmentReplay",
         "EnvironmentReplayEpisodeExhausted", "EnvironmentReplayEpisodeClear", "ClearPendingEnvironmentReplay",
-        "DrainEnvironmentReplays", "ChestOpenPrefix", "ChestOpenPostfix", "OpenChestForClient",
+        "DrainEnvironmentReplays", "ChestOpenPrefix", "ChestOpenPostfix", "ClearReplayChestLock", "OpenChestForClient",
         "TryReplayChestOpen", "EnvironmentRequestAnswersWithoutWork", "ReplyEnvironmentTerminalState",
         "ApplyEnvironmentRequest", "MajorBreakPrefix", "MajorBreakPostfix",
     )
@@ -110,7 +110,7 @@ def main():
         "floor_clear_calls_source_clear": "ClearChestCarrySources();" in member("ClearEnvironmentState"),
         "floor_clear_removes_environment_states": "environmentStates.Clear();" in member("ClearEnvironmentState"),
         "periodic_terminal_publication": "state.lastStatus == EnvironmentChestCarried" in member("TickEnvironment")
-        and "PublishEnvironmentState(state, state.lastStatus);" in member("TickEnvironment"),
+        and "PublishEnvironmentState(state, state.lastStatus, state.switchDirection);" in member("TickEnvironment"),
         "admission_uses_terminal_classification": "EnvironmentRequestAnswersWithoutWork(id, kind)" in member("HandleEnvironmentRequest"),
     }
     fixture = Path(__file__).with_name("ChestSourceRetirementTests.cs")
@@ -119,7 +119,7 @@ def main():
     command = [str(compiler), "-nologo", "-utf8output", "-langversion:5", "-target:exe",
                "-main:EtgMultiplayer.EtgMultiplayerPlugin", f"-out:{executable}", str(fixture), str(generated),
                str(carry_path), str(source_path)]
-    for name in ("ChestCarryWire", "TransactionLedger", "Protocol", "ReliableStream", "TorchWire"):
+    for name in ("ChestCarryWire", "TransactionLedger", "Protocol", "ReliableStream", "TorchWire", "TrapAndFuseRules"):
         command.append(str(source / f"EtgMultiplayer{name}.cs"))
     compiled = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace")
     print(compiled.stdout, end="")

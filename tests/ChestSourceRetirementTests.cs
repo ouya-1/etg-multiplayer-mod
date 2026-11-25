@@ -120,12 +120,14 @@ namespace Dungeonator
         public bool CanPlace = true;
         public IntVector2 Placement = new IntVector2(30, 40);
         public readonly Queue<bool> PlacementOutcomes = new Queue<bool>();
+        public int PlacementAttempts;
         public object GetNearestInteractable(Vector2 position, float range, PlayerController player) { Selections++; return Selected; }
         public void DeregisterInteractable(Chest chest) { Deregistered.Add(chest); }
         public bool IsRegistered(Chest chest) { return !Deregistered.Contains(chest); }
         public IntVector2? GetRandomAvailableCell(IntVector2 size, Pathfinding.CellTypes types,
             bool canPassOccupied, CellValidator cellValidator)
         {
+            PlacementAttempts++;
             bool available = PlacementOutcomes.Count > 0 ? PlacementOutcomes.Dequeue() : CanPlace;
             return available ? new IntVector2?(Placement) : null;
         }
@@ -177,6 +179,8 @@ public class Chest : Component
     public bool IsBroken;
     public bool IsTruthChest { get { return false; } }
     public bool IsGlitched { get { return m_isGlitchChest; } }
+    public ChestLockAnimator LockAnimator;
+    public string LockOpenAnim;
     public void StartCoroutine(object routine) { throw new NotSupportedException("Chest exchange is outside this fixture."); }
     public string overrideOpenAnimName, openAnimName = "open";
     public int Quality = 2, IconRemovals, OpenCalls;
@@ -269,9 +273,17 @@ public class MinorBreakable : Component
     public void Break() { IsBroken = true; }
 }
 public class BreakableObject : Component { public void Break() {} }
-public class BasicTrapController { public void Trigger() {} }
+public class BasicTrapController
+{
+    public enum TriggerMethod { Timer, Other }
+    public TriggerMethod triggerMethod;
+    public void Trigger() {}
+}
 public class HangingObjectController {}
 public class BreakableColumn {}
+public class ForgeCrushDoorController : Component { public void StartCoroutine(object routine) {} }
+public class MineCartSwitch : Component { public RoomHandler GetAbsoluteParentRoom() { return RoomHandler.Current; } }
+public class ChestLockAnimator { public void PlayAndDestroyObject(string animation) {} }
 
 namespace EtgMultiplayer
 {
@@ -305,9 +317,20 @@ namespace EtgMultiplayer
         public static object Read(byte[] packet) { throw new NotSupportedException("Rat trapdoor is outside this fixture."); }
     }
     public static class RatMazeWire { public const byte EnvironmentKind = 20; }
+    public static class RatBossRoomWire { public const byte EnvironmentKind = 21; }
 
     public partial class EtgMultiplayerPlugin
     {
+        private static readonly FieldInfo ChallengeTrapPhase = null;
+        private static readonly MethodInfo ChallengeTrapSetState = null;
+        private static readonly FieldInfo CrushDoorIsCrushingField = null;
+        private static readonly MethodInfo CrushDoorHandleCrushMethod = null;
+        private bool HandleRatBossRoomPacket(byte[] packet) { throw new NotSupportedException("Rat boss-room replay is outside the chest source fixture."); }
+        private bool TryReplayChestFuse(int id, Vector2 position, byte status) { throw new NotSupportedException("Chest fuse replay is outside the chest source fixture."); }
+        private static ForgeCrushDoorController FindCrushDoor(int id, Vector2 position) { return null; }
+        private static bool TryStartCrushDoor(ForgeCrushDoorController door) { throw new NotSupportedException("Crush-door replay is outside the chest source fixture."); }
+        private static MineCartSwitch FindMineCartSwitch(int id, Vector2 position) { return null; }
+        private static bool ApplyMineCartSwitchRoomState(MineCartSwitch sw, bool useAlternate) { throw new NotSupportedException("Mine-cart switch replay is outside the chest source fixture."); }
         private bool BossRewardChestSpawning(Chest chest) { return false; }
         private bool TryReplayBossRewardChestBirth(int id)
         {
@@ -767,6 +790,127 @@ namespace EtgMultiplayer
             Check(client.item.Cache.Count == 0 && client.pendingChestCarries.Count == 0,
                 "old and current ordinal completions both settle their original cache references");
         }
+
+        private static void RegisterRemoteCarry(EtgMultiplayerPlugin host, Peer peer, uint token,
+            int quality, byte pad = 0)
+        {
+            ChestCarryWire.Record record = new ChestCarryWire.Record { quality = (sbyte)quality, pad = pad };
+            host.UseScene();
+            host.HandleChestCarry(ChestCarryWire.BuildCarry(token, (byte)peer.assignedSlot,
+                new List<ChestCarryWire.Record> { record }), peer);
+        }
+
+        private static void TestCarryPlanBudgetAndFailureRetry()
+        {
+            Time.unscaledTime = 0;
+            CachedChestData.Spawned.Clear();
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin(0);
+            Peer peer = new Peer { assignedSlot = 1, handle = new PeerHandle(1), loadedFloor = 5 };
+            host.peers.Add(peer.handle, peer);
+            host.TickChestCarryPlan();
+            RegisterRemoteCarry(host, peer, 71, ChestCarryWire.QualityB, ChestCarryWire.PadDoubleTeleporters);
+            RegisterRemoteCarry(host, peer, 72, ChestCarryWire.QualityB);
+            RegisterRemoteCarry(host, peer, 73, ChestCarryWire.QualityB);
+            host.UseScene();
+            host.room.PlacementOutcomes.Enqueue(false);
+            host.room.PlacementOutcomes.Enqueue(true);
+            host.room.PlacementOutcomes.Enqueue(true);
+            Time.unscaledTime = 2;
+            host.TickChestCarryPlan();
+            HostChestCarry failed = host.hostChestCarries[ChestCarryKey(1, 71)];
+            Check(CachedChestData.Spawned.Count == 1 && host.chestCarryFailed == 1
+                && failed.records[0].quality == ChestCarryWire.QualityA && failed.lastAttemptedFloor[0] == 5,
+                "failed remote carry retains its upgrade while sharing the two-spawn frame budget");
+
+            int attemptsAfterFirstFrame = host.room.PlacementAttempts;
+            Time.unscaledTime += 0.016f;
+            host.TickChestCarryPlan();
+            Check(CachedChestData.Spawned.Count == 2 && host.room.PlacementAttempts == attemptsAfterFirstFrame + 1
+                && host.hostChestCarries.Count == 1 && failed.lastAttemptedFloor[0] == 5,
+                "next frame advances to another carry without retrying the failed chest on this floor");
+
+            host.hostFloorCounter = 6;
+            peer.loadedFloor = 6;
+            host.TickChestCarryPlan();
+            Time.unscaledTime = 4;
+            host.TickChestCarryPlan();
+            uint resultToken;
+            List<ChestCarryWire.RemoveRecord> resolved;
+            Check(CachedChestData.Spawned.Count == 3 && CachedChestData.Spawned[2].Quality == ChestCarryWire.QualityS
+                && host.hostChestCarries.Count == 0
+                && ChestCarryWire.ReadRemove(host.LastPacket(ChestCarryWire.MsgChestCarryRemove), out resultToken, out resolved)
+                && resolved.Count == 1 && resolved[0].ordinal == 0 && resolved[0].quality == ChestCarryWire.QualityS,
+                "remote failed cache upgrades cumulatively once per floor and publishes the final quality");
+        }
+
+        private static void TestLocalCarryQualitySurvivesFailedFloor()
+        {
+            Time.unscaledTime = 0;
+            CachedChestData.Spawned.Clear();
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin(0);
+            host.player.DoubleTeleporters = true;
+            CachedChestData cache = new CachedChestData(ChestCarryWire.Serialize(ChestCarryWire.QualityB, 0));
+            host.item.Cache.Add(cache);
+            host.hostFloorCounter = 6;
+            host.room.CanPlace = false;
+            host.UseScene();
+            ChestCarryFloorPrefix(host.item);
+            host.TickChestCarryPlan();
+            Time.unscaledTime = 2;
+            host.TickChestCarryPlan();
+            int attemptsAfterFailure = host.room.PlacementAttempts;
+            Check(host.item.Cache.Count == 1 && cache.Quality == ChestCarryWire.QualityA
+                && host.hostChestCarries.Count == 0 && host.chestCarryFailed == 1,
+                "failed local cache persists its native double-teleporter upgrade");
+            host.TickChestCarryPlan();
+            Check(host.room.PlacementAttempts == attemptsAfterFailure && cache.Quality == ChestCarryWire.QualityA,
+                "local failed cache waits for the next floor without another same-floor attempt");
+
+            host.hostFloorCounter = 7;
+            host.room.CanPlace = true;
+            host.UseScene();
+            ChestCarryFloorPrefix(host.item);
+            host.TickChestCarryPlan();
+            Time.unscaledTime = 4;
+            host.TickChestCarryPlan();
+            Check(CachedChestData.Spawned.Count == 1 && CachedChestData.Spawned[0].Quality == ChestCarryWire.QualityS
+                && host.item.Cache.Count == 0,
+                "local cache advances one more quality tier on the next floor before placement");
+        }
+
+        private static void TestRemoteFailedQualityAfterRetryWindow()
+        {
+            Time.unscaledTime = 0;
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin(1);
+            CachedChestData cache = new CachedChestData(ChestCarryWire.Serialize(ChestCarryWire.QualityB, 0));
+            client.item.Cache.Add(cache);
+            client.AnnounceChestCarry(client.item, new List<CachedChestData> { cache }, true);
+            byte[] request = client.LastPacket(ChestCarryWire.MsgChestCarry);
+            uint token = client.pendingChestCarryOrder[0];
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin(0);
+            Peer peer = new Peer { assignedSlot = 1, handle = new PeerHandle(1), loadedFloor = 4 };
+            host.peers.Add(peer.handle, peer);
+            host.HandleChestCarry(request, peer);
+            client.Receive(host.LastPacket(ChestCarryWire.MsgChestCarryAck));
+            Time.unscaledTime = 40f;
+            client.TickChestCarryAnnounces();
+            Check(client.pendingChestCarries.ContainsKey(token) && cache.Quality == ChestCarryWire.QualityB,
+                "remote pending cache survives the acknowledged retry window without a placement");
+            host.UseScene();
+            host.room.CanPlace = false;
+            host.TickChestCarryPlan();
+            peer.loadedFloor = 5;
+            Time.unscaledTime = 42f;
+            host.TickChestCarryPlan();
+            byte[] update = host.LastPacket(ChestCarryWire.MsgChestCarryAck);
+            client.Receive(update);
+            Check(cache.Quality == ChestCarryWire.QualityA
+                && client.pendingChestCarries[token].records[0].quality == ChestCarryWire.QualityA,
+                "failed upgrade proactively updates remote cached quality after retries expire");
+            CachedChestData saved = new CachedChestData(cache.Serialize());
+            Check(saved.Quality == ChestCarryWire.QualityA && client.item.Cache.Count == 1,
+                "remote saved cache retains failed upgrade without consuming the chest");
+        }
         private static void TestAuthoritativeCache(bool ackFirst)
         {
             Time.unscaledTime = 0;
@@ -917,6 +1061,9 @@ namespace EtgMultiplayer
             TestOwnerSlotsAndWire();
             TestMissedPlacementAcrossFloors();
             TestPartialResultsAcrossFloors();
+            TestCarryPlanBudgetAndFailureRetry();
+            TestLocalCarryQualitySurvivesFailedFloor();
+            TestRemoteFailedQualityAfterRetryWindow();
             TestAuthoritativeCache(false);
             TestAuthoritativeCache(true);
             TestLostAuthorityAcrossFloor(false);

@@ -107,6 +107,7 @@ namespace EtgMultiplayer
             public readonly List<ChestCarryWire.Record> records = new List<ChestCarryWire.Record>();
             public readonly List<CachedChestData> localData = new List<CachedChestData>();
             public readonly List<bool> resolved = new List<bool>();
+            public readonly List<int> lastAttemptedFloor = new List<int>();
         }
 
         private readonly Dictionary<uint, PendingChestCarry> pendingChestCarries =
@@ -741,6 +742,7 @@ namespace EtgMultiplayer
             {
                 entry.records.Add(records[i]);
                 entry.resolved.Add(false);
+                entry.lastAttemptedFloor.Add(entry.floorReceived);
                 if ((records[i].pad & ChestCarryWire.PadDoubleTeleporters) != 0) entry.doubleTeleporters = true;
                 entry.localData.Add(null);
             }
@@ -797,6 +799,7 @@ namespace EtgMultiplayer
                 entry.localItem = item;
                 entry.records.Add(record);
                 entry.resolved.Add(false);
+                entry.lastAttemptedFloor.Add(entry.floorReceived);
                 entry.localData.Add(chests[i]);
                 hostChestCarries[entry.key] = entry;
                 hostChestCarryOrder.Add(entry.key);
@@ -837,13 +840,18 @@ namespace EtgMultiplayer
                     continue;
                 }
                 if (hostFloorCounter <= entry.floorReceived) { i++; continue; }
-                int used = ProcessHostCarry(entry);
+                int used = ProcessHostCarry(entry, budget);
                 budget -= used;
                 if (CarryFullyDecided(entry))
                 {
                     hostChestCarries.Remove(key);
                     hostChestCarryOrder.RemoveAt(i);
                     RememberResolvedCarryToken(entry.token, entry.slot);
+                    if (budget <= 0)
+                    {
+                        passComplete = false;
+                        break;
+                    }
                     continue;
                 }
                 if (budget <= 0)
@@ -926,19 +934,23 @@ namespace EtgMultiplayer
         }
 
         // 返回本帧消耗的预算（尝试生成的条数）。
-        private int ProcessHostCarry(HostChestCarry entry)
+        private int ProcessHostCarry(HostChestCarry entry, int budget)
         {
             int used = 0;
+            bool failedQualityChanged = false;
             List<ChestCarryWire.RemoveRecord> placed = new List<ChestCarryWire.RemoveRecord>();
             for (int i = 0; i < entry.records.Count; i++)
             {
-                if (entry.resolved[i]) continue;
-                if (used >= ChestCarrySpawnsPerFrame) break;
+                if (entry.resolved[i] || entry.lastAttemptedFloor[i] >= hostFloorCounter) continue;
+                if (used >= budget) break;
                 used++;
+                entry.lastAttemptedFloor[i] = hostFloorCounter;
                 ChestCarryWire.Record decision;
                 IntVector2 cell;
                 bool toBossFoyer;
-                if (SpawnCarriedChest(entry.records[i], entry.doubleTeleporters, out decision, out cell, out toBossFoyer))
+                bool spawned = SpawnCarriedChest(entry.records[i], entry.doubleTeleporters,
+                    out decision, out cell, out toBossFoyer);
+                if (spawned)
                 {
                     entry.resolved[i] = true;
                     if (entry.localItem != null) RemoveCachedChest(entry.localItem, entry.localData[i]);
@@ -957,12 +969,17 @@ namespace EtgMultiplayer
                         + " quality=" + ChestCarrryQualityName(decision.quality) + " flags=" + decision.flags
                         + " upgraded=" + (decision.quality != entry.records[i].quality ? 1 : 0)
                         + " bossFoyer=" + (toBossFoyer ? 1 : 0) + " syn=" + (entry.doubleTeleporters ? 1 : 0));
+                    entry.records[i] = decision;
                     continue;
                 }
+                if (decision.quality != entry.records[i].quality) failedQualityChanged = true;
+                entry.records[i] = decision;
                 chestCarryFailed++;
                 if (entry.localItem != null)
                 {
                     // 主机自己的缓存：放回 `m_chestos`（下一次换层重新捕获 = 原生 failedList）。
+                    if (entry.localData[i] != null)
+                        entry.localData[i].Deserialize(ChestCarryWire.Serialize(decision.quality, decision.flags));
                     List<CachedChestData> chestos = ChestCarryChestos(entry.localItem);
                     if (chestos != null && entry.localData[i] != null && !chestos.Contains(entry.localData[i]))
                         chestos.Add(entry.localData[i]);
@@ -972,6 +989,16 @@ namespace EtgMultiplayer
                 // （原生 `failedList` 语义；客户端那边对应的缓存条目也仍然在它的 `m_chestos` 里）。
                 ChestCarryLog("spawn", "CHESTCARRY: placement failed token=" + entry.token + " ordinal=" + i
                     + " slot=" + entry.slot + " (kept for the next floor)");
+            }
+            if (failedQualityChanged && entry.localItem == null)
+            {
+                foreach (Peer peer in peers.Values)
+                {
+                    if (peer.assignedSlot != entry.slot) continue;
+                    SendChestCarryAck(peer.handle, entry.token, ChestCarryWire.AckDuplicate,
+                        ChestCarryWire.ReasonNone, entry.records);
+                    break;
+                }
             }
             if (placed.Count > 0)
             {
@@ -1011,6 +1038,7 @@ namespace EtgMultiplayer
                 if (foyer != null) room = foyer;
                 quality = ChestCarryWire.UpgradeCode(quality);
             }
+            decision.quality = (sbyte)quality;
             IntVector2? found = ChestCarryFindCell(room);
             if (!found.HasValue)
             {
@@ -1021,7 +1049,6 @@ namespace EtgMultiplayer
             }
             if (!found.HasValue) return false;
             cell = found.Value;
-            decision.quality = (sbyte)quality;
             try
             {
                 string serialized = ChestCarryWire.Serialize(quality, record.flags);
