@@ -9815,6 +9815,7 @@ namespace EtgMultiplayer
 
         private void OnDestroy()
         {
+            OwnedAudioEmitter.DestroyPools(playerImpactEmitters, kickableKickAudioEmitters);
             UnityEngine.SceneManagement.SceneManager.sceneLoaded -= RecoveryChallengeSceneLoaded;
             try { AllocRecorderFlush("destroy"); } catch (Exception e) { LogBoth("alloc recorder flush failed: " + e.Message); }
             Application.logMessageReceived -= CaptureNativeFloorError;

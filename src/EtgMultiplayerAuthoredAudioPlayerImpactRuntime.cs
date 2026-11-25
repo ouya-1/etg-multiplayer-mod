@@ -439,6 +439,7 @@ namespace EtgMultiplayer
                     UnityEngine.Object.Destroy(emitter);
                     return;
                 }
+                emitter.AddComponent<OwnedAudioEmitter>();
                 playerImpactEmitters[index] = emitter;
             }
             catch (Exception)

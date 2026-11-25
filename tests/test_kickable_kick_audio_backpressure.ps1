@@ -72,6 +72,7 @@ function Generate([string]$ref) {
         Protocol = $protocolSlice
         Stubs = $origin.Substring(0, $stubsEnd)
         Wire = (Read-Product 'EtgMultiplayerKickableKickAudioWire.cs' $ref)
+        Owner = (Read-Product 'EtgMultiplayerOwnedAudioEmitter.cs' '')
     }
 }
 
@@ -129,7 +130,7 @@ try {
         $ref = if ($label -eq 'original') { $OriginalRef } else { '' }
         $sources = Generate $ref
         $inputPaths = @()
-        foreach ($part in @('Fixture', 'Protocol', 'Stubs', 'Wire')) {
+        foreach ($part in @('Fixture', 'Protocol', 'Stubs', 'Wire', 'Owner')) {
             $path = Join-Path $run ($label + '-' + $part + '.cs')
             [IO.File]::WriteAllText($path, $sources.$part)
             $generated.Add($path); $inputPaths += $path

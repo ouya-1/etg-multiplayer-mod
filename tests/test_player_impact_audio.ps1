@@ -22,7 +22,8 @@ $sources = @()
 foreach ($name in @(
     'EtgMultiplayerAuthoredAudioPlayerImpactWire.cs',
     'EtgMultiplayerAuthoredAudioPlayerImpactCapture.cs',
-    'EtgMultiplayerAuthoredAudioPlayerImpactRuntime.cs')) {
+    'EtgMultiplayerAuthoredAudioPlayerImpactRuntime.cs',
+    'EtgMultiplayerOwnedAudioEmitter.cs')) {
     $source = Join-Path $SourceDirectory $name
     if (-not (Test-Path -LiteralPath $source)) { throw ('Missing product source: ' + $source) }
     Copy-Item -LiteralPath $source -Destination $inputs

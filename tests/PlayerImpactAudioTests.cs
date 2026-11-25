@@ -55,6 +55,10 @@ namespace UnityEngine
             components.Add(component);
             return component;
         }
+        public T AddComponent<T>() where T : Component
+        {
+            return AddComponent((T)Activator.CreateInstance(typeof(T), true));
+        }
         public Component GetComponent(Type type)
         {
             foreach (Component component in components)
@@ -93,6 +97,8 @@ public static class AkSoundEngine
         return 42u;
     }
     public static AKRESULT RegisterGameObj(UnityEngine.GameObject emitter) { return AKRESULT.AK_Success; }
+    public static bool IsInitialized() { return true; }
+    public static AKRESULT UnregisterGameObj(UnityEngine.GameObject emitter) { return AKRESULT.AK_Success; }
     public static AKRESULT SetObjectPosition(UnityEngine.GameObject emitter,
         float x, float y, float z, float fx, float fy, float fz, float ux, float uy, float uz)
     {
