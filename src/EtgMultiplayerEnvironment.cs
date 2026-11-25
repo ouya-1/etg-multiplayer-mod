@@ -765,7 +765,13 @@ namespace EtgMultiplayer
         private static readonly FieldInfo ChestExtantFuseField = AccessTools.Field(typeof(Chest), "extantFuse");
         private static readonly MethodInfo ChestTriggerCountdownMethod = AccessTools.Method(typeof(Chest), "TriggerCountdownTimer");
         private static readonly MethodInfo ChestExplodeInSadnessMethod = AccessTools.Method(typeof(Chest), "ExplodeInSadness");
+        private static readonly FieldInfo FlamePipeHasBurstField = AccessTools.Field(typeof(ForgeFlamePipeController), "m_hasBurst");
+        private static readonly MethodInfo FlamePipeHandleBurstMethod = AccessTools.Method(typeof(ForgeFlamePipeController), "HandleBurst");
+        private static readonly FieldInfo BrazierFlippedField = AccessTools.Field(typeof(BrazierController), "m_flipped");
+        private static readonly FieldInfo BrazierFlipTimeField = AccessTools.Field(typeof(BrazierController), "m_flipTime");
+        private static readonly FieldInfo BrazierCachedFlipVectorField = AccessTools.Field(typeof(BrazierController), "m_cachedFlipVector");
         private readonly Dictionary<int, float> mineCartSwitchRequestAt = new Dictionary<int, float>();
+        private readonly Dictionary<int, float> flamePipeRequestAt = new Dictionary<int, float>();
         private bool replayingChestFuse;
         private float environmentSnapshotTimer;
 
@@ -855,6 +861,45 @@ namespace EtgMultiplayer
                 harmony.Patch(mineCartSwitchCollision,
                     prefix: new HarmonyMethod(hooks.GetMethod("MineCartSwitchCollisionPrefix")),
                     postfix: new HarmonyMethod(hooks.GetMethod("MineCartSwitchCollisionPostfix")));
+
+            MethodInfo flamePipeCollision = AccessTools.Method(typeof(ForgeFlamePipeController), "HandleRigidbodyCollision",
+                new Type[] { typeof(CollisionData) });
+            if (flamePipeCollision != null)
+                harmony.Patch(flamePipeCollision,
+                    prefix: new HarmonyMethod(hooks.GetMethod("FlamePipeCollisionPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("FlamePipeCollisionPostfix")));
+            MethodInfo flamePipeBeam = AccessTools.Method(typeof(ForgeFlamePipeController), "HandleBeamCollision",
+                new Type[] { typeof(BeamController) });
+            if (flamePipeBeam != null)
+                harmony.Patch(flamePipeBeam,
+                    prefix: new HarmonyMethod(hooks.GetMethod("FlamePipeBeamPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("FlamePipeBeamPostfix")));
+
+            MethodInfo brazierInteract = AccessTools.Method(typeof(BrazierController), "Interact",
+                new Type[] { typeof(PlayerController) });
+            if (brazierInteract != null)
+                harmony.Patch(brazierInteract,
+                    prefix: new HarmonyMethod(hooks.GetMethod("BrazierInteractPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("BrazierInteractPostfix")));
+            MethodInfo brazierCollision = AccessTools.Method(typeof(BrazierController), "OnPlayerCollision",
+                new Type[] { typeof(PlayerController) });
+            if (brazierCollision != null)
+                harmony.Patch(brazierCollision,
+                    prefix: new HarmonyMethod(hooks.GetMethod("BrazierCollisionPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("BrazierCollisionPostfix")));
+
+            MethodInfo warpWingTrigger = AccessTools.Method(typeof(WarpWingPortalController), "HandleTriggerEntered",
+                new Type[] { typeof(SpeculativeRigidbody), typeof(SpeculativeRigidbody), typeof(CollisionData) });
+            if (warpWingTrigger != null)
+                harmony.Patch(warpWingTrigger, prefix: new HarmonyMethod(hooks.GetMethod("WarpWingTriggerPrefix")));
+            MethodInfo warpWingTeleport = AccessTools.Method(typeof(WarpWingPortalController), "DoTeleport",
+                new Type[] { typeof(PlayerController) });
+            if (warpWingTeleport != null)
+                harmony.Patch(warpWingTeleport, prefix: new HarmonyMethod(hooks.GetMethod("WarpWingTeleportPrefix")));
+            MethodInfo marineLavaTrigger = AccessTools.Method(typeof(BossFinalMarineLavaController), "OnTriggerCollision",
+                new Type[] { typeof(SpeculativeRigidbody), typeof(SpeculativeRigidbody), typeof(CollisionData) });
+            if (marineLavaTrigger != null)
+                harmony.Patch(marineLavaTrigger, prefix: new HarmonyMethod(hooks.GetMethod("MarineLavaTriggerPrefix")));
 
             MethodInfo crushTrigger = AccessTools.Method(typeof(ForgeCrushDoorController), "HandleTrigger");
             if (crushTrigger != null)
@@ -1143,6 +1188,154 @@ namespace EtgMultiplayer
             if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null
                 || !__instance.IsBroken || IsNpcPersonalReward(__instance)) return;
             plugin.PublishChestFuseState(__instance, EnvironmentChestFuseExploded);
+        }
+
+        public static bool FlamePipeCollisionPrefix(ForgeFlamePipeController __instance, CollisionData __0, out bool __state)
+        {
+            __state = __instance != null && FlamePipeHasBurstField != null && (bool)FlamePipeHasBurstField.GetValue(__instance);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null || __0 == null
+                || __0.OtherRigidbody == null || __0.OtherRigidbody.projectile == null) return true;
+            Projectile proj = __0.OtherRigidbody.projectile;
+            if (plugin.remoteProjectileIds.ContainsKey(proj)) return false;
+            if (plugin.IsClient)
+            {
+                if (!__state)
+                {
+                    PlayerController owner = proj.Owner as PlayerController;
+                    if (owner != null && !IsNetworkGhost(owner))
+                    {
+                        int key = __instance.GetInstanceID();
+                        float lastAt;
+                        float now = Time.unscaledTime;
+                        if (!plugin.flamePipeRequestAt.TryGetValue(key, out lastAt) || now - lastAt >= 0.25f)
+                        {
+                            plugin.flamePipeRequestAt[key] = now;
+                            plugin.SendEnvironmentTrapRequest(__instance);
+                        }
+                    }
+                }
+                return false;
+            }
+            return true;
+        }
+
+        public static void FlamePipeCollisionPostfix(ForgeFlamePipeController __instance, bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __state || __instance == null) return;
+            if (FlamePipeHasBurstField != null && (bool)FlamePipeHasBurstField.GetValue(__instance))
+                plugin.PublishFlamePipeBurst(__instance);
+        }
+
+        public static bool FlamePipeBeamPrefix(ForgeFlamePipeController __instance, BeamController __0, out bool __state)
+        {
+            __state = __instance != null && FlamePipeHasBurstField != null && (bool)FlamePipeHasBurstField.GetValue(__instance);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
+            PlayerController owner = __0 != null ? __0.Owner as PlayerController : null;
+            if (owner != null && IsNetworkGhost(owner)) return false;
+            if (plugin.IsClient)
+            {
+                if (!__state && owner != null)
+                {
+                    int key = __instance.GetInstanceID();
+                    float lastAt;
+                    float now = Time.unscaledTime;
+                    if (!plugin.flamePipeRequestAt.TryGetValue(key, out lastAt) || now - lastAt >= 0.25f)
+                    {
+                        plugin.flamePipeRequestAt[key] = now;
+                        plugin.SendEnvironmentTrapRequest(__instance);
+                    }
+                }
+                return false;
+            }
+            return true;
+        }
+
+        public static void FlamePipeBeamPostfix(ForgeFlamePipeController __instance, bool __state)
+        {
+            FlamePipeCollisionPostfix(__instance, __state);
+        }
+
+        public static bool BrazierInteractPrefix(BrazierController __instance, PlayerController __0, out bool __state)
+        {
+            __state = __instance != null && BrazierFlippedField != null && (bool)BrazierFlippedField.GetValue(__instance);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.replayingTrap || __instance == null) return true;
+            if (__0 == null || IsNetworkGhost(__0)) return false;
+            if (plugin.IsClient)
+            {
+                if (!__state && __instance.specRigidbody != null && __0.specRigidbody != null)
+                {
+                    Vector2 d = __instance.specRigidbody.UnitCenter - __0.specRigidbody.UnitCenter;
+                    plugin.SendEnvironmentTrapRequest(__instance, EncodeBrazierFlipVector(d.x, d.y));
+                }
+                return false;
+            }
+            return true;
+        }
+
+        public static void BrazierInteractPostfix(BrazierController __instance, bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap
+                || __state || __instance == null) return;
+            if (BrazierFlippedField != null && (bool)BrazierFlippedField.GetValue(__instance))
+            {
+                Vector2 v = BrazierCachedFlipVectorField != null
+                    ? (Vector2)BrazierCachedFlipVectorField.GetValue(__instance) : Vector2.right;
+                plugin.PublishBrazierState(__instance, EncodeBrazierFlipVector(v.x, v.y), false);
+            }
+        }
+
+        public static bool BrazierCollisionPrefix(BrazierController __instance, PlayerController __0, out bool __state)
+        {
+            __state = __instance != null && __instance.specRigidbody != null && __instance.specRigidbody.enabled;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.replayingTrap || __instance == null) return true;
+            if (__0 == null || IsNetworkGhost(__0)) return false;
+            if (plugin.IsClient && __state)
+            {
+                bool flipped = BrazierFlippedField != null && (bool)BrazierFlippedField.GetValue(__instance);
+                float flipTime = BrazierFlipTimeField != null ? (float)BrazierFlipTimeField.GetValue(__instance) : -1f;
+                if ((__0.IsDodgeRolling || flipped) && (__0.IsDodgeRolling || !(Time.realtimeSinceStartup - flipTime < 0.25f)))
+                    plugin.SendEnvironmentTrapRequest(__instance, BrazierActionBreak);
+                return true;
+            }
+            return true;
+        }
+
+        public static void BrazierCollisionPostfix(BrazierController __instance, bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap
+                || !__state || __instance == null) return;
+            if (__instance.specRigidbody == null || !__instance.specRigidbody.enabled)
+                plugin.PublishBrazierState(__instance, BrazierActionBreak, true);
+        }
+
+        public static bool WarpWingTriggerPrefix(SpeculativeRigidbody __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __0 == null) return true;
+            PlayerController p = __0.GetComponent<PlayerController>();
+            return p == null || !IsNetworkGhost(p);
+        }
+
+        public static bool WarpWingTeleportPrefix(PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __0 == null) return true;
+            return !IsNetworkGhost(__0);
+        }
+
+        public static bool MarineLavaTriggerPrefix(SpeculativeRigidbody __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return true;
+            PlayerController p = __0 != null ? __0.GetComponent<PlayerController>() : null;
+            return p != null && !IsNetworkGhost(p);
         }
 
         public static bool CrushDoorTriggerPrefix(ForgeCrushDoorController __instance, SpeculativeRigidbody __0, out bool __state)
@@ -1798,12 +1991,16 @@ namespace EtgMultiplayer
         // Host side: a client stepped on (or shot, or rolled through) a trap.  The trap's own
         // *damage* stays local to whichever end it happens on; what the authority owns here is the
         // shared visual state, so every end shows the same trap at the same moment.
-        private void ApplyEnvironmentTrapRequest(int id, int slot, uint txn, PeerHandle source, Vector2 position)
+        private void ApplyEnvironmentTrapRequest(int id, int slot, uint txn, PeerHandle source, Vector2 position, byte direction = 0)
         {
             BasicTrapController trap = FindTrap(id, position);
             ForgeCrushDoorController crushDoor = trap == null ? FindCrushDoor(id, position) : null;
             MineCartSwitch mineSwitch = (trap == null && crushDoor == null) ? FindMineCartSwitch(id, position) : null;
-            Component target = (Component)trap ?? (Component)crushDoor ?? mineSwitch;
+            ForgeFlamePipeController flamePipe = (trap == null && crushDoor == null && mineSwitch == null)
+                ? FindFlamePipe(id, position) : null;
+            BrazierController brazier = (trap == null && crushDoor == null && mineSwitch == null && flamePipe == null)
+                ? FindBrazier(id, position) : null;
+            Component target = (Component)trap ?? (Component)crushDoor ?? (Component)mineSwitch ?? (Component)flamePipe ?? brazier;
             if (target == null)
             {
                 // Not in this world (wrong room, or already gone): answer terminally so the
@@ -1812,7 +2009,7 @@ namespace EtgMultiplayer
                 return;
             }
             Peer remote;
-            float maxDistSq = mineSwitch != null ? 1600f : 64f;
+            float maxDistSq = (mineSwitch != null || flamePipe != null) ? 1600f : 64f;
             if (!remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos
                 || ((Vector2)remote.netPos - (Vector2)target.transform.position).sqrMagnitude > maxDistSq)
             {
@@ -1841,11 +2038,82 @@ namespace EtgMultiplayer
                         if (hasAny) PublishMineCartSwitchState(mineSwitch, altState);
                     }
                 }
+                else if (flamePipe != null)
+                {
+                    bool alreadyBurst = FlamePipeHasBurstField != null && (bool)FlamePipeHasBurstField.GetValue(flamePipe);
+                    if (!alreadyBurst && TryBurstFlamePipe(flamePipe)) PublishFlamePipeBurst(flamePipe);
+                }
+                else if (brazier != null)
+                {
+                    bool isBreak;
+                    float dx, dy;
+                    if (TryDecodeBrazierAction(direction, out isBreak, out dx, out dy))
+                    {
+                        if (isBreak)
+                        {
+                            bool wasEnabled = brazier.specRigidbody != null && brazier.specRigidbody.enabled;
+                            if (wasEnabled && ApplyBrazierBreak(brazier))
+                                PublishBrazierState(brazier, BrazierActionBreak, true);
+                        }
+                        else
+                        {
+                            bool wasFlipped = BrazierFlippedField != null && (bool)BrazierFlippedField.GetValue(brazier);
+                            Vector2 dir = new Vector2(dx, dy);
+                            if (!wasFlipped && ApplyBrazierFlip(brazier, dir, true))
+                                PublishBrazierState(brazier, EncodeBrazierFlipVector(dir.x, dir.y), false);
+                        }
+                    }
+                }
                 LogBoth("Environment trap request applied: id=" + id + " slot=" + slot
                     + " at " + target.transform.position);
             }
             catch (Exception error) { LogBoth("Environment trap request failed: " + error.Message); }
             SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+        }
+
+        private void PublishFlamePipeBurst(ForgeFlamePipeController pipe)
+        {
+            if (pipe == null || !sessionStarted || IsClient) return;
+            int id = EnvironmentId(EnvironmentTrap, pipe);
+            if (id <= 0) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = pipe.transform.position };
+                environmentStates[id] = state;
+            }
+            if (state.terminalTrigger) return;
+            state.terminalTrigger = true;
+            state.kind = EnvironmentTrap;
+            state.position = pipe.transform.position;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " flamePipeBurst revision=" + state.revision);
+            PublishEnvironmentState(state, EnvironmentTriggered);
+        }
+
+        private void PublishBrazierState(BrazierController brazier, byte action, bool terminal)
+        {
+            if (brazier == null || !sessionStarted || IsClient) return;
+            int id = EnvironmentId(EnvironmentTrap, brazier);
+            if (id <= 0) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = brazier.transform.position };
+                environmentStates[id] = state;
+            }
+            if (state.lastStatus == EnvironmentTriggered && state.switchDirection == action && state.terminalTrigger == terminal)
+                return;
+            state.kind = EnvironmentTrap;
+            state.position = brazier.transform.position;
+            state.switchDirection = action;
+            state.terminalTrigger = state.terminalTrigger || terminal;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " brazierAction=" + action
+                + " revision=" + state.revision);
+            PublishEnvironmentState(state, EnvironmentTriggered, action);
         }
 
         private void PublishMineCartSwitchState(MineCartSwitch sw, bool useAlternate)
@@ -1981,6 +2249,105 @@ namespace EtgMultiplayer
             return nearest;
         }
 
+        private static ForgeFlamePipeController FindFlamePipe(int id, Vector2 position)
+        {
+            ForgeFlamePipeController nearest = null;
+            float best = 4f;
+            foreach (ForgeFlamePipeController pipe in UnityEngine.Object.FindObjectsOfType<ForgeFlamePipeController>())
+            {
+                if (pipe == null || pipe.transform == null) continue;
+                if (EnvironmentId(EnvironmentTrap, pipe) == id) return pipe;
+                float sq = ((Vector2)pipe.transform.position - position).sqrMagnitude;
+                if (sq <= best) { best = sq; nearest = pipe; }
+            }
+            return nearest;
+        }
+
+        private static bool TryBurstFlamePipe(ForgeFlamePipeController pipe)
+        {
+            if (pipe == null || FlamePipeHasBurstField == null || FlamePipeHandleBurstMethod == null) return false;
+            if ((bool)FlamePipeHasBurstField.GetValue(pipe)) return true;
+            FlamePipeHasBurstField.SetValue(pipe, true);
+            pipe.StartCoroutine((System.Collections.IEnumerator)FlamePipeHandleBurstMethod.Invoke(pipe, null));
+            return true;
+        }
+
+        private static BrazierController FindBrazier(int id, Vector2 position)
+        {
+            BrazierController nearest = null;
+            float best = 4f;
+            foreach (BrazierController brazier in UnityEngine.Object.FindObjectsOfType<BrazierController>())
+            {
+                if (brazier == null || brazier.transform == null) continue;
+                if (EnvironmentId(EnvironmentTrap, brazier) == id) return brazier;
+                float sq = ((Vector2)brazier.transform.position - position).sqrMagnitude;
+                if (sq <= best) { best = sq; nearest = brazier; }
+            }
+            return nearest;
+        }
+
+        private static bool ApplyBrazierFlip(BrazierController brazier, Vector2 dir, bool spawnGoop)
+        {
+            if (brazier == null) return false;
+            if (BrazierFlippedField != null && (bool)BrazierFlippedField.GetValue(brazier)) return true;
+            if (dir.sqrMagnitude <= 0.0001f) dir = Vector2.right;
+            else dir.Normalize();
+            if (BrazierFlippedField != null) BrazierFlippedField.SetValue(brazier, true);
+            if (BrazierCachedFlipVectorField != null) BrazierCachedFlipVectorField.SetValue(brazier, dir);
+            if (BrazierFlipTimeField != null) BrazierFlipTimeField.SetValue(brazier, Time.realtimeSinceStartup);
+            if (GameManager.HasInstance && GameManager.Instance.Dungeon != null)
+            {
+                RoomHandler room = GameManager.Instance.Dungeon.GetRoomFromPosition(brazier.transform.position.IntXY());
+                if (room != null && room.IsRegistered(brazier)) room.DeregisterInteractable(brazier);
+            }
+            if (brazier.spriteAnimator != null && brazier.directionalAnimationInfo != null)
+                brazier.spriteAnimator.Play(brazier.directionalAnimationInfo.GetAnimationForVector(dir));
+            if (brazier.specRigidbody != null
+                && GameManager.Options.ShaderQuality != GameOptions.GenericHighMedLowOption.LOW
+                && GameManager.Options.ShaderQuality != GameOptions.GenericHighMedLowOption.VERY_LOW)
+            {
+                GlobalSparksDoer.DoRandomParticleBurst(UnityEngine.Random.Range(25, 40),
+                    brazier.specRigidbody.UnitBottomLeft.ToVector3ZisY(),
+                    brazier.specRigidbody.UnitTopRight.ToVector3ZisY(),
+                    Vector3.up, 120f, 0.5f, null, null, null, GlobalSparksDoer.SparksType.EMBERS_SWIRLING);
+            }
+            if (spawnGoop && brazier.specRigidbody != null && brazier.goop != null)
+            {
+                Vector2 majorAxis = BraveUtility.GetMajorAxis(dir).normalized;
+                Vector2 startPos = brazier.specRigidbody.UnitCenter + majorAxis;
+                DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(brazier.goop).TimedAddGoopLine(
+                    startPos, startPos + majorAxis * brazier.goopLength, brazier.goopWidth / 2f, brazier.goopTime);
+                DeadlyDeadlyGoopManager.IgniteGoopsCircle(startPos, 1.5f);
+            }
+            return true;
+        }
+
+        private static bool ApplyBrazierBreak(BrazierController brazier)
+        {
+            if (brazier == null) return false;
+            if (brazier.specRigidbody == null || !brazier.specRigidbody.enabled) return true;
+            bool flipped = BrazierFlippedField != null && (bool)BrazierFlippedField.GetValue(brazier);
+            Vector2 cachedVec = BrazierCachedFlipVectorField != null
+                ? (Vector2)BrazierCachedFlipVectorField.GetValue(brazier) : Vector2.right;
+            if (brazier.spriteAnimator != null)
+            {
+                string clip = flipped && brazier.directionalBreakAnims != null
+                    ? brazier.directionalBreakAnims.GetAnimationForVector(cachedVec)
+                    : brazier.BreakAnimName;
+                if (!string.IsNullOrEmpty(clip)) brazier.spriteAnimator.Play(clip);
+            }
+            if (brazier.sprite != null)
+            {
+                brazier.sprite.IsPerpendicular = false;
+                brazier.sprite.HeightOffGround = -1.25f;
+                brazier.sprite.UpdateZDepth();
+            }
+            brazier.specRigidbody.enabled = false;
+            RoomHandler room = brazier.transform.position.GetAbsoluteRoom();
+            if (room != null && room.IsRegistered(brazier)) room.DeregisterInteractable(brazier);
+            return true;
+        }
+
         private static MineCartSwitch FindMineCartSwitch(int id, Vector2 position)
         {
             MineCartSwitch nearest = null;
@@ -2111,7 +2478,7 @@ namespace EtgMultiplayer
             }
             if (packet[24] == EnvironmentTrapRequest)
             {
-                ApplyEnvironmentTrapRequest(id, slot, txn, source, position);
+                ApplyEnvironmentTrapRequest(id, slot, txn, source, position, packet[EnvironmentFlipDirectionOffset]);
                 return;
             }
             if (kind == EnvironmentChest)
@@ -2463,7 +2830,7 @@ namespace EtgMultiplayer
         // pacing as the damage/break requests, so a lost datagram is retried until the host answers for
         // this transaction or the deadline expires - a flip the client's own world decided is a real
         // action and cannot be fire-and-forget.
-        private void SendEnvironmentTrapRequest(Component trap)
+        private void SendEnvironmentTrapRequest(Component trap, byte direction = 0)
         {
             if (trap == null || !TransportReady || !HasManualPeer) return;
             int id = EnvironmentId(EnvironmentTrap, trap);
@@ -2472,11 +2839,11 @@ namespace EtgMultiplayer
             if (!IsFinite(position.x) || !IsFinite(position.y)) return;
             uint txn = ++environmentRequestCounter;
             if (txn == 0) txn = ++environmentRequestCounter;
-            byte[] packet = BuildEnvironmentTrapRequestPacket(id, position, txn);
+            byte[] packet = BuildEnvironmentTrapRequestPacket(id, position, txn, direction);
             DispatchEnvironmentRequest(packet, id, txn);
         }
 
-        private byte[] BuildEnvironmentTrapRequestPacket(int id, Vector2 position, uint txn)
+        private byte[] BuildEnvironmentTrapRequestPacket(int id, Vector2 position, uint txn, byte direction = 0)
         {
             byte[] packet = new byte[EnvironmentPacketSize];
             Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
@@ -2489,6 +2856,7 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(position.y), 0, packet, 20, 4);
             packet[24] = EnvironmentTrapRequest;
             packet[25] = EnvironmentTrap;
+            if (direction != 0) packet[EnvironmentFlipDirectionOffset] = direction;
             return packet;
         }
 
@@ -3494,6 +3862,20 @@ namespace EtgMultiplayer
                 bool altState;
                 if (mineSwitch != null && TryDecodeMineCartSwitchDirection(packet[EnvironmentFlipDirectionOffset], out altState))
                     return ApplyMineCartSwitchRoomState(mineSwitch, altState);
+                ForgeFlamePipeController flamePipe = FindFlamePipe(id, position);
+                if (flamePipe != null) return TryBurstFlamePipe(flamePipe);
+                BrazierController brazier = FindBrazier(id, position);
+                bool brazierBreak;
+                float bx, by;
+                if (brazier != null && TryDecodeBrazierAction(packet[EnvironmentFlipDirectionOffset], out brazierBreak, out bx, out by))
+                {
+                    try
+                    {
+                        replayingTrap = true;
+                        return brazierBreak ? ApplyBrazierBreak(brazier) : ApplyBrazierFlip(brazier, new Vector2(bx, by), false);
+                    }
+                    finally { replayingTrap = false; }
+                }
                 return false;
             }
             if (kind == EnvironmentColumn)
@@ -4516,6 +4898,7 @@ namespace EtgMultiplayer
             replayingEnvironment = false;
             replayingChestFuse = false;
             mineCartSwitchRequestAt.Clear();
+            flamePipeRequestAt.Clear();
             environmentSnapshotTimer = 0f;
         }
     }
