@@ -2,6 +2,15 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
+namespace HarmonyLib
+{
+    public static class AccessTools
+    {
+        public static System.Reflection.FieldInfo Field(Type type, string name)
+        { return type.GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic); }
+    }
+}
+
 namespace UnityEngine
 {
     public struct Vector2
@@ -41,9 +50,10 @@ public class FlippableCover : Component
     public bool IsFlipped;
     public float radius;
     public PlayerController flipper;
+    private PlayerController m_flipperPlayer;
     public readonly List<string> calls = new List<string>();
     public int GetInstanceID() { return id; }
-    public void ForceSetFlipper(PlayerController player) { setFlippers++; flipper = player; }
+    public void ForceSetFlipper(PlayerController player) { setFlippers++; flipper = player; m_flipperPlayer = player; }
     public void ForceBlank(float value) { blanks++; radius = value; calls.Add("blank"); }
     public void Flip(DungeonData.Direction direction) { flips++; IsFlipped = true; calls.Add("flip"); }
 }
@@ -81,6 +91,7 @@ namespace EtgMultiplayer
         {
             public int assignedSlot = 1, environmentInFlight;
             public uint connectionGeneration = 1;
+            public uint originBinding = 1001;
             public bool hasPos = true;
             public Vector2 netPos = new Vector2(2f, 3f);
             public PeerHandle handle = new PeerHandle { id = 1 };
@@ -99,6 +110,7 @@ namespace EtgMultiplayer
         private void CompleteNpcPersonalVariant(uint transaction, byte status) { throw new NotSupportedException("Unrelated NPC ACK NOT_RUN"); }
         private static int ComputeEnvironmentId(byte kind, FlippableCover cover) { return cover.id; }
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
+        private uint LocalOriginBinding() { return 1001; }
         private bool IsChestCarrySourceTerminal(int id) { throw new NotSupportedException("Unrelated chest admission NOT_RUN"); }
         private FlippableCover FindTable(int id, Vector2 position, byte source)
         { FlippableCover table; return tables.TryGetValue(id, out table) ? table : null; }

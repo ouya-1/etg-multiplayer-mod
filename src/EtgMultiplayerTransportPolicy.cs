@@ -410,6 +410,8 @@ namespace EtgMultiplayer
             Row(0x66, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "PlayerCardboardWire.Message"),
             Row(0x68, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgPlayerCigaretteState"),
             Row(0x69, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPlayerCigaretteEvent"),
+            Row(0xC8, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgPlayerDownwellAfterImageState"),
+            Row(0x24, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPlayerDownwellAfterImageEvent"),
             Row(0x67, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "ProjectileDestroyAudioWire.Message"),
             Row(0xDC, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "PlayerDustWire.Message"),
             Row(0x6A, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "NpcOxSourceWire.Message"),

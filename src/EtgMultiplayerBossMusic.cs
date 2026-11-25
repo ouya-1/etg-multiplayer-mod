@@ -41,6 +41,7 @@ namespace EtgMultiplayer
         private bool bossMusicAppliedDragunTwo;
         private bool clientBossMusicAppliedPlaying;
         private string clientBossMusicAppliedTrack = "";
+        private bool clientBossMusicAppliedVictoryEnding;
         private bool clientBossMusicHasApplied;
 
         private void InstallBossMusicHooks(Harmony harmony)
@@ -189,6 +190,7 @@ namespace EtgMultiplayer
             // state change may call into the native controller.
             bool unchanged = clientBossMusicPlaying == clientBossMusicAppliedPlaying
                 && string.Equals(clientBossMusicTrack, clientBossMusicAppliedTrack, StringComparison.Ordinal)
+                && clientBossMusicVictoryEnding == clientBossMusicAppliedVictoryEnding
                 && clientBossMusicDragunTwo == bossMusicAppliedDragunTwo
                 && clientBossMusicHasApplied;
             if (unchanged) return;
@@ -228,6 +230,7 @@ namespace EtgMultiplayer
                 }
                 clientBossMusicAppliedPlaying = clientBossMusicPlaying;
                 clientBossMusicAppliedTrack = clientBossMusicTrack;
+                clientBossMusicAppliedVictoryEnding = clientBossMusicVictoryEnding;
                 bossMusicAppliedDragunTwo = clientBossMusicDragunTwo;
                 clientBossMusicHasApplied = true;
             }
@@ -258,6 +261,7 @@ namespace EtgMultiplayer
             clientBossMusicOwnerId = 0;
             clientBossMusicAppliedPlaying = false;
             clientBossMusicAppliedTrack = "";
+            clientBossMusicAppliedVictoryEnding = false;
             clientBossMusicHasApplied = false;
             bossMusicClientPending = false;
         }

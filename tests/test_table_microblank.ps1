@@ -73,7 +73,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Cannot read baseline source' }
     $baseline = $baselineLines -join "`n"
     $parts = [Collections.Generic.List[string]]::new()
-    $parts.Add('using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
+    $parts.Add('using System; using System.Collections.Generic; using System.Reflection; using UnityEngine; using HarmonyLib; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
     $methods = @('TablePlayerFlipPrefix', 'TablePlayerFlipFinalizer', 'TableFlipPrefix', 'TableId',
         'IsEnvironmentDirection', 'SendEnvironmentFlipRequest', 'BuildEnvironmentFlipRequestPacket',
         'DispatchEnvironmentRequest', 'IsTerminalEnvironmentRequest', 'RefillEnvironmentSendTokens',
@@ -81,6 +81,12 @@ try {
         'HandleEnvironmentRequest', 'HostEnvironmentQueueFor', 'EnvironmentRequestAnswersWithoutWork',
         'ApplyEnvironmentFlipRequest', 'SendEnvironmentAck', 'HandleEnvironmentAck')
     foreach ($name in $methods) { $parts.Add((Extract-Method $source $name)) }
+    $rage = [IO.File]::ReadAllText((Join-Path $sourceRoot 'EtgMultiplayerTableRage.cs'))
+    $parts.Add((Extract-Method $rage 'CaptureTableFlipOrigin'))
+    $parts.Add((Extract-One $rage '(?ms)^        public struct TableFlipOrigin\b.*?^        \}' 'TableFlipOrigin'))
+    foreach ($name in @('tableFlipOrigins', 'TableNativeFlipper', 'tableChainOrigin')) {
+        $parts.Add((Extract-One $rage ('(?m)^        private [^\r\n]*\b' + $name + '\b[^\r\n]*;') $name))
+    }
     foreach ($name in @('EnvironmentState', 'ClientEnvironmentRequest', 'PendingEnvironmentRequest', 'HostEnvironmentQueue')) {
         $parts.Add((Extract-One $source ('(?ms)^        private sealed class ' + $name + '\b.*?^        \}') $name))
     }
