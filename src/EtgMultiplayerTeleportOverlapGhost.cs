@@ -10,7 +10,33 @@ namespace EtgMultiplayer
             RegisterTeleportedObstaclePlayerGhost(obstacle);
         }
 
-        private static bool HasSolidColliderOverlap(SpeculativeRigidbody obstacle, SpeculativeRigidbody playerBody)
+        static partial void OnDrillObstacleReinitialized(SpeculativeRigidbody obstacle)
+        {
+            RegisterTeleportedObstaclePlayerGhost(obstacle);
+        }
+
+        static partial void OnChallengeObstacleReinitialized(SpeculativeRigidbody obstacle)
+        {
+            RegisterTeleportedObstaclePlayerGhost(obstacle);
+        }
+
+        static partial void OnNpcBlocknerObstacleReinitialized(object obstacle)
+        {
+            RegisterTeleportedObstaclePlayerGhost(obstacle as SpeculativeRigidbody);
+        }
+
+        static partial void OnForgeHammerObstacleReinitialized(SpeculativeRigidbody obstacle)
+        {
+            RegisterTeleportedObstaclePlayerGhost(obstacle);
+        }
+
+        static partial void OnTeleportedPlayerReinitialized(SpeculativeRigidbody playerBody)
+        {
+            RegisterTeleportedPlayerObstacleGhost(playerBody);
+        }
+
+        private static bool HasSolidColliderOverlap(
+            SpeculativeRigidbody obstacle, SpeculativeRigidbody playerBody, bool requireObstacleLayer)
         {
             List<PixelCollider> obstacleColliders = obstacle.PixelColliders;
             List<PixelCollider> playerColliders = playerBody.PixelColliders;
@@ -19,6 +45,8 @@ namespace EtgMultiplayer
             {
                 PixelCollider a = obstacleColliders[i];
                 if (a == null || !a.Enabled || a.IsTrigger) continue;
+                if (requireObstacleLayer && !TeleportOverlapRules.IsPlayerBlockingObstacleLayer((int)a.CollisionLayer))
+                    continue;
                 for (int j = 0; j < playerColliders.Count; j++)
                 {
                     PixelCollider b = playerColliders[j];
@@ -50,12 +78,45 @@ namespace EtgMultiplayer
                     SpeculativeRigidbody playerBody = player.specRigidbody;
                     if (playerBody == null || playerBody == obstacle
                         || !playerBody.enabled || playerBody.PixelColliders == null) continue;
-                    bool overlaps = HasSolidColliderOverlap(obstacle, playerBody);
+                    bool overlaps = HasSolidColliderOverlap(obstacle, playerBody, false);
                     if (TeleportOverlapRules.ShouldRegisterMutualGhostException(
                         true, obstacle.enabled, true, playerBody.enabled, overlaps))
                     {
                         obstacle.RegisterGhostCollisionException(playerBody);
                         playerBody.RegisterGhostCollisionException(obstacle);
+                    }
+                }
+            }
+            catch (Exception) { }
+        }
+
+        internal static void RegisterTeleportedPlayerObstacleGhost(SpeculativeRigidbody playerBody)
+        {
+            try
+            {
+                if (playerBody == null || !playerBody.enabled || playerBody.PixelColliders == null) return;
+                if (!PhysicsEngine.HasInstance || PhysicsEngine.Instance == null) return;
+                int obstacleMask = CollisionMask.LayerToMask(
+                    CollisionLayer.LowObstacle, CollisionLayer.HighObstacle, CollisionLayer.PlayerBlocker);
+                List<SpeculativeRigidbody> overlaps = PhysicsEngine.Instance.GetOverlappingRigidbodies(
+                    playerBody, obstacleMask, false);
+                if (overlaps == null) return;
+                for (int i = 0; i < overlaps.Count; i++)
+                {
+                    SpeculativeRigidbody obstacle = overlaps[i];
+                    if (obstacle == null || obstacle == playerBody
+                        || !obstacle.enabled || obstacle.PixelColliders == null) continue;
+                    bool isEnemy = obstacle.aiActor != null;
+                    bool isProjectile = obstacle.projectile != null;
+                    bool isPlayer = obstacle.gameActor is PlayerController;
+                    bool hasOverlap = !isEnemy && !isProjectile && !isPlayer
+                        && HasSolidColliderOverlap(obstacle, playerBody, true);
+                    if (TeleportOverlapRules.ShouldRegisterPlayerObstacleGhostException(
+                        true, playerBody.enabled, true, obstacle.enabled, false,
+                        isEnemy, isProjectile, isPlayer, hasOverlap))
+                    {
+                        playerBody.RegisterGhostCollisionException(obstacle);
+                        obstacle.RegisterGhostCollisionException(playerBody);
                     }
                 }
             }

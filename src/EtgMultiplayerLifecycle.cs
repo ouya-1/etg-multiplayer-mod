@@ -1056,6 +1056,7 @@ namespace EtgMultiplayer
             player.specRigidbody.Velocity = Vector2.zero;
             ValidateCoopNative(validate);
             player.specRigidbody.Reinitialize();
+            OnTeleportedPlayerReinitialized(player.specRigidbody);
             ValidateCoopNative(validate);
             if (player.knockbackDoer != null) player.knockbackDoer.SetImmobile(false, CoopDownInput);
             ValidateCoopNative(validate);
@@ -1130,6 +1131,7 @@ namespace EtgMultiplayer
                 coopInterruptingPitRespawnField.SetValue(player, false);
             player.specRigidbody.Velocity = Vector2.zero;
             player.specRigidbody.Reinitialize();
+            OnTeleportedPlayerReinitialized(player.specRigidbody);
             coopPitRecoveries++;
         }
 
@@ -1885,5 +1887,7 @@ namespace EtgMultiplayer
                 GUI.color = before;
             }
         }
+
+        static partial void OnTeleportedPlayerReinitialized(SpeculativeRigidbody playerBody);
     }
 }

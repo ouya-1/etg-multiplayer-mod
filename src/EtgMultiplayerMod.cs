@@ -1721,6 +1721,8 @@ namespace EtgMultiplayer
                     transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "BossFlagProgressTranspiler"));
                 try { InstallLifecycleHooks(h); }
                 catch (Exception e) { LogBoth("Lifecycle hooks failed: " + e); }
+                try { InstallTeleportOverlapGhostPatches(h); }
+                catch (Exception e) { LogBoth("Teleport overlap ghost hooks failed: " + e); }
                 try { InstallCoopPastDuelHooks(h); }
                 catch (Exception e) { LogBoth("CoopPast duel hooks failed: " + e); }
                 try { InstallGuideReplayHooks(h); }

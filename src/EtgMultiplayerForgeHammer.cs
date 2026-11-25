@@ -391,6 +391,7 @@ namespace EtgMultiplayer
                 }
                 PhysicsEngine.Instance.RegisterOverlappingGhostCollisionExceptions(body);
             }
+            if (body.enabled) OnForgeHammerObstacleReinitialized(body);
         }
 
         private bool TryCaptureForgeHammerProjectile(AIBulletBank bank, string bulletName, GameObject created)
@@ -442,5 +443,7 @@ namespace EtgMultiplayer
             forgeHammerTargets.Clear();
             nextForgeHammerId = 0;
         }
+
+        static partial void OnForgeHammerObstacleReinitialized(SpeculativeRigidbody obstacle);
     }
 }

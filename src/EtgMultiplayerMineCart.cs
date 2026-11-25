@@ -1427,6 +1427,7 @@ namespace EtgMultiplayer
                     {
                         player.specRigidbody.DeregisterSpecificCollisionException(cart.specRigidbody);
                         cart.specRigidbody.DeregisterSpecificCollisionException(player.specRigidbody);
+                        OnTeleportedObstacleReinitialized(cart.specRigidbody);
                     }
                     catch (Exception) { }
                 }

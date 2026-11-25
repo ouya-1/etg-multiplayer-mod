@@ -156,6 +156,7 @@ namespace EtgMultiplayer
                         : __instance.State.Name == "Reset Room" ? (Vector2)binding.Npc.transform.position : binding.EndPosition;
                     binding.Npc.transform.position = new Vector3(position.x, position.y, binding.Npc.transform.position.z);
                     binding.Npc.specRigidbody.Reinitialize();
+                    OnNpcBlocknerObstacleReinitialized(binding.Npc.specRigidbody);
                     SetNpcVisibility.SetVisible(binding.Npc, true);
                     binding.Npc.aiAnimator.FacingDirection = plugin.IsClient ? binding.Received.Facing : binding.EndFacing;
                     binding.Npc.aiAnimator.LockFacingDirection = true;
@@ -305,6 +306,7 @@ namespace EtgMultiplayer
             binding.Npc.specRigidbody.CollideWithOthers = frame.Phase != NpcBlocknerWire.Approach;
             binding.Npc.transform.position = new Vector3(frame.X, frame.Y, binding.Npc.transform.position.z);
             binding.Npc.specRigidbody.Reinitialize();
+            OnNpcBlocknerObstacleReinitialized(binding.Npc.specRigidbody);
             binding.Npc.specRigidbody.Velocity = Vector2.zero;
             if (frame.Phase != NpcBlocknerWire.Won || changed)
                 binding.Npc.aiAnimator.FacingDirection = frame.Facing;
@@ -381,5 +383,7 @@ namespace EtgMultiplayer
             }
             npcBlockners.Clear(); npcBlocknerFrames.Clear(); npcBlocknerScanAt = 0f;
         }
+
+        static partial void OnNpcBlocknerObstacleReinitialized(object obstacle);
     }
 }

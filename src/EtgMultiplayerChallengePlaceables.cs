@@ -259,7 +259,11 @@ namespace EtgMultiplayer
                     : DungeonPlaceableUtility.InstantiateDungeonPlaceable(source, room, location, false);
                 instance.transform.position = new Vector3(record.X, record.Y, record.Z);
                 SpeculativeRigidbody body = instance.GetComponentInChildren<SpeculativeRigidbody>();
-                if (body != null) body.Reinitialize();
+                if (body != null)
+                {
+                    body.Reinitialize();
+                    OnChallengeObstacleReinitialized(body);
+                }
                 item.Instance = instance;
                 item.Trap = instance.GetComponent<BasicTrapController>();
                 item.Minor = instance.GetComponent<MinorBreakable>();
@@ -328,5 +332,7 @@ namespace EtgMultiplayer
             challengeFlameTraps.Clear();
             nextChallengePlaceable = challengePlaceableSequence = 0;
         }
+
+        static partial void OnChallengeObstacleReinitialized(SpeculativeRigidbody obstacle);
     }
 }
