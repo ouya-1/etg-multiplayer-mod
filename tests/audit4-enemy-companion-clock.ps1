@@ -18,8 +18,8 @@ while ($ancestor) {
     }
     $ancestor = [IO.Path]::GetDirectoryName($ancestor)
 }
-$outputDirectory = New-Item -ItemType Directory -Path $output
-$outputCreated = $outputDirectory.CreationTimeUtc
+$createdDirectory = New-Item -ItemType Directory -Path $output
+$outputCreated = $createdDirectory.CreationTimeUtc
 $outputOwner = (Get-Acl -LiteralPath $output).Owner
 $productPath = Join-Path $output 'product.cs'
 $wirePath = Join-Path $output 'wire.cs'
