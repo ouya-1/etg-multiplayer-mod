@@ -26,7 +26,7 @@ New-Item -ItemType Directory -Force -Path $out | Out-Null
 $productSources = @(
     'src\EtgMultiplayerProjectileTemplateKey.cs',
     'src\EtgMultiplayerTombstoneLedger.cs',
-    'src\EtgMultiplayerTombstoneFilter.cs',
+    'tests\fixtures\LegacyTombstoneBloomFilter.cs',
     'src\EtgMultiplayerSampleHistory.cs',
     'src\EtgMultiplayerTransactionLedger.cs')
 

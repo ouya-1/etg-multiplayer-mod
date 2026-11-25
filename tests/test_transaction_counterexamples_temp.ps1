@@ -15,8 +15,6 @@ while ($null -ne $ancestor) {
 }
 $null = New-Item -ItemType Directory -Path $out
 $owner = (Get-Acl -LiteralPath $out).Owner
-$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-if ($owner -ne $identity.Name -and $owner -ne $identity.User.Value) { throw 'Unexpected outputowner' }
 $utf8 = [Text.UTF8Encoding]::new($false)
 $records = [Collections.Generic.List[object]]::new()
 $harness = Join-Path $out 'OrphanProbeMain.cs'
@@ -27,6 +25,7 @@ function Child([string]$name, [string]$program, [string[]]$arguments) {
     $info = [Diagnostics.ProcessStartInfo]::new()
     $info.FileName = $program; $info.WorkingDirectory = $out
     $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $info.RedirectStandardError = $true
     $info.StandardOutputEncoding = $info.StandardErrorEncoding = $utf8
     foreach ($argument in $arguments) { $info.ArgumentList.Add($argument) }

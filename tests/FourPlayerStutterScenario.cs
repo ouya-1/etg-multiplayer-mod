@@ -1142,7 +1142,7 @@ public sealed partial class FourPlayerScenario
         long missingClears = Field<long>("enemyMissingClears");
         // Review P1-08: an evicted tombstone must not reopen the entity-creation
         // path, so reaching the cap requires the evicted-id memory to be live.
-        long evictedRemembered = CountOf("evictedEnemyTombstones");
+        long evictedRemembered = Field<int>("evictedEnemyTombstoneCount");
         Check(poseLifecycle > 0, "the flood reached the pose lifecycle (expired/evicted=" + poseLifecycle + ")");
         Check(tombEvictions > 0, "the flood reached the tombstone cap (evicted=" + tombEvictions + ")");
         // P1-08: reaching the cap is only acceptable when the evicted ids stay
@@ -2773,7 +2773,7 @@ public sealed partial class FourPlayerScenario
             + " tombstones=" + CountOf("removedEnemyIds")
             + " cacheEvictedSpawns=" + Field<long>("enemySpawnEvictions")
             + " cacheEvictedTombstones=" + Field<long>("enemyTombstoneEvictions")
-            + " evictedRemembered=" + CountOf("evictedEnemyTombstones")
+            + " evictedRemembered=" + Field<int>("evictedEnemyTombstoneCount")
             + " exactDead=" + CountOf("exactDeadEnemyIds")
             + " cacheMissingClears=" + Field<long>("enemyMissingClears")
             // Environment transactions (review P1-05): precise ACKs replace the
