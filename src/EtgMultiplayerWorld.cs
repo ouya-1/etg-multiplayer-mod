@@ -322,6 +322,7 @@ namespace EtgMultiplayer
                 || type == ProjectileDescriptorCatalog.MsgTemplateCatalogRequest
                 || type == MsgEnemyHitAck || type == MsgRunStats || type == MsgProjectileSnapshot
                 || type == MsgProjectileRemove || type == MsgProjectileContact || type == MsgProjectileContactAck
+                || type == ProjectileDestroyAudioWire.Message
                 || type == MsgVitalsReport || type == MsgVitalsSnapshot
                 || type == MsgSuperhotReport || type == MsgSuperhotState
                 || type == MsgSpiceState

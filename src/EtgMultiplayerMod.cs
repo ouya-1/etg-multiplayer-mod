@@ -127,7 +127,7 @@ namespace EtgMultiplayer
         // 0.358.0 = **未部署**：#1556 同步 AlarmMushroom/BabyDragun 笼/开关秘密门并补 WarpPoint/PortalGun/SlideSurface 护栏；wire byte仍255。
         // 0.359.0 = **未部署**：#1564 同步 Chamber4 InvisibleBridgeMaker 隐形桥、TrapEnemyConfigurator 与 GungeonEggItem；wire byte仍255。
         // 0.360.0 = **未部署**：#1570 霸权币掉落改为每人独立拾取并拦截幽灵误触与跨端磁吸；wire byte仍255。
-        public const string PluginVersion = "0.366.0";
+        public const string PluginVersion = "0.367.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -6878,6 +6878,7 @@ namespace EtgMultiplayer
                 || type == GhostShotWire.MsgGhostShotState
                 || type == GhostShotWire.MsgGhostShotEnd
                 || type == MsgProjectileRemove
+                || type == ProjectileDestroyAudioWire.Message
                 || type == MsgRocketEnd || type == MsgPlayerShotEnds || type == MsgPlayerMeshEnds
                 || type == MsgGoopBaselineBegin || type == MsgGoopChunk || type == MsgGoopBaselineEnd
                 || type == MsgGoopOps || type == MsgGoopRequest || type == MsgGoopBaselineApplied
@@ -7328,6 +7329,7 @@ namespace EtgMultiplayer
             }
             else if (type == MsgProjectileSnapshot) HandleProjectileSnapshot(data);
             else if (type == MsgProjectileRemove) HandleProjectileRemove(data);
+            else if (type == ProjectileDestroyAudioWire.Message) { if (IsClient) HandleProjectileDestroyAudio(data); }
             else if (type == MsgProjectileContactAck) pendingProjectileContacts.Remove(BitConverter.ToUInt32(data, 8));
             else if (type == ProjectileReflectionTransportWire.Message) HandleProjectileReflectionTransport(data, from);
             else if (type == MsgVitalsSnapshot) HandleVitalsSnapshot(data);
@@ -7544,6 +7546,7 @@ namespace EtgMultiplayer
             if (data == null || data.Length < 8 || BitConverter.ToUInt32(data, 0) != Magic) return false;
             switch (data[4])
             {
+                case ProjectileDestroyAudioWire.Message: return ProjectileDestroyAudioWire.Valid(data, ProtocolRevision);
                 case NpcOxSourceWire.Message:
                     return NpcOxSourceWire.IsValid(data, ProtocolRevision);
                 case MsgSuperhotReport:
