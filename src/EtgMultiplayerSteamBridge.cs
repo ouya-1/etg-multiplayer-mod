@@ -454,11 +454,12 @@ namespace EtgMultiplayer
         {
             // 失败先作废当前尝试记录：此后到达的迟到事件不再属于任何当前尝试（计划 5.4/7.2）。
             if (steamSocketsFlow != null) steamSocketsFlow.Fail(steamSocketsAttempt, reason);
-            steamError = recovering
+            string message = recovering
                 ? "Steam reconnect attempt failed: " + reason
                 : "Steam connect failed: " + reason;
             if (recovering)
             {
+                steamError = message;
                 double delay;
                 if (!steamLobby.BeginReconnect(Time.realtimeSinceStartup, out delay))
                 {
@@ -470,6 +471,8 @@ namespace EtgMultiplayer
                 return;
             }
             if (steamLobby != null) steamLobby.NoteTransportOpened(false, reason);
+            LeaveSteamLobby(reason);
+            steamError = message;
             SetSteamEvent("transport-failed:" + reason);
             LogBoth(steamError);
         }
@@ -1211,9 +1214,9 @@ namespace EtgMultiplayer
                     ? SteamRoomVisibility.Public : SteamRoomVisibility.Friends;
                 RefreshSteamRoster();
             }
+            SetSteamEvent(decision.Reason);
             if (decision.OpenTransport) OpenSteamTransport(steamLobby.HostSteamId);
             else if (decision.ReleaseHalfBuilt) LeaveSteamLobby(decision.Reason);
-            SetSteamEvent(decision.Reason);
         }
 
         // 计划 16.2 第 5/6 条：只看**已验证 metadata 里的 host**，再建 P2P；准入由状态机判定。
@@ -1227,16 +1230,13 @@ namespace EtgMultiplayer
                 // `sessionStarted` 都等 `Connected` 事件到了再做。
                 if (steamSocketsTransport == null || !ulong.TryParse(hostSteamId, out host))
                 {
-                    if (steamLobby != null) steamLobby.NoteTransportOpened(false, "no-host-id");
-                    SetSteamEvent("transport-no-host");
+                    FailSteamConnectAttempt(false, "no-host-id");
                     return;
                 }
                 if (!StartSteamClientConnect(host, false))
                 {
                     string reason = steamError.Length == 0 ? "connect-start-failed" : steamError;
-                    if (steamLobby != null) steamLobby.NoteTransportOpened(false, "connect-start-failed");
-                    SetSteamEvent("transport-failed:" + reason);
-                    LogBoth(reason);
+                    FailSteamConnectAttempt(false, reason);
                     return;
                 }
                 SetSteamEvent("transport-connecting");
@@ -1245,20 +1245,19 @@ namespace EtgMultiplayer
             string error = "";
             if (steamTransport == null || !ulong.TryParse(hostSteamId, out host))
             {
-                if (steamLobby != null) steamLobby.NoteTransportOpened(false, "no-host-id");
-                SetSteamEvent("transport-no-host");
+                FailSteamConnectAttempt(false, "no-host-id");
                 return;
             }
             bool ok = steamTransport.Accept(new CSteamID(host), out error);
-            if (steamLobby != null) steamLobby.NoteTransportOpened(ok, error);
             LogBoth("Steam P2P session open to host " + hostSteamId + ": ok=" + ok
                 + (ok ? "" : " error=" + error) + " limit=" + SteamTransportPolicy.StartDatagramBytes
                 + "B mode=per-policy");
             if (!ok)
             {
-                SetSteamEvent("transport-failed:" + error);
+                FailSteamConnectAttempt(false, error);
                 return;
             }
+            if (steamLobby != null) steamLobby.NoteTransportOpened(true, error);
             SetSteamEvent("transport-open");
             BeginSteamClientSession(new CSteamID(host));
         }
