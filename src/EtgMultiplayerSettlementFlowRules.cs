@@ -1,0 +1,95 @@
+using System.Collections.Generic;
+
+namespace EtgMultiplayer
+{
+    /// <summary>
+    /// Pure helper rules for settlement teammate selection, slot attribution, and
+    /// result-page exit / SUPERBOSSRUSH return-to-foyer decisions.
+    /// </summary>
+    internal static class SettlementFlowRules
+    {
+        /// <summary>
+        /// Resolves the local player's authoritative slot (0 for host, mySlot for connected clients).
+        /// </summary>
+        internal static int ResolveLocalSlot(bool isClient, int mySlot)
+        {
+            return isClient && mySlot > 0 ? mySlot : 0;
+        }
+
+        /// <summary>
+        /// Picks the active summary slot, keeping a valid current choice or defaulting to the local player's slot.
+        /// </summary>
+        internal static int ResolveDefaultSummarySlot(IList<int> slots, int currentSlot, int localSlot)
+        {
+            if (slots == null || slots.Count == 0) return -1;
+            if (currentSlot >= 0 && slots.Contains(currentSlot)) return currentSlot;
+            if (localSlot >= 0 && slots.Contains(localSlot)) return localSlot;
+            return slots[0];
+        }
+
+        /// <summary>
+        /// Computes the next participant slot when cycling teammates left (-1) or right (+1).
+        /// </summary>
+        internal static int ComputeNextSummarySlot(IList<int> slots, int currentSlot, int direction)
+        {
+            if (slots == null || slots.Count == 0) return -1;
+            if (slots.Count == 1) return slots[0];
+            int at = slots.IndexOf(currentSlot);
+            if (at < 0) at = 0;
+            int step = direction < 0 ? -1 : 1;
+            int next = ((at + step) % slots.Count + slots.Count) % slots.Count;
+            return slots[next];
+        }
+
+        /// <summary>
+        /// Returns true when the native victory/death page Main Menu / ESC exit must tear down a multiplayer room.
+        /// </summary>
+        internal static bool ShouldInterceptResultMainMenu(bool sessionStarted, bool hasManualPeer, bool hosting)
+        {
+            return sessionStarted || hasManualPeer || hosting;
+        }
+
+        /// <summary>
+        /// Returns true when host pressing quick-restart on a SUPERBOSSRUSH result page should return to the foyer.
+        /// </summary>
+        internal static bool ShouldOverrideSuperBossRushQuickRestart(
+            bool sessionStarted, bool coordinatedRestart, bool isClient, bool isSuperBossRush)
+        {
+            return sessionStarted && !coordinatedRestart && !isClient && isSuperBossRush;
+        }
+
+        /// <summary>
+        /// Returns true when the result page quick-restart button should stay visible in SUPERBOSSRUSH multiplayer.
+        /// </summary>
+        internal static bool ShouldShowSuperBossRushQuickRestartButton(
+            bool sessionStarted, bool coordinatedRestart, bool isSuperBossRush)
+        {
+            return sessionStarted && !coordinatedRestart && isSuperBossRush;
+        }
+
+        /// <summary>
+        /// Returns true when coordinated foyer restart must clear SUPERBOSSRUSH before QuickRestart reloads floor 0.
+        /// </summary>
+        internal static bool ShouldResetSuperBossRushOnFoyerRestart(
+            bool coordinatedRestart, int targetQuickRestartLevel, bool isSuperBossRush)
+        {
+            return coordinatedRestart && targetQuickRestartLevel == 0 && isSuperBossRush;
+        }
+
+        /// <summary>
+        /// Returns the localized multiplayer exit label for the result page Main Menu button.
+        /// </summary>
+        internal static string ResultMainMenuLabel(bool hosting, bool isClient)
+        {
+            return hosting && !isClient ? "解散房间" : "退出房间";
+        }
+
+        /// <summary>
+        /// Returns the localized multiplayer return-to-foyer label for the result page quick-restart button.
+        /// </summary>
+        internal static string ResultQuickRestartLabel(bool isClient)
+        {
+            return isClient ? "等待主机返回集结前厅" : "返回集结前厅";
+        }
+    }
+}

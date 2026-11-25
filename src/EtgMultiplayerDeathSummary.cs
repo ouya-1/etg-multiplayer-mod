@@ -29,6 +29,7 @@ namespace EtgMultiplayer
 
         private bool deathSummaryBound;
         private int deathSummarySlot = -1;
+        private bool deathSummarySwitchPolling;
 
         // 本页最近一次真正写进去的读数。夹具与诊断都读它——"页面上显示了什么"和
         // "我们以为写了什么"必须是同一份事实，不能各记各的。
@@ -133,14 +134,43 @@ namespace EtgMultiplayer
         //     `GameManager.AllPlayers`（动态枚举场上所有 `PlayerController`，四开时就是 4 个）
         //     用 `AddSpriteToPage` 把每个人的枪/主动/被动摆上去。**"切换队友"就发生在这里**：
         //     我们记下每一个格子属于谁，按选中的人显隐。
+        private void PollDeathSummarySwitchInput()
+        {
+            if (deathSummaryPage == null || !deathSummaryPage.gameObject.activeInHierarchy) return;
+            if (AmmonomiconController.HasInstance && AmmonomiconController.Instance != null
+                && (AmmonomiconController.Instance.IsOpening
+                    || AmmonomiconController.Instance.IsClosing
+                    || AmmonomiconController.Instance.HandlingQueuedUnlocks))
+            {
+                return;
+            }
+            if (UnityEngine.Input.GetKeyDown(KeyCode.LeftArrow) || UnityEngine.Input.GetKeyDown(KeyCode.A))
+            {
+                HandleDeathSummarySwitch(-1);
+            }
+            else if (UnityEngine.Input.GetKeyDown(KeyCode.RightArrow) || UnityEngine.Input.GetKeyDown(KeyCode.D))
+            {
+                HandleDeathSummarySwitch(1);
+            }
+        }
+
         private void ApplyDeathSummary()
         {
             if (deathSummaryLeftPage == null && deathSummaryRightPage == null) return;
             List<int> slots = DeathSummarySlots();
             deathSummarySlots = slots.Count;
             if (slots.Count == 0) { deathSummaryReport = "no-slots"; return; }
-            if (deathSummarySlot < 0 || !slots.Contains(deathSummarySlot)) deathSummarySlot = slots[0];
-            int slot = deathSummarySlot;
+            int localSlot = SettlementFlowRules.ResolveLocalSlot(IsClient, mySlot);
+            deathSummarySlot = SettlementFlowRules.ResolveDefaultSummarySlot(slots, deathSummarySlot, localSlot);
+            if (!deathSummarySwitchPolling)
+            {
+                deathSummarySwitchPolling = true;
+                try { PollDeathSummarySwitchInput(); }
+                finally { deathSummarySwitchPolling = false; }
+            }
+            int slot = SettlementFlowRules.ResolveDefaultSummarySlot(slots, deathSummarySlot, localSlot);
+            if (slot < 0) return;
+            deathSummarySlot = slot;
             PlayerRunStats stats = DeathSummaryStats(slot);
             if (stats == null) { deathSummaryReport = "no-stats slot=" + slot; return; }
 
@@ -166,14 +196,14 @@ namespace EtgMultiplayer
             string who, List<int> slots, string kills, string deaths)
         {
             SetDeathSummaryLabel(page.gungeoneerLabel, "[sprite \"" + DeathSummaryPortrait(
-                (PlayableCharacters)stats.character) + "\"] " + ShortNameOf(stats.character));
-            SetDeathSummaryLabel(page.areaLabel, FloorShortName());
-            SetDeathSummaryLabel(page.timeLabel, FormatDuration(stats.participation));
+                (PlayableCharacters)stats.character) + "\"] " + ShortNameOf(stats.character), true, true);
+            SetDeathSummaryLabel(page.areaLabel, FloorShortName(), false, true);
+            SetDeathSummaryLabel(page.timeLabel, FormatDuration(stats.participation), false, true);
             SetDeathSummaryLabel(page.moneyLabel, stats.damageDealt.ToString("0",
-                CultureInfo.InvariantCulture));
-            SetDeathSummaryLabel(page.killsLabel, kills);
-            SetDeathSummaryLabel(page.deathNumberLabel, deaths);
-            SetDeathSummaryLabel(page.coopDeathNumberLabel, deaths);
+                CultureInfo.InvariantCulture), false, true);
+            SetDeathSummaryLabel(page.killsLabel, kills, true, true);
+            SetDeathSummaryLabel(page.deathNumberLabel, deaths, true, false);
+            SetDeathSummaryLabel(page.coopDeathNumberLabel, deaths, true, false);
             CountDeathSummaryWrite();
             deathSummaryReport = "slot=" + who + " page=left stats=" + stats.damageDealt.ToString("0.##",
                 CultureInfo.InvariantCulture) + " kills=" + stats.kills + " deaths=" + stats.deaths
@@ -232,13 +262,40 @@ namespace EtgMultiplayer
         // 相关标签的本地化，否则页面上出现的是 `NAME NOT FOUND` / `REGION NOT FOUND`
         // （实测 `r1-20260918-190131-155` 的 `native-death-page.png`：原生页开着，但角色名与
         // 地区两行显示的正是这两个占位串，原文被当成查不到的键吃掉了）。
-        private void SetDeathSummaryLabel(dfLabel label, string text)
+        private void SetDeathSummaryLabel(dfLabel label, string text, bool markup = false, bool updateTape = false)
         {
             if (label == null || text == null) return;
             try { if (label.IsLocalized) label.IsLocalized = false; } catch (Exception) { }
-            if (label.Text == text) return;
+            bool markupChanged = false;
+            if (markup)
+            {
+                try
+                {
+                    if (!label.ProcessMarkup || !label.ColorizeSymbols)
+                    {
+                        label.ProcessMarkup = true;
+                        label.ColorizeSymbols = true;
+                        markupChanged = true;
+                    }
+                }
+                catch (Exception) { }
+            }
+            if (label.Text == text && !markupChanged) return;
             label.Text = text;
             try { label.PerformLayout(); } catch (Exception) { }
+            if (updateTape)
+            {
+                try
+                {
+                    dfPanel panel = label.Parent as dfPanel;
+                    if (panel != null)
+                    {
+                        float width = markup ? label.GetAutosizeWidth() : label.Width;
+                        if (width > 0f) panel.Width = (markup ? width.Quantize(4f) : width) + 32f;
+                    }
+                }
+                catch (Exception) { }
+            }
         }
 
         // 参与结算的槽位：只有真的在场（或者有记录）的才列进来，顺序就是槽位号。
@@ -387,15 +444,17 @@ namespace EtgMultiplayer
             if (deathSummaryPage == null) return false;
             List<int> slots = DeathSummarySlots();
             if (slots.Count <= 1) return false;
-            int at = slots.IndexOf(deathSummarySlot);
-            if (at < 0) at = 0;
-            at = ((at + direction) % slots.Count + slots.Count) % slots.Count;
             int wasSlot = deathSummarySlot;
-            deathSummarySlot = slots[at];
+            int nextSlot = SettlementFlowRules.ComputeNextSummarySlot(slots, deathSummarySlot, direction);
+            if (nextSlot < 0) return false;
+            deathSummarySlot = nextSlot;
             deathSummarySwitches++;
             LogBoth("DSLOT-SWITCH dir=" + direction + " slots=[" + string.Join(",", SlotStrings(slots))
-                + "] at=" + at + " was=" + wasSlot + " now=" + deathSummarySlot);
-            ApplyDeathSummary();
+                + "] was=" + wasSlot + " now=" + deathSummarySlot);
+            bool previousPolling = deathSummarySwitchPolling;
+            deathSummarySwitchPolling = true;
+            try { ApplyDeathSummary(); }
+            finally { deathSummarySwitchPolling = previousPolling; }
             LogBoth("DSLOT-AFTER now=" + deathSummarySlot + " report=" + deathSummaryReport);
             return true;
         }
@@ -607,17 +666,18 @@ namespace EtgMultiplayer
             {
                 // 原版那几格里归属不明的（`SlotOfPlayer` 认不出，例如我们临时补出来的
                 // 第二个玩家）**归回本机槽位**：否则它们既不属于任何人，就再也不会显示。
+                int localSlot = SettlementFlowRules.ResolveLocalSlot(IsClient, mySlot);
                 for (int i = 0; i < deathSummaryEquipment.Count; i++)
                     if (deathSummaryEquipment[i] != null && deathSummaryEquipment[i].slot < 0)
-                        deathSummaryEquipment[i].slot = 0;
+                        deathSummaryEquipment[i].slot = localSlot;
                 List<tk2dBaseSprite> all = new List<tk2dBaseSprite>();
                 all.AddRange(nativeSprites);
                 int added = 0;
                 for (int slot = 0; slot <= MaxPeers; slot++)
                 {
                     if (HasEquipmentCells(slot)) continue;
-                    PlayerRunStats stats;
-                    if (!runStats.TryGetValue(slot, out stats) || stats == null) continue;
+                    PlayerRunStats stats = DeathSummaryStats(slot);
+                    if (stats == null) continue;
                     if (stats.participantId == Guid.Empty) continue;
                     List<int> items = stats.cardItems;
                     if (items == null || items.Count == 0) continue;
@@ -705,10 +765,12 @@ namespace EtgMultiplayer
         private int SlotOfPlayer(PlayerController player)
         {
             if (player == null) return -1;
-            if (player.IsPrimaryPlayer) return 0;
+            int localSlot = SettlementFlowRules.ResolveLocalSlot(IsClient, mySlot);
+            if (player.IsPrimaryPlayer) return localSlot;
             byte identity = (byte)player.characterIdentity;
-            for (int slot = 1; slot <= MaxPeers; slot++)
+            for (int slot = 0; slot <= MaxPeers; slot++)
             {
+                if (slot == localSlot) continue;
                 Peer peer;
                 if (remotePlayers.TryGetValue(slot, out peer) && peer != null && peer.hasIdentity
                     && peer.charIdentity == identity) return slot;

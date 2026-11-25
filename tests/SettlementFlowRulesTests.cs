@@ -1,0 +1,78 @@
+using System;
+using System.Collections.Generic;
+using EtgMultiplayer;
+
+public static class SettlementFlowRulesTests
+{
+    private static void Require(bool condition, string message)
+    {
+        if (!condition) throw new Exception(message);
+    }
+
+    public static int Main()
+    {
+        // 1. Local slot attribution (Client must own mySlot, never Host 0)
+        Require(SettlementFlowRules.ResolveLocalSlot(false, 0) == 0, "Host local slot must be 0");
+        Require(SettlementFlowRules.ResolveLocalSlot(false, 2) == 0, "Host local slot remains 0");
+        Require(SettlementFlowRules.ResolveLocalSlot(true, 1) == 1, "Client P2 must map to slot 1");
+        Require(SettlementFlowRules.ResolveLocalSlot(true, 3) == 3, "Client P4 must map to slot 3");
+        Require(SettlementFlowRules.ResolveLocalSlot(true, 0) == 0, "Fallback if mySlot uninitialized");
+        Console.WriteLine("PASS local-slot-resolution");
+
+        // 2. Default summary slot picks valid existing selection, else localSlot, else slots[0]
+        List<int> slots = new List<int> { 0, 1, 2 };
+        Require(SettlementFlowRules.ResolveDefaultSummarySlot(slots, -1, 1) == 1,
+            "Client summary page should default to its own slot (1)");
+        Require(SettlementFlowRules.ResolveDefaultSummarySlot(slots, -1, 0) == 0,
+            "Host summary page should default to its own slot (0)");
+        Require(SettlementFlowRules.ResolveDefaultSummarySlot(slots, 2, 1) == 2,
+            "Explicitly switched slot must be preserved while valid");
+        Require(SettlementFlowRules.ResolveDefaultSummarySlot(slots, 3, 2) == 2,
+            "Invalid stale slot must fall back to localSlot");
+        Require(SettlementFlowRules.ResolveDefaultSummarySlot(new List<int> { 0, 2 }, -1, 1) == 0,
+            "Missing localSlot must fall back to first available slot");
+        Require(SettlementFlowRules.ResolveDefaultSummarySlot(new List<int>(), -1, 0) == -1,
+            "Empty slots returns -1");
+        Console.WriteLine("PASS default-summary-slot");
+
+        // 3. Teammate switch cycling (wraps forward and backward cleanly)
+        Require(SettlementFlowRules.ComputeNextSummarySlot(slots, 0, 1) == 1, "0 -> +1 => 1");
+        Require(SettlementFlowRules.ComputeNextSummarySlot(slots, 2, 1) == 0, "2 -> +1 wraps => 0");
+        Require(SettlementFlowRules.ComputeNextSummarySlot(slots, 0, -1) == 2, "0 -> -1 wraps => 2");
+        Require(SettlementFlowRules.ComputeNextSummarySlot(slots, 1, -1) == 0, "1 -> -1 => 0");
+        Require(SettlementFlowRules.ComputeNextSummarySlot(new List<int> { 2 }, 2, 1) == 2, "Single slot stays put");
+        Require(SettlementFlowRules.ComputeNextSummarySlot(new List<int> { 0, 3 }, 99, -1) == 3,
+            "Unknown current slot anchors at 0 then wraps backward to 3");
+        Console.WriteLine("PASS teammate-switch-cycling");
+
+        // 4. Result page Main Menu exit, SUPERBOSSRUSH override, and Foyer restart mode cleanup
+        Require(SettlementFlowRules.ShouldInterceptResultMainMenu(true, false, false), "Active session intercepts ESC/MainMenu");
+        Require(SettlementFlowRules.ShouldInterceptResultMainMenu(false, true, false), "Client with peer intercepts ESC/MainMenu");
+        Require(SettlementFlowRules.ShouldInterceptResultMainMenu(false, false, true), "Hosting intercepts ESC/MainMenu");
+        Require(!SettlementFlowRules.ShouldInterceptResultMainMenu(false, false, false), "Solo offline keeps native MainMenu");
+
+        Require(SettlementFlowRules.ShouldShowSuperBossRushQuickRestartButton(true, false, true),
+            "Multiplayer SUPERBOSSRUSH must show return-to-foyer button");
+        Require(!SettlementFlowRules.ShouldShowSuperBossRushQuickRestartButton(true, false, false),
+            "Normal mode uses ResultRestartHooks label/visibility path");
+        Require(SettlementFlowRules.ShouldOverrideSuperBossRushQuickRestart(true, false, false, true),
+            "Host clicking quick restart in SUPERBOSSRUSH routes to RestartToFoyer");
+        Require(!SettlementFlowRules.ShouldOverrideSuperBossRushQuickRestart(true, false, true, true),
+            "Client in SUPERBOSSRUSH defers to ResultQuickRestartPrefix");
+        Require(!SettlementFlowRules.ShouldOverrideSuperBossRushQuickRestart(true, true, false, true),
+            "Already in coordinatedRestart must pass through");
+
+        Require(SettlementFlowRules.ShouldResetSuperBossRushOnFoyerRestart(true, 0, true),
+            "Coordinated foyer restart must reset SUPERBOSSRUSH back to NORMAL");
+        Require(!SettlementFlowRules.ShouldResetSuperBossRushOnFoyerRestart(true, 3, true),
+            "Non-foyer restart target keeps SUPERBOSSRUSH");
+        Require(SettlementFlowRules.ResultMainMenuLabel(true, false) == "解散房间", "Host exit label");
+        Require(SettlementFlowRules.ResultMainMenuLabel(false, true) == "退出房间", "Client exit label");
+        Require(SettlementFlowRules.ResultQuickRestartLabel(false) == "返回集结前厅", "Host return label");
+        Require(SettlementFlowRules.ResultQuickRestartLabel(true) == "等待主机返回集结前厅", "Client return label");
+        Console.WriteLine("PASS result-exit-and-superbossrush-rules");
+
+        Console.WriteLine("SUMMARY PASS");
+        return 0;
+    }
+}
