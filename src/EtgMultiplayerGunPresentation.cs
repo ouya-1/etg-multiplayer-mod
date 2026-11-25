@@ -5,18 +5,14 @@ using UnityEngine;
 // Ticket #222 (gun-sync/beam-switch): the receiver-side lifetime of the *continuous* gun
 // muzzle presentation.  The remote gun visual is a single tk2dSprite re-sprited from each
 // footer sample; it has no consumer for the native continuous muzzle flash pool
-// (Gun.usesContinuousMuzzleFlash / Gun.muzzleFlashEffects, decompiled/Gun.cs:238-241) and no
-// consumer for the loop sound the native gun starts on the first shoot of a beam operation
-// (decompiled/Gun.cs:3943-3955) and stops when that operation ends
-// (decompiled/Gun.cs:3172-3176, :4840-4844).
-//
-// This file rebuilds those two effects locally from data the receiver already has: the weapon
+// (Gun.usesContinuousMuzzleFlash / Gun.muzzleFlashEffects, decompiled/Gun.cs:238-241).
+// This file rebuilds only the continuous muzzle effect locally from data the receiver already has: the weapon
 // footer's phase/operation/flags (src/EtgMultiplayerWeapons.cs:848-853), the 0x14 descriptor's
 // muzzle anchor (src/EtgMultiplayerWeapons.cs:609) and the native gun resource resolved by
 // ResolveGunVisual.  It adds no message, no field and no wire change.
 //
-// One presentation is keyed by (slot, operation id).  Fire state can restore a missing
-// continuous muzzle pool; flags&1 starts audio once.  A phase other than Fire, a gun change,
+// One presentation is keyed by (slot, operation id). Fire state can restore a missing
+// continuous muzzle pool. A phase other than Fire, a gun change,
 // an invalidated descriptor origin or a different current operation ends the presentation.  Only
 // the operation that is actually active can be retired, so a late stop of the previous
 // operation cannot kill the next one.
@@ -27,9 +23,9 @@ namespace EtgMultiplayer
         private const float RemoteGunPresentationLogSeconds = 5f;
         private const int RemoteGunPresentationLimit = 8;
 
-        // One remote slot's continuous-muzzle presentation.  The record outlives a single
-        // operation on purpose: lastOperation/lastStartOperation are what make a reordered
-        // footer (UDP) or a duplicated start a no-op instead of a second spawn/post.
+        // One remote slot's continuous-muzzle presentation. The record outlives a single
+        // operation on purpose: lastOperation/lastStartOperation make a reordered footer (UDP)
+        // or duplicated start a no-op instead of a second VFX spawn.
         private sealed class RemoteGunPresentation
         {
             internal bool active;
@@ -44,10 +40,6 @@ namespace EtgMultiplayer
             // wrapper therefore never reaches the local player's own muzzle flash pool of the same
             // gun (decompiled/VFXComplex.cs:93-107).
             internal VFXPool muzzlePool;
-            internal GameObject audio;
-            internal bool audioRegistered;
-            internal bool audioPosted;
-            internal uint playingId;
             // #217 互斥守卫 (b): this operation's continuous pool was left to the captured replay,
             // and the counters that make the decision visible in the bounded log/Describe line.
             internal bool sharedVfxDeferred;
@@ -120,11 +112,9 @@ namespace EtgMultiplayer
                     else if (peer.remoteGunId != record.gunId) reason = "gun-changed";
                     else if (!WeaponDescriptorOriginCurrent(peer, visual.origin)) reason = "descriptor-invalid";
                     else if (operation != record.operationId) reason = "operation-changed";
-                    if (reason == null)
-                        UpdateRemoteGunPresentationAnchor(record, descriptor, visual);
                     // Only the active operation is retired here; an older operation's stop was
                     // already filtered by the stale-operation check above.
-                    else RetireRemoteGunPresentation(slot, reason);
+                    if (reason != null) RetireRemoteGunPresentation(slot, reason);
                 }
                 if ((flags & FlagFireCaptured) != 0)
                 {
@@ -183,19 +173,6 @@ namespace EtgMultiplayer
             }
         }
 
-        // Keep the loop emitter on the muzzle the way the native gun's own game object moves with
-        // the hand; the VFX children follow the gun visual through their parent transform.
-        private void UpdateRemoteGunPresentationAnchor(RemoteGunPresentation record,
-            RemoteWeaponDescriptor descriptor, RemoteGunVisual visual)
-        {
-            if (record.audio == null) return;
-            Vector3 muzzle = RemoteGunMuzzlePosition(descriptor, visual);
-            record.audio.transform.position = muzzle;
-            if (!record.audioRegistered) return;
-            try { AkSoundEngine.SetObjectPosition(record.audio, record.audio.transform); }
-            catch (Exception) { record.failures++; }
-        }
-
         private void StartRemoteGunPresentation(int slot, Peer peer, RemoteWeaponDescriptor descriptor,
             RemoteGunVisual visual, RemoteGunPresentation record, ushort operation, bool startEdge)
         {
@@ -231,56 +208,7 @@ namespace EtgMultiplayer
                 try { pool = CreateRemoteMuzzlePool(gun.muzzleFlashEffects); }
                 catch (Exception) { pool = null; }
             }
-            // The native beam's first shoot posts the shot event once per operation and its
-            // CeaseAttack/ClearBeams posts the loop stop; the same start/stop pair is what this
-            // presentation reproduces, independent of isAudioLoop (that flag only latches the
-            // *repeated* per-shot audio, which a beam never reaches, decompiled/Gun.cs:3943-3955).
-            bool audioEnabled = false;
-            try { audioEnabled = GameManager.AUDIO_ENABLED; }
-            catch (Exception) { }
             Vector3 muzzlePosition = RemoteGunMuzzlePosition(descriptor, visual);
-            GameObject emitter = null;
-            bool registered = false, posted = false;
-            uint playingId = 0;
-            if (startEdge && audioEnabled)
-            {
-                try
-                {
-                    emitter = new GameObject("EtgmRemoteGunAudio_" + slot);
-                    if (visual.go != null) emitter.transform.parent = visual.go.transform;
-                    emitter.transform.position = muzzlePosition;
-                    registered = AkSoundEngine.RegisterGameObj(emitter) == AKRESULT.AK_Success;
-                    if (!registered)
-                    {
-                        UnityEngine.Object.Destroy(emitter);
-                        emitter = null;
-                    }
-                    else
-                    {
-                        // Player gun audio moves with the hand; the native AkGameObj does the same
-                        // every frame for the local player's gun.
-                        AkSoundEngine.SetObjectPosition(emitter, emitter.transform);
-                        if (!string.IsNullOrEmpty(gun.gunSwitchGroup))
-                            AkSoundEngine.SetSwitch("WPN_Guns", gun.gunSwitchGroup, emitter);
-                        playingId = AkSoundEngine.PostEvent("Play_WPN_gun_shot_01", emitter);
-                        posted = true;
-                    }
-                }
-                catch (Exception)
-                {
-                    if (emitter != null)
-                    {
-                        try { if (registered) AkSoundEngine.UnregisterGameObj(emitter); }
-                        catch (Exception) { }
-                        UnityEngine.Object.Destroy(emitter);
-                        emitter = null;
-                    }
-                    registered = false;
-                    posted = false;
-                    playingId = 0;
-                    record.failures++;
-                }
-            }
             bool vfxSpawned = false;
             if (pool != null)
             {
@@ -301,13 +229,13 @@ namespace EtgMultiplayer
                     pool = null;
                 }
             }
-            if (pool == null && emitter == null)
+            if (pool == null)
             {
-                if (record.muzzlePool == null && record.audio == null)
+                if (record.muzzlePool == null)
                 {
                     record.ineligible++;
                     LogRemoteGunPresentation(slot, "skip no-effect gun=" + peer.remoteGunId
-                        + " beam=1 continuous=" + (wantsVfx ? "1" : "0") + " audio=" + (audioEnabled ? "1" : "0"));
+                        + " beam=1 continuous=" + (wantsVfx ? "1" : "0"));
                 }
                 return;
             }
@@ -315,18 +243,9 @@ namespace EtgMultiplayer
             record.gunId = peer.remoteGunId;
             record.operationId = operation;
             if (pool != null) record.muzzlePool = pool;
-            if (startEdge)
-            {
-                record.audio = emitter;
-                record.audioRegistered = registered;
-                record.audioPosted = posted;
-                record.playingId = playingId;
-            }
             record.starts++;
             LogRemoteGunPresentation(slot, "start gun=" + record.gunId + " op=" + operation
-                + " vfx=" + (vfxSpawned ? "1" : "0") + " audio=" + (posted ? "1" : "0")
-                + " playingId=" + playingId + " loop=" + (gun.isAudioLoop ? "1" : "0")
-                + " switch=" + (gun.gunSwitchGroup != null ? gun.gunSwitchGroup : ""));
+                + " vfx=" + (vfxSpawned ? "1" : "0"));
         }
 
         private void RetireRemoteGunPresentation(int slot, string reason)
@@ -339,36 +258,7 @@ namespace EtgMultiplayer
                 if (record.muzzlePool != null) record.muzzlePool.DestroyAll();
             }
             catch (Exception) { record.failures++; }
-            try
-            {
-                if (record.audio != null)
-                {
-                    if (record.audioRegistered)
-                    {
-                        try
-                        {
-                            if (record.audioPosted && record.playingId != 0)
-                                AkSoundEngine.StopPlayingID(record.playingId);
-                        }
-                        catch (Exception) { record.failures++; }
-                        try
-                        {
-                            if (record.audioPosted)
-                                AkSoundEngine.PostEvent("Stop_WPN_gun_loop_01", record.audio);
-                        }
-                        catch (Exception) { record.failures++; }
-                        try { AkSoundEngine.UnregisterGameObj(record.audio); }
-                        catch (Exception) { record.failures++; }
-                    }
-                    UnityEngine.Object.Destroy(record.audio);
-                }
-            }
-            catch (Exception) { record.failures++; }
             record.muzzlePool = null;
-            record.audio = null;
-            record.audioRegistered = false;
-            record.audioPosted = false;
-            record.playingId = 0;
             record.retirements++;
             LogRemoteGunPresentation(slot, "retire " + reason + " gun=" + record.gunId + " op=" + record.operationId);
         }

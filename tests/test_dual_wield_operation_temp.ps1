@@ -5,6 +5,7 @@ param(
     [ValidateSet('DualWield', 'Presentation', 'ChargeStats', 'ContinuousMuzzle', 'MeleePhase')][string]$Suite = 'DualWield',
     [string]$NativeModuleSource,
     [string]$ParserDirectory = $PSHOME,
+    [switch]$CandidateOnly,
     [ValidateRange(1, 60)][int]$TimeoutSeconds = 60
 )
 $ErrorActionPreference = 'Stop'
@@ -35,6 +36,7 @@ $result = [ordered]@{
     suite = $Suite; status = 'INCOMPLETE'; sourceHead = $null
     baseline = $(if ($Suite -eq 'ContinuousMuzzle') { '8a3a41f7f6317a4f28bbbdddc7c48d9a1c3f27ce' } elseif ($Suite -eq 'ChargeStats') { 'b36e61bd' } else { 'cc9011c7' })
     sourceMode = 'CURRENT_WORKTREE_FILES'; nativeExecution = $false; window = 'NOT_USED'
+    candidateOnly = $CandidateOnly.IsPresent
     boundary = 'DualWield extracts complete footer writer/reader, phase/operation, queue/drain/scene capture, operation ingest and reload casing scheduler/iterator. Unity state, database, coroutine clock, mounts and debris calls are models. Presentation reuses its existing member list and fixture assertions without invoking its historical runner; full PastSceneWire/Protocol/ReliableStream sources supply types, while Past view flags default to None and ghost material restore is an untested no-op boundary. Native input/cooldown, pose envelope, pixels, charged modules, Past behavior and full plugin build are not tested.'
     commands = @(); runs = @(); cleanup = 'NOT_ATTEMPTED'
 }
@@ -84,12 +86,11 @@ if ($Suite -eq 'ContinuousMuzzle') {
         'continuous-captured-late-latches-after-bit-clears', 'continuous-captured-without-edge-survives-body-rebuild',
         'continuous-captured-edge-survives-body-rebuild',
         'continuous-new-op-clears-captured-state', 'continuous-new-captured-op-retires-old-before-latch',
-        'continuous-active-audio-missing-pool-recovers', 'continuous-state-repeats-do-not-create-or-count',
-        'continuous-late-edge-adds-audio-keeps-pool', 'continuous-empty-edge-keeps-existing-pool-without-noeffect',
+        'continuous-active-vfx-missing-pool-recovers', 'continuous-state-repeats-do-not-create-or-count',
+        'continuous-late-edge-keeps-vfx-pool-silent', 'continuous-empty-edge-keeps-existing-pool-without-noeffect',
         'continuous-current-idle-retires-once', 'continuous-old-op-stop-cannot-retire-current',
         'continuous-origin-revocation-retires', 'continuous-operation-wrap-restores-state',
         'continuous-no-native-resource-state-silent', 'continuous-ordinary-state-silent',
-        'continuous-audio-only-state-preserves-emitter-and-counts',
         'continuous-noncontinuous-beam-state-silent', 'continuous-null-pool-state-silent',
         'continuous-none-pool-state-silent', 'continuous-null-groups-state-silent',
         'continuous-empty-groups-state-silent', 'continuous-empty-complexes-state-silent'
@@ -140,7 +141,7 @@ function Write-Generated([string]$Name, [string]$Text) {
 }
 function Extract-Product([hashtable]$Members, [string]$Control, [string]$Revision) {
     $pieces = [Collections.Generic.List[string]]::new()
-    $pieces.Add('using System; using System.Collections; using System.Collections.Generic; using System.Diagnostics; using System.Globalization; using System.Text; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
+    $pieces.Add('using System; using System.Collections; using System.Collections.Generic; using System.Diagnostics; using System.Globalization; using System.Text; using UnityEngine; using HarmonyLib; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
     foreach ($file in ($Members.Keys | Sort-Object)) {
         $text = Read-Source ('src/' + $file) $Revision
         $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
@@ -304,6 +305,7 @@ try {
         }, $true))
         if ($tables.Count -ne 1) { throw 'Expected a literal presentation member table.' }
         $members = $tables[0].SafeGetValue()
+        $members['EtgMultiplayerWeapons.cs'] += '?ShipAimAngleField'
         $members['EtgMultiplayerGunPresentation.cs'] += '?remoteSuckTick'
         if ($Suite -eq 'ChargeStats') {
             $members['EtgMultiplayerStats.cs'] += @('CollectLocalStatValues','BuildPlayerStatsPacket','AcceptPlayerStats',
@@ -335,11 +337,20 @@ try {
             $controls += @('baseline', 'regression')
         }
     }
+    if ($CandidateOnly) { $controls = @('candidate') }
     $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
     foreach ($control in $controls) {
         $revision = if ($control -eq 'baseline') { $result.baseline } elseif ($control -eq 'regression') { $result.regression } else { '' }
         $product = Extract-Product $members $control $revision
         $controlFixtures = @($fixtures)
+        $controlChecks = $expectedChecks
+        if ($Suite -eq 'ContinuousMuzzle' -and $control -ne 'candidate') {
+            $controlFixtures = @($controlFixtures | Where-Object { [IO.Path]::GetFileName($_) -ne 'ContinuousMuzzleTests.cs' })
+            $controlFixtures += Write-Generated "$control-ContinuousMuzzleTests.cs" (Read-Source 'tests/ContinuousMuzzleTests.cs' 'b245760cb5c4e2a48d1832547f32e4a3a26c0283')
+            $controlChecks = @($expectedChecks | ForEach-Object {
+                $_.Replace('continuous-active-vfx-missing-pool-recovers', 'continuous-active-audio-missing-pool-recovers').Replace('continuous-late-edge-keeps-vfx-pool-silent', 'continuous-late-edge-adds-audio-keeps-pool')
+            }) + @('continuous-audio-only-state-preserves-emitter-and-counts')
+        }
         if ($Suite -notin @('DualWield', 'MeleePhase')) {
             $controlFixtures += Write-Generated "$control-StatsWire.cs" (Read-Source 'src/EtgMultiplayerStatsWire.cs' $revision)
         }
@@ -371,8 +382,8 @@ try {
         }
         if ($Suite -in @('DualWield', 'ChargeStats', 'ContinuousMuzzle', 'MeleePhase')) {
             $names = @($outcomes | ForEach-Object { $_.Substring(5) })
-            if (($Suite -eq 'DualWield' -and [int]$match.Groups[3].Value -ne 0) -or $outcomes.Count -ne $expectedChecks.Count -or
-                @(Compare-Object ($expectedChecks | Sort-Object) ($names | Sort-Object)).Count -ne 0) {
+            if (($Suite -eq 'DualWield' -and [int]$match.Groups[3].Value -ne 0) -or $outcomes.Count -ne $controlChecks.Count -or
+                @(Compare-Object ($controlChecks | Sort-Object) ($names | Sort-Object)).Count -ne 0) {
                 throw "$control did not execute the exact check set."
             }
         } elseif ($Suite -eq 'Presentation' -and $outcomes.Count -ne 104) {

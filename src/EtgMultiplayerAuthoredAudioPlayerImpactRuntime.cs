@@ -35,7 +35,6 @@ namespace EtgMultiplayer
             internal void Observe(uint localNowMs, uint sourceMillis)
             {
                 int delta = unchecked((int)(localNowMs - sourceMillis));
-                if (delta < 0) return;
                 if (!seeded)
                 {
                     offsetMs = delta;

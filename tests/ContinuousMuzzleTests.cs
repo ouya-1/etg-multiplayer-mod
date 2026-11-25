@@ -100,7 +100,7 @@ namespace EtgMultiplayer
                     && ReferenceEquals(rig.Pool.effects[0].effects, rig.source.effects[0].effects)
                     && rig.Pool.lastParent == rig.view.p.remoteGunVisuals[1].go.transform
                     && rig.source.spawns == 0 && VFXPool.SpawnCalls == 1 && rig.Record.starts == 1
-                    && AkSoundEngine.ShotPosts == 1;
+                    && AkSoundEngine.ShotPosts == 0;
             });
             ContinuousCase("continuous-missed-first-edge-state-recovers", delegate {
                 var rig = new ContinuousMuzzleRig();
@@ -124,7 +124,7 @@ namespace EtgMultiplayer
                 for (int frame = 0; frame < 4; frame++) rig.Draw();
                 return transition[WeaponPhaseOffset + 3] == 3 && first != null
                     && ReferenceEquals(first, rig.Pool) && first.destroys == 0
-                    && rig.Record.starts == 1 && rig.Record.retirements == 0 && AkSoundEngine.ShotPosts == 1;
+                    && rig.Record.starts == 1 && rig.Record.retirements == 0 && AkSoundEngine.ShotPosts == 0;
             });
             ContinuousCase("continuous-stale-body-same-op-state-recovers", delegate {
                 var rig = new ContinuousMuzzleRig();
@@ -137,26 +137,24 @@ namespace EtgMultiplayer
                 bool retired = first.destroys == 1 && !rig.Record.active;
                 rig.Receive(rig.Sample(PhaseFire)); rig.Draw();
                 return stale && retired && rig.view.peer.remoteOperationId == operation && rig.Pool != null
-                    && !ReferenceEquals(first, rig.Pool) && rig.Record.starts == 2 && AkSoundEngine.ShotPosts == 1;
+                    && !ReferenceEquals(first, rig.Pool) && rig.Record.starts == 2 && AkSoundEngine.ShotPosts == 0;
             });
             ContinuousCase("continuous-same-edge-body-rebuild-restores-only-vfx", delegate {
                 var rig = new ContinuousMuzzleRig();
                 rig.Receive(rig.Sample(PhaseFire)); rig.Draw();
                 rig.RebuildBody(); rig.Draw();
-                return rig.Pool != null && rig.Record.starts == 2 && AkSoundEngine.ShotPosts == 1
-                    && AkSoundEngine.PlayingStops == 1 && AkSoundEngine.LoopStops == 1;
+                return rig.Pool != null && rig.Record.starts == 2 && AkSoundEngine.ShotPosts == 0
+                    && AkSoundEngine.PlayingStops == 0 && AkSoundEngine.LoopStops == 0;
             });
             ContinuousCase("continuous-captured-late-latches-after-bit-clears", delegate {
                 var rig = new ContinuousMuzzleRig();
                 rig.Accept(PhaseFire, 7, 1); rig.Draw();
                 VFXPool first = rig.Pool;
-                GameObject audio = rig.Record.audio;
                 rig.Accept(PhaseFire, 7, FlagFireCaptured); rig.Draw();
                 rig.Accept(PhaseFire, 7, 0); rig.Draw(); rig.Draw();
                 return first.destroys == 1 && rig.Pool == null && rig.Record.sharedVfxDeferred
-                    && ReferenceEquals(audio, rig.Record.audio) && !audio.destroyQueued
                     && rig.Record.sharedPoolLateRetires == 1 && rig.Record.starts == 1
-                    && VFXPool.SpawnCalls == 1 && AkSoundEngine.ShotPosts == 1;
+                    && VFXPool.SpawnCalls == 1 && AkSoundEngine.ShotPosts == 0;
             });
             ContinuousCase("continuous-captured-without-edge-survives-body-rebuild", delegate {
                 var rig = new ContinuousMuzzleRig();
@@ -168,18 +166,17 @@ namespace EtgMultiplayer
             ContinuousCase("continuous-captured-edge-survives-body-rebuild", delegate {
                 var rig = new ContinuousMuzzleRig();
                 rig.Accept(PhaseFire, 7, (byte)(1 | FlagFireCaptured)); rig.Draw();
-                GameObject audio = rig.Record.audio;
                 rig.RebuildBody(); rig.Accept(PhaseFire, 7, 0); rig.Draw();
-                return audio != null && audio.destroyQueued && rig.Record.sharedVfxDeferred
+                return rig.Record.sharedVfxDeferred
                     && !rig.Record.active && rig.Pool == null && VFXPool.SpawnCalls == 0
-                    && rig.Record.starts == 1 && AkSoundEngine.ShotPosts == 1 && AkSoundEngine.LoopStops == 1;
+                    && rig.Record.starts == 0 && AkSoundEngine.ShotPosts == 0 && AkSoundEngine.LoopStops == 0;
             });
             ContinuousCase("continuous-new-op-clears-captured-state", delegate {
                 var rig = new ContinuousMuzzleRig();
                 rig.Accept(PhaseFire, 7, (byte)(1 | FlagFireCaptured)); rig.Draw();
                 rig.Accept(PhaseFire, 8, 0); rig.Draw();
                 return !rig.Record.sharedVfxDeferred && rig.Pool != null && rig.Record.operationId == 8
-                    && VFXPool.SpawnCalls == 1 && AkSoundEngine.ShotPosts == 1;
+                    && VFXPool.SpawnCalls == 1 && AkSoundEngine.ShotPosts == 0;
             });
             ContinuousCase("continuous-new-captured-op-retires-old-before-latch", delegate {
                 var rig = new ContinuousMuzzleRig();
@@ -189,16 +186,13 @@ namespace EtgMultiplayer
                 return old.destroys == 1 && rig.Record.retirements == 1 && rig.Record.sharedVfxDeferred
                     && rig.Record.sharedPoolLateRetires == 0 && rig.Pool == null && VFXPool.SpawnCalls == 1;
             });
-            ContinuousCase("continuous-active-audio-missing-pool-recovers", delegate {
+            ContinuousCase("continuous-active-vfx-missing-pool-recovers", delegate {
                 var rig = new ContinuousMuzzleRig();
                 rig.gun.muzzleFlashEffects = null;
                 rig.Receive(rig.Sample(PhaseFire)); rig.Draw();
-                GameObject audio = rig.Record.audio;
                 rig.gun.muzzleFlashEffects = rig.source;
                 rig.Receive(rig.Sample(PhaseFire)); rig.Draw();
-                return rig.Pool != null && audio != null && ReferenceEquals(audio, rig.Record.audio)
-                    && !audio.destroyQueued && rig.Record.audioPosted && rig.Record.playingId == 1
-                    && rig.Record.starts == 2 && AkSoundEngine.ShotPosts == 1;
+                return rig.Pool != null && rig.Record.starts == 1 && AkSoundEngine.ShotPosts == 0;
             });
             ContinuousCase("continuous-state-repeats-do-not-create-or-count", delegate {
                 var rig = new ContinuousMuzzleRig();
@@ -208,13 +202,13 @@ namespace EtgMultiplayer
                 return rig.Pool != null && rig.Record.starts == 1 && rig.Record.ineligible == 0
                     && VFXPool.Created == created && VFXPool.SpawnCalls == 1 && AkSoundEngine.ShotPosts == 0;
             });
-            ContinuousCase("continuous-late-edge-adds-audio-keeps-pool", delegate {
+            ContinuousCase("continuous-late-edge-keeps-vfx-pool-silent", delegate {
                 var rig = new ContinuousMuzzleRig();
                 rig.Accept(PhaseFire, 7, 0); rig.Draw();
                 VFXPool first = rig.Pool;
                 rig.Accept(PhaseFire, 7, 1); rig.Draw(); rig.Draw();
                 return first != null && ReferenceEquals(first, rig.Pool) && VFXPool.SpawnCalls == 1
-                    && rig.Record.starts == 2 && rig.Record.lastStartOperation == 7 && AkSoundEngine.ShotPosts == 1;
+                    && rig.Record.starts == 1 && rig.Record.lastStartOperation == 7 && AkSoundEngine.ShotPosts == 0;
             });
             ContinuousCase("continuous-empty-edge-keeps-existing-pool-without-noeffect", delegate {
                 var rig = new ContinuousMuzzleRig(); GameManager.AUDIO_ENABLED = false;
@@ -229,7 +223,7 @@ namespace EtgMultiplayer
                 VFXPool first = rig.Pool;
                 rig.Receive(rig.Sample(PhaseIdle)); rig.Draw(); rig.Draw();
                 return first.destroys == 1 && !rig.Record.active && rig.Record.retirements == 1
-                    && AkSoundEngine.LoopStops == 1 && AkSoundEngine.PlayingStops == 1;
+                    && AkSoundEngine.LoopStops == 0 && AkSoundEngine.PlayingStops == 0;
             });
             ContinuousCase("continuous-old-op-stop-cannot-retire-current", delegate {
                 var rig = new ContinuousMuzzleRig(); rig.Accept(PhaseFire, 8, 1); rig.Draw();
@@ -262,18 +256,6 @@ namespace EtgMultiplayer
                         rig.view.p.remoteGunVisuals[1]);
                 return rig.Record.ineligible == skipped && PickupObjectDatabase.Reads == reads
                     && VFXPool.Created == created && rig.view.p.logs.Count == logs;
-            });
-            ContinuousCase("continuous-audio-only-state-preserves-emitter-and-counts", delegate {
-                var rig = new ContinuousMuzzleRig(); rig.gun.usesContinuousMuzzleFlash = false;
-                rig.Receive(rig.Sample(PhaseFire)); rig.Draw();
-                GameObject audio = rig.Record.audio;
-                rig.Receive(rig.Sample(PhaseFire));
-                int reads = PickupObjectDatabase.Reads, logs = rig.view.p.logs.Count;
-                for (int frame = 0; frame < 10; frame++) rig.Draw();
-                return audio != null && ReferenceEquals(audio, rig.Record.audio) && !audio.destroyQueued
-                    && rig.Record.starts == 1 && rig.Record.ineligible == 0 && rig.Record.audioPosted
-                    && rig.Record.playingId == 1 && PickupObjectDatabase.Reads - reads == 10
-                    && rig.view.p.logs.Count == logs && AkSoundEngine.ShotPosts == 1 && VFXPool.SpawnCalls == 0;
             });
             ContinuousCostCase("continuous-ordinary-state-silent", delegate(ContinuousMuzzleRig rig) {
                 rig.gun.DefaultModule.shootStyle = ProjectileModule.ShootStyle.Projectile;

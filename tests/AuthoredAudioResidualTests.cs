@@ -596,6 +596,41 @@ public static partial class AudioCaptureTests
             Require(frames[1].Name == "Play_WPN_ak47_01");
             Require(ResidualViolations("m2", new[] { "switch", "event", "end" }).Count == 0);
         });
+        Test("m2-dual-wield-same-tick-keeps-independent-tenures", delegate {
+            RequireResidualPreflight(false);
+            EtgMultiplayer.EtgMultiplayerPlugin p = New();
+            ResidualGunFixture local = ResidualLocalGun(15);
+            Gun second = ResidualComponent<Gun>();
+            second.PickupObjectId = 38;
+            second.CurrentOwner = local.player;
+            second.transform.position = new Vector3(2f, 3f, 0f);
+            p.FixturePeer(1, false);
+            ResidualOpenPeerLinks(p, 1);
+            AkSoundEngine.PostEvent("Play_WPN_gun_shot_01", local.gun.gameObject);
+            AkSoundEngine.PostEvent("Play_WPN_gun_shot_01", second.gameObject);
+            Pump(p, 1);
+            List<EtgMultiplayer.AuthoredAudioDeliveryWire.Frame> events = ResidualDeliveryFrames(p);
+            Require(events.Count == 2 && events[0].Kind == EtgMultiplayer.AuthoredAudioDeliveryWire.Event
+                && events[1].Kind == EtgMultiplayer.AuthoredAudioDeliveryWire.Event,
+                "m2-dual-same-tick-events");
+            Require(events[0].Guid == "s0:g15:t1" && events[1].Guid == "s0:g38:t2"
+                && events[0].EmitterLease != events[1].EmitterLease
+                && events[0].CaptureSequence < events[1].CaptureSequence,
+                "m2-dual-separate-identity-and-leases");
+            local.gun.CurrentOwner = null;
+            Pump(p, 1.1f);
+            List<EtgMultiplayer.AuthoredAudioDeliveryWire.Frame> retired = ResidualDeliveryFrames(p);
+            Require(retired.Count == 3 && retired[2].Kind == EtgMultiplayer.AuthoredAudioDeliveryWire.End
+                && retired[2].Guid == events[0].Guid && retired[2].EmitterLease == events[0].EmitterLease,
+                "m2-dual-only-retired-gun-ends");
+            second.transform.position = new Vector3(7f, 9f, 0f);
+            Pump(p, 1.2f);
+            List<EtgMultiplayer.AuthoredAudioDeliveryWire.Frame> moved = ResidualDeliveryFrames(p);
+            Require(moved.Count == 4 && moved[3].Kind == EtgMultiplayer.AuthoredAudioDeliveryWire.Position
+                && moved[3].Guid == events[1].Guid && moved[3].EmitterLease == events[1].EmitterLease
+                && moved[3].X == 7f && moved[3].Y == 9f,
+                "m2-dual-surviving-gun-position-updates");
+        });
         Test("m2-gun-switch-retires-tenure-and-emits-end-same-lease", delegate {
             RequireResidualPreflight(true);
             EtgMultiplayer.EtgMultiplayerPlugin p = New();

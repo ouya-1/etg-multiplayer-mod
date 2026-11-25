@@ -73,8 +73,8 @@ public static partial class AudioCaptureTests
                 (bool)Get(fixture.source, "IsClient") ? "myFloor" : "hostFloorCounter")
             && (Guid)Member(record, "wire") == (Guid)Get(fixture.source, "wireSessionId"), tag + "-origin");
         IDictionary tenures = (IDictionary)Get(fixture.source, "authoredAudioGunTenures");
-        Require(tenures.Count == 1 && tenures.Contains((int)fixture.slot), tag + "-current-tenure");
-        object tenure = tenures[(int)fixture.slot];
+        Require(tenures.Count == 1 && tenures.Contains(gun), tag + "-current-tenure");
+        object tenure = tenures[gun];
         object source = Member(record, "gunSource");
         string guid = "s" + fixture.slot + ":g" + gun.PickupObjectId + ":t" + Member(tenure, "token");
         Require((int)Member(source, "slot") == fixture.slot
@@ -182,7 +182,7 @@ public static partial class AudioCaptureTests
                 Require((int)Get(fixture.source, "authoredAudioCaptureFloor") == oldFloor
                     && (Guid)Get(fixture.source, "authoredAudioCaptureWire") == oldWire
                     && object.ReferenceEquals(previous,
-                        ((IDictionary)Get(fixture.source, "authoredAudioGunTenures"))[(int)fixture.slot]),
+                        ((IDictionary)Get(fixture.source, "authoredAudioGunTenures"))[fixture.local.gun]),
                     "906-switch-scope-not-prewarmed");
                 AkSoundEngine.SetSwitch(ResidualSwitchGroup, "fire", fixture.local.gun.gameObject);
                 object current = ColdCaptureRecord(fixture, fixture.local.gun, "fire", 5, 5, sequence + 1,
@@ -217,7 +217,7 @@ public static partial class AudioCaptureTests
                     && (Guid)Get(fixture.source, "authoredAudioCaptureWire") == oldWire
                     && object.ReferenceEquals(saved, Get(fixture.source, "authoredAudioDuckLowerTenure"))
                     && object.ReferenceEquals(saved,
-                        ((IDictionary)Get(fixture.source, "authoredAudioGunTenures"))[(int)fixture.slot]),
+                        ((IDictionary)Get(fixture.source, "authoredAudioGunTenures"))[fixture.local.gun]),
                     "906-stop-saved-current-before-scope-refresh");
                 AkSoundEngine.PostEvent(ResidualStop, fixture.local.manager.gameObject);
                 object current = ColdCaptureRecord(fixture, fallback, ResidualStop, 6, 1, sequence + 1,
@@ -227,6 +227,25 @@ public static partial class AudioCaptureTests
                     "906-stop-does-not-resurrect-old-saved-tenure");
             });
         }
+
+        Test("target906-same-gun-new-slot-starts-new-tenure", delegate {
+            ResidualUplinkFixture fixture = ColdCaptureUplink(1, 15);
+            const string name = "Play_WPN_gun_shot_01";
+            AkSoundEngine.PostEvent(name, fixture.local.gun.gameObject);
+            object previous = ColdCaptureRecord(fixture, fixture.local.gun, name, 5, 1, 1,
+                "906-original-slot-tenure");
+            Pump(fixture.source, 1);
+            fixture.source.fixtureSent.Clear();
+            Set(fixture.source, "mySlot", (byte)2);
+            fixture.slot = 2;
+            AkSoundEngine.PostEvent(name, fixture.local.gun.gameObject);
+            object current = ColdCaptureRecord(fixture, fixture.local.gun, name, 5, 1, 2,
+                "906-changed-slot-tenure");
+            Require(!object.ReferenceEquals(current, previous)
+                && (int)Member(current, "slot") == 2
+                && ((IDictionary)Get(fixture.source, "authoredAudioGunTenures")).Count == 1,
+                "906-slot-change-rekeys-same-gun");
+        });
 
         Test("control906-warm-same-switch-deduplicates", delegate {
             ResidualUplinkFixture fixture = ColdCaptureUplink(1, 15);

@@ -300,6 +300,22 @@ public class PlayerController : Component
     public tk2dBaseSprite sprite;
     public Color CurrentOverrideColor = new Color(1, 1, 1, 0);
 }
+public class PlayerSpaceshipController : PlayerController
+{
+    private float m_aimAngle;
+}
+namespace HarmonyLib
+{
+    public static class AccessTools
+    {
+        public static System.Reflection.FieldInfo Field(Type type, string name)
+        {
+            return type.GetField(name, System.Reflection.BindingFlags.Public
+                | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.Static);
+        }
+    }
+}
 public class GameManager
 {
     public static GameManager Instance;
