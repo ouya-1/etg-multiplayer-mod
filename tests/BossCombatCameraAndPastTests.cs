@@ -511,6 +511,22 @@ namespace EtgMultiplayer
             Check(TryDecodeBabyDragunJailAction(25, out eaten, out released) && eaten == 4 && released, "BabyDragun decodes 25 released");
             foreach (byte bad in new byte[] { 0, 1, 2, 11, 15, 19, 26 })
                 Check(!TryDecodeBabyDragunJailAction(bad, out eaten, out released), "BabyDragun rejects " + bad);
+
+            int seed1 = ComputeInvisibleBridgeSeed(12345, 40, 80, 0);
+            int seed2 = ComputeInvisibleBridgeSeed(12345, 40, 80, 0);
+            int seed3 = ComputeInvisibleBridgeSeed(12345, 40, 80, 1);
+            int seed4 = ComputeInvisibleBridgeSeed(99999, 40, 80, 0);
+            Check(seed1 != 0 && seed1 == seed2, "InvisibleBridge seed deterministic and non-zero");
+            Check(seed1 != seed3 && seed1 != seed4, "InvisibleBridge seed varies across generations and floors");
+            Check(EncodeInvisibleBridgeGeneration(0) == 30, "InvisibleBridge gen 0 encodes as 30");
+            Check(EncodeInvisibleBridgeGeneration(29) == 59, "InvisibleBridge gen 29 encodes as 59");
+            Check(EncodeInvisibleBridgeGeneration(30) == 30, "InvisibleBridge gen 30 wraps to 30");
+            Check(EncodeInvisibleBridgeGeneration(-1) == 59, "InvisibleBridge negative gen wraps cleanly");
+            int bridgeGen;
+            Check(TryDecodeInvisibleBridgeGeneration(30, out bridgeGen) && bridgeGen == 0, "InvisibleBridge decodes 30 -> 0");
+            Check(TryDecodeInvisibleBridgeGeneration(59, out bridgeGen) && bridgeGen == 29, "InvisibleBridge decodes 59 -> 29");
+            foreach (byte bad in new byte[] { 0, 2, 15, 25, 29, 60 })
+                Check(!TryDecodeInvisibleBridgeGeneration(bad, out bridgeGen), "InvisibleBridge rejects " + bad);
         }
 
         private static void TestGunjurerCatchRadius()
