@@ -1508,6 +1508,7 @@ namespace EtgMultiplayer
         private void ResetPickupSession()
         {
             ClearPickupState();
+            ResetPersonalLootRunHistory();
             foreach (PendingDrop drop in pendingDrops.Values)
                 DestroyGroundPickup(drop.escrow.pickup, "session-teardown");
             pendingDrops.Clear();
