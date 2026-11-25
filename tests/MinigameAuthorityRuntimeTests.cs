@@ -1337,6 +1337,58 @@ public static class MinigameAuthorityRuntimeTests
             "timeout failsafe completes stuck peer and releases pitfall with host's 3 keys");
     }
 
+    private static void ParallelLiveTutorialAndPauseReportsDoNotAbort()
+    {
+        EtgMultiplayerPlugin host = Plugin();
+        host.connectedMask = 7;
+        MetalGearRatRoomController room = new GameObject("live-room").AddComponent<MetalGearRatRoomController>();
+        AIActor rat;
+        SetupParallelEnvironment(host, room, out rat);
+        PunchoutController local = Punchout(0, Collection("live-player", 1), Collection("live-rat", 1));
+        Invoke(host, "HandlePunchoutInit", local);
+        byte sessionId = Field<byte>(host, "parallelPunchoutActiveSessionId");
+        uint sequence = 100;
+        for (int step = 0; step < 600; step++)
+        {
+            foreach (byte slot in new byte[] { 1, 2 })
+                host.HandleMinigameAction(MinigameAuthorityWire.BuildParallelReport(++sequence, 216,
+                    new ParallelPunchoutReport { SessionId = sessionId, Slot = slot,
+                        Outcome = MinigameOutcome.None, HealthPct = 100 }), slot);
+            host.TickMinigameAuthority(0.5f);
+        }
+        Check(host.IsParallelPunchoutActive() && local.teardownCalls == 0 && !room.pitfallsEnabled,
+            "host and unchanged remote tutorial reports survive 300 unscaled seconds without teardown");
+
+        EtgMultiplayerPlugin.MinigamePunchoutWinPostfix(local);
+        local.Opponent.NumKeysDropped = 3;
+        local.TeardownPunchout();
+        for (int step = 0; step < 600; step++)
+        {
+            foreach (byte slot in new byte[] { 1, 2 })
+                host.HandleMinigameAction(MinigameAuthorityWire.BuildParallelReport(++sequence, 216,
+                    new ParallelPunchoutReport { SessionId = sessionId, Slot = slot,
+                        Outcome = MinigameOutcome.None, HealthPct = 100 }), slot);
+            host.TickMinigameAuthority(0.5f);
+        }
+        Check(host.IsParallelPunchoutActive() && !room.pitfallsEnabled && LootEngine.Spawned.Count == 0,
+            "host completion does not turn reporting paused clients into 135-second aborts");
+        for (int step = 0; step < 270; step++)
+        {
+            host.HandleMinigameAction(MinigameAuthorityWire.BuildParallelReport(++sequence, 216,
+                new ParallelPunchoutReport { SessionId = sessionId, Slot = 1,
+                    Outcome = MinigameOutcome.None, HealthPct = 100 }), 1);
+            host.TickMinigameAuthority(0.5f);
+        }
+        Check(host.IsParallelPunchoutActive() && !room.pitfallsEnabled,
+            "one silent peer expires without terminating the other live client's match");
+        host.HandleMinigameAction(MinigameAuthorityWire.BuildParallelReport(++sequence, 216,
+            new ParallelPunchoutReport { SessionId = sessionId, Slot = 1,
+                Flags = MinigameAuthorityWire.ReportFlagFinished, Outcome = MinigameOutcome.PunchoutWin,
+                Phase = 2, HealthPct = 100, KeysDropped = 6 }), 1);
+        Check(!host.IsParallelPunchoutActive() && room.pitfallsEnabled && LootEngine.Spawned.Count == 6,
+            "native final report after long wait settles once with the actual best keys");
+    }
+
     public static int Main()
     {
         try
@@ -1355,6 +1407,7 @@ public static class MinigameAuthorityRuntimeTests
             ParallelLocalInputIsZeroLatencyPassthrough();
             ParallelDeadClientSkipsAndNeverBlocksTeam();
             ParallelDisconnectAndTimeoutAndSpoofProtection();
+            ParallelLiveTutorialAndPauseReportsDoNotAbort();
             Console.WriteLine("MINIGAME_AUTHORITY_RUNTIME PASS checks=" + checks);
             return 0;
         }

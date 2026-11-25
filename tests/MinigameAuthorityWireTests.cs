@@ -213,6 +213,71 @@ public static class MinigameAuthorityWireTests
         Check(timeoutState.ExpireTimedOut(40f, 180f, 135f) && timeoutState.AllDone,
             "timeout expires stuck peer so party never softlocks");
 
+        ParallelPunchoutState liveState = new ParallelPunchoutState();
+        liveState.Begin(9, new byte[] { 0, 1, 2 }, 3);
+        liveState.ApplyReport(0, 9, true, false, MinigameOutcome.PunchoutWin, 2, 100, 4, null);
+        bool liveExpired = false;
+        for (int second = 0; second < 300; second++)
+        {
+            liveState.ApplyReport(1, 9, false, false, MinigameOutcome.None, 0, 100, 0, null);
+            liveState.ApplyReport(2, 9, false, false, MinigameOutcome.None, 0, 100, 0, null);
+            liveExpired |= liveState.ExpireTimedOut(1f, 180f, 135f);
+        }
+        Check(!liveExpired && !liveState.AllDone && liveState.BuildStatus().DoneMask == 1,
+            "unchanged live reports keep tutorial or paused clients active beyond both wall-clock limits");
+        liveState.ApplyReport(1, 9, true, false, MinigameOutcome.PunchoutLose, 0, 0, 2, null);
+        Check(!liveState.AllDone, "finishing one live client still waits for the other paused client");
+        liveState.ApplyReport(2, 9, true, false, MinigameOutcome.PunchoutWin, 2, 100, 6, new[] { 99 });
+        Check(liveState.AllDone && liveState.ComputeTerminal().TeamKeys == 6,
+            "late tutorial completion retains the native six-key result");
+
+        ParallelPunchoutState mixedState = new ParallelPunchoutState();
+        mixedState.Begin(10, new byte[] { 0, 1, 2 }, 3);
+        mixedState.ApplyReport(0, 10, true, false, MinigameOutcome.PunchoutWin, 2, 100, 3, null);
+        bool mixedExpiredEarly = false;
+        for (int second = 0; second < 134; second++)
+        {
+            mixedState.ApplyReport(1, 10, false, false, MinigameOutcome.None, 0, 100, 0, null);
+            mixedExpiredEarly |= mixedState.ExpireTimedOut(1f, 180f, 135f);
+        }
+        Check(!mixedExpiredEarly, "silent peer remains within the existing first-finish grace");
+        mixedState.ApplyReport(1, 10, false, false, MinigameOutcome.None, 0, 100, 0, null);
+        Check(mixedState.ExpireTimedOut(1f, 180f, 135f)
+            && mixedState.BuildStatus().DoneMask == 5 && !mixedState.AllDone,
+            "only the silent seat times out while a reporting seat keeps fighting");
+        Check(!mixedState.ExpireTimedOut(133f, 180f, 135f),
+            "formerly live seat retains its own full silence allowance");
+        Check(!mixedState.ApplyReport(1, 9, false, false, MinigameOutcome.None, 0, 100, 0, null),
+            "wrong session cannot renew a live seat");
+        Check(mixedState.ExpireTimedOut(1f, 180f, 135f) && mixedState.AllDone,
+            "formerly live seat still expires after its own reports stop");
+
+        ParallelPunchoutState noFinishState = new ParallelPunchoutState();
+        noFinishState.Begin(11, new byte[] { 0, 1 }, 2);
+        bool noFinishExpired = false;
+        for (int second = 0; second < 180; second++)
+        {
+            noFinishState.ApplyReport(0, 11, false, false, MinigameOutcome.None, 0, 100, 0, null);
+            noFinishExpired |= noFinishState.ExpireTimedOut(1f, 180f, 135f);
+        }
+        Check(noFinishExpired && noFinishState.BuildStatus().DoneMask == 2 && !noFinishState.AllDone,
+            "initial no-report timeout expires only the absent seat, not the local tutorial");
+        noFinishState.Reset();
+        noFinishState.Begin(12, new byte[] { 0, 1 }, 2);
+        Check(!noFinishState.ExpireTimedOut(179f, 180f, 135f) && !noFinishState.AllDone,
+            "new session resets each seat silence timer");
+        Check(noFinishState.ExpireTimedOut(1f, 180f, 135f) && noFinishState.AllDone,
+            "unchanged initial silence limit remains 180 seconds");
+
+        ParallelPunchoutState lateFinishState = new ParallelPunchoutState();
+        lateFinishState.Begin(13, new byte[] { 0, 1 }, 2);
+        lateFinishState.ExpireTimedOut(170f, 180f, 135f);
+        lateFinishState.ApplyReport(0, 13, true, false, MinigameOutcome.PunchoutWin, 2, 100, 4, null);
+        Check(!lateFinishState.ExpireTimedOut(9f, 180f, 135f) && !lateFinishState.AllDone,
+            "first finisher does not retroactively count preceding silence against the shorter grace");
+        Check(lateFinishState.ExpireTimedOut(1f, 180f, 135f) && lateFinishState.AllDone,
+            "late first finish still respects the existing initial silence deadline");
+
         Console.WriteLine("MINIGAME_AUTHORITY_WIRE PASS checks=" + checks);
     }
 }
