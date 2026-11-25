@@ -144,14 +144,27 @@ namespace EtgMultiplayer
                         RetireRemoteGunChildPresentation(slot);
                         return;
                     }
-                    kind = RemoteGunChildKindFor(template);
+                    bool classified;
+                    kind = RemoteGunChildKindFor(template, out classified);
                     if (kind == RemoteGunChildKindNone)
                     {
                         remoteGunChildIneligible++;
                         RetireRemoteGunChildPresentation(slot);
+                        if (classified)
+                        {
+                            record = RemoteGunChildRecord(slot);
+                            if (record != null)
+                            {
+                                record.templateGunId = peer.remoteGunId;
+                                record.templateKnown = true;
+                                record.template = template;
+                                record.kind = kind;
+                            }
+                        }
                         return;
                     }
                 }
+                if (kind == RemoteGunChildKindNone) return;
                 bool rebuild = record == null || record.anchor != visual.go
                     || record.gunId != peer.remoteGunId || record.kind != kind;
                 if (rebuild)
@@ -179,14 +192,16 @@ namespace EtgMultiplayer
             catch (Exception e) { LogGunVfxFailure("child", e); }
         }
 
-        private static byte RemoteGunChildKindFor(Gun template)
+        private static byte RemoteGunChildKindFor(Gun template, out bool classified)
         {
+            classified = false;
             if (template == null) return RemoteGunChildKindNone;
             try
             {
                 if (template.GetComponent<GunIdleVFX>() != null) return RemoteGunChildKindIdleVfx;
                 if (template.GetComponent<GunderfuryController>() != null) return RemoteGunChildKindGunderfury;
                 if (template.GetComponent<GunParticleSystemController>() != null) return RemoteGunChildKindParticles;
+                classified = true;
             }
             catch (Exception) { }
             return RemoteGunChildKindNone;

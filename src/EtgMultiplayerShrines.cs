@@ -1280,48 +1280,51 @@ namespace EtgMultiplayer
                 RestoreShrineSettlements();
                 if (!IsClient && hosting) TickHostShrineUses();
                 float now = Time.unscaledTime;
-                List<PendingShrineInteraction> pendingSnapshot = new List<PendingShrineInteraction>(pendingShrineUses.Values);
-                foreach (PendingShrineInteraction pending in pendingSnapshot)
+                if (pendingShrineUses.Count > 0)
                 {
-                    if (!PendingShrineCurrent(pending))
+                    List<PendingShrineInteraction> pendingSnapshot = new List<PendingShrineInteraction>(pendingShrineUses.Values);
+                    foreach (PendingShrineInteraction pending in pendingSnapshot)
                     {
-                        RemovePendingShrine(pending, true);
-                        continue;
+                        if (!PendingShrineCurrent(pending))
+                        {
+                            RemovePendingShrine(pending, true);
+                            continue;
+                        }
+                        if (pending.admitting || pending.conversation != null
+                            || (pending.effectStarted && !pending.effectDone && !pending.failed)) continue;
+                        if (!pending.effectStarted && !pending.cancelled && !pending.failed
+                            && (now < pending.firstSentAt || now - pending.firstSentAt >= ShrineRequestTotalTimeout))
+                        {
+                            shrineRequestsExpired++;
+                            pending.cancelled = true;
+                            RollbackLocalShrine(pending);
+                            if (PendingShrineCurrent(pending)) RequestShrineOutcome(pending);
+                            continue;
+                        }
+                        if (pending.granted && !pending.failed && !pending.cancelled && !pending.settlementOnly)
+                            pending.effectQueued = true;
                     }
-                    if (pending.admitting || pending.conversation != null
-                        || (pending.effectStarted && !pending.effectDone && !pending.failed)) continue;
-                    if (!pending.effectStarted && !pending.cancelled && !pending.failed
-                        && (now < pending.firstSentAt || now - pending.firstSentAt >= ShrineRequestTotalTimeout))
+                    RunDeferredShrineEffects();
+                    // Oldest due first keeps retries from starving newly queued completion or cancellation packets.
+                    pendingSnapshot = new List<PendingShrineInteraction>(pendingShrineUses.Values);
+                    pendingSnapshot.Sort(delegate(PendingShrineInteraction a, PendingShrineInteraction b)
+                        { return a.nextRetryAt.CompareTo(b.nextRetryAt); });
+                    int sendBudget = 4;
+                    foreach (PendingShrineInteraction pending in pendingSnapshot)
                     {
-                        shrineRequestsExpired++;
-                        pending.cancelled = true;
-                        RollbackLocalShrine(pending);
-                        if (PendingShrineCurrent(pending)) RequestShrineOutcome(pending);
-                        continue;
+                        if (sendBudget == 0) break;
+                        if (!PendingShrineCurrent(pending) || pending.admitting || pending.conversation != null
+                            || pending.packet == null || now < pending.nextRetryAt) continue;
+                        sendBudget--;
+                        pending.nextRetryAt = now + ShrineRequestRetryInterval;
+                        pending.attempts++;
+                        try
+                        {
+                            TrySendWorldPacketToPeer(pending.packet, pending.lease.host);
+                            shrineRequestsSent++;
+                        }
+                        catch (Exception error) { LogBoth("Shrine send deferred: " + error.Message); }
                     }
-                    if (pending.granted && !pending.failed && !pending.cancelled && !pending.settlementOnly)
-                        pending.effectQueued = true;
-                }
-                RunDeferredShrineEffects();
-                // Oldest due first keeps retries from starving newly queued completion or cancellation packets.
-                pendingSnapshot = new List<PendingShrineInteraction>(pendingShrineUses.Values);
-                pendingSnapshot.Sort(delegate(PendingShrineInteraction a, PendingShrineInteraction b)
-                    { return a.nextRetryAt.CompareTo(b.nextRetryAt); });
-                int sendBudget = 4;
-                foreach (PendingShrineInteraction pending in pendingSnapshot)
-                {
-                    if (sendBudget == 0) break;
-                    if (!PendingShrineCurrent(pending) || pending.admitting || pending.conversation != null
-                        || pending.packet == null || now < pending.nextRetryAt) continue;
-                    sendBudget--;
-                    pending.nextRetryAt = now + ShrineRequestRetryInterval;
-                    pending.attempts++;
-                    try
-                    {
-                        TrySendWorldPacketToPeer(pending.packet, pending.lease.host);
-                        shrineRequestsSent++;
-                    }
-                    catch (Exception error) { LogBoth("Shrine send deferred: " + error.Message); }
                 }
                 DrainShrineReplays();
                 if (!IsClient && hosting) RefreshShrineChestDeliveries();
@@ -1357,7 +1360,7 @@ namespace EtgMultiplayer
         // 收益执行放在 tick（收包泵里不跑原生：照 `TickHostEnvironmentRequests` 的纪律）。
         private void RunDeferredShrineEffects()
         {
-            if (shrineNativeInvocation != null || shrineReplayActive || shrineDeferredActive) return;
+            if (pendingShrineUses.Count == 0 || shrineNativeInvocation != null || shrineReplayActive || shrineDeferredActive) return;
             shrineDeferredActive = true;
             try
             {
