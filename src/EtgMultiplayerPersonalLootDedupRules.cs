@@ -1,0 +1,71 @@
+using System.Collections.Generic;
+using System.Globalization;
+
+namespace EtgMultiplayer
+{
+    /// <summary>
+    /// Pure helper rules for per-player personal loot deduplication and encounter tracking.
+    /// </summary>
+    internal static class PersonalLootDedupRules
+    {
+        /// <summary>
+        /// Parses a comma-separated equipment id string into destination without LINQ allocations.
+        /// </summary>
+        internal static void ParseEquipmentIds(string equipText, HashSet<int> destination)
+        {
+            if (string.IsNullOrEmpty(equipText) || destination == null) return;
+            int length = equipText.Length;
+            int index = 0;
+            while (index < length)
+            {
+                while (index < length && (equipText[index] == ',' || char.IsWhiteSpace(equipText[index]))) index++;
+                if (index >= length) break;
+                int start = index;
+                while (index < length && equipText[index] != ',') index++;
+                int end = index;
+                while (end > start && char.IsWhiteSpace(equipText[end - 1])) end--;
+                int id;
+                if (end > start && int.TryParse(equipText.Substring(start, end - start),
+                    NumberStyles.Integer, CultureInfo.InvariantCulture, out id)
+                    && id > 0 && id <= ushort.MaxValue)
+                {
+                    destination.Add(id);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Selects the highest-priority non-empty candidate pool:
+        /// fresh+unseen+unowned -> fresh+unowned -> unseen+unowned -> unowned -> fresh -> full pool.
+        /// </summary>
+        internal static List<int> SelectCandidatePool(
+            List<int> freshUnseenUnowned,
+            List<int> freshUnowned,
+            List<int> unseenUnowned,
+            List<int> unowned,
+            List<int> freshPool,
+            List<int> pool)
+        {
+            if (freshUnseenUnowned != null && freshUnseenUnowned.Count > 0) return freshUnseenUnowned;
+            if (freshUnowned != null && freshUnowned.Count > 0) return freshUnowned;
+            if (unseenUnowned != null && unseenUnowned.Count > 0) return unseenUnowned;
+            if (unowned != null && unowned.Count > 0) return unowned;
+            if (freshPool != null && freshPool.Count > 0) return freshPool;
+            return pool;
+        }
+
+        /// <summary>
+        /// Returns true when an acquired piece of equipment should record an encounter differentiator
+        /// so vanilla loot tables do not re-roll an already-held gun or item.
+        /// </summary>
+        internal static bool ShouldRecordEncounterDifferentiator(
+            bool isEquipment,
+            bool isSpice,
+            bool isMasteryToken,
+            bool ignoreDifferentiator,
+            int currentDifferentiator)
+        {
+            return isEquipment && !isSpice && !isMasteryToken && !ignoreDifferentiator && currentDifferentiator < 1;
+        }
+    }
+}
