@@ -382,8 +382,8 @@ namespace EtgMultiplayer
         {
             if (Time.unscaledTime < pedestalViewAt || !CanCreateEnemyDummies() || ClientRecoveryBlocked) return;
             pedestalViewAt = Time.unscaledTime + 0.35f;
+            if (netPickupsById.Count == 0) return;
             List<NetPickup> entries = new List<NetPickup>(netPickupsById.Values);
-            if (entries.Count == 0) return;
             int budget = 2, start = pedestalViewCursor % entries.Count;
             for (int i = 0; i < entries.Count; i++)
             {
