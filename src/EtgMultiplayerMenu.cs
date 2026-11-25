@@ -42,13 +42,83 @@ namespace EtgMultiplayer
             if (editFrame == Time.frameCount && editKey == key) return true;
             editFrame = Time.frameCount;
             editKey = key;
-            if (SelectionLength > 0) DeleteSelection();
-            else if (key == KeyCode.Backspace)
+            if (SelectionLength > 0)
             {
-                if (control) DeletePreviousWord(); else DeletePreviousChar();
+                ExpandSelection(SelectionStart, SelectionEnd);
+                DeleteSelection();
             }
-            else if (control) DeleteNextWord(); else DeleteNextChar();
+            else
+            {
+                int cursor = CursorIndex;
+                if (control)
+                {
+                    if (cursor > 0 && cursor < text.Length && char.IsSurrogatePair(text, cursor - 1))
+                        CursorIndex += key == KeyCode.Backspace ? 1 : -1;
+                    if (key == KeyCode.Backspace) DeletePreviousWord(); else DeleteNextWord();
+                }
+                else if (ExpandSelection(key == KeyCode.Backspace ? Math.Max(0, cursor - 1) : cursor,
+                    key == KeyCode.Delete ? Math.Min(text.Length, cursor + 1) : cursor)) DeleteSelection();
+                else if (key == KeyCode.Backspace) DeletePreviousChar(); else DeleteNextChar();
+            }
             return true;
+        }
+
+        private bool ExpandSelection(int start, int end)
+        {
+            int originalStart = start, originalEnd = end;
+            ExpandSurrogatePairSelection(text, ref start, ref end);
+            if (start == originalStart && end == originalEnd) return false;
+            SelectionEnd = end;
+            SelectionStart = start;
+            return true;
+        }
+
+        private static void ExpandSurrogatePairSelection(string value, ref int start, ref int end)
+        {
+            if (start > 0 && start < value.Length && char.IsSurrogatePair(value, start - 1)) start--;
+            if (end > 0 && end < value.Length && char.IsSurrogatePair(value, end - 1)) end++;
+        }
+
+        internal void PrepareInsertion()
+        {
+            if (SelectionLength > 0) ExpandSelection(SelectionStart, SelectionEnd);
+            else if (CursorIndex > 0 && CursorIndex < text.Length
+                && char.IsSurrogatePair(text, CursorIndex - 1)) CursorIndex--;
+        }
+
+        internal string SelectedTextWithSurrogatePairs()
+        {
+            int start = SelectionStart, end = SelectionEnd;
+            ExpandSurrogatePairSelection(text, ref start, ref end);
+            return text.Substring(start, end - start);
+        }
+
+        public new void PasteAtCursor(string value)
+        {
+            PrepareInsertion();
+            if (!HasSurrogate(text) && !HasSurrogate(value))
+            {
+                base.PasteAtCursor(value);
+                return;
+            }
+            DeleteSelection();
+            int cursor = CursorIndex;
+            System.Text.StringBuilder insertion = new System.Text.StringBuilder();
+            foreach (char character in value)
+                if (character >= ' ') insertion.Append(character);
+            string next = text.Substring(0, cursor) + insertion.ToString() + text.Substring(cursor);
+            int length = Math.Min(MaxLength, next.Length);
+            if (length > 0 && char.IsHighSurrogate(next[length - 1])) length--;
+            text = next.Substring(0, length);
+            CursorIndex = cursor + insertion.Length;
+            OnTextChanged();
+            Invalidate();
+        }
+
+        private static bool HasSurrogate(string value)
+        {
+            foreach (char character in value) if (char.IsSurrogate(character)) return true;
+            return false;
         }
 
         public new dfList<dfRenderData> RenderMultiple()
@@ -73,6 +143,8 @@ namespace EtgMultiplayer
                 args.Use();
                 return;
             }
+            if (args != null && !args.Used && !ReadOnly && !char.IsControl(args.Character))
+                PrepareInsertion();
             base.OnKeyPress(args);
         }
 
@@ -84,12 +156,13 @@ namespace EtgMultiplayer
                 return;
             }
             EtgMultiplayerPlugin plugin = EtgMultiplayerPlugin.Instance;
-            if (args != null && args.Control && !ReadOnly && plugin != null)
+            if (args != null && !ReadOnly && plugin != null)
             {
-                char kind = args.KeyCode == KeyCode.V ? '\x16'
+                char kind = args.Control ? (args.KeyCode == KeyCode.V ? '\x16'
                     : args.KeyCode == KeyCode.A ? '\x01'
                     : args.KeyCode == KeyCode.C ? '\x03'
-                    : args.KeyCode == KeyCode.X ? '\x18' : '\0';
+                    : args.KeyCode == KeyCode.X ? '\x18' : '\0')
+                    : args.Shift && args.KeyCode == KeyCode.Insert ? '\x16' : '\0';
                 if (kind != '\0' && plugin.AddressClipboardShortcut(this, kind))
                 {
                     args.Use();
@@ -686,7 +759,7 @@ namespace EtgMultiplayer
         private int addressClipboardFrame = -1;
         private char addressClipboardKind;
 
-        internal bool AddressClipboardShortcut(dfTextbox box, char kind)
+        internal bool AddressClipboardShortcut(NetworkAddressTextbox box, char kind)
         {
             if (kind != '\x16' && kind != '\x01' && kind != '\x03' && kind != '\x18') return false;
             if (Time.frameCount == addressClipboardFrame && kind == addressClipboardKind) return true;
@@ -705,7 +778,8 @@ namespace EtgMultiplayer
                     break;
                 case '\x03': // Ctrl+C：有选择复制选择，没选择复制全文
                     {
-                        string copy = string.IsNullOrEmpty(box.SelectedText) ? box.Text : box.SelectedText;
+                        string selected = box.SelectionLength > 0 ? box.SelectedTextWithSurrogatePairs() : null;
+                        string copy = string.IsNullOrEmpty(selected) ? box.Text : selected;
                         if (string.IsNullOrEmpty(copy)) return false;
                         if (!ClipboardBridge.SetText(copy)) return false;
                         break;
@@ -713,7 +787,7 @@ namespace EtgMultiplayer
                 case '\x18': // Ctrl+X：剪切选择；没有选择时不吞键
                     {
                         if (box.SelectionLength <= 0) return false;
-                        if (!ClipboardBridge.SetText(box.SelectedText)) return false;
+                        if (!ClipboardBridge.SetText(box.SelectedTextWithSurrogatePairs())) return false;
                         box.PasteAtCursor("");
                         break;
                     }
