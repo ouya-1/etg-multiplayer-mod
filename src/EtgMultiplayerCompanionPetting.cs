@@ -235,7 +235,9 @@ namespace EtgMultiplayer
                 if (frame.Kind == CompanionPetWire.Ended) { StopLocalCompanionPet(false); return; }
                 if (local.Frame.Kind == CompanionPetWire.Stop) { SendCompanionPet(local.Frame); return; }
                 if (local.Started) return;
-                if (local.Target.go == null || local.Player == null || local.Player.IsInCombat || local.Player.IsDodgeRolling
+                if (local.Target.go == null || local.Player == null || local.Player.IsGhost
+                    || (local.Player.CurrentInputState != PlayerInputState.AllInput && local.Player.CurrentInputState != PlayerInputState.FoyerInputOnly)
+                    || local.Player.IsInCombat || local.Player.IsDodgeRolling
                     || local.Player.m_pettingTarget != null || (bool)CompanionPetQueuedAnimation.GetValue(local.Player))
                 { StopLocalCompanionPet(true); return; }
                 local.Started = true;
