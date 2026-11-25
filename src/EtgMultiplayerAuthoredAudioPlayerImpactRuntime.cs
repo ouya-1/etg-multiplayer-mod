@@ -401,7 +401,7 @@ namespace EtgMultiplayer
             emitter.transform.position = new Vector3(entry.x, entry.y, entry.z);
             try
             {
-                if (AkSoundEngine.SetObjectPosition(emitter, entry.x, entry.y, entry.z,
+                if (AkSoundEngine.SetObjectPosition(emitter, entry.x, entry.y, entry.y,
                     0f, 0f, 1f, 0f, 1f, 0f) != AKRESULT.AK_Success) return false;
                 playerImpactNativePlaybackDepth++;
                 try { AkSoundEngine.PostEvent(eventName, emitter); }

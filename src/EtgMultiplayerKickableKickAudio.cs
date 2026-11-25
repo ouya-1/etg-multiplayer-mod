@@ -227,7 +227,7 @@ namespace EtgMultiplayer
                 emitter.transform.position = at;
                 try
                 {
-                    if (AkSoundEngine.SetObjectPosition(emitter, at.x, at.y, at.z,
+                    if (AkSoundEngine.SetObjectPosition(emitter, at.x, at.y, at.y,
                         0f, 0f, 1f, 0f, 1f, 0f) != AKRESULT.AK_Success)
                     {
                         kickableKickAudioReplayFailed++;
