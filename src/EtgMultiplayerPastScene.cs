@@ -150,8 +150,11 @@ namespace EtgMultiplayer
             foreach (Type type in new[] { typeof(PilotPastController), typeof(PastLabMarineController), typeof(RobotPastController) })
             {
                 string update = type == typeof(RobotPastController) ? "LateUpdate" : "Update";
-                harmony.Patch(AccessTools.Method(type, update),
-                    prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneClientDirectorPrefix"));
+                // PilotPastController.Update only scrolls the Quad starfield shader (_PositionX/_PositionY).
+                // Keep it running on clients so the space background scrolls normally.
+                if (type != typeof(PilotPastController))
+                    harmony.Patch(AccessTools.Method(type, update),
+                        prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneClientDirectorPrefix"));
                 harmony.Patch(AccessTools.Method(type, "OnBossKilled"),
                     prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PastSceneClientDirectorPrefix"));
             }
@@ -869,6 +872,7 @@ namespace EtgMultiplayer
                     continue;
                 }
                 PastSceneWire.Frame frame = PastSceneCapture.ReadRenderer(source.Renderer, source.Id, source.Identity);
+                if (frame != null) StampRogueBeamDamageFlag(source.Renderer, source.Identity, frame);
                 if (frame == null) pastBodyNullFrames++;
                 else if (source.Identity.StartsWith("body/", StringComparison.Ordinal))
                 {
@@ -1794,6 +1798,7 @@ namespace EtgMultiplayer
 
         private void ClearPastScene()
         {
+            ClearClientPilotPastPlay();
             ApplyArkSceneFollowers(false);
             if (arkSceneDungeon != null)
             {

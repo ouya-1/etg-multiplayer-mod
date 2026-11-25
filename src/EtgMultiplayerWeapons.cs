@@ -42,6 +42,8 @@ namespace EtgMultiplayer
         private const int WeaponFooterOffset = PacketSize + 8;
         private const int WeaponSecondaryOffset = WeaponFooterOffset + 24;
         private const int WeaponMuzzleOverrideOffset = WeaponSecondaryOffset + WeaponSecondaryBlockSize;
+        private static readonly System.Reflection.FieldInfo ShipAimAngleField =
+            AccessTools.Field(typeof(PlayerSpaceshipController), "m_aimAngle");
         // Plan 11.3: the phase of the current weapon operation, the operation's id and the two
         // edges that matter (a new operation started / the previous one stopped without a
         // completion signal).  The receiver uses them to close the "a one-shot End packet was
@@ -467,7 +469,17 @@ namespace EtgMultiplayer
                     phaseFlags = UpdateOperation(phase, gun, ref localOperationId,
                         ref lastLocalPhase, ref localPhaseStartedAt);
                 }
-                else SlashPhase(PhaseIdle, null);
+                else
+                {
+                    SlashPhase(PhaseIdle, null);
+                    PlayerSpaceshipController ship = player as PlayerSpaceshipController;
+                    if (ship != null && ShipAimAngleField != null)
+                    {
+                        float degrees = (float)ShipAimAngleField.GetValue(ship) % 360f;
+                        if (degrees < 0f) degrees += 360f;
+                        angle = (ushort)Mathf.Clamp(Mathf.RoundToInt(degrees * 65535f / 360f), 0, 65535);
+                    }
+                }
                 // #225: the second gun is sampled from the object the shooter's own game draws, by
                 // the same rules as the primary (own sprite id/aim/hand/phase, never the primary's
                 // values standing in for it).  CurrentSecondaryGun is the native reading: it is null
