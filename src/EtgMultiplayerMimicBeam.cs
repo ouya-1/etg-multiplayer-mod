@@ -29,7 +29,8 @@ namespace EtgMultiplayer
         private static bool HasCapturedEnemyBeam(AIActor actor)
         {
             return actor != null && (actor.EnemyGuid == MimicBeamGuid || actor.EnemyGuid == BeholsterBeamGuid
-                || actor.EnemyGuid == MetalGearRatBeamGuid);
+                || actor.EnemyGuid == MetalGearRatBeamGuid
+                || actor.GetComponent<BossFinalRobotDeathController>() != null);
         }
 
         // The mimic's beam uses VFX_Enemy_Collection. We resolve it client-side through
@@ -53,6 +54,7 @@ namespace EtgMultiplayer
             public int sigVertexCount;
             public float sigX, sigY, sigZ;
             public int sigLayer;
+            public bool sigDamaging;
             public string captureStatus;
             public int observedVertices;
         }
@@ -83,6 +85,7 @@ namespace EtgMultiplayer
             public uint sequence;
             public int lastVertexCount;
             public float usedAt;
+            public bool damaging;
             public Vector3[] vertices, normals;
             public Vector2[] uv;
             public Color32[] colors;
@@ -119,6 +122,7 @@ namespace EtgMultiplayer
         private MimicBeamTemplate mimicBeamTemplate;
         private MimicBeamTemplate beholsterBeamTemplate;
         private MimicBeamTemplate metalGearRatBeamTemplate;
+        private MimicBeamTemplate robotBossBeamTemplate;
         private uint mimicBeamSequence;
         private float mimicBeamSampleTimer;
         private int mimicBeamSent, mimicBeamReceived, mimicBeamRejected, mimicBeamDropped;
@@ -248,9 +252,12 @@ namespace EtgMultiplayer
             host.lastSampleAt = Time.unscaledTime;
 
             // Preserve the existing sampling decision before Unity's allocating mesh getters.
+            BasicBeamController basic = beam as BasicBeamController;
+            bool beamDamaging = basic != null && basic.State == BasicBeamController.BeamState.Firing && basic.HitsPlayers;
             Vector3 origin = filter.transform.position;
             if (host.visible && host.hasSignature && host.sigVertexCount == mesh.vertexCount
-                && host.sigLayer == renderer.gameObject.layer && host.sigX == origin.x && host.sigY == origin.y
+                && host.sigLayer == renderer.gameObject.layer && host.sigDamaging == beamDamaging
+                && host.sigX == origin.x && host.sigY == origin.y
                 && host.sigZ == origin.z && Time.unscaledTime - host.lastSentAt < MimicBeamWire.SampleInterval)
                 return;
             MimicBeamWire.Frame frame = BuildFrame(id, beam, filter, renderer, mesh);
@@ -266,6 +273,7 @@ namespace EtgMultiplayer
             host.sequence = frame.Sequence;
             host.hasSignature = true;
             host.sigVertexCount = frame.Vertices.Length; host.sigLayer = frame.Layer;
+            host.sigDamaging = beamDamaging;
             host.sigX = frame.X; host.sigY = frame.Y; host.sigZ = frame.Z;
             host.lastSentAt = Time.unscaledTime;
             bool wasVisible = host.visible;
@@ -292,6 +300,9 @@ namespace EtgMultiplayer
             MimicBeamWire.Frame frame = new MimicBeamWire.Frame();
             frame.EnemyId = (ushort)id;
             frame.Flags = MimicBeamWire.Visible;
+            BasicBeamController basic = beam as BasicBeamController;
+            if (basic != null && basic.State == BasicBeamController.BeamState.Firing && basic.HitsPlayers)
+                frame.Flags |= MimicBeamWire.Damaging;
             frame.Collection = 0;
             frame.Collection = MimicBeamCollectionId(beam);
             if (frame.Collection == 0) return null;
@@ -645,6 +656,36 @@ namespace EtgMultiplayer
             return template;
         }
 
+        private MimicBeamTemplate GetRobotBossBeamTemplate(AIActor actor)
+        {
+            if (robotBossBeamTemplate != null && robotBossBeamTemplate.valid) return robotBossBeamTemplate;
+            MimicBeamTemplate template = new MimicBeamTemplate();
+            if (actor != null)
+            {
+                AIBeamShooter[] shooters = actor.GetComponents<AIBeamShooter>();
+                if (shooters != null)
+                    foreach (AIBeamShooter shooter in shooters)
+                    {
+                        if (shooter == null) continue;
+                        if (shooter.beamProjectile != null)
+                        {
+                            tk2dBaseSprite sprite = shooter.beamProjectile.GetComponent<tk2dBaseSprite>();
+                            if (sprite != null) AddMimicBeamCollection(template, sprite.Collection);
+                        }
+                        if (shooter.beamModule != null && shooter.beamModule.projectiles != null)
+                            foreach (Projectile projectile in shooter.beamModule.projectiles)
+                            {
+                                tk2dBaseSprite sprite = projectile != null ? projectile.GetComponent<tk2dBaseSprite>() : null;
+                                if (sprite != null) AddMimicBeamCollection(template, sprite.Collection);
+                            }
+                    }
+            }
+            template.valid = template.collections.Count > 0;
+            template.resolved = true;
+            if (template.valid || robotBossBeamTemplate == null) robotBossBeamTemplate = template;
+            return template;
+        }
+
         private void ResolveMimicBeamCollection(MimicBeamTemplate template, uint id, out tk2dSpriteCollectionData collection)
         {
             collection = null;
@@ -690,9 +731,10 @@ namespace EtgMultiplayer
                             CaptureMimicBeam(pair.Key, actor, null, beholster.LaserBeam);
                         continue;
                     }
+                    bool isRobotBoss = actor.GetComponent<BossFinalRobotDeathController>() != null;
                     AIBeamShooter shooter = actor != null ? actor.GetComponent<AIBeamShooter>() : null;
                     if (shooter == null) continue;
-                    if (actor.EnemyGuid != MimicBeamGuid && actor.EnemyGuid != MetalGearRatBeamGuid) continue;
+                    if (actor.EnemyGuid != MimicBeamGuid && actor.EnemyGuid != MetalGearRatBeamGuid && !isRobotBoss) continue;
                     Component beam = MimicBeamBeam(shooter);
                     CaptureMimicBeam(pair.Key, actor, shooter, beam);
                 }
@@ -792,7 +834,9 @@ namespace EtgMultiplayer
             MimicBeamTemplate template = state.actor.EnemyGuid == MetalGearRatBeamGuid
                 ? GetMetalGearRatBeamTemplate()
                 : state.actor.EnemyGuid == BeholsterBeamGuid
-                    ? GetBeholsterBeamTemplate() : GetMimicBeamTemplate();
+                    ? GetBeholsterBeamTemplate()
+                    : state.actor.GetComponent<BossFinalRobotDeathController>() != null
+                        ? GetRobotBossBeamTemplate(state.actor) : GetMimicBeamTemplate();
             tk2dSpriteCollectionData collection;
             if (!template.valid) { MimicBeamResourceMiss(frame); HideMimicBeam(frame.EnemyId); return false; }
             ResolveMimicBeamCollection(template, frame.Collection, out collection);
@@ -825,6 +869,7 @@ namespace EtgMultiplayer
             view.sequence = frame.Sequence;
             view.lastVertexCount = frame.Vertices.Length;
             view.usedAt = Time.unscaledTime;
+            view.damaging = (frame.Flags & MimicBeamWire.Damaging) != 0;
             view.renderer.enabled = true;
             return true;
         }
@@ -925,7 +970,11 @@ namespace EtgMultiplayer
         private void HideMimicBeam(int id)
         {
             MimicBeamView view;
-            if (mimicBeamViews.TryGetValue(id, out view) && view.renderer != null) view.renderer.enabled = false;
+            if (mimicBeamViews.TryGetValue(id, out view))
+            {
+                view.damaging = false;
+                if (view.renderer != null) view.renderer.enabled = false;
+            }
         }
 
         private void DestroyMimicBeamView(int id)

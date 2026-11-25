@@ -705,7 +705,8 @@ namespace EtgMultiplayer
         // Parallel Punch-Out: compatibility 350 adds 0xF9 parallel frames 4..7 (start/report/status/terminal) for local zero-latency co-op Punch-Out; wire255 remains unchanged.
         // #1531: compatibility 351 adds MsgBossState (0x70) header flags LockToRoom (bit1) and PitTilesBlocked (bit2) with client combat zoom/lock lease; wire255 and BossRecordSize remain unchanged.
         // #1535: compatibility 352 adds MsgBossState (0x70) header flag HostSpotlight (bit3) carrying DraGun SpotlightPos/SpotlightShrink in idle introPosition; wire255 and BossRecordSize remain unchanged.
-        public const int CompatibilityRevision = 352;
+        // #1537: compatibility 353 adds MimicBeamWire.Damaging (bit4) + BossFinalRobot 360-beam capture and client beam damage tick for Beholster/Mimic/Rat/RobotPast; wire255 unchanged.
+        public const int CompatibilityRevision = 353;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

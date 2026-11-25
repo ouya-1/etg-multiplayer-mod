@@ -132,5 +132,69 @@ namespace EtgMultiplayer
             }
             clientDragunSpotlightSprite = null;
         }
+
+        private bool TryDamageClientFromBeamMesh(PlayerController player, PixelCollider hitbox, Vector2 boxCenter,
+            Vector3 c0, Vector3 c1, Vector3 c2, Vector3 c3, Mesh mesh, Transform tf, string sourceName)
+        {
+            if (!BeamMeshOverlapsWorldBox(mesh, tf, c0, c1, c2, c3)) return false;
+            Vector2 dir = boxCenter - new Vector2(tf.position.x, tf.position.y);
+            if (dir.sqrMagnitude < 0.0001f) dir = Vector2.down;
+            else dir.Normalize();
+            player.healthHaver.ApplyDamage(0.5f, dir, string.IsNullOrEmpty(sourceName) ? "Enemy Beam" : sourceName,
+                CoreDamageTypes.None, DamageCategory.Normal, false, hitbox, false);
+            return true;
+        }
+
+        private void TickClientEnemyBeamDamage()
+        {
+            if (!IsClient || !sessionStarted || !GameManager.HasInstance) return;
+            GameManager gm = GameManager.Instance;
+            if (gm.IsLoadingLevel || gm.IsPaused) return;
+            PlayerController player = gm.PrimaryPlayer;
+            if (player == null || player.IsDodgeRolling || IsNetworkGhost(player)
+                || player.healthHaver == null || !player.healthHaver.IsAlive || !player.healthHaver.IsVulnerable
+                || player.specRigidbody == null || player.specRigidbody.HitboxPixelCollider == null) return;
+            if (mimicBeamViews.Count == 0 && enemyBeamHolds.Count == 0) return;
+
+            PixelCollider hitbox = player.specRigidbody.HitboxPixelCollider;
+            Vector2 boxMin = hitbox.UnitBottomLeft;
+            Vector2 boxMax = hitbox.UnitTopRight;
+            Vector2 boxCenter = (boxMin + boxMax) * 0.5f;
+            Vector3 c0 = new Vector3(boxMin.x, boxMin.y, 0f);
+            Vector3 c1 = new Vector3(boxMax.x, boxMin.y, 0f);
+            Vector3 c2 = new Vector3(boxMax.x, boxMax.y, 0f);
+            Vector3 c3 = new Vector3(boxMin.x, boxMax.y, 0f);
+
+            foreach (KeyValuePair<int, MimicBeamView> pair in mimicBeamViews)
+            {
+                MimicBeamView view = pair.Value;
+                if (view == null || !view.damaging || view.renderer == null || !view.renderer.enabled) continue;
+                EnemyState state;
+                string sourceName = enemyStates.TryGetValue(pair.Key, out state) && state.actor != null
+                    ? state.actor.GetActorName() : "Enemy Beam";
+                if (TryDamageClientFromBeamMesh(player, hitbox, boxCenter, c0, c1, c2, c3,
+                    view.mesh, view.transform, sourceName))
+                    return;
+            }
+
+            foreach (EnemyBeamHold hold in enemyBeamHolds.Values)
+            {
+                if (hold == null || hold.slots == null) continue;
+                string sourceName = hold.actor != null ? hold.actor.GetActorName() : "Resourceful Rat";
+                for (int i = 0; i < hold.slots.Length; i++)
+                {
+                    EnemyBeamSlot slot = hold.slots[i];
+                    if (slot == null || slot.beam == null || slot.beam.gameObject == null
+                        || !slot.beam.gameObject.activeInHierarchy
+                        || slot.beam.State != BasicBeamController.BeamState.Firing) continue;
+                    MeshFilter filter = slot.beam.GetComponent<MeshFilter>();
+                    MeshRenderer renderer = slot.beam.GetComponent<MeshRenderer>();
+                    if (renderer == null || !renderer.enabled || filter == null) continue;
+                    if (TryDamageClientFromBeamMesh(player, hitbox, boxCenter, c0, c1, c2, c3,
+                        filter.sharedMesh, filter.transform, sourceName))
+                        return;
+                }
+            }
+        }
     }
 }
