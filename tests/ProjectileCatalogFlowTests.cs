@@ -19,6 +19,8 @@ public class AIActorDummy : AIActor { }
 
 namespace EtgMultiplayer
 {
+    public enum SendResult { Sent, Dropped, Failed, BufferConsumed, WouldBlock, NotConnected, InvalidPacket }
+
     public sealed class FrameWorkGovernor
     {
         public const int PhaseBusiness = 1, WorkClassBulk = 2, WorkClassControl = 3;
@@ -60,6 +62,8 @@ namespace EtgMultiplayer
         private readonly Dictionary<string, AIActor> enemyTemplateCache = new Dictionary<string, AIActor>();
         private readonly Dictionary<string, AIActor> assets;
         private readonly List<byte[]> sent = new List<byte[]>();
+        private readonly Queue<SendResult> catalogSendResults = new Queue<SendResult>();
+        private readonly List<byte[]> catalogAttempts = new List<byte[]>();
         private PeerHandle manualPeer = new PeerHandle { id = 1 };
         private long terminalDescriptorReplies, terminalReserveRefusals, terminalDescriptorRejects, terminalDescriptorsReceived;
         private static int cases, failures;
@@ -76,7 +80,14 @@ namespace EtgMultiplayer
         private void RememberDeadEnemyGuid(int id, string guid) { deadGuids[id] = guid; }
         private AIActor ResolveEnemyResourcePrefab(string guid) { AIActor prefab; return assets.TryGetValue(guid, out prefab) ? prefab : null; }
         private static double ProfileSeconds(long ticks) { return (double)ticks / Stopwatch.Frequency; }
-        private void SendWorldPacket(byte[] packet, PeerHandle destination) { sent.Add(packet); }
+        private void SendWorldPacket(byte[] packet, PeerHandle destination) { TrySendWorldPacketToPeer(packet, destination); }
+        private SendResult TrySendWorldPacketToPeer(byte[] packet, PeerHandle destination)
+        {
+            catalogAttempts.Add(packet);
+            SendResult result = catalogSendResults.Count == 0 ? SendResult.Sent : catalogSendResults.Dequeue();
+            if (result == SendResult.Sent || result == SendResult.BufferConsumed) sent.Add(packet);
+            return result;
+        }
         private void BroadcastWorldPacket(byte[] packet)
         {
             if (packet == null) throw new NullReferenceException("BroadcastWorldPacket received null");
@@ -325,6 +336,61 @@ namespace EtgMultiplayer
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
                 Require(skippedField != null && (long)skippedField.GetValue(host) == 2L,
                     "null catalog chunks were not counted");
+            });
+            foreach (SendResult refused in new SendResult[] { SendResult.WouldBlock, SendResult.NotConnected,
+                SendResult.Dropped, SendResult.Failed, SendResult.InvalidPacket })
+            {
+                foreach (int refusedPart in new int[] { 0, 1, 2 })
+                {
+                    Run("directed-catalog-" + refused + "-part-" + refusedPart, delegate {
+                        EtgMultiplayerPlugin host = new EtgMultiplayerPlugin(true, Resources());
+                        EtgMultiplayerPlugin client = new EtgMultiplayerPlugin(false, Resources());
+                        for (int index = 1; index <= 33; index++)
+                            host.descriptorCatalog.Add(new ProjectileDescriptorWire2 { guid = index.ToString("x32") });
+                        host.descriptorCatalogFingerprint = ProjectileDescriptorCatalog.Fingerprint(host.descriptorCatalog);
+                        Peer peer = new Peer { handle = new PeerHandle { id = 1 }, assignedSlot = 1 };
+                        byte[] request = ProjectileDescriptorCatalog.BuildCatalogRequest(Magic, ProtocolRevision, 1, 0);
+                        for (int part = 0; part < refusedPart; part++) host.catalogSendResults.Enqueue(SendResult.Sent);
+                        host.catalogSendResults.Enqueue(refused);
+                        host.HandleTemplateCatalogRequest(request, peer);
+                        Require(host.catalogSendCursor.ContainsKey(peer.handle)
+                            && host.catalogSendCursor[peer.handle] == refusedPart * ProjectileDescriptorCatalog.MaxEntriesPerChunk,
+                            "refused chunk advanced the cursor");
+                        Require(host.catalogAttempts.Count == refusedPart + 1, "sender continued after a refused chunk");
+                        Require(host.catalogChunksSent == refusedPart && host.catalogStreamsCompleted == 0,
+                            "refused chunk was counted as sent or complete");
+                        client.Receive(host.sent);
+                        Require(client.catalogInstalls == 0, "partial catalog was installed");
+                        host.sent.Clear();
+                        host.catalogAttempts.Clear();
+                        host.catalogSendResults.Enqueue(SendResult.BufferConsumed);
+                        host.HandleTemplateCatalogRequest(request, peer);
+                        Require(host.catalogAttempts[0][8] == refusedPart, "retry did not resume the refused part");
+                        Require(!host.catalogSendCursor.ContainsKey(peer.handle) && host.catalogChunksSent == 3
+                            && host.catalogStreamsCompleted == 1, "successful retry did not finish exactly once");
+                        client.Receive(host.sent);
+                        Require(client.catalogInstalls == 1 && client.descriptorCatalog.Count == 33,
+                            "retry did not install the complete catalog");
+                    });
+                }
+            }
+            Run("directed-catalog-peer-cursors-independent", delegate {
+                EtgMultiplayerPlugin host = new EtgMultiplayerPlugin(true, Resources(first));
+                host.descriptorCatalog.Add(new ProjectileDescriptorWire2 { guid = first });
+                host.descriptorCatalogFingerprint = ProjectileDescriptorCatalog.Fingerprint(host.descriptorCatalog);
+                Peer blocked = new Peer { handle = new PeerHandle { id = 1 }, assignedSlot = 1 };
+                Peer ready = new Peer { handle = new PeerHandle { id = 2 }, assignedSlot = 2 };
+                byte[] request = ProjectileDescriptorCatalog.BuildCatalogRequest(Magic, ProtocolRevision, 1, 0);
+                host.catalogSendResults.Enqueue(SendResult.WouldBlock);
+                host.HandleTemplateCatalogRequest(request, blocked);
+                host.HandleTemplateCatalogRequest(request, ready);
+                Require(host.catalogSendCursor.ContainsKey(blocked.handle) && host.catalogSendCursor[blocked.handle] == 0,
+                    "another peer's success retired the blocked cursor");
+                Require(!host.catalogSendCursor.ContainsKey(ready.handle) && host.catalogStreamsCompleted == 1,
+                    "blocked peer stopped the ready peer");
+                host.HandleTemplateCatalogRequest(request, blocked);
+                Require(host.catalogSendCursor.Count == 0 && host.catalogStreamsCompleted == 2,
+                    "blocked peer could not resume independently");
             });
             Console.WriteLine("PROJECTILE-CATALOG cases=" + cases + " failures=" + failures);
             return failures == 0 ? 0 : 1;

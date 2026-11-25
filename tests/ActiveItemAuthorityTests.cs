@@ -573,6 +573,12 @@ namespace EtgMultiplayer
         }
         private bool failNextExecution;
         public static EtgMultiplayerPlugin Instance;
+#if ACTIVE_ITEM_AUTHORITY_BOUNDARY
+        private Guid EnsureLocalIncarnation()
+        {
+            return new Guid("00000000-0000-0000-0000-000000000099");
+        }
+#endif
         private sealed class ScheduledRoutine
         {
             public IEnumerator Routine;

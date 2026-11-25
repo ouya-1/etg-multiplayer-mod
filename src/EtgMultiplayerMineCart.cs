@@ -917,7 +917,7 @@ namespace EtgMultiplayer
         public static bool MineCartLateUpdatePrefix(MineCartController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null) return true;
+            if (plugin == null || !plugin.sessionStarted) return true;
             return plugin.RestateMirroredCartAppearance(__instance);
         }
 

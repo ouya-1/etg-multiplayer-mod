@@ -1179,6 +1179,7 @@ namespace EtgMultiplayer
             {
                 char c = raw[i];
                 if (c < 0x20 || c == 0x7F) continue;
+                if (count == MaxPasteLength - 1 && char.IsSurrogatePair(raw, i)) break;
                 buffer[count++] = c;
             }
             string clean = new string(buffer, 0, count).Trim();
