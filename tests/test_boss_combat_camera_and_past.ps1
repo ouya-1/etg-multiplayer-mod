@@ -38,6 +38,8 @@ $pilotText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerPilotPast.cs'
 $visualText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerPastSceneVisual.cs'))
 $weaponsText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerWeapons.cs'))
 $modText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerMod.cs'))
+$meduziText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerMeduziVisuals.cs'))
+$specialText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerSpecialBosses.cs'))
 
 # Source-level hook & protocol contract checks
 $checks = 0
@@ -50,9 +52,11 @@ Assert-Source $pastText.Contains('PastSceneBulletRoomBClearedPostfix') 'PastScen
 Assert-Source $pastText.Contains('PastSceneBulletGunonPitfallPrefix') 'PastScene hooks PitfallIntoGunonRoom'
 Assert-Source $bossesText.Contains('BossPacketFlagHostLockToRoom = 2') 'Bosses defines LockToRoom flag bit1'
 Assert-Source $bossesText.Contains('BossPacketFlagHostPitTilesBlocked = 4') 'Bosses defines PitTilesBlocked flag bit2'
+Assert-Source $bossesText.Contains('BossPacketFlagHostSpotlight = 8') 'Bosses defines HostSpotlight flag bit3'
+Assert-Source $bossesText.Contains('TickClientDragunSpotlight') 'Bosses ticks client DraGun spotlight'
 Assert-Source $assemblyText.Contains('ClientDraGunRoomUpdatePrefix') 'BossAssembly hooks DraGunRoomPlaceable.Update'
 Assert-Source $replicaText.Contains('HostDragunPitTilesPostfix') 'ReplicaLifecycle hooks DraGunController.BlockPitTiles postfix'
-Assert-Source ($protocolText -match 'CompatibilityRevision = 351;') 'CompatibilityRevision bumped to 351'
+Assert-Source ($protocolText -match 'CompatibilityRevision = 35[23];') 'CompatibilityRevision >= 352'
 Assert-Source $pastText.Contains('if (type != typeof(PilotPastController))') 'PastScene keeps PilotPastController.Update unblocked on client'
 Assert-Source $pastText.Contains('StampRogueBeamDamageFlag') 'PastScene stamps rogue beam firing state on host'
 Assert-Source $visualText.Contains('RogueBeamDamaging') 'PastSceneVisual exposes RogueBeamDamaging'
@@ -60,6 +64,8 @@ Assert-Source $weaponsText.Contains('PlayerSpaceshipController') 'Weapons footer
 Assert-Source $modText.Contains('ApplyGhostShipRotation') 'Mod applies ghost spaceship rotation'
 Assert-Source $modText.Contains('TickClientPilotPastPlay') 'Mod ticks client Pilot Past viewport bounds and beam damage'
 Assert-Source $pilotText.Contains('ClientPilotCameraBoundsRestrictor') 'PilotPast implements ClientPilotCameraBoundsRestrictor'
+Assert-Source $meduziText.Contains('TickClientMeduziStoneWaves') 'MeduziVisuals ticks client stone wave petrification'
+Assert-Source $specialText.Contains('TickClientDragunSpotlight') 'SpecialBosses implements client DraGun spotlight'
 
 $pastMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerPastScene.cs') @(
     'PastSceneBulletRoomBClearedPostfix', 'PastSceneBulletGunonPitfallPrefix',
@@ -75,6 +81,7 @@ $pilotMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerPilotPast.cs') @(
     'RogueBeamMeshOverlapsLocalQuad', 'TriangleEdgesOverlapQuad', 'SegmentIntersectsQuad2D',
     'Cross2D', 'PointInTriangle2D', 'PointInConvexQuad2D', 'SegmentsIntersect2D', 'ComputeShipRotatePointZ'
 )
+$specialMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerSpecialBosses.cs') @('ShouldMeduziStoneWaveHit')
 
 $extractedPath = Join-Path $run 'ExtractedMethods.cs'
 $extractedBody = @"
@@ -94,6 +101,7 @@ $bossMethods
 $replicaMethods
 $assemblyMethods
 $pilotMethods
+$specialMethods
         private static void ClearClientPilotPastPlay() { }
         private static void StampRogueBeamDamageFlag(UnityEngine.Renderer r, string id, PastSceneWire.Frame f) { }
     }

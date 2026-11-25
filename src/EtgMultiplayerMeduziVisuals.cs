@@ -283,6 +283,7 @@ namespace EtgMultiplayer
 
         private void TickMeduziVisuals()
         {
+            TickClientMeduziStoneWaves();
             TickMeduziAnimations();
             foreach (KeyValuePair<int, MeduziPendingVisual> entry in meduziPendingVisuals)
                 if (TryApplyMeduziVisual(entry.Key, entry.Value.packet) || Time.unscaledTime - entry.Value.receivedAt > 5f)
@@ -370,6 +371,17 @@ namespace EtgMultiplayer
             public byte[] packet;
             public float receivedAt;
         }
+        private sealed class ClientMeduziStoneWave
+        {
+            public Vector2 center;
+            public float maxRadius;
+            public float duration;
+            public float remaining;
+            public float prevWaveDist;
+            public float stoneDuration;
+        }
+
+        private readonly List<ClientMeduziStoneWave> clientMeduziStoneWaves = new List<ClientMeduziStoneWave>();
         private readonly Dictionary<int, uint> meduziEventSeen = new Dictionary<int, uint>();
         private readonly Dictionary<int, MeduziPendingEvent> meduziPendingEvents = new Dictionary<int, MeduziPendingEvent>();
 
@@ -443,14 +455,27 @@ namespace EtgMultiplayer
                 return;
             }
             meduziEventSeen[id] = sequence;
-            Exploder.DoDistortionWave(new Vector2(BitConverter.ToSingle(packet, 20), BitConverter.ToSingle(packet, 24)),
-                BitConverter.ToSingle(packet, 28), BitConverter.ToSingle(packet, 32), BitConverter.ToSingle(packet, 36),
-                BitConverter.ToSingle(packet, 16));
+            Vector2 stoneCenter = new Vector2(BitConverter.ToSingle(packet, 20), BitConverter.ToSingle(packet, 24));
+            float stoneDuration = BitConverter.ToSingle(packet, 16);
+            float stoneMaxRadius = BitConverter.ToSingle(packet, 36);
+            Exploder.DoDistortionWave(stoneCenter, BitConverter.ToSingle(packet, 28), BitConverter.ToSingle(packet, 32),
+                stoneMaxRadius, stoneDuration);
+            if (stoneDuration > 0f && stoneMaxRadius > 0f && clientMeduziStoneWaves.Count < 8)
+                clientMeduziStoneWaves.Add(new ClientMeduziStoneWave
+                {
+                    center = stoneCenter,
+                    maxRadius = stoneMaxRadius,
+                    duration = stoneDuration,
+                    remaining = stoneDuration,
+                    prevWaveDist = 0f,
+                    stoneDuration = 3f
+                });
             LogBoth("meduzi event client id=" + id + " kind=stone seq=" + sequence);
         }
 
         private void ClearMeduziVisuals()
         {
+            clientMeduziStoneWaves.Clear();
             meduziVisualSequences.Clear(); meduziVisualFrames.Clear(); meduziShadowFrames.Clear();
             meduziGunApplied.Clear(); meduziLastCapturedFlags.Clear(); meduziProbeLogged.Clear();
             meduziNormalMaterials.Clear(); meduziTransparentApplied.Clear(); meduziPendingVisuals.Clear();

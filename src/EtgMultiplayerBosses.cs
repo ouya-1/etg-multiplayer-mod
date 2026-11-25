@@ -19,6 +19,7 @@ namespace EtgMultiplayer
         // #1531：`packet[5]` bit1 = 主机战斗期 `LockToRoom`；bit2 = 主机当前活跃 Boss 房触发了 `DraGunController.BlockPitTiles(true)`。
         private const byte BossPacketFlagHostLockToRoom = 2;
         private const byte BossPacketFlagHostPitTilesBlocked = 4;
+        private const byte BossPacketFlagHostSpotlight = 8;
         // #93：本帧入场素材取自**替身**那一具（Dragun 族把本体 renderer 关掉、让 IntroDummy 播 intro）。
         // 替身与本体不一定同 collection（AdvancedDraGun 本体 491 帧、IntroDummy 135 帧），
         // 帧号跨 collection 没有意义 ⇒ 接收端必须知道去哪一具上取 collection。
@@ -76,6 +77,7 @@ namespace EtgMultiplayer
         private bool bossHostManualCamera;
         private bool bossHostLockToRoom;
         private bool bossHostPitTilesBlocked;
+        private bool bossHostSpotlight;
         private bool hostBossPitTilesBlocked;
         private IntVector2 hostBossPitTilesRoom;
         private bool bossCombatViewLeaseApplied;
@@ -440,6 +442,7 @@ namespace EtgMultiplayer
                 }
                 LogBoth("BOSS-SEND-SET n=" + enemyStates.Count + detail);
             }
+            bool anyHostSpotlight = false;
             foreach (KeyValuePair<int, EnemyState> entry in enemyStates)
             {
                 AIActor actor = entry.Value.actor;
@@ -636,6 +639,15 @@ namespace EtgMultiplayer
                     frame.shadowHeight = shadow.HeightOffGround;
                     if (shadow.renderer.enabled) frame.flags |= 64;
                 }
+                if (!running)
+                {
+                    DraGunController dragun = actor.GetComponent<DraGunController>();
+                    if (dragun != null && dragun.SpotlightEnabled)
+                    {
+                        anyHostSpotlight = true;
+                        frame.introPosition = new Vector3(dragun.SpotlightPos.x, dragun.SpotlightPos.y, dragun.SpotlightShrink);
+                    }
+                }
                 frames.Add(frame);
                 if (frames.Count == 12) break;
             }
@@ -652,6 +664,7 @@ namespace EtgMultiplayer
                 if (cam.ManualControl) packet[5] |= BossPacketFlagHostManualCamera;
                 if (cam.LockToRoom) packet[5] |= BossPacketFlagHostLockToRoom;
             }
+            if (anyHostSpotlight) packet[5] |= BossPacketFlagHostSpotlight;
             if (hostBossPitTilesBlocked)
             {
                 for (int i = 0; i < frames.Count; i++)
@@ -710,6 +723,7 @@ namespace EtgMultiplayer
             bool hostManualCamera = (packet[5] & BossPacketFlagHostManualCamera) != 0;
             bool hostLockToRoom = (packet[5] & BossPacketFlagHostLockToRoom) != 0;
             bool hostPitTilesBlocked = (packet[5] & BossPacketFlagHostPitTilesBlocked) != 0;
+            bool hostSpotlight = (packet[5] & BossPacketFlagHostSpotlight) != 0;
             Dictionary<int, BossFrame> incoming = new Dictionary<int, BossFrame>();
             for (int i = 0; i < packet[6]; i++)
             {
@@ -800,6 +814,7 @@ namespace EtgMultiplayer
             bossHostManualCamera = hostManualCamera;
             bossHostLockToRoom = hostLockToRoom;
             bossHostPitTilesBlocked = hostPitTilesBlocked;
+            bossHostSpotlight = hostSpotlight;
         }
 
         private void TickBossSync(float dt)
@@ -1047,6 +1062,7 @@ namespace EtgMultiplayer
                 PumpGullIntroVoices();
             }
             TickBossCombatViewLease(gm);
+            TickClientDragunSpotlight(gm);
         }
 
         // #95 N3：只在写回值变化时记一条（有界 32 条）。不逐帧打——入场期每帧都在写，
@@ -2193,6 +2209,8 @@ namespace EtgMultiplayer
             }
             bossHostLockToRoom = false;
             bossHostPitTilesBlocked = false;
+            bossHostSpotlight = false;
+            ClearClientDragunSpotlight();
             hostBossPitTilesBlocked = false;
             hostBossPitTilesRoom = IntVector2.Zero;
         }
