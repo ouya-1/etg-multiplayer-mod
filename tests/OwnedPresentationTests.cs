@@ -61,8 +61,8 @@ public class PhysicsEngine { public static bool HasInstance=true;public static P
 public class tk2dSpriteAnimationFrame { }
 public class tk2dSpriteAnimationClip
 {
-    public enum WrapMode { Loop,Once,Single,RandomFrame,PingPong }
-    public tk2dSpriteAnimationFrame[] frames; public float fps; public WrapMode wrapMode;
+    public enum WrapMode { Loop,Once,Single,RandomFrame,PingPong,LoopSection }
+    public tk2dSpriteAnimationFrame[] frames; public float fps; public WrapMode wrapMode; public int loopStart;
 }
 public class AIActor : UnityEngine.Object { public string EnemyGuid; public GameObject gameObject = new GameObject(); }
 public interface IPlayerOrbital { }

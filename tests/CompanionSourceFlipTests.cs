@@ -22,12 +22,15 @@ namespace UnityEngine
     public struct Quaternion
     {
         public float z;
+        public static Quaternion identity { get { return new Quaternion(); } }
         public static Quaternion Euler(float x, float y, float z) { return new Quaternion { z = z }; }
     }
     public struct Vector3
     {
         public float x, y, z;
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public static Vector3 operator +(Vector3 left, Vector3 right)
+        { return new Vector3(left.x + right.x, left.y + right.y, left.z + right.z); }
         public static implicit operator Vector2(Vector3 value) { return new Vector2(value.x, value.y); }
     }
     public struct Vector2
@@ -84,8 +87,9 @@ public class tk2dSpriteCollectionData { public object[] spriteDefinitions = new 
 public class tk2dSpriteAnimationFrame { public tk2dSpriteCollectionData spriteCollection; public int spriteId; }
 public class tk2dSpriteAnimationClip
 {
-    public enum WrapMode { Loop, Once, Single, RandomFrame, PingPong }
+    public enum WrapMode { Loop, Once, Single, RandomFrame, PingPong, LoopSection }
     public string name;
+    public int loopStart;
     public float fps = 10f;
     public WrapMode wrapMode;
     public tk2dSpriteAnimationFrame[] frames;
@@ -108,9 +112,19 @@ public class AIActor : UnityEngine.Object
 }
 public class PlayerOrbital : UnityEngine.Object
 {
+    private GameObject m_luteOverheadVfx;
     public tk2dBaseSprite sprite;
     public tk2dSpriteAnimator spriteAnimator;
     public Transform transform = new Transform();
+}
+public static class CompanionVectorExtensions
+{
+    public static Vector3 ToVector3ZisY(this Vector2 value) { return new Vector3(value.x, value.y, value.y); }
+    public static Vector3 Quantize(this Vector3 value, float step)
+    {
+        return new Vector3((float)Math.Round(value.x / step) * step,
+            (float)Math.Round(value.y / step) * step, (float)Math.Round(value.z / step) * step);
+    }
 }
 public class PlayerController { public Vector2 CenterPosition; }
 public class GameManager

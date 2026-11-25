@@ -62,6 +62,9 @@ try {
     $field = [regex]::Matches($source, '(?ms)^        private static readonly FieldInfo companionLuteVfxField\s*=.*?;')
     if ($field.Count -gt 1 -or ($field.Count -eq 0 -and -not $BaselineRevision)) { throw 'Lute field extraction mismatch' }
     if ($field.Count -eq 1) { $pieces.Add($field[0].Value) }
+    $orbitalField = [regex]::Matches($source, '(?ms)^        private static readonly FieldInfo companionOrbitalLuteVfxField\s*=.*?;')
+    if ($orbitalField.Count -gt 1) { throw 'Orbital lute field extraction mismatch' }
+    if ($orbitalField.Count -eq 1) { $pieces.Add($orbitalField[0].Value) }
     $pieces.Add('} }')
     [IO.File]::WriteAllText($extracted, ($pieces -join "`n"), [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText($wire, $sources['EtgMultiplayerCompanionsWire.cs'], [Text.UTF8Encoding]::new($false))

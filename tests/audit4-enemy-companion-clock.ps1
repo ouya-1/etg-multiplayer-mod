@@ -67,6 +67,9 @@ try {
     if ($senderList.Count -ne 1 -or $luteField.Count -ne 1 -or $revision.Count -ne 1) { throw 'Supporting member extraction mismatch' }
     $pieces.Add($senderList[0].Value)
     $pieces.Add($luteField[0].Value)
+    $orbitalField = [regex]::Matches($source, '(?ms)^        private static readonly FieldInfo companionOrbitalLuteVfxField\s*=.*?;')
+    if ($orbitalField.Count -gt 1) { throw 'Orbital lute field extraction mismatch' }
+    if ($orbitalField.Count -eq 1) { $pieces.Add($orbitalField[0].Value) }
     $pieces.Add('private const byte ProtocolRevision = ' + $revision[0].Groups[1].Value + ';')
     $pieces.Add('} }')
     [IO.File]::WriteAllText($productPath, ($pieces -join "`n"), [Text.UTF8Encoding]::new($false))
