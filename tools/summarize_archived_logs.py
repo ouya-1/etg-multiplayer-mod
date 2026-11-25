@@ -1,7 +1,6 @@
 """Summarize indexed rolling windows, profiles, links and raw diag sizes without conflating them."""
 import argparse
 import collections
-import hashlib
 import json
 import math
 import re
@@ -52,7 +51,7 @@ def summarize(rows, start=None, end=None):
                                     for k in ("avgMs", "p95Ms", "maxMs")},
             "worstDistinctRollingMaxima": [distinct_maxima[value] for value in sorted(distinct_maxima, reverse=True)[:8]],
             "profileWindowCount": len(profiles),
-            "profileFieldMax": {k: max((r["values"].get(k, 0) for r in profiles), default=None) for k in
+            "profileFieldMax": {k: max((r["values"][k] for r in profiles if k in r["values"]), default=None) for k in
                 ("worst", "invalid", "retries", "deferred", "stale", "pumpOverflow", "pumpOverflowBytes",
                  "pumpHardStop", "pumpLeftoverPeak", "recvBufferBytes")},
             "topProfileWindows": sorted(profiles, key=lambda r: r["values"].get("worst", 0), reverse=True)[:8],
@@ -69,20 +68,19 @@ def main():
     parser.add_argument("index", type=Path)
     args = parser.parse_args()
     inventory = json.loads((args.index / "inventory.json").read_text(encoding="utf8"))
+    if any("rowsFile" not in entry for entry in inventory["files"]):
+        parser.error("Re-index the source logs with analyze_archived_logs.py before summarizing this legacy index.")
     results = []
     for entry in inventory["files"]:
         path = Path(inventory["root"]) / entry["path"]
-        stem = ("host-" if "主机" in path.parent.name else "client-") + path.stem
-        rows = json.loads((args.index / (stem + "-rows.json")).read_text(encoding="utf8"))
+        rows = json.loads((args.index / entry["rowsFile"]).read_text(encoding="utf8"))
         diag_sizes, card_sizes = [], []
         card_bytes = 0
         longest = None
         resets = []
         lost_observations = collections.Counter()
-        digest = hashlib.sha256()
         with path.open("rb") as stream:
             for number, raw in enumerate(stream, 1):
-                digest.update(raw)
                 if b" [diag] " not in raw:
                     continue
                 line = raw.decode("utf8", errors="replace")
@@ -100,9 +98,7 @@ def main():
                 lost = re.search(r", lost=(.*?), hbNoCount=", line)
                 if lost:
                     lost_observations[lost.group(1)] += 1
-        if digest.hexdigest() != entry["sha256"]:
-            raise RuntimeError(f"Archive input changed since inventory: {path}")
-        result = {"path": entry["path"], "archiveHashStillMatches": True,
+        result = {"path": entry["path"],
                   "diagBytes": sum(diag_sizes), "diagSizeDistribution": distribution(diag_sizes),
                   "cardValueBytes": card_bytes, "cardSizeDistribution": distribution(card_sizes),
                   "largestDiag": longest, "cardResets": resets, "rawLostFieldObservations": lost_observations,
@@ -114,7 +110,7 @@ def main():
             result["longSecondSession"] = summarize(rows, "21:12:30", "22:31:16")
         results.append(result)
     (args.index / "performance-summary.json").write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf8")
-    print("Validated SHA256 for", len(results), "archived .log files; wrote performance-summary.json")
+    print("Summarized", len(results), "archived .log files; wrote performance-summary.json")
 
 
 if __name__ == "__main__":

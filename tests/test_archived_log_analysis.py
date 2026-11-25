@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 
@@ -38,7 +39,7 @@ class ArchiveAnalysisTests(unittest.TestCase):
             self.assertEqual(result["timestampedLines"], 3)
             self.assertEqual(sum(x["bytes"] for x in result["categories"]), len(data))
             self.assertEqual(path.read_bytes(), data)
-            rows = json.loads((out / "host-sample-rows.json").read_text(encoding="utf8"))
+            rows = json.loads((out / result["rowsFile"]).read_text(encoding="utf8"))
             self.assertEqual(rows[0]["line"], 3)
             self.assertEqual(rows[0]["sceneAtLastDiag"], "ready")
             path.write_bytes(b"")
@@ -74,6 +75,48 @@ class ArchiveAnalysisTests(unittest.TestCase):
         self.assertEqual(result["median"], 50.5)
         self.assertEqual(result["sampleP95"], 95)
         self.assertEqual(summary.seconds("01:02:03.250"), 3723.25)
+
+    def test_same_named_logs_have_independent_index_and_summary(self):
+        with tempfile.TemporaryDirectory(prefix="etgm-archive-collision-") as temporary:
+            root = Path(temporary) / "inputs"
+            output = root / "index"
+            for index, name in enumerate(("run-one/主机", "run-two/主机", "run-three/A", "run-four/A"), 1):
+                directory = root / name
+                directory.mkdir(parents=True)
+                (directory / "same.log").write_text(
+                    f"12:00:00.000 FRAME-STATS avgMs={index} p95Ms={index} maxMs={index}\n"
+                    f"12:00:01.000 ERROR distinct-{index}\n", encoding="utf8")
+            with patch("sys.argv", ["analyze_archived_logs.py", str(root), str(output)]):
+                indexer.main()
+            with patch("sys.argv", ["summarize_archived_logs.py", str(output)]):
+                summary.main()
+            results = json.loads((output / "performance-summary.json").read_text(encoding="utf8"))
+            expected = {str(Path(name) / "same.log"): index for index, name in enumerate(
+                ("run-one/主机", "run-two/主机", "run-three/A", "run-four/A"), 1)}
+            for result in results:
+                self.assertEqual(result["allIndexedRows"]["rollingWindowValues"]["avgMs"]["median"],
+                    expected[result["path"]])
+                self.assertNotIn("archiveHashStillMatches", result)
+            inventory = json.loads((output / "inventory.json").read_text(encoding="utf8"))
+            self.assertEqual(len({entry["rowsFile"] for entry in inventory["files"]}), 4)
+            self.assertEqual(len({entry["errorsFile"] for entry in inventory["files"]}), 4)
+            for entry in inventory["files"]:
+                errors = json.loads((output / entry["errorsFile"]).read_text(encoding="utf8"))
+                self.assertEqual(errors[0]["text"], f"ERROR distinct-{expected[entry['path']]}")
+                self.assertNotIn("sha256", entry)
+            second_output = root / "second-index"
+            with patch("sys.argv", ["analyze_archived_logs.py", str(root), str(second_output)]):
+                indexer.main()
+            second_inventory = json.loads((second_output / "inventory.json").read_text(encoding="utf8"))
+            self.assertEqual({entry["path"] for entry in second_inventory["files"]}, set(expected))
+
+    def test_profile_fields_distinguish_missing_from_observed_zero(self):
+        rows = [{"line": 1, "time": "12:00:00.000", "category": "PROFILE",
+            "text": "PROFILE window=1 worst=12 invalid=0", "values": {"window": 1, "worst": 12, "invalid": 0}}]
+        result = summary.summarize(rows)
+        self.assertEqual(result["profileFieldMax"]["invalid"], 0)
+        self.assertEqual(result["profileFieldMax"]["worst"], 12)
+        self.assertIsNone(result["profileFieldMax"]["pumpOverflow"])
 
 
 if __name__ == "__main__":

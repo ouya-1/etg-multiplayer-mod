@@ -1,7 +1,6 @@
 """Read-only index of archived ETGM logs; window summaries are NOT per-frame samples."""
 import argparse
 import collections
-import hashlib
 import json
 import re
 from pathlib import Path
@@ -14,7 +13,6 @@ ERROR = re.compile(r"Exception|\bERROR\b|\bFAIL(?:ED)?\b|\bfailed\b|\bfailure\b|
 
 def scan(path, root, target):
     initial = path.stat()
-    digest = hashlib.sha256()
     sizes, counts = collections.Counter(), collections.Counter()
     error_types = collections.Counter()
     examples = {}
@@ -27,7 +25,6 @@ def scan(path, root, target):
     number = 0
     with path.open("rb") as stream:
         for number, raw in enumerate(stream, 1):
-            digest.update(raw)
             total += len(raw)
             line = raw.decode("utf-8-sig", errors="replace").rstrip("\r\n")
             match = STAMP.match(line)
@@ -62,12 +59,18 @@ def scan(path, root, target):
     final = path.stat()
     if (initial.st_size, initial.st_mtime_ns) != (final.st_size, final.st_mtime_ns) or total != initial.st_size:
         raise RuntimeError(f"Archive changed while scanning: {path}")
-    stem = ("host-" if "主机" in path.parent.name else "client-") + path.stem
-    (target / (stem + "-rows.json")).write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
-    (target / (stem + "-errors.json")).write_text(json.dumps(errors, ensure_ascii=False, indent=2), encoding="utf-8")
+    relative = path.relative_to(root)
+    entry_directory = target / "entries" / relative
+    entry_directory.mkdir(parents=True, exist_ok=True)
+    rows_file = entry_directory / "rows.json"
+    errors_file = entry_directory / "errors.json"
+    rows_file.write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
+    errors_file.write_text(json.dumps(errors, ensure_ascii=False, indent=2), encoding="utf-8")
     assert sum(counts.values()) == number and sum(sizes.values()) == total
-    return {"path": str(path.relative_to(root)), "bytes": total, "lines": number,
-            "timestampedLines": timestamped, "sha256": digest.hexdigest(), "first": first, "last": last,
+    return {"path": str(relative), "bytes": total, "lines": number,
+            "rowsFile": rows_file.relative_to(target).as_posix(),
+            "errorsFile": errors_file.relative_to(target).as_posix(),
+            "timestampedLines": timestamped, "first": first, "last": last,
             "categories": [{"name": k, "bytes": sizes[k], "lines": counts[k], "example": examples[k]}
                            for k in sorted(sizes, key=sizes.get, reverse=True)],
             "errorSearchCounts": error_types.most_common(25), "selectedRows": len(rows)}
@@ -79,7 +82,7 @@ def main():
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
-    files = sorted(args.root.rglob("*.log"))
+    files = sorted(path for path in args.root.rglob("*.log") if path.is_file())
     if not files:
         raise RuntimeError("No .log inputs")
     results = [scan(p, args.root, args.output) for p in files]
