@@ -15,6 +15,8 @@ namespace EtgMultiplayer
         private static readonly FieldInfo ArkNebulaActiveField = AccessTools.Field(typeof(EndTimesNebulaController), "m_isActive");
         private static readonly FieldInfo ArkNebulaPartialTargetField = AccessTools.Field(typeof(EndTimesNebulaController), "m_partiallyActiveRenderTarget");
         private static readonly FieldInfo ArkNebulaPortalMaterialField = AccessTools.Field(typeof(EndTimesNebulaController), "m_portalMaterial");
+        private static readonly MethodInfo FogUpdateParticleSystem = AccessTools.Method(typeof(DimensionFogController), "UpdateParticleSystem");
+        private static readonly MethodInfo FogUpdateBitsParticleSystem = AccessTools.Method(typeof(DimensionFogController), "UpdateBitsParticleSystem");
         private sealed class PastSceneSource
         {
             public Renderer Renderer;
@@ -281,10 +283,17 @@ namespace EtgMultiplayer
             return plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.pastSceneApplyingControl;
         }
 
-        public static bool PastSceneFogUpdatePrefix()
+        public static bool PastSceneFogUpdatePrefix(DimensionFogController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            return plugin == null || !plugin.IsClient || !plugin.sessionStarted || !plugin.pastSceneActive;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || !plugin.pastSceneActive) return true;
+            if (__instance != null && GameManager.HasInstance && !GameManager.Instance.IsPaused
+                && !GameManager.Instance.IsLoadingLevel && __instance.particleSystem != null)
+            {
+                if (FogUpdateParticleSystem != null) FogUpdateParticleSystem.Invoke(__instance, null);
+                if (FogUpdateBitsParticleSystem != null) FogUpdateBitsParticleSystem.Invoke(__instance, null);
+            }
+            return false;
         }
 
         public static void PastSceneWorldPostfix(bool value)
@@ -1286,7 +1295,7 @@ namespace EtgMultiplayer
                 foreach (DimensionFogController fog in UnityEngine.Object.FindObjectsOfType<DimensionFogController>())
                     if ("marine-fog/" + BossChildPath(fog.transform, fog.transform.root) == frame.Source)
                     {
-                        fog.enabled = false;
+                        fog.enabled = true;
                         fog.radius = frame.Values[0]; fog.targetRadius = frame.Values[1];
                         FieldInfo state = AccessTools.Field(typeof(DimensionFogController), "m_state");
                         state.SetValue(fog, Enum.ToObject(state.FieldType, (int)frame.Values[2]));
