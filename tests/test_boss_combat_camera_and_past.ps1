@@ -63,7 +63,7 @@ Assert-Source $bossesText.Contains('BossPacketFlagHostSpotlight = 8') 'Bosses de
 Assert-Source $bossesText.Contains('TickClientDragunSpotlight') 'Bosses ticks client DraGun spotlight'
 Assert-Source $assemblyText.Contains('ClientDraGunRoomUpdatePrefix') 'BossAssembly hooks DraGunRoomPlaceable.Update'
 Assert-Source $replicaText.Contains('HostDragunPitTilesPostfix') 'ReplicaLifecycle hooks DraGunController.BlockPitTiles postfix'
-Assert-Source ($protocolText -match 'CompatibilityRevision = 358;') 'CompatibilityRevision == 358'
+Assert-Source ($protocolText -match 'CompatibilityRevision = 359;') 'CompatibilityRevision == 359'
 Assert-Source $pastText.Contains('if (type != typeof(PilotPastController))') 'PastScene keeps PilotPastController.Update unblocked on client'
 Assert-Source $pastText.Contains('StampRogueBeamDamageFlag') 'PastScene stamps rogue beam firing state on host'
 Assert-Source $visualText.Contains('RogueBeamDamaging') 'PastSceneVisual exposes RogueBeamDamaging'
@@ -117,6 +117,13 @@ Assert-Source $envText.Contains('SimpleSecretSwitchInteractPrefix') 'Environment
 Assert-Source $envText.Contains('PortalGunTriggerPrefix') 'Environment guards PortalGunPortalController'
 Assert-Source $envText.Contains('SlideSurfaceCollisionPrefix') 'Environment guards SlideSurface'
 Assert-Source $trapRulesText.Contains('EncodeBabyDragunJailAction') 'TrapAndFuseRules defines EncodeBabyDragunJailAction'
+Assert-Source $envText.Contains('InvisibleBridgeRegeneratePrefix') 'Environment hooks InvisibleBridgeMaker.RegenerateBridge'
+Assert-Source $envText.Contains('InvisibleBridgeDamagedPrefix') 'Environment hooks InvisibleBridgeMaker.HandlePlayerDamaged'
+Assert-Source $envText.Contains('TrapEnemyActivatePrefix') 'Environment hooks TrapEnemyConfigurator.Activate'
+Assert-Source $envText.Contains('TrapEnemyUpdatePrefix') 'Environment hooks TrapEnemyConfigurator.Update'
+Assert-Source $envText.Contains('GungeonEggTriggerPrefix') 'Environment guards GungeonEggItem.HandleTriggerCollision'
+Assert-Source $envText.Contains('GungeonEggHatchPrefix') 'Environment hooks GungeonEggItem.HatchToDragun'
+Assert-Source $trapRulesText.Contains('ComputeInvisibleBridgeSeed') 'TrapAndFuseRules defines ComputeInvisibleBridgeSeed'
 
 $pastMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerPastScene.cs') @(
     'PastSceneBulletRoomBClearedPostfix', 'PastSceneBulletGunonPitfallPrefix',

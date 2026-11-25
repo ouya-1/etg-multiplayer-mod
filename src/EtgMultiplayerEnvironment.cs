@@ -778,10 +778,17 @@ namespace EtgMultiplayer
         private static readonly FieldInfo BabyDragunSellingField = AccessTools.Field(typeof(BabyDragunJailController), "m_currentlySellingAnItem");
         private static readonly MethodInfo BabyDragunEatCorpseMethod = AccessTools.Method(typeof(BabyDragunJailController), "EatCorpse",
             new Type[] { typeof(TalkDoerLite) });
+        private static readonly MethodInfo InvisibleBridgeRegenerateMethod = AccessTools.Method(typeof(InvisibleBridgeMaker), "RegenerateBridge");
+        private static readonly FieldInfo TrapEnemyActiveField = AccessTools.Field(typeof(TrapEnemyConfigurator), "m_isActive");
+        private static readonly FieldInfo TrapEnemyRoomField = AccessTools.Field(typeof(TrapEnemyConfigurator), "m_parentRoom");
+        private static readonly FieldInfo GungeonEggBrokenField = AccessTools.Field(typeof(GungeonEggItem), "m_isBroken");
+        private static readonly MethodInfo GungeonEggHatchMethod = AccessTools.Method(typeof(GungeonEggItem), "HatchToDragun");
         private readonly Dictionary<int, float> mineCartSwitchRequestAt = new Dictionary<int, float>();
         private readonly Dictionary<int, float> flamePipeRequestAt = new Dictionary<int, float>();
         private readonly Dictionary<int, float> alarmMushroomRequestAt = new Dictionary<int, float>();
         private readonly Dictionary<int, int> hostBabyDragunEatenPublished = new Dictionary<int, int>();
+        private readonly Dictionary<int, int> invisibleBridgeGeneration = new Dictionary<int, int>();
+        private readonly Dictionary<int, float> invisibleBridgeRequestAt = new Dictionary<int, float>();
         private bool replayingChestFuse;
         private float environmentSnapshotTimer;
 
@@ -949,6 +956,32 @@ namespace EtgMultiplayer
                     typeof(SpeculativeRigidbody), typeof(PixelCollider) });
             if (slideCollision != null)
                 harmony.Patch(slideCollision, prefix: new HarmonyMethod(hooks.GetMethod("SlideSurfaceCollisionPrefix")));
+
+            if (InvisibleBridgeRegenerateMethod != null)
+                harmony.Patch(InvisibleBridgeRegenerateMethod,
+                    prefix: new HarmonyMethod(hooks.GetMethod("InvisibleBridgeRegeneratePrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("InvisibleBridgeRegeneratePostfix")));
+            MethodInfo bridgeDamaged = AccessTools.Method(typeof(InvisibleBridgeMaker), "HandlePlayerDamaged",
+                new Type[] { typeof(PlayerController) });
+            if (bridgeDamaged != null)
+                harmony.Patch(bridgeDamaged, prefix: new HarmonyMethod(hooks.GetMethod("InvisibleBridgeDamagedPrefix")));
+
+            MethodInfo trapEnemyActivate = AccessTools.Method(typeof(TrapEnemyConfigurator), "Activate",
+                new Type[] { typeof(PlayerController) });
+            if (trapEnemyActivate != null)
+                harmony.Patch(trapEnemyActivate, prefix: new HarmonyMethod(hooks.GetMethod("TrapEnemyActivatePrefix")));
+            MethodInfo trapEnemyUpdate = AccessTools.Method(typeof(TrapEnemyConfigurator), "Update");
+            if (trapEnemyUpdate != null)
+                harmony.Patch(trapEnemyUpdate, prefix: new HarmonyMethod(hooks.GetMethod("TrapEnemyUpdatePrefix")));
+
+            MethodInfo eggTrigger = AccessTools.Method(typeof(GungeonEggItem), "HandleTriggerCollision",
+                new Type[] { typeof(SpeculativeRigidbody), typeof(SpeculativeRigidbody), typeof(CollisionData) });
+            if (eggTrigger != null)
+                harmony.Patch(eggTrigger, prefix: new HarmonyMethod(hooks.GetMethod("GungeonEggTriggerPrefix")));
+            if (GungeonEggHatchMethod != null)
+                harmony.Patch(GungeonEggHatchMethod,
+                    prefix: new HarmonyMethod(hooks.GetMethod("GungeonEggHatchPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("GungeonEggHatchPostfix")));
 
             MethodInfo crushTrigger = AccessTools.Method(typeof(ForgeCrushDoorController), "HandleTrigger");
             if (crushTrigger != null)
@@ -1551,6 +1584,94 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted || __2 == null) return true;
             PlayerController p = __2.GetComponent<PlayerController>();
             return p == null || !IsNetworkGhost(p);
+        }
+
+        public static void InvisibleBridgeRegeneratePrefix(InvisibleBridgeMaker __instance, out UnityEngine.Random.State __state)
+        {
+            __state = UnityEngine.Random.state;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null) return;
+            int id = EnvironmentId(EnvironmentTrap, __instance);
+            int gen = 0;
+            if (id > 0) plugin.invisibleBridgeGeneration.TryGetValue(id, out gen);
+            int floorSeed = (plugin.currentFloorDescriptor != null && plugin.currentFloorDescriptor.seed != 0)
+                ? plugin.currentFloorDescriptor.seed
+                : (plugin.sessionSeedCache != 0 ? plugin.sessionSeedCache : unchecked((int)plugin.sessionEpoch));
+            IntVector2 basePos = __instance.transform.position.IntXY(VectorConversions.Floor);
+            UnityEngine.Random.InitState(ComputeInvisibleBridgeSeed(floorSeed, basePos.x, basePos.y, gen));
+        }
+
+        public static void InvisibleBridgeRegeneratePostfix(UnityEngine.Random.State __state)
+        {
+            UnityEngine.Random.state = __state;
+        }
+
+        public static bool InvisibleBridgeDamagedPrefix(InvisibleBridgeMaker __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null || __0 == null) return true;
+            if (IsNetworkGhost(__0)) return false;
+            if (__0.CurrentRoom != __instance.GetAbsoluteParentRoom()) return false;
+            if (plugin.IsClient)
+            {
+                int key = __instance.GetInstanceID();
+                float lastAt;
+                float now = Time.unscaledTime;
+                if (!plugin.invisibleBridgeRequestAt.TryGetValue(key, out lastAt) || now - lastAt >= 0.5f)
+                {
+                    plugin.invisibleBridgeRequestAt[key] = now;
+                    plugin.SendEnvironmentTrapRequest(__instance);
+                }
+                return false;
+            }
+            plugin.AdvanceHostInvisibleBridge(__instance);
+            return false;
+        }
+
+        public static bool TrapEnemyActivatePrefix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin == null || !plugin.sessionStarted || !plugin.IsClient;
+        }
+
+        public static bool TrapEnemyUpdatePrefix(TrapEnemyConfigurator __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
+            if (plugin.IsClient) return false;
+            if (TrapEnemyActiveField != null && TrapEnemyRoomField != null && (bool)TrapEnemyActiveField.GetValue(__instance))
+            {
+                RoomHandler room = TrapEnemyRoomField.GetValue(__instance) as RoomHandler;
+                if (room != null)
+                {
+                    foreach (Peer peer in plugin.remotePlayers.Values)
+                        if (plugin.ResolveRemoteRoom(peer) == room) return false;
+                }
+            }
+            return true;
+        }
+
+        public static bool GungeonEggTriggerPrefix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            return plugin == null || !plugin.sessionStarted || !plugin.IsClient;
+        }
+
+        public static bool GungeonEggHatchPrefix(GungeonEggItem __instance, out bool __state)
+        {
+            __state = __instance != null && GungeonEggBrokenField != null && (bool)GungeonEggBrokenField.GetValue(__instance);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.replayingTrap || __instance == null) return true;
+            return !plugin.IsClient;
+        }
+
+        public static void GungeonEggHatchPostfix(GungeonEggItem __instance, bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap
+                || __state || __instance == null) return;
+            if (GungeonEggBrokenField != null && (bool)GungeonEggBrokenField.GetValue(__instance))
+                plugin.PublishGungeonEggHatched(__instance);
         }
 
         public static bool CrushDoorTriggerPrefix(ForgeCrushDoorController __instance, SpeculativeRigidbody __0, out bool __state)
@@ -2219,8 +2340,11 @@ namespace EtgMultiplayer
                 ? FindAlarmMushroom(id, position) : null;
             SimpleSecretRoomTrigger secretSwitch = (trap == null && crushDoor == null && mineSwitch == null
                 && flamePipe == null && brazier == null && alarm == null) ? FindSimpleSecretSwitch(id, position) : null;
+            InvisibleBridgeMaker bridge = (trap == null && crushDoor == null && mineSwitch == null
+                && flamePipe == null && brazier == null && alarm == null && secretSwitch == null)
+                ? FindInvisibleBridge(id, position) : null;
             Component target = (Component)trap ?? (Component)crushDoor ?? (Component)mineSwitch
-                ?? (Component)flamePipe ?? (Component)brazier ?? (Component)alarm ?? secretSwitch;
+                ?? (Component)flamePipe ?? (Component)brazier ?? (Component)alarm ?? (Component)secretSwitch ?? bridge;
             if (target == null)
             {
                 // Not in this world (wrong room, or already gone): answer terminally so the
@@ -2229,7 +2353,7 @@ namespace EtgMultiplayer
                 return;
             }
             Peer remote;
-            float maxDistSq = (mineSwitch != null || flamePipe != null) ? 1600f : 64f;
+            float maxDistSq = (mineSwitch != null || flamePipe != null || bridge != null) ? 1600f : 64f;
             if (!remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos
                 || ((Vector2)remote.netPos - (Vector2)target.transform.position).sqrMagnitude > maxDistSq)
             {
@@ -2293,6 +2417,10 @@ namespace EtgMultiplayer
                     bool wasOpen = secretSwitch.referencedSecretRoom != null && secretSwitch.referencedSecretRoom.IsOpen;
                     if (!wasOpen && ApplySimpleSecretSwitch(secretSwitch))
                         PublishSimpleSecretSwitch(secretSwitch);
+                }
+                else if (bridge != null)
+                {
+                    AdvanceHostInvisibleBridge(bridge);
                 }
                 LogBoth("Environment trap request applied: id=" + id + " slot=" + slot
                     + " at " + target.transform.position);
@@ -2650,6 +2778,107 @@ namespace EtgMultiplayer
                 sw.referencedSecretRoom.OpenDoor();
             }
             return true;
+        }
+
+        private void AdvanceHostInvisibleBridge(InvisibleBridgeMaker bridge)
+        {
+            if (bridge == null || !sessionStarted || IsClient || InvisibleBridgeRegenerateMethod == null) return;
+            int id = EnvironmentId(EnvironmentTrap, bridge);
+            if (id <= 0) return;
+            int prev = 0;
+            invisibleBridgeGeneration.TryGetValue(id, out prev);
+            int next = (prev + 1) % InvisibleBridgeGenMod;
+            invisibleBridgeGeneration[id] = next;
+            InvisibleBridgeRegenerateMethod.Invoke(bridge, null);
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = bridge.transform.position };
+                environmentStates[id] = state;
+            }
+            state.kind = EnvironmentTrap;
+            state.position = bridge.transform.position;
+            state.switchDirection = EncodeInvisibleBridgeGeneration(next);
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " invisibleBridgeGen=" + next
+                + " revision=" + state.revision);
+            PublishEnvironmentState(state, EnvironmentTriggered, state.switchDirection);
+        }
+
+        private void PublishGungeonEggHatched(GungeonEggItem egg)
+        {
+            if (egg == null || !sessionStarted || IsClient) return;
+            int id = EnvironmentId(EnvironmentTrap, egg);
+            if (id <= 0) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = egg.transform.position };
+                environmentStates[id] = state;
+            }
+            if (state.terminalTrigger) return;
+            state.terminalTrigger = true;
+            state.kind = EnvironmentTrap;
+            state.position = egg.transform.position;
+            state.switchDirection = GungeonEggActionHatch;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " gungeonEggHatched revision=" + state.revision);
+            PublishEnvironmentState(state, EnvironmentTriggered, GungeonEggActionHatch);
+        }
+
+        private static InvisibleBridgeMaker FindInvisibleBridge(int id, Vector2 position)
+        {
+            InvisibleBridgeMaker nearest = null;
+            float best = 4f;
+            foreach (InvisibleBridgeMaker bridge in UnityEngine.Object.FindObjectsOfType<InvisibleBridgeMaker>())
+            {
+                if (bridge == null || bridge.transform == null) continue;
+                if (EnvironmentId(EnvironmentTrap, bridge) == id) return bridge;
+                float sq = ((Vector2)bridge.transform.position - position).sqrMagnitude;
+                if (sq <= best) { best = sq; nearest = bridge; }
+            }
+            return nearest;
+        }
+
+        private bool ApplyClientInvisibleBridge(InvisibleBridgeMaker bridge, int id, int gen)
+        {
+            if (bridge == null || InvisibleBridgeRegenerateMethod == null) return false;
+            int curGen = 0;
+            if (invisibleBridgeGeneration.TryGetValue(id, out curGen) && curGen == gen) return true;
+            invisibleBridgeGeneration[id] = gen;
+            InvisibleBridgeRegenerateMethod.Invoke(bridge, null);
+            return true;
+        }
+
+        private static GungeonEggItem FindGungeonEgg(int id, Vector2 position)
+        {
+            GungeonEggItem nearest = null;
+            float best = 9f;
+            foreach (GungeonEggItem egg in UnityEngine.Object.FindObjectsOfType<GungeonEggItem>())
+            {
+                if (egg == null || egg.transform == null) continue;
+                if (EnvironmentId(EnvironmentTrap, egg) == id) return egg;
+                bool broken = GungeonEggBrokenField != null && (bool)GungeonEggBrokenField.GetValue(egg);
+                if (broken) continue;
+                float sq = ((Vector2)egg.transform.position - position).sqrMagnitude;
+                if (sq <= best) { best = sq; nearest = egg; }
+            }
+            return nearest;
+        }
+
+        private bool TryReplayGungeonEggHatch(GungeonEggItem egg)
+        {
+            if (egg == null || GungeonEggHatchMethod == null) return false;
+            if (GungeonEggBrokenField != null && (bool)GungeonEggBrokenField.GetValue(egg)) return true;
+            try
+            {
+                replayingTrap = true;
+                GungeonEggHatchMethod.Invoke(egg, null);
+                return true;
+            }
+            finally { replayingTrap = false; }
         }
 
         private static ForgeFlamePipeController FindFlamePipe(int id, Vector2 position)
@@ -4288,6 +4517,17 @@ namespace EtgMultiplayer
                 bool jailReleased;
                 if (jail != null && TryDecodeBabyDragunJailAction(packet[EnvironmentFlipDirectionOffset], out jailEaten, out jailReleased))
                     return ApplyBabyDragunJailState(jail, jailEaten, jailReleased);
+                int bridgeGen;
+                if (TryDecodeInvisibleBridgeGeneration(packet[EnvironmentFlipDirectionOffset], out bridgeGen))
+                {
+                    InvisibleBridgeMaker bridge = FindInvisibleBridge(id, position);
+                    if (bridge != null) return ApplyClientInvisibleBridge(bridge, id, bridgeGen);
+                }
+                if (packet[EnvironmentFlipDirectionOffset] == GungeonEggActionHatch)
+                {
+                    GungeonEggItem egg = FindGungeonEgg(id, position);
+                    if (egg != null) return TryReplayGungeonEggHatch(egg);
+                }
                 return false;
             }
             if (kind == EnvironmentColumn)
@@ -5313,6 +5553,8 @@ namespace EtgMultiplayer
             flamePipeRequestAt.Clear();
             alarmMushroomRequestAt.Clear();
             hostBabyDragunEatenPublished.Clear();
+            invisibleBridgeGeneration.Clear();
+            invisibleBridgeRequestAt.Clear();
             environmentSnapshotTimer = 0f;
         }
     }

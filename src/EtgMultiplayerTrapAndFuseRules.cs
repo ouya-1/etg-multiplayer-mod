@@ -14,6 +14,9 @@ namespace EtgMultiplayer
         internal const byte BrazierActionBreak = 15;
         internal const byte BabyDragunActionBase = 20;
         internal const byte BabyDragunActionReleased = 25;
+        internal const byte InvisibleBridgeActionBase = 30;
+        internal const int InvisibleBridgeGenMod = 30;
+        internal const byte GungeonEggActionHatch = 60;
 
         internal static bool IsChestFuseStatus(byte status)
         {
@@ -96,6 +99,37 @@ namespace EtgMultiplayer
             }
             itemsEaten = 0;
             released = false;
+            return false;
+        }
+
+        internal static int ComputeInvisibleBridgeSeed(int floorSeed, int baseX, int baseY, int generation)
+        {
+            unchecked
+            {
+                uint h = 2166136261u;
+                h = (h ^ (uint)floorSeed) * 16777619u;
+                h = (h ^ (uint)baseX) * 16777619u;
+                h = (h ^ (uint)baseY) * 16777619u;
+                h = (h ^ (uint)generation) * 16777619u;
+                int seed = (int)(h & 0x7FFFFFFFu);
+                return seed == 0 ? 1 : seed;
+            }
+        }
+
+        internal static byte EncodeInvisibleBridgeGeneration(int generation)
+        {
+            int wrapped = ((generation % InvisibleBridgeGenMod) + InvisibleBridgeGenMod) % InvisibleBridgeGenMod;
+            return (byte)(InvisibleBridgeActionBase + wrapped);
+        }
+
+        internal static bool TryDecodeInvisibleBridgeGeneration(byte action, out int generation)
+        {
+            if (action >= InvisibleBridgeActionBase && action < InvisibleBridgeActionBase + InvisibleBridgeGenMod)
+            {
+                generation = action - InvisibleBridgeActionBase;
+                return true;
+            }
+            generation = 0;
             return false;
         }
     }

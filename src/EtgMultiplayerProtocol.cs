@@ -711,7 +711,8 @@ namespace EtgMultiplayer
         // #1547: compatibility 356 adds regular BasicTrapController TriggerTrap/timer authority, Chest fuse/ExplodeInSadness sync (0x7D status 9..11) and MineCartSwitch track toggle sync; wire255 unchanged.
         // #1550: compatibility 357 adds ForgeFlamePipeController & BrazierController sync plus WarpWingPortalController & BossFinalMarineLavaController ghost/null guards; wire255 unchanged.
         // #1556: compatibility 358 adds AlarmMushroom, BabyDragunJailController, SimpleSecretRoomTrigger sync plus WarpPointHandler/PortalGun/SlideSurface guards; wire255 unchanged.
-        public const int CompatibilityRevision = 358;
+        // #1564: compatibility 359 adds deterministic InvisibleBridgeMaker seeding/regen sync, TrapEnemyConfigurator remote-room authority and GungeonEggItem sync; wire255 unchanged.
+        public const int CompatibilityRevision = 359;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

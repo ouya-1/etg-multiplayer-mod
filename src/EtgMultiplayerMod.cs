@@ -125,7 +125,8 @@ namespace EtgMultiplayer
         // 0.356.0 = **未部署**：#1547 同步常规房间陷阱 TriggerTrap/定时器、宝箱引信与自爆、黑火药矿洞 MineCartSwitch 变道开关；wire byte仍255。
         // 0.357.0 = **未部署**：#1550 同步 ForgeFlamePipeController 喷火管、BrazierController 踢翻砸碎及 WarpWing/MarineLava 幽灵护栏；wire byte仍255。
         // 0.358.0 = **未部署**：#1556 同步 AlarmMushroom/BabyDragun 笼/开关秘密门并补 WarpPoint/PortalGun/SlideSurface 护栏；wire byte仍255。
-        public const string PluginVersion = "0.358.0";
+        // 0.359.0 = **未部署**：#1564 同步 Chamber4 InvisibleBridgeMaker 隐形桥、TrapEnemyConfigurator 与 GungeonEggItem；wire byte仍255。
+        public const string PluginVersion = "0.359.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
