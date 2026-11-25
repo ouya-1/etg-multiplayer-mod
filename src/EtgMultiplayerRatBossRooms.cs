@@ -71,6 +71,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !plugin.IsClient) return true;
+            if (!__0 && plugin.IsParallelPunchoutPitfallHeld()) return true;
             return __0 || (plugin.clientRatBossRoomFlags & RatBossRoomWire.FlagMechDestroyed) == 0;
         }
 
@@ -459,6 +460,8 @@ namespace EtgMultiplayer
                         clientMechRoom.ForcePitfallForFliers = true;
                     }
                     clientMechRoomController.TransformToDestroyedRoom();
+                    if (IsParallelPunchoutPitfallHeld())
+                        clientMechRoomController.EnablePitfalls(false);
                     clientMechDestroyedApplied = true;
                 }
             }
@@ -469,7 +472,7 @@ namespace EtgMultiplayer
         {
             if (!IsClient || !sessionStarted || applicationQuitting || !EnvironmentSceneReady()) return false;
             if ((clientRatBossRoomFlags & RatBossRoomWire.FlagMechCameraActive) == 0) return false;
-            if (clientBossIntro || minigameAuthority.IsActive) return false;
+            if (clientBossIntro || minigameAuthority.IsActive || IsParallelPunchoutActive()) return false;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.PrimaryPlayer == null || gm.MainCameraController == null) return false;
             ResolveClientRatBossRooms();
@@ -506,7 +509,8 @@ namespace EtgMultiplayer
             clientMechCameraApplied = false;
             if (applicationQuitting) return;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-            if (gm != null && !gm.IsLoadingLevel && gm.MainCameraController != null && !clientBossIntro && !minigameAuthority.IsActive)
+            if (gm != null && !gm.IsLoadingLevel && gm.MainCameraController != null && !clientBossIntro
+                && !minigameAuthority.IsActive && !IsParallelPunchoutActive())
             {
                 gm.MainCameraController.SetZoomScaleImmediate(1f);
                 gm.MainCameraController.LockToRoom = false;

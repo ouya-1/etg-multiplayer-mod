@@ -12,6 +12,12 @@ namespace UnityEngine
         public static int instancesCreated;
         public string name;
         public bool destroyed;
+        public static T FindObjectOfType<T>() where T : class
+        {
+            if (typeof(T) == typeof(MetalGearRatRoomController))
+                return MetalGearRatRoomController.ActiveRoom as T;
+            return null;
+        }
         public static void Destroy(Object value) { if (value != null) value.destroyed = true; }
         public static T Instantiate<T>(T value) where T : Object
         {
@@ -73,6 +79,7 @@ namespace UnityEngine
     public struct Vector2
     {
         public float x, y;
+        public static Vector2 zero { get { return new Vector2(0f, 0f); } }
         public Vector2(float x, float y) { this.x = x; this.y = y; }
     }
 
@@ -87,6 +94,7 @@ namespace UnityEngine
 
     public struct Quaternion
     {
+        public static Quaternion identity { get { return new Quaternion(); } }
         public static Quaternion Euler(float x, float y, float z) { return new Quaternion(); }
     }
 
@@ -200,6 +208,13 @@ namespace Dungeonator
     public class RoomHandler
     {
         public RoomArea area = new RoomArea();
+        public readonly List<IPlayerInteractable> registeredInteractables = new List<IPlayerInteractable>();
+        public IntVector2 GetCenteredVisibleClearSpot(int x, int y, out bool success, bool restrictive)
+        {
+            success = true;
+            return new IntVector2(area.basePosition.x + 10, area.basePosition.y + 10);
+        }
+        public void RegisterInteractable(IPlayerInteractable item) { registeredInteractables.Add(item); }
     }
 }
 
@@ -212,11 +227,86 @@ public struct IntVector2
 {
     public int x, y;
     public IntVector2(int x, int y) { this.x = x; this.y = y; }
+    public static IntVector2 One { get { return new IntVector2(1, 1); } }
+    public static IntVector2 operator +(IntVector2 a, IntVector2 b) { return new IntVector2(a.x + b.x, a.y + b.y); }
+    public static IntVector2 operator -(IntVector2 a, IntVector2 b) { return new IntVector2(a.x - b.x, a.y - b.y); }
 }
 
 public static class IntVector2Extensions
 {
     public static RoomHandler GetAbsoluteRoom(this Vector3 position) { return null; }
+}
+
+public interface IPlayerInteractable { }
+
+public class TalkDoerLite : Component, IPlayerInteractable { }
+public class DungeonPlaceableBehaviour : Component, IPlayerInteractable { }
+
+public static class GameObjectExtensions
+{
+    public static T[] GetInterfacesInChildren<T>(this GameObject go) where T : class
+    {
+        return go == null ? new T[0] : go.GetComponentsInChildren<T>(true);
+    }
+}
+
+public static class DungeonPlaceableUtility
+{
+    public static readonly List<GameObject> Spawned = new List<GameObject>();
+    public static GameObject InstantiateDungeonPlaceable(GameObject prefab, RoomHandler room,
+        IntVector2 pos, bool deferConfiguration)
+    {
+        if (prefab == null) return null;
+        GameObject clone = prefab.Clone(prefab.name);
+        Spawned.Add(clone);
+        return clone;
+    }
+}
+
+public class MetalGearRatRoomController : Component
+{
+    public static MetalGearRatRoomController ActiveRoom;
+    public bool destroyedRoom;
+    public bool pitfallsEnabled = true;
+    public int enablePitfallsCalls;
+    public void TransformToDestroyedRoom() { destroyedRoom = true; pitfallsEnabled = true; }
+    public void EnablePitfalls(bool value) { pitfallsEnabled = value; enablePitfallsCalls++; }
+}
+
+public class HealthHaver : Component
+{
+    public bool IsDead;
+}
+
+public static class GlobalItemIds
+{
+    public const int RatKey = 727;
+    public const int GlassGuonStone = 565;
+}
+
+public static class PickupObjectDatabase
+{
+    public static readonly Dictionary<int, PickupObject> Items = new Dictionary<int, PickupObject>();
+    public static PickupObject GetById(int id)
+    {
+        PickupObject obj;
+        return Items.TryGetValue(id, out obj) ? obj : null;
+    }
+}
+
+public static class LootEngine
+{
+    public sealed class SpawnRecord
+    {
+        public GameObject Item;
+        public Vector3 Position;
+    }
+    public static readonly List<SpawnRecord> Spawned = new List<SpawnRecord>();
+    public static Component SpawnItem(GameObject item, Vector3 position, Vector2 forceDirection, float force)
+    {
+        Spawned.Add(new SpawnRecord { Item = item, Position = position });
+        return null;
+    }
 }
 
 public class AIActor : Component
@@ -277,6 +367,9 @@ public class PunchoutController : Component
     public static int nativeInitializations;
     public PunchoutPlayerController Player;
     public PunchoutAIActor Opponent;
+    public tk2dSprite CoopCultist;
+    public DungeonPlaceableBehaviour PlayerLostNotePrefab;
+    public TalkDoerLite PlayerWonRatNPC;
     public float Timer = 120f;
     public float HideUiAmount;
     public float HideControlsUiAmount;
@@ -288,6 +381,8 @@ public class PunchoutController : Component
     public void DoLoseFade(bool skipDelay) { }
     public void DoBombFade() { }
     public void TeardownPunchout() { }
+    private void PlaceNPC() { }
+    private void PlaceNote(GameObject notePrefab) { }
 }
 
 public class dfControl : Component
@@ -399,8 +494,9 @@ public enum GungeonFlags
     RESOURCEFUL_RAT_PUNCHOUT_BEATEN = 20121,
 }
 
-public static class PickupObject
+public class PickupObject : Component
 {
+    public int PickupObjectId;
     public static bool RatBeatenAtPunchout;
 }
 
@@ -419,15 +515,22 @@ public class GameManager : Component
     // 与原生 `GameManager.cs:373` 同名同语义：实例存在才算有 manager。
     public static bool HasInstance { get { return Instance != null; } }
     public PlayerController PrimaryPlayer;
+    public PlayerController BestActivePlayer { get { return PrimaryPlayer; } }
     public PlayerController[] AllPlayers = new PlayerController[0];
     public CameraController MainCameraController = new CameraController();
+    public bool IsLoadingLevel;
 }
 
 public class PlayerController : Component
 {
+    public HealthHaver healthHaver;
+    public RoomHandler CurrentRoom;
+    public Vector3 lastWarpedTo;
+    public int warpCount;
     public readonly HashSet<string> inputOverrides = new HashSet<string>();
     public void SetInputOverride(string reason) { inputOverrides.Add(reason); }
     public void ClearInputOverride(string reason) { inputOverrides.Remove(reason); }
+    public void WarpToPoint(Vector3 target) { lastWarpedTo = target; warpCount++; transform.position = target; }
 }
 
 public class tk2dSpriteDefinition
@@ -507,6 +610,7 @@ public partial class EtgMultiplayerPlugin
 {
     public static EtgMultiplayerPlugin Instance;
     public bool IsClient, hosting, sessionStarted = true;
+    private bool applicationQuitting;
     public byte mySlot;
     public int sent;
     public byte connectedMask = 15;
@@ -579,9 +683,21 @@ public static class MinigameAuthorityRuntimeTests
         Minimap.HasInstance = true;
         Minimap.Instance = new Minimap();
         EnemyDatabase.Prefabs.Clear();
+        MetalGearRatRoomController.ActiveRoom = null;
+        LootEngine.Spawned.Clear();
+        PickupObjectDatabase.Items.Clear();
+        PickupObject.RatBeatenAtPunchout = false;
+        DungeonPlaceableUtility.Spawned.Clear();
         Resources.LoadedObjects = new UnityEngine.Object[0];
         Resources.FindAllCalls = 0;
         Time.unscaledTime = 0f;
+        return plugin;
+    }
+
+    private static EtgMultiplayerPlugin LegacyPlugin()
+    {
+        EtgMultiplayerPlugin plugin = Plugin();
+        SetField(plugin, "parallelPunchoutMode", false);
         return plugin;
     }
 
@@ -610,7 +726,7 @@ public static class MinigameAuthorityRuntimeTests
 
     private static void PhaseRotation()
     {
-        EtgMultiplayerPlugin plugin = Plugin();
+        EtgMultiplayerPlugin plugin = LegacyPlugin();
         tk2dSpriteCollectionData player = Collection("punch-player", 1);
         tk2dSpriteCollectionData rat = Collection("punch-rat", 1);
         PunchoutController controller = Punchout(0, player, rat);
@@ -641,7 +757,7 @@ public static class MinigameAuthorityRuntimeTests
 
     private static void AssignedSlotActionsAreConsumedOnce()
     {
-        EtgMultiplayerPlugin plugin = Plugin();
+        EtgMultiplayerPlugin plugin = LegacyPlugin();
         PunchoutController controller = Punchout(0, Collection("player", 1), Collection("rat", 1));
         Invoke(plugin, "HandlePunchoutInit", controller);
         controller.Opponent.Phase = 1;
@@ -677,7 +793,7 @@ public static class MinigameAuthorityRuntimeTests
 
     private static void TerminalWaitsForActualTeardown()
     {
-        EtgMultiplayerPlugin plugin = Plugin();
+        EtgMultiplayerPlugin plugin = LegacyPlugin();
         PunchoutController controller = Punchout(0, Collection("player", 1), Collection("rat", 1));
         Invoke(plugin, "HandlePunchoutInit", controller);
         controller.Opponent.NumKeysDropped = 3;
@@ -707,7 +823,7 @@ public static class MinigameAuthorityRuntimeTests
 
     private static void DisconnectRebuildsOnlyActualRoster()
     {
-        EtgMultiplayerPlugin plugin = Plugin();
+        EtgMultiplayerPlugin plugin = LegacyPlugin();
         PunchoutController controller = Punchout(0, Collection("player", 1), Collection("rat", 1));
         Invoke(plugin, "HandlePunchoutInit", controller);
         controller.Opponent.Phase = 1;
@@ -725,7 +841,7 @@ public static class MinigameAuthorityRuntimeTests
 
     private static void ClientUsesPureSpritesAndPreservesOutcome()
     {
-        EtgMultiplayerPlugin host = Plugin();
+        EtgMultiplayerPlugin host = LegacyPlugin();
         tk2dSpriteCollectionData playerCollection = Collection("punch-player", 1);
         tk2dSpriteCollectionData ratCollection = Collection("punch-rat", 1);
         PunchoutController controller = Punchout(0, playerCollection, ratCollection);
@@ -734,7 +850,7 @@ public static class MinigameAuthorityRuntimeTests
         controller.Player.sprite.FlipX = true;
         Invoke(host, "HandlePunchoutInit", controller);
         byte[] snapshot = host.packets[0];
-        EtgMultiplayerPlugin client = Plugin();
+        EtgMultiplayerPlugin client = LegacyPlugin();
         client.IsClient = true;
         client.hosting = false;
         client.mySlot = 3;
@@ -798,7 +914,7 @@ public static class MinigameAuthorityRuntimeTests
 
     private static void SourceCollectionsAreReferencesOnly()
     {
-        EtgMultiplayerPlugin plugin = Plugin();
+        EtgMultiplayerPlugin plugin = LegacyPlugin();
         tk2dSpriteCollectionData collection = Collection("source-punch-player", 1);
         GameObject prefab = new GameObject("punchout-prefab");
         tk2dSprite.AddComponent(prefab, collection, 0);
@@ -818,7 +934,7 @@ public static class MinigameAuthorityRuntimeTests
 
     private static void CollectionCacheRetainsAndSkipsRescan()
     {
-        EtgMultiplayerPlugin client = Plugin();
+        EtgMultiplayerPlugin client = LegacyPlugin();
         client.IsClient = true;
         client.hosting = false;
         tk2dSpriteCollectionData alpha = Collection("punch-cache-alpha", 2);
@@ -878,7 +994,7 @@ public static class MinigameAuthorityRuntimeTests
 
     private static void HudBindingArenaCameraAndResultAutoDismiss()
     {
-        EtgMultiplayerPlugin host = Plugin();
+        EtgMultiplayerPlugin host = LegacyPlugin();
         tk2dSpriteCollectionData playerCollection = Collection("realistic-player", 2);
         tk2dSpriteCollectionData ratCollection = Collection("realistic-rat", 2);
         tk2dSpriteCollectionData arenaCollection = Collection("realistic-arena", 2);
@@ -894,7 +1010,7 @@ public static class MinigameAuthorityRuntimeTests
         Invoke(host, "HandlePunchoutInit", active);
         byte[] initial = host.packets[0];
 
-        EtgMultiplayerPlugin client = Plugin();
+        EtgMultiplayerPlugin client = LegacyPlugin();
         client.IsClient = true;
         client.hosting = false;
         client.mySlot = 3;
@@ -970,7 +1086,7 @@ public static class MinigameAuthorityRuntimeTests
 
     private static void HostSkipsZeroCollectionTicksAndBroadcasts30Hz()
     {
-        EtgMultiplayerPlugin host = Plugin();
+        EtgMultiplayerPlugin host = LegacyPlugin();
         PunchoutController controller = Punchout(0, Collection("p-host", 1), Collection("r-host", 1));
         Invoke(host, "HandlePunchoutInit", controller);
         int count = host.packets.Count;
@@ -980,6 +1096,207 @@ public static class MinigameAuthorityRuntimeTests
         controller.Player.sprite.Collection = Collection("p-host-ready", 1);
         host.TickMinigameAuthority(0.035f);
         Check(host.packets.Count == count + 1, "periodic host tick resumes at ~30Hz once collections are valid");
+    }
+
+    private static PunchoutController SetupParallelEnvironment(EtgMultiplayerPlugin plugin,
+        MetalGearRatRoomController room, out AIActor ratPrefab)
+    {
+        tk2dSpriteCollectionData playerCollection = Collection("parallel-player", 1);
+        tk2dSpriteCollectionData ratCollection = Collection("parallel-rat", 1);
+        PunchoutController sourcePrefab = Punchout(0, playerCollection, ratCollection);
+        sourcePrefab.CoopCultist = tk2dSprite.AddComponent(new GameObject("cultist"), playerCollection, 0);
+        sourcePrefab.CoopCultist.gameObject.SetActive(false);
+        sourcePrefab.PlayerWonRatNPC = new GameObject("rat-won-npc").AddComponent<TalkDoerLite>();
+        sourcePrefab.PlayerLostNotePrefab = new GameObject("rat-lost-note").AddComponent<DungeonPlaceableBehaviour>();
+        ratPrefab = new GameObject("rat-prefab").AddComponent<AIActor>();
+        ratPrefab.gameObject.AddComponent<MetalGearRatDeathController>().PunchoutMinigamePrefab = sourcePrefab.gameObject;
+        EnemyDatabase.Prefabs["4d164ba3f62648809a4a82c90fc22cae"] = ratPrefab;
+        MetalGearRatRoomController.ActiveRoom = room;
+        PickupObject ratKey = new GameObject("rat-key").AddComponent<PickupObject>();
+        ratKey.PickupObjectId = GlobalItemIds.RatKey;
+        PickupObjectDatabase.Items[GlobalItemIds.RatKey] = ratKey;
+        PickupObject rewardA = new GameObject("reward-101").AddComponent<PickupObject>();
+        rewardA.PickupObjectId = 101;
+        PickupObjectDatabase.Items[101] = rewardA;
+        GameManager.Instance.PrimaryPlayer.CurrentRoom = new RoomHandler();
+        GameManager.Instance.PrimaryPlayer.healthHaver = new GameObject("hh").AddComponent<HealthHaver>();
+        return sourcePrefab;
+    }
+
+    private static void ParallelTwoPlayerBestKeyWinsAndSpawnsOnce()
+    {
+        EtgMultiplayerPlugin host = Plugin();
+        host.connectedMask = 3;
+        MetalGearRatRoomController hostRoom = new GameObject("host-rat-room").AddComponent<MetalGearRatRoomController>();
+        hostRoom.transform.position = new Vector3(100f, 200f, 0f);
+        AIActor hostRat;
+        PunchoutController hostFight = SetupParallelEnvironment(host, hostRoom, out hostRat);
+        PunchoutController hostLocal = Punchout(0, Collection("p0", 1), Collection("r0", 1));
+        hostLocal.CoopCultist = tk2dSprite.AddComponent(new GameObject("host-cultist"), Collection("p0", 1), 0);
+        hostLocal.PlayerWonRatNPC = hostFight.PlayerWonRatNPC;
+        hostLocal.PlayerLostNotePrefab = hostFight.PlayerLostNotePrefab;
+
+        Invoke(host, "HandlePunchoutInit", hostLocal);
+        Check(host.IsParallelPunchoutActive() && host.IsParallelPunchoutPitfallHeld() && !hostRoom.pitfallsEnabled,
+            "host parallel punchout activates and holds mech pitfall closed");
+        Check(hostLocal.CoopCultist.gameObject.activeSelf, "multiplayer parallel fight activates CoopCultist");
+
+        byte[] startPacket = host.packets[0];
+        Check(MinigameAuthorityWire.Valid(startPacket, 216)
+            && startPacket[13] == (byte)MinigameFrame.ParallelStart,
+            "host broadcasts ParallelStart packet on init");
+
+        // Host finishes early by losing with 2 keys.
+        EtgMultiplayerPlugin.MinigamePunchoutLosePostfix(hostLocal);
+        Check(!EtgMultiplayerPlugin.MinigamePunchoutPlaceNotePrefix(hostLocal),
+            "losers PlaceNote is suppressed before team settlement");
+        hostLocal.Opponent.NumKeysDropped = 2;
+        EtgMultiplayerPlugin.MinigamePunchoutTeardownPrefix(hostLocal);
+        Check(hostLocal.Opponent.NumKeysDropped == 0,
+            "host local teardown suppresses vanilla duplicate key drop");
+        EtgMultiplayerPlugin.MinigamePunchoutTeardownPostfix(hostLocal);
+        Check(host.IsParallelPunchoutPitfallHeld() && LootEngine.Spawned.Count == 0
+            && Field<dfLabel>(host, "parallelWaitingLabel") != null,
+            "host waits with pitfall closed and zero early loot until client finishes");
+
+        // Client runs locally with zero latency and finishes later winning with 6 keys + reward 101.
+        EtgMultiplayerPlugin client = Plugin();
+        client.IsClient = true;
+        client.hosting = false;
+        client.mySlot = 1;
+        MetalGearRatRoomController clientRoom = new GameObject("client-rat-room").AddComponent<MetalGearRatRoomController>();
+        clientRoom.transform.position = new Vector3(100f, 200f, 0f);
+        AIActor clientRat;
+        SetupParallelEnvironment(client, clientRoom, out clientRat);
+        int initBefore = PunchoutController.nativeInitializations;
+        client.HandleMinigameAuthority(startPacket);
+        PunchoutController clientLocal = Field<PunchoutController>(client, "parallelPunchoutLocal");
+        Check(clientLocal != null && PunchoutController.nativeInitializations == initBefore + 1
+            && clientRoom.destroyedRoom && !clientRoom.pitfallsEnabled,
+            "client starts local zero-latency PunchoutController and holds client pitfall");
+
+        EtgMultiplayerPlugin.MinigamePunchoutWinPostfix(clientLocal);
+        Check(!EtgMultiplayerPlugin.MinigamePunchoutPlaceNpcPrefix(clientLocal),
+            "winner PlaceNPC is suppressed until team settlement");
+        clientLocal.Opponent.NumKeysDropped = 6;
+        clientLocal.Opponent.DroppedRewardIds.Add(101);
+        EtgMultiplayerPlugin.MinigamePunchoutTeardownPrefix(clientLocal);
+        Check(clientLocal.Opponent.NumKeysDropped == 0 && clientLocal.Opponent.DroppedRewardIds.Count == 0,
+            "client local teardown suppresses vanilla duplicate drops");
+        EtgMultiplayerPlugin.MinigamePunchoutTeardownPostfix(clientLocal);
+
+        byte[] reportPacket = client.packets[client.packets.Count - 1];
+        Check(reportPacket[13] == (byte)MinigameFrame.ParallelReport
+            && MinigameAuthorityWire.ReadParallelReport(reportPacket).KeysDropped == 6,
+            "client reports finished win and 6 keys");
+
+        // Host receives client report and settles once for team.
+        MetalGearRatRoomController.ActiveRoom = hostRoom;
+        DungeonPlaceableUtility.Spawned.Clear();
+        host.HandleMinigameAction(reportPacket, 1);
+        Check(!host.IsParallelPunchoutActive() && !host.IsParallelPunchoutPitfallHeld() && hostRoom.pitfallsEnabled,
+            "host settlement opens pitfall to reward room");
+        Check(LootEngine.Spawned.Count == 7,
+            "host spawns team-best 6 rat keys plus 1 pooled reward once via LootEngine");
+        Check(DungeonPlaceableUtility.Spawned.Count == 1
+            && DungeonPlaceableUtility.Spawned[0].name == "rat-won-npc",
+            "host spawns WonNPC once at team settlement");
+
+        byte[] terminalPacket = host.packets[host.packets.Count - 1];
+        Check(terminalPacket[13] == (byte)MinigameFrame.ParallelTerminal
+            && MinigameAuthorityWire.ReadParallelTerminal(terminalPacket).TeamKeys == 6,
+            "host broadcasts ParallelTerminal with 6 team keys");
+
+        // Client applies terminal cleanly without double-spawning LootEngine items.
+        MetalGearRatRoomController.ActiveRoom = clientRoom;
+        LootEngine.Spawned.Clear();
+        DungeonPlaceableUtility.Spawned.Clear();
+        client.HandleMinigameAuthority(terminalPacket);
+        Check(!client.IsParallelPunchoutPitfallHeld() && clientRoom.pitfallsEnabled
+            && LootEngine.Spawned.Count == 0
+            && GameStatsManager.Instance.GetFlag(GungeonFlags.RESOURCEFUL_RAT_PUNCHOUT_BEATEN)
+            && PickupObject.RatBeatenAtPunchout,
+            "client opens pitfall, unlocks punchout beaten flag, and does not spawn LootEngine items locally");
+        Check(Field<dfLabel>(client, "parallelWaitingLabel") == null
+            && Field<dfLabel>(client, "minigameResultLabel").Text.Contains("TEAM WIN"),
+            "waiting HUD clears and team result banner renders");
+        client.TickMinigameAuthority(5.1f);
+        Check(Field<dfLabel>(client, "minigameResultLabel") == null,
+            "team result banner auto-dismisses after 5 seconds");
+    }
+
+    private static void ParallelLocalInputIsZeroLatencyPassthrough()
+    {
+        EtgMultiplayerPlugin client = Plugin();
+        client.IsClient = true;
+        client.hosting = false;
+        client.mySlot = 1;
+        PunchoutController local = Punchout(0, Collection("in-p", 1), Collection("in-r", 1));
+        SetField(client, "parallelPunchoutLocal", local);
+        bool pressed = true;
+        EtgMultiplayerPlugin.MinigamePunchoutInputPostfix(local.Player, new object[] { 4 }, ref pressed);
+        Check(pressed, "parallel mode passes local WasPressedRaw directly with zero network latency");
+    }
+
+    private static void ParallelDeadClientSkipsAndNeverBlocksTeam()
+    {
+        EtgMultiplayerPlugin client = Plugin();
+        client.IsClient = true;
+        client.hosting = false;
+        client.mySlot = 2;
+        GameManager.Instance.PrimaryPlayer.healthHaver = new GameObject("hh-dead").AddComponent<HealthHaver>();
+        GameManager.Instance.PrimaryPlayer.healthHaver.IsDead = true;
+        int initBefore = PunchoutController.nativeInitializations;
+        byte[] start = MinigameAuthorityWire.BuildParallelStart(10, 216, 4, 5, 0);
+        client.HandleMinigameAuthority(start);
+        Check(PunchoutController.nativeInitializations == initBefore
+            && Field<PunchoutController>(client, "parallelPunchoutLocal") == null
+            && Field<bool>(client, "parallelPunchoutClientFinished")
+            && client.packets.Count == 1
+            && (MinigameAuthorityWire.ReadParallelReport(client.packets[0]).Flags
+                & (MinigameAuthorityWire.ReportFlagFinished | MinigameAuthorityWire.ReportFlagSkipped)) != 0,
+            "dead client auto-skips local PunchOut cleanly and emits skipped finished report");
+    }
+
+    private static void ParallelDisconnectAndTimeoutAndSpoofProtection()
+    {
+        EtgMultiplayerPlugin host = Plugin();
+        host.connectedMask = 7;
+        MetalGearRatRoomController room = new GameObject("d-room").AddComponent<MetalGearRatRoomController>();
+        AIActor rat;
+        SetupParallelEnvironment(host, room, out rat);
+        PunchoutController local = Punchout(0, Collection("dp0", 1), Collection("dr0", 1));
+        Invoke(host, "HandlePunchoutInit", local);
+        byte sessionId = Field<byte>(host, "parallelPunchoutActiveSessionId");
+
+        // Reject spoofed report where data[17] != assignedSlot.
+        byte[] spoofed = MinigameAuthorityWire.BuildParallelReport(20, 216, new ParallelPunchoutReport
+        {
+            SessionId = sessionId,
+            Slot = 1,
+            Flags = MinigameAuthorityWire.ReportFlagFinished,
+            Outcome = MinigameOutcome.PunchoutWin,
+            Phase = 2,
+            HealthPct = 100,
+            KeysDropped = 6,
+        });
+        host.HandleMinigameAction(spoofed, 2);
+        Check(host.IsParallelPunchoutActive(), "spoofed ParallelReport slot does not settle or alter state");
+
+        // Host finishes with 3 keys, slot 1 disconnects, slot 2 times out.
+        EtgMultiplayerPlugin.MinigamePunchoutWinPostfix(local);
+        local.Opponent.NumKeysDropped = 3;
+        EtgMultiplayerPlugin.MinigamePunchoutTeardownPrefix(local);
+        EtgMultiplayerPlugin.MinigamePunchoutTeardownPostfix(local);
+        Check(host.IsParallelPunchoutActive(), "still waits for slots 1 and 2");
+
+        host.connectedMask = 5; // slot 1 disconnects
+        host.TickMinigameAuthority(1.0f);
+        Check(host.IsParallelPunchoutActive(), "disconnected slot 1 pruned, still waits for slot 2");
+
+        host.TickMinigameAuthority(140.0f); // exceeds ParallelPunchoutMaxWaitAfterFirstSeconds=135
+        Check(!host.IsParallelPunchoutActive() && !host.IsParallelPunchoutPitfallHeld() && LootEngine.Spawned.Count == 3,
+            "timeout failsafe completes stuck peer and releases pitfall with host's 3 keys");
     }
 
     public static int Main()
@@ -995,6 +1312,10 @@ public static class MinigameAuthorityRuntimeTests
             CollectionCacheRetainsAndSkipsRescan();
             HudBindingArenaCameraAndResultAutoDismiss();
             HostSkipsZeroCollectionTicksAndBroadcasts30Hz();
+            ParallelTwoPlayerBestKeyWinsAndSpawnsOnce();
+            ParallelLocalInputIsZeroLatencyPassthrough();
+            ParallelDeadClientSkipsAndNeverBlocksTeam();
+            ParallelDisconnectAndTimeoutAndSpoofProtection();
             Console.WriteLine("MINIGAME_AUTHORITY_RUNTIME PASS checks=" + checks);
             return 0;
         }
