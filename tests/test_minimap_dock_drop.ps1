@@ -9,14 +9,22 @@ if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'POWERSHELL_7_REQUIRED' }
 $project = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $srcDir = Join-Path $project 'src'
 $rulesPath = Join-Path $srcDir 'EtgMultiplayerMinimapDockDragRules.cs'
+$overlayRulesPath = Join-Path $srcDir 'EtgMultiplayerOverlayGateRules.cs'
 $hookPath = Join-Path $srcDir 'EtgMultiplayerMinimapDockDrop.cs'
 $mapTeleportPath = Join-Path $srcDir 'EtgMultiplayerMapTeleport.cs'
 $dropInfoPath = Join-Path $srcDir 'EtgMultiplayerDropInfoPanel.cs'
+$hudPath = Join-Path $srcDir 'EtgMultiplayerHud.cs'
+$modPath = Join-Path $srcDir 'EtgMultiplayerMod.cs'
 $fixturePath = Join-Path $PSScriptRoot 'MinimapDockDropTests.cs'
 
 $hookText = [IO.File]::ReadAllText($hookPath)
 $mapTeleportText = [IO.File]::ReadAllText($mapTeleportPath)
 $dropInfoText = [IO.File]::ReadAllText($dropInfoPath)
+$hudText = [IO.File]::ReadAllText($hudPath)
+$modText = [IO.File]::ReadAllText($modPath)
+
+if ($hudText -notmatch 'OverlayGateRules\.ShouldSuppressWorldHudOverlay') { throw 'MISSING_HUD_OVERLAY_RULE_CALL' }
+if ($modText -notmatch 'IsBlockingOverlayUiOpen\(\)') { throw 'MISSING_ONGUI_OVERLAY_GATE' }
 
 if ($mapTeleportText -notmatch 'InstallMinimapDockDropHooks\(harmony\)') { throw 'MISSING_MINIMAP_HOOK_INSTALL' }
 if ($mapTeleportText -notmatch 'ConsumeMinimapDockTeleportSuppression\(\)') { throw 'MISSING_TELEPORT_SUPPRESSION' }
@@ -35,7 +43,7 @@ $null = New-Item -ItemType Directory -Path $tempOut
 try {
     $exePath = Join-Path $tempOut 'MinimapDockDropTests.exe'
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-    $out = @(& $compiler /nologo /noconfig /utf8output /langversion:5 /debug- /target:exe "/out:$exePath" /reference:System.dll $rulesPath $fixturePath 2>&1 | ForEach-Object { "$_" })
+    $out = @(& $compiler /nologo /noconfig /utf8output /langversion:5 /debug- /target:exe "/out:$exePath" /reference:System.dll $rulesPath $overlayRulesPath $fixturePath 2>&1 | ForEach-Object { "$_" })
     if ($LASTEXITCODE -ne 0) {
         $out | ForEach-Object { Write-Output $_ }
         throw 'MINIMAP_DROP_TEST_COMPILE_FAILED'

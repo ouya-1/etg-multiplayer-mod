@@ -59,6 +59,19 @@ namespace EtgMultiplayer
                 == MinimapDockDragRules.DragReleaseAction.Cancel, "Release inside dock -> Cancel");
             Console.WriteLine("PASS release-state-machine");
 
+            // 5. OverlayGateRules matrix
+            Require(!OverlayGateRules.ShouldSuppressWorldHudOverlay(false, false, false, false),
+                "Normal gameplay should not suppress HUD overlays");
+            Require(OverlayGateRules.ShouldSuppressWorldHudOverlay(true, false, false, false),
+                "Game paused should suppress HUD overlays");
+            Require(OverlayGateRules.ShouldSuppressWorldHudOverlay(false, true, false, false),
+                "Personal pause should suppress HUD overlays");
+            Require(OverlayGateRules.ShouldSuppressWorldHudOverlay(false, false, true, false),
+                "Fullscreen minimap should suppress HUD overlays");
+            Require(OverlayGateRules.ShouldSuppressWorldHudOverlay(false, false, false, true),
+                "Ammonomicon open should suppress HUD overlays");
+            Console.WriteLine("PASS overlay-gate-rules");
+
             Console.WriteLine("SUMMARY PASS");
             return 0;
         }

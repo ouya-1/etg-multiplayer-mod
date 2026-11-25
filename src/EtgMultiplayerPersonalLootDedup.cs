@@ -90,6 +90,21 @@ namespace EtgMultiplayer
             InstallDedupPrefix(harmony, "RewardPedestal.DetermineContents", pedestalContents,
                 "RewardPedestalDetermineContentsPrefix");
 
+            MethodInfo gungeonEgg = AccessTools.Method(typeof(GungeonEggItem), "CreateRewardItem", Type.EmptyTypes);
+            InstallDedupPrefix(harmony, "GungeonEggItem.CreateRewardItem", gungeonEgg, "HostPrimaryPlayerLootPrefix");
+
+            MethodInfo cauldronToss = AccessTools.Method(typeof(WitchCauldronController), "TossPlayerEquippedGun",
+                new Type[] { typeof(PlayerController) });
+            InstallDedupPrefix(harmony, "WitchCauldronController.TossPlayerEquippedGun", cauldronToss,
+                "WitchCauldronLootPrefix");
+
+            MethodInfo shrineBenefit = AccessTools.Method(typeof(ShrineBenefit), "ApplyBenefit",
+                new Type[] { typeof(PlayerController) });
+            InstallDedupPrefix(harmony, "ShrineBenefit.ApplyBenefit", shrineBenefit, "ShrineBenefitLootPrefix");
+
+            MethodInfo wallMimic = AccessTools.Method(typeof(WallMimicController), "BecomeMimic", Type.EmptyTypes);
+            InstallDedupPrefix(harmony, "WallMimicController.BecomeMimic", wallMimic, "HostPrimaryPlayerLootPrefix");
+
             personalLootDedupHooksInstalled = true;
         }
 
@@ -234,6 +249,21 @@ namespace EtgMultiplayer
         public static void RewardPedestalDetermineContentsPrefix(PlayerController player)
         {
             SyncHostLootPlayerDifferentiators(player);
+        }
+
+        public static void HostPrimaryPlayerLootPrefix()
+        {
+            SyncHostLootPlayerDifferentiators(null);
+        }
+
+        public static void WitchCauldronLootPrefix(PlayerController player)
+        {
+            SyncHostLootPlayerDifferentiators(player);
+        }
+
+        public static void ShrineBenefitLootPrefix(PlayerController interactor)
+        {
+            SyncHostLootPlayerDifferentiators(interactor);
         }
     }
 }
