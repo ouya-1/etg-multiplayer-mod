@@ -770,8 +770,18 @@ namespace EtgMultiplayer
         private static readonly FieldInfo BrazierFlippedField = AccessTools.Field(typeof(BrazierController), "m_flipped");
         private static readonly FieldInfo BrazierFlipTimeField = AccessTools.Field(typeof(BrazierController), "m_flipTime");
         private static readonly FieldInfo BrazierCachedFlipVectorField = AccessTools.Field(typeof(BrazierController), "m_cachedFlipVector");
+        private static readonly FieldInfo AlarmMushroomTriggeredField = AccessTools.Field(typeof(AlarmMushroom), "m_triggered");
+        private static readonly MethodInfo AlarmMushroomTriggerMethod = AccessTools.Method(typeof(AlarmMushroom), "Trigger");
+        private static readonly MethodInfo AlarmMushroomDestroyMethod = AccessTools.Method(typeof(AlarmMushroom), "DestroyMushroom");
+        private static readonly FieldInfo BabyDragunRoomField = AccessTools.Field(typeof(BabyDragunJailController), "m_room");
+        private static readonly FieldInfo BabyDragunItemsEatenField = AccessTools.Field(typeof(BabyDragunJailController), "m_itemsEaten");
+        private static readonly FieldInfo BabyDragunSellingField = AccessTools.Field(typeof(BabyDragunJailController), "m_currentlySellingAnItem");
+        private static readonly MethodInfo BabyDragunEatCorpseMethod = AccessTools.Method(typeof(BabyDragunJailController), "EatCorpse",
+            new Type[] { typeof(TalkDoerLite) });
         private readonly Dictionary<int, float> mineCartSwitchRequestAt = new Dictionary<int, float>();
         private readonly Dictionary<int, float> flamePipeRequestAt = new Dictionary<int, float>();
+        private readonly Dictionary<int, float> alarmMushroomRequestAt = new Dictionary<int, float>();
+        private readonly Dictionary<int, int> hostBabyDragunEatenPublished = new Dictionary<int, int>();
         private bool replayingChestFuse;
         private float environmentSnapshotTimer;
 
@@ -900,6 +910,45 @@ namespace EtgMultiplayer
                 new Type[] { typeof(SpeculativeRigidbody), typeof(SpeculativeRigidbody), typeof(CollisionData) });
             if (marineLavaTrigger != null)
                 harmony.Patch(marineLavaTrigger, prefix: new HarmonyMethod(hooks.GetMethod("MarineLavaTriggerPrefix")));
+
+            MethodInfo alarmCollision = AccessTools.Method(typeof(AlarmMushroom), "HandleTriggerCollision",
+                new Type[] { typeof(SpeculativeRigidbody), typeof(SpeculativeRigidbody), typeof(CollisionData) });
+            if (alarmCollision != null)
+                harmony.Patch(alarmCollision, prefix: new HarmonyMethod(hooks.GetMethod("AlarmMushroomCollisionPrefix")));
+            if (AlarmMushroomTriggerMethod != null)
+                harmony.Patch(AlarmMushroomTriggerMethod, prefix: new HarmonyMethod(hooks.GetMethod("AlarmMushroomTriggerPrefix")));
+
+            MethodInfo warpPointTrigger = AccessTools.Method(typeof(WarpPointHandler), "HandleTriggerEntered",
+                new Type[] { typeof(SpeculativeRigidbody), typeof(SpeculativeRigidbody), typeof(CollisionData) });
+            if (warpPointTrigger != null)
+                harmony.Patch(warpPointTrigger, prefix: new HarmonyMethod(hooks.GetMethod("WarpPointTriggerPrefix")));
+
+            MethodInfo babyDragunUpdate = AccessTools.Method(typeof(BabyDragunJailController), "Update");
+            if (babyDragunUpdate != null)
+                harmony.Patch(babyDragunUpdate,
+                    prefix: new HarmonyMethod(hooks.GetMethod("BabyDragunJailUpdatePrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("BabyDragunJailUpdatePostfix")));
+            MethodInfo babyDragunDestroy = AccessTools.Method(typeof(BabyDragunJailController), "OnDestroy");
+            if (babyDragunDestroy != null)
+                harmony.Patch(babyDragunDestroy, prefix: new HarmonyMethod(hooks.GetMethod("BabyDragunJailDestroyPrefix")));
+
+            MethodInfo secretSwitchInteract = AccessTools.Method(typeof(SimpleSecretRoomTrigger), "Interact",
+                new Type[] { typeof(PlayerController) });
+            if (secretSwitchInteract != null)
+                harmony.Patch(secretSwitchInteract,
+                    prefix: new HarmonyMethod(hooks.GetMethod("SimpleSecretSwitchInteractPrefix")),
+                    postfix: new HarmonyMethod(hooks.GetMethod("SimpleSecretSwitchInteractPostfix")));
+
+            MethodInfo portalGunTrigger = AccessTools.Method(typeof(PortalGunPortalController), "HandleTriggerCollision",
+                new Type[] { typeof(SpeculativeRigidbody), typeof(SpeculativeRigidbody), typeof(CollisionData) });
+            if (portalGunTrigger != null)
+                harmony.Patch(portalGunTrigger, prefix: new HarmonyMethod(hooks.GetMethod("PortalGunTriggerPrefix")));
+
+            MethodInfo slideCollision = AccessTools.Method(typeof(SlideSurface), "OnPreRigidbodyCollision",
+                new Type[] { typeof(SpeculativeRigidbody), typeof(PixelCollider),
+                    typeof(SpeculativeRigidbody), typeof(PixelCollider) });
+            if (slideCollision != null)
+                harmony.Patch(slideCollision, prefix: new HarmonyMethod(hooks.GetMethod("SlideSurfaceCollisionPrefix")));
 
             MethodInfo crushTrigger = AccessTools.Method(typeof(ForgeCrushDoorController), "HandleTrigger");
             if (crushTrigger != null)
@@ -1336,6 +1385,172 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted) return true;
             PlayerController p = __0 != null ? __0.GetComponent<PlayerController>() : null;
             return p != null && !IsNetworkGhost(p);
+        }
+
+        public static bool AlarmMushroomCollisionPrefix(AlarmMushroom __instance, SpeculativeRigidbody __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null || __0 == null) return true;
+            PlayerController p = __0.GetComponent<PlayerController>();
+            if (p == null || IsNetworkGhost(p)) return false;
+            if (plugin.IsClient)
+            {
+                bool triggered = AlarmMushroomTriggeredField != null && (bool)AlarmMushroomTriggeredField.GetValue(__instance);
+                if (!triggered)
+                {
+                    int key = __instance.GetInstanceID();
+                    float lastAt;
+                    float now = Time.unscaledTime;
+                    if (!plugin.alarmMushroomRequestAt.TryGetValue(key, out lastAt) || now - lastAt >= 0.5f)
+                    {
+                        plugin.alarmMushroomRequestAt[key] = now;
+                        plugin.SendEnvironmentTrapRequest(__instance);
+                    }
+                }
+                return false;
+            }
+            return true;
+        }
+
+        public static bool AlarmMushroomTriggerPrefix(AlarmMushroom __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
+            if (plugin.IsClient) return false;
+            bool triggered = AlarmMushroomTriggeredField != null && (bool)AlarmMushroomTriggeredField.GetValue(__instance);
+            if (!triggered) plugin.PublishAlarmMushroomTriggered(__instance);
+            return true;
+        }
+
+        public static bool WarpPointTriggerPrefix(SpeculativeRigidbody __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __0 == null) return true;
+            PlayerController p = __0.GetComponent<PlayerController>();
+            return p == null || !IsNetworkGhost(p);
+        }
+
+        public static bool BabyDragunJailUpdatePrefix(BabyDragunJailController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null) return true;
+            if (plugin.IsClient) return false;
+            if (Dungeon.IsGenerating || BabyDragunRoomField == null || BabyDragunItemsEatenField == null) return true;
+            RoomHandler room = BabyDragunRoomField.GetValue(__instance) as RoomHandler;
+            int eaten = (int)BabyDragunItemsEatenField.GetValue(__instance);
+            if (room == null || eaten >= __instance.RequiredItems) return true;
+            if (GameManager.HasInstance && GameManager.Instance.AllPlayers != null)
+            {
+                for (int i = 0; i < GameManager.Instance.AllPlayers.Length; i++)
+                {
+                    PlayerController p = GameManager.Instance.AllPlayers[i];
+                    if (p != null && !IsNetworkGhost(p) && p.CurrentRoom == room) return true;
+                }
+            }
+            bool remoteInRoom = false;
+            foreach (Peer peer in plugin.remotePlayers.Values)
+            {
+                if (plugin.ResolveRemoteRoom(peer) == room) { remoteInRoom = true; break; }
+            }
+            if (!remoteInRoom) return true;
+
+            for (int j = 0; j < StaticReferenceManager.AllDebris.Count; j++)
+            {
+                DebrisObject debris = StaticReferenceManager.AllDebris[j];
+                if ((bool)debris && debris.IsPickupObject && debris.Static)
+                {
+                    PickupObject pickup = debris.GetComponentInChildren<PickupObject>();
+                    if ((bool)pickup && !(pickup is GungeonEggItem))
+                        __instance.AttemptSellItem(pickup);
+                }
+            }
+            bool selling = BabyDragunSellingField != null && (bool)BabyDragunSellingField.GetValue(__instance);
+            if (!selling && __instance.CagedBabyDragun != null && BabyDragunEatCorpseMethod != null)
+            {
+                for (int k = 0; k < StaticReferenceManager.AllNpcs.Count; k++)
+                {
+                    TalkDoerLite npc = StaticReferenceManager.AllNpcs[k];
+                    if ((bool)npc && npc.name.Contains("ResourcefulRat_Beaten") && npc.specRigidbody != null)
+                    {
+                        float dist = (npc.specRigidbody.UnitCenter - __instance.CagedBabyDragun.WorldCenter).magnitude;
+                        if (dist < 3f)
+                        {
+                            RoomHandler.unassignedInteractableObjects.Remove(npc);
+                            __instance.StartCoroutine((System.Collections.IEnumerator)BabyDragunEatCorpseMethod.Invoke(
+                                __instance, new object[] { npc }));
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        public static void BabyDragunJailUpdatePostfix(BabyDragunJailController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null
+                || BabyDragunItemsEatenField == null) return;
+            int key = __instance.GetInstanceID();
+            int eaten = (int)BabyDragunItemsEatenField.GetValue(__instance);
+            int prev = 0;
+            plugin.hostBabyDragunEatenPublished.TryGetValue(key, out prev);
+            if (eaten > prev)
+            {
+                plugin.hostBabyDragunEatenPublished[key] = eaten;
+                plugin.PublishBabyDragunJailState(__instance, eaten, false);
+            }
+        }
+
+        public static void BabyDragunJailDestroyPrefix(BabyDragunJailController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null
+                || BabyDragunItemsEatenField == null) return;
+            int eaten = (int)BabyDragunItemsEatenField.GetValue(__instance);
+            if (eaten >= __instance.RequiredItems)
+                plugin.PublishBabyDragunJailState(__instance, eaten, true);
+        }
+
+        public static bool SimpleSecretSwitchInteractPrefix(SimpleSecretRoomTrigger __instance, PlayerController __0, out bool __state)
+        {
+            __state = __instance != null && __instance.referencedSecretRoom != null && __instance.referencedSecretRoom.IsOpen;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.replayingTrap || __instance == null) return true;
+            if (__0 == null || IsNetworkGhost(__0)) return false;
+            if (plugin.IsClient)
+            {
+                if (!__state) plugin.SendEnvironmentTrapRequest(__instance);
+                return false;
+            }
+            return true;
+        }
+
+        public static void SimpleSecretSwitchInteractPostfix(SimpleSecretRoomTrigger __instance, bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap
+                || __state || __instance == null) return;
+            if (__instance.referencedSecretRoom != null && __instance.referencedSecretRoom.IsOpen)
+                plugin.PublishSimpleSecretSwitch(__instance);
+        }
+
+        public static bool PortalGunTriggerPrefix(SpeculativeRigidbody __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __0 == null) return true;
+            if (__0.projectile != null && plugin.remoteProjectileIds.ContainsKey(__0.projectile)) return false;
+            PlayerController p = __0.gameActor as PlayerController;
+            if (p != null && IsNetworkGhost(p)) return false;
+            if (plugin.IsClient && __0.gameActor is AIActor) return false;
+            return true;
+        }
+
+        public static bool SlideSurfaceCollisionPrefix(SpeculativeRigidbody __2)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __2 == null) return true;
+            PlayerController p = __2.GetComponent<PlayerController>();
+            return p == null || !IsNetworkGhost(p);
         }
 
         public static bool CrushDoorTriggerPrefix(ForgeCrushDoorController __instance, SpeculativeRigidbody __0, out bool __state)
@@ -2000,7 +2215,12 @@ namespace EtgMultiplayer
                 ? FindFlamePipe(id, position) : null;
             BrazierController brazier = (trap == null && crushDoor == null && mineSwitch == null && flamePipe == null)
                 ? FindBrazier(id, position) : null;
-            Component target = (Component)trap ?? (Component)crushDoor ?? (Component)mineSwitch ?? (Component)flamePipe ?? brazier;
+            AlarmMushroom alarm = (trap == null && crushDoor == null && mineSwitch == null && flamePipe == null && brazier == null)
+                ? FindAlarmMushroom(id, position) : null;
+            SimpleSecretRoomTrigger secretSwitch = (trap == null && crushDoor == null && mineSwitch == null
+                && flamePipe == null && brazier == null && alarm == null) ? FindSimpleSecretSwitch(id, position) : null;
+            Component target = (Component)trap ?? (Component)crushDoor ?? (Component)mineSwitch
+                ?? (Component)flamePipe ?? (Component)brazier ?? (Component)alarm ?? secretSwitch;
             if (target == null)
             {
                 // Not in this world (wrong room, or already gone): answer terminally so the
@@ -2063,6 +2283,16 @@ namespace EtgMultiplayer
                                 PublishBrazierState(brazier, EncodeBrazierFlipVector(dir.x, dir.y), false);
                         }
                     }
+                }
+                else if (alarm != null)
+                {
+                    TryStartHostAlarmMushroom(alarm);
+                }
+                else if (secretSwitch != null)
+                {
+                    bool wasOpen = secretSwitch.referencedSecretRoom != null && secretSwitch.referencedSecretRoom.IsOpen;
+                    if (!wasOpen && ApplySimpleSecretSwitch(secretSwitch))
+                        PublishSimpleSecretSwitch(secretSwitch);
                 }
                 LogBoth("Environment trap request applied: id=" + id + " slot=" + slot
                     + " at " + target.transform.position);
@@ -2247,6 +2477,179 @@ namespace EtgMultiplayer
                 if (sq <= best) { best = sq; nearest = door; }
             }
             return nearest;
+        }
+
+        private void PublishSimpleSecretSwitch(SimpleSecretRoomTrigger sw)
+        {
+            if (sw == null || !sessionStarted || IsClient) return;
+            int id = EnvironmentId(EnvironmentTrap, sw);
+            if (id <= 0) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = sw.transform.position };
+                environmentStates[id] = state;
+            }
+            if (state.terminalTrigger) return;
+            state.terminalTrigger = true;
+            state.kind = EnvironmentTrap;
+            state.position = sw.transform.position;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " secretSwitchOpen revision=" + state.revision);
+            PublishEnvironmentState(state, EnvironmentTriggered);
+        }
+
+        private void PublishAlarmMushroomTriggered(AlarmMushroom mushroom)
+        {
+            if (mushroom == null || !sessionStarted || IsClient) return;
+            int id = EnvironmentId(EnvironmentTrap, mushroom);
+            if (id <= 0) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = mushroom.transform.position };
+                environmentStates[id] = state;
+            }
+            if (state.terminalTrigger) return;
+            state.terminalTrigger = true;
+            state.kind = EnvironmentTrap;
+            state.position = mushroom.transform.position;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " alarmMushroom revision=" + state.revision);
+            PublishEnvironmentState(state, EnvironmentTriggered);
+        }
+
+        private void PublishBabyDragunJailState(BabyDragunJailController jail, int itemsEaten, bool released)
+        {
+            if (jail == null || !sessionStarted || IsClient) return;
+            int id = EnvironmentId(EnvironmentTrap, jail);
+            if (id <= 0) return;
+            byte action = EncodeBabyDragunJailAction(itemsEaten, released);
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = jail.transform.position };
+                environmentStates[id] = state;
+            }
+            if (state.lastStatus == EnvironmentTriggered && state.switchDirection == action && state.terminalTrigger == released)
+                return;
+            state.kind = EnvironmentTrap;
+            state.position = jail.transform.position;
+            state.switchDirection = action;
+            state.terminalTrigger = state.terminalTrigger || released;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            LogBoth("Environment publish id=" + id + " kind=" + EnvironmentTrap + " babyDragun action=" + action
+                + " revision=" + state.revision);
+            PublishEnvironmentState(state, EnvironmentTriggered, action);
+        }
+
+        private static AlarmMushroom FindAlarmMushroom(int id, Vector2 position)
+        {
+            AlarmMushroom nearest = null;
+            float best = 4f;
+            foreach (AlarmMushroom mushroom in UnityEngine.Object.FindObjectsOfType<AlarmMushroom>())
+            {
+                if (mushroom == null || mushroom.transform == null) continue;
+                if (EnvironmentId(EnvironmentTrap, mushroom) == id) return mushroom;
+                float sq = ((Vector2)mushroom.transform.position - position).sqrMagnitude;
+                if (sq <= best) { best = sq; nearest = mushroom; }
+            }
+            return nearest;
+        }
+
+        private static bool TryStartHostAlarmMushroom(AlarmMushroom mushroom)
+        {
+            if (mushroom == null || AlarmMushroomTriggeredField == null || AlarmMushroomTriggerMethod == null) return false;
+            if ((bool)AlarmMushroomTriggeredField.GetValue(mushroom)) return true;
+            mushroom.StartCoroutine((System.Collections.IEnumerator)AlarmMushroomTriggerMethod.Invoke(mushroom, null));
+            return true;
+        }
+
+        private static bool TryReplayAlarmMushroomVisuals(AlarmMushroom mushroom)
+        {
+            if (mushroom == null) return false;
+            if (AlarmMushroomTriggeredField != null)
+            {
+                if ((bool)AlarmMushroomTriggeredField.GetValue(mushroom)) return true;
+                AlarmMushroomTriggeredField.SetValue(mushroom, true);
+            }
+            if (mushroom.spriteAnimator != null) mushroom.spriteAnimator.Play("alarm_mushroom_alarm");
+            if (mushroom.TriggerVFX != null && mushroom.specRigidbody != null)
+                SpawnManager.SpawnVFX(mushroom.TriggerVFX, mushroom.specRigidbody.UnitCenter + new Vector2(0f, 2f), Quaternion.identity);
+            mushroom.StartCoroutine(ClientAlarmMushroomDestroyRoutine(mushroom));
+            return true;
+        }
+
+        private static System.Collections.IEnumerator ClientAlarmMushroomDestroyRoutine(AlarmMushroom mushroom)
+        {
+            yield return new WaitForSeconds(2f);
+            if (mushroom != null && AlarmMushroomDestroyMethod != null)
+                AlarmMushroomDestroyMethod.Invoke(mushroom, null);
+        }
+
+        private static BabyDragunJailController FindBabyDragunJail(int id, Vector2 position)
+        {
+            BabyDragunJailController nearest = null;
+            float best = 4f;
+            foreach (BabyDragunJailController jail in UnityEngine.Object.FindObjectsOfType<BabyDragunJailController>())
+            {
+                if (jail == null || jail.transform == null) continue;
+                if (EnvironmentId(EnvironmentTrap, jail) == id) return jail;
+                float sq = ((Vector2)jail.transform.position - position).sqrMagnitude;
+                if (sq <= best) { best = sq; nearest = jail; }
+            }
+            return nearest;
+        }
+
+        private static bool ApplyBabyDragunJailState(BabyDragunJailController jail, int itemsEaten, bool released)
+        {
+            if (jail == null) return false;
+            if (BabyDragunItemsEatenField != null)
+            {
+                int prev = (int)BabyDragunItemsEatenField.GetValue(jail);
+                if (itemsEaten > prev)
+                {
+                    BabyDragunItemsEatenField.SetValue(jail, itemsEaten);
+                    if (jail.CagedBabyDragun != null && jail.CagedBabyDragun.spriteAnimator != null)
+                        jail.CagedBabyDragun.spriteAnimator.PlayForDuration("baby_dragun_weak_eat", -1f, "baby_dragun_weak_idle");
+                    AkSoundEngine.PostEvent("Play_NPC_BabyDragun_Munch_01", jail.gameObject);
+                }
+            }
+            if (released)
+            {
+                if (jail.CagedBabyDragun != null) LootEngine.DoDefaultPurplePoof(jail.CagedBabyDragun.WorldCenter);
+                UnityEngine.Object.Destroy(jail.gameObject);
+            }
+            return true;
+        }
+
+        private static SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position)
+        {
+            SimpleSecretRoomTrigger nearest = null;
+            float best = 4f;
+            foreach (SimpleSecretRoomTrigger sw in UnityEngine.Object.FindObjectsOfType<SimpleSecretRoomTrigger>())
+            {
+                if (sw == null || sw.transform == null) continue;
+                if (EnvironmentId(EnvironmentTrap, sw) == id) return sw;
+                float sq = ((Vector2)sw.transform.position - position).sqrMagnitude;
+                if (sq <= best) { best = sq; nearest = sw; }
+            }
+            return nearest;
+        }
+
+        private static bool ApplySimpleSecretSwitch(SimpleSecretRoomTrigger sw)
+        {
+            if (sw == null || sw.referencedSecretRoom == null) return false;
+            if (sw.parentRoom != null) sw.parentRoom.DeregisterInteractable(sw);
+            if (!sw.referencedSecretRoom.IsOpen)
+            {
+                if (sw.spriteAnimator != null) sw.spriteAnimator.Play();
+                sw.referencedSecretRoom.OpenDoor();
+            }
+            return true;
         }
 
         private static ForgeFlamePipeController FindFlamePipe(int id, Vector2 position)
@@ -3876,6 +4279,15 @@ namespace EtgMultiplayer
                     }
                     finally { replayingTrap = false; }
                 }
+                AlarmMushroom alarm = FindAlarmMushroom(id, position);
+                if (alarm != null) return TryReplayAlarmMushroomVisuals(alarm);
+                SimpleSecretRoomTrigger secretSwitch = FindSimpleSecretSwitch(id, position);
+                if (secretSwitch != null) return ApplySimpleSecretSwitch(secretSwitch);
+                BabyDragunJailController jail = FindBabyDragunJail(id, position);
+                int jailEaten;
+                bool jailReleased;
+                if (jail != null && TryDecodeBabyDragunJailAction(packet[EnvironmentFlipDirectionOffset], out jailEaten, out jailReleased))
+                    return ApplyBabyDragunJailState(jail, jailEaten, jailReleased);
                 return false;
             }
             if (kind == EnvironmentColumn)
@@ -4899,6 +5311,8 @@ namespace EtgMultiplayer
             replayingChestFuse = false;
             mineCartSwitchRequestAt.Clear();
             flamePipeRequestAt.Clear();
+            alarmMushroomRequestAt.Clear();
+            hostBabyDragunEatenPublished.Clear();
             environmentSnapshotTimer = 0f;
         }
     }

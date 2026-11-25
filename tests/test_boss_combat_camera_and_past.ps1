@@ -63,7 +63,7 @@ Assert-Source $bossesText.Contains('BossPacketFlagHostSpotlight = 8') 'Bosses de
 Assert-Source $bossesText.Contains('TickClientDragunSpotlight') 'Bosses ticks client DraGun spotlight'
 Assert-Source $assemblyText.Contains('ClientDraGunRoomUpdatePrefix') 'BossAssembly hooks DraGunRoomPlaceable.Update'
 Assert-Source $replicaText.Contains('HostDragunPitTilesPostfix') 'ReplicaLifecycle hooks DraGunController.BlockPitTiles postfix'
-Assert-Source ($protocolText -match 'CompatibilityRevision = 357;') 'CompatibilityRevision == 357'
+Assert-Source ($protocolText -match 'CompatibilityRevision = 358;') 'CompatibilityRevision == 358'
 Assert-Source $pastText.Contains('if (type != typeof(PilotPastController))') 'PastScene keeps PilotPastController.Update unblocked on client'
 Assert-Source $pastText.Contains('StampRogueBeamDamageFlag') 'PastScene stamps rogue beam firing state on host'
 Assert-Source $visualText.Contains('RogueBeamDamaging') 'PastSceneVisual exposes RogueBeamDamaging'
@@ -110,6 +110,13 @@ Assert-Source $envText.Contains('BrazierCollisionPrefix') 'Environment hooks Bra
 Assert-Source $envText.Contains('WarpWingTriggerPrefix') 'Environment guards WarpWingPortalController trigger'
 Assert-Source $envText.Contains('MarineLavaTriggerPrefix') 'Environment guards BossFinalMarineLavaController trigger'
 Assert-Source $trapRulesText.Contains('EncodeBrazierFlipVector') 'TrapAndFuseRules defines EncodeBrazierFlipVector'
+Assert-Source $envText.Contains('AlarmMushroomCollisionPrefix') 'Environment hooks AlarmMushroom'
+Assert-Source $envText.Contains('WarpPointTriggerPrefix') 'Environment guards WarpPointHandler'
+Assert-Source $envText.Contains('BabyDragunJailUpdatePrefix') 'Environment hooks BabyDragunJailController'
+Assert-Source $envText.Contains('SimpleSecretSwitchInteractPrefix') 'Environment hooks SimpleSecretRoomTrigger'
+Assert-Source $envText.Contains('PortalGunTriggerPrefix') 'Environment guards PortalGunPortalController'
+Assert-Source $envText.Contains('SlideSurfaceCollisionPrefix') 'Environment guards SlideSurface'
+Assert-Source $trapRulesText.Contains('EncodeBabyDragunJailAction') 'TrapAndFuseRules defines EncodeBabyDragunJailAction'
 
 $pastMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerPastScene.cs') @(
     'PastSceneBulletRoomBClearedPostfix', 'PastSceneBulletGunonPitfallPrefix',
