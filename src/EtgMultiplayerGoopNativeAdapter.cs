@@ -287,6 +287,7 @@ namespace EtgMultiplayer
             public float remainingFireTimer;
             public float remainingElectrifiedTime;
             public float remainingFreezeTimer;
+            public float remainingTimeTilSelfIgnition;
             public int sourceId;
             public uint frameGooped;
             public int hasBeenFrozen;
@@ -323,6 +324,7 @@ namespace EtgMultiplayer
             record.remainingElectrifiedTime = (float)goopLens.remainingElectrifiedTime.GetValue(data);
             record.remainingFreezeTimer = (float)goopLens.remainingFreezeTimer.GetValue(data);
             record.sourceId = (int)goopLens.lastSourceId.GetValue(data);
+            record.remainingTimeTilSelfIgnition = (float)goopLens.selfIgnition.GetValue(data);
             record.frameGooped = (uint)(int)goopLens.frameGooped.GetValue(data);
             record.hasBeenFrozen = (int)goopLens.hasBeenFrozen.GetValue(data);
             record.unfrozeLastFrame = (bool)goopLens.unfroze.GetValue(data);
@@ -350,6 +352,7 @@ namespace EtgMultiplayer
             wire.fireTimer = QuantizeSeconds(cell.remainingFireTimer);
             wire.electrifiedTime = QuantizeSeconds(cell.remainingElectrifiedTime);
             wire.freezeTimer = QuantizeSeconds(cell.remainingFreezeTimer);
+            wire.selfIgnitionTimer = QuantizeSeconds(cell.remainingTimeTilSelfIgnition);
             wire.sourceId = cell.sourceId;
             wire.frameGooped = cell.frameGooped;
             return wire;
@@ -375,6 +378,7 @@ namespace EtgMultiplayer
             wire.fireTimer = QuantizeSeconds(cell.remainingFireTimer);
             wire.electrifiedTime = QuantizeSeconds(cell.remainingElectrifiedTime);
             wire.freezeTimer = QuantizeSeconds(cell.remainingFreezeTimer);
+            wire.selfIgnitionTimer = QuantizeSeconds(cell.remainingTimeTilSelfIgnition);
             wire.sourceId = cell.sourceId;
             wire.frameGooped = cell.frameGooped;
             return wire;

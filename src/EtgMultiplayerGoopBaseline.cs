@@ -1356,7 +1356,8 @@ namespace EtgMultiplayer
             return a.definitionIndex == b.definitionIndex && a.stateFlags == b.stateFlags
                 && a.strength == b.strength && a.remainingLife == b.remainingLife
                 && a.fireTimer == b.fireTimer && a.electrifiedTime == b.electrifiedTime
-                && a.freezeTimer == b.freezeTimer && a.sourceId == b.sourceId && a.frameGooped == b.frameGooped;
+                && a.freezeTimer == b.freezeTimer && a.selfIgnitionTimer == b.selfIgnitionTimer
+                && a.sourceId == b.sourceId && a.frameGooped == b.frameGooped;
         }
 
         private ulong GoopDefinitionTableFingerprint()
@@ -2102,6 +2103,7 @@ namespace EtgMultiplayer
             record.remainingFireTimer = wire.fireTimer / (float)GoopWire.TicksPerSecond;
             record.remainingElectrifiedTime = wire.electrifiedTime / (float)GoopWire.TicksPerSecond;
             record.remainingFreezeTimer = wire.freezeTimer / (float)GoopWire.TicksPerSecond;
+            record.remainingTimeTilSelfIgnition = wire.selfIgnitionTimer / (float)GoopWire.TicksPerSecond;
             record.sourceId = wire.sourceId;
             record.frameGooped = wire.frameGooped;
             return true;
