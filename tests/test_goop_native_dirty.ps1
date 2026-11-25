@@ -64,7 +64,7 @@ try {
     $null = $generated.AppendLine((Read-Declaration $wireText 'GoopOpWire').ToFullString())
     $null = $generated.AppendLine('public static class GoopWire {')
     $wire = Read-Declaration $wireText 'GoopWire'
-    foreach ($name in @('OpCircle', 'OpRing', 'OpLine', 'OpRect', 'OpAddCell')) {
+    foreach ($name in @('OpCircle', 'OpRing', 'OpLine', 'OpRect', 'OpAddCell', 'EternalRemainingTicks')) {
         $null = $generated.AppendLine((Read-Member $wire $name))
     }
     $null = $generated.AppendLine('} }')
