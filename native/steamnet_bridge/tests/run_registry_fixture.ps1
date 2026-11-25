@@ -6,6 +6,7 @@ param(
     [string]$BridgeSource = '',
     [string]$SdkDirectory = '',
     [string]$Compiler = '',
+    [string]$ProbeSource = '',
     [switch]$NegativeControl,
     [string]$Baseline = 'dea93db3'
 )
@@ -43,6 +44,29 @@ try {
     Get-ChildItem -LiteralPath $SdkDirectory -Filter '*.h' -File | Copy-Item -Destination $steamRoot
     $fixture = Join-Path $testsRoot 'registry_fixture.cpp'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'registry_fixture.cpp') -Destination $fixture
+    if ($ProbeSource) {
+        $probeText = Get-Content -LiteralPath $ProbeSource -Raw
+        $requests = [regex]::Matches($probeText, '(?s)EgmNetSocketPairRequest\s+(?<name>request2?);(?<setup>.*?)api\.CreateSocketPair\(&\k<name>,')
+        $calls = [regex]::Matches($probeText, 'api\.CreateSocketPair\(')
+        if ($requests.Count -ne $calls.Count -or $requests.Count -eq 0) { throw 'Probe request extraction is incomplete.' }
+        $generated = [Collections.Generic.List[string]]::new()
+        $generated.Add('static void CaseProbeRequests(StubSockets* sockets) {')
+        $generated.Add('const uint64_t token = kCtxToken, token1 = kCtxToken, token2 = kCtxToken;')
+        $generated.Add('for (int round = 0; round < 100; ++round) {')
+        foreach ($request in $requests) {
+            $setup = $request.Groups['setup'].Value
+            $end = $setup.LastIndexOf(';')
+            if ($end -lt 0) { throw 'Probe request setup is missing.' }
+            $generated.Add('{ EgmNetSocketPairRequest ' + $request.Groups['name'].Value + ';')
+            $generated.Add($setup.Substring(0, $end + 1))
+            $generated.Add('CheckProbePair(sockets, ' + $request.Groups['name'].Value + '); }')
+        }
+        $generated.Add('} }')
+        [IO.File]::WriteAllLines((Join-Path $testsRoot 'probe_pair_requests.h'), $generated)
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'probe_pair_fixture.h') -Destination $testsRoot
+        $result.probeRequests = $requests.Count
+        $result.probeSource = [IO.Path]::GetFullPath($ProbeSource)
+    }
     $source = Join-Path $sourceRoot 'etgm_steamnet_bridge.cpp'
     $labels = if ($NegativeControl) { @('candidate', 'baseline') } else { @('candidate') }
     foreach ($label in $labels) {
@@ -57,11 +81,13 @@ try {
                 '-DNOMINMAX', '-D_CRT_SECURE_NO_WARNINGS', ('-I' + $includeRoot), $fixture,
                 '-o', $exe, '-lkernel32', '-luser32', '-lversion', '-ladvapi32')
             if (-not $PreFix) { $arguments += '-DPOST_FIX' }
+            if ($ProbeSource) { $arguments += '-DPROBE_REQUEST_FIXTURE' }
         } else {
             $arguments = @('/nologo', '/EHsc', '/std:c++14', '/W4', '/MT', '/O2', '/DWIN32_LEAN_AND_MEAN',
                 '/DNOMINMAX', '/D_CRT_SECURE_NO_WARNINGS', ('/I' + $includeRoot),
                 ('/Fo' + (Join-Path $run.Scratch ($label + '.obj'))), ('/Fe' + $exe), $fixture)
             if (-not $PreFix) { $arguments += '/DPOST_FIX' }
+            if ($ProbeSource) { $arguments += '/DPROBE_REQUEST_FIXTURE' }
             $arguments += @('/link', '/MACHINE:X64', '/DYNAMICBASE', '/NXCOMPAT', '/MANIFEST:NO',
                 'kernel32.lib', 'user32.lib', 'version.lib', 'advapi32.lib')
         }
