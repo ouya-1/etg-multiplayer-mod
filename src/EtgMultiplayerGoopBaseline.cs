@@ -2102,7 +2102,6 @@ namespace EtgMultiplayer
             record.remainingFireTimer = wire.fireTimer / (float)GoopWire.TicksPerSecond;
             record.remainingElectrifiedTime = wire.electrifiedTime / (float)GoopWire.TicksPerSecond;
             record.remainingFreezeTimer = wire.freezeTimer / (float)GoopWire.TicksPerSecond;
-            record.remainingElecTimer = record.remainingElectrifiedTime;
             record.sourceId = wire.sourceId;
             record.frameGooped = wire.frameGooped;
             return true;

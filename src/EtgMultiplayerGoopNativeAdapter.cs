@@ -424,8 +424,11 @@ namespace EtgMultiplayer
         // real intro still plays once.
         private void GoopNativeWrite(DeadlyDeadlyGoopManager manager, object data, GoopNativeCell record)
         {
+            bool wasElectrified = (bool)goopLens.isElectrified.GetValue(data);
             goopLens.isOnFire.SetValue(data, record.isOnFire);
             goopLens.isElectrified.SetValue(data, record.isElectrified);
+            if (!record.isElectrified || !wasElectrified)
+                goopLens.remainingElecTimer.SetValue(data, 0f);
             goopLens.isFrozen.SetValue(data, record.isFrozen);
             goopLens.eternal.SetValue(data, record.eternal);
             goopLens.selfIgnites.SetValue(data, record.selfIgnites);
@@ -437,7 +440,6 @@ namespace EtgMultiplayer
             goopLens.remainingLifespan.SetValue(data, record.remainingLifespan);
             goopLens.remainingFireTimer.SetValue(data, record.remainingFireTimer);
             goopLens.remainingFreezeTimer.SetValue(data, record.remainingFreezeTimer);
-            goopLens.remainingElecTimer.SetValue(data, record.remainingElecTimer);
             goopLens.remainingElectrifiedTime.SetValue(data, record.remainingElectrifiedTime);
             goopLens.selfIgnition.SetValue(data, record.remainingTimeTilSelfIgnition);
             goopLens.totalOnFireTime.SetValue(data, record.totalOnFireTime);
