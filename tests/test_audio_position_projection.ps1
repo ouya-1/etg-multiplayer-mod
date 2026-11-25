@@ -1,5 +1,6 @@
 param([string]$SourceDirectory = '', [string]$OutputDirectory = '', [string]$SourceRevision = '')
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $project = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'steam-evidence/OfflineFixture.ps1')
 if (-not $SourceDirectory) { $SourceDirectory = Join-Path $project 'src' }
