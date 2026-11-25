@@ -46,6 +46,7 @@ $envText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerEnvironment.cs'
 $policyText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerTransportPolicy.cs'))
 $worldText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerWorld.cs'))
 $hazardText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerMovingHazards.cs'))
+$trapRulesText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerTrapAndFuseRules.cs'))
 
 # Source-level hook & protocol contract checks
 $checks = 0
@@ -62,7 +63,7 @@ Assert-Source $bossesText.Contains('BossPacketFlagHostSpotlight = 8') 'Bosses de
 Assert-Source $bossesText.Contains('TickClientDragunSpotlight') 'Bosses ticks client DraGun spotlight'
 Assert-Source $assemblyText.Contains('ClientDraGunRoomUpdatePrefix') 'BossAssembly hooks DraGunRoomPlaceable.Update'
 Assert-Source $replicaText.Contains('HostDragunPitTilesPostfix') 'ReplicaLifecycle hooks DraGunController.BlockPitTiles postfix'
-Assert-Source ($protocolText -match 'CompatibilityRevision = 355;') 'CompatibilityRevision == 355'
+Assert-Source ($protocolText -match 'CompatibilityRevision = 356;') 'CompatibilityRevision == 356'
 Assert-Source $pastText.Contains('if (type != typeof(PilotPastController))') 'PastScene keeps PilotPastController.Update unblocked on client'
 Assert-Source $pastText.Contains('StampRogueBeamDamageFlag') 'PastScene stamps rogue beam firing state on host'
 Assert-Source $visualText.Contains('RogueBeamDamaging') 'PastSceneVisual exposes RogueBeamDamaging'
@@ -97,6 +98,11 @@ Assert-Source $policyText.Contains('Row(0x7F,') 'TransportPolicy registers 0x7F 
 Assert-Source $worldText.Contains('MovingHazardWire.Message') 'World allows 0x7F MovingHazardWire.Message'
 Assert-Source $modText.Contains('HandleMovingHazards') 'Mod dispatches 0x7F MovingHazardWire.Message'
 Assert-Source $hazardText.Contains('ComputeMovingHazardCorrection') 'MovingHazards implements ComputeMovingHazardCorrection'
+Assert-Source $envText.Contains('BasicTrapTriggerTrapPrefix') 'Environment hooks BasicTrapController.TriggerTrap'
+Assert-Source $envText.Contains('ChestRoomEnteredPrefix') 'Environment hooks Chest.RoomEntered'
+Assert-Source $envText.Contains('ChestExplodeInSadnessPrefix') 'Environment gates Chest.ExplodeInSadness on client'
+Assert-Source $envText.Contains('MineCartSwitchCollisionPrefix') 'Environment hooks MineCartSwitch.HandleRigidbodyCollision'
+Assert-Source $trapRulesText.Contains('ShouldApplyChestFuseTransition') 'TrapAndFuseRules defines chest fuse rules'
 
 $pastMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerPastScene.cs') @(
     'PastSceneBulletRoomBClearedPostfix', 'PastSceneBulletGunonPitfallPrefix',
@@ -154,6 +160,7 @@ try {
         (Join-Path $src 'EtgMultiplayerPastSceneWire.cs') `
         (Join-Path $src 'EtgMultiplayerMimicBeamWire.cs') `
         (Join-Path $src 'EtgMultiplayerMovingHazardWire.cs') `
+        (Join-Path $src 'EtgMultiplayerTrapAndFuseRules.cs') `
         $extractedPath `
         (Join-Path $PSScriptRoot 'BossCombatCameraAndPastTests.cs')
     if ($LASTEXITCODE -ne 0) { throw "Compilation failed: $run" }

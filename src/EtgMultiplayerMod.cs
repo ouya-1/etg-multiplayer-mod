@@ -122,7 +122,8 @@ namespace EtgMultiplayer
         // 0.353.0 = **未部署**：#1537 补齐多眼/宝箱怪/机械鼠/机器人过去光束客机伤害与机器人过去360度毒光束同步；wire byte仍255。
         // 0.354.0 = **未部署**：#1541 修复陆战队员次元毒雾隐形、枪龙/阿古尼姆/大祭司客机边界与火炬碰撞及枪龙二阶段空响弹限幅；wire byte仍255。
         // 0.355.0 = **未部署**：#1545 新增非Boss移动机关（轨道电锯/移动平台/旋转火棒）0x7F相位同步；wire byte仍255。
-        public const string PluginVersion = "0.355.0";
+        // 0.356.0 = **未部署**：#1547 同步常规房间陷阱 TriggerTrap/定时器、宝箱引信与自爆、黑火药矿洞 MineCartSwitch 变道开关；wire byte仍255。
+        public const string PluginVersion = "0.356.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
