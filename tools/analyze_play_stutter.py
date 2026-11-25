@@ -310,7 +310,7 @@ def parse_log(lines):
                     current_floor.update(end_line=line_number, end_stamp=stamp)
                 current_floor = {"floor": int(row["floor"]), "begin_line": line_number, "begin_stamp": stamp}
                 result["floors"].append(current_floor)
-        elif text.startswith("FLOOR-TRANSITION ") and "stage=native-ready " in text:
+        elif text.startswith("FLOOR-TRANSITION ") and "stage=native-ready " in text and current_floor is not None:
             current_floor.update(ready_line=line_number, ready_stamp=stamp)
         elif text.startswith("FLOOR-FINGERPRINT ") and current_floor is not None:
             current_floor.update(scene=re.search(r" scene=(\S+)", text)[1], seed=int(row["seed"]), rooms=int(row["rooms"]))
@@ -376,7 +376,7 @@ def summarize(data):
         floors.append({**floor, "count_begin": begin, "count_end": end,
                        "counted_frames": int(end["frames"] - begin["frames"]),
                        "counted_over100": int(end["over100Total"] - begin["over100Total"]),
-                       "elapsed_seconds": round(seconds(end["stamp"]) - seconds(begin["stamp"]), 3),
+                       "elapsed_seconds": round(end["t"] - begin["t"], 3),
                        "retained_ring_reports": len(rings)})
     ticks = interior_rows(data["ticks"], intervals, whole_window=True)
     profiles = interior_rows(data["profiles"], intervals, whole_window=True)
@@ -488,6 +488,7 @@ def main():
         "仅两个明确指定的日志，不递归发现旧日志，不复制原文/用户身份/地址，不计算哈希。",
         "每层以ready后的第一条FRAME-STATS为锚，至少再过120个累计有效帧后取下一条为计数起点；终点是换层/返前厅前最后一条。",
         "累计frames/over100Total做差，不累加重叠ring的over50/over100，不平均p95/p99；全帧分位数缺证保留null。",
+        "楼层内段耗时使用FRAME-STATS已有的单端Time.unscaledTime字段t之差，日志墙钟只作定位；缺少楼层起始上下文的ready不补造完整楼层。",
         "ring仅保留整个4096帧区间落在计数内段者；这是回顾性同局描述，不是固定3000帧/同帧率/同相机A/B。",
         "PROFILE/ALLOC只保留前一报告边界和当前边界都在内段的完整窗口；PROFILE仍可能缺少max<=22ms的窗口。",
         "ALLOC-ATTR是各段正净堆差而非实际申请字节，各段截零和时间错位不构成闭合账；allocWindowRateGc只保留9.5-10.5s且frames>=30的完整窗。",
