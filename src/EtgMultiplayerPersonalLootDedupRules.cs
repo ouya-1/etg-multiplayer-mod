@@ -8,6 +8,21 @@ namespace EtgMultiplayer
     /// </summary>
     internal static class PersonalLootDedupRules
     {
+        internal const int JunkId = 127;
+        internal const int JunkTruthId = 148;
+        internal const int GlassGuonStoneId = 565;
+        internal const int GoldJunkId = 641;
+
+        /// <summary>
+        /// Stackable passives such as Junk and Glass Guon Stone should be distributed as exact copies
+        /// rather than rerolled or blocked as duplicates.
+        /// </summary>
+        internal static bool IsStackableExactCopyPassive(int pickupId)
+        {
+            return pickupId == JunkId || pickupId == JunkTruthId
+                || pickupId == GlassGuonStoneId || pickupId == GoldJunkId;
+        }
+
         /// <summary>
         /// Parses a comma-separated equipment id string into destination without LINQ allocations.
         /// </summary>
@@ -65,7 +80,20 @@ namespace EtgMultiplayer
             bool ignoreDifferentiator,
             int currentDifferentiator)
         {
-            return isEquipment && !isSpice && !isMasteryToken && !ignoreDifferentiator && currentDifferentiator < 1;
+            return ShouldRecordEncounterDifferentiator(
+                isEquipment, isSpice, isMasteryToken, false, ignoreDifferentiator, currentDifferentiator);
+        }
+
+        internal static bool ShouldRecordEncounterDifferentiator(
+            bool isEquipment,
+            bool isSpice,
+            bool isMasteryToken,
+            bool isStackablePassive,
+            bool ignoreDifferentiator,
+            int currentDifferentiator)
+        {
+            return isEquipment && !isSpice && !isMasteryToken && !isStackablePassive
+                && !ignoreDifferentiator && currentDifferentiator < 1;
         }
     }
 }

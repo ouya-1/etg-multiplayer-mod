@@ -228,7 +228,41 @@ namespace EtgMultiplayer
                 "IgnoreDifferentiator must not record");
             Require(!PersonalLootDedupRules.ShouldRecordEncounterDifferentiator(true, false, false, false, 1),
                 "Existing differentiator >= 1 must not increment again");
+            Require(!PersonalLootDedupRules.ShouldRecordEncounterDifferentiator(true, false, false, true, false, 0),
+                "Stackable passive must not record encounter differentiator");
             Console.WriteLine("PASS encounter-differentiator-rules");
+
+            // 9. Stackable exact-copy passives preserve exact copy & skip dedup
+            int[] stackableIds = new int[] {
+                PersonalLootDedupRules.JunkId,
+                PersonalLootDedupRules.JunkTruthId,
+                PersonalLootDedupRules.GlassGuonStoneId,
+                PersonalLootDedupRules.GoldJunkId
+            };
+            foreach (int sid in stackableIds)
+                Require(PersonalLootDedupRules.IsStackableExactCopyPassive(sid), "Expected stackable passive id=" + sid);
+            Require(!PersonalLootDedupRules.IsStackableExactCopyPassive(2031), "Ordinary id must not be stackable");
+            plugin = Fresh();
+            itemTable = GameManager.Instance.RewardManager.ItemsLootTable;
+            PickupObject altGlass = Register(8001, 2, PickupObject.ItemQuality.COMMON, itemTable);
+            plugin.equipTextBySlot[1] = "565,127,148,641";
+            foreach (int sid in stackableIds)
+            {
+                PickupObject stackObj = Register(sid, 2, PickupObject.ItemQuality.COMMON, itemTable);
+                PickupState stackState = CapturePickupState(stackObj);
+                int beforeTraversals = itemTable.compileCalls;
+                for (int r = 0; r < 4; r++)
+                    Require(ReferenceEquals(stackState, plugin.RollPersonalRewardState(stackState, 1, "stack-" + sid)),
+                        "Stackable passive must return exact copy reference id=" + sid);
+                Require(itemTable.compileCalls == beforeTraversals, "Stackable exact copy should not traverse pool");
+            }
+            // Stackable candidate inside pool stays eligible even when already held/seen
+            itemTable.items.Clear();
+            PickupObject glassCandidate = Register(PersonalLootDedupRules.GlassGuonStoneId, 2, PickupObject.ItemQuality.COMMON, itemTable);
+            PickupState commonSrc = CapturePickupState(altGlass);
+            Require(plugin.RollPersonalRewardState(commonSrc, 1, "stackable-candidate").pickupId == PersonalLootDedupRules.GlassGuonStoneId,
+                "Stackable candidate must stay selectable");
+            Console.WriteLine("PASS stackable-exact-copy-passives");
 
             Console.WriteLine("SUMMARY PASS");
             return 0;
