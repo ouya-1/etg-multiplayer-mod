@@ -4,6 +4,7 @@ namespace EtgMultiplayer
     {
         private bool hostVictoryReceived;
         private bool clientVictoryPageOpening;
+        private bool clientEndingReplayAborted;
         private byte[][] hostVictoryOutcomePackets;
         private byte terminalSettlementPhase;
 
@@ -11,6 +12,7 @@ namespace EtgMultiplayer
         {
             get
             {
+                if (clientEndingReplayAborted) return false;
                 return IsClient && (guideEndingReplay != null || convictEndingReplay != null
                     || currentFloorDescriptor != null && (currentFloorDescriptor.scene == "fs_guide"
                         || currentFloorDescriptor.scene == "fs_convict"));
@@ -76,6 +78,7 @@ namespace EtgMultiplayer
         {
             hostVictoryReceived = false;
             clientVictoryPageOpening = false;
+            clientEndingReplayAborted = false;
             hostVictoryOutcomePackets = null;
             terminalSettlementPhase = 0;
             if (IsClient)

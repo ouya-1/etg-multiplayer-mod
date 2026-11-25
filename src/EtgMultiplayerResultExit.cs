@@ -149,5 +149,31 @@ namespace EtgMultiplayer
             UnbindDeathSummary("foyer-exit");
             RestoreDeathSummaryGameType();
         }
+
+        /// <summary>
+        /// Captures portraits/weapons and freezes local controls when the client receives a Co-op Past Duel settlement.
+        /// </summary>
+        private void ApplyClientCoopPastDuelSettlement()
+        {
+            if (!SettlementFlowRules.ShouldApplyClientCoopPastDuelSettlement(IsClient, settlementReason))
+                return;
+            nativeDeathPageOwnsSettlement = false;
+            deathSummaryOpenReport = "custom-coop-past-duel";
+            if (victorySettlementRequested) return;
+            victorySettlementRequested = true;
+            try
+            {
+                CaptureSettlementPortraits();
+                CaptureRuntimeWeaponIcons();
+                FreezeLocalRunControls();
+                if (GameManager.HasInstance && GameManager.Instance != null)
+                    GameManager.Instance.PauseRaw(true);
+                LogBoth("Client CoopPast duel entered custom multiplayer settlement (reason=3).");
+            }
+            catch (Exception e)
+            {
+                LogBoth("Client CoopPast duel settlement setup failed: " + e.GetType().Name + " " + e.Message);
+            }
+        }
     }
 }

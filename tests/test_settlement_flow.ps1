@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 [CmdletBinding()]
 param()
 
@@ -12,6 +12,11 @@ $rulesPath = Join-Path $srcDir 'EtgMultiplayerSettlementFlowRules.cs'
 $summaryPath = Join-Path $srcDir 'EtgMultiplayerDeathSummary.cs'
 $exitPath = Join-Path $srcDir 'EtgMultiplayerResultExit.cs'
 $modPath = Join-Path $srcDir 'EtgMultiplayerMod.cs'
+$scoreboardPath = Join-Path $srcDir 'EtgMultiplayerScoreboard.cs'
+$termPath = Join-Path $srcDir 'EtgMultiplayerTerminalCoordination.cs'
+$guidePath = Join-Path $srcDir 'EtgMultiplayerGuideDeathReplay.cs'
+$convictPath = Join-Path $srcDir 'EtgMultiplayerConvictDeathReplay.cs'
+$teamPath = Join-Path $srcDir 'EtgMultiplayerTeamSettlement.cs'
 $fixturePath = Join-Path $PSScriptRoot 'SettlementFlowRulesTests.cs'
 
 $summaryText = [IO.File]::ReadAllText($summaryPath)
@@ -19,6 +24,10 @@ foreach ($needle in @(
     'SettlementFlowRules.ResolveLocalSlot(',
     'SettlementFlowRules.ResolveDefaultSummarySlot(',
     'SettlementFlowRules.ComputeNextSummarySlot(',
+    'SettlementFlowRules.ShouldIncludeSummarySlot(',
+    'SettlementFlowRules.ShouldRefreshMissingEquipment(',
+    'RefreshMissingTeammateEquipment(',
+    'deathSummaryAppliedPage',
     'PollDeathSummarySwitchInput(',
     'HandleDeathSummarySwitch(',
     'ProcessMarkup = true',
@@ -40,10 +49,37 @@ foreach ($needle in @(
     'LeaveMultiplayerToMainMenu',
     'RestartToFoyer',
     'SUPERBOSSRUSH',
-    'SettlementFlowRules.ShouldResetSuperBossRushOnFoyerRestart'
+    'SettlementFlowRules.ShouldResetSuperBossRushOnFoyerRestart',
+    'ApplyClientCoopPastDuelSettlement',
+    'SettlementFlowRules.ShouldApplyClientCoopPastDuelSettlement'
 )) {
     if ($exitText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_RESULT_EXIT_HOOK_$needle"
+    }
+}
+
+$scoreboardText = [IO.File]::ReadAllText($scoreboardPath)
+if ($scoreboardText.IndexOf('ApplyClientCoopPastDuelSettlement();', [StringComparison]::Ordinal) -lt 0) {
+    throw 'MISSING_SCOREBOARD_COOP_DUEL_CALL'
+}
+
+$termText = [IO.File]::ReadAllText($termPath)
+foreach ($needle in @('clientEndingReplayAborted', 'if (clientEndingReplayAborted) return false;')) {
+    if ($termText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
+        throw "MISSING_TERMINAL_ABORT_UNBLOCK_$needle"
+    }
+}
+foreach ($replayPath in @($guidePath, $convictPath)) {
+    $replayText = [IO.File]::ReadAllText($replayPath)
+    if ($replayText.IndexOf('clientEndingReplayAborted = true;', [StringComparison]::Ordinal) -lt 0) {
+        throw "MISSING_REPLAY_ABORT_UNBLOCK_$replayPath"
+    }
+}
+
+$teamText = [IO.File]::ReadAllText($teamPath)
+foreach ($needle in @('"解散房间"', '"退出房间"', 'LeaveMultiplayerToMainMenu();')) {
+    if ($teamText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
+        throw "MISSING_TEAM_SETTLEMENT_EXIT_$needle"
     }
 }
 

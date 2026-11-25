@@ -1171,6 +1171,7 @@ namespace EtgMultiplayer
             settlementPending = false;
             settlementFinalized = true;
             if (settlementReason == 1) RequestCoopGameOver();
+            else if (settlementReason == 3) ApplyClientCoopPastDuelSettlement();
             settlementVisible = !nativeDeathPageOwnsSettlement;
             panelOpen = false;
             RecordLocalSettlementDeath();

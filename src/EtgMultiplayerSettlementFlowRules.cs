@@ -91,5 +91,40 @@ namespace EtgMultiplayer
         {
             return isClient ? "等待主机返回集结前厅" : "返回集结前厅";
         }
+
+        /// <summary>
+        /// Returns true when a client receiving settlement should apply the custom co-op past duel freeze and capture.
+        /// </summary>
+        internal static bool ShouldApplyClientCoopPastDuelSettlement(bool isClient, byte reason)
+        {
+            return isClient && reason == 3;
+        }
+
+        /// <summary>
+        /// Returns true when client victory completion must still wait for an active, un-aborted ending replay.
+        /// </summary>
+        internal static bool ShouldWaitForClientEndingReplay(
+            bool isClient, bool hasReplayLease, bool sceneRequiresReplay, bool replayAborted)
+        {
+            return isClient && !replayAborted && (hasReplayLease || sceneRequiresReplay);
+        }
+
+        /// <summary>
+        /// Returns true when a player slot should appear in the native death/victory summary switcher.
+        /// </summary>
+        internal static bool ShouldIncludeSummarySlot(
+            bool connected, bool hasRunStats, bool settlementFinalized, bool hasSettlementStats)
+        {
+            return (connected && hasRunStats) || (settlementFinalized && hasSettlementStats);
+        }
+
+        /// <summary>
+        /// Returns true when the native equipment page should append missing teammate icons after late settlement arrival.
+        /// </summary>
+        internal static bool ShouldRefreshMissingEquipment(
+            bool hasRenderer, bool pageMatches, bool hasStats, bool hasItems, bool hasExistingCells)
+        {
+            return hasRenderer && pageMatches && hasStats && hasItems && !hasExistingCells;
+        }
     }
 }

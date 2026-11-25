@@ -27,6 +27,7 @@ namespace EtgMultiplayer
     }
     public partial class EtgMultiplayerPlugin
     {
+        private void ApplyClientCoopPastDuelSettlement() { }
         private const int MaxPeers = 3;
         private const uint Magic = WireProtocol.Magic;
         private const byte ProtocolRevision = WireProtocol.Revision;

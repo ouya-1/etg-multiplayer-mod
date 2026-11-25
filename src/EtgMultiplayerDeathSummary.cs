@@ -30,6 +30,12 @@ namespace EtgMultiplayer
         private bool deathSummaryBound;
         private int deathSummarySlot = -1;
         private bool deathSummarySwitchPolling;
+        private AmmonomiconDeathPageController deathSummaryAppliedPage;
+        private AmmonomiconPageRenderer deathSummaryRightRenderer;
+        private AmmonomiconDeathPageController deathSummaryRightPageOwner;
+        private Transform deathSummaryRightHost;
+        private dfPanel deathSummaryRightPanel;
+        private readonly List<tk2dBaseSprite> deathSummaryRightSprites = new List<tk2dBaseSprite>();
 
         // 本页最近一次真正写进去的读数。夹具与诊断都读它——"页面上显示了什么"和
         // "我们以为写了什么"必须是同一份事实，不能各记各的。
@@ -157,6 +163,11 @@ namespace EtgMultiplayer
         private void ApplyDeathSummary()
         {
             if (deathSummaryLeftPage == null && deathSummaryRightPage == null) return;
+            if (!ReferenceEquals(deathSummaryAppliedPage, deathSummaryPage))
+            {
+                deathSummaryAppliedPage = deathSummaryPage;
+                deathSummarySlot = -1;
+            }
             List<int> slots = DeathSummarySlots();
             deathSummarySlots = slots.Count;
             if (slots.Count == 0) { deathSummaryReport = "no-slots"; return; }
@@ -217,6 +228,7 @@ namespace EtgMultiplayer
         private void ApplyDeathSummaryEquipmentPage(AmmonomiconDeathPageController page, PlayerRunStats stats,
             string who, List<int> slots)
         {
+            RefreshMissingTeammateEquipment(page);
             int shown = 0, total = 0;
             for (int i = 0; i < deathSummaryEquipment.Count; i++)
             {
@@ -304,10 +316,15 @@ namespace EtgMultiplayer
             deathSummarySlotScratch.Clear();
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
-                if (!CoopSlotConnected(slot)) continue;
-                PlayerRunStats stats;
-                if (!runStats.TryGetValue(slot, out stats) || stats == null) continue;
-                deathSummarySlotScratch.Add(slot);
+                bool connected = CoopSlotConnected(slot);
+                PlayerRunStats liveStats;
+                bool hasLive = runStats.TryGetValue(slot, out liveStats) && liveStats != null;
+                PlayerRunStats frozenStats;
+                bool hasFrozen = settlementFinalized && settlementStats.TryGetValue(slot, out frozenStats)
+                    && frozenStats != null && frozenStats.participantId != Guid.Empty;
+                if (SettlementFlowRules.ShouldIncludeSummarySlot(
+                    connected, hasLive, settlementFinalized, hasFrozen))
+                    deathSummarySlotScratch.Add(slot);
             }
             // 一个都没连上时退到"有记录的槽位"，这样冻结之后（连接已断）那一页仍能显示。
             if (deathSummarySlotScratch.Count == 0)
@@ -561,6 +578,12 @@ namespace EtgMultiplayer
         private void CaptureDeathSummaryEquipment(AmmonomiconPageRenderer renderer)
         {
             deathSummaryEquipment.Clear();
+            deathSummarySlot = -1;
+            deathSummaryRightRenderer = null;
+            deathSummaryRightPageOwner = null;
+            deathSummaryRightHost = null;
+            deathSummaryRightPanel = null;
+            deathSummaryRightSprites.Clear();
             deathSummaryCaptureSkip = "none";
             try
             {
@@ -627,6 +650,11 @@ namespace EtgMultiplayer
                 // slot 1 时 `cells=4 shown=0`，右页一片空白（`r1-20260918-192314-707` 截图）。
                 // 这里按原版自己那套原语把每个缺格子的队友补上，然后**用原版自己的
                 // `BoxArrangeItems` 重排整份列表**（含原版那些格子），版式仍是原版的。
+                deathSummaryRightRenderer = renderer;
+                deathSummaryRightPageOwner = page;
+                deathSummaryRightHost = host;
+                deathSummaryRightPanel = panel;
+                deathSummaryRightSprites.AddRange(sprites);
                 AppendMissingTeammateEquipment(renderer, host, panel, sprites);
                 deathSummaryEquipmentCells = deathSummaryEquipment.Count;
                 deathSummaryEquipmentCaptured++;
@@ -671,7 +699,15 @@ namespace EtgMultiplayer
                     if (deathSummaryEquipment[i] != null && deathSummaryEquipment[i].slot < 0)
                         deathSummaryEquipment[i].slot = localSlot;
                 List<tk2dBaseSprite> all = new List<tk2dBaseSprite>();
-                all.AddRange(nativeSprites);
+                for (int i = 0; i < nativeSprites.Count; i++)
+                    if (nativeSprites[i] != null && !all.Contains(nativeSprites[i]))
+                        all.Add(nativeSprites[i]);
+                for (int i = 0; i < deathSummaryEquipment.Count; i++)
+                {
+                    DeathSummaryCell existing = deathSummaryEquipment[i];
+                    if (existing != null && existing.sprite != null && !all.Contains(existing.sprite))
+                        all.Add(existing.sprite);
+                }
                 int added = 0;
                 for (int slot = 0; slot <= MaxPeers; slot++)
                 {
@@ -713,6 +749,26 @@ namespace EtgMultiplayer
             for (int i = 0; i < deathSummaryEquipment.Count; i++)
                 if (deathSummaryEquipment[i] != null && deathSummaryEquipment[i].slot == slot) return true;
             return false;
+        }
+
+        private void RefreshMissingTeammateEquipment(AmmonomiconDeathPageController page)
+        {
+            bool hasRenderer = deathSummaryRightRenderer != null && deathSummaryRightHost != null
+                && deathSummaryRightPanel != null;
+            bool pageMatches = hasRenderer && ReferenceEquals(deathSummaryRightPageOwner, page);
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                PlayerRunStats candidate = DeathSummaryStats(slot);
+                bool hasItems = candidate != null && candidate.participantId != Guid.Empty
+                    && candidate.cardItems != null && candidate.cardItems.Count > 0;
+                if (!SettlementFlowRules.ShouldRefreshMissingEquipment(
+                    hasRenderer, pageMatches, candidate != null, hasItems, HasEquipmentCells(slot)))
+                    continue;
+                AppendMissingTeammateEquipment(deathSummaryRightRenderer, deathSummaryRightHost,
+                    deathSummaryRightPanel, deathSummaryRightSprites);
+                deathSummaryEquipmentCells = deathSummaryEquipment.Count;
+                return;
+            }
         }
 
         // 一个道具的格子，走原版 `AddSpriteToPage` 加出来的对象（同一套 collection/spriteId、
