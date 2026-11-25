@@ -32,6 +32,7 @@ BLOCKED_SUFFIXES = {
     ".tmp", ".bak", ".dpapi", ".key", ".pem", ".pfx", ".p12", ".sav", ".save",
 }
 BLOCKED_PREFIXES = (
+    "native/_sdk_probe/",
     "native/steamnet_bridge/include/steam/",
     "native/steamnet_bridge/testhost480/",
     "tools/steam-nas/relay-package/",

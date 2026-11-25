@@ -6,6 +6,8 @@
 
 仓库位于合法游戏目录下的multiplayer_mod。游戏/BepInEx程序集、Steam SDK165、MSVC和个人存档配置不随Git克隆分发；独立工作树先明确依赖，不把游戏文件复制进仓库。
 
+原生桥使用本机 `native/steamnet_bridge/include/steam/`，也可向 `native/steamnet_bridge/build_bridge.ps1` 传入 `-SdkDirectory` 指定外部 Steam SDK 的 `steam` 目录。旧 `native/_sdk_probe/` 没有现役构建或测试消费者，已从当前 Git 树退役；SDK 头文件目录由忽略规则及待推检查共同排除，不以克隆中的旧副本替代本机 SDK。
+
 PowerShell7禁profile，指定可执行文件见父目录AGENTS。只编译：
 
 ```powershell

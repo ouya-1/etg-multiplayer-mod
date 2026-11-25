@@ -28,6 +28,9 @@ class PolicyTests(unittest.TestCase):
         for path in ("src/game.dll", "tests/bin/result.cs", "docs/a.zip",
                      ".env", "tools/credentials.dpapi", "tools/nas.json",
                      "native/steamnet_bridge/include/steam/isteamuser.h",
+                     "native/_sdk_probe/steam_api_common.h",
+                     "native/_sdk_probe/steamnetworkingtypes.cpp",
+                     "native/_SDK_PROBE/steamtypes.h",
                      "native/steamnet_bridge/testhost480/README.md",
                      "decompiled/AIActor.cs", "save_backup/file.txt",
                      sync.LEDGER + "/before.json",
@@ -47,7 +50,7 @@ class PolicyTests(unittest.TestCase):
 
 class RepositoryTests(unittest.TestCase):
     def setUp(self):
-        self.scratch_parent = (WORKSPACE / "local").resolve()
+        self.scratch_parent = Path(tempfile.gettempdir()).resolve()
         self.temp = tempfile.TemporaryDirectory(
             prefix="gitea-sync-test-", dir=str(self.scratch_parent))
         self.scratch = Path(self.temp.name).resolve()
