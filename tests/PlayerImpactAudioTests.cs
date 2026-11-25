@@ -323,6 +323,7 @@ namespace PlayerImpactAudioFixture
                 TestWire();
                 TestCaptureReplay();
                 TestDedupAndTtl();
+                TestClockOffsetsAndGeneration();
                 TestUplinkAndGeneration();
                 TestQueueAndRejects();
             }
@@ -482,6 +483,44 @@ namespace PlayerImpactAudioFixture
             byte[] own = BuildPacket(1, 4, 103u, 1, "ak47", 25000u, 1f, 2f);
             Invoke(client, "HandlePlayerImpactAudio", own);
             Check(Long(client, "playerImpactRecvOwnSlot") == 1, "dedup/own-slot", string.Empty);
+        }
+
+        private static void TestClockOffsetsAndGeneration()
+        {
+            GameManager manager = new GameManager();
+            GameManager.Instance = manager;
+            manager.PrimaryPlayer = new PlayerController();
+            EtgMultiplayer.EtgMultiplayerPlugin client = NewPlugin(true, 1, false);
+            Install(client);
+            UnityEngine.Time.unscaledTime = 30f;
+            Tick(client, 0.001f);
+            Invoke(client, "HandlePlayerImpactAudio", BuildPacket(0, 4, 200u, 1, "ak47", 29990u, 1f, 2f));
+            Invoke(client, "HandlePlayerImpactAudio", BuildPacket(2, 4, 200u, 1, "ak47", 30010u, 1f, 2f));
+            Tick(client, 0.016f);
+            Check(Long(client, "playerImpactPlayed") == 2, "clock-offsets/positive-and-negative-seeds", string.Empty);
+
+            UnityEngine.Time.unscaledTime = 30.4f;
+            Invoke(client, "HandlePlayerImpactAudio", BuildPacket(0, 4, 201u, 1, "ak47", 29990u, 1f, 2f));
+            Invoke(client, "HandlePlayerImpactAudio", BuildPacket(2, 4, 201u, 1, "ak47", 30010u, 1f, 2f));
+            Tick(client, 0.016f);
+            Check(Long(client, "playerImpactPlayed") == 4, "clock-offsets/both-signs-fresh-within-ttl", string.Empty);
+
+            long staleBefore = Long(client, "playerImpactRecvStale");
+            UnityEngine.Time.unscaledTime = 30.6f;
+            Invoke(client, "HandlePlayerImpactAudio", BuildPacket(0, 4, 202u, 1, "ak47", 29990u, 1f, 2f));
+            Invoke(client, "HandlePlayerImpactAudio", BuildPacket(2, 4, 202u, 1, "ak47", 30010u, 1f, 2f));
+            Tick(client, 0.016f);
+            Check(Long(client, "playerImpactRecvStale") == staleBefore + 2,
+                "clock-offsets/both-signs-expire-after-ttl", string.Empty);
+
+            Invoke(client, "HandlePlayerImpactAudio", BuildPacket(0, 5, 203u, 1, "ak47", 30610u, 1f, 2f));
+            Tick(client, 0.016f);
+            Check(Long(client, "playerImpactPlayed") == 5, "clock-offsets/new-generation-reseeds-negative", string.Empty);
+            staleBefore = Long(client, "playerImpactRecvStale");
+            Invoke(client, "HandlePlayerImpactAudio", BuildPacket(0, 5, 204u, 1, "ak47", 30100u, 1f, 2f));
+            Tick(client, 0.016f);
+            Check(Long(client, "playerImpactRecvStale") == staleBefore + 1,
+                "clock-offsets/new-generation-estimate-controls-ttl", string.Empty);
         }
 
         private static void TestUplinkAndGeneration()

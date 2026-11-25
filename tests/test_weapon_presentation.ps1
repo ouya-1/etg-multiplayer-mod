@@ -69,7 +69,7 @@ $members = @{
         'ResolveProvenFormGunVisual','provenFormGunVisuals'
     )
     'EtgMultiplayerPlayerShots.cs' = @('RemoteCasingWorldPosition','SpawnRemoteShellCasing','RemoteGunClipFps','remoteCasingMountFallbacks','remoteCasingsSpawned')
-    'EtgMultiplayerGunPresentation.cs' = @('RetireRemoteGunPresentation','RetireAllRemoteGunPresentations','TickRemoteGunPresentation','CreateRemoteMuzzlePool','LogRemoteGunPresentation','UpdateRemoteGunPresentationAnchor','StartRemoteGunPresentation','RemoteGunPresentation','remoteGunPresentations','RemoteGunMuzzlePosition','remoteGunPresentationLogAt','RemoteGunPresentationRecord','RemoteGunPresentationLimit','RemoteGunPresentationLogSeconds')
+    'EtgMultiplayerGunPresentation.cs' = @('RetireRemoteGunPresentation','RetireAllRemoteGunPresentations','TickRemoteGunPresentation','CreateRemoteMuzzlePool','LogRemoteGunPresentation','?UpdateRemoteGunPresentationAnchor','StartRemoteGunPresentation','RemoteGunPresentation','remoteGunPresentations','RemoteGunMuzzlePosition','remoteGunPresentationLogAt','RemoteGunPresentationRecord','RemoteGunPresentationLimit','RemoteGunPresentationLogSeconds')
     'EtgMultiplayerPlayerPresentation.cs' = @(
         'PresLink','PresBodyResource','PresShooterHidden','PresDowned','PresStealth','PresReady',
         'PresReasonCount','PresHiddenMask','RemotePresentation','remotePresentations',

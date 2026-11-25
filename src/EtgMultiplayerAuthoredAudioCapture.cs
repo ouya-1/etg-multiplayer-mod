@@ -116,8 +116,8 @@ namespace EtgMultiplayer
         // #220 gun/duck capture: hooks are installed separately so the enemy-site fixture keeps
         // its historic entry point, and every game type is resolved through reflection because
         // that fixture does not stub Gun/PlayerController/GameManager.
-        private readonly Dictionary<int, AuthoredAudioGunTenure> authoredAudioGunTenures
-            = new Dictionary<int, AuthoredAudioGunTenure>();
+        private readonly Dictionary<UnityEngine.Object, AuthoredAudioGunTenure> authoredAudioGunTenures
+            = new Dictionary<UnityEngine.Object, AuthoredAudioGunTenure>();
         private long authoredAudioGunTenureCounter;
         private AuthoredAudioGunTenure authoredAudioDuckLowerTenure;
         private static bool authoredAudioGunHooksReady, authoredAudioGunEventReady;
@@ -638,19 +638,22 @@ namespace EtgMultiplayer
             if (IsClient && (slot <= 0 || slot > 3)) return null;
             int gunId = AuthoredAudioGunId(gun);
             if (gunId < 0 || gunId > ushort.MaxValue) return null;
+            UnityEngine.Object gunObject = gun as UnityEngine.Object;
+            if (gunObject == null) return null;
             // Refresh only an eligible source, before looking up a tenure or its switch state.
             origin = CaptureAuthoredAudioOrigin();
             if (origin.plugin == null) return null;
             AuthoredAudioGunTenure current;
-            if (authoredAudioGunTenures.TryGetValue(slot, out current)
-                && object.ReferenceEquals(current.gun, gun) && object.ReferenceEquals(current.player, owner)
+            if (authoredAudioGunTenures.TryGetValue(gunObject, out current)
+                && current.slot == slot && object.ReferenceEquals(current.gun, gun)
+                && object.ReferenceEquals(current.player, owner)
                 && current.gunId == (ushort)gunId) return current;
             long token = ++authoredAudioGunTenureCounter;
             current = new AuthoredAudioGunTenure {
                 slot = slot, gunId = (ushort)gunId, token = token,
                 player = owner as UnityEngine.Object, gun = gun as UnityEngine.Object,
                 guid = "s" + slot.ToString() + ":g" + gunId.ToString() + ":t" + token.ToString() };
-            authoredAudioGunTenures[slot] = current;
+            authoredAudioGunTenures[gunObject] = current;
             return current;
         }
 
@@ -722,8 +725,8 @@ namespace EtgMultiplayer
         {
             if (source.gun == null || source.player == null) return false;
             AuthoredAudioGunTenure tenure;
-            if (!authoredAudioGunTenures.TryGetValue(source.slot, out tenure)) return false;
-            return tenure.token == source.tenureToken && tenure.gunId == source.gunId
+            if (!authoredAudioGunTenures.TryGetValue(source.gun, out tenure)) return false;
+            return tenure.slot == source.slot && tenure.token == source.tenureToken && tenure.gunId == source.gunId
                 && object.ReferenceEquals(tenure.gun, source.gun)
                 && object.ReferenceEquals(tenure.player, source.player);
         }
@@ -735,19 +738,19 @@ namespace EtgMultiplayer
         {
             if (authoredAudioGunTenures.Count == 0 || authoredAudioGunOwnerProperty == null) return;
             object primary = AuthoredAudioPrimaryPlayer();
-            List<int> expired = null;
-            foreach (KeyValuePair<int, AuthoredAudioGunTenure> pair in authoredAudioGunTenures)
+            List<UnityEngine.Object> expired = null;
+            foreach (KeyValuePair<UnityEngine.Object, AuthoredAudioGunTenure> pair in authoredAudioGunTenures)
             {
                 object owner = null;
                 try { owner = authoredAudioGunOwnerProperty.GetValue(pair.Value.gun, null); }
                 catch (Exception) { owner = null; }
                 if (primary != null && owner != null && object.ReferenceEquals(owner, primary)
                     && object.ReferenceEquals(owner, pair.Value.player)) continue;
-                if (expired == null) expired = new List<int>();
+                if (expired == null) expired = new List<UnityEngine.Object>();
                 expired.Add(pair.Key);
             }
             if (expired == null) return;
-            foreach (int slot in expired) authoredAudioGunTenures.Remove(slot);
+            foreach (UnityEngine.Object gun in expired) authoredAudioGunTenures.Remove(gun);
             if (authoredAudioDuckLowerTenure != null
                 && !authoredAudioGunTenures.ContainsValue(authoredAudioDuckLowerTenure))
                 authoredAudioDuckLowerTenure = null;

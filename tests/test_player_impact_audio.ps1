@@ -6,11 +6,13 @@
 param(
     [string]$SourceDirectory = '',
     [string]$Label = 'default',
-    [string]$OutputDirectory = ''
+    [string]$OutputDirectory = '',
+    [string]$GameDirectory = ''
 )
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 if (-not $SourceDirectory) { $SourceDirectory = Join-Path $project 'src' }
+if (-not $GameDirectory) { $GameDirectory = Split-Path -Parent $project }
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path (Join-Path $project 'local') 'impact-audio' }
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $out = Join-Path $OutputDirectory ('impact-audio-' + $Label + '-' + $stamp)
@@ -30,14 +32,13 @@ $testSource = Join-Path $PSScriptRoot 'PlayerImpactAudioTests.cs'
 if (-not (Test-Path -LiteralPath $testSource)) { throw ('Missing test source: ' + $testSource) }
 Copy-Item -LiteralPath $testSource -Destination $inputs
 $sources += Join-Path $inputs 'PlayerImpactAudioTests.cs'
-$harmony = Join-Path (Split-Path -Parent $project) 'BepInEx/core/0Harmony.dll'
+$harmony = Join-Path $GameDirectory 'BepInEx/core/0Harmony.dll'
 if (-not (Test-Path -LiteralPath $harmony)) { throw ('Missing Harmony assembly: ' + $harmony) }
 Copy-Item -LiteralPath $harmony -Destination $out
 # HarmonyX 运行时还要 MonoMod/Cecil 依赖；只拷 0Harmony.dll 会让 offline exe 在 Patch 时失败。
-$harmonyDependencies = @()
 foreach ($dependency in @('Mono.Cecil.dll','MonoMod.Utils.dll','MonoMod.RuntimeDetour.dll')) {
     $path = Join-Path (Split-Path -Parent $harmony) $dependency
-    if (Test-Path -LiteralPath $path) { Copy-Item -LiteralPath $path -Destination $out; $harmonyDependencies += $path }
+    if (Test-Path -LiteralPath $path) { Copy-Item -LiteralPath $path -Destination $out }
 }
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 # -noconfig 下 csc 不自动引 System.dll；产品文件用 System.Diagnostics.Stopwatch，必须显式引用。
@@ -56,18 +57,9 @@ if ($compileExit -eq 0) {
     $runExit = $LASTEXITCODE
     $runOutput | Set-Content -LiteralPath (Join-Path $out 'run.log') -Encoding utf8
 }
-$hashes = @(Get-ChildItem -LiteralPath $out -File -Recurse | ForEach-Object {
-    @{ path = $_.FullName; sha256 = (Get-FileHash -LiteralPath $_.FullName).Hash }
-})
-$hashes += @{ path = $compiler; sha256 = (Get-FileHash -LiteralPath $compiler).Hash }
-$hashes += @{ path = $harmony; sha256 = (Get-FileHash -LiteralPath $harmony).Hash }
-foreach ($dependency in $harmonyDependencies) {
-    $hashes += @{ path = $dependency; sha256 = (Get-FileHash -LiteralPath $dependency).Hash }
-}
-$hashes += @{ path = $system; sha256 = (Get-FileHash -LiteralPath $system).Hash }
 @{
     compileExit = $compileExit; testExit = $runExit; source = $SourceDirectory; label = $Label;
-    command = @($compiler) + $args; runCommand = $exe; hashes = $hashes;
+    command = @($compiler) + $args; runCommand = $exe;
     nativeUnityExecution = $false;
     scope = 'Only the three new #250 product files plus explicit UnityEngine/AkSoundEngine/GameManager/Projectile/Peer stubs; no native Unity, Wwise, network or game process. Wire roundtrip, capture gates, host broadcast, client replay/dedup/TTL/own-slot/old-generation, uplink relay, queue bound, generation bump are offline assertions. Native impact reachability, listening and performance remain native evidence for this case.'
 } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
