@@ -16,6 +16,7 @@ namespace UnityEngine
             return leftNull || rightNull ? leftNull == rightNull : ReferenceEquals(left, right);
         }
         public static bool operator !=(Object left, Object right) { return !(left == right); }
+        public static implicit operator bool(Object value) { return value != null; }
         public override bool Equals(object value) { return ReferenceEquals(this, value); }
         public override int GetHashCode() { return base.GetHashCode(); }
         public static void Destroy(Object value)
@@ -33,8 +34,12 @@ namespace UnityEngine
         public string name;
         public Transform transform;
         public tk2dBaseSprite sprite;
+        public PlayerOrbital orbital;
+        public BehaviorSpeculator speculator;
+        public AIActor actor;
         public GameObject() { transform = new Transform { owner = this }; }
-        public T GetComponent<T>() where T : class { return sprite as T; }
+        public T GetComponent<T>() where T : class
+        { return sprite as T ?? orbital as T ?? speculator as T ?? actor as T; }
         public T[] GetComponentsInChildren<T>(bool includeInactive) where T : class
         {
             var result = new List<T>();
@@ -73,6 +78,7 @@ namespace UnityEngine
     public struct Quaternion
     {
         public float z;
+        public static Quaternion identity { get { return new Quaternion(); } }
         public static Quaternion Euler(float x, float y, float z) { return new Quaternion { z = z }; }
     }
     public struct Vector3
@@ -112,6 +118,7 @@ namespace UnityEngine
         public static float Cos(float value) { return (float)Math.Cos(value); }
         public static float Atan2(float vertical, float horizontal) { return (float)Math.Atan2(vertical, horizontal); }
         public static float Round(float value) { return (float)Math.Round(value); }
+        public static int RoundToInt(float value) { return (int)Math.Round(value); }
         public static float Lerp(float left, float right, float amount) { return left + (right - left) * Clamp(amount, 0f, 1f); }
     }
     public static class Time { public static float unscaledTime = 10f, time; }
@@ -122,6 +129,7 @@ public class tk2dBaseSprite
     public bool FlipX, FlipY;
     public int spriteId, depthCalls;
     public float HeightOffGround;
+    public float depthShift;
     public Transform transform;
     public Vector2 centerOffset;
     public Vector2 WorldCenter { get { return (Vector2)transform.position + centerOffset; } }
@@ -129,15 +137,20 @@ public class tk2dBaseSprite
     public tk2dSpriteCollectionData Collection;
     public readonly List<tk2dBaseSprite> attachments = new List<tk2dBaseSprite>();
     public void SetSprite(tk2dSpriteCollectionData collection, int sprite) { Collection = collection; spriteId = sprite; }
-    public void UpdateZDepth() { depthCalls++; }
+    public void UpdateZDepth()
+    {
+        depthCalls++;
+        if (depthShift != 0f) transform.position += new Vector3(0f, 0f, depthShift);
+    }
     public void AttachRenderer(tk2dBaseSprite sprite) { attachments.Add(sprite); }
 }
 public class tk2dSpriteCollectionData { public object[] spriteDefinitions = new object[16]; }
 public class tk2dSpriteAnimationFrame { public tk2dSpriteCollectionData spriteCollection; public int spriteId; }
 public class tk2dSpriteAnimationClip
 {
-    public enum WrapMode { Loop, Once, Single, RandomFrame, PingPong }
+    public enum WrapMode { Loop, Once, Single, RandomFrame, PingPong, LoopSection }
     public string name;
+    public int loopStart;
     public float fps = 10f;
     public WrapMode wrapMode;
     public tk2dSpriteAnimationFrame[] frames;
@@ -149,7 +162,43 @@ public class tk2dSpriteAnimator
     public tk2dSpriteAnimationClip CurrentClip;
     public int CurrentFrame;
 }
-public class SpeculativeRigidbody { public Vector2 Velocity; }
+public class PixelCollider
+{
+    public Vector2 Position;
+    public int Width, Height, ManualOffsetX, ManualOffsetY, ManualWidth, ManualHeight;
+    public int regenerateCalls;
+    public void Regenerate(Transform transform, bool allowRotation, bool allowScale)
+    {
+        if (allowRotation || allowScale) throw new NotSupportedException("Rotating/scaling collider geometry is outside this fixture");
+        Position = new Vector2(Mathf.Round(transform.position.x * 16f) + ManualOffsetX,
+            Mathf.Round(transform.position.y * 16f) + ManualOffsetY);
+        Width = ManualWidth;
+        Height = ManualHeight;
+        regenerateCalls++;
+    }
+}
+public class SpeculativeRigidbody
+{
+    public Vector2 Velocity;
+    public PixelCollider PrimaryPixelCollider;
+    public Transform transform = new Transform();
+    public bool UpdateCollidersOnRotation, UpdateCollidersOnScale;
+    public Vector2 UnitCenter
+    {
+        get
+        {
+            PixelCollider collider = PrimaryPixelCollider;
+            return new Vector2((collider.Position.x + collider.Width / 2f) / 16f,
+                (collider.Position.y + collider.Height / 2f) / 16f);
+        }
+    }
+    public void ForceRegenerate() { throw new InvalidOperationException("Body regeneration would register and update physics"); }
+}
+public class CompanionFollowPlayerBehavior
+{
+    public float IdealRadius, CatchUpRadius, CatchUpSpeed, CatchUpMaxSpeed, CatchUpAccelTime;
+}
+public class BehaviorSpeculator { public List<object> MovementBehaviors; }
 public class CompanionController : UnityEngine.Object
 {
     private GameObject m_luteOverheadVfx;
@@ -161,13 +210,31 @@ public class AIActor : UnityEngine.Object
     public tk2dSpriteAnimator spriteAnimator;
     public SpeculativeRigidbody specRigidbody;
     public CompanionController companion;
+    public float MovementSpeed;
     public T GetComponent<T>() where T : class { return companion as T; }
 }
 public class PlayerOrbital : UnityEngine.Object
 {
+    public enum SpecialOrbitalIdentifier { NONE, BABY_DRAGUN }
+    private GameObject m_luteOverheadVfx;
+    public void Bind(GameObject effect) { m_luteOverheadVfx = effect; }
     public tk2dBaseSprite sprite;
     public tk2dSpriteAnimator spriteAnimator;
     public Transform transform = new Transform();
+    public SpeculativeRigidbody specRigidbody;
+    public UnityEngine.Object shootProjectile;
+    public float orbitRadius, orbitDegreesPerSecond, perfectOrbitalFactor, SinWavelength, SinAmplitude;
+    public bool shouldRotate;
+    public SpecialOrbitalIdentifier SpecialID;
+}
+public static class CompanionVectorExtensions
+{
+    public static Vector3 ToVector3ZisY(this Vector2 value) { return new Vector3(value.x, value.y, value.y); }
+    public static Vector3 Quantize(this Vector3 value, float step)
+    {
+        return new Vector3((float)Math.Round(value.x / step) * step,
+            (float)Math.Round(value.y / step) * step, (float)Math.Round(value.z / step) * step);
+    }
 }
 public class PlayerController { public Vector2 CenterPosition; }
 public class GameManager
@@ -363,7 +430,10 @@ namespace EtgMultiplayer
             {
                 local.target = new PlayerOrbital { sprite = new tk2dBaseSprite(), spriteAnimator = actor.spriteAnimator };
                 plugin.ReadLocalCompanionState(local, kind);
-                Check((local.flags & 32) == 0, "orbital never reads companion buff kind=" + kind);
+                Check((local.flags & 32) == 0, "orbital without actual native effect has no buff kind=" + kind);
+                ((PlayerOrbital)local.target).Bind(new GameObject());
+                plugin.ReadLocalCompanionState(local, kind);
+                Check((local.flags & 32) != 0, "orbital actual native effect sets buff kind=" + kind);
             }
 
             foreach (byte kind in new[] { CompanionKindActor, CompanionKindOrbital, CompanionKindOrbitalUpgrade, CompanionKindHover })
@@ -379,7 +449,7 @@ namespace EtgMultiplayer
                 byte flags, parsedKind;
                 bool valid = CompanionsWire.TryReadRecord(record, 0, out key, out flags, out parsedKind, out clip,
                     out frame, out angle, out offset, out length, out next);
-                Check(valid == (kind == CompanionKindActor), "only actor admits buff flag kind=" + kind);
+                Check(valid == (kind != CompanionKindHover), "actor and orbital admit buff while hover rejects kind=" + kind);
                 record[4] = CompanionsWire.FlagDefinition;
                 Check(CompanionsWire.TryReadRecord(record, 0, out key, out flags, out parsedKind, out clip,
                     out frame, out angle, out offset, out length, out next), "all legacy-kind records remain legal kind=" + kind);

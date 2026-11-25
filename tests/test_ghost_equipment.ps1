@@ -77,6 +77,9 @@ try {
         if ($found.Count -ne 1) { throw "Expected one companion field: $name" }
         $pieces.Add($found[0].Value)
     }
+    $orbitalField = [regex]::Matches($companion, '(?ms)^        private static readonly FieldInfo companionOrbitalLuteVfxField\s*=.*?;')
+    if ($orbitalField.Count -gt 1) { throw 'Orbital lute field extraction mismatch' }
+    if ($orbitalField.Count -eq 1) { $pieces.Add($orbitalField[0].Value) }
     $protocol = Read-Product 'EtgMultiplayerProtocol.cs'
     $revision = [regex]::Match($protocol, 'public const byte Revision = (\d+);').Groups[1].Value
     $pieces.Add('private const byte ProtocolRevision = ' + $revision + ';')
@@ -100,6 +103,7 @@ try {
     Write-Generated 'GhostEquipmentHooks.cs' $hooks
 
     $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CompanionLuteBuffTests.cs'))
+    $fixture = $fixture.Replace('public static implicit operator bool(Object value) { return value != null; }', '')
     $fixture = $fixture.Replace('public class Object', 'public partial class Object').Replace(
         'public class PlayerController', 'public partial class PlayerController').Replace(
         'public class AIActor', 'public partial class AIActor').Replace(

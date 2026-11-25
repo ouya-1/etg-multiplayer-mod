@@ -40,6 +40,30 @@ def fixture():
 
 
 class PlayStutterTests(unittest.TestCase):
+    def test_floor_elapsed_uses_source_time_across_midnight_and_wall_clock_changes(self):
+        for begin_stamp, end_stamp, duration in (
+            ("23:59:59.000", "00:00:05.000", 6.0),
+            ("12:00:06.000", "11:59:12.000", 6.0),
+            ("12:00:06.000", "12:00:12.000", 172806.0),
+        ):
+            with self.subTest(begin=begin_stamp, end=end_stamp, duration=duration):
+                lines = fixture()
+                lines[6] = lines[6].replace("12:00:06.000", begin_stamp)
+                lines[14] = lines[14].replace("12:00:12.000", end_stamp).replace("t=12 ", f"t={6 + duration} ")
+                result = ANALYSIS.summarize(ANALYSIS.parse_log(lines))
+                self.assertEqual(result["floor_interiors"][0]["elapsed_seconds"], duration)
+                self.assertEqual(result["interior_counts"]["elapsed_seconds"], duration)
+                self.assertEqual(result["interior_counts"]["frames"], 5300)
+
+    def test_orphan_ready_in_excerpt_does_not_create_floor_or_lose_following_run(self):
+        excerpt = fixture()[3:]
+        result = ANALYSIS.summarize(ANALYSIS.parse_log(excerpt))
+        self.assertEqual(result["floor_interiors"], [])
+        self.assertEqual(result["interior_counts"]["frames"], 0)
+        result = ANALYSIS.summarize(ANALYSIS.parse_log(excerpt + fixture()))
+        self.assertEqual(len(result["floor_interiors"]), 1)
+        self.assertEqual(result["interior_counts"]["frames"], 5300)
+
     def test_cumulative_differences_not_overlapping_ring_counts(self):
         result = ANALYSIS.summarize(ANALYSIS.parse_log(fixture()))
         self.assertEqual(result["interior_counts"]["frames"], 5300)

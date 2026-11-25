@@ -148,6 +148,8 @@ namespace EtgMultiplayer
             typeof(HoveringGunController).GetField("m_targetGun", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly FieldInfo companionLuteVfxField =
             typeof(CompanionController).GetField("m_luteOverheadVfx", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly FieldInfo companionOrbitalLuteVfxField =
+            typeof(PlayerOrbital).GetField("m_luteOverheadVfx", BindingFlags.Instance | BindingFlags.NonPublic);
 
         // 只有**有来源物品**的 orbital 才谈得上 kind=2/3 之分（升级形态读的是
         // `PlayerOrbitalItem.m_synergyUpgradeActive`，`decompiled/PlayerOrbitalItem.cs:34`）。
@@ -460,6 +462,7 @@ namespace EtgMultiplayer
             public bool flip;
             public bool luteBuff;
             public GameObject luteVfx;
+            public Vector2 orbitalCenterOffset;
             public bool visible = true;
             public float lastStateAt;
             public float catchUpTime;
@@ -791,6 +794,7 @@ namespace EtgMultiplayer
                 {
                     sprite = orbital.sprite;
                     animator = orbital.spriteAnimator;
+                    luteBuff = companionOrbitalLuteVfxField.GetValue(orbital) as GameObject != null;
                 }
             }
             if (animator != null && animator.Library != null && animator.Library.clips != null
@@ -2039,6 +2043,13 @@ namespace EtgMultiplayer
             PlayerOrbital orbital = go.GetComponent<PlayerOrbital>();
             if (orbital != null)
             {
+                if (orbital.shootProjectile != null && orbital.specRigidbody != null)
+                {
+                    SpeculativeRigidbody body = orbital.specRigidbody;
+                    body.PrimaryPixelCollider.Regenerate(body.transform,
+                        body.UpdateCollidersOnRotation, body.UpdateCollidersOnScale);
+                    proxy.orbitalCenterOffset = body.UnitCenter - (Vector2)go.transform.position;
+                }
                 if (orbital.orbitRadius > 0f) proxy.orbitRadius = orbital.orbitRadius;
                 if (orbital.orbitDegreesPerSecond > 0f) proxy.orbitSpeed = orbital.orbitDegreesPerSecond;
                 proxy.shouldRotate = orbital.shouldRotate;
@@ -2202,7 +2213,8 @@ namespace EtgMultiplayer
         private void DriveCompanionProxy(CompanionProxy proxy, Vector2 center, float dt)
         {
             if (proxy.go == null) return;
-            if (IsCompanionOrbital(proxy.kind)) DriveCompanionOrbital(proxy, center, dt);
+            bool orbital = IsCompanionOrbital(proxy.kind);
+            if (orbital) DriveCompanionOrbital(proxy, center, dt);
             else DriveCompanionFollower(proxy, center, dt);
             AdvanceCompanionFrame(proxy, dt);
             ApplyCompanionFrame(proxy);
@@ -2214,12 +2226,21 @@ namespace EtgMultiplayer
                     GameObject effect = (GameObject)ResourceCache.Acquire("Global VFX/VFX_Buff_Status");
                     proxy.luteVfx = SpawnManager.SpawnVFX(effect);
                     tk2dBaseSprite buffSprite = proxy.luteVfx.GetComponent<tk2dBaseSprite>();
-                    Vector2 centerPosition = proxy.sprite.WorldCenter;
-                    buffSprite.transform.position = new Vector3(centerPosition.x, centerPosition.y + 1.25f, 0f);
+                    if (!orbital)
+                    {
+                        Vector2 centerPosition = proxy.sprite.WorldCenter;
+                        buffSprite.transform.position = new Vector3(centerPosition.x, centerPosition.y + 1.25f, 0f);
+                    }
                     proxy.luteVfx.transform.parent = proxy.go.transform;
-                    buffSprite.HeightOffGround = 0.2f;
+                    if (!orbital)
+                    {
+                        buffSprite.HeightOffGround = 0.2f;
+                    }
                     buffSprite.renderer.enabled = proxy.visible;
-                    proxy.sprite.AttachRenderer(buffSprite);
+                    if (!orbital)
+                    {
+                        proxy.sprite.AttachRenderer(buffSprite);
+                    }
                 }
                 else if (!proxy.luteBuff && proxy.luteVfx != null)
                 {
@@ -2227,6 +2248,13 @@ namespace EtgMultiplayer
                     proxy.luteVfx = null;
                 }
                 proxy.sprite.UpdateZDepth();
+                if (orbital && proxy.luteVfx != null)
+                {
+                    Vector2 unitCenter = proxy.pos + proxy.orbitalCenterOffset;
+                    proxy.luteVfx.transform.position = unitCenter.ToVector3ZisY().Quantize(CompanionOrbitQuantum)
+                        + new Vector3(0f, 1f, 0f);
+                    proxy.luteVfx.transform.rotation = Quaternion.identity;
+                }
             }
         }
 
@@ -2349,6 +2377,13 @@ namespace EtgMultiplayer
                 proxy.frame = cycle <= span ? cycle : span * 2 - cycle;
                 return;
             }
+            if (mode == tk2dSpriteAnimationClip.WrapMode.LoopSection
+                && proxy.frame + advance >= proxy.clip.loopStart)
+            {
+                proxy.frame = proxy.clip.loopStart
+                    + (proxy.frame + advance - proxy.clip.loopStart) % (frames - proxy.clip.loopStart);
+                return;
+            }
             proxy.frame = (proxy.frame + advance) % frames;
         }
 
@@ -2359,6 +2394,11 @@ namespace EtgMultiplayer
             if (clip == null || clip.frames == null) return distance;
             int frames = clip.frames.Length;
             tk2dSpriteAnimationClip.WrapMode mode = clip.wrapMode;
+            if (mode == tk2dSpriteAnimationClip.WrapMode.LoopSection)
+            {
+                if (a < clip.loopStart || b < clip.loopStart) return distance;
+                frames -= clip.loopStart;
+            }
             bool loops = mode != tk2dSpriteAnimationClip.WrapMode.Once
                 && mode != tk2dSpriteAnimationClip.WrapMode.Single
                 && mode != tk2dSpriteAnimationClip.WrapMode.PingPong

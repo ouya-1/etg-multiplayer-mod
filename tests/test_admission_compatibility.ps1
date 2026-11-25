@@ -83,7 +83,10 @@ try{
     [IO.File]::WriteAllText((Join-Path $output 'test.log'),($lines -join "`n"))
     $rows=@($lines|ForEach-Object{if($_.ToString() -cmatch '^CHECK\|([^|]+)\|(PASS|FAIL)$'){[pscustomobject]@{name=$Matches[1];status=$Matches[2]}}})
     $result.checks=$rows.Count;$result.failures=@($rows|Where-Object{$_.status -ceq 'FAIL'}|ForEach-Object{$_.name})
-    $wanted=if($NegativeControl -eq 'none'){@()}elseif($NegativeControl -eq 'hello-compatibility'){@('foreign compatibility refused 0','foreign compatibility refused 255','foreign compatibility refused 257')}else{@('assignment foreign compatibility 0','assignment foreign compatibility 255','assignment foreign compatibility 257')}
+    $protocolTree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerProtocol.cs')))
+    $compatibility=[int](@($protocolTree.GetRoot().DescendantNodes()|Where-Object{ $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax] -and $_.Identifier.ValueText -ceq 'CompatibilityRevision' })[0].Initializer.Value.ToString())
+    $foreignVersions=@(0,($compatibility-1),($compatibility+1))
+    $wanted=if($NegativeControl -eq 'none'){@()}elseif($NegativeControl -eq 'hello-compatibility'){@($foreignVersions|ForEach-Object{"foreign compatibility refused $_"})}else{@($foreignVersions|ForEach-Object{"assignment foreign compatibility $_"})}
     $expectedExit=if($wanted.Count){1}else{0}
     $summary='SUMMARY checks=30 failures='+$wanted.Count+' native=false'
     $ok=$rows.Count -eq 30 -and @($rows.name|Select-Object -Unique).Count -eq 30 -and $result.testExit -eq $expectedExit -and ($result.failures -join "`n") -ceq ($wanted -join "`n") -and @($lines|Where-Object{$_.ToString() -ceq $summary}).Count -eq 1

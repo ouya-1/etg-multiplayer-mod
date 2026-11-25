@@ -67,6 +67,9 @@ try {
     $field = [regex]::Matches($source, '(?ms)^        private static readonly FieldInfo companionLuteVfxField\s*=.*?;')
     if ($field.Count -gt 1 -or ($field.Count -eq 0 -and -not $BaselineRevision)) { throw 'Lute field extraction mismatch' }
     if ($field.Count -eq 1) { $pieces.Add($field[0].Value) }
+    $orbitalField = [regex]::Matches($source, '(?ms)^        private static readonly FieldInfo companionOrbitalLuteVfxField\s*=.*?;')
+    if ($orbitalField.Count -gt 1) { throw 'Orbital lute field extraction mismatch' }
+    if ($orbitalField.Count -eq 1) { $pieces.Add($orbitalField[0].Value) }
     $revision = [regex]::Matches($sources['EtgMultiplayerProtocol.cs'], '(?m)^        public const byte Revision = (\d+);')
     if ($revision.Count -ne 1) { throw 'Protocol revision extraction mismatch' }
     $pieces.Add('private const byte ProtocolRevision = ' + $revision[0].Groups[1].Value + ';')

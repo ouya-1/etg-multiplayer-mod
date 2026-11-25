@@ -2485,7 +2485,13 @@ namespace EtgMultiplayer
                         Gun gun = player.inventory.AllGuns[j];
                         if (gun == null || gun.PickupObjectId <= 0) continue;
                         SettlementIcon icon = ResolveRuntimeGunIcon(gun);
-                        if (icon != null) settlementRuntimeWeaponIcons[gun.PickupObjectId] = icon;
+                        if (icon != null)
+                        {
+                            SettlementIcon previous;
+                            if (settlementRuntimeWeaponIcons.TryGetValue(gun.PickupObjectId, out previous))
+                                DestroySettlementTexture(previous);
+                            settlementRuntimeWeaponIcons[gun.PickupObjectId] = icon;
+                        }
                     }
                 }
                 // 远端没有 PlayerController，但其 weapon footer/descriptor 已经携带了实际图集和
@@ -2507,7 +2513,13 @@ namespace EtgMultiplayer
                     if (remoteSpriteId < 0 || remoteSpriteId >= resource.collection.spriteDefinitions.Length)
                         remoteSpriteId = descriptor != null ? descriptor.baseSpriteId : resource.spriteId;
                     SettlementIcon icon = ResolveCollectionIcon(resource.collection, remoteSpriteId);
-                    if (icon != null) settlementRuntimeWeaponIcons[peer.remoteGunId] = icon;
+                    if (icon != null)
+                    {
+                        SettlementIcon previous;
+                        if (settlementRuntimeWeaponIcons.TryGetValue(peer.remoteGunId, out previous))
+                            DestroySettlementTexture(previous);
+                        settlementRuntimeWeaponIcons[peer.remoteGunId] = icon;
+                    }
                 }
                 LogBoth("Settlement runtime weapon icons captured: "
                     + settlementRuntimeWeaponIcons.Count);

@@ -126,7 +126,7 @@ namespace EtgMultiplayer
             // M1：先读 kind 再按 kind 选允许掩码。kind=1..3 仍拒 bit4；
             // 只有 kind=4 接受 FlagHoverYFlip，且写端只在 kind=4 上置它。
             byte allowedFlags = kind == KindHover ? FlagKnownHover
-                : kind == KindActor ? (byte)(FlagKnown | FlagLuteBuff) : FlagKnown;
+                : (byte)(FlagKnown | FlagLuteBuff);
             if ((flags & ~allowedFlags) != 0) return false;
             if (defLength > data.Length - at - RecordHeaderSize) return false;
             bool hasDefinition = (flags & FlagDefinition) != 0;
