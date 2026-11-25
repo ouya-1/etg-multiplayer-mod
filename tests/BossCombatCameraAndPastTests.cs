@@ -408,8 +408,20 @@ namespace EtgMultiplayer
             TestPilotPastShipRotationAndRogueBeamOverlap();
             TestMeduziStoneWaveAngleAndRadius();
             TestMimicBeamDamagingFlagRoundTrip();
+            TestDemonWallCrushOverlap();
             Console.WriteLine("BOSS_CAMERA_AND_PAST checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
+        }
+
+        private static void TestDemonWallCrushOverlap()
+        {
+            // Wall occupies x=[10, 26], wall bottom edge at y=20.0
+            Check(ShouldDemonWallCrushHit(19.96f, 12f, 13f, 20f, 10f, 26f),
+                "DemonWall crush triggers when player top reaches wall bottom inside room span");
+            Check(!ShouldDemonWallCrushHit(18.5f, 12f, 13f, 20f, 10f, 26f),
+                "DemonWall crush misses when player is well below wall bottom");
+            Check(!ShouldDemonWallCrushHit(20.5f, 6f, 7f, 20f, 10f, 26f),
+                "DemonWall crush misses when player X interval is outside wall span");
         }
 
         private static void TestMimicBeamDamagingFlagRoundTrip()

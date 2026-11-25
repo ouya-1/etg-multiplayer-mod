@@ -1028,6 +1028,7 @@ namespace EtgMultiplayer
             // 顺序契约：#91 的镜头租约必须在入场分支**之前**结算。入场自己会取同一把锁
             // （`BeginClientBossIntro`），若租约的释放跑在它后面，就会把入场刚拿到的锁还回去。
             TickBossCameraLease(gm);
+            TickClientDemonWallPlay(gm);
             if (running != null)
             {
                 BeginClientBossIntro();
@@ -2211,6 +2212,7 @@ namespace EtgMultiplayer
             bossHostPitTilesBlocked = false;
             bossHostSpotlight = false;
             ClearClientDragunSpotlight();
+            ClearClientDemonWallPlay();
             hostBossPitTilesBlocked = false;
             hostBossPitTilesRoom = IntVector2.Zero;
         }

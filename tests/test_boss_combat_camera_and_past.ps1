@@ -72,6 +72,10 @@ Assert-Source $mimicWireText.Contains('Damaging = 16') 'MimicBeamWire defines Da
 Assert-Source $mimicBeamText.Contains('BossFinalRobotDeathController') 'MimicBeam captures BossFinalRobot 360 beam'
 Assert-Source $modText.Contains('TickClientEnemyBeamDamage') 'Mod ticks client enemy beam damage'
 Assert-Source $specialText.Contains('TickClientEnemyBeamDamage') 'SpecialBosses implements client enemy beam damage'
+Assert-Source $bossesText.Contains('TickClientDemonWallPlay') 'Bosses ticks client DemonWall bounds and crush'
+Assert-Source $bossesText.Contains('ClearClientDemonWallPlay') 'Bosses clears client DemonWall state'
+Assert-Source $specialText.Contains('ClientDemonWallMovementRestrictor') 'SpecialBosses implements client DemonWall movement restrictor'
+Assert-Source $specialText.Contains('ShouldDemonWallCrushHit') 'SpecialBosses implements ShouldDemonWallCrushHit'
 
 $pastMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerPastScene.cs') @(
     'PastSceneBulletRoomBClearedPostfix', 'PastSceneBulletGunonPitfallPrefix',
@@ -87,7 +91,7 @@ $pilotMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerPilotPast.cs') @(
     'RogueBeamMeshOverlapsLocalQuad', 'TriangleEdgesOverlapQuad', 'SegmentIntersectsQuad2D',
     'Cross2D', 'PointInTriangle2D', 'PointInConvexQuad2D', 'SegmentsIntersect2D', 'ComputeShipRotatePointZ'
 )
-$specialMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerSpecialBosses.cs') @('ShouldMeduziStoneWaveHit')
+$specialMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerSpecialBosses.cs') @('ShouldMeduziStoneWaveHit', 'ShouldDemonWallCrushHit')
 
 $extractedPath = Join-Path $run 'ExtractedMethods.cs'
 $extractedBody = @"
