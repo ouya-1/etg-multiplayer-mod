@@ -1908,6 +1908,7 @@ namespace EtgMultiplayer
             Vector3 root = cover.transform.position;
             cover.transform.position = new Vector3(root.x + delta.x, root.y + delta.y, root.z);
             cover.specRigidbody.Reinitialize();
+            OnTeleportedObstacleReinitialized(cover.specRigidbody);
             cover.specRigidbody.Velocity = Vector2.zero;
         }
 

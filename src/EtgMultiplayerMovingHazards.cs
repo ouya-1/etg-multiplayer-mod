@@ -280,6 +280,7 @@ namespace EtgMultiplayer
                     PathMoverIndexField.SetValue(mover, (int)rec.CurrentIndex);
                 mover.transform.position = new Vector3(outX, outY, curPos.z);
                 pathEntry.body.Reinitialize();
+                OnTeleportedObstacleReinitialized(pathEntry.body);
                 if (PathMoverToNextMethod != null) PathMoverToNextMethod.Invoke(mover, null);
             }
         }

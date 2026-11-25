@@ -1255,6 +1255,7 @@ namespace EtgMultiplayer
             if ((current - next).sqrMagnitude <= 0.0001f) return;
             cart.transform.position = new Vector3(next.x, next.y, cart.transform.position.z);
             cart.specRigidbody.Reinitialize();
+            OnTeleportedObstacleReinitialized(cart.specRigidbody);
         }
 
         // ------------------------------------------------------------------

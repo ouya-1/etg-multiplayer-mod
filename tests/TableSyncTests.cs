@@ -73,6 +73,7 @@ namespace TableTests
     public partial class Product
     {
         public static Product Instance;
+        static partial void OnTeleportedObstacleReinitialized(Body obstacle);
         private const int Magic = 123, TableFlipPacketSize = 32, EnvironmentTableSpawn = 1;
         private const byte MsgTableFlip = 0x7c, ProtocolRevision = 78;
         private const byte MaxPeers = 3;
