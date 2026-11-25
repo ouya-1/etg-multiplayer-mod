@@ -4,13 +4,66 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
-$project = Split-Path -Parent $PSScriptRoot
+$project = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
     $OutputDirectory = Join-Path $project ('build\boss-camera-past-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 }
-$run = [IO.Path]::GetFullPath($OutputDirectory)
-if (Test-Path -LiteralPath $run) { throw "OutputDirectory must be a fresh path: $run" }
+
+function Normalize-OutputPath([string]$Path) {
+    $full = [IO.Path]::GetFullPath($Path)
+    $root = [IO.Path]::GetPathRoot($full)
+    if ($full.Length -gt $root.Length) { $full = $full.TrimEnd('\', '/') }
+    return $full
+}
+
+function Assert-NoReparseAncestors([string]$Path) {
+    $current = [IO.Path]::GetFullPath($Path)
+    while (-not [string]::IsNullOrEmpty($current)) {
+        if (Test-Path -LiteralPath $current) {
+            $item = Get-Item -LiteralPath $current -Force
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Reparse point in output ancestry: $current"
+            }
+        }
+        $parent = [IO.Directory]::GetParent($current)
+        if ($null -eq $parent) { break }
+        $current = $parent.FullName
+    }
+}
+
+$run = Normalize-OutputPath $OutputDirectory
+$allowedRoots = @((Normalize-OutputPath (Join-Path $project 'build')))
+if (-not [string]::IsNullOrWhiteSpace($env:TEMP)) {
+    $allowedRoots += Normalize-OutputPath $env:TEMP
+}
+$withinAllowedRoot = $false
+foreach ($allowedRoot in $allowedRoots) {
+    $rootPrefix = $allowedRoot.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    if ($run.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        $withinAllowedRoot = $true
+        break
+    }
+}
+if (-not $withinAllowedRoot) { throw "OutputDirectory must be beneath TEMP or this worktree's build directory: $run" }
+if (Test-Path -LiteralPath $run) { throw "OutputDirectory must be fresh: $run" }
+Assert-NoReparseAncestors $run
+
+$runCreated = $false
+$runOwner = $null
+$resultOwner = $null
+$generatedFiles = [Collections.Generic.List[string]]::new()
+$generatedFileOwners = @{}
+$runStatus = 'INCOMPLETE'
+$runDetail = 'Runner did not complete.'
+$cleanupStatus = 'not-run'
+$checks = 0
+$failures = 0
+
+try {
 [void](New-Item -ItemType Directory -Path $run)
+$runCreated = $true
+Assert-NoReparseAncestors $run
+$runOwner = (Get-Acl -LiteralPath $run).Owner
 
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
@@ -40,6 +93,8 @@ $weaponsText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerWeapons.cs'
 $modText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerMod.cs'))
 $meduziText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerMeduziVisuals.cs'))
 $specialText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerSpecialBosses.cs'))
+$enemyBeamDamageMethod = Extract-Methods (Join-Path $src 'EtgMultiplayerSpecialBosses.cs') @('TickClientEnemyBeamDamage')
+$rogueBeamDamageMethod = Extract-Methods (Join-Path $src 'EtgMultiplayerPilotPast.cs') @('TickClientRogueBeamDamage')
 $mimicBeamText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerMimicBeam.cs'))
 $mimicWireText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerMimicBeamWire.cs'))
 $envText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerEnvironment.cs'))
@@ -77,6 +132,14 @@ Assert-Source $mimicWireText.Contains('Damaging = 16') 'MimicBeamWire defines Da
 Assert-Source $mimicBeamText.Contains('BossFinalRobotDeathController') 'MimicBeam captures BossFinalRobot 360 beam'
 Assert-Source $modText.Contains('TickClientEnemyBeamDamage') 'Mod ticks client enemy beam damage'
 Assert-Source $specialText.Contains('TickClientEnemyBeamDamage') 'SpecialBosses implements client enemy beam damage'
+Assert-Source $specialText.Contains('CanClientBeHitByBeam(player)') 'Enemy beam uses native player beam-hit eligibility'
+Assert-Source $pilotText.Contains('CanClientBeHitByBeam(player)') 'Pilot past beam uses native player beam-hit eligibility'
+Assert-Source $specialText.Contains('DamageCategory.BlackBullet') 'Client beam preserves native Jammed damage category'
+Assert-Source $specialText.Contains('hold.actor, sourceName') 'Rat beam damage retains its native attacker for Jammed damage category'
+Assert-Source $specialText.Contains('attacker, sourceName') 'Captured boss/enemy beam damage retains its native attacker'
+Assert-Source $pilotText.Contains('ApplyClientBeamDamage(player, hitbox, dir, "H.M. Absolution", null)') 'Rogue beam applies the shared normal damage rule'
+Assert-Source (-not $enemyBeamDamageMethod.Contains('player.IsDodgeRolling')) 'Enemy beam does not suppress the entire dodge-roll state'
+Assert-Source (-not $rogueBeamDamageMethod.Contains('player.IsDodgeRolling')) 'Rogue beam does not suppress the entire dodge-roll state'
 Assert-Source $bossesText.Contains('TickClientDemonWallPlay') 'Bosses ticks client DemonWall bounds and crush'
 Assert-Source $bossesText.Contains('ClearClientDemonWallPlay') 'Bosses clears client DemonWall state'
 Assert-Source $specialText.Contains('ClientDemonWallMovementRestrictor') 'SpecialBosses implements client DemonWall movement restrictor'
@@ -139,10 +202,14 @@ $pilotMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerPilotPast.cs') @(
     'RogueBeamMeshOverlapsLocalQuad', 'TriangleEdgesOverlapQuad', 'SegmentIntersectsQuad2D',
     'Cross2D', 'PointInTriangle2D', 'PointInConvexQuad2D', 'SegmentsIntersect2D', 'ComputeShipRotatePointZ'
 )
-$specialMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerSpecialBosses.cs') @('ShouldMeduziStoneWaveHit', 'ShouldDemonWallCrushHit', 'IsBossArenaMoveBlocked', 'IsWithinGunjurerCatchRadius')
+$specialMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerSpecialBosses.cs') @(
+    'ShouldMeduziStoneWaveHit', 'ShouldDemonWallCrushHit', 'IsBossArenaMoveBlocked',
+    'IsWithinGunjurerCatchRadius', 'CanClientBeHitByBeam', 'ClientBeamDamageCategory', 'ApplyClientBeamDamage'
+)
 $hazardMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerMovingHazards.cs') @('ComputeMovingHazardCorrection', 'ShouldCorrectSpinningTrapAngle')
 
 $extractedPath = Join-Path $run 'ExtractedMethods.cs'
+$generatedFiles.Add($extractedPath)
 $extractedBody = @"
 using System;
 using System.Collections.Generic;
@@ -168,29 +235,110 @@ $hazardMethods
 }
 "@
 [IO.File]::WriteAllText($extractedPath, $extractedBody, [Text.UTF8Encoding]::new($false))
+$generatedFileOwners[$extractedPath] = (Get-Acl -LiteralPath $extractedPath).Owner
 
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $framework = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $exe = Join-Path $run 'BossCombatCameraAndPastTests.exe'
+$generatedFiles.Add($exe)
 
-try {
-    & $compiler -nologo -noconfig -codepage:65001 -langversion:5 "-out:$exe" `
-        "-r:$framework\System.dll" "-r:$framework\System.Core.dll" `
-        (Join-Path $src 'EtgMultiplayerProtocol.cs') `
-        (Join-Path $src 'EtgMultiplayerReliableStream.cs') `
-        (Join-Path $src 'EtgMultiplayerPastSceneWire.cs') `
-        (Join-Path $src 'EtgMultiplayerMimicBeamWire.cs') `
-        (Join-Path $src 'EtgMultiplayerMovingHazardWire.cs') `
-        (Join-Path $src 'EtgMultiplayerTrapAndFuseRules.cs') `
-        $extractedPath `
-        (Join-Path $PSScriptRoot 'BossCombatCameraAndPastTests.cs')
-    if ($LASTEXITCODE -ne 0) { throw "Compilation failed: $run" }
-    $out = @(& $exe)
-    if ($LASTEXITCODE -ne 0) { throw "Tests failed ($LASTEXITCODE): $($out -join '; ')" }
-    Write-Output ($out -join "`n")
-    Write-Output "SOURCE_CONTRACTS checks=$checks failures=$failures"
-    if ($failures -ne 0) { throw "Source contract checks failed: $failures" }
+& $compiler -nologo -noconfig -codepage:65001 -langversion:5 "-out:$exe" `
+    "-r:$framework\System.dll" "-r:$framework\System.Core.dll" `
+    (Join-Path $src 'EtgMultiplayerProtocol.cs') `
+    (Join-Path $src 'EtgMultiplayerReliableStream.cs') `
+    (Join-Path $src 'EtgMultiplayerPastSceneWire.cs') `
+    (Join-Path $src 'EtgMultiplayerMimicBeamWire.cs') `
+    (Join-Path $src 'EtgMultiplayerMovingHazardWire.cs') `
+    (Join-Path $src 'EtgMultiplayerTrapAndFuseRules.cs') `
+    $extractedPath `
+    (Join-Path $PSScriptRoot 'BossCombatCameraAndPastTests.cs')
+$compileExit = $LASTEXITCODE
+if (Test-Path -LiteralPath $exe) { $generatedFileOwners[$exe] = (Get-Acl -LiteralPath $exe).Owner }
+if ($compileExit -ne 0) { throw "Compilation failed: $run" }
+$out = @(& $exe)
+$testExit = $LASTEXITCODE
+if ($testExit -ne 0) { throw "Tests failed ($testExit): $($out -join '; ')" }
+Write-Output ($out -join "`n")
+Write-Output "SOURCE_CONTRACTS checks=$checks failures=$failures"
+if ($failures -ne 0) { throw "Source contract checks failed: $failures" }
+$runStatus = 'PASS'
+$runDetail = "checks=$checks failures=$failures"
+} catch {
+    $runStatus = 'FAIL'
+    $runDetail = ($_.Exception.Message -replace '[\r\n]+', ' ')
+    if ($runDetail.Length -gt 300) { $runDetail = $runDetail.Substring(0, 300) }
+    throw
 } finally {
-    if (Test-Path -LiteralPath $run) { Remove-Item -LiteralPath $run -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($runCreated) {
+        $resultPath = Join-Path $run 'result.txt'
+        try {
+            Assert-NoReparseAncestors $run
+            $runItem = Get-Item -LiteralPath $run -Force
+            if (-not $runItem.PSIsContainer) { throw 'Output path is no longer a directory.' }
+            if ((Get-Acl -LiteralPath $run).Owner -ne $runOwner) { throw 'Output directory owner changed.' }
+            [IO.File]::WriteAllText($resultPath,
+                "status=$runStatus`ndetail=$runDetail`ncleanup=pending`n", [Text.UTF8Encoding]::new($false))
+            $resultOwner = (Get-Acl -LiteralPath $resultPath).Owner
+
+            $consumerProcesses = @(Get-CimInstance -ClassName Win32_Process `
+                -Filter "Name='BossCombatCameraAndPastTests.exe'")
+            foreach ($process in $consumerProcesses) {
+                if ([string]::IsNullOrWhiteSpace($process.ExecutablePath)) {
+                    throw "Cannot confirm executable path for process $($process.ProcessId)."
+                }
+                if ((Normalize-OutputPath $process.ExecutablePath).Equals($exe,
+                    [StringComparison]::OrdinalIgnoreCase)) {
+                    throw "Generated executable is still in use by process $($process.ProcessId)."
+                }
+            }
+
+            $filesToRemove = [Collections.Generic.List[string]]::new()
+            $runPrefix = $run.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+            foreach ($generatedFile in $generatedFiles) {
+                $fullPath = Normalize-OutputPath $generatedFile
+                if (-not $fullPath.StartsWith($runPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+                    throw "Generated file escaped the output directory: $fullPath"
+                }
+                if (-not (Test-Path -LiteralPath $fullPath)) { continue }
+                $file = Get-Item -LiteralPath $fullPath -Force
+                if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    throw "Generated path is not a regular file: $fullPath"
+                }
+                if (-not $generatedFileOwners.ContainsKey($fullPath) -or
+                    (Get-Acl -LiteralPath $fullPath).Owner -ne $generatedFileOwners[$fullPath]) {
+                    throw "Generated file owner is unknown or changed: $fullPath"
+                }
+                $filesToRemove.Add($fullPath)
+            }
+            Assert-NoReparseAncestors $run
+            if ((Get-Acl -LiteralPath $run).Owner -ne $runOwner) { throw 'Output directory owner changed before cleanup.' }
+            foreach ($generatedFile in $filesToRemove) {
+                Remove-Item -LiteralPath $generatedFile -Force
+            }
+            $cleanupStatus = "removed $($filesToRemove.Count) generated files; result.txt kept"
+
+            Assert-NoReparseAncestors $run
+            if ((Get-Acl -LiteralPath $run).Owner -ne $runOwner -or
+                (Get-Acl -LiteralPath $resultPath).Owner -ne $resultOwner) {
+                throw 'Output or result owner changed before recording cleanup.'
+            }
+            [IO.File]::WriteAllText($resultPath,
+                "status=$runStatus`ndetail=$runDetail`ncleanup=$cleanupStatus`n", [Text.UTF8Encoding]::new($false))
+        } catch {
+            $cleanupStatus = 'BLOCKED: ' + (($_.Exception.Message -replace '[\r\n]+', ' '))
+            if ($cleanupStatus.Length -gt 300) { $cleanupStatus = $cleanupStatus.Substring(0, 300) }
+            Write-Warning $cleanupStatus
+            if ((Test-Path -LiteralPath $resultPath) -and $null -ne $resultOwner) {
+                try {
+                    Assert-NoReparseAncestors $run
+                    if ((Get-Acl -LiteralPath $run).Owner -eq $runOwner -and
+                        (Get-Acl -LiteralPath $resultPath).Owner -eq $resultOwner) {
+                        [IO.File]::WriteAllText($resultPath,
+                            "status=$runStatus`ndetail=$runDetail`ncleanup=$cleanupStatus`n", [Text.UTF8Encoding]::new($false))
+                    }
+                } catch { Write-Warning 'Could not update result.txt; output was retained.' }
+            }
+        }
+    }
 }
 exit 0

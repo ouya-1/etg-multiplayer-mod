@@ -144,15 +144,36 @@ namespace EtgMultiplayer
             clientDragunSpotlightSprite = null;
         }
 
+        internal static bool CanClientBeHitByBeam(PlayerController player)
+        {
+            return player != null && player.healthHaver != null && player.healthHaver.IsAlive
+                && player.healthHaver.IsVulnerable && player.spriteAnimator != null
+                && !player.spriteAnimator.QueryInvulnerabilityFrame() && !player.IsEthereal;
+        }
+
+        internal static DamageCategory ClientBeamDamageCategory(AIActor attacker)
+        {
+            return attacker != null && attacker.IsBlackPhantom
+                ? DamageCategory.BlackBullet : DamageCategory.Normal;
+        }
+
+        internal static void ApplyClientBeamDamage(PlayerController player, PixelCollider hitbox,
+            Vector2 direction, string sourceName, AIActor attacker)
+        {
+            player.healthHaver.ApplyDamage(0.5f, direction, sourceName, CoreDamageTypes.None,
+                ClientBeamDamageCategory(attacker), false, hitbox, false);
+        }
+
         private bool TryDamageClientFromBeamMesh(PlayerController player, PixelCollider hitbox, Vector2 boxCenter,
-            Vector3 c0, Vector3 c1, Vector3 c2, Vector3 c3, Mesh mesh, Transform tf, string sourceName)
+            Vector3 c0, Vector3 c1, Vector3 c2, Vector3 c3, Mesh mesh, Transform tf,
+            AIActor attacker, string sourceName)
         {
             if (!BeamMeshOverlapsWorldBox(mesh, tf, c0, c1, c2, c3)) return false;
             Vector2 dir = boxCenter - new Vector2(tf.position.x, tf.position.y);
             if (dir.sqrMagnitude < 0.0001f) dir = Vector2.down;
             else dir.Normalize();
-            player.healthHaver.ApplyDamage(0.5f, dir, string.IsNullOrEmpty(sourceName) ? "Enemy Beam" : sourceName,
-                CoreDamageTypes.None, DamageCategory.Normal, false, hitbox, false);
+            ApplyClientBeamDamage(player, hitbox, dir,
+                string.IsNullOrEmpty(sourceName) ? "Enemy Beam" : sourceName, attacker);
             return true;
         }
 
@@ -162,8 +183,7 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.Instance;
             if (gm.IsLoadingLevel || gm.IsPaused) return;
             PlayerController player = gm.PrimaryPlayer;
-            if (player == null || player.IsDodgeRolling || IsNetworkGhost(player)
-                || player.healthHaver == null || !player.healthHaver.IsAlive || !player.healthHaver.IsVulnerable
+            if (!CanClientBeHitByBeam(player) || IsNetworkGhost(player)
                 || player.specRigidbody == null || player.specRigidbody.HitboxPixelCollider == null) return;
             if (mimicBeamViews.Count == 0 && enemyBeamHolds.Count == 0) return;
 
@@ -181,10 +201,10 @@ namespace EtgMultiplayer
                 MimicBeamView view = pair.Value;
                 if (view == null || !view.damaging || view.renderer == null || !view.renderer.enabled) continue;
                 EnemyState state;
-                string sourceName = enemyStates.TryGetValue(pair.Key, out state) && state.actor != null
-                    ? state.actor.GetActorName() : "Enemy Beam";
+                AIActor attacker = enemyStates.TryGetValue(pair.Key, out state) ? state.actor : null;
+                string sourceName = attacker != null ? attacker.GetActorName() : "Enemy Beam";
                 if (TryDamageClientFromBeamMesh(player, hitbox, boxCenter, c0, c1, c2, c3,
-                    view.mesh, view.transform, sourceName))
+                    view.mesh, view.transform, attacker, sourceName))
                     return;
             }
 
@@ -202,7 +222,7 @@ namespace EtgMultiplayer
                     MeshRenderer renderer = slot.beam.GetComponent<MeshRenderer>();
                     if (renderer == null || !renderer.enabled || filter == null) continue;
                     if (TryDamageClientFromBeamMesh(player, hitbox, boxCenter, c0, c1, c2, c3,
-                        filter.sharedMesh, filter.transform, sourceName))
+                        filter.sharedMesh, filter.transform, hold.actor, sourceName))
                         return;
                 }
             }
