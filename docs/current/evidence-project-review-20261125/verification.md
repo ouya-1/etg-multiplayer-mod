@@ -111,6 +111,48 @@ Vitals独核还发现留场客机槽位复用、完整空清单、退休克隆�
 
 桥 `etgm-audit4-bridge1604-build1` 的编译二进制/中间obj及stamp清理请求在CreateProcess前被自动策略 `blocked by policy` 拒绝，检查及删除正文均未执行，保留该目录，清理BLOCKED，不换方式重试。无新local输出、游戏/正式插件/存档配置/.codegraph改动。其它会话主工作区文件未触碰；本轮候选工作树作为PR审阅定位保留。未用WINDOW，N/T不适用，未运行游戏、真实Steam或Unity输入，不部署、不发行。
 
+## 第五轮（基线594ff144）
+
+主仓及四个实现工作树从594ff144继续；主控实现目录，独立执行者运行当前/旧源，独立静核反驳调用链。输出均为新TEMP，未调用旧hash/manifest编排。最终组合源码31913927已完整编译，定向及独核结束，PR1614待合。
+
+| 范围 | 实际入口与结果 | 边界 |
+|---|---|---|
+| #1611 | 候选 `tests/test_projectile_catalog_flow.ps1 -OutputDirectory <new>`：compile/test/runner均0，28/0；加 `-BaselineRevision 594ff144`：compile0、test/runner1，28/16 | 五拒发结果×首/中/末片和双peer游标检出；实际组装，传输/预算/游戏资源为桩，未执行自动请求到pending弹丸寿命全链 |
+| compat364 | 主仓 `tests/test_admission_compatibility.ps1 -SourceRoot <integration> -Out <new>`：compile/test/runner均0，30/0 | Hello与assignment拒363/365/0、同364接纳及legacy边界；实际成员切片，不是真实握手 |
+| #1612 | `test_minecart_session_prefix.ps1` 当前内存编译、Run/runner0，25/0；`-Revision 594ff144` Run/runner1，25/2 | 实际prefix/restate/bail/字典，游戏对象/轮动画为桩；无游戏或文件编译产物 |
+| #1612邻接 | `test_minecart_death.ps1 -SourceDirectory <world>/src -OutputDirectory <new>` outer0；当前34组774/0；固定历史03d04cbc为774/144、0unexpected | 固定旧红只证明原死亡回归，不是本票修前反例；生成compile目录清理完成 |
+| #1613 | `test_network_text_editing.ps1 -SourceDirectory <presentation>/src -OutputDirectory <new>` 当前compile/test/outer0，8670/0；`-SourceRevision 594ff144` compile0/test与outer1，8670/68 | 实际控件和快捷键，dfTextbox/input/clipboard为原生对照模型；不代Unity输入或字体 |
+| #1610 r2 | `test_host_shared_heal.ps1 -Out <new>` 当前41/0；`-SourceCommit 594ff144 -ExpectBaselineFailure`旧41/8，compile0/test1/outer0 | 旧outer0仅表示具名反例检出，8失败来自host发送/回执/重发；不覆盖随后orange扩展 |
+| #1610 r3 | 同runner当前71/0；`-SourceCommit 18353e37 -ExpectBaselineFailure`为71/16，`594ff144`为71/26；均compile0，旧test1/outer0 | 真实原生orange分支和治疗语句，Health/Stat/VFX/音频/传输为边界；上限归属、重复modifier、主客回执与重发覆盖，原生消费/冷却未验 |
+| #1610邻接修后 | `test_active_item_authority.ps1 -NoMutation -SourceDirectory <integration>/src -Label review5-1610-r4`：compile/run/outer0、345/0 | stable incarnation边界桩由条件宏补齐；原断言保留，其它profile/ACK/退休控制过；不代真实化身生命周期 |
+| #1613最终 | 同新runner对integration：8688/0；`-SourceRevision e48f5b95`首版8688/7、`594ff144`8688/75，compile均0、旧test/outer1 | 新清洗器与非空中部粘贴反例检出，旧原生文本等价控制保留；Shift+Insert仅合成KeyDown |
+
+目录输出：`etgm-review5-catalog-current-1cf51e6434764f5a947324cdde4acab8`、`etgm-review5-catalog-baseline-2d15b44f1ca740d8a71ac4e8d9b626b8`；兼容输出：`etgm-review5-admission-compat-f4bea4710cc44147b00e205f0bbbdca8`。三目录均只保compile/test日志与result，生成源码及EXE由各入口核路径/owner/重解析/活跃进程后清理。目录各1条、兼容4条CS0649均为夹具警告。
+
+治疗首轮 `test_host_shared_heal.ps1` 当前与 `-SourceCommit 594ff144 -ExpectBaselineFailure` 均外层exit1，`DescendantNodes`在string上不存在，未编译/未执行。根因是PowerShell大小写不敏感，参数`NativeRoot`与`$nativeRoot`局部混用。输出`etgm-review5-heal-current-658bd5a1afaf459db1cf9356f9ff4b48`及`etgm-review5-heal-baseline-2be38914ebe947a29a83969c5c861479`仅生成两份C#，无EXE/result。修正runner命名及边界依赖并加入finally清理后另开新输出；不把初轮外层失败当预期产品负控。
+
+本轮未用WINDOW，N/T不适用；未运行Unity/Steam/Wwise、不部署或发行。最终组合 `37bdb243` 从主仓现役构建入口独立编译：580源/63PNG/18引用，compiler/outer均0、0错49警、子进程EXITED/drained，输出 `etgm-review5-build-final-6c5c043eba104919944e38822028e89e`；候选与compile清理DELETED，无保留DLL。
+
+阶段全编译：integration `7615be3e`（#1611–1613和compat364，不含#1610），从主仓 `build_review_candidate.ps1 -SourceDirectory <integration>/src -OutputDirectory <new>`：580源/63PNG/18引用，0错49警、exit0，输出 `etgm-review5-build-ui-r1-bfdafd04a27648a088260b24baab4123`；候选/compile已清。证明自有textbox对真实游戏API可编译，不代Unity行为。最终治疗/橙子合齐后另跑。
+
+矿车prefix日志目录 `etgm-review5-minecart-prefix-current-4e9feec16ae74cf6843a27b910001e1e`、`etgm-review5-minecart-prefix-baseline-594ff144-9f3d88f44ea74dfa9d6c6c875a813fc4`；邻接 `etgm-review5-minecart-death-32718482e5454a2a81d806a8f283ced8`。UI目录 `etgm-network-text-review5-current-8954af47906140db85794110aaa21ecc`、`etgm-network-text-review5-baseline-faf94de8dec74c76a04f8b2bfa223d74`；治疗r2 `etgm-review5-heal-current-r2-7d409e1bd14947a9ae11ee97d54cac04`、`etgm-review5-heal-baseline-r2-885079b927494eaebd167fee3f0b783f`。各保轻量日志/result，相关入口已清生成物。
+
+橙子当前资源只读：`EtG_Data/StreamingAssets/Assets/brave_resources_001` 中 `Orange`（GO -1371179864623111791，组件7525611171651209492），id485/heal1000/both1/orange1/synergy0/revive0/tempBuff0。现有用户site UnityPy读取内存，未安装依赖或复制资源；主控独立读取同值。首次主控尝试路径少了Assets目录，只报缺路径，未读资源；纠正实际路径后成功，未当首轮已确认。
+
+治疗r3输出 `etgm-review5-heal-current-r3-9cc9f155a819445cb71ed54c8ebcd604`、`etgm-review5-heal-orange-r3-4cde4f2975d54d12b4ccb29d0fb45904`、`etgm-review5-heal-host-orange-r3-a3eca443636846aba06bfe3ebec8e014`，各26条夹具警告，生成C#/EXE已清。初轮两失败目录仅有的AuthorityBoundaries.cs/Product.cs经主控核TEMP绝对边界、祖先重解析、所有权和活跃进程/依赖后删除；失败事实保于本文，不伪称初轮通过，未绕保护拒绝。
+
+工具域独立执行（594ff144独立tools树）：`python -I -B -X utf8 -m unittest discover -s tests -p 'test_gitea*.py'` 21/0、exit0；`pwsh -NoProfile -File tests/test_build_review_candidate.ps1` 静态23项、exit0且compiler未调用。这两项只有执行者原会话输出，无持久原始报告，不冒称有证据文件。`test_release_packages.ps1 -CecilAssembly <game>/BepInEx/core/Mono.Cecil.dll -OutputDirectory <new>` 合成53/0、exit0，结果在 `etgm-review5-tools-checks-20261125-release/summary.json`及逐例result；未发布或验真实发行DLL。
+
+上述合成发行包清理经绝对目录/祖先及子项重解析/owner/活跃消费者/依赖核查后，删除命令被自动策略`blocked by policy`在启动前拒绝。`cleanup.json`记BLOCKED；生成zip、DLL与stamp仍保留，未换方法续删，不宣称全部清理完成。其它本轮现役入口已清生成物；工作树保作PR定位，主仓TEMP票面缓存为审阅输入，local/游戏/正式插件/存档配置/.codegraph未改。
+
+独立静核退回UI首版：合法剪贴板`64空格+31x+😀`被现役cleaner的96码元上限截半，粘在非空框中间时孤立高代理不在最终尾部；原空框用例未暴露。前述8670/0和完整编译均是真实阶段结果，不改写为最终覆盖；待补修后新轮。Shift+Insert用例只覆盖合成KeyDown，未证明原生实键到达，不把它写成实机支持。
+
+主动道具邻接首次 `test_active_item_authority.ps1 -NoMutation -SourceDirectory <integration>/src -Label review5-1610`：outer1、compile1、运行NOT RUN，CS0103缺EnsureLocalIncarnation。真实Identity已有方法，旧抽取闭包未列依赖；不是产品行为失败或负控通过。输出 `active-authority-review5-1610-20261125-203231-006-c2800a14`保编译日志/result，scratch清理CLEANED。补夹具闭包后再新轮，不改既有断言。
+
+收尾补修后的实际新输出：authority `active-authority-review5-1610-r4-20261125-203927-929-e98ce297`，345/0、cleanup CLEANED；UI `etgm-network-text-final-current-db17e98eb3464377883b6bd33f18eedf`（8688/0）、`etgm-network-text-final-cleaner-control-cceb4cbefed942e2af9854d1b9249844`（8688/7）、`etgm-network-text-final-full-old-07147b2886cb45c9a1f876d66b511c35`（8688/75），scratch全部清理passed。目录拒发、矿车、治疗数值和握手源码未再改，不无故重跑旧窗口。
+
+最终补修组合`31913927`再次由独立执行者经主仓现役构建：580源/63PNG/18引用，0错49警、compiler/outer0，输出`etgm-review5-build-final-r2-f975245eb4ac46a391c1a6cae5db0dd4`，候选与compile DELETED。四票源码及新UI修订、authority闭包均获独立静核接受；不将静核当测试通过，不代实机。后续仅台账变更不重复产品构建。
+
 ## 曾失败或不构成通过的运行
 
 - 旧拳套夹具缺当前爆炸/蓝色石弹源常量，先记编译失败，再补实际常量提取。ResetBaseline曾漏登记新增用例名，测试体通过而核对失败；修正名称列表后保留原六项失败。
