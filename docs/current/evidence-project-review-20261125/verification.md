@@ -330,6 +330,10 @@ forms唯一writer完成Mod glyph/ctext删除后，主线程原样取该切片与
 
 平台当前等待候选`etgm-r10-platform-wait-fullbuild-f79f282223de4046ba142356f764ed07`退出用途后，已核owner Administrators、祖先reparse/无consumer，但DLL/RSP删除也被`blocked by policy`拒绝，命令未执行，保cleanup-preflight-1675.json；不换方式。旧拒绝继续保留，清理不修改功能结论。
 
+最终回读后只删除`etgm-r10-final-fullbuild-20261126-fbc1ffd8/EtgMultiplayerMod.dll`，已核实际owner Administrators、无reparse、consumer0；确认文件不存在，原build RETAINED及stdout不改，另在最终独立汇总根保存retained-dll-cleanup.json。Cardboard`etgm-r10-cardboard-build-344a98c998ce476a9bda5a1cb2a5cd7f`唯一DLL及audio`etgm-r10-audio-postzero-evidence-20261126/product-build`、`etgm-r10-audio-evidence-20261126/product-build-67`两DLL同样成功核清，保报告。audio共享接线静核接受，报告`etgm-r10-audio-shared-audit-20261126-bca5eb4b/verification.md`。
+
+纸箱被拒的重复资源目录精确为`etgm-r10-cardboard-resource-5652fed855a34f2ab38c18617db08a4f`，因policy而非运行依赖保留，未续删。五个r10工作树最终均移除；integration仅空build目录，样式原始输出早已外置。旧拒绝、最小失败原文与当前依赖UnityPy保持，不称所有TEMP已清。
+
 ## 曾失败或不构成通过的运行
 
 - 旧拳套夹具缺当前爆炸/蓝色石弹源常量，先记编译失败，再补实际常量提取。ResetBaseline曾漏登记新增用例名，测试体通过而核对失败；修正名称列表后保留原六项失败。

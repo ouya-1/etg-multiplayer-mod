@@ -216,7 +216,7 @@ Goop修订在原生成功写入/刷新后记录格子实际manager/data/opId，�
 
 #1664–1666组合`6abb2c36`及随后包含#1667的`5d5df68f`均独立完整编译591源/63资源/18引用，0错49警，候选已清；四票经[PR1668](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1668)合入`79de9652`。#1664按2/2、其余按2/3（本轮均+2）更新正文及≤300字结论回读后关闭；源码已合入、实机未验，未补实机项，父#7/#10/#14/#15仍open。Styles首次因旧摘要生成记BLOCKED/NOTRUN，按现行规则删除checker唯一Get-FileHash行后新运行通过，不改旧记录或行为断言。#1667测试执行真实包络编解码和认领入口，完整外层dispatcher仅静态跟读，不把该层说成执行通过；原版/首修失败保留。
 
-经济/session两个工作树在提交已归档、clean、无ignored产物/活跃消费者且绝对TEMP路径、祖先/内部重解析点及owner核实后移除。独立报告/原始最小输出保留，已被拒绝的三份TEMP日志不续删。#651奶酪轮产品`cdde5c0a`已独立完整构建、IL和静核；随后测试闭包修订独立145/0，NoCapture139/14、IgnoreDespawn145/2、RestartPhase145/3、LoseOrigin145/1均为实际行为失败。首次缺ReliableTransactionReceiver的五次编译失败保留，不算有效负控。compat366/wire255，S1/S2按源码/离线接受，待实际修复PR。未实机、部署或发行，未用WINDOW，N/T不适用。
+经济/session两个工作树在提交已归档、clean、无ignored产物/活跃消费者且绝对TEMP路径、祖先/内部重解析点及owner核实后移除。独立报告/原始最小输出保留，已被拒绝的三份TEMP日志不续删。#651奶酪轮产品`cdde5c0a`已独立完整构建、IL和静核；随后测试闭包修订独立145/0，NoCapture139/14、IgnoreDespawn145/2、RestartPhase145/3、LoseOrigin145/1均为实际行为失败。首次缺ReliableTransactionReceiver的五次编译失败保留，不算有效负控。compat366/wire255，S1/S2按源码/离线接受并合PR1669。未实机、部署或发行，未用WINDOW，N/T不适用。
 
 0x65通道审计表已补；含Cheese的223/223可达与无Cheese基线222/222可达均只剩既有0x7f policy登记失败，整入口exit1不记通过。两组11个parser边界、删路由、live漂移和7个policy mutation均抓到；本票不修改#1545既有checker遗漏。候选DLL后清理被个人SID前检误拒Administrators owner，保留为BLOCKED，不改原RETAINED构建结果/不绕过；详见证据。
 
@@ -243,11 +243,15 @@ Goop修订在原生成功写入/刷新后记录格子实际manager/data/opId，�
 
 #1670经PR1671合入`bbe501a7`、#1672经PR1673合入`1811ec28`，各正文2/2（本轮+2）及短结论回读后关闭，历史失败不改。其完整编译不含随后四产品，不能作为后续候选构建证据。
 
-#650/#672本轮已划定写范围与原票S1/S2验收，历史共享WIP阻断不当现行占用；R1/R2不实机保持未勾。四产品组合`bca5eb4b`统一compat367/plugin0.367.0、wire255，独立完整600源/63PNG/18引用、0错48警；真实候选Cardboard IL109/0、Projectile音频IL447/0、Hello30/0、Boss126/0及源约束77/0，opcode225/225、policy0及全部自检通过。独立结果接受最终源码组合，待实际修复PR。平台28字节记录新增PathActive/NodeDelay、真实WaitSeconds/WaitSequence，旧端拒收新flags/长度，因此不能沿用同兼容代；纸箱0x66为State/UnreliableNoDelay，星体zap0x67为Event/ReliableNoNagle。共享安装串行集成，只保一次平台hook，不重装。
+#650/#672本轮已划定写范围与原票S1/S2验收，历史共享WIP阻断不当现行占用；R1/R2不实机保持未勾。四产品组合`bca5eb4b`统一compat367/plugin0.367.0、wire255，独立完整600源/63PNG/18引用、0错48警；真实候选Cardboard IL109/0、Projectile音频IL447/0、Hello30/0、Boss126/0及源约束77/0，opcode225/225、policy0及全部自检通过。独立结果接受最终源码组合，已合PR1676。平台28字节记录新增PathActive/NodeDelay、真实WaitSeconds/WaitSequence，旧端拒收新flags/长度，因此不能沿用同兼容代；纸箱0x66为State/UnreliableNoDelay，星体zap0x67为Event/ReliableNoNagle。共享安装串行集成，只保一次平台hook，不重装。
 
 纸箱静核真实资源确认Marine/Convict/Rogue有独立PlayerSprite child、Height=-0.5，原生body.z随Y变化而ghost父depth未持续更新；北移1单位会使首修localZ重放差1。旧夹具sprite=root掩盖此点，新增真实child及南北移动/解绑后ghost运动反例；XY保身体附着，Z使用已求值worldZ-0.5，attached/off同口径避免转换跳变，不加入第二次Attach推导。音频原Post返回0不得消费/发包，原143/0漏测保留，补主机失败与复借后成功；不把执行Post分支当成功发声。平台首修mode0取消已有Invoke被退回，真实等待捕获与停止收包后的本地继续执行已离线验证，Invoke调度/碰撞广相仍为模型。已有失败不改写。
 
 另核#13 O-R1真实位置载荷仍未交付，普通同伴继续人工跟随，#251旧依赖与实机失败不改写。EnemyVfx的Met/LeadMaiden缺实际Stop/死亡清池触发，撤回其完整正常反例说法；采用GunNut真实配置，不据类名猜资源。Meduzi主动Shatter仍为旧缺口。本轮未用WINDOW，N/T不适用；无实机、部署、发行。
+
+第十轮收尾：四产品经[PR1676](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1676)合入`53b049a6`。#650/#672按2/4、#1674/#1675按2/3（均本轮+2）更新正文与≤300字结论、回读关闭；源码已合入、实机未验，原native不勾、失败/缺证保持。父#6/#13/#14/#15/#332/#373仍open。连同#1670/#1672共六票、三个实际修复PR；所有待推提交逐一安全检查。五个自建工作树在clean、提交归档、无消费者及绝对TEMP/owner/reparse核查后移除，最小外部结果保留，原未跟踪工具不动。
+
+最终候选DLL经无消费者等前检后已清，原构建RETAINED报告不改，另保retained-dll-cleanup.json。Cardboard旧候选与audio两份未拒绝候选也已核清；平台当前/旧候选、音频旧0x66、敌人早期锁定DLL和纸箱重复资源目录清理BLOCKED继续保留，不绕过。无实机、部署、发行或WINDOW；全项目审查仍未完成。
 
 ## 剩余缺口与此前发现的去向
 
@@ -259,7 +263,7 @@ Goop修订在原生成功写入/刷新后记录格子实际manager/data/opId，�
 - **装备列表47字节截断**：第二轮#1583经PR1588补完整分页、空清单、槽位重用及退休记录反序回归，最终集成离线通过；前轮同序号统计修复不覆盖。
 - **native probe零token socket pair**：第二轮#1579/PR1586已修并离线验证；真实Steam probe未运行。
 - **旧Goop #860**：历史48/3失败保留；#1549仅请求活性。第八轮#1658/#860逐格因果经PR1661修复，独立新128/0及完整编译通过；原生Unity/像素和自动baseline最终补偿未验，父#9开放。
-- **移动平台纠偏**：原transform纠偏绕过乘员与地格回调。曾尝试排入原生ImpartedPixelsToMove，但独立复核确认同一Update多包会重复累加，临近节点时原生PathEnd又会覆盖纠偏；该候选撤回，不能将字段写入测试当真实物理通过。需按原生消费帧实现最新目标及节点边界，再核验乘员/碰撞/地格。
+- **移动平台纠偏**：原transform绕过乘员/地格，早期ImpartedPixelsToMove候选因多包累加与PathEnd覆盖被撤，失败保留。第十轮#1675/PR1676按原消费帧及真实节点等待修复，独立61/0与两个负控成立；碰撞查询/Invoke为模型，真实乘员/碰撞/地格与双端物理仍未验。
 
 反驳结果：RoomCapacity钩子安装在Mod中原本已注释，不能称活跃钩子开销；本轮删的是遗留源码/字段/恢复空调用。Gitea API助手没有自动评论分页循环，本轮观察到的分页异常不能冒称产品工具死循环。
 
