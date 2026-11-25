@@ -1,0 +1,353 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using HarmonyLib;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgPlayerDownwellAfterImageState = PlayerDownwellAfterImageWire.StateMessage;
+        private const byte MsgPlayerDownwellAfterImageEvent = PlayerDownwellAfterImageWire.EventMessage;
+        private static readonly FieldInfo downwellControllerField = AccessTools.Field(typeof(DownwellBootsItem), "downwellAfterimage");
+        private static readonly FieldInfo downwellActiveField = AccessTools.Field(typeof(AfterImageTrailController), "m_activeShadows");
+        private static readonly FieldInfo downwellInactiveField = AccessTools.Field(typeof(AfterImageTrailController), "m_inactiveShadows");
+        private static readonly Type downwellShadowType = typeof(AfterImageTrailController).GetNestedType("Shadow", BindingFlags.NonPublic);
+        private static readonly FieldInfo downwellSpriteField = AccessTools.Field(downwellShadowType, "sprite");
+        private static readonly FieldInfo downwellTimerField = AccessTools.Field(downwellShadowType, "timer");
+
+        private sealed class DownwellSource
+        {
+            internal uint Instance;
+            internal PlayerController Owner;
+            internal AfterImageTrailController Controller;
+            internal bool Ended;
+            internal float Lifetime;
+            internal readonly Dictionary<object, DownwellShadow> Shadows = new Dictionary<object, DownwellShadow>();
+        }
+
+        private sealed class DownwellShadow
+        {
+            internal uint Instance, Generation, SentGeneration;
+            internal ushort SentFlags;
+            internal byte Character, Ship;
+            internal bool Active, Sent;
+            internal object Native;
+            internal tk2dSprite Sprite;
+            internal PlayerDownwellAfterImageWire.Frame Last;
+            internal float NextRestatement;
+        }
+
+        private sealed class DownwellView
+        {
+            internal Peer Owner;
+            internal uint Binding, Applied;
+            internal readonly PlayerDownwellAfterImageVisual Visual = new PlayerDownwellAfterImageVisual();
+        }
+
+        private readonly Dictionary<AfterImageTrailController, DownwellSource> downwellSources
+            = new Dictionary<AfterImageTrailController, DownwellSource>();
+        private readonly Dictionary<ulong, DownwellView> downwellViews = new Dictionary<ulong, DownwellView>();
+        private readonly Dictionary<string, tk2dSpriteCollectionData> downwellCollections = new Dictionary<string, tk2dSpriteCollectionData>();
+        private tk2dSpriteAnimation downwellMaskLibrary, downwellKnightLibrary, downwellRatLibrary;
+        private PlayerController downwellObservedPlayer;
+        private uint downwellSourceInstance, downwellShadowInstance, downwellSequence;
+
+        private void InstallPlayerDownwellAfterImageHooks(Harmony harmony)
+        {
+            harmony.Patch(AccessTools.Method(typeof(DownwellBootsItem), "Pickup"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerDownwellAfterImagePickupPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(AfterImageTrailController), "SpawnNewShadow"),
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerDownwellAfterImageSpawnPrefix"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerDownwellAfterImageSpawnPostfix"));
+            harmony.Patch(AccessTools.Method(typeof(AfterImageTrailController), "LateUpdate"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerDownwellAfterImageLatePostfix"));
+            harmony.Patch(AccessTools.Method(typeof(AfterImageTrailController), "OnDestroy"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "PlayerDownwellAfterImageDestroyPostfix"));
+        }
+
+        public static void PlayerDownwellAfterImagePickupPostfix(DownwellBootsItem __instance, PlayerController player)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.sessionStarted && player == GameManager.Instance.PrimaryPlayer)
+                plugin.BindPlayerDownwellAfterImage(__instance, player);
+        }
+
+        private void BindPlayerDownwellAfterImage(DownwellBootsItem item, PlayerController player)
+        {
+            AfterImageTrailController controller = (AfterImageTrailController)downwellControllerField.GetValue(item);
+            if (controller == null || downwellSources.ContainsKey(controller)) return;
+            downwellSources.Add(controller, new DownwellSource { Instance = ++downwellSourceInstance,
+                Owner = player, Controller = controller, Lifetime = controller.shadowLifetime });
+        }
+
+        public static void PlayerDownwellAfterImageSpawnPrefix(AfterImageTrailController __instance, out object __state)
+        {
+            __state = null;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.downwellSources.ContainsKey(__instance)) return;
+            foreach (object shadow in (IEnumerable)downwellActiveField.GetValue(__instance)) __state = shadow;
+        }
+
+        public static void PlayerDownwellAfterImageSpawnPostfix(AfterImageTrailController __instance, object __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            DownwellSource source;
+            if (plugin == null || !plugin.downwellSources.TryGetValue(__instance, out source)) return;
+            object last = null;
+            foreach (object shadow in (IEnumerable)downwellActiveField.GetValue(__instance)) last = shadow;
+            if (last == null || ReferenceEquals(last, __state)) return;
+            DownwellShadow captured;
+            if (source.Shadows.TryGetValue(last, out captured)) captured.Generation++;
+            else captured = plugin.TrackPlayerDownwellShadow(source, last);
+            captured.Character = (byte)source.Owner.characterIdentity;
+            captured.Ship = (byte)(source.Owner is PlayerSpaceshipController ? 1 : 0);
+            captured.Active = true;
+        }
+
+        private DownwellShadow TrackPlayerDownwellShadow(DownwellSource source, object native)
+        {
+            DownwellShadow shadow;
+            if (!source.Shadows.TryGetValue(native, out shadow))
+            {
+                shadow = new DownwellShadow { Instance = ++downwellShadowInstance, Generation = 1,
+                    Character = (byte)source.Owner.characterIdentity, Ship = (byte)(source.Owner is PlayerSpaceshipController ? 1 : 0),
+                    Native = native, Sprite = (tk2dSprite)downwellSpriteField.GetValue(native) };
+                source.Shadows.Add(native, shadow);
+            }
+            return shadow;
+        }
+
+        public static void PlayerDownwellAfterImageLatePostfix(AfterImageTrailController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            DownwellSource source;
+            if (plugin != null && plugin.downwellSources.TryGetValue(__instance, out source)) plugin.SamplePlayerDownwellAfterImage(source);
+        }
+
+        public static void PlayerDownwellAfterImageDestroyPostfix(AfterImageTrailController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            DownwellSource source;
+            if (plugin == null || !plugin.downwellSources.TryGetValue(__instance, out source)) return;
+            source.Ended = true;
+            plugin.SamplePlayerDownwellAfterImage(source);
+        }
+
+        private void SamplePlayerDownwellAfterImage(DownwellSource source, bool nativeFrame = true)
+        {
+            bool controllerAlive = !source.Ended && source.Controller != null;
+            if (controllerAlive)
+            {
+                source.Lifetime = source.Controller.shadowLifetime;
+                foreach (DownwellShadow shadow in source.Shadows.Values) shadow.Active = false;
+                foreach (object native in (IEnumerable)downwellActiveField.GetValue(source.Controller))
+                    TrackPlayerDownwellShadow(source, native).Active = true;
+                foreach (object native in (IEnumerable)downwellInactiveField.GetValue(source.Controller))
+                    TrackPlayerDownwellShadow(source, native).Active = false;
+            }
+            if (!sessionStarted || !LocalVitalsReady()) return;
+            List<object> destroyed = null;
+            foreach (var pair in source.Shadows)
+            {
+                DownwellShadow shadow = pair.Value;
+                if (shadow.Sprite == null)
+                {
+                    if (shadow.Sent && (shadow.SentFlags & PlayerDownwellAfterImageWire.NativeDestroyed) == 0)
+                    {
+                        PlayerDownwellAfterImageWire.Frame terminal = shadow.Last;
+                        terminal.Flags = PlayerDownwellAfterImageWire.NativeDestroyed;
+                        SendPlayerDownwellAfterImage(source, shadow, terminal.Flags, true, terminal);
+                    }
+                    if (!controllerAlive)
+                    {
+                        if (destroyed == null) destroyed = new List<object>();
+                        destroyed.Add(pair.Key);
+                    }
+                    continue;
+                }
+                ushort flags = CurrentDownwellFlags(source, shadow);
+                bool lifecycle = !shadow.Sent || shadow.SentGeneration != shadow.Generation || shadow.SentFlags != flags;
+                if (lifecycle || (nativeFrame && controllerAlive && shadow.Active) || Time.unscaledTime >= shadow.NextRestatement)
+                    SendPlayerDownwellAfterImage(source, shadow, flags, lifecycle);
+            }
+            if (destroyed != null) foreach (object native in destroyed) source.Shadows.Remove(native);
+        }
+
+        private static ushort CurrentDownwellFlags(DownwellSource source, DownwellShadow shadow)
+        {
+            tk2dSprite sprite = shadow.Sprite;
+            bool controllerAlive = !source.Ended && source.Controller != null;
+            return (ushort)(PlayerDownwellAfterImageWire.Alive
+                | (sprite.renderer.enabled && sprite.gameObject.activeInHierarchy ? PlayerDownwellAfterImageWire.Visible : 0)
+                | (shadow.Active ? PlayerDownwellAfterImageWire.Active : 0)
+                | (controllerAlive ? PlayerDownwellAfterImageWire.ControllerAlive : 0)
+                | (controllerAlive && source.Controller.spawnShadows ? PlayerDownwellAfterImageWire.Emitting : 0)
+                | (sprite.FlipX ? PlayerDownwellAfterImageWire.FlipX : 0)
+                | (sprite.FlipY ? PlayerDownwellAfterImageWire.FlipY : 0)
+                | (sprite.IsPerpendicular ? PlayerDownwellAfterImageWire.Perpendicular : 0));
+        }
+
+        private void SendPlayerDownwellAfterImage(DownwellSource source, DownwellShadow shadow, ushort flags, bool lifecycle,
+            PlayerDownwellAfterImageWire.Frame terminal = null)
+        {
+            PlayerDownwellAfterImageWire.Frame frame = terminal;
+            if (frame == null)
+            {
+                tk2dSprite sprite = shadow.Sprite;
+                Material material = sprite.renderer.sharedMaterial;
+                tk2dSpriteCollectionData collection = sprite.Collection.inst;
+                int materialIndex = collection.spriteDefinitions[sprite.spriteId].materialId;
+                if (collection.materialInsts[materialIndex].mainTexture != material.mainTexture)
+                    materialIndex = Array.FindIndex(collection.materialInsts,
+                        candidate => candidate != null && candidate.mainTexture == material.mainTexture);
+                if (materialIndex < 0) return;
+                frame = new PlayerDownwellAfterImageWire.Frame { Source = source.Instance, Instance = shadow.Instance,
+                    Generation = shadow.Generation, Character = shadow.Character, Ship = shadow.Ship,
+                    CollectionGuid = collection.spriteCollectionGUID, Shader = material.shader.name,
+                    Sprite = (ushort)sprite.spriteId, Material = (ushort)materialIndex,
+                    Flags = flags, Position = sprite.transform.position,
+                    Euler = sprite.transform.eulerAngles, TransformScale = sprite.transform.lossyScale,
+                    SpriteScale = sprite.scale, Height = sprite.HeightOffGround, Color = sprite.color,
+                    DashColor = material.GetColor("_DashColor"), OverrideColor = material.GetColor("_OverrideColor"),
+                    Opacity = material.GetFloat("_Opacity"), Emission = material.GetFloat("_EmissivePower"),
+                    EmissiveColorPower = material.GetFloat("_EmissiveColorPower"), PerpendicularValue = material.GetFloat("_Perpendicular"),
+                    TextureScale = material.mainTextureScale, TextureOffset = material.mainTextureOffset,
+                    RenderQueue = material.renderQueue, Layer = (byte)sprite.gameObject.layer,
+                    SortingLayer = sprite.renderer.sortingLayerID, SortingOrder = sprite.renderer.sortingOrder,
+                    Remaining = (float)downwellTimerField.GetValue(shadow.Native), Lifetime = source.Lifetime };
+            }
+            frame.Slot = IsClient ? mySlot : (byte)0;
+            frame.Sequence = ++downwellSequence;
+            frame.SourceTick = unchecked((uint)Environment.TickCount);
+            byte[] packet = PlayerDownwellAfterImageWire.Encode(frame, ProtocolRevision, lifecycle);
+            if (packet == null) return;
+            if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
+            shadow.Last = frame;
+            shadow.Sent = true;
+            shadow.SentFlags = frame.Flags;
+            shadow.SentGeneration = frame.Generation;
+            shadow.NextRestatement = Time.unscaledTime + GameplayHeartbeatInterval;
+        }
+
+        private void TickPlayerDownwellAfterImage()
+        {
+            if (!sessionStarted || GameManager.Instance.IsLoadingLevel) { ClearPlayerDownwellAfterImage(); return; }
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            if (player != downwellObservedPlayer)
+            {
+                downwellObservedPlayer = player;
+                if (player != null)
+                    foreach (PassiveItem item in player.passiveItems)
+                    {
+                        DownwellBootsItem boots = item as DownwellBootsItem;
+                        if (boots != null) BindPlayerDownwellAfterImage(boots, player);
+                    }
+            }
+            var retired = new List<AfterImageTrailController>();
+            foreach (var pair in downwellSources)
+            {
+                DownwellSource source = pair.Value;
+                bool ended = source.Ended || source.Controller == null;
+                if (ended || !source.Controller.isActiveAndEnabled) SamplePlayerDownwellAfterImage(source, false);
+                if (ended && source.Shadows.Count == 0) retired.Add(pair.Key);
+            }
+            foreach (AfterImageTrailController controller in retired) downwellSources.Remove(controller);
+        }
+
+        private tk2dSpriteCollectionData ResolvePlayerDownwellCollection(PlayerDownwellAfterImageWire.Frame frame)
+        {
+            string collectionKey = frame.Character + ":" + frame.Ship + ":" + frame.CollectionGuid;
+            tk2dSpriteCollectionData collection;
+            if (downwellCollections.TryGetValue(collectionKey, out collection)) return collection;
+            string path = frame.Ship != 0 ? (frame.Character == (byte)PlayableCharacters.CoopCultist ? "PlayerCoopShip" : "PlayerRogueShip")
+                : CharacterSelectController.GetCharacterPathFromIdentity((PlayableCharacters)frame.Character);
+            GameObject prefab = BraveResources.Load(path) as GameObject;
+            if (prefab != null)
+            {
+                PlayerController player = prefab.GetComponent<PlayerController>();
+                tk2dSpriteAnimator animator = PrefabBodyAnimator(prefab);
+                PlayerSpaceshipController ship = player as PlayerSpaceshipController;
+                if (animator != null) collection = FindPlayerDownwellCollection(animator.Library, frame.CollectionGuid);
+                if (collection == null && player != null) collection = FindPlayerDownwellCollection(player.AlternateCostumeLibrary, frame.CollectionGuid);
+                if (collection == null && ship != null) collection = FindPlayerDownwellCollection(ship.TimefallCorpseLibrary, frame.CollectionGuid);
+                CharacterAnimationRandomizer randomizer = prefab.GetComponent<CharacterAnimationRandomizer>();
+                if (collection == null && randomizer != null)
+                    foreach (tk2dSpriteAnimation library in randomizer.AnimationLibraries)
+                    {
+                        collection = FindPlayerDownwellCollection(library, frame.CollectionGuid);
+                        if (collection != null) break;
+                    }
+            }
+            if (collection == null)
+            {
+                if (downwellMaskLibrary == null) downwellMaskLibrary = ((BankMaskItem)PickupObjectDatabase.GetById(607)).OverrideAnimLib;
+                if (downwellKnightLibrary == null) downwellKnightLibrary = ((BulletArmorItem)PickupObjectDatabase.GetById(160)).knightLibrary;
+                if (downwellRatLibrary == null) downwellRatLibrary = ((RatBootsItem)PickupObjectDatabase.GetById(667)).RatAnimationLibrary;
+                collection = FindPlayerDownwellCollection(downwellMaskLibrary, frame.CollectionGuid)
+                    ?? FindPlayerDownwellCollection(downwellKnightLibrary, frame.CollectionGuid)
+                    ?? FindPlayerDownwellCollection(downwellRatLibrary, frame.CollectionGuid);
+            }
+            if (collection != null) downwellCollections.Add(collectionKey, collection);
+            return collection;
+        }
+
+        private static tk2dSpriteCollectionData FindPlayerDownwellCollection(tk2dSpriteAnimation library, string guid)
+        {
+            if (library == null || library.clips == null) return null;
+            foreach (tk2dSpriteAnimationClip clip in library.clips)
+                foreach (tk2dSpriteAnimationFrame frame in clip.frames)
+                    if (frame.spriteCollection != null && frame.spriteCollection.inst.spriteCollectionGUID == guid)
+                        return frame.spriteCollection.inst;
+            return null;
+        }
+
+        private void HandlePlayerDownwellAfterImageUplink(byte[] packet, Peer connection)
+        {
+            if (packet[5] != connection.assignedSlot || currentEnvelopeBinding != connection.originBinding) return;
+            ReceivePlayerDownwellAfterImage(packet);
+            byte[] wrapped = WrapPoseForOrigin(packet, (ushort)hostFloorCounter, connection.originBinding);
+            foreach (Peer recipient in peers.Values)
+                if (recipient != connection && recipient.assignedSlot > 0) SendTo(wrapped, recipient.handle);
+        }
+
+        private void ReceivePlayerDownwellAfterImage(byte[] packet)
+        {
+            PlayerDownwellAfterImageWire.Frame frame = PlayerDownwellAfterImageWire.ReadValidated(packet);
+            Peer owner = PlayerShotPeer(frame.Slot);
+            if (frame.Slot == (IsClient ? mySlot : 0) || owner == null || owner.originBinding != currentEnvelopeBinding) return;
+            ulong key = ((ulong)frame.Slot << 32) | frame.Instance;
+            DownwellView view;
+            if (!downwellViews.TryGetValue(key, out view) || view.Owner != owner || view.Binding != currentEnvelopeBinding)
+            {
+                if (view != null) view.Visual.Clear();
+                view = new DownwellView { Owner = owner, Binding = currentEnvelopeBinding };
+                downwellViews[key] = view;
+            }
+            if (view.Applied != 0 && unchecked((int)(frame.Sequence - view.Applied)) <= 0) return;
+            if ((frame.Flags & PlayerDownwellAfterImageWire.NativeDestroyed) != 0)
+            {
+                view.Visual.Apply(frame, null);
+                view.Applied = frame.Sequence;
+                return;
+            }
+            if (view.Visual.Apply(frame, ResolvePlayerDownwellCollection(frame))) view.Applied = frame.Sequence;
+        }
+
+        private void ClearPlayerDownwellAfterImageSlot(int slot)
+        {
+            var remove = new List<ulong>();
+            foreach (var pair in downwellViews)
+                if ((int)(pair.Key >> 32) == slot) { pair.Value.Visual.Clear(); remove.Add(pair.Key); }
+            foreach (ulong key in remove) downwellViews.Remove(key);
+        }
+
+        private void ClearPlayerDownwellAfterImage()
+        {
+            foreach (DownwellView view in downwellViews.Values) view.Visual.Clear();
+            downwellViews.Clear(); downwellSources.Clear(); downwellCollections.Clear(); downwellObservedPlayer = null;
+        }
+    }
+}
