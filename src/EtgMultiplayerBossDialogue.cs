@@ -36,6 +36,7 @@ namespace EtgMultiplayer
         private long bossDialogueSent, bossDialogueRx, bossDialogueApplied, bossDialogueCleared;
         // 客机侧：本端最后一次画上去的文本，用来避免每 0.2s 重建一次框（会闪）。
         private readonly Dictionary<int, string> bossDialogueShown = new Dictionary<int, string>();
+        private readonly Dictionary<int, uint> bossDialogueSequences = new Dictionary<int, uint>();
         private bool bossDialogueTimeInvariant;
 
         private void InstallBossDialogueHook(Harmony harmony)
@@ -156,6 +157,10 @@ namespace EtgMultiplayer
             BossDialogueWire.Frame frame;
             if (!BossDialogueWire.TryRead(packet, ProtocolRevision, out frame)) return;
             bossDialogueRx++;
+            uint sequence;
+            if (bossDialogueSequences.TryGetValue(frame.Enemy, out sequence)
+                && (int)(frame.Sequence - sequence) <= 0) return;
+            bossDialogueSequences[frame.Enemy] = frame.Sequence;
             // 按**两端共享的 wire id** 找副本，不是 InstanceID。
             EnemyState found;
             if (!enemyStates.TryGetValue(frame.Enemy, out found) || found == null || found.actor == null) return;
@@ -196,6 +201,7 @@ namespace EtgMultiplayer
             }
             bossDialogues.Clear();
             bossDialogueShown.Clear();
+            bossDialogueSequences.Clear();
             bossDialogueSequence = 0;
         }
     }
