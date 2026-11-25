@@ -479,7 +479,12 @@ namespace EtgMultiplayer
         {
             string clean = SteamLobbySession.SanitizeDisplayName(raw);
             if (clean.Length == 0) return UnknownName;
-            if (clean.Length > MaxNameLength) clean = clean.Substring(0, MaxNameLength).Trim();
+            if (clean.Length > MaxNameLength)
+            {
+                int length = MaxNameLength;
+                if (char.IsHighSurrogate(clean[length - 1])) length--;
+                clean = clean.Substring(0, length).Trim();
+            }
             return clean.Length == 0 ? UnknownName : clean;
         }
 
@@ -493,8 +498,12 @@ namespace EtgMultiplayer
             for (int i = 0; i < text.Length; i++)
             {
                 units += DisplayWidth(text[i]);
-                if (units > maxUnits)
-                    return text.Substring(0, i > 1 ? i - 1 : 1) + "…";
+                if (units >= maxUnits)
+                {
+                    int length = i;
+                    if (length > 0 && char.IsHighSurrogate(text[length - 1])) length--;
+                    return text.Substring(0, length) + "…";
+                }
             }
             return text;
         }
@@ -1132,7 +1141,11 @@ namespace EtgMultiplayer
                 if (char.IsControl(c)) continue;
                 if (c == '[' || c == ']' || c == '{' || c == '}' || c == '\\' || c == '<' || c == '>') continue;
                 sb.Append(c);
-                if (sb.Length >= 32) break;
+                if (sb.Length >= 32)
+                {
+                    if (char.IsHighSurrogate(c)) sb.Length--;
+                    break;
+                }
             }
             string trimmed = sb.ToString().Trim();
             while (trimmed.IndexOf("  ", StringComparison.Ordinal) >= 0)
