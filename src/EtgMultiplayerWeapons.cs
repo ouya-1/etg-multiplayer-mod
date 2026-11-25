@@ -1679,7 +1679,7 @@ namespace EtgMultiplayer
                 }
                 if (shellDone && clipDone) break;
                 yield return null;
-                elapsed += Time.deltaTime;
+                elapsed += BraveTime.DeltaTime;
             }
             RemoteReloadLog("reload spawn" + config + " shells=" + remoteReloadShells
                 + " clips=" + remoteReloadClips + " mountS=" + shellMount
