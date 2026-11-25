@@ -1,6 +1,6 @@
 # 当前联机审查验证记录
 
-2026-11-26，第十二轮进行中；基线`ad2bced5`，实际修复PR1681。compat369/plugin0.369.0、wire255。PowerShell7禁profile，独占TEMP输出；实现、独立静核与命令执行分开。未游戏/Unity/Wwise/Steam执行、未部署/发行，未用WINDOW，N/T不适用。源码或离线绿测不代像素、真实网络和全流程。
+2026-11-26，第十二轮已交付；基线`ad2bced5`，实际修复PR1681合入`8b91fa18`。compat369/plugin0.369.0、wire255。PowerShell7禁profile，独占TEMP输出；实现、独立静核与命令执行分开。未游戏/Unity/Wwise/Steam执行、未部署/发行，未用WINDOW，N/T不适用。源码或离线绿测不代像素、真实网络和全流程。
 
 第十一轮已接受结果、首失败及八DLL清理拒绝保留在[不可变ad2bced5记录](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/ad2bced576abf7c11553610a07b7b06d2d1f4321/docs/current/evidence-project-review-20261125/verification.md)，该文继续链接前十轮。历史结果不改写、不续删被拒目录。
 
@@ -47,6 +47,8 @@
 
 ## 交付与清理
 
-当前实际PR已含四产品及共享入口。各待推提交分别安全检查，明确路径暂存；没有整库暂存、强推或后台同步。四票源码/离线已接受，待PR正式合入及行政关闭：#502/#637各2/4，#1682/#1683各2/3，原生均未验。父票保持开放。
+实际PR1681已合入四产品及共享入口。各待推提交分别安全检查，明确路径暂存；没有整库暂存、强推或后台同步。四票正文更新并按“源码已合入、实机未验”关闭：#502/#637各2/4，#1682/#1683各2/3，本轮均+2，原生项不补勾。结论评论分别150/162/130/132字；父票回读保持开放。
 
-本轮Goop/music工作树已在clean、提交已集成、worker关闭后核绝对路径/owner/无reparse/无消费者移除。Goop20个作者输出仅留结果日志；音乐最早手写fixture及audio副本已清生成C#/EXE/DLL，保原日志/轻量IL。Downwell四作者输出也只留日志，均无新增拒绝。integration/table-check/afterimage活跃输入保留；unitypy_site13为现役只读依赖。第十一轮八DLL及更早拒绝不重试，清理不改变功能判定，不触local、正式插件、资源、存档配置或.codegraph。
+本轮五工作树均已在clean、提交已集成、worker关闭后核绝对路径/owner/无reparse/无消费者移除。Goop20个作者输出仅留结果日志；音乐最早手写fixture及audio副本已清生成C#/EXE/DLL，保原日志/轻量IL。Downwell四作者输出也只留日志，均无新增拒绝。unitypy_site13为现役只读依赖。
+
+桌技作者清理另有策略拒绝：`C:/Users/admin/AppData/Local/Temp/etgm-table-rage-r12-check-20261126-{a,b,c,e,f,g,h,i,j,k}`中每个`TableRageTests.cs`，以及仅c/h/j/k中的`TableRageTests.exe`，共10源/4EXE。worker回报删除被自动执行策略以`blocked by policy`拒绝，主线只登记，不重试、不改方式；不含d、日志、目录整体或已移除工作树。第十一轮八DLL及更早拒绝也不续删，清理不改变功能判定，不触local、正式插件、资源、存档配置或.codegraph。
