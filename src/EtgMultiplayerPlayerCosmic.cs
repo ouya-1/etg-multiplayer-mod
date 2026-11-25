@@ -1,0 +1,134 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private const byte MsgPlayerCosmic = PlayerCosmicWire.Message;
+
+        private sealed class PlayerCosmicView
+        {
+            internal Peer Owner;
+            internal uint Binding;
+            internal PlayerCosmicWire.Frame Frame;
+            internal readonly PlayerCosmicVisual Visual = new PlayerCosmicVisual();
+        }
+
+        private readonly Dictionary<int, PlayerCosmicView> playerCosmicViews = new Dictionary<int, PlayerCosmicView>();
+        private Texture playerCosmicTexture;
+        private PlayerCosmicWire.Frame playerCosmicLast;
+        private uint playerCosmicSequence;
+        private float playerCosmicNextSend;
+
+        private Texture ResolvePlayerCosmicTexture()
+        {
+            if (playerCosmicTexture == null)
+            {
+                GameObject prefab = BraveResources.Load("Global Prefabs/VFX_ParadoxPortal") as GameObject;
+                ParadoxPortalController portal = prefab != null ? prefab.GetComponent<ParadoxPortalController>() : null;
+                if (portal != null) playerCosmicTexture = portal.CosmicTex;
+            }
+            return playerCosmicTexture;
+        }
+
+        private PlayerCosmicWire.Frame CapturePlayerCosmic(PlayerController player)
+        {
+            PlayerCosmicWire.Frame frame = new PlayerCosmicWire.Frame();
+            if (player == null || !player.IsTemporaryEeveeForUnlock || player.sprite == null
+                || player.sprite.renderer == null) return frame;
+            Texture canonical = ResolvePlayerCosmicTexture();
+            if (canonical == null || player.portalEeveeTex != canonical) return frame;
+            frame.Flags = PlayerCosmicWire.CanonicalRoot;
+            Material material = player.sprite.renderer.material;
+            if (material != null)
+            {
+                if (material.shader != null) frame.Shader = material.shader.name;
+                if (material.HasProperty("_EeveeTex") && material.GetTexture("_EeveeTex") == canonical)
+                    frame.Flags |= PlayerCosmicWire.CanonicalBinding;
+            }
+            return frame;
+        }
+
+        private void TickPlayerCosmicSource()
+        {
+            if (!sessionStarted || !LocalVitalsReady()) return;
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            if (playerCosmicLast == null && !player.IsTemporaryEeveeForUnlock) return;
+            PlayerCosmicWire.Frame frame = CapturePlayerCosmic(player);
+            if (playerCosmicLast != null && frame.Flags == playerCosmicLast.Flags
+                && frame.Shader == playerCosmicLast.Shader && Time.unscaledTime < playerCosmicNextSend) return;
+            frame.Slot = IsClient ? mySlot : (byte)0;
+            frame.Sequence = ++playerCosmicSequence;
+            byte[] packet = PlayerCosmicWire.Encode(frame, ProtocolRevision);
+            if (packet == null) return;
+            if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
+            playerCosmicLast = frame;
+            playerCosmicNextSend = Time.unscaledTime + GameplayHeartbeatInterval;
+        }
+
+        private void HandlePlayerCosmicUplink(byte[] packet, Peer connection)
+        {
+            if (packet[5] != connection.assignedSlot || currentEnvelopeBinding != connection.originBinding) return;
+            ReceivePlayerCosmic(packet);
+            byte[] wrapped = WrapPoseForOrigin(packet, (ushort)hostFloorCounter, connection.originBinding);
+            foreach (Peer recipient in peers.Values)
+                if (recipient != connection && recipient.assignedSlot > 0) SendTo(wrapped, recipient.handle);
+        }
+
+        private void ReceivePlayerCosmic(byte[] packet)
+        {
+            PlayerCosmicWire.Frame frame = PlayerCosmicWire.ReadValidated(packet);
+            Peer owner = PlayerShotPeer(frame.Slot);
+            if (frame.Slot == (IsClient ? mySlot : 0) || owner == null || owner.originBinding != currentEnvelopeBinding) return;
+            PlayerCosmicView view;
+            if (!playerCosmicViews.TryGetValue(frame.Slot, out view) || view.Owner != owner || view.Binding != currentEnvelopeBinding)
+            {
+                if (view != null) view.Visual.Clear();
+                view = new PlayerCosmicView { Owner = owner, Binding = currentEnvelopeBinding };
+                playerCosmicViews[frame.Slot] = view;
+            }
+            if (view.Frame != null && unchecked((int)(frame.Sequence - view.Frame.Sequence)) <= 0) return;
+            view.Frame = frame;
+        }
+
+        private void TickPlayerCosmicBodies()
+        {
+            foreach (KeyValuePair<int, PlayerCosmicView> pair in playerCosmicViews)
+            {
+                GameObject ghost;
+                tk2dBaseSprite body = ghosts.TryGetValue(pair.Key, out ghost) && ghost != null
+                    ? BodySpriteFor(pair.Key, ghost) : null;
+                PlayerCosmicView view = pair.Value;
+                Shader cachedShader;
+                if (metalSkinOriginalShader.TryGetValue(pair.Key, out cachedShader)
+                    && cachedShader == view.Visual.AppliedShader)
+                    metalSkinOriginalShader[pair.Key] = view.Visual.OriginalShader;
+                view.Visual.Apply(body, view.Frame, ResolvePlayerCosmicTexture(), GameOptions.SupportsStencil,
+                    view.Owner.remoteMetalSkin || ghostShips.Contains(pair.Key));
+            }
+        }
+
+        private void ReleasePlayerCosmicBody(int slot)
+        {
+            PlayerCosmicView view;
+            if (playerCosmicViews.TryGetValue(slot, out view)) view.Visual.Clear();
+        }
+
+        private void ClearPlayerCosmicSlot(int slot)
+        {
+            PlayerCosmicView view;
+            if (!playerCosmicViews.TryGetValue(slot, out view)) return;
+            view.Visual.Clear();
+            playerCosmicViews.Remove(slot);
+        }
+
+        private void ClearPlayerCosmic()
+        {
+            foreach (PlayerCosmicView view in playerCosmicViews.Values) view.Visual.Clear();
+            playerCosmicViews.Clear();
+            playerCosmicLast = null;
+            playerCosmicNextSend = 0f;
+        }
+    }
+}
