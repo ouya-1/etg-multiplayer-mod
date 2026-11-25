@@ -75,6 +75,16 @@ Vitals独核还发现留场客机槽位复用、完整空清单、退休克隆�
 
 十票最终产品冻结`8bb283e7`，独立执行者从主仓现役构建入口传入集成src，输出`etgm-audit3-integration-build-final`：575源、63PNG、18引用，编译器和外层均exit0，0错49警。源码无WIP，只有四份文档待提交；候选DLL/compile均由入口清理，仅保result。静核确认医生直接遍历只改字段、尾删每次真实移除，六标量偏移未变；短名切点退一UTF-16单元不超宽、tooltip保持；拳击每席报告仅给本席续期，其他失联席仍按原无报告门限退休。以上不代实际内存、像素、原生四端或完整流程验收。
 
+### #1600 音频池正常销毁后续
+
+产品源从PR1599合入点隔离，实际组件/两个池创建方法/Impact播放方法及插件OnDestroy清池语句由新 `test_owned_audio_emitter.ps1` 编译执行：current16/0、`-SourceRevision 8bb283e7`旧源16/8，两侧compile0，run分别0/1。固定池复用、场景先毁再插件清理、重建、注册拒绝、不重播和引擎关闭口径均覆盖；Unity延迟销毁/Wwise注册表是替身，不是完整插件OnDestroy执行或原生听感。
+
+相邻完整Impact文件回归61/0；Kick来源26/0；背压current26/0、其既有历史反例5/4，wrapper exit0只表示两端期望匹配。`test_player_impact_audio.ps1`、`test_kickable_kick_audio_origin.ps1`均显式指定本轮全新TEMP输出与实际游戏引用，未使用默认local。新增组件的必要测试闭包已纳入，不用缺引用编译失败当红控。
+
+最终含音频的组合`47ef492f`通过主仓现役构建入口，`etgm-audit3-audio-integration-build-final`：576源、63PNG、18引用，0错49警、exit0，候选/compile已清理。开发时两次新夹具缺System.Core/System引用的失败保留，未执行行为；补闭包后才取得上述独立结果。
+
+新生命周期两轮scratch、背压生成源/EXE及完整构建输出已由入口清理。Impact/来源两个旧入口保留的生成源、复制依赖和EXE，主控仅针对新目录 `%TEMP%/etgm-audio-impact-adjacent-20261125`、`etgm-audio-kick-adjacent-20261125` 的删除请求在CreateProcess前被自动策略 `blocked by policy` 拒绝；检查正文和删除均未执行，清理BLOCKED，不换方式重试。原始日志/result保留，未触碰其它进程、local或正式游戏资源。
+
 清理：同步临时Git仓库、Stats生成源/EXE、Names/UV/UI短名的scratch、医生四轮生成物及Goop新轮生成源/EXE由各现役入口清理。医生开发首轮依赖未齐编译失败，且OUTPUT_HAS_LIVE_CONSUMER拒绝清理的旧输出保留，未续删。Goop被中断开发诊断不重启、不计本次独立验收。主控对第三轮shield两目录、intro两目录及punchout两目录的生成源码/EXE/DLL删除请求在CreateProcess前被自动策略 `blocked by policy` 拒绝；该次路径/所有权/消费者检查正文也未执行，不能称已核完或清理成功。六目录均为 `%TEMP%/etgm-audit3-{shield1590-current,shield1590-unscaled,intro1595-current,intro1595-baseline,punchout1594-current,punchout1594-baseline}`，保留产物，未换方式重试。旧拒绝目录/local/正式插件/资源/存档配置和.codegraph不动；工作树保留作PR输入和审阅定位。未用WINDOW，N/T不适用。
 
 ## 曾失败或不构成通过的运行

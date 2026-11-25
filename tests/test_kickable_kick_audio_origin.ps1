@@ -144,7 +144,8 @@ $system = Join-Path (Split-Path -Parent $csc) 'System.dll'
 if (-not (Test-Path -LiteralPath $system)) { throw ('Missing System.dll reference: ' + $system) }
 $exe = Join-Path $out 'KickableKickAudioOriginTests.exe'
 $sources = @($fixtureOut, (Join-Path $SourceDirectory 'EtgMultiplayerKickableKickAudioWire.cs'),
-    (Join-Path $SourceDirectory 'EtgMultiplayerKickableWire.cs'), (Join-Path $out 'MagicStub.cs'))
+    (Join-Path $SourceDirectory 'EtgMultiplayerKickableWire.cs'),
+    (Join-Path $SourceDirectory 'EtgMultiplayerOwnedAudioEmitter.cs'), (Join-Path $out 'MagicStub.cs'))
 $compile = & $csc /nologo /noconfig /utf8output /codepage:65001 /langversion:5 "/out:$exe" "/reference:$system" $sources 2>&1
 $compileExit = $LASTEXITCODE
 $compile | Set-Content -LiteralPath (Join-Path $out 'compile.log') -Encoding utf8

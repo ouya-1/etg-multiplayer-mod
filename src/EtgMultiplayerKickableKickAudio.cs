@@ -265,6 +265,7 @@ namespace EtgMultiplayer
                     UnityEngine.Object.Destroy(emitter);
                     return null;
                 }
+                emitter.AddComponent<OwnedAudioEmitter>();
                 kickableKickAudioEmitters[index] = emitter;
                 return emitter;
             }

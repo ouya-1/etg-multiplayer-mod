@@ -37,6 +37,12 @@ namespace UnityEngine
         public Transform transform = new Transform();
         public GameObject() { }
         public GameObject(string value) { name = value; }
+        public T AddComponent<T>() where T : Component
+        {
+            T component = (T)Activator.CreateInstance(typeof(T), true);
+            component.gameObject = this;
+            return component;
+        }
     }
     public class Component
     {
@@ -48,6 +54,7 @@ namespace UnityEngine
         public int GetInstanceID() { return instance; }
         public T GetComponent<T>() where T : class { return minor as T; }
     }
+    public class MonoBehaviour : Component { }
     public static class Object { public static void Destroy(GameObject target) { } }
 }
 
@@ -99,6 +106,8 @@ public static class AkSoundEngine
     public static Vector3 lastPosition;
     public static GameObject lastEmitter;
     public static AKRESULT RegisterGameObj(GameObject emitter) { return AKRESULT.AK_Success; }
+    public static bool IsInitialized() { return true; }
+    public static AKRESULT UnregisterGameObj(GameObject emitter) { return AKRESULT.AK_Success; }
     public static AKRESULT SetObjectPosition(GameObject emitter, float positionX, float positionY,
         float positionZ, float orientationX, float orientationY, float orientationZ,
         float frontX, float frontY, float frontZ)
