@@ -53,6 +53,12 @@ if ($dedupText -notmatch 'SelectByWeightWithoutDuplicatesFullPrereqs') { throw '
 if ($dedupText -notmatch 'SubshopStyleSelectByWeightWithoutDuplicatesFullPrereqs') { throw 'MISSING_WEIGHTED_SUBSHOP_PREFIX' }
 if ($dedupText -notmatch 'typeof\(GunberMuncherController\), "GetItemForPlayer"') { throw 'MISSING_MUNCHER_PREFIX' }
 if ($dedupText -notmatch 'typeof\(RewardPedestal\), "DetermineContents"') { throw 'MISSING_PEDESTAL_PREFIX' }
+if ($dedupText -notmatch 'typeof\(GungeonEggItem\), "CreateRewardItem"') { throw 'MISSING_EGG_PREFIX' }
+if ($dedupText -notmatch 'typeof\(WitchCauldronController\), "TossPlayerEquippedGun"') { throw 'MISSING_CAULDRON_PREFIX' }
+if ($dedupText -notmatch 'typeof\(ShrineBenefit\), "ApplyBenefit"') { throw 'MISSING_SHRINE_PREFIX' }
+if ($dedupText -notmatch 'typeof\(WallMimicController\), "BecomeMimic"') { throw 'MISSING_WALL_MIMIC_PREFIX' }
+$continuationText = [IO.File]::ReadAllText((Join-Path $srcDir 'EtgMultiplayerHostContinuation.cs'))
+if ($continuationText -notmatch 'RecordPersonalSlotEquipmentText\(pair\.Key') { throw 'MISSING_CONTINUATION_SEEN_SEED' }
 Write-Output 'PASS source-wiring-contracts'
 
 $tempOut = Join-Path ([IO.Path]::GetTempPath()) ('etgm-dedup-' + [guid]::NewGuid().ToString('N'))

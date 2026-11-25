@@ -162,6 +162,17 @@ namespace EtgMultiplayer
             return value < 0f ? "--" : Mathf.RoundToInt(value) + "ms";
         }
 
+        private bool IsBlockingOverlayUiOpen()
+        {
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            bool gamePaused = gm != null && gm.IsPaused;
+            bool minimapFullscreen = Minimap.HasInstance && Minimap.Instance != null && Minimap.Instance.IsFullscreen;
+            bool ammonomiconOpen = AmmonomiconController.HasInstance && AmmonomiconController.Instance != null
+                && (AmmonomiconController.Instance.IsOpen || AmmonomiconController.Instance.IsOpening);
+            return OverlayGateRules.ShouldSuppressWorldHudOverlay(
+                gamePaused, personalPauseActive, minimapFullscreen, ammonomiconOpen);
+        }
+
         private void DrawTeamVitals()
         {
             teamVitalsBottom = 0f;

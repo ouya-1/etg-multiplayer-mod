@@ -9103,13 +9103,22 @@ namespace EtgMultiplayer
         private void OnGUI()
         {
             DrawSystemClock();
-            DrawTeamVitals();
-            DrawDropInfoPanel();   // 左侧掉落物信息卡（用户需求 2026-09-20 第②项）；实现见 src/EtgMultiplayerDropInfoPanel.cs
-            DrawExitGateHint();
-            DrawFoyerGateHint();
-            DrawBossAssemblyHint();
-            DrawCoopLife();
-            DrawRescueHints();
+            if (!IsBlockingOverlayUiOpen())
+            {
+                DrawTeamVitals();
+                DrawDropInfoPanel();   // 左侧掉落物信息卡（用户需求 2026-09-20 第②项）；实现见 src/EtgMultiplayerDropInfoPanel.cs
+                DrawExitGateHint();
+                DrawFoyerGateHint();
+                DrawBossAssemblyHint();
+                DrawCoopLife();
+                DrawRescueHints();
+            }
+            else
+            {
+                teamVitalsBottom = 0f;
+                pingVisibleMask = 0;
+                DrawDropInfoPanel();
+            }
             DrawNotices();
             DrawSteamNotice();
             DrawLobbyLoadNotice();
