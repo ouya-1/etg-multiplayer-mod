@@ -101,7 +101,7 @@ finally {
     result = if ($failure) { 'FAILED' } else { 'COMPLETED' }
     failure = if ($failure) { $failure.ToString() } else { $null }
     scope = 'Actual native Interact, temporary setter, LocalShaderName, ClearOverrideShader and actual product capture/codec/uplink/receiver/final visual/metal consumer. Managed asset, transport and material boundary. No game, Unity, Wwise, Steam, deployment or WINDOW.'
-    limits = 'Shared routing/final callsites are connected by the fixture until main integrates; independent verification pending. No real ShaderCache load, tk2d/GPU material lifetime, native timing or pixel acceptance.'
+    limits = 'Fixture calls the product handlers and final consumer directly; shared hook/dispatch/tick placement requires separate source review. No real ShaderCache load, tk2d/GPU material lifetime, native timing or pixel acceptance.'
 } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $run.Output 'result.json') -Encoding utf8
 Write-Output "PLAYER_COSMIC_CLEANUP $cleanup"
 Write-Output "PLAYER_COSMIC_EVIDENCE $($run.Output)"

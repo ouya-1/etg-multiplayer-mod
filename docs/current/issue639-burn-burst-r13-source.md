@@ -21,7 +21,7 @@
    同处旧 State 注释应更新；共享 checker 移除 D7 State 审计 delta。旧 `tests/test_player_burn_burst_wiring.ps1` 仍硬编码 State（含 SelfTest 变异），应随主线统一更改或改走新 pipeline 入口，不能把旧字符串检查当功能验收。
 2. `EtgMultiplayerMod.ClearEnemies` 中现有 `ClearPlayerCigarette/ClearPlayerDownwellAfterImage` 旁调用 `ClearPlayerBurnBurst()`，退休旧层待发和去重；保留原 Install/Tick/接收 dispatch，不另加 producer。
 3. `EtgMultiplayerSession.ResetRemotePoseState` 和 `ClearRemotePlayers` 调用 `ClearPlayerBurnBurst()`，涵盖 wire-session、session-epoch、本地 slot/binding 变更及断连。`RemoveRemotePlayer(slot)` 调用 `ClearPlayerBurnBurstSlot(slot)`。
-4. `DiscardConnectionWork(connection)` 在 `ReleasePeerOrigin(connection)` 前调用 `ClearPlayerBurnBurstSlot(connection.assignedSlot)`，让主机不再转发已退休来源的 pending。远端 `EnsurePoseNamespace` 确认 namespace 发生变化、通过现有早退后，也调用 `ClearPlayerBurnBurstSlot(player.assignedSlot)`；不在每个 pose tick 清去重。主机新 binding 的 seen 本身已分 namespace，这些调用同时负责旧来源队列退休。
+4. `DiscardConnectionWork(connection)` 在 `ReleasePeerOrigin(connection)` 前调用 `ClearPlayerBurnBurstSlot(connection.assignedSlot)`，退休该槽作为来源或目标的pending。远端身份更换沿`AcceptIdentityAnnouncement → RemoveRemotePlayer`清理；`EnsurePoseNamespace`首次姿态绑定不清事件，避免合法事件先于首pose到达后被误删。主机新binding的seen本身已分namespace。
 5. 正常业务兼容升版归主线；wire255 与 D7 布局不变。未接上述清理前，不把本分支编译成功当 S1/S2 完整接线通过。
 
 ## 测试入口与作者实际结果
