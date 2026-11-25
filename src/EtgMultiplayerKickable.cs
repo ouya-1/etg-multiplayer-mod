@@ -327,7 +327,10 @@ namespace EtgMultiplayer
             binding.item.specRigidbody.Velocity = Vector2.zero;
             binding.item.transform.position = position;
             binding.item.specRigidbody.Reinitialize();
+            OnTeleportedObstacleReinitialized(binding.item.specRigidbody);
         }
+
+        static partial void OnTeleportedObstacleReinitialized(SpeculativeRigidbody obstacle);
 
         private bool PrepareKickableBreak(Component component, Vector2 position)
         {
