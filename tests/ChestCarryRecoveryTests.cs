@@ -231,7 +231,13 @@ namespace EtgMultiplayer
 
         private void ProcessRegistered()
         {
-            foreach (HostChestCarry entry in hostChestCarries.Values) ProcessHostCarry(entry);
+            int budget = ChestCarrySpawnsPerFrame;
+            foreach (HostChestCarry entry in hostChestCarries.Values)
+            {
+                int used = ProcessHostCarry(entry, budget);
+                budget -= used;
+                if (budget == 0) break;
+            }
         }
 
         private static void TwoStageRecovery(bool client, int count)
