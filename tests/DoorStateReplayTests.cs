@@ -308,6 +308,9 @@ namespace EtgMultiplayer
         }
         private static void MainTests()
         {
+            LockedRefusalRevisionTests();
+            LockedRefusalPreservesNewerWorldTests();
+            LockedRefusalPreservesOtherRequestsTests();
             LockedSnapshotPendingRequestTests();
             EtgMultiplayerPlugin p = Fresh();
             p.targets[1] = new DoorModel(); p.sceneReady = false;
@@ -449,6 +452,152 @@ namespace EtgMultiplayer
             ValidateStateGateAndNoUnlockerRegressionTests();
             RatLockRefundTests();
             RatLockRejectRelockTests();
+        }
+
+        private static void LockedRefusalRevisionTests()
+        {
+            foreach (byte doorClass in new byte[] { DoorLockWire.ClassDoorController, DoorLockWire.ClassInteractableLock })
+            {
+                foreach (bool deferred in new bool[] { false, true })
+                {
+                    byte[] revisions = { 1, 2, 1, 1 };
+                    string[] orders = { "without snapshot", "newer", "same", "older" };
+                    for (int order = 0; order < revisions.Length; order++)
+                    {
+                        EtgMultiplayerPlugin client = Fresh();
+                        client.targets[84] = new DoorModel { id = 84 };
+                        client.sceneReady = !deferred;
+                        client.Request(84, DoorLockWire.WantKey, 411u, doorClass, DoorLockWire.LockModeNormal);
+                        byte snapshotRevision = order == 3 ? (byte)2 : (byte)1;
+                        if (order != 0)
+                            client.Receive(DoorLockWire.BuildState(doorClass, DoorLockWire.StateLocked,
+                                84, 0u, 12f, 14f, DoorLockWire.NoUnlocker, DoorLockWire.LockModeNormal, snapshotRevision));
+                        Check(client.pendingDoorRequests.Count == 1 && client.pendingDoorRequestsByTxn.ContainsKey(411u),
+                            "refusal setup preserves pending request class=" + doorClass + " order=" + orders[order]);
+                        byte[] refusal = DoorLockWire.BuildState(doorClass, DoorLockWire.StateLocked,
+                            84, 411u, 12f, 14f, DoorLockWire.NoUnlocker, DoorLockWire.LockModeNormal, revisions[order]);
+                        client.Receive(refusal);
+                        string label = "ordinary locked refusal class=" + doorClass + " order=" + orders[order]
+                            + " deferred=" + deferred;
+                        Check(client.pendingDoorRequests.Count == 0 && !client.pendingDoorRequestsByTxn.ContainsKey(411u),
+                            label + " retires matching request before revision filtering or scene replay");
+                        byte expectedRevision = order == 0 ? (byte)1 : order == 1 ? (byte)2 : snapshotRevision;
+                        Check(client.doorRevisionById[84] == expectedRevision
+                            && client.doorStateById[84] == DoorLockWire.StateLocked
+                            && client.doorUnlockerById[84] == DoorLockWire.NoUnlocker,
+                            label + " keeps newest world revision");
+                        long received = client.doorLockStatesReceived;
+                        client.Receive(refusal);
+                        Check(client.pendingDoorRequests.Count == 0 && client.pendingDoorRequestsByTxn.Count == 0
+                            && client.doorLockStatesReceived == received && client.doorRevisionById[84] == expectedRevision,
+                            label + " duplicate neither settles again nor admits stale world state");
+                        Time.unscaledTime += DoorLockTotalTimeout + 1f;
+                        client.sceneReady = true;
+                        client.Tick();
+                        Check(client.targets[84].locked && client.PendingCount() == 0
+                            && client.fallbacks == 0 && client.sends == 0 && client.doorLockKeysCharged == 0
+                            && GameManager.Instance.PrimaryPlayer.carriedConsumables.KeyBullets == 5,
+                            label + " never retries falls back or charges after refusal");
+                    }
+                }
+            }
+        }
+
+        private static void LockedRefusalPreservesNewerWorldTests()
+        {
+            foreach (byte doorClass in new byte[] { DoorLockWire.ClassDoorController, DoorLockWire.ClassInteractableLock })
+            {
+                foreach (bool deferred in new bool[] { false, true })
+                {
+                    foreach (byte newerState in new byte[] { DoorLockWire.StateUnlocked, DoorLockWire.StateBusted })
+                    {
+                        EtgMultiplayerPlugin client = Fresh();
+                        client.targets[85] = new DoorModel { id = 85 };
+                        client.sceneReady = !deferred;
+                        byte opener = newerState == DoorLockWire.StateUnlocked ? (byte)2 : DoorLockWire.NoUnlocker;
+                        client.Receive(DoorLockWire.BuildState(doorClass, newerState, 85, 0u,
+                            12f, 14f, opener, DoorLockWire.LockModeNormal, 4));
+                        PendingDoorLockState queued = deferred ? client.pendingDoorStates[85] : null;
+                        client.Request(85, DoorLockWire.WantKey, 412u, doorClass, DoorLockWire.LockModeNormal);
+                        byte[] refusal = DoorLockWire.BuildState(doorClass, DoorLockWire.StateLocked,
+                            85, 412u, 12f, 14f, DoorLockWire.NoUnlocker, DoorLockWire.LockModeNormal, 3);
+                        int writes = client.writes;
+                        client.Receive(refusal);
+                        client.Receive(refusal);
+                        string label = "older refusal class=" + doorClass + " state=" + newerState + " deferred=" + deferred;
+                        Check(client.pendingDoorRequests.Count == 0 && client.pendingDoorRequestsByTxn.Count == 0,
+                            label + " settles matching transaction independently");
+                        Check(client.doorRevisionById[85] == 4 && client.doorStateById[85] == newerState
+                            && client.doorUnlockerById[85] == opener && client.writes == writes,
+                            label + " does not roll back mirror or native state");
+                        Check(!deferred || (ReferenceEquals(client.pendingDoorStates[85], queued)
+                            && client.doorStateOrder.Count == 1),
+                            label + " leaves newer deferred state intact");
+                        Time.unscaledTime += DoorLockTotalTimeout + 1f;
+                        client.sceneReady = true;
+                        client.Tick();
+                        Check((newerState == DoorLockWire.StateUnlocked ? !client.targets[85].locked : client.targets[85].busted)
+                            && client.PendingCount() == 0 && client.doorLockRelocks == 0
+                            && client.fallbacks == 0 && client.doorLockKeysCharged == 0,
+                            label + " replays newer world state without fallback or charge");
+                    }
+                }
+            }
+        }
+
+        private static void LockedRefusalPreservesOtherRequestsTests()
+        {
+            foreach (byte doorClass in new byte[] { DoorLockWire.ClassDoorController, DoorLockWire.ClassInteractableLock })
+            {
+                foreach (bool deferred in new bool[] { false, true })
+                {
+                    EtgMultiplayerPlugin client = Fresh();
+                    client.targets[86] = new DoorModel { id = 86 };
+                    client.sceneReady = !deferred;
+                    client.Request(86, DoorLockWire.WantKey, 413u, doorClass, DoorLockWire.LockModeNormal);
+                    byte[] oldRefusal = DoorLockWire.BuildState(doorClass, DoorLockWire.StateLocked,
+                        86, 413u, 12f, 14f, DoorLockWire.NoUnlocker, DoorLockWire.LockModeNormal, 1);
+                    client.Receive(oldRefusal);
+                    Check(client.pendingDoorRequests.Count == 0, "first refusal settles before new request deferred=" + deferred);
+                    client.Request(86, DoorLockWire.WantKey, 414u, doorClass, DoorLockWire.LockModeNormal);
+                    PendingDoorLockRequest renewed = client.pendingDoorRequestsByTxn[414u];
+                    client.Receive(oldRefusal);
+                    client.Receive(DoorLockWire.BuildState(doorClass, DoorLockWire.StateLocked,
+                        86, 999u, 12f, 14f, DoorLockWire.NoUnlocker, DoorLockWire.LockModeNormal, 2));
+                    Check(client.pendingDoorRequests.Count == 1 && ReferenceEquals(client.pendingDoorRequests[0], renewed)
+                        && client.pendingDoorRequestsByTxn.ContainsKey(414u),
+                        "duplicate or unmatched refusal preserves renewed request class=" + doorClass + " deferred=" + deferred);
+                    client.sceneReady = true;
+                    client.Tick();
+                    Check(client.pendingDoorRequests.Count == 1 && client.pendingDoorRequestsByTxn.ContainsKey(414u)
+                        && client.targets[86].locked && client.sends > 0,
+                        "deferred locked replay preserves renewed request and retry class=" + doorClass + " deferred=" + deferred);
+                    client.Receive(DoorLockWire.BuildState(doorClass, DoorLockWire.StateLocked,
+                        86, 413u, 12f, 14f, DoorLockWire.NoUnlocker, DoorLockWire.LockModeNormal, 3));
+                    Check(client.pendingDoorRequests.Count == 1 && client.pendingDoorRequestsByTxn.ContainsKey(414u),
+                        "newer world revision with ended transaction cannot cancel renewed request class=" + doorClass);
+                    client.Receive(DoorLockWire.BuildState(doorClass, DoorLockWire.StateUnlocked,
+                        86, 414u, 12f, 14f, 1, DoorLockWire.LockModeNormal, 4));
+                    Check(!client.targets[86].locked && client.pendingDoorRequests.Count == 0
+                        && client.pendingDoorRequestsByTxn.Count == 0 && client.doorLockKeysCharged == 1
+                        && GameManager.Instance.PrimaryPlayer.carriedConsumables.KeyBullets == 4,
+                        "renewed transaction still pays exactly once on grant class=" + doorClass + " deferred=" + deferred);
+                }
+                EtgMultiplayerPlugin otherDoor = Fresh();
+                otherDoor.targets[87] = new DoorModel { id = 87 };
+                otherDoor.targets[88] = new DoorModel { id = 88 };
+                otherDoor.Request(87, DoorLockWire.WantKey, 415u, doorClass, DoorLockWire.LockModeNormal);
+                otherDoor.Request(88, DoorLockWire.WantKey, 416u, doorClass, DoorLockWire.LockModeNormal);
+                otherDoor.Receive(DoorLockWire.BuildState(doorClass, DoorLockWire.StateLocked,
+                    87, 416u, 12f, 14f, DoorLockWire.NoUnlocker, DoorLockWire.LockModeNormal, 1));
+                Check(otherDoor.pendingDoorRequests.Count == 2 && otherDoor.pendingDoorRequestsByTxn.Count == 2,
+                    "transaction for another door settles neither request class=" + doorClass);
+                otherDoor.Receive(DoorLockWire.BuildState(doorClass, DoorLockWire.StateLocked,
+                    87, 415u, 12f, 14f, DoorLockWire.NoUnlocker, DoorLockWire.LockModeNormal, 1));
+                Check(otherDoor.pendingDoorRequests.Count == 1 && otherDoor.pendingDoorRequestsByTxn.ContainsKey(416u)
+                    && !otherDoor.pendingDoorRequestsByTxn.ContainsKey(415u),
+                    "matched refusal settles only its own door class=" + doorClass);
+            }
         }
 
         private static void LockedSnapshotPendingRequestTests()
