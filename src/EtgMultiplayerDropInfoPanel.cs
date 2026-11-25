@@ -218,6 +218,7 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.IsLoadingLevel || gm.IsPaused) return false;
             // 调试窗口固定在 (12,12)，与卡片同角 ⇒ 打开时整块跳过；结算页是全屏遮罩 ⇒ 也跳过。
+            if (Minimap.HasInstance && Minimap.Instance != null && Minimap.Instance.IsFullscreen) return false;
             return !panelOpen && !settlementPending && !settlementFinalized;
         }
 

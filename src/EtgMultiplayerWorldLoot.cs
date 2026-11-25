@@ -13,6 +13,8 @@ namespace EtgMultiplayer
         private readonly HashSet<RoomHandler> bossRewardRooms = new HashSet<RoomHandler>();
         private readonly HashSet<int> convertedBossPedestals = new HashSet<int>();
         private readonly Dictionary<string, Dictionary<int, int>> personalRewardRolls = new Dictionary<string, Dictionary<int, int>>();
+        private readonly Dictionary<int, HashSet<int>> personalSlotSeenPickups = new Dictionary<int, HashSet<int>>();
+        partial void CollectPersonalSlotOwnedIds(int slot, HashSet<int> owned);
         private long personalBossLootCreated;
         private long personalWorldLootCreated;
 
@@ -71,6 +73,16 @@ namespace EtgMultiplayer
                 pickupId = RollRewardPickupId(original, slot, token, rolled);
                 rolled[slot] = pickupId;
             }
+            if (pickupId > 0)
+            {
+                HashSet<int> seenBySlot;
+                if (!personalSlotSeenPickups.TryGetValue(slot, out seenBySlot))
+                {
+                    seenBySlot = new HashSet<int>();
+                    personalSlotSeenPickups[slot] = seenBySlot;
+                }
+                if (seenBySlot.Count < 1024) seenBySlot.Add(pickupId);
+            }
             if (pickupId == original.pickupId) return original;
             PickupObject template = PickupObjectDatabase.GetById(pickupId);
             if (template == null || EquipmentKind(template) != original.kind) return original;
@@ -121,37 +133,65 @@ namespace EtgMultiplayer
                 else if (qualityRoll >= 0.85f && qualityValue < (int)PickupObject.ItemQuality.S) qualityValue++;
                 List<int> pool = new List<int>();
                 List<int> freshPool = new List<int>();
+                List<int> unowned = new List<int>();
+                List<int> freshUnowned = new List<int>();
+                List<int> unseenUnowned = new List<int>();
+                List<int> freshUnseenUnowned = new List<int>();
+                HashSet<int> owned = new HashSet<int>();
+                CollectPersonalSlotOwnedIds(slot, owned);
+                HashSet<int> seenBySlot;
+                personalSlotSeenPickups.TryGetValue(slot, out seenBySlot);
                 RewardManager rewards = GameManager.Instance.RewardManager;
                 GenericLootTable table = original.kind == 1 ? rewards.GunsLootTable : rewards.ItemsLootTable;
-                foreach (WeightedGameObject entry in table.GetCompiledRawItems())
+                List<WeightedGameObject> compiled = table.GetCompiledRawItems();
+                int activeQuality = qualityValue;
+                for (int pass = 0; pass < 2; pass++)
                 {
-                    if (entry.weight <= 0f || entry.gameObject == null) continue;
-                    PickupObject candidate = entry.gameObject.GetComponent<PickupObject>();
-                    if (candidate == null || candidate.PickupObjectId < 0
-                        || candidate.PickupObjectId > ushort.MaxValue) continue;
-                    if (EquipmentKind(candidate) != original.kind) continue;
-                    if (candidate is SpiceItem) continue;
-                    if (candidate.quality == PickupObject.ItemQuality.EXCLUDED
-                        || candidate.quality == PickupObject.ItemQuality.SPECIAL) continue;
-                    if ((int)candidate.quality != qualityValue) continue;
-                    EncounterTrackable trackable = candidate.GetComponent<EncounterTrackable>();
-                    if (trackable != null && !trackable.PrerequisitesMet()) continue;
-                    bool prerequisitesMet = true;
-                    if (entry.additionalPrerequisites != null)
-                        foreach (DungeonPrerequisite prerequisite in entry.additionalPrerequisites)
-                            if (!prerequisite.CheckConditionsFulfilled())
+                    foreach (WeightedGameObject entry in compiled)
+                    {
+                        if (entry.weight <= 0f || entry.gameObject == null) continue;
+                        PickupObject candidate = entry.gameObject.GetComponent<PickupObject>();
+                        if (candidate == null || candidate.PickupObjectId < 0
+                            || candidate.PickupObjectId > ushort.MaxValue) continue;
+                        if (EquipmentKind(candidate) != original.kind) continue;
+                        if (candidate is SpiceItem) continue;
+                        if (candidate.quality == PickupObject.ItemQuality.EXCLUDED
+                            || candidate.quality == PickupObject.ItemQuality.SPECIAL) continue;
+                        if ((int)candidate.quality != activeQuality) continue;
+                        EncounterTrackable trackable = candidate.GetComponent<EncounterTrackable>();
+                        if (trackable != null && !trackable.PrerequisitesMet()) continue;
+                        bool prerequisitesMet = true;
+                        if (entry.additionalPrerequisites != null)
+                            foreach (DungeonPrerequisite prerequisite in entry.additionalPrerequisites)
+                                if (!prerequisite.CheckConditionsFulfilled())
+                                {
+                                    prerequisitesMet = false;
+                                    break;
+                                }
+                        if (!prerequisitesMet) continue;
+                        int candidateId = candidate.PickupObjectId;
+                        bool isFresh = !RolledForAnySlot(rolled, candidateId);
+                        bool isUnowned = !owned.Contains(candidateId);
+                        bool isUnseen = seenBySlot == null || !seenBySlot.Contains(candidateId);
+                        pool.Add(candidateId);
+                        if (isFresh) freshPool.Add(candidateId);
+                        if (isUnowned)
+                        {
+                            unowned.Add(candidateId);
+                            if (isFresh) freshUnowned.Add(candidateId);
+                            if (isUnseen)
                             {
-                                prerequisitesMet = false;
-                                break;
+                                unseenUnowned.Add(candidateId);
+                                if (isFresh) freshUnseenUnowned.Add(candidateId);
                             }
-                    if (!prerequisitesMet) continue;
-                    pool.Add(candidate.PickupObjectId);
-                    if (!RolledForAnySlot(rolled, candidate.PickupObjectId)) freshPool.Add(candidate.PickupObjectId);
+                        }
+                    }
+                    if (pool.Count > 0 || activeQuality == (int)baseQuality) break;
+                    activeQuality = (int)baseQuality;
                 }
-                // Moderate dedup: prefer an item no other slot received this
-                // round, but allow repeats when the tier pool is exhausted.
-                List<int> selection = freshPool.Count > 0 ? freshPool : pool;
-                if (selection.Count == 0) return original.pickupId;
+                List<int> selection = PersonalLootDedupRules.SelectCandidatePool(
+                    freshUnseenUnowned, freshUnowned, unseenUnowned, unowned, freshPool, pool);
+                if (selection == null || selection.Count == 0) return original.pickupId;
                 return selection[random.Next(selection.Count)];
             }
         }
@@ -307,6 +347,7 @@ namespace EtgMultiplayer
             if (currencyPickup != null)
                 InstallPatch(harmony, "CurrencyPickup.Pickup(prefix+postfix)", currencyPickup,
                     "CurrencyPickupPrefix", "CurrencyPickupPostfix");
+            InstallPersonalLootDedupHooks(harmony);
             InstallTrace("---- install end lines=" + worldLootInstallLines);
             LogBoth("Currency drop hooks applied: " + currencyHooks + " LootEngine entry points, debris="
                 + (spawnDebris != null) + ", pinata=" + (pinata != null) + ", pickupPrefix="

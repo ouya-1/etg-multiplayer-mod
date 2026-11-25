@@ -58,6 +58,7 @@ namespace EtgMultiplayer
             mapTeleportTargetField = AccessTools.Field(typeof(MinimapUIController),
                 "m_currentTeleportTarget");
             mapTeleportHooksInstalled = true;
+            InstallMinimapDockDropHooks(harmony);
             LogBoth("Map teleport hooks applied (visited-only + host room check, fail closed).");
         }
 
@@ -65,6 +66,7 @@ namespace EtgMultiplayer
         // return false = 已在本 prefix 内完成门禁判定且不执行传送。
         private static bool MapTeleportAttemptPrefix(MinimapUIController __instance)
         {
+            if (ConsumeMinimapDockTeleportSuppression()) return false;
             // 原生三门逐条复查（原方法被拦下；放行路径由原生再跑一遍，幂等只读，无害）。
             if (Minimap.Instance != null && Minimap.Instance.PreventAllTeleports) return false;
             if (GameUIRoot.Instance != null && GameUIRoot.Instance.DisplayingConversationBar)

@@ -44,7 +44,11 @@ function Get-MemberText([string]$Text, [string]$Name, [string]$Label) {
 
 function Get-Projection([string]$Text, [string]$StateText, [string]$Label) {
     $projection = [Text.StringBuilder]::new("using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n")
-    foreach ($name in @('personalRewardRolls', 'RollPersonalRewardState', 'RollPersonalRewardIdForTest', 'RolledForAnySlot', 'RollRewardPickupId')) {
+    $members = @('personalRewardRolls', 'RollPersonalRewardState', 'RollPersonalRewardIdForTest', 'RolledForAnySlot', 'RollRewardPickupId')
+    if ($Label -eq 'current') {
+        $members = @('personalRewardRolls', 'personalSlotSeenPickups', 'CollectPersonalSlotOwnedIds', 'RollPersonalRewardState', 'RollPersonalRewardIdForTest', 'RolledForAnySlot', 'RollRewardPickupId')
+    }
+    foreach ($name in $members) {
         $null = $projection.AppendLine((Get-MemberText $Text $name $Label))
     }
     foreach ($name in @('PickupState', 'EquipmentKind')) {
@@ -117,12 +121,15 @@ try {
     $fixture = $fixturePath
     $candidateExe = Join-Path $output 'RewardLootEligibilityTests.candidate.exe'
     $legacyExe = Join-Path $output 'RewardLootEligibilityTests.legacy.exe'
+    $rulesPath = Join-Path $source 'EtgMultiplayerPersonalLootDedupRules.cs'
+    if (-not (Test-Path -LiteralPath $rulesPath -PathType Leaf)) { throw 'DEDUP_RULES_SOURCE_MISSING' }
     foreach ($entry in @(@($candidateExe, $currentSource, 'candidate'), @($legacyExe, $legacySource, 'legacy'))) {
         $exe = [string]$entry[0]
         $projection = [string]$entry[1]
         $label = [string]$entry[2]
         $generated.Add($exe)
-        $compile = @(& $compiler /nologo /noconfig /utf8output /langversion:5 /debug- /target:exe "/out:$exe" /reference:System.dll /reference:System.Core.dll $projection $fixture 2>&1 | ForEach-Object { "$_" })
+        $sources = if ($label -eq 'candidate') { @($projection, $rulesPath, $fixture) } else { @($projection, $fixture) }
+        $compile = @(& $compiler /nologo /noconfig /utf8output /langversion:5 /debug- /target:exe "/out:$exe" /reference:System.dll /reference:System.Core.dll @sources 2>&1 | ForEach-Object { "$_" })
         if ($LASTEXITCODE -ne 0) {
             $compile | ForEach-Object { Write-Output "UNEXPECTED_ERROR $label compile | $_" }
             throw "FIXTURE_COMPILE_FAILED_$label"

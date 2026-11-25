@@ -148,6 +148,7 @@ namespace EtgMultiplayer
                     }
                 }
                 if (!PickupAcquisitionCurrent(attempt) || !PickupAcquisitionOwned(attempt)) return false;
+                MarkAcquiredEquipmentEncountered(attempt.acquired ?? attempt.source);
                 attempt.completed = true;
                 return true;
             }
