@@ -294,6 +294,18 @@ Goop修订产品`f3d73f12`基于650ff209，集成到第一批主线后为`c8842a
 
 本轮经济作者三份重复控制台日志`etgm-r9-economy-claims-current-r2-console.log`、`etgm-r9-economy-claims-base-r2-console.log`、`etgm-r9-economy-claims-regression-console.log`位于TEMP根，其清理被自动审批以`blocked by policy`拒绝；未重试/换方式，保留并记BLOCKED。其余最终定向输出和构建按各入口实际清理，不因此声称整轮全清。
 
+#651候选`cdde5c0a`独立从主仓构建：`%TEMP%/etgm-651-independent-fullbuild-20261126-01/result.json`，593源/63资源/18引用、0错49警，compiler/tool exit0，compat366/plugin0.366.0、wire255。以保留候选运行`r9-player-cheese-native-il.ps1 -ProductPath <DLL> -OutputDirectory <新TEMP>`：`etgm-r9-cheese-il-independent-20261126-01`中fixture compile/test exit0，正式游戏HandleDuration IL和managed transpiler285/0。核真实spawn/Despawn调用与静态wrapper签名、分支标签和安装接线，不调用Unity游戏原生。完整编译目录及IL scratch已清。
+
+#651 DLL后续清理前检要求个人SID而实际owner为BUILTIN/Administrators，入口自行阻断，未发生删除尝试；不是系统权限拒绝，也不据此判他人产物。`etgm-651-independent-fullbuild-20261126-01/EtgMultiplayerMod.dll`保留，新增cleanup-20261126.json记BLOCKED；原RetainCandidate构建结果保持RETAINED，未换方式续删。
+
+独立`etgm651-forms-independent-8f9a96c9faee40aa87b2bdb2163be561`：Hello兼容入口30/0、exit0，真实当前366拒365/367及旧shape/wire，边界为提取成员并非双插件实机；输出在同名`-hello`目录，生成C#/EXE已清。资源入口以Python3.13隔离模式、UnityPy1.25.4只读3bundle，9项true/exit0；目标662唯一、5组件全解析、intro/player/outro同collection/material0、无材质事件/override及collider定义。全扫描有1个无关外部script未解析，目标没有此缺口；stdout JSON保留，不导出资源。UnityPy目录为既有当前依赖，未清。
+
+同轮首次正常CLR及四mutation均在Add-Type缺ReliableTransactionReceiver时exit1，没有行为断言，不能算mutation命中。只补真实ReliableStream源到夹具后再独立执行，旧五次失败保留。Opcode首次223/223可达但policy因0x65/0x7f未登记exit1；当前仅补本票0x65，既有#1545的0x7f checker缺口不在本票修改范围，完整gate不记通过。其内存自检原已捕获缺路由、分类漂移、7个policy mutation及11个parser边界，不抵消正常gate失败。
+
+#651修订独立结果`%TEMP%/etgm651-clr-followup-466d258342104829ae75a56bcf95eb1c`：正常145/0、exit0；四mutation均进入CLR行为断言并exit1：NoCapture139/14、IgnoreDespawn145/2、RestartPhase145/3、LoseOrigin145/1。NoCapture因无snapshot跳过部分后续wire断言，实际139不虚报145。执行完整Cheese runtime/wire及真实Protocol/EnvelopeCodec/ReliableStream，Unity对象/引擎调用、Harmony安装、Peer/transport为边界；首次CS0246不改写。
+
+opcode对照输出`etgm651-opcode-followup-996dc01c624f48edb6a72b499eaa961c`：integration正常declared250、values/reachable223/223、unreachable0；main79de9652为249、222/222、0；两者都仅0x7f policy-delta-list失败、exit1。当前0x65不再报错。两组SelfTest均完成11个parser检查、删路由、live分类漂移及7个policy mutation，全部caught，不抵消整门失败。无源副本/文件系统mutation。两个新输出根只保命令/日志/JSON与执行器，无生成DLL/EXE；产品未改，未重复已通过的fullbuild/IL/resource/compat。
+
 ## 曾失败或不构成通过的运行
 
 - 旧拳套夹具缺当前爆炸/蓝色石弹源常量，先记编译失败，再补实际常量提取。ResetBaseline曾漏登记新增用例名，测试体通过而核对失败；修正名称列表后保留原六项失败。

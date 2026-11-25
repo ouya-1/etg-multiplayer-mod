@@ -15,7 +15,8 @@ $parts = @(
     $runtime,
     [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerPlayerCheeseWire.cs')),
     [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerProjectileWire.cs')),
-    [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerProtocol.cs'))
+    [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerProtocol.cs')),
+    [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerReliableStream.cs'))
 )
 $usings = @($parts | ForEach-Object { [regex]::Matches($_, '(?m)^using [^;\r\n]+;') | ForEach-Object Value } | Select-Object -Unique)
 $definitions = $parts | ForEach-Object { [regex]::Replace($_, '(?m)^using [^;\r\n]+;\r?\n', '') }
