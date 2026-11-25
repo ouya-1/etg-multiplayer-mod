@@ -1,0 +1,87 @@
+#requires -Version 7.0
+[CmdletBinding()]
+param()
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'POWERSHELL_7_REQUIRED' }
+
+$project = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
+$srcDir = Join-Path $project 'src'
+$rulesPath = Join-Path $srcDir 'EtgMultiplayerMasteryHiddenFloorRules.cs'
+$implPath = Join-Path $srcDir 'EtgMultiplayerMasteryHiddenFloor.cs'
+$modPath = Join-Path $srcDir 'EtgMultiplayerMod.cs'
+$vitalsPath = Join-Path $srcDir 'EtgMultiplayerVitals.cs'
+$crestPath = Join-Path $srcDir 'EtgMultiplayerCrestOffering.cs'
+$fixturePath = Join-Path $PSScriptRoot 'MasteryHiddenFloorRulesTests.cs'
+
+$modText = [IO.File]::ReadAllText($modPath)
+foreach ($needle in @('InstallMasteryAndHiddenFloorHooks(', 'TickMasteryAndHiddenFloor(', 'ClearMasteryAndHiddenFloorState(')) {
+    if ($modText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
+        throw "MISSING_MOD_WIRING_$needle"
+    }
+}
+
+$vitalsText = [IO.File]::ReadAllText($vitalsPath)
+if ($vitalsText.IndexOf('ObserveBossFlawlessVitals(', [StringComparison]::Ordinal) -lt 0) {
+    throw 'MISSING_VITALS_WIRING_ObserveBossFlawlessVitals'
+}
+
+$crestText = [IO.File]::ReadAllText($crestPath)
+foreach ($needle in @('TryWakeCrestDoorRoom(', 'CheckCrestOfferingRange(')) {
+    if ($crestText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
+        throw "MISSING_CREST_WIRING_$needle"
+    }
+}
+
+$implText = [IO.File]::ReadAllText($implPath)
+foreach ($needle in @(
+    'HandleBossClearReward',
+    'BossMasteryPerPlayerPostfix',
+    'EnemyKillStatRecorded',
+    'SuppressBroadcastMasteryStatPrefix',
+    'CountMasteryTokenPickup',
+    'OnLocalMasteryTokenPickedUp',
+    'MaterializePersonalLootMasteryPrefix',
+    'ClearWorldLootMasteryPostfix',
+    'CheckMasterySlotEligibility',
+    'ClearMasteryTemplates',
+    'ACHIEVEMENT_NOBOSSDAMAGE_HOLLOW',
+    'ShouldSpawnRemoteOnlyMasteryTemplate',
+    'ShouldGrantPersonalMasteryCopy',
+    'TryWakeCrestDoorRoom',
+    'CheckCrestOfferingRange',
+    'WakeOccupiedHiddenFloorRooms',
+    'CrestDoorController',
+    'door.specRigidbody',
+    'SecretFloorInteractableController',
+    'FireplaceController',
+    'SellCellController',
+    'HellDragZoneController',
+    'DelayedLoadCustomLevel',
+    'DelayedLoadNextLevel'
+)) {
+    if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
+        throw "MISSING_IMPL_WIRING_$needle"
+    }
+}
+Write-Output 'PASS source-wiring-contracts'
+
+$tempOut = Join-Path ([IO.Path]::GetTempPath()) ('etgm-mastery-hidden-' + [guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $tempOut
+try {
+    $exePath = Join-Path $tempOut 'MasteryHiddenFloorRulesTests.exe'
+    $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    $out = @(& $compiler /nologo /noconfig /utf8output /langversion:5 /debug- /target:exe "/out:$exePath" /reference:System.dll $rulesPath $fixturePath 2>&1 | ForEach-Object { "$_" })
+    if ($LASTEXITCODE -ne 0) {
+        $out | ForEach-Object { Write-Output $_ }
+        throw 'MASTERY_HIDDEN_TEST_COMPILE_FAILED'
+    }
+    $run = @(& $exePath 2>&1 | ForEach-Object { "$_" })
+    foreach ($line in $run) { Write-Output $line }
+    if ($LASTEXITCODE -ne 0 -or -not ($run -contains 'SUMMARY PASS')) {
+        throw 'MASTERY_HIDDEN_TESTS_FAILED'
+    }
+} finally {
+    if (Test-Path -LiteralPath $tempOut) { Remove-Item -LiteralPath $tempOut -Recurse -Force }
+}

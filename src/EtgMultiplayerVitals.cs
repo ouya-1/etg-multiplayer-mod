@@ -670,6 +670,8 @@ namespace EtgMultiplayer
             return sb.ToString();
         }
 
+        partial void ObserveBossFlawlessVitals(int slot, PlayerVitals previous, PlayerVitals incoming);
+
         private void AcceptPlayerVitals(int slot, PlayerVitals incoming, Vector2? downAnchor = null, float ghostSpeed = 0f)
         {
             if (incoming == null || slot < 0 || slot > MaxPeers || settlementFinalized) return;
@@ -709,6 +711,7 @@ namespace EtgMultiplayer
                         }
                         if (downAnchor.HasValue)
                             ObserveCoopVitals(slot, incoming.deaths, (incoming.flags & 1) != 0, downAnchor, ghostSpeed);
+            ObserveBossFlawlessVitals(slot, previous, incoming);
                     }
                     return;
                 }
@@ -731,6 +734,7 @@ namespace EtgMultiplayer
             stats.deaths += incoming.deaths - (previous != null ? previous.deaths : 0);
             playerVitals[slot] = incoming;
             ObserveCoopVitals(slot, incoming.deaths, (incoming.flags & 1) != 0, downAnchor, ghostSpeed);
+            ObserveBossFlawlessVitals(slot, previous, incoming);
             CoopLife life = GetCoopLife(slot);
             if (slot == heroSacrificeSlot && incoming.deaths == life.deaths && (incoming.flags & 16) != 0)
             {

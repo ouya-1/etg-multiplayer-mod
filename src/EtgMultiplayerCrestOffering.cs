@@ -169,6 +169,9 @@ namespace EtgMultiplayer
             }
         }
 
+        partial void TryWakeCrestDoorRoom(CrestOfferingFrame frame, ref CrestDoorBinding binding);
+        partial void CheckCrestOfferingRange(CrestDoorBinding binding, CrestOfferingFrame frame, Vector2 remotePos, ref bool rejected);
+
         private void BeginCrestOffering(CrestOfferingTransaction transaction, int slot)
         {
             CrestOfferingFrame frame = transaction.frame;
@@ -181,13 +184,17 @@ namespace EtgMultiplayer
                     && previous.frame.door == frame.door)
                 { RejectCrestOffering(transaction); return; }
             CrestDoorBinding binding = FindCrestDoor(new CrestDoorEvent { Id = frame.door, X = frame.x, Y = frame.y });
+            TryWakeCrestDoorRoom(frame, ref binding);
             if (binding == null || binding.started || binding.failed || binding.queued)
             { RejectCrestOffering(transaction); return; }
             if (slot != 0)
             {
                 Peer remote;
-                if (!remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos || remote.floor != hostFloorCounter
-                    || ((Vector2)remote.netPos - new Vector2(frame.x, frame.y)).sqrMagnitude > 16f)
+                if (!remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos || remote.floor != hostFloorCounter)
+                { RejectCrestOffering(transaction); return; }
+                bool rangeRejected = ((Vector2)remote.netPos - new Vector2(frame.x, frame.y)).sqrMagnitude > 16f;
+                CheckCrestOfferingRange(binding, frame, (Vector2)remote.netPos, ref rangeRejected);
+                if (rangeRejected)
                 { RejectCrestOffering(transaction); return; }
             }
             binding.queued = true;

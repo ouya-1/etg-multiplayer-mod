@@ -1,0 +1,860 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using Dungeonator;
+using HarmonyLib;
+using HutongGames.PlayMaker;
+using UnityEngine;
+
+namespace EtgMultiplayer
+{
+    public partial class EtgMultiplayerPlugin
+    {
+        private static readonly FieldInfo MasteryCrestOpenField =
+            AccessTools.Field(typeof(CrestDoorController), "m_isOpen");
+        private static readonly FieldInfo MasteryCrestCryoField =
+            AccessTools.Field(typeof(CrestDoorController), "m_cryoBool");
+        private static readonly FieldInfo MasterySecretOpenedField =
+            AccessTools.Field(typeof(SecretFloorInteractableController), "m_hasOpened");
+        private static readonly FieldInfo MasterySecretLoadingField =
+            AccessTools.Field(typeof(SecretFloorInteractableController), "m_isLoading");
+        private static readonly FieldInfo MasterySecretCryoField =
+            AccessTools.Field(typeof(SecretFloorInteractableController), "m_cryoBool");
+        private static readonly MethodInfo MasterySecretValidMethod =
+            AccessTools.Method(typeof(SecretFloorInteractableController), "IsValidForUse");
+        private static readonly FieldInfo MasteryHellHoleActiveField =
+            AccessTools.Field(typeof(HellDragZoneController), "m_holeIsActive");
+        private static readonly FieldInfo MasteryHellCryoField =
+            AccessTools.Field(typeof(HellDragZoneController), "m_cryoBool");
+        private static readonly FieldInfo MasterySellExplodedField =
+            AccessTools.Field(typeof(SellCellController), "m_isExploded");
+        private static readonly MethodInfo MasterySellWidthMethod =
+            AccessTools.Method(typeof(SellCellController), "GetWidth");
+        private static readonly MethodInfo MasterySellHeightMethod =
+            AccessTools.Method(typeof(SellCellController), "GetHeight");
+
+        private sealed class BossFlawlessRoomState
+        {
+            public RoomHandler room;
+            public readonly bool[] baselineRecorded = new bool[MaxPeers + 1];
+            public readonly bool[] participated = new bool[MaxPeers + 1];
+            public readonly bool[] damaged = new bool[MaxPeers + 1];
+            public readonly double[] baseDamage = new double[MaxPeers + 1];
+            public readonly double[] baseArmor = new double[MaxPeers + 1];
+            public readonly int[] baseDeaths = new int[MaxPeers + 1];
+            public bool cleared;
+        }
+
+        private readonly Dictionary<RoomHandler, BossFlawlessRoomState> bossFlawlessRooms =
+            new Dictionary<RoomHandler, BossFlawlessRoomState>();
+        private readonly Dictionary<RoomHandler, bool[]> bossFlawlessEligibilityByRoom =
+            new Dictionary<RoomHandler, bool[]>();
+        private readonly Dictionary<string, bool[]> masteryTemplateEligibility =
+            new Dictionary<string, bool[]>();
+        private readonly HashSet<string> masteryTemplateTokens = new HashSet<string>();
+        private readonly HashSet<int> localMasteryCreditedFloors = new HashSet<int>();
+
+        private CrestDoorController[] cachedCrestDoors = new CrestDoorController[0];
+        private SecretFloorInteractableController[] cachedSecretInteractables = new SecretFloorInteractableController[0];
+        private FireplaceController[] cachedFireplaces = new FireplaceController[0];
+        private SellCellController[] cachedSellCells = new SellCellController[0];
+        private HellDragZoneController[] cachedHellDragZones = new HellDragZoneController[0];
+        private int hiddenFloorCacheFloor = int.MinValue;
+        private float nextHiddenFloorCacheAt;
+        private bool masteryHiddenFloorTransitionTriggered;
+        private readonly float[] abbeyRemoteDwell = new float[MaxPeers + 1];
+        private readonly float[] secretStairsRemoteDwell = new float[MaxPeers + 1];
+
+        private void InstallMasteryAndHiddenFloorHooks(Harmony harmony)
+        {
+            Type hooks = typeof(EtgMultiplayerPlugin);
+            MethodInfo bossClear = AccessTools.Method(typeof(RoomHandler), "HandleBossClearReward");
+            if (bossClear != null)
+            {
+                harmony.Patch(bossClear, postfix: new HarmonyMethod(hooks, "BossMasteryPerPlayerPostfix"));
+            }
+            MethodInfo statRecorded = AccessTools.Method(hooks, "EnemyKillStatRecorded", new Type[] { typeof(TrackedStats) });
+            if (statRecorded != null)
+            {
+                harmony.Patch(statRecorded, prefix: new HarmonyMethod(hooks, "SuppressBroadcastMasteryStatPrefix"));
+            }
+            MethodInfo countMastery = AccessTools.Method(hooks, "CountMasteryTokenPickup");
+            if (countMastery != null)
+            {
+                harmony.Patch(countMastery,
+                    prefix: new HarmonyMethod(hooks, "CountMasteryTokenPickupPrefix"),
+                    postfix: new HarmonyMethod(hooks, "CountMasteryTokenPickupPostfix"));
+            }
+            MethodInfo materializeLoot = AccessTools.Method(hooks, "MaterializePersonalLoot",
+                new Type[] { typeof(PersonalLootTemplate), typeof(int) });
+            if (materializeLoot != null)
+            {
+                harmony.Patch(materializeLoot, prefix: new HarmonyMethod(hooks, "MaterializePersonalLootMasteryPrefix"));
+            }
+            MethodInfo clearWorldLoot = AccessTools.Method(hooks, "ClearWorldLootState");
+            if (clearWorldLoot != null)
+            {
+                harmony.Patch(clearWorldLoot, postfix: new HarmonyMethod(hooks, "ClearWorldLootMasteryPostfix"));
+            }
+        }
+
+        public static bool SuppressBroadcastMasteryStatPrefix(TrackedStats stat)
+        {
+            if (stat != TrackedStats.MASTERY_TOKENS_RECEIVED) return true;
+            EtgMultiplayerPlugin plugin = Instance;
+            return !MasteryHiddenFloorRules.ShouldSuppressBroadcastMasteryStat(plugin != null && plugin.sessionStarted);
+        }
+
+        public static void CountMasteryTokenPickupPrefix(EtgMultiplayerPlugin __instance, ref long __state)
+        {
+            __state = __instance != null ? __instance.masteryTokensCounted : 0L;
+        }
+
+        public static void CountMasteryTokenPickupPostfix(EtgMultiplayerPlugin __instance, PlayerController player, long __state)
+        {
+            if (__instance == null || __instance.masteryTokensCounted <= __state) return;
+            __instance.OnLocalMasteryTokenPickedUp(player);
+        }
+
+        private void OnLocalMasteryTokenPickedUp(PlayerController player)
+        {
+            if (!sessionStarted || !IsClient || player == null) return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.PrimaryPlayer != player || gm.Dungeon == null || gm.Dungeon.tileIndices == null) return;
+            if (!localMasteryCreditedFloors.Add(myFloor)) return;
+
+            player.MasteryTokensCollectedThisRun++;
+            if (GameStatsManager.HasInstance)
+            {
+                GameStatsManager.Instance.RegisterStatChange(TrackedStats.MASTERY_TOKENS_RECEIVED, 1f);
+                GungeonFlags masteryFlag;
+                if (TryGetMasteryAchievementFlag(gm.Dungeon.tileIndices.tilesetId, out masteryFlag))
+                {
+                    GameStatsManager.Instance.SetFlag(masteryFlag, true);
+                }
+            }
+            LogBoth("MASTERY-CLIENT-CREDIT floor=" + myFloor + " count=" + player.MasteryTokensCollectedThisRun);
+        }
+
+        private static bool TryGetMasteryAchievementFlag(GlobalDungeonData.ValidTilesets tileset, out GungeonFlags flag)
+        {
+            switch (tileset)
+            {
+                case GlobalDungeonData.ValidTilesets.CASTLEGEON:
+                    flag = GungeonFlags.ACHIEVEMENT_NOBOSSDAMAGE_CASTLE;
+                    return true;
+                case GlobalDungeonData.ValidTilesets.GUNGEON:
+                    flag = GungeonFlags.ACHIEVEMENT_NOBOSSDAMAGE_GUNGEON;
+                    return true;
+                case GlobalDungeonData.ValidTilesets.MINEGEON:
+                    flag = GungeonFlags.ACHIEVEMENT_NOBOSSDAMAGE_MINES;
+                    return true;
+                case GlobalDungeonData.ValidTilesets.CATACOMBGEON:
+                    flag = GungeonFlags.ACHIEVEMENT_NOBOSSDAMAGE_HOLLOW;
+                    return true;
+                case GlobalDungeonData.ValidTilesets.FORGEGEON:
+                    flag = GungeonFlags.ACHIEVEMENT_NOBOSSDAMAGE_FORGE;
+                    return true;
+                default:
+                    flag = (GungeonFlags)0;
+                    return false;
+            }
+        }
+
+        partial void ObserveBossFlawlessVitals(int slot, PlayerVitals previous, PlayerVitals incoming)
+        {
+            if (IsClient || !hosting || !sessionStarted || incoming == null || bossFlawlessRooms.Count == 0) return;
+            bool down = (incoming.flags & 1) != 0 || IsSlotDownOrDeadForMastery(slot);
+            foreach (KeyValuePair<RoomHandler, BossFlawlessRoomState> entry in bossFlawlessRooms)
+            {
+                BossFlawlessRoomState state = entry.Value;
+                if (state == null || state.cleared || slot < 0 || slot > MaxPeers) continue;
+                if (!state.baselineRecorded[slot] || !state.participated[slot] || state.damaged[slot]) continue;
+                bool hostDamaged = state.room != null && state.room.PlayerHasTakenDamageInThisRoom;
+                if (MasteryHiddenFloorRules.HasSlotTakenBossDamage(
+                    incoming.damageTaken, state.baseDamage[slot],
+                    incoming.armorLost, state.baseArmor[slot],
+                    incoming.deaths, state.baseDeaths[slot],
+                    down, slot == 0, hostDamaged))
+                {
+                    state.damaged[slot] = true;
+                }
+            }
+        }
+
+        private static bool MaterializePersonalLootMasteryPrefix(EtgMultiplayerPlugin __instance,
+            PersonalLootTemplate template, int slot)
+        {
+            if (__instance == null || template == null) return true;
+            bool eligible = true;
+            __instance.CheckMasterySlotEligibility(template, slot, ref eligible);
+            return eligible;
+        }
+
+        public static void ClearWorldLootMasteryPostfix(EtgMultiplayerPlugin __instance)
+        {
+            if (__instance != null) __instance.ClearMasteryTemplates();
+        }
+
+        private void CheckMasterySlotEligibility(PersonalLootTemplate template, int slot, ref bool eligible)
+        {
+            if (template == null || template.state == null || !sessionStarted || IsClient) return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            Dungeon dungeon = gm != null ? gm.Dungeon : null;
+            bool isMasteryToken = masteryTemplateTokens.Contains(template.token)
+                || (dungeon != null && dungeon.BossMasteryTokenItemId >= 0
+                    && template.bossReward && template.state.pickupId == dungeon.BossMasteryTokenItemId);
+            if (!isMasteryToken) return;
+            masteryTemplateTokens.Add(template.token);
+            bool[] eligibility;
+            if (!masteryTemplateEligibility.TryGetValue(template.token, out eligibility))
+            {
+                RoomHandler room = template.position.GetAbsoluteRoom();
+                if (room == null || !bossFlawlessEligibilityByRoom.TryGetValue(room, out eligibility))
+                {
+                    return;
+                }
+                masteryTemplateEligibility[template.token] = eligibility;
+            }
+            bool slotFlawless = slot >= 0 && slot < eligibility.Length && eligibility[slot];
+            bool participated = slotFlawless;
+            RoomHandler bossRoom = template.position.GetAbsoluteRoom();
+            BossFlawlessRoomState tracked;
+            if (bossRoom != null && bossFlawlessRooms.TryGetValue(bossRoom, out tracked) && slot >= 0 && slot <= MaxPeers)
+            {
+                participated = tracked.participated[slot];
+            }
+            eligible = MasteryHiddenFloorRules.ShouldGrantPersonalMasteryCopy(true, sessionStarted, participated, slotFlawless);
+        }
+
+        private void ClearMasteryTemplates()
+        {
+            bossFlawlessRooms.Clear();
+            bossFlawlessEligibilityByRoom.Clear();
+            masteryTemplateEligibility.Clear();
+            masteryTemplateTokens.Clear();
+            masteryHiddenFloorTransitionTriggered = false;
+            for (int i = 0; i <= MaxPeers; i++)
+            {
+                abbeyRemoteDwell[i] = 0f;
+                secretStairsRemoteDwell[i] = 0f;
+            }
+        }
+
+        public static void BossMasteryPerPlayerPostfix(RoomHandler __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.hosting || !plugin.sessionStarted || plugin.IsClient || __instance == null) return;
+            plugin.HandleBossMasteryCleared(__instance);
+        }
+
+        private void HandleBossMasteryCleared(RoomHandler bossRoom)
+        {
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            Dungeon dungeon = gm != null ? gm.Dungeon : null;
+            if (gm == null || dungeon == null || dungeon.data == null || dungeon.BossMasteryTokenItemId < 0) return;
+
+            BossFlawlessRoomState state;
+            bossFlawlessRooms.TryGetValue(bossRoom, out state);
+            if (state != null) state.cleared = true;
+
+            bool[] flawless = new bool[MaxPeers + 1];
+            bool anyRemoteFlawless = false;
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                bool isHost = slot == 0;
+                bool participated;
+                bool damaged;
+                double dmg, armor;
+                int deaths;
+                bool hasVitals = TryReadSlotCumulativeVitals(slot, out dmg, out armor, out deaths);
+                bool down = IsSlotDownOrDeadForMastery(slot);
+                if (state != null && state.baselineRecorded[slot])
+                {
+                    participated = state.participated[slot];
+                    damaged = state.damaged[slot];
+                    if (participated && !damaged && hasVitals)
+                    {
+                        if (MasteryHiddenFloorRules.HasSlotTakenBossDamage(
+                            dmg, state.baseDamage[slot],
+                            armor, state.baseArmor[slot],
+                            deaths, state.baseDeaths[slot],
+                            down, isHost, bossRoom.PlayerHasTakenDamageInThisRoom))
+                        {
+                            damaged = true;
+                            state.damaged[slot] = true;
+                        }
+                    }
+                }
+                else
+                {
+                    participated = IsSlotConnectedInRoom(slot, bossRoom, dungeon) && !down;
+                    damaged = isHost && bossRoom.PlayerHasTakenDamageInThisRoom;
+                }
+                flawless[slot] = MasteryHiddenFloorRules.IsSlotFlawlessForMastery(
+                    participated, damaged, false, 0, down, bossRoom.PlayerHasTakenDamageInThisRoom, isHost);
+                if (!isHost && flawless[slot]) anyRemoteFlawless = true;
+            }
+
+            bossFlawlessEligibilityByRoom[bossRoom] = flawless;
+
+            int eligibleMask = 0;
+            for (int slot = 0; slot <= MaxPeers; slot++)
+                if (flawless[slot]) eligibleMask |= (1 << slot);
+            LogBoth("MASTERY-PER-PLAYER room=" + (bossRoom.GetRoomName() ?? "boss")
+                + " hostDamaged=" + bossRoom.PlayerHasTakenDamageInThisRoom
+                + " mask=" + eligibleMask);
+
+            bool hostFlawless = !bossRoom.PlayerHasTakenDamageInThisRoom && flawless[0];
+            if (!MasteryHiddenFloorRules.ShouldSpawnRemoteOnlyMasteryTemplate(
+                sessionStarted, hostFlawless, anyRemoteFlawless, dungeon.HasGivenMasteryToken))
+            {
+                return;
+            }
+
+            PickupObject masteryObj = PickupObjectDatabase.GetById(dungeon.BossMasteryTokenItemId);
+            if (masteryObj == null) return;
+            PickupState masteryState = CapturePickupState(masteryObj);
+            if (masteryState == null) return;
+
+            IntVector2 spot = ResolveMasteryPedestalSpot(bossRoom, dungeon);
+            byte variant = ResolveBossPedestalVariant(dungeon);
+            dungeon.HasGivenMasteryToken = true;
+
+            string token = "mastery:" + hostFloorCounter + ":" + (++personalLootSequence);
+            PersonalLootTemplate template = new PersonalLootTemplate
+            {
+                state = masteryState,
+                token = token,
+                position = spot.ToVector2() + new Vector2(0.5f, 0.5f),
+                bossReward = true,
+                pedestal = null,
+                pedestalVariant = variant
+            };
+            masteryTemplateTokens.Add(token);
+            masteryTemplateEligibility[token] = flawless;
+            personalLootTemplates.Add(template);
+            while (personalLootTemplates.Count > PersonalLootTemplateCapacity)
+            {
+                personalLootTemplates.RemoveAt(0);
+                personalLootTemplateDrops++;
+            }
+            for (int slot = 1; slot <= MaxPeers; slot++)
+            {
+                if (flawless[slot]) MaterializePersonalLoot(template, slot);
+            }
+            LogBoth("MASTERY-REMOTE-ONLY-SPAWN id=" + masteryState.pickupId + " at=" + template.position + " mask=" + eligibleMask);
+        }
+
+        private byte ResolveBossPedestalVariant(Dungeon dungeon)
+        {
+            try
+            {
+                if (dungeon != null && dungeon.sharedSettingsPrefab != null
+                    && dungeon.sharedSettingsPrefab.ChestsForBosses != null)
+                {
+                    GameObject selected = dungeon.sharedSettingsPrefab.ChestsForBosses.SelectByWeight();
+                    RewardPedestal prefab = selected != null ? selected.GetComponent<RewardPedestal>() : null;
+                    if (prefab != null)
+                    {
+                        byte v = PedestalVariant(prefab);
+                        if (v != 0) return v;
+                    }
+                }
+            }
+            catch (Exception) { }
+            return 1;
+        }
+
+        private static IntVector2 ResolveMasteryPedestalSpot(RoomHandler bossRoom, Dungeon dungeon)
+        {
+            IntVector2 zero = IntVector2.Zero;
+            if (bossRoom.OverrideBossPedestalLocation.HasValue)
+            {
+                zero = bossRoom.OverrideBossPedestalLocation.Value;
+            }
+            else if (!bossRoom.area.IsProceduralRoom && bossRoom.area.runtimePrototypeData != null
+                && bossRoom.area.runtimePrototypeData.rewardChestSpawnPosition != IntVector2.NegOne)
+            {
+                zero = bossRoom.area.basePosition + bossRoom.area.runtimePrototypeData.rewardChestSpawnPosition;
+            }
+            else
+            {
+                zero = bossRoom.GetCenteredVisibleClearSpot(2, 2);
+            }
+            if (dungeon.tileIndices != null && dungeon.tileIndices.tilesetId != GlobalDungeonData.ValidTilesets.FORGEGEON)
+            {
+                IntVector2 shifted = zero + new IntVector2(1, 0);
+                if (shifted.ToVector2().GetAbsoluteRoom() == bossRoom)
+                {
+                    return shifted;
+                }
+            }
+            if (zero.ToVector2().GetAbsoluteRoom() != bossRoom)
+            {
+                return bossRoom.GetCenteredVisibleClearSpot(2, 2);
+            }
+            return zero;
+        }
+
+        private bool IsSlotDownOrDeadForMastery(int slot)
+        {
+            if (slot == 0)
+            {
+                PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+                return primary == null || primary.IsGhost || primary.healthHaver == null || primary.healthHaver.IsDead;
+            }
+            Peer remote;
+            if (!remotePlayers.TryGetValue(slot, out remote) || remote == null) return true;
+            CoopLife life = GetCoopLife(slot);
+            if (LifeIsDown(life.phase)) return true;
+            PlayerVitals vitals;
+            if (playerVitals.TryGetValue(slot, out vitals) && vitals != null && (vitals.flags & 1) != 0) return true;
+            return false;
+        }
+
+        private bool TryReadSlotCumulativeVitals(int slot, out double damageTaken, out double armorLost, out int deaths)
+        {
+            PlayerVitals vitals;
+            if (playerVitals.TryGetValue(slot, out vitals) && vitals != null)
+            {
+                damageTaken = vitals.damageTaken;
+                armorLost = vitals.armorLost;
+                deaths = vitals.deaths;
+                return true;
+            }
+            damageTaken = 0d;
+            armorLost = 0d;
+            deaths = 0;
+            return false;
+        }
+
+        private bool IsSlotConnectedInRoom(int slot, RoomHandler room, Dungeon dungeon)
+        {
+            if (room == null || dungeon == null || dungeon.data == null) return false;
+            if (slot == 0)
+            {
+                PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+                return primary != null && primary.CurrentRoom == room;
+            }
+            Peer remote;
+            if (!remotePlayers.TryGetValue(slot, out remote) || remote == null || !remote.hasPos || remote.floor != hostFloorCounter)
+            {
+                return false;
+            }
+            return RemoteRoomAt(remote, dungeon) == room;
+        }
+
+        private static RoomHandler RemoteRoomAt(Peer remote, Dungeon dungeon)
+        {
+            if (remote == null || !remote.hasPos || dungeon == null || dungeon.data == null) return null;
+            IntVector2 cell = new IntVector2(Mathf.FloorToInt(remote.netPos.x), Mathf.FloorToInt(remote.netPos.y));
+            if (!dungeon.data.CheckInBoundsAndValid(cell.x, cell.y)) return null;
+            return dungeon.data.GetAbsoluteRoomFromPosition(cell);
+        }
+
+        private static RoomHandler ResolveHiddenFloorRoom(Component comp, Dungeon dungeon)
+        {
+            if (comp == null || dungeon == null || dungeon.data == null) return null;
+            RoomHandler room = comp.transform.position.GetAbsoluteRoom();
+            if (room != null) return room;
+            IntVector2 cell = new IntVector2(Mathf.FloorToInt(comp.transform.position.x),
+                Mathf.FloorToInt(comp.transform.position.y));
+            return dungeon.data.CheckInBoundsAndValid(cell.x, cell.y)
+                ? dungeon.data.GetAbsoluteRoomFromPosition(cell) : null;
+        }
+
+        partial void TryWakeCrestDoorRoom(CrestOfferingFrame frame, ref CrestDoorBinding binding)
+        {
+            if (binding != null || IsClient || !hosting || !sessionStarted) return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+            CrestDoorController[] doors = Resources.FindObjectsOfTypeAll<CrestDoorController>();
+            for (int i = 0; i < doors.Length; i++)
+            {
+                CrestDoorController door = doors[i];
+                if (door == null || !door.gameObject.scene.IsValid()) continue;
+                RoomHandler room = ResolveHiddenFloorRoom(door, gm.Dungeon);
+                WakeHiddenFloorRoom(room, door.transform);
+                RegisterCrestDoor(door, gm.Dungeon);
+                CrestDoorBinding resolved = FindCrestDoor(new CrestDoorEvent { Id = frame.door, X = frame.x, Y = frame.y });
+                if (resolved != null)
+                {
+                    binding = resolved;
+                    return;
+                }
+            }
+        }
+
+        partial void CheckCrestOfferingRange(CrestDoorBinding binding, CrestOfferingFrame frame, Vector2 remotePos, ref bool rejected)
+        {
+            if (binding == null || binding.door == null) return;
+            float doorSqrDist = (remotePos - new Vector2(frame.x, frame.y)).sqrMagnitude;
+            float altarSqrDist = binding.door.AltarRigidbody != null
+                ? (remotePos - binding.door.AltarRigidbody.UnitCenter).sqrMagnitude
+                : -1f;
+            float nativeDist = -1f;
+            try
+            {
+                nativeDist = binding.door.GetDistanceToPoint(remotePos);
+            }
+            catch (Exception) { nativeDist = -1f; }
+            rejected = !MasteryHiddenFloorRules.ShouldAcceptCrestOfferingRange(doorSqrDist, altarSqrDist, nativeDist);
+        }
+
+        private void TickMasteryAndHiddenFloor()
+        {
+            if (!hosting || !sessionStarted || IsClient) return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.IsFoyer || gm.IsLoadingLevel || gm.Dungeon == null || gm.Dungeon.data == null) return;
+
+            TickBossFlawlessTracking(gm.Dungeon);
+            RefreshHiddenFloorCacheIfNeeded(false);
+            WakeOccupiedHiddenFloorRooms(gm.Dungeon);
+            TickRemoteHiddenFloorEntries(gm, gm.Dungeon);
+        }
+
+        private void TickBossFlawlessTracking(Dungeon dungeon)
+        {
+            if (dungeon == null || dungeon.data == null || dungeon.data.rooms == null) return;
+            for (int i = 0; i < dungeon.data.rooms.Count; i++)
+            {
+                RoomHandler room = dungeon.data.rooms[i];
+                if (room == null || !room.IsSealed || !room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear)) continue;
+                List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear);
+                bool hasBoss = false;
+                if (enemies != null)
+                {
+                    for (int e = 0; e < enemies.Count; e++)
+                    {
+                        AIActor actor = enemies[e];
+                        if (actor != null && actor.healthHaver != null && actor.healthHaver.IsBoss && actor.healthHaver.IsAlive)
+                        {
+                            hasBoss = true;
+                            break;
+                        }
+                    }
+                }
+                if (!hasBoss) continue;
+
+                BossFlawlessRoomState state;
+                if (!bossFlawlessRooms.TryGetValue(room, out state))
+                {
+                    state = new BossFlawlessRoomState { room = room };
+                    bossFlawlessRooms[room] = state;
+                }
+                if (state.cleared) continue;
+
+                for (int slot = 0; slot <= MaxPeers; slot++)
+                {
+                    bool inRoom = IsSlotConnectedInRoom(slot, room, dungeon);
+                    bool down = IsSlotDownOrDeadForMastery(slot);
+                    double dmg, armor;
+                    int deaths;
+                    bool hasVitals = TryReadSlotCumulativeVitals(slot, out dmg, out armor, out deaths);
+                    if (!state.baselineRecorded[slot])
+                    {
+                        if (inRoom && !down)
+                        {
+                            state.baselineRecorded[slot] = true;
+                            state.participated[slot] = true;
+                            state.baseDamage[slot] = hasVitals ? dmg : 0d;
+                            state.baseArmor[slot] = hasVitals ? armor : 0d;
+                            state.baseDeaths[slot] = hasVitals ? deaths : 0;
+                            if (slot == 0 && room.PlayerHasTakenDamageInThisRoom)
+                            {
+                                state.damaged[slot] = true;
+                            }
+                        }
+                    }
+                    else if (state.participated[slot] && !state.damaged[slot])
+                    {
+                        if (hasVitals && MasteryHiddenFloorRules.HasSlotTakenBossDamage(
+                            dmg, state.baseDamage[slot],
+                            armor, state.baseArmor[slot],
+                            deaths, state.baseDeaths[slot],
+                            down, slot == 0, room.PlayerHasTakenDamageInThisRoom))
+                        {
+                            state.damaged[slot] = true;
+                        }
+                        else if (down || (slot == 0 && room.PlayerHasTakenDamageInThisRoom))
+                        {
+                            state.damaged[slot] = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        private void RefreshHiddenFloorCacheIfNeeded(bool force)
+        {
+            if (!force && hiddenFloorCacheFloor == hostFloorCounter && Time.unscaledTime < nextHiddenFloorCacheAt) return;
+            hiddenFloorCacheFloor = hostFloorCounter;
+            nextHiddenFloorCacheAt = Time.unscaledTime + 0.5f;
+            cachedCrestDoors = Resources.FindObjectsOfTypeAll<CrestDoorController>();
+            cachedSecretInteractables = Resources.FindObjectsOfTypeAll<SecretFloorInteractableController>();
+            cachedFireplaces = Resources.FindObjectsOfTypeAll<FireplaceController>();
+            cachedSellCells = Resources.FindObjectsOfTypeAll<SellCellController>();
+            cachedHellDragZones = Resources.FindObjectsOfTypeAll<HellDragZoneController>();
+        }
+
+        private void WakeOccupiedHiddenFloorRooms(Dungeon dungeon)
+        {
+            for (int i = 0; i < cachedCrestDoors.Length; i++)
+            {
+                CrestDoorController door = cachedCrestDoors[i];
+                if (door == null || !door.gameObject.scene.IsValid()) continue;
+                RoomHandler room = ResolveHiddenFloorRoom(door, dungeon);
+                if (AnyLivingRemoteInRoom(room, dungeon))
+                {
+                    WakeHiddenFloorRoom(room, door.transform);
+                    RegisterCrestDoor(door, dungeon);
+                }
+            }
+            for (int i = 0; i < cachedSecretInteractables.Length; i++)
+            {
+                SecretFloorInteractableController secret = cachedSecretInteractables[i];
+                if (secret == null || !secret.gameObject.scene.IsValid()) continue;
+                RoomHandler room = secret.GetAbsoluteParentRoom() ?? ResolveHiddenFloorRoom(secret, dungeon);
+                if (AnyLivingRemoteInRoom(room, dungeon))
+                {
+                    WakeHiddenFloorRoom(room, secret.transform);
+                }
+            }
+            for (int i = 0; i < cachedFireplaces.Length; i++)
+            {
+                FireplaceController fp = cachedFireplaces[i];
+                if (fp == null || !fp.gameObject.scene.IsValid()) continue;
+                RoomHandler room = ResolveHiddenFloorRoom(fp, dungeon);
+                if (AnyLivingRemoteInRoom(room, dungeon))
+                {
+                    WakeHiddenFloorRoom(room, fp.transform);
+                }
+            }
+        }
+
+        private bool AnyLivingRemoteInRoom(RoomHandler room, Dungeon dungeon)
+        {
+            if (room == null) return false;
+            for (int slot = 1; slot <= MaxPeers; slot++)
+            {
+                Peer remote;
+                if (!remotePlayers.TryGetValue(slot, out remote) || remote == null || !remote.hasPos || remote.floor != hostFloorCounter)
+                    continue;
+                if (IsSlotDownOrDeadForMastery(slot)) continue;
+                if (RemoteRoomAt(remote, dungeon) == room) return true;
+            }
+            return false;
+        }
+
+        private void WakeHiddenFloorRoom(RoomHandler room, Transform target)
+        {
+            if (room != null && room.SetRoomActive(true))
+            {
+                LogBoth("Woke hidden floor room " + room.GetRoomName() + " for remote interaction.");
+            }
+            Transform node = target;
+            while (node != null && !node.gameObject.activeSelf)
+            {
+                node.gameObject.SetActive(true);
+                node = node.parent;
+            }
+        }
+
+        private void TickRemoteHiddenFloorEntries(GameManager gm, Dungeon dungeon)
+        {
+            if (hostFloorLoading || masteryHiddenFloorTransitionTriggered) return;
+
+            for (int i = 0; i < cachedCrestDoors.Length; i++)
+            {
+                CrestDoorController door = cachedCrestDoors[i];
+                if (door == null || !door.gameObject.scene.IsValid()) continue;
+                bool isOpen = MasteryCrestOpenField != null && (bool)MasteryCrestOpenField.GetValue(door);
+                FsmBool cryo = MasteryCrestCryoField != null ? MasteryCrestCryoField.GetValue(door) as FsmBool : null;
+                bool cryoLocked = cryo != null && cryo.Value;
+                bool canTrigger = MasteryHiddenFloorRules.CanHostTriggerHiddenFloorTransition(
+                    true, sessionStarted, cryoLocked, gm.IsLoadingLevel || hostFloorLoading, masteryHiddenFloorTransitionTriggered);
+                if (!canTrigger || !isOpen) continue;
+
+                Vector2 stairsPos = door.specRigidbody != null ? door.specRigidbody.UnitCenter : (Vector2)door.transform.position;
+                for (int slot = 1; slot <= MaxPeers; slot++)
+                {
+                    Peer remote;
+                    if (!TryLivingRemotePos(slot, out remote))
+                    {
+                        abbeyRemoteDwell[slot] = 0f;
+                        continue;
+                    }
+                    float sqrDist = ((Vector2)remote.netPos - stairsPos).sqrMagnitude;
+                    if (MasteryHiddenFloorRules.ShouldTriggerRemoteStairsEntry(canTrigger, isOpen, isOpen, false, sqrDist, 2.56f))
+                    {
+                        abbeyRemoteDwell[slot] += Time.unscaledDeltaTime;
+                        if (abbeyRemoteDwell[slot] >= 0.45f)
+                        {
+                            masteryHiddenFloorTransitionTriggered = true;
+                            Pixelator.Instance.FadeToBlack(0.5f);
+                            GameManager.DoMidgameSave(GlobalDungeonData.ValidTilesets.CATHEDRALGEON);
+                            gm.DelayedLoadCustomLevel(0.5f, "tt_cathedral");
+                            LogBoth("REMOTE-HIDDEN-ENTRY Abbey triggered by slot=" + slot);
+                            return;
+                        }
+                    }
+                    else
+                    {
+                        abbeyRemoteDwell[slot] = 0f;
+                    }
+                }
+            }
+
+            for (int i = 0; i < cachedSecretInteractables.Length; i++)
+            {
+                SecretFloorInteractableController secret = cachedSecretInteractables[i];
+                if (secret == null || !secret.gameObject.scene.IsValid() || string.IsNullOrEmpty(secret.targetLevelName)) continue;
+                bool validForUse = MasterySecretValidMethod != null && (bool)MasterySecretValidMethod.Invoke(secret, null);
+                bool hasOpened = !secret.IsResourcefulRatPit
+                    || (MasterySecretOpenedField != null && (bool)MasterySecretOpenedField.GetValue(secret));
+                bool isLoading = MasterySecretLoadingField != null && (bool)MasterySecretLoadingField.GetValue(secret);
+                FsmBool cryo = MasterySecretCryoField != null ? MasterySecretCryoField.GetValue(secret) as FsmBool : null;
+                bool cryoLocked = cryo != null && cryo.Value;
+                bool canTrigger = MasteryHiddenFloorRules.CanHostTriggerHiddenFloorTransition(
+                    true, sessionStarted, cryoLocked, gm.IsLoadingLevel || hostFloorLoading, masteryHiddenFloorTransitionTriggered);
+                if (!canTrigger) continue;
+
+                Vector2 entryPos = secret.specRigidbody != null ? secret.specRigidbody.UnitCenter : (Vector2)secret.transform.position;
+                float maxSqrDist = secret.IsResourcefulRatPit ? 2.56f : 2.25f;
+                for (int slot = 1; slot <= MaxPeers; slot++)
+                {
+                    Peer remote;
+                    if (!TryLivingRemotePos(slot, out remote))
+                    {
+                        secretStairsRemoteDwell[slot] = 0f;
+                        continue;
+                    }
+                    float sqrDist = ((Vector2)remote.netPos - entryPos).sqrMagnitude;
+                    if (MasteryHiddenFloorRules.ShouldTriggerRemoteStairsEntry(canTrigger, validForUse, hasOpened, isLoading, sqrDist, maxSqrDist))
+                    {
+                        secretStairsRemoteDwell[slot] += Time.unscaledDeltaTime;
+                        PlayerVitals vitals;
+                        bool falling = playerVitals.TryGetValue(slot, out vitals) && vitals != null && (vitals.flags & 2) != 0;
+                        float requiredDwell = falling ? 0f : (secret.IsResourcefulRatPit ? 0.25f : 0.45f);
+                        if (secretStairsRemoteDwell[slot] >= requiredDwell)
+                        {
+                            masteryHiddenFloorTransitionTriggered = true;
+                            if (MasterySecretLoadingField != null) MasterySecretLoadingField.SetValue(secret, true);
+                            Pixelator.Instance.FadeToBlack(0.35f);
+                            gm.DelayedLoadCustomLevel(0.35f, secret.targetLevelName);
+                            LogBoth("REMOTE-HIDDEN-ENTRY SecretFloor target=" + secret.targetLevelName + " slot=" + slot);
+                            return;
+                        }
+                    }
+                    else
+                    {
+                        secretStairsRemoteDwell[slot] = 0f;
+                    }
+                }
+            }
+
+            if (dungeon.tileIndices != null && dungeon.tileIndices.tilesetId == GlobalDungeonData.ValidTilesets.CATACOMBGEON)
+            {
+                for (int i = 0; i < cachedSellCells.Length; i++)
+                {
+                    SellCellController sell = cachedSellCells[i];
+                    if (sell == null || !sell.gameObject.scene.IsValid()) continue;
+                    bool exploded = MasterySellExplodedField != null && (bool)MasterySellExplodedField.GetValue(sell);
+                    bool grateBroken = sell.CellTopSprite == null
+                        || (sell.CellTopSprite.CurrentSprite != null
+                            && sell.CellTopSprite.CurrentSprite.name == sell.ExplodedSellSpriteName);
+                    bool canTrigger = MasteryHiddenFloorRules.CanHostTriggerHiddenFloorTransition(
+                        true, sessionStarted, false, gm.IsLoadingLevel || hostFloorLoading, masteryHiddenFloorTransitionTriggered);
+                    if (!canTrigger || !exploded || !grateBroken) continue;
+
+                    int w = MasterySellWidthMethod != null ? (int)MasterySellWidthMethod.Invoke(sell, null) : 3;
+                    int h = MasterySellHeightMethod != null ? (int)MasterySellHeightMethod.Invoke(sell, null) : 3;
+                    Vector3 basePos = sell.transform.position;
+                    float minX = basePos.x + 1f;
+                    float maxX = basePos.x + w;
+                    float minY = basePos.y;
+                    float maxY = basePos.y + h;
+
+                    for (int slot = 1; slot <= MaxPeers; slot++)
+                    {
+                        Peer remote;
+                        if (!TryLivingRemotePos(slot, out remote)) continue;
+                        PlayerVitals vitals;
+                        bool falling = playerVitals.TryGetValue(slot, out vitals) && vitals != null && (vitals.flags & 2) != 0;
+                        if (MasteryHiddenFloorRules.ShouldTriggerRemotePitEntry(
+                            canTrigger, exploded && grateBroken, true, true, false,
+                            remote.netPos.x, remote.netPos.y, minX, maxX, minY, maxY))
+                        {
+                            masteryHiddenFloorTransitionTriggered = true;
+                            Pixelator.Instance.FadeToBlack(0.5f, false, 0.5f);
+                            gm.DelayedLoadCustomLevel(0.5f, "tt_nakatomi");
+                            LogBoth("REMOTE-HIDDEN-ENTRY RnGDept triggered by slot=" + slot + " falling=" + falling);
+                            return;
+                        }
+                    }
+                }
+            }
+
+            for (int i = 0; i < cachedHellDragZones.Length; i++)
+            {
+                HellDragZoneController hell = cachedHellDragZones[i];
+                if (hell == null || !hell.gameObject.scene.IsValid()) continue;
+                bool holeActive = MasteryHellHoleActiveField != null && (bool)MasteryHellHoleActiveField.GetValue(hell);
+                bool hasVisited = GameStatsManager.HasInstance
+                    && GameStatsManager.Instance.GetPlayerStatValue(TrackedStats.TIMES_REACHED_BULLET_HELL) >= 1f;
+                bool firstTimeEligible = !hasVisited && hell.specRigidbody != null && hell.specRigidbody.OnEnterTrigger != null;
+                FsmBool cryo = MasteryHellCryoField != null ? MasteryHellCryoField.GetValue(hell) as FsmBool : null;
+                bool cryoLocked = cryo != null && cryo.Value;
+                bool canTrigger = MasteryHiddenFloorRules.CanHostTriggerHiddenFloorTransition(
+                    true, sessionStarted, cryoLocked, gm.IsLoadingLevel || hostFloorLoading, masteryHiddenFloorTransitionTriggered);
+                if (!canTrigger) continue;
+
+                Vector2 holePos = (holeActive && hell.HoleObject != null)
+                    ? (Vector2)hell.HoleObject.transform.position
+                    : (hell.specRigidbody != null ? hell.specRigidbody.UnitCenter : (Vector2)hell.transform.position);
+                for (int slot = 1; slot <= MaxPeers; slot++)
+                {
+                    Peer remote;
+                    if (!TryLivingRemotePos(slot, out remote)) continue;
+                    float sqrDist = ((Vector2)remote.netPos - holePos).sqrMagnitude;
+                    if (MasteryHiddenFloorRules.ShouldTriggerRemoteHellEntry(
+                        canTrigger, holeActive, !firstTimeEligible, sqrDist, 6.25f))
+                    {
+                        masteryHiddenFloorTransitionTriggered = true;
+                        if (MasteryHellHoleActiveField != null) MasteryHellHoleActiveField.SetValue(hell, false);
+                        Pixelator.Instance.FadeToBlack(0.5f);
+                        GameManager.DoMidgameSave(GlobalDungeonData.ValidTilesets.HELLGEON);
+                        gm.DelayedLoadNextLevel(0.5f);
+                        LogBoth("REMOTE-HIDDEN-ENTRY BulletHell triggered by slot=" + slot);
+                        return;
+                    }
+                }
+            }
+        }
+
+        private bool TryLivingRemotePos(int slot, out Peer remote)
+        {
+            if (!remotePlayers.TryGetValue(slot, out remote) || remote == null || !remote.hasPos || remote.floor != hostFloorCounter)
+            {
+                remote = null;
+                return false;
+            }
+            if (IsSlotDownOrDeadForMastery(slot)) return false;
+            return true;
+        }
+
+        private void ClearMasteryAndHiddenFloorState()
+        {
+            ClearMasteryTemplates();
+            localMasteryCreditedFloors.Clear();
+            cachedCrestDoors = new CrestDoorController[0];
+            cachedSecretInteractables = new SecretFloorInteractableController[0];
+            cachedFireplaces = new FireplaceController[0];
+            cachedSellCells = new SellCellController[0];
+            cachedHellDragZones = new HellDragZoneController[0];
+            hiddenFloorCacheFloor = int.MinValue;
+            nextHiddenFloorCacheAt = 0f;
+        }
+    }
+}
