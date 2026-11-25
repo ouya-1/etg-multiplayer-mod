@@ -535,5 +535,56 @@ namespace EtgMultiplayer
             clientBossBlankLimitApplied = false;
             SilencerInstance.s_MaxRadiusLimiter = null;
         }
+
+        internal static bool IsWithinGunjurerCatchRadius(Vector2 bulletPos, Vector2 shootPoint, float catchRadius)
+        {
+            float dx = bulletPos.x - shootPoint.x;
+            float dy = bulletPos.y - shootPoint.y;
+            float limit = catchRadius + 0.25f;
+            return dx * dx + dy * dy <= limit * limit;
+        }
+
+        private void TickClientGunjurerBulletAbsorb()
+        {
+            if (!IsClient || !sessionStarted || !GameManager.HasInstance) return;
+            GameManager gm = GameManager.Instance;
+            if (gm.IsLoadingLevel || gm.IsPaused || enemyStates.Count == 0) return;
+
+            for (int i = StaticReferenceManager.AllProjectiles.Count - 1; i >= 0; i--)
+            {
+                Projectile p = StaticReferenceManager.AllProjectiles[i];
+                if (p == null || p.gameObject == null || !p.gameObject.activeInHierarchy
+                    || !p.CanBeCaught || p.specRigidbody == null)
+                    continue;
+                PlayerController owner = p.Owner as PlayerController;
+                if (owner == null || IsNetworkGhost(owner)) continue;
+                Vector2 bulletPos = p.specRigidbody.UnitCenter;
+
+                foreach (EnemyState st in enemyStates.Values)
+                {
+                    AIActor actor = st != null ? st.actor : null;
+                    if (actor == null || st.floor != myFloor || !actor.gameObject.activeInHierarchy
+                        || actor.healthHaver == null || actor.healthHaver.IsDead || actor.IsGone
+                        || actor.aiAnimator == null || !actor.aiAnimator.IsPlaying("cast")
+                        || actor.behaviorSpeculator == null || actor.behaviorSpeculator.AttackBehaviors == null)
+                        continue;
+                    for (int b = 0; b < actor.behaviorSpeculator.AttackBehaviors.Count; b++)
+                    {
+                        WizardSpinShootBehavior wiz = actor.behaviorSpeculator.AttackBehaviors[b] as WizardSpinShootBehavior;
+                        if (wiz == null) continue;
+                        Vector2 center = wiz.ShootPoint != null
+                            ? (Vector2)wiz.ShootPoint.position
+                            : (actor.specRigidbody != null ? actor.specRigidbody.UnitCenter : (Vector2)actor.transform.position);
+                        float radius = wiz.BulletCircleRadius > 0f ? wiz.BulletCircleRadius : 2.5f;
+                        if (IsWithinGunjurerCatchRadius(bulletPos, center, radius))
+                        {
+                            p.DieInAir(true, false, true, false);
+                            break;
+                        }
+                    }
+                    if (!p.gameObject.activeInHierarchy) break;
+                }
+            }
+        }
     }
 }

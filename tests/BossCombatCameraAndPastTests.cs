@@ -410,8 +410,18 @@ namespace EtgMultiplayer
             TestMimicBeamDamagingFlagRoundTrip();
             TestDemonWallCrushOverlap();
             TestBossArenaMoveBlocked();
+            TestGunjurerCatchRadius();
             Console.WriteLine("BOSS_CAMERA_AND_PAST checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
+        }
+
+        private static void TestGunjurerCatchRadius()
+        {
+            Vector2 shootPoint = new Vector2(10f, 10f);
+            Check(IsWithinGunjurerCatchRadius(new Vector2(12.2f, 10f), shootPoint, 2.5f),
+                "Gunjurer catch radius captures bullet inside orbital ring");
+            Check(!IsWithinGunjurerCatchRadius(new Vector2(13.5f, 10f), shootPoint, 2.5f),
+                "Gunjurer catch radius ignores bullet outside orbital ring");
         }
 
         private static void TestBossArenaMoveBlocked()

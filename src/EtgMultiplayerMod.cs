@@ -2134,6 +2134,7 @@ namespace EtgMultiplayer
             TickMimicBeams(dt);
             TickEnemyBeamHolds(dt);
             TickClientEnemyBeamDamage();
+            TickClientGunjurerBulletAbsorb();
             TickDaggerReticles(dt);
             TickTreadnaughtPresentation(dt);
             TickBeholsterCharge(dt);

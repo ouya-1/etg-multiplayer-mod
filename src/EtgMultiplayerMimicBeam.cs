@@ -30,7 +30,8 @@ namespace EtgMultiplayer
         {
             return actor != null && (actor.EnemyGuid == MimicBeamGuid || actor.EnemyGuid == BeholsterBeamGuid
                 || actor.EnemyGuid == MetalGearRatBeamGuid
-                || actor.GetComponent<BossFinalRobotDeathController>() != null);
+                || actor.GetComponent<BossFinalRobotDeathController>() != null
+                || actor.GetComponent<AIBeamShooter>() != null);
         }
 
         // The mimic's beam uses VFX_Enemy_Collection. We resolve it client-side through
@@ -122,7 +123,8 @@ namespace EtgMultiplayer
         private MimicBeamTemplate mimicBeamTemplate;
         private MimicBeamTemplate beholsterBeamTemplate;
         private MimicBeamTemplate metalGearRatBeamTemplate;
-        private MimicBeamTemplate robotBossBeamTemplate;
+        private readonly Dictionary<string, MimicBeamTemplate> genericBeamTemplates =
+            new Dictionary<string, MimicBeamTemplate>();
         private uint mimicBeamSequence;
         private float mimicBeamSampleTimer;
         private int mimicBeamSent, mimicBeamReceived, mimicBeamRejected, mimicBeamDropped;
@@ -656,9 +658,12 @@ namespace EtgMultiplayer
             return template;
         }
 
-        private MimicBeamTemplate GetRobotBossBeamTemplate(AIActor actor)
+        private MimicBeamTemplate GetActorBeamTemplate(AIActor actor)
         {
-            if (robotBossBeamTemplate != null && robotBossBeamTemplate.valid) return robotBossBeamTemplate;
+            string key = actor != null && !string.IsNullOrEmpty(actor.EnemyGuid) ? actor.EnemyGuid : "";
+            MimicBeamTemplate cached;
+            if (!string.IsNullOrEmpty(key) && genericBeamTemplates.TryGetValue(key, out cached) && cached.valid)
+                return cached;
             MimicBeamTemplate template = new MimicBeamTemplate();
             if (actor != null)
             {
@@ -680,9 +685,10 @@ namespace EtgMultiplayer
                             }
                     }
             }
+            if (template.collections.Count == 0) return GetMimicBeamTemplate();
             template.valid = template.collections.Count > 0;
             template.resolved = true;
-            if (template.valid || robotBossBeamTemplate == null) robotBossBeamTemplate = template;
+            if (!string.IsNullOrEmpty(key) && template.valid) genericBeamTemplates[key] = template;
             return template;
         }
 
@@ -731,10 +737,8 @@ namespace EtgMultiplayer
                             CaptureMimicBeam(pair.Key, actor, null, beholster.LaserBeam);
                         continue;
                     }
-                    bool isRobotBoss = actor.GetComponent<BossFinalRobotDeathController>() != null;
                     AIBeamShooter shooter = actor != null ? actor.GetComponent<AIBeamShooter>() : null;
                     if (shooter == null) continue;
-                    if (actor.EnemyGuid != MimicBeamGuid && actor.EnemyGuid != MetalGearRatBeamGuid && !isRobotBoss) continue;
                     Component beam = MimicBeamBeam(shooter);
                     CaptureMimicBeam(pair.Key, actor, shooter, beam);
                 }
@@ -835,8 +839,8 @@ namespace EtgMultiplayer
                 ? GetMetalGearRatBeamTemplate()
                 : state.actor.EnemyGuid == BeholsterBeamGuid
                     ? GetBeholsterBeamTemplate()
-                    : state.actor.GetComponent<BossFinalRobotDeathController>() != null
-                        ? GetRobotBossBeamTemplate(state.actor) : GetMimicBeamTemplate();
+                    : state.actor.EnemyGuid == MimicBeamGuid
+                        ? GetMimicBeamTemplate() : GetActorBeamTemplate(state.actor);
             tk2dSpriteCollectionData collection;
             if (!template.valid) { MimicBeamResourceMiss(frame); HideMimicBeam(frame.EnemyId); return false; }
             ResolveMimicBeamCollection(template, frame.Collection, out collection);
@@ -1019,6 +1023,7 @@ namespace EtgMultiplayer
             mimicBeamPendingExpired.Clear(); mimicBeamPendingRemoved.Clear();
             hostMimicBeams.Clear(); hostMimicBeamShooters.Clear(); mimicBeamTemplate = null;
             beholsterBeamTemplate = null; metalGearRatBeamTemplate = null;
+            genericBeamTemplates.Clear();
             mimicBeamExpired.Clear(); mimicBeamSequence = 0; mimicBeamSampleTimer = 0f;
             mimicBeamSent = 0; mimicBeamReceived = 0; mimicBeamRejected = 0; mimicBeamCreated = 0;
             mimicBeamResourceMisses = 0; mimicBeamAmbiguous = 0; mimicBeamBegins = 0; mimicBeamCeases = 0;
