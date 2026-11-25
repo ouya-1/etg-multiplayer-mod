@@ -750,6 +750,7 @@ namespace EtgMultiplayer
             environmentLogSuppressed = 0;
         }
         private bool replayingTableFlip;
+        private FlippableCover playerTableFlipSource;
         private bool replayingTrap;
         private bool replayingEnvironment;
         // B-1（第 22 轮裁定）：PathingTrap 读数（现状"零同步零读数"先量化；2s 节流）。
@@ -839,6 +840,12 @@ namespace EtgMultiplayer
                 harmony.Patch(flipDirection,
                     prefix: new HarmonyMethod(hooks.GetMethod("TableFlipPrefix")),
                     postfix: new HarmonyMethod(hooks.GetMethod("TableFlipPostfix")));
+            MethodInfo flipBody = AccessTools.Method(typeof(FlippableCover), "Flip",
+                new Type[] { typeof(SpeculativeRigidbody) });
+            if (flipBody != null)
+                harmony.Patch(flipBody,
+                    prefix: new HarmonyMethod(hooks.GetMethod("TablePlayerFlipPrefix")),
+                    finalizer: new HarmonyMethod(hooks.GetMethod("TablePlayerFlipFinalizer")));
 
             // D-2（第 22 轮裁定）：悬挂物（吊灯/塌方）的两条**纯本地**入口各挂一个 postfix ——
             //   `Trigger(int)`：`triggerObjectPrefab == null` 时落到 `TriggerFallBroken`（远端玩家踩触发区走这条）；
@@ -1096,6 +1103,20 @@ namespace EtgMultiplayer
             return plugin == null || !plugin.sessionStarted || !plugin.IsClient;
         }
 
+        public static void TablePlayerFlipPrefix(FlippableCover __instance, SpeculativeRigidbody flipperRigidbody, out FlippableCover __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            __state = plugin != null ? plugin.playerTableFlipSource : null;
+            if (plugin == null || !plugin.sessionStarted) return;
+            plugin.playerTableFlipSource = flipperRigidbody.gameActor is PlayerController ? __instance : null;
+        }
+
+        public static void TablePlayerFlipFinalizer(FlippableCover __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null) plugin.playerTableFlipSource = __state;
+        }
+
         // R9.9b: a client still never decides the table's state in its own world, but the flip its own
         // trigger resolved is submitted as a transaction instead of being dropped.  Silently returning
         // false (the old behaviour) meant a client's roll, Table Tech chain or native call left the
@@ -1110,7 +1131,7 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted || plugin.replayingTableFlip) return true;
             if (!plugin.IsClient) return true;
             if (__instance == null || __instance.IsFlipped) return true;
-            plugin.SendEnvironmentFlipRequest(__instance, (byte)flipDirection);
+            plugin.SendEnvironmentFlipRequest(__instance, (byte)flipDirection, plugin.playerTableFlipSource == __instance);
             return false;
         }
 
@@ -2155,7 +2176,7 @@ namespace EtgMultiplayer
                 // A flip names its object kind and the direction its own trigger resolved; anything else
                 // in this status is not a flip and is refused rather than half-applied.
                 if (kind != EnvironmentTableSpawn
-                    || !IsEnvironmentDirection(packet[EnvironmentFlipDirectionOffset])) return;
+                    || !IsEnvironmentDirection(packet[EnvironmentFlipDirectionOffset]) || packet[27] > 1) return;
             }
             // Trap/flip actions carry no damage. Only damage requests require a positive amount.
             else if (status == EnvironmentDamaged
@@ -2315,6 +2336,7 @@ namespace EtgMultiplayer
             {
                 GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
                 table.ForceSetFlipper(gm != null ? gm.PrimaryPlayer : null);
+                if (packet[27] != 0) table.ForceBlank(2f);
                 table.Flip((DungeonData.Direction)direction);
                 environmentFlipsApplied++;
                 LogBoth("Environment flip request applied: id=" + id + " slot=" + slot + " direction="
@@ -3492,7 +3514,7 @@ namespace EtgMultiplayer
             return packet;
         }
 
-        private void SendEnvironmentFlipRequest(FlippableCover cover, byte direction)
+        private void SendEnvironmentFlipRequest(FlippableCover cover, byte direction, bool playerMicroBlank)
         {
             if (cover == null || cover.IsFlipped || !TransportReady || !HasManualPeer) return;
             if (!IsEnvironmentDirection(direction)) return;
@@ -3502,12 +3524,12 @@ namespace EtgMultiplayer
             if (!IsFinite(position.x) || !IsFinite(position.y)) return;
             uint txn = ++environmentRequestCounter;
             if (txn == 0) txn = ++environmentRequestCounter;
-            byte[] packet = BuildEnvironmentFlipRequestPacket(id, direction, position, txn);
+            byte[] packet = BuildEnvironmentFlipRequestPacket(id, direction, position, txn, playerMicroBlank);
             environmentFlipRequests++;
             DispatchEnvironmentRequest(packet, id, txn);
         }
 
-        private byte[] BuildEnvironmentFlipRequestPacket(int id, byte direction, Vector2 position, uint txn)
+        private byte[] BuildEnvironmentFlipRequestPacket(int id, byte direction, Vector2 position, uint txn, bool playerMicroBlank = false)
         {
             byte[] packet = new byte[EnvironmentPacketSize];
             Array.Copy(BitConverter.GetBytes(Magic), packet, 4);
@@ -3521,6 +3543,7 @@ namespace EtgMultiplayer
             packet[24] = EnvironmentFlipRequest;
             packet[25] = EnvironmentTableSpawn;
             packet[EnvironmentFlipDirectionOffset] = direction;
+            packet[27] = playerMicroBlank ? (byte)1 : (byte)0;
             return packet;
         }
 
@@ -5547,6 +5570,7 @@ namespace EtgMultiplayer
             pendingEnvironmentStates.Clear();
             pendingTableFlips.Clear();
             replayingTableFlip = false;
+            playerTableFlipSource = null;
             replayingEnvironment = false;
             replayingChestFuse = false;
             mineCartSwitchRequestAt.Clear();
