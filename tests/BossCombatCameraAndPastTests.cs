@@ -67,7 +67,9 @@ namespace UnityEngine
         public float x, y;
         public Vector2(float px, float py) { x = px; y = py; }
         public static Vector2 operator +(Vector2 a, Vector2 b) { return new Vector2(a.x + b.x, a.y + b.y); }
+        public static Vector2 operator -(Vector2 a, Vector2 b) { return new Vector2(a.x - b.x, a.y - b.y); }
         public static Vector2 operator *(Vector2 a, float s) { return new Vector2(a.x * s, a.y * s); }
+        public static float Distance(Vector2 a, Vector2 b) { float dx = a.x - b.x, dy = a.y - b.y; return (float)Math.Sqrt(dx * dx + dy * dy); }
     }
     public struct Vector3
     {
@@ -93,10 +95,12 @@ namespace UnityEngine
     }
     public static class Mathf
     {
+        public const float Rad2Deg = 57.29578f;
         public static float Abs(float v) { return v < 0f ? -v : v; }
         public static float Min(float a, float b) { return a < b ? a : b; }
         public static float Max(float a, float b) { return a > b ? a : b; }
         public static float Round(float v) { return (float)Math.Round(v); }
+        public static float Atan2(float y, float x) { return (float)Math.Atan2(y, x); }
     }
     public static class Time
     {
@@ -402,8 +406,25 @@ namespace EtgMultiplayer
             TestLichPastSceneDeadHostAndStealthIsolation();
             TestBossCombatCameraLeaseAndDragunPits();
             TestPilotPastShipRotationAndRogueBeamOverlap();
+            TestMeduziStoneWaveAngleAndRadius();
             Console.WriteLine("BOSS_CAMERA_AND_PAST checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
+        }
+
+        private static void TestMeduziStoneWaveAngleAndRadius()
+        {
+            // Gorgun at (10, 10), wave expanding from r=3..5
+            Vector2 center = new Vector2(10f, 10f);
+            Vector2 rightOfBoss = new Vector2(14f, 10f); // angleFromBossToPlayer = 0 deg
+            // Player facing West (180 deg = facing toward Gorgun): |180 - 0| = 180 >= 45 => hit!
+            Check(ShouldMeduziStoneWaveHit(rightOfBoss, 180f, center, 3f, 5f),
+                "Gorgun stone wave hits client facing toward boss");
+            // Player facing East (0 deg = facing away): |0 - 0| = 0 < 45 => spared!
+            Check(!ShouldMeduziStoneWaveHit(rightOfBoss, 0f, center, 3f, 5f),
+                "Gorgun stone wave spares client facing away");
+            // Player outside wave front ring (dist = 8 > 5.25) => spared even if facing boss
+            Check(!ShouldMeduziStoneWaveHit(new Vector2(18f, 10f), 180f, center, 3f, 5f),
+                "Gorgun stone wave spares client outside wave ring");
         }
 
         private static void TestPilotPastShipRotationAndRogueBeamOverlap()
