@@ -155,8 +155,10 @@ namespace EtgMultiplayer
             {
                 int slot = meterSlotsScratch[s];
                 byte bits = meterTable.BitsFor(slot);
+                MeterSparkState state;
                 if (bits == 0)
                 {
+                    if (meterSparks.TryGetValue(slot, out state)) DespawnRageFace(state);
                     meterSparks.Remove(slot);
                     continue;
                 }
@@ -165,10 +167,10 @@ namespace EtgMultiplayer
                 if (!ghosts.TryGetValue(slot, out ghost) || ghost == null
                     || !playerVitals.TryGetValue(slot, out vitals) || vitals == null)
                 {
+                    if (meterSparks.TryGetValue(slot, out state)) DespawnRageFace(state);
                     meterSparks.Remove(slot);
                     continue;
                 }
-                MeterSparkState state;
                 if (!meterSparks.TryGetValue(slot, out state))
                 {
                     state = new MeterSparkState();
