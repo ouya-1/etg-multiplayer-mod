@@ -4,9 +4,11 @@ param(
     [string]$NativeDirectory = '',
     [string]$OutputDirectory = '',
     [string]$SourceRevision = '',
-    [switch]$ResetCooldownOnEveryWrite
+    [switch]$ResetCooldownOnEveryWrite,
+    [switch]$KeepCooldownOnElectricEntry
 )
 $ErrorActionPreference = 'Stop'
+if ($ResetCooldownOnEveryWrite -and $KeepCooldownOnElectricEntry) { throw 'Choose one negative control.' }
 $project = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'steam-evidence/OfflineFixture.ps1')
 if (-not $SourceDirectory) { $SourceDirectory = Join-Path $project 'src' }
@@ -19,6 +21,7 @@ $result = [ordered]@{
     status = 'blocked'; sourceDirectory = $sourceRoot; sourceRevision = $SourceRevision
     nativeDirectory = $nativeRoot; runs = $run.Runs; nativeUnityExecution = $false; windowUsed = $false
     resetCooldownOnEveryWrite = [bool]$ResetCooldownOnEveryWrite
+    keepCooldownOnElectricEntry = [bool]$KeepCooldownOnElectricEntry
     boundary = 'Actual light capture, wire codec, baseline cell conversion and RestoreBatch execute against storage fixtures. Native same-manager AddGoopedPosition update is extracted without its suppressed splash branch; SetDirty, GetLifespan, ElectrifyCell, FreezeCell, IgniteCell and the electric branch of LateUpdate are extracted. New-cell creation and particle storage use fixtures with deterministic random draws. No Unity, damage execution, full LateUpdate, pixel, network or equal particle phase acceptance.'
 }
 $failure = $null
@@ -99,10 +102,11 @@ try {
         $null = $generated.AppendLine((Read-Members $adapter $name))
     }
     $nativeWrite = Read-Members $adapter 'GoopNativeWrite'
-    if ($ResetCooldownOnEveryWrite) {
+    if ($ResetCooldownOnEveryWrite -or $KeepCooldownOnElectricEntry) {
         $condition = 'if (!record.isElectrified || !wasElectrified)'
-        if (!$nativeWrite.Contains($condition)) { throw 'Cannot construct the unconditional-reset negative control.' }
-        $nativeWrite = $nativeWrite.Replace($condition, '')
+        if (!$nativeWrite.Contains($condition)) { throw 'Cannot construct the electric cooldown negative control.' }
+        $replacement = if ($KeepCooldownOnElectricEntry) { 'if (!record.isElectrified)' } else { '' }
+        $nativeWrite = $nativeWrite.Replace($condition, $replacement)
     }
     $null = $generated.AppendLine($nativeWrite)
     $restoreBatch = $adapter.Members | Where-Object { $_.Identifier.ValueText -ceq 'GoopNativeRestoreBatch' -and

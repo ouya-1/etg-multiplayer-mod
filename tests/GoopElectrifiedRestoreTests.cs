@@ -289,6 +289,41 @@ namespace EtgMultiplayer
             Check(!data.IsElectrified && destination.Emitted == 0, "expired-source-stays-inactive");
         }
 
+        private void ReelectrifyExpiredCell()
+        {
+            const float step = 0.125f;
+            UnityEngine.Random.value = 0.05f;
+            IntVector2 cell = new IntVector2(8, 10);
+            DeadlyDeadlyGoopManager source = Manager(false);
+            source.Seed(cell);
+            source.Electrify(cell);
+            DeadlyDeadlyGoopManager.GoopPositionData data;
+            DeadlyDeadlyGoopManager destination = Restore(Capture(source, cell), source.goopDefinition,
+                cell, out data);
+            for (int tick = 0; tick < (int)(source.goopDefinition.electrifiedTime / step); tick++)
+            {
+                source.TickElectric(cell, step);
+                destination.TickElectric(cell, step);
+            }
+            float expiredCooldown = data.remainingElecTimer;
+            Check(!data.IsElectrified && data.remainingElectrifiedTime == 0f && expiredCooldown > step,
+                "expired-cell-retains-positive-native-cooldown");
+            source.Electrify(cell);
+            GoopNativeCell snapshot;
+            Check(GoopWireCellToNative(Capture(source, cell), out snapshot), "reelectrified-wire-decoded");
+            int before = destination.Emitted;
+            Check(RestoreBatch(destination, cell, snapshot) == 1
+                && object.ReferenceEquals(data, destination.Cell(cell)) && destination.ExistingAdds == 1,
+                "reelectrifies-same-expired-cell-through-batch");
+            Check(data.IsElectrified && data.remainingElectrifiedTime == source.goopDefinition.electrifiedTime,
+                "reelectrified-cell-uses-new-duration");
+            Check(data.remainingElecTimer == 0f, "reelectrified-cell-clears-expired-cooldown");
+            destination.TickElectric(cell, step);
+            Check(destination.Emitted == before + 1, "reelectrified-cell-can-emit-on-first-native-update");
+            Console.WriteLine("CASE expired-then-reelectrified cooldown-before=" + expiredCooldown
+                + " next-update-emissions=" + (destination.Emitted - before));
+        }
+
         private void RepeatedSnapshotCase(float cadence, string label)
         {
             const float step = 0.125f;
@@ -344,6 +379,7 @@ namespace EtgMultiplayer
             plugin.InactiveCase(false);
             plugin.InactiveCase(true);
             plugin.RandomAndExpiryControls();
+            plugin.ReelectrifyExpiredCell();
             plugin.RepeatedSnapshotCase(1f, "snapshot-1s");
             plugin.RepeatedSnapshotCase(0.5f, "snapshot-0.5s");
             Console.WriteLine("GOOP_ELECTRIFIED_RESTORE checks=" + checks + " failures=" + failures);
