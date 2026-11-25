@@ -16,6 +16,9 @@ namespace EtgMultiplayer
         // （`CameraController.ManualControl`）。保留包级事实，逐Boss flags 用于表现状态。
         // 旧端不认识这一位也不会误读：`+5` 在 0x70 上原本无人读，位为 0 与旧包等价。
         private const byte BossPacketFlagHostManualCamera = 1;
+        // #1531：`packet[5]` bit1 = 主机战斗期 `LockToRoom`；bit2 = 主机当前活跃 Boss 房触发了 `DraGunController.BlockPitTiles(true)`。
+        private const byte BossPacketFlagHostLockToRoom = 2;
+        private const byte BossPacketFlagHostPitTilesBlocked = 4;
         // #93：本帧入场素材取自**替身**那一具（Dragun 族把本体 renderer 关掉、让 IntroDummy 播 intro）。
         // 替身与本体不一定同 collection（AdvancedDraGun 本体 491 帧、IntroDummy 135 帧），
         // 帧号跨 collection 没有意义 ⇒ 接收端必须知道去哪一具上取 collection。
@@ -71,6 +74,16 @@ namespace EtgMultiplayer
         // 最近一包 0x70 里主机那一位的读数（包级事实，见 `BossPacketFlagHostManualCamera`）。
         // 新鲜度沿用整条 Boss 帧通道的 3s 窗口：主机停发就等于这个事实不再成立。
         private bool bossHostManualCamera;
+        private bool bossHostLockToRoom;
+        private bool bossHostPitTilesBlocked;
+        private bool hostBossPitTilesBlocked;
+        private IntVector2 hostBossPitTilesRoom;
+        private bool bossCombatViewLeaseApplied;
+        private float bossCombatViewSavedZoom = 1f;
+        private float bossCombatViewAppliedZoom = 1f;
+        private bool bossCombatViewSavedLockToRoom;
+        private bool bossCombatViewAppliedLockToRoom;
+        private RoomHandler bossPitTilesAppliedRoom;
         private Minimap bossIntroMinimap;
         private bool bossSavedPreventMinimap;
         private float bossSavedZoomTarget = 1f;
@@ -633,9 +646,23 @@ namespace EtgMultiplayer
             // （`decompiled/GameManager.cs:2269` 在 `!ManualControl` 时抢锁且不归还），
             // 而那是**本端**的 UI 状态，不该传到客机去锁别人的镜头 ⇒ 暂停时这一位恒 0。
             if (GameManager.HasInstance && !GameManager.Instance.IsPaused
-                && GameManager.Instance.MainCameraController != null
-                && GameManager.Instance.MainCameraController.ManualControl)
-                packet[5] = BossPacketFlagHostManualCamera;
+                && GameManager.Instance.MainCameraController != null)
+            {
+                CameraController cam = GameManager.Instance.MainCameraController;
+                if (cam.ManualControl) packet[5] |= BossPacketFlagHostManualCamera;
+                if (cam.LockToRoom) packet[5] |= BossPacketFlagHostLockToRoom;
+            }
+            if (hostBossPitTilesBlocked)
+            {
+                for (int i = 0; i < frames.Count; i++)
+                {
+                    if (frames[i].room == hostBossPitTilesRoom)
+                    {
+                        packet[5] |= BossPacketFlagHostPitTilesBlocked;
+                        break;
+                    }
+                }
+            }
             packet[6] = (byte)frames.Count;
             packet[7] = ProtocolRevision;
             ProjectileWire.WriteUInt32(packet, 8, ++bossSequence);
@@ -681,6 +708,8 @@ namespace EtgMultiplayer
             uint sequence = BitConverter.ToUInt32(packet, 8);
             if (sequence == 0 || unchecked((int)(sequence - bossSequence)) <= 0) { bossRxStale++; return; }
             bool hostManualCamera = (packet[5] & BossPacketFlagHostManualCamera) != 0;
+            bool hostLockToRoom = (packet[5] & BossPacketFlagHostLockToRoom) != 0;
+            bool hostPitTilesBlocked = (packet[5] & BossPacketFlagHostPitTilesBlocked) != 0;
             Dictionary<int, BossFrame> incoming = new Dictionary<int, BossFrame>();
             for (int i = 0; i < packet[6]; i++)
             {
@@ -769,6 +798,8 @@ namespace EtgMultiplayer
             bossSequence = sequence;
             bossReceivedAt = Time.unscaledTime;
             bossHostManualCamera = hostManualCamera;
+            bossHostLockToRoom = hostLockToRoom;
+            bossHostPitTilesBlocked = hostPitTilesBlocked;
         }
 
         private void TickBossSync(float dt)
@@ -818,6 +849,12 @@ namespace EtgMultiplayer
                         // 越过阈值后每帧再调都是空操作（幂等），不额外加闩锁。
                         bossGateClosedRescues++;
                         EndClientBossIntro();
+                        ReleaseBossCombatViewLease(GameManager.HasInstance ? GameManager.Instance : null, false);
+                        if (bossPitTilesAppliedRoom != null)
+                        {
+                            ApplyBossRoomPitTiles(bossPitTilesAppliedRoom, false);
+                            bossPitTilesAppliedRoom = null;
+                        }
                     }
                     return;
                 }
@@ -1009,6 +1046,7 @@ namespace EtgMultiplayer
                 // 客机入场期间时间缩放为 0，必须走未缩放增量（函数内部自取）。
                 PumpGullIntroVoices();
             }
+            TickBossCombatViewLease(gm);
         }
 
         // #95 N3：只在写回值变化时记一条（有界 32 条）。不逐帧打——入场期每帧都在写，
@@ -2146,6 +2184,105 @@ namespace EtgMultiplayer
                 }
             }
             bossHostManualCamera = false;
+            ReleaseBossCombatViewLease(GameManager.HasInstance ? GameManager.Instance : null, false);
+            if (bossPitTilesAppliedRoom != null)
+            {
+                ApplyBossRoomPitTiles(bossPitTilesAppliedRoom, false);
+                bossPitTilesAppliedRoom = null;
+            }
+            bossHostLockToRoom = false;
+            bossHostPitTilesBlocked = false;
+            hostBossPitTilesBlocked = false;
+            hostBossPitTilesRoom = IntVector2.Zero;
+        }
+
+        internal bool HasActiveBossFrameInRoom(RoomHandler room)
+        {
+            if (room == null || room.area == null || Time.unscaledTime - bossReceivedAt > 3f) return false;
+            foreach (BossFrame candidate in bossFrames.Values)
+                if (candidate.room == room.area.basePosition) return true;
+            return false;
+        }
+
+        private void TickBossCombatViewLease(GameManager gm)
+        {
+            if (gm == null || gm.MainCameraController == null) return;
+            CameraController camera = gm.MainCameraController;
+            RoomHandler room = gm.PrimaryPlayer != null ? gm.PrimaryPlayer.CurrentRoom : null;
+            BossFrame frame = null;
+            bool fresh = Time.unscaledTime - bossReceivedAt <= 3f;
+            if (fresh && room != null && room.area != null)
+            {
+                foreach (BossFrame candidate in bossFrames.Values)
+                    if (candidate.room == room.area.basePosition) { frame = candidate; break; }
+            }
+            bool wantPitBlock = fresh && bossHostPitTilesBlocked && frame != null;
+            if (wantPitBlock)
+            {
+                if (bossPitTilesAppliedRoom != room)
+                {
+                    if (bossPitTilesAppliedRoom != null) ApplyBossRoomPitTiles(bossPitTilesAppliedRoom, false);
+                    ApplyBossRoomPitTiles(room, true);
+                    bossPitTilesAppliedRoom = room;
+                }
+            }
+            else if (bossPitTilesAppliedRoom != null)
+            {
+                ApplyBossRoomPitTiles(bossPitTilesAppliedRoom, false);
+                bossPitTilesAppliedRoom = null;
+            }
+            bool otherOwnerActive = clientBossIntro || pastSceneActive || minigameAuthority.IsActive
+                || IsParallelPunchoutActive() || clientMechCameraApplied;
+            bool wantView = !otherOwnerActive && fresh && !gm.IsPaused && frame != null
+                && (Mathf.Abs(frame.zoomTarget - 1f) > 0.01f || bossHostLockToRoom);
+            if (wantView)
+            {
+                if (!bossCombatViewLeaseApplied)
+                {
+                    bossCombatViewLeaseApplied = true;
+                    bossCombatViewSavedZoom = camera.OverrideZoomScale;
+                    bossCombatViewSavedLockToRoom = camera.LockToRoom;
+                }
+                camera.OverrideZoomScale = frame.zoomTarget;
+                bossCombatViewAppliedZoom = frame.zoomTarget;
+                camera.LockToRoom = bossHostLockToRoom;
+                bossCombatViewAppliedLockToRoom = bossHostLockToRoom;
+                return;
+            }
+            if (!bossCombatViewLeaseApplied) return;
+            ReleaseBossCombatViewLease(gm, otherOwnerActive);
+        }
+
+        private void ReleaseBossCombatViewLease(GameManager gm, bool yieldedToOtherOwner)
+        {
+            if (!bossCombatViewLeaseApplied) return;
+            bossCombatViewLeaseApplied = false;
+            if (yieldedToOtherOwner || gm == null || gm.MainCameraController == null) return;
+            CameraController camera = gm.MainCameraController;
+            if (Mathf.Abs(camera.OverrideZoomScale - bossCombatViewAppliedZoom) <= 0.001f)
+                camera.OverrideZoomScale = bossCombatViewSavedZoom;
+            if (camera.LockToRoom == bossCombatViewAppliedLockToRoom)
+                camera.LockToRoom = bossCombatViewSavedLockToRoom;
+        }
+
+        private static void ApplyBossRoomPitTiles(RoomHandler room, bool blocked)
+        {
+            if (room == null || room.area == null || !GameManager.HasInstance || GameManager.Instance.IsLoadingLevel
+                || GameManager.Instance.Dungeon == null || GameManager.Instance.Dungeon.data == null) return;
+            DungeonData data = GameManager.Instance.Dungeon.data;
+            int baseX = room.area.basePosition.x;
+            int baseY = room.area.basePosition.y;
+            int endX = baseX + room.area.dimensions.x;
+            int endY = baseY + room.area.dimensions.y;
+            for (int x = baseX; x < endX; x++)
+            {
+                for (int y = baseY; y < endY; y++)
+                {
+                    if (!data.CheckInBoundsAndValid(x, y)) continue;
+                    CellData cell = data[x, y];
+                    if (cell != null && cell.type == CellType.PIT) cell.IsPlayerInaccessible = blocked;
+                }
+            }
         }
     }
 }

@@ -1,0 +1,541 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Text;
+using UnityEngine;
+using Dungeonator;
+using HarmonyLib;
+using EtgMultiplayer;
+
+namespace UnityEngine
+{
+    public class Object
+    {
+        public bool Destroyed;
+        public static T FindObjectOfType<T>() where T : class { return null; }
+        public static T[] FindObjectsOfType<T>() where T : class { return new T[0]; }
+    }
+    public class Component : Object
+    {
+        public GameObject gameObject = new GameObject();
+        public Transform transform { get { return gameObject.transform; } }
+        private Renderer componentRenderer;
+        public Renderer renderer
+        {
+            get { if (componentRenderer == null) componentRenderer = new Renderer(); return componentRenderer; }
+        }
+        public T GetComponent<T>() where T : class
+        {
+            if (typeof(T) == typeof(SENaturalBloomAndDirtyLens)) return (T)(object)new SENaturalBloomAndDirtyLens();
+            return null;
+        }
+    }
+    public class Behaviour : Component { public bool enabled = true; }
+    public class MonoBehaviour : Behaviour { public void StopAllCoroutines() { } }
+    public class GameObject : Object
+    {
+        public string name = "";
+        public bool activeInHierarchy = true;
+        public Transform transform = new Transform();
+    }
+    public class Transform
+    {
+        public Vector3 position;
+        public Transform root { get { return this; } }
+    }
+    public class Renderer : Component { public bool enabled = true; }
+    public class ParticleSystem : Component { }
+    public class Material : Object
+    {
+        public Material(Shader shader) { }
+    }
+    public class Shader : Object
+    {
+        private static float globalTubiness;
+        public static float GetGlobalFloat(string name) { return globalTubiness; }
+        public static void SetGlobalFloat(string name, float value) { globalTubiness = value; }
+    }
+    public class Texture : Object { }
+    public class Camera : Component { public bool isTransitioning; public bool enabled = true; }
+    public static class ShaderCache
+    {
+        public static Shader Acquire(string name) { return new Shader(); }
+    }
+    public struct Vector2
+    {
+        public float x, y;
+        public Vector2(float px, float py) { x = px; y = py; }
+    }
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float px, float py, float pz) { x = px; y = py; z = pz; }
+        public float sqrMagnitude { get { return x * x + y * y + z * z; } }
+        public static Vector3 operator -(Vector3 a, Vector3 b) { return new Vector3(a.x - b.x, a.y - b.y, a.z - b.z); }
+    }
+    public struct Color
+    {
+        public float r, g, b, a;
+        public Color(float pr, float pg, float pb, float pa) { r = pr; g = pg; b = pb; a = pa; }
+    }
+    public struct IntVector2
+    {
+        public static readonly IntVector2 Zero = new IntVector2(0, 0);
+        public int x, y;
+        public IntVector2(int px, int py) { x = px; y = py; }
+        public static bool operator ==(IntVector2 a, IntVector2 b) { return a.x == b.x && a.y == b.y; }
+        public static bool operator !=(IntVector2 a, IntVector2 b) { return !(a == b); }
+        public override bool Equals(object o) { return o is IntVector2 && ((IntVector2)o) == this; }
+        public override int GetHashCode() { return (x * 397) ^ y; }
+    }
+    public static class Mathf
+    {
+        public static float Abs(float v) { return v < 0f ? -v : v; }
+    }
+    public static class Time
+    {
+        public static float unscaledTime;
+    }
+}
+
+namespace Dungeonator
+{
+    public enum CellType { FLOOR, PIT }
+    public sealed class CellData
+    {
+        public CellType type;
+        public bool IsPlayerInaccessible;
+        public bool fallingPrevented;
+    }
+    public sealed class DungeonData
+    {
+        public CellData[,] cells;
+        public bool CheckInBoundsAndValid(int x, int y)
+        {
+            return cells != null && x >= 0 && y >= 0 && x < cells.GetLength(0) && y < cells.GetLength(1) && cells[x, y] != null;
+        }
+        public CellData this[int x, int y] { get { return cells[x, y]; } }
+        public CellData this[IntVector2 p] { get { return cells[p.x, p.y]; } }
+    }
+    public sealed class Dungeon
+    {
+        public DungeonData data = new DungeonData();
+        public bool IsEndTimes;
+    }
+    public sealed class RoomArea
+    {
+        public IntVector2 basePosition;
+        public IntVector2 dimensions;
+    }
+    public sealed class RoomHandler
+    {
+        public RoomArea area = new RoomArea();
+        public readonly List<DraGunController> Draguns = new List<DraGunController>();
+        public List<DraGunController> GetComponentsAbsoluteInRoom<T>() where T : class { return Draguns; }
+    }
+}
+
+namespace HarmonyLib
+{
+    public static class AccessTools
+    {
+        public static FieldInfo Field(Type type, string name)
+        {
+            return type.GetField(name, BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+        }
+        public static MethodInfo Method(Type type, string name)
+        {
+            return type.GetMethod(name, BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+        }
+    }
+}
+
+public enum PlayerInputState { AllInput, NoInput }
+public sealed class HealthHaver { public bool IsAlive = true; }
+public sealed class Gun : Component { }
+public sealed class PlayerHandController : Component { }
+public sealed class tk2dBaseSprite : Component { public float HeightOffGround; public void UpdateZDepth() { } }
+public sealed class tk2dSpriteAnimationClip { public string name = "idle"; }
+public sealed class tk2dSpriteAnimator : Component
+{
+    public tk2dSpriteAnimationClip CurrentClip = new tk2dSpriteAnimationClip();
+    public int CurrentFrame;
+}
+public sealed class SpeculativeRigidbody : Component
+{
+    public bool enabled = true;
+    public bool CollideWithOthers = true;
+    public bool CollideWithTileMap = true;
+    public delegate void OnTriggerDelegate();
+    public OnTriggerDelegate OnTriggerCollision;
+    public void Reinitialize() { }
+}
+public sealed class WarpPointHandler : Component { public bool DISABLED_TEMPORARILY; }
+public sealed class DungeonDoorController : Component
+{
+    public bool IsOpen, IsSealed;
+    public void SetSealedSilently(bool v) { IsSealed = v; }
+    public void Open() { IsOpen = true; }
+    public void Close() { IsOpen = false; }
+}
+public sealed class BulletPastRoomController : Component
+{
+    public string RoomIdentifier = "ROOM_B";
+    public SpeculativeRigidbody ThroneRoomDoorTrigger;
+    public WarpPointHandler ExitWarp;
+    public SpeculativeRigidbody AgunimFlightCollider;
+    public void TriggerAgumimFloorBreak() { }
+}
+public sealed class AIActor : Component { public RoomHandler ParentRoom; }
+public sealed class DraGunController : Component
+{
+    public AIActor aiActor = new AIActor();
+    public bool HasDoneIntro;
+}
+public sealed class DraGunRoomPlaceable : Component
+{
+    public bool DraGunKilled;
+    public RoomHandler m_room;
+    public DraGunController m_dragunController;
+}
+public sealed class DimensionFogController : Component { public bool enabled; public float radius, targetRadius; }
+public sealed class EndTimesNebulaController : Component
+{
+    private bool m_isActive;
+    private object m_partiallyActiveRenderTarget;
+    private Material m_portalMaterial;
+    public void BecomeActive() { }
+    public void BecomeInactive(bool d) { }
+}
+public sealed class ArkController : Component
+{
+    private Transform m_heldPastGun;
+}
+public sealed class SENaturalBloomAndDirtyLens : Component { public float bloomIntensity; }
+public sealed class Pixelator : Component
+{
+    public static Pixelator Instance = new Pixelator();
+    public static bool HasInstance { get { return Instance != null; } }
+    public float fade, saturation = 1f;
+    private float m_gammaAdjustment;
+    public int FadeCalls;
+    public float LastFadeTime;
+    public bool LastFadeReverse;
+    public Color FadeColor;
+    public bool DoRenderGBuffer = true, DoFinalNonFadedLayer, DoOcclusionLayer = true, DoMinimap = true;
+    public Material FadeMaterial = new Material(new Shader()), AdditionalCoreStackRenderPass;
+    public Camera AdditionalPreBGCamera, AdditionalBGCamera;
+    public void FadeToBlack(float time, bool reverse) { FadeCalls++; LastFadeTime = time; LastFadeReverse = reverse; }
+}
+public sealed class dfGUIManager { public Camera RenderCamera = new Camera(); }
+public sealed class GameUIRoot
+{
+    public static GameUIRoot Instance = new GameUIRoot();
+    public dfGUIManager Manager = new dfGUIManager();
+    public readonly HashSet<string> Hidden = new HashSet<string>();
+    public bool LowerPanels = true;
+    public void ToggleLowerPanels(bool v, bool perm, string r) { LowerPanels = v; }
+    public void HideCoreUI(string r) { Hidden.Add(r); }
+    public void ShowCoreUI(string r) { Hidden.Remove(r); }
+    public void ToggleUICamera(bool v) { Manager.RenderCamera.enabled = v; }
+}
+public sealed class Minimap { public static Minimap Instance = new Minimap(); public bool TemporarilyPreventMinimap; public void ToggleMinimap(bool v) { } }
+public sealed class PlayerController : Component
+{
+    public readonly HashSet<string> Input = new HashSet<string>();
+    public Gun CurrentGun, CurrentSecondaryGun;
+    public PlayerHandController primaryHand, secondaryHand;
+    public HealthHaver healthHaver = new HealthHaver();
+    public bool IsFalling;
+    public bool IsVisible = true;
+    public bool LastFollowerVisibilityState = true;
+    public RoomHandler CurrentRoom;
+    public tk2dBaseSprite sprite = new tk2dBaseSprite();
+    public tk2dSpriteAnimator spriteAnimator = new tk2dSpriteAnimator();
+    public SpeculativeRigidbody specRigidbody = new SpeculativeRigidbody();
+    public PlayerInputState CurrentInputState { get { return Input.Count == 0 ? PlayerInputState.AllInput : PlayerInputState.NoInput; } }
+    public void SetInputOverride(string k) { Input.Add(k); }
+    public void ClearInputOverride(string k) { Input.Remove(k); }
+    public void ToggleGunRenderers(bool v, string r) { }
+    public void ToggleHandRenderers(bool v, string r) { }
+    public void WarpToPoint(Vector2 p, bool a, bool b) { }
+    public void DoSpinfallSpawn(float v) { }
+}
+public sealed class CameraController : Component
+{
+    public bool ManualControl, LockToRoom;
+    public Vector3 OverridePosition;
+    public float OverrideZoomScale = 1f, CurrentZoomScale = 1f;
+    public Camera controllerCamera = new Camera();
+    public void SetManualControl(bool value, bool recovery) { ManualControl = value; }
+}
+public sealed class GameManager
+{
+    public static GameManager Instance = new GameManager();
+    public static bool HasInstance { get { return Instance != null; } }
+    public bool IsLoadingLevel, IsPaused, PreventPausing;
+    public PlayerController PrimaryPlayer = new PlayerController();
+    public PlayerController[] AllPlayers = new PlayerController[0];
+    public CameraController MainCameraController = new CameraController();
+    public Dungeon Dungeon = new Dungeon();
+}
+
+namespace EtgMultiplayer
+{
+    public enum RetiringVisualReason { Reset, ClipDone }
+    public static class PastSceneCapture
+    {
+        public static PastSceneWire.MaterialState ReadMaterial(Material m) { return new PastSceneWire.MaterialState(); }
+        public static void ApplyMaterial(Material m, PastSceneWire.MaterialState s, Func<string, Texture> r) { }
+    }
+    public sealed class PastSceneVisual
+    {
+        public PastSceneVisual(PastSceneWire.Frame f, ParticleSystem p, Func<string, Texture> r) { }
+        public bool IsAlive() { return true; }
+        public void Apply(PastSceneWire.Frame f) { }
+        public void Dispose() { }
+    }
+
+    public partial class EtgMultiplayerPlugin
+    {
+        private static readonly FieldInfo ArkNebulaActiveField = AccessTools.Field(typeof(EndTimesNebulaController), "m_isActive");
+        private static readonly FieldInfo ArkNebulaPartialTargetField = AccessTools.Field(typeof(EndTimesNebulaController), "m_partiallyActiveRenderTarget");
+        private static readonly FieldInfo ArkNebulaPortalMaterialField = AccessTools.Field(typeof(EndTimesNebulaController), "m_portalMaterial");
+        private static readonly FieldInfo DraGunRoomField = AccessTools.Field(typeof(DraGunRoomPlaceable), "m_room");
+        private static readonly FieldInfo DraGunControllerField = AccessTools.Field(typeof(DraGunRoomPlaceable), "m_dragunController");
+
+        private const byte ProtocolRevision = WireProtocol.Revision;
+        private const string PastSceneInput = "etgm-host-past-scene";
+        private static EtgMultiplayerPlugin Instance;
+        private bool sessionStarted = true, hosting = true, IsClient;
+        private int hostFloorCounter = 6;
+        private bool pastSceneActive, pastSceneApplyingControl, pastSceneLocked, pastSceneViewAcquired;
+        private bool pastSceneSavedManual, pastSceneSavedPause, pastSceneSavedVisible;
+        private Vector3 pastSceneSavedPosition;
+        private float pastSceneSavedZoom, pastSceneSavedCurrentZoom, pastSceneSavedFade;
+        private Color pastSceneSavedFadeColor;
+        private Material pastSceneSavedCorePass;
+        private Camera pastSceneSavedPreCamera;
+        private PlayerController pastScenePlayer;
+        private CameraController pastSceneCamera;
+        private Dungeon arkSceneDungeon;
+        private bool arkSceneSavedEndTimes, arkSceneSavedMinimap, arkSceneSavedNebulaActive;
+        private EndTimesNebulaController arkSceneNebula;
+        private Camera arkSceneSavedBackgroundCamera;
+        private ArkController pastSceneArk;
+        private PastSceneWire.Frame pastSceneViewFrame, pastSceneWorldFrame, pastScenePlayerFrame;
+        private PastSceneWire.ViewFlags pastSceneViewFlags;
+        private uint pastSceneSequence;
+        private float pastSceneDiscoverAt;
+        private string pastBodyEndFirst;
+        private long pastSceneSent, pastBodyPackets, pastBodyBlocked, pastBodyEndsClient, pastBodyEndsSynthetic, pastBodyEndsRenderer, pastBodyFramesClient;
+        private readonly Dictionary<int, object> pastSceneBodies = new Dictionary<int, object>();
+        private readonly Dictionary<uint, byte[][]> pastSceneControls = new Dictionary<uint, byte[][]>();
+        private readonly Dictionary<uint, byte[][]> pastSceneLatestStates = new Dictionary<uint, byte[][]>();
+        private readonly Dictionary<uint, PastSceneSend> pastSceneSends = new Dictionary<uint, PastSceneSend>();
+        private readonly Dictionary<string, Component> localPastSceneTargets = new Dictionary<string, Component>();
+        private readonly Dictionary<uint, PastSceneWire.Frame> pastSceneDeferredTargets = new Dictionary<uint, PastSceneWire.Frame>();
+        private readonly Dictionary<uint, PastSceneVisual> pastSceneViews = new Dictionary<uint, PastSceneVisual>();
+        private readonly Dictionary<string, UnityEngine.Renderer> localPastSceneSources = new Dictionary<string, UnityEngine.Renderer>();
+        private readonly Dictionary<uint, Material> pastScenePasses = new Dictionary<uint, Material>();
+        private readonly Dictionary<PlayerController, bool> localArkScenePlayers = new Dictionary<PlayerController, bool>();
+        private readonly HashSet<uint> pastSceneEndedViews = new HashSet<uint>();
+        private readonly HashSet<int> pastSceneEndedBodies = new HashSet<int>();
+        private readonly List<byte[]> publishedPackets = new List<byte[]>();
+
+        private sealed class PastSceneSend { public byte[][] Packets; public int Next; }
+
+        public sealed class BossFrame
+        {
+            public IntVector2 room;
+            public float zoomTarget = 1f;
+        }
+        public sealed class MinigameAuthorityStub { public bool IsActive; }
+
+        private readonly MinigameAuthorityStub minigameAuthority = new MinigameAuthorityStub();
+        private readonly Dictionary<int, BossFrame> bossFrames = new Dictionary<int, BossFrame>();
+        private float bossReceivedAt = -100f;
+        private bool clientBossIntro;
+        private bool clientMechCameraApplied;
+        private bool bossHostLockToRoom;
+        private bool bossHostPitTilesBlocked;
+        private bool hostBossPitTilesBlocked;
+        private IntVector2 hostBossPitTilesRoom;
+        private bool bossCombatViewLeaseApplied;
+        private float bossCombatViewSavedZoom = 1f;
+        private float bossCombatViewAppliedZoom = 1f;
+        private bool bossCombatViewSavedLockToRoom;
+        private bool bossCombatViewAppliedLockToRoom;
+        private RoomHandler bossPitTilesAppliedRoom;
+
+        public bool IsParallelPunchoutActive() { return false; }
+        private bool BroadcastWorldPacket(byte[] packet) { publishedPackets.Add((byte[])packet.Clone()); return true; }
+        private static string BossChildPath(Transform t, Transform r) { return ""; }
+        private void ReleasePastSceneBody(int id, RetiringVisualReason reason) { }
+        private void ReceiveHostVictoryOutcome() { }
+        private Texture ResolvePastSceneTexture(string name) { return new Texture(); }
+        private void ApplyPastSceneDialogue(PastSceneWire.Frame f) { }
+        private void ApplyPastClockhair(PastSceneWire.Frame f) { }
+        private void ApplyPastSceneLabel(PastSceneWire.Frame f) { }
+        private void ApplyPastSceneCredits(PastSceneWire.Frame f) { }
+        private void ApplyPastSceneCamera(PastSceneWire.Frame f) { }
+        private void ApplyPastSceneTunnel(PastSceneWire.Frame f) { }
+        private void ApplyArkSceneFollowers(bool hidden) { }
+        private void LogBoth(string s) { }
+
+        private static int checks, failures;
+        private static void Check(bool cond, string name)
+        {
+            checks++;
+            if (!cond) { failures++; Console.WriteLine("FAIL " + name); }
+        }
+
+        public static int Main()
+        {
+            TestBulletPastRoomBUnlockAndPitfall();
+            TestLichPastSceneDeadHostAndStealthIsolation();
+            TestBossCombatCameraLeaseAndDragunPits();
+            Console.WriteLine("BOSS_CAMERA_AND_PAST checks=" + checks + " failures=" + failures);
+            return failures == 0 ? 0 : 1;
+        }
+
+        private static void TestBulletPastRoomBUnlockAndPitfall()
+        {
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin { IsClient = false, hosting = true, sessionStarted = true };
+            Instance = host;
+            BulletPastRoomController hostRoomB = new BulletPastRoomController { RoomIdentifier = "ROOM_B" };
+            PastSceneBulletRoomBClearedPostfix(hostRoomB);
+            byte[][] doorPackets = null;
+            Check(host.pastSceneLatestStates.TryGetValue(11, out doorPackets) && host.pastSceneControls.ContainsKey(11),
+                "host publishes Room B unlock control frame");
+
+            PastSceneWire.Assembler assembler = new PastSceneWire.Assembler();
+            PastSceneWire.Frame decoded = null;
+            if (doorPackets != null)
+            {
+                foreach (byte[] raw in doorPackets)
+                {
+                    PastSceneWire.Frame f = assembler.Accept(raw);
+                    if (f != null) decoded = f;
+                }
+            }
+            Check(decoded != null && decoded.Kind == PastSceneWire.Door && decoded.Source == "BulletPastRoomController/ROOM_B" && decoded.Values[0] == 1f,
+                "Room B door frame decodes cleanly");
+
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin { IsClient = true, hosting = false, sessionStarted = true };
+            Instance = client;
+            BulletPastRoomController clientRoomB = new BulletPastRoomController
+            {
+                RoomIdentifier = "ROOM_B",
+                ThroneRoomDoorTrigger = new SpeculativeRigidbody { enabled = false },
+                ExitWarp = new WarpPointHandler { DISABLED_TEMPORARILY = true }
+            };
+            client.localPastSceneTargets["BulletPastRoomController/ROOM_B"] = clientRoomB;
+            if (decoded != null) client.ApplyPastSceneFrame(decoded);
+            Check(clientRoomB.ThroneRoomDoorTrigger.enabled && !clientRoomB.ExitWarp.DISABLED_TEMPORARILY,
+                "client unlocks ThroneRoomDoorTrigger and ExitWarp on Door frame");
+
+            Pixelator.Instance.FadeCalls = 0;
+            Check(PastSceneBulletGunonPitfallPrefix(clientRoomB) == false, "client suppresses native PitfallIntoGunonRoom");
+            Check(Pixelator.Instance.FadeCalls == 1 && Pixelator.Instance.LastFadeReverse, "client performs safe fade on pitfall");
+            Instance = host;
+            Check(PastSceneBulletGunonPitfallPrefix(hostRoomB) == true, "host preserves native PitfallIntoGunonRoom");
+        }
+
+        private static void TestLichPastSceneDeadHostAndStealthIsolation()
+        {
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin { IsClient = false, hosting = true, sessionStarted = true, pastSceneActive = true };
+            Instance = host;
+            GameManager.Instance = new GameManager();
+            GameManager.Instance.PrimaryPlayer.SetInputOverride("death");
+            GameManager.Instance.PrimaryPlayer.IsVisible = false;
+            GameManager.Instance.PrimaryPlayer.healthHaver.IsAlive = false;
+            GameManager.Instance.MainCameraController.SetManualControl(true, false);
+
+            host.PublishPastScenePlayer(GameManager.Instance);
+            Check(host.pastSceneLatestStates.Count == 0, "dead non-Ark host skips PublishPastScenePlayer");
+
+            host.PublishPastSceneView(GameManager.Instance);
+            byte[][] viewPackets;
+            Check(host.pastSceneLatestStates.TryGetValue(1, out viewPackets), "host publishes View state");
+            PastSceneWire.Assembler assembler = new PastSceneWire.Assembler();
+            PastSceneWire.Frame viewFrame = null;
+            foreach (byte[] raw in viewPackets) { PastSceneWire.Frame f = assembler.Accept(raw); if (f != null) viewFrame = f; }
+            Check(viewFrame != null && viewFrame.Values[10] == 0f && viewFrame.Values[11] == 0f && viewFrame.Values[12] == 1f,
+                "dead host in Phase 2/3 clears manual/locked and sets visible=1");
+            if (viewFrame == null) return;
+
+            // Host alive + unlocked stealth/dodge (Values[12] == 0) must not hide live client
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin { IsClient = true, hosting = false, sessionStarted = true, pastSceneActive = true };
+            GameManager.Instance = new GameManager();
+            GameManager.Instance.PrimaryPlayer.IsVisible = true;
+            GameManager.Instance.PrimaryPlayer.healthHaver.IsAlive = true;
+
+            PastSceneWire.Frame lockedHidden = new PastSceneWire.Frame { Kind = PastSceneWire.View, Id = 1, Values = (float[])viewFrame.Values.Clone() };
+            lockedHidden.Values[11] = 1f;
+            lockedHidden.Values[12] = 0f;
+            client.pastSceneViewFrame = lockedHidden;
+            client.ApplyPastSceneView();
+            Check(client.pastSceneLocked && !GameManager.Instance.PrimaryPlayer.IsVisible, "cutscene lock can hide client");
+
+            PastSceneWire.Frame unlockedHidden = new PastSceneWire.Frame { Kind = PastSceneWire.View, Id = 1, Values = (float[])viewFrame.Values.Clone() };
+            unlockedHidden.Values[11] = 0f;
+            unlockedHidden.Values[12] = 0f;
+            client.pastSceneViewFrame = unlockedHidden;
+            client.ApplyPastSceneView();
+            Check(!client.pastSceneLocked && GameManager.Instance.PrimaryPlayer.IsVisible, "unlock restores client visibility even when host invisible");
+        }
+
+        private static void TestBossCombatCameraLeaseAndDragunPits()
+        {
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin { IsClient = false, hosting = true, sessionStarted = true };
+            Instance = host;
+            RoomHandler dragunRoom = new RoomHandler();
+            dragunRoom.area.basePosition = new IntVector2(10, 20);
+            dragunRoom.area.dimensions = new IntVector2(4, 4);
+            DraGunController hostDragun = new DraGunController();
+            hostDragun.aiActor.ParentRoom = dragunRoom;
+            HostDragunPitTilesPostfix(hostDragun, true);
+            Check(host.hostBossPitTilesBlocked && host.hostBossPitTilesRoom == new IntVector2(10, 20), "host tracks blocked DraGun pit room");
+            HostDragunPitTilesPostfix(hostDragun, false);
+            Check(!host.hostBossPitTilesBlocked, "host clears pit block flag on destroy");
+
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin { IsClient = true, hosting = false, sessionStarted = true };
+            Instance = client;
+            GameManager gm = new GameManager();
+            GameManager.Instance = gm;
+            gm.Dungeon.data.cells = new CellData[20, 30];
+            for (int x = 10; x < 14; x++)
+                for (int y = 20; y < 24; y++)
+                    gm.Dungeon.data.cells[x, y] = new CellData { type = (x == 10 || x == 13) ? CellType.PIT : CellType.FLOOR };
+            gm.PrimaryPlayer.CurrentRoom = dragunRoom;
+            Time.unscaledTime = 50f;
+            client.bossReceivedAt = 50f;
+            client.bossFrames[1] = new BossFrame { room = new IntVector2(10, 20), zoomTarget = 0.75f };
+            client.bossHostLockToRoom = true;
+            client.bossHostPitTilesBlocked = true;
+
+            client.TickBossCombatViewLease(gm);
+            Check(client.bossCombatViewLeaseApplied && gm.MainCameraController.OverrideZoomScale == 0.75f && gm.MainCameraController.LockToRoom,
+                "client acquires combat zoom and LockToRoom lease");
+            Check(gm.Dungeon.data.cells[10, 21].IsPlayerInaccessible && !gm.Dungeon.data.cells[11, 21].IsPlayerInaccessible,
+                "client blocks PIT cells in DraGun room without affecting FLOOR");
+
+            DraGunController clientDragun = new DraGunController { HasDoneIntro = false };
+            dragunRoom.Draguns.Add(clientDragun);
+            DraGunRoomPlaceable placeable = new DraGunRoomPlaceable { m_room = dragunRoom };
+            ClientDraGunRoomUpdatePrefix(placeable);
+            Check(clientDragun.HasDoneIntro, "DraGunRoomPlaceable.Update prefix marks HasDoneIntro on client");
+
+            // External owner (e.g. BossDeathView) changes zoom -> release must not clobber
+            gm.MainCameraController.OverrideZoomScale = 1.25f;
+            client.bossFrames.Clear();
+            client.bossHostPitTilesBlocked = false;
+            client.TickBossCombatViewLease(gm);
+            Check(!client.bossCombatViewLeaseApplied && gm.MainCameraController.OverrideZoomScale == 1.25f && !gm.MainCameraController.LockToRoom,
+                "release preserves external zoom while restoring LockToRoom");
+            Check(!gm.Dungeon.data.cells[10, 21].IsPlayerInaccessible, "pit tiles restored when boss clears");
+        }
+    }
+}
