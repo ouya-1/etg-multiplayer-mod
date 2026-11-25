@@ -3615,6 +3615,8 @@ namespace EtgMultiplayer
 
         private void ClearActiveItemState()
         {
+            Array.Clear(lifeOrbAckRing, 0, lifeOrbAckRing.Length);
+            lifeOrbAckCursor = 0;
             activeItemPending.Clear();
             activeItemWatermarks.Clear();
             activeItemRetiredBits.Clear();
