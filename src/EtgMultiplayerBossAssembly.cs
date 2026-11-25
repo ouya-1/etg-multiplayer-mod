@@ -28,6 +28,10 @@ namespace EtgMultiplayer
             AccessTools.Field(typeof(GenericIntroDoer), "m_room");
         private static readonly System.Reflection.FieldInfo BossTwinIntroInitialized =
             AccessTools.Field(typeof(BulletBrosIntroDoer), "m_initialized");
+        private static readonly System.Reflection.FieldInfo DraGunRoomField =
+            AccessTools.Field(typeof(DraGunRoomPlaceable), "m_room");
+        private static readonly System.Reflection.FieldInfo DraGunControllerField =
+            AccessTools.Field(typeof(DraGunRoomPlaceable), "m_dragunController");
 
         private sealed class BossAssembly
         {
@@ -56,6 +60,8 @@ namespace EtgMultiplayer
             Type hooks = typeof(EtgMultiplayerPlugin);
             harmony.Patch(AccessTools.Method(typeof(DraGunRoomPlaceable), "Start"),
                 prefix: new HarmonyMethod(hooks, "ClientDraGunRoomStart"));
+            harmony.Patch(AccessTools.Method(typeof(DraGunRoomPlaceable), "Update"),
+                prefix: new HarmonyMethod(hooks, "ClientDraGunRoomUpdatePrefix"));
             harmony.Patch(AccessTools.Method(typeof(DraGunRoomPlaceable), "ExtendDeathBridge"),
                 postfix: new HarmonyMethod(hooks, "DragunDeathBridgePostfix"));
             harmony.Patch(typeof(RoomHandler).GetMethod("PlayerEnter"),
@@ -87,6 +93,26 @@ namespace EtgMultiplayer
             if (p == null || !p.sessionStarted || !p.IsClient) return true;
             __result = InitializeClientDraGunRoom(__instance);
             return false;
+        }
+
+        public static void ClientDraGunRoomUpdatePrefix(DraGunRoomPlaceable __instance)
+        {
+            EtgMultiplayerPlugin p = Instance;
+            if (p == null || !p.sessionStarted || !p.IsClient || __instance == null || __instance.DraGunKilled) return;
+            RoomHandler room = DraGunRoomField.GetValue(__instance) as RoomHandler;
+            if (room == null) return;
+            DraGunController ctrl = DraGunControllerField.GetValue(__instance) as DraGunController;
+            if (ctrl == null)
+            {
+                List<DraGunController> controllers = room.GetComponentsAbsoluteInRoom<DraGunController>();
+                if (controllers != null && controllers.Count > 0)
+                {
+                    ctrl = controllers[0];
+                    DraGunControllerField.SetValue(__instance, ctrl);
+                }
+            }
+            if (ctrl != null && !ctrl.HasDoneIntro && (p.clientBossIntro || p.bossCombatViewLeaseApplied || p.HasActiveBossFrameInRoom(room)))
+                ctrl.HasDoneIntro = true;
         }
 
         private static IEnumerator InitializeClientDraGunRoom(DraGunRoomPlaceable placeable)

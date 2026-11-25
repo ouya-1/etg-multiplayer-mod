@@ -703,7 +703,8 @@ namespace EtgMultiplayer
         // #1503: compatibility 348 repurposes 0xC6 record @22..23 from reserved 0 to quantized clipFps; wire255 remains unchanged.
         // #1517: compatibility 349 adds 0x7D kind=21 for Resourceful Rat boss room transitions and camera/trap sync; wire255 remains unchanged.
         // Parallel Punch-Out: compatibility 350 adds 0xF9 parallel frames 4..7 (start/report/status/terminal) for local zero-latency co-op Punch-Out; wire255 remains unchanged.
-        public const int CompatibilityRevision = 350;
+        // #1531: compatibility 351 adds MsgBossState (0x70) header flags LockToRoom (bit1) and PitTilesBlocked (bit2) with client combat zoom/lock lease; wire255 and BossRecordSize remain unchanged.
+        public const int CompatibilityRevision = 351;
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;

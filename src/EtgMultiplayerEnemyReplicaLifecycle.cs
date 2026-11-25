@@ -35,7 +35,8 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(BossStatueDeathController), "OnDestroy"),
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ReplicaStatueDestroyTranspiler"));
             harmony.Patch(AccessTools.Method(typeof(DraGunController), "BlockPitTiles"),
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ReplicaDragunPitPrefix"));
+                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ReplicaDragunPitPrefix"),
+                postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HostDragunPitTilesPostfix"));
             foreach (string method in new string[] { "ForceDeath", "HandleRewards" })
                 harmony.Patch(AccessTools.Method(typeof(AIActor), method),
                     prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ReplicaDeathAuthorityPrefix"));
@@ -57,6 +58,21 @@ namespace EtgMultiplayer
         {
             // The display clone never owns dungeon pit flags; retain all other OnDestroy cleanup.
             return !IsNetworkEnemyReplica(__instance);
+        }
+
+        public static void HostDragunPitTilesPostfix(DraGunController __instance, bool value)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || plugin.IsClient || !plugin.hosting || __instance == null) return;
+            if (value)
+            {
+                if (__instance.aiActor != null && __instance.aiActor.ParentRoom != null)
+                {
+                    plugin.hostBossPitTilesRoom = __instance.aiActor.ParentRoom.area.basePosition;
+                    plugin.hostBossPitTilesBlocked = true;
+                }
+            }
+            else plugin.hostBossPitTilesBlocked = false;
         }
 
         public static GameObject ReplicaStatueDestroyTarget(BossStatueDeathController owner)
