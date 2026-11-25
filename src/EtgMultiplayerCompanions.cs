@@ -2349,6 +2349,13 @@ namespace EtgMultiplayer
                 proxy.frame = cycle <= span ? cycle : span * 2 - cycle;
                 return;
             }
+            if (mode == tk2dSpriteAnimationClip.WrapMode.LoopSection
+                && proxy.frame + advance >= proxy.clip.loopStart)
+            {
+                proxy.frame = proxy.clip.loopStart
+                    + (proxy.frame + advance - proxy.clip.loopStart) % (frames - proxy.clip.loopStart);
+                return;
+            }
             proxy.frame = (proxy.frame + advance) % frames;
         }
 
@@ -2359,6 +2366,11 @@ namespace EtgMultiplayer
             if (clip == null || clip.frames == null) return distance;
             int frames = clip.frames.Length;
             tk2dSpriteAnimationClip.WrapMode mode = clip.wrapMode;
+            if (mode == tk2dSpriteAnimationClip.WrapMode.LoopSection)
+            {
+                if (a < clip.loopStart || b < clip.loopStart) return distance;
+                frames -= clip.loopStart;
+            }
             bool loops = mode != tk2dSpriteAnimationClip.WrapMode.Once
                 && mode != tk2dSpriteAnimationClip.WrapMode.Single
                 && mode != tk2dSpriteAnimationClip.WrapMode.PingPong
