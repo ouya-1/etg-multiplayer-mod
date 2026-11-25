@@ -53,6 +53,7 @@ foreach ($needle in @(
     'CheckCrestOfferingRange',
     'WakeOccupiedHiddenFloorRooms',
     'CrestDoorController',
+    'door.specRigidbody',
     'SecretFloorInteractableController',
     'FireplaceController',
     'SellCellController',

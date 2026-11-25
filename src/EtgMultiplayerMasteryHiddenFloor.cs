@@ -676,7 +676,7 @@ namespace EtgMultiplayer
                     true, sessionStarted, cryoLocked, gm.IsLoadingLevel || hostFloorLoading, masteryHiddenFloorTransitionTriggered);
                 if (!canTrigger || !isOpen) continue;
 
-                Vector2 sarcoPos = door.SarcoRigidbody != null ? door.SarcoRigidbody.UnitCenter : (Vector2)door.transform.position;
+                Vector2 stairsPos = door.specRigidbody != null ? door.specRigidbody.UnitCenter : (Vector2)door.transform.position;
                 for (int slot = 1; slot <= MaxPeers; slot++)
                 {
                     Peer remote;
@@ -685,7 +685,7 @@ namespace EtgMultiplayer
                         abbeyRemoteDwell[slot] = 0f;
                         continue;
                     }
-                    float sqrDist = ((Vector2)remote.netPos - sarcoPos).sqrMagnitude;
+                    float sqrDist = ((Vector2)remote.netPos - stairsPos).sqrMagnitude;
                     if (MasteryHiddenFloorRules.ShouldTriggerRemoteStairsEntry(canTrigger, isOpen, isOpen, false, sqrDist, 2.56f))
                     {
                         abbeyRemoteDwell[slot] += Time.unscaledDeltaTime;
