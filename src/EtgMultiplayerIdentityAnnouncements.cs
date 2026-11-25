@@ -105,6 +105,7 @@ namespace EtgMultiplayer
         private void RetireRemoteIdentity(int slot, Peer expected)
         {
             if (slot < 0 || slot > MaxPeers || identityAnnouncementWire != wireSessionId) return;
+            if (IsClient && !peers.ContainsKey(manualPeer)) return;
             IdentityAnnouncementCursor cursor = identityAnnouncements[slot];
             if (cursor == null || (expected != null && !object.ReferenceEquals(cursor.player, expected))) return;
             if (cursor.binding > retiredIdentityBindings[slot]) retiredIdentityBindings[slot] = cursor.binding;
