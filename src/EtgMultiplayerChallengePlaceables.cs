@@ -187,7 +187,7 @@ namespace EtgMultiplayer
         private void TickRoomChallengePlaceables()
         {
             if (!sessionStarted || !CanCreateEnemyDummies() || IsClient) return;
-            List<ChallengePlaceableWire.Record> records = new List<ChallengePlaceableWire.Record>();
+            List<ChallengePlaceableWire.Record> records = null;
             foreach (ChallengePlaceable item in challengePlaceables.Values)
             {
                 if (Time.unscaledTime < item.PublishAt) continue;
@@ -208,9 +208,11 @@ namespace EtgMultiplayer
                             record.Flags |= ChallengePlaceableWire.Stopped;
                     }
                 }
+                if (records == null) records = new List<ChallengePlaceableWire.Record>();
                 records.Add(record);
                 item.PublishAt = Time.unscaledTime + (item.Trap != null && record.Flags == 0 ? 0.05f : 0.75f);
             }
+            if (records == null) return;
             for (int start = 0; start < records.Count; start += ChallengePlaceableWire.MaxRecords)
                 BroadcastWorldPacket(ChallengePlaceableWire.Write(++challengePlaceableSequence, ProtocolRevision,
                     records, start, Math.Min(ChallengePlaceableWire.MaxRecords, records.Count - start)));
