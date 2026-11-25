@@ -125,7 +125,9 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private sealed class GunSoulRecovery { }
+#if !VITALS_RECOVERY_CONTAINERS
         private sealed class CrestRecoverySnapshot { }
+#endif
         private sealed class NpcContribution { }
         private sealed class NpcJailRecovery { }
         private sealed class NpcOxProgress { }
@@ -133,7 +135,7 @@ namespace EtgMultiplayer
         private sealed class NpcShopRecovery { }
         private sealed class NpcShopPersonal { }
         private sealed class NpcWinchesterGame { }
-        private sealed class PlayerVitals { public int Sentinel; }
+        private sealed class PlayerVitals { public int Sentinel; public string equipText = ""; }
         public static EtgMultiplayerPlugin Instance;
         private bool applyingPickupGrant, applyingPickupState, spawningSharedPickup, hosting;
         private Guid wireSessionId = Guid.NewGuid(), runId = Guid.NewGuid(), participantId = Guid.NewGuid();
@@ -141,17 +143,21 @@ namespace EtgMultiplayer
         private byte mySlot;
         private int myFloor = 1, hostFloorCounter = 1;
         private bool IsClient { get { return !hosting; } }
-        private const int PickupStateMinimum = 1, MaxPickupStateBytes = 900, MaxPeers = 3;
-        private const int VitalsRecordSize = 5, WorldEnvelopeSize = 1, PickupSpawnLength = 1;
+        private const int MaxPeers = 3, WorldEnvelopeSize = 1, PickupSpawnLength = 1;
+#if !VITALS_RECOVERY_CONTAINERS
+        private const int PickupStateMinimum = 1, MaxPickupStateBytes = 900, VitalsRecordSize = 5;
         private sealed class PickupState { public int pickupId; public byte kind, flags; }
+#endif
         private void AssertNpcTradeInventoryCapture() { }
         private void LogBoth(string message) { Console.WriteLine("FIXTURE " + message); }
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
         private static byte CaptureNpcOxItems(PlayerController player) { return 0; }
         private static Exception Outside() { return new NotSupportedException("Equipment or nonempty NPC state is outside this fixture."); }
         private static RecoveryEquipment CaptureRecoveryEquipment(PickupObject pickup) { throw Outside(); }
+#if !VITALS_RECOVERY_CONTAINERS
         private static byte[] EncodePickupState(PickupState state) { throw Outside(); }
         private static PickupState DecodePickupState(byte[] packet, int offset, int length) { throw Outside(); }
+#endif
         private static byte EquipmentKind(PickupObject pickup) { throw Outside(); }
         private PickupObject CreateRecoveryItem(RecoveryEquipment item, PlayerController player) { throw Outside(); }
         private static bool RecoveryItemMounted(PickupObject pickup, PlayerController player) { throw Outside(); }
@@ -168,10 +174,12 @@ namespace EtgMultiplayer
         {
             if (values.Count != 0) throw Outside();
         }
+#if !VITALS_RECOVERY_CONTAINERS
         private static void ValidateCrestRecovery(CrestRecoverySnapshot crest, RecoveryInventory inventory, Guid owner, uint epoch, int floor)
         {
             if (crest != null) throw Outside();
         }
+#endif
         private static void WriteVitalsRecord(byte[] bytes, int offset, byte slot, PlayerVitals vitals)
         {
             bytes[offset] = slot;
@@ -230,12 +238,14 @@ namespace EtgMultiplayer
             if (reader.ReadInt32() != 0x574e4332 || reader.ReadInt32() != 0) throw Outside();
             return new List<NpcWinchesterGame>();
         }
+#if !VITALS_RECOVERY_CONTAINERS
         private static void WriteCrestRecovery(BinaryWriter writer, CrestRecoverySnapshot value) { throw Outside(); }
         private static CrestRecoverySnapshot ReadCrestRecovery(BinaryReader reader)
         {
             if (reader.BaseStream.Position != reader.BaseStream.Length) throw Outside();
             return null;
         }
+#endif
 
         private static int checks, failures;
         private static void Check(bool condition, string label)

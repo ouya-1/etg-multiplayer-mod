@@ -1,12 +1,17 @@
 param(
     [Parameter(Mandatory)][string]$DecompiledRoot,
     [string]$SourceRevision = '',
+    [string]$SourceRoot = '',
+    [switch]$RecoveryContainers,
+    [switch]$ExpectMeatBun,
     [string]$OutputDirectory = (Join-Path $env:TEMP ('etgm-recovery-meatbun-run-' + [guid]::NewGuid().ToString('N')))
 )
 
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required; invoke with -NoProfile.' }
 $project = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
+$sourceDirectory = if ($SourceRoot) { (Resolve-Path -LiteralPath $SourceRoot).Path } else { Join-Path $project 'src' }
+if (Test-Path -LiteralPath (Join-Path $sourceDirectory 'src')) { $sourceDirectory = Join-Path $sourceDirectory 'src' }
 $decompiled = (Resolve-Path -LiteralPath $DecompiledRoot).Path
 $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\', '/')
 $output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\', '/')
@@ -28,7 +33,7 @@ function Read-Source([string]$Name, [string]$Revision) {
         if ($LASTEXITCODE -ne 0) { throw "Cannot read $Name at selected revision." }
         return $text -join "`n"
     }
-    return [IO.File]::ReadAllText((Join-Path $project ('src/' + $Name)))
+    return [IO.File]::ReadAllText((Join-Path $sourceDirectory $Name))
 }
 function Read-Unique([string]$Text, [string]$Pattern, [string]$Label) {
     $found = [regex]::Matches($Text, $Pattern)
@@ -61,8 +66,26 @@ $fields = @{
         'recoveryInventoryQuarantine', 'recoveryChallengeNoneKnown', 'recoveryChallengeChangeDepth')
     'EtgMultiplayerHostCheckpointState.cs' = @('MaxCheckpointPlayerBytes')
 }
+if ($RecoveryContainers) {
+    $members['EtgMultiplayerHostCheckpointState.cs'] += @('WriteCheckpointString', 'ReadCheckpointString',
+        'ReadCheckpointBool', 'EncodeHostCheckpoint', 'DecodeHostCheckpoint')
+    $classes['EtgMultiplayerHostCheckpointState.cs'] += 'HostCheckpoint'
+    $members['EtgMultiplayerPickupState.cs'] = @('EncodePickupState', 'DecodePickupState')
+    $classes['EtgMultiplayerPickupState.cs'] = @('PickupState')
+    $fields['EtgMultiplayerPickupState.cs'] = @('PickupStateMinimum', 'MaxPickupStateBytes')
+    $members['EtgMultiplayerCrestRecovery.cs'] = @('WriteCrestRecovery', 'ReadCrestRecovery', 'ValidateCrestRecovery')
+    $classes['EtgMultiplayerCrestRecovery.cs'] = @('CrestRecoverySnapshot')
+    $members['EtgMultiplayerVitals.cs'] = @('ReadRecoveryEquipmentText')
+    $fields['EtgMultiplayerVitals.cs'] = @('VitalsEquipBytes', 'VitalsRecordSize', 'VitalsCoreSize')
+    $members['EtgMultiplayerScoreboard.cs'] = @('CardItemsText', 'RecoveryInventoryItems', 'AddRecoveryItem', 'ApplyCardItemsText')
+    $members['EtgMultiplayerCombat.cs'] = @()
+    $fields['EtgMultiplayerCombat.cs'] = @('StatsRecordSize', 'StatsShareSize', 'StatsMaxShares', 'StatsSharesSize',
+        'StatsMaxCardItems', 'StatsCardItemsSize', 'StatsCardItemsTextBytes', 'StatsCardResourceBytes', 'StatsCardSize')
+    $members['EtgMultiplayerNpcJailKey.cs'] = @()
+    $fields['EtgMultiplayerNpcJailKey.cs'] = @('NpcJailKeyId')
+}
 $pieces = [Collections.Generic.List[string]]::new()
-$pieces.Add('using System; using System.Collections.Generic; using System.IO; using System.Reflection; using System.Text; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
+$pieces.Add('using System; using System.Collections.Generic; using System.Globalization; using System.IO; using System.Reflection; using System.Text; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
 foreach ($name in $members.Keys) {
     $source = Read-Source $name $SourceRevision
     foreach ($member in $members[$name]) { $pieces.Add((Read-Method $source $member)) }
@@ -70,21 +93,29 @@ foreach ($name in $members.Keys) {
         $pieces.Add((Read-Unique $source ('(?ms)^        private sealed class ' + $member + '\b.*?^        \}') $member))
     }
     foreach ($member in $fields[$name]) {
-        $pieces.Add((Read-Unique $source ('(?m)^        private [^;\r\n]*\b' + $member + '\b[^;]*;') $member))
+        $declaration = '(?m)^        private (?:(?:const|static|readonly)\s+)*[^\s;=]+\s+' + [regex]::Escape($member) + '\s*(?:=[^;]*;|;)'
+        $pieces.Add((Read-Unique $source $declaration $member))
     }
     $legacyName = switch ($name) {
         'EtgMultiplayerRecoveryState.cs' { 'EncodeRecoveryInventory' }
         'EtgMultiplayerRecoveryJournal.cs' { 'EncodeClientJournal' }
         'EtgMultiplayerHostCheckpointState.cs' { 'EncodeCheckpointPlayer' }
     }
-    $legacy = Read-Method (Read-Source $name 'd8dde9b8') $legacyName
-    $legacy = $legacy.Replace(($legacyName + '('), ($legacyName.Replace('Encode', 'EncodeLegacy') + '('))
-    $legacy = $legacy.Replace('EncodeRecoveryInventory(', 'EncodeLegacyRecoveryInventory(')
-    $pieces.Add($legacy)
+    if ($legacyName) {
+        $legacy = Read-Method (Read-Source $name 'd8dde9b8') $legacyName
+        $legacy = $legacy.Replace(($legacyName + '('), ($legacyName.Replace('Encode', 'EncodeLegacy') + '('))
+        $legacy = $legacy.Replace('EncodeRecoveryInventory(', 'EncodeLegacyRecoveryInventory(')
+        $pieces.Add($legacy)
+    }
     if ($name -eq 'EtgMultiplayerRecoveryState.cs') {
         $legacyDecoder = Read-Method (Read-Source $name 'd8dde9b8') 'DecodeRecoveryInventory'
         $pieces.Add($legacyDecoder.Replace('DecodeRecoveryInventory(', 'DecodeLegacyRecoveryInventory('))
     }
+}
+if ($RecoveryContainers) {
+    $legacyHost = Read-Method (Read-Source 'EtgMultiplayerHostCheckpointState.cs' 'd8dde9b8') 'EncodeHostCheckpoint'
+    $pieces.Add($legacyHost.Replace('EncodeHostCheckpoint(', 'EncodeLegacyHostCheckpoint(').Replace(
+        'EncodeCheckpointPlayer(', 'EncodeLegacyCheckpointPlayer('))
 }
 $pieces.Add('} }')
 
@@ -121,15 +152,29 @@ $nativePath = Join-Path $output 'NativeMembers.cs'
 $fixturePath = Join-Path $output 'RecoveryMeatBunTests.cs'
 $executable = Join-Path $output 'RecoveryMeatBunTests.exe'
 $scratch = @($productPath, $nativePath, $fixturePath, $executable)
-$processes = [Collections.Generic.List[System.Diagnostics.Process]]::new()
-$report = [ordered]@{
-    status = 'NOT_RUN'; sourceDirectory = $project
-    sourceRevision = $(if ($SourceRevision) { $SourceRevision } else { 'WORKTREE' })
-    legacyRevision = 'd8dde9b8'; decompiledRoot = $decompiled; outputDirectory = $output
-    compileExit = $null; testExit = $null; checks = $null; failures = $null; failedCases = @()
-    cleanup = 'NOT_RUN'; nativeUnity = $false; window = 'NOT_USED'
-    productMembers = $members
-    boundaries = @(
+$additionalInputs = @()
+if ($RecoveryContainers) {
+    foreach ($name in @('VitalsRecoveryContainerTests.cs')) {
+        $target = Join-Path $output $name
+        $additionalInputs += $target
+        $scratch += $target
+    }
+    $additionalInputs += Join-Path $sourceDirectory 'EtgMultiplayerCrestOfferingWire.cs'
+}
+$suite = if ($RecoveryContainers) { 'VITALS-RECOVERY-CONTAINERS' } else { 'RECOVERY-MEATBUN' }
+$boundaries = if ($RecoveryContainers) {
+    @(
+        'Actual client-journal, checkpoint-player and whole host-checkpoint encode/decode methods execute from SourceRoot.'
+        'Actual inventory/pickup/Crest codecs and equipment text/fallback helpers execute; native mounting and recovery scheduling do not.'
+        'Inventory cases contain 0/80/416 items. Crest cases include null/present token and transaction data.'
+        'Vitals and cooperative stats use actual product record widths with fixture content sentinels. NPC transaction bytes and native context content are boundary codecs; NPC contributions are empty.'
+        'Routes and NPC validation are fixture boundaries. Actual header, roster, length framing, following rows, life records and final equipment tails execute.'
+        'Legacy raw payload writers are extracted from d8dde9b8. File Pack/Unpack, native stats content and Vitals network paging are outside this fixture.'
+        'The shared meat-bun boundary file is reused. Its 398-case Main is compiled but not selected or executed.'
+        'ExpectMeatBun explicitly checks the integrated modifier flag; without it the native flag field is only a boundary and flag preservation is not claimed.'
+    )
+} else {
+    @(
         'Actual capture, inventory codec, validation and complete ApplyRecoveryInventory execute on fixture player objects.'
         'Actual client-journal and checkpoint-player codecs execute, including their inventory length framing and following sections.'
         'Legacy writers are extracted from d8dde9b8, renamed and bound to that revision inventory writer; they are not hand-reimplemented.'
@@ -141,6 +186,19 @@ $report = [ordered]@{
         'SourceRevision permits the same behavioral tests against pre-fix product code. Expected reproduction remains FAIL, not PASS.'
     )
 }
+$processes = [Collections.Generic.List[System.Diagnostics.Process]]::new()
+$report = [ordered]@{
+    status = 'NOT_RUN'; sourceDirectory = $sourceDirectory; fixtureRoot = $project; suite = $suite
+    sourceRevision = $(if ($SourceRevision) { $SourceRevision } else { 'WORKTREE' })
+    legacyRevision = 'd8dde9b8'; decompiledRoot = $decompiled; outputDirectory = $output
+    compileExit = $null; testExit = $null; checks = $null; failures = $null; failedCases = @()
+    cleanup = 'NOT_RUN'; nativeUnity = $false; window = 'NOT_USED'
+    productMembers = $members
+    boundaries = $boundaries
+}
+if ($RecoveryContainers) {
+    $report.expectMeatBun = [bool]$ExpectMeatBun
+}
 $failure = $null
 Write-Output "RECOVERY_MEATBUN_OUTPUT=$output"
 $null = New-Item -ItemType Directory -Path $output
@@ -149,9 +207,17 @@ try {
     [IO.File]::WriteAllText($productPath, ($pieces -join "`n"), [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText($nativePath, ($native -join "`n"), [Text.UTF8Encoding]::new($false))
     Copy-Item -LiteralPath $fixture -Destination $fixturePath
+    if ($RecoveryContainers) {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'VitalsRecoveryContainerTests.cs') -Destination $additionalInputs[0]
+    }
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-',
         '/r:System.dll', '/r:System.Core.dll', ('/out:"{0}"' -f $executable)) +
-        @(@($productPath, $nativePath, $fixturePath) | ForEach-Object { '"{0}"' -f $_ })
+        @(@($productPath, $nativePath, $fixturePath) + $additionalInputs | ForEach-Object { '"{0}"' -f $_ })
+    if ($RecoveryContainers) {
+        $symbols = if ($ExpectMeatBun) { 'VITALS_RECOVERY_CONTAINERS;EXPECT_MEATBUN' } else { 'VITALS_RECOVERY_CONTAINERS' }
+        $arguments += '/define:' + $symbols
+        $arguments += '/main:EtgMultiplayer.VitalsRecoveryContainerTests'
+    }
     $compile = Start-Process -FilePath $compiler -ArgumentList $arguments -WorkingDirectory $output -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput (Join-Path $output 'compile.log') -RedirectStandardError (Join-Path $output 'compile.err.log')
     $processes.Add($compile)
@@ -168,7 +234,7 @@ try {
     $report.testExit = $test.ExitCode
     $log = [IO.File]::ReadAllText((Join-Path $output 'run.log'))
     Write-Output $log
-    $summary = [regex]::Match($log, '(?m)^RECOVERY-MEATBUN checks=(\d+) failures=(\d+) nativeUnity=false\r?$')
+    $summary = [regex]::Match($log, ('(?m)^' + [regex]::Escape($suite) + ' checks=(\d+) failures=(\d+) nativeUnity=false\r?$'))
     if (-not $summary.Success) { throw 'Missing behavioral summary; see run logs.' }
     $report.checks = [int]$summary.Groups[1].Value
     $report.failures = [int]$summary.Groups[2].Value
