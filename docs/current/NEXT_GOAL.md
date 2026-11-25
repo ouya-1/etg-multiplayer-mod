@@ -2,21 +2,9 @@
 
 ## 当前目标
 
-当前[动画同步专项](animation-sync-audit-20261124.md)：六票（#1503/1506/1507/1508/1512/1514）已随 PR1504/1509/1510/1511/1513/1515 合入 `cab8fb37`，564源0错50警、离线全过、**实机未验**；副枪playout等边界登记未修。
+当前**老鼠关卡专项修复**（#1517/#1519/#1521/#1523/#1525 随 PR #1518/#1520/#1522/#1524/#1526 入 `cfa464d4`，`compat349/wire255`）已完成离线构建与回归，**实机未验**；下一步待用户确定拳击多人长期方案（并行本地打法 / 三回合接力 / 保持主机 30Hz 镜像）、真机双人联机验收，并继续 #651 奶酪轮与全量同步。
 
-[流程复审](level-flow-review-20261121.md)：PR1371/1373/1375已合；鼠锁/Coop/教程缺证，旧FAIL/BLOCKED保。
-
-当前[敌人同步复审](enemy-sync-audit-20261122.md)：#1438/#1441/#1444已合关；#1472 Blue270反击源码6/7，实机未验。下一项Charm/Cheese；全量未完。
-
-[玩家反馈](player-eight-feedback-audit-20261121.md)八票已PR合关，compat332；协同箱2/3，549源离线过。丢弃未定因，旧失败/清理BLOCKED保，实机未验。
-
-**v0.348.0已发**：#1516，Release16/tag`d1aa85f8`；[说明](RELEASE-v0.348.0.md)、[证据](evidence-release348-20261124/verification.md)。覆盖336以来敌人权威十票、表现/传输与鼠锁变更，实机未验；正式271不变。上一版v0.336.0/tag`64575cb0`保留。
-
-接续：[近战复审](melee-audit-20261120.md)两批八票已合关，真实ActorName的Boss倍率反例已PR1338补修再关#1329；65刀圈、539尸体弹、Owner/Agunim仍缺，旧FAIL/清理BLOCKED保。[敌怪三轮](enemy-animation-review-r3-20261120.md)PR1321已合，#1312保2/3；#21/#389暂缓。[敌人同步总审](issue-displacer-image-fade-20261123.md)：#1406淡化已PR1407合、随336发；全量审查续。
-
-[开放票复核](open-issue-review-20261120.md)原39票保留；[五项反馈](player-five-sync-audit-20261119.md)与[丢弃共享](player-drop-sharing-audit-20261117.md)旧PR已合，实机缺证、存心2/3及清理BLOCKED保。
-
-[武器](weapon-special-projectile-audit-20261115.md)：1131/1138各0/3、1144为3/4、667为2/4；[NPC](npc-interaction-audit-20261115.md)医生/Lost/Synergrace恢复未完、商店0/4。[旧流程](multiplayer-flow-audit-20261115.md)枪魂0/4、1134为1/3、旧FAIL保，跨接力未支持；CJ17/HCP16。旧失败/缺证不改。
+前序基础（均仅源码/离线过，**实机未验**，旧 FAIL/BLOCKED 保）：[动画同步](animation-sync-audit-20261124.md)六票入`cab8fb37`（含副枪playout边界）；[流程](level-flow-review-20261121.md)PR1371/1373/1375；[敌人](enemy-sync-audit-20261122.md)#1472 6/7；[玩家八反馈](player-eight-feedback-audit-20261121.md)compat332；**v0.348.0**（Release16/`d1aa85f8`，前版v0.336.0/`64575cb0`，安装仍271）。[近战](melee-audit-20261120.md)#1329；[敌怪三轮](enemy-animation-review-r3-20261120.md)/[总审](issue-displacer-image-fade-20261123.md)#1406；[开放票](open-issue-review-20261120.md)/[五反馈](player-five-sync-audit-20261119.md)/[丢弃](player-drop-sharing-audit-20261117.md)；[武器](weapon-special-projectile-audit-20261115.md)/[NPC](npc-interaction-audit-20261115.md)/[旧流程](multiplayer-flow-audit-20261115.md)旧缺口保留。
 
 ## 开场只读这些
 
