@@ -37,7 +37,9 @@ namespace EtgMultiplayer
                 MethodInfo rebuild = typeof(FullOptionsMenuController).GetMethod("FullyReinitializeKeyboardBindings");
                 if (rebuild != null)
                     harmony.Patch(rebuild, prefix: new HarmonyMethod(
-                        typeof(EtgMultiplayerPlugin).GetMethod("OptionsBindingsRebuildingPrefix")));
+                        typeof(EtgMultiplayerPlugin).GetMethod("OptionsBindingsRebuildingPrefix")),
+                        postfix: new HarmonyMethod(
+                            typeof(EtgMultiplayerPlugin).GetMethod("OptionsBindingsInitializedPostfix")));
                 LogBoth("Native options key binding hooks applied.");
             }
             catch (Exception e) { LogBoth("Key options hook failed: " + e.Message); }
@@ -94,6 +96,7 @@ namespace EtgMultiplayer
             if (multiplayerKeyPanelRow != null)
             {
                 RefreshMultiplayerKeyRows();
+                LinkMultiplayerKeyRows(options);
                 return;
             }
             // df layout throws on inactive hierarchies: only build while the
@@ -140,7 +143,27 @@ namespace EtgMultiplayer
             multiplayerKeyCycleRow = BuildMultiplayerKeyRow(parent, prefab,
                 "EtgmKeyBindingRow_cycle", "切换掉落物（联机）", 3, multiplayerKeyInviteRow);
             RefreshMultiplayerKeyRows();
+            LinkMultiplayerKeyRows(options);
             LogBoth("Multiplayer key rows added to the native options menu: panel, share, invite, pickup cycle.");
+        }
+
+        private void LinkMultiplayerKeyRows(FullOptionsMenuController options)
+        {
+            KeyboardBindingMenuOption previous = null;
+            foreach (KeyboardBindingMenuOption row in options.TabKeyboardBindings.GetComponentsInChildren<KeyboardBindingMenuOption>(true))
+                if (row != null && row != multiplayerKeyPanelRow && row != multiplayerKeyShareRow
+                    && row != multiplayerKeyInviteRow && row != multiplayerKeyCycleRow)
+                    previous = row;
+            if (previous != null)
+            {
+                previous.KeyButton.GetComponent<UIKeyControls>().down = multiplayerKeyPanelRow.KeyButton;
+                previous.AltKeyButton.GetComponent<UIKeyControls>().down = multiplayerKeyPanelRow.KeyButton;
+                multiplayerKeyPanelRow.KeyButton.GetComponent<UIKeyControls>().up = previous.KeyButton;
+            }
+            multiplayerKeyCycleRow.KeyButton.GetComponent<UIKeyControls>().down = options.PrimaryConfirmButton;
+            options.PrimaryConfirmButton.GetComponent<UIKeyControls>().up = multiplayerKeyCycleRow.KeyButton;
+            options.PrimaryCancelButton.GetComponent<UIKeyControls>().up = multiplayerKeyCycleRow.KeyButton;
+            options.PrimaryResetDefaultsButton.GetComponent<UIKeyControls>().up = multiplayerKeyCycleRow.KeyButton;
         }
 
         private KeyboardBindingMenuOption BuildMultiplayerKeyRow(dfControl parent, GameObject prefab,
