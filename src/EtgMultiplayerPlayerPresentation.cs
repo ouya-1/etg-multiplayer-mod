@@ -387,7 +387,7 @@ namespace EtgMultiplayer
             // the gun drive so a hidden/downed body can never keep one gun of the pair visible.
             if ((pastSceneViewFlags & PastSceneWire.ViewFlags.Ark) != 0
                 && (pastSceneViewFlags & PastSceneWire.ViewFlags.GunsHidden) != 0) visible = false;
-            return SetRemoteGunVisualsVisible(peer, ghost, visible);
+            return SetRemoteGunVisualsVisible(peer, ghost, visible && !peer.remotePetting);
         }
 
         private void ReleasePresentation(int slot)

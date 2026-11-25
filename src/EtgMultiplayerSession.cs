@@ -587,6 +587,7 @@ namespace EtgMultiplayer
                 player.remoteStealthed = (data[6] & FlagStealthed) != 0;
                 player.remoteAltCostume = (data[6] & FlagAltCostume) != 0;
                 player.remoteMetalSkin = (data[6] & FlagMetalSkin) != 0;
+                player.remotePetting = (data[6] & FlagPetting) != 0;
                 player.clipIndex = data[7];
                 player.clipFrame = data[20];
                 player.sprLocalX = (data[21] - 128) / 8f;
@@ -624,6 +625,7 @@ namespace EtgMultiplayer
             player.remoteStealthed = (data[6] & FlagStealthed) != 0;
             player.remoteAltCostume = (data[6] & FlagAltCostume) != 0;
             player.remoteMetalSkin = (data[6] & FlagMetalSkin) != 0;
+            player.remotePetting = (data[6] & FlagPetting) != 0;
             player.clipIndex = data[7];
             player.clipFrame = data[20];
             player.sprLocalX = (data[21] - 128) / 8f;
@@ -779,6 +781,7 @@ namespace EtgMultiplayer
             player.remoteStealthed = (data[6] & FlagStealthed) != 0;
             player.remoteAltCostume = (data[6] & FlagAltCostume) != 0;
             player.remoteMetalSkin = (data[6] & FlagMetalSkin) != 0;
+            player.remotePetting = (data[6] & FlagPetting) != 0;
             player.clipIndex = data[7];
             player.clipFrame = data[20];
             player.sprLocalX = (data[21] - 128) / 8f;
@@ -913,6 +916,7 @@ namespace EtgMultiplayer
         {
             ClearPlayerCigaretteSlot(slot);
             ClearPlayerDownwellAfterImageSlot(slot);
+            ClearCompanionPetSlot(slot);
             if (IsClient)
             {
                 playerVitals.Remove(slot);
@@ -976,6 +980,7 @@ namespace EtgMultiplayer
         {
             foreach (int slot in remotePlayers.Keys) ClearPlayerCigaretteSlot(slot);
             foreach (int slot in remotePlayers.Keys) ClearPlayerDownwellAfterImageSlot(slot);
+            ClearCompanionPetting();
             remotePlayers.Clear();
             playerItemPoofSeen.Clear();
             kickableKickAudioSeen.Clear();

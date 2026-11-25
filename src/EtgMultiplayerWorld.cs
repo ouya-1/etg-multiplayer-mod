@@ -467,6 +467,7 @@ namespace EtgMultiplayer
                 // P5-12/P5-13：同伴/Guon 的两条消息（run 作用域，但一样要过世界载荷白名单——
                 // 白名单判的是"能不能进世界信封"，与 run/floor 的分野是两件事）。
                 || type == CompanionsWire.MsgState || type == CompanionsWire.MsgEnds
+                || type == CompanionPetWire.Message
                 // 门锁：请求（客户端→主机）与权威状态（主机→全体）都是楼层状态。
                 || type == DoorLockWire.MsgDoorLockRequest || type == DoorLockWire.MsgDoorLockState
                 // P5-7：神龛的使用请求与权威状态都是楼层状态（神龛就在这一层）。
@@ -880,6 +881,7 @@ namespace EtgMultiplayer
             // P5-12/P5-13：同伴/Guon 的上报由主机中继给其余端（持有端 → 主机 → 全体）。
             else if (packet[4] == CompanionsWire.MsgState) RelayCompanionPacket(packet, source, false);
             else if (packet[4] == CompanionsWire.MsgEnds) RelayCompanionPacket(packet, source, true);
+            else if (packet[4] == CompanionPetWire.Message) HandleCompanionPetUplink(packet, connection);
             // 门锁：客户端请求 → 主机裁决（槽位取连接的分配结果，不信包内自称）。
             else if (packet[4] == DoorLockWire.MsgDoorLockRequest) HandleDoorLockRequest(packet, connection);
             // P5-19：客户端宣告"我缓存了哪几口箱"（主机登记后负责换层时生成与权威移除）。

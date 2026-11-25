@@ -127,7 +127,7 @@ namespace EtgMultiplayer
         // 0.358.0 = **未部署**：#1556 同步 AlarmMushroom/BabyDragun 笼/开关秘密门并补 WarpPoint/PortalGun/SlideSurface 护栏；wire byte仍255。
         // 0.359.0 = **未部署**：#1564 同步 Chamber4 InvisibleBridgeMaker 隐形桥、TrapEnemyConfigurator 与 GungeonEggItem；wire byte仍255。
         // 0.360.0 = **未部署**：#1570 霸权币掉落改为每人独立拾取并拦截幽灵误触与跨端磁吸；wire byte仍255。
-        public const string PluginVersion = "0.369.0";
+        public const string PluginVersion = "0.370.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -348,6 +348,7 @@ namespace EtgMultiplayer
         // 恢复 `usesOverrideMaterial`（`:42-45`）。身体与双手同时换，不只是身体。
         // 这个位只说明"此刻正处在那个 shader 下"，接收端按同一 shader 名自己取一份。
         private const byte FlagMetalSkin = 0x10;
+        private const byte FlagPetting = 0x20;
 
         // 原生那件物品用的 shader 名（`ReflectShieldPlayerItem.cs:26`）。
         private const string MetalSkinShaderName = "Brave/ItemSpecific/MetalSkinShader";
@@ -576,6 +577,7 @@ namespace EtgMultiplayer
             public bool remoteAltCostume;
             // #646：对端身体此刻处在金属皮 shader 下。
             public bool remoteMetalSkin;
+            public bool remotePetting;
             public bool remoteHollow;
             public byte remoteCorpseFlags;
             public int remoteCorpseDeaths = -1;
@@ -1481,6 +1483,7 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Player cardboard hooks failed: " + e); }
                 InstallPlayerCigaretteHooks(h);
                 InstallPlayerDownwellAfterImageHooks(h);
+                InstallCompanionPetHooks(h);
                 try { InstallGunPresentationHooks(h); remoteGunVfxReplay = ReplayRemoteHandGunVfx; }
                 catch (Exception e) { LogBoth("Gun presentation hooks failed: " + e); }
                 try { InstallBigShotgunPresentationHooks(h); }
@@ -2066,6 +2069,7 @@ namespace EtgMultiplayer
             TickPlayerDownwellAfterImage();
             // P5-12/P5-13：同伴/Guon 的全量表每拍推进（持有端上报；其余端本地重建表现体）。
             TickCompanions(dt);
+            TickCompanionPetting();
             TickBabyDragun();
             TickEnemySync(dt);
             TickEnemyStatus(dt);
@@ -7532,6 +7536,7 @@ namespace EtgMultiplayer
             // 持有端自己也要收主机的全量表，主机既发也收，客户端只收）。
             else if (type == CompanionsWire.MsgState) { if (IsClient || hosting) HandleCompanionState(data); }
             else if (type == CompanionsWire.MsgEnds) { if (IsClient || hosting) HandleCompanionEnds(data); }
+            else if (type == CompanionPetWire.Message) { if (IsClient) HandleCompanionPet(data); }
             // 门锁（判定④）：主机权威状态（客户端据此在本地开/关同一扇门）。
             else if (type == DoorLockWire.MsgDoorLockState) { if (IsClient) HandleDoorLockState(data); }
             // P5-19：主机对"我缓存了哪几口箱"的回执与权威移除（客户端据此停下重发 / 撤掉本地副本）。
@@ -8016,6 +8021,8 @@ namespace EtgMultiplayer
                     return CompanionsWire.IsStateShape(data, ProtocolRevision);
                 case CompanionsWire.MsgEnds:
                     return CompanionsWire.IsEndsShape(data, ProtocolRevision);
+                case CompanionPetWire.Message:
+                    return CompanionPetWire.Valid(data, ProtocolRevision);
                 // 门锁（判定④"任一人解锁即对全队开启"）：请求 32 字节 / 权威状态 32 字节。
                 // 形状校验的真源在 `DoorLockWire`（Unity-free）。
                 case DoorLockWire.MsgDoorLockRequest:
@@ -8270,6 +8277,7 @@ namespace EtgMultiplayer
                         if (pc.IsUsingAlternateCostume) flags |= FlagAltCostume;
                         // #646：身体此刻是否处在金属皮 shader 下。
                         if (LocalMetalSkinActive(pc)) flags |= FlagMetalSkin;
+                        if (pc.IsPetting) flags |= FlagPetting;
                         tk2dSpriteAnimator pa = (ps != null) ? ps.GetComponent<tk2dSpriteAnimator>() : null;
                         if (pa != null && pa.CurrentClip != null && pa.Library != null && pa.Library.clips != null)
                         {
