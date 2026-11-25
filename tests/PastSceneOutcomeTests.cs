@@ -115,6 +115,7 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        static partial void OnPastSceneObstacleReinitialized(object obstacle);
         private static EtgMultiplayerPlugin Instance;
         private bool sessionStarted = true, pastSceneActive = true, IsClient, pastSceneApplyingControl;
         private bool victorySettlementRequested, settlementPending, settlementFinalized;

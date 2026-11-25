@@ -21,18 +21,34 @@ $challengePath = Join-Path $srcDir 'EtgMultiplayerChallengePlaceables.cs'
 $blocknerPath = Join-Path $srcDir 'EtgMultiplayerNpcBlockner.cs'
 $hammerPath = Join-Path $srcDir 'EtgMultiplayerForgeHammer.cs'
 $lifecyclePath = Join-Path $srcDir 'EtgMultiplayerLifecycle.cs'
+$replicaPartsPath = Join-Path $srcDir 'EtgMultiplayerReplicaParts.cs'
+$challengeConsPath = Join-Path $srcDir 'EtgMultiplayerChallengeConsumers.cs'
+$gunSoulWorldPath = Join-Path $srcDir 'EtgMultiplayerGunSoulWorld.cs'
+$pastScenePath = Join-Path $srcDir 'EtgMultiplayerPastScene.cs'
+$heroSacrificePath = Join-Path $srcDir 'EtgMultiplayerHeroSacrifice.cs'
+$duelPath = Join-Path $srcDir 'EtgMultiplayerCoopPastDuel.cs'
+$shopRecoveryPath = Join-Path $srcDir 'EtgMultiplayerNpcShopRecovery.cs'
+$winchesterPath = Join-Path $srcDir 'EtgMultiplayerNpcWinchesterRecovery.cs'
 $fixturePath = Join-Path $PSScriptRoot 'TeleportOverlapGhostTests.cs'
 
 foreach ($pair in @(
     @('Kickable', $kickablePath, 'OnTeleportedObstacleReinitialized\(', 1),
-    @('Environment', $envPath, 'OnTeleportedObstacleReinitialized\(', 1),
+    @('Environment', $envPath, 'OnTeleportedObstacleReinitialized\(', 2),
     @('MineCart', $minecartPath, 'OnTeleportedObstacleReinitialized\(', 2),
     @('MovingHazards', $hazardPath, 'OnTeleportedObstacleReinitialized\(', 1),
     @('DrillRooms', $drillPath, 'OnDrillObstacleReinitialized\(', 2),
     @('ChallengePlaceables', $challengePath, 'OnChallengeObstacleReinitialized\(', 2),
     @('NpcBlockner', $blocknerPath, 'OnNpcBlocknerObstacleReinitialized\(', 3),
     @('ForgeHammer', $hammerPath, 'OnForgeHammerObstacleReinitialized\(', 2),
-    @('Lifecycle', $lifecyclePath, 'OnTeleportedPlayerReinitialized\(', 3)
+    @('Lifecycle', $lifecyclePath, 'OnTeleportedPlayerReinitialized\(', 3),
+    @('ReplicaParts', $replicaPartsPath, 'AddCollisionLayerIgnoreOverride\(ReplicaPlayerBodyIgnoreMask\)', 1),
+    @('ChallengeConsumers', $challengeConsPath, 'OnChallengeZoneBoxReinitialized\(', 2),
+    @('GunSoulWorld', $gunSoulWorldPath, 'OnGunSoulWorldObstacleReinitialized\(', 2),
+    @('PastScene', $pastScenePath, 'OnPastSceneObstacleReinitialized\(', 2),
+    @('HeroSacrifice', $heroSacrificePath, 'OnHeroSacrificePlayerRestored\(', 2),
+    @('CoopPastDuel', $duelPath, 'OnCoopPastDuelPlayerRestored\(', 3),
+    @('NpcShopRecovery', $shopRecoveryPath, 'OnNpcShopKeeperReenabled\(', 2),
+    @('NpcWinchesterRecovery', $winchesterPath, 'RegisterOverlappingGhostCollisionExceptions\(', 2)
 )) {
     $name = $pair[0]
     $filePath = $pair[1]
@@ -50,6 +66,13 @@ $impactIdx = $hammerText.IndexOf('RegisterOverlappingGhostCollisionExceptions(bo
 $hammerHookIdx = $hammerText.IndexOf('OnForgeHammerObstacleReinitialized(body);', [StringComparison]::Ordinal)
 if ($impactIdx -lt 0 -or $hammerHookIdx -le $impactIdx) {
     throw 'FORGE_HAMMER_HOOK_MUST_RUN_AFTER_GROUNDED_IMPACT'
+}
+
+$challengeConsText = [IO.File]::ReadAllText($challengeConsPath)
+$zoneReinitIdx = $challengeConsText.IndexOf('boxes[index].specRigidbody.Reinitialize();', [StringComparison]::Ordinal)
+$zoneHookIdx = $challengeConsText.IndexOf('OnChallengeZoneBoxReinitialized(boxes[index].specRigidbody);', [StringComparison]::Ordinal)
+if ($zoneReinitIdx -lt 0 -or $zoneHookIdx -le $zoneReinitIdx) {
+    throw 'ZONE_BOX_HOOK_MUST_RUN_AFTER_REINITIALIZE'
 }
 
 $patchesText = [IO.File]::ReadAllText($patchesPath)

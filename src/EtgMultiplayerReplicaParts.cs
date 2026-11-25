@@ -76,6 +76,7 @@ namespace EtgMultiplayer
             body.gameActor = actor;
             body.CollideWithTileMap = false;
             body.CollideWithOthers = false;
+            body.AddCollisionLayerIgnoreOverride(ReplicaPlayerBodyIgnoreMask);
             body.CanPush = body.CanBePushed = body.CanCarry = body.CanBeCarried = false;
             body.UpdateCollidersOnRotation = source.UpdateCollidersOnRotation;
             body.UpdateCollidersOnScale = source.UpdateCollidersOnScale;

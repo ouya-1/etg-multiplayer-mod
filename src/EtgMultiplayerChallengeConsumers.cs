@@ -375,6 +375,7 @@ namespace EtgMultiplayer
                 }
                 boxes[index].transform.position = new Vector3(position.x, position.y, boxes[index].transform.position.z);
                 boxes[index].specRigidbody.Reinitialize();
+                OnChallengeZoneBoxReinitialized(boxes[index].specRigidbody);
                 RoomChallengeZoneAnimation(modifier, boxes[index].spriteAnimator, group.ZoneOccupied[index]);
                 float scale = Mathf.Lerp(0.01f, 1f, group.ZoneProgress / modifier.WinTimer);
                 boxes[index].outlineEast.GetComponent<tk2dSprite>().scale = new Vector3(scale, scale, scale);
@@ -468,5 +469,7 @@ namespace EtgMultiplayer
             group.ProjectileBreakables.Clear();
             return false;
         }
+
+        static partial void OnChallengeZoneBoxReinitialized(object obstacle);
     }
 }

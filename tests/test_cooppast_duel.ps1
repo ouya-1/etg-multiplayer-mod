@@ -67,6 +67,7 @@ $runtimeText = @'
 using System;
 using System.Collections.Generic;
 namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
+static partial void OnCoopPastDuelPlayerRestored(object playerBody);
 '@ + "`n" + ($productMembers -join "`n") + "`n} }`n"
 [IO.File]::WriteAllText($runtimeGenerated, $runtimeText, [Text.UTF8Encoding]::new($false))
 $runtimeSources = @(

@@ -5147,7 +5147,11 @@ namespace EtgMultiplayer
                 room.RegisterInteractable(cover);
                 cover.ConfigureOnPlacement(room);
                 SpeculativeRigidbody body = go.GetComponentInChildren<SpeculativeRigidbody>();
-                if (body != null) body.Initialize();
+                if (body != null)
+                {
+                    body.Initialize();
+                    OnTeleportedObstacleReinitialized(body);
+                }
                 if (cover.sprite == null || cover.spriteAnimator == null)
                 {
                     MethodInfo start = AccessTools.Method(typeof(FlippableCover), "Start");

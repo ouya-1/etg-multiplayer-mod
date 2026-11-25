@@ -250,7 +250,11 @@ namespace EtgMultiplayer
                     : placed.nonenemyBehaviour.InstantiateObject(room, location);
                 result.transform.position = new Vector3(step.positionX, step.positionY, step.positionZ);
                 SpeculativeRigidbody body = result.GetComponent<SpeculativeRigidbody>();
-                if (body != null) body.Reinitialize();
+                if (body != null)
+                {
+                    body.Reinitialize();
+                    OnGunSoulWorldObstacleReinitialized(body);
+                }
                 IPlayerInteractable[] interactables = result.GetInterfacesInChildren<IPlayerInteractable>();
                 foreach (IPlayerInteractable interactable in interactables) room.RegisterInteractable(interactable);
                 room.HandleFields(placed, result);
@@ -350,5 +354,7 @@ namespace EtgMultiplayer
             }
             else pixelator.FadeToBlack(duration, reverse, hold);
         }
+
+        static partial void OnGunSoulWorldObstacleReinitialized(object obstacle);
     }
 }

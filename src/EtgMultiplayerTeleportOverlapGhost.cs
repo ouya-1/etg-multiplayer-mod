@@ -30,6 +30,36 @@ namespace EtgMultiplayer
             RegisterTeleportedObstaclePlayerGhost(obstacle);
         }
 
+        static partial void OnChallengeZoneBoxReinitialized(object obstacle)
+        {
+            RegisterTeleportedObstaclePlayerGhost(obstacle as SpeculativeRigidbody);
+        }
+
+        static partial void OnGunSoulWorldObstacleReinitialized(object obstacle)
+        {
+            RegisterTeleportedObstaclePlayerGhost(obstacle as SpeculativeRigidbody);
+        }
+
+        static partial void OnPastSceneObstacleReinitialized(object obstacle)
+        {
+            RegisterTeleportedObstaclePlayerGhost(obstacle as SpeculativeRigidbody);
+        }
+
+        static partial void OnNpcShopKeeperReenabled(object obstacle)
+        {
+            RegisterTeleportedObstaclePlayerGhost(obstacle as SpeculativeRigidbody);
+        }
+
+        static partial void OnHeroSacrificePlayerRestored(object playerBody)
+        {
+            RegisterTeleportedPlayerObstacleGhost(playerBody as SpeculativeRigidbody);
+        }
+
+        static partial void OnCoopPastDuelPlayerRestored(object playerBody)
+        {
+            RegisterTeleportedPlayerObstacleGhost(playerBody as SpeculativeRigidbody);
+        }
+
         static partial void OnTeleportedPlayerReinitialized(SpeculativeRigidbody playerBody)
         {
             RegisterTeleportedPlayerObstacleGhost(playerBody);
