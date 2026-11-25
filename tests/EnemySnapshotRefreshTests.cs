@@ -101,6 +101,11 @@ public sealed class KeybulletFleeBehavior {
     public KeybulletFleeBehavior(int state) { m_state=state; }
     public void SetState(int state) { m_state=state; }
 }
+public sealed class WizardSpinShootBehavior {
+    private enum SpinShootState { None, Spawn, Prefire, Fire }
+    private SpinShootState m_state;
+    private bool m_isCharmed;
+}
 public static class AccessTools {
     public static FieldInfo Field(Type owner, string name) {
         return owner.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
@@ -108,7 +113,7 @@ public static class AccessTools {
 }
 
 public partial class EtgMultiplayerPlugin {
-    private sealed class EnemyState { public AIActor actor; public string guid; public bool displacerImage; }
+    private sealed class EnemyState { public AIActor actor; public string guid; public bool displacerImage; public byte wizardSpinPhase; public bool wizardSpinCharmed; }
     private sealed class EnemyStatusVfx {
         public GameObject stunVfx;
         public tk2dBaseSprite debuffVfx = null;

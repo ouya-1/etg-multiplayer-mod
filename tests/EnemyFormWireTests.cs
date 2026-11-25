@@ -136,7 +136,7 @@ public static class EnemyFormWireTests
         Check(EnemyFormWire.AdapterKnown(EnemyFormWire.AdapterKeybullet), "keybullet known");
         Check(!EnemyFormWire.AdapterKnown(EnemyFormWire.AdapterNone), "adapter none not known");
         Check(!EnemyFormWire.AdapterKnown(9), "adapter 9 not known");
-        Check(!EnemyFormWire.AdapterKnown(8), "adapter 8 not known");
+        Check(EnemyFormWire.AdapterKnown(EnemyFormWire.AdapterWizardSpin), "WizardSpin adapter known");
         Check(EnemyFormWire.AdapterKnown(EnemyFormWire.AdapterDisplacer), "Displacer adapter known");
         Check(EnemyFormWire.StateKnown(EnemyFormWire.AdapterBloodbulon, 2), "bloodbulon large known");
         Check(!EnemyFormWire.StateKnown(EnemyFormWire.AdapterBloodbulon, 3), "bloodbulon state 3 refused");
@@ -149,6 +149,11 @@ public static class EnemyFormWireTests
         Check(EnemyFormWire.StateKnown(EnemyFormWire.AdapterKeybullet, 3), "keybullet disappearing known");
         Check(!EnemyFormWire.StateKnown(EnemyFormWire.AdapterKeybullet, 4), "keybullet state 4 refused");
         Check(EnemyFormWire.StateKnown(EnemyFormWire.AdapterDisplacer, 102), "Displacer fade known");
+        Check(EnemyFormWire.StateKnown(EnemyFormWire.AdapterWizardSpin, 0), "WizardSpin None known");
+        Check(EnemyFormWire.StateKnown(EnemyFormWire.AdapterWizardSpin, 1), "WizardSpin Spawn known");
+        Check(EnemyFormWire.StateKnown(EnemyFormWire.AdapterWizardSpin, 2), "WizardSpin Prefire known");
+        Check(EnemyFormWire.StateKnown(EnemyFormWire.AdapterWizardSpin, 3), "WizardSpin Fire known");
+        Check(!EnemyFormWire.StateKnown(EnemyFormWire.AdapterWizardSpin, 4), "WizardSpin state 4 refused");
         Check(!EnemyFormWire.StateKnown(EnemyFormWire.AdapterNone, 0), "adapter none accepts nothing");
 
         // 状态名：与反编译枚举逐字一致（日志与回执按它核对）。
@@ -164,11 +169,26 @@ public static class EnemyFormWireTests
         Check(EnemyFormWire.StateName(EnemyFormWire.AdapterNone, 0) == "none", "unknown adapter has no state name");
         Check(EnemyFormWire.AdapterName(EnemyFormWire.AdapterBloodbulon) == "bloodbulon", "adapter name");
         Check(EnemyFormWire.AdapterName(EnemyFormWire.AdapterNone) == "none", "no adapter has no name");
+        Check(EnemyFormWire.StateName(EnemyFormWire.AdapterWizardSpin, 0) == "None", "WizardSpin None name");
+        Check(EnemyFormWire.StateName(EnemyFormWire.AdapterWizardSpin, 1) == "Spawn", "WizardSpin Spawn name");
+        Check(EnemyFormWire.StateName(EnemyFormWire.AdapterWizardSpin, 2) == "Prefire", "WizardSpin Prefire name");
+        Check(EnemyFormWire.StateName(EnemyFormWire.AdapterWizardSpin, 3) == "Fire", "WizardSpin Fire name");
+        Check(EnemyFormWire.AdapterName(EnemyFormWire.AdapterWizardSpin) == "wizard-spin", "WizardSpin adapter name");
 
         // 掩码语义：三个已知标志都被允许，其余位一律不允许。
         Check((EnemyFormWire.FlagTransitioning & ~EnemyFormWire.FlagMask) == 0, "transitioning allowed");
         Check((EnemyFormWire.FlagHidden & ~EnemyFormWire.FlagMask) == 0, "hidden allowed");
         Check((EnemyFormWire.FlagNoCollision & ~EnemyFormWire.FlagMask) == 0, "no-collision allowed");
+        EnemyFormWire.Record charmedWizard = Row(11, EnemyFormWire.AdapterWizardSpin, 2,
+            EnemyFormWire.FlagWizardCharmed, 1);
+        byte[] charmedPacket = EnemyFormWire.Build(Revision, new[] { charmedWizard }, 0, 1);
+        Check(charmedPacket != null && EnemyFormWire.Valid(charmedPacket, Revision)
+            && EnemyFormWire.TryRead(charmedPacket, 0, out back)
+            && (back.flags & EnemyFormWire.FlagWizardCharmed) != 0,
+            "WizardSpin native charm flag survives encoding and validation");
+        Check(EnemyFormWire.Build(Revision,
+            new[] { Row(11, EnemyFormWire.AdapterKeybullet, 2, EnemyFormWire.FlagWizardCharmed, 1) }, 0, 1) == null,
+            "WizardSpin charm flag is not accepted on ordinary adapters");
         Check((EnemyFormWire.FlagDisplacerOutline & ~EnemyFormWire.FlagMask) != 0,
             "Displacer outline bit is adapter-specific");
         Check((EnemyFormWire.FlagDisplacerOverrideMaterial & ~EnemyFormWire.FlagMask) != 0,
