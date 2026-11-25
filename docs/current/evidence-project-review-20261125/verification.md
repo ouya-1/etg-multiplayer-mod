@@ -155,6 +155,29 @@ Vitals独核还发现留场客机槽位复用、完整空清单、退休克隆�
 
 PR1614已合，四功能票按2/3（本轮+2）关闭并各写≤300字结论，明确源码已合入、实机未验；父总表保留。同步时主工作树被同期会话切到#1615分支，首次ff-only拒绝未修改；随后实际主线含PR1616与37c46b3b文档，读取后在隔离树快进保留，未reset/rebase/覆盖对方变更。31913927编译不代表后来的PR1616已由本轮重验。全部本轮待推提交逐一仓库安全检查，未整体暂存历史untracked。
 
+## 第六轮（基线4a8721c0，集成含同期d5634325）
+
+独立执行采用PowerShell7 `-NoProfile`，Python `-I -B -X utf8`；所有输出位于本轮全新TEMP目录。以下目录名均相对 `%TEMP%`，不含游戏原文或二进制入库。
+
+| 范围/现役入口 | 结果 | 证据目录 |
+|---|---|---|
+| #1623 `tools/update_document_index.ps1 -Check`、生成、再Check | 各exit0；生成前后Git diff一致，未改历史映射或fixture | `etgm-review6-tools-4d0afb08c0cf433aa45340d19f128efc/1623-result.json` |
+| #1625 `tests/test_play_stutter_analysis.py -v`；新测试加载`git show 4a8721c0:tools/analyze_play_stutter.py` | 当前22/0 exit0；旧22项仅新增两方法失败，3个断言+1个真实异常，exit1 | `etgm-review6-tools-c01c97e9b84d45bdacf5cd0fa6e67b3a/1625-result.json` |
+| Gitea `python -I -B -X utf8 -m unittest discover -s tests -p 'test_gitea*.py'` | 21/0 exit0，仅离线mock/临时Git仓库 | `etgm-review6-tools-verify-20261125-8676a57783694c5ab53e2a42e29f8cfe/gitea-tests.log` |
+| #1626 `tests/test_review6_player_effect_attribution.ps1`，旧加`-SourceRevision 4a8721c0` | 编译均过；当前52/0 exit0、旧52/10具名归属失败exit1 | `etgm-review6-player-verify-20261125-67e752dba1a44d849e3a3e60106adc33/summary.json` |
+| #1626相邻 `test_player_chain_lightning_damage_temp.ps1`、`test_player_instant_effect_damage_temp.ps1 -Control Current -Out <new>` | 最终入口24/0、30/0；夹具361/229警告，非完整产品警告数 | `etgm-review6-player-final-rerun-20261125-45f827a41c7e4dfc95d44776e004da7c/summary.json` |
+| #1628 `tests/review6-companion-loop-section.ps1 -OutputDirectory <new>`，旧加`-SourceRevision 4a8721c0` | 编译均0；当前110/0、旧110/53具名失败，exit0/1 | `etgm-review6-companion-exec-current-20261125-2353`、`etgm-review6-companion-exec-baseline-20261125-2353` |
+| #1629 `tests/test_review6_world_placeable_tick.ps1 -OutputDirectory <new>`，旧以`-ProductRoot`选git-show两源码 | 当前66/0，4096次空/未到期/客机调用.NET线程分配增量均0；旧首个分配断言抛出，后续旧例未执行且无旧result.json，由外部日志记录exit1 | `etgm-review6-1629-independent-a3b37617f5f346dab60fef7f38dc8934/execution.json` |
+| #1630 `tests/test_reconnect_identity_retirement.ps1 -OutputDirectory <new>`，旧加`-SourceRevision 4a8721c0` | 最终正式入口compile均0/9警；当前45/0、旧45/10，exit0/1 | `etgm-review6-network-entry-rerun-20261125-9e3a33494b3646eda641e3e9bf8a2658/summary.json` |
+| #1631 `tests/test_runtime_weapon_icon_lifetime.ps1 -OutputDirectory <new>`，旧加`-SourceRevision 4a8721c0` | 补引用后的正式入口compile均0，当前35/0、旧35/10，exit0/1 | `etgm-runtime-weapon-icons-review6-r2-current-ca6702b506b14a0da74b8fc57c86aa9b`、`etgm-runtime-weapon-icons-review6-r2-baseline-ca6702b506b14a0da74b8fc57c86aa9b` |
+| 主仓 `tools/build_review_candidate.ps1 -SourceDirectory <integration>/src -OutputDirectory <new>` | 584源/63PNG/18引用，0错49警；compiler/outer0，EXITED/drained，候选及compile清理DELETED | `etgm-review6-integration-build-8e6e19d1bd4d4820815a0e675ea4ad20/result.json` |
+
+首次失败保留：#1625新test把末FRAME-STATS索引误指foyer行，初轮22项1失败；修fixture后新轮，未改产品绕断言。#1626相邻首轮17/11编译错，补当前真实Roll/BlueGuon/DevolverHit提取、去重复Hold桩与必要类型；中间instant Exploder桩位置修正后才产生表中最终结果，早期目录保留。#1630初轮各9个编译错来自`-noconfig`缺System/System.Core，手工补引用曾有CS1504命令失败，随后手工行为结果成立；最终修runner再新输出验证，不拿编译失败当产品反例。#1631初轮HashSet缺System.Core，两版行为未启动；只补Framework引用后再新轮35项。产品完整编译未受这些夹具依赖错误影响。
+
+同伴原生资源：`enemies_base_001`中Dog GUID `c07ef60ae32b404f99e294a6f9acba75`，CanBePet=1、AIAnimator pet前缀dog_pet，经实际library引用到`shared_auto_001`库的dog_pet_right/left，两者28帧/6fps/loopStart24。只读UnityPy查询脚本和轻量元数据位于`etgm-review6-enemy-resources-588c5ff2260044a484eba96de03009fe`；原生PlayerController.DoPet与tk2dSpriteAnimator.LoopSection是源码对照，不是Unity实跑。
+
+清理：现役离线入口自行清理或执行者在核TEMP绝对边界、祖先/子项重解析、所有权及无活跃消费者后删除本轮生成源码、EXE和依赖副本；保轻量日志/result与原生查询最小输入。世界旧源首断言失败也已清生成API和git-show源码，保外部失败日志。工作树及API票面缓存留作当前PR审阅输入。未触碰local、正式插件、存档配置、资源或.codegraph，未续删旧BLOCKED目录。未使用WINDOW，N/T不适用；没有实机、部署或发行。
+
 ## 曾失败或不构成通过的运行
 
 - 旧拳套夹具缺当前爆炸/蓝色石弹源常量，先记编译失败，再补实际常量提取。ResetBaseline曾漏登记新增用例名，测试体通过而核对失败；修正名称列表后保留原六项失败。
