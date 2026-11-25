@@ -4178,12 +4178,12 @@ namespace EtgMultiplayer
             Event e = Event.current;
             bool inside = (e != null && rect.Contains(e.mousePosition)) || selected;
             bool click = false;
-            if (e != null && e.type == EventType.MouseDown && inside)
+            if (e != null && e.type == EventType.MouseDown && e.button == 0 && inside)
             {
                 armedButton = id;
                 e.Use();
             }
-            else if (e != null && e.type == EventType.MouseUp && armedButton == id)
+            else if (e != null && e.type == EventType.MouseUp && e.button == 0 && armedButton == id)
             {
                 armedButton = 0;
                 if (inside) { click = true; e.Use(); }
