@@ -912,6 +912,7 @@ namespace EtgMultiplayer
         private void RemoveRemotePlayer(int slot)
         {
             ClearPlayerCigaretteSlot(slot);
+            ClearPlayerDownwellAfterImageSlot(slot);
             if (IsClient)
             {
                 playerVitals.Remove(slot);
@@ -974,6 +975,7 @@ namespace EtgMultiplayer
         private void ClearRemotePlayers()
         {
             foreach (int slot in remotePlayers.Keys) ClearPlayerCigaretteSlot(slot);
+            foreach (int slot in remotePlayers.Keys) ClearPlayerDownwellAfterImageSlot(slot);
             remotePlayers.Clear();
             playerItemPoofSeen.Clear();
             kickableKickAudioSeen.Clear();

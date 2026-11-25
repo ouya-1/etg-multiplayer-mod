@@ -33,7 +33,9 @@ def inspect(assets):
         and boots_fields["PickupObjectId"] == 315,
     }
     overrides = []
-    for item_id, script, field in ((160, "BulletArmorItem", "knightLibrary"), (607, "BankMaskItem", "OverrideAnimLib")):
+    for item_id, script, field in ((160, "BulletArmorItem", "knightLibrary"),
+                                   (607, "BankMaskItem", "OverrideAnimLib"),
+                                   (667, "RatBootsItem", "RatAnimationLibrary")):
         item = reference(database, database.read_typetree()["Objects"][item_id])
         fields = item.read_typetree()
         checks["override_item_" + str(item_id)] = item.read().m_Script.read().m_ClassName == script
