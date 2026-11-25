@@ -147,8 +147,8 @@ internal static class NetworkTextEditingTests
         ClipboardBridge.Value = Face;
         dfKeyEventArgs args = new dfKeyEventArgs { KeyCode = KeyCode.Insert, Shift = true };
         box.DispatchKeyDown(args);
-        State(box, new string('x', 63), 63, "shift-insert");
-        Check(args.Used && box.BaseClipboardPastes == 0, "shift-insert-intercepted");
+        State(box, new string('x', 63), 63, "synthetic-shift-insert");
+        Check(args.Used && box.BaseClipboardPastes == 0, "synthetic-shift-insert-intercepted");
         box = Box("A" + Face + "B", 3);
         Selection(box, 1, 2);
         args = new dfKeyEventArgs { Character = '中' };
@@ -184,6 +184,10 @@ internal static class NetworkTextEditingTests
         ClipboardBridge.Value = new string(' ', 64) + new string('x', 31) + Face;
         box.DispatchKeyPress(new dfKeyEventArgs { Character = '\x16' });
         State(box, new string('x', 31), 31, "cleaner-limit-before-trim");
+        box = Box("前后", 1);
+        ClipboardBridge.Value = new string(' ', 64) + new string('x', 31) + Face;
+        box.DispatchKeyPress(new dfKeyEventArgs { Character = '\x16' });
+        State(box, "前" + new string('x', 31) + "后", 32, "cleaner-limit-middle-paste");
         box = Box("中文abc", 5);
         box.DispatchKeyDown(new dfKeyEventArgs { KeyCode = KeyCode.A, Control = true });
         Check(box.SelectedText == "中文abc" && box.CursorIndex == 0, "native-select-all");
@@ -207,6 +211,29 @@ internal static class NetworkTextEditingTests
         Time.unscaledTime += 0.31f;
         box.Update();
         State(box, "ab", 2, "held-key-repeat");
+    }
+    private static void ClipboardCleanCases()
+    {
+        Check(ClipboardText.Clean(null) == "", "cleaner-null");
+        Check(ClipboardText.Clean("") == "", "cleaner-empty");
+        Check(ClipboardText.Clean("109775241969001753") == "109775241969001753", "cleaner-steam-id");
+        Check(ClipboardText.Clean("  192.168.1.5:7777 \r\n") == "192.168.1.5:7777", "cleaner-ip-trim");
+        Check(ClipboardText.Clean("ab\tcd\nef\u0007") == "abcdef", "cleaner-controls");
+        Check(ClipboardText.Clean(new string('a', 200)) == new string('a', ClipboardText.MaxPasteLength),
+            "cleaner-ascii-capacity");
+        Check(ClipboardText.Clean("\0\t\r\n\u007F") == "", "cleaner-controls-only");
+        Check(ClipboardText.Clean(" 中\u007F文 ") == "中文", "cleaner-chinese-del-trim");
+        Check(ClipboardText.Clean(new string(' ', 96) + "abc") == "", "cleaner-capacity-before-trim");
+        Check(ClipboardText.Clean(new string('中', 100)) == new string('中', 96), "cleaner-chinese-capacity");
+        Check(ClipboardText.Clean(new string('x', 94) + Face) == new string('x', 94) + Face,
+            "cleaner-pair-exact-capacity");
+        Check(ClipboardText.Clean(new string('x', 95) + Face + "tail") == new string('x', 95),
+            "cleaner-pair-straddles-capacity");
+        Check(ClipboardText.Clean(new string('x', 95) + "\r\n" + Face) == new string('x', 95),
+            "cleaner-filtered-capacity");
+        string cleaned = ClipboardText.Clean(new string(' ', 64) + new string('x', 31) + Face);
+        Check(cleaned == new string('x', 31), "cleaner-trimmed-pair-boundary");
+        Check(Whole(cleaned), "cleaner-trimmed-pair-whole");
     }
     private static void NativeEquivalence()
     {
@@ -261,6 +288,7 @@ internal static class NetworkTextEditingTests
         DeleteCases();
         PasteCases();
         InputCases();
+        ClipboardCleanCases();
         NativeEquivalence();
         Console.WriteLine("NETWORK_TEXT_EDITING checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;

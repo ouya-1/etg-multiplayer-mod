@@ -9,7 +9,7 @@ $result = [ordered]@{
     status = 'blocked'; sourceDirectory = $sourceRoot; sourceRevision = $SourceRevision; runs = $run.Runs
     baselineRevision = '594ff144'
     nativeUnityExecution = $false; windowUsed = $false
-    boundary = 'Actual NetworkAddressTextbox class and AddressClipboardShortcut method. dfTextbox text/selection/word/cursor behavior, input, clipboard, font and GUI are endpoint models checked against decompiled APIs. No Unity keyboard, clipboard OS access, glyph, Steam, or grapheme-cluster acceptance.'
+    boundary = 'Actual NetworkAddressTextbox, AddressClipboardShortcut and ClipboardText.Clean. dfTextbox text/selection/word/cursor behavior, input, clipboard, font and GUI are endpoint models checked against decompiled APIs. Shift+Insert is a synthetic OnKeyDown case, not evidence of a reachable physical shortcut. No Unity keyboard, clipboard OS access, glyph, Steam, or grapheme-cluster acceptance.'
 }
 $failure = $null
 try {
