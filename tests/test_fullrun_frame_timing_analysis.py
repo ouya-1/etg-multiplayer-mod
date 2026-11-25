@@ -104,7 +104,37 @@ class FullrunTimingTests(unittest.TestCase):
         current = {**previous, "frame": "2", "seconds": ".02", "gc0": "2", "heapBytes": "1000"}
         events = ANALYSIS.summarize([(previous, current)])["gc0Events"]
         self.assertEqual((events["eventRows"], events["counterIncrements"]), (1, 2))
+        self.assertAlmostEqual(events["eventsPerMinute"], 2 * 60 / .02)
         self.assertEqual(events["intervalSeconds"]["count"], 0)
+
+    def test_multiple_collections_reach_fullrun_and_reference_statistics(self):
+        for role in ("A", "B"):
+            path = self.directory / role / "frame-times.tsv"
+            with path.open(encoding="utf-8", newline="") as stream:
+                rows = list(csv.DictReader(stream, delimiter="\t"))
+            for row in rows:
+                row["gc0"] = str(int(row["gc0"]) * 3)
+            with path.open("w", encoding="utf-8", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=ANALYSIS.FRAME_COLUMNS, delimiter="\t")
+                writer.writeheader()
+                writer.writerows(rows)
+        result = ANALYSIS.analyze(self.directory, self.directory)
+        for role in result["roles"].values():
+            summaries = [role["rawRuntimeIncludingStartup"], role["nonloadingAtRowEndpointIncludingStartup"],
+                role["floors"]["1"]["readySpanNonloading"], role["floors"]["1"]["firstFixedWindow"]["analysis"]]
+            for summary in summaries:
+                with self.subTest(frames=summary["frames"]):
+                    events = summary["gc0Events"]
+                    self.assertEqual((events["eventRows"], events["counterIncrements"]), (1, 3))
+                    self.assertAlmostEqual(events["eventsPerMinute"], 3 * 60 / summary["observedSeconds"])
+                    self.assertEqual(events["intervalSeconds"]["count"], 0)
+            loading = role["loadingAtRowEndpoint"]["gc0Events"]
+            self.assertEqual((loading["eventRows"], loading["counterIncrements"], loading["eventsPerMinute"]), (0, 0, 0))
+        for comparison in result["referenceComparison"]["firstFloorCommonPrefixes"].values():
+            for name in ("current", "reference"):
+                summary = comparison[name]
+                self.assertEqual(summary["gc0Events"]["counterIncrements"], 3)
+                self.assertAlmostEqual(summary["gc0Events"]["eventsPerMinute"], 3 * 60 / summary["observedSeconds"])
 
     def test_reference_common_prefix_uses_shortest_floor_boundary(self):
         with tempfile.TemporaryDirectory(prefix="etgm695-fullrun-reference-") as temporary:

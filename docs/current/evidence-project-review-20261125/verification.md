@@ -232,6 +232,30 @@ PR1653已合`f3c9cf7f`，九票正文/关闭状态API回读：两工具票2/2、
 
 清理：现役OfflineFixture及对白runner已清本轮生成源/EXE/DLL和scratch，保日志/result；Vitals采用内存Add-Type。世界六个目录回读无生成程序集/源码、无重解析或活跃消费者。工具执行者三处空scratch删除被自动策略`blocked by policy`拒绝，原目录保留BLOCKED未换方式。工作树及API票面输入仍供本轮PR审核，不触local、正式插件、资源、存档配置或.codegraph，不续删旧拒绝目录。
 
+## 第八轮独立验证（2026-11-26）
+
+基线`650ff209`，产品候选在`%TEMP%/etgm-r8-integration-20261126`，不改正式插件。工具与生命球实现分别经独立执行/静核，Goop首修已静核退回，未集成。所有命令用PowerShell7、禁profile；本轮无实机/WINDOW，N/T不适用。
+
+| Issue/入口 | 实际结果 | 覆盖边界 |
+|---|---|---|
+| #1656 `python -B tests/test_fullrun_frame_timing_analysis.py -v` | 9项通过，exit0；新测试内存加载`git show 650ff209:tools/analyze_fullrun_frame_timing.py`，exit1，两个方法共10条失败 | 单帧2次回收旧3000/min、正确6000/min；两角色raw/nonloading/楼层固定窗及reference输出。负控遇普通断言终止后未继续的分支不称已跑 |
+| #1656 `python -B tests/test_frame_timing_pair_analysis.py -v`及独立边界/CLI | 相邻29项、额外5项均exit0 | 额外核非零首帧无previous、加载期间多回收、事件区间不补造和合成CLI→JSON；不是原生采集端到端 |
+| #1657 `tests/r8_lifeorb_ack_reset.ps1`，旧源加`-SourceRevision 650ff209` | 最终10场景当前20/0、exit0；旧实际16次Check、7场景失败、exit1 | 抽实际清理/ACK前缀/Confirm/去重/dispatcher移除和原生LifeOrb伤害handler；完整ResetCombatSession→ClearEnemies及UDP分发只静态追踪。爆发首ACK是假标志分支，不证明无魂新枪可原生产生爆发 |
+| #1658 首修`tests/r8-transport-goop-remove-lifetime.ps1` | 开发138/0、旧138/8；独核退回，未集成 | 窄测先删除再Add3，未覆盖迟到旧删遇到已生效Add3。独核t10Add1/t11Remove2丢/t13.9Add3先到/t14.1补删证明新增回退，不能以旧#860失败抵消 |
+| #1659 `python -I -B -X utf8 tests/test_managed_dto_generator.py -v`、`native/steamnet_bridge/tools/gen_managed_dto.py --check` | 最终4项通过、实际检查up to date，均exit0；旧源4项3失败、exit1；独立边界5项通过 | 常量/枚举/结构/导出都用已有去注释文本；注释里的声明不生成，真实常量改动仍STALE。当前16常量/7枚举/30结构/27导出/29DTO，手写loader及原运行时保护保持 |
+
+#1656独立输出`%TEMP%/etgm1656-independent-4889136100f142309a948efeb5cdfc30`保report、命令数组、原输出与合成JSON；合成输入由测试清理，空scratch经路径/祖先重解析点/owner/进程核后删除。采集源RealPlayProbe写的是累计CollectionCount；首帧时长进入分母但GC增量未知，沿原口径保留，不声称完整计数。
+
+#1657静核接受：清理方法唯一调用在ClearEnemies，随后同同步方法清pending；普通换层不归零命中序号，新会话ResetCombatSession才归零。UDP乱序使新ACK2先到真实可达；主机零伤害ACK1也不进入去重，旧seq1特殊清环不能补漏。新增清理不与存活pending跨接收帧交错。静核不是命令通过。
+
+#1657最终输出`%TEMP%/etgm1657-final-execution-520c68a2d2584f5499542555531c73b7`。新增零伤ACK1后ACK2的5项断言当前过、旧第4项失败；每场景首失败后不继续，旧实际16断言不虚报20。此前9场景结果保留于`etgm1657-1658-execution-d8f7755b5d484c62aef1b651c90787a1`，不作为最终10场景结果。Add-Type驻留子进程已退出，无磁盘C#/exe产物。
+
+#1659最终输出`%TEMP%/etgm1659-comment-boundary-72698d49ac20447bb175474435884b33`，保命令、旧失败及独立静核。旧源注释声明负控同时受摘要变化影响；独立直接对比生成文本和各计数另证解析注释边界。早期3测试输出`etgm1659-independent-b27a83e3223d4c06b8a468540739363f`中的执行器仍是最终补测输入；其首次临时夹具换行转换导致STALE，修正仅TEMP执行器后补测通过，不归因产品、不改写首次失败。测试输入已自行清理，空scratch核后删除；当前C#仅退役生成区摘要行，不改已有运行时DLL检查。
+
+第一批集成`1ffe0784`（#1656/#1657/#1659，不含Goop/旋转候选）由独立执行者从主仓调用`tools/build_review_candidate.ps1 -SourceDirectory <集成树>/src -OutputDirectory <新TEMP>/candidate`：完整590源/63PNG/18引用，编译器及工具exit0、0错49警。输出`%TEMP%/etgm-r8-batch1-build-fe8608cf0a154c09b655149d6edc5d41/candidate/result.json`；私有DLL及compile目录由入口清理，confirmed/DELETED、residual空，独立核无自有活跃消费者。编译只证明构建资格，不代表实机或Goop通过。
+
+#1658旧#860诊断作者曾实际再跑48/3 FAILED，未改旧结论；主控不再重复该固定失败运行。作者重复TEMP输出清理被自动策略以`blocked by policy`拒绝，未绕过，保留用途为首修失败分析；最终窄测入口已清生成C#/exe，仅留日志/result。继续修复与独立核验结果未到，不先记接受。
+
 ## 曾失败或不构成通过的运行
 
 - 旧拳套夹具缺当前爆炸/蓝色石弹源常量，先记编译失败，再补实际常量提取。ResetBaseline曾漏登记新增用例名，测试体通过而核对失败；修正名称列表后保留原六项失败。

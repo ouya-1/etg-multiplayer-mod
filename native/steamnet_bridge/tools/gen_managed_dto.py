@@ -25,7 +25,6 @@ EGMT_DTO_* ids) so a reviewer can grep one name across C, C# and the evidence fi
 """
 
 import argparse
-import hashlib
 import io
 import os
 import re
@@ -226,18 +225,17 @@ def emit_delegate(export, lines):
                     ', '.join(params) if params else ''))
 
 
-def build_region(header_text, header_digest):
+def build_region(header_text):
     text = strip_comments(header_text)
-    constants = parse_defines(header_text)
-    enums = parse_enums(header_text)
-    structs = parse_structs(header_text, constants)
+    constants = parse_defines(text)
+    enums = parse_enums(text)
+    structs = parse_structs(text, constants)
     exports = parse_exports(text)
 
     struct_names = dict((name, fields) for name, fields in structs)
     lines = []
 
     lines.append('    // 以下内容由 tools/gen_managed_dto.py 从 include/etgm_steamnet_bridge.h 生成。')
-    lines.append('    // 源头文件 sha256：%s' % header_digest)
     lines.append('    // 重新生成：py -3.13 native/steamnet_bridge/tools/gen_managed_dto.py')
     lines.append('')
 
@@ -369,13 +367,10 @@ def main():
         header_text = handle.read()
     if header_text.startswith('\ufeff'):
         header_text = header_text[1:]
-    digest = hashlib.sha256(header_text.encode('utf-8')).hexdigest()
-
-    region, constants, enums, structs, exports, dtos = build_region(header_text, digest)
+    region, constants, enums, structs, exports, dtos = build_region(header_text)
     original, updated, had_bom = replace_region(MANAGED, region)
 
     print('header      : %s' % HEADER)
-    print('header sha  : %s' % digest)
     print('constants   : %d' % constants)
     print('enums       : %d' % enums)
     print('structs     : %d' % structs)

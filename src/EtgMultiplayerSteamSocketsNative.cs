@@ -29,7 +29,6 @@ namespace EtgMultiplayer
 {
     // <generated:bridge-dto>
     // 以下内容由 tools/gen_managed_dto.py 从 include/etgm_steamnet_bridge.h 生成。
-    // 源头文件 sha256：a8ce71e3a2e5c3f6a560b4d406dfc835697a85cc235b3e5d2f6a6c610bd2d027
     // 重新生成：py -3.13 native/steamnet_bridge/tools/gen_managed_dto.py
 
     // bridge 头文件里的常量，名字与 native 侧逐字一致（便于跨语言 grep）。

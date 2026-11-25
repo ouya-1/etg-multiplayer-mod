@@ -49,6 +49,7 @@ def summarize(samples):
                 gc_events.append(observation)
                 last_event = observation if nonloading else None
     observed_seconds = sum(intervals) / 1000
+    gc0_increments = sum(event["gcDelta"][0] for event in gc_events)
     gc_distributions = {}
     for name, values in (("eventWallMs", [event["wallMs"] for event in gc_events]),
             ("intervalSeconds", [interval["seconds"] for interval in gc_intervals]),
@@ -71,8 +72,8 @@ def summarize(samples):
         "usedMaxBytes": max(int(row["heapBytes"]) for previous, row in samples),
         "capacityMinBytes": min(int(row["heapSizeBytes"]) for previous, row in samples),
         "capacityMaxBytes": max(int(row["heapSizeBytes"]) for previous, row in samples), "over100Samples": long_frames,
-        "gc0Events": {"eventRows": len(gc_events), "counterIncrements": sum(event["gcDelta"][0] for event in gc_events),
-            "eventsPerMinute": len(gc_events) * 60 / observed_seconds, **gc_distributions,
+        "gc0Events": {"eventRows": len(gc_events), "counterIncrements": gc0_increments,
+            "eventsPerMinute": gc0_increments * 60 / observed_seconds, **gc_distributions,
             "completedAdjacentEventIntervals": gc_intervals, "events": gc_events}}
 
 
@@ -149,7 +150,7 @@ def analyze(directory, reference=None):
             "Floor interior requires both adjacent endpoints nonloading and inside anchors; setup, walking, fights, boss intro, scripted rescue and screenshots remain included.",
             "The first consecutive3120 rows in each floor interior are chosen before inspecting thresholds; discard120, analyze3000; short windows are not extended across floors.",
             "Strict >50/>100 and ceil quantiles; gc0/1/2 are separate counters, not summed; used endpoints/capacity are not allocated bytes, reachable live set or independent GC timers.",
-            "All gc0-positive rows enter GC-event statistics, even below50/100ms; event rows and counter increments are separate, rates use observed wall seconds.",
+            "All gc0-positive rows enter GC-event statistics, even below50/100ms; rates use counter increments over observed wall seconds, while event rows and intervals retain only observed timestamps.",
             "Adjacent GC-event intervals require consecutive sampled frames in the same floor/nonloading segment; loading gaps and missing rows reset linkage. First/last censored partial intervals are not completed intervals.",
             "Event wall includes frame pacing and other work, not isolated GC pause; signed net used growth before the next event is not allocation bytes or proof of per-frame product allocation.",
             "B's unclosed flushed prefix is usable locally but does not prove final capture completeness or full-run completion.",
