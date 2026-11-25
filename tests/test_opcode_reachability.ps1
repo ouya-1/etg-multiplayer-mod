@@ -717,6 +717,7 @@ function Invoke-TransportPolicyCheck {
         0xC4 = 'State'
         # #193: audited table puts 0xC6 (DynamiteGuy vfx/spark child pose) on the State lane.
         0xC6 = 'State'
+        0xC8 = 'State'
         0xD5 = 'State'
         # #94: BossDialogue's existing State-lane row needs its deliberate legacy delta.
         0xD6 = 'State'
