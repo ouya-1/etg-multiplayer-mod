@@ -44,6 +44,21 @@ foreach ($sourceName in @($selections.Keys) + @('EtgMultiplayerMeterWire.cs', 'E
         if ($matches.Count -ne 1) { throw "Expected one product member: $memberName" }
         $members.Add($matches[0].ToFullString())
     }
+    if ($sourceName -eq 'EtgMultiplayerVitals.cs') {
+        $declarations = @($root.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+            $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+            $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and
+            $_.Identifier.ValueText -ceq 'ObserveBossFlawlessVitals' -and
+            $_.Modifiers.ValueText -ccontains 'partial' -and
+            $null -eq $_.Body -and $null -eq $_.ExpressionBody
+        })
+        if ($declarations.Count -gt 1) { throw 'Expected at most one ObserveBossFlawlessVitals declaration' }
+        if ($declarations.Count -eq 1) {
+            $members.Add($declarations[0].ToFullString())
+            Write-Host 'Boundary: ObserveBossFlawlessVitals declaration only; Master Round callback is not executed.'
+        }
+    }
 }
 $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Review7VitalsOrderingTests.cs'))
 $sources.Insert(0, $fixture.Replace('__PRODUCT_MEMBERS__', $members -join "`n"))
