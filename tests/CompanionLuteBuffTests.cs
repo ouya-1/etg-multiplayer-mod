@@ -73,6 +73,11 @@ namespace UnityEngine
             }
         }
         public Quaternion rotation, localRotation;
+        public Vector3 eulerAngles
+        {
+            get { return new Vector3(0f, 0f, rotation.z); }
+            set { rotation = Quaternion.Euler(value.x, value.y, value.z); }
+        }
     }
     public class Renderer { public bool enabled = true; }
     public struct Quaternion
@@ -206,6 +211,7 @@ public class CompanionController : UnityEngine.Object
 }
 public class AIActor : UnityEngine.Object
 {
+    public Transform transform = new Transform();
     public tk2dBaseSprite sprite;
     public tk2dSpriteAnimator spriteAnimator;
     public SpeculativeRigidbody specRigidbody;
@@ -236,13 +242,14 @@ public static class CompanionVectorExtensions
             (float)Math.Round(value.y / step) * step, (float)Math.Round(value.z / step) * step);
     }
 }
-public class PlayerController { public Vector2 CenterPosition; }
+public class PlayerController { public Vector2 CenterPosition; public Transform transform = new Transform(); }
+public class HoveringGunController : UnityEngine.Object { public tk2dBaseSprite sprite; }
 public class GameManager
 {
     public static GameManager Instance = new GameManager();
     public PlayerController PrimaryPlayer = new PlayerController();
 }
-public static class BraveTime { public static float ScaledTimeSinceStartup = 10f; }
+public static class BraveTime { public static float ScaledTimeSinceStartup = 10f; public static float DeltaTime; }
 public static class ResourceCache
 {
     public static string acquired;
@@ -303,7 +310,6 @@ namespace EtgMultiplayer
             proxy.sprite = prefab.sprite;
             proxy.sprite.renderer.enabled = proxy.visible;
             proxy.clips = resourceClips;
-            proxy.idealRadius = 0f;
         }
         private void ApplyCompanionHoverRecord(CompanionProxy proxy, byte flags, byte[] data, int defOffset, int defLength) { }
         private uint LocalOriginBinding() { return 77; }
@@ -335,13 +341,15 @@ namespace EtgMultiplayer
 
         private CompanionProxy Deliver(LocalCompanion local, bool expectedBuff)
         {
-            var record = new byte[CompanionsWire.RecordHeaderSize + local.definitionLength];
-            int end = CompanionsWire.WriteRecord(record, 0, local.key,
+            var record = new byte[CompanionsWire.StateHeader + CompanionsWire.RecordHeaderSize + local.definitionLength];
+            BitConverter.GetBytes(++companionSequence).CopyTo(record, 8);
+            BitConverter.GetBytes(companionSequence * 120u).CopyTo(record, 22);
+            int end = CompanionsWire.WriteRecord(record, CompanionsWire.StateHeader, local.key,
                 (byte)(local.flags | CompanionsWire.FlagDefinition), local.kind, local.clip, local.frame, local.angle,
-                local.definition, local.definitionLength);
+                local.definition, local.definitionLength, local.position.x, local.position.y);
             int key, clip, frame, angle, offset, length, next;
             byte flags, kind;
-            bool parsed = CompanionsWire.TryReadRecord(record, 0, out key, out flags, out kind, out clip, out frame,
+            bool parsed = CompanionsWire.TryReadRecord(record, CompanionsWire.StateHeader, out key, out flags, out kind, out clip, out frame,
                 out angle, out offset, out length, out next);
             Check(parsed && next == end && next == record.Length, "record roundtrip buff=" + expectedBuff);
             Check(((flags & 32) != 0) == expectedBuff, "wire carries actual buff=" + expectedBuff);
@@ -388,7 +396,12 @@ namespace EtgMultiplayer
             proxy.sprite.centerOffset = new Vector2(0f, 2f);
             plugin.DriveCompanionProxy(proxy, Vector2.zero, 0f);
             Check(drawn != null && Near(drawn.transform.position.y, 1.25f), "existing buff not reanchored when clip center changes");
-            plugin.DriveCompanionProxy(proxy, new Vector2(1f, 0f), 0.01f);
+            actor.transform.position = new Vector3(1f, 0f, 0f);
+            plugin.ReadLocalCompanionState(local, CompanionKindActor);
+            plugin.Deliver(local, true);
+            Time.unscaledTime += 0.2f;
+            plugin.DriveCompanionProxy(proxy, new Vector2(-50f, 20f), 0.01f);
+            Check(Near(proxy.go.transform.position.x, 1f), "actual sampled motion reaches the root");
             Check(drawn != null && Near(drawn.transform.position.x, proxy.go.transform.position.x), "buff follows parent motion");
             plugin.SetCompanionProxyVisible(proxy, false);
             Check(drawn != null && !drawn.sprite.renderer.enabled, "existing buff hidden with root");

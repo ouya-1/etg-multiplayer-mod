@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
     [string]$SourceRevision = '',
     [string]$SourceDirectory = '',
-    [string]$NativeDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled'
+    [string]$NativeDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled',
+    [switch]$CompileOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,13 +14,14 @@ $sourceRoot = (Resolve-Path -LiteralPath $SourceDirectory).Path
 $run = New-OfflineFixture $OutputDirectory 'etgm-orbital-lute-'
 $result = [ordered]@{
     issue = 1637; status = 'blocked'; sourceDirectory = $sourceRoot; sourceRevision = $SourceRevision
-    runs = $run.Runs; native = $false; window = 'NOT_USED'
+    runs = $run.Runs; native = $false; window = 'NOT_USED'; independentExecution = $false
     boundary = 'Actual product sample/send/parse/apply/settings/draw/retire methods; original native UnitCenter getter, movement callback and vector helpers. Unity objects, collider regeneration endpoint, packet delivery and destruction scheduling are CLR boundaries. No Unity/GPU, real network, pixels or original native Update execution.'
 }
 $failure = $null
 try {
     $sources = @{}
-    foreach ($file in @('EtgMultiplayerCompanions.cs', 'EtgMultiplayerCompanionsWire.cs', 'EtgMultiplayerProtocol.cs')) {
+    foreach ($file in @('EtgMultiplayerCompanions.cs', 'EtgMultiplayerCompanionsWire.cs', 'EtgMultiplayerProtocol.cs',
+        'EtgMultiplayerPlayout.cs', 'EtgMultiplayerSampleHistory.cs')) {
         $sources[$file] = if ($SourceRevision) {
             $lines = @(& git -C (Split-Path -Parent $sourceRoot) show ($SourceRevision + ':src/' + $file))
             if ($LASTEXITCODE -ne 0) { throw "Cannot read source revision: $file" }
@@ -30,8 +32,8 @@ try {
     $pieces = [Collections.Generic.List[string]]::new()
     $pieces.Add('using System; using System.Collections.Generic; using System.Reflection; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
     $members = @('IsCompanionOrbital', 'ReadLocalCompanionState', 'SendCompanionChannel', 'SendCompanionState',
-        'ApplyCompanionRecord', 'ReadCompanionProxySettings', 'DriveCompanionProxy', 'DriveCompanionFollower',
-        'DriveCompanionOrbital', 'AdvanceCompanionFrame', 'CompanionFrameDrift', 'ApplyCompanionFrame',
+        'ApplyCompanionRecord', 'ReadCompanionProxySettings', 'DriveCompanionProxy',
+        'AdvanceCompanionFrame', 'CompanionFrameDrift', 'ApplyCompanionFrame',
         'ReadAscii', 'DestroyCompanionProxy', 'SetCompanionProxyVisible')
     foreach ($name in $members) {
         $matches = [regex]::Matches($source, '(?ms)^        private [^\r\n]*\b' + $name + '\([^)]*\).*?^        \}')
@@ -45,7 +47,7 @@ try {
     }
     foreach ($name in @('MsgCompanionState', 'CompanionKindActor', 'CompanionKindOrbital', 'CompanionKindOrbitalUpgrade',
         'CompanionKindHover', 'CompanionIdentityCapacity', 'CompanionPhaseBlend', 'CompanionOrbitQuantum',
-        'CompanionStateInterval', 'CompanionDefinitionResendSeconds', 'CompanionMinSpeed')) {
+        'CompanionStateInterval', 'CompanionDefinitionResendSeconds')) {
         $matches = [regex]::Matches($source, '(?m)^        private const [^;\r\n]*\b' + $name + '\b[^;]*;')
         if ($matches.Count -ne 1) { throw "Constant extraction mismatch: $name" }
         $pieces.Add($matches[0].Value)
@@ -64,6 +66,10 @@ try {
     [IO.File]::WriteAllText($product, ($pieces -join "`n"))
     $wire = Join-Path $run.Scratch 'Wire.cs'
     [IO.File]::WriteAllText($wire, $sources['EtgMultiplayerCompanionsWire.cs'])
+    $playout = Join-Path $run.Scratch 'Playout.cs'
+    [IO.File]::WriteAllText($playout, $sources['EtgMultiplayerPlayout.cs'])
+    $history = Join-Path $run.Scratch 'SampleHistory.cs'
+    [IO.File]::WriteAllText($history, $sources['EtgMultiplayerSampleHistory.cs'])
     $legacy = @(& git -C $project show '4a8721c0:src/EtgMultiplayerCompanionsWire.cs')
     if ($LASTEXITCODE -ne 0) { throw 'Cannot read original wire' }
     $legacyWire = Join-Path $run.Scratch 'LegacyWire.cs'
@@ -104,15 +110,18 @@ try {
     $compile = Invoke-OfflineFixtureProcess $run $compiler @('-nologo', '-noconfig', '-utf8output', '-codepage:65001',
         '-langversion:5', '-main:CompanionOrbitalLuteEntry', ('-out:' + $executable),
         ('-r:' + (Join-Path $framework 'System.dll')), ('-r:' + (Join-Path $framework 'System.Core.dll')),
-        $product, $wire, $legacyWire, $native, $fixture, (Join-Path $PSScriptRoot 'CompanionOrbitalLuteTests.cs')) 'compile'
+        $product, $wire, $playout, $history, $legacyWire, $native, $fixture, (Join-Path $PSScriptRoot 'CompanionOrbitalLuteTests.cs')) 'compile'
     if ($compile.ExitCode -ne 0) { Write-Output $compile.Text; throw 'Orbital lute regression compilation failed' }
-    $result.status = 'failed'
-    $test = Invoke-OfflineFixtureProcess $run $executable @() 'test'
-    Write-Output $test.Text
-    if ($test.ExitCode -ne 0 -or $test.Text -notmatch 'COMPANION_ORBITAL_LUTE checks=\d+ failures=0') {
-        throw 'Orbital lute behavior regression failed'
+    $result.status = 'compiled'
+    if (-not $CompileOnly) {
+        $result.status = 'failed'
+        $test = Invoke-OfflineFixtureProcess $run $executable @() 'test'
+        Write-Output $test.Text
+        if ($test.ExitCode -ne 0 -or $test.Text -notmatch 'COMPANION_ORBITAL_LUTE checks=\d+ failures=0') {
+            throw 'Orbital lute behavior regression failed'
+        }
+        $result.status = 'passed'
     }
-    $result.status = 'passed'
 } catch {
     $failure = $_
     $result.error = $_.Exception.Message

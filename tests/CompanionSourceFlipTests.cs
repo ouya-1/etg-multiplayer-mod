@@ -105,6 +105,7 @@ public class SpeculativeRigidbody { public Vector2 Velocity; }
 public class CompanionController : UnityEngine.Object { private GameObject m_luteOverheadVfx; }
 public class AIActor : UnityEngine.Object
 {
+    public Transform transform = new Transform();
     public tk2dBaseSprite sprite;
     public tk2dSpriteAnimator spriteAnimator;
     public SpeculativeRigidbody specRigidbody;
@@ -152,6 +153,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, Dictionary<uint, CompanionProxy>> companionProxies =
             new Dictionary<int, Dictionary<uint, CompanionProxy>>();
         private int companionStateRejected, companionDefinitionPending, hoverSourceDispatches;
+        private uint fixtureSequence;
         private static int checks, failures;
         private static readonly tk2dSpriteCollectionData collection = new tk2dSpriteCollectionData();
         private static readonly tk2dSpriteAnimationClip[] resourceClips = {
@@ -219,12 +221,14 @@ namespace EtgMultiplayer
             Check(local.clip == clipIndex && local.frame == frameIndex, "capture actual clip/frame " + label);
             byte[] definition = kind == CompanionKindActor
                 ? Encoding.ASCII.GetBytes("c6c8e59d0f5d41969c74e802c9d67d07") : BitConverter.GetBytes(100);
-            var record = new byte[CompanionsWire.RecordHeaderSize + definition.Length];
-            int end = CompanionsWire.WriteRecord(record, 0, key, (byte)(local.flags | CompanionsWire.FlagDefinition),
-                kind, local.clip, local.frame, local.angle, definition, definition.Length);
+            var record = new byte[CompanionsWire.StateHeader + CompanionsWire.RecordHeaderSize + definition.Length];
+            BitConverter.GetBytes(++fixtureSequence).CopyTo(record, 8);
+            BitConverter.GetBytes(fixtureSequence * 120u).CopyTo(record, 22);
+            int end = CompanionsWire.WriteRecord(record, CompanionsWire.StateHeader, key, (byte)(local.flags | CompanionsWire.FlagDefinition),
+                kind, local.clip, local.frame, local.angle, definition, definition.Length, local.position.x, local.position.y);
             int parsedKey, parsedClip, parsedFrame, parsedAngle, defOffset, defLength, next;
             byte parsedFlags, parsedKind;
-            bool parsed = CompanionsWire.TryReadRecord(record, 0, out parsedKey, out parsedFlags, out parsedKind,
+            bool parsed = CompanionsWire.TryReadRecord(record, CompanionsWire.StateHeader, out parsedKey, out parsedFlags, out parsedKind,
                 out parsedClip, out parsedFrame, out parsedAngle, out defOffset, out defLength, out next);
             Check(parsed && end == next && next == record.Length, "production record roundtrip " + label);
             Check(unchecked((uint)parsedKey) == key && parsedKind == kind && parsedClip == clipIndex
@@ -247,12 +251,11 @@ namespace EtgMultiplayer
                 {
                     int clipIndex = motionSign < 0 ? 1 : 0;
                     CompanionProxy proxy = plugin.SampleAndDeliver(sourceFlip, clipIndex, 1, key++, CompanionKindActor);
-                    proxy.idealRadius = 0f;
                     proxy.pos = new Vector2(-2f * motionSign, 0f);
                     float previousX = proxy.pos.x;
                     plugin.DriveCompanionProxy(proxy, Vector2.zero, 0.01f);
                     string label = "source=" + sourceFlip + " motion=" + motionSign;
-                    Check((proxy.pos.x - previousX) * motionSign > 0f, "follower still moves " + label);
+                    Check((proxy.pos.x - previousX) * motionSign > 0f && Near(proxy.pos.x, 0f), "sampled source position moves proxy " + label);
                     Check(proxy.flip == sourceFlip, "follower preserves received flip " + label);
                     Check(proxy.sprite.FlipX == sourceFlip, "render source flip not motion " + label);
                     Check(proxy.sprite.spriteId == resourceClips[clipIndex].frames[1].spriteId,
@@ -263,7 +266,7 @@ namespace EtgMultiplayer
             }
 
             CompanionProxy sameFrame = plugin.SampleAndDeliver(false, 1, 1, key, CompanionKindActor);
-            sameFrame.idealRadius = 0f; sameFrame.pos = new Vector2(3f, 0f);
+            sameFrame.pos = new Vector2(3f, 0f);
             sameFrame.sprite.spriteId = 4; sameFrame.appliedFrame = 1;
             for (int tick = 0; tick < 3; tick++)
             {
@@ -280,18 +283,17 @@ namespace EtgMultiplayer
             CompanionProxy catchUp = plugin.SampleAndDeliver(false, 1, 0, key++, CompanionKindActor);
             catchUp.pos = new Vector2(12f, 0f);
             plugin.DriveCompanionProxy(catchUp, Vector2.zero, 0.01f);
-            Check(catchUp.catchUpTime > 0f && catchUp.pos.x < 12f, "catch-up motion remains active");
+            Check(Near(catchUp.pos.x, 0f), "distant proxy returns to actual source sample");
             Check(!catchUp.flip && !catchUp.sprite.FlipX, "catch-up cannot add mirror to left clip");
 
             foreach (bool sourceFlip in new[] { false, true })
             {
                 CompanionProxy stationary = plugin.SampleAndDeliver(sourceFlip, 0, 0, key++, CompanionKindActor);
-                stationary.idealRadius = 0f;
                 plugin.DriveCompanionProxy(stationary, Vector2.zero, 0.02f);
                 Check(stationary.sprite.FlipX == sourceFlip && Near(stationary.pos.magnitude, 0f),
                     "stationary retains source flip=" + sourceFlip);
                 CompanionProxy vertical = plugin.SampleAndDeliver(sourceFlip, 0, 0, key++, CompanionKindActor);
-                vertical.idealRadius = 0f; vertical.pos = new Vector2(0f, -3f);
+                vertical.pos = new Vector2(0f, -3f);
                 plugin.DriveCompanionProxy(vertical, Vector2.zero, 0.02f);
                 Check(vertical.sprite.FlipX == sourceFlip && vertical.pos.y > -3f,
                     "vertical retains source flip=" + sourceFlip);
@@ -308,8 +310,10 @@ namespace EtgMultiplayer
                 {
                     CompanionProxy orbital = plugin.SampleAndDeliver(sourceFlip, 1, 0, key++, kind);
                     plugin.DriveCompanionProxy(orbital, Vector2.zero, 0.02f);
-                    Check(orbital.sprite.FlipX == sourceFlip && orbital.orbitPhaseSet && !orbital.orbitSamplePending,
-                        "orbital distinct drive preserves flip kind=" + kind + " source=" + sourceFlip);
+                    Check(orbital.sprite.FlipX == sourceFlip && orbital.orbitPhaseSet && !orbital.orbitSamplePending
+                        && orbital.positionHistory.Count == 1
+                        && Near(orbital.pos.x, 1f) && Near(orbital.pos.y, 0f),
+                        "orbital source position drive preserves flip kind=" + kind + " source=" + sourceFlip);
                 }
             }
 

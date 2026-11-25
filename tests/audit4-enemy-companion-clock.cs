@@ -35,7 +35,7 @@ namespace EtgMultiplayer
         }
         private void DriveCompanionHoverProxy(CompanionProxy proxy, Vector2 root, float delta) { }
 
-        private CompanionProxy ClockProxy(uint key, byte kind)
+        private CompanionProxy ClockProxy(uint key, byte kind, float initialX, float sourceX)
         {
             var frames = new tk2dSpriteAnimationFrame[16];
             for (int index = 0; index < frames.Length; index++)
@@ -46,10 +46,12 @@ namespace EtgMultiplayer
                 key = key, kind = kind, slot = 0, go = root, sprite = root.sprite,
                 hasDefinition = true, visible = true, lastStateAt = Time.unscaledTime,
                 clip = new tk2dSpriteAnimationClip { fps = 20f, frames = frames },
-                pos = new Vector2(-8f, 0f), orbitAverage = new Vector2(-4f, 0f),
-                idealRadius = 0f, walkSpeed = 20f, catchUpRadius = 100f,
-                orbitRadius = 0f, orbitSpeed = 0f, orbitPhaseSet = true
+                pos = new Vector2(initialX, 0f)
             };
+            float first = proxy.positionClock.Observe(1000u, 9.5f);
+            proxy.positionHistory.Add(first, 1u, new PlayoutFrame { x = initialX });
+            proxy.latestPositionTime = proxy.positionClock.Observe(1120u, 9.62f);
+            proxy.positionHistory.Add(proxy.latestPositionTime, 2u, new PlayoutFrame { x = sourceX });
             Dictionary<uint, CompanionProxy> map;
             if (!companionProxies.TryGetValue(0, out map))
             {
@@ -67,15 +69,15 @@ namespace EtgMultiplayer
             BraveTime.DeltaTime = 0.1f * scale;
             var plugin = new EtgMultiplayerPlugin();
             plugin.Source();
-            CompanionProxy follower = plugin.ClockProxy(1, CompanionKindActor);
-            CompanionProxy orbital = plugin.ClockProxy(2, CompanionKindOrbital);
-            CompanionProxy upgraded = plugin.ClockProxy(3, CompanionKindOrbitalUpgrade);
+            CompanionProxy follower = plugin.ClockProxy(1, CompanionKindActor, -8f, expectedFollower);
+            CompanionProxy orbital = plugin.ClockProxy(2, CompanionKindOrbital, -4f, expectedAverage);
+            CompanionProxy upgraded = plugin.ClockProxy(3, CompanionKindOrbitalUpgrade, -4f, expectedAverage);
             string label = scale == 0f ? "paused" : scale == 0.5f ? "half-speed" : "normal-speed";
             plugin.TickCompanions(0.1f);
             Check(Near(follower.pos.x, expectedFollower), label + "-follower-distance");
             Check(follower.frame == expectedFrame, label + "-follower-frame");
-            Check(Near(orbital.orbitAverage.x, expectedAverage), label + "-orbital-center-motion");
-            Check(Near(upgraded.orbitAverage.x, expectedAverage), label + "-upgraded-orbital-center-motion");
+            Check(Near(orbital.pos.x, expectedAverage), label + "-orbital-source-motion");
+            Check(Near(upgraded.pos.x, expectedAverage), label + "-upgraded-orbital-source-motion");
             Check(orbital.frame == expectedFrame && upgraded.frame == expectedFrame, label + "-orbital-animation");
             Check(plugin.companionProxiesLive == 3, label + "-proxies-still-present");
             Check(plugin.sent.Count == 1 && CompanionsWire.IsStateShape(plugin.sent[0], ProtocolRevision),
@@ -91,6 +93,8 @@ namespace EtgMultiplayer
             BraveTime.DeltaTime = 0.1f;
             BraveTime.ScaledTimeSinceStartup += 0.1f;
             Time.unscaledTime = 10.3f;
+            follower.latestPositionTime = follower.positionClock.Observe(1240u, Time.unscaledTime);
+            follower.positionHistory.Add(follower.latestPositionTime, 3u, new PlayoutFrame { x = -6f });
             plugin.TickCompanions(0.1f);
             Check(Near(follower.pos.x, -6f) && follower.frame == 2, "resume-advances-one-game-step");
 
