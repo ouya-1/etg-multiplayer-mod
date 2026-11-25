@@ -35,7 +35,7 @@ $pwsh7 = 'C:/Program Files/PowerShell/7/pwsh.exe'
 
 ## 第二阶段：integration 合入 Vitals 后
 
-此阶段仍待主控执行；第一阶段不带肉包标记断言的通过，不代替两项新行为的组合验证。
+此阶段已由主控执行718/0，结果见执行状态；第一阶段不带肉包标记断言的通过，不代替两项新行为的组合验证。
 
 ```powershell
 & $pwsh7 -NoProfile -File "$tests/test_vitals_recovery_containers.ps1" -SourceRoot "$env:TEMP/etgm-audit2-integration-20261125/src" -DecompiledRoot "$main/decompiled" -ExpectMeatBun
@@ -47,4 +47,4 @@ $pwsh7 = 'C:/Program Files/PowerShell/7/pwsh.exe'
 
 - 主控 r1、r2 均在抽取 VitalsEquipBytes 时以 `Source member not unique` 停止，保留 NOTRUN，未到编译或行为测试。实际三个常量各自声明；原字段 regex 同时把 VitalsRecordSize 初始化式中的 VitalsEquipBytes 引用当成了声明。已将锚点改为访问修饰符、类型、精确声明名与赋值/分号，并保留唯一匹配校验；Stats 常量链使用同一修正。修正时静态核对 r1 指定目录尚未创建，没有清理或覆盖它。
 - 2026-11-25 主控回传独立 r3：SourceRoot 为 `%TEMP%/etgm-audit2-vitals-20261125/src`，`ExpectMeatBun=false`；compile exit 0、run exit 0，670 checks／0 failures，PASS；cleanup=`SCRATCH_REMOVED_LOGS_RETAINED`。此结果是主控执行，作者未重跑，不将之前 NOTRUN 改写为通过。
-- 最终 integration 合入 Vitals 后的 `-ExpectMeatBun` 组合仍待运行；此文没有组合通过或实机通过结论。原肉包 398/0、旧 398/19 FAIL、Turbo 280/0 保留原口径。
+- 最终 integration 产品`c59e5e08`由主控独立执行`-ExpectMeatBun`，输出`%TEMP%/etgm-audit2-integration-containers-r1`：compile/run均0、718 checks／0 failures，PASS，scratch已清理。新增48项明确核肉包标记与同值永久项，旧writer仍按无标记语义读取；不是原肉包398项重跑或实机通过。原肉包398/0、旧398/19 FAIL、Turbo280/0保留原口径。
