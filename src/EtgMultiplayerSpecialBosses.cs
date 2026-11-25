@@ -10,6 +10,11 @@ namespace EtgMultiplayer
         private AdditionalBraveLight clientDragunSpotlight;
         private GameObject clientDragunSpotlightSprite;
         private float clientDragunSpotlightElapsed;
+        private SpeculativeRigidbody clientDemonWallBoundBody;
+        private AIActor clientDemonWallActor;
+        private RoomHandler clientDemonWallRoom;
+        private int clientDemonWallCachedCameraMinY;
+        private float clientDemonWallNextKnockbackAt;
 
         internal static bool ShouldMeduziStoneWaveHit(Vector2 playerCenter, float facingDegrees,
             Vector2 waveCenter, float prevWaveDist, float currentRadius)
@@ -195,6 +200,161 @@ namespace EtgMultiplayer
                         return;
                 }
             }
+        }
+
+        internal static bool ShouldDemonWallCrushHit(float playerTopY, float playerMinX, float playerMaxX,
+            float wallMinY, float wallMinX, float wallMaxX)
+        {
+            return playerTopY >= wallMinY - 0.05f && playerMaxX >= wallMinX && playerMinX <= wallMaxX;
+        }
+
+        private void ClientDemonWallMovementRestrictor(SpeculativeRigidbody playerSpecRigidbody,
+            IntVector2 prevPixelOffset, IntVector2 pixelOffset, ref bool validLocation)
+        {
+            if (!validLocation || clientDemonWallActor == null || clientDemonWallActor.specRigidbody == null
+                || clientDemonWallRoom == null || clientDemonWallRoom.area == null
+                || playerSpecRigidbody == null || playerSpecRigidbody.PixelColliders == null
+                || playerSpecRigidbody.PixelColliders.Count == 0)
+                return;
+
+            PixelCollider playerHit = playerSpecRigidbody.PixelColliders.Count > 1
+                ? playerSpecRigidbody.PixelColliders[1]
+                : playerSpecRigidbody.HitboxPixelCollider;
+            PixelCollider wallHit = clientDemonWallActor.specRigidbody.PixelColliders != null
+                && clientDemonWallActor.specRigidbody.PixelColliders.Count > 1
+                ? clientDemonWallActor.specRigidbody.PixelColliders[1]
+                : clientDemonWallActor.specRigidbody.HitboxPixelCollider;
+            if (playerHit != null && wallHit != null
+                && playerHit.MaxY + pixelOffset.y >= wallHit.MinY
+                && pixelOffset.y > prevPixelOffset.y)
+            {
+                validLocation = false;
+                return;
+            }
+
+            IntVector2 delta = pixelOffset - prevPixelOffset;
+            CellArea area = clientDemonWallRoom.area;
+            PixelCollider baseCollider = playerSpecRigidbody.PixelColliders[0];
+            if (delta.x < 0)
+            {
+                int minX = baseCollider.MinX + pixelOffset.x;
+                int leftWall = area.basePosition.x * 16;
+                if (minX < leftWall) { validLocation = false; return; }
+            }
+            else if (delta.x > 0)
+            {
+                int maxX = baseCollider.MaxX + pixelOffset.x;
+                int rightWall = (area.basePosition.x + area.dimensions.x) * 16 - 1;
+                if (maxX > rightWall) { validLocation = false; return; }
+            }
+            if (delta.y < 0)
+            {
+                int minY = baseCollider.MinY + pixelOffset.y;
+                if (minY < clientDemonWallCachedCameraMinY) validLocation = false;
+            }
+        }
+
+        private void TickClientDemonWallPlay(GameManager gm)
+        {
+            if (!IsClient || !sessionStarted || gm == null || gm.IsLoadingLevel || gm.IsPaused || clientBossIntro)
+            {
+                ClearClientDemonWallPlay();
+                return;
+            }
+
+            PlayerController player = gm.PrimaryPlayer;
+            if (player == null || IsNetworkGhost(player) || player.healthHaver == null || !player.healthHaver.IsAlive
+                || player.specRigidbody == null || player.CurrentRoom == null || player.CurrentRoom.area == null)
+            {
+                ClearClientDemonWallPlay();
+                return;
+            }
+
+            AIActor wall = null;
+            foreach (EnemyState st in enemyStates.Values)
+            {
+                if (st == null || st.actor == null || st.floor != myFloor || !st.actor.gameObject.activeInHierarchy
+                    || st.actor.healthHaver == null || st.actor.healthHaver.IsDead || st.actor.IsGone)
+                    continue;
+                if (st.actor.GetComponent<DemonWallController>() == null) continue;
+                if (st.actor.ParentRoom == player.CurrentRoom || HasActiveBossFrameInRoom(player.CurrentRoom))
+                {
+                    wall = st.actor;
+                    break;
+                }
+            }
+
+            if (wall == null || wall.specRigidbody == null)
+            {
+                ClearClientDemonWallPlay();
+                return;
+            }
+
+            clientDemonWallActor = wall;
+            clientDemonWallRoom = wall.ParentRoom != null ? wall.ParentRoom : player.CurrentRoom;
+            if (gm.MainCameraController != null && gm.MainCameraController.Camera != null)
+                clientDemonWallCachedCameraMinY = PhysicsEngine.UnitToPixel(
+                    BraveUtility.ViewportToWorldpoint(new Vector2(0.5f, 0f), ViewportType.Camera).y);
+
+            if (!ReferenceEquals(clientDemonWallBoundBody, player.specRigidbody))
+            {
+                if (clientDemonWallBoundBody != null)
+                {
+                    clientDemonWallBoundBody.MovementRestrictor = (SpeculativeRigidbody.MovementRestrictorDelegate)Delegate.Remove(
+                        clientDemonWallBoundBody.MovementRestrictor,
+                        new SpeculativeRigidbody.MovementRestrictorDelegate(ClientDemonWallMovementRestrictor));
+                }
+                clientDemonWallBoundBody = player.specRigidbody;
+                clientDemonWallBoundBody.MovementRestrictor = (SpeculativeRigidbody.MovementRestrictorDelegate)Delegate.Combine(
+                    clientDemonWallBoundBody.MovementRestrictor,
+                    new SpeculativeRigidbody.MovementRestrictorDelegate(ClientDemonWallMovementRestrictor));
+            }
+
+            if (player.IsDodgeRolling || wall.IsFrozen) return;
+            PixelCollider pHit = player.specRigidbody.HitboxPixelCollider;
+            PixelCollider wHit = wall.specRigidbody.PixelColliders != null && wall.specRigidbody.PixelColliders.Count > 1
+                ? wall.specRigidbody.PixelColliders[1]
+                : wall.specRigidbody.HitboxPixelCollider;
+            if (pHit == null || wHit == null) return;
+            if (!ShouldDemonWallCrushHit(pHit.UnitTop, pHit.UnitLeft, pHit.UnitRight,
+                wHit.UnitBottom, wHit.UnitLeft, wHit.UnitRight))
+                return;
+
+            string wallName = wall.GetActorName();
+            if (string.IsNullOrEmpty(wallName)) wallName = "Wallmonger";
+            IntVector2 cell = player.specRigidbody.UnitBottomCenter.ToIntVector2(VectorConversions.Floor);
+            if (gm.Dungeon != null && gm.Dungeon.data != null && gm.Dungeon.data.isTopWall(cell.x, cell.y))
+            {
+                player.healthHaver.ApplyDamage(1000f, -Vector2.up, wallName,
+                    CoreDamageTypes.None, DamageCategory.Collision, true, pHit, false);
+                return;
+            }
+
+            float dmg = wall.CollisionDamage > 0f ? wall.CollisionDamage : 0.5f;
+            if (player.healthHaver.IsVulnerable)
+                player.healthHaver.ApplyDamage(dmg, -Vector2.up, wallName,
+                    CoreDamageTypes.None, DamageCategory.Collision, false, pHit, false);
+            if (player.knockbackDoer != null && Time.unscaledTime >= clientDemonWallNextKnockbackAt)
+            {
+                float kb = wall.CollisionKnockbackStrength > 0f ? wall.CollisionKnockbackStrength : 50f;
+                player.knockbackDoer.ApplySourcedKnockback(-Vector2.up, kb, wall.gameObject, true);
+                clientDemonWallNextKnockbackAt = Time.unscaledTime + 0.25f;
+            }
+        }
+
+        private void ClearClientDemonWallPlay()
+        {
+            if (clientDemonWallBoundBody != null)
+            {
+                clientDemonWallBoundBody.MovementRestrictor = (SpeculativeRigidbody.MovementRestrictorDelegate)Delegate.Remove(
+                    clientDemonWallBoundBody.MovementRestrictor,
+                    new SpeculativeRigidbody.MovementRestrictorDelegate(ClientDemonWallMovementRestrictor));
+                clientDemonWallBoundBody = null;
+            }
+            clientDemonWallActor = null;
+            clientDemonWallRoom = null;
+            clientDemonWallCachedCameraMinY = 0;
+            clientDemonWallNextKnockbackAt = 0f;
         }
     }
 }
