@@ -198,6 +198,12 @@ try {
     if ((Product 'EtgMultiplayerCombat.cs').Contains('private int applyingEffectAttributionSlot')) {
         $selections['EtgMultiplayerCombat.cs'] += 'applyingEffectAttributionSlot'
     }
+    if ($Control -eq 'Current') {
+        $selections['EtgMultiplayerRollDamage.cs'] = @('EnemyHitNativePlayerRoll',
+            'EnemyHitNativePlayerFrozenRoll', 'ApplyRemoteEnemyDamage')
+        $selections['EtgMultiplayerPlayerOrbitalDamage.cs'] = @('EnemyHitNativeBlueGuon')
+        $selections['EtgMultiplayerDevolver.cs'] = @('DevolverHit')
+    }
     foreach ($file in $selections.Keys) {
         foreach ($piece in (Members (Product $file) "src/$file" 'EtgMultiplayerPlugin' $selections[$file])) { $pieces.Add($piece) }
     }
@@ -271,6 +277,11 @@ try {
         $stubs = $stubs.Replace($old, $replacements[$old])
     }
     $sources += Generated 'SharedExplosionModel.cs' $stubs 'Read-only shared model; TEMP-only partial declarations and observed death sink'
+    if ($Control -eq 'Current') { $sources += Generated 'PlayerDamageBoundaryStubs.cs' @'
+namespace EtgMultiplayer {
+internal sealed class ReplicaRootPlayback { internal void Restore() { } }
+}
+'@ 'Non-applicable replica animation lifecycle boundary' }
     $sources += Generated 'PlayerInstantEffectDamageFixture.cs' ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PlayerInstantEffectDamageFixture.cs'))) 'Fixture scenarios and explicit CLR boundaries'
     $nativePath = Join-Path $NativeRoot 'InstantProjectileEffectModifier.cs'
     $nativeText = [IO.File]::ReadAllText($nativePath)

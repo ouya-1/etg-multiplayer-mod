@@ -68,7 +68,15 @@ public class RadialBurstInterface
     { owner = player; FixtureEffects.events.Add("radial"); if (onBurst != null) onBurst(); }
 }
 public class ChainLightningModifier : BraveBehaviour { }
-public class Exploder : MonoBehaviour { }
+public class Exploder : MonoBehaviour
+{
+    public static void Explode(Vector3 position, ExplosionData data, Vector2 normal,
+        Action onExplosionBegin = null, bool ignoreQueues = false,
+        CoreDamageTypes damageTypes = CoreDamageTypes.None, bool ignoreDamageCaps = false)
+    {
+        throw new NotSupportedException("Explosion execution is outside the instant effect fixture.");
+    }
+}
 
 namespace EtgMultiplayer
 {

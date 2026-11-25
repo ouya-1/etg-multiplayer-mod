@@ -136,6 +136,12 @@ try {
     if ((Product 'EtgMultiplayerCombat.cs').Contains('private int applyingEffectAttributionSlot')) {
         $selections['EtgMultiplayerCombat.cs'] += 'applyingEffectAttributionSlot'
     }
+    if ($Control -eq 'Current') {
+        $selections['EtgMultiplayerRollDamage.cs'] = @('EnemyHitNativePlayerRoll',
+            'EnemyHitNativePlayerFrozenRoll', 'ApplyRemoteEnemyDamage')
+        $selections['EtgMultiplayerPlayerOrbitalDamage.cs'] = @('EnemyHitNativeBlueGuon')
+        $selections['EtgMultiplayerDevolver.cs'] = @('DevolverHit')
+    }
     if ((Product 'EtgMultiplayerCombat.cs').Contains('private void HandleEnemyHitAck(')) {
         $selections['EtgMultiplayerCombat.cs'] += 'HandleEnemyHitAck'
     }
@@ -165,7 +171,6 @@ try {
     if ($Control -eq 'Current') {
         $sources += Join-Path $PSScriptRoot 'NonDevolverCombatStubs.cs'
         $sources += Join-Path $PSScriptRoot 'NonFreezeHitStubs.cs'
-        $sources += Join-Path $PSScriptRoot 'NonExplosionFreezeStubs.cs'
         $result.boundary += ' Devolver and freeze hit dependencies are non-applicable stubs; no Devolver or freeze authority coverage.'
     }
     if ($Control -eq 'Current') { $sources += Join-Path $project 'src/EtgMultiplayerEnemyGunPoseWire.cs' }
@@ -183,6 +188,16 @@ try {
         $sources += Generated $file (Product $file)
         $spans.Add([ordered]@{file="src/$file";member='COMPLETE_FILE';control=$Control})
     }
+    if ($Control -eq 'Current') { $sources += Generated 'PlayerDamageBoundaryStubs.cs' @'
+using System;
+using System.Collections.Generic;
+namespace EtgMultiplayer {
+internal sealed class ReplicaRootPlayback { internal void Restore() { } }
+public partial class EtgMultiplayerPlugin {
+private static bool TryDescribeFreezeEffect(GameActorFreezeEffect effect, out FreezeEffectSource source) { throw new NotSupportedException("Explosion freeze sources are outside this regression fixture."); }
+}
+}
+'@ }
     if ([regex]::Matches($mod, [regex]::Escape('InstallPlayerExplosionDamageHooks(h);')).Count -ne 1) {
         throw 'Expected one explosion installation call in selected Mod.'
     }

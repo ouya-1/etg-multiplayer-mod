@@ -76,6 +76,20 @@ namespace EtgMultiplayer
                 && !plugin.BeforeEnemyDamage(health, damage, direction, sourceName, damageTypes, damageCategory,
                     ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps,
                     EnemyHitNativePlayerChainLightning, ref observation)) return;
+            if (plugin != null && plugin.hosting && plugin.sessionStarted && projectile != null
+                && GameManager.HasInstance && projectile.Owner is PlayerController
+                && projectile.Owner == GameManager.Instance.PrimaryPlayer)
+            {
+                int previous = plugin.applyingEffectAttributionSlot;
+                plugin.applyingEffectAttributionSlot = 0;
+                try
+                {
+                    health.ApplyDamage(damage, direction, sourceName, damageTypes, damageCategory,
+                        ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps);
+                }
+                finally { plugin.applyingEffectAttributionSlot = previous; }
+                return;
+            }
             health.ApplyDamage(damage, direction, sourceName, damageTypes, damageCategory,
                 ignoreInvulnerabilityFrames, hitPixelCollider, ignoreDamageCaps);
         }
