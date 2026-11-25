@@ -877,6 +877,40 @@ namespace EtgMultiplayer
                 && host.item.Cache.Count == 0,
                 "local cache advances one more quality tier on the next floor before placement");
         }
+
+        private static void TestRemoteFailedQualityAfterRetryWindow()
+        {
+            Time.unscaledTime = 0;
+            EtgMultiplayerPlugin client = new EtgMultiplayerPlugin(1);
+            CachedChestData cache = new CachedChestData(ChestCarryWire.Serialize(ChestCarryWire.QualityB, 0));
+            client.item.Cache.Add(cache);
+            client.AnnounceChestCarry(client.item, new List<CachedChestData> { cache }, true);
+            byte[] request = client.LastPacket(ChestCarryWire.MsgChestCarry);
+            uint token = client.pendingChestCarryOrder[0];
+            EtgMultiplayerPlugin host = new EtgMultiplayerPlugin(0);
+            Peer peer = new Peer { assignedSlot = 1, handle = new PeerHandle(1), loadedFloor = 4 };
+            host.peers.Add(peer.handle, peer);
+            host.HandleChestCarry(request, peer);
+            client.Receive(host.LastPacket(ChestCarryWire.MsgChestCarryAck));
+            Time.unscaledTime = 40f;
+            client.TickChestCarryAnnounces();
+            Check(client.pendingChestCarries.ContainsKey(token) && cache.Quality == ChestCarryWire.QualityB,
+                "remote pending cache survives the acknowledged retry window without a placement");
+            host.UseScene();
+            host.room.CanPlace = false;
+            host.TickChestCarryPlan();
+            peer.loadedFloor = 5;
+            Time.unscaledTime = 42f;
+            host.TickChestCarryPlan();
+            byte[] update = host.LastPacket(ChestCarryWire.MsgChestCarryAck);
+            client.Receive(update);
+            Check(cache.Quality == ChestCarryWire.QualityA
+                && client.pendingChestCarries[token].records[0].quality == ChestCarryWire.QualityA,
+                "failed upgrade proactively updates remote cached quality after retries expire");
+            CachedChestData saved = new CachedChestData(cache.Serialize());
+            Check(saved.Quality == ChestCarryWire.QualityA && client.item.Cache.Count == 1,
+                "remote saved cache retains failed upgrade without consuming the chest");
+        }
         private static void TestAuthoritativeCache(bool ackFirst)
         {
             Time.unscaledTime = 0;
@@ -1029,6 +1063,7 @@ namespace EtgMultiplayer
             TestPartialResultsAcrossFloors();
             TestCarryPlanBudgetAndFailureRetry();
             TestLocalCarryQualitySurvivesFailedFloor();
+            TestRemoteFailedQualityAfterRetryWindow();
             TestAuthoritativeCache(false);
             TestAuthoritativeCache(true);
             TestLostAuthorityAcrossFloor(false);

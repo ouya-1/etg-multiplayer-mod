@@ -937,6 +937,7 @@ namespace EtgMultiplayer
         private int ProcessHostCarry(HostChestCarry entry, int budget)
         {
             int used = 0;
+            bool failedQualityChanged = false;
             List<ChestCarryWire.RemoveRecord> placed = new List<ChestCarryWire.RemoveRecord>();
             for (int i = 0; i < entry.records.Count; i++)
             {
@@ -971,6 +972,7 @@ namespace EtgMultiplayer
                     entry.records[i] = decision;
                     continue;
                 }
+                if (decision.quality != entry.records[i].quality) failedQualityChanged = true;
                 entry.records[i] = decision;
                 chestCarryFailed++;
                 if (entry.localItem != null)
@@ -987,6 +989,16 @@ namespace EtgMultiplayer
                 // （原生 `failedList` 语义；客户端那边对应的缓存条目也仍然在它的 `m_chestos` 里）。
                 ChestCarryLog("spawn", "CHESTCARRY: placement failed token=" + entry.token + " ordinal=" + i
                     + " slot=" + entry.slot + " (kept for the next floor)");
+            }
+            if (failedQualityChanged && entry.localItem == null)
+            {
+                foreach (Peer peer in peers.Values)
+                {
+                    if (peer.assignedSlot != entry.slot) continue;
+                    SendChestCarryAck(peer.handle, entry.token, ChestCarryWire.AckDuplicate,
+                        ChestCarryWire.ReasonNone, entry.records);
+                    break;
+                }
             }
             if (placed.Count > 0)
             {
