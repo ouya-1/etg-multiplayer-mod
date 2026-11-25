@@ -36,6 +36,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, MovingSpinHazardEntry> movingSpinById = new Dictionary<int, MovingSpinHazardEntry>();
         private readonly List<MovingHazardWire.Record> movingHazardScratch = new List<MovingHazardWire.Record>();
         private int movingHazardCacheFloor = -1;
+        private int movingHazardCacheRoomCount = -1;
         private float movingHazardSampleTimer;
         private float movingHazardRebuildAt = -10f;
         private uint movingHazardTxSeq;
@@ -91,60 +92,62 @@ namespace EtgMultiplayer
         {
             if (!GameManager.HasInstance || GameManager.Instance.Dungeon == null || GameManager.Instance.Dungeon.data == null)
                 return;
+            DungeonData data = GameManager.Instance.Dungeon.data;
+            int roomCount = data.rooms == null ? 0 : data.rooms.Count;
             if (movingHazardCacheFloor == myFloor)
             {
-                if (!forceMissing || Time.unscaledTime - movingHazardRebuildAt < 1f) return;
+                if (movingHazardCacheRoomCount == roomCount
+                    && (!forceMissing || Time.unscaledTime - movingHazardRebuildAt < 1f)) return;
             }
             movingHazardCacheFloor = myFloor;
+            movingHazardCacheRoomCount = roomCount;
             movingHazardRebuildAt = Time.unscaledTime;
             movingPathHazards.Clear();
             movingPathById.Clear();
             movingSpinHazards.Clear();
             movingSpinById.Clear();
 
-            DungeonData data = GameManager.Instance.Dungeon.data;
-            foreach (PathMover mover in UnityEngine.Object.FindObjectsOfType<PathMover>())
+            for (int roomIndex = 0; roomIndex < roomCount; roomIndex++)
             {
-                if (mover == null || mover.Path == null || mover.Path.nodes == null || mover.Path.nodes.Count < 2)
-                    continue;
-                byte kind;
-                int ex = 0, ey = 0;
-                PathingTrapController trap = mover.GetComponent<PathingTrapController>();
-                if (trap != null) kind = MovingHazardWire.KindPathingTrap;
-                else
+                RoomHandler room = data.rooms[roomIndex];
+                if (room == null || room.area == null || room.hierarchyParent == null) continue;
+                foreach (PathMover mover in room.hierarchyParent.GetComponentsInChildren<PathMover>(true))
                 {
-                    MovingPlatform platform = mover.GetComponent<MovingPlatform>();
-                    if (platform == null || platform.StaticForPitfall) continue;
-                    kind = MovingHazardWire.KindMovingPlatform;
-                    ex = platform.Size.x;
-                    ey = platform.Size.y;
+                    if (mover == null || mover.Path == null || mover.Path.nodes == null || mover.Path.nodes.Count < 2)
+                        continue;
+                    byte kind;
+                    int ex = 0, ey = 0;
+                    PathingTrapController trap = mover.GetComponent<PathingTrapController>();
+                    if (trap != null) kind = MovingHazardWire.KindPathingTrap;
+                    else
+                    {
+                        MovingPlatform platform = mover.GetComponent<MovingPlatform>();
+                        if (platform == null || platform.StaticForPitfall) continue;
+                        kind = MovingHazardWire.KindMovingPlatform;
+                        ex = platform.Size.x;
+                        ey = platform.Size.y;
+                    }
+                    SpeculativeRigidbody body = mover.specRigidbody;
+                    if (body == null) continue;
+                    int startNode = Mathf.Clamp(mover.PathStartNode, 0, mover.Path.nodes.Count - 1);
+                    Vector2 anchor = mover.Path.nodes[startNode].RoomPosition + mover.nodeOffset;
+                    int id = MovingHazardId(kind, room.area.basePosition, anchor, ex, ey);
+                    MovingPathHazardEntry entry = new MovingPathHazardEntry {
+                        id = id, kind = kind, room = room, mover = mover, body = body,
+                    };
+                    movingPathHazards.Add(entry);
+                    movingPathById[id] = entry;
                 }
-                SpeculativeRigidbody body = mover.specRigidbody;
-                if (body == null) continue;
-                RoomHandler room = mover.RoomHandler != null
-                    ? mover.RoomHandler
-                    : data.GetAbsoluteRoomFromPosition(mover.transform.position.IntXY(VectorConversions.Floor));
-                if (room == null || room.area == null) continue;
-                int startNode = Mathf.Clamp(mover.PathStartNode, 0, mover.Path.nodes.Count - 1);
-                Vector2 anchor = mover.Path.nodes[startNode].RoomPosition + mover.nodeOffset;
-                int id = MovingHazardId(kind, room.area.basePosition, anchor, ex, ey);
-                MovingPathHazardEntry entry = new MovingPathHazardEntry {
-                    id = id, kind = kind, room = room, mover = mover, body = body,
-                };
-                movingPathHazards.Add(entry);
-                movingPathById[id] = entry;
-            }
 
-            foreach (SpinningTrapController spin in UnityEngine.Object.FindObjectsOfType<SpinningTrapController>())
-            {
-                if (spin == null || spin.spinningObject == null) continue;
-                RoomHandler room = data.GetAbsoluteRoomFromPosition(spin.transform.position.IntXY(VectorConversions.Floor));
-                if (room == null || room.area == null) continue;
-                int id = MovingHazardId(MovingHazardWire.KindSpinningTrap, room.area.basePosition,
-                    (Vector2)spin.transform.position, 0, 0);
-                MovingSpinHazardEntry entry = new MovingSpinHazardEntry { id = id, room = room, spin = spin };
-                movingSpinHazards.Add(entry);
-                movingSpinById[id] = entry;
+                foreach (SpinningTrapController spin in room.hierarchyParent.GetComponentsInChildren<SpinningTrapController>(true))
+                {
+                    if (spin == null || spin.spinningObject == null) continue;
+                    int id = MovingHazardId(MovingHazardWire.KindSpinningTrap, room.area.basePosition,
+                        (Vector2)spin.transform.position, 0, 0);
+                    MovingSpinHazardEntry entry = new MovingSpinHazardEntry { id = id, room = room, spin = spin };
+                    movingSpinHazards.Add(entry);
+                    movingSpinById[id] = entry;
+                }
             }
         }
 
@@ -289,6 +292,7 @@ namespace EtgMultiplayer
             movingSpinById.Clear();
             movingHazardScratch.Clear();
             movingHazardCacheFloor = -1;
+            movingHazardCacheRoomCount = -1;
             movingHazardSampleTimer = 0f;
             movingHazardRebuildAt = -10f;
             movingHazardTxSeq = 0;
