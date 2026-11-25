@@ -94,11 +94,23 @@ namespace EtgMultiplayer
                 : IsClient ? "等待房主返回集结前厅" : "队伍保持连接";
             Color32 dot = !settlementFinalized ? UiTheme.Sky : IsClient ? UiTheme.Brass : UiTheme.Mint;
             UiTheme.Fill(SettlementRect(o, s, 38, 670, 10, 10), dot);
-            UiTheme.Label(SettlementRect(o, s, 58, 656, 760, 38), status, SettlementPx(15, s),
+            UiTheme.Label(SettlementRect(o, s, 58, 656, 660, 38), status, SettlementPx(15, s),
                 UiTheme.Muted, TextAnchor.MiddleLeft, false);
-            if (!IsClient && UiTheme.Button(SettlementRect(o, s, 1004, 650, 240, 50), "返回集结前厅",
-                    SettlementPx(17, s), settlementFinalized, UiButtonKind.Primary))
-                RestartToFoyer();
+            if (IsClient)
+            {
+                if (UiTheme.Button(SettlementRect(o, s, 1004, 650, 240, 50), "退出房间",
+                        SettlementPx(17, s), true, UiButtonKind.Secondary))
+                    LeaveMultiplayerToMainMenu();
+            }
+            else
+            {
+                if (UiTheme.Button(SettlementRect(o, s, 744, 650, 240, 50), "解散房间",
+                        SettlementPx(17, s), true, UiButtonKind.Danger))
+                    LeaveMultiplayerToMainMenu();
+                if (UiTheme.Button(SettlementRect(o, s, 1004, 650, 240, 50), "返回集结前厅",
+                        SettlementPx(17, s), settlementFinalized, UiButtonKind.Primary))
+                    RestartToFoyer();
+            }
             GUI.color = before;
             settlementCardReport = "cards=" + displayIndex + " style=brass-plum size=" + Screen.width + "x" + Screen.height;
         }

@@ -72,6 +72,42 @@ public static class SettlementFlowRulesTests
         Require(SettlementFlowRules.ResultQuickRestartLabel(true) == "等待主机返回集结前厅", "Client return label");
         Console.WriteLine("PASS result-exit-and-superbossrush-rules");
 
+        // 5. Client co-op past duel settlement application, replay abort unblock, summary slot & late equipment refresh
+        Require(SettlementFlowRules.ShouldApplyClientCoopPastDuelSettlement(true, 3),
+            "Client receiving reason=3 must trigger co-op past duel capture/freeze");
+        Require(!SettlementFlowRules.ShouldApplyClientCoopPastDuelSettlement(false, 3),
+            "Host handles reason=3 in RequestVictorySettlement");
+        Require(!SettlementFlowRules.ShouldApplyClientCoopPastDuelSettlement(true, 1),
+            "Client game-over reason=1 uses RequestCoopGameOver path");
+        Require(!SettlementFlowRules.ShouldApplyClientCoopPastDuelSettlement(true, 2),
+            "Client normal victory reason=2 uses native victory page path");
+
+        Require(SettlementFlowRules.ShouldWaitForClientEndingReplay(true, true, false, false),
+            "Active guide/convict ending replay holds client victory");
+        Require(SettlementFlowRules.ShouldWaitForClientEndingReplay(true, false, true, false),
+            "fs_guide/fs_convict scene awaits replay before completion");
+        Require(!SettlementFlowRules.ShouldWaitForClientEndingReplay(true, true, true, true),
+            "Aborted ending replay must unblock client victory completion");
+        Require(!SettlementFlowRules.ShouldWaitForClientEndingReplay(false, true, true, false),
+            "Host never blocks on client ending replay");
+
+        Require(SettlementFlowRules.ShouldIncludeSummarySlot(true, true, false, false),
+            "Connected slot with runStats is included live");
+        Require(SettlementFlowRules.ShouldIncludeSummarySlot(false, false, true, true),
+            "Disconnected teammate with finalized settlementStats must remain selectable");
+        Require(!SettlementFlowRules.ShouldIncludeSummarySlot(false, true, false, false),
+            "Disconnected slot before finalization is omitted from live summary");
+
+        Require(SettlementFlowRules.ShouldRefreshMissingEquipment(true, true, true, true, false),
+            "Late frozen teammate equipment triggers right-page refresh");
+        Require(!SettlementFlowRules.ShouldRefreshMissingEquipment(true, true, true, true, true),
+            "Slot with existing equipment cells does not re-append");
+        Require(!SettlementFlowRules.ShouldRefreshMissingEquipment(true, false, true, true, false),
+            "Stale renderer from another page must never refresh");
+        Require(!SettlementFlowRules.ShouldRefreshMissingEquipment(true, true, true, false, false),
+            "Missing cardItems must not refresh");
+        Console.WriteLine("PASS batch2-duel-replay-summary-rules");
+
         Console.WriteLine("SUMMARY PASS");
         return 0;
     }
