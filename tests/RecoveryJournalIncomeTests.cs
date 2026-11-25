@@ -61,6 +61,7 @@ public sealed class StatModifier
     public ModifyMethod modifyType;
     public float amount;
     public bool ignoredForSaveData;
+    public bool isMeatBunBuff;
 }
 public sealed class PlayerStats
 {

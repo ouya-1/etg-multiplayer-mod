@@ -475,6 +475,7 @@ public class StatModifier
 {
     public enum ModifyMethod { Additive }
     public PlayerStats.StatType statToBoost; public ModifyMethod modifyType; public float amount; public bool ignoredForSaveData;
+    public bool isMeatBunBuff;
 }
 public class PlayerStats { public enum StatType { Damage } public void ToNextLevel() { } }
 public class HealthHaver { public bool IsDead; public float Armor; public float GetCurrentHealth() { return 3; } public float GetMaxHealth() { return 3; } }

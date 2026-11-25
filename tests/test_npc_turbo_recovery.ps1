@@ -80,7 +80,7 @@ $native.Add('} public partial class PlayerStats {')
 $native.Add((Read-Unique $stats '(?ms)^\tpublic enum StatType\s*\{.*?^\t\}' 'StatType'))
 $native.Add('} public class StatModifier {')
 $native.Add((Read-Unique $modifier '(?ms)^\tpublic enum ModifyMethod\s*\{.*?^\t\}' 'ModifyMethod'))
-foreach ($name in @('statToBoost', 'modifyType', 'amount', 'ignoredForSaveData')) {
+foreach ($name in @('statToBoost', 'modifyType', 'amount', 'ignoredForSaveData', 'isMeatBunBuff')) {
     $native.Add((Read-Unique $modifier ('(?m)^\tpublic [^;\r\n]*\b' + $name + ';') $name))
 }
 $native.Add((Read-Unique $modifier '(?ms)^\tpublic static StatModifier Create\([^)]*\).*?^\t\}' 'StatModifier.Create'))

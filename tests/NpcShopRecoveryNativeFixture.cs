@@ -523,6 +523,7 @@ public partial class PlayerStats
 public partial class StatModifier
 {
     public PlayerStats.StatType statToBoost; public ModifyMethod modifyType; public float amount;public bool ignoredForSaveData;
+    public bool isMeatBunBuff;
 }
 public class GunInventory
 {

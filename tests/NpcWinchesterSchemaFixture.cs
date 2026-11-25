@@ -51,5 +51,6 @@ public class StatModifier
     public PlayerStats.StatType statToBoost;
     public ModifyMethod modifyType;
     public float amount;
+    public bool isMeatBunBuff;
 }
 public static class SaveManager { public enum SaveSlot { A, B, C, D } }
