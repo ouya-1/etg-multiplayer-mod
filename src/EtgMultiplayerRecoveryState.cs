@@ -40,7 +40,7 @@ namespace EtgMultiplayer
         private const ushort RecoveryFormat = 10;
         // Host 12 adds each participant's native save slot to the current checkpoint payload.
         // Original PR482 used host 11; do not accept that older candidate as this merged layout.
-        private const ushort HostCheckpointFormat = 16;
+        private const ushort HostCheckpointFormat = 17;
         // Client 11 binds native currency to its applied in-memory income cut.
         // Older client snapshots may contain credits above their stored watermark.
         // Client 12 adds the participant's native save slot; income 10 and NPC 2 stay unchanged.
@@ -49,7 +49,7 @@ namespace EtgMultiplayer
         // Client 15 has no Gun Soul tail and is refused, not decoded as CJ16.
         // Host 15 adds each participant's Gun Soul snapshot after the vitals record.
         // Older host checkpoints decode Gun Soul bytes as statistics; refuse them.
-        private const ushort ClientJournalFormat = 17;
+        private const ushort ClientJournalFormat = 18;
         private static readonly FieldInfo RecoverySelectedItem = typeof(PlayerController).GetField(
             "m_selectedItemIndex", BindingFlags.Instance | BindingFlags.NonPublic);
         private bool applyingRecovery;
@@ -565,7 +565,9 @@ namespace EtgMultiplayer
                 || BitConverter.ToUInt32(encoded, 0) != RecoveryMagic
                 || (BitConverter.ToUInt16(encoded, 4) != (kind == RecoveryKindNpcHost ? NpcHostJournalFormat
                     : kind == 2 ? ClientJournalFormat : kind == 1 ? HostCheckpointFormat : RecoveryFormat)
-                    && !(kind == 2 && (BitConverter.ToUInt16(encoded, 4) == 16
+                    && !(kind == 1 && BitConverter.ToUInt16(encoded, 4) == 16)
+                    && !(kind == 2 && (BitConverter.ToUInt16(encoded, 4) == 17
+                        || BitConverter.ToUInt16(encoded, 4) == 16
                         || BitConverter.ToUInt16(encoded, 4) == 14
                         || BitConverter.ToUInt16(encoded, 4) == 13
                         || BitConverter.ToUInt16(encoded, 4) == 12)))

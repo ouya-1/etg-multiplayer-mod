@@ -1,0 +1,92 @@
+using System;
+using System.Text;
+
+namespace EtgMultiplayer
+{
+    internal static class VitalsEquipmentWire
+    {
+        internal const int Size = 48;
+        internal const int HeaderSize = 12;
+        internal const int TextBytes = Size - HeaderSize;
+        internal const int MaxTextBytes = 1024 * 1024;
+
+        internal sealed class Page
+        {
+            internal uint revision;
+            internal int length;
+            internal int index;
+            internal string text;
+            internal int width;
+        }
+
+        internal static int PageCount(string text, int capacity = Size)
+        {
+            int width = capacity - HeaderSize;
+            return Math.Max(1, ((text == null ? 0 : text.Length) + width - 1) / width);
+        }
+
+        internal static void Write(byte[] packet, int offset, string text, uint revision, int page, int capacity = Size)
+        {
+            text = text ?? "";
+            int width = capacity - HeaderSize;
+            int start = page * width;
+            Array.Clear(packet, offset, capacity);
+            Array.Copy(BitConverter.GetBytes(revision), 0, packet, offset, 4);
+            Array.Copy(BitConverter.GetBytes(text.Length), 0, packet, offset + 4, 4);
+            Array.Copy(BitConverter.GetBytes(page), 0, packet, offset + 8, 4);
+            Encoding.ASCII.GetBytes(text, start, Math.Min(width, text.Length - start), packet, offset + HeaderSize);
+        }
+
+        internal static Page Read(byte[] packet, int offset, int capacity = Size)
+        {
+            int width = capacity - HeaderSize;
+            uint revision = BitConverter.ToUInt32(packet, offset);
+            int length = BitConverter.ToInt32(packet, offset + 4);
+            int index = BitConverter.ToInt32(packet, offset + 8);
+            if (length < 0 || length > MaxTextBytes || index < 0
+                || index >= Math.Max(1, (length + width - 1) / width)) return null;
+            int count = Math.Min(width, length - index * width);
+            for (int at = 0; at < count; at++)
+            {
+                byte value = packet[offset + HeaderSize + at];
+                if (value != ',' && (value < '0' || value > '9')) return null;
+            }
+            return new Page {
+                revision = revision, length = length, index = index,
+                text = Encoding.ASCII.GetString(packet, offset + HeaderSize, count), width = width
+            };
+        }
+
+        internal sealed class Assembly
+        {
+            private uint revision;
+            private int length;
+            private int width;
+            private string[] pages;
+            private int received;
+            private string complete;
+
+            internal string Add(Page page)
+            {
+                if (pages == null || page.revision != revision)
+                {
+                    if (pages != null && unchecked((int)(page.revision - revision)) <= 0) return null;
+                    revision = page.revision;
+                    length = page.length;
+                    width = page.width;
+                    pages = new string[Math.Max(1, (length + width - 1) / width)];
+                    received = 0;
+                    complete = null;
+                }
+                if (page.length != length || page.width != width) return null;
+                if (pages[page.index] == null)
+                {
+                    pages[page.index] = page.text;
+                    received++;
+                }
+                if (complete == null && received == pages.Length) complete = string.Concat(pages);
+                return complete;
+            }
+        }
+    }
+}

@@ -367,6 +367,7 @@ namespace EtgMultiplayer
                     byte[] vitals = new byte[VitalsRecordSize];
                     WriteVitalsRecord(vitals, 0, pair.Key, pair.Value.vitals);
                     playerVitals[pair.Key] = ReadVitalsRecord(vitals, 0);
+                    playerVitals[pair.Key].equipText = pair.Value.vitals.equipText;
                     if (pair.Key == 0) continue;
                     participants[pair.Value.identity] = new Peer {
                         participantId = pair.Value.identity, assignedSlot = pair.Key, lastRx = PeerTimeout,
@@ -485,6 +486,7 @@ namespace EtgMultiplayer
             byte[] vitals = new byte[VitalsRecordSize];
             WriteVitalsRecord(vitals, 0, saved.slot, saved.vitals);
             localVitals = ReadVitalsRecord(vitals, 0);
+            localVitals.equipText = saved.vitals.equipText;
             player.DeathsThisRun = saved.vitals.deaths;
             if (player.healthHaver.IsDead) ApplyLocalDowning(player, false);
             RequireCheckpointNativeRestore(restore, true);

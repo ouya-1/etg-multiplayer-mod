@@ -134,6 +134,7 @@ namespace EtgMultiplayer
             if (peer.originBinding != 0u) return peer.originBinding;
             if (peer.incarnationId == Guid.Empty) peer.incarnationId = Guid.NewGuid();
             peer.originBinding = originBindings.Bind(peer.participantId, peer.incarnationId);
+            vitalsEquipment.Remove(peer.assignedSlot);
             return peer.originBinding;
         }
 
