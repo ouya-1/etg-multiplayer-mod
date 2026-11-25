@@ -314,6 +314,22 @@ opcode对照输出`etgm651-opcode-followup-996dc01c624f48edb6a72b499eaa961c`：i
 
 forms唯一writer完成Mod glyph/ctext删除后，主线程原样取该切片与Scoreboard组合。独立从主仓构建工具编译integration（基线bbe501a7+两源WIP）：`etgm-r10-1672-full-build-20261126-ee71ca91/result.json`，593源/63PNG/18引用、0错48警，compiler/tool exit0、无Retain、cleanup=DELETED、无残余DLL/compile。执行摘要`etgm-r10-1672-build-exec-20261126-ee71ca91/summary.json`。未包含其它产品候选，不重复已过样式/头像；未实机/WINDOW。
 
+#1674独立执行根`%TEMP%/etgm-r10-enemy-vfx-independent-a5df7801ac504c9d8fe89fe85d088b21`。`test_enemy_vfx_pool_reuse.ps1 -NativeRoot <主仓decompiled> -OutputDirectory <新TEMP>`当前72/0、exit0；`-BaselineRevision cb8de8eb`72/14，NoReferenceBinding72/14、RemoveInsteadOfNull72/1、RootOnly72/3，均编译成功后行为exit1。`test_enemy_vfx_pool_native_il.ps1`13/0；实际资源扫描7条池记录中GunNut四条具完整正常链，其余保反证。相邻wire73/0、dying-clock32/0，均exit0，生成scratch清理完成。使用实际ReplayEnemyVfx及PrefabPool/VFXComplex方法，Unity消息/对象、AIAnimator生成派发及分配为CLR模型。独立静核接受置null保遍历及同同步调用登记，不为专用Meduzi路径背书。
+
+#672独立`test_projectile_destroy_audio.ps1`修订结果在`etgm-r10-audio-clr-post0-independent-40a40e14f98c471b8bc1eec5d2438522`：normal150/0、exit0，七负控均compile0/run1，失败9/9/1/4/6/3/1；invalid-host-post145/1精确命中源Post0仍广播。原143/0不覆盖此失败，保留。夹具执行真实capture/wire/playback和原生销毁边界块，完整dispatcher未执行，`sharedRouterIntegrated=false`保持。正式资源作者10/0及IL447/0是开发结果，独立最终候选IL另记。源捕获为方法局部NetworkProjectile身份，不要求退池后仍有Owner/发射器租约；只接真实成功的原Post，不重入毁弹或18子弹。
+
+#1675独立`test_moving_hazard_physics.ps1`当前61/0、exit0（`etgm-1675-independent-current-5ee0720227b8446199648eef921c6e27`）；`-CancelWaitRegression`61/10、exit1（`etgm-1675-independent-wait-negative-fb135add46244a65a9765af4571d0acd`）；`-OldPathEnd`实际2/2、exit1（`etgm-1675-independent-pathend-negative-a6742d40081946fca5e0014623718727`）。三组都到complete、error=null；正式IL核物理替换2点、Invoke捕获1点。执行原Physics每刚体主循环、MovingPlatform乘员/地格回调、PathMover节点切片，碰撞查询/广相、Unity对象与Invoke调度为模型。独立静核接受latest-only、纠偏耗尽重算方向、同等待期限/跨相位continuation；不代原生物理。作者新28B相邻126/0但旧脚本硬断言compat360导致整体exit1，当前checker更新最低367后最终再执行，旧失败保留。
+
+#650原localZ独立轮在`etgm-r10-cardboard-independent-audio-01cf32ea76b24236bfed3bc4b806382b`：正常260/0，五mutation194/3、257/7、260/3、260/4、245/2，内层行为均1、预期负控外入口0；资源独读9/0，UnityPy依赖不清。此轮不覆盖独立真实child深度反例。worldZ修订独立根`etgm-r10-650-independent-20261126-192abe07`：None/All307/0，compiler/test/tool均0；LocalDepthCapture/Depth47/6、NoGhostDepthOffset/Depth47/4，compile0/test1/tool0。三组rootY0/1/-1与off后ghost移动证明对应深度修正，仍非实际像素/跨包帧序。所有scratch/二进制清理通过，owner为Administrators合法；之前IL/全编旧localZ候选仅保历史，最终组合另取证。
+
+本轮作者清理阻断保留：EnemyVfx早期`original-r2`、`candidate-r1`加载DLL锁定导致Access denied；平台`etgm-r10-platform-fullbuild-32637b219d6b42799c89e3693599789f`与`etgm-r10-platform-final-fullbuild-bb32342a340e4270939a750e89fddae5`生成DLL/RSP被自动策略`blocked by policy`拒绝；audio证据根`etgm-r10-audio-evidence-20261126/product-build`旧0x66中间DLL删除被策略拒绝。Cardboard重复资源结果目录同样被策略拒绝，具体路径留作者交接。均未换方式续删，不作为必须保留的产品依赖。当前输入/未拒绝候选后续清理单列，未说整轮全清。无操作local/、游戏资源、正式插件、存档或.codegraph。
+
+第十轮最终组合独立汇总`%TEMP%/etgm-r10-final-bca5eb4b-independent-20261126-fbc1ffd8/summary.json`。从主仓用`build_review_candidate.ps1 -SourceDirectory <integration>/src -OutputDirectory <新TEMP> -RetainCandidate`编译`bca5eb4b`：600源/63PNG/18引用、0错48警、compiler/tool0，候选在`etgm-r10-final-fullbuild-20261126-fbc1ffd8`。随后实际候选`r10-player-cardboard-native-il.ps1`109/0（worldZ补两项）、`test_projectile_destroy_audio_native_il.ps1`447/0，compile/test/tool均0；分别在`etgm-r10-cardboard-il-final-20261126-fbc1ffd8`和`etgm-r10-audio-il-final-20261126-fbc1ffd8`。正式程序集元数据+managed transpiler执行不等于Unity运行。
+
+同候选源`test_admission_compatibility.ps1`30/0、compile/test/tool0；`test_boss_combat_camera_and_past.ps1`行为126/0与source77/0、总入口0，内部子进程码该旧入口未独立导出，不补造。opcode-SelfTest225/225、policy0、tool0，11parser、删路由、live漂移及7policy全部caught。无重复已通过的行为或资源采样。各入口scratch/生成物已清，最终Retain DLL清理待另记；此前仍为RETAINED，不能冒称默认未保留。
+
+平台当前等待候选`etgm-r10-platform-wait-fullbuild-f79f282223de4046ba142356f764ed07`退出用途后，已核owner Administrators、祖先reparse/无consumer，但DLL/RSP删除也被`blocked by policy`拒绝，命令未执行，保cleanup-preflight-1675.json；不换方式。旧拒绝继续保留，清理不修改功能结论。
+
 ## 曾失败或不构成通过的运行
 
 - 旧拳套夹具缺当前爆炸/蓝色石弹源常量，先记编译失败，再补实际常量提取。ResetBaseline曾漏登记新增用例名，测试体通过而核对失败；修正名称列表后保留原六项失败。

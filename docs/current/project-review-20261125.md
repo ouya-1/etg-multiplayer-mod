@@ -236,10 +236,18 @@ Goop修订在原生成功写入/刷新后记录格子实际manager/data/opId，�
 |---|---|---|
 | #1670 | 已上线0x7F State通道补checker expectedDeltas登记 | 独立完整223/223、policy0、exit0；旧checker对同源仅0x7f失败/exit1。两组11项parser、删路由、live漂移及7项policy mutation均捕获。不改产品，不代平台物理验收 |
 | #1672 | 无调用者NativeText及专属字段、无消费panel/item图集缓存与glyph/ctext诊断退休 | Scoreboard删174行，Mod仅诊断链切片；保字号/头像/UiTheme。独立Styles18/0、Portrait16/0，完整593源0错48警，静核接受。不是字体像素修复或实测性能改善 |
+| #1674 | 旧具名VFX池引用误收已复借对象 | GunNut_Spectre真实16帧/15fps Once+Killer回池与正常死亡KillAll确证；回池置空旧列表条目，保原正向遍历。独立72/0、原版72/14、三mutation14/1/3失败，IL13/0、相邻73/0及32/0；静核接受，Unity未验 |
+| #672 | Astral2真实父弹销毁zap没有消费者 | 原HandleDestruction局部捕获网络身份，实际成功Post后发布0x67，观察端独立声源；修掉源Post0仍广播和正常已毁引用积累。独立150/0、七负控均行为失败；静核接受，原生听感/发收时限未验 |
+| #1675 | transform纠偏绕过平台乘员/地格；首修节点等待依赖后包 | 最新目标在原物理消费帧执行，避免PathEnd覆盖并恢复转角速度；捕原Invoke等待身份/剩余期限，同wait不延后、停发可继续。独立61/0，取消等待61/10、旧PathEnd2/2失败；原Physics循环切片与边界碰撞模型，不代Unity物理 |
+| #650 | 216纸箱真实附着/解绑off缺消费者；首修localZ用错父深度 | 0x66完整实例表保旧off/新on重叠，纯sprite采真实六clip/blankframe；修为source worldZ及统一ghost偏移。独立最终307/0、两depth负控47/6与47/4；旧260/0不覆盖真实child反例，R1/R2未验 |
 
-#1670经PR1671合入`bbe501a7`，正文2/2（本轮+2）及短结论回读后关闭，历史失败不改；#1672独立通过待实际清理PR。其完整编译不含仍在开发的纸箱/平台/敌人/星体音频，不能作为后续候选构建证据。
+#1670经PR1671合入`bbe501a7`、#1672经PR1673合入`1811ec28`，各正文2/2（本轮+2）及短结论回读后关闭，历史失败不改。其完整编译不含随后四产品，不能作为后续候选构建证据。
 
-#650/#672本轮已划定写范围与原票S1/S2验收，历史共享WIP阻断不当现行占用；R1/R2不实机保持未勾，候选未提前接受。平台继续原生消费帧/乘员/地格根因，禁止重用被反证的简单ImpartedPixelsToMove替换。另核#13 O-R1真实位置载荷仍未交付，普通同伴继续人工跟随，#251旧依赖与实机失败不改写。本轮未用WINDOW，N/T不适用；无实机、部署、发行。
+#650/#672本轮已划定写范围与原票S1/S2验收，历史共享WIP阻断不当现行占用；R1/R2不实机保持未勾。四产品组合`bca5eb4b`统一compat367/plugin0.367.0、wire255，独立完整600源/63PNG/18引用、0错48警；真实候选Cardboard IL109/0、Projectile音频IL447/0、Hello30/0、Boss126/0及源约束77/0，opcode225/225、policy0及全部自检通过。独立结果接受最终源码组合，待实际修复PR。平台28字节记录新增PathActive/NodeDelay、真实WaitSeconds/WaitSequence，旧端拒收新flags/长度，因此不能沿用同兼容代；纸箱0x66为State/UnreliableNoDelay，星体zap0x67为Event/ReliableNoNagle。共享安装串行集成，只保一次平台hook，不重装。
+
+纸箱静核真实资源确认Marine/Convict/Rogue有独立PlayerSprite child、Height=-0.5，原生body.z随Y变化而ghost父depth未持续更新；北移1单位会使首修localZ重放差1。旧夹具sprite=root掩盖此点，新增真实child及南北移动/解绑后ghost运动反例；XY保身体附着，Z使用已求值worldZ-0.5，attached/off同口径避免转换跳变，不加入第二次Attach推导。音频原Post返回0不得消费/发包，原143/0漏测保留，补主机失败与复借后成功；不把执行Post分支当成功发声。平台首修mode0取消已有Invoke被退回，真实等待捕获与停止收包后的本地继续执行已离线验证，Invoke调度/碰撞广相仍为模型。已有失败不改写。
+
+另核#13 O-R1真实位置载荷仍未交付，普通同伴继续人工跟随，#251旧依赖与实机失败不改写。EnemyVfx的Met/LeadMaiden缺实际Stop/死亡清池触发，撤回其完整正常反例说法；采用GunNut真实配置，不据类名猜资源。Meduzi主动Shatter仍为旧缺口。本轮未用WINDOW，N/T不适用；无实机、部署、发行。
 
 ## 剩余缺口与此前发现的去向
 

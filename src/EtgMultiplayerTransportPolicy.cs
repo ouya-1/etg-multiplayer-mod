@@ -407,6 +407,8 @@ namespace EtgMultiplayer
             // 按当前值重发，丢一拍由下一拍覆盖；逐槽位 seq 拒乱序。
             Row(0xDB, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "ScarfMeshWire.Message"),
             Row(0x65, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "PlayerCheeseWire.Message"),
+            Row(0x66, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "PlayerCardboardWire.Message"),
+            Row(0x67, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "ProjectileDestroyAudioWire.Message"),
             Row(0xDC, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "PlayerDustWire.Message"),
             Row(0x6A, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "NpcOxSourceWire.Message"),
             Row(0x6B, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "NpcDoctorWire.Message"),

@@ -207,6 +207,7 @@ namespace EtgMultiplayer
             public uint id;
             public Projectile projectile;
             public int owner;
+            public bool destroyAudioPosted;
             public byte kind;
             public ushort template;
             public byte module;
@@ -265,6 +266,7 @@ namespace EtgMultiplayer
 
         private void InstallProjectileHooks(Harmony harmony)
         {
+            InstallProjectileDestroyAudioHooks(harmony);
             InstallProjectileReflectionHooks(harmony);
             InstallMeleeBlankHooks(harmony);
             harmony.Patch(typeof(AIBulletBank).GetMethod("CreateProjectileFromBank", new Type[] {
@@ -2574,6 +2576,7 @@ namespace EtgMultiplayer
 
         private void ClearProjectileState()
         {
+            ClearProjectileDestroyAudio();
             ClearRemoteProjectilePresentation();
             ClearMineFlayerTrailCaptures();
             ClearHostProjectileReflections();

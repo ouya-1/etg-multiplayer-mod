@@ -442,25 +442,31 @@ namespace EtgMultiplayer
                 new MovingHazardWire.Record { Id = 101, Kind = MovingHazardWire.KindPathingTrap,
                     Flags = MovingHazardWire.FlagDeltaNegative, CurrentIndex = 2, X = 12.5f, Y = 8.25f, Value = 4f },
                 new MovingHazardWire.Record { Id = 202, Kind = MovingHazardWire.KindMovingPlatform,
-                    Flags = MovingHazardWire.FlagPaused, CurrentIndex = 1, X = 30f, Y = 14f, Value = 3f },
+                    Flags = MovingHazardWire.FlagPaused | MovingHazardWire.FlagPathActive, CurrentIndex = 1, X = 30f, Y = 14f, Value = 3f },
                 new MovingHazardWire.Record { Id = 303, Kind = MovingHazardWire.KindSpinningTrap,
                     Flags = 0, CurrentIndex = 0, X = 22f, Y = 18f, Value = 195.5f },
+                new MovingHazardWire.Record { Id = 203, Kind = MovingHazardWire.KindMovingPlatform,
+                    Flags = MovingHazardWire.FlagNodeDelay, CurrentIndex = 2, X = 31f, Y = 14f, Value = 3f,
+                    WaitSeconds = 0.625f, WaitSequence = 19u },
             };
             byte[] encoded = MovingHazardWire.Encode(77u, rev, input);
-            Check(encoded != null && encoded.Length == MovingHazardWire.HeaderSize + 3 * MovingHazardWire.RecordSize,
+            Check(encoded != null && encoded.Length == MovingHazardWire.HeaderSize + 4 * MovingHazardWire.RecordSize,
                 "MovingHazardWire encodes bounded packet size");
             Check(MovingHazardWire.Valid(encoded, rev), "MovingHazardWire validates valid packet");
             uint seq; MovingHazardWire.Record[] decoded;
             Check(MovingHazardWire.TryRead(encoded, rev, out seq, out decoded)
-                && seq == 77u && decoded != null && decoded.Length == 3
+                && seq == 77u && decoded != null && decoded.Length == 4
                 && decoded[0].Id == 101 && decoded[1].Kind == MovingHazardWire.KindMovingPlatform
                 && (decoded[1].Flags & MovingHazardWire.FlagPaused) != 0
+                && (decoded[1].Flags & MovingHazardWire.FlagPathActive) != 0
+                && (decoded[3].Flags & MovingHazardWire.FlagNodeDelay) != 0
+                && decoded[3].WaitSeconds == 0.625f && decoded[3].WaitSequence == 19u
                 && Math.Abs(decoded[2].Value - 195.5f) < 0.01f,
                 "MovingHazardWire round-trip preserves all fields");
 
             byte[] badKind = (byte[])encoded.Clone(); badKind[MovingHazardWire.HeaderSize + 4] = 9;
             Check(!MovingHazardWire.Valid(badKind, rev), "MovingHazardWire rejects unknown kind");
-            byte[] badFlags = (byte[])encoded.Clone(); badFlags[MovingHazardWire.HeaderSize + 5] = 4;
+            byte[] badFlags = (byte[])encoded.Clone(); badFlags[MovingHazardWire.HeaderSize + 5] = 16;
             Check(!MovingHazardWire.Valid(badFlags, rev), "MovingHazardWire rejects unknown flags");
             byte[] badCount = (byte[])encoded.Clone(); badCount[6] = 0;
             Check(!MovingHazardWire.Valid(badCount, rev), "MovingHazardWire rejects zero count");

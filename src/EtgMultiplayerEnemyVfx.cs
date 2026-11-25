@@ -765,7 +765,30 @@ namespace EtgMultiplayer
             enemyVfxReplayDepth++;
             try
             {
-                if (record.kind == EnemyVfxWire.Play) animator.PlayVfx(name, normal, velocity, position);
+                if (record.kind == EnemyVfxWire.Play)
+                {
+                    animator.PlayVfx(name, normal, velocity, position);
+                    AIAnimator owner = animator;
+                    for (int depth = 0; owner != null && depth <= EnemyVfxWire.ChainMax; depth++)
+                    {
+                        foreach (AIAnimator.NamedVFXPool entry in owner.OtherVFX)
+                        {
+                            if (entry.name != name) continue;
+                            foreach (VFXComplex effect in entry.vfxPool.effects)
+                            {
+                                List<GameObject> references = (List<GameObject>)EnemyVfxPoolReference.SpawnedObjects.GetValue(effect);
+                                foreach (GameObject instance in references)
+                                {
+                                    if (instance == null) continue;
+                                    EnemyVfxPoolReference reference = instance.GetComponent<EnemyVfxPoolReference>();
+                                    if (reference == null) reference = instance.AddComponent<EnemyVfxPoolReference>();
+                                    reference.references = references;
+                                }
+                            }
+                        }
+                        owner = owner.ChildAnimator;
+                    }
+                }
                 else animator.StopVfx(name);
             }
             catch (Exception e)
