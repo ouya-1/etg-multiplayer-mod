@@ -17,6 +17,8 @@ public class GameManager
     public bool IsLoadingLevel;
 }
 public class GoopDefinition { }
+public class DeadlyDeadlyGoopManager { }
+public struct IntVector2 { }
 
 namespace EtgMultiplayer
 {
