@@ -725,6 +725,7 @@ function Invoke-TransportPolicyCheck {
         # #643: periodic scarf meshes repair a lost state sample.
         0xDB = 'State'
         0x65 = 'State'
+        0x7F = 'State'
         # #1458: BabyDragun 10 Hz replaceable pose split onto State/UnreliableNoDelay; 0xF4 keeps Birth/Terminal on Event/ReliableNoNagle.
         0x6F = 'State'
         # #614/#615/#616/#619-#622/#1458: PastScene state is latest-value overwrite on State/UnreliableNoDelay; 0xFA keeps control kinds on Event/ReliableNoNagle.

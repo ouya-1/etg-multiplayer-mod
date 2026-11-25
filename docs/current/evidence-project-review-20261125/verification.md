@@ -306,6 +306,10 @@ Goop修订产品`f3d73f12`基于650ff209，集成到第一批主线后为`c8842a
 
 opcode对照输出`etgm651-opcode-followup-996dc01c624f48edb6a72b499eaa961c`：integration正常declared250、values/reachable223/223、unreachable0；main79de9652为249、222/222、0；两者都仅0x7f policy-delta-list失败、exit1。当前0x65不再报错。两组SelfTest均完成11个parser检查、删路由、live分类漂移及7个policy mutation，全部caught，不抵消整门失败。无源副本/文件系统mutation。两个新输出根只保命令/日志/JSON与执行器，无生成DLL/EXE；产品未改，未重复已通过的fullbuild/IL/resource/compat。
 
+## 第十轮独立证据（2026-11-26）
+
+#1670基线`cb8de8eb`，集成树checker仅加0x7F State预期项。独立用PS7禁profile执行`tests/test_opcode_reachability.ps1 -SourceDirectory <candidate>/src -ParserDirectory <PS7> -SelfTest -Detailed`，当前223/223可达、policy reasons0、exit0；主仓旧checker对同一candidate/src唯一0x7f漏项失败、exit1。两组11个parser、删0x1f路由、live分类漂移、7个policy mutation全部caught，stderr空。独立静核确认0.20秒状态发送及现役State/UnreliableNoDelay对应，未改产品/拒绝逻辑；保原CRLF，`cr-at-eol` diff检查0。报告`%TEMP%/etgm-r10-1670-independent-20261126-3b9419d8`只留summary和两组命令/原stdout/退出码。无生成源码/二进制/缓存需清理，路径/owner/reparse/进程已核。此前第九轮失败保留，不改写；未实机/WINDOW。
+
 ## 曾失败或不构成通过的运行
 
 - 旧拳套夹具缺当前爆炸/蓝色石弹源常量，先记编译失败，再补实际常量提取。ResetBaseline曾漏登记新增用例名，测试体通过而核对失败；修正名称列表后保留原六项失败。
