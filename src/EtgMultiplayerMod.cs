@@ -1479,6 +1479,7 @@ namespace EtgMultiplayer
                 catch (Exception e) { LogBoth("Player cheese hooks failed: " + e); }
                 try { InstallPlayerCardboardHooks(h); }
                 catch (Exception e) { LogBoth("Player cardboard hooks failed: " + e); }
+                InstallPlayerCigaretteHooks(h);
                 try { InstallGunPresentationHooks(h); remoteGunVfxReplay = ReplayRemoteHandGunVfx; }
                 catch (Exception e) { LogBoth("Gun presentation hooks failed: " + e); }
                 try { InstallBigShotgunPresentationHooks(h); }
@@ -2060,6 +2061,7 @@ namespace EtgMultiplayer
             TickGhosts(dt);
             TickPlayerCheese();
             TickPlayerCardboard();
+            TickPlayerCigarette();
             // P5-12/P5-13：同伴/Guon 的全量表每拍推进（持有端上报；其余端本地重建表现体）。
             TickCompanions(dt);
             TickBabyDragun();
@@ -2184,6 +2186,7 @@ namespace EtgMultiplayer
             TickRoomVisibilityDiagnostic();
             ProfileMark("rooms");
             worldTickMark = WorldTickSectionBegin(); TickBossAssemblies(dt); WorldTickSectionEnd(WorldTickSlotBossAssemblies, worldTickMark);
+            FlushMeduziCorpseTerminals();
             // 用户 2026-09-20「为什么四个冰面不一样」：Gorgun(Meduzi) 房地面水层
             // （caustics + 倒影四边形）的**本机选项复述**与四端一致性诊断。只对本端当前
             // boss 房生效，选项已生效且四边形还在时一个字节都不写。见
@@ -3729,6 +3732,7 @@ namespace EtgMultiplayer
             hostFloorCounter = 0;
             sessionStarted = true;
             myFloor = 0;
+            ResetHeartStorageSession();
             // R3: a new run starts a fresh income branch with all four wallets at
             // zero.  Only a checkpoint continuation carries a ledger forward, and
             // it does so as a *new* branch so rolled-back income cannot return.
@@ -5661,6 +5665,7 @@ namespace EtgMultiplayer
             silentRetiredEnemyIds.Clear();
             companionAdmissionGeneration++;
             ClearDeathFx();
+            ClearPlayerCigarette();
             // 尸体同步状态（认领/绑定/跟随者/移除墓碑）也是楼层级：换层或重开之后不许跟着进新楼层。
             ResetCorpseState("floor or session reset");
             // 敌人状态（待定记录 + 上次发过的样本）同样是楼层级。
@@ -7383,6 +7388,7 @@ namespace EtgMultiplayer
             else if (type == MsgMeduziProjectileVisual) { if (IsClient) HandleMeduziProjectileVisual(data); }
             else if (type == MsgMeduziAnimation) { if (IsClient) HandleMeduziAnimation(data); }
             else if (type == MsgMeduziEvent) { if (IsClient) HandleMeduziEvent(data); }
+            else if (type == MeduziCorpseWire.Message) { if (IsClient) HandleMeduziCorpseTerminal(BitConverter.ToUInt16(data, 8)); }
             else if (type == EnemyLaserWire.MsgEnemyLaser) { if (IsClient) HandleEnemyLaser(data); }
             else if (type == DaggerReticleWire.Message) { if (IsClient) HandleDaggerReticles(data); }
             else if (type == StatueEyeWire.Message) { if (IsClient) HandleStatueEye(data); }
@@ -7412,6 +7418,8 @@ namespace EtgMultiplayer
             else if (type == ScarfMeshWire.Message) { if (IsClient) HandleScarfMesh(data); }
             else if (type == PlayerCheeseWire.Message) { if (IsClient) AcceptPlayerCheese(PlayerCheeseWire.ReadValidated(data)); }
             else if (type == PlayerCardboardWire.Message) { if (IsClient) AcceptPlayerCardboard(PlayerCardboardWire.ReadValidated(data)); }
+            else if (type == MsgPlayerCigaretteState || type == MsgPlayerCigaretteEvent)
+            { if (IsClient) ReceivePlayerCigarette(data); }
             else if (type == MsgPlayerArmorDrop) { if (IsClient) HandlePlayerArmorDrop(data); }
             else if (type == MovingHazardWire.Message) { if (IsClient) HandleMovingHazards(data); }
             // #220：主机对客机上行帧的接收 ACK（客机只用于停止自己的重发窗口）。
@@ -7814,6 +7822,11 @@ namespace EtgMultiplayer
                     return PlayerCheeseWire.Valid(data, ProtocolRevision);
                 case PlayerCardboardWire.Message:
                     return PlayerCardboardWire.Valid(data, ProtocolRevision);
+                case MsgPlayerCigaretteState:
+                case MsgPlayerCigaretteEvent:
+                    return PlayerCigaretteWire.Valid(data, ProtocolRevision);
+                case MeduziCorpseWire.Message:
+                    return MeduziCorpseWire.Valid(data, ProtocolRevision);
                 case MsgPlayerArmorDrop:
                     return PlayerArmorDropWire.Valid(data, ProtocolRevision);
                 case ProjectileReflectionTransportWire.Message:
@@ -8557,6 +8570,7 @@ namespace EtgMultiplayer
             hosting = false;
             sessionStarted = false;
             sessionEpoch = 0;
+            ResetHeartStorageSession();
             RefreshHuntProgressRun();
             RefreshEnemyKillProgressRun();
             RefreshBossFlagProgressRun();

@@ -726,6 +726,7 @@ function Invoke-TransportPolicyCheck {
         0xDB = 'State'
         0x65 = 'State'
         0x66 = 'State'
+        0x68 = 'State'
         0x7F = 'State'
         # #1458: BabyDragun 10 Hz replaceable pose split onto State/UnreliableNoDelay; 0xF4 keeps Birth/Terminal on Event/ReliableNoNagle.
         0x6F = 'State'

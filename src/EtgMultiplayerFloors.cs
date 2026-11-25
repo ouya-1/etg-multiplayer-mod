@@ -780,6 +780,7 @@ namespace EtgMultiplayer
             teamCloneSlot = 0;
             if (floor.generation == 1) floor.lobbyMembers = lobbyLoadMembers;
             hostFloorCounter = floor.generation;
+            ResetHeartStorageFloor();
             hostFloorLoading = true;
             HoldLobbyLoadInput();
             InitializeSeed(floor.seed);
@@ -893,7 +894,11 @@ namespace EtgMultiplayer
             // A newer descriptor supersedes the old readiness waiter, not the native coroutine.
             // Tick still waits for gm.IsLoadingLevel before invoking the new destination.
             clientLoadingFloor = null;
-            if (!newSession && floor.generation > myFloor) BeginBlankFloorNamespace(myFloor, floor.generation);
+            if (!newSession && floor.generation > myFloor)
+            {
+                BeginBlankFloorNamespace(myFloor, floor.generation);
+                ResetHeartStorageFloor();
+            }
             ReleaseClientCheckpoint();
             if (newSession)
             {
@@ -910,6 +915,7 @@ namespace EtgMultiplayer
                     ResetIncomeState();
                 }
                 myFloor = 0;
+                ResetHeartStorageSession();
                 // Entry checkpoints do not contain the current mutable world. Even the same
                 // destination and seed must pass through native generation and input readiness.
                 lastFollowedFloor = 0;
@@ -1754,9 +1760,11 @@ namespace EtgMultiplayer
             }
             bool doctorReplay = peer.loadedFloor != hostFloorCounter;
             peer.loadedFloor = hostFloorCounter;
+            SendHeartStorageFull();
             BeginDrillRoomReplay(peer);
             if (doctorReplay)
             {
+                ReplayMeduziCorpseTerminals(peer.handle);
                 ReplayDoctorPresentation(peer);
                 ReplayRatBossRoomStateTo(peer.handle);
                 ReplayDoorLockSnapshotsTo(peer.handle);

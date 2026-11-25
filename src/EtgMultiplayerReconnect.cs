@@ -489,6 +489,7 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<int, PendingDrop> pair in pendingDrops)
             {
                 PickupState state = pair.Value != null ? pair.Value.state : null;
+                if (IsHeartStorageDrop(state)) continue;
                 // The escrow journal accepts owned equipment (kind 1-3 with the
                 // picked-up bit); anything else poisons the whole journal.
                 if (state == null || state.kind > 3 || (state.flags & 1) == 0)
@@ -908,6 +909,8 @@ namespace EtgMultiplayer
             peer.hostResumeRequired = false;
             peer.hostResumeSender = null;
             peer.lastRx = 0f;
+            SendHeartStorageFull();
+            ReplayMeduziCorpseTerminals(peer.handle);
             byte[] ack = BuildRecoveryHandshake(2, (byte)peer.assignedSlot, sessionEpoch, hostFloorCounter, process);
             Array.Copy(packet, RecoveryHandshakeNonceOffset, ack, RecoveryHandshakeNonceOffset, 16);
             HitHistory history;

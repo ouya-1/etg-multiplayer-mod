@@ -220,6 +220,7 @@ namespace EtgMultiplayer
             RetireFoyerLobby();
             sessionStarted = false;
             sessionEpoch = 0;
+            ResetHeartStorageSession();
             hostFloorCounter = myFloor = 0;
             pendingStartSeen = false;
             followLoadTimer = startLoadTimer = -1f;

@@ -911,6 +911,7 @@ namespace EtgMultiplayer
 
         private void RemoveRemotePlayer(int slot)
         {
+            ClearPlayerCigaretteSlot(slot);
             if (IsClient)
             {
                 playerVitals.Remove(slot);
@@ -1123,6 +1124,7 @@ namespace EtgMultiplayer
                 sessionEpoch = epoch;
                 sessionStarted = true;
                 myFloor = 0;
+                ResetHeartStorageSession();
                 lastFollowedFloor = 0;
                 followLoadTimer = -1f;
                 pendingStartSeen = false;
@@ -1138,6 +1140,7 @@ namespace EtgMultiplayer
             {
                 ClearEnemies();
                 BeginBlankFloorNamespace(myFloor, floor);
+                ResetHeartStorageFloor();
             }
             sessionSeedCache = seed;
             myFloor = floor;
@@ -1200,6 +1203,7 @@ namespace EtgMultiplayer
             if (identity != Guid.Empty) participants.Remove(identity);
             if (slot > 0)
             {
+                ResetHeartStorageSlot((byte)slot);
                 InvalidatePingSlot(slot);
                 statsSlotOwners.Remove(slot);
                 statsLastSentRevision.Remove(identity);

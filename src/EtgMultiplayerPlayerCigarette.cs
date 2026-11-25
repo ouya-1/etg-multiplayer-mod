@@ -7,6 +7,9 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private const byte MsgPlayerCigaretteState = PlayerCigaretteWire.StateMessage;
+        private const byte MsgPlayerCigaretteEvent = PlayerCigaretteWire.EventMessage;
+
         internal sealed class CigaretteSource
         {
             internal uint Instance;

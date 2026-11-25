@@ -12,7 +12,7 @@ namespace EtgMultiplayer
     //
     // ── 用户裁定（2026-09-20）────────────────────────────────────────────
     // 不做主机权威模拟、不造远端 `PlayerController` 代理主体；只保证"别人的屏幕上能看到、
-    // 行为与动画表现正确"。于是本文件只做一件事：**持有端上报身份 + 动画格 + 相位，其余各端用
+    // 行为与动画表现正确"。于是本文件只做一件事：**持有端上报身份 + 真实位置 + 动画格 + 相位，其余各端用
     // 同一个原生预制体在本地重建一份纯表现副本**。
     //
     // ── 为什么必须走这条路（源码判据）────────────────────────────────────
@@ -37,7 +37,7 @@ namespace EtgMultiplayer
     //     两次上报之间按 clip 自己的 `fps`/`wrapMode` 本地推进（`decompiled/tk2dSpriteAnimationClip.cs:5-27`），
     //     于是动画观感不取决于采样率。
     //   · 跟随目标的**回退坑**在这里被彻底绕开：副本没有 `CompanionController`、没有行为树，
-    //     位置由本模块朝"那名远端玩家的锚点"驱动。
+    //     位置按持有端sourceTick插值真实世界XY，锚点只维持既有玩家就绪/租约判据。
     //
     // ── Guon 石（P5-13）与"挡弹"的判断 ──────────────────────────────────
     // Guon 的代码族是 `IounStoneOrbitalItem : PlayerOrbitalItem`（`decompiled/IounStoneOrbitalItem.cs:5`），
@@ -45,7 +45,7 @@ namespace EtgMultiplayer
     // `PlayerOrbitalItem.CreateOrbital` 实例化并 `Initialize(owner)`（`PlayerOrbitalItem.cs:36-54,164-173`、
     // `PlayerOrbital.cs:127-152`）。"转速 2 倍/距离更远"（Blue）与分层全部是**预制体字段**
     // （`PlayerOrbital.orbitRadius:31`、`orbitDegreesPerSecond:33`；分层判据
-    // `CalculateTargetTier:106-124`）⇒ 本模块一律**从预制体读值 / 从持有端上报读相位**，
+    // `CalculateTargetTier:106-124`）⇒ 本模块从持有端读真实位置、相位，从预制体读旋转与表现参数，
     // 不硬编码任何一种 Guon。
     //
     // **挡弹属玩法判定，不是表现**：敌方子弹在与 `PlayerHitBox` 层相撞时命中环绕体的
@@ -362,7 +362,7 @@ namespace EtgMultiplayer
         }
         private readonly Dictionary<int, CompanionCursor> companionCursors = new Dictionary<int, CompanionCursor>();
 
-        // 一拍全量表的节拍。条目少（≤ 20）且稳态每条 10 字节 ⇒ ~8 Hz 的最坏带宽远低于姿态通道；
+        // 一拍全量表的节拍。条目≤20，稳态每条18字节，定义补发按包预算拆分；
         // 变化（新增/消失）时立即补发，所以"拿到同伴"是当拍可见的。
         private const float CompanionStateInterval = 0.12f;
         // 身份定义在条目出现后的这段时间里随每一拍重发（丢掉一拍不至于让对端永远认不出它）。
@@ -2068,7 +2068,7 @@ namespace EtgMultiplayer
         }
 
         // ═══════════════════════════════════════════════════════════════════
-        // 接收端：每帧驱动（跟随 / 环绕 / 逐帧贴图 / 深度）
+        // 接收端：每帧驱动（源位置插值 / 朝向 / 逐帧贴图 / 深度）
         // ═══════════════════════════════════════════════════════════════════
         private void TickCompanionProxies(float dt)
         {
