@@ -201,7 +201,7 @@ namespace EtgMultiplayer
                 MimicBeamView view = pair.Value;
                 if (view == null || !view.damaging || view.renderer == null || !view.renderer.enabled) continue;
                 EnemyState state;
-                AIActor attacker = enemyStates.TryGetValue(pair.Key, out state) ? state.actor : null;
+                AIActor attacker = enemyStates.TryGetValue(view.enemyId, out state) ? state.actor : null;
                 string sourceName = attacker != null ? attacker.GetActorName() : "Enemy Beam";
                 if (TryDamageClientFromBeamMesh(player, hitbox, boxCenter, c0, c1, c2, c3,
                     view.mesh, view.transform, attacker, sourceName))
@@ -585,22 +585,18 @@ namespace EtgMultiplayer
                     AIActor actor = st != null ? st.actor : null;
                     if (actor == null || st.floor != myFloor || !actor.gameObject.activeInHierarchy
                         || actor.healthHaver == null || actor.healthHaver.IsDead || actor.IsGone
-                        || actor.aiAnimator == null || !actor.aiAnimator.IsPlaying("cast")
-                        || actor.behaviorSpeculator == null || actor.behaviorSpeculator.AttackBehaviors == null)
+                        || st.wizardSpinCharmed || (st.wizardSpinPhase != 1 && st.wizardSpinPhase != 2))
                         continue;
-                    for (int b = 0; b < actor.behaviorSpeculator.AttackBehaviors.Count; b++)
+                    WizardSpinShootBehavior wiz = FindBehavior<WizardSpinShootBehavior>(actor.behaviorSpeculator);
+                    if (wiz == null) continue;
+                    Vector2 center = wiz.ShootPoint != null
+                        ? (Vector2)wiz.ShootPoint.position
+                        : (actor.specRigidbody != null ? actor.specRigidbody.UnitCenter : (Vector2)actor.transform.position);
+                    float radius = wiz.BulletCircleRadius > 0f ? wiz.BulletCircleRadius : 2.5f;
+                    if (IsWithinGunjurerCatchRadius(bulletPos, center, radius))
                     {
-                        WizardSpinShootBehavior wiz = actor.behaviorSpeculator.AttackBehaviors[b] as WizardSpinShootBehavior;
-                        if (wiz == null) continue;
-                        Vector2 center = wiz.ShootPoint != null
-                            ? (Vector2)wiz.ShootPoint.position
-                            : (actor.specRigidbody != null ? actor.specRigidbody.UnitCenter : (Vector2)actor.transform.position);
-                        float radius = wiz.BulletCircleRadius > 0f ? wiz.BulletCircleRadius : 2.5f;
-                        if (IsWithinGunjurerCatchRadius(bulletPos, center, radius))
-                        {
-                            p.DieInAir(true, false, true, false);
-                            break;
-                        }
+                        p.DieInAir(true, false, true, false);
+                        break;
                     }
                     if (!p.gameObject.activeInHierarchy) break;
                 }

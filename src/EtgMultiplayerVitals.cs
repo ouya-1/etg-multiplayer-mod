@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Net;
 using System.Reflection;
 using System.Text;
@@ -15,12 +16,8 @@ namespace EtgMultiplayer
         private const byte MsgProjectileContactAck = 0x33;
         private const byte MsgVitalsReport = 0x34;
         private const byte MsgVitalsSnapshot = 0x35;
-        // 56 字节是生命/护甲/命中盒那一组；追加的 48 字节是**这一端自己的装备 id 串**
-        // （"12,45,101" 这样的文本，UTF-8）。为什么要客户端上报：主机上远端玩家是 ghost，
         // 不是一个真 `PlayerController`，主机**读不到**他们的背包——实测四个槽位里只有主机
         // 自己有装备（`20260918-152827-493` 的 `per=[0:4,1:0,2:0,3:0]`），远端那三张卡永远是空的。
-        // 装备的权威在各自那一端，所以由各自随生命一起上行；主机收下后写进统计记录，
-        // 再按协议 64 的记录格式发回给所有端。
         private const int VitalsEquipBytes = 48;
         private const int VitalsRecordSize = 56 + VitalsEquipBytes;
         // 56 字节的**核心**记录：槽位、标志、版本、生命/护甲、受伤累计、死亡数、命中盒。
@@ -38,6 +35,8 @@ namespace EtgMultiplayer
         private const int RecoveryHandshakeVitalsOffset = 40;
         private const int RecoveryHandshakeTailOffset = 96;
         private readonly Dictionary<int, PlayerVitals> playerVitals = new Dictionary<int, PlayerVitals>();
+        private readonly Dictionary<int, VitalsEquipmentWire.Assembly> vitalsEquipment =
+            new Dictionary<int, VitalsEquipmentWire.Assembly>();
         private readonly Dictionary<uint, PendingProjectileContact> pendingProjectileContacts =
             new Dictionary<uint, PendingProjectileContact>();
         // 因为"会话还没开"而没排队的接触包（裸包对端不认）。
@@ -51,6 +50,8 @@ namespace EtgMultiplayer
         private bool hasReceivedVitals;
         private uint contactProjectileId;
         private long projectileContactsAccepted;
+        private int vitalsReportPage, vitalsSnapshotPage;
+        private const int VitalsPagesPerTick = 2;
 
         private sealed class PlayerVitals
         {
@@ -67,6 +68,9 @@ namespace EtgMultiplayer
             // 这一端上报的装备 id 串（"12,45,101"）。主机收下后写进这个槽位的统计记录，
             // 随协议 64 的记录格式发回所有端——结算卡片上的图标就是从这儿来的。
             public string equipText = "";
+            public uint equipmentRevision;
+            public VitalsEquipmentWire.Page equipmentPage;
+            public bool equipmentComplete;
             // P5-1：这一端玩家自己的 Curse（`PlayerStats.GetTotalCurse()`，本机拓扑下就是
             // 本地玩家自己的值）。主机需要它来算 D34 的四人均值（Mimic 判定）。
             // 它搭在核心记录第 2 个字节——`WriteVitalsCore` 只写 0/1 与 4..55，**偏移 2、3
@@ -309,8 +313,15 @@ namespace EtgMultiplayer
                 {
                     vitalsSendTimer = 0.2f;
                     byte[] packet = BuildVitalsReportPacket(mySlot);
-                    if (IsClient) SendWorldPacket(packet, manualPeer);
-                    else AcceptVitalsReport(0, packet);
+                    int pages = VitalsEquipmentWire.PageCount(localVitals.equipText);
+                    for (int sent = 0; sent < Math.Min(VitalsPagesPerTick, pages); sent++)
+                    {
+                        byte[] pagePacket = sent == 0 ? packet : (byte[])packet.Clone();
+                        WriteVitalsNetworkRecord(pagePacket, 8, mySlot, localVitals, vitalsReportPage);
+                        vitalsReportPage = (vitalsReportPage + 1) % pages;
+                        if (IsClient) SendWorldPacket(pagePacket, manualPeer);
+                        else AcceptVitalsReport(0, pagePacket);
+                    }
                 }
             }
             if (!IsClient && hosting)
@@ -337,8 +348,14 @@ namespace EtgMultiplayer
             packet[4] = MsgVitalsReport;
             packet[5] = (byte)slot;
             // 本机自己那一槽：发送前把装备读成当下的真实值（只有本机读得到自己的背包）。
-            localVitals.equipText = SelfEquipText();
-            WriteVitalsRecord(packet, 8, slot, localVitals);
+            string equipment = SelfEquipText();
+            if (equipment != null && (localVitals.equipmentRevision == 0 || localVitals.equipText != equipment))
+            {
+                localVitals.equipText = equipment;
+                localVitals.equipmentRevision++;
+                vitalsReportPage = 0;
+            }
+            WriteVitalsNetworkRecord(packet, 8, slot, localVitals, 0);
             Array.Copy(BitConverter.GetBytes(localDownAnchor.x), 0, packet, 8 + VitalsRecordSize, 4);
             Array.Copy(BitConverter.GetBytes(localDownAnchor.y), 0, packet, 12 + VitalsRecordSize, 4);
             Array.Copy(BitConverter.GetBytes(localGhostSpeed), 0, packet, 16 + VitalsRecordSize, 4);
@@ -352,7 +369,15 @@ namespace EtgMultiplayer
             float ghostSpeed = BitConverter.ToSingle(packet, 16 + VitalsRecordSize);
             if (!IsFinite(anchor.x) || !IsFinite(anchor.y) || anchor.sqrMagnitude > 10000000f) return;
             if (!IsFinite(ghostSpeed) || ghostSpeed < 0f) return;
-            AcceptPlayerVitals(slot, ReadVitalsRecord(packet, 8), anchor, ghostSpeed);
+            PlayerVitals incoming = ReadVitalsNetworkRecord(packet, 8);
+            if (incoming == null) return;
+            AssembleVitalsEquipment(slot, incoming);
+            PlayerVitals previous;
+            playerVitals.TryGetValue(slot, out previous);
+            incoming.equipmentRevision = previous == null ? 0 : previous.equipmentRevision;
+            if (incoming.equipmentComplete && (previous == null || incoming.equipText != previous.equipText))
+                incoming.equipmentRevision = vitalsRevision + 1;
+            AcceptPlayerVitals(slot, incoming, anchor, ghostSpeed);
         }
 
         // P5-1 离线自检入口（`build/probe-curse-*` 反射驱动；**产品行为零改动**）：
@@ -410,16 +435,25 @@ namespace EtgMultiplayer
                 throw new ArgumentException("vitals record does not fit: length="
                     + (packet == null ? -1 : packet.Length) + " offset=" + offset);
             WriteVitalsCore(packet, offset, slot, vitals);
-            // 装备 id 串：定长区，UTF-8 + 结尾补零。
             // **写的是这一条记录自己的 `equipText`**，不是现读本机：主机替所有槽位广播快照，
             // 现读本机会把每个人的装备都写成主机自己那一份，还会覆盖掉客户端上报上来的值
             // （实测 `20260918-153558-418`：B/C/D 的最终统计一直收不到）。
             // 本机自己那一槽由调用方在填记录之前保证 `equipText` 是新鲜的。
-            for (int i = 0; i < VitalsEquipBytes; i++) packet[offset + VitalsCoreSize + i] = 0;
-            string equipSource = vitals != null && !string.IsNullOrEmpty(vitals.equipText)
-                ? vitals.equipText : "";
-            byte[] equip = Encoding.UTF8.GetBytes(equipSource);
-            Array.Copy(equip, 0, packet, offset + VitalsCoreSize, Math.Min(equip.Length, VitalsEquipBytes - 1));
+            Array.Clear(packet, offset + VitalsCoreSize, VitalsEquipBytes);
+            string text = vitals.equipText ?? "";
+            if (text.Length >= VitalsEquipBytes)
+            {
+                int end = text.LastIndexOf(',', VitalsEquipBytes - 1);
+                text = end < 0 ? "" : text.Substring(0, end);
+            }
+            Encoding.ASCII.GetBytes(text, 0, text.Length, packet, offset + VitalsCoreSize);
+        }
+
+        private static void WriteVitalsNetworkRecord(byte[] packet, int offset, int slot, PlayerVitals vitals, int page)
+        {
+            WriteVitalsCore(packet, offset, slot, vitals);
+            VitalsEquipmentWire.Write(packet, offset + VitalsCoreSize, vitals.equipText,
+                vitals.equipmentRevision, page);
         }
 
         // 恢复握手用的核心记录：只写 56 字节，不含装备区。布局与 `WriteVitalsRecord` 的前 56 字节
@@ -473,7 +507,7 @@ namespace EtgMultiplayer
             {
                 GameManager gm = GameManager.Instance;
                 PlayerController player = gm == null ? null : gm.PrimaryPlayer;
-                if (player == null || player.inventory == null) return "";
+                if (player == null || player.inventory == null) return null;
                 List<int> items = new List<int>();
                 if (player.healthHaver != null && player.healthHaver.HasCrest)
                     items.Add(GlobalItemIds.CathedralCrest);
@@ -499,7 +533,7 @@ namespace EtgMultiplayer
                 }
                 return text.ToString();
             }
-            catch (Exception) { return ""; }
+            catch (Exception) { return null; }
         }
 
         private static PlayerVitals ReadVitalsRecord(byte[] packet, int offset)
@@ -507,11 +541,41 @@ namespace EtgMultiplayer
             // 读侧同样先判容量：这条记录也来自网络上行/恢复文件，短缓冲必须返回"读不出来"，
             // 而不是把越界异常抛进收包循环（那会连累整个 handler）。
             if (packet == null || offset < 0 || offset + VitalsRecordSize > packet.Length) return null;
-            int equipLength = 0;
-            while (equipLength < VitalsEquipBytes && packet[offset + VitalsCoreSize + equipLength] != 0) equipLength++;
-            string equipText = equipLength == 0 ? ""
-                : Encoding.UTF8.GetString(packet, offset + VitalsCoreSize, equipLength);
-            return ReadVitalsCore(packet, offset, equipText);
+            int length = 0;
+            while (length < VitalsEquipBytes && packet[offset + VitalsCoreSize + length] != 0) length++;
+            return ReadVitalsCore(packet, offset, Encoding.UTF8.GetString(packet, offset + VitalsCoreSize, length));
+        }
+
+        private static string ReadRecoveryEquipmentText(BinaryReader reader, RecoveryInventory inventory)
+        {
+            return reader.BaseStream.Position < reader.BaseStream.Length ? reader.ReadString()
+                : CardItemsText(RecoveryInventoryItems(inventory));
+        }
+
+        private static PlayerVitals ReadVitalsNetworkRecord(byte[] packet, int offset)
+        {
+            if (packet == null || offset < 0 || offset + VitalsRecordSize > packet.Length) return null;
+            VitalsEquipmentWire.Page page = VitalsEquipmentWire.Read(packet, offset + VitalsCoreSize);
+            if (page == null) return null;
+            PlayerVitals vitals = ReadVitalsCore(packet, offset,
+                page.length <= VitalsEquipmentWire.TextBytes ? page.text : "");
+            if (vitals == null) return null;
+            vitals.equipmentRevision = page.revision;
+            vitals.equipmentPage = page;
+            return vitals;
+        }
+
+        private void AssembleVitalsEquipment(int slot, PlayerVitals incoming)
+        {
+            PlayerVitals previous;
+            playerVitals.TryGetValue(slot, out previous);
+            VitalsEquipmentWire.Assembly assembly;
+            if (previous == null || !vitalsEquipment.TryGetValue(slot, out assembly))
+                vitalsEquipment[slot] = assembly = new VitalsEquipmentWire.Assembly();
+            string complete = incoming.equipmentPage.revision == 0 ? null : assembly.Add(incoming.equipmentPage);
+            incoming.equipmentComplete = complete != null;
+            incoming.equipText = complete ?? (previous == null ? "" : previous.equipText);
+            if (complete == null) incoming.equipmentRevision = previous == null ? 0 : previous.equipmentRevision;
         }
 
         private static PlayerVitals ReadVitalsCore(byte[] packet, int offset, string equipText)
@@ -630,9 +694,10 @@ namespace EtgMultiplayer
                         && incoming.lastPacket >= previous.lastPacket && incoming.lastPacket <= Time.unscaledTime)
                     {
                         previous.lastPacket = incoming.lastPacket;
-                        if (!string.IsNullOrEmpty(incoming.equipText))
+                        if (incoming.equipmentComplete || !string.IsNullOrEmpty(incoming.equipText))
                         {
                             previous.equipText = incoming.equipText;
+                            previous.equipmentRevision = incoming.equipmentRevision;
                             PlayerRunStats equipmentStats = GetRunStats(slot);
                             if (equipmentStats.cardItemsText != incoming.equipText)
                             {
@@ -656,9 +721,9 @@ namespace EtgMultiplayer
             PlayerRunStats stats = GetRunStats(slot);
             stats.damageTaken += incoming.damageTaken - (previous != null ? previous.damageTaken : 0d);
             // 这一端报上来的装备直接进这个槽位的记录：**它自己的背包只有它自己读得到**
-            // （主机看远端是 ghost，不是一个真 `PlayerController`）。空串不动旧值——
-            // 上报可能在背包还没建好时发出，不能因此把已经拿到的装备抹掉。
-            if (!string.IsNullOrEmpty(incoming.equipText) && stats.cardItemsText != incoming.equipText)
+            // （主机看远端是 ghost，不是一个真 `PlayerController`）。
+            if ((incoming.equipmentComplete || !string.IsNullOrEmpty(incoming.equipText))
+                && stats.cardItemsText != incoming.equipText)
                 ApplyCardItemsText(stats, incoming.equipText);
             stats.revision++;
             stats.deaths += incoming.deaths - (previous != null ? previous.deaths : 0);
@@ -689,27 +754,36 @@ namespace EtgMultiplayer
 
         private void BroadcastPlayerVitals()
         {
-            byte[] packet = new byte[12 + playerVitals.Count * VitalsRecordSize];
-            Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
-            packet[4] = MsgVitalsSnapshot;
-            packet[6] = (byte)playerVitals.Count;
-            Array.Copy(BitConverter.GetBytes(vitalsRevision), 0, packet, 8, 4);
-            int i = 0;
-            foreach (KeyValuePair<int, PlayerVitals> entry in playerVitals)
-                WriteVitalsRecord(packet, 12 + i++ * VitalsRecordSize, entry.Key, entry.Value);
-            BroadcastWorldPacket(packet);
+            int pages = 1;
+            foreach (PlayerVitals vitals in playerVitals.Values)
+                pages = Math.Max(pages, VitalsEquipmentWire.PageCount(vitals.equipText));
+            for (int sent = 0; sent < Math.Min(VitalsPagesPerTick, pages); sent++)
+            {
+                int page = vitalsSnapshotPage % pages;
+                vitalsSnapshotPage = (page + 1) % pages;
+                byte[] packet = new byte[12 + playerVitals.Count * VitalsRecordSize];
+                Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
+                packet[4] = MsgVitalsSnapshot;
+                packet[6] = (byte)playerVitals.Count;
+                Array.Copy(BitConverter.GetBytes(vitalsRevision), 0, packet, 8, 4);
+                int index = 0;
+                foreach (KeyValuePair<int, PlayerVitals> entry in playerVitals)
+                    WriteVitalsNetworkRecord(packet, 12 + index++ * VitalsRecordSize, entry.Key, entry.Value,
+                        Math.Min(page, VitalsEquipmentWire.PageCount(entry.Value.equipText) - 1));
+                BroadcastWorldPacket(packet);
+            }
         }
 
         private void HandleVitalsSnapshot(byte[] packet)
         {
             uint revision = BitConverter.ToUInt32(packet, 8);
-            if (hasReceivedVitals && unchecked((int)(revision - receivedVitalsRevision)) <= 0) return;
+            if (hasReceivedVitals && unchecked((int)(revision - receivedVitalsRevision)) < 0) return;
             Dictionary<int, PlayerVitals> incoming = new Dictionary<int, PlayerVitals>();
             for (int i = 0; i < packet[6]; i++)
             {
                 int offset = 12 + i * VitalsRecordSize;
                 int slot = packet[offset];
-                PlayerVitals vitals = ReadVitalsRecord(packet, offset);
+                PlayerVitals vitals = ReadVitalsNetworkRecord(packet, offset);
                 if (slot > MaxPeers || vitals == null || incoming.ContainsKey(slot)) return;
                 incoming[slot] = vitals;
             }
@@ -717,6 +791,7 @@ namespace EtgMultiplayer
             receivedVitalsRevision = revision;
             foreach (KeyValuePair<int, PlayerVitals> entry in incoming)
             {
+                AssembleVitalsEquipment(entry.Key, entry.Value);
                 playerVitals[entry.Key] = entry.Value;
                 // P5-25②：快照里的 meter 位与上报同源（同一条 `ReadVitalsCore`），所以客户端
                 // 每槽位镜像也在这儿更新一次——他人视图的表现 tick 读的就是这张表。
@@ -727,8 +802,10 @@ namespace EtgMultiplayer
         private void ResetVitalsSession()
         {
             playerVitals.Clear();
+            vitalsEquipment.Clear();
             localVitals = new PlayerVitals();
             vitalsRevision = 0;
+            vitalsReportPage = vitalsSnapshotPage = 0;
             hasReceivedVitals = false;
             hasPlayerArmorDropSequence = false;
             vitalsSendTimer = vitalsBroadcastTimer = 0f;

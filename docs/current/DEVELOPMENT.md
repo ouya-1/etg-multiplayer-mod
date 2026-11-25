@@ -15,12 +15,21 @@ New-Item -ItemType Directory -Path build -Force | Out-Null
 
 `BuildOnly`不部署/启动。正式部署和游戏运行是独立动作，不复用旧一次性部署许可。
 
+隔离工作树或需避免共享构建输出时，从实际游戏目录中的主仓调用：
+
+```powershell
+pwsh -NoProfile -File tools/build_review_candidate.ps1 -SourceDirectory '<候选工作树>/src' -OutputDirectory '<TEMP下本轮全新目录>'
+```
+
+此入口沿用正式编译规则，默认清理生成候选并保留编译结果，不运行游戏。输出目录须全新，游戏引用和资源仍取主仓。
+
 ## 匹配修改范围验证
 
 - tests保存产品/夹具回归，tests/sync_audit保存审计工具测试。先读现役脚本参数和依赖，选本轮相关反例、回归与必要原生轴，不盲跑全部旧入口。
 - `tests/run_real_play_probe.ps1`及专题wrapper会运行游戏，不是普通无副作用单元测试；先绑定实际源码候选、夹具/参数、必要备份和独占输出目录。已有按需实机长期授权，详细边界见[NATIVE_TEST_AUTHORIZATION](NATIVE_TEST_AUTHORIZATION.md)。
 - 实现与独立执行检查/静态核验分开，原生双端一次只跑一票。缺能力/执行证据记blocked或unverifiable；静态/编译/启动不是功能、像素或正常难度验收。
-- 新依赖可能影响切片测试，修改被抽取的方法时检查相关消费者。`tools/sync_implementation.ps1`是现役增量审计入口，使用前核输入和输出，不重放已退役日志补通过。
+- 新依赖可能影响切片测试，修改被抽取的方法时检查相关消费者。定向回归从当前专题/Issue的实际命令选择，例如Goop请求活性 `tests/test_goop_tail_retry.ps1`、主动道具 `tests/test_active_item_authority.ps1`；先核参数和依赖，使用本轮独占输出。
+- `tools/sync_implementation.ps1`是旧编排：初始化依赖已退役的 `local/sync-audit-20261009-000500` 与 `dist`，且含已取消的身份哈希流程，不能用作新轮次入口。保留旧源码供历史消费者查阅，不补造旧输入、不续跑旧清理或改写既有BLOCKED结果。没有适用现役定向入口的范围继续记缺证，不以其它测试替代。
 - 83项旧审核及旧Goal只在 `tests/fixtures/legacy-goal-20261008/` 作兼容输入，不是当前待办或完成率。反射、弹幕、Boss等具体配方读所选Issue/专题记录，不在此保存旧断言数或固定源码数量。
 
 ## 收尾

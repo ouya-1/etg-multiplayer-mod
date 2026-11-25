@@ -295,7 +295,7 @@ public class PlayerStats
         if (Fixture.onRecalculate != null) Fixture.onRecalculate(player);
     }
 }
-public class StatModifier { public enum ModifyMethod { ADDITIVE } public PlayerStats.StatType statToBoost; public ModifyMethod modifyType; public float amount; }
+public class StatModifier { public enum ModifyMethod { ADDITIVE } public PlayerStats.StatType statToBoost; public ModifyMethod modifyType; public float amount; public bool isMeatBunBuff; }
 public class Consumables { public int KeyBullets, Currency; }
 public partial class PlayerController : GameActor
 {

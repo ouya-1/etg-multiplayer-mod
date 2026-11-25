@@ -145,8 +145,9 @@ namespace EtgMultiplayer
                 WriteGunSoulRecovery(writer, journal.gunSoul);
                 WriteNpcShopRecovery(writer, journal.shop);
                 WriteNpcWinchesterGames(writer, journal.npcWinchesterGames);
-                if (journal.gunSoulWorldSequence.HasValue) writer.Write(journal.gunSoulWorldSequence.Value);
-                if (journal.crest != null) WriteCrestRecovery(writer, journal.crest);
+                writer.Write(journal.gunSoulWorldSequence ?? 0u);
+                WriteCrestRecovery(writer, journal.crest);
+                writer.Write(journal.vitals.equipText ?? "");
                 RequireRecovery(stream.Length <= MaxRecoveryBytes, "Client recovery journal is too large.");
                 return stream.ToArray();
             }
@@ -185,6 +186,7 @@ namespace EtgMultiplayer
                     byte[] vitals = reader.ReadBytes(VitalsRecordSize);
                     RequireRecovery(vitals.Length == VitalsRecordSize, "Truncated recovery life counters.");
                     journal.vitals = ReadVitalsRecord(vitals, 0);
+                    RequireRecovery(journal.vitals != null, "Invalid recovery life counters.");
                     int count = reader.ReadInt32();
                     RequireRecovery(count >= 0 && count <= 100000 && count <= (stream.Length - stream.Position) / 4,
                         "Invalid recovery grant count.");
@@ -215,6 +217,7 @@ namespace EtgMultiplayer
                     journal.npcWinchesterGames = ReadNpcWinchesterGames(reader, journal.inventory);
                     if (stream.Position < stream.Length) journal.gunSoulWorldSequence = reader.ReadUInt32();
                     journal.crest = ReadCrestRecovery(reader);
+                    journal.vitals.equipText = ReadRecoveryEquipmentText(reader, journal.inventory);
                     RequireRecovery(stream.Position == stream.Length, "Unexpected recovery journal suffix.");
                     ValidateClientJournal(journal);
                     return journal;
@@ -267,6 +270,7 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(Math.Max(1u, localVitals.sequence)), 0, record, 4, 4);
             journal.vitals = ReadVitalsRecord(record, 0);
             RequireRecovery(journal.vitals != null, "Native life counters are not ready to save.");
+            journal.vitals.equipText = localVitals.equipText;
             journal.vitals.health = player.healthHaver.GetCurrentHealth();
             journal.vitals.maximum = player.healthHaver.GetMaxHealth();
             journal.vitals.armor = player.healthHaver.Armor;

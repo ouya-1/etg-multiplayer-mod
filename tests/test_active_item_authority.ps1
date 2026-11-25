@@ -719,6 +719,9 @@ try {
                 # C14: one place reports a spent activation that applied nothing, and the authority's own
                 # execution entry point tells the caller whether any effect ran at all (`out bool applied`).
                 'ReportActiveItemUnknown')
+            'EtgMultiplayerActiveShield.cs' = @('ActiveItemRequestFlagsShieldEnded', 'ActiveItemShieldWindow',
+                'activeItemLocalShields', 'ApplyActiveItemShieldWindow', 'HandleActiveItemShieldEndRequest',
+                'HandleActiveItemShieldEndResult')
             'EtgMultiplayerFriendshipCookie.cs' = @('ActiveProfileRevive')
             'EtgMultiplayerTeleporterPrototype.cs' = @('TeleporterSynergy', 'TeleporterInCombat', 'TeleporterRoom',
                 'TeleporterNone', 'TeleporterEye', 'TeleporterNextFloor', 'TeleporterSewer', 'TeleporterCathedral',

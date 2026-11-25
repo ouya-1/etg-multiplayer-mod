@@ -33,6 +33,7 @@ namespace EtgMultiplayer
         public const byte FlagHidden = 2;
         public const byte FlagNoCollision = 4;
         public const byte FlagMask = FlagTransitioning | FlagHidden | FlagNoCollision;
+        public const byte FlagWizardCharmed = 8;
         public const byte FlagDisplacerOutline = 8;
         public const byte FlagDisplacerOverrideMaterial = 16;
         public const byte FlagDisplacerImage = 32;
@@ -47,8 +48,9 @@ namespace EtgMultiplayer
         public const byte AdapterTransform = 5;   // state 0..3 = None/InTrans/Transformed/OutTrans
         public const byte AdapterKeybullet = 6;   // state 0..3 = Idle/Fleeing/WaitingToDisappear/Disappearing
         public const byte AdapterDisplacer = 7;
+        public const byte AdapterWizardSpin = 8;
         public const byte AdapterMask = AdapterBloodbulon | AdapterTBulon | AdapterShelleton
-            | AdapterGripMaster | AdapterTransform | AdapterKeybullet | AdapterDisplacer;
+            | AdapterGripMaster | AdapterTransform | AdapterKeybullet | AdapterDisplacer | AdapterWizardSpin;
 
         public struct Record
         {
@@ -64,7 +66,8 @@ namespace EtgMultiplayer
         {
             return adapter == AdapterBloodbulon || adapter == AdapterTBulon
                 || adapter == AdapterShelleton || adapter == AdapterGripMaster
-                || adapter == AdapterTransform || adapter == AdapterKeybullet || adapter == AdapterDisplacer;
+                || adapter == AdapterTransform || adapter == AdapterKeybullet || adapter == AdapterDisplacer
+                || adapter == AdapterWizardSpin;
         }
 
         public static byte[] Build(byte revision, Record[] records, int start, int count)
@@ -155,6 +158,9 @@ namespace EtgMultiplayer
                     return state == 0 ? "Idle" : state == 1 ? "Fleeing"
                         : state == 2 ? "WaitingToDisappear" : state == 3 ? "Disappearing" : "?" + state;
                 case AdapterDisplacer: return "Fade(" + state + "/255)";
+                case AdapterWizardSpin:
+                    return state == 0 ? "None" : state == 1 ? "Spawn"
+                        : state == 2 ? "Prefire" : state == 3 ? "Fire" : "?" + state;
                 default:
                     return "none";
             }
@@ -171,6 +177,7 @@ namespace EtgMultiplayer
                 case AdapterTransform: return "transform";
                 case AdapterKeybullet: return "keybullet";
                 case AdapterDisplacer: return "displacer";
+                case AdapterWizardSpin: return "wizard-spin";
                 default: return "none";
             }
         }
@@ -187,6 +194,7 @@ namespace EtgMultiplayer
                 case AdapterTransform: return state <= 3;
                 case AdapterKeybullet: return state <= 3;
                 case AdapterDisplacer: return true;
+                case AdapterWizardSpin: return state <= 3;
                 default: return false;
             }
         }
@@ -195,7 +203,8 @@ namespace EtgMultiplayer
         {
             return AdapterKnown(adapter) && seq != 0 && (adapter == AdapterDisplacer
                 ? (flags & ~DisplacerFlagMask) == 0
-                : (flags & ~FlagMask) == 0 && shadowAlpha == 0);
+                : (flags & ~(adapter == AdapterWizardSpin ? FlagMask | FlagWizardCharmed : FlagMask)) == 0
+                    && shadowAlpha == 0);
         }
     }
 }

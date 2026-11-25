@@ -77,6 +77,7 @@ namespace EtgMultiplayer
 
         private sealed class MimicBeamView
         {
+            public ushort enemyId;
             public GameObject gameObject;
             public MeshFilter filter;
             public MeshRenderer renderer;
@@ -119,6 +120,7 @@ namespace EtgMultiplayer
         private readonly List<ulong> mimicBeamPendingRemoved = new List<ulong>();
         private readonly Dictionary<int, MimicBeamView> mimicBeamViews = new Dictionary<int, MimicBeamView>();
         private readonly List<int> mimicBeamExpired = new List<int>();
+        private readonly List<int> mimicBeamOwnerRemoved = new List<int>();
         private MimicBeamWire.Replay mimicBeamReplay = new MimicBeamWire.Replay();
         private MimicBeamTemplate mimicBeamTemplate;
         private MimicBeamTemplate beholsterBeamTemplate;
@@ -204,8 +206,15 @@ namespace EtgMultiplayer
             if (enemyStates.TryGetValue(id, out state)) floor = state.floor;
             if (floor != hostFloorCounter) return;
 
+            int beamId = id;
+            if (shooter != null && !hostMimicBeamShooters.TryGetValue(shooter, out beamId))
+            {
+                int slot = Array.IndexOf(actor.GetComponents<AIBeamShooter>(), shooter);
+                if (slot < 0 || slot > byte.MaxValue) return;
+                beamId = id | (slot << 16);
+            }
             HostMimicBeam host;
-            bool tracked = hostMimicBeams.TryGetValue(id, out host);
+            bool tracked = hostMimicBeams.TryGetValue(beamId, out host);
             bool alive = HasCapturedEnemyBeam(actor) && actor.CompanionOwner == null
                 && !actor.IsGone && (actor.healthHaver == null || !actor.healthHaver.IsDead)
                 && actor.gameObject != null && actor.gameObject.activeInHierarchy;
@@ -238,7 +247,7 @@ namespace EtgMultiplayer
                 host.visible = false;
                 host.hasSignature = false;
                 host.lastSentAt = Time.unscaledTime;
-                EmitCease(id, host);
+                EmitCease(beamId, host);
                 mimicBeamCeases++;
                 return;
             }
@@ -247,8 +256,8 @@ namespace EtgMultiplayer
             {
                 if (hostMimicBeams.Count >= MimicBeamWire.MaxTracked) return;
                 host = new HostMimicBeam { actor = actor, shooter = shooter, floor = floor };
-                hostMimicBeams[id] = host;
-                if (shooter != null) hostMimicBeamShooters[shooter] = id;
+                hostMimicBeams[beamId] = host;
+                if (shooter != null) hostMimicBeamShooters[shooter] = beamId;
             }
             host.actor = actor; host.shooter = shooter; host.floor = floor;
             host.lastSampleAt = Time.unscaledTime;
@@ -262,7 +271,7 @@ namespace EtgMultiplayer
                 && host.sigX == origin.x && host.sigY == origin.y
                 && host.sigZ == origin.z && Time.unscaledTime - host.lastSentAt < MimicBeamWire.SampleInterval)
                 return;
-            MimicBeamWire.Frame frame = BuildFrame(id, beam, filter, renderer, mesh);
+            MimicBeamWire.Frame frame = BuildFrame(beamId, beam, filter, renderer, mesh);
             host.observedVertices = mesh.vertexCount;
             if (frame == null)
             {
@@ -301,6 +310,7 @@ namespace EtgMultiplayer
 
             MimicBeamWire.Frame frame = new MimicBeamWire.Frame();
             frame.EnemyId = (ushort)id;
+            frame.EmitterSlot = (byte)(id >> 16);
             frame.Flags = MimicBeamWire.Visible;
             BasicBeamController basic = beam as BasicBeamController;
             if (basic != null && basic.State == BasicBeamController.BeamState.Firing && basic.HitsPlayers)
@@ -376,6 +386,7 @@ namespace EtgMultiplayer
         {
             MimicBeamWire.Frame frame = new MimicBeamWire.Frame();
             frame.EnemyId = (ushort)id;
+            frame.EmitterSlot = (byte)(id >> 16);
             frame.Flags = 0;
             frame.Sequence = NextMimicBeamSequence();
             host.sequence = frame.Sequence;
@@ -425,37 +436,38 @@ namespace EtgMultiplayer
                 out chunk, out chunks, out totalVertices, out totalIndices)) { mimicBeamRejected++; return; }
             if (!MimicBeamWire.ValidFragment(data, ProtocolRevision)) { mimicBeamRejected++; return; }
             if (IsEnemyTombstoned(enemyId)) { mimicBeamRejected++; return; }
+            int beamId = enemyId | (data[81] << 16);
             float now = Time.unscaledTime;
             if (float.IsNaN(now) || float.IsInfinity(now) || now < 0f)
             { mimicBeamRejected++; return; }
             mimicBeamPendingExpired.Clear();
             foreach (MimicBeamPending expired in mimicBeamPending.Values)
             {
-                if (expired.frame.EnemyId != enemyId) continue;
+                if (expired.frame.BeamId != beamId) continue;
                 if (now < expired.startedAt) { mimicBeamRejected++; return; }
                 if (unchecked((int)(sequence - expired.sequence)) == int.MinValue)
                 { mimicBeamRejected++; return; }
                 if (now - expired.startedAt > MimicBeamWire.PendingReassemblySeconds)
-                    mimicBeamPendingExpired.Add(MimicBeamPendingKey(enemyId, expired.sequence));
+                    mimicBeamPendingExpired.Add(MimicBeamPendingKey(beamId, expired.sequence));
             }
             foreach (ulong expiredKey in mimicBeamPendingExpired) ExpireMimicBeamPending(expiredKey);
-            if (!mimicBeamReplay.CanAcceptSequence(enemyId, sequence))
+            if (!mimicBeamReplay.CanAcceptSequence(beamId, sequence))
             { mimicBeamRejected++; return; }
 
             // Cease is already a complete frame and must not wait for geometry capacity.
             if ((data[5] & MimicBeamWire.Visible) == 0)
             {
-                if (mimicBeamPending.ContainsKey(MimicBeamPendingKey(enemyId, sequence)))
+                if (mimicBeamPending.ContainsKey(MimicBeamPendingKey(beamId, sequence)))
                 {
-                    mimicBeamReplay.RejectThrough(enemyId, sequence);
-                    PruneMimicBeamPending(enemyId, false);
+                    mimicBeamReplay.RejectThrough(beamId, sequence);
+                    PruneMimicBeamPending(beamId);
                     mimicBeamRejected++;
                     return;
                 }
                 AcceptMimicBeamFrame(MimicBeamWire.HeaderOnly(data), now);
                 return;
             }
-            ulong key = MimicBeamPendingKey(enemyId, sequence);
+            ulong key = MimicBeamPendingKey(beamId, sequence);
             MimicBeamPending pending;
             if (!mimicBeamPending.TryGetValue(key, out pending))
             {
@@ -463,10 +475,10 @@ namespace EtgMultiplayer
                 int ownerFrames = 0;
                 foreach (MimicBeamPending other in mimicBeamPending.Values)
                 {
-                    if (other.frame.EnemyId != enemyId) continue;
+                    if (other.frame.BeamId != beamId) continue;
                     ownerFrames++;
                 }
-                if (ownerFrames >= MimicBeamWire.MaxPendingFramesPerEnemy
+                if (ownerFrames >= MimicBeamWire.MaxPendingFramesPerEmitter
                     || mimicBeamPending.Count >= MimicBeamWire.MaxPendingFrames)
                 { mimicBeamRejected++; return; }
                 // Account for retained decoded arrays, not the first small wire fragment.
@@ -492,8 +504,8 @@ namespace EtgMultiplayer
             {
                 if (sequence == pending.sequence)
                 {
-                    mimicBeamReplay.RejectThrough(enemyId, sequence);
-                    PruneMimicBeamPending(enemyId, false);
+                    mimicBeamReplay.RejectThrough(beamId, sequence);
+                    PruneMimicBeamPending(beamId);
                 }
                 mimicBeamRejected++;
                 return;
@@ -511,8 +523,8 @@ namespace EtgMultiplayer
                 : MimicBeamWire.ReadInto(data, ProtocolRevision, pending.frame, out sv, out vc, out si, out ic);
             if (!matches)
             {
-                mimicBeamReplay.RejectThrough(enemyId, sequence);
-                PruneMimicBeamPending(enemyId, false); mimicBeamRejected++; return;
+                mimicBeamReplay.RejectThrough(beamId, sequence);
+                PruneMimicBeamPending(beamId); mimicBeamRejected++; return;
             }
             if (duplicate) { mimicBeamRejected++; return; }
             pending.received[chunk] = true;
@@ -528,13 +540,13 @@ namespace EtgMultiplayer
         {
             if (!mimicBeamReplay.Accept(complete, now, false))
             { mimicBeamRejected++; return; }
-            PruneMimicBeamPending(complete.EnemyId, false);
+            PruneMimicBeamPending(complete.BeamId);
             mimicBeamReceived++;
             if ((complete.Flags & MimicBeamWire.Visible) != 0) mimicBeamRxVisible++;
             else mimicBeamRxCease++;
         }
 
-        private static ulong MimicBeamPendingKey(ushort id, uint sequence)
+        private static ulong MimicBeamPendingKey(int id, uint sequence)
         {
             return ((ulong)id << 32) | sequence;
         }
@@ -543,24 +555,27 @@ namespace EtgMultiplayer
         {
             MimicBeamPending pending;
             if (!mimicBeamPending.TryGetValue(key, out pending)) return;
-            ushort id = pending.frame.EnemyId;
+            int id = pending.frame.BeamId;
             mimicBeamReplay.RejectThrough(id, pending.sequence);
             mimicBeamDropped++;
             DropMimicBeamFragment(key);
-            PruneMimicBeamPending(id, false);
+            PruneMimicBeamPending(id);
         }
 
         private void DropMimicBeamPending(ushort id)
         {
-            PruneMimicBeamPending(id, true);
+            mimicBeamPendingRemoved.Clear();
+            foreach (KeyValuePair<ulong, MimicBeamPending> pair in mimicBeamPending)
+                if (pair.Value.frame.EnemyId == id) mimicBeamPendingRemoved.Add(pair.Key);
+            foreach (ulong key in mimicBeamPendingRemoved) DropMimicBeamFragment(key);
         }
 
-        private void PruneMimicBeamPending(ushort id, bool all)
+        private void PruneMimicBeamPending(int id)
         {
             mimicBeamPendingRemoved.Clear();
             foreach (KeyValuePair<ulong, MimicBeamPending> pair in mimicBeamPending)
-                if (pair.Value.frame.EnemyId == id
-                    && (all || !mimicBeamReplay.CanAcceptSequence(id, pair.Value.sequence)))
+                if (pair.Value.frame.BeamId == id
+                    && !mimicBeamReplay.CanAcceptSequence(id, pair.Value.sequence))
                     mimicBeamPendingRemoved.Add(pair.Key);
             foreach (ulong key in mimicBeamPendingRemoved) DropMimicBeamFragment(key);
         }
@@ -658,9 +673,10 @@ namespace EtgMultiplayer
             return template;
         }
 
-        private MimicBeamTemplate GetActorBeamTemplate(AIActor actor)
+        private MimicBeamTemplate GetActorBeamTemplate(AIActor actor, byte emitterSlot)
         {
-            string key = actor != null && !string.IsNullOrEmpty(actor.EnemyGuid) ? actor.EnemyGuid : "";
+            string key = actor != null && !string.IsNullOrEmpty(actor.EnemyGuid)
+                ? actor.EnemyGuid + ":" + emitterSlot : "";
             MimicBeamTemplate cached;
             if (!string.IsNullOrEmpty(key) && genericBeamTemplates.TryGetValue(key, out cached) && cached.valid)
                 return cached;
@@ -668,10 +684,11 @@ namespace EtgMultiplayer
             if (actor != null)
             {
                 AIBeamShooter[] shooters = actor.GetComponents<AIBeamShooter>();
-                if (shooters != null)
-                    foreach (AIBeamShooter shooter in shooters)
+                if (emitterSlot < shooters.Length)
+                {
+                    AIBeamShooter shooter = shooters[emitterSlot];
+                    if (shooter != null)
                     {
-                        if (shooter == null) continue;
                         if (shooter.beamProjectile != null)
                         {
                             tk2dBaseSprite sprite = shooter.beamProjectile.GetComponent<tk2dBaseSprite>();
@@ -684,6 +701,7 @@ namespace EtgMultiplayer
                                 if (sprite != null) AddMimicBeamCollection(template, sprite.Collection);
                             }
                     }
+                }
             }
             if (template.collections.Count == 0) return GetMimicBeamTemplate();
             template.valid = template.collections.Count > 0;
@@ -737,14 +755,18 @@ namespace EtgMultiplayer
                             CaptureMimicBeam(pair.Key, actor, null, beholster.LaserBeam);
                         continue;
                     }
-                    AIBeamShooter shooter = actor != null ? actor.GetComponent<AIBeamShooter>() : null;
-                    if (shooter == null) continue;
-                    Component beam = MimicBeamBeam(shooter);
-                    CaptureMimicBeam(pair.Key, actor, shooter, beam);
+                    AIBeamShooter[] shooters = actor.GetComponents<AIBeamShooter>();
+                    for (int slot = 0; slot < shooters.Length; slot++)
+                    {
+                        if (actor.EnemyGuid == MetalGearRatBeamGuid && slot > 0) break;
+                        AIBeamShooter shooter = shooters[slot];
+                        Component beam = MimicBeamBeam(shooter);
+                        CaptureMimicBeam(pair.Key, actor, shooter, beam);
+                    }
                 }
                 mimicBeamExpired.Clear();
                 foreach (int id in hostMimicBeams.Keys)
-                    if (!enemyStates.ContainsKey(id)) mimicBeamExpired.Add(id);
+                    if (!enemyStates.ContainsKey(id & ushort.MaxValue)) mimicBeamExpired.Add(id & ushort.MaxValue);
                 foreach (int id in mimicBeamExpired) DropMimicBeam(id);
             }
             else
@@ -756,16 +778,17 @@ namespace EtgMultiplayer
                         mimicBeamPendingExpired.Add(pair.Key);
                 foreach (ulong key in mimicBeamPendingExpired) ExpireMimicBeamPending(key);
 
-                foreach (KeyValuePair<ushort, MimicBeamWire.Replay.Entry> pair in mimicBeamReplay.Entries)
+                foreach (KeyValuePair<int, MimicBeamWire.Replay.Entry> pair in mimicBeamReplay.Entries)
                 {
+                    int enemyId = pair.Key & ushort.MaxValue;
                     EnemyState state;
-                    bool present = enemyStates.TryGetValue(pair.Key, out state) && state.actor != null
+                    bool present = enemyStates.TryGetValue(enemyId, out state) && state.actor != null
                         && HasCapturedEnemyBeam(state.actor)
                         && state.floor == myFloor && state.actor.gameObject.activeInHierarchy
                         && state.actor.healthHaver != null && !state.actor.healthHaver.IsDead && !state.actor.IsGone;
                     MimicBeamWire.Replay.Entry entry = pair.Value;
                     if (MimicBeamWire.CanDraw(entry.Frame, entry.ReceivedAt, now, present,
-                        IsEnemyTombstoned(pair.Key), present && state.visible && !state.gunHidden))
+                        IsEnemyTombstoned(enemyId), present && state.visible && !state.gunHidden))
                         DrawMimicBeam(entry.Frame);
                     else HideMimicBeam(pair.Key);
                 }
@@ -798,22 +821,24 @@ namespace EtgMultiplayer
                 {
                     if (remaining-- == 0) break;
                     HostMimicBeam host = pair.Value;
-                    LogBoth("Mimic beam host id=" + pair.Key + " floor=" + host.floor
+                    LogBoth("Mimic beam host id=" + (pair.Key & ushort.MaxValue)
+                        + " slot=" + (pair.Key >> 16) + " floor=" + host.floor
                         + " seq=" + host.sequence + " status=" + host.captureStatus
                         + " vertices=" + host.observedVertices + " visible=" + host.visible);
                 }
                 return;
             }
-            foreach (KeyValuePair<ushort, MimicBeamWire.Replay.Entry> pair in mimicBeamReplay.Entries)
+            foreach (KeyValuePair<int, MimicBeamWire.Replay.Entry> pair in mimicBeamReplay.Entries)
             {
                 if (remaining-- == 0) break;
                 MimicBeamWire.Replay.Entry entry = pair.Value;
                 EnemyState state;
-                enemyStates.TryGetValue(pair.Key, out state);
+                enemyStates.TryGetValue(pair.Key & ushort.MaxValue, out state);
                 AIActor actor = state != null ? state.actor : null;
                 MimicBeamView view;
                 mimicBeamViews.TryGetValue(pair.Key, out view);
-                LogBoth("Mimic beam client id=" + pair.Key + " seq=" + entry.Sequence
+                LogBoth("Mimic beam client id=" + (pair.Key & ushort.MaxValue)
+                    + " slot=" + (pair.Key >> 16) + " seq=" + entry.Sequence
                     + " frameSeq=" + (entry.Frame == null ? 0u : entry.Frame.Sequence)
                     + " age=" + (now - entry.ReceivedAt)
                     + " flags=" + (entry.Frame == null ? 0 : entry.Frame.Flags)
@@ -824,7 +849,7 @@ namespace EtgMultiplayer
                     + " gone=" + (actor != null && actor.IsGone)
                     + " bodyVisible=" + (state != null && state.visible)
                     + " gunHidden=" + (state != null && state.gunHidden)
-                    + " tombstone=" + IsEnemyTombstoned(pair.Key)
+                    + " tombstone=" + IsEnemyTombstoned(pair.Key & ushort.MaxValue)
                     + " drawn=" + (view != null && view.renderer != null && view.renderer.enabled));
             }
         }
@@ -840,16 +865,16 @@ namespace EtgMultiplayer
                 : state.actor.EnemyGuid == BeholsterBeamGuid
                     ? GetBeholsterBeamTemplate()
                     : state.actor.EnemyGuid == MimicBeamGuid
-                        ? GetMimicBeamTemplate() : GetActorBeamTemplate(state.actor);
+                        ? GetMimicBeamTemplate() : GetActorBeamTemplate(state.actor, frame.EmitterSlot);
             tk2dSpriteCollectionData collection;
-            if (!template.valid) { MimicBeamResourceMiss(frame); HideMimicBeam(frame.EnemyId); return false; }
+            if (!template.valid) { MimicBeamResourceMiss(frame); HideMimicBeam(frame.BeamId); return false; }
             ResolveMimicBeamCollection(template, frame.Collection, out collection);
             if (collection == null || collection.spriteDefinitions == null
                 || frame.SpriteId >= collection.spriteDefinitions.Length
                 || collection.spriteDefinitions[frame.SpriteId] == null)
-            { MimicBeamResourceMiss(frame); HideMimicBeam(frame.EnemyId); return false; }
+            { MimicBeamResourceMiss(frame); HideMimicBeam(frame.BeamId); return false; }
 
-            int id = frame.EnemyId;
+            int id = frame.BeamId;
             MimicBeamView view;
             if (mimicBeamViews.TryGetValue(id, out view) && view.mesh == null) view = null;
             tk2dSpriteDefinition definition = collection.spriteDefinitions[frame.SpriteId];
@@ -913,6 +938,7 @@ namespace EtgMultiplayer
                 return null;
             }
             MimicBeamView view = new MimicBeamView {
+                enemyId = frame.EnemyId,
                 gameObject = go, filter = go.GetComponent<MeshFilter>(), renderer = go.GetComponent<MeshRenderer>(),
                 mesh = mesh, material = material,
                 authoredMaterial = collection.spriteDefinitions[frame.SpriteId].material != null
@@ -968,6 +994,7 @@ namespace EtgMultiplayer
         {
             if (++mimicBeamResourceMisses <= 8)
                 LogBoth("Mimic beam resource rejected id=" + frame.EnemyId
+                    + " slot=" + frame.EmitterSlot
                     + " collection=" + frame.Collection + " sprite=" + frame.SpriteId);
         }
 
@@ -996,18 +1023,27 @@ namespace EtgMultiplayer
 
         private void DropMimicBeam(int id)
         {
-            HostMimicBeam host;
-            if (hostMimicBeams.TryGetValue(id, out host))
+            mimicBeamOwnerRemoved.Clear();
+            foreach (int beamId in hostMimicBeams.Keys)
+                if ((beamId & ushort.MaxValue) == id) mimicBeamOwnerRemoved.Add(beamId);
+            foreach (int beamId in mimicBeamOwnerRemoved)
             {
-                if (host.shooter != null) hostMimicBeamShooters.Remove(host.shooter);
-                hostMimicBeams.Remove(id);
+                HostMimicBeam host = hostMimicBeams[beamId];
+                if (!ReferenceEquals(host.shooter, null)) hostMimicBeamShooters.Remove(host.shooter);
+                hostMimicBeams.Remove(beamId);
             }
             if (id >= 0 && id <= ushort.MaxValue)
             {
-                mimicBeamReplay.Remove((ushort)id);
+                mimicBeamOwnerRemoved.Clear();
+                foreach (KeyValuePair<int, MimicBeamWire.Replay.Entry> pair in mimicBeamReplay.Entries)
+                    if ((pair.Key & ushort.MaxValue) == id) mimicBeamOwnerRemoved.Add(pair.Key);
+                foreach (int beamId in mimicBeamOwnerRemoved) mimicBeamReplay.Remove(beamId);
                 DropMimicBeamPending((ushort)id);
             }
-            DestroyMimicBeamView(id);
+            mimicBeamOwnerRemoved.Clear();
+            foreach (int beamId in mimicBeamViews.Keys)
+                if ((beamId & ushort.MaxValue) == id) mimicBeamOwnerRemoved.Add(beamId);
+            foreach (int beamId in mimicBeamOwnerRemoved) DestroyMimicBeamView(beamId);
         }
 
         private void ClearMimicBeams()
@@ -1025,6 +1061,7 @@ namespace EtgMultiplayer
             beholsterBeamTemplate = null; metalGearRatBeamTemplate = null;
             genericBeamTemplates.Clear();
             mimicBeamExpired.Clear(); mimicBeamSequence = 0; mimicBeamSampleTimer = 0f;
+            mimicBeamOwnerRemoved.Clear();
             mimicBeamSent = 0; mimicBeamReceived = 0; mimicBeamRejected = 0; mimicBeamCreated = 0;
             mimicBeamResourceMisses = 0; mimicBeamAmbiguous = 0; mimicBeamBegins = 0; mimicBeamCeases = 0;
             mimicBeamPendingBytes = 0; mimicBeamDropped = 0; mimicBeamDiagAt = 0f;

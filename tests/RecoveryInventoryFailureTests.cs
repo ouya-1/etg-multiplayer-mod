@@ -116,6 +116,7 @@ public sealed class StatModifier
     public enum ModifyMethod { Additive }
     public PlayerStats.StatType statToBoost; public ModifyMethod modifyType;
     public float amount; public bool ignoredForSaveData;
+    public bool isMeatBunBuff;
 }
 public sealed class PlayerStats
 {

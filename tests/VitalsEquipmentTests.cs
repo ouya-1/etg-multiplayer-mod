@@ -33,12 +33,15 @@ namespace EtgMultiplayer
             public int deaths;
             public Vector2 hitboxOffset, hitboxSize = new Vector2(1f, 1f);
             public string equipText = "";
+            public uint equipmentRevision;
+            public bool equipmentComplete;
         }
         public class PlayerRunStats
         {
             public double damageTaken;
             public int deaths;
             public uint revision;
+            public uint equipmentRevision;
             public string cardItemsText = "";
             public readonly List<int> cardItems = new List<int>();
         }

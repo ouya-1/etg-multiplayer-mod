@@ -55,7 +55,7 @@ foreach ($spec in @(
     if ($matches.Count -eq 1) { $pieces.Add($matches[0].Value) }
 }
 foreach ($name in @('BloodbulonState', 'BloodbulonTransitioning', 'TBulonState', 'ShelletonState',
-    'GripMasterIsEnemy', 'TransformStateField', 'KeybulletState')) {
+    'GripMasterIsEnemy', 'TransformStateField', 'KeybulletState', 'WizardSpinState', 'WizardSpinCharmed')) {
     $matches = [regex]::Matches($form, '(?m)^        private static readonly FieldInfo ' + $name + ' = [^;]+;')
     if ($matches.Count -ne 1) { throw "FIELD_EXTRACTION_MISMATCH: $name" }
     $pieces.Add($matches[0].Value)
