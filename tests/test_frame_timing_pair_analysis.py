@@ -15,6 +15,26 @@ SPEC.loader.exec_module(ANALYSIS)
 
 
 class FrameTimingPairAnalysisTests(unittest.TestCase):
+    def test_single_window_gc_frequency_counts_all_collections_without_fabricating_events(self):
+        for collections in (0, 1, 2):
+            for role in ("A", "B"):
+                path = self.directory / role / "frame-times.tsv"
+                with path.open(encoding="utf-8", newline="") as stream:
+                    rows = list(csv.DictReader(stream, delimiter="\t"))
+                for row in rows:
+                    row["gc0"] = str(collections if int(row["frame"]) >= 222 else 0)
+                with path.open("w", encoding="utf-8", newline="") as stream:
+                    writer = csv.DictWriter(stream, fieldnames=ANALYSIS.FRAME_COLUMNS, delimiter="\t")
+                    writer.writeheader()
+                    writer.writerows(rows)
+            result = ANALYSIS.analyze(self.directory)
+            for role in result["roles"].values():
+                with self.subTest(collections=collections):
+                    self.assertEqual(role["gcDeltas"][0], collections)
+                    self.assertAlmostEqual(role["gc0EventsPerMinute"], collections * 60 / role["observedSeconds"])
+                    self.assertEqual(len(role["gcEvents"]), int(collections > 0))
+                    self.assertEqual(role["gc0IntervalsSeconds"], [])
+
     def test_challenge_restart_is_opt_in_after_recording_and_uses_native_host_entry(self):
         source = (ROOT / "tests/RealPlayFrameTimingPair.cs").read_text(encoding="utf-8")
         recording = source.split("private IEnumerator RunFrameTimingPair()", 1)[1].split("private int recoveryChallengeSceneCallbacks", 1)[0]

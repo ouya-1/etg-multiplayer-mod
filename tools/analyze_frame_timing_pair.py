@@ -225,7 +225,8 @@ def analyze(directory, frequency_windows=1):
             "longFrames": long_frames,
             "gcEvents": gc_events,
             "observedSeconds": sum(float(row["deltaMs"]) for row in selected) / 1000,
-            "gc0EventsPerMinute": len(gc_events) * 60000 / sum(float(row["deltaMs"]) for row in selected),
+            "gc0EventsPerMinute": (int(selected[-1]["gc0"]) - int(window[119]["gc0"])) * 60000
+                / sum(float(row["deltaMs"]) for row in selected),
             "gc0IntervalsSeconds": [following["seconds"] - previous["seconds"]
                 for previous, following in zip(gc_events, gc_events[1:])]}
         roles[role]["tickHeap"] = tick_heap_windows(source, selected, role)
@@ -252,8 +253,6 @@ def analyze(directory, frequency_windows=1):
                     "capacityMinBytes": min(int(row["heapSizeBytes"]) for row in block),
                     "capacityMaxBytes": max(int(row["heapSizeBytes"]) for row in block)})
             roles[role]["frequencyWindows"] = blocks
-            roles[role]["gc0EventsPerMinute"] = roles[role]["gcDeltas"][0] * 60000 / sum(
-                float(row["deltaMs"]) for row in selected)
         if scenario in ("Combat", "Boss"):
             with (source / "pair-combat-load.tsv").open(encoding="utf-8-sig", newline="") as stream:
                 table = csv.DictReader(stream, delimiter="\t")
