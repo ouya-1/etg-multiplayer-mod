@@ -96,7 +96,7 @@ $($fireBranch[0].ToFullString())
         [IO.File]::WriteAllText($baselinePolicyPath, ($baselinePolicy -join "`n"))
         $cases.baseline = @{ source = $baselinePath; policy = $baselinePolicyPath; failures = @(
             'owner-attribution', 'host-retry', 'client-retry', 'peer-gate', 'dedupe', 'ordered-events',
-            'policy', 'slot-reuse', 'clear-session', 'clear-slot', 'reset-barrier') }
+            'policy', 'slot-reuse', 'clear-session', 'clear-slot', 'reset-barrier', 'same-peer-binding-retire') }
         $mutations = [ordered]@{
             'dequeue-refusal' = @{ from = 'if (pending.targets.Count > 0) playerBurnBurstQueue.Enqueue(pending);';
                 to = '';
