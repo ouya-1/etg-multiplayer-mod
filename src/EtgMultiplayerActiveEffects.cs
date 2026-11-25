@@ -653,6 +653,11 @@ namespace EtgMultiplayer
             }
             // The initiator is always a consumer, even if the peer map has no live entry for it right now.
             answer.consumers.Add(slot);
+            if (slot == 0 && profile == ActiveProfileHeal)
+            {
+                answer.ownerAcked = true;
+                answer.acked.Add(slot);
+            }
             table[ordinal] = answer;
             // A definite rejection is terminal even after its confirmed answer is reclaimed.
             // Keep the rejection retired without treating unseen lower ordinals as executed.
@@ -1032,6 +1037,16 @@ namespace EtgMultiplayer
                 if (plugin.IsClient) plugin.SubmitActiveProfile(__instance, ActiveProfileRevive, user.CenterPosition);
                 else plugin.ExecuteCookieRevival(user.CenterPosition, 0);
                 return false;
+            }
+            if (plugin != null && plugin.sessionStarted && plugin.hosting && !plugin.IsClient
+                && user == GameManager.Instance.PrimaryPlayer
+                && plugin.IsManagedActiveProfile(__instance, ActiveProfileHeal))
+            {
+                Guid incarnation = plugin.EnsureLocalIncarnation();
+                plugin.EnsureActiveItemAnswerRoom(incarnation, plugin.ActiveItemAnswerTable(0, incarnation));
+                plugin.AnswerActiveItemUse(0, incarnation, __instance.PickupObjectId,
+                    ++plugin.activeItemUseOrdinal, ActiveProfileHeal, 0, user.CenterPosition,
+                    user.CenterPosition, ActiveItemResultExecuted, ActiveItemReasonNone);
             }
             PlayerController owner = plugin == null ? null : plugin.LocalOwnerForActiveItem(__instance);
             if (owner != null && owner == user && plugin.IsManagedActiveProfile(__instance, ActiveProfileHeal))
@@ -1654,12 +1669,17 @@ namespace EtgMultiplayer
         {
             int ownerSlot = packet[25];
             Peer owner;
-            if (!TryPeerBySlot(ownerSlot, out owner))
+            Guid incarnation;
+            if (ownerSlot == 0 && profile == ActiveProfileHeal)
+                incarnation = EnsureLocalIncarnation();
+            else if (TryPeerBySlot(ownerSlot, out owner))
+                incarnation = owner.incarnationId;
+            else
             {
                 activeItemAckRejected++;
                 return;
             }
-            Dictionary<uint, ActiveItemAnswer> table = ActiveItemAnswerTable(ownerSlot, owner.incarnationId);
+            Dictionary<uint, ActiveItemAnswer> table = ActiveItemAnswerTable(ownerSlot, incarnation);
             ActiveItemAnswer entry;
             if (!table.TryGetValue(ordinal, out entry) || entry.generation != activeItemAnswerGeneration)
             {
@@ -3309,7 +3329,7 @@ namespace EtgMultiplayer
                 // this is what lets an authority release a record whose confirmation never arrived.  The
                 // recorded receipt is only repeated when the replayed packet really describes it: a
                 // reused ordinal carrying another activation is never confirmed from an old receipt.
-                if (packet[25] > 0)
+                if (packet[25] > 0 || profile == ActiveProfileHeal)
                 {
                     byte[] replayedReceipt = ActiveItemAckLookup(packet[25], ordinal);
                     if (replayedReceipt != null)
@@ -3423,7 +3443,7 @@ namespace EtgMultiplayer
                 // A shared result this process has to apply is confirmed as well: the authority keeps the
                 // record until every consumer that still exists has confirmed, so a consumer whose first
                 // delivery was refused is recovered instead of the record being released too early.
-                if (packet[25] != (byte)mySlot && packet[25] > 0 && HasManualPeer
+                if (packet[25] != (byte)mySlot && (packet[25] > 0 || profile == ActiveProfileHeal) && HasManualPeer
                     && packet[5] == ActiveItemResultExecuted && ActiveProfileHasSharedHalf(profile)
                     && ActiveItemAckLookup(packet[25], ordinal) == null)
                 {
