@@ -126,6 +126,10 @@ namespace UnityEngine
     public static class Random { public static float value { get { return .9f; } } public static int Range(int min, int max) { return min; } }
     public struct Color { public static Color white; }
 }
+public static class BraveTime
+{
+    public static float ScaledTimeSinceStartup;
+}
 public static class AuthorityShuffle
 {
     public static List<T> Shuffle<T>(this List<T> values) { return values; }
@@ -653,6 +657,8 @@ namespace EtgMultiplayer
         {
             return (item is TeleporterPrototypeItem && profile == ActiveProfileEscape)
                 || (item is HealPlayerItem && profile == ActiveProfileHeal)
+                || (item is ActiveShieldItem && profile == ActiveProfileShield
+                    && ((ActiveShieldItem)item).MaxShieldTime > 0f)
                 // The strike's own half is pure presentation, and it is the one managed profile whose
                 // effect every receiving process shows locally (C13-A).
                 || (item is TargetedAttackPlayerItem && profile == ActiveProfileStrike)
@@ -1063,6 +1069,7 @@ namespace EtgMultiplayer
         public float TestEscapeAuthorityY { get { return activeItemEscapeAuthorityRoom.y; } }
         public float TestEscapeDestinationX { get { return activeItemEscapeAppliedRoom.x; } }
         public float TestEscapeDestinationY { get { return activeItemEscapeAppliedRoom.y; } }
+        public float TestShieldUntil(int slot) { return activeItemShieldUntil[slot].until; }
     }
 }
 
@@ -1118,6 +1125,7 @@ public static class ActiveItemAuthorityTest
         GameManager.Instance.PrimaryPlayer.healthHaver.Health = 0f;
         GameManager.Instance.PrimaryPlayer.healthHaver.IsAlive = true;
         UnityEngine.Time.unscaledTime = 10f;
+        BraveTime.ScaledTimeSinceStartup = 0f;
         EtgMultiplayer.EtgMultiplayerPlugin plugin = new EtgMultiplayer.EtgMultiplayerPlugin();
         plugin.TestConfigureClient(slot);
         plugin.TestClearTransports();
@@ -3213,6 +3221,32 @@ public static class ActiveItemAuthorityTest
             && rebound.TestPendingCount == 0 && host.TestConfirmed == 1);
     }
 
+    private static void ShieldAuthorityWindowUsesScaledClock()
+    {
+        EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
+        ActiveShieldItem shield = new ActiveShieldItem { PickupObjectId = 447 };
+        PickupObjectDatabase.Items[447] = shield;
+        EtgMultiplayer.EtgMultiplayerPlugin host = new EtgMultiplayer.EtgMultiplayerPlugin();
+        host.TestConfigureHost(2, "15900000-1111-1111-1111-111111111111");
+        host.TestCoopPosition(2, 10f, 10f);
+        Time.unscaledTime = 20f;
+        BraveTime.ScaledTimeSinceStartup = 100f;
+        client.TestQueuePendingViaRealSend(447, 1, 5, 10f, 10f);
+        byte[] request = client.TestLastRequestBytes;
+        Check("i1590-authority-shield-deadline-uses-scaled-not-wall-clock",
+            host.TestHostRequest(request) == 1 && host.TestExecutedCount == 1
+            && host.TestShieldUntil(2) == 105f);
+        Time.unscaledTime = 1000f;
+        Check("i1590-paused-shield-answer-replay-does-not-rebase-deadline",
+            host.TestHostRequest(request) == 1 && host.TestExecutedCount == 1
+            && host.TestShieldUntil(2) == 105f);
+        BraveTime.ScaledTimeSinceStartup = 102f;
+        client.TestQueuePendingViaRealSend(447, 2, 5, 10f, 10f);
+        Check("i1590-next-shield-use-starts-from-current-scaled-clock",
+            host.TestHostRequest(client.TestLastRequestBytes) == 1 && host.TestExecutedCount == 2
+            && host.TestShieldUntil(2) == 107f);
+    }
+
     public static int Main(string[] args)
     {
         try
@@ -3262,6 +3296,7 @@ public static class ActiveItemAuthorityTest
             ReclaimedRetiredBitsSurviveNearbyHoles();
             ExistingAnswerReplaysOutsideTheWindow();
             IdentityAndFloorResetRetirementState();
+            ShieldAuthorityWindowUsesScaledClock();
         }
         catch (Exception exception)
         {
