@@ -1,0 +1,141 @@
+using System;
+using System.Collections.Generic;
+
+namespace EtgMultiplayer
+{
+    // Host-to-client periodic room-scoped phase sync (0x7F) for PathingTrapController,
+    // MovingPlatform (PathMover-driven), and SpinningTrapController. Pure C#, no UnityEngine.
+    public static class MovingHazardWire
+    {
+        public const byte Message = 0x7F;
+        public const byte KindPathingTrap = 1;
+        public const byte KindMovingPlatform = 2;
+        public const byte KindSpinningTrap = 3;
+        public const byte FlagPaused = 1;
+        public const byte FlagDeltaNegative = 2;
+        public const int HeaderSize = 12;
+        public const int RecordSize = 24;
+        public const int MaxRecords = 32;
+        public const float SampleInterval = 0.20f;
+
+        public struct Record
+        {
+            public int Id;
+            public byte Kind;
+            public byte Flags;
+            public ushort CurrentIndex;
+            public float X;
+            public float Y;
+            public float Value;
+        }
+
+        private static bool Finite(float value, float limit)
+        {
+            return !float.IsNaN(value) && !float.IsInfinity(value) && Math.Abs(value) <= limit;
+        }
+
+        public static bool ValidRecord(Record record)
+        {
+            return record.Id > 0
+                && record.Kind >= KindPathingTrap && record.Kind <= KindSpinningTrap
+                && (record.Flags & ~3) == 0
+                && Finite(record.X, 8192f) && Finite(record.Y, 8192f)
+                && Finite(record.Value, 360000f);
+        }
+
+        public static byte[] Encode(uint sequence, byte revision, IList<Record> records)
+        {
+            if (sequence == 0 || records == null || records.Count == 0 || records.Count > MaxRecords) return null;
+            for (int i = 0; i < records.Count; i++)
+                if (!ValidRecord(records[i])) return null;
+
+            byte[] data = new byte[HeaderSize + records.Count * RecordSize];
+            WriteUInt32(data, 0, WireProtocol.Magic);
+            data[4] = Message;
+            data[5] = 0;
+            data[6] = (byte)records.Count;
+            data[7] = revision;
+            WriteUInt32(data, 8, sequence);
+
+            for (int i = 0; i < records.Count; i++)
+            {
+                Record rec = records[i];
+                int at = HeaderSize + i * RecordSize;
+                WriteInt32(data, at, rec.Id);
+                data[at + 4] = rec.Kind;
+                data[at + 5] = rec.Flags;
+                WriteUInt16(data, at + 6, rec.CurrentIndex);
+                WriteSingle(data, at + 8, rec.X);
+                WriteSingle(data, at + 12, rec.Y);
+                WriteSingle(data, at + 16, rec.Value);
+                WriteUInt32(data, at + 20, 0u);
+            }
+            return data;
+        }
+
+        public static bool Valid(byte[] data, byte revision)
+        {
+            uint seq;
+            Record[] records;
+            return TryRead(data, revision, out seq, out records);
+        }
+
+        public static bool TryRead(byte[] data, byte revision, out uint sequence, out Record[] records)
+        {
+            sequence = 0;
+            records = null;
+            if (data == null || data.Length < HeaderSize + RecordSize) return false;
+            if (BitConverter.ToUInt32(data, 0) != WireProtocol.Magic) return false;
+            if (data[4] != Message || data[5] != 0 || data[7] != revision) return false;
+            int count = data[6];
+            if (count <= 0 || count > MaxRecords) return false;
+            if (data.Length != HeaderSize + count * RecordSize) return false;
+            sequence = BitConverter.ToUInt32(data, 8);
+            if (sequence == 0) return false;
+
+            Record[] parsed = new Record[count];
+            for (int i = 0; i < count; i++)
+            {
+                int at = HeaderSize + i * RecordSize;
+                if (BitConverter.ToUInt32(data, at + 20) != 0u) return false;
+                Record rec = new Record {
+                    Id = BitConverter.ToInt32(data, at),
+                    Kind = data[at + 4],
+                    Flags = data[at + 5],
+                    CurrentIndex = BitConverter.ToUInt16(data, at + 6),
+                    X = BitConverter.ToSingle(data, at + 8),
+                    Y = BitConverter.ToSingle(data, at + 12),
+                    Value = BitConverter.ToSingle(data, at + 16),
+                };
+                if (!ValidRecord(rec)) return false;
+                parsed[i] = rec;
+            }
+            records = parsed;
+            return true;
+        }
+
+        private static void WriteUInt16(byte[] data, int offset, ushort value)
+        {
+            data[offset] = (byte)value;
+            data[offset + 1] = (byte)(value >> 8);
+        }
+
+        private static void WriteInt32(byte[] data, int offset, int value)
+        {
+            WriteUInt32(data, offset, unchecked((uint)value));
+        }
+
+        private static void WriteUInt32(byte[] data, int offset, uint value)
+        {
+            data[offset] = (byte)value;
+            data[offset + 1] = (byte)(value >> 8);
+            data[offset + 2] = (byte)(value >> 16);
+            data[offset + 3] = (byte)(value >> 24);
+        }
+
+        private static void WriteSingle(byte[] data, int offset, float value)
+        {
+            Array.Copy(BitConverter.GetBytes(value), 0, data, offset, 4);
+        }
+    }
+}

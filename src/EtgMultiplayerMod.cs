@@ -121,7 +121,8 @@ namespace EtgMultiplayer
         // 0.352.0 = **未部署**：#1535 同步美杜莎客机石眼石化判定与枪龙黑房探照灯；wire byte仍255。
         // 0.353.0 = **未部署**：#1537 补齐多眼/宝箱怪/机械鼠/机器人过去光束客机伤害与机器人过去360度毒光束同步；wire byte仍255。
         // 0.354.0 = **未部署**：#1541 修复陆战队员次元毒雾隐形、枪龙/阿古尼姆/大祭司客机边界与火炬碰撞及枪龙二阶段空响弹限幅；wire byte仍255。
-        public const string PluginVersion = "0.354.0";
+        // 0.355.0 = **未部署**：#1545 新增非Boss移动机关（轨道电锯/移动平台/旋转火棒）0x7F相位同步；wire byte仍255。
+        public const string PluginVersion = "0.355.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -2163,6 +2164,7 @@ namespace EtgMultiplayer
             TickNetworkAdrenaline(dt);
             TickRoomChallengePlaceables();
             TickForgeHammers();
+            TickMovingHazards(dt);
             TickGripMasterBanish();
             TickBelloReactions();
             TickBelloPresentation();
@@ -5602,6 +5604,7 @@ namespace EtgMultiplayer
             ClearDoorLordScene();
             ClearNetworkRooms();
             ClearEnvironmentState();
+            ClearMovingHazards();
             ClearMineCartState();
             ClearSpectreState();
             ClearPlayerNames();
@@ -7387,6 +7390,7 @@ namespace EtgMultiplayer
             // #643：玩家围巾的持续网格（主机 → 全体；客机按槽位重建自己那份表现）。
             else if (type == ScarfMeshWire.Message) { if (IsClient) HandleScarfMesh(data); }
             else if (type == MsgPlayerArmorDrop) { if (IsClient) HandlePlayerArmorDrop(data); }
+            else if (type == MovingHazardWire.Message) { if (IsClient) HandleMovingHazards(data); }
             // #220：主机对客机上行帧的接收 ACK（客机只用于停止自己的重发窗口）。
             else if (type == AuthoredAudioDeliveryWire.AckMessage) { if (IsClient) HandleAuthoredAudioUplinkAck(data); }
             else if (type == TreadnaughtPresentationWire.Message) { if (IsClient) HandleTreadnaughtPresentation(data); }
@@ -7774,6 +7778,8 @@ namespace EtgMultiplayer
                     return PlayerBurnBurstWire.Validate(data, ProtocolRevision);
                 case PlayerItemPoofWire.Message:
                     return PlayerItemPoofWire.Validate(data, ProtocolRevision);
+                case MovingHazardWire.Message:
+                    return MovingHazardWire.Valid(data, ProtocolRevision);
                 case PlayerDustWire.Message:
                     return PlayerDustWire.Valid(data, ProtocolRevision);
                 case KickableKickAudioWire.Message:

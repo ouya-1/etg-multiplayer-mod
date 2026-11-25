@@ -43,6 +43,9 @@ $specialText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerSpecialBoss
 $mimicBeamText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerMimicBeam.cs'))
 $mimicWireText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerMimicBeamWire.cs'))
 $envText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerEnvironment.cs'))
+$policyText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerTransportPolicy.cs'))
+$worldText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerWorld.cs'))
+$hazardText = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerMovingHazards.cs'))
 
 # Source-level hook & protocol contract checks
 $checks = 0
@@ -59,7 +62,7 @@ Assert-Source $bossesText.Contains('BossPacketFlagHostSpotlight = 8') 'Bosses de
 Assert-Source $bossesText.Contains('TickClientDragunSpotlight') 'Bosses ticks client DraGun spotlight'
 Assert-Source $assemblyText.Contains('ClientDraGunRoomUpdatePrefix') 'BossAssembly hooks DraGunRoomPlaceable.Update'
 Assert-Source $replicaText.Contains('HostDragunPitTilesPostfix') 'ReplicaLifecycle hooks DraGunController.BlockPitTiles postfix'
-Assert-Source ($protocolText -match 'CompatibilityRevision = 354;') 'CompatibilityRevision == 354'
+Assert-Source ($protocolText -match 'CompatibilityRevision = 355;') 'CompatibilityRevision == 355'
 Assert-Source $pastText.Contains('if (type != typeof(PilotPastController))') 'PastScene keeps PilotPastController.Update unblocked on client'
 Assert-Source $pastText.Contains('StampRogueBeamDamageFlag') 'PastScene stamps rogue beam firing state on host'
 Assert-Source $visualText.Contains('RogueBeamDamaging') 'PastSceneVisual exposes RogueBeamDamaging'
@@ -90,6 +93,10 @@ Assert-Source $envText.Contains('CrushDoorTriggerPrefix') 'Environment hooks For
 Assert-Source $envText.Contains('CrushDoorImpactPrefix') 'Environment gates ForgeCrushDoorController.HandleAnimationEvent on client'
 Assert-Source $modText.Contains('TickClientGunjurerBulletAbsorb') 'Mod ticks client Gunjurer bullet absorb parity'
 Assert-Source $specialText.Contains('IsWithinGunjurerCatchRadius') 'SpecialBosses implements IsWithinGunjurerCatchRadius'
+Assert-Source $policyText.Contains('Row(0x7F,') 'TransportPolicy registers 0x7F MsgMovingHazard'
+Assert-Source $worldText.Contains('MovingHazardWire.Message') 'World allows 0x7F MovingHazardWire.Message'
+Assert-Source $modText.Contains('HandleMovingHazards') 'Mod dispatches 0x7F MovingHazardWire.Message'
+Assert-Source $hazardText.Contains('ComputeMovingHazardCorrection') 'MovingHazards implements ComputeMovingHazardCorrection'
 
 $pastMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerPastScene.cs') @(
     'PastSceneBulletRoomBClearedPostfix', 'PastSceneBulletGunonPitfallPrefix',
@@ -106,6 +113,7 @@ $pilotMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerPilotPast.cs') @(
     'Cross2D', 'PointInTriangle2D', 'PointInConvexQuad2D', 'SegmentsIntersect2D', 'ComputeShipRotatePointZ'
 )
 $specialMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerSpecialBosses.cs') @('ShouldMeduziStoneWaveHit', 'ShouldDemonWallCrushHit', 'IsBossArenaMoveBlocked', 'IsWithinGunjurerCatchRadius')
+$hazardMethods = Extract-Methods (Join-Path $src 'EtgMultiplayerMovingHazards.cs') @('ComputeMovingHazardCorrection', 'ShouldCorrectSpinningTrapAngle')
 
 $extractedPath = Join-Path $run 'ExtractedMethods.cs'
 $extractedBody = @"
@@ -126,6 +134,7 @@ $replicaMethods
 $assemblyMethods
 $pilotMethods
 $specialMethods
+$hazardMethods
         private static void ClearClientPilotPastPlay() { }
         private static void StampRogueBeamDamageFlag(UnityEngine.Renderer r, string id, PastSceneWire.Frame f) { }
     }
@@ -144,6 +153,7 @@ try {
         (Join-Path $src 'EtgMultiplayerReliableStream.cs') `
         (Join-Path $src 'EtgMultiplayerPastSceneWire.cs') `
         (Join-Path $src 'EtgMultiplayerMimicBeamWire.cs') `
+        (Join-Path $src 'EtgMultiplayerMovingHazardWire.cs') `
         $extractedPath `
         (Join-Path $PSScriptRoot 'BossCombatCameraAndPastTests.cs')
     if ($LASTEXITCODE -ne 0) { throw "Compilation failed: $run" }

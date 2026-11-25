@@ -411,8 +411,55 @@ namespace EtgMultiplayer
             TestDemonWallCrushOverlap();
             TestBossArenaMoveBlocked();
             TestGunjurerCatchRadius();
+            TestMovingHazardWireAndCorrection();
             Console.WriteLine("BOSS_CAMERA_AND_PAST checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
+        }
+
+        private static void TestMovingHazardWireAndCorrection()
+        {
+            byte rev = WireProtocol.Revision;
+            MovingHazardWire.Record[] input = new[] {
+                new MovingHazardWire.Record { Id = 101, Kind = MovingHazardWire.KindPathingTrap,
+                    Flags = MovingHazardWire.FlagDeltaNegative, CurrentIndex = 2, X = 12.5f, Y = 8.25f, Value = 4f },
+                new MovingHazardWire.Record { Id = 202, Kind = MovingHazardWire.KindMovingPlatform,
+                    Flags = MovingHazardWire.FlagPaused, CurrentIndex = 1, X = 30f, Y = 14f, Value = 3f },
+                new MovingHazardWire.Record { Id = 303, Kind = MovingHazardWire.KindSpinningTrap,
+                    Flags = 0, CurrentIndex = 0, X = 22f, Y = 18f, Value = 195.5f },
+            };
+            byte[] encoded = MovingHazardWire.Encode(77u, rev, input);
+            Check(encoded != null && encoded.Length == MovingHazardWire.HeaderSize + 3 * MovingHazardWire.RecordSize,
+                "MovingHazardWire encodes bounded packet size");
+            Check(MovingHazardWire.Valid(encoded, rev), "MovingHazardWire validates valid packet");
+            uint seq; MovingHazardWire.Record[] decoded;
+            Check(MovingHazardWire.TryRead(encoded, rev, out seq, out decoded)
+                && seq == 77u && decoded != null && decoded.Length == 3
+                && decoded[0].Id == 101 && decoded[1].Kind == MovingHazardWire.KindMovingPlatform
+                && (decoded[1].Flags & MovingHazardWire.FlagPaused) != 0
+                && Math.Abs(decoded[2].Value - 195.5f) < 0.01f,
+                "MovingHazardWire round-trip preserves all fields");
+
+            byte[] badKind = (byte[])encoded.Clone(); badKind[MovingHazardWire.HeaderSize + 4] = 9;
+            Check(!MovingHazardWire.Valid(badKind, rev), "MovingHazardWire rejects unknown kind");
+            byte[] badFlags = (byte[])encoded.Clone(); badFlags[MovingHazardWire.HeaderSize + 5] = 4;
+            Check(!MovingHazardWire.Valid(badFlags, rev), "MovingHazardWire rejects unknown flags");
+            byte[] badCount = (byte[])encoded.Clone(); badCount[6] = 0;
+            Check(!MovingHazardWire.Valid(badCount, rev), "MovingHazardWire rejects zero count");
+
+            float ox, oy;
+            Check(ComputeMovingHazardCorrection(10f, 10f, 10.2f, 10.1f, 2, 2, out ox, out oy) == 0,
+                "MovingHazard ignores sub-threshold drift <= 0.35");
+            Check(ComputeMovingHazardCorrection(10f, 10f, 11f, 10f, 2, 2, out ox, out oy) == 1
+                && Math.Abs(ox - 10.5f) < 0.001f,
+                "MovingHazard blends medium drift (0.35..2.5]");
+            Check(ComputeMovingHazardCorrection(10f, 10f, 14f, 10f, 2, 2, out ox, out oy) == 2
+                && Math.Abs(ox - 14f) < 0.001f,
+                "MovingHazard snaps large drift > 2.5");
+            Check(ComputeMovingHazardCorrection(10f, 10f, 10.1f, 10f, 1, 2, out ox, out oy) == 2,
+                "MovingHazard snaps on node index mismatch");
+
+            Check(!ShouldCorrectSpinningTrapAngle(359f, 2f), "SpinningTrap wraparound 359->2 deg stays within 5 deg");
+            Check(ShouldCorrectSpinningTrapAngle(10f, 25f), "SpinningTrap corrects 15 deg drift");
         }
 
         private static void TestGunjurerCatchRadius()
