@@ -43,6 +43,9 @@ $members = [ordered]@{
         'GoopNativeCellState', 'GoopReplayCellAdd', 'GoopReplayCellRemove', 'GoopReplayCellIgnite',
         'GoopReplayCellForceClear')
 }
+if (Test-Path -LiteralPath (Join-Path $SourceRoot 'EtgMultiplayerGoopCausality.cs')) {
+    $members['EtgMultiplayerGoopCausality.cs'] = @('goopApplyingOpId', 'goopApplyingCreation')
+}
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/')
 if (!$OutputRoot) {
     $outputPrefix = if ($Mode -eq 'interleaved') { 'goop-interleaved-860-' } else { 'goop-remove-848-' }
@@ -70,6 +73,7 @@ $status = 'blocked'; $reason = ''; $cleanup = 'not-started'
 $baseline = $null; $checks = $null; $failures = $null
 $startedUtc = [DateTime]::UtcNow.ToString('o')
 Write-Output ("GOOP_REMOVE_OUTPUT " + $OutputRoot)
+Write-Output 'Native boundary model has no causal Harmony hooks; interleaved mode cannot qualify the causal fix. Use r8-transport-goop-remove-lifetime.ps1 -NativeGeometry for that scope.'
 
 function Invoke-Child([string]$Name, [string]$Image, [string[]]$Arguments) {
     $info = [Diagnostics.ProcessStartInfo]::new()

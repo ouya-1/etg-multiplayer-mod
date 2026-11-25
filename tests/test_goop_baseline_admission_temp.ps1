@@ -171,6 +171,14 @@ try {
         # Required dependency maintenance only. All method/constant text comes from
         # the same actual Goop source; no product decision is rewritten or modeled.
         $extra = [Collections.Generic.List[string]]::new()
+        if ($mode -eq 'current' -and (Test-Path -LiteralPath (Join-Path $SourceRoot 'src/EtgMultiplayerGoopCausality.cs'))) {
+            $causality = [IO.File]::ReadAllText((Join-Path $SourceRoot 'src/EtgMultiplayerGoopCausality.cs'))
+            $extra.Add((Get-Member $causality 'private struct GoopCellCreation'))
+            foreach ($name in @('goopCellCreations', 'goopApplyingOpId', 'goopApplyingCreation')) {
+                $extra.Add((Get-One $name $causality ('(?m)^        private (?:(?:const|readonly|static)\s+)*[\w.]+(?:<[^;\r\n=]+>)?(?:\[\])?\s+' +
+                    [regex]::Escape($name) + '(?=\s*(?:=|;))[^;]*;')))
+            }
+        }
         foreach ($signature in @('private void GoopRepairSettled()',
             'private void MarkGoopOpApplied(ulong opId)',
             'private void NoteGoopUnresolved(ulong opId, bool stamped)',
