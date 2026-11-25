@@ -441,10 +441,6 @@ namespace EtgMultiplayer
             if (player.poseGate.Watermark.Resets > 0UL
                 && player.poseGate.Watermark.Incarnation.Equals(originKey)
                 && player.poseGate.Watermark.Session.Equals(session)) return;
-            ClearCompanionPetSlot(player.assignedSlot);
-            ClearPlayerBurnBurstSlot(player.assignedSlot);
-            ClearPlayerCosmicSlot(player.assignedSlot);
-            ClearPlayerBattleStandardSlot(player.assignedSlot);
             player.poseGate.Watermark.Reset(player.poseGate.Watermark.Resets > 0UL ? "rebind" : "bind",
                 originKey, session);
             player.hasLifeOrbReleasePose = false;
