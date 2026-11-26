@@ -272,6 +272,7 @@ namespace EtgMultiplayer
         private static FieldInfo activeSummonLifespanOwnerField;
         private static bool activeSummonLifespanOwnerFieldSearched;
         [ThreadStatic] private static int clientReplicaHasActiveEnemiesDepth;
+        [ThreadStatic] private static int clientDirectStunForwardDepth;
 
         [ThreadStatic] private static int clientBeamTransmogItemId;
         private static GameActorCharmEffect cachedStandardCharmEffect;
@@ -448,6 +449,8 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, float> clientHammerLastFlushAt = new Dictionary<int, float>();
         private float clientHammerGoopLastSentAt = -999f;
         private int clientBloodthirstFloor = int.MinValue;
+        private int clientDirectStunFloor = int.MinValue;
+        private readonly Dictionary<int, float> clientDirectStunLastSentAt = new Dictionary<int, float>();
         private readonly Dictionary<int, float> clientBloodthirstPendingDamage = new Dictionary<int, float>();
         private readonly Dictionary<int, float> clientBloodthirstLastFlushAt = new Dictionary<int, float>();
         private readonly Dictionary<int, float> clientBloodthirstHitAt = new Dictionary<int, float>();
@@ -1846,6 +1849,56 @@ namespace EtgMultiplayer
                 harmony.Patch(talkingGunUpdate,
                     prefix: new HarmonyMethod(hooks, "ClientTalkingGunHasEnemiesPrefix"),
                     finalizer: new HarmonyMethod(hooks, "ClientHasActiveEnemiesScopeFinalizer"));
+            }
+            MethodInfo behaviorStun = AccessTools.Method(
+                typeof(BehaviorSpeculator), "Stun", new Type[] { typeof(float), typeof(bool) });
+            if (behaviorStun != null)
+            {
+                HarmonyMethod directStunPrefix = new HarmonyMethod(hooks, "ClientDirectStunForwardPrefix");
+                directStunPrefix.priority = Priority.First;
+                harmony.Patch(behaviorStun, prefix: directStunPrefix);
+            }
+            MethodInfo behaviorUpdateStun = AccessTools.Method(
+                typeof(BehaviorSpeculator), "UpdateStun", new Type[] { typeof(float) });
+            if (behaviorUpdateStun != null)
+            {
+                HarmonyMethod directUpdateStunPrefix = new HarmonyMethod(hooks, "ClientDirectStunForwardPrefix");
+                directUpdateStunPrefix.priority = Priority.First;
+                harmony.Patch(behaviorUpdateStun, prefix: directUpdateStunPrefix);
+            }
+            MethodInfo instantAllProcessEnemy = AccessTools.Method(
+                typeof(InstantlyDamageAllProjectile),
+                "ProcessEnemy",
+                new Type[] { typeof(AIActor), typeof(float) });
+            if (instantAllProcessEnemy != null)
+            {
+                harmony.Patch(instantAllProcessEnemy,
+                    prefix: new HarmonyMethod(hooks, "ClientInstantAllStunPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientDirectStunScopeFinalizer"));
+            }
+            MethodInfo cerebralBoreHandleBoring = AccessTools.Method(
+                typeof(CerebralBoreProjectile), "HandleBoring", Type.EmptyTypes);
+            if (cerebralBoreHandleBoring != null)
+            {
+                harmony.Patch(cerebralBoreHandleBoring,
+                    prefix: new HarmonyMethod(hooks, "ClientCerebralBoreStunPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientDirectStunScopeFinalizer"));
+            }
+            MethodInfo stunBehaviorUpdate = AccessTools.Method(
+                typeof(StunEnemiesBehavior), "Update", Type.EmptyTypes);
+            if (stunBehaviorUpdate != null)
+            {
+                harmony.Patch(stunBehaviorUpdate,
+                    prefix: new HarmonyMethod(hooks, "ClientStunCompanionBehaviorPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientDirectStunScopeFinalizer"));
+            }
+            MethodInfo stunBehaviorContinuous = AccessTools.Method(
+                typeof(StunEnemiesBehavior), "ContinuousUpdate", Type.EmptyTypes);
+            if (stunBehaviorContinuous != null)
+            {
+                harmony.Patch(stunBehaviorContinuous,
+                    prefix: new HarmonyMethod(hooks, "ClientStunCompanionBehaviorPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientDirectStunScopeFinalizer"));
             }
         }
 
@@ -9977,7 +10030,14 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            state.actor.behaviorSpeculator.Stun(duration);
+            if (state.actor.behaviorSpeculator.IsStunned)
+            {
+                state.actor.behaviorSpeculator.UpdateStun(duration);
+            }
+            else
+            {
+                state.actor.behaviorSpeculator.Stun(duration);
+            }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             return false;
         }
@@ -12633,6 +12693,104 @@ namespace EtgMultiplayer
                 plugin.IsClient, plugin.sessionStarted, primary != null && owner == primary))
             {
                 clientReplicaHasActiveEnemiesDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientDirectStunScopeFinalizer(bool __state)
+        {
+            if (__state && clientDirectStunForwardDepth > 0)
+            {
+                clientDirectStunForwardDepth--;
+            }
+        }
+
+        private static void ClientDirectStunForwardPrefix(BehaviorSpeculator __instance, float __0)
+        {
+            if (clientDirectStunForwardDepth <= 0 || __instance == null) return;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            AIActor actor = __instance.aiActor;
+            if (actor == null || actor.healthHaver == null) return;
+            if (plugin.clientDirectStunFloor != plugin.myFloor)
+            {
+                plugin.clientDirectStunFloor = plugin.myFloor;
+                plugin.clientDirectStunLastSentAt.Clear();
+            }
+            int enemyId = 0;
+            EnemyState enemy;
+            if (plugin.TryFindEnemy(actor.healthHaver, out enemyId, out enemy) && enemy.floor != plugin.myFloor)
+            {
+                enemyId = 0;
+            }
+            float now = Time.unscaledTime;
+            float lastSentAt = -999f;
+            float prevSent;
+            if (enemyId > 0 && plugin.clientDirectStunLastSentAt.TryGetValue(enemyId, out prevSent))
+            {
+                lastSentAt = prevSent;
+            }
+            if (!MasteryHiddenFloorRules.ShouldSendClientScopedStunRequest(
+                plugin.IsClient,
+                plugin.sessionStarted,
+                clientDirectStunForwardDepth > 0,
+                enemyId,
+                actor.healthHaver.IsBoss,
+                __0,
+                now - lastSentAt,
+                0.35f))
+            {
+                return;
+            }
+            int packed = MasteryHiddenFloorRules.PackEnemyIdAndDurationTenths(enemyId, __0);
+            if (packed > 0)
+            {
+                plugin.clientDirectStunLastSentAt[enemyId] = now;
+                plugin.SendCustomEnvironmentTrapRequest(packed, actor.CenterPosition, BoomerangStunTrapAction);
+            }
+        }
+
+        private static void ClientInstantAllStunPrefix(InstantlyDamageAllProjectile __instance, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || !__instance.AppliesStun) return;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldScopeClientDirectStunForward(
+                plugin.IsClient, plugin.sessionStarted, primary != null && __instance.Owner == primary))
+            {
+                clientDirectStunForwardDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientCerebralBoreStunPrefix(CerebralBoreProjectile __instance, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null) return;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldScopeClientDirectStunForward(
+                plugin.IsClient, plugin.sessionStarted, primary != null && __instance.Owner == primary))
+            {
+                clientDirectStunForwardDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientStunCompanionBehaviorPrefix(StunEnemiesBehavior __instance, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || BehaviorBaseAiActorField == null) return;
+            AIActor actor = BehaviorBaseAiActorField.GetValue(__instance) as AIActor;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldScopeClientDirectStunForward(
+                plugin.IsClient,
+                plugin.sessionStarted,
+                primary != null && actor != null && actor.CompanionOwner == primary))
+            {
+                clientDirectStunForwardDepth++;
                 __state = true;
             }
         }

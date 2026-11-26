@@ -537,7 +537,14 @@ foreach ($needle in @(
     'ActiveSummonItem',
     'SpawnObjectPlayerItem',
     'CompanionFollowPlayerBehavior',
-    'TalkingGunModifier'
+    'TalkingGunModifier',
+    'ClientDirectStunForwardPrefix',
+    'ClientInstantAllStunPrefix',
+    'ClientCerebralBoreStunPrefix',
+    'ClientStunCompanionBehaviorPrefix',
+    'BehaviorSpeculator',
+    'CerebralBoreProjectile',
+    'StunEnemiesBehavior'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"
