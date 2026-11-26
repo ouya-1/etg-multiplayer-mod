@@ -322,6 +322,42 @@ public static class MasteryHiddenFloorRulesTests
             && !MasteryHiddenFloorRules.ShouldForwardTablePitFallPose(true, false, true, false)
             && !MasteryHiddenFloorRules.ShouldForwardTablePitFallPose(true, true, false, false)
             && !MasteryHiddenFloorRules.ShouldForwardTablePitFallPose(true, true, true, true));
+        Check("client_gungeon_egg_hatch_request_gate",
+            MasteryHiddenFloorRules.ShouldSendClientGungeonEggHatchRequest(true, true, false, false, false)
+            && !MasteryHiddenFloorRules.ShouldSendClientGungeonEggHatchRequest(false, true, false, false, false)
+            && !MasteryHiddenFloorRules.ShouldSendClientGungeonEggHatchRequest(true, false, false, false, false)
+            && !MasteryHiddenFloorRules.ShouldSendClientGungeonEggHatchRequest(true, true, true, false, false)
+            && !MasteryHiddenFloorRules.ShouldSendClientGungeonEggHatchRequest(true, true, false, true, false)
+            && !MasteryHiddenFloorRules.ShouldSendClientGungeonEggHatchRequest(true, true, false, false, true));
+        Check("client_gungeon_egg_trigger_classify",
+            MasteryHiddenFloorRules.ClassifyClientGungeonEggTrigger(true, true, false, true, false, false, true, false, 0xFC, 0xFB) == 0xFC
+            && MasteryHiddenFloorRules.ClassifyClientGungeonEggTrigger(true, true, false, true, false, false, true, true, 0xFC, 0xFB) == 0xFC
+            && MasteryHiddenFloorRules.ClassifyClientGungeonEggTrigger(true, true, false, true, false, false, false, true, 0xFC, 0xFB) == 0xFB
+            && MasteryHiddenFloorRules.ClassifyClientGungeonEggTrigger(true, true, false, true, false, false, false, false, 0xFC, 0xFB) == 0
+            && MasteryHiddenFloorRules.ClassifyClientGungeonEggTrigger(true, true, false, false, false, false, true, true, 0xFC, 0xFB) == 0
+            && MasteryHiddenFloorRules.ClassifyClientGungeonEggTrigger(true, true, false, true, true, false, true, true, 0xFC, 0xFB) == 0
+            && MasteryHiddenFloorRules.ClassifyClientGungeonEggTrigger(true, true, false, true, false, true, true, true, 0xFC, 0xFB) == 0
+            && MasteryHiddenFloorRules.ClassifyClientGungeonEggTrigger(false, true, false, true, false, false, true, true, 0xFC, 0xFB) == 0);
+        Check("host_gungeon_egg_trap_classify",
+            MasteryHiddenFloorRules.ClassifyHostGungeonEggTrapAction(true, true, 0xFC, 0xFC, 0xFB) == 1
+            && MasteryHiddenFloorRules.ClassifyHostGungeonEggTrapAction(true, true, 0xFB, 0xFC, 0xFB) == 2
+            && MasteryHiddenFloorRules.ClassifyHostGungeonEggTrapAction(true, true, 0xFD, 0xFC, 0xFB) == 0
+            && MasteryHiddenFloorRules.ClassifyHostGungeonEggTrapAction(false, true, 0xFC, 0xFC, 0xFB) == 0
+            && MasteryHiddenFloorRules.ClassifyHostGungeonEggTrapAction(true, false, 0xFB, 0xFC, 0xFB) == 0);
+        Check("additional_shared_boss_achievement",
+            MasteryHiddenFloorRules.IsAdditionalSharedBossAchievement(17, 17)
+            && !MasteryHiddenFloorRules.IsAdditionalSharedBossAchievement(18, 17));
+        Check("mimic_prefire_achievement_publish_gate",
+            MasteryHiddenFloorRules.ShouldPublishMimicPrefireAchievement(true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldPublishMimicPrefireAchievement(false, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldPublishMimicPrefireAchievement(true, false, true, true)
+            && !MasteryHiddenFloorRules.ShouldPublishMimicPrefireAchievement(true, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldPublishMimicPrefireAchievement(true, true, true, false));
+        Check("pedestal_mimic_unlock_flag_publish_gate",
+            MasteryHiddenFloorRules.ShouldPublishPedestalMimicUnlockFlag(true, true, true)
+            && !MasteryHiddenFloorRules.ShouldPublishPedestalMimicUnlockFlag(false, true, true)
+            && !MasteryHiddenFloorRules.ShouldPublishPedestalMimicUnlockFlag(true, false, true)
+            && !MasteryHiddenFloorRules.ShouldPublishPedestalMimicUnlockFlag(true, true, false));
 
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
