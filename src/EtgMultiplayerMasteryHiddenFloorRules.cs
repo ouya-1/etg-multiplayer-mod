@@ -2068,5 +2068,159 @@ namespace EtgMultiplayer
                 && encodedRadius >= 10
                 && encodedRadius <= 500;
         }
+
+        public static bool ShouldEmitLocalMicroBlank(
+            bool sessionActive,
+            bool replayingBlank,
+            bool isLocalPrimaryOwner,
+            bool hasPosition,
+            float blankRadius)
+        {
+            return sessionActive
+                && !replayingBlank
+                && isLocalPrimaryOwner
+                && hasPosition
+                && blankRadius > 0f;
+        }
+
+        public static bool ShouldSendClientHungryEatBulletRequest(
+            bool isClient,
+            bool sessionActive,
+            bool notSated,
+            bool isLocalPlayerProjectile,
+            bool isEnemyProjectile,
+            uint remoteProjectileId)
+        {
+            return isClient
+                && sessionActive
+                && notSated
+                && isLocalPlayerProjectile
+                && isEnemyProjectile
+                && remoteProjectileId > 0U
+                && remoteProjectileId <= (uint)int.MaxValue;
+        }
+
+        public static bool IsHungryEatBulletTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int projectileId)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction && projectileId > 0;
+        }
+
+        public static bool ShouldSendClientAuraOnReloadIgniteRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool ignitesEnemies,
+            bool hasHitEnemy,
+            int gunPickupId,
+            float elapsedSinceLastSend,
+            float throttleInterval)
+        {
+            return isClient
+                && sessionActive
+                && isLocalOwner
+                && ignitesEnemies
+                && hasHitEnemy
+                && gunPickupId > 0
+                && elapsedSinceLastSend >= throttleInterval;
+        }
+
+        public static bool IsAuraOnReloadIgniteTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte normalAction,
+            byte synergyAction,
+            int gunPickupId,
+            out bool useSynergyRadius)
+        {
+            useSynergyRadius = action == synergyAction;
+            return isAuthoritativeHost
+                && sessionActive
+                && (action == normalAction || action == synergyAction)
+                && gunPickupId > 0;
+        }
+
+        public static bool ShouldForwardClientSackKnightAttack(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalCompanionOwner,
+            bool hasValidTarget,
+            float damage)
+        {
+            return isClient && sessionActive && isLocalCompanionOwner && hasValidTarget && damage > 0f;
+        }
+
+        public static bool IsSackKnightPoisonTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int enemyId)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction && enemyId > 0;
+        }
+
+        public static bool ShouldForwardClientHammerOfDawnDamage(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool disposed,
+            float damage,
+            float radius)
+        {
+            return isClient && sessionActive && isLocalOwner && !disposed && damage > 0f && radius > 0f;
+        }
+
+        public static bool ShouldSendClientHammerOfDawnGoopRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool disposed,
+            bool hasFireGoop,
+            float radius,
+            float elapsedSinceLastSend,
+            float throttleInterval)
+        {
+            return isClient
+                && sessionActive
+                && isLocalOwner
+                && !disposed
+                && hasFireGoop
+                && radius > 0f
+                && elapsedSinceLastSend >= throttleInterval;
+        }
+
+        public static bool IsHammerOfDawnGoopTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int encodedRadius)
+        {
+            return isAuthoritativeHost
+                && sessionActive
+                && action == expectedAction
+                && encodedRadius >= 10
+                && encodedRadius <= 500;
+        }
+
+        public static bool ShouldForwardClientComplexTrailDamage(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            float spawnDistance,
+            float movedDistance)
+        {
+            return isClient
+                && sessionActive
+                && isLocalOwner
+                && spawnDistance > 0f
+                && movedDistance >= spawnDistance * 0.5f;
+        }
     }
 }
