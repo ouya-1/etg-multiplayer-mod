@@ -251,6 +251,20 @@ namespace EtgMultiplayer
             AccessTools.Field(typeof(ShootVolleyFromObjectSynergyProcessor), "m_player");
         private static readonly FieldInfo AmbientSynergyGunField =
             AccessTools.Field(typeof(AmbientProjectileSynergyProcessor), "m_gun");
+        private static readonly FieldInfo CompanionControllerOwnerField =
+            AccessTools.Field(typeof(CompanionController), "m_owner");
+        private static readonly FieldInfo MonsterBallContainsEnemyField =
+            AccessTools.Field(typeof(MonsterBallItem), "m_containsEnemy");
+        private static readonly FieldInfo MonsterBallStoredGuidField =
+            AccessTools.Field(typeof(MonsterBallItem), "m_storedEnemyGuid");
+        private static readonly MethodInfo MonsterBallHandleTossedMethod =
+            AccessTools.Method(typeof(MonsterBallItem), "HandleTossedBallGrounded", new Type[] { typeof(DebrisObject) });
+        private static readonly MethodInfo MonsterBallHandleActiveTossedMethod =
+            AccessTools.Method(typeof(MonsterBallItem), "HandleActiveTossedBallGrounded", new Type[] { typeof(DebrisObject) });
+        private static readonly PropertyInfo PlayerItemIsCurrentlyActiveProperty =
+            AccessTools.Property(typeof(PlayerItem), "IsCurrentlyActive");
+        private static readonly MethodInfo PlayerItemApplyCooldownMethod =
+            AccessTools.Method(typeof(PlayerItem), "ApplyCooldown", new Type[] { typeof(PlayerController) });
         [ThreadStatic] private static int clientReplicaHasActiveEnemiesDepth;
 
         [ThreadStatic] private static int clientBeamTransmogItemId;
@@ -282,6 +296,7 @@ namespace EtgMultiplayer
         private static FortuneFavorItem cachedFortuneFavorPrefab;
         private static GameActorFireEffect cachedCompanionIgniteFireEffect;
         private static GameActorHealthEffect cachedSackKnightPoisonEffect;
+        private static GameActorCharmEffect cachedMonsterBallCharmEffect;
         private static GoopDefinition cachedHammerFireGoop;
 
         private sealed class BossFlawlessRoomState
@@ -388,6 +403,8 @@ namespace EtgMultiplayer
         private const byte DejamEnemyTrapAction = 0xC0;
         private const byte KatanaChainExplosionTrapAction = 0xBF;
         private const byte ClientShootableProjectileHitTrapAction = 0xBE;
+        private const byte MonsterBallCaptureTrapAction = 0xBD;
+        private const byte MonsterBallReleaseTrapAction = 0xBC;
         private int remoteMimicPassiveTrackedFloor = int.MinValue;
         private bool remoteMimicRingHeldOnFloor;
         private bool remoteMimicToothHeldOnFloor;
@@ -1705,6 +1722,52 @@ namespace EtgMultiplayer
                 harmony.Patch(ambientSynergyUpdate,
                     prefix: new HarmonyMethod(hooks, "ClientAmbientSynergyTargetsPrefix"),
                     finalizer: new HarmonyMethod(hooks, "ClientAmbientSynergyTargetsFinalizer"));
+            }
+            MethodInfo companionPostProcess = AccessTools.Method(
+                typeof(CompanionController),
+                "HandleCompanionPostProcessProjectile",
+                new Type[] { typeof(Projectile) });
+            if (companionPostProcess != null)
+            {
+                harmony.Patch(companionPostProcess,
+                    postfix: new HarmonyMethod(hooks, "CompanionProjectileOwnerNamePostfix"));
+            }
+            if (basicBeamHandleFrame != null)
+            {
+                harmony.Patch(basicBeamHandleFrame,
+                    prefix: new HarmonyMethod(hooks, "CompanionBeamOwnerNamePrefix"));
+            }
+            Type[] companionBehaviorTargetTypes = new Type[]
+            {
+                typeof(CompanionRadialBurstBehavior),
+                typeof(CompanionShootsRadialBurstBehavior),
+                typeof(TargetEnemiesBehavior)
+            };
+            for (int i = 0; i < companionBehaviorTargetTypes.Length; i++)
+            {
+                MethodInfo behaviorUpdate = AccessTools.Method(
+                    companionBehaviorTargetTypes[i], "Update", Type.EmptyTypes);
+                if (behaviorUpdate != null)
+                {
+                    harmony.Patch(behaviorUpdate,
+                        prefix: new HarmonyMethod(hooks, "ClientCompanionBehaviorRoomTargetsPrefix"),
+                        finalizer: new HarmonyMethod(hooks, "ClientProjectileTargetsScopeFinalizer"));
+                }
+            }
+            if (MonsterBallHandleTossedMethod != null)
+            {
+                harmony.Patch(MonsterBallHandleTossedMethod,
+                    prefix: new HarmonyMethod(hooks, "ClientMonsterBallCapturePrefix"));
+            }
+            if (MonsterBallHandleActiveTossedMethod != null)
+            {
+                harmony.Patch(MonsterBallHandleActiveTossedMethod,
+                    prefix: new HarmonyMethod(hooks, "ClientMonsterBallReleasePrefix"));
+            }
+            if (applyTrap != null)
+            {
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyMonsterBallCaptureTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyMonsterBallReleaseTrapPrefix"));
             }
         }
 
@@ -12014,6 +12077,306 @@ namespace EtgMultiplayer
                 if (clientProjectileRoomTargetsDepth > 0) clientProjectileRoomTargetsDepth--;
                 if (clientReplicaHasActiveEnemiesDepth > 0) clientReplicaHasActiveEnemiesDepth--;
             }
+        }
+
+        private static void CompanionProjectileOwnerNamePostfix(CompanionController __instance, Projectile __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || __0 == null) return;
+            PlayerController owner = CompanionControllerOwnerField != null
+                ? CompanionControllerOwnerField.GetValue(__instance) as PlayerController
+                : (__instance.aiActor != null ? __instance.aiActor.CompanionOwner : null);
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldAttributeCompanionProjectileToPrimaryPlayer(
+                plugin.sessionStarted,
+                primary != null && owner == primary,
+                __0 != null))
+            {
+                __0.OwnerName = "primaryplayer";
+            }
+        }
+
+        private static void CompanionBeamOwnerNamePrefix(BasicBeamController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || __instance.projectile == null) return;
+            AIActor ownerActor = __instance.Owner as AIActor;
+            if (ownerActor == null) return;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldAttributeCompanionProjectileToPrimaryPlayer(
+                plugin.sessionStarted,
+                primary != null && ownerActor.CompanionOwner == primary,
+                __instance.projectile != null))
+            {
+                __instance.projectile.OwnerName = "primaryplayer";
+            }
+        }
+
+        private static void ClientCompanionBehaviorRoomTargetsPrefix(BehaviorBase __instance, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || BehaviorBaseAiActorField == null) return;
+            AIActor actor = BehaviorBaseAiActorField.GetValue(__instance) as AIActor;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldScopeClientCompanionRoomTargets(
+                plugin.IsClient,
+                plugin.sessionStarted,
+                primary != null && actor != null && actor.CompanionOwner == primary))
+            {
+                clientProjectileRoomTargetsDepth++;
+                __state = true;
+            }
+        }
+
+        private static GameActorCharmEffect ResolveMonsterBallCharmEffect(MonsterBallItem sample)
+        {
+            if (sample != null && sample.CharmEffect != null)
+            {
+                cachedMonsterBallCharmEffect = sample.CharmEffect;
+                return cachedMonsterBallCharmEffect;
+            }
+            if (cachedMonsterBallCharmEffect != null) return cachedMonsterBallCharmEffect;
+            if (PickupObjectDatabase.HasInstance && PickupObjectDatabase.Instance != null
+                && PickupObjectDatabase.Instance.Objects != null)
+            {
+                for (int i = 0; i < PickupObjectDatabase.Instance.Objects.Count; i++)
+                {
+                    MonsterBallItem ball = PickupObjectDatabase.Instance.Objects[i] as MonsterBallItem;
+                    if (ball != null && ball.CharmEffect != null)
+                    {
+                        cachedMonsterBallCharmEffect = ball.CharmEffect;
+                        return cachedMonsterBallCharmEffect;
+                    }
+                }
+            }
+            return null;
+        }
+
+        private static int FindEnemyDatabaseEntryIndex(string enemyGuid)
+        {
+            if (string.IsNullOrEmpty(enemyGuid)) return -1;
+            EnemyDatabase db = EnemyDatabase.Instance;
+            if (db == null || db.Entries == null) return -1;
+            for (int i = 0; i < db.Entries.Count; i++)
+            {
+                EnemyDatabaseEntry entry = db.Entries[i];
+                if (entry != null && entry.myGuid == enemyGuid)
+                {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        private static bool ClientMonsterBallCapturePrefix(MonsterBallItem __instance, DebrisObject __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (plugin == null || __instance == null
+                || !MasteryHiddenFloorRules.ShouldInterceptClientMonsterBallCapture(
+                    plugin.IsClient,
+                    plugin.sessionStarted,
+                    primary != null && __instance.LastOwner == primary,
+                    __0 != null))
+            {
+                return true;
+            }
+            if (MonsterBallHandleTossedMethod != null)
+            {
+                Action<DebrisObject> handler = Delegate.CreateDelegate(
+                    typeof(Action<DebrisObject>), __instance, MonsterBallHandleTossedMethod, false) as Action<DebrisObject>;
+                if (handler != null)
+                {
+                    __0.OnGrounded = (Action<DebrisObject>)Delegate.Remove(__0.OnGrounded, handler);
+                }
+            }
+            MonsterBallItem component = __0.GetComponent<MonsterBallItem>();
+            if (component != null && component.spriteAnimator != null)
+            {
+                component.spriteAnimator.Play("monster_ball_open");
+            }
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            RoomHandler room = (gm != null && gm.Dungeon != null && gm.Dungeon.data != null)
+                ? __0.transform.position.GetAbsoluteRoom() : null;
+            if (room == null) return false;
+            Vector2 center = __0.sprite != null ? __0.sprite.WorldCenter : (Vector2)__0.transform.position;
+            List<AIActor> candidates = plugin.PlayerReplicaRoomTargets(room, plugin.clientProjectileRoomTargetsScratch);
+            AIActor nearest = null;
+            float bestDist = float.MaxValue;
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                AIActor a = candidates[i];
+                if (a == null || a.IsGone || !a.IsNormalEnemy || a.IsHarmlessEnemy
+                    || a.healthHaver == null || a.healthHaver.IsDead || a.healthHaver.IsBoss)
+                {
+                    continue;
+                }
+                float dist = Vector2.Distance(center, a.CenterPosition);
+                if (dist < bestDist)
+                {
+                    bestDist = dist;
+                    nearest = a;
+                }
+            }
+            if (nearest != null && bestDist < 10f)
+            {
+                int enemyId;
+                EnemyState state;
+                if (plugin.TryFindEnemy(nearest.healthHaver, out enemyId, out state)
+                    && enemyId > 0 && state.floor == plugin.myFloor)
+                {
+                    if (component != null)
+                    {
+                        if (MonsterBallContainsEnemyField != null) MonsterBallContainsEnemyField.SetValue(component, true);
+                        if (MonsterBallStoredGuidField != null) MonsterBallStoredGuidField.SetValue(component, nearest.EnemyGuid);
+                    }
+                    LootEngine.DoDefaultItemPoof(nearest.CenterPosition);
+                    plugin.SendCustomEnvironmentTrapRequest(
+                        enemyId, nearest.CenterPosition, MonsterBallCaptureTrapAction);
+                }
+            }
+            return false;
+        }
+
+        private static bool ApplyMonsterBallCaptureTrapPrefix(
+            EtgMultiplayerPlugin __instance, int id, int slot, uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsMonsterBallCaptureTrapRequest(
+                !__instance.IsClient && __instance.hosting,
+                __instance.sessionStarted,
+                direction,
+                MonsterBallCaptureTrapAction,
+                id))
+            {
+                return true;
+            }
+            Peer remote;
+            EnemyState state;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || !__instance.enemyStates.TryGetValue(id, out state) || state == null
+                || state.floor != __instance.hostFloorCounter || state.actor == null || state.actor.IsGone
+                || !state.actor.IsNormalEnemy || state.actor.IsHarmlessEnemy
+                || state.actor.healthHaver == null || state.actor.healthHaver.IsDead || state.actor.healthHaver.IsBoss)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            LootEngine.DoDefaultItemPoof(state.actor.CenterPosition);
+            state.actor.EraseFromExistence();
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static bool ClientMonsterBallReleasePrefix(MonsterBallItem __instance, DebrisObject __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            MonsterBallItem component = __0 != null ? __0.GetComponent<MonsterBallItem>() : null;
+            string storedGuid = null;
+            if (MonsterBallStoredGuidField != null)
+            {
+                if (__instance != null) storedGuid = MonsterBallStoredGuidField.GetValue(__instance) as string;
+                if (string.IsNullOrEmpty(storedGuid) && component != null)
+                {
+                    storedGuid = MonsterBallStoredGuidField.GetValue(component) as string;
+                }
+            }
+            if (plugin == null || __instance == null
+                || !MasteryHiddenFloorRules.ShouldInterceptClientMonsterBallRelease(
+                    plugin.IsClient,
+                    plugin.sessionStarted,
+                    primary != null && __instance.LastOwner == primary,
+                    __0 != null,
+                    !string.IsNullOrEmpty(storedGuid)))
+            {
+                return true;
+            }
+            ResolveMonsterBallCharmEffect(__instance);
+            if (MonsterBallHandleActiveTossedMethod != null)
+            {
+                Action<DebrisObject> handler = Delegate.CreateDelegate(
+                    typeof(Action<DebrisObject>), __instance, MonsterBallHandleActiveTossedMethod, false) as Action<DebrisObject>;
+                if (handler != null)
+                {
+                    __0.OnGrounded = (Action<DebrisObject>)Delegate.Remove(__0.OnGrounded, handler);
+                }
+            }
+            if (component != null && component.spriteAnimator != null)
+            {
+                component.spriteAnimator.Play("monster_ball_open");
+            }
+            Vector2 dropPos = __0.sprite != null ? __0.sprite.WorldCenter : (Vector2)__0.transform.position;
+            int entryIndex = FindEnemyDatabaseEntryIndex(storedGuid);
+            if (entryIndex >= 0)
+            {
+                plugin.SendCustomEnvironmentTrapRequest(entryIndex, dropPos, MonsterBallReleaseTrapAction);
+            }
+            if (component != null)
+            {
+                if (MonsterBallContainsEnemyField != null) MonsterBallContainsEnemyField.SetValue(component, false);
+                if (MonsterBallStoredGuidField != null) MonsterBallStoredGuidField.SetValue(component, string.Empty);
+                if (PlayerItemIsCurrentlyActiveProperty != null)
+                {
+                    PlayerItemIsCurrentlyActiveProperty.SetValue(component, false, null);
+                }
+                PlayerController cooldownOwner = __instance.LastOwner != null ? __instance.LastOwner : primary;
+                if (PlayerItemApplyCooldownMethod != null && cooldownOwner != null)
+                {
+                    PlayerItemApplyCooldownMethod.Invoke(component, new object[] { cooldownOwner });
+                }
+            }
+            return false;
+        }
+
+        private static bool ApplyMonsterBallReleaseTrapPrefix(
+            EtgMultiplayerPlugin __instance, int id, int slot, uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsMonsterBallReleaseTrapRequest(
+                !__instance.IsClient && __instance.hosting,
+                __instance.sessionStarted,
+                direction,
+                MonsterBallReleaseTrapAction,
+                id,
+                position.x,
+                position.y))
+            {
+                return true;
+            }
+            Peer remote;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || gm == null || gm.Dungeon == null || gm.Dungeon.data == null)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            EnemyDatabase db = EnemyDatabase.Instance;
+            if (db == null || db.Entries == null || id < 0 || id >= db.Entries.Count || db.Entries[id] == null)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            AIActor prefab = db.Entries[id].GetPrefab<AIActor>();
+            IntVector2 cell = new Vector3(position.x, position.y, 0f).IntXY();
+            RoomHandler room = gm.Dungeon.data.CheckInBoundsAndValid(cell.x, cell.y)
+                ? gm.Dungeon.data.GetAbsoluteRoomFromPosition(cell) : null;
+            if (prefab == null || room == null)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            IntVector2 spawnCell = room.GetBestRewardLocation(prefab.Clearance, position);
+            AIActor spawned = AIActor.Spawn(prefab, spawnCell, room, true);
+            GameActorCharmEffect charm = ResolveMonsterBallCharmEffect(null);
+            if (spawned != null && charm != null)
+            {
+                spawned.ApplyEffect(charm);
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
         }
     }
 }

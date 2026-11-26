@@ -3069,5 +3069,70 @@ namespace EtgMultiplayer
         {
             return isClient && sessionActive && isLocalOwner;
         }
+
+        public static bool ShouldAttributeCompanionProjectileToPrimaryPlayer(
+            bool sessionActive,
+            bool ownedByPrimaryPlayer,
+            bool hasProjectile)
+        {
+            return sessionActive && ownedByPrimaryPlayer && hasProjectile;
+        }
+
+        public static bool ShouldScopeClientCompanionRoomTargets(
+            bool isClient,
+            bool sessionActive,
+            bool ownedByPrimaryPlayer)
+        {
+            return isClient && sessionActive && ownedByPrimaryPlayer;
+        }
+
+        public static bool ShouldInterceptClientMonsterBallCapture(
+            bool isClient,
+            bool sessionActive,
+            bool ownedByPrimaryPlayer,
+            bool hasDebris)
+        {
+            return isClient && sessionActive && ownedByPrimaryPlayer && hasDebris;
+        }
+
+        public static bool IsMonsterBallCaptureTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int enemyId)
+        {
+            return isAuthoritativeHost
+                && sessionActive
+                && action == expectedAction
+                && enemyId > 0;
+        }
+
+        public static bool ShouldInterceptClientMonsterBallRelease(
+            bool isClient,
+            bool sessionActive,
+            bool ownedByPrimaryPlayer,
+            bool hasDebris,
+            bool hasStoredGuid)
+        {
+            return isClient && sessionActive && ownedByPrimaryPlayer && hasDebris && hasStoredGuid;
+        }
+
+        public static bool IsMonsterBallReleaseTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int enemyEntryIndex,
+            float posX,
+            float posY)
+        {
+            return isAuthoritativeHost
+                && sessionActive
+                && action == expectedAction
+                && enemyEntryIndex >= 0
+                && !float.IsNaN(posX) && !float.IsInfinity(posX)
+                && !float.IsNaN(posY) && !float.IsInfinity(posY);
+        }
     }
 }

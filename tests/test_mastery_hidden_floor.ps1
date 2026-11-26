@@ -504,7 +504,26 @@ foreach ($needle in @(
     'ShootProjectileOnGunfireDoer',
     'ShootVolleyFromObjectSynergyProcessor',
     'RadialBurstInterface',
-    'AmbientProjectileSynergyProcessor'
+    'AmbientProjectileSynergyProcessor',
+    'MonsterBallCaptureTrapAction',
+    'MonsterBallReleaseTrapAction',
+    'CompanionControllerOwnerField',
+    'MonsterBallContainsEnemyField',
+    'MonsterBallStoredGuidField',
+    'MonsterBallHandleTossedMethod',
+    'MonsterBallHandleActiveTossedMethod',
+    'CompanionProjectileOwnerNamePostfix',
+    'CompanionBeamOwnerNamePrefix',
+    'ClientCompanionBehaviorRoomTargetsPrefix',
+    'ClientMonsterBallCapturePrefix',
+    'ApplyMonsterBallCaptureTrapPrefix',
+    'ClientMonsterBallReleasePrefix',
+    'ApplyMonsterBallReleaseTrapPrefix',
+    'CompanionController',
+    'CompanionRadialBurstBehavior',
+    'CompanionShootsRadialBurstBehavior',
+    'TargetEnemiesBehavior',
+    'MonsterBallItem'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"
