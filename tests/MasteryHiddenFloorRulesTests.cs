@@ -555,6 +555,68 @@ public static class MasteryHiddenFloorRulesTests
             && MasteryHiddenFloorRules.IsIronCoinTrapRequest(true, true, 0xF5, 0xF5)
             && !MasteryHiddenFloorRules.IsIronCoinTrapRequest(false, true, 0xF5, 0xF5));
 
+        Check("yellow_chamber_coop_gates",
+            MasteryHiddenFloorRules.ShouldSendClientYellowChamberRequest(true, true, true, 0.1f, 0.25f)
+            && !MasteryHiddenFloorRules.ShouldSendClientYellowChamberRequest(false, true, true, 0.1f, 0.25f)
+            && !MasteryHiddenFloorRules.ShouldSendClientYellowChamberRequest(true, false, true, 0.1f, 0.25f)
+            && !MasteryHiddenFloorRules.ShouldSendClientYellowChamberRequest(true, true, false, 0.1f, 0.25f)
+            && !MasteryHiddenFloorRules.ShouldSendClientYellowChamberRequest(true, true, true, 0.25f, 0.25f)
+            && !MasteryHiddenFloorRules.ShouldSendClientYellowChamberRequest(true, true, true, 0f, 0f)
+            && MasteryHiddenFloorRules.IsYellowChamberTrapRequest(true, true, 0xF4, 0xF4)
+            && !MasteryHiddenFloorRules.IsYellowChamberTrapRequest(false, true, 0xF4, 0xF4)
+            && !MasteryHiddenFloorRules.IsYellowChamberTrapRequest(true, true, 0xF3, 0xF4)
+            && MasteryHiddenFloorRules.ShouldEatRemoteYellowChamberEnemy(true, true, 0)
+            && MasteryHiddenFloorRules.ShouldEatRemoteYellowChamberEnemy(true, false, 3)
+            && !MasteryHiddenFloorRules.ShouldEatRemoteYellowChamberEnemy(false, true, 0)
+            && !MasteryHiddenFloorRules.ShouldEatRemoteYellowChamberEnemy(true, true, 1));
+
+        Check("on_damaged_passive_and_aura_coop_gates",
+            MasteryHiddenFloorRules.ShouldSendClientOnDamagedRoomDamage(true, true, true, 25f, 2f, 3f, false, true)
+            && MasteryHiddenFloorRules.ShouldSendClientOnDamagedRoomDamage(true, true, true, 25f, 3f, 3f, true, true)
+            && !MasteryHiddenFloorRules.ShouldSendClientOnDamagedRoomDamage(true, true, true, 25f, 3f, 3f, false, true)
+            && !MasteryHiddenFloorRules.ShouldSendClientOnDamagedRoomDamage(false, true, true, 25f, 2f, 3f, false, true)
+            && !MasteryHiddenFloorRules.ShouldSendClientOnDamagedRoomDamage(true, true, false, 25f, 2f, 3f, false, true)
+            && !MasteryHiddenFloorRules.ShouldSendClientOnDamagedRoomDamage(true, true, true, 0f, 2f, 3f, false, true)
+            && !MasteryHiddenFloorRules.ShouldSendClientOnDamagedRoomDamage(true, true, true, 25f, 2f, 3f, false, false)
+            && MasteryHiddenFloorRules.ShouldRunClientAuraProxy(true, true, true, 5f, 5f, 0.016f)
+            && !MasteryHiddenFloorRules.ShouldRunClientAuraProxy(false, true, true, 5f, 5f, 0.016f)
+            && !MasteryHiddenFloorRules.ShouldRunClientAuraProxy(true, true, true, 0f, 5f, 0.016f)
+            && MasteryHiddenFloorRules.ComputeAuraFrameDamage(10f, 0.5f, 2f, 4f, false) == 5f
+            && System.Math.Abs(MasteryHiddenFloorRules.ComputeAuraFrameDamage(10f, 0.5f, 2f, 4f, true) - 2.5f) < 0.001f
+            && MasteryHiddenFloorRules.ComputeAuraFrameDamage(10f, 0.5f, 4f, 4f, false) == 0f
+            && MasteryHiddenFloorRules.ShouldFlushAuraAccumulatedDamage(1.0f, 0.01f, 1.0f, 0.2f, 0.05f)
+            && MasteryHiddenFloorRules.ShouldFlushAuraAccumulatedDamage(0.1f, 0.2f, 1.0f, 0.2f, 0.05f)
+            && !MasteryHiddenFloorRules.ShouldFlushAuraAccumulatedDamage(0.1f, 0.1f, 1.0f, 0.2f, 0.05f)
+            && !MasteryHiddenFloorRules.ShouldFlushAuraAccumulatedDamage(0.01f, 0.5f, 1.0f, 0.2f, 0.05f));
+
+        bool heatSynergy;
+        Check("table_stun_heat_chaff_bottle_sense_gates",
+            MasteryHiddenFloorRules.ShouldSendClientTableTechStunRequest(true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldSendClientTableTechStunRequest(true, true, false, true)
+            && MasteryHiddenFloorRules.IsTableTechStunTrapRequest(true, true, 0xF3, 0xF3)
+            && !MasteryHiddenFloorRules.IsTableTechStunTrapRequest(true, true, 0xF2, 0xF3)
+            && MasteryHiddenFloorRules.ShouldSendClientTableTechHeatRequest(true, true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldSendClientTableTechHeatRequest(true, true, true, false, true)
+            && MasteryHiddenFloorRules.IsTableTechHeatTrapRequest(true, true, 0xF2, 0xF2, 0xF1, out heatSynergy)
+            && !heatSynergy
+            && MasteryHiddenFloorRules.IsTableTechHeatTrapRequest(true, true, 0xF1, 0xF2, 0xF1, out heatSynergy)
+            && heatSynergy
+            && !MasteryHiddenFloorRules.IsTableTechHeatTrapRequest(true, true, 0xF0, 0xF2, 0xF1, out heatSynergy)
+            && MasteryHiddenFloorRules.ShouldSendClientChaffGrenadeRequest(true, true, true)
+            && !MasteryHiddenFloorRules.ShouldSendClientChaffGrenadeRequest(false, true, true)
+            && MasteryHiddenFloorRules.IsChaffGrenadeTrapRequest(true, true, 0xF0, 0xF0)
+            && !MasteryHiddenFloorRules.IsChaffGrenadeTrapRequest(false, true, 0xF0, 0xF0)
+            && MasteryHiddenFloorRules.ShouldAllowClientEmptyBottleSoulUse(true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldAllowClientEmptyBottleSoulUse(true, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldAllowClientEmptyBottleSoulUse(true, true, false, true)
+            && MasteryHiddenFloorRules.ShouldSendClientEmptyBottleSoulDamage(true, true, true, 30f, true)
+            && !MasteryHiddenFloorRules.ShouldSendClientEmptyBottleSoulDamage(true, true, true, 0f, true)
+            && MasteryHiddenFloorRules.ShouldUseSenseOfDirectionBossFallback(true, true, false, false, true)
+            && !MasteryHiddenFloorRules.ShouldUseSenseOfDirectionBossFallback(true, true, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldUseSenseOfDirectionBossFallback(true, true, false, true, true)
+            && !MasteryHiddenFloorRules.ShouldUseSenseOfDirectionBossFallback(false, true, false, false, true)
+            && !MasteryHiddenFloorRules.ShouldUseSenseOfDirectionBossFallback(true, true, false, false, false));
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

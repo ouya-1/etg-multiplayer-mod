@@ -53,6 +53,9 @@ $members += Members (Product 'EtgMultiplayerBosses.cs') 'EtgMultiplayerPlugin' @
 $members += Members $visual 'EtgMultiplayerPlugin' @(
     'PushMeduziAttacks','FindMeduziUnderwaters','FindMeduziCrawl','BroadcastMeduziVisual','MeduziState',
     'HandleMeduziEvent','MeduziPendingEvent','meduziPendingEvents','meduziEventSeen')
+if ($visual -match 'class ClientMeduziStoneWave\b') {
+    $members += Members $visual 'EtgMultiplayerPlugin' @('ClientMeduziStoneWave','clientMeduziStoneWaves')
+}
 if ($visual -match 'uint\[\] meduziPending\b') { $members += Members $visual 'EtgMultiplayerPlugin' @('meduziPending') }
 $generated = 'using System; using System.Collections; using System.Collections.Generic; using System.Reflection; using UnityEngine; using HarmonyLib; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($members -join "`n") + '} }'
 $nativeAi = [IO.File]::ReadAllText((Join-Path $NativeRoot 'AIAnimator.cs'))

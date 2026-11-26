@@ -931,5 +931,184 @@ namespace EtgMultiplayer
         {
             return isHost && sessionActive && direction == expectedAction;
         }
+
+        public static bool ShouldSendClientYellowChamberRequest(
+            bool isClient,
+            bool sessionActive,
+            bool hasValidRoom,
+            float rollValue,
+            float chanceToHappen)
+        {
+            return isClient && sessionActive && hasValidRoom && chanceToHappen > 0f && rollValue < chanceToHappen;
+        }
+
+        public static bool IsYellowChamberTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction;
+        }
+
+        public static bool ShouldEatRemoteYellowChamberEnemy(
+            bool enemyAlive,
+            bool hasParentRoom,
+            int remainingRoomClearEnemies)
+        {
+            return enemyAlive && (!hasParentRoom || remainingRoomClearEnemies <= 0);
+        }
+
+        public static bool ShouldSendClientOnDamagedRoomDamage(
+            bool isClient,
+            bool sessionActive,
+            bool doesDamageToEnemiesInRoom,
+            float damageToEnemiesInRoom,
+            float resultValue,
+            float maxValue,
+            bool doesEffectOnArmorLoss,
+            bool hasLocalRoom)
+        {
+            return isClient
+                && sessionActive
+                && doesDamageToEnemiesInRoom
+                && damageToEnemiesInRoom > 0f
+                && hasLocalRoom
+                && (resultValue < maxValue || doesEffectOnArmorLoss);
+        }
+
+        public static bool ShouldRunClientAuraProxy(
+            bool isClient,
+            bool sessionActive,
+            bool hasLocalRoom,
+            float auraRadius,
+            float damagePerSecond,
+            float deltaTime)
+        {
+            return isClient
+                && sessionActive
+                && hasLocalRoom
+                && auraRadius > 0f
+                && damagePerSecond > 0f
+                && deltaTime > 0f;
+        }
+
+        public static float ComputeAuraFrameDamage(
+            float damagePerSecond,
+            float deltaTime,
+            float distance,
+            float radius,
+            bool fallsOffInRadius)
+        {
+            if (damagePerSecond <= 0f || deltaTime <= 0f || radius <= 0f || distance < 0f || distance >= radius)
+            {
+                return 0f;
+            }
+            float baseDamage = damagePerSecond * deltaTime;
+            if (!fallsOffInRadius)
+            {
+                return baseDamage;
+            }
+            return baseDamage * (1f - (distance / radius));
+        }
+
+        public static bool ShouldFlushAuraAccumulatedDamage(
+            float accumulatedDamage,
+            float elapsedSinceFlush,
+            float instantThreshold,
+            float intervalSeconds,
+            float minIntervalDamage)
+        {
+            return accumulatedDamage >= instantThreshold
+                || (elapsedSinceFlush >= intervalSeconds && accumulatedDamage >= minIntervalDamage);
+        }
+
+        public static bool ShouldSendClientTableTechStunRequest(
+            bool isClient,
+            bool sessionActive,
+            bool tableStunsEnemies,
+            bool hasLocalRoom)
+        {
+            return isClient && sessionActive && tableStunsEnemies && hasLocalRoom;
+        }
+
+        public static bool IsTableTechStunTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction;
+        }
+
+        public static bool ShouldSendClientTableTechHeatRequest(
+            bool isClient,
+            bool sessionActive,
+            bool tableHeat,
+            bool hasTable,
+            bool isLocalOwner)
+        {
+            return isClient && sessionActive && tableHeat && hasTable && isLocalOwner;
+        }
+
+        public static bool IsTableTechHeatTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte baseAction,
+            byte synergyAction,
+            out bool hasSynergy)
+        {
+            hasSynergy = (action == synergyAction);
+            return isAuthoritativeHost
+                && sessionActive
+                && (action == baseAction || action == synergyAction);
+        }
+
+        public static bool ShouldSendClientChaffGrenadeRequest(
+            bool isClient,
+            bool sessionActive,
+            bool hasTransform)
+        {
+            return isClient && sessionActive && hasTransform;
+        }
+
+        public static bool IsChaffGrenadeTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction;
+        }
+
+        public static bool ShouldAllowClientEmptyBottleSoulUse(
+            bool isClient,
+            bool sessionActive,
+            bool isEnemySoulContent,
+            bool hasReplicaEnemyInRoom)
+        {
+            return isClient && sessionActive && isEnemySoulContent && hasReplicaEnemyInRoom;
+        }
+
+        public static bool ShouldSendClientEmptyBottleSoulDamage(
+            bool isClient,
+            bool sessionActive,
+            bool isEnemySoulContent,
+            float soulDamage,
+            bool hasLocalRoom)
+        {
+            return isClient && sessionActive && isEnemySoulContent && soulDamage > 0f && hasLocalRoom;
+        }
+
+        public static bool ShouldUseSenseOfDirectionBossFallback(
+            bool isClient,
+            bool sessionActive,
+            bool hasExitRoom,
+            bool hasLichEnemy,
+            bool hasBossRoom)
+        {
+            return isClient && sessionActive && !hasExitRoom && !hasLichEnemy && hasBossRoom;
+        }
     }
 }

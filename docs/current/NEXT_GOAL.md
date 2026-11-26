@@ -2,9 +2,9 @@
 
 ## 当前目标
 
-接续[联机项目审查](project-review-20261125.md)第十九轮，#1706[Goop恢复](issue1706-goop-reaction-state.md)/PR1708候选compat376：补火冰传播累计float和已消费火尾效，26B/1080B，2560独立run容量待验。冻结历史疑点已被IL可达性反证，不新增其wire字段。阶段640源0错48警，独立原生分支CLR/负控进行中，**未实机**；#1706 0/3、父#9 0/2保。前轮PR1700及并行PR1697–1715保。全Goop/恢复等继续；前轮32文件、pyc测试树及更早16文件/七根/14文件/八DLL清理拒绝不重试。爆点身份迟到、存心默认关/重启pending保。
+接续[联机项目审查](project-review-20261125.md)第十九轮，#1706[Goop恢复](issue1706-goop-reaction-state.md)/PR1708候选compat376：补火冰传播累计float和已消费火尾效，26B/1080B，2560独立run容量待验。冻结历史疑点已被IL可达性反证，不新增其wire字段。组合640源0错48警，独立原生分支CLR/负控进行中，**未实机**；#1706 0/3、父#9 0/2保。前轮PR1700及并行PR1697–1721保。全Goop/恢复等继续；前轮32文件、pyc测试树及更早16文件/七根/14文件/八DLL清理拒绝不重试。爆点身份迟到、存心默认关/重启pending保。
 
-当前**霸权币**（#1570/PR1572）、**非Boss/多阶段/飞行员过去**（#1529–#1564）、**老鼠/拳击**（#1517–#1527）及**无伤/隐藏与同步**（#1646–#1705/#1709）已过离线回归，**实机未验**；双端拾取、机关、Boss物理与全流程仍缺证，继续全量同步，不将合入视作完成。
+当前**霸权币**（#1570/PR1572）、**非Boss/多阶段/飞行员过去**（#1529–#1564）、**老鼠/拳击**（#1517–#1527）及**无伤/隐藏与道具**（#1646–#1709/#1714）已过离线回归，**实机未验**；双端拾取、机关、Boss物理与全流程仍缺证，继续全量同步，不将合入视作完成。
 
 前序基础（均仅源码/离线过，**实机未验**，旧 FAIL/BLOCKED 保）：[动画同步](animation-sync-audit-20261124.md)六票入`cab8fb37`（含副枪playout边界）；[流程](level-flow-review-20261121.md)PR1371/1373/1375；[敌人](enemy-sync-audit-20261122.md)#1472 6/7；[玩家八反馈](player-eight-feedback-audit-20261121.md)compat332；**v0.348.0**（Release16/`d1aa85f8`，前版v0.336.0/`64575cb0`，安装仍271）。[近战](melee-audit-20261120.md)#1329；[敌怪三轮](enemy-animation-review-r3-20261120.md)/[总审](issue-displacer-image-fade-20261123.md)#1406；[开放票](open-issue-review-20261120.md)/[五反馈](player-five-sync-audit-20261119.md)/[丢弃](player-drop-sharing-audit-20261117.md)；[武器](weapon-special-projectile-audit-20261115.md)/[NPC](npc-interaction-audit-20261115.md)/[旧流程](multiplayer-flow-audit-20261115.md)旧缺口保留。
 
