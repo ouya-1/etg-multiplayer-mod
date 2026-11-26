@@ -83,15 +83,12 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, List<int>> cartSeatSlotStart = new Dictionary<int, List<int>>();
         private readonly Dictionary<int, List<IntVector2>> cartSeatSlotCells =
             new Dictionary<int, List<IntVector2>>();
-        // 本房间补出来的车的 key（升序），与 `cartSeatSpawnedKeys` 一起用于托管集合与诊断。
+        // 本房间补出来的车的 key（升序），用于托管集合与四端观察。
         private readonly Dictionary<int, List<int>> cartSeatRoomExtras = new Dictionary<int, List<int>>();
         // "两拍一致才冻结"的临时表：房间装配是跨帧的，一拍可能只看到一半的车。
         private readonly Dictionary<int, List<int>> cartSeatPendingKeys = new Dictionary<int, List<int>>();
         // 本次扫描的观察结果（房间键 -> 该房间的车 key，升序）。
         private readonly Dictionary<int, List<int>> cartSeatObserved = new Dictionary<int, List<int>>();
-        // 托管集合的成员关系与来源：车 key -> 房间键；以及"我们补出来的车"。
-        private readonly Dictionary<int, int> cartSeatRoomOf = new Dictionary<int, int>();
-        private readonly HashSet<int> cartSeatSpawnedKeys = new HashSet<int>();
         // 本层**被骑过**的车：归位规则只碰从没被骑过的（见文件头第 3 条）。
         private readonly HashSet<int> cartSeatRidden = new HashSet<int>();
         // 本层托管的车（升序）。夹具按它做四端比对，所以顺序必须是确定的。
@@ -102,8 +99,7 @@ namespace EtgMultiplayer
         private float cartSeatNextPassAt;
         private int cartSeatPlayers;
         private int cartSeatPlanTarget;
-        private int cartSeatFrozenRooms;
-        private long cartSeatScans, cartSeatSpawned, cartSeatFailures, cartSeatSettles, cartSeatPairRegistrations;
+        private long cartSeatSpawned, cartSeatFailures, cartSeatPairRegistrations;
         private string cartSeatLastFailure;
 
         // 会话人数：与 HUD（`EtgMultiplayerMod.cs:5030`）、敌人状态、玩家网格三条既有调用点**同一个口径**
@@ -206,7 +202,6 @@ namespace EtgMultiplayer
             PlayerController player = gm.PrimaryPlayer;
             if (player == null || player.IsGhost || player.CurrentRoom == null) return;
             if (!EnvironmentScanAllowed()) return;   // 与其它索引共用每帧扫描预算：这一拍先不做，下一拍再来
-            cartSeatScans++;
             cartSeatPlayers = SessionPlayerCount();
             if (cartSeatPlayers <= 1) return;
 
@@ -276,7 +271,6 @@ namespace EtgMultiplayer
                     cartSeatNativeStarts[roomKey] = starts;
                     cartSeatNativeCells[roomKey] = cells;
                     cartSeatPendingKeys.Remove(roomKey);
-                    cartSeatFrozenRooms++;
                     LogBoth("Mine cart seats: room key=" + roomKey + " has " + frozen.Count
                         + " native cart(s) on a room path (keys=" + JoinKeys(frozen) + "); the seat plan tops it up to"
                         + " the session size (" + cartSeatPlayers + ").");
@@ -400,8 +394,6 @@ namespace EtgMultiplayer
                 SeatFailure("the planted cart has no path identity (start node=" + startNode + ")");
                 return true;
             }
-            cartSeatSpawnedKeys.Add(key);
-            cartSeatRoomOf[key] = roomKey;
             List<int> extras;
             if (!cartSeatRoomExtras.TryGetValue(roomKey, out extras))
             {
@@ -553,7 +545,6 @@ namespace EtgMultiplayer
                 mover.WarpToStart();   // 原生公开入口（掉坑重生也用这一条）
                 mover.PathSpeed = 0f;
                 mover.Paused = true;
-                cartSeatSettles++;
                 MineCartLog("seat-settle", "Mine cart seats: an unridden seat cart drifted off its start node,"
                     + " warping it back (key=" + key + ")");
             }
@@ -601,8 +592,6 @@ namespace EtgMultiplayer
             cartSeatRoomExtras.Clear();
             cartSeatPendingKeys.Clear();
             cartSeatObserved.Clear();
-            cartSeatRoomOf.Clear();
-            cartSeatSpawnedKeys.Clear();
             cartSeatRidden.Clear();
             cartSeatManagedList.Clear();
             cartSeatUsedCells.Clear();
@@ -611,7 +600,6 @@ namespace EtgMultiplayer
             cartSeatNextPassAt = 0f;
             cartSeatPlayers = 0;
             cartSeatPlanTarget = 0;
-            cartSeatFrozenRooms = 0;
             cartSeatLastFailure = null;
         }
     }
