@@ -8847,7 +8847,7 @@ namespace EtgMultiplayer
                 if (peers.TryGetValue(to, out sentPeer) && sentPeer != null)
                 {
                     sentPeer.lastTxAt = Time.unscaledTime;
-                    NotePeerTrace(sentPeer, pkt[4], (byte)ChannelIdOf(pkt), true);
+                    NotePeerTrace(sentPeer, pkt[4], (byte)policy.Channel, true);
                     if (sentPeer.datagramsSentTo != uint.MaxValue)
                         sentPeer.datagramsSentTo++;
                 }

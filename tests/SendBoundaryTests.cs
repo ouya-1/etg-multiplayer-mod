@@ -117,6 +117,7 @@ namespace EtgMultiplayer
             internal readonly List<byte[]> Sent = new List<byte[]>();
             internal readonly List<TransportSendPolicy> Policies = new List<TransportSendPolicy>();
             internal readonly List<PeerHandle> Targets = new List<PeerHandle>();
+            internal Action AfterCopy;
 
             public TransportState State { get { return TransportState.Connected; } }
             public int MaxDatagramBytes { get { return WireProtocol.DatagramBudget; } }
@@ -138,6 +139,7 @@ namespace EtgMultiplayer
                 byte[] copy = new byte[count];
                 Array.Copy(buffer, offset, copy, 0, count);
                 Sent.Add(copy);
+                if (AfterCopy != null) AfterCopy();
                 return Next;
             }
 
@@ -438,7 +440,7 @@ namespace EtgMultiplayer
         // ---------------------------------------------------------------- D06（§9.6 + 第 16 轮台账）
 
         // Sent / BufferConsumed 之后的那笔账：全局 packetsOut、每 peer 的发送时刻与数据报数、
-        // 分析器长度、以及该连接收发台账里的类型/通道（`ChannelIdOf` 也必须走策略表）。
+        // 分析器长度，以及该连接收发台账里的外层类型与实际提交通道。
         internal static void SendCaseD06()
         {
             BoundaryScene scene = BoundarySceneNew();
@@ -480,6 +482,22 @@ namespace EtgMultiplayer
                 "the datagram counter saturates instead of wrapping");
             SendAssert.Equal(3, plugin.packetsOut, "the saturated send is still counted out");
             SendAssert.Equal(3, plugin.sendAttempts, "three submissions, three attempts");
+
+            // The adapter has copied the shot. A reentrant callback reuses the buffer
+            // for a snapshot and replaces the peer before success is accounted for.
+            byte[] wrapped = BoundaryWorldPacket(0x77);
+            Peer replacement = new Peer();
+            scene.Scripted.AfterCopy = delegate {
+                wrapped[WireProtocol.EnvelopeSize + 4] = 0x30;
+                plugin.peers[scene.Peer] = replacement;
+            };
+            SendAssert.Equal(SendResult.Sent, plugin.SendTo(wrapped, scene.Peer), "wrapped shot is accepted");
+            SendAssert.Equal((long)ChannelId.Event, (long)scene.Scripted.Policies[3].Channel, "shot uses Event");
+            SendAssert.Equal((long)scene.Scripted.Policies[3].Channel, (long)lastTraceChannel,
+                "trace records the submitted channel even after buffer reuse");
+            SendAssert.Equal((long)WireProtocol.MsgWorldEnvelope, (long)lastTraceType, "trace keeps the outer type");
+            SendAssert.True(lastTracePeer == replacement && replacement.datagramsSentTo == 1,
+                "accounting uses the peer mapped after the adapter returns");
         }
     }
 }

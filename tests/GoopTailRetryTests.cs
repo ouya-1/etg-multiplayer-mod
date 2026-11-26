@@ -1,6 +1,6 @@
 // #851: extracted product methods, not a reimplementation of the repair policy.
-// Native install/watchdog, metadata objects, opcode catalog, diagnostics and SDK are
-// explicit fixture boundaries. Full GoopWire/Protocol/ReliableStream/Transport sources
+// Native install/watchdog, metadata objects, diagnostics and SDK are explicit
+// fixture boundaries. Full GoopWire/Protocol/ReliableStream/Transport/TransportPolicy sources
 // and the real World wrapping + Mod peer-admission methods are supplied by the runner.
 // This does not execute native installation, floor-reset, Steam or remote delivery.
 using System;
@@ -22,22 +22,6 @@ public struct IntVector2 { }
 
 namespace EtgMultiplayer
 {
-    // Catalog boundary: one admitted request row, not the shipping policy table.
-    internal struct TransportOpcodePolicy
-    {
-        internal ChannelId Channel;
-        internal DeliveryKind Delivery;
-    }
-    internal static class EtgMultiplayerTransportPolicy
-    {
-        internal static bool TryGet(byte opcode, out TransportOpcodePolicy row)
-        {
-            row = new TransportOpcodePolicy();
-            row.Channel = ChannelId.Control;
-            row.Delivery = DeliveryKind.ReliableNoNagle;
-            return opcode == GoopWire.MsgGoopRequest;
-        }
-    }
     internal class ScriptedTransport : ITransport
     {
         internal SendResult Next = SendResult.Sent;
@@ -104,7 +88,6 @@ namespace EtgMultiplayer
         void LogBoth(string text) { }
         void ProfileSend(int bytes) { }
         void NotePeerTrace(Peer peer, byte type, byte channel, bool sending) { }
-        ChannelId ChannelIdOf(byte[] packet) { return ChannelId.Control; }
         void TickGoopBaselineWatchdog() { }
 
         static int checks, failures;
@@ -293,7 +276,7 @@ namespace EtgMultiplayer
             p.currentFloorDescriptor = new object(); p.clientLoadingFloor = new object(); p.TickGoopRequest();
             Check(p.sdk.Attempts.Count == 0, "request-real-loading-metadata-gate");
             Console.WriteLine("GOOP_TAIL_RETRY checks=" + checks + " failures=" + failures
-                + " nativeUnityExecution=false sdkBoundary=true catalogBoundary=true floorResetNotRun=true");
+                + " nativeUnityExecution=false sdkBoundary=true catalogBoundary=false floorResetNotRun=true");
             return failures == 0 ? 0 : 1;
         }
     }
