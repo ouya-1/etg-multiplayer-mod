@@ -63,7 +63,7 @@ try {
     if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'FRAMEWORK_CSC_MISSING' }
     $fixture = [IO.File]::ReadAllText($result.fixture)
     $actualMod = [IO.File]::ReadAllText($result.productFile)
-    $git = (Get-Command git -CommandType Application).Source
+    $git = (Get-Command git -CommandType Application -TotalCount 1).Source
     $baselineArgs = @('-C', $rootPath, 'show', ($baselineCommit + ':src/EtgMultiplayerMod.cs'))
     $result.baselineSourceCommand = @($git) + $baselineArgs
     $baselineLines = @(& $git @baselineArgs 2>&1)

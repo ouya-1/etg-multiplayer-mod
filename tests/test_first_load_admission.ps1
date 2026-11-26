@@ -180,7 +180,7 @@ try {
     if (!$outputOwnerSid) { throw 'Output ACL owner SID unavailable' }
     $report.cleanup.ownerSid = $outputOwnerSid
     [IO.File]::WriteAllText($ownerPath, (@{ runId = $runId; candidate = $Candidate; output = $Out; pid = $PID } | ConvertTo-Json))
-    $git = (Get-Command git -CommandType Application).Source
+    $git = (Get-Command git -CommandType Application -TotalCount 1).Source
     $head = Invoke-Bounded $git @('-C', $Candidate, 'rev-parse', 'HEAD') 120 'candidate-head'
     if (!$head.receipt.complete -or $head.receipt.exitCode -ne 0) { throw 'Candidate Git HEAD unavailable' }
     $report.head = $head.stdout.Trim()
