@@ -386,6 +386,79 @@ public static class MasteryHiddenFloorRulesTests
             && !MasteryHiddenFloorRules.ShouldSyncKeyBulletDoorUnlock(true, false, true, true, false, false)
             && !MasteryHiddenFloorRules.ShouldSyncKeyBulletDoorUnlock(true, false, true, true, true, true));
 
+        float wmMinX, wmMinY, wmMaxX, wmMaxY;
+        Check("wall_mimic_wake_bounds_cardinals",
+            MasteryHiddenFloorRules.TryGetWallMimicWakeBounds(10f, 20f, 0, out wmMinX, out wmMinY, out wmMaxX, out wmMaxY)
+            && wmMinX == 10f && wmMinY == 21f && wmMaxX == 12f && wmMaxY == 23f
+            && MasteryHiddenFloorRules.TryGetWallMimicWakeBounds(10f, 20f, 1, out wmMinX, out wmMinY, out wmMaxX, out wmMaxY)
+            && wmMinX == 11f && wmMinY == 20f && wmMaxX == 12.5f && wmMaxY == 22f
+            && MasteryHiddenFloorRules.TryGetWallMimicWakeBounds(10f, 20f, 2, out wmMinX, out wmMinY, out wmMaxX, out wmMaxY)
+            && wmMinX == 10f && wmMinY == 18.5f && wmMaxX == 12f && wmMaxY == 20f
+            && MasteryHiddenFloorRules.TryGetWallMimicWakeBounds(10f, 20f, 3, out wmMinX, out wmMinY, out wmMaxX, out wmMaxY)
+            && wmMinX == 8.5f && wmMinY == 20f && wmMaxX == 10f && wmMaxY == 22f
+            && !MasteryHiddenFloorRules.TryGetWallMimicWakeBounds(10f, 20f, 4, out wmMinX, out wmMinY, out wmMaxX, out wmMaxY));
+
+        Check("wall_mimic_remote_wake_gate",
+            MasteryHiddenFloorRules.ShouldWakeWallMimicForRemotePeer(true, true, true, false, true, 9.5f, 21f, 8.5f, 20f, 10f, 22f)
+            && !MasteryHiddenFloorRules.ShouldWakeWallMimicForRemotePeer(false, true, true, false, true, 9.5f, 21f, 8.5f, 20f, 10f, 22f)
+            && !MasteryHiddenFloorRules.ShouldWakeWallMimicForRemotePeer(true, false, true, false, true, 9.5f, 21f, 8.5f, 20f, 10f, 22f)
+            && !MasteryHiddenFloorRules.ShouldWakeWallMimicForRemotePeer(true, true, false, false, true, 9.5f, 21f, 8.5f, 20f, 10f, 22f)
+            && !MasteryHiddenFloorRules.ShouldWakeWallMimicForRemotePeer(true, true, true, true, true, 9.5f, 21f, 8.5f, 20f, 10f, 22f)
+            && !MasteryHiddenFloorRules.ShouldWakeWallMimicForRemotePeer(true, true, true, false, false, 9.5f, 21f, 8.5f, 20f, 10f, 22f)
+            && !MasteryHiddenFloorRules.ShouldWakeWallMimicForRemotePeer(true, true, true, false, true, 8.4f, 21f, 8.5f, 20f, 10f, 22f)
+            && !MasteryHiddenFloorRules.ShouldWakeWallMimicForRemotePeer(true, true, true, false, true, 9.5f, 22.1f, 8.5f, 20f, 10f, 22f));
+
+        Check("shared_team_passive_allowlist",
+            MasteryHiddenFloorRules.IsSharedTeamPassiveFlagTypeName("MimicRingItem")
+            && MasteryHiddenFloorRules.IsSharedTeamPassiveFlagTypeName("MimicToothNecklaceItem")
+            && MasteryHiddenFloorRules.IsSharedTeamPassiveFlagTypeName("ChestBrokenImprovementItem")
+            && MasteryHiddenFloorRules.IsSharedTeamPassiveFlagTypeName("BattleStandardItem")
+            && MasteryHiddenFloorRules.IsSharedTeamPassiveFlagTypeName("CorpseExplodeActiveItem")
+            && MasteryHiddenFloorRules.IsSharedTeamPassiveFlagTypeName("RingOfResourcefulRatItem")
+            && !MasteryHiddenFloorRules.IsSharedTeamPassiveFlagTypeName("SevenLeafCloverItem")
+            && !MasteryHiddenFloorRules.IsSharedTeamPassiveFlagTypeName("AmazingChestAheadItem")
+            && !MasteryHiddenFloorRules.IsSharedTeamPassiveFlagTypeName("BankBagItem")
+            && !MasteryHiddenFloorRules.IsSharedTeamPassiveFlagTypeName("HeavyBootsItem")
+            && !MasteryHiddenFloorRules.IsSharedTeamPassiveFlagTypeName("")
+            && !MasteryHiddenFloorRules.IsSharedTeamPassiveFlagTypeName(null));
+
+        Check("equip_text_contains_pickup_id",
+            MasteryHiddenFloorRules.EquipTextContainsPickupId("16", 16)
+            && MasteryHiddenFloorRules.EquipTextContainsPickupId("16,204,312", 16)
+            && MasteryHiddenFloorRules.EquipTextContainsPickupId("12, 16 , 312", 16)
+            && MasteryHiddenFloorRules.EquipTextContainsPickupId("12,204,16", 16)
+            && !MasteryHiddenFloorRules.EquipTextContainsPickupId("167,216,160", 16)
+            && !MasteryHiddenFloorRules.EquipTextContainsPickupId("16a,17", 16)
+            && !MasteryHiddenFloorRules.EquipTextContainsPickupId("", 16)
+            && !MasteryHiddenFloorRules.EquipTextContainsPickupId("16,17", 0));
+
+        Check("override_team_passive_flag_gate",
+            MasteryHiddenFloorRules.ShouldOverrideTeamPassiveFlag(true, false, false, true, true)
+            && !MasteryHiddenFloorRules.ShouldOverrideTeamPassiveFlag(false, false, false, true, true)
+            && !MasteryHiddenFloorRules.ShouldOverrideTeamPassiveFlag(true, true, false, true, true)
+            && !MasteryHiddenFloorRules.ShouldOverrideTeamPassiveFlag(true, false, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldOverrideTeamPassiveFlag(true, false, false, false, true)
+            && !MasteryHiddenFloorRules.ShouldOverrideTeamPassiveFlag(true, false, false, true, false));
+
+        Check("reevaluate_chests_for_remote_mimic_passive_gate",
+            MasteryHiddenFloorRules.ShouldReevaluateChestsForRemoteMimicPassive(true, true, false, false, true)
+            && !MasteryHiddenFloorRules.ShouldReevaluateChestsForRemoteMimicPassive(false, true, false, false, true)
+            && !MasteryHiddenFloorRules.ShouldReevaluateChestsForRemoteMimicPassive(true, false, false, false, true)
+            && !MasteryHiddenFloorRules.ShouldReevaluateChestsForRemoteMimicPassive(true, true, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldReevaluateChestsForRemoteMimicPassive(true, true, false, true, true)
+            && !MasteryHiddenFloorRules.ShouldReevaluateChestsForRemoteMimicPassive(true, true, false, false, false));
+
+        Check("block_rat_theft_for_remote_peer_gate",
+            MasteryHiddenFloorRules.ShouldBlockRatTheftForRemotePeer(true, true, true, 99.9f, false, false, 0, false)
+            && !MasteryHiddenFloorRules.ShouldBlockRatTheftForRemotePeer(true, true, true, 100.0f, false, false, 0, false)
+            && MasteryHiddenFloorRules.ShouldBlockRatTheftForRemotePeer(true, true, true, 400f, true, false, 0, false)
+            && !MasteryHiddenFloorRules.ShouldBlockRatTheftForRemotePeer(true, true, true, 400f, false, true, 0, false)
+            && MasteryHiddenFloorRules.ShouldBlockRatTheftForRemotePeer(true, true, true, 400f, false, true, 1, false)
+            && !MasteryHiddenFloorRules.ShouldBlockRatTheftForRemotePeer(true, true, true, 400f, false, true, 1, true)
+            && !MasteryHiddenFloorRules.ShouldBlockRatTheftForRemotePeer(false, true, true, 10f, true, true, 1, false)
+            && !MasteryHiddenFloorRules.ShouldBlockRatTheftForRemotePeer(true, false, true, 10f, true, true, 1, false)
+            && !MasteryHiddenFloorRules.ShouldBlockRatTheftForRemotePeer(true, true, false, 10f, true, true, 1, false));
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

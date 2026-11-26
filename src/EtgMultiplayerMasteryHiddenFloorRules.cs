@@ -549,5 +549,198 @@ namespace EtgMultiplayer
                 && hasKeyBullet
                 && !hasKeyProjModifier;
         }
+
+        public static bool TryGetWallMimicWakeBounds(
+            float originX,
+            float originY,
+            int cardinalDirection,
+            out float minX,
+            out float minY,
+            out float maxX,
+            out float maxY)
+        {
+            minX = originX;
+            minY = originY;
+            maxX = originX;
+            maxY = originY;
+            if (cardinalDirection == 0)
+            {
+                minY += 1f;
+                maxX += 2f;
+                maxY += 3f;
+                return true;
+            }
+            if (cardinalDirection == 1)
+            {
+                minX += 1f;
+                maxX += 2.5f;
+                maxY += 2f;
+                return true;
+            }
+            if (cardinalDirection == 2)
+            {
+                minY += -1.5f;
+                maxX += 2f;
+                return true;
+            }
+            if (cardinalDirection == 3)
+            {
+                minX += -1.5f;
+                maxY += 2f;
+                return true;
+            }
+            return false;
+        }
+
+        public static bool IsPointInsideWallMimicWakeBox(
+            float x,
+            float y,
+            float minX,
+            float minY,
+            float maxX,
+            float maxY)
+        {
+            return x >= minX && x <= maxX && y >= minY && y <= maxY;
+        }
+
+        public static bool ShouldWakeWallMimicForRemotePeer(
+            bool isHost,
+            bool sessionActive,
+            bool isHidden,
+            bool mimicRingActive,
+            bool peerAliveOnFloor,
+            float peerX,
+            float peerY,
+            float minX,
+            float minY,
+            float maxX,
+            float maxY)
+        {
+            return isHost
+                && sessionActive
+                && isHidden
+                && !mimicRingActive
+                && peerAliveOnFloor
+                && IsPointInsideWallMimicWakeBox(peerX, peerY, minX, minY, maxX, maxY);
+        }
+
+        public static bool IsSharedTeamPassiveFlagTypeName(string typeName)
+        {
+            return typeName == "MimicRingItem"
+                || typeName == "MimicToothNecklaceItem"
+                || typeName == "ChestBrokenImprovementItem"
+                || typeName == "BattleStandardItem"
+                || typeName == "CorpseExplodeActiveItem"
+                || typeName == "RingOfResourcefulRatItem";
+        }
+
+        public static bool EquipTextContainsPickupId(string equipText, int pickupId)
+        {
+            if (string.IsNullOrEmpty(equipText) || pickupId <= 0)
+            {
+                return false;
+            }
+            int length = equipText.Length;
+            int i = 0;
+            while (i < length)
+            {
+                while (i < length && (equipText[i] == ',' || char.IsWhiteSpace(equipText[i])))
+                {
+                    i++;
+                }
+                if (i >= length)
+                {
+                    break;
+                }
+                int value = 0;
+                bool validDigits = false;
+                bool overflow = false;
+                while (i < length && equipText[i] != ',' && !char.IsWhiteSpace(equipText[i]))
+                {
+                    char ch = equipText[i++];
+                    if (ch >= '0' && ch <= '9')
+                    {
+                        validDigits = true;
+                        if (!overflow)
+                        {
+                            int digit = ch - '0';
+                            if (value > (int.MaxValue - digit) / 10)
+                            {
+                                overflow = true;
+                            }
+                            else
+                            {
+                                value = value * 10 + digit;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        validDigits = false;
+                        overflow = true;
+                        while (i < length && equipText[i] != ',')
+                        {
+                            i++;
+                        }
+                        break;
+                    }
+                }
+                while (i < length && equipText[i] != ',')
+                {
+                    if (!char.IsWhiteSpace(equipText[i]))
+                    {
+                        validDigits = false;
+                    }
+                    i++;
+                }
+                if (validDigits && !overflow && value == pickupId)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public static bool ShouldOverrideTeamPassiveFlag(
+            bool sessionActive,
+            bool isGenerating,
+            bool localResult,
+            bool isSupportedSharedPassive,
+            bool anyConnectedRemoteHolds)
+        {
+            return sessionActive
+                && !isGenerating
+                && !localResult
+                && isSupportedSharedPassive
+                && anyConnectedRemoteHolds;
+        }
+
+        public static bool ShouldReevaluateChestsForRemoteMimicPassive(
+            bool isHost,
+            bool sessionActive,
+            bool isGenerating,
+            bool heldBefore,
+            bool heldNow)
+        {
+            return isHost && sessionActive && !isGenerating && !heldBefore && heldNow;
+        }
+
+        public static bool ShouldBlockRatTheftForRemotePeer(
+            bool sessionActive,
+            bool vanillaWouldSteal,
+            bool peerAliveOnFloor,
+            float sqrDistanceToPeer,
+            bool peerInSameRoom,
+            bool peerInConnectedRoom,
+            int priorTheftAttempts,
+            bool isTelevision)
+        {
+            return sessionActive
+                && vanillaWouldSteal
+                && peerAliveOnFloor
+                && (sqrDistanceToPeer < 100f
+                    || peerInSameRoom
+                    || (!isTelevision && priorTheftAttempts > 0 && peerInConnectedRoom));
+        }
     }
 }
