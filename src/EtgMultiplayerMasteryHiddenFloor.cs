@@ -102,8 +102,21 @@ namespace EtgMultiplayer
             AccessTools.Field(typeof(MagazineRackItem), "m_instanceRack");
         private static readonly MethodInfo IronCoinSlaughterRoomMethod =
             AccessTools.Method(typeof(IronCoinItem), "SlaughterRoom", new Type[] { typeof(RoomHandler) });
+        private static readonly FieldInfo YellowChamberPlayerField =
+            AccessTools.Field(typeof(YellowChamberItem), "m_player");
+        private static readonly MethodInfo YellowChamberDelayedDestroyMethod =
+            AccessTools.Method(typeof(YellowChamberItem), "DelayedDestroyEnemy",
+                new Type[] { typeof(AIActor), typeof(tk2dSpriteAnimator) });
+        private static readonly MethodInfo AuraGetRangeMultiplierMethod =
+            AccessTools.Method(typeof(AuraItem), "GetRangeMultiplier", Type.EmptyTypes);
+        private static readonly MethodInfo AuraGetDamageMultiplierMethod =
+            AccessTools.Method(typeof(AuraItem), "GetDamageMultiplier", Type.EmptyTypes);
         private static GameObject cachedMagazineRackPrefab;
         private static IronCoinItem cachedIronCoinPrefab;
+        private static YellowChamberItem cachedYellowChamberPrefab;
+        private static TableFlipItem cachedTableStunPrefab;
+        private static TableFlipItem cachedTableHeatPrefab;
+        private static StunEnemiesInRoomItem cachedChaffGrenadePrefab;
 
         private sealed class BossFlawlessRoomState
         {
@@ -154,6 +167,11 @@ namespace EtgMultiplayer
         private const byte MagazineRackSpawnTrapAction = 0xF7;
         private const byte BombCompanionAppTrapAction = 0xF6;
         private const byte IronCoinTrapAction = 0xF5;
+        private const byte YellowChamberCharmTrapAction = 0xF4;
+        private const byte TableTechStunTrapAction = 0xF3;
+        private const byte TableTechHeatTrapAction = 0xF2;
+        private const byte TableTechHeatSynergyTrapAction = 0xF1;
+        private const byte ChaffGrenadeTrapAction = 0xF0;
         private int remoteMimicPassiveTrackedFloor = int.MinValue;
         private bool remoteMimicRingHeldOnFloor;
         private bool remoteMimicToothHeldOnFloor;
@@ -164,6 +182,12 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, float> localMagazineRackIds = new Dictionary<int, float>();
         private int replayedMagazineRackFloor = int.MinValue;
         private readonly HashSet<int> replayedMagazineRackIds = new HashSet<int>();
+        private int remoteYellowChamberFloor = int.MinValue;
+        private readonly Dictionary<int, AIActor> remoteYellowChamberCharmed = new Dictionary<int, AIActor>();
+        private int clientAuraFloor = int.MinValue;
+        private readonly Dictionary<int, float> clientAuraPendingDamage = new Dictionary<int, float>();
+        private readonly Dictionary<int, float> clientAuraLastFlushAt = new Dictionary<int, float>();
+        private readonly List<AIActor> clientItemReplicaTargets = new List<AIActor>();
 
         private void InstallMasteryAndHiddenFloorHooks(Harmony harmony)
         {
@@ -581,10 +605,71 @@ namespace EtgMultiplayer
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyMagazineRackTrapPrefix"));
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyBombCompanionAppTrapPrefix"));
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyIronCoinTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyYellowChamberTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyTableTechStunTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyTableTechHeatTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyChaffGrenadeTrapPrefix"));
             }
             if (tryReplayEnv != null)
             {
                 harmony.Patch(tryReplayEnv, prefix: new HarmonyMethod(hooks, "TryReplayMagazineRackTrapPrefix"));
+            }
+            MethodInfo yellowChamberCombat = AccessTools.Method(typeof(YellowChamberItem), "OnEnteredCombat", Type.EmptyTypes);
+            if (yellowChamberCombat != null)
+            {
+                harmony.Patch(yellowChamberCombat, prefix: new HarmonyMethod(hooks, "ClientYellowChamberEnteredCombatPrefix"));
+            }
+            MethodInfo onDamagedPassive = AccessTools.Method(typeof(OnDamagedPassiveItem), "PlayerTookDamage",
+                new Type[] { typeof(float), typeof(float), typeof(CoreDamageTypes), typeof(DamageCategory), typeof(Vector2) });
+            if (onDamagedPassive != null)
+            {
+                harmony.Patch(onDamagedPassive, postfix: new HarmonyMethod(hooks, "ClientOnDamagedPassivePostfix"));
+            }
+            MethodInfo auraDo = AccessTools.Method(typeof(AuraItem), "DoAura", Type.EmptyTypes);
+            if (auraDo != null)
+            {
+                harmony.Patch(auraDo, prefix: new HarmonyMethod(hooks, "ClientAuraItemDoAuraPrefix"));
+            }
+            MethodInfo tableStun = AccessTools.Method(typeof(TableFlipItem), "HandleStunEffect", Type.EmptyTypes);
+            if (tableStun != null)
+            {
+                harmony.Patch(tableStun, postfix: new HarmonyMethod(hooks, "ClientTableTechStunPostfix"));
+            }
+            MethodInfo tableHeat = AccessTools.Method(typeof(TableFlipItem), "HandleHeatEffects",
+                new Type[] { typeof(FlippableCover) });
+            if (tableHeat != null)
+            {
+                harmony.Patch(tableHeat, postfix: new HarmonyMethod(hooks, "ClientTableTechHeatPostfix"));
+            }
+            MethodInfo chaffHit = AccessTools.Method(typeof(StunEnemiesInRoomItem), "OnHitGround",
+                new Type[] { typeof(DebrisObject) });
+            if (chaffHit != null)
+            {
+                harmony.Patch(chaffHit, postfix: new HarmonyMethod(hooks, "ClientChaffGrenadeHitGroundPostfix"));
+            }
+            MethodInfo bottleCanBeUsed = AccessTools.Method(typeof(EmptyBottleItem), "CanBeUsed",
+                new Type[] { typeof(PlayerController) });
+            if (bottleCanBeUsed != null)
+            {
+                harmony.Patch(bottleCanBeUsed, postfix: new HarmonyMethod(hooks, "ClientEmptyBottleCanBeUsedPostfix"));
+            }
+            MethodInfo bottleFullConsumed = AccessTools.Method(typeof(EmptyBottleItem), "BottleFullCanBeConsumed",
+                new Type[] { typeof(PlayerController) });
+            if (bottleFullConsumed != null)
+            {
+                harmony.Patch(bottleFullConsumed, postfix: new HarmonyMethod(hooks, "ClientEmptyBottleFullCanBeConsumedPostfix"));
+            }
+            MethodInfo bottleDoEffect = AccessTools.Method(typeof(EmptyBottleItem), "DoEffect",
+                new Type[] { typeof(PlayerController) });
+            if (bottleDoEffect != null)
+            {
+                harmony.Patch(bottleDoEffect, prefix: new HarmonyMethod(hooks, "ClientEmptyBottleDoEffectPrefix"));
+            }
+            MethodInfo senseDirEffect = AccessTools.Method(typeof(SenseOfDirectionItem), "DoEffect",
+                new Type[] { typeof(PlayerController) });
+            if (senseDirEffect != null)
+            {
+                harmony.Patch(senseDirEffect, prefix: new HarmonyMethod(hooks, "ClientSenseOfDirectionDoEffectPrefix"));
             }
         }
 
@@ -1022,6 +1107,7 @@ namespace EtgMultiplayer
             RefreshHiddenFloorCacheIfNeeded(false);
             WakeOccupiedHiddenFloorRooms(gm.Dungeon);
             TickRemoteHiddenFloorEntries(gm, gm.Dungeon);
+            TickRemoteYellowChamberCharmed();
         }
 
         private void TickBossFlawlessTracking(Dungeon dungeon)
@@ -4090,6 +4176,691 @@ namespace EtgMultiplayer
                 }
             }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static YellowChamberItem ResolveYellowChamberPrefab()
+        {
+            if (cachedYellowChamberPrefab != null) return cachedYellowChamberPrefab;
+            PickupObjectDatabase db = PickupObjectDatabase.Instance;
+            if (db != null && db.Objects != null)
+            {
+                for (int i = 0; i < db.Objects.Count; i++)
+                {
+                    YellowChamberItem item = db.Objects[i] as YellowChamberItem;
+                    if (item != null)
+                    {
+                        cachedYellowChamberPrefab = item;
+                        return cachedYellowChamberPrefab;
+                    }
+                }
+            }
+            YellowChamberItem[] loaded = Resources.FindObjectsOfTypeAll<YellowChamberItem>();
+            for (int i = 0; i < loaded.Length; i++)
+            {
+                if (loaded[i] != null)
+                {
+                    cachedYellowChamberPrefab = loaded[i];
+                    return cachedYellowChamberPrefab;
+                }
+            }
+            return null;
+        }
+
+        private static TableFlipItem ResolveTableFlipPrefab(bool needStun, bool needHeat)
+        {
+            if (needStun && cachedTableStunPrefab != null) return cachedTableStunPrefab;
+            if (needHeat && cachedTableHeatPrefab != null) return cachedTableHeatPrefab;
+            PickupObjectDatabase db = PickupObjectDatabase.Instance;
+            if (db != null && db.Objects != null)
+            {
+                for (int i = 0; i < db.Objects.Count; i++)
+                {
+                    TableFlipItem item = db.Objects[i] as TableFlipItem;
+                    if (item == null) continue;
+                    if (item.TableStunsEnemies && cachedTableStunPrefab == null) cachedTableStunPrefab = item;
+                    if (item.TableHeat && cachedTableHeatPrefab == null) cachedTableHeatPrefab = item;
+                }
+            }
+            if ((needStun && cachedTableStunPrefab == null) || (needHeat && cachedTableHeatPrefab == null))
+            {
+                TableFlipItem[] loaded = Resources.FindObjectsOfTypeAll<TableFlipItem>();
+                for (int i = 0; i < loaded.Length; i++)
+                {
+                    TableFlipItem item = loaded[i];
+                    if (item == null) continue;
+                    if (item.TableStunsEnemies && cachedTableStunPrefab == null) cachedTableStunPrefab = item;
+                    if (item.TableHeat && cachedTableHeatPrefab == null) cachedTableHeatPrefab = item;
+                }
+            }
+            return needStun ? cachedTableStunPrefab : (needHeat ? cachedTableHeatPrefab : null);
+        }
+
+        private static StunEnemiesInRoomItem ResolveChaffGrenadePrefab()
+        {
+            if (cachedChaffGrenadePrefab != null) return cachedChaffGrenadePrefab;
+            PickupObjectDatabase db = PickupObjectDatabase.Instance;
+            if (db != null && db.Objects != null)
+            {
+                for (int i = 0; i < db.Objects.Count; i++)
+                {
+                    SpawnObjectPlayerItem spawn = db.Objects[i] as SpawnObjectPlayerItem;
+                    if (spawn == null || spawn.objectToSpawn == null) continue;
+                    StunEnemiesInRoomItem stun = spawn.objectToSpawn.GetComponent<StunEnemiesInRoomItem>();
+                    if (stun != null)
+                    {
+                        cachedChaffGrenadePrefab = stun;
+                        return cachedChaffGrenadePrefab;
+                    }
+                }
+            }
+            StunEnemiesInRoomItem[] loaded = Resources.FindObjectsOfTypeAll<StunEnemiesInRoomItem>();
+            for (int i = 0; i < loaded.Length; i++)
+            {
+                if (loaded[i] != null)
+                {
+                    cachedChaffGrenadePrefab = loaded[i];
+                    return cachedChaffGrenadePrefab;
+                }
+            }
+            return null;
+        }
+
+        private bool HasClientReplicaInRoom(RoomHandler room)
+        {
+            if (room == null) return false;
+            List<AIActor> targets = PlayerReplicaRoomTargets(room, clientItemReplicaTargets);
+            for (int i = 0; i < targets.Count; i++)
+            {
+                AIActor actor = targets[i];
+                if (actor != null && actor.healthHaver != null && actor.healthHaver.IsAlive) return true;
+            }
+            return false;
+        }
+
+        private void QueueClientRoomReplicaDamage(
+            RoomHandler room,
+            Vector2 center,
+            float radius,
+            float damage,
+            CoreDamageTypes damageTypes,
+            bool requireNormalNotGone,
+            GameObject burstVfx)
+        {
+            if (room == null || damage <= 0f || radius <= 0f) return;
+            List<AIActor> targets = PlayerReplicaRoomTargets(room, clientItemReplicaTargets);
+            float sqrRadius = radius * radius;
+            for (int i = 0; i < targets.Count; i++)
+            {
+                AIActor actor = targets[i];
+                if (actor == null || actor.healthHaver == null || actor.healthHaver.IsDead) continue;
+                if (requireNormalNotGone && (!actor.IsNormalEnemy || actor.IsGone)) continue;
+                if ((actor.CenterPosition - center).sqrMagnitude >= sqrRadius) continue;
+                int id;
+                EnemyState enemy;
+                if (!TryFindEnemy(actor.healthHaver, out id, out enemy) || enemy.floor != myFloor) continue;
+                QueueEnemyHit(id, enemy, damage, Vector2.zero, damageTypes, DamageCategory.Normal,
+                    false, null, false, EnemyHitNativePlayerInstantEffect);
+                if (burstVfx != null) actor.PlayEffectOnActor(burstVfx, Vector3.zero);
+            }
+        }
+
+        private static bool ClientYellowChamberEnteredCombatPrefix(YellowChamberItem __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted) return true;
+            PlayerController owner = __instance != null && YellowChamberPlayerField != null
+                ? YellowChamberPlayerField.GetValue(__instance) as PlayerController : null;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            bool valid = __instance != null && owner != null && owner == primary && owner.CurrentRoom != null;
+            float roll = valid ? UnityEngine.Random.value : 1f;
+            if (valid && MasteryHiddenFloorRules.ShouldSendClientYellowChamberRequest(
+                plugin.IsClient, plugin.sessionStarted, true, roll, __instance.ChanceToHappen))
+            {
+                plugin.SendEnvironmentTrapRequest(owner.transform, YellowChamberCharmTrapAction);
+            }
+            return false;
+        }
+
+        private static bool ApplyYellowChamberTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsYellowChamberTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, YellowChamberCharmTrapAction))
+            {
+                return true;
+            }
+            Peer remote;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || gm == null || gm.Dungeon == null || gm.Dungeon.data == null)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            if (__instance.remoteYellowChamberFloor != __instance.hostFloorCounter)
+            {
+                __instance.remoteYellowChamberFloor = __instance.hostFloorCounter;
+                __instance.remoteYellowChamberCharmed.Clear();
+            }
+            AIActor existing;
+            if (__instance.remoteYellowChamberCharmed.TryGetValue(slot, out existing)
+                && existing != null && existing.healthHaver != null && existing.healthHaver.IsAlive)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+                return false;
+            }
+            YellowChamberItem prefab = ResolveYellowChamberPrefab();
+            RoomHandler room = RemoteRoomAt(remote, gm.Dungeon);
+            if (prefab != null && prefab.CharmEffect != null && room != null)
+            {
+                List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+                if (enemies != null)
+                {
+                    List<AIActor> candidates = new List<AIActor>();
+                    for (int i = 0; i < enemies.Count; i++)
+                    {
+                        AIActor actor = enemies[i];
+                        if (actor == null || !actor.IsNormalEnemy || actor.healthHaver == null
+                            || actor.healthHaver.IsBoss || actor.IsHarmlessEnemy || actor.IgnoreForRoomClear)
+                        {
+                            continue;
+                        }
+                        candidates.Add(actor);
+                    }
+                    if (candidates.Count > 1)
+                    {
+                        AIActor chosen = candidates[UnityEngine.Random.Range(0, candidates.Count)];
+                        chosen.IgnoreForRoomClear = true;
+                        if (chosen.ParentRoom != null) chosen.ParentRoom.ResetEnemyHPPercentage();
+                        chosen.ApplyEffect(prefab.CharmEffect);
+                        __instance.remoteYellowChamberCharmed[slot] = chosen;
+                    }
+                }
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private void TickRemoteYellowChamberCharmed()
+        {
+            if (remoteYellowChamberCharmed.Count == 0) return;
+            if (remoteYellowChamberFloor != hostFloorCounter)
+            {
+                remoteYellowChamberFloor = hostFloorCounter;
+                remoteYellowChamberCharmed.Clear();
+                return;
+            }
+            List<int> slots = new List<int>(remoteYellowChamberCharmed.Keys);
+            YellowChamberItem prefab = ResolveYellowChamberPrefab();
+            for (int i = 0; i < slots.Count; i++)
+            {
+                int slot = slots[i];
+                AIActor enemy;
+                if (!remoteYellowChamberCharmed.TryGetValue(slot, out enemy)) continue;
+                bool alive = enemy != null && enemy.healthHaver != null && enemy.healthHaver.IsAlive;
+                if (!alive)
+                {
+                    remoteYellowChamberCharmed.Remove(slot);
+                    continue;
+                }
+                bool hasRoom = enemy.ParentRoom != null;
+                int remaining = hasRoom ? enemy.ParentRoom.GetActiveEnemiesCount(RoomHandler.ActiveEnemyType.RoomClear) : 0;
+                if (!MasteryHiddenFloorRules.ShouldEatRemoteYellowChamberEnemy(alive, hasRoom, remaining))
+                {
+                    continue;
+                }
+                remoteYellowChamberCharmed.Remove(slot);
+                if (enemy.behaviorSpeculator != null) enemy.behaviorSpeculator.Stun(1f);
+                if (enemy.knockbackDoer != null) enemy.knockbackDoer.SetImmobile(true, "YellowChamberItem");
+                GameObject vfx = (prefab != null && prefab.EraseVFX != null)
+                    ? enemy.PlayEffectOnActor(prefab.EraseVFX, new Vector3(0f, -1f, 0f), false) : null;
+                tk2dSpriteAnimator vfxAnimator = vfx != null ? vfx.GetComponent<tk2dSpriteAnimator>() : null;
+                if (prefab != null && YellowChamberDelayedDestroyMethod != null)
+                {
+                    enemy.StartCoroutine((System.Collections.IEnumerator)YellowChamberDelayedDestroyMethod.Invoke(
+                        prefab, new object[] { enemy, vfxAnimator }));
+                }
+                else
+                {
+                    enemy.EraseFromExistence();
+                }
+            }
+        }
+
+        private static void ClientOnDamagedPassivePostfix(OnDamagedPassiveItem __instance, float __0, float __1)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (__instance == null || plugin == null) return;
+            PlayerController owner = __instance.Owner;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            bool hasRoom = owner != null && owner == primary && owner.CurrentRoom != null;
+            if (!MasteryHiddenFloorRules.ShouldSendClientOnDamagedRoomDamage(
+                plugin.IsClient, plugin.sessionStarted, __instance.DoesDamageToEnemiesInRoom,
+                __instance.DamageToEnemiesInRoom, __0, __1, __instance.DoesEffectOnArmorLoss, hasRoom))
+            {
+                return;
+            }
+            plugin.QueueClientRoomReplicaDamage(owner.CurrentRoom, owner.CenterPosition, 100f,
+                __instance.DamageToEnemiesInRoom, CoreDamageTypes.None, false, null);
+        }
+
+        private static bool ClientAuraItemDoAuraPrefix(AuraItem __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __instance == null) return true;
+            PlayerController owner = __instance.Owner;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (owner == null || owner != primary || owner.CurrentRoom == null) return false;
+            if (plugin.clientAuraFloor != plugin.myFloor)
+            {
+                plugin.clientAuraFloor = plugin.myFloor;
+                plugin.clientAuraPendingDamage.Clear();
+                plugin.clientAuraLastFlushAt.Clear();
+            }
+            float rangeMult = AuraGetRangeMultiplierMethod != null
+                ? (float)AuraGetRangeMultiplierMethod.Invoke(__instance, null) : 1f;
+            float dmgMult = AuraGetDamageMultiplierMethod != null
+                ? (float)AuraGetDamageMultiplierMethod.Invoke(__instance, null) : 1f;
+            float radius = __instance.AuraRadius * rangeMult;
+            float dps = __instance.DamagePerSecond * dmgMult;
+            float dt = BraveTime.DeltaTime;
+            if (!MasteryHiddenFloorRules.ShouldRunClientAuraProxy(
+                plugin.IsClient, plugin.sessionStarted, true, radius, dps, dt))
+            {
+                return false;
+            }
+            List<AIActor> targets = plugin.PlayerReplicaRoomTargets(owner.CurrentRoom, plugin.clientItemReplicaTargets);
+            float now = Time.unscaledTime;
+            bool didDamage = false;
+            for (int i = 0; i < targets.Count; i++)
+            {
+                AIActor actor = targets[i];
+                if (actor == null || actor.healthHaver == null || actor.healthHaver.IsDead) continue;
+                int id;
+                EnemyState enemy;
+                if (!plugin.TryFindEnemy(actor.healthHaver, out id, out enemy) || enemy.floor != plugin.myFloor) continue;
+                float dist = Vector2.Distance(actor.CenterPosition, owner.CenterPosition);
+                float frameDamage = MasteryHiddenFloorRules.ComputeAuraFrameDamage(
+                    dps, dt, dist, radius, __instance.DamageFallsOffInRadius);
+                if (frameDamage <= 0f) continue;
+                didDamage = true;
+                float acc;
+                plugin.clientAuraPendingDamage.TryGetValue(id, out acc);
+                acc += frameDamage;
+                float lastFlush;
+                if (!plugin.clientAuraLastFlushAt.TryGetValue(id, out lastFlush))
+                {
+                    lastFlush = now;
+                    plugin.clientAuraLastFlushAt[id] = now;
+                }
+                if (MasteryHiddenFloorRules.ShouldFlushAuraAccumulatedDamage(acc, now - lastFlush, 1.0f, 0.2f, 0.05f))
+                {
+                    plugin.QueueEnemyHit(id, enemy, acc, Vector2.zero, __instance.damageTypes,
+                        DamageCategory.Normal, false, null, false, EnemyHitNativePlayerInstantEffect);
+                    plugin.clientAuraPendingDamage[id] = 0f;
+                    plugin.clientAuraLastFlushAt[id] = now;
+                }
+                else
+                {
+                    plugin.clientAuraPendingDamage[id] = acc;
+                }
+            }
+            if (didDamage) owner.DidUnstealthyAction();
+            return false;
+        }
+
+        private static void ClientTableTechStunPostfix(TableFlipItem __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (__instance == null || plugin == null) return;
+            PlayerController owner = __instance.Owner;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            bool hasRoom = owner != null && owner == primary && owner.CurrentRoom != null;
+            if (!MasteryHiddenFloorRules.ShouldSendClientTableTechStunRequest(
+                plugin.IsClient, plugin.sessionStarted, __instance.TableStunsEnemies, hasRoom))
+            {
+                return;
+            }
+            plugin.SendEnvironmentTrapRequest(owner.transform, TableTechStunTrapAction);
+        }
+
+        private static bool ApplyTableTechStunTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsTableTechStunTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, TableTechStunTrapAction))
+            {
+                return true;
+            }
+            Peer remote;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || gm == null || gm.Dungeon == null || gm.Dungeon.data == null)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            TableFlipItem prefab = ResolveTableFlipPrefab(true, false);
+            float chance = prefab != null ? prefab.ChanceToStun : 1f;
+            float duration = prefab != null ? prefab.StunDuration : 4f;
+            float radius = prefab != null ? prefab.StunRadius : 10f;
+            bool allInRoom = prefab == null || prefab.StunsAllEnemiesInRoom;
+            RoomHandler room = RemoteRoomAt(remote, gm.Dungeon);
+            if (room != null)
+            {
+                List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+                if (enemies != null)
+                {
+                    for (int i = 0; i < enemies.Count; i++)
+                    {
+                        AIActor actor = enemies[i];
+                        if (actor == null || actor.healthHaver == null || actor.healthHaver.IsBoss
+                            || actor.behaviorSpeculator == null)
+                        {
+                            continue;
+                        }
+                        if (UnityEngine.Random.value >= chance) continue;
+                        if (allInRoom || Vector2.Distance(actor.CenterPosition, remote.netPos) < radius)
+                        {
+                            actor.ClearPath();
+                            actor.behaviorSpeculator.Interrupt();
+                            actor.behaviorSpeculator.Stun(duration);
+                        }
+                    }
+                }
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static void ClientTableTechHeatPostfix(TableFlipItem __instance, FlippableCover __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (__instance == null || plugin == null) return;
+            PlayerController owner = __instance.Owner;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (!MasteryHiddenFloorRules.ShouldSendClientTableTechHeatRequest(
+                plugin.IsClient, plugin.sessionStarted, __instance.TableHeat,
+                __0 != null && __0.transform != null, owner != null && owner == primary))
+            {
+                return;
+            }
+            bool hasSynergy = owner.HasActiveBonusSynergy(CustomSynergyType.HIDDEN_TECH_FLARE);
+            plugin.SendEnvironmentTrapRequest(__0.transform,
+                hasSynergy ? TableTechHeatSynergyTrapAction : TableTechHeatTrapAction);
+        }
+
+        private static bool ApplyTableTechHeatTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            bool hasSynergy;
+            if (__instance == null || !MasteryHiddenFloorRules.IsTableTechHeatTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, TableTechHeatTrapAction, TableTechHeatSynergyTrapAction, out hasSynergy))
+            {
+                return true;
+            }
+            Peer remote;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || ((Vector2)remote.netPos - position).sqrMagnitude > 4096f
+                || gm == null || gm.Dungeon == null || gm.Dungeon.data == null)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            TableFlipItem prefab = ResolveTableFlipPrefab(false, true);
+            if (prefab != null && (prefab.TableHeatEffect != null || prefab.TableHeatSynergyEffect != null))
+            {
+                gm.Dungeon.StartCoroutine(__instance.HostTableTechHeatRoutine(
+                    gm.Dungeon, position, prefab, hasSynergy, slot));
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private System.Collections.IEnumerator HostTableTechHeatRoutine(
+            Dungeon dungeon, Vector2 position, TableFlipItem prefab, bool hasSynergy, int slot)
+        {
+            if (dungeon == null || dungeon.data == null || prefab == null) yield break;
+            IntVector2 cell = position.ToIntVector2(VectorConversions.Floor);
+            if (!dungeon.data.CheckInBoundsAndValid(cell.x, cell.y)) yield break;
+            RoomHandler room = dungeon.data.GetAbsoluteRoomFromPosition(cell);
+            if (room == null) yield break;
+            float modRadius = hasSynergy ? prefab.TableHeatSynergyRadius : prefab.TableHeatRadius;
+            float duration = prefab.TableHeatDuration;
+            GameActorFireEffect effect = (hasSynergy && prefab.TableHeatSynergyEffect != null)
+                ? prefab.TableHeatSynergyEffect : prefab.TableHeatEffect;
+            HeatIndicatorController indicator = null;
+            GameObject indicatorRes = ResourceCache.Acquire("Global VFX/HeatIndicator") as GameObject;
+            if (indicatorRes != null)
+            {
+                GameObject indObj = UnityEngine.Object.Instantiate(indicatorRes, position.ToVector3ZisY(), Quaternion.identity);
+                indicator = indObj != null ? indObj.GetComponent<HeatIndicatorController>() : null;
+                if (indicator != null) indicator.CurrentRadius = modRadius;
+            }
+            Action<AIActor, float> auraAction = delegate(AIActor actor, float dist)
+            {
+                if (actor != null && effect != null) actor.ApplyEffect(effect);
+            };
+            float elapsed = 0f;
+            while (elapsed < duration && dungeon != null && GameManager.HasInstance && GameManager.Instance.Dungeon == dungeon)
+            {
+                elapsed += BraveTime.DeltaTime;
+                int prevSlot = applyingEffectAttributionSlot;
+                applyingEffectAttributionSlot = slot;
+                try
+                {
+                    room.ApplyActionToNearbyEnemies(position, modRadius, auraAction);
+                }
+                finally
+                {
+                    applyingEffectAttributionSlot = prevSlot;
+                }
+                yield return null;
+            }
+            if (indicator != null) indicator.EndEffect();
+        }
+
+        private static void ClientChaffGrenadeHitGroundPostfix(StunEnemiesInRoomItem __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !MasteryHiddenFloorRules.ShouldSendClientChaffGrenadeRequest(
+                plugin.IsClient, plugin.sessionStarted, __instance != null && __instance.transform != null))
+            {
+                return;
+            }
+            plugin.SendEnvironmentTrapRequest(__instance.transform, ChaffGrenadeTrapAction);
+        }
+
+        private static bool ApplyChaffGrenadeTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsChaffGrenadeTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, ChaffGrenadeTrapAction))
+            {
+                return true;
+            }
+            Peer remote;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || ((Vector2)remote.netPos - position).sqrMagnitude > 4096f
+                || gm == null || gm.Dungeon == null || gm.Dungeon.data == null)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            StunEnemiesInRoomItem prefab = ResolveChaffGrenadePrefab();
+            float duration = prefab != null ? prefab.StunDuration : 5f;
+            bool doParticles = prefab == null || prefab.DoChaffParticles;
+            bool allowSteal = prefab == null || prefab.AllowStealing;
+            IntVector2 cell = position.ToIntVector2(VectorConversions.Floor);
+            RoomHandler room = gm.Dungeon.data.CheckInBoundsAndValid(cell.x, cell.y)
+                ? gm.Dungeon.data.GetAbsoluteRoomFromPosition(cell) : RemoteRoomAt(remote, gm.Dungeon);
+            if (room != null)
+            {
+                List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+                if (enemies != null)
+                {
+                    for (int i = 0; i < enemies.Count; i++)
+                    {
+                        AIActor actor = enemies[i];
+                        if (actor != null && actor.behaviorSpeculator != null)
+                        {
+                            actor.behaviorSpeculator.Stun(duration);
+                        }
+                    }
+                }
+                if (doParticles && room.area != null)
+                {
+                    GlobalSparksDoer.DoRandomParticleBurst(100,
+                        room.area.basePosition.ToVector3(),
+                        room.area.basePosition.ToVector3() + room.area.dimensions.ToVector3(),
+                        Vector3.up / 3f, 180f, 0f, 0.125f, duration, Color.yellow,
+                        GlobalSparksDoer.SparksType.FLOATY_CHAFF);
+                }
+                if (allowSteal && StaticReferenceManager.AllShops != null)
+                {
+                    List<BaseShopController> shops = StaticReferenceManager.AllShops;
+                    for (int j = 0; j < shops.Count; j++)
+                    {
+                        if (shops[j] != null && shops[j].GetAbsoluteParentRoom() == room)
+                        {
+                            shops[j].SetCapableOfBeingStolenFrom(true, "StunEnemiesInRoomItem", duration);
+                        }
+                    }
+                }
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static void ClientEmptyBottleCanBeUsedPostfix(EmptyBottleItem __instance, PlayerController __0, ref bool __result)
+        {
+            if (__result || __instance == null || __0 == null) return;
+            EtgMultiplayerPlugin plugin = Instance;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (plugin == null || __0 != primary || __0.CurrentRoom == null) return;
+            if (MasteryHiddenFloorRules.ShouldAllowClientEmptyBottleSoulUse(
+                plugin.IsClient, plugin.sessionStarted,
+                __instance.Contents == EmptyBottleItem.EmptyBottleContents.ENEMY_SOUL,
+                plugin.HasClientReplicaInRoom(__0.CurrentRoom)))
+            {
+                __result = true;
+            }
+        }
+
+        private static void ClientEmptyBottleFullCanBeConsumedPostfix(EmptyBottleItem __instance, PlayerController __0, ref bool __result)
+        {
+            if (__result || __instance == null || __0 == null) return;
+            EtgMultiplayerPlugin plugin = Instance;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (plugin == null || __0 != primary || __0.CurrentRoom == null) return;
+            if (MasteryHiddenFloorRules.ShouldAllowClientEmptyBottleSoulUse(
+                plugin.IsClient, plugin.sessionStarted,
+                __instance.Contents == EmptyBottleItem.EmptyBottleContents.ENEMY_SOUL,
+                plugin.HasClientReplicaInRoom(__0.CurrentRoom)))
+            {
+                __result = true;
+            }
+        }
+
+        private static bool ClientEmptyBottleDoEffectPrefix(EmptyBottleItem __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (__instance == null || plugin == null || __0 == null) return true;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            bool hasRoom = __0 == primary && __0.CurrentRoom != null;
+            if (MasteryHiddenFloorRules.ShouldSendClientEmptyBottleSoulDamage(
+                plugin.IsClient, plugin.sessionStarted,
+                __instance.Contents == EmptyBottleItem.EmptyBottleContents.ENEMY_SOUL,
+                __instance.SoulDamage, hasRoom))
+            {
+                plugin.QueueClientRoomReplicaDamage(__0.CurrentRoom, __0.transform.position.XY(),
+                    100f, __instance.SoulDamage, CoreDamageTypes.None, true, __instance.OnBurstDamageVFX);
+            }
+            return true;
+        }
+
+        private static bool ClientSenseOfDirectionDoEffectPrefix(SenseOfDirectionItem __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted
+                || __instance == null || __0 == null
+                || gm == null || gm.Dungeon == null || gm.Dungeon.data == null || gm.Dungeon.data.rooms == null)
+            {
+                return true;
+            }
+            List<RoomHandler> rooms = gm.Dungeon.data.rooms;
+            bool hasExit = false;
+            RoomHandler floorBossRoom = null;
+            RoomHandler anyBossRoom = null;
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                RoomHandler room = rooms[i];
+                if (room == null || room.area == null) continue;
+                if (room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.EXIT)
+                {
+                    hasExit = true;
+                    break;
+                }
+                if (room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS)
+                {
+                    if (anyBossRoom == null) anyBossRoom = room;
+                    if (floorBossRoom == null
+                        && room.area.PrototypeRoomBossSubcategory == PrototypeDungeonRoom.RoomBossSubCategory.FLOOR_BOSS)
+                    {
+                        floorBossRoom = room;
+                    }
+                }
+            }
+            bool hasLich = false;
+            if (!hasExit && StaticReferenceManager.AllEnemies != null)
+            {
+                List<AIActor> allEnemies = StaticReferenceManager.AllEnemies;
+                for (int j = 0; j < allEnemies.Count; j++)
+                {
+                    if (allEnemies[j] != null && allEnemies[j].GetComponent<LichDeathController>() != null)
+                    {
+                        hasLich = true;
+                        break;
+                    }
+                }
+            }
+            RoomHandler targetRoom = floorBossRoom != null ? floorBossRoom : anyBossRoom;
+            if (!MasteryHiddenFloorRules.ShouldUseSenseOfDirectionBossFallback(
+                plugin.IsClient, plugin.sessionStarted, hasExit, hasLich, targetRoom != null))
+            {
+                return true;
+            }
+            RoomHandler currentRoom = __0.CurrentRoom;
+            if (currentRoom != null && targetRoom != currentRoom)
+            {
+                List<RoomHandler> path = SenseOfDirectionItem.FindPathBetweenNodes(currentRoom, targetRoom, rooms);
+                IntVector2 targetCell = __0.CenterPosition.ToIntVector2(VectorConversions.Floor);
+                if (path != null && path.Count > 0 && (path[0] != currentRoom || path.Count >= 2))
+                {
+                    RoomHandler nextRoom = path[0] != currentRoom ? path[0] : path[1];
+                    RuntimeExitDefinition exitDef = currentRoom.GetExitDefinitionForConnectedRoom(nextRoom);
+                    if (exitDef != null) targetCell = exitDef.GetUpstreamBasePosition();
+                }
+                Vector2 dir = targetCell.ToCenterVector2() - __0.CenterPosition;
+                if (__instance.arrowVFX != null)
+                {
+                    SpawnManager.SpawnVFX(__instance.arrowVFX,
+                        __0.SpriteBottomCenter + dir.ToVector3ZUp().normalized,
+                        Quaternion.Euler(0f, 0f, BraveMathCollege.Atan2Degrees(dir)), false);
+                }
+            }
             return false;
         }
     }
