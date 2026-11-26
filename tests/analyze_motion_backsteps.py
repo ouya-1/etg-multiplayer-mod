@@ -1,40 +1,57 @@
-"""#366: count short-lived reversals (back-steps) of the remote body in UiCapture motion traces.
+"""#366: count short horizontal reversals of the remote body in UiCapture motion traces.
 
-Reads <run>/<A|B>/uinet-motion-<on|off>.tsv written by tests/RealPlayUiNetCapture.cs (columns t, dt, ghostX, ...).
-A back-step is a run of frames moving against the surrounding direction that lasts < 0.25 s and is bracketed by
-motion in the same direction on both sides; commanded turn-arounds last a whole 0.9 s segment and are not counted.
-Steps above 1 tile (snaps) and below 1e-4 tile are ignored. Usage: python -I analyze_motion_backsteps.py <run-dir>...
+A reverse run shorter than 0.25 s counts only when bracketed by motion in the
+same direction. A 2D step over one tile breaks continuity. The producer exports
+coordinates and elapsed seconds to four decimal places: use those units for
+thresholds, not inferred pre-export Unity positions or times.
+Usage: python -I analyze_motion_backsteps.py <run-dir>...
 """
-import sys, os, glob
-def load(p):
-    rows = []
-    with open(p, encoding='utf-8') as f:
+import os
+import sys
+from decimal import Decimal
+from itertools import pairwise
+
+
+UNITS = 10_000  # One tile or one second in the exported F4 columns.
+
+
+def load(path):
+    with open(path, encoding='utf-8-sig') as f:
         next(f)
         for line in f:
-            c = line.rstrip('\n').split('\t')
-            rows.append((float(c[0]), float(c[2])))
-    return rows
-def analyze(rows, eps=1e-4):
-    segs = []  # (sign, t0, t1, dx)
-    for (t0, x0), (t1, x1) in zip(rows, rows[1:]):
-        d = x1 - x0
-        if abs(d) < eps or abs(d) > 1.0: continue
-        s = 1 if d > 0 else -1
-        if segs and segs[-1][0] == s:
-            a = segs[-1]; segs[-1] = (s, a[1], t1, a[3] + d)
-        else:
-            segs.append((s, t0, t1, d))
+            c = line.split('\t')
+            yield tuple(int(Decimal(c[i]) * UNITS) for i in (0, 2, 3))  # t, ghostX, ghostY
+
+
+def analyze(rows):
     events = []
-    for i in range(1, len(segs) - 1):
-        s, t0, t1, d = segs[i]
-        if segs[i-1][0] == segs[i+1][0] != s and t1 - t0 < 0.25:
-            events.append((round(t0, 3), round(t1 - t0, 3), round(d, 4)))
+    previous_sign = current_sign = 0
+    start = end = dx = 0
+    for (t0, x0, y0), (t1, x1, y1) in pairwise(rows):
+        step = x1 - x0
+        if step * step + (y1 - y0) ** 2 > UNITS ** 2:
+            previous_sign = current_sign = 0
+            continue
+        if step == 0:  # Anything smaller than 1e-4 is zero at the recorded precision.
+            continue
+        sign = 1 if step > 0 else -1
+        if sign != current_sign:
+            if sign == previous_sign and end - start < UNITS // 4:
+                events.append((round(start / UNITS, 3), round((end - start) / UNITS, 3), dx / UNITS))
+            previous_sign, current_sign = current_sign, sign
+            start, dx = t0, 0
+        end = t1
+        dx += step
     return events
-for run in sys.argv[1:]:
-    for side in ('A', 'B'):
-        for w in ('on', 'off'):
-            p = os.path.join(run, side, 'uinet-motion-%s.tsv' % w)
-            if not os.path.exists(p): continue
-            ev = analyze(load(p))
-            amp = max((abs(e[2]) for e in ev), default=0)
-            print('%s %s %-3s backsteps=%d maxAmp=%.4f %s' % (os.path.basename(run), side, w, len(ev), amp, ev[:6]))
+
+
+if __name__ == '__main__':
+    for run in sys.argv[1:]:
+        for side in ('A', 'B'):
+            for w in ('on', 'off'):
+                p = os.path.join(run, side, 'uinet-motion-%s.tsv' % w)
+                if not os.path.exists(p):
+                    continue
+                ev = analyze(load(p))
+                amp = max((abs(e[2]) for e in ev), default=0)
+                print('%s %s %-3s backsteps=%d maxAmp=%.4f %s' % (os.path.basename(run), side, w, len(ev), amp, ev[:6]))
