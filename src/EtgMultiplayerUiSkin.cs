@@ -5,7 +5,7 @@ using UnityEngine;
 namespace EtgMultiplayer
 {
     // 像素风 UI 皮肤：横幅骨框与四格等待面板素材来自用户提供的素材图
-    // （assets/ui-src.png，tools/make_ui_assets.py 负责裁剪并把 PNG 以 base64 注入本文件），
+    // 四格槽位由 tools/make_ui_assets.py 从 assets/ui-src.png 裁剪；横幅来源见下方素材尺寸说明。
     // 运行时不读文件、不联网，四端看到的永远是同一份静态资源。
     // 任何加载/绘制异常都要回退 IMGUI 默认样式：断线/重连提示是关键信息，
     // 不能因为换皮失败而消失。
@@ -4003,8 +4003,7 @@ namespace EtgMultiplayer
             "H5l6V9vsu+BU32UeNjsNMsMXnylMY5rNuHNMBwfSjH4OOkadpmFlxlJOePedj9kuegk68QXl/wHASrqf" +
             "lzATeQAAAABJRU5ErkJggg==";
 
-        // 素材原始像素尺寸：横幅三段（左骷髅 / 直线中段 / 右骷髅镜像）共用同一高度，
-        // 中段水平拉伸不变形；slots 的格子几何由列扫描标定（SlotFrameX/SlotFrameW）。
+        // 槽位几何由列扫描标定（SlotFrameX/SlotFrameW）。
         // 2026-09-21 用户换素材（`img/提示精灵图.png` → `assets/ui/banner2-*.png`，生成脚本
         // `tools/make_banner2_assets.py`）：两端是"齿轮里的子弹人"装饰，中段是**比装饰矮**的一条底板
         // ⇒ 中段要按 `BannerBarH/BannerSrcH` 垂直居中画，不能拉满整条横幅的高度。
