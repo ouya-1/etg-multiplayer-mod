@@ -11,9 +11,9 @@ foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp')) 
 }
 if (Test-Path -LiteralPath $Out) { throw "Extraction target exists: $Out" }
 $declarations = [Collections.Generic.List[string]]::new()
-$seenNodes = [Collections.Generic.HashSet[string]]::new()
 $identity = @()
 foreach ($file in ($Members.Keys | Sort-Object)) {
+    $seenNodes = [Collections.Generic.HashSet[string]]::new()
     $path = Join-Path $Source $file
     $text = [IO.File]::ReadAllText($path)
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
