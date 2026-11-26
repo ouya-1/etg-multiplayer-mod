@@ -159,7 +159,23 @@ foreach ($needle in @(
     'HostPedestalMimicPrefirePostfix',
     'HostPedestalMimicFlagPostfix',
     'ITEMSPECIFIC_HAS_BEEN_PEDESTAL_MIMICKED',
-    'PREFIRE_ON_MIMIC'
+    'PREFIRE_ON_MIMIC',
+    'ChestLockUnlockTrapAction',
+    'ChestLockBreakTrapAction',
+    'ChestSecretRainbowRevealTrapAction',
+    'ChestForceUnlockSyncPrefix',
+    'ChestForceUnlockSyncPostfix',
+    'ChestBreakLockSyncPrefix',
+    'ChestBreakLockSyncPostfix',
+    'ChestRevealRainbowSyncPrefix',
+    'ChestRevealRainbowSyncPostfix',
+    'ApplyChestStateTrapPrefix',
+    'TryReplayChestStateTrapPrefix',
+    'RejectLockBrokenChestOpenPrefix',
+    'DoorKeyBulletCollisionPrefix',
+    'DoorKeyBulletCollisionPostfix',
+    'RevealSecretRainbow',
+    'KeyBullet'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"

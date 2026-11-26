@@ -488,5 +488,66 @@ namespace EtgMultiplayer
         {
             return isHost && sessionActive && hasFlagAfter;
         }
+
+        public static bool ShouldSyncChestStateTrap(
+            bool sessionActive,
+            bool replayingTrap,
+            bool replayingEnvironment,
+            bool eligibleBefore,
+            bool changedAfter)
+        {
+            return sessionActive && !replayingTrap && !replayingEnvironment && eligibleBefore && changedAfter;
+        }
+
+        public static int ClassifyChestStateTrapAction(
+            bool activeRole,
+            bool sessionActive,
+            byte direction,
+            byte unlockAction,
+            byte breakLockAction,
+            byte revealRainbowAction)
+        {
+            if (!activeRole || !sessionActive)
+            {
+                return 0;
+            }
+            if (direction == unlockAction)
+            {
+                return 1;
+            }
+            if (direction == breakLockAction)
+            {
+                return 2;
+            }
+            if (direction == revealRainbowAction)
+            {
+                return 3;
+            }
+            return 0;
+        }
+
+        public static bool ShouldRejectRemoteLockBrokenChestOpen(
+            bool isHost,
+            bool sessionActive,
+            bool chestLockBroken)
+        {
+            return isHost && sessionActive && chestLockBroken;
+        }
+
+        public static bool ShouldSyncKeyBulletDoorUnlock(
+            bool sessionActive,
+            bool applyingDoorState,
+            bool wasLockedBefore,
+            bool unlockedAfter,
+            bool hasKeyBullet,
+            bool hasKeyProjModifier)
+        {
+            return sessionActive
+                && !applyingDoorState
+                && wasLockedBefore
+                && unlockedAfter
+                && hasKeyBullet
+                && !hasKeyProjModifier;
+        }
     }
 }
