@@ -120,8 +120,7 @@ try {
         (Join-Path $run.Scratch 'EtgMultiplayerBlackHoleAuthority.cs'),
         (Join-Path $productSource 'BlackHolePresentationWire.cs'),
         (Join-Path $productSource 'EtgMultiplayerProjectileWire.cs'))
-    $coreCases = Join-Path (Split-Path -Parent $productSource) 'tests/BlackHoleAuthorityCoreCases.cs'
-    if (!(Test-Path -LiteralPath $coreCases)) { $coreCases = Join-Path $PSScriptRoot 'BlackHoleAuthorityCoreCases.cs' }
+    $coreCases = Join-Path $PSScriptRoot 'BlackHoleAuthorityCoreCases.cs'
     $sources += $coreCases
     $arguments = @('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '-langversion:5', '-target:exe',
         '-nowarn:0649,0414,0169', "-out:$exe", "-r:$framework/System.dll", "-r:$framework/System.Core.dll",
