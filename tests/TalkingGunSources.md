@@ -21,7 +21,9 @@ runner 用 Roslyn 读取当前反编译源码，完整提取 `TalkingGunModifier
 
 CLR直接安装实际Harmony钩子，执行原生调用与完整新增产品源码的采集、编码、接收、转发、展示与清理。覆盖主客拥有者与主副手、三区间、左右瞄准与世界rotation、隐藏gun renderer、同instance不重建、当前revision补述与迟到descriptor、双手同时对白、切枪/Drop/OnDisable/战斗hard clear、真实parent停用、揭字结束后等待duration及0.06秒scaleDown、故意丢终点后的空状态恢复、floor/binding/recovery清理、owner=null/Vitals未就绪和排除任意HUD。接收未再选词、重掷概率或推进友情四整数。
 
-本轮最终正控 `340 checks / 0 failures`。三负控均编译成功、实际测试 exit1 且命中特定断言，无异常当成功：NoCapture 为16处，NoClear 为22处，RestartBox 为12处。runner正常识别后返回0，含义仅为检出了所注入缺陷。首版正控298/0与三负控14/13/12为扩展用例前结果，保留原记录。
+作者定稿正控 `340 checks / 0 failures`。三负控均编译成功、实际测试 exit1 且命中特定断言，无异常当成功：NoCapture 为16处，NoClear 为22处，RestartBox 为12处。runner正常识别后返回0，含义仅为检出了所注入缺陷。首版正控298/0与三负控14/13/12为扩展用例前结果，保留原记录。
+
+集成独立静核另发现同Instance等待descriptor时Clear后重新开框，主线`f54033bc`保同root/Instance已有Point，真实Registeredclear仍处理，新root或Instance等合法descriptor再建。追加等待不重播、等待中clear、新root退休及`RestartOnWait`负控；主线345/0，负控345/25。首负控345/12未命中等待标签，原因是fixture的Unity销毁对象等号把null与销毁point视同，已用存活判断和ReferenceEquals修正，旧结果保留。最终独立结果见[第十五轮专题](../docs/current/gun-light-mask-dialogue-20261126.md)。
 
 输出均是本轮新独占 TEMP `etgm-r15-talking-gun-*`：最终正控目录 `etgm-r15-talking-gun-b1fe18b8683f4a0d885f95ab4c975767`，负控目录分别 `66b6b40fd82644f48264d717dbf2f171`、`a4ece7bf2e3e46c899ca0182ab32a1a6`、`b90b3308e424421084fbd6cefab168b7`（同前缀）。每轮 finally 复用 OfflineFixture.ps1 核绝对路径、祖先/重解析点、所有权和进程消费者后删除scratch；只留 compile.log/test.log/result.json 最小结果。未写local/、正式插件、资源或配置，未清理其他会话产物。
 
