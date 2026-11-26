@@ -14,9 +14,9 @@
 |---|---|---|
 | #1685 Goop自燃等待 | 完整/轻量capture、wire/RLE与恢复保真实剩余等待；21B cell配880B payload，维持40run/part与64parts容量 | 独立503/0及两有效负控、组合构建通过，2/3（+2）。不足20ms量化、网络年龄/传播/冰历史与真实接触未覆盖；相邻S3两旧失败保 |
 | #519 353脸谱 | 真实instanceVFX/帧/姿态/显隐、out尾部与池终点；可靠生命周期按目标排队，替换Rage位循环重建 | 独立118/0及五有效负控，作者六有效负控；保历史3/4（+0），不把旧5秒/循环1秒记录改成新方案原生证据 |
-| #483 106喷气背包 | 真实activeItem实例三sprite，帧末采集，最终body当前jetpack挂点与一次深度残差；保原floor clipper和启停终点 | 产品静核及组合构建通过，实际原生提取/发收行为fixture收尾，暂0/4（+0）；引擎调度、裁剪几何/像素与双端时序未验 |
+| #483 106喷气背包 | 真实activeItem实例三sprite，帧末采集，最终body当前jetpack挂点与一次深度残差；保原floor clipper和启停终点 | 独立30/0及三有效负控、产品/夹具静核和组合构建通过，2/4（+2）；引擎调度、裁剪几何/像素与双端时序未验 |
 
-组合`d797f459`独立626源/63PNG/18引用、0错48警，compiler0、scratch与DLL已清；opcode236/236及解析/策略负控通过，Hello30/0。细节与输出见[验证](evidence-project-review-20261125/verification.md)、[Goop](issue1685-goop-self-ignition.md)、[脸谱/背包](player-rage-jetpack-20261126.md)。旧失败及历史验收均保留，PR合入后按“源码已合入、实机未验”行政关功能票，父总表继续开放。
+组合`d797f459`独立626源/63PNG/18引用、0错48警，compiler0、scratch与DLL已清；opcode236/236、policy233行/reasons0及解析/策略负控通过，Hello30/0。相邻Event41/0与Reconnect45/0通过。细节与输出见[验证](evidence-project-review-20261125/verification.md)、[Goop](issue1685-goop-self-ignition.md)、[脸谱/背包](player-rage-jetpack-20261126.md)。旧失败及历史验收均保留，PR合入后按“源码已合入、实机未验”行政关功能票，父总表继续开放。
 
 ## 审查更正
 
@@ -41,4 +41,4 @@
 
 前十三轮结果固定在[2b66ee87台账](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/2b66ee872c72a065c6ddda2f5f93f5edc0aa204d/docs/current/project-review-20261125.md)及[验证](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/2b66ee872c72a065c6ddda2f5f93f5edc0aa204d/docs/current/evidence-project-review-20261125/verification.md)，保PR1684四票与更早历史；不复制第二套旧计划。
 
-本轮工作树/Jetpack夹具仍有活跃消费者，待本轮结束核清。已结束Goop、Rage及组合构建的生成源码/EXE/DLL由现役runner清理，仅保轻量证据。前十三轮七个输出根、前十二轮14份桌技文件、前十一轮八DLL及更早策略拒绝均不重试。unitypy_site13为当前被动资源依赖保留。不触local、正式插件、资源、存档配置或.codegraph，不统计回收量。
+本轮rage/goop-tests/jetpack三工作树已在集成、clean、worker终态与安全/消费者核后移除，integration待合入后清。Goop、Rage、Jetpack及组合构建的生成源码/EXE/DLL由现役runner清理，仅保轻量证据，Jetpack旧a轮scratch亦已补清。本轮相邻退休两输出的16个生成文件清理被策略拒绝，原样保留；前十三轮七个输出根、前十二轮14份桌技文件、前十一轮八DLL及更早拒绝均不重试。unitypy_site13为当前被动资源依赖保留。不触local、正式插件、资源、存档配置或.codegraph，不统计回收量。

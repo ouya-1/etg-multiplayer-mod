@@ -1,6 +1,6 @@
 # 愤怒脸谱与喷气背包真实来源
 
-第十四轮基线`2b66ee87`，实际PR1686，统一compat371/wire255。#519历史3/4、旧窗口及失败不改写；#483当前0/4，离线核验仍在进行。本文说明产品与证据边界，不替原生判据。
+第十四轮基线`2b66ee87`，实际PR1686，统一compat371/wire255。#519历史3/4（+0）、旧窗口及失败不改写；#483独立离线通过，S1/S2成立，2/4（+2）。本文说明产品与证据边界，不替原生判据。
 
 ## #519 真实353脸谱
 
@@ -26,7 +26,13 @@ JetpackItem是PlayerItem。source枚举本人activeItems定位真实106及私有
 
 独立James核资源：root collection为-5010309239192881172，sprite438/439，clip38两帧；exhaust与floor共collection-5723483088783401631，clip7/8各四帧，sprite36–39/37–40；floor原GroundDecal逐帧clipper。初报“clip38/7/8被限制为2/4”是把frame变量误读为clip，已撤回且未据此修改产品。接收使用三个固定原模板collection，不新造通用registry。
 
-独立静核对integration实际Install、world allow、shape、双向route、TickGhosts后consumer、slot/连接/会话/层清理及原组件保留未发现新增静态阻断。作者三源build622/0错48警通过；初fixture手置instance、空send及clipper布尔桩不满足源绑定验证，正在改为真实JetpackItem/PC附着方法与实际采发收展示链，当前不把初稿当S1/S2通过。
+独立静核对integration实际Install、world allow、shape、双向route、TickGhosts后consumer、slot/连接/会话/层清理及原组件保留未发现新增静态阻断。作者三源build622/0错48警通过；初fixture手置instance、空send及clipper布尔桩不满足源绑定验证，已改为真实JetpackItem完整类、PC附着/深度及clipper方法提取，实际采发收展示链执行。原生命名实参仅在TEMP补第二参数名以适配C#5，无条件/数值变化。
+
+作者e轮24/0是初步green；后追加host-source/身体替换/floor/END_TIMES与负控未执行，主线接手。新fixture把never-active检查误置于activate之后、引用未定义Ghost，另有按NoCapture参数人为加失败且runner未传该参数；均在执行前修正，不将这段设计当有效负控。NoCapture现只由实际Sample无包的Check失败，缺必要包通用早退避免越界；不读取变异名、不人工增失败。DoubleDepth去ignores后由后续depth模型触发断言；NoHeartbeat只阻止absent重述，保立即终点。Bohr独立复核确认此阻断消除，有限接受测试边界。
+
+主线完整30/0；NoCapture4/1、DoubleDepth30/1、NoHeartbeat30/1均编译0、命中指定行为失败且无异常；包含真实DoEffect、DoActiveEffect、切换/Drop、END_TIMES、host/client源、实际Uplink/Receive/Tick、三帧/颜色/姿态、最终挂点与身体替换/楼层退休、首次空状态抑制及终点重述。transport为记录列表，envelope与Harmony调度为替身，clipper实际DoClip/OnDisable只验证保留及调用，tile几何/UV明确未验。d轮23/1为旋转后浮点局部位置用精确相等，分离实际sprite与位置读数并按既有Near容差修夹具；b/c编译缺桩与初langversion失败保留。
+
+独立Anscombe对集成`d01cacea`各执行一次，同样30/0、4/1、30/1、30/1；四次compile0，三个指定负控无ERROR，runner均0、scratch均清。独立结果路径见本轮[验证](evidence-project-review-20261125/verification.md)。S1/S2按此有限静态/源绑定证据成立，R1/R2原生双端时序、像素与地面几何不勾。
 
 前worker曾误写两新未跟踪文件到主库，经确认仅其自身新文件后迁回隔离树；主库原tracked未改，历史`tools/_review_ildump.ps1`未触碰。该writer终态后新writer重写，保前稿问题说明，不把移动当完成产品。
 
