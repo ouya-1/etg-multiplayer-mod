@@ -14,8 +14,6 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ResultSuperBossRushQuickRestartPrefix"));
             harmony.Patch(AccessTools.Method(typeof(AmmonomiconDeathPageController), "DoMainMenu"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ResultMainMenuPrefix"));
-            harmony.Patch(AccessTools.Method(typeof(GameManager), "QuickRestart", Type.EmptyTypes),
-                prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CoordinatedRestartBookCleanupPrefix"));
             harmony.Patch(AccessTools.Method(typeof(GameManager), "QuickRestart", new[] { typeof(QuickRestartOptions) }),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "CoordinatedRestartBookCleanupPrefix"));
         }
@@ -51,7 +49,6 @@ namespace EtgMultiplayer
             if (SettlementFlowRules.ShouldOverrideSuperBossRushQuickRestart(
                     plugin.sessionStarted, plugin.coordinatedRestart, plugin.IsClient, isSuperBossRush))
             {
-                plugin.CloseAmmonomiconForFoyerExit();
                 plugin.RestartToFoyer();
                 return false;
             }
@@ -72,19 +69,14 @@ namespace EtgMultiplayer
             return false;
         }
 
-        public static void CoordinatedRestartBookCleanupPrefix()
+        public static void CoordinatedRestartBookCleanupPrefix(GameManager __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.coordinatedRestart) return;
+            if (plugin == null || !SettlementFlowRules.IsCoordinatedFoyerRestart(
+                    plugin.coordinatedRestart, __instance.TargetQuickRestartLevel)) return;
             plugin.CloseAmmonomiconForFoyerExit();
-            if (!GameManager.HasInstance || GameManager.Instance == null) return;
-            GameManager gm = GameManager.Instance;
-            if (SettlementFlowRules.ShouldResetSuperBossRushOnFoyerRestart(
-                    plugin.coordinatedRestart, gm.TargetQuickRestartLevel,
-                    gm.CurrentGameMode == GameManager.GameMode.SUPERBOSSRUSH))
-            {
-                gm.CurrentGameMode = GameManager.GameMode.NORMAL;
-            }
+            if (__instance.CurrentGameMode == GameManager.GameMode.SUPERBOSSRUSH)
+                __instance.CurrentGameMode = GameManager.GameMode.NORMAL;
         }
 
         private void CloseAmmonomiconForFoyerExit()

@@ -263,6 +263,10 @@
 
 完整通读 `src/EtgMultiplayerPickupSources.cs`、`src/EtgMultiplayerPickupHighlight.cs`、`tests/PickupSourcesTests.cs` 与 `tests/test_pickup_sources.ps1`，沿本端扫描、去重、排序、手动选择、描边释放和日志核对。原生 `RoomHandler.RegisterInteractable/GetRoomInteractables` 与共享输入取值只作相关调用点对照，不计整份已读。两候选稳态的 2,048 次去重分配由 344,064 B 降至 0；同模板两展示位、首观测保留、选择重排与离场回落未改。见[来源专题](issue375-pickup-sources-20261030.md)。纠正源码注释，不再把商店/基座误列为未接入来源。
 
+### #1870：协调返厅清理未挂到原生重开入口
+
+具名全读：`src/EtgMultiplayerResultExit.cs`、`EtgMultiplayerResultRestart.cs`、`EtgMultiplayerSettlementFlowRules.cs`、`EtgMultiplayerRestart.cs`，以及 `tests/SettlementFlowRulesTests.cs`、`test_settlement_flow.ps1`、`DelayedQuickRestartTests.cs`、`test_DelayedQuickRestart.ps1`。另核结算冻结/ACK、场景恢复、页面与原生调用点，不把相邻文件整份计入。规则本身正确，但原版只有带可选参数的重开方法；先向不存在的零参数重载安装导致真正的清理前缀不可达。详见[关卡流程](level-flow-review-20261121.md)。
+
 ## 全项目仍需继续
 
 `ed0d22f6` 有 7,773 个 tracked 路径（tests 3,329；其余目录数量同下列 `b25b3e12` 基线）。本轮完整阅读两份运动分析器 `tests/analyze_motion_backsteps.py`、`tests/analyze_projectile_motion.ps1`、记录器 `tests/RealPlayProjectileMotion.cs`、轻重档汇总及其离线门；前者测远端身体而非玩家弹。另读完整的 `src/EtgMultiplayerWolfHits.cs` 与 `src/EtgMultiplayerPlayerOrbitalDamage.cs`：Wolf 仅效果的真实包有 action，排队端不因直伤为 0 调用伤害；蓝色轨道石的真实回调转发原生 `DamageToEnemiesOnShot`，原版默认 10，不能仅凭零值分支就推断常规游戏出错。这是源路径核验，不算实机或全域覆盖。

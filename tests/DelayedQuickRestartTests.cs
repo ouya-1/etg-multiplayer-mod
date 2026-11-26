@@ -402,6 +402,53 @@ internal static class DelayedQuickRestartTests
         RunResultScenarios();
         RunFeeScenarios();
 
+        // Above: the native SUPER button restriction in isolation. Below: the full exit installer.
+        plugin.InstallExitTestHooks(harmony);
+        foreach (bool client in new[] { false, true })
+        {
+            plugin = Reset(true, !client, client, false);
+            GameManager.Instance.CurrentGameMode = GameManager.GameMode.SUPERBOSSRUSH;
+            if (client) plugin.RunFoyerRestart();
+            else GameManager.Instance.DelayedQuickRestart(0.05f);
+            Check(plugin.BookCleanups == 1 && GameManager.Instance.QuickCalls == 1
+                && GameManager.Instance.LastTarget == 0 && GameManager.Instance.ModeAtQuick == GameManager.GameMode.NORMAL,
+                (client ? "client" : "host") + " coordinated foyer restart dispatches book cleanup and clears SUPER before reload");
+        }
+        foreach (int target in new[] { -1, 2 })
+        {
+            plugin = Reset(true, false, true, true);
+            GameManager.Instance.TargetQuickRestartLevel = target;
+            GameManager.Instance.CurrentGameMode = GameManager.GameMode.SUPERBOSSRUSH;
+            GameManager.Instance.QuickRestart();
+            Check(plugin.BookCleanups == 0 && GameManager.Instance.QuickCalls == 1
+                && GameManager.Instance.ModeAtQuick == GameManager.GameMode.SUPERBOSSRUSH,
+                "coordinated target " + target + " keeps SUPER and skips foyer cleanup");
+        }
+        plugin = Reset(true, true, false, false);
+        GameManager.Instance.CurrentGameMode = GameManager.GameMode.SUPERBOSSRUSH;
+        new AmmonomiconDeathPageController().ClickRestart();
+        Check(plugin.BookCleanups == 1 && plugin.Broadcasts == 1 && GameManager.Instance.QuickCalls == 1
+            && GameManager.Instance.LastTarget == 0 && GameManager.Instance.ModeAtQuick == GameManager.GameMode.NORMAL,
+            "host SUPER result button cleans once through the coordinated restart");
+        plugin = Reset(true, true, false, false);
+        GameManager.Instance.SetLoading(true);
+        GameManager.Instance.CurrentGameMode = GameManager.GameMode.SUPERBOSSRUSH;
+        new AmmonomiconDeathPageController().ClickRestart();
+        Check(plugin.BookCleanups == 0 && plugin.Broadcasts == 0 && GameManager.Instance.QuickCalls == 0,
+            "refused host SUPER return does not clear the current book");
+        plugin = Reset(true, false, true, false);
+        plugin.RunFoyerRestart();
+        Check(plugin.BookCleanups == 1 && GameManager.Instance.QuickCalls == 1 && GameManager.Instance.LastTarget == 0
+            && GameManager.Instance.ModeAtQuick == GameManager.GameMode.NORMAL,
+            "ordinary coordinated return still dispatches book cleanup");
+        plugin = Reset(false, false, false, false);
+        GameManager.Instance.TargetQuickRestartLevel = 0;
+        GameManager.Instance.CurrentGameMode = GameManager.GameMode.SUPERBOSSRUSH;
+        GameManager.Instance.QuickRestart();
+        Check(plugin.BookCleanups == 0 && GameManager.Instance.QuickCalls == 1
+            && GameManager.Instance.ModeAtQuick == GameManager.GameMode.SUPERBOSSRUSH,
+            "single player quick restart keeps native mode and does not dispatch multiplayer cleanup");
+
         Console.WriteLine("DELAYED_QUICK_RESTART checks=" + checks + " failures=" + failures);
         return failures == 0 ? 0 : 1;
     }
@@ -428,6 +475,12 @@ namespace EtgMultiplayer
             coordinatedRestart = coordinated;
         }
 
+        // These scenarios have no stored hearts; book cleanup is observed at its dispatch boundary.
+        private void ResetHeartStorageSession() { }
+        public int BookCleanups;
+        private void CloseAmmonomiconForFoyerExit() { BookCleanups++; }
+        private void LeaveMultiplayerToMainMenu() { throw new NotSupportedException(); }
+        public void InstallExitTestHooks(Harmony harmony) { InstallResultExitHooks(harmony); }
         public void RunFoyerRestart() { EnterFoyerRestart(); }
         private byte[] BuildPacket(byte type, int slot, Vector3 position) { return new byte[8]; }
         private void BroadcastPacket(byte[] packet) { Broadcasts++; }
@@ -447,6 +500,7 @@ namespace EtgMultiplayer
 public partial class GameManager
 {
     public static GameManager Instance;
+    public static bool HasInstance { get { return Instance != null; } }
     public static GameObject LastUsedPlayerPrefab;
     public const float INVARIANT_DELTA_TIME = 0.02f;
     private bool m_loadingLevel;
@@ -458,7 +512,7 @@ public partial class GameManager
     public int TargetQuickRestartLevel = -1;
     public int DelayedStarts, ResultRoutineStarts, QuickCalls, LastTarget;
     public enum GameMode { NORMAL, BOSSRUSH, SUPERBOSSRUSH }
-    public GameMode CurrentGameMode;
+    public GameMode CurrentGameMode, ModeAtQuick;
     public PlayerController[] AllPlayers { get { return new[] { PrimaryPlayer }; } }
     public bool CoordinatedAtQuick;
     public QuickRestartOptions LastOptions;
@@ -499,6 +553,7 @@ public partial class GameManager
     public void QuickRestart(QuickRestartOptions options = default(QuickRestartOptions))
     {
         QuickCalls++;
+        ModeAtQuick = CurrentGameMode;
         m_loadingLevel = true;
         LastTarget = TargetQuickRestartLevel;
         LastOptions = options;

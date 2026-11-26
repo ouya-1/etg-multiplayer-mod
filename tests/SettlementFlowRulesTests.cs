@@ -62,10 +62,9 @@ public static class SettlementFlowRulesTests
         Require(!SettlementFlowRules.ShouldOverrideSuperBossRushQuickRestart(true, true, false, true),
             "Already in coordinatedRestart must pass through");
 
-        Require(SettlementFlowRules.ShouldResetSuperBossRushOnFoyerRestart(true, 0, true),
-            "Coordinated foyer restart must reset SUPERBOSSRUSH back to NORMAL");
-        Require(!SettlementFlowRules.ShouldResetSuperBossRushOnFoyerRestart(true, 3, true),
-            "Non-foyer restart target keeps SUPERBOSSRUSH");
+        Require(SettlementFlowRules.IsCoordinatedFoyerRestart(true, 0), "Coordinated foyer reload owns cleanup");
+        Require(!SettlementFlowRules.IsCoordinatedFoyerRestart(true, 3), "Non-foyer restart keeps its own presentation");
+        Require(!SettlementFlowRules.IsCoordinatedFoyerRestart(false, 0), "Uncoordinated call keeps native behavior");
         Require(SettlementFlowRules.ResultMainMenuLabel(true, false) == "解散房间", "Host exit label");
         Require(SettlementFlowRules.ResultMainMenuLabel(false, true) == "退出房间", "Client exit label");
         Require(SettlementFlowRules.ResultQuickRestartLabel(false) == "返回集结前厅", "Host return label");
