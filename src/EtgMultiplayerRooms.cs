@@ -704,12 +704,18 @@ namespace EtgMultiplayer
             }
             if (!IsClient)
             {
-                foreach (RoomHandler room in GameManager.Instance.Dungeon.data.rooms)
+                if (Minimap.Instance != null)
                 {
-                    NetworkRoom state;
-                    if (incoming.TryGetValue(NetworkRoomKey(room.area.basePosition), out state)
-                        && (state.flags & 32) != 0 && !room.RevealedOnMap)
-                        Minimap.Instance.RevealMinimapRoom(room, true, true, false);
+                    foreach (RoomHandler room in GameManager.Instance.Dungeon.data.rooms)
+                    {
+                        NetworkRoom state;
+                        if (incoming.TryGetValue(NetworkRoomKey(room.area.basePosition), out state)
+                            && (state.flags & 32) != 0 && !room.RevealedOnMap)
+                        {
+                            try { Minimap.Instance.RevealMinimapRoom(room, true, true, false); }
+                            catch (Exception e) { LogBoth("Host remote minimap reveal failed: " + e.Message); }
+                        }
+                    }
                 }
                 return;
             }
@@ -832,7 +838,7 @@ namespace EtgMultiplayer
                     // A room any party member has entered is visible on the
                     // host: share the minimap reveal so a teammate's progress
                     // lights up our map too (#5/#6).
-                    if ((state.flags & 34) != 0 && !revealedMapRooms.Contains(room))
+                    if ((state.flags & 34) != 0 && !revealedMapRooms.Contains(room) && Minimap.Instance != null)
                     {
                         revealedMapRooms.Add(room);
                         try { Minimap.Instance.RevealMinimapRoom(room, true, true, false); }
@@ -947,6 +953,15 @@ namespace EtgMultiplayer
             ownRoomClearsApplied.Clear();
             roomStateSequence = 0;
             roomStateTimer = roomObservationTimer = 0f;
+        }
+
+        internal bool IsNetworkRoomSealedOrOccupied(RoomHandler room)
+        {
+            if (!IsClient || room == null) return false;
+            NetworkRoom state;
+            if (!networkRooms.TryGetValue(NetworkRoomKey(room.area.basePosition), out state)) return false;
+            return MinimapCoopRules.ShouldBlockClientRemoteTeleporterByNetworkState(
+                true, true, (state.flags & 1) != 0, state.enemies);
         }
     }
 }

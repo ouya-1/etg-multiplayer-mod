@@ -2819,10 +2819,14 @@ namespace EtgMultiplayer
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
 
             bool hasTeammate = plugin.AnyLivingTeammateInRoom(room, gm.Dungeon);
-            bool roomVisible = room.visibility != RoomHandler.VisibilityStatus.OBSCURED;
+            bool roomVisible = MinimapCoopRules.IsRoomEligibleForTeammateTeleporter(
+                room.visibility != RoomHandler.VisibilityStatus.OBSCURED,
+                room.RevealedOnMap,
+                plugin.IsRoomExploredByParty(room));
+            bool roomBlocked = room.IsSealed || plugin.IsNetworkRoomSealedOrOccupied(room);
             if (!MasteryHiddenFloorRules.ShouldActivateTeleporterForTeammate(
                 plugin.sessionStarted, activated, hasTeammate,
-                room.IsSealed, room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear), roomVisible))
+                roomBlocked, room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear), roomVisible))
             {
                 return;
             }

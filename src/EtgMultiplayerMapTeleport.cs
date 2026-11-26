@@ -59,6 +59,7 @@ namespace EtgMultiplayer
                 "m_currentTeleportTarget");
             mapTeleportHooksInstalled = true;
             InstallMinimapDockDropHooks(harmony);
+            InstallMinimapCoopHooks(harmony);
             LogBoth("Map teleport hooks applied (visited-only + host room check, fail closed).");
         }
 
