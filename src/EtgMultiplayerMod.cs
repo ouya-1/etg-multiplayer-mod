@@ -127,7 +127,7 @@ namespace EtgMultiplayer
         // 0.358.0 = **未部署**：#1556 同步 AlarmMushroom/BabyDragun 笼/开关秘密门并补 WarpPoint/PortalGun/SlideSurface 护栏；wire byte仍255。
         // 0.359.0 = **未部署**：#1564 同步 Chamber4 InvisibleBridgeMaker 隐形桥、TrapEnemyConfigurator 与 GungeonEggItem；wire byte仍255。
         // 0.360.0 = **未部署**：#1570 霸权币掉落改为每人独立拾取并拦截幽灵误触与跨端磁吸；wire byte仍255。
-        public const string PluginVersion = "0.371.0";
+        public const string PluginVersion = "0.372.0";
 
         private const uint Magic = 0x4D475445; // "ETGM" LE
         private const byte MsgPlayerState = 0x01;
@@ -1487,6 +1487,8 @@ namespace EtgMultiplayer
                 InstallPlayerBattleStandardHooks(h);
                 InstallPlayerRageFaceHooks(h);
                 InstallPlayerJetpackHooks(h);
+                InstallGunLightHooks(h);
+                InstallTalkingGunHooks(h);
                 try { InstallGunPresentationHooks(h); remoteGunVfxReplay = ReplayRemoteHandGunVfx; }
                 catch (Exception e) { LogBoth("Gun presentation hooks failed: " + e); }
                 try { InstallBigShotgunPresentationHooks(h); }
@@ -2071,6 +2073,8 @@ namespace EtgMultiplayer
             TickPlayerBattleStandard();
             TickPlayerRageFace();
             TickPlayerJetpack();
+            TickGunLight();
+            TickTalkingGun();
             TickPlayerCheese();
             TickPlayerCardboard();
             TickPlayerCigarette();
@@ -5686,6 +5690,8 @@ namespace EtgMultiplayer
             ClearPlayerBattleStandard();
             ClearPlayerRageFace();
             ClearPlayerJetpack();
+            ClearGunLight();
+            ClearTalkingGun();
             // 尸体同步状态（认领/绑定/跟随者/移除墓碑）也是楼层级：换层或重开之后不许跟着进新楼层。
             ResetCorpseState("floor or session reset");
             // 敌人状态（待定记录 + 上次发过的样本）同样是楼层级。
@@ -7446,6 +7452,8 @@ namespace EtgMultiplayer
             else if (type == MsgPlayerBattleStandardState) { if (IsClient) ReceivePlayerBattleStandard(data); }
             else if (type == MsgPlayerRageFaceState || type == MsgPlayerRageFaceEvent) { if (IsClient) ReceivePlayerRageFace(data); }
             else if (type == MsgPlayerJetpackState) { if (IsClient) ReceivePlayerJetpack(data); }
+            else if (type == MsgGunLightState) { if (IsClient) ReceiveGunLight(data); }
+            else if (type == MsgTalkingGunState) { if (IsClient) ReceiveTalkingGun(data); }
             else if (type == MsgPlayerArmorDrop) { if (IsClient) HandlePlayerArmorDrop(data); }
             else if (type == MovingHazardWire.Message) { if (IsClient) HandleMovingHazards(data); }
             // #220：主机对客机上行帧的接收 ACK（客机只用于停止自己的重发窗口）。
@@ -7864,6 +7872,10 @@ namespace EtgMultiplayer
                     return PlayerRageFaceWire.Valid(data, ProtocolRevision);
                 case MsgPlayerJetpackState:
                     return PlayerJetpackWire.Valid(data, ProtocolRevision);
+                case MsgGunLightState:
+                    return GunLightWire.Valid(data, ProtocolRevision);
+                case MsgTalkingGunState:
+                    return TalkingGunWire.Valid(data, ProtocolRevision);
                 case MeduziCorpseWire.Message:
                     return MeduziCorpseWire.Valid(data, ProtocolRevision);
                 case MsgPlayerArmorDrop:

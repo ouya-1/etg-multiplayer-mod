@@ -220,6 +220,8 @@ namespace EtgMultiplayer
         private void ClearPlayerBattleStandardSlot(int slot) { }
         private void ClearPlayerRageFaceSlot(int slot) { }
         private void ClearPlayerJetpackSlot(int slot) { }
+        private void ClearGunLightSlot(int slot) { }
+        private void ClearTalkingGunSlot(int slot) { }
         private void ResetCombatSession() { }
         private void InvalidateRemoteFloorPosition() { }
         private void ClearNativeGenerationTrace() { }

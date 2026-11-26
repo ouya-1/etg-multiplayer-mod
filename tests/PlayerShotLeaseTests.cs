@@ -304,6 +304,8 @@ namespace EtgMultiplayer
         private void ClearPlayerBattleStandardSlot(int slot) { }
         private void ClearPlayerRageFaceSlot(int slot) { }
         private void ClearPlayerJetpackSlot(int slot) { }
+        private void ClearGunLightSlot(int slot) { }
+        private void ClearTalkingGunSlot(int slot) { }
         private void ClearCompanionPetSlot(int slot) { }
 #if !IDENTITY_ANNOUNCEMENT_PROBE
         private void RetireRemoteIdentity(int slot, Peer expected) { }
