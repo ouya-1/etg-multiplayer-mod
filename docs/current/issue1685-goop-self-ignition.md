@@ -14,4 +14,6 @@
 
 相邻现役S3 temp入口首轮默认只运行旧`0cfc4810`（主线误选模式，currentInput NOTRUN），67检查中的P301_install_withheld_on_dropped_cell/R1_claim_lifecycle两个旧失败保留。指定OriginalRef=`6cb3761b`第一次因旧fixture缺goopCellCreations外围桩编译失败；只补被抽取Clear所需HashSet后，候选同样67检查/2失败，无新增失败，未改原断言。记录分别`TEMP/etgm-goop853-r14-cb8c03dfc8ab490bba776527985392fd`、`-candidate-6a976cc29c0345188b3ce1ad30155702`、`-candidate-c4ff92b9c0d6445598d5834bdb31d95e`，生成物已清；不把这组报告为全绿或完整#853验收。
 
-本票限定缺字段导致的提前清零，不扩大到网络年龄补偿、原生传播累积值、冰历史或全Goop语义。50Hz量化有不足20ms误差，真实同tick/接触伤害仍未验。当前进度：已勾0/3（本轮+0）。父#9保持开放，不实机/部署/发行，未用WINDOW。
+组合候选`d797f459`独立完整构建626源/63PNG/18引用，0错48警、compiler0；含880B容量修正，scratch与DLL已清。输出`TEMP/issue4-candidate-build-b2f0a6b40cbb498fb7ec37038cf3a17c/result.json`。
+
+本票限定缺字段导致的提前清零，不扩大到网络年龄补偿、原生传播累积值、冰历史或全Goop语义。50Hz量化有不足20ms误差，真实同tick/接触伤害仍未验。当前进度：已勾 2/3（本轮 +2），S1/S2成立、R1未实机，待PR1686合入后行政关。父#9保持开放，不实机/部署/发行，未用WINDOW。
