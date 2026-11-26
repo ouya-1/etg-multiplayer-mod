@@ -273,6 +273,10 @@
 
 `tests/test_key_conflict_mapping.ps1` 在新 PowerShell 7 宿主内存编译真实比较器，以安装版 `KeyInfo.KeyList` 对照全部 114 对非空物理映射并运行 6 项组合检查。父版一对映射与两个组合失败，修后 120/120。另以真实 `KeyBindingSource.Control` 对比裸反引号、裸单引号及各自搭配 Ctrl 排除右 Ctrl，单引号未混淆、排除仍优先。相邻图鉴换键文本通过；全编 642 源、0 错 48 警。隔离工作树需显式传 `-GameDirectory` 为实际安装目录；未读取用户配置、未渲染提示、未实机、无 WINDOW。
 
+### #1874：夺心魔反弹弹拖尾只请求一次包围盒计算
+
+沿 `0xBC` 具名通读 `src/EtgMultiplayerMineFlayerTrail{Resources,Sampler,Capture,Host,Sender,Wire,Replay,Transport,Visual}.cs` 九份及单独的 `EtgMultiplayerMineFlayerVisuals.cs`（倒计时）；核 Update、封套分派和安装版 Unity API 调用点。主机末帧采样、待发、SDK 接受、客机分片重组与副本网格真正应用是不同阶段。只对最后一步的重复边界计算请求动手，见[卡顿专题](steam-stutter-audit-20261120.md)。不把对齐序号、收齐分片或代理数据测量当像素或时间验收；未把旧大型包装、原生协程或所有相邻夹具计为完整通读。
+
 ## 全项目仍需继续
 
 `ed0d22f6` 有 7,773 个 tracked 路径（tests 3,329；其余目录数量同下列 `b25b3e12` 基线）。本轮完整阅读两份运动分析器 `tests/analyze_motion_backsteps.py`、`tests/analyze_projectile_motion.ps1`、记录器 `tests/RealPlayProjectileMotion.cs`、轻重档汇总及其离线门；前者测远端身体而非玩家弹。另读完整的 `src/EtgMultiplayerWolfHits.cs` 与 `src/EtgMultiplayerPlayerOrbitalDamage.cs`：Wolf 仅效果的真实包有 action，排队端不因直伤为 0 调用伤害；蓝色轨道石的真实回调转发原生 `DamageToEnemiesOnShot`，原版默认 10，不能仅凭零值分支就推断常规游戏出错。这是源路径核验，不算实机或全域覆盖。

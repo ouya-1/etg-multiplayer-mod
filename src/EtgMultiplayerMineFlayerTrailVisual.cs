@@ -57,7 +57,7 @@ namespace EtgMultiplayer
                 mesh.SetVertices(positions);
                 mesh.SetUVs(0, uv);
                 mesh.SetColors(colors);
-                mesh.SetTriangles(indices, 0);
+                mesh.SetTriangles(indices, 0, false);
                 mesh.RecalculateBounds();
                 root.layer = frame.Layer;
                 renderer.sortingLayerID = frame.SortingLayer;

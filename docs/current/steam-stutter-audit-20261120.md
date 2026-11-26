@@ -4,6 +4,12 @@
 
 基线 `dea93db3`，2026-11-20；关联 #377 / #8。默认后端为 LegacyP2P，Sockets 仅显式启用。开场已 fetch，核对 main、39 张开放功能票、开放 PR 列表与3个里程碑；相关 #377/#8/#23/#248/#860 正文和全部评论另核。父目录 AGENTS 实际缺失，继续使用现行 PowerShell7/禁profile、CodeGraph优先规则。根工作区已有修改保留，本轮在隔离 worktree 编辑。
 
+## 2026-11-27：夺心魔反弹弹拖尾的网格包围盒（#1874）
+
+每个新完整帧实际应用时，`MineFlayerTrailVisual.Apply` 写世界坐标顶点、UV、逐顶点颜色，再写单个三角形子网格。安装版 `UnityEngine.CoreModule` 的 `Mesh.SetTriangles(List<int>, int)` 将 `calculateBounds=true, baseVertex=0` 传给四参重载，最终转给 `SetIndicesImpl`；紧随其后的 `RecalculateBounds()` 又在可读写网格上调用 `RecalculateBoundsImpl`。改为写索引时传 `false`，保留上传后的显式计算，对零顶点清帧也相同。这里计 API 请求，不声称引擎内部一定扫两遍、不会剔除优化或游戏毫秒数有任何已测变化。围巾逐帧只改顶点，索引在创建时写，不属于同一情形；其它视觉路径未改。
+
+独立内存编译完整资源、采样和视觉三类，只运行 `MineFlayerTrailTests` 的 `ResourceTests/SamplerTests/VisualTests`，不冒充旧的整套包装。用同一组 80 项比较，父版 77 过、3 败；新增的可见上传、4/2048 顶点交替及空上传单次请求在候选全过（80/80）。原有完整顶点/索引比对、隐藏恢复、坏帧与异常清理仍在这组内。夺心魔分析器另用合成样本 18/18；游戏程序集全编 642 源、0 错 48 警，编译临时物已清。未跑旧含哈希的拖尾包装，未测实际引擎内部耗时或画面，未实机、未用 WINDOW，不重判 #87。
+
 ## 2026-11-27：玩家弹收发、可靠标志和诊断边界（#1866）
 
 复核 `0x77`：`EtgMultiplayerTransportPolicy` 给玩家弹 Event/ReliableNoNagle，默认 Legacy 把它映射为 `k_EP2PSendReliable`；普通 Reliable（如 `0x0E`）映射为 `k_EP2PSendReliableWithBuffering`。两者都可靠，不得只查攒包标志就排除队头等待。`SendP2PPacket` 成功仅表示 SDK 接受；`SessionReadings` 的 queued 字段是会话读数，当前调用者是 self-probe，不是实际玩家 `0x77` 的逐包队列时间。`HandlePlayerShots` 的包计数又先于逐条去重、过期及终点过滤；不能拿它当每条都已写入运动历史或实际绘制。未以此改投递策略或宣称已现场归因。
