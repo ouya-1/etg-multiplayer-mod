@@ -21,6 +21,14 @@ public static class RoomLightingWireTests
         Check(RoomLightingWire.Valid(p, rev), "R84 dark plateau");
         Check(BitConverter.ToSingle(p, 20) == 0.10f && BitConverter.ToSingle(p, 28) == 4.25f,
             "native values retained");
+        float[] lighting = { .25f, 31.5f, 6.75f, .5f, .125f, .375f, .625f, .875f };
+        byte[] sampled = RoomLightingWire.Encode(rev, 2, 64, 82, 7, lighting);
+        for (int i = 0; i < lighting.Length; i++)
+        {
+            float original = lighting[i];
+            lighting[i] = 0f;
+            Check(BitConverter.ToSingle(sampled, 20 + i * 4) == original, "sampled light field " + i);
+        }
         Check(RoomLightingWire.Valid(Packet(1, 5), rev), "brightening tail can retain ownership");
         Check(RoomLightingWire.Valid(Packet(1, 4), rev), "release can retain native player light");
         Check(Packet(0, 7) == null && Packet(1, 2) == null && Packet(1, 8) == null,

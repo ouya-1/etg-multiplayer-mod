@@ -243,6 +243,10 @@
 
 两个真实入口在相同双路径条件下都曾在读基线时失败。修后 LAN 用 `bin/git` 读源，候选 98/98，两组旧逻辑各命中预期的 22 个失败，入口及清理成功；灯光 wire 用 `cmd/git`，读基线、编译和运行均退出 0，92 项通过，外层因目录所有者不符退出 1，保留 BLOCKED、未改方式清理。其余八套没有整套执行。未改游戏或重判 #1514/#376，无实机、无 WINDOW。
 
+### #1860：主机暗房采样不再逐个分配八个浮点临时数组
+
+通读灯光协程包装器、主机观察与收包、wire/stream、显示及放权四份产品文件，对照原版 `RoomHandler` 的正反向和机甲入场零时长调用。只改采样编码，不停发终态，不移除其他房间的观察。实际托管编码五轮各 8,192 次，每次分配从 464 降至 208 B；八个字段的语义检查和漏写末槽负控、相邻灯光夹具及全编结果见[专题](weaknet-lighting-reuse-20261113.md)。这不是线路字节减少或实机卡顿归因。
+
 ## 全项目仍需继续
 
 `ed0d22f6` 有 7,773 个 tracked 路径（tests 3,329；其余目录数量同下列 `b25b3e12` 基线）。本轮完整阅读两份运动分析器 `tests/analyze_motion_backsteps.py`、`tests/analyze_projectile_motion.ps1`、记录器 `tests/RealPlayProjectileMotion.cs`、轻重档汇总及其离线门；前者测远端身体而非玩家弹。另读完整的 `src/EtgMultiplayerWolfHits.cs` 与 `src/EtgMultiplayerPlayerOrbitalDamage.cs`：Wolf 仅效果的真实包有 action，排队端不因直伤为 0 调用伤害；蓝色轨道石的真实回调转发原生 `DamageToEnemiesOnShot`，原版默认 10，不能仅凭零值分支就推断常规游戏出错。这是源路径核验，不算实机或全域覆盖。
