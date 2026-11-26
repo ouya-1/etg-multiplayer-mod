@@ -42,6 +42,8 @@ namespace EtgMultiplayer
             AccessTools.Method(typeof(Minimap), "UpdateTeleporterIconForRoom", new Type[] { typeof(RoomHandler) });
         private static readonly MethodInfo MasteryMirrorStartMethod =
             AccessTools.Method(typeof(MirrorController), "Start");
+        private static readonly MethodInfo MasteryFlippableCheckPitMethod =
+            AccessTools.Method(typeof(FlippableCover), "CheckForPitDeath", new Type[] { typeof(IntVector2) });
 
         private sealed class BossFlawlessRoomState
         {
@@ -81,6 +83,8 @@ namespace EtgMultiplayer
         private readonly float[] secretStairsRemoteDwell = new float[MaxPeers + 1];
         private const byte FireplaceExtinguishTrapAction = 0xFE;
         private readonly Dictionary<int, float> fireplaceExtinguishRequestAt = new Dictionary<int, float>();
+        private const byte ChestFuseExtinguishTrapAction = 0xFD;
+        private readonly HashSet<int> clientChestFuseTimedOut = new HashSet<int>();
 
         private void InstallMasteryAndHiddenFloorHooks(Harmony harmony)
         {
@@ -280,6 +284,51 @@ namespace EtgMultiplayer
             if (handleBello != null)
             {
                 harmony.Patch(handleBello, prefix: new HarmonyMethod(hooks, "WakeBelloBeforeFiringPrefix"));
+            }
+            sharedKillProgressStats.Add(TrackedStats.ENEMIES_KILLED_WITH_PITS);
+            sharedKillProgressStats.Add(TrackedStats.ENEMIES_KILLED_WITH_CHANDELIERS);
+            if (ChestExplodeInSadnessMethod != null)
+            {
+                HarmonyMethod chestTimeoutPrefix = new HarmonyMethod(hooks, "ClientChestFuseTimeoutPrefix");
+                chestTimeoutPrefix.priority = Priority.First;
+                harmony.Patch(ChestExplodeInSadnessMethod, prefix: chestTimeoutPrefix);
+            }
+            MethodInfo chestFuseCountdown = AccessTools.Method(typeof(Chest), "HandleExplosionCountdown",
+                new Type[] { typeof(ChestFuseController) });
+            if (chestFuseCountdown != null)
+            {
+                harmony.Patch(chestFuseCountdown, postfix: new HarmonyMethod(hooks, "ClientObserveChestFusePostfix"));
+            }
+            if (applyTrap != null)
+            {
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyChestFuseExtinguishTrapPrefix"));
+            }
+            MethodInfo handleKillProgress = AccessTools.Method(hooks, "HandleEnemyKillProgress");
+            if (handleKillProgress != null)
+            {
+                harmony.Patch(handleKillProgress,
+                    prefix: new HarmonyMethod(hooks, "MineCartKillProgressPrefix"),
+                    postfix: new HarmonyMethod(hooks, "MineCartKillProgressPostfix"));
+            }
+            if (statRecorded != null)
+            {
+                harmony.Patch(statRecorded, postfix: new HarmonyMethod(hooks, "HostPassengerMineCartKillPostfix"));
+            }
+            MethodInfo tableDestroyPit = AccessTools.Method(typeof(FlippableCover), "DestroyCover",
+                new Type[] { typeof(bool), typeof(IntVector2?) });
+            if (tableDestroyPit != null)
+            {
+                harmony.Patch(tableDestroyPit, prefix: new HarmonyMethod(hooks, "TablePitFallPrefix"));
+            }
+            MethodInfo handleClientPush = AccessTools.Method(hooks, "HandleClientTablePush");
+            if (handleClientPush != null)
+            {
+                harmony.Patch(handleClientPush, postfix: new HarmonyMethod(hooks, "CheckHostTablePitFallPostfix"));
+            }
+            MethodInfo handleTableFlip = AccessTools.Method(hooks, "HandleTableFlip");
+            if (handleTableFlip != null)
+            {
+                harmony.Patch(handleTableFlip, postfix: new HarmonyMethod(hooks, "CheckClientTablePitFallPostfix"));
             }
         }
 
@@ -1403,6 +1452,7 @@ namespace EtgMultiplayer
             hiddenFloorCacheFloor = int.MinValue;
             nextHiddenFloorCacheAt = 0f;
             fireplaceExtinguishRequestAt.Clear();
+            clientChestFuseTimedOut.Clear();
         }
 
         private static void WakeRatTrapdoorBeforeRequestPrefix(EtgMultiplayerPlugin __instance, RatTrapdoorMessage value)
@@ -2264,6 +2314,217 @@ namespace EtgMultiplayer
                 __instance.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(shop, gm.Dungeon), shop.transform);
                 return;
             }
+        }
+
+        private static bool ClientChestFuseTimeoutPrefix(Chest __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.sessionStarted && plugin.IsClient && !plugin.replayingChestFuse
+                && __instance != null && !IsNpcPersonalReward(__instance))
+            {
+                plugin.clientChestFuseTimedOut.Add(__instance.GetInstanceID());
+            }
+            return true;
+        }
+
+        private static void ClientObserveChestFusePostfix(Chest __instance, ref System.Collections.IEnumerator __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __instance == null
+                || __result == null || IsNpcPersonalReward(__instance))
+            {
+                return;
+            }
+            plugin.clientChestFuseTimedOut.Remove(__instance.GetInstanceID());
+            __result = plugin.ObserveClientChestFuse(__instance, __result);
+        }
+
+        private System.Collections.IEnumerator ObserveClientChestFuse(Chest chest, System.Collections.IEnumerator inner)
+        {
+            while (inner != null && inner.MoveNext())
+            {
+                yield return inner.Current;
+            }
+            if (chest == null) yield break;
+            int instanceId = chest.GetInstanceID();
+            bool timedOut = clientChestFuseTimedOut.Remove(instanceId);
+            bool hasFuse = ChestExtantFuseField != null && ChestExtantFuseField.GetValue(chest) != null;
+            if (MasteryHiddenFloorRules.ShouldSendClientChestFuseExtinguishRequest(
+                IsClient, sessionStarted, chest.IsBroken, chest.IsOpen, chest.PreventFuse, hasFuse, timedOut))
+            {
+                SendEnvironmentTrapRequest(chest, ChestFuseExtinguishTrapAction);
+            }
+        }
+
+        private static bool ApplyChestFuseExtinguishTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsChestFuseExtinguishTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, ChestFuseExtinguishTrapAction))
+            {
+                return true;
+            }
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            Chest[] chests = Resources.FindObjectsOfTypeAll<Chest>();
+            Chest chest = null;
+            Chest nearest = null;
+            float best = 4f;
+            bool finitePos = IsFinite(position.x) && IsFinite(position.y);
+            for (int i = 0; i < chests.Length; i++)
+            {
+                Chest candidate = chests[i];
+                if (candidate == null || !candidate.gameObject.scene.IsValid()) continue;
+                if (EnvironmentId(EnvironmentTrap, candidate) == id)
+                {
+                    chest = candidate;
+                    break;
+                }
+                if (finitePos)
+                {
+                    float sq = ((Vector2)candidate.transform.position - position).sqrMagnitude;
+                    if (sq <= best)
+                    {
+                        best = sq;
+                        nearest = candidate;
+                    }
+                }
+            }
+            if (chest == null) chest = nearest;
+            if (chest == null)
+            {
+                __instance.ReplyEnvironmentTerminalState(id, txn, source);
+                return false;
+            }
+            Peer remote;
+            if (__instance.IsCoopDown(slot)
+                || !__instance.remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos
+                || ((Vector2)remote.netPos - (Vector2)chest.transform.position).sqrMagnitude > 1600f)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            __instance.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(chest, gm.Dungeon), chest.transform);
+            if (!chest.IsOpen && !chest.IsBroken && ChestExtantFuseField != null
+                && ChestExtantFuseField.GetValue(chest) != null)
+            {
+                chest.ForceKillFuse();
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static void MineCartKillProgressPrefix(EtgMultiplayerPlugin __instance, byte[] packet, ref bool __state)
+        {
+            __state = false;
+            if (__instance == null || !__instance.IsClient || !__instance.sessionStarted
+                || packet == null || packet.Length < 20)
+            {
+                return;
+            }
+            if (BitConverter.ToUInt32(packet, 12) != __instance.localOriginBinding) return;
+            if ((TrackedStats)BitConverter.ToInt32(packet, 16) != TrackedStats.ENEMIES_KILLED) return;
+            uint eventId = BitConverter.ToUInt32(packet, 8);
+            __state = !__instance.appliedEnemyKillProgress.Contains(eventId);
+        }
+
+        private static void MineCartKillProgressPostfix(EtgMultiplayerPlugin __instance, byte[] packet, bool __state)
+        {
+            if (!__state || __instance == null || packet == null || packet.Length < 20) return;
+            uint eventId = BitConverter.ToUInt32(packet, 8);
+            bool newlyApplied = __instance.appliedEnemyKillProgress.Contains(eventId);
+            PlayerController local = GameManager.HasInstance && GameManager.Instance != null
+                ? GameManager.Instance.PrimaryPlayer : null;
+            bool alive = local != null && local.healthHaver != null && local.healthHaver.IsAlive && !local.IsGhost;
+            if (GameStatsManager.HasInstance && MasteryHiddenFloorRules.ShouldCreditClientMineCartKill(
+                __instance.IsClient, __instance.sessionStarted, true, newlyApplied, alive,
+                local != null && local.IsInMinecart, __instance.LocalCartKey()))
+            {
+                GameStatsManager.Instance.RegisterStatChange(TrackedStats.ENEMIES_KILLED_WHILE_IN_CARTS, 1f);
+            }
+        }
+
+        private static void HostPassengerMineCartKillPostfix(TrackedStats stat)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !GameStatsManager.HasInstance) return;
+            PlayerController local = GameManager.HasInstance && GameManager.Instance != null
+                ? GameManager.Instance.PrimaryPlayer : null;
+            bool alive = local != null && local.healthHaver != null && local.healthHaver.IsAlive && !local.IsGhost;
+            if (MasteryHiddenFloorRules.ShouldCreditHostPassengerMineCartKill(
+                !plugin.IsClient && plugin.hosting, plugin.sessionStarted, stat == TrackedStats.ENEMIES_KILLED,
+                alive, local != null && local.IsInMinecart, plugin.LocalCartKey()))
+            {
+                GameStatsManager.Instance.RegisterStatChange(TrackedStats.ENEMIES_KILLED_WHILE_IN_CARTS, 1f);
+            }
+        }
+
+        private static void TablePitFallPrefix(FlippableCover __instance, bool fellInPit)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || !MasteryHiddenFloorRules.ShouldForwardTablePitFallPose(
+                plugin.sessionStarted, fellInPit, __instance.IsFlipped, plugin.replayingTableFlip))
+            {
+                return;
+            }
+            if (!plugin.IsClient)
+            {
+                plugin.PublishTableFlip(__instance);
+                return;
+            }
+            int id = TableId(__instance);
+            byte direction;
+            uint revision;
+            if (id > 0 && plugin.tableDirections.TryGetValue(id, out direction)
+                && plugin.tableRevisions.TryGetValue(id, out revision))
+            {
+                plugin.SendTablePushReport(id, direction, revision, TableWorldPosition(__instance));
+            }
+        }
+
+        private static void TryCheckTablePitFall(EtgMultiplayerPlugin plugin, byte[] packet)
+        {
+            if (plugin == null || !plugin.sessionStarted || packet == null
+                || packet.Length < TableFlipPacketSize || MasteryFlippableCheckPitMethod == null)
+            {
+                return;
+            }
+            int id = BitConverter.ToInt32(packet, 8);
+            Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
+            if (id <= 0 || !IsFinite(position.x) || !IsFinite(position.y)) return;
+            FlippableCover table = plugin.FindTable(id, position,
+                plugin.IsClient ? EnvironmentSourceState : EnvironmentSourceHostPush);
+            if (table == null || !table.IsFlipped || table.IsBroken || table.PreventPitFalls
+                || table.specRigidbody == null || !table.specRigidbody.enabled)
+            {
+                return;
+            }
+            bool prev = plugin.replayingTableFlip;
+            plugin.replayingTableFlip = true;
+            try
+            {
+                MasteryFlippableCheckPitMethod.Invoke(table, new object[] { IntVector2.Zero });
+            }
+            catch { }
+            finally
+            {
+                plugin.replayingTableFlip = prev;
+            }
+        }
+
+        private static void CheckHostTablePitFallPostfix(EtgMultiplayerPlugin __instance, byte[] packet)
+        {
+            TryCheckTablePitFall(__instance, packet);
+        }
+
+        private static void CheckClientTablePitFallPostfix(EtgMultiplayerPlugin __instance, byte[] packet)
+        {
+            TryCheckTablePitFall(__instance, packet);
         }
     }
 }

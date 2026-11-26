@@ -287,6 +287,42 @@ public static class MasteryHiddenFloorRulesTests
             && !MasteryHiddenFloorRules.ShouldWakeBelloForRemoteFiring(true, true, true, 0, false)
             && !MasteryHiddenFloorRules.ShouldWakeBelloForRemoteFiring(true, true, true, 42, true));
 
+        // 20. Chest fuse extinguish uplink, Mine-Cart kill credit, and Flipped Table pit-fall forwarding
+        Check("client_chest_fuse_extinguish_gate",
+            MasteryHiddenFloorRules.ShouldSendClientChestFuseExtinguishRequest(true, true, false, false, false, true, false)
+            && !MasteryHiddenFloorRules.ShouldSendClientChestFuseExtinguishRequest(false, true, false, false, false, true, false)
+            && !MasteryHiddenFloorRules.ShouldSendClientChestFuseExtinguishRequest(true, false, false, false, false, true, false)
+            && !MasteryHiddenFloorRules.ShouldSendClientChestFuseExtinguishRequest(true, true, true, false, false, true, false)
+            && !MasteryHiddenFloorRules.ShouldSendClientChestFuseExtinguishRequest(true, true, false, true, false, true, false)
+            && !MasteryHiddenFloorRules.ShouldSendClientChestFuseExtinguishRequest(true, true, false, false, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldSendClientChestFuseExtinguishRequest(true, true, false, false, false, false, false)
+            && !MasteryHiddenFloorRules.ShouldSendClientChestFuseExtinguishRequest(true, true, false, false, false, true, true));
+        Check("chest_fuse_extinguish_trap_request_gate",
+            MasteryHiddenFloorRules.IsChestFuseExtinguishTrapRequest(true, true, 0xFD, 0xFD)
+            && !MasteryHiddenFloorRules.IsChestFuseExtinguishTrapRequest(false, true, 0xFD, 0xFD)
+            && !MasteryHiddenFloorRules.IsChestFuseExtinguishTrapRequest(true, false, 0xFD, 0xFD)
+            && !MasteryHiddenFloorRules.IsChestFuseExtinguishTrapRequest(true, true, 0xFE, 0xFD));
+        Check("client_mine_cart_kill_credit_gate",
+            MasteryHiddenFloorRules.ShouldCreditClientMineCartKill(true, true, true, true, true, true, 0)
+            && MasteryHiddenFloorRules.ShouldCreditClientMineCartKill(true, true, true, true, true, false, 99)
+            && !MasteryHiddenFloorRules.ShouldCreditClientMineCartKill(false, true, true, true, true, true, 99)
+            && !MasteryHiddenFloorRules.ShouldCreditClientMineCartKill(true, true, false, true, true, true, 99)
+            && !MasteryHiddenFloorRules.ShouldCreditClientMineCartKill(true, true, true, false, true, true, 99)
+            && !MasteryHiddenFloorRules.ShouldCreditClientMineCartKill(true, true, true, true, false, true, 99)
+            && !MasteryHiddenFloorRules.ShouldCreditClientMineCartKill(true, true, true, true, true, false, 0));
+        Check("host_passenger_mine_cart_kill_credit_gate",
+            MasteryHiddenFloorRules.ShouldCreditHostPassengerMineCartKill(true, true, true, true, false, 99)
+            && !MasteryHiddenFloorRules.ShouldCreditHostPassengerMineCartKill(true, true, true, true, true, 99)
+            && !MasteryHiddenFloorRules.ShouldCreditHostPassengerMineCartKill(true, true, true, true, false, 0)
+            && !MasteryHiddenFloorRules.ShouldCreditHostPassengerMineCartKill(false, true, true, true, false, 99)
+            && !MasteryHiddenFloorRules.ShouldCreditHostPassengerMineCartKill(true, true, true, false, false, 99));
+        Check("table_pit_fall_forward_gate",
+            MasteryHiddenFloorRules.ShouldForwardTablePitFallPose(true, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldForwardTablePitFallPose(false, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldForwardTablePitFallPose(true, false, true, false)
+            && !MasteryHiddenFloorRules.ShouldForwardTablePitFallPose(true, true, false, false)
+            && !MasteryHiddenFloorRules.ShouldForwardTablePitFallPose(true, true, true, true));
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }
