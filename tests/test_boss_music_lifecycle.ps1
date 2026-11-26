@@ -56,7 +56,9 @@ try {
         ('-r:' + (Join-Path (Split-Path -Parent $compiler) 'System.Core.dll'))) + $sources) 'compile'
     if ($compile.ExitCode -ne 0) { Write-Output $compile.Text; throw 'Music lifecycle compilation failed.' }
     $result.status = 'failed'
-    $test = Invoke-OfflineFixtureProcess $run $exe @() 'test'
+    # Keep the frozen victory-only negative control separate from later scope cases.
+    $testArgs = if ($ExpectRegression) { @('--victory-only') } else { @() }
+    $test = Invoke-OfflineFixtureProcess $run $exe $testArgs 'test'
     Write-Output $test.Text
     $result.failedCases = @([regex]::Matches($test.Text, '(?m)^FAIL ([^ ]+)') | ForEach-Object { $_.Groups[1].Value })
     if ($ExpectRegression) {
