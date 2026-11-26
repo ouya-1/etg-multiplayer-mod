@@ -285,6 +285,10 @@
 
 完整核 `src/EtgMultiplayerEntityIds.cs` 和新增 `tests/test_enemy_remove_arrival_log.ps1`，沿 `0x11` 的合规组包、收端分派和整包消费分别取点。移除日志只观察实例的前 400 批；12 条前缀以外的 ID 与日志资格无关，但仍须消费。修复与分配对照见[卡顿专题](steam-stutter-audit-20261120.md)。未把整个 `EtgMultiplayerMod.cs` 算作已通读。
 
+### #1880：无联机局时不采集 Boss 音乐同步状态
+
+完整读 `src/EtgMultiplayerBossMusic.cs`、`EtgMultiplayerBossMusicWire.cs`、`EtgMultiplayerRoomMusic.cs`、`EtgMultiplayerBossDialogue.cs`；完整读 `tests/BossMusicLifecycleTests.cs`、`BossMusicWireTests.cs` 和三个 `test_boss_music_{lifecycle,wire,apply}.ps1`。原版完整对照 `decompiled/DungeonFloorMusicController.cs`，`GenericIntroDoer`、`HealthHaver`、启动/发包/清理链只按相关段读。实锤是无会话广播尝试在本地被拒，不是玩家 #924 的实际静音原因。来源、复现与未验边界见[Boss 音乐专题](boss-music-victory-review-20261126.md)。
+
 ## 全项目仍需继续
 
 `ed0d22f6` 有 7,773 个 tracked 路径（tests 3,329；其余目录数量同下列 `b25b3e12` 基线）。本轮完整阅读两份运动分析器 `tests/analyze_motion_backsteps.py`、`tests/analyze_projectile_motion.ps1`、记录器 `tests/RealPlayProjectileMotion.cs`、轻重档汇总及其离线门；前者测远端身体而非玩家弹。另读完整的 `src/EtgMultiplayerWolfHits.cs` 与 `src/EtgMultiplayerPlayerOrbitalDamage.cs`：Wolf 仅效果的真实包有 action，排队端不因直伤为 0 调用伤害；蓝色轨道石的真实回调转发原生 `DamageToEnemiesOnShot`，原版默认 10，不能仅凭零值分支就推断常规游戏出错。这是源路径核验，不算实机或全域覆盖。

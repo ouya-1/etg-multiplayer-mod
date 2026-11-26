@@ -179,8 +179,7 @@ namespace EtgMultiplayer
     {
         public static EtgMultiplayerPlugin Instance;
         private const byte ProtocolRevision = 255;
-        public bool IsClient;
-        private bool sessionStarted = true;
+        public bool IsClient, hosting, sessionStarted = true;
         private int myFloor = 1, hostFloorCounter = 1;
         private sealed class EnemyState { public AIActor actor; }
         private static readonly FieldInfo GunSoulActiveEnemies = typeof(Dungeonator.RoomHandler)
@@ -199,7 +198,14 @@ namespace EtgMultiplayer
         private readonly List<int> silentRetiredEnemyIds = new List<int>();
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         public readonly List<byte[]> Sent = new List<byte[]>();
-        private bool BroadcastWorldPacket(byte[] packet) { Sent.Add(packet); return true; }
+        public int BroadcastAttempts;
+        private bool BroadcastWorldPacket(byte[] packet)
+        {
+            BroadcastAttempts++;
+            if (!sessionStarted) return false;
+            Sent.Add(packet);
+            return true;
+        }
         private void LogBoth(string text) { }
         public void Register(int id, AIActor actor) { enemyStates.Add(id, new EnemyState { actor = actor }); }
         public void BeginGunSoulReset(Dungeonator.RoomHandler room, bool visited)
@@ -225,7 +231,7 @@ public static class BossMusicLifecycleTests
         internal DungeonFloorMusicController Music { get { return Manager.DungeonMusicController; } }
         internal Peer(bool client)
         {
-            Plugin = new EtgMultiplayerPlugin { IsClient = client };
+            Plugin = new EtgMultiplayerPlugin { IsClient = client, hosting = !client };
             Plugin.Register(7, Actor);
         }
         internal void Activate()
@@ -378,7 +384,7 @@ public static class BossMusicLifecycleTests
         Require(client.Music.Calls == 2, "successful retry is not idempotent");
     }
 
-    public static int Main()
+    public static int Main(string[] args)
     {
         foreach (string delivery in new[] { "dropped", "same-pump", "loading" })
         {
@@ -435,6 +441,33 @@ public static class BossMusicLifecycleTests
             client.Receive(host.Publish(), true);
             Require(client.Music.Victory == 2, "cleared client retained applied terminal");
         });
+        if (Array.IndexOf(args, "--victory-only") < 0)
+        {
+            foreach (bool openLobby in new[] { false, true })
+            {
+                Test(openLobby ? "pre-run-host-does-not-publish" : "solo-does-not-publish", delegate {
+                    var peer = new Peer(false);
+                    peer.Plugin.hosting = openLobby;
+                    peer.Plugin.sessionStarted = false;
+                    peer.Start();
+                    for (int i = 0; i < 3; i++) { Time.unscaledTime += 0.5f; peer.Tick(); }
+                    peer.Music.SwitchToDragunTwo(); peer.Tick();
+                    peer.End(false); peer.Tick(); Time.unscaledTime += 2f; peer.Tick();
+                    Require(peer.Music.Normal == 1 && peer.Music.Direct == 1 && peer.Music.Calm == 1,
+                        "local controller calls must stay native");
+                    Require(peer.Plugin.BroadcastAttempts == 0 && peer.Plugin.Sent.Count == 0
+                        && Field<uint>(peer.Plugin, "bossMusicSequence") == 0
+                        && Field<int>(peer.Plugin, "bossMusicStarts") == 0 && Field<int>(peer.Plugin, "bossMusicStops") == 0,
+                        "outside active run: broadcast attempts=" + peer.Plugin.BroadcastAttempts + ", accepted=" + peer.Plugin.Sent.Count);
+                    peer.Plugin.hosting = true;
+                    peer.Plugin.sessionStarted = true;
+                    peer.Tick();
+                    Require(peer.Plugin.Sent.Count == 0, "fresh run must not publish pre-run music");
+                    peer.Start();
+                    Require(BossMusicWire.ReadName(peer.Publish()) == Track, "active host publishes its new selection");
+                });
+            }
+        }
         Console.WriteLine("BOSS_MUSIC_LIFECYCLE checks=" + checks + " failures=" + failures
             + " nativeUnityExecution=false");
         return failures == 0 ? 0 : 1;

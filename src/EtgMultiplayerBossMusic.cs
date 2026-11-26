@@ -72,7 +72,7 @@ namespace EtgMultiplayer
         public static void BossMusicSwitchedPostfix(string bossMusicString, GameObject source)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.bossMusicApplying || plugin.IsClient) return;
+            if (plugin == null || !plugin.sessionStarted || plugin.bossMusicApplying || plugin.IsClient) return;
             if (string.IsNullOrEmpty(bossMusicString)) return;
             plugin.bossMusicTrack = bossMusicString;
             plugin.bossMusicPlaying = true;
@@ -100,7 +100,7 @@ namespace EtgMultiplayer
         public static void BossMusicEndedPostfix(DungeonFloorMusicController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.bossMusicApplying || plugin.IsClient) return;
+            if (plugin == null || !plugin.sessionStarted || plugin.bossMusicApplying || plugin.IsClient) return;
             if (!plugin.bossMusicPlaying) return;
             // Native EndBossMusic sets m_isVictoryState; EndBossMusicNoVictory does not. Read the
             // native flag rather than adding a second hook, so both stop variants stay distinct.
@@ -119,7 +119,7 @@ namespace EtgMultiplayer
         public static void BossMusicDragunTwoPostfix(DungeonFloorMusicController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.bossMusicApplying || plugin.IsClient) return;
+            if (plugin == null || !plugin.sessionStarted || plugin.bossMusicApplying || plugin.IsClient) return;
             plugin.bossMusicTrack = DragunTwoTrack;
             plugin.bossMusicPlaying = true;
             plugin.bossMusicDragunTwo = true;
