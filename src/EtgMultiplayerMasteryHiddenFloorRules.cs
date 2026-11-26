@@ -1832,5 +1832,241 @@ namespace EtgMultiplayer
         {
             return isClient && sessionActive && !alreadyReplayingEnvironment && isTrackedLocalChest;
         }
+
+        public static bool ShouldEmitOrbitalFollowerMicroBlank(
+            bool sessionActive,
+            bool replayingBlank,
+            bool isLocalPrimaryOwner,
+            bool hasSpecRigidbody,
+            float blankRadius)
+        {
+            return sessionActive
+                && !replayingBlank
+                && isLocalPrimaryOwner
+                && hasSpecRigidbody
+                && blankRadius > 0f;
+        }
+
+        public static int PackDirectionalBarrageParams(
+            int itemPickupId,
+            float angleDegrees,
+            int barrageColumns)
+        {
+            if (itemPickupId <= 0 || itemPickupId > 4095) return 0;
+            int deg = 0;
+            if (!float.IsNaN(angleDegrees) && !float.IsInfinity(angleDegrees))
+            {
+                deg = ((int)System.Math.Round(angleDegrees) % 360 + 360) % 360;
+            }
+            int cols = barrageColumns;
+            if (cols < 1) cols = 1;
+            if (cols > 7) cols = 7;
+            return itemPickupId | (deg << 12) | (cols << 21);
+        }
+
+        public static bool TryUnpackDirectionalBarrageParams(
+            int packed,
+            out int itemPickupId,
+            out float angleDegrees,
+            out int barrageColumns)
+        {
+            itemPickupId = 0;
+            angleDegrees = 0f;
+            barrageColumns = 0;
+            if (packed <= 0 || (packed & ~((1 << 24) - 1)) != 0) return false;
+            int id = packed & 4095;
+            int deg = (packed >> 12) & 511;
+            int cols = (packed >> 21) & 7;
+            if (id <= 0 || deg >= 360 || cols < 1 || cols > 7) return false;
+            itemPickupId = id;
+            angleDegrees = (float)deg;
+            barrageColumns = cols;
+            return true;
+        }
+
+        public static bool ShouldSendClientDirectionalBarrageRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalUser,
+            bool doesBarrage,
+            bool isAlreadyDoingBarrage,
+            int itemPickupId)
+        {
+            return isClient
+                && sessionActive
+                && isLocalUser
+                && doesBarrage
+                && !isAlreadyDoingBarrage
+                && itemPickupId > 0
+                && itemPickupId <= 4095;
+        }
+
+        public static bool IsDirectionalBarrageTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int packedId)
+        {
+            int pickupId;
+            float angleDegrees;
+            int cols;
+            return isAuthoritativeHost
+                && sessionActive
+                && action == expectedAction
+                && TryUnpackDirectionalBarrageParams(packedId, out pickupId, out angleDegrees, out cols);
+        }
+
+        public static bool ShouldSendClientSynergyRollGoopRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool hasGoop,
+            int itemPickupId,
+            float elapsedSinceLastSend,
+            float throttleInterval)
+        {
+            return isClient
+                && sessionActive
+                && isLocalOwner
+                && hasGoop
+                && itemPickupId > 0
+                && elapsedSinceLastSend >= throttleInterval;
+        }
+
+        public static bool IsSynergyRollGoopTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int itemPickupId)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction && itemPickupId > 0;
+        }
+
+        public static bool ShouldSendClientPlayerOrbitalExplosionRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool explodesOnTrigger,
+            bool hitEnemyActor,
+            float elapsedSinceLastExplosion,
+            int sourceItemId)
+        {
+            return isClient
+                && sessionActive
+                && isLocalOwner
+                && explodesOnTrigger
+                && hitEnemyActor
+                && elapsedSinceLastExplosion > 5f
+                && sourceItemId > 0;
+        }
+
+        public static bool IsPlayerOrbitalExplosionTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int itemPickupId)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction && itemPickupId > 0;
+        }
+
+        public static bool ShouldSendClientNonBlueOrbitalBulletDamage(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool damagesEnemiesOnShot,
+            bool hitProjectile,
+            float cooldownRemaining,
+            float damage,
+            int sourceItemId)
+        {
+            return isClient
+                && sessionActive
+                && isLocalOwner
+                && damagesEnemiesOnShot
+                && hitProjectile
+                && cooldownRemaining <= 0f
+                && damage > 0f
+                && sourceItemId != 270;
+        }
+
+        public static bool ShouldSendClientTempOrbitalEnemyDamage(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool hitEnemyActor,
+            float collisionDamage)
+        {
+            return isClient && sessionActive && isLocalOwner && hitEnemyActor && collisionDamage > 0f;
+        }
+
+        public static bool ShouldSendClientTempOrbitalDestroyBulletRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool isEnemyProjectile,
+            uint remoteProjectileId)
+        {
+            return isClient
+                && sessionActive
+                && isLocalOwner
+                && isEnemyProjectile
+                && remoteProjectileId > 0U
+                && remoteProjectileId <= (uint)int.MaxValue;
+        }
+
+        public static bool IsOrbitalDestroyBulletTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int projectileId)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction && projectileId > 0;
+        }
+
+        public static int EncodeCompanionIgniteRadius(float radius)
+        {
+            return ClampRoundToRange(radius * 10f, 10, 500);
+        }
+
+        public static float DecodeClampedCompanionIgniteRadius(int encoded)
+        {
+            if (encoded <= 10) return 1f;
+            if (encoded >= 500) return 50f;
+            return encoded * 0.1f;
+        }
+
+        public static bool ShouldSendClientCompanionRadialIgniteRequest(
+            bool isClient,
+            bool sessionActive,
+            bool replayingTrap,
+            bool hasFireEffect,
+            bool withinOwnerRange,
+            float radius)
+        {
+            return isClient
+                && sessionActive
+                && !replayingTrap
+                && hasFireEffect
+                && withinOwnerRange
+                && radius > 0f;
+        }
+
+        public static bool IsCompanionRadialIgniteTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int encodedRadius)
+        {
+            return isAuthoritativeHost
+                && sessionActive
+                && action == expectedAction
+                && encodedRadius >= 10
+                && encodedRadius <= 500;
+        }
     }
 }

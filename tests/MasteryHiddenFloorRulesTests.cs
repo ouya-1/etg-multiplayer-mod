@@ -790,6 +790,63 @@ public static class MasteryHiddenFloorRulesTests
             && !MasteryHiddenFloorRules.ShouldBypassHostChestOpenForClientLocalChest(true, true, true, true)
             && !MasteryHiddenFloorRules.ShouldBypassHostChestOpenForClientLocalChest(true, true, false, false));
 
+        int packedBarrage = MasteryHiddenFloorRules.PackDirectionalBarrageParams(252, -45f, 3);
+        int unpackedBarrageId;
+        float unpackedBarrageDeg;
+        int unpackedBarrageCols;
+        bool barrageOk = MasteryHiddenFloorRules.TryUnpackDirectionalBarrageParams(
+            packedBarrage, out unpackedBarrageId, out unpackedBarrageDeg, out unpackedBarrageCols);
+        int badBId;
+        float badBDeg;
+        int badBCols;
+        bool barrageZeroBad = MasteryHiddenFloorRules.TryUnpackDirectionalBarrageParams(
+            0, out badBId, out badBDeg, out badBCols);
+        bool barrageUpperBad = MasteryHiddenFloorRules.TryUnpackDirectionalBarrageParams(
+            1 << 24, out badBId, out badBDeg, out badBCols);
+
+        Check("r18_owl_barrage_synergy_goop_orbital_ignite_gates",
+            MasteryHiddenFloorRules.ShouldEmitOrbitalFollowerMicroBlank(true, false, true, true, 4f)
+            && !MasteryHiddenFloorRules.ShouldEmitOrbitalFollowerMicroBlank(true, true, true, true, 4f)
+            && !MasteryHiddenFloorRules.ShouldEmitOrbitalFollowerMicroBlank(true, false, false, true, 4f)
+            && !MasteryHiddenFloorRules.ShouldEmitOrbitalFollowerMicroBlank(true, false, true, true, 0f)
+            && packedBarrage > 0
+            && MasteryHiddenFloorRules.PackDirectionalBarrageParams(0, 90f, 1) == 0
+            && MasteryHiddenFloorRules.PackDirectionalBarrageParams(4096, 90f, 1) == 0
+            && barrageOk
+            && unpackedBarrageId == 252
+            && System.Math.Abs(unpackedBarrageDeg - 315f) < 0.01f
+            && unpackedBarrageCols == 3
+            && !barrageZeroBad
+            && !barrageUpperBad
+            && MasteryHiddenFloorRules.ShouldSendClientDirectionalBarrageRequest(true, true, true, true, false, 252)
+            && !MasteryHiddenFloorRules.ShouldSendClientDirectionalBarrageRequest(true, true, true, false, false, 252)
+            && !MasteryHiddenFloorRules.ShouldSendClientDirectionalBarrageRequest(true, true, true, true, true, 252)
+            && MasteryHiddenFloorRules.IsDirectionalBarrageTrapRequest(true, true, 0xD6, 0xD6, packedBarrage)
+            && !MasteryHiddenFloorRules.IsDirectionalBarrageTrapRequest(true, true, 0xD6, 0xD6, 0)
+            && MasteryHiddenFloorRules.ShouldSendClientSynergyRollGoopRequest(true, true, true, true, 120, 0.12f, 0.12f)
+            && !MasteryHiddenFloorRules.ShouldSendClientSynergyRollGoopRequest(true, true, true, true, 120, 0.05f, 0.12f)
+            && MasteryHiddenFloorRules.IsSynergyRollGoopTrapRequest(true, true, 0xD5, 0xD5, 120)
+            && MasteryHiddenFloorRules.IsSynergyRollGoopTrapRequest(true, true, 0xD4, 0xD4, 120)
+            && MasteryHiddenFloorRules.ShouldSendClientPlayerOrbitalExplosionRequest(true, true, true, true, true, 6f, 269)
+            && !MasteryHiddenFloorRules.ShouldSendClientPlayerOrbitalExplosionRequest(true, true, true, true, true, 4f, 269)
+            && !MasteryHiddenFloorRules.ShouldSendClientPlayerOrbitalExplosionRequest(true, true, true, false, true, 6f, 269)
+            && MasteryHiddenFloorRules.IsPlayerOrbitalExplosionTrapRequest(true, true, 0xD3, 0xD3, 269)
+            && MasteryHiddenFloorRules.ShouldSendClientNonBlueOrbitalBulletDamage(true, true, true, true, true, 0f, 10f, 300)
+            && !MasteryHiddenFloorRules.ShouldSendClientNonBlueOrbitalBulletDamage(true, true, true, true, true, 0f, 10f, 270)
+            && !MasteryHiddenFloorRules.ShouldSendClientNonBlueOrbitalBulletDamage(true, true, true, true, true, 0.5f, 10f, 300)
+            && MasteryHiddenFloorRules.ShouldSendClientTempOrbitalEnemyDamage(true, true, true, true, 3f)
+            && !MasteryHiddenFloorRules.ShouldSendClientTempOrbitalEnemyDamage(true, true, true, false, 3f)
+            && MasteryHiddenFloorRules.ShouldSendClientTempOrbitalDestroyBulletRequest(true, true, true, true, 888U)
+            && !MasteryHiddenFloorRules.ShouldSendClientTempOrbitalDestroyBulletRequest(true, true, true, true, 0x80000001U)
+            && MasteryHiddenFloorRules.IsOrbitalDestroyBulletTrapRequest(true, true, 0xD2, 0xD2, 888)
+            && MasteryHiddenFloorRules.EncodeCompanionIgniteRadius(15f) == 150
+            && System.Math.Abs(MasteryHiddenFloorRules.DecodeClampedCompanionIgniteRadius(150) - 15f) < 0.01f
+            && System.Math.Abs(MasteryHiddenFloorRules.DecodeClampedCompanionIgniteRadius(1) - 1f) < 0.01f
+            && MasteryHiddenFloorRules.ShouldSendClientCompanionRadialIgniteRequest(true, true, false, true, true, 15f)
+            && !MasteryHiddenFloorRules.ShouldSendClientCompanionRadialIgniteRequest(true, true, true, true, true, 15f)
+            && MasteryHiddenFloorRules.IsCompanionRadialIgniteTrapRequest(true, true, 0xD1, 0xD1, 150)
+            && !MasteryHiddenFloorRules.IsCompanionRadialIgniteTrapRequest(true, true, 0xD1, 0xD1, 5));
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

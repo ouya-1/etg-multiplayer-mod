@@ -338,7 +338,32 @@ foreach ($needle in @(
     'RelodestoneItem',
     'FortuneFavorItem',
     'RatPackItem',
-    'SpawnItemOnGunDepletion'
+    'SpawnItemOnGunDepletion',
+    'DirectionalBarrageStrikeTrapAction',
+    'DodgeRollSynergyGoopTrapAction',
+    'GooperSynergyGoopTrapAction',
+    'PlayerOrbitalExplosionTrapAction',
+    'OrbitalDestroyBulletTrapAction',
+    'CompanionRadialIgniteTrapAction',
+    'OrbitalFollowerMicroBlankPostfix',
+    'ClientDirectionalBarragePrefix',
+    'ApplyDirectionalBarrageTrapPrefix',
+    'ClientDodgeRollSynergyGoopPostfix',
+    'ApplyDodgeRollSynergyGoopTrapPrefix',
+    'ClientGooperSynergyGoopPostfix',
+    'ApplyGooperSynergyGoopTrapPrefix',
+    'ClientPlayerOrbitalTriggerExplosionPrefix',
+    'ApplyPlayerOrbitalExplosionTrapPrefix',
+    'ClientNonBlueOrbitalBulletDamagePrefix',
+    'ClientMultiTemporaryOrbitalCollisionPrefix',
+    'ApplyOrbitalDestroyBulletTrapPrefix',
+    'ClientDoRadialIgnitePostfix',
+    'ApplyCompanionRadialIgniteTrapPrefix',
+    'PlayerOrbitalFollower',
+    'DirectionalAttackActiveItem',
+    'DodgeRollSynergyProcessor',
+    'GooperSynergyProcessor',
+    'MultiTemporaryOrbitalLayer'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"
