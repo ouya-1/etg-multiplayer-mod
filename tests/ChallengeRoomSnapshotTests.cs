@@ -479,6 +479,11 @@ namespace EtgMultiplayer
         public static void NativeChallengeBoundary() { InvalidateRecoveryChallengeMode(); }
         public static void NativeChallengeChangeBegin() { RecoveryChallengeChangeBegin(); }
         public static void NativeChallengeChangeFinished() { RecoveryChallengeChangeFinished(null); }
+        // These snapshot cases send zone data but do not instantiate physical zone boxes.
+        private static void OnChallengeZoneBoxReinitialized(object obstacle)
+        {
+            throw new InvalidOperationException("Physical zone box outside snapshot fixture");
+        }
         private void ClearNetworkAdrenaline() { }
         private void ClearAllCircleBurstChallenge() { }
         private void ClearChallengeFriendlyFire() { }

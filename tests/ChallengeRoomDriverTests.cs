@@ -181,6 +181,21 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, RescueChannel> rescueChannels = new Dictionary<int, RescueChannel>();
         private int localRescueTarget = -1;
         // Current shared removal dependencies are boundary stubs, not native side-effect checks.
+        // Graphics, pet and inventory retirement are outside the room-driver assertions.
+        private void ClearPlayerCigaretteSlot(int slot) { }
+        private void ClearPlayerDownwellAfterImageSlot(int slot) { }
+        private void ClearPlayerBurnBurstSlot(int slot) { }
+        private void ClearPlayerCosmicSlot(int slot) { }
+        private void ClearPlayerBattleStandardSlot(int slot) { }
+        private void ClearPlayerRageFaceSlot(int slot) { }
+        private void ClearPlayerJetpackSlot(int slot) { }
+        private void ClearGunLightSlot(int slot) { }
+        private void ClearTalkingGunSlot(int slot) { }
+        private void ClearBlackHolePresentationSlot(int slot) { }
+        private void ClearInstantSingleVisualSlot(int slot) { }
+        private void ClearCompanionPetSlot(int slot) { }
+        private readonly Dictionary<int, object> playerVitals = new Dictionary<int, object>();
+        private readonly Dictionary<int, object> vitalsEquipment = new Dictionary<int, object>();
         private void RemoveBelloParticipant(int slot) { }
         private void RemoveDoctorParticipant(int slot) { }
         private void ClearGhostShots(int slot) { }
