@@ -1,6 +1,6 @@
 # 联机项目审查验证
 
-2026-11-26，第十四轮。基线`2b66ee87`，实际[PR1686](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1686)，产品组合`d797f459`、最终夹具集成`d01cacea`，compat371/plugin0.371.0、wire255。本轮限定离线验证完成，全项目审查未完成。
+2026-11-26，第十四轮。基线`2b66ee87`，实际[PR1686](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1686)已合`08e1f118`，产品组合`d797f459`、最终夹具集成`d01cacea`，compat371/plugin0.371.0、wire255。本轮限定离线交付完成，全项目审查未完成。
 
 PowerShell7/NoProfile，执行仅离线编译、CLR替身及被动资源/程序集读取。不运行游戏、Unity、Wwise或Steam，不部署、不发行。作者、独立静核与执行分开记；未用WINDOW，N/T不适用。前十三轮完整记录固定在[2b66ee87原验证](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/2b66ee872c72a065c6ddda2f5f93f5edc0aa204d/docs/current/evidence-project-review-20261125/verification.md)，旧失败/清理拒绝不改写。
 
@@ -42,8 +42,8 @@ PowerShell7/NoProfile，执行仅离线编译、CLR替身及被动资源/程序�
 
 ## 清理与交付边界
 
-本轮rage/goop-tests两工作树已在代码集成、clean、worker关闭及绝对TEMP/祖先后代无reparse/owner/无消费者核后移除；integration/jetpack待最终交付核清。已结束Goop、Rage、Jetpack与组合构建的scratch由现役runner清理。相邻旧runner不自清：执行者首个event运行加清理的复合命令在启动前被策略拒绝，后仅执行测试、没有重试删除。只读盘点确认event12个与reconnect4个生成文件、直属TEMP/祖先后代无reparse/所有权匹配/无消费者。初报告误将reconnect也列为已拒，核实其从未请求清理后，主线首次只对reconnect四明确文件提交核验加删除命令，仍在CreateProcess前被策略拒绝；该命令的核验与删除均未执行。工具仅报blocked by policy，无更具体原因。现在两处生成物均保留，不再尝试。
+本轮rage/goop-tests/jetpack/integration四工作树已在代码集成、clean、worker关闭及绝对TEMP/祖先后代无reparse/owner/无消费者核后移除。已结束Goop、Rage、Jetpack与组合构建的scratch由现役runner清理。相邻旧runner不自清：执行者首个event运行加清理的复合命令在启动前被策略拒绝，后仅执行测试、没有重试删除。只读盘点确认event12个与reconnect4个生成文件、直属TEMP/祖先后代无reparse/所有权匹配/无消费者。初报告误将reconnect也列为已拒，核实其从未请求清理后，主线首次只对reconnect四明确文件提交核验加删除命令，仍在CreateProcess前被策略拒绝；该命令的核验与删除均未执行。工具仅报blocked by policy，无更具体原因。现在两处生成物均保留，不再尝试。
 
 冻结范围为TEMP下event根`etgm-r14-adjacent-event-456b9a640a8949bbbfd5168447eea55c`，以及reconnect根`etgm-r14-adjacent-reconnect-59fbd636706344c097cb484b1b7f763c`内`ProductMembers.cs`、`EtgMultiplayerIdentityAnnouncements.cs`、`EtgMultiplayerProjectileWire.cs`、`ReconnectIdentityRetirementTests.exe`。event的current/baseline各含ItemPoof与KickableKickAudio产品/wire四文件、SessionProduct.cs及PlayerEventRetirementTests.exe；保result/log不代表这些副本仍是产品依赖。前十三轮七输出根、前十二轮14桌技文件、前十一轮八DLL和更早拒绝均未重试，精确范围沿上述不可变历史链接；不绕保护、不触local/正式插件/资源/存档配置/.codegraph。unitypy_site13是当前只读资源依赖。
 
-当前#1685为2/3（+2）、#519历史3/4（+0）、#483为2/4（+2）。功能票待PR实际合入后行政关闭，注明源码已合入、实机未验，原R项不补勾；父总表继续开放。整体Goal保持active。
+当前#1685为2/3（+2）、#519历史3/4（+0）、#483为2/4（+2）。三票正文和≤300字结论评论已更新，PR实际合入后行政关闭，注明源码已合入、实机未验，原R项不补勾；父总表继续开放。逐提交安全检查与正常同步，主仓快进后核HEAD=origin/main，历史未跟踪工具未动。整体Goal保持active。

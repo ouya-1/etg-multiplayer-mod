@@ -38,4 +38,4 @@ JetpackItem是PlayerItem。source枚举本人activeItems定位真实106及私有
 
 ## 共同边界
 
-组合`d797f459`独立626源/63PNG/18引用、0错48警，compiler0、scratch/DLL已清；属于离线构建。真实Steam、双端same tick/像素、frame间隔和正常难度全流程均未验，未用WINDOW。PR合入后按现行口径行政关功能票，原未勾/旧失败保留；全项目审查和父总表继续。
+组合`d797f459`独立626源/63PNG/18引用、0错48警，compiler0、scratch/DLL已清；属于离线构建。真实Steam、双端same tick/像素、frame间隔和正常难度全流程均未验，未用WINDOW。PR1686已合`08e1f118`，两功能票按“源码已合入、实机未验”行政关闭，原未勾/旧失败保留；全项目审查和父总表继续。
