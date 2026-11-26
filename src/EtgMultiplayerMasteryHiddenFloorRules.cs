@@ -2222,5 +2222,285 @@ namespace EtgMultiplayer
                 && spawnDistance > 0f
                 && movedDistance >= spawnDistance * 0.5f;
         }
+
+        public const int GoopLineModeIgnite = 0;
+        public const int GoopLineModeFreeze = 1;
+        public const int GoopLineModeElectrify = 2;
+
+        public static bool ShouldForwardClientBloodthirstAura(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool isGhost,
+            bool isStealthed,
+            bool dungeonGenerating,
+            float deltaTime,
+            float radius,
+            float dps)
+        {
+            return isClient
+                && sessionActive
+                && isLocalOwner
+                && !isGhost
+                && !isStealthed
+                && !dungeonGenerating
+                && deltaTime > 0f
+                && radius > 0f
+                && dps > 0f;
+        }
+
+        public static bool ShouldCreditClientBloodthirstKill(
+            bool hasBloodthirst,
+            bool fatal,
+            float elapsedSinceBloodthirstHit,
+            float maxWindowSeconds)
+        {
+            return hasBloodthirst
+                && fatal
+                && elapsedSinceBloodthirstHit >= 0f
+                && elapsedSinceBloodthirstHit <= maxWindowSeconds;
+        }
+
+        public static bool ShouldSyncClientTrailZone(
+            bool isClient,
+            bool sessionActive,
+            float damageToDeal,
+            bool appliesFire)
+        {
+            return isClient
+                && sessionActive
+                && (damageToDeal > 0f || appliesFire);
+        }
+
+        public static bool IsTrailZoneFireTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int enemyId)
+        {
+            return isAuthoritativeHost
+                && sessionActive
+                && action == expectedAction
+                && enemyId > 0;
+        }
+
+        public static int PackEnemyIdAndDurationTenths(int enemyId, float durationSeconds)
+        {
+            if (enemyId <= 0 || enemyId > 0xFFFFF || durationSeconds <= 0f) return 0;
+            int tenths = (int)System.Math.Round(durationSeconds * 10.0);
+            if (tenths < 1) tenths = 1;
+            if (tenths > 150) tenths = 150;
+            return (tenths << 20) | (enemyId & 0xFFFFF);
+        }
+
+        public static bool TryUnpackEnemyIdAndDurationTenths(
+            int packed,
+            out int enemyId,
+            out float durationSeconds)
+        {
+            enemyId = 0;
+            durationSeconds = 0f;
+            if (packed <= 0 || (packed & ~0xFFFFFFF) != 0) return false;
+            int id = packed & 0xFFFFF;
+            int tenths = (packed >> 20) & 0xFF;
+            if (id <= 0 || tenths < 1 || tenths > 150) return false;
+            enemyId = id;
+            durationSeconds = tenths / 10f;
+            return true;
+        }
+
+        public static bool ShouldSendClientBoomerangStunRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            int enemyId,
+            float stunDuration)
+        {
+            return isClient
+                && sessionActive
+                && isLocalOwner
+                && enemyId > 0
+                && stunDuration > 0f;
+        }
+
+        public static bool IsBoomerangStunTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int packed)
+        {
+            int enemyId;
+            float durationSeconds;
+            return isAuthoritativeHost
+                && sessionActive
+                && action == expectedAction
+                && TryUnpackEnemyIdAndDurationTenths(packed, out enemyId, out durationSeconds);
+        }
+
+        public static int PackRadiusAndDurationTenths(float radius, float durationSeconds)
+        {
+            if (radius <= 0f || durationSeconds <= 0f) return 0;
+            int rTenths = (int)System.Math.Round(radius * 10.0);
+            if (rTenths < 5) rTenths = 5;
+            if (rTenths > 250) rTenths = 250;
+            int dTenths = (int)System.Math.Round(durationSeconds * 10.0);
+            if (dTenths < 1) dTenths = 1;
+            if (dTenths > 300) dTenths = 300;
+            return (dTenths << 12) | (rTenths & 0xFFF);
+        }
+
+        public static bool TryUnpackRadiusAndDurationTenths(
+            int packed,
+            out float radius,
+            out float durationSeconds)
+        {
+            radius = 0f;
+            durationSeconds = 0f;
+            if (packed <= 0 || (packed & ~0x1FFFFF) != 0) return false;
+            int rTenths = packed & 0xFFF;
+            int dTenths = (packed >> 12) & 0x1FF;
+            if (rTenths < 5 || rTenths > 250 || dTenths < 1 || dTenths > 300) return false;
+            radius = rTenths / 10f;
+            durationSeconds = dTenths / 10f;
+            return true;
+        }
+
+        public static bool ShouldSendClientHeatRingRequest(
+            bool isClient,
+            bool sessionActive,
+            bool hasEffect,
+            float radius,
+            float durationSeconds)
+        {
+            return isClient
+                && sessionActive
+                && hasEffect
+                && radius > 0f
+                && durationSeconds > 0f;
+        }
+
+        public static bool IsHeatRingIgniteTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int packed)
+        {
+            float radius;
+            float durationSeconds;
+            return isAuthoritativeHost
+                && sessionActive
+                && action == expectedAction
+                && TryUnpackRadiusAndDurationTenths(packed, out radius, out durationSeconds);
+        }
+
+        public static int PackGoopLineParams(int mode, float angleDeg, float length, float radius)
+        {
+            if (mode < GoopLineModeIgnite || mode > GoopLineModeElectrify || length <= 0f || radius <= 0f) return 0;
+            int deg = (int)System.Math.Round(angleDeg) % 360;
+            if (deg < 0) deg += 360;
+            int lenTenths = (int)System.Math.Round(length * 10.0);
+            if (lenTenths < 1) lenTenths = 1;
+            if (lenTenths > 600) lenTenths = 600;
+            int radTenths = (int)System.Math.Round(radius * 10.0);
+            if (radTenths < 1) radTenths = 1;
+            if (radTenths > 60) radTenths = 60;
+            return (radTenths << 21) | (lenTenths << 11) | (deg << 2) | (mode & 3);
+        }
+
+        public static bool TryUnpackGoopLineParams(
+            int packed,
+            out int mode,
+            out float angleDeg,
+            out float length,
+            out float radius)
+        {
+            mode = 0;
+            angleDeg = 0f;
+            length = 0f;
+            radius = 0f;
+            if (packed <= 0 || (packed & ~0x7FFFFFF) != 0) return false;
+            int m = packed & 3;
+            int deg = (packed >> 2) & 0x1FF;
+            int lenTenths = (packed >> 11) & 0x3FF;
+            int radTenths = (packed >> 21) & 0x3F;
+            if (m > GoopLineModeElectrify || deg > 359 || lenTenths < 1 || lenTenths > 600 || radTenths < 1 || radTenths > 60)
+                return false;
+            mode = m;
+            angleDeg = deg;
+            length = lenTenths / 10f;
+            radius = radTenths / 10f;
+            return true;
+        }
+
+        public static bool ShouldSendClientGoopLineRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            float length,
+            float radius,
+            float elapsedSinceLastSend,
+            float throttleInterval)
+        {
+            return isClient
+                && sessionActive
+                && isLocalOwner
+                && length > 0f
+                && radius > 0f
+                && elapsedSinceLastSend >= throttleInterval;
+        }
+
+        public static bool IsGoopLineInteractTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int packed)
+        {
+            int mode;
+            float angleDeg;
+            float length;
+            float radius;
+            return isAuthoritativeHost
+                && sessionActive
+                && action == expectedAction
+                && TryUnpackGoopLineParams(packed, out mode, out angleDeg, out length, out radius);
+        }
+
+        public static bool ShouldSendClientGoopReloadClearRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool goopReloadsFree,
+            bool hasCurrentGoop,
+            bool isReloading,
+            float reloadTime,
+            bool isHeroSwordBlank)
+        {
+            return isClient
+                && sessionActive
+                && isLocalOwner
+                && goopReloadsFree
+                && hasCurrentGoop
+                && !isReloading
+                && reloadTime >= 0f
+                && !isHeroSwordBlank;
+        }
+
+        public static bool IsClearGoopCircleTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int encodedRadiusTenths)
+        {
+            return isAuthoritativeHost
+                && sessionActive
+                && action == expectedAction
+                && encodedRadiusTenths >= 5
+                && encodedRadiusTenths <= 80;
+        }
     }
 }
