@@ -3134,5 +3134,29 @@ namespace EtgMultiplayer
                 && !float.IsNaN(posX) && !float.IsInfinity(posX)
                 && !float.IsNaN(posY) && !float.IsInfinity(posY);
         }
+
+        public static bool ShouldInvokeClientDealtDamageContextCallback(
+            bool hasTarget,
+            bool hasDelegate)
+        {
+            return hasTarget && hasDelegate;
+        }
+
+        public static bool ShouldScopeClientReplicaEnemyCheck(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner)
+        {
+            return isClient && sessionActive && isLocalOwner;
+        }
+
+        public static bool ShouldScopeClientSpawnObjectEnemyCheck(
+            bool isClient,
+            bool sessionActive,
+            bool requireEnemiesInRoom,
+            bool isLocalOwner)
+        {
+            return isClient && sessionActive && requireEnemiesInRoom && isLocalOwner;
+        }
     }
 }

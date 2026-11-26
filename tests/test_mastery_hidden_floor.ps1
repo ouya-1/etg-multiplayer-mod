@@ -523,7 +523,21 @@ foreach ($needle in @(
     'CompanionRadialBurstBehavior',
     'CompanionShootsRadialBurstBehavior',
     'TargetEnemiesBehavior',
-    'MonsterBallItem'
+    'MonsterBallItem',
+    'PlayerOnDealtDamageContextField',
+    'TalkingGunOwnerField',
+    'ClientScopedGetActiveEnemiesCountPrefix',
+    'ClientActiveSummonCanBeUsedPrefix',
+    'ClientActiveSummonLifespanPrefix',
+    'ClientSpawnObjectCanBeUsedPrefix',
+    'ClientCompanionFollowHasEnemiesPrefix',
+    'ClientCompanionControllerHasEnemiesPrefix',
+    'ClientCopCompanionUpdateHasEnemiesPrefix',
+    'ClientTalkingGunHasEnemiesPrefix',
+    'ActiveSummonItem',
+    'SpawnObjectPlayerItem',
+    'CompanionFollowPlayerBehavior',
+    'TalkingGunModifier'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"

@@ -1117,6 +1117,20 @@ public static class MasteryHiddenFloorRulesTests
         Check("r26_companion_attribution_scoping_and_monsterball_gates",
             r26AttrOk && r26RoomOk && r26BallCapOk && r26BallRelOk);
 
+        bool r27CtxOk = MasteryHiddenFloorRules.ShouldInvokeClientDealtDamageContextCallback(true, true)
+            && !MasteryHiddenFloorRules.ShouldInvokeClientDealtDamageContextCallback(false, true)
+            && !MasteryHiddenFloorRules.ShouldInvokeClientDealtDamageContextCallback(true, false);
+        bool r27ReplicaCheckOk = MasteryHiddenFloorRules.ShouldScopeClientReplicaEnemyCheck(true, true, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientReplicaEnemyCheck(false, true, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientReplicaEnemyCheck(true, false, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientReplicaEnemyCheck(true, true, false);
+        bool r27SpawnCheckOk = MasteryHiddenFloorRules.ShouldScopeClientSpawnObjectEnemyCheck(true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientSpawnObjectEnemyCheck(true, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientSpawnObjectEnemyCheck(true, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldScopeClientSpawnObjectEnemyCheck(false, true, true, true);
+        Check("r27_dealt_damage_context_and_replica_enemy_check_gates",
+            r27CtxOk && r27ReplicaCheckOk && r27SpawnCheckOk);
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }
