@@ -6,7 +6,7 @@
 
 基线`49986576`，已fetch核origin/main；27开放Issue、1014条去重评论已取，相关#9正文/全部17评论已读，3里程碑、0开放PR及最新8提交已核。主仓MasteryHiddenFloor两源/两测试为并行#1705工作，历史未跟踪tools/_review_ildump.ps1保留；本轮独立工作树，不覆盖。父AGENTS不存在，PowerShell7禁profile，CodeGraph先导航、源码/安装IL实核，不改索引。
 
-功能票#1706、父#9。产品候选`0ce9a5cb`、compat376/plugin0.376.0、wire255，实际PR待建立。主线实现/集成，Carver隔离测试、Hubble隔离资源入口、Darwin独立静核、Ampere独立执行；不实机、不部署、不发行，未用WINDOW，N/T不适用。[专题](issue1706-goop-reaction-state.md)、[验证](evidence-project-review-20261125/verification.md)保留具体字段与边界。
+功能票#1706、父#9，实际PR1708。产品两字段候选`85201c9c`、compat376/plugin0.376.0、wire255，组合`4ec6c88f`保并行PR1707/1710/1715及#1711图鉴修复。继续时读28开放票、3里程碑及PR1708，#1709正文/评论已核。主线实现/集成，Carver隔离测试、Hubble隔离资源入口、Darwin独立静核、Ampere独立执行；不实机、不部署、不发行，未用WINDOW，N/T不适用。[专题](issue1706-goop-reaction-state.md)、[验证](evidence-project-review-20261125/verification.md)保留具体字段与边界。
 
 ## 已确认缺陷
 
@@ -32,4 +32,4 @@
 
 前十八轮固定在[49986576台账](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/499865764adec236feba6105c28fd5824ad7e3d4/docs/current/project-review-20261125.md)及[验证](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/499865764adec236feba6105c28fd5824ad7e3d4/docs/current/evidence-project-review-20261125/verification.md)，含PR1700伤害8/0、表现85/0、17负控及固定基线、PR1695黑洞439/0/r5等，不复制历史计划。
 
-本轮独占TEMP，构建/CLR scratch按现役入口清理，保最小结果与活跃工作树。前轮32文件（首剑/刀4元数据、两轮Roll各14文件）拒绝、前十七轮pyc测试树及更早16文件/七根/14文件/八DLL拒绝不重试，不递归包含根绕过。不触local、正式插件、资源、存档配置和.codegraph。每个待推提交安全检查、实际PR合并后更新票面及短评论，核主仓HEAD=origin/main；父总表保持开放。
+本轮独占TEMP，构建/CLR scratch按现役入口清理，保最小结果与活跃工作树。资源作者工作树已核路径/祖先/归属/进程和依赖后移除，提取器已入候选。前轮32文件（首剑/刀4元数据、两轮Roll各14文件）拒绝、前十七轮pyc测试树及更早16文件/七根/14文件/八DLL拒绝不重试，不递归包含根绕过。不触local、正式插件、资源、存档配置和.codegraph。每个待推提交安全检查、实际PR合并后更新票面及短评论，核主仓HEAD=origin/main；父总表保持开放。

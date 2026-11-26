@@ -1,6 +1,6 @@
 # #1706 Goop恢复的传播与退场状态
 
-2026-11-26，第十九轮，基线`49986576`，父票#9。候选`0ce9a5cb`，compat376/plugin0.376.0、wire255；只做安装资源/程序集只读核验及CLR，不实机、不部署、不发行，未用WINDOW。
+2026-11-26，第十九轮，基线`49986576`，父票#9，实际PR1708。两字段候选`85201c9c`，compat376/plugin0.376.0、wire255；只做安装资源/程序集只读核验及CLR，不实机、不部署、不发行，未用WINDOW。
 
 ## 原生缺口
 
@@ -16,12 +16,23 @@ HasPlayedFireOutro也是有玩家可见结果的已消费状态。既存格原�
 
 GoopCellRecord 21→26B：offset21保存原生float totalOnFireTime，offset25保存0/1的hasPlayedFireOutro。累计时间直接保float，不再增加原有50Hz剩余计时器量化误差。完整/轻量capture、Encode/Decode、SameCell与GoopWireCellToNative均接入，沿原GoopNativeWrite恢复。入口拒绝新增字段的非有限/负计时和非法布尔字节，不在内部叠加校验。
 
-现役每片40个独立run的公式保持，payload为40×27=1080B；chunk头34+校验4+封套36后1154B，小于1200。2560不同run仍应64片，MaxChunkParts不扩大。兼容号376隔开旧21B记录，wire字节继续255。
+现役每片40个独立run的公式保持，payload为40×27=1080B；chunk头34+校验4+封套36后1154B，小于1200。2560不同run仍应64片，MaxChunkParts不扩大。4096解码格与2560不同run的容量关系在基线已存在；未取得真实chunk超64片证据，不据理论多层组合追加防御或扩大本票。兼容号376隔开旧21B记录，wire字节继续255。
 
 ## 资源、证据与边界
 
-只读三包成功绑定15个GoopDefinition，4个脚本引用未解析，不称全量资源完备。8个可燃定义igniteSpreadTime约0.01–0.20秒，唯一可冻Water Goop为0.10秒；Oil Goop为0.01秒。原生threshold在安装程序集已独核。资源最小快照位于TEMP/etgm-goop-resource-r19/goop-resource-fields-20261126-162036-270515.json，可重生入口正在制作。
+只读三包成功绑定15个GoopDefinition，4个脚本引用未解析，不称全量资源完备。8个可燃定义igniteSpreadTime约0.01–0.20秒，唯一可冻Water Goop为0.10秒；Oil Goop为0.01秒。原生threshold在安装程序集已独核。可重生入口为tests/GoopReactionResources.py；独立重生含freezeLifespan的最小快照为TEMP/etgm-r19-goop-resources-freezelifespan-325b81a454bf4ca4ace6a4ccdb6fa71c.json。
 
-初始timer/history阶段完整构建640源0错48警；此阶段不含Outro。最终源编译、实际原生分支CLR与负控、容量及旧电化/自燃回归待补。原#1685的503/0与两负控固定在历史提交，不重写；S3原67项2旧失败保持，不伪装全绿。
+组合4ec6c88f完整构建640源0错48警，scratch已清；含最终两个字段及并行主线。Hello兼容30/0和opcode定向负控通过，实际原生分支CLR与负控、容量及旧电化/自燃回归待最终独立执行。原#1685的503/0与两负控固定在历史提交，不重写；S3原67项2旧失败保持，不伪装全绿。
 
 当前#1706 0/3（本轮+0），父#9 0/2（本轮+0）。没有实机、像素、接触伤害、网络年龄或全Goop通过结论。按现行规则最终源码合入后仅行政关闭子票，保实机R1未验。
+
+## 当前复跑入口
+
+先用只读提取器生成新的资源JSON；随后将其传给专项夹具。输出目录必须为本次独占TEMP目录，旧记录不覆盖。`GameDirectory`为游戏父目录，`SourceDirectory`为当前候选src，`NativeDirectory`为主仓decompiled。UnityPy是只读提取依赖，不是游戏运行入口。
+
+```powershell
+python -I -B -X utf8 tests/GoopReactionResources.py --game $gameDirectory --unitypy-path $unitypyDirectory --output $resourceJson
+pwsh -NoProfile -File tests/test_goop_electrified_restore.ps1 -GameDirectory $gameDirectory -SourceDirectory $sourceDirectory -NativeDirectory $nativeDirectory -ResourceJson $resourceJson -OutputDirectory $outputDirectory
+```
+
+定向负控分别使用`-DropTotalOnFireTime`、`-DropFireOutro`、`-IgnoreReactionRleComparison`；必须先编译成功，再观察对应传播、退场或RLE行为失败，编译错误不能充作有效负控。旧自燃/电化开关仍保留。
