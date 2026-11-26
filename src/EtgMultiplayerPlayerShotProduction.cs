@@ -34,7 +34,7 @@ namespace EtgMultiplayer
             public int slot;
             public uint binding, generation, identityBinding;
             public bool retired, birthSent, endSent;
-            public uint sentVersion;
+            public uint sentVersion, attemptedFrameVersion;
             public float nextFrameAt, nextEndAt, firstEndAt;
         }
 
@@ -625,9 +625,8 @@ namespace EtgMultiplayer
                 return pendingRelayBirth && now >= target.nextFrameAt;
             if (!entry.ended && entry.modelLinear)
                 // #247：模型弹只在有创建/预热/修正/保活决策时发；nextFrameAt 即逐目标的 nextDueAt。
-                // 外观/角度/偏差修正必须即时（不等保活定时器），但每个采样只发一次（同一样本版本
-                // 多 recipient 各发一包后不再重复）；其余按 nextFrameAt。
-                return (entry.sendDecision == PlayerShotSendDecision.Correction && entry.version != target.sentVersion)
+                // 即时修正可越过保活定时器；同目标同一采样只尝试一次，不论是否 Sent。
+                return (entry.sendDecision == PlayerShotSendDecision.Correction && entry.version != target.attemptedFrameVersion)
                     || (now >= target.nextFrameAt && (!target.birthSent || entry.sendDecision != PlayerShotSendDecision.None));
             return (!entry.ended || now < entry.replayUntil) && now >= target.nextFrameAt
                 && (!target.birthSent || entry.version != target.sentVersion || entry.ended);
@@ -737,7 +736,11 @@ namespace EtgMultiplayer
                 float now = Time.unscaledTime;
                 for (int i = 0; i < targets.Count; i++)
                     if (ending) targets[i].nextEndAt = now + ProjectileSnapshotInterval;
-                    else targets[i].nextFrameAt = now + PlayerShotModelNextInterval(batch[i]);
+                    else
+                    {
+                        targets[i].attemptedFrameVersion = versions[i];
+                        targets[i].nextFrameAt = now + PlayerShotModelNextInterval(batch[i]);
+                    }
                 SendResult result;
                 try { result = TrySendTo(packet, recipient.handle); }
                 catch (Exception error) { playerShotProductionSendFailures++; ShotDropLog("production-send", error.Message); continue; }
