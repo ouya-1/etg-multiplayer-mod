@@ -118,10 +118,10 @@ namespace EtgMultiplayer
         // 返回 false = 这个 opcode **还没进策略表**：调用方必须显式拒绝/计数，不能拿某个默认通道兜底。
         internal static bool TryGet(byte opcode, out TransportOpcodePolicy policy)
         {
-            for (int index = 0; index < Table.Length; index++)
+            int slot = RowByOpcode[opcode];
+            if (slot != 0)
             {
-                if (Table[index].Opcode != opcode) continue;
-                policy = Table[index];
+                policy = Table[slot - 1];
                 return true;
             }
             policy = default(TransportOpcodePolicy);
@@ -164,7 +164,7 @@ namespace EtgMultiplayer
             return row;
         }
 
-        // §9.3 的最低明确集：按 opcode 升序（以后要换二分/索引时顺序已经是现成的）。
+        // §9.3 的最低明确集：按登记顺序保留，查询不依赖 opcode 升序。
         // 每行的消息名写在行尾注释里，和 `src/` 里的 `const byte Msg*` 一一对应；
         // 值写的是**字面量**，因为那些常量分散在各个类里且是 `private const`，跨类取不到 —— 这点由
         // `tests/test_opcode_reachability.ps1` 的 POLICY 段守着：行里的值必须真的是已声明的 opcode，
@@ -450,6 +450,17 @@ namespace EtgMultiplayer
             Row(0xE4, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgGhostShotEnd"),
             Row(0x7F, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgMovingHazard"),
         };
+
+        // 0 表示未登记，其余是行号 + 1；倒序填充保留原查询的首次命中语义。
+        private static readonly ushort[] RowByOpcode = IndexRows();
+
+        private static ushort[] IndexRows()
+        {
+            ushort[] slots = new ushort[256];
+            for (int i = Table.Length - 1; i >= 0; i--)
+                slots[Table[i].Opcode] = (ushort)(i + 1);
+            return slots;
+        }
 
         // 计划 §9.2：把 lane 配置写进调用方给的定长数组（`EgmNetLaneConfigRequest` 的
         // `lanePriorities[8]`/`laneWeights[8]`）。listen/connect/accept 三条路径都走这一个函数，
