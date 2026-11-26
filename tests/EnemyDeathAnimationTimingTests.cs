@@ -114,7 +114,8 @@ public class GameObject
     private readonly int instanceId = ++nextId;
     internal int GetInstanceID() { return instanceId; }
     internal T AddComponent<T>() where T : new() { T value = new T(); components.Add(value); return value; }
-    internal void SetActive(bool active) { }
+    internal bool activeSelf = true;
+    internal void SetActive(bool active) { activeSelf = active; }
 }
 class Renderer { public UnityEngine.Material material = new UnityEngine.Material(); }
 class tk2dBaseSprite
@@ -171,6 +172,8 @@ class tk2dSpriteAnimator
         }
     }
     public void Play(string name) { Play(GetClipByName(name)); }
+    public int playAndDestroyCalls;
+    public void PlayAndDestroyObject(string name) { playAndDestroyCalls++; Play(name); }
     public tk2dSpriteAnimationClip GetClipByName(string name) { return authored != null && authored.name == name ? authored : null; }
     public bool IsPlaying(tk2dSpriteAnimationClip clip) { return Playing && CurrentClip == clip; }
 }
@@ -191,6 +194,7 @@ class AIAnimator
 enum ColliderType { HitBox }
 class SpeculativeRigidbody
 {
+    public bool enabled = true;
     public Vector2 UnitCenter, hitboxCenter;
     public SpeculativeRigidbody HitboxPixelCollider { get { return this; } }
     public Vector2 UnitTopRight, UnitBottomLeft;
