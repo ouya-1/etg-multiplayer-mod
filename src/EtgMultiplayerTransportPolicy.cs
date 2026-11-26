@@ -417,6 +417,7 @@ namespace EtgMultiplayer
             Row(0x29, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "MsgPlayerRageFaceEvent"),
             Row(0x2A, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgPlayerJetpackState"),
             Row(0x2B, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgGunLightState"),
+            Row(0x2D, ChannelId.State, DeliveryKind.UnreliableNoDelay, TransportPolicySource.Audited, "MsgTalkingGunState"),
             Row(0x67, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "ProjectileDestroyAudioWire.Message"),
             Row(0xDC, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "PlayerDustWire.Message"),
             Row(0x6A, ChannelId.Event, DeliveryKind.ReliableNoNagle, TransportPolicySource.Audited, "NpcOxSourceWire.Message"),

@@ -168,6 +168,8 @@ namespace EtgMultiplayer
         private void ClearPlayerBattleStandard() { }
         private void ClearPlayerRageFace() { }
         private void ClearPlayerJetpack() { }
+        private void ClearGunLight() { }
+        private void ClearTalkingGun() { }
         private void ClearPlayerCigaretteSlot(int slot) { }
         private void ClearPlayerDownwellAfterImageSlot(int slot) { }
         private void ClearPlayerBurnBurstSlot(int slot) { }
@@ -175,6 +177,8 @@ namespace EtgMultiplayer
         private void ClearPlayerBattleStandardSlot(int slot) { }
         private void ClearPlayerRageFaceSlot(int slot) { }
         private void ClearPlayerJetpackSlot(int slot) { }
+        private void ClearGunLightSlot(int slot) { }
+        private void ClearTalkingGunSlot(int slot) { }
         private void ClearCompanionPetSlot(int slot) { }
         private void ClearPlayerCheeseGhosts() { }
         private void ClearPlayerCardboardGhosts() { }
