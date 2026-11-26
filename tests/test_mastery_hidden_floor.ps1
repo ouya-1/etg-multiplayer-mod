@@ -193,7 +193,26 @@ foreach ($needle in @(
     'PotFairyEngageDoer',
     'DemonFaceController',
     'ReplayEnemyDeathVisuals',
-    'CollectDoorSnapshotTargetsInto'
+    'CollectDoorSnapshotTargetsInto',
+    'ClientConfirmedHitCallbacksPrefix',
+    'SunglassesClearOnlineTimeSlowPostfix',
+    'TableFlipSuppressOnlineTimeSlowPrefix',
+    'MagazineRackDoEffectPostfix',
+    'ApplyMagazineRackTrapPrefix',
+    'TryReplayMagazineRackTrapPrefix',
+    'ClientBombCompanionAppDoEffectPostfix',
+    'ApplyBombCompanionAppTrapPrefix',
+    'ClientIronCoinDoEffectPrefix',
+    'ApplyIronCoinTrapPrefix',
+    'MagazineRackSpawnTrapAction',
+    'BombCompanionAppTrapAction',
+    'IronCoinTrapAction',
+    'HandleEnemyHitAck',
+    'SunglassesItem',
+    'HandleTimeSlowDuration',
+    'MagazineRackItem',
+    'BombCompanionAppItem',
+    'IronCoinItem'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"
