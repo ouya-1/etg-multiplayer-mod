@@ -238,18 +238,17 @@ namespace EtgMultiplayer
         private void DrawNotices()
         {
             if (!SessionOverlayAllowed() || Time.unscaledTime < noticeClickBlockUntil) return;
+            List<int> waiting = null;
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                if (slot == (IsClient ? mySlot : 0)) continue;
+                if (!WaitingForReconnect(slot)) continue;
+                if (waiting == null) waiting = new List<int>();
+                waiting.Add(slot);
+            }
+            if (waiting == null) return;
             GameManager gm = GameManager.Instance;
             bool paused = gm != null && gm.IsPaused;
-            List<int> waiting = new List<int>();
-            if (sessionStarted)
-            {
-                for (int slot = 0; slot <= MaxPeers; slot++)
-                {
-                    if (slot == (IsClient ? mySlot : 0)) continue;
-                    if (Time.unscaledTime - CoopSlotLastSeen(slot) > DisconnectBannerGrace) waiting.Add(slot);
-                }
-            }
-            if (waiting.Count == 0) return;
             // 断线横幅与“退出联机”按钮：像素骨框横幅 + 深底金边按钮（触发/文案逻辑不变）。
             // P5-27：框宽/框高/按钮几何/字号一律 基准值 × HudScale()（1080p 及以下 scale=1，观感不变）；
             // 字号用 Max 兜底，保证只放大不缩小。top 本来就是屏高比例，不需要再乘。
@@ -280,17 +279,17 @@ namespace EtgMultiplayer
                 "正在等待 " + names + " 重新连接…\n(对方无需重启即可重新加入)");
         }
 
-        private float CoopSlotLastSeen(int slot)
+        private bool WaitingForReconnect(int slot)
         {
             if (!IsClient)
             {
                 foreach (Peer peer in peers.Values)
-                    if (peer.assignedSlot == slot) return Time.unscaledTime - peer.lastRx;
-                return float.MaxValue;
+                    if (peer.assignedSlot == slot) return peer.lastRx > DisconnectBannerGrace;
+                // 局内超时只移除连接，显式离开才释放主机保留的身份。
+                return hosting && ParticipantSlotReserved(slot);
             }
             Peer remote;
-            return remotePlayers.TryGetValue(slot, out remote)
-                ? Time.unscaledTime - remote.lastRx : float.MaxValue;
+            return remotePlayers.TryGetValue(slot, out remote) && remote.lastRx > DisconnectBannerGrace;
         }
 
         // ---------- rescue hint (#2) ----------
