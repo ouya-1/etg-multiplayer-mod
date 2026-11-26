@@ -86,14 +86,16 @@ if ($Suite -eq 'Death') {
     }
     if ($BossRetirement) {
         $ratEntry = [regex]::Match($boss, '(?ms)^                if \(controller\.GetType\(\)\.Name == "ResourcefulRatDeathController"\)\s*\{(?<body>.*?)^                \}')
+        $meduziEntry = [regex]::Match($boss, '(?ms)^                if \(controller\.GetType\(\)\.Name == "MeduziDeathController"\)\s*\{(?<body>.*?)^                \}')
         $watchEntry = [regex]::Match($boss, '(?ms)^                    // The persistent plugin owns only the watchdog, not the authored show\.\r?\n(?<body>.*?)^                    return;')
-        if (!$ratEntry.Success -or !$watchEntry.Success) { throw 'BOSS_RETIREMENT_ENTRY_NOT_FOUND' }
+        if (!$ratEntry.Success -or !$meduziEntry.Success -or !$watchEntry.Success) { throw 'BOSS_RETIREMENT_ENTRY_NOT_FOUND' }
         $generated = "using System.Reflection; using HarmonyLib;`n" + $generated
         $generated += "`npublic partial class DeathTimingFixture {`n" +
             ((@('private void ReplayMeduziDeathShow', 'private IEnumerator ReplayMeduziDeathShowRoutine',
                 'private IEnumerator WatchBossDeathShow') | ForEach-Object {
                     Read-Method $boss $_
                 }) -join "`n") + "`n" +
+            'private void BeginMeduziForTest(EnemyState st, Component controller, int token) { AIActor actor = st.actor;' + $meduziEntry.Groups['body'].Value + "`n}" +
             'private void BeginRatForTest(AIActor actor, int token) {' + $ratEntry.Groups['body'].Value + "`n}" +
             'private void BeginWatcherForTest(AIActor actor, int token) {' + $watchEntry.Groups['body'].Value + "`n} }"
         foreach ($name in @('Guide', 'Convict')) {

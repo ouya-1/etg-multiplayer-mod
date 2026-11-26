@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Reflection;
 
 namespace HarmonyLib
@@ -37,10 +38,15 @@ public partial class DeathTimingFixture
     private void StartGuideEndingReplay(GuidePastController controller) { endings++; }
     private void StartConvictEndingReplay(ConvictPastController controller, Vector3 position) { endings++; }
 
-    private void BeginBossForTest(string kind, AIActor actor, Component controller, int token)
+    // The input is a received host terminal. The native Shatter sources and C7 delivery
+    // are exercised by test_meduzi_corpse; this suite follows the retiring body only.
+    private readonly HashSet<ushort> meduziCorpseTerminals = new HashSet<ushort>();
+    private const ushort MeduziId = 713;
+
+    private void BeginBossForTest(string kind, AIActor actor, Component controller, int token, ushort wireId = MeduziId)
     {
         if (kind == "rat") BeginRatForTest(actor, token);
-        else if (kind == "meduzi") ReplayMeduziDeathShow(actor, controller, token);
+        else if (kind == "meduzi") BeginMeduziForTest(new EnemyState { actor = actor, wireId = wireId }, controller, token);
         else if (kind == "guide") ReplayGuideDeathShow(actor, controller, token);
         else if (kind == "convict") ReplayConvictDeathShow(actor, controller, token);
         else BeginWatcherForTest(actor, token);
@@ -79,20 +85,22 @@ public partial class DeathTimingFixture
         Check(fixture.scheduled.Count == 0 && fixture.activeEnemyDeaths.Count == 0,
             kind + " same-scene clear stops and releases owned coroutine");
         fixture.ClearOwnedDeaths();
+        if (kind == "meduzi") fixture.meduziCorpseTerminals.Add(MeduziId);
         fixture.StepBossRoutines(200, .05f);
         Check(fixture.retired == 0 && fixture.stopped == 1,
             kind + " resumed scheduler cannot execute cleared retirement");
-        Check(controller.shatters == 0 && actor.transform.position.x == pausedAt.x
-            && actor.transform.position.y == pausedAt.y,
-            kind + " resumed scheduler cannot shatter or move cleared body");
+        Check(controller.shatters == 0 && actor.spriteAnimator.playAndDestroyCalls == 0
+            && actor.transform.position.x == pausedAt.x && actor.transform.position.y == pausedAt.y,
+            kind + " resumed scheduler cannot shatter, burst or move cleared body");
         Check(fixture.endings == 0 && Pixelator.Instance.fades == 0,
             kind + " cleared death cannot start a later ending or fade");
 
         var replacement = new AIActor();
         replacement.spriteAnimator.Playing = true;
-        fixture.BeginBossForTest(kind, replacement, controller, token);
+        fixture.BeginBossForTest(kind, replacement, controller, token, MeduziId + 1);
         fixture.StepBossRoutines(1, 0f);
-        Check(!replacement.gameObject.destroyed && fixture.activeEnemyDeaths.Count == 1,
+        Check(!replacement.gameObject.destroyed && replacement.spriteAnimator.playAndDestroyCalls == 0
+            && fixture.activeEnemyDeaths.Count == 1,
             kind + " new body under reused token keeps its own lifetime");
         fixture.ClearOwnedDeaths();
         Check(replacement.gameObject.destroyed && fixture.scheduled.Count == 0,
@@ -109,15 +117,30 @@ public partial class DeathTimingFixture
         var actor = new AIActor();
         actor.spriteAnimator.Playing = true;
         var controller = new MeduziDeathController();
+        if (kind == "meduzi") actor.spriteAnimator.authored = new tk2dSpriteAnimationClip { name = "burst" };
         fixture.BeginBossForTest(kind, actor, controller, actor.gameObject.GetInstanceID());
         actor.spriteAnimator.Playing = false;
         actor.aiAnimator.playing = false;
         fixture.StepBossRoutines(200, .05f);
+        if (kind == "meduzi")
+        {
+            Check(fixture.activeEnemyDeaths.Count == 1 && !actor.gameObject.destroyed
+                && actor.spriteAnimator.playAndDestroyCalls == 0 && controller.shatters == 0,
+                "Meduzi death clip ending alone leaves the corpse intact");
+            fixture.meduziCorpseTerminals.Add(MeduziId);
+            fixture.StepBossRoutines(40, .05f);
+            Check(actor.spriteAnimator.playAndDestroyCalls == 1 && actor.spriteAnimator.IsPlaying(actor.spriteAnimator.authored)
+                && !actor.aiAnimator.enabled && !actor.specRigidbody.enabled && controller.shatters == 0,
+                "Meduzi host terminal plays one burst without native replica Shatter");
+            Check(fixture.retired == 0 && fixture.scheduled.Count == 1 && fixture.activeEnemyDeaths.Count == 1
+                && !actor.gameObject.destroyed, "Meduzi still owns its active burst beyond the old .75s timeout");
+            actor.gameObject.SetActive(false); // Animation completion / pool boundary, not a retirement call.
+            fixture.StepBossRoutines(2, .05f);
+        }
         Check(fixture.retired == 1 && actor.gameObject.destroyed,
             kind + " normal completion retires actual body once");
         Check(fixture.activeEnemyDeaths.Count == 0 && fixture.scheduled.Count == 0,
             kind + " normal completion releases owned coroutine");
-        if (kind == "meduzi") Check(controller.shatters == 1, "existing Meduzi replay shatters once");
         if (kind == "guide" || kind == "convict")
             Check(fixture.endings == 1, kind + " normal death still hands off to its ending exactly once");
         fixture.ClearOwnedDeaths();
