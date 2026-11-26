@@ -330,6 +330,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, object> remotePlayers = new Dictionary<int, object>();
         private readonly List<GoopDefinition> goopDefinitions = new List<GoopDefinition>();
         private readonly List<byte[]> sent = new List<byte[]>();
+        private readonly HashSet<int> pendingToadieEvents = new HashSet<int>();
         private readonly Dictionary<int, byte[]> pendingEnemySpawns = new Dictionary<int, byte[]>();
         private readonly Dictionary<int, float> pendingEnemySpawnAt = new Dictionary<int, float>();
         private readonly Dictionary<int, object> pendingEnemyPoses = new Dictionary<int, object>();

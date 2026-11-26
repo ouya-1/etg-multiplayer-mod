@@ -3022,6 +3022,9 @@ namespace EtgMultiplayer
                     ApplyEnemySpawnDefinitionPosition(existing, spawnPosition, spawnSampleSequence);
                 return;
             }
+            // Position refreshes keep this birth's events; a different prefab does not own them.
+            if (queuedDefinition != null && data != queuedDefinition && pendingToadieEvents.ContainsKey(id)
+                && EnemyGuidFromSpawnPacket(queuedDefinition) != guid) pendingToadieEvents.Remove(id);
             if (!CanCreateEnemyDummies())
             {
                 pendingEnemySpawns[id] = data;
@@ -3046,6 +3049,9 @@ namespace EtgMultiplayer
             float spawnReceivedAt;
             if (!pendingEnemySpawnAt.TryGetValue(id, out spawnReceivedAt))
                 spawnReceivedAt = Time.unscaledTime;
+            List<BulletKingToadieWire.Record> toadieEvents = null;
+            if (queuedDefinition != null && pendingToadieEvents.TryGetValue(id, out toadieEvents))
+                pendingToadieEvents.Remove(id);
             pendingEnemySpawns.Remove(id);
             pendingEnemySpawnAt.Remove(id);
 
@@ -3235,6 +3241,8 @@ namespace EtgMultiplayer
             // 多部件 Boss（Ammoconda 等）：身体节是运行时由头控制器 `Instantiate` 出来的，复制体不跑
             // 原生控制器 ⇒ 客户端只剩头。这里排一次"纯视觉补件"（见 `EtgMultiplayerReplicaParts.cs`）。
             if (IsClient) ScheduleReplicaBodyParts(st.actor);
+            if (toadieEvents != null)
+                foreach (BulletKingToadieWire.Record record in toadieEvents) ReplayToadieRecord(record);
             // R5 (plan 8.6): spawnReceived -> renderer/colliderReady.  Measured from
             // the spawn packet's arrival to this replica being fully usable, so a
             // long deferred spawn shows up as a long latency instead of hiding.
@@ -4677,6 +4685,7 @@ namespace EtgMultiplayer
                     spawnGuid = EnemyGuidFromSpawnPacket(deferred);
                 RememberDeadEnemyGuid(id, spawnGuid);
                 pendingEnemySpawns.Remove(id);
+                pendingToadieEvents.Remove(id);
                 pendingEnemySpawnAt.Remove(id);
                 pendingEnemyPoses.Remove(id);
                 if (string.IsNullOrEmpty(spawnGuid) && missingEnemyIds.Contains(id))

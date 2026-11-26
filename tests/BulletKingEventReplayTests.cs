@@ -99,7 +99,7 @@ namespace UnityEngine
     }
     public class Transform { public Vector3 position; public T[] GetComponentsInChildren<T>(bool includeInactive) { return new T[0]; } }
     public class Renderer { public bool enabled; }
-    public class WaitForSeconds { public WaitForSeconds(float delay) { } }
+    public class WaitForSeconds { public float delay; public WaitForSeconds(float delay) { this.delay = delay; } }
     public struct Color { public float r, g, b, a; }
     public static class Time { public static float unscaledTime; }
     public struct Vector2
@@ -180,6 +180,8 @@ namespace EtgMultiplayer
         private bool spawningDummy, replicaStrictOff, pendingStartSeen;
         private float followLoadTimer = -1, enemySpawnToReadyMs, enemySpawnToReadyMaxMs;
         private readonly HashSet<int> pendingTransmogrifiedIds = new HashSet<int>(), missingEnemyIds = new HashSet<int>();
+        private sealed class PendingEnemyPose { public float receivedAt; }
+        private readonly Dictionary<int, PendingEnemyPose> pendingEnemyPoses = new Dictionary<int, PendingEnemyPose>();
         private static AIActor ResolveEnemyResourcePrefab(string guid)
         {
             var actor = new AIActor(); actor.gameObject.actor = actor;
@@ -215,8 +217,6 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private readonly Dictionary<int, BossChildren> bossChildren = new Dictionary<int, BossChildren>();
         private readonly Dictionary<int, object> bossChildrenFrames = new Dictionary<int, object>();
-        private readonly HashSet<int> tombstones = new HashSet<int>();
-        private bool IsEnemyTombstoned(int id) { return tombstones.Contains(id); }
         private readonly RetiringVisualLedger retiringVisuals = new RetiringVisualLedger();
         private readonly List<IEnumerator> scheduled = new List<IEnumerator>();
         private readonly List<byte[]> sent = new List<byte[]>();
@@ -281,6 +281,7 @@ namespace EtgMultiplayer
                 GameManager.Instance = new GameManager();
                 var source = host.AddToadie(0);
                 byte[] birth = host.BuildEnemyDefinition(0, host.enemyStates[0]);
+                Time.unscaledTime = 0;
                 late.workGovernor.BeginFrame(0);
                 if (quota)
                 {
@@ -295,7 +296,21 @@ namespace EtgMultiplayer
                 ToadieLoseHatPostfix(source, new object[] { new Vector2(-3, 12) });
                 for (int pass = 0; pass < BulletKingToadieWire.ResendCount; pass++)
                 {
-                    if (pass > 0) foreach (var sender in host.scheduled) sender.MoveNext();
+                    if (pass > 0)
+                    {
+                        float delay = ((WaitForSeconds)host.scheduled[0].Current).delay;
+                        late.workGovernor.EndFrame(Time.unscaledTime * 1000, delay * 1000);
+                        Time.unscaledTime += delay;
+                        late.workGovernor.BeginFrame(Time.unscaledTime * 1000);
+                        if (quota)
+                            for (int j = 0; j < 2; j++)
+                            {
+                                int id = 10 + 2 * pass + j;
+                                late.ReceiveForTest(host.BuildEnemyDefinition(id, new EnemyState { guid = "other" }));
+                                if (!late.enemyStates.ContainsKey(id)) throw new Exception("New frame did not spend its creation slots");
+                            }
+                        foreach (var sender in host.scheduled) sender.MoveNext();
+                    }
                     if (host.sent.Count != 2) throw new Exception("Expected one real resend of each action");
                     foreach (var packet in host.sent) late.ReceiveForTest(packet);
                     host.sent.Clear();
@@ -311,13 +326,63 @@ namespace EtgMultiplayer
                 late.PrepareBulletKingNativeDeathShow(king, new BulletKingDeathController(), null);
                 if (control.calls != "D" || late.enemyStates.ContainsKey(0)) throw new Exception("Cry control or deferral failed");
                 GameManager.Instance.PrimaryPlayer.IsFalling = false;
-                late.workGovernor.EndFrame(1, 1);
-                late.workGovernor.BeginFrame(2);
+                late.workGovernor.EndFrame(Time.unscaledTime * 1000, 100);
+                Time.unscaledTime += .016f;
+                late.workGovernor.BeginFrame(Time.unscaledTime * 1000);
                 late.DrainForTest();
                 var replica = late.enemyStates[0].actor.gameObject.toadie;
                 if (late.pendingEnemySpawns.ContainsKey(0) || replica.enabled) throw new Exception("Body not materialized/disabled by spawn handler");
                 if (replica.calls != "DH" || !replica.hatDirection.HasValue || replica.hatDirection.Value.x != -.243f || replica.hatDirection.Value.y != .970f)
                     failures.Add("queued-toadie gate=" + (quota ? "quota" : "falling") + " calls='" + replica.calls + "' hat=" + (replica.hatDirection.HasValue ? "present" : "null"));
+            }
+            // Same-floor boundaries. A later birth is not evidence that an unknown id owned a 0xCE.
+            foreach (string scenario in new[] { "unknown", "other", "tombstone", "reset", "expiry", "cap", "new-prefab", "refresh", "reverse" })
+            {
+                var late = new EtgMultiplayerPlugin();
+                GameManager.Instance.PrimaryPlayer.IsFalling = true;
+                Time.unscaledTime = 0;
+                host = Instance = new EtgMultiplayerPlugin { hosting = true, IsClient = false };
+                var source = host.AddToadie(0);
+                var birthState = new EnemyState { guid = scenario == "other" ? "other" : BulletKingToadieWire.ToadieGuid };
+                if (scenario != "unknown") late.ReceiveForTest(host.BuildEnemyDefinition(0, birthState));
+                if (scenario == "tombstone") late.BuryEnemyId(0);
+                if (scenario != "reverse") ToadieDropScepterPostfix(source);
+                ToadieLoseHatPostfix(source, new object[] { null });
+                if (scenario == "reverse") ToadieDropScepterPostfix(source);
+                foreach (var packet in host.sent) late.ReceiveForTest(packet);
+                if (scenario == "reset")
+                {
+                    late.pendingEnemySpawns.Clear(); late.pendingEnemySpawnAt.Clear(); late.ResetBulletKingToadieState(); late.myFloor++;
+                    late.ReceiveForTest(host.BuildEnemyDefinition(0, birthState));
+                }
+                if (scenario == "expiry" || scenario == "cap")
+                {
+                    Time.unscaledTime = scenario == "expiry" ? 16 : 1;
+                    if (scenario == "cap")
+                        for (int id = 1; id <= MaxPendingEnemySpawns; id++) late.ReceiveForTest(host.BuildEnemyDefinition(id, new EnemyState { guid = "other" }));
+                    late.MaintainEnemyCaches();
+                    if (late.pendingEnemySpawns.ContainsKey(0)) throw new Exception("Control did not retire expired/oldest birth");
+                }
+                // Refresh the position with a newer definition. Changing prefab must not transfer effects.
+                birthState.guid = scenario == "new-prefab" ? BulletKingToadieWire.AngryToadieGuid : BulletKingToadieWire.ToadieGuid;
+                birthState.sampleSeq++;
+                GameManager.Instance.PrimaryPlayer.IsFalling = false;
+                late.workGovernor.BeginFrame(0);
+                late.ReceiveForTest(host.BuildEnemyDefinition(0, birthState));
+                if (scenario == "tombstone")
+                {
+                    if (late.enemyStates.ContainsKey(0)) failures.Add("buried deferred birth materialized");
+                    continue;
+                }
+                var replica = late.enemyStates[0].actor.gameObject.toadie;
+                string expected = scenario == "reverse" ? "HD" : scenario == "refresh" ? "DH" : "";
+                if (replica.calls != expected || replica.hatDirection.HasValue)
+                    failures.Add("queued-toadie " + scenario + " expected='" + expected + "' calls='" + replica.calls + "'");
+                if (expected != "")
+                {
+                    foreach (var duplicate in host.sent) late.ReceiveForTest(duplicate);
+                    if (replica.calls != expected) failures.Add("post-birth re-delivery repeated an action: " + scenario);
+                }
             }
             Instance = null;
 
@@ -354,7 +419,11 @@ namespace EtgMultiplayer
                 if (client.bulletKingShowResults != 1) failures.Add("unexpected number of normal show results");
             }
             foreach (string failure in failures) Console.WriteLine("FAIL " + failure);
-            if (failures.Count == 0) Console.WriteLine("PASS Bullet King: capture -> 0xCE -> LoseHat argument (two diagonals, zero, null) and scepter; ClipDone and interrupted clear");
+            if (failures.Count == 0)
+            {
+                Console.WriteLine("PASS Bullet King: capture -> 0xCE -> LoseHat argument (two diagonals, zero, null) and scepter; ClipDone and interrupted clear");
+                Console.WriteLine("PASS queued-toadie: falling/quota -> DH once, directional hat; refresh/reverse, unknown id, other prefab, tombstone, reset, expiry and cap");
+            }
             return failures.Count == 0 ? 0 : 1;
         }
 
@@ -373,10 +442,10 @@ namespace EtgMultiplayer
                     Flags = BulletKingToadieWire.FlagHasDirection, DirectionX = 600, DirectionY = -800 }
             } };
             byte[] packet = BulletKingToadieWire.Encode(batch, ProtocolRevision);
-            client.tombstones.Add(0);
+            client.BuryEnemyId(0);
             client.HandleBulletKingToadieEvents(packet);
             if (toadie.scepterDrops != 0 || toadie.hatLosses != 0) failures.Add("tombstoned zero ID replays");
-            client.tombstones.Clear();
+            client.exactDeadEnemyIds.Clear(); client.removedEnemyIds.Clear();
             client.HandleBulletKingToadieEvents(packet);
             if (toadie.scepterDrops != 1 || toadie.hatLosses != 1 || !toadie.hatDirection.HasValue
                 || toadie.hatDirection.Value.x != .6f || toadie.hatDirection.Value.y != -.8f)

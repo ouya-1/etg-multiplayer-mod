@@ -27,6 +27,7 @@ namespace EtgMultiplayer
         private readonly List<PendingDeathResend> recentDeathDescriptors = new List<PendingDeathResend>(),
             pendingEnemyRemovals = new List<PendingDeathResend>(), recentEnemyRemovals = new List<PendingDeathResend>();
         private readonly Dictionary<int, BossChildrenRetirement> bossChildrenRetirements = new Dictionary<int, BossChildrenRetirement>();
+        private readonly HashSet<int> pendingToadieEvents = new HashSet<int>();
         private readonly Dictionary<int, byte[]> pendingEnemySpawns = new Dictionary<int, byte[]>();
         private readonly Dictionary<int, float> pendingEnemySpawnAt = new Dictionary<int, float>(),
             replicaDiscardDeadlines = new Dictionary<int, float>();

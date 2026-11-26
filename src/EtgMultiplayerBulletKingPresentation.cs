@@ -85,6 +85,9 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, int> toadieEventsSent = new Dictionary<int, int>();
         // 客机：每个线上 id 已经回放过哪些 kind；重发与乱序由它吸收。
         private readonly Dictionary<int, int> toadieEventsReplayed = new Dictionary<int, int>();
+        // Only admitted births can own these records. Their spawn queue owns eviction and floor lifetime.
+        private readonly Dictionary<int, List<BulletKingToadieWire.Record>> pendingToadieEvents =
+            new Dictionary<int, List<BulletKingToadieWire.Record>>();
         private int toadieEventSequence;
         private int toadieEventsPublished, toadieEventsApplied, toadieEventsMissed, toadieEventErrors;
         private int bulletKingTakeovers, bulletKingShowResults, bulletKingShowErrors;
@@ -97,6 +100,7 @@ namespace EtgMultiplayer
         {
             toadieEventsSent.Clear();
             toadieEventsReplayed.Clear();
+            pendingToadieEvents.Clear();
         }
 
         private void InstallBulletKingHooks(Harmony harmony)
@@ -194,13 +198,28 @@ namespace EtgMultiplayer
             {
                 BulletKingToadieWire.Record record = batch.Records[i];
                 if (record == null) continue;
-                bool hasDirection = BulletKingToadieWire.HasDirection(record.Flags);
-                Vector2 direction = hasDirection
-                    ? new Vector2(record.DirectionX / BulletKingToadieWire.DirectionScale,
-                        record.DirectionY / BulletKingToadieWire.DirectionScale)
-                    : Vector2.zero;
-                ApplyToadieEvent(record.Id, record.Kind, direction, hasDirection);
+                byte[] definition;
+                if (pendingEnemySpawns.TryGetValue(record.Id, out definition)
+                    && !IsEnemyTombstoned(record.Id) && BulletKingToadieWire.IsRegisteredGuid(EnemyGuidFromSpawnPacket(definition)))
+                {
+                    List<BulletKingToadieWire.Record> events;
+                    if (!pendingToadieEvents.TryGetValue(record.Id, out events))
+                        pendingToadieEvents[record.Id] = events = new List<BulletKingToadieWire.Record>(2);
+                    // The host publishes each kind once. Keep the first copy, in arrival order.
+                    if (!events.Exists(prior => prior.Kind == record.Kind)) events.Add(record);
+                }
+                else ReplayToadieRecord(record);
             }
+        }
+
+        private void ReplayToadieRecord(BulletKingToadieWire.Record record)
+        {
+            bool hasDirection = BulletKingToadieWire.HasDirection(record.Flags);
+            Vector2 direction = hasDirection
+                ? new Vector2(record.DirectionX / BulletKingToadieWire.DirectionScale,
+                    record.DirectionY / BulletKingToadieWire.DirectionScale)
+                : Vector2.zero;
+            ApplyToadieEvent(record.Id, record.Kind, direction, hasDirection);
         }
 
         private void ApplyToadieEvent(int id, byte kind, Vector2 direction, bool hasDirection)

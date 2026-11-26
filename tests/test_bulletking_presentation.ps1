@@ -11,12 +11,16 @@ New-Item -ItemType Directory -Path $OutputDirectory | Out-Null
 $source = Join-Path $project 'src'
 $fullFiles = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerBossChildrenWire.cs',
     'EtgMultiplayerEnemySubPartsWire.cs', 'EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerBulletKingWire.cs', 'EtgMultiplayerRetiring.cs',
-    'EtgMultiplayerWorkScheduler.cs')
+    'EtgMultiplayerWorkScheduler.cs', 'EtgMultiplayerTombstoneLedger.cs')
 $members = @{
     'EtgMultiplayerDeathFx.cs' = @('EnemyDeathPlayback', 'activeEnemyDeaths', 'deathFxCorpses', 'ClearDeathFx')
     'EtgMultiplayerBossDeath.cs' = @('BossShowDeadlineSeconds', 'WatchBossDeathShow', 'RetireBossBody')
     'EtgMultiplayerProjectiles.cs' = @('TryFindEnemyActor')
-    'EtgMultiplayerWorld.cs' = @('BuildEnemyDefinition', 'TryReadEnemyDefinitionSampleSequence', 'pendingEnemySpawnAt')
+    'EtgMultiplayerWorld.cs' = @('BuildEnemyDefinition', 'TryReadEnemyDefinitionSampleSequence', 'pendingEnemySpawnAt',
+        'MaintainEnemyCaches', 'PendingEnemyPoseSeconds', 'EnemyTombstoneSeconds', 'MaxPendingEnemyPoses', 'MaxPendingEnemySpawns',
+        'MaxMissingEnemyIds', 'removedEnemyIds', 'scratchEnemyIds', 'enemyPoseExpiries', 'enemyPoseRejects', 'enemySpawnEvictions',
+        'enemyCacheMaintainAt', 'enemyCacheLogAt', 'enemyMissingClears', 'enemyTombstoneEvictions',
+        'evictedEnemyTombstoneCount', 'exactDeadEnemyIds', 'IsEnemyTombstoned', 'BuryEnemyId', 'MaxEnemyTombstones')
     'EtgMultiplayerMod.cs' = @('Magic', 'MsgEnemySpawn', 'pendingEnemySpawns', 'scratchPendingEnemySpawnIds',
         'HandleEnemySpawn', 'CanCreateEnemyDummies', 'IsEnemySampleNewer', 'EnemyGuidFromSpawnPacket')
 }
