@@ -211,7 +211,7 @@ namespace EtgMultiplayer
         private float RunDurationSeconds()
         {
             if (settlementFinalized) return settlementDurationSeconds;
-            if (!sessionStarted) return settlementFreezeTick > 0u ? -1f : -1f;
+            if (!sessionStarted) return -1f;
             float start = runStartUnscaled;
             if (start < 0f && settlementDrainStarted > 0f) start = settlementDrainStarted;
             return start < 0f ? -1f : Mathf.Max(0f, Time.unscaledTime - start);
@@ -1383,14 +1383,14 @@ namespace EtgMultiplayer
                         : peer.lastRx.ToString("0.0", CultureInfo.InvariantCulture) + "s")
                     + "　待确认命中 " + queued);
             }
-            BuildRoomView(view);
+            BuildRoomView(view, bossCount, duration);
             return view;
         }
 
         // R11（计划 14.4 的"首领/房间"两个页签）：按房间、按首领记账。数据来自权威端自己的房间账
         // （`roomLedger`，冻结之后读的是冻结快照），所以这两个页签与"总览"一样是**服务端事实**，
         // 不是每个端各算一份。首领页只说得出"哪一局杀了几个"——合成 MVP 是计划明确不做的。
-        private void BuildRoomView(SettlementViewModel view)
+        private void BuildRoomView(SettlementViewModel view, long bossCount, float duration)
         {
             // 客户端自己**不模拟**战斗，它的房间账是空的——所以这两个页签在客户端上必须由
             // **权威端发来的数字**重建（就是"总览"那几个累计值，按房间号归位）。只有权威端
@@ -1403,11 +1403,10 @@ namespace EtgMultiplayer
                 table = settlementFinalized && frozenRoomLedger != null ? frozenRoomLedger : roomLedger;
                 order = settlementFinalized && frozenRoomOrder != null ? frozenRoomOrder : roomLedgerOrder;
             }
-            long bossCount = settlementFinalized ? settlementBossesKilled : bossesKilled;
             view.bossLine = "本局首领 " + bossCount.ToString(CultureInfo.InvariantCulture) + " 个"
                 + "　首领房记录 " + (table != null ? CountBossRooms(table) : 0) + " 个"
-                + "　战斗时长 " + (RunDurationSeconds() < 0f ? "未知"
-                    : RunDurationSeconds().ToString("0", CultureInfo.InvariantCulture) + "s");
+                + "　战斗时长 " + (duration < 0f ? "未知" : duration.ToString("0", CultureInfo.InvariantCulture) + "s");
+            if (bossCount == 0) view.bossLines.Add("本局没有首领被击杀（首领房记录仍单独列出）");
             if (table == null || order == null || order.Count == 0)
             {
                 // 空账和"未知"分开：这一局真的一个房间都没打过账，就说"本局还没有房间入账"。
@@ -1425,16 +1424,10 @@ namespace EtgMultiplayer
                 row.kills = entry.kills;
                 row.bosses = entry.bosses;
                 view.rooms.Add(row);
+                if (bossCount > 0 && row.bosses > 0)
+                    view.bossLines.Add(row.room + "　首领 " + row.bosses
+                        + "　该房间伤害 " + row.damageText + "　该房间击杀 " + row.kills);
             }
-            // 首领页的控制行：每个打过首领的房间一行（没杀到首领就说 0，不拿"未知"冒充）。
-            if (bossCount > 0)
-                for (int i = 0; i < view.rooms.Count; i++)
-                    if (view.rooms[i].bosses > 0)
-                        view.bossLines.Add(view.rooms[i].room + "　首领 " + view.rooms[i].bosses
-                            + "　该房间伤害 " + view.rooms[i].damageText
-                            + "　该房间击杀 " + view.rooms[i].kills);
-            else
-                view.bossLines.Add("本局没有首领被击杀（首领房记录仍单独列出）");
         }
 
         // 客户端侧的房间账：结算表的每个角色记录里带**它当时的房间名**（见 `RoomLedgerRecords`），
