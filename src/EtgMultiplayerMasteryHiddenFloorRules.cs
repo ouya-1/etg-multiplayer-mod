@@ -2667,5 +2667,237 @@ namespace EtgMultiplayer
                 && isInAirRoll
                 && detectionRadius > 0f;
         }
+
+        public static bool ShouldSendClientCharmStatusRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isCharmedBowDirect,
+            int enemyId,
+            float elapsedSinceLastSend,
+            float throttleInterval)
+        {
+            return isClient
+                && sessionActive
+                && !isCharmedBowDirect
+                && enemyId > 0
+                && elapsedSinceLastSend >= throttleInterval;
+        }
+
+        public static bool IsClientCharmStatusTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int enemyId)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction && enemyId > 0;
+        }
+
+        public static int PackEnemySlowParams(int enemyId, float speedMultiplier, float durationSeconds)
+        {
+            if (enemyId <= 0 || enemyId > 0x1FFFF || speedMultiplier <= 0f || speedMultiplier >= 1f || durationSeconds <= 0f)
+                return 0;
+            int speedPct = (int)System.Math.Round(speedMultiplier * 100.0);
+            if (speedPct < 10) speedPct = 10;
+            if (speedPct > 95) speedPct = 95;
+            int durSec = (int)System.Math.Round(durationSeconds);
+            if (durSec < 1) durSec = 1;
+            if (durSec > 20) durSec = 20;
+            return (durSec << 24) | (speedPct << 17) | (enemyId & 0x1FFFF);
+        }
+
+        public static bool TryUnpackEnemySlowParams(
+            int packed,
+            out int enemyId,
+            out float speedMultiplier,
+            out float durationSeconds)
+        {
+            enemyId = 0;
+            speedMultiplier = 0f;
+            durationSeconds = 0f;
+            if (packed <= 0 || (packed & ~0x1FFFFFFF) != 0) return false;
+            int id = packed & 0x1FFFF;
+            int speedPct = (packed >> 17) & 0x7F;
+            int durSec = (packed >> 24) & 0x1F;
+            if (id <= 0 || speedPct < 10 || speedPct > 95 || durSec < 1 || durSec > 20) return false;
+            enemyId = id;
+            speedMultiplier = speedPct / 100f;
+            durationSeconds = durSec;
+            return true;
+        }
+
+        public static bool ShouldSendClientSlowStatusRequest(
+            bool isClient,
+            bool sessionActive,
+            int enemyId,
+            float speedMultiplier,
+            float durationSeconds,
+            float elapsedSinceLastSend,
+            float throttleInterval)
+        {
+            return isClient
+                && sessionActive
+                && enemyId > 0
+                && speedMultiplier > 0f
+                && speedMultiplier < 1f
+                && durationSeconds > 0f
+                && elapsedSinceLastSend >= throttleInterval;
+        }
+
+        public static bool IsClientSlowStatusTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int packed)
+        {
+            int enemyId;
+            float speedMult;
+            float durSec;
+            return isAuthoritativeHost
+                && sessionActive
+                && action == expectedAction
+                && TryUnpackEnemySlowParams(packed, out enemyId, out speedMult, out durSec);
+        }
+
+        public static bool ShouldSendClientBeamTransmogRequest(
+            bool isClient,
+            bool sessionActive,
+            int itemPickupId,
+            int enemyId,
+            bool isBoss,
+            bool alreadyTransmogrified)
+        {
+            return isClient
+                && sessionActive
+                && itemPickupId > 0
+                && enemyId > 0
+                && !isBoss
+                && !alreadyTransmogrified;
+        }
+
+        public static bool IsClientBeamTransmogTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int packed)
+        {
+            int enemyId;
+            int itemId;
+            return isAuthoritativeHost
+                && sessionActive
+                && action == expectedAction
+                && TryUnpackEnemyIdAndGunId(packed, out enemyId, out itemId)
+                && itemId > 0;
+        }
+
+        public static bool ShouldSendClientDejamEnemyRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool dejams,
+            bool isBlackPhantom,
+            int enemyId)
+        {
+            return isClient
+                && sessionActive
+                && isLocalOwner
+                && dejams
+                && isBlackPhantom
+                && enemyId > 0;
+        }
+
+        public static bool IsDejamEnemyTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int enemyId)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction && enemyId > 0;
+        }
+
+        public static int PackPickupIdAndAngleDeg(int pickupId, float angleDeg)
+        {
+            if (pickupId <= 0 || pickupId > 0x7FF) return 0;
+            int deg = (int)System.Math.Round(angleDeg) % 360;
+            if (deg < 0) deg += 360;
+            return (deg << 11) | (pickupId & 0x7FF);
+        }
+
+        public static bool TryUnpackPickupIdAndAngleDeg(
+            int packed,
+            out int pickupId,
+            out float angleDeg)
+        {
+            pickupId = 0;
+            angleDeg = 0f;
+            if (packed <= 0 || (packed & ~0xFFFFF) != 0) return false;
+            int id = packed & 0x7FF;
+            int deg = (packed >> 11) & 0x1FF;
+            if (id <= 0 || deg > 359) return false;
+            pickupId = id;
+            angleDeg = deg;
+            return true;
+        }
+
+        public static bool ShouldSendClientKatanaChainRequest(
+            bool isClient,
+            bool sessionActive,
+            bool fatal,
+            int pickupId)
+        {
+            return isClient && sessionActive && fatal && pickupId > 0 && pickupId <= 0x7FF;
+        }
+
+        public static bool IsKatanaChainExplosionTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int packed)
+        {
+            int pickupId;
+            float angleDeg;
+            return isAuthoritativeHost
+                && sessionActive
+                && action == expectedAction
+                && TryUnpackPickupIdAndAngleDeg(packed, out pickupId, out angleDeg);
+        }
+
+        public static bool ShouldRecordClientOnKilledSynergyHit(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool killed,
+            bool triggersOnDamagedOnly,
+            bool hasSynergy,
+            int enemyId,
+            int gunPickupId)
+        {
+            return isClient
+                && sessionActive
+                && isLocalOwner
+                && !killed
+                && !triggersOnDamagedOnly
+                && hasSynergy
+                && enemyId > 0
+                && gunPickupId > 0;
+        }
+
+        public static bool ShouldTriggerClientOnKilledSynergy(
+            bool fatal,
+            float elapsedSinceHit,
+            float maxWindowSeconds,
+            bool usesCooldown,
+            float elapsedSinceLastActive,
+            float cooldown)
+        {
+            return fatal
+                && elapsedSinceHit >= 0f
+                && elapsedSinceHit <= maxWindowSeconds
+                && (!usesCooldown || elapsedSinceLastActive > cooldown);
+        }
     }
 }

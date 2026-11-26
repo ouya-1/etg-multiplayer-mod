@@ -981,6 +981,57 @@ public static class MasteryHiddenFloorRulesTests
             && !MasteryHiddenFloorRules.ShouldCheckClientOwnerlessKiPulse(true, true, true, true, 0, true, 0.75f)
             && !MasteryHiddenFloorRules.ShouldCheckClientOwnerlessKiPulse(true, true, true, false, 1, true, 0.75f));
 
+        int r22SlowEnemyId;
+        float r22SlowMult;
+        float r22SlowDur;
+        int r22PackedSlow = MasteryHiddenFloorRules.PackEnemySlowParams(789, 0.65f, 6.0f);
+        bool r22SlowUnpacked = MasteryHiddenFloorRules.TryUnpackEnemySlowParams(
+            r22PackedSlow, out r22SlowEnemyId, out r22SlowMult, out r22SlowDur);
+        int katanaId;
+        float katanaDeg;
+        int packedKatana = MasteryHiddenFloorRules.PackPickupIdAndAngleDeg(571, -30f);
+        bool katanaUnpacked = MasteryHiddenFloorRules.TryUnpackPickupIdAndAngleDeg(
+            packedKatana, out katanaId, out katanaDeg);
+
+        Check("r22_charm_slow_beamtransmog_dejam_katana_killsynergy_gates",
+            MasteryHiddenFloorRules.ShouldSendClientCharmStatusRequest(true, true, false, 789, 0.5f, 0.5f)
+            && !MasteryHiddenFloorRules.ShouldSendClientCharmStatusRequest(true, true, true, 789, 0.5f, 0.5f)
+            && !MasteryHiddenFloorRules.ShouldSendClientCharmStatusRequest(true, true, false, 789, 0.1f, 0.5f)
+            && MasteryHiddenFloorRules.IsClientCharmStatusTrapRequest(true, true, 0xC3, 0xC3, 789)
+            && !MasteryHiddenFloorRules.IsClientCharmStatusTrapRequest(true, true, 0xC3, 0xC3, 0)
+            && r22PackedSlow > 0
+            && r22SlowUnpacked
+            && r22SlowEnemyId == 789
+            && System.Math.Abs(r22SlowMult - 0.65f) < 0.01f
+            && System.Math.Abs(r22SlowDur - 6.0f) < 0.01f
+            && MasteryHiddenFloorRules.PackEnemySlowParams(789, 1.0f, 6.0f) == 0
+            && MasteryHiddenFloorRules.ShouldSendClientSlowStatusRequest(true, true, 789, 0.65f, 6.0f, 0.5f, 0.5f)
+            && !MasteryHiddenFloorRules.ShouldSendClientSlowStatusRequest(true, true, 789, 1.2f, 6.0f, 0.5f, 0.5f)
+            && MasteryHiddenFloorRules.IsClientSlowStatusTrapRequest(true, true, 0xC2, 0xC2, r22PackedSlow)
+            && !MasteryHiddenFloorRules.IsClientSlowStatusTrapRequest(true, true, 0xC2, 0xC2, 0)
+            && MasteryHiddenFloorRules.ShouldSendClientBeamTransmogRequest(true, true, 524, 789, false, false)
+            && !MasteryHiddenFloorRules.ShouldSendClientBeamTransmogRequest(true, true, 524, 789, true, false)
+            && !MasteryHiddenFloorRules.ShouldSendClientBeamTransmogRequest(true, true, 524, 789, false, true)
+            && MasteryHiddenFloorRules.IsClientBeamTransmogTrapRequest(
+                true, true, 0xC1, 0xC1, MasteryHiddenFloorRules.PackEnemyIdAndGunId(789, 524))
+            && !MasteryHiddenFloorRules.IsClientBeamTransmogTrapRequest(
+                true, true, 0xC1, 0xC1, MasteryHiddenFloorRules.PackEnemyIdAndGunId(789, 0))
+            && MasteryHiddenFloorRules.ShouldSendClientDejamEnemyRequest(true, true, true, true, true, 789)
+            && !MasteryHiddenFloorRules.ShouldSendClientDejamEnemyRequest(true, true, true, true, false, 789)
+            && MasteryHiddenFloorRules.IsDejamEnemyTrapRequest(true, true, 0xC0, 0xC0, 789)
+            && packedKatana > 0
+            && katanaUnpacked
+            && katanaId == 571
+            && System.Math.Abs(katanaDeg - 330f) < 0.01f
+            && MasteryHiddenFloorRules.ShouldSendClientKatanaChainRequest(true, true, true, 571)
+            && !MasteryHiddenFloorRules.ShouldSendClientKatanaChainRequest(true, true, false, 571)
+            && MasteryHiddenFloorRules.IsKatanaChainExplosionTrapRequest(true, true, 0xBF, 0xBF, packedKatana)
+            && !MasteryHiddenFloorRules.IsKatanaChainExplosionTrapRequest(true, true, 0xBF, 0xBF, 0)
+            && MasteryHiddenFloorRules.ShouldRecordClientOnKilledSynergyHit(true, true, true, false, false, true, 789, 38)
+            && !MasteryHiddenFloorRules.ShouldRecordClientOnKilledSynergyHit(true, true, true, false, true, true, 789, 38)
+            && MasteryHiddenFloorRules.ShouldTriggerClientOnKilledSynergy(true, 0.5f, 2.0f, true, 1.5f, 1.0f)
+            && !MasteryHiddenFloorRules.ShouldTriggerClientOnKilledSynergy(true, 0.5f, 2.0f, true, 0.4f, 1.0f));
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }
