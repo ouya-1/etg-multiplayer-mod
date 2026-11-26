@@ -1493,5 +1493,143 @@ namespace EtgMultiplayer
             if (r > 3.0f) return 3.0f;
             return r;
         }
+
+        public static bool ShouldSendClientProximityMineSpawnRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool hasProximityMine,
+            int itemPickupId)
+        {
+            return isClient && sessionActive && isLocalOwner && hasProximityMine && itemPickupId > 0;
+        }
+
+        public static bool IsProximityMineSpawnTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int itemPickupId)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction && itemPickupId > 0;
+        }
+
+        public static bool ShouldSendClientRemoteMineDetonateRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool hasExtantMine,
+            int itemPickupId)
+        {
+            return isClient && sessionActive && isLocalOwner && hasExtantMine && itemPickupId > 0;
+        }
+
+        public static bool IsRemoteMineDetonateTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int itemPickupId)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction && itemPickupId > 0;
+        }
+
+        public static bool ShouldSendClientDecoySpawnRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool hasDecoy,
+            int itemPickupId)
+        {
+            return isClient && sessionActive && isLocalOwner && hasDecoy && itemPickupId > 0;
+        }
+
+        public static bool IsDecoySpawnTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int itemPickupId)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction && itemPickupId > 0;
+        }
+
+        public static bool ShouldSendClientGrappleHitEnemyRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalUser,
+            int enemyId)
+        {
+            return isClient && sessionActive && isLocalUser && enemyId > 0;
+        }
+
+        public static bool IsGrappleHitEnemyTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int enemyId)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction && enemyId > 0;
+        }
+
+        public static bool ShouldSendClientTargetedTransmogrifyRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalUser,
+            bool transmogrifySurvivors,
+            bool hasTargetGuid,
+            bool hasReticle,
+            int itemPickupId)
+        {
+            return isClient
+                && sessionActive
+                && isLocalUser
+                && transmogrifySurvivors
+                && hasTargetGuid
+                && hasReticle
+                && itemPickupId > 0;
+        }
+
+        public static bool IsTargetedTransmogrifyTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int itemPickupId)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction && itemPickupId > 0;
+        }
+
+        public static bool ShouldSendClientPuzzleBoxRitualRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalUser,
+            bool hasLocalRoom,
+            bool shouldOpen,
+            bool shouldUseEveryUse,
+            float rollValue,
+            float ritualChance,
+            int itemPickupId)
+        {
+            return isClient
+                && sessionActive
+                && isLocalUser
+                && hasLocalRoom
+                && (shouldOpen || shouldUseEveryUse)
+                && ritualChance > 0f
+                && rollValue < ritualChance
+                && itemPickupId > 0;
+        }
+
+        public static bool IsPuzzleBoxRitualTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int itemPickupId)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction && itemPickupId > 0;
+        }
     }
 }

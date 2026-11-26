@@ -702,6 +702,28 @@ public static class MasteryHiddenFloorRulesTests
             && System.Math.Abs(MasteryHiddenFloorRules.DecodeClampedGoopIgniteRadius(10) - 0.25f) < 0.001f
             && System.Math.Abs(MasteryHiddenFloorRules.DecodeClampedGoopIgniteRadius(900) - 3.0f) < 0.001f);
 
+        Check("r16_iconic_active_items_coop_gates",
+            MasteryHiddenFloorRules.ShouldSendClientProximityMineSpawnRequest(true, true, true, true, 66)
+            && !MasteryHiddenFloorRules.ShouldSendClientProximityMineSpawnRequest(true, true, false, true, 66)
+            && MasteryHiddenFloorRules.IsProximityMineSpawnTrapRequest(true, true, 0xE1, 0xE1, 66)
+            && MasteryHiddenFloorRules.ShouldSendClientRemoteMineDetonateRequest(true, true, true, true, 136)
+            && !MasteryHiddenFloorRules.ShouldSendClientRemoteMineDetonateRequest(true, true, true, false, 136)
+            && MasteryHiddenFloorRules.IsRemoteMineDetonateTrapRequest(true, true, 0xE0, 0xE0, 136)
+            && MasteryHiddenFloorRules.ShouldSendClientDecoySpawnRequest(true, true, true, true, 71)
+            && !MasteryHiddenFloorRules.ShouldSendClientDecoySpawnRequest(false, true, true, true, 71)
+            && MasteryHiddenFloorRules.IsDecoySpawnTrapRequest(true, true, 0xDF, 0xDF, 71)
+            && MasteryHiddenFloorRules.ShouldSendClientGrappleHitEnemyRequest(true, true, true, 42)
+            && !MasteryHiddenFloorRules.ShouldSendClientGrappleHitEnemyRequest(true, true, true, 0)
+            && MasteryHiddenFloorRules.IsGrappleHitEnemyTrapRequest(true, true, 0xDE, 0xDE, 42)
+            && MasteryHiddenFloorRules.ShouldSendClientTargetedTransmogrifyRequest(true, true, true, true, true, true, 443)
+            && !MasteryHiddenFloorRules.ShouldSendClientTargetedTransmogrifyRequest(true, true, true, false, true, true, 443)
+            && MasteryHiddenFloorRules.IsTargetedTransmogrifyTrapRequest(true, true, 0xDD, 0xDD, 443)
+            && MasteryHiddenFloorRules.ShouldSendClientPuzzleBoxRitualRequest(true, true, true, true, true, false, 0.01f, 0.05f, 448)
+            && MasteryHiddenFloorRules.ShouldSendClientPuzzleBoxRitualRequest(true, true, true, true, false, true, 0.01f, 0.05f, 448)
+            && !MasteryHiddenFloorRules.ShouldSendClientPuzzleBoxRitualRequest(true, true, true, true, false, false, 0.01f, 0.05f, 448)
+            && !MasteryHiddenFloorRules.ShouldSendClientPuzzleBoxRitualRequest(true, true, true, true, true, false, 0.1f, 0.05f, 448)
+            && MasteryHiddenFloorRules.IsPuzzleBoxRitualTrapRequest(true, true, 0xDC, 0xDC, 448));
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }
