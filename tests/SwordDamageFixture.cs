@@ -213,6 +213,13 @@ namespace EtgMultiplayer
                         || ((flags & 0xFC) == EnemyHitNativePlayerExplosion && length > 32))) continue;
 #endif
                     bool valid = IsCompletePacket(packet);
+#if NON_AUTHORITY_HIT_PROTOCOLS
+                    if ((flags & 0xFC) == EnemyHitInstantSingle)
+                        Require(valid == (length == 36), "real IsCompletePacket changed instant single hit length");
+                    else if ((flags & 0xFC) == EnemyHitBlackHoleNova || (flags & 0xFC) == EnemyHitNativeBlueGuon)
+                        Require(valid == (length == 32), "real IsCompletePacket changed native 32-byte hit length");
+                    else
+#endif
                     if (length >= 32 && length < 36 && (flags & 0x80) != 0)
                         Require(!valid, "real IsCompletePacket accepted a short sword packet");
                     else
