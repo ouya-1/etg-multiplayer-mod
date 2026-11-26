@@ -7,7 +7,8 @@ Build requires ProductDll and NotesDirectory. Verify requires PluginZip and Full
 Build optionally accepts NativeBridgeDll and NativeBridgeStamp together to replace
 the inherited full-package bridge and add etgm_native/ to the plugin upgrade ZIP.
 Install that directory alongside the root plugin DLL under BepInEx/plugins.
-For v0.325.0 pass RequireBridgeBuildId 2026112001 in both Build and Verify: it
+For a release whose bridge was rebuilt, pass RequireBridgeBuildId with that
+bridge's build stamp ID in both Build and Verify (v0.378.0 used 2026112601): it
 requires a bridge upgrade in both packages with that build stamp ID. Without it,
 legacy plugin ZIPs without a bridge remain supported. ABI/build ID checks read
 the stamp; PE checks inspect callable exports without executing the bridge.
