@@ -61,7 +61,7 @@ def audit(runtime, mode):
                     'desktop capture timing invalid')
         age = (utc(receipt['capturedUtc']) - utc(request['requestedUtc'])).total_seconds() * 1000
         require(receipt['requestAgeMs'] <= age <= 3500, 'desktop capture timestamp mismatch')
-        require(all(type(receipt.get(key)) is int and receipt[key] >= 0 for key in ('left', 'top')),
+        require(all(type(receipt.get(key)) is int for key in ('left', 'top')),
                 'invalid desktop capture origin')
         image_path = runtime / 'captures' / image_name
         with Image.open(image_path) as image:

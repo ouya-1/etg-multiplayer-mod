@@ -51,6 +51,24 @@ class DesktopCaptureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             audit(self.root, 'desktop')
 
+    def test_client_origin_accepts_signed_integers_only(self):
+        for mode, method in (('desktop', 'desktop-gdi-client'), ('window', 'window-wgc-client')):
+            self.put('launch.json', dict(pid=123, arguments=['-etgm-screenshot-capture', mode]))
+            self.put('capture-summary.json', dict(schema=1, mode=mode, requested=1))
+            receipt = dict(self.receipt, method=method, unobscured=(mode == 'desktop'))
+            for left, top in ((0, 0), (-1920, 0), (0, -1080), (-1920, -1080)):
+                self.put('captures/000001.json', dict(receipt, left=left, top=top))
+                with self.subTest(mode=mode, left=left, top=top):
+                    self.assertEqual(audit(self.root, mode)['captures'][0]['image'], self.image.name)
+            for key in ('left', 'top'):
+                without_axis = receipt.copy()
+                del without_axis[key]
+                for field in ({}, {key: True}, {key: -0.5}, {key: '-1'}):
+                    self.put('captures/000001.json', {**without_axis, **field})
+                    with self.subTest(mode=mode, key=key, field=field), self.assertRaisesRegex(
+                            ValueError, 'invalid desktop capture origin'):
+                        audit(self.root, mode)
+
     def test_missing_extra_or_unlogged_requests(self):
         for name in ('capture-summary.json', 'capture-requests/000001.json', 'captures/000001.json'):
             path = self.root / name
@@ -66,8 +84,7 @@ class DesktopCaptureTests(unittest.TestCase):
     def test_receipt_mode_identity_and_timing(self):
         for key, value in [('pid', 124), ('method', 'PrintWindow'), ('unobscured', False),
                            ('width', 959), ('image', '../floor1.png'), ('requestAgeMs', 2001), ('durationMs', float('nan')),
-                           ('durationMs', 1001), ('capturedUtc', '2026-10-01T00:00:04Z'),
-                           ('left', -1), ('top', True)]:
+                           ('durationMs', 1001), ('capturedUtc', '2026-10-01T00:00:04Z')]:
             receipt = dict(self.receipt, **{key: value})
             self.put('captures/000001.json', receipt)
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
