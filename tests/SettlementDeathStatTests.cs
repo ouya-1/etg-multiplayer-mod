@@ -33,8 +33,7 @@ namespace EtgMultiplayer
     {
         private void ApplyClientCoopPastDuelSettlement() { }
         private const int MaxPeers = 3;
-        private const uint Magic = 0x4554474d;
-        private const byte ProtocolRevision = 255;
+        private const uint Magic = WireProtocol.Magic;
         private bool IsClient, settlementPending, settlementFinalized, settlementVisible;
         private bool nativeDeathPageOwnsSettlement, panelOpen, settlementCorrectionPublished;
         private int mySlot, settlementTab, settlementSort, settlementSelectedSlot;
@@ -74,20 +73,13 @@ namespace EtgMultiplayer
         private void EndHostCheckpoint() { }
         private void RequestCoopGameOver() { }
         private void FreezeLocalRunControls() { frozenControls++; }
-        private void BroadcastRunPacket(byte[] packet) { broadcasts++; }
+        private void BroadcastRunPacket(byte[] packet) { if (packet[4] == MsgSettlement) broadcasts++; }
         private void BroadcastCoopLife() { }
         private void SendSettlementAck() { acknowledgements++; }
         private void ReceiveHostVictoryOutcome() { ApplyReceivedSettlement(); }
         private void ResetTerminalCoordination() { }
         private void ClearSettlementIconCache() { }
         private void LogBoth(string message) { }
-        private static Guid ReadParticipantId(byte[] packet, int offset)
-        {
-            byte[] identity = new byte[16];
-            Array.Copy(packet, offset, identity, 0, identity.Length);
-            return new Guid(identity);
-        }
-
         private static int checks, failures;
         private static void Check(string name, bool success)
         {
@@ -110,21 +102,23 @@ namespace EtgMultiplayer
             return plugin;
         }
 
-        private static byte[] FinalPacket(EtgMultiplayerPlugin client, byte reason, byte members)
+        private static EtgMultiplayerPlugin FinalHost(EtgMultiplayerPlugin client, byte reason, byte members,
+            Guid? rowOwner = null)
         {
             EtgMultiplayerPlugin host = Fresh(false, 0, Guid.NewGuid());
-            host.runStats[client.mySlot].participantId = client.participantId;
+            PlayerRunStats row = host.runStats[client.mySlot];
+            row.participantId = rowOwner ?? client.participantId;
+            // Real host inventory input; the fixed table cannot carry this whole list inline.
+            ApplyCardItemsText(row, string.Join(",", System.Linq.Enumerable.Range(1000, 50)));
+            host.statsRevision = 9; // First frozen table is revision 10; a republish must advance to 11.
             host.settlementReason = reason;
-            host.settlementRevision = 10;
-            host.settlementConnectedMask = members;
-            host.settlementId = Guid.NewGuid();
-            host.settlementBranch = host.runBranchId;
-            for (int member = 0; member <= MaxPeers; member++)
-            {
-                host.settlementStats[member] = host.runStats[member];
-                host.settlementIdentities[member] = host.ParticipantForSlot(member);
-            }
-            return host.BuildSettlementPacket();
+            host.connected = members;
+            // Freezing this sender must not charge the receiver's native session stand-in.
+            GameStatsManager receiverSession = GameStatsManager.Instance;
+            GameStatsManager.Instance = new GameStatsManager();
+            host.FreezeSettlement();
+            GameStatsManager.Instance = receiverSession;
+            return host;
         }
 
         private static void RefreshPacketChecksum(byte[] packet)
@@ -148,31 +142,34 @@ namespace EtgMultiplayer
             Check("host-republish-changes-id-without-recount", host.settlementId != originalId && hostSession.writes == 1);
 
             EtgMultiplayerPlugin client = Fresh(true, 2, Guid.NewGuid());
-            byte[] packet = FinalPacket(client, 1, 15);
+            EtgMultiplayerPlugin sender = FinalHost(client, 1, 15);
             GameStatsManager clientSession = new GameStatsManager { deaths = 4f };
             GameStatsManager.Instance = clientSession;
-            client.HandleSettlement(packet);
+            sender.DeliverSettlement(client);
             Check("client-final-records-own-death-not-down-count", clientSession.deaths == 5f && clientSession.writes == 1
-                && client.settlementStats[2].deaths == 8 && client.acknowledgements == 1);
-            client.HandleSettlement(packet);
+                && client.settlementStats[2].deaths == 8 && client.acknowledgements == 1
+                && client.settlementStats[2].cardItems.Contains(1049));
+            sender.DeliverSettlement(client);
             Check("client-repeat-final-acks-without-recount", clientSession.writes == 1 && client.acknowledgements == 2);
-            byte[] correction = (byte[])packet.Clone();
-            Array.Copy(BitConverter.GetBytes(11u), 0, correction, 8, 4);
-            Array.Copy(Guid.NewGuid().ToByteArray(), 0, correction, SettlementIdOffset, 16);
-            RefreshPacketChecksum(correction);
-            client.HandleSettlement(correction);
+            Guid firstId = sender.settlementId;
+            ApplyCardItemsText(sender.runStats[2], sender.runStats[2].cardItemsText + ",1050");
+            sender.RepublishSettlement();
+            sender.DeliverSettlement(client);
             Check("client-new-revision-applied-without-recount", client.settlementRevision == 11
+                && client.settlementId != firstId && client.settlementId == sender.settlementId
+                && client.settlementStats[2].cardItems.Contains(1050)
                 && client.settlementCorrectionsApplied == 1 && clientSession.writes == 1
                 && clientSession.deaths == 5f && client.acknowledgements == 3);
             EtgMultiplayerPlugin lateClient = Fresh(true, 2, client.participantId);
             GameStatsManager.Instance = new GameStatsManager();
-            lateClient.HandleSettlement(correction);
+            sender.DeliverSettlement(lateClient);
             Check("client-first-received-correction-records-once", lateClient.settlementRevision == 11
+                && lateClient.settlementId == sender.settlementId && lateClient.settlementStats[2].cardItems.Contains(1050)
                 && GameStatsManager.Instance.writes == 1);
 
             EtgMultiplayerPlugin winner = Fresh(true, 1, Guid.NewGuid());
             GameStatsManager.Instance = new GameStatsManager();
-            winner.HandleSettlement(FinalPacket(winner, 2, 15));
+            FinalHost(winner, 2, 15).DeliverSettlement(winner);
             Check("victory-does-not-record-death", winner.settlementFinalized && GameStatsManager.Instance.writes == 0);
             EtgMultiplayerPlugin pending = Fresh(true, 1, Guid.NewGuid());
             pending.settlementPending = true;
@@ -183,33 +180,36 @@ namespace EtgMultiplayer
 
             EtgMultiplayerPlugin disconnected = Fresh(true, 3, Guid.NewGuid());
             GameStatsManager.Instance = new GameStatsManager();
-            disconnected.HandleSettlement(FinalPacket(disconnected, 1, 7));
+            FinalHost(disconnected, 1, 7).DeliverSettlement(disconnected);
             Check("disconnected-own-slot-does-not-record", disconnected.settlementFinalized && GameStatsManager.Instance.writes == 0);
             EtgMultiplayerPlugin foreign = Fresh(true, 1, Guid.NewGuid());
-            packet = FinalPacket(foreign, 1, 15);
-            Array.Copy(Guid.NewGuid().ToByteArray(), 0, packet,
-                SettlementHeaderSize + foreign.mySlot * SettlementRecordSize + SettlementIdentityOffset, 16);
-            RefreshPacketChecksum(packet);
-            foreign.HandleSettlement(packet);
-            Check("foreign-participant-record-does-not-record", foreign.settlementFinalized && GameStatsManager.Instance.writes == 0);
+            Guid otherOwner = Guid.NewGuid();
+            FinalHost(foreign, 1, 15, otherOwner).DeliverSettlement(foreign);
+            Check("foreign-participant-record-does-not-record", foreign.settlementFinalized && GameStatsManager.Instance.writes == 0
+                && foreign.settlementStats[foreign.mySlot].participantId == otherOwner
+                && foreign.settlementStats[foreign.mySlot].cardItems.Contains(1049));
 
             GameStatsManager.Instance = clientSession;
             client.RecordLocalSettlementDeath();
             Check("repeated-recording-call-preserves-once-state", client.settlementDeathRecorded && clientSession.writes == 1);
             client.ResetSettlement();
-            client.HandleSettlement(FinalPacket(client, 1, 15));
+            // Normal run teardown also clears the page inbox in ResetCombatSession (outside this fixture).
+            // The next host can reuse revision 10 after the previous host's correction at 11.
+            client.settlementEquipment.Clear();
+            FinalHost(client, 1, 15).DeliverSettlement(client);
             Check("normal-reset-allows-next-run-death", client.settlementDeathRecorded && clientSession.writes == 2
-                && clientSession.deaths == 6f);
+                && clientSession.deaths == 6f && client.settlementRevision == 10);
             Check("host-does-not-write-remote-session", hostSession.deaths == 13f && hostSession.writes == 1);
 
             EtgMultiplayerPlugin invalid = Fresh(true, 1, Guid.NewGuid());
             GameStatsManager.Instance = new GameStatsManager();
-            packet = FinalPacket(invalid, 1, 15);
+            EtgMultiplayerPlugin invalidSender = FinalHost(invalid, 1, 15);
+            byte[] packet = (byte[])invalidSender.finalSettlementPacket.Clone();
             Array.Copy(BitConverter.GetBytes(-1), 0, packet, SettlementHeaderSize + SettlementRecordSize + 28, 4);
             RefreshPacketChecksum(packet);
-            invalid.HandleSettlement(packet);
+            invalidSender.DeliverSettlement(invalid, packet);
             Check("invalid-record-not-admitted-or-written", !invalid.settlementFinalized && GameStatsManager.Instance.writes == 0);
-            invalid.HandleSettlement(FinalPacket(invalid, 4, 15));
+            FinalHost(invalid, 4, 15).DeliverSettlement(invalid);
             Check("out-of-range-reason-not-admitted-or-written", !invalid.settlementFinalized && GameStatsManager.Instance.writes == 0);
 
             foreach (GameManager.LevelOverrideState level in Enum.GetValues(typeof(GameManager.LevelOverrideState)))
@@ -218,7 +218,7 @@ namespace EtgMultiplayer
                 GameManager.Instance.CurrentLevelOverrideState = level;
                 GameStatsManager.Instance = new GameStatsManager();
                 EtgMultiplayerPlugin special = Fresh(true, 1, Guid.NewGuid());
-                special.HandleSettlement(FinalPacket(special, 1, 15));
+                FinalHost(special, 1, 15).DeliverSettlement(special);
                 Check("special-level-not-counted-" + level, special.settlementFinalized && GameStatsManager.Instance.writes == 0);
             }
             Console.WriteLine("SUMMARY checks=" + checks + " failures=" + failures + " nativeExecution=false");

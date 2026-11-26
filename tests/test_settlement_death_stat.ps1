@@ -9,7 +9,11 @@ $project = Split-Path -Parent $PSScriptRoot
 if (-not $Source) { $Source = Join-Path $project 'src' }
 $Source = (Resolve-Path -LiteralPath $Source).Path
 if (Test-Path -LiteralPath (Join-Path $Source 'src')) { $Source = Join-Path $Source 'src' }
-$fixture = Join-Path (Split-Path -Parent $Source) 'tests/SettlementDeathStatTests.cs'
+$scoreboard = [IO.File]::ReadAllText((Join-Path $Source 'EtgMultiplayerScoreboard.cs'))
+$hasEquipmentPages = Test-Path -LiteralPath (Join-Path $Source 'EtgMultiplayerStatsEquipment.cs') -PathType Leaf
+# The inline protocol keeps its original, source-paired fixture. The paged protocol needs the page-aware driver.
+$fixture = if ($hasEquipmentPages) { Join-Path $PSScriptRoot 'SettlementDeathStatTests.cs' }
+    else { Join-Path (Split-Path -Parent $Source) 'tests/SettlementDeathStatTests.cs' }
 $Out = [IO.Path]::GetFullPath($Out)
 $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\') + '\'
 if (-not $Out.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Output must be a new TEMP directory.' }
@@ -27,7 +31,7 @@ while ($null -ne $directory) {
     $directory = $directory.Parent
 }
 $result = [ordered]@{ status = 'INCOMPLETE'; source = $Source; fixture = $fixture; nativeExecution = $false;
-    outputOwner = $outputOwner;
+    outputOwner = $outputOwner; equipmentPages = $hasEquipmentPages;
     boundary = 'Actual settlement freeze, receive, reset, republish and stat codecs; native session, world, duration, boss/UI aggregation, checkpoint and transport are stand-ins.' }
 try {
     foreach ($assemblyName in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp')) {
@@ -35,10 +39,18 @@ try {
     }
     $members = @{
         'EtgMultiplayerScoreboard.cs' = @('settlementDeathRecorded', 'remoteRoomLedgerRevision', 'FreezeSettlement', 'HandleSettlement',
-            'ApplyReceivedSettlement', 'RecordLocalSettlementDeath', 'ResetSettlement', 'RepublishSettlement', 'BuildSettlementPacket', 'SettlementChecksum')
+            'RecordLocalSettlementDeath', 'ResetSettlement', 'RepublishSettlement', 'BuildSettlementPacket', 'SettlementChecksum')
         'EtgMultiplayerCombat.cs' = @('PlayerRunStats', 'RoomLedgerShare', 'WriteRunStatsRecord',
             'WriteRunStatsCard', 'WriteCardText', 'ReadCardText', 'WriteRunStatsShares', 'StatsShareCompare',
             'RoomShareHash', 'ReadRunStatsRecord', 'CloneRunStats', 'statsShareScratch', 'IsFinite')
+    }
+    if ($scoreboard.Contains('private void ApplyReceivedSettlement()')) {
+        $members['EtgMultiplayerScoreboard.cs'] += 'ApplyReceivedSettlement'
+    }
+    if ($hasEquipmentPages) {
+        $members['EtgMultiplayerScoreboard.cs'] += 'ApplyCardItemsText'
+        $members['EtgMultiplayerCombat.cs'] += @('MsgRunStats', 'participantHistory')
+        $members['EtgMultiplayerIdentity.cs'] = @('ReadParticipantId', 'ProtocolRevision')
     }
     $declarations = [Collections.Generic.List[string]]::new()
     $locations = [Collections.Generic.List[object]]::new()
@@ -69,9 +81,18 @@ try {
                 line = $tree.GetLineSpan($nodes[0].Span).StartLinePosition.Line + 1 })
         }
     }
-    $generated = 'using System; using System.Collections.Generic; using System.Text; using UnityEngine; '
+    $generated = 'using System; using System.Collections.Generic; using System.Globalization; using System.Text; using UnityEngine; '
     $generated += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + "`n"
     $generated += ($declarations -join "`n") + "`n} }"
+    if ($hasEquipmentPages) {
+        $protocol = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+            [IO.File]::ReadAllText((Join-Path $Source 'EtgMultiplayerProtocol.cs')))
+        $wire = @($protocol.GetRoot().DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'WireProtocol'
+        })
+        if ($wire.Count -ne 1) { throw 'Expected one WireProtocol class.' }
+        $generated += "`nnamespace EtgMultiplayer {`n" + $wire[0].ToFullString() + "`n}"
+    }
     $sourceOutput = Join-Path $Out 'SettlementDeathStatProduct.cs'
     [IO.File]::WriteAllText($sourceOutput, $generated, [Text.UTF8Encoding]::new($false))
     $result.members = $locations
@@ -80,6 +101,10 @@ try {
     $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-',
         '/reference:System.dll', '/reference:System.Core.dll',
         "/out:$executable", $sourceOutput, $fixture)
+    if ($hasEquipmentPages) {
+        $arguments += @('/define:SETTLEMENT_EQUIPMENT_PAGES', (Join-Path $PSScriptRoot 'SettlementTestDelivery.cs'),
+            (Join-Path $Source 'EtgMultiplayerStatsEquipment.cs'), (Join-Path $Source 'EtgMultiplayerVitalsEquipmentWire.cs'))
+    }
     $result.compileCommand = @($compiler) + $arguments
     $compile = @(& $compiler @arguments 2>&1)
     $result.compileExit = $LASTEXITCODE
@@ -96,6 +121,10 @@ try {
         'foreign-participant-record-does-not-record', 'repeated-recording-call-preserves-once-state',
         'normal-reset-allows-next-run-death', 'host-does-not-write-remote-session',
         'invalid-record-not-admitted-or-written', 'out-of-range-reason-not-admitted-or-written')
+    # The original, unpaged #486 fixture deliberately asserts the then-existing rejection of a correction.
+    if (-not $hasEquipmentPages -and [IO.File]::ReadAllText($fixture).Contains('Check("client-new-revision-old-rejection-retained"')) {
+        $expected = $expected -replace '^client-new-revision-applied-without-recount$', 'client-new-revision-old-rejection-retained'
+    }
     foreach ($level in @('FOYER', 'TUTORIAL', 'RESOURCEFUL_RAT', 'END_TIMES', 'CHARACTER_PAST', 'DEBUG_TEST')) {
         $expected += 'special-level-not-counted-' + $level
     }
