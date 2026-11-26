@@ -63,6 +63,8 @@
 | `EtgMultiplayerBeholsterChildren.cs`、`EtgMultiplayerBeholsterProjectiles.cs` | 眼、瞳、六触手、六枪共 14 件；存在不等于材质或受击色正确。枪弹注册排除 beam 和已认领弹；黑边要看真正绘制的副本材质，不能读隐藏源的顶点色代证。普通受击和黑化是不同路径，枪不是普通受击闪白的正例。 |
 | `EtgMultiplayerBeholsterCharge.cs`、`EtgMultiplayerBeholsterChargeWire.cs`、`EtgMultiplayerGlitchBeholster.cs`、`EtgMultiplayerGlitchBeholsterRules.cs` | 0xB2 按来源和新旧序号重放充能；单体归还后再借不证明双体共认领。双魔眼的普通建体和变形建体均接入，精确房名匹配不代真实故障宝箱路线。旧观察器两列都来自同一注册表，不能证明原生枪弹全部被捕获。 |
 
+**#1777 飞舱盖**：仅 `Flyer` 以已传输的 X 还原原生 Z；不改 wire。取 `PopHatchCR` 实际赋值，在 `elapsed=.625、duration=1` 时比较主机与绘制副本：期望 `(.375,.375,.375)`，旧版 Z=1；同包池化 pop 的 `(.4,.6,1)` 修前修后均不变。同夹具 222 项修前仅飞片 1 败、修后 0 败；14 个行为变异、12 个接线负控均检出，游戏 API 编译通过。全编 640 源、0 错 48 警，编译和专项 scratch 已清。未实机，不宣称像素/遮挡或双端时序已验；未用 WINDOW。
+
 ### 枪灯、面具枪对白与喷气背包
 
 在 `b86a3a47` 核 `GunLightWire` / `TalkingGunWire` / `PlayerJetpackWire` 各自的产品采集、视觉消费和清理（`EtgMultiplayerGunLight.cs`、`GunLightVisual.cs`、`EtgMultiplayerTalkingGun.cs`、`TalkingGunVisual.cs`、`EtgMultiplayerPlayerJetpack.cs`、`PlayerJetpackVisual.cs`），以及两种枪共用的 `EtgMultiplayerGunEffectAnchor.cs`。枪体 renderer 隐藏不会自行熄灯或终止对白；已显示的同一对白框等待描述符时不重开。背包实际采三个精灵，脱离挂点按世界变换，挂载时按最终身体姿态应用深度；原生停用、换物品和丢弃均走 `DoActiveEffect`。
