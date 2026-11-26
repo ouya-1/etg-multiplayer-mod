@@ -13,14 +13,14 @@
 
 基线`49986576`，已fetch核origin/main；27开放Issue、1014条去重评论已取，相关#9正文/全部17评论已读，3里程碑、0开放PR及最新8提交已核。主仓MasteryHiddenFloor两源/两测试为并行#1705工作，历史未跟踪tools/_review_ildump.ps1保留；本轮独立工作树，不覆盖。父AGENTS不存在，PowerShell7禁profile，CodeGraph先导航、源码/安装IL实核，不改索引。
 
-功能票#1706、父#9，实际PR1708。产品两字段候选`85201c9c`、compat376/plugin0.376.0、wire255，组合`4ec6c88f`保并行PR1707/1710/1715及#1711图鉴修复。继续时读28开放票、3里程碑及PR1708，#1709正文/评论已核。主线实现/集成，Carver隔离测试、Hubble隔离资源入口、Darwin独立静核、Ampere独立执行；不实机、不部署、不发行，未用WINDOW，N/T不适用。[专题](issue1706-goop-reaction-state.md)、[验证](evidence-project-review-20261125/verification.md)保留具体字段与边界。
+功能票#1706、父#9，实际PR1708。最终组合`ac9ca14c`、compat376/plugin0.376.0、wire255，保并行PR1707–1721；相关正文/全部评论已读。继续时读28开放票、3里程碑及PR1708。主线实现/集成，Carver隔离测试、Hubble隔离资源入口、Darwin独立静核、Ampere独立执行；不实机、不部署、不发行，未用WINDOW，N/T不适用。[专题](issue1706-goop-reaction-state.md)、[验证](evidence-project-review-20261125/verification.md)保留具体字段与边界。
 
 ## 已确认缺陷
 
 - totalOnFireTime原生同时控制火、冰传播门槛；旧注释称其仅视觉，与安装IL矛盾。完整读取后wire丢值，轻量cut连读取都没有；恢复默认为0，改变后续传播条件。
 - HasPlayedFireOutro控制退场是否已发射，在重加/恢复过程中被清零。完整/轻量快照、codec、RLE和恢复新增真实状态，避免重播已消费分支，也保原生重加后的false状态。初稿冻结历史疑点已被全IL反证：IsFrozen只写true，历史1且未冻结不可达，因此不新增其wire字段。
-- 新记录26B，累计时间保原float，退场布尔占新增byte；每片40run仍1080B，封装后1154B，2560独立run应仍64片。已有剩余计时量化、随机传播概率和原生执行路径不变。
-- 独立只读三包15定义、4未解析脚本；8可燃阈值0.01–0.20秒，Water可冻阈值0.10秒。阶段timer/history构建640源0错48警，最终Outro源与行为/容量测试待完成，不能以阶段编译代验。
+- 新记录26B，累计时间保原float，退场布尔占新增byte；每片40run仍1080B，封装后1154B，独立验证2560不同run仍64片。已有剩余计时量化、随机传播概率和原生执行路径不变。
+- 独立只读三包15定义、4未解析脚本；原生分支与实际产品链558/0，三负控编译成功且分别7/4/2相关失败；组合640源0错48警。Hello30/0、native-dirty47/0、opcode负控过；S3仍67项2旧失败。#1706仅S1/S2为2/3（本轮+2），R1未验；父#9仍0/2（本轮+0）。
 
 ## 全项目仍需继续
 

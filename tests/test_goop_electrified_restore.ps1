@@ -67,6 +67,9 @@ $result = [ordered]@{
     keepCooldownOnElectricEntry = [bool]$KeepCooldownOnElectricEntry
     compileOnly = [bool]$CompileOnly
     dropSelfIgnitionField = [bool]$DropSelfIgnitionField
+    dropTotalOnFireTime = [bool]$DropTotalOnFireTime
+    dropFireOutro = [bool]$DropFireOutro
+    ignoreReactionRleComparison = [bool]$IgnoreReactionRleComparison
     keepOldPartPayload = [bool]$KeepOldPartPayload
     boundary = 'Actual full/light capture, cell codec, baseline cell conversion/RLE and RestoreBatch execute against storage fixtures. Roslyn extracts the native LateUpdate life-positive gate, fire/frozen reaction branches, fire timer/lifespan progression, fire particle gate and consumed-outro branch; native FreezeCell/IgniteCell and the same-manager AddGoopedPosition update execute. Particle storage and random draws are deterministic fixtures. No Unity/game/Steam execution, damage, full LateUpdate, pixels, network or particle-phase acceptance.'
 }

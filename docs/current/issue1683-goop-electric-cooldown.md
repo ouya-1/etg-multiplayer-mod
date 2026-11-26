@@ -8,7 +8,7 @@
 
 `GoopNativeWrite` 写标志前读实际 native `IsElectrified`：false→true 清冷却；true→true 保留本端冷却；目标非电化时清零。Wire 不传冷却字段，电化剩余时长不冒充冷却。没有跨端粒子相位保证。
 
-执行：
+以下是本票历史执行命令，结果不改写。当前夹具已随#1706增加必需的`-ResourceJson`输入；现役资源生成和复跑命令见[Goop恢复状态](issue1706-goop-reaction-state.md#当前复跑入口)，使用新的独占输出目录。
 
 ```powershell
 pwsh -NoProfile -File tests/test_goop_electrified_restore.ps1 -GameDirectory 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon' -OutputDirectory 'C:/Users/admin/AppData/Local/Temp/etgm-goop-electrified-1683-run1-20261126'
