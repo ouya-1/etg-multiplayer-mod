@@ -407,5 +407,86 @@ namespace EtgMultiplayer
         {
             return sessionActive && fellInPit && tableFlipped && !replayingTableFlip;
         }
+
+        public static bool ShouldSendClientGungeonEggHatchRequest(
+            bool isClient,
+            bool sessionActive,
+            bool replayingTrap,
+            bool isBroken,
+            bool isPickedUp)
+        {
+            return isClient && sessionActive && !replayingTrap && !isBroken && !isPickedUp;
+        }
+
+        public static byte ClassifyClientGungeonEggTrigger(
+            bool isClient,
+            bool sessionActive,
+            bool replayingTrap,
+            bool enabled,
+            bool isBroken,
+            bool isPickedUp,
+            bool pointOnFire,
+            bool isLocalPlayerProjectile,
+            byte hatchAction,
+            byte shootAction)
+        {
+            if (!isClient || !sessionActive || replayingTrap || !enabled || isBroken || isPickedUp)
+            {
+                return 0;
+            }
+            if (pointOnFire)
+            {
+                return hatchAction;
+            }
+            if (isLocalPlayerProjectile)
+            {
+                return shootAction;
+            }
+            return 0;
+        }
+
+        public static int ClassifyHostGungeonEggTrapAction(
+            bool isHost,
+            bool sessionActive,
+            byte direction,
+            byte hatchAction,
+            byte shootAction)
+        {
+            if (!isHost || !sessionActive)
+            {
+                return 0;
+            }
+            if (direction == hatchAction)
+            {
+                return 1;
+            }
+            if (direction == shootAction)
+            {
+                return 2;
+            }
+            return 0;
+        }
+
+        public static bool IsAdditionalSharedBossAchievement(int rawAchievementId, int prefireOnMimicId)
+        {
+            return rawAchievementId == prefireOnMimicId;
+        }
+
+        public static bool ShouldPublishMimicPrefireAchievement(
+            bool isHost,
+            bool sessionActive,
+            bool eligibleBefore,
+            bool transformedAfter)
+        {
+            return isHost && sessionActive && eligibleBefore && transformedAfter;
+        }
+
+        public static bool ShouldPublishPedestalMimicUnlockFlag(
+            bool isHost,
+            bool sessionActive,
+            bool hasFlagAfter)
+        {
+            return isHost && sessionActive && hasFlagAfter;
+        }
     }
 }

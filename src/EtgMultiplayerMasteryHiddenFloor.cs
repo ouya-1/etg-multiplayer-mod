@@ -44,6 +44,14 @@ namespace EtgMultiplayer
             AccessTools.Method(typeof(MirrorController), "Start");
         private static readonly MethodInfo MasteryFlippableCheckPitMethod =
             AccessTools.Method(typeof(FlippableCover), "CheckForPitDeath", new Type[] { typeof(IntVector2) });
+        private static readonly FieldInfo MasteryGungeonEggPickedUpField =
+            AccessTools.Field(typeof(PlayerItem), "m_pickedUp");
+        private static readonly MethodInfo MasteryGungeonEggIsPointOnFireMethod =
+            AccessTools.Method(typeof(GungeonEggItem), "IsPointOnFire", new Type[] { typeof(Vector2) });
+        private static readonly MethodInfo MasteryGungeonEggCreateRewardMethod =
+            AccessTools.Method(typeof(GungeonEggItem), "CreateRewardItem", Type.EmptyTypes);
+        private static readonly MethodInfo MasteryGungeonEggDelayedShardsMethod =
+            AccessTools.Method(typeof(GungeonEggItem), "HandleDelayedShards", Type.EmptyTypes);
 
         private sealed class BossFlawlessRoomState
         {
@@ -85,6 +93,9 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, float> fireplaceExtinguishRequestAt = new Dictionary<int, float>();
         private const byte ChestFuseExtinguishTrapAction = 0xFD;
         private readonly HashSet<int> clientChestFuseTimedOut = new HashSet<int>();
+        private const byte GungeonEggHatchTrapAction = 0xFC;
+        private const byte GungeonEggShootTrapAction = 0xFB;
+        private readonly Dictionary<int, float> gungeonEggRequestAt = new Dictionary<int, float>();
 
         private void InstallMasteryAndHiddenFloorHooks(Harmony harmony)
         {
@@ -329,6 +340,51 @@ namespace EtgMultiplayer
             if (handleTableFlip != null)
             {
                 harmony.Patch(handleTableFlip, postfix: new HarmonyMethod(hooks, "CheckClientTablePitFallPostfix"));
+            }
+            sharedBossFlags.Add(GungeonFlags.ITEMSPECIFIC_HAS_BEEN_PEDESTAL_MIMICKED);
+            if (GungeonEggHatchMethod != null)
+            {
+                HarmonyMethod clientEggHatchPrefix = new HarmonyMethod(hooks, "ClientGungeonEggHatchRequestPrefix");
+                clientEggHatchPrefix.priority = Priority.First;
+                harmony.Patch(GungeonEggHatchMethod, prefix: clientEggHatchPrefix);
+            }
+            MethodInfo gungeonEggTrigger = AccessTools.Method(typeof(GungeonEggItem), "HandleTriggerCollision",
+                new Type[] { typeof(SpeculativeRigidbody), typeof(SpeculativeRigidbody), typeof(CollisionData) });
+            if (gungeonEggTrigger != null)
+            {
+                HarmonyMethod clientEggTriggerPrefix = new HarmonyMethod(hooks, "ClientGungeonEggTriggerRequestPrefix");
+                clientEggTriggerPrefix.priority = Priority.First;
+                harmony.Patch(gungeonEggTrigger, prefix: clientEggTriggerPrefix);
+            }
+            if (applyTrap != null)
+            {
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyGungeonEggTrapPrefix"));
+            }
+            MethodInfo bossFlagPacketValid = AccessTools.Method(hooks, "BossFlagProgressPacketValid",
+                new Type[] { typeof(byte[]) });
+            if (bossFlagPacketValid != null)
+            {
+                harmony.Patch(bossFlagPacketValid, postfix: new HarmonyMethod(hooks, "BossFlagProgressPacketValidPostfix"));
+            }
+            MethodInfo chestOnDamaged = AccessTools.Method(typeof(Chest), "OnDamaged", new Type[] { typeof(float) });
+            if (chestOnDamaged != null)
+            {
+                harmony.Patch(chestOnDamaged,
+                    prefix: new HarmonyMethod(hooks, "HostChestMimicPrefirePrefix"),
+                    postfix: new HarmonyMethod(hooks, "HostChestMimicPrefirePostfix"));
+            }
+            MethodInfo pedestalOnDamaged = AccessTools.Method(typeof(RewardPedestal), "OnDamaged", new Type[] { typeof(float) });
+            if (pedestalOnDamaged != null)
+            {
+                harmony.Patch(pedestalOnDamaged,
+                    prefix: new HarmonyMethod(hooks, "HostPedestalMimicPrefirePrefix"),
+                    postfix: new HarmonyMethod(hooks, "HostPedestalMimicPrefirePostfix"));
+            }
+            MethodInfo pedestalDoMimic = AccessTools.Method(typeof(RewardPedestal), "DoMimicTransformation",
+                new Type[] { typeof(PickupObject) });
+            if (pedestalDoMimic != null)
+            {
+                harmony.Patch(pedestalDoMimic, postfix: new HarmonyMethod(hooks, "HostPedestalMimicFlagPostfix"));
             }
         }
 
@@ -1453,6 +1509,7 @@ namespace EtgMultiplayer
             nextHiddenFloorCacheAt = 0f;
             fireplaceExtinguishRequestAt.Clear();
             clientChestFuseTimedOut.Clear();
+            gungeonEggRequestAt.Clear();
         }
 
         private static void WakeRatTrapdoorBeforeRequestPrefix(EtgMultiplayerPlugin __instance, RatTrapdoorMessage value)
@@ -2525,6 +2582,196 @@ namespace EtgMultiplayer
         private static void CheckClientTablePitFallPostfix(EtgMultiplayerPlugin __instance, byte[] packet)
         {
             TryCheckTablePitFall(__instance, packet);
+        }
+
+        private static bool ClientGungeonEggHatchRequestPrefix(GungeonEggItem __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null) return true;
+            bool broken = GungeonEggBrokenField != null && (bool)GungeonEggBrokenField.GetValue(__instance);
+            bool pickedUp = MasteryGungeonEggPickedUpField != null && (bool)MasteryGungeonEggPickedUpField.GetValue(__instance);
+            if (!MasteryHiddenFloorRules.ShouldSendClientGungeonEggHatchRequest(
+                plugin.IsClient, plugin.sessionStarted, plugin.replayingTrap, broken, pickedUp))
+            {
+                return true;
+            }
+            int key = __instance.GetInstanceID();
+            float lastAt;
+            float now = Time.unscaledTime;
+            if (!plugin.gungeonEggRequestAt.TryGetValue(key, out lastAt) || now - lastAt >= 0.5f)
+            {
+                plugin.gungeonEggRequestAt[key] = now;
+                plugin.SendEnvironmentTrapRequest(__instance, GungeonEggHatchTrapAction);
+            }
+            return true;
+        }
+
+        private static bool ClientGungeonEggTriggerRequestPrefix(GungeonEggItem __instance, SpeculativeRigidbody __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || !plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap)
+            {
+                return true;
+            }
+            bool broken = GungeonEggBrokenField != null && (bool)GungeonEggBrokenField.GetValue(__instance);
+            bool pickedUp = MasteryGungeonEggPickedUpField != null && (bool)MasteryGungeonEggPickedUpField.GetValue(__instance);
+            bool pointOnFire = false;
+            if (__0 != null && MasteryGungeonEggIsPointOnFireMethod != null)
+            {
+                object fireResult = MasteryGungeonEggIsPointOnFireMethod.Invoke(__instance, new object[] { __0.UnitCenter });
+                pointOnFire = fireResult is bool && (bool)fireResult;
+            }
+            Projectile proj = __0 != null ? __0.projectile : null;
+            PlayerController owner = proj != null ? proj.Owner as PlayerController : null;
+            bool isLocalPlayerProjectile = proj != null && !plugin.remoteProjectileIds.ContainsKey(proj)
+                && owner != null && !IsNetworkGhost(owner);
+            byte action = MasteryHiddenFloorRules.ClassifyClientGungeonEggTrigger(
+                plugin.IsClient, plugin.sessionStarted, plugin.replayingTrap,
+                __instance.enabled, broken, pickedUp, pointOnFire, isLocalPlayerProjectile,
+                GungeonEggHatchTrapAction, GungeonEggShootTrapAction);
+            if (action == 0) return true;
+            int key = __instance.GetInstanceID();
+            float lastAt;
+            float now = Time.unscaledTime;
+            if (!plugin.gungeonEggRequestAt.TryGetValue(key, out lastAt) || now - lastAt >= 0.5f)
+            {
+                plugin.gungeonEggRequestAt[key] = now;
+                plugin.SendEnvironmentTrapRequest(__instance, action);
+            }
+            return true;
+        }
+
+        private static bool ApplyGungeonEggTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            int action = __instance != null
+                ? MasteryHiddenFloorRules.ClassifyHostGungeonEggTrapAction(
+                    !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                    direction, GungeonEggHatchTrapAction, GungeonEggShootTrapAction)
+                : 0;
+            if (action == 0) return true;
+            GungeonEggItem egg = FindGungeonEgg(id, position);
+            if (egg == null)
+            {
+                __instance.ReplyEnvironmentTerminalState(id, txn, source);
+                return false;
+            }
+            Peer remote;
+            if (__instance.IsCoopDown(slot)
+                || !__instance.remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos
+                || ((Vector2)remote.netPos - (Vector2)egg.transform.position).sqrMagnitude > 1600f)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm != null && gm.Dungeon != null && gm.Dungeon.data != null)
+            {
+                __instance.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(egg, gm.Dungeon), egg.transform);
+            }
+            bool broken = GungeonEggBrokenField != null && (bool)GungeonEggBrokenField.GetValue(egg);
+            bool pickedUp = MasteryGungeonEggPickedUpField != null && (bool)MasteryGungeonEggPickedUpField.GetValue(egg);
+            if (!broken && !pickedUp && egg.enabled)
+            {
+                egg.CanBeSold = false;
+                egg.IsBeingSold = true;
+                if (action == 1)
+                {
+                    if (GungeonEggHatchMethod != null) GungeonEggHatchMethod.Invoke(egg, null);
+                }
+                else if (action == 2)
+                {
+                    if (GungeonEggBrokenField != null) GungeonEggBrokenField.SetValue(egg, true);
+                    if (MasteryGungeonEggPickedUpField != null) MasteryGungeonEggPickedUpField.SetValue(egg, true);
+                    if (egg.m_numberElapsedFloors > 0)
+                    {
+                        if (MasteryGungeonEggCreateRewardMethod != null)
+                        {
+                            MasteryGungeonEggCreateRewardMethod.Invoke(egg, null);
+                        }
+                    }
+                    else
+                    {
+                        AIActor prefab = EnemyDatabase.GetOrLoadByGuid(egg.GudetamaGuid);
+                        if (prefab != null)
+                        {
+                            AIActor spawned = AIActor.Spawn(prefab, egg.transform.position.XY().ToIntVector2(),
+                                egg.transform.position.GetAbsoluteRoom());
+                            if (spawned != null)
+                            {
+                                if (spawned.healthHaver != null) spawned.healthHaver.TriggerInvulnerabilityPeriod(0.5f);
+                                spawned.PreventAutoKillOnBossDeath = true;
+                            }
+                        }
+                    }
+                    if (egg.spriteAnimator != null) egg.spriteAnimator.PlayAndDestroyObject("gungeon_egg_hatch");
+                    if (MasteryGungeonEggDelayedShardsMethod != null)
+                    {
+                        System.Collections.IEnumerator shards = MasteryGungeonEggDelayedShardsMethod.Invoke(egg, null)
+                            as System.Collections.IEnumerator;
+                        if (shards != null) egg.StartCoroutine(shards);
+                    }
+                }
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static void BossFlagProgressPacketValidPostfix(byte[] data, ref bool __result)
+        {
+            if (__result || data == null || data.Length != 20) return;
+            if (data[4] != MsgBossFlagProgress || data[5] != 1 || data[6] != 0 || data[7] != ProtocolRevision) return;
+            if (BitConverter.ToUInt32(data, 8) == 0u || BitConverter.ToUInt32(data, 12) == 0u) return;
+            if (MasteryHiddenFloorRules.IsAdditionalSharedBossAchievement(
+                BitConverter.ToInt32(data, 16), (int)Achievement.PREFIRE_ON_MIMIC))
+            {
+                __result = true;
+            }
+        }
+
+        private static void HostChestMimicPrefirePrefix(Chest __instance, out bool __state)
+        {
+            __state = __instance != null && __instance.IsMimic && !__instance.IsMirrorChest
+                && !__instance.pickedUp && !IsNpcPersonalReward(__instance);
+        }
+
+        private static void HostChestMimicPrefirePostfix(Chest __instance, bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && MasteryHiddenFloorRules.ShouldPublishMimicPrefireAchievement(
+                !plugin.IsClient && plugin.hosting, plugin.sessionStarted,
+                __state, __instance != null && __instance.pickedUp))
+            {
+                plugin.PublishBossFlagProgress((int)Achievement.PREFIRE_ON_MIMIC, 1);
+            }
+        }
+
+        private static void HostPedestalMimicPrefirePrefix(RewardPedestal __instance, out bool __state)
+        {
+            __state = __instance != null && __instance.IsMimic && !__instance.pickedUp;
+        }
+
+        private static void HostPedestalMimicPrefirePostfix(RewardPedestal __instance, bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && MasteryHiddenFloorRules.ShouldPublishMimicPrefireAchievement(
+                !plugin.IsClient && plugin.hosting, plugin.sessionStarted,
+                __state, __instance != null && __instance.pickedUp))
+            {
+                plugin.PublishBossFlagProgress((int)Achievement.PREFIRE_ON_MIMIC, 1);
+            }
+        }
+
+        private static void HostPedestalMimicFlagPostfix()
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && MasteryHiddenFloorRules.ShouldPublishPedestalMimicUnlockFlag(
+                !plugin.IsClient && plugin.hosting, plugin.sessionStarted,
+                GameStatsManager.HasInstance && GameStatsManager.Instance.GetFlag(
+                    GungeonFlags.ITEMSPECIFIC_HAS_BEEN_PEDESTAL_MIMICKED)))
+            {
+                plugin.PublishBossFlagProgress((int)GungeonFlags.ITEMSPECIFIC_HAS_BEEN_PEDESTAL_MIMICKED, 0);
+            }
         }
     }
 }

@@ -146,7 +146,20 @@ foreach ($needle in @(
     'TablePitFallPrefix',
     'CheckHostTablePitFallPostfix',
     'CheckClientTablePitFallPostfix',
-    'CheckForPitDeath'
+    'CheckForPitDeath',
+    'GungeonEggHatchTrapAction',
+    'GungeonEggShootTrapAction',
+    'ClientGungeonEggHatchRequestPrefix',
+    'ClientGungeonEggTriggerRequestPrefix',
+    'ApplyGungeonEggTrapPrefix',
+    'BossFlagProgressPacketValidPostfix',
+    'HostChestMimicPrefirePrefix',
+    'HostChestMimicPrefirePostfix',
+    'HostPedestalMimicPrefirePrefix',
+    'HostPedestalMimicPrefirePostfix',
+    'HostPedestalMimicFlagPostfix',
+    'ITEMSPECIFIC_HAS_BEEN_PEDESTAL_MIMICKED',
+    'PREFIRE_ON_MIMIC'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"
