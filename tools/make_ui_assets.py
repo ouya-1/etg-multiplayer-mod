@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-# 从 assets/ui-src.png（玩家提供的 UI 素材图）裁剪联机 UI 部件，抠掉背景后
-# 写成 base64 内嵌进 src/EtgMultiplayerUiSkin.cs（替换 @@NAME@@ 占位符）。
-# 需要 Pillow：python tools/make_ui_assets.py
-#
-# 素材坐标都在 1536x1024 的 ui-src.png 上标定过：
-#   标题横幅 (20,54)-(540,188)：擦掉烤在图里的文字，右端用左端镜像（原设计对称骷髅挂饰）
-#   四格空位带 (24,245)-(614,478)：P1-P4 标签、格内“等待玩家加入...”占位文字全部保留
+"""从 assets/ui-src.png 更新四格槽位预览和 UiSkin 的 SlotsStripB64。
+
+用法：python tools/make_ui_assets.py（需要 Pillow）。现役横幅单独由
+make_banner2_assets.py 从另一张源图生成，本工具不重写横幅。
+"""
 import base64
+import io
 import os
+import re
 from collections import deque
 
 from PIL import Image
@@ -16,9 +16,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, 'assets', 'ui-src.png')
 UI = os.path.join(ROOT, 'assets', 'ui')
 SKIN = os.path.join(ROOT, 'src', 'EtgMultiplayerUiSkin.cs')
-
-FLOOR = (19, 22, 36)  # 横幅底板色（擦字后回填，保持内部纹理一致）
-
 
 def flood_keyout(img, lum_barrier=150, sat_barrier=12):
     """从边缘泛洪：中性灰/黑的连通背景变透明，框体（有色）是障碍。
@@ -59,67 +56,32 @@ def flood_keyout(img, lum_barrier=150, sat_barrier=12):
     return out
 
 
-def make_banner(im):
-    b = im.crop((20, 54, 540, 188))
-    p = b.load()
-    # 擦掉烤在图里的“等待玩家加入 / 当前人数 1/4”两行字，运行时叠动态文字
-    for y in range(14, 116):
-        for x in range(100, 340):
-            p[x, y] = FLOOR
-    # 清空右端（原右框缘+右骷髅残迹），贴左端镜像得到对称的右骷髅
-    for y in range(b.height):
-        for x in range(340, b.width):
-            p[x, y] = (0, 0, 0)
-    b = flood_keyout(b)
-    left = b.crop((0, 0, 130, b.height))
-    b.alpha_composite(left.transpose(Image.FLIP_LEFT_RIGHT), (b.width - 130, 0))
-    bb = b.getbbox()
-    return b.crop(bb)
-
-
 def make_slots(im):
     s = flood_keyout(im.crop((24, 245, 614, 478)))
     bb = s.getbbox()
     return s.crop(bb)
 
 
-def cpp_blob(data, width=80):
-    # 生成 C# 多行字符串字面量的“中间部分”：替换进 "@@NAME@@" 后得到
-    #   "line0" +
-    #   "line1" ...
-    # 每段之间补引号与续行符，首尾的引号由源码里的占位符引号提供。
-    lines = [data[i:i + width] for i in range(0, len(data), width)]
-    return '" +\n            "'.join(lines)
-
-
 def main():
-    os.makedirs(UI, exist_ok=True)
-    im = Image.open(SRC).convert('RGB')
-    banner = make_banner(im)
-    slots = make_slots(im)
-    banner.save(os.path.join(UI, 'banner-full.png'))
-    banner.crop((0, 0, 130, banner.height)).save(os.path.join(UI, 'banner-left.png'))
-    banner.crop((130, 0, banner.width - 130, banner.height)).save(os.path.join(UI, 'banner-mid.png'))
-    banner.crop((banner.width - 130, 0, banner.width, banner.height)).save(os.path.join(UI, 'banner-right.png'))
-    slots.save(os.path.join(UI, 'slots-strip.png'))
-
-    blobs = {}
-    for name in ('banner-left', 'banner-mid', 'banner-right', 'slots-strip'):
-        with open(os.path.join(UI, name + '.png'), 'rb') as fh:
-            blobs[name] = base64.b64encode(fh.read()).decode()
-
-    with open(SKIN, 'r', encoding='utf-8-sig') as fh:
+    with Image.open(SRC) as source:
+        slots = make_slots(source.convert('RGB'))
+    png = io.BytesIO()
+    slots.save(png, format='PNG')
+    data = base64.b64encode(png.getvalue()).decode('ascii')
+    with open(SKIN, encoding='utf-8-sig', newline='') as fh:
         code = fh.read()
-    for name, blob in blobs.items():
-        token = '@@%s@@' % name.upper().replace('-', '_')
-        if token not in code:
-            raise SystemExit('placeholder missing in UiSkin.cs: ' + token)
-        code = code.replace(token, cpp_blob(blob))
-    with open(SKIN, 'w', encoding='utf-8') as fh:
+    newline = '\r\n' if '\r\n' in code else '\n'
+    lines = ['"' + data[i:i + 80] + '"' for i in range(0, len(data), 80)]
+    declaration = 'private const string SlotsStripB64 = ' + (' +' + newline + '            ').join(lines) + ';'
+    code, count = re.subn(r'private const string SlotsStripB64\s*=[^;]*;', declaration, code)
+    if count != 1:
+        raise SystemExit('expected one SlotsStripB64 declaration in UiSkin.cs')
+    os.makedirs(UI, exist_ok=True)
+    with open(os.path.join(UI, 'slots-strip.png'), 'wb') as fh:
+        fh.write(png.getvalue())
+    with open(SKIN, 'w', encoding='utf-8-sig', newline='') as fh:
         fh.write(code)
-    print('ui assets embedded:',
-          {k: len(v) for k, v in blobs.items()},
-          'banner', banner.size, 'slots', slots.size)
+    print('slots-strip embedded:', slots.size)
 
 
 if __name__ == '__main__':
