@@ -44,8 +44,7 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(sequence), 0, data, 8, 4);
             Array.Copy(BitConverter.GetBytes(roomX), 0, data, 12, 4);
             Array.Copy(BitConverter.GetBytes(roomY), 0, data, 16, 4);
-            for (int i = 0; i < values.Length; i++)
-                Array.Copy(BitConverter.GetBytes(values[i]), 0, data, 20 + i * 4, 4);
+            Buffer.BlockCopy(values, 0, data, 20, values.Length * sizeof(float));
             return Valid(data, revision) ? data : null;
         }
     }
