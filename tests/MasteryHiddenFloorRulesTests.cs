@@ -1063,6 +1063,21 @@ public static class MasteryHiddenFloorRulesTests
             && !MasteryHiddenFloorRules.IsClientShootableProjectileHitTrapRequest(true, true, 0xBE, 0xBE, 0, 1)
             && !MasteryHiddenFloorRules.IsClientShootableProjectileHitTrapRequest(true, true, 0xBE, 0xBE, 42, 5));
 
+        Check("r24_client_projectile_targeting_gates",
+            MasteryHiddenFloorRules.ShouldScopeClientProjectileRoomTargets(true, true, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientProjectileRoomTargets(true, true, false)
+            && !MasteryHiddenFloorRules.ShouldScopeClientProjectileRoomTargets(false, true, true)
+            && MasteryHiddenFloorRules.ShouldScopeClientBeamRoomTargets(true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientBeamRoomTargets(true, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldScopeClientBeamRoomTargets(true, true, false, true)
+            && MasteryHiddenFloorRules.ShouldCaptureClientSharkExplosion(true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldCaptureClientSharkExplosion(true, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldCaptureClientSharkExplosion(true, true, false, true)
+            && MasteryHiddenFloorRules.ShouldOverrideClientProjectileImpactSeek(true, true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldOverrideClientProjectileImpactSeek(true, true, false, true, true)
+            && !MasteryHiddenFloorRules.ShouldOverrideClientProjectileImpactSeek(true, true, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldOverrideClientProjectileImpactSeek(true, true, true, true, false));
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

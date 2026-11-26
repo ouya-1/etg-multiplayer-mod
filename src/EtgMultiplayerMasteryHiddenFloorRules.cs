@@ -3004,5 +3004,45 @@ namespace EtgMultiplayer
                 && damageSteps >= 1
                 && damageSteps <= 4;
         }
+
+        public static bool ShouldScopeClientProjectileRoomTargets(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner)
+        {
+            return isClient && sessionActive && isLocalOwner;
+        }
+
+        public static bool ShouldScopeClientBeamRoomTargets(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool hitsEnemies)
+        {
+            return isClient && sessionActive && isLocalOwner && hitsEnemies;
+        }
+
+        public static bool ShouldCaptureClientSharkExplosion(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool hasExplosiveSharksSynergy)
+        {
+            return isClient && sessionActive && isLocalOwner && hasExplosiveSharksSynergy;
+        }
+
+        public static bool ShouldOverrideClientProjectileImpactSeek(
+            bool isClient,
+            bool sessionActive,
+            bool applyRandomBounce,
+            bool isLocalOwner,
+            bool hasNullParentRoom)
+        {
+            return isClient
+                && sessionActive
+                && applyRandomBounce
+                && isLocalOwner
+                && hasNullParentRoom;
+        }
     }
 }
