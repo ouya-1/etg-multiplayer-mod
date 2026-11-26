@@ -611,7 +611,7 @@ try {
     }
     if ($Suite -eq 'Blank') {
         $remove += @($boundaryRoot.DescendantNodes() | Where-Object {
-            ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'KnockbackDoer') -or
+            ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -in @('KnockbackDoer','DungeonData')) -or
             ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.StructDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'PeerHandle') -or
             ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EnvironmentAttributionSlot')
         })
@@ -666,9 +666,7 @@ try {
         $boundary = Mutate $boundary 'new DamageCall { damage = damage, source = sourceName, category = damageCategory }' 'new DamageCall { damage = damage, source = sourceName, category = damageCategory, ignoreFrames = ignoreInvulnerabilityFrames, ignoreCaps = ignoreDamageCaps }'
         $boundary = Mutate $boundary 'private void LogBoth(string text) { }' 'private void LogBoth(string text) { blankLogs.Add(text); }'
         $boundary = Mutate $boundary 'public IntVector2 ToIntVector2(VectorConversions conversion) { return new IntVector2(); }' ''
-        $boundary = Mutate $boundary 'public struct IntVector2 { }' 'public partial struct IntVector2 { }'
         $boundary = Mutate $boundary 'public enum VectorConversions { Floor }' ''
-        $boundary = $boundary.Replace('return new Vector2(2, 3);', 'return specRigidbody == null ? Vector2.zero : specRigidbody.UnitCenter;')
         $boundary = $boundary.Replace('public static float value { get { draws++; return sample; } }', 'public static float value { get { draws++; return samples.Count > 0 ? samples.Dequeue() : sample; } }')
         $boundary = $boundary.Replace('actor.healthHaver.currentHealth = health;', 'actor.healthHaver.currentHealth = health; actor.healthHaver.healthHaver = actor.healthHaver;')
         $boundary = $boundary.Replace('actor.specRigidbody.PixelColliders.Add(new PixelCollider());', 'actor.specRigidbody.PixelColliders.Add(new PixelCollider()); actor.healthHaver.specRigidbody = actor.specRigidbody;')
