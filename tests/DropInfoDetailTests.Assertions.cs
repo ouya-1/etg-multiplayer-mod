@@ -152,10 +152,29 @@
         Check(row.description.Contains("摘要 等离子球") && row.description.Contains("图鉴 舰对舰作战。完整图鉴"),
             "short summary and native full entry are retained");
 
-        PlayerItem rechargeable = new PlayerItem { roomCooldown = 2, timeCooldown = 5f, damageCooldown = 300f };
+        PlayerItem rechargeable = new PlayerItem { consumable = false, roomCooldown = 2, timeCooldown = 5f, damageCooldown = 300f };
         DropInfoRow rechargeableRow = BuildDropInfoRow(new PickupHighlightCandidate { pickup = rechargeable }, 310f, 1f);
-        Check(rechargeableRow.stats.EndsWith("房间冷却 2 | 时间冷却 5s | 所需伤害 300"),
+        Check(rechargeableRow.stats.EndsWith("\n房间冷却 2 | 时间冷却 5s | 所需伤害 300"),
             "damage recharge uses dealt-damage units while timed cooldown keeps seconds");
+
+        PlayerItem[] activeItems = {
+            new PlayerItem { consumable = false, numberOfUses = 500, damageCooldown = 300f }, // Knife Shield, 65
+            new PlayerItem { consumable = false, numberOfUses = 0, damageCooldown = 750f },   // Black Hole, 155
+            new PlayerItem { consumable = false, numberOfUses = 1, timeCooldown = 1.5f },     // Eitr Shield, 447
+            new PlayerItem { consumable = false, numberOfUses = 1 },                          // Jetpack, 106
+            new PlayerItem { numberOfUses = 1 },                                              // Medkit, 63
+            new PlayerItem { numberOfUses = 3, timeCooldown = 1f },                           // Iron Coin, 272
+            new PlayerItem { consumable = false, UsesNumberOfUsesBeforeCooldown = true,
+                numberOfUses = 3, damageCooldown = 150f }                                     // Folding Table, 644
+        };
+        string[] activeLines = { "\n所需伤害 300", "\n所需伤害 750", "\n时间冷却 1.5s", "",
+            "\n使用次数 1", "\n使用次数 3 | 时间冷却 1s", "\n使用次数 3 | 所需伤害 150" };
+        for (int i = 0; i < activeItems.Length; i++)
+        {
+            activeItems[i].roomCooldown = 0; // Serialized value for all seven, not the class default of one room.
+            DropInfoRow card = BuildDropInfoRow(new PickupHighlightCandidate { pickup = activeItems[i] }, 310f, 1f);
+            Check(card.stats == "买价 65 | 售价 7" + activeLines[i], "active item counter and cooldown row " + i);
+        }
 
         // 协同来自原生 AdvancedSynergyDatabase：名称走 GetSynergyString，搭配物分开必需/可选，
         // 是否激活同时看 ActiveExtraSynergies 与原生 SynergyIsActive（手持判定）。

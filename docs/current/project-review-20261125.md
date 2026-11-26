@@ -247,6 +247,10 @@
 
 通读灯光协程包装器、主机观察与收包、wire/stream、显示及放权四份产品文件，对照原版 `RoomHandler` 的正反向和机甲入场零时长调用。只改采样编码，不停发终态，不移除其他房间的观察。实际托管编码五轮各 8,192 次，每次分配从 464 降至 208 B；八个字段的语义检查和漏写末槽负控、相邻灯光夹具及全编结果见[专题](weaknet-lighting-reuse-20261113.md)。这不是线路字节减少或实机卡顿归因。
 
+### #1862：图鉴不显示主动道具未使用的次数字段
+
+沿图鉴建行核到 `PlayerItem.Use`、装备 HUD 的计数显示和实际道具库。普通可重复使用道具的 `numberOfUses` 可能是 0、1、5 或 500，并不表示剩余次数。只修图鉴，不改道具行为；保留消耗品和冷却前多次道具的计数。见[图鉴专题](drop-info-details-20261114.md)。
+
 ## 全项目仍需继续
 
 `ed0d22f6` 有 7,773 个 tracked 路径（tests 3,329；其余目录数量同下列 `b25b3e12` 基线）。本轮完整阅读两份运动分析器 `tests/analyze_motion_backsteps.py`、`tests/analyze_projectile_motion.ps1`、记录器 `tests/RealPlayProjectileMotion.cs`、轻重档汇总及其离线门；前者测远端身体而非玩家弹。另读完整的 `src/EtgMultiplayerWolfHits.cs` 与 `src/EtgMultiplayerPlayerOrbitalDamage.cs`：Wolf 仅效果的真实包有 action，排队端不因直伤为 0 调用伤害；蓝色轨道石的真实回调转发原生 `DamageToEnemiesOnShot`，原版默认 10，不能仅凭零值分支就推断常规游戏出错。这是源路径核验，不算实机或全域覆盖。
