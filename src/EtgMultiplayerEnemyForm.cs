@@ -16,6 +16,7 @@ namespace EtgMultiplayer
     //     客机贴的是这些形态在原生链里**唯一可安全重现的表现后果**：
     //       - `FlagHidden`     → `AIActor.IsGone`（原生动画事件 `collider_off` 做的事）
     //       - `FlagNoCollision`→ `specRigidbody.CollideWithOthers`（同一事件对）
+    //       - Shelleton → 整身与头骨 EnemyHitBox 各自的 Enabled，不由再生状态推算。
     //     其余（goop 半径、材质、形态专属影子动画）由根 0x10 的 clip 与 0xD2 的子动画器各自负责，
     //     本通道只保证「两端读到的是同一个状态值」，不声称客机跑了原生形态机。
     //   * 未知 adapter / 越界 state 一律忽略并计数，绝不猜一种形态来贴。
@@ -147,6 +148,11 @@ namespace EtgMultiplayer
             {
                 adapter = EnemyFormWire.AdapterShelleton;
                 state = (byte)IntOf(ShelletonState, shelleton, 0);
+                // Both regen paths use SkullRegeneration, but the pit path also disables the skull.
+                var boxes = actor.specRigidbody.PixelColliders;
+                flags |= EnemyFormWire.FlagShelletonHitboxes;
+                if (boxes[1].Enabled) flags |= EnemyFormWire.FlagShelletonBody;
+                if (boxes[2].Enabled) flags |= EnemyFormWire.FlagShelletonSkull;
                 return true;
             }
             GripMasterController grip = go.GetComponent<GripMasterController>();
@@ -420,7 +426,13 @@ namespace EtgMultiplayer
                     if (actor.specRigidbody != null && actor.specRigidbody.CollideWithOthers != collides)
                         actor.specRigidbody.CollideWithOthers = collides;
                     ApplyKeybulletFade(actor, record.adapter, record.state);
-                    if (record.adapter == EnemyFormWire.AdapterWizardSpin)
+                    if (record.adapter == EnemyFormWire.AdapterShelleton && (record.flags & EnemyFormWire.FlagShelletonHitboxes) != 0)
+                    {
+                        var boxes = actor.specRigidbody.PixelColliders;
+                        boxes[1].Enabled = (record.flags & EnemyFormWire.FlagShelletonBody) != 0;
+                        boxes[2].Enabled = (record.flags & EnemyFormWire.FlagShelletonSkull) != 0;
+                    }
+                    else if (record.adapter == EnemyFormWire.AdapterWizardSpin)
                     {
                         enemy.wizardSpinPhase = record.state;
                         enemy.wizardSpinCharmed = (record.flags & EnemyFormWire.FlagWizardCharmed) != 0;

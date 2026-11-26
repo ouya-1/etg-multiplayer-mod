@@ -41,7 +41,7 @@ public class tk2dBaseSprite {
     public void UpdateZDepth() { }
 }
 public sealed class GameActorEffect { public bool PlaysVFXOnActor; }
-public sealed class PixelCollider { public Vector2 UnitBottomCenter, UnitTopCenter; }
+public sealed class PixelCollider { public Vector2 UnitBottomCenter, UnitTopCenter; public bool Enabled; }
 public sealed class Material {
     public bool HasProperty(string property) { return true; }
     public float GetFloat(string property) { return 0f; }
@@ -55,7 +55,11 @@ public sealed class GameObject {
     public object Component;
     public T GetComponent<T>() where T : class { return Component as T; }
 }
-public sealed class SpecRigidbody { public bool CollideWithOthers = true; public PixelCollider HitboxPixelCollider; }
+public sealed class SpecRigidbody {
+    public bool CollideWithOthers = true;
+    public PixelCollider HitboxPixelCollider;
+    public List<PixelCollider> PixelColliders = new List<PixelCollider>();
+}
 public sealed class DisplacedImageController { private AIActor m_host; public float Fade; }
 public sealed class AIActor {
     private static int nextInstanceId;
