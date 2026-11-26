@@ -227,6 +227,17 @@ namespace EtgMultiplayer
             public int preHitHealth;
         }
 
+        private sealed class ClientExplosionCaptureState
+        {
+            public bool active;
+            public PlayerExplosionSource previous;
+        }
+
+        [ThreadStatic] private static int clientProjectileRoomTargetsDepth;
+        private readonly List<AIActor> clientProjectileRoomTargetsScratch = new List<AIActor>();
+        private static readonly Dictionary<Type, FieldInfo> iteratorProjectileOwnerFields =
+            new Dictionary<Type, FieldInfo>();
+
         [ThreadStatic] private static int clientBeamTransmogItemId;
         private static GameActorCharmEffect cachedStandardCharmEffect;
         private static GameActorSpeedEffect cachedStandardSlowEffect;
@@ -1482,6 +1493,129 @@ namespace EtgMultiplayer
             if (applyTrap != null)
             {
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyClientShootableProjectileHitTrapPrefix"));
+            }
+            MethodInfo roomGetActiveEnemies = AccessTools.Method(
+                typeof(RoomHandler),
+                "GetActiveEnemies",
+                new Type[] { typeof(RoomHandler.ActiveEnemyType) });
+            if (roomGetActiveEnemies != null)
+            {
+                harmony.Patch(roomGetActiveEnemies,
+                    prefix: new HarmonyMethod(hooks, "ClientScopedGetActiveEnemiesPrefix"));
+            }
+            MethodInfo roomGetActiveEnemiesOut = AccessTools.Method(
+                typeof(RoomHandler),
+                "GetActiveEnemies",
+                new Type[] { typeof(RoomHandler.ActiveEnemyType), typeof(List<AIActor>).MakeByRefType() });
+            if (roomGetActiveEnemiesOut != null)
+            {
+                harmony.Patch(roomGetActiveEnemiesOut,
+                    prefix: new HarmonyMethod(hooks, "ClientScopedGetActiveEnemiesOutPrefix"));
+            }
+            Type[] findTargetIterTypes = new Type[]
+            {
+                typeof(BeeProjectile),
+                typeof(SharkProjectile),
+                typeof(TigerProjectile)
+            };
+            for (int i = 0; i < findTargetIterTypes.Length; i++)
+            {
+                MethodInfo findTarget = AccessTools.Method(findTargetIterTypes[i], "FindTarget", Type.EmptyTypes);
+                if (findTarget != null)
+                {
+                    MethodInfo moveNext = AccessTools.EnumeratorMoveNext(findTarget);
+                    if (moveNext != null)
+                    {
+                        harmony.Patch(moveNext,
+                            prefix: new HarmonyMethod(hooks, "ClientProjectileIteratorTargetsPrefix"),
+                            finalizer: new HarmonyMethod(hooks, "ClientProjectileTargetsScopeFinalizer"));
+                    }
+                }
+            }
+            MethodInfo robotechMove = AccessTools.DeclaredMethod(typeof(RobotechProjectile), "Move", Type.EmptyTypes);
+            if (robotechMove != null)
+            {
+                harmony.Patch(robotechMove,
+                    prefix: new HarmonyMethod(hooks, "ClientProjectileTargetsPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientProjectileTargetsScopeFinalizer"));
+            }
+            MethodInfo homingProjMove = AccessTools.DeclaredMethod(typeof(HomingProjectile), "Move", Type.EmptyTypes);
+            if (homingProjMove != null)
+            {
+                harmony.Patch(homingProjMove,
+                    prefix: new HarmonyMethod(hooks, "ClientProjectileTargetsPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientProjectileTargetsScopeFinalizer"));
+            }
+            MethodInfo boomerangGather = AccessTools.Method(
+                typeof(BoomerangProjectile), "GatherTargetEnemies", Type.EmptyTypes);
+            if (boomerangGather != null)
+            {
+                harmony.Patch(boomerangGather,
+                    prefix: new HarmonyMethod(hooks, "ClientProjectileTargetsPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientProjectileTargetsScopeFinalizer"));
+            }
+            MethodInfo bounceAdjustVector = AccessTools.Method(
+                typeof(BounceProjModifier),
+                "AdjustBounceVector",
+                new Type[] { typeof(Projectile), typeof(Vector2), typeof(SpeculativeRigidbody) });
+            if (bounceAdjustVector != null)
+            {
+                harmony.Patch(bounceAdjustVector,
+                    prefix: new HarmonyMethod(hooks, "ClientBounceTrackTargetsPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientProjectileTargetsScopeFinalizer"));
+            }
+            MethodInfo basicBeamHandleFrame = AccessTools.Method(
+                typeof(BasicBeamController),
+                "HandleBeamFrame",
+                new Type[]
+                {
+                    typeof(Vector2), typeof(Vector2), typeof(bool), typeof(bool), typeof(bool),
+                    typeof(PixelCollider).MakeByRefType(), typeof(SpeculativeRigidbody[])
+                });
+            if (basicBeamHandleFrame != null)
+            {
+                harmony.Patch(basicBeamHandleFrame,
+                    prefix: new HarmonyMethod(hooks, "ClientBasicBeamHomingTargetsPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientProjectileTargetsScopeFinalizer"));
+            }
+            MethodInfo raidenBeamFrame = AccessTools.Method(
+                typeof(RaidenBeamController),
+                "HandleBeamFrame",
+                new Type[] { typeof(Vector2), typeof(Vector2), typeof(bool) });
+            if (raidenBeamFrame != null)
+            {
+                harmony.Patch(raidenBeamFrame,
+                    prefix: new HarmonyMethod(hooks, "ClientAutoLockBeamTargetsPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientProjectileTargetsScopeFinalizer"));
+            }
+            MethodInfo reverseBeamFrame = AccessTools.Method(
+                typeof(ReverseBeamController),
+                "HandleBeamFrame",
+                new Type[] { typeof(Vector2), typeof(Vector2), typeof(bool) });
+            if (reverseBeamFrame != null)
+            {
+                harmony.Patch(reverseBeamFrame,
+                    prefix: new HarmonyMethod(hooks, "ClientAutoLockBeamTargetsPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientProjectileTargetsScopeFinalizer"));
+            }
+            MethodInfo sharkHandleHit = AccessTools.Method(
+                typeof(SharkProjectile),
+                "HandleHitEnemy",
+                new Type[] { typeof(Projectile), typeof(SpeculativeRigidbody), typeof(bool) });
+            if (sharkHandleHit != null)
+            {
+                harmony.Patch(sharkHandleHit,
+                    prefix: new HarmonyMethod(hooks, "ClientSharkExplosiveCapturePrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientSharkExplosiveCaptureFinalizer"));
+            }
+            MethodInfo angryBulletsHit = AccessTools.Method(
+                typeof(ModifyProjectileOnEnemyImpact),
+                "HandleProjectileHitEnemy",
+                new Type[] { typeof(Projectile), typeof(SpeculativeRigidbody), typeof(bool) });
+            if (angryBulletsHit != null)
+            {
+                harmony.Patch(angryBulletsHit,
+                    prefix: new HarmonyMethod(hooks, "ClientAngryBulletsImpactPrefix"));
             }
         }
 
@@ -11333,6 +11467,249 @@ namespace EtgMultiplayer
                 return false;
             }
             __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+            return false;
+        }
+
+        private static bool ClientScopedGetActiveEnemiesPrefix(RoomHandler __instance, ref List<AIActor> __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (clientProjectileRoomTargetsDepth > 0
+                && plugin != null
+                && plugin.IsClient
+                && plugin.sessionStarted
+                && __instance != null)
+            {
+                __result = plugin.PlayerReplicaRoomTargets(__instance, plugin.clientProjectileRoomTargetsScratch);
+                return false;
+            }
+            return true;
+        }
+
+        private static bool ClientScopedGetActiveEnemiesOutPrefix(RoomHandler __instance, ref List<AIActor> __1)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (clientProjectileRoomTargetsDepth > 0
+                && plugin != null
+                && plugin.IsClient
+                && plugin.sessionStarted
+                && __instance != null)
+            {
+                if (__1 == null) __1 = new List<AIActor>();
+                plugin.PlayerReplicaRoomTargets(__instance, __1);
+                return false;
+            }
+            return true;
+        }
+
+        private static void ClientProjectileTargetsScopeFinalizer(bool __state)
+        {
+            if (__state && clientProjectileRoomTargetsDepth > 0)
+            {
+                clientProjectileRoomTargetsDepth--;
+            }
+        }
+
+        private static Projectile ResolveIteratorProjectileOwner(object iterator)
+        {
+            if (iterator == null) return null;
+            Type iterType = iterator.GetType();
+            FieldInfo cached;
+            if (!iteratorProjectileOwnerFields.TryGetValue(iterType, out cached))
+            {
+                FieldInfo[] fields = iterType.GetFields(
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                for (int i = 0; i < fields.Length; i++)
+                {
+                    if (typeof(Projectile).IsAssignableFrom(fields[i].FieldType))
+                    {
+                        cached = fields[i];
+                        break;
+                    }
+                }
+                iteratorProjectileOwnerFields[iterType] = cached;
+            }
+            return cached != null ? cached.GetValue(iterator) as Projectile : null;
+        }
+
+        private static void ClientProjectileIteratorTargetsPrefix(object __instance, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            Projectile proj = ResolveIteratorProjectileOwner(__instance);
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldScopeClientProjectileRoomTargets(
+                plugin.IsClient,
+                plugin.sessionStarted,
+                primary != null && proj != null && proj.Owner == primary))
+            {
+                clientProjectileRoomTargetsDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientProjectileTargetsPrefix(Projectile __instance, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null) return;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldScopeClientProjectileRoomTargets(
+                plugin.IsClient,
+                plugin.sessionStarted,
+                primary != null && __instance.Owner == primary))
+            {
+                clientProjectileRoomTargetsDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientBounceTrackTargetsPrefix(Projectile __0, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __0 == null) return;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldScopeClientProjectileRoomTargets(
+                plugin.IsClient,
+                plugin.sessionStarted,
+                primary != null && __0.Owner == primary))
+            {
+                clientProjectileRoomTargetsDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientBasicBeamHomingTargetsPrefix(BasicBeamController __instance, bool __3, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null) return;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldScopeClientBeamRoomTargets(
+                plugin.IsClient,
+                plugin.sessionStarted,
+                primary != null && __instance.Owner == primary,
+                __3))
+            {
+                clientProjectileRoomTargetsDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientAutoLockBeamTargetsPrefix(BeamController __instance, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null) return;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldScopeClientProjectileRoomTargets(
+                plugin.IsClient,
+                plugin.sessionStarted,
+                primary != null && __instance.Owner == primary))
+            {
+                clientProjectileRoomTargetsDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientSharkExplosiveCapturePrefix(
+            SharkProjectile __instance, ref ClientExplosionCaptureState __state)
+        {
+            __state = null;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null) return;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldCaptureClientSharkExplosion(
+                plugin.IsClient,
+                plugin.sessionStarted,
+                primary != null && __instance.Owner == primary,
+                primary != null && primary.HasActiveBonusSynergy(CustomSynergyType.EXPLOSIVE_SHARKS)))
+            {
+                ClientExplosionCaptureState state = new ClientExplosionCaptureState();
+                state.active = true;
+                state.previous = pendingPlayerExplosionSource;
+                pendingPlayerExplosionSource = CapturePlayerExplosionSource(__instance);
+                __state = state;
+            }
+        }
+
+        private static void ClientSharkExplosiveCaptureFinalizer(ClientExplosionCaptureState __state)
+        {
+            if (__state != null && __state.active)
+            {
+                pendingPlayerExplosionSource = __state.previous;
+            }
+        }
+
+        private static bool ClientAngryBulletsImpactPrefix(
+            ModifyProjectileOnEnemyImpact __instance, Projectile __0, SpeculativeRigidbody __1, bool __2)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (plugin == null
+                || !MasteryHiddenFloorRules.ShouldOverrideClientProjectileImpactSeek(
+                    plugin.IsClient,
+                    plugin.sessionStarted,
+                    __instance != null && __instance.ApplyRandomBounceOffEnemy,
+                    primary != null && __0 != null && __0.Owner == primary,
+                    __1 != null && __1.aiActor != null && __1.aiActor.ParentRoom == null))
+            {
+                return true;
+            }
+            PierceProjModifier pierce = __0.gameObject.GetOrAddComponent<PierceProjModifier>();
+            pierce.penetratesBreakables = true;
+            pierce.penetration++;
+            HomingModifier homing = __0.gameObject.GetComponent<HomingModifier>();
+            if (homing != null)
+            {
+                homing.AngularVelocity *= 0.75f;
+            }
+            Vector2 dirVec = UnityEngine.Random.insideUnitCircle;
+            float chance = __instance.ChanceToSeekEnemyOnBounce;
+            Gun possibleSourceGun = __0.PossibleSourceGun;
+            if (__instance.NormalizeAcrossFireRate && possibleSourceGun != null && possibleSourceGun.DefaultModule != null)
+            {
+                float fireRate = 1f / possibleSourceGun.DefaultModule.cooldownTime;
+                if (possibleSourceGun.Volley != null && possibleSourceGun.Volley.UsesShotgunStyleVelocityRandomizer)
+                {
+                    fireRate *= Mathf.Max(1, possibleSourceGun.Volley.projectiles.Count);
+                }
+                chance = Mathf.Clamp01(__instance.ActivationsPerSecond / fireRate);
+                chance = Mathf.Max(__instance.MinActivationChance, chance);
+            }
+            if (UnityEngine.Random.value < chance)
+            {
+                RoomHandler room = __1.UnitCenter.GetAbsoluteRoom();
+                if (room != null)
+                {
+                    List<AIActor> candidates = plugin.PlayerReplicaRoomTargets(
+                        room, plugin.clientProjectileRoomTargetsScratch);
+                    AIActor closest = null;
+                    float bestSqr = float.MaxValue;
+                    for (int i = 0; i < candidates.Count; i++)
+                    {
+                        AIActor candidate = candidates[i];
+                        if (candidate == null || candidate == __1.aiActor || !candidate.HasBeenEngaged
+                            || candidate.healthHaver == null || candidate.healthHaver.IsDead
+                            || !candidate.healthHaver.IsVulnerable)
+                        {
+                            continue;
+                        }
+                        float sqr = (candidate.CenterPosition - __1.UnitCenter).sqrMagnitude;
+                        if (sqr < bestSqr)
+                        {
+                            bestSqr = sqr;
+                            closest = candidate;
+                        }
+                    }
+                    if (closest != null)
+                    {
+                        dirVec = closest.CenterPosition - __0.transform.position.XY();
+                    }
+                }
+            }
+            __0.SendInDirection(dirVec, false);
             return false;
         }
     }

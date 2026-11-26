@@ -473,7 +473,24 @@ foreach ($needle in @(
     'BreakableShieldController',
     'HandleBulletDeletionFrames',
     'DestroyEnemyBulletsInCircleForDuration',
-    'InstantlyDamageAllProjectile'
+    'InstantlyDamageAllProjectile',
+    'ClientScopedGetActiveEnemiesPrefix',
+    'ClientScopedGetActiveEnemiesOutPrefix',
+    'ClientProjectileIteratorTargetsPrefix',
+    'ClientProjectileTargetsPrefix',
+    'ClientBounceTrackTargetsPrefix',
+    'ClientBasicBeamHomingTargetsPrefix',
+    'ClientAutoLockBeamTargetsPrefix',
+    'ClientSharkExplosiveCapturePrefix',
+    'ClientAngryBulletsImpactPrefix',
+    'BeeProjectile',
+    'SharkProjectile',
+    'TigerProjectile',
+    'RobotechProjectile',
+    'HomingProjectile',
+    'RaidenBeamController',
+    'ReverseBeamController',
+    'ModifyProjectileOnEnemyImpact'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"
