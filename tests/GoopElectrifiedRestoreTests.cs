@@ -194,6 +194,13 @@ namespace EtgMultiplayer
             return GoopWire.DecodeCell(bytes, 0);
         }
 
+        private GoopCellRecord CaptureFull(DeadlyDeadlyGoopManager source, IntVector2 cell)
+        {
+            GoopNativeCell native;
+            Check(GoopNativeTryRead(source, cell, out native), "source-cell-full-captured");
+            return GoopNativeToWire(native, 0);
+        }
+
         private DeadlyDeadlyGoopManager Restore(GoopCellRecord wire, GoopDefinition definition,
             IntVector2 cell, out DeadlyDeadlyGoopManager.GoopPositionData restored)
         {
@@ -366,6 +373,209 @@ namespace EtgMultiplayer
             Console.WriteLine("CASE " + label + " emissions=" + destination.Emitted + " native=" + control.Emitted);
         }
 
+        private void SelfIgnitionCase(float initialDelay, ushort expectedInitialTicks, float sourceAdvance,
+            float destinationAdvance, ushort expectedTicks, string label)
+        {
+            IntVector2 cell = new IntVector2(4, 6);
+            DeadlyDeadlyGoopManager source = Manager(true);
+            DeadlyDeadlyGoopManager.GoopPositionData sourceData = source.Seed(cell);
+            sourceData.selfIgnites = true;
+            sourceData.remainingTimeTilSelfIgnition = initialDelay;
+            Check(QuantizeSeconds(initialDelay) == expectedInitialTicks,
+                label + "-real-definition-delay-floors-to-50hz-ticks");
+            source.TickSelfIgnition(cell, sourceAdvance);
+            GoopCellRecord captured = Capture(source, cell);
+            GoopCellRecord fullCaptured = CaptureFull(source, cell);
+            Check((captured.stateFlags & GoopCellFlags.SelfIgnites) != 0, label + "-flag-captured");
+            Check(fullCaptured.selfIgnitionTimer == captured.selfIgnitionTimer,
+                label + "-full-and-light-projections-carry-same-wire-timer");
+            Check(captured.selfIgnitionTimer == expectedTicks,
+                label + "-timer-floored-at-50hz");
+            float sourceRemainder = initialDelay - sourceAdvance;
+            Check(Math.Abs(captured.selfIgnitionTimer / (float)GoopWire.TicksPerSecond - sourceRemainder) < 0.02f,
+                label + "-timer-quantization-error-under-20ms");
+            DeadlyDeadlyGoopManager.GoopPositionData restored;
+            DeadlyDeadlyGoopManager destination = Restore(captured, source.goopDefinition, cell, out restored);
+            Check(restored.selfIgnites && Math.Abs(restored.remainingTimeTilSelfIgnition
+                - captured.selfIgnitionTimer / (float)GoopWire.TicksPerSecond) < 0.02f,
+                label + "-timer-restored-within-20ms");
+            CheckSelfIgnitionProgress(source, destination, cell, restored,
+                captured.selfIgnitionTimer / (float)GoopWire.TicksPerSecond, destinationAdvance, label);
+        }
+
+        private void CheckSelfIgnitionProgress(DeadlyDeadlyGoopManager source, DeadlyDeadlyGoopManager destination,
+            IntVector2 cell, DeadlyDeadlyGoopManager.GoopPositionData data, float capturedRemainder,
+            float elapsed, string label)
+        {
+            destination.TickSelfIgnition(cell, elapsed);
+            Check(data.selfIgnites && !data.IsOnFire &&
+                Math.Abs(data.remainingTimeTilSelfIgnition - Math.Max(0f,
+                    capturedRemainder - elapsed)) < 0.02f,
+                label + "-native-waiting-branch");
+            for (int step = 0; step < 100 && data.selfIgnites; step++)
+                destination.TickSelfIgnition(cell, 0.1f);
+            Check(!data.selfIgnites && data.IsOnFire, label + "-native-expiry-ignites");
+            Check(source.Cell(cell).selfIgnites, label + "-source-independent");
+        }
+
+        private void SelfIgnitionDisabledCase()
+        {
+            IntVector2 cell = new IntVector2(4, 6);
+            DeadlyDeadlyGoopManager source = Manager(true);
+            DeadlyDeadlyGoopManager.GoopPositionData initial = source.Seed(cell);
+            initial.remainingTimeTilSelfIgnition = 0.125f;
+            DeadlyDeadlyGoopManager.GoopPositionData restored;
+            DeadlyDeadlyGoopManager destination = Restore(Capture(source, cell), source.goopDefinition,
+                cell, out restored);
+            destination.TickSelfIgnition(cell, 1f);
+            Check(!restored.selfIgnites && !restored.IsOnFire
+                && Math.Abs(restored.remainingTimeTilSelfIgnition - 0.12f) < 0.02f,
+                "non-self-igniting-cell-skips-native-ignition-branch");
+        }
+
+        private void NegativeRemainderQuantizationCase()
+        {
+            IntVector2 cell = new IntVector2(4, 6);
+            DeadlyDeadlyGoopManager source = Manager(true);
+            DeadlyDeadlyGoopManager.GoopPositionData initial = source.Seed(cell);
+            initial.selfIgnites = true;
+            initial.remainingTimeTilSelfIgnition = -0.01f;
+            GoopCellRecord captured = Capture(source, cell);
+            Check(captured.selfIgnitionTimer == 0, "negative-self-ignition-remainder-quantizes-to-zero");
+            DeadlyDeadlyGoopManager.GoopPositionData restored;
+            DeadlyDeadlyGoopManager destination = Restore(captured, source.goopDefinition, cell, out restored);
+            destination.TickSelfIgnition(cell, 0.001f);
+            Check(!restored.selfIgnites && restored.IsOnFire,
+                "zero-quantized-expired-remainder-uses-native-expiry-branch");
+        }
+
+        private void SelfIgnitionRleAndControls()
+        {
+            IntVector2 first = new IntVector2(4, 6);
+            IntVector2 second = new IntVector2(5, 6);
+            DeadlyDeadlyGoopManager source = Manager(true);
+            DeadlyDeadlyGoopManager.GoopPositionData firstData = source.Seed(first);
+            DeadlyDeadlyGoopManager.GoopPositionData secondData = source.Seed(second);
+            firstData.selfIgnites = secondData.selfIgnites = true;
+            firstData.remainingTimeTilSelfIgnition = 0.1f;
+            secondData.remainingTimeTilSelfIgnition = 0.125f;
+            GoopCellRecord firstWire = Capture(source, first);
+            GoopCellRecord secondWire = Capture(source, second);
+            int encoded;
+            List<byte[]> parts = EncodeCellParts(new List<GoopCellRecord> { firstWire, secondWire }, out encoded);
+            Check(parts.Count == 1 && encoded == 44 && parts[0][0] == 1 && parts[0][22] == 1,
+                "adjacent-equal-state-different-timers-not-rle-merged");
+            Check(GoopWire.CellRecordSize == 21, "self-ignition-wire-record-is-21-bytes");
+            List<GoopCellRecord> roundTrip;
+            GoopWireError error;
+            Check(GoopWire.TryDecodeCells(parts[0], 0, parts[0].Length, out roundTrip, out error)
+                && roundTrip.Count == 2 && roundTrip[0].selfIgnitionTimer != roundTrip[1].selfIgnitionTimer,
+                "rle-codec-roundtrips-independent-self-ignition-timers");
+            List<GoopCellRecord> hashChanged = new List<GoopCellRecord> { roundTrip[0], roundTrip[1] };
+            GoopCellRecord changed = hashChanged[1];
+            changed.selfIgnitionTimer = hashChanged[0].selfIgnitionTimer;
+            hashChanged[1] = changed;
+            Check(GoopWire.HashCells(roundTrip) != GoopWire.HashCells(hashChanged),
+                "cell-hash-includes-self-ignition-timer");
+            List<GoopCellRecord> incorrectlyMerged;
+            Check(GoopWire.TryDecodeCells(GoopWire.EncodeCellRun(firstWire, 2), 0,
+                1 + GoopWire.CellRecordSize, out incorrectlyMerged, out error)
+                && incorrectlyMerged.Count == 2
+                && incorrectlyMerged[1].selfIgnitionTimer != secondWire.selfIgnitionTimer,
+                "negative-control-merged-rle-run-loses-second-timer");
+
+            firstWire.selfIgnitionTimer = 0;
+            DeadlyDeadlyGoopManager.GoopPositionData oldBaseline;
+            DeadlyDeadlyGoopManager oldDestination = Restore(firstWire, source.goopDefinition, first,
+                out oldBaseline);
+            oldDestination.TickSelfIgnition(first, 0.02f);
+            Check(!oldBaseline.selfIgnites && oldBaseline.IsOnFire,
+                "missing-field-zero-timer-scene-control-ignites-early");
+        }
+
+        private void RepeatedSelfIgnitionInstall()
+        {
+            IntVector2 cell = new IntVector2(4, 6);
+            DeadlyDeadlyGoopManager source = Manager(true);
+            DeadlyDeadlyGoopManager.GoopPositionData sourceData = source.Seed(cell);
+            sourceData.selfIgnites = true;
+            sourceData.remainingTimeTilSelfIgnition = 0.125f;
+            GoopCellRecord initial = Capture(source, cell);
+            DeadlyDeadlyGoopManager.GoopPositionData restored;
+            DeadlyDeadlyGoopManager destination = Restore(initial, source.goopDefinition, cell, out restored);
+            source.TickSelfIgnition(cell, 0.1f);
+            GoopCellRecord shorter = Capture(source, cell);
+            GoopNativeCell native;
+            Check(GoopWireCellToNative(shorter, out native), "shorter-self-ignition-native-decode");
+            Check(shorter.selfIgnitionTimer < initial.selfIgnitionTimer && shorter.selfIgnitionTimer == 1,
+                "source-native-progress-produces-shorter-repeated-snapshot");
+            Check(RestoreBatch(destination, cell, native) == 1
+                && object.ReferenceEquals(restored, destination.Cell(cell))
+                && destination.ExistingAdds == 1,
+                "shorter-self-ignition-snapshot-uses-existing-add");
+            Check(restored.selfIgnites && Math.Abs(restored.remainingTimeTilSelfIgnition - 0.02f) < 0.02f,
+                "existing-add-preserves-shorter-self-ignition-remainder");
+            destination.TickSelfIgnition(cell, 0.01f);
+            Check(restored.selfIgnites && !restored.IsOnFire,
+                "existing-add-remainder-still-waits-on-native-branch");
+            destination.TickSelfIgnition(cell, 0.02f);
+            Check(restored.selfIgnites && restored.remainingTimeTilSelfIgnition <= 0f,
+                "native-branch-reaches-expiry-before-next-late-update");
+            destination.TickSelfIgnition(cell, 0.001f);
+            Check(!restored.selfIgnites && restored.IsOnFire,
+                "existing-add-remainder-reaches-native-expiry");
+        }
+
+        private void SelfIgnitionBaselineCapacity()
+        {
+            const int runCount = 2560;
+            List<GoopCellRecord> cells = new List<GoopCellRecord>(runCount);
+            for (int index = 0; index < runCount; index++)
+            {
+                cells.Add(new GoopCellRecord {
+                    stateFlags = GoopCellFlags.SelfIgnites,
+                    selfIgnitionTimer = (ushort)(index + 1)
+                });
+            }
+            int encoded;
+            List<byte[]> parts = EncodeCellParts(cells, out encoded);
+            Check(GoopBaselinePartPayload == 40 * (1 + GoopWire.CellRecordSize)
+                && GoopBaselinePartPayload == 880,
+                "part-payload-capacity-scales-with-21-byte-wire-record");
+            Check(parts.Count == 64 && encoded == runCount * (1 + GoopWire.CellRecordSize),
+                "2560-distinct-timer-runs-fit-existing-64-part-capacity");
+            Check(GoopWire.MaxChunkParts == 64, "wire-part-limit-remains-64");
+            List<GoopCellRecord> decodedAll = new List<GoopCellRecord>(runCount);
+            for (int partIndex = 0; partIndex < parts.Count; partIndex++)
+            {
+                byte[] payload = parts[partIndex];
+                List<GoopCellRecord> decoded;
+                GoopWireError error;
+                Check(payload.Length == 880, "full-part-is-880-bytes-" + partIndex);
+                Check(GoopWire.TryDecodeCells(payload, 0, payload.Length, out decoded, out error)
+                    && decoded.Count == 40, "full-part-decodes-40-runs-" + partIndex);
+                decodedAll.AddRange(decoded);
+                byte[] chunk = GoopWire.BuildChunk(1, (ushort)partIndex, (ushort)parts.Count,
+                    0, 0, 0, 0, decoded.Count, payload, GoopFixtureProtocol.Revision);
+                GoopChunkWire chunkWire;
+                List<GoopCellRecord> decodedChunk;
+                Check(chunk.Length + GoopFixtureProtocol.EnvelopeSize <= GoopFixtureProtocol.DatagramBudget,
+                    "chunk-plus-world-envelope-fits-datagram-" + partIndex);
+                Check(GoopWire.ValidateChunk(chunk, GoopFixtureProtocol.Revision, 1, 1,
+                    out chunkWire, out decodedChunk, out error), "built-chunk-validates-" + partIndex);
+            }
+            Check(decodedAll.Count == runCount, "all-2560-runs-decode");
+            for (int index = 0; index < decodedAll.Count; index++)
+                if (decodedAll[index].selfIgnitionTimer != index + 1)
+                {
+                    Check(false, "decoded-self-ignition-timer-order-and-values");
+                    break;
+                }
+            if (decodedAll.Count == runCount
+                && decodedAll[decodedAll.Count - 1].selfIgnitionTimer == runCount)
+                Check(true, "decoded-self-ignition-timer-order-and-values");
+        }
+
         public static int Main()
         {
             EtgMultiplayerPlugin plugin = new EtgMultiplayerPlugin();
@@ -382,6 +592,13 @@ namespace EtgMultiplayer
             plugin.ReelectrifyExpiredCell();
             plugin.RepeatedSnapshotCase(1f, "snapshot-1s");
             plugin.RepeatedSnapshotCase(0.5f, "snapshot-0.5s");
+            plugin.SelfIgnitionCase(0.1f, 5, 0.025f, 0.035f, 3, "self-ignition-0.1-to-0.075");
+            plugin.SelfIgnitionCase(0.125f, 6, 0.1f, 0.01f, 1, "self-ignition-0.125-to-0.025");
+            plugin.SelfIgnitionDisabledCase();
+            plugin.NegativeRemainderQuantizationCase();
+            plugin.SelfIgnitionRleAndControls();
+            plugin.RepeatedSelfIgnitionInstall();
+            plugin.SelfIgnitionBaselineCapacity();
             Console.WriteLine("GOOP_ELECTRIFIED_RESTORE checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
         }

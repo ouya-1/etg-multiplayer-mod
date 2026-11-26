@@ -302,6 +302,8 @@ namespace EtgMultiplayer
         private void ClearPlayerBurnBurstSlot(int slot) { }
         private void ClearPlayerCosmicSlot(int slot) { }
         private void ClearPlayerBattleStandardSlot(int slot) { }
+        private void ClearPlayerRageFaceSlot(int slot) { }
+        private void ClearPlayerJetpackSlot(int slot) { }
         private void ClearCompanionPetSlot(int slot) { }
 #if !IDENTITY_ANNOUNCEMENT_PROBE
         private void RetireRemoteIdentity(int slot, Peer expected) { }

@@ -4,6 +4,9 @@ param(
     [string]$NativeDirectory = '',
     [string]$OutputDirectory = '',
     [string]$SourceRevision = '',
+    [switch]$CompileOnly,
+    [switch]$DropSelfIgnitionField,
+    [switch]$KeepOldPartPayload,
     [switch]$ResetCooldownOnEveryWrite,
     [switch]$KeepCooldownOnElectricEntry
 )
@@ -20,9 +23,13 @@ $run = New-OfflineFixture $OutputDirectory 'etgm-goop-electrified-'
 $result = [ordered]@{
     status = 'blocked'; sourceDirectory = $sourceRoot; sourceRevision = $SourceRevision
     nativeDirectory = $nativeRoot; runs = $run.Runs; nativeUnityExecution = $false; windowUsed = $false
+    testStatus = 'NOTRUN'
     resetCooldownOnEveryWrite = [bool]$ResetCooldownOnEveryWrite
     keepCooldownOnElectricEntry = [bool]$KeepCooldownOnElectricEntry
-    boundary = 'Actual light capture, wire codec, baseline cell conversion and RestoreBatch execute against storage fixtures. Native same-manager AddGoopedPosition update is extracted without its suppressed splash branch; SetDirty, GetLifespan, ElectrifyCell, FreezeCell, IgniteCell and the electric branch of LateUpdate are extracted. New-cell creation and particle storage use fixtures with deterministic random draws. No Unity, damage execution, full LateUpdate, pixel, network or equal particle phase acceptance.'
+    compileOnly = [bool]$CompileOnly
+    dropSelfIgnitionField = [bool]$DropSelfIgnitionField
+    keepOldPartPayload = [bool]$KeepOldPartPayload
+    boundary = 'Actual light capture, wire codec, baseline cell conversion, baseline RLE and RestoreBatch execute against storage fixtures. Native same-manager AddGoopedPosition update is extracted without its suppressed splash branch; SetDirty, GetLifespan, ElectrifyCell, FreezeCell, IgniteCell and the selfIgnites branch of LateUpdate are extracted. New-cell creation and particle storage use fixtures with deterministic random draws. No Unity, damage execution, full LateUpdate, pixel, network or equal particle phase acceptance.'
 }
 $failure = $null
 try {
@@ -31,8 +38,11 @@ try {
     }
     function Read-Product([string]$File) {
         if (-not $SourceRevision) { return [IO.File]::ReadAllText((Join-Path $sourceRoot $File)) }
-        $lines = @(& git -C (Split-Path -Parent $sourceRoot) show "${SourceRevision}:src/$File")
-        if ($LASTEXITCODE -ne 0) { throw "Cannot read ${SourceRevision}:src/$File" }
+        return Read-ProductRevision $SourceRevision $File
+    }
+    function Read-ProductRevision([string]$Revision, [string]$File) {
+        $lines = @(& git -C (Split-Path -Parent $sourceRoot) show "${Revision}:src/$File")
+        if ($LASTEXITCODE -ne 0) { throw "Cannot read ${Revision}:src/$File" }
         return $lines -join [Environment]::NewLine
     }
     function Read-Declaration([string]$Text, [string]$Name) {
@@ -55,6 +65,18 @@ try {
         return ($members | ForEach-Object ToFullString) -join [Environment]::NewLine
     }
     Add-Type -Path (Join-Path $gameRoot 'BepInEx/core/Mono.Cecil.dll')
+    $legacyWire = Read-ProductRevision '2b66ee87' 'EtgMultiplayerGoopWire.cs'
+    $legacyBaseline = Read-ProductRevision '2b66ee87' 'EtgMultiplayerGoopBaseline.cs'
+    $legacyRecordSize = [regex]::Match($legacyWire, 'CellRecordSize\s*=\s*(\d+)').Groups[1].Value
+    $legacyMissingTimer = !$legacyWire.Contains('selfIgnitionTimer') -and
+        !$legacyBaseline.Contains('remainingTimeTilSelfIgnition = wire.selfIgnitionTimer')
+    if ($legacyRecordSize -ne '19' -or !$legacyMissingTimer) {
+        throw 'Legacy goop baseline negative control no longer identifies the missing self-ignition field.'
+    }
+    $result.legacySchemaStaticContrast = [ordered]@{
+        baselineRevision = '2b66ee87'; oldCellRecordSize = [int]$legacyRecordSize
+        oldBaselineOmitsSelfIgnitionTimer = $legacyMissingTimer
+    }
     $module = [Mono.Cecil.ModuleDefinition]::ReadModule((Join-Path $gameRoot 'EtG_Data/Managed/Assembly-CSharp.dll'))
     try {
         $manager = $module.GetType('DeadlyDeadlyGoopManager')
@@ -90,14 +112,30 @@ try {
             particleDelayDecrement = $decrement[0].Offset; electricExpiry = $expiry[0].Offset;
             particleDelayGate = $gate[0].Offset; addGoopedPositionElectricWrites = 0 }
     } finally { $module.Dispose() }
-    $adapter = Read-Declaration (Read-Product 'EtgMultiplayerGoopNativeAdapter.cs') 'EtgMultiplayerPlugin'
-    $baseline = Read-Declaration (Read-Product 'EtgMultiplayerGoopBaseline.cs') 'EtgMultiplayerPlugin'
+    $adapterText = Read-Product 'EtgMultiplayerGoopNativeAdapter.cs'
+    if ($DropSelfIgnitionField) {
+        $mutatedAdapterText = $adapterText.Replace(
+            'wire.selfIgnitionTimer = QuantizeSeconds(cell.remainingTimeTilSelfIgnition);', '')
+        if ($mutatedAdapterText -ceq $adapterText) { throw 'Self-ignition projection mutation found no product writes.' }
+        $adapterText = $mutatedAdapterText
+    }
+    $adapter = Read-Declaration $adapterText 'EtgMultiplayerPlugin'
+    $baselineText = Read-Product 'EtgMultiplayerGoopBaseline.cs'
+    if ($KeepOldPartPayload) {
+        $mutatedBaselineText = $baselineText.Replace(
+            '40 * (1 + GoopWire.CellRecordSize)', '800')
+        if ($mutatedBaselineText -ceq $baselineText) { throw 'Old payload-capacity mutation found no product constant.' }
+        $baselineText = $mutatedBaselineText
+    }
+    $baseline = Read-Declaration $baselineText 'EtgMultiplayerPlugin'
+    $protocol = Read-Declaration (Read-Product 'EtgMultiplayerProtocol.cs') 'WireProtocol'
     $generated = [Text.StringBuilder]::new()
     $null = $generated.AppendLine('using System; using System.Collections.Generic; using System.Reflection; using UnityEngine;')
     $null = $generated.AppendLine('namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
     foreach ($name in @('GoopNativeCell', 'GoopNativeLens', 'goopLens', 'GoopField', 'GoopMethod',
-        'ProbeGoopNativeAdapter', 'GoopNativeCells', 'GoopNativeLightCell', 'GoopNativeTryReadLight',
-        'GoopNativeLightToWire', 'QuantizeSeconds', 'GoopNativeChunkKey',
+        'ProbeGoopNativeAdapter', 'GoopNativeCells', 'GoopNativeTryRead', 'GoopNativeToWire',
+        'GoopNativeLightCell', 'GoopNativeTryReadLight', 'GoopNativeLightToWire',
+        'QuantizeSeconds', 'GoopNativeChunkKey',
         'MarkGoopCellDirty')) {
         $null = $generated.AppendLine((Read-Members $adapter $name))
     }
@@ -114,6 +152,15 @@ try {
     if (@($restoreBatch).Count -ne 1) { throw 'Expected one eight-parameter native restore batch.' }
     $null = $generated.AppendLine($restoreBatch.ToFullString())
     $null = $generated.AppendLine((Read-Members $baseline 'GoopWireCellToNative'))
+    $null = $generated.AppendLine((Read-Members $baseline 'GoopBaselinePartPayload'))
+    $null = $generated.AppendLine((Read-Members $baseline 'goopBaselinePartCellCounts'))
+    $null = $generated.AppendLine((Read-Members $baseline 'EncodeCellParts'))
+    $null = $generated.AppendLine((Read-Members $baseline 'SameCell'))
+    $null = $generated.AppendLine('} }')
+    $null = $generated.AppendLine('namespace EtgMultiplayer { public static class GoopFixtureProtocol {')
+    foreach ($name in @('Revision', 'EnvelopeSize', 'DatagramBudget')) {
+        $null = $generated.AppendLine((Read-Members $protocol $name))
+    }
     $null = $generated.AppendLine('} }')
     $native = Read-Declaration ([IO.File]::ReadAllText((Join-Path $nativeRoot 'DeadlyDeadlyGoopManager.cs'))) 'DeadlyDeadlyGoopManager'
     $null = $generated.AppendLine('public partial class DeadlyDeadlyGoopManager {')
@@ -146,6 +193,15 @@ try {
     $null = $generated.AppendLine('public void TickElectric(IntVector2 goopedPosition, float elapsed) {')
     $null = $generated.AppendLine('GoopPositionData goopPositionData = m_goopedCells[goopedPosition]; float num = elapsed;')
     $null = $generated.AppendLine($electric[0].ToFullString())
+    $null = $generated.AppendLine('}')
+    $selfIgnites = @($lateSource.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+            $_.Condition.ToString() -ceq 'goopPositionData.selfIgnites'
+    })
+    if ($selfIgnites.Count -ne 1) { throw 'Expected one native selfIgnites update branch.' }
+    $null = $generated.AppendLine('public void TickSelfIgnition(IntVector2 goopedPosition, float elapsed) {')
+    $null = $generated.AppendLine('GoopPositionData goopPositionData = m_goopedCells[goopedPosition]; float num = elapsed;')
+    $null = $generated.AppendLine($selfIgnites[0].ToFullString())
     $null = $generated.AppendLine('} }')
     $definition = Read-Declaration ([IO.File]::ReadAllText((Join-Path $nativeRoot 'GoopDefinition.cs'))) 'GoopDefinition'
     $null = $generated.AppendLine('public sealed partial class GoopDefinition {')
@@ -163,17 +219,22 @@ try {
         ('-r:' + (Join-Path $framework 'System.Core.dll')), $slice, $wire,
         (Join-Path $PSScriptRoot 'GoopElectrifiedRestoreTests.cs')) 'compile'
     if ($compile.ExitCode -ne 0) { Write-Output $compile.Text; throw 'Goop electrified restore fixture compilation failed.' }
-    $result.status = 'failed'
-    $test = Invoke-OfflineFixtureProcess $run $exe @() 'test'
-    Write-Output $test.Text
-    if ($test.Text -match 'GOOP_ELECTRIFIED_RESTORE checks=(\d+) failures=(\d+)') {
-        $result.checks = [int]$Matches[1]
-        $result.failures = [int]$Matches[2]
+    if ($CompileOnly) {
+        $result.status = 'compiled-not-run'
+    } else {
+        $result.status = 'failed'
+        $test = Invoke-OfflineFixtureProcess $run $exe @() 'test'
+        Write-Output $test.Text
+        if ($test.Text -match 'GOOP_ELECTRIFIED_RESTORE checks=(\d+) failures=(\d+)') {
+            $result.checks = [int]$Matches[1]
+            $result.failures = [int]$Matches[2]
+        }
+        $result.testStatus = if ($test.ExitCode -eq 0) { 'passed' } else { 'failed' }
+        if ($test.ExitCode -ne 0 -or $test.Text -notmatch 'GOOP_ELECTRIFIED_RESTORE checks=\d+ failures=0') {
+            throw 'Goop electrified restore regression failed.'
+        }
+        $result.status = 'passed'
     }
-    if ($test.ExitCode -ne 0 -or $test.Text -notmatch 'GOOP_ELECTRIFIED_RESTORE checks=\d+ failures=0') {
-        throw 'Goop electrified restore regression failed.'
-    }
-    $result.status = 'passed'
 } catch {
     $failure = $_
     $result.error = $_.Exception.Message

@@ -131,7 +131,7 @@ namespace EtgMultiplayer
         //                  cells(4) aggregateHash(4)
         public const int BaselineAppliedSize = 20;
 
-        public const int CellRecordSize = 19;
+        public const int CellRecordSize = 21;
         public const int MaxChunkParts = 64;
         public const int MaxDecodedCellsPerChunk = 4096;
         // Timers travel as ticks of 1/50 s: the native goop timers are seconds,
@@ -304,6 +304,7 @@ namespace EtgMultiplayer
             WriteUInt16(target, offset + 9, cell.freezeTimer);
             WriteInt32(target, offset + 11, cell.sourceId);
             WriteUInt32(target, offset + 15, cell.frameGooped);
+            WriteUInt16(target, offset + 19, cell.selfIgnitionTimer);
         }
 
         public static GoopCellRecord DecodeCell(byte[] source, int offset)
@@ -318,6 +319,7 @@ namespace EtgMultiplayer
             cell.freezeTimer = ReadUInt16(source, offset + 9);
             cell.sourceId = ReadInt32(source, offset + 11);
             cell.frameGooped = ReadUInt32(source, offset + 15);
+            cell.selfIgnitionTimer = ReadUInt16(source, offset + 19);
             return cell;
         }
 
@@ -1018,6 +1020,7 @@ namespace EtgMultiplayer
         public ushort fireTimer;
         public ushort electrifiedTime;
         public ushort freezeTimer;
+        public ushort selfIgnitionTimer;
         public int sourceId;
         public uint frameGooped;
     }

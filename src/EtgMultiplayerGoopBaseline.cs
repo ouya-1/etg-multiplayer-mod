@@ -21,7 +21,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const int GoopBaselineChunkCells = GoopWire.ChunkCells;      // 16 cells = 4 world units
-        private const int GoopBaselinePartPayload = 800;                     // bytes of RLE per datagram
+        private const int GoopBaselinePartPayload = 40 * (1 + GoopWire.CellRecordSize);
         private const int GoopBaselineInstallCellsPerFrame = 192;
         private const int GoopBaselineMaxCells = 20000;
         private const float GoopBaselineMaxChunkMilliseconds = 4f;
@@ -1356,7 +1356,8 @@ namespace EtgMultiplayer
             return a.definitionIndex == b.definitionIndex && a.stateFlags == b.stateFlags
                 && a.strength == b.strength && a.remainingLife == b.remainingLife
                 && a.fireTimer == b.fireTimer && a.electrifiedTime == b.electrifiedTime
-                && a.freezeTimer == b.freezeTimer && a.sourceId == b.sourceId && a.frameGooped == b.frameGooped;
+                && a.freezeTimer == b.freezeTimer && a.selfIgnitionTimer == b.selfIgnitionTimer
+                && a.sourceId == b.sourceId && a.frameGooped == b.frameGooped;
         }
 
         private ulong GoopDefinitionTableFingerprint()
@@ -2102,6 +2103,7 @@ namespace EtgMultiplayer
             record.remainingFireTimer = wire.fireTimer / (float)GoopWire.TicksPerSecond;
             record.remainingElectrifiedTime = wire.electrifiedTime / (float)GoopWire.TicksPerSecond;
             record.remainingFreezeTimer = wire.freezeTimer / (float)GoopWire.TicksPerSecond;
+            record.remainingTimeTilSelfIgnition = wire.selfIgnitionTimer / (float)GoopWire.TicksPerSecond;
             record.sourceId = wire.sourceId;
             record.frameGooped = wire.frameGooped;
             return true;
