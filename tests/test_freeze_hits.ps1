@@ -773,13 +773,6 @@ if (decision.State == TxnState.Executed)
         $itemFields = $blankItemRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Parent.Identifier.ValueText -ceq 'BlankModificationItem' } | ForEach-Object ToFullString
         $sources += Generated 'BlankNativeItemFields.cs' ('public class BlankModificationItem : PassiveItem {' + ($itemFields -join "`n") + '}')
         $explosionBoundaryRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ExplosionFreezeTests.cs'))).GetRoot()
-        # The shared Freeze and Devolver fixtures already supply these members for Blank.
-        $overlap = [Microsoft.CodeAnalysis.SyntaxNode[]]@($explosionBoundaryRoot.DescendantNodes() | Where-Object {
-            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax] -and
-                (($_.Parent.Identifier.ValueText -ceq 'Vector2' -and $_.Identifier.ValueText -ceq 'sqrMagnitude') -or
-                 ($_.Parent.Identifier.ValueText -ceq 'SpeculativeRigidbody' -and $_.Identifier.ValueText -ceq 'projectile'))
-        })
-        $explosionBoundaryRoot = [Microsoft.CodeAnalysis.SyntaxNodeExtensions]::RemoveNodes($explosionBoundaryRoot, $overlap, [Microsoft.CodeAnalysis.SyntaxRemoveOptions]::KeepNoTrivia)
         $reused = @($explosionBoundaryRoot.DescendantNodes() | Where-Object {
             ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -or $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.StructDeclarationSyntax]) -and
             $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -and $_.Parent.Name.ToString() -ceq 'UnityEngine' -and $_.Identifier.ValueText -notin @('Object','MonoBehaviour')

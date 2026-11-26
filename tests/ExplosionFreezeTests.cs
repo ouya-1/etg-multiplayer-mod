@@ -60,9 +60,6 @@ namespace UnityEngine
     {
         public static Vector2 up { get { return new Vector2(0, 1); } }
         public static Vector2 down { get { return new Vector2(0, -1); } }
-#if !EXPLOSION_TESTS
-        public float sqrMagnitude { get { return x * x + y * y; } }
-#endif
         public static float Distance(Vector2 left, Vector2 right) { return (left - right).magnitude; }
         public static float Dot(Vector2 left, Vector2 right) { return left.x * right.x + left.y * right.y; }
         public static Vector2 operator *(float scale, Vector2 value) { return value * scale; }
@@ -106,9 +103,6 @@ public partial class PixelCollider { public Vector2 UnitBottomLeft; }
 public partial class SpeculativeRigidbody
 {
     public Vector2 UnitCenter;
-#if !EXPLOSION_TESTS
-    public Projectile projectile { get { return GetComponent<Projectile>(); } }
-#endif
 }
 public partial class HealthHaver
 {
