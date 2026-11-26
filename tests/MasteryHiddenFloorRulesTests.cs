@@ -847,6 +847,35 @@ public static class MasteryHiddenFloorRulesTests
             && MasteryHiddenFloorRules.IsCompanionRadialIgniteTrapRequest(true, true, 0xD1, 0xD1, 150)
             && !MasteryHiddenFloorRules.IsCompanionRadialIgniteTrapRequest(true, true, 0xD1, 0xD1, 5));
 
+        bool reloadAuraSyn;
+        Check("r19_microblanks_hungry_reloadaura_junkan_hammer_trail_gates",
+            MasteryHiddenFloorRules.ShouldEmitLocalMicroBlank(true, false, true, true, 5f)
+            && !MasteryHiddenFloorRules.ShouldEmitLocalMicroBlank(true, true, true, true, 5f)
+            && !MasteryHiddenFloorRules.ShouldEmitLocalMicroBlank(true, false, false, true, 5f)
+            && MasteryHiddenFloorRules.ShouldSendClientHungryEatBulletRequest(true, true, true, true, true, 901U)
+            && !MasteryHiddenFloorRules.ShouldSendClientHungryEatBulletRequest(true, true, false, true, true, 901U)
+            && !MasteryHiddenFloorRules.ShouldSendClientHungryEatBulletRequest(true, true, true, false, true, 901U)
+            && !MasteryHiddenFloorRules.ShouldSendClientHungryEatBulletRequest(true, true, true, true, true, 0x80000001U)
+            && MasteryHiddenFloorRules.IsHungryEatBulletTrapRequest(true, true, 0xD0, 0xD0, 901)
+            && MasteryHiddenFloorRules.ShouldSendClientAuraOnReloadIgniteRequest(true, true, true, true, true, 333, 0.4f, 0.4f)
+            && !MasteryHiddenFloorRules.ShouldSendClientAuraOnReloadIgniteRequest(true, true, true, true, true, 333, 0.1f, 0.4f)
+            && MasteryHiddenFloorRules.IsAuraOnReloadIgniteTrapRequest(true, true, 0xCF, 0xCF, 0xCE, 333, out reloadAuraSyn)
+            && !reloadAuraSyn
+            && MasteryHiddenFloorRules.IsAuraOnReloadIgniteTrapRequest(true, true, 0xCE, 0xCF, 0xCE, 333, out reloadAuraSyn)
+            && reloadAuraSyn
+            && !MasteryHiddenFloorRules.IsAuraOnReloadIgniteTrapRequest(true, true, 0xCD, 0xCF, 0xCE, 333, out reloadAuraSyn)
+            && MasteryHiddenFloorRules.ShouldForwardClientSackKnightAttack(true, true, true, true, 12f)
+            && !MasteryHiddenFloorRules.ShouldForwardClientSackKnightAttack(true, true, true, false, 12f)
+            && MasteryHiddenFloorRules.IsSackKnightPoisonTrapRequest(true, true, 0xCD, 0xCD, 77)
+            && MasteryHiddenFloorRules.ShouldForwardClientHammerOfDawnDamage(true, true, true, false, 20f, 2.5f)
+            && !MasteryHiddenFloorRules.ShouldForwardClientHammerOfDawnDamage(true, true, true, true, 20f, 2.5f)
+            && MasteryHiddenFloorRules.ShouldSendClientHammerOfDawnGoopRequest(true, true, true, false, true, 1.5f, 0.15f, 0.15f)
+            && !MasteryHiddenFloorRules.ShouldSendClientHammerOfDawnGoopRequest(true, true, true, false, true, 1.5f, 0.05f, 0.15f)
+            && MasteryHiddenFloorRules.IsHammerOfDawnGoopTrapRequest(true, true, 0xCC, 0xCC, 15)
+            && !MasteryHiddenFloorRules.IsHammerOfDawnGoopTrapRequest(true, true, 0xCC, 0xCC, 9)
+            && MasteryHiddenFloorRules.ShouldForwardClientComplexTrailDamage(true, true, true, 1.0f, 1.0f)
+            && !MasteryHiddenFloorRules.ShouldForwardClientComplexTrailDamage(true, true, true, 1.0f, 0.2f));
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }
