@@ -185,6 +185,22 @@ namespace EtgMultiplayer
             AccessTools.Field(typeof(HammerOfDawnController), "InputScale");
         private static readonly FieldInfo HammerHasDisposedField =
             AccessTools.Field(typeof(HammerOfDawnController), "m_hasDisposed");
+        private static readonly FieldInfo BloodthirstPlayerField =
+            AccessTools.Field(typeof(Bloodthirst), "m_player");
+        private static readonly FieldInfo BloodthirstKillsField =
+            AccessTools.Field(typeof(Bloodthirst), "m_currentNumKills");
+        private static readonly FieldInfo BloodthirstRequiredField =
+            AccessTools.Field(typeof(Bloodthirst), "m_currentNumKillsRequired");
+        private static readonly FieldInfo BoomerangThrowerField =
+            AccessTools.Field(typeof(BoomerangProjectile), "throwerPlayer");
+        private static readonly FieldInfo SpawnOnReloadGunField =
+            AccessTools.Field(typeof(SpawnObjectOnReloadPressed), "m_gun");
+        private static readonly FieldInfo BasicBeamBonesField =
+            AccessTools.Field(typeof(BasicBeamController), "m_bones");
+        private static readonly FieldInfo BasicBeamDistanceField =
+            AccessTools.Field(typeof(BasicBeamController), "m_currentBeamDistance");
+        private static readonly MethodInfo BasicBeamGetBonePosMethod =
+            AccessTools.Method(typeof(BasicBeamController), "GetBonePosition");
         private static GameObject cachedMagazineRackPrefab;
         private static IronCoinItem cachedIronCoinPrefab;
         private static YellowChamberItem cachedYellowChamberPrefab;
@@ -301,6 +317,11 @@ namespace EtgMultiplayer
         private const byte AuraOnReloadIgniteSynergyTrapAction = 0xCE;
         private const byte SackKnightPoisonTrapAction = 0xCD;
         private const byte HammerOfDawnFireGoopTrapAction = 0xCC;
+        private const byte TrailZoneFireTrapAction = 0xCB;
+        private const byte BoomerangStunTrapAction = 0xCA;
+        private const byte HeatRingIgniteTrapAction = 0xC9;
+        private const byte GoopLineInteractTrapAction = 0xC8;
+        private const byte ClearGoopCircleTrapAction = 0xC7;
         private int remoteMimicPassiveTrackedFloor = int.MinValue;
         private bool remoteMimicRingHeldOnFloor;
         private bool remoteMimicToothHeldOnFloor;
@@ -337,6 +358,13 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, float> clientHammerPendingDamage = new Dictionary<int, float>();
         private readonly Dictionary<int, float> clientHammerLastFlushAt = new Dictionary<int, float>();
         private float clientHammerGoopLastSentAt = -999f;
+        private int clientBloodthirstFloor = int.MinValue;
+        private readonly Dictionary<int, float> clientBloodthirstPendingDamage = new Dictionary<int, float>();
+        private readonly Dictionary<int, float> clientBloodthirstLastFlushAt = new Dictionary<int, float>();
+        private readonly Dictionary<int, float> clientBloodthirstHitAt = new Dictionary<int, float>();
+        private int clientBeamGoopFloor = int.MinValue;
+        private readonly Dictionary<int, float> clientBeamGoopLastSentAt = new Dictionary<int, float>();
+        private readonly List<Vector2> clientBeamGoopScratchBones = new List<Vector2>();
 
         private void InstallMasteryAndHiddenFloorHooks(Harmony harmony)
         {
@@ -792,6 +820,11 @@ namespace EtgMultiplayer
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyAuraOnReloadIgniteTrapPrefix"));
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplySackKnightPoisonTrapPrefix"));
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyHammerOfDawnGoopTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyTrailZoneFireTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyBoomerangStunTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyHeatRingIgniteTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyGoopLineInteractTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyClearGoopCircleTrapPrefix"));
             }
             if (tryReplayEnv != null)
             {
@@ -1149,6 +1182,55 @@ namespace EtgMultiplayer
                 harmony.Patch(complexTrailedSpawns,
                     prefix: new HarmonyMethod(hooks, "ClientComplexTrailedSpawnsPrefix"),
                     postfix: new HarmonyMethod(hooks, "ClientComplexTrailedSpawnsPostfix"));
+            }
+            MethodInfo bloodthirstMove = AccessTools.Method(typeof(Bloodthirst), "HandlePostRigidbodyMovement",
+                new Type[] { typeof(SpeculativeRigidbody), typeof(Vector2), typeof(IntVector2) });
+            if (bloodthirstMove != null)
+            {
+                harmony.Patch(bloodthirstMove, postfix: new HarmonyMethod(hooks, "ClientBloodthirstPostMovementPostfix"));
+            }
+            MethodInfo trailZoneSpawn = AccessTools.Method(typeof(ProjectileTrailDamageZone), "OnSpawned",
+                Type.EmptyTypes);
+            if (trailZoneSpawn != null)
+            {
+                harmony.Patch(trailZoneSpawn, postfix: new HarmonyMethod(hooks, "ClientTrailZoneOnSpawnedPostfix"));
+            }
+            MethodInfo boomerangCollide = AccessTools.Method(typeof(BoomerangProjectile), "HandleRigidbodyCollision",
+                new Type[] { typeof(CollisionData) });
+            if (boomerangCollide != null)
+            {
+                harmony.Patch(boomerangCollide, postfix: new HarmonyMethod(hooks, "ClientBoomerangStunPostfix"));
+            }
+            MethodInfo heatRingTrigger = AccessTools.Method(typeof(HeatRingModule), "Trigger",
+                new Type[] { typeof(float), typeof(float), typeof(GameActorFireEffect), typeof(tk2dBaseSprite) });
+            if (heatRingTrigger != null)
+            {
+                harmony.Patch(heatRingTrigger, postfix: new HarmonyMethod(hooks, "ClientHeatRingTriggerPostfix"));
+            }
+            MethodInfo tempIgniterStart = AccessTools.Method(typeof(TemporaryRadialIgniter), "Start",
+                Type.EmptyTypes);
+            if (tempIgniterStart != null)
+            {
+                harmony.Patch(tempIgniterStart, postfix: new HarmonyMethod(hooks, "ClientTempRadialIgniterStartPostfix"));
+            }
+            MethodInfo spawnOnReloadDo = AccessTools.Method(typeof(SpawnObjectOnReloadPressed), "DoSpawn",
+                new Type[] { typeof(PlayerController), typeof(float) });
+            if (spawnOnReloadDo != null)
+            {
+                harmony.Patch(spawnOnReloadDo, postfix: new HarmonyMethod(hooks, "ClientSpawnOnReloadDoSpawnPostfix"));
+            }
+            MethodInfo beamHandleGoop = AccessTools.Method(typeof(BasicBeamController), "HandleIgnitionAndFreezing",
+                Type.EmptyTypes);
+            if (beamHandleGoop != null)
+            {
+                harmony.Patch(beamHandleGoop, postfix: new HarmonyMethod(hooks, "ClientBasicBeamGoopPostfix"));
+            }
+            MethodInfo gunReload = AccessTools.Method(typeof(Gun), "Reload", Type.EmptyTypes);
+            if (gunReload != null)
+            {
+                harmony.Patch(gunReload,
+                    prefix: new HarmonyMethod(hooks, "ClientGunGoopReloadClearPrefix"),
+                    postfix: new HarmonyMethod(hooks, "ClientGunGoopReloadClearPostfix"));
             }
         }
 
@@ -4324,6 +4406,7 @@ namespace EtgMultiplayer
 
             if (fatal)
             {
+                __instance.TryCreditClientBloodthirstKill(local, id);
                 try
                 {
                     Action<PlayerController> onKilled = PlayerOnKilledEnemyField != null
@@ -9000,6 +9083,595 @@ namespace EtgMultiplayer
                 plugin.QueueClientRoomReplicaDamage(
                     room, pt + new Vector2(-0.5f, -1f), 0.75f, 5f, CoreDamageTypes.None, false, null);
             }
+        }
+
+        private void TryCreditClientBloodthirstKill(PlayerController local, int enemyId)
+        {
+            if (local == null || enemyId <= 0 || clientBloodthirstFloor != myFloor) return;
+            Bloodthirst bloodthirst = local.GetComponent<Bloodthirst>();
+            float hitAt;
+            if (bloodthirst == null || !clientBloodthirstHitAt.TryGetValue(enemyId, out hitAt)) return;
+            clientBloodthirstHitAt.Remove(enemyId);
+            if (!MasteryHiddenFloorRules.ShouldCreditClientBloodthirstKill(
+                true, true, Time.unscaledTime - hitAt, 2.0f))
+            {
+                return;
+            }
+            if (BloodthirstKillsField == null || BloodthirstRequiredField == null) return;
+            int kills = (int)BloodthirstKillsField.GetValue(bloodthirst) + 1;
+            int required = (int)BloodthirstRequiredField.GetValue(bloodthirst);
+            if (kills >= required)
+            {
+                kills = 0;
+                if (local.healthHaver != null && local.healthHaver.GetCurrentHealthPercentage() < 1f)
+                {
+                    local.healthHaver.ApplyHealing(0.5f);
+                    if (GameManager.HasInstance && GameManager.Instance.BloodthirstOptions != null)
+                    {
+                        BloodthirstSettings opts = GameManager.Instance.BloodthirstOptions;
+                        required = Mathf.Min(opts.NumKillsRequiredCap, required + opts.NumKillsAddedPerHealthGained);
+                    }
+                    GameObject vfx = BraveResources.Load<GameObject>("Global VFX/VFX_Healing_Sparkles_001");
+                    if (vfx != null) local.PlayEffectOnActor(vfx, Vector3.zero);
+                    AkSoundEngine.PostEvent("Play_OBJ_med_kit_01", bloodthirst.gameObject);
+                }
+            }
+            BloodthirstKillsField.SetValue(bloodthirst, kills);
+            BloodthirstRequiredField.SetValue(bloodthirst, required);
+        }
+
+        private static void ClientBloodthirstPostMovementPostfix(Bloodthirst __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || !GameManager.HasInstance) return;
+            PlayerController owner = BloodthirstPlayerField != null
+                ? BloodthirstPlayerField.GetValue(__instance) as PlayerController : null;
+            PlayerController primary = GameManager.Instance.PrimaryPlayer;
+            BloodthirstSettings opts = GameManager.Instance.BloodthirstOptions;
+            float radius = opts != null ? opts.Radius : 0f;
+            float dps = opts != null ? opts.DamagePerSecond : 0f;
+            if (!MasteryHiddenFloorRules.ShouldForwardClientBloodthirstAura(
+                plugin.IsClient,
+                plugin.sessionStarted,
+                owner != null && owner == primary && owner.CurrentRoom != null,
+                owner != null && owner.IsGhost,
+                owner != null && owner.IsStealthed,
+                Dungeon.IsGenerating,
+                BraveTime.DeltaTime,
+                radius,
+                dps))
+            {
+                return;
+            }
+            if (plugin.clientBloodthirstFloor != plugin.myFloor)
+            {
+                plugin.clientBloodthirstFloor = plugin.myFloor;
+                plugin.clientBloodthirstPendingDamage.Clear();
+                plugin.clientBloodthirstLastFlushAt.Clear();
+                plugin.clientBloodthirstHitAt.Clear();
+            }
+            List<AIActor> targets = plugin.PlayerReplicaRoomTargets(owner.CurrentRoom, plugin.clientItemReplicaTargets);
+            float sqrRadius = radius * radius;
+            float frameDamage = dps * BraveTime.DeltaTime;
+            float now = Time.unscaledTime;
+            for (int i = 0; i < targets.Count; i++)
+            {
+                AIActor actor = targets[i];
+                if (actor == null || !actor.CanBeBloodthirsted || actor.IsGone
+                    || actor.healthHaver == null || actor.healthHaver.IsDead)
+                {
+                    continue;
+                }
+                if ((actor.CenterPosition - owner.CenterPosition).sqrMagnitude >= sqrRadius) continue;
+                int id;
+                EnemyState enemy;
+                if (!plugin.TryFindEnemy(actor.healthHaver, out id, out enemy) || enemy.floor != plugin.myFloor) continue;
+                float acc;
+                if (!plugin.clientBloodthirstPendingDamage.TryGetValue(id, out acc)) acc = 0f;
+                acc += frameDamage;
+                float lastFlush;
+                if (!plugin.clientBloodthirstLastFlushAt.TryGetValue(id, out lastFlush)) lastFlush = -999f;
+                if (MasteryHiddenFloorRules.ShouldFlushAuraAccumulatedDamage(acc, now - lastFlush, 1.0f, 0.2f, 0.05f))
+                {
+                    plugin.clientBloodthirstPendingDamage[id] = 0f;
+                    plugin.clientBloodthirstLastFlushAt[id] = now;
+                    plugin.clientBloodthirstHitAt[id] = now;
+                    plugin.QueueEnemyHit(id, enemy, acc, Vector2.zero, CoreDamageTypes.None,
+                        DamageCategory.Normal, false, null, false, EnemyHitNativePlayerInstantEffect);
+                }
+                else
+                {
+                    plugin.clientBloodthirstPendingDamage[id] = acc;
+                }
+            }
+        }
+
+        private static void ApplyHostFireEffectToActor(
+            EtgMultiplayerPlugin plugin,
+            AIActor actor,
+            int slot,
+            GameActorFireEffect fire)
+        {
+            if (plugin == null || actor == null || fire == null || !actor.IsNormalEnemy || actor.IsHarmlessEnemy) return;
+            int prevSlot = plugin.applyingEffectAttributionSlot;
+            plugin.applyingEffectAttributionSlot = slot;
+            try
+            {
+                actor.ApplyEffect(fire);
+            }
+            finally
+            {
+                plugin.applyingEffectAttributionSlot = prevSlot;
+            }
+        }
+
+        private static GameActorFireEffect ResolveStandardFireEffect()
+        {
+            if (cachedCompanionIgniteFireEffect != null) return cachedCompanionIgniteFireEffect;
+            return ResolveCompanionIgniteFireEffect();
+        }
+
+        private static void ClientTrailZoneOnSpawnedPostfix(ProjectileTrailDamageZone __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null) return;
+            if (__instance.FireEffect != null && cachedCompanionIgniteFireEffect == null)
+            {
+                cachedCompanionIgniteFireEffect = __instance.FireEffect;
+            }
+            if (!MasteryHiddenFloorRules.ShouldSyncClientTrailZone(
+                plugin.IsClient, plugin.sessionStarted, __instance.damageToDeal, __instance.AppliesFire))
+            {
+                return;
+            }
+            plugin.StartCoroutine(plugin.ClientTrailZoneSyncRoutine(__instance, plugin.myFloor));
+        }
+
+        private System.Collections.IEnumerator ClientTrailZoneSyncRoutine(ProjectileTrailDamageZone zone, int startFloor)
+        {
+            if (zone == null) yield break;
+            float elapsed = 0f;
+            while (elapsed < zone.delayTime)
+            {
+                if (!IsClient || !sessionStarted || myFloor != startFloor || zone == null) yield break;
+                elapsed += BraveTime.DeltaTime;
+                yield return null;
+            }
+            if (!IsClient || !sessionStarted || myFloor != startFloor || zone == null) yield break;
+            if (!MasteryHiddenFloorRules.ShouldSyncClientTrailZone(
+                IsClient, sessionStarted, zone.damageToDeal, zone.AppliesFire))
+            {
+                yield break;
+            }
+            SpeculativeRigidbody srb = zone.GetComponent<SpeculativeRigidbody>();
+            if (srb == null || !PhysicsEngine.HasInstance) yield break;
+            List<SpeculativeRigidbody> overlaps = PhysicsEngine.Instance.GetOverlappingRigidbodies(srb);
+            if (overlaps == null) yield break;
+            for (int i = 0; i < overlaps.Count; i++)
+            {
+                SpeculativeRigidbody other = overlaps[i];
+                if (other == null) continue;
+                AIActor actor = other.aiActor ?? other.GetComponent<AIActor>();
+                if (actor == null || actor.healthHaver == null || actor.healthHaver.IsDead) continue;
+                int id;
+                EnemyState enemy;
+                if (!TryFindEnemy(actor.healthHaver, out id, out enemy) || enemy.floor != myFloor) continue;
+                if (zone.damageToDeal > 0f)
+                {
+                    QueueEnemyHit(id, enemy, zone.damageToDeal, Vector2.zero, CoreDamageTypes.Fire,
+                        DamageCategory.Normal, false, null, false, EnemyHitNativePlayerInstantEffect);
+                }
+                if (zone.AppliesFire && zone.FireEffect != null && id > 0)
+                {
+                    SendCustomEnvironmentTrapRequest(id, actor.CenterPosition, TrailZoneFireTrapAction);
+                }
+            }
+        }
+
+        private static bool ApplyTrailZoneFireTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsTrailZoneFireTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, TrailZoneFireTrapAction, id))
+            {
+                return true;
+            }
+            Peer remote;
+            EnemyState state;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || !__instance.enemyStates.TryGetValue(id, out state) || state == null
+                || state.floor != __instance.hostFloorCounter || state.actor == null
+                || state.actor.healthHaver == null || state.actor.healthHaver.IsDead
+                || ((Vector2)remote.netPos - (Vector2)state.actor.CenterPosition).sqrMagnitude > 4096f)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            ApplyHostFireEffectToActor(__instance, state.actor, slot, ResolveStandardFireEffect());
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static void ClientBoomerangStunPostfix(BoomerangProjectile __instance, CollisionData __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || __0 == null || __0.OtherRigidbody == null) return;
+            AIActor actor = __0.OtherRigidbody.aiActor;
+            if (actor == null || actor.healthHaver == null || actor.behaviorSpeculator == null) return;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            PlayerController thrower = BoomerangThrowerField != null
+                ? BoomerangThrowerField.GetValue(__instance) as PlayerController : null;
+            bool isLocal = primary != null && (__instance.Owner == primary || thrower == primary);
+            int enemyId = 0;
+            EnemyState enemy;
+            if (plugin.TryFindEnemy(actor.healthHaver, out enemyId, out enemy) && enemy.floor != plugin.myFloor)
+            {
+                enemyId = 0;
+            }
+            if (!MasteryHiddenFloorRules.ShouldSendClientBoomerangStunRequest(
+                plugin.IsClient, plugin.sessionStarted, isLocal, enemyId, __instance.StunDuration))
+            {
+                return;
+            }
+            int packed = MasteryHiddenFloorRules.PackEnemyIdAndDurationTenths(enemyId, __instance.StunDuration);
+            if (packed > 0)
+            {
+                plugin.SendCustomEnvironmentTrapRequest(packed, actor.CenterPosition, BoomerangStunTrapAction);
+            }
+        }
+
+        private static bool ApplyBoomerangStunTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsBoomerangStunTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, BoomerangStunTrapAction, id))
+            {
+                return true;
+            }
+            int enemyId;
+            float duration;
+            Peer remote;
+            EnemyState state;
+            if (!MasteryHiddenFloorRules.TryUnpackEnemyIdAndDurationTenths(id, out enemyId, out duration)
+                || __instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || !__instance.enemyStates.TryGetValue(enemyId, out state) || state == null
+                || state.floor != __instance.hostFloorCounter || state.actor == null
+                || state.actor.healthHaver == null || state.actor.healthHaver.IsDead
+                || state.actor.behaviorSpeculator == null
+                || ((Vector2)remote.netPos - (Vector2)state.actor.CenterPosition).sqrMagnitude > 4096f)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            state.actor.behaviorSpeculator.Stun(duration);
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static void ClientHeatRingTriggerPostfix(
+            float __0,
+            float __1,
+            GameActorFireEffect __2,
+            tk2dBaseSprite __3)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            if (__2 != null && cachedCompanionIgniteFireEffect == null) cachedCompanionIgniteFireEffect = __2;
+            if (!MasteryHiddenFloorRules.ShouldSendClientHeatRingRequest(
+                plugin.IsClient, plugin.sessionStarted, __2 != null && __3 != null, __0, __1))
+            {
+                return;
+            }
+            int packed = MasteryHiddenFloorRules.PackRadiusAndDurationTenths(__0, __1);
+            if (packed > 0)
+            {
+                plugin.SendCustomEnvironmentTrapRequest(packed, __3.WorldCenter, HeatRingIgniteTrapAction);
+            }
+        }
+
+        private static void ClientTempRadialIgniterStartPostfix(TemporaryRadialIgniter __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null) return;
+            if (__instance.igniteEffect != null && cachedCompanionIgniteFireEffect == null)
+            {
+                cachedCompanionIgniteFireEffect = __instance.igniteEffect;
+            }
+            if (!MasteryHiddenFloorRules.ShouldSendClientHeatRingRequest(
+                plugin.IsClient,
+                plugin.sessionStarted,
+                __instance.igniteEffect != null,
+                __instance.Radius,
+                __instance.Lifespan))
+            {
+                return;
+            }
+            int packed = MasteryHiddenFloorRules.PackRadiusAndDurationTenths(__instance.Radius, __instance.Lifespan);
+            if (packed > 0)
+            {
+                plugin.SendCustomEnvironmentTrapRequest(
+                    packed, __instance.transform.position.XY(), HeatRingIgniteTrapAction);
+            }
+        }
+
+        private static bool ApplyHeatRingIgniteTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsHeatRingIgniteTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, HeatRingIgniteTrapAction, id))
+            {
+                return true;
+            }
+            float radius;
+            float duration;
+            Peer remote;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (!MasteryHiddenFloorRules.TryUnpackRadiusAndDurationTenths(id, out radius, out duration)
+                || __instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || ((Vector2)remote.netPos - position).sqrMagnitude > 4096f
+                || gm == null || gm.Dungeon == null)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            GameActorFireEffect fire = ResolveStandardFireEffect();
+            if (fire != null)
+            {
+                __instance.StartCoroutine(
+                    __instance.HostHeatRingIgniteRoutine(__instance.hostFloorCounter, slot, position, radius, duration, fire));
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private System.Collections.IEnumerator HostHeatRingIgniteRoutine(
+            int startFloor,
+            int slot,
+            Vector2 center,
+            float radius,
+            float duration,
+            GameActorFireEffect fire)
+        {
+            float elapsed = 0f;
+            while (elapsed < duration && !IsClient && hosting && sessionStarted
+                && hostFloorCounter == startFloor && fire != null)
+            {
+                elapsed += BraveTime.DeltaTime;
+                RoomHandler room = GameManager.HasInstance && GameManager.Instance.Dungeon != null
+                    && GameManager.Instance.Dungeon.data != null
+                    ? GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(
+                        center.ToIntVector2(VectorConversions.Floor))
+                    : null;
+                if (room != null)
+                {
+                    room.ApplyActionToNearbyEnemies(center, radius, delegate(AIActor actor, float dist)
+                    {
+                        if (actor != null && actor.healthHaver != null && !actor.healthHaver.IsDead && !actor.IsGone)
+                        {
+                            ApplyHostFireEffectToActor(this, actor, slot, fire);
+                        }
+                    });
+                }
+                yield return null;
+            }
+        }
+
+        private static void ClientSpawnOnReloadDoSpawnPostfix(
+            SpawnObjectOnReloadPressed __instance,
+            PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __instance == null || __0 == null)
+            {
+                return;
+            }
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (__0 != primary) return;
+            plugin.StartCoroutine(plugin.ClientSpawnOnReloadIgniteRoutine(__instance, primary, plugin.myFloor));
+        }
+
+        private System.Collections.IEnumerator ClientSpawnOnReloadIgniteRoutine(
+            SpawnObjectOnReloadPressed trigger,
+            PlayerController owner,
+            int startFloor)
+        {
+            if (trigger == null) yield break;
+            float wait = trigger.DelayTime;
+            if (wait > 0f)
+            {
+                float ela = 0f;
+                while (ela < wait)
+                {
+                    if (!IsClient || !sessionStarted || myFloor != startFloor || trigger == null) yield break;
+                    ela += BraveTime.DeltaTime;
+                    yield return null;
+                }
+            }
+            if (!IsClient || !sessionStarted || myFloor != startFloor || trigger == null || owner == null) yield break;
+            Gun gun = SpawnOnReloadGunField != null ? SpawnOnReloadGunField.GetValue(trigger) as Gun : null;
+            if (gun == null || gun.barrelOffset == null) yield break;
+            Vector2 p1 = gun.barrelOffset.position.XY();
+            Vector2 delta = (gun.barrelOffset.rotation * Vector3.right * 2.5f).XY();
+            float deg = BraveMathCollege.Atan2Degrees(delta);
+            int packed = MasteryHiddenFloorRules.PackGoopLineParams(
+                MasteryHiddenFloorRules.GoopLineModeIgnite, deg, 2.5f, 2f);
+            if (packed > 0)
+            {
+                SendCustomEnvironmentTrapRequest(packed, p1, GoopLineInteractTrapAction);
+            }
+        }
+
+        private void SendClientBeamGoopLine(int mode, Vector2 p1, Vector2 p2, float radius)
+        {
+            Vector2 delta = p2 - p1;
+            float len = delta.magnitude;
+            if (len <= 0.05f || radius <= 0f) return;
+            float deg = BraveMathCollege.Atan2Degrees(delta);
+            int packed = MasteryHiddenFloorRules.PackGoopLineParams(mode, deg, len, radius);
+            if (packed > 0) SendCustomEnvironmentTrapRequest(packed, p1, GoopLineInteractTrapAction);
+        }
+
+        private static void ClientBasicBeamGoopPostfix(BasicBeamController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || __instance.projectile == null) return;
+            PlayerController owner = __instance.Owner as PlayerController;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            bool isLocal = owner != null && owner == primary;
+            CoreDamageTypes dt = __instance.projectile.damageTypes;
+            bool isIce = (dt & CoreDamageTypes.Ice) != 0;
+            bool isFire = (dt & CoreDamageTypes.Fire) != 0;
+            bool isElec = (dt & CoreDamageTypes.Electric) != 0;
+            if (!isIce && !isFire && !isElec) return;
+            if (plugin.clientBeamGoopFloor != plugin.myFloor)
+            {
+                plugin.clientBeamGoopFloor = plugin.myFloor;
+                plugin.clientBeamGoopLastSentAt.Clear();
+            }
+            int beamKey = __instance.GetInstanceID();
+            float now = Time.unscaledTime;
+            float lastSent;
+            if (!plugin.clientBeamGoopLastSentAt.TryGetValue(beamKey, out lastSent)) lastSent = -999f;
+            if (!MasteryHiddenFloorRules.ShouldSendClientGoopLineRequest(
+                plugin.IsClient, plugin.sessionStarted, isLocal, 1f, 1f, now - lastSent, 0.15f))
+            {
+                return;
+            }
+            if (BasicBeamBonesField == null || BasicBeamGetBonePosMethod == null) return;
+            System.Collections.IEnumerable rawBones =
+                BasicBeamBonesField.GetValue(__instance) as System.Collections.IEnumerable;
+            if (rawBones == null) return;
+            List<Vector2> pts = plugin.clientBeamGoopScratchBones;
+            pts.Clear();
+            foreach (object bone in rawBones)
+            {
+                if (bone == null) continue;
+                object posObj = BasicBeamGetBonePosMethod.Invoke(__instance, new object[] { bone });
+                if (posObj is Vector2) pts.Add((Vector2)posObj);
+            }
+            if (pts.Count == 0) return;
+            plugin.clientBeamGoopLastSentAt[beamKey] = now;
+            if (pts.Count <= 2)
+            {
+                if (isIce && __instance.boneType == BasicBeamController.BeamBoneType.Straight)
+                {
+                    float dist = BasicBeamDistanceField != null ? (float)BasicBeamDistanceField.GetValue(__instance) : 0f;
+                    if (dist > 0.05f)
+                    {
+                        Vector2 p2 = pts[0] + BraveMathCollege.DegreesToVector(__instance.transform.eulerAngles.z).normalized * dist;
+                        plugin.SendClientBeamGoopLine(MasteryHiddenFloorRules.GoopLineModeFreeze, pts[0], p2, 1f);
+                    }
+                }
+                return;
+            }
+            int maxSegments = 4;
+            int step = Mathf.Max(1, (pts.Count - 1 + maxSegments - 1) / maxSegments);
+            for (int i = 0; i < pts.Count - 1; i += step)
+            {
+                int nextIdx = Mathf.Min(pts.Count - 1, i + step);
+                Vector2 a = pts[i];
+                Vector2 b = pts[nextIdx];
+                if (isIce) plugin.SendClientBeamGoopLine(MasteryHiddenFloorRules.GoopLineModeFreeze, a, b, 1f);
+                if (isFire) plugin.SendClientBeamGoopLine(MasteryHiddenFloorRules.GoopLineModeIgnite, a, b, 1f);
+                if (isElec) plugin.SendClientBeamGoopLine(MasteryHiddenFloorRules.GoopLineModeElectrify, a, b, 1f);
+            }
+        }
+
+        private static bool ApplyGoopLineInteractTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsGoopLineInteractTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, GoopLineInteractTrapAction, id))
+            {
+                return true;
+            }
+            int mode;
+            float deg;
+            float length;
+            float radius;
+            Peer remote;
+            if (!MasteryHiddenFloorRules.TryUnpackGoopLineParams(id, out mode, out deg, out length, out radius)
+                || __instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || ((Vector2)remote.netPos - position).sqrMagnitude > 4096f)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            Vector2 p2 = position + BraveMathCollege.DegreesToVector(deg) * length;
+            if (mode == MasteryHiddenFloorRules.GoopLineModeIgnite)
+            {
+                DeadlyDeadlyGoopManager.IgniteGoopsLine(position, p2, radius);
+            }
+            else if (mode == MasteryHiddenFloorRules.GoopLineModeFreeze)
+            {
+                DeadlyDeadlyGoopManager.FreezeGoopsLine(position, p2, radius);
+            }
+            else
+            {
+                DeadlyDeadlyGoopManager.ElectrifyGoopsLine(position, p2, radius);
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static void ClientGunGoopReloadClearPrefix(Gun __instance, out bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null) return;
+            PlayerController owner = __instance.CurrentOwner as PlayerController;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            __state = MasteryHiddenFloorRules.ShouldSendClientGoopReloadClearRequest(
+                plugin.IsClient,
+                plugin.sessionStarted,
+                owner != null && owner == primary,
+                __instance.GoopReloadsFree,
+                owner != null && owner.CurrentGoop != null,
+                __instance.IsReloading,
+                __instance.reloadTime,
+                __instance.IsHeroSword && !__instance.HeroSwordDoesntBlank);
+        }
+
+        private static void ClientGunGoopReloadClearPostfix(Gun __instance, bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (!__state || plugin == null || __instance == null) return;
+            GameActor owner = __instance.CurrentOwner;
+            if (owner != null)
+            {
+                plugin.SendCustomEnvironmentTrapRequest(20, owner.CenterPosition, ClearGoopCircleTrapAction);
+            }
+        }
+
+        private static bool ApplyClearGoopCircleTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsClearGoopCircleTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, ClearGoopCircleTrapAction, id))
+            {
+                return true;
+            }
+            Peer remote;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || ((Vector2)remote.netPos - position).sqrMagnitude > 4096f)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            float radius = Mathf.Clamp(id / 10f, 0.5f, 8.0f);
+            DeadlyDeadlyGoopManager.DelayedClearGoopsInRadius(position, radius);
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
         }
     }
 }

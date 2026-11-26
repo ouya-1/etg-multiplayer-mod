@@ -876,6 +876,73 @@ public static class MasteryHiddenFloorRulesTests
             && MasteryHiddenFloorRules.ShouldForwardClientComplexTrailDamage(true, true, true, 1.0f, 1.0f)
             && !MasteryHiddenFloorRules.ShouldForwardClientComplexTrailDamage(true, true, true, 1.0f, 0.2f));
 
+        int r20EnemyId;
+        float r20Duration;
+        int packedBoomerang = MasteryHiddenFloorRules.PackEnemyIdAndDurationTenths(1234, 5.0f);
+        bool boomUnpacked = MasteryHiddenFloorRules.TryUnpackEnemyIdAndDurationTenths(
+            packedBoomerang, out r20EnemyId, out r20Duration);
+        float r20Radius;
+        float r20HeatDur;
+        int packedHeat = MasteryHiddenFloorRules.PackRadiusAndDurationTenths(4.5f, 3.2f);
+        bool heatUnpacked = MasteryHiddenFloorRules.TryUnpackRadiusAndDurationTenths(
+            packedHeat, out r20Radius, out r20HeatDur);
+        int goopMode;
+        float goopDeg;
+        float goopLen;
+        float goopRad;
+        int packedGoop = MasteryHiddenFloorRules.PackGoopLineParams(
+            MasteryHiddenFloorRules.GoopLineModeFreeze, -45f, 12.5f, 1.0f);
+        bool goopUnpacked = MasteryHiddenFloorRules.TryUnpackGoopLineParams(
+            packedGoop, out goopMode, out goopDeg, out goopLen, out goopRad);
+
+        Check("r20_bloodthirst_trailzone_boomerang_heatring_goopline_gungine_gates",
+            MasteryHiddenFloorRules.ShouldForwardClientBloodthirstAura(
+                true, true, true, false, false, false, 0.016f, 6f, 10f)
+            && !MasteryHiddenFloorRules.ShouldForwardClientBloodthirstAura(
+                true, true, true, true, false, false, 0.016f, 6f, 10f)
+            && !MasteryHiddenFloorRules.ShouldForwardClientBloodthirstAura(
+                true, true, false, false, false, false, 0.016f, 6f, 10f)
+            && MasteryHiddenFloorRules.ShouldCreditClientBloodthirstKill(true, true, 0.4f, 2.0f)
+            && !MasteryHiddenFloorRules.ShouldCreditClientBloodthirstKill(true, false, 0.4f, 2.0f)
+            && !MasteryHiddenFloorRules.ShouldCreditClientBloodthirstKill(true, true, 3.5f, 2.0f)
+            && MasteryHiddenFloorRules.ShouldSyncClientTrailZone(true, true, 5f, false)
+            && MasteryHiddenFloorRules.ShouldSyncClientTrailZone(true, true, 0f, true)
+            && !MasteryHiddenFloorRules.ShouldSyncClientTrailZone(true, true, 0f, false)
+            && MasteryHiddenFloorRules.IsTrailZoneFireTrapRequest(true, true, 0xCB, 0xCB, 42)
+            && !MasteryHiddenFloorRules.IsTrailZoneFireTrapRequest(true, true, 0xCB, 0xCB, 0)
+            && packedBoomerang > 0
+            && boomUnpacked
+            && r20EnemyId == 1234
+            && System.Math.Abs(r20Duration - 5.0f) < 0.01f
+            && MasteryHiddenFloorRules.PackEnemyIdAndDurationTenths(0, 5.0f) == 0
+            && MasteryHiddenFloorRules.ShouldSendClientBoomerangStunRequest(true, true, true, 1234, 5.0f)
+            && !MasteryHiddenFloorRules.ShouldSendClientBoomerangStunRequest(true, true, false, 1234, 5.0f)
+            && MasteryHiddenFloorRules.IsBoomerangStunTrapRequest(true, true, 0xCA, 0xCA, packedBoomerang)
+            && !MasteryHiddenFloorRules.IsBoomerangStunTrapRequest(true, true, 0xCA, 0xCA, 0)
+            && packedHeat > 0
+            && heatUnpacked
+            && System.Math.Abs(r20Radius - 4.5f) < 0.01f
+            && System.Math.Abs(r20HeatDur - 3.2f) < 0.01f
+            && MasteryHiddenFloorRules.ShouldSendClientHeatRingRequest(true, true, true, 4.5f, 3.2f)
+            && !MasteryHiddenFloorRules.ShouldSendClientHeatRingRequest(true, true, false, 4.5f, 3.2f)
+            && MasteryHiddenFloorRules.IsHeatRingIgniteTrapRequest(true, true, 0xC9, 0xC9, packedHeat)
+            && !MasteryHiddenFloorRules.IsHeatRingIgniteTrapRequest(true, true, 0xC9, 0xC9, 0)
+            && packedGoop > 0
+            && goopUnpacked
+            && goopMode == MasteryHiddenFloorRules.GoopLineModeFreeze
+            && System.Math.Abs(goopDeg - 315f) < 0.01f
+            && System.Math.Abs(goopLen - 12.5f) < 0.01f
+            && System.Math.Abs(goopRad - 1.0f) < 0.01f
+            && MasteryHiddenFloorRules.ShouldSendClientGoopLineRequest(true, true, true, 2.5f, 2f, 0.15f, 0.15f)
+            && !MasteryHiddenFloorRules.ShouldSendClientGoopLineRequest(true, true, true, 2.5f, 2f, 0.05f, 0.15f)
+            && MasteryHiddenFloorRules.IsGoopLineInteractTrapRequest(true, true, 0xC8, 0xC8, packedGoop)
+            && !MasteryHiddenFloorRules.IsGoopLineInteractTrapRequest(true, true, 0xC8, 0xC8, 0)
+            && MasteryHiddenFloorRules.ShouldSendClientGoopReloadClearRequest(true, true, true, true, true, false, 1.2f, false)
+            && !MasteryHiddenFloorRules.ShouldSendClientGoopReloadClearRequest(true, true, true, false, true, false, 1.2f, false)
+            && !MasteryHiddenFloorRules.ShouldSendClientGoopReloadClearRequest(true, true, true, true, false, false, 1.2f, false)
+            && MasteryHiddenFloorRules.IsClearGoopCircleTrapRequest(true, true, 0xC7, 0xC7, 20)
+            && !MasteryHiddenFloorRules.IsClearGoopCircleTrapRequest(true, true, 0xC7, 0xC7, 2));
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }
