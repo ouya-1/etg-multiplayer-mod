@@ -50,8 +50,25 @@ public class ProjectileModule
     public Projectile finalProjectile;
     public ProjectileVolleyData finalVolley;
 }
+public class GameActorCharmEffect : GameActorEffect { }
+public class GameActorCheeseEffect : GameActorEffect
+{
+    public float CheeseAmount, CheeseGoopRadius, debrisAngleVariance;
+    public int crystalNum = 4, crystalRot = 8, debrisMinForce = 5, debrisMaxForce = 5;
+    public Vector2 crystalVariation = new Vector2(0.05f, 0.05f);
+    public object CheeseGoop;
+    public List<GameObject> CheeseCrystals;
+    public GameObject vfxExplosion;
+}
+public class FixtureSprite { public object Collection; public int spriteId; }
 public class Projectile
 {
+    public FixtureSprite sprite;
+    public string name;
+    public Gun PossibleSourceGun;
+    public bool AppliesCharm, AppliesCheese;
+    public GameActorCharmEffect charmEffect;
+    public GameActorCheeseEffect cheeseEffect;
     public bool AppliesFreeze, AppliesPoison, AppliesFire;
     public GameActorFreezeEffect freezeEffect;
     public GameActorHealthEffect healthEffect;
@@ -233,6 +250,61 @@ namespace EtgMultiplayer
             ProjectileModule module = new ProjectileModule();
             module.projectiles.Add(projectile);
             return new Gun { PickupObjectId = pickup, singleModule = module };
+        }
+
+        private static void DirectGunResources()
+        {
+            freezeEffectSources = null;
+            PickupObjectDatabase database = PickupObjectDatabase.Instance = new PickupObjectDatabase();
+            Gun bow = ResourceGun(200, null);
+            Projectile arrow = new Projectile { name = "Arrow_Charmed", AppliesCharm = true,
+                charmEffect = new GameActorCharmEffect { effectIdentifier = "charm", duration = 6f,
+                    AffectsPlayers = false, OverheadVFX = new GameObject("charm overhead") } };
+            bow.singleModule.chargeProjectiles.Add(new ProjectileModule.ChargeProjectile { Projectile = new Projectile { name = "Arrow" } });
+            bow.singleModule.chargeProjectiles.Add(new ProjectileModule.ChargeProjectile { Projectile = arrow });
+            database.items.Add(bow);
+            string[] names = { "Cheese_Projectile_Crumb", "Cheese_Projectile_Wedge", "Cheese_Projectile_Wheel" };
+            Gun gun = ResourceGun(626, null);
+            gun.singleModule.projectiles.Clear();
+            int[] copies = { 3, 2, 1 };
+            foreach (int i in new[] { 0, 1, 2 })
+            {
+                Projectile prefab = new Projectile { name = names[i], AppliesCheese = true, cheeseEffect = new GameActorCheeseEffect
+                    { CheeseAmount = 50f, CheeseGoopRadius = 6f, CheeseGoop = new object(),
+                    CheeseCrystals = new List<GameObject> { new GameObject("cheese crystal") }, vfxExplosion = new GameObject("cheese burst"),
+                    stackMode = GameActorEffect.EffectStackingMode.DarkSoulsAccumulate } };
+                for (int j = 0; j < copies[i]; ++j) gun.singleModule.projectiles.Add(prefab);
+            }
+            database.items.Add(gun);
+            FreezeEffectSource source;
+            Projectile live = new Projectile { name = "Arrow_Charmed(Clone)004", PossibleSourceGun = bow, AppliesCharm = true,
+                charmEffect = new GameActorCharmEffect { effectIdentifier = "charm", duration = 6f,
+                    AffectsPlayers = false, OverheadVFX = arrow.charmEffect.OverheadVFX } };
+            CheckResource(TryDescribeDirectGunStatus(live, live.charmEffect, out source) && source.pickup == 200
+                && source.projectileKind == 2 && source.variant == 1 && ReferenceEquals(ResolveDirectGunStatus(source), arrow.charmEffect),
+                "gun 200 cloned full-charge charm resolves authored charge variant 1");
+            live.name = "Arrow(Clone)004";
+            CheckResource(!TryDescribeDirectGunStatus(live, live.charmEffect, out source), "low bow charge cannot claim full-charge charm");
+            live.name = "Arrow_Charmed(Clone)004"; live.charmEffect.duration = 3;
+            CheckResource(!TryDescribeDirectGunStatus(live, live.charmEffect, out source), "unmatched charm definition not replaced");
+            foreach (int index in new[] { 0, 3, 5 })
+            {
+                Projectile prefab = gun.singleModule.projectiles[index];
+                live = new Projectile { name = prefab.name + "(Clone)", PossibleSourceGun = gun, AppliesCheese = true,
+                    cheeseEffect = new GameActorCheeseEffect { CheeseAmount = 50f, CheeseGoopRadius = 6f, CheeseGoop = prefab.cheeseEffect.CheeseGoop,
+                        CheeseCrystals = new List<GameObject>(prefab.cheeseEffect.CheeseCrystals), vfxExplosion = prefab.cheeseEffect.vfxExplosion,
+                        stackMode = GameActorEffect.EffectStackingMode.DarkSoulsAccumulate } };
+                CheckResource(TryDescribeDirectGunStatus(live, live.cheeseEffect, out source) && source.pickup == 626
+                    && source.projectileKind == 1 && source.variant == index && ReferenceEquals(ResolveDirectGunStatus(source), prefab.cheeseEffect),
+                    "gun 626 clone resolves its own cheese variant " + index);
+                live.cheeseEffect.CheeseAmount = 75f;
+                CheckResource(!TryDescribeDirectGunStatus(live, live.cheeseEffect, out source), "unmapped cheese potency not replaced " + index);
+                live.cheeseEffect.CheeseAmount = 50f; live.cheeseEffect.CheeseCrystals.Clear();
+                CheckResource(!TryDescribeDirectGunStatus(live, live.cheeseEffect, out source), "different cheese resource not replaced " + index);
+                live.cheeseEffect.CheeseCrystals = prefab.cheeseEffect.CheeseCrystals;
+                live.cheeseEffect.crystalRot++;
+                CheckResource(!TryDescribeDirectGunStatus(live, live.cheeseEffect, out source), "shared cheese crystals with a different rotation stay native " + index);
+            }
         }
 
         private static void HealthResourceCases()
@@ -702,6 +774,7 @@ namespace EtgMultiplayer
             CheckResource(freezeEffectSources.Count == candidateCount, "ephemeral clones do not grow source table");
             CheckResource(database.reads == 1, "loaded database enumerated only once");
             HealthResourceCases();
+            DirectGunResources();
             Console.WriteLine("FREEZE-RESOURCES checks=" + resourceChecks + " failures=" + resourceFailures);
             return resourceFailures == 0 ? 0 : 1;
         }

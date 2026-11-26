@@ -4,7 +4,7 @@ param(
     [string]$DevolverFixturePath = (Join-Path $PSScriptRoot 'DevolverTests.cs'),
     [string]$GameDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('none','missing-hook','missing-projectile-transmog','lost-amount','lost-partial','missing-deferred','local-apply','reverse-order','probability','beam-lethal','lost-thaw-owner','missing-destroy-cleanup','missing-derived-hook')]
+    [ValidateSet('none','missing-hook','missing-direct-gun','broad-direct-gun','missing-projectile-transmog','lost-amount','lost-partial','missing-deferred','local-apply','reverse-order','probability','beam-lethal','lost-thaw-owner','missing-destroy-cleanup','missing-derived-hook')]
     [string]$NegativeControl = 'none',
     [ValidateSet('Freeze','Stun','ExplosionFreeze','Blank','HealthFire','Wolf')][string]$Suite = 'Freeze',
     [ValidateSet('none','missing-projectile-transpiler','missing-beam-transpiler','missing-deferred',
@@ -186,6 +186,14 @@ try {
         $expected = 'FAIL blank direct and natural thaw retain owner and room False'
     }
     switch ($NegativeControl) {
+        'missing-direct-gun' {
+            $stun = Mutate $stun 'bool direct = !beam && i >= 3' 'bool direct = false && i >= 3'
+            $expected = 'FAIL native roll once, no direct status on replica True'
+        }
+        'broad-direct-gun' {
+            $freeze = Mutate $freeze 'return CaptureProjectileEffect(__instance, effect, sourcePartialAmount, null);' 'return CaptureProjectileEffect(__instance, effect, sourcePartialAmount, Instance != null && Instance.devolverScope != null && (effect is GameActorCharmEffect || effect is GameActorCheeseEffect) ? Instance.devolverScope.projectile : null);'
+            $expected = 'FAIL same cheese reference stays native outside the direct field call OnHitEnemy'
+        }
         'missing-projectile-transmog' {
             $devolver = Mutate $devolver 'transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DevolverTranspiler"),' ''
             $expected = 'FAIL plain projectile sends damage and selected GUID together'
@@ -489,6 +497,11 @@ try {
         $sources += Generated 'ExplosionEnvironmentBoundary.cs' ('using System; using System.Collections; using System.Collections.Generic; using UnityEngine; using Dungeonator;' + $environmentText)
         $result.boundary += ' Explosion suite executes complete native ExplosiveModifier/ExplosionData and verbatim Exploder factories plus complete HandleExplosion iterator; real production source/factory/MoveNext transpiler and finalizer with ScopedNativeIterator. Native rectangle distance methods execute on configured hitboxes. Existing freeze health/Combat/room model is reused. CLR coroutine clock and Unity destruction truthiness are boundaries; graphics, force, goop, unrelated explosion notifications and bullet deletion are sinks. CerebralBore and MatterAntimatter call sites are installed but not claimed as this suite coverage. Configured freeze resource addresses are injected; resource discovery is tested separately.'
     }
+    if ($Suite -eq 'Freeze') {
+        $sources += Join-Path $nativeRoot 'GameActorCharmEffect.cs'
+        $sources += Join-Path $nativeRoot 'GameActorCheeseEffect.cs'
+        $result.boundary += ' Native direct charm and cheese effects execute against the authority. Target flags and cheese accumulation are observed; AI target selection, Unity clones, audio/graphics, death goop and transport remain boundaries. Gun ID/prefab inputs and effect address resolution are configured here; resource discovery runs separately. The non-unit partial is injected at the direct call adapter (ordinary native partial is 1). Same-reference list and extra OnHitEnemy calls stay native on the replica.'
+    }
     $sources += Join-Path $sourceRoot 'EtgMultiplayerProjectileWire.cs'
     $wire = Members (Product 'EtgMultiplayerProtocol.cs') 'WireProtocol' @('Revision','CompatibilityRevision','MaxInnerPayload','DatagramBudget','EnvelopeSize')
     if ($Suite -eq 'Wolf') { $wire += Members (Product 'EtgMultiplayerProtocol.cs') 'WireProtocol' @('Magic') }
@@ -779,6 +792,7 @@ if (decision.State == TxnState.Executed)
     $references.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile((Join-Path $core '0Harmony.dll')))
     $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
     $parseOptions = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default
+    if ($Suite -eq 'Freeze') { $parseOptions = $parseOptions.WithPreprocessorSymbols([string[]]@('DIRECT_GUN_TESTS')) }
     if ($Suite -in @('Stun','Blank')) { $parseOptions = $parseOptions.WithPreprocessorSymbols([string[]]@('STUN_TESTS')) }
     if ($Suite -eq 'HealthFire') { $parseOptions = $parseOptions.WithPreprocessorSymbols([string[]]@('STUN_TESTS','HEALTH_FIRE_TESTS')) }
     if ($Suite -eq 'ExplosionFreeze') { $parseOptions = $parseOptions.WithPreprocessorSymbols([string[]]@('EXPLOSION_TESTS')) }

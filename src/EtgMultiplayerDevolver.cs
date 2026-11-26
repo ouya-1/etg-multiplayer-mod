@@ -52,6 +52,9 @@ namespace EtgMultiplayer
                 || CheckpointLocalBlocked || projectile == null
                 || projectile.Owner != GameManager.Instance.PrimaryPlayer) return null;
             bool capture = (collision && projectile.CanTransmogrify) || projectile.GetComponent<DevolverModifier>() != null
+                || (!beam && projectile.PossibleSourceGun != null
+                    && ((projectile.AppliesCharm && projectile.PossibleSourceGun.PickupObjectId == 200)
+                        || (projectile.AppliesCheese && projectile.PossibleSourceGun.PickupObjectId == 626)))
                 || projectile.AppliesFreeze || projectile.AppliesStun || projectile.AppliesPoison || projectile.AppliesFire
                 || projectile.statusEffectsToApply.Exists(effect => effect is GameActorFreezeEffect
                     || (effect is GameActorHealthEffect && (effect.GetType() == typeof(GameActorHealthEffect)
