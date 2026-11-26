@@ -281,6 +281,10 @@
 
 完整读 `src/EtgMultiplayerPastSceneVisual.cs`（主机材质/网格/粒子采集、客机重建、更新与释放）、`tests/PastSceneVisualTests.cs` 与 `tests/test_past_scene_visual.ps1`。`EtgMultiplayerPastScene.cs` 的调用点和 `PastSceneWire` 的子网格/材质对数只按相关段核。与 #1874 不同，此处有多个 `int[]` 索引槽而非单个 `List<int>`；合并最终包围盒请求的证据见[卡顿专题](steam-stutter-audit-20261120.md)。未改粒子、传输及原有材质身份规则。
 
+### #1878：不为静默移除包生成诊断 ID 文本
+
+完整核 `src/EtgMultiplayerEntityIds.cs` 和新增 `tests/test_enemy_remove_arrival_log.ps1`，沿 `0x11` 的合规组包、收端分派和整包消费分别取点。移除日志只观察实例的前 400 批；12 条前缀以外的 ID 与日志资格无关，但仍须消费。修复与分配对照见[卡顿专题](steam-stutter-audit-20261120.md)。未把整个 `EtgMultiplayerMod.cs` 算作已通读。
+
 ## 全项目仍需继续
 
 `ed0d22f6` 有 7,773 个 tracked 路径（tests 3,329；其余目录数量同下列 `b25b3e12` 基线）。本轮完整阅读两份运动分析器 `tests/analyze_motion_backsteps.py`、`tests/analyze_projectile_motion.ps1`、记录器 `tests/RealPlayProjectileMotion.cs`、轻重档汇总及其离线门；前者测远端身体而非玩家弹。另读完整的 `src/EtgMultiplayerWolfHits.cs` 与 `src/EtgMultiplayerPlayerOrbitalDamage.cs`：Wolf 仅效果的真实包有 action，排队端不因直伤为 0 调用伤害；蓝色轨道石的真实回调转发原生 `DamageToEnemiesOnShot`，原版默认 10，不能仅凭零值分支就推断常规游戏出错。这是源路径核验，不算实机或全域覆盖。

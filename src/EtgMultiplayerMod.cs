@@ -7321,25 +7321,29 @@ namespace EtgMultiplayer
             }
             else if (type == MsgEnemyRemove)
             {
-                // P3-2 诊断（有界 40 批）：客户端的移除包**到没到**。发送侧已证明发过 id 24（sweep #17）。
+                // 前 400 批都计数；前 12 条里有大 ID 才记录整段前缀。
                 if (IsClient && enemyRemoveArrivals < 400)
                 {
                     enemyRemoveArrivals++;
+                    int observed = 0;
                     bool interesting = false;
-                    string arrived = "";
-                    int arrivedCount = data.Length > 6 ? data[6] : 0;
-                    for (int i = 0; i < arrivedCount && i < 12; i++)
+                    int count = data.Length > 6 ? Math.Min((int)data[6], 12) : 0;
+                    for (; observed < count; observed++)
                     {
-                        int at = 8 + 3 * i;
+                        int at = 8 + 3 * observed;
                         if (at + 2 > data.Length) break;
-                        int arrivedId = BitConverter.ToUInt16(data, at);
-                        // 只记"大 id"（案例后期的夹具敌人；前期敌人的反复重发会把日志淹没）。
-                        // 只记 id>=20 的批：16/17 会被重发环反复重播，把日志上限吃掉（上一轮的测量缺陷）。
-                        if (arrivedId >= 20) interesting = true;
-                        arrived += (i == 0 ? "" : ",") + arrivedId;
+                        if (BitConverter.ToUInt16(data, at) >= 20) interesting = true;
                     }
                     if (interesting)
-                        LogBoth("enemy removal arrival #" + enemyRemoveArrivals + " ids=" + arrived);
+                    {
+                        var line = new StringBuilder("enemy removal arrival #").Append(enemyRemoveArrivals).Append(" ids=");
+                        for (int i = 0; i < observed; i++)
+                        {
+                            if (i != 0) line.Append(',');
+                            line.Append((int)BitConverter.ToUInt16(data, 8 + 3 * i));
+                        }
+                        LogBoth(line.ToString());
+                    }
                 }
                 if (IsClient) HandleEnemyRemove(data);
             }
