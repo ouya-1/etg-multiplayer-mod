@@ -174,8 +174,8 @@ namespace EtgMultiplayer
             // 此时再写“弹匣”就等于把同一个数字写两遍，而且“弹匣”这个词是错的；无限弹时更会变成 int.MaxValue。
             stats.Append('\n');
             int shotsInClip = defaultModule.GetModNumberOfShotsInClip(gun.CurrentOwner);
-            if (shotsInClip > 0 && !gun.InfiniteAmmo)
-                stats.Append(DropInfoTextMagazine()).Append(' ').Append(gun.ClipCapacity).Append(" | ");
+            if (shotsInClip > 0)
+                stats.Append(DropInfoTextMagazine()).Append(' ').Append(shotsInClip).Append(" | ");
             stats.Append(DropInfoTextReserveAmmo()).Append(' ')
                 // 原生 `maxAmmo` 是“弹匣 + 后备”的总上限（UI 的 ammo/maxAmmo），不是单指后备弹。
                 .Append(gun.InfiniteAmmo ? DropInfoTextInfinite() : DropInfoNumber(gun.AdjustedMaxAmmo))
@@ -410,7 +410,9 @@ namespace EtgMultiplayer
             signature = signature * 31 + gun.AdjustedMaxAmmo;
             signature = signature * 31 + gun.AdjustedReloadTime.GetHashCode();
             signature = signature * 31 + (int)gun.gunClass;
-            signature = signature * 31 + gun.PurchasePrice;
+            // The card omits base prices for these qualities; the native lookup also logs an error.
+            if (gun.quality != PickupObject.ItemQuality.SPECIAL && gun.quality != PickupObject.ItemQuality.EXCLUDED)
+                signature = signature * 31 + gun.PurchasePrice;
             signature = signature * 31 + (int)module.shootStyle;
             signature = signature * 31 + module.projectiles.Count;
             signature = signature * 31 + module.chargeProjectiles.Count;

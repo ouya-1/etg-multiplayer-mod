@@ -459,6 +459,102 @@ public static class MasteryHiddenFloorRulesTests
             && !MasteryHiddenFloorRules.ShouldBlockRatTheftForRemotePeer(true, false, true, 10f, true, true, 1, false)
             && !MasteryHiddenFloorRules.ShouldBlockRatTheftForRemotePeer(true, true, false, 10f, true, true, 1, false));
 
+        Check("keep_hostile_or_refusing_bello_in_room_gate",
+            MasteryHiddenFloorRules.ShouldKeepHostileOrRefusingBelloInRoom(true, true, 2, false, true)
+            && MasteryHiddenFloorRules.ShouldKeepHostileOrRefusingBelloInRoom(true, true, 6, false, true)
+            && !MasteryHiddenFloorRules.ShouldKeepHostileOrRefusingBelloInRoom(false, true, 2, false, true)
+            && !MasteryHiddenFloorRules.ShouldKeepHostileOrRefusingBelloInRoom(true, false, 2, false, true)
+            && !MasteryHiddenFloorRules.ShouldKeepHostileOrRefusingBelloInRoom(true, true, 0, false, true)
+            && !MasteryHiddenFloorRules.ShouldKeepHostileOrRefusingBelloInRoom(true, true, 4, false, true)
+            && !MasteryHiddenFloorRules.ShouldKeepHostileOrRefusingBelloInRoom(true, true, 2, true, true)
+            && !MasteryHiddenFloorRules.ShouldKeepHostileOrRefusingBelloInRoom(true, true, 6, false, false));
+
+        Check("prevent_pot_fairy_lonely_suicide_gate",
+            MasteryHiddenFloorRules.ShouldPreventPotFairyLonelySuicide(true, true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldPreventPotFairyLonelySuicide(false, true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldPreventPotFairyLonelySuicide(true, false, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldPreventPotFairyLonelySuicide(true, true, false, true, true)
+            && !MasteryHiddenFloorRules.ShouldPreventPotFairyLonelySuicide(true, true, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldPreventPotFairyLonelySuicide(true, true, true, true, false));
+
+        Check("allow_coop_demon_face_entry_gate",
+            MasteryHiddenFloorRules.ShouldAllowCoopDemonFaceEntry(true, false, 1f, 0.01f, false)
+            && MasteryHiddenFloorRules.ShouldAllowCoopDemonFaceEntry(true, false, 0f, 1f, true)
+            && !MasteryHiddenFloorRules.ShouldAllowCoopDemonFaceEntry(false, false, 2f, 0.01f, true)
+            && !MasteryHiddenFloorRules.ShouldAllowCoopDemonFaceEntry(true, true, 2f, 0.01f, true)
+            && !MasteryHiddenFloorRules.ShouldAllowCoopDemonFaceEntry(true, false, 0f, 0.01f, false));
+
+        Check("trigger_client_mimic_on_chest_broken_gate",
+            MasteryHiddenFloorRules.ShouldTriggerClientMimicOnChestBroken(true, true, true, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldTriggerClientMimicOnChestBroken(false, true, true, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldTriggerClientMimicOnChestBroken(true, false, true, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldTriggerClientMimicOnChestBroken(true, true, false, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldTriggerClientMimicOnChestBroken(true, true, true, false, true, false)
+            && !MasteryHiddenFloorRules.ShouldTriggerClientMimicOnChestBroken(true, true, true, true, false, false)
+            && !MasteryHiddenFloorRules.ShouldTriggerClientMimicOnChestBroken(true, true, true, true, true, true));
+
+        Check("include_sleeping_door_in_snapshot_gate",
+            MasteryHiddenFloorRules.ShouldIncludeSleepingDoorInSnapshot(true, true, true, true, false, false)
+            && MasteryHiddenFloorRules.ShouldIncludeSleepingDoorInSnapshot(true, true, true, false, true, false)
+            && !MasteryHiddenFloorRules.ShouldIncludeSleepingDoorInSnapshot(false, true, true, true, false, false)
+            && !MasteryHiddenFloorRules.ShouldIncludeSleepingDoorInSnapshot(true, false, true, true, false, false)
+            && !MasteryHiddenFloorRules.ShouldIncludeSleepingDoorInSnapshot(true, true, false, true, false, false)
+            && !MasteryHiddenFloorRules.ShouldIncludeSleepingDoorInSnapshot(true, true, true, false, false, false)
+            && !MasteryHiddenFloorRules.ShouldIncludeSleepingDoorInSnapshot(true, true, true, true, true, true));
+
+        Check("client_confirmed_hit_callbacks_gate",
+            MasteryHiddenFloorRules.ShouldDispatchClientConfirmedHitCallbacks(true, true, true, 12f, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldDispatchClientConfirmedHitCallbacks(false, true, true, 12f, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldDispatchClientConfirmedHitCallbacks(true, false, true, 12f, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldDispatchClientConfirmedHitCallbacks(true, true, false, 12f, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldDispatchClientConfirmedHitCallbacks(true, true, true, 0f, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldDispatchClientConfirmedHitCallbacks(true, true, true, 12f, false, true, false)
+            && !MasteryHiddenFloorRules.ShouldDispatchClientConfirmedHitCallbacks(true, true, true, 12f, true, false, false)
+            && !MasteryHiddenFloorRules.ShouldDispatchClientConfirmedHitCallbacks(true, true, true, 12f, true, true, true));
+
+        Check("client_any_enemy_damaged_guard",
+            MasteryHiddenFloorRules.ShouldInvokeClientAnyEnemyDamagedCallback(true, true)
+            && !MasteryHiddenFloorRules.ShouldInvokeClientAnyEnemyDamagedCallback(false, true)
+            && !MasteryHiddenFloorRules.ShouldInvokeClientAnyEnemyDamagedCallback(true, false));
+
+        float blessedThreshold;
+        Check("client_blessed_run_gun_swap",
+            !MasteryHiddenFloorRules.ComputeClientBlessedRunGunSwap(false, true, 5, 50f, 300f, out blessedThreshold)
+            && blessedThreshold == 200f
+            && MasteryHiddenFloorRules.ComputeClientBlessedRunGunSwap(true, true, 5, 100f, 10f, out blessedThreshold)
+            && blessedThreshold == 200f
+            && MasteryHiddenFloorRules.ComputeClientBlessedRunGunSwap(true, false, 1, 2f, 5f, out blessedThreshold)
+            && blessedThreshold == 200f
+            && !MasteryHiddenFloorRules.ComputeClientBlessedRunGunSwap(true, false, 1, 200f, 1f, out blessedThreshold)
+            && blessedThreshold == 197f);
+
+        Check("suppress_unsynced_item_time_slow_gate",
+            MasteryHiddenFloorRules.ShouldSuppressUnsyncedItemTimeSlow(true)
+            && !MasteryHiddenFloorRules.ShouldSuppressUnsyncedItemTimeSlow(false));
+
+        Check("magazine_rack_sync_and_replay_gates",
+            MasteryHiddenFloorRules.ShouldSyncMagazineRackUse(true, false, true)
+            && !MasteryHiddenFloorRules.ShouldSyncMagazineRackUse(false, false, true)
+            && !MasteryHiddenFloorRules.ShouldSyncMagazineRackUse(true, true, true)
+            && !MasteryHiddenFloorRules.ShouldSyncMagazineRackUse(true, false, false)
+            && MasteryHiddenFloorRules.IsMagazineRackTrapAction(true, true, 0xF7, 0xF7)
+            && !MasteryHiddenFloorRules.IsMagazineRackTrapAction(false, true, 0xF7, 0xF7)
+            && !MasteryHiddenFloorRules.IsMagazineRackTrapAction(true, true, 0xF6, 0xF7)
+            && MasteryHiddenFloorRules.ShouldReplayMagazineRackTrap(true, true, 0xF7, 0xF7, false, false)
+            && !MasteryHiddenFloorRules.ShouldReplayMagazineRackTrap(false, true, 0xF7, 0xF7, false, false)
+            && !MasteryHiddenFloorRules.ShouldReplayMagazineRackTrap(true, true, 0xF7, 0xF7, true, false)
+            && !MasteryHiddenFloorRules.ShouldReplayMagazineRackTrap(true, true, 0xF7, 0xF7, false, true));
+
+        Check("client_bomb_app_and_iron_coin_gates",
+            MasteryHiddenFloorRules.ShouldSendClientBombCompanionAppRequest(true, true, true)
+            && !MasteryHiddenFloorRules.ShouldSendClientBombCompanionAppRequest(false, true, true)
+            && MasteryHiddenFloorRules.IsBombCompanionAppTrapRequest(true, true, 0xF6, 0xF6)
+            && !MasteryHiddenFloorRules.IsBombCompanionAppTrapRequest(true, true, 0xF5, 0xF6)
+            && MasteryHiddenFloorRules.ShouldSendClientIronCoinRequest(true, true, true)
+            && !MasteryHiddenFloorRules.ShouldSendClientIronCoinRequest(true, true, false)
+            && MasteryHiddenFloorRules.IsIronCoinTrapRequest(true, true, 0xF5, 0xF5)
+            && !MasteryHiddenFloorRules.IsIronCoinTrapRequest(false, true, 0xF5, 0xF5));
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

@@ -1,4 +1,4 @@
-    void Check(bool value, string what) { checks++; if (!value) throw new Exception(what); }
+    void Check(bool value, string what) { checks++; if (!value) { Console.Error.WriteLine("FAIL: " + what); throw new Exception(what); } }
     static bool Near(float a, float b) { return Math.Abs(a - b) < .0001f; }
     static Projectile Bullet(float damage, float explosion = 0f)
     {
@@ -125,13 +125,30 @@
         Check(!beamStats.ToString().Contains("弹匣"), "no-clip gun omits the magazine field");
         Check(beamStats.ToString().Contains("弹药上限 120"), "no-clip gun still shows the total ammo cap");
 
-        // 无限弹药时原生 AdjustedMaxAmmo 是 int.MaxValue，弹匣字段同样必须省略。
+        // 无限弹且无独立弹匣：不能把原生容量回退值 int.MaxValue 当作弹匣。
         Gun infinite = new Gun { DefaultModule = Module(10), AdjustedReloadTime = 2f, InfiniteAmmo = true };
         StringBuilder infiniteStats = new StringBuilder();
         AppendDropInfoGunStats(infiniteStats, infinite);
         Console.WriteLine("infinite stats=" + infiniteStats.ToString().Replace("\n", " / "));
         Check(!infiniteStats.ToString().Contains("弹匣") && !infiniteStats.ToString().Contains("2147483647"),
             "infinite-ammo gun never prints int.MaxValue");
+        infinite.DefaultModule.numberOfShotsInClip = 15; // Gunther (338): infinite reserve, finite magazine.
+        infiniteStats.Length = 0;
+        AppendDropInfoGunStats(infiniteStats, infinite);
+        Check(infiniteStats.ToString().Contains("弹匣 15 | 弹药上限 无限"), "infinite reserve does not hide a real magazine");
+        foreach (PickupObject.ItemQuality quality in new[] { PickupObject.ItemQuality.SPECIAL, PickupObject.ItemQuality.EXCLUDED })
+        {
+            detailGun.quality = quality;
+            detailGun.priceReads = 0;
+            DropInfoGunStatsSignature(detailGun);
+            DropInfoRow special = BuildDropInfoRow(new PickupHighlightCandidate { pickup = detailGun }, 310f, 1f);
+            Check(detailGun.priceReads == 0 && !special.stats.Contains("买价") && special.stats.Contains("售价 3"),
+                "signature and row must not request the unsupported base price: " + quality);
+        }
+        detailGun.quality = PickupObject.ItemQuality.B;
+        int priceSignature = DropInfoGunStatsSignature(detailGun);
+        detailGun.price++;
+        Check(DropInfoGunStatsSignature(detailGun) != priceSignature, "a normal gun's changed price still invalidates its card");
         Check(row.description.Contains("摘要 等离子球") && row.description.Contains("图鉴 舰对舰作战。完整图鉴"),
             "short summary and native full entry are retained");
 
