@@ -27,7 +27,7 @@ def extract(game, unitypy_path):
     definitions = []
     unresolved = []
     fields = (
-        "CanBeIgnited", "CanBeFrozen", "igniteSpreadTime", "freezeSpreadTime",
+        "CanBeIgnited", "CanBeFrozen", "igniteSpreadTime", "freezeSpreadTime", "freezeLifespan",
         "fadePeriod", "usesLifespan", "lifespan", "SelfIgnites", "selfIgniteDelay",
         "ignitionChangesLifetime", "ignitedLifetime", "isOily", "usesWaterVfx",
         "goopDamageTypeInteractions",
