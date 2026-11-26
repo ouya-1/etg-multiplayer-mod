@@ -237,6 +237,21 @@ namespace EtgMultiplayer
         private readonly List<AIActor> clientProjectileRoomTargetsScratch = new List<AIActor>();
         private static readonly Dictionary<Type, FieldInfo> iteratorProjectileOwnerFields =
             new Dictionary<Type, FieldInfo>();
+        private static readonly FieldInfo OrbitalCurrentTargetField =
+            AccessTools.Field(typeof(PlayerOrbital), "m_currentTarget");
+        private static readonly FieldInfo OrbitalRetargetTimerField =
+            AccessTools.Field(typeof(PlayerOrbital), "m_retargetTimer");
+        private static readonly FieldInfo OrbitalFollowerCurrentTargetField =
+            AccessTools.Field(typeof(PlayerOrbitalFollower), "m_currentTarget");
+        private static readonly FieldInfo OrbitalFollowerRetargetTimerField =
+            AccessTools.Field(typeof(PlayerOrbitalFollower), "m_retargetTimer");
+        private static readonly FieldInfo HoveringGunOwnerField =
+            AccessTools.Field(typeof(HoveringGunController), "m_owner");
+        private static readonly FieldInfo ShootVolleyObjectPlayerField =
+            AccessTools.Field(typeof(ShootVolleyFromObjectSynergyProcessor), "m_player");
+        private static readonly FieldInfo AmbientSynergyGunField =
+            AccessTools.Field(typeof(AmbientProjectileSynergyProcessor), "m_gun");
+        [ThreadStatic] private static int clientReplicaHasActiveEnemiesDepth;
 
         [ThreadStatic] private static int clientBeamTransmogItemId;
         private static GameActorCharmEffect cachedStandardCharmEffect;
@@ -1616,6 +1631,80 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(angryBulletsHit,
                     prefix: new HarmonyMethod(hooks, "ClientAngryBulletsImpactPrefix"));
+            }
+            MethodInfo roomGetNearestEnemy = AccessTools.Method(
+                typeof(RoomHandler),
+                "GetNearestEnemy",
+                new Type[] { typeof(Vector2), typeof(float).MakeByRefType(), typeof(bool), typeof(bool) });
+            if (roomGetNearestEnemy != null)
+            {
+                harmony.Patch(roomGetNearestEnemy,
+                    prefix: new HarmonyMethod(hooks, "ClientScopedGetNearestEnemyPrefix"));
+            }
+            MethodInfo roomHasActiveEnemies = AccessTools.Method(
+                typeof(RoomHandler),
+                "HasActiveEnemies",
+                new Type[] { typeof(RoomHandler.ActiveEnemyType) });
+            if (roomHasActiveEnemies != null)
+            {
+                HarmonyMethod hasActivePrefix = new HarmonyMethod(hooks, "ClientScopedHasActiveEnemiesPrefix");
+                hasActivePrefix.priority = Priority.First;
+                harmony.Patch(roomHasActiveEnemies, prefix: hasActivePrefix);
+            }
+            MethodInfo orbitalAcquire = AccessTools.Method(typeof(PlayerOrbital), "AcquireTarget", Type.EmptyTypes);
+            if (orbitalAcquire != null)
+            {
+                harmony.Patch(orbitalAcquire,
+                    prefix: new HarmonyMethod(hooks, "ClientPlayerOrbitalAcquireTargetPrefix"));
+            }
+            MethodInfo orbitalFollowerAcquire = AccessTools.Method(
+                typeof(PlayerOrbitalFollower), "AcquireTarget", Type.EmptyTypes);
+            if (orbitalFollowerAcquire != null)
+            {
+                harmony.Patch(orbitalFollowerAcquire,
+                    prefix: new HarmonyMethod(hooks, "ClientPlayerOrbitalFollowerAcquireTargetPrefix"));
+            }
+            MethodInfo hoveringUpdatePos = AccessTools.Method(
+                typeof(HoveringGunController), "UpdatePosition", Type.EmptyTypes);
+            if (hoveringUpdatePos != null)
+            {
+                harmony.Patch(hoveringUpdatePos,
+                    prefix: new HarmonyMethod(hooks, "ClientHoveringGunTargetsPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientProjectileTargetsScopeFinalizer"));
+            }
+            MethodInfo shootOnGunfire = AccessTools.Method(
+                typeof(ShootProjectileOnGunfireDoer),
+                "HandleProjectileFired",
+                new Type[] { typeof(Projectile) });
+            if (shootOnGunfire != null)
+            {
+                harmony.Patch(shootOnGunfire,
+                    prefix: new HarmonyMethod(hooks, "ClientShootOnGunfireTargetsPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientProjectileTargetsScopeFinalizer"));
+            }
+            MethodInfo shootVolleyObjectUpdate = AccessTools.Method(
+                typeof(ShootVolleyFromObjectSynergyProcessor), "Update", Type.EmptyTypes);
+            if (shootVolleyObjectUpdate != null)
+            {
+                harmony.Patch(shootVolleyObjectUpdate,
+                    prefix: new HarmonyMethod(hooks, "ClientShootVolleyFromObjectTargetsPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientProjectileTargetsScopeFinalizer"));
+            }
+            MethodInfo radialBurstNearest = AccessTools.Method(
+                typeof(RadialBurstInterface), "GetNearestEnemy", new Type[] { typeof(Vector2) });
+            if (radialBurstNearest != null)
+            {
+                harmony.Patch(radialBurstNearest,
+                    prefix: new HarmonyMethod(hooks, "ClientRadialBurstNearestTargetsPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientProjectileTargetsScopeFinalizer"));
+            }
+            MethodInfo ambientSynergyUpdate = AccessTools.Method(
+                typeof(AmbientProjectileSynergyProcessor), "Update", Type.EmptyTypes);
+            if (ambientSynergyUpdate != null)
+            {
+                harmony.Patch(ambientSynergyUpdate,
+                    prefix: new HarmonyMethod(hooks, "ClientAmbientSynergyTargetsPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientAmbientSynergyTargetsFinalizer"));
             }
         }
 
@@ -11690,7 +11779,7 @@ namespace EtgMultiplayer
                     for (int i = 0; i < candidates.Count; i++)
                     {
                         AIActor candidate = candidates[i];
-                        if (candidate == null || candidate == __1.aiActor || !candidate.HasBeenEngaged
+                        if (candidate == null || candidate == __1.aiActor || candidate.IsGone
                             || candidate.healthHaver == null || candidate.healthHaver.IsDead
                             || !candidate.healthHaver.IsVulnerable)
                         {
@@ -11711,6 +11800,220 @@ namespace EtgMultiplayer
             }
             __0.SendInDirection(dirVec, false);
             return false;
+        }
+
+        private static bool ClientScopedGetNearestEnemyPrefix(
+            RoomHandler __instance, Vector2 __0, ref float __1, bool __2, bool __3, ref AIActor __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (clientProjectileRoomTargetsDepth > 0
+                && plugin != null
+                && plugin.IsClient
+                && plugin.sessionStarted
+                && __instance != null)
+            {
+                __1 = float.MaxValue;
+                __result = null;
+                List<AIActor> targets = plugin.PlayerReplicaRoomTargets(
+                    __instance, plugin.clientProjectileRoomTargetsScratch);
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    AIActor a = targets[i];
+                    if (a == null || a.IsGone || a.healthHaver == null) continue;
+                    if ((!__2 && a.healthHaver.IsBoss) || (__3 && a.healthHaver.IsDead)) continue;
+                    float dist = Vector2.Distance(__0, a.CenterPosition);
+                    if (dist < __1)
+                    {
+                        __1 = dist;
+                        __result = a;
+                    }
+                }
+                return false;
+            }
+            return true;
+        }
+
+        private static bool ClientScopedHasActiveEnemiesPrefix(RoomHandler __instance, ref bool __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (clientReplicaHasActiveEnemiesDepth > 0
+                && plugin != null
+                && plugin.IsClient
+                && plugin.sessionStarted
+                && __instance != null)
+            {
+                List<AIActor> targets = plugin.PlayerReplicaRoomTargets(
+                    __instance, plugin.clientProjectileRoomTargetsScratch);
+                bool found = false;
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    AIActor a = targets[i];
+                    if (a != null && !a.IsGone && a.healthHaver != null && !a.healthHaver.IsDead)
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+                __result = found;
+                return false;
+            }
+            return true;
+        }
+
+        private static AIActor FindNearestOrbitalReplicaTarget(
+            EtgMultiplayerPlugin plugin, RoomHandler room, Vector2 origin)
+        {
+            List<AIActor> targets = plugin.PlayerReplicaRoomTargets(
+                room, plugin.clientProjectileRoomTargetsScratch);
+            AIActor best = null;
+            float bestDist = -1f;
+            for (int i = 0; i < targets.Count; i++)
+            {
+                AIActor actor = targets[i];
+                if (actor == null || actor.IsGone || !actor.IsWorthShootingAt
+                    || actor.specRigidbody == null || actor.healthHaver == null || actor.healthHaver.IsDead)
+                {
+                    continue;
+                }
+                float dist = Vector2.Distance(origin, actor.specRigidbody.UnitCenter);
+                if (best == null || dist < bestDist)
+                {
+                    best = actor;
+                    bestDist = dist;
+                }
+            }
+            return best;
+        }
+
+        private static bool ClientPlayerOrbitalAcquireTargetPrefix(PlayerOrbital __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            RoomHandler room = (__instance != null && __instance.Owner != null) ? __instance.Owner.CurrentRoom : null;
+            if (!MasteryHiddenFloorRules.ShouldOverrideClientOrbitalAcquireTarget(
+                plugin != null && plugin.IsClient,
+                plugin != null && plugin.sessionStarted,
+                primary != null && __instance != null && __instance.Owner == primary,
+                room != null))
+            {
+                return true;
+            }
+            if (OrbitalRetargetTimerField != null) OrbitalRetargetTimerField.SetValue(__instance, 0.25f);
+            AIActor target = FindNearestOrbitalReplicaTarget(plugin, room, __instance.transform.position.XY());
+            if (OrbitalCurrentTargetField != null) OrbitalCurrentTargetField.SetValue(__instance, target);
+            return false;
+        }
+
+        private static bool ClientPlayerOrbitalFollowerAcquireTargetPrefix(PlayerOrbitalFollower __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            PlayerController owner = __instance != null && OrbitalFollowerOwnerField != null
+                ? OrbitalFollowerOwnerField.GetValue(__instance) as PlayerController : null;
+            RoomHandler room = owner != null ? owner.CurrentRoom : null;
+            if (!MasteryHiddenFloorRules.ShouldOverrideClientOrbitalAcquireTarget(
+                plugin != null && plugin.IsClient,
+                plugin != null && plugin.sessionStarted,
+                primary != null && owner == primary,
+                room != null))
+            {
+                return true;
+            }
+            if (OrbitalFollowerRetargetTimerField != null)
+            {
+                OrbitalFollowerRetargetTimerField.SetValue(__instance, 0.25f);
+            }
+            AIActor target = FindNearestOrbitalReplicaTarget(plugin, room, __instance.transform.position.XY());
+            if (OrbitalFollowerCurrentTargetField != null) OrbitalFollowerCurrentTargetField.SetValue(__instance, target);
+            return false;
+        }
+
+        private static void ClientHoveringGunTargetsPrefix(HoveringGunController __instance, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null) return;
+            PlayerController owner = HoveringGunOwnerField != null
+                ? HoveringGunOwnerField.GetValue(__instance) as PlayerController : null;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldScopeClientNearestEnemyLookup(
+                plugin.IsClient, plugin.sessionStarted, primary != null && owner == primary))
+            {
+                clientProjectileRoomTargetsDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientShootOnGunfireTargetsPrefix(Projectile __0, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldScopeClientNearestEnemyLookup(
+                plugin.IsClient, plugin.sessionStarted, primary != null && __0 != null && __0.Owner == primary))
+            {
+                clientProjectileRoomTargetsDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientShootVolleyFromObjectTargetsPrefix(
+            ShootVolleyFromObjectSynergyProcessor __instance, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null) return;
+            PlayerController owner = ShootVolleyObjectPlayerField != null
+                ? ShootVolleyObjectPlayerField.GetValue(__instance) as PlayerController : null;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldScopeClientNearestEnemyLookup(
+                plugin.IsClient, plugin.sessionStarted, primary != null && (owner == null || owner == primary)))
+            {
+                clientProjectileRoomTargetsDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientRadialBurstNearestTargetsPrefix(ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            if (MasteryHiddenFloorRules.ShouldScopeClientNearestEnemyLookup(
+                plugin.IsClient, plugin.sessionStarted, true))
+            {
+                clientProjectileRoomTargetsDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientAmbientSynergyTargetsPrefix(
+            AmbientProjectileSynergyProcessor __instance, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null) return;
+            Gun gun = AmbientSynergyGunField != null ? AmbientSynergyGunField.GetValue(__instance) as Gun : null;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldScopeClientAmbientSynergyTargets(
+                plugin.IsClient,
+                plugin.sessionStarted,
+                primary != null && gun != null && gun.CurrentOwner == primary))
+            {
+                clientProjectileRoomTargetsDepth++;
+                clientReplicaHasActiveEnemiesDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientAmbientSynergyTargetsFinalizer(bool __state)
+        {
+            if (__state)
+            {
+                if (clientProjectileRoomTargetsDepth > 0) clientProjectileRoomTargetsDepth--;
+                if (clientReplicaHasActiveEnemiesDepth > 0) clientReplicaHasActiveEnemiesDepth--;
+            }
         }
     }
 }

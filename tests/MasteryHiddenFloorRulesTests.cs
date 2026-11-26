@@ -1078,6 +1078,18 @@ public static class MasteryHiddenFloorRulesTests
             && !MasteryHiddenFloorRules.ShouldOverrideClientProjectileImpactSeek(true, true, true, false, true)
             && !MasteryHiddenFloorRules.ShouldOverrideClientProjectileImpactSeek(true, true, true, true, false));
 
+        Check("r25_orbital_hover_ambient_targeting_gates",
+            MasteryHiddenFloorRules.ShouldOverrideClientOrbitalAcquireTarget(true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldOverrideClientOrbitalAcquireTarget(true, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldOverrideClientOrbitalAcquireTarget(true, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldOverrideClientOrbitalAcquireTarget(false, true, true, true)
+            && MasteryHiddenFloorRules.ShouldScopeClientNearestEnemyLookup(true, true, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientNearestEnemyLookup(true, true, false)
+            && !MasteryHiddenFloorRules.ShouldScopeClientNearestEnemyLookup(false, true, true)
+            && MasteryHiddenFloorRules.ShouldScopeClientAmbientSynergyTargets(true, true, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientAmbientSynergyTargets(true, true, false)
+            && !MasteryHiddenFloorRules.ShouldScopeClientAmbientSynergyTargets(false, true, true));
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

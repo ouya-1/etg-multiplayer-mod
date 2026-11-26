@@ -490,7 +490,21 @@ foreach ($needle in @(
     'HomingProjectile',
     'RaidenBeamController',
     'ReverseBeamController',
-    'ModifyProjectileOnEnemyImpact'
+    'ModifyProjectileOnEnemyImpact',
+    'ClientScopedGetNearestEnemyPrefix',
+    'ClientScopedHasActiveEnemiesPrefix',
+    'ClientPlayerOrbitalAcquireTargetPrefix',
+    'ClientPlayerOrbitalFollowerAcquireTargetPrefix',
+    'ClientHoveringGunTargetsPrefix',
+    'ClientShootOnGunfireTargetsPrefix',
+    'ClientShootVolleyFromObjectTargetsPrefix',
+    'ClientRadialBurstNearestTargetsPrefix',
+    'ClientAmbientSynergyTargetsPrefix',
+    'HoveringGunController',
+    'ShootProjectileOnGunfireDoer',
+    'ShootVolleyFromObjectSynergyProcessor',
+    'RadialBurstInterface',
+    'AmbientProjectileSynergyProcessor'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"
