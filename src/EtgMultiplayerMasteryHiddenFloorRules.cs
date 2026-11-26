@@ -742,5 +742,76 @@ namespace EtgMultiplayer
                     || peerInSameRoom
                     || (!isTelevision && priorTheftAttempts > 0 && peerInConnectedRoom));
         }
+
+        public static bool ShouldKeepHostileOrRefusingBelloInRoom(
+            bool isHost,
+            bool sessionActive,
+            int belloStateValue,
+            bool hostAliveInRoom,
+            bool anyRemoteAliveInRoom)
+        {
+            return isHost
+                && sessionActive
+                && (belloStateValue == 2 || belloStateValue == 6)
+                && !hostAliveInRoom
+                && anyRemoteAliveInRoom;
+        }
+
+        public static bool ShouldPreventPotFairyLonelySuicide(
+            bool isHost,
+            bool sessionActive,
+            bool hasDonePotCheck,
+            bool bodyEnabled,
+            bool anyRemoteAliveInFairyRoom)
+        {
+            return isHost
+                && sessionActive
+                && hasDonePotCheck
+                && bodyEnabled
+                && anyRemoteAliveInFairyRoom;
+        }
+
+        public static bool ShouldAllowCoopDemonFaceEntry(
+            bool sessionActive,
+            bool localAlreadyQualified,
+            float teamTotalCurse,
+            float requiredCurse,
+            bool teammateInBlackMarket)
+        {
+            return sessionActive
+                && !localAlreadyQualified
+                && (teamTotalCurse >= requiredCurse || teammateInBlackMarket);
+        }
+
+        public static bool ShouldTriggerClientMimicOnChestBroken(
+            bool isClient,
+            bool sessionActive,
+            bool isMimicEnemy,
+            bool hasPrimaryPlayer,
+            bool hasOnChestBrokenListener,
+            bool alreadyTriggered)
+        {
+            return isClient
+                && sessionActive
+                && isMimicEnemy
+                && hasPrimaryPlayer
+                && hasOnChestBrokenListener
+                && !alreadyTriggered;
+        }
+
+        public static bool ShouldIncludeSleepingDoorInSnapshot(
+            bool isHost,
+            bool sessionActive,
+            bool isSceneObject,
+            bool isLocked,
+            bool lockIsBusted,
+            bool alreadyIncluded)
+        {
+            return isHost
+                && sessionActive
+                && isSceneObject
+                && (isLocked || lockIsBusted)
+                && !alreadyIncluded;
+        }
     }
 }

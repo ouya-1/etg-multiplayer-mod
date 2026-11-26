@@ -459,6 +459,49 @@ public static class MasteryHiddenFloorRulesTests
             && !MasteryHiddenFloorRules.ShouldBlockRatTheftForRemotePeer(true, false, true, 10f, true, true, 1, false)
             && !MasteryHiddenFloorRules.ShouldBlockRatTheftForRemotePeer(true, true, false, 10f, true, true, 1, false));
 
+        Check("keep_hostile_or_refusing_bello_in_room_gate",
+            MasteryHiddenFloorRules.ShouldKeepHostileOrRefusingBelloInRoom(true, true, 2, false, true)
+            && MasteryHiddenFloorRules.ShouldKeepHostileOrRefusingBelloInRoom(true, true, 6, false, true)
+            && !MasteryHiddenFloorRules.ShouldKeepHostileOrRefusingBelloInRoom(false, true, 2, false, true)
+            && !MasteryHiddenFloorRules.ShouldKeepHostileOrRefusingBelloInRoom(true, false, 2, false, true)
+            && !MasteryHiddenFloorRules.ShouldKeepHostileOrRefusingBelloInRoom(true, true, 0, false, true)
+            && !MasteryHiddenFloorRules.ShouldKeepHostileOrRefusingBelloInRoom(true, true, 4, false, true)
+            && !MasteryHiddenFloorRules.ShouldKeepHostileOrRefusingBelloInRoom(true, true, 2, true, true)
+            && !MasteryHiddenFloorRules.ShouldKeepHostileOrRefusingBelloInRoom(true, true, 6, false, false));
+
+        Check("prevent_pot_fairy_lonely_suicide_gate",
+            MasteryHiddenFloorRules.ShouldPreventPotFairyLonelySuicide(true, true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldPreventPotFairyLonelySuicide(false, true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldPreventPotFairyLonelySuicide(true, false, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldPreventPotFairyLonelySuicide(true, true, false, true, true)
+            && !MasteryHiddenFloorRules.ShouldPreventPotFairyLonelySuicide(true, true, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldPreventPotFairyLonelySuicide(true, true, true, true, false));
+
+        Check("allow_coop_demon_face_entry_gate",
+            MasteryHiddenFloorRules.ShouldAllowCoopDemonFaceEntry(true, false, 1f, 0.01f, false)
+            && MasteryHiddenFloorRules.ShouldAllowCoopDemonFaceEntry(true, false, 0f, 1f, true)
+            && !MasteryHiddenFloorRules.ShouldAllowCoopDemonFaceEntry(false, false, 2f, 0.01f, true)
+            && !MasteryHiddenFloorRules.ShouldAllowCoopDemonFaceEntry(true, true, 2f, 0.01f, true)
+            && !MasteryHiddenFloorRules.ShouldAllowCoopDemonFaceEntry(true, false, 0f, 0.01f, false));
+
+        Check("trigger_client_mimic_on_chest_broken_gate",
+            MasteryHiddenFloorRules.ShouldTriggerClientMimicOnChestBroken(true, true, true, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldTriggerClientMimicOnChestBroken(false, true, true, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldTriggerClientMimicOnChestBroken(true, false, true, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldTriggerClientMimicOnChestBroken(true, true, false, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldTriggerClientMimicOnChestBroken(true, true, true, false, true, false)
+            && !MasteryHiddenFloorRules.ShouldTriggerClientMimicOnChestBroken(true, true, true, true, false, false)
+            && !MasteryHiddenFloorRules.ShouldTriggerClientMimicOnChestBroken(true, true, true, true, true, true));
+
+        Check("include_sleeping_door_in_snapshot_gate",
+            MasteryHiddenFloorRules.ShouldIncludeSleepingDoorInSnapshot(true, true, true, true, false, false)
+            && MasteryHiddenFloorRules.ShouldIncludeSleepingDoorInSnapshot(true, true, true, false, true, false)
+            && !MasteryHiddenFloorRules.ShouldIncludeSleepingDoorInSnapshot(false, true, true, true, false, false)
+            && !MasteryHiddenFloorRules.ShouldIncludeSleepingDoorInSnapshot(true, false, true, true, false, false)
+            && !MasteryHiddenFloorRules.ShouldIncludeSleepingDoorInSnapshot(true, true, false, true, false, false)
+            && !MasteryHiddenFloorRules.ShouldIncludeSleepingDoorInSnapshot(true, true, true, false, false, false)
+            && !MasteryHiddenFloorRules.ShouldIncludeSleepingDoorInSnapshot(true, true, true, true, true, true));
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

@@ -184,7 +184,16 @@ foreach ($needle in @(
     'PassiveItem',
     'IsFlagSetAtAll',
     'PickupObject',
-    'ShouldBeTakenByRat'
+    'ShouldBeTakenByRat',
+    'KeepBelloActiveForRemotePlayerPrefix',
+    'PotFairyPreventLonelySuicidePrefix',
+    'DemonFaceCoopEntryPrefix',
+    'ClientMimicDeathChestBrokenPostfix',
+    'CollectSleepingDoorSnapshotsPostfix',
+    'PotFairyEngageDoer',
+    'DemonFaceController',
+    'ReplayEnemyDeathVisuals',
+    'CollectDoorSnapshotTargetsInto'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"
