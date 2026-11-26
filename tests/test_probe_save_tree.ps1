@@ -153,9 +153,9 @@ $mutations = @()
 if (-not $SkipMutations -and $failures -eq 0) {
     $text = [IO.File]::ReadAllText($rules)
     $mutations = @(
-        @{name='ignore-metadata'; old="if (`$metadataChanged.Count) { `$issues.Add('FORMAL_SAVE_METADATA_CHANGED') }"; new=''},
-        @{name='ignore-empty-added'; old="if (`$added.Count) { `$issues.Add('SAVE_FILE_SET_CHANGED') }"; new=''},
-        @{name='ignore-empty-missing'; old="if (`$missing.Count) { `$issues.Add('FORMAL_SAVE_MISSING') }"; new=''},
+        @{name='ignore-metadata'; old="if (`$formalMetadataChanged.Count) { `$issues.Add('FORMAL_SAVE_METADATA_CHANGED') }"; new=''},
+        @{name='ignore-empty-added'; old="if (`$formalAdded.Count) { `$issues.Add('SAVE_FILE_SET_CHANGED') }"; new=''},
+        @{name='ignore-empty-missing'; old="if (`$formalMissing.Count) { `$issues.Add('FORMAL_SAVE_MISSING') }"; new=''},
         @{name='drop-root'; old='$entries | Sort-Object Path'; new='$entries | Where-Object Path -ne $root.FullName | Sort-Object Path'},
         @{name='repair-timestamp'; old='$metadataChanged.Add($entry.Path)'; new='$metadataChanged.Add($entry.Path); [IO.File]::SetLastWriteTimeUtc($entry.Path, [datetime]::new($previous.LastWriteTimeUtcTicks,[DateTimeKind]::Utc))'},
         @{name='ignore-root-reparse'; old='-not $root.PSIsContainer -or ($root.Attributes -band [IO.FileAttributes]::ReparsePoint)'; new='-not $root.PSIsContainer'},
