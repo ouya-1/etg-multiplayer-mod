@@ -213,6 +213,20 @@ namespace EtgMultiplayer
             AccessTools.Method(typeof(KiPulseItem), "Activate", Type.EmptyTypes);
         private static readonly FieldInfo OnKilledSynergyLastActiveTimeField =
             AccessTools.Field(typeof(OnKilledEnemySynergyProcessor), "m_lastActiveTime");
+        private static readonly FieldInfo BreakableShieldOwnerField =
+            AccessTools.Field(typeof(BreakableShieldController), "ownerPlayer");
+        [ThreadStatic] private static int clientAuthoritativeBulletClearDepth;
+        private static FieldInfo blinkBulletClearOwnerField;
+        private static bool blinkBulletClearOwnerFieldSearched;
+
+        private sealed class ClientBulletContactState
+        {
+            public uint id;
+            public bool isBlocker;
+            public bool isPlayerBullet;
+            public int preHitHealth;
+        }
+
         [ThreadStatic] private static int clientBeamTransmogItemId;
         private static GameActorCharmEffect cachedStandardCharmEffect;
         private static GameActorSpeedEffect cachedStandardSlowEffect;
@@ -347,6 +361,7 @@ namespace EtgMultiplayer
         private const byte ClientBeamTransmogTrapAction = 0xC1;
         private const byte DejamEnemyTrapAction = 0xC0;
         private const byte KatanaChainExplosionTrapAction = 0xBF;
+        private const byte ClientShootableProjectileHitTrapAction = 0xBE;
         private int remoteMimicPassiveTrackedFloor = int.MinValue;
         private bool remoteMimicRingHeldOnFloor;
         private bool remoteMimicToothHeldOnFloor;
@@ -1379,6 +1394,94 @@ namespace EtgMultiplayer
             if (onKillSynergyHit != null)
             {
                 harmony.Patch(onKillSynergyHit, postfix: new HarmonyMethod(hooks, "ClientOnKilledSynergyHitPostfix"));
+            }
+            MethodInfo projDieInAir = AccessTools.Method(
+                typeof(Projectile),
+                "DieInAir",
+                new Type[] { typeof(bool), typeof(bool), typeof(bool), typeof(bool) });
+            if (projDieInAir != null)
+            {
+                harmony.Patch(projDieInAir,
+                    prefix: new HarmonyMethod(hooks, "ClientScopedBulletDieInAirPrefix"),
+                    postfix: new HarmonyMethod(hooks, "ClientScopedBulletDieInAirPostfix"));
+            }
+            MethodInfo gunUpdate = AccessTools.Method(typeof(Gun), "Update", Type.EmptyTypes);
+            if (gunUpdate != null)
+            {
+                harmony.Patch(gunUpdate,
+                    prefix: new HarmonyMethod(hooks, "ClientReloadBlankUpdatePrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientBulletClearScopeFinalizer"));
+            }
+            MethodInfo blinkBulletClear = AccessTools.Method(
+                typeof(PlayerController),
+                "DestroyEnemyBulletsInCircleForDuration",
+                new Type[] { typeof(Vector2), typeof(float), typeof(float) });
+            if (blinkBulletClear != null)
+            {
+                MethodInfo blinkMoveNext = AccessTools.EnumeratorMoveNext(blinkBulletClear);
+                if (blinkMoveNext != null)
+                {
+                    harmony.Patch(blinkMoveNext,
+                        prefix: new HarmonyMethod(hooks, "ClientBlinkBulletClearPrefix"),
+                        finalizer: new HarmonyMethod(hooks, "ClientBulletClearScopeFinalizer"));
+                }
+            }
+            MethodInfo explosionBulletDeletion = AccessTools.Method(
+                typeof(Exploder),
+                "HandleBulletDeletionFrames",
+                new Type[] { typeof(Vector3), typeof(float), typeof(float) });
+            if (explosionBulletDeletion != null)
+            {
+                MethodInfo explosionBulletMoveNext = AccessTools.EnumeratorMoveNext(explosionBulletDeletion);
+                if (explosionBulletMoveNext != null)
+                {
+                    harmony.Patch(explosionBulletMoveNext,
+                        prefix: new HarmonyMethod(hooks, "ClientExplosionBulletDeletionPrefix"),
+                        finalizer: new HarmonyMethod(hooks, "ClientBulletClearScopeFinalizer"));
+                }
+            }
+            MethodInfo projBeamCollision = AccessTools.Method(
+                typeof(Projectile),
+                "BeamCollision",
+                new Type[] { typeof(Projectile) });
+            if (projBeamCollision != null)
+            {
+                harmony.Patch(projBeamCollision,
+                    prefix: new HarmonyMethod(hooks, "ClientBeamBulletClearPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientBulletClearScopeFinalizer"));
+            }
+            MethodInfo instantAllMove = AccessTools.DeclaredMethod(
+                typeof(InstantlyDamageAllProjectile),
+                "Move",
+                Type.EmptyTypes);
+            if (instantAllMove != null)
+            {
+                harmony.Patch(instantAllMove,
+                    prefix: new HarmonyMethod(hooks, "ClientInstantAllBulletClearPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientBulletClearScopeFinalizer"));
+            }
+            MethodInfo createRemoteProjCore = AccessTools.Method(
+                hooks,
+                "CreateRemoteProjectileCore",
+                new Type[] { typeof(NetworkProjectile), typeof(bool) });
+            if (createRemoteProjCore != null)
+            {
+                harmony.Patch(createRemoteProjCore,
+                    postfix: new HarmonyMethod(hooks, "ClientCreateRemoteProjectileShootablePostfix"));
+            }
+            MethodInfo projRigidbodyCollision = AccessTools.Method(
+                typeof(Projectile),
+                "OnRigidbodyCollision",
+                new Type[] { typeof(CollisionData) });
+            if (projRigidbodyCollision != null)
+            {
+                harmony.Patch(projRigidbodyCollision,
+                    prefix: new HarmonyMethod(hooks, "ClientOrbitalShieldOrShootableContactPrefix"),
+                    postfix: new HarmonyMethod(hooks, "ClientOrbitalShieldOrShootableContactPostfix"));
+            }
+            if (applyTrap != null)
+            {
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyClientShootableProjectileHitTrapPrefix"));
             }
         }
 
@@ -10949,6 +11052,288 @@ namespace EtgMultiplayer
             {
                 UnityEngine.Object.Instantiate(proc.ObjectToSpawn, deathPos, Quaternion.identity);
             }
+        }
+
+        private static void ClientScopedBulletDieInAirPrefix(Projectile __instance, ref uint __state)
+        {
+            __state = 0u;
+            EtgMultiplayerPlugin plugin = Instance;
+            uint id;
+            if (clientAuthoritativeBulletClearDepth > 0
+                && plugin != null
+                && plugin.IsClient
+                && plugin.sessionStarted
+                && __instance != null
+                && plugin.remoteProjectileIds.TryGetValue(__instance, out id))
+            {
+                __state = id;
+            }
+        }
+
+        private static void ClientScopedBulletDieInAirPostfix(Projectile __instance, bool killedEarly, uint __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (__state != 0u
+                && plugin != null
+                && plugin.IsClient
+                && !plugin.remoteProjectileIds.ContainsKey(__instance))
+            {
+                plugin.QueueProjectileContact(__state, killedEarly);
+            }
+        }
+
+        private static void ClientBulletClearScopeFinalizer(bool __state)
+        {
+            if (__state && clientAuthoritativeBulletClearDepth > 0)
+            {
+                clientAuthoritativeBulletClearDepth--;
+            }
+        }
+
+        private static void ClientReloadBlankUpdatePrefix(Gun __instance, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (plugin == null || __instance == null) return;
+            if (MasteryHiddenFloorRules.ShouldScopeClientReloadBlankUpdate(
+                plugin.IsClient,
+                plugin.sessionStarted,
+                __instance.IsReloading,
+                __instance.blankDuringReload,
+                __instance.reflectDuringReload,
+                primary != null && __instance.CurrentOwner == primary))
+            {
+                clientAuthoritativeBulletClearDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientBlinkBulletClearPrefix(object __instance, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __instance == null) return;
+            if (!blinkBulletClearOwnerFieldSearched)
+            {
+                blinkBulletClearOwnerFieldSearched = true;
+                FieldInfo[] fields = __instance.GetType().GetFields(
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                for (int i = 0; i < fields.Length; i++)
+                {
+                    if (fields[i].FieldType == typeof(PlayerController))
+                    {
+                        blinkBulletClearOwnerField = fields[i];
+                        break;
+                    }
+                }
+            }
+            PlayerController owner = blinkBulletClearOwnerField != null
+                ? blinkBulletClearOwnerField.GetValue(__instance) as PlayerController : null;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldScopeClientBlinkBulletClear(
+                plugin.IsClient, plugin.sessionStarted, primary != null && owner == primary))
+            {
+                clientAuthoritativeBulletClearDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientExplosionBulletDeletionPrefix(ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            if (MasteryHiddenFloorRules.ShouldScopeClientExplosionBulletDeletion(
+                plugin.IsClient, plugin.sessionStarted))
+            {
+                clientAuthoritativeBulletClearDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientBeamBulletClearPrefix(Projectile __instance, Projectile __0, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldScopeClientBeamBulletClear(
+                plugin.IsClient,
+                plugin.sessionStarted,
+                __instance != null && plugin.remoteProjectileIds.ContainsKey(__instance),
+                primary != null && __0 != null && __0.Owner == primary))
+            {
+                clientAuthoritativeBulletClearDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientInstantAllBulletClearPrefix(InstantlyDamageAllProjectile __instance, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null) return;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldScopeClientInstantAllBulletClear(
+                plugin.IsClient, plugin.sessionStarted, primary != null && __instance.Owner == primary))
+            {
+                clientAuthoritativeBulletClearDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientCreateRemoteProjectileShootablePostfix(
+            EtgMultiplayerPlugin __instance, NetworkProjectile state, bool __result)
+        {
+            if (!__result || __instance == null || !__instance.IsClient || !__instance.sessionStarted
+                || state == null || state.projectile == null)
+            {
+                return;
+            }
+            EnemyState owner;
+            bool liveOwner = __instance.enemyStates.TryGetValue(state.owner, out owner) && owner.actor != null;
+            Projectile prefab = liveOwner ? __instance.ResolveProjectilePrefab(state, owner) : null;
+            if (prefab == null) prefab = __instance.ResolveProjectilePrefab(state, null);
+            ProjectileResourceKey key;
+            if (prefab == null && __instance.ResolveResourceKey(state, out key))
+            {
+                __instance.enemyBulletTemplates.TryGetValue(key, out prefab);
+            }
+            if (prefab == null) return;
+            if (MasteryHiddenFloorRules.ShouldRestoreClientShootableEnemyProjectileCollision(
+                __instance.IsClient,
+                __instance.sessionStarted,
+                prefab.collidesWithProjectiles,
+                prefab.collidesOnlyWithPlayerProjectiles,
+                prefab is RobotechProjectile,
+                prefab.projectileHitHealth))
+            {
+                state.projectile.collidesWithProjectiles = true;
+                state.projectile.collidesOnlyWithPlayerProjectiles = true;
+                state.projectile.projectileHitHealth = prefab.projectileHitHealth;
+                state.projectile.UpdateCollisionMask();
+            }
+        }
+
+        private static void ClientOrbitalShieldOrShootableContactPrefix(
+            Projectile __instance, CollisionData rigidbodyCollision, ref ClientBulletContactState __state)
+        {
+            __state = null;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted
+                || __instance == null || rigidbodyCollision == null || rigidbodyCollision.OtherRigidbody == null)
+            {
+                return;
+            }
+            uint id;
+            if (!plugin.remoteProjectileIds.TryGetValue(__instance, out id) || id == 0u) return;
+            SpeculativeRigidbody other = rigidbodyCollision.OtherRigidbody;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (primary == null) return;
+
+            PlayerOrbital orbital = other.GetComponent<PlayerOrbital>();
+            bool isLocalOrbital = orbital != null && orbital.Owner == primary;
+            BreakableShieldController shield = other.GetComponent<BreakableShieldController>();
+            PlayerController shieldOwner = shield != null && BreakableShieldOwnerField != null
+                ? BreakableShieldOwnerField.GetValue(shield) as PlayerController : null;
+            bool isLocalShield = shieldOwner != null && shieldOwner == primary;
+
+            if (MasteryHiddenFloorRules.ShouldForwardClientBlockerBulletContact(
+                plugin.IsClient, plugin.sessionStarted, true, isLocalOrbital, isLocalShield))
+            {
+                ClientBulletContactState blockerState = new ClientBulletContactState();
+                blockerState.id = id;
+                blockerState.isBlocker = true;
+                __state = blockerState;
+                return;
+            }
+
+            Projectile otherProj = other.projectile;
+            if (MasteryHiddenFloorRules.ShouldForwardClientShootableProjectileHit(
+                plugin.IsClient,
+                plugin.sessionStarted,
+                true,
+                __instance.collidesWithProjectiles,
+                otherProj != null && otherProj.Owner == primary))
+            {
+                ClientBulletContactState hitState = new ClientBulletContactState();
+                hitState.id = id;
+                hitState.isPlayerBullet = true;
+                hitState.preHitHealth = __instance.projectileHitHealth;
+                __state = hitState;
+            }
+        }
+
+        private static void ClientOrbitalShieldOrShootableContactPostfix(
+            Projectile __instance, ClientBulletContactState __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || __state == null || __state.id == 0u) return;
+            bool destroyed = __instance == null || !plugin.remoteProjectileIds.ContainsKey(__instance);
+            if (__state.isBlocker)
+            {
+                if (destroyed)
+                {
+                    plugin.QueueProjectileContact(__state.id, false);
+                }
+                return;
+            }
+            if (__state.isPlayerBullet)
+            {
+                if (destroyed)
+                {
+                    plugin.QueueProjectileContact(__state.id, true);
+                    return;
+                }
+                int delta = __state.preHitHealth - __instance.projectileHitHealth;
+                if (delta > 0)
+                {
+                    if (delta > 4) delta = 4;
+                    plugin.SendCustomEnvironmentTrapRequest(
+                        unchecked((int)__state.id), new Vector2(delta, 0f), ClientShootableProjectileHitTrapAction);
+                }
+            }
+        }
+
+        private static bool ApplyClientShootableProjectileHitTrapPrefix(
+            EtgMultiplayerPlugin __instance, int id, int slot, uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            int damageSteps = Mathf.RoundToInt(position.x);
+            if (__instance == null || !MasteryHiddenFloorRules.IsClientShootableProjectileHitTrapRequest(
+                !__instance.IsClient && __instance.hosting,
+                __instance.sessionStarted,
+                direction,
+                ClientShootableProjectileHitTrapAction,
+                id,
+                damageSteps))
+            {
+                return true;
+            }
+            Peer remote;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || gm == null || gm.Dungeon == null || gm.Dungeon.data == null)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            uint projId = unchecked((uint)id);
+            NetworkProjectile state;
+            if (__instance.hostProjectiles.TryGetValue(projId, out state)
+                && state != null && state.projectile != null)
+            {
+                state.projectile.projectileHitHealth -= damageSteps;
+                if (state.projectile.projectileHitHealth < 0)
+                {
+                    __instance.RetireHostProjectileAfterNativeDeath(projId, false, true);
+                }
+                __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+                return false;
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+            return false;
         }
     }
 }
