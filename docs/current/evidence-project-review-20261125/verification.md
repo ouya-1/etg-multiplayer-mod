@@ -1,6 +1,6 @@
 # 联机项目审查验证
 
-2026-11-26，第十八轮，开场基线`c8323c85`，#44瞬时单目标compat375/plugin0.375.0、wire255。实际PR1700，独立专项和相邻验证通过，合并最新并行main后作最终组合构建；整体Goal未完成。PowerShell7/NoProfile，无游戏/Unity/Wwise/Steam执行、部署或发行；未用WINDOW，N/T不适用。
+2026-11-26，第十八轮，开场基线`c8323c85`，#44瞬时单目标compat375/plugin0.375.0、wire255。实际PR1700，独立专项/相邻验证及最新并行main组合构建全部通过；整体Goal未完成。PowerShell7/NoProfile，无游戏/Unity/Wwise/Steam执行、部署或发行；未用WINDOW，N/T不适用。
 
 主线产品/集成、Mill隔离表现、Faraday隔离伤害夹具、Arendt独立资源/静核、Russell独立执行。前十七轮固定在[c8323c85验证](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/c8323c85ee3c31c2bedd2147ff21b8cecc36ab4a/docs/current/evidence-project-review-20261125/verification.md)，保旧失败/作废/r5接受，不改写。
 
@@ -22,7 +22,8 @@
 | 可复现资源入口 | 独立执行InstantSingleResources.py退出0，379枪、唯一启用537、761禁用 | DB critical替换遍历，未遍历全部MonoBehaviour或普通/充能/final |
 | 瞬时表现独立行为 | 正控85/0，12类负控均有效 | 实际Move/ProcessEnemy/PlayEffectOnActor、三个SpawnVFX体与产品Harmony；Unity/池/传输为模型，不代像素 |
 | 瞬时单目标独立伤害 | 正控8/0；固定基线与5负控均各1个指定FAIL、无ERROR | 实际原生Move/ProcessEnemy/HandleKnockback与产品选敌/伤害/包验证/重试/ACK；Health/Knockback终端为模型 |
-| 合入PR1702后组合构建 | 45253ded：640源0错48警、compiler0、scratch已清 | 包含并行奇异蛋/宝箱怪修复；PR1704合并后的最后构建另记 |
+| 合入PR1702后组合构建 | 45253ded：640源0错48警、compiler0、scratch已清 | 包含并行奇异蛋/宝箱怪修复 |
+| 最后组合构建 | d3be018d：640源/63PNG/18引用、0错48警、compiler0、scratch已清 | 保留并行PR1697/1699/1702/1704；后续仅文档状态修改 |
 
 专项正控、固定基线与17类定向负控均已独立核验。负控测试失败是预期反例，不是产品通过项；本轮未重跑旧实机，不以旧5727作废读数作正控。
 
@@ -34,6 +35,7 @@
 - 主线审查发现Projectile.Owner按player.CurrentGun填PossibleSourceGun，副枪发出的537暴击可能携主枪资源号；已改按实际VFX引用反查启用Critical资源，独核确认原双持路径可达，最终正控与TrustPossibleGun负控覆盖。
 - 独立TrustPossibleGun首轮编译成功，目标断言已失败，但后续无PossibleSourceGun场景抛空引用，82/8仍判无效负控。只改该mutant：非空时故意取错误枪号，空值保原资源路径；新输出85/7命中指定断言且无ERROR，旧失败不改。没有修改产品迎合负控。
 - 伤害夹具阶段曾缺模型字段编译失败、共享knockback空终端未记录力、重试用例未容纳合法重复ACK、房间模型状态遗漏及汇总计数检查错误；这些阶段失败不当产品负控。修正夹具后8场景及固定基线/5负控全部独立完成，未修改产品去迎合桩。
+- 作者更新#44票面时误把候选分支检查点写成PR已合入。主线回读发现PR仍开放，立即更正正文并评论说明；该记录不作合入或验收证据，最终状态只按服务器实际merge结果记录。
 
 ## 独立伤害与选择
 
@@ -82,6 +84,7 @@
 - `issue4-candidate-build-21458a1d07f34ecd94584ff6b040d6e6`与`issue4-candidate-build-3c1a7e23acf34376b5f192c1c08addfc`：640源阶段/并行main组合构建，scratch已清。
 - `issue4-candidate-build-079e3a14177442a998aee56fb5ca3bc4`：最终源码d6e7a0e9完整构建640源0错48警，scratch已清。
 - `issue4-candidate-build-b7fa748900964d4f9062a2f3d0cda003`：45253ded组合构建640源0错48警，scratch已清。
+- `issue4-candidate-build-ff7f8b9563bc4d27b28239453c3c05fb`：d3be018d最后组合构建640源0错48警，scratch已清。
 - `etgm-r18-hello-375-f408467b018444f59684e9c04fe49090`：Hello30/0。
 - `etgm-r18-freeze-positive-3747e70fc11d4cdeb47d2bf1df8fb95d`：Freeze219/0，scratch已清。
 - `etgm-r18-fresh-instant-resources-6fb6d450bad740cca0f8ecab543af870.json`：独立重新读取安装资源，供最终两套夹具消费；无历史IL sidecar依赖。
