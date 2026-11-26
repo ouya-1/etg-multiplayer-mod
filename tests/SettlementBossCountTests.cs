@@ -269,6 +269,17 @@ namespace EtgMultiplayer
             prefixGuest.SettlementEnsureView();
             Check(prefixGuest.settlementView.rooms.Count == 2 && prefixGuest.settlementView.rooms.Exists(r => r.damage == 3)
                 && prefixGuest.settlementView.rooms.Exists(r => r.damage == 7), "short display prefixes do not merge separate rooms");
+            // A second game can finish at the same stats revision as the first.
+            uint oldRevision = prefixGuest.settlementRevision;
+            Guid oldSettlement = prefixGuest.settlementId;
+            prefixGuest.ResetSettlement();
+            var nextHost = Fixture(1, false);
+            nextHost.FreezeSettlement();
+            nextHost.DeliverSettlement(prefixGuest);
+            prefixGuest.SettlementEnsureView();
+            Check(prefixGuest.settlementId != oldSettlement && prefixGuest.settlementRevision == oldRevision
+                && prefixGuest.settlementView.rooms.Count == 1 && prefixGuest.settlementView.rooms[0].damage == 80
+                && prefixGuest.settlementView.rooms[0].bosses == 1, "new game at the same revision must replace old room details");
             EtgMultiplayerPlugin incomplete = Fixture(7, false);
             incomplete.freezeIntegrity = 2;
             incomplete.freezeBacklog = 2;

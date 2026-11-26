@@ -106,6 +106,8 @@ try {
     if ($Control -eq 'Current') {
         $selections['EtgMultiplayerSwordDamage.cs'] = @('EnemyHitNativePlayerSword')
         $selections['EtgMultiplayerRollDamage.cs'] = @('EnemyHitNativePlayerRoll', 'EnemyHitNativePlayerFrozenRoll')
+        $selections['EtgMultiplayerPlayerExplosionDamage.cs'] = @('EnemyHitNativePlayerExplosion')
+        $selections['EtgMultiplayerPlayerOrbitalDamage.cs'] = @('EnemyHitNativeBlueGuon')
     }
     $null = & git -C $project cat-file -e "${baseline}^{commit}"
     if ($LASTEXITCODE -ne 0) { throw 'Missing true baseline commit.' }

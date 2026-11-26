@@ -837,6 +837,7 @@ namespace EtgMultiplayer
             settlementUnconfirmedSlots = packet[SettlementUnconfirmedOffset];
             settlementMissingSlots = packet[SettlementMissingOffset];
             finalSettlementPacket = packet;
+            remoteRoomLedgerRevision = -1; // 不同局可能复用同一版号；只在真正接纳新表后失效。
             SendSettlementAck();
             if (settlementReason == 2) ReceiveHostVictoryOutcome();
             else ApplyReceivedSettlement();

@@ -151,6 +151,21 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, GameObject> ghosts = new Dictionary<int, GameObject>();
         private readonly Dictionary<int, object> ghostIdentity = new Dictionary<int, object>();
         private int localRescueTarget = -1;
+        // Seat release/removal runs in full. The heart dispenser and the following
+        // presentation systems have no state in this inventory fixture; their cleanup is not tested.
+        private void ResetHeartStorageSlot(byte slot) { }
+        private void ClearPlayerCigaretteSlot(int slot) { }
+        private void ClearPlayerDownwellAfterImageSlot(int slot) { }
+        private void ClearPlayerBurnBurstSlot(int slot) { }
+        private void ClearPlayerCosmicSlot(int slot) { }
+        private void ClearPlayerBattleStandardSlot(int slot) { }
+        private void ClearPlayerRageFaceSlot(int slot) { }
+        private void ClearPlayerJetpackSlot(int slot) { }
+        private void ClearGunLightSlot(int slot) { }
+        private void ClearTalkingGunSlot(int slot) { }
+        private void ClearBlackHolePresentationSlot(int slot) { }
+        private void ClearInstantSingleVisualSlot(int slot) { }
+        private void ClearCompanionPetSlot(int slot) { }
         private void RemoveBelloParticipant(int slot) { }
         private void RemoveDoctorParticipant(int slot) { }
         private void RetireRemoteIdentity(int slot, Peer peer) { }
@@ -220,6 +235,9 @@ namespace EtgMultiplayer
                 runStats[slot] = stats = new PlayerRunStats { slot = slot };
             return stats;
         }
+        private readonly Dictionary<int, HashSet<int>> personalSlotSeenPickups = new Dictionary<int, HashSet<int>>();
+        // Boss-room tracking and passive reconciliation belong to the mastery fixture, not this one.
+        partial void ObserveBossFlawlessVitals(int slot, PlayerVitals previous, PlayerVitals incoming);
         private void NotePlayerCurse(int slot, byte curse) { }
         private void NotePlayerMeters(int slot, byte meters) { }
         private void ObserveCoopVitals(int slot, int deaths, bool down, Vector2? anchor, float speed) { }
@@ -256,7 +274,7 @@ namespace EtgMultiplayer
                 string result = ReadVitalsRecord(sender.reports[0], 8).equipText;
                 Check(result == longText, "long inventory survives report and snapshot unchanged");
 #else
-                var host = new EtgMultiplayerPlugin();
+                var host = new EtgMultiplayerPlugin { IsClient = false };
                 foreach (byte[] packet in sender.reports.AsEnumerable().Reverse()) host.AcceptVitalsReport(1, packet);
                 host.EmitSnapshotCycle();
                 var client = new EtgMultiplayerPlugin();
@@ -265,6 +283,8 @@ namespace EtgMultiplayer
                     && host.runStats[1].cardItems.Count == 80, "long inventory survives report and snapshot unchanged");
                 Check(!host.runStats[1].cardItems.Contains(17) && host.runStats[1].cardItems.Last() == 179,
                     "split final ID never becomes a different item");
+                Check(host.personalSlotSeenPickups[1].SetEquals(Enumerable.Range(100, 80)),
+                    "host records exactly the assembled inventory IDs for the reporting slot");
                 Check(sender.reports.All(packet => packet.Length == 20 + VitalsRecordSize && packet.Length + 36 <= 1200)
                     && host.snapshots.All(packet => packet.Length + 36 <= 1200), "all report and snapshot datagrams fit");
                 var paced = new EtgMultiplayerPlugin();
@@ -273,7 +293,7 @@ namespace EtgMultiplayer
                 int before = host.snapshots.Count;
                 host.BroadcastPlayerVitals();
                 Check(host.snapshots.Count - before == 2, "long inventory sends at most two snapshot packets per tick");
-                var missing = new EtgMultiplayerPlugin();
+                var missing = new EtgMultiplayerPlugin { IsClient = false };
                 foreach (byte[] packet in sender.reports.Where(packet => BitConverter.ToInt32(packet,
                     8 + VitalsCoreSize + 8) != 0)) missing.AcceptVitalsReport(1, packet);
                 Check(missing.playerVitals[1].equipText == "" && missing.playerVitals[1].health == 3f,
@@ -285,11 +305,11 @@ namespace EtgMultiplayer
                     sender = new EtgMultiplayerPlugin();
                     localText = Inventory(count, 100);
                     sender.EmitReports();
-                    host = new EtgMultiplayerPlugin();
+                    host = new EtgMultiplayerPlugin { IsClient = false };
                     foreach (byte[] packet in sender.reports) host.AcceptVitalsReport(1, packet);
                     Check(host.playerVitals[1].equipText == localText, "inventory count " + count);
                 }
-                host = new EtgMultiplayerPlugin();
+                host = new EtgMultiplayerPlugin { IsClient = false };
                 for (byte slot = 0; slot < 4; slot++)
                 {
                     sender = new EtgMultiplayerPlugin { mySlot = slot };
@@ -311,7 +331,7 @@ namespace EtgMultiplayer
                 sender.reports.Clear();
                 localText = Inventory(80, 600);
                 sender.EmitReports();
-                host = new EtgMultiplayerPlugin();
+                host = new EtgMultiplayerPlugin { IsClient = false };
                 host.AcceptVitalsReport(1, old[0]);
                 foreach (byte[] packet in sender.reports) host.AcceptVitalsReport(1, packet);
                 foreach (byte[] packet in old) host.AcceptVitalsReport(1, packet);
@@ -375,7 +395,6 @@ namespace EtgMultiplayer
                 Check(mirror.playerVitals[1].equipText == replacementText && mirror.playerVitals[1].equipmentRevision == 1
                     && mirror.playerVitals[1].sequence == 1,
                     "remaining client accepts a replacement participant starting at equipment revision one");
-                host.IsClient = false;
                 previousLife = host.playerVitals[1];
                 assembled = host.vitalsEquipment[1];
                 host.RemoveRemotePlayer(1);
