@@ -163,7 +163,8 @@ namespace EtgMultiplayer
         private readonly Dictionary<ulong, Slot> slots = new Dictionary<ulong, Slot>();
         private readonly Dictionary<ulong, Slot> decided = new Dictionary<ulong, Slot>();
         private readonly Dictionary<ulong, uint> decidedResult = new Dictionary<ulong, uint>();
-        private readonly List<ulong> decidedOrder = new List<ulong>();
+        private readonly Queue<ulong> decidedOrder = new Queue<ulong>();
+        private readonly List<TransactionKey> compact = new List<TransactionKey>();
         private readonly Dictionary<TransactionKey, KeyRecord> byKey = new Dictionary<TransactionKey, KeyRecord>();
         private ulong terminalPrefix = 1UL;
 
@@ -388,16 +389,7 @@ namespace EtgMultiplayer
             if (slots.ContainsKey(seq)) return false;
             // No request was admitted for this hole, so it cannot answer a
             // later request with an identity-bound duplicate result.
-            decided[seq] = new Slot { State = TxnState.Aborted };
-            decidedResult[seq] = resultHash;
-            decidedOrder.Add(seq);
-            while (decidedOrder.Count > RecentResults)
-            {
-                ulong oldest = decidedOrder[0];
-                decidedOrder.RemoveAt(0);
-                decided.Remove(oldest);
-                decidedResult.Remove(oldest);
-            }
+            RememberDecision(seq, new Slot { State = TxnState.Aborted }, resultHash);
             MissingHeadAbandons++;
             AbortedCount++;
             // The hole is decided, so the prefix moves past it.  Advance() alone
@@ -466,20 +458,21 @@ namespace EtgMultiplayer
                 record.ResultHash = resultHash;
                 byKey[slot.Key] = record;
             }
-            if (terminal)
-            {
-                decided[seq] = slot;
-                decidedResult[seq] = resultHash;
-                decidedOrder.Add(seq);
-                while (decidedOrder.Count > RecentResults)
-                {
-                    ulong oldest = decidedOrder[0];
-                    decidedOrder.RemoveAt(0);
-                    decided.Remove(oldest);
-                    decidedResult.Remove(oldest);
-                }
-            }
+            if (terminal) RememberDecision(seq, slot, resultHash);
             return previous != TxnState.Unknown;
+        }
+
+        private void RememberDecision(ulong seq, Slot slot, uint resultHash)
+        {
+            decided[seq] = slot;
+            decidedResult[seq] = resultHash;
+            decidedOrder.Enqueue(seq);
+            if (decidedOrder.Count > RecentResults)
+            {
+                ulong oldest = decidedOrder.Dequeue();
+                decided.Remove(oldest);
+                decidedResult.Remove(oldest);
+            }
         }
 
         // Advance the terminated contiguous prefix and compact the business
@@ -495,20 +488,14 @@ namespace EtgMultiplayer
                 slots.Remove(terminalPrefix);
                 terminalPrefix++;
             }
-            List<TransactionKey> compact = null;
             foreach (KeyValuePair<TransactionKey, KeyRecord> pair in byKey)
             {
-                if (pair.Value.State != TxnState.Executed && pair.Value.State != TxnState.Aborted) continue;
-                if (pair.Value.Seq >= terminalPrefix) continue;
-                if (compact == null) compact = new List<TransactionKey>();
+                if (!TxnState.IsTerminal(pair.Value.State) || pair.Value.Seq >= terminalPrefix) continue;
                 compact.Add(pair.Key);
             }
-            if (compact == null) return;
-            for (int i = 0; i < compact.Count; i++)
-            {
-                byKey.Remove(compact[i]);
-                CompactedRecords++;
-            }
+            for (int i = 0; i < compact.Count; i++) byKey.Remove(compact[i]);
+            CompactedRecords += compact.Count;
+            compact.Clear();
         }
 
         public uint ResultHashOf(ulong seq)
