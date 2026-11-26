@@ -52,6 +52,8 @@ namespace EtgMultiplayer
             AccessTools.Method(typeof(GungeonEggItem), "CreateRewardItem", Type.EmptyTypes);
         private static readonly MethodInfo MasteryGungeonEggDelayedShardsMethod =
             AccessTools.Method(typeof(GungeonEggItem), "HandleDelayedShards", Type.EmptyTypes);
+        private static readonly FieldInfo MasteryChestSecretRainbowRevealedField =
+            AccessTools.Field(typeof(Chest), "m_secretRainbowRevealed");
 
         private sealed class BossFlawlessRoomState
         {
@@ -96,6 +98,9 @@ namespace EtgMultiplayer
         private const byte GungeonEggHatchTrapAction = 0xFC;
         private const byte GungeonEggShootTrapAction = 0xFB;
         private readonly Dictionary<int, float> gungeonEggRequestAt = new Dictionary<int, float>();
+        private const byte ChestLockUnlockTrapAction = 0xFA;
+        private const byte ChestLockBreakTrapAction = 0xF9;
+        private const byte ChestSecretRainbowRevealTrapAction = 0xF8;
 
         private void InstallMasteryAndHiddenFloorHooks(Harmony harmony)
         {
@@ -385,6 +390,51 @@ namespace EtgMultiplayer
             if (pedestalDoMimic != null)
             {
                 harmony.Patch(pedestalDoMimic, postfix: new HarmonyMethod(hooks, "HostPedestalMimicFlagPostfix"));
+            }
+            MethodInfo chestForceUnlock = AccessTools.Method(typeof(Chest), "ForceUnlock", Type.EmptyTypes);
+            if (chestForceUnlock != null)
+            {
+                harmony.Patch(chestForceUnlock,
+                    prefix: new HarmonyMethod(hooks, "ChestForceUnlockSyncPrefix"),
+                    postfix: new HarmonyMethod(hooks, "ChestForceUnlockSyncPostfix"));
+            }
+            MethodInfo chestBreakLock = AccessTools.Method(typeof(Chest), "BreakLock", Type.EmptyTypes);
+            if (chestBreakLock != null)
+            {
+                harmony.Patch(chestBreakLock,
+                    prefix: new HarmonyMethod(hooks, "ChestBreakLockSyncPrefix"),
+                    postfix: new HarmonyMethod(hooks, "ChestBreakLockSyncPostfix"));
+            }
+            MethodInfo chestRevealRainbow = AccessTools.Method(typeof(Chest), "RevealSecretRainbow", Type.EmptyTypes);
+            if (chestRevealRainbow != null)
+            {
+                harmony.Patch(chestRevealRainbow,
+                    prefix: new HarmonyMethod(hooks, "ChestRevealRainbowSyncPrefix"),
+                    postfix: new HarmonyMethod(hooks, "ChestRevealRainbowSyncPostfix"));
+            }
+            if (applyTrap != null)
+            {
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyChestStateTrapPrefix"));
+            }
+            MethodInfo tryReplayEnv = AccessTools.Method(hooks, "TryReplayEnvironmentState",
+                new Type[] { typeof(byte[]) });
+            if (tryReplayEnv != null)
+            {
+                harmony.Patch(tryReplayEnv, prefix: new HarmonyMethod(hooks, "TryReplayChestStateTrapPrefix"));
+            }
+            MethodInfo openChestClient = AccessTools.Method(hooks, "OpenChestForClient",
+                new Type[] { typeof(int), typeof(Vector2) });
+            if (openChestClient != null)
+            {
+                harmony.Patch(openChestClient, prefix: new HarmonyMethod(hooks, "RejectLockBrokenChestOpenPrefix"));
+            }
+            MethodInfo doorCollision = AccessTools.Method(typeof(DungeonDoorController), "OnRigidbodyCollision",
+                new Type[] { typeof(CollisionData) });
+            if (doorCollision != null)
+            {
+                harmony.Patch(doorCollision,
+                    prefix: new HarmonyMethod(hooks, "DoorKeyBulletCollisionPrefix"),
+                    postfix: new HarmonyMethod(hooks, "DoorKeyBulletCollisionPostfix"));
             }
         }
 
@@ -2771,6 +2821,236 @@ namespace EtgMultiplayer
                     GungeonFlags.ITEMSPECIFIC_HAS_BEEN_PEDESTAL_MIMICKED)))
             {
                 plugin.PublishBossFlagProgress((int)GungeonFlags.ITEMSPECIFIC_HAS_BEEN_PEDESTAL_MIMICKED, 0);
+            }
+        }
+
+        private static Chest FindChestByTrapIdOrPosition(int id, Vector2 position)
+        {
+            Chest[] chests = Resources.FindObjectsOfTypeAll<Chest>();
+            Chest nearest = null;
+            float best = 4f;
+            bool finitePos = IsFinite(position.x) && IsFinite(position.y);
+            for (int i = 0; i < chests.Length; i++)
+            {
+                Chest candidate = chests[i];
+                if (candidate == null || !candidate.gameObject.scene.IsValid()) continue;
+                if (EnvironmentId(EnvironmentTrap, candidate) == id) return candidate;
+                if (finitePos)
+                {
+                    float sq = ((Vector2)candidate.transform.position - position).sqrMagnitude;
+                    if (sq <= best)
+                    {
+                        best = sq;
+                        nearest = candidate;
+                    }
+                }
+            }
+            return nearest;
+        }
+
+        private void PublishChestStateTrap(Chest chest, byte action)
+        {
+            if (chest == null || !sessionStarted || IsClient) return;
+            int id = EnvironmentId(EnvironmentTrap, chest);
+            if (id <= 0) return;
+            EnvironmentState state;
+            if (!environmentStates.TryGetValue(id, out state))
+            {
+                state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = chest.transform.position };
+                environmentStates[id] = state;
+            }
+            state.kind = EnvironmentTrap;
+            state.position = chest.transform.position;
+            state.switchDirection = action;
+            state.revision++;
+            if (state.revision == 0) state.revision = 1;
+            PublishEnvironmentState(state, EnvironmentTriggered, action);
+        }
+
+        private static void ChestForceUnlockSyncPrefix(Chest __instance, out bool __state)
+        {
+            __state = __instance != null && __instance.IsLocked && !__instance.IsLockBroken
+                && !__instance.pickedUp && !IsNpcPersonalReward(__instance);
+        }
+
+        private static void ChestForceUnlockSyncPostfix(Chest __instance, bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && MasteryHiddenFloorRules.ShouldSyncChestStateTrap(
+                plugin.sessionStarted, plugin.replayingTrap, plugin.replayingEnvironment,
+                __state, __instance != null && !__instance.IsLocked && !__instance.IsLockBroken))
+            {
+                if (plugin.IsClient) plugin.SendEnvironmentTrapRequest(__instance, ChestLockUnlockTrapAction);
+                else plugin.PublishChestStateTrap(__instance, ChestLockUnlockTrapAction);
+            }
+        }
+
+        private static void ChestBreakLockSyncPrefix(Chest __instance, out bool __state)
+        {
+            __state = __instance != null && __instance.IsLocked && !__instance.IsLockBroken
+                && !__instance.pickedUp && !IsNpcPersonalReward(__instance);
+        }
+
+        private static void ChestBreakLockSyncPostfix(Chest __instance, bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && MasteryHiddenFloorRules.ShouldSyncChestStateTrap(
+                plugin.sessionStarted, plugin.replayingTrap, plugin.replayingEnvironment,
+                __state, __instance != null && __instance.IsLockBroken))
+            {
+                if (plugin.IsClient) plugin.SendEnvironmentTrapRequest(__instance, ChestLockBreakTrapAction);
+                else plugin.PublishChestStateTrap(__instance, ChestLockBreakTrapAction);
+            }
+        }
+
+        private static void ChestRevealRainbowSyncPrefix(Chest __instance, out bool __state)
+        {
+            bool revealed = __instance != null && MasteryChestSecretRainbowRevealedField != null
+                && (bool)MasteryChestSecretRainbowRevealedField.GetValue(__instance);
+            __state = __instance != null && __instance.ChestIdentifier == Chest.SpecialChestIdentifier.SECRET_RAINBOW
+                && !__instance.pickedUp && !__instance.IsOpen && !__instance.IsBroken
+                && !IsNpcPersonalReward(__instance) && !revealed;
+        }
+
+        private static void ChestRevealRainbowSyncPostfix(Chest __instance, bool __state)
+        {
+            bool nowRevealed = __instance != null && MasteryChestSecretRainbowRevealedField != null
+                && (bool)MasteryChestSecretRainbowRevealedField.GetValue(__instance);
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && MasteryHiddenFloorRules.ShouldSyncChestStateTrap(
+                plugin.sessionStarted, plugin.replayingTrap, plugin.replayingEnvironment,
+                __state, nowRevealed))
+            {
+                if (plugin.IsClient) plugin.SendEnvironmentTrapRequest(__instance, ChestSecretRainbowRevealTrapAction);
+                else plugin.PublishChestStateTrap(__instance, ChestSecretRainbowRevealTrapAction);
+            }
+        }
+
+        private static bool ApplyChestStateTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            int action = __instance != null
+                ? MasteryHiddenFloorRules.ClassifyChestStateTrapAction(
+                    !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                    direction, ChestLockUnlockTrapAction, ChestLockBreakTrapAction, ChestSecretRainbowRevealTrapAction)
+                : 0;
+            if (action == 0) return true;
+            Chest chest = FindChestByTrapIdOrPosition(id, position);
+            if (chest == null)
+            {
+                __instance.ReplyEnvironmentTerminalState(id, txn, source);
+                return false;
+            }
+            Peer remote;
+            float maxDistSq = action == 3 ? 1600f : 64f;
+            if (__instance.IsCoopDown(slot)
+                || !__instance.remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos
+                || ((Vector2)remote.netPos - (Vector2)chest.transform.position).sqrMagnitude > maxDistSq)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm != null && gm.Dungeon != null && gm.Dungeon.data != null)
+            {
+                __instance.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(chest, gm.Dungeon), chest.transform);
+            }
+            if (!chest.pickedUp && !chest.IsOpen && !chest.IsBroken)
+            {
+                if (action == 1 && chest.IsLocked && !chest.IsLockBroken)
+                {
+                    chest.ForceUnlock();
+                }
+                else if (action == 2 && chest.IsLocked && !chest.IsLockBroken)
+                {
+                    chest.BreakLock();
+                }
+                else if (action == 3 && chest.ChestIdentifier == Chest.SpecialChestIdentifier.SECRET_RAINBOW)
+                {
+                    chest.RevealSecretRainbow();
+                }
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static bool TryReplayChestStateTrapPrefix(EtgMultiplayerPlugin __instance, byte[] packet, ref bool __result)
+        {
+            if (__instance == null || packet == null || packet.Length < EnvironmentPacketSize
+                || packet[25] != EnvironmentTrap)
+            {
+                return true;
+            }
+            int action = MasteryHiddenFloorRules.ClassifyChestStateTrapAction(
+                __instance.IsClient, __instance.sessionStarted, packet[EnvironmentFlipDirectionOffset],
+                ChestLockUnlockTrapAction, ChestLockBreakTrapAction, ChestSecretRainbowRevealTrapAction);
+            if (action == 0) return true;
+            int id = BitConverter.ToInt32(packet, 8);
+            Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
+            Chest chest = FindChestByTrapIdOrPosition(id, position);
+            if (chest == null)
+            {
+                __result = false;
+                return false;
+            }
+            bool prev = __instance.replayingTrap;
+            __instance.replayingTrap = true;
+            try
+            {
+                if (action == 1 && chest.IsLocked && !chest.IsLockBroken)
+                {
+                    chest.ForceUnlock();
+                }
+                else if (action == 2 && !chest.IsLockBroken)
+                {
+                    chest.BreakLock();
+                }
+                else if (action == 3 && chest.ChestIdentifier == Chest.SpecialChestIdentifier.SECRET_RAINBOW)
+                {
+                    chest.RevealSecretRainbow();
+                }
+            }
+            finally
+            {
+                __instance.replayingTrap = prev;
+            }
+            __result = true;
+            return false;
+        }
+
+        private static bool RejectLockBrokenChestOpenPrefix(EtgMultiplayerPlugin __instance,
+            int id, Vector2 position, ref bool __result)
+        {
+            if (__instance == null) return true;
+            Chest chest = FindTruthChest(id) ?? __instance.FindChestCarrySource(id, position);
+            if (MasteryHiddenFloorRules.ShouldRejectRemoteLockBrokenChestOpen(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                chest != null && chest.IsLockBroken))
+            {
+                __result = false;
+                return false;
+            }
+            return true;
+        }
+
+        private static void DoorKeyBulletCollisionPrefix(DungeonDoorController __instance, out bool __state)
+        {
+            __state = __instance != null && __instance.isLocked && !__instance.lockIsBusted && !__instance.IsSealed;
+        }
+
+        private static void DoorKeyBulletCollisionPostfix(DungeonDoorController __instance,
+            CollisionData __0, bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            bool hasKeyBullet = __0 != null && __0.OtherRigidbody != null
+                && __0.OtherRigidbody.GetComponent<KeyBullet>() != null;
+            bool hasKeyProjModifier = __0 != null && __0.OtherRigidbody != null
+                && __0.OtherRigidbody.GetComponent<KeyProjModifier>() != null;
+            if (plugin != null && MasteryHiddenFloorRules.ShouldSyncKeyBulletDoorUnlock(
+                plugin.sessionStarted, plugin.applyingDoorState, __state,
+                __instance != null && !__instance.isLocked, hasKeyBullet, hasKeyProjModifier))
+            {
+                DoorLockUnlockedPostfix(__instance);
             }
         }
     }
