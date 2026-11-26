@@ -9,7 +9,7 @@ namespace EtgMultiplayer
         private uint instance;
         private bool cleared;
 
-        internal void Apply(TalkingGunWire.Frame frame, Transform anchor, bool visible)
+        internal void Apply(TalkingGunWire.Frame frame, Transform anchor)
         {
             if ((frame.Flags & TalkingGunWire.Present) == 0) { Clear(); return; }
             if (gunRoot != anchor || instance != frame.Instance) Clear();
@@ -29,7 +29,6 @@ namespace EtgMultiplayer
                 TextBoxManager.ClearTextBox(Point);
                 cleared = true;
             }
-            Point.gameObject.SetActive(visible);
         }
 
         internal void Clear()

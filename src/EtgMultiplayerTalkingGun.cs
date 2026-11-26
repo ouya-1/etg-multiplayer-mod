@@ -80,7 +80,8 @@ namespace EtgMultiplayer
             TalkingGunWire.Frame frame = new TalkingGunWire.Frame { Slot = IsClient ? mySlot : (byte)0,
                 Flags = hand == 0 ? (byte)0 : TalkingGunWire.Secondary, EquipmentRevision = localEquipmentRevision };
             TalkingGunSource source;
-            if (gun != null && talkingGunSources.TryGetValue(gun, out source) && source.Box != null)
+            if (gun != null && talkingGunSources.TryGetValue(gun, out source) && source.Box != null
+                && source.Modifier.talkPoint.gameObject.activeInHierarchy)
             {
                 frame.Flags |= TalkingGunWire.Present;
                 if (TextBoxManager.HasTextBox(source.Modifier.talkPoint)) frame.Flags |= TalkingGunWire.Registered;
@@ -129,7 +130,7 @@ namespace EtgMultiplayer
                         view.Visual.Clear();
                         continue;
                     }
-                    view.Visual.Apply(view.Frame, anchor, visible);
+                    view.Visual.Apply(view.Frame, anchor);
                 }
             }
         }
