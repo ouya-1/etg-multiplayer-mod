@@ -49,7 +49,7 @@ foreach ($needle in @(
     'LeaveMultiplayerToMainMenu',
     'RestartToFoyer',
     'SUPERBOSSRUSH',
-    'SettlementFlowRules.ShouldResetSuperBossRushOnFoyerRestart',
+    'SettlementFlowRules.IsCoordinatedFoyerRestart',
     'ApplyClientCoopPastDuelSettlement',
     'SettlementFlowRules.ShouldApplyClientCoopPastDuelSettlement'
 )) {

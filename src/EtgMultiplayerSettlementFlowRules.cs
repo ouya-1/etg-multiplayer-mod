@@ -68,12 +68,11 @@ namespace EtgMultiplayer
         }
 
         /// <summary>
-        /// Returns true when coordinated foyer restart must clear SUPERBOSSRUSH before QuickRestart reloads floor 0.
+        /// Only the coordinated reload of floor 0 owns foyer book cleanup, not other native restart relays.
         /// </summary>
-        internal static bool ShouldResetSuperBossRushOnFoyerRestart(
-            bool coordinatedRestart, int targetQuickRestartLevel, bool isSuperBossRush)
+        internal static bool IsCoordinatedFoyerRestart(bool coordinatedRestart, int targetQuickRestartLevel)
         {
-            return coordinatedRestart && targetQuickRestartLevel == 0 && isSuperBossRush;
+            return coordinatedRestart && targetQuickRestartLevel == 0;
         }
 
         /// <summary>

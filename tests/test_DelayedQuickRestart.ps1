@@ -71,6 +71,7 @@ function Assert-NoReparseAncestors([string]$Path) {
 $life = Read-Class (Join-Path $SourceDirectory 'EtgMultiplayerLifecycle.cs') 'EtgMultiplayerPlugin'
 $menu = Read-Class (Join-Path $SourceDirectory 'EtgMultiplayerMenu.cs') 'EtgMultiplayerPlugin'
 $resultRestart = Read-Class (Join-Path $SourceDirectory 'EtgMultiplayerResultRestart.cs') 'EtgMultiplayerPlugin'
+$resultExit = Read-Class (Join-Path $SourceDirectory 'EtgMultiplayerResultExit.cs') 'EtgMultiplayerPlugin'
 $restart = Read-Class (Join-Path $SourceDirectory 'EtgMultiplayerRestart.cs') 'EtgMultiplayerPlugin'
 $mod = Read-Class (Join-Path $SourceDirectory 'EtgMultiplayerMod.cs') 'EtgMultiplayerPlugin'
 $nativeManager = Read-Class (Join-Path $DecompiledDirectory 'GameManager.cs') 'GameManager'
@@ -122,6 +123,10 @@ foreach ($name in @('InstallResultRestartHooks', 'PrepareMenuQuickRestart', 'Res
         $member = $member.Replace($needle, 'true')
     }
     $members += $member
+}
+foreach ($name in @('InstallResultExitHooks', 'ResultPageExitLabelsPostfix', 'ResultSuperBossRushQuickRestartPrefix',
+    'ResultMainMenuPrefix', 'CoordinatedRestartBookCleanupPrefix')) {
+    $members += (Read-Member $resultExit $name).ToString()
 }
 foreach ($name in @('MsgRestartFoyer', 'coordinatedRestart', 'enteringFoyerRestart', 'foyerRestartSequence',
     'foyerRestartPacket', 'foyerRestartRemaining', 'foyerRestartRetryAt', 'RestartToFoyer', 'EnterFoyerRestart')) {
@@ -201,6 +206,7 @@ $result = [ordered]@{
     cleanupFiles = @($scratch | ForEach-Object { [IO.Path]::GetFileName($_) })
     nativeUnityExecution = $false
     gameAssemblyLoaded = $false
+    exitHookBoundary = 'The complete result-exit installer runs after the original menu/fee scenarios. The cleanup prefix and mode rule execute on the patched QuickRestart signature; CloseAmmonomiconForFoyerExit counts calls only. No stored hearts or native page cleanup are simulated.'
     recoveryBoundary = 'Ordinary delayed/direct restart scenarios begin with a player and no old recovery journal, continuation checkpoint or pending peer recovery. RetireFoyerRecovery is a no-op dependency stub. Recovery retirement and no-player recovery selection are not tested here; the separate #1072 FoyerRecoveryRestartTests fixture exercises those paths. This fixture retains its delayed/coordinated restart and prefab scope.'
     boundary = 'Extracted product methods and nine native source methods execute with Harmony, including both real restart iterators, the result shortcut dispatcher, native options calculation and native payment callback. QuickRestart body, transport, UI objects/rendering, label initialization, teardown and coroutine scheduling are stubs. Fee callback writes a fake stats store; no game save is touched. Not a full product build or native acceptance.'
 }
@@ -213,7 +219,8 @@ try {
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.dll')",
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.Core.dll')",
         "/reference:$(Join-Path $output '0Harmony.dll')", "/out:$executable",
-        $generatedPath, (Join-Path $PSScriptRoot 'DelayedQuickRestartTests.cs'))
+        $generatedPath, (Join-Path $SourceDirectory 'EtgMultiplayerSettlementFlowRules.cs'),
+        (Join-Path $PSScriptRoot 'DelayedQuickRestartTests.cs'))
     $compile = @(& $compiler @arguments 2>&1)
     $result.compileExit = $LASTEXITCODE
     $compile | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8
