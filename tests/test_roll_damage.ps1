@@ -43,6 +43,7 @@ $names=@('MsgEnemyHit','MsgEnemyHitAck','pendingEnemyHits','pendingEnemyHitsDrop
     'QueueEnemyHit','HandleEnemyHit','DrainDeferredHostHits','BuildHitAck','HandleEnemyHitAck','TickCombat',
     'HostHitsPerFrameDrain','statsTimer','StatsSnapshotSeconds')
 $pieces=@(Members (Product 'EtgMultiplayerCombat.cs') 'EtgMultiplayerPlugin' $names)
+$pieces+=Members (Product 'EtgMultiplayerPlayerOrbitalDamage.cs') 'EtgMultiplayerPlugin' @('EnemyHitNativeBlueGuon')
 $pieces+=Members (Product 'EtgMultiplayerMod.cs') 'EtgMultiplayerPlugin' @('Magic','PacketSize','BuildPacket','WritePacketHeader')
 $pieces+=Members (Product 'EtgMultiplayerWorld.cs') 'EtgMultiplayerPlugin' @('BuildEnemyDeathPacket','ParseDeathRecords')
 foreach($pair in @(@('EtgMultiplayerPlayerExplosionDamage.cs','EnemyHitNativePlayerExplosion'),

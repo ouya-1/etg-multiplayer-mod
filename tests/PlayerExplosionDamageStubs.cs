@@ -38,6 +38,7 @@ namespace UnityEngine
     public class MonoBehaviour : Component
     {
         public bool enabled = true;
+        public bool isActiveAndEnabled { get { return enabled && gameObject.activeInHierarchy; } }
         public Coroutine StartCoroutine(IEnumerator iterator) { return FixtureScheduler.Start(iterator); }
     }
     public sealed class Coroutine { }

@@ -419,7 +419,7 @@ namespace EtgMultiplayer
             {
                 if (settlementPending || settlementFinalized) return false;
                 if (sessionStarted && mySlot > 0 && enemy.floor == myFloor && localPlayerDamage
-                    && IsFinite(damage) && damage > 0f)
+                    && IsFinite(damage) && (damage > 0f || (damage == 0f && nativePlayerDamageFlags == 0x3C)))
                 {
                     if ((nativePlayerDamageFlags == 0 || (nativePlayerDamageFlags == EnemyHitNativePlayerSword
                             && source == "primaryplayer"))
@@ -512,12 +512,13 @@ namespace EtgMultiplayer
             if (pendingEnemyHits.Count >= 512 || !IsFinite(damage) || damage < 0f
                 || (damage == 0f && nativePlayerDamageFlags != EnemyHitDevolver && nativePlayerDamageFlags != EnemyHitFreeze
                     && nativePlayerDamageFlags != EnemyHitNativePlayerExplosion && nativePlayerDamageFlags != EnemyHitWolf
-                    && nativePlayerDamageFlags != EnemyHitNativeBlueGuon)
+                    && nativePlayerDamageFlags != EnemyHitNativeBlueGuon && nativePlayerDamageFlags != 0x3C)
                 || !IsFinite(direction.x) || !IsFinite(direction.y)) return;
             uint sequence = ++nextHitSequence;
             if (sequence == 0) sequence = ++nextHitSequence;
             bool nativePlayerSword = (nativePlayerDamageFlags & EnemyHitNativePlayerSword) != 0;
-            byte[] packet = new byte[nativePlayerSword ? 36 : 32];
+            bool carriesForce = nativePlayerSword || nativePlayerDamageFlags == 0x3C;
+            byte[] packet = new byte[carriesForce ? 36 : 32];
             Array.Copy(BitConverter.GetBytes(Magic), 0, packet, 0, 4);
             packet[4] = MsgEnemyHit;
             packet[5] = mySlot;
@@ -533,7 +534,7 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(direction.x), 0, packet, 20, 4);
             Array.Copy(BitConverter.GetBytes(direction.y), 0, packet, 24, 4);
             Array.Copy(BitConverter.GetBytes((int)damageTypes), 0, packet, 28, 4);
-            if (nativePlayerSword) Array.Copy(BitConverter.GetBytes(swordForce), 0, packet, 32, 4);
+            if (carriesForce) Array.Copy(BitConverter.GetBytes(swordForce), 0, packet, 32, 4);
             PendingEnemyHit pending = new PendingEnemyHit();
             // 会话没开就不排队：裸包对端不认，排了也只是每 0.15 秒发一次注定被丢的包。
             pending.packet = WrapWorldPacket(packet);
@@ -571,13 +572,14 @@ namespace EtgMultiplayer
             bool nativePlayerChainLightning = (packet[6] & 0xFC) == EnemyHitNativePlayerChainLightning;
             bool nativePlayerLifeOrbBurst = (packet[6] & 0xFC) == EnemyHitNativePlayerLifeOrbBurst;
             bool nativeBlackHoleNova = (packet[6] & 0xFC) == 0x38;
+            bool nativeInstantSingle = (packet[6] & 0xFC) == 0x3C;
             bool nativePlayerInstantEffect = (packet[6] & 0xFC) == EnemyHitNativePlayerInstantEffect;
             bool nativePlayerKnife = (packet[6] & EnemyHitNativePlayerKnife) != 0;
             bool nativePlayerSword = (packet[6] & EnemyHitNativePlayerSword) != 0;
-            float swordForce = nativePlayerSword ? BitConverter.ToSingle(packet, 32) : 0f;
+            float swordForce = nativePlayerSword || nativeInstantSingle ? BitConverter.ToSingle(packet, 32) : 0f;
             bool explosionFreeze = nativePlayerExplosion && packet.Length == 52;
             if (sequence == 0 || !IsFinite(damage) || damage < 0f
-                || (damage == 0f && !nativeDevolver && !nativeFreeze && !explosionFreeze && !nativeNativeRoomDamage) || damage > 1000000f
+                || (damage == 0f && !nativeDevolver && !nativeFreeze && !explosionFreeze && !nativeNativeRoomDamage && !nativeInstantSingle) || damage > 1000000f
                 || !IsFinite(direction.x) || !IsFinite(direction.y)
                 || !IsFinite(swordForce)
                 || !Enum.IsDefined(typeof(DamageCategory), category)) return;
@@ -613,8 +615,9 @@ namespace EtgMultiplayer
             hostHitRequestsReceived++;
             EnemyState enemy;
             if (enemyStates.TryGetValue(id, out enemy) && enemy.actor != null && enemy.floor == hostFloorCounter
-                && enemy.actor.healthHaver != null && (nativeNativeRoomDamage || nativeBlackHoleNova || !enemy.actor.healthHaver.IsDead)
-                && (nativeNativeRoomDamage || (nativePlayerInstantEffect || nativePlayerKnife ? enemy.actor.IsNormalEnemy
+                && enemy.actor.healthHaver != null && (nativeNativeRoomDamage || nativeBlackHoleNova || nativeInstantSingle || !enemy.actor.healthHaver.IsDead)
+                && (nativeNativeRoomDamage || (nativeInstantSingle ? enemy.actor.IsNormalEnemy && enemy.actor.isActiveAndEnabled
+                    : nativePlayerInstantEffect || nativePlayerKnife ? enemy.actor.IsNormalEnemy
                     : nativePlayerLifeOrbBurst || nativeBlackHoleNova ? enemy.actor.IsNormalEnemy && !enemy.actor.IsGone
                     : nativePlayerExplosion || nativePlayerChainLightning ? enemy.actor.HasBeenEngaged
                     : !enemy.actor.IsGone && enemy.actor.specRigidbody != null && enemy.actor.specRigidbody.enabled
@@ -681,14 +684,17 @@ namespace EtgMultiplayer
                 long inlineApplyStart = profileClock.ElapsedTicks;
                 try
                 {
-                    if (damage > 0f || (!nativeDevolver && !nativeFreeze && !explosionFreeze && !nativeNativeRoomDamage)) ApplyRemoteEnemyDamage(health, damage, direction, nativeBlueGuonOrbital ? string.Empty
+                    if (damage > 0f || (!nativeDevolver && !nativeFreeze && !explosionFreeze && !nativeNativeRoomDamage)) ApplyRemoteEnemyDamage(health, damage, nativeInstantSingle ? Vector2.zero : direction, nativeBlueGuonOrbital ? string.Empty
                         : nativePlayerExplosion ? StringTableManager.GetEnemiesString("#EXPLOSION")
                             : nativePlayerChainLightning ? "Chain Lightning"
+                                : nativeInstantSingle ? "primaryplayer"
                                 : nativePlayerInstantEffect || nativeBlackHoleNova ? "projectile"
                                 : nativePlayerKnife ? "Knife Shield" : "etgm-player-" + connection.assignedSlot,
                         (CoreDamageTypes)BitConverter.ToInt32(packet, 28), category,
                         (packet[6] & 1) != 0, collider, (packet[6] & 2) != 0, packet[6]);
                     if (nativePlayerSword && enemy.actor.knockbackDoer)
+                        enemy.actor.knockbackDoer.ApplyKnockback(direction, swordForce);
+                    if (nativeInstantSingle && swordForce != 0f && enemy.actor.knockbackDoer)
                         enemy.actor.knockbackDoer.ApplyKnockback(direction, swordForce);
                 }
                 finally { applyingHitSlot = previousSlot; }
@@ -776,6 +782,7 @@ namespace EtgMultiplayer
                 bool nativePlayerChainLightning = (hit.flags & 0xFC) == EnemyHitNativePlayerChainLightning;
                 bool nativePlayerLifeOrbBurst = (hit.flags & 0xFC) == EnemyHitNativePlayerLifeOrbBurst;
                 bool nativeBlackHoleNova = (hit.flags & 0xFC) == 0x38;
+                bool nativeInstantSingle = (hit.flags & 0xFC) == 0x3C;
                 bool nativePlayerInstantEffect = (hit.flags & 0xFC) == EnemyHitNativePlayerInstantEffect;
                 bool nativeWolf = (hit.flags & 0xFC) == EnemyHitWolf;
                 bool nativeBlueGuonOrbital = (hit.flags & 0xFC) == EnemyHitNativeBlueGuon;
@@ -783,8 +790,9 @@ namespace EtgMultiplayer
                 bool nativePlayerKnife = (hit.flags & EnemyHitNativePlayerKnife) != 0;
                 if (enemyStates.TryGetValue(hit.id, out enemy) && enemy.actor != null
                     && enemy.floor == hostFloorCounter && enemy.actor.healthHaver != null
-                    && (nativeNativeRoomDamage || nativeBlackHoleNova || !enemy.actor.healthHaver.IsDead)
-                    && (nativeNativeRoomDamage || (nativePlayerInstantEffect || nativePlayerKnife ? enemy.actor.IsNormalEnemy
+                    && (nativeNativeRoomDamage || nativeBlackHoleNova || nativeInstantSingle || !enemy.actor.healthHaver.IsDead)
+                    && (nativeNativeRoomDamage || (nativeInstantSingle ? enemy.actor.IsNormalEnemy && enemy.actor.isActiveAndEnabled
+                        : nativePlayerInstantEffect || nativePlayerKnife ? enemy.actor.IsNormalEnemy
                         : nativePlayerLifeOrbBurst || nativeBlackHoleNova ? enemy.actor.IsNormalEnemy && !enemy.actor.IsGone
                         : nativePlayerExplosion || nativePlayerChainLightning ? enemy.actor.HasBeenEngaged
                         : !enemy.actor.IsGone && enemy.actor.specRigidbody != null && enemy.actor.specRigidbody.enabled
@@ -804,16 +812,19 @@ namespace EtgMultiplayer
                     long deferredApplyStart = profileClock.ElapsedTicks;
                     try
                     {
-                        if (hit.damage > 0f || (hit.devolverTargets == null && hit.freezeActions == null)) ApplyRemoteEnemyDamage(health, hit.damage, hit.direction,
+                        if (hit.damage > 0f || (hit.devolverTargets == null && hit.freezeActions == null)) ApplyRemoteEnemyDamage(health, hit.damage, nativeInstantSingle ? Vector2.zero : hit.direction,
                             nativeBlueGuonOrbital ? string.Empty
                                 : nativePlayerExplosion ? StringTableManager.GetEnemiesString("#EXPLOSION")
                                     : nativePlayerChainLightning ? "Chain Lightning"
+                                        : nativeInstantSingle ? "primaryplayer"
                                         : nativePlayerInstantEffect || nativeBlackHoleNova ? "projectile"
                                         : nativePlayerKnife ? "Knife Shield"
                                         : "etgm-player-" + (hit.connection != null ? hit.connection.assignedSlot : -1),
                             (CoreDamageTypes)hit.damageTypes, hit.category,
                             (hit.flags & 1) != 0, collider, (hit.flags & 2) != 0, hit.flags);
                         if ((hit.flags & EnemyHitNativePlayerSword) != 0 && enemy.actor.knockbackDoer)
+                            enemy.actor.knockbackDoer.ApplyKnockback(hit.direction, hit.swordForce);
+                        if (nativeInstantSingle && hit.swordForce != 0f && enemy.actor.knockbackDoer)
                             enemy.actor.knockbackDoer.ApplyKnockback(hit.direction, hit.swordForce);
                     }
                     finally { applyingHitSlot = previousSlot; }

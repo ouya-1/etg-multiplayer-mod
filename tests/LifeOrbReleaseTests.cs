@@ -144,6 +144,7 @@ namespace EtgMultiplayer
         private void ClearGunLight() { }
         private void ClearTalkingGun() { }
         private void ClearBlackHolePresentation() { }
+        private void ClearInstantSingleVisual() { }
         private void ClearCompanionPetSlot(int slot) { }
         private void ClearPlayerBurnBurstSlot(int slot) { }
         private void ClearPlayerCosmicSlot(int slot) { }

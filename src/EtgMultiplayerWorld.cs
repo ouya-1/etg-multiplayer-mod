@@ -386,6 +386,7 @@ namespace EtgMultiplayer
                 || type == MsgGunLightState
                 || type == MsgTalkingGunState
                 || type == MsgBlackHoleState || type == MsgBlackHoleEnd
+                || type == MsgInstantSingleVisual
                 || type == MeduziCorpseWire.Message
                 || type == MsgPlayerArmorDrop
                 || type == ProjectileReflectionTransportWire.Message
@@ -832,6 +833,8 @@ namespace EtgMultiplayer
             { HandleTalkingGunUplink(packet, connection); return; }
             if (packet[4] == MsgBlackHoleState || packet[4] == MsgBlackHoleEnd)
             { HandleBlackHoleUplink(packet, connection); return; }
+            if (packet[4] == MsgInstantSingleVisual)
+            { HandleInstantSingleVisualUplink(packet, connection); return; }
             if (packet[4] == PlayerDustWire.Message)
             { HandlePlayerDustUplink(packet, connection); return; }
             if (packet[4] == MsgPlayerArmorDrop)

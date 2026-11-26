@@ -139,6 +139,8 @@ try {
         'RoomLedgerEntry','roomLedger','roomLedgerOrder','roomLedgerEvents','RoomLedgerKey','RoomLedgerFor',
         'recordedRoomDeathBodies','recordedRoomDeathFloor','RecordEnemyRoomDeath','RecordRoomKill')
     $pieces = @(Members $combat 'EtgMultiplayerPlugin' $names)
+    $pieces += Members (Product 'EtgMultiplayerBlackHoleAuthority.cs') 'EtgMultiplayerPlugin' @('EnemyHitBlackHoleNova')
+    $pieces += Members (Product 'EtgMultiplayerInstantSingle.cs') 'EtgMultiplayerPlugin' @('EnemyHitInstantSingle')
     $mod = Product 'EtgMultiplayerMod.cs'
     $pieces += Members $mod 'EtgMultiplayerPlugin' @('Magic','PacketSize','BuildPacket','WritePacketHeader','PluginVersion')
     foreach ($selection in @(

@@ -138,6 +138,10 @@ try {
     $pieces = [Collections.Generic.List[string]]::new()
     if ($Control -eq 'Current') {
         $selections['EtgMultiplayerSwordDamage.cs'] = @('EnemyHitNativePlayerSword')
+        $selections['EtgMultiplayerRollDamage.cs'] = @('EnemyHitNativePlayerRoll', 'EnemyHitNativePlayerFrozenRoll', 'ApplyRemoteEnemyDamage')
+        $selections['EtgMultiplayerPlayerOrbitalDamage.cs'] = @('EnemyHitNativeBlueGuon')
+        $selections['EtgMultiplayerBlackHoleAuthority.cs'] = @('EnemyHitBlackHoleNova')
+        $selections['EtgMultiplayerInstantSingle.cs'] = @('EnemyHitInstantSingle')
     }
     foreach ($file in $selections.Keys) {
         foreach ($piece in (Members (Product $file) "src/$file" 'EtgMultiplayerPlugin' $selections[$file])) { $pieces.Add($piece) }
