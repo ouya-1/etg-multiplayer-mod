@@ -259,6 +259,10 @@
 
 沿 `0x77` 的源端采样、Legacy 发送、收包与队友弹首次建模核对，确认 #300 提过的日志格式化仍在现役收发两处发生。此次只移动格式化，没把“发送成功”当“远端已应用”，也没把可靠包调成不可靠。保留 #300 的历史失败和 #377 未归因项。分配实测、时限和原始文本控制见[卡顿专题](steam-stutter-audit-20261120.md)。
 
+### #1868：多物品扫描复用来源 ID 集合
+
+完整通读 `src/EtgMultiplayerPickupSources.cs`、`src/EtgMultiplayerPickupHighlight.cs`、`tests/PickupSourcesTests.cs` 与 `tests/test_pickup_sources.ps1`，沿本端扫描、去重、排序、手动选择、描边释放和日志核对。原生 `RoomHandler.RegisterInteractable/GetRoomInteractables` 与共享输入取值只作相关调用点对照，不计整份已读。两候选稳态的 2,048 次去重分配由 344,064 B 降至 0；同模板两展示位、首观测保留、选择重排与离场回落未改。见[来源专题](issue375-pickup-sources-20261030.md)。纠正源码注释，不再把商店/基座误列为未接入来源。
+
 ## 全项目仍需继续
 
 `ed0d22f6` 有 7,773 个 tracked 路径（tests 3,329；其余目录数量同下列 `b25b3e12` 基线）。本轮完整阅读两份运动分析器 `tests/analyze_motion_backsteps.py`、`tests/analyze_projectile_motion.ps1`、记录器 `tests/RealPlayProjectileMotion.cs`、轻重档汇总及其离线门；前者测远端身体而非玩家弹。另读完整的 `src/EtgMultiplayerWolfHits.cs` 与 `src/EtgMultiplayerPlayerOrbitalDamage.cs`：Wolf 仅效果的真实包有 action，排队端不因直伤为 0 调用伤害；蓝色轨道石的真实回调转发原生 `DamageToEnemiesOnShot`，原版默认 10，不能仅凭零值分支就推断常规游戏出错。这是源路径核验，不算实机或全域覆盖。
