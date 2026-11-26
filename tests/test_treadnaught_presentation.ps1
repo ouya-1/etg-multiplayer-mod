@@ -1,11 +1,20 @@
 param(
     [string]$OutputDirectory = '',
-    [string]$GameDirectory = 'G:\SteamLibrary\steamapps\common\Enter the Gungeon',
+    [string]$GameDirectory = '',
     [switch]$CompileOnly
 )
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $project = Split-Path -Parent $PSScriptRoot
+if (-not $GameDirectory) {
+    $common = & git -C $project rev-parse --path-format=absolute --git-common-dir
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot locate the game installation.' }
+    $GameDirectory = Split-Path -Parent (Split-Path -Parent $common)
+}
+$controller = [IO.File]::ReadAllText((Join-Path $GameDirectory 'multiplayer_mod/decompiled/TankTreaderController.cs'))
+$popHatch = [regex]::Match($controller, '(?ms)^\tprivate IEnumerator PopHatchCR\(\).*?^\t\}').Value
+$scaleWrites = [regex]::Matches($popHatch, 'flyingHatch\.transform\.localScale\s*=\s*[^;]+;')
+if ($scaleWrites.Count -ne 1) { throw 'Expected one flying hatch scale assignment in native PopHatchCR.' }
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $project 'build\goal-20261030\issue318-treadnaught\offline' }
 $run = [IO.Path]::GetFullPath($OutputDirectory)
 $build = [IO.Path]::GetFullPath((Join-Path $project 'build'))
@@ -36,6 +45,9 @@ if (-not $revision.Success -or -not $magic.Success) { throw 'Protocol constants 
 [IO.File]::WriteAllText((Join-Path $inputs 'Protocol.generated.cs'),
     ('namespace EtgMultiplayer { public static class WireProtocol { public const byte Revision = ' +
     $revision.Groups[1].Value + '; public const uint Magic = ' + $magic.Groups[1].Value + '; } }'))
+[IO.File]::WriteAllText((Join-Path $inputs 'NativeHatchScale.cs'),
+    ('using UnityEngine; static class NativeHatchScale { public static void Apply(tk2dSprite flyingHatch, float elapsed, float duration) { ' +
+    $scaleWrites[0].Value + ' } }'))
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $wire = 'EtgMultiplayerTreadnaughtPresentationWire.cs'
 $runtime = 'EtgMultiplayerTreadnaughtPresentation.cs'
@@ -46,7 +58,7 @@ $generatedFiles = [Collections.Generic.List[string]]::new()
 $receipts = [Collections.Generic.List[object]]::new()
 function Compile-Suite([string]$label, [string]$replaceName = '', [string]$replacePath = '') {
     $exe = Join-Path $run "$label.exe"
-    $sources = @('EtgMultiplayerReplaySpriteMesh.cs', $wire, $runtime, $generated, $test, $wireTest) | ForEach-Object {
+    $sources = @('EtgMultiplayerReplaySpriteMesh.cs', $wire, $runtime, $generated, 'NativeHatchScale.cs', $test, $wireTest) | ForEach-Object {
         if ($_ -eq $replaceName) { $replacePath } else { Join-Path $inputs $_ }
     }
     $generatedFiles.Add($exe)

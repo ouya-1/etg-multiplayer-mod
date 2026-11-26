@@ -510,7 +510,9 @@ namespace EtgMultiplayer
                 sprite.ignoresTiltworldDepth = sources[part.Id].ignoresTiltworldDepth;
                 sprite.transform.position = new Vector3(part.X, part.Y, part.Z);
                 sprite.transform.rotation = Quaternion.Euler(0, 0, part.Angle);
-                sprite.transform.localScale = new Vector3(part.ScaleX, part.ScaleY, 1);
+                // PopHatchCR scales the detached flying hatch uniformly, not the pooled pop VFX.
+                sprite.transform.localScale = new Vector3(part.ScaleX, part.ScaleY,
+                    part.Kind == TreadnaughtPresentationWire.Flyer ? part.ScaleX : 1f);
                 sprite.HeightOffGround = part.Height;
                 sprite.FlipX = (part.Flags & 1) != 0; sprite.FlipY = (part.Flags & 2) != 0;
                 ReplaySpriteMesh.For(view.meshes, part.Id).Apply(sprite, (part.Flags & 4) != 0);

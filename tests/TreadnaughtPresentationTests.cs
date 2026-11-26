@@ -79,7 +79,13 @@ namespace UnityEngine
     public class Renderer : Component { public bool enabled = true; public Material sharedMaterial; }
     public class BoxCollider : Component { }
     public struct Vector2 { public float x, y; public Vector2(float x, float y) { this.x = x; this.y = y; } }
-    public struct Vector3 { public float x, y, z; public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; } }
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public static Vector3 one { get { return new Vector3(1, 1, 1); } }
+        public static Vector3 operator *(Vector3 v, float s) { return new Vector3(v.x * s, v.y * s, v.z * s); }
+    }
     public struct Quaternion { public float x, y, z, w; public static Quaternion Euler(float x, float y, float z) { return new Quaternion { x = x, y = y, z = z }; } }
     public struct Color32 { public byte r, g, b, a; public Color32(byte r, byte g, byte b, byte a) { this.r = r; this.g = g; this.b = b; this.a = a; } }
     public static class Time { public static float unscaledTime; }
@@ -233,7 +239,7 @@ namespace EtgMultiplayer
         {
             GameObject go = new GameObject(prefab.name + "(Clone)" + suffix) { layer = prefab.layer };
             tk2dSprite sprite = go.AddComponent<tk2dSprite>(); sprite.SetSprite(prefab.GetComponent<tk2dSprite>().Collection, 1);
-            sprite.transform.position = new Vector3(12, 23, 34); sprite.transform.localScale = new Vector3(.4f, .4f, 1);
+            sprite.transform.position = new Vector3(12, 23, 34);
             sprite.HeightOffGround = 7; return sprite;
         }
         private static TreadnaughtPresentationWire.Frame Last(EtgMultiplayerPlugin plugin)
@@ -321,9 +327,11 @@ namespace EtgMultiplayer
                     nativePop = NativeSprite(pop, "");
                     TreadnaughtPopSpawnPostfix(pop, nativePop.gameObject);
                     nativePop.transform.position = new Vector3(41, 42, 43); // caller-finalized native pose
+                    nativePop.transform.localScale = new Vector3(.4f, .6f, 1); // pooled VFX, not the flying hatch
                 }
                 finally { TreadnaughtPoolFinalizer(null, poolPrior); }
                 nativeFly = NativeSprite(fly, "3");
+                NativeHatchScale.Apply(nativeFly, .625f, 1f); // real PopHatchCR scale write, mid-flight sample
             } };
             IEnumerator wrapped = native; TreadnaughtPopIteratorPostfix(tank, ref wrapped);
             Check(wrapped.MoveNext() && native.steps == 1 && wrapped.Current == native.value && treadnaughtScope == null
@@ -370,6 +378,20 @@ namespace EtgMultiplayer
                 Check(sprite.renderer.enabled && sprite.spriteId == part.Frame && sprite.gameObject.layer == part.Layer
                     && sprite.transform.position.x == part.X && sprite.transform.localScale.x == part.ScaleX,
                     "runtime exact pose/frame/scale/layer");
+                var scale = sprite.transform.localScale;
+                if (part.Kind == TreadnaughtPresentationWire.Flyer)
+                {
+                    var expected = nativeFly.transform.localScale;
+                    Check(expected.x == .375f && expected.y == expected.x && expected.z == expected.x
+                        && scale.x == expected.x && scale.y == expected.y && scale.z == expected.z,
+                        "runtime flying hatch replays native uniform scale");
+                }
+                else
+                {
+                    var expected = nativePop.transform.localScale;
+                    Check(scale.x == expected.x && scale.y == expected.y && scale.z == expected.z,
+                        "runtime pooled pop keeps independent XY and unit Z");
+                }
                 Check(sprite.gameObject.name == "EtgmTreadnaught_0_" + part.Kind + "_" + part.Id
                     && sprite.transform.parent == null && sprite.GetComponent<tk2dSpriteAnimator>() == null
                     && sprite.GetComponent<AIActor>() == null && sprite.GetComponent<BoxCollider>() == null, "runtime pure detached sprite");
