@@ -20,6 +20,7 @@ namespace EtgMultiplayer
     //   记录 8B：id u16@0 | adapter u8@2 | state u8@3 | flags u8@4 | seq u8@5（逐实体单调，非 0）
     //           | Displacer shadowAlpha u8@6（其他适配器为 0）| reserved u8@7（必须为 0）
     // flags：bit0 正在过渡（形态动画还没播完）/ bit1 该形态不可见 / bit2 该形态无碰撞。
+    // Shelleton：bit3 表示附带 hitbox 采样，bit4/5 分别是整身/头骨 Enabled；旧记录不改盒子。
     // #1406 的 Displacer 按实体传实际视觉值：state 为量化 shader fade，flags 为轮廓与材质覆盖。
     // 未知 adapter/state 的接收端一律忽略并计数——绝不猜一种形态来贴。
     public static class EnemyFormWire
@@ -33,6 +34,10 @@ namespace EtgMultiplayer
         public const byte FlagHidden = 2;
         public const byte FlagNoCollision = 4;
         public const byte FlagMask = FlagTransitioning | FlagHidden | FlagNoCollision;
+        // Shelleton only. Without the sample bit a legacy record carries no hitbox information.
+        public const byte FlagShelletonHitboxes = 8;
+        public const byte FlagShelletonBody = 16;
+        public const byte FlagShelletonSkull = 32;
         public const byte FlagWizardCharmed = 8;
         public const byte FlagDisplacerOutline = 8;
         public const byte FlagDisplacerOverrideMaterial = 16;
@@ -201,10 +206,13 @@ namespace EtgMultiplayer
 
         private static bool ValidRecord(byte adapter, byte flags, byte seq, byte shadowAlpha)
         {
-            return AdapterKnown(adapter) && seq != 0 && (adapter == AdapterDisplacer
-                ? (flags & ~DisplacerFlagMask) == 0
-                : (flags & ~(adapter == AdapterWizardSpin ? FlagMask | FlagWizardCharmed : FlagMask)) == 0
-                    && shadowAlpha == 0);
+            if (!AdapterKnown(adapter) || seq == 0) return false;
+            if (adapter == AdapterDisplacer) return (flags & ~DisplacerFlagMask) == 0;
+            int mask = FlagMask;
+            if (adapter == AdapterWizardSpin) mask |= FlagWizardCharmed;
+            if (adapter == AdapterShelleton && (flags & FlagShelletonHitboxes) != 0)
+                mask |= FlagShelletonHitboxes | FlagShelletonBody | FlagShelletonSkull;
+            return shadowAlpha == 0 && (flags & ~mask) == 0;
         }
     }
 }

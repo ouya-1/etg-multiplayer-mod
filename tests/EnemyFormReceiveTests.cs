@@ -39,7 +39,13 @@ public sealed class WizardSpinShootBehavior
     private SpinShootState m_state;
     private bool m_isCharmed;
 }
-public sealed class SpecRigidbody { public bool CollideWithOthers = true; }
+public sealed class PixelCollider { public bool Enabled; }
+public sealed class SpecRigidbody
+{
+    public bool CollideWithOthers = true;
+    public List<PixelCollider> PixelColliders = new List<PixelCollider> {
+        new PixelCollider { Enabled = true }, new PixelCollider { Enabled = true }, new PixelCollider() };
+}
 public sealed class DisplacedImageController { }
 
 public sealed partial class AIActor
@@ -314,7 +320,7 @@ namespace EtgMultiplayer
                     "form presence change or periodic refresh publishes adapter=" + adapter + " step=" + index);
                 EnemyFormWire.Record record;
                 Check(EnemyFormWire.TryRead(packets[packets.Count - 1], 0, out record)
-                    && record.adapter == adapter && record.flags == (presence[index] | transition),
+                    && record.adapter == adapter && (record.flags & EnemyFormWire.FlagMask) == (presence[index] | transition),
                     "form samples presence without discarding transition adapter=" + adapter + " step=" + index);
                 Check(index == 1 ? record.seq == previousSequence : record.seq != previousSequence,
                     "form presence refresh preserves sequence; changed flags advance it adapter=" + adapter + " step=" + index);
@@ -326,6 +332,72 @@ namespace EtgMultiplayer
                     "presence-only form does not start a material fade adapter=" + adapter + " step=" + index);
                 previousSequence = record.seq;
             }
+        }
+
+        private void CaseShelletonHitboxes()
+        {
+            hosting = true;
+            var host = Actor(15, "Shelleton", 0.3f);
+            var form = new ShelletonRespawnController();
+            host.gameObject.Component = form;
+            Register(host);
+            var receiver = new EtgMultiplayerPlugin();
+            var replica = Actor(15, "Shelleton", 0.3f);
+            replica.gameObject.Component = new ShelletonRespawnController();
+            receiver.Register(replica);
+            var boxes = replica.specRigidbody.PixelColliders;
+            boxes[0].Enabled = false; // Sentinel: D4 must not touch the movement collider.
+
+            // ShelletonRespawnController changes both EnemyHitBox entries; both regen paths use state 1.
+            // From enemies_base_001, local (32,42) is in body [20,46)x[16,54), not skull [24,40)x[15,30).
+            bool[] body = { true, false, false, true };
+            bool[] skull = { false, true, false, false };
+            byte[] states = { 0, 1, 1, 0 };
+            byte previous = 0;
+            byte[] ordinaryRegen = null;
+            for (int step = 0; step < states.Length; step++)
+            {
+                form.m_state = states[step];
+                host.specRigidbody.PixelColliders[1].Enabled = body[step];
+                host.specRigidbody.PixelColliders[2].Enabled = skull[step];
+                UnityEngine.Time.unscaledTime = 70f + step * 0.12f;
+                int before = packets.Count;
+                TickEnemyForm();
+                Check(packets.Count == before + 1, "Shelleton publishes each change before refresh, step " + step);
+                byte[] packet = packets[packets.Count - 1];
+                EnemyFormWire.Record row;
+                Check(EnemyFormWire.TryRead(packet, 0, out row) && row.adapter == EnemyFormWire.AdapterShelleton
+                    && row.state == states[step] && row.seq != previous, "Shelleton changed sample advances sequence, step " + step);
+                previous = row.seq;
+                receiver.HandleEnemyForm(packet);
+                Check(boxes[1].Enabled == body[step] && boxes[2].Enabled == skull[step],
+                    "Shelleton replica matches body and skull, step " + step);
+                Check(!boxes[0].Enabled && replica.specRigidbody.CollideWithOthers, "independent root and movement collider, step " + step);
+                if (step == 1) ordinaryRegen = packet;
+                if (step == 2)
+                {
+                    receiver.HandleEnemyForm(ordinaryRegen);
+                    Check(!boxes[1].Enabled && !boxes[2].Enabled, "stale ordinary regen cannot re-enable pit skull");
+                }
+            }
+            boxes[1].Enabled = false;
+            boxes[2].Enabled = true;
+            int sent = packets.Count;
+            UnityEngine.Time.unscaledTime = 71.1f;
+            TickEnemyForm();
+            EnemyFormWire.Record refresh;
+            byte[] latest = packets[packets.Count - 1];
+            Check(packets.Count == sent + 1 && EnemyFormWire.TryRead(latest, 0, out refresh) && refresh.seq == previous,
+                "Shelleton stable refresh is sent with the same sequence");
+            receiver.HandleEnemyForm(latest);
+            Check(boxes[1].Enabled && !boxes[2].Enabled, "same-sequence refresh repairs body and skull drift");
+
+            // Raw legacy wire255 record: state 1 had no indication whether the skull was enabled.
+            boxes[1].Enabled = true;
+            boxes[2].Enabled = true;
+            receiver.HandleEnemyForm(new byte[] { 0x45,0x54,0x47,0x4d, 0xd4,1,255,0, 15,0,3,1,4,20,0,0 });
+            Check(!replica.specRigidbody.CollideWithOthers && boxes[1].Enabled && boxes[2].Enabled,
+                "legacy Shelleton row still applies root flags without rewriting hitboxes");
         }
 
         private void CaseDisplacerFadePair()
@@ -512,6 +584,7 @@ namespace EtgMultiplayer
                 var presence = new EtgMultiplayerPlugin();
                 presence.Run("native form presence " + adapter, delegate { presence.CaseFormPresenceFlags(selected); });
             }
+            var shelleton = new EtgMultiplayerPlugin(); shelleton.Run("Shelleton hitboxes", shelleton.CaseShelletonHitboxes);
             var displacer = new EtgMultiplayerPlugin(); displacer.Run("Displacer image fade", displacer.CaseDisplacerFadePair);
             var noImage = new EtgMultiplayerPlugin(); noImage.Run("Displacer without image", noImage.CaseDisplacerWithoutImage);
             Console.WriteLine("Enemy form receive: " + checks + " checks, " + failures + " failures.");

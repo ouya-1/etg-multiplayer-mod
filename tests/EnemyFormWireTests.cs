@@ -179,6 +179,21 @@ public static class EnemyFormWireTests
         Check((EnemyFormWire.FlagTransitioning & ~EnemyFormWire.FlagMask) == 0, "transitioning allowed");
         Check((EnemyFormWire.FlagHidden & ~EnemyFormWire.FlagMask) == 0, "hidden allowed");
         Check((EnemyFormWire.FlagNoCollision & ~EnemyFormWire.FlagMask) == 0, "no-collision allowed");
+        byte hitboxes = EnemyFormWire.FlagShelletonHitboxes;
+        foreach (byte enabled in new byte[] { 0, EnemyFormWire.FlagShelletonBody, EnemyFormWire.FlagShelletonSkull,
+            EnemyFormWire.FlagShelletonBody | EnemyFormWire.FlagShelletonSkull })
+        {
+            byte flags = (byte)(hitboxes | enabled | EnemyFormWire.FlagNoCollision);
+            byte[] shape = EnemyFormWire.Build(Revision, new[] { Row(7, EnemyFormWire.AdapterShelleton, 1, flags, 1) }, 0, 1);
+            Check(EnemyFormWire.Valid(shape, Revision) && EnemyFormWire.TryRead(shape, 0, out back) && back.flags == flags,
+                "Shelleton sampled hitboxes independent of root collision: " + enabled);
+        }
+        byte[] invalidShape = (byte[])slice.Clone();
+        invalidShape[EnemyFormWire.HeaderSize + 4] = EnemyFormWire.FlagShelletonSkull;
+        Check(!EnemyFormWire.Valid(invalidShape, Revision) && !EnemyFormWire.TryRead(invalidShape, 0, out back),
+            "Shelleton enable bits without a hitbox sample are not legacy records");
+        Check(EnemyFormWire.Build(Revision, new[] { Row(7, EnemyFormWire.AdapterTransform, 1, hitboxes, 1) }, 0, 1) == null,
+            "ordinary adapters do not accept Shelleton flags");
         EnemyFormWire.Record charmedWizard = Row(11, EnemyFormWire.AdapterWizardSpin, 2,
             EnemyFormWire.FlagWizardCharmed, 1);
         byte[] charmedPacket = EnemyFormWire.Build(Revision, new[] { charmedWizard }, 0, 1);

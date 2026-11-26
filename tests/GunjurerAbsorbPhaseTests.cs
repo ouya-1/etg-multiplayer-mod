@@ -74,8 +74,10 @@ public sealed class WizardSpinShootBehavior
     public bool IsCharmed { get { return m_isCharmed; } set { m_isCharmed = value; } }
 }
 
+public sealed class PixelCollider { public bool Enabled; }
 public sealed class SpeculativeRigidbody
 {
+    public List<PixelCollider> PixelColliders = new List<PixelCollider>();
     public bool CollideWithOthers = true;
     public Vector2 UnitCenter;
 }
