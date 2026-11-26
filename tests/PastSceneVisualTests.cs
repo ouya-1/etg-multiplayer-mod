@@ -175,9 +175,11 @@ namespace UnityEngine
         public Bounds bounds;
         private readonly Dictionary<int, int[]> triangles = new Dictionary<int, int[]>();
         public void Clear() { triangles.Clear(); }
-        public void SetTriangles(int[] values, int submesh) { triangles[submesh] = values; }
+        public int automaticBounds, explicitBounds, slotsAtBounds;
+        public void SetTriangles(int[] values, int submesh, bool calculateBounds = true)
+        { triangles[submesh] = values; if (calculateBounds) automaticBounds++; }
         public int[] GetTriangles(int submesh) { return triangles[submesh]; }
-        public void RecalculateBounds() { }
+        public void RecalculateBounds() { explicitBounds++; slotsAtBounds = triangles.Count; }
     }
     public enum ParticleSystemSimulationSpace { Local, World, Custom }
     public enum ParticleSystemScalingMode { Hierarchy, Local, Shape }
@@ -334,9 +336,25 @@ public static class PastSceneVisualTests
         rebuilt.Apply(meshFrame);
         GameObject rebuiltRoot = GameObject.Created[GameObject.Created.Count - 1];
         Mesh rebuiltMesh = rebuiltRoot.GetComponent<MeshFilter>().sharedMesh;
+        Check(rebuiltMesh.automaticBounds == 0 && rebuiltMesh.explicitBounds == 1 && rebuiltMesh.slotsAtBounds == 1,
+            "one submesh requests bounds only after indices");
         Check(rebuiltRoot.layer == meshFrame.Layer && rebuiltRoot.transform.position.y == meshFrame.Values[1], "rebuilt applies layer and pose");
         Check(rebuiltMesh.vertices.Length == 3 && rebuiltMesh.subMeshCount == meshFrame.Triangles.Length, "rebuilt writes geometry");
         Check(rebuilt.IsAlive(), "rebuilt stays alive");
+        meshFrame.Triangles = new[] { new[] { 0, 2, 1 }, new int[0], new[] { 1, 2, 0 } };
+        meshFrame.Materials = new[] { meshFrame.Materials[0], new PastSceneWire.MaterialState { Shader = "middle" },
+            new PastSceneWire.MaterialState { Shader = "last" } };
+        rebuilt.Apply(meshFrame);
+        Check(rebuiltMesh.subMeshCount == 3 && rebuiltMesh.GetTriangles(0)[1] == 2
+            && rebuiltMesh.GetTriangles(1).Length == 0 && rebuiltMesh.GetTriangles(2)[0] == 1
+            && rebuiltRoot.GetComponent<MeshRenderer>().sharedMaterials[2].shader.name == "last", "submesh indices and material slots stay aligned");
+        Check(rebuiltMesh.automaticBounds == 0 && rebuiltMesh.explicitBounds == 2 && rebuiltMesh.slotsAtBounds == 3,
+            "multi-submesh frame requests final bounds once after every slot");
+        meshFrame.Triangles = new int[0][];
+        meshFrame.Materials = new PastSceneWire.MaterialState[0];
+        rebuilt.Apply(meshFrame);
+        Check(rebuiltMesh.subMeshCount == 0 && rebuiltMesh.explicitBounds == 3 && rebuiltMesh.slotsAtBounds == 0
+            && rebuiltMesh.automaticBounds == 0, "zero-submesh frame still refreshes bounds after clear");
         rebuilt.Dispose();
         // #619：`ShaderCache.Acquire` 取不到时返回 null，`new Material(null)` 不抛、
         // 但材质是坏的，此后每帧 ApplyMaterial 都 NRE（w25 实测 22,857 次）。这里验

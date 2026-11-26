@@ -277,6 +277,10 @@
 
 沿 `0xBC` 具名通读 `src/EtgMultiplayerMineFlayerTrail{Resources,Sampler,Capture,Host,Sender,Wire,Replay,Transport,Visual}.cs` 九份及单独的 `EtgMultiplayerMineFlayerVisuals.cs`（倒计时）；核 Update、封套分派和安装版 Unity API 调用点。主机末帧采样、待发、SDK 接受、客机分片重组与副本网格真正应用是不同阶段。只对最后一步的重复边界计算请求动手，见[卡顿专题](steam-stutter-audit-20261120.md)。不把对齐序号、收齐分片或代理数据测量当像素或时间验收；未把旧大型包装、原生协程或所有相邻夹具计为完整通读。
 
+### #1876：过去场景多子网格的包围盒计算
+
+完整读 `src/EtgMultiplayerPastSceneVisual.cs`（主机材质/网格/粒子采集、客机重建、更新与释放）、`tests/PastSceneVisualTests.cs` 与 `tests/test_past_scene_visual.ps1`。`EtgMultiplayerPastScene.cs` 的调用点和 `PastSceneWire` 的子网格/材质对数只按相关段核。与 #1874 不同，此处有多个 `int[]` 索引槽而非单个 `List<int>`；合并最终包围盒请求的证据见[卡顿专题](steam-stutter-audit-20261120.md)。未改粒子、传输及原有材质身份规则。
+
 ## 全项目仍需继续
 
 `ed0d22f6` 有 7,773 个 tracked 路径（tests 3,329；其余目录数量同下列 `b25b3e12` 基线）。本轮完整阅读两份运动分析器 `tests/analyze_motion_backsteps.py`、`tests/analyze_projectile_motion.ps1`、记录器 `tests/RealPlayProjectileMotion.cs`、轻重档汇总及其离线门；前者测远端身体而非玩家弹。另读完整的 `src/EtgMultiplayerWolfHits.cs` 与 `src/EtgMultiplayerPlayerOrbitalDamage.cs`：Wolf 仅效果的真实包有 action，排队端不因直伤为 0 调用伤害；蓝色轨道石的真实回调转发原生 `DamageToEnemiesOnShot`，原版默认 10，不能仅凭零值分支就推断常规游戏出错。这是源路径核验，不算实机或全域覆盖。
