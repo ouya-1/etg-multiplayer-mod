@@ -20,6 +20,7 @@ namespace EtgMultiplayer
                 else if (name.StartsWith("Pad")) name = "Keypad" + name.Substring(3);
                 if (Enum.IsDefined(typeof(KeyCode), name)) result[native] = (KeyCode)Enum.Parse(typeof(KeyCode), name);
             }
+            result[Key.Backquote] = KeyCode.BackQuote;
             return result;
         }
         internal static bool Matches(Key native, KeyCode key)

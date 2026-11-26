@@ -267,6 +267,12 @@
 
 具名全读：`src/EtgMultiplayerResultExit.cs`、`EtgMultiplayerResultRestart.cs`、`EtgMultiplayerSettlementFlowRules.cs`、`EtgMultiplayerRestart.cs`，以及 `tests/SettlementFlowRulesTests.cs`、`test_settlement_flow.ps1`、`DelayedQuickRestartTests.cs`、`test_DelayedQuickRestart.ps1`。另核结算冻结/ACK、场景恢复、页面与原生调用点，不把相邻文件整份计入。规则本身正确，但原版只有带可选参数的重开方法；先向不存在的零参数重载安装导致真正的清理前缀不可达。详见[关卡流程](level-flow-review-20261121.md)。
 
+### #1872：自定义反引号绑定漏报冲突
+
+完整读 `src/EtgMultiplayerKeyConflict.cs`、`EtgMultiplayerKeyConflictNotice.cs`、`EtgMultiplayerKeyOptions.cs`，导航夹具 `tests/KeyBindingNavigationTests.cs` 与 `test_key_binding_navigation.ps1`，以及原版 InControl `Key`、`KeyInfo`、`KeyCombo`、`KeyBindingSourceListener`。原生 `KeyboardBindingMenuOption` 的改键回调与 Mod 提交/提示调用点另按段核。两套绑定可同时选反引号，但原生 `Backquote` 与 Unity `BackQuote` 大小写不同，导致漏提示；不是所有默认键冲突，也不是按键被吃。仅在建表时补一对强类型别名。
+
+`tests/test_key_conflict_mapping.ps1` 在新 PowerShell 7 宿主内存编译真实比较器，以安装版 `KeyInfo.KeyList` 对照全部 114 对非空物理映射并运行 6 项组合检查。父版一对映射与两个组合失败，修后 120/120。另以真实 `KeyBindingSource.Control` 对比裸反引号、裸单引号及各自搭配 Ctrl 排除右 Ctrl，单引号未混淆、排除仍优先。相邻图鉴换键文本通过；全编 642 源、0 错 48 警。隔离工作树需显式传 `-GameDirectory` 为实际安装目录；未读取用户配置、未渲染提示、未实机、无 WINDOW。
+
 ## 全项目仍需继续
 
 `ed0d22f6` 有 7,773 个 tracked 路径（tests 3,329；其余目录数量同下列 `b25b3e12` 基线）。本轮完整阅读两份运动分析器 `tests/analyze_motion_backsteps.py`、`tests/analyze_projectile_motion.ps1`、记录器 `tests/RealPlayProjectileMotion.cs`、轻重档汇总及其离线门；前者测远端身体而非玩家弹。另读完整的 `src/EtgMultiplayerWolfHits.cs` 与 `src/EtgMultiplayerPlayerOrbitalDamage.cs`：Wolf 仅效果的真实包有 action，排队端不因直伤为 0 调用伤害；蓝色轨道石的真实回调转发原生 `DamageToEnemiesOnShot`，原版默认 10，不能仅凭零值分支就推断常规游戏出错。这是源路径核验，不算实机或全域覆盖。
