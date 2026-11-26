@@ -211,6 +211,13 @@ namespace EtgMultiplayer
             AccessTools.Field(typeof(KiPulseItem), "m_activated");
         private static readonly MethodInfo KiPulseActivateMethod =
             AccessTools.Method(typeof(KiPulseItem), "Activate", Type.EmptyTypes);
+        private static readonly FieldInfo OnKilledSynergyLastActiveTimeField =
+            AccessTools.Field(typeof(OnKilledEnemySynergyProcessor), "m_lastActiveTime");
+        [ThreadStatic] private static int clientBeamTransmogItemId;
+        private static GameActorCharmEffect cachedStandardCharmEffect;
+        private static GameActorSpeedEffect cachedStandardSlowEffect;
+        private static readonly Dictionary<int, GameActorSpeedEffect> cachedDynamicSlowEffects =
+            new Dictionary<int, GameActorSpeedEffect>();
         private static GameObject cachedMagazineRackPrefab;
         private static IronCoinItem cachedIronCoinPrefab;
         private static YellowChamberItem cachedYellowChamberPrefab;
@@ -335,6 +342,11 @@ namespace EtgMultiplayer
         private const byte CheeseWheelEatEnemyTrapAction = 0xC6;
         private const byte AppliesGoopDoerTrapAction = 0xC5;
         private const byte BlackRevolverRedirectTrapAction = 0xC4;
+        private const byte ClientCharmStatusTrapAction = 0xC3;
+        private const byte ClientSpeedStatusTrapAction = 0xC2;
+        private const byte ClientBeamTransmogTrapAction = 0xC1;
+        private const byte DejamEnemyTrapAction = 0xC0;
+        private const byte KatanaChainExplosionTrapAction = 0xBF;
         private int remoteMimicPassiveTrackedFloor = int.MinValue;
         private bool remoteMimicRingHeldOnFloor;
         private bool remoteMimicToothHeldOnFloor;
@@ -382,6 +394,14 @@ namespace EtgMultiplayer
         private readonly HashSet<int> clientGoopDoerSentEnemies = new HashSet<int>();
         private int clientBlackRevolverFloor = int.MinValue;
         private readonly HashSet<uint> clientBlackRevolverRedirectedIds = new HashSet<uint>();
+        private int clientStatusEffectFloor = int.MinValue;
+        private readonly Dictionary<int, float> clientCharmStatusLastSentAt = new Dictionary<int, float>();
+        private readonly Dictionary<int, float> clientSpeedStatusLastSentAt = new Dictionary<int, float>();
+        private int clientBeamTransmogFloor = int.MinValue;
+        private readonly HashSet<int> clientBeamTransmogSentEnemies = new HashSet<int>();
+        private int clientOnKillSynergyFloor = int.MinValue;
+        private readonly Dictionary<int, int> clientOnKillSynergyGunByEnemy = new Dictionary<int, int>();
+        private readonly Dictionary<int, float> clientOnKillSynergyAtByEnemy = new Dictionary<int, float>();
 
         private void InstallMasteryAndHiddenFloorHooks(Harmony harmony)
         {
@@ -845,6 +865,11 @@ namespace EtgMultiplayer
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyCheeseWheelEatEnemyTrapPrefix"));
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyAppliesGoopDoerTrapPrefix"));
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyBlackRevolverRedirectTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyClientCharmStatusTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyClientSpeedStatusTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyClientBeamTransmogTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyDejamEnemyTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyKatanaChainExplosionTrapPrefix"));
             }
             if (tryReplayEnv != null)
             {
@@ -1300,6 +1325,60 @@ namespace EtgMultiplayer
             if (kiPulseRoll != null)
             {
                 harmony.Patch(kiPulseRoll, postfix: new HarmonyMethod(hooks, "ClientKiPulseRollFramePostfix"));
+            }
+            MethodInfo gameActorApplyEffect = AccessTools.Method(
+                typeof(GameActor),
+                "ApplyEffect",
+                new Type[] { typeof(GameActorEffect), typeof(float), typeof(Projectile) });
+            if (gameActorApplyEffect != null)
+            {
+                harmony.Patch(gameActorApplyEffect, postfix: new HarmonyMethod(hooks, "ClientEnemyStatusEffectPostfix"));
+            }
+            MethodInfo bulletStatusBeamTick = AccessTools.Method(
+                typeof(BulletStatusEffectItem),
+                "PostProcessBeamTick",
+                new Type[] { typeof(BeamController), typeof(SpeculativeRigidbody), typeof(float) });
+            if (bulletStatusBeamTick != null)
+            {
+                harmony.Patch(bulletStatusBeamTick,
+                    prefix: new HarmonyMethod(hooks, "ClientBulletStatusBeamTickPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientBeamTransmogScopeFinalizer"));
+            }
+            MethodInfo chaosBeamTick = AccessTools.Method(
+                typeof(ChaosBulletsItem),
+                "PostProcessBeamTick",
+                new Type[] { typeof(BeamController), typeof(SpeculativeRigidbody), typeof(float) });
+            if (chaosBeamTick != null)
+            {
+                harmony.Patch(chaosBeamTick,
+                    prefix: new HarmonyMethod(hooks, "ClientChaosBeamTickPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientBeamTransmogScopeFinalizer"));
+            }
+            MethodInfo aiTransmogrify = AccessTools.Method(
+                typeof(AIActor),
+                "Transmogrify",
+                new Type[] { typeof(AIActor), typeof(GameObject) });
+            if (aiTransmogrify != null)
+            {
+                HarmonyMethod transmogPrefix = new HarmonyMethod(hooks, "ClientBeamTransmogrifyPrefix");
+                transmogPrefix.priority = Priority.First;
+                harmony.Patch(aiTransmogrify, prefix: transmogPrefix);
+            }
+            MethodInfo dejamEnemy = AccessTools.Method(
+                typeof(ModifyProjectileSynergyProcessor),
+                "DejamEnemy",
+                new Type[] { typeof(Projectile), typeof(SpeculativeRigidbody), typeof(bool) });
+            if (dejamEnemy != null)
+            {
+                harmony.Patch(dejamEnemy, prefix: new HarmonyMethod(hooks, "ClientDejamEnemyPrefix"));
+            }
+            MethodInfo onKillSynergyHit = AccessTools.Method(
+                typeof(OnKilledEnemySynergyProcessor),
+                "HandleHitEnemy",
+                new Type[] { typeof(Projectile), typeof(SpeculativeRigidbody), typeof(bool) });
+            if (onKillSynergyHit != null)
+            {
+                harmony.Patch(onKillSynergyHit, postfix: new HarmonyMethod(hooks, "ClientOnKilledSynergyHitPostfix"));
             }
         }
 
@@ -4476,6 +4555,8 @@ namespace EtgMultiplayer
             if (fatal)
             {
                 __instance.TryCreditClientBloodthirstKill(local, id);
+                __instance.TryTriggerClientKatanaChainExplosion(local, target);
+                __instance.TryTriggerClientOnKilledSynergy(local, target, id);
                 try
                 {
                     Action<PlayerController> onKilled = PlayerOnKilledEnemyField != null
@@ -10231,6 +10312,642 @@ namespace EtgMultiplayer
                     if (routine != null) __instance.StartCoroutine(routine);
                     break;
                 }
+            }
+        }
+
+        private static GameActorCharmEffect ResolveStandardCharmEffect()
+        {
+            if (cachedStandardCharmEffect != null) return cachedStandardCharmEffect;
+            if (PickupObjectDatabase.HasInstance && PickupObjectDatabase.Instance != null
+                && PickupObjectDatabase.Instance.Objects != null)
+            {
+                for (int i = 0; i < PickupObjectDatabase.Instance.Objects.Count; i++)
+                {
+                    BulletStatusEffectItem b = PickupObjectDatabase.Instance.Objects[i] as BulletStatusEffectItem;
+                    if (b != null && b.AppliesCharm && b.CharmModifierEffect != null)
+                    {
+                        cachedStandardCharmEffect = b.CharmModifierEffect;
+                        return cachedStandardCharmEffect;
+                    }
+                    ChaosBulletsItem c = PickupObjectDatabase.Instance.Objects[i] as ChaosBulletsItem;
+                    if (c != null && c.CharmModifierEffect != null)
+                    {
+                        cachedStandardCharmEffect = c.CharmModifierEffect;
+                        return cachedStandardCharmEffect;
+                    }
+                }
+            }
+            return null;
+        }
+
+        private static GameActorSpeedEffect ResolveStandardSlowEffect()
+        {
+            if (cachedStandardSlowEffect != null) return cachedStandardSlowEffect;
+            if (PickupObjectDatabase.HasInstance && PickupObjectDatabase.Instance != null
+                && PickupObjectDatabase.Instance.Objects != null)
+            {
+                for (int i = 0; i < PickupObjectDatabase.Instance.Objects.Count; i++)
+                {
+                    BulletStatusEffectItem b = PickupObjectDatabase.Instance.Objects[i] as BulletStatusEffectItem;
+                    if (b != null && b.AppliesSpeedModifier && b.SpeedModifierEffect != null)
+                    {
+                        cachedStandardSlowEffect = b.SpeedModifierEffect;
+                        return cachedStandardSlowEffect;
+                    }
+                    ChaosBulletsItem c = PickupObjectDatabase.Instance.Objects[i] as ChaosBulletsItem;
+                    if (c != null && c.SpeedModifierEffect != null)
+                    {
+                        cachedStandardSlowEffect = c.SpeedModifierEffect;
+                        return cachedStandardSlowEffect;
+                    }
+                }
+            }
+            return null;
+        }
+
+        private static void ClientEnemyStatusEffectPostfix(
+            GameActor __instance,
+            GameActorEffect __0,
+            Projectile __2)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted) return;
+            AIActor actor = __instance as AIActor;
+            if (actor == null || !actor.IsNormalEnemy || actor.IsHarmlessEnemy
+                || actor.healthHaver == null || actor.healthHaver.IsDead)
+            {
+                return;
+            }
+            if (plugin.clientStatusEffectFloor != plugin.myFloor)
+            {
+                plugin.clientStatusEffectFloor = plugin.myFloor;
+                plugin.clientCharmStatusLastSentAt.Clear();
+                plugin.clientSpeedStatusLastSentAt.Clear();
+            }
+            int enemyId = 0;
+            EnemyState enemy;
+            if (!plugin.TryFindEnemy(actor.healthHaver, out enemyId, out enemy) || enemy.floor != plugin.myFloor)
+            {
+                return;
+            }
+            float now = Time.unscaledTime;
+            GameActorCharmEffect charm = __0 as GameActorCharmEffect;
+            if (charm != null)
+            {
+                if (cachedStandardCharmEffect == null) cachedStandardCharmEffect = charm;
+                bool isCharmedBow = (__2 != null && __2.PossibleSourceGun != null && __2.PossibleSourceGun.PickupObjectId == 200)
+                    || (plugin.devolverScope != null && !plugin.devolverScope.beam
+                        && plugin.devolverScope.projectile != null
+                        && plugin.devolverScope.projectile.PossibleSourceGun != null
+                        && plugin.devolverScope.projectile.PossibleSourceGun.PickupObjectId == 200);
+                float lastCharmAt;
+                if (!plugin.clientCharmStatusLastSentAt.TryGetValue(enemyId, out lastCharmAt)) lastCharmAt = -999f;
+                if (MasteryHiddenFloorRules.ShouldSendClientCharmStatusRequest(
+                    plugin.IsClient, plugin.sessionStarted, isCharmedBow, enemyId, now - lastCharmAt, 0.5f))
+                {
+                    plugin.clientCharmStatusLastSentAt[enemyId] = now;
+                    plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, ClientCharmStatusTrapAction);
+                }
+                return;
+            }
+            GameActorSpeedEffect speed = __0 as GameActorSpeedEffect;
+            if (speed != null)
+            {
+                if (cachedStandardSlowEffect == null && speed.SpeedMultiplier > 0f && speed.SpeedMultiplier < 1f)
+                {
+                    cachedStandardSlowEffect = speed;
+                }
+                float lastSlowAt;
+                if (!plugin.clientSpeedStatusLastSentAt.TryGetValue(enemyId, out lastSlowAt)) lastSlowAt = -999f;
+                if (MasteryHiddenFloorRules.ShouldSendClientSlowStatusRequest(
+                    plugin.IsClient, plugin.sessionStarted, enemyId,
+                    speed.SpeedMultiplier, speed.duration, now - lastSlowAt, 0.5f))
+                {
+                    int packed = MasteryHiddenFloorRules.PackEnemySlowParams(
+                        enemyId, speed.SpeedMultiplier, speed.duration);
+                    if (packed > 0)
+                    {
+                        plugin.clientSpeedStatusLastSentAt[enemyId] = now;
+                        plugin.SendCustomEnvironmentTrapRequest(packed, actor.CenterPosition, ClientSpeedStatusTrapAction);
+                    }
+                }
+            }
+        }
+
+        private static bool ApplyClientCharmStatusTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsClientCharmStatusTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, ClientCharmStatusTrapAction, id))
+            {
+                return true;
+            }
+            Peer remote;
+            EnemyState state;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || !__instance.enemyStates.TryGetValue(id, out state) || state == null
+                || state.floor != __instance.hostFloorCounter || state.actor == null
+                || !state.actor.IsNormalEnemy || state.actor.IsHarmlessEnemy
+                || state.actor.healthHaver == null || state.actor.healthHaver.IsDead
+                || ((Vector2)remote.netPos - (Vector2)state.actor.CenterPosition).sqrMagnitude > 4096f)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            GameActorCharmEffect charm = ResolveStandardCharmEffect();
+            if (charm != null) state.actor.ApplyEffect(charm);
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static bool ApplyClientSpeedStatusTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsClientSlowStatusTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, ClientSpeedStatusTrapAction, id))
+            {
+                return true;
+            }
+            int enemyId;
+            float speedMult;
+            float durationSec;
+            Peer remote;
+            EnemyState state;
+            if (!MasteryHiddenFloorRules.TryUnpackEnemySlowParams(id, out enemyId, out speedMult, out durationSec)
+                || __instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || !__instance.enemyStates.TryGetValue(enemyId, out state) || state == null
+                || state.floor != __instance.hostFloorCounter || state.actor == null
+                || !state.actor.IsNormalEnemy || state.actor.IsHarmlessEnemy
+                || state.actor.healthHaver == null || state.actor.healthHaver.IsDead
+                || ((Vector2)remote.netPos - (Vector2)state.actor.CenterPosition).sqrMagnitude > 4096f)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            int key = ((id >> 17) & 0xFFF);
+            GameActorSpeedEffect slow;
+            if (!cachedDynamicSlowEffects.TryGetValue(key, out slow) || slow == null)
+            {
+                GameActorSpeedEffect tmpl = ResolveStandardSlowEffect();
+                slow = new GameActorSpeedEffect();
+                slow.effectIdentifier = "coop_slow_" + key;
+                slow.SpeedMultiplier = speedMult;
+                slow.duration = durationSec;
+                if (tmpl != null)
+                {
+                    slow.AppliesTint = tmpl.AppliesTint;
+                    slow.TintColor = tmpl.TintColor;
+                    slow.OverheadVFX = tmpl.OverheadVFX;
+                }
+                else
+                {
+                    slow.AppliesTint = true;
+                    slow.TintColor = new Color(0.55f, 0.7f, 1f, 0.5f);
+                }
+                cachedDynamicSlowEffects[key] = slow;
+            }
+            state.actor.ApplyEffect(slow);
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static void ClientBulletStatusBeamTickPrefix(BulletStatusEffectItem __instance, out int __state)
+        {
+            __state = clientBeamTransmogItemId;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.IsClient && plugin.sessionStarted && __instance != null
+                && __instance.AppliesTransmog && !string.IsNullOrEmpty(__instance.TransmogTargetGuid))
+            {
+                clientBeamTransmogItemId = __instance.PickupObjectId;
+            }
+        }
+
+        private static void ClientChaosBeamTickPrefix(ChaosBulletsItem __instance, out int __state)
+        {
+            __state = clientBeamTransmogItemId;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && plugin.IsClient && plugin.sessionStarted && __instance != null
+                && __instance.TransmogrifyModifierWeight > 0f
+                && !string.IsNullOrEmpty(__instance.TransmogTargetGuid))
+            {
+                clientBeamTransmogItemId = __instance.PickupObjectId;
+            }
+        }
+
+        private static void ClientBeamTransmogScopeFinalizer(int __state)
+        {
+            clientBeamTransmogItemId = __state;
+        }
+
+        private static bool ClientBeamTransmogrifyPrefix(AIActor __instance)
+        {
+            int itemId = clientBeamTransmogItemId;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (itemId <= 0 || plugin == null || !plugin.IsClient || !plugin.sessionStarted
+                || __instance == null || __instance.healthHaver == null)
+            {
+                return true;
+            }
+            int enemyId = 0;
+            EnemyState enemy;
+            if (plugin.TryFindEnemy(__instance.healthHaver, out enemyId, out enemy) && enemy.floor != plugin.myFloor)
+            {
+                enemyId = 0;
+            }
+            if (!MasteryHiddenFloorRules.ShouldSendClientBeamTransmogRequest(
+                plugin.IsClient,
+                plugin.sessionStarted,
+                itemId,
+                enemyId,
+                __instance.healthHaver.IsBoss,
+                __instance.IsTransmogrified))
+            {
+                return true;
+            }
+            if (plugin.clientBeamTransmogFloor != plugin.myFloor)
+            {
+                plugin.clientBeamTransmogFloor = plugin.myFloor;
+                plugin.clientBeamTransmogSentEnemies.Clear();
+            }
+            if (!plugin.clientBeamTransmogSentEnemies.Add(enemyId)) return true;
+            int packed = MasteryHiddenFloorRules.PackEnemyIdAndGunId(enemyId, itemId);
+            if (packed > 0)
+            {
+                plugin.SendCustomEnvironmentTrapRequest(packed, __instance.CenterPosition, ClientBeamTransmogTrapAction);
+            }
+            return true;
+        }
+
+        private static bool ApplyClientBeamTransmogTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsClientBeamTransmogTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, ClientBeamTransmogTrapAction, id))
+            {
+                return true;
+            }
+            int enemyId;
+            int itemId;
+            Peer remote;
+            EnemyState state;
+            if (!MasteryHiddenFloorRules.TryUnpackEnemyIdAndGunId(id, out enemyId, out itemId)
+                || __instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || !__instance.enemyStates.TryGetValue(enemyId, out state) || state == null
+                || state.floor != __instance.hostFloorCounter || state.actor == null
+                || !state.actor.IsNormalEnemy || state.actor.healthHaver == null
+                || state.actor.healthHaver.IsDead || state.actor.healthHaver.IsBoss
+                || state.actor.IsTransmogrified
+                || ((Vector2)remote.netPos - (Vector2)state.actor.CenterPosition).sqrMagnitude > 4096f
+                || !PickupObjectDatabase.HasInstance)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            PickupObject item = PickupObjectDatabase.GetById(itemId);
+            string guid = null;
+            BulletStatusEffectItem statusItem = item as BulletStatusEffectItem;
+            ChaosBulletsItem chaosItem = item as ChaosBulletsItem;
+            if (statusItem != null && statusItem.AppliesTransmog) guid = statusItem.TransmogTargetGuid;
+            else if (chaosItem != null && chaosItem.TransmogrifyModifierWeight > 0f) guid = chaosItem.TransmogTargetGuid;
+            if (!string.IsNullOrEmpty(guid))
+            {
+                AIActor prefab = EnemyDatabase.GetOrLoadByGuid(guid);
+                if (prefab != null)
+                {
+                    GameObject poof = (GameObject)ResourceCache.Acquire("Global VFX/VFX_Item_Spawn_Poof");
+                    int prevSlot = __instance.applyingEffectAttributionSlot;
+                    __instance.applyingEffectAttributionSlot = slot;
+                    try
+                    {
+                        state.actor.Transmogrify(prefab, poof);
+                    }
+                    finally
+                    {
+                        __instance.applyingEffectAttributionSlot = prevSlot;
+                    }
+                }
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static bool ClientDejamEnemyPrefix(
+            ModifyProjectileSynergyProcessor __instance,
+            Projectile __0,
+            SpeculativeRigidbody __1)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || __0 == null || __1 == null || __1.aiActor == null)
+            {
+                return true;
+            }
+            AIActor actor = __1.aiActor;
+            if (actor.healthHaver == null) return true;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            int enemyId = 0;
+            EnemyState enemy;
+            if (plugin.TryFindEnemy(actor.healthHaver, out enemyId, out enemy) && enemy.floor != plugin.myFloor)
+            {
+                enemyId = 0;
+            }
+            if (MasteryHiddenFloorRules.ShouldSendClientDejamEnemyRequest(
+                plugin.IsClient,
+                plugin.sessionStarted,
+                primary != null && __0.Owner == primary,
+                __instance.Dejams,
+                actor.IsBlackPhantom,
+                enemyId))
+            {
+                plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, DejamEnemyTrapAction);
+            }
+            return true;
+        }
+
+        private static bool ApplyDejamEnemyTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsDejamEnemyTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, DejamEnemyTrapAction, id))
+            {
+                return true;
+            }
+            Peer remote;
+            EnemyState state;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || !__instance.enemyStates.TryGetValue(id, out state) || state == null
+                || state.floor != __instance.hostFloorCounter || state.actor == null
+                || state.actor.healthHaver == null || state.actor.healthHaver.IsDead
+                || ((Vector2)remote.netPos - (Vector2)state.actor.CenterPosition).sqrMagnitude > 4096f)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            if (state.actor.IsBlackPhantom) state.actor.UnbecomeBlackPhantom();
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private void TryTriggerClientKatanaChainExplosion(PlayerController local, HealthHaver target)
+        {
+            if (local == null || local.passiveItems == null) return;
+            ComplexProjectileModifier katanaMod = null;
+            for (int i = 0; i < local.passiveItems.Count; i++)
+            {
+                ComplexProjectileModifier mod = local.passiveItems[i] as ComplexProjectileModifier;
+                if (mod != null && mod.AddsLinearChainExplosionOnKill)
+                {
+                    katanaMod = mod;
+                    break;
+                }
+            }
+            if (katanaMod == null || !MasteryHiddenFloorRules.ShouldSendClientKatanaChainRequest(
+                IsClient, sessionStarted, true, katanaMod.PickupObjectId))
+            {
+                return;
+            }
+            Vector2 startPos = target != null && target.aiActor != null
+                ? target.aiActor.CenterPosition
+                : (target != null ? target.transform.position.XY() : local.CenterPosition);
+            Vector2 dir = target != null && target.lastIncurredDamageDirection.sqrMagnitude > 0.0025f
+                ? target.lastIncurredDamageDirection.normalized
+                : BraveMathCollege.DegreesToVector(local.FacingDirection);
+            int packed = MasteryHiddenFloorRules.PackPickupIdAndAngleDeg(
+                katanaMod.PickupObjectId, BraveMathCollege.Atan2Degrees(dir));
+            if (packed > 0)
+            {
+                SendCustomEnvironmentTrapRequest(packed, startPos, KatanaChainExplosionTrapAction);
+            }
+        }
+
+        private static bool ApplyKatanaChainExplosionTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsKatanaChainExplosionTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, KatanaChainExplosionTrapAction, id))
+            {
+                return true;
+            }
+            int pickupId;
+            float angleDeg;
+            Peer remote;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (!MasteryHiddenFloorRules.TryUnpackPickupIdAndAngleDeg(id, out pickupId, out angleDeg)
+                || __instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || ((Vector2)remote.netPos - position).sqrMagnitude > 4096f
+                || gm == null || gm.Dungeon == null || !PickupObjectDatabase.HasInstance)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            ComplexProjectileModifier mod = PickupObjectDatabase.GetById(pickupId) as ComplexProjectileModifier;
+            if (mod != null && mod.AddsLinearChainExplosionOnKill && mod.LinearChainExplosionData != null
+                && mod.LCEChainNumExplosions > 0 && mod.LCEChainDuration > 0f)
+            {
+                __instance.StartCoroutine(__instance.HostKatanaChainExplosionRoutine(
+                    __instance.hostFloorCounter, slot, position, BraveMathCollege.DegreesToVector(angleDeg), mod));
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private System.Collections.IEnumerator HostKatanaChainExplosionRoutine(
+            int startFloor,
+            int slot,
+            Vector2 startPosition,
+            Vector2 direction,
+            ComplexProjectileModifier mod)
+        {
+            int count = mod.LCEChainNumExplosions;
+            float duration = mod.LCEChainDuration;
+            float perTime = duration / (float)count;
+            float[] explosionTimes = new float[count];
+            explosionTimes[0] = 0f;
+            if (count > 1) explosionTimes[1] = perTime;
+            for (int i = 2; i < count; i++) explosionTimes[i] = explosionTimes[i - 1] + perTime;
+
+            Vector2 lastValidPosition = startPosition;
+            bool hitWall = false;
+            int index = 0;
+            float elapsed = 0f;
+            Vector2 currentDirection = direction.sqrMagnitude > 0.0001f ? direction.normalized : Vector2.right;
+            RoomHandler currentRoom = GameManager.HasInstance && GameManager.Instance.Dungeon != null
+                && GameManager.Instance.Dungeon.data != null
+                ? GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(
+                    startPosition.ToIntVector2(VectorConversions.Floor))
+                : null;
+            if (currentRoom != null)
+            {
+                float enemyDist = -1f;
+                AIActor nearest = currentRoom.GetNearestEnemyInDirection(
+                    startPosition, currentDirection, 35f, out enemyDist, true, null);
+                if (nearest != null && enemyDist < 20f)
+                {
+                    currentDirection = (nearest.CenterPosition - startPosition).normalized;
+                }
+            }
+            while (elapsed < duration && !IsClient && hosting && sessionStarted
+                && hostFloorCounter == startFloor && GameManager.HasInstance
+                && GameManager.Instance.Dungeon != null && GameManager.Instance.Dungeon.data != null)
+            {
+                elapsed += BraveTime.DeltaTime;
+                while (index < count && elapsed >= explosionTimes[index])
+                {
+                    index++;
+                    Vector2 targetEnd = startPosition + currentDirection.normalized * mod.LCEChainDistance;
+                    Vector2 pt = Vector2.Lerp(startPosition, targetEnd, (float)index / (float)count);
+                    IntVector2 cellPos = pt.ToIntVector2(VectorConversions.Floor);
+                    if (!GameManager.Instance.Dungeon.data.CheckInBoundsAndValid(cellPos)
+                        || GameManager.Instance.Dungeon.data[cellPos].type == CellType.WALL)
+                    {
+                        hitWall = true;
+                    }
+                    if (!hitWall) lastValidPosition = pt;
+                    int prevSlot = applyingEffectAttributionSlot;
+                    applyingEffectAttributionSlot = slot;
+                    try
+                    {
+                        Exploder.Explode(lastValidPosition, mod.LinearChainExplosionData, currentDirection);
+                    }
+                    finally
+                    {
+                        applyingEffectAttributionSlot = prevSlot;
+                    }
+                }
+                yield return null;
+            }
+        }
+
+        private static void ClientOnKilledSynergyHitPostfix(
+            OnKilledEnemySynergyProcessor __instance,
+            Projectile __0,
+            SpeculativeRigidbody __1,
+            bool __2)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || __0 == null || __1 == null || __1.aiActor == null
+                || __1.aiActor.healthHaver == null)
+            {
+                return;
+            }
+            Gun sourceGun = __0.PossibleSourceGun;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            bool isLocal = primary != null && sourceGun != null && sourceGun.CurrentOwner == primary;
+            bool hasSynergy = isLocal && sourceGun.OwnerHasSynergy(__instance.SynergyToCheck);
+            int enemyId = 0;
+            EnemyState enemy;
+            if (plugin.TryFindEnemy(__1.aiActor.healthHaver, out enemyId, out enemy) && enemy.floor != plugin.myFloor)
+            {
+                enemyId = 0;
+            }
+            int gunId = sourceGun != null ? sourceGun.PickupObjectId : 0;
+            if (!MasteryHiddenFloorRules.ShouldRecordClientOnKilledSynergyHit(
+                plugin.IsClient,
+                plugin.sessionStarted,
+                isLocal,
+                __2,
+                __instance.TriggersEvenOnJustDamagedEnemy,
+                hasSynergy,
+                enemyId,
+                gunId))
+            {
+                return;
+            }
+            if (plugin.clientOnKillSynergyFloor != plugin.myFloor)
+            {
+                plugin.clientOnKillSynergyFloor = plugin.myFloor;
+                plugin.clientOnKillSynergyGunByEnemy.Clear();
+                plugin.clientOnKillSynergyAtByEnemy.Clear();
+            }
+            plugin.clientOnKillSynergyGunByEnemy[enemyId] = gunId;
+            plugin.clientOnKillSynergyAtByEnemy[enemyId] = Time.unscaledTime;
+        }
+
+        private static OnKilledEnemySynergyProcessor FindOnKilledSynergyInModule(ProjectileModule mod)
+        {
+            if (mod == null || mod.projectiles == null) return null;
+            for (int i = 0; i < mod.projectiles.Count; i++)
+            {
+                Projectile p = mod.projectiles[i];
+                if (p == null) continue;
+                OnKilledEnemySynergyProcessor proc = p.GetComponent<OnKilledEnemySynergyProcessor>();
+                if (proc != null && !proc.TriggersEvenOnJustDamagedEnemy) return proc;
+            }
+            return null;
+        }
+
+        private void TryTriggerClientOnKilledSynergy(PlayerController local, HealthHaver target, int enemyId)
+        {
+            if (local == null || enemyId <= 0 || clientOnKillSynergyFloor != myFloor) return;
+            int gunId;
+            float hitAt;
+            if (!clientOnKillSynergyGunByEnemy.TryGetValue(enemyId, out gunId)
+                || !clientOnKillSynergyAtByEnemy.TryGetValue(enemyId, out hitAt))
+            {
+                return;
+            }
+            clientOnKillSynergyGunByEnemy.Remove(enemyId);
+            clientOnKillSynergyAtByEnemy.Remove(enemyId);
+            if (local.inventory == null || local.inventory.AllGuns == null) return;
+            Gun gun = null;
+            for (int i = 0; i < local.inventory.AllGuns.Count; i++)
+            {
+                if (local.inventory.AllGuns[i] != null && local.inventory.AllGuns[i].PickupObjectId == gunId)
+                {
+                    gun = local.inventory.AllGuns[i];
+                    break;
+                }
+            }
+            if (gun == null) return;
+            OnKilledEnemySynergyProcessor proc = FindOnKilledSynergyInModule(gun.DefaultModule);
+            if (proc == null && gun.Volley != null && gun.Volley.projectiles != null)
+            {
+                for (int j = 0; j < gun.Volley.projectiles.Count; j++)
+                {
+                    proc = FindOnKilledSynergyInModule(gun.Volley.projectiles[j]);
+                    if (proc != null) break;
+                }
+            }
+            if (proc == null || !gun.OwnerHasSynergy(proc.SynergyToCheck)) return;
+            float lastActive = OnKilledSynergyLastActiveTimeField != null
+                ? (float)OnKilledSynergyLastActiveTimeField.GetValue(null) : -999f;
+            if (!MasteryHiddenFloorRules.ShouldTriggerClientOnKilledSynergy(
+                true, Time.unscaledTime - hitAt, 2.0f, proc.UsesCooldown, Time.time - lastActive, proc.Cooldown))
+            {
+                return;
+            }
+            if (proc.UsesCooldown && OnKilledSynergyLastActiveTimeField != null)
+            {
+                OnKilledSynergyLastActiveTimeField.SetValue(null, Time.time);
+            }
+            Vector2 deathPos = target != null && target.specRigidbody != null
+                ? target.specRigidbody.UnitCenter
+                : (target != null ? target.transform.position.XY() : local.CenterPosition);
+            if (proc.DoesRadialBurst && proc.RadialBurst != null)
+            {
+                proc.RadialBurst.DoBurst(local, deathPos);
+            }
+            if (proc.DoesRadialSlow && proc.RadialSlow != null)
+            {
+                RoomHandler room = local.CurrentRoom ?? deathPos.GetAbsoluteRoom();
+                proc.RadialSlow.DoRadialSlow(deathPos, room);
+            }
+            if (proc.AddsDroppedCurrency)
+            {
+                LootEngine.SpawnCurrency(deathPos, UnityEngine.Random.Range(proc.MinCurrency, proc.MaxCurrency + 1));
+            }
+            if (proc.SpawnsObject && proc.ObjectToSpawn != null)
+            {
+                UnityEngine.Object.Instantiate(proc.ObjectToSpawn, deathPos, Quaternion.identity);
             }
         }
     }
