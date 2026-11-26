@@ -164,6 +164,7 @@ namespace EtgMultiplayer
         private void ObserveOldKingRetired(int token, RetiringVisualReason reason) { }
         private int EnemyIdOfInstance(int token) { return -1; }
         private void DropBossActorVisual(int id) { }
+        private readonly Dictionary<int, object> bulletKingNativeShows = new Dictionary<int, object>();
         private void LogBulletKingNativeShow(int token, RetiringVisualReason reason) { }
         private void ReleaseNativeCorpses(string reason) { }
         private void DropReplicaBodyPartsFor(AIActor actor) { }
