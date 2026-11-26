@@ -1090,6 +1090,33 @@ public static class MasteryHiddenFloorRulesTests
             && !MasteryHiddenFloorRules.ShouldScopeClientAmbientSynergyTargets(true, true, false)
             && !MasteryHiddenFloorRules.ShouldScopeClientAmbientSynergyTargets(false, true, true));
 
+        bool r26AttrOk = MasteryHiddenFloorRules.ShouldAttributeCompanionProjectileToPrimaryPlayer(true, true, true)
+            && !MasteryHiddenFloorRules.ShouldAttributeCompanionProjectileToPrimaryPlayer(false, true, true)
+            && !MasteryHiddenFloorRules.ShouldAttributeCompanionProjectileToPrimaryPlayer(true, false, true)
+            && !MasteryHiddenFloorRules.ShouldAttributeCompanionProjectileToPrimaryPlayer(true, true, false);
+        bool r26RoomOk = MasteryHiddenFloorRules.ShouldScopeClientCompanionRoomTargets(true, true, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientCompanionRoomTargets(false, true, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientCompanionRoomTargets(true, false, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientCompanionRoomTargets(true, true, false);
+        bool r26BallCapOk = MasteryHiddenFloorRules.ShouldInterceptClientMonsterBallCapture(true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldInterceptClientMonsterBallCapture(false, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldInterceptClientMonsterBallCapture(true, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldInterceptClientMonsterBallCapture(true, true, true, false)
+            && MasteryHiddenFloorRules.IsMonsterBallCaptureTrapRequest(true, true, 0xBD, 0xBD, 123)
+            && !MasteryHiddenFloorRules.IsMonsterBallCaptureTrapRequest(false, true, 0xBD, 0xBD, 123)
+            && !MasteryHiddenFloorRules.IsMonsterBallCaptureTrapRequest(true, true, 0xBC, 0xBD, 123)
+            && !MasteryHiddenFloorRules.IsMonsterBallCaptureTrapRequest(true, true, 0xBD, 0xBD, 0);
+        bool r26BallRelOk = MasteryHiddenFloorRules.ShouldInterceptClientMonsterBallRelease(true, true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldInterceptClientMonsterBallRelease(true, true, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldInterceptClientMonsterBallRelease(true, true, false, true, true)
+            && MasteryHiddenFloorRules.IsMonsterBallReleaseTrapRequest(true, true, 0xBC, 0xBC, 0, 12.5f, -4.0f)
+            && MasteryHiddenFloorRules.IsMonsterBallReleaseTrapRequest(true, true, 0xBC, 0xBC, 55, 0f, 0f)
+            && !MasteryHiddenFloorRules.IsMonsterBallReleaseTrapRequest(true, true, 0xBC, 0xBC, -1, 1f, 2f)
+            && !MasteryHiddenFloorRules.IsMonsterBallReleaseTrapRequest(true, true, 0xBC, 0xBC, 5, float.NaN, 2f)
+            && !MasteryHiddenFloorRules.IsMonsterBallReleaseTrapRequest(true, true, 0xBD, 0xBC, 5, 1f, 2f);
+        Check("r26_companion_attribution_scoping_and_monsterball_gates",
+            r26AttrOk && r26RoomOk && r26BallCapOk && r26BallRelOk);
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }
