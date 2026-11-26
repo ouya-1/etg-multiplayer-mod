@@ -18,6 +18,16 @@ namespace EtgMultiplayer
         { throw new NotSupportedException("Big Shotgun requests are outside the Blockner fixture."); }
         private void CompleteBigShotgun(uint transaction, byte status)
         { throw new NotSupportedException("Big Shotgun completion is outside the Blockner fixture."); }
+        // Other channels share the Environment queue and receive prefix, but no Blockner case should dispatch them.
+        private sealed class CrestOfferingTransaction { }
+        private void RejectCrestOffering(CrestOfferingTransaction transaction) { throw Outside(); }
+        private void BeginCrestOffering(CrestOfferingTransaction transaction, int slot) { throw Outside(); }
+        private byte ApplyHangingInteractionRequest(byte[] packet, int slot) { throw Outside(); }
+        private void HandleRatMazeInput(byte[] packet, Peer connection) { throw Outside(); }
+        private void HandleRatMazeState(byte[] packet) { throw Outside(); }
+        private void HandleRatBossRoomPacket(byte[] packet) { throw Outside(); }
+        private byte ApplyRatTrapdoorRequest(object message) { throw Outside(); }
+        private void HandleRatTrapdoorState(object message) { throw Outside(); }
         private void TickNpcTutorial() { }
     }
 }
