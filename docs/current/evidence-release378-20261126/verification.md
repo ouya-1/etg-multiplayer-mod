@@ -15,7 +15,7 @@
 - 按源文件 `EGMT_BUILD_ID` 注释（"behaviour or reported data changes" 时提升，防旧 DLL 冒充新桥），构建号由 `2026112001` 提升为 `2026112601`；ABI 仍为 4，头文件 `etgm_steamnet_bridge.h` 未变（sha256 `1122995597…b60e17`），SDK 仍为 SteamworksSDK165:013/004。
 - 构建入口为仓库现役 `native/steamnet_bridge/build_bridge.ps1`，Release/MSVC 19.44.35230 x64，`/MT` 静态 CRT。本轮宿主机未安装全局 MSVC/SDK，工具链取自上一轮会话留下的私有 TEMP 提取物，只注入子进程环境，未做全局安装。
 - 构建结果：`etgm_steamnet_bridge.dll` 260,096 字节，stamp `moduleSha256=e82a66d6…bb9725`；`dumpbin /exports` 27 个未修饰 `EgmNet_*` 导出；PE32+ x64；`/dependents` 与 `/imports` 只有 KERNEL32.dll、VERSION.dll，无 VC/UCRT 动态 CRT 依赖。
-- 桥离线验证：`native/steamnet_bridge/tests/run_receive_counter_fixture.ps1` 用真实桥源码与生产 `EgmNet_ReceiveMessages` 执行，候选 54 项 0 失败；`-NegativeControl` 对基线 `ae57c42d` 同样 54 项出现 2 项指定失败。未执行 DLL、probe、游戏或 Steam。
+- 桥离线验证：`native/steamnet_bridge/tests/run_receive_counter_fixture.ps1` 用真实桥源码与生产 `EgmNet_ReceiveMessages` 执行，候选 54 项 0 失败；`-NegativeControl` 对基线 `ae57c42d` 同样 54 项出现 2 项指定失败。未执行 DLL、probe、游戏或 Steam。结果见 [bridge-counter-fixture.json](bridge-counter-fixture.json)。
 
 ## 托管编译
 
