@@ -251,6 +251,10 @@
 
 沿图鉴建行核到 `PlayerItem.Use`、装备 HUD 的计数显示和实际道具库。普通可重复使用道具的 `numberOfUses` 可能是 0、1、5 或 500，并不表示剩余次数。只修图鉴，不改道具行为；保留消耗品和冷却前多次道具的计数。见[图鉴专题](drop-info-details-20261114.md)。
 
+### #1864：改绑拾取切换键时刷新图鉴页脚
+
+键盘设置的目标 3、实际输入判断与图鉴显示均已沿调用点核实。绑定模板时锁定键名会留下旧提示；修复只影响提示文本，见[图鉴专题](drop-info-details-20261114.md)。另排除一个候选来源误报：原生 `Gun.DropGun` 先将枪的 sprite 交给投掷体刚体（`decompiled/Gun.cs:2527–2529`）；`Projectile.BecomeDebris` 又把同一 sprite 交给碎片（`decompiled/Projectile.cs:1568`）。因此不能把 `CollectGroundPickupCandidates` 先看 `d.sprite` 解释成正常丢枪必按错误的父对象图像测距。未重判 #294/#375。
+
 ## 全项目仍需继续
 
 `ed0d22f6` 有 7,773 个 tracked 路径（tests 3,329；其余目录数量同下列 `b25b3e12` 基线）。本轮完整阅读两份运动分析器 `tests/analyze_motion_backsteps.py`、`tests/analyze_projectile_motion.ps1`、记录器 `tests/RealPlayProjectileMotion.cs`、轻重档汇总及其离线门；前者测远端身体而非玩家弹。另读完整的 `src/EtgMultiplayerWolfHits.cs` 与 `src/EtgMultiplayerPlayerOrbitalDamage.cs`：Wolf 仅效果的真实包有 action，排队端不因直伤为 0 调用伤害；蓝色轨道石的真实回调转发原生 `DamageToEnemiesOnShot`，原版默认 10，不能仅凭零值分支就推断常规游戏出错。这是源路径核验，不算实机或全域覆盖。
