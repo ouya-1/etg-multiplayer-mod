@@ -112,7 +112,8 @@ namespace UnityEngine
     {
         public float x, y;
         public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
-        public RoomHandler GetAbsoluteRoom() { return null; }
+        public RoomHandler GetAbsoluteRoom()
+        { float pointX = x; return GameManager.Instance.Dungeon.data.rooms.Find(room => room.area.basePosition.x == pointX); }
     }
 }
 public enum CoreDamageTypes { None }
@@ -399,6 +400,8 @@ namespace EtgMultiplayer
         private float roomStateTimer, roomObservationTimer;
         partial void InstallNpcModeServiceHooks(Harmony harmony);
         private static string MenuText(string english, string chinese) { return english; }
+        // This fixture switches model worlds; test the current native mode, not the recovery cache.
+        private static int CaptureRecoveryChallengeMode() { return (int)ChallengeManager.ChallengeModeType; }
         private bool CanCreateEnemyDummies() { return true; }
         private bool IsLivingLocalRoomOccupant(PlayerController player) { return player != null && player.Living; }
         private RoomHandler ResolveRemoteRoom(Peer peer) { return peer.Room; }
@@ -427,8 +430,9 @@ namespace EtgMultiplayer
         private void ClearClientRoomMusic() { }
         private void ResetRemotePoseSpatialState(Peer peer) { }
         private void HandleRoomChallengePlaceables(byte[] packet) { throw new InvalidOperationException("Placeable boundary."); }
+        private readonly List<byte> receivedOwnerEffects = new List<byte>();
         private void ApplyOwnerRoomChallengeEvent(ChallengeBinding binding, byte kind, Vector2 point)
-        { throw new InvalidOperationException("Modifier effect boundary."); }
+        { receivedOwnerEffects.Add(kind); }
         private void ApplyRoomChallengeConsumerState(ChallengeRoomGroup group, ChallengeRoomWire.GroupRecord record)
         { if (record.ZonePositions.Length != 0) throw new InvalidOperationException("Zone effect boundary."); }
         public static void FixtureSelect(ChallengeManager manager)

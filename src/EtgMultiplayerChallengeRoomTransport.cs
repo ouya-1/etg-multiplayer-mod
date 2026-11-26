@@ -113,7 +113,9 @@ namespace EtgMultiplayer
 
         private void HandleClientRoomChallengePacket(byte[] packet, Peer connection)
         {
-            RoomHandler room = ResolveRemoteRoom(connection);
+            Peer player;
+            if (!remotePlayers.TryGetValue(connection.assignedSlot, out player)) return;
+            RoomHandler room = ResolveRemoteRoom(player);
             if (room == null || NetworkRoomKey(room.area.basePosition) != BitConverter.ToInt32(packet, 8)) return;
             if (packet[5] == ChallengeRoomWire.OwnerProfile)
             {

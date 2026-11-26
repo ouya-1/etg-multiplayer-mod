@@ -69,21 +69,25 @@ namespace EtgMultiplayer
             Check(sentProfiles.Count == before + 1, "real driver emits one owner profile at interval");
             return sentProfiles[sentProfiles.Count - 1];
         }
-        private Peer ReceiveProfile(byte[] packet, byte slot = 1)
+        private readonly Peer fixtureConnection = new Peer { assignedSlot = 1 };
+        private Peer ReceiveProfile(byte[] packet, EtgMultiplayerPlugin sender)
         {
             Use();
-            Peer peer;
-            if (!remotePlayers.TryGetValue(slot, out peer))
+            byte slot = fixtureConnection.assignedSlot;
+            Peer player;
+            if (!remotePlayers.TryGetValue(slot, out player))
             {
-                peer = new Peer { assignedSlot = slot };
-                remotePlayers.Add(slot, peer);
+                player = new Peer { assignedSlot = slot };
+                remotePlayers.Add(slot, player);
                 remoteTargetBodies.Add(slot, new SpeculativeRigidbody());
             }
-            peer.Room = Room(BitConverter.ToInt32(packet, 8));
-            Check(ChallengeRoomWire.IsValid(packet), "real wire boundary admits generated profile");
-            if (ChallengeRoomWire.IsValid(packet)) HandleClientRoomChallengePacket(packet, peer);
+            // Pose is independent of the challenge payload; the authenticated connection has no Room.
+            player.Room = Room(NetworkRoomKey(sender.world.game.PrimaryPlayer.CurrentRoom.area.basePosition));
+            bool valid = ChallengeRoomWire.IsValid(packet);
+            Check(valid, "real wire boundary admits generated profile");
+            if (valid) HandleClientRoomChallengePacket(packet, fixtureConnection);
             world.FlushDestroy();
-            return peer;
+            return player;
         }
         private void ReceiveSnapshot(byte[] packet, bool endFrame = true)
         {
@@ -120,7 +124,7 @@ namespace EtgMultiplayer
             client.Tick(0.05f);
             Check(client.sentProfiles.Count == sent + 1 && Target(client.sentProfiles[sent]) == 20,
                 "profile reports target again at 0.1 seconds");
-            host.ReceiveProfile(profile);
+            host.ReceiveProfile(profile, client);
             Check(ChallengeManager.ChallengeModeType == ChallengeModeType.GunslingKingTemporary
                 && ChallengeManager.Instance.GunslingTargetRoom == host.Room(20), "host receiver accepts native King injection target");
             host.Tick(0.01f);
@@ -131,7 +135,7 @@ namespace EtgMultiplayer
             uint generation = group.Generation;
             ChallengeManager root = ChallengeManager.Instance;
             int selections = host.world.selections;
-            host.ReceiveProfile(profile);
+            host.ReceiveProfile(profile, client);
             host.Tick(0.01f);
             Check(ChallengeManager.Instance == root && host.challengeRoomGroups[20].Generation == generation
                 && host.world.selections == selections, "duplicate profile never rerolls existing target group");
@@ -155,7 +159,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin client = World(true), host = World(false);
             client.Enter(GunslingChallengeType.DAISUKE_CHALLENGES);
             client.world.game.PrimaryPlayer.CurrentRoom = client.Room(20);
-            Peer peer = host.ReceiveProfile(client.Profile());
+            Peer peer = host.ReceiveProfile(client.Profile(), client);
             host.Tick(0.02f);
             ChallengeRoomGroup group;
             bool created = host.challengeRoomGroups.TryGetValue(20, out group);
@@ -189,7 +193,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin client = World(true), host = World(false);
             client.Enter(GunslingChallengeType.DAISUKE_CHALLENGES);
-            host.ReceiveProfile(client.Profile());
+            host.ReceiveProfile(client.Profile(), client);
             host.Tick(0.02f);
             ChallengeManager root = ChallengeManager.Instance;
             Check(root != null && host.challengeRoomGroups.Count == 0 && host.world.selections == 0,
@@ -281,7 +285,7 @@ namespace EtgMultiplayer
             Check(client.localNpcGunslingTarget == client.Room(40), "native checker records actual fallback target");
             client.world.game.PrimaryPlayer.CurrentRoom = client.Room(40);
             byte[] profile = client.Profile();
-            host.ReceiveProfile(profile);
+            host.ReceiveProfile(profile, client);
             Check(host.Room(10).injectionTarget == host.Room(20) && ChallengeManager.Instance != null
                 && ChallengeManager.Instance.GunslingTargetRoom == host.Room(40),
                 "host accepts equivalent fallback without client injection mutation");
@@ -300,7 +304,7 @@ namespace EtgMultiplayer
                 invalid.Room(50).distanceFromEntrance = 7;
                 invalid.Room(10).connectedRooms.Add(invalid.Room(50));
                 invalid.Room(10).connectedRooms.Add(invalid.Room(40));
-                invalid.ReceiveProfile(profile);
+                invalid.ReceiveProfile(profile, client);
                 Check(ChallengeManager.ChallengeModeType == ChallengeModeType.None,
                     "fallback does not accept obscured or non-first candidate visibility=" + visibility);
             }
@@ -317,26 +321,29 @@ namespace EtgMultiplayer
                 host.Use();
                 ChallengeManager.ChallengeModeType = mode;
                 ChallengeManager root = ChallengeManager.Instance;
-                host.ReceiveProfile(profile);
+                host.ReceiveProfile(profile, client);
                 Check(ChallengeManager.Instance == root && ChallengeManager.ChallengeModeType == mode,
                     "existing regular mode is not replaced by temporary profile " + mode);
             }
             EtgMultiplayerPlugin wrongKing = World(false);
             wrongKing.King().gameObject.name = "NPC_Daisuke";
-            wrongKing.ReceiveProfile(profile);
+            wrongKing.ReceiveProfile(profile, client);
             Check(ChallengeManager.ChallengeModeType == ChallengeModeType.None, "target requires actual King source");
             EtgMultiplayerPlugin mismatched = World(false);
             mismatched.Room(10).injectionTarget = mismatched.Room(40);
-            mismatched.ReceiveProfile(profile);
+            mismatched.ReceiveProfile(profile, client);
             Check(ChallengeManager.ChallengeModeType == ChallengeModeType.None, "unrelated room target is not accepted");
             EtgMultiplayerPlugin alreadyClear = World(false);
             alreadyClear.Room(20).Enemies = false;
-            alreadyClear.ReceiveProfile(profile);
+            alreadyClear.ReceiveProfile(profile, client);
             Check(ChallengeManager.ChallengeModeType == ChallengeModeType.None, "cleared target cannot restart temporary mode");
             EtgMultiplayerPlugin wrongRoom = World(false);
             wrongRoom.Use();
-            Peer misplaced = new Peer { assignedSlot = 1, Room = wrongRoom.Room(40) };
-            wrongRoom.HandleClientRoomChallengePacket(profile, misplaced);
+            wrongRoom.HandleClientRoomChallengePacket(profile, wrongRoom.fixtureConnection);
+            Check(wrongRoom.challengeOwnerProfiles.Count == 0 && ChallengeManager.ChallengeModeType == ChallengeModeType.None,
+                "profile without an assigned-slot pose cannot start a challenge");
+            wrongRoom.remotePlayers.Add(1, new Peer { assignedSlot = 1, Room = wrongRoom.Room(40) });
+            wrongRoom.HandleClientRoomChallengePacket(profile, wrongRoom.fixtureConnection);
             Check(ChallengeManager.ChallengeModeType == ChallengeModeType.None && wrongRoom.challengeOwnerProfiles.Count == 0,
                 "existing current-room receiver check remains before target admission");
             Check(ChallengeRoomWire.IsValid(profile) && Target(profile) == 20, "profile tail admits nonzero target");
@@ -349,6 +356,43 @@ namespace EtgMultiplayer
                 Array.Copy(BitConverter.GetBytes(20), 0, packet, 28, 4);
                 Check(!ChallengeRoomWire.IsValid(packet), "non-profile tail remains reserved " + kind);
             }
+        }
+
+        private static void OwnerEventPose()
+        {
+            var host = World(false);
+            var room = host.Room(20);
+            var group = new ChallengeRoomGroup { Room = room, Generation = 5 };
+            group.Bindings.Add(new ChallengeBinding { CatalogId = 7, Modifier = new GunOverheatChallengeModifier() });
+            group.Bindings.Add(new ChallengeBinding { CatalogId = 8, Modifier = new BlobulinAmmoChallengeModifier() });
+            host.challengeRoomGroups.Add(20, group);
+            // Two participants: slot 2 already occupies the room, but slot 1's connection has no pose yet.
+            host.remotePlayers.Add(2, new Peer { assignedSlot = 2, Room = room });
+            Action<byte, uint, uint, ushort, int> deliver = (kind, generation, seq, modifier, x) => {
+                byte[] packet = ChallengeRoomWire.WriteEvent(kind, 20, generation, seq, modifier, x, 0f);
+                if (!ChallengeRoomWire.IsValid(packet)) throw new InvalidOperationException("Invalid fixture event");
+                host.HandleClientRoomChallengePacket(packet, host.fixtureConnection);
+            };
+            deliver(ChallengeRoomWire.Overheat, 5, 1, 7, 20);
+            var player = new Peer { assignedSlot = 1, Room = host.Room(40) };
+            host.remotePlayers.Add(1, player);
+            deliver(ChallengeRoomWire.BlobImpact, 5, 2, 8, 20);
+            Check(host.receivedOwnerEffects.Count == 0 && group.OwnerEvents.Count == 0,
+                "another slot's pose or a mismatched own room cannot authorize an event");
+
+            player.Room = room;
+            deliver(ChallengeRoomWire.Overheat, 5, 1, 7, 20);
+            deliver(ChallengeRoomWire.Overheat, 5, 1, 7, 20); // duplicate
+            deliver(ChallengeRoomWire.BlobImpact, 4, 2, 8, 20); // previous generation
+            deliver(ChallengeRoomWire.BlobImpact, 5, 2, 7, 20); // wrong modifier
+            deliver(ChallengeRoomWire.BlobImpact, 5, 2, 8, 40); // impact outside the room
+            Check(host.receivedOwnerEffects.Count == 1 && host.receivedOwnerEffects[0] == ChallengeRoomWire.Overheat
+                && group.OwnerEvents[1] == 1 && !group.OwnerEvents.ContainsKey(2),
+                "only the authenticated slot's valid overheat advances its watermark");
+            deliver(ChallengeRoomWire.BlobImpact, 5, 2, 8, 20);
+            deliver(ChallengeRoomWire.Overheat, 5, 1, 7, 20); // older sequence
+            Check(host.receivedOwnerEffects.Count == 2 && host.receivedOwnerEffects[1] == ChallengeRoomWire.BlobImpact
+                && group.OwnerEvents[1] == 2, "valid blob impact follows once; older overheat is ignored");
         }
 
         private static void SnapshotRetirementOrder()
@@ -490,6 +534,7 @@ namespace EtgMultiplayer
                 RunCase("other-challenge-types", OtherChallengeTypes);
                 RunCase("native-fallback", FallbackFromNative);
                 RunCase("admission-and-wire", AdmissionAndWire);
+                RunCase("owner-event-pose", OwnerEventPose);
                 RunCase("snapshot-retirement-order", SnapshotRetirementOrder);
                 if (cases == 0) throw new ArgumentException("Unknown case: " + selectedCase);
             }
