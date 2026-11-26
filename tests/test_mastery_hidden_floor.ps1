@@ -459,7 +459,21 @@ foreach ($needle in @(
     'BulletStatusEffectItem',
     'ChaosBulletsItem',
     'ModifyProjectileSynergyProcessor',
-    'OnKilledEnemySynergyProcessor'
+    'OnKilledEnemySynergyProcessor',
+    'ClientShootableProjectileHitTrapAction',
+    'ClientScopedBulletDieInAirPrefix',
+    'ClientReloadBlankUpdatePrefix',
+    'ClientBlinkBulletClearPrefix',
+    'ClientExplosionBulletDeletionPrefix',
+    'ClientBeamBulletClearPrefix',
+    'ClientInstantAllBulletClearPrefix',
+    'ClientCreateRemoteProjectileShootablePostfix',
+    'ClientOrbitalShieldOrShootableContactPrefix',
+    'ApplyClientShootableProjectileHitTrapPrefix',
+    'BreakableShieldController',
+    'HandleBulletDeletionFrames',
+    'DestroyEnemyBulletsInCircleForDuration',
+    'InstantlyDamageAllProjectile'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"
