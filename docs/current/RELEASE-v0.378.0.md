@@ -24,7 +24,7 @@
 
 ### 第一次安装
 
-用 `EtG-Multiplayer-v0.378.0-full-20261126.zip`，解压到游戏根目录（有 `EnterTheGungeon.exe` 的那一层）。包里带 BepInEx core、加载器、Doorstop 配置、插件、原生桥和许可。
+用 `EtG-Multiplayer-v0.378.0-full-20261126.zip`，解压到游戏根目录（有 `EtG.exe` 的那一层）。包里带 BepInEx core、加载器、Doorstop 配置、插件、原生桥和许可。
 
 整包会覆盖同名 `doorstop_config.ini`。如果以前自己改过这个文件，先备份。
 

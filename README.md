@@ -4,12 +4,12 @@
 
 ## 最新下载
 
-[v0.348.0测试版 / wire255、兼容代348](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.348.0)（2026-11-24）：
+[v0.378.0 测试版 · 2026-11-26](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/tag/v0.378.0)。**联机的所有玩家都要用 0.378.0**；348 和 378 的内包字节都是 255，但兼容代不同，不能混用。
 
-- [EtG-Multiplayer-v0.348.0-full-20261124.zip 整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.348.0/EtG-Multiplayer-v0.348.0-full-20261124.zip)：第一次安装用，解压到游戏根目录；会覆盖同名Doorstop配置，自定义过请先备份。
-- [插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.348.0/EtG-Multiplayer-v0.348.0.zip)：已有BepInEx环境，将根DLL和 `etgm_native` 目录一起复制到 `BepInEx/plugins/`，两样都要换。
+- **第一次安装**：下载[整包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.378.0/EtG-Multiplayer-v0.378.0-full-20261126.zip)，退出游戏后解压到含 `EtG.exe` 的目录。整包会覆盖 `doorstop_config.ini`，自定义过请先备份。
+- **已有 BepInEx**：下载[插件升级包](http://192.168.5.4:51873/admin/etg-multiplayer-mod/releases/download/v0.378.0/EtG-Multiplayer-v0.378.0.zip)。本版重建了原生桥；退出游戏，把 `EtgMultiplayerMod.dll` 和整个 `etgm_native` 目录一起换到 `BepInEx/plugins/`，不要只换 DLL。
 
-简单说：这版主体是敌人命中与状态权威（Devolver 退化、冻结、眩晕、爆炸冻结、空响、毒火、狼、Blue Guon 由主机按原生语义执行），加同伴选敌、变形表现、雪景涡旋、传输/性能修复，以及按用户裁定改为「任何人付、全队通行」的鼠锁。所有端必须同为0.348.0，不能只凭内包byte255判兼容。[累计说明](docs/current/RELEASE-v0.348.0.md)用大白话覆盖336到348的全部合入和没修完的部分。564源编译/检查、双包实际下载及独立复验通过；源码已合入，真实Steam/Unity/全流程实机未验，旧失败保留。本版沿用HCP16/CJ17/NPC2，336与348不能混用；降级须全员恢复旧插件、桥及升级前资料。本机正式安装仍271。
+从 348 升级前请备份旧插件、桥和恢复资料：本版主机检查点为 HCP17，客机日志为 CJ18，NPC 日志仍为 NPC2；降级须全员恢复旧版及升级前资料。[累计说明与已知限制](docs/current/RELEASE-v0.378.0.md)列出了老鼠层、过去关卡、Boss、道具与界面等变化。双包已经发行并下载复验，未作 Unity/Steam 或全流程实机验收。
 
 ## 新会话入口
 
