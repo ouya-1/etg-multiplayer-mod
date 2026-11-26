@@ -90,6 +90,8 @@ namespace EtgMultiplayer
                 new Type[] { typeof(PlayerController), typeof(bool) });
         private static readonly FieldInfo PlayerOnDealtDamageField =
             AccessTools.Field(typeof(PlayerController), "OnDealtDamage");
+        private static readonly FieldInfo PlayerOnDealtDamageContextField =
+            AccessTools.Field(typeof(PlayerController), "OnDealtDamageContext");
         private static readonly FieldInfo PlayerOnKilledEnemyField =
             AccessTools.Field(typeof(PlayerController), "OnKilledEnemy");
         private static readonly FieldInfo PlayerOnKilledEnemyContextField =
@@ -265,6 +267,10 @@ namespace EtgMultiplayer
             AccessTools.Property(typeof(PlayerItem), "IsCurrentlyActive");
         private static readonly MethodInfo PlayerItemApplyCooldownMethod =
             AccessTools.Method(typeof(PlayerItem), "ApplyCooldown", new Type[] { typeof(PlayerController) });
+        private static readonly FieldInfo TalkingGunOwnerField =
+            AccessTools.Field(typeof(TalkingGunModifier), "m_owner");
+        private static FieldInfo activeSummonLifespanOwnerField;
+        private static bool activeSummonLifespanOwnerFieldSearched;
         [ThreadStatic] private static int clientReplicaHasActiveEnemiesDepth;
 
         [ThreadStatic] private static int clientBeamTransmogItemId;
@@ -1768,6 +1774,78 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyMonsterBallCaptureTrapPrefix"));
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyMonsterBallReleaseTrapPrefix"));
+            }
+            MethodInfo roomGetActiveEnemiesCount = AccessTools.Method(
+                typeof(RoomHandler),
+                "GetActiveEnemiesCount",
+                new Type[] { typeof(RoomHandler.ActiveEnemyType) });
+            if (roomGetActiveEnemiesCount != null)
+            {
+                HarmonyMethod countPrefix = new HarmonyMethod(hooks, "ClientScopedGetActiveEnemiesCountPrefix");
+                countPrefix.priority = Priority.First;
+                harmony.Patch(roomGetActiveEnemiesCount, prefix: countPrefix);
+            }
+            MethodInfo activeSummonCanBeUsed = AccessTools.Method(
+                typeof(ActiveSummonItem), "CanBeUsed", new Type[] { typeof(PlayerController) });
+            if (activeSummonCanBeUsed != null)
+            {
+                harmony.Patch(activeSummonCanBeUsed,
+                    prefix: new HarmonyMethod(hooks, "ClientActiveSummonCanBeUsedPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientHasActiveEnemiesScopeFinalizer"));
+            }
+            MethodInfo activeSummonLifespan = AccessTools.Method(
+                typeof(ActiveSummonItem),
+                "HandleLifespan",
+                new Type[] { typeof(GameObject), typeof(PlayerController) });
+            if (activeSummonLifespan != null)
+            {
+                MethodInfo lifespanMoveNext = AccessTools.EnumeratorMoveNext(activeSummonLifespan);
+                if (lifespanMoveNext != null)
+                {
+                    harmony.Patch(lifespanMoveNext,
+                        prefix: new HarmonyMethod(hooks, "ClientActiveSummonLifespanPrefix"),
+                        finalizer: new HarmonyMethod(hooks, "ClientHasActiveEnemiesScopeFinalizer"));
+                }
+            }
+            MethodInfo spawnObjectCanBeUsed = AccessTools.Method(
+                typeof(SpawnObjectPlayerItem), "CanBeUsed", new Type[] { typeof(PlayerController) });
+            if (spawnObjectCanBeUsed != null)
+            {
+                harmony.Patch(spawnObjectCanBeUsed,
+                    prefix: new HarmonyMethod(hooks, "ClientSpawnObjectCanBeUsedPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientHasActiveEnemiesScopeFinalizer"));
+            }
+            MethodInfo companionFollowUpdate = AccessTools.Method(
+                typeof(CompanionFollowPlayerBehavior), "Update", Type.EmptyTypes);
+            if (companionFollowUpdate != null)
+            {
+                harmony.Patch(companionFollowUpdate,
+                    prefix: new HarmonyMethod(hooks, "ClientCompanionFollowHasEnemiesPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientHasActiveEnemiesScopeFinalizer"));
+            }
+            MethodInfo companionHasActiveEnemies = AccessTools.Method(
+                typeof(CompanionController), "PlayerRoomHasActiveEnemies", Type.EmptyTypes);
+            if (companionHasActiveEnemies != null)
+            {
+                harmony.Patch(companionHasActiveEnemies,
+                    prefix: new HarmonyMethod(hooks, "ClientCompanionControllerHasEnemiesPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientHasActiveEnemiesScopeFinalizer"));
+            }
+            MethodInfo companionUpdate = AccessTools.Method(
+                typeof(CompanionController), "Update", Type.EmptyTypes);
+            if (companionUpdate != null)
+            {
+                harmony.Patch(companionUpdate,
+                    prefix: new HarmonyMethod(hooks, "ClientCopCompanionUpdateHasEnemiesPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientHasActiveEnemiesScopeFinalizer"));
+            }
+            MethodInfo talkingGunUpdate = AccessTools.Method(
+                typeof(TalkingGunModifier), "Update", Type.EmptyTypes);
+            if (talkingGunUpdate != null)
+            {
+                harmony.Patch(talkingGunUpdate,
+                    prefix: new HarmonyMethod(hooks, "ClientTalkingGunHasEnemiesPrefix"),
+                    finalizer: new HarmonyMethod(hooks, "ClientHasActiveEnemiesScopeFinalizer"));
             }
         }
 
@@ -4907,6 +4985,19 @@ namespace EtgMultiplayer
                 Action<PlayerController, float> onDealt = PlayerOnDealtDamageField != null
                     ? PlayerOnDealtDamageField.GetValue(local) as Action<PlayerController, float> : null;
                 if (onDealt != null) onDealt(local, applied);
+            }
+            catch (Exception) { }
+
+            try
+            {
+                Action<PlayerController, float, bool, HealthHaver> onDealtCtx = PlayerOnDealtDamageContextField != null
+                    ? PlayerOnDealtDamageContextField.GetValue(local)
+                        as Action<PlayerController, float, bool, HealthHaver> : null;
+                if (MasteryHiddenFloorRules.ShouldInvokeClientDealtDamageContextCallback(
+                    target != null, onDealtCtx != null))
+                {
+                    onDealtCtx(local, applied, fatal, target);
+                }
             }
             catch (Exception) { }
 
@@ -12377,6 +12468,173 @@ namespace EtgMultiplayer
             }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             return false;
+        }
+
+        private static void ClientHasActiveEnemiesScopeFinalizer(bool __state)
+        {
+            if (__state && clientReplicaHasActiveEnemiesDepth > 0)
+            {
+                clientReplicaHasActiveEnemiesDepth--;
+            }
+        }
+
+        private static bool ClientScopedGetActiveEnemiesCountPrefix(RoomHandler __instance, ref int __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (clientReplicaHasActiveEnemiesDepth > 0
+                && plugin != null
+                && plugin.IsClient
+                && plugin.sessionStarted
+                && __instance != null)
+            {
+                List<AIActor> targets = plugin.PlayerReplicaRoomTargets(
+                    __instance, plugin.clientProjectileRoomTargetsScratch);
+                int count = 0;
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    AIActor a = targets[i];
+                    if (a != null && !a.IsGone && a.healthHaver != null && !a.healthHaver.IsDead)
+                    {
+                        count++;
+                    }
+                }
+                __result = count;
+                return false;
+            }
+            return true;
+        }
+
+        private static PlayerController ResolveActiveSummonLifespanOwner(object iterator)
+        {
+            if (iterator == null) return null;
+            if (!activeSummonLifespanOwnerFieldSearched)
+            {
+                FieldInfo[] fields = iterator.GetType().GetFields(
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                for (int i = 0; i < fields.Length; i++)
+                {
+                    if (fields[i].FieldType == typeof(PlayerController))
+                    {
+                        activeSummonLifespanOwnerField = fields[i];
+                        break;
+                    }
+                }
+                activeSummonLifespanOwnerFieldSearched = true;
+            }
+            return activeSummonLifespanOwnerField != null
+                ? activeSummonLifespanOwnerField.GetValue(iterator) as PlayerController : null;
+        }
+
+        private static void ClientActiveSummonCanBeUsedPrefix(PlayerController __0, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (plugin != null && MasteryHiddenFloorRules.ShouldScopeClientReplicaEnemyCheck(
+                plugin.IsClient, plugin.sessionStarted, primary != null && __0 == primary))
+            {
+                clientReplicaHasActiveEnemiesDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientActiveSummonLifespanPrefix(object __instance, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null) return;
+            PlayerController owner = ResolveActiveSummonLifespanOwner(__instance);
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldScopeClientReplicaEnemyCheck(
+                plugin.IsClient, plugin.sessionStarted, primary != null && owner == primary))
+            {
+                clientReplicaHasActiveEnemiesDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientSpawnObjectCanBeUsedPrefix(
+            SpawnObjectPlayerItem __instance, PlayerController __0, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (plugin != null && __instance != null
+                && MasteryHiddenFloorRules.ShouldScopeClientSpawnObjectEnemyCheck(
+                    plugin.IsClient,
+                    plugin.sessionStarted,
+                    __instance.RequireEnemiesInRoom,
+                    primary != null && __0 == primary))
+            {
+                clientReplicaHasActiveEnemiesDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientCompanionFollowHasEnemiesPrefix(
+            CompanionFollowPlayerBehavior __instance, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || !__instance.DisableInCombat || BehaviorBaseAiActorField == null)
+            {
+                return;
+            }
+            AIActor actor = BehaviorBaseAiActorField.GetValue(__instance) as AIActor;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldScopeClientReplicaEnemyCheck(
+                plugin.IsClient, plugin.sessionStarted, primary != null && actor != null && actor.CompanionOwner == primary))
+            {
+                clientReplicaHasActiveEnemiesDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientCompanionControllerHasEnemiesPrefix(CompanionController __instance, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null) return;
+            PlayerController owner = CompanionControllerOwnerField != null
+                ? CompanionControllerOwnerField.GetValue(__instance) as PlayerController : null;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldScopeClientReplicaEnemyCheck(
+                plugin.IsClient, plugin.sessionStarted, primary != null && owner == primary))
+            {
+                clientReplicaHasActiveEnemiesDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientCopCompanionUpdateHasEnemiesPrefix(CompanionController __instance, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || !__instance.IsCop) return;
+            PlayerController owner = CompanionControllerOwnerField != null
+                ? CompanionControllerOwnerField.GetValue(__instance) as PlayerController : null;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldScopeClientReplicaEnemyCheck(
+                plugin.IsClient, plugin.sessionStarted, primary != null && owner == primary))
+            {
+                clientReplicaHasActiveEnemiesDepth++;
+                __state = true;
+            }
+        }
+
+        private static void ClientTalkingGunHasEnemiesPrefix(TalkingGunModifier __instance, ref bool __state)
+        {
+            __state = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || TalkingGunOwnerField == null) return;
+            PlayerController owner = TalkingGunOwnerField.GetValue(__instance) as PlayerController;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldScopeClientReplicaEnemyCheck(
+                plugin.IsClient, plugin.sessionStarted, primary != null && owner == primary))
+            {
+                clientReplicaHasActiveEnemiesDepth++;
+                __state = true;
+            }
         }
     }
 }
