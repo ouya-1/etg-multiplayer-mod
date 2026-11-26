@@ -617,6 +617,43 @@ public static class MasteryHiddenFloorRulesTests
             && !MasteryHiddenFloorRules.ShouldUseSenseOfDirectionBossFallback(false, true, false, false, true)
             && !MasteryHiddenFloorRules.ShouldUseSenseOfDirectionBossFallback(true, true, false, false, false));
 
+        float nextFactor;
+        float delta1 = MasteryHiddenFloorRules.ComputeRemoteMultiplierDelta(0.9f, 1.0f, out nextFactor);
+        float delta2 = MasteryHiddenFloorRules.ComputeRemoteMultiplierDelta(0.9f, nextFactor, out nextFactor);
+        float delta3 = MasteryHiddenFloorRules.ComputeRemoteMultiplierDelta(1.0f, nextFactor, out nextFactor);
+
+        Check("r14_item_effect_coop_gates",
+            MasteryHiddenFloorRules.ShouldSendClientBracketKeyRequest(true, true, true)
+            && !MasteryHiddenFloorRules.ShouldSendClientBracketKeyRequest(false, true, true)
+            && MasteryHiddenFloorRules.IsBracketKeyTrapRequest(true, true, 0xEF, 0xEF)
+            && MasteryHiddenFloorRules.ShouldClearReinforcementsForBracketKey(true, false)
+            && !MasteryHiddenFloorRules.ShouldClearReinforcementsForBracketKey(true, true)
+            && MasteryHiddenFloorRules.ShouldSendClientRadialCharmRequest(true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldSendClientRadialCharmRequest(true, true, false, true)
+            && MasteryHiddenFloorRules.IsRadialCharmTrapRequest(true, true, 0xEE, 0xEE)
+            && MasteryHiddenFloorRules.ShouldSendClientShrinkEnemiesRequest(true, true, true)
+            && MasteryHiddenFloorRules.IsShrinkEnemiesTrapRequest(true, true, 0xED, 0xED)
+            && MasteryHiddenFloorRules.ShouldAllowClientSpawnObjectWithEnemiesUse(true, true, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldAllowClientSpawnObjectWithEnemiesUse(true, true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldAllowClientSpawnObjectWithEnemiesUse(true, true, true, false, false)
+            && MasteryHiddenFloorRules.ShouldAllowClientActiveSummonUse(true, true, true)
+            && !MasteryHiddenFloorRules.ShouldAllowClientActiveSummonUse(true, true, false)
+            && MasteryHiddenFloorRules.ShouldContinueClientActiveSummonLifespan(true, true, 5f, 60f)
+            && !MasteryHiddenFloorRules.ShouldContinueClientActiveSummonLifespan(true, false, 5f, 60f)
+            && !MasteryHiddenFloorRules.ShouldContinueClientActiveSummonLifespan(true, true, 60f, 60f)
+            && MasteryHiddenFloorRules.ShouldOverrideClientCardboardBossSight(true, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldOverrideClientCardboardBossSight(true, true, true, true)
+            && System.Math.Abs(delta1 - 0.9f) < 0.0001f
+            && System.Math.Abs(delta2 - 1.0f) < 0.0001f
+            && System.Math.Abs(delta3 - (1.0f / 0.9f)) < 0.0001f
+            && System.Math.Abs(nextFactor - 1.0f) < 0.0001f
+            && System.Math.Abs(MasteryHiddenFloorRules.ComputeStackedReductionFactor(0, 0.25f) - 1.0f) < 0.0001f
+            && System.Math.Abs(MasteryHiddenFloorRules.ComputeStackedReductionFactor(2, 0.25f) - 0.5625f) < 0.0001f
+            && MasteryHiddenFloorRules.ShouldSendClientCatThroneCharmRequest(true, true, true, true, true, 0.5f, 0.5f)
+            && !MasteryHiddenFloorRules.ShouldSendClientCatThroneCharmRequest(true, true, true, false, true, 0.5f, 0.5f)
+            && !MasteryHiddenFloorRules.ShouldSendClientCatThroneCharmRequest(true, true, true, true, true, 0.2f, 0.5f)
+            && MasteryHiddenFloorRules.IsCatThroneCharmTrapRequest(true, true, 0xEC, 0xEC));
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

@@ -1110,5 +1110,166 @@ namespace EtgMultiplayer
         {
             return isClient && sessionActive && !hasExitRoom && !hasLichEnemy && hasBossRoom;
         }
+
+        public static bool ShouldSendClientBracketKeyRequest(
+            bool isClient,
+            bool sessionActive,
+            bool hasLocalRoom)
+        {
+            return isClient && sessionActive && hasLocalRoom;
+        }
+
+        public static bool IsBracketKeyTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction;
+        }
+
+        public static bool ShouldClearReinforcementsForBracketKey(
+            bool preventsReinforcements,
+            bool isBossRoom)
+        {
+            return preventsReinforcements && !isBossRoom;
+        }
+
+        public static bool ShouldSendClientRadialCharmRequest(
+            bool isClient,
+            bool sessionActive,
+            bool doCharm,
+            bool hasLocalRoom)
+        {
+            return isClient && sessionActive && doCharm && hasLocalRoom;
+        }
+
+        public static bool IsRadialCharmTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction;
+        }
+
+        public static bool ShouldSendClientShrinkEnemiesRequest(
+            bool isClient,
+            bool sessionActive,
+            bool hasLocalRoom)
+        {
+            return isClient && sessionActive && hasLocalRoom;
+        }
+
+        public static bool IsShrinkEnemiesTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction;
+        }
+
+        public static bool ShouldAllowClientSpawnObjectWithEnemiesUse(
+            bool isClient,
+            bool sessionActive,
+            bool requireEnemiesInRoom,
+            bool blockedByInvulnerableCigarettes,
+            bool hasReplicaEnemyInRoom)
+        {
+            return isClient
+                && sessionActive
+                && requireEnemiesInRoom
+                && !blockedByInvulnerableCigarettes
+                && hasReplicaEnemyInRoom;
+        }
+
+        public static bool ShouldAllowClientActiveSummonUse(
+            bool isClient,
+            bool sessionActive,
+            bool hasRoomClearReplicaInRoom)
+        {
+            return isClient && sessionActive && hasRoomClearReplicaInRoom;
+        }
+
+        public static bool ShouldContinueClientActiveSummonLifespan(
+            bool hasOwnerRoom,
+            bool hasRoomClearReplicaInRoom,
+            float elapsed,
+            float lifespan)
+        {
+            return hasOwnerRoom && hasRoomClearReplicaInRoom && elapsed < lifespan;
+        }
+
+        public static bool ShouldOverrideClientCardboardBossSight(
+            bool isClient,
+            bool sessionActive,
+            bool alreadySeenByBoss,
+            bool hasBossLineOfSight)
+        {
+            return isClient && sessionActive && !alreadySeenByBoss && hasBossLineOfSight;
+        }
+
+        public static float ComputeRemoteMultiplierDelta(
+            float desiredRemoteFactor,
+            float appliedRemoteFactor,
+            out float nextAppliedFactor)
+        {
+            float desired = (desiredRemoteFactor > 0.05f && desiredRemoteFactor <= 1f) ? desiredRemoteFactor : 1f;
+            float applied = (appliedRemoteFactor > 0.05f && appliedRemoteFactor <= 1f) ? appliedRemoteFactor : 1f;
+            if (System.Math.Abs(desired - applied) < 0.0001f)
+            {
+                nextAppliedFactor = applied;
+                return 1f;
+            }
+            nextAppliedFactor = desired;
+            return desired / applied;
+        }
+
+        public static float ComputeStackedReductionFactor(
+            int remoteCount,
+            float percentageReduction)
+        {
+            if (remoteCount <= 0 || percentageReduction <= 0f)
+            {
+                return 1f;
+            }
+            float single = 1f - percentageReduction;
+            if (single < 0.1f) single = 0.1f;
+            if (single > 1f) single = 1f;
+            int count = remoteCount > 4 ? 4 : remoteCount;
+            float product = 1f;
+            for (int i = 0; i < count; i++)
+            {
+                product *= single;
+            }
+            return product;
+        }
+
+        public static bool ShouldSendClientCatThroneCharmRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isCatThrone,
+            bool hasTrueCatKingSynergy,
+            bool hasMatchingUncharmedReplica,
+            float elapsedSinceLastSend,
+            float minIntervalSeconds)
+        {
+            return isClient
+                && sessionActive
+                && isCatThrone
+                && hasTrueCatKingSynergy
+                && hasMatchingUncharmedReplica
+                && elapsedSinceLastSend >= minIntervalSeconds;
+        }
+
+        public static bool IsCatThroneCharmTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction;
+        }
     }
 }

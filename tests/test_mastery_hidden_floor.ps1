@@ -238,7 +238,32 @@ foreach ($needle in @(
     'AuraItem',
     'StunEnemiesInRoomItem',
     'EmptyBottleItem',
-    'SenseOfDirectionItem'
+    'SenseOfDirectionItem',
+    'BracketKeyTrapAction',
+    'RadialCharmTrapAction',
+    'ShrinkEnemiesTrapAction',
+    'CatThroneCharmTrapAction',
+    'ClientBracketKeyDoEffectPostfix',
+    'ApplyBracketKeyTrapPrefix',
+    'ClientRadialCharmDoEffectPostfix',
+    'ApplyRadialCharmTrapPrefix',
+    'ClientShrinkEnemiesDoEffectPostfix',
+    'ApplyShrinkEnemiesTrapPrefix',
+    'ClientSpawnObjectCanBeUsedPostfix',
+    'ClientActiveSummonCanBeUsedPostfix',
+    'ClientActiveSummonHandleLifespanPrefix',
+    'ClientCardboardBoxCanAnyBossSeePostfix',
+    'ReconcileRemoteGlobalStatPassivesOnHost',
+    'ClientWingsUpdatePostfix',
+    'ApplyCatThroneCharmTrapPrefix',
+    'DamageEnemiesInRadiusItem',
+    'RadialCharmItem',
+    'ShrinkEnemiesInRoomItem',
+    'ActiveSummonItem',
+    'CardboardBoxItem',
+    'GundromedaStrain',
+    'EnemyBulletSpeedItem',
+    'WingsItem'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"
