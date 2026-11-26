@@ -980,6 +980,16 @@ namespace EtgMultiplayer.SteamSocketsTests
             }
             Assert.True(tolerant > 0, "the table must contain loss-tolerant rows, found " + tolerant);
             Assert.True(tolerant < table.Length, "reliable rows must outnumber loss-tolerant rows");
+
+            for (int opcode = 0; opcode < 256; opcode++)
+            {
+                int first = Array.FindIndex(table, entry => entry.Opcode == opcode);
+                TransportOpcodePolicy actual = table[0]; // A miss must overwrite even a non-default out value.
+                Assert.Equal(first >= 0, EtgMultiplayerTransportPolicy.TryGet((byte)opcode, out actual),
+                    "lookup presence for " + opcode);
+                Assert.Equal(first >= 0 ? table[first] : default(TransportOpcodePolicy), actual,
+                    "complete first-match policy for " + opcode);
+            }
         }
 
         // ---------------------------------------------------------------- A47/A48（P4 §10.2/§13.1）
