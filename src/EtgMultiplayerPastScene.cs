@@ -832,17 +832,21 @@ namespace EtgMultiplayer
             SendPastSceneStates();
             if (Time.unscaledTime < pastSceneSampleAt) return;
             pastSceneSampleAt = Time.unscaledTime + 0.05f;
+            bool marine = false;
             foreach (KeyValuePair<Component, string> entry in pastSceneControllers)
-                if (entry.Key != null) CollectPastSceneController(entry.Key, entry.Value);
-            foreach (DimensionFogController fog in UnityEngine.Object.FindObjectsOfType<DimensionFogController>())
             {
-                bool marine = false;
-                foreach (Component controller in pastSceneControllers.Keys) if (controller is PastLabMarineController) { marine = true; break; }
-                if (!marine) continue;
-                string identity = "marine-fog/" + BossChildPath(fog.transform, fog.transform.root);
-                RegisterPastSceneObject(fog.gameObject, identity);
-                PublishPastScene(new PastSceneWire.Frame { Kind = PastSceneWire.Fog, Id = PastSceneId(identity + "/state"), Source = identity,
-                    Values = new[] { fog.radius, fog.targetRadius, Convert.ToSingle(AccessTools.Field(typeof(DimensionFogController), "m_state").GetValue(fog)) } }, false);
+                if (entry.Key is PastLabMarineController) marine = true;
+                if (entry.Key != null) CollectPastSceneController(entry.Key, entry.Value);
+            }
+            if (marine)
+            {
+                foreach (DimensionFogController fog in UnityEngine.Object.FindObjectsOfType<DimensionFogController>())
+                {
+                    string identity = "marine-fog/" + BossChildPath(fog.transform, fog.transform.root);
+                    RegisterPastSceneObject(fog.gameObject, identity);
+                    PublishPastScene(new PastSceneWire.Frame { Kind = PastSceneWire.Fog, Id = PastSceneId(identity + "/state"), Source = identity,
+                        Values = new[] { fog.radius, fog.targetRadius, Convert.ToSingle(AccessTools.Field(typeof(DimensionFogController), "m_state").GetValue(fog)) } }, false);
+                }
             }
             foreach (TitleDioramaController diorama in UnityEngine.Object.FindObjectsOfType<TitleDioramaController>())
                 if (diorama.PastIslandSprite != null)
