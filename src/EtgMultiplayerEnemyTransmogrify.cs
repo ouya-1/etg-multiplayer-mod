@@ -240,7 +240,8 @@ namespace EtgMultiplayer
                 return;
             }
 
-            if (!CanCreateEnemyDummies())
+            // A queued birth owns the new ID's position sequence and its creation budget.
+            if (pendingEnemySpawns.ContainsKey(newEntityId) || !CanCreateEnemyDummies())
             {
                 pendingTransmogrifiedIds.Add(newEntityId);
                 return;
@@ -268,18 +269,19 @@ namespace EtgMultiplayer
             st.hittable = !sessionStarted;
             st.prev = st.net = position;
             st.createdAt = Time.unscaledTime;
-            st.history.Add(position.x, position.y, Time.unscaledTime, 0);
             st.visible = true;
             enemyStates[newEntityId] = st;
-            pendingEnemySpawns.Remove(newEntityId);
-            pendingEnemySpawnAt.Remove(newEntityId);
             missingEnemyIds.Remove(newEntityId);
             ApplyPendingEnemyStatus(newEntityId, st.actor);
             ApplyPendingEnemyHealth(newEntityId, st.actor);
             ApplyPendingEnemyChildAnim(newEntityId, st.actor);
             ApplyPendingEnemyChildAnimation(newEntityId, st.actor);
             ApplyPendingLichCosmics();
-            ApplyEnemyVisibility(st);
+            if (!ApplyPendingEnemyPoseAfterSpawn(newEntityId, st, go))
+            {
+                st.history.Add(position.x, position.y, st.createdAt, 0);
+                ApplyEnemyVisibility(st);
+            }
             ConfigureEnemyHitCollider(st);
             RestoreReplicaNativeVisuals(st);
             RestoreReplicaGlitchBeholsterVisuals(st);
