@@ -155,9 +155,11 @@ namespace UnityEngine
         { if (FailUpload) throw new InvalidOperationException("injected upload"); writes++; vertices.AddRange(v); }
         public void SetUVs(int channel, List<Vector2> v) { uv.AddRange(v); }
         public void SetColors(List<Color> v) { colors.AddRange(v); }
-        public void SetTriangles(List<int> v, int sub) { triangles.AddRange(v); }
+        public int boundsRequests;
+        public void SetTriangles(List<int> v, int sub, bool calculateBounds = true)
+        { triangles.AddRange(v); if (calculateBounds) boundsRequests++; }
         public void MarkDynamic() { }
-        public void RecalculateBounds() { }
+        public void RecalculateBounds() { boundsRequests++; }
         public void Clear() { vertices.Clear(); uv.Clear(); colors.Clear(); triangles.Clear(); }
     }
     public struct Vector3
@@ -414,6 +416,7 @@ public static partial class MineFlayerTrailTests
             && material.opacity == .375f && !renderer.enabled, "owned authored material initially hidden");
         Check(view.Apply(frame) && renderer.enabled && root.layer == 22
             && renderer.sortingOrder == -7 && renderer.sortingLayerID == -1981987969, "view render state");
+        Check(mesh.boundsRequests == 1, "visible upload requests bounds once");
         Check(mesh.vertices[5].x == frame.Positions[5].x && mesh.uv[5].x == frame.UV[5].x
             && mesh.colors[5].g == frame.Colors[5].g && mesh.colors[5].a == frame.Colors[5].a, "exact view upload");
         Check(string.Join(",",mesh.triangles) == "0,1,2,3,2,1,2,3,4,5,4,3", "connected strip topology");
@@ -438,6 +441,7 @@ public static partial class MineFlayerTrailTests
             reused &= ReferenceEquals(p,Field<List<Vector3>>(view,"positions")) && p.Capacity==capacity
                 && u.Capacity==uvCapacity && c.Capacity==colorCapacity && indices.Capacity==indexCapacity;
         }
+        Check(mesh.boundsRequests == mesh.writes, "changing topology requests bounds once per upload");
         Check(reused, "view buffers reused across topology changes");
         Fill(native,6); sampler.Sample(); frame=sampler.Current;
         Action<MineFlayerTrailSampler.Snapshot>[] malformed = {
@@ -458,7 +462,9 @@ public static partial class MineFlayerTrailTests
         view.Hide();
         Check(!renderer.enabled && mesh.vertices.Count==0 && view.Apply(frame), "hide clear and recover");
         Fill(native,0); sampler.Sample();
+        int priorBounds = mesh.boundsRequests;
         Check(view.Apply(sampler.Current) && !renderer.enabled && mesh.triangles.Count==0, "empty view clear");
+        Check(mesh.boundsRequests == priorBounds + 1, "empty upload requests fresh bounds once");
         view.Dispose(); view.Dispose();
         Check(root.destroyed && mesh.destroyed && material.destroyed && !f.material.destroyed
             && !native.destroyed && !view.Apply(frame), "dispose owned only once");
