@@ -61,7 +61,8 @@ internal static class PolicyRelayChecks
             Policy(0x03, "Control", "ReliableNoNagle");
             Policy(0xAE, "Control", "ReliableNoNagle");
             Policy(0x0E, "Bulk", "Reliable");
-            Reject(delegate { Call(null, "Policy", Packet(0xFE)); }, "unknown opcode rejected");
+            Policy(0xFE, "State", "UnreliableNoDelay");
+            Reject(delegate { Call(null, "Policy", Packet(0xFF)); }, "unknown opcode rejected");
             byte[] oversized = new byte[1201]; Buffer.BlockCopy(Packet(1), 0, oversized, 0, 8);
             Reject(delegate { Call(null, "Policy", oversized); }, "oversize raw game rejected");
             byte[] envelope = new byte[44]; Buffer.BlockCopy(Packet(15), 0, envelope, 0, 8);
