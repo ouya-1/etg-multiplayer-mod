@@ -105,6 +105,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
         private readonly List<int> scratchDisplacerImageIds = new List<int>();
         private readonly Dictionary<int, BossChildrenRetirement> bossChildrenRetirements = new Dictionary<int, BossChildrenRetirement>();
+        private readonly HashSet<int> pendingToadieEvents = new HashSet<int>();
         private readonly Dictionary<int, byte[]> pendingEnemySpawns = new Dictionary<int, byte[]>();
         private readonly Dictionary<int, float> pendingEnemySpawnAt = new Dictionary<int, float>(), pendingEnemyPoses = new Dictionary<int, float>();
         private readonly Dictionary<int, EnemyDeathDescriptor> pendingDeathDescriptors = new Dictionary<int, EnemyDeathDescriptor>();

@@ -39,7 +39,9 @@ $body = @(
     'using System.Text; using System.Collections.Generic; using UnityEngine;'
     $history
     $fixture
-    'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {'
+    'namespace EtgMultiplayer { static class BulletKingToadieWire { public class Record { } } public partial class EtgMultiplayerPlugin {'
+    'private readonly Dictionary<int, List<BulletKingToadieWire.Record>> pendingToadieEvents = new Dictionary<int, List<BulletKingToadieWire.Record>>();'
+    (Get-ProductMethod $mod 'EnemyGuidFromSpawnPacket')
     (Get-ProductMethod $world 'BuildEnemyDefinition')
     (Get-ProductMethod $world 'TryReadEnemyDefinitionSampleSequence')
     (Get-ProductMethod $mod 'IsEnemySampleNewer')
