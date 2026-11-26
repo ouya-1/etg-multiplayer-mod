@@ -11,7 +11,6 @@ namespace UnityEngine
     public static partial class Mathf
     {
         public static float Min(params float[] values) { float result = float.PositiveInfinity; foreach (float value in values) result = Math.Min(result, value); return result; }
-        public static int FloorToInt(float value) { return (int)Math.Floor(value); }
         public static int RoundToInt(float value) { return (int)Math.Round(value); }
         public static float Floor(float value) { return (float)Math.Floor(value); }
     }
