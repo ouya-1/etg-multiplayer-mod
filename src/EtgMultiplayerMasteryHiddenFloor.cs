@@ -5883,13 +5883,17 @@ namespace EtgMultiplayer
             AuraSynergyProcessor __instance, PlayerController __0, Gun __1, bool __2)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (__instance == null || plugin == null) return;
+            if (__instance == null || plugin == null || __1 == null) return;
             PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             bool isLocal = __0 != null && __0 == primary;
             bool hasSynergy = __0 != null && __0.HasActiveBonusSynergy(__instance.RequiredSynergy);
-            int gunId = __1 != null ? __1.PickupObjectId : 0;
+            int gunId = __1.PickupObjectId;
+            PlayerController owner = __1.CurrentOwner as PlayerController;
+            // A reload press is delivered even on a full clip. Match the first HandleReloadTrigger iteration.
             if (MasteryHiddenFloorRules.ShouldSendClientAuraSynergyRequest(
-                plugin.IsClient, plugin.sessionStarted, __instance.TriggeredOnReload, hasSynergy, isLocal, gunId))
+                plugin.IsClient, plugin.sessionStarted, __instance.TriggeredOnReload, hasSynergy, isLocal, gunId)
+                && __1.IsReloading && __1.enabled && owner != null && owner.CurrentRoom != null
+                && !Dungeon.IsGenerating && (!__instance.HasOverrideDuration || __instance.OverrideDuration > 0f))
             {
                 plugin.SendCustomEnvironmentTrapRequest(gunId, __0.CenterPosition, AuraSynergyTrapAction);
             }
