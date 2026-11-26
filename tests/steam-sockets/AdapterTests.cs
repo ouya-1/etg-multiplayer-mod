@@ -240,7 +240,8 @@ namespace EtgMultiplayer.SteamSocketsTests
                         TrafficValue(transport, i, "BytesSent"), "opcode partition " + i);
                     TransportOpcodePolicy row;
                     if (EtgMultiplayerTransportPolicy.TryGet((byte)i, out row))
-                        Assert.True(row.Name != null && row.Name.StartsWith("Msg") && row.Name.Length <= 48, "policy label bound");
+                        Assert.True(!string.IsNullOrEmpty(row.Name) && row.Name.Length <= 48,
+                            "empty or oversized policy label for opcode " + i);
                 }
                 byte[] good = EnvelopeCodec.Write(TrafficPacket(0x10, 8), WireProtocol.ScopeFloor, 1, 2, Guid.NewGuid(), 3);
                 foreach (int index in new[] { 0, WireProtocol.OffsetInnerLength, WireProtocol.OffsetReserved,
@@ -257,6 +258,11 @@ namespace EtgMultiplayer.SteamSocketsTests
                 for (int i = 0; i < 6; i++) Assert.Equal(ReceiveResult.Packet, transport.Receive(out packet), "malformed not auth-gated by accounting");
                 Assert.Equal(6L, TrafficValue(transport, 256, "MessagesReceived"), "malformed shapes");
                 Assert.Equal(8L, TrafficValue(transport, 256, "BytesSent"), "short outer envelope");
+                // A second send makes this the only 16-byte opcode and the first displayed bucket.
+                byte[] pickup = TrafficPacket(0x1E, 8);
+                Assert.Equal(SendResult.Sent, transport.TrySend(a.Peer, policy, pickup, 0, pickup.Length), "pickup sent");
+                Assert.True(TrafficLine(transport).StartsWith("ConsumablePickupVfxWire.Message@1E=0/16,", StringComparison.Ordinal),
+                    "qualified pickup label and byte count");
                 TrafficConserved(transport);
             }
         }
