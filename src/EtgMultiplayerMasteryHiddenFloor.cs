@@ -75,6 +75,19 @@ namespace EtgMultiplayer
         };
         private static readonly Dictionary<Type, int[]> SharedTeamPassiveFlagIds = new Dictionary<Type, int[]>();
         private static bool sharedTeamPassiveFlagIdsBuilt;
+        private static readonly FieldInfo BelloTimeSinceLastHitField =
+            AccessTools.Field(typeof(BaseShopController), "m_timeSinceLastHit");
+        private static readonly FieldInfo BelloPreTeleportTimerField =
+            AccessTools.Field(typeof(BaseShopController), "m_preTeleportTimer");
+        private static readonly FieldInfo BelloCapableOfBeingStolenField =
+            AccessTools.Field(typeof(BaseShopController), "m_capableOfBeingStolenFrom");
+        private static readonly FieldInfo PotFairyHasDoneCheckField =
+            AccessTools.Field(typeof(PotFairyEngageDoer), "m_hasDonePotCheck");
+        private static readonly FieldInfo DemonFaceContainedPlayersField =
+            AccessTools.Field(typeof(DemonFaceController), "m_containedPlayers");
+        private static readonly MethodInfo DemonFaceHandleEjectionMethod =
+            AccessTools.Method(typeof(DemonFaceController), "HandleEjection",
+                new Type[] { typeof(PlayerController), typeof(bool) });
 
         private sealed class BossFlawlessRoomState
         {
@@ -125,6 +138,8 @@ namespace EtgMultiplayer
         private int remoteMimicPassiveTrackedFloor = int.MinValue;
         private bool remoteMimicRingHeldOnFloor;
         private bool remoteMimicToothHeldOnFloor;
+        private int clientMimicChestBrokenFloor = int.MinValue;
+        private readonly HashSet<int> clientMimicChestBrokenIds = new HashSet<int>();
 
         private void InstallMasteryAndHiddenFloorHooks(Harmony harmony)
         {
@@ -476,6 +491,33 @@ namespace EtgMultiplayer
             if (shouldTakeByRat != null)
             {
                 harmony.Patch(shouldTakeByRat, postfix: new HarmonyMethod(hooks, "PickupShouldBeTakenByRatPostfix"));
+            }
+            MethodInfo shopUpdate = AccessTools.Method(typeof(BaseShopController), "Update", Type.EmptyTypes);
+            if (shopUpdate != null)
+            {
+                harmony.Patch(shopUpdate, prefix: new HarmonyMethod(hooks, "KeepBelloActiveForRemotePlayerPrefix"));
+            }
+            MethodInfo potFairyUpdate = AccessTools.Method(typeof(PotFairyEngageDoer), "Update", Type.EmptyTypes);
+            if (potFairyUpdate != null)
+            {
+                harmony.Patch(potFairyUpdate, prefix: new HarmonyMethod(hooks, "PotFairyPreventLonelySuicidePrefix"));
+            }
+            MethodInfo demonTrigger = AccessTools.Method(typeof(DemonFaceController), "HandleTrigger",
+                new Type[] { typeof(SpeculativeRigidbody), typeof(SpeculativeRigidbody), typeof(CollisionData) });
+            if (demonTrigger != null)
+            {
+                harmony.Patch(demonTrigger, prefix: new HarmonyMethod(hooks, "DemonFaceCoopEntryPrefix"));
+            }
+            MethodInfo replayDeathVisuals = AccessTools.Method(hooks, "ReplayEnemyDeathVisuals");
+            if (replayDeathVisuals != null)
+            {
+                harmony.Patch(replayDeathVisuals, postfix: new HarmonyMethod(hooks, "ClientMimicDeathChestBrokenPostfix"));
+            }
+            MethodInfo collectDoorSnaps = AccessTools.Method(hooks, "CollectDoorSnapshotTargetsInto",
+                new Type[] { typeof(List<object>) });
+            if (collectDoorSnaps != null)
+            {
+                harmony.Patch(collectDoorSnaps, postfix: new HarmonyMethod(hooks, "CollectSleepingDoorSnapshotsPostfix"));
             }
         }
 
@@ -3336,6 +3378,222 @@ namespace EtgMultiplayer
                 {
                     __result = false;
                     return;
+                }
+            }
+        }
+
+        private static bool KeepBelloActiveForRemotePlayerPrefix(BaseShopController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (__instance == null || plugin == null || plugin.IsClient || !plugin.hosting || !plugin.sessionStarted)
+                return true;
+            if (belloStateField == null || belloRoomField == null || belloStateSetter == null) return true;
+            int stateVal = Convert.ToInt32(belloStateField.GetValue(__instance));
+            if (stateVal != 2 && stateVal != 6) return true;
+            RoomHandler shopRoom = belloRoomField.GetValue(__instance) as RoomHandler;
+            if (shopRoom == null) return true;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return true;
+            PlayerController local = gm.PrimaryPlayer;
+            bool hostAliveInRoom = local != null && local.healthHaver != null && local.healthHaver.IsAlive
+                && local.CurrentRoom == shopRoom;
+            if (hostAliveInRoom) return true;
+            bool anyRemoteAliveInRoom = false;
+            for (int slot = 1; slot <= MaxPeers; slot++)
+            {
+                Peer remote;
+                if (!plugin.CoopSlotConnected(slot) || plugin.IsSlotDownOrDeadForMastery(slot)) continue;
+                if (!plugin.remotePlayers.TryGetValue(slot, out remote) || remote == null || !remote.hasPos
+                    || remote.floor != plugin.hostFloorCounter)
+                {
+                    continue;
+                }
+                if (RemoteRoomAt(remote, gm.Dungeon) == shopRoom)
+                {
+                    anyRemoteAliveInRoom = true;
+                    break;
+                }
+            }
+            if (!MasteryHiddenFloorRules.ShouldKeepHostileOrRefusingBelloInRoom(
+                true, plugin.sessionStarted, stateVal, hostAliveInRoom, anyRemoteAliveInRoom))
+            {
+                return true;
+            }
+            float dt = BraveTime.DeltaTime;
+            if (BelloTimeSinceLastHitField != null)
+            {
+                float sinceHit = (float)BelloTimeSinceLastHitField.GetValue(__instance);
+                BelloTimeSinceLastHitField.SetValue(__instance, sinceHit + dt);
+            }
+            if (stateVal == 2 && BelloPreTeleportTimerField != null)
+            {
+                float timer = (float)BelloPreTeleportTimerField.GetValue(__instance) + dt;
+                BelloPreTeleportTimerField.SetValue(__instance, timer);
+                if (timer > 10f)
+                {
+                    belloStateSetter.Invoke(__instance, new object[] { Enum.ToObject(belloStateField.FieldType, 4) });
+                }
+            }
+            OverridableBool stealable = BelloCapableOfBeingStolenField != null
+                ? BelloCapableOfBeingStolenField.GetValue(__instance) as OverridableBool : null;
+            if (stealable != null && stealable.UpdateTimers(dt) && local != null)
+            {
+                local.ForceRefreshInteractable = true;
+            }
+            return false;
+        }
+
+        private static bool PotFairyPreventLonelySuicidePrefix(PotFairyEngageDoer __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (__instance == null || plugin == null || plugin.IsClient || !plugin.hosting || !plugin.sessionStarted)
+                return true;
+            bool hasDoneCheck = PotFairyHasDoneCheckField != null && (bool)PotFairyHasDoneCheckField.GetValue(__instance);
+            bool bodyEnabled = __instance.specRigidbody != null && __instance.specRigidbody.enabled;
+            if (!hasDoneCheck || !bodyEnabled) return true;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return true;
+            IntVector2 cell = __instance.specRigidbody.UnitCenter.ToIntVector2(VectorConversions.Floor);
+            if (!gm.Dungeon.data.CheckInBoundsAndValid(cell.x, cell.y)) return true;
+            RoomHandler fairyRoom = gm.Dungeon.GetRoomFromPosition(cell);
+            if (fairyRoom == null) return true;
+            bool anyRemoteAliveInRoom = false;
+            for (int slot = 1; slot <= MaxPeers; slot++)
+            {
+                Peer remote;
+                if (!plugin.CoopSlotConnected(slot) || plugin.IsSlotDownOrDeadForMastery(slot)) continue;
+                if (!plugin.remotePlayers.TryGetValue(slot, out remote) || remote == null || !remote.hasPos
+                    || remote.floor != plugin.hostFloorCounter)
+                {
+                    continue;
+                }
+                if (RemoteRoomAt(remote, gm.Dungeon) == fairyRoom)
+                {
+                    anyRemoteAliveInRoom = true;
+                    break;
+                }
+            }
+            return !MasteryHiddenFloorRules.ShouldPreventPotFairyLonelySuicide(
+                true, plugin.sessionStarted, hasDoneCheck, bodyEnabled, anyRemoteAliveInRoom);
+        }
+
+        private static bool DemonFaceCoopEntryPrefix(DemonFaceController __instance, SpeculativeRigidbody __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (__instance == null || __0 == null || plugin == null || !plugin.sessionStarted) return true;
+            if (DemonFaceHandleEjectionMethod == null) return true;
+            PlayerController player = __0.GetComponent<PlayerController>();
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (player == null || gm == null || gm.PrimaryPlayer != player || gm.Dungeon == null || gm.Dungeon.data == null)
+                return true;
+            int localCurse = 0;
+            try { localCurse = PlayerStats.GetTotalCurse(); }
+            catch (Exception) { }
+            bool localQualified = (player.carriedConsumables != null
+                    && player.carriedConsumables.Currency >= __instance.RequiredCurrency)
+                || (float)localCurse >= __instance.RequiredCurse;
+            if (localQualified) return true;
+
+            float teamCurse = (float)localCurse;
+            int localSlot = plugin.IsClient ? plugin.mySlot : 0;
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                if (slot == localSlot) continue;
+                if (!plugin.IsClient)
+                {
+                    if (!plugin.CoopSlotConnected(slot)) continue;
+                }
+                else if (slot != 0)
+                {
+                    Peer remote;
+                    if (!plugin.remotePlayers.TryGetValue(slot, out remote) || remote == null || remote.lastRx >= PeerTimeout)
+                        continue;
+                }
+                PlayerVitals vitals;
+                if (plugin.playerVitals.TryGetValue(slot, out vitals) && vitals != null)
+                {
+                    teamCurse += (float)vitals.curse;
+                }
+            }
+
+            bool teammateInBlackMarket = false;
+            int expectedFloor = plugin.IsClient ? plugin.myFloor : plugin.hostFloorCounter;
+            foreach (KeyValuePair<int, Peer> kv in plugin.remotePlayers)
+            {
+                int slot = kv.Key;
+                Peer remote = kv.Value;
+                if (remote == null || !remote.hasPos || remote.floor != expectedFloor
+                    || plugin.IsRemoteSlotDownForRatTheft(slot))
+                {
+                    continue;
+                }
+                RoomHandler peerRoom = RemoteRoomAt(remote, gm.Dungeon);
+                if (peerRoom != null && peerRoom.area != null
+                    && peerRoom.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.SPECIAL
+                    && peerRoom.area.PrototypeRoomName == "Black Market")
+                {
+                    teammateInBlackMarket = true;
+                    break;
+                }
+            }
+
+            if (!MasteryHiddenFloorRules.ShouldAllowCoopDemonFaceEntry(
+                plugin.sessionStarted, localQualified, teamCurse, __instance.RequiredCurse, teammateInBlackMarket))
+            {
+                return true;
+            }
+            List<PlayerController> contained = DemonFaceContainedPlayersField != null
+                ? DemonFaceContainedPlayersField.GetValue(__instance) as List<PlayerController> : null;
+            if (contained != null && !contained.Contains(player))
+            {
+                contained.Add(player);
+            }
+            gm.Dungeon.StartCoroutine((System.Collections.IEnumerator)DemonFaceHandleEjectionMethod.Invoke(
+                __instance, new object[] { player, true }));
+            return false;
+        }
+
+        private static void ClientMimicDeathChestBrokenPostfix(EtgMultiplayerPlugin __instance, EnemyState st)
+        {
+            if (__instance == null || !__instance.IsClient || !__instance.sessionStarted || st == null || st.actor == null)
+                return;
+            if (__instance.clientMimicChestBrokenFloor != __instance.myFloor)
+            {
+                __instance.clientMimicChestBrokenFloor = __instance.myFloor;
+                __instance.clientMimicChestBrokenIds.Clear();
+            }
+            int actorId = st.actor.GetInstanceID();
+            bool already = __instance.clientMimicChestBrokenIds.Contains(actorId);
+            PlayerController primary = GameManager.HasInstance && GameManager.Instance != null
+                ? GameManager.Instance.PrimaryPlayer : null;
+            if (MasteryHiddenFloorRules.ShouldTriggerClientMimicOnChestBroken(
+                __instance.IsClient, __instance.sessionStarted, st.actor.IsMimicEnemy,
+                primary != null, primary != null && primary.OnChestBroken != null, already))
+            {
+                __instance.clientMimicChestBrokenIds.Add(actorId);
+                primary.OnChestBroken(primary, null);
+            }
+        }
+
+        private static void CollectSleepingDoorSnapshotsPostfix(EtgMultiplayerPlugin __instance, List<object> outputTargets)
+        {
+            if (__instance == null || __instance.IsClient || !__instance.hosting || !__instance.sessionStarted
+                || outputTargets == null)
+            {
+                return;
+            }
+            DungeonDoorController[] doors = Resources.FindObjectsOfTypeAll<DungeonDoorController>();
+            for (int i = 0; i < doors.Length; i++)
+            {
+                DungeonDoorController door = doors[i];
+                bool isScene = door != null && door.gameObject.scene.IsValid();
+                if (MasteryHiddenFloorRules.ShouldIncludeSleepingDoorInSnapshot(
+                    true, true, isScene,
+                    door != null && door.isLocked,
+                    door != null && door.lockIsBusted,
+                    door != null && outputTargets.Contains(door)))
+                {
+                    outputTargets.Add(door);
                 }
             }
         }
