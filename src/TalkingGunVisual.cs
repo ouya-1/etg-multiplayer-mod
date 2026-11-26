@@ -9,10 +9,11 @@ namespace EtgMultiplayer
         private uint instance;
         private bool cleared;
 
-        internal void Apply(TalkingGunWire.Frame frame, Transform anchor)
+        internal void Apply(TalkingGunWire.Frame frame, Transform anchor, bool ready)
         {
             if ((frame.Flags & TalkingGunWire.Present) == 0) { Clear(); return; }
             if (gunRoot != anchor || instance != frame.Instance) Clear();
+            if (!ready && Point == null) return;
             bool created = Point == null;
             if (created)
             {

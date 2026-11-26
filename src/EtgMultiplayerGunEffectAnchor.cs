@@ -13,11 +13,11 @@ namespace EtgMultiplayer
             var visuals = secondary ? remoteSecondaryGunVisuals : remoteGunVisuals;
             if (!visuals.TryGetValue(slot, out visual) || visual.go == null || visual.sprite == null
                 || !visual.drawReady || visual.gunId != gunId) return false;
+            anchor = visual.go.transform;
             RemoteWeaponDescriptor descriptor = DescriptorFor(slot);
             if (descriptor == null || descriptor.equipmentRevision != equipmentRevision
                 || (secondary ? (descriptor.secondaryFlags & 1) == 0 || descriptor.secondaryGunId != gunId
                     : descriptor.gunId != gunId)) return false;
-            anchor = visual.go.transform;
             visible = visual.go.activeInHierarchy && visual.sprite.renderer.enabled;
             return true;
         }

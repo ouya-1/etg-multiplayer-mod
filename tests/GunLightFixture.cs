@@ -365,6 +365,13 @@ namespace EtgMultiplayer
 
             owner.CurrentGun = steady.Create(owner.transform);
             receiver.SetAnchor(1, 0, 125, 2);
+            Transform pendingAnchor;
+            bool pendingVisible;
+            Check(!receiver.TryGetRemoteGunEffectAnchor(1, false, 125, 1, out pendingAnchor, out pendingVisible)
+                && pendingAnchor == receiver.remoteGunVisuals[1].go.transform,
+                "descriptor wait identifies the actual matching gun root");
+            Check(!receiver.TryGetRemoteGunEffectAnchor(1, false, 36, 1, out pendingAnchor, out pendingVisible)
+                && pendingAnchor == null, "different gun never supplies a pending anchor");
             sender.SampleGunLight(owner); Deliver(sender, receiver);
             Check(receiver.RemoteLight(1, 0) == null, "old revision cannot illuminate newly selected gun");
             sender.localEquipmentRevision = 2;

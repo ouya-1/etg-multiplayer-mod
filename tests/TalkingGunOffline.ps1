@@ -1,6 +1,6 @@
 #requires -Version 7.0
 param(
-    [ValidateSet('None', 'NoCapture', 'NoClear', 'RestartBox')][string]$Mutation = 'None',
+    [ValidateSet('None', 'NoCapture', 'NoClear', 'RestartBox', 'RestartOnWait')][string]$Mutation = 'None',
     [string]$GameRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
     [Parameter(Mandatory)][string]$ResourceEvidence,
     [string]$SourceDirectory = '',
@@ -69,6 +69,7 @@ try {
             $visual = $visual.Replace('TextBoxManager.ClearTextBoxImmediate(Point);', '').Replace('Object.Destroy(Point.gameObject);', '')
         }
         'RestartBox' { $visual = $visual.Replace("if (created)`n                TextBoxManager.ShowTextBox", "if (true)`n                TextBoxManager.ShowTextBox").Replace("if (created)`r`n                TextBoxManager.ShowTextBox", "if (true)`r`n                TextBoxManager.ShowTextBox") }
+        'RestartOnWait' { $visual = $visual.Replace('if (!ready && Point == null) return;', 'if (!ready) { Clear(); return; }') }
     }
     [IO.File]::WriteAllText((Join-Path $run.Scratch 'EtgMultiplayerTalkingGun.cs'), $runtime)
     [IO.File]::WriteAllText((Join-Path $run.Scratch 'TalkingGunVisual.cs'), $visual)
@@ -105,6 +106,7 @@ try {
             'NoCapture' { 'FAIL real native selected text reaches capture' }
             'NoClear' { 'FAIL native OnDisable also retires remote point and box' }
             'RestartBox' { 'FAIL same text instance never rebuilds box' }
+            'RestartOnWait' { 'FAIL existing dialogue survives same gun descriptor wait without restarting' }
         }
         if ($test.ExitCode -ne 1 -or !$test.Text.Contains($target) -or $test.Text.Contains('ERROR ')) {
             throw 'TalkingGun negative control missed its intended behavior.'

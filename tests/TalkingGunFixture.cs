@@ -376,11 +376,15 @@ namespace EtgMultiplayer
             Check(view.Visual.Point == point && point.gameObject.activeInHierarchy && TextBoxManager.HasTextBox(point)
                 && Near(point.localPosition.y, -1.3125f) && Near(point.rotation.Angle, 0f), "renderer hiding preserves live upright dialogue while aim flips");
             source.localEquipmentRevision = 2;
+            shows = TextBoxManager.Shows;
             Clock.Step(.1f); Pump(source, receiver);
-            Check(view.Frame.EquipmentRevision == 2 && view.Visual.Point == null, "current revision waits for matching final descriptor");
+            Check(view.Frame.EquipmentRevision == 2 && point && object.ReferenceEquals(view.Visual.Point, point)
+                && TextBoxManager.Shows == shows,
+                "existing dialogue survives same gun descriptor wait without restarting");
             receiver.finalRevisions[hand] = 2;
             receiver.TickTalkingGun();
-            Check(view.Visual.Point != null, "late descriptor applies retained current dialogue");
+            Check(point && object.ReferenceEquals(view.Visual.Point, point) && TextBoxManager.Shows == shows,
+                "late matching descriptor keeps the existing text reveal");
             Transform ending = view.Visual.Point;
             Instance = source; modifier.gameObject.SetActive(false);
             Pump(source, receiver);
@@ -539,6 +543,23 @@ namespace EtgMultiplayer
             Check(view.Frame.EquipmentRevision == 9 && view.Visual.Point != null,
                 "next footer revision restates same text instance immediately");
             Transform point = view.Visual.Point;
+            int shows = TextBoxManager.Shows;
+            receiver.finalRevisions[0] = 8;
+            Instance = source; TextBoxManager.ClearTextBox(modifier.talkPoint);
+            Pump(source, receiver);
+            Check(point && object.ReferenceEquals(view.Visual.Point, point)
+                && !TextBoxManager.HasTextBox(point) && TextBoxManager.Shows == shows,
+                "native clear still retires registration while descriptor waits");
+            receiver.finalRevisions[0] = 9;
+            Clock.Step(.1f); Pump(source, receiver);
+            Instance = source;
+            modifier.DoAmbientTalk(modifier.talkPoint, Vector3.zero, "#MASKGUN_ROOMCLEAR_FRIENDS", 4f, 0);
+            Pump(source, receiver); point = view.Visual.Point;
+            receiver.finalGuns[0] = new GameObject("replacementPendingGun").transform;
+            receiver.finalRevisions[0] = 8;
+            receiver.TickTalkingGun();
+            Check(!point && view.Visual.Point == null, "changed gun root cannot keep old dialogue during descriptor wait");
+            receiver.finalRevisions[0] = 9; receiver.TickTalkingGun(); point = view.Visual.Point;
             Instance = source; modifier.GetComponent<Gun>().Drop(); owner.CurrentGun = null;
             source.TickTalkingGun(); source.sent.Clear();
             Check(view.Visual.Point == point && TextBoxManager.HasTextBox(point), "dropped terminal leaves observer waiting for repeated truth");
