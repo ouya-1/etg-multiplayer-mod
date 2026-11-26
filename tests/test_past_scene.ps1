@@ -60,7 +60,7 @@ $omitted = [Collections.Generic.List[string]]::new()
 foreach ($statement in $tick.Body.Statements) {
     $text = $statement.ToString()
     $omit = $text.StartsWith('if (Time.unscaledTime >= pastSceneDiagAt)') -or
-        $text.StartsWith('foreach (DimensionFogController ') -or $text.StartsWith('foreach (TitleDioramaController ') -or
+        $text.Contains('FindObjectsOfType<DimensionFogController>()') -or $text.StartsWith('foreach (TitleDioramaController ') -or
         $text.StartsWith('foreach (TunnelThatCanKillThePast ') -or $text.StartsWith('foreach (tk2dSpriteFromTexture ') -or
         $text.StartsWith('foreach (BulletPastRoomController ') -or $text.StartsWith('foreach (Transform parent ') -or
         $text.StartsWith('foreach (int id ') -or $text.StartsWith('foreach (KeyValuePair<string, Component> target ')
