@@ -304,6 +304,7 @@ namespace EtgMultiplayer
         private byte mySlot;
         private PeerHandle manualPeer = new PeerHandle(100);
         private SendResult sendResult = SendResult.Sent;
+        private Func<byte[], PeerHandle, SendResult> sendPacket;
         private Action onSend, onWatch;
         private int watches, logs;
         private uint LocalOriginBinding() { return localBinding; }
@@ -330,7 +331,8 @@ namespace EtgMultiplayer
         { return new tk2dSprite { name = name, Collection = source.Collection }; }
         private SendResult TrySendTo(byte[] data, PeerHandle target)
         {
-            Transmission transmission = new Transmission { data = (byte[])data.Clone(), target = target, result = sendResult };
+            Transmission transmission = new Transmission { data = (byte[])data.Clone(), target = target,
+                result = sendPacket == null ? sendResult : sendPacket(data, target) };
             attempts.Add(transmission);
             if (onSend != null) onSend();
             if (transmission.result == SendResult.Sent) sent.Add(transmission);
