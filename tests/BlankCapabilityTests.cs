@@ -25,7 +25,6 @@ namespace UnityEngine
     public static partial class Mathf
     {
         public static int CeilToInt(float value) { return (int)Math.Ceiling(value); }
-        public static int FloorToInt(float value) { return (int)Math.Floor(value); }
         public static int RoundToInt(float value) { return (int)Math.Round(value); }
         public static int Min(int left, int right) { return Math.Min(left, right); }
         public static float Clamp(float value, float minimum, float maximum) { return Math.Max(minimum, Math.Min(maximum, value)); }
@@ -39,11 +38,6 @@ namespace UnityEngine
         public void SetVector(string name, Vector4 value) { }
     }
     public static class Debug { public static void Log(string message) { } }
-}
-public partial struct IntVector2
-{
-    public int x, y;
-    public IntVector2(int horizontal, int vertical) { x = horizontal; y = vertical; }
 }
 public sealed class KnockbackDoer : UnityEngine.Object
 {
@@ -134,6 +128,7 @@ public static partial class StaticReferenceManager
 public sealed class DungeonData
 {
     public RoomHandler room = new RoomHandler();
+    public RoomHandler first { get { return room; } }
     public IntVector2 lastLookup;
     public readonly Dictionary<IntVector2, RoomHandler> rooms = new Dictionary<IntVector2, RoomHandler>();
     public RoomHandler GetAbsoluteRoomFromPosition(IntVector2 position)
@@ -143,10 +138,8 @@ public sealed class DungeonData
         return rooms.TryGetValue(position, out mapped) ? mapped : room;
     }
 }
-public sealed class Dungeon { public DungeonData data = new DungeonData(); }
 public partial class GameManager
 {
-    public Dungeon Dungeon = new Dungeon();
     public Component MainCameraController = new GameObject().AddComponent<Camera>();
 }
 namespace Dungeonator
@@ -339,6 +332,7 @@ namespace EtgMultiplayer
         }
         private static void PositionBlankTarget(AIActor actor, Vector2 point)
         {
+            actor.CenterPosition = point;
             actor.specRigidbody.UnitCenter = point;
             actor.specRigidbody.HitboxPixelCollider.UnitCenter = point;
             actor.specRigidbody.HitboxPixelCollider.UnitBottomLeft = point - actor.specRigidbody.HitboxPixelCollider.UnitDimensions / 2;
