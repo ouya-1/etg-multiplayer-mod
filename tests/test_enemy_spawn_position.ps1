@@ -29,6 +29,12 @@ $creationBoundary = $spawnMethod.IndexOf('            AIActor prefab = null;', [
 if ($creationBoundary -lt 0) { throw 'SPAWN_RESOURCE_BOUNDARY_NOT_FOUND' }
 $spawnAdmission = $spawnMethod.Substring(0, $creationBoundary) +
     "            RecordSpawnForTest(data, spawnPosition, spawnReceivedAt);`n        }"
+$transform = Get-ProductMethod (Read-ProductSource 'EtgMultiplayerEnemyTransmogrify.cs') 'SwapOrMaterializeTransmogrifiedReplica'
+# Exercise the new-ID admission and post-registration placement, excluding Unity object setup.
+$admission = [regex]::Match($transform, '(?ms)^            if \([^\r\n]+\)\r?\n            \{\r?\n                pendingTransmogrifiedIds\.Add\(newEntityId\);\s*return;\s*\}\s*(?=GameObject go =)')
+if (-not $admission.Success) { throw 'TRANSFORM_ADMISSION_BOUNDARY_NOT_FOUND' }
+$placementTail = [regex]::Match($transform, '(?s)ApplyPendingLichCosmics\(\);(?<body>.*?)ConfigureEnemyHitCollider\(st\);')
+if (-not $placementTail.Success) { throw 'TRANSFORM_PLACEMENT_BOUNDARY_NOT_FOUND' }
 $body = @(
     'using System.Text; using System.Collections.Generic; using UnityEngine;'
     $history
@@ -40,6 +46,7 @@ $body = @(
     (Get-ProductMethod $mod 'ApplyEnemySpawnDefinitionPosition')
     (Get-ProductMethod $mod 'ApplyEnemySnapSample')
     (Get-ProductMethod $mod 'ApplyPendingEnemyPoseAfterSpawn')
+    ('private void ApplyTransformPlacementForTest(int newEntityId, EnemyState st, GameObject go) { Vector3 position = st.net; ' + $admission.Value + $placementTail.Groups['body'].Value + '}')
     $spawnAdmission
     (Get-ProductMethod $mod 'InterpEntity')
     (Get-ProductMethod $mod 'InterpEntityHistory')

@@ -60,6 +60,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, byte[]> pendingEnemySpawns = new Dictionary<int, byte[]>();
         private readonly Dictionary<int, float> pendingEnemySpawnAt = new Dictionary<int, float>();
         private readonly HashSet<int> tombstones = new HashSet<int>();
+        private readonly HashSet<int> pendingTransmogrifiedIds = new HashSet<int>();
         private readonly FrameWorkGovernor workGovernor = new FrameWorkGovernor();
         private bool canCreate;
         private int spawnReceiveDiag = 8;
@@ -80,7 +81,7 @@ namespace EtgMultiplayer
             public Vector3 publishedPosition;
             public bool hasPublishedPosition;
             public int floor;
-            public float lastPacket, lastPoseAt;
+            public float lastPacket, lastPoseAt, createdAt;
             public float positionReceivedAt = -99f;
             public long poses;
             public PositionSampleHistory history = new PositionSampleHistory(0.1f);
@@ -395,6 +396,33 @@ namespace EtgMultiplayer
                 && snapshotApplied && snapshotFirstReplica.sampleSeq == 50
                 && snapshotFirstReplica.positionSeq == 51 && snapshotFirstReplica.net.x == 60f,
                 "snapshot-first ordering still finishes at the newer ordinary definition position");
+
+            plugin.canCreate = true;
+            AIActor transformed = new AIActor();
+            Vector3 oldCenter = new Vector3(3f, 4f, 4f);
+            transformed.transform.position = oldCenter;
+            EnemyState newForm = new EnemyState { actor = transformed, net = oldCenter, prev = oldCenter, visible = true };
+            plugin.pendingEnemyPoses[71] = new PendingEnemyPose { seq = 7, position = new Vector3(8f, 9f, 9f),
+                hittable = true, visible = false, engaged = true, frame = 4, receivedAt = 12f };
+            plugin.ApplyTransformPlacementForTest(71, newForm, transformed.gameObject);
+            Check(!plugin.pendingEnemyPoses.ContainsKey(71) && newForm.hasSampleSeq && newForm.sampleSeq == 7
+                && newForm.hittable && !newForm.visible && newForm.replica.engaged && newForm.frameIndex == 4
+                && transformed.transform.position.x == 8f && newForm.net.y == 9f && newForm.history.Count == 1,
+                "a newly materialized transformed replica consumes the first pose without a second snapshot");
+            EnemyState withoutPose = new EnemyState { actor = new AIActor(), net = oldCenter, visible = true, createdAt = 13f };
+            plugin.ApplyTransformPlacementForTest(72, withoutPose, withoutPose.actor.gameObject);
+            Check(!withoutPose.hasSampleSeq && withoutPose.visible && !withoutPose.hittable && withoutPose.net.x == 3f,
+                "a transform without a buffered pose keeps the event placement and initial flags");
+            byte[] queuedNewForm = plugin.BuildEnemyDefinition(73, new EnemyState { actor = transformed, guid = guid, sampleSeq = 22 });
+            plugin.workGovernor.available = false;
+            plugin.HandleEnemySpawn(queuedNewForm);
+            plugin.pendingEnemyPoses[73] = new PendingEnemyPose { seq = 21, hittable = true };
+            EnemyState queued = new EnemyState { actor = new AIActor() };
+            plugin.ApplyTransformPlacementForTest(73, queued, queued.actor.gameObject);
+            Check(plugin.pendingTransmogrifiedIds.Contains(73) && plugin.pendingEnemySpawns.ContainsKey(73)
+                && plugin.pendingEnemySpawnAt.ContainsKey(73) && plugin.pendingEnemyPoses.ContainsKey(73)
+                && !queued.hasSampleSeq, "deferred birth retains its newer position and transform mark for the budgeted retry");
+            plugin.workGovernor.available = true;
 
             AIActor pendingActor = new AIActor();
             pendingActor.transform.position = new Vector3(20f, 20f, 20f);
