@@ -239,6 +239,28 @@ public static class MasteryHiddenFloorRulesTests
             && !MasteryHiddenFloorRules.ShouldPublishSparedSecretBulletMan(true, false, 3)
             && !MasteryHiddenFloorRules.ShouldPublishSparedSecretBulletMan(true, true, 0));
 
+        // 18. Torch beam collision redirect & Haunted Mirror / Sleeping GunslingKing helpers
+        Check("torch_beam_redirects_when_session_and_projectile_present",
+            MasteryHiddenFloorRules.ShouldRedirectTorchBeamCollision(true, true)
+            && !MasteryHiddenFloorRules.ShouldRedirectTorchBeamCollision(false, true)
+            && !MasteryHiddenFloorRules.ShouldRedirectTorchBeamCollision(true, false));
+        Check("mirror_remote_collision_suppressed_only_in_session",
+            MasteryHiddenFloorRules.ShouldSuppressRemoteMirrorCollision(true, true)
+            && !MasteryHiddenFloorRules.ShouldSuppressRemoteMirrorCollision(false, true)
+            && !MasteryHiddenFloorRules.ShouldSuppressRemoteMirrorCollision(true, false));
+        Check("mirror_start_skipped_when_chest_sprite_exists",
+            MasteryHiddenFloorRules.ShouldSkipMirrorStart(true)
+            && !MasteryHiddenFloorRules.ShouldSkipMirrorStart(false));
+        Check("mirror_expected_chest_position_match",
+            MasteryHiddenFloorRules.IsNearExpectedMirrorChestPosition(10f, 20f, 10f, 18f)
+            && MasteryHiddenFloorRules.IsNearExpectedMirrorChestPosition(10f, 20f, 12f, 16.5f)
+            && !MasteryHiddenFloorRules.IsNearExpectedMirrorChestPosition(10f, 20f, 15f, 18f));
+        Check("sleeping_gunsling_retry_gate",
+            MasteryHiddenFloorRules.ShouldRetrySleepingGunslingTarget(true, true, true)
+            && !MasteryHiddenFloorRules.ShouldRetrySleepingGunslingTarget(false, true, true)
+            && !MasteryHiddenFloorRules.ShouldRetrySleepingGunslingTarget(true, false, true)
+            && !MasteryHiddenFloorRules.ShouldRetrySleepingGunslingTarget(true, true, false));
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

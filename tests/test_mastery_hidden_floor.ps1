@@ -101,7 +101,27 @@ foreach ($needle in @(
     'FindFlamePipe',
     'FindBrazier',
     'FindMineCartSwitch',
-    'FindColumn'
+    'FindColumn',
+    'ApplyKickableRequest',
+    'WakeKickableBeforeRequestPrefix',
+    'KickableObject',
+    'ApplyTorchRequest',
+    'WakeTorchBeforeRequestPrefix',
+    'TorchController',
+    'BeamCollision',
+    'TorchBeamCollisionPrefix',
+    'MirrorController',
+    'MirrorStartOncePrefix',
+    'HandleRigidbodyCollisionWithMirror',
+    'MirrorProjectileCollisionPrefix',
+    'MirrorShatterBreakPostfix',
+    'WakeMirrorBeforeShatterReplayPrefix',
+    'FindMineCartHandle',
+    'FindSleepingMineCartHandlePostfix',
+    'MineCartController',
+    'AcceptNpcGunslingTarget',
+    'AcceptSleepingNpcGunslingTargetPostfix',
+    'NPC_GunslingKing'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"

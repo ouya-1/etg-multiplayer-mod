@@ -271,5 +271,35 @@ namespace EtgMultiplayer
         {
             return isHost && sessionActive && newlyUnlockedIndex >= 1 && newlyUnlockedIndex <= 5;
         }
+
+        public static bool ShouldRedirectTorchBeamCollision(bool sessionActive, bool hasProjectile)
+        {
+            return sessionActive && hasProjectile;
+        }
+
+        public static bool ShouldSuppressRemoteMirrorCollision(bool sessionActive, bool isRemoteProjectile)
+        {
+            return sessionActive && isRemoteProjectile;
+        }
+
+        public static bool ShouldSkipMirrorStart(bool hasChestSprite)
+        {
+            return hasChestSprite;
+        }
+
+        public static bool IsNearExpectedMirrorChestPosition(float mirrorX, float mirrorY, float requestX, float requestY)
+        {
+            float dx = requestX - mirrorX;
+            float dy = requestY - (mirrorY - 2f);
+            return dx * dx + dy * dy <= 16f;
+        }
+
+        public static bool ShouldRetrySleepingGunslingTarget(
+            bool sessionActive,
+            bool hasTargetKey,
+            bool challengeModeIsNone)
+        {
+            return sessionActive && hasTargetKey && challengeModeIsNone;
+        }
     }
 }
