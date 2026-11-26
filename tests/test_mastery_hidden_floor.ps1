@@ -72,7 +72,19 @@ foreach ($needle in @(
     'COMPLETE_GAME_WITH_ENCHANTED_GUN',
     'COMPLETE_GAME_WITH_CHALLENGE_MODE',
     'ResourcefulRatMinesHiddenTrapdoor',
-    'MajorBreakable'
+    'MajorBreakable',
+    'GetHashByComputerID',
+    'SharedRatSolutionHashPrefix',
+    'TeleporterController',
+    'TeleporterTeammateActivatePostfix',
+    'DemonFaceController',
+    'HandleBeam',
+    'DemonFaceWaterBeamPrefix',
+    'ApplyDemonFaceWaterRequest',
+    'ScanShrinesForId',
+    'FindChestCarrySource',
+    'FindTruthChest',
+    'Black Market'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"
