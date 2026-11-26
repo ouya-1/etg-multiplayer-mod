@@ -1,8 +1,8 @@
 # 黑洞后处理与玩法边界
 
-2026-11-26，第十七轮基线`175326b6`，关联重开#47及父#373。PR1688后处理已合；当前继续补基础物理和实际可达的行星吞噬爆发。开发/离线验证中，不实机、不改原判据、不重跑r5三轴。当前进度：#47已勾0/8（本轮+0），#373已勾0/22（本轮+0）。未用WINDOW，N/T不适用。
+2026-11-26，第十七轮基线`175326b6`，PR1695已合`66b411fb`，补基础物理和实际可达的行星吞噬爆发，保PR1688后处理。独立439/0、九有效负控、主机伤害33/0、组合637源0错48警；源码已合入、实机未验，不改原判据、不重跑r5三轴。#47原0/8（本轮+0）行政关，父#373仍0/22（本轮+0）开放。未用WINDOW，N/T不适用。
 
-## 第十七轮玩法候选
+## 第十七轮已合源码
 
 compat374，0x2E扩68B：视觉参数保留，新增真实specRigidbody.UnitCenter、radius/m_radiusSquared、两种gravity、damageRadius/DPS、源LateUpdate入口是否实际执行Core分支及destroysBullets/OuterLimits。物理中心不从精灵位置推导；实际m_radiusSquared不由radius重算，保留原Hell修改顺序。
 
@@ -36,16 +36,16 @@ compat374，0x2E扩68B：视觉参数保留，新增真实specRigidbody.UnitCent
 
 真实相机、后处理像素、网络延迟/同Tick帧差与协同门户未验；时间敏感条款没有改成窗口配对。
 
-## 第十六轮发现（本轮候选修复中）
+## 第十六轮发现（本轮源码已修，实机未验）
 
 - 客机enemy replica的AIActor被禁用：Mod创建副本的行为停机路径；BlackHoleDoer.AdjustRigidbodyVelocity遇!actor.enabled返回，持续伤害/拉扯不会触发。该伤害用String.Empty，通用BeforeEnemyDamage也不会按玩家来源上行。普通Projectile接触伤害仍有primaryplayer来源，不能扩大为所有枪伤失效。
 - 客机吞敌弹直接DieInAir，不经Vitals玩家接触集合，现役OnProjectileDestroyed只有接触集合命中才发上行；主机原弹及其他客机仍在。局部速度/collidesWithPlayer修改被主机后续快照覆盖。主机自产黑洞正常被ReadHostProjectile与主机终点通道传播，不能混同。
 - item155不属于现役ActiveProfileSummon的AIActor实体形态，不能据通用召唤profile推定主机重建。
 
-Kant在第十六轮用源码和已安装Assembly-CSharp只读IL独立确认；当时仅修后处理。本轮继续对应玩法候选及离线验证，不将源码发现登记为新实机FAIL，也不以展示恢复代替玩法修复。
+Kant在第十六轮用源码和已安装Assembly-CSharp只读IL独立确认；当时仅修后处理。本轮对应玩法已交付源码和离线验证，不将源码发现登记为新实机FAIL，也不以展示恢复代替玩法修复。
 
 ## 旧证据保留
 
-#47评论5745在源78405f7a接受条件1/2/6/8，3/5缺证；r5只有角色A发射、A核玩法、B核复制ID。本次客机发起缺口不改旧接受/失败。PR1688已合`503b87b3`，当时0/8行政关闭且注明“源码已合入、实机未验”；本轮已重开原票，父#373仍开。
+#47评论5745在源78405f7a接受条件1/2/6/8，3/5缺证；r5只有角色A发射、A核玩法、B核复制ID。本次客机发起缺口不改旧接受/失败。PR1688已合`503b87b3`；本轮重开原票并交付PR1695后再次按“源码已合入、实机未验”行政关闭，原0/8保，父#373仍开。
 
 离线结果、负控、构建与清理见[本轮验证](evidence-project-review-20261125/verification.md)。

@@ -1,6 +1,6 @@
 # 联机项目审查验证
 
-2026-11-26，第十七轮，基线`175326b6`，#47/#373黑洞产品`94eb4137`、夹具`8644e22e`，PR1695；compat374/plugin0.374.0、wire255。独立夹具和合并并行main后的组合构建均通过；整体Goal未完成。PowerShell7/NoProfile，无游戏/Unity/Wwise/Steam执行、部署或发行；未用WINDOW，N/T不适用。
+2026-11-26，第十七轮，基线`175326b6`，黑洞产品`94eb4137`、夹具`8644e22e`，PR1695已合`66b411fb`；compat374/plugin0.374.0、wire255。独立夹具和合并并行main后的组合构建均通过，本轮离线交付完成；整体Goal未完成。PowerShell7/NoProfile，无游戏/Unity/Wwise/Steam执行、部署或发行；未用WINDOW，N/T不适用。
 
 主线产品、Aristotle隔离工作树夹具、Galileo独立静核、Gibbs独立命令执行。前十六轮原结果在[175326b6验证](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/175326b6d40d255ad5cea6e037b2db7a182a98ab/docs/current/evidence-project-review-20261125/verification.md)，保旧失败/r5接受及PR1688后处理237/0，不改写。
 
@@ -75,4 +75,6 @@
 
 #47/#373分别0/8（本轮+0）、0/22（本轮+0），原r5接受和3/5缺证保。PR1695合入前发现并行PR1690/1692/1694已进main`8ea96d5f`，已读三票正文/全评论、正常merge为0978c2aa，仅状态文档冲突保两边结果，四个非黑洞源/测试文件原样并入，组合编译通过。不reset/rebase、不覆盖并行工作。
 
-本轮编译scratch由现役runner删除；集成工作树待结束后清理。作者测试工作树`etgm-r17-blackhole-authority-tests-worktree`内`tests/__pycache__/BlackHoleResources.cpython-313.pyc`由作者语法检查生成，删除遭自动审批拒绝，未给更具体原因；保留该缓存与包含它的工作树，不跨方式或递归整树重试。该新增清理BLOCKED不改变行为结果。前十四轮16文件、前十三轮七根、前十二轮14文件、前十一轮八DLL及更早拒绝不重试。unitypy_site13当前依赖保，不触local、正式插件、资源、存档配置或.codegraph。
+PR1695实际合入66b411fb，#47正文/≤300字结论已更新，按“源码已合入、实机未验”行政关闭，不补勾；父#373正文/结论已更新且继续开放。逐待推提交安全检查，正常推送/合并，主仓合法快进并核HEAD=origin/main；历史未跟踪工具不动。
+
+本轮编译/CLR scratch由现役runner删除，三工作者已关闭；集成工作树clean，核绝对TEMP路径/祖先后代无reparse/归属/无消费者后移除。作者测试工作树`etgm-r17-blackhole-authority-tests-worktree`内`tests/__pycache__/BlackHoleResources.cpython-313.pyc`由作者语法检查生成，删除遭自动审批拒绝，未给更具体原因；保留该缓存与包含它的工作树，不跨方式或递归整树重试。该新增清理BLOCKED不改变行为结果。前十四轮16文件、前十三轮七根、前十二轮14文件、前十一轮八DLL及更早拒绝不重试。unitypy_site13当前依赖保，不触local、正式插件、资源、存档配置或.codegraph。

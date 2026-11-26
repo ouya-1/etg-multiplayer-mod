@@ -6,7 +6,7 @@
 
 基线`175326b6`，已fetch核HEAD=origin/main；26开放Issue正文/1012条去重完整评论、3里程碑、0开放PR、最新8提交已取。#47按#373说明重开，原0/8与r5已接受条件1/2/6/8、3/5缺证及旧失败保。主仓历史未跟踪`tools/_review_ildump.ps1`未动；父AGENTS不存在，PowerShell7禁profile，CodeGraph先导航、源/只读IL实核，不改索引。
 
-候选产品`94eb4137`、夹具整合`8644e22e`，compat374/plugin0.374.0、wire255。主线产品/核心场景、Aristotle夹具与行星场景、Galileo独立静核、Gibbs命令执行分开。当前不实机/部署/发行，未用WINDOW，N/T不适用；[专题](black-hole-presentation-20261126.md)记录字段、原生语义与边界。
+产品`94eb4137`、夹具整合`8644e22e`，实际PR1695已合`66b411fb`，compat374/plugin0.374.0、wire255。主线产品/核心场景、Aristotle夹具与行星场景、Galileo独立静核、Gibbs命令执行分开。源码已合入、实机未验，无部署/发行，未用WINDOW，N/T不适用；[专题](black-hole-presentation-20261126.md)记录字段、原生语义与边界。
 
 ## 修复方向与实际发现
 
@@ -15,7 +15,7 @@
 - 源LateUpdate后phase/timer不能准确代表本次Core是否遍历：初始化帧未执行、末帧可能扣到非正。候选在入口采集真实分支条件；并不声称网络严格同Tick验收。
 - 已核原生玩家shot速度变化进入完整快照；已核枪169实际spawn忽略池。所有新方法仍需可执行夹具和独立审查，编译只算构建资格。
 
-最终产品637源/63PNG/18引用0错48警、Hello374为30/0、主机伤害即时/排队33/0、独立黑洞439/0与九有效负控。实际[PR1695](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1695)合入前正常merge并行main环境修复8ea96d5f，仅状态文档冲突保两边结果，组合0978c2aa构建同样0错48警。输出见[验证](evidence-project-review-20261125/verification.md)。未新增原生勾选，#47为0/8（本轮+0），#373仍0/22（本轮+0）。
+最终产品637源/63PNG/18引用0错48警、Hello374为30/0、主机伤害即时/排队33/0、独立黑洞439/0与九有效负控。[PR1695](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1695)合入前正常merge并行main环境修复8ea96d5f，仅状态文档冲突保两边结果，组合0978c2aa构建同样0错48警。输出见[验证](evidence-project-review-20261125/verification.md)。票面/短结论已更新，#47原0/8（本轮+0）行政关闭，父#373仍0/22（本轮+0）开放。
 
 ## 全项目仍需继续
 
@@ -36,4 +36,4 @@
 
 前十六轮固定在[175326b6台账](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/175326b6d40d255ad5cea6e037b2db7a182a98ab/docs/current/project-review-20261125.md)及[验证](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/175326b6d40d255ad5cea6e037b2db7a182a98ab/docs/current/evidence-project-review-20261125/verification.md)，含PR1688与更早结果，不复制旧计划。
 
-新CLR/构建输出走现役runner，保轻量结果；集成工作树结束后检查清理。作者测试工作树内BlackHoleResources.pyc删除遭自动审批拒绝，故整棵测试工作树保留，不递归整树绕过拒绝；详见验证记录。前十四轮16文件、前十三轮七根、前十二轮14桌技文件、前十一轮八DLL与更早拒绝不重试。unitypy_site13当前依赖保；不触local、正式插件、资源、存档配置或.codegraph。
+新CLR/构建输出经现役runner清理，保轻量结果；三工作者已关闭，集成工作树clean、核绝对TEMP/祖先后代无reparse/归属/无消费者后移除。作者测试工作树内BlackHoleResources.pyc删除遭自动审批拒绝，故整棵测试工作树保留，不递归整树绕过拒绝。前十四轮16文件、前十三轮七根、前十二轮14桌技文件、前十一轮八DLL与更早拒绝不重试。unitypy_site13依赖保；不触local、正式插件、资源、存档配置或.codegraph。逐待推提交安全检查、正常push/PR合并并核主仓HEAD=origin/main。
