@@ -143,7 +143,7 @@ try {
             'NoSticky' { 'wrapper = null;' }
             'OnePose' { 'new InstantSingleVisualWire.Pose[Math.Min(1, capture.Spawned.Count)]' }
             'WrongGun' { 'GameObject prefab = gun.DefaultProjectile.GetComponent<InstantDamageOneEnemyProjectile>().DamagedEnemyVFX;' }
-            'TrustPossibleGun' { 'gunId = __instance.PossibleSourceGun.PickupObjectId;' }
+            'TrustPossibleGun' { 'gunId = __instance.PossibleSourceGun != null ? __instance.PossibleSourceGun.PickupObjectId : gun.PickupObjectId;' }
             'NoDedup' { '&& false) return false;' }
             'WrongBinding' { 'WrapPoseForOrigin(packet, (ushort)hostFloorCounter, 0)' }
             'NoAddressCheck' { '|| false' }
