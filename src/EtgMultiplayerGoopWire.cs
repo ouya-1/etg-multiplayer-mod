@@ -303,7 +303,7 @@ namespace EtgMultiplayer
             WriteUInt32(target, offset + 15, cell.frameGooped);
             WriteUInt16(target, offset + 19, cell.selfIgnitionTimer);
             WriteSingle(target, offset + 21, cell.totalOnFireTime);
-            target[offset + 25] = (byte)((cell.hasBeenFrozen ? 1 : 0) | (cell.hasPlayedFireOutro ? 2 : 0));
+            target[offset + 25] = (byte)(cell.hasPlayedFireOutro ? 1 : 0);
         }
 
         public static GoopCellRecord DecodeCell(byte[] source, int offset)
@@ -320,8 +320,7 @@ namespace EtgMultiplayer
             cell.frameGooped = ReadUInt32(source, offset + 15);
             cell.selfIgnitionTimer = ReadUInt16(source, offset + 19);
             cell.totalOnFireTime = ReadSingle(source, offset + 21);
-            cell.hasBeenFrozen = (source[offset + 25] & 1) != 0;
-            cell.hasPlayedFireOutro = (source[offset + 25] & 2) != 0;
+            cell.hasPlayedFireOutro = source[offset + 25] != 0;
             return cell;
         }
 
@@ -363,7 +362,7 @@ namespace EtgMultiplayer
                 }
                 GoopCellRecord cell = DecodeCell(source, at + 1);
                 if (cell.stateFlags != (byte)(cell.stateFlags & GoopCellFlags.Known)
-                    || source[at + 26] > 3 || cell.totalOnFireTime < 0f)
+                    || source[at + 26] > 1 || cell.totalOnFireTime < 0f)
                 {
                     error = GoopWireError.BadCellState;
                     return false;
@@ -1030,7 +1029,6 @@ namespace EtgMultiplayer
         public ushort freezeTimer;
         public ushort selfIgnitionTimer;
         public float totalOnFireTime;
-        public bool hasBeenFrozen;
         public bool hasPlayedFireOutro;
         public int sourceId;
         public uint frameGooped;

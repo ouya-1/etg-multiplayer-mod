@@ -347,7 +347,6 @@ namespace EtgMultiplayer
             wire.freezeTimer = QuantizeSeconds(cell.remainingFreezeTimer);
             wire.selfIgnitionTimer = QuantizeSeconds(cell.remainingTimeTilSelfIgnition);
             wire.totalOnFireTime = cell.totalOnFireTime;
-            wire.hasBeenFrozen = cell.hasBeenFrozen != 0;
             wire.hasPlayedFireOutro = cell.hasPlayedFireOutro;
             wire.sourceId = cell.sourceId;
             wire.frameGooped = cell.frameGooped;
@@ -376,7 +375,6 @@ namespace EtgMultiplayer
             wire.freezeTimer = QuantizeSeconds(cell.remainingFreezeTimer);
             wire.selfIgnitionTimer = QuantizeSeconds(cell.remainingTimeTilSelfIgnition);
             wire.totalOnFireTime = cell.totalOnFireTime;
-            wire.hasBeenFrozen = cell.hasBeenFrozen != 0;
             wire.hasPlayedFireOutro = cell.hasPlayedFireOutro;
             wire.sourceId = cell.sourceId;
             wire.frameGooped = cell.frameGooped;
