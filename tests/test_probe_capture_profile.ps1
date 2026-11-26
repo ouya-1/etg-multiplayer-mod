@@ -6,8 +6,6 @@ $root = Split-Path -Parent $PSScriptRoot
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss-fff"
 $run = Join-Path $root ("build/probe-capture-profile-" + $stamp)
 $null = New-Item -ItemType Directory -Path $run
-$inputs = Join-Path $run "inputs"
-$null = New-Item -ItemType Directory -Path $inputs
 $runnerPath = Join-Path $PSScriptRoot "run_real_play_probe.ps1"
 $probePath = Join-Path $PSScriptRoot "RealPlayProbe.cs"
 $summarizePath = Join-Path $PSScriptRoot "summarize_capture_profiles.ps1"
@@ -15,11 +13,6 @@ $csc = Join-Path $env:WINDIR "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 foreach ($path in @($runnerPath, $probePath, $csc)) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw ("Required offline input is missing: " + $path) }
 }
-foreach ($path in @($runnerPath, $probePath, $PSCommandPath)) { Copy-Item -LiteralPath $path -Destination $inputs }
-if (Test-Path -LiteralPath $summarizePath) { Copy-Item -LiteralPath $summarizePath -Destination $inputs }
-$hashes = [ordered]@{}
-foreach ($file in Get-ChildItem -LiteralPath $inputs -File) { $hashes[$file.Name] = (Get-FileHash -LiteralPath $file.FullName).Hash }
-$hashes | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $run "inputs.json") -Encoding utf8NoBOM
 $runnerText = [IO.File]::ReadAllText($runnerPath)
 $probeText = [IO.File]::ReadAllText($probePath)
 $summarizeText = if (Test-Path -LiteralPath $summarizePath) { [IO.File]::ReadAllText($summarizePath) } else { "" }
@@ -316,6 +309,10 @@ function New-CaptureRole([string]$roleDir, [string]$role, [string]$profile, [int
     }
     [IO.File]::WriteAllText((Join-Path $roleDir "frame-times.tsv"), ($lines -join [Environment]::NewLine) + [Environment]::NewLine)
     Write-Json (Join-Path $roleDir "frame-times-status.json") ([ordered]@{ enabled=$true; projectileCase=$true; rows=$rows; writtenAtSeconds=61; closeReason="probe-close"; captureProfile=$profile })
+    if ($profile -eq 'Motion') {
+        $trace = @("phase`tchannel`trole`tframe`ttick") + @(for ($i=0; $i -lt $motionRows; $i++) { "late`tteammate`t$role`t$i`t$i" })
+        [IO.File]::WriteAllLines((Join-Path $roleDir 'projectile-motion.tsv'), [string[]]$trace)
+    }
     Write-Json (Join-Path $roleDir "projectile-motion-status.json") ([ordered]@{ rows=$motionRows; omittedStates=0; maximumRows=200000; stop="probe-finished"; failed=$false; exportRows=$motionRows; exportComplete=$exportComplete })
 }
 function New-CaptureRun([string]$runDir, [string]$profile, [int]$rows, [int]$heavyInstalled, [string]$audit, [int]$motionRows, [bool]$exportComplete, [string]$status) {
@@ -343,7 +340,7 @@ function Get-Fact($object, [string]$path) {
 function Test-Summarize([string]$scriptPath) {
     $problems = [System.Collections.Generic.List[string]]::new()
     if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) { $problems.Add("D0-summarizer missing"); return $problems }
-    $base = Join-Path $run ("fixtures-" + [IO.Path]::GetFileNameWithoutExtension([IO.Path]::GetTempFileName()))
+    $base = Join-Path $run ("fixtures-" + [guid]::NewGuid().ToString('N'))
     $null = New-Item -ItemType Directory -Force -Path $base
     $perfOk = Join-Path $base "perf-ok"; $motionOk = Join-Path $base "motion-ok"
     New-CaptureRun $perfOk "Performance" 6 0 "audited" 0 $false "PASS"
@@ -408,6 +405,41 @@ function Test-Summarize([string]$scriptPath) {
     $emptyVerdict = Get-Fact $emptyJson "motion.verdict"
     if ($empty.exit -eq 0 -or -not (@("INVALID", "UNCOVERED") -contains $emptyVerdict)) { $problems.Add("D6-motion-empty-not-invalid exit=" + $empty.exit + " verdict=" + $emptyVerdict) }
     if ($null -eq $emptyJson -or -not ([IO.File]::ReadAllText($empty.jsonPath)).Contains("CAPTURE_PROFILE_MOTION_EMPTY")) { $problems.Add("D6-motion-empty-failure-name missing") }
+    Push-Location -LiteralPath $base
+    try {
+        $rel = Invoke-Summarizer $scriptPath 'perf-ok' 'motion-ok' 'out-relative'
+        if ($rel.exit -ne 0 -or !(Test-Path -LiteralPath $rel.mdPath)) { $problems.Add('D1-relative-inputs-and-output') }
+    } finally { Pop-Location }
+    if ((Get-Fact $json 'conclusions.observerOverhead') -ne 'UNMEASURED_OFFLINE') { $problems.Add('D1-whole-run-p95-is-not-observer-cost') }
+    # Incomplete end B must not borrow end A's valid rows or profile. Change only synthetic inputs.
+    foreach ($case in @('perf-open','perf-role','motion-profile','motion-missing','motion-empty','motion-failed','motion-short','trace-missing','trace-short','trace-other-role')) {
+        $bad = Join-Path $base $case
+        $isPerf = $case.StartsWith('perf-')
+        New-CaptureRun $bad $(if ($isPerf) {'Performance'} else {'Motion'}) 6 $(if ($isPerf) {0} else {1}) 'audited' 12 $true 'PASS'
+        $profilePath = Join-Path $bad 'B/capture-profile.json'; $statePath = Join-Path $bad 'B/projectile-motion-status.json'
+        $p = [IO.File]::ReadAllText($profilePath) | ConvertFrom-Json; $s = [IO.File]::ReadAllText($statePath) | ConvertFrom-Json
+        switch ($case) {
+            'perf-open' { $p.phase='start' }
+            'perf-role' { $p.role='A' }
+            'motion-profile' { $p.profile='Full' }
+            'motion-missing' { [IO.File]::Move($statePath, "$statePath.withheld") }
+            'motion-empty' { $s.rows=$s.exportRows=0 }
+            'motion-failed' { $s.failed=$true }
+            'motion-short' { $s.exportRows=1 }
+            'trace-other-role' { Copy-Item -LiteralPath (Join-Path $bad 'A/projectile-motion.tsv') -Destination (Join-Path $bad 'B/projectile-motion.tsv') }
+            'trace-missing' { $tsv=Join-Path $bad 'B/projectile-motion.tsv'; [IO.File]::Move($tsv, "$tsv.withheld") }
+            'trace-short' { [IO.File]::WriteAllLines((Join-Path $bad 'B/projectile-motion.tsv'), [string[]]@("phase`tchannel`trole`tframe`ttick", "late`tteammate`tB`t0`t0")) }
+        }
+        Write-Json $profilePath $p
+        if ($case -ne 'motion-missing') { Write-Json $statePath $s }
+        $res = Invoke-Summarizer $scriptPath $(if ($isPerf) {$bad} else {$perfOk}) $(if ($isPerf) {$motionOk} else {$bad}) (Join-Path $base "out-$case")
+        $report = [IO.File]::ReadAllText($res.jsonPath) | ConvertFrom-Json
+        $section = if ($isPerf) { $report.performance } else { $report.motion }
+        $other = if ($isPerf) { $report.motion } else { $report.performance }
+        if ($other.verdict -ne 'PASS' -or $other.reasons.Count -ne 0) { $problems.Add("D7-unaffected-profile-$case") }
+        if ($res.exit -eq 0 -or $section.verdict -ne 'INVALID' -or $report.conclusions.collectionIsolation -eq 'ISOLATED' -or
+            !($section.reasons -match 'role=B') -or ![IO.File]::ReadAllText($res.mdPath).Contains('role=B')) { $problems.Add("D7-missed-$case") }
+    }
     return $problems
 }
 
@@ -447,7 +479,7 @@ if ($script:failures.Count -eq 0) {
             return @(Test-PlanLogic ($probeText.Replace($before, $after)))
         } else {
             if (-not $summarizeText.Contains($before)) { return @("MUTANT-ANCHOR-MISSING") }
-            $mutantPath = Join-Path $run ("summarize-mutant-" + [IO.Path]::GetFileNameWithoutExtension([IO.Path]::GetTempFileName()) + ".ps1")
+            $mutantPath = Join-Path $run ("summarize-mutant-" + [guid]::NewGuid().ToString('N') + ".ps1")
             [IO.File]::WriteAllText($mutantPath, $summarizeText.Replace($before, $after))
             try { return @(Test-Summarize $mutantPath) } finally { Remove-Item -LiteralPath $mutantPath -ErrorAction SilentlyContinue }
         }
@@ -489,7 +521,7 @@ if ($script:failures.Count -eq 0) {
 
 $summary = [ordered]@{ schema=1; checks=$script:checks; failures=$script:failures; mutantsExpected=$mutantsExpected;
     mutantsCaught=$(if ($mutantsRan) { $mutantsCaught } else { $null }); mutantsRan=$mutantsRan;
-    inputs=$hashes; runnerPath=$runnerPath; probePath=$probePath; summarizePath=$summarizePath }
+    runnerPath=$runnerPath; probePath=$probePath; summarizePath=$summarizePath }
 $summary | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $run "result.json") -Encoding utf8NoBOM
 if ($script:failures.Count -gt 0) {
     Write-Output ("capture-profile offline gate FAILED checks=" + $script:checks + " failures=" + $script:failures.Count)
