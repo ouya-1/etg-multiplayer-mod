@@ -233,6 +233,10 @@
 
 另核两处没有作为缺陷交付：现役测试 runner 生成独占配置、未写 `RemotePlayerPlayout`，产品默认 true，不能据探针末尾 `SetUiNetPlayout(true)` 宣称它改写了用户已有正式配置；#788 已退役旧前厅 UI 构建器，前厅输入与部分字段仍有兼容入口和夹具引用，不按字符串命中批量删除。
 
+### #1856：图鉴共享提示按真正绘字宽度测高
+
+[图鉴专题](drop-info-details-20261114.md)记录了同一布局夹具父版 6 败、修后 0 败的尺寸对照：共享文字和测高采用相同内缩，长卡不再挤占屏底留白。人工字体和真实代码表达式分别验证，未声称 Unity 像素或实际联机共享通过；#375 父票不变。游戏引用编译与布局夹具均由入口清理编译 scratch；相邻详情的临时切片/程序未确认个人所有权，未删、未入库。
+
 ## 全项目仍需继续
 
 `ed0d22f6` 有 7,773 个 tracked 路径（tests 3,329；其余目录数量同下列 `b25b3e12` 基线）。本轮完整阅读两份运动分析器 `tests/analyze_motion_backsteps.py`、`tests/analyze_projectile_motion.ps1`、记录器 `tests/RealPlayProjectileMotion.cs`、轻重档汇总及其离线门；前者测远端身体而非玩家弹。另读完整的 `src/EtgMultiplayerWolfHits.cs` 与 `src/EtgMultiplayerPlayerOrbitalDamage.cs`：Wolf 仅效果的真实包有 action，排队端不因直伤为 0 调用伤害；蓝色轨道石的真实回调转发原生 `DamageToEnemiesOnShot`，原版默认 10，不能仅凭零值分支就推断常规游戏出错。这是源路径核验，不算实机或全域覆盖。

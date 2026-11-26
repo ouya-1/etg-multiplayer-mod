@@ -220,21 +220,22 @@ namespace EtgMultiplayer
             // 缓存一份会在状态变化后继续显示旧的“F 共享”。
             string shareHint = dropInfoRow.pickup != null
                 ? DropInfoShareHintText(dropInfoRow.pickup) : "";
-            float shareBoxHeight = shareHint.Length > 0
-                ? DropInfoTextHeight(dropInfoShareStyle, shareHint, width - pad * 2f) + pad * 1.4f
-                : 0f;
             if (available < 150f * scale)
             {
                 showCycleHint = false;
                 shareHint = "";
-                shareBoxHeight = 0f;
             }
+            float shareTextWidth = width - pad * 2f - 4f * unit;
+            float shareGap = shareHint.Length > 0 ? DropInfoPanelGap * scale : 0f;
+            float shareBoxHeight = shareHint.Length > 0
+                ? DropInfoTextHeight(dropInfoShareStyle, shareHint, shareTextWidth) + pad * 1.4f
+                : 0f;
 
             float bodyTopGap = 8f * scale;
             float cycleFooterHeight = showCycleHint ? hintHeight + 10f * scale : 0f;
             float baseChrome = headerBandHeight + unit + bodyTopGap
                 + (showCycleHint ? cycleFooterHeight : pad);
-            float maxPanelHeight = Mathf.Min(available - shareBoxHeight, DropInfoPanelMaxHeight * scale);
+            float maxPanelHeight = Mathf.Min(available - shareGap - shareBoxHeight, DropInfoPanelMaxHeight * scale);
             float fullWidth = Mathf.Max(40f, width - pad * 2f);
             DropInfoLayoutDetails(fullWidth, scale);
 
@@ -336,7 +337,7 @@ namespace EtgMultiplayer
             // 实时 F 共享浮框
             if (shareHint.Length > 0)
             {
-                Rect shareBox = new Rect(panel.x, panel.yMax + DropInfoPanelGap * scale,
+                Rect shareBox = new Rect(panel.x, panel.yMax + shareGap,
                     panel.width, shareBoxHeight);
                 UiTheme.Panel(shareBox, UiTheme.WithAlpha(UiTheme.SurfaceRaised, 0.96f),
                     UiTheme.BrassBright, scale);
@@ -344,7 +345,7 @@ namespace EtgMultiplayer
                     2f * unit, shareBox.height - 8f * unit), UiTheme.BrassBright);
                 UiSkin.ShadowLabel(new Rect(shareBox.x + pad + 4f * unit,
                     shareBox.y + pad * 0.7f,
-                    shareBox.width - pad * 2f - 4f * unit,
+                    shareTextWidth,
                     shareBox.height - pad * 1.4f), shareHint, dropInfoShareStyle);
             }
 

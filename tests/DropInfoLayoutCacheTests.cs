@@ -57,7 +57,9 @@ namespace EtgMultiplayer
         int DropInfoGunStatsSignature(Gun g) { return 0; } string ShareKeyName() { return "F"; } string DropInfoTextSynergyActive() { return ""; }
         DropInfoRow BuildDropInfoRow(PickupHighlightCandidate c,float w,float s) { return new DropInfoRow { description=c.pickup.entry, itemNote=configNote }; }
         DropInfoVisualModel BuildDropInfoVisual(DropInfoRow r) { return new DropInfoVisualModel { fullEntryText=r.description, itemNote=r.itemNote }; }
-        void ClearDropInfoIcon() { } void RecordDropInfoRect(int x,int y,int w,int h,float s) { } void EmitDropInfoLine() { }
+        Rect drawnPanel, drawnShare, drawnLabel;
+        void ClearDropInfoIcon() { } void RecordDropInfoRect(int x,int y,int w,int h,float s) { drawnPanel = new Rect(x,y,w,h); } void EmitDropInfoLine() { }
+        void RecordShareLabel(Rect rect, string text, GUIStyle style) { drawnLabel=rect; }
         void LogBoth(string message) { Console.WriteLine(message); }
         void DrawDropInfoScrollbarVisual(Rect r,float y,float h,float total,float scale) { }
 
@@ -106,6 +108,27 @@ namespace EtgMultiplayer
             Check(cold>0 && warm==0 && reused, label+" steady-state layouts rebuilt");
             Console.WriteLine("{0}: full={1}/{2} draw={3}/{4} coldMeasures={5} warmMeasures(3 draws)={6} reused={7}", label,full,fullHeight,narrow,narrowHeight,cold,warm,reused);
         }
+        void ShareGeometry() {
+            candidate.pickup=new PickupObject { PickupObjectId=4,entry=new string('s',1200) };
+            configNote="";
+            foreach(float scale in new[] {1f,2f}) {
+                float width=400*scale, limit=300*scale;
+                foreach(string hint in new[] {"F", new string('w',38)}) {
+                    PanelFrame(width,scale,hint);
+                    Check(drawnLabel.width==376*scale, "share text inset at scale " + scale);
+                    float needed=dropInfoShareStyle.CalcHeight(new GUIContent(hint),drawnLabel.width);
+                    Check(drawnLabel.height>=needed, "share measured for drawn width: chars="+hint.Length+" scale="+scale);
+                    Check(drawnShare.y==drawnPanel.yMax+8*scale && drawnShare.yMax==limit,
+                        "long card reserves gap and bottom padding: chars="+hint.Length+" scale="+scale);
+                    Console.WriteLine("share chars={0} scale={1} label={2}x{3} needed={4} bottom={5} limit={6}",
+                        hint.Length,scale,drawnLabel.width,drawnLabel.height,needed,drawnShare.yMax,limit);
+                }
+                PanelFrame(width,scale);
+                Check(drawnShare.width==0 && drawnPanel.height==limit,"no share uses full budget");
+                PanelFrame(width,scale,"F",145);
+                Check(drawnShare.width==0 && drawnPanel.height==145*scale,"low-height hint hidden without gap");
+            }
+        }
         public static int Main() {
             var t = new CacheTest();
             t.candidate.pickup=new PickupObject { PickupObjectId=1,entry="short" };
@@ -120,6 +143,7 @@ namespace EtgMultiplayer
             t.Card("scale",365,1.25f,340,1107,322.5f,1187);
             t.configNote=new String('n',106); t.DropInfoTextGeneration++;
             t.Card("config note",365,1.25f,340,1208,322.5f,1308);
+            t.ShareGeometry();
             Console.WriteLine("DROP_INFO_LAYOUT_CACHE failures=" + t.failures);
             return t.failures==0?0:1;
         }
