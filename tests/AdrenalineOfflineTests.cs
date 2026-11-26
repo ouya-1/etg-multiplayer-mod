@@ -184,7 +184,8 @@ namespace EtgMultiplayer
             public uint originBinding = ++nextOriginBinding;
             public Guid incarnationId;
             public int spiceStage;
-            public uint spiceSequence, superhotSequence;
+            public bool hasClover, hasChestFriendship, hasBankBag;
+            public uint spiceSequence, cloverSequence, superhotSequence;
             public int superhotFloor;
             public SuperhotSample superhot;
         }

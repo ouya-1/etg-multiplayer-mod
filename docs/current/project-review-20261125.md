@@ -289,6 +289,10 @@
 
 完整读 `src/EtgMultiplayerBossMusic.cs`、`EtgMultiplayerBossMusicWire.cs`、`EtgMultiplayerRoomMusic.cs`、`EtgMultiplayerBossDialogue.cs`；完整读 `tests/BossMusicLifecycleTests.cs`、`BossMusicWireTests.cs` 和三个 `test_boss_music_{lifecycle,wire,apply}.ps1`。原版完整对照 `decompiled/DungeonFloorMusicController.cs`，`GenericIntroDoer`、`HealthHaver`、启动/发包/清理链只按相关段读。实锤是无会话广播尝试在本地被拒，不是玩家 #924 的实际静音原因。来源、复现与未验边界见[Boss 音乐专题](boss-music-victory-review-20261126.md)。
 
+### #1882：恢复翻滚共享时钟的离线夹具
+
+完整对照 `src/EtgMultiplayerAdrenaline.cs`、`src/EtgMultiplayerAdrenalineWire.cs`、`decompiled/DodgeRollGameSpeedChallengeModifier.cs` 与 `tests/test_adrenaline_offline.ps1`。真实重连释放方法引用了夹具 `Peer` 未声明的装备字段，默认入口原先连行为检查都没开始；不是生产翻滚失效。范围与清理结论见[翻滚共享钟专题](issue458-adrenaline-semantics-20261105.md)。
+
 ## 全项目仍需继续
 
 `ed0d22f6` 有 7,773 个 tracked 路径（tests 3,329；其余目录数量同下列 `b25b3e12` 基线）。本轮完整阅读两份运动分析器 `tests/analyze_motion_backsteps.py`、`tests/analyze_projectile_motion.ps1`、记录器 `tests/RealPlayProjectileMotion.cs`、轻重档汇总及其离线门；前者测远端身体而非玩家弹。另读完整的 `src/EtgMultiplayerWolfHits.cs` 与 `src/EtgMultiplayerPlayerOrbitalDamage.cs`：Wolf 仅效果的真实包有 action，排队端不因直伤为 0 调用伤害；蓝色轨道石的真实回调转发原生 `DamageToEnemiesOnShot`，原版默认 10，不能仅凭零值分支就推断常规游戏出错。这是源路径核验，不算实机或全域覆盖。
