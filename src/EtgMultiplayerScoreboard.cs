@@ -1435,7 +1435,6 @@ namespace EtgMultiplayer
             new Dictionary<string, RoomLedgerEntry>(StringComparer.Ordinal);
         private readonly List<string> remoteRoomOrder = new List<string>();
         private long remoteRoomLedgerRevision = -1;
-        private int remoteBossesKilled;
 
         private bool TryRemoteRoomLedger(out Dictionary<string, RoomLedgerEntry> table,
             out List<string> order)
@@ -1454,12 +1453,10 @@ namespace EtgMultiplayer
             if (remoteRoomLedgerRevision == settlementRevision && remoteRoomLedger.Count > 0) return;
             remoteRoomLedger.Clear();
             remoteRoomOrder.Clear();
-            remoteBossesKilled = 0;
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 PlayerRunStats stats;
                 if (!settlementStats.TryGetValue(slot, out stats) || stats == null) continue;
-                if (stats.bosses > remoteBossesKilled) remoteBossesKilled = stats.bosses;
                 List<RoomLedgerShare> shares = stats.rooms;
                 if (shares == null) continue;
                 for (int i = 0; i < shares.Count; i++)
