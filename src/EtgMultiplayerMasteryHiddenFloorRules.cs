@@ -189,5 +189,117 @@ namespace EtgMultiplayer
         {
             return isClient && sessionActive && isDragunKillFlag && challengeModeActive && !alreadyCreditedOnFloor;
         }
+
+        public static bool ShouldUseSharedRatSolutionHash(
+            bool sessionActive,
+            bool hasWireSessionId)
+        {
+            return sessionActive && hasWireSessionId;
+        }
+
+        public static int ComputeSharedRatSolutionHash(byte[] wireSessionBytes)
+        {
+            if (wireSessionBytes == null || wireSessionBytes.Length == 0) return 0;
+            uint hash = 2166136261u;
+            for (int i = 0; i < wireSessionBytes.Length; i++)
+            {
+                hash ^= wireSessionBytes[i];
+                hash *= 16777619u;
+            }
+            return unchecked((int)hash);
+        }
+
+        public static bool ShouldActivateTeleporterForTeammate(
+            bool sessionActive,
+            bool alreadyActivated,
+            bool hasLivingTeammateInRoom,
+            bool roomSealed,
+            bool roomHasActiveEnemies,
+            bool roomVisible)
+        {
+            return sessionActive
+                && !alreadyActivated
+                && hasLivingTeammateInRoom
+                && !roomSealed
+                && !roomHasActiveEnemies
+                && roomVisible;
+        }
+
+        public static bool ShouldInterceptClientDemonFaceWaterBeam(
+            bool isClient,
+            bool sessionActive,
+            bool hasWaterDamageType)
+        {
+            return isClient && sessionActive && hasWaterDamageType;
+        }
+
+        public static bool ShouldAwardClientCompanionSunlightSpearFlag(
+            bool isClient,
+            bool sessionActive,
+            bool isDragunKillFlag,
+            bool hasActiveCompanion,
+            bool alreadyCreditedOnFloor)
+        {
+            return isClient && sessionActive && isDragunKillFlag && hasActiveCompanion && !alreadyCreditedOnFloor;
+        }
+
+        public static bool ShouldAwardClientDragunWithTurtleFlag(
+            bool isClient,
+            bool sessionActive,
+            bool isDragunKillFlag,
+            bool hasSuperSpaceTurtle,
+            bool alreadyCreditedOnFloor)
+        {
+            return isClient && sessionActive && isDragunKillFlag && hasSuperSpaceTurtle && !alreadyCreditedOnFloor;
+        }
+
+        public static bool IsSecretBulletManFlag(int flagValue)
+        {
+            return flagValue >= 5001 && flagValue <= 5005;
+        }
+
+        public static int SelectNewlyUnlockedSecretBulletManFlagIndex(int countBefore, int countAfter)
+        {
+            if (countAfter > countBefore && countAfter >= 1 && countAfter <= 5) return countAfter;
+            return 0;
+        }
+
+        public static bool ShouldPublishSparedSecretBulletMan(
+            bool isHost,
+            bool sessionActive,
+            int newlyUnlockedIndex)
+        {
+            return isHost && sessionActive && newlyUnlockedIndex >= 1 && newlyUnlockedIndex <= 5;
+        }
+
+        public static bool ShouldRedirectTorchBeamCollision(bool sessionActive, bool hasProjectile)
+        {
+            return sessionActive && hasProjectile;
+        }
+
+        public static bool ShouldSuppressRemoteMirrorCollision(bool sessionActive, bool isRemoteProjectile)
+        {
+            return sessionActive && isRemoteProjectile;
+        }
+
+        public static bool ShouldSkipMirrorStart(bool hasChestSprite)
+        {
+            return hasChestSprite;
+        }
+
+        public static bool IsNearExpectedMirrorChestPosition(float mirrorX, float mirrorY, float requestX, float requestY)
+        {
+            float dx = requestX - mirrorX;
+            float dy = requestY - (mirrorY - 2f);
+            return dx * dx + dy * dy <= 16f;
+        }
+
+        public static bool ShouldRetrySleepingGunslingTarget(
+            bool sessionActive,
+            bool hasTargetKey,
+            bool challengeModeIsNone)
+        {
+            return sessionActive && hasTargetKey && challengeModeIsNone;
+        }
     }
 }

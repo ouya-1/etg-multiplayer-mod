@@ -32,6 +32,16 @@ namespace EtgMultiplayer
             AccessTools.Method(typeof(SellCellController), "GetWidth");
         private static readonly MethodInfo MasterySellHeightMethod =
             AccessTools.Method(typeof(SellCellController), "GetHeight");
+        private static readonly FieldInfo MasteryTeleporterRoomField =
+            AccessTools.Field(typeof(TeleporterController), "m_room");
+        private static readonly FieldInfo MasteryTeleporterActivatedField =
+            AccessTools.Field(typeof(TeleporterController), "m_activated");
+        private static readonly MethodInfo MasteryTeleporterActivateMethod =
+            AccessTools.Method(typeof(TeleporterController), "Activate");
+        private static readonly MethodInfo MasteryMinimapUpdateTeleporterIconMethod =
+            AccessTools.Method(typeof(Minimap), "UpdateTeleporterIconForRoom", new Type[] { typeof(RoomHandler) });
+        private static readonly MethodInfo MasteryMirrorStartMethod =
+            AccessTools.Method(typeof(MirrorController), "Start");
 
         private sealed class BossFlawlessRoomState
         {
@@ -63,6 +73,7 @@ namespace EtgMultiplayer
         private ResourcefulRatMinesHiddenTrapdoor[] cachedRatTrapdoors = new ResourcefulRatMinesHiddenTrapdoor[0];
         private SimpleSecretRoomTrigger[] cachedSimpleSecretSwitches = new SimpleSecretRoomTrigger[0];
         private BabyDragunJailController[] cachedBabyDragunJails = new BabyDragunJailController[0];
+        private DemonFaceController[] cachedDemonFaces = new DemonFaceController[0];
         private int hiddenFloorCacheFloor = int.MinValue;
         private float nextHiddenFloorCacheAt;
         private bool masteryHiddenFloorTransitionTriggered;
@@ -141,6 +152,124 @@ namespace EtgMultiplayer
                 harmony.Patch(bossFlagProgress,
                     prefix: new HarmonyMethod(hooks, "ForgeClearBossFlagPrefix"),
                     postfix: new HarmonyMethod(hooks, "ForgeClearBossFlagPostfix"));
+            }
+            MethodInfo ratHash = AccessTools.Method(typeof(GameManager), "GetHashByComputerID");
+            if (ratHash != null)
+            {
+                harmony.Patch(ratHash, prefix: new HarmonyMethod(hooks, "SharedRatSolutionHashPrefix"));
+            }
+            MethodInfo teleporterUpdate = AccessTools.Method(typeof(TeleporterController), "Update");
+            if (teleporterUpdate != null)
+            {
+                harmony.Patch(teleporterUpdate, postfix: new HarmonyMethod(hooks, "TeleporterTeammateActivatePostfix"));
+            }
+            MethodInfo demonBeam = AccessTools.Method(typeof(DemonFaceController), "HandleBeam",
+                new Type[] { typeof(BasicBeamController) });
+            if (demonBeam != null)
+            {
+                harmony.Patch(demonBeam, prefix: new HarmonyMethod(hooks, "DemonFaceWaterBeamPrefix"));
+            }
+            MethodInfo demonWaterReq = AccessTools.Method(hooks, "ApplyDemonFaceWaterRequest");
+            if (demonWaterReq != null)
+            {
+                harmony.Patch(demonWaterReq, prefix: new HarmonyMethod(hooks, "WakeDemonFaceBeforeWaterRequestPrefix"));
+            }
+            MethodInfo scanShrines = AccessTools.Method(hooks, "ScanShrinesForId");
+            if (scanShrines != null)
+            {
+                harmony.Patch(scanShrines, postfix: new HarmonyMethod(hooks, "ScanSleepingShrinesForIdPostfix"));
+            }
+            MethodInfo chestCarryFind = AccessTools.Method(hooks, "FindChestCarrySource");
+            if (chestCarryFind != null)
+            {
+                harmony.Patch(chestCarryFind, postfix: new HarmonyMethod(hooks, "FindSleepingChestCarrySourcePostfix"));
+            }
+            MethodInfo truthChestFind = AccessTools.Method(hooks, "FindTruthChest");
+            if (truthChestFind != null)
+            {
+                harmony.Patch(truthChestFind, postfix: new HarmonyMethod(hooks, "FindSleepingTruthChestPostfix"));
+            }
+            for (int i = 0; i < SecretBulletManFlags.Length; i++)
+            {
+                sharedBossFlags.Add(SecretBulletManFlags[i]);
+            }
+            MethodInfo bulletManUpdate = AccessTools.Method(typeof(UnlockPlayableBulletManBehavior), "Update");
+            if (bulletManUpdate != null)
+            {
+                harmony.Patch(bulletManUpdate,
+                    prefix: new HarmonyMethod(hooks, "SecretBulletManUpdatePrefix"),
+                    postfix: new HarmonyMethod(hooks, "SecretBulletManUpdatePostfix"));
+            }
+            PatchSleepingEnvFinder(harmony, hooks, "FindHanging", "FindSleepingHangingPostfix");
+            PatchSleepingEnvFinder(harmony, hooks, "FindTrap", "FindSleepingTrapPostfix");
+            PatchSleepingEnvFinder(harmony, hooks, "FindCrushDoor", "FindSleepingCrushDoorPostfix");
+            PatchSleepingEnvFinder(harmony, hooks, "FindAlarmMushroom", "FindSleepingAlarmMushroomPostfix");
+            PatchSleepingEnvFinder(harmony, hooks, "FindInvisibleBridge", "FindSleepingInvisibleBridgePostfix");
+            PatchSleepingEnvFinder(harmony, hooks, "FindGungeonEgg", "FindSleepingGungeonEggPostfix");
+            PatchSleepingEnvFinder(harmony, hooks, "FindFlamePipe", "FindSleepingFlamePipePostfix");
+            PatchSleepingEnvFinder(harmony, hooks, "FindBrazier", "FindSleepingBrazierPostfix");
+            PatchSleepingEnvFinder(harmony, hooks, "FindMineCartSwitch", "FindSleepingMineCartSwitchPostfix");
+            PatchSleepingEnvFinder(harmony, hooks, "FindColumn", "FindSleepingColumnPostfix");
+            MethodInfo applyKickableReq = AccessTools.Method(hooks, "ApplyKickableRequest");
+            if (applyKickableReq != null)
+            {
+                harmony.Patch(applyKickableReq, prefix: new HarmonyMethod(hooks, "WakeKickableBeforeRequestPrefix"));
+            }
+            MethodInfo applyTorchReq = AccessTools.Method(hooks, "ApplyTorchRequest");
+            if (applyTorchReq != null)
+            {
+                harmony.Patch(applyTorchReq, prefix: new HarmonyMethod(hooks, "WakeTorchBeforeRequestPrefix"));
+            }
+            MethodInfo torchBeam = AccessTools.Method(typeof(TorchController), "BeamCollision",
+                new Type[] { typeof(Projectile) });
+            if (torchBeam != null)
+            {
+                harmony.Patch(torchBeam, prefix: new HarmonyMethod(hooks, "TorchBeamCollisionPrefix"));
+            }
+            if (MasteryMirrorStartMethod != null)
+            {
+                harmony.Patch(MasteryMirrorStartMethod, prefix: new HarmonyMethod(hooks, "MirrorStartOncePrefix"));
+            }
+            MethodInfo mirrorCollision = AccessTools.Method(typeof(MirrorController), "HandleRigidbodyCollisionWithMirror",
+                new Type[] { typeof(CollisionData) });
+            if (mirrorCollision != null)
+            {
+                harmony.Patch(mirrorCollision, prefix: new HarmonyMethod(hooks, "MirrorProjectileCollisionPrefix"));
+            }
+            MethodInfo mirrorShatterBreak = AccessTools.Method(hooks, "MirrorShatterBreakPostfix");
+            if (mirrorShatterBreak != null)
+            {
+                harmony.Patch(mirrorShatterBreak, prefix: new HarmonyMethod(hooks, "WakeMirrorBeforeShatterReplayPrefix"));
+            }
+            MethodInfo findMineCart = AccessTools.Method(hooks, "FindMineCartHandle",
+                new Type[] { typeof(int), typeof(Vector2) });
+            if (findMineCart != null)
+            {
+                harmony.Patch(findMineCart, postfix: new HarmonyMethod(hooks, "FindSleepingMineCartHandlePostfix"));
+            }
+            MethodInfo acceptGunsling = AccessTools.Method(hooks, "AcceptNpcGunslingTarget",
+                new Type[] { typeof(int) });
+            if (acceptGunsling != null)
+            {
+                harmony.Patch(acceptGunsling, postfix: new HarmonyMethod(hooks, "AcceptSleepingNpcGunslingTargetPostfix"));
+            }
+        }
+
+        private static readonly GungeonFlags[] SecretBulletManFlags = new GungeonFlags[]
+        {
+            GungeonFlags.SECRET_BULLETMAN_SEEN_01,
+            GungeonFlags.SECRET_BULLETMAN_SEEN_02,
+            GungeonFlags.SECRET_BULLETMAN_SEEN_03,
+            GungeonFlags.SECRET_BULLETMAN_SEEN_04,
+            GungeonFlags.SECRET_BULLETMAN_SEEN_05
+        };
+
+        private static void PatchSleepingEnvFinder(Harmony harmony, Type hooks, string targetName, string postfixName)
+        {
+            MethodInfo method = AccessTools.Method(hooks, targetName);
+            if (method != null)
+            {
+                harmony.Patch(method, postfix: new HarmonyMethod(hooks, postfixName));
             }
         }
 
@@ -645,6 +774,7 @@ namespace EtgMultiplayer
             cachedRatTrapdoors = Resources.FindObjectsOfTypeAll<ResourcefulRatMinesHiddenTrapdoor>();
             cachedSimpleSecretSwitches = Resources.FindObjectsOfTypeAll<SimpleSecretRoomTrigger>();
             cachedBabyDragunJails = Resources.FindObjectsOfTypeAll<BabyDragunJailController>();
+            cachedDemonFaces = Resources.FindObjectsOfTypeAll<DemonFaceController>();
         }
 
         private void WakeOccupiedHiddenFloorRooms(Dungeon dungeon)
@@ -720,6 +850,31 @@ namespace EtgMultiplayer
                 if (AnyLivingRemoteInRoom(room, dungeon))
                 {
                     WakeHiddenFloorRoom(room, jail.transform);
+                }
+            }
+            for (int i = 0; i < cachedDemonFaces.Length; i++)
+            {
+                DemonFaceController face = cachedDemonFaces[i];
+                if (face == null || !face.gameObject.scene.IsValid()) continue;
+                RoomHandler room = ResolveHiddenFloorRoom(face, dungeon);
+                if (AnyLivingRemoteInRoom(room, dungeon))
+                {
+                    WakeHiddenFloorRoom(room, face.transform);
+                    EnsureDemonFaceWaterBinding(face, dungeon);
+                }
+            }
+            if (dungeon != null && dungeon.data != null && dungeon.data.rooms != null)
+            {
+                for (int i = 0; i < dungeon.data.rooms.Count; i++)
+                {
+                    RoomHandler room = dungeon.data.rooms[i];
+                    if (room == null || room.area == null) continue;
+                    if (room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.SPECIAL
+                        && room.area.PrototypeRoomName == "Black Market"
+                        && AnyLivingRemoteInRoom(room, dungeon))
+                    {
+                        WakeHiddenFloorRoom(room, room.hierarchyParent);
+                    }
                 }
             }
         }
@@ -938,6 +1093,271 @@ namespace EtgMultiplayer
             return true;
         }
 
+        private bool IsRemoteSlotDownForTeammate(int slot)
+        {
+            CoopLife life = GetCoopLife(slot);
+            if (LifeIsDown(life.phase)) return true;
+            PlayerVitals vitals;
+            if (playerVitals.TryGetValue(slot, out vitals) && vitals != null && (vitals.flags & 1) != 0) return true;
+            return false;
+        }
+
+        private bool AnyLivingTeammateInRoom(RoomHandler room, Dungeon dungeon)
+        {
+            if (room == null || dungeon == null || dungeon.data == null) return false;
+            int localSlot = IsClient ? mySlot : 0;
+            int expectedFloor = IsClient ? myFloor : hostFloorCounter;
+            foreach (KeyValuePair<int, Peer> kv in remotePlayers)
+            {
+                int slot = kv.Key;
+                Peer remote = kv.Value;
+                if (slot == localSlot || remote == null || !remote.hasPos || remote.floor != expectedFloor) continue;
+                if (IsRemoteSlotDownForTeammate(slot)) continue;
+                if (RemoteRoomAt(remote, dungeon) == room) return true;
+            }
+            return false;
+        }
+
+        private static void EnsureDemonFaceWaterBinding(DemonFaceController face, Dungeon dungeon)
+        {
+            if (face == null || dungeon == null) return;
+            for (int i = 0; i < demonFaceWaterBindings.Count; i++)
+            {
+                DemonFaceWaterBinding existing = demonFaceWaterBindings[i];
+                if (existing != null && existing.Face == face && existing.Dungeon == dungeon) return;
+            }
+            demonFaceWaterBindings.Add(new DemonFaceWaterBinding
+            {
+                Face = face,
+                Dungeon = dungeon,
+                Id = EnvironmentId(DemonFaceWaterWire.EnvironmentKind, face)
+            });
+        }
+
+        private static bool SharedRatSolutionHashPrefix(ref int __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !MasteryHiddenFloorRules.ShouldUseSharedRatSolutionHash(
+                plugin.sessionStarted, plugin.wireSessionId != Guid.Empty))
+            {
+                return true;
+            }
+            __result = MasteryHiddenFloorRules.ComputeSharedRatSolutionHash(plugin.wireSessionId.ToByteArray());
+            return false;
+        }
+
+        private static void TeleporterTeammateActivatePostfix(TeleporterController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __instance == null
+                || MasteryTeleporterRoomField == null || MasteryTeleporterActivatedField == null
+                || MasteryTeleporterActivateMethod == null)
+            {
+                return;
+            }
+            bool activated = (bool)MasteryTeleporterActivatedField.GetValue(__instance);
+            RoomHandler room = MasteryTeleporterRoomField.GetValue(__instance) as RoomHandler;
+            if (activated || room == null) return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+
+            bool hasTeammate = plugin.AnyLivingTeammateInRoom(room, gm.Dungeon);
+            bool roomVisible = room.visibility != RoomHandler.VisibilityStatus.OBSCURED;
+            if (!MasteryHiddenFloorRules.ShouldActivateTeleporterForTeammate(
+                plugin.sessionStarted, activated, hasTeammate,
+                room.IsSealed, room.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear), roomVisible))
+            {
+                return;
+            }
+            MasteryTeleporterActivateMethod.Invoke(__instance, null);
+            room.forceTeleportersActive = true;
+            if (Minimap.Instance != null && MasteryMinimapUpdateTeleporterIconMethod != null)
+            {
+                MasteryMinimapUpdateTeleporterIconMethod.Invoke(Minimap.Instance, new object[] { room });
+            }
+        }
+
+        private static bool DemonFaceWaterBeamPrefix(DemonFaceController __instance, BasicBeamController __0)
+        {
+            if (__instance == null || __0 == null) return true;
+            EtgMultiplayerPlugin plugin = Instance;
+            bool hasWater = __0.projectile != null
+                && (__0.projectile.damageTypes | CoreDamageTypes.Water) == __0.projectile.damageTypes;
+            if (MasteryHiddenFloorRules.ShouldInterceptClientDemonFaceWaterBeam(
+                plugin != null && plugin.IsClient, plugin != null && plugin.sessionStarted, hasWater))
+            {
+                SubmitDemonFaceWater(__instance);
+                return false;
+            }
+            return true;
+        }
+
+        private static void WakeDemonFaceBeforeWaterRequestPrefix(EtgMultiplayerPlugin __instance, DemonFaceWaterEvent value)
+        {
+            if (__instance == null) return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+            bool alreadyBound = false;
+            for (int i = 0; i < demonFaceWaterBindings.Count; i++)
+            {
+                DemonFaceWaterBinding binding = demonFaceWaterBindings[i];
+                if (binding != null && binding.Face != null && binding.Dungeon == gm.Dungeon && binding.Id == value.Id)
+                {
+                    alreadyBound = true;
+                    break;
+                }
+            }
+            if (!MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted, alreadyBound))
+            {
+                return;
+            }
+            DemonFaceController[] faces = Resources.FindObjectsOfTypeAll<DemonFaceController>();
+            for (int i = 0; i < faces.Length; i++)
+            {
+                DemonFaceController face = faces[i];
+                if (face == null || !face.gameObject.scene.IsValid()) continue;
+                if (EnvironmentId(DemonFaceWaterWire.EnvironmentKind, face) != value.Id) continue;
+                RoomHandler room = ResolveHiddenFloorRoom(face, gm.Dungeon);
+                __instance.WakeHiddenFloorRoom(room, face.transform);
+                EnsureDemonFaceWaterBinding(face, gm.Dungeon);
+                return;
+            }
+        }
+
+        private static void ScanSleepingShrinesForIdPostfix(int id, ref Component __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(
+                !plugin.IsClient && plugin.hosting, plugin.sessionStarted, __result != null))
+            {
+                return;
+            }
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+
+            AdvancedShrineController[] advanced = Resources.FindObjectsOfTypeAll<AdvancedShrineController>();
+            for (int i = 0; i < advanced.Length; i++)
+            {
+                AdvancedShrineController s = advanced[i];
+                if (s != null && s.gameObject.scene.IsValid() && ShrineIdOf(s) == id)
+                {
+                    plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(s, gm.Dungeon), s.transform);
+                    __result = s;
+                    return;
+                }
+            }
+            ShrineController[] simple = Resources.FindObjectsOfTypeAll<ShrineController>();
+            for (int i = 0; i < simple.Length; i++)
+            {
+                ShrineController s = simple[i];
+                if (s != null && s.gameObject.scene.IsValid() && ShrineIdOf(s) == id)
+                {
+                    plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(s, gm.Dungeon), s.transform);
+                    __result = s;
+                    return;
+                }
+            }
+            BeholsterShrineController[] beholster = Resources.FindObjectsOfTypeAll<BeholsterShrineController>();
+            for (int i = 0; i < beholster.Length; i++)
+            {
+                BeholsterShrineController s = beholster[i];
+                if (s != null && s.gameObject.scene.IsValid() && ShrineIdOf(s) == id)
+                {
+                    plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(s, gm.Dungeon), s.transform);
+                    __result = s;
+                    return;
+                }
+            }
+            ChallengeShrineController[] challenge = Resources.FindObjectsOfTypeAll<ChallengeShrineController>();
+            for (int i = 0; i < challenge.Length; i++)
+            {
+                ChallengeShrineController s = challenge[i];
+                if (s != null && s.gameObject.scene.IsValid() && ShrineIdOf(s) == id)
+                {
+                    plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(s, gm.Dungeon), s.transform);
+                    __result = s;
+                    return;
+                }
+            }
+        }
+
+        private static void FindSleepingChestCarrySourcePostfix(EtgMultiplayerPlugin __instance, int id,
+            Vector2 position, ref Chest __result)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted, __result != null))
+            {
+                return;
+            }
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+            Chest[] chests = Resources.FindObjectsOfTypeAll<Chest>();
+            for (int i = 0; i < chests.Length; i++)
+            {
+                Chest chest = chests[i];
+                if (chest == null || !chest.gameObject.scene.IsValid()) continue;
+                if (EnvironmentId(EnvironmentChest, chest) != id) continue;
+                Vector2 actual = chest.transform.position;
+                if (Math.Abs(actual.x - position.x) > 1f / 32f
+                    || Math.Abs(actual.y - position.y) > 1f / 32f) continue;
+                __instance.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(chest, gm.Dungeon), chest.transform);
+                __result = chest;
+                return;
+            }
+            MirrorController[] mirrors = Resources.FindObjectsOfTypeAll<MirrorController>();
+            for (int i = 0; i < mirrors.Length; i++)
+            {
+                MirrorController mirror = mirrors[i];
+                if (mirror == null || !mirror.gameObject.scene.IsValid() || mirror.ChestSprite != null) continue;
+                Vector2 mirrorPos = mirror.transform.position;
+                if (!MasteryHiddenFloorRules.IsNearExpectedMirrorChestPosition(
+                    mirrorPos.x, mirrorPos.y, position.x, position.y))
+                {
+                    continue;
+                }
+                __instance.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(mirror, gm.Dungeon), mirror.transform);
+                if (MasteryMirrorStartMethod != null)
+                {
+                    try { MasteryMirrorStartMethod.Invoke(mirror, null); }
+                    catch (Exception e) { __instance.LogBoth("Mirror wake Start failed: " + e.Message); }
+                }
+                if (mirror.ChestSprite == null) continue;
+                Chest chest = mirror.ChestSprite.GetComponent<Chest>();
+                if (chest == null || EnvironmentId(EnvironmentChest, chest) != id) continue;
+                Vector2 actual = chest.transform.position;
+                if (Math.Abs(actual.x - position.x) > 1f / 32f
+                    || Math.Abs(actual.y - position.y) > 1f / 32f)
+                {
+                    continue;
+                }
+                __result = chest;
+                return;
+            }
+        }
+
+        private static void FindSleepingTruthChestPostfix(int id, ref Chest __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(
+                !plugin.IsClient && plugin.hosting, plugin.sessionStarted, __result != null))
+            {
+                return;
+            }
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+            Chest[] chests = Resources.FindObjectsOfTypeAll<Chest>();
+            for (int i = 0; i < chests.Length; i++)
+            {
+                Chest chest = chests[i];
+                if (chest == null || !chest.gameObject.scene.IsValid() || !chest.IsTruthChest) continue;
+                if (EnvironmentId(EnvironmentChest, chest) != id) continue;
+                plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(chest, gm.Dungeon), chest.transform);
+                __result = chest;
+                return;
+            }
+        }
+
         private void ClearMasteryAndHiddenFloorState()
         {
             ClearMasteryTemplates();
@@ -951,6 +1371,7 @@ namespace EtgMultiplayer
             cachedRatTrapdoors = new ResourcefulRatMinesHiddenTrapdoor[0];
             cachedSimpleSecretSwitches = new SimpleSecretRoomTrigger[0];
             cachedBabyDragunJails = new BabyDragunJailController[0];
+            cachedDemonFaces = new DemonFaceController[0];
             hiddenFloorCacheFloor = int.MinValue;
             nextHiddenFloorCacheAt = 0f;
         }
@@ -1175,14 +1596,40 @@ namespace EtgMultiplayer
             }
         }
 
-        private static void ForgeClearBossFlagPrefix(EtgMultiplayerPlugin __instance, byte[] packet, ref bool __state)
+        private static bool ForgeClearBossFlagPrefix(EtgMultiplayerPlugin __instance, byte[] packet, ref bool __state)
         {
             __state = false;
             if (__instance == null || !__instance.IsClient || !__instance.sessionStarted || packet == null || packet.Length < 20)
-                return;
-            if (packet[5] != 0 || BitConverter.ToUInt32(packet, 12) != __instance.localOriginBinding) return;
+                return true;
+            if (packet[5] != 0) return true;
+            int rawFlag = BitConverter.ToInt32(packet, 16);
+            if (MasteryHiddenFloorRules.IsSecretBulletManFlag(rawFlag))
+            {
+                __instance.RefreshBossFlagProgressRun();
+                if (BitConverter.ToUInt32(packet, 12) == __instance.localOriginBinding)
+                {
+                    uint secretEventId = BitConverter.ToUInt32(packet, 8);
+                    if (!__instance.appliedBossFlagProgress.Contains(secretEventId) && GameStatsManager.HasInstance)
+                    {
+                        GameStatsManager.Instance.SetNextFlag(
+                            GungeonFlags.SECRET_BULLETMAN_SEEN_01,
+                            GungeonFlags.SECRET_BULLETMAN_SEEN_02,
+                            GungeonFlags.SECRET_BULLETMAN_SEEN_03,
+                            GungeonFlags.SECRET_BULLETMAN_SEEN_04,
+                            GungeonFlags.SECRET_BULLETMAN_SEEN_05);
+                        __instance.appliedBossFlagProgress.Add(secretEventId);
+                    }
+                    byte[] acknowledgment = new byte[12];
+                    Array.Copy(packet, 0, acknowledgment, 0, 12);
+                    acknowledgment[4] = MsgBossFlagProgressAck;
+                    __instance.SendWorldPacket(acknowledgment, __instance.manualPeer);
+                }
+                return false;
+            }
+            if (BitConverter.ToUInt32(packet, 12) != __instance.localOriginBinding) return true;
             uint eventId = BitConverter.ToUInt32(packet, 8);
             __state = !__instance.appliedBossFlagProgress.Contains(eventId);
+            return true;
         }
 
         private static void ForgeClearBossFlagPostfix(EtgMultiplayerPlugin __instance, byte[] packet, bool __state)
@@ -1217,9 +1664,423 @@ namespace EtgMultiplayer
                     gm.platformInterface.AchievementUnlock(Achievement.COMPLETE_GAME_WITH_CHALLENGE_MODE);
                 creditedAny = true;
             }
+
+            bool hasActiveCompanion = false;
+            bool hasSuperSpaceTurtle = false;
+            if (gm.PrimaryPlayer.passiveItems != null)
+            {
+                for (int i = 0; i < gm.PrimaryPlayer.passiveItems.Count; i++)
+                {
+                    CompanionItem companionItem = gm.PrimaryPlayer.passiveItems[i] as CompanionItem;
+                    if (companionItem == null || !companionItem.ExtantCompanion) continue;
+                    hasActiveCompanion = true;
+                    CompanionController cc = companionItem.ExtantCompanion.GetComponent<CompanionController>();
+                    if (cc != null && cc.companionID == CompanionController.CompanionIdentifier.SUPER_SPACE_TURTLE)
+                    {
+                        hasSuperSpaceTurtle = true;
+                    }
+                }
+            }
+            if (MasteryHiddenFloorRules.ShouldAwardClientCompanionSunlightSpearFlag(
+                true, true, isDragunKill, hasActiveCompanion, alreadyCredited))
+            {
+                GameStatsManager.Instance.SetFlag(GungeonFlags.ITEMSPECIFIC_SUNLIGHT_SPEAR_UNLOCK, true);
+                creditedAny = true;
+            }
+            if (MasteryHiddenFloorRules.ShouldAwardClientDragunWithTurtleFlag(
+                true, true, isDragunKill, hasSuperSpaceTurtle, alreadyCredited))
+            {
+                GameStatsManager.Instance.SetFlag(GungeonFlags.ITEMSPECIFIC_DRAGUN_WITH_TURTLE, true);
+                creditedAny = true;
+            }
             if (creditedAny)
             {
                 __instance.localForgeClearCreditedFloors.Add(__instance.myFloor);
+            }
+        }
+
+        private static int CountSecretBulletManFlags()
+        {
+            if (!GameStatsManager.HasInstance) return 0;
+            int count = 0;
+            for (int i = 0; i < SecretBulletManFlags.Length; i++)
+            {
+                if (GameStatsManager.Instance.GetFlag(SecretBulletManFlags[i])) count++;
+            }
+            return count;
+        }
+
+        private static void SecretBulletManUpdatePrefix(ref int __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.hosting || !plugin.sessionStarted || plugin.IsClient || !GameStatsManager.HasInstance)
+            {
+                __state = -1;
+                return;
+            }
+            __state = CountSecretBulletManFlags();
+        }
+
+        private static void SecretBulletManUpdatePostfix(int __state)
+        {
+            if (__state < 0) return;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !GameStatsManager.HasInstance) return;
+            int after = CountSecretBulletManFlags();
+            int unlocked = MasteryHiddenFloorRules.SelectNewlyUnlockedSecretBulletManFlagIndex(__state, after);
+            if (MasteryHiddenFloorRules.ShouldPublishSparedSecretBulletMan(
+                !plugin.IsClient && plugin.hosting, plugin.sessionStarted, unlocked))
+            {
+                PublishSharedBossProgress(SecretBulletManFlags[unlocked - 1]);
+            }
+        }
+
+        private static T FindSleepingEnvTarget<T>(byte envKind, int id, Vector2 position, float maxSqrDistance,
+            bool allowNearestFallback) where T : Component
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(
+                !plugin.IsClient && plugin.hosting, plugin.sessionStarted, false))
+            {
+                return null;
+            }
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return null;
+
+            T nearest = null;
+            float best = maxSqrDistance;
+            T[] candidates = Resources.FindObjectsOfTypeAll<T>();
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                T item = candidates[i];
+                if (item == null || item.transform == null || !item.gameObject.scene.IsValid()) continue;
+                float sq = ((Vector2)item.transform.position - position).sqrMagnitude;
+                if (!allowNearestFallback && sq > maxSqrDistance) continue;
+                if (EnvironmentId(envKind, item) == id)
+                {
+                    plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(item, gm.Dungeon), item.transform);
+                    return item;
+                }
+                if (allowNearestFallback && sq <= best)
+                {
+                    best = sq;
+                    nearest = item;
+                }
+            }
+            if (nearest != null)
+            {
+                plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(nearest, gm.Dungeon), nearest.transform);
+            }
+            return nearest;
+        }
+
+        private static void FindSleepingHangingPostfix(int id, Vector2 position, ref HangingObjectController __result)
+        {
+            if (__result == null) __result = FindSleepingEnvTarget<HangingObjectController>(EnvironmentTrap, id, position, 64f, false);
+        }
+
+        private static void FindSleepingTrapPostfix(int id, Vector2 position, ref BasicTrapController __result)
+        {
+            if (__result == null) __result = FindSleepingEnvTarget<BasicTrapController>(EnvironmentTrap, id, position, 64f, false);
+        }
+
+        private static void FindSleepingCrushDoorPostfix(int id, Vector2 position, ref ForgeCrushDoorController __result)
+        {
+            if (__result == null) __result = FindSleepingEnvTarget<ForgeCrushDoorController>(EnvironmentTrap, id, position, 4f, true);
+        }
+
+        private static void FindSleepingAlarmMushroomPostfix(int id, Vector2 position, ref AlarmMushroom __result)
+        {
+            if (__result == null) __result = FindSleepingEnvTarget<AlarmMushroom>(EnvironmentTrap, id, position, 4f, true);
+        }
+
+        private static void FindSleepingInvisibleBridgePostfix(int id, Vector2 position, ref InvisibleBridgeMaker __result)
+        {
+            if (__result == null) __result = FindSleepingEnvTarget<InvisibleBridgeMaker>(EnvironmentTrap, id, position, 4f, true);
+        }
+
+        private static void FindSleepingGungeonEggPostfix(int id, Vector2 position, ref GungeonEggItem __result)
+        {
+            if (__result != null) return;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(
+                !plugin.IsClient && plugin.hosting, plugin.sessionStarted, false))
+            {
+                return;
+            }
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+            GungeonEggItem nearest = null;
+            float best = 9f;
+            GungeonEggItem[] eggs = Resources.FindObjectsOfTypeAll<GungeonEggItem>();
+            for (int i = 0; i < eggs.Length; i++)
+            {
+                GungeonEggItem egg = eggs[i];
+                if (egg == null || egg.transform == null || !egg.gameObject.scene.IsValid()) continue;
+                if (EnvironmentId(EnvironmentTrap, egg) == id)
+                {
+                    plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(egg, gm.Dungeon), egg.transform);
+                    __result = egg;
+                    return;
+                }
+                bool broken = GungeonEggBrokenField != null && (bool)GungeonEggBrokenField.GetValue(egg);
+                if (broken) continue;
+                float sq = ((Vector2)egg.transform.position - position).sqrMagnitude;
+                if (sq <= best)
+                {
+                    best = sq;
+                    nearest = egg;
+                }
+            }
+            if (nearest != null)
+            {
+                plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(nearest, gm.Dungeon), nearest.transform);
+                __result = nearest;
+            }
+        }
+
+        private static void FindSleepingFlamePipePostfix(int id, Vector2 position, ref ForgeFlamePipeController __result)
+        {
+            if (__result == null) __result = FindSleepingEnvTarget<ForgeFlamePipeController>(EnvironmentTrap, id, position, 4f, true);
+        }
+
+        private static void FindSleepingBrazierPostfix(int id, Vector2 position, ref BrazierController __result)
+        {
+            if (__result == null) __result = FindSleepingEnvTarget<BrazierController>(EnvironmentTrap, id, position, 4f, true);
+        }
+
+        private static void FindSleepingMineCartSwitchPostfix(int id, Vector2 position, ref MineCartSwitch __result)
+        {
+            if (__result == null) __result = FindSleepingEnvTarget<MineCartSwitch>(EnvironmentTrap, id, position, 4f, true);
+        }
+
+        private static void FindSleepingColumnPostfix(int id, Vector2 position, ref BreakableColumn __result)
+        {
+            if (__result == null) __result = FindSleepingEnvTarget<BreakableColumn>(EnvironmentColumn, id, position, 64f, false);
+        }
+
+        private static void WakeKickableBeforeRequestPrefix(EtgMultiplayerPlugin __instance, byte[] packet)
+        {
+            if (__instance == null || packet == null || __instance.IsClient || !__instance.hosting
+                || !__instance.EnvironmentSceneReady())
+            {
+                return;
+            }
+            KickableEvent value;
+            if (!KickableWire.TryRead(packet, Magic, ProtocolRevision, true, out value)) return;
+            if (!MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(
+                true, __instance.sessionStarted, FindKickable(value.Id) != null))
+            {
+                return;
+            }
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+            KickableObject[] items = Resources.FindObjectsOfTypeAll<KickableObject>();
+            for (int i = 0; i < items.Length; i++)
+            {
+                KickableObject item = items[i];
+                if (item == null || !item.gameObject.scene.IsValid()) continue;
+                MinorBreakable minor = item.GetComponent<MinorBreakable>();
+                if (minor == null || ComputeEnvironmentId(EnvironmentMinor, minor) != value.Id) continue;
+                __instance.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(item, gm.Dungeon), item.transform);
+                KickableStartPostfix(item);
+                return;
+            }
+        }
+
+        private static void EnsureTorchBinding(TorchController torch, Dungeon dungeon)
+        {
+            if (torch == null || dungeon == null) return;
+            for (int i = 0; i < torchBindings.Count; i++)
+            {
+                TorchBinding existing = torchBindings[i];
+                if (existing != null && existing.Torch == torch && existing.Dungeon == dungeon) return;
+            }
+            torchBindings.Add(new TorchBinding
+            {
+                Torch = torch,
+                Dungeon = dungeon,
+                Id = EnvironmentId(TorchWire.EnvironmentKind, torch)
+            });
+        }
+
+        private static void WakeTorchBeforeRequestPrefix(EtgMultiplayerPlugin __instance, TorchEvent value)
+        {
+            if (__instance == null) return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+            bool alreadyBound = false;
+            for (int i = 0; i < torchBindings.Count; i++)
+            {
+                TorchBinding binding = torchBindings[i];
+                if (binding != null && binding.Torch != null && binding.Dungeon == gm.Dungeon && binding.Id == value.Id)
+                {
+                    alreadyBound = true;
+                    break;
+                }
+            }
+            if (!MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted, alreadyBound))
+            {
+                return;
+            }
+            TorchController[] torches = Resources.FindObjectsOfTypeAll<TorchController>();
+            for (int i = 0; i < torches.Length; i++)
+            {
+                TorchController torch = torches[i];
+                if (torch == null || !torch.gameObject.scene.IsValid()) continue;
+                if (EnvironmentId(TorchWire.EnvironmentKind, torch) != value.Id) continue;
+                __instance.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(torch, gm.Dungeon), torch.transform);
+                EnsureTorchBinding(torch, gm.Dungeon);
+                return;
+            }
+        }
+
+        private static bool TorchBeamCollisionPrefix(TorchController __instance, Projectile __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && __instance != null
+                && MasteryHiddenFloorRules.ShouldRedirectTorchBeamCollision(plugin.sessionStarted, __0 != null))
+            {
+                SubmitTorchCollision(__instance, __0);
+                return false;
+            }
+            return true;
+        }
+
+        private static bool MirrorStartOncePrefix(MirrorController __instance)
+        {
+            if (__instance != null && MasteryHiddenFloorRules.ShouldSkipMirrorStart(__instance.ChestSprite != null))
+            {
+                return false;
+            }
+            return true;
+        }
+
+        private static bool MirrorProjectileCollisionPrefix(CollisionData __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            Projectile proj = (__0 != null && __0.OtherRigidbody != null) ? __0.OtherRigidbody.projectile : null;
+            bool isRemote = plugin != null && proj != null && plugin.remoteProjectileIds.ContainsKey(proj);
+            if (MasteryHiddenFloorRules.ShouldSuppressRemoteMirrorCollision(
+                plugin != null && plugin.sessionStarted, isRemote))
+            {
+                return false;
+            }
+            return true;
+        }
+
+        private static void WakeMirrorBeforeShatterReplayPrefix(MinorBreakable __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted || __0 == null || !__0.IsBroken) return;
+            MirrorController mirror = __0.GetComponentInParent<MirrorController>();
+            if (mirror == null || mirror.gameObject.activeInHierarchy) return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+            plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(mirror, gm.Dungeon), mirror.transform);
+        }
+
+        private static void FindSleepingMineCartHandlePostfix(EtgMultiplayerPlugin __instance, int key,
+            Vector2 position, ref MineCartHandle __result)
+        {
+            if (__instance == null || key <= 0 || !MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted, __result != null))
+            {
+                return;
+            }
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+            MineCartController[] carts = Resources.FindObjectsOfTypeAll<MineCartController>();
+            MineCartController found = null;
+            bool exactMatch = false;
+            MineCartController nearest = null;
+            float best = 1f;
+            bool finitePos = IsFinite(position.x) && IsFinite(position.y);
+            for (int i = 0; i < carts.Length; i++)
+            {
+                MineCartController cart = carts[i];
+                if (cart == null || !cart.gameObject.scene.IsValid()) continue;
+                if (IsMineCartKeyed(cart) && MineCartKey(cart) == key)
+                {
+                    found = cart;
+                    exactMatch = true;
+                    break;
+                }
+                if (finitePos)
+                {
+                    float sq = ((Vector2)cart.transform.position - position).sqrMagnitude;
+                    if (sq <= best)
+                    {
+                        best = sq;
+                        nearest = cart;
+                    }
+                }
+            }
+            if (found == null) found = nearest;
+            if (found == null) return;
+            __instance.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(found, gm.Dungeon), found.transform);
+            MineCartHandle handle = new MineCartHandle
+            {
+                key = key,
+                cart = found,
+                mover = found.GetComponent<PathMover>(),
+                seat = found.attachTransform,
+                verified = exactMatch
+            };
+            if (__instance.mineCartHandles.Count >= MineCartKeyLimit) __instance.mineCartHandles.Clear();
+            __instance.mineCartHandles[key] = handle;
+            if (exactMatch) __instance.mineCartMissAt.Remove(key);
+            __result = handle;
+        }
+
+        private static void AcceptSleepingNpcGunslingTargetPostfix(EtgMultiplayerPlugin __instance, int targetKey)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.ShouldRetrySleepingGunslingTarget(
+                __instance.sessionStarted, targetKey != 0,
+                ChallengeManager.ChallengeModeType == ChallengeModeType.None))
+            {
+                return;
+            }
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null || gm.Dungeon.data.rooms == null) return;
+            RoomHandler target = gm.Dungeon.data.rooms.Find(room => NetworkRoomKey(room.area.basePosition) == targetKey);
+            if (target == null || !target.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear)) return;
+            TalkDoerLite[] npcs = Resources.FindObjectsOfTypeAll<TalkDoerLite>();
+            for (int i = 0; i < npcs.Length; i++)
+            {
+                TalkDoerLite npc = npcs[i];
+                if (npc == null || !npc.gameObject.scene.IsValid()) continue;
+                if (npc.name != "NPC_GunslingKing" && npc.name != "NPC_GunslingKing(Clone)") continue;
+                RoomHandler source = npc.GetAbsoluteParentRoom() ?? ResolveHiddenFloorRoom(npc, gm.Dungeon);
+                if (source == null) continue;
+                RoomHandler original = source.injectionTarget;
+                bool matches = original == target;
+                bool originalExplored = original != null
+                    && original.visibility != RoomHandler.VisibilityStatus.OBSCURED
+                    && original.visibility != RoomHandler.VisibilityStatus.REOBSCURED;
+                __instance.CheckNpcRoomExplored(original, ref originalExplored);
+                if (!matches && original != null && originalExplored
+                    && !original.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear)
+                    && source.distanceFromEntrance > original.distanceFromEntrance)
+                {
+                    foreach (RoomHandler connected in source.connectedRooms)
+                    {
+                        if (connected != null && connected.distanceFromEntrance > source.distanceFromEntrance
+                            && connected.EverHadEnemies)
+                        {
+                            matches = connected == target;
+                            break;
+                        }
+                    }
+                }
+                if (!matches) continue;
+                if (ChallengeManager.Instance == null) return;
+                ChallengeManager.ChallengeModeType = ChallengeModeType.GunslingKingTemporary;
+                ChallengeManager.Instance.GunslingTargetRoom = target;
+                target.IsGunslingKingChallengeRoom = true;
+                __instance.challengeSnapshotTimer = 0f;
+                return;
             }
         }
     }
