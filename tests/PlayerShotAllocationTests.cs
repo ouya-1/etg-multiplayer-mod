@@ -105,7 +105,7 @@ namespace EtgMultiplayer
         private Projectile ResolvePlayerShotPrefab(NetworkProjectile frame) { return null; }
         private static ulong PlayerShotKey(int slot, uint id) { return ((ulong)slot << 32) | id; }
         private void ShotDropLog(string channel, string text) { }
-        private void ShotMakeLog(string channel, string text) { }
+        private void ShotMakeLog(bool sending, NetworkProjectile frame) { }
         private void SpawnRemoteFireCasing(PlayerShot shot) { casings++; }
         private static int checks, failures;
         private static void Check(bool passed, string name)

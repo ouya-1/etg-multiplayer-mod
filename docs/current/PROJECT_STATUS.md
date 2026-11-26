@@ -27,7 +27,7 @@
 - [近战复审](melee-audit-20261120.md)：八票合关、#1329补修；65刀圈/539尸体弹/Owner/Agunim/旧FAIL保。
 - [敌怪三轮](enemy-animation-review-r3-20261120.md)：PR1321/1411合；#1312 2/3、#332 8/33。[图像淡化](issue-displacer-image-fade-20261123.md)：#1406/PR1407合。
 - [Steam卡顿](steam-stutter-audit-20261120.md)：查表#1830/#1832；夹具#1834/1836/1846/1858，诊断#1839/1850/1851/1854。#377/#8开。[开放票](open-issue-review-20261120.md)。
-- [弹幕](issue23-projectile-motion-20261015.md)：#23仍0/0。#1818 无损短记录；#1824 遇阻12→1；#1826 显示坐标、#1828 残差缺证分列。源码380/wire255，未发行。
+- [弹幕](issue23-projectile-motion-20261015.md)：#23仍0/0。#1818短记录、#1824遇阻12→1、#1826显示坐标、#1828缺证分列、#1866日志节流。380/wire255未发行。
 - **以上离线项均未实机**。正式安装**271**；发行不替换插件。[台账](RELEASES-LEDGER.md)。会话默认`LegacyP2P`；仅楼层边界恢复。
 - [丢弃](player-drop-sharing-audit-20261117.md)12票合；[死亡](player-death-audit-20261117.md)#1212–#1219/#413合（3/6）；[PR1261–1264](issue1159-matter-antimatter-20261119.md)、[五项](player-five-sync-audit-20261119.md)PR1269/1271合。
 
