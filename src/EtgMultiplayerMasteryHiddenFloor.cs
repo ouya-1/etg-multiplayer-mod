@@ -201,6 +201,16 @@ namespace EtgMultiplayer
             AccessTools.Field(typeof(BasicBeamController), "m_currentBeamDistance");
         private static readonly MethodInfo BasicBeamGetBonePosMethod =
             AccessTools.Method(typeof(BasicBeamController), "GetBonePosition");
+        private static readonly FieldInfo KthuliberSoulEnemyField =
+            AccessTools.Field(typeof(KthuliberProjectileController), "m_soulEnemy");
+        private static readonly FieldInfo MicroCuccoOwnerField =
+            AccessTools.Field(typeof(MicroCuccoController), "m_owner");
+        private static readonly FieldInfo MicroCuccoTargetField =
+            AccessTools.Field(typeof(MicroCuccoController), "m_target");
+        private static readonly FieldInfo KiPulseActivatedField =
+            AccessTools.Field(typeof(KiPulseItem), "m_activated");
+        private static readonly MethodInfo KiPulseActivateMethod =
+            AccessTools.Method(typeof(KiPulseItem), "Activate", Type.EmptyTypes);
         private static GameObject cachedMagazineRackPrefab;
         private static IronCoinItem cachedIronCoinPrefab;
         private static YellowChamberItem cachedYellowChamberPrefab;
@@ -322,6 +332,9 @@ namespace EtgMultiplayer
         private const byte HeatRingIgniteTrapAction = 0xC9;
         private const byte GoopLineInteractTrapAction = 0xC8;
         private const byte ClearGoopCircleTrapAction = 0xC7;
+        private const byte CheeseWheelEatEnemyTrapAction = 0xC6;
+        private const byte AppliesGoopDoerTrapAction = 0xC5;
+        private const byte BlackRevolverRedirectTrapAction = 0xC4;
         private int remoteMimicPassiveTrackedFloor = int.MinValue;
         private bool remoteMimicRingHeldOnFloor;
         private bool remoteMimicToothHeldOnFloor;
@@ -365,6 +378,10 @@ namespace EtgMultiplayer
         private int clientBeamGoopFloor = int.MinValue;
         private readonly Dictionary<int, float> clientBeamGoopLastSentAt = new Dictionary<int, float>();
         private readonly List<Vector2> clientBeamGoopScratchBones = new List<Vector2>();
+        private int clientGoopDoerFloor = int.MinValue;
+        private readonly HashSet<int> clientGoopDoerSentEnemies = new HashSet<int>();
+        private int clientBlackRevolverFloor = int.MinValue;
+        private readonly HashSet<uint> clientBlackRevolverRedirectedIds = new HashSet<uint>();
 
         private void InstallMasteryAndHiddenFloorHooks(Harmony harmony)
         {
@@ -825,6 +842,9 @@ namespace EtgMultiplayer
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyHeatRingIgniteTrapPrefix"));
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyGoopLineInteractTrapPrefix"));
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyClearGoopCircleTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyCheeseWheelEatEnemyTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyAppliesGoopDoerTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyBlackRevolverRedirectTrapPrefix"));
             }
             if (tryReplayEnv != null)
             {
@@ -1231,6 +1251,55 @@ namespace EtgMultiplayer
                 harmony.Patch(gunReload,
                     prefix: new HarmonyMethod(hooks, "ClientGunGoopReloadClearPrefix"),
                     postfix: new HarmonyMethod(hooks, "ClientGunGoopReloadClearPostfix"));
+            }
+            MethodInfo cheeseCollide = AccessTools.Method(typeof(CheeseWheelItem), "HandleRigidbodyCollision",
+                new Type[] { typeof(CollisionData) });
+            if (cheeseCollide != null)
+            {
+                harmony.Patch(cheeseCollide, prefix: new HarmonyMethod(hooks, "ClientCheeseWheelCollisionPrefix"));
+            }
+            MethodInfo kthuliberSoul = AccessTools.Method(
+                typeof(KthuliberProjectileController),
+                "HandlePreRigidbodySoulCollision",
+                new Type[] { typeof(SpeculativeRigidbody), typeof(PixelCollider), typeof(SpeculativeRigidbody), typeof(PixelCollider) });
+            if (kthuliberSoul != null)
+            {
+                harmony.Patch(kthuliberSoul, prefix: new HarmonyMethod(hooks, "ClientKthuliberSoulCollisionPrefix"));
+            }
+            MethodInfo microCuccoUpdate = AccessTools.Method(typeof(MicroCuccoController), "Update", Type.EmptyTypes);
+            if (microCuccoUpdate != null)
+            {
+                harmony.Patch(microCuccoUpdate, prefix: new HarmonyMethod(hooks, "ClientMicroCuccoUpdatePrefix"));
+            }
+            MethodInfo bonusSpecificHit = AccessTools.Method(
+                typeof(BonusDamageToSpecificEnemies),
+                "HandleHitEnemy",
+                new Type[] { typeof(Projectile), typeof(SpeculativeRigidbody), typeof(bool) });
+            if (bonusSpecificHit != null)
+            {
+                harmony.Patch(bonusSpecificHit, postfix: new HarmonyMethod(hooks, "ClientBonusSpecificDamagePostfix"));
+            }
+            MethodInfo appliesGoopHit = AccessTools.Method(
+                typeof(AppliesGoopDoerModifier),
+                "HandleHitEnemy",
+                new Type[] { typeof(Projectile), typeof(SpeculativeRigidbody), typeof(bool) });
+            if (appliesGoopHit != null)
+            {
+                harmony.Patch(appliesGoopHit, postfix: new HarmonyMethod(hooks, "ClientAppliesGoopDoerPostfix"));
+            }
+            MethodInfo blackRevolverRedirect = AccessTools.Method(
+                typeof(BlackRevolverModifier),
+                "RedirectBullet",
+                new Type[] { typeof(Projectile), typeof(GameActor), typeof(Vector2), typeof(float), typeof(float), typeof(float), typeof(float) });
+            if (blackRevolverRedirect != null)
+            {
+                harmony.Patch(blackRevolverRedirect, prefix: new HarmonyMethod(hooks, "ClientBlackRevolverRedirectPrefix"));
+            }
+            MethodInfo kiPulseRoll = AccessTools.Method(typeof(KiPulseItem), "HandleRollFrame",
+                new Type[] { typeof(PlayerController) });
+            if (kiPulseRoll != null)
+            {
+                harmony.Patch(kiPulseRoll, postfix: new HarmonyMethod(hooks, "ClientKiPulseRollFramePostfix"));
             }
         }
 
@@ -9672,6 +9741,497 @@ namespace EtgMultiplayer
             DeadlyDeadlyGoopManager.DelayedClearGoopsInRadius(position, radius);
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             return false;
+        }
+
+        private static bool ClientCheeseWheelCollisionPrefix(CheeseWheelItem __instance, CollisionData __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __instance == null
+                || __0 == null || __0.MyRigidbody == null || __0.OtherRigidbody == null)
+            {
+                return true;
+            }
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            if (primary == null || __0.MyRigidbody.gameActor != primary) return true;
+
+            AIActor actor = __0.OtherRigidbody.GetComponent<AIActor>();
+            if (actor != null && actor.IsNormalEnemy && actor.healthHaver != null && actor.healthHaver.IsVulnerable)
+            {
+                int enemyId;
+                EnemyState enemy;
+                if (!plugin.TryFindEnemy(actor.healthHaver, out enemyId, out enemy) || enemy.floor != plugin.myFloor
+                    || !MasteryHiddenFloorRules.ShouldForwardClientCheeseWheelCollision(
+                        plugin.IsClient, plugin.sessionStarted, true, enemyId))
+                {
+                    return true;
+                }
+                if (actor.FlagToSetOnDeath == GungeonFlags.BOSSKILLED_DEMONWALL || actor.healthHaver.IsBoss)
+                {
+                    plugin.QueueEnemyHit(
+                        enemyId,
+                        enemy,
+                        __instance.BossContactDamage,
+                        __0.Normal * -1f,
+                        CoreDamageTypes.None,
+                        DamageCategory.Normal,
+                        false,
+                        null,
+                        false,
+                        EnemyHitNativePlayerInstantEffect);
+                    return true;
+                }
+                plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, CheeseWheelEatEnemyTrapAction);
+                __0.MyRigidbody.RegisterTemporaryCollisionException(__0.OtherRigidbody, 0.5f);
+                return false;
+            }
+
+            MajorBreakable mb = __0.OtherRigidbody.GetComponent<MajorBreakable>();
+            BodyPartController bp = __0.OtherRigidbody.GetComponent<BodyPartController>();
+            if (mb != null && bp != null && mb.healthHaver != null)
+            {
+                int partEnemyId;
+                EnemyState partEnemy;
+                if (plugin.TryFindEnemy(mb.healthHaver, out partEnemyId, out partEnemy)
+                    && partEnemy.floor == plugin.myFloor
+                    && MasteryHiddenFloorRules.ShouldForwardClientCheeseWheelCollision(
+                        plugin.IsClient, plugin.sessionStarted, true, partEnemyId))
+                {
+                    Vector2 dir = (__0.OtherRigidbody.UnitCenter - __0.MyRigidbody.UnitCenter).normalized;
+                    plugin.QueueEnemyHit(
+                        partEnemyId,
+                        partEnemy,
+                        __instance.BossContactDamage / 2f,
+                        dir,
+                        CoreDamageTypes.None,
+                        DamageCategory.Normal,
+                        false,
+                        null,
+                        false,
+                        EnemyHitNativePlayerInstantEffect);
+                }
+            }
+            return true;
+        }
+
+        private static bool ApplyCheeseWheelEatEnemyTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsCheeseWheelEatEnemyTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, CheeseWheelEatEnemyTrapAction, id))
+            {
+                return true;
+            }
+            Peer remote;
+            EnemyState state;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || !__instance.enemyStates.TryGetValue(id, out state) || state == null
+                || state.floor != __instance.hostFloorCounter || state.actor == null
+                || !state.actor.IsNormalEnemy || state.actor.healthHaver == null
+                || state.actor.healthHaver.IsDead || !state.actor.healthHaver.IsVulnerable
+                || state.actor.healthHaver.IsBoss
+                || state.actor.FlagToSetOnDeath == GungeonFlags.BOSSKILLED_DEMONWALL
+                || ((Vector2)remote.netPos - (Vector2)state.actor.CenterPosition).sqrMagnitude > 4096f)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            int prevSlot = __instance.applyingEffectAttributionSlot;
+            __instance.applyingEffectAttributionSlot = slot;
+            try
+            {
+                KeyBulletManController keyMan = state.actor.GetComponent<KeyBulletManController>();
+                if (keyMan != null) keyMan.ForceHandleRewards();
+                state.actor.EraseFromExistenceWithRewards();
+            }
+            finally
+            {
+                __instance.applyingEffectAttributionSlot = prevSlot;
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static bool ClientKthuliberSoulCollisionPrefix(
+            KthuliberProjectileController __instance,
+            SpeculativeRigidbody __2)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || __2 == null) return true;
+            PlayerController collector = __2.GetComponent<PlayerController>();
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            SpeculativeRigidbody soulSrb = KthuliberSoulEnemyField != null
+                ? KthuliberSoulEnemyField.GetValue(__instance) as SpeculativeRigidbody : null;
+            if (!MasteryHiddenFloorRules.ShouldForwardClientKthuliberSoulDamage(
+                plugin.IsClient, plugin.sessionStarted, primary != null && collector == primary, soulSrb != null))
+            {
+                return true;
+            }
+            HealthHaver hh = soulSrb.GetComponent<HealthHaver>();
+            if (hh != null)
+            {
+                int soulEnemyId;
+                EnemyState soulEnemy;
+                if (plugin.TryFindEnemy(hh, out soulEnemyId, out soulEnemy) && soulEnemy.floor == plugin.myFloor)
+                {
+                    if (!hh.IsBoss)
+                    {
+                        plugin.QueueEnemyHit(
+                            soulEnemyId, soulEnemy, hh.GetMaxHealth(), Vector2.zero,
+                            CoreDamageTypes.Void, DamageCategory.Unstoppable, true, null, false,
+                            EnemyHitNativePlayerInstantEffect);
+                    }
+                    else
+                    {
+                        plugin.QueueEnemyHit(
+                            soulEnemyId, soulEnemy, __instance.BossDamage, Vector2.zero,
+                            CoreDamageTypes.Void, DamageCategory.Unstoppable, false, null, true,
+                            EnemyHitNativePlayerInstantEffect);
+                    }
+                }
+            }
+            if (collector.CurrentRoom != null && __instance.DamageToRoom > 0f)
+            {
+                List<AIActor> targets = plugin.PlayerReplicaRoomTargets(collector.CurrentRoom, plugin.clientItemReplicaTargets);
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    AIActor actor = targets[i];
+                    if (actor == null || actor.healthHaver == null || actor.healthHaver.IsDead) continue;
+                    int roomEnemyId;
+                    EnemyState roomEnemy;
+                    if (!plugin.TryFindEnemy(actor.healthHaver, out roomEnemyId, out roomEnemy)
+                        || roomEnemy.floor != plugin.myFloor)
+                    {
+                        continue;
+                    }
+                    plugin.QueueEnemyHit(
+                        roomEnemyId, roomEnemy, __instance.DamageToRoom, Vector2.zero,
+                        CoreDamageTypes.Void, DamageCategory.Unstoppable, false, null, false,
+                        EnemyHitNativePlayerInstantEffect);
+                }
+            }
+            return true;
+        }
+
+        private static bool ClientMicroCuccoUpdatePrefix(MicroCuccoController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || !plugin.IsClient || !plugin.sessionStarted) return true;
+            PlayerController owner = MicroCuccoOwnerField != null
+                ? MicroCuccoOwnerField.GetValue(__instance) as PlayerController : null;
+            AIActor target = MicroCuccoTargetField != null
+                ? MicroCuccoTargetField.GetValue(__instance) as AIActor : null;
+            if (target == null || target.healthHaver == null || target.healthHaver.IsDead || __instance.sprite == null)
+            {
+                return true;
+            }
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            float dist = (target.CenterPosition - __instance.sprite.WorldCenter).magnitude;
+            float mult = (PassiveItem.IsFlagSetAtAll(typeof(BattleStandardItem))
+                && owner != null && owner.CurrentGun != null && owner.CurrentGun.IsLuteCompanionBuff)
+                ? BattleStandardItem.BattleStandardCompanionDamageMultiplier : 1f;
+            float dmg = mult * __instance.Damage;
+            int enemyId = 0;
+            EnemyState enemy;
+            if (plugin.TryFindEnemy(target.healthHaver, out enemyId, out enemy) && enemy.floor != plugin.myFloor)
+            {
+                enemyId = 0;
+            }
+            if (MasteryHiddenFloorRules.ShouldForwardClientMicroCuccoDamage(
+                plugin.IsClient, plugin.sessionStarted, owner != null && owner == primary, enemyId, dist, dmg))
+            {
+                plugin.QueueEnemyHit(
+                    enemyId, enemy, dmg, Vector2.zero, CoreDamageTypes.None, DamageCategory.Normal,
+                    false, null, false, EnemyHitNativePlayerInstantEffect);
+            }
+            return true;
+        }
+
+        private static void ClientBonusSpecificDamagePostfix(
+            BonusDamageToSpecificEnemies __instance,
+            Projectile __0,
+            SpeculativeRigidbody __1,
+            bool __2)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || __0 == null || __1 == null || __1.aiActor == null
+                || __1.aiActor.healthHaver == null)
+            {
+                return;
+            }
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            bool isLocal = primary != null && __0.Owner == primary;
+            bool guidMatched = __instance.enemyGuids != null
+                && Array.IndexOf(__instance.enemyGuids, __1.aiActor.EnemyGuid) != -1;
+            float bonus = __0.ModifiedDamage * __instance.damageFraction;
+            int enemyId = 0;
+            EnemyState enemy;
+            if (plugin.TryFindEnemy(__1.aiActor.healthHaver, out enemyId, out enemy) && enemy.floor != plugin.myFloor)
+            {
+                enemyId = 0;
+            }
+            if (MasteryHiddenFloorRules.ShouldForwardClientBonusSpecificDamage(
+                plugin.IsClient, plugin.sessionStarted, isLocal, __2, guidMatched, enemyId, bonus))
+            {
+                plugin.QueueEnemyHit(
+                    enemyId, enemy, bonus, Vector2.zero, CoreDamageTypes.None, DamageCategory.Normal,
+                    false, null, false, EnemyHitNativePlayerInstantEffect);
+            }
+        }
+
+        private static void ClientAppliesGoopDoerPostfix(
+            AppliesGoopDoerModifier __instance,
+            Projectile __0,
+            SpeculativeRigidbody __1)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || __0 == null || __1 == null) return;
+            AIActor actor = __1.aiActor ?? __1.GetComponent<AIActor>();
+            if (actor == null || actor.healthHaver == null) return;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            bool isLocal = primary != null && __0.Owner == primary;
+            bool synergyOk = !__instance.IsSynergyContingent
+                || (__0.PossibleSourceGun != null && __0.PossibleSourceGun.CurrentOwner == primary
+                    && primary != null && primary.HasActiveBonusSynergy(__instance.SynergyToCheck));
+            int enemyId = 0;
+            EnemyState enemy;
+            if (plugin.TryFindEnemy(actor.healthHaver, out enemyId, out enemy) && enemy.floor != plugin.myFloor)
+            {
+                enemyId = 0;
+            }
+            if (!MasteryHiddenFloorRules.ShouldSendClientAppliesGoopDoerRequest(
+                plugin.IsClient,
+                plugin.sessionStarted,
+                isLocal,
+                __instance.goopDefinitionToUse != null,
+                synergyOk,
+                enemyId))
+            {
+                return;
+            }
+            if (plugin.clientGoopDoerFloor != plugin.myFloor)
+            {
+                plugin.clientGoopDoerFloor = plugin.myFloor;
+                plugin.clientGoopDoerSentEnemies.Clear();
+            }
+            if (!plugin.clientGoopDoerSentEnemies.Add(enemyId)) return;
+            int gunId = __0.PossibleSourceGun != null ? __0.PossibleSourceGun.PickupObjectId : 0;
+            int packed = MasteryHiddenFloorRules.PackEnemyIdAndGunId(enemyId, gunId);
+            if (packed > 0)
+            {
+                plugin.SendCustomEnvironmentTrapRequest(packed, actor.CenterPosition, AppliesGoopDoerTrapAction);
+            }
+        }
+
+        private static AppliesGoopDoerModifier FindGoopDoerInModule(ProjectileModule mod)
+        {
+            if (mod == null || mod.projectiles == null) return null;
+            for (int i = 0; i < mod.projectiles.Count; i++)
+            {
+                Projectile proj = mod.projectiles[i];
+                if (proj == null) continue;
+                AppliesGoopDoerModifier m = proj.GetComponent<AppliesGoopDoerModifier>();
+                if (m != null && m.goopDefinitionToUse != null) return m;
+            }
+            return null;
+        }
+
+        private static AppliesGoopDoerModifier ResolveAppliesGoopDoerModifier(int gunPickupId)
+        {
+            if (gunPickupId > 0 && PickupObjectDatabase.HasInstance && PickupObjectDatabase.Instance != null)
+            {
+                Gun gun = PickupObjectDatabase.GetById(gunPickupId) as Gun;
+                if (gun != null)
+                {
+                    AppliesGoopDoerModifier fromDefault = FindGoopDoerInModule(gun.DefaultModule);
+                    if (fromDefault != null) return fromDefault;
+                    if (gun.Volley != null && gun.Volley.projectiles != null)
+                    {
+                        for (int i = 0; i < gun.Volley.projectiles.Count; i++)
+                        {
+                            AppliesGoopDoerModifier fromVolley = FindGoopDoerInModule(gun.Volley.projectiles[i]);
+                            if (fromVolley != null) return fromVolley;
+                        }
+                    }
+                }
+            }
+            AppliesGoopDoerModifier[] loaded = Resources.FindObjectsOfTypeAll<AppliesGoopDoerModifier>();
+            for (int j = 0; j < loaded.Length; j++)
+            {
+                if (loaded[j] != null && loaded[j].goopDefinitionToUse != null) return loaded[j];
+            }
+            return null;
+        }
+
+        private static bool ApplyAppliesGoopDoerTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsAppliesGoopDoerTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, AppliesGoopDoerTrapAction, id))
+            {
+                return true;
+            }
+            int enemyId;
+            int gunId;
+            Peer remote;
+            if (!MasteryHiddenFloorRules.TryUnpackEnemyIdAndGunId(id, out enemyId, out gunId)
+                || __instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || ((Vector2)remote.netPos - position).sqrMagnitude > 4096f)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            AppliesGoopDoerModifier mod = ResolveAppliesGoopDoerModifier(gunId);
+            if (mod != null && mod.goopDefinitionToUse != null)
+            {
+                EnemyState state;
+                if (__instance.enemyStates.TryGetValue(enemyId, out state) && state != null
+                    && state.floor == __instance.hostFloorCounter && state.actor != null
+                    && state.actor.healthHaver != null && !state.actor.healthHaver.IsDead)
+                {
+                    GoopDoer[] existing = state.actor.gameObject.GetComponents<GoopDoer>();
+                    bool alreadyHas = false;
+                    for (int i = 0; i < existing.Length; i++)
+                    {
+                        if (existing[i] != null && existing[i].updateOnPreDeath
+                            && existing[i].goopDefinition == mod.goopDefinitionToUse)
+                        {
+                            alreadyHas = true;
+                            break;
+                        }
+                    }
+                    if (!alreadyHas)
+                    {
+                        GoopDoer gd = state.actor.gameObject.AddComponent<GoopDoer>();
+                        gd.updateTiming = GoopDoer.UpdateTiming.TriggerOnly;
+                        gd.updateOnPreDeath = true;
+                        gd.goopDefinition = mod.goopDefinitionToUse;
+                        gd.defaultGoopRadius = mod.goopRadius;
+                        gd.isTimed = true;
+                    }
+                }
+                else
+                {
+                    DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(mod.goopDefinitionToUse)
+                        .TimedAddGoopCircle(position, mod.goopRadius, 1f);
+                }
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static void ClientBlackRevolverRedirectPrefix(
+            Projectile __0,
+            GameActor __1,
+            Vector2 __2)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __0 == null) return;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            uint projId = 0U;
+            plugin.remoteProjectileIds.TryGetValue(__0, out projId);
+            if (!MasteryHiddenFloorRules.ShouldSendClientBlackRevolverRedirectRequest(
+                plugin.IsClient,
+                plugin.sessionStarted,
+                primary != null && __1 == primary,
+                !(__0.Owner is PlayerController),
+                projId,
+                __2.sqrMagnitude))
+            {
+                return;
+            }
+            if (plugin.clientBlackRevolverFloor != plugin.myFloor)
+            {
+                plugin.clientBlackRevolverFloor = plugin.myFloor;
+                plugin.clientBlackRevolverRedirectedIds.Clear();
+            }
+            if (!plugin.clientBlackRevolverRedirectedIds.Add(projId)) return;
+            plugin.SendCustomEnvironmentTrapRequest((int)projId, __2.normalized, BlackRevolverRedirectTrapAction);
+        }
+
+        private static bool ApplyBlackRevolverRedirectTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsBlackRevolverRedirectTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, BlackRevolverRedirectTrapAction, id, position.sqrMagnitude))
+            {
+                return true;
+            }
+            Peer remote;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            NetworkProjectile state;
+            if (__instance.hostProjectiles.TryGetValue((uint)id, out state)
+                && state != null
+                && state.projectile != null
+                && !(state.projectile.Owner is PlayerController)
+                && ((Vector2)remote.netPos - (Vector2)state.projectile.transform.position.XY()).sqrMagnitude <= 4096f)
+            {
+                Projectile p = state.projectile;
+                p.RemoveBulletScriptControl();
+                p.Direction = position.normalized;
+                if (p.Owner != null && p.Owner.specRigidbody != null)
+                {
+                    p.specRigidbody.DeregisterSpecificCollisionException(p.Owner.specRigidbody);
+                }
+                p.allowSelfShooting = false;
+                p.collidesWithPlayer = false;
+                p.collidesWithEnemies = true;
+                if (p.Speed < 10f) p.Speed = 10f;
+                if (p.baseData.damage < ProjectileData.FixedFallbackDamageToEnemies)
+                {
+                    p.baseData.damage = ProjectileData.FixedFallbackDamageToEnemies;
+                }
+                p.UpdateCollisionMask();
+                p.ResetDistance();
+                p.Reflected();
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static void ClientKiPulseRollFramePostfix(KiPulseItem __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || __instance == null || __0 == null) return;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            int activated = KiPulseActivatedField != null ? (int)KiPulseActivatedField.GetValue(__instance) : 1;
+            if (!MasteryHiddenFloorRules.ShouldCheckClientOwnerlessKiPulse(
+                plugin.IsClient,
+                plugin.sessionStarted,
+                primary != null && __0 == primary,
+                __instance.IsOnCooldown,
+                activated,
+                __0.CurrentRollState == PlayerController.DodgeRollState.InAir,
+                __instance.DetectionRadius))
+            {
+                return;
+            }
+            if (KiPulseActivateMethod == null) return;
+            Vector2 center = __0.CenterPosition;
+            float radius = __instance.DetectionRadius;
+            for (int i = 0; i < StaticReferenceManager.AllProjectiles.Count; i++)
+            {
+                Projectile proj = StaticReferenceManager.AllProjectiles[i];
+                if (proj == null || proj.Owner != null || !proj.collidesWithPlayer) continue;
+                if (!plugin.remoteProjectileIds.ContainsKey(proj)) continue;
+                float sqrDist = (proj.transform.position.XY() - center).sqrMagnitude;
+                if (sqrDist < radius)
+                {
+                    System.Collections.IEnumerator routine =
+                        KiPulseActivateMethod.Invoke(__instance, null) as System.Collections.IEnumerator;
+                    if (routine != null) __instance.StartCoroutine(routine);
+                    break;
+                }
+            }
         }
     }
 }

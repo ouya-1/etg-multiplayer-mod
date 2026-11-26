@@ -417,7 +417,27 @@ foreach ($needle in @(
     'HeatRingModule',
     'TemporaryRadialIgniter',
     'SpawnObjectOnReloadPressed',
-    'BasicBeamController'
+    'BasicBeamController',
+    'CheeseWheelEatEnemyTrapAction',
+    'AppliesGoopDoerTrapAction',
+    'BlackRevolverRedirectTrapAction',
+    'ClientCheeseWheelCollisionPrefix',
+    'ApplyCheeseWheelEatEnemyTrapPrefix',
+    'ClientKthuliberSoulCollisionPrefix',
+    'ClientMicroCuccoUpdatePrefix',
+    'ClientBonusSpecificDamagePostfix',
+    'ClientAppliesGoopDoerPostfix',
+    'ApplyAppliesGoopDoerTrapPrefix',
+    'ClientBlackRevolverRedirectPrefix',
+    'ApplyBlackRevolverRedirectTrapPrefix',
+    'ClientKiPulseRollFramePostfix',
+    'CheeseWheelItem',
+    'KthuliberProjectileController',
+    'MicroCuccoController',
+    'BonusDamageToSpecificEnemies',
+    'AppliesGoopDoerModifier',
+    'BlackRevolverModifier',
+    'KiPulseItem'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"
