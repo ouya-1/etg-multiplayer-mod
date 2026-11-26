@@ -1,6 +1,6 @@
 # 联机项目审查验证
 
-2026-11-26，第十九轮，基线`49986576`，#1706 Goop传播/火退场恢复。最终组合`ac9ca14c`，compat376/plugin0.376.0、wire255；实际PR1708，独立离线验证完成，整体Goal仍未完成。不实机、不部署、不发行，未用WINDOW，N/T不适用。
+2026-11-26，第十九轮，基线`49986576`，#1706 Goop传播/火退场恢复。独立组合`ac9ca14c`，compat376/plugin0.376.0、wire255；实际PR1708已合`137c1915`，整体目标仍未完成。子票离线2/3行政关、R1未勾，父#9 0/2开。不实机、不部署、不发行，未用WINDOW，N/T不适用。
 
 主线产品、Carver隔离测试、Hubble隔离资源、Darwin独立静核、Ampere命令执行分开。前十八轮结果固定在[49986576验证](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/499865764adec236feba6105c28fd5824ad7e3d4/docs/current/evidence-project-review-20261125/verification.md)，旧失败、作废、接受结果保持。
 
@@ -34,8 +34,9 @@
 - `etgm-r19-final-combined-build-a7dad3e067144f85831319afa6df3b0b/result.json`：最终两字段及并行主线640源0错48警，scratch已清。
 - `etgm-r19-hello376-85201-f923b91b1d254e97a4ce770576fd1444/result.json`、`etgm-r19-opcode-85201-7e5029048e5a462a8b56516953ed60ad/selftest.log`：兼容与分派回归。
 - `etgm-r19-frozen-combined-build-db9ab92ebc4b497cb066c5b55eba735d/result.json`：ac9ca14c最终组合编译。
+- `etgm-r19-final-merge-build-13afc1191c2f45d1b52794c629992788/result.json`：d8355dc4含并行变形修复，主线再核640源0错48警，scratch清理通过；不冒充独立重跑。
 - `etgm-goop-electrified-r19-positive-118083a925c34029bc1163f811f4a3e3/result.json`：独立558/0。
 - `etgm-goop-electrified-r19-drop-total-849cfdb1060e46a7a8193100a6421bbf`、`etgm-goop-electrified-r19-drop-outro-ed1f524cab8444e4a8fa73f73db35e79`、`etgm-goop-electrified-r19-ignore-rle-d3f44dfa08ae41ce92c960f0ca5f0d74`：三有效负控，保result/test.log。
 - `etgm-goop-native-dirty-r19-85201-941812e73c9d495a8c439bbdeb7a37a8/result.json`：47/0；`etgm-goop853-9934395b4b174d70943f15f4084cab14`与`etgm-goop853-60931624b4074e5cb13de97e20e3de03`各为67项2旧失败。
 
-本轮产品工作树待合入；资源与测试作者工作树均已核路径/祖先/归属/进程及依赖后移除，所有实现已集成。独立专项与构建scratch均清理通过，仅留最小资源、结果与日志。前轮32文件、前十七轮pyc测试树及更早16文件/七根/14文件/八DLL清理拒绝保持原地，不重试或递归包含根绕过。保unitypy_site13作为当前资源提取依赖；不触local、正式插件、资源、存档配置和.codegraph。
+本轮产品、资源、测试三工作树均已核路径/祖先/归属/进程及依赖后移除，所有实现已合入。独立专项与构建scratch均清理通过，仅留最小资源、结果与日志。前轮32文件、前十七轮pyc测试树及更早16文件/七根/14文件/八DLL清理拒绝保持原地，不重试或递归包含根绕过。保unitypy_site13作为当前资源提取依赖；不触local、正式插件、资源、存档配置和.codegraph。
