@@ -34,8 +34,8 @@
 - [远端索引](http://192.168.5.4:51873/admin/etg-multiplayer-mod/issues/14#issuecomment-4004)
   仅追加到 #14；未改已有 Boss、小怪或弹幕票正文。
 - [覆盖表](coverage.md) 给出新票、并入已有、未证实和 N/A，以及全量 379 枪的归组。
-  [完整矩阵](matrix.json) 为 2,270 行、每行 7×7 格，包含 57 类控制器、
-  控制器参数、模块、蓄力档位、形态和获得触发；这些是记录数，不是缺陷数或完成率。
+  当时生成的逐行 `matrix.json` 未随仓库保存。[结构校验摘要](validation.json) 记录 2,270 行、每行 7×7 格及 57 类控制器；[分型矩阵](type-matrices.md) 是按类型汇总，不是逐行原件。
+  生成器还依赖当时的 `issues-before.json` 和产品基线，不能从当前克隆直接重放。这些是历史记录数，不是缺陷数或完成率。
 - [分型矩阵](type-matrices.md)、[形态关系](form-relations.json)、
   [源码身份](source-identities.json)、[结构校验](validation.json)、
   [发布回执](publish-receipt.json) 已保存。41 个具名小用例均为
