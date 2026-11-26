@@ -66,8 +66,5 @@ $log = if ($Case) { @(& $exe $Case) } else { @(& $exe) }
 $code = $LASTEXITCODE
 $log | Out-File -LiteralPath (Join-Path $out 'run.log') -Encoding utf8
 $log | ForEach-Object { Write-Output $_ }
-@($sources + @($source, $PSCommandPath)) |
-    ForEach-Object { Get-FileHash -LiteralPath $_ -Algorithm SHA256 } |
-    Export-Csv -LiteralPath (Join-Path $out 'inputs.csv') -NoTypeInformation -Encoding utf8
 Write-Output "SEND_BOUNDARY_OUTPUT $out"
 if ($code -ne 0) { throw 'Send boundary tests failed.' }

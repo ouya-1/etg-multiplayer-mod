@@ -80,9 +80,9 @@ function Run-Child([string]$File, [string[]]$Arguments, [string]$Name) {
 }
 
 try {
-    $names = @('EtgMultiplayerGoop.cs', 'EtgMultiplayerWorld.cs', 'EtgMultiplayerMod.cs',
-        'EtgMultiplayerGoopWire.cs', 'EtgMultiplayerProtocol.cs',
-        'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerTransport.cs')
+    $fullInputs = @('EtgMultiplayerGoopWire.cs', 'EtgMultiplayerProtocol.cs',
+        'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerTransport.cs', 'EtgMultiplayerTransportPolicy.cs')
+    $names = @('EtgMultiplayerGoop.cs', 'EtgMultiplayerWorld.cs', 'EtgMultiplayerMod.cs') + $fullInputs
     $fields = @('GoopReplayRequestSeconds', 'GoopRepairNoProgressLimit', 'GoopRepairSnapshotWaitCap',
         'GoopRepairAskPerIdCap', 'GoopUnresolvedCapacity', 'appliedGoopOpIds', 'appliedGoopOpOrder',
         'appliedGoopOpPrefix', 'goopRequestedFloor', 'goopNextExpectedOpId', 'goopCutApplied',
@@ -108,7 +108,7 @@ try {
         'private SendResult TrySendWorldPacketToPeer(byte[] packet, PeerHandle target)')
     $modMethods = @('private SendResult SendTo(byte[] pkt, PeerHandle to)',
         'private SendResult TrySendTo(byte[] pkt, PeerHandle to)',
-        'private static byte InnerTypeOf(byte[] data)')
+        'private static byte InnerTypeOf(byte[] data)', 'private ChannelId ChannelIdOf(byte[] pkt)')
 
     foreach ($mode in @('current', 'original')) {
         $source = @{}
@@ -147,8 +147,7 @@ try {
         $arguments = @('/nologo', '/noconfig', '/langversion:5', '/target:exe',
             '/r:System.dll', '/r:System.Core.dll', ('/out:"' + $exe + '"'),
             ('"' + $fixturePath + '"'), ('"' + $slicePath + '"'))
-        foreach ($name in @('EtgMultiplayerGoopWire.cs', 'EtgMultiplayerProtocol.cs',
-            'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerTransport.cs')) {
+        foreach ($name in $fullInputs) {
             $arguments += '"' + (Join-Path $output ($mode + '.input.' + $name)) + '"'
         }
         $compile = Run-Child $compiler $arguments ($mode + '.compile')
@@ -224,7 +223,7 @@ try {
         originalInput = 'git show complete source files'; originalRef = $resolvedOriginal;
         fixture = $fixture; status = $(if ($exitCode -eq 0) { 'passed' } else { 'failed' });
         commands = @($results); cleanup = $cleanup;
-        boundary = 'native/watchdog/metadata objects/catalog/SDK are explicit stubs; real World and Mod admission slices; floor-reset not run' }
+        boundary = 'native/watchdog/metadata objects/SDK are explicit stubs; real policy table, World and Mod admission slices; floor-reset not run' }
     [IO.File]::WriteAllText((Join-Path $output 'result.json'), ($record | ConvertTo-Json -Depth 6), $utf8)
     Write-Output ($record | ConvertTo-Json -Depth 6)
 }
