@@ -6,6 +6,12 @@
 
 从接受mainb801cc46正常融合原PR462，当前ED避现Marine/Ghost；原gain/cap、共享钟及尝试事件规则不变。独立核发现连接Peer没有角色pose，合法客端翻滚错查房被拒；ef79c3d4最小改查remotePlayers[assignedSlot]，计数仍按连接originBinding。真实新替身94/0；同替身仅编原95产品12/1正常FAIL，后续82未跑，旧92/0错误模型不改写。源码/原文限定独核完成，证据[修补](evidence-final280-20261114/adrenaline-r2.md)。当前2/3（本轮+0），组合已由原PR707合mainb6b1e24c并行政关票，源码合入实机未验，不补原验收、正式271不动，未WINDOW。
 
+## 2026-11-27：#1882 修复现行夹具编译
+
+`7e1488b1` 的默认入口提取真实 `ReleasePeerOrigin` 时，夹具 `Peer` 缺三个 `bool`（`hasClover`、`hasChestFriendship`、`hasBankBag`）和一个 `uint cloverSequence`。父版实跑报四个 CS1061，EXE 未启动，行为检查 0 项。仅在替身补同名同型字段，未改产品、原断言或清理脚本。独立核对了实际源码差异。
+
+修后同一入口编译成功，桌面 CLR 94 项通过、0 失败，EXE 退出 0；包括释放旧连接保房倍率，以及同句柄/换句柄重连首次翻滚不重计。**两次外层脚本均退出 1**：TEMP 所有者不匹配，清理 BLOCKED。父版 `etgm-adrenaline-offline-f10368d4d6f84005aad3563788726b99` 和候选 `etgm-adrenaline-offline-b3a515fcb9cc41008c97c38f86a398f9` 均保留，不重试删除。本轮没有实机、真实传输、WINDOW 或生产源码变更；#458 原 2/3 不变。
+
 ## 1. 原版行为
 
 [wiki实际索引](https://r.jina.ai/https://enterthegungeon.wiki.gg/wiki/Challenge_Mode?action=raw)写普通每次翻滚+2.5%、最大150%，Boss+1%、最大130%。[官方raw](https://enterthegungeon.wiki.gg/wiki/Challenge_Mode?action=raw)直连403。`decompiled/DodgeRollGameSpeedChallengeModifier.cs:5`、`:10` 保默认gain/cap；`:18`订AllPlayers.OnPreDodgeRoll，`:24`每次clear/register自身GO，`:38`注销/清源。原生事件在`decompiled/PlayerController.cs:7046`，早于`:7050`静止拒滚：**保尝试事件，不改成成功起滚，不从动画猜次数**。
