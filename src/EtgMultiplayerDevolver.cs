@@ -34,6 +34,7 @@ namespace EtgMultiplayer
         {
             harmony.Patch(AccessTools.Method(typeof(Projectile), "OnRigidbodyCollision"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DevolverProjectilePrefix"),
+                transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DevolverTranspiler"),
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DevolverScopeFinalizer"));
             harmony.Patch(AccessTools.Method(typeof(BasicBeamController), "FrameUpdate"),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DevolverBeamPrefix"),
@@ -45,13 +46,13 @@ namespace EtgMultiplayer
             InstallHealthEffectHooks(harmony);
         }
 
-        private object BeginDevolverScope(Projectile projectile, bool beam = false)
+        private object BeginDevolverScope(Projectile projectile, bool beam = false, bool collision = false)
         {
             if ((!IsClient && !hosting) || !sessionStarted || settlementPending || settlementFinalized
                 || CheckpointLocalBlocked || projectile == null
                 || projectile.Owner != GameManager.Instance.PrimaryPlayer) return null;
-            bool capture = projectile.GetComponent<DevolverModifier>() != null || projectile.AppliesFreeze || projectile.AppliesStun
-                || projectile.AppliesPoison || projectile.AppliesFire
+            bool capture = (collision && projectile.CanTransmogrify) || projectile.GetComponent<DevolverModifier>() != null
+                || projectile.AppliesFreeze || projectile.AppliesStun || projectile.AppliesPoison || projectile.AppliesFire
                 || projectile.statusEffectsToApply.Exists(effect => effect is GameActorFreezeEffect
                     || (effect is GameActorHealthEffect && (effect.GetType() == typeof(GameActorHealthEffect)
                         || effect.GetType() == typeof(GameActorFireEffect))));
@@ -76,7 +77,7 @@ namespace EtgMultiplayer
 
         public static void DevolverProjectilePrefix(Projectile __instance, ref object __state)
         {
-            if (Instance != null) __state = Instance.BeginDevolverScope(__instance);
+            if (Instance != null) __state = Instance.BeginDevolverScope(__instance, collision: true);
         }
 
         public static void DevolverBeamPrefix(BasicBeamController __instance, ref object __state)
@@ -114,9 +115,11 @@ namespace EtgMultiplayer
             return true;
         }
 
-        public static IEnumerable<CodeInstruction> DevolverTranspiler(IEnumerable<CodeInstruction> instructions)
+        public static IEnumerable<CodeInstruction> DevolverTranspiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
         {
             MethodInfo transform = AccessTools.Method(typeof(AIActor), "Transmogrify");
+            // Projectile.OnRigidbodyCollision uses this; DevolverModifier.HandleHitEnemy receives the projectile.
+            OpCode loadProjectile = original.DeclaringType == typeof(Projectile) ? OpCodes.Ldarg_0 : OpCodes.Ldarg_1;
             foreach (CodeInstruction instruction in instructions)
             {
                 if (!instruction.Calls(transform))
@@ -124,7 +127,7 @@ namespace EtgMultiplayer
                     yield return instruction;
                     continue;
                 }
-                CodeInstruction source = new CodeInstruction(OpCodes.Ldarg_1);
+                CodeInstruction source = new CodeInstruction(loadProjectile);
                 source.labels.AddRange(instruction.labels);
                 source.blocks.AddRange(instruction.blocks);
                 yield return source;

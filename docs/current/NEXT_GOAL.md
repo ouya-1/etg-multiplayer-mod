@@ -4,6 +4,8 @@
 
 接续[联机项目审查](project-review-20261125.md)第十八轮，#44[瞬时单目标](instant-single-audit-20261126.md)/PR1700已合`8701de74`、compat375：枪537原生瞄点选择、主机伤害/击退、白闪/sticky/Firework及副枪资源归属已修。独立伤害8/0、表现85/0、17负控及固定基线有效，五组相邻回归过、640源0错48警，**未实机**。#44原0/8行政关，父#373仍0/22；并行PR1697–1721保。全Goop/恢复等继续；本轮32文件、前轮pyc/旧16文件、七根/14文件/八DLL清理拒绝不重试。爆点身份迟到、存心默认关/重启pending保。
 
+图鉴、Boss集结、Meduzi夹具与变形首姿态见[并行审查](project-review-20261125.md)；#1723 普通弹变形离线过。继续枪200魅惑、626奶酪，勿计实机。
+
 当前**霸权币**（#1570/PR1572）、**非Boss/多阶段/飞行员过去**（#1529–#1564）、**老鼠/拳击**（#1517–#1527）及**无伤/隐藏与道具**（#1646–#1719）已过离线回归，**实机未验**；双端拾取、机关、Boss物理与全流程仍缺证，继续全量同步，不将合入视作完成。
 
 前序基础（均仅源码/离线过，**实机未验**，旧 FAIL/BLOCKED 保）：[动画同步](animation-sync-audit-20261124.md)六票入`cab8fb37`（含副枪playout边界）；[流程](level-flow-review-20261121.md)PR1371/1373/1375；[敌人](enemy-sync-audit-20261122.md)#1472 6/7；[玩家八反馈](player-eight-feedback-audit-20261121.md)compat332；**v0.348.0**（Release16/`d1aa85f8`，前版v0.336.0/`64575cb0`，安装仍271）。[近战](melee-audit-20261120.md)#1329；[敌怪三轮](enemy-animation-review-r3-20261120.md)/[总审](issue-displacer-image-fade-20261123.md)#1406；[开放票](open-issue-review-20261120.md)/[五反馈](player-five-sync-audit-20261119.md)/[丢弃](player-drop-sharing-audit-20261117.md)；[武器](weapon-special-projectile-audit-20261115.md)/[NPC](npc-interaction-audit-20261115.md)/[旧流程](multiplayer-flow-audit-20261115.md)旧缺口保留。
