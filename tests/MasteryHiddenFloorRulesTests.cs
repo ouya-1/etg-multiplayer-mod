@@ -518,14 +518,27 @@ public static class MasteryHiddenFloorRulesTests
             && !MasteryHiddenFloorRules.ShouldInvokeClientAnyEnemyDamagedCallback(true, false));
 
         float blessedThreshold;
-        Check("client_blessed_run_gun_swap",
-            !MasteryHiddenFloorRules.ComputeClientBlessedRunGunSwap(false, true, 5, 50f, 300f, out blessedThreshold)
+        Check("client_blessed_run_disabled",
+            MasteryHiddenFloorRules.CountClientBlessedRunGunSwaps(false, true, 5, 50f, 300f, out blessedThreshold) == 0
+            && blessedThreshold == 200f);
+        Check("client_blessed_fifth_kill_carries_damage",
+            MasteryHiddenFloorRules.CountClientBlessedRunGunSwaps(true, true, 5, 100f, 10f, out blessedThreshold) == 1
+            && blessedThreshold == 190f
+            && MasteryHiddenFloorRules.CountClientBlessedRunGunSwaps(true, false, 5, blessedThreshold, 191f, out blessedThreshold) == 1
+            && blessedThreshold == 200f);
+        Check("client_blessed_fifth_kill_exact_threshold",
+            MasteryHiddenFloorRules.CountClientBlessedRunGunSwaps(true, true, 5, 100f, 200f, out blessedThreshold) == 1
+            && blessedThreshold == 0f);
+        Check("client_blessed_fifth_kill_can_swap_twice",
+            MasteryHiddenFloorRules.CountClientBlessedRunGunSwaps(true, true, 10, 100f, 201f, out blessedThreshold) == 2
+            && blessedThreshold == 200f);
+        Check("client_blessed_other_kill_resets_then_subtracts",
+            MasteryHiddenFloorRules.CountClientBlessedRunGunSwaps(true, true, 4, 2f, 10f, out blessedThreshold) == 0
+            && blessedThreshold == 190f);
+        Check("client_blessed_nonfatal_threshold_and_minimum",
+            MasteryHiddenFloorRules.CountClientBlessedRunGunSwaps(true, false, 1, 2f, 5f, out blessedThreshold) == 1
             && blessedThreshold == 200f
-            && MasteryHiddenFloorRules.ComputeClientBlessedRunGunSwap(true, true, 5, 100f, 10f, out blessedThreshold)
-            && blessedThreshold == 200f
-            && MasteryHiddenFloorRules.ComputeClientBlessedRunGunSwap(true, false, 1, 2f, 5f, out blessedThreshold)
-            && blessedThreshold == 200f
-            && !MasteryHiddenFloorRules.ComputeClientBlessedRunGunSwap(true, false, 1, 200f, 1f, out blessedThreshold)
+            && MasteryHiddenFloorRules.CountClientBlessedRunGunSwaps(true, false, 1, blessedThreshold, 1f, out blessedThreshold) == 0
             && blessedThreshold == 197f);
 
         Check("suppress_unsynced_item_time_slow_gate",

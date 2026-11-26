@@ -839,7 +839,7 @@ namespace EtgMultiplayer
             return hasTargetHealthHaver && hasListener;
         }
 
-        public static bool ComputeClientBlessedRunGunSwap(
+        public static int CountClientBlessedRunGunSwaps(
             bool characterUsesRandomGuns,
             bool fatal,
             int enemiesKilledAfter,
@@ -847,18 +847,17 @@ namespace EtgMultiplayer
             float appliedDamage,
             out float thresholdAfter)
         {
-            if (!characterUsesRandomGuns)
+            thresholdAfter = fatal ? 200f : thresholdBefore;
+            if (!characterUsesRandomGuns) return 0;
+            int swaps = fatal && enemiesKilledAfter % 5 == 0 ? 1 : 0;
+            // OnDidDamage subtracts this hit even after the fifth-kill swap resets the threshold.
+            thresholdAfter -= System.Math.Max(appliedDamage, 3f);
+            if (thresholdAfter < 0f)
             {
-                thresholdAfter = fatal ? 200f : thresholdBefore;
-                return false;
+                thresholdAfter = 200f;
+                swaps++;
             }
-            float t = fatal ? 200f : thresholdBefore;
-            bool killSwap = fatal && enemiesKilledAfter > 0 && (enemiesKilledAfter % 5) == 0;
-            float step = appliedDamage > 3f ? appliedDamage : 3f;
-            t -= step;
-            bool dmgSwap = t < 0f;
-            thresholdAfter = (killSwap || dmgSwap) ? 200f : t;
-            return killSwap || dmgSwap;
+            return swaps;
         }
 
         public static bool ShouldSuppressUnsyncedItemTimeSlow(bool sessionActive)

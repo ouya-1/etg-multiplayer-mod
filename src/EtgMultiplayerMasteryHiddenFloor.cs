@@ -3907,9 +3907,9 @@ namespace EtgMultiplayer
             float thresholdBefore = PlayerGunGameThresholdField != null
                 ? (float)PlayerGunGameThresholdField.GetValue(local) : 200f;
             float thresholdAfter;
-            bool shouldSwap = MasteryHiddenFloorRules.ComputeClientBlessedRunGunSwap(
+            int swaps = MasteryHiddenFloorRules.CountClientBlessedRunGunSwaps(
                 local.CharacterUsesRandomGuns, fatal, kills, thresholdBefore, applied, out thresholdAfter);
-            if (shouldSwap)
+            for (int i = 0; i < swaps; i++)
             {
                 try { local.ChangeToRandomGun(); }
                 catch (Exception) { }
