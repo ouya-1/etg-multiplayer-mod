@@ -38,16 +38,9 @@ namespace EtgMultiplayer
             public string description = "";
             public string note = "";      // 归属（拿不到就不画）
             public string itemNote = "";  // dropinfo.json 的可选备注（没有就不画）
-            public float descriptionHeight;
-            public float statsHeight;
-            public float synergyHeight;
-            public float noteHeight;
-            public float itemNoteHeight;
-            public float typeHeight;
             public string shareHint = ""; // 仅日志/回归可读；绘制侧每帧重算
             public string fullName = "";  // 未裁剪的名称；面板更宽时按实际宽度重裁
             public float nameWidth = -1f;
-            public float layoutWidth = -1f;
             public float distance;
         }
 
@@ -82,6 +75,11 @@ namespace EtgMultiplayer
         {
             public float width = -1f;
             public float scale = -1f;
+            public bool Fits(float contentWidth, float hudScale)
+            {
+                return Mathf.Abs(width - contentWidth) < 0.5f && Mathf.Abs(scale - hudScale) < 0.001f;
+            }
+
             public float totalHeight;
             public float summaryY;
             public float summaryHeight;
@@ -110,7 +108,7 @@ namespace EtgMultiplayer
 
         private DropInfoRow dropInfoRow;
         private DropInfoVisualModel dropInfoVisual;
-        private DropInfoVisualLayout dropInfoVisualLayout;
+        private DropInfoVisualLayout dropInfoVisualLayout, dropInfoPreviousLayout;
         private readonly List<DropInfoHeaderBadgeRect> dropInfoHeaderBadges = new List<DropInfoHeaderBadgeRect>();
         private float dropInfoHeaderWidth = -1f;
         private float dropInfoHeaderScale = -1f;
@@ -154,8 +152,7 @@ namespace EtgMultiplayer
                 EmitDropInfoLine();
                 return;
             }
-            // 样式必须先于 BuildDropInfoRow 建好：正文测高依赖 dropInfoSubStyle，首帧为空会抛异常，
-            // 而异常后行保持 null、下面又提前 return，样式就永远建不出来（面板整块不显示）。
+            // 名称和表头按实际样式测量，先建样式再同步选中行。
             EnsureDropInfoStyles(scale);
             SyncDropInfoRow(scale);
             if (dropInfoRow == null)
@@ -545,14 +542,13 @@ namespace EtgMultiplayer
         {
             if (dropInfoRow == null) return;
             if (dropInfoVisual == null) dropInfoVisual = BuildDropInfoVisual(dropInfoRow);
-            if (dropInfoVisualLayout != null
-                && Mathf.Abs(dropInfoVisualLayout.width - contentWidth) < 0.5f
-                && Mathf.Abs(dropInfoVisualLayout.scale - scale) < 0.001f)
-            {
-                return;
-            }
-            dropInfoRow.layoutWidth = contentWidth;
-            dropInfoVisualLayout = BuildDropInfoVisualLayout(dropInfoVisual, contentWidth, scale);
+            if (dropInfoVisualLayout != null && dropInfoVisualLayout.Fits(contentWidth, scale)) return;
+            // A scrollable card measures at full width, then draws at scrollbar width every OnGUI.
+            DropInfoVisualLayout next = dropInfoPreviousLayout;
+            if (next == null || !next.Fits(contentWidth, scale))
+                next = BuildDropInfoVisualLayout(dropInfoVisual, contentWidth, scale);
+            dropInfoPreviousLayout = dropInfoVisualLayout;
+            dropInfoVisualLayout = next;
         }
 
         private DropInfoVisualLayout BuildDropInfoVisualLayout(DropInfoVisualModel visual, float width, float scale)
@@ -1074,7 +1070,7 @@ namespace EtgMultiplayer
             {
                 dropInfoRow = null;
                 dropInfoVisual = null;
-                dropInfoVisualLayout = null;
+                dropInfoVisualLayout = dropInfoPreviousLayout = null;
                 dropInfoHeaderWidth = -1f;
                 dropInfoSignature = 0;
                 dropInfoLayoutScale = scale;
@@ -1095,7 +1091,7 @@ namespace EtgMultiplayer
                     - DropInfoPanelIconSize - 10f) * scale;
                 dropInfoRow = BuildDropInfoRow(candidate, textWidth, scale);
                 dropInfoVisual = BuildDropInfoVisual(dropInfoRow);
-                dropInfoVisualLayout = null;
+                dropInfoVisualLayout = dropInfoPreviousLayout = null;
                 dropInfoHeaderWidth = -1f;
                 dropInfoBuilds++;
             }
@@ -1103,7 +1099,7 @@ namespace EtgMultiplayer
             {
                 dropInfoRow = null;
                 dropInfoVisual = null;
-                dropInfoVisualLayout = null;
+                dropInfoVisualLayout = dropInfoPreviousLayout = null;
                 LogBoth("DROP-INFO build failed: " + e.GetType().Name + " " + e.Message);
             }
         }
@@ -1213,11 +1209,6 @@ namespace EtgMultiplayer
             row.note = DropInfoOwnerNote(pickup);
             row.itemNote = DropInfoItemNote(pickup);
             row.shareHint = DropInfoShareHintText(pickup);
-            row.statsHeight = DropInfoTextHeight(dropInfoSubStyle, row.stats, textWidth - 8f * scale);
-            row.synergyHeight = DropInfoTextHeight(dropInfoSubStyle, row.synergy, textWidth - 8f * scale);
-            row.descriptionHeight = DropInfoTextHeight(dropInfoSubStyle, row.description, textWidth - 8f * scale);
-            row.noteHeight = DropInfoTextHeight(dropInfoHintStyle, row.note, textWidth - 8f * scale);
-            row.itemNoteHeight = DropInfoTextHeight(dropInfoHintStyle, row.itemNote, textWidth - 8f * scale);
             return row;
         }
 
@@ -1433,7 +1424,7 @@ namespace EtgMultiplayer
             dropInfoStyleScale = scale;
             dropInfoTextStyleGeneration = DropInfoTextGeneration;
             dropInfoHeaderWidth = -1f;
-            dropInfoVisualLayout = null;
+            dropInfoVisualLayout = dropInfoPreviousLayout = null;
 
             dropInfoTitleStyle = new GUIStyle(GUI.skin.label);
             // 游戏自带的 IMGUI skin 把 label 的 clipping 设成了裁切（`Clip`），而位图字体的字形高度比
