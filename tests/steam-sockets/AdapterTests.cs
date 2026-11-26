@@ -208,12 +208,15 @@ namespace EtgMultiplayer.SteamSocketsTests
                 int calls = fake.MessageCountersCalls;
                 for (int i = 0; i < 1000; i++) Assert.True(object.ReferenceEquals(line, TrafficLine(transport)), "cached no reformat");
                 Assert.Equal(calls, fake.MessageCountersCalls, "no SDK diagnostic polling per message");
-                byte[] large = TrafficPacket(0xEE, 100);
-                transport.TrySend(a.Peer, policy, large, 0, large.Length);
+                byte[] circle = TrafficPacket(0xEE, 100);
+                byte[] unknown = TrafficPacket(0xFF, 101);
+                Assert.Equal(SendResult.Sent, transport.TrySend(a.Peer, policy, circle, 0, circle.Length), "known opcode counted");
+                Assert.Equal(SendResult.Sent, transport.TrySend(a.Peer, policy, unknown, 0, unknown.Length), "unknown opcode counted");
                 Assert.True(object.ReferenceEquals(line, TrafficLine(transport)), "at most one summary per second");
                 clock.Advance(1.01);
                 line = TrafficLine(transport);
-                Assert.True(line.Contains("MsgUnknown@EE=0/100"), "unknown opcode visible");
+                Assert.True(line.Contains("MsgChallengeCircle@EE=0/100,"), "registered opcode keeps its policy label");
+                Assert.True(line.Contains("MsgUnknown@FF=0/101,"), "unknown opcode visible");
                 typeof(ManualClock).GetProperty("Seconds").GetSetMethod(true).Invoke(clock, new object[] { double.NaN });
                 Assert.True(object.ReferenceEquals(line, TrafficLine(transport)), "invalid clock keeps cache");
                 typeof(ManualClock).GetProperty("Seconds").GetSetMethod(true).Invoke(clock, new object[] { -10.0 });
