@@ -31,7 +31,8 @@ public sealed partial class RealPlayProbe
         public long tick;
         public uint id, sourceMillis, sourceTick;
         public float receivedAt, displayTime, anchorT;
-        public float px, py, pz, ax, ay, errPx, budgetPx, intervalMs;
+        public float px, py, pz, ax, ay, budgetPx, intervalMs;
+        public float? errPx;
     }
 
     private ShotModelRow[] shotModelRows;
@@ -148,16 +149,6 @@ public sealed partial class RealPlayProbe
         }
     }
 
-    // Unity 的 Component.transform 是属性（夹具里是字段）：先按属性再按字段取，都不存在返回 null。
-    private object ShotModelComponentTransform(object component)
-    {
-        if (component == null) return null;
-        PropertyInfo property = AccessTools.Property(component.GetType(), "transform");
-        if (property != null) return property.GetValue(component, null);
-        FieldInfo field = AccessTools.Field(component.GetType(), "transform");
-        return field == null ? null : field.GetValue(component);
-    }
-
     private void ShotModelFailure(Exception error)
     {
         shotModelError = error.ToString();
@@ -184,7 +175,14 @@ public sealed partial class RealPlayProbe
             : (frameSource == null ? 0u : Convert.ToUInt32(frameSource, CultureInfo.InvariantCulture));
         object receivedAt = ShotModelValue(frame, "lastPacket");
         row.receivedAt = receivedAt == null ? Time.unscaledTime : Convert.ToSingle(receivedAt, CultureInfo.InvariantCulture);
-        Vector3 position = (Vector3)ShotModelValue(frame, "position");
+        // 发送端取源帧；收端只取实际 sprite 的世界坐标，无对象记为 NaN，不拿收包位置冒充。
+        Vector3 position;
+        if (channel == ShotModelChannelLocal) position = (Vector3)ShotModelValue(frame, "position");
+        else
+        {
+            tk2dSprite visual = (tk2dSprite)ShotModelValue(shot, "visual");
+            position = visual != null ? visual.transform.position : new Vector3(float.NaN, float.NaN, float.NaN);
+        }
         row.px = position.x; row.py = position.y; row.pz = position.z;
         object velocityValue = ShotModelValue(frame, "velocity");
         float vx = 0f, vy = 0f;
@@ -233,15 +231,9 @@ public sealed partial class RealPlayProbe
                     row.mode = row.displayTime > newestTime ? 1 : 0;
                     if (row.model == 1 && row.displayTime - newestTime >= 0.35f) row.mode = 2;
                 }
-                object visual = ShotModelValue(shot, "visual");
-                object transform = ShotModelComponentTransform(visual);
-                if (transform != null)
-                {
-                    Vector3 shown = (Vector3)ShotModelValue(transform, "position");
-                    row.px = shown.x; row.py = shown.y; row.pz = shown.z;
-                }
             }
-            if (row.model == 1)
+            // 本行坐标与本端模型预测的 XY 残差，不是双端同刻位置差。
+            if (row.model == 1 && model != null && !float.IsNaN(row.px))
             {
                 float forward = channel == ShotModelChannelLocal
                     ? (row.sourceMillis / 1000f) - row.anchorT
@@ -263,7 +255,7 @@ public sealed partial class RealPlayProbe
         if (shotModelWriter != null) ShotModelWriteRow(row);
     }
 
-    // 把一行按固定 20 列写入 CSV（顺序=ShotModelColumns；浮点 R 保证可 round-trip，整数/uint InvariantCulture）。
+    // 按原 21 列写入 CSV；无法计算的 errPx 留空，既有分析器不把它计作零误差样本。
     private void ShotModelWriteRow(ShotModelRow row)
     {
         if (shotModelWriter == null) return;
@@ -286,7 +278,7 @@ public sealed partial class RealPlayProbe
             .Append(row.pz.ToString("R", CultureInfo.InvariantCulture)).Append(',')
             .Append(row.ax.ToString("R", CultureInfo.InvariantCulture)).Append(',')
             .Append(row.ay.ToString("R", CultureInfo.InvariantCulture)).Append(',')
-            .Append(row.errPx.ToString("R", CultureInfo.InvariantCulture)).Append(',')
+            .Append(row.errPx.HasValue ? row.errPx.Value.ToString("R", CultureInfo.InvariantCulture) : "").Append(',')
             .Append(row.budgetPx.ToString("R", CultureInfo.InvariantCulture)).Append(',')
             .Append(row.intervalMs.ToString("R", CultureInfo.InvariantCulture));
         shotModelWriter.WriteLine(shotModelLine.ToString());
