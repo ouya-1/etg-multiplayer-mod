@@ -301,5 +301,42 @@ namespace EtgMultiplayer
         {
             return sessionActive && hasTargetKey && challengeModeIsNone;
         }
+
+        public static bool ShouldPublishBarrelFireplaceFlag(
+            bool isHost,
+            bool sessionActive,
+            bool hadFlagBefore,
+            bool hasFlagAfter)
+        {
+            return isHost && sessionActive && !hadFlagBefore && hasFlagAfter;
+        }
+
+        public static bool ShouldSendClientFireplaceExtinguishRequest(
+            bool isClient,
+            bool sessionActive,
+            bool replayingFireplace,
+            bool fireStillLit)
+        {
+            return isClient && sessionActive && !replayingFireplace && fireStillLit;
+        }
+
+        public static bool IsFireplaceExtinguishTrapRequest(
+            bool isHost,
+            bool sessionActive,
+            byte direction,
+            byte expectedDirection)
+        {
+            return isHost && sessionActive && direction == expectedDirection;
+        }
+
+        public static bool ShouldWakeBelloForRemoteFiring(
+            bool isHost,
+            bool sessionActive,
+            bool isFiring,
+            int shopId,
+            bool shopAlreadyLoaded)
+        {
+            return isHost && sessionActive && isFiring && shopId > 0 && !shopAlreadyLoaded;
+        }
     }
 }

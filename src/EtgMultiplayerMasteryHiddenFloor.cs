@@ -79,6 +79,8 @@ namespace EtgMultiplayer
         private bool masteryHiddenFloorTransitionTriggered;
         private readonly float[] abbeyRemoteDwell = new float[MaxPeers + 1];
         private readonly float[] secretStairsRemoteDwell = new float[MaxPeers + 1];
+        private const byte FireplaceExtinguishTrapAction = 0xFE;
+        private readonly Dictionary<int, float> fireplaceExtinguishRequestAt = new Dictionary<int, float>();
 
         private void InstallMasteryAndHiddenFloorHooks(Harmony harmony)
         {
@@ -252,6 +254,32 @@ namespace EtgMultiplayer
             if (acceptGunsling != null)
             {
                 harmony.Patch(acceptGunsling, postfix: new HarmonyMethod(hooks, "AcceptSleepingNpcGunslingTargetPostfix"));
+            }
+            sharedBossFlags.Add(GungeonFlags.BOSSKILLED_LICH);
+            sharedBossFlags.Add(GungeonFlags.BOSSKILLED_BLOCKNER);
+            sharedBossFlags.Add(GungeonFlags.FLAG_ROLLED_BARREL_INTO_FIREPLACE);
+            MethodInfo kickableUpdate = AccessTools.Method(typeof(KickableObject), "Update");
+            if (kickableUpdate != null)
+            {
+                harmony.Patch(kickableUpdate,
+                    prefix: new HarmonyMethod(hooks, "KickableFireplaceFlagPrefix"),
+                    postfix: new HarmonyMethod(hooks, "KickableFireplaceFlagPostfix"));
+            }
+            if (fireplaceExtinguishMethod != null)
+            {
+                HarmonyMethod clientExtinguishPrefix = new HarmonyMethod(hooks, "ClientFireplaceExtinguishRequestPrefix");
+                clientExtinguishPrefix.priority = Priority.First;
+                harmony.Patch(fireplaceExtinguishMethod, prefix: clientExtinguishPrefix);
+            }
+            MethodInfo applyTrap = AccessTools.Method(hooks, "ApplyEnvironmentTrapRequest");
+            if (applyTrap != null)
+            {
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyFireplaceExtinguishTrapPrefix"));
+            }
+            MethodInfo handleBello = AccessTools.Method(hooks, "HandleBelloFiring");
+            if (handleBello != null)
+            {
+                harmony.Patch(handleBello, prefix: new HarmonyMethod(hooks, "WakeBelloBeforeFiringPrefix"));
             }
         }
 
@@ -1374,6 +1402,7 @@ namespace EtgMultiplayer
             cachedDemonFaces = new DemonFaceController[0];
             hiddenFloorCacheFloor = int.MinValue;
             nextHiddenFloorCacheAt = 0f;
+            fireplaceExtinguishRequestAt.Clear();
         }
 
         private static void WakeRatTrapdoorBeforeRequestPrefix(EtgMultiplayerPlugin __instance, RatTrapdoorMessage value)
@@ -2080,6 +2109,159 @@ namespace EtgMultiplayer
                 ChallengeManager.Instance.GunslingTargetRoom = target;
                 target.IsGunslingKingChallengeRoom = true;
                 __instance.challengeSnapshotTimer = 0f;
+                return;
+            }
+        }
+
+        private static void KickableFireplaceFlagPrefix(ref bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.hosting || !plugin.sessionStarted || plugin.IsClient || !GameStatsManager.HasInstance)
+            {
+                __state = true;
+                return;
+            }
+            __state = GameStatsManager.Instance.GetFlag(GungeonFlags.FLAG_ROLLED_BARREL_INTO_FIREPLACE);
+        }
+
+        private static void KickableFireplaceFlagPostfix(bool __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !GameStatsManager.HasInstance) return;
+            bool after = GameStatsManager.Instance.GetFlag(GungeonFlags.FLAG_ROLLED_BARREL_INTO_FIREPLACE);
+            if (MasteryHiddenFloorRules.ShouldPublishBarrelFireplaceFlag(
+                !plugin.IsClient && plugin.hosting, plugin.sessionStarted, __state, after))
+            {
+                PublishSharedBossProgress(GungeonFlags.FLAG_ROLLED_BARREL_INTO_FIREPLACE);
+            }
+        }
+
+        private static bool ClientFireplaceExtinguishRequestPrefix(FireplaceController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            bool fireLit = __instance != null && __instance.FireObject != null && __instance.FireObject.activeSelf;
+            if (plugin != null && MasteryHiddenFloorRules.ShouldSendClientFireplaceExtinguishRequest(
+                plugin.IsClient, plugin.sessionStarted, plugin.replayingFireplace, fireLit))
+            {
+                int key = __instance.GetInstanceID();
+                float now = Time.unscaledTime;
+                float lastAt;
+                if (!plugin.fireplaceExtinguishRequestAt.TryGetValue(key, out lastAt) || now - lastAt >= 0.25f)
+                {
+                    plugin.fireplaceExtinguishRequestAt[key] = now;
+                    plugin.SendEnvironmentTrapRequest(__instance, FireplaceExtinguishTrapAction);
+                }
+            }
+            return true;
+        }
+
+        private static bool ApplyFireplaceExtinguishTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsFireplaceExtinguishTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, FireplaceExtinguishTrapAction))
+            {
+                return true;
+            }
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            FireplaceController[] fps = Resources.FindObjectsOfTypeAll<FireplaceController>();
+            FireplaceController fp = null;
+            FireplaceController nearest = null;
+            float best = 4f;
+            bool finitePos = IsFinite(position.x) && IsFinite(position.y);
+            for (int i = 0; i < fps.Length; i++)
+            {
+                FireplaceController candidate = fps[i];
+                if (candidate == null || !candidate.gameObject.scene.IsValid()) continue;
+                if (EnvironmentId(EnvironmentTrap, candidate) == id)
+                {
+                    fp = candidate;
+                    break;
+                }
+                if (finitePos)
+                {
+                    float sq = ((Vector2)candidate.transform.position - position).sqrMagnitude;
+                    if (sq <= best)
+                    {
+                        best = sq;
+                        nearest = candidate;
+                    }
+                }
+            }
+            if (fp == null) fp = nearest;
+            if (fp == null)
+            {
+                __instance.ReplyEnvironmentTerminalState(id, txn, source);
+                return false;
+            }
+            Peer remote;
+            if (__instance.IsCoopDown(slot)
+                || !__instance.remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos
+                || ((Vector2)remote.netPos - (Vector2)fp.transform.position).sqrMagnitude > 1600f)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            __instance.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(fp, gm.Dungeon), fp.transform);
+            if (fp.FireObject != null && fp.FireObject.activeSelf && fireplaceExtinguishMethod != null)
+            {
+                try { fireplaceExtinguishMethod.Invoke(fp, null); }
+                catch (Exception e) { __instance.EnvironmentLogThrottled("fireplace-extinguish", "Fireplace extinguish failed: " + e.Message); }
+                RegisterFireplaceBinding(fp, gm.Dungeon);
+                FireplaceBinding binding = FindFireplaceBinding(fp);
+                if (binding != null) __instance.PublishFireplace(binding);
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static void WakeBelloBeforeFiringPrefix(EtgMultiplayerPlugin __instance, byte[] packet)
+        {
+            if (__instance == null || packet == null || __instance.IsClient
+                || !__instance.hosting || !__instance.sessionStarted)
+            {
+                return;
+            }
+            BelloFiringFact fact;
+            if (!BelloReactionWire.TryReadFiring(packet, ProtocolRevision, out fact)) return;
+            bool loaded = false;
+            if (StaticReferenceManager.AllShops != null)
+            {
+                for (int i = 0; i < StaticReferenceManager.AllShops.Count; i++)
+                {
+                    BaseShopController s = StaticReferenceManager.AllShops[i];
+                    if (s == null || s.cat == null || s.baseShopType != BaseShopController.AdditionalShopType.NONE) continue;
+                    if (EnvironmentId(0, s) == fact.Shop)
+                    {
+                        loaded = true;
+                        break;
+                    }
+                }
+            }
+            if (!MasteryHiddenFloorRules.ShouldWakeBelloForRemoteFiring(
+                true, __instance.sessionStarted, fact.IsFiring, fact.Shop, loaded))
+            {
+                return;
+            }
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+            BaseShopController[] shops = Resources.FindObjectsOfTypeAll<BaseShopController>();
+            for (int i = 0; i < shops.Length; i++)
+            {
+                BaseShopController shop = shops[i];
+                if (shop == null || !shop.gameObject.scene.IsValid() || shop.cat == null
+                    || shop.baseShopType != BaseShopController.AdditionalShopType.NONE)
+                {
+                    continue;
+                }
+                if (EnvironmentId(0, shop) != fact.Shop) continue;
+                __instance.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(shop, gm.Dungeon), shop.transform);
                 return;
             }
         }
