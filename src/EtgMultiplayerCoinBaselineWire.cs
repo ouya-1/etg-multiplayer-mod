@@ -88,9 +88,13 @@ namespace EtgMultiplayer
                 out byte[] payload)
             {
                 payload = null;
-                if (!Validate(packet) || currentWire == Guid.Empty || currentEpoch == 0
-                    || BitConverter.ToInt32(packet, 24) != currentFloor) return Result.Rejected;
-                if (wire != currentWire || epoch != currentEpoch || floor != currentFloor)
+                if (!Validate(packet) || currentWire == Guid.Empty || currentEpoch == 0) return Result.Rejected;
+                bool scopeChanged = wire != currentWire || epoch != currentEpoch || floor != currentFloor;
+                int packetFloor = BitConverter.ToInt32(packet, 24);
+                // Once this floor has started a snapshot, an older floor has nothing left to install or repair.
+                if (packetFloor != currentFloor)
+                    return !scopeChanged && packetFloor < currentFloor ? Result.Ignored : Result.Rejected;
+                if (scopeChanged)
                 {
                     wire = currentWire; epoch = currentEpoch; floor = currentFloor;
                     newest = 0; bytes = null; chunks = null; finished = false;
