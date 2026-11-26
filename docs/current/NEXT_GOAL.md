@@ -2,7 +2,7 @@
 
 ## 当前目标
 
-**v0.378.0**（#1804/Release17，前版v0.348.0/Release16/`d1aa85f8`；安装仍271）为当前测试发行：123个PR，**桥重建**（#1604，buildId 2026112601/ABI4，夹具54/0、负控2败），642源0错49警，Build458/Verify449，恢复HCP17/CJ18/NPC2，未实机。[说明](RELEASE-v0.378.0.md)/[证据](evidence-release378-20261126/verification.md)。
+**v0.378.0**（#1804/Release17/tag`122ffb8c`，前版v0.348.0/Release16/`d1aa85f8`；安装仍271）为当前测试发行：123个PR，**桥重建**（#1604，buildId 2026112601/ABI4，夹具54/0、负控2败），642源0错49警，Build458/Verify449，下载复验449，恢复HCP17/CJ18/NPC2，未实机。[说明](RELEASE-v0.378.0.md)/[证据](evidence-release378-20261126/verification.md)。
 
 接续[项目审查](project-review-20261125.md)第十九轮，#1706[Goop恢复](issue1706-goop-reaction-state.md)/PR1708合`137c1915`：独立558/0、三负控有效，#1706离线2/3行政关、父#9 0/2开，S3两旧失败保；爆点身份迟到、存心默认关/重启pending保。清理拒绝项不重试。
 

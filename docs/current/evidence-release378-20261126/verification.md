@@ -40,7 +40,13 @@ Build 458 项通过（[package-build.json](package-build.json)）。在另一独
 
 ## 发布顺序与回读
 
-（本节在上传与回读完成后补齐）
+发行文档先合入 main（PR #1805，合并点 `122ffb8c`），tag `v0.378.0` 固定 `122ffb8c50a71173452ff096182e814b866e034e`。
+
+Release17 创建时显式传 `draft=true`、`prerelease=true`，创建后回读仍是草稿；随后上传两个附件（asset44 插件包 2,783,293 字节、asset45 整包 3,379,067 字节），再次回读仍是草稿。
+
+接着从 Gitea 重新下载两个实际附件到新目录：本地 Verify 449 项通过（[download-verify.json](download-verify.json)），独立只读 17 项检查确认下载件与构建件 DLL/桥同哈希、条目数与继承文件一致（[download-independent.json](download-independent.json)）。全部通过后才 PATCH 为 `draft=false`、`prerelease=true`；最终回读为 Release17、tag 指向 `122ffb8c`、两个附件名称与大小成立（[publication.json](publication.json)）。
+
+本轮操作失败与偏差如实保留：首次调用接收计数夹具时用了自建输出目录，被 `New-OfflineFixture` 的命名/新建规则拒绝，未产生夹具目录；改用工具默认的全新 TEMP 目录后通过。桥构建第一次用了已存在的输出目录，被 `build_bridge.ps1` 的 "OutputDirectory must be new" 拒绝，未产生输出；换新目录后重编。第二次构建前已提升 `EGMT_BUILD_ID`，因此重编才得到 `2026112601`。宿主无全局 MSVC/SDK，工具链取自上一轮私有 TEMP 提取物。
 
 ## 边界
 
