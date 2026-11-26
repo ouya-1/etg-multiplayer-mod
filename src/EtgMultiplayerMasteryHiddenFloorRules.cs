@@ -3044,5 +3044,30 @@ namespace EtgMultiplayer
                 && isLocalOwner
                 && hasNullParentRoom;
         }
+
+        public static bool ShouldOverrideClientOrbitalAcquireTarget(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool hasRoom)
+        {
+            return isClient && sessionActive && isLocalOwner && hasRoom;
+        }
+
+        public static bool ShouldScopeClientNearestEnemyLookup(
+            bool isClient,
+            bool sessionActive,
+            bool isOwnerEligible)
+        {
+            return isClient && sessionActive && isOwnerEligible;
+        }
+
+        public static bool ShouldScopeClientAmbientSynergyTargets(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner)
+        {
+            return isClient && sessionActive && isLocalOwner;
+        }
     }
 }
