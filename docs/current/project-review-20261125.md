@@ -255,6 +255,10 @@
 
 键盘设置的目标 3、实际输入判断与图鉴显示均已沿调用点核实。绑定模板时锁定键名会留下旧提示；修复只影响提示文本，见[图鉴专题](drop-info-details-20261114.md)。另排除一个候选来源误报：原生 `Gun.DropGun` 先将枪的 sprite 交给投掷体刚体（`decompiled/Gun.cs:2527–2529`）；`Projectile.BecomeDebris` 又把同一 sprite 交给碎片（`decompiled/Projectile.cs:1568`）。因此不能把 `CollectGroundPickupCandidates` 先看 `d.sprite` 解释成正常丢枪必按错误的父对象图像测距。未重判 #294/#375。
 
+### #1866：新弹创建日志先判预算，再拼字段
+
+沿 `0x77` 的源端采样、Legacy 发送、收包与队友弹首次建模核对，确认 #300 提过的日志格式化仍在现役收发两处发生。此次只移动格式化，没把“发送成功”当“远端已应用”，也没把可靠包调成不可靠。保留 #300 的历史失败和 #377 未归因项。分配实测、时限和原始文本控制见[卡顿专题](steam-stutter-audit-20261120.md)。
+
 ## 全项目仍需继续
 
 `ed0d22f6` 有 7,773 个 tracked 路径（tests 3,329；其余目录数量同下列 `b25b3e12` 基线）。本轮完整阅读两份运动分析器 `tests/analyze_motion_backsteps.py`、`tests/analyze_projectile_motion.ps1`、记录器 `tests/RealPlayProjectileMotion.cs`、轻重档汇总及其离线门；前者测远端身体而非玩家弹。另读完整的 `src/EtgMultiplayerWolfHits.cs` 与 `src/EtgMultiplayerPlayerOrbitalDamage.cs`：Wolf 仅效果的真实包有 action，排队端不因直伤为 0 调用伤害；蓝色轨道石的真实回调转发原生 `DamageToEnemiesOnShot`，原版默认 10，不能仅凭零值分支就推断常规游戏出错。这是源路径核验，不算实机或全域覆盖。

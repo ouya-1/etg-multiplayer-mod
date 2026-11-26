@@ -510,10 +510,7 @@ namespace EtgMultiplayer
             WatchProjectile(projectile);
             if (!LocalPlayerShotProductionCurrent(shot, context)) return;
             // 第 22 轮：与收端 `[shots-make]` 同格式的 id 对齐行（同一个 id 能被端到端追踪）。
-            ShotMakeLog("send", "id=" + shot.frame.id + " tmpl=" + shot.frame.template
-                + " kind=" + shot.frame.kind + " mv=" + shot.frame.module + ":" + shot.frame.variant
-                + " flags=" + shot.frame.flags + " pos=" + shot.frame.position.x.ToString("F1") + ","
-                + shot.frame.position.y.ToString("F1"));
+            ShotMakeLog(true, shot.frame);
             SendPlayerShots(new List<PlayerShot> { shot }, 0, 1);
         }
 
@@ -643,9 +640,8 @@ namespace EtgMultiplayer
         // 节流按**通道各一条/秒**：stage 里各端会同时打自己的 `send`（本端那一类）和 `recv`（别人的类），
         // 共用一个 1s 闸会把我们要对齐的那条（如 bee 的 `recv`）让给自己那一发 —— 那样仪器就白装了。
         // 预算仍是**每端每 60s 窗口 60 条**（含抑制计数 `shotMakeLogSuppressed`）。
-        private void ShotMakeLog(string channel, string message)
+        private void ShotMakeLog(bool sending, NetworkProjectile frame)
         {
-            bool sending = channel == "send";
             if (Time.unscaledTime - shotMakeLogWindowAt > ShotMakeLogWindow)
             {
                 shotMakeLogWindowAt = Time.unscaledTime;
@@ -659,7 +655,10 @@ namespace EtgMultiplayer
             }
             if (sending) shotMakeSendLogAt = Time.unscaledTime; else shotMakeRecvLogAt = Time.unscaledTime;
             shotMakeLogsInWindow++;
-            LogBoth("[shots-make] " + channel + ": " + message
+            LogBoth((sending ? "[shots-make] send: " : "[shots-make] recv: slot=" + frame.owner + " ")
+                + "id=" + frame.id + " tmpl=" + frame.template + " kind=" + frame.kind
+                + " mv=" + frame.module + ":" + frame.variant + " flags=" + frame.flags
+                + " pos=" + frame.position.x.ToString("F1") + "," + frame.position.y.ToString("F1")
                 + (shotMakeLogSuppressed > 0 ? " (+" + shotMakeLogSuppressed + " suppressed)" : ""));
             shotMakeLogSuppressed = 0;
         }
@@ -821,10 +820,7 @@ namespace EtgMultiplayer
                     // 第 22 轮：**本端第一次见到这一发**。`[shots-make]` 与射手端的 `[shots-make-send]` 用同一个
                     // id/template/kind/module:variant 对齐 ⇒ 下一跑"某类弹丸的副本在收端到底有没有被创建"可以直接
                     // 对 id 判定，而不再靠 `presented`（它分不开"从未创建"和"创建了但不可见"，见 `tests` 侧读法）。
-                    ShotMakeLog("recv", "slot=" + slot + " id=" + shot.frame.id + " tmpl=" + shot.frame.template
-                        + " kind=" + shot.frame.kind + " mv=" + shot.frame.module + ":" + shot.frame.variant
-                        + " flags=" + shot.frame.flags + " pos=" + shot.frame.position.x.ToString("F1") + ","
-                        + shot.frame.position.y.ToString("F1"));
+                    ShotMakeLog(false, shot.frame);
                     shot.firstSeen = Time.unscaledTime;   // 第 26 轮：存活读数的起点 = 本端首个 0x77 帧。
                     SpawnRemoteFireCasing(shot);
                 }

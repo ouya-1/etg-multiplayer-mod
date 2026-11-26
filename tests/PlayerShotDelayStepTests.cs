@@ -124,7 +124,7 @@ namespace EtgMultiplayer
         private void ChallengeFriendlyFireVisualEnded(ulong key) { }
         private void SpawnRemoteFireCasing(PlayerShot shot) { }
         private void ShotDropLog(string kind, string message) { }
-        private void ShotMakeLog(string channel, string message) { }
+        private void ShotMakeLog(bool sending, NetworkProjectile frame) { }
         private void LogBoth(string message) { }
 
         private const int PacketCount = 64;
