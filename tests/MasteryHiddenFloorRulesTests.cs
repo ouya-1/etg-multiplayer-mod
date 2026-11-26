@@ -1117,6 +1117,38 @@ public static class MasteryHiddenFloorRulesTests
         Check("r26_companion_attribution_scoping_and_monsterball_gates",
             r26AttrOk && r26RoomOk && r26BallCapOk && r26BallRelOk);
 
+        bool r27CtxOk = MasteryHiddenFloorRules.ShouldInvokeClientDealtDamageContextCallback(true, true)
+            && !MasteryHiddenFloorRules.ShouldInvokeClientDealtDamageContextCallback(false, true)
+            && !MasteryHiddenFloorRules.ShouldInvokeClientDealtDamageContextCallback(true, false);
+        bool r27ReplicaCheckOk = MasteryHiddenFloorRules.ShouldScopeClientReplicaEnemyCheck(true, true, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientReplicaEnemyCheck(false, true, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientReplicaEnemyCheck(true, false, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientReplicaEnemyCheck(true, true, false);
+        bool r27SpawnCheckOk = MasteryHiddenFloorRules.ShouldScopeClientSpawnObjectEnemyCheck(true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientSpawnObjectEnemyCheck(true, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientSpawnObjectEnemyCheck(true, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldScopeClientSpawnObjectEnemyCheck(false, true, true, true);
+        Check("r27_dealt_damage_context_and_replica_enemy_check_gates",
+            r27CtxOk && r27ReplicaCheckOk && r27SpawnCheckOk);
+
+        bool r28ScopeOk = MasteryHiddenFloorRules.ShouldScopeClientDirectStunForward(true, true, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientDirectStunForward(false, true, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientDirectStunForward(true, false, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientDirectStunForward(true, true, false);
+        bool r28SendOk = MasteryHiddenFloorRules.ShouldSendClientScopedStunRequest(
+                true, true, true, 456, false, 1.0f, 0.35f, 0.35f)
+            && !MasteryHiddenFloorRules.ShouldSendClientScopedStunRequest(
+                true, true, false, 456, false, 1.0f, 0.35f, 0.35f)
+            && !MasteryHiddenFloorRules.ShouldSendClientScopedStunRequest(
+                true, true, true, 0, false, 1.0f, 0.35f, 0.35f)
+            && !MasteryHiddenFloorRules.ShouldSendClientScopedStunRequest(
+                true, true, true, 456, true, 1.0f, 0.35f, 0.35f)
+            && !MasteryHiddenFloorRules.ShouldSendClientScopedStunRequest(
+                true, true, true, 456, false, 0f, 0.35f, 0.35f)
+            && !MasteryHiddenFloorRules.ShouldSendClientScopedStunRequest(
+                true, true, true, 456, false, 1.0f, 0.2f, 0.35f);
+        Check("r28_direct_stun_forward_gates", r28ScopeOk && r28SendOk);
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

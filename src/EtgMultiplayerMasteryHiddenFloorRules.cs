@@ -3134,5 +3134,56 @@ namespace EtgMultiplayer
                 && !float.IsNaN(posX) && !float.IsInfinity(posX)
                 && !float.IsNaN(posY) && !float.IsInfinity(posY);
         }
+
+        public static bool ShouldInvokeClientDealtDamageContextCallback(
+            bool hasTarget,
+            bool hasDelegate)
+        {
+            return hasTarget && hasDelegate;
+        }
+
+        public static bool ShouldScopeClientReplicaEnemyCheck(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner)
+        {
+            return isClient && sessionActive && isLocalOwner;
+        }
+
+        public static bool ShouldScopeClientSpawnObjectEnemyCheck(
+            bool isClient,
+            bool sessionActive,
+            bool requireEnemiesInRoom,
+            bool isLocalOwner)
+        {
+            return isClient && sessionActive && requireEnemiesInRoom && isLocalOwner;
+        }
+
+        public static bool ShouldScopeClientDirectStunForward(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner)
+        {
+            return isClient && sessionActive && isLocalOwner;
+        }
+
+        public static bool ShouldSendClientScopedStunRequest(
+            bool isClient,
+            bool sessionActive,
+            bool scopeActive,
+            int enemyId,
+            bool isBoss,
+            float durationSeconds,
+            float elapsedSinceLastSend,
+            float throttleInterval)
+        {
+            return isClient
+                && sessionActive
+                && scopeActive
+                && enemyId > 0
+                && !isBoss
+                && durationSeconds > 0f
+                && elapsedSinceLastSend >= throttleInterval;
+        }
     }
 }
