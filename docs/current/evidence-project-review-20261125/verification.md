@@ -1,6 +1,6 @@
 # 联机项目审查验证
 
-2026-11-26，第十五轮。基线`d031d299`，实际[PR1687](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1687)，最终产品/夹具修正`f54033bc`，compat372/plugin0.372.0、wire255。本轮限定离线验证完成收尾，全项目审查未完成。
+2026-11-26，第十五轮。基线`d031d299`，实际[PR1687](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1687)已合`ae3a2636`，最终产品/夹具修正`f54033bc`，compat372/plugin0.372.0、wire255。本轮限定离线交付完成，全项目审查未完成。
 
 PowerShell7/NoProfile；只编译、CLR和被动资源读取，无游戏/Unity/Wwise/Steam实机、部署或发行，未用WINDOW，N/T不适用。作者Meitner/Socrates、独立静核Halley与执行Archimedes分开。前十四轮完整记录固定在[d031d299原验证](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/d031d299acf442889c15d9956bfb1ef5553f82b6/docs/current/evidence-project-review-20261125/verification.md)，旧失败和拒绝不改写。
 
@@ -42,6 +42,8 @@ PowerShell7/NoProfile；只编译、CLR和被动资源读取，无游戏/Unity/W
 
 ## 交付与清理
 
-#219/#233保原0/6（+0），#374保0/2（+0）；离线通过不满足原全原生条款，PR实际合入后依用户规则行政关功能票，明确源码已合入、实机未验。父总表继续，整体Goal仍active。
+#219/#233保原0/6（+0），#374保0/2（+0）；离线通过不满足原全原生条款，两票正文/≤300字结论已更新，PR实际合入后依用户规则行政关闭，明确源码已合入、实机未验。父总表继续开放，整体Goal仍active。
 
-gun-light/mask-talk作者工作树已在集成、clean、worker关闭、绝对TEMP/祖先后代无reparse/owner/无消费者核后移除；integration待交付。所有本轮CLR与build通过现役runner清scratch；相邻新生成输出接入OfflineFixture后清理，不触前轮拒绝。前十四轮16文件、前十三轮七根、前十二轮14桌技文件、前十一轮八DLL与更早拒绝均保留且不重试；范围沿不可变历史链接。unitypy_site13当前被动资源依赖保留，不触local/正式插件/资源/存档配置/.codegraph，不记回收量。
+gun-light/mask-talk/integration三工作树已在集成、clean、worker关闭、绝对TEMP/祖先后代无reparse/owner/无消费者核后移除。所有本轮CLR与build通过现役runner清scratch；相邻新生成输出接入OfflineFixture后清理，本轮无新增拒绝，不触前轮拒绝。前十四轮16文件、前十三轮七根、前十二轮14桌技文件、前十一轮八DLL与更早拒绝均保留且不重试；范围沿不可变历史链接。unitypy_site13当前被动资源依赖保留，不触local/正式插件/资源/存档配置/.codegraph，不记回收量。
+
+逐提交安全检查、正常推送与PR合并、主仓快进并核HEAD=origin/main；历史未跟踪工具保留。未运行原生，未把关票数/离线断言当功能完成率。

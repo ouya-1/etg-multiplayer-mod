@@ -6,7 +6,7 @@
 
 开场`d031d299`已fetch并核HEAD=origin/main，26开放Issue正文/1010条去重完整评论、3里程碑、0开放PR及最新8提交已取。#219/#233正文和全部评论已读，按#374合并说明重开原功能票，不另换原六条判据。主仓历史未跟踪`tools/_review_ildump.ps1`未动；父AGENTS不存在，PowerShell7禁profile，CodeGraph先导航，源/反编译实核，不改索引。
 
-实际[PR1687](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1687)已含两项产品与共享接线，最终产品`f54033bc`，compat372/plugin0.372.0、wire255。实现、独立静核与命令执行分开。当前不实机/部署/发行，未用WINDOW，N/T不适用。
+实际[PR1687](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1687)已合`ae3a2636`，含两项产品与共享接线，最终产品`f54033bc`，compat372/plugin0.372.0、wire255。实现、独立静核与命令执行分开。当前不实机/部署/发行，未用WINDOW，N/T不适用。
 
 ## 修复与证据
 
@@ -15,7 +15,7 @@
 | #219 枪灯 | 主副手真实Gun.light强度/颜色/姿态/启停，帧末采集；最终gun anchor与实际worldZ-worldY残差，纯Light消费；普通变化沿快照节流、终点心跳重述 | 独立167/0、三有效负控；共享helper补测后独立169/0。15灯被动资源绑定与原充能/结束方法执行成立；真实照明/帧序未验，原0/6（+0）保 |
 | #233 Mask对白 | 真实DoAmbientTalk选中原文、talkPoint/框Instance/登记与终点，固定原文本，不重选概率/友情；同框不重建，等descriptor时保原揭字 | 独立旧340/0后新增正常等待修复，当前独立345/0、四有效负控；原0/6（+0）保。真实字体/揭字时序、双端/Steam未验 |
 
-最终组合633源/63PNG/18引用、0错48警，compiler0、scratch与DLL清；opcode238/238、policy235行/reasons0，Hello compat372为30/0。实际结果/输出及未验边界见[验证](evidence-project-review-20261125/verification.md)与[枪灯/对白专题](gun-light-mask-dialogue-20261126.md)。两票原判据含原生闭环，未因离线结果补勾；PR合入后按现行口径行政关闭功能票，父#374及总表继续开放。
+最终组合633源/63PNG/18引用、0错48警，compiler0、scratch与DLL清；opcode238/238、policy235行/reasons0，Hello compat372为30/0。实际结果/输出及未验边界见[验证](evidence-project-review-20261125/verification.md)与[枪灯/对白专题](gun-light-mask-dialogue-20261126.md)。两票正文/≤300字结论已更新，原判据含原生闭环，未因离线结果补勾；按“源码已合入、实机未验”行政关闭，父#374及总表继续开放。
 
 ## 发现与纠正
 
@@ -42,4 +42,6 @@
 
 前十四轮完整结果固定在[d031d299台账](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/d031d299acf442889c15d9956bfb1ef5553f82b6/docs/current/project-review-20261125.md)及[验证](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/d031d299acf442889c15d9956bfb1ef5553f82b6/docs/current/evidence-project-review-20261125/verification.md)，保PR1686及更早历史，不复制旧计划。
 
-本轮gun-light/mask-talk两个作者工作树已集成、clean、worker关闭，并核绝对TEMP/祖先后代无reparse/owner/无消费者后移除；integration待最终交付。专属CLR与build生成物由现役runner清scratch，保轻量结果。前十四轮16生成文件、前十三轮七输出根、前十二轮14桌技文件、前十一轮八DLL及更早拒绝均未重试。当前unitypy_site13为资源读取依赖保留，不触local、正式插件、资源、存档配置或.codegraph。
+本轮gun-light/mask-talk/integration三工作树已集成、clean、worker关闭，并核绝对TEMP/祖先后代无reparse/owner/无消费者后移除。专属CLR与build生成物、相邻回归scratch由现役流程清理，保轻量结果，本轮无新增清理拒绝。前十四轮16生成文件、前十三轮七输出根、前十二轮14桌技文件、前十一轮八DLL及更早拒绝均未重试。当前unitypy_site13为资源读取依赖保留，不触local、正式插件、资源、存档配置或.codegraph。
+
+逐待推提交安全检查、明确路径暂存与正常推送/PR合并，主仓合法快进并核HEAD=origin/main，保原历史未跟踪工具。整体Goal继续，不将两票源码合入当全产品完成。
