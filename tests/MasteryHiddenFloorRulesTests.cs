@@ -208,6 +208,37 @@ public static class MasteryHiddenFloorRulesTests
             && !MasteryHiddenFloorRules.ShouldInterceptClientDemonFaceWaterBeam(true, false, true)
             && !MasteryHiddenFloorRules.ShouldInterceptClientDemonFaceWaterBeam(true, true, false));
 
+        // 16. Client Dragun companion / Super Space Turtle unlocks
+        Check("client_companion_sunlight_spear_awarded",
+            MasteryHiddenFloorRules.ShouldAwardClientCompanionSunlightSpearFlag(true, true, true, true, false));
+        Check("client_companion_sunlight_spear_denied_without_companion_or_credited",
+            !MasteryHiddenFloorRules.ShouldAwardClientCompanionSunlightSpearFlag(true, true, true, false, false)
+            && !MasteryHiddenFloorRules.ShouldAwardClientCompanionSunlightSpearFlag(true, true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldAwardClientCompanionSunlightSpearFlag(false, true, true, true, false));
+        Check("client_dragun_turtle_awarded",
+            MasteryHiddenFloorRules.ShouldAwardClientDragunWithTurtleFlag(true, true, true, true, false));
+        Check("client_dragun_turtle_denied_when_missing_or_credited",
+            !MasteryHiddenFloorRules.ShouldAwardClientDragunWithTurtleFlag(true, true, true, false, false)
+            && !MasteryHiddenFloorRules.ShouldAwardClientDragunWithTurtleFlag(true, true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldAwardClientDragunWithTurtleFlag(true, true, false, true, false));
+
+        // 17. Spared Red-Caped Bullet Kin unlock progression
+        Check("secret_bulletman_flag_range",
+            MasteryHiddenFloorRules.IsSecretBulletManFlag(5001)
+            && MasteryHiddenFloorRules.IsSecretBulletManFlag(5005)
+            && !MasteryHiddenFloorRules.IsSecretBulletManFlag(5000)
+            && !MasteryHiddenFloorRules.IsSecretBulletManFlag(5006));
+        Check("secret_bulletman_selects_newly_unlocked_index",
+            MasteryHiddenFloorRules.SelectNewlyUnlockedSecretBulletManFlagIndex(0, 1) == 1
+            && MasteryHiddenFloorRules.SelectNewlyUnlockedSecretBulletManFlagIndex(4, 5) == 5
+            && MasteryHiddenFloorRules.SelectNewlyUnlockedSecretBulletManFlagIndex(5, 5) == 0
+            && MasteryHiddenFloorRules.SelectNewlyUnlockedSecretBulletManFlagIndex(2, 2) == 0);
+        Check("secret_bulletman_host_publish_gate",
+            MasteryHiddenFloorRules.ShouldPublishSparedSecretBulletMan(true, true, 3)
+            && !MasteryHiddenFloorRules.ShouldPublishSparedSecretBulletMan(false, true, 3)
+            && !MasteryHiddenFloorRules.ShouldPublishSparedSecretBulletMan(true, false, 3)
+            && !MasteryHiddenFloorRules.ShouldPublishSparedSecretBulletMan(true, true, 0));
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

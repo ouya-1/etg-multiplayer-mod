@@ -232,5 +232,44 @@ namespace EtgMultiplayer
         {
             return isClient && sessionActive && hasWaterDamageType;
         }
+
+        public static bool ShouldAwardClientCompanionSunlightSpearFlag(
+            bool isClient,
+            bool sessionActive,
+            bool isDragunKillFlag,
+            bool hasActiveCompanion,
+            bool alreadyCreditedOnFloor)
+        {
+            return isClient && sessionActive && isDragunKillFlag && hasActiveCompanion && !alreadyCreditedOnFloor;
+        }
+
+        public static bool ShouldAwardClientDragunWithTurtleFlag(
+            bool isClient,
+            bool sessionActive,
+            bool isDragunKillFlag,
+            bool hasSuperSpaceTurtle,
+            bool alreadyCreditedOnFloor)
+        {
+            return isClient && sessionActive && isDragunKillFlag && hasSuperSpaceTurtle && !alreadyCreditedOnFloor;
+        }
+
+        public static bool IsSecretBulletManFlag(int flagValue)
+        {
+            return flagValue >= 5001 && flagValue <= 5005;
+        }
+
+        public static int SelectNewlyUnlockedSecretBulletManFlagIndex(int countBefore, int countAfter)
+        {
+            if (countAfter > countBefore && countAfter >= 1 && countAfter <= 5) return countAfter;
+            return 0;
+        }
+
+        public static bool ShouldPublishSparedSecretBulletMan(
+            bool isHost,
+            bool sessionActive,
+            int newlyUnlockedIndex)
+        {
+            return isHost && sessionActive && newlyUnlockedIndex >= 1 && newlyUnlockedIndex <= 5;
+        }
     }
 }
