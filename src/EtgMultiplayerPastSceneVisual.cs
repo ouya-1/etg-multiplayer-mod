@@ -349,7 +349,7 @@ namespace EtgMultiplayer
                 for (int index = 0; index < uv2.Length; index++) uv2[index] = new Vector2(frame.Uv2[index * 2], frame.Uv2[index * 2 + 1]);
                 mesh.Clear(); mesh.vertices = vertices; mesh.uv = uv; mesh.uv2 = uv2; mesh.colors32 = colors; mesh.normals = normals;
                 mesh.subMeshCount = frame.Triangles.Length;
-                for (int submesh = 0; submesh < frame.Triangles.Length; submesh++) mesh.SetTriangles(frame.Triangles[submesh], submesh);
+                for (int submesh = 0; submesh < frame.Triangles.Length; submesh++) mesh.SetTriangles(frame.Triangles[submesh], submesh, false);
                 mesh.RecalculateBounds();
             }
             renderer.enabled = frame.Visible;
