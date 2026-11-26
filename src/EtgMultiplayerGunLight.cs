@@ -55,8 +55,7 @@ namespace EtgMultiplayer
                 if (!present && !source.Sent) continue;
                 Light light = present ? gun.light : null;
                 bool changed = !source.Sent || source.Light != light || source.Frame.Flags != frame.Flags
-                    || source.Frame.GunId != frame.GunId || source.Frame.EquipmentRevision != frame.EquipmentRevision
-                    || source.Frame.Intensity != frame.Intensity;
+                    || source.Frame.GunId != frame.GunId || source.Frame.EquipmentRevision != frame.EquipmentRevision;
                 if (!changed && Time.unscaledTime < source.NextSample) continue;
                 frame.Slot = IsClient ? mySlot : (byte)0;
                 frame.Sequence = ++gunLightSequence;
