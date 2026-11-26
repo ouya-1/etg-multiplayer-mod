@@ -1485,6 +1485,8 @@ namespace EtgMultiplayer
                 InstallPlayerDownwellAfterImageHooks(h);
                 InstallCompanionPetHooks(h);
                 InstallPlayerBattleStandardHooks(h);
+                InstallPlayerRageFaceHooks(h);
+                InstallPlayerJetpackHooks(h);
                 try { InstallGunPresentationHooks(h); remoteGunVfxReplay = ReplayRemoteHandGunVfx; }
                 catch (Exception e) { LogBoth("Gun presentation hooks failed: " + e); }
                 try { InstallBigShotgunPresentationHooks(h); }
@@ -2067,6 +2069,8 @@ namespace EtgMultiplayer
             TickPlayerCosmicSource();
             TickPlayerCosmicBodies();
             TickPlayerBattleStandard();
+            TickPlayerRageFace();
+            TickPlayerJetpack();
             TickPlayerCheese();
             TickPlayerCardboard();
             TickPlayerCigarette();
@@ -5680,6 +5684,8 @@ namespace EtgMultiplayer
             ClearPlayerBurnBurst();
             ClearPlayerCosmic();
             ClearPlayerBattleStandard();
+            ClearPlayerRageFace();
+            ClearPlayerJetpack();
             // 尸体同步状态（认领/绑定/跟随者/移除墓碑）也是楼层级：换层或重开之后不许跟着进新楼层。
             ResetCorpseState("floor or session reset");
             // 敌人状态（待定记录 + 上次发过的样本）同样是楼层级。
@@ -7438,6 +7444,8 @@ namespace EtgMultiplayer
             { if (IsClient) ReceivePlayerDownwellAfterImage(data); }
             else if (type == MsgPlayerCosmic) { if (IsClient) ReceivePlayerCosmic(data); }
             else if (type == MsgPlayerBattleStandardState) { if (IsClient) ReceivePlayerBattleStandard(data); }
+            else if (type == MsgPlayerRageFaceState || type == MsgPlayerRageFaceEvent) { if (IsClient) ReceivePlayerRageFace(data); }
+            else if (type == MsgPlayerJetpackState) { if (IsClient) ReceivePlayerJetpack(data); }
             else if (type == MsgPlayerArmorDrop) { if (IsClient) HandlePlayerArmorDrop(data); }
             else if (type == MovingHazardWire.Message) { if (IsClient) HandleMovingHazards(data); }
             // #220：主机对客机上行帧的接收 ACK（客机只用于停止自己的重发窗口）。
@@ -7851,6 +7859,11 @@ namespace EtgMultiplayer
                     return PlayerCosmicWire.Valid(data, ProtocolRevision);
                 case MsgPlayerBattleStandardState:
                     return PlayerBattleStandardWire.Valid(data, ProtocolRevision);
+                case MsgPlayerRageFaceState:
+                case MsgPlayerRageFaceEvent:
+                    return PlayerRageFaceWire.Valid(data, ProtocolRevision);
+                case MsgPlayerJetpackState:
+                    return PlayerJetpackWire.Valid(data, ProtocolRevision);
                 case MeduziCorpseWire.Message:
                     return MeduziCorpseWire.Valid(data, ProtocolRevision);
                 case MsgPlayerArmorDrop:

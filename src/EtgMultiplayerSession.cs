@@ -402,6 +402,8 @@ namespace EtgMultiplayer
             ClearPlayerBurnBurst();
             ClearPlayerCosmic();
             ClearPlayerBattleStandard();
+            ClearPlayerRageFace();
+            ClearPlayerJetpack();
             if (reason != "slot-assignment")
             {
                 playerItemPoofSeen.Clear();
@@ -916,6 +918,8 @@ namespace EtgMultiplayer
             ClearPlayerBurnBurstSlot(connection.assignedSlot);
             ClearPlayerCosmicSlot(connection.assignedSlot);
             ClearPlayerBattleStandardSlot(connection.assignedSlot);
+            ClearPlayerRageFaceSlot(connection.assignedSlot);
+            ClearPlayerJetpackSlot(connection.assignedSlot);
             ReleasePeerOrigin(connection);
             ReleasePeerPoseNamespace(connection);
         }
@@ -927,6 +931,8 @@ namespace EtgMultiplayer
             ClearPlayerBurnBurstSlot(slot);
             ClearPlayerCosmicSlot(slot);
             ClearPlayerBattleStandardSlot(slot);
+            ClearPlayerRageFaceSlot(slot);
+            ClearPlayerJetpackSlot(slot);
             ClearCompanionPetSlot(slot);
             if (IsClient)
             {
@@ -995,6 +1001,8 @@ namespace EtgMultiplayer
             ClearPlayerBurnBurst();
             ClearPlayerCosmic();
             ClearPlayerBattleStandard();
+            ClearPlayerRageFace();
+            ClearPlayerJetpack();
             remotePlayers.Clear();
             playerItemPoofSeen.Clear();
             kickableKickAudioSeen.Clear();
