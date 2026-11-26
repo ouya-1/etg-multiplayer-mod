@@ -199,27 +199,28 @@ namespace EtgMultiplayer
             {
                 if (clientBossMusicPlaying && !string.IsNullOrEmpty(clientBossMusicTrack))
                 {
-                    AIActor emitter = null;
-                    EnemyState state;
-                    if (clientBossMusicOwnerId != 0 && enemyStates.TryGetValue(clientBossMusicOwnerId, out state))
-                        emitter = state != null ? state.actor : null;
-                    // Call the same native method the host used: it performs Stop_MUS_All, posts the
-                    // track and sets m_overrideMusic so room music cannot immediately overwrite it.
-                    // #318: a direct native switch posts on GameManager's own object and resets its
-                    // cooldown; replaying it as SwitchToBossMusic would use a different emitter and
-                    // leave the cooldown armed.
-                    if (clientBossMusicDragunTwo) gm.DungeonMusicController.SwitchToDragunTwo();
+                    string emitterName;
+                    if (clientBossMusicDragunTwo)
+                    {
+                        // The native direct switch posts both events on GameManager, not the owner replica.
+                        gm.DungeonMusicController.SwitchToDragunTwo();
+                        emitterName = "GameManager";
+                    }
                     else
+                    {
+                        AIActor emitter = null;
+                        EnemyState state;
+                        if (clientBossMusicOwnerId != 0 && enemyStates.TryGetValue(clientBossMusicOwnerId, out state))
+                            emitter = state != null ? state.actor : null;
                         gm.DungeonMusicController.SwitchToBossMusic(clientBossMusicTrack,
                             emitter != null ? emitter.gameObject : gameObject);
+                        emitterName = emitter != null ? emitter.gameObject.name : "plugin-fallback";
+                    }
                     bossMusicClientApplies++;
-                    // A 2D boss theme does not need a positional emitter, and the replica may not be
-                    // registered yet when the first frame arrives. Record which emitter was used so a
-                    // fallback is visible in the evidence instead of being mistaken for a lost frame.
                     LogBoth("boss music client apply track=" + clientBossMusicTrack
                         + " direct=" + clientBossMusicDragunTwo
                         + " applies=" + bossMusicClientApplies
-                        + " emitter=" + (emitter != null ? emitter.gameObject.name : "plugin-fallback")
+                        + " emitter=" + emitterName
                         + " owner=" + clientBossMusicOwnerId);
                 }
                 else if (!clientBossMusicPlaying)
