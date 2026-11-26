@@ -100,7 +100,7 @@ function Invoke-Recorded([string]$Name, [string]$Program, [string[]]$Arguments, 
     return $record
 }
 try {
-    $git = (Get-Command git -CommandType Application).Source
+    $git = (Get-Command git -CommandType Application -TotalCount 1).Source
     if (-not $CandidateOnly) {
         $revision = Invoke-Recorded 'baseline-revision' $git @('rev-parse', '--verify', "${BaselineRevision}^{commit}")
         if ($revision.exitCode -ne 0) { throw 'Baseline revision cannot be resolved.' }

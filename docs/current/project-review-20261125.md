@@ -237,6 +237,12 @@
 
 [图鉴专题](drop-info-details-20261114.md)记录了同一布局夹具父版 6 败、修后 0 败的尺寸对照：共享文字和测高采用相同内缩，长卡不再挤占屏底留白。人工字体和真实代码表达式分别验证，未声称 Unity 像素或实际联机共享通过；#375 父票不变。游戏引用编译与布局夹具均由入口清理编译 scratch；相邻详情的临时切片/程序未确认个人所有权，未删、未入库。
 
+### #1858：多个 Git 安装路径下仍能读取夹具基线
+
+沿 #1514 灯光缺证查到十个 PowerShell 入口把 `Get-Command git -CommandType Application` 的全部匹配当成一个文件名。只取第一个应用程序，不改基线、用例或清理规则。单 Git、两种双 Git PATH 顺序下，执行十个实际赋值并取 Git HEAD：父版 10/30，修后 30/30。另三处未改：注明 `-ErrorAction Stop` 或不筛命令类型的按名称查询本来就只取首项，另一处只查是否存在。
+
+两个真实入口在相同双路径条件下都曾在读基线时失败。修后 LAN 用 `bin/git` 读源，候选 98/98，两组旧逻辑各命中预期的 22 个失败，入口及清理成功；灯光 wire 用 `cmd/git`，读基线、编译和运行均退出 0，92 项通过，外层因目录所有者不符退出 1，保留 BLOCKED、未改方式清理。其余八套没有整套执行。未改游戏或重判 #1514/#376，无实机、无 WINDOW。
+
 ## 全项目仍需继续
 
 `ed0d22f6` 有 7,773 个 tracked 路径（tests 3,329；其余目录数量同下列 `b25b3e12` 基线）。本轮完整阅读两份运动分析器 `tests/analyze_motion_backsteps.py`、`tests/analyze_projectile_motion.ps1`、记录器 `tests/RealPlayProjectileMotion.cs`、轻重档汇总及其离线门；前者测远端身体而非玩家弹。另读完整的 `src/EtgMultiplayerWolfHits.cs` 与 `src/EtgMultiplayerPlayerOrbitalDamage.cs`：Wolf 仅效果的真实包有 action，排队端不因直伤为 0 调用伤害；蓝色轨道石的真实回调转发原生 `DamageToEnemiesOnShot`，原版默认 10，不能仅凭零值分支就推断常规游戏出错。这是源路径核验，不算实机或全域覆盖。

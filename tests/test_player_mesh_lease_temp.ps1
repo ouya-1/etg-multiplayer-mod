@@ -129,7 +129,7 @@ try {
     $candidateText = [IO.File]::ReadAllText((Join-Path $source 'src/EtgMultiplayerPlayerMeshes.cs'))
     # Obtain the actual unmodified original product from Git, not a mutation or a
     # reimplemented negative algorithm. Use the SAME fixture and ALL its assertions.
-    $git = (Get-Command git -CommandType Application).Source
+    $git = (Get-Command git -CommandType Application -TotalCount 1).Source
     $original = Invoke-Captured 'negative-source' $git @('-C', $source, 'show', "${NegativeRevision}:src/EtgMultiplayerPlayerMeshes.cs")
     if ($original.timedOut -or $original.exitCode -ne 0) { throw 'NEGATIVE_SOURCE_BLOCKED' }
     $negativeText = [IO.File]::ReadAllText($original.stdout)

@@ -114,7 +114,7 @@ try {
     Write-Result $result.boundary
     $candidateTexts = @{}
     $negativeTexts = @{}
-    $git = (Get-Command git -CommandType Application).Source
+    $git = (Get-Command git -CommandType Application -TotalCount 1).Source
     foreach ($file in @('EtgMultiplayerProjectiles.cs', 'EtgMultiplayerProjectilePresentation.cs',
         'EtgMultiplayerMod.cs', 'EtgMultiplayerProtocol.cs', 'EtgMultiplayerProjectileWire.cs')) {
         $candidateTexts[$file] = [IO.File]::ReadAllText((Join-Path $source "src/$file"))

@@ -80,7 +80,7 @@ try {
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'FRAMEWORK_CSC_MISSING' }
     $fixture = [IO.File]::ReadAllText($result.fixture)
-    $git = (Get-Command git -CommandType Application).Source
+    $git = (Get-Command git -CommandType Application -TotalCount 1).Source
     $candidate = @{}
     $baseline = @{}
     foreach ($relative in @('src/EtgMultiplayerMod.cs', 'src/EtgMultiplayerSession.cs',

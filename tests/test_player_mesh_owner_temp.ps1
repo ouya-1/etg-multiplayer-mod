@@ -137,7 +137,7 @@ $baselineFailures = [ordered]@{
 }
 try {
     foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp')) { Add-Type -Path (Join-Path $PSHOME "$name.dll") }
-    $git = (Get-Command git -CommandType Application).Source
+    $git = (Get-Command git -CommandType Application -TotalCount 1).Source
     $head = Invoke-Recorded 'candidate-head' $git @('rev-parse', 'HEAD')
     $baseline = Invoke-Recorded 'baseline-head' $git @('rev-parse', '--verify', "${BaselineRevision}^{commit}")
     if ($head.exitCode -ne 0 -or $baseline.exitCode -ne 0) { throw 'Cannot resolve source commits.' }

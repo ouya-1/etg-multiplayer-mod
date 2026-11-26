@@ -93,7 +93,7 @@ function Require-Exit($Child, [int]$Expected, [string]$Label) {
 }
 
 try {
-    $git = (Get-Command git -CommandType Application).Source
+    $git = (Get-Command git -CommandType Application -TotalCount 1).Source
     $baseline = Invoke-Child 'base' $git @('-C', $root, 'rev-parse', 'HEAD')
     Require-Exit $baseline 0 'Read source base'
     $result.base = $baseline.text.Trim()
