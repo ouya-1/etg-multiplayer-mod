@@ -181,6 +181,12 @@
 
 `b25b3e12` 的 238 个正式策略标签中有 27 个不以 `Msg` 开头，长度 6–36；按字节顺序的第一项是 `0x1E` 的 `ConsumablePickupVfxWire.Message`。原 A70 在这里把合法行判错，没能继续验证其余字节、六种异常信封及汇总。修后保留名称非空和原 48 字符上限，另外再向已遍历的 `0x1E` 发送 8 B，让它进入真实流量摘要前六名，精确核对 `ConsumablePickupVfxWire.Message@1E=0/16,`。未改任何产品名称或记账代码。`#1458` 已要求音频路由保留 `.Message`/`.AckMessage` 限定名；协议 122 的旧索引器固定读 145 行，不能用作本版命名规范。48 是保留的既有测试上限，并非 wire 限长。实际适配器配假桥接器重新编译：基线 A70 失败，候选 A67–A72 六例通过。另以 48 字符非 `Msg` 名通过，空串/null/49 字符、限定名丢失、16 错写 160 均实际失败；终版锁定唯一 16 B 首项的左右边界，额外加 `Msg` 前缀也失败。漏记一个异常收件、短信封漏记 8 B、总收件多记一次分别触发原后段三处断言。未启动 Steam 或游戏、未用 WINDOW，不改变 A44 旧失败。独占 TEMP 的主会话编译副本归属管理员组，未核为个人所有，未删、未入库。
 
+### #1838：区分枪龙原生直切的发声对象与包内 owner
+
+`SwitchToDragunTwo` 由原生在 `GameManager.Instance.gameObject` 上先停再播；没有 emitter 参数。客机原来调用对了，却在日志里写敌人副本名或 `plugin-fallback`。现在直切标 `emitter=GameManager`，不查副本；普通曲仍采用副本对象或插件回退，保留原标签。`owner` 继续记录帧中 ID；`applies` 和日志表示原生方法正常返回，不是播放 ID、声部或可听性证据。
+
+基线 `ab7ccd55` 的窄夹具本有两个 CS0103（缺 `clientBossMusicAppliedVictoryEnding`）。补齐替身字段后用同一套 9 项跑父版，仅直切两种映射条件的日志失败；候选 9/9。真实生命周期测试 11/11，正式游戏引用编译 642 源，0 错 48 警。对照了安装程序集和原版 `DraGunController.cs:440/503`、`DungeonFloorMusicController.cs:165–188`；未改 wire、播放方法、幂等、重试或音量，不据此认定 #924 现场静音已修。未实机、未用 WINDOW。全编与生命周期入口已清理其 scratch，窄夹具的临时源/EXE 未确认个人所有权，留在 TEMP、未入 Git。
+
 ## 全项目仍需继续
 
 **当前路径分母（`b25b3e12`）**：7,771 项，按目录互斥为 `src` 642、`tests` 3,327、`docs` 3,141、`local` 385、`tools` 179、`native` 66、`assets` 9、`img` 8、原版游戏逻辑 7、根文件 7。本轮逐份读了 `原版游戏逻辑/音效/` 七份文档：其音乐通道结论明确限定十月基线，不是十一月主线状态。另核到原生 `DraGunController` 两处确实调用 `SwitchToDragunTwo`；含原版 `EndBossState` 的托管音乐生命周期夹具 11/11（实际 Wwise、协程和听感未验），#924 现场定因不变。逐份阅读三组 `compare_{latency,response,combat_response}_runs.py` 及对应的三份 `tests/steam-pair/test_*comparison.py`，单测 19 项通过，未读原始记录，也不据此认定比较器所有输入都正确。这些具名范围与下述旧基线计数分开，不推算全仓已读百分比。
