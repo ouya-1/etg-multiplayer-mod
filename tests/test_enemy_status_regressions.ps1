@@ -69,9 +69,18 @@ if ($IndependentFlashChecks) {
     $copy = [regex]::Match($boss, '(?ms)^                        if \(part\.outlines != null && part\.outlines\.Length > 0.*?(?=^                    \}\r?$)')
     if (!$copy.Success) { throw 'BOSS_VIEW_OUTLINE_CREATION_NOT_FOUND' }
     $parts += 'private static void CopyOutlineForTest(BossChildView part) {' + $copy.Value + '}'
-    $parts += 'private sealed class BossChildView { public tk2dBaseSprite source, sprite; public tk2dSprite[] outlines; public string path; }'
+    $prepare = [regex]::Match($boss, '(?ms)^                        if \(part\.path == BeholsterChildPathRoot \+ "pupil/".*?^                        \}')
+    $jam = [regex]::Match($boss, '(?ms)^        private static void ApplyBossChildJammedMaterial\([^)]*\).*?^        \}').Value
+    # Run the actual baseline choice, transition color writes and final material binding. Shader
+    # selection/parameters (#318) are outside this color/keyword fixture; jammed is its input.
+    $base = [regex]::Match($jam, '(?s)Material baseline = .*?if \(baseline == null\) return;').Value
+    $bind = [regex]::Match($jam, '(?s)if \(!jammed\).*?Material phantom = part\.phantomMaterial;').Value
+    $finish = [regex]::Match($jam, '(?s)part\.sprite\.usesOverrideMaterial = true;\s*part\.sprite\.renderer\.sharedMaterial = phantom;').Value
+    if (!$base -or !$bind -or !$finish) { throw 'PHANTOM_MATERIAL_TRANSITION_NOT_FOUND' }
+    $parts += 'private static void BindBossMaterialForTest(AIActor actor, BossChildView part, bool jammed) {' + $base + $bind + $finish + '}'
+    $parts += 'private void PrepareVisibleBodyForTest(AIActor actor, BossChildView part) { var children = bossChildren[10]; ' + $prepare.Value + '}'
     $pieces.Add('public partial class EtgMultiplayerPlugin { ' + (($capture + $parts) -join "`n") + ' }')
-    $pieces.Add('public partial class EtgMultiplayerPlugin { private void ReplayBossFlashForTest(int id, AIActor actor, tk2dBaseSprite source, tk2dBaseSprite sprite, string path = "foreign[0]/") { var entry = new KeyValuePair<int, int>(id, 0); var part = new BossChildView { source = source, sprite = sprite, path = path }; ' + $call + '} }')
+    $pieces.Add('public partial class EtgMultiplayerPlugin { private void ReplayBossFlashForTest(int id, AIActor actor, tk2dBaseSprite source, tk2dBaseSprite sprite) { ReplayBossViewForTest(id, actor, new BossChildView { source = source, sprite = sprite, path = "foreign[0]/" }); } private void ReplayBossViewForTest(int id, AIActor actor, BossChildView part) { var entry = new KeyValuePair<int, int>(id, 0); var sprite = part.sprite; ' + $call + '} }')
     Write-Output ('BOSS_FLASH_WIRING static tail check present=' + ($callAt -ge 0))
 }
 foreach ($spec in @(

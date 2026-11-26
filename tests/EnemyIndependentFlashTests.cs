@@ -259,7 +259,8 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin client = New(false);
             AIActor actor = client.enemyStates[10].actor;
             Color steady = new Color(.1f, .4f, .2f, .55f);
-            actor.CurrentOverrideColor = steady;
+            client.bossChildren.Add(10, new BossChildren());
+            client.ApplyEnemyStatusToActor(10, actor, StatusOtherTintBit, steady);
             actor.healthHaver.RegisterBodySprite(actor.sprite); // replica: controllers never ran Start
             var parts = new System.Collections.Generic.List<BossChildView>();
             var bodies = new System.Collections.Generic.List<BossChildView>();
@@ -271,6 +272,7 @@ namespace EtgMultiplayer
                         source = new GameObject("hidden source").sprite, sprite = new GameObject("visible replica").sprite };
                     part.source.renderer.enabled = false;
                     part.sprite.renderer.material.tint = steady;
+                    client.PrepareVisibleBodyForTest(actor, part);
                     if (kind == 1 || kind == 2) bodies.Add(part);
                     if (kind == 3)
                     {
@@ -292,19 +294,34 @@ namespace EtgMultiplayer
                 Color expected = delta == 0f ? Color.white : delta == .01f ? Color.Lerp(steady, Color.white, .75f) : steady;
                 foreach (BossChildView part in parts)
                 {
-                    client.ReplayBossFlashForTest(10, actor, part.source, part.sprite, part.path);
+                    client.ReplayBossViewForTest(10, actor, part);
                     if (bodies.Contains(part)) Check("whole-hit-" + part.path + delta, Same(part.sprite.renderer.material.tint, expected));
                     Color edge;
                     if (gunEdge.TryGetValue(part, out edge)) Check("gun-not-hit-" + part.path + delta,
                         Same(part.sprite.renderer.material.tint, steady) && Same(part.sprite.outlines[0].renderer.material.tint, edge));
                 }
             }
+            Color nextTint = new Color(.77f, .2f, .4f, 1f), clear = new Color(1f, 1f, 1f, 0f);
+            foreach (Color next in new[] { nextTint, clear })
+            {
+                client.ApplyEnemyStatusToActor(10, actor, next.a == 0f ? (byte)0 : StatusOtherTintBit, next);
+                Check("no-new-hit-root-follows-status-" + next.a, Same(actor.sprite.renderer.material.tint, next));
+                foreach (BossChildView part in parts)
+                {
+                    client.ReplayBossViewForTest(10, actor, part);
+                    if (bodies.Contains(part)) Check("no-new-hit-visible-status-" + part.path + next.a,
+                        Same(part.sprite.renderer.material.tint, next));
+                    if (gunEdge.ContainsKey(part)) Check("no-new-hit-gun-not-status-body-" + part.path + next.a,
+                        Same(part.sprite.renderer.material.tint, steady));
+                }
+            }
             // An independent hit must not use the frozen whole-body fallback, even for these exact sources.
+            client.ApplyEnemyStatusToActor(10, actor, StatusOtherTintBit, steady);
             client.ReceiveEnemyFlashSequence(10, 2, 5);
             client.TickEnemyFlash(0f);
             foreach (BossChildView part in bodies)
             {
-                client.ReplayBossFlashForTest(10, actor, part.source, part.sprite, part.path);
+                client.ReplayBossViewForTest(10, actor, part);
                 Check("independent-hit-does-not-widen-" + part.path, Same(part.sprite.renderer.material.tint, steady));
             }
             // Distinguish the copied material property from a hard-coded black edge.
@@ -316,6 +333,56 @@ namespace EtgMultiplayer
             }
         }
 
+        private static void BeholsterStatusMaterialChanges()
+        {
+            foreach (bool clamped in new[] { false, true })
+            {
+                var client = New(false);
+                AIActor actor = client.enemyStates[10].actor;
+                client.bossChildren[10] = new BossChildren();
+                Color first = new Color(.2f, .3f, .4f, 1f), second = new Color(.1f, .8f, .5f, 1f);
+                client.ApplyEnemyStatusToActor(10, actor, StatusOtherTintBit, first);
+                var part = new BossChildView { path = BeholsterChildPath(1, 0), source = new GameObject("pupil").sprite,
+                    sprite = new GameObject("drawable").sprite };
+                string keyword = clamped ? "BRIGHTNESS_CLAMP_ON" : "BRIGHTNESS_CLAMP_OFF";
+                part.source.renderer.material.EnableKeyword(keyword);
+                part.sprite.renderer.material.EnableKeyword(keyword);
+                Material normal = part.sprite.renderer.material;
+                client.PrepareVisibleBodyForTest(actor, part); // exactly once, as at 0xAD creation
+                Check("late-visible-view-starts-in-current-status-" + clamped, Same(normal.tint, first));
+                client.ReceiveEnemyFlashSequence(10, 0);
+                client.ReceiveEnemyFlashSequence(10, 1);
+                client.TickEnemyFlash(0f);
+                client.ReplayBossViewForTest(10, actor, part);
+                BindBossMaterialForTest(actor, part, true); // first #318 bind in an active white flash
+                Material phantom = part.sprite.renderer.material;
+                Check("first-phantom-inherits-source-not-active-clamp-" + clamped, phantom != normal && phantom.IsKeywordEnabled(keyword));
+                client.ReplayBossViewForTest(10, actor, part);
+                Check("new-phantom-participates-in-current-flash-" + clamped, Same(phantom.tint, Color.white)
+                    && !phantom.IsKeywordEnabled("BRIGHTNESS_CLAMP_ON"));
+                BraveTime.DeltaTime = .05f;
+                client.TickEnemyFlash(.05f);
+                Check("both-owned-materials-restore-source-keyword-" + clamped, normal.IsKeywordEnabled(keyword)
+                    && phantom.IsKeywordEnabled(keyword) && !phantom.IsKeywordEnabled(clamped ? "BRIGHTNESS_CLAMP_OFF" : "BRIGHTNESS_CLAMP_ON"));
+                client.ApplyEnemyStatusToActor(10, actor, StatusOtherTintBit, second);
+                Check("jammed-status-reaches-current-drawable-" + clamped, Same(phantom.tint, second));
+                BindBossMaterialForTest(actor, part, false);
+                Check("unjam-uses-owned-normal-current-status-" + clamped, part.sprite.renderer.material == normal && Same(normal.tint, second));
+                client.ApplyEnemyStatusToActor(10, actor, 0, new Color(1f, 1f, 1f, 0f));
+                BindBossMaterialForTest(actor, part, true);
+                Check("rejam-uses-cleared-status-" + clamped, part.sprite.renderer.material == phantom && phantom.tint.a == 0f);
+                int writes = Material.tintWrites;
+                BindBossMaterialForTest(actor, part, true);
+                client.ReplayBossViewForTest(10, actor, part);
+                Check("steady-jam-no-per-frame-color-copy-" + clamped, writes == Material.tintWrites);
+                BindBossMaterialForTest(actor, part, false);
+                writes = Material.tintWrites;
+                BindBossMaterialForTest(actor, part, false);
+                client.ReplayBossViewForTest(10, actor, part);
+                Check("steady-normal-no-per-frame-color-copy-" + clamped, writes == Material.tintWrites && normal.tint.a == 0f);
+            }
+        }
+
         internal static int RunIndependentFlash()
         {
             RunStatusRegressions();
@@ -324,6 +391,7 @@ namespace EtgMultiplayer
             PendingAndLifetimeCases();
             WireAndIdentityCases();
             FrozenBeholsterCases();
+            BeholsterStatusMaterialChanges();
             Console.WriteLine("INDEPENDENT_FLASH1312 checks=" + checks + " failures=" + failures + " native=false");
             return failures == 0 ? 0 : 1;
         }
