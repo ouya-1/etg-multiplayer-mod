@@ -3,9 +3,13 @@ param(
     [string]$SourceDirectory = '',
     [string]$NativeDirectory = '',
     [string]$OutputDirectory = '',
+    [Parameter(Mandatory)][string]$ResourceJson,
     [string]$SourceRevision = '',
     [switch]$CompileOnly,
     [switch]$DropSelfIgnitionField,
+    [switch]$DropTotalOnFireTime,
+    [switch]$DropFireOutro,
+    [switch]$IgnoreReactionRleComparison,
     [switch]$KeepOldPartPayload,
     [switch]$ResetCooldownOnEveryWrite,
     [switch]$KeepCooldownOnElectricEntry
@@ -19,17 +23,55 @@ if (-not $NativeDirectory) { $NativeDirectory = Join-Path $GameDirectory 'multip
 $sourceRoot = (Resolve-Path -LiteralPath $SourceDirectory).Path
 $nativeRoot = (Resolve-Path -LiteralPath $NativeDirectory).Path
 $gameRoot = (Resolve-Path -LiteralPath $GameDirectory).Path
+$resourcePath = (Resolve-Path -LiteralPath $ResourceJson).Path
+$resourceSnapshot = Get-Content -LiteralPath $resourcePath -Raw | ConvertFrom-Json
+if ($resourceSnapshot.schema -ne 1) { throw 'Unexpected Goop resource snapshot schema.' }
+function Get-ResourceDefinition([string]$Name) {
+    $definition = @($resourceSnapshot.definitions | Where-Object name -ceq $Name)
+    if ($definition.Count -ne 1) { throw "Expected one resource definition: $Name" }
+    return $definition[0]
+}
+function Get-ResourceField($Definition, [string]$Name) {
+    $property = $Definition.fields.PSObject.Properties | Where-Object Name -ceq $Name
+    if ($null -eq $property) { throw "Missing resource field $Name on $($Definition.name)." }
+    return $property.Value
+}
+function Resource-BoolText($Value) {
+    return ($(if ([int]$Value -eq 0) { 'false' } else { 'true' }))
+}
+$oilResource = Get-ResourceDefinition 'Oil Goop'
+$waterResource = Get-ResourceDefinition 'Water Goop'
+$resourceArguments = @(
+    ([float](Get-ResourceField $oilResource 'igniteSpreadTime')).ToString([Globalization.CultureInfo]::InvariantCulture),
+    ([float](Get-ResourceField $oilResource 'fadePeriod')).ToString([Globalization.CultureInfo]::InvariantCulture),
+    (Resource-BoolText (Get-ResourceField $oilResource 'usesLifespan')),
+    ([float](Get-ResourceField $oilResource 'lifespan')).ToString([Globalization.CultureInfo]::InvariantCulture),
+    (Resource-BoolText (Get-ResourceField $oilResource 'ignitionChangesLifetime')),
+    ([float](Get-ResourceField $oilResource 'ignitedLifetime')).ToString([Globalization.CultureInfo]::InvariantCulture),
+    ([float](Get-ResourceField $waterResource 'freezeSpreadTime')).ToString([Globalization.CultureInfo]::InvariantCulture),
+    ([float](Get-ResourceField $waterResource 'freezeLifespan')).ToString([Globalization.CultureInfo]::InvariantCulture),
+    ([float](Get-ResourceField $waterResource 'fadePeriod')).ToString([Globalization.CultureInfo]::InvariantCulture),
+    (Resource-BoolText (Get-ResourceField $waterResource 'usesLifespan')),
+    ([float](Get-ResourceField $waterResource 'lifespan')).ToString([Globalization.CultureInfo]::InvariantCulture)
+)
 $run = New-OfflineFixture $OutputDirectory 'etgm-goop-electrified-'
 $result = [ordered]@{
     status = 'blocked'; sourceDirectory = $sourceRoot; sourceRevision = $SourceRevision
     nativeDirectory = $nativeRoot; runs = $run.Runs; nativeUnityExecution = $false; windowUsed = $false
+    resourceJson = $resourcePath
+    resourceContract = [ordered]@{ observedDefinitionCount = $resourceSnapshot.definitionCount
+        unresolvedScriptBindingCount = $resourceSnapshot.unresolvedScriptBindings.count
+        oil = $oilResource.name; water = $waterResource.name }
     testStatus = 'NOTRUN'
     resetCooldownOnEveryWrite = [bool]$ResetCooldownOnEveryWrite
     keepCooldownOnElectricEntry = [bool]$KeepCooldownOnElectricEntry
     compileOnly = [bool]$CompileOnly
     dropSelfIgnitionField = [bool]$DropSelfIgnitionField
+    dropTotalOnFireTime = [bool]$DropTotalOnFireTime
+    dropFireOutro = [bool]$DropFireOutro
+    ignoreReactionRleComparison = [bool]$IgnoreReactionRleComparison
     keepOldPartPayload = [bool]$KeepOldPartPayload
-    boundary = 'Actual light capture, wire codec, baseline cell conversion, baseline RLE and RestoreBatch execute against storage fixtures. Native same-manager AddGoopedPosition update is extracted without its suppressed splash branch; SetDirty, GetLifespan, ElectrifyCell, FreezeCell, IgniteCell and the selfIgnites branch of LateUpdate are extracted. New-cell creation and particle storage use fixtures with deterministic random draws. No Unity, damage execution, full LateUpdate, pixel, network or equal particle phase acceptance.'
+    boundary = 'Actual full/light capture, cell codec, baseline cell conversion/RLE and RestoreBatch execute against storage fixtures. Roslyn extracts the native LateUpdate life-positive gate, fire/frozen reaction branches, fire timer/lifespan progression, fire particle gate and consumed-outro branch; native FreezeCell/IgniteCell and the same-manager AddGoopedPosition update execute. Particle storage and random draws are deterministic fixtures. No Unity/game/Steam execution, damage, full LateUpdate, pixels, network or particle-phase acceptance.'
 }
 $failure = $null
 try {
@@ -74,6 +116,7 @@ try {
         throw 'Legacy goop baseline negative control no longer identifies the missing self-ignition field.'
     }
     $result.legacySchemaStaticContrast = [ordered]@{
+        kind = 'STATIC_ONLY'
         baselineRevision = '2b66ee87'; oldCellRecordSize = [int]$legacyRecordSize
         oldBaselineOmitsSelfIgnitionTimer = $legacyMissingTimer
     }
@@ -119,12 +162,35 @@ try {
         if ($mutatedAdapterText -ceq $adapterText) { throw 'Self-ignition projection mutation found no product writes.' }
         $adapterText = $mutatedAdapterText
     }
+    if ($DropTotalOnFireTime) {
+        $needle = 'wire.totalOnFireTime = cell.totalOnFireTime;'
+        if ([regex]::Matches($adapterText, [regex]::Escape($needle)).Count -ne 2) {
+            throw 'Expected full and light totalOnFireTime projections for the negative control.'
+        }
+        $adapterText = $adapterText.Replace($needle, '')
+    }
+    if ($DropFireOutro) {
+        $needle = 'wire.hasPlayedFireOutro = cell.hasPlayedFireOutro;'
+        if ([regex]::Matches($adapterText, [regex]::Escape($needle)).Count -ne 2) {
+            throw 'Expected full and light fire-outro projections for the negative control.'
+        }
+        $adapterText = $adapterText.Replace($needle, '')
+    }
     $adapter = Read-Declaration $adapterText 'EtgMultiplayerPlugin'
     $baselineText = Read-Product 'EtgMultiplayerGoopBaseline.cs'
     if ($KeepOldPartPayload) {
         $mutatedBaselineText = $baselineText.Replace(
             '40 * (1 + GoopWire.CellRecordSize)', '800')
         if ($mutatedBaselineText -ceq $baselineText) { throw 'Old payload-capacity mutation found no product constant.' }
+        $baselineText = $mutatedBaselineText
+    }
+    if ($IgnoreReactionRleComparison) {
+        $mutatedBaselineText = $baselineText.Replace(
+            '&& a.totalOnFireTime == b.totalOnFireTime', '').Replace(
+            '&& a.hasPlayedFireOutro == b.hasPlayedFireOutro', '')
+        if ($mutatedBaselineText -ceq $baselineText) {
+            throw 'Reaction RLE comparison mutation found no product comparison.'
+        }
         $baselineText = $mutatedBaselineText
     }
     $baseline = Read-Declaration $baselineText 'EtgMultiplayerPlugin'
@@ -158,7 +224,7 @@ try {
     $null = $generated.AppendLine((Read-Members $baseline 'SameCell'))
     $null = $generated.AppendLine('} }')
     $null = $generated.AppendLine('namespace EtgMultiplayer { public static class GoopFixtureProtocol {')
-    foreach ($name in @('Revision', 'EnvelopeSize', 'DatagramBudget')) {
+    foreach ($name in @('Revision', 'CompatibilityRevision', 'EnvelopeSize', 'DatagramBudget')) {
         $null = $generated.AppendLine((Read-Members $protocol $name))
     }
     $null = $generated.AppendLine('} }')
@@ -202,6 +268,44 @@ try {
     $null = $generated.AppendLine('public void TickSelfIgnition(IntVector2 goopedPosition, float elapsed) {')
     $null = $generated.AppendLine('GoopPositionData goopPositionData = m_goopedCells[goopedPosition]; float num = elapsed;')
     $null = $generated.AppendLine($selfIgnites[0].ToFullString())
+    $null = $generated.AppendLine('}')
+
+    $frozen = @($lateSource.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+            $_.Condition.ToString() -ceq 'goopPositionData.IsFrozen'
+    })
+    $onFire = @($lateSource.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+            $_.Condition.ToString() -ceq 'goopPositionData.IsOnFire'
+    })
+    $lifePositive = @($lateSource.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+            $_.Condition.ToString() -ceq 'goopPositionData.remainingLifespan > 0f'
+    })
+    $lifeTick = @($lateSource.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+            $_.Condition.ToString() -ceq '!goopPositionData.IsFrozen'
+    })
+    $fireParticleGate = @($lateSource.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+            $_.Condition.ToString().StartsWith('!(m_fireSystem != null) || !goopPositionData.IsOnFire ||')
+    })
+    $fireOutro = @($lateSource.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+            $_.Condition.ToString() -ceq '!goopPositionData.HasPlayedFireOutro'
+    })
+    if ($frozen.Count -ne 1 -or $onFire.Count -ne 1 -or $lifePositive.Count -ne 1 -or
+        $lifeTick.Count -ne 1 -or $fireParticleGate.Count -ne 1 -or $fireOutro.Count -ne 1) {
+        throw 'Expected the native frozen/fire, positive-lifespan and fire-outro LateUpdate branches.'
+    }
+    $null = $generated.AppendLine('public void TickFrozenReaction(IntVector2 goopedPosition, float elapsed) {')
+    $null = $generated.AppendLine('GoopPositionData goopPositionData = m_goopedCells[goopedPosition]; float num = elapsed;')
+    $null = $generated.AppendLine($frozen[0].ToFullString())
+    $null = $generated.AppendLine('}')
+
+    $null = $generated.AppendLine('public void TickFireFrame(IntVector2 goopedPosition, float elapsed) {')
+    $null = $generated.AppendLine('GoopPositionData goopPositionData = m_goopedCells[goopedPosition]; float num = elapsed; bool flag = false; bool flag2 = false;')
+    $null = $generated.AppendLine($lifePositive[0].ToFullString().Replace('continue;', 'return;'))
     $null = $generated.AppendLine('} }')
     $definition = Read-Declaration ([IO.File]::ReadAllText((Join-Path $nativeRoot 'GoopDefinition.cs'))) 'GoopDefinition'
     $null = $generated.AppendLine('public sealed partial class GoopDefinition {')
@@ -223,7 +327,7 @@ try {
         $result.status = 'compiled-not-run'
     } else {
         $result.status = 'failed'
-        $test = Invoke-OfflineFixtureProcess $run $exe @() 'test'
+        $test = Invoke-OfflineFixtureProcess $run $exe $resourceArguments 'test'
         Write-Output $test.Text
         if ($test.Text -match 'GOOP_ELECTRIFIED_RESTORE checks=(\d+) failures=(\d+)') {
             $result.checks = [int]$Matches[1]
