@@ -89,7 +89,7 @@
 - `etgm-r18-freeze-positive-3747e70fc11d4cdeb47d2bf1df8fb95d`：Freeze219/0，scratch已清。
 - `etgm-r18-fresh-instant-resources-6fb6d450bad740cca0f8ecab543af870.json`：独立重新读取安装资源，供最终两套夹具消费；无历史IL sidecar依赖。
 
-独立构建与专项CLR scratch已清。两作者工作树均干净、变更已集成，关闭工作者后核绝对TEMP路径、祖先/后代无reparse、Administrators归属及无消费者，已通过git worktree移除；仅集成树在用。本轮一条TEMP直接文件清理请求被自动审批以`blocked by policy`在执行前拒绝，没有删除。涉及以下首轮输出，全部原地保留，不重试或递归包含根绕过：
+独立构建与专项CLR scratch已清。两作者树及集成树均干净、变更已合入主线，四工作者已关闭；核绝对TEMP路径、祖先/后代无reparse、Administrators归属及无消费者后，三树均已通过git worktree移除。主仓保持原detached状态，sync助手不支持detached而退出后，明确HEAD:main正常快进推送并回读HEAD=origin/main，未改分支/强推；历史未跟踪工具不动。本轮一条TEMP直接文件清理请求被自动审批以`blocked by policy`在执行前拒绝，没有删除。涉及以下首轮输出，全部原地保留，不重试或递归包含根绕过：
 
 - `etgm-r18-sword-0cbdea138e1544b0b5d1b8ee8d17910b`与`etgm-r18-knife-46ce8b00d5b741308fedbfe25f0793da`各自的`generated-sources.json`、`spans.json`。
 - `etgm-r18-roll-31a8c854b9674e73bb9f0f1b80db90b7`内`0Harmony.dll`、`Combat.cs`、`EtgMultiplayerDeathStreamWire.cs`、`EtgMultiplayerEnemyDeathProfiles.cs`、`EtgMultiplayerProjectileWire.cs`、`Mono.Cecil.dll`、`MonoMod.RuntimeDetour.dll`、`MonoMod.Utils.dll`、`NativeRoll.cs`、`Roll.cs`、`RollDamageFixture.cs`、`RollDamageFixture.exe`、`RollDamageStubs.cs`、`SwordDamageStubs.cs`。

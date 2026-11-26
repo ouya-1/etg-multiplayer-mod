@@ -32,4 +32,4 @@ compat375/plugin0.375.0、wire255，实际[PR1700](http://192.168.5.4:51873/admi
 
 前十七轮固定在[c8323c85台账](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/c8323c85ee3c31c2bedd2147ff21b8cecc36ab4a/docs/current/project-review-20261125.md)及[验证](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/c8323c85ee3c31c2bedd2147ff21b8cecc36ab4a/docs/current/evidence-project-review-20261125/verification.md)，含PR1695黑洞物理/行星计数439/0、九负控、主机伤害33/0与更早结果，不复制旧计划。
 
-新构建/CLR scratch按入口清理，保轻量结果；两作者工作树已核路径/重解析点/归属/消费者后移除，集成树暂在用。本轮首剑/刀4元数据及首Roll14生成文件、Roll复跑14生成文件清理遭自动审批拒绝，原地保留，不重试或递归包含根绕过。前轮pyc测试树及更早16文件、七根、14文件、八DLL拒绝保。unitypy_site13依赖保；不触local、正式插件、资源、存档配置或.codegraph。逐提交安全检查，按实际PR合并后更新票面/短评论并核主仓HEAD=origin/main。
+新构建/CLR scratch按入口清理，保轻量结果；两作者树和集成树已核路径/重解析点/归属/消费者后移除，四工作者关闭。本轮首剑/刀4元数据及首Roll14生成文件、Roll复跑14生成文件清理遭自动审批拒绝，原地保留，不重试或递归包含根绕过。前轮pyc测试树及更早16文件、七根、14文件、八DLL拒绝保。unitypy_site13依赖保；不触local、正式插件、资源、存档配置或.codegraph。逐提交安全检查、实际PR已合、票面/短评论更新，主仓保持detached并正常快进同步，核HEAD=origin/main。
