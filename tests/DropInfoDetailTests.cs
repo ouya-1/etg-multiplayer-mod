@@ -113,7 +113,8 @@ public class Gun : PickupObject
     public float AdjustedReloadTime;
     public bool InfiniteAmmo;
     public PlayerController CurrentOwner;
-    public int ClipCapacity = 4, AdjustedMaxAmmo = 120;
+    public int AdjustedMaxAmmo { get { return InfiniteAmmo ? int.MaxValue : maxAmmo; } }
+    public int ClipCapacity { get { int n = DefaultModule.GetModNumberOfShotsInClip(CurrentOwner); return n > 0 ? n : AdjustedMaxAmmo; } }
     public GunClass gunClass;
     public ProjectileModule singleModule;
     public bool LocalInfiniteAmmo;
@@ -150,7 +151,8 @@ public class PickupObject : UnityEngine.Object
     public int PickupObjectId;
     public ItemQuality quality;
     public enum ItemQuality { COMMON = 0, D = 1, C = 2, B = 3, A = 4, S = 5, SPECIAL = -50, EXCLUDED = -100 }
-    public int PurchasePrice = 65;
+    public int priceReads, price = 65;
+    public int PurchasePrice { get { priceReads++; return price; } }
     public bool CanBeSold = true;
     public string EncounterNameOrDisplayName = "真空核心大炮";
     public string name = "Test";

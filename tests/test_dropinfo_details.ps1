@@ -55,6 +55,7 @@ $parts = @(
     (Extract $details 'private string DropInfoGunDamageValues('),
     (Extract $details 'private static float DropInfoModuleDamagePerShot('),
     (Extract $details 'private void AppendDropInfoGunStats('),
+    (Extract $details 'private int DropInfoGunStatsSignature('),
     (Extract $details 'private float DropInfoEstimatedDps('),
     (Extract $details 'private static float DropInfoModuleShotsPerSecond('),
     (Extract $details 'private string DropInfoSynergyText('),
