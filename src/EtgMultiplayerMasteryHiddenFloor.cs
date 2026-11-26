@@ -187,6 +187,45 @@ namespace EtgMultiplayer
             {
                 harmony.Patch(truthChestFind, postfix: new HarmonyMethod(hooks, "FindSleepingTruthChestPostfix"));
             }
+            for (int i = 0; i < SecretBulletManFlags.Length; i++)
+            {
+                sharedBossFlags.Add(SecretBulletManFlags[i]);
+            }
+            MethodInfo bulletManUpdate = AccessTools.Method(typeof(UnlockPlayableBulletManBehavior), "Update");
+            if (bulletManUpdate != null)
+            {
+                harmony.Patch(bulletManUpdate,
+                    prefix: new HarmonyMethod(hooks, "SecretBulletManUpdatePrefix"),
+                    postfix: new HarmonyMethod(hooks, "SecretBulletManUpdatePostfix"));
+            }
+            PatchSleepingEnvFinder(harmony, hooks, "FindHanging", "FindSleepingHangingPostfix");
+            PatchSleepingEnvFinder(harmony, hooks, "FindTrap", "FindSleepingTrapPostfix");
+            PatchSleepingEnvFinder(harmony, hooks, "FindCrushDoor", "FindSleepingCrushDoorPostfix");
+            PatchSleepingEnvFinder(harmony, hooks, "FindAlarmMushroom", "FindSleepingAlarmMushroomPostfix");
+            PatchSleepingEnvFinder(harmony, hooks, "FindInvisibleBridge", "FindSleepingInvisibleBridgePostfix");
+            PatchSleepingEnvFinder(harmony, hooks, "FindGungeonEgg", "FindSleepingGungeonEggPostfix");
+            PatchSleepingEnvFinder(harmony, hooks, "FindFlamePipe", "FindSleepingFlamePipePostfix");
+            PatchSleepingEnvFinder(harmony, hooks, "FindBrazier", "FindSleepingBrazierPostfix");
+            PatchSleepingEnvFinder(harmony, hooks, "FindMineCartSwitch", "FindSleepingMineCartSwitchPostfix");
+            PatchSleepingEnvFinder(harmony, hooks, "FindColumn", "FindSleepingColumnPostfix");
+        }
+
+        private static readonly GungeonFlags[] SecretBulletManFlags = new GungeonFlags[]
+        {
+            GungeonFlags.SECRET_BULLETMAN_SEEN_01,
+            GungeonFlags.SECRET_BULLETMAN_SEEN_02,
+            GungeonFlags.SECRET_BULLETMAN_SEEN_03,
+            GungeonFlags.SECRET_BULLETMAN_SEEN_04,
+            GungeonFlags.SECRET_BULLETMAN_SEEN_05
+        };
+
+        private static void PatchSleepingEnvFinder(Harmony harmony, Type hooks, string targetName, string postfixName)
+        {
+            MethodInfo method = AccessTools.Method(hooks, targetName);
+            if (method != null)
+            {
+                harmony.Patch(method, postfix: new HarmonyMethod(hooks, postfixName));
+            }
         }
 
         public static bool SuppressBroadcastMasteryStatPrefix(TrackedStats stat)
@@ -1483,14 +1522,40 @@ namespace EtgMultiplayer
             }
         }
 
-        private static void ForgeClearBossFlagPrefix(EtgMultiplayerPlugin __instance, byte[] packet, ref bool __state)
+        private static bool ForgeClearBossFlagPrefix(EtgMultiplayerPlugin __instance, byte[] packet, ref bool __state)
         {
             __state = false;
             if (__instance == null || !__instance.IsClient || !__instance.sessionStarted || packet == null || packet.Length < 20)
-                return;
-            if (packet[5] != 0 || BitConverter.ToUInt32(packet, 12) != __instance.localOriginBinding) return;
+                return true;
+            if (packet[5] != 0) return true;
+            int rawFlag = BitConverter.ToInt32(packet, 16);
+            if (MasteryHiddenFloorRules.IsSecretBulletManFlag(rawFlag))
+            {
+                __instance.RefreshBossFlagProgressRun();
+                if (BitConverter.ToUInt32(packet, 12) == __instance.localOriginBinding)
+                {
+                    uint secretEventId = BitConverter.ToUInt32(packet, 8);
+                    if (!__instance.appliedBossFlagProgress.Contains(secretEventId) && GameStatsManager.HasInstance)
+                    {
+                        GameStatsManager.Instance.SetNextFlag(
+                            GungeonFlags.SECRET_BULLETMAN_SEEN_01,
+                            GungeonFlags.SECRET_BULLETMAN_SEEN_02,
+                            GungeonFlags.SECRET_BULLETMAN_SEEN_03,
+                            GungeonFlags.SECRET_BULLETMAN_SEEN_04,
+                            GungeonFlags.SECRET_BULLETMAN_SEEN_05);
+                        __instance.appliedBossFlagProgress.Add(secretEventId);
+                    }
+                    byte[] acknowledgment = new byte[12];
+                    Array.Copy(packet, 0, acknowledgment, 0, 12);
+                    acknowledgment[4] = MsgBossFlagProgressAck;
+                    __instance.SendWorldPacket(acknowledgment, __instance.manualPeer);
+                }
+                return false;
+            }
+            if (BitConverter.ToUInt32(packet, 12) != __instance.localOriginBinding) return true;
             uint eventId = BitConverter.ToUInt32(packet, 8);
             __state = !__instance.appliedBossFlagProgress.Contains(eventId);
+            return true;
         }
 
         private static void ForgeClearBossFlagPostfix(EtgMultiplayerPlugin __instance, byte[] packet, bool __state)
@@ -1525,10 +1590,199 @@ namespace EtgMultiplayer
                     gm.platformInterface.AchievementUnlock(Achievement.COMPLETE_GAME_WITH_CHALLENGE_MODE);
                 creditedAny = true;
             }
+
+            bool hasActiveCompanion = false;
+            bool hasSuperSpaceTurtle = false;
+            if (gm.PrimaryPlayer.passiveItems != null)
+            {
+                for (int i = 0; i < gm.PrimaryPlayer.passiveItems.Count; i++)
+                {
+                    CompanionItem companionItem = gm.PrimaryPlayer.passiveItems[i] as CompanionItem;
+                    if (companionItem == null || !companionItem.ExtantCompanion) continue;
+                    hasActiveCompanion = true;
+                    CompanionController cc = companionItem.ExtantCompanion.GetComponent<CompanionController>();
+                    if (cc != null && cc.companionID == CompanionController.CompanionIdentifier.SUPER_SPACE_TURTLE)
+                    {
+                        hasSuperSpaceTurtle = true;
+                    }
+                }
+            }
+            if (MasteryHiddenFloorRules.ShouldAwardClientCompanionSunlightSpearFlag(
+                true, true, isDragunKill, hasActiveCompanion, alreadyCredited))
+            {
+                GameStatsManager.Instance.SetFlag(GungeonFlags.ITEMSPECIFIC_SUNLIGHT_SPEAR_UNLOCK, true);
+                creditedAny = true;
+            }
+            if (MasteryHiddenFloorRules.ShouldAwardClientDragunWithTurtleFlag(
+                true, true, isDragunKill, hasSuperSpaceTurtle, alreadyCredited))
+            {
+                GameStatsManager.Instance.SetFlag(GungeonFlags.ITEMSPECIFIC_DRAGUN_WITH_TURTLE, true);
+                creditedAny = true;
+            }
             if (creditedAny)
             {
                 __instance.localForgeClearCreditedFloors.Add(__instance.myFloor);
             }
+        }
+
+        private static int CountSecretBulletManFlags()
+        {
+            if (!GameStatsManager.HasInstance) return 0;
+            int count = 0;
+            for (int i = 0; i < SecretBulletManFlags.Length; i++)
+            {
+                if (GameStatsManager.Instance.GetFlag(SecretBulletManFlags[i])) count++;
+            }
+            return count;
+        }
+
+        private static void SecretBulletManUpdatePrefix(ref int __state)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.hosting || !plugin.sessionStarted || plugin.IsClient || !GameStatsManager.HasInstance)
+            {
+                __state = -1;
+                return;
+            }
+            __state = CountSecretBulletManFlags();
+        }
+
+        private static void SecretBulletManUpdatePostfix(int __state)
+        {
+            if (__state < 0) return;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !GameStatsManager.HasInstance) return;
+            int after = CountSecretBulletManFlags();
+            int unlocked = MasteryHiddenFloorRules.SelectNewlyUnlockedSecretBulletManFlagIndex(__state, after);
+            if (MasteryHiddenFloorRules.ShouldPublishSparedSecretBulletMan(
+                !plugin.IsClient && plugin.hosting, plugin.sessionStarted, unlocked))
+            {
+                PublishSharedBossProgress(SecretBulletManFlags[unlocked - 1]);
+            }
+        }
+
+        private static T FindSleepingEnvTarget<T>(byte envKind, int id, Vector2 position, float maxSqrDistance,
+            bool allowNearestFallback) where T : Component
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(
+                !plugin.IsClient && plugin.hosting, plugin.sessionStarted, false))
+            {
+                return null;
+            }
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return null;
+
+            T nearest = null;
+            float best = maxSqrDistance;
+            T[] candidates = Resources.FindObjectsOfTypeAll<T>();
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                T item = candidates[i];
+                if (item == null || item.transform == null || !item.gameObject.scene.IsValid()) continue;
+                float sq = ((Vector2)item.transform.position - position).sqrMagnitude;
+                if (!allowNearestFallback && sq > maxSqrDistance) continue;
+                if (EnvironmentId(envKind, item) == id)
+                {
+                    plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(item, gm.Dungeon), item.transform);
+                    return item;
+                }
+                if (allowNearestFallback && sq <= best)
+                {
+                    best = sq;
+                    nearest = item;
+                }
+            }
+            if (nearest != null)
+            {
+                plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(nearest, gm.Dungeon), nearest.transform);
+            }
+            return nearest;
+        }
+
+        private static void FindSleepingHangingPostfix(int id, Vector2 position, ref HangingObjectController __result)
+        {
+            if (__result == null) __result = FindSleepingEnvTarget<HangingObjectController>(EnvironmentTrap, id, position, 64f, false);
+        }
+
+        private static void FindSleepingTrapPostfix(int id, Vector2 position, ref BasicTrapController __result)
+        {
+            if (__result == null) __result = FindSleepingEnvTarget<BasicTrapController>(EnvironmentTrap, id, position, 64f, false);
+        }
+
+        private static void FindSleepingCrushDoorPostfix(int id, Vector2 position, ref ForgeCrushDoorController __result)
+        {
+            if (__result == null) __result = FindSleepingEnvTarget<ForgeCrushDoorController>(EnvironmentTrap, id, position, 4f, true);
+        }
+
+        private static void FindSleepingAlarmMushroomPostfix(int id, Vector2 position, ref AlarmMushroom __result)
+        {
+            if (__result == null) __result = FindSleepingEnvTarget<AlarmMushroom>(EnvironmentTrap, id, position, 4f, true);
+        }
+
+        private static void FindSleepingInvisibleBridgePostfix(int id, Vector2 position, ref InvisibleBridgeMaker __result)
+        {
+            if (__result == null) __result = FindSleepingEnvTarget<InvisibleBridgeMaker>(EnvironmentTrap, id, position, 4f, true);
+        }
+
+        private static void FindSleepingGungeonEggPostfix(int id, Vector2 position, ref GungeonEggItem __result)
+        {
+            if (__result != null) return;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !MasteryHiddenFloorRules.ShouldWakeSleepingTargetOnHost(
+                !plugin.IsClient && plugin.hosting, plugin.sessionStarted, false))
+            {
+                return;
+            }
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+            GungeonEggItem nearest = null;
+            float best = 9f;
+            GungeonEggItem[] eggs = Resources.FindObjectsOfTypeAll<GungeonEggItem>();
+            for (int i = 0; i < eggs.Length; i++)
+            {
+                GungeonEggItem egg = eggs[i];
+                if (egg == null || egg.transform == null || !egg.gameObject.scene.IsValid()) continue;
+                if (EnvironmentId(EnvironmentTrap, egg) == id)
+                {
+                    plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(egg, gm.Dungeon), egg.transform);
+                    __result = egg;
+                    return;
+                }
+                bool broken = GungeonEggBrokenField != null && (bool)GungeonEggBrokenField.GetValue(egg);
+                if (broken) continue;
+                float sq = ((Vector2)egg.transform.position - position).sqrMagnitude;
+                if (sq <= best)
+                {
+                    best = sq;
+                    nearest = egg;
+                }
+            }
+            if (nearest != null)
+            {
+                plugin.WakeHiddenFloorRoom(ResolveHiddenFloorRoom(nearest, gm.Dungeon), nearest.transform);
+                __result = nearest;
+            }
+        }
+
+        private static void FindSleepingFlamePipePostfix(int id, Vector2 position, ref ForgeFlamePipeController __result)
+        {
+            if (__result == null) __result = FindSleepingEnvTarget<ForgeFlamePipeController>(EnvironmentTrap, id, position, 4f, true);
+        }
+
+        private static void FindSleepingBrazierPostfix(int id, Vector2 position, ref BrazierController __result)
+        {
+            if (__result == null) __result = FindSleepingEnvTarget<BrazierController>(EnvironmentTrap, id, position, 4f, true);
+        }
+
+        private static void FindSleepingMineCartSwitchPostfix(int id, Vector2 position, ref MineCartSwitch __result)
+        {
+            if (__result == null) __result = FindSleepingEnvTarget<MineCartSwitch>(EnvironmentTrap, id, position, 4f, true);
+        }
+
+        private static void FindSleepingColumnPostfix(int id, Vector2 position, ref BreakableColumn __result)
+        {
+            if (__result == null) __result = FindSleepingEnvTarget<BreakableColumn>(EnvironmentColumn, id, position, 64f, false);
         }
     }
 }

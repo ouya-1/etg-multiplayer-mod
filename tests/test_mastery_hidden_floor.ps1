@@ -84,7 +84,24 @@ foreach ($needle in @(
     'ScanShrinesForId',
     'FindChestCarrySource',
     'FindTruthChest',
-    'Black Market'
+    'Black Market',
+    'UnlockPlayableBulletManBehavior',
+    'SECRET_BULLETMAN_SEEN_01',
+    'SECRET_BULLETMAN_SEEN_05',
+    'ITEMSPECIFIC_SUNLIGHT_SPEAR_UNLOCK',
+    'ITEMSPECIFIC_DRAGUN_WITH_TURTLE',
+    'SUPER_SPACE_TURTLE',
+    'FindSleepingEnvTarget',
+    'FindHanging',
+    'FindTrap',
+    'FindCrushDoor',
+    'FindAlarmMushroom',
+    'FindInvisibleBridge',
+    'FindGungeonEgg',
+    'FindFlamePipe',
+    'FindBrazier',
+    'FindMineCartSwitch',
+    'FindColumn'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"
