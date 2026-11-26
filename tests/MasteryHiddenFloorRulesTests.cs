@@ -358,6 +358,33 @@ public static class MasteryHiddenFloorRulesTests
             && !MasteryHiddenFloorRules.ShouldPublishPedestalMimicUnlockFlag(false, true, true)
             && !MasteryHiddenFloorRules.ShouldPublishPedestalMimicUnlockFlag(true, false, true)
             && !MasteryHiddenFloorRules.ShouldPublishPedestalMimicUnlockFlag(true, true, false));
+        Check("chest_state_trap_sync_gate",
+            MasteryHiddenFloorRules.ShouldSyncChestStateTrap(true, false, false, true, true)
+            && !MasteryHiddenFloorRules.ShouldSyncChestStateTrap(false, false, false, true, true)
+            && !MasteryHiddenFloorRules.ShouldSyncChestStateTrap(true, true, false, true, true)
+            && !MasteryHiddenFloorRules.ShouldSyncChestStateTrap(true, false, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldSyncChestStateTrap(true, false, false, false, true)
+            && !MasteryHiddenFloorRules.ShouldSyncChestStateTrap(true, false, false, true, false));
+        Check("chest_state_trap_action_classify",
+            MasteryHiddenFloorRules.ClassifyChestStateTrapAction(true, true, 0xFA, 0xFA, 0xF9, 0xF8) == 1
+            && MasteryHiddenFloorRules.ClassifyChestStateTrapAction(true, true, 0xF9, 0xFA, 0xF9, 0xF8) == 2
+            && MasteryHiddenFloorRules.ClassifyChestStateTrapAction(true, true, 0xF8, 0xFA, 0xF9, 0xF8) == 3
+            && MasteryHiddenFloorRules.ClassifyChestStateTrapAction(true, true, 0xFB, 0xFA, 0xF9, 0xF8) == 0
+            && MasteryHiddenFloorRules.ClassifyChestStateTrapAction(false, true, 0xFA, 0xFA, 0xF9, 0xF8) == 0
+            && MasteryHiddenFloorRules.ClassifyChestStateTrapAction(true, false, 0xFA, 0xFA, 0xF9, 0xF8) == 0);
+        Check("reject_remote_lock_broken_chest_open",
+            MasteryHiddenFloorRules.ShouldRejectRemoteLockBrokenChestOpen(true, true, true)
+            && !MasteryHiddenFloorRules.ShouldRejectRemoteLockBrokenChestOpen(false, true, true)
+            && !MasteryHiddenFloorRules.ShouldRejectRemoteLockBrokenChestOpen(true, false, true)
+            && !MasteryHiddenFloorRules.ShouldRejectRemoteLockBrokenChestOpen(true, true, false));
+        Check("key_bullet_door_unlock_sync_gate",
+            MasteryHiddenFloorRules.ShouldSyncKeyBulletDoorUnlock(true, false, true, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldSyncKeyBulletDoorUnlock(false, false, true, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldSyncKeyBulletDoorUnlock(true, true, true, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldSyncKeyBulletDoorUnlock(true, false, false, true, true, false)
+            && !MasteryHiddenFloorRules.ShouldSyncKeyBulletDoorUnlock(true, false, true, false, true, false)
+            && !MasteryHiddenFloorRules.ShouldSyncKeyBulletDoorUnlock(true, false, true, true, false, false)
+            && !MasteryHiddenFloorRules.ShouldSyncKeyBulletDoorUnlock(true, false, true, true, true, true));
 
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
