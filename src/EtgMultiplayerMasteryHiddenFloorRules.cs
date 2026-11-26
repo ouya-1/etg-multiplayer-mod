@@ -1631,5 +1631,206 @@ namespace EtgMultiplayer
         {
             return isAuthoritativeHost && sessionActive && action == expectedAction && itemPickupId > 0;
         }
+
+        private static int ClampRoundToRange(float value, int min, int max)
+        {
+            if (float.IsNaN(value) || value <= (float)min) return min;
+            if (value >= (float)max) return max;
+            int rounded = (int)System.Math.Round(value);
+            if (rounded < min) return min;
+            if (rounded > max) return max;
+            return rounded;
+        }
+
+        public static int PackRadialSlowParams(
+            float inTime,
+            float holdTime,
+            float outTime,
+            float timeModifier,
+            float effectRadius,
+            bool updatesForNewEnemies)
+        {
+            int inIdx = ClampRoundToRange(inTime * 10f, 0, 31);
+            int holdIdx = ClampRoundToRange(holdTime * 4f, 0, 63);
+            int outIdx = ClampRoundToRange(outTime * 10f, 0, 31);
+            int modIdx = ClampRoundToRange(timeModifier * 63f, 0, 63);
+            int radIdx = ClampRoundToRange(effectRadius * 0.5f, 1, 63);
+            int updBit = updatesForNewEnemies ? 1 : 0;
+            return inIdx | (holdIdx << 5) | (outIdx << 11) | (modIdx << 16) | (radIdx << 22) | (updBit << 28);
+        }
+
+        public static bool TryUnpackRadialSlowParams(
+            int packed,
+            out float inTime,
+            out float holdTime,
+            out float outTime,
+            out float timeModifier,
+            out float effectRadius,
+            out bool updatesForNewEnemies)
+        {
+            inTime = 0f;
+            holdTime = 0f;
+            outTime = 0f;
+            timeModifier = 0f;
+            effectRadius = 0f;
+            updatesForNewEnemies = false;
+            if (packed <= 0 || (packed & ~((1 << 29) - 1)) != 0) return false;
+            int radIdx = (packed >> 22) & 63;
+            if (radIdx <= 0) return false;
+            inTime = (packed & 31) * 0.1f;
+            holdTime = ((packed >> 5) & 63) * 0.25f;
+            outTime = ((packed >> 11) & 31) * 0.1f;
+            timeModifier = ((packed >> 16) & 63) / 63f;
+            effectRadius = radIdx * 2f;
+            updatesForNewEnemies = ((packed >> 28) & 1) != 0;
+            return true;
+        }
+
+        public static bool ShouldSendClientRadialSlowRequest(
+            bool isClient,
+            bool sessionActive,
+            bool replayingTrap,
+            bool hasTargetRoom,
+            bool withinOwnerRange)
+        {
+            return isClient && sessionActive && !replayingTrap && hasTargetRoom && withinOwnerRange;
+        }
+
+        public static bool IsRadialSlowInterfaceTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int packedId)
+        {
+            float inTime;
+            float holdTime;
+            float outTime;
+            float timeModifier;
+            float effectRadius;
+            bool updatesForNewEnemies;
+            return isAuthoritativeHost
+                && sessionActive
+                && action == expectedAction
+                && TryUnpackRadialSlowParams(
+                    packedId,
+                    out inTime,
+                    out holdTime,
+                    out outTime,
+                    out timeModifier,
+                    out effectRadius,
+                    out updatesForNewEnemies);
+        }
+
+        public static bool ShouldSendClientRelodestoneStartRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalPlayer,
+            bool isEndTimes,
+            int itemPickupId)
+        {
+            return isClient && sessionActive && isLocalPlayer && !isEndTimes && itemPickupId > 0;
+        }
+
+        public static bool ShouldSendClientRelodestoneStopRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalPlayer,
+            bool isCurrentlyActive,
+            int itemPickupId)
+        {
+            return isClient && sessionActive && isLocalPlayer && isCurrentlyActive && itemPickupId > 0;
+        }
+
+        public static bool IsRelodestoneStartTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int itemPickupId)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction && itemPickupId > 0;
+        }
+
+        public static bool IsRelodestoneStopTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int itemPickupId)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction && itemPickupId > 0;
+        }
+
+        public static bool ShouldSendClientFortuneFavorRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalPlayer,
+            int itemPickupId)
+        {
+            return isClient && sessionActive && isLocalPlayer && itemPickupId > 0;
+        }
+
+        public static bool IsFortuneFavorTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int itemPickupId)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction && itemPickupId > 0;
+        }
+
+        public static bool ShouldSendClientRatPackEatBulletRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isEnemyProjectile,
+            uint remoteProjectileId)
+        {
+            return isClient
+                && sessionActive
+                && isEnemyProjectile
+                && remoteProjectileId > 0U
+                && remoteProjectileId <= (uint)int.MaxValue;
+        }
+
+        public static bool IsRatPackEatBulletTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int projectileId)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction && projectileId > 0;
+        }
+
+        public static bool ShouldHandleClientGunDepletionChest(
+            bool isClient,
+            bool sessionActive,
+            bool componentEnabled,
+            bool usesSpecificItem,
+            bool gunDepleted,
+            bool isLocalPlayer,
+            bool synergySatisfied,
+            bool hasRoom)
+        {
+            return isClient
+                && sessionActive
+                && componentEnabled
+                && !usesSpecificItem
+                && gunDepleted
+                && isLocalPlayer
+                && synergySatisfied
+                && hasRoom;
+        }
+
+        public static bool ShouldBypassHostChestOpenForClientLocalChest(
+            bool isClient,
+            bool sessionActive,
+            bool alreadyReplayingEnvironment,
+            bool isTrackedLocalChest)
+        {
+            return isClient && sessionActive && !alreadyReplayingEnvironment && isTrackedLocalChest;
+        }
     }
 }

@@ -314,7 +314,31 @@ foreach ($needle in @(
     'ProximityMine',
     'RemoteMineItem',
     'GrappleModule',
-    'PuzzleBoxItem'
+    'PuzzleBoxItem',
+    'RadialSlowInterfaceTrapAction',
+    'RelodestoneStartTrapAction',
+    'RelodestoneStopTrapAction',
+    'FortuneFavorTrapAction',
+    'RatPackEatBulletTrapAction',
+    'ClientRadialSlowInterfacePostfix',
+    'ApplyRadialSlowInterfaceTrapPrefix',
+    'ClientRelodestoneDoEffectPostfix',
+    'ClientRelodestoneStopPrefix',
+    'ApplyRelodestoneStartTrapPrefix',
+    'ApplyRelodestoneStopTrapPrefix',
+    'ClientFortuneFavorDoEffectPostfix',
+    'ApplyFortuneFavorTrapPrefix',
+    'ClientRatPackEatBulletPrefix',
+    'ApplyRatPackEatBulletTrapPrefix',
+    'ClientGunDepletionChestPrefix',
+    'ClientLocalGunDepletionChestOpenPrefix',
+    'ClientLocalGunDepletionChestOpenFinalizer',
+    'Priority.First',
+    'RadialSlowInterface',
+    'RelodestoneItem',
+    'FortuneFavorItem',
+    'RatPackItem',
+    'SpawnItemOnGunDepletion'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"
