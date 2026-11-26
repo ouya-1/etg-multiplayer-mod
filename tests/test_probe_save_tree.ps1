@@ -104,6 +104,7 @@ foreach ($case in @('legacy','empty','duplicate','missing-root','missing-parent'
         'reparse-baseline' { $leaf.Attributes = [long][IO.FileAttributes]::ReparsePoint }
     }
     $audit = Get-ProbeSaveAudit -Directory $formal -Before $before
+    Check ($audit.formalSaveConclusion -ceq 'FORMAL_SAVE_AUDIT_FAILED') "incomplete baseline never reports unchanged $case"
     Check ($audit.failures -contains 'FORMAL_SAVE_AUDIT_FAILED' -and
         $audit.failureStage -eq 'validate-baseline' -and $audit.error.Length -gt 0) "invalid baseline rejected $case"
 }
@@ -111,6 +112,7 @@ $emptyRoot = Join-Path $run 'truly-empty'
 $null = New-Item -ItemType Directory -Path $emptyRoot
 $before = @(Get-ProbeSaveSnapshot -Directory $emptyRoot)
 $audit = Get-ProbeSaveAudit -Directory $emptyRoot -Before $before
+Check ($audit.formalSaveConclusion -ceq 'FORMAL_SAVE_METADATA_UNCHANGED') 'completed empty-root comparison is unchanged'
 Check ($before.Count -eq 1 -and $audit.failures.Count -eq 0 -and $audit.files.Count -eq 0) 'empty root has real baseline identity'
 $audit = Get-ProbeSaveAudit -Directory ($emptyRoot + [IO.Path]::DirectorySeparatorChar) -Before $before
 Check ($audit.failures.Count -eq 0) 'trailing directory separator retains root identity'
@@ -136,6 +138,7 @@ function Get-ChildItem {
 }
 try { $audit = Get-ProbeSaveAudit -Directory $linkRoot -Before $before }
 finally { Remove-Item Function:Get-ChildItem }
+Check ($audit.formalSaveConclusion -ceq 'FORMAL_SAVE_AUDIT_FAILED') 'failed current-tree capture never reports unchanged'
 Check ($audit.failures -contains 'FORMAL_SAVE_AUDIT_FAILED' -and $visited.Count -eq 1 -and
     $visited[0] -eq $linkRoot -and $audit.failureStage -eq 'capture-current' -and
     $audit.error.Contains($link)) 'junction rejected before descent'

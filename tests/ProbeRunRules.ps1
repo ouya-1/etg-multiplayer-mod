@@ -443,7 +443,8 @@ function Get-ProbeSaveAudit {
         excludedAdded=@($excludedAdded); excludedMetadataChanged=@($excludedMetadataChanged);
         formalSaveChanged=$formalSaveChanged;
         contentCompared=$false;
-        formalSaveConclusion=$(if ($formalSaveChanged) { 'FORMAL_SAVE_METADATA_CHANGED' } else { 'FORMAL_SAVE_METADATA_UNCHANGED' });
+        formalSaveConclusion=$(if ($failureStage) { 'FORMAL_SAVE_AUDIT_FAILED' }
+            elseif ($formalSaveChanged) { 'FORMAL_SAVE_METADATA_CHANGED' } else { 'FORMAL_SAVE_METADATA_UNCHANGED' });
         metadataDetails=@($metadataDetails);
         error=$errorText; failureStage=$failureStage; readOnly=$true
         scope='Metadata-only: length, creation/write timestamps, attributes and directory topology; no content comparison, write-history, ACL, alternate-stream, registry or OS isolation proof.' }
