@@ -213,7 +213,15 @@
 
 桌面 CLR 实际捕获/接包/重放方法专项 37/37；其中两条记录重试 120 次测得 0 B。去掉换暂存的负控触发三项错误；强行每次重试构造记录时测得 11,520 B，分配断言单独失败。原线格式专项和八个变异均有效，游戏引用全编 642 源、0 错 48 警。未启动游戏、未用 WINDOW，不更改 #370 的视觉验收或 #377 的卡顿归因。全编 scratch 由入口清理；主会话临时测试程序及工作树 wire 输出归属管理员组，未确认个人归属，未删、未入 Git。
 
+### #1850：采集档位必须有两端各自的证据
+
+`tests/summarize_capture_profiles.ps1` 旧版会用 A 端的记录填补 B 端缺证，甚至两端均无 Motion 状态也以 0 退出。现在 A/B 分别核本端关闭的档位记录；Performance 保留原重采集违规与帧表判据，Motion 核诊断档、轨迹采集已装、状态无错误、实际 TSV 角色及行数与导出一致。报告按端列行数与失败理由；另一合法档位仍可单独 PASS。检查的是采集与导出，不判定轨迹内容、实际弹幕量或玩家体验。整段帧表的 P95 不证明观察器开销，报告不再标 `MEASURED`。
+
+相同八组合成目录：完整组两版均通过；含缺一端回执/状态、错档、零行、导出不足或观察器错误的六组从 exit 0 改为 1；两端无状态保留 `UNCOVERED`，退出 1 而非打印通过。额外复验 TSV 缺失、截断、等行数错端与相对路径；离线门四组及原十七个变异均通过。未重算 #270 历史实机结果、未用 WINDOW，不改采集器或产品。合成目录与夹具编译输出所有者为管理员组，未确认个人所有权，未删、未入 Git。
+
 ## 全项目仍需继续
+
+`ed0d22f6` 有 7,773 个 tracked 路径（tests 3,329；其余目录数量同下列 `b25b3e12` 基线）。本轮完整阅读两份运动分析器 `tests/analyze_motion_backsteps.py`、`tests/analyze_projectile_motion.ps1`、记录器 `tests/RealPlayProjectileMotion.cs`、轻重档汇总及其离线门；前者测远端身体而非玩家弹。另读完整的 `src/EtgMultiplayerWolfHits.cs` 与 `src/EtgMultiplayerPlayerOrbitalDamage.cs`：Wolf 仅效果的真实包有 action，排队端不因直伤为 0 调用伤害；蓝色轨道石的真实回调转发原生 `DamageToEnemiesOnShot`，原版默认 10，不能仅凭零值分支就推断常规游戏出错。这是源路径核验，不算实机或全域覆盖。
 
 **当前路径分母（`b25b3e12`）**：7,771 项，按目录互斥为 `src` 642、`tests` 3,327、`docs` 3,141、`local` 385、`tools` 179、`native` 66、`assets` 9、`img` 8、原版游戏逻辑 7、根文件 7。本轮逐份读了 `原版游戏逻辑/音效/` 七份文档：其音乐通道结论明确限定十月基线，不是十一月主线状态。另核到原生 `DraGunController` 两处确实调用 `SwitchToDragunTwo`；含原版 `EndBossState` 的托管音乐生命周期夹具 11/11（实际 Wwise、协程和听感未验），#924 现场定因不变。逐份阅读三组 `compare_{latency,response,combat_response}_runs.py` 及对应的三份 `tests/steam-pair/test_*comparison.py`，单测 19 项通过，未读原始记录，也不据此认定比较器所有输入都正确。这些具名范围与下述旧基线计数分开，不推算全仓已读百分比。
 

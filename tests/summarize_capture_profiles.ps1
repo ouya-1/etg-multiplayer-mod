@@ -4,7 +4,9 @@ param(
     [Parameter(Mandatory = $true)][string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
-$null = New-Item -ItemType Directory -Force -Path $OutputDirectory
+$PerformanceRun = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($PerformanceRun)
+$MotionRun = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($MotionRun)
+$OutputDirectory = (New-Item -ItemType Directory -Force -Path $OutputDirectory).FullName
 
 # #270 A/B summarizer (scheme A, repository script). It never turns missing data into 0/PASS:
 # Performance heavy collectors that report any runtime activity are VIOLATION; a missing receipt is
@@ -14,6 +16,11 @@ $null = New-Item -ItemType Directory -Force -Path $OutputDirectory
 function Read-Json([string]$path) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
     try { return (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json) } catch { return $null }
+}
+function Read-ClosedProfile([string]$dir, [string]$role, [string]$profile) {
+    $r = Read-Json (Join-Path $dir 'capture-profile.json')
+    if ($r.role -ceq $role -and $r.profile -ceq $profile -and $r.phase -ceq 'close' -and
+        $r.closeReason -ceq 'probe-close' -and @($r.collectors | Where-Object kind -eq 'heavy').Count -gt 0) { return $r }
 }
 function Get-Percentiles([double[]]$values) {
     if ($null -eq $values -or $values.Count -eq 0) { return [ordered]@{ count = 0; p50 = $null; p95 = $null; p99 = $null; max = $null } }
@@ -65,7 +72,7 @@ function Get-RoleMetrics([string]$runDir, [string]$role) {
     $over50 = @($deltas | Where-Object { $_ -gt 50 }).Count
     $over100 = @($deltas | Where-Object { $_ -gt 100 }).Count
     $loading = @($rows | Where-Object { $_.loading }).Count
-    $verdict = if ($rows.Count -gt 0) { 'OK' } else { 'INVALID' }
+    $verdict = if ($rows.Count -gt 0 -and $status.closeReason -ceq 'probe-close' -and $status.rows -eq $rows.Count) { 'OK' } else { 'INVALID' }
     return [ordered]@{
         role = $role
         frameRows = $rows.Count
@@ -84,10 +91,10 @@ function Get-RoleMetrics([string]$runDir, [string]$role) {
 }
 function Get-PerformanceIsolation([string]$runDir, [string[]]$roles) {
     $collectors = [ordered]@{}
-    $missing = $false
+    $invalid = @()
     foreach ($role in $roles) {
-        $receipt = Read-Json (Join-Path (Join-Path $runDir $role) 'capture-profile.json')
-        if ($null -eq $receipt) { $missing = $true; continue }
+        $receipt = Read-ClosedProfile (Join-Path $runDir $role) $role 'Performance'
+        if ($null -eq $receipt) { $invalid += $role; continue }
         foreach ($collector in @($receipt.collectors)) {
             if ($collector.kind -ne 'heavy') { continue }
             $name = [string]$collector.name
@@ -105,38 +112,53 @@ function Get-PerformanceIsolation([string]$runDir, [string[]]$roles) {
             elseif ([string]::IsNullOrEmpty($entry.patchAudit)) { $entry.patchAudit = [string]$collector.patchAudit }
         }
     }
-    if ($missing -and $collectors.Count -eq 0) {
-        return [ordered]@{ verdict = 'INVALID'; collectors = @() }
-    }
     $list = @($collectors.Values)
-    $verdict = 'ISOLATED'
-    foreach ($entry in $list) { if ($entry.verdict -eq 'VIOLATION') { $verdict = 'VIOLATION' } }
-    return [ordered]@{ verdict = $verdict; collectors = $list }
+    $verdict = if ($invalid.Count) { 'INVALID' } else { 'ISOLATED' }
+    foreach ($entry in $list) {
+        if ($entry.verdict -eq 'VIOLATION') { $verdict = 'VIOLATION' }
+        elseif ($invalid.Count) { $entry.verdict = 'UNCOVERED' }
+    }
+    return [ordered]@{ verdict = $verdict; collectors = $list; invalidRoles = $invalid }
 }
 function Get-MotionEvidence([string]$runDir, [string[]]$roles) {
-    $receipts = @()
-    $statuses = @()
-    foreach ($role in $roles) {
-        $receipts += @(Read-Json (Join-Path (Join-Path $runDir $role) 'capture-profile.json'))
-        $statuses += @(Read-Json (Join-Path (Join-Path $runDir $role) 'projectile-motion-status.json'))
+    $ends = foreach ($role in $roles) {
+        $dir = Join-Path $runDir $role
+        $receipt = Read-ClosedProfile $dir $role 'Motion'
+        $trace = @($receipt.collectors | Where-Object name -ceq 'projectile-motion-trace')
+        $status = Read-Json (Join-Path $dir 'projectile-motion-status.json')
+        $tracePath = Join-Path $dir 'projectile-motion.tsv'
+        $fileRows = $null
+        $wrongRole = $false
+        if ([IO.File]::Exists($tracePath)) {
+            $header = $true
+            foreach ($line in [IO.File]::ReadLines($tracePath)) {
+                if ($header) {
+                    if (!$line.StartsWith("phase`tchannel`trole`tframe`t", [StringComparison]::Ordinal)) { break }
+                    $fileRows = 0; $header = $false
+                } elseif ($line.Length) {
+                    $fileRows++
+                    if (($line -split "`t", 4)[2] -cne $role) { $wrongRole = $true }
+                }
+            }
+        }
+        $complete = $status.exportComplete -is [bool] -and $status.exportComplete -and $null -ne $status.rows -and
+            $null -ne $fileRows -and $fileRows -eq $status.rows -and $fileRows -eq $status.exportRows
+        $reason = if (!$receipt -or $receipt.diagnosticOnly -ne $true) { 'CAPTURE_PROFILE_RECEIPT_INVALID' }
+            elseif ($trace.Count -ne 1 -or $trace[0].installed -ne $true) { 'CAPTURE_PROFILE_TRACE_NOT_INSTALLED' }
+            elseif (!$status) { 'CAPTURE_PROFILE_MOTION_MISSING' }
+            elseif ($null -ne $status.rows -and $status.rows -eq 0) { 'CAPTURE_PROFILE_MOTION_EMPTY' }
+            elseif ($wrongRole) { 'CAPTURE_PROFILE_MOTION_WRONG_ROLE' }
+            elseif ($status.failed -ne $false -or !$complete -or $status.rows -lt 0) { 'CAPTURE_PROFILE_MOTION_EXPORT_INVALID' }
+        [pscustomobject]@{role=$role; rows=$status.rows; exportRows=$status.exportRows; fileRows=$fileRows; exportComplete=$complete;
+            diagnosticOnly=$receipt.diagnosticOnly; reason=$reason}
     }
-    $rows = 0
-    $exportComplete = $true
-    $haveStatus = $false
-    foreach ($status in $statuses) {
-        if ($null -eq $status) { continue }
-        $haveStatus = $true
-        $rows += [long]$status.rows
-        if ($status.exportComplete -ne $true) { $exportComplete = $false }
-    }
-    $diagnostic = $false
-    foreach ($receipt in $receipts) { if ($null -ne $receipt -and $receipt.diagnosticOnly -eq $true) { $diagnostic = $true } }
-    $verdict = if (-not $haveStatus) { 'UNCOVERED' } elseif ($rows -le 0 -or -not $exportComplete) { 'INVALID' } else { 'OK' }
-    return [ordered]@{ rows = $rows; exportComplete = $exportComplete; verdict = $verdict; diagnosticOnly = $diagnostic }
+    $observed = @($ends | Where-Object { $null -ne $_.rows })
+    $verdict = if (!$observed.Count) { 'UNCOVERED' } elseif (@($ends | Where-Object reason).Count) { 'INVALID' } else { 'OK' }
+    return [ordered]@{ roles=$ends; rows=if ($observed.Count) { ($observed | Measure-Object rows -Sum).Sum } else { $null };
+        exportComplete=!@($ends | Where-Object { !$_.exportComplete }).Count; verdict=$verdict;
+        diagnosticOnly=!@($ends | Where-Object { $_.diagnosticOnly -ne $true }).Count }
 }
 
-$performanceResult = Read-Json (Join-Path $PerformanceRun 'result.json')
-$motionResult = Read-Json (Join-Path $MotionRun 'result.json')
 $roles = @('A', 'B')
 $errors = [System.Collections.Generic.List[string]]::new()
 
@@ -147,22 +169,21 @@ foreach ($role in $roles) { $motionRoles += Get-RoleMetrics $MotionRun $role }
 
 $isolation = Get-PerformanceIsolation $PerformanceRun $roles
 foreach ($entry in @($isolation.collectors)) { if ($entry.verdict -eq 'VIOLATION') { $errors.Add('CAPTURE_PROFILE_MOTION_INSTALLED collector=' + $entry.collector) } }
-if ($isolation.verdict -eq 'INVALID') { $errors.Add('CAPTURE_PROFILE_RECEIPT_MISSING') }
+foreach ($role in $isolation.invalidRoles) { $errors.Add("CAPTURE_PROFILE_RECEIPT_INVALID role=$role") }
 $performanceFrameInvalid = $false
-foreach ($roleMetrics in $performanceRoles) { if ($roleMetrics.frameVerdict -ne 'OK') { $performanceFrameInvalid = $true } }
-if ($performanceFrameInvalid) { $errors.Add('CAPTURE_PROFILE_FRAME_TABLE_EMPTY') }
-
-$motionEvidence = Get-MotionEvidence $MotionRun $roles
-if ($motionEvidence.verdict -eq 'INVALID') { $errors.Add('CAPTURE_PROFILE_MOTION_EMPTY') }
-
-$performanceVerdict = if ($performanceFrameInvalid -or $isolation.verdict -eq 'INVALID' -or $isolation.verdict -eq 'VIOLATION') { 'INVALID' } else { 'PASS' }
-$motionVerdict = if ($motionEvidence.verdict -eq 'INVALID') { 'INVALID' } elseif ($motionEvidence.verdict -eq 'UNCOVERED') { 'UNCOVERED' } else { 'PASS' }
-$isolationEffective = if ($isolation.verdict -eq 'VIOLATION') { 'VIOLATION' } elseif ($isolation.verdict -eq 'INVALID' -or $motionVerdict -eq 'INVALID') { 'INVALID' } else { 'ISOLATED' }
-
-$observerOverhead = 'UNMEASURED_OFFLINE'
-if ($performanceRoles.Count -gt 0 -and $motionRoles.Count -gt 0 -and $null -ne $performanceRoles[0].percentilesMs.p95 -and $null -ne $motionRoles[0].percentilesMs.p95) {
-    $observerOverhead = 'MEASURED'
+foreach ($roleMetrics in $performanceRoles) {
+    if ($roleMetrics.frameVerdict -ne 'OK') { $performanceFrameInvalid = $true; $errors.Add('CAPTURE_PROFILE_FRAME_TABLE_INVALID role=' + $roleMetrics.role) }
 }
+$perfReasons = $errors.ToArray()
+$motionEvidence = Get-MotionEvidence $MotionRun $roles
+$motionReasons = @(foreach ($end in $motionEvidence.roles) { if ($end.reason) { "$($end.reason) role=$($end.role)" } })
+foreach ($reason in $motionReasons) { $errors.Add($reason) }
+$performanceVerdict = if ($performanceFrameInvalid -or $isolation.verdict -ne 'ISOLATED') { 'INVALID' } else { 'PASS' }
+$motionVerdict = if ($motionEvidence.verdict -eq 'OK') { 'PASS' } else { $motionEvidence.verdict }
+$isolationEffective = if ($isolation.verdict -ne 'ISOLATED') { $isolation.verdict } elseif ($motionVerdict -ne 'PASS') { $motionVerdict } else { 'ISOLATED' }
+
+# Per-role frame distributions do not establish matched workload/windows or attribution.
+$observerOverhead = 'UNMEASURED_OFFLINE'
 $productStutter = if ($performanceFrameInvalid) { 'INVALID' } else { 'PERFORMANCE_FRAME_TABLE_ONLY_NOT_PRODUCT_JUDGEMENT' }
 
 $result = [ordered]@{
@@ -172,7 +193,7 @@ $result = [ordered]@{
     performance = [ordered]@{
         run = $PerformanceRun
         verdict = $performanceVerdict
-        reasons = @($errors | Where-Object { $_ -like 'CAPTURE_PROFILE_*' })
+        reasons = $perfReasons
         roles = @($performanceRoles)
         frameTable = [ordered]@{ kind = 'light'; allowed = $true; verdict = $(if ($performanceFrameInvalid) { 'INVALID' } else { 'OK' }) }
         isolation = @($isolation.collectors)
@@ -182,7 +203,7 @@ $result = [ordered]@{
     motion = [ordered]@{
         run = $MotionRun
         verdict = $motionVerdict
-        reasons = @($errors | Where-Object { $_ -eq 'CAPTURE_PROFILE_MOTION_EMPTY' })
+        reasons = $motionReasons
         diagnosticOnly = $true
         roles = @($motionRoles)
         evidence = $motionEvidence
@@ -221,7 +242,10 @@ $md.Add('| motion evidence | value |')
 $md.Add('|---|---|')
 $md.Add('| performance motionTrace | SKIPPED_BY_PROFILE |')
 $md.Add('| performance effects | SKIPPED_BY_PROFILE |')
-$md.Add('| motion rows | ' + $motionEvidence.rows + ' |')
+$md.Add('| recorded motion rows (available roles) | ' + $(if ($null -eq $motionEvidence.rows) { 'N/A' } else { $motionEvidence.rows }) + ' |')
+foreach ($end in $motionEvidence.roles) {
+    $md.Add('| motion-' + $end.role + ' recorded / exported rows | ' + $(if ($null -eq $end.rows) { 'N/A' } else { $end.rows }) + ' / ' + $(if ($null -eq $end.exportRows) { 'N/A' } else { $end.exportRows }) + ' |')
+}
 $md.Add('| motion exportComplete | ' + $motionEvidence.exportComplete + ' |')
 $md.Add('| motion evidence verdict | ' + $motionEvidence.verdict + ' |')
 $md.Add('')
@@ -230,7 +254,7 @@ $md.Add('- observer overhead: ' + $observerOverhead)
 $md.Add('- product stutter: ' + $productStutter + ' (not a product performance verdict)')
 [IO.File]::WriteAllText((Join-Path $OutputDirectory 'capture-profile-comparison.md'), ($md -join [Environment]::NewLine) + [Environment]::NewLine)
 
-if ($performanceVerdict -ne 'PASS' -or $motionVerdict -eq 'INVALID') {
+if ($performanceVerdict -ne 'PASS' -or $motionVerdict -ne 'PASS') {
     Write-Output ('capture-profile comparison REJECTED ' + (($errors | Select-Object -Unique) -join ','))
     exit 1
 }
