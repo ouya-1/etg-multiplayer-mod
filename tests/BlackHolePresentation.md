@@ -27,7 +27,7 @@ pwsh -NoProfile -File tests/test_black_hole_presentation.ps1 -SourceDirectory $s
 pwsh -NoProfile -File tests/test_black_hole_presentation.ps1 -SourceDirectory $source -ResourceFile $resource -Mutation NoScopeMapClear
 ```
 
-资源快照中的物理字段（半径、实际缓存半径平方、两个引力、伤害半径/DPS、摧毁弹与 Outer Limits）随夹具资源输入逐项进入原版 `BlackHoleDoer.Start`/属性；不是另写一份测试常数。生产候选的四个黑洞源码文件、真实 wire 编解码、协议 Magic 与 Harmony 挂钩在 CLR 内编译执行。夹具通过语法节点从本地 `decompiled/BlackHoleDoer.cs` 提取实际原版 `Start`、`LateUpdate` 的 intro/core/outro、`GetFrameAccelerationForRigidbody`、`AdjustRigidbodyVelocity`、`AdjustDebrisVelocity`、`OuterLimitsProcessEnemy` 和 `OnDestroy` 方法体，未复制一套引力算法。实际 Core 遍历由源玩家执行；接收节点的禁用 helper 也调用刚安装 Harmony transpiler 后的原版体。本轮共 **439 checks / 0 failures**。
+资源快照中的公开物理字段（半径、两个引力、伤害半径/DPS、摧毁弹）随夹具资源输入逐项进入原版 `BlackHoleDoer.Start`/属性；缓存半径平方和当前 Outer Limits 从实际执行后的源实例采集，不冒充序列化资源字段。生产候选的四个黑洞源码文件、真实 wire 编解码、协议 Magic 与 Harmony 挂钩在 CLR 内编译执行。夹具通过语法节点从本地 `decompiled/BlackHoleDoer.cs` 提取实际原版 `Start`、`LateUpdate` 的 intro/core/outro、`GetFrameAccelerationForRigidbody`、`AdjustRigidbodyVelocity`、`AdjustDebrisVelocity`、`OuterLimitsProcessEnemy` 和 `OnDestroy` 方法体，未复制一套引力算法。实际 Core 遍历由源玩家执行；接收节点的禁用 helper 也调用刚安装 Harmony transpiler 后的原版体。本轮共 **439 checks / 0 failures**。
 
 Core 子项覆盖原生 Intro→Core 转场、实际执行步/退出边缘、缓存半径平方、DPS×delta、普通敌人/未交战/boss 的原版分流、引力向量、半径外弹、最小 projectile 速度、BulletScript 移除、黑洞吞弹、碎片拉动/吞噬与 pickup 排除。另检查 host 来源伤害归属与恢复、异常 finalizer、嵌套 scope、帧间重复执行与新序号字段更新、接收端只影响本地玩家弹/不修改网络敌怪和远程弹、Outro/End/租期阻止后续物理、peer/binding/floor/session/recovery/loading 及已销毁 helper 全清理。原生方法内本来存在的 `HasBeenEngaged` 判断保持不变；Nova 不以其过滤规则造假。
 
@@ -40,4 +40,4 @@ pwsh -NoProfile -File tests/test_player_instant_effect_damage_temp.ps1 -BlackHol
 
 九个产品变异（`PrefabStrength`、`NoEnd`、`FrozenCenter`、`ForgetOnPoseFloor`、`NoHostCore`、`ClientReplicaMutation`、`WrongPhysicsCenter`、`WrongNovaDamageFlag`、`NoScopeMapClear`）均产生各自行为断言失败；负控失败不是正控失败，也不是产品功能验收。
 
-明确替身边界：CLR Unity/PhysicsEngine/list、Vector 运算与 room 查询模型；伤害只在 `HealthHaver.ApplyDamage` 替身累计金额/归属，`BeforeEnemyDamage`、传输端点、VFX/SFX、材质/Pixelator/相机与 animator 均非真实游戏实现。该测试不运行 Unity/Steam/Wwise，不接真实网络、不验证画面像素或真实帧时序，不测试完整插件构建，**不得据此声称实机/双端验收**。额外观察状态、End 与玩法结果均为离线夹具观察；没有 gameplay replay，也未使用 `WINDOW` 配对。每次运行由 `tests/steam-evidence/OfflineFixture.ps1` 创建独立 TEMP 输出，scratch 已清理，保留的为该 runner 的编译/测试日志和 JSON 摘要。
+明确替身边界：CLR Unity/PhysicsEngine/list、Vector 运算与 room 查询模型；伤害只在 `HealthHaver.ApplyDamage` 替身累计金额/归属，`BeforeEnemyDamage`、传输端点、VFX/SFX、材质/Pixelator/相机与 animator 均非真实游戏实现。该测试不运行 Unity/Steam/Wwise，不接真实网络、不验证画面像素或真实帧时序，不测试完整插件构建，**不得据此声称实机/双端验收**。额外观察状态、End 与玩法结果均为离线夹具观察，未使用 `WINDOW` 配对。每次运行由 `tests/steam-evidence/OfflineFixture.ps1` 创建独立 TEMP 输出，scratch 已清理，保留的为该 runner 的编译/测试日志和 JSON 摘要。
