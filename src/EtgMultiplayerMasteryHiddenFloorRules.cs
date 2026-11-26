@@ -2899,5 +2899,110 @@ namespace EtgMultiplayer
                 && elapsedSinceHit <= maxWindowSeconds
                 && (!usesCooldown || elapsedSinceLastActive > cooldown);
         }
+
+        public static bool ShouldScopeClientReloadBlankUpdate(
+            bool isClient,
+            bool sessionActive,
+            bool isReloading,
+            bool blankDuringReload,
+            bool reflectDuringReload,
+            bool isLocalOwner)
+        {
+            return isClient
+                && sessionActive
+                && isReloading
+                && blankDuringReload
+                && !reflectDuringReload
+                && isLocalOwner;
+        }
+
+        public static bool ShouldScopeClientBlinkBulletClear(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalPlayer)
+        {
+            return isClient && sessionActive && isLocalPlayer;
+        }
+
+        public static bool ShouldScopeClientExplosionBulletDeletion(
+            bool isClient,
+            bool sessionActive)
+        {
+            return isClient && sessionActive;
+        }
+
+        public static bool ShouldScopeClientBeamBulletClear(
+            bool isClient,
+            bool sessionActive,
+            bool isRemoteProjectile,
+            bool isLocalBeamOwner)
+        {
+            return isClient && sessionActive && isRemoteProjectile && isLocalBeamOwner;
+        }
+
+        public static bool ShouldScopeClientInstantAllBulletClear(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner)
+        {
+            return isClient && sessionActive && isLocalOwner;
+        }
+
+        public static bool ShouldForwardClientBlockerBulletContact(
+            bool isClient,
+            bool sessionActive,
+            bool hasRemoteProjectileId,
+            bool isLocalPlayerOrbital,
+            bool isLocalBreakableShield)
+        {
+            return isClient
+                && sessionActive
+                && hasRemoteProjectileId
+                && (isLocalPlayerOrbital || isLocalBreakableShield);
+        }
+
+        public static bool ShouldRestoreClientShootableEnemyProjectileCollision(
+            bool isClient,
+            bool sessionActive,
+            bool prefabCollidesWithProjectiles,
+            bool prefabCollidesOnlyWithPlayerProjectiles,
+            bool isRobotechProjectile,
+            int prefabProjectileHitHealth)
+        {
+            return isClient
+                && sessionActive
+                && prefabCollidesWithProjectiles
+                && (prefabCollidesOnlyWithPlayerProjectiles || isRobotechProjectile || prefabProjectileHitHealth > 0);
+        }
+
+        public static bool ShouldForwardClientShootableProjectileHit(
+            bool isClient,
+            bool sessionActive,
+            bool hasRemoteProjectileId,
+            bool targetCollidesWithProjectiles,
+            bool isLocalPlayerBullet)
+        {
+            return isClient
+                && sessionActive
+                && hasRemoteProjectileId
+                && targetCollidesWithProjectiles
+                && isLocalPlayerBullet;
+        }
+
+        public static bool IsClientShootableProjectileHitTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int rawProjectileId,
+            int damageSteps)
+        {
+            return isAuthoritativeHost
+                && sessionActive
+                && action == expectedAction
+                && rawProjectileId != 0
+                && damageSteps >= 1
+                && damageSteps <= 4;
+        }
     }
 }

@@ -1032,6 +1032,37 @@ public static class MasteryHiddenFloorRulesTests
             && MasteryHiddenFloorRules.ShouldTriggerClientOnKilledSynergy(true, 0.5f, 2.0f, true, 1.5f, 1.0f)
             && !MasteryHiddenFloorRules.ShouldTriggerClientOnKilledSynergy(true, 0.5f, 2.0f, true, 0.4f, 1.0f));
 
+        Check("r23_projectile_sync_gates",
+            MasteryHiddenFloorRules.ShouldScopeClientReloadBlankUpdate(true, true, true, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientReloadBlankUpdate(true, true, true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientReloadBlankUpdate(true, true, false, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientReloadBlankUpdate(true, true, true, true, false, false)
+            && MasteryHiddenFloorRules.ShouldScopeClientBlinkBulletClear(true, true, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientBlinkBulletClear(true, true, false)
+            && MasteryHiddenFloorRules.ShouldScopeClientExplosionBulletDeletion(true, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientExplosionBulletDeletion(false, true)
+            && MasteryHiddenFloorRules.ShouldScopeClientBeamBulletClear(true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientBeamBulletClear(true, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientBeamBulletClear(true, true, true, false)
+            && MasteryHiddenFloorRules.ShouldScopeClientInstantAllBulletClear(true, true, true)
+            && !MasteryHiddenFloorRules.ShouldScopeClientInstantAllBulletClear(true, true, false)
+            && MasteryHiddenFloorRules.ShouldForwardClientBlockerBulletContact(true, true, true, true, false)
+            && MasteryHiddenFloorRules.ShouldForwardClientBlockerBulletContact(true, true, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldForwardClientBlockerBulletContact(true, true, false, true, false)
+            && !MasteryHiddenFloorRules.ShouldForwardClientBlockerBulletContact(true, true, true, false, false)
+            && MasteryHiddenFloorRules.ShouldRestoreClientShootableEnemyProjectileCollision(true, true, true, true, false, 0)
+            && MasteryHiddenFloorRules.ShouldRestoreClientShootableEnemyProjectileCollision(true, true, true, false, true, 0)
+            && MasteryHiddenFloorRules.ShouldRestoreClientShootableEnemyProjectileCollision(true, true, true, false, false, 3)
+            && !MasteryHiddenFloorRules.ShouldRestoreClientShootableEnemyProjectileCollision(true, true, false, true, true, 3)
+            && !MasteryHiddenFloorRules.ShouldRestoreClientShootableEnemyProjectileCollision(true, true, true, false, false, 0)
+            && MasteryHiddenFloorRules.ShouldForwardClientShootableProjectileHit(true, true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldForwardClientShootableProjectileHit(true, true, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldForwardClientShootableProjectileHit(true, true, true, true, false)
+            && MasteryHiddenFloorRules.IsClientShootableProjectileHitTrapRequest(true, true, 0xBE, 0xBE, 42, 1)
+            && MasteryHiddenFloorRules.IsClientShootableProjectileHitTrapRequest(true, true, 0xBE, 0xBE, 42, 4)
+            && !MasteryHiddenFloorRules.IsClientShootableProjectileHitTrapRequest(true, true, 0xBE, 0xBE, 0, 1)
+            && !MasteryHiddenFloorRules.IsClientShootableProjectileHitTrapRequest(true, true, 0xBE, 0xBE, 42, 5));
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }
