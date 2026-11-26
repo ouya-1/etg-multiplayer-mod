@@ -307,7 +307,7 @@ try {
             $expected = 'FAIL native explosion sends one combined target request'
         }
         'early-send' {
-            $combat = Mutate $combat '!HoldPlayerExplosionHit(id, packet, pending) && !HoldDevolverHit(id, packet, pending)' '!HoldDevolverHit(id, packet, pending)'
+            $combat = Mutate $combat '!HoldPlayerExplosionHit(id, packet, pending) && ' ''
             $expected = 'FAIL explosion first send waits for complete native target iteration'
         }
         'missing-deferred' {
@@ -329,7 +329,7 @@ try {
             $expected = 'FAIL explosion damages gone target but rejects freeze'
         }
         'wrong-lethal' {
-            $freeze = Mutate $freeze 'action.kind == 2 || survivedDirectHit' 'true'
+            $freeze = Mutate $freeze 'action.kind == 2 || action.kind >= 6 || survivedDirectHit' 'action.kind == 1 || action.kind == 2 || action.kind >= 6 || survivedDirectHit'
             $expected = 'FAIL lethal explosion never invokes native freeze'
         }
         'lost-thaw-owner' {
@@ -346,7 +346,7 @@ try {
             $expected = 'FAIL direct explosion and natural thaw credit requester and room'
         }
         'zero-apply' {
-            $combat = Mutate $combat 'damage > 0f || (!nativeDevolver && !nativeFreeze && !explosionFreeze)' 'damage > 0f || (!nativeDevolver && !nativeFreeze)'
+            $combat = Mutate $combat 'damage > 0f || (!nativeDevolver && !nativeFreeze && !explosionFreeze' 'damage > 0f || (!nativeDevolver && !nativeFreeze'
             $expected = 'FAIL pure explosion freeze never fabricates damage call'
         }
     }
@@ -493,7 +493,7 @@ try {
         $environment = @($oldBoundaryRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
             $_.Identifier.ValueText -in @('FixtureScheduler','ExplosionManager','SharedSettings','Dungeon','CameraController','DeadlyDeadlyGoopManager',
                 'MajorBreakable','RatTrapdoor','StickyFrictionManager','HelmetItem','GameStatsManager','ExplosionDebrisLauncher') } | ForEach-Object ToFullString)
-        $environmentText = ($environment -join "`n").Replace('public static class FixtureScheduler', 'public static partial class FixtureScheduler')
+        $environmentText = ($environment -join "`n").Replace('public static class FixtureScheduler', 'public static partial class FixtureScheduler').Replace('public class Dungeon :', 'public partial class Dungeon :')
         $sources += Generated 'ExplosionEnvironmentBoundary.cs' ('using System; using System.Collections; using System.Collections.Generic; using UnityEngine; using Dungeonator;' + $environmentText)
         $result.boundary += ' Explosion suite executes complete native ExplosiveModifier/ExplosionData and verbatim Exploder factories plus complete HandleExplosion iterator; real production source/factory/MoveNext transpiler and finalizer with ScopedNativeIterator. Native rectangle distance methods execute on configured hitboxes. Existing freeze health/Combat/room model is reused. CLR coroutine clock and Unity destruction truthiness are boundaries; graphics, force, goop, unrelated explosion notifications and bullet deletion are sinks. CerebralBore and MatterAntimatter call sites are installed but not claimed as this suite coverage. Configured freeze resource addresses are injected; resource discovery is tested separately.'
     }
@@ -652,6 +652,7 @@ try {
         $boundary = Mutate $boundary 'public static float value { get { draws++; return sample; } }' 'public static float value { get { draws++; return samples.Count > 0 ? samples.Dequeue() : sample; } }'
     }
     if ($Suite -eq 'ExplosionFreeze') {
+        $boundary = $boundary.Replace('public sealed class CollisionData ', 'public sealed partial class CollisionData ').Replace('public sealed class Dungeon ', 'public sealed partial class Dungeon ')
         $boundary = $boundary.Replace('public class MonoBehaviour', 'public partial class MonoBehaviour')
         $boundary = Mutate $boundary 'return !ReferenceEquals(value, null);' 'return !ReferenceEquals(value, null) && !value.destroyRequested && (!(value is Component) || !((Component)value).gameObject.destroyRequested);'
         $boundary = Mutate $boundary 'IsGone, HasBeenEngaged = true;' 'IsGone;'

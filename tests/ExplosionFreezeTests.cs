@@ -60,7 +60,9 @@ namespace UnityEngine
     {
         public static Vector2 up { get { return new Vector2(0, 1); } }
         public static Vector2 down { get { return new Vector2(0, -1); } }
+#if !EXPLOSION_TESTS
         public float sqrMagnitude { get { return x * x + y * y; } }
+#endif
         public static float Distance(Vector2 left, Vector2 right) { return (left - right).magnitude; }
         public static float Dot(Vector2 left, Vector2 right) { return left.x * right.x + left.y * right.y; }
         public static Vector2 operator *(float scale, Vector2 value) { return value * scale; }
@@ -71,7 +73,7 @@ namespace UnityEngine
     }
     public partial struct Vector3 { public Vector3 WithZ(float value) { return new Vector3(x, y, value); } }
 }
-public sealed class CollisionData { public Vector2 Contact; }
+public sealed partial class CollisionData { public Vector2 Contact; }
 public sealed class ScreenShakeSettings { }
 public sealed class ExplosionRadiusDefiner : Component { public float Radius; }
 public static partial class FixtureScheduler
@@ -104,7 +106,9 @@ public partial class PixelCollider { public Vector2 UnitBottomLeft; }
 public partial class SpeculativeRigidbody
 {
     public Vector2 UnitCenter;
+#if !EXPLOSION_TESTS
     public Projectile projectile { get { return GetComponent<Projectile>(); } }
+#endif
 }
 public partial class HealthHaver
 {
@@ -128,7 +132,6 @@ public partial class BehaviorSpeculator { public void Interrupt() { } }
 public partial class PlayerController
 {
     public Gun CurrentGun;
-    public RoomHandler CurrentRoom = ExplosionVectors.Room;
     public bool DodgeRollIsBlink, IsDodgeRolling, IsEthereal;
     public void ForceBlank(float radius, float duration, bool silent, bool breaksWalls, Vector2 position) { }
 }
@@ -146,7 +149,6 @@ public partial class GameManager
     public LevelOverrideState CurrentLevelOverrideState;
     public PlayerController[] AllPlayers { get { return new[] { PrimaryPlayer }; } }
     public PlayerController BestActivePlayer { get { return PrimaryPlayer; } }
-    public Dungeon Dungeon = new Dungeon();
     public CameraController MainCameraController;
 }
 public static partial class StaticReferenceManager
@@ -197,6 +199,8 @@ namespace EtgMultiplayer
             healthAtFreeze.Clear(); throwOnDamage = null;
             Pair pair = FreezePair(0);
             pair.projectile.AppliesFreeze = false;
+            pair.projectile.specRigidbody.projectile = pair.projectile;
+            GameManager.Instance.PrimaryPlayer.CurrentRoom = ExplosionVectors.Room;
             GameManager.Instance.PrimaryPlayer.gameObject = new GameObject();
             pair.replica.nativeEngaged = false;
             pair.replica.gameObject.AddComponent<NetworkEnemyReplica>().engaged = true;
