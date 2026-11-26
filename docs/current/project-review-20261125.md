@@ -219,6 +219,12 @@
 
 相同八组合成目录：完整组两版均通过；含缺一端回执/状态、错档、零行、导出不足或观察器错误的六组从 exit 0 改为 1；两端无状态保留 `UNCOVERED`，退出 1 而非打印通过。额外复验 TSV 缺失、截断、等行数错端与相对路径；离线门四组及原十七个变异均通过。未重算 #270 历史实机结果、未用 WINDOW，不改采集器或产品。合成目录与夹具编译输出所有者为管理员组，未确认个人所有权，未删、未入 Git。
 
+### #1851：截图审计允许实际副屏的负坐标
+
+独立通读 `native/steamnet_bridge/tools/{audit_desktop_capture,analyze_transport_timing}.py` 和 `tests/steam-pair/{test_desktop_capture,test_transport_timing}.py` 四份文件（发现时 `ed0d22f6`，共 318 行）。截图审计错误地要求客户区 left/top 非负；捕获器实际核的是整个 960×540 客户区是否落在同一台显示器上，布局器可选主屏左方或上方的副屏。审计现在只要求两个坐标是整数，不更改尺寸、时限、像素、窗口归属或两种模式的遮挡口径。
+
+相同的合成 PNG 回归：父版 desktop/window 在横负、纵负及双负时共 6 个子用例报错；集成版 8/8，含坐标原点与逐轴拒收布尔、缺失、小数、数字字符串。私有编译 C# 截图组件，13 项纯方法/源码检查通过：生产几何函数接纳负坐标客户区，越界一像素仍拒。未调用窗口 API、未采集玩家桌面，不重判 #695 的历史失败。传输计时另核 SDK 缺测、合法零 RTT、单位与 IPC，6/6；相邻 response 比较 11/11。未启动游戏或 Steam，未用 WINDOW。私有编译 scratch 已清；编译组件的临时留存目录未确认个人所有权，未删除、未入 Git。
+
 ## 全项目仍需继续
 
 `ed0d22f6` 有 7,773 个 tracked 路径（tests 3,329；其余目录数量同下列 `b25b3e12` 基线）。本轮完整阅读两份运动分析器 `tests/analyze_motion_backsteps.py`、`tests/analyze_projectile_motion.ps1`、记录器 `tests/RealPlayProjectileMotion.cs`、轻重档汇总及其离线门；前者测远端身体而非玩家弹。另读完整的 `src/EtgMultiplayerWolfHits.cs` 与 `src/EtgMultiplayerPlayerOrbitalDamage.cs`：Wolf 仅效果的真实包有 action，排队端不因直伤为 0 调用伤害；蓝色轨道石的真实回调转发原生 `DamageToEnemiesOnShot`，原版默认 10，不能仅凭零值分支就推断常规游戏出错。这是源路径核验，不算实机或全域覆盖。
