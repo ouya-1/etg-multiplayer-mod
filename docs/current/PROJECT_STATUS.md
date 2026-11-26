@@ -23,7 +23,7 @@
 
 - [枪械道具审查](gun-item-audit-20261123.md)：#1387/1389/1392/1394/1396 随 PR1388/1391/1393/1395/1397 合关（3/4，未实机），`572bece3`。
 - [流程复审](level-flow-review-20261121.md)：PR1371/1373、#1374合；离线143/0、TEMP BLOCKED，教程/鼠锁/Coop缺证，未实机。
-- [敌人复审](enemy-sync-audit-20261122.md)：#1438/#1441/#1444合关；#1472 6/7，compat347/wire255。#1720 变形首姿态离线过；Charm/Cheese待修，未实机。
+- [敌人复审](enemy-sync-audit-20261122.md)：#1438/1441/1444合；#1472 6/7，compat347/wire255。#1720首姿态、#1723普通弹变形离线过；魅惑/奶酪待修，未实机。
 - [玩家反馈](player-eight-feedback-audit-20261121.md)：#1355/PR1356合2/3（七旧票关），compat332，549源/836过；丢弃未定因，未实机，旧FAIL/BLOCKED保。
 - [近战复审](melee-audit-20261120.md)：八票合关、#1329补修；65刀圈/539尸体弹/Owner/Agunim/旧FAIL保，未实机。
 - [敌怪三轮](enemy-animation-review-r3-20261120.md)：PR1321/1411合；#1312 2/3、#332 8/33，旧FAIL/BLOCKED保。[图像淡化](issue-displacer-image-fade-20261123.md)：#1406/PR1407合，随336发。

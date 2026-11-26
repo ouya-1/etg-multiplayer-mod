@@ -240,6 +240,11 @@ public partial class PlayerController
     public readonly List<PassiveItem> passiveItems = new List<PassiveItem>();
     public Action<BeamController, SpeculativeRigidbody, float> PostProcessBeamTick;
 }
+public partial class Projectile
+{
+    public float ChanceToTransmogrify;
+    public string[] TransmogrifyTargetGuids;
+}
 public partial class BulletStatusEffectItem : PassiveItem
 {
     public bool AppliesFreeze, AppliesSpeedModifier, AppliesDamageOverTime, AppliesCharm, AppliesFire, AppliesTransmog;
@@ -539,6 +544,78 @@ namespace EtgMultiplayer
             Check(pair.replica.applied == 0 && pair.replica.forcedDeaths == 0 && pair.authority.rewards == 1 && AIActor.spawned.Count == 1,
                 "mixed callbacks transform authority once without replica effects");
         }
+        private static Pair TransmogPair()
+        {
+            Pair pair = Fresh(false); // No DevolverModifier and no status effect to open the scope for us.
+            pair.projectile.CanTransmogrify = true;
+            pair.projectile.ChanceToTransmogrify = 0.5f;
+            pair.projectile.TransmogrifyTargetGuids = new[] { Low, Other };
+            UnityEngine.Random.choice = 1;
+            return pair;
+        }
+        private static void ProjectileTransmogHit(bool deferred)
+        {
+            Pair pair = TransmogPair();
+            byte[] packet = Shoot(pair);
+            string[] targets = ReadDevolverTargets(packet);
+            Check(pair.client.sent.Count == 1 && targets != null && targets.Length == 1 && targets[0] == Other
+                && BitConverter.ToSingle(packet, 16) == 6, "plain projectile sends damage and selected GUID together");
+            Check(UnityEngine.Random.draws == 1 && pair.replica.nativeEvents.Count == 0 && !pair.replica.StealthDeath
+                && !pair.replica.healthHaver.IsDead && AIActor.spawned.Count == 0, "plain projectile does not transform or kill replica");
+            Time.unscaledTime = 0.2f; pair.client.TickCombat(0.2f);
+            UnityEngine.Random.sample = 1; UnityEngine.Random.choice = 0;
+            Receive(pair, pair.client.sent[1], deferred); // Lose the first send, then deliver it late.
+            pair.host.HandleEnemyHit(packet, new PeerHandle(), pair.peer);
+            Check(UnityEngine.Random.draws == 1 && AIActor.spawned.Count == 1 && AIActor.spawned[0].EnemyGuid == Other
+                && pair.authority.rewards == 1 && DirectCalls(pair.authority.healthHaver) == 1,
+                "host applies selected projectile form once without reroll on delivery or retry");
+            Stats(pair.host, 1, 6, 1); Ack(pair, 6, 24);
+        }
+        private static void ProjectileTransmogEdges()
+        {
+            Pair miss = TransmogPair(); UnityEngine.Random.sample = 0.5f;
+            byte[] packet = Shoot(miss); Receive(miss, packet, false);
+            Check(packet.Length == 32 && miss.authority.healthHaver.currentHealth == 24 && AIActor.spawned.Count == 0,
+                "native projectile probability miss preserves ordinary hit");
+            Pair lethal = TransmogPair(); lethal.authority.healthHaver.currentHealth = 5;
+            Receive(lethal, Shoot(lethal), true);
+            Check(lethal.authority.healthHaver.IsDead && lethal.authority.nativeEvents.Count == 0 && AIActor.spawned.Count == 0,
+                "deferred lethal damage suppresses projectile transform on authority");
+            Pair blocked = TransmogPair(); blocked.client.CheckpointLocalBlocked = true;
+            Shoot(blocked);
+            Check(blocked.client.sent.Count == 0 && blocked.replica.rewards == 0, "checkpoint blocks the entire projectile request");
+            Pair zero = TransmogPair(); zero.projectile.baseData.damage = 0;
+            packet = Shoot(zero);
+            if (zero.client.sent.Count == 1) Receive(zero, packet, false);
+            Check(zero.client.sent.Count == 1 && DirectCalls(zero.authority.healthHaver) == 0 && AIActor.spawned.Count == 1 && zero.authority.rewards == 1,
+                "effect-only projectile never fabricates zero damage");
+            foreach (bool host in new[] { false, true })
+            {
+                Pair local = TransmogPair(); Instance = host ? local.host : new EtgMultiplayerPlugin();
+                local.projectile.OnRigidbodyCollision(local.authority.specRigidbody);
+                Check(Instance.sent.Count == 0 && local.authority.rewards == 1 && AIActor.spawned.Count == 1
+                    && AIActor.spawned[0].EnemyGuid == Other, "native local projectile replacement host=" + host);
+                if (host) Stats(local.host, 0, 6, 1);
+            }
+            Pair foreign = TransmogPair(); foreign.projectile.Owner = new PlayerController { ActorName = "other" };
+            Shoot(foreign);
+            Check(foreign.client.sent.Count == 0 && foreign.replica.rewards == 0, "foreign projectile is not a local hit request");
+        }
+        private static void ProjectileTransmogMixed(bool firstRejected)
+        {
+            Pair pair = FreezePair(); AddModifier(pair.projectile, Low, Middle, High);
+            pair.projectile.CanTransmogrify = true; pair.projectile.ChanceToTransmogrify = 1;
+            pair.projectile.TransmogrifyTargetGuids = new[] { Other };
+            if (firstRejected) { pair.authority.IsTransmogrified = true; pair.authority.ActorName = Middle; }
+            byte[] packet = FreezeShoot(pair);
+            FreezeHitAction[] actions = ReadFreezeHitActions(packet);
+            Check(actions.Length == 3 && actions[0].kind == 1 && actions[1].kind == 0 && actions[1].target.ToString("N") == Middle
+                && actions[2].kind == 0 && actions[2].target.ToString("N") == Other, "mixed packet orders freeze, modifier, then projectile");
+            DeliverFreeze(pair, packet, true);
+            Check(string.Join(",", pair.authority.nativeEvents.ToArray()) == (firstRejected ? "freeze,devolve,devolve" : "freeze,devolve")
+                && AIActor.spawned.Count == 1 && AIActor.spawned[0].EnemyGuid == (firstRejected ? Other : Middle) && pair.authority.rewards == 1,
+                firstRejected ? "native rejected modifier leaves final projectile form eligible" : "successful modifier prevents second replacement or reward");
+        }
         private static void FreezeHostLocal()
         {
             Pair pair = FreezePair(); Instance = pair.host;
@@ -659,6 +736,11 @@ namespace EtgMultiplayer
                 Case("beam " + lethal + "/" + deferred, delegate { FreezeBeam(currentLethal, currentDeferred); });
             }
             Case("passive beam sources", FreezePassiveBeam);
+            Case("projectile transmog inline", delegate { ProjectileTransmogHit(false); });
+            Case("projectile transmog deferred", delegate { ProjectileTransmogHit(true); });
+            Case("projectile transmog edges", ProjectileTransmogEdges);
+            Case("projectile transmog after accepted modifier", delegate { ProjectileTransmogMixed(false); });
+            Case("projectile transmog after rejected modifier", delegate { ProjectileTransmogMixed(true); });
             Case("ordinary mixed order", delegate { FreezeDevolverOrder(false); });
             Case("beam mixed order", delegate { FreezeDevolverOrder(true); });
             Case("host native", FreezeHostLocal);

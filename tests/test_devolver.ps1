@@ -185,7 +185,7 @@ try {
     $wire = Members (Product 'EtgMultiplayerProtocol.cs') 'WireProtocol' @('Revision','CompatibilityRevision','MaxInnerPayload','DatagramBudget','EnvelopeSize')
     $sources += Generated 'DevolverWire.cs' ('namespace EtgMultiplayer { public static class WireProtocol {' + ($wire -join "`n") + '}}')
     foreach ($selection in @(
-        @('Projectile','HandleDamageResult','HandleDamage','HandleDelayedDamage'),
+        @('Projectile','CanTransmogrify','HandleDamageResult','HandleDamage','HandleDelayedDamage'),
         @('AIActor','Transmogrify','EraseFromExistence'),
         @('HealthHaver','IsVulnerable'))) {
         $class = $selection[0]

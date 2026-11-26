@@ -4,7 +4,7 @@ param(
     [string]$DevolverFixturePath = (Join-Path $PSScriptRoot 'DevolverTests.cs'),
     [string]$GameDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon',
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('none','missing-hook','lost-amount','lost-partial','missing-deferred','local-apply','reverse-order','probability','beam-lethal','lost-thaw-owner','missing-destroy-cleanup','missing-derived-hook')]
+    [ValidateSet('none','missing-hook','missing-projectile-transmog','lost-amount','lost-partial','missing-deferred','local-apply','reverse-order','probability','beam-lethal','lost-thaw-owner','missing-destroy-cleanup','missing-derived-hook')]
     [string]$NegativeControl = 'none',
     [ValidateSet('Freeze','Stun','ExplosionFreeze','Blank','HealthFire','Wolf')][string]$Suite = 'Freeze',
     [ValidateSet('none','missing-projectile-transpiler','missing-beam-transpiler','missing-deferred',
@@ -186,6 +186,10 @@ try {
         $expected = 'FAIL blank direct and natural thaw retain owner and room False'
     }
     switch ($NegativeControl) {
+        'missing-projectile-transmog' {
+            $devolver = Mutate $devolver 'transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "DevolverTranspiler"),' ''
+            $expected = 'FAIL plain projectile sends damage and selected GUID together'
+        }
         'missing-hook' {
             $devolver = Mutate $devolver 'InstallFreezeHitHooks(harmony);' ''
             $expected = 'FAIL replica never executes native freeze application'
@@ -490,7 +494,7 @@ try {
     if ($Suite -eq 'Wolf') { $wire += Members (Product 'EtgMultiplayerProtocol.cs') 'WireProtocol' @('Magic') }
     if ($Suite -ne 'Blank') { $sources += Generated 'FreezeWire.cs' ('namespace EtgMultiplayer { public static class WireProtocol {' + ($wire -join "`n") + '}}') }
     foreach ($selection in @(
-        @('Projectile','HandleDamageResult','HandleDamage','HandleDelayedDamage'),
+        @('Projectile','CanTransmogrify','HandleDamageResult','HandleDamage','HandleDelayedDamage'),
         @('AIActor','Transmogrify','EraseFromExistence','OnDestroy'), @('HealthHaver','IsVulnerable'),
         @('GameActor','ApplyEffect','GetResistanceForEffectType','m_activeEffects','m_activeEffectData','OnDestroy'),
         @('BulletStatusEffectItem','PostProcessBeamTick'), @('ChaosBulletsItem','PostProcessBeamTick'),
@@ -607,6 +611,17 @@ try {
         $remove = $remove | Sort-Object { $_.Span.Start } -Descending
     }
     foreach ($node in $remove) { $boundary = $boundary.Remove($node.Span.Start, $node.Span.Length) }
+    if ($Suite -eq 'Freeze') {
+        # Keep the native roll, prefab selection and call in the actual Harmony target, not in a fixture helper.
+        $collision = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Members $projectile 'Projectile' @('OnRigidbodyCollision'))).GetRoot()
+        $proc = @($collision.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString().StartsWith('CanTransmogrify &&') })
+        if ($proc.Count -ne 1) { throw 'Missing unique native projectile transmogrify branch.' }
+        $boundary = Mutate $boundary 'Dispatch(body);' ('SpeculativeRigidbody otherRigidbody = body; bool killedTarget;
+            HandleDamageResult handleDamageResult = HandleDamage(body, body.PixelColliders[0], out killedTarget, body.gameActor as PlayerController);
+            bool flag = handleDamageResult != HandleDamageResult.NO_HEALTH;
+            if (flag && OnHitEnemy != null) OnHitEnemy(this, body, killedTarget);' + $proc[0].ToFullString())
+        $result.boundary += ' Ordinary collision executes the native CanTransmogrify branch after damage and OnHitEnemy; other collision traversal remains a fixture.'
+    }
     foreach ($class in @('Object','GameObject','Component','BraveBehaviour','GameActor','PlayerController','GameManager','RoomHandler','PixelCollider','SpeculativeRigidbody','BehaviorSpeculator','ExplodeOnDeath','Mathf','Vector2','Vector3','Quaternion','Random')) {
         $boundary = [regex]::Replace($boundary, "public (?:sealed )?class $class\b", "public partial class $class")
         $boundary = $boundary.Replace("public struct $class", "public partial struct $class")
