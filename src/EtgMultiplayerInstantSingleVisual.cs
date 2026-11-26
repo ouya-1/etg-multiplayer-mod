@@ -45,9 +45,23 @@ namespace EtgMultiplayer
             instantSingleVisualScope = null;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.LocalVitalsReady() || __instance.Owner != GameManager.Instance.PrimaryPlayer
-                || __instance.PossibleSourceGun == null) return;
+                || __instance.DamagedEnemyVFX == null) return;
+            int gunId = -1;
+            foreach (PickupObject pickup in PickupObjectDatabase.Instance.Objects)
+            {
+                Gun gun = pickup as Gun;
+                if (gun == null || !gun.CanCriticalFire || gun.CriticalReplacementProjectile == null) continue;
+                InstantDamageOneEnemyProjectile critical = gun.CriticalReplacementProjectile
+                    .GetComponent<InstantDamageOneEnemyProjectile>();
+                if (critical != null && critical.DamagedEnemyVFX == __instance.DamagedEnemyVFX)
+                {
+                    gunId = gun.PickupObjectId;
+                    break;
+                }
+            }
+            if (gunId < 0) return;
             instantSingleVisualScope = new InstantSingleVisualCapture { Plugin = plugin,
-                GunId = __instance.PossibleSourceGun.PickupObjectId, Prefab = __instance.DamagedEnemyVFX };
+                GunId = gunId, Prefab = __instance.DamagedEnemyVFX };
         }
 
         public static IEnumerable<CodeInstruction> InstantSingleVisualTranspiler(IEnumerable<CodeInstruction> instructions)
@@ -163,7 +177,8 @@ namespace EtgMultiplayer
             Gun gun = PickupObjectDatabase.GetById(frame.GunId) as Gun;
             InstantDamageOneEnemyProjectile critical = gun != null && gun.CriticalReplacementProjectile != null
                 ? gun.CriticalReplacementProjectile.GetComponent<InstantDamageOneEnemyProjectile>() : null;
-            if (critical == null || (frame.Poses.Length > 0 && critical.DamagedEnemyVFX == null)) return false;
+            if (gun == null || !gun.CanCriticalFire || critical == null
+                || (frame.Poses.Length > 0 && critical.DamagedEnemyVFX == null)) return false;
             instantSingleVisualSeen[frame.Slot] = new KeyValuePair<uint, uint>(currentEnvelopeBinding, frame.Sequence);
             foreach (InstantSingleVisualWire.Call call in frame.Calls)
             {
