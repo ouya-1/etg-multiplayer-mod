@@ -36,7 +36,7 @@ $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using System.Collections.Generic; using System.Globalization; using System.Text; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
 $methodGroups = @{
     'EtgMultiplayerScoreboard.cs' = @('FreezeSettlement', 'BuildSettlementPacket', 'SettlementChecksum',
-        'HandleSettlement', 'RepublishSettlement', 'RecordLocalSettlementDeath', 'ResetSettlement',
+        'HandleSettlement', 'RepublishSettlement', 'ResetSettlement',
         'SettlementViewInputs', 'SettlementNamesVersion',
         'SettlementWidthBucket', 'SettlementEnsureView', 'SettlementShortName', 'SettlementParticipationText',
         'SettlementBuildView', 'BuildRoomView', 'TryRemoteRoomLedger', 'RebuildRemoteRoomLedger', 'CountBossRooms',
@@ -46,6 +46,9 @@ $methodGroups = @{
     'EtgMultiplayerIdentity.cs' = @('ReadParticipantId')
     'EtgMultiplayerDeathSummary.cs' = @('FormatDuration')
 }
+$hasEquipmentPages = $score.Contains('SendSettlementWithEquipment(BroadcastRunPacket)')
+if ($hasEquipmentPages) { $methodGroups['EtgMultiplayerScoreboard.cs'] += 'ApplyCardItemsText' }
+if ($score.Contains('private void RecordLocalSettlementDeath()')) { $methodGroups['EtgMultiplayerScoreboard.cs'] += 'RecordLocalSettlementDeath' }
 $hasTerminalCoordination = $score.Contains('private void ApplyReceivedSettlement()')
 if ($hasTerminalCoordination) { $methodGroups['EtgMultiplayerScoreboard.cs'] += 'ApplyReceivedSettlement' }
 foreach ($file in $methodGroups.Keys) {
@@ -55,9 +58,9 @@ foreach ($file in $methodGroups.Keys) {
         $pieces.Add($matches[0].Value)
     }
 }
-foreach ($match in [regex]::Matches($combat, '(?ms)^        (?:private|public) const [^\r\n]*\b(?:Stats\w+|SettlementPacketFits) = [^;]+;')) { $pieces.Add($match.Value) }
+foreach ($match in [regex]::Matches($combat, '(?ms)^        (?:private|public) const [^\r\n]*\b(?:Stats\w+|MsgRunStats|SettlementPacketFits) = [^;]+;')) { $pieces.Add($match.Value) }
 foreach ($match in [regex]::Matches($score, '(?ms)^        private const [^\r\n]*\bSettlement\w+ = [^;]+;')) { $pieces.Add($match.Value) }
-foreach ($match in [regex]::Matches($score, '(?m)^        private (?:bool settlementDeathRecorded|float settlementDurationSeconds = -1f|long settlementBossesKilled);')) { $pieces.Add($match.Value) }
+foreach ($match in [regex]::Matches($score, '(?m)^        private (?:bool settlementDeathRecorded|float settlementDurationSeconds = -1f|long settlementBossesKilled|Vector2 settlementScroll);')) { $pieces.Add($match.Value) }
 foreach ($entry in @(
     @('EtgMultiplayerScoreboard.cs', 'SettlementViewModel'), @('EtgMultiplayerScoreboard.cs', 'SettlementViewRow'),
     @('EtgMultiplayerScoreboard.cs', 'SettlementViewRoom'), @('EtgMultiplayerCombat.cs', 'PlayerRunStats'),
@@ -68,6 +71,7 @@ foreach ($entry in @(
     $pieces.Add($matches[0].Value)
 }
 $pieces.Add('} }')
+if ($hasEquipmentPages) { $pieces.AddRange([string[]](& "$PSScriptRoot/settlement_test_equipment_sources.ps1" $project $BaselineRevision)) }
 $gateway = [regex]::Match($sources['EtgMultiplayerMod.cs'], '(?ms)case MsgSettlement:\s*.*?(?=\s*case MsgCoopLife:)').Value
 if ($gateway -notmatch 'data\.Length == SettlementHeaderSize \+ 4 \* SettlementRecordSize' -or
     $gateway -notmatch 'data\[SettlementProtocolOffset\] == ProtocolRevision') { throw 'Settlement shape does not consume layout constants' }
@@ -87,7 +91,8 @@ $testOutput = @()
 try {
     $defines = @()
     if ($hasTerminalCoordination) { $defines += '-define:TERMINAL_COORDINATION' }
-    $compilerOutput = @(& $compiler -nologo -codepage:65001 -langversion:5 @defines "-out:$executable" $extracted $protocol $fixture 2>&1)
+    if ($hasEquipmentPages) { $defines += '-define:SETTLEMENT_EQUIPMENT_PAGES' }
+    $compilerOutput = @(& $compiler -nologo -codepage:65001 -langversion:5 @defines "-out:$executable" $extracted $protocol $fixture $(Join-Path $PSScriptRoot 'SettlementTestDelivery.cs') 2>&1)
     $compileExit = $LASTEXITCODE
     $compilerOutput | Out-File -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8
     if ($compileExit -ne 0) { $compilerOutput | Write-Output; throw "Static CLR compilation failed: $compileExit" }

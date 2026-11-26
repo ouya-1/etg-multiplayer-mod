@@ -19,7 +19,16 @@ namespace EtgMultiplayer
     }
     public enum TrackedStats { NUMBER_DEATHS }
     public static class Screen { public static int width = 1280; }
-    public static class Time { public static float unscaledTime; }
+    public static class Time
+    {
+        private static float now;
+        public static float stepPerRead;
+        public static float unscaledTime
+        {
+            get { float sampled = now; now += stepPerRead; return sampled; }
+            set { now = value; }
+        }
+    }
     public static class Mathf
     {
         public static float Max(float first, float second) { return Math.Max(first, second); }
@@ -157,7 +166,7 @@ namespace EtgMultiplayer
                 Time.unscaledTime = 270f;
                 EtgMultiplayerPlugin client = Fixture(true);
                 client.runStartUnscaled = 250f;
-                client.HandleSettlement(packet);
+                host.DeliverSettlement(client);
                 client.SettlementEnsureView();
                 Check(client.settlementFinalized && client.FrozenDuration() == elapsed, "different local start receives host duration" + tag);
                 Check(client.settlementView.summaryDuration == display && client.RunDurationSeconds() == elapsed,
@@ -174,7 +183,7 @@ namespace EtgMultiplayer
                     && client.settlementView.titleLine == title && client.settlementView.bossLine == bossLine,
                     "stopped session and real input rebuild stay frozen" + tag);
                 int previousAck = client.ackCalls;
-                client.HandleSettlement(packet);
+                host.DeliverSettlement(client);
                 Check(client.FrozenDuration() == elapsed && client.ackCalls == previousAck + 1,
                     "same revision retransmit stays frozen" + tag);
                 host.RepublishSettlement();
@@ -182,7 +191,7 @@ namespace EtgMultiplayer
                     "stat correction retains first ending duration" + tag);
                 EtgMultiplayerPlugin fresh = Fixture(true);
                 fresh.runStartUnscaled = Time.unscaledTime;
-                fresh.HandleSettlement(host.finalSettlementPacket);
+                host.DeliverSettlement(fresh);
                 Check(fresh.FrozenDuration() == elapsed && fresh.RunDurationSeconds() == elapsed,
                     "fresh client first receives republished duration" + tag);
                 Check(client.settlementStats[1].revives == 1 && client.settlementStats[1].cardItems[1] == 626
@@ -197,6 +206,14 @@ namespace EtgMultiplayer
                 client.FreezeSettlement();
                 Check(client.FrozenDuration() == 10f, "new ending captures new elapsed" + tag);
             }
+            Time.unscaledTime = 22f;
+            Time.stepPerRead = 2f;
+            EtgMultiplayerPlugin ticking = Fixture(false);
+            ticking.runStartUnscaled = 20f;
+            ticking.SettlementEnsureView();
+            Time.stepPerRead = 0f;
+            Check(ticking.settlementView.titleLine.Contains("战斗时长 2s")
+                && ticking.settlementView.bossLine.EndsWith("战斗时长 2s"), "one elapsed-time sample for both view titles");
             Time.unscaledTime = 20f;
             EtgMultiplayerPlugin pending = Fixture(false);
             pending.runStartUnscaled = 10f;
@@ -215,12 +232,12 @@ namespace EtgMultiplayer
             Array.Copy(BitConverter.GetBytes(-1d), 0, badRecord, SettlementHeaderSize + StatsRecordSize + 8, 8);
             Array.Copy(BitConverter.GetBytes(SettlementChecksum(badRecord)), 0, badRecord, SettlementChecksumOffset, 4);
             EtgMultiplayerPlugin recordClient = Fixture(true);
-            recordClient.HandleSettlement(badRecord);
+            recordHost.DeliverSettlement(recordClient, badRecord);
             Check(!recordClient.settlementFinalized && recordClient.settlementStats.Count == 0
                 && recordClient.FrozenDuration() == -1f && recordClient.runStats[0].damageDealt == 20d
                 && recordClient.runStats[1].damageDealt == 21d && recordClient.settlementChecksum == 0
                 && recordClient.ackCalls == 0, "valid duration with later bad record cannot partially apply");
-            recordClient.HandleSettlement(recordHost.finalSettlementPacket);
+            recordHost.DeliverSettlement(recordClient);
             Check(recordClient.settlementFinalized && recordClient.FrozenDuration() == 50f
                 && recordClient.settlementStats.Count == 4, "valid table after bad record remains acceptable");
             foreach (float invalid in new float[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity, -0.5f, -2f })
@@ -232,12 +249,12 @@ namespace EtgMultiplayer
                 Array.Copy(BitConverter.GetBytes(invalid), 0, invalidPacket, 84, 4);
                 Array.Copy(BitConverter.GetBytes(SettlementChecksum(invalidPacket)), 0, invalidPacket, SettlementChecksumOffset, 4);
                 EtgMultiplayerPlugin client = Fixture(true);
-                client.HandleSettlement(invalidPacket);
+                host.DeliverSettlement(client, invalidPacket);
                 Check(!client.settlementFinalized && client.settlementStats.Count == 0 && client.ackCalls == 0
                     && client.FrozenDuration() == -1f, "invalid new duration rejected " + invalid);
-                client.HandleSettlement(host.finalSettlementPacket);
+                host.DeliverSettlement(client);
                 uint checksum = client.settlementChecksum;
-                client.HandleSettlement(invalidPacket);
+                host.DeliverSettlement(client, invalidPacket);
                 Check(client.settlementFinalized && client.FrozenDuration() == 50f && client.settlementStats.Count == 4
                     && client.settlementChecksum == checksum && client.ackCalls == 1,
                     "invalid retransmit cannot pollute accepted duration " + invalid);

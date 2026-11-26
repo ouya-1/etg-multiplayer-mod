@@ -96,6 +96,9 @@ namespace EtgMultiplayer
         private void FreezeLocalRunControls() { }
         private Guid participantId;
         private void BroadcastRunPacket(byte[] packet) { }
+        private void ReceiveHostVictoryOutcome() { throw new NotSupportedException("Victory replay is outside this fixture"); }
+        private void ApplyClientCoopPastDuelSettlement() { throw new NotSupportedException("Past duel is outside this fixture"); }
+        private void ResetTerminalCoordination() { }
         private void BroadcastCoopLife() { }
         private void SendSettlementAck() { ackCalls++; }
         private void LogBoth(string text) { }
@@ -163,14 +166,20 @@ namespace EtgMultiplayer
                 Check(BitConverter.ToInt64(packet, 76) == count, "wire team count" + tag);
                 Check(packet[13] == WireProtocol.Revision && packet[6] == 4, "existing header fields" + tag);
                 EtgMultiplayerPlugin client = Fixture(0, true);
+#if SETTLEMENT_EQUIPMENT_PAGES
                 client.HandleSettlement(packet);
+                Check(!client.settlementFinalized && client.ackCalls == 0, "table without equipment not accepted" + tag);
+#endif
+                host.DeliverSettlement(client);
                 Check(client.settlementFinalized && client.settlementStats.Count == 4, "real handler accepts table" + tag);
                 Check(client.FrozenBossCount() == count && client.bossesKilled == 0, "receiver uses frozen team fact" + tag);
                 client.SettlementEnsureView();
                 Check(client.settlementView.summaryBosses == count.ToString(CultureInfo.InvariantCulture), "summary" + tag);
                 Check(client.settlementView.titleLine.EndsWith("首领 " + count), "title" + tag);
                 Check(client.settlementView.bossLine.StartsWith("本局首领 " + count + " 个"), "boss total line" + tag);
-                Check(client.settlementView.bossLines.Count == (count > 0 ? 1 : 0), "boss list count gate" + tag);
+                Check(client.settlementView.bossLines.Count == 1 && (count == 0
+                    ? client.settlementView.bossLines[0].Contains("本局没有首领被击杀")
+                    : client.settlementView.bossLines[0].Contains("首领 1")), "boss list follows frozen total" + tag);
                 Check(client.settlementStats[1].revives == 1 && client.settlementStats[1].departed
                     && client.settlementStats[1].participantId == host.runStats[1].participantId
                     && client.settlementStats[1].cardItems[1] == 626, "record layout remains intact" + tag);
@@ -182,7 +191,7 @@ namespace EtgMultiplayer
                 client.SettlementEnsureView();
                 Check(client.settlementView.twoRow && client.settlementView.summaryBosses == count.ToString(), "width rebuild" + tag);
                 int previousAcks = client.ackCalls;
-                client.HandleSettlement(packet);
+                host.DeliverSettlement(client);
                 Check(client.FrozenBossCount() == count && client.ackCalls == previousAcks + 1, "same revision retransmit" + tag);
                 host.bossesKilled = count + 10;
                 Check(BitConverter.ToInt64(host.BuildSettlementPacket(), 76) == count, "host reserialization stays frozen" + tag);
@@ -195,13 +204,31 @@ namespace EtgMultiplayer
                     && client.settlementStats.Count == 0, "reset frozen fact and cache" + tag);
                 Check(client.bossesKilled == 77, "existing live counter reset behavior unchanged" + tag);
             }
+            EtgMultiplayerPlugin mixed = Fixture(1, false);
+            mixed.roomLedger["ordinary"] = new RoomLedgerEntry { room = "ordinary", kills = 2 };
+            mixed.roomLedgerOrder.Insert(0, "ordinary");
+            mixed.SettlementEnsureView();
+            Check(mixed.settlementView.rooms.Count == 2 && mixed.settlementView.bossLines.Count == 1
+                && mixed.settlementView.bossLines[0].StartsWith("fixture-room"), "ordinary room never emits no-boss text alongside a kill");
+            foreach (long count in new long[] { 0, 3 })
+            {
+                EtgMultiplayerPlugin empty = Fixture(count, false);
+                empty.roomLedger.Clear();
+                empty.roomLedgerOrder.Clear();
+                empty.SettlementEnsureView();
+                Check(empty.settlementView.rooms.Count == 1 && empty.settlementView.rooms[0].room.Contains("还没有房间入账"),
+                    "empty ledger retains room placeholder " + count);
+                Check(empty.settlementView.bossLines.Count == (count == 0 ? 1 : 0)
+                    && (count != 0 || empty.settlementView.bossLines[0].Contains("本局没有首领被击杀")),
+                    "empty ledger neither hides zero nor invents boss rooms " + count);
+            }
             EtgMultiplayerPlugin incomplete = Fixture(7, false);
             incomplete.freezeIntegrity = 2;
             incomplete.freezeBacklog = 2;
             incomplete.connectedMask = 1;
             incomplete.FreezeSettlement();
             EtgMultiplayerPlugin receiver = Fixture(0, true);
-            receiver.HandleSettlement(incomplete.finalSettlementPacket);
+            incomplete.DeliverSettlement(receiver);
             receiver.SettlementEnsureView();
             Check(receiver.FrozenBossCount() == 7 && receiver.settlementIncompleteBacklog == 2
                 && receiver.settlementConnectedMask == 1 && receiver.settlementView.summaryBosses == "7",
@@ -209,7 +236,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin correction = Fixture(3, false);
             correction.FreezeSettlement();
             EtgMultiplayerPlugin finalized = Fixture(0, true);
-            finalized.HandleSettlement(correction.finalSettlementPacket);
+            correction.DeliverSettlement(finalized);
             uint acceptedRevision = finalized.settlementRevision;
             correction.bossesKilled = 9;
             correction.sessionTick++;
@@ -218,13 +245,13 @@ namespace EtgMultiplayer
             Check(correction.FrozenBossCount() == 9 && BitConverter.ToInt64(correction.finalSettlementPacket, 76) == 9
                 && correction.settlementRevision > acceptedRevision, "explicit republish freezes current count");
             EtgMultiplayerPlugin fresh = Fixture(0, true);
-            fresh.HandleSettlement(correction.finalSettlementPacket);
+            correction.DeliverSettlement(fresh);
             fresh.SettlementEnsureView();
             Check(fresh.FrozenBossCount() == 9 && fresh.settlementView.summaryBosses == "9", "fresh receiver accepts republished table");
             long? previousCount = finalized.FrozenBossCount();
             uint previousChecksum = finalized.settlementChecksum;
             int previousAckCalls = finalized.ackCalls;
-            finalized.HandleSettlement(correction.finalSettlementPacket);
+            correction.DeliverSettlement(finalized);
             finalized.SettlementEnsureView();
             Check(finalized.settlementRevision == correction.settlementRevision && finalized.FrozenBossCount() == 9
                 && finalized.settlementView.summaryBosses == "9" && finalized.ackCalls == previousAckCalls + 1,
@@ -234,7 +261,6 @@ namespace EtgMultiplayer
                 + finalized.FrozenBossCount() + " checksum_unchanged="
                 + (previousChecksum == finalized.settlementChecksum) + " ack_delta="
                 + (finalized.ackCalls - previousAckCalls) + " native=false");
-            Console.WriteLine("KNOWN_LIMIT existing_zero_boss_message_else_binding=unchanged native=false");
             Console.WriteLine("SETTLEMENT_BOSSES_STATIC_CLR checks=" + checks + " failures=" + failures + " native=false");
             return failures == 0 ? 0 : 1;
         }
