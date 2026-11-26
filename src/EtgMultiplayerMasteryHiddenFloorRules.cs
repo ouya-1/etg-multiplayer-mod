@@ -189,5 +189,48 @@ namespace EtgMultiplayer
         {
             return isClient && sessionActive && isDragunKillFlag && challengeModeActive && !alreadyCreditedOnFloor;
         }
+
+        public static bool ShouldUseSharedRatSolutionHash(
+            bool sessionActive,
+            bool hasWireSessionId)
+        {
+            return sessionActive && hasWireSessionId;
+        }
+
+        public static int ComputeSharedRatSolutionHash(byte[] wireSessionBytes)
+        {
+            if (wireSessionBytes == null || wireSessionBytes.Length == 0) return 0;
+            uint hash = 2166136261u;
+            for (int i = 0; i < wireSessionBytes.Length; i++)
+            {
+                hash ^= wireSessionBytes[i];
+                hash *= 16777619u;
+            }
+            return unchecked((int)hash);
+        }
+
+        public static bool ShouldActivateTeleporterForTeammate(
+            bool sessionActive,
+            bool alreadyActivated,
+            bool hasLivingTeammateInRoom,
+            bool roomSealed,
+            bool roomHasActiveEnemies,
+            bool roomVisible)
+        {
+            return sessionActive
+                && !alreadyActivated
+                && hasLivingTeammateInRoom
+                && !roomSealed
+                && !roomHasActiveEnemies
+                && roomVisible;
+        }
+
+        public static bool ShouldInterceptClientDemonFaceWaterBeam(
+            bool isClient,
+            bool sessionActive,
+            bool hasWaterDamageType)
+        {
+            return isClient && sessionActive && hasWaterDamageType;
+        }
     }
 }

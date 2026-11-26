@@ -166,6 +166,48 @@ public static class MasteryHiddenFloorRulesTests
         Check("client_challenge_mode_denied_when_inactive",
             !MasteryHiddenFloorRules.ShouldAwardClientChallengeModeAchievement(true, true, true, false, false));
 
+        // 13. Shared Rat Maze solution hash & cross-machine consistency
+        Check("shared_rat_hash_enabled_when_online_with_session_id",
+            MasteryHiddenFloorRules.ShouldUseSharedRatSolutionHash(true, true));
+        Check("shared_rat_hash_disabled_when_offline",
+            !MasteryHiddenFloorRules.ShouldUseSharedRatSolutionHash(false, true));
+        Check("shared_rat_hash_disabled_when_empty_session_id",
+            !MasteryHiddenFloorRules.ShouldUseSharedRatSolutionHash(true, false));
+        byte[] sampleGuidA = new Guid("11223344-5566-7788-99aa-bbccddeeff00").ToByteArray();
+        byte[] sampleGuidA2 = new Guid("11223344-5566-7788-99aa-bbccddeeff00").ToByteArray();
+        byte[] sampleGuidB = new Guid("00ffeedd-ccbb-aa99-8877-665544332211").ToByteArray();
+        int hashA1 = MasteryHiddenFloorRules.ComputeSharedRatSolutionHash(sampleGuidA);
+        int hashA2 = MasteryHiddenFloorRules.ComputeSharedRatSolutionHash(sampleGuidA2);
+        int hashB = MasteryHiddenFloorRules.ComputeSharedRatSolutionHash(sampleGuidB);
+        Check("shared_rat_hash_deterministic",
+            hashA1 != 0 && hashA1 == hashA2);
+        Check("shared_rat_hash_distinguishes_sessions",
+            hashA1 != hashB);
+        Check("shared_rat_hash_null_or_empty_is_zero",
+            MasteryHiddenFloorRules.ComputeSharedRatSolutionHash(null) == 0
+            && MasteryHiddenFloorRules.ComputeSharedRatSolutionHash(new byte[0]) == 0);
+
+        // 14. Teammate teleporter activation
+        Check("teleporter_activates_for_living_teammate_in_clear_visible_room",
+            MasteryHiddenFloorRules.ShouldActivateTeleporterForTeammate(true, false, true, false, false, true));
+        Check("teleporter_skips_when_already_activated",
+            !MasteryHiddenFloorRules.ShouldActivateTeleporterForTeammate(true, true, true, false, false, true));
+        Check("teleporter_skips_when_no_teammate_in_room",
+            !MasteryHiddenFloorRules.ShouldActivateTeleporterForTeammate(true, false, false, false, false, true));
+        Check("teleporter_skips_when_room_sealed_or_enemies",
+            !MasteryHiddenFloorRules.ShouldActivateTeleporterForTeammate(true, false, true, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldActivateTeleporterForTeammate(true, false, true, false, true, true));
+        Check("teleporter_skips_when_room_obscured",
+            !MasteryHiddenFloorRules.ShouldActivateTeleporterForTeammate(true, false, true, false, false, false));
+
+        // 15. Demon Face water beam interception
+        Check("demon_face_beam_intercepts_client_water_beam",
+            MasteryHiddenFloorRules.ShouldInterceptClientDemonFaceWaterBeam(true, true, true));
+        Check("demon_face_beam_allows_host_or_offline_or_non_water",
+            !MasteryHiddenFloorRules.ShouldInterceptClientDemonFaceWaterBeam(false, true, true)
+            && !MasteryHiddenFloorRules.ShouldInterceptClientDemonFaceWaterBeam(true, false, true)
+            && !MasteryHiddenFloorRules.ShouldInterceptClientDemonFaceWaterBeam(true, true, false));
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }
