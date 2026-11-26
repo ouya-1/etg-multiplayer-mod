@@ -933,14 +933,14 @@ public sealed partial class RealPlayProbe
             : type == HarmonyPatchType.Postfix ? patches.Postfixes : patches.Finalizers;
     }
 
-    // The lifecycle observer reads the count and nonzero IDs from each 48-byte record.
+    // Current expanded 0x30 includes a 16-byte source-clock header and 52-byte records.
     private static byte[] Packet(byte count)
     {
-        byte[] packet = new byte[12 + count * 48];
+        byte[] packet = new byte[16 + count * 52];
         packet[4] = 0x30;
         packet[6] = count;
         for (int i = 0; i < count; i++)
-            BitConverter.GetBytes((uint)(i + 1)).CopyTo(packet, 12 + i * 48);
+            BitConverter.GetBytes((uint)(i + 1)).CopyTo(packet, 16 + i * 52);
         return packet;
     }
 

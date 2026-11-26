@@ -48,6 +48,7 @@ try {
     $exe = Join-Path $Out 'player-shot-model.exe'
     $arguments = @('/nologo', '/utf8output', '/langversion:5', '/optimize-', "/out:$exe",
         "/reference:$(Join-Path $Out '0Harmony.dll')")
+    if ([IO.File]::ReadAllText((Join-Path $Out 'EtgMultiplayerProtocol.cs')) -match '\bclass\s+ShotRecordLayout\b') { $arguments += '/define:SHOT_LAYOUT_380' }
     $arguments += @(foreach ($name in $names + $fixtures) { Join-Path $Out $name })
     $result.compiler = Identity $csc
     $result.compiledInputs = @(foreach ($name in $names + $fixtures) {
