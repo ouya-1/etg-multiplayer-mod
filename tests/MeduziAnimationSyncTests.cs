@@ -243,7 +243,7 @@ namespace EtgMultiplayer
         public static bool IsNewer(uint value, uint previous) { return unchecked((int)(value - previous)) > 0; }
     }
     internal static class CompanionAdmission { public static bool ActorIsCompanion(AIActor actor) { return false; } }
-    internal sealed class ReplicaRootPlayback { public ReplicaRootPlayback(tk2dSpriteAnimator animator, AIActor actor) { } public void BeginClip() { } public void RestoreOutlineAt(tk2dSpriteAnimationClip clip, int frame) { } }
+    internal sealed class ReplicaRootPlayback { internal float timeScale = 1f; public ReplicaRootPlayback(tk2dSpriteAnimator animator, AIActor actor) { } public void BeginClip() { } public void RestoreOutlineAt(tk2dSpriteAnimationClip clip, int frame) { } }
     internal sealed class NetworkEnemyReplica { public ReplicaRootPlayback rootPlayback; }
     public partial class EtgMultiplayerPlugin
     {
@@ -259,7 +259,7 @@ namespace EtgMultiplayer
         private class EnemyState
         {
             public AIActor actor; public tk2dSpriteAnimator animator; public byte clipIndex, frameIndex;
-            public string guid = MeduziMuzzleGuid; public float clipFps = 10f, replicaFrameNudgeAt = -1000f;
+            public string guid = MeduziMuzzleGuid; public float clipFps = 10f, rootTimeScale = 1f, replicaFrameNudgeAt = -1000f;
             public bool bodyFrameRewound; public NetworkEnemyReplica replica;
         }
         private class BossChildView { public string path; public tk2dBaseSprite sprite; }
