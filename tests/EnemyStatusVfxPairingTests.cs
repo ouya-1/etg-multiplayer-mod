@@ -139,6 +139,7 @@ public class tk2dBaseSprite
     public Vector2 WorldTopCenter = new Vector2(4, 6);
     public float HeightOffGround;
     public bool usesOverrideMaterial;
+    public Color color = Color.white;
     public bool IsPerpendicular;
     public tk2dSprite[] outlines = new tk2dSprite[0];
     public Transform transform { get { return gameObject.transform; } }

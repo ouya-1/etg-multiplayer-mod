@@ -36,7 +36,7 @@ foreach ($name in @('AddBossCrackTexture', 'WriteBossChildMaterial', 'WriteBossC
 }
 $start = $body.IndexOf('sprite.HeightOffGround = BitConverter.ToSingle(packet, at + 36);', [StringComparison]::Ordinal)
 $end = $body.IndexOf('at = next;', $overrideIndex, [StringComparison]::Ordinal)
-$pieces.Add('private static void ApplyEnemyFlashToBossChild(int id, object actor, object source, object sprite) { }')
+$pieces.Add('private static void ApplyEnemyFlashToBossChild(int id, object actor, BossChildView part) { }')
 $pieces.Add('private static void ApplyMaterialDepthTail(BossChildView part, byte[] packet, int at, int overrideAt, Position position) { var sprite = part.sprite; var entry = new System.Collections.Generic.KeyValuePair<int, int>(); object actor = null;' + $body.Substring($start, $end - $start) + '}')
 $pieces.Add('}')
 $extracted = Join-Path $run 'BossChildMaterialMethods.cs'

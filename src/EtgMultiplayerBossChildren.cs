@@ -743,8 +743,15 @@ namespace EtgMultiplayer
                             || part.path == "$etgm-cannonbalrog/right-eye/")
                             ? part.source.ignoresTiltworldDepth : true;
                         if (part.outlines != null && part.outlines.Length > 0 && part.outlines[0] != null)
-                            SpriteOutlineManager.AddOutlineToSprite(part.sprite, part.outlines[0].color,
-                                part.outlines[0].transform.localPosition.z);
+                        {
+                            tk2dSprite outline = part.outlines[0];
+                            // The hidden Beholster gun has a native SinglePassOutline: its material
+                            // carries the black edge, independently of its white vertex color.
+                            Color color = part.path.StartsWith(BeholsterChildPathRoot, StringComparison.Ordinal)
+                                && part.path.EndsWith("/gun/", StringComparison.Ordinal)
+                                ? outline.renderer.sharedMaterial.GetColor("_OverrideColor") : outline.color;
+                            SpriteOutlineManager.AddOutlineToSprite(part.sprite, color, outline.transform.localPosition.z);
+                        }
                     }
                     tk2dSprite sprite = part.sprite;
                     int next = at + BossChildrenWire.RecordSize;
@@ -777,7 +784,7 @@ namespace EtgMultiplayer
                     // UpdateMaterial, which replaces the material with the shared materialInst, so the
                     // override color must be the last write of this tick.
                     ApplyBossChildOverrideColor(part, packet, overrideAt);
-                    ApplyEnemyFlashToBossChild(entry.Key, actor, part.source, sprite);
+                    ApplyEnemyFlashToBossChild(entry.Key, actor, part);
                     // The source can be attached to a perpendicular parent. Recalculating depth as
                     // a standalone sprite puts the king behind his throne. Keep its sampled Z and
                     // propagate that exact depth to the outline using tk2d's attachment path.

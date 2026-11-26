@@ -69,6 +69,8 @@
 
 含 PR1782 与 R26 的组合：71 项既有断言、新增掉帽/清场行为组及 0 号回放通过；观察器/分析器自检 67/12、静态接线 35。死亡时序 103/103、默认死亡生命周期 141/141、美杜莎尸体 57/57，全编 640 源、0 错 48 警。另跑可选 `-BossRetirement` 时在美杜莎旧签名等处有七个编译诊断，未执行其断言，不能与默认套件混称通过。主线自建专项 scratch 已清，作者工作树先前因所有权检查拒绝的临时夹具未重试。晚建复制体的三次投递窗口未改；未实机、未用 WINDOW。
 
+**#1784 魔眼**：第一版只对六枪的可见副本复制源描边材质 `_OverrideColor`，普通闪白扩至瞳孔和六触手，不扩至枪或独立命中。相同 189 项父版 26 败（六黑边、六非黑 RGBA、七件 × 首帧/渐退）、第一版 0 败。这个夹具用固定状态色验恢复；独核发现结束后若状态色再次变化，七个未登记副本可能残留旧色。未把 189/189 当最终接受，待变色与清除的反例。相邻魔眼路径 71、门禁 14、合成观察器 58、材质 50 及其五负控通过；未实机、未用 WINDOW。
+
 ### 枪灯、面具枪对白与喷气背包
 
 在 `b86a3a47` 核 `GunLightWire` / `TalkingGunWire` / `PlayerJetpackWire` 各自的产品采集、视觉消费和清理（`EtgMultiplayerGunLight.cs`、`GunLightVisual.cs`、`EtgMultiplayerTalkingGun.cs`、`TalkingGunVisual.cs`、`EtgMultiplayerPlayerJetpack.cs`、`PlayerJetpackVisual.cs`），以及两种枪共用的 `EtgMultiplayerGunEffectAnchor.cs`。枪体 renderer 隐藏不会自行熄灯或终止对白；已显示的同一对白框等待描述符时不重开。背包实际采三个精灵，脱离挂点按世界变换，挂载时按最终身体姿态应用深度；原生停用、换物品和丢弃均走 `DoActiveEffect`。

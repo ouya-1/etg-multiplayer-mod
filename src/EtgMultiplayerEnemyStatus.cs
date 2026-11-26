@@ -601,11 +601,23 @@ namespace EtgMultiplayer
             }
         }
 
-        private void ApplyEnemyFlashToBossChild(int id, AIActor actor, tk2dBaseSprite source, tk2dBaseSprite sprite)
+        private void ApplyEnemyFlashToBossChild(int id, AIActor actor, BossChildView part)
         {
             EnemyFlashState flash;
             if (!enemyFlashByEntity.TryGetValue(id, out flash) || flash.elapsed < 0f || flash.firstFrame) return;
-            if (flash.independent ? source != flash.targetSprite : !actor.healthHaver.bodySprites.Contains(source)) return;
+            tk2dBaseSprite source = part.source, sprite = part.sprite;
+            if (flash.independent)
+            {
+                if (source != flash.targetSprite) return;
+            }
+            else if (!actor.healthHaver.bodySprites.Contains(source))
+            {
+                // On a frozen Beholster, the 0xAD map still identifies the pupil and six tentacle bodies
+                // whose Start registration was skipped. Guns are attached renderers, not hit targets.
+                bool tentacleBody = part.path.StartsWith(BeholsterChildPathRoot, StringComparison.Ordinal)
+                    && part.path.EndsWith("/body/", StringComparison.Ordinal);
+                if (!tentacleBody && part.path != BeholsterChildPathRoot + "pupil/") return;
+            }
             AddEnemyFlashSprite(actor, flash, sprite, true);
             if (flash.clampedMaterials.Contains(source.renderer.sharedMaterial)
                 && !flash.clampedMaterials.Contains(sprite.renderer.sharedMaterial))

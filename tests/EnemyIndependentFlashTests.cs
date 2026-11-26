@@ -254,6 +254,68 @@ namespace EtgMultiplayer
             Check("independent-entities-do-not-share-flash-materials", Same(other.tailView.renderer.material.tint, other.actor.CurrentOverrideColor));
         }
 
+        private static void FrozenBeholsterCases()
+        {
+            EtgMultiplayerPlugin client = New(false);
+            AIActor actor = client.enemyStates[10].actor;
+            Color steady = new Color(.1f, .4f, .2f, .55f);
+            actor.CurrentOverrideColor = steady;
+            actor.healthHaver.RegisterBodySprite(actor.sprite); // replica: controllers never ran Start
+            var parts = new System.Collections.Generic.List<BossChildView>();
+            var bodies = new System.Collections.Generic.List<BossChildView>();
+            var gunEdge = new System.Collections.Generic.Dictionary<BossChildView, Color>();
+            for (int kind = 0; kind < 4; kind++)
+                for (int i = 0; i < (kind < 2 ? 1 : 6); i++)
+                {
+                    BossChildView part = new BossChildView { path = BeholsterChildPath(kind, i),
+                        source = new GameObject("hidden source").sprite, sprite = new GameObject("visible replica").sprite };
+                    part.source.renderer.enabled = false;
+                    part.sprite.renderer.material.tint = steady;
+                    if (kind == 1 || kind == 2) bodies.Add(part);
+                    if (kind == 3)
+                    {
+                        OutlineGunSourceForTest(part.source);
+                        part.outlines = SpriteOutlineManager.GetOutlineSprites(part.source);
+                        CopyOutlineForTest(part);
+                        gunEdge.Add(part, part.sprite.outlines[0].renderer.material.tint);
+                        Check("visible-gun-edge-from-material-" + i, Same(part.outlines[0].color, Color.white)
+                            && Same(gunEdge[part], Color.black));
+                    }
+                    parts.Add(part);
+                }
+            client.ReceiveEnemyFlashSequence(10, 0);
+            client.ReceiveEnemyFlashSequence(10, 1);
+            foreach (float delta in new[] { 0f, .01f, .05f })
+            {
+                BraveTime.DeltaTime = delta;
+                client.TickEnemyFlash(delta);
+                Color expected = delta == 0f ? Color.white : delta == .01f ? Color.Lerp(steady, Color.white, .75f) : steady;
+                foreach (BossChildView part in parts)
+                {
+                    client.ReplayBossFlashForTest(10, actor, part.source, part.sprite, part.path);
+                    if (bodies.Contains(part)) Check("whole-hit-" + part.path + delta, Same(part.sprite.renderer.material.tint, expected));
+                    Color edge;
+                    if (gunEdge.TryGetValue(part, out edge)) Check("gun-not-hit-" + part.path + delta,
+                        Same(part.sprite.renderer.material.tint, steady) && Same(part.sprite.outlines[0].renderer.material.tint, edge));
+                }
+            }
+            // An independent hit must not use the frozen whole-body fallback, even for these exact sources.
+            client.ReceiveEnemyFlashSequence(10, 2, 5);
+            client.TickEnemyFlash(0f);
+            foreach (BossChildView part in bodies)
+            {
+                client.ReplayBossFlashForTest(10, actor, part.source, part.sprite, part.path);
+                Check("independent-hit-does-not-widen-" + part.path, Same(part.sprite.renderer.material.tint, steady));
+            }
+            // Distinguish the copied material property from a hard-coded black edge.
+            foreach (BossChildView gun in gunEdge.Keys)
+            {
+                gun.outlines[0].renderer.material.tint = steady;
+                CopyOutlineForTest(gun);
+                Check("gun-edge-follows-source-rgba-" + gun.path, Same(gun.sprite.outlines[0].renderer.material.tint, steady));
+            }
+        }
+
         internal static int RunIndependentFlash()
         {
             RunStatusRegressions();
@@ -261,6 +323,7 @@ namespace EtgMultiplayer
             ConsecutiveAndOrderingCases();
             PendingAndLifetimeCases();
             WireAndIdentityCases();
+            FrozenBeholsterCases();
             Console.WriteLine("INDEPENDENT_FLASH1312 checks=" + checks + " failures=" + failures + " native=false");
             return failures == 0 ? 0 : 1;
         }

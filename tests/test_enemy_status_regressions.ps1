@@ -55,11 +55,23 @@ if ($IndependentFlashChecks) {
         $capture += $found[0].Value
     }
     $boss = Read-Product 'EtgMultiplayerBossChildren.cs'
-    $call = 'ApplyEnemyFlashToBossChild(entry.Key, actor, part.source, sprite);'
-    $callAt = $boss.IndexOf($call)
+    $call = [regex]::Match($boss, 'ApplyEnemyFlashToBossChild\(entry\.Key, actor, [^;]+;').Value
+    $callAt = if ($call) { $boss.IndexOf($call) } else { -1 }
     if (!$BaselineRevision -and ($callAt -le $boss.IndexOf('ApplyBossChildOverrideColor(part, packet, overrideAt);'))) { throw 'BOSS_FLASH_MUST_FOLLOW_FINAL_MATERIAL_WRITE' }
-    $pieces.Add('public partial class EtgMultiplayerPlugin { ' + ($capture -join "`n") + ' }')
-    $pieces.Add('public partial class EtgMultiplayerPlugin { private void ReplayBossFlashForTest(int id, AIActor actor, tk2dBaseSprite source, tk2dBaseSprite sprite) {' + $(if ($callAt -ge 0) { 'var entry = new KeyValuePair<int, int>(id, 0); var part = new FlashPartBoundary { source = source }; ' + $call } else { '' }) + '} private sealed class FlashPartBoundary { public tk2dBaseSprite source; } }')
+    $children = Read-Product 'EtgMultiplayerBeholsterChildren.cs'
+    $parts = @([regex]::Match($children, '(?ms)^        private static string BeholsterChildPath\([^)]*\)\s*\{.*?^        \}').Value)
+    $parts += [regex]::Matches($children, '(?m)^        private const (?:string BeholsterChildPathRoot|int BeholsterChildTentacles) = [^;]+;').Value
+    $sourceOutline = [regex]::Match($children, '(?ms)^        private static tk2dSprite CreateBeholsterChildGun\([^)]*\).*?^        \}').Value
+    $outlineCall = [regex]::Match($sourceOutline, 'SpriteOutlineManager\.AddOutlineToSprite\(sprite, [^;]+;')
+    if (!$outlineCall.Success) { throw 'BEHOLSTER_GUN_SOURCE_OUTLINE_NOT_FOUND' }
+    $parts += 'private static void OutlineGunSourceForTest(tk2dBaseSprite sprite) {' + $outlineCall.Value + '}'
+    # Execute the same source-outline copy that runs when the visible 0xAD view is created.
+    $copy = [regex]::Match($boss, '(?ms)^                        if \(part\.outlines != null && part\.outlines\.Length > 0.*?(?=^                    \}\r?$)')
+    if (!$copy.Success) { throw 'BOSS_VIEW_OUTLINE_CREATION_NOT_FOUND' }
+    $parts += 'private static void CopyOutlineForTest(BossChildView part) {' + $copy.Value + '}'
+    $parts += 'private sealed class BossChildView { public tk2dBaseSprite source, sprite; public tk2dSprite[] outlines; public string path; }'
+    $pieces.Add('public partial class EtgMultiplayerPlugin { ' + (($capture + $parts) -join "`n") + ' }')
+    $pieces.Add('public partial class EtgMultiplayerPlugin { private void ReplayBossFlashForTest(int id, AIActor actor, tk2dBaseSprite source, tk2dBaseSprite sprite, string path = "foreign[0]/") { var entry = new KeyValuePair<int, int>(id, 0); var part = new BossChildView { source = source, sprite = sprite, path = path }; ' + $call + '} }')
     Write-Output ('BOSS_FLASH_WIRING static tail check present=' + ($callAt -ge 0))
 }
 foreach ($spec in @(
