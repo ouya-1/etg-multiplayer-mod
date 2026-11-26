@@ -20,11 +20,11 @@
 - `EtgMultiplayerMod.dll`
 - `etgm_native` 整个目录
 
-一起复制到游戏的 `BepInEx/plugins/`，覆盖同名文件。**两样要一起换**；只换根 DLL 会留下旧桥，而本版桥的构建号已经变了，加载器会拒绝。
+一起复制到游戏的 `BepInEx/plugins/`，覆盖同名文件。**两样要一起换**；只换根 DLL 会留下旧桥，得不到本版桥的接收计数修复。
 
 ### 第一次安装
 
-用 `EtG-Multiplayer-v0.378.0-full-20261126.zip`，解压到游戏根目录（有 `EnterTheGungeon.exe` 的那一层）。包里带 BepInEx core、加载器、Doorstop 配置、插件、原生桥和许可。
+用 `EtG-Multiplayer-v0.378.0-full-20261126.zip`，解压到游戏根目录（有 `EtG.exe` 的那一层）。包里带 BepInEx core、加载器、Doorstop 配置、插件、原生桥和许可。
 
 整包会覆盖同名 `doorstop_config.ini`。如果以前自己改过这个文件，先备份。
 
