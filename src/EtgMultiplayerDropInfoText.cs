@@ -104,6 +104,7 @@ namespace EtgMultiplayer
         private Dictionary<string, string> dropInfoTextStyleText;
         private string dropInfoTextPath;
         private string dropInfoTextCycleHintText;
+        private KeyCode dropInfoTextCycleHintKey;
         private long dropInfoTextStamp = -1;
         private bool dropInfoTextStampKnown;
         private float dropInfoTextPollAt;
@@ -312,11 +313,8 @@ namespace EtgMultiplayer
             // 逐件备注没有内置表：键 = 物品 ID，值 = 面板末段的补充文字；空表就不画这一段。
             dropInfoTextItemNote = MergeDropInfoTextEntries(null, null,
                 document != null ? document.noteKeys : null, document != null ? document.noteTexts : null);
-            // 文案不是永久缓存：重新绑定后必须重建选中的详情和文本样式。
-            // 切换键提示在这里就拼好（键名是常量）⇒ 每帧一次字段读，不每帧拼字符串。
-            string hint = DropInfoTextOr(document != null ? document.cycleHint : "", builtin.cycleHint);
-            dropInfoTextCycleHintText = hint.IndexOf("{0}") < 0
-                ? hint : hint.Replace("{0}", PickupCycleKey.ToString());
+            // 重新绑定文案时，已按旧模板展开的提示也失效。
+            dropInfoTextCycleHintText = null;
             dropInfoTextGeneration++;
         }
 
@@ -393,8 +391,14 @@ namespace EtgMultiplayer
 
         internal string DropInfoTextCycleHint()
         {
-            if (dropInfoTextCycleHintText != null) return dropInfoTextCycleHintText;
-            return DropInfoTextBuiltin().cycleHint.Replace("{0}", PickupCycleKey.ToString());
+            KeyCode key = PickupCycleKey;
+            if (dropInfoTextCycleHintText == null || key != dropInfoTextCycleHintKey)
+            {
+                string hint = DropInfoTextOr(DropInfoTextCurrent().cycleHint, DropInfoTextBuiltin().cycleHint);
+                dropInfoTextCycleHintText = hint.Replace("{0}", key.ToString());
+                dropInfoTextCycleHintKey = key;
+            }
+            return dropInfoTextCycleHintText;
         }
 
         // 品质词：JSON 表（按枚举名）> 内置表 > 枚举名本身（任何情况下都有内容可画）。
