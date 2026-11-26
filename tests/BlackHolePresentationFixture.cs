@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
 using UnityEngine;
+using Dungeonator;
 
 namespace UnityEngine
 {
@@ -70,15 +71,38 @@ namespace UnityEngine
     {
         public Transform parent;
         public Vector3 position;
+        public Quaternion rotation;
     }
     public struct Vector2
     {
         public float x, y;
         public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
+        public static Vector2 zero { get { return new Vector2(0f, 0f); } }
+        public float magnitude { get { return (float)Math.Sqrt(x * x + y * y); } }
+        public Vector2 normalized
+        {
+            get
+            {
+                float length = magnitude;
+                return length > 0.000001f ? new Vector2(x / length, y / length) : zero;
+            }
+        }
+        public static float Distance(Vector2 left, Vector2 right) { return (left - right).magnitude; }
+        public static float SqrMagnitude(Vector2 value) { return value.x * value.x + value.y * value.y; }
+        public static Vector2 operator +(Vector2 left, Vector2 right) { return new Vector2(left.x + right.x, left.y + right.y); }
+        public static Vector2 operator -(Vector2 left, Vector2 right) { return new Vector2(left.x - right.x, left.y - right.y); }
+        public static Vector2 operator *(Vector2 value, float scalar) { return new Vector2(value.x * scalar, value.y * scalar); }
+        public static Vector2 operator *(float scalar, Vector2 value) { return value * scalar; }
+        public static Vector2 operator /(Vector2 value, float scalar) { return new Vector2(value.x / scalar, value.y / scalar); }
+        public static bool operator ==(Vector2 left, Vector2 right) { return left.x == right.x && left.y == right.y; }
+        public static bool operator !=(Vector2 left, Vector2 right) { return !(left == right); }
+        public override bool Equals(object value) { return value is Vector2 && this == (Vector2)value; }
+        public override int GetHashCode() { return x.GetHashCode() ^ y.GetHashCode(); }
     }
     public struct Vector3
     {
         public float x, y, z;
+        public static Vector3 zero { get { return new Vector3(); } }
         public Vector3(float horizontal, float vertical, float depth) { x = horizontal; y = vertical; z = depth; }
         public static Vector3 operator +(Vector3 left, Vector3 right) { return new Vector3(left.x + right.x, left.y + right.y, left.z + right.z); }
     }
@@ -87,7 +111,11 @@ namespace UnityEngine
         public float x, y, z, w;
         public Vector4(float horizontal, float vertical, float depth, float scalar) { x = horizontal; y = vertical; z = depth; w = scalar; }
     }
-    public struct Quaternion { public static Quaternion Euler(float horizontal, float vertical, float depth) { return new Quaternion(); } }
+    public struct Quaternion
+    {
+        public float x, y, z, w;
+        public static Quaternion Euler(float horizontal, float vertical, float depth) { return new Quaternion(); }
+    }
     public class Shader : Object { public string Name; }
     public class Material : Object
     {
@@ -107,7 +135,11 @@ namespace UnityEngine
     public static class Mathf
     {
         public static float Clamp01(float value) { return Math.Max(0f, Math.Min(1f, value)); }
+        public static float Clamp(float value, float minimum, float maximum) { return Math.Max(minimum, Math.Min(maximum, value)); }
         public static float Lerp(float start, float end, float amount) { return start + (end - start) * Clamp01(amount); }
+        public static float Sqrt(float value) { return (float)Math.Sqrt(value); }
+        public static float Max(float left, float right) { return Math.Max(left, right); }
+        public static float Sign(float value) { return Math.Sign(value); }
     }
     public static class Debug { public static void LogError(string message) { throw new InvalidOperationException(message); } }
     public class Camera
@@ -127,6 +159,15 @@ public static class BraveTime { public static float DeltaTime = 0.01f; }
 public enum CustomSynergyType { OUTER_LIMITS = 1 }
 public static class ShaderCache { public static Shader Acquire(string name) { return new Shader { Name = name }; } }
 public class MainCameraController { public readonly Camera Camera = new Camera(); }
+public class BraveBehaviour : MonoBehaviour
+{
+    public SpeculativeRigidbody specRigidbody { get { return GetComponent<SpeculativeRigidbody>(); } }
+    public Projectile projectile { get { return GetComponent<Projectile>(); } }
+    public AIActor aiActor { get { return GetComponent<AIActor>(); } }
+    public HealthHaver healthHaver { get { return GetComponent<HealthHaver>(); } }
+    public tk2dSprite sprite { get { return GetComponent<tk2dSprite>(); } }
+    public tk2dSpriteAnimator spriteAnimator { get { return GetComponent<tk2dSpriteAnimator>(); } }
+}
 public class GameManager
 {
     public static GameManager Instance;
@@ -135,10 +176,10 @@ public class GameManager
     public bool IsLoadingLevel;
     public readonly MainCameraController MainCameraController = new MainCameraController();
 }
-public class PlayerController : MonoBehaviour
+public class PlayerController : BraveBehaviour
 {
-    public bool VitalsReady;
-    public bool HasActiveBonusSynergy(CustomSynergyType synergy) { return false; }
+    public bool VitalsReady, OuterLimits;
+    public bool HasActiveBonusSynergy(CustomSynergyType synergy) { return OuterLimits && synergy == CustomSynergyType.OUTER_LIMITS; }
 }
 public class Pixelator : UnityEngine.Object
 {
@@ -154,13 +195,20 @@ public class Pixelator : UnityEngine.Object
 public static class FixtureGameplay
 {
     public static int Doers, Projectiles, CoreCalls, DieCalls, DestroyCalls, InstantiateCalls;
+    public static int BulletScriptRemovals, DamageCalls, NovaSpawns, Sounds;
+    public static Vector2 LastNovaPosition;
+    public static readonly List<int> DamageSlots = new List<int> { -1 };
     public static string Snapshot()
     { return Doers + ":" + Projectiles + ":" + CoreCalls + ":" + DieCalls + ":" + DestroyCalls + ":" + InstantiateCalls; }
 }
-public class Projectile : MonoBehaviour
+public class Projectile : BraveBehaviour
 {
     public UnityEngine.Object Owner;
+    public bool collidesWithPlayer, IsBulletScript, shouldRotate;
+    public Vector2 Direction;
+    public float Speed;
     public Projectile() { FixtureGameplay.Projectiles++; }
+    public void RemoveBulletScriptControl() { FixtureGameplay.BulletScriptRemovals++; IsBulletScript = false; }
     public void DieInAir() { FixtureGameplay.DieCalls++; UnityEngine.Object.Destroy(gameObject); }
 }
 public class tk2dSprite : Component { public Vector2 WorldCenter; }
@@ -171,37 +219,125 @@ public class tk2dSpriteAnimator : Component
     public tk2dSpriteAnimationClip GetClipByName(string name) { return new tk2dSpriteAnimationClip(); }
     public void PlayAndDestroyObject(string name) { FadeCalls++; }
 }
-public class SpawnObjectItem : MonoBehaviour
+public class SpawnObjectItem : BraveBehaviour
 {
     public PlayerController SpawningPlayer;
-    public tk2dSprite sprite { get { return GetComponent<tk2dSprite>(); } }
-    public tk2dSpriteAnimator spriteAnimator { get { return GetComponent<tk2dSpriteAnimator>(); } }
-    public Projectile projectile { get { return GetComponent<Projectile>(); } }
     protected virtual void OnDestroy() { FixtureGameplay.DestroyCalls++; }
+}
+public class SpeculativeRigidbody : BraveBehaviour
+{
+    public Vector2 UnitCenter { get; set; }
+    public Vector2 UnitBottomLeft;
+    public Vector2 UnitDimensions = new Vector2(1f, 1f);
+    public Vector2 Velocity;
+}
+public class HealthHaver : Component
+{
+    public bool IsBoss;
+    public float DamageTaken;
+    public int Calls;
+    public Action DuringDamage;
+    public void ApplyDamage(float amount, Vector2 direction, string source, CoreDamageTypes types = CoreDamageTypes.None,
+        DamageCategory category = DamageCategory.Normal, bool ignoreFrames = false, PixelCollider collider = null, bool ignoreCaps = false)
+    { DamageTaken += amount; Calls++; FixtureGameplay.DamageCalls++; FixtureGameplay.DamageSlots.Add(EtgMultiplayer.EtgMultiplayerPlugin.Instance == null
+        ? -1 : EtgMultiplayer.EtgMultiplayerPlugin.Instance.ApplyingEffectAttributionSlot); if (DuringDamage != null) DuringDamage(); }
+}
+public class AIActor : BraveBehaviour
+{
+    public bool HasBeenEngaged;
+    public bool IsNormalEnemy = true, IsGone;
+    public Vector2 CenterPosition;
+    public void PlayEffectOnActor(GameObject effect, Vector3 offset, bool attached, bool alreadyMiddleCenter) { }
+}
+public class DebrisObject : BraveBehaviour
+{
+    public bool IsPickupObject, HasBeenTriggered;
+    public Vector2 AppliedVelocity;
+    public void ApplyVelocity(Vector2 velocity) { AppliedVelocity += velocity; }
+    public void Trigger(Vector2 velocity, float height) { HasBeenTriggered = true; AppliedVelocity += velocity; }
+}
+public enum DamageCategory { Normal, DamageOverTime }
+public enum CoreDamageTypes { None }
+public class PixelCollider : Component { }
+public class BecomeOrbitProjectileModifier : Component { }
+public static class BraveMathCollege
+{
+    public static float DistToRectangle(Vector2 point, Vector2 lowerLeft, Vector2 dimensions)
+    {
+        float dx = Math.Max(Math.Max(lowerLeft.x - point.x, 0f), point.x - (lowerLeft.x + dimensions.x));
+        float dy = Math.Max(Math.Max(lowerLeft.y - point.y, 0f), point.y - (lowerLeft.y + dimensions.y));
+        return (float)Math.Sqrt(dx * dx + dy * dy);
+    }
+    public static float Atan2Degrees(Vector2 value) { return (float)(Math.Atan2(value.y, value.x) * 180.0 / Math.PI); }
+}
+public static class PhysicsEngine { public static PhysicsEngineState Instance = new PhysicsEngineState(); }
+public sealed class PhysicsEngineState { public readonly List<SpeculativeRigidbody> AllRigidbodies = new List<SpeculativeRigidbody>(); }
+public static class StaticReferenceManager { public static List<DebrisObject> AllDebris = new List<DebrisObject>(); }
+public static class SpawnManager
+{
+    public static GameObject SpawnVFX(GameObject prefab)
+    { FixtureGameplay.NovaSpawns++; GameObject root = new GameObject("fixture-vfx"); root.AddComponent<tk2dBaseSprite>(); return root; }
+}
+public class tk2dBaseSprite : Component
+{
+    public enum Anchor { MiddleCenter }
+    public void PlaceAtPositionByAnchor(Vector2 position, Anchor anchor)
+    { FixtureGameplay.LastNovaPosition = position; transform.position = new Vector3(position.x, position.y, 0f); }
+}
+public static class AkSoundEngine { public static void PostEvent(string name, GameObject source) { FixtureGameplay.Sounds++; } }
+public static class FixtureUnityExtensions { public static Vector2 XY(this Vector3 value) { return new Vector2(value.x, value.y); } }
+namespace Dungeonator
+{
+    public class RoomHandler
+    {
+        public static RoomHandler Current;
+        public readonly List<AIActor> Actors = new List<AIActor>();
+        public void ApplyActionToNearbyEnemies(Vector2 point, float radius, Action<AIActor, float> action)
+        { foreach (AIActor actor in Actors) { float distance = (actor.CenterPosition - point).magnitude; if (distance < radius) action(actor, distance); } }
+    }
+    public static class FixtureRoomExtensions
+    {
+        public static RoomHandler GetAbsoluteRoom(this Vector3 position) { return RoomHandler.Current; }
+    }
 }
 public partial class BlackHoleDoer
 {
     public BlackHoleDoer() { FixtureGameplay.Doers++; }
-    private void LateUpdateCore() { FixtureGameplay.CoreCalls++; }
     internal Material NativeMaterial { get { return m_distortMaterial; } }
+    internal int NativePhase { get { return m_currentPhase; } }
+    internal bool NativePhaseInitiated { get { return m_currentPhaseInitiated; } }
+    internal float NativeRadiusSquared { get { return m_radiusSquared; } }
     internal void BeginNativeFade() { m_currentPhase = 2; m_currentPhaseInitiated = false; }
     internal void NativeStart() { typeof(BlackHoleDoer).GetMethod("Start", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(this, null); }
     internal void NativeLateUpdate() { typeof(BlackHoleDoer).GetMethod("LateUpdate", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(this, null); }
+    internal bool NativeAdjustBody(SpeculativeRigidbody body) { return (bool)typeof(BlackHoleDoer).GetMethod("AdjustRigidbodyVelocity", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(this, new object[] { body }); }
+    internal bool NativeAdjustDebris(DebrisObject debris) { return (bool)typeof(BlackHoleDoer).GetMethod("AdjustDebrisVelocity", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(this, new object[] { debris }); }
 }
 internal sealed class BlackHoleResource
 {
     internal int Id;
     internal float Strength, TimePulse, RadiusFactor, IntroDuration, CoreDuration, OutroDuration;
+    internal int IntroStyle, OutroStyle;
+    internal float Radius, DamageRadius, Gravity, ActorGravity, EnemyDps;
+    internal bool DestroysBullets, AffectsBullets, AffectsDebris, DestroysDebris, AffectsEnemies;
     internal BlackHoleDoer Create(PlayerController owner, Vector2 center)
     {
         GameObject root = new GameObject("actual-resource-input-" + Id);
         root.AddComponent<tk2dSprite>().WorldCenter = center;
         root.AddComponent<tk2dSpriteAnimator>();
+        root.AddComponent<SpeculativeRigidbody>().UnitCenter = new Vector2(center.x + 2f, center.y + 1f);
+        root.transform.position = new Vector3(center.x + 2f, center.y + 1f, 0f);
         if (Id == 169) root.AddComponent<Projectile>().Owner = owner;
         BlackHoleDoer source = root.AddComponent<BlackHoleDoer>();
         source.SpawningPlayer = owner;
         source.distortStrength = Strength; source.distortTimeScale = TimePulse; source.distortRadiusFactor = RadiusFactor;
         source.introDuration = IntroDuration; source.coreDuration = CoreDuration; source.outroDuration = OutroDuration;
+        source.introStyle = (BlackHoleDoer.BlackHoleIntroStyle)IntroStyle;
+        source.outroStyle = (BlackHoleDoer.BlackHoleOutroStyle)OutroStyle;
+        source.radius = Radius; source.damageRadius = DamageRadius; source.gravitationalForce = Gravity;
+        source.gravitationalForceActors = ActorGravity; source.damageToEnemiesPerSecond = EnemyDps;
+        source.destroysBullets = DestroysBullets; source.affectsBullets = AffectsBullets;
+        source.affectsDebris = AffectsDebris; source.destroysDebris = DestroysDebris; source.affectsEnemies = AffectsEnemies;
         source.NativeStart();
         return source;
     }
@@ -224,6 +360,15 @@ namespace EtgMultiplayer
         private readonly Pixelator pixels = new Pixelator();
         private readonly GameManager game = new GameManager();
         private int wraps, vitalsCalls;
+        private const float GameplayHeartbeatInterval = 1f;
+        private int applyingEffectAttributionSlot = -1;
+        private readonly Dictionary<Projectile, uint> remoteProjectileIds = new Dictionary<Projectile, uint>();
+        private readonly List<AIActor> playerProjectileTargets = new List<AIActor>();
+        private readonly PhysicsEngineState physics = new PhysicsEngineState();
+        private readonly List<DebrisObject> debris = new List<DebrisObject>();
+        private readonly RoomHandler room = new RoomHandler();
+        private readonly List<float> forwardedDamage = new List<float>();
+        private readonly List<int> forwardedFlags = new List<int>();
         private ushort wrappedFloor;
         private uint wrappedBinding;
         private sealed class Peer { internal byte assignedSlot; internal uint originBinding; internal int floor = 1, handle; }
@@ -235,6 +380,14 @@ namespace EtgMultiplayer
         { wraps++; wrappedFloor = floor; wrappedBinding = binding; return packet; }
         private Peer PlayerShotPeer(int slot) { return peers.Values.FirstOrDefault(peer => peer.assignedSlot == slot); }
         private static ulong PlayerShotKey(int slot, uint instance) { return ((ulong)(uint)slot << 32) | instance; }
+        internal int ApplyingEffectAttributionSlot { get { return applyingEffectAttributionSlot; } }
+        private uint LocalOriginBinding() { return (uint)(70 + mySlot); }
+        private bool BeforeEnemyDamage(HealthHaver health, float damage, Vector2 direction, string sourceName,
+            CoreDamageTypes types, DamageCategory category, bool ignoreFrames, PixelCollider collider, bool ignoreCaps,
+            int hitKind, ref object observation)
+        { forwardedDamage.Add(damage); forwardedFlags.Add(hitKind); return false; }
+        private IEnumerable<AIActor> PlayerReplicaRoomTargets(Dungeonator.RoomHandler room, List<AIActor> projectiles)
+        { return room.Actors; }
         private bool LocalVitalsReady() { vitalsCalls++; return false; }
 
         private static int checks, failures;
@@ -251,7 +404,8 @@ namespace EtgMultiplayer
             return node;
         }
         private static void Use(EtgMultiplayerPlugin node)
-        { Instance = node; GameManager.Instance = node.game; Pixelator.Instance = node.pixels; }
+        { Instance = node; GameManager.Instance = node.game; Pixelator.Instance = node.pixels;
+            PhysicsEngine.Instance = node.physics; StaticReferenceManager.AllDebris = node.debris; RoomHandler.Current = node.room; }
         private Peer Connect(byte slot, uint binding)
         { Peer peer = new Peer { assignedSlot = slot, originBinding = binding, handle = slot }; peers[slot] = peer; return peer; }
         private bool Boundary(byte[] packet)
@@ -261,7 +415,9 @@ namespace EtgMultiplayer
         private static BlackHolePresentationWire.Frame Frame(byte slot, uint instance, uint sequence, bool ended)
         {
             return new BlackHolePresentationWire.Frame { Slot = slot, Instance = instance, Sequence = sequence, Ended = ended,
-                Center = new Vector2(12f, 6f), Strength = -0.4f, TimePulse = 0.517f, RadiusFactor = 0.6f };
+                Center = new Vector2(12f, 6f), Strength = -0.4f, TimePulse = 0.517f, RadiusFactor = 0.6f,
+                PhysicsCenter = new Vector2(14f, 7f), Radius = 21f, RadiusSquared = 441f,
+                Gravity = 600f, ActorGravity = 900f, DamageRadius = 1f, EnemyDps = 35f, DestroysBullets = true };
         }
         private bool Accept(BlackHolePresentationWire.Frame frame)
         { Use(this); return Boundary(BlackHolePresentationWire.Encode(frame, ProtocolRevision)); }
@@ -300,20 +456,32 @@ namespace EtgMultiplayer
         {
             BlackHolePresentationWire.Frame frame = Frame(1, 0x12345678, 0x87654321, false);
             byte[] state = BlackHolePresentationWire.Encode(frame, ProtocolRevision);
-            Check(state.Length == 36 && state[4] == 0x2E && state[7] == 0, "state is actual 0x2E 36-byte contract");
+            Check(state.Length == 68 && state[4] == 0x2E && state[7] == 2, "state is actual 0x2E 68-byte contract");
             Check(BitConverter.ToUInt32(state, 0) == WireProtocol.Magic && state[8] == 0x78 && state[12] == 0x21, "magic and instance/sequence little-endian layout");
             BlackHolePresentationWire.Frame decoded = BlackHolePresentationWire.ReadValidated(state);
             Check(decoded.Slot == frame.Slot && decoded.Instance == frame.Instance && decoded.Sequence == frame.Sequence && !decoded.Ended,
                 "state identity roundtrip");
             Check(Near(decoded.Center.x, 12f) && Near(decoded.Center.y, 6f) && Near(decoded.Strength, -0.4f)
                 && Near(decoded.TimePulse, 0.517f) && Near(decoded.RadiusFactor, 0.6f), "all five finite state scalars roundtrip including negative strength");
+            Check(decoded.PhysicsCenter == frame.PhysicsCenter && decoded.DestroysBullets && !decoded.CoreActive
+                && Near(decoded.Radius, 21f) && Near(decoded.RadiusSquared, 441f) && Near(decoded.Gravity, 600f)
+                && Near(decoded.ActorGravity, 900f) && Near(decoded.DamageRadius, 1f) && Near(decoded.EnemyDps, 35f), "actual physics fields roundtrip separately from sprite center");
+            float[] layout = { 14f, 7f, 21f, 441f, 600f, 900f, 1f, 35f };
+            for (int index = 0; index < layout.Length; index++) Check(Near(BitConverter.ToSingle(state, 36 + index * 4), layout[index]), "physics offset " + (36 + index * 4));
+            for (byte flags = 0; flags < 8; flags++)
+            {
+                byte[] flagged = (byte[])state.Clone(); flagged[7] = flags;
+                var read = BlackHolePresentationWire.ReadValidated(flagged);
+                Check(BlackHolePresentationWire.Valid(flagged, ProtocolRevision) && read.CoreActive == ((flags & 1) != 0)
+                    && read.DestroysBullets == ((flags & 2) != 0) && read.OuterLimits == ((flags & 4) != 0), "state flags " + flags);
+            }
             frame.Ended = true;
             byte[] end = BlackHolePresentationWire.Encode(frame, ProtocolRevision);
             Check(end.Length == 16 && end[4] == 0x2F && BlackHolePresentationWire.Valid(end, ProtocolRevision), "End is actual 0x2F 16-byte contract");
             decoded = BlackHolePresentationWire.ReadValidated(end);
             Check(decoded.Ended && decoded.Instance == frame.Instance && decoded.Sequence == frame.Sequence, "End identity roundtrip");
             Check(!BlackHolePresentationWire.Valid(null, ProtocolRevision), "boundary rejects null");
-            for (int length = 0; length < 36; length++)
+            for (int length = 0; length < 68; length++)
                 Check(!BlackHolePresentationWire.Valid(state.Take(length).ToArray(), ProtocolRevision), "boundary rejects state truncation " + length);
             Check(!BlackHolePresentationWire.Valid(state.Concat(new byte[1]).ToArray(), ProtocolRevision), "boundary rejects state suffix");
             Check(!BlackHolePresentationWire.Valid(end.Take(15).ToArray(), ProtocolRevision), "boundary rejects End truncation");
@@ -324,16 +492,21 @@ namespace EtgMultiplayer
                 {
                     byte[] invalid = (byte[])valid.Clone();
                     if (offset == 8) ProjectileWire.WriteUInt32(invalid, 8, 0);
-                    else invalid[offset] = offset == 5 ? (byte)4 : offset == 7 ? (byte)1 : (byte)(invalid[offset] ^ 0x40);
+                    else invalid[offset] = offset == 5 ? (byte)4 : offset == 7 ? (byte)8 : (byte)(invalid[offset] ^ 0x40);
                     Check(!BlackHolePresentationWire.Valid(invalid, ProtocolRevision), "boundary rejects header field " + offset + " message " + valid[4]);
                 }
             }
-            for (int offset = 16; offset < 36; offset += 4)
+            for (int offset = 16; offset < 68; offset += 4)
                 foreach (float invalidValue in new[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity })
                 {
                     byte[] invalid = (byte[])state.Clone(); ProjectileWire.WriteSingle(invalid, offset, invalidValue);
                     Check(!BlackHolePresentationWire.Valid(invalid, ProtocolRevision), "boundary rejects nonfinite scalar " + offset + " " + invalidValue);
                 }
+            for (int offset = 44; offset < 68; offset += 4)
+            {
+                byte[] negative = (byte[])state.Clone(); ProjectileWire.WriteSingle(negative, offset, -1f);
+                Check(!BlackHolePresentationWire.Valid(negative, ProtocolRevision), "negative physics field rejected " + offset);
+            }
             for (byte slot = 0; slot <= 3; slot++)
             {
                 frame.Slot = slot;
@@ -342,6 +515,23 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin receiver = Node(true, 2); receiver.Connect(1, 71); Use(receiver);
             byte[] bad = (byte[])state.Clone(); ProjectileWire.WriteSingle(bad, 24, float.NaN);
             Check(!receiver.Boundary(bad) && receiver.blackHoleViews.Count == 0 && receiver.pixels.Registers == 0, "invalid wire stops at boundary before any view mutation");
+            var report = new BlackHolePresentationWire.Frame { PlanetReport = true, Slot = 2, OwnerSlot = 1,
+                Instance = 9, Sequence = 7, OwnerBinding = 71, Planets = 3 };
+            byte[] reportBytes = BlackHolePresentationWire.Encode(report, ProtocolRevision);
+            Check(BlackHolePresentationWire.Valid(reportBytes, ProtocolRevision) && reportBytes.Length == 28
+                && reportBytes[7] == 1 && BitConverter.ToUInt32(reportBytes, 20) == 71 && BitConverter.ToUInt32(reportBytes, 24) == 3,
+                "planet report is separate 28-byte End subtype with explicit owner identity");
+            foreach (int offset in new[] { 7, 16, 17, 18, 19, 20, 24 })
+            {
+                byte[] invalid = (byte[])reportBytes.Clone();
+                if (offset >= 20) ProjectileWire.WriteUInt32(invalid, offset, 0);
+                else invalid[offset] = 8;
+                Check(!BlackHolePresentationWire.Valid(invalid, ProtocolRevision), "report rejects malformed field " + offset);
+            }
+            ProjectileWire.WriteUInt32(reportBytes, 24, uint.MaxValue);
+            Check(!BlackHolePresentationWire.Valid(reportBytes, ProtocolRevision), "planet count cannot exceed actual native signed counter");
+            ProjectileWire.WriteUInt32(reportBytes, 24, int.MaxValue);
+            Check(BlackHolePresentationWire.Valid(reportBytes, ProtocolRevision), "maximum native signed planet counter remains representable");
         }
 
         private static void TestMaterialPipeline(int id)
@@ -660,6 +850,182 @@ namespace EtgMultiplayer
             sender.game.IsLoadingLevel = false; UnityEngine.Object.Destroy(source.gameObject);
         }
 
+        private static void TestAuthorityPhaseAndScope()
+        {
+            Time.unscaledTime = 0f;
+            EtgMultiplayerPlugin host = Node(false, 0); host.Connect(1, 71); Use(host);
+            BlackHoleDoer source = Resource(155).Create(host.game.PrimaryPlayer, new Vector2(12f, 6f));
+            source.coreDuration = 0.01f;
+            float seconds = 0f;
+            while (!(source.NativePhase == 1 && source.NativePhaseInitiated))
+            { Sample(host, source, seconds, 0.1f); seconds += 0.1f; }
+            host.sent.Clear(); source.radius = 9f;
+            SpeculativeRigidbody target = AuthorityEnemy(host, source.specRigidbody.UnitCenter + new Vector2(0.5f, 0f), false, true);
+            host.applyingEffectAttributionSlot = 3;
+            Sample(host, source, seconds, 0.02f);
+            var lastCore = BlackHolePresentationWire.ReadValidated(TakeOne(host));
+            Check(lastCore.CoreActive && Near(target.healthHaver.DamageTaken, 0.6f), "native last core step still reports executed physics");
+            Check(Near(lastCore.Radius, 9f) && Near(lastCore.RadiusSquared, 324f), "capture preserves actual cached radius independently of current radius");
+            Check(FixtureGameplay.DamageSlots.Last() == 0 && host.applyingEffectAttributionSlot == 3,
+                "host-owned native field credits slot zero and restores attribution");
+            Sample(host, source, seconds + 0.001f, 0.001f);
+            var afterCore = BlackHolePresentationWire.ReadValidated(TakeOne(host));
+            Check(!afterCore.CoreActive && Near(target.healthHaver.DamageTaken, 0.6f), "core exit edge bypasses sample interval and applies no physics");
+            lastCore.Slot = 1; lastCore.Instance = 100; lastCore.Sequence = 100;
+            Check(host.Accept(lastCore), "nested attribution remote field accepted"); host.TickBlackHoleAuthority();
+            BlackHoleDoer helper = host.blackHoleViews[PlayerShotKey(1, 100)].NativeField;
+            Check(helper != null, "nested attribution helper exists");
+            if (helper != null)
+            {
+                int before = FixtureGameplay.DamageSlots.Count;
+                target.healthHaver.DuringDamage = delegate {
+                    target.healthHaver.DuringDamage = null;
+                    helper.NativeAdjustBody(target);
+                    Check(host.applyingEffectAttributionSlot == 0, "nested remote damage restores outer host slot");
+                };
+                source.NativeAdjustBody(target);
+                Check(FixtureGameplay.DamageSlots.Skip(before).SequenceEqual(new[] { 0, 1 }) && host.applyingEffectAttributionSlot == 3,
+                    "nested native calls retain independent attribution scopes");
+                UnityEngine.Object.Destroy(helper.gameObject);
+                Check(host.blackHoleNativeFields.Count == 1, "scene unload models destroyed helper still present in registry");
+            }
+            host.ClearBlackHolePresentation();
+            Check(host.blackHoleNativeFields.Count == 0, "scene-destroyed helper leaves no full-scope registry entry");
+            UnityEngine.Object.Destroy(source.gameObject);
+            foreach (string scope in new[] { "slot", "peer", "binding", "floor", "session", "recovery", "loading" })
+            {
+                host = Node(false, 0); host.Connect(1, 71); Time.unscaledTime = 0f;
+                var frame = Frame(1, 1, 1, false); frame.CoreActive = true;
+                host.Accept(frame); host.TickBlackHoleAuthority();
+                helper = host.blackHoleViews[PlayerShotKey(1, 1)].NativeField;
+                if (scope == "slot") host.ClearBlackHolePresentationSlot(1);
+                if (scope == "peer") host.peers.Remove(1);
+                if (scope == "binding") host.peers[1].originBinding++;
+                if (scope == "floor") host.peers[1].floor++;
+                if (scope == "session") host.sessionStarted = false;
+                if (scope == "recovery") host.ClientRecoveryBlocked = true;
+                if (scope == "loading") host.game.IsLoadingLevel = true;
+                host.TickBlackHolePresentation(); host.TickBlackHoleAuthority();
+                Check(helper == null && host.blackHoleNativeFields.Count == 0, "scope retires physical helper " + scope);
+                host.ClearBlackHolePresentation();
+            }
+        }
+
+        private static void TestPlanetReports(bool clientOwner)
+        {
+            byte ownerSlot = clientOwner ? (byte)1 : (byte)0;
+            uint ownerBinding = (uint)(70 + ownerSlot);
+            EtgMultiplayerPlugin owner = Node(clientOwner, ownerSlot), host = clientOwner ? Node(false, 0) : owner;
+            EtgMultiplayerPlugin consumer = Node(true, 2), third = Node(true, 3);
+            host.Connect(1, 71); host.Connect(2, 72); host.Connect(3, 73);
+            owner.Connect(0, 70); owner.Connect(2, 72); owner.Connect(3, 73);
+            consumer.Connect(ownerSlot, ownerBinding); third.Connect(ownerSlot, ownerBinding);
+            consumer.currentEnvelopeBinding = ownerBinding; third.currentEnvelopeBinding = ownerBinding;
+            Time.unscaledTime = 0f; Use(owner);
+            BlackHoleDoer source = Resource(155).Create(owner.game.PrimaryPlayer, new Vector2(20f, 10f));
+            source.OuterLimitsVFX = new GameObject("source-nova-resource");
+            owner.game.PrimaryPlayer.OuterLimits = true;
+            float seconds = 0f;
+            while (!(source.NativePhase == 1 && source.NativePhaseInitiated))
+            { Sample(owner, source, seconds, 0.1f); seconds += 0.1f; }
+            owner.sent.Clear(); Sample(owner, source, seconds, 0.02f);
+            byte[] state = TakeOne(owner); var frame = BlackHolePresentationWire.ReadValidated(state);
+            Check(frame.CoreActive && frame.OuterLimits, "native core captures Outer Limits state");
+            Use(consumer); Check(consumer.Boundary(state), "planet consumer receives actual source core");
+            Use(third); Check(third.Boundary(state), "third peer receives actual source core");
+            Vector2 center = frame.PhysicsCenter;
+            SpeculativeRigidbody target = AuthorityEnemy(owner, center + new Vector2(10f, 0f), false, true);
+            SpeculativeRigidbody far = AuthorityEnemy(owner, center + new Vector2(101f, 0f), false, true);
+            SpeculativeRigidbody sleeping = AuthorityEnemy(owner, center + new Vector2(11f, 0f), false, false);
+            SpeculativeRigidbody gone = AuthorityEnemy(owner, center + new Vector2(12f, 0f), false, true);
+            SpeculativeRigidbody special = AuthorityEnemy(owner, center + new Vector2(13f, 0f), false, true);
+            gone.aiActor.IsGone = true; special.aiActor.IsNormalEnemy = false;
+            int spawns = FixtureGameplay.NovaSpawns, sounds = FixtureGameplay.Sounds;
+            if (clientOwner)
+            {
+                Projectile local = AuthorityShot(owner, center + new Vector2(1f, 0f), true);
+                local.gameObject.AddComponent<BecomeOrbitProjectileModifier>();
+                Use(owner); source.NativeAdjustBody(local.specRigidbody);
+                Check(local == null && source != null, "one locally consumed planet cannot trigger source nova");
+            }
+            int remoteCount = clientOwner ? 1 : 3;
+            for (int index = 0; index < remoteCount; index++)
+            {
+                Projectile planet = AuthorityShot(consumer, center + new Vector2(1f, 0f), true);
+                planet.gameObject.AddComponent<BecomeOrbitProjectileModifier>();
+                Use(consumer); consumer.TickBlackHoleAuthority();
+                Check(planet == null, "actual helper consumes owned planet " + index);
+            }
+            BlackHoleView consumerView = consumer.blackHoleViews[PlayerShotKey(ownerSlot, frame.Instance)];
+            Check(consumerView.NativeField != null && consumerView.Planets == remoteCount
+                && FixtureGameplay.NovaSpawns == spawns && FixtureGameplay.Sounds == sounds,
+                "helper defers native planet threshold without nova or self destruction");
+            if (consumer.sent.Count == 0)
+            {
+                foreach (EtgMultiplayerPlugin node in new[] { consumer, third, owner }) { Use(node); node.ClearBlackHolePresentation(); }
+                if (host != owner) { Use(host); host.ClearBlackHolePresentation(); }
+                return;
+            }
+            byte[] report = consumer.sent.Count == 0 ? new byte[0] : consumer.sent[consumer.sent.Count - 1].Bytes;
+            consumer.sent.Clear();
+            BlackHolePresentationWire.Frame reportFrame = report.Length == 28 ? BlackHolePresentationWire.ReadValidated(report)
+                : new BlackHolePresentationWire.Frame();
+            Check(report.Length == 28 && report[4] == 0x2F && report[7] == 1 && report[16] == ownerSlot
+                && reportFrame.PlanetReport && reportFrame.OwnerBinding == ownerBinding && reportFrame.Planets == remoteCount,
+                "actual helper reports cumulative planets with owner binding");
+            if (report.Length != 28)
+            {
+                foreach (EtgMultiplayerPlugin node in new[] { consumer, third, owner }) { Use(node); node.ClearBlackHolePresentation(); }
+                if (host != owner) { Use(host); host.ClearBlackHolePresentation(); }
+                return;
+            }
+            host.currentEnvelopeBinding = 72; Use(host); host.HandleBlackHoleUplink(report, host.peers[2]);
+            if (clientOwner)
+            {
+                Check(host.sent.Count == 1 && host.sent[0].Recipient == ownerSlot, "host routes planet report only to its owner");
+                owner.currentEnvelopeBinding = 72; Use(owner); Check(owner.Boundary(TakeOne(host)), "owner accepts routed cumulative count");
+                Check(!owner.Boundary(report) && source != null && FixtureGameplay.NovaSpawns == spawns,
+                    "duplicate cumulative report cannot count twice or trigger nova");
+                byte[] foreign = (byte[])report.Clone(); ProjectileWire.WriteUInt32(foreign, 20, 99);
+                Check(!owner.Boundary(foreign), "planet report rejects wrong source binding");
+                foreign = (byte[])report.Clone(); foreign[16] = 3;
+                Check(!owner.Boundary(foreign), "planet report rejects wrong source slot");
+                owner.currentEnvelopeBinding = 99;
+                Check(!owner.Boundary(report), "planet report rejects wrong reporting binding");
+                owner.currentEnvelopeBinding = 72;
+                Sample(owner, source, Time.unscaledTime + 0.6f, 0.02f); byte[] renewed = TakeOne(owner);
+                Use(consumer); consumer.Boundary(renewed); Time.unscaledTime += 0.401f; consumer.TickBlackHoleAuthority();
+                byte[] repeated = TakeOne(consumer);
+                Check(BlackHolePresentationWire.ReadValidated(repeated).Planets == 1, "active lease retries cumulative planet report after heartbeat");
+                Use(owner); Check(!owner.Boundary(repeated), "heartbeat retry cannot double-count consumed planet");
+                Use(third); third.Boundary(renewed);
+                Projectile planet = AuthorityShot(third, center + new Vector2(1f, 0f), true);
+                planet.gameObject.AddComponent<BecomeOrbitProjectileModifier>(); Use(third); third.TickBlackHoleAuthority();
+                byte[] thirdReport = TakeOne(third);
+                host.currentEnvelopeBinding = 73; Use(host); host.HandleBlackHoleUplink(thirdReport, host.peers[3]);
+                owner.currentEnvelopeBinding = 73; Use(owner); Check(owner.Boundary(TakeOne(host)), "third peer combines with owner and second peer planets");
+            }
+            Check(source == null && FixtureGameplay.NovaSpawns == spawns + 1 && FixtureGameplay.Sounds == sounds + 3
+                && FixtureGameplay.LastNovaPosition == center, "three planets produce exactly one nova at source position");
+            Check(clientOwner ? owner.forwardedDamage.SequenceEqual(new[] { 100f, 100f }) && owner.forwardedFlags.SequenceEqual(new[] { 0x38, 0x38 })
+                && target.healthHaver.DamageTaken == 0f && sleeping.healthHaver.DamageTaken == 0f : Near(target.healthHaver.DamageTaken, 100f)
+                && Near(sleeping.healthHaver.DamageTaken, 100f)
+                && FixtureGameplay.DamageSlots.Last() == 0, "nova uses owner damage forwarding or host attribution exactly once");
+            Check(gone.healthHaver.DamageTaken == 0f && special.healthHaver.DamageTaken == 0f,
+                "native nova excludes gone and nonnormal enemies without excluding unengaged enemies");
+            Check(far.healthHaver.DamageTaken == 0f, "native nova excludes enemies beyond one hundred units");
+            owner.currentEnvelopeBinding = 72; Use(owner);
+            Check(!owner.Boundary(report) && FixtureGameplay.NovaSpawns == spawns + 1, "ended source rejects late cumulative reports");
+            byte[] end = TakeOne(owner); Check(end.Length == 16 && end[4] == 0x2F && end[7] == 0, "source nova emits ordinary End");
+            foreach (EtgMultiplayerPlugin node in new[] { consumer, third })
+            {
+                Use(node); Check(node.Boundary(end), "source nova End reaches peer"); node.TickBlackHoleAuthority();
+                Check(node.blackHoleNativeFields.Count == 0 && !node.Boundary(state), "nova End removes helper and prevents resurrection");
+                node.ClearBlackHolePresentation();
+            }
+            Use(owner); owner.ClearBlackHolePresentation(); Use(host); host.ClearBlackHolePresentation();
+        }
+
         public static int Main()
         {
             Harmony harmony = new Harmony("etgm.r16.blackhole.offline");
@@ -669,6 +1035,14 @@ namespace EtgMultiplayer
                 Check(Harmony.GetPatchInfo(AccessTools.Method(typeof(BlackHoleDoer), "LateUpdate")).Postfixes.Any(patch => patch.owner == harmony.Id), "actual product Harmony LateUpdate postfix installed");
                 Check(Harmony.GetPatchInfo(AccessTools.Method(typeof(BlackHoleDoer), "OnDestroy")).Prefixes.Any(patch => patch.owner == harmony.Id), "actual product Harmony destruction prefix installed");
                 Check(Harmony.GetPatchInfo(AccessTools.Method(typeof(Pixelator), "OnRenderImage")).Prefixes.Any(patch => patch.owner == harmony.Id), "actual product Harmony render prefix installed");
+                foreach (string name in new[] { "GetFrameAccelerationForRigidbody", "AdjustRigidbodyVelocity", "AdjustDebrisVelocity" })
+                    Check(Harmony.GetPatchInfo(AccessTools.Method(typeof(BlackHoleDoer), name)).Transpilers.Any(patch => patch.owner == harmony.Id),
+                        "actual product native-center transpiler installed " + name);
+                Check(Harmony.GetPatchInfo(AccessTools.Method(typeof(BlackHoleDoer), "AdjustRigidbodyVelocity")).Prefixes.Any(patch => patch.owner == harmony.Id)
+                    && Harmony.GetPatchInfo(AccessTools.Method(typeof(BlackHoleDoer), "AdjustRigidbodyVelocity")).Finalizers.Any(patch => patch.owner == harmony.Id),
+                    "actual product body authority prefix and finalizer installed");
+                Check(Harmony.GetPatchInfo(AccessTools.Method(typeof(BlackHoleDoer), "OuterLimitsProcessEnemy")).Transpilers.Any(patch => patch.owner == harmony.Id),
+                    "actual product Outer Limits damage transpiler installed");
                 Case("wire-boundary", TestCodec);
                 Case("gun169-material-chain", delegate { TestMaterialPipeline(169); });
                 Case("item155-material-chain", delegate { TestMaterialPipeline(155); });
@@ -680,6 +1054,10 @@ namespace EtgMultiplayer
                 Case("lost-End-lease", TestLostEnd);
                 Case("source-pooling", TestPooling);
                 Case("scope-cleanup", TestScopeCleanup);
+                Case("authority-core", TestBlackHoleAuthorityCore);
+                Case("authority-phase-scope", TestAuthorityPhaseAndScope);
+                Case("planet-client-owner", delegate { TestPlanetReports(true); });
+                Case("planet-host-owner", delegate { TestPlanetReports(false); });
                 Console.WriteLine("BLACK_HOLE checks=" + checks + " failures=" + failures);
                 return failures == 0 ? 0 : 1;
             }

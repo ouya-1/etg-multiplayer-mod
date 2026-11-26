@@ -50,7 +50,13 @@ def validate(resources, snapshot):
         cases.append({"id": identifier, "variant": index, "binding": binding,
                       "strength": values[0], "timePulse": values[1], "radiusFactor": values[2],
                       "introDuration": fields["introDuration"], "outroDuration": fields["outroDuration"],
-                      "coreDuration": fields["coreDuration"]})
+                      "coreDuration": fields["coreDuration"], "introStyle": fields["introStyle"],
+                      "outroStyle": fields["outroStyle"], "radius": fields["radius"],
+                      "damageRadius": fields["damageRadius"], "gravity": fields["gravitationalForce"],
+                      "actorGravity": fields["gravitationalForceActors"], "enemyDps": fields["damageToEnemiesPerSecond"],
+                      "destroysBullets": bool(fields["destroysBullets"]), "affectsBullets": bool(fields["affectsBullets"]),
+                      "affectsDebris": bool(fields["affectsDebris"]), "destroysDebris": bool(fields["destroysDebris"]),
+                      "affectsEnemies": bool(fields["affectsEnemies"])})
     return {"status": "passed", "input": snapshot, "cases": cases,
             "boundary": "Read-only supplied resource snapshot; no live asset extraction or native execution."}
 
