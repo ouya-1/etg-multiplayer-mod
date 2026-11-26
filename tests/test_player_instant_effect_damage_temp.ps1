@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)][string]$Out,
     [ValidateSet('Current', 'Baseline')][string]$Control = 'Current',
     [switch]$CompileOnly,
+    [switch]$BlackHoleNova,
     [string]$NativeRoot = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/multiplayer_mod/decompiled',
     [string]$NativeAssembly = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/EtG_Data/Managed/Assembly-CSharp.dll',
     [string]$CoreDirectory = 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon/BepInEx/core',
@@ -11,6 +12,7 @@ param(
     [ValidateRange(1, 60)][int]$TimeoutSeconds = 60
 )
 $ErrorActionPreference = 'Stop'
+if ($BlackHoleNova -and $Control -ne 'Current') { throw 'BlackHoleNova exercises the current host damage subtype.' }
 $PSNativeCommandUseErrorActionPreference = $false
 $project = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $baseline = '0bdd6c6c54ba72d61cd3c6f6ed50ccf86514ad95'
@@ -64,8 +66,12 @@ $baselineAssertions = [ordered]@{
     'queued-and-applied-duplicate' = 'local instant effect did not queue one request'
     'zero-and-fatal-ack' = 'local instant effect did not queue one request'
 }
+if ($BlackHoleNova) {
+    $cases += @('black-hole-nova-inline-and-deferred', 'black-hole-nova-native-targets', 'black-hole-nova-deferred-recheck')
+}
 $result = [ordered]@{
-    issue = 1142; status = 'INCOMPLETE'; control = $Control; sourceHead = $null; baseline = $baseline
+    issue = $(if ($BlackHoleNova) { 47 } else { 1142 }); blackHoleNova = $BlackHoleNova.IsPresent
+    status = 'INCOMPLETE'; control = $Control; sourceHead = $null; baseline = $baseline
     outputDirectory = $Out; outputOwnerAtCreation = $outputOwner
     sourceMode = $(if ($Control -eq 'Baseline') { 'TRUE_BASELINE_GIT_SHOW' } else { 'CURRENT_WORKTREE_FILES' })
     nativeUnity = $false; window = 'NOT_USED'; compileSuccess = $false; testExit = $null
@@ -306,6 +312,7 @@ internal sealed class ReplicaRootPlayback { internal void Restore() { } }
     $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
     $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
     $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp7_2)
+    if ($BlackHoleNova) { $options = $options.WithPreprocessorSymbols([string[]]@('BLACK_HOLE_NOVA')) }
     foreach ($path in $sources) {
         $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path), $options, $path, [Text.Encoding]::UTF8))
     }

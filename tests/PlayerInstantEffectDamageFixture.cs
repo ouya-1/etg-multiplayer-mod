@@ -437,6 +437,51 @@ namespace EtgMultiplayer
             Case("explosion-flag4-regression", delegate { LegacyFlag(4); });
             Case("chain-flag8-regression", delegate { LegacyFlag(8); });
             Case("lifeorb-flag16-regression", delegate { LegacyFlag(16); });
+#if BLACK_HOLE_NOVA
+            Case("black-hole-nova-inline-and-deferred", delegate {
+                foreach (bool deferred in new[] { false, true })
+                {
+                    Pair pair = Setup();
+                    pair.authority.actor.nativeEngaged = false;
+                    pair.authority.actor.specRigidbody = null;
+                    Deliver(pair, RawHit(0x38), deferred);
+                    Require(pair.authority.actor.healthHaver.calls == 1,
+                        "black hole nova incorrectly requires engagement or an enabled collider");
+                    NativeArguments(pair.authority.actor.healthHaver);
+                    Ack(pair, RawHit(0x38), 12.5f, 87.5f);
+                }
+            });
+            Case("black-hole-nova-native-targets", delegate {
+                foreach (bool gone in new[] { false, true })
+                {
+                    Pair pair = Setup();
+                    pair.authority.actor.IsGone = gone;
+                    pair.authority.actor.IsNormalEnemy = gone;
+                    Instance = pair.host; pair.host.hostHitBudget = 8;
+                    pair.host.HandleEnemyHit(RawHit(0x38), new PeerHandle(), pair.connection);
+                    Require(pair.authority.actor.healthHaver.calls == 0,
+                        "black hole nova accepted a gone or nonnormal enemy");
+                }
+                Pair dead = Setup(); dead.authority.actor.healthHaver.IsDead = true;
+                Deliver(dead, RawHit(0x38), false);
+                Require(dead.authority.actor.healthHaver.calls == 1,
+                    "black hole nova added a dead-state filter before native health evaluation");
+            });
+            Case("black-hole-nova-deferred-recheck", delegate {
+                foreach (bool gone in new[] { false, true })
+                {
+                    Pair pair = Setup();
+                    Instance = pair.host; pair.host.hostHitBudget = 0;
+                    pair.host.HandleEnemyHit(RawHit(0x38), new PeerHandle(), pair.connection);
+                    Require(pair.host.deferredHostHitCount == 1, "black hole nova did not enter actual deferred queue");
+                    pair.authority.actor.IsGone = gone;
+                    pair.authority.actor.IsNormalEnemy = gone;
+                    pair.host.DrainDeferredHostHits(1);
+                    Require(pair.authority.actor.healthHaver.calls == 0,
+                        "deferred black hole nova ignored native target conditions");
+                }
+            });
+#endif
         }
         private static void HostAdmission(bool deferred)
         {

@@ -10,6 +10,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private const byte EnemyHitBlackHoleNova = 0x38;
         private readonly Dictionary<BlackHoleDoer, BlackHoleView> blackHoleNativeFields = new Dictionary<BlackHoleDoer, BlackHoleView>();
         private static readonly FieldInfo blackHoleRadiusSquared = AccessTools.Field(typeof(BlackHoleDoer), "m_radiusSquared");
         private static readonly FieldInfo blackHolePlanetsEaten = AccessTools.Field(typeof(BlackHoleDoer), "m_planetsEaten");
@@ -203,7 +204,7 @@ namespace EtgMultiplayer
             { health.ApplyDamage(damage, direction, sourceName, types, category, ignoreFrames, collider, ignoreCaps); return; }
             object observation = null;
             if (plugin.IsClient && !plugin.BeforeEnemyDamage(health, damage, direction, sourceName, types, category,
-                ignoreFrames, collider, ignoreCaps, EnemyHitNativePlayerExplosion, ref observation)) return;
+                ignoreFrames, collider, ignoreCaps, EnemyHitBlackHoleNova, ref observation)) return;
             int previous = plugin.applyingEffectAttributionSlot;
             plugin.applyingEffectAttributionSlot = 0;
             try { health.ApplyDamage(damage, direction, sourceName, types, category, ignoreFrames, collider, ignoreCaps); }

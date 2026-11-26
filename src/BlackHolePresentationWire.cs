@@ -61,7 +61,7 @@ namespace EtgMultiplayer
             if (packet[4] == EndMessage)
                 return packet[7] == 0 ? packet.Length == HeaderSize : packet[7] == 1 && packet.Length == 28
                     && packet[16] <= 3 && packet[17] == 0 && packet[18] == 0 && packet[19] == 0
-                    && BitConverter.ToUInt32(packet, 20) != 0 && BitConverter.ToUInt32(packet, 24) > 0;
+                    && BitConverter.ToUInt32(packet, 20) != 0 && BitConverter.ToInt32(packet, 24) > 0;
             if (packet[4] != StateMessage || packet.Length != StateSize || (packet[7] & ~7) != 0) return false;
             for (int offset = 16; offset < StateSize; offset += 4)
             {

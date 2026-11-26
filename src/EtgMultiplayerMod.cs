@@ -7718,6 +7718,8 @@ namespace EtgMultiplayer
                 case MsgVitalsSnapshot:
                     return data.Length >= 12 && data[6] <= 4 && data.Length >= 12 + data[6] * VitalsRecordSize;
                 case MsgEnemyHit:
+                    if (data.Length >= 32 && (data[6] & 0xFC) == EnemyHitBlackHoleNova)
+                        return data.Length == 32;
                     if (data.Length >= 32 && (data[6] & 0xFC) == EnemyHitNativeBlueGuon)
                         return data.Length == 32;
                     if (data.Length >= 32 && (data[6] & 0xFC) == EnemyHitWolf)
