@@ -62,7 +62,8 @@ $report = [ordered]@{
     boundaries = @(
         'Whole Blockner partial and wire plus real Environment ledger/admission/queue/ACK/retry members execute.'
         'Complete conversation-lock partial installs alongside the real Blockner hook installer in actual HarmonyX. Native TalkingPlayer/HasPlayerLocked properties and OverridableBool execute; admission and UI rendering are modeled.'
-        'Environment receive and tick execute exact prefixes through the Blockner branch. Tick retains the original gated host queue, snapshot timer and client retry call; unrelated world channel work is omitted. No fixture step calls retry directly.'
+        'Environment receive executes its exact prefix through Blockner; tick executes through the scene-readiness gate, then retains the original gated host queue, snapshot timer and client retry call. Unrelated world ticks are omitted. No fixture step calls retry directly.'
+        'The terminal lookup uses the real kind/destroyed/revision fields, not chest objects. Referenced rat/crest wires and chest/hanging constants come from product. Unrelated request/state adapters throw; their gameplay is not tested.'
         'Big Shotgun kind is extracted from product when referenced; request/completion adapters throw if invoked. Unrelated tutorial tick is a no-op. Neither feature is tested here.'
         'Real BossAssembly admission members and the original PlayerEnter Harmony patch execute with native PlayerEnter/GetRoomName. OnEntered room/position assignment, room exits and door geometry are models; boarding/intro/door animation is not executed.'
         'Remote greeting uses the exact NativeRoomEntered.Invoke statement, native OnEntered event block, native TalkDoerLite.Start subscription and full PlayerEnteredRoom. Remote occupancy resolution, entry scope/physics, other OnEntered work and text rendering are substitutes; no physics-ready claim is made.'
@@ -156,7 +157,7 @@ function Run-Variant([string]$Name, [string]$Npc, [string]$Product, [string]$Nat
         cases=$null; checks=$null; failures=$null; errors=$null}
     $report.cases.Add($entry)
     $files = @('NpcBlocknerProduct.cs', 'ProductMembers.cs', 'NativeMembers.cs', 'NpcBlocknerWire.cs',
-        'TransactionLedger.cs', 'ReadinessPolicy.cs', 'NpcConversationLocks.cs', 'NpcBlocknerFixture.cs', 'NpcBlocknerTests.cs')
+        'TransactionLedger.cs', 'ReadinessPolicy.cs', 'NpcConversationLocks.cs', 'NpcBlocknerFixture.cs', 'NpcBlocknerTests.cs') + $wireInputs
     $compileArgs = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-',
         '/main:EtgMultiplayer.EtgMultiplayerPlugin', '/r:System.dll', '/r:System.Core.dll',
         ('/r:"{0}"' -f (Join-Path $output '0Harmony.dll')), ('/out:"{0}"' -f $executable)) +
@@ -194,10 +195,20 @@ try {
     $null = Write-Scratch 'NpcBlocknerWire.cs' (Read-Product 'src/EtgMultiplayerNpcBlocknerWire.cs')
     $null = Write-Scratch 'TransactionLedger.cs' (Read-Product 'src/EtgMultiplayerTransactionLedger.cs')
     $null = Write-Scratch 'ReadinessPolicy.cs' (Read-Product 'src/EtgMultiplayerReadinessPolicy.cs')
+    $environment = Read-Product 'src/EtgMultiplayerEnvironment.cs'
+    $wires = [ordered]@{ CrestOfferingFrame='CrestOfferingWire'; CrestDoorWire='CrestWire';
+        RatTrapdoorWire='RatTrapdoorWire'; RatMazeWire='RatMazeWire'; RatBossRoomWire='RatBossRoomsWire' }
+    $wireInputs = @(foreach ($type in $wires.Keys) {
+        if ($environment.Contains($type)) {
+            $name = 'EtgMultiplayer' + $wires[$type] + '.cs'
+            $null = Write-Scratch $name (Read-Product "src/$name")
+            $name
+        }
+    })
     $environmentNames = @(
         'MsgEnvironmentState','EnvironmentPacketSize','EnvironmentMinor','EnvironmentMajor','EnvironmentObject','EnvironmentChest',
         'EnvironmentTrap','EnvironmentTableSpawn','EnvironmentDamaged','EnvironmentFlipRequest','EnvironmentTrapRequest',
-        'EnvironmentFlipDirectionOffset','EnvironmentState','environmentStates','ClientEnvironmentRequest','pendingEnvironmentRequests',
+        'EnvironmentFlipDirectionOffset','environmentStates','ClientEnvironmentRequest','pendingEnvironmentRequests',
         'environmentRequestCounter','EnvironmentRequestRetryInterval','EnvironmentSendRatePerSecond','EnvironmentSendBurst',
         'environmentSendTokens','environmentSendTokenAt','pendingEnvironmentSends','PendingEnvironmentSendsCapacity',
         'environmentSendsPaced','EnvironmentRequestTotalTimeout','environmentRequestRetries','environmentRequestExpired',
@@ -212,8 +223,20 @@ try {
         'ClassifyEnvironmentRequest','TickEnvironmentRequests','EnvironmentSceneReady')
     $product = [Collections.Generic.List[string]]::new()
     $product.Add('using System; using System.Collections.Generic; using System.Reflection; using System.Reflection.Emit; using UnityEngine; using Dungeonator; using HarmonyLib; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
+    $product.Add('private sealed class EnvironmentState {')
+    $product.Add((Members 'src/EtgMultiplayerEnvironment.cs' @('kind','destroyed','revision') 'EnvironmentState'))
+    $product.Add('}')
     $product.Add((Members 'src/EtgMultiplayerEnvironment.cs' $environmentNames))
-    if ((Read-Product 'src/EtgMultiplayerEnvironment.cs').Contains('BigShotgunEnvironmentKind')) {
+    if ($environment.Contains('EnvironmentHangingRequest')) {
+        $product.Add((Members 'src/EtgMultiplayerHangingInteraction.cs' @('EnvironmentHangingRequest')))
+    }
+    if ($environment.Contains('BossRewardChestPacketSize')) {
+        $product.Add((Members 'src/EtgMultiplayerBossRewardChest.cs' @('BossRewardChestPacketSize')))
+    }
+    if ($environment.Contains('CrestOfferingFrame')) {
+        $product.Add((Members 'src/EtgMultiplayerCrestOffering.cs' @('crestOfferings')))
+    }
+    if ($environment.Contains('BigShotgunEnvironmentKind')) {
         $product.Add((Members 'src/EtgMultiplayerBigShotgun.cs' @('BigShotgunEnvironmentKind')))
     }
     $product.Add((Members 'src/EtgMultiplayerMod.cs' @('Magic','MaxPeers','EnemyIdForActor')))
@@ -241,9 +264,13 @@ try {
     if ($entryPatch.Count -ne 1) { throw 'BOSS_ENTRY_PATCH_CHANGED' }
     $product.Add('private void FixtureInstallBossEntry(Harmony harmony) { Type hooks = typeof(EtgMultiplayerPlugin); ' + $entryPatch[0].ToString() + '}')
     $product.Add((Product-Prefix 'HandleEnvironmentState' 'if (packet[25] == EnvironmentSellPit)' 'FixtureEnvironmentReceive'))
-    $environmentTick = (Product-Prefix 'TickEnvironment' 'TickSellPresentation();' 'FixtureEnvironmentTick').Replace('FixtureEnvironmentTick(float dt)', 'FixtureEnvironmentTick(float dt = 0.2f)')
     $tickTree = Parse-Text ('class Scope {' + (Members 'src/EtgMultiplayerEnvironment.cs' @('TickEnvironment')) + '}')
     $tickMethod = @($tickTree.GetRoot().DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] })[0]
+    $worldGate = @($tickMethod.Body.Statements | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq '!sessionStarted || !EnvironmentSceneReady()'
+    })
+    if ($worldGate.Count -ne 1) { throw 'ENVIRONMENT_TICK_GATE_CHANGED' }
+    $environmentTick = $tickMethod.ToString().Substring(0, $worldGate[0].Span.End - $tickMethod.SpanStart).Replace('TickEnvironment(float dt)', 'FixtureEnvironmentTick(float dt = 0.2f)')
     $tickStatements = @($tickMethod.Body.Statements | Where-Object {
         $_.ToString() -ceq 'TickHostEnvironmentRequests();' -or $_.ToString().StartsWith('environmentSnapshotTimer') -or
         ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq 'environmentSnapshotTimer > 0f')
@@ -257,7 +284,7 @@ try {
         $_.ToString() -ceq 'TickEnvironmentRequests();' -or $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax]
     } | ForEach-Object ToString)
     if ($retryStatements.Count -ne 2) { throw 'CLIENT_RETRY_CALLSITE_CHANGED' }
-    $product.Add($environmentTick.Substring(0, $environmentTick.LastIndexOf('}')) + 'environmentWorldTicks++; ' +
+    $product.Add($environmentTick + "`nenvironmentWorldTicks++; " +
         ($tickStatements -join "`n") + 'if (' + $clientBranch[0].Condition.ToString() + ') {' + ($retryStatements -join "`n") + '}}')
     $clearText = Members 'src/EtgMultiplayerEnvironment.cs' @('ClearEnvironmentState')
     $clearTree = Parse-Text ('class Scope {' + $clearText + '}')
