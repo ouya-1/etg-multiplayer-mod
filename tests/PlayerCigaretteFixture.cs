@@ -311,6 +311,19 @@ namespace EtgMultiplayer
         private readonly List<PeerHandle> targets = new List<PeerHandle>();
         private readonly Guid session = Guid.Parse("12345678-1234-1234-1234-123456789012");
         private PeerHandle manualPeer;
+        // Other presentations have no objects in this fixture. ClearRemotePlayers, the
+        // cigarette slot cleanup, and the queues checked by CheckBatchDisconnect are real.
+        private void ClearPlayerDownwellAfterImageSlot(int slot) { }
+        private void ClearCompanionPetting() { }
+        private void ClearPlayerBurnBurst() { }
+        private void ClearPlayerCosmic() { }
+        private void ClearPlayerBattleStandard() { }
+        private void ClearPlayerRageFace() { }
+        private void ClearPlayerJetpack() { }
+        private void ClearGunLight() { }
+        private void ClearTalkingGun() { }
+        private void ClearBlackHolePresentation() { }
+        private void ClearInstantSingleVisual() { }
         private bool LocalVitalsReady() { return sessionStarted; }
         private Peer PlayerShotPeer(int slot) { Peer owner; return remotePlayers.TryGetValue(slot, out owner) ? owner : null; }
         private void SendWorldPacket(byte[] packet, PeerHandle target)
