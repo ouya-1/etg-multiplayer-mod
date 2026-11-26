@@ -5,7 +5,21 @@ using System.Reflection;
 using Dungeonator;
 using UnityEngine;
 
-namespace Dungeonator { public class RoomHandler { } }
+namespace Dungeonator
+{
+    public class RoomHandler { }
+    public class Dungeon { public static bool IsGenerating; public DungeonData data = new DungeonData(); }
+    public class DungeonData { public List<RoomHandler> rooms = new List<RoomHandler>(); }
+}
+public class PlayerController { public bool IsFalling; public RoomHandler CurrentRoom = new RoomHandler(); }
+public class GameManager
+{
+    public static GameManager Instance = new GameManager();
+    public bool IsLoadingLevel, IsFoyer;
+    public Dungeon Dungeon = new Dungeon();
+    public PlayerController PrimaryPlayer = new PlayerController();
+    public GameManager() { Dungeon.data.rooms.Add(PrimaryPlayer.CurrentRoom); }
+}
 
 namespace HarmonyLib
 {
@@ -36,6 +50,14 @@ namespace UnityEngine
         public override bool Equals(object other) { return base.Equals(other); }
         public override int GetHashCode() { return base.GetHashCode(); }
         public static T[] FindObjectsOfType<T>() { return new T[0]; }
+        public static GameObject Instantiate(GameObject prefab)
+        {
+            var actor = new AIActor { ParentRoom = GameManager.Instance.PrimaryPlayer.CurrentRoom };
+            var go = actor.gameObject;
+            go.actor = actor;
+            if (prefab.toadie != null) go.toadie = new BulletKingToadieController { gameObject = go, ShouldCry = true };
+            return go;
+        }
     }
 
     public class GameObject : Object
@@ -46,6 +68,13 @@ namespace UnityEngine
         public bool activeSelf = true;
         public BulletKingToadieController toadie;
         public AIActor actor;
+        public Transform transform = new Transform();
+        private Component replica;
+        public T AddComponent<T>() where T : Component, new() { var value = new T { gameObject = this }; replica = value; return value; }
+        public T GetComponent<T>() where T : Component { return actor as T ?? toadie as T ?? replica as T; }
+        public T GetComponentInChildren<T>(bool includeInactive) where T : Component { return GetComponent<T>(); }
+        public T[] GetComponentsInChildren<T>(bool includeInactive) where T : Component
+        { return toadie is T ? new T[] { toadie as T } : new T[0]; }
         public int GetInstanceID() { return id; }
         public void SetActive(bool active) { activeSelf = active; }
         public static GameObject Find(string name) { return null; }
@@ -54,12 +83,21 @@ namespace UnityEngine
     public class Component : Object
     {
         public GameObject gameObject = new GameObject();
-        public Transform transform;
-        public bool enabled;
+        public Transform transform { get { return gameObject.transform; } }
+        public string name { get { return gameObject.name; } }
+        public bool enabled = true;
         public T GetComponent<T>() where T : Component { return gameObject.toadie as T ?? gameObject.actor as T; }
     }
 
-    public class Transform { public T[] GetComponentsInChildren<T>(bool includeInactive) { return new T[0]; } }
+    public class MonoBehaviour : Component { }
+    public class Collider : Component { }
+    public struct Vector3
+    {
+        public float x, y, z;
+        public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public static readonly Vector3 zero;
+    }
+    public class Transform { public Vector3 position; public T[] GetComponentsInChildren<T>(bool includeInactive) { return new T[0]; } }
     public class Renderer { public bool enabled; }
     public class WaitForSeconds { public WaitForSeconds(float delay) { } }
     public struct Color { public float r, g, b, a; }
@@ -80,7 +118,12 @@ namespace UnityEngine
     }
 }
 
-public class tk2dBaseSprite : Component { public Renderer renderer = new Renderer(); }
+public class tk2dBaseSprite : MonoBehaviour { public Renderer renderer = new Renderer(); public bool depthUsesTrimmedBounds; public float HeightOffGround; }
+public class NetworkEnemyReplica : MonoBehaviour { }
+public class PlayParticleSystemDuringBossIntro : MonoBehaviour { }
+public class tk2dSpriteAttachPoint : MonoBehaviour { }
+public class PowderSkullParticleController : MonoBehaviour { }
+public class AIActorDummy : AIActor { public GameObject realPrefab; }
 public class tk2dSprite : tk2dBaseSprite { }
 public class tk2dSpriteAnimator : Component { public tk2dBaseSprite sprite = new tk2dBaseSprite(); }
 public class AIAnimator : Component
@@ -89,28 +132,30 @@ public class AIAnimator : Component
     public tk2dBaseSprite sprite;
     public tk2dSpriteAnimator spriteAnimator;
 }
-public class AIActor : Component
+public class AIActor : MonoBehaviour
 {
+    public bool forceUsesTrimmedBounds, IsTransmogrified;
     public RoomHandler ParentRoom;
     public AIAnimator aiAnimator;
     public tk2dSpriteAnimator spriteAnimator;
     public tk2dBaseSprite sprite;
 }
-public class AdditionalBraveLight : Component
+public class AdditionalBraveLight : MonoBehaviour
 {
     public Color LightColor;
     public float LightIntensity, LightRadius;
 }
 public static class BraveTime { public static float DeltaTime; }
 public class BulletKingDeathController : Component { }
-public class BulletKingToadieController : Component
+public class BulletKingToadieController : MonoBehaviour
 {
     public bool ShouldCry;
     public tk2dSpriteAnimator scepterAnimator = new tk2dSpriteAnimator();
     public int scepterDrops, hatLosses;
     public Vector2? hatDirection;
-    private void DropScepter() { scepterDrops++; }
-    private void LoseHat(Vector2? direction) { hatLosses++; hatDirection = direction; }
+    public string calls = "";
+    private void DropScepter() { scepterDrops++; calls += "D"; }
+    private void LoseHat(Vector2? direction) { hatLosses++; hatDirection = direction; calls += "H"; }
 }
 
 namespace EtgMultiplayer
@@ -121,7 +166,43 @@ namespace EtgMultiplayer
         private static EtgMultiplayerPlugin Instance;
         private bool IsClient = true, sessionStarted = true, hosting = false;
         private int hostFloorCounter = 0;
-        private sealed class EnemyState { public AIActor actor; public ushort wireId; public string guid; public int floor = 0; }
+        private sealed class EnemyState
+        {
+            public AIActor actor; public ushort wireId; public string guid; public int floor;
+            public Vector3 net, prev, publishedPosition; public uint sampleSeq, positionSeq;
+            public bool hasSampleSeq, hasPositionSeq, hasPublishedPosition, hittable, visible;
+            public float positionReceivedAt, createdAt, bodyHeight; public NetworkEnemyReplica replica;
+            public History history = new History();
+        }
+        private sealed class History { public void Add(float x, float y, float time, uint seq) { } }
+        private readonly FrameWorkGovernor workGovernor = new FrameWorkGovernor();
+        private int myFloor, spawnReceiveDiag, replicaSpawnDiag, replicaDummyPrefabsResolved, replicaBodiesActivated, replicaSpawnLogs, replicaStrictOffCount;
+        private bool spawningDummy, replicaStrictOff, pendingStartSeen;
+        private float followLoadTimer = -1, enemySpawnToReadyMs, enemySpawnToReadyMaxMs;
+        private readonly HashSet<int> pendingTransmogrifiedIds = new HashSet<int>(), missingEnemyIds = new HashSet<int>();
+        private static AIActor ResolveEnemyResourcePrefab(string guid)
+        {
+            var actor = new AIActor(); actor.gameObject.actor = actor;
+            if (BulletKingToadieWire.IsRegisteredGuid(guid)) actor.gameObject.toadie = new BulletKingToadieController();
+            return actor;
+        }
+        private static string EnemyResourceIdentity(AIActor actor) { throw new NotSupportedException(); }
+        private void AddCatalogGuid(string guid) { }
+        private void ApplyEnemySpawnDefinitionPosition(EnemyState state, Vector3 position, uint seq) { }
+        private void ProfileSpawn() { }
+        private void PerfEnemyReplicaSpawn() { }
+        private void ApplyPendingEnemyStatus(int id, AIActor actor) { }
+        private void ApplyPendingEnemyHealth(int id, AIActor actor) { }
+        private void ApplyPendingEnemyChildAnim(int id, AIActor actor) { }
+        private void ApplyPendingEnemyChildAnimation(int id, AIActor actor) { }
+        private void ApplyPendingLichCosmics() { }
+        private bool ApplyPendingEnemyPoseAfterSpawn(int id, EnemyState state, GameObject go) { return false; }
+        private void ApplyEnemyVisibility(EnemyState state) { }
+        private void ConfigureEnemyHitCollider(EnemyState state) { }
+        private void RestoreReplicaNativeVisuals(EnemyState state) { }
+        private void RestoreReplicaGlitchBeholsterVisuals(EnemyState state) { }
+        private void ScheduleReplicaBodyParts(AIActor actor) { }
+        private void LogDummyStructure(GameObject go, int id, string guid) { }
         private sealed class BossChildren { public readonly Dictionary<int, BossChildView> parts = new Dictionary<int, BossChildView>(); }
         private sealed class BossChildView
         {
@@ -191,6 +272,52 @@ namespace EtgMultiplayer
                 if (replay.HasValue != velocities[i].HasValue || (replay.HasValue &&
                     (replay.Value.x != dx[i] / 1000f || replay.Value.y != dy[i] / 1000f)))
                     failures.Add("LoseHat argument differs from native bearing/nullable fallback, case " + i);
+            }
+            // Three normal deliveries before body creation, through both real admission gates.
+            foreach (bool quota in new[] { false, true })
+            {
+                host = Instance = new EtgMultiplayerPlugin { hosting = true, IsClient = false };
+                var late = new EtgMultiplayerPlugin();
+                GameManager.Instance = new GameManager();
+                var source = host.AddToadie(0);
+                byte[] birth = host.BuildEnemyDefinition(0, host.enemyStates[0]);
+                late.workGovernor.BeginFrame(0);
+                if (quota)
+                {
+                    // Two other materializations spend the real two-enemies-per-frame quota.
+                    foreach (int id in new[] { 10, 11 }) late.ReceiveForTest(host.BuildEnemyDefinition(id, new EnemyState { guid = "other" }));
+                }
+                else GameManager.Instance.PrimaryPlayer.IsFalling = true;
+                late.ReceiveForTest(birth);
+                if (!late.pendingEnemySpawns.ContainsKey(0) || late.enemyStates.ContainsKey(0))
+                    throw new Exception("Fixture did not reach queued birth, quota=" + quota);
+                ToadieDropScepterPostfix(source);
+                ToadieLoseHatPostfix(source, new object[] { new Vector2(-3, 12) });
+                for (int pass = 0; pass < BulletKingToadieWire.ResendCount; pass++)
+                {
+                    if (pass > 0) foreach (var sender in host.scheduled) sender.MoveNext();
+                    if (host.sent.Count != 2) throw new Exception("Expected one real resend of each action");
+                    foreach (var packet in host.sent) late.ReceiveForTest(packet);
+                    host.sent.Clear();
+                    late.DrainForTest();
+                }
+                // The king can die in the same room before materialization. A second, already-live
+                // ShouldCry toadie proves the cry path runs but cannot cover the queued one (or a hat).
+                var control = late.AddToadie(9);
+                control.ShouldCry = true;
+                var king = new AIActor();
+                var room = GameManager.Instance.PrimaryPlayer.CurrentRoom;
+                king.ParentRoom = control.gameObject.actor.ParentRoom = room;
+                late.PrepareBulletKingNativeDeathShow(king, new BulletKingDeathController(), null);
+                if (control.calls != "D" || late.enemyStates.ContainsKey(0)) throw new Exception("Cry control or deferral failed");
+                GameManager.Instance.PrimaryPlayer.IsFalling = false;
+                late.workGovernor.EndFrame(1, 1);
+                late.workGovernor.BeginFrame(2);
+                late.DrainForTest();
+                var replica = late.enemyStates[0].actor.gameObject.toadie;
+                if (late.pendingEnemySpawns.ContainsKey(0) || replica.enabled) throw new Exception("Body not materialized/disabled by spawn handler");
+                if (replica.calls != "DH" || !replica.hatDirection.HasValue || replica.hatDirection.Value.x != -.243f || replica.hatDirection.Value.y != .970f)
+                    failures.Add("queued-toadie gate=" + (quota ? "quota" : "falling") + " calls='" + replica.calls + "' hat=" + (replica.hatDirection.HasValue ? "present" : "null"));
             }
             Instance = null;
 

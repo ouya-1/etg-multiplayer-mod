@@ -10,11 +10,15 @@ $project = Split-Path -Parent $PSScriptRoot
 New-Item -ItemType Directory -Path $OutputDirectory | Out-Null
 $source = Join-Path $project 'src'
 $fullFiles = @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerBossChildrenWire.cs',
-    'EtgMultiplayerEnemySubPartsWire.cs', 'EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerBulletKingWire.cs', 'EtgMultiplayerRetiring.cs')
+    'EtgMultiplayerEnemySubPartsWire.cs', 'EtgMultiplayerProjectileWire.cs', 'EtgMultiplayerBulletKingWire.cs', 'EtgMultiplayerRetiring.cs',
+    'EtgMultiplayerWorkScheduler.cs')
 $members = @{
     'EtgMultiplayerDeathFx.cs' = @('EnemyDeathPlayback', 'activeEnemyDeaths', 'deathFxCorpses', 'ClearDeathFx')
     'EtgMultiplayerBossDeath.cs' = @('BossShowDeadlineSeconds', 'WatchBossDeathShow', 'RetireBossBody')
     'EtgMultiplayerProjectiles.cs' = @('TryFindEnemyActor')
+    'EtgMultiplayerWorld.cs' = @('BuildEnemyDefinition', 'TryReadEnemyDefinitionSampleSequence', 'pendingEnemySpawnAt')
+    'EtgMultiplayerMod.cs' = @('Magic', 'MsgEnemySpawn', 'pendingEnemySpawns', 'scratchPendingEnemySpawnIds',
+        'HandleEnemySpawn', 'CanCreateEnemyDummies', 'IsEnemySampleNewer', 'EnemyGuidFromSpawnPacket')
 }
 if ($Revision) {
     $source = $OutputDirectory
@@ -26,10 +30,24 @@ if ($Revision) {
 }
 $slice = Join-Path $OutputDirectory 'ProductMembers.cs'
 & (Join-Path $project 'tools/extract_product_members.ps1') -Source $source -Out $slice -Usings System.Collections -Members $members
+$mod = [IO.File]::ReadAllText((Join-Path $source 'EtgMultiplayerMod.cs'))
+# Keep the two real dispatch arms and the client tick's drain loop; omit unrelated opcodes and frame work.
+$dispatch = foreach ($type in 'MsgEnemySpawn', 'BulletKingToadieWire.Message') {
+    $arm = [regex]::Match($mod, 'else (if \(type == ' + [regex]::Escape($type) + '\)\s*\{\s*if \(IsClient\) [^;]+;\s*\})')
+    if (!$arm.Success) { throw "Missing client dispatch: $type" }
+    $arm.Groups[1].Value
+}
+$drain = [regex]::Match($mod, '(?ms)^                if \(CanCreateEnemyDummies\(\)\)\s*\{\s*scratchPendingEnemySpawnIds\.Clear\(\);.*?^                \}')
+if (!$drain.Success) { throw 'Missing pending enemy drain' }
+$routes = Join-Path $OutputDirectory 'SpawnRoutes.cs'
+[IO.File]::WriteAllText($routes, "using System.Collections.Generic; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
+    void ReceiveForTest(byte[] data) { byte type = data[4]; $($dispatch -join ' else ') }
+    void DrainForTest() { $($drain.Value) }
+} }")
 $fullPaths = $fullFiles | ForEach-Object { Join-Path $source $_ }
 $out = Join-Path $OutputDirectory 'BulletKingPresentationTests.exe'
 & 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' -nologo -codepage:65001 -langversion:5 "-out:$out" `
-    @fullPaths $slice $PresentationSource `
+    @fullPaths $slice $routes $PresentationSource `
     (Join-Path $PSScriptRoot 'BulletKingEventReplayTests.cs') `
     (Join-Path $PSScriptRoot 'BulletKingPresentationTests.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Bullet king presentation offline test compilation failed.' }
