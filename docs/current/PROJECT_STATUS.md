@@ -17,7 +17,7 @@
 
 - **[v0.348.0测试发行](RELEASE-v0.348.0.md)**：#1516，Release16/tag`d1aa85f8`，compat348/wire255（前版336）；敌人权威、表现、传输、鼠锁。564源0错50警，Build452/Verify443过，桥沿ABI4。未实机，安装271。[证据](evidence-release348-20261124/verification.md)。
 
-- [动画同步](animation-sync-audit-20261124.md)：六票合`cab8fb37`；夹具 #1717 两版217/0、#1725 339/0、#1737 Blockner 148/0；未实机。
+- [动画同步](animation-sync-audit-20261124.md)：六票合`cab8fb37`；#1717两版217/0；毒火#1725 339/0；Blockner#1737 148/0。未实机。
 
 - **静态复审（2026-11-24）**：1303 wiki/1543挂点；#1446–1453/#1408合PR1448–1456。离线过、未实机。[记录](wiki-map-audit-20261124.md)
 
