@@ -121,7 +121,18 @@ foreach ($needle in @(
     'MineCartController',
     'AcceptNpcGunslingTarget',
     'AcceptSleepingNpcGunslingTargetPostfix',
-    'NPC_GunslingKing'
+    'NPC_GunslingKing',
+    'BOSSKILLED_LICH',
+    'BOSSKILLED_BLOCKNER',
+    'FLAG_ROLLED_BARREL_INTO_FIREPLACE',
+    'KickableFireplaceFlagPrefix',
+    'KickableFireplaceFlagPostfix',
+    'ClientFireplaceExtinguishRequestPrefix',
+    'ApplyEnvironmentTrapRequest',
+    'ApplyFireplaceExtinguishTrapPrefix',
+    'FireplaceExtinguishTrapAction',
+    'HandleBelloFiring',
+    'WakeBelloBeforeFiringPrefix'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"

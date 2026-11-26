@@ -261,6 +261,32 @@ public static class MasteryHiddenFloorRulesTests
             && !MasteryHiddenFloorRules.ShouldRetrySleepingGunslingTarget(true, false, true)
             && !MasteryHiddenFloorRules.ShouldRetrySleepingGunslingTarget(true, true, false));
 
+        // 19. Barrel-fireplace flag, Client 1F fireplace extinguish request, and sleeping Bello wake rules
+        Check("barrel_fireplace_flag_publish_gate",
+            MasteryHiddenFloorRules.ShouldPublishBarrelFireplaceFlag(true, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldPublishBarrelFireplaceFlag(false, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldPublishBarrelFireplaceFlag(true, false, false, true)
+            && !MasteryHiddenFloorRules.ShouldPublishBarrelFireplaceFlag(true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldPublishBarrelFireplaceFlag(true, true, false, false));
+        Check("client_fireplace_extinguish_request_gate",
+            MasteryHiddenFloorRules.ShouldSendClientFireplaceExtinguishRequest(true, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldSendClientFireplaceExtinguishRequest(false, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldSendClientFireplaceExtinguishRequest(true, false, false, true)
+            && !MasteryHiddenFloorRules.ShouldSendClientFireplaceExtinguishRequest(true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldSendClientFireplaceExtinguishRequest(true, true, false, false));
+        Check("fireplace_extinguish_trap_request_gate",
+            MasteryHiddenFloorRules.IsFireplaceExtinguishTrapRequest(true, true, 0xFE, 0xFE)
+            && !MasteryHiddenFloorRules.IsFireplaceExtinguishTrapRequest(false, true, 0xFE, 0xFE)
+            && !MasteryHiddenFloorRules.IsFireplaceExtinguishTrapRequest(true, false, 0xFE, 0xFE)
+            && !MasteryHiddenFloorRules.IsFireplaceExtinguishTrapRequest(true, true, 1, 0xFE));
+        Check("bello_remote_firing_wake_gate",
+            MasteryHiddenFloorRules.ShouldWakeBelloForRemoteFiring(true, true, true, 42, false)
+            && !MasteryHiddenFloorRules.ShouldWakeBelloForRemoteFiring(false, true, true, 42, false)
+            && !MasteryHiddenFloorRules.ShouldWakeBelloForRemoteFiring(true, false, true, 42, false)
+            && !MasteryHiddenFloorRules.ShouldWakeBelloForRemoteFiring(true, true, false, 42, false)
+            && !MasteryHiddenFloorRules.ShouldWakeBelloForRemoteFiring(true, true, true, 0, false)
+            && !MasteryHiddenFloorRules.ShouldWakeBelloForRemoteFiring(true, true, true, 42, true));
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }
