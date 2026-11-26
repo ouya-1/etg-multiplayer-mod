@@ -192,7 +192,9 @@ private void RetireInstantSlowRequest(InstantSlowFrame frame) {
     $wire = Generated 'EtgMultiplayerInstantSlowWire.cs' $wireText
     $slow = Generated 'EtgMultiplayerInstantSlow.cs' $slowText
     $root = Syntax (Product 'EtgMultiplayerProtocol.cs')
-    $types = foreach ($name in @('WireProtocol', 'WireSessionKey', 'WireEnvelope', 'EnvelopeCodec')) {
+    $protocolTypes = @('WireProtocol', 'WireSessionKey', 'WireEnvelope', 'EnvelopeCodec')
+    if ((Product 'EtgMultiplayerWorld.cs').Contains('ShotRecordLayout.')) { $protocolTypes += 'ShotRecordLayout' }
+    $types = foreach ($name in $protocolTypes) {
         $nodes = @($root.DescendantNodes() | Where-Object {
             $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name
         })

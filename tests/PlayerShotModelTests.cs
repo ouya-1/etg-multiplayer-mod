@@ -404,9 +404,18 @@ namespace EtgMultiplayer
         private void Step(float dt = 0.051f)
         { Time.unscaledTime += dt; TickPlayerShots(dt); }
         private static byte[] Inner(byte[] wrapped)
-        { byte[] inner = new byte[wrapped.Length - WorldEnvelopeSize]; Array.Copy(wrapped, WorldEnvelopeSize, inner, 0, inner.Length); return inner; }
+        {
+#if SHOT_LAYOUT_380
+            if ((wrapped[WorldEnvelopeSize + 6] & 0x80) != 0 && wrapped[WorldEnvelopeSize + 4] == MsgPlayerShots)
+            {
+                Require(ShotRecordLayout.IsComplete(wrapped, MsgPlayerShots), "Invalid short shot datagram");
+                return ShotRecordLayout.Expand(wrapped, MsgPlayerShots);
+            }
+#endif
+            byte[] inner = new byte[wrapped.Length - WorldEnvelopeSize]; Array.Copy(wrapped, WorldEnvelopeSize, inner, 0, inner.Length); return inner;
+        }
         private static int Frames(List<Transmission> values)
-        { int total = 0; foreach (Transmission value in values) if (value.data[WorldEnvelopeSize + 4] == MsgPlayerShots) total += value.data[WorldEnvelopeSize + 6]; return total; }
+        { int total = 0; foreach (Transmission value in values) if (value.data[WorldEnvelopeSize + 4] == MsgPlayerShots) total += Inner(value.data)[6]; return total; }
         private static HashSet<uint> Ids(List<Transmission> values, byte type)
         {
             HashSet<uint> ids = new HashSet<uint>();

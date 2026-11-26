@@ -713,7 +713,7 @@ namespace EtgMultiplayer
         // #1556: compatibility 358 adds AlarmMushroom, BabyDragunJailController, SimpleSecretRoomTrigger sync plus WarpPointHandler/PortalGun/SlideSurface guards; wire255 unchanged.
         // #1564: compatibility 359 adds deterministic InvisibleBridgeMaker seeding/regen sync, TrapEnemyConfigurator remote-room authority and GungeonEggItem sync; wire255 unchanged.
         // #1570: compatibility 360 converts dropped meta currency (Hegemony Credits) to per-player personal pickups without global removal and blocks ghost/remote-attract interference; wire255 unchanged.
-        public const int CompatibilityRevision = 379;
+        public const int CompatibilityRevision = 380; // packet-local 0x30/0x77 record columns; wire byte remains 255.
         public const int EnvelopeSize = 36;
         public const int DatagramBudget = 1200;
         public const int MaxInnerPayload = DatagramBudget - EnvelopeSize;
@@ -1050,6 +1050,66 @@ namespace EtgMultiplayer
         public int InnerOffset;
         public int InnerLength;
     }
+    // Packet-local short records are recognized only inside a valid world envelope. Raw/bare
+    // payloads, the zero-count birth seal, different opcodes and the original shape gates stay raw.
+    internal static class ShotRecordLayout
+    {
+        private const int Inner = WireProtocol.EnvelopeSize;
+        internal static bool IsPacked(byte[] packet, byte type)
+        {
+            return (type == 0x30 || type == 0x77) && packet.Length > Inner + 6
+                && (packet[Inner + 6] & 0x80) != 0;
+        }
+
+        // Validate on the existing datagram-completeness gate before peer decoded statistics.
+        internal static bool IsComplete(byte[] packet, byte type)
+        {
+            bool player = type == 0x77;
+            int head = player ? 24 : 16;
+            int maskAt = Inner + head + 52;
+            if (packet.Length < maskAt + 2 || BitConverter.ToUInt32(packet, Inner) != WireProtocol.Magic) return false;
+            int count = packet[Inner + 6] & 0x7f;
+            if (count < 2 || count > (player ? 20 : 22)) return false;
+            if (player)
+            {
+                if (packet[Inner + 5] > 3 || packet[Inner + 7] != WireProtocol.Revision
+                    || BitConverter.ToUInt32(packet, Inner + 8) == 0 || BitConverter.ToInt32(packet, Inner + 12) < 0
+                    || BitConverter.ToUInt32(packet, Inner + 16) == 0) return false;
+            }
+            else if (packet[Inner + 5] != WireProtocol.Revision || packet[Inner + 7] != 0) return false;
+            int mask = BitConverter.ToUInt16(packet, maskAt), stride = 0;
+            if (mask >= 0x1fff) return false; // reserved bits, or larger than raw
+            for (; mask != 0; mask &= mask - 1) stride += 4;
+            return packet.Length == maskAt + 2 + (count - 1) * stride;
+        }
+
+        // Called after the completeness gate; the stride is exact by construction there.
+        internal static byte[] Expand(byte[] packet, byte type)
+        {
+            int head = type == 0x77 ? 24 : 16, count = packet[Inner + 6] & 0x7f;
+            int prefix = head + 52;
+            int stride = (packet.Length - (Inner + prefix + 2)) / (count - 1);
+            byte[] full = new byte[head + count * 52];
+            Buffer.BlockCopy(packet, Inner, full, 0, prefix);
+            full[6] = (byte)count;
+            int mask = BitConverter.ToUInt16(packet, Inner + prefix);
+            int source = Inner + prefix + 2;
+            // Reconstruct each run from the absolute first row or this row's packed fields.
+            for (int column = 0; column < 13; )
+            {
+                int start = column++;
+                bool varying = (mask & (1 << start)) != 0;
+                while (column < 13 && ((mask & (1 << column)) != 0) == varying) column++;
+                int bytes = (column - start) * 4;
+                for (int row = 0; row < count - 1; row++)
+                    Buffer.BlockCopy(packet, varying ? source + row * stride : Inner + head + start * 4,
+                        full, prefix + row * 52 + start * 4, bytes);
+                if (varying) source += bytes;
+            }
+            return full;
+        }
+    }
+
     public static class EnvelopeCodec
     {        // Layout is validated strictly: a v17 datagram (12-byte header) must be
         // rejected outright instead of being half-decoded under the new

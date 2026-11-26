@@ -42,7 +42,7 @@ try {
         'HandleProjectileSnapshot', 'IsProjectileSampleNewer', 'ApplyProjectileVisual', 'IsTrapOwner',
         'DestroyRemoteProjectile', 'RememberLateCreateProjectile', 'PruneLateCreateProjectiles',
         'lateCreateProjectileIds', 'lateCreateProjectileOrder', 'LateCreateProjectileCapacity', 'LateCreateProjectileSeconds', 'projectileUnknownRemovals',
-        'BroadcastProjectileChunk', 'WriteProjectileRecord', 'TickRemoteProjectiles',
+        'BroadcastProjectileChunk', 'PerfArmsProjectileChunkScratch', 'perfArmsProjectileChunks', 'WriteProjectileRecord', 'TickRemoteProjectiles',
         # #246 TickProjectileSync 直接调用：复制表现钟与其开关/状态（同一 Projectiles.cs 真实成员）。
         'AdvanceReplicaPresentationClock', 'legacyReplicaClock', 'replicaClockLogged', 'replicaPresentationTime',
         # TickRemoteProjectiles 真实路径的诊断/限速/visual-only 成员（Projectiles.cs 真实定义，不复制逻辑）。

@@ -668,6 +668,9 @@ namespace EtgMultiplayer
         private void FlushPlayerShotProduction(List<PlayerShotProductionEntry> window)
         {
             int budget = PlayerShotSendBudget;
+            // Each recipient still gets its own header/sequence, admission and send outcome.
+            // Reuse only the encoded body of an identical fan-out batch in this flush.
+            byte[] previousFull = null, previousBody = null;
             for (int pass = 0; pass < PlayerShotSendBudget && budget > 0; pass++)
             {
                 PlayerShotProductionEntry first = null;
@@ -709,6 +712,24 @@ namespace EtgMultiplayer
                 long encodeStart = PlayerShotModel.Diag ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
                 byte[] inner = BuildPlayerShotProductionBatch(batch, ending);
                 if (inner == null || !PlayerShotProductionEntryCurrent(first)) return;
+                if (!ending && batch.Count >= ProjectileWire.MinPackRecords)
+                {
+                    bool same = previousFull != null && previousFull.Length == inner.Length;
+                    for (int at = PlayerShotHeaderSize; same && at < inner.Length; at += 4)
+                        same = BitConverter.ToInt32(previousFull, at) == BitConverter.ToInt32(inner, at);
+                    if (!same)
+                    {
+                        previousFull = inner;
+                        previousBody = ProjectileWire.PackRecords(inner, PlayerShotHeaderSize);
+                    }
+                    else if (!ReferenceEquals(previousBody, previousFull))
+                    {
+                        // The header belongs to this send; even matching records retain the local sequence.
+                        Buffer.BlockCopy(inner, 0, previousBody, 0, PlayerShotHeaderSize);
+                        previousBody[6] |= 0x80;
+                    }
+                    if (!ReferenceEquals(previousBody, previousFull)) inner = previousBody;
+                }
                 byte[] packet = EnvelopeCodec.Write(inner, WireProtocol.ScopeFloor, (ushort)first.owner.floor,
                     first.owner.epoch, first.owner.session, first.owner.binding);
                 if (encodeStart != 0L) playerShotModelEncodeTicks += System.Diagnostics.Stopwatch.GetTimestamp() - encodeStart;

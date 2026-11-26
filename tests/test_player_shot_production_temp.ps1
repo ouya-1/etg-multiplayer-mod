@@ -243,6 +243,9 @@ try {
             $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5', '/optimize-',
                 "/out:$executable", "/reference:$(Join-Path $Out '0Harmony.dll')",
                 "/reference:$(Join-Path $framework 'System.dll')", "/reference:$(Join-Path $framework 'System.Core.dll')")
+            if ([IO.File]::ReadAllText((Join-Path $Out "$control-EtgMultiplayerProtocol.cs")) -match '\bclass\s+ShotRecordLayout\b') {
+                $arguments += '/define:SHOT_LAYOUT_380'
+            }
             $arguments += @(foreach ($file in $names) { Join-Path $Out "$control-$file" })
             $arguments += @(foreach ($file in $fixtures[$suite]) { Join-Path $Out $file })
             if ($Recovery) {

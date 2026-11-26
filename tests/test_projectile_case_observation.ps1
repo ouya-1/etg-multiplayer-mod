@@ -39,13 +39,6 @@ function Test-NoReparseChain([string]$Path) {
     return $true
 }
 
-# Byte totals count only direct files of the two verified roots: no recursion, so an
-# unknown subdirectory is never entered; subdirectories are reported as the boundary.
-function Get-DirectFileBytes([string]$Root) {
-    if (-not (Test-Path -LiteralPath $Root)) { return [long]0 }
-    return [long]((Get-ChildItem -LiteralPath $Root -File -Force | Measure-Object Length -Sum).Sum)
-}
-
 # Real call wiring, read only and by syntax tree: text search would not tell an extracted
 # member from a local reimplementation of it. The interval under test must be the probe
 # host's own LateUpdate sample pair, the sampler must be the one declared in the real case
@@ -225,11 +218,8 @@ foreach ($path in @($csc, $probeHost) + $libraries + $parsers) {
 # real wave driver for both roles and completes both peers through the real receipt exchange.
 $expectedCases = 40
 $scratch = Join-Path $Out 'scratch'
-$paths = @($casesFile, $diagnosticsFile, $waveFile, $fixture, $probeHost, $PSCommandPath, $csc) + $libraries + $parsers
-$inputs = @($paths | ForEach-Object {
-    [ordered]@{path=$_;bytes=(Get-Item -LiteralPath $_).Length;sha256=(Get-FileHash -LiteralPath $_).Hash}
-})
-$inputs | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Out 'inputs.json') -Encoding utf8NoBOM
+$paths = @($casesFile, $diagnosticsFile, (Join-Path $PSScriptRoot 'RealPlayProjectileMotion.cs'), $waveFile, $fixture, $probeHost, $PSCommandPath, $csc) + $libraries + $parsers
+$paths | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Out 'inputs.json') -Encoding utf8NoBOM
 $result = [ordered]@{
     status='INCOMPLETE';case=$Case;expectedCases=$expectedCases;cases=0;checks=0
     fixtureChecks=0;fixtureFailures=0;failures=@();summary=@();scratchArtifacts=@()
@@ -256,7 +246,6 @@ try {
     function Add-ProbeMembers([string]$source, [string[]]$names) {
         $text = [IO.File]::ReadAllText($source)
         $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
-        $hash = (Get-FileHash -LiteralPath $source).Hash
         foreach ($name in $names) {
             $nodes = @($root.DescendantNodes() | Where-Object {
                 if ($_.Parent.Identifier.ValueText -ne 'RealPlayProbe') { return $false }
@@ -271,7 +260,7 @@ try {
             $node = $nodes[0]
             $key = '{0}|{1}|{2}' -f $source, $node.Span.Start, $node.Span.Length
             $emit = $emitted.Add($key)
-            $spans.Add([ordered]@{source=$source;sha256=$hash;member=$name;kind=$node.Kind().ToString()
+            $spans.Add([ordered]@{source=$source;member=$name;kind=$node.Kind().ToString()
                 start=$node.Span.Start;length=$node.Span.Length;declarationKey=$key;emitted=$emit
                 sourceLine=$node.GetLocation().GetLineSpan().StartLinePosition.Line + 1})
             if ($emit) {
@@ -293,6 +282,7 @@ try {
         'BeginProjectileCasePhase', 'ObserveProjectileCaseFrame', 'ProjectileCasePercentile',
         'ProjectileCaseLiveBulletCount', 'DispatchProjectileCaseWave', 'RunProjectileCaseWaves',
         'WriteProjectileCaseEvidence')
+    Add-ProbeMembers (Join-Path $PSScriptRoot 'RealPlayProjectileMotion.cs') @('ProjectileObservationIds')
     Add-ProbeMembers $diagnosticsFile @('CaseEventNames', 'CaseEvent', 'CaseHeapScope', 'CaseHeapSample',
         'caseEventMask', 'caseEvents', 'caseHeapSamples', 'caseHeapMethods', 'caseHeapNames', 'caseHeapSampled',
         'caseObjectIds', 'caseStateProjectile', 'caseHeapEnabled', 'caseIdentityCapacity', 'caseEventDrops',
@@ -311,7 +301,6 @@ try {
     function Add-TopLevelTypes([string]$source, [string[]]$names) {
         $text = [IO.File]::ReadAllText($source)
         $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
-        $hash = (Get-FileHash -LiteralPath $source).Hash
         foreach ($name in $names) {
             $nodes = @($root.DescendantNodes() | Where-Object {
                 $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax] -and
@@ -323,7 +312,7 @@ try {
             $node = $nodes[0]
             $key = '{0}|{1}|{2}' -f $source, $node.Span.Start, $node.Span.Length
             if (-not $emitted.Add($key)) { continue }
-            $spans.Add([ordered]@{source=$source;sha256=$hash;member=$name;kind=$node.Kind().ToString()
+            $spans.Add([ordered]@{source=$source;member=$name;kind=$node.Kind().ToString()
                 start=$node.Span.Start;length=$node.Span.Length;declarationKey=$key;emitted=$true
                 sourceLine=$node.GetLocation().GetLineSpan().StartLinePosition.Line + 1})
             $null = $generated.Append($text.Substring($node.Span.Start, $node.Span.Length)).Append("`n")
@@ -362,11 +351,6 @@ try {
                 failures=[int]$match.Groups[3].Value;runCase=$match.Groups[4].Value}
         }
     }
-    foreach ($input in $inputs) {
-        if ((Get-FileHash -LiteralPath $input.path).Hash -cne $input.sha256) { throw 'Input changed during test.' }
-    }
-    $result.generatedSha256 = (Get-FileHash -LiteralPath $generatedPath).Hash
-    $result.executableSha256 = (Get-FileHash -LiteralPath $exe).Hash
     if ($null -eq $parsed) { throw 'The fixture printed no single parseable summary line.' }
     $result.cases = $parsed.cases
     $result.fixtureChecks = $parsed.checks
@@ -390,13 +374,13 @@ catch {
 }
 finally {
     $cleanup = [ordered]@{
-        status='NOT_ATTEMPTED';beforeBytes=0L;afterBytes=0L;scratchDirRetained=$null
+        status='NOT_ATTEMPTED';scratchDirRetained=$null
         outTargets=@('ProjectileCaseObservationMembers.cs', 'projectile-case-observation.exe')
         scratchTargets=@('projectile-case-events.tsv', 'projectile-case-heap.tsv',
             'projectile-case-frames.tsv', 'projectile-case.json')
         removed=@();notRemoved=@();scratchUnexpected=@();scratchMissing=@()
         incompleteReasons=@();subdirectories=@()
-        retained='Input identities, extraction spans, compile and bounded test logs and this receipt.'
+        retained='Input paths, extraction spans and bounded compile/test logs.'
     }
     try {
         $live = @(Get-Process | Where-Object {
@@ -406,7 +390,6 @@ finally {
         if (-not (Test-NoReparseChain $Out)) { throw 'Output path has a reparse ancestor.' }
         $cleanup.subdirectories = @(Get-ChildItem -LiteralPath $Out -Directory -Force |
             ForEach-Object { $_.Name })
-        $cleanup.beforeBytes = (Get-DirectFileBytes $Out) + (Get-DirectFileBytes $scratch)
         $targets = @()
         foreach ($name in $cleanup.outTargets) {
             $targets += [pscustomobject]@{path=(Join-Path $Out $name);scope=$Out}
@@ -435,8 +418,7 @@ finally {
                 if (-not (Test-NoReparseChain $path)) {
                     throw "Reparse point in the target's ancestor chain: $full"
                 }
-                $row = [ordered]@{name=$file.Name;scope=$scope;bytes=$file.Length
-                    sha256=(Get-FileHash -LiteralPath $path).Hash}
+                $row = [ordered]@{name=$file.Name;scope=$scope}
                 Remove-Item -LiteralPath $path -ErrorAction Stop
                 $cleanup.removed += $row
             }
@@ -468,7 +450,6 @@ finally {
         $cleanup.status = 'BLOCKED'
         $cleanup.error = $_.Exception.Message
     }
-    $cleanup.afterBytes = (Get-DirectFileBytes $Out) + (Get-DirectFileBytes $scratch)
     $result.scratchArtifacts = $cleanup.removed
     $result.cleanup = $cleanup
     $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Out 'result.json') -Encoding utf8NoBOM

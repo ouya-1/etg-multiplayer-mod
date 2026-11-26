@@ -179,8 +179,6 @@ namespace EtgMultiplayer
         private void TickRemoteProjectilePresentation(Projectile projectile, float delta) { }
         // Exercise the normal packet writer, not the optional performance experiment.
         private static class PerfArms { public static bool Candidate(string name) { return false; } }
-        private byte[] PerfArmsProjectileChunkScratch(int count)
-        { throw new InvalidOperationException("Performance experiment is outside this fixture."); }
         // #246：提取的 HandleProjectileSnapshot 调 Lease 文件的 trace 记录；本测不编译 Lease，最小 stub。
         private void SourceClockTraceRecord(byte channel, int slot, uint id, uint sourceMillis, float receivedAt,
             float displayTime, byte mode, byte flags) { }

@@ -247,6 +247,21 @@ public sealed partial class RealPlayProbe
         catch (Exception error) { probe.MotionFailure(error); }
     }
 
+    // Both hooks observe bare inner packets: the writer may use packet-local columns;
+    // after ingress the gameplay handler always receives full 52-byte records.
+    private static bool ProjectileObservationIds(byte[] packet, out int count, out int next, out int step)
+    {
+        count = packet[6] & 127; next = 68; step = 52;
+        if ((packet[6] & 128) == 0) return count <= 22 && packet.Length == 16 + count * 52;
+        if (count < 2 || count > 22 || packet.Length < 70) return false;
+        int mask = BitConverter.ToUInt16(packet,68), stride = 0;
+        if (mask >= 0x1fff) return false;
+        bool varyingId = (mask & 1) != 0;
+        for (;mask != 0; mask &= mask-1) stride += 4;
+        next = varyingId ? 70 : 16; step = varyingId ? stride : 0;
+        return packet.Length == 70 + (count - 1) * stride;
+    }
+
     public static void ProjectileMotionWorldPacket(byte[] packet)
     {
         RealPlayProbe probe = instance;
@@ -257,10 +272,11 @@ public sealed partial class RealPlayProbe
         {
             IDictionary states = (IDictionary)probe.MotionField(EtgMultiplayerPlugin.Instance, "hostProjectiles");
             uint sequence = BitConverter.ToUInt32(packet, 8);
-            int size = (int)AccessTools.Field(typeof(EtgMultiplayerPlugin), "ProjectileRecordSize").GetRawConstantValue();
-            for (int i = 0; i < packet[6] && i < MotionMaximumStates; i++)
+            int count, next, step;
+            if (!ProjectileObservationIds(packet,out count,out next,out step)) throw new FormatException("invalid 0x30 record layout");
+            for (int i = 0; i < count && i < MotionMaximumStates; i++)
             {
-                uint id = BitConverter.ToUInt32(packet, 16 + i * size);
+                uint id = BitConverter.ToUInt32(packet,i == 0 ? 16 : next + (i - 1) * step);
                 if (states.Contains(id))
                     probe.RecordProjectileMotion(MotionWorldPacketPhase, MotionWorldChannel, states[id], null, sequence);
             }
