@@ -76,7 +76,7 @@ namespace EtgMultiplayer
 
         private void SampleTalkingGunHand(PlayerController owner, int hand)
         {
-            Gun gun = hand == 0 ? owner.CurrentGun : owner.CurrentSecondaryGun;
+            Gun gun = owner == null ? null : (hand == 0 ? owner.CurrentGun : owner.CurrentSecondaryGun);
             TalkingGunWire.Frame frame = new TalkingGunWire.Frame { Slot = IsClient ? mySlot : (byte)0,
                 Flags = hand == 0 ? (byte)0 : TalkingGunWire.Secondary, EquipmentRevision = localEquipmentRevision };
             TalkingGunSource source;
@@ -107,9 +107,8 @@ namespace EtgMultiplayer
                 ClearTalkingGun();
                 return;
             }
-            PlayerController owner = GameManager.Instance.PrimaryPlayer;
-            if (owner != null && LocalVitalsReady())
-                for (int hand = 0; hand < 2; hand++) SampleTalkingGunHand(owner, hand);
+            PlayerController owner = LocalVitalsReady() ? GameManager.Instance.PrimaryPlayer : null;
+            for (int hand = 0; hand < 2; hand++) SampleTalkingGunHand(owner, hand);
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 for (int hand = 0; hand < 2; hand++)
