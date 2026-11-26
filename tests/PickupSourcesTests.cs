@@ -436,6 +436,37 @@ namespace EtgMultiplayer
             PickupCheck(pickupTestPlugin.pickupHighlightCandidates.Count == 2,
                 "one template shown at two places stays two candidates");
 
+            // 一次扫描中保留第一次出现的展示；相同 ID 在下一次扫描中可以换位置、换顺序。
+            var candidates = pickupTestPlugin.pickupHighlightCandidates;
+            var first = candidates[0];
+            var second = candidates[1];
+            var later = first;
+            later.distanceSquared = 6f;
+            var input = new[] { second, later, first };
+            candidates.Clear();
+            pickupTestPlugin.DedupePickupHighlightCandidates();
+            PickupCheck(candidates.Count == 0, "empty scan after multiple candidates");
+            candidates.Add(second);
+            pickupTestPlugin.DedupePickupHighlightCandidates();
+            PickupCheck(candidates.Count == 1 && candidates[0].instanceId == second.instanceId, "single scan after multiple candidates");
+            candidates.Clear();
+            candidates.AddRange(input);
+            pickupTestPlugin.DedupePickupHighlightCandidates();
+            PickupCheck(candidates.Count == 2 && candidates[0].instanceId == second.instanceId
+                && candidates[1].distanceSquared == 6f, "new scan keeps the first observation for each source in current input order");
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            int retained = 0;
+            for (int scan = 0; scan < 1024; scan++)
+            {
+                candidates.Clear();
+                for (int i = 0; i < input.Length; i++) candidates.Add(input[i]);
+                pickupTestPlugin.DedupePickupHighlightCandidates();
+                retained += candidates.Count;
+            }
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Console.WriteLine("dedupe scans=1024 retained=" + retained + " allocated=" + bytes);
+            PickupCheck(retained == 2048 && bytes == 0, "steady scans still deduplicate without allocating");
+
             // 候选记的是**实际展示**那个 sprite，不是内容模板的 sprite（奖励台/商店的核心判据）。
             PickupTestFresh(true);
             RewardPedestal shownPedestal = new RewardPedestal();

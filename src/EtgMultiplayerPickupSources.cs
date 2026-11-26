@@ -201,18 +201,19 @@ namespace EtgMultiplayer
             pickupHighlightCandidates.Add(entry);
         }
 
-        // 同一件被两条来源都看到（例如同一件既进了房间可交互表又在地上）时按 InstanceID 去重：
-        // 描边与面板都只认一件。**只**在这一处做去重，三处来源各自不判重。
+        // 每次只按本轮展示来源的 ID 去重；复用容量，不保留拾取物或房间引用。
+        private readonly HashSet<int> pickupHighlightSeenIds = new HashSet<int>();
+
         private void DedupePickupHighlightCandidates()
         {
             int count = pickupHighlightCandidates.Count;
             if (count < 2) return;
-            HashSet<int> seen = new HashSet<int>();
+            pickupHighlightSeenIds.Clear();
             int write = 0;
             for (int read = 0; read < count; read++)
             {
                 PickupHighlightCandidate candidate = pickupHighlightCandidates[read];
-                if (!seen.Add(candidate.instanceId)) continue;
+                if (!pickupHighlightSeenIds.Add(candidate.instanceId)) continue;
                 pickupHighlightCandidates[write++] = candidate;
             }
             if (write < count) pickupHighlightCandidates.RemoveRange(write, count - write);

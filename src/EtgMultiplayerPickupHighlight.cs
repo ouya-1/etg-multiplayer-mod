@@ -51,7 +51,7 @@ using UnityEngine;
 //   * 拾取瞬间：物件被原生销毁 ⇒ 下一帧（≤1 帧）发现 sprite 假 null 就清状态/收描边，不做淡出动画。
 //   * 货币（`CurrencyPickup`）刻意跳过：自动吸附拾取、一次掉落几十枚，白描边与信息面板都只会添噪
 //     （常量 `PickupHighlightIncludeCurrency = false`，一行可翻）。
-//   * 宝箱/商店货架/基座奖励不是 `DebrisObject`，天然不在候选里（前置研究 §6.1 的默认建议）。
+//   * 宝箱本身不是候选；奖励台与商店货架不走碎片表，而走房间可交互表。
 //   * 描边的 4 张 cardinal 变体（EEVEE/Scaled 型）只改得到第一张；掉落物用的是 NORMAL 型
 //     （`BraveOutlineSprite` 子物体，`decompiled/SpriteOutlineManager.cs:141-172`）。
 //   * 切换键只在玩家可控时生效（`CurrentInputState` 是 AllInput/FoyerInputOnly 且输入未被接管，
