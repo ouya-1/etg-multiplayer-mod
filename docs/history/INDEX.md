@@ -11,7 +11,7 @@
 - [删除前不可变提交](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/f57ff66de9e827a2a2ef5c0863ce9c5c8d4667fd)。
 - [必要旧审核输入](../../tests/fixtures/legacy-goal-20261008/README.md)。
 - [数周已有能力与当前缺口](../current/PROJECT_STATUS.md)。
-- [全项目审查前十五轮台账（94f00329）](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/94f003294585d98367e195edbc15f2ad8283b766/docs/current/project-review-20261125.md)与[原验证记录](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/94f003294585d98367e195edbc15f2ad8283b766/docs/current/evidence-project-review-20261125/verification.md)；当前摘要继续维护原路径，历史失败/验收/清理阻断不改写。
+- [全项目审查前十六轮台账（175326b6）](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/175326b6d40d255ad5cea6e037b2db7a182a98ab/docs/current/project-review-20261125.md)与[原验证记录](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/175326b6d40d255ad5cea6e037b2db7a182a98ab/docs/current/evidence-project-review-20261125/verification.md)；当前摘要继续维护原路径，历史失败/验收/清理阻断不改写。
 - [V47 历史检查点](../../local/sync-implementation-20261009-084000/checkpoint-v47.md)，不是当前项目起点。
 
 只读查看旧文可用 `git show <archiveCommit>:<原路径>`，不检出覆盖当前工作区。
