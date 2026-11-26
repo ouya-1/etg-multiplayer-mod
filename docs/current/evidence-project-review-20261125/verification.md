@@ -1,49 +1,49 @@
 # 联机项目审查验证
 
-2026-11-26，第十五轮。基线`d031d299`，实际[PR1687](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1687)已合`ae3a2636`，最终产品/夹具修正`f54033bc`，compat372/plugin0.372.0、wire255。本轮限定离线交付完成，全项目审查未完成。
+2026-11-26，第十六轮，基线`94f00329`；#47最终产品`b265c38e`、整合夹具`23abdf19`，compat373/plugin0.373.0、wire255。限定离线验证完成，整体Goal未完成。PowerShell7/NoProfile，无游戏/Unity/Wwise/Steam运行、部署或发行；未用WINDOW，N/T不适用。
 
-PowerShell7/NoProfile；只编译、CLR和被动资源读取，无游戏/Unity/Wwise/Steam实机、部署或发行，未用WINDOW，N/T不适用。作者Meitner/Socrates、独立静核Halley与执行Archimedes分开。前十四轮完整记录固定在[d031d299原验证](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/d031d299acf442889c15d9956bfb1ef5553f82b6/docs/current/evidence-project-review-20261125/verification.md)，旧失败和拒绝不改写。
+主线实现，Kuhn独立工作树编写夹具，Kant独立静核，Helmholtz独立命令执行。前十五轮固定在[94f00329原记录](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/94f003294585d98367e195edbc15f2ad8283b766/docs/current/evidence-project-review-20261125/verification.md)，旧失败、已接受证据与清理拒绝不改写。
 
 ## 实际结果
 
-| 子范围 | 独立执行 | 边界 |
+| 子范围 | 当前结果 | 边界 |
 |---|---|---|
-| #219 GunLight | 首167/0；BaseIntensity167/21、NoDepth167/16、NoHeartbeat163/1；共享helper补两判据后169/0 | 负控均compile0、指定行为失败。真实Gun charge/end、module charge选择、ObjectHeightController和完整source/codec/consumer、实际helper执行；Unity/Light/最终visual与DescriptorFor输入是模型 |
-| #233 Mask | 旧阶段340/0；当前345/0；NoCapture63/16、NoClear345/23、RestartBox345/37、RestartOnWait345/25 | 真实Harmony挂钩与TalkingGunModifier、TextBox创建/登记/寿命/缩退/清理摘取执行；localization选择内容、变换/时钟/揭字与网络是模型，真实像素/时序未验 |
-| 被动资源 | Archimedes824槽、15灯绑定、338实际point/阈值3/概率.5，六项true | 独立重新读取当前包，不加载Unity；不是原生运行样本 |
-| 最终组合 | 633源/63PNG/18引用、0错48警、compiler0；scratch/DLL清 | 源HEAD f54033bc，主仓现役build AST规则；仅构建资格 |
-| 协议/握手 | opcode238/238，policy235行/235audited/reasons0，SelfTest20项成立；Hello372为30/0 | 11parser、7policy变异、1路由删除与1live分类漂移检查；Hello限域执行，不代Steam连通 |
-| 相邻退休 | Event current41/0、baseline41/20预期失败齐；Reconnect45/0；脚本均0、编译均0 | 只补外围清理桩、未改原断言；新模块本身不由这些stub验证 |
+| 独立后处理夹具 | 最终237/0；PrefabStrength237/5、NoEnd237/5、FrozenCenter237/2、ForgetOnPoseFloor237/6，四负控命中 | 实际三个产品源、真实Harmony挂钩、摘取原Start/LateUpdate/Intro/Fade/Nova/OnDestroy及UV方法在CLR执行；Unity对象/材质/相机/时钟/Pixelator与传输是模型 |
+| 独立资源 | 重新只读三bundle；169 charge[4]与155 objectToSpawn绑定成立 | 实际序列化Prefab参数，不是运行时或像素观测；最终237夹具使用这份新JSON |
+| 独立全量构建 | 636源/63PNG/18引用，0错48警、compiler0、scratch/DLL删除 | 只读游戏程序集作为编译引用，不代运行或像素验收 |
+| Hello compat373 | 独立30/0，compile0/test0，生成物清 | 实际sender构造/host admission前缀和旧入口投影；不代全握手/Steam |
+| 协议路由/策略 | 独立240/240、policy237行/237audited/reasons0，SelfTest20项成立 | 11parser、7policy、1路由删除、1live分类；新终点与状态均实际可达 |
+| 相邻Event | 独立current41/0，baseline41/20预期失败齐 | UTF8环境重跑后成立；首baseline编码读取失败保留 |
+| 相邻Reconnect | 独立45/0，compile0/test0 | 新模块外围清理stub不验证新模块本身 |
 
-阶段GunLight PlanOnly/full为630源、0错48警（full源05c83880），早于Mask整合；已做最终633构建，未重复PlanOnly。相邻退休各执行一次，全部输出经现役OfflineFixture清scratch；不把新模块外围stub当新产品验证。
+作者首226/0及三负控，补peer-floor终点回归后237/0与四负控；独立首226阶段不代最后237结果。原#47八条均未新增勾选，r5接受条款不重跑。
 
-## 反例与修正
+## 本轮失败与修正
 
-- #219真实15绑定均base1，但444原灯3/range3，其余5.28/1.64；只采actual Light，原singleModule充能2→5→8、EndCharge回1，不能照旧失败猜曲线。首稿Intensity变化绕快照节流会随渲染帧率发包，已回既有间隔；启停与身份立即。
-- 原ToggleRenderers只切枪renderer等，不切Light、不触对白OnDisable。两模块首稿乘remote renderer门已移除；hidden gun下真实灯/框仍在。源失owner/Vitals时发空对白补真实终点。
-- #233原Lifespan先等揭字后等4秒；remote无限本地寿命由source登记/存在驱动终点，不自定4秒、不反复重建。同root/Instance等descriptor曾清框重播，Halley发现后修，主线345/0；静核复查接受。真实`.06s`尾部可能跨采样缺帧，时序仍未验。
-- Mask原checker把源码默认10当prefab，实际3导致首次失败；修实际期待后六项true。作者用首JSON内正确实际字段，定稿改ResourceEvidence必传；独立用重新生成JSON，未改旧失败。
-- 作者GunLight168→167仅删`oldPrimary!=null`前提断言；产品判据保。主线新增helper正常等待两判据后169。Mask298→340扩生命周期，再340→345补等待修复；数量非完成率。
-- 首RestartOnWait345/12未命中等待标签：Unity销毁对象等号使null与销毁point相等。改point存活+ReferenceEquals后345/25有效，首结果保为失败负控；没把异常或编译失败当命中。
+- Kant静核发现peer pose的floor迟到会删除已收终点，之后旧状态可重建pass。已改为只清画面、保序号/终点到当前楼层或身份真正清理；补专用回归/负控，复核接受。修后独立全量636源构建通过；之前构建仅阶段结果。
+- 首opcode已240/240可达，但policy缺0x2E的审计差异登记，退出1；已在候选checker补正确State登记，未放宽规则。
+- 第二次checker从隔离工作树启动找不到非tracked Roslyn依赖，未执行。改用现役`-ParserDirectory`指向主仓现存依赖；不复制DLL、不把缺依赖算产品失败。
+- 相邻Event首current41/0，baseline因子进程Console编码误解Git中文注释而编译失败。仅明确子进程UTF8环境后重跑；原baseline源码及断言未改，当前41/0/旧41/20成立。首失败仍留。
+- 主线首次资源探索尝试解引用charge[0]空引用，失败未产快照；后按真实charge表空项读取，非空项为charge[4]。不是产品失败，也不将空项补成假Projectile。
 
-## 输出与来源
+## 证据输出
 
-以下根在`C:/Users/admin/AppData/Local/Temp/`。只保result/日志，不提交游戏资源、反编译文本、生成C#/EXE/DLL。
+以下位于`C:/Users/admin/AppData/Local/Temp/`，只保轻量结果/日志。所有scratch由现役runner清理，不重试旧拒绝。
 
-- 独立资源`etgm-r15-resource-independent-e81af64c66be4867a0ed044736a74236/result.json`与runner.log。主线`etgm-review15-20261126/gun-resources.json`保猜10失败，`gun-resources-actual.json`和`gun-resources-database.json`记录纠正/824槽覆盖；两个mask-text-budget结果仅长度，11语种198条经唯一%INSULT的13/14替换后最长95B，无嵌套，含envelope177B。
-- 阶段PlanOnly `issue4-candidate-build-5c9c70748a5344cc87eb50e7c352a566`，阶段full `issue4-candidate-build-5cd2bf622a6c493d97eb7038a8336915`；最终full `issue4-candidate-build-fc1c890be7a643dab4f4ee52f79a16da`。均现役清理、无保留DLL。
-- GunLight独立首green `etgm-r15-gun-light-910dd07e32f7406ea1a835ac0de3fc44`；BaseIntensity `etgm-r15-gun-light-bc93bf3ad0ea40a08fe4489e9b0f04a9`；NoDepth `etgm-r15-gun-light-9922bfdcf7b844f7a5879a9f3c7031ca`；NoHeartbeat `etgm-r15-gun-light-33fc900f273145d3a5ab725ecb67f809`；新helper green `etgm-r15-gun-light-9e5bb7def861415bb7e220b5adee7d4c`。
-- Mask独立旧green `etgm-r15-talking-gun-972251971e3c470688ac91f273b66b0a`；新版green `etgm-r15-talking-gun-5302ba0232c54070baf4e8624fd28380`；NoCapture `etgm-r15-talking-gun-b74f6961e9e34678946b1cc4b83087a1`；NoClear `etgm-r15-talking-gun-46560a1ced744a3ab20f42da2812f6ea`；RestartBox `etgm-r15-talking-gun-0e41f47c48e4409ea08ec3540bca8bed`；RestartOnWait `etgm-r15-talking-gun-ebd6762357a14751986ca44c13ff8f06`。
-- 主线Mask等待修正首green `etgm-r15-talking-gun-0663e6c1ab854b169c0b6eab779289ab`；首无效负控 `etgm-r15-talking-gun-30816964e5a3426e96cf8b8b59608cf3`；有效负控 `etgm-r15-talking-gun-2956794a0768450491f52d5e6d2116f9`；加强断言green `etgm-r15-talking-gun-a1bcf38573294713b1297babca0da162`。GunLight主线169/0为`etgm-r15-gun-light-15891d8cd964478080bb1fb977198fa3`。
-- 协议`etgm-r15-opcode-independent-b795904903b44aaca9facbb165469eaf`含result与完整stdout/stderr；Hello `etgm-r15-hello-compat372-independent-7b2ead8ba29d45fa8efbfc9bf91f737c/result.json`。Hello生成物清。
-- 相邻Event `etgm-r15-adjacent-a3710c873b314ec8a5d52035092a381f/event/result.json`，Reconnect `etgm-r15-adjacent-977184eef35a4ca4b9c413cebb65f5bf/reconnect/result.json`；两者日志同根，旧runner只在本轮新scratch子目录生成，复制轻量result/日志后首次现役清理成功，scratch不存在。
+- 开场API快照与被动初读：`etgm-review16-20261126`。26open/1011comments、3milestones、0PR、8commits；`issue47.json`完整历史、`blackhole-resources.json`实际字段。
+- 作者green `etgm-r16-black-hole-b96d99135e4742f9a53d194a5734a33f`；PrefabStrength `etgm-r16-black-hole-01f4dc432846442fbac3945ff359066c`；NoEnd `etgm-r16-black-hole-aaee8c41672844be9e5a982bf7ac6bd1`；FrozenCenter `etgm-r16-black-hole-1f5dfeb5b48444929b93cbd4f111998c`。均result.json/日志保、scratch清。
+- 独立阶段build `issue4-candidate-build-9e87cf03d1c4459e898a07de5a79c1b1/result.json`；最终`issue4-candidate-build-77d41a81a882419e9e57117539fd5f50/result.json`绑定b265c38e，均636源0错48警、scratch/DLL清。
+- 独立Hello `etgm-r16-hello-compat373-exec-9c055fee318642d48e24d704ae9e611b/result.json`，30/0、cleanup completed。
+- 首opcode失败 `etgm-r16-opcode-exec-5a7455c1508b40ee8c5b512f5d4c6111`；首Event/通过Reconnect `etgm-r16-event-reconnect-exec-b7e039cc78514a9cad1169827cff55f4`；UTF8 Event通过与第二checker缺依赖 `etgm-r16-corrected-exec-1dd12d81662449a3b8f08ad46d89e640`。子目录各result/stdout/stderr，scratch均清。
+- 最终opcode `etgm-r16-final-opcode-exec-2e59edaaa4f74572ad3379373f99e29f`，指定主仓ParserDirectory后exit0、240/240与policy237行reasons0；仅轻量日志保留。
+- 作者最终237：green`etgm-r16-black-hole-5e83622b0c1442e280e685df00088938`；PrefabStrength`etgm-r16-black-hole-09ed44bfaae149aaba78b7a7edc647ce`；NoEnd`etgm-r16-black-hole-87ae9cd5d6d7442292b68197195b88f6`；FrozenCenter`etgm-r16-black-hole-20e0fa282ff54531ac0e75449c3032f4`；ForgetOnPoseFloor`etgm-r16-black-hole-3049f636733b4bc0a93c8fc25015429e`。
+- 独立最终237：green`etgm-r16-black-hole-39bb3291d40447c7a23df258cca595e7`；PrefabStrength`etgm-r16-black-hole-28b7c204c0c645e284532f6788c3c3e1`；NoEnd`etgm-r16-black-hole-3c2128fe7680488994f01662fccded0a`；FrozenCenter`etgm-r16-black-hole-ce1375413f274decb246cac3d83bda05`；ForgetOnPoseFloor`etgm-r16-black-hole-61e558d96ff94101a72e87b8310b3ef1`。编译均0，green退出0、负控退出1/标签命中；scratch均清。
+- 独立实际资源`etgm-r16-blackhole-assets-03608c4f80564637874b91b4955ab647.json`；作者实际资源`etgm-r16-blackhole-author-resource-e101a20cddd841339ef06524d9d58fab.json`。独立先前226阶段green`etgm-r16-black-hole-75ccacf6c7ee43658cba116cb319aae1`，三负控`d38be1bfb8be4eeda89a63dc3bc508b2`/`4a078fa5f451441aab1b5a1e65cb9e5a`/`6e9a25328b6240248985de60eb2d4614`（均同etgm-r16-black-hole-前缀），保阶段结果。
 
-提取/替身的准确范围见[枪灯夹具](../../../tests/GunLightOffline.md)、[对白夹具](../../../tests/TalkingGunSources.md)及[专题](../gun-light-mask-dialogue-20261126.md)。作者与独立结果分开。
+## 静核与交付边界
 
-## 交付与清理
+Kant源码/已安装程序集只读IL确认客机黑洞持续伤害/拉扯和吞弹主机上行缺口，详见[专题](../black-hole-presentation-20261126.md)，本轮表现PR不代修。主机自产黑洞及普通接触伤害不据此判失败。原r5仅A发起，不改旧原生接受条款。
 
-#219/#233保原0/6（+0），#374保0/2（+0）；离线通过不满足原全原生条款，两票正文/≤300字结论已更新，PR实际合入后依用户规则行政关闭，明确源码已合入、实机未验。父总表继续开放，整体Goal仍active。
+#47正文与#373已登记基线、子范围及真实待修项，分别0/8（+0）、0/22（+0）。合入后按当前规则行政关#47，明确源码已合入、实机未验，父票保持开放。逐提交安全检查、明确路径提交及正常推送/PR合并，结束核HEAD=origin/main。
 
-gun-light/mask-talk/integration三工作树已在集成、clean、worker关闭、绝对TEMP/祖先后代无reparse/owner/无消费者核后移除。所有本轮CLR与build通过现役runner清scratch；相邻新生成输出接入OfflineFixture后清理，本轮无新增拒绝，不触前轮拒绝。前十四轮16文件、前十三轮七根、前十二轮14桌技文件、前十一轮八DLL与更早拒绝均保留且不重试；范围沿不可变历史链接。unitypy_site13当前被动资源依赖保留，不触local/正式插件/资源/存档配置/.codegraph，不记回收量。
-
-逐提交安全检查、正常推送与PR合并、主仓快进并核HEAD=origin/main；历史未跟踪工具保留。未运行原生，未把关票数/离线断言当功能完成率。
+前十四轮16文件、前十三轮七根、前十二轮14文件、前十一轮八DLL及更早清理拒绝不重试。unitypy_site13当前依赖保；不触local/正式插件/资源/存档配置/.codegraph，不记回收量。

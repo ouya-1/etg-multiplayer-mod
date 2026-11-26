@@ -27,6 +27,7 @@
 小怪/Boss具体缺项和对应链接集中在[PROJECT_STATUS](current/PROJECT_STATUS.md)，不在此复制状态。
 
 - 2026-11-25[联机项目审查](current/project-review-20261125.md)：跨模块修复Issue/PR、独立离线证据、已发现未修项及实际覆盖边界。
+- 2026-11-26[黑洞后处理](current/black-hole-presentation-20261126.md)：真实材质与本地相机UV同步、生命周期，以及客机玩法权威待修边界。
 - 2026-11-24[wiki 联机实现地图 × 源码全量对照](current/wiki-map-audit-20261124.md)：1303 主题分布、族级覆盖清单、2 个确证缺口（变形/弹药）与 17 疑似逐条判定。
 - 2026-11-21[八项玩家同步反馈](current/player-eight-feedback-audit-20261121.md)：黑暗、桶、结算、丢弃、踩杀、亡语、个人补弹与幽灵弹幕；修复PR、独立离线证据和未确定项分记。
 - 2026-11-20[近战武器审查](current/melee-audit-20261120.md)：剑、旋转刀、拳套的确定修复、反射无效开销与原生边界。
