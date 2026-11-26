@@ -125,7 +125,8 @@ namespace EtgMultiplayer
             bool hasDirection = false;
             if (__args != null && __args.Length > 0 && __args[0] is Vector2)
             {
-                direction = (Vector2)__args[0];
+                // Projectile collisions pass velocity; native LoseHat uses its unit direction.
+                direction = ((Vector2)__args[0]).normalized;
                 hasDirection = true;
             }
             plugin.PublishToadieEvent(__instance, BulletKingToadieWire.HatLoss, direction, hasDirection);

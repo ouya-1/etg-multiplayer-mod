@@ -312,6 +312,7 @@ public partial class DeathTimingFixture
     private tk2dSpriteAnimationClip FindDeathClip(AIActor actor, tk2dSpriteAnimator anim) { return null; }
     private void ObserveOldKingRetireEntry(int token) { }
     private void DropBossActorVisual(int id) { }
+    private readonly Dictionary<int, object> bulletKingNativeShows = new Dictionary<int, object>();
     private void LogBulletKingNativeShow(int token, RetiringVisualReason reason) { }
     private void ObserveOldKingRetired(int token, RetiringVisualReason reason) { retired++; }
 

@@ -839,6 +839,8 @@ namespace EtgMultiplayer
                 if (playback.body != null) UnityEngine.Object.Destroy(playback.body);
             }
             activeEnemyDeaths.Clear();
+            // Stopped Bullet King watchdogs never reach RetireBossBody to release their component references.
+            bulletKingNativeShows.Clear();
             for (int i = 0; i < deathFxCorpses.Count; i++)
                 if (deathFxCorpses[i] != null)
                     try { UnityEngine.Object.Destroy(deathFxCorpses[i]); } catch { }

@@ -205,11 +205,12 @@ public static class BulletKingPresentationTests
         Check(wideId5Part2 != wideId6Part0, "a 2-bit part packing would be collision free (not used, kept as proof)");
     }
 
-    public static void Main()
+    public static int Main()
     {
         ToadieWireChecks();
         SubPartPartTwoChecks();
         Console.WriteLine("PASS bulletking presentation offline: " + checks + " checks");
         EtgMultiplayerPlugin.CheckBulletKingZeroIdReplay();
+        return EtgMultiplayerPlugin.CheckBulletKingCaptureAndRetirement();
     }
 }
