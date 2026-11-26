@@ -6,7 +6,7 @@
 
 基线`94f00329`，已fetch核HEAD=origin/main；26开放Issue正文/1011条去重完整评论、3里程碑、0开放PR和最新8提交已取。#47正文和全部评论已读，按#373说明重开原票。原八条验收不改，r5已接受条件1/2/6/8与条件3/5缺证、旧失败均保留。主仓历史未跟踪`tools/_review_ildump.ps1`未动；父AGENTS不存在，PowerShell7禁profile，CodeGraph导航后用源码/只读IL核实。
 
-当前候选compat373/plugin0.373.0、wire255。源码、独立静核与命令执行分开；不实机/部署/发行，未用WINDOW，N/T不适用。修复与独立结果见[验证](evidence-project-review-20261125/verification.md)和[黑洞专题](black-hole-presentation-20261126.md)。
+实际[PR1688](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1688)已合`503b87b3`，compat373/plugin0.373.0、wire255。独立237/0、四有效负控、最终636源0错48警、opcode240/240/policy237行与Hello30/0通过；#47行政关闭，源码已合入、实机未验。源码、独立静核与命令执行分开；不部署/发行，未用WINDOW，N/T不适用。详见[验证](evidence-project-review-20261125/verification.md)和[专题](black-hole-presentation-20261126.md)。
 
 ## 实际修复
 
@@ -37,4 +37,4 @@
 
 前十五轮固定在[94f00329台账](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/94f003294585d98367e195edbc15f2ad8283b766/docs/current/project-review-20261125.md)及[验证](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/94f003294585d98367e195edbc15f2ad8283b766/docs/current/evidence-project-review-20261125/verification.md)，包含PR1687/1686及更早结果，不复制旧计划。
 
-本轮新输出通过现役离线runner管理，只留轻量结果；工作树在集成、清洁、工作者结束及路径/归属/进程检查后回收。前十四轮16文件、前十三轮七根、前十二轮14桌技文件、前十一轮八DLL与更早拒绝不重试。unitypy_site13为当前资源依赖保留；不触local、正式插件、资源、存档配置或.codegraph。
+本轮生成物均经现役runner清理，只留轻量结果；两工作树已集成、clean、工作者关闭，核绝对TEMP路径/祖先后代无reparse/归属/无消费者后移除，无新增清理拒绝。前十四轮16文件、前十三轮七根、前十二轮14桌技文件、前十一轮八DLL与更早拒绝不重试。unitypy_site13当前依赖保；不触local、正式插件、资源、存档配置或.codegraph。逐待推提交安全检查、正常推送/PR合并，主仓合法快进并核HEAD=origin/main。
