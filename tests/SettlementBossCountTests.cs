@@ -222,6 +222,53 @@ namespace EtgMultiplayer
                     && (count != 0 || empty.settlementView.bossLines[0].Contains("本局没有首领被击杀")),
                     "empty ledger neither hides zero nor invents boss rooms " + count);
             }
+            EtgMultiplayerPlugin roomHost = Fixture(1, false);
+            PlayerRunStats rooms = roomHost.runStats[1];
+            foreach (PlayerRunStats player in roomHost.runStats.Values) player.rooms.Clear();
+            foreach (string name in new string[] { "gallery", "library", "vault", "hall", "cell" })
+                rooms.rooms.Add(new RoomLedgerShare { room = name, damage = 10 - rooms.rooms.Count, kills = 1 });
+            foreach (bool corrected in new bool[] { false, true })
+            {
+                if (corrected) roomHost.RepublishSettlement(); else roomHost.FreezeSettlement();
+                EtgMultiplayerPlugin guest = Fixture(0, true);
+                roomHost.DeliverSettlement(guest);
+                guest.SettlementEnsureView();
+                var localRows = roomHost.settlementStats[1].rooms;
+                var guestRows = guest.settlementView.rooms;
+                var overflow = guestRows.Find(r => r.room == "其它房间");
+                Check(overflow != null && overflow.kills == 2 && overflow.damage == 13,
+                    "two low-damage rooms stay in the other-rooms bucket; correction=" + corrected);
+                Check(guestRows.Count == 4 && localRows.TrueForAll(s => guestRows.Exists(r => r.room == s.room && r.kills == s.kills)),
+                    "guest sees the same room identities as the first decoded snapshot; correction=" + corrected);
+            }
+            // Continue from a cloned decoded row, as a restored host does. The old bucket
+            // outweighs an individual room but must not displace a named room on the next write.
+            var resumed = CloneRunStats(roomHost.settlementStats[1]);
+            var revisited = RoomShareFor(resumed, "gallery");
+            revisited.damage += 2;
+            Check(resumed.rooms.Count == 4 && revisited.damage == 12, "a revisit credits the decoded named room after cloning");
+            var added = RoomShareFor(resumed, "annex");
+            added.damage = 20; added.kills = 1; added.bossDamage = 5; added.bosses = 1;
+            var bytes = new byte[StatsRecordSize];
+            roomHost.WriteRunStatsRecord(bytes, 0, 1, resumed);
+            var saved = ReadRunStatsRecord(bytes, 0);
+            var other = saved.rooms.Find(s => s.room == "其它房间");
+            Check(saved.rooms.Count == 4 && other != null && other.damage == 21 && other.kills == 3,
+                "repacked overflow absorbs the displaced vault into the existing bucket");
+            var annex = RoomShareFor(saved, "annex");
+            Check(annex.damage == 20 && annex.bosses == 1 && annex.bossDamage == 5 && saved.rooms.Count == 4,
+                "new named room retains its identity and boss subtotal on the next read");
+            var prefixHost = Fixture(0, false);
+            foreach (PlayerRunStats player in prefixHost.runStats.Values) player.rooms.Clear();
+            // These two distinct wire keys have the same six display digits (dde1c6).
+            RoomShareFor(prefixHost.runStats[0], "r13423").damage = 3;
+            RoomShareFor(prefixHost.runStats[1], "r15964").damage = 7;
+            prefixHost.FreezeSettlement();
+            var prefixGuest = Fixture(0, true);
+            prefixHost.DeliverSettlement(prefixGuest);
+            prefixGuest.SettlementEnsureView();
+            Check(prefixGuest.settlementView.rooms.Count == 2 && prefixGuest.settlementView.rooms.Exists(r => r.damage == 3)
+                && prefixGuest.settlementView.rooms.Exists(r => r.damage == 7), "short display prefixes do not merge separate rooms");
             EtgMultiplayerPlugin incomplete = Fixture(7, false);
             incomplete.freezeIntegrity = 2;
             incomplete.freezeBacklog = 2;

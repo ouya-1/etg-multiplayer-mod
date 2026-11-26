@@ -95,7 +95,7 @@ $selections = [ordered]@{
         'runStats', 'participantHistory', 'statsSlotOwners', 'statsRetainedRecords', 'statsInheritanceBlocked',
         'statsRetiredDirty', 'PlayerRunStats', 'GetRunStats', 'RetireParticipantStats', 'CloneRunStats',
         'RoomLedgerShare', 'RoomLedgerEntry', 'roomLedger', 'roomLedgerOrder', 'roomLedgerEvents',
-        'RoomLedgerKey', 'RoomLedgerFor', 'RecordRoomHit', 'RoomShareFor', 'NoteEnemyDeathCredit',
+        'RoomLedgerKey', 'RoomLedgerFor', 'RecordRoomHit', 'RoomShareFor', 'RoomShareHash', 'NoteEnemyDeathCredit',
         'FindRecordedParticipant', 'recordedRoomDeathBodies', 'recordedRoomDeathFloor', 'RecordEnemyRoomDeath', 'RecordRoomKill')
     'EtgMultiplayerBlanks.cs' = @('environmentActorSlot', 'environmentActorExpiresAt', 'EnvironmentAttributionSlot')
     'EtgMultiplayerIdentity.cs' = @('ParticipantForSlot')

@@ -94,6 +94,7 @@ namespace EtgMultiplayer
         private sealed class RoomLedgerShare
         {
             public string room;
+            public ulong? wireRoom;
             public double damage, bossDamage;
             public int kills, bosses;
         }

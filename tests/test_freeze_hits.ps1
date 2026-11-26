@@ -364,7 +364,7 @@ try {
         'damagePostfixCalls','damagePostfixLastSeen','hostAttributionSlot','hostAttributionTotal',
         'hostAttributionLast','worldUnknownDamage','worldUnknownDamageEvents','effectAttributedDamage',
         'effectAttributedDamageEvents','statsRevision','PlayerRunStats','runStats','participantHistory',
-        'NoteEnemyDeathCredit','FindRecordedParticipant','RecordRoomHit','RoomShareFor','RoomLedgerShare',
+        'NoteEnemyDeathCredit','FindRecordedParticipant','RecordRoomHit','RoomShareFor','RoomShareHash','RoomLedgerShare',
         'RoomLedgerEntry','roomLedger','roomLedgerOrder','roomLedgerEvents','RoomLedgerKey','RoomLedgerFor',
         'recordedRoomDeathBodies','recordedRoomDeathFloor','RecordEnemyRoomDeath','RecordRoomKill')
     $pieces = @(Members $combat 'EtgMultiplayerPlugin' $names)

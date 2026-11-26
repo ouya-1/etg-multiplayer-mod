@@ -1430,9 +1430,7 @@ namespace EtgMultiplayer
             }
         }
 
-        // 客户端侧的房间账：结算表的每个角色记录里带**它当时的房间名**（见 `RoomLedgerRecords`），
-        // 客户端把收到的（房间，伤害，击杀）按房间名归并，于是房间页签在四个端说的是同一件事。
-        // 首领数也随记录走：权威端把自己那一局数到的值原样带走。
+        // 客户端按记录中的完整房间键归并。零号桶含所有未单列的房间；个人份额不是团队总数。
         private readonly Dictionary<string, RoomLedgerEntry> remoteRoomLedger =
             new Dictionary<string, RoomLedgerEntry>(StringComparer.Ordinal);
         private readonly List<string> remoteRoomOrder = new List<string>();
@@ -1468,13 +1466,14 @@ namespace EtgMultiplayer
                 {
                     RoomLedgerShare share = shares[i];
                     if (share == null || string.IsNullOrEmpty(share.room)) continue;
+                    string key = share.wireRoom.Value.ToString("x16");
                     RoomLedgerEntry entry;
-                    if (!remoteRoomLedger.TryGetValue(share.room, out entry))
+                    if (!remoteRoomLedger.TryGetValue(key, out entry))
                     {
                         entry = new RoomLedgerEntry();
                         entry.room = share.room;
-                        remoteRoomLedger[share.room] = entry;
-                        remoteRoomOrder.Add(share.room);
+                        remoteRoomLedger[key] = entry;
+                        remoteRoomOrder.Add(key);
                     }
                     entry.damage += share.damage;
                     entry.kills += share.kills;
