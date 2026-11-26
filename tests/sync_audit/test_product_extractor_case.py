@@ -5,36 +5,47 @@ import tempfile
 import unittest
 
 PROJECT = Path(__file__).resolve().parents[2]
-SHELL = r"C:\Users\17559\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\powershell\pwsh.exe"
 
 
 class ProductExtractorCaseTests(unittest.TestCase):
     def run_extractor(self, members):
         with tempfile.TemporaryDirectory(prefix="etgm-extractor-case-") as temporary:
             root = Path(temporary)
-            (root / "Coin.cs").write_text(
-                "class EtgMultiplayerPlugin {\n"
-                "private uint nextCoinClaimId = 1;\n"
-                "private uint NextCoinClaimId() { return nextCoinClaimId++; }\n}\n", encoding="utf-8")
+            for stem in members:
+                (root / (stem + ".cs")).write_text(
+                    "partial class EtgMultiplayerPlugin {\n"
+                    f"private uint next{stem}ClaimId = 1, {stem.lower()}Limit = 5;\n"
+                    f"private uint Next{stem}ClaimId() {{ return next{stem}ClaimId++; }}\n}}\n", encoding="utf-8")
             tool = PROJECT / "tools/extract_product_members.ps1"
             output = root / "Product.cs"
             quote = lambda value: "'" + str(value).replace("'", "''") + "'"
+            specs = ";".join(quote(stem + ".cs") + "=@(" + ",".join(map(quote, names)) + ")"
+                             for stem, names in members.items())
             command = ("& " + quote(tool) + " -Source " + quote(root) + " -Out " + quote(output)
-                       + " -Members @{'Coin.cs'=@(" + ",".join(map(quote, members)) + ")}")
-            run = subprocess.run([SHELL, "-NoProfile", "-Command", command],
+                       + " -Members @{" + specs + "}")
+            run = subprocess.run(["pwsh", "-NoProfile", "-Command", command],
                                  capture_output=True, text=True, encoding="utf-8", check=False)
-            manifest = json.loads(Path(str(output) + ".identity.json").read_text(encoding="utf-8-sig")) if output.exists() else None
-            return run, manifest
+            if not output.exists():
+                return run, None, None
+            return (run, output.read_text(encoding="utf-8-sig"),
+                    json.loads(Path(str(output) + ".identity.json").read_text(encoding="utf-8-sig")))
 
     def test_csharp_case_distinct_method_and_field(self):
-        run, manifest = self.run_extractor(["NextCoinClaimId", "nextCoinClaimId"])
+        run, _, manifest = self.run_extractor({"Coin": ["NextCoinClaimId", "nextCoinClaimId"]})
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertEqual([row["member"] for row in manifest["members"]],
                          ["NextCoinClaimId", "nextCoinClaimId"])
         self.assertNotEqual(manifest["members"][0]["start"], manifest["members"][1]["start"])
 
     def test_inexact_case_cannot_select_a_member(self):
-        run, manifest = self.run_extractor(["NEXTCOINCLAIMID"])
+        run, _, manifest = self.run_extractor({"Coin": ["NEXTCOINCLAIMID"]})
         self.assertNotEqual(run.returncode, 0)
         self.assertIn("found 0", run.stdout + run.stderr)
         self.assertIsNone(manifest)
+
+    def test_equal_spans_across_files_and_shared_field_within_a_file(self):
+        run, source, _ = self.run_extractor({"Coin": ["nextCoinClaimId", "coinLimit"],
+                                            "Mint": ["nextMintClaimId", "mintLimit"]})
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        for stem in ("Coin", "Mint"):
+            self.assertEqual(source.count(f"private uint next{stem}ClaimId = 1, {stem.lower()}Limit = 5;"), 1, source)
