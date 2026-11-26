@@ -543,6 +543,8 @@ namespace EtgMultiplayer
             // A pose rides the same envelope but is not a world payload: the
             // envelope gate, not this completeness check, decides its legality.
             if (!IsWorldPayload(innerType) && innerType != MsgPlayerState) return false;
+            if (ShotRecordLayout.IsPacked(data, innerType))
+                return ShotRecordLayout.IsComplete(data, innerType);
             // Validate the hot snapshot in place. Dispatch still owns its copy;
             // keep the same magic, count cap and trailing-byte rule as the bare packet.
             if (innerType == MsgProjectileSnapshot)
@@ -706,8 +708,14 @@ namespace EtgMultiplayer
                     ViewportGateRejected("world-envelope floor", "floor=" + floor + " local=" + (IsClient ? myFloor : hostFloorCounter));
                 return;
             }
-            byte[] inner = new byte[envelope.InnerLength];
-            Array.Copy(packet, WorldEnvelopeSize, inner, 0, inner.Length);
+            byte[] inner;
+            if (ShotRecordLayout.IsPacked(packet, innerType))
+                inner = ShotRecordLayout.Expand(packet, innerType);
+            else
+            {
+                inner = new byte[envelope.InnerLength];
+                Array.Copy(packet, WorldEnvelopeSize, inner, 0, inner.Length);
+            }
             // The relay/blank handlers attribute their namespace to this origin.
             currentEnvelopeBinding = envelope.OriginBindingId;
             // A pose carries the sender's origin binding and gets its own gate;

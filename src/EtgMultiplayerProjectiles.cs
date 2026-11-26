@@ -1559,8 +1559,9 @@ namespace EtgMultiplayer
         private void BroadcastProjectileChunk(List<NetworkProjectile> states, int start, int count,
             uint sourceMillis)
         {
+            bool pack = count >= ProjectileWire.MinPackRecords;
             byte[] packet;
-            if (PerfArms.Candidate("B")) packet = PerfArmsProjectileChunkScratch(count);
+            if (pack || PerfArms.Candidate("B")) packet = PerfArmsProjectileChunkScratch(count);
             else packet = new byte[ProjectileHeaderSize + count * ProjectileRecordSize];
             ProjectileWire.WriteUInt32(packet, 0, Magic);
             packet[4] = MsgProjectileSnapshot;
@@ -1574,6 +1575,12 @@ namespace EtgMultiplayer
                 NetworkProjectile state = states[start + i];
                 state.sourceMillis = sourceMillis;
                 WriteProjectileRecord(packet, ProjectileHeaderSize + i * ProjectileRecordSize, state);
+            }
+            // Never publish the packing workspace: a deferred world/reset send can outlive this tick.
+            if (pack)
+            {
+                byte[] encoded = ProjectileWire.PackRecords(packet, ProjectileHeaderSize);
+                packet = ReferenceEquals(encoded, packet) ? (byte[])packet.Clone() : encoded;
             }
             BroadcastWorldPacket(packet);
         }
