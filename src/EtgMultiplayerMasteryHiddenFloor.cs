@@ -88,6 +88,22 @@ namespace EtgMultiplayer
         private static readonly MethodInfo DemonFaceHandleEjectionMethod =
             AccessTools.Method(typeof(DemonFaceController), "HandleEjection",
                 new Type[] { typeof(PlayerController), typeof(bool) });
+        private static readonly FieldInfo PlayerOnDealtDamageField =
+            AccessTools.Field(typeof(PlayerController), "OnDealtDamage");
+        private static readonly FieldInfo PlayerOnKilledEnemyField =
+            AccessTools.Field(typeof(PlayerController), "OnKilledEnemy");
+        private static readonly FieldInfo PlayerOnKilledEnemyContextField =
+            AccessTools.Field(typeof(PlayerController), "OnKilledEnemyContext");
+        private static readonly FieldInfo PlayerEnemiesKilledField =
+            AccessTools.Field(typeof(PlayerController), "m_enemiesKilled");
+        private static readonly FieldInfo PlayerGunGameThresholdField =
+            AccessTools.Field(typeof(PlayerController), "m_gunGameDamageThreshold");
+        private static readonly FieldInfo MagazineRackInstanceField =
+            AccessTools.Field(typeof(MagazineRackItem), "m_instanceRack");
+        private static readonly MethodInfo IronCoinSlaughterRoomMethod =
+            AccessTools.Method(typeof(IronCoinItem), "SlaughterRoom", new Type[] { typeof(RoomHandler) });
+        private static GameObject cachedMagazineRackPrefab;
+        private static IronCoinItem cachedIronCoinPrefab;
 
         private sealed class BossFlawlessRoomState
         {
@@ -135,11 +151,19 @@ namespace EtgMultiplayer
         private const byte ChestLockUnlockTrapAction = 0xFA;
         private const byte ChestLockBreakTrapAction = 0xF9;
         private const byte ChestSecretRainbowRevealTrapAction = 0xF8;
+        private const byte MagazineRackSpawnTrapAction = 0xF7;
+        private const byte BombCompanionAppTrapAction = 0xF6;
+        private const byte IronCoinTrapAction = 0xF5;
         private int remoteMimicPassiveTrackedFloor = int.MinValue;
         private bool remoteMimicRingHeldOnFloor;
         private bool remoteMimicToothHeldOnFloor;
         private int clientMimicChestBrokenFloor = int.MinValue;
         private readonly HashSet<int> clientMimicChestBrokenIds = new HashSet<int>();
+        private readonly uint[] clientHitCallbackAckRing = new uint[64];
+        private int clientHitCallbackAckCursor;
+        private readonly Dictionary<int, float> localMagazineRackIds = new Dictionary<int, float>();
+        private int replayedMagazineRackFloor = int.MinValue;
+        private readonly HashSet<int> replayedMagazineRackIds = new HashSet<int>();
 
         private void InstallMasteryAndHiddenFloorHooks(Harmony harmony)
         {
@@ -518,6 +542,49 @@ namespace EtgMultiplayer
             if (collectDoorSnaps != null)
             {
                 harmony.Patch(collectDoorSnaps, postfix: new HarmonyMethod(hooks, "CollectSleepingDoorSnapshotsPostfix"));
+            }
+            MethodInfo handleEnemyHitAck = AccessTools.Method(hooks, "HandleEnemyHitAck", new Type[] { typeof(byte[]) });
+            if (handleEnemyHitAck != null)
+            {
+                harmony.Patch(handleEnemyHitAck, prefix: new HarmonyMethod(hooks, "ClientConfirmedHitCallbacksPrefix"));
+            }
+            MethodInfo sunglassesUpdate = AccessTools.Method(typeof(SunglassesItem), "Update", Type.EmptyTypes);
+            if (sunglassesUpdate != null)
+            {
+                harmony.Patch(sunglassesUpdate, postfix: new HarmonyMethod(hooks, "SunglassesClearOnlineTimeSlowPostfix"));
+            }
+            MethodInfo tableTimeSlow = AccessTools.Method(typeof(TableFlipItem), "HandleTimeSlowDuration", Type.EmptyTypes);
+            if (tableTimeSlow != null)
+            {
+                harmony.Patch(tableTimeSlow, prefix: new HarmonyMethod(hooks, "TableFlipSuppressOnlineTimeSlowPrefix"));
+            }
+            MethodInfo magRackEffect = AccessTools.Method(typeof(MagazineRackItem), "DoEffect",
+                new Type[] { typeof(PlayerController) });
+            if (magRackEffect != null)
+            {
+                harmony.Patch(magRackEffect, postfix: new HarmonyMethod(hooks, "MagazineRackDoEffectPostfix"));
+            }
+            MethodInfo bombAppEffect = AccessTools.Method(typeof(BombCompanionAppItem), "DoEffect",
+                new Type[] { typeof(PlayerController) });
+            if (bombAppEffect != null)
+            {
+                harmony.Patch(bombAppEffect, postfix: new HarmonyMethod(hooks, "ClientBombCompanionAppDoEffectPostfix"));
+            }
+            MethodInfo ironCoinEffect = AccessTools.Method(typeof(IronCoinItem), "DoEffect",
+                new Type[] { typeof(PlayerController) });
+            if (ironCoinEffect != null)
+            {
+                harmony.Patch(ironCoinEffect, prefix: new HarmonyMethod(hooks, "ClientIronCoinDoEffectPrefix"));
+            }
+            if (applyTrap != null)
+            {
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyMagazineRackTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyBombCompanionAppTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyIronCoinTrapPrefix"));
+            }
+            if (tryReplayEnv != null)
+            {
+                harmony.Patch(tryReplayEnv, prefix: new HarmonyMethod(hooks, "TryReplayMagazineRackTrapPrefix"));
             }
         }
 
@@ -3596,6 +3663,434 @@ namespace EtgMultiplayer
                     outputTargets.Add(door);
                 }
             }
+        }
+
+        private bool ClientHitCallbackAckSeen(uint sequence)
+        {
+            if (sequence == 1 && clientHitCallbackAckCursor > 0
+                && clientHitCallbackAckRing[(clientHitCallbackAckCursor + clientHitCallbackAckRing.Length - 1)
+                    % clientHitCallbackAckRing.Length] != 1)
+            {
+                Array.Clear(clientHitCallbackAckRing, 0, clientHitCallbackAckRing.Length);
+                clientHitCallbackAckCursor = 0;
+            }
+            for (int i = 0; i < clientHitCallbackAckRing.Length; i++)
+            {
+                if (clientHitCallbackAckRing[i] == sequence) return true;
+            }
+            clientHitCallbackAckRing[clientHitCallbackAckCursor] = sequence;
+            clientHitCallbackAckCursor = (clientHitCallbackAckCursor + 1) % clientHitCallbackAckRing.Length;
+            return false;
+        }
+
+        private static void ClientConfirmedHitCallbacksPrefix(EtgMultiplayerPlugin __instance, byte[] data)
+        {
+            if (__instance == null || !__instance.IsClient || !__instance.sessionStarted || data == null || data.Length < 22)
+                return;
+            uint sequence = BitConverter.ToUInt32(data, 8);
+            float applied = BitConverter.ToSingle(data, 12);
+            float remaining = BitConverter.ToSingle(data, 16);
+            int id = BitConverter.ToUInt16(data, 20);
+            bool hasPending = __instance.pendingEnemyHits.ContainsKey(sequence);
+            if (!MasteryHiddenFloorRules.ShouldDispatchClientConfirmedHitCallbacks(
+                __instance.IsClient, __instance.sessionStarted, hasPending,
+                applied, IsFinite(applied), IsFinite(remaining),
+                hasPending && applied > 0f && __instance.ClientHitCallbackAckSeen(sequence)))
+            {
+                return;
+            }
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            PlayerController local = gm != null ? gm.PrimaryPlayer : null;
+            if (local == null || local.IsGhost) return;
+
+            HealthHaver target = null;
+            EnemyState enemy;
+            if (__instance.enemyStates.TryGetValue(id, out enemy) && enemy != null && enemy.actor != null)
+            {
+                target = enemy.actor.healthHaver;
+            }
+            bool fatal = remaining <= 0f;
+
+            try
+            {
+                Action<PlayerController, float> onDealt = PlayerOnDealtDamageField != null
+                    ? PlayerOnDealtDamageField.GetValue(local) as Action<PlayerController, float> : null;
+                if (onDealt != null) onDealt(local, applied);
+            }
+            catch (Exception) { }
+
+            try
+            {
+                if (MasteryHiddenFloorRules.ShouldInvokeClientAnyEnemyDamagedCallback(
+                    target != null, local.OnAnyEnemyReceivedDamage != null))
+                {
+                    local.OnAnyEnemyReceivedDamage(applied, fatal, target);
+                }
+            }
+            catch (Exception) { }
+
+            int kills = PlayerEnemiesKilledField != null ? (int)PlayerEnemiesKilledField.GetValue(local) : 0;
+            if (fatal)
+            {
+                kills++;
+                if (PlayerEnemiesKilledField != null) PlayerEnemiesKilledField.SetValue(local, kills);
+            }
+            float thresholdBefore = PlayerGunGameThresholdField != null
+                ? (float)PlayerGunGameThresholdField.GetValue(local) : 200f;
+            float thresholdAfter;
+            bool shouldSwap = MasteryHiddenFloorRules.ComputeClientBlessedRunGunSwap(
+                local.CharacterUsesRandomGuns, fatal, kills, thresholdBefore, applied, out thresholdAfter);
+            if (shouldSwap)
+            {
+                try { local.ChangeToRandomGun(); }
+                catch (Exception) { }
+            }
+            if (PlayerGunGameThresholdField != null)
+            {
+                PlayerGunGameThresholdField.SetValue(local, thresholdAfter);
+            }
+
+            if (fatal)
+            {
+                try
+                {
+                    Action<PlayerController> onKilled = PlayerOnKilledEnemyField != null
+                        ? PlayerOnKilledEnemyField.GetValue(local) as Action<PlayerController> : null;
+                    if (onKilled != null) onKilled(local);
+                }
+                catch (Exception) { }
+                try
+                {
+                    Action<PlayerController, HealthHaver> onKilledCtx = PlayerOnKilledEnemyContextField != null
+                        ? PlayerOnKilledEnemyContextField.GetValue(local) as Action<PlayerController, HealthHaver> : null;
+                    if (onKilledCtx != null) onKilledCtx(local, target);
+                }
+                catch (Exception) { }
+            }
+        }
+
+        private static void SunglassesClearOnlineTimeSlowPostfix(SunglassesItem __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (__instance == null || plugin == null
+                || !MasteryHiddenFloorRules.ShouldSuppressUnsyncedItemTimeSlow(plugin.sessionStarted))
+            {
+                return;
+            }
+            BraveTime.ClearMultiplier(__instance.gameObject);
+        }
+
+        private static System.Collections.IEnumerator EmptyItemRoutine()
+        {
+            yield break;
+        }
+
+        private static bool TableFlipSuppressOnlineTimeSlowPrefix(ref System.Collections.IEnumerator __result)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !MasteryHiddenFloorRules.ShouldSuppressUnsyncedItemTimeSlow(plugin.sessionStarted))
+            {
+                return true;
+            }
+            __result = EmptyItemRoutine();
+            return false;
+        }
+
+        private static GameObject ResolveMagazineRackPrefab()
+        {
+            if (cachedMagazineRackPrefab != null) return cachedMagazineRackPrefab;
+            PickupObjectDatabase db = PickupObjectDatabase.Instance;
+            if (db != null && db.Objects != null)
+            {
+                for (int i = 0; i < db.Objects.Count; i++)
+                {
+                    MagazineRackItem item = db.Objects[i] as MagazineRackItem;
+                    if (item != null && item.MagazineRackPrefab != null)
+                    {
+                        cachedMagazineRackPrefab = item.MagazineRackPrefab;
+                        return cachedMagazineRackPrefab;
+                    }
+                }
+            }
+            MagazineRackItem[] loaded = Resources.FindObjectsOfTypeAll<MagazineRackItem>();
+            for (int i = 0; i < loaded.Length; i++)
+            {
+                if (loaded[i] != null && loaded[i].MagazineRackPrefab != null)
+                {
+                    cachedMagazineRackPrefab = loaded[i].MagazineRackPrefab;
+                    return cachedMagazineRackPrefab;
+                }
+            }
+            return null;
+        }
+
+        private static IronCoinItem ResolveIronCoinPrefab()
+        {
+            if (cachedIronCoinPrefab != null) return cachedIronCoinPrefab;
+            PickupObjectDatabase db = PickupObjectDatabase.Instance;
+            if (db != null && db.Objects != null)
+            {
+                for (int i = 0; i < db.Objects.Count; i++)
+                {
+                    IronCoinItem item = db.Objects[i] as IronCoinItem;
+                    if (item != null)
+                    {
+                        cachedIronCoinPrefab = item;
+                        return cachedIronCoinPrefab;
+                    }
+                }
+            }
+            IronCoinItem[] loaded = Resources.FindObjectsOfTypeAll<IronCoinItem>();
+            for (int i = 0; i < loaded.Length; i++)
+            {
+                if (loaded[i] != null)
+                {
+                    cachedIronCoinPrefab = loaded[i];
+                    return cachedIronCoinPrefab;
+                }
+            }
+            return null;
+        }
+
+        private void PruneLocalMagazineRackIds(float now)
+        {
+            if (localMagazineRackIds.Count == 0) return;
+            List<int> expired = null;
+            foreach (KeyValuePair<int, float> kv in localMagazineRackIds)
+            {
+                if (now - kv.Value > 15f)
+                {
+                    if (expired == null) expired = new List<int>();
+                    expired.Add(kv.Key);
+                }
+            }
+            if (expired != null)
+            {
+                for (int i = 0; i < expired.Count; i++) localMagazineRackIds.Remove(expired[i]);
+            }
+        }
+
+        private void PublishTransientMagazineRack(Vector2 position, int id)
+        {
+            if (id <= 0 || !sessionStarted || IsClient) return;
+            EnvironmentState transient = new EnvironmentState
+            {
+                id = id,
+                kind = EnvironmentTrap,
+                revision = 1,
+                position = position,
+                switchDirection = MagazineRackSpawnTrapAction
+            };
+            PublishEnvironmentState(transient, EnvironmentTriggered, MagazineRackSpawnTrapAction);
+        }
+
+        private static void MagazineRackDoEffectPostfix(MagazineRackItem __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (__instance == null || plugin == null) return;
+            GameObject rack = MagazineRackInstanceField != null
+                ? MagazineRackInstanceField.GetValue(__instance) as GameObject : null;
+            if (!MasteryHiddenFloorRules.ShouldSyncMagazineRackUse(
+                plugin.sessionStarted, plugin.replayingTrap, rack != null))
+            {
+                return;
+            }
+            int id = EnvironmentId(EnvironmentTrap, rack.transform);
+            if (id <= 0) return;
+            if (plugin.IsClient)
+            {
+                float now = Time.unscaledTime;
+                plugin.PruneLocalMagazineRackIds(now);
+                plugin.localMagazineRackIds[id] = now;
+                plugin.SendEnvironmentTrapRequest(rack.transform, MagazineRackSpawnTrapAction);
+            }
+            else if (plugin.hosting)
+            {
+                plugin.PublishTransientMagazineRack(rack.transform.position, id);
+            }
+        }
+
+        private static bool ApplyMagazineRackTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsMagazineRackTrapAction(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, MagazineRackSpawnTrapAction))
+            {
+                return true;
+            }
+            Peer remote;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || ((Vector2)remote.netPos - position).sqrMagnitude > 4096f)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            GameObject prefab = ResolveMagazineRackPrefab();
+            if (prefab != null)
+            {
+                GameObject spawned = UnityEngine.Object.Instantiate(prefab, position.ToVector3ZisY(), Quaternion.identity, null);
+                int spawnedId = spawned != null ? EnvironmentId(EnvironmentTrap, spawned.transform) : id;
+                __instance.PublishTransientMagazineRack(position, spawnedId > 0 ? spawnedId : id);
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static bool TryReplayMagazineRackTrapPrefix(EtgMultiplayerPlugin __instance, byte[] packet, ref bool __result)
+        {
+            if (__instance == null || packet == null || packet.Length < EnvironmentPacketSize
+                || packet[25] != EnvironmentTrap || packet[EnvironmentFlipDirectionOffset] != MagazineRackSpawnTrapAction)
+            {
+                return true;
+            }
+            int id = BitConverter.ToInt32(packet, 8);
+            Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
+            if (__instance.replayedMagazineRackFloor != __instance.myFloor)
+            {
+                __instance.replayedMagazineRackFloor = __instance.myFloor;
+                __instance.replayedMagazineRackIds.Clear();
+            }
+            float now = Time.unscaledTime;
+            __instance.PruneLocalMagazineRackIds(now);
+            float localAt;
+            bool isLocalEcho = __instance.localMagazineRackIds.TryGetValue(id, out localAt) && (now - localAt) <= 15f;
+            bool alreadyReplayed = __instance.replayedMagazineRackIds.Contains(id);
+            if (!MasteryHiddenFloorRules.ShouldReplayMagazineRackTrap(
+                __instance.IsClient, __instance.sessionStarted,
+                packet[EnvironmentFlipDirectionOffset], MagazineRackSpawnTrapAction,
+                isLocalEcho, alreadyReplayed))
+            {
+                __result = true;
+                return false;
+            }
+            GameObject prefab = ResolveMagazineRackPrefab();
+            if (prefab == null)
+            {
+                __result = false;
+                return false;
+            }
+            __instance.replayedMagazineRackIds.Add(id);
+            UnityEngine.Object.Instantiate(prefab, position.ToVector3ZisY(), Quaternion.identity, null);
+            __result = true;
+            return false;
+        }
+
+        private static void ClientBombCompanionAppDoEffectPostfix(BombCompanionAppItem __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null && MasteryHiddenFloorRules.ShouldSendClientBombCompanionAppRequest(
+                plugin.IsClient, plugin.sessionStarted, __0 != null))
+            {
+                plugin.SendEnvironmentTrapRequest(__0.transform, BombCompanionAppTrapAction);
+            }
+        }
+
+        private static bool ApplyBombCompanionAppTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsBombCompanionAppTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, BombCompanionAppTrapAction))
+            {
+                return true;
+            }
+            Peer remote;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || gm == null || gm.Dungeon == null || gm.Dungeon.data == null)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            RoomHandler room = RemoteRoomAt(remote, gm.Dungeon);
+            if (room != null)
+            {
+                List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+                if (enemies != null)
+                {
+                    for (int i = enemies.Count - 1; i >= 0; i--)
+                    {
+                        AIActor actor = enemies[i];
+                        if (actor == null || actor.IsSignatureEnemy) continue;
+                        HealthHaver hh = actor.healthHaver;
+                        if (hh == null || hh.IsDead || hh.IsBoss) continue;
+                        ExplodeOnDeath explode = actor.GetComponent<ExplodeOnDeath>();
+                        if (explode != null && !explode.immuneToIBombApp)
+                        {
+                            hh.ApplyDamage(2.1474836E+09f, Vector2.zero, "iBomb",
+                                CoreDamageTypes.None, DamageCategory.Normal, true);
+                        }
+                    }
+                }
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static bool ClientIronCoinDoEffectPrefix(IronCoinItem __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (__instance == null || plugin == null
+                || !MasteryHiddenFloorRules.ShouldSendClientIronCoinRequest(
+                    plugin.IsClient, plugin.sessionStarted, __0 != null))
+            {
+                return true;
+            }
+            if (__instance.OnUsedVFX != null)
+            {
+                __0.PlayEffectOnActor(__instance.OnUsedVFX, new Vector3(0f, 0.25f, 0f), false);
+            }
+            plugin.SendEnvironmentTrapRequest(__0.transform, IronCoinTrapAction);
+            return false;
+        }
+
+        private static bool ApplyIronCoinTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsIronCoinTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, IronCoinTrapAction))
+            {
+                return true;
+            }
+            Peer remote;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || gm == null || gm.Dungeon == null || gm.Dungeon.data == null)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            IronCoinItem prefab = ResolveIronCoinPrefab();
+            if (prefab != null && IronCoinSlaughterRoomMethod != null && gm.Dungeon.data.rooms != null)
+            {
+                List<RoomHandler> candidates = new List<RoomHandler>();
+                for (int i = 0; i < gm.Dungeon.data.rooms.Count; i++)
+                {
+                    RoomHandler room = gm.Dungeon.data.rooms[i];
+                    if (room == null || room.visibility != RoomHandler.VisibilityStatus.OBSCURED
+                        || !room.HasActiveEnemies(RoomHandler.ActiveEnemyType.All))
+                    {
+                        continue;
+                    }
+                    if (room.area != null && room.area.PrototypeRoomCategory != PrototypeDungeonRoom.RoomCategory.BOSS)
+                    {
+                        candidates.Add(room);
+                    }
+                }
+                if (candidates.Count > 0)
+                {
+                    RoomHandler targetRoom = candidates[UnityEngine.Random.Range(0, candidates.Count)];
+                    gm.Dungeon.StartCoroutine((System.Collections.IEnumerator)IronCoinSlaughterRoomMethod.Invoke(
+                        prefab, new object[] { targetRoom }));
+                }
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
         }
     }
 }

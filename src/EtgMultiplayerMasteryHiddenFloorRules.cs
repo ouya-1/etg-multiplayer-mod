@@ -813,5 +813,123 @@ namespace EtgMultiplayer
                 && (isLocked || lockIsBusted)
                 && !alreadyIncluded;
         }
+
+        public static bool ShouldDispatchClientConfirmedHitCallbacks(
+            bool isClient,
+            bool sessionActive,
+            bool hasPendingRequest,
+            float appliedDamage,
+            bool appliedFinite,
+            bool remainingFinite,
+            bool alreadyDispatched)
+        {
+            return isClient
+                && sessionActive
+                && hasPendingRequest
+                && appliedDamage > 0f
+                && appliedFinite
+                && remainingFinite
+                && !alreadyDispatched;
+        }
+
+        public static bool ShouldInvokeClientAnyEnemyDamagedCallback(
+            bool hasTargetHealthHaver,
+            bool hasListener)
+        {
+            return hasTargetHealthHaver && hasListener;
+        }
+
+        public static bool ComputeClientBlessedRunGunSwap(
+            bool characterUsesRandomGuns,
+            bool fatal,
+            int enemiesKilledAfter,
+            float thresholdBefore,
+            float appliedDamage,
+            out float thresholdAfter)
+        {
+            if (!characterUsesRandomGuns)
+            {
+                thresholdAfter = fatal ? 200f : thresholdBefore;
+                return false;
+            }
+            float t = fatal ? 200f : thresholdBefore;
+            bool killSwap = fatal && enemiesKilledAfter > 0 && (enemiesKilledAfter % 5) == 0;
+            float step = appliedDamage > 3f ? appliedDamage : 3f;
+            t -= step;
+            bool dmgSwap = t < 0f;
+            thresholdAfter = (killSwap || dmgSwap) ? 200f : t;
+            return killSwap || dmgSwap;
+        }
+
+        public static bool ShouldSuppressUnsyncedItemTimeSlow(bool sessionActive)
+        {
+            return sessionActive;
+        }
+
+        public static bool ShouldSyncMagazineRackUse(
+            bool sessionActive,
+            bool replayingTrap,
+            bool hasRackObject)
+        {
+            return sessionActive && !replayingTrap && hasRackObject;
+        }
+
+        public static bool IsMagazineRackTrapAction(
+            bool activeRole,
+            bool sessionActive,
+            byte direction,
+            byte expectedAction)
+        {
+            return activeRole && sessionActive && direction == expectedAction;
+        }
+
+        public static bool ShouldReplayMagazineRackTrap(
+            bool isClient,
+            bool sessionActive,
+            byte direction,
+            byte expectedAction,
+            bool isLocalEcho,
+            bool alreadyReplayed)
+        {
+            return isClient
+                && sessionActive
+                && direction == expectedAction
+                && !isLocalEcho
+                && !alreadyReplayed;
+        }
+
+        public static bool ShouldSendClientBombCompanionAppRequest(
+            bool isClient,
+            bool sessionActive,
+            bool hasUser)
+        {
+            return isClient && sessionActive && hasUser;
+        }
+
+        public static bool IsBombCompanionAppTrapRequest(
+            bool isHost,
+            bool sessionActive,
+            byte direction,
+            byte expectedAction)
+        {
+            return isHost && sessionActive && direction == expectedAction;
+        }
+
+        public static bool ShouldSendClientIronCoinRequest(
+            bool isClient,
+            bool sessionActive,
+            bool hasUser)
+        {
+            return isClient && sessionActive && hasUser;
+        }
+
+        public static bool IsIronCoinTrapRequest(
+            bool isHost,
+            bool sessionActive,
+            byte direction,
+            byte expectedAction)
+        {
+            return isHost && sessionActive && direction == expectedAction;
+        }
     }
 }
