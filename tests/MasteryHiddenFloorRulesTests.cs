@@ -943,6 +943,44 @@ public static class MasteryHiddenFloorRulesTests
             && MasteryHiddenFloorRules.IsClearGoopCircleTrapRequest(true, true, 0xC7, 0xC7, 20)
             && !MasteryHiddenFloorRules.IsClearGoopCircleTrapRequest(true, true, 0xC7, 0xC7, 2));
 
+        int r21EnemyId;
+        int r21GunId;
+        int packedGoopDoer = MasteryHiddenFloorRules.PackEnemyIdAndGunId(4567, 512);
+        bool goopDoerUnpacked = MasteryHiddenFloorRules.TryUnpackEnemyIdAndGunId(
+            packedGoopDoer, out r21EnemyId, out r21GunId);
+
+        Check("r21_cheese_kthuliber_cucco_bonus_goopdoer_revolver_daruma_gates",
+            MasteryHiddenFloorRules.ShouldForwardClientCheeseWheelCollision(true, true, true, 10)
+            && !MasteryHiddenFloorRules.ShouldForwardClientCheeseWheelCollision(true, true, false, 10)
+            && !MasteryHiddenFloorRules.ShouldForwardClientCheeseWheelCollision(true, true, true, 0)
+            && MasteryHiddenFloorRules.IsCheeseWheelEatEnemyTrapRequest(true, true, 0xC6, 0xC6, 10)
+            && !MasteryHiddenFloorRules.IsCheeseWheelEatEnemyTrapRequest(true, true, 0xC6, 0xC6, 0)
+            && MasteryHiddenFloorRules.ShouldForwardClientKthuliberSoulDamage(true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldForwardClientKthuliberSoulDamage(true, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldForwardClientKthuliberSoulDamage(true, true, true, false)
+            && MasteryHiddenFloorRules.ShouldForwardClientMicroCuccoDamage(true, true, true, 22, 0.4f, 4f)
+            && !MasteryHiddenFloorRules.ShouldForwardClientMicroCuccoDamage(true, true, true, 22, 0.6f, 4f)
+            && MasteryHiddenFloorRules.ShouldForwardClientBonusSpecificDamage(true, true, true, false, true, 22, 3f)
+            && !MasteryHiddenFloorRules.ShouldForwardClientBonusSpecificDamage(true, true, true, true, true, 22, 3f)
+            && !MasteryHiddenFloorRules.ShouldForwardClientBonusSpecificDamage(true, true, true, false, false, 22, 3f)
+            && packedGoopDoer > 0
+            && goopDoerUnpacked
+            && r21EnemyId == 4567
+            && r21GunId == 512
+            && MasteryHiddenFloorRules.PackEnemyIdAndGunId(0, 512) == 0
+            && MasteryHiddenFloorRules.ShouldSendClientAppliesGoopDoerRequest(true, true, true, true, true, 4567)
+            && !MasteryHiddenFloorRules.ShouldSendClientAppliesGoopDoerRequest(true, true, true, true, false, 4567)
+            && MasteryHiddenFloorRules.IsAppliesGoopDoerTrapRequest(true, true, 0xC5, 0xC5, packedGoopDoer)
+            && !MasteryHiddenFloorRules.IsAppliesGoopDoerTrapRequest(true, true, 0xC5, 0xC5, 0)
+            && MasteryHiddenFloorRules.ShouldSendClientBlackRevolverRedirectRequest(true, true, true, true, 777U, 1.0f)
+            && !MasteryHiddenFloorRules.ShouldSendClientBlackRevolverRedirectRequest(true, true, true, false, 777U, 1.0f)
+            && !MasteryHiddenFloorRules.ShouldSendClientBlackRevolverRedirectRequest(true, true, true, true, 0x80000001U, 1.0f)
+            && MasteryHiddenFloorRules.IsBlackRevolverRedirectTrapRequest(true, true, 0xC4, 0xC4, 777, 1.0f)
+            && !MasteryHiddenFloorRules.IsBlackRevolverRedirectTrapRequest(true, true, 0xC4, 0xC4, 777, 0f)
+            && MasteryHiddenFloorRules.ShouldCheckClientOwnerlessKiPulse(true, true, true, false, 0, true, 0.75f)
+            && !MasteryHiddenFloorRules.ShouldCheckClientOwnerlessKiPulse(true, true, true, true, 0, true, 0.75f)
+            && !MasteryHiddenFloorRules.ShouldCheckClientOwnerlessKiPulse(true, true, true, false, 1, true, 0.75f));
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

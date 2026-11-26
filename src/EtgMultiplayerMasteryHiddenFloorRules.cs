@@ -2502,5 +2502,170 @@ namespace EtgMultiplayer
                 && encodedRadiusTenths >= 5
                 && encodedRadiusTenths <= 80;
         }
+
+        public static bool ShouldForwardClientCheeseWheelCollision(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            int enemyId)
+        {
+            return isClient && sessionActive && isLocalOwner && enemyId > 0;
+        }
+
+        public static bool IsCheeseWheelEatEnemyTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int enemyId)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction && enemyId > 0;
+        }
+
+        public static bool ShouldForwardClientKthuliberSoulDamage(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalCollector,
+            bool hasSoulEnemy)
+        {
+            return isClient && sessionActive && isLocalCollector && hasSoulEnemy;
+        }
+
+        public static bool ShouldForwardClientMicroCuccoDamage(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            int enemyId,
+            float distance,
+            float damage)
+        {
+            return isClient
+                && sessionActive
+                && isLocalOwner
+                && enemyId > 0
+                && distance < 0.5f
+                && damage > 0f;
+        }
+
+        public static bool ShouldForwardClientBonusSpecificDamage(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool killedEnemy,
+            bool guidMatched,
+            int enemyId,
+            float bonusDamage)
+        {
+            return isClient
+                && sessionActive
+                && isLocalOwner
+                && !killedEnemy
+                && guidMatched
+                && enemyId > 0
+                && bonusDamage > 0f;
+        }
+
+        public static int PackEnemyIdAndGunId(int enemyId, int gunPickupId)
+        {
+            if (enemyId <= 0 || enemyId > 0x1FFFF) return 0;
+            int gunId = (gunPickupId > 0 && gunPickupId <= 0x7FF) ? gunPickupId : 0;
+            return (gunId << 17) | (enemyId & 0x1FFFF);
+        }
+
+        public static bool TryUnpackEnemyIdAndGunId(
+            int packed,
+            out int enemyId,
+            out int gunPickupId)
+        {
+            enemyId = 0;
+            gunPickupId = 0;
+            if (packed <= 0 || (packed & ~0xFFFFFFF) != 0) return false;
+            int id = packed & 0x1FFFF;
+            if (id <= 0) return false;
+            enemyId = id;
+            gunPickupId = (packed >> 17) & 0x7FF;
+            return true;
+        }
+
+        public static bool ShouldSendClientAppliesGoopDoerRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool hasGoop,
+            bool synergySatisfied,
+            int enemyId)
+        {
+            return isClient
+                && sessionActive
+                && isLocalOwner
+                && hasGoop
+                && synergySatisfied
+                && enemyId > 0;
+        }
+
+        public static bool IsAppliesGoopDoerTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int packed)
+        {
+            int enemyId;
+            int gunId;
+            return isAuthoritativeHost
+                && sessionActive
+                && action == expectedAction
+                && TryUnpackEnemyIdAndGunId(packed, out enemyId, out gunId);
+        }
+
+        public static bool ShouldSendClientBlackRevolverRedirectRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool isEnemyBullet,
+            uint projectileId,
+            float dirSqrMagnitude)
+        {
+            return isClient
+                && sessionActive
+                && isLocalOwner
+                && isEnemyBullet
+                && projectileId > 0U
+                && projectileId <= (uint)int.MaxValue
+                && dirSqrMagnitude > 0.0001f;
+        }
+
+        public static bool IsBlackRevolverRedirectTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int projectileId,
+            float dirSqrMagnitude)
+        {
+            return isAuthoritativeHost
+                && sessionActive
+                && action == expectedAction
+                && projectileId > 0
+                && dirSqrMagnitude > 0.0001f;
+        }
+
+        public static bool ShouldCheckClientOwnerlessKiPulse(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool isOnCooldown,
+            int activatedCount,
+            bool isInAirRoll,
+            float detectionRadius)
+        {
+            return isClient
+                && sessionActive
+                && isLocalOwner
+                && !isOnCooldown
+                && activatedCount <= 0
+                && isInAirRoll
+                && detectionRadius > 0f;
+        }
     }
 }
