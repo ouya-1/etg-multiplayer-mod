@@ -1,80 +1,100 @@
 # 联机项目审查验证
 
-2026-11-26，第十七轮，基线`175326b6`，黑洞产品`94eb4137`、夹具`8644e22e`，PR1695已合`66b411fb`；compat374/plugin0.374.0、wire255。独立夹具和合并并行main后的组合构建均通过，本轮离线交付完成；整体Goal未完成。PowerShell7/NoProfile，无游戏/Unity/Wwise/Steam执行、部署或发行；未用WINDOW，N/T不适用。
+2026-11-26，第十八轮，开场基线`c8323c85`，#44瞬时单目标compat375/plugin0.375.0、wire255。实际PR1700，独立专项/相邻验证及最新并行main组合构建全部通过；整体Goal未完成。PowerShell7/NoProfile，无游戏/Unity/Wwise/Steam执行、部署或发行；未用WINDOW，N/T不适用。
 
-主线产品、Aristotle隔离工作树夹具、Galileo独立静核、Gibbs独立命令执行。前十六轮原结果在[175326b6验证](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/175326b6d40d255ad5cea6e037b2db7a182a98ab/docs/current/evidence-project-review-20261125/verification.md)，保旧失败/r5接受及PR1688后处理237/0，不改写。
+主线产品/集成、Mill隔离表现、Faraday隔离伤害夹具、Arendt独立资源/静核、Russell独立执行。前十七轮固定在[c8323c85验证](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/c8323c85ee3c31c2bedd2147ff21b8cecc36ab4a/docs/current/evidence-project-review-20261125/verification.md)，保旧失败/作废/r5接受，不改写。
 
-## 已取得的阶段证据
+## 已取得证据
 
 | 项目 | 结果 | 限制 |
 |---|---|---|
-| 基础物理候选全量编译 | 637源/63PNG/18引用，0错48警，compiler0，scratch清 | 早于行星计数扩展 |
-| 行星计数扩展全量编译 | 同上0错48警，scratch清 | 后有报告有效期/原生分支位置小改，需定稿后重编 |
-| 当前产品bd2ddaae完整构建 | 637源/63PNG/18引用，0错48警、compiler0、scratch/DLL清 | 包含原生比较处分派/当前binding租期/完整注册表清理与按新序号更新参数；仍不代玩法夹具 |
-| opcode/策略 | 240/240可达，policy237行、237audited、reasons0，SelfTest执行 | 同opcode扩字段的实际内容需行为夹具验证 |
-| Hello compat374 | 30/0，compile0/test0，cleanup completed | 实际sender/host admission投影，不代完整握手或Steam |
-| 扩协议与表现阶段夹具 | 作者316/0 | 仍是旧表现/新wire参数检查，未运行本轮主机物理与行星闭环场景，不算玩法完成 |
-| 当前产品94eb4137最终构建 | 637源0错48警，compiler0、scratch/DLL清 | 包含Nova原生目标条件修正 |
-| 主机Nova即时/排队伤害 | Gibbs独立33/0，其中新增3个场景组，其余30组回归保留 | 实际HandleEnemyHit/DrainDeferredHostHits与ACK；HealthHaver、传输是模型，不代原生Health伤害效果 |
-| 作者完整黑洞行为 | 最终439/0，九种负控均已取得有效预期失败 | 原生Core/引力/吞弹/碎片/行星比较/爆发回调在CLR执行 |
-| 独立完整黑洞行为 | 439/0；九负控全部有效，见下表 | 新提取实际资源，真实四个产品源及原生方法CLR体；Unity/health/传输明确替身 |
-| 合并并行main后组合构建 | 0978c2aa：637源0错48警、compiler0，scratch/DLL清 | 保留PR1690/1692/1694全部源与验收记录；未重复其已完成行为测试 |
+| 实际资源 | 三共享包379枪/18815组件，gun537启用单一Critical替换，761默认禁用；伤害100/力150/白闪/sticky0.6/Firework | 3空脚本+1内置skin未解析，不代全游戏资产覆盖 |
+| 安装程序集IL | Move原房间/active/瞄点/最近目标、ProcessEnemy原伤害8参数及HandleKnockback true,false已核 | 只读Cecil，不执行Unity |
+| 伤害阶段全量构建 | 独立638源/63PNG/18引用、0错48警 | 早于表现整合，只算阶段构建 |
+| 既有Combat回归 | 独立33/33、compileSuccess=true/testExit0 | 实际Before/Queue/Host/Deferred/ACK，Health/Unity/transport为模型；不代新#44行为验收 |
+| 相邻剑/刀/翻滚/Devolver | 独立31/0、29/0、78/0、182/0 | 原生方法与产品提取的CLR回归；原编译失败/剑旧shape失败保留 |
+| 相邻Freeze | 独立219/0、compile0/test0 | 仅Freeze正控，不代其余状态效果suite；scratch已清 |
+| 表现整合阶段构建 | 独立640源0错48警；并行PR1699合并后组合也640源0错48警 | 早于副枪资源归属修正，保为阶段结果 |
+| 最终源码d6e7a0e9构建 | 独立640源/63PNG/18引用、0错48警、compiler0、scratch已清 | 包含副枪地址修正与并行PR1697/1699；不代专项行为 |
+| 独立静核 | 伤害/击退与最终视觉源均无产品阻断 | 核原生力/权重/0.5秒、源选敌、副枪资源归属、最终VFX位置及绑定转发；未实机 |
+| Hello375 | 独立30/0 | 实际握手内容投影，不代Steam |
+| opcode与策略 | 241/241可达、0不可达，SelfTest退出0 | 独立控制台输出，未单独落日志，不代内容行为 |
+| 可复现资源入口 | 独立执行InstantSingleResources.py退出0，379枪、唯一启用537、761禁用 | DB critical替换遍历，未遍历全部MonoBehaviour或普通/充能/final |
+| 瞬时表现独立行为 | 正控85/0，12类负控均有效 | 实际Move/ProcessEnemy/PlayEffectOnActor、三个SpawnVFX体与产品Harmony；Unity/池/传输为模型，不代像素 |
+| 瞬时单目标独立伤害 | 正控8/0；固定基线与5负控均各1个指定FAIL、无ERROR | 实际原生Move/ProcessEnemy/HandleKnockback与产品选敌/伤害/包验证/重试/ACK；Health/Knockback终端为模型 |
+| 合入PR1702后组合构建 | 45253ded：640源0错48警、compiler0、scratch已清 | 包含并行奇异蛋/宝箱怪修复 |
+| 最后组合构建 | d3be018d：640源/63PNG/18引用、0错48警、compiler0、scratch已清 | 保留并行PR1697/1699/1702/1704；后续仅文档状态修改 |
 
-作者行为正控从396/433/438推进到439；数字变化来自场景和负控异常处理，不是产品完成率。独立最终所有变体compile0，正控test0、负控test1且指定失败标签命中、无ERROR；scratch全部清。
+专项正控、固定基线与17类定向负控均已独立核验。负控测试失败是预期反例，不是产品通过项；本轮未重跑旧实机，不以旧5727作废读数作正控。
 
-| 独立负控 | 检查/失败 |
-|---|---:|
-| PrefabStrength | 439/5 |
-| NoEnd | 439/11 |
-| FrozenCenter | 439/2 |
-| ForgetOnPoseFloor | 439/6 |
-| NoHostCore | 436/13 |
-| ClientReplicaMutation | 439/2 |
-| WrongPhysicsCenter | 401/16 |
-| WrongNovaDamageFlag | 439/1 |
-| NoScopeMapClear | 439/1 |
+## 已暴露并处理的问题
 
-## 已确认而纠正的候选问题
+- 相邻剑/刀/翻滚/Devolver入口首次编译缺BlueGuon、Nova、新Single常量以及刀圈的roll伤害转发依赖。已从实际产品抽取这些成员，并补最小模型字段，不用虚构常量掩盖依赖；首编译失败不算产品失败或有效负控。
+- 剑入口随后编译成功，但旧包长场景把所有非剑包当成至少32字节，未反映BlueGuon/Nova精确32B与Single精确36B。按现役子类型明确检查实际包长，不跳过这三个类型；旧行为失败保留，修正后独立31/0。
+- 视觉夹具首轮在历史IL sidecar条件判断停止，未进入编译，不是行为负控。改为直接只读安装程序集IL后继续，保原结果。
+- 主线审查发现Projectile.Owner按player.CurrentGun填PossibleSourceGun，副枪发出的537暴击可能携主枪资源号；已改按实际VFX引用反查启用Critical资源，独核确认原双持路径可达，最终正控与TrustPossibleGun负控覆盖。
+- 独立TrustPossibleGun首轮编译成功，目标断言已失败，但后续无PossibleSourceGun场景抛空引用，82/8仍判无效负控。只改该mutant：非空时故意取错误枪号，空值保原资源路径；新输出85/7命中指定断言且无ERROR，旧失败不改。没有修改产品迎合负控。
+- 伤害夹具阶段曾缺模型字段编译失败、共享knockback空终端未记录力、重试用例未容纳合法重复ACK、房间模型状态遗漏及汇总计数检查错误；这些阶段失败不当产品负控。修正夹具后8场景及固定基线/5负控全部独立完成，未修改产品去迎合桩。
+- 作者更新#44票面时误把候选分支检查点写成PR已合入。主线回读发现PR仍开放，立即更正正文并评论说明；该记录不作合入或验收证据，最终状态只按服务器实际merge结果记录。
 
-- 初始把Core后置phase/timer当执行位；原初始化帧未遍历，最后执行帧可扣到非正。改为LateUpdate入口捕获原分支条件，源末段仍是原生代码；未宣称网络严格同tick。
-- 原AdjustRigidbodyVelocity吞第三枚BecomeOrbit会爆发，即使OuterLimits标志为false。裸远端执行体直接调用会独立爆发、自毁后再建。已扩为真实累计计数上报源端，由源实例按原资源/原生回调统一爆发和销毁；不缩掉跨玩家弹体交互，不重置计数伪装通过。
-- 累计数心跳必须处于当前binding/floor/lease；当前候选在这些条件后发送，失联后不无限重发。
-- 行星报告/源触发位移到原生`m_planetsEaten > 2`比较处，避免整个方法postfix改变爆发相对速度修改的先后。安装程序集只读IL确认00c5字段读取/00ca常量2/00cb分支精确匹配；原00ad自增不变。自身中心getter匹配1/2/1处，爆发ApplyDamage为8参数。
-- Galileo发现复用爆炸flag4会在主机要求HasBeenEngaged，原OuterLimitsProcessEnemy无此条件。已新增命中子类型0x38，入站32B、即时与排队两条路径都按IsNormalEnemy/health/!IsGone，交原生health处理死亡；保留projectile来源。独立主机33组已过。
-- 行星上报边界正数改用Int32解释，匹配原生int计数，不接受超过Int32.MaxValue的uint。
-- LifeOrb回调疑虑是审查算术误报：0x38 & 0x10 = 0x10，现役ACK前缀已跳过Nova，Knife/Sword位均0；没有为误报改产品。
-- Galileo最终复核94eb4137撤回ACK误报，无其他确认阻塞。反射弹只有同步的一次性重放窗口，仍由主机模拟；未给客机remoteProjectileIds绕过规则。
+## 独立伤害与选择
 
-## 执行失误与边界
+以下目录前缀为`TEMP/etgm-r18-single-damage-`，每项均编译成功，scratch清理。Current执行8场景退出0；其余各1场景退出1、仅指定FAIL、无ERROR。Knockback模型倍率2用于验证乘法和300力度，不冒原生默认5；100伤害/150力来自实际资源。
 
-- 第一次API翻页发现该NAS在页码越界后重复返回同页，主线自己的Python读取进程已核PID/父PID后停止。改为按实际条数与新增ID结束，26open/1012comments、3milestones、0PR、8commits已存；没有改API工具或凭据。
-- 首Hello入口误传src而非仓库根，生成路径src/src，编译未启动；纠正参数后30/0。首结果保留为blocked，不记产品失败。
-- 扩展夹具首237/2为旧wire预期失败，随后缺测试桩常量EnemyHitNativePlayerExplosion编译失败；更新实际68B/标志口径与现役常量4后，表现阶段316/0。这不是玩法负控命中。
-- 首NoHostCore342/7、WrongPhysicsCenter342/5已触发行为失败，但测试读取空DamageSlots导致异常，不能算有效负控；补空集合断言后NoHostCore435/13有效。WrongPhysicsCenter第二轮392/12又在缺行星报告时索引空发送列表；按已失败断言退出该依赖场景后401/16有效。两个异常均是夹具缺陷，旧结果保留。
-- 初次全包扫描脚本引用遇Unity默认资源文件缺失而停止，未产结果；第二次明确计4个未解析脚本引用，匹配9种真实Planet Prefab，不能据此声称全游戏组件扫描完备。
+| 控制 | 结果 | 目录后缀 |
+|---|---|---|
+| Current | 8/0 | current-ac8efc2b668b4f98b890f4abf891b6a8 |
+| Baseline | 选择失败 | baseline-4b25e71913954ddbb237b8006327c644 |
+| NoTargets | 选择失败 | notargets-2dccb79584c746fcad4c3871f8d68e3d |
+| DisabledActor | 选择失败 | disabledactor-8751fc6e50384c45ae36f5cd84c4df7d |
+| BossMultiply | 实际伤害包断言失败 | bossmultiply-3b84d777c9534f71bea5a0a5b9577ec7 |
+| NoForce | 力度包断言失败 | noforce-1efeb0f53c1747c1b419f7a6ccb259c5 |
+| WrongDamageDirection | 原生零伤害方向断言失败 | wrongdamagedirection-160663feef554b2e8a74995d0a56bc2c |
 
-## 输出位置
+## 独立表现负控
 
-均在`C:/Users/admin/AppData/Local/Temp/`，只留结果/日志与必要只读资源JSON，不提交游戏资产、反编译文本或生成二进制。
+全部编译退出0，正控test0，以下负控test1且指定FAIL命中，无运行ERROR。检查数随实际实例数改变，不是功能完成率。目录前缀为`TEMP/etgm-r18-instant-visual-`。
 
-- `etgm-review17-20261126`：开场API与`issue47.json`、`orbit-components.json`（9匹配/4未解析）。
-- `etgm-r17-independent-fullbuild-32d3d356587d4829b7c1204d3cf33742/result.json`：基础物理637源构建。
-- `etgm-r17-current-fullbuild-73930741201444e7b1cd1e22bdd0ed63/result.json`：行星扩展637源构建。
-- `etgm-r17-final-fullbuild-0e9506edb02442159b6e29cf9d1843ad/result.json`：bd2ddaae最终当前产品637源0错48警，cleanup DELETED。
-- `etgm-r17-final-fullbuild-d040d4086f6d4c53a8e26d3ed8756e46/result.json`：94eb4137最终637源0错48警，cleanup DELETED。
-- `etgm-r17-integrated-fullbuild-768ca5038fa842d8afdc9ea71c07dbf0/result.json`：0978c2aa组合637源0错48警，cleanup DELETED。
-- `etgm-r17-blackhole-nova-hit-69ef265490e74b248f3957c4287fc99e/result.json`：主机Nova扩展33/0、生成物全清。旧runner报告issue1142，命令实际带-BlackHoleNova及新增三组；后续仅将该选项的报告归属标47，未改执行代码、未据元数据重跑。
-- `etgm-r17-opcode-candidate-fc5419af45874db19a06940d4e227659`及`etgm-r17-current-opcode-304482347d4b470f840646ecb5a5c117`：阶段/扩展路由stdout/stderr。
-- `etgm-r17-hello374-bdbc766d6f954ecf8f216988f5241046/result.json`：首参数失败；`etgm-r17-hello374-ac0bfac832784b0ea2963eeb79d218a5/result.json`：正确仓库根30/0。
-- 作者阶段仍用旧runner前缀：`etgm-r16-black-hole-d2721e8b751f433b87cab14e5826d690`（237/2），`etgm-r16-black-hole-5dc43418b23545c194d621bc14b03aa0`（缺桩常量编译失败），`etgm-r16-black-hole-d93b8b5ee741453d946b33a426f1b064`（316/0）；scratch均清、结果保留，不改旧失败。
-- 作者最终正控`etgm-r17-black-hole-4ce2ff31c0b942c9a17d785501920263`（439/0）；NoHostCore有效`etgm-r17-black-hole-f6514977bba14cc399e6f64ad40eccaf`（435/13），WrongPhysicsCenter有效`etgm-r17-black-hole-6a803cf24f17488f85e6f3e2656cbbe6`（401/16）。无效负控根分别`etgm-r17-black-hole-b3488c23fc8b42b1b9d9443e659115f9`、`etgm-r17-black-hole-e39c1d506a1b46e69d57836d6d633dc8`、`etgm-r17-black-hole-c20dad7687ab46669c962d7e4093282e`。
-- 作者其余有效负控同`etgm-r17-black-hole-`前缀：PrefabStrength`bef8b57c17ba4828b6dcb449893e929d`433/5、NoEnd`6640953ca4ef43c68bd3d018187f7d93`433/9、FrozenCenter`6e59d1e8fbb84db7ab4d4bae27131be6`433/2、ForgetOnPoseFloor`1dccf4e03caa420d8b352a9e6117f984`433/6、ClientReplicaMutation`98abd43942dc46608ec76dd488d90f49`433/2、WrongNovaDamageFlag`1a4d72a224894113ada498c95636f1e3`433/1、NoScopeMapClear`ea180c201df64f06a08cc2728b6c21ce`433/1。后续只重跑受夹具修正影响项。
-- 独立实际资源`etgm-r17-actual-blackhole-resources-2e483b9a0f564ef8a96c756c1d5b8a8a.json`；下列最终结果均`etgm-r17-black-hole-final-<变体>-<后缀>/result.json`：None`6e082cdaf9c54d4ca4c59f67f9aa8f12`、PrefabStrength`3abb307b6c694bebaa6ac1bb160cc918`、NoEnd`c6af5f2ac2e84d9a91f7485aaf927ea2`、FrozenCenter`9f680be3caf3470b8ac2a31c6749b014`、ForgetOnPoseFloor`9d49d78d7fca4a2a94652bb914225d4f`、NoHostCore`15bc2994619248aa88ce1cb7584861d1`、ClientReplicaMutation`e90c6f776b004a92bd5e8c47a538fc6d`、WrongPhysicsCenter`c40b4857ea8e42f39492d62e8547e170`、WrongNovaDamageFlag`71b06882329144f38900f23ef0bde706`、NoScopeMapClear`295b430e4332493893211f191b56596f`。
+| 控制 | 检查/失败 | 目录后缀 |
+|---|---:|---|
+| None | 85/0 | none-9e2004c2f2b8443f9dee6676f604622b |
+| DropSpawnTwo | 80/8 | dropspawntwo-2df04358c11c48b49731c341bc34d2d5 |
+| DropSpawnThree | 80/8 | dropspawnthree-17e06a41482149998fa0dd751aa17f09 |
+| DropSpawnFour | 80/6 | dropspawnfour-e17deb4c37b346a5915a894b47259d90 |
+| CaptureSpawnPose | 85/5 | capturespawnpose-fa94c1addd224596b3e9821b69634aeb |
+| NoWhite | 85/7 | nowhite-f898156308484ff6951f249b372173f1 |
+| NoSticky | 85/8 | nosticky-3e7c8347a2654f8fb73a34218ef628f3 |
+| OnePose | 77/6 | onepose-ddf0a03597624ae58c2529f19a44cd32 |
+| WrongGun | 85/3 | wronggun-f0a837f02805468a8c22b4515433f4ac |
+| TrustPossibleGun | 85/7 | trustpossiblegun-fixed-682e7006e62b4414a16c645e29b30050 |
+| NoDedup | 85/3 | nodedup-91c5d86202f447ef941125f9ffc1dad6 |
+| WrongBinding | 85/1 | wrongbinding-426181de845a4977b51eab22a2c0010f |
+| NoAddressCheck | 85/2 | noaddresscheck-ea8c0159bd644eeebe8e555ba189fb38 |
 
-## 交付与清理
+无效TrustPossibleGun目录为`trustpossiblegun-ab14e1afe83a49cda11b1455f72376ea`。作者早期sidecar/缺模型编译失败、NoSticky与NoAddressCheck负控异常均保留为无效阶段结果；独立最终版本不依赖临时IL侧文件。
 
-#47/#373分别0/8（本轮+0）、0/22（本轮+0），原r5接受和3/5缺证保。PR1695合入前发现并行PR1690/1692/1694已进main`8ea96d5f`，已读三票正文/全评论、正常merge为0978c2aa，仅状态文档冲突保两边结果，四个非黑洞源/测试文件原样并入，组合编译通过。不reset/rebase、不覆盖并行工作。
+## 最小证据与清理
 
-PR1695实际合入66b411fb，#47正文/≤300字结论已更新，按“源码已合入、实机未验”行政关闭，不补勾；父#373正文/结论已更新且继续开放。逐待推提交安全检查，正常推送/合并，主仓合法快进并核HEAD=origin/main；历史未跟踪工具不动。
+独占输出均在`C:/Users/admin/AppData/Local/Temp/`：
 
-本轮编译/CLR scratch由现役runner删除，三工作者已关闭；集成工作树clean，核绝对TEMP路径/祖先后代无reparse/归属/无消费者后移除。作者测试工作树`etgm-r17-blackhole-authority-tests-worktree`内`tests/__pycache__/BlackHoleResources.cpython-313.pyc`由作者语法检查生成，删除遭自动审批拒绝，未给更具体原因；保留该缓存与包含它的工作树，不跨方式或递归整树重试。该新增清理BLOCKED不改变行为结果。前十四轮16文件、前十三轮七根、前十二轮14文件、前十一轮八DLL及更早拒绝不重试。unitypy_site13当前依赖保，不触local、正式插件、资源、存档配置或.codegraph。
+- `etgm-review18-20261126`：开场API与原#44完整正文/评论。
+- `etgm-review18-resource-a56669688bc840ffb14fd2b734edd92f/resources.json`、`native-il.json`：独立资源与安装程序集IL只读结果。
+- `etgm-r18-independent-combat-481f061803834128969ce362b0727c88/result.json`：33/33；生成源码/程序集由runner清理。
+- `etgm-r18-sword-1699-507c9cddcb0142bfbcd708dfe68788a5`、`etgm-r18-knife-rerun-58e827cb91d24b9286c8b8a3a8ae022d`、`etgm-r18-roll-rerun-d7517f49ad6c49c8ba2c5444ca4f0919`、`etgm-r18-devolver-rerun-b9bf7fa68a6d401a84bbf754c881ab30`：四相邻最终阶段结果。
+- `issue4-candidate-build-21458a1d07f34ecd94584ff6b040d6e6`与`issue4-candidate-build-3c1a7e23acf34376b5f192c1c08addfc`：640源阶段/并行main组合构建，scratch已清。
+- `issue4-candidate-build-079e3a14177442a998aee56fb5ca3bc4`：最终源码d6e7a0e9完整构建640源0错48警，scratch已清。
+- `issue4-candidate-build-b7fa748900964d4f9062a2f3d0cda003`：45253ded组合构建640源0错48警，scratch已清。
+- `issue4-candidate-build-ff7f8b9563bc4d27b28239453c3c05fb`：d3be018d最后组合构建640源0错48警，scratch已清。
+- `etgm-r18-hello-375-f408467b018444f59684e9c04fe49090`：Hello30/0。
+- `etgm-r18-freeze-positive-3747e70fc11d4cdeb47d2bf1df8fb95d`：Freeze219/0，scratch已清。
+- `etgm-r18-fresh-instant-resources-6fb6d450bad740cca0f8ecab543af870.json`：独立重新读取安装资源，供最终两套夹具消费；无历史IL sidecar依赖。
+
+独立构建与专项CLR scratch已清。两作者工作树均干净、变更已集成，关闭工作者后核绝对TEMP路径、祖先/后代无reparse、Administrators归属及无消费者，已通过git worktree移除；仅集成树在用。本轮一条TEMP直接文件清理请求被自动审批以`blocked by policy`在执行前拒绝，没有删除。涉及以下首轮输出，全部原地保留，不重试或递归包含根绕过：
+
+- `etgm-r18-sword-0cbdea138e1544b0b5d1b8ee8d17910b`与`etgm-r18-knife-46ce8b00d5b741308fedbfe25f0793da`各自的`generated-sources.json`、`spans.json`。
+- `etgm-r18-roll-31a8c854b9674e73bb9f0f1b80db90b7`内`0Harmony.dll`、`Combat.cs`、`EtgMultiplayerDeathStreamWire.cs`、`EtgMultiplayerEnemyDeathProfiles.cs`、`EtgMultiplayerProjectileWire.cs`、`Mono.Cecil.dll`、`MonoMod.RuntimeDetour.dll`、`MonoMod.Utils.dll`、`NativeRoll.cs`、`Roll.cs`、`RollDamageFixture.cs`、`RollDamageFixture.exe`、`RollDamageStubs.cs`、`SwordDamageStubs.cs`。
+- 请求还枚举`etgm-r18-devolver-1602be66688a4110bc3a47168d2ec3d1`，当时两个日志/结果均在保留名单，没有拟删文件。Roll rerun与其他rerun不在该拒绝请求范围内。
+
+随后主线只读确认Roll rerun为直接TEMP子目录、祖先无reparse、归属Administrators且无活跃消费者，尝试删除该目录同名14个生成源码/程序集（保留compile.log/result.json/result.txt）。该独立请求也在执行前被自动审批以`blocked by policy`拒绝；`etgm-r18-roll-rerun-d7517f49ad6c49c8ba2c5444ca4f0919`及其14文件现同样冻结保留，不再重试。上述两次拒绝均不改变离线测试结果。
+
+第十七轮作者pyc及包含测试树、此前16文件/七根/14文件/八DLL拒绝保留，不重试、不递归整树绕过；本轮清理不触正式插件、资源、存档、local或.codegraph。

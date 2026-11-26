@@ -37,6 +37,7 @@ public class GameActor : UnityEngine.Object
 public partial class AIActor : GameActor
 {
     public bool IsNormalEnemy = true, IsGone, HasBeenEngaged = true;
+    public bool isActiveAndEnabled = true;
     public bool HasOverrideDodgeRollDeath;
     public string OverrideDodgeRollDeath;
 }

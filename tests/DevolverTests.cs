@@ -20,6 +20,7 @@ namespace UnityEngine
     }
     public class GameObject : Object
     {
+        public bool activeInHierarchy = true;
         public readonly List<Component> components = new List<Component>();
         public T AddComponent<T>() where T : Component, new()
         {
@@ -36,7 +37,11 @@ namespace UnityEngine
         public GameObject gameObject;
         public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }
     }
-    public class MonoBehaviour : Component { }
+    public class MonoBehaviour : Component
+    {
+        public bool enabled = true;
+        public bool isActiveAndEnabled { get { return enabled && gameObject.activeInHierarchy; } }
+    }
     public partial struct Vector2
     {
         public float x, y;

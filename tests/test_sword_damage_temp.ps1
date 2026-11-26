@@ -139,6 +139,9 @@ $selections = [ordered]@{
 }
 if ($Control -eq 'Current') {
     $selections['EtgMultiplayerRollDamage.cs'] = @('EnemyHitNativePlayerRoll', 'EnemyHitNativePlayerFrozenRoll', 'ApplyRemoteEnemyDamage')
+    $selections['EtgMultiplayerPlayerOrbitalDamage.cs'] = @('EnemyHitNativeBlueGuon')
+    $selections['EtgMultiplayerBlackHoleAuthority.cs'] = @('EnemyHitBlackHoleNova')
+    $selections['EtgMultiplayerInstantSingle.cs'] = @('EnemyHitInstantSingle')
 }
 $failed = $false
 try {

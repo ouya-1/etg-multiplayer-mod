@@ -358,6 +358,8 @@ try {
     $pieces = @(Members $combat 'EtgMultiplayerPlugin' $names)
     $mod = Product 'EtgMultiplayerMod.cs'
     $pieces += Members $mod 'EtgMultiplayerPlugin' @('Magic','PacketSize','BuildPacket','WritePacketHeader','PluginVersion')
+    $pieces += Members (Product 'EtgMultiplayerBlackHoleAuthority.cs') 'EtgMultiplayerPlugin' @('EnemyHitBlackHoleNova')
+    $pieces += Members (Product 'EtgMultiplayerInstantSingle.cs') 'EtgMultiplayerPlugin' @('EnemyHitInstantSingle')
     foreach ($selection in @(
         @('EtgMultiplayerRollDamage.cs','EnemyHitNativePlayerRoll','EnemyHitNativePlayerFrozenRoll','ApplyRemoteEnemyDamage'),
         @('EtgMultiplayerSwordDamage.cs','EnemyHitNativePlayerSword'),

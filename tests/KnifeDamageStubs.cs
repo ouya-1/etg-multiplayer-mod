@@ -24,10 +24,15 @@ namespace UnityEngine
         public Transform transform { get { return gameObject.transform; } }
         public T GetComponent<T>() where T : class { return gameObject.GetComponent<T>(); }
     }
-    public class MonoBehaviour : Component { public bool enabled = true; }
+    public class MonoBehaviour : Component
+    {
+        public bool enabled = true;
+        public bool isActiveAndEnabled { get { return enabled && gameObject.activeInHierarchy; } }
+    }
     public class Transform : Component { public Vector3 position; public Transform parent; }
     public class GameObject : Object
     {
+        public bool activeInHierarchy = true;
         public readonly Transform transform;
         private readonly List<Component> components = new List<Component>();
         public GameObject(string name = "fixture") { transform = new Transform { gameObject = this }; }
@@ -86,7 +91,11 @@ public class BraveBehaviour : MonoBehaviour
     public tk2dSprite sprite { get { return GetComponent<tk2dSprite>(); } }
 }
 public class GameActor : BraveBehaviour { public HealthHaver healthHaver; }
-public class AIActor : GameActor { public bool IsNormalEnemy = true, IsGone, HasBeenEngaged; }
+public class AIActor : GameActor
+{
+    public bool IsNormalEnemy = true, IsGone, HasBeenEngaged, HasOverrideDodgeRollDeath;
+    public string OverrideDodgeRollDeath;
+}
 public enum CustomSynergyType { LIGHTKNIVES, TWO_BLADES }
 public class PlayerController : GameActor
 {
@@ -147,6 +156,8 @@ public enum DamageCategory { Normal, DoT, Collision }
 public class HealthHaver : BraveBehaviour
 {
     public GameActor gameActor;
+    public AIActor aiActor { get { return gameActor as AIActor; } }
+    public string overrideDeathAnimation;
     public bool IsBoss, IsDead, vulnerable = true;
     public float currentHealth = 100, lastDamage;
     public int calls;
