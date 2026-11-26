@@ -601,11 +601,16 @@ namespace EtgMultiplayer
             }
         }
 
-        private void ApplyEnemyFlashToBossChild(int id, AIActor actor, tk2dBaseSprite source, tk2dBaseSprite sprite)
+        private void ApplyEnemyFlashToBossChild(int id, AIActor actor, BossChildView part)
         {
             EnemyFlashState flash;
             if (!enemyFlashByEntity.TryGetValue(id, out flash) || flash.elapsed < 0f || flash.firstFrame) return;
-            if (flash.independent ? source != flash.targetSprite : !actor.healthHaver.bodySprites.Contains(source)) return;
+            tk2dBaseSprite source = part.source, sprite = part.sprite;
+            if (flash.independent)
+            {
+                if (source != flash.targetSprite) return;
+            }
+            else if (part.statusMaterial == null && !actor.healthHaver.bodySprites.Contains(source)) return;
             AddEnemyFlashSprite(actor, flash, sprite, true);
             if (flash.clampedMaterials.Contains(source.renderer.sharedMaterial)
                 && !flash.clampedMaterials.Contains(sprite.renderer.sharedMaterial))
@@ -702,6 +707,10 @@ namespace EtgMultiplayer
                 }
             }
             SyncMirrorOverrideMaterial(actor);
+            BossChildren children;
+            if (!actor.OverrideColorOverridden && bossChildren.TryGetValue(id, out children))
+                foreach (BossChildView part in children.statusViews)
+                    part.sprite.renderer.material.SetColor("_OverrideColor", actor.CurrentOverrideColor);
             // R10/R11（用户报告「怪物死亡的粒子特效在非主机端不渲染」）：状态效果**自己挂在身上**的
             // VFX（`GameActorEffect.OverheadVFX`）也是同一条道理——接收端不跑 effect，所以它从来没被
             // 建出来过（实测 `r1-20260918-021211-888`：毒死时主机有 `VFX_Poison_Status`，

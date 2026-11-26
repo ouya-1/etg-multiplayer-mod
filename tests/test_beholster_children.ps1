@@ -45,8 +45,13 @@ if ($text -match 'static EtgMultiplayerPlugin\s*\(') { throw 'static constructor
 
 $sharedPath = Join-Path $project 'src\EtgMultiplayerBossChildren.cs'
 $shared = [IO.File]::ReadAllText($sharedPath)
-foreach ($forbidden in @('Beholster','4b992de5')) {
-    if ($shared.Contains($forbidden)) { throw "Shared BossChildren file changed for Beholster: $forbidden" }
+# The dedicated hooks own enumeration, map keys and lifetime; the shared renderer also
+# handles Beholster presentation (e.g. #318). Check the hooked methods, not the entire file.
+foreach ($hook in @('HasMirroredBossChildren','BossChildSources','BossChildSourcePath','GetBossChildren','DropBossChildren','ClearBossChildren')) {
+    $method = [regex]::Matches($shared, '(?ms)^        private [^\r\n]+\b' + $hook + '\([^)]*\)\s*\{.*?^        \}')
+    if ($method.Count -ne 1 -or $method[0].Value -match 'Beholster|4b992de5') {
+        throw "Beholster map/lifetime must be supplied by the dedicated hook: $hook"
+    }
 }
 # Native82f showed that a compiled source file is not an installed feature: the standalone
 # Unity bootstrap never logged and no 0xAD Beholster map was built. The real Awake lifecycle

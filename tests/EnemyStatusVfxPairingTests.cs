@@ -104,6 +104,9 @@ namespace UnityEngine
     public struct Bounds { public Vector3 min, max; }
     public sealed class Material
     {
+        public Material() { }
+        public Material(Material source) { tint = source.tint; keywords.AddRange(source.keywords); }
+        public static int tintWrites;
         public Color tint = new Color(1, 1, 1, 0);
         public readonly List<string> keywords = new List<string>();
         public bool IsKeywordEnabled(string name) { return keywords.Contains(name); }
@@ -111,9 +114,9 @@ namespace UnityEngine
         public void DisableKeyword(string name) { keywords.Remove(name); }
         public bool HasProperty(string property) { return property == "_OverrideColor"; }
         public Color GetColor(string property) { return tint; }
-        public void SetColor(string property, Color value) { tint = value; }
+        public void SetColor(string property, Color value) { tint = value; tintWrites++; }
     }
-    public sealed class Renderer { public Material material = new Material(); public Material sharedMaterial { get { return material; } } public bool enabled = true; }
+    public sealed class Renderer { public Material material = new Material(); public Material sharedMaterial { get { return material; } set { material = value; } } public bool enabled = true; }
     public static class Time { public static float unscaledTime; }
     public static class Mathf
     {
@@ -139,6 +142,7 @@ public class tk2dBaseSprite
     public Vector2 WorldTopCenter = new Vector2(4, 6);
     public float HeightOffGround;
     public bool usesOverrideMaterial;
+    public Color color = Color.white;
     public bool IsPerpendicular;
     public tk2dSprite[] outlines = new tk2dSprite[0];
     public Transform transform { get { return gameObject.transform; } }
@@ -334,6 +338,9 @@ namespace EtgMultiplayer
         private void BroadcastWorldPacket(byte[] packet) { sent.Add(packet); }
         private void LogBoth(string message) { }
         private static int checks, failures;
+        private sealed class BossChildView { public tk2dBaseSprite source, sprite; public tk2dSprite[] outlines; public string path; public Material statusMaterial, phantomMaterial, material; }
+        private sealed class BossChildren { public readonly List<BossChildView> statusViews = new List<BossChildView>(); }
+        private readonly Dictionary<int, BossChildren> bossChildren = new Dictionary<int, BossChildren>();
         private static void Check(string name, bool condition)
         {
             checks++;

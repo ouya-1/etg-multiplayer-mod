@@ -19,6 +19,7 @@ namespace EtgMultiplayer
             public tk2dSprite outlineOwner;
             public tk2dBaseSprite[] replicaOutlineChildren;
             public Material material;
+            public Material statusMaterial; // Owned normal material for the seven visible Beholster bodies.
             public Material overrideColorMaterial;
             public Material overrideColorBaseline;
             public bool roarDummy;
@@ -32,6 +33,7 @@ namespace EtgMultiplayer
             public AIActor actor;
             public byte[] packet;
             public readonly Dictionary<uint, BossChildView> parts = new Dictionary<uint, BossChildView>();
+            public readonly List<BossChildView> statusViews = new List<BossChildView>();
             public readonly Dictionary<uint, tk2dSpriteCollectionData> collections =
                 new Dictionary<uint, tk2dSpriteCollectionData>();
             public readonly Dictionary<uint, Texture> crackTextures = new Dictionary<uint, Texture>();
@@ -533,10 +535,21 @@ namespace EtgMultiplayer
             }
             if (!jammed)
             {
-                if (part.phantomMaterial != null) part.sprite.renderer.sharedMaterial = baseline;
+                if (part.phantomMaterial != null)
+                {
+                    if (part.statusMaterial != null)
+                    {
+                        baseline = part.statusMaterial;
+                        if (part.sprite.renderer.sharedMaterial != baseline)
+                            baseline.SetColor("_OverrideColor", actor.CurrentOverrideColor);
+                    }
+                    part.sprite.renderer.sharedMaterial = baseline;
+                }
                 return;
             }
             if (part.phantomMaterial == null) part.phantomMaterial = new Material(baseline);
+            if (part.statusMaterial != null && part.sprite.renderer.sharedMaterial != part.phantomMaterial)
+                part.phantomMaterial.SetColor("_OverrideColor", actor.CurrentOverrideColor);
             Material phantom = part.phantomMaterial;
             phantom.shader = desired;
             if (actor.OverrideBlackPhantomShader == null)
@@ -737,14 +750,31 @@ namespace EtgMultiplayer
                     {
                         part.sprite = CreateRocketSprite(part.source, "EtgmBossChild_" + entry.Key + "_" + part.key);
                         part.mesh = new ReplaySpriteMesh();
+                        // Start is frozen. Track the seven drawn status bodies here, not in HealthHaver:
+                        // native BecomeBlackPhantom must not also swap the view shader owned by #318.
+                        if (part.path == BeholsterChildPathRoot + "pupil/" || (part.path.StartsWith(BeholsterChildPathRoot, StringComparison.Ordinal)
+                            && part.path.EndsWith("/body/", StringComparison.Ordinal)))
+                        {
+                            part.sprite.usesOverrideMaterial = true;
+                            part.statusMaterial = part.sprite.renderer.material;
+                            part.statusMaterial.SetColor("_OverrideColor", actor.CurrentOverrideColor);
+                            children.statusViews.Add(part);
+                        }
                         part.sprite.ignoresTiltworldDepth = (part.path == "$etgm-meduzi/crawl/"
                             || part.path == "$etgm-mine-flayer/countdown/"
                             || part.path == "$etgm-cannonbalrog/left-eye/"
                             || part.path == "$etgm-cannonbalrog/right-eye/")
                             ? part.source.ignoresTiltworldDepth : true;
                         if (part.outlines != null && part.outlines.Length > 0 && part.outlines[0] != null)
-                            SpriteOutlineManager.AddOutlineToSprite(part.sprite, part.outlines[0].color,
-                                part.outlines[0].transform.localPosition.z);
+                        {
+                            tk2dSprite outline = part.outlines[0];
+                            // The hidden Beholster gun has a native SinglePassOutline: its material
+                            // carries the black edge, independently of its white vertex color.
+                            Color color = part.path.StartsWith(BeholsterChildPathRoot, StringComparison.Ordinal)
+                                && part.path.EndsWith("/gun/", StringComparison.Ordinal)
+                                ? outline.renderer.sharedMaterial.GetColor("_OverrideColor") : outline.color;
+                            SpriteOutlineManager.AddOutlineToSprite(part.sprite, color, outline.transform.localPosition.z);
+                        }
                     }
                     tk2dSprite sprite = part.sprite;
                     int next = at + BossChildrenWire.RecordSize;
@@ -777,7 +807,7 @@ namespace EtgMultiplayer
                     // UpdateMaterial, which replaces the material with the shared materialInst, so the
                     // override color must be the last write of this tick.
                     ApplyBossChildOverrideColor(part, packet, overrideAt);
-                    ApplyEnemyFlashToBossChild(entry.Key, actor, part.source, sprite);
+                    ApplyEnemyFlashToBossChild(entry.Key, actor, part);
                     // The source can be attached to a perpendicular parent. Recalculating depth as
                     // a standalone sprite puts the king behind his throne. Keep its sampled Z and
                     // propagate that exact depth to the outline using tk2d's attachment path.
@@ -843,6 +873,7 @@ namespace EtgMultiplayer
                             part.sprite.renderer.sharedMaterial = part.overrideColorBaseline;
                         UnityEngine.Object.Destroy(part.sprite.gameObject);
                     }
+                    if (part.statusMaterial != null) UnityEngine.Object.Destroy(part.statusMaterial);
                     if (part.material != null) UnityEngine.Object.Destroy(part.material);
                     if (part.phantomMaterial != null) UnityEngine.Object.Destroy(part.phantomMaterial);
                     if (part.overrideColorMaterial != null) UnityEngine.Object.Destroy(part.overrideColorMaterial);
