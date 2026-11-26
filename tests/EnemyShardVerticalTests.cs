@@ -44,8 +44,8 @@ namespace EtgMultiplayer
         private long shardCapTruncated,shardBurstsCaptured,shardReplayMissing,shardReplays;
         private int shardReplayFrameMax;
         private long shardRecordsReceived,shardInvalid,shardDropped;
-        private readonly List<EnemyShardBurstPending> shardBurstPending=new List<EnemyShardBurstPending>();
-        private readonly EnemyShardBurstRecord shardBurstScratch=new EnemyShardBurstRecord();
+        private readonly List<EnemyShardBurstRecord> shardBurstPending=new List<EnemyShardBurstRecord>();
+        private EnemyShardBurstRecord shardBurstScratch=new EnemyShardBurstRecord();
         private EnemyShardBurstRecord DecodeForTest(byte[] packet) {
             EnemyShardBurstRecord record=new EnemyShardBurstRecord();
             if(!ReadEnemyShardBurstRecord(packet,0,record))throw new Exception("fixture read failed");
@@ -99,11 +99,9 @@ namespace EtgMultiplayer
             p.hosting=false;p.rejectShardReplay=true;
             p.HandleEnemyShardBurst(packet);
             Check(p.shardBurstPending.Count==1&&p.shardRecordsReceived==1,"real receive handler queues missing entity");
-            EnemyShardBurstPending pending=p.shardBurstPending[0];
-            Check(pending.additionalHeightBoost==-3000,"real receive pending retains signed height boost");
-            EnemyShardBurstRecord retry=PendingToRecord(pending);
-            Check(retry.forceZ==150,"pending copy retains vertical force");
-            Check(retry.additionalHeightBoost==-3000,"pending copy retains signed height boost");
+            EnemyShardBurstRecord pending=p.shardBurstPending[0];
+            Check(pending.forceZ==150,"queued record retains vertical force");
+            Check(pending.additionalHeightBoost==-3000,"queued record retains signed height boost");
             replayed=new DebrisObject();replayed.gameObject.sprite=new tk2dSprite();
             replayed.gameObject.debris=replayed;
             UnityEngine.GameObject template=replayed.gameObject;cluster.clusterObjects[0]=replayed;
@@ -128,6 +126,46 @@ namespace EtgMultiplayer
             Check(p.shardReplays==2 && p.shardBurstPending.Count==0,"new floor accepts fresh record for wire zero");
             Array.Copy(BitConverter.GetBytes((ushort)1),0,packet,34,2);
             Check(!ValidateEnemyShardBurst(packet,255),"unused tail two bytes remain required zero");
+        }
+        private static void PendingRecordsAndExpiry()
+        {
+            EtgMultiplayerPlugin p = new EtgMultiplayerPlugin { hosting=false, rejectShardReplay=true };
+            DebrisObject first = new DebrisObject(), second = new DebrisObject();
+            first.gameObject.debris=first; second.gameObject.debris=second;
+            p.prefab=new AIActor { shards=new SpawnShardsOnDeath { shardClusters=new[] {
+                new ShardCluster { clusterObjects=new[] { first, second } }
+            } } };
+            var records = new List<EnemyShardBurstRecord> {
+                new EnemyShardBurstRecord { id=10, objectIndex=0, forceZ=125, additionalHeightBoost=-1000 },
+                new EnemyShardBurstRecord { id=20, objectIndex=1, forceZ=-250, additionalHeightBoost=2000 }
+            };
+            byte[] pair = BuildEnemyShardBurstPacket(255,records,0,2);
+            UnityEngine.Time.unscaledTime=10f;
+            p.HandleEnemyShardBurst(pair);
+            UnityEngine.Time.unscaledTime=15f;
+            for(int i=0;i<4;i++) p.TickEnemyShardFx();
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for(int i=0;i<120;i++) p.TickEnemyShardFx();
+            long retryBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Console.WriteLine("240 warmed pending retries: " + retryBytes + " allocated bytes");
+            Check(retryBytes==0,"retrying without a prefab must not recreate shard records");
+            Check(p.shardBurstPending.Count==2 && p.shardReplayMissing==2 && p.shardReplays==0,
+                "unavailable prefabs stay queued without recounting misses");
+            p.rejectShardReplay=false; UnityEngine.Time.unscaledTime=16f; p.TickEnemyShardFx();
+            Check(p.shardReplays==2 && p.shardBurstPending.Count==0,"both records replay once at the inclusive deadline");
+            Near(first.lastForce.z,1.25f,"first slot keeps its own force after another decode");
+            Near(second.lastForce.z,-2.5f,"second slot keeps its own force");
+            Near(first.additionalHeightBoost,-1f,"first slot keeps its own negative boost");
+            Near(second.additionalHeightBoost,2f,"second slot keeps its own positive boost");
+            p.rejectShardReplay=true;
+            byte[] one=BuildEnemyShardBurstPacket(255,records,0,1);
+            for(int i=0;i<EnemyShardBurstPendingMax;i++) p.HandleEnemyShardBurst(one);
+            p.HandleEnemyShardBurst(BuildEnemyShardBurstPacket(255,records,1,1));
+            Check(p.shardBurstPending.Count==256 && p.shardDropped==1 && p.shardBurstPending[255].id==10,
+                "overflow drops the new record without overwriting the last accepted one");
+            p.rejectShardReplay=false; UnityEngine.Time.unscaledTime=22.1f; p.TickEnemyShardFx();
+            Check(p.shardBurstPending.Count==0 && p.shardDropped==257 && p.shardReplays==2,
+                "expired records drop instead of spawning when prefabs become available");
         }
         private static void SignedReplayDecode()
         {
@@ -167,7 +205,7 @@ namespace EtgMultiplayer
             Check(plugin.shardTraceLines==4096 && plugin.deathDropTraceLines==4096 && plugin.logged==2, "each channel consumes last line only once");
             Check(plugin.shardBurstBatch.Count==3 && plugin.deathDropBatch.Count==3, "all trace modes preserve facts");
         }
-        public static int Main(){ShardCaptureAndReplay();SignedReplayDecode();TraceBudget();Console.WriteLine("SHARD_VERTICAL checks="+checks+" failures="+failures);return failures==0?0:1;}
+        public static int Main(){ShardCaptureAndReplay();PendingRecordsAndExpiry();SignedReplayDecode();TraceBudget();Console.WriteLine("SHARD_VERTICAL checks="+checks+" failures="+failures);return failures==0?0:1;}
     }
 }
 public static class StaticReferenceManager { public static List<DebrisObject> AllDebris=new List<DebrisObject>(); }

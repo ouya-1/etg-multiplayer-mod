@@ -13,7 +13,7 @@ $members=@()
 $mod=[IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerMod.cs'))
 $clear=[regex]::Match($mod,'(?ms)^        private void ClearEnemies\(\).*?^        \}')
 if($clear.Value -notmatch '(?m)^            ClearEnemyShardFx\(\);\s*$'){throw 'ClearEnemies must release shard state'}
-foreach($name in @('ShardSpawnPrefix','ShardSpawnPostfix','HandleEnemyShardBurst','ShardWireIdFor','ResolveShardSlot','QuantizeShardForce','QuantizeShardSpawn','BuildEnemyShardBurstPacket','ReadEnemyShardBurstRecord','ValidateEnemyShardBurst','ReplayShardRecord','PendingToRecord','ClearEnemyShardFx','TickEnemyShardFx','CaptureShardRecord','CanTraceShard','ShardTrace')){
+foreach($name in @('ShardSpawnPrefix','ShardSpawnPostfix','HandleEnemyShardBurst','ShardWireIdFor','ResolveShardSlot','QuantizeShardForce','QuantizeShardSpawn','BuildEnemyShardBurstPacket','ReadEnemyShardBurstRecord','ValidateEnemyShardBurst','ReplayShardRecord','ClearEnemyShardFx','TickEnemyShardFx','CaptureShardRecord','CanTraceShard','ShardTrace')){
  $pattern='(?ms)^        (?:private|internal|public) [^\r\n]*\b'+$name+'\([^)]*\).*?^        \}'
  $m=[regex]::Matches($text,$pattern)
  if($name-eq 'ReplayShardRecord' -and $m.Count-eq 2){$m=@($m[1])}
@@ -24,9 +24,8 @@ foreach($name in @('CaptureDeathDrop','DeathDropTrace','CanTraceDeathDrop','Deat
  $matchesFound=[regex]::Matches($deathDrop,'(?ms)^        private [^\r\n]*\b'+$name+'\([^)]*\).*?^        \}')
  if($matchesFound.Count -ne 1){throw "METHOD_NOT_UNIQUE: $name"};$members+=$matchesFound[0].Value
 }
-foreach($name in @('EnemyShardBurstRecord','EnemyShardBurstPending')){
- $m=[regex]::Matches($text,'(?ms)^        private sealed class '+$name+'\b.*?^        \}');if($m.Count-ne 1){throw "CLASS_NOT_UNIQUE: $name"};$members+=$m[0].Value
-}
+$record=[regex]::Matches($text,'(?ms)^        private sealed class EnemyShardBurstRecord\b.*?^        \}')
+if($record.Count-ne 1){throw 'CLASS_NOT_UNIQUE: EnemyShardBurstRecord'};$members+=$record[0].Value
 foreach($name in @('MsgEnemyShardBurst','EnemyShardBurstHeaderSize','EnemyShardBurstRecordSize','EnemyShardBurstMaxRecords','EnemyShardBurstPerDeathMax','EnemyShardBurstChunkMax','EnemyShardBurstPendingMax','EnemyShardBurstForceUnits','EnemyShardBurstSpawnUnits')){
  $m=[regex]::Matches($text,'(?ms)^        private const [^\r\n]*\b'+$name+'\b[^;]*;');if($m.Count-ne 1){throw "CONSTANT_NOT_UNIQUE: $name"};$members+=$m[0].Value
 }

@@ -54,29 +54,13 @@ namespace EtgMultiplayer
             public short additionalHeightBoost;
             public uint hostFrame;
             public uint hostUtcMs;
-        }
-
-        private sealed class EnemyShardBurstPending
-        {
-            public ushort id;
-            public byte cluster;
-            public byte objectIndex;
-            public short forceX;
-            public short forceY;
-            public short forceZ;
-            public short spawnX;
-            public short spawnY;
-            public ushort height;
-            public short additionalHeightBoost;
-            public uint hostFrame;
-            public uint hostUtcMs;
-            public float expiresAt;
+            public float expiresAt; // Client pending queue only; not on the wire.
         }
 
         private readonly Dictionary<int, ushort> shardDeathWireIds = new Dictionary<int, ushort>();
         private readonly HashSet<int> shardCaptureBeforeIds = new HashSet<int>();
         private readonly List<EnemyShardBurstRecord> shardBurstBatch = new List<EnemyShardBurstRecord>();
-        private readonly List<EnemyShardBurstPending> shardBurstPending = new List<EnemyShardBurstPending>();
+        private readonly List<EnemyShardBurstRecord> shardBurstPending = new List<EnemyShardBurstRecord>();
         private EnemyShardBurstRecord shardBurstScratch = new EnemyShardBurstRecord();
         private SpawnShardsOnDeath shardCaptureOwner;
         private bool shardCaptureActive;
@@ -425,21 +409,10 @@ namespace EtgMultiplayer
                         shardDropped++;
                         continue;
                     }
-                    EnemyShardBurstPending pending = new EnemyShardBurstPending();
-                    pending.id = record.id;
-                    pending.cluster = record.cluster;
-                    pending.objectIndex = record.objectIndex;
-                    pending.forceX = record.forceX;
-                    pending.forceY = record.forceY;
-                        pending.forceZ = record.forceZ;
-                    pending.height = record.height;
-                    pending.additionalHeightBoost = record.additionalHeightBoost;
-                    pending.spawnX = record.spawnX;
-                    pending.spawnY = record.spawnY;
-                    pending.hostFrame = record.hostFrame;
-                    pending.hostUtcMs = record.hostUtcMs;
-                    pending.expiresAt = Time.unscaledTime + 6f;
-                    shardBurstPending.Add(pending);
+                    // The queue owns this decoded record until replay or expiry.
+                    record.expiresAt = Time.unscaledTime + 6f;
+                    shardBurstPending.Add(record);
+                    shardBurstScratch = new EnemyShardBurstRecord();
                 }
             }
         }
@@ -532,7 +505,7 @@ namespace EtgMultiplayer
             float now = Time.unscaledTime;
             for (int i = shardBurstPending.Count - 1; i >= 0; i--)
             {
-                EnemyShardBurstPending pending = shardBurstPending[i];
+                EnemyShardBurstRecord pending = shardBurstPending[i];
                 if (pending == null) { shardBurstPending.RemoveAt(i); continue; }
                 if (now > pending.expiresAt)
                 {
@@ -540,7 +513,7 @@ namespace EtgMultiplayer
                     shardDropped++;
                     continue;
                 }
-                if (ReplayShardRecord(PendingToRecord(pending), false))
+                if (ReplayShardRecord(pending, false))
                 {
                     if (CanTraceShard())
                         ShardTrace("rx-late id=" + pending.id + " guid=" + ShardGuidFor(pending.id)
@@ -559,24 +532,6 @@ namespace EtgMultiplayer
             shardCaptureBeforeIds.Clear();
             shardBurstBatch.Clear();
             shardBurstPending.Clear();
-        }
-
-        private static EnemyShardBurstRecord PendingToRecord(EnemyShardBurstPending pending)
-        {
-            EnemyShardBurstRecord record = new EnemyShardBurstRecord();
-            record.id = pending.id;
-            record.cluster = pending.cluster;
-            record.objectIndex = pending.objectIndex;
-            record.forceX = pending.forceX;
-            record.forceY = pending.forceY;
-            record.forceZ = pending.forceZ;
-            record.height = pending.height;
-            record.additionalHeightBoost = pending.additionalHeightBoost;
-            record.spawnX = pending.spawnX;
-            record.spawnY = pending.spawnY;
-            record.hostFrame = pending.hostFrame;
-            record.hostUtcMs = pending.hostUtcMs;
-            return record;
         }
 
         // 只读证据出口（供原生夹具发布 Axis A 的通道计数；不改变任何发送/接收行为）。
