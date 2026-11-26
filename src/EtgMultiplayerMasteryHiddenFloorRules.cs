@@ -338,5 +338,74 @@ namespace EtgMultiplayer
         {
             return isHost && sessionActive && isFiring && shopId > 0 && !shopAlreadyLoaded;
         }
+
+        public static bool ShouldSendClientChestFuseExtinguishRequest(
+            bool isClient,
+            bool sessionActive,
+            bool chestBroken,
+            bool chestOpen,
+            bool preventFuse,
+            bool hasExtantFuse,
+            bool timedOutLocally)
+        {
+            return isClient
+                && sessionActive
+                && !chestBroken
+                && !chestOpen
+                && !preventFuse
+                && hasExtantFuse
+                && !timedOutLocally;
+        }
+
+        public static bool IsChestFuseExtinguishTrapRequest(
+            bool isHost,
+            bool sessionActive,
+            byte direction,
+            byte expectedDirection)
+        {
+            return isHost && sessionActive && direction == expectedDirection;
+        }
+
+        public static bool ShouldCreditClientMineCartKill(
+            bool isClient,
+            bool sessionActive,
+            bool isEnemyKillStat,
+            bool newlyApplied,
+            bool playerAlive,
+            bool inNativeCart,
+            int localCartKey)
+        {
+            return isClient
+                && sessionActive
+                && isEnemyKillStat
+                && newlyApplied
+                && playerAlive
+                && (inNativeCart || localCartKey > 0);
+        }
+
+        public static bool ShouldCreditHostPassengerMineCartKill(
+            bool isHost,
+            bool sessionActive,
+            bool isEnemyKillStat,
+            bool playerAlive,
+            bool inNativeCart,
+            int localCartKey)
+        {
+            return isHost
+                && sessionActive
+                && isEnemyKillStat
+                && playerAlive
+                && !inNativeCart
+                && localCartKey > 0;
+        }
+
+        public static bool ShouldForwardTablePitFallPose(
+            bool sessionActive,
+            bool fellInPit,
+            bool tableFlipped,
+            bool replayingTableFlip)
+        {
+            return sessionActive && fellInPit && tableFlipped && !replayingTableFlip;
+        }
     }
 }

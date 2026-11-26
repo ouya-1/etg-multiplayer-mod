@@ -132,7 +132,21 @@ foreach ($needle in @(
     'ApplyFireplaceExtinguishTrapPrefix',
     'FireplaceExtinguishTrapAction',
     'HandleBelloFiring',
-    'WakeBelloBeforeFiringPrefix'
+    'WakeBelloBeforeFiringPrefix',
+    'ENEMIES_KILLED_WITH_PITS',
+    'ENEMIES_KILLED_WITH_CHANDELIERS',
+    'ENEMIES_KILLED_WHILE_IN_CARTS',
+    'ClientChestFuseTimeoutPrefix',
+    'ClientObserveChestFusePostfix',
+    'ApplyChestFuseExtinguishTrapPrefix',
+    'ChestFuseExtinguishTrapAction',
+    'MineCartKillProgressPrefix',
+    'MineCartKillProgressPostfix',
+    'HostPassengerMineCartKillPostfix',
+    'TablePitFallPrefix',
+    'CheckHostTablePitFallPostfix',
+    'CheckClientTablePitFallPostfix',
+    'CheckForPitDeath'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"
