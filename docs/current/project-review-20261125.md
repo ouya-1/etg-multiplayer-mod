@@ -293,6 +293,10 @@
 
 完整对照 `src/EtgMultiplayerAdrenaline.cs`、`src/EtgMultiplayerAdrenalineWire.cs`、`decompiled/DodgeRollGameSpeedChallengeModifier.cs` 与 `tests/test_adrenaline_offline.ps1`。真实重连释放方法引用了夹具 `Peer` 未声明的装备字段，默认入口原先连行为检查都没开始；不是生产翻滚失效。范围与清理结论见[翻滚共享钟专题](issue458-adrenaline-semantics-20261105.md)。
 
+### #1884：挑战房上行用连接鉴权，用角色姿态查房
+
+完整读 `src/EtgMultiplayerChallengeRoomTransport.cs`、`EtgMultiplayerChallengeRoomWire.cs`、`EtgMultiplayerNpcGunslingChallenge.cs` 及枪王挑战夹具、用例和入口。沿 `Identity/IdentityAnnouncements → ApplyEnvelopedRemotePose → HandleClientWorldPacket` 对照实际对象：端点只有席位，角色才有房间姿态。原 #1058 替身直接传带房间的角色，#458 只修独立翻滚消息，两者均不覆盖此处。详见 [NPC 专题](npc-interaction-audit-20261115.md)。
+
 ## 全项目仍需继续
 
 `ed0d22f6` 有 7,773 个 tracked 路径（tests 3,329；其余目录数量同下列 `b25b3e12` 基线）。本轮完整阅读两份运动分析器 `tests/analyze_motion_backsteps.py`、`tests/analyze_projectile_motion.ps1`、记录器 `tests/RealPlayProjectileMotion.cs`、轻重档汇总及其离线门；前者测远端身体而非玩家弹。另读完整的 `src/EtgMultiplayerWolfHits.cs` 与 `src/EtgMultiplayerPlayerOrbitalDamage.cs`：Wolf 仅效果的真实包有 action，排队端不因直伤为 0 调用伤害；蓝色轨道石的真实回调转发原生 `DamageToEnemiesOnShot`，原版默认 10，不能仅凭零值分支就推断常规游戏出错。这是源路径核验，不算实机或全域覆盖。

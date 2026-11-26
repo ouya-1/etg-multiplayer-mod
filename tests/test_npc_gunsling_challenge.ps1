@@ -5,7 +5,7 @@ param(
     [string]$SourceRevision = '',
     [ValidateSet('All', 'entry-profile-snapshot', 'departure-and-target-clear', 'clear-without-any-group',
         'host-start-and-floor-reset', 'other-challenge-types', 'native-fallback', 'admission-and-wire',
-        'snapshot-retirement-order')]
+        'snapshot-retirement-order', 'owner-event-pose')]
     [string]$Case = 'All',
     [switch]$IncludeMutations,
     [string]$OutputDirectory = (Join-Path $env:TEMP ('etgm-npc-gunsling-challenge-run-' + [guid]::NewGuid().ToString('N')))
@@ -91,6 +91,7 @@ $report = [ordered]@{
         'Existing ChallengeRoomDriverTests supplies common type/clock/random/floor-data stubs directly. Expanded player/room models preserve its occupancy and selection-counter conventions.'
         'TriggerNewChallenges selects one fixture modifier and invokes the actual InstantiateRoomChallenge/BindRoomChallenge path. This proves driver selection count and transport, not native random weighting or modifier effects.'
         'Transport is an in-memory packet handoff. Resource FSM, payment, combat effects, achievements, minimap/UI, Unity frames, actual network timing and task persistence are not executed.'
+        'Owner uplinks pass the connection, not the separately positioned player. World admission, recovery-mode cache, point-to-room resolution and actual modifier effects are outside this fixture; owner-event-pose records calls at the effect boundary.'
         'Three non-temporary challenge types test real entry/exit and native subscriptions, not new completion/participation rules. Native fallback picks the room; fixture random type choice is deterministic.'
     )
 }
