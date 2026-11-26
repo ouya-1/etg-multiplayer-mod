@@ -437,7 +437,29 @@ foreach ($needle in @(
     'BonusDamageToSpecificEnemies',
     'AppliesGoopDoerModifier',
     'BlackRevolverModifier',
-    'KiPulseItem'
+    'KiPulseItem',
+    'ClientCharmStatusTrapAction',
+    'ClientSpeedStatusTrapAction',
+    'ClientBeamTransmogTrapAction',
+    'DejamEnemyTrapAction',
+    'KatanaChainExplosionTrapAction',
+    'ClientEnemyStatusEffectPostfix',
+    'ApplyClientCharmStatusTrapPrefix',
+    'ApplyClientSpeedStatusTrapPrefix',
+    'ClientBulletStatusBeamTickPrefix',
+    'ClientChaosBeamTickPrefix',
+    'ClientBeamTransmogrifyPrefix',
+    'ApplyClientBeamTransmogTrapPrefix',
+    'ClientDejamEnemyPrefix',
+    'ApplyDejamEnemyTrapPrefix',
+    'TryTriggerClientKatanaChainExplosion',
+    'ApplyKatanaChainExplosionTrapPrefix',
+    'ClientOnKilledSynergyHitPostfix',
+    'TryTriggerClientOnKilledSynergy',
+    'BulletStatusEffectItem',
+    'ChaosBulletsItem',
+    'ModifyProjectileSynergyProcessor',
+    'OnKilledEnemySynergyProcessor'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"
