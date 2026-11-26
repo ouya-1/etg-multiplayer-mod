@@ -6,7 +6,7 @@
 
 开场基线`c8323c85`，已fetch核HEAD=origin/main；26开放Issue正文/1013条去重完整评论、3里程碑、0开放PR、最新8提交已取。#44按#373说明重开，原0/8、5112失败及5727作废结果保留。随后并行PR1697已合，正常快进候选至`f4182d2d`，保留#1696全部产品/测试与状态记录，读正文/全部评论；不reset/rebase。主仓历史未跟踪`tools/_review_ildump.ps1`未动；父AGENTS不存在，PowerShell7禁profile，CodeGraph先导航、源码/只读IL实核，不改索引。
 
-compat375/plugin0.375.0、wire255，实际[PR1700](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1700)核验通过待合。并行PR1697/1699/1702/1704已读相关正文/全部评论，正常合并保留两边实现和记录；最新main`54171321`组合为`d3be018d`，最终构建640源0错48警。主线实现/集成、Mill隔离树表现、Faraday隔离树伤害夹具、Arendt独立资源/静核、Russell命令执行分开。无游戏/Unity/Wwise/Steam执行、部署或发行；未用WINDOW，N/T不适用。[专题](instant-single-audit-20261126.md)记录资源、原生语义与边界，[验证](evidence-project-review-20261125/verification.md)记录实际结果。
+compat375/plugin0.375.0、wire255，实际[PR1700](http://192.168.5.4:51873/admin/etg-multiplayer-mod/pulls/1700)已合`8701de74`，服务器状态已回读。#44正文与短评论已更新，按源码已合入、实机未验行政关闭，原0/8不补勾；父#373仍0/22开放。并行PR1697/1699/1702/1704已读正文/全部评论，正常合并保两边实现；`d3be018d`最终组合640源0错48警。主线实现/集成、Mill隔离表现、Faraday隔离伤害夹具、Arendt独立静核、Russell执行分开。无游戏/Unity/Wwise/Steam执行、部署或发行；未用WINDOW，N/T不适用。[专题](instant-single-audit-20261126.md)、[验证](evidence-project-review-20261125/verification.md)记录边界。
 
 ## 确认的缺陷与修复
 
