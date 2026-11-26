@@ -5,18 +5,21 @@ using UnityEngine;
 
 // 详情版：枪械按实际模块读取伤害、DPS、弹匣/备弹、换弹、射速、弹速、射程、击退与散布；
 // 主动道具显示次数/冷却；商店读实际价格。短简介与完整图鉴不再按字数截断，正文可滚动。
-// 数值来源与语义见 EtgMultiplayerDropInfoDetails.cs；Wiki 仅参考字段，不写死外部数据。
+// 结构化解析在 EtgMultiplayerDropInfoLayout.cs；数值来源与语义见 EtgMultiplayerDropInfoDetails.cs。
 namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
         // ---- 尺寸（全部 × HudScale()）--------------------------------------
         // 行高取样式自身行高，给位图字形留下实际高度，避免裁掉下半截。
-        private const float DropInfoPanelMaxWidth = 360f;
-        private const float DropInfoPanelMaxHeight = 520f;
-        private const float DropInfoPanelIconSize = 30f;
-        private const float DropInfoPanelPad = 8f;
-        private const float DropInfoPanelGap = 6f;          // 行间距；两个方框之间也用它
+        private const float DropInfoPanelMaxWidth = 400f;
+        private const float DropInfoPanelMaxHeight = 560f;
+        private const float DropInfoPanelIconSize = 40f;
+        private const float DropInfoPanelPad = 10f;
+        private const float DropInfoPanelGap = 8f;          // 块与块间距；与下方提示框之间也用它
+        private const float DropInfoSectionGap = 10f;
+        private const float DropInfoScrollbarWidth = 8f;
+        private const float DropInfoScrollbarGap = 6f;
         private const float DropInfoPanelTopOffset = 288f;  // 量不到队伍血条时的回落锚点（见文件头）
         private const float DropInfoLogInterval = 10f;
 
@@ -48,7 +51,73 @@ namespace EtgMultiplayer
             public float distance;
         }
 
+        private sealed class DropInfoHeaderBadgeRect
+        {
+            public float x;
+            public float y;
+            public float width;
+            public float height;
+            public DropInfoBadge badge;
+        }
+
+        private sealed class DropInfoStatRowLayout
+        {
+            public float y;
+            public float height;
+            public bool fullSpan;
+            public DropInfoStatItem left;
+            public DropInfoStatItem right;
+        }
+
+        private sealed class DropInfoSynergyRowLayout
+        {
+            public float y;
+            public float height;
+            public float nameHeight;
+            public float needsHeight;
+            public DropInfoSynergyItem item;
+        }
+
+        private sealed class DropInfoVisualLayout
+        {
+            public float width = -1f;
+            public float scale = -1f;
+            public float totalHeight;
+            public float summaryY;
+            public float summaryHeight;
+            public float summaryTextHeight;
+            public float statsSectionY;
+            public float statsHeaderHeight;
+            public float primaryCardY;
+            public float primaryCardHeight;
+            public List<DropInfoStatRowLayout> primaryRows = new List<DropInfoStatRowLayout>();
+            public float secondaryGridY;
+            public float secondaryGridHeight;
+            public List<DropInfoStatRowLayout> secondaryRows = new List<DropInfoStatRowLayout>();
+            public float synergySectionY;
+            public float synergyHeaderHeight;
+            public List<DropInfoSynergyRowLayout> synergyRows = new List<DropInfoSynergyRowLayout>();
+            public float synergyMoreY;
+            public float synergyMoreHeight;
+            public float fullEntrySectionY;
+            public float fullEntryHeaderHeight;
+            public float fullEntryTextY;
+            public float fullEntryTextHeight;
+            public float notesY;
+            public float ownerNoteHeight;
+            public float itemNoteHeight;
+        }
+
         private DropInfoRow dropInfoRow;
+        private DropInfoVisualModel dropInfoVisual;
+        private DropInfoVisualLayout dropInfoVisualLayout;
+        private readonly List<DropInfoHeaderBadgeRect> dropInfoHeaderBadges = new List<DropInfoHeaderBadgeRect>();
+        private float dropInfoHeaderWidth = -1f;
+        private float dropInfoHeaderScale = -1f;
+        private float dropInfoHeaderNameWidth = -1f;
+        private float dropInfoHeaderNameHeight;
+        private float dropInfoHeaderBadgesHeight;
+        private string dropInfoHeaderDisplayName = "";
         private int dropInfoSignature = -1;
         private float dropInfoLayoutScale = -1f;
         private float dropInfoStyleScale = -1f;
@@ -60,6 +129,11 @@ namespace EtgMultiplayer
         private bool dropInfoIconResolved;
         private GUIStyle dropInfoTitleStyle, dropInfoNameStyle, dropInfoQualityStyle, dropInfoSubStyle,
             dropInfoHintStyle, dropInfoIconFallbackStyle;
+        private GUIStyle dropInfoBadgeStyle, dropInfoSectionStyle, dropInfoSummaryStyle,
+            dropInfoStatLabelStyle, dropInfoStatValueStyle, dropInfoStatPrimaryValueStyle,
+            dropInfoSynergyNameStyle, dropInfoSynergyNeedsStyle, dropInfoSynergyActiveNameStyle,
+            dropInfoSynergyActiveNeedsStyle, dropInfoOwnerNoteStyle, dropInfoScrollCueStyle,
+            dropInfoShareStyle, dropInfoScrollTrackStyle;
         private long dropInfoBuilds, dropInfoDraws, dropInfoIconMissing;
         private float dropInfoLogAt;
         private int dropInfoRectX, dropInfoRectY, dropInfoRectW, dropInfoRectH;
@@ -100,17 +174,20 @@ namespace EtgMultiplayer
                 EmitDropInfoLine();
                 return;
             }
+            if (dropInfoVisual == null) dropInfoVisual = BuildDropInfoVisual(dropInfoRow);
             dropInfoDraws++;
 
+            float pad = DropInfoPanelPad * scale;
+            float unit = Mathf.Max(1f, Mathf.Round(scale));
             Vector2 origin = HudOrigin();
-            float x = origin.x + DropInfoPanelPad * scale;
+            float x = origin.x + pad;
             float top = origin.y + DropInfoPanelTopOffset * scale;
             float teamBottom = TeamVitalsBottom();
             if (teamBottom > 0f) top = origin.y + teamBottom + DropInfoPanelGap * scale;
-            float available = Mathf.Max(0f, Screen.height - DropInfoPanelPad * scale - top);
+            float available = Mathf.Max(0f, Screen.height - pad - top);
             float width = Mathf.Min(DropInfoPanelMaxWidth * scale,
-                Mathf.Max(0f, Screen.width - x - DropInfoPanelPad * scale));
-            if (width < 150f * scale || available < 80f * scale)
+                Mathf.Max(0f, Screen.width - x - pad));
+            if (width < 180f * scale || available < 90f * scale)
             {
                 ClearDropInfoIcon();
                 RecordDropInfoRect(0, 0, 0, 0, scale);
@@ -118,84 +195,160 @@ namespace EtgMultiplayer
                 return;
             }
 
-            float lineHeight = DropInfoLineHeight(dropInfoTitleStyle);
-            float nameHeight = DropInfoLineHeight(dropInfoNameStyle);
-            float qualityHeight = DropInfoLineHeight(dropInfoQualityStyle);
-            float hintHeight = DropInfoLineHeight(dropInfoHintStyle);
             float iconSize = DropInfoPanelIconSize * scale;
-            float rowHeight = Mathf.Max(iconSize, nameHeight + qualityHeight);
+            float iconGap = 10f * scale;
+            float textWidth = Mathf.Max(40f, width - pad * 2f - iconSize - iconGap);
+            string topRightTag = DropInfoHeaderTag();
+            float tagChipWidth = topRightTag.Length > 0
+                ? MeasureDropInfoWidth(dropInfoBadgeStyle, topRightTag) + 12f * scale
+                : 0f;
+            float tagHeight = topRightTag.Length > 0
+                ? DropInfoLineHeight(dropInfoBadgeStyle) + 2f * scale
+                : 0f;
+            float nameWidth = tagChipWidth > 0f
+                ? Mathf.Max(48f * scale, textWidth - tagChipWidth - 6f * scale)
+                : textWidth;
+            SyncDropInfoHeader(textWidth, nameWidth, scale);
+
+            float badgesGap = dropInfoHeaderBadges.Count > 0 ? 4f * scale : 0f;
+            float headerTextHeight = dropInfoHeaderNameHeight + badgesGap + dropInfoHeaderBadgesHeight;
+            float headerContentHeight = Mathf.Max(iconSize, headerTextHeight);
+            float headerBottomPad = 8f * scale;
+            float headerBandHeight = pad + headerContentHeight + headerBottomPad;
+
+            float hintHeight = DropInfoLineHeight(dropInfoHintStyle);
+            float scrollCueHeight = DropInfoLineHeight(dropInfoScrollCueStyle) + 6f * scale;
             bool showCycleHint = pickupHighlightCandidates.Count >= 2;
             // 共享提示随“倒地/暂停/待共享”实时变化；行对象只在选中变化时重建，所以这里每帧重算，
             // 缓存一份会在状态变化后继续显示旧的“F 共享”。
             string shareHint = dropInfoRow.pickup != null
                 ? DropInfoShareHintText(dropInfoRow.pickup) : "";
             float shareBoxHeight = shareHint.Length > 0
-                ? DropInfoPanelPad * 2f * scale + hintHeight : 0f;
-            if (available < 130f * scale)
+                ? DropInfoTextHeight(dropInfoShareStyle, shareHint, width - pad * 2f) + pad * 1.4f
+                : 0f;
+            if (available < 150f * scale)
             {
                 showCycleHint = false;
                 shareHint = "";
                 shareBoxHeight = 0f;
             }
-            // 先按面板实际宽度排一次正文（滚动条宽度在绘制时再修正），高度估算不会继续用最大宽度。
-            DropInfoLayoutDetails(width - DropInfoPanelPad * 2f * scale, scale);
-            // chrome 与绘制侧用同一个 2f 间距；详情区至少留两行，否则滚动条只有 1px、正文永远看不到。
-            float chrome = lineHeight + rowHeight + 2f * scale + DropInfoPanelPad * 2f * scale
-                + (showCycleHint ? hintHeight + DropInfoPanelGap * scale : 0f);
-            float minDetails = DropInfoLineHeight(dropInfoSubStyle) * 2f;
+
+            float bodyTopGap = 8f * scale;
+            float cycleFooterHeight = showCycleHint ? hintHeight + 10f * scale : 0f;
+            float baseChrome = headerBandHeight + unit + bodyTopGap
+                + (showCycleHint ? cycleFooterHeight : pad);
             float maxPanelHeight = Mathf.Min(available - shareBoxHeight, DropInfoPanelMaxHeight * scale);
-            if (maxPanelHeight < chrome + minDetails)
+            float fullWidth = Mathf.Max(40f, width - pad * 2f);
+            DropInfoLayoutDetails(fullWidth, scale);
+
+            float bodyTotal = dropInfoVisualLayout != null ? dropInfoVisualLayout.totalHeight : 0f;
+            float scrollbarReserve = (DropInfoScrollbarWidth + DropInfoScrollbarGap) * scale;
+            bool needsScroll = bodyTotal > (maxPanelHeight - baseChrome - 1f);
+            if (needsScroll)
+            {
+                float narrowedWidth = Mathf.Max(40f, fullWidth - scrollbarReserve);
+                DropInfoLayoutDetails(narrowedWidth, scale);
+                bodyTotal = dropInfoVisualLayout != null ? dropInfoVisualLayout.totalHeight : 0f;
+            }
+            else
+            {
+                scrollCueHeight = 0f;
+            }
+
+            float minDetails = DropInfoLineHeight(dropInfoSubStyle) * 2f;
+            if (maxPanelHeight < baseChrome + scrollCueHeight + minDetails)
             {
                 ClearDropInfoIcon();
                 RecordDropInfoRect(0, 0, 0, 0, scale);
                 EmitDropInfoLine();
                 return;
             }
-            float height = Mathf.Min(maxPanelHeight,
-                chrome + DropInfoDetailsHeight(dropInfoRow, scale));
 
+            float height = Mathf.Min(maxPanelHeight,
+                baseChrome + scrollCueHeight + bodyTotal + 2f * scale);
             Rect panel = new Rect(x, top, width, height);
             RecordDropInfoRect(Mathf.RoundToInt(panel.x), Mathf.RoundToInt(panel.y),
                 Mathf.RoundToInt(panel.width), Mathf.RoundToInt(panel.height), scale);
-            UiSkin.DrawTipBase(panel, false);
-            float cursor = panel.y + DropInfoPanelPad * scale;
-            UiSkin.ShadowLabel(new Rect(panel.x + DropInfoPanelPad * scale, cursor,
-                panel.width - DropInfoPanelPad * 2f * scale, lineHeight), DropInfoTextTitle(), dropInfoTitleStyle);
-            cursor += lineHeight;
-            float textX = panel.x + DropInfoPanelPad * scale + iconSize + 4f * scale;
-            float textWidth = panel.xMax - DropInfoPanelPad * scale - textX;
-            // 建行时按最大宽度裁名称；实际面板更窄（小窗口）时按真实宽度重裁，避免文字溢出卡片。
-            if (Mathf.Abs(textWidth - 52f * scale - dropInfoRow.nameWidth) > 0.5f)
+
+            // 主卡片外框 + 顶栏暗带 + 底部分隔线
+            UiTheme.Panel(panel, UiTheme.WithAlpha(UiTheme.Surface, 0.96f), UiTheme.Brass, scale);
+            Rect headerBand = new Rect(panel.x + 2f * unit, panel.y + 2f * unit,
+                panel.width - 4f * unit, Mathf.Max(0f, headerBandHeight - 2f * unit));
+            UiTheme.Fill(headerBand, UiTheme.WithAlpha(UiTheme.Band, 0.94f));
+            UiTheme.Fill(new Rect(panel.x + 2f * unit, panel.y + headerBandHeight,
+                panel.width - 4f * unit, unit), UiTheme.Line);
+
+            // 品质边框图标槽位（先画底座与描边，保持 DrawDropInfoIcon 内部逻辑不变）
+            float iconTop = panel.y + pad + Mathf.Max(0f, (headerContentHeight - iconSize) * 0.5f);
+            Rect iconSlot = new Rect(panel.x + pad, iconTop, iconSize, iconSize);
+            UiTheme.Fill(iconSlot, UiTheme.Backdrop);
+            UiTheme.Frame(iconSlot, UiTheme.WithAlpha(dropInfoRow.qualityColor, 0.85f), unit);
+            float inset = 3f * scale;
+            DrawDropInfoIcon(dropInfoRow, new Rect(iconSlot.x + inset, iconSlot.y + inset,
+                Mathf.Max(4f, iconSlot.width - inset * 2f),
+                Mathf.Max(4f, iconSlot.height - inset * 2f)));
+
+            // 顶栏物品名称 + 右上角序号/标题芯片 + 内联徽章
+            float textX = iconSlot.xMax + iconGap;
+            float textTop = panel.y + pad + Mathf.Max(0f, (headerContentHeight - headerTextHeight) * 0.5f);
+            if (topRightTag.Length > 0)
             {
-                dropInfoRow.nameWidth = textWidth - 52f * scale;
-                dropInfoRow.name = FitDropInfoText(dropInfoRow.fullName, dropInfoRow.nameWidth, 12f * scale);
+                Rect tagRect = new Rect(panel.xMax - pad - tagChipWidth, textTop, tagChipWidth, tagHeight);
+                UiTheme.Fill(tagRect, UiTheme.SurfaceRaised);
+                UiTheme.Frame(tagRect, UiTheme.Border, unit);
+                UiSkin.ShadowLabel(tagRect, topRightTag, dropInfoBadgeStyle);
             }
-            DrawDropInfoIcon(dropInfoRow, new Rect(panel.x + DropInfoPanelPad * scale,
-                cursor + Mathf.Max(0f, (rowHeight - iconSize) * 0.5f), iconSize, iconSize));
             dropInfoNameStyle.normal.textColor = dropInfoRow.qualityColor;
-            UiSkin.ShadowLabel(new Rect(textX, cursor, textWidth, nameHeight),
-                dropInfoRow.name, dropInfoNameStyle);
-            dropInfoQualityStyle.normal.textColor = dropInfoRow.qualityColor;
-            UiSkin.ShadowLabel(new Rect(textX, cursor + nameHeight, textWidth, qualityHeight),
-                DropInfoTextQualityLabel() + " " + dropInfoRow.quality, dropInfoQualityStyle);
-            cursor += rowHeight + 2f * scale;
-            float bottom = panel.yMax - DropInfoPanelPad * scale
-                - (showCycleHint ? hintHeight + DropInfoPanelGap * scale : 0f);
-            DrawDropInfoDescription(new Rect(panel.x + DropInfoPanelPad * scale, cursor,
-                panel.width - DropInfoPanelPad * 2f * scale, Mathf.Max(0f, bottom - cursor)), scale);
+            UiSkin.ShadowLabel(new Rect(textX, textTop, nameWidth, dropInfoHeaderNameHeight),
+                dropInfoHeaderDisplayName, dropInfoNameStyle);
+            DrawDropInfoHeaderBadges(textX, textTop + dropInfoHeaderNameHeight + badgesGap, unit, scale);
+
+            // 可滚动详情区
+            float viewportTop = panel.y + headerBandHeight + unit + bodyTopGap;
+            float footerStart = panel.yMax - (showCycleHint ? cycleFooterHeight : pad);
+            float scrollCueTop = footerStart - scrollCueHeight;
+            float viewportHeight = Mathf.Max(0f,
+                (needsScroll ? scrollCueTop - 2f * scale : footerStart) - viewportTop);
+            Rect viewport = new Rect(panel.x + pad, viewportTop, fullWidth, viewportHeight);
+            DrawDropInfoDescription(viewport, scale);
+
+            // 滚动提示条
+            if (needsScroll && scrollCueHeight > 0f)
+            {
+                Rect cueRect = new Rect(panel.x + pad, scrollCueTop, fullWidth, scrollCueHeight);
+                UiTheme.Fill(cueRect, UiTheme.WithAlpha(UiTheme.Band, 0.85f));
+                float maxScroll = Mathf.Max(0f, bodyTotal - viewportHeight);
+                bool canScrollDown = dropInfoScroll.y < maxScroll - 2f;
+                string cueText = canScrollDown
+                    ? "▼ " + DropInfoTextLabel(DropInfoLabel.Scroll)
+                    : "▲ 已到底部";
+                dropInfoScrollCueStyle.normal.textColor = canScrollDown
+                    ? (Color)UiTheme.Brass : (Color)UiTheme.Faint;
+                UiSkin.ShadowLabel(cueRect, cueText, dropInfoScrollCueStyle);
+            }
+
+            // 多候选切换底栏
             if (showCycleHint)
-                UiSkin.ShadowLabel(new Rect(panel.x + DropInfoPanelPad * scale,
-                    panel.yMax - DropInfoPanelPad * scale - hintHeight,
-                    panel.width - DropInfoPanelPad * 2f * scale, hintHeight),
-                    DropInfoTextCycleHint(), dropInfoHintStyle);
+            {
+                UiTheme.Fill(new Rect(panel.x + pad, footerStart, fullWidth, unit), UiTheme.Line);
+                Rect cycleRect = new Rect(panel.x + pad, footerStart + 4f * scale, fullWidth, hintHeight);
+                dropInfoHintStyle.normal.textColor = UiTheme.Muted;
+                UiSkin.ShadowLabel(cycleRect, DropInfoTextCycleHint(), dropInfoHintStyle);
+            }
+
+            // 实时 F 共享浮框
             if (shareHint.Length > 0)
             {
                 Rect shareBox = new Rect(panel.x, panel.yMax + DropInfoPanelGap * scale,
                     panel.width, shareBoxHeight);
-                UiSkin.DrawTipBase(shareBox, false);
-                UiSkin.ShadowLabel(new Rect(shareBox.x + DropInfoPanelPad * scale,
-                    shareBox.y + DropInfoPanelPad * scale, shareBox.width - DropInfoPanelPad * 2f * scale,
-                    hintHeight), shareHint, dropInfoHintStyle);
+                UiTheme.Panel(shareBox, UiTheme.WithAlpha(UiTheme.SurfaceRaised, 0.96f),
+                    UiTheme.BrassBright, scale);
+                UiTheme.Fill(new Rect(shareBox.x + 4f * unit, shareBox.y + 4f * unit,
+                    2f * unit, shareBox.height - 8f * unit), UiTheme.BrassBright);
+                UiSkin.ShadowLabel(new Rect(shareBox.x + pad + 4f * unit,
+                    shareBox.y + pad * 0.7f,
+                    shareBox.width - pad * 2f - 4f * unit,
+                    shareBox.height - pad * 1.4f), shareHint, dropInfoShareStyle);
             }
 
             if (!dropInfoVisible)
@@ -225,77 +378,656 @@ namespace EtgMultiplayer
             return !panelOpen && !settlementPending && !settlementFinalized;
         }
 
-        // 正文各块统一用"块前留一个 gap"的规则；高度与绘制共用这一条，避免两边漂移。
-        private static float DropInfoDetailsHeight(DropInfoRow row, float scale)
+        private string DropInfoHeaderTag()
         {
-            float gap = DropInfoPanelGap * scale;
-            float height = row.typeHeight;
-            if (row.stats.Length > 0) height += gap + row.statsHeight;
-            if (row.synergy.Length > 0) height += gap + row.synergyHeight;
-            if (row.description.Length > 0) height += gap + row.descriptionHeight;
-            if (row.note.Length > 0) height += gap + row.noteHeight;
-            if (row.itemNote.Length > 0) height += gap + row.itemNoteHeight;
-            return height;
+            string customTitle = DropInfoTextTitle();
+            bool hasCustomTitle = !string.IsNullOrEmpty(customTitle) && customTitle != "掉落物";
+            string selection = pickupHighlightCandidates.Count >= 2 ? DropInfoSelectionText() : "";
+            if (hasCustomTitle && selection.Length > 0) return customTitle + " · " + selection;
+            if (hasCustomTitle) return customTitle;
+            return selection;
+        }
+
+        private DropInfoVisualModel BuildDropInfoVisual(DropInfoRow row)
+        {
+            DropInfoVisualLabels labels = new DropInfoVisualLabels();
+            labels.typeLabel = DropInfoTextTypeLabel();
+            labels.qualityLabel = DropInfoTextQualityLabel();
+            labels.summaryLabel = DropInfoTextLabel(DropInfoLabel.Summary);
+            labels.gunSummaryLabel = DropInfoTextGunSummary();
+            labels.descriptionLabel = DropInfoTextLabel(DropInfoLabel.Description);
+            labels.estimatedLabel = DropInfoTextEstimated();
+            labels.damageLabel = DropInfoTextDamage();
+            labels.magazineLabel = DropInfoTextMagazine();
+            labels.reserveAmmoLabel = DropInfoTextReserveAmmo();
+            labels.reloadLabel = DropInfoTextReload();
+            labels.fireIntervalLabel = DropInfoTextFireInterval();
+            labels.burstLabel = DropInfoTextBurst();
+            labels.burstIntervalLabel = DropInfoTextBurstInterval();
+            labels.chargeLabel = DropInfoTextCharge();
+            labels.projectileSpeedLabel = DropInfoTextProjectileSpeed();
+            labels.rangeLabel = DropInfoTextRange();
+            labels.knockbackLabel = DropInfoTextKnockback();
+            labels.spreadLabel = DropInfoTextSpread();
+            labels.modulesLabel = DropInfoTextModules();
+            labels.priceLabel = DropInfoTextPrice();
+            labels.saleLabel = DropInfoTextSale();
+            labels.unsellableLabel = DropInfoTextUnsellable();
+            labels.usesLabel = DropInfoTextUses();
+            labels.roomCooldownLabel = DropInfoTextRoomCooldown();
+            labels.timeCooldownLabel = DropInfoTextTimeCooldown();
+            labels.damageCooldownLabel = DropInfoTextDamageCooldown();
+            labels.synergyLabel = DropInfoTextSynergy();
+            labels.synergyMoreLabel = DropInfoTextSynergyMore();
+            labels.synergyActiveLabel = DropInfoTextSynergyActive();
+            return DropInfoVisualParser.Parse(row.quality, row.type, row.stats, row.synergy,
+                row.description, row.note, row.itemNote, labels);
+        }
+
+        private void SyncDropInfoHeader(float badgeMaxWidth, float nameWidth, float scale)
+        {
+            if (dropInfoRow == null) return;
+            if (dropInfoVisual == null) dropInfoVisual = BuildDropInfoVisual(dropInfoRow);
+            if (Mathf.Abs(dropInfoHeaderWidth - badgeMaxWidth) < 0.5f
+                && Mathf.Abs(dropInfoHeaderNameWidth - nameWidth) < 0.5f
+                && Mathf.Abs(dropInfoHeaderScale - scale) < 0.001f)
+            {
+                return;
+            }
+            dropInfoHeaderWidth = badgeMaxWidth;
+            dropInfoHeaderNameWidth = nameWidth;
+            dropInfoHeaderScale = scale;
+
+            dropInfoRow.nameWidth = nameWidth;
+            dropInfoRow.name = FitDropInfoText(dropInfoRow.fullName, nameWidth, 16f * scale);
+            float twoLineMax = DropInfoLineHeight(dropInfoNameStyle) * 2f + 2f * scale;
+            dropInfoHeaderDisplayName = FitDropInfoMultiline(dropInfoRow.fullName, nameWidth, twoLineMax);
+            dropInfoHeaderNameHeight = DropInfoTextHeight(dropInfoNameStyle, dropInfoHeaderDisplayName, nameWidth);
+
+            dropInfoHeaderBadges.Clear();
+            float chipPadX = 6f * scale;
+            float chipGapX = 4f * scale;
+            float chipGapY = 3f * scale;
+            float chipHeight = DropInfoLineHeight(dropInfoBadgeStyle) + 2f * scale;
+            float cursorX = 0f;
+            float cursorY = 0f;
+            for (int i = 0; i < dropInfoVisual.badges.Count; i++)
+            {
+                DropInfoBadge badge = dropInfoVisual.badges[i];
+                float chipWidth = Mathf.Min(badgeMaxWidth,
+                    MeasureDropInfoWidth(dropInfoBadgeStyle, badge.text) + chipPadX * 2f);
+                if (cursorX > 0f && cursorX + chipWidth > badgeMaxWidth + 0.5f)
+                {
+                    cursorX = 0f;
+                    cursorY += chipHeight + chipGapY;
+                }
+                DropInfoHeaderBadgeRect placement = new DropInfoHeaderBadgeRect();
+                placement.x = cursorX;
+                placement.y = cursorY;
+                placement.width = chipWidth;
+                placement.height = chipHeight;
+                placement.badge = badge;
+                dropInfoHeaderBadges.Add(placement);
+                cursorX += chipWidth + chipGapX;
+            }
+            dropInfoHeaderBadgesHeight = dropInfoHeaderBadges.Count > 0 ? cursorY + chipHeight : 0f;
+        }
+
+        private string FitDropInfoMultiline(string text, float width, float maxHeight)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            if (DropInfoTextHeight(dropInfoNameStyle, text, width) <= maxHeight + 0.5f) return text;
+            string ellipsis = DropInfoTextEllipsis();
+            int low = 0, high = text.Length;
+            while (low < high)
+            {
+                int middle = (low + high + 1) / 2;
+                string candidate = text.Substring(0, middle) + ellipsis;
+                if (DropInfoTextHeight(dropInfoNameStyle, candidate, width) <= maxHeight + 0.5f)
+                    low = middle;
+                else
+                    high = middle - 1;
+            }
+            return text.Substring(0, low) + ellipsis;
+        }
+
+        private void DrawDropInfoHeaderBadges(float startX, float startY, float unit, float scale)
+        {
+            if (dropInfoRow == null) return;
+            for (int i = 0; i < dropInfoHeaderBadges.Count; i++)
+            {
+                DropInfoHeaderBadgeRect item = dropInfoHeaderBadges[i];
+                Rect rect = new Rect(startX + item.x, startY + item.y, item.width, item.height);
+                Color fill, border, ink;
+                DropInfoBadgeColors(item.badge.tone, dropInfoRow.qualityColor, out fill, out border, out ink);
+                UiTheme.Fill(rect, fill);
+                UiTheme.Frame(rect, border, unit);
+                dropInfoBadgeStyle.normal.textColor = ink;
+                UiSkin.ShadowLabel(rect, item.badge.text, dropInfoBadgeStyle);
+            }
+            dropInfoBadgeStyle.normal.textColor = UiTheme.BrassBright;
+        }
+
+        private static void DropInfoBadgeColors(DropInfoBadgeTone tone, Color qualityColor,
+            out Color fill, out Color border, out Color ink)
+        {
+            switch (tone)
+            {
+                case DropInfoBadgeTone.Quality:
+                    fill = Color.Lerp(UiTheme.Backdrop, qualityColor, 0.22f);
+                    border = UiTheme.WithAlpha(qualityColor, 0.85f);
+                    ink = qualityColor;
+                    return;
+                case DropInfoBadgeTone.Accent:
+                    fill = Color.Lerp(UiTheme.Backdrop, UiTheme.Sky, 0.16f);
+                    border = UiTheme.WithAlpha(UiTheme.Sky, 0.65f);
+                    ink = UiTheme.Sky;
+                    return;
+                case DropInfoBadgeTone.Gold:
+                    fill = UiTheme.BrassDeep;
+                    border = UiTheme.Brass;
+                    ink = UiTheme.BrassBright;
+                    return;
+                case DropInfoBadgeTone.Muted:
+                    fill = UiTheme.Band;
+                    border = UiTheme.Border;
+                    ink = UiTheme.Muted;
+                    return;
+                default:
+                    fill = UiTheme.SurfaceRaised;
+                    border = UiTheme.Line;
+                    ink = UiTheme.Ink;
+                    return;
+            }
         }
 
         private void DropInfoLayoutDetails(float contentWidth, float scale)
         {
-            if (dropInfoRow.layoutWidth == contentWidth) return;
+            if (dropInfoRow == null) return;
+            if (dropInfoVisual == null) dropInfoVisual = BuildDropInfoVisual(dropInfoRow);
+            if (dropInfoVisualLayout != null
+                && Mathf.Abs(dropInfoVisualLayout.width - contentWidth) < 0.5f
+                && Mathf.Abs(dropInfoVisualLayout.scale - scale) < 0.001f)
+            {
+                return;
+            }
             dropInfoRow.layoutWidth = contentWidth;
-            dropInfoRow.typeHeight = DropInfoTextHeight(dropInfoSubStyle, dropInfoRow.type, contentWidth);
-            dropInfoRow.statsHeight = DropInfoTextHeight(dropInfoSubStyle, dropInfoRow.stats, contentWidth);
-            dropInfoRow.synergyHeight = DropInfoTextHeight(dropInfoSubStyle, dropInfoRow.synergy, contentWidth);
-            dropInfoRow.descriptionHeight = DropInfoTextHeight(dropInfoSubStyle, dropInfoRow.description, contentWidth);
-            dropInfoRow.noteHeight = DropInfoTextHeight(dropInfoHintStyle, dropInfoRow.note, contentWidth);
-            dropInfoRow.itemNoteHeight = DropInfoTextHeight(dropInfoHintStyle, dropInfoRow.itemNote, contentWidth);
+            dropInfoVisualLayout = BuildDropInfoVisualLayout(dropInfoVisual, contentWidth, scale);
+        }
+
+        private DropInfoVisualLayout BuildDropInfoVisualLayout(DropInfoVisualModel visual, float width, float scale)
+        {
+            DropInfoVisualLayout layout = new DropInfoVisualLayout();
+            layout.width = width;
+            layout.scale = scale;
+            float y = 0f;
+            float sectionGap = DropInfoSectionGap * scale;
+            float headerLineHeight = DropInfoLineHeight(dropInfoSectionStyle);
+            float headerMarginBottom = 4f * scale;
+
+            // 1. 一句话简介置顶高亮条
+            if (!string.IsNullOrEmpty(visual.summaryText))
+            {
+                float padX = 8f * scale;
+                float padY = 5f * scale;
+                float textWidth = Mathf.Max(20f, width - padX - 6f * scale);
+                float textHeight = DropInfoTextHeight(dropInfoSummaryStyle, visual.summaryText, textWidth);
+                layout.summaryY = y;
+                layout.summaryTextHeight = textHeight;
+                layout.summaryHeight = textHeight + padY * 2f;
+                y += layout.summaryHeight;
+            }
+
+            // 2. 属性区（核心双栏卡 + 次要弹道双栏）
+            if (visual.HasStats)
+            {
+                if (y > 0f) y += sectionGap;
+                layout.statsSectionY = y;
+                layout.statsHeaderHeight = headerLineHeight;
+                y += headerLineHeight + headerMarginBottom;
+
+                if (visual.primaryStats.Count > 0)
+                {
+                    float cardPadX = 8f * scale;
+                    float cardPadY = 6f * scale;
+                    float rowH = Mathf.Max(DropInfoLineHeight(dropInfoStatLabelStyle),
+                        DropInfoLineHeight(dropInfoStatPrimaryValueStyle));
+                    float rowGap = 3f * scale;
+                    float innerW = Mathf.Max(40f, width - cardPadX * 2f);
+                    float colGap = 14f * scale;
+                    float colW = Mathf.Max(20f, (innerW - colGap) * 0.5f);
+                    float gridH = PopulateStatRows(layout.primaryRows, visual.primaryStats, innerW, colW,
+                        rowH, rowGap, dropInfoStatLabelStyle, dropInfoStatPrimaryValueStyle, scale);
+                    layout.primaryCardY = y;
+                    layout.primaryCardHeight = gridH + cardPadY * 2f;
+                    y += layout.primaryCardHeight;
+                }
+
+                if (visual.secondaryStats.Count > 0)
+                {
+                    if (visual.primaryStats.Count > 0) y += 5f * scale;
+                    float padX = 4f * scale;
+                    float rowH = Mathf.Max(DropInfoLineHeight(dropInfoStatLabelStyle),
+                        DropInfoLineHeight(dropInfoStatValueStyle));
+                    float rowGap = 2f * scale;
+                    float innerW = Mathf.Max(40f, width - padX * 2f);
+                    float colGap = 14f * scale;
+                    float colW = Mathf.Max(20f, (innerW - colGap) * 0.5f);
+                    float gridH = PopulateStatRows(layout.secondaryRows, visual.secondaryStats, innerW, colW,
+                        rowH, rowGap, dropInfoStatLabelStyle, dropInfoStatValueStyle, scale);
+                    layout.secondaryGridY = y;
+                    layout.secondaryGridHeight = gridH;
+                    y += layout.secondaryGridHeight;
+                }
+            }
+
+            // 3. 协同区（已激活置顶 + 胶囊高亮）
+            if (visual.HasSynergies)
+            {
+                if (y > 0f) y += sectionGap;
+                layout.synergySectionY = y;
+                layout.synergyHeaderHeight = headerLineHeight;
+                y += headerLineHeight + headerMarginBottom;
+
+                float itemGap = 4f * scale;
+                for (int i = 0; i < visual.synergies.Count; i++)
+                {
+                    DropInfoSynergyItem syn = visual.synergies[i];
+                    float padLeft = syn.active ? 8f * scale : 2f * scale;
+                    float padRight = syn.active ? 6f * scale : 2f * scale;
+                    float padY = syn.active ? 4f * scale : 1f * scale;
+                    float innerW = Mathf.Max(30f, width - padLeft - padRight);
+                    string badgeText = syn.active ? DropInfoTextSynergyActive() : "";
+                    float badgeW = badgeText.Length > 0
+                        ? MeasureDropInfoWidth(dropInfoBadgeStyle, badgeText) + 10f * scale + 6f * scale
+                        : 0f;
+                    float titleW = Mathf.Max(24f, innerW - badgeW);
+                    GUIStyle nameStyle = syn.active ? dropInfoSynergyActiveNameStyle : dropInfoSynergyNameStyle;
+                    GUIStyle needsStyle = syn.active ? dropInfoSynergyActiveNeedsStyle : dropInfoSynergyNeedsStyle;
+                    string displayName = syn.name.Length > 0 ? syn.name : syn.needs;
+                    string displayNeeds = syn.name.Length > 0 ? syn.needs : "";
+                    float nameH = displayName.Length > 0
+                        ? DropInfoTextHeight(nameStyle, displayName, titleW)
+                        : 0f;
+                    if (syn.active)
+                    {
+                        float pillH = DropInfoLineHeight(dropInfoBadgeStyle) + 1f * scale;
+                        if (nameH < pillH) nameH = pillH;
+                    }
+                    float needsH = displayNeeds.Length > 0
+                        ? DropInfoTextHeight(needsStyle, displayNeeds, innerW)
+                        : 0f;
+                    float blockH = padY * 2f + nameH + (needsH > 0f ? 1f * scale + needsH : 0f);
+                    DropInfoSynergyRowLayout row = new DropInfoSynergyRowLayout();
+                    row.y = y;
+                    row.height = blockH;
+                    row.nameHeight = nameH;
+                    row.needsHeight = needsH;
+                    row.item = syn;
+                    layout.synergyRows.Add(row);
+                    y += blockH + itemGap;
+                }
+                if (layout.synergyRows.Count > 0) y -= itemGap;
+                if (!string.IsNullOrEmpty(visual.synergyMoreText))
+                {
+                    if (layout.synergyRows.Count > 0) y += 3f * scale;
+                    layout.synergyMoreY = y;
+                    layout.synergyMoreHeight = DropInfoTextHeight(dropInfoHintStyle, visual.synergyMoreText, width);
+                    y += layout.synergyMoreHeight;
+                }
+            }
+
+            // 4. 完整图鉴正文（保留段间距）
+            if (!string.IsNullOrEmpty(visual.fullEntryText))
+            {
+                if (y > 0f) y += sectionGap;
+                layout.fullEntrySectionY = y;
+                layout.fullEntryHeaderHeight = headerLineHeight;
+                y += headerLineHeight + headerMarginBottom;
+                layout.fullEntryTextY = y;
+                layout.fullEntryTextHeight = DropInfoTextHeight(dropInfoSubStyle, visual.fullEntryText, width);
+                y += layout.fullEntryTextHeight;
+            }
+
+            // 5. 归属与 json 自定义物品备注
+            if (!string.IsNullOrEmpty(visual.ownerNote) || !string.IsNullOrEmpty(visual.itemNote))
+            {
+                if (y > 0f) y += sectionGap;
+                layout.notesY = y;
+                y += 6f * scale;
+                if (!string.IsNullOrEmpty(visual.ownerNote))
+                {
+                    layout.ownerNoteHeight = DropInfoTextHeight(dropInfoOwnerNoteStyle, visual.ownerNote, width);
+                    y += layout.ownerNoteHeight;
+                }
+                if (!string.IsNullOrEmpty(visual.itemNote))
+                {
+                    if (layout.ownerNoteHeight > 0f) y += 3f * scale;
+                    layout.itemNoteHeight = DropInfoTextHeight(dropInfoHintStyle, visual.itemNote, width);
+                    y += layout.itemNoteHeight;
+                }
+            }
+
+            layout.totalHeight = y;
+            return layout;
+        }
+
+        private static float PopulateStatRows(List<DropInfoStatRowLayout> rows, List<DropInfoStatItem> items,
+            float innerWidth, float colWidth, float rowHeight, float rowGap,
+            GUIStyle labelStyle, GUIStyle valueStyle, float scale)
+        {
+            float y = 0f;
+            float minGap = 8f * scale;
+            int index = 0;
+            while (index < items.Count)
+            {
+                DropInfoStatItem first = items[index];
+                bool firstWide = MeasureDropInfoWidth(labelStyle, first.label)
+                    + MeasureDropInfoWidth(valueStyle, first.value) + minGap > colWidth;
+                if (firstWide || index + 1 >= items.Count)
+                {
+                    rows.Add(new DropInfoStatRowLayout
+                    {
+                        y = y,
+                        height = rowHeight,
+                        fullSpan = true,
+                        left = first
+                    });
+                    index += 1;
+                }
+                else
+                {
+                    DropInfoStatItem second = items[index + 1];
+                    bool secondWide = MeasureDropInfoWidth(labelStyle, second.label)
+                        + MeasureDropInfoWidth(valueStyle, second.value) + minGap > colWidth;
+                    if (secondWide)
+                    {
+                        rows.Add(new DropInfoStatRowLayout
+                        {
+                            y = y,
+                            height = rowHeight,
+                            fullSpan = true,
+                            left = first
+                        });
+                        index += 1;
+                    }
+                    else
+                    {
+                        rows.Add(new DropInfoStatRowLayout
+                        {
+                            y = y,
+                            height = rowHeight,
+                            fullSpan = false,
+                            left = first,
+                            right = second
+                        });
+                        index += 2;
+                    }
+                }
+                y += rowHeight + rowGap;
+            }
+            if (rows.Count > 0) y -= rowGap;
+            return y;
         }
 
         private void DrawDropInfoDescription(Rect viewport, float scale)
         {
             // 先按现有高度判断要不要滚动条；滚动条占宽后由布局函数按新宽度重算。
-            bool needsScrollbar = DropInfoDetailsHeight(dropInfoRow, scale) > viewport.height + 1f;
-            float contentWidth = Mathf.Max(1f, viewport.width - (needsScrollbar ? 8f * scale : 0f));
+            float baseContentHeight = dropInfoVisualLayout != null ? dropInfoVisualLayout.totalHeight : 0f;
+            bool needsScrollbar = baseContentHeight > viewport.height + 1f;
+            float scrollbarReserve = (DropInfoScrollbarWidth + DropInfoScrollbarGap) * scale;
+            float contentWidth = Mathf.Max(1f, viewport.width - (needsScrollbar ? scrollbarReserve : 0f));
             DropInfoLayoutDetails(contentWidth, scale);
-            float contentHeight = DropInfoDetailsHeight(dropInfoRow, scale);
+            DropInfoVisualLayout layout = dropInfoVisualLayout;
+            DropInfoVisualModel visual = dropInfoVisual;
+            float contentHeight = layout != null ? layout.totalHeight : 0f;
             bool scrolling = contentHeight > viewport.height + 1f;
             if (!scrolling) dropInfoScroll = Vector2.zero;
             if (scrolling)
             {
-                Rect thumb = new Rect(viewport.xMax - 7f * scale, viewport.y, 7f * scale, viewport.height);
-                dropInfoScroll.y = GUI.VerticalScrollbar(thumb, dropInfoScroll.y, viewport.height,
-                    0f, contentHeight);
+                float trackWidth = DropInfoScrollbarWidth * scale;
+                Rect trackRect = new Rect(viewport.xMax - trackWidth, viewport.y, trackWidth, viewport.height);
                 if (Event.current.type == EventType.ScrollWheel && viewport.Contains(Event.current.mousePosition))
                 {
-                    dropInfoScroll.y += Event.current.delta.y * DropInfoLineHeight(dropInfoSubStyle) * 1.5f;
+                    dropInfoScroll.y += Event.current.delta.y * DropInfoLineHeight(dropInfoSubStyle) * 1.8f;
                     Event.current.Use();
                 }
+                dropInfoScroll.y = GUI.VerticalScrollbar(trackRect, dropInfoScroll.y, viewport.height,
+                    0f, contentHeight, dropInfoScrollTrackStyle);
                 dropInfoScroll.y = Mathf.Clamp(dropInfoScroll.y, 0f, contentHeight - viewport.height);
+                DrawDropInfoScrollbarVisual(trackRect, dropInfoScroll.y, viewport.height, contentHeight, scale);
             }
             GUI.BeginScrollView(viewport, dropInfoScroll, new Rect(0f, 0f, contentWidth,
                 contentHeight), GUIStyle.none, GUIStyle.none);
-            float y = 0f;
-            DropInfoDrawBlock(ref y, contentWidth, scale, dropInfoRow.type, dropInfoRow.typeHeight,
-                dropInfoSubStyle);
-            DropInfoDrawBlock(ref y, contentWidth, scale, dropInfoRow.stats, dropInfoRow.statsHeight,
-                dropInfoSubStyle);
-            DropInfoDrawBlock(ref y, contentWidth, scale, dropInfoRow.synergy, dropInfoRow.synergyHeight,
-                dropInfoSubStyle);
-            DropInfoDrawBlock(ref y, contentWidth, scale, dropInfoRow.description,
-                dropInfoRow.descriptionHeight, dropInfoSubStyle);
-            DropInfoDrawBlock(ref y, contentWidth, scale, dropInfoRow.note, dropInfoRow.noteHeight,
-                dropInfoHintStyle);
-            DropInfoDrawBlock(ref y, contentWidth, scale, dropInfoRow.itemNote, dropInfoRow.itemNoteHeight,
-                dropInfoHintStyle);
+            if (layout != null && visual != null)
+            {
+                DrawDropInfoVisualBody(visual, layout, scale);
+            }
             GUI.EndScrollView();
         }
 
-        private static void DropInfoDrawBlock(ref float y, float width, float scale, string text,
-            float height, GUIStyle style)
+        private static void DrawDropInfoScrollbarVisual(Rect trackRect, float scrollY, float viewHeight,
+            float contentHeight, float scale)
         {
-            if (string.IsNullOrEmpty(text)) return;
-            if (y > 0f) y += DropInfoPanelGap * scale;
-            UiSkin.ShadowLabel(new Rect(0f, y, width, height), text, style);
-            y += height;
+            if (contentHeight <= viewHeight || trackRect.height <= 4f) return;
+            float unit = Mathf.Max(1f, Mathf.Round(scale));
+            UiTheme.Fill(trackRect, UiTheme.WithAlpha(UiTheme.Band, 0.92f));
+            UiTheme.Frame(trackRect, UiTheme.Line, unit);
+
+            float innerTop = trackRect.y + unit;
+            float innerHeight = Mathf.Max(4f, trackRect.height - unit * 2f);
+            float ratio = Mathf.Clamp01(viewHeight / contentHeight);
+            float thumbHeight = Mathf.Min(innerHeight, Mathf.Max(18f * scale, innerHeight * ratio));
+            float scrollMax = Mathf.Max(1f, contentHeight - viewHeight);
+            float scrollFrac = Mathf.Clamp01(scrollY / scrollMax);
+            float thumbY = innerTop + (innerHeight - thumbHeight) * scrollFrac;
+            Rect thumbRect = new Rect(trackRect.x + unit, thumbY,
+                Mathf.Max(2f, trackRect.width - unit * 2f), thumbHeight);
+            bool hover = Event.current != null && trackRect.Contains(Event.current.mousePosition);
+            UiTheme.Fill(thumbRect, hover ? UiTheme.Brass : UiTheme.Border);
+        }
+
+        private void DrawDropInfoVisualBody(DropInfoVisualModel visual, DropInfoVisualLayout layout, float scale)
+        {
+            float width = layout.width;
+            float unit = Mathf.Max(1f, Mathf.Round(scale));
+
+            // 1. 简介高亮条
+            if (layout.summaryHeight > 0f)
+            {
+                Rect box = new Rect(0f, layout.summaryY, width, layout.summaryHeight);
+                UiTheme.Fill(box, UiTheme.WithAlpha(UiTheme.Band, 0.95f));
+                UiTheme.Fill(new Rect(box.x, box.y, 2f * unit, box.height), UiTheme.Brass);
+                float padX = 8f * scale;
+                float padY = 5f * scale;
+                UiSkin.ShadowLabel(new Rect(padX, box.y + padY,
+                    Mathf.Max(20f, width - padX - 6f * scale), layout.summaryTextHeight),
+                    visual.summaryText, dropInfoSummaryStyle);
+            }
+
+            // 2. 属性区
+            if (visual.HasStats)
+            {
+                string statsHeader = visual.hasEstimatedDps
+                    ? "属性 · " + DropInfoTextEstimated()
+                    : "属性";
+                DrawDropInfoSectionHeader(layout.statsSectionY, width, layout.statsHeaderHeight,
+                    statsHeader, unit, scale);
+
+                if (layout.primaryCardHeight > 0f && layout.primaryRows.Count > 0)
+                {
+                    Rect card = new Rect(0f, layout.primaryCardY, width, layout.primaryCardHeight);
+                    UiTheme.Fill(card, UiTheme.WithAlpha(UiTheme.Band, 0.95f));
+                    UiTheme.Frame(card, UiTheme.Line, unit);
+                    DrawDropInfoStatGrid(card.x + 8f * scale, card.y + 6f * scale,
+                        Mathf.Max(40f, card.width - 16f * scale), layout.primaryRows,
+                        dropInfoStatPrimaryValueStyle, false, unit, scale);
+                }
+
+                if (layout.secondaryGridHeight > 0f && layout.secondaryRows.Count > 0)
+                {
+                    DrawDropInfoStatGrid(4f * scale, layout.secondaryGridY,
+                        Mathf.Max(40f, width - 8f * scale), layout.secondaryRows,
+                        dropInfoStatValueStyle, true, unit, scale);
+                }
+            }
+
+            // 3. 协同区
+            if (visual.HasSynergies)
+            {
+                DrawDropInfoSectionHeader(layout.synergySectionY, width, layout.synergyHeaderHeight,
+                    DropInfoTextSynergy(), unit, scale);
+                for (int i = 0; i < layout.synergyRows.Count; i++)
+                {
+                    DropInfoSynergyRowLayout row = layout.synergyRows[i];
+                    DropInfoSynergyItem syn = row.item;
+                    float padLeft = syn.active ? 8f * scale : 2f * scale;
+                    float padRight = syn.active ? 6f * scale : 2f * scale;
+                    float padY = syn.active ? 4f * scale : 1f * scale;
+                    float innerW = Mathf.Max(30f, width - padLeft - padRight);
+                    if (syn.active)
+                    {
+                        Rect synBox = new Rect(0f, row.y, width, row.height);
+                        UiTheme.Fill(synBox, Color.Lerp(UiTheme.Band, UiTheme.Mint, 0.14f));
+                        UiTheme.Fill(new Rect(synBox.x, synBox.y, 2f * unit, synBox.height), UiTheme.Mint);
+                    }
+                    string badgeText = syn.active ? DropInfoTextSynergyActive() : "";
+                    float badgeW = badgeText.Length > 0
+                        ? MeasureDropInfoWidth(dropInfoBadgeStyle, badgeText) + 10f * scale
+                        : 0f;
+                    if (syn.active && badgeW > 0f)
+                    {
+                        float pillH = DropInfoLineHeight(dropInfoBadgeStyle) + 1f * scale;
+                        Rect pillRect = new Rect(width - padRight - badgeW, row.y + padY, badgeW, pillH);
+                        UiTheme.Fill(pillRect, Color.Lerp(UiTheme.Backdrop, UiTheme.Mint, 0.25f));
+                        UiTheme.Frame(pillRect, UiTheme.WithAlpha(UiTheme.Mint, 0.85f), unit);
+                        dropInfoBadgeStyle.normal.textColor = UiTheme.Mint;
+                        UiSkin.ShadowLabel(pillRect, badgeText, dropInfoBadgeStyle);
+                        dropInfoBadgeStyle.normal.textColor = UiTheme.BrassBright;
+                    }
+                    GUIStyle nameStyle = syn.active ? dropInfoSynergyActiveNameStyle : dropInfoSynergyNameStyle;
+                    GUIStyle needsStyle = syn.active ? dropInfoSynergyActiveNeedsStyle : dropInfoSynergyNeedsStyle;
+                    string displayName = syn.name.Length > 0 ? syn.name : syn.needs;
+                    string displayNeeds = syn.name.Length > 0 ? syn.needs : "";
+                    float titleW = badgeW > 0f ? Mathf.Max(24f, innerW - badgeW - 6f * scale) : innerW;
+                    if (displayName.Length > 0)
+                    {
+                        UiSkin.ShadowLabel(new Rect(padLeft, row.y + padY, titleW, row.nameHeight),
+                            displayName, nameStyle);
+                    }
+                    if (displayNeeds.Length > 0 && row.needsHeight > 0f)
+                    {
+                        UiSkin.ShadowLabel(new Rect(padLeft, row.y + padY + row.nameHeight + 1f * scale,
+                            innerW, row.needsHeight), displayNeeds, needsStyle);
+                    }
+                }
+                if (!string.IsNullOrEmpty(visual.synergyMoreText) && layout.synergyMoreHeight > 0f)
+                {
+                    dropInfoHintStyle.normal.textColor = UiTheme.Faint;
+                    UiSkin.ShadowLabel(new Rect(2f * scale, layout.synergyMoreY, width - 4f * scale,
+                        layout.synergyMoreHeight), visual.synergyMoreText, dropInfoHintStyle);
+                }
+            }
+
+            // 4. 完整图鉴正文
+            if (!string.IsNullOrEmpty(visual.fullEntryText))
+            {
+                string title = !string.IsNullOrEmpty(visual.fullEntryTitle)
+                    ? visual.fullEntryTitle : DropInfoTextLabel(DropInfoLabel.Description);
+                DrawDropInfoSectionHeader(layout.fullEntrySectionY, width, layout.fullEntryHeaderHeight,
+                    title, unit, scale);
+                UiSkin.ShadowLabel(new Rect(0f, layout.fullEntryTextY, width, layout.fullEntryTextHeight),
+                    visual.fullEntryText, dropInfoSubStyle);
+            }
+
+            // 5. 归属与自定义备注
+            if (layout.ownerNoteHeight > 0f || layout.itemNoteHeight > 0f)
+            {
+                UiTheme.Fill(new Rect(0f, layout.notesY, width, unit), UiTheme.Line);
+                float noteY = layout.notesY + 6f * scale;
+                if (layout.ownerNoteHeight > 0f)
+                {
+                    UiSkin.ShadowLabel(new Rect(0f, noteY, width, layout.ownerNoteHeight),
+                        visual.ownerNote, dropInfoOwnerNoteStyle);
+                    noteY += layout.ownerNoteHeight + 3f * scale;
+                }
+                if (layout.itemNoteHeight > 0f)
+                {
+                    dropInfoHintStyle.normal.textColor = UiTheme.Brass;
+                    UiSkin.ShadowLabel(new Rect(0f, noteY, width, layout.itemNoteHeight),
+                        visual.itemNote, dropInfoHintStyle);
+                }
+            }
+        }
+
+        private void DrawDropInfoSectionHeader(float y, float width, float height, string title,
+            float unit, float scale)
+        {
+            UiSkin.ShadowLabel(new Rect(0f, y, width, height), title, dropInfoSectionStyle);
+            float labelWidth = MeasureDropInfoWidth(dropInfoSectionStyle, title);
+            float lineX = labelWidth + 8f * scale;
+            if (lineX + 12f * scale < width)
+            {
+                float lineY = Mathf.Round(y + height * 0.5f);
+                UiTheme.Fill(new Rect(lineX, lineY, width - lineX, unit), UiTheme.Line);
+            }
+        }
+
+        private void DrawDropInfoStatGrid(float startX, float startY, float innerWidth,
+            List<DropInfoStatRowLayout> rows, GUIStyle valueStyle, bool zebra, float unit, float scale)
+        {
+            float colGap = 14f * scale;
+            float colWidth = Mathf.Max(20f, (innerWidth - colGap) * 0.5f);
+            for (int i = 0; i < rows.Count; i++)
+            {
+                DropInfoStatRowLayout row = rows[i];
+                float ry = startY + row.y;
+                if (zebra && (i % 2) == 0)
+                {
+                    UiTheme.Fill(new Rect(startX - 2f * scale, ry - 1f * scale,
+                        innerWidth + 4f * scale, row.height + 1f * scale),
+                        UiTheme.WithAlpha(UiTheme.Band, 0.55f));
+                }
+                if (row.fullSpan)
+                {
+                    DrawDropInfoStatCell(startX, ry, innerWidth, row.height, row.left, valueStyle);
+                }
+                else
+                {
+                    DrawDropInfoStatCell(startX, ry, colWidth, row.height, row.left, valueStyle);
+                    if (row.right != null)
+                    {
+                        float rightX = startX + colWidth + colGap;
+                        UiTheme.Fill(new Rect(startX + colWidth + colGap * 0.5f, ry + 2f * scale,
+                            unit, Mathf.Max(4f, row.height - 4f * scale)),
+                            UiTheme.WithAlpha(UiTheme.Line, 0.55f));
+                        DrawDropInfoStatCell(rightX, ry, colWidth, row.height, row.right, valueStyle);
+                    }
+                }
+            }
+        }
+
+        private void DrawDropInfoStatCell(float x, float y, float width, float height,
+            DropInfoStatItem item, GUIStyle valueStyle)
+        {
+            if (item == null) return;
+            UiSkin.ShadowLabel(new Rect(x, y, width, height), item.label, dropInfoStatLabelStyle);
+            if (string.IsNullOrEmpty(item.value)) return;
+            Color before = valueStyle.normal.textColor;
+            valueStyle.normal.textColor = DropInfoStatToneColor(item.tone);
+            UiSkin.ShadowLabel(new Rect(x, y, width, height), item.value, valueStyle);
+            valueStyle.normal.textColor = before;
+        }
+
+        private static Color DropInfoStatToneColor(DropInfoStatTone tone)
+        {
+            switch (tone)
+            {
+                case DropInfoStatTone.Gold: return UiTheme.BrassBright;
+                case DropInfoStatTone.Muted: return UiTheme.Muted;
+                case DropInfoStatTone.Emphasis: return UiTheme.Ink;
+                default: return UiTheme.Ink;
+            }
         }
 
         // 行高一律取**样式自己的行高**（含字体上下留白）：行高比它小就会把字裁掉 —— 用户报的
@@ -341,6 +1073,9 @@ namespace EtgMultiplayer
             if (!drawn)
             {
                 dropInfoRow = null;
+                dropInfoVisual = null;
+                dropInfoVisualLayout = null;
+                dropInfoHeaderWidth = -1f;
                 dropInfoSignature = 0;
                 dropInfoLayoutScale = scale;
                 return;
@@ -357,13 +1092,18 @@ namespace EtgMultiplayer
             {
                 // 名称按实际字宽限制；正文保留完整文本并换行。
                 float textWidth = (DropInfoPanelMaxWidth - DropInfoPanelPad * 2f
-                    - DropInfoPanelIconSize - 4f) * scale;
+                    - DropInfoPanelIconSize - 10f) * scale;
                 dropInfoRow = BuildDropInfoRow(candidate, textWidth, scale);
+                dropInfoVisual = BuildDropInfoVisual(dropInfoRow);
+                dropInfoVisualLayout = null;
+                dropInfoHeaderWidth = -1f;
                 dropInfoBuilds++;
             }
             catch (Exception e)
             {
                 dropInfoRow = null;
+                dropInfoVisual = null;
+                dropInfoVisualLayout = null;
                 LogBoth("DROP-INFO build failed: " + e.GetType().Name + " " + e.Message);
             }
         }
@@ -423,7 +1163,7 @@ namespace EtgMultiplayer
             row.spriteId = candidate.sprite.spriteId;
             row.distance = Mathf.Sqrt(candidate.distanceSquared);
             row.fullName = DropInfoName(pickup);
-            row.name = FitDropInfoText(row.fullName, textWidth - 52f * scale, 12f * scale);
+            row.name = FitDropInfoText(row.fullName, textWidth, 12f * scale);
             row.quality = DropInfoQualityText(pickup.quality);
             row.qualityColor = DropInfoQualityColor(pickup.quality);
             Gun gun = pickup as Gun;
@@ -581,29 +1321,46 @@ namespace EtgMultiplayer
         }
 
         // 描述里有 `[sprite "..."]` 这类游戏标记（`decompiled/JournalEntry.cs:160-167`），IMGUI 会原样显示
-        // 成方括号文本 ⇒ 去掉方括号段、换行/制表折成空格、合并连续空格。
+        // 成方括号文本 ⇒ 去掉方括号段、单换行/制表折成空格，双换行保留为单个分段换行，合并连续空格。
         private static string CleanDropInfoText(string text)
         {
             if (string.IsNullOrEmpty(text)) return "";
             StringBuilder sb = new StringBuilder(text.Length);
             bool inTag = false;
-            bool lastSpace = false;
+            bool pendingSpace = false;
+            int pendingNewlines = 0;
             for (int i = 0; i < text.Length; i++)
             {
                 char c = text[i];
                 if (c == '[') { inTag = true; continue; }
                 if (c == ']') { inTag = false; continue; }
                 if (inTag) continue;
-                if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+                if (c == '\r')
+                {
+                    if (i + 1 < text.Length && text[i + 1] == '\n') continue;
+                    c = '\n';
+                }
+                if (c == '\t') c = ' ';
+                if (c == '\n')
+                {
+                    pendingNewlines++;
+                    continue;
+                }
                 if (c == ' ')
                 {
-                    if (lastSpace) continue;
-                    lastSpace = true;
+                    if (pendingNewlines == 0) pendingSpace = true;
+                    continue;
                 }
-                else lastSpace = false;
+                if (sb.Length > 0)
+                {
+                    if (pendingNewlines >= 2) sb.Append('\n');
+                    else if (pendingNewlines == 1 || pendingSpace) sb.Append(' ');
+                }
+                pendingNewlines = 0;
+                pendingSpace = false;
                 sb.Append(c);
             }
-            return sb.ToString().Trim();
+            return sb.ToString();
         }
 
         // 名称使用真实字宽；正文不裁字，交给 GUIStyle 自动换行并可滚动查看。
@@ -675,32 +1432,111 @@ namespace EtgMultiplayer
                 && dropInfoTextStyleGeneration == DropInfoTextGeneration) return;
             dropInfoStyleScale = scale;
             dropInfoTextStyleGeneration = DropInfoTextGeneration;
+            dropInfoHeaderWidth = -1f;
+            dropInfoVisualLayout = null;
+
             dropInfoTitleStyle = new GUIStyle(GUI.skin.label);
             // 游戏自带的 IMGUI skin 把 label 的 clipping 设成了裁切（`Clip`），而位图字体的字形高度比
-            // `lineHeight` 还高 ⇒ 按行高给的矩形会把小字的**下半截裁掉**（用户报"文本还被遮挡了一部分"，
-            // 实测每个字号都如此）。这里显式改成 `Overflow`：文字按自己的行高画，不被矩形裁。
+            // `lineHeight` 还高 ⇒ 按行高给的矩形会把小字的**下半截裁掉**。这里显式改成 `Overflow`。
             dropInfoTitleStyle.clipping = TextClipping.Overflow;
             dropInfoTitleStyle.wordWrap = false;
+            dropInfoTitleStyle.padding = new RectOffset(0, 0, 0, 0);
+            dropInfoTitleStyle.margin = new RectOffset(0, 0, 0, 0);
             dropInfoTitleStyle.fontSize = Mathf.RoundToInt(14f * scale);
             dropInfoTitleStyle.fontStyle = FontStyle.Bold;
-            dropInfoTitleStyle.normal.textColor = UiSkin.GoldColor;
+            dropInfoTitleStyle.normal.textColor = UiTheme.BrassBright;
+
             dropInfoNameStyle = new GUIStyle(dropInfoTitleStyle);
-            dropInfoNameStyle.fontSize = Mathf.RoundToInt(13f * scale);
-            dropInfoNameStyle.fontStyle = FontStyle.Normal;
-            dropInfoQualityStyle = new GUIStyle(dropInfoNameStyle);
+            dropInfoNameStyle.fontSize = Mathf.RoundToInt(16f * scale);
+            dropInfoNameStyle.fontStyle = FontStyle.Bold;
+            dropInfoNameStyle.wordWrap = true;
+            dropInfoNameStyle.alignment = TextAnchor.UpperLeft;
+
+            dropInfoQualityStyle = new GUIStyle(dropInfoTitleStyle);
             dropInfoQualityStyle.fontSize = Mathf.RoundToInt(12f * scale);
-            dropInfoQualityStyle.alignment = TextAnchor.UpperLeft;   // 跟在名字下面，不再贴右边
-            dropInfoSubStyle = new GUIStyle(dropInfoNameStyle);
-            dropInfoSubStyle.wordWrap = true;
-            dropInfoSubStyle.normal.textColor = new Color(UiSkin.InkColor.r, UiSkin.InkColor.g,
-                UiSkin.InkColor.b, 0.88f);
-            dropInfoHintStyle = new GUIStyle(dropInfoSubStyle);
-            dropInfoHintStyle.wordWrap = true;
-            dropInfoHintStyle.normal.textColor = new Color(UiSkin.GoldColor.r, UiSkin.GoldColor.g,
-                UiSkin.GoldColor.b, 0.85f);
-            dropInfoIconFallbackStyle = new GUIStyle(dropInfoNameStyle);
-            dropInfoIconFallbackStyle.fontSize = Mathf.RoundToInt(11f * scale);
+            dropInfoQualityStyle.fontStyle = FontStyle.Normal;
+            dropInfoQualityStyle.alignment = TextAnchor.UpperLeft;
+
+            dropInfoBadgeStyle = new GUIStyle(dropInfoTitleStyle);
+            dropInfoBadgeStyle.fontSize = Mathf.RoundToInt(11f * scale);
+            dropInfoBadgeStyle.fontStyle = FontStyle.Bold;
+            dropInfoBadgeStyle.alignment = TextAnchor.MiddleCenter;
+            dropInfoBadgeStyle.normal.textColor = UiTheme.BrassBright;
+
+            dropInfoSectionStyle = new GUIStyle(dropInfoTitleStyle);
+            dropInfoSectionStyle.fontSize = Mathf.RoundToInt(11f * scale);
+            dropInfoSectionStyle.fontStyle = FontStyle.Bold;
+            dropInfoSectionStyle.alignment = TextAnchor.MiddleLeft;
+            dropInfoSectionStyle.normal.textColor = UiTheme.Brass;
+
+            dropInfoSummaryStyle = new GUIStyle(dropInfoTitleStyle);
+            dropInfoSummaryStyle.fontSize = Mathf.RoundToInt(13f * scale);
+            dropInfoSummaryStyle.fontStyle = FontStyle.Normal;
+            dropInfoSummaryStyle.wordWrap = true;
+            dropInfoSummaryStyle.alignment = TextAnchor.UpperLeft;
+            dropInfoSummaryStyle.normal.textColor = UiTheme.Ink;
+
+            dropInfoStatLabelStyle = new GUIStyle(dropInfoTitleStyle);
+            dropInfoStatLabelStyle.fontSize = Mathf.RoundToInt(11.5f * scale);
+            dropInfoStatLabelStyle.fontStyle = FontStyle.Normal;
+            dropInfoStatLabelStyle.alignment = TextAnchor.MiddleLeft;
+            dropInfoStatLabelStyle.normal.textColor = UiTheme.Muted;
+
+            dropInfoStatValueStyle = new GUIStyle(dropInfoTitleStyle);
+            dropInfoStatValueStyle.fontSize = Mathf.RoundToInt(12f * scale);
+            dropInfoStatValueStyle.fontStyle = FontStyle.Bold;
+            dropInfoStatValueStyle.alignment = TextAnchor.MiddleRight;
+            dropInfoStatValueStyle.normal.textColor = UiTheme.Ink;
+
+            dropInfoStatPrimaryValueStyle = new GUIStyle(dropInfoStatValueStyle);
+            dropInfoStatPrimaryValueStyle.fontSize = Mathf.RoundToInt(13f * scale);
+
+            dropInfoSynergyNameStyle = new GUIStyle(dropInfoSummaryStyle);
+            dropInfoSynergyNameStyle.fontSize = Mathf.RoundToInt(12.5f * scale);
+            dropInfoSynergyNameStyle.fontStyle = FontStyle.Bold;
+            dropInfoSynergyNameStyle.normal.textColor = UiTheme.Sky;
+
+            dropInfoSynergyNeedsStyle = new GUIStyle(dropInfoSummaryStyle);
+            dropInfoSynergyNeedsStyle.fontSize = Mathf.RoundToInt(11.5f * scale);
+            dropInfoSynergyNeedsStyle.fontStyle = FontStyle.Normal;
+            dropInfoSynergyNeedsStyle.normal.textColor = UiTheme.Muted;
+
+            dropInfoSynergyActiveNameStyle = new GUIStyle(dropInfoSynergyNameStyle);
+            dropInfoSynergyActiveNameStyle.normal.textColor = UiTheme.Mint;
+
+            dropInfoSynergyActiveNeedsStyle = new GUIStyle(dropInfoSynergyNeedsStyle);
+            dropInfoSynergyActiveNeedsStyle.normal.textColor = UiTheme.Ink;
+
+            dropInfoSubStyle = new GUIStyle(dropInfoSummaryStyle);
+            dropInfoSubStyle.fontSize = Mathf.RoundToInt(12.5f * scale);
+            dropInfoSubStyle.normal.textColor = UiTheme.WithAlpha(UiTheme.Ink, 0.92f);
+
+            dropInfoHintStyle = new GUIStyle(dropInfoSummaryStyle);
+            dropInfoHintStyle.fontSize = Mathf.RoundToInt(11.5f * scale);
+            dropInfoHintStyle.normal.textColor = UiTheme.Brass;
+
+            dropInfoOwnerNoteStyle = new GUIStyle(dropInfoHintStyle);
+            dropInfoOwnerNoteStyle.normal.textColor = UiTheme.Sky;
+
+            dropInfoScrollCueStyle = new GUIStyle(dropInfoTitleStyle);
+            dropInfoScrollCueStyle.fontSize = Mathf.RoundToInt(11f * scale);
+            dropInfoScrollCueStyle.fontStyle = FontStyle.Bold;
+            dropInfoScrollCueStyle.alignment = TextAnchor.MiddleCenter;
+            dropInfoScrollCueStyle.normal.textColor = UiTheme.Brass;
+
+            dropInfoShareStyle = new GUIStyle(dropInfoSummaryStyle);
+            dropInfoShareStyle.fontSize = Mathf.RoundToInt(12f * scale);
+            dropInfoShareStyle.fontStyle = FontStyle.Bold;
+            dropInfoShareStyle.alignment = TextAnchor.MiddleLeft;
+            dropInfoShareStyle.normal.textColor = UiTheme.BrassBright;
+
+            dropInfoIconFallbackStyle = new GUIStyle(dropInfoTitleStyle);
+            dropInfoIconFallbackStyle.fontSize = Mathf.RoundToInt(12f * scale);
             dropInfoIconFallbackStyle.alignment = TextAnchor.MiddleCenter;
+
+            dropInfoScrollTrackStyle = new GUIStyle();
+            dropInfoScrollTrackStyle.name = "etgDropInfoScroll";
+            dropInfoScrollTrackStyle.fixedWidth = DropInfoScrollbarWidth * scale;
         }
 
         // 只解析选中展示 sprite 的资源对，复用结算页原生 mesh 渲染；当前资源最多缓存一张。
