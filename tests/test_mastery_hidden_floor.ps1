@@ -293,7 +293,28 @@ foreach ($needle in @(
     'ApplyWingsRollGoopTrapPrefix',
     'ClientCigaretteBouncedPostfix',
     'ClientJetpackUpdatePostfix',
-    'ApplyIgniteGoopCircleTrapPrefix'
+    'ApplyIgniteGoopCircleTrapPrefix',
+    'ProximityMineSpawnTrapAction',
+    'RemoteMineDetonateTrapAction',
+    'DecoySpawnTrapAction',
+    'GrappleHitEnemyTrapAction',
+    'TargetedTransmogrifyTrapAction',
+    'PuzzleBoxRitualTrapAction',
+    'ClientSpawnObjectMineOrDecoyPostfix',
+    'ApplyProximityMineSpawnTrapPrefix',
+    'ApplyDecoySpawnTrapPrefix',
+    'ClientRemoteMineDetonatePrefix',
+    'ApplyRemoteMineDetonateTrapPrefix',
+    'ClientGrappleImpactedRigidbodyPostfix',
+    'ApplyGrappleHitEnemyTrapPrefix',
+    'ClientTargetedTransmogrifyPrefix',
+    'ApplyTargetedTransmogrifyTrapPrefix',
+    'ClientPuzzleBoxCheckRitualPrefix',
+    'ApplyPuzzleBoxRitualTrapPrefix',
+    'ProximityMine',
+    'RemoteMineItem',
+    'GrappleModule',
+    'PuzzleBoxItem'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"

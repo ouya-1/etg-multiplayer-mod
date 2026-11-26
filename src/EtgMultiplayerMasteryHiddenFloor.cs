@@ -133,6 +133,12 @@ namespace EtgMultiplayer
             AccessTools.Field(typeof(PassiveGooperItem), "m_cachedGoopType");
         private static readonly FieldInfo JetpackSpriteField =
             AccessTools.Field(typeof(JetpackItem), "instanceJetpackSprite");
+        private static readonly FieldInfo RemoteMineExtantEffectField =
+            AccessTools.Field(typeof(RemoteMineItem), "m_extantEffect");
+        private static readonly FieldInfo GrappleModuleLastUserField =
+            AccessTools.Field(typeof(GrappleModule), "m_lastUser");
+        private static readonly FieldInfo TargetedAttackReticleField =
+            AccessTools.Field(typeof(TargetedAttackPlayerItem), "m_extantReticleQuad");
         private static GameObject cachedMagazineRackPrefab;
         private static IronCoinItem cachedIronCoinPrefab;
         private static YellowChamberItem cachedYellowChamberPrefab;
@@ -151,6 +157,8 @@ namespace EtgMultiplayer
         private static SpikedArmorItem cachedSpikedArmorPrefab;
         private static IounStoneOrbitalItem cachedPinkGuonPrefab;
         private static Dictionary<string, int> thrownGoopNameToPickupId;
+        private static GrapplingHookItem cachedGrapplingHookPrefab;
+        private static PuzzleBoxItem cachedPuzzleBoxPrefab;
 
         private sealed class BossFlawlessRoomState
         {
@@ -220,6 +228,12 @@ namespace EtgMultiplayer
         private const byte PassiveGooperSynergyTrapAction = 0xE4;
         private const byte WingsRollGoopTrapAction = 0xE3;
         private const byte IgniteGoopCircleTrapAction = 0xE2;
+        private const byte ProximityMineSpawnTrapAction = 0xE1;
+        private const byte RemoteMineDetonateTrapAction = 0xE0;
+        private const byte DecoySpawnTrapAction = 0xDF;
+        private const byte GrappleHitEnemyTrapAction = 0xDE;
+        private const byte TargetedTransmogrifyTrapAction = 0xDD;
+        private const byte PuzzleBoxRitualTrapAction = 0xDC;
         private int remoteMimicPassiveTrackedFloor = int.MinValue;
         private bool remoteMimicRingHeldOnFloor;
         private bool remoteMimicToothHeldOnFloor;
@@ -676,6 +690,12 @@ namespace EtgMultiplayer
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyPassiveGooperTrapPrefix"));
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyWingsRollGoopTrapPrefix"));
                 harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyIgniteGoopCircleTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyProximityMineSpawnTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyRemoteMineDetonateTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyDecoySpawnTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyGrappleHitEnemyTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyTargetedTransmogrifyTrapPrefix"));
+                harmony.Patch(applyTrap, prefix: new HarmonyMethod(hooks, "ApplyPuzzleBoxRitualTrapPrefix"));
             }
             if (tryReplayEnv != null)
             {
@@ -841,6 +861,36 @@ namespace EtgMultiplayer
             if (jetpackUpdate != null)
             {
                 harmony.Patch(jetpackUpdate, postfix: new HarmonyMethod(hooks, "ClientJetpackUpdatePostfix"));
+            }
+            MethodInfo spawnDoSpawn = AccessTools.Method(typeof(SpawnObjectPlayerItem), "DoSpawn",
+                new Type[] { typeof(PlayerController), typeof(float) });
+            if (spawnDoSpawn != null)
+            {
+                harmony.Patch(spawnDoSpawn, postfix: new HarmonyMethod(hooks, "ClientSpawnObjectMineOrDecoyPostfix"));
+            }
+            MethodInfo remoteMineDetonate = AccessTools.Method(typeof(RemoteMineItem), "DoActiveEffect",
+                new Type[] { typeof(PlayerController) });
+            if (remoteMineDetonate != null)
+            {
+                harmony.Patch(remoteMineDetonate, prefix: new HarmonyMethod(hooks, "ClientRemoteMineDetonatePrefix"));
+            }
+            MethodInfo grappleImpact = AccessTools.Method(typeof(GrappleModule), "ImpactedRigidbody",
+                new Type[] { typeof(CollisionData) });
+            if (grappleImpact != null)
+            {
+                harmony.Patch(grappleImpact, postfix: new HarmonyMethod(hooks, "ClientGrappleImpactedRigidbodyPostfix"));
+            }
+            MethodInfo targetedDoActive = AccessTools.Method(typeof(TargetedAttackPlayerItem), "DoActiveEffect",
+                new Type[] { typeof(PlayerController) });
+            if (targetedDoActive != null)
+            {
+                harmony.Patch(targetedDoActive, prefix: new HarmonyMethod(hooks, "ClientTargetedTransmogrifyPrefix"));
+            }
+            MethodInfo puzzleCheckRitual = AccessTools.Method(typeof(PuzzleBoxItem), "CheckRitual",
+                new Type[] { typeof(PlayerController), typeof(bool) });
+            if (puzzleCheckRitual != null)
+            {
+                harmony.Patch(puzzleCheckRitual, prefix: new HarmonyMethod(hooks, "ClientPuzzleBoxCheckRitualPrefix"));
             }
         }
 
@@ -6463,6 +6513,484 @@ namespace EtgMultiplayer
             }
             DeadlyDeadlyGoopManager.IgniteGoopsCircle(
                 position, MasteryHiddenFloorRules.DecodeClampedGoopIgniteRadius(id));
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static GrapplingHookItem ResolveGrapplingHookPrefab()
+        {
+            if (cachedGrapplingHookPrefab != null) return cachedGrapplingHookPrefab;
+            PickupObjectDatabase db = PickupObjectDatabase.Instance;
+            if (db != null && db.Objects != null)
+            {
+                for (int i = 0; i < db.Objects.Count; i++)
+                {
+                    GrapplingHookItem item = db.Objects[i] as GrapplingHookItem;
+                    if (item != null)
+                    {
+                        cachedGrapplingHookPrefab = item;
+                        return cachedGrapplingHookPrefab;
+                    }
+                }
+            }
+            GrapplingHookItem[] loaded = Resources.FindObjectsOfTypeAll<GrapplingHookItem>();
+            for (int i = 0; i < loaded.Length; i++)
+            {
+                if (loaded[i] != null)
+                {
+                    cachedGrapplingHookPrefab = loaded[i];
+                    return cachedGrapplingHookPrefab;
+                }
+            }
+            return null;
+        }
+
+        private static PuzzleBoxItem ResolvePuzzleBoxPrefab(int pickupId)
+        {
+            if (pickupId > 0 && PickupObjectDatabase.HasInstance)
+            {
+                PuzzleBoxItem byId = PickupObjectDatabase.GetById(pickupId) as PuzzleBoxItem;
+                if (byId != null) return byId;
+            }
+            if (cachedPuzzleBoxPrefab != null) return cachedPuzzleBoxPrefab;
+            PuzzleBoxItem[] loaded = Resources.FindObjectsOfTypeAll<PuzzleBoxItem>();
+            for (int i = 0; i < loaded.Length; i++)
+            {
+                if (loaded[i] != null)
+                {
+                    cachedPuzzleBoxPrefab = loaded[i];
+                    return cachedPuzzleBoxPrefab;
+                }
+            }
+            return null;
+        }
+
+        private System.Collections.IEnumerator SendClientMineWhenLandedRoutine(GameObject spawned, int pickupId)
+        {
+            yield return new WaitForSeconds(0.25f);
+            if (spawned == null || !IsClient || !sessionStarted) yield break;
+            SendCustomEnvironmentTrapRequest(pickupId, spawned.transform.position.XY(), ProximityMineSpawnTrapAction);
+        }
+
+        private static void ClientSpawnObjectMineOrDecoyPostfix(SpawnObjectPlayerItem __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __instance == null) return;
+            GameObject spawned = __instance.spawnedPlayerObject;
+            if (spawned == null) return;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            bool isLocal = __0 != null && __0 == primary;
+            if (!isLocal) return;
+            if (spawned.GetComponent<ProximityMine>() != null)
+            {
+                if (MasteryHiddenFloorRules.ShouldSendClientProximityMineSpawnRequest(
+                    plugin.IsClient, plugin.sessionStarted, true, true, __instance.PickupObjectId))
+                {
+                    if (__instance.tossForce > 0f)
+                        plugin.StartCoroutine(plugin.SendClientMineWhenLandedRoutine(spawned, __instance.PickupObjectId));
+                    else
+                        plugin.SendCustomEnvironmentTrapRequest(
+                            __instance.PickupObjectId, spawned.transform.position.XY(), ProximityMineSpawnTrapAction);
+                }
+            }
+            else if (spawned.GetComponent<Decoy>() != null)
+            {
+                if (MasteryHiddenFloorRules.ShouldSendClientDecoySpawnRequest(
+                    plugin.IsClient, plugin.sessionStarted, true, true, __instance.PickupObjectId))
+                {
+                    plugin.SendCustomEnvironmentTrapRequest(
+                        __instance.PickupObjectId, spawned.transform.position.XY(), DecoySpawnTrapAction);
+                }
+            }
+        }
+
+        private static bool ApplyProximityMineSpawnTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsProximityMineSpawnTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, ProximityMineSpawnTrapAction, id))
+            {
+                return true;
+            }
+            Peer remote;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || ((Vector2)remote.netPos - position).sqrMagnitude > 4096f
+                || gm == null || gm.Dungeon == null || gm.Dungeon.data == null)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            SpawnObjectPlayerItem spawnPrefab = PickupObjectDatabase.GetById(id) as SpawnObjectPlayerItem;
+            GameObject objPrefab = null;
+            if (spawnPrefab != null)
+            {
+                if (spawnPrefab.objectToSpawn != null && spawnPrefab.objectToSpawn.GetComponent<ProximityMine>() != null)
+                    objPrefab = spawnPrefab.objectToSpawn;
+                else if (spawnPrefab.SynergyObjectToSpawn != null
+                    && spawnPrefab.SynergyObjectToSpawn.GetComponent<ProximityMine>() != null)
+                    objPrefab = spawnPrefab.SynergyObjectToSpawn;
+            }
+            if (objPrefab != null)
+            {
+                GameObject obj = UnityEngine.Object.Instantiate(objPrefab, position.ToVector3ZUp(), Quaternion.identity);
+                tk2dBaseSprite sprite = obj != null ? obj.GetComponent<tk2dBaseSprite>() : null;
+                if (sprite != null) sprite.PlaceAtPositionByAnchor(position.ToVector3ZUp(sprite.transform.position.z),
+                    tk2dBaseSprite.Anchor.MiddleCenter);
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static bool ApplyDecoySpawnTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsDecoySpawnTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, DecoySpawnTrapAction, id))
+            {
+                return true;
+            }
+            Peer remote;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || ((Vector2)remote.netPos - position).sqrMagnitude > 4096f
+                || gm == null || gm.Dungeon == null || gm.Dungeon.data == null)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            SpawnObjectPlayerItem spawnPrefab = PickupObjectDatabase.GetById(id) as SpawnObjectPlayerItem;
+            GameObject decoyPrefab = null;
+            if (spawnPrefab != null)
+            {
+                if (spawnPrefab.objectToSpawn != null && spawnPrefab.objectToSpawn.GetComponent<Decoy>() != null)
+                    decoyPrefab = spawnPrefab.objectToSpawn;
+                else if (spawnPrefab.SynergyObjectToSpawn != null
+                    && spawnPrefab.SynergyObjectToSpawn.GetComponent<Decoy>() != null)
+                    decoyPrefab = spawnPrefab.SynergyObjectToSpawn;
+            }
+            if (decoyPrefab != null)
+            {
+                GameObject obj = UnityEngine.Object.Instantiate(decoyPrefab, position.ToVector3ZUp(), Quaternion.identity);
+                tk2dBaseSprite sprite = obj != null ? obj.GetComponent<tk2dBaseSprite>() : null;
+                if (sprite != null) sprite.PlaceAtPositionByAnchor(position.ToVector3ZUp(sprite.transform.position.z),
+                    tk2dBaseSprite.Anchor.MiddleCenter);
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static bool ClientRemoteMineDetonatePrefix(RemoteMineItem __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (__instance == null || plugin == null || !plugin.IsClient || !plugin.sessionStarted) return true;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            bool isLocal = __0 != null && __0 == primary;
+            RemoteMineController mine = RemoteMineExtantEffectField != null
+                ? RemoteMineExtantEffectField.GetValue(__instance) as RemoteMineController : null;
+            if (MasteryHiddenFloorRules.ShouldSendClientRemoteMineDetonateRequest(
+                plugin.IsClient, plugin.sessionStarted, isLocal, mine != null, __instance.PickupObjectId))
+            {
+                Vector2 pos = mine.sprite != null ? mine.sprite.WorldCenter : mine.transform.position.XY();
+                plugin.SendCustomEnvironmentTrapRequest(__instance.PickupObjectId, pos, RemoteMineDetonateTrapAction);
+            }
+            return true;
+        }
+
+        private static bool ApplyRemoteMineDetonateTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsRemoteMineDetonateTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, RemoteMineDetonateTrapAction, id))
+            {
+                return true;
+            }
+            Peer remote;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || gm == null || gm.Dungeon == null || gm.Dungeon.data == null)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            RemoteMineItem prefab = PickupObjectDatabase.GetById(id) as RemoteMineItem;
+            RemoteMineController ctrl = prefab != null && prefab.objectToSpawn != null
+                ? prefab.objectToSpawn.GetComponent<RemoteMineController>() : null;
+            if (ctrl != null && ctrl.explosionData != null)
+            {
+                ExplosionData data = new ExplosionData();
+                data.CopyFrom(ctrl.explosionData);
+                if (data.damageToPlayer > 0f) data.damageToPlayer = 0f;
+                int prevSlot = __instance.applyingEffectAttributionSlot;
+                __instance.applyingEffectAttributionSlot = slot;
+                try
+                {
+                    Exploder.Explode(position.ToVector3ZUp(), data, Vector2.zero);
+                }
+                finally
+                {
+                    __instance.applyingEffectAttributionSlot = prevSlot;
+                }
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static void ClientGrappleImpactedRigidbodyPostfix(GrappleModule __instance, CollisionData __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __instance == null
+                || __0 == null || __0.OtherRigidbody == null || __0.OtherRigidbody.aiActor == null)
+            {
+                return;
+            }
+            PlayerController lastUser = GrappleModuleLastUserField != null
+                ? GrappleModuleLastUserField.GetValue(__instance) as PlayerController : null;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            bool isLocal = lastUser != null && lastUser == primary;
+            AIActor actor = __0.OtherRigidbody.aiActor;
+            if (actor.healthHaver == null) return;
+            int enemyId = 0;
+            EnemyState enemy;
+            if (plugin.TryFindEnemy(actor.healthHaver, out enemyId, out enemy) && enemy.floor != plugin.myFloor) enemyId = 0;
+            if (MasteryHiddenFloorRules.ShouldSendClientGrappleHitEnemyRequest(
+                plugin.IsClient, plugin.sessionStarted, isLocal, enemyId))
+            {
+                plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, GrappleHitEnemyTrapAction);
+            }
+        }
+
+        private static bool ApplyGrappleHitEnemyTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsGrappleHitEnemyTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, GrappleHitEnemyTrapAction, id))
+            {
+                return true;
+            }
+            Peer remote;
+            EnemyState enemy;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || !__instance.enemyStates.TryGetValue(id, out enemy) || enemy == null
+                || enemy.actor == null || enemy.floor != __instance.hostFloorCounter
+                || enemy.actor.healthHaver == null || enemy.actor.healthHaver.IsDead)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            GrapplingHookItem prefab = ResolveGrapplingHookPrefab();
+            float damage = prefab != null ? prefab.DamageToEnemies : 10f;
+            float kbForce = prefab != null ? prefab.EnemyKnockbackForce : 10f;
+            Vector2 dir = (enemy.actor.CenterPosition - (Vector2)remote.netPos).normalized;
+            int prevSlot = __instance.applyingEffectAttributionSlot;
+            __instance.applyingEffectAttributionSlot = slot;
+            try
+            {
+                enemy.actor.healthHaver.ApplyDamage(damage, dir, "Grapple");
+                if (enemy.actor.knockbackDoer != null) enemy.actor.knockbackDoer.ApplyKnockback(dir, kbForce);
+                if (enemy.actor.behaviorSpeculator != null) enemy.actor.behaviorSpeculator.Stun(3f);
+            }
+            finally
+            {
+                __instance.applyingEffectAttributionSlot = prevSlot;
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private static bool ClientTargetedTransmogrifyPrefix(TargetedAttackPlayerItem __instance, PlayerController __0)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (__instance == null || plugin == null || !plugin.IsClient || !plugin.sessionStarted) return true;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            bool isLocal = __0 != null && __0 == primary;
+            tk2dBaseSprite reticle = TargetedAttackReticleField != null
+                ? TargetedAttackReticleField.GetValue(__instance) as tk2dBaseSprite : null;
+            if (MasteryHiddenFloorRules.ShouldSendClientTargetedTransmogrifyRequest(
+                plugin.IsClient, plugin.sessionStarted, isLocal, __instance.TransmogrifySurvivors,
+                !string.IsNullOrEmpty(__instance.TransmogrifyTargetGuid), reticle != null, __instance.PickupObjectId))
+            {
+                plugin.SendCustomEnvironmentTrapRequest(
+                    __instance.PickupObjectId, reticle.WorldCenter, TargetedTransmogrifyTrapAction);
+            }
+            return true;
+        }
+
+        private static bool ApplyTargetedTransmogrifyTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsTargetedTransmogrifyTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, TargetedTransmogrifyTrapAction, id))
+            {
+                return true;
+            }
+            Peer remote;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || ((Vector2)remote.netPos - position).sqrMagnitude > 4096f
+                || gm == null || gm.Dungeon == null || gm.Dungeon.data == null)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            TargetedAttackPlayerItem prefab = PickupObjectDatabase.GetById(id) as TargetedAttackPlayerItem;
+            RoomHandler room = RemoteRoomAt(remote, gm.Dungeon);
+            if (prefab != null && prefab.TransmogrifySurvivors && !string.IsNullOrEmpty(prefab.TransmogrifyTargetGuid) && room != null)
+            {
+                AIActor transmogPrefab = EnemyDatabase.GetOrLoadByGuid(prefab.TransmogrifyTargetGuid);
+                List<AIActor> enemies = room.GetActiveEnemies(RoomHandler.ActiveEnemyType.All);
+                if (transmogPrefab != null && enemies != null)
+                {
+                    for (int i = 0; i < enemies.Count; i++)
+                    {
+                        AIActor actor = enemies[i];
+                        if (actor != null && actor.HasBeenEngaged && actor.healthHaver != null && actor.IsNormalEnemy
+                            && !actor.healthHaver.IsDead && !actor.healthHaver.IsBoss && !actor.IsTransmogrified
+                            && UnityEngine.Random.value < prefab.TransmogrifyChance
+                            && Vector2.Distance(actor.CenterPosition, position) < prefab.TransmogrifyRadius)
+                        {
+                            actor.Transmogrify(transmogPrefab, null);
+                        }
+                    }
+                }
+            }
+            __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
+            return false;
+        }
+
+        private System.Collections.IEnumerator HostPuzzleBoxTimedKillRoutine(AIActor targetActor)
+        {
+            yield return new WaitForSeconds(60f);
+            if (targetActor != null && targetActor.healthHaver != null && targetActor.healthHaver.IsAlive)
+            {
+                targetActor.EraseFromExistence();
+            }
+        }
+
+        private static bool ClientPuzzleBoxCheckRitualPrefix(PuzzleBoxItem __instance, PlayerController __0, bool __1)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __instance == null) return true;
+            PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+            bool isLocal = __0 != null && __0 == primary;
+            bool hasRoom = isLocal && __0.CurrentRoom != null;
+            float roll = UnityEngine.Random.value;
+            if (MasteryHiddenFloorRules.ShouldSendClientPuzzleBoxRitualRequest(
+                plugin.IsClient, plugin.sessionStarted, isLocal, hasRoom, __1,
+                __instance.ShouldUseRitualEveryUse, roll, __instance.DemonicRitualChance, __instance.PickupObjectId))
+            {
+                plugin.SendCustomEnvironmentTrapRequest(
+                    __instance.PickupObjectId, __0.CenterPosition, PuzzleBoxRitualTrapAction);
+            }
+            return false;
+        }
+
+        private static bool ApplyPuzzleBoxRitualTrapPrefix(EtgMultiplayerPlugin __instance, int id, int slot,
+            uint txn, PeerHandle source, Vector2 position, byte direction)
+        {
+            if (__instance == null || !MasteryHiddenFloorRules.IsPuzzleBoxRitualTrapRequest(
+                !__instance.IsClient && __instance.hosting, __instance.sessionStarted,
+                direction, PuzzleBoxRitualTrapAction, id))
+            {
+                return true;
+            }
+            Peer remote;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (__instance.IsCoopDown(slot) || !__instance.remotePlayers.TryGetValue(slot, out remote) || remote == null
+                || !remote.hasPos || remote.floor != __instance.hostFloorCounter
+                || gm == null || gm.Dungeon == null || gm.Dungeon.data == null)
+            {
+                __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
+                return false;
+            }
+            PuzzleBoxItem prefab = ResolvePuzzleBoxPrefab(id);
+            RoomHandler room = RemoteRoomAt(remote, gm.Dungeon);
+            if (prefab != null && room != null)
+            {
+                bool wasUnsealed = !room.IsSealed;
+                IntVector2 targetCenter = ((Vector2)remote.netPos).ToIntVector2(VectorConversions.Floor);
+                FloodFillUtility.PreprocessContiguousCells(room, targetCenter);
+                int spawnedCount = 0;
+                int numToSpawn = Mathf.FloorToInt(UnityEngine.Random.Range(2f, prefab.MaxEnemiesToSpawn));
+                for (int i = 0; i < numToSpawn; i++)
+                {
+                    string guid = prefab.DevilEnemyGuid;
+                    if (prefab.AdditionalEnemyGuids != null && prefab.AdditionalEnemyGuids.Length > 0)
+                    {
+                        int pick = UnityEngine.Random.Range(-1, prefab.AdditionalEnemyGuids.Length);
+                        if (pick >= 0) guid = prefab.AdditionalEnemyGuids[pick];
+                    }
+                    AIActor enemyPrefab = EnemyDatabase.GetOrLoadByGuid(guid);
+                    if (enemyPrefab == null) continue;
+                    bool checkContiguous = true;
+                    Pathfinding.CellValidator cellValidator = delegate(IntVector2 c)
+                    {
+                        if (checkContiguous && !FloodFillUtility.WasFilled(c)) return false;
+                        for (int k = 0; k < enemyPrefab.Clearance.x; k++)
+                        {
+                            for (int l = 0; l < enemyPrefab.Clearance.y; l++)
+                            {
+                                if (gm.Dungeon.data.isTopWall(c.x + k, c.y + l)) return false;
+                                float dist = IntVector2.Distance(targetCenter, c.x + k, c.y + l);
+                                if (dist < 4f || dist > 20f) return false;
+                            }
+                        }
+                        return true;
+                    };
+                    IntVector2? cell = room.GetRandomAvailableCell(
+                        enemyPrefab.Clearance, enemyPrefab.PathableTiles, false, cellValidator);
+                    if (!cell.HasValue)
+                    {
+                        checkContiguous = false;
+                        cell = room.GetRandomAvailableCell(
+                            enemyPrefab.Clearance, enemyPrefab.PathableTiles, false, cellValidator);
+                    }
+                    if (cell.HasValue)
+                    {
+                        AIActor spawned = AIActor.Spawn(enemyPrefab, cell.Value, room, true);
+                        if (spawned != null)
+                        {
+                            spawned.StartCoroutine(__instance.HostPuzzleBoxTimedKillRoutine(spawned));
+                            spawnedCount++;
+                            spawned.HandleReinforcementFallIntoRoom();
+                        }
+                    }
+                }
+                if (spawnedCount > 0)
+                {
+                    if (room.area != null && room.area.runtimePrototypeData != null && room.area.runtimePrototypeData.roomEvents != null)
+                    {
+                        bool hasUnseal = false;
+                        for (int j = 0; j < room.area.runtimePrototypeData.roomEvents.Count; j++)
+                        {
+                            RoomEventDefinition ev = room.area.runtimePrototypeData.roomEvents[j];
+                            if (ev.condition == RoomEventTriggerCondition.ON_ENEMIES_CLEARED
+                                && ev.action == RoomEventTriggerAction.UNSEAL_ROOM)
+                            {
+                                hasUnseal = true;
+                                break;
+                            }
+                        }
+                        if (!hasUnseal)
+                        {
+                            room.area.runtimePrototypeData.roomEvents.Add(new RoomEventDefinition(
+                                RoomEventTriggerCondition.ON_ENEMIES_CLEARED, RoomEventTriggerAction.UNSEAL_ROOM));
+                        }
+                    }
+                    if (wasUnsealed) room.PreventStandardRoomReward = true;
+                    room.SealRoom();
+                }
+            }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
             return false;
         }
