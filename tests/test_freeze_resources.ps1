@@ -5,7 +5,7 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateSet('none', 'shared-source', 'missing-explosion', 'amount-match', 'wrong-component', 'skip-beam', 'ignore-resource',
         'skip-explosive', 'disabled-explosion', 'unmarked-explosion', 'explosion-requires-damage', 'explosion-component', 'explosion-duration',
-        'health-ignore-dps', 'health-ignore-fire-vfx', 'health-type-resolution', 'health-copy')]
+        'health-ignore-dps', 'health-ignore-fire-vfx', 'health-type-resolution', 'health-copy', 'skip-direct-gun')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
@@ -37,14 +37,17 @@ $scratch = @($resourcePath, $helperPath, $nativePath, $executable, $apiLibrary)
 $result = [ordered]@{
     status = 'INCOMPLETE'; negativeControl = $NegativeControl; apiCompileExit = $null
     compileExit = $null; testExit = $null; cleanup = 'NOT_RUN'; gameExecution = $false
-    boundary = 'Production resource resolver and gun helper methods; native Freeze/Health/Fire field declarations with synthetic pickup objects and resource references, including supplied native configurations. No asset-bundle, effect tick or Unity execution.'
+    boundary = 'Production resource resolver and gun/module/name matching; native Freeze/Health/Fire declarations and synthetic pickup/prefab references. Bow charge and three cheese prefab bindings use configured fields; not an asset-bundle load, Unity clone or native effect tick.'
 }
 try {
     $resource = Get-Content -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerFreezeResources.cs') -Raw
     $shots = Get-Content -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerPlayerShots.cs') -Raw
     $helpers = [regex]::Match($shots, '(?s)        private static bool TryGunShotModule\(.*?(?=        private static NetworkProjectile DescribeGunShot\()')
     if (-not $helpers.Success) { throw 'Production gun helper boundaries not found.' }
-    [IO.File]::WriteAllText($helperPath, "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + $helpers.Value + "`n} }")
+    $projectiles = Get-Content -LiteralPath (Join-Path $sourceRoot 'EtgMultiplayerProjectiles.cs') -Raw
+    $match = [regex]::Match($projectiles, '(?s)        private static bool ProjectileMatches\(.*?(?=        private void RegisterHostProjectile\()')
+    if (-not $match.Success) { throw 'Production projectile name matcher missing.' }
+    [IO.File]::WriteAllText($helperPath, "using System; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + $helpers.Value + $match.Value + "`n} }")
     $managed = Join-Path $GameDirectory 'EtG_Data/Managed'
     $references = @('mscorlib.dll', 'System.dll', 'System.Core.dll', 'Assembly-CSharp.dll',
         'Assembly-CSharp-firstpass.dll', 'UnityEngine.dll', 'UnityEngine.CoreModule.dll') |
@@ -72,6 +75,11 @@ try {
     [IO.File]::WriteAllText($nativePath, $native)
     $target = ''; $replacement = ''; $expected = ''
     switch ($NegativeControl) {
+        'skip-direct-gun' {
+            $target = 'if (gun.PickupObjectId == 200 && projectileKind == 2 && projectile.AppliesCharm)'
+            $replacement = 'if (false)'
+            $expected = 'FAIL gun 200 cloned full-charge charm resolves authored charge variant 1'
+        }
         'shared-source' {
             $target = 'return CopyFreezeEffect((GameActorFreezeEffect)entry.effect, freezeAmount);'
             $replacement = '((GameActorFreezeEffect)entry.effect).FreezeAmount = freezeAmount; return (GameActorFreezeEffect)entry.effect;'

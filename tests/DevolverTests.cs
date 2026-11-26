@@ -271,9 +271,11 @@ public partial class HealthHaver : BraveBehaviour
 }
 public sealed class KnockbackDoer : UnityEngine.Object { public void ApplyKnockback(Vector2 direction, float force) { } }
 public sealed class PunchoutGunController { }
+public sealed partial class Gun { public int PickupObjectId; }
 public sealed class ProjectileData { public float damage = 6; public const float FixedFallbackDamageToEnemies = 6; }
 public partial class Projectile : BraveBehaviour
 {
+    public Gun PossibleSourceGun;
     public GameActor Owner;
     public string OwnerName { get { return Owner.ActorName; } }
     public ProjectileData baseData = new ProjectileData();

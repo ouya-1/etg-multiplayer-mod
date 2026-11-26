@@ -78,7 +78,7 @@ namespace EtgMultiplayer
                 Check(refused.protocolMismatchRejects == 1 && refused.contentManifestMatches == 0
                     && refused.sent.Count == 1 && refused.sent[0][6] == RejectReasonProtocol, "legacy host refusal " + size);
             }
-            foreach (int foreign in new[] { 0, WireProtocol.CompatibilityRevision - 1, WireProtocol.CompatibilityRevision + 1 })
+            foreach (int foreign in new[] { 0, WireProtocol.CompatibilityRevision - 2, WireProtocol.CompatibilityRevision - 1, WireProtocol.CompatibilityRevision + 1 })
             {
                 EtgMultiplayerPlugin refused = Host(Hello(0x12345678u, foreign, 64, ProtocolRevision));
                 Check(refused.protocolMismatchRejects == 1 && refused.contentManifestMatches == 0, "foreign compatibility refused " + foreign);
@@ -103,7 +103,7 @@ namespace EtgMultiplayer
                 && BitConverter.ToUInt32(assigned, 40) == 17u && assigned[44] == 0, "assignment ownership and wait preserved");
             sender.teamEntryCommitted = true; assigned = sender.BuildSlotAssignment(peer);
             Check(assigned[44] == 1 && TeamEntryWire.Valid(assigned, ProtocolRevision), "entry grant preserved");
-            foreach (int foreign in new[] { 0, WireProtocol.CompatibilityRevision - 1, WireProtocol.CompatibilityRevision + 1 })
+            foreach (int foreign in new[] { 0, WireProtocol.CompatibilityRevision - 2, WireProtocol.CompatibilityRevision - 1, WireProtocol.CompatibilityRevision + 1 })
             {
                 Array.Copy(BitConverter.GetBytes(foreign), 0, assigned, 48, 4);
                 Check(!TeamEntryWire.Valid(assigned, ProtocolRevision), "assignment foreign compatibility " + foreign);

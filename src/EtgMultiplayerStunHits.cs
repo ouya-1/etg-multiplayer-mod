@@ -22,9 +22,18 @@ namespace EtgMultiplayer
         {
             MethodInfo stun = AccessTools.Method(typeof(BehaviorSpeculator), "Stun", new[] { typeof(float), typeof(bool) });
             bool beam = original.DeclaringType == typeof(BasicBeamController);
-            foreach (CodeInstruction instruction in instructions)
+            FieldInfo charm = AccessTools.Field(typeof(Projectile), "charmEffect");
+            FieldInfo cheese = AccessTools.Field(typeof(Projectile), "cheeseEffect");
+            MethodInfo apply = AccessTools.Method(typeof(GameActor), "ApplyEffect");
+            List<CodeInstruction> code = new List<CodeInstruction>(instructions);
+            for (int i = 0; i < code.Count; ++i)
             {
-                if (!instruction.Calls(stun))
+                CodeInstruction instruction = code[i];
+                // HandleDamage: this.<effect>, partial, null, ApplyEffect. Leave the status list and beam alone.
+                bool direct = !beam && i >= 3 && instruction.Calls(apply)
+                    && code[i - 3].opcode == OpCodes.Ldfld && (Equals(code[i - 3].operand, charm) || Equals(code[i - 3].operand, cheese))
+                    && code[i - 2].opcode == OpCodes.Ldc_R4 && code[i - 1].opcode == OpCodes.Ldnull;
+                if (!direct && !instruction.Calls(stun))
                 {
                     yield return instruction;
                     continue;
@@ -33,6 +42,11 @@ namespace EtgMultiplayer
                 source.labels.AddRange(instruction.labels);
                 source.blocks.AddRange(instruction.blocks);
                 yield return source;
+                if (direct)
+                {
+                    yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(EtgMultiplayerPlugin), "ApplyDirectGunStatus"));
+                    continue;
+                }
                 if (beam)
                     yield return new CodeInstruction(OpCodes.Call,
                         AccessTools.PropertyGetter(typeof(BraveBehaviour), "projectile"));

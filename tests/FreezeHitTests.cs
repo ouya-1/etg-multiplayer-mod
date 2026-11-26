@@ -163,7 +163,17 @@ public partial class BraveMathCollege
     public static Vector2 DegreesToVector(float angle) { return new Vector2(1, 0); }
 }
 public static class BraveTime { public static float DeltaTime = 0.1f; }
+#if DIRECT_GUN_TESTS
+public sealed class GoopDefinition { }
+public sealed class DeadlyDeadlyGoopManager
+{
+    public static DeadlyDeadlyGoopManager GetGoopManagerForGoopType(GoopDefinition goop) { return new DeadlyDeadlyGoopManager(); }
+    public void TimedAddGoopCircle(Vector2 center, float radius, float duration) { }
+}
+#else
 public class GameActorCharmEffect : GameActorEffect { }
+public class GameActorCheeseEffect : GameActorEffect { }
+#endif
 #if !HEALTH_FIRE_TESTS
 public class GameActorHealthEffect : GameActorEffect
 {
@@ -176,6 +186,8 @@ public partial class GameActor
     public delegate void MovementModifier(ref Vector2 voluntary, ref Vector2 involuntary);
     public MovementModifier MovementModifiers;
     public float FreezeAmount, FreezeDispelFactor = 20;
+    public float CheeseAmount;
+    public bool IsCheezen;
     public float BeamStatusAmount;
     public bool IsFrozen, IsFalling, IsGone, ImmuneToAllEffects, SuppressEffectUpdates;
     public ActorEffectResistance[] EffectResistances = new ActorEffectResistance[0];
@@ -189,6 +201,7 @@ public partial class GameActor
 }
 public partial class AIActor
 {
+    public bool CanTargetPlayers = true, CanTargetEnemies;
     public bool IsSignatureEnemy, BehaviorOverridesVelocity;
     public int forcedDeaths;
     public Gun CurrentGun;
@@ -212,6 +225,7 @@ public static partial class StaticReferenceManager
 }
 public partial class GameManager
 {
+    public GameObject gameObject = new GameObject();
     public static bool IsShuttingDown, IsReturningToBreach;
     public static bool HasInstance { get { return Instance != null; } }
     public bool IsLoadingLevel;
@@ -299,6 +313,13 @@ namespace EtgMultiplayer
         private static GameActorHealthEffect ResolveHealthEffect(FreezeEffectSource source, bool fire) { return null; }
 #endif
         private static readonly Dictionary<string, GameActorFreezeEffect> configuredTemplates = new Dictionary<string, GameActorFreezeEffect>();
+        // Like the freeze/health fixtures, inject the DB boundary only. The resource suite runs the real resolver.
+        private static GameActorEffect directLive, directTemplate;
+        private static FreezeEffectSource directSource;
+        private static bool TryDescribeDirectGunStatus(Projectile shot, GameActorEffect effect, out FreezeEffectSource source)
+        { source = directSource; return ReferenceEquals(effect, directLive); }
+        private static GameActorEffect ResolveDirectGunStatus(FreezeEffectSource source)
+        { return SourceKey(source) == SourceKey(directSource) ? directTemplate : null; }
         private static FreezeEffectSource resolvedSource;
         private static float resolvedAmount;
         private static string SourceKey(FreezeEffectSource source)
@@ -544,6 +565,101 @@ namespace EtgMultiplayer
             Check(pair.replica.applied == 0 && pair.replica.forcedDeaths == 0 && pair.authority.rewards == 1 && AIActor.spawned.Count == 1,
                 "mixed callbacks transform authority once without replica effects");
         }
+#if DIRECT_GUN_TESTS
+        private static Pair DirectGunPair(bool charm)
+        {
+            Pair pair = Fresh(false);
+            Projectile shot = pair.projectile;
+            shot.PossibleSourceGun = new Gun { PickupObjectId = charm ? 200 : 626 };
+            shot.baseData.damage = charm ? 14f : 5.5f;
+            if (charm)
+            {
+                shot.AppliesCharm = true; shot.CharmApplyChance = 0.75f;
+                GameObject overhead = new GameObject(); overhead.AddComponent<tk2dBaseSprite>();
+                directTemplate = new GameActorCharmEffect { AffectsPlayers = false, effectIdentifier = "charm", duration = 6f, OverheadVFX = overhead };
+                directLive = new GameActorCharmEffect { AffectsPlayers = false, effectIdentifier = "charm", duration = 6f, OverheadVFX = overhead };
+                shot.charmEffect = directLive;
+            }
+            else
+            {
+                shot.AppliesCheese = true; shot.CheeseApplyChance = 1f;
+                directTemplate = new GameActorCheeseEffect { AffectsPlayers = false, CheeseAmount = 50f, CheeseGoopRadius = 6f,
+                    stackMode = GameActorEffect.EffectStackingMode.DarkSoulsAccumulate, CheeseCrystals = new List<GameObject>() };
+                directLive = new GameActorCheeseEffect { AffectsPlayers = false, CheeseAmount = 50f, CheeseGoopRadius = 6f,
+                    stackMode = GameActorEffect.EffectStackingMode.DarkSoulsAccumulate, CheeseCrystals = new List<GameObject>() };
+                shot.cheeseEffect = directLive;
+            }
+            directSource = new FreezeEffectSource { pickup = (ushort)shot.PossibleSourceGun.PickupObjectId,
+                projectileKind = (byte)(charm ? 2 : 1), variant = (byte)(charm ? 1 : 0) };
+            return pair;
+        }
+
+        private static void DirectGunHit(bool charm, bool deferred)
+        {
+            Pair pair = DirectGunPair(charm);
+            byte[] packet = Shoot(pair);
+            Check(pair.client.sent.Count == 1 && packet.Length == 52 && (packet[6] & 0xFC) == 0x2C && packet[32] == 9
+                && BitConverter.ToUInt16(packet, 33) == directSource.pickup && BitConverter.ToSingle(packet, 44) == 1f,
+                "ordinary direct gun sends damage and selected resource together " + charm);
+            Check(UnityEngine.Random.draws == 1 && pair.replica.ActiveEffects == 0 && pair.replica.CheeseAmount == 0
+                && !pair.replica.CanTargetEnemies && pair.replica.CanTargetPlayers, "native roll once, no direct status on replica " + charm);
+            Time.unscaledTime = 0.2f; pair.client.TickCombat(0.2f);
+            UnityEngine.Random.sample = 1f; // Host must not re-roll either chance.
+            Receive(pair, pair.client.sent[1], deferred);
+            pair.host.HandleEnemyHit(packet, new PeerHandle(), pair.peer);
+            Check(pair.authority.ActiveEffects == 1 && ReferenceEquals(pair.authority.ActiveEffect, directTemplate)
+                && UnityEngine.Random.draws == 1 && DirectCalls(pair.authority.healthHaver) == 1
+                && pair.authority.healthHaver.currentHealth == 30f - pair.projectile.baseData.damage,
+                "authority applies original resource after one damage even on retries " + charm);
+            if (charm)
+            {
+                Check(pair.authority.CanTargetEnemies && !pair.authority.CanTargetPlayers, "native charm reverses authority targeting");
+                BraveTime.DeltaTime = 6.1f; pair.authority.TickNativeEffects(); BraveTime.DeltaTime = 0.1f;
+                Check(pair.authority.ActiveEffects == 0 && !pair.authority.CanTargetEnemies && pair.authority.CanTargetPlayers,
+                    "native charm expiration restores authority targeting");
+            }
+            else Check(pair.authority.CheeseAmount == 50f, "native cheese accumulates only on authority once");
+        }
+
+        private static void DirectGunEdges()
+        {
+            Pair miss = DirectGunPair(true); UnityEngine.Random.sample = 0.75f;
+            byte[] packet = Shoot(miss); Receive(miss, packet, false);
+            Check(packet.Length == 32 && UnityEngine.Random.draws == 1 && miss.authority.ActiveEffects == 0
+                && miss.authority.healthHaver.currentHealth == 16f, "gun 200 native chance miss keeps only damage");
+            foreach (bool charm in new[] { false, true })
+            {
+                Pair lethal = DirectGunPair(charm); lethal.authority.healthHaver.currentHealth = 1f;
+                Receive(lethal, Shoot(lethal), true);
+                Check(lethal.authority.healthHaver.IsDead && lethal.authority.ActiveEffects == 0, "ordinary lethal direct gun skips effect " + charm);
+                Pair unresolved = DirectGunPair(charm); directLive = null;
+                packet = Shoot(unresolved); Receive(unresolved, packet, false);
+                Check(packet.Length == 32 && unresolved.replica.ActiveEffects == 1 && DirectCalls(unresolved.authority.healthHaver) == 1,
+                    "unmapped direct gun status retains native call and direct damage " + charm);
+            }
+            foreach (bool list in new[] { false, true })
+            {
+                Pair cheese = DirectGunPair(false);
+                if (list) cheese.projectile.statusEffectsToApply.Add(directLive);
+                else cheese.projectile.OnHitEnemy += delegate { cheese.replica.ApplyEffect(directLive, 0.25f); };
+                packet = Shoot(cheese); Receive(cheese, packet, false);
+                Check(packet.Length == 52 && cheese.authority.CheeseAmount == 50f
+                    && cheese.replica.CheeseAmount == (list ? 50f : 12.5f),
+                    "same cheese reference stays native outside the direct field call " + (list ? "status list" : "OnHitEnemy"));
+            }
+            // Exercise a non-unit argument at the direct-call adapter; the stock HandleDamage supplies 1.
+            Pair partial = DirectGunPair(false); Instance = partial.client;
+            object scope = partial.client.BeginDevolverScope(partial.projectile);
+            ApplyDirectGunStatus(partial.replica, directLive, 0.25f, null, partial.projectile);
+            DevolverScopeFinalizer(scope);
+            packet = partial.client.sent[0]; Receive(partial, packet, false);
+            Check(packet.Length == 52 && BitConverter.ToSingle(packet, 44) == 0.25f && partial.authority.CheeseAmount == 12.5f,
+                "injected direct adapter partial is transmitted unchanged");
+            Pair boss = DirectGunPair(true); boss.authority.healthHaver.IsBoss = true;
+            Receive(boss, Shoot(boss), false);
+            Check(boss.authority.ActiveEffects == 0 && !boss.authority.CanTargetEnemies, "native boss charm immunity still applies on authority");
+        }
+#endif
         private static Pair TransmogPair()
         {
             Pair pair = Fresh(false); // No DevolverModifier and no status effect to open the scope for us.
@@ -709,7 +825,7 @@ namespace EtgMultiplayer
             }
             foreach (int offset in new[] { 32, 35, 48 })
             {
-                byte[] packet = (byte[])valid.Clone(); packet[offset] = 9;
+                byte[] packet = (byte[])valid.Clone(); packet[offset] = 10;
                 Check(!IsCompletePacket(packet), "freeze shape rejects invalid kind source or reserved " + offset);
             }
             byte[] target = Shape(52, 0x2C); target[33] = 1;
@@ -736,6 +852,11 @@ namespace EtgMultiplayer
                 Case("beam " + lethal + "/" + deferred, delegate { FreezeBeam(currentLethal, currentDeferred); });
             }
             Case("passive beam sources", FreezePassiveBeam);
+#if DIRECT_GUN_TESTS
+            foreach (bool charm in new[] { false, true }) foreach (bool deferred in new[] { false, true })
+                Case("ordinary direct gun " + charm + "/" + deferred, delegate { DirectGunHit(charm, deferred); });
+            Case("ordinary direct gun edges", DirectGunEdges);
+#endif
             Case("projectile transmog inline", delegate { ProjectileTransmogHit(false); });
             Case("projectile transmog deferred", delegate { ProjectileTransmogHit(true); });
             Case("projectile transmog edges", ProjectileTransmogEdges);

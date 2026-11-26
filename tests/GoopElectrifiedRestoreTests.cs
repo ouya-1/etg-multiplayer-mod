@@ -679,8 +679,8 @@ namespace EtgMultiplayer
             second.hasPlayedFireOutro = false;
             CheckReactionRle(first, second, "different-outro-state-not-rle-merged");
             Check(GoopWire.CellRecordSize == 26 && GoopBaselinePartPayload == 1080
-                && GoopFixtureProtocol.Revision == 255 && GoopFixtureProtocol.CompatibilityRevision == 376,
-                "reaction-wire-keeps-26-byte-record-1080-payload-compat-376");
+                && GoopFixtureProtocol.Revision == 255 && GoopFixtureProtocol.CompatibilityRevision >= 376,
+                "reaction-wire-keeps-26-byte-record-1080-payload-from-compat-376");
 
             GoopCellRecord valid = new GoopCellRecord { hasPlayedFireOutro = true, totalOnFireTime = 0.1f };
             byte[] encoded = GoopWire.EncodeCellRun(valid, 1);

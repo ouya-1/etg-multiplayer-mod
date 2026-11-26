@@ -24,6 +24,7 @@ namespace EtgMultiplayer
         {
             public FreezeEffectSource source;
             public GameActorEffect effect;
+            public Projectile directProjectile;
         }
 
         private static List<FreezeEffectSourceEntry> freezeEffectSources;
@@ -63,6 +64,41 @@ namespace EtgMultiplayer
                 return true;
             }
             return false;
+        }
+
+        private static bool TryDescribeDirectGunStatus(Projectile shot, GameActorEffect effect, out FreezeEffectSource source)
+        {
+            source = default(FreezeEffectSource);
+            Gun gun = shot.PossibleSourceGun;
+            if (gun == null || effect == null) return false;
+            foreach (FreezeEffectSourceEntry entry in FreezeEffectSources())
+                if (entry.directProjectile != null && entry.source.pickup == gun.PickupObjectId
+                    && effect.GetType() == entry.effect.GetType() && ProjectileMatches(entry.directProjectile, shot, true)
+                    && SameEffectConfiguration(effect, entry.effect))
+                {
+                    GameActorCheeseEffect cheese = effect as GameActorCheeseEffect;
+                    if (cheese != null)
+                    {
+                        GameActorCheeseEffect template = (GameActorCheeseEffect)entry.effect;
+                        if (cheese.CheeseAmount != template.CheeseAmount || cheese.CheeseGoop != template.CheeseGoop
+                            || cheese.CheeseGoopRadius != template.CheeseGoopRadius
+                            || !SameFreezeCrystals(cheese.CheeseCrystals, template.CheeseCrystals)
+                            || cheese.crystalNum != template.crystalNum || cheese.crystalRot != template.crystalRot
+                            || cheese.crystalVariation.x != template.crystalVariation.x || cheese.crystalVariation.y != template.crystalVariation.y
+                            || cheese.debrisMinForce != template.debrisMinForce || cheese.debrisMaxForce != template.debrisMaxForce
+                            || cheese.debrisAngleVariance != template.debrisAngleVariance || cheese.vfxExplosion != template.vfxExplosion) continue;
+                    }
+                    source = entry.source;
+                    return true;
+                }
+            return false;
+        }
+
+        private static GameActorEffect ResolveDirectGunStatus(FreezeEffectSource source)
+        {
+            foreach (FreezeEffectSourceEntry entry in FreezeEffectSources())
+                if (entry.directProjectile != null && SameFreezeEffectSource(source, entry.source)) return entry.effect;
+            return null;
         }
 
         internal static GameActorFreezeEffect ResolveFreezeEffect(FreezeEffectSource source, float freezeAmount)
@@ -155,6 +191,10 @@ namespace EtgMultiplayer
             Projectile projectile)
         {
             if (projectile == null) return;
+            if (gun.PickupObjectId == 200 && projectileKind == 2 && projectile.AppliesCharm)
+                AddEffectSource(gun, FreezeSourceGunBase, projectileKind, module, variant, 0, projectile.charmEffect, projectile);
+            if (gun.PickupObjectId == 626 && projectileKind == 1 && projectile.AppliesCheese)
+                AddEffectSource(gun, FreezeSourceGunBase, projectileKind, module, variant, 0, projectile.cheeseEffect, projectile);
             if (projectile.AppliesFreeze)
                 AddEffectSource(gun, FreezeSourceGunBase, projectileKind, module, variant, 0,
                     projectile.freezeEffect);
@@ -198,7 +238,7 @@ namespace EtgMultiplayer
         }
 
         private static void AddEffectSource(PickupObject pickup, byte kind, int projectileKind,
-            int module, int variant, int component, GameActorEffect effect)
+            int module, int variant, int component, GameActorEffect effect, Projectile directProjectile = null)
         {
             if (effect == null) return;
             FreezeEffectSource source = new FreezeEffectSource
@@ -210,7 +250,7 @@ namespace EtgMultiplayer
                 variant = (byte)variant,
                 component = (byte)component
             };
-            freezeEffectSources.Add(new FreezeEffectSourceEntry { source = source, effect = effect });
+            freezeEffectSources.Add(new FreezeEffectSourceEntry { source = source, effect = effect, directProjectile = directProjectile });
         }
 
         private static bool SameFreezeEffectSource(FreezeEffectSource left, FreezeEffectSource right)
