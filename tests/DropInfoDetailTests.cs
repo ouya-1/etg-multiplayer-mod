@@ -204,7 +204,12 @@ public class AdvancedSynergyEntry
     }
 }
 public class AdvancedSynergyDatabase { public AdvancedSynergyEntry[] synergies = new AdvancedSynergyEntry[0]; }
-public class PlayerItem : PickupObject { public int numberOfUses = 1, roomCooldown = 1; public float timeCooldown, damageCooldown; }
+public class PlayerItem : PickupObject
+{
+    public bool consumable = true, UsesNumberOfUsesBeforeCooldown;
+    public int numberOfUses = 1, roomCooldown = 1;
+    public float timeCooldown, damageCooldown;
+}
 public class PassiveItem : PickupObject { }
 public class CurrencyPickup : PickupObject { }
 public class KeyBulletPickup : PickupObject { }

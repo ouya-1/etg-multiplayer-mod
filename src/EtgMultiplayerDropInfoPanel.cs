@@ -1196,12 +1196,15 @@ namespace EtgMultiplayer
             PlayerItem active = pickup as PlayerItem;
             if (active != null)
             {
-                stats.Append(stats.Length > 0 ? "\n" : "").Append(DropInfoTextUses()).Append(' ').Append(active.numberOfUses);
-                if (active.roomCooldown > 0) stats.Append(" | ").Append(DropInfoTextRoomCooldown())
+                int start = stats.Length;
+                // numberOfUses is not a use limit on ordinary rechargeable items.
+                if (active.consumable || active.UsesNumberOfUsesBeforeCooldown)
+                    stats.Append('\n').Append(DropInfoTextUses()).Append(' ').Append(active.numberOfUses);
+                if (active.roomCooldown > 0) stats.Append(stats.Length == start ? "\n" : " | ").Append(DropInfoTextRoomCooldown())
                     .Append(' ').Append(active.roomCooldown);
-                if (active.timeCooldown > 0f) stats.Append(" | ").Append(DropInfoTextTimeCooldown())
+                if (active.timeCooldown > 0f) stats.Append(stats.Length == start ? "\n" : " | ").Append(DropInfoTextTimeCooldown())
                     .Append(' ').Append(DropInfoNumber(active.timeCooldown)).Append('s');
-                if (active.damageCooldown > 0f) stats.Append(" | ").Append(DropInfoTextDamageCooldown())
+                if (active.damageCooldown > 0f) stats.Append(stats.Length == start ? "\n" : " | ").Append(DropInfoTextDamageCooldown())
                     .Append(' ').Append(DropInfoNumber(active.damageCooldown));
             }
             row.stats = stats.ToString();
