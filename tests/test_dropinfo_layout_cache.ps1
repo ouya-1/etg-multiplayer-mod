@@ -30,13 +30,18 @@ $members = @(
     (Member DropInfoLayoutDetails).Replace('private void DropInfoLayoutDetails(', 'private void ProductLayoutDetails(')
     (Slice (Member EnsureDropInfoStyles) 'private void EnsureDropInfoStyles(' 'dropInfoTitleStyle = new GUIStyle(')
     'dropInfoTitleStyle = dropInfoSectionStyle = dropInfoSubStyle = dropInfoHintStyle = new GUIStyle(scale); }'
-    'void PanelFrame(float width, float scale) {'
+    'void PanelFrame(float width, float scale, string share = "", float availableHeight = 300f) {'
     (Slice $draw 'EnsureDropInfoStyles(scale);' 'if (dropInfoRow == null)')
     # Supply only the surrounding HUD/IMGUI measurements; skip header paint, not the viewport decision.
-    'float available=300*scale, headerBandHeight=50*scale, scrollCueHeight=18*scale, hintHeight=16*scale;'
-    'float pad=DropInfoPanelPad*scale, unit=scale, shareBoxHeight=0, x=0, top=0; bool showCycleHint=false;'
-    (Slice $draw 'float bodyTopGap =' 'UiTheme.Panel(panel,')
+    'float available=availableHeight*scale, headerBandHeight=50*scale, scrollCueHeight=18*scale, hintHeight=16*scale;'
+    'float pad=DropInfoPanelPad*scale, unit=Math.Max(1f,(float)Math.Round(scale)), x=0, top=0; bool showCycleHint=false;'
+    'dropInfoShareStyle=dropInfoSubStyle; drawnShare=drawnLabel=new Rect();'
+    (Slice $draw 'string shareHint =' 'UiTheme.Panel(panel,').Replace('dropInfoRow.pickup != null','share.Length != 0').Replace('DropInfoShareHintText(dropInfoRow.pickup)','share')
     (Slice $draw 'float viewportTop =' 'DrawDropInfoDescription(viewport, scale);' -Through)
+    (Slice $draw '// 实时 F 共享浮框' 'UiTheme.Panel(shareBox,')
+    'drawnShare = shareBox;'
+    (Slice $draw 'UiSkin.ShadowLabel(new Rect(shareBox.x' '), shareHint, dropInfoShareStyle);' -Through).Replace('UiSkin.ShadowLabel(', 'RecordShareLabel(')
+    '}'
     '}'
 )
 $run = New-OfflineFixture '' 'etgm-dropinfo-cache-'
