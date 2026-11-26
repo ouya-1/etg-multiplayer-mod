@@ -52,6 +52,23 @@
 - 蛇怪死亡 B9 七个产品文件全文（均在 `src/`，前缀 `EtgMultiplayerBashelliskDeath`）：`Capture.cs:1–301` 在原生协程步骤采样，`samples` 不是发包数；`Materials.cs:1–512` 按部件持有材质，槽号相同也不共享可写实例；`Resources.cs:1–476` 的 legacy 准入不意味着任意 shader 可重放；`Sampler.cs:1–318` 中池对象归还/再借有不同 ID，关 renderer 不等于根失活；`Transport.cs:1–205` 区别玩法移除与 B9 End，普通退厅会清视图；`Visual.cs:1–336` 按完整帧换部件，粒子种子和年龄不是逐粒轨迹；`Wire.cs:1–499` 只交付收齐的同序列分片。对照原生 OnDeathCR、tk2d 材质更新与旧 #85/#347/#1305；未把过期退休算自然 End，亦未用活体 0xAC 给死亡 B9 代证。以上是源码语义复核，不是本轮双端观测。
 - #1771：对全部 1,515 份 Markdown 解析本地文件链接，基线共 1,414 处、311 处在纯 Git 工作树不能打开。152 处指向本机 `decompiled`，安装树逐项存在；156 处位于冻结 GOAL fixture，按历史输入不改。剩余三处分别在枪械探索 README 和 Steam NAS 使用说明。2,270 行的历史矩阵不是仓内文件，聚合表不等于逐行原件；NAS 迁移记录是 `git-history-only`，旧根 GOAL 也不是现役入口。校验仅针对文件链接，不代锚点、外部 URL、文档真伪或产品通过。
 
+### 王座、坦克与魔眼：又通读十份产品源码
+
+基线 `d0020a5c`；到 `b86a3a47` 下列文件无差异。这里记录正常分支、反例与证据层级，不给历史 Boss 票新增实机验收。
+
+| `src/` 中的源码（全文） | 链路核对与剩余问题 |
+|---|---|
+| `EtgMultiplayerBulletKingPresentation.cs`、`EtgMultiplayerBulletKingWire.cs` | #1778：碰撞给的是速度；原生 `LoseHat` 在发射前归一化，采集端却先把 `(12,3)` 的两轴饱和，改变飞出角。无方向与显式零不同。正常看门狗完成会移除专用记录，中断清场是另一条路径。0xCE 按敌人和事件种类去重，落杖不是丢帽的兜底。副本晚建而错过三次投递的发生率仍未验证。 |
+| `EtgMultiplayerTreadnaughtPresentation.cs`、`EtgMultiplayerTreadnaughtPresentationWire.cs` | #1777：原生 `PopHatchCR` 的飞片三轴一起缩放；0xD5 重放 XY 但 Z 固定为 1。现有样本能证明 pop 存在，不能证明第三轴。无飞片首帧、空终帧及 0 号 owner/source 都不等于坏包。 |
+| `EtgMultiplayerBeholsterChildren.cs`、`EtgMultiplayerBeholsterProjectiles.cs` | 眼、瞳、六触手、六枪共 14 件；存在不等于材质或受击色正确。枪弹注册排除 beam 和已认领弹；黑边要看真正绘制的副本材质，不能读隐藏源的顶点色代证。普通受击和黑化是不同路径，枪不是普通受击闪白的正例。 |
+| `EtgMultiplayerBeholsterCharge.cs`、`EtgMultiplayerBeholsterChargeWire.cs`、`EtgMultiplayerGlitchBeholster.cs`、`EtgMultiplayerGlitchBeholsterRules.cs` | 0xB2 按来源和新旧序号重放充能；单体归还后再借不证明双体共认领。双魔眼的普通建体和变形建体均接入，精确房名匹配不代真实故障宝箱路线。旧观察器两列都来自同一注册表，不能证明原生枪弹全部被捕获。 |
+
+### 枪灯、面具枪对白与喷气背包
+
+在 `b86a3a47` 核 `GunLightWire` / `TalkingGunWire` / `PlayerJetpackWire` 各自的产品采集、视觉消费和清理（`EtgMultiplayerGunLight.cs`、`GunLightVisual.cs`、`EtgMultiplayerTalkingGun.cs`、`TalkingGunVisual.cs`、`EtgMultiplayerPlayerJetpack.cs`、`PlayerJetpackVisual.cs`），以及两种枪共用的 `EtgMultiplayerGunEffectAnchor.cs`。枪体 renderer 隐藏不会自行熄灯或终止对白；已显示的同一对白框等待描述符时不重开。背包实际采三个精灵，脱离挂点按世界变换，挂载时按最终身体姿态应用深度；原生停用、换物品和丢弃均走 `DoActiveEffect`。
+
+从本机三份安装资源包重新读出 824 个数据库槽、15 把有灯枪、338 的友情分段参数 3（源码默认 10）；没有用默认值代填。实际产品与提取的原生方法在 CLR 中执行：枪灯 169/169、对白 345/345、背包 30/30；三份夹具的编译目录已清。引擎变换、瓦片几何和网络仍是替身，未验真实光照、文字、地板裁切或传输相位。未用 WINDOW，N/T 不适用。
+
 ## 全项目仍需继续
 
 **审查分母（`b2826157`）**：按 Git 树路径首段互斥计数共 7,741 路径：`src` 640、`tests` 3,309、`docs` 3,127、`local` 385、`tools` 183、`native` 66、`assets` 9、`img` 8、原版游戏逻辑 7、根文件 7。较 `5b1c973b` 仅增加两份结算测试输入；路径数不是行为数。在此基线上重新解析 1,245 份 PowerShell、479 份 Python、1,864 份 JSON 与 640 份产品 C#：无语法诊断；唯一 JSONL 的第 16 行是分析器夹具指定的坏行（原自测 11/11，明确期望坏行数为 1）。640 份托管源码全编译，不等于逐文件阅读；有 23 份不叫 `EtgMultiplayer*.cs`。只看 `src` 还会漏掉实际加载的 `tests/ProbeRunRules.ps1`、`tests/ProbeAuthorizedLive.ps1`、63 张嵌入 PNG 以及独立的原生 Steam 桥。`decompiled` 是只读原生对照，不入 tracked 分母。历史资料及个人/生成物不当作现役产品代码处理。七份入口/索引文档的 132 个本地文件链接均可解析（未查页内锚点）；六份 `.csproj` 的七个显式源码/项目输入均存在，未把此项计作项目构建。38 份 Python 测试含 `local/` 字符串，其中 34 个不同的字面路径未在独占树找到；字符串也可能是示例或片段，不能将 34 当作失败测试数。未重建或改动退休输入。
