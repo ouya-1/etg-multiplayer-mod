@@ -724,6 +724,72 @@ public static class MasteryHiddenFloorRulesTests
             && !MasteryHiddenFloorRules.ShouldSendClientPuzzleBoxRitualRequest(true, true, true, true, true, false, 0.1f, 0.05f, 448)
             && MasteryHiddenFloorRules.IsPuzzleBoxRitualTrapRequest(true, true, 0xDC, 0xDC, 448));
 
+        int packedSlow = MasteryHiddenFloorRules.PackRadialSlowParams(0.5f, 5.0f, 1.0f, 0.25f, 100f, true);
+        int packedSlowEdge = MasteryHiddenFloorRules.PackRadialSlowParams(0f, 20f, 0f, 0f, 0f, false);
+        float slowIn;
+        float slowHold;
+        float slowOut;
+        float slowMod;
+        float slowRadius;
+        bool slowUpdates;
+        bool unpackedOk = MasteryHiddenFloorRules.TryUnpackRadialSlowParams(
+            packedSlow, out slowIn, out slowHold, out slowOut, out slowMod, out slowRadius, out slowUpdates);
+        float badIn;
+        float badHold;
+        float badOut;
+        float badMod;
+        float badRadius;
+        bool badUpdates;
+        bool unpackedZeroBad = MasteryHiddenFloorRules.TryUnpackRadialSlowParams(
+            0, out badIn, out badHold, out badOut, out badMod, out badRadius, out badUpdates);
+        bool unpackedUpperBad = MasteryHiddenFloorRules.TryUnpackRadialSlowParams(
+            1 << 29, out badIn, out badHold, out badOut, out badMod, out badRadius, out badUpdates);
+        bool unpackedNoRadiusBad = MasteryHiddenFloorRules.TryUnpackRadialSlowParams(
+            1, out badIn, out badHold, out badOut, out badMod, out badRadius, out badUpdates);
+
+        Check("r17_slow_relodestone_fortune_ratpack_gundepletion_gates",
+            packedSlow > 0
+            && packedSlowEdge > 0
+            && unpackedOk
+            && System.Math.Abs(slowIn - 0.5f) < 0.05f
+            && System.Math.Abs(slowHold - 5.0f) < 0.05f
+            && System.Math.Abs(slowOut - 1.0f) < 0.05f
+            && System.Math.Abs(slowMod - 0.25f) < 0.02f
+            && System.Math.Abs(slowRadius - 100f) < 1f
+            && slowUpdates
+            && !unpackedZeroBad
+            && !unpackedUpperBad
+            && !unpackedNoRadiusBad
+            && MasteryHiddenFloorRules.ShouldSendClientRadialSlowRequest(true, true, false, true, true)
+            && !MasteryHiddenFloorRules.ShouldSendClientRadialSlowRequest(true, true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldSendClientRadialSlowRequest(true, true, false, false, true)
+            && !MasteryHiddenFloorRules.ShouldSendClientRadialSlowRequest(true, true, false, true, false)
+            && MasteryHiddenFloorRules.IsRadialSlowInterfaceTrapRequest(true, true, 0xDB, 0xDB, packedSlow)
+            && !MasteryHiddenFloorRules.IsRadialSlowInterfaceTrapRequest(true, true, 0xDB, 0xDB, 0)
+            && MasteryHiddenFloorRules.ShouldSendClientRelodestoneStartRequest(true, true, true, false, 308)
+            && !MasteryHiddenFloorRules.ShouldSendClientRelodestoneStartRequest(true, true, true, true, 308)
+            && !MasteryHiddenFloorRules.ShouldSendClientRelodestoneStartRequest(true, true, false, false, 308)
+            && MasteryHiddenFloorRules.ShouldSendClientRelodestoneStopRequest(true, true, true, true, 308)
+            && !MasteryHiddenFloorRules.ShouldSendClientRelodestoneStopRequest(true, true, true, false, 308)
+            && MasteryHiddenFloorRules.IsRelodestoneStartTrapRequest(true, true, 0xDA, 0xDA, 308)
+            && MasteryHiddenFloorRules.IsRelodestoneStopTrapRequest(true, true, 0xD9, 0xD9, 308)
+            && MasteryHiddenFloorRules.ShouldSendClientFortuneFavorRequest(true, true, true, 105)
+            && !MasteryHiddenFloorRules.ShouldSendClientFortuneFavorRequest(false, true, true, 105)
+            && MasteryHiddenFloorRules.IsFortuneFavorTrapRequest(true, true, 0xD8, 0xD8, 105)
+            && MasteryHiddenFloorRules.ShouldSendClientRatPackEatBulletRequest(true, true, true, 777U)
+            && !MasteryHiddenFloorRules.ShouldSendClientRatPackEatBulletRequest(true, true, false, 777U)
+            && !MasteryHiddenFloorRules.ShouldSendClientRatPackEatBulletRequest(true, true, true, 0U)
+            && !MasteryHiddenFloorRules.ShouldSendClientRatPackEatBulletRequest(true, true, true, 0x80000001U)
+            && MasteryHiddenFloorRules.IsRatPackEatBulletTrapRequest(true, true, 0xD7, 0xD7, 777)
+            && !MasteryHiddenFloorRules.IsRatPackEatBulletTrapRequest(true, true, 0xD7, 0xD7, 0)
+            && MasteryHiddenFloorRules.ShouldHandleClientGunDepletionChest(true, true, true, false, true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldHandleClientGunDepletionChest(false, true, true, false, true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldHandleClientGunDepletionChest(true, true, true, true, true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldHandleClientGunDepletionChest(true, true, true, false, true, true, false, true)
+            && MasteryHiddenFloorRules.ShouldBypassHostChestOpenForClientLocalChest(true, true, false, true)
+            && !MasteryHiddenFloorRules.ShouldBypassHostChestOpenForClientLocalChest(true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldBypassHostChestOpenForClientLocalChest(true, true, false, false));
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }
