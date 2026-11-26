@@ -1,0 +1,12 @@
+产品版本：0.378.0
+兼容代：378
+玩法内包wire byte：255
+构建源：main 651eeba9（发行文档与包说明在此提交后追加）
+构建方式：tools/build_review_candidate.ps1，完整产品源构建
+编译结果：0 错误，49 条既有警告（642 源 / 63 PNG / 18 引用）
+原生桥：由当前 main 源码重新构建（native/steamnet_bridge），MSVC 19.44 x64 /MT Release，ABI4/buildId 2026112601，27 个导出的 PE32+ DLL；依赖仅 KERNEL32.dll 与 VERSION.dll，无动态 CRT
+原生桥改动原因：#1604 接收计数补累计超长消息被丢弃的字节；按 EGMT_BUILD_ID 注释约定提升构建号
+桥离线检查：接收计数夹具 54 项通过；基线负控在 54 项中有 2 项指定失败
+运行依赖：实际 Gitea v0.348.0 整包的 BepInEx core/加载器/Doorstop/许可
+恢复格式：HCP17 / CJ18 / NPC2；兼容代 378，348 与 378 不能混用
+边界：只做源码、离线、完整编译与包检查；未启动游戏、未部署、未做真实 Steam/LAN、异地四人和全流程验收

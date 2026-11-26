@@ -2,13 +2,15 @@
 
 ## 当前目标
 
-接续[联机项目审查](project-review-20261125.md)第十九轮，#1706[Goop恢复](issue1706-goop-reaction-state.md)/PR1708已合`137c1915`、compat376：补火冰传播累计float和已消费火尾效，独立558/0、三负控有效，2560不同run/64片过。冻结历史疑点已反证；640源0错48警，**未实机**；#1706离线2/3行政关、父#9 0/2开，S3两旧失败保。前轮PR1700及并行实现保。全Goop/恢复等继续；前轮32文件、pyc测试树及更早16文件/七根/14文件/八DLL清理拒绝不重试。爆点身份迟到、存心默认关/重启pending保。
+**v0.378.0**（#1804/Release17，前版v0.348.0/Release16/`d1aa85f8`；安装仍271）为当前测试发行：123个PR，**桥重建**（#1604，buildId 2026112601/ABI4，夹具54/0、负控2败），642源0错49警，Build458/Verify449，恢复HCP17/CJ18/NPC2，未实机。[说明](RELEASE-v0.378.0.md)/[证据](evidence-release378-20261126/verification.md)。
 
-[审查](project-review-20261125.md)：#1771/1772、#1777/1778、#1784、#1788/1789、#1794、#1796 已合。本轮止于 #1799 晚建侍从；#14 保持开放，不继续扫新项。
+接续[项目审查](project-review-20261125.md)第十九轮，#1706[Goop恢复](issue1706-goop-reaction-state.md)/PR1708合`137c1915`：独立558/0、三负控有效，#1706离线2/3行政关、父#9 0/2开，S3两旧失败保；爆点身份迟到、存心默认关/重启pending保。清理拒绝项不重试。
 
-当前**霸权币**（#1570/PR1572）、**飞行员过去**（#1529–#1564）、**老鼠拳击**（#1517–#1527）、**道具弹幕**（#1646–#1790）、**图鉴UI**（#1798/PR1800）与**小地图**（#1802/PR1803）过离线，**未实机**；拾取、机关、Boss与全流程缺证，继续全量同步，不将合入视作完成。
+[审查](project-review-20261125.md)：#1771/1772、#1777/1778、#1784、#1788/1789、#1794、#1796 已合，止于#1799；#14 开放，不继续扫新项。
 
-前序基础（均仅源码/离线过，**实机未验**，旧 FAIL/BLOCKED 保）：[动画同步](animation-sync-audit-20261124.md)六票入`cab8fb37`（含副枪playout边界）；[流程](level-flow-review-20261121.md)PR1371/1373/1375；[敌人](enemy-sync-audit-20261122.md)#1472 6/7；[玩家八反馈](player-eight-feedback-audit-20261121.md)compat332；**v0.348.0**（Release16/`d1aa85f8`，前版v0.336.0/`64575cb0`，安装仍271）。[近战](melee-audit-20261120.md)#1329；[敌怪三轮](enemy-animation-review-r3-20261120.md)/[总审](issue-displacer-image-fade-20261123.md)#1406；[开放票](open-issue-review-20261120.md)/[五反馈](player-five-sync-audit-20261119.md)/[丢弃](player-drop-sharing-audit-20261117.md)；[武器](weapon-special-projectile-audit-20261115.md)/[NPC](npc-interaction-audit-20261115.md)/[旧流程](multiplayer-flow-audit-20261115.md)旧缺口保留。
+**霸权币**（#1570）、**飞行员过去**（#1529–#1564）、**老鼠拳击**（#1517–#1527）、**道具弹幕**（#1646–#1790）、**图鉴UI**（#1798）、**小地图**（#1802）过离线、**未实机**；拾取、机关、Boss与全流程缺证。
+
+前序（均仅源码/离线，**实机未验**，旧FAIL/BLOCKED保）：[动画](animation-sync-audit-20261124.md)六票`cab8fb37`；[流程](level-flow-review-20261121.md)PR1371/1373/1375；[敌人](enemy-sync-audit-20261122.md)#1472 6/7；[玩家八反馈](player-eight-feedback-audit-20261121.md)；[近战](melee-audit-20261120.md)#1329；[敌怪三轮](enemy-animation-review-r3-20261120.md)/[总审](issue-displacer-image-fade-20261123.md)#1406；[开放票](open-issue-review-20261120.md)/[五反馈](player-five-sync-audit-20261119.md)/[丢弃](player-drop-sharing-audit-20261117.md)；[武器](weapon-special-projectile-audit-20261115.md)/[NPC](npc-interaction-audit-20261115.md)/[旧流程](multiplayer-flow-audit-20261115.md)旧缺口保留。
 
 ## 开场只读这些
 
