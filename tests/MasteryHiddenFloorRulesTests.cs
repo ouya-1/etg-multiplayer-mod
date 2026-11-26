@@ -667,6 +667,41 @@ public static class MasteryHiddenFloorRulesTests
             && !MasteryHiddenFloorRules.ShouldSendClientCatThroneCharmRequest(true, true, true, true, true, 0.2f, 0.5f)
             && MasteryHiddenFloorRules.IsCatThroneCharmTrapRequest(true, true, 0xEC, 0xEC));
 
+        bool passiveSynergyGoop;
+        Check("r15_synergy_and_goop_item_coop_gates",
+            MasteryHiddenFloorRules.ShouldSendClientAuraSynergyRequest(true, true, true, true, true, 12)
+            && !MasteryHiddenFloorRules.ShouldSendClientAuraSynergyRequest(true, true, false, true, true, 12)
+            && MasteryHiddenFloorRules.IsAuraSynergyTrapRequest(true, true, 0xEB, 0xEB, 12)
+            && MasteryHiddenFloorRules.ShouldSendClientBarrageSynergyRequest(true, true, true, true, 15)
+            && !MasteryHiddenFloorRules.ShouldSendClientBarrageSynergyRequest(true, true, true, false, 15)
+            && MasteryHiddenFloorRules.IsBarrageSynergyTrapRequest(true, true, 0xEA, 0xEA, 15)
+            && MasteryHiddenFloorRules.ShouldSendClientBlastBootsRequest(true, true, true, true, 0f, false, 200)
+            && MasteryHiddenFloorRules.ShouldSendClientBlastBootsRequest(true, true, true, true, 1.5f, true, 200)
+            && !MasteryHiddenFloorRules.ShouldSendClientBlastBootsRequest(true, true, true, true, 1.5f, false, 200)
+            && MasteryHiddenFloorRules.IsBlastBootsTrapRequest(true, true, 0xE9, 0xE9)
+            && MasteryHiddenFloorRules.ShouldSendClientSingleEnemyStatusRequest(true, true, true, true, 77)
+            && !MasteryHiddenFloorRules.ShouldSendClientSingleEnemyStatusRequest(true, true, false, true, 77)
+            && MasteryHiddenFloorRules.IsSingleEnemyStatusTrapRequest(true, true, 0xE8, 0xE8, 77)
+            && MasteryHiddenFloorRules.ShouldSendClientThrownGoopRequest(true, true, true, 366)
+            && !MasteryHiddenFloorRules.ShouldSendClientThrownGoopRequest(true, true, true, 0)
+            && MasteryHiddenFloorRules.IsThrownGoopTrapRequest(true, true, 0xE6, 0xE6, 366)
+            && MasteryHiddenFloorRules.ShouldSendClientPassiveGooperRequest(true, true, true, 310, true, 0f, 0.15f)
+            && MasteryHiddenFloorRules.ShouldSendClientPassiveGooperRequest(true, true, true, 310, false, 0.15f, 0.15f)
+            && !MasteryHiddenFloorRules.ShouldSendClientPassiveGooperRequest(true, true, true, 310, false, 0.05f, 0.15f)
+            && MasteryHiddenFloorRules.IsPassiveGooperTrapRequest(true, true, 0xE5, 0xE5, 0xE4, 310, out passiveSynergyGoop)
+            && !passiveSynergyGoop
+            && MasteryHiddenFloorRules.IsPassiveGooperTrapRequest(true, true, 0xE4, 0xE5, 0xE4, 310, out passiveSynergyGoop)
+            && passiveSynergyGoop
+            && MasteryHiddenFloorRules.ShouldSendClientWingsRollGoopRequest(true, true, true, true, 400, 0.12f, 0.12f)
+            && !MasteryHiddenFloorRules.ShouldSendClientWingsRollGoopRequest(true, true, true, true, 400, 0.05f, 0.12f)
+            && MasteryHiddenFloorRules.IsWingsRollGoopTrapRequest(true, true, 0xE3, 0xE3, 400)
+            && MasteryHiddenFloorRules.ShouldSendClientGoopIgniteRequest(true, true, true, true)
+            && !MasteryHiddenFloorRules.ShouldSendClientGoopIgniteRequest(true, true, true, false)
+            && MasteryHiddenFloorRules.IsGoopIgniteTrapRequest(true, true, 0xE2, 0xE2, 50)
+            && System.Math.Abs(MasteryHiddenFloorRules.DecodeClampedGoopIgniteRadius(50) - 0.5f) < 0.001f
+            && System.Math.Abs(MasteryHiddenFloorRules.DecodeClampedGoopIgniteRadius(10) - 0.25f) < 0.001f
+            && System.Math.Abs(MasteryHiddenFloorRules.DecodeClampedGoopIgniteRadius(900) - 3.0f) < 0.001f);
+
         Console.WriteLine(failures == 0 ? "SUMMARY PASS" : "SUMMARY FAIL failures=" + failures);
         return failures == 0 ? 0 : 1;
     }

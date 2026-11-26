@@ -1270,5 +1270,228 @@ namespace EtgMultiplayer
         {
             return isAuthoritativeHost && sessionActive && action == expectedAction;
         }
+
+        public static bool ShouldSendClientAuraSynergyRequest(
+            bool isClient,
+            bool sessionActive,
+            bool triggeredOnReload,
+            bool hasRequiredSynergy,
+            bool isLocalOwner,
+            int gunPickupId)
+        {
+            return isClient
+                && sessionActive
+                && triggeredOnReload
+                && hasRequiredSynergy
+                && isLocalOwner
+                && gunPickupId > 0;
+        }
+
+        public static bool IsAuraSynergyTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int gunPickupId)
+        {
+            return isAuthoritativeHost
+                && sessionActive
+                && action == expectedAction
+                && gunPickupId > 0;
+        }
+
+        public static bool ShouldSendClientBarrageSynergyRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool hasReplicaEnemyInRoom,
+            int gunPickupId)
+        {
+            return isClient
+                && sessionActive
+                && isLocalOwner
+                && hasReplicaEnemyInRoom
+                && gunPickupId > 0;
+        }
+
+        public static bool IsBarrageSynergyTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int gunPickupId)
+        {
+            return isAuthoritativeHost
+                && sessionActive
+                && action == expectedAction
+                && gunPickupId > 0;
+        }
+
+        public static bool ShouldSendClientBlastBootsRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool hasBlastBootsSynergy,
+            float cooldown,
+            bool hasDownerwellSynergy,
+            int itemPickupId)
+        {
+            return isClient
+                && sessionActive
+                && isLocalOwner
+                && hasBlastBootsSynergy
+                && (cooldown <= 0f || hasDownerwellSynergy)
+                && itemPickupId > 0;
+        }
+
+        public static bool IsBlastBootsTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction)
+        {
+            return isAuthoritativeHost && sessionActive && action == expectedAction;
+        }
+
+        public static bool ShouldSendClientSingleEnemyStatusRequest(
+            bool isClient,
+            bool sessionActive,
+            bool synergyActive,
+            bool isLocalOwner,
+            int enemyId)
+        {
+            return isClient
+                && sessionActive
+                && synergyActive
+                && isLocalOwner
+                && enemyId > 0;
+        }
+
+        public static bool IsSingleEnemyStatusTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int enemyId)
+        {
+            return isAuthoritativeHost
+                && sessionActive
+                && action == expectedAction
+                && enemyId > 0;
+        }
+
+        public static bool ShouldSendClientThrownGoopRequest(
+            bool isClient,
+            bool sessionActive,
+            bool hasGoop,
+            int spawnPickupId)
+        {
+            return isClient && sessionActive && hasGoop && spawnPickupId > 0;
+        }
+
+        public static bool IsThrownGoopTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int spawnPickupId)
+        {
+            return isAuthoritativeHost
+                && sessionActive
+                && action == expectedAction
+                && spawnPickupId > 0;
+        }
+
+        public static bool ShouldSendClientPassiveGooperRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            int itemPickupId,
+            bool isOnDamagedCondition,
+            float elapsedSinceLastSend,
+            float minIntervalSeconds)
+        {
+            return isClient
+                && sessionActive
+                && isLocalOwner
+                && itemPickupId > 0
+                && (isOnDamagedCondition || elapsedSinceLastSend >= minIntervalSeconds);
+        }
+
+        public static bool IsPassiveGooperTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte baseAction,
+            byte synergyAction,
+            int itemPickupId,
+            out bool useSynergyGoop)
+        {
+            useSynergyGoop = (action == synergyAction);
+            return isAuthoritativeHost
+                && sessionActive
+                && itemPickupId > 0
+                && (action == baseAction || action == synergyAction);
+        }
+
+        public static bool ShouldSendClientWingsRollGoopRequest(
+            bool isClient,
+            bool sessionActive,
+            bool isLocalOwner,
+            bool hasRollGoop,
+            int itemPickupId,
+            float elapsedSinceLastSend,
+            float minIntervalSeconds)
+        {
+            return isClient
+                && sessionActive
+                && isLocalOwner
+                && hasRollGoop
+                && itemPickupId > 0
+                && elapsedSinceLastSend >= minIntervalSeconds;
+        }
+
+        public static bool IsWingsRollGoopTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int itemPickupId)
+        {
+            return isAuthoritativeHost
+                && sessionActive
+                && action == expectedAction
+                && itemPickupId > 0;
+        }
+
+        public static bool ShouldSendClientGoopIgniteRequest(
+            bool isClient,
+            bool sessionActive,
+            bool hasPosition,
+            bool throttledCheckPassed)
+        {
+            return isClient && sessionActive && hasPosition && throttledCheckPassed;
+        }
+
+        public static bool IsGoopIgniteTrapRequest(
+            bool isAuthoritativeHost,
+            bool sessionActive,
+            byte action,
+            byte expectedAction,
+            int encodedRadiusCm)
+        {
+            return isAuthoritativeHost
+                && sessionActive
+                && action == expectedAction
+                && encodedRadiusCm > 0;
+        }
+
+        public static float DecodeClampedGoopIgniteRadius(int encodedRadiusCm)
+        {
+            float r = encodedRadiusCm / 100f;
+            if (r < 0.25f) return 0.25f;
+            if (r > 3.0f) return 3.0f;
+            return r;
+        }
     }
 }
