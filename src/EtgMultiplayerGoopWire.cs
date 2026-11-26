@@ -131,12 +131,9 @@ namespace EtgMultiplayer
         //                  cells(4) aggregateHash(4)
         public const int BaselineAppliedSize = 20;
 
-        public const int CellRecordSize = 21;
+        public const int CellRecordSize = 26;
         public const int MaxChunkParts = 64;
         public const int MaxDecodedCellsPerChunk = 4096;
-        // Timers travel as ticks of 1/50 s: the native goop timers are seconds,
-        // and 50 Hz keeps half a frame of precision at 60 fps without sending
-        // floats whose value would depend on the sender's frame time.
         public const int TicksPerSecond = 50;
         // The native grid is GOOP_GRID_SIZE = 0.25, so one 16x16 cell chunk is
         // 4x4 world units (plan 7.4; this is NOT the native mesh CHUNK_SIZE=5).
@@ -305,6 +302,8 @@ namespace EtgMultiplayer
             WriteInt32(target, offset + 11, cell.sourceId);
             WriteUInt32(target, offset + 15, cell.frameGooped);
             WriteUInt16(target, offset + 19, cell.selfIgnitionTimer);
+            WriteSingle(target, offset + 21, cell.totalOnFireTime);
+            target[offset + 25] = (byte)((cell.hasBeenFrozen ? 1 : 0) | (cell.hasPlayedFireOutro ? 2 : 0));
         }
 
         public static GoopCellRecord DecodeCell(byte[] source, int offset)
@@ -320,6 +319,9 @@ namespace EtgMultiplayer
             cell.sourceId = ReadInt32(source, offset + 11);
             cell.frameGooped = ReadUInt32(source, offset + 15);
             cell.selfIgnitionTimer = ReadUInt16(source, offset + 19);
+            cell.totalOnFireTime = ReadSingle(source, offset + 21);
+            cell.hasBeenFrozen = (source[offset + 25] & 1) != 0;
+            cell.hasPlayedFireOutro = (source[offset + 25] & 2) != 0;
             return cell;
         }
 
@@ -360,9 +362,15 @@ namespace EtgMultiplayer
                     return false;
                 }
                 GoopCellRecord cell = DecodeCell(source, at + 1);
-                if (cell.stateFlags != (byte)(cell.stateFlags & GoopCellFlags.Known))
+                if (cell.stateFlags != (byte)(cell.stateFlags & GoopCellFlags.Known)
+                    || source[at + 26] > 3 || cell.totalOnFireTime < 0f)
                 {
                     error = GoopWireError.BadCellState;
+                    return false;
+                }
+                if (float.IsNaN(cell.totalOnFireTime) || float.IsInfinity(cell.totalOnFireTime))
+                {
+                    error = GoopWireError.NonFinite;
                     return false;
                 }
                 if (cells.Count + count > MaxDecodedCellsPerChunk)
@@ -1021,6 +1029,9 @@ namespace EtgMultiplayer
         public ushort electrifiedTime;
         public ushort freezeTimer;
         public ushort selfIgnitionTimer;
+        public float totalOnFireTime;
+        public bool hasBeenFrozen;
+        public bool hasPlayedFireOutro;
         public int sourceId;
         public uint frameGooped;
     }

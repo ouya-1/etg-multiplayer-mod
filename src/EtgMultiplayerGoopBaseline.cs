@@ -1357,6 +1357,8 @@ namespace EtgMultiplayer
                 && a.strength == b.strength && a.remainingLife == b.remainingLife
                 && a.fireTimer == b.fireTimer && a.electrifiedTime == b.electrifiedTime
                 && a.freezeTimer == b.freezeTimer && a.selfIgnitionTimer == b.selfIgnitionTimer
+                && a.totalOnFireTime == b.totalOnFireTime && a.hasBeenFrozen == b.hasBeenFrozen
+                && a.hasPlayedFireOutro == b.hasPlayedFireOutro
                 && a.sourceId == b.sourceId && a.frameGooped == b.frameGooped;
         }
 
@@ -2104,6 +2106,9 @@ namespace EtgMultiplayer
             record.remainingElectrifiedTime = wire.electrifiedTime / (float)GoopWire.TicksPerSecond;
             record.remainingFreezeTimer = wire.freezeTimer / (float)GoopWire.TicksPerSecond;
             record.remainingTimeTilSelfIgnition = wire.selfIgnitionTimer / (float)GoopWire.TicksPerSecond;
+            record.totalOnFireTime = wire.totalOnFireTime;
+            record.hasBeenFrozen = wire.hasBeenFrozen ? 1 : 0;
+            record.hasPlayedFireOutro = wire.hasPlayedFireOutro;
             record.sourceId = wire.sourceId;
             record.frameGooped = wire.frameGooped;
             return true;

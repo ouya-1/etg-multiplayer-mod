@@ -20,10 +20,6 @@ namespace EtgMultiplayer
     // restored as values, which is exactly what the native rules read next frame.
     public partial class EtgMultiplayerPlugin
     {
-        // Everything the native code reads to decide future behaviour, plus the
-        // transport projection.  Cumulative fire/freeze time is visual-only and is
-        // re-derived by the native path; it is captured for the read-back oracle
-        // but explicitly not transported (documented in the R4 delivery record).
         private struct GoopNativeCell
         {
             public bool occupied;
@@ -268,11 +264,6 @@ namespace EtgMultiplayer
             return true;
         }
 
-        // R2 (plan §4.4 ③, D6 approved): the snapshot's light read.  Fifteen native members -
-        // the thirteen GoopNativeToWire consumes plus hasBeenFrozen/unfrozeLastFrame kept for
-        // the read-back oracle - instead of the full ~27-field projection, and explicitly
-        // without definitionName/definitionFingerprint.  R3's cut switches to this; R2 only
-        // adds the API so the adapter cost refactor lands as one reviewed unit.
         private struct GoopNativeLightCell
         {
             public bool occupied;
@@ -282,12 +273,14 @@ namespace EtgMultiplayer
             public bool eternal;
             public bool selfIgnites;
             public bool hasFireIntro;
+            public bool hasPlayedFireOutro;
             public bool lifespanOverridden;
             public float remainingLifespan;
             public float remainingFireTimer;
             public float remainingElectrifiedTime;
             public float remainingFreezeTimer;
             public float remainingTimeTilSelfIgnition;
+            public float totalOnFireTime;
             public int sourceId;
             public uint frameGooped;
             public int hasBeenFrozen;
@@ -319,6 +312,7 @@ namespace EtgMultiplayer
             record.selfIgnites = (bool)goopLens.selfIgnites.GetValue(data);
             record.hasFireIntro = (bool)goopLens.fireIntro.GetValue(data);
             record.lifespanOverridden = (bool)goopLens.lifespanOverridden.GetValue(data);
+            record.hasPlayedFireOutro = (bool)goopLens.fireOutro.GetValue(data);
             record.remainingLifespan = (float)goopLens.remainingLifespan.GetValue(data);
             record.remainingFireTimer = (float)goopLens.remainingFireTimer.GetValue(data);
             record.remainingElectrifiedTime = (float)goopLens.remainingElectrifiedTime.GetValue(data);
@@ -326,14 +320,13 @@ namespace EtgMultiplayer
             record.sourceId = (int)goopLens.lastSourceId.GetValue(data);
             record.remainingTimeTilSelfIgnition = (float)goopLens.selfIgnition.GetValue(data);
             record.frameGooped = (uint)(int)goopLens.frameGooped.GetValue(data);
+            record.totalOnFireTime = (float)goopLens.totalOnFireTime.GetValue(data);
             record.hasBeenFrozen = (int)goopLens.hasBeenFrozen.GetValue(data);
             record.unfrozeLastFrame = (bool)goopLens.unfroze.GetValue(data);
             goopNativeReads++;
             return true;
         }
 
-        // R3 (plan §4.4 ③): the projection of a light-read cell; same wire fields and same
-        // quantization as GoopNativeToWire, fed by the 15-field read instead of the full 27.
         private GoopCellRecord GoopNativeLightToWire(GoopNativeLightCell cell, ushort definitionIndex)
         {
             GoopCellRecord wire = new GoopCellRecord();
@@ -353,6 +346,9 @@ namespace EtgMultiplayer
             wire.electrifiedTime = QuantizeSeconds(cell.remainingElectrifiedTime);
             wire.freezeTimer = QuantizeSeconds(cell.remainingFreezeTimer);
             wire.selfIgnitionTimer = QuantizeSeconds(cell.remainingTimeTilSelfIgnition);
+            wire.totalOnFireTime = cell.totalOnFireTime;
+            wire.hasBeenFrozen = cell.hasBeenFrozen != 0;
+            wire.hasPlayedFireOutro = cell.hasPlayedFireOutro;
             wire.sourceId = cell.sourceId;
             wire.frameGooped = cell.frameGooped;
             return wire;
@@ -379,6 +375,9 @@ namespace EtgMultiplayer
             wire.electrifiedTime = QuantizeSeconds(cell.remainingElectrifiedTime);
             wire.freezeTimer = QuantizeSeconds(cell.remainingFreezeTimer);
             wire.selfIgnitionTimer = QuantizeSeconds(cell.remainingTimeTilSelfIgnition);
+            wire.totalOnFireTime = cell.totalOnFireTime;
+            wire.hasBeenFrozen = cell.hasBeenFrozen != 0;
+            wire.hasPlayedFireOutro = cell.hasPlayedFireOutro;
             wire.sourceId = cell.sourceId;
             wire.frameGooped = cell.frameGooped;
             return wire;
