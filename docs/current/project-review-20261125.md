@@ -13,6 +13,8 @@
 
 - #1725：HealthFire 默认夹具和共用 Devolver 夹具都声明了同一个 `Mathf.FloorToInt`，导致 CS0111/CS0121。仅删去 HealthFire 中的副本；默认入口恢复 339/0，不改产品或断言。爆炸冻结、Blank、Blockner 的失败是独立问题，此修复不代其通过。
 
+- #1727：[甩链锤驱动核查](238-chaingunner-driver-verification-20261019.md)曾重复拼接 `docs/current`，且引用的 297/457 行不是该 GUID 的依据。现指向同目录已跟踪表第 101 行；仅修导航，#238 历史结果不变。
+
 ## 基线与当前范围
 
 开场基线`c8323c85`，已fetch核HEAD=origin/main；26开放Issue正文/1013条去重完整评论、3里程碑、0开放PR、最新8提交已取。#44按#373说明重开，原0/8、5112失败及5727作废结果保留。随后并行PR1697已合，正常快进候选至`f4182d2d`，保留#1696全部产品/测试与状态记录，读正文/全部评论；不reset/rebase。主仓历史未跟踪`tools/_review_ildump.ps1`未动；父AGENTS不存在，PowerShell7禁profile，CodeGraph先导航、源码/只读IL实核，不改索引。

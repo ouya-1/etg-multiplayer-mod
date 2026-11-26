@@ -22,7 +22,7 @@
 ### Q1 预制体身份：运行时用名字 + GUID 双证，历史 GUID 只做交叉核对
 
 - **做法**：不读任何离线 ID 表当权威。运行时遍历 `EnemyDatabase.Instance.Entries`，对每个条目 `GetPrefab<AIActor>()` 真加载预制体，要求 `bulletBank + healthHaver + behaviorSpeculator` 齐备（`tests/RealPlayChainGunnerInstance.cs:413` `DiscoverChainGunnerActor`）。命中条件不是名字，而是 Q2 的“预制体自己配置的攻击行为能解析出 GunNutSpin1”。命中项按 `entry.name` 序挑唯一一个，要求恰好 1 个，随后发布 `entry.name`、`entry.myGuid`、`prefab.name`、`prefab.EnemyGuid` 四元组（`tests/RealPlayChainGunnerInstance.cs:2407-2411`）。
-- **双证**：`objectExists` 组断言 `entry.myGuid == prefab.EnemyGuid`（`:1860-1864`），并发布 `historicalGuidCrossCheck = 463d16121f884984abe759de38418e48` 与 `guidMatchesHistorical` 布尔（`:2407-2408`）。历史 GUID 只来自历史原生日志汇总（[enemy-native-presence-inventory-20261019.md](docs/current/enemy-native-presence-inventory-20261019.md):101、:297、:457），**只作交叉核对，绝不作发现键**。
+- **双证**：`objectExists` 组断言 `entry.myGuid == prefab.EnemyGuid`（`:1860-1864`），并发布 `historicalGuidCrossCheck = 463d16121f884984abe759de38418e48` 与 `guidMatchesHistorical` 布尔（`:2407-2408`）。历史 GUID 只来自历史原生日志汇总（[原生日志汇总：`GunNut_Chain`，第 101 行](enemy-native-presence-inventory-20261019.md)），**只作交叉核对，绝不作发现键**。
 - **运行时如何验证**：原生跑后看 evidence 的 `matchedEntry/matchedEntryGuid/prefabName/prefabGuid/historicalGuidCrossCheck/guidMatchesHistorical`；`guidMatchesHistorical=true` 说明与历史读数是同一实体，`false` 也必须如实记录并解释（不阻断测试，因为发现键不是 GUID）。
 - **失败分类**：0 个命中或多于 1 个候选 → `FAIL_HARNESS`（`:443-477`）；真跑后 GUID 不一致但不是发现键 → 记录事实，不判产品失败。
 
