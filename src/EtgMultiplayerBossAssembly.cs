@@ -223,13 +223,12 @@ namespace EtgMultiplayer
             return generic != null ? (RoomHandler)BossAssemblyIntroRoom.GetValue(generic) : null;
         }
 
-        public static bool BossAssemblyBehaviorPrefix(BehaviorSpeculator __instance)
+        public static bool BossAssemblyBehaviorPrefix(AIActor ___m_aiActor)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return true;
-            AIActor actor = __instance.GetComponent<AIActor>();
-            return actor == null || actor.healthHaver == null || !actor.healthHaver.IsBoss
-                || !plugin.BossAssemblyHolding(actor.ParentRoom);
+            return ___m_aiActor == null || ___m_aiActor.healthHaver == null || !___m_aiActor.healthHaver.IsBoss
+                || !plugin.BossAssemblyHolding(___m_aiActor.ParentRoom);
         }
 
         public static bool BossAssemblyDamagePrefix(HealthHaver __instance)
