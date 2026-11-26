@@ -95,7 +95,7 @@ $selections = [ordered]@{
         'runStats', 'participantHistory', 'statsSlotOwners', 'statsRetainedRecords', 'statsInheritanceBlocked',
         'statsRetiredDirty', 'PlayerRunStats', 'GetRunStats', 'RetireParticipantStats', 'CloneRunStats',
         'RoomLedgerShare', 'RoomLedgerEntry', 'roomLedger', 'roomLedgerOrder', 'roomLedgerEvents',
-        'RoomLedgerKey', 'RoomLedgerFor', 'RecordRoomHit', 'RoomShareFor', 'NoteEnemyDeathCredit',
+        'RoomLedgerKey', 'RoomLedgerFor', 'RecordRoomHit', 'RoomShareFor', 'RoomShareHash', 'NoteEnemyDeathCredit',
         'FindRecordedParticipant', 'recordedRoomDeathBodies', 'recordedRoomDeathFloor', 'RecordEnemyRoomDeath', 'RecordRoomKill')
     'EtgMultiplayerBlanks.cs' = @('environmentActorSlot', 'environmentActorExpiresAt', 'EnvironmentAttributionSlot')
     'EtgMultiplayerIdentity.cs' = @('ParticipantForSlot')
@@ -106,6 +106,8 @@ try {
     if ($Control -eq 'Current') {
         $selections['EtgMultiplayerSwordDamage.cs'] = @('EnemyHitNativePlayerSword')
         $selections['EtgMultiplayerRollDamage.cs'] = @('EnemyHitNativePlayerRoll', 'EnemyHitNativePlayerFrozenRoll')
+        $selections['EtgMultiplayerPlayerExplosionDamage.cs'] = @('EnemyHitNativePlayerExplosion')
+        $selections['EtgMultiplayerPlayerOrbitalDamage.cs'] = @('EnemyHitNativeBlueGuon')
     }
     $null = & git -C $project cat-file -e "${baseline}^{commit}"
     if ($LASTEXITCODE -ne 0) { throw 'Missing true baseline commit.' }

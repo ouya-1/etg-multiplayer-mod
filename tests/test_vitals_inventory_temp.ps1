@@ -46,6 +46,7 @@ if ($Control -eq 'Current') {
     $parts.Add((Method 'src/EtgMultiplayerSession.cs' 'ReleaseDepartedSeat'))
     $parts.Add((Method 'src/EtgMultiplayerSession.cs' 'RemoveRemotePlayer'))
     $parts.Add((Method 'src/EtgMultiplayerIdentity.cs' 'BindPeerOrigin'))
+    $parts.Add((Method 'src/EtgMultiplayerPersonalLootDedup.cs' 'RecordPersonalSlotEquipmentText'))
     foreach ($name in @('WriteVitalsNetworkRecord','ReadVitalsNetworkRecord','AssembleVitalsEquipment',
         'AcceptVitalsReport','AcceptPlayerVitals','BroadcastPlayerVitals','HandleVitalsSnapshot',
         'WriteVitalsCoreRecord','ReadVitalsCoreRecord')) { $parts.Add((Method $vitals $name)) }
@@ -78,6 +79,7 @@ $inputs = @($productFile, (Join-Path $PSScriptRoot 'VitalsInventoryTests.cs'), (
 if ($Control -eq 'Current') {
     $inputs += Join-Path $project 'src/EtgMultiplayerVitalsEquipmentWire.cs'
     $inputs += Join-Path $project 'src/EtgMultiplayerStatsEquipment.cs'
+    $inputs += Join-Path $project 'src/EtgMultiplayerPersonalLootDedupRules.cs'
 }
 $exe = Join-Path $Out 'VitalsInventoryTests.exe'
 [string[]]$defines = @(if ($Control -eq 'Baseline') { '-define:BASELINE' })

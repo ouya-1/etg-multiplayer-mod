@@ -1059,6 +1059,8 @@ namespace EtgMultiplayer
         private sealed class RoomLedgerShare
         {
             public string room = "";
+            // 原生份额保留房名；读回的份额另外保留线上身份（0 就是“其它房间”）。
+            public ulong? wireRoom;
             public double damage;
             public double bossDamage;
             public int kills;
@@ -1153,8 +1155,17 @@ namespace EtgMultiplayer
 
         private static RoomLedgerShare RoomShareFor(PlayerRunStats stats, string room)
         {
+            ulong? lookup = null;
             for (int i = 0; i < stats.rooms.Count; i++)
-                if (string.Equals(stats.rooms[i].room, room, StringComparison.Ordinal)) return stats.rooms[i];
+            {
+                RoomLedgerShare existing = stats.rooms[i];
+                if (existing.wireRoom.HasValue)
+                {
+                    if (!lookup.HasValue) lookup = RoomShareHash(room);
+                    if (existing.wireRoom == lookup) return existing;
+                }
+                else if (existing.room == room) return existing;
+            }
             RoomLedgerShare share = new RoomLedgerShare();
             share.room = room;
             stats.rooms.Add(share);
@@ -1597,8 +1608,8 @@ namespace EtgMultiplayer
             for (int i = 0; i < statsShareScratch.Count; i++)
             {
                 RoomLedgerShare share = statsShareScratch[i];
-                if (share == null) continue;
-                if (hasOverflow && written >= StatsMaxShares - 1)
+                // 已有的聚合桶不是独立房间；把它和本次溢出的房间一起写到最后一格。
+                if (share.wireRoom == 0UL || (hasOverflow && written >= StatsMaxShares - 1))
                 {
                     other += share.damage;
                     otherBossDamage += share.bossDamage;
@@ -1607,7 +1618,7 @@ namespace EtgMultiplayer
                     continue;
                 }
                 int at = offset + written * StatsShareSize;
-                Array.Copy(BitConverter.GetBytes(RoomShareHash(share.room)), 0, packet, at, 8);
+                Array.Copy(BitConverter.GetBytes(share.wireRoom ?? RoomShareHash(share.room)), 0, packet, at, 8);
                 Array.Copy(BitConverter.GetBytes((float)share.damage), 0, packet, at + 8, 4);
                 Array.Copy(BitConverter.GetBytes(share.kills), 0, packet, at + 12, 4);
                 Array.Copy(BitConverter.GetBytes(share.bosses), 0, packet, at + 16, 4);
@@ -1688,7 +1699,8 @@ namespace EtgMultiplayer
                     || float.IsNaN(bossDamage) || bossDamage < 0f || bossDamage > damage
                     || kills < 0 || bosses < 0 || bosses > kills) return null;
                 RoomLedgerShare share = new RoomLedgerShare();
-                // 接收端不还原房间名（名字不上线），只用哈希当那一格的稳定键；"其它房间"是 0。
+                // 冻结、续局和再次编码依靠完整标识，不从短显示名反推房间。
+                share.wireRoom = hash;
                 share.room = hash == 0UL ? "其它房间" : "房间#" + hash.ToString("x16").Substring(0, 6);
                 share.damage = damage;
                 share.bossDamage = bossDamage;
@@ -1739,6 +1751,7 @@ namespace EtgMultiplayer
                 if (share == null) continue;
                 RoomLedgerShare copy = new RoomLedgerShare();
                 copy.room = share.room;
+                copy.wireRoom = share.wireRoom;
                 copy.damage = share.damage;
                 copy.bossDamage = share.bossDamage;
                 copy.kills = share.kills;

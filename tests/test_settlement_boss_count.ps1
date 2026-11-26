@@ -45,7 +45,7 @@ $methodGroups = @{
         'RebuildRemoteRoomLedger', 'CountBossRooms', 'RunDurationSeconds', 'SettlementNumber')
     'EtgMultiplayerCombat.cs' = @('FreezeRoomLedger', 'WriteRunStatsRecord', 'ReadRunStatsRecord',
         'WriteRunStatsShares', 'WriteRunStatsCard', 'WriteCardText', 'ReadCardText', 'StatsShareCompare',
-        'RoomShareHash', 'CloneRunStats', 'IsFinite')
+        'RoomShareHash', 'RoomShareFor', 'CloneRunStats', 'IsFinite')
     'EtgMultiplayerIdentity.cs' = @('ReadParticipantId')
 }
 $hasEquipmentPages = $score.Contains('SendSettlementWithEquipment(BroadcastRunPacket)')

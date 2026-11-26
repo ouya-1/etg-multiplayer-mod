@@ -34,7 +34,7 @@ try {
         Add-Type -Path (Join-Path $RoslynDirectory ($assemblyName + '.dll'))
     }
     $members = @{
-        'EtgMultiplayerScoreboard.cs' = @('settlementDeathRecorded', 'FreezeSettlement', 'HandleSettlement',
+        'EtgMultiplayerScoreboard.cs' = @('settlementDeathRecorded', 'remoteRoomLedgerRevision', 'FreezeSettlement', 'HandleSettlement',
             'ApplyReceivedSettlement', 'RecordLocalSettlementDeath', 'ResetSettlement', 'RepublishSettlement', 'BuildSettlementPacket', 'SettlementChecksum')
         'EtgMultiplayerCombat.cs' = @('PlayerRunStats', 'RoomLedgerShare', 'WriteRunStatsRecord',
             'WriteRunStatsCard', 'WriteCardText', 'ReadCardText', 'WriteRunStatsShares', 'StatsShareCompare',
