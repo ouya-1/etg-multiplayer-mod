@@ -175,7 +175,16 @@ foreach ($needle in @(
     'DoorKeyBulletCollisionPrefix',
     'DoorKeyBulletCollisionPostfix',
     'RevealSecretRainbow',
-    'KeyBullet'
+    'KeyBullet',
+    'WallMimicUpdatePostfix',
+    'SharedTeamPassiveFlagPostfix',
+    'PickupShouldBeTakenByRatPostfix',
+    'ReconcileRemoteMimicPassivesOnHost',
+    'WallMimicController',
+    'PassiveItem',
+    'IsFlagSetAtAll',
+    'PickupObject',
+    'ShouldBeTakenByRat'
 )) {
     if ($implText.IndexOf($needle, [StringComparison]::Ordinal) -lt 0) {
         throw "MISSING_IMPL_WIRING_$needle"

@@ -54,6 +54,27 @@ namespace EtgMultiplayer
             AccessTools.Method(typeof(GungeonEggItem), "HandleDelayedShards", Type.EmptyTypes);
         private static readonly FieldInfo MasteryChestSecretRainbowRevealedField =
             AccessTools.Field(typeof(Chest), "m_secretRainbowRevealed");
+        private static readonly FieldInfo WallMimicHiddenField =
+            AccessTools.Field(typeof(WallMimicController), "m_isHidden");
+        private static readonly FieldInfo WallMimicFacingField =
+            AccessTools.Field(typeof(WallMimicController), "m_facingDirection");
+        private static readonly FieldInfo WallMimicGoopDoerField =
+            AccessTools.Field(typeof(WallMimicController), "m_goopDoer");
+        private static readonly MethodInfo WallMimicBecomeMimicMethod =
+            AccessTools.Method(typeof(WallMimicController), "BecomeMimic", Type.EmptyTypes);
+        private static readonly FieldInfo PickupRatTheftAttemptsField =
+            AccessTools.Field(typeof(PickupObject), "m_numberTimesRatTheftAttempted");
+        private static readonly Type[] SharedTeamPassiveFlagTypes = new Type[]
+        {
+            typeof(MimicRingItem),
+            typeof(MimicToothNecklaceItem),
+            typeof(ChestBrokenImprovementItem),
+            typeof(BattleStandardItem),
+            typeof(CorpseExplodeActiveItem),
+            typeof(RingOfResourcefulRatItem)
+        };
+        private static readonly Dictionary<Type, int[]> SharedTeamPassiveFlagIds = new Dictionary<Type, int[]>();
+        private static bool sharedTeamPassiveFlagIdsBuilt;
 
         private sealed class BossFlawlessRoomState
         {
@@ -101,6 +122,9 @@ namespace EtgMultiplayer
         private const byte ChestLockUnlockTrapAction = 0xFA;
         private const byte ChestLockBreakTrapAction = 0xF9;
         private const byte ChestSecretRainbowRevealTrapAction = 0xF8;
+        private int remoteMimicPassiveTrackedFloor = int.MinValue;
+        private bool remoteMimicRingHeldOnFloor;
+        private bool remoteMimicToothHeldOnFloor;
 
         private void InstallMasteryAndHiddenFloorHooks(Harmony harmony)
         {
@@ -436,6 +460,23 @@ namespace EtgMultiplayer
                     prefix: new HarmonyMethod(hooks, "DoorKeyBulletCollisionPrefix"),
                     postfix: new HarmonyMethod(hooks, "DoorKeyBulletCollisionPostfix"));
             }
+            MethodInfo wallMimicUpdate = AccessTools.Method(typeof(WallMimicController), "Update", Type.EmptyTypes);
+            if (wallMimicUpdate != null)
+            {
+                harmony.Patch(wallMimicUpdate, postfix: new HarmonyMethod(hooks, "WallMimicUpdatePostfix"));
+            }
+            MethodInfo passiveFlagAll = AccessTools.Method(typeof(PassiveItem), "IsFlagSetAtAll",
+                new Type[] { typeof(Type) });
+            if (passiveFlagAll != null)
+            {
+                harmony.Patch(passiveFlagAll, postfix: new HarmonyMethod(hooks, "SharedTeamPassiveFlagPostfix"));
+            }
+            MethodInfo shouldTakeByRat = AccessTools.Method(typeof(PickupObject), "ShouldBeTakenByRat",
+                new Type[] { typeof(Vector2) });
+            if (shouldTakeByRat != null)
+            {
+                harmony.Patch(shouldTakeByRat, postfix: new HarmonyMethod(hooks, "PickupShouldBeTakenByRatPostfix"));
+            }
         }
 
         private static readonly GungeonFlags[] SecretBulletManFlags = new GungeonFlags[]
@@ -521,7 +562,9 @@ namespace EtgMultiplayer
 
         partial void ObserveBossFlawlessVitals(int slot, PlayerVitals previous, PlayerVitals incoming)
         {
-            if (IsClient || !hosting || !sessionStarted || incoming == null || bossFlawlessRooms.Count == 0) return;
+            if (IsClient || !hosting || !sessionStarted) return;
+            ReconcileRemoteMimicPassivesOnHost();
+            if (incoming == null || bossFlawlessRooms.Count == 0) return;
             bool down = (incoming.flags & 1) != 0 || IsSlotDownOrDeadForMastery(slot);
             foreach (KeyValuePair<RoomHandler, BossFlawlessRoomState> entry in bossFlawlessRooms)
             {
@@ -3051,6 +3094,249 @@ namespace EtgMultiplayer
                 __instance != null && !__instance.isLocked, hasKeyBullet, hasKeyProjModifier))
             {
                 DoorLockUnlockedPostfix(__instance);
+            }
+        }
+
+        private static int WallMimicDirectionToCardinal(DungeonData.Direction dir)
+        {
+            switch (dir)
+            {
+                case DungeonData.Direction.NORTH: return 0;
+                case DungeonData.Direction.EAST: return 1;
+                case DungeonData.Direction.SOUTH: return 2;
+                case DungeonData.Direction.WEST: return 3;
+                default: return -1;
+            }
+        }
+
+        private static void WallMimicUpdatePostfix(WallMimicController __instance)
+        {
+            EtgMultiplayerPlugin plugin = Instance;
+            if (__instance == null || plugin == null || plugin.IsClient || !plugin.hosting || !plugin.sessionStarted)
+                return;
+            if (WallMimicHiddenField == null || WallMimicFacingField == null || WallMimicBecomeMimicMethod == null)
+                return;
+            bool isHidden = (bool)WallMimicHiddenField.GetValue(__instance);
+            if (!isHidden) return;
+            if (PassiveItem.IsFlagSetAtAll(typeof(MimicRingItem))) return;
+            if (__instance.specRigidbody == null || __instance.specRigidbody.PixelColliders == null
+                || __instance.specRigidbody.PixelColliders.Count <= 2)
+            {
+                return;
+            }
+            DungeonData.Direction dir = (DungeonData.Direction)WallMimicFacingField.GetValue(__instance);
+            int cardinal = WallMimicDirectionToCardinal(dir);
+            Vector2 colliderOrigin = __instance.specRigidbody.PixelColliders[2].UnitBottomLeft;
+            float minX, minY, maxX, maxY;
+            if (!MasteryHiddenFloorRules.TryGetWallMimicWakeBounds(
+                colliderOrigin.x, colliderOrigin.y, cardinal, out minX, out minY, out maxX, out maxY))
+            {
+                return;
+            }
+            for (int slot = 1; slot <= MaxPeers; slot++)
+            {
+                Peer remote;
+                if (!plugin.remotePlayers.TryGetValue(slot, out remote) || remote == null || !remote.hasPos)
+                    continue;
+                bool aliveOnFloor = plugin.CoopSlotConnected(slot) && !plugin.IsSlotDownOrDeadForMastery(slot)
+                    && remote.floor == plugin.hostFloorCounter;
+                if (!MasteryHiddenFloorRules.ShouldWakeWallMimicForRemotePeer(
+                    true, true, true, false, aliveOnFloor,
+                    remote.netPos.x, remote.netPos.y, minX, minY, maxX, maxY))
+                {
+                    continue;
+                }
+                GoopDoer goopDoer = WallMimicGoopDoerField != null
+                    ? WallMimicGoopDoerField.GetValue(__instance) as GoopDoer : null;
+                if (goopDoer != null)
+                {
+                    Vector2 goopCenter = __instance.specRigidbody.PixelColliders[2].UnitCenter;
+                    if (dir == DungeonData.Direction.NORTH)
+                    {
+                        goopCenter += Vector2.up;
+                    }
+                    DeadlyDeadlyGoopManager goopManager = DeadlyDeadlyGoopManager.GetGoopManagerForGoopType(goopDoer.goopDefinition);
+                    if (goopManager != null)
+                    {
+                        goopManager.TimedAddGoopArc(goopCenter, 3f, 90f,
+                            DungeonData.GetIntVector2FromDirection(dir).ToVector2(), 0.2f);
+                    }
+                }
+                __instance.StartCoroutine((System.Collections.IEnumerator)WallMimicBecomeMimicMethod.Invoke(__instance, null));
+                break;
+            }
+        }
+
+        private static bool IsSupportedSharedTeamPassiveType(Type flagType)
+        {
+            for (int i = 0; i < SharedTeamPassiveFlagTypes.Length; i++)
+            {
+                if (flagType == SharedTeamPassiveFlagTypes[i]) return true;
+            }
+            return false;
+        }
+
+        private static void EnsureSharedTeamPassiveFlagIds()
+        {
+            if (sharedTeamPassiveFlagIdsBuilt) return;
+            PickupObjectDatabase db = PickupObjectDatabase.Instance;
+            if (db == null || db.Objects == null || db.Objects.Count == 0) return;
+            List<int>[] buckets = new List<int>[SharedTeamPassiveFlagTypes.Length];
+            for (int t = 0; t < SharedTeamPassiveFlagTypes.Length; t++) buckets[t] = new List<int>();
+            for (int i = 0; i < db.Objects.Count; i++)
+            {
+                PickupObject obj = db.Objects[i];
+                if (obj == null || obj.PickupObjectId <= 0) continue;
+                for (int t = 0; t < SharedTeamPassiveFlagTypes.Length; t++)
+                {
+                    if (SharedTeamPassiveFlagTypes[t].IsInstanceOfType(obj))
+                    {
+                        buckets[t].Add(obj.PickupObjectId);
+                    }
+                }
+            }
+            SharedTeamPassiveFlagIds.Clear();
+            for (int t = 0; t < SharedTeamPassiveFlagTypes.Length; t++)
+            {
+                SharedTeamPassiveFlagIds[SharedTeamPassiveFlagTypes[t]] = buckets[t].ToArray();
+            }
+            sharedTeamPassiveFlagIdsBuilt = true;
+        }
+
+        private bool RemoteTeamHoldsSharedPassiveType(Type flagType)
+        {
+            if (flagType == null) return false;
+            EnsureSharedTeamPassiveFlagIds();
+            int[] ids;
+            if (!SharedTeamPassiveFlagIds.TryGetValue(flagType, out ids) || ids == null || ids.Length == 0)
+                return false;
+            int localSlot = IsClient ? mySlot : 0;
+            for (int slot = 0; slot <= MaxPeers; slot++)
+            {
+                if (slot == localSlot) continue;
+                if (!IsClient)
+                {
+                    if (!CoopSlotConnected(slot)) continue;
+                }
+                else if (slot != 0)
+                {
+                    Peer remote;
+                    if (!remotePlayers.TryGetValue(slot, out remote) || remote == null || remote.lastRx >= PeerTimeout)
+                        continue;
+                }
+                PlayerVitals vitals;
+                if (!playerVitals.TryGetValue(slot, out vitals) || vitals == null || string.IsNullOrEmpty(vitals.equipText))
+                    continue;
+                for (int k = 0; k < ids.Length; k++)
+                {
+                    if (MasteryHiddenFloorRules.EquipTextContainsPickupId(vitals.equipText, ids[k]))
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private static void SharedTeamPassiveFlagPostfix(Type __0, ref bool __result)
+        {
+            if (__result || __0 == null || !IsSupportedSharedTeamPassiveType(__0)) return;
+            if (!MasteryHiddenFloorRules.IsSharedTeamPassiveFlagTypeName(__0.Name)) return;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return;
+            bool isGenerating = Dungeon.IsGenerating || (!plugin.IsClient && plugin.generationAssemblyOpen);
+            if (isGenerating) return;
+            bool anyRemoteHolds = plugin.RemoteTeamHoldsSharedPassiveType(__0);
+            if (MasteryHiddenFloorRules.ShouldOverrideTeamPassiveFlag(
+                plugin.sessionStarted, isGenerating, __result, true, anyRemoteHolds))
+            {
+                __result = true;
+            }
+        }
+
+        private void ReconcileRemoteMimicPassivesOnHost()
+        {
+            if (IsClient || !hosting || !sessionStarted) return;
+            bool isGenerating = Dungeon.IsGenerating || generationAssemblyOpen;
+            if (isGenerating) return;
+            if (remoteMimicPassiveTrackedFloor != hostFloorCounter)
+            {
+                remoteMimicPassiveTrackedFloor = hostFloorCounter;
+                remoteMimicRingHeldOnFloor = false;
+                remoteMimicToothHeldOnFloor = false;
+            }
+            bool ringNow = RemoteTeamHoldsSharedPassiveType(typeof(MimicRingItem));
+            bool toothNow = RemoteTeamHoldsSharedPassiveType(typeof(MimicToothNecklaceItem));
+            bool triggerRing = MasteryHiddenFloorRules.ShouldReevaluateChestsForRemoteMimicPassive(
+                true, sessionStarted, isGenerating, remoteMimicRingHeldOnFloor, ringNow);
+            bool triggerTooth = MasteryHiddenFloorRules.ShouldReevaluateChestsForRemoteMimicPassive(
+                true, sessionStarted, isGenerating, remoteMimicToothHeldOnFloor, toothNow);
+            remoteMimicRingHeldOnFloor = ringNow;
+            remoteMimicToothHeldOnFloor = toothNow;
+            if (!triggerRing && !triggerTooth) return;
+            if (StaticReferenceManager.AllChests == null) return;
+            for (int i = 0; i < StaticReferenceManager.AllChests.Count; i++)
+            {
+                Chest chest = StaticReferenceManager.AllChests[i];
+                if (chest == null || chest.IsOpen || chest.IsBroken) continue;
+                bool wasLocked = chest.IsLocked && !chest.IsLockBroken;
+                chest.MaybeBecomeMimic();
+                if (wasLocked && !chest.IsLocked && !chest.IsLockBroken)
+                {
+                    PublishChestStateTrap(chest, ChestLockUnlockTrapAction);
+                }
+            }
+        }
+
+        private bool IsRemoteSlotDownForRatTheft(int slot)
+        {
+            if (!IsClient) return !CoopSlotConnected(slot) || IsSlotDownOrDeadForMastery(slot);
+            if (slot != 0)
+            {
+                Peer remote;
+                if (!remotePlayers.TryGetValue(slot, out remote) || remote == null || remote.lastRx >= PeerTimeout)
+                    return true;
+            }
+            if (LifeIsDown(GetCoopLife(slot).phase)) return true;
+            PlayerVitals vitals;
+            if (playerVitals.TryGetValue(slot, out vitals) && vitals != null && (vitals.flags & 1) != 0) return true;
+            return false;
+        }
+
+        private static void PickupShouldBeTakenByRatPostfix(PickupObject __instance, Vector2 __0, ref bool __result)
+        {
+            if (!__result || __instance == null) return;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin == null || !plugin.sessionStarted) return;
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
+
+            IntVector2 itemCell = __instance.transform.position.IntXY();
+            RoomHandler itemRoom = gm.Dungeon.data.CheckInBoundsAndValid(itemCell.x, itemCell.y)
+                ? gm.Dungeon.data.GetAbsoluteRoomFromPosition(itemCell) : null;
+            int attempts = PickupRatTheftAttemptsField != null
+                ? (int)PickupRatTheftAttemptsField.GetValue(__instance) : 0;
+            bool isTv = __instance is RobotUnlockTelevisionItem;
+            int expectedFloor = plugin.IsClient ? plugin.myFloor : plugin.hostFloorCounter;
+
+            foreach (KeyValuePair<int, Peer> kv in plugin.remotePlayers)
+            {
+                int slot = kv.Key;
+                Peer remote = kv.Value;
+                bool aliveOnFloor = remote != null && remote.hasPos && remote.floor == expectedFloor
+                    && !plugin.IsRemoteSlotDownForRatTheft(slot);
+                if (!aliveOnFloor) continue;
+                float sqrDist = ((Vector2)remote.netPos - __0).sqrMagnitude;
+                RoomHandler peerRoom = RemoteRoomAt(remote, gm.Dungeon);
+                bool sameRoom = itemRoom != null && peerRoom == itemRoom;
+                bool connectedRoom = itemRoom != null && peerRoom != null
+                    && peerRoom.connectedRooms != null && peerRoom.connectedRooms.Contains(itemRoom);
+                if (MasteryHiddenFloorRules.ShouldBlockRatTheftForRemotePeer(
+                    plugin.sessionStarted, __result, true, sqrDist, sameRoom, connectedRoom, attempts, isTv))
+                {
+                    __result = false;
+                    return;
+                }
             }
         }
     }
