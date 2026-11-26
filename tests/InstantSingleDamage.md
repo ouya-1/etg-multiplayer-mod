@@ -8,9 +8,9 @@
 
 ```powershell
 $resource = Join-Path $env:TEMP ('etgm-r18-resource-' + [guid]::NewGuid().ToString('N') + '.json')
-python -I -B -X utf8 'C:/Users/admin/AppData/Local/Temp/etgm-r18-instant-single-worktree/tests/InstantSingleResources.py' --game 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon' --unitypy-path (Join-Path $env:TEMP 'unitypy_site13') --output $resource
+python -I -B -X utf8 tests/InstantSingleResources.py --game 'C:/Program Files (x86)/Steam/steamapps/common/Enter the Gungeon' --unitypy-path (Join-Path $env:TEMP 'unitypy_site13') --output $resource
 $out = Join-Path $env:TEMP ('etgm-r18-single-' + [guid]::NewGuid().ToString('N'))
-pwsh -NoProfile -File tests/test_instant_single_damage.ps1 -ResourceFile $resource -SourceRoot 'C:/Users/admin/AppData/Local/Temp/etgm-r18-instant-single-worktree' -Out $out -Control Current
+pwsh -NoProfile -File tests/test_instant_single_damage.ps1 -ResourceFile $resource -Out $out -Control Current
 ```
 
 资源生成器读取 PickupObjectDatabase 与三个资源 bundle 中真实 `Gun.CriticalReplacementProjectile` 指针，确认 537 为唯一启用项、761 禁用且二者指向同一 Critical projectile。只输出组件、字段和绑定所需轻量 JSON，不保存原始 typetree。运行器校验资源名、100 伤害、150 力、白闪、sticky 与 Firework 命中资源；也可用 `-Control Baseline` 或五个定向负控复现差异。

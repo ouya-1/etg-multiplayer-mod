@@ -110,15 +110,15 @@ namespace EtgMultiplayer
             pair.replica.actor.enabled = false;
             return single;
         }
-        private static AIActor AddReplica(Pair pair, int id, float x, float y, int floor, RoomHandler room)
+        private static AIActor AddReplica(Pair pair, int id, float horizontal, float vertical, int floor, RoomHandler room)
         {
-            AIActor actor = Actor(x, y);
+            AIActor actor = Actor(horizontal, vertical);
             actor.enabled = false;
             actor.knockbackDoer = actor.gameObject.AddComponent<KnockbackDoer>();
             actor.specRigidbody.knockbackDoer = actor.knockbackDoer;
             EnemyState replica = new EnemyState { actor = actor, floor = floor, replica = actor.gameObject.AddComponent<NetworkEnemyReplica>() };
             pair.client.enemyStates.Add(id, replica);
-            pair.host.enemyStates.Add(id, new EnemyState { actor = Actor(x, y), floor = floor });
+            pair.host.enemyStates.Add(id, new EnemyState { actor = Actor(horizontal, vertical), floor = floor });
             Cell(actor, room);
             return actor;
         }

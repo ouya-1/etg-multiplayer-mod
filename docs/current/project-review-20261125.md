@@ -13,7 +13,7 @@
 - 枪537实际启用的CriticalReplacementProjectile无根精灵且单帧结束。现役房间目标适配遗漏InstantDamageOneEnemyProjectile，房间列表不含网络副本，副本AIActor禁用又被原生isActiveAndEnabled过滤，导致源瞄点选敌落空。
 - 保留原生Move最近瞄点选择，只接入副本房间候选和活动性。原生ProcessEnemy直接使用baseData.damage，标准上行却会额外乘Boss倍率且不带击退；新子类型0x3C保原始伤害、零伤害方向及实际击退，即时/排队都处理。
 - 真实white/sticky已启用，camera/ambient关闭；实际Firework还出现在死亡命中池。新0x36通道捕获源实际表现调用和最终VFX对象位置，远端只重放表现，不重选目标或产生第二次攻击。
-- 阶段638源0错48警、既有Combat33/33已独立通过；最终实际原生方法CLR夹具、表现/路由及组合构建尚在核验，不把阶段编译当最终行为通过。
+- 独立原生单目标/主机伤害8/0、固定基线与5负控有效；表现85/0与12负控有效。既有Combat33/33、相邻剑31/刀29/翻滚78/Devolver182/Freeze219全部无失败，Hello375为30/0、opcode241/241，组合640源0错48警。只算各自离线边界，不代实机验收。
 
 ## 全项目仍需继续
 
@@ -32,4 +32,4 @@
 
 前十七轮固定在[c8323c85台账](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/c8323c85ee3c31c2bedd2147ff21b8cecc36ab4a/docs/current/project-review-20261125.md)及[验证](http://192.168.5.4:51873/admin/etg-multiplayer-mod/src/commit/c8323c85ee3c31c2bedd2147ff21b8cecc36ab4a/docs/current/evidence-project-review-20261125/verification.md)，含PR1695黑洞物理/行星计数439/0、九负控、主机伤害33/0与更早结果，不复制旧计划。
 
-新构建/CLR输出用独占TEMP及现役runner清理，保轻量结果与活跃工作树。第十七轮作者BlackHoleResources.pyc删除拒绝，包含它的测试树保留；此前16文件、七根、14文件、八DLL及更早拒绝不重试。unitypy_site13依赖保；不触local、正式插件、资源、存档配置或.codegraph。待交付逐提交安全检查、实际PR及合并、更新票面/短评论并核主仓HEAD=origin/main。
+新构建/CLR scratch按入口清理，保轻量结果；两作者工作树已核路径/重解析点/归属/消费者后移除，集成树暂在用。本轮首剑/刀4元数据及首Roll14生成文件、Roll复跑14生成文件清理遭自动审批拒绝，原地保留，不重试或递归包含根绕过。前轮pyc测试树及更早16文件、七根、14文件、八DLL拒绝保。unitypy_site13依赖保；不触local、正式插件、资源、存档配置或.codegraph。逐提交安全检查，按实际PR合并后更新票面/短评论并核主仓HEAD=origin/main。
