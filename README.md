@@ -11,6 +11,14 @@
 
 从 348 升级前请备份旧插件、桥和恢复资料：本版主机检查点为 HCP17，客机日志为 CJ18，NPC 日志仍为 NPC2；降级须全员恢复旧版及升级前资料。[累计说明与已知限制](docs/current/RELEASE-v0.378.0.md)列出了老鼠层、过去关卡、Boss、道具与界面等变化。双包已经发行并下载复验，未作 Unity/Steam 或全流程实机验收。
 
+## 默认 Sockets 测试候选（#1926，未发行）
+
+上面的 **v0.378.0 下载仍默认 LegacyP2P**。以下说明只适用于默认切换候选，不要把 378 的旧桥拷进候选，也不要把两版混用。
+
+- **正常启动：** Steam 启动选项留空即选 Sockets（`t=sns2`），无须加参数。公开房禁用 ICE；只在好友房且实际对端为好友时才允许 ICE。预测 Ping 不代表已经连上，也不证明这次连接走了哪条线路。
+- **提示缺桥或旧桥：** 退出游戏。已有 BepInEx 的安装，从同一候选的插件升级包把 `EtgMultiplayerMod.dll` 和整个 `etgm_native/` 一起复制到 `BepInEx/plugins/`。确认 `etgm_native/` 里同时有 `etgm_steamnet_bridge.dll` 和 `etgm_steamnet_bridge.dll.build.txt`，然后重启。全新安装用同一候选的整包，解压到含 `EtG.exe` 的目录。不要只补文本文件，也不要用另一个版本的桥。
+- **确需旧后端：** 全队退出游戏，在 Steam → 属性 → 启动选项填写 `-etgm-steam-backend p2p`，再重开**非公开房**（`t=p2p1`）。删除该选项并重启即可回到 Sockets。游戏不会因缺桥、连不上或掉线而自动改用 P2P；选择 IP/UDP 是另一个独立入口。旧 `sns1`、`sns2` 和 `p2p1` 房不能混连，能在浏览器看见不表示能加入。
+
 ## 新会话入口
 
 工作目录是游戏安装目录下的 `multiplayer_mod`；Gitea私有仓库为上面的发布页所属仓库。
