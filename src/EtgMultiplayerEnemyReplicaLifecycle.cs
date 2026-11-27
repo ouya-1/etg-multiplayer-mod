@@ -10,6 +10,7 @@ namespace EtgMultiplayer
     internal sealed class NetworkEnemyReplica : MonoBehaviour
     {
         public bool engaged;
+        internal ushort wireId;
         internal ReplicaRootPlayback rootPlayback;
 
         private void OnDestroy()
