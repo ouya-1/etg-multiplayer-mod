@@ -39,8 +39,9 @@ $declarations = foreach ($file in @('EtgMultiplayerTransport.cs', 'EtgMultiplaye
     $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source $file)).GetRoot()
     $root.Members | ForEach-Object ToFullString
 }
+$declarations += [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SteamConnectionRoomPolicyStub.cs'))
 $definition = "using System; using System.Collections.Generic; using System.Globalization; using System.Text; using System.Net;`n" +
     ($declarations -join "`n") + "`n" + $fixture.Replace('__PRODUCT_MEMBERS__', $members -join "`n").Replace('__COMPATIBILITY__', $compat)
 Add-Type -TypeDefinition $definition -Language CSharp -CompilerOptions @('/nowarn:0649,0414')
-Write-Host 'Boundary: actual lobby-enter/open/failure/timeout/reconnect/leave/close methods, complete SteamLobbySession/SteamConnectFlow and Legacy adapter. Steam SDK, Sockets adapter, authority/membership inputs, runtime selector, game binding and recovery-service endpoints are stubs. No Steam/game/native bridge or disk output.'
+Write-Host 'Boundary: actual lobby-enter/open/failure/timeout/reconnect/leave/close methods, complete SteamLobbySession/SteamConnectFlow and Legacy adapter. Steam SDK, no-ICE routing policy, Sockets adapter, authority/membership inputs, runtime selector, game binding and recovery-service endpoints are stubs. No Steam/game/native bridge or disk output.'
 [EtgMultiplayer.EtgMultiplayerPlugin]::RunSteamFailure()

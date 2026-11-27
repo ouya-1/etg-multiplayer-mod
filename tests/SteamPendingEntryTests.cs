@@ -35,11 +35,11 @@ namespace EtgMultiplayer
             SteamLobbyMetadata metadata = new SteamLobbyMetadata {
                 Protocol = WireProtocol.CompatibilityRevision, Recovery = 1,
                 ContentHash = "12345678", HostSteamId = PendingHost, SessionLabel = "fixture",
-                Joinable = true, TransportCapability = "sns1"
+                Joinable = true, TransportCapability = SteamTransportCapabilities.Sockets
             };
             steamLobbyId = new CSteamID(ulong.Parse(PendingLobby));
             return steamLobby.HandleLobbyEnter(steamOperation, true, PendingLobby, metadata.Serialize(), 2,
-                WireProtocol.CompatibilityRevision, 1, metadata.ContentHash, metadata.TransportCapability);
+                WireProtocol.CompatibilityRevision, 1, metadata.ContentHash, SteamTransportCapabilities.Sockets);
         }
         private void ReachPhase(SteamLobbyPhase phase)
         {
@@ -201,7 +201,7 @@ namespace EtgMultiplayer
                 "cancel invalidates an unfinished lobby request");
             bool staleAccepted = creating ? plugin.steamLobby.HandleLobbyCreated(generation, true, PendingLobby)
                 : plugin.steamLobby.HandleLobbyEnter(generation, true, PendingLobby, "", 2,
-                    WireProtocol.CompatibilityRevision, 1, "12345678", "sns1").OpenTransport;
+                    WireProtocol.CompatibilityRevision, 1, "12345678", SteamTransportCapabilities.Sockets).OpenTransport;
             Check(!staleAccepted && plugin.steamLobby.Phase == SteamLobbyPhase.Idle,
                 "late lobby success is rejected by real operation generation");
             GUILayout.click = true; plugin.ProjectionDrawPanelOpenButton();

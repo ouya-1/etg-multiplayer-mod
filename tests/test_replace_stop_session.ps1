@@ -202,7 +202,11 @@ using UnityEngine;
 namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
 '@
 $generated += ($members.Values -join "`n") + "`n}}`n"
-if ($SteamPendingSuite) { $generated = "using Steamworks;`n" + $generated }
+if ($SteamPendingSuite) {
+    $capabilities = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerTransport.cs') 'SteamTransportCapabilities'
+    $generated = "using Steamworks;`n" + $generated + 'namespace EtgMultiplayer { internal static class SteamTransportCapabilities {' +
+        (Read-Member $capabilities 'Sockets').ToString() + '}}'
+}
 $protocol = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerProtocol.cs') 'WireProtocol'
 $generated += 'namespace EtgMultiplayer { public static class WireProtocol {' +
     (Read-Member $protocol 'Revision').ToString() + (Read-Member $protocol 'CompatibilityRevision').ToString() + '}}'
@@ -224,7 +228,7 @@ $result = [ordered]@{
 }
 if ($SteamPendingSuite) {
     $result.issue = 1119
-    $result.boundary = 'Reuses replace/stop product extraction and cleanup. Full SteamLobbySession, SteamConnectFlow and SteamParticipantBindings execute; native SDK/adapters, member list and game services are bounded endpoints. Phases use actual state-machine methods, never setters/reflection. ValidatingMetadata is synchronous and cannot normally receive a UI click: a named observation is inserted immediately after its unique real phase assignment in a generated copy, and tests only refusal without changing lobby state. Other phases use public transitions; transport/role combinations in the phase matrix isolate selector behavior, while the concrete OpeningTransport attempt uses real StartSteamClientConnect/UseSteamTransport and IsExpectedSteamMember/ExpectedPeer. CompleteSteamClientBinding and HandleSteamSocketsEvent execute for first completion and late completion after cancellation. Full BackFromNetworkMenu, ResetLocalSessionState/retirement, LeaveSteamLobby and CloseSteamTransportSessions perform cancellation over SDK endpoints. F9 AST projection retains isClient initializer, original role/host conditions and full open-button if; layout and unrelated controls are omitted. No actual SDK, Unity, socket, scene load, disk save, full Hello admission, or recovery reconnect rebind. Old replace/stop suite and its 16 controls remain separately selectable; its UDP scenarios now use Idle instead of the former artificial CreatingLobby default. No hashes or WINDOW evidence.'
+    $result.boundary = 'Reuses replace/stop product extraction and cleanup. Full SteamLobbySession, SteamConnectFlow and SteamParticipantBindings execute; native SDK/adapters, no-ICE routing policy, member list and game services are bounded endpoints. Phases use actual state-machine methods, never setters/reflection. ValidatingMetadata is synchronous and cannot normally receive a UI click: a named observation is inserted immediately after its unique real phase assignment in a generated copy, and tests only refusal without changing lobby state. Other phases use public transitions; transport/role combinations in the phase matrix isolate selector behavior, while the concrete OpeningTransport attempt uses real StartSteamClientConnect/UseSteamTransport and IsExpectedSteamMember/ExpectedPeer. CompleteSteamClientBinding and HandleSteamSocketsEvent execute for first completion and late completion after cancellation. Full BackFromNetworkMenu, ResetLocalSessionState/retirement, LeaveSteamLobby and CloseSteamTransportSessions perform cancellation over SDK endpoints. F9 AST projection retains isClient initializer, original role/host conditions and full open-button if; layout and unrelated controls are omitted. No actual SDK, Unity, socket, scene load, disk save, full Hello admission, or recovery reconnect rebind. Old replace/stop suite and its 16 controls remain separately selectable; its UDP scenarios now use Idle instead of the former artificial CreatingLobby default. No hashes or WINDOW evidence.'
 }
 try {
     [IO.File]::WriteAllText($generatedPath, $generated, [Text.UTF8Encoding]::new($false))
@@ -237,6 +241,7 @@ try {
         [IO.File]::WriteAllText($observedLobbyPath, $lobbySource, [Text.UTF8Encoding]::new($false))
         $suiteSources += @($observedLobbyPath, (Join-Path $SourceDirectory 'EtgMultiplayerSteamConnectFlow.cs'),
             (Join-Path $SourceDirectory 'EtgMultiplayerSteamParticipantBindings.cs'),
+            (Join-Path $PSScriptRoot 'SteamConnectionRoomPolicyStub.cs'),
             (Join-Path $PSScriptRoot 'SteamPendingEntryNativeStubs.cs'), (Join-Path $PSScriptRoot 'SteamPendingEntryTests.cs'))
     } else {
         $suiteSources += @((Join-Path $PSScriptRoot 'CancelJoinRecoveryTests.cs'), (Join-Path $PSScriptRoot 'ReplaceStopSessionTests.cs'))

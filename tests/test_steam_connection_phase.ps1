@@ -31,7 +31,7 @@ $result = [ordered]@{
     candidate = 'not-run'
     negativeControl = 'not-run'
     cleanup = 'not-run'
-    boundary = 'Offline composition only; SDK queries and gameplay side effects are stubs.'
+    boundary = 'Offline composition only; SDK queries, the no-ICE routing policy and gameplay side effects are stubs.'
 }
 $failure = $null
 
@@ -86,6 +86,7 @@ try {
     ) | ForEach-Object { Join-Path $src $_ }
     $commonSources += @(
         (Join-Path $PSScriptRoot 'steam-sockets/FakeBridgeExports.cs'),
+        (Join-Path $PSScriptRoot 'SteamConnectionRoomPolicyStub.cs'),
         (Join-Path $PSScriptRoot 'SteamConnectionPhaseTests.cs'), $methodsPath
     )
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
