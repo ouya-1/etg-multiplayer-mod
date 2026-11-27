@@ -274,6 +274,10 @@ public sealed class ShadowMatrixProbe : BaseUnityPlugin
         yield return Barrier("layout");
         Require(File.ReadAllText(Path.Combine(root, "A-layout.txt"))
             == File.ReadAllText(Path.Combine(root, "B-layout.txt")), "Peer layouts differ.");
+        // Let the runner place both real main HWNDs after Unity's startup window forcing ends.
+        yield return Wait("startup window arrangement ended", delegate { return Time.realtimeSinceStartup > 20f; }, 25f);
+        yield return Barrier("window-ready");
+        yield return Wait("both owned windows read back", delegate { return File.Exists(Path.Combine(root, "windows-positioned.ok")); }, 15f);
 
         RoomHandler room = player.CurrentRoom;
         Vector2 center = room.area.UnitCenter;

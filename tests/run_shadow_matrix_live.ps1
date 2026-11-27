@@ -25,6 +25,7 @@ if (Get-Process -Name EtG -ErrorAction SilentlyContinue) {
 . (Join-Path $PSScriptRoot 'ProbeRunRules.ps1')
 . (Join-Path $PSScriptRoot 'ProbeAuthorizedLive.ps1')
 . (Join-Path $PSScriptRoot 'ProbeWindowLayout.ps1')
+. (Join-Path $PSScriptRoot 'ShadowMatrixWindow.ps1')
 Add-Type -AssemblyName System.Drawing
 
 $runId = 'shadow-matrix-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
@@ -173,24 +174,22 @@ try {
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     while (@($owners | Where-Object { -not $_.process.HasExited }).Count) {
         if ((Get-Date) -gt $deadline) { throw "Dual-instance matrix timed out after ${TimeoutSeconds}s." }
+        $placed = Join-Path $run 'windows-positioned.ok'
+        if (-not (Test-Path -LiteralPath $placed) -and (Test-Path -LiteralPath (Join-Path $run 'A-window-ready.ok')) -and
+            (Test-Path -LiteralPath (Join-Path $run 'B-window-ready.ok'))) {
+            foreach ($owner in $owners) {
+                $null = Set-MatrixOwnedWindow $owner
+                if ((Get-Content -LiteralPath (Join-Path $owner.runtime 'muted-pid.txt') -Raw).Trim() -ne [string]$owner.pid) {
+                    throw "Missing owned process mute on $($owner.role)."
+                }
+            }
+            [IO.File]::WriteAllText($placed, $runId)
+        }
         foreach ($o in $owners) {
             $o.process.Refresh()
             $errFile = Join-Path $o.runtime 'fixture-error.txt'
             if (Test-Path -LiteralPath $errFile) {
                 throw ("Matrix error in $($o.role): " + [IO.File]::ReadAllText($errFile))
-            }
-            if ((Test-Path -LiteralPath (Join-Path $run 'B-layout.ok')) -and
-                -not (Test-Path -LiteralPath (Join-Path $o.runtime 'window.json'))) {
-                $w = Get-ProbeWindowState $o.process
-                $y = if ($o.role -eq 'A') { 0 } else { 540 }
-                $w | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $o.runtime 'window.json')
-                if (-not $w -or -not $w.visible -or $w.minimized -or $w.left -ne 0 -or $w.top -ne $y -or
-                    $w.right -ne 960 -or $w.bottom -ne ($y+540) -or $w.clientWidth -ne 960 -or $w.clientHeight -ne 540) {
-                    throw ("Physical window mismatch on $($o.role): " + ($w | ConvertTo-Json -Compress))
-                }
-                if ((Get-Content -LiteralPath (Join-Path $o.runtime 'muted-pid.txt') -Raw).Trim() -ne [string]$o.pid) {
-                    throw "Missing owned process mute on $($o.role)."
-                }
             }
             $hb = Join-Path $o.runtime 'frame-heartbeat.txt'
             if (-not $o.process.HasExited -and (Test-Path -LiteralPath $hb) -and
