@@ -91,7 +91,8 @@ try {
             $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'WireProtocol'
         })
         if ($wire.Count -ne 1) { throw 'Expected one WireProtocol class.' }
-        $generated += "`nnamespace EtgMultiplayer {`n" + $wire[0].ToFullString() + "`n}"
+        $reader = & "$PSScriptRoot/extract_envelope_guid.ps1" $protocol.GetRoot().ToFullString()
+        $generated += "`nnamespace EtgMultiplayer {`n" + $wire[0].ToFullString() + $reader + "`n}"
     }
     $sourceOutput = Join-Path $Out 'SettlementDeathStatProduct.cs'
     [IO.File]::WriteAllText($sourceOutput, $generated, [Text.UTF8Encoding]::new($false))

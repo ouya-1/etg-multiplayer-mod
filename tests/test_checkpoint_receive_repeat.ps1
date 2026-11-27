@@ -14,6 +14,7 @@ $inputs = [ordered]@{
 }
 $parts = foreach ($file in $inputs.Keys) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $SourceDirectory $file)))
+    if ($file -eq 'EtgMultiplayerProtocol.cs') { & "$PSScriptRoot/extract_envelope_guid.ps1" $tree.GetRoot().ToFullString() }
     $type = if ($file -eq 'EtgMultiplayerProtocol.cs') { 'WireProtocol' } else { 'EtgMultiplayerPlugin' }
     $members = ($tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq $type }).Members
     foreach ($name in $inputs[$file]) {

@@ -165,6 +165,7 @@ try {
     [void]$product.AppendLine('using HarmonyLib;')
     [void]$product.AppendLine('using UnityEngine;')
     [void]$product.AppendLine('namespace EtgMultiplayer {')
+    [void]$product.AppendLine((& "$PSScriptRoot/extract_envelope_guid.ps1" $protocolRoot.ToFullString()))
     [void]$product.AppendLine($kinds[0].ToFullString())
     [void]$product.AppendLine('public static class WireProtocol {')
     [void]$product.AppendLine($revisions[0].ToFullString())

@@ -230,7 +230,7 @@ try {
         WireProtocol = @('Protocol', 'CompatibilityRevision', 'Revision')
         TeamEntryWire = @('Assignment', 'AssignmentSize', 'CompatibilityOffset')
     }
-    $dependencySource = @()
+    $dependencySource = @('internal static class EnvelopeCodec {' + (Get-Declaration 'Protocol' 'EnvelopeCodec' 'Method' 'ReadGuid') + '}')
     foreach ($type in $dependencyTypes.Keys) {
         $selection = $dependencyTypes[$type]; $fields = @()
         foreach ($name in $selection[1..($selection.Count - 1)]) { $fields += Get-Declaration $selection[0] $type 'Field' $name }

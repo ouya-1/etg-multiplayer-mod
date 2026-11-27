@@ -215,6 +215,8 @@ try {
         $pieces.Add((Read-Member $protocol $name).ToString())
     }
     $pieces.Add('} }')
+    $codec = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerProtocol.cs') 'EnvelopeCodec'
+    $pieces.Add('namespace EtgMultiplayer { internal static class EnvelopeCodec {' + (Read-Member $codec 'ReadGuid').ToString() + '} }')
     $children = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerBossChildrenWire.cs') 'BossChildrenWire'
     $pieces.Add('namespace EtgMultiplayer { public static class BossChildrenWire {' +
         (Read-Member $children 'IsNewer').ToString() + '} }')

@@ -204,9 +204,7 @@ namespace EtgMultiplayer
 
         private static Guid ReadParticipantId(byte[] packet, int offset)
         {
-            byte[] value = new byte[16];
-            Array.Copy(packet, offset, value, 0, value.Length);
-            return new Guid(value);
+            return EnvelopeCodec.ReadGuid(packet, offset);
         }
 
         // Identity is control traffic, so it carries its own wire/epoch rather
