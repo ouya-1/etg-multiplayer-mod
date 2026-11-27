@@ -6,6 +6,9 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        // Reconnect pause is not part of the shrine identity projection.
+        private readonly IdleWait reconnectWait = new IdleWait();
+        private sealed class IdleWait { public byte Slot { get { return 0; } } public void Accept(EtgMultiplayerPlugin p, byte[] packet) { } }
         private void RemoveDoctorParticipant(int slot) { }
         private enum LinkState { Connecting, Connected }
         private LinkState link;

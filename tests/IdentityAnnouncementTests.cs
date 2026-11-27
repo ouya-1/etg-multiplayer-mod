@@ -6,6 +6,9 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        // Reconnect pause is not part of this identity/shot projection.
+        private readonly IdleWait reconnectWait = new IdleWait();
+        private sealed class IdleWait { public byte Slot { get { return 0; } } public void Accept(EtgMultiplayerPlugin p, byte[] packet) { } }
         // These identity-only synthetic poses have their own layout, not the game's pose slot.
         private readonly FixturePoseCopy poseReceiveBuffer = new FixturePoseCopy();
         private class FixturePoseCopy { public byte[] Rent(int size) { return new byte[size]; } public void Return(byte[] data) {} }

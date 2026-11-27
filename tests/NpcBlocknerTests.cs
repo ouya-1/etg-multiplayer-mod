@@ -76,6 +76,8 @@ namespace EtgMultiplayer
         private bool IsClient, hosting = true, sessionStarted = true, TransportReady = true, HasManualPeer = true;
         private bool generationAssemblyOpen, hostFloorLoading;
         private FloorDescriptor currentFloorDescriptor = new FloorDescriptor(), clientLoadingFloor;
+        private readonly ReconnectWait reconnectWait = new ReconnectWait(); // No disconnect in this boss-readiness projection.
+        private sealed class ReconnectWait { public const string InputKey = "etgm-reconnect-wait"; public PlayerController LockedPlayer { get { return null; } } }
         private PlayerController recoveryProtectedPlayer, lobbyLoadLockedPlayer, personalPausePlayer;
         private bool personalPauseActive, localDowned, settlementPending, settlementFinalized;
         private int localBossBoardingKey, environmentWorldTicks;

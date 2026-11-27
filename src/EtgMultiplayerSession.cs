@@ -832,6 +832,9 @@ namespace EtgMultiplayer
             byte[] packet = new byte[PacketSize + 16];
             Array.Copy(BuildPacket(MsgRoster, 0, Vector3.zero, mask), packet, PacketSize);
             packet[7] = ProtocolRevision;
+            // 0x07/compat383: [16] is the host's selected missing seat (0 = continue), [22..23] its floor.
+            packet[16] = reconnectWait.Slot;
+            ProjectileWire.WriteUInt16(packet, 22, (ushort)(sessionStarted ? hostFloorCounter : 0));
             Array.Copy(BitConverter.GetBytes(rosterRevision), 0, packet, 8, 4);
             Array.Copy(BitConverter.GetBytes(sessionStarted ? sessionEpoch : 0u), 0, packet, 12, 4);
             Array.Copy(wireSessionId.ToByteArray(), 0, packet, 24, 16);
@@ -862,6 +865,7 @@ namespace EtgMultiplayer
             lastRosterRevision = revision;
             int mask = packet[6];
             identityRosterMask = packet[6];
+            reconnectWait.Accept(this, packet);
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 Peer currentSource;

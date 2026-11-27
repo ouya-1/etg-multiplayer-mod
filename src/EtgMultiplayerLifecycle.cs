@@ -1691,6 +1691,16 @@ namespace EtgMultiplayer
             {
                 coopProtectedPlayer.healthHaver.PreventAllDamage = true;
             }
+            if (reconnectWait.Slot != 0)
+            {
+                // A returning client still needs the host's life snapshot for its recovery handshake.
+                if (hosting && !IsClient && (coopLifeSendTimer -= dt) <= 0f)
+                {
+                    coopLifeSendTimer = 0.1f;
+                    BroadcastCoopLife();
+                }
+                return; // Rescue progress, wipe hold and revival transitions are gameplay, not keepalives.
+            }
             ApplyLocalCoopRevival();
             UpdateLocalRecovery();
             TickCoopStrandedGunHide();

@@ -42,7 +42,7 @@ namespace EtgMultiplayer
                 return;
             }
             GameManager gm = GameManager.Instance;
-            if (gm.IsLoadingLevel || gm.IsPaused) return;
+            if (gm.IsLoadingLevel || gm.IsPaused || reconnectWait.Slot != 0) return;
             PlayerController player = gm.PrimaryPlayer;
             float dt = BraveTime.DeltaTime;
             bool canHit = player != null && player.healthHaver != null && !player.healthHaver.IsDead
@@ -181,7 +181,7 @@ namespace EtgMultiplayer
         {
             if (!IsClient || !sessionStarted || !GameManager.HasInstance) return;
             GameManager gm = GameManager.Instance;
-            if (gm.IsLoadingLevel || gm.IsPaused) return;
+            if (gm.IsLoadingLevel || gm.IsPaused || reconnectWait.Slot != 0) return;
             PlayerController player = gm.PrimaryPlayer;
             if (!CanClientBeHitByBeam(player) || IsNetworkGhost(player)
                 || player.specRigidbody == null || player.specRigidbody.HitboxPixelCollider == null) return;
@@ -336,7 +336,7 @@ namespace EtgMultiplayer
                     new SpeculativeRigidbody.MovementRestrictorDelegate(ClientDemonWallMovementRestrictor));
             }
 
-            if (player.IsDodgeRolling || wall.IsFrozen) return;
+            if (reconnectWait.Slot != 0 || player.IsDodgeRolling || wall.IsFrozen) return;
             PixelCollider pHit = player.specRigidbody.HitboxPixelCollider;
             PixelCollider wHit = wall.specRigidbody.PixelColliders != null && wall.specRigidbody.PixelColliders.Count > 1
                 ? wall.specRigidbody.PixelColliders[1]
