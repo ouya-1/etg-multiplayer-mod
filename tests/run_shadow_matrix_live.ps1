@@ -4,7 +4,8 @@ param(
     [int]$BasePort = 19377,
     [int]$Seed = 17317,
     [string]$GameRoot,
-    [string]$CandidateDll
+    [string]$CandidateDll,
+    [switch]$ExternalGuns
 )
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
@@ -28,7 +29,8 @@ if (Get-Process -Name EtG -ErrorAction SilentlyContinue) {
 . (Join-Path $PSScriptRoot 'ShadowMatrixWindow.ps1')
 Add-Type -AssemblyName System.Drawing
 
-$runId = 'shadow-matrix-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+$prefix = if ($ExternalGuns) { 'shadow-external-' } else { 'shadow-matrix-' }
+$runId = $prefix + (Get-Date -Format 'yyyyMMdd-HHmmss')
 $run = Join-Path $build $runId
 $compiled = Join-Path $run 'compiled'
 $inputs = Join-Path $run 'inputs'
@@ -90,6 +92,11 @@ try {
     $probeArgs += @('ShadowMatrixProbe.cs','ShadowMatrixAudio.cs','ProbePlatformIsolation.cs','ProbePlatformPolicy.cs') |
         ForEach-Object { Join-Path $inputs $_ }
     $probeArgs += $references | ForEach-Object { "-r:$_" }
+    if ($ExternalGuns) {
+        $extra = Join-Path $inputs 'ShadowMatrixExternalGuns.cs'
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ShadowMatrixExternalGuns.cs') -Destination $extra
+        $probeArgs += @('-define:MATRIX_EXTERNAL_GUNS', $extra)
+    }
     $compileOut = @(& $compiler @probeArgs 2>&1)
     $compileOut | Set-Content -LiteralPath (Join-Path $run 'compile.log') -Encoding utf8NoBOM
     if ($LASTEXITCODE -ne 0) { throw ("ShadowMatrixProbe compile failed:`n" + ($compileOut -join "`n")) }
@@ -207,9 +214,10 @@ try {
         $sumPath = Join-Path $o.runtime 'summary.json'
         $sum = Get-Content -LiteralPath $sumPath -Raw | ConvertFrom-Json
         if ($sum.status -ne 'PASS' -or $sum.role -ne $o.role -or $sum.runtimeExceptionCount -ne 0 -or
-            $sum.frameCount -le 0 -or $sum.frameP50Ms -le 0 -or $sum.frameP95Ms -lt $sum.frameP50Ms -or
+            (-not $ExternalGuns -and ($sum.frameCount -le 0 -or $sum.frameP50Ms -le 0 -or $sum.frameP95Ms -lt $sum.frameP50Ms)) -or
             -not (Test-Path -LiteralPath (Join-Path $o.runtime 'window.json'))) { throw "Incomplete or failed summary on $($o.role)." }
-        foreach ($scene in @('disintegrator','blackhole','boss-storm')) {
+        $scenes = if ($ExternalGuns) { @('safe-A','relay-A','safe-B','relay-B') } else { @('disintegrator','blackhole','boss-storm') }
+        foreach ($scene in $scenes) {
             $path = Join-Path $o.runtime "shot-$scene-$($o.role).png"
             $bmp = [Drawing.Bitmap]::new($path)
             try {

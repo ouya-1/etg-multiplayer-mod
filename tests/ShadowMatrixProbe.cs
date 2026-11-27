@@ -19,7 +19,7 @@ public sealed class ShadowMatrixRequest
 
 [BepInPlugin("com.local.etg.shadowmatrixprobe", "Shadow Matrix Probe", "1.0.0")]
 [BepInDependency("com.local.etg.multiplayer")]
-public sealed class ShadowMatrixProbe : BaseUnityPlugin
+public sealed partial class ShadowMatrixProbe : BaseUnityPlugin
 {
     private const string HarmonyOwner = "com.local.etg.shadowmatrixprobe";
     private static ShadowMatrixProbe instance;
@@ -104,6 +104,12 @@ public sealed class ShadowMatrixProbe : BaseUnityPlugin
         SaveManager.PreventMidgameSaveDeletionOnExit = true;
 
         harmony = new Harmony(HarmonyOwner);
+#if MATRIX_EXTERNAL_GUNS
+        harmony.Patch(AccessTools.Method(AccessTools.TypeByName("EtgMultiplayer.EtgMultiplayerPlugin"), "LocalContentFingerprint"),
+            prefix: new HarmonyMethod(typeof(ShadowMatrixProbe), "RegisterMatrixGuns"));
+        harmony.Patch(AccessTools.Method(typeof(Gun), "Initialize", new Type[] { typeof(GameActor) }),
+            postfix: new HarmonyMethod(typeof(ShadowMatrixProbe), "ObserveMatrixGunOwner"));
+#endif
         harmony.Patch(AccessTools.Method(typeof(PlayerController), "Update"),
             postfix: new HarmonyMethod(typeof(ShadowMatrixProbe), "ConsumeInput"));
 
@@ -287,6 +293,9 @@ public sealed class ShadowMatrixProbe : BaseUnityPlugin
         SetAim(6f, 0f);
         yield return Hold(0.5f);
 
+#if MATRIX_EXTERNAL_GUNS
+        yield return RunExternalGuns();
+#else
         recordFrames = true;
         phase = "weapons";
         Note("floor-ready", "layout=" + layout + " shadowEnabled=" + Read(mod, "ShadowPlayerGunsEnabled"));
@@ -445,6 +454,7 @@ public sealed class ShadowMatrixProbe : BaseUnityPlugin
         player.healthHaver.ForceSetCurrentHealth(500f);
         recordFrames = false;
         WriteSummary("PASS", null);
+#endif
         yield return Barrier("done");
         yield return Hold(0.5f);
     }
