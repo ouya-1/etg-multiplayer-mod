@@ -53,7 +53,7 @@ try {
         foreach ($control in @(
             @('Members','equip','pickupWireMap.ShadowGun(gunId)','PickupObjectDatabase.GetById(gunId) as Gun','equip-uses-frozen-prefab'),
             @('Members','routes','if (ShadowDrawsPlayerShot(GameManager.Instance.PrimaryPlayer, projectile)) return;', 'if (ShadowPlayerGunsEnabled && GameManager.Instance.PrimaryPlayer.CurrentGun != null) return;', 'unknown-secondary/0x77'),
-            @('Policy','modules','module.IsDuctTapeModule || module.isExternalAddedModule ? null : gun','gun','duct-tape-beam/0x79-scan-0')
+            @('Policy','modules','module.IsDuctTapeModule || module.isExternalAddedModule ? -1 : gun.PickupObjectId','gun.PickupObjectId','duct-tape-beam/0x79-scan-0')
         )) {
             $original = if ($control[0] -eq 'Policy') { $policy } else { $projection }
             $broken = $original.Replace($control[2],$control[3]); if ($broken -ceq $original) { throw "Control no longer applies: $($control[1])" }

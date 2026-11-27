@@ -107,7 +107,7 @@ namespace EtgMultiplayer
             return gun;
         }
 
-        private Gun PlayerShotSourceGun(Projectile p) { return p.PossibleSourceGun; } // Native source capture has its own fixture.
+        private int PlayerShotSourceId(Projectile p) { return p.PossibleSourceGun == null ? -1 : p.PossibleSourceGun.PickupObjectId; } // Native firing capture has its own fixture.
         private Projectile ResolveForTest(NetworkProjectile frame) { return ResolvePlayerShotPrefab(frame); }
         private static NetworkProjectile Describe(Gun source, string name, int frame)
         {

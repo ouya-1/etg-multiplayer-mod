@@ -50,7 +50,8 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private static Gun[] stockShadowGuns;
-        private readonly Dictionary<Projectile, Gun> firedShotSources = new Dictionary<Projectile, Gun>(256);
+        // An in-flight shot can outlive the held Unity object (for example, on gun destruction).
+        private readonly Dictionary<Projectile, int> firedShotSources = new Dictionary<Projectile, int>(256);
 
         // Observe the native getter's *cold* bundle load, before it returns the mutable
         // list to content adapters. If some plugin loaded it before us there is no trusted
@@ -103,7 +104,7 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted) return;
             PlayerController player = gun.CurrentOwner as PlayerController;
             if (player != null && player == GameManager.Instance.PrimaryPlayer)
-                plugin.firedShotSources[gun.LastProjectile] = module.IsDuctTapeModule || module.isExternalAddedModule ? null : gun;
+                plugin.firedShotSources[gun.LastProjectile] = module.IsDuctTapeModule || module.isExternalAddedModule ? -1 : gun.PickupObjectId;
         }
 
         public static void ForgetFiredShot(Projectile __instance)
@@ -111,17 +112,16 @@ namespace EtgMultiplayer
             if (Instance != null) Instance.firedShotSources.Remove(__instance);
         }
 
-        private Gun PlayerShotSourceGun(Projectile projectile)
+        private int PlayerShotSourceId(Projectile projectile)
         {
-            Gun source;
-            return firedShotSources.TryGetValue(projectile, out source) ? source : null;
+            int localId;
+            return firedShotSources.TryGetValue(projectile, out localId) ? localId : -1;
         }
 
         private bool ShadowDrawsPlayerShot(PlayerController player, Projectile projectile)
         {
-            if (!ShadowPlayerGunsEnabled || player == null || player is PlayerSpaceshipController || pickupWireMap == null) return false;
-            Gun source = PlayerShotSourceGun(projectile);
-            return source != null && pickupWireMap.ShadowGun(source.PickupObjectId) != null;
+            return ShadowPlayerGunsEnabled && player != null && !(player is PlayerSpaceshipController)
+                && pickupWireMap != null && pickupWireMap.ShadowGun(PlayerShotSourceId(projectile)) != null;
         }
     }
 }

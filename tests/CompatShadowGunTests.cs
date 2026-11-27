@@ -84,6 +84,17 @@ public class EncounterTrackable { public string EncounterGuid; }
 public class PickupObject {
     public int PickupObjectId; public EncounterTrackable encounterTrackable;
     public T GetComponent<T>() where T:class { return encounterTrackable as T; }
+    // Unity's destroyed native object compares equal to null; the managed wrapper survives.
+    public bool destroyed;
+    public static bool operator ==(PickupObject a, PickupObject b) {
+        if (ReferenceEquals(a,b)) return true;
+        if (ReferenceEquals(a,null)) return b.destroyed;
+        if (ReferenceEquals(b,null)) return a.destroyed;
+        return false;
+    }
+    public static bool operator !=(PickupObject a, PickupObject b) { return !(a==b); }
+    public override bool Equals(object value) { return ReferenceEquals(this,value); }
+    public override int GetHashCode() { return base.GetHashCode(); }
 }
 public class Gun : PickupObject {
     public Gun Original; public Projectile LastProjectile { get; set; } public GameActor CurrentOwner;
@@ -300,7 +311,7 @@ namespace EtgMultiplayer {
             SetOwner(player,p);
         }
         void Route(PlayerController player,Projectile p,Gun source,bool shadow,bool shot,bool mesh,int template,string label) {
-            Check(PlayerShotSourceGun(p)==source && ShadowDrawsPlayerShot(player,p)==shadow,label+"/source-and-shadow");
+            Check(PlayerShotSourceId(p)==(source==null ? -1 : source.PickupObjectId) && ShadowDrawsPlayerShot(player,p)==shadow,label+"/source-and-shadow");
             shotsSent.Clear(); CapturePlayerShotNative(p,new PlayerShotProductionContext {player=player});
             Check(shotsSent.Count==(shot?1:0) && (!shot || (shotsSent[0].projectile==p && shotsSent[0].template==pickupWireMap.ToWirePickupId(template,true))),label+"/0x77");
             StaticReferenceManager.AllProjectiles.Clear(); StaticReferenceManager.AllProjectiles.Add(p);
@@ -349,7 +360,7 @@ namespace EtgMultiplayer {
             var player=LocalPlayer(safe,donor);
             var first=new Projectile(); var mirror=new Projectile(); shoot(safe,safe.singleModule,first,mirror);
             SetOwner(player,first); SetOwner(player,mirror);
-            Check(safe.LastProjectile==mirror && PlayerShotSourceGun(first)==safe && PlayerShotSourceGun(mirror)==safe,"both-native-setters-preserved-and-observed");
+            Check(safe.LastProjectile==mirror && PlayerShotSourceId(first)==Safe && PlayerShotSourceId(mirror)==Safe,"both-native-setters-preserved-and-observed");
             Route(player,first,safe,true,false,false,0,"normal-module");
             var beam=new Projectile {beam=new BeamController {Gun=safe}}; Fire(player,safe,beam);
             Route(player,beam,safe,true,false,false,0,"normal-beam-module");
@@ -369,16 +380,22 @@ namespace EtgMultiplayer {
             var db=Mixed(slots); var safe=LiveGun(db,Safe); var unknown=LiveGun(db,Unknown);
             var player=LocalPlayer(safe,unknown); var p=new Projectile(); Fire(player,unknown,p);
             player.inventory.m_currentGun=unknown; player.inventory.m_currentSecondaryGun=safe;
-            Check(PlayerShotSourceGun(p)==unknown,"source-survives-hand-swap");
+            Check(PlayerShotSourceId(p)==Unknown,"source-survives-hand-swap");
             player.inventory.m_currentGun=safe; player.inventory.m_currentSecondaryGun=unknown;
             NetworkProjectileReused(p); p.PossibleSourceGun=null;
-            Check(PlayerShotSourceGun(p)==null,"pool-clears-previous-source");
+            Check(PlayerShotSourceId(p)==-1,"pool-clears-previous-source");
             Fire(player,safe,p);
-            Check(safe.LastProjectile==p && unknown.LastProjectile==p && PlayerShotSourceGun(p)==safe,"pool-both-last-projectile-but-fired-by-primary");
+            Check(safe.LastProjectile==p && unknown.LastProjectile==p && PlayerShotSourceId(p)==Safe,"pool-both-last-projectile-but-fired-by-primary");
             NetworkProjectileReused(p); p.PossibleSourceGun=null; Fire(player,unknown,p);
-            Check(PlayerShotSourceGun(p)==unknown,"pool-both-last-projectile-but-fired-by-offhand");
-            p.Owner=new GameActor(); ShadowProjectileOwnerSet(p,p.Owner); Check(PlayerShotSourceGun(p)!=unknown,"ownership-transfer-forgets-secondary");
-            p.PossibleSourceGun=null; Fire(player,unknown,p); ForgetFiredShot(p); Check(PlayerShotSourceGun(p)==null,"destroy-forgets-fired-gun");
+            Check(PlayerShotSourceId(p)==Unknown,"pool-both-last-projectile-but-fired-by-offhand");
+            p.Owner=new GameActor(); ShadowProjectileOwnerSet(p,p.Owner); Check(PlayerShotSourceId(p)==-1,"ownership-transfer-forgets-secondary");
+            p.PossibleSourceGun=null; Fire(player,unknown,p); ForgetFiredShot(p); Check(PlayerShotSourceId(p)==-1,"destroy-forgets-fired-gun");
+            // DestroyCurrentGun destroys the held instance, not its outstanding projectiles.
+            var inFlight=new Projectile(); Fire(player,safe,inFlight); safe.destroyed=true;
+            Check(!ReferenceEquals(safe,null) && safe==null,"fixture-destroyed-gun-uses-unity-null");
+            Check(ShadowDrawsPlayerShot(player,inFlight),"in-flight-shot-stays-on-shadow-after-gun-destruction");
+            shotsSent.Clear(); CapturePlayerShotNative(inFlight,new PlayerShotProductionContext {player=player});
+            Check(shotsSent.Count==0,"gun-destruction-does-not-start-0x77");
         }
         static int Main(string[] args) {
             var plugin=new EtgMultiplayerPlugin(); Instance=plugin; string slots=args[1];

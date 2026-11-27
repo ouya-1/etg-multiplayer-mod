@@ -407,7 +407,8 @@ namespace EtgMultiplayer
         {
             // A visual template hint is useful even for an item-spawned shot. It is
             // not proof that the remote shadow gun will fire this projectile.
-            Gun gun = PlayerShotSourceGun(projectile);
+            int sourceId = PlayerShotSourceId(projectile);
+            Gun gun = sourceId >= 0 ? PickupObjectDatabase.GetById(sourceId) as Gun : null;
             if (gun == null)
             {
                 BeamController beam = projectile.GetComponent<BeamController>();
